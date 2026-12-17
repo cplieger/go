@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/jsonx"
+	"github.com/cplieger/go/jsonx/v2"
 )
 
 type faultItem struct {

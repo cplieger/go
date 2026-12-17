@@ -255,7 +255,7 @@ Such an error's own text can quote the value, as a `*time.ParseError`'s does, wh
 - `ErrElementBudget`, `ErrArrayCap`, `ErrMapCap` and `ErrDuplicateKey` match with `errors.Is`.
 - `Fault(err, dst)` renders a decode failure as a `*DecodeFault`, with its `Class`, `Offset`, `Want` and `Got`, its `Path(mapKey)` and its `Error()` text. `ErrWrongKind` is its class for a value its Go type refuses.
 
-The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/jsonx).
+The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/jsonx/v2).
 
 ## It matches json.Unmarshal on well-formed input
 

@@ -2,6 +2,15 @@
 
 This page lists, newest first, each change of jsonx that asks you to edit your code, and the edits. To find the steps between your pin and the new one, run `git diff jsonx/<your version>..jsonx/<new version> -- jsonx/docs/migrating.md` in a clone of cplieger/go, such as `git diff jsonx/v1.2.0-dev.6..jsonx/v1.2.0-dev.8 -- jsonx/docs/migrating.md`, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## Upgrading to v2: import github.com/cplieger/go/jsonx/v2
+
+The change below that wraps `Unmarshal`'s decode failures breaks code that asserts on their type, so jsonx moved to a new major version and its module path is now `github.com/cplieger/go/jsonx/v2`. The package is still named `jsonx`, so call sites keep their `jsonx.` prefix. The v1 versions stay published; none of them gets these changes.
+
+1. Run `go get github.com/cplieger/go/jsonx/v2@latest`.
+2. Replace every import of `github.com/cplieger/go/jsonx` with `github.com/cplieger/go/jsonx/v2`, then run `go mod tidy` to drop the old requirement.
+3. If your code checks an error from another library that decodes with jsonx, such as `httpserver.DecodeJSONInto`, against a jsonx value such as `jsonx.ErrDuplicateKey`, upgrade that library to its release on jsonx/v2 in the same change. jsonx and jsonx/v2 are separate packages with separate error values, so `errors.Is` finds neither version's values in the other's errors, and the code still compiles.
+4. Make the edits of the section below.
+
 ## Unmarshal wraps a failure of its decode and places it for Fault
 
 A failure of `Unmarshal`'s decode, such as a type mismatch, now comes back wrapped. Its text is unchanged, and `errors.As` and `errors.Is` find the error inside. `Fault` reads a type refusal there with its exact path and its offset in the whole document, or with no path and `Offset` -1 where `Unmarshal` could not place it. A bare failure of `encoding/json` into a type holding an interface, or a type that decodes itself outside the standard library's fixed set, no longer has a path. If your code reads these errors:
