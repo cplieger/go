@@ -96,7 +96,7 @@ A library that owns codes exports them as a `health.Codes` of its own, and your 
 
 Every condition id is 1 to 128 bytes of lowercase ASCII letters, digits, `.`, `_`, `:` and `-`, and the empty id is never one. `health.ValidID(id)` reports whether `id` is one. An id is a fixed name, such as `github` or `data_dir:folder`, never a path or a user's value. When a setting names the ids your conditions carry, check each one with `ValidID` where the setting is read, and refuse the setting with its fix named, so a bad id fails start instead of reaching a condition.
 
-`Series` emits an id outside the grammar that reaches it anyway as the id `INVALID` and logs a WARN, as [The metric family](#the-metric-family) states. `INVALID` is outside the grammar itself, so no instance's series can be set by another instance's bad id.
+`Series` emits an id outside the grammar that reaches it anyway as the id `INVALID` and logs a WARN, as [The metric family](#the-metric-family) states. `INVALID` is outside the grammar itself, so every valid id keeps its own series, and the bad ids of one code share its one `INVALID` series.
 
 ## The shared data_reach_wide code
 

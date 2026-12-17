@@ -26,7 +26,7 @@ var invalidCodes = Codes{
 func TestSeriesInvalidID(t *testing.T) {
 	buf := captureLogs(t)
 	configured := map[string][]string{"connection": {"github", "Owner/tok3n-one"}, "source": {"jellyfin"}}
-	active := []Condition{{Code: "source_failing", ID: "Owner/tok3n-two"}, {Code: "store_full"}}
+	active := []Condition{{Code: "source_failing", ID: "Owner/tok3n-two"}, {Code: "store_full", ID: "Owner/tok3n-three"}}
 
 	got := invalidCodes.Series(active, configured)
 	want := []Series{
