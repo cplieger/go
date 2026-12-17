@@ -102,8 +102,9 @@ const (
 
 // CustodyError reports a custody refusal. It holds no path: Depth locates the
 // refused directory or link on the physical path the walk reached. It
-// unwraps to ErrNoCustody and to its cause, an errno or the reason an
-// access-control list could not be evaluated.
+// unwraps to ErrNoCustody and, when it has one, to its cause: an
+// operating-system error with its path taken out (ReduceOSError), or the
+// reason an access-control list could not be evaluated.
 type CustodyError struct {
 	cause error
 	// Depth is the number of physical components below "/" of the refused

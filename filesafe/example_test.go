@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/cplieger/go/filesafe"
@@ -21,6 +22,13 @@ func ExampleWriteFile() {
 	data, _ := os.ReadFile(path)
 	fmt.Println(string(data), res.Durable)
 	// Output: hello true
+}
+
+func ExampleReduceOSError() {
+	const lock = "/run/example-app/worker.lock"
+	err := filesafe.ReduceOSError(&fs.PathError{Op: "open", Path: lock, Err: syscall.ENOENT})
+	fmt.Println(errors.Is(err, fs.ErrNotExist), strings.Contains(err.Error(), lock))
+	// Output: true false
 }
 
 func ExampleReadBounded() {

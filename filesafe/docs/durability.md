@@ -103,6 +103,23 @@ No message holds the path, the root-relative name or the path component it refus
 
 An operating-system failure a public call hands back arrives inside a `*NameError` for the same reason, carrying the operation this package was performing and that errno's text. The cause stays in the chain, so `errors.Is(err, fs.ErrPermission)`, `errors.As(err, &errno)` and `errors.As(err, &pathError)` reach it, the last with the path you named. A configured path is operator-chosen text that can carry a deployment's own secret name, and the caller already holds the path it passed.
 
+`ReduceOSError` applies the same rule to an operating-system error your own code wraps. Pass it an error about a path your code derived itself, such as a lock file, a temp name or a rotation file, before you wrap or return it. A path your own caller passed may stay whole, since that caller already holds it.
+
+It returns the `syscall.Errno` held by the first `*fs.PathError`, `*os.LinkError` or `*os.SyscallError` that `errors.As` would find in the error's tree, so `errors.Is` still matches that errno and the `fs` sentinels it stands for. An error holding none of those types comes back unchanged, and nil stays nil.
+
+When that type's cause holds no errno, such as an `*os.Root` refusal or `fs.ErrInvalid`, it returns an error of fixed text that `errors.Is` matches as the cause does. Neither `errors.As` nor `Unwrap` reaches the cause, so its type, fields and methods are out of reach and `==` against it is false. Match it with `errors.Is`.
+
+The text is the one fixed for the first of `fs.ErrInvalid`, `fs.ErrPermission`, `fs.ErrExist`, `fs.ErrNotExist`, `fs.ErrClosed`, `errors.ErrUnsupported` and `os.ErrDeadlineExceeded` that the cause matches, such as `invalid argument` for `fs.ErrInvalid`, else `filesafe: operating-system error`. A nil one of those three types, or one with no cause, gets that last text and matches no error.
+
+Only the first of those types counts. For an `errors.Join` of two operating-system errors, reduce each one before joining them. Add your own sentinel, or a context error joined beside it, after the reduction:
+
+```go
+f, err := os.OpenFile(lockPath, os.O_RDWR|os.O_CREATE, 0o600)
+if err != nil {
+	return fmt.Errorf("%w: %w", ErrLockUnavailable, filesafe.ReduceOSError(err))
+}
+```
+
 ```go
 if _, err := filesafe.WriteFile(ctx, path, data); err != nil {
 	var we *filesafe.WriteError
@@ -115,7 +132,7 @@ if _, err := filesafe.WriteFile(ctx, path, data); err != nil {
 
 | Sentinel | Typed error | Accessors |
 | --- | --- | --- |
-| any of the sentinels above | `*NameError` | `Name()`, the path, root-relative name or path component refused, `Class`, the sentinel or typed error that refused it, `Detail`, this package's own fixed reason, and `Err`, the cause |
+| any of the sentinels above | `*NameError` | `Name()`, the path, root-relative name or path component refused, `Class`, the sentinel or typed error that refused it, `Detail`, this package's own fixed reason, and the cause, which `Unwrap` returns |
 | `ErrNotRegular` | `*NotRegularError` | `Name()`, and `Mode`, whose `Type()` names what was there |
 | `ErrNotDirectory` | `*NotDirectoryError` | `Name()`, and `Mode`, the full mode of what was there. `Type()` names a special file and is 0 for a regular file, which has no type bits. For `OpenParentInRoot`, `Name()` is the ancestor component. |
 | `ErrNotOwned` | `*NotOwnedError` | `Name()`, `Owner`, the uid that owns it or -1 when that could not be read, and `EUID`, the effective uid it was compared with |

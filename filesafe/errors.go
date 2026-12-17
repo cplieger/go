@@ -6,6 +6,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"syscall"
 
 	"github.com/cplieger/go/filesafe/internal/osreason"
 )
@@ -142,6 +143,125 @@ func callerPath(name string, err error) error {
 		return err
 	}
 	return errors.Join(&fs.PathError{Op: pe.Op, Path: name, Err: pe.Err}, err)
+}
+
+// ReduceOSError returns the syscall.Errno held by the first *fs.PathError,
+// *os.LinkError or *os.SyscallError that errors.As would find in err's tree.
+// When that type's cause holds no errno, it returns an error with fixed text
+// that errors.Is matches as the cause does, and through which neither
+// errors.As nor Unwrap reaches the cause. A nil one of those types, or one
+// with no cause, gives "filesafe: operating-system error" and matches no
+// error. err comes back unchanged when its tree holds none of these types,
+// and nil stays nil. It is for a path the caller derived, such as a lock file.
+func ReduceOSError(err error) error {
+	node := firstPathType(err)
+	if node == nil {
+		return err
+	}
+	cause := causeOf(node)
+	if errno, ok := errors.AsType[syscall.Errno](cause); ok {
+		return errno
+	}
+	return &reducedError{text: reducedText(cause), match: func(target error) bool { return errors.Is(cause, target) }}
+}
+
+// reducedError is a cause that holds no errno, reduced to fixed text. Only
+// its matcher holds the cause, so fmt, encoding and errors.As cannot reach it.
+type reducedError struct {
+	match func(error) bool
+	text  string
+}
+
+func (e *reducedError) Error() string { return e.text }
+
+func (e *reducedError) Is(target error) bool { return e.match(target) }
+
+// reducedTexts holds the texts a reduced cause renders: the first sentinel it
+// matches decides, and each text is that sentinel's own.
+var reducedTexts = []struct {
+	err  error
+	text string
+}{
+	{fs.ErrInvalid, "invalid argument"},
+	{fs.ErrPermission, "permission denied"},
+	{fs.ErrExist, "file already exists"},
+	{fs.ErrNotExist, "file does not exist"},
+	{fs.ErrClosed, "file already closed"},
+	{errors.ErrUnsupported, "unsupported operation"},
+	{os.ErrDeadlineExceeded, "i/o timeout"},
+}
+
+func reducedText(cause error) string {
+	for _, r := range reducedTexts {
+		if errors.Is(cause, r.err) {
+			return r.text
+		}
+	}
+	return "filesafe: operating-system error"
+}
+
+// firstPathType returns the first *fs.PathError, *os.LinkError or
+// *os.SyscallError in err's tree, in errors.As's order, As methods included,
+// and nil for none. A nil pointer of those types counts as found.
+func firstPathType(err error) error {
+	for err != nil {
+		switch err.(type) {
+		case *fs.PathError, *os.LinkError, *os.SyscallError:
+			return err
+		}
+		if node := asPathType(err); node != nil {
+			return node
+		}
+		switch u := err.(type) {
+		case interface{ Unwrap() error }:
+			err = u.Unwrap()
+		case interface{ Unwrap() []error }:
+			for _, e := range u.Unwrap() {
+				if node := firstPathType(e); node != nil {
+					return node
+				}
+			}
+			return nil
+		default:
+			return nil
+		}
+	}
+	return nil
+}
+
+func asPathType(err error) error {
+	as, ok := err.(interface{ As(any) bool })
+	if !ok {
+		return nil
+	}
+	if pe := new(*fs.PathError); as.As(pe) {
+		return *pe
+	}
+	if le := new(*os.LinkError); as.As(le) {
+		return *le
+	}
+	if se := new(*os.SyscallError); as.As(se) {
+		return *se
+	}
+	return nil
+}
+
+func causeOf(node error) error {
+	switch e := node.(type) {
+	case *fs.PathError:
+		if e != nil {
+			return e.Err
+		}
+	case *os.LinkError:
+		if e != nil {
+			return e.Err
+		}
+	case *os.SyscallError:
+		if e != nil {
+			return e.Err
+		}
+	}
+	return nil
 }
 
 // namedError is implemented by every error type here that refused a name.
