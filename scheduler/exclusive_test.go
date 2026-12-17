@@ -945,10 +945,6 @@ func wantFreeWith(t *testing.T, dir string, pending int) {
 	}
 }
 
-// TestExclusivePanicReleasesLock pins the unwind: a panic in the job, or in
-// the log handler between a decided start and its job, releases the cycle
-// lock before it reaches the caller, so the next run is not refused, and,
-// with a working counter file, the demand not yet run stays queued.
 func TestExclusivePanicReleasesLock(t *testing.T) {
 	t.Parallel()
 	queueOne := func(t *testing.T, dir string) {

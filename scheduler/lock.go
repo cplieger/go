@@ -21,8 +21,8 @@ type Lock struct {
 
 // TryLock attempts a non-blocking exclusive lock on path, creating the file if
 // absent. ok is false without error when another holder owns the lock; the
-// caller must release an acquired lock with Unlock. It records the
-// acquisition time for ReadHolder. A failure is an *Error whose message names
+// caller must release an acquired lock with Unlock. See ReadHolder for the
+// best-effort timestamp it records. A failure is an *Error whose message names
 // no path. Place path where untrusted local users cannot write, such as a
 // container-private or service-owned directory, never a shared host /tmp.
 // Opening the path follows symlinks, and a successful acquisition can
@@ -53,12 +53,11 @@ func (l *Lock) Unlock() {
 	_ = l.f.Close()
 }
 
-// ReadHolder reads the acquisition time last recorded in the lock file, as
-// TryLock records it, best effort. While a new holder is acquiring, or after
-// its record failed, that can still be the previous holder's time. When no
-// valid time can be read, because the line was torn mid-write, the file is
-// longer than a holder line or the file is absent, it returns the zero time
-// and false. It is for observation only and never affects locking.
+// ReadHolder returns the last parseable acquisition timestamp in the lock
+// file, even if nobody holds the lock now. TryLock records it best effort, so
+// it can be an earlier holder's. It returns the zero time and false on an
+// unreadable, oversized or invalid record. It is for observation only and
+// never affects locking.
 func ReadHolder(path string) (since time.Time, known bool) {
 	f, err := os.Open(path) // #nosec G304 -- caller-supplied trusted lock path
 	if err != nil {

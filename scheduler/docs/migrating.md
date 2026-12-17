@@ -8,7 +8,7 @@ This page lists, newest first, each change of scheduler that asks you to make an
 
 1. Replace `WithGate(func() bool { return ctx.Err() == nil })` with `WithGate(ctx.Done())`.
 2. If the old gate read other state, close a channel of your own when that state calls for a permanent stop. If the condition can reopen, check it before you call `Run` or `RunOrSkip`. To admit runs after a gate channel closed, build a new `Exclusive` with a new channel. A check inside the job comes after the start is decided, so a job that returns early still counts as a run.
-3. Read each result as `Outcome` says, with the error first. `OutcomeSkipped` and `OutcomeGated` can now come with a counter file error, and `OutcomeQueued` no longer comes with one.
+3. Handle the error before you branch on the outcome, and update any branch for `OutcomeSkipped` or `OutcomeGated` to follow `Outcome`.
 
 ## A trigger request is one line holding one JSON value
 

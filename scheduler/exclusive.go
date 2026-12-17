@@ -31,7 +31,7 @@ type Outcome int
 
 const (
 	// OutcomeNone is the zero value: the call ran no job and confirmed no
-	// recorded request. It comes only with an error.
+	// recorded request.
 	OutcomeNone Outcome = iota
 	// OutcomeRan means this call took the cycle lock and ran the job.
 	OutcomeRan
@@ -87,28 +87,25 @@ const maxCoalescedReruns = 8
 type ExclusiveOption func(*Exclusive)
 
 // WithQueueCapacity sets how many rerun requests the queue can hold. The
-// default and minimum is 1, the single-slot model where one queued request
-// stands for every busy call before its rerun starts. A holder takes one
-// request per rerun. The last option wins.
+// default and minimum are 1. The last option wins.
 func WithQueueCapacity(n int) ExclusiveOption {
 	return func(e *Exclusive) { e.capacity = max(n, 1) }
 }
 
 // WithGate makes done a one-way stop signal, typically the shutdown
 // context's Done channel: close it to stop later starts, never send on it,
-// and a nil channel never closes. Each start reads it once, as the start is
-// decided, inside the counter file's transaction (docs/coordination.md
-// covers a failed counter file). A closed gate turns an initial start into
-// OutcomeGated. A holder that finds it closed keeps its run's outcome and
-// leaves queued demand queued. A close does not cancel a decided start.
+// and a nil channel never closes. An eligible start reads done once, with a
+// non-blocking receive, normally inside the counter file's transaction
+// (docs/coordination.md covers a failed counter file). Closing done leaves
+// decisions already made in effect.
 func WithGate(done <-chan struct{}) ExclusiveOption {
 	return func(e *Exclusive) { e.gate = done }
 }
 
 // Exclusive runs at most one job at a time among the callers that share its
 // directory. A runner holds an flock(2) on dir/cycle.lock for the whole job,
-// so the kernel releases it if the holder dies. A busy call returns without
-// waiting, and Run and RunOrSkip say what it records. Both files are
+// so the kernel releases it if the holder dies. No call waits for another
+// call's job, and Outcome says what each call did. Both files are
 // created on first use and never deleted, since unlinking a locked file would
 // let a concurrent opener lock another inode. Place dir where untrusted local
 // users cannot write (see TryLock).
@@ -170,20 +167,17 @@ func (e *Exclusive) tryLock() (*Lock, bool, error) {
 	return lock, ok, derivedFault(err, ExclusiveLockName)
 }
 
-// Run calls job under the cycle lock in queue mode, for a demand-driven
-// caller whose request must be met by a run that starts after it arrived.
-// When the lock is busy, it records a rerun request unless the queue is full.
-// Outcome says how to read the result, and docs/coordination.md how a holder
-// serves recorded requests and what a counter file failure or a panic
-// leaves. A nil job panics before any file is touched.
+// Run calls job under the cycle lock in queue mode (OutcomeQueued and
+// OutcomeDiscarded), for a demand-driven caller. Outcome says how to read the
+// result, and docs/coordination.md how a holder serves recorded requests and
+// what a counter file failure or a panic leaves. A nil job panics before any
+// file is touched.
 func (e *Exclusive) Run(job func() error) (Outcome, error) {
 	return e.run(job, true)
 }
 
-// RunOrSkip calls job under the cycle lock in skip mode, for a time-driven
-// caller such as a RunLoop tick, where the next tick brings freshness. When
-// the lock is busy, it logs a warning and records nothing. Otherwise it
-// behaves like Run.
+// RunOrSkip is Run in skip mode (OutcomeSkipped), for a time-driven caller
+// such as a RunLoop tick, where the next tick brings freshness.
 func (e *Exclusive) RunOrSkip(job func() error) (Outcome, error) {
 	return e.run(job, false)
 }
@@ -213,8 +207,8 @@ func (e *Exclusive) run(job func() error, queue bool) (out Outcome, err error) {
 	return out, errors.Join(err, runErr)
 }
 
-// entry carries acquire's decision out of the counter transaction, so no
-// line is logged while the counter file is locked.
+// entry carries the decision out of its counter transaction, so acquire logs
+// only after that transaction has released the counter lock.
 type entry struct {
 	lockErr error
 	out     Outcome
@@ -257,10 +251,8 @@ func (e *Exclusive) acquire(h *holding, queue bool) (cleared int, out Outcome, e
 	return 0, d.out, err
 }
 
-// decide decides on counter n, or on the lock alone when n is negative, and
-// answers the counter to store. A lock it takes goes into h before the
-// fallible counter write, so settle can release it; one taken at a closed
-// gate is released at once.
+// decide puts a lock it takes into h before the fallible counter write, so
+// settle can release it.
 func (e *Exclusive) decide(h *holding, d *entry, queue bool, n int) int {
 	d.decided, d.count = true, n
 	l, ok, err := e.tryLock()
@@ -300,12 +292,11 @@ func (h *holding) release() {
 	}
 }
 
-// settle releases a lock run still holds. When a decided start's job was
-// never called (h.owed: a log handler's panic, a failed rerun decrement), it
-// releases the lock inside a counter callback that stores max(n, 1), so the
-// restore is ordered against request probes and keeps demand already
-// recorded. The deferred release covers a failure before the callback, and
-// settle answers the transaction's error.
+// settle releases a lock run still holds. For an owed start (h.owed), it
+// tries to leave at least one request queued: it releases the cycle lock in
+// the counter callback, before any write, while the counter flock still
+// orders ordinary probes. The deferred release covers a failure to reach the
+// callback, and settle answers the transaction's error.
 func (e *Exclusive) settle(h *holding) error {
 	defer h.release()
 	if !h.owed {
@@ -341,12 +332,12 @@ func (e *Exclusive) runHolding(h *holding, cleared int, job func() error) (Outco
 	}
 }
 
-// next ends each run inside one counter transaction: with a request queued,
-// an open gate and rerun budget left it takes the request (h.owed), and
-// otherwise it releases the cycle lock. Request probes take the same counter
-// lock, so each runs before a check or after this holder's release. A failed
-// transaction ends the run; settle releases the lock and restores a request
-// already taken.
+// next ends each run in one counter transaction: with a request queued, an
+// open gate and rerun budget left, it takes the request (h.owed), and
+// otherwise it releases the cycle lock. A successful terminal check releases
+// the lock under the counter flock, so a probe that takes that flock runs
+// before the check or after this holder's release. See settle for a failed
+// check.
 func (e *Exclusive) next(h *holding, mayRerun bool) (bool, error) {
 	var deferred int
 	var gated bool
@@ -378,9 +369,9 @@ func (e *Exclusive) next(h *holding, mayRerun bool) (bool, error) {
 	return h.owed, nil
 }
 
-// mutateQueue applies fn to the counter inside one SlotFile transaction and
-// returns the count fn saw. An unchanged count keeps the stored bytes, so
-// Pending leaves the file as it found it.
+// mutateQueue applies fn to the counter in one SlotFile.Mutate transaction
+// and returns the count fn saw, 0 when fn never ran. An unchanged count keeps
+// the payload bytes.
 func (e *Exclusive) mutateQueue(fn func(int) int) (before int, err error) {
 	raw, err := NewSlotFile(e.queuePath()).Mutate(func(cur []byte) []byte {
 		n := parseCount(string(cur))
