@@ -275,6 +275,39 @@ func TestWaitOnRunsContext(t *testing.T) {
 	})
 }
 
+// TestWaitsOwnContextOnARunQueue pins Wait on a context of its own that
+// ends while Run serves the queue and the job is still queued: Wait answers
+// that context's error, and the job keeps its place.
+func TestWaitsOwnContextOnARunQueue(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := newBodies("run")
+		q := newQueue(t, admit.Config[string]{Run: b.run})
+		ctx, cancel := context.WithCancel(t.Context())
+		ran := running(ctx, q)
+		enqueue(t, q, "run")
+		<-b.started
+		queued := enqueue(t, q, "queued")
+		wctx, wcancel := context.WithCancel(t.Context())
+		waited := make(chan error, 1)
+		go func() {
+			_, err := q.Wait(wctx, queued.ID)
+			waited <- err
+		}()
+		synctest.Wait()
+		wcancel()
+		if err := <-waited; !errors.Is(err, context.Canceled) {
+			t.Errorf("Wait = %v, want its own context's error", err)
+		}
+		if _, waiting, _ := q.Snapshot(); len(waiting) != 1 || waiting[0].ID != queued.ID || waiting[0].State != admit.Queued {
+			t.Errorf("queued jobs %v, want the waited job still queued", waiting)
+		}
+		cancel()
+		if err := <-ran; err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
 // TestAWatcherGoexitHandsOver pins the watcher's hand-over when a Moved
 // calls runtime.Goexit on it, as t.FailNow would, twice: a new watcher
 // delivers the views left, each tried once and in order, so a body that
