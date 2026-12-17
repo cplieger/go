@@ -271,7 +271,7 @@ func (c Call[P, Q, B, H]) OpenCursor(bind []byte) (pos []byte, backward bool, er
 
 // open claims the request's one open before it checks bind, so a refused
 // bind spends it too.
-func (l *listCursor) open(bind []byte) ([]byte, bool, error) {
+func (l *listCursor) open(bind []byte) (pos []byte, backward bool, err error) {
 	switch {
 	case l == nil:
 		return nil, false, errOpenNotList
