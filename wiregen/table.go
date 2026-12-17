@@ -105,10 +105,10 @@ var transportHeaders = []string{
 	headerAccountExpect, "Authorization", "Proxy-Authorization", "Cookie",
 }
 
-// transportSets reports whether name is one of transportHeaders; header
-// names are case-insensitive (RFC 9110 section 5.1).
+// transportSets reports whether name is one of transportHeaders, in any
+// ASCII case (RFC 9110 section 5.1), as net/http reads a field name.
 func transportSets(name string) bool {
-	return slices.ContainsFunc(transportHeaders, func(h string) bool { return strings.EqualFold(h, name) })
+	return slices.Contains(transportHeaders, http.CanonicalHeaderKey(name))
 }
 
 // rowHeaderFields are row's Headers as httpwire describes them, refusing a
