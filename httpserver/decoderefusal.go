@@ -21,8 +21,8 @@ const (
 	// DecodeInvalidText: a string or member name is invalid UTF-8 or holds a
 	// lone surrogate.
 	DecodeInvalidText
-	// DecodeRepeatedMember: an object names one member twice, in any case into
-	// a struct, exactly into a map.
+	// DecodeRepeatedMember: an object names one member twice, as jsonx judges
+	// a repeat for the type it decodes into.
 	DecodeRepeatedMember
 	// DecodeUnknownMember: a member names no field of the struct it decodes
 	// into, at any depth.
@@ -71,11 +71,11 @@ var decodeRefusalText = [...]string{
 }
 
 // DecodeRefusalError is DecodeJSONInto's refusal of a body that arrived
-// whole. Read it with errors.AsType. Its text is httpserver's fixed text for
-// the reason, with the byte offset where there is one, and holds no byte of
-// the body.
+// whole. Read it with errors.AsType. No fmt verb prints a byte of the body:
+// its text is fixed, and fmt prints its boxed cause as an address. Only
+// DecodeJSONInto builds one: the zero DecodeRefusalError is no refusal.
 type DecodeRefusalError struct {
-	cause  error
+	cause  *causeHolder
 	reason DecodeRefusalReason
 	offset int
 }
@@ -88,6 +88,8 @@ func (e *DecodeRefusalError) Reason() DecodeRefusalReason { return e.reason }
 // place, and DecodeNoDestination.
 func (e *DecodeRefusalError) Offset() int { return e.offset }
 
+// Error is the reason's fixed text, followed by the byte offset where there
+// is one.
 func (e *DecodeRefusalError) Error() string {
 	if e.offset < 0 {
 		return decodeRefusalText[e.reason]
@@ -96,10 +98,10 @@ func (e *DecodeRefusalError) Error() string {
 }
 
 // Unwrap returns, for DecodeValueRefused, encoding/json's refusal or the
-// type's own decode method's error, and nil for every other reason.
-func (e *DecodeRefusalError) Unwrap() error { return e.cause }
+// type's own decode method's error, which can quote the body; nil for every
+// other reason.
+func (e *DecodeRefusalError) Unwrap() error { return e.cause.unwrap() }
 
-// documentRefusals maps each jsonx refusal of the document to its reason.
 var documentRefusals = []struct {
 	err    error
 	reason DecodeRefusalReason
@@ -123,7 +125,7 @@ func decodeRefusal(err error, dst any) error {
 		if f, ok := jsonx.Fault(ve, reflect.TypeOf(dst).Elem()); ok {
 			offset = int(f.Offset)
 		}
-		return &DecodeRefusalError{cause: ve.Unwrap(), reason: DecodeValueRefused, offset: offset}
+		return &DecodeRefusalError{cause: holdCause(ve.Unwrap()), reason: DecodeValueRefused, offset: offset}
 	}
 	for _, row := range documentRefusals {
 		if errors.Is(err, row.err) {

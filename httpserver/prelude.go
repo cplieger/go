@@ -122,7 +122,7 @@ func DecodeJSONInto(w http.ResponseWriter, r *http.Request, v any, maxBytes int6
 		return io.EOF
 	}
 	// len(data) as jsonx's byte bound leaves the transport cap the only one.
-	lim := jsonx.Limits{MaxBytes: len(data), RefuseUnknownFields: true}
+	lim := jsonx.Limits{MaxBytes: len(data), MaxElements: 100_000, MaxDepth: 64, RefuseUnknownFields: true}
 	if err := jsonx.Unmarshal(data, v, lim); err != nil {
 		return decodeRefusal(err, v)
 	}

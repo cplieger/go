@@ -1,13 +1,16 @@
 package httpserver_test
 
 import (
+	"encoding"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/cplieger/go/httpserver/v3"
@@ -20,6 +23,20 @@ var errOwnDecode = errors.New("own decode refused")
 type (
 	// ownDecode refuses in its own UnmarshalJSON.
 	ownDecode struct{}
+	// ownText refuses in its own UnmarshalText.
+	ownText struct{}
+	// ownValue refuses with a value-typed error that holds request text.
+	ownValue struct{}
+	// valueCause is an error by value, which fmt's %#v walks field by field.
+	valueCause struct{ text string }
+	// named and small are destinations with a field to refuse a value into.
+	named struct {
+		Name string `json:"name"`
+		N    int    `json:"n"`
+	}
+	small struct {
+		N int8 `json:"n"`
+	}
 	// ownJSONX calls jsonx.Unmarshal itself, so its refusal is jsonx's type.
 	ownJSONX struct{}
 	// stamped holds a type whose parse error quotes the value.
@@ -29,40 +46,29 @@ type (
 )
 
 func (*ownDecode) UnmarshalJSON([]byte) error { return errOwnDecode }
+func (*ownText) UnmarshalText([]byte) error   { return errOwnDecode }
+func (*ownValue) UnmarshalJSON(b []byte) error {
+	return valueCause{text: string(b)}
+}
+func (v valueCause) Error() string { return "refused " + v.text }
 func (*ownJSONX) UnmarshalJSON([]byte) error {
 	return jsonx.Unmarshal([]byte(`{"a":1,"a":2}`), new(map[string]int), jsonx.Limits{})
 }
 
 var (
-	_ json.Unmarshaler = (*ownDecode)(nil)
-	_ json.Unmarshaler = (*ownJSONX)(nil)
+	_ json.Unmarshaler         = (*ownDecode)(nil)
+	_ encoding.TextUnmarshaler = (*ownText)(nil)
+	_ json.Unmarshaler         = (*ownValue)(nil)
+	_ json.Unmarshaler         = (*ownJSONX)(nil)
 )
 
-// decodeInto runs DecodeJSONInto on body into v.
 func decodeInto(body string, v any) error {
 	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
 	return httpserver.DecodeJSONInto(httptest.NewRecorder(), req, v, httpserver.MaxJSONBody)
 }
 
-// jsonxOffset is where jsonx.Unmarshal places its own refusal of body into a
-// T, the offset httpserver passes on for the classes jsonx positions.
-func jsonxOffset[T any](t *testing.T, body string) int {
-	t.Helper()
-	err := jsonx.Unmarshal([]byte(body), new(T), jsonx.Limits{MaxBytes: len(body), RefuseUnknownFields: true})
-	if le, ok := errors.AsType[*jsonx.LimitError](err); ok {
-		return le.Offset
-	}
-	if oe, ok := errors.AsType[*jsonx.OffsetError](err); ok {
-		return oe.Offset
-	}
-	t.Fatalf("jsonx.Unmarshal(%q) = %v, want a positioned refusal", body, err)
-	return 0
-}
-
-// TestDecodeJSONInto_namesEveryRefusal pins one body for every refusal class
-// jsonx/v2's Unmarshal can return under DecodeJSONInto's limits: each is a
-// *DecodeRefusalError with its reason and its byte offset in the body as sent,
-// and no jsonx value or type matches it.
+// One body for every refusal class jsonx/v2's Unmarshal returns under
+// DecodeJSONInto's limits, each with its offset in the body as sent.
 func TestDecodeJSONInto_namesEveryRefusal(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -74,14 +80,18 @@ func TestDecodeJSONInto_namesEveryRefusal(t *testing.T) {
 	}{
 		{func() any { return new(payload) }, "a body cut short", `{"name":"a"`, httpserver.DecodeMalformed, 11},
 		{func() any { return new(payload) }, "invalid UTF-8 in a value", "{\"name\":\"a\xffb\"}", httpserver.DecodeInvalidText, 8},
+		{func() any { return new(string) }, "invalid UTF-8 at the first byte", "\"\xff\"", httpserver.DecodeInvalidText, 0},
 		{func() any { return new(map[string]string) }, "a lone surrogate in a member name", ` {"a\udfffb":"v"}`, httpserver.DecodeInvalidText, 2},
 		{func() any { return new(payload) }, "a member repeated in another case", `{"name":"a","Name":"b"}`, httpserver.DecodeRepeatedMember, 12},
 		{func() any { return new(payload) }, "a member no field takes", `{"name":"a","intall":true}`, httpserver.DecodeUnknownMember, 12},
 		{func() any { return new(payload) }, "data after the value", `{"name":"a"} junk`, httpserver.DecodeTrailingData, 13},
-		{func() any { return new(any) }, "nesting deeper than 64", nestedArrays(65), httpserver.DecodeOverLimit, jsonxOffset[any](t, nestedArrays(65))},
-		{func() any { return new([]int) }, "more than 100,000 elements", zeroArray(100_001), httpserver.DecodeOverLimit, jsonxOffset[[]int](t, zeroArray(100_001))},
+		{func() any { return new(any) }, "nesting deeper than 64", nestedArrays(65), httpserver.DecodeOverLimit, 65},
+		{func() any { return new([]int) }, "more than 100,000 elements", zeroArray(100_001), httpserver.DecodeOverLimit, 200_002},
 		{func() any { return new(payload) }, "a JSON kind its Go type refuses", `{"name":1}`, httpserver.DecodeValueRefused, 9},
+		{func() any { return new(named) }, "a refused value after whitespace and multibyte text", `  {"name":"日本","n":"x"}`, httpserver.DecodeValueRefused, 26},
+		{func() any { return new(small) }, "a number past its Go type's range", `{"n":300}`, httpserver.DecodeValueRefused, 8},
 		{func() any { return new(ownDecode) }, "a decode method's own error", `{}`, httpserver.DecodeValueRefused, -1},
+		{func() any { return new(ownText) }, "an UnmarshalText error", `"x"`, httpserver.DecodeValueRefused, -1},
 		{func() any { return new(ownJSONX) }, "a decode method's own jsonx refusal", `{}`, httpserver.DecodeValueRefused, -1},
 		{func() any { return payload{} }, "a destination that is not a pointer", `{}`, httpserver.DecodeNoDestination, -1},
 	} {
@@ -114,20 +124,36 @@ func TestDecodeJSONInto_namesEveryRefusal(t *testing.T) {
 // an app still finds its own error type, while the text stays httpserver's.
 func TestDecodeJSONInto_valueRefusedKeepsTheCause(t *testing.T) {
 	t.Parallel()
-	if err := decodeInto(`{"name":1}`, new(payload)); !isTypeError(err) {
-		t.Errorf("number into a string field: err = %v, want a *json.UnmarshalTypeError inside", err)
+	if err := decodeInto(`{"name":1}`, new(payload)); typeErrorField(err) != "name" {
+		t.Errorf("number into a string field: err = %v, want a *json.UnmarshalTypeError for field name inside", err)
 	}
 	if err := decodeInto(`{}`, new(ownDecode)); !errors.Is(err, errOwnDecode) {
 		t.Errorf("own decode method: err = %v, want errors.Is errOwnDecode", err)
 	}
-	if err := decodeInto(`{}`, new(ownJSONX)); !errors.Is(err, jsonx.ErrDuplicateKey) {
-		t.Errorf("own jsonx decode: err = %v, want the method's own jsonx.ErrDuplicateKey inside", err)
+	if oe, ok := errors.AsType[*jsonx.OffsetError](decodeInto(`{}`, new(ownJSONX))); !ok || !errors.Is(oe, jsonx.ErrDuplicateKey) || oe.Offset != 7 {
+		t.Errorf("own jsonx decode: got %v, want the method's own *jsonx.OffsetError for a repeated key at byte 7 inside", oe)
 	}
 }
 
-func isTypeError(err error) bool {
-	_, ok := errors.AsType[*json.UnmarshalTypeError](err)
-	return ok
+// A body that cannot be read is no refusal: its read error comes back as it is.
+func TestDecodeJSONInto_returnsTheBodysReadError(t *testing.T) {
+	t.Parallel()
+	errRead := errors.New("read failed")
+	req := httptest.NewRequest(http.MethodPost, "/", nil)
+	req.Body = io.NopCloser(iotest.ErrReader(errRead))
+	err := httpserver.DecodeJSONInto(httptest.NewRecorder(), req, new(payload), httpserver.MaxJSONBody)
+	if !errors.Is(err, errRead) || reasonOf(err) != 0 {
+		t.Errorf("DecodeJSONInto = %v, want the read error itself", err)
+	}
+}
+
+// typeErrorField is the Field of the *json.UnmarshalTypeError inside err,
+// which an app reads to name the field, or "" when there is none.
+func typeErrorField(err error) string {
+	if te, ok := errors.AsType[*json.UnmarshalTypeError](err); ok {
+		return te.Field
+	}
+	return ""
 }
 
 // The error's text is httpserver's fixed text and the offset, so a value
@@ -142,9 +168,16 @@ func TestDecodeJSONInto_refusalTextHoldsNoBodyByte(t *testing.T) {
 	if !strings.Contains(errors.Unwrap(err).Error(), "MARKER") {
 		t.Fatalf("the inner parse error %q does not quote the value, so this test proves nothing", errors.Unwrap(err))
 	}
+	value := decodeInto(`"MARKER"`, new(ownValue))
+	held, _ := errors.AsType[*httpserver.DecodeRefusalError](value)
+	if held == nil || !strings.Contains(errors.Unwrap(value).Error(), "MARKER") {
+		t.Fatalf("DecodeJSONInto = %v, want a refusal holding the method's MARKER error", value)
+	}
 	for _, format := range []string{"%s", "%v", "%+v", "%#v"} {
-		if text := fmt.Sprintf(format, err); strings.Contains(text, "MARKER") {
-			t.Errorf("Sprintf(%q, err) = %q, carries the refused value", format, text)
+		for _, v := range []any{err, value, *held, struct{ e httpserver.DecodeRefusalError }{*held}} {
+			if text := fmt.Sprintf(format, v); strings.Contains(text, "MARKER") {
+				t.Errorf("Sprintf(%q, %T) = %q, carries the refused value", format, v, text)
+			}
 		}
 	}
 	if text := err.Error(); strings.Contains(text, "byte") {

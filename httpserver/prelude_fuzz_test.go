@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -162,18 +163,55 @@ func checkStructDecode(t *testing.T, body []byte) {
 	}
 	lim := jsonx.Limits{MaxBytes: int(httpserver.MaxJSONBody), RefuseUnknownFields: true}
 	oracle := jsonx.Unmarshal(body, new(fuzzForm), lim)
-	switch {
-	case string(bytes.Trim(body, " \t\r\n")) == "null":
+	switch value := bytes.Trim(body, " \t\r\n"); {
+	case len(value) == 0 || string(value) == "null":
 		if !errors.Is(err, io.EOF) {
-			t.Fatalf("DecodeJSONInto of a top-level null into a struct err = %v, want io.EOF (body=%q)", err, body)
+			t.Fatalf("DecodeJSONInto of an empty body or a top-level null into a struct err = %v, want io.EOF (body=%q)", err, body)
 		}
-	case errors.Is(oracle, jsonx.ErrUnknownField):
-		if reasonOf(err) != httpserver.DecodeUnknownMember {
-			t.Fatalf("DecodeJSONInto err = %v, want reason unknown_member (body=%q)", err, body)
+	case oracle == nil:
+		if err != nil {
+			t.Fatalf("DecodeJSONInto into a struct err = %v but jsonx.Unmarshal accepts it (body=%q)", err, body)
 		}
-	case (err == nil) != (oracle == nil):
-		t.Fatalf("DecodeJSONInto into a struct err = %v but jsonx.Unmarshal = %v (body=%q)", err, oracle, body)
+	default:
+		want, offset, known := oracleRefusal(oracle, reflect.TypeFor[fuzzForm]())
+		if !known {
+			t.Fatalf("jsonx.Unmarshal = %v (%T), a class this oracle does not name (body=%q)", oracle, oracle, body)
+		}
+		re, ok := errors.AsType[*httpserver.DecodeRefusalError](err)
+		if !ok || re.Reason() != want || re.Offset() != offset {
+			t.Fatalf("DecodeJSONInto into a struct err = %v, want reason %v at %d (body=%q)", err, want, offset, body)
+		}
 	}
+}
+
+// oracleRefusal names oracle, jsonx's refusal of a body into a dst, as the
+// ballot's table does, with the offset jsonx placed it at.
+func oracleRefusal(oracle error, dst reflect.Type) (httpserver.DecodeRefusalReason, int, bool) {
+	if _, ok := errors.AsType[*jsonx.ValueError](oracle); ok {
+		if f, ok := jsonx.Fault(oracle, dst); ok {
+			return httpserver.DecodeValueRefused, int(f.Offset), true
+		}
+		return httpserver.DecodeValueRefused, -1, true
+	}
+	if le, ok := errors.AsType[*jsonx.LimitError](oracle); ok {
+		return httpserver.DecodeOverLimit, le.Offset, true
+	}
+	oe, ok := errors.AsType[*jsonx.OffsetError](oracle)
+	if !ok {
+		return 0, 0, false
+	}
+	for sentinel, reason := range map[error]httpserver.DecodeRefusalReason{
+		jsonx.ErrMalformed:    httpserver.DecodeMalformed,
+		jsonx.ErrInvalidUTF8:  httpserver.DecodeInvalidText,
+		jsonx.ErrDuplicateKey: httpserver.DecodeRepeatedMember,
+		jsonx.ErrUnknownField: httpserver.DecodeUnknownMember,
+		jsonx.ErrTrailingData: httpserver.DecodeTrailingData,
+	} {
+		if errors.Is(oe, sentinel) {
+			return reason, oe.Offset, true
+		}
+	}
+	return 0, 0, false
 }
 
 // isDocumentedDecodeError reports whether err is one of the classes

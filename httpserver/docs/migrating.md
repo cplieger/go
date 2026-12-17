@@ -8,9 +8,11 @@ This page lists, newest first, what each breaking change of httpserver changed a
 
 1. Read the refusal with `errors.AsType[*httpserver.DecodeRefusalError](err)` and switch on `Reason()`. Keep a `default` arm.
 2. Replace `errors.Is(err, httpserver.ErrTrailingData)` with `DecodeTrailingData`, and `errors.Is(err, httpserver.ErrUnknownField)` with `DecodeUnknownMember`.
-3. Replace a jsonx value checked on this error with its reason: `jsonx.ErrInvalidUTF8` with `DecodeInvalidText`, `jsonx.ErrDuplicateKey` with `DecodeRepeatedMember`, `jsonx.ErrLimit` with `DecodeOverLimit`, `jsonx.ErrMalformed` with `DecodeMalformed`, and `jsonx.ErrUnknownField` with `DecodeUnknownMember`. These checks still compile and no longer match.
+3. Replace a jsonx value checked on this error with its reason: `jsonx.ErrInvalidUTF8` with `DecodeInvalidText`, `jsonx.ErrDuplicateKey` with `DecodeRepeatedMember`, `jsonx.ErrLimit` with `DecodeOverLimit`, `jsonx.ErrMalformed` with `DecodeMalformed`, `jsonx.ErrUnknownField` with `DecodeUnknownMember`, and `jsonx.ErrNoDestination` with `DecodeNoDestination`. These checks still compile and no longer match. A `*jsonx.LimitError` read from this error is now `DecodeOverLimit` with its `Offset()`, and the refusal names no bound `Kind` or `Limit`.
 4. A value its Go type refuses is `DecodeValueRefused`. `errors.AsType[*json.UnmarshalTypeError](err)` and your own decode method's error still match through `Unwrap`.
-5. If an answer or a test used the error's text, such as `ErrTrailingData.Error()`, write your own text for the reason. The new text is httpserver's fixed text for the reason, with ` at byte N` where there is an offset.
+5. If an answer or a test used the error's text, such as `ErrTrailingData.Error()`, write your own text for the reason. The new text is httpserver's fixed text for the reason, followed by the byte offset where there is one.
+
+Because the two values are gone, a module that still names them no longer builds. A module whose dependency checks them, directly or through another module, takes this release with or after that dependency's own move, and the build holds it to that order.
 
 ## WithDirectHosts replaces WithIPLiteralHosts
 
@@ -178,7 +180,7 @@ Three other changes ask for no edit, but a test of yours may assert the old answ
 
 ## Upgrading to v3.0.0-dev.13
 
-`DecodeJSONInto` and `DecodeBody` now decode with [`jsonx`](https://pkg.go.dev/github.com/cplieger/go/jsonx/v2) instead of `encoding/json`, which replaced invalid UTF-8 and lone surrogates with U+FFFD and so handed your handler text the client never sent. Bodies that decoded before are now refused. `DecodeBody` answers each with its usual 400 `bad_request`, and `DecodeJSONInto` returns an error you match with `errors.Is`:
+`DecodeJSONInto` and `DecodeBody` now decode with [`jsonx`](https://pkg.go.dev/github.com/cplieger/go/jsonx) instead of `encoding/json`, which replaced invalid UTF-8 and lone surrogates with U+FFFD and so handed your handler text the client never sent. Bodies that decoded before are now refused. `DecodeBody` answers each with its usual 400 `bad_request`, and `DecodeJSONInto` returns an error you match with `errors.Is`:
 
 - invalid UTF-8 in a string, or an escaped lone surrogate such as `"\ud800"`: `jsonx.ErrInvalidUTF8`
 - a Unicode noncharacter, raw or escaped (U+FDD0 to U+FDEF, or any code point ending in FFFE or FFFF): `jsonx.ErrInvalidUTF8`
