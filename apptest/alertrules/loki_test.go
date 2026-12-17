@@ -291,6 +291,8 @@ func TestLokiRefusalsQuoteNoText(t *testing.T) {
 	}{
 		{"a refused push", map[string]fixtures.Answer{pushRoute: answer(t, "push-too-new.json")},
 			"alertrules: Loki push: the push answers status 400, not 204; Loki's text is not shown, as it can quote labels and lines: check the limits docs/alert-rules.md names"},
+		{"a push answered 200", map[string]fixtures.Answer{pushRoute: built(http.StatusOK, `{"n":"`+secret+`"}`)},
+			"alertrules: Loki push: the push answers status 200, not 204; Loki's text is not shown, as it can quote labels and lines: check the limits docs/alert-rules.md names"},
 		{"a refused read-back", map[string]fixtures.Answer{
 			pushRoute: answer(t, "push.json"),
 			queryRoute(`sum(count_over_time({c="x"} [1ms]))`, e.Time): leak,

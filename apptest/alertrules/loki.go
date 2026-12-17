@@ -60,12 +60,13 @@ const (
 	// lokiAnswerCap is the most answer body Push and Query read; a longer
 	// answer fails the test.
 	lokiAnswerCap = 16 << 20
-	// lokiPushBudget bounds a whole Push: the probe, the push and every
-	// read-back query.
-	lokiPushBudget = 2 * time.Minute
 	// lokiQuoteCap bounds the parse error a failure quotes.
 	lokiQuoteCap = 512
 )
+
+// lokiPushBudget bounds a whole Push: the probe, the push and every
+// read-back query.
+var lokiPushBudget = 2 * time.Minute
 
 // lokiClient sends straight to the URL, past any proxy the environment
 // names, and returns a redirect as the answer, so that no request, tenant
