@@ -108,7 +108,7 @@ func FuzzDecodeBody(f *testing.F) {
 		}
 
 		if int64(len(body)) <= httpserver.MaxJSONBody {
-			lim := jsonx.Limits{MaxBytes: int(httpserver.MaxJSONBody)}
+			lim := jsonx.Limits{MaxBytes: int(httpserver.MaxJSONBody), MaxElements: 100_000, MaxDepth: 64}
 			if oracleOK := jsonx.Unmarshal(body, new(any), lim) == nil; ok != oracleOK {
 				t.Fatalf("DecodeBody=%v but jsonx.Unmarshal=%v (body=%q)", ok, oracleOK, body)
 			}
@@ -161,11 +161,11 @@ func checkStructDecode(t *testing.T, body []byte) {
 	if int64(len(body)) > httpserver.MaxJSONBody {
 		return
 	}
-	lim := jsonx.Limits{MaxBytes: int(httpserver.MaxJSONBody), RefuseUnknownFields: true}
+	lim := jsonx.Limits{MaxBytes: int(httpserver.MaxJSONBody), MaxElements: 100_000, MaxDepth: 64, RefuseUnknownFields: true}
 	oracle := jsonx.Unmarshal(body, new(fuzzForm), lim)
 	switch value := bytes.Trim(body, " \t\r\n"); {
 	case len(value) == 0 || string(value) == "null":
-		if !errors.Is(err, io.EOF) {
+		if err != io.EOF {
 			t.Fatalf("DecodeJSONInto of an empty body or a top-level null into a struct err = %v, want io.EOF (body=%q)", err, body)
 		}
 	case oracle == nil:
@@ -194,7 +194,7 @@ func oracleRefusal(oracle error, dst reflect.Type) (httpserver.DecodeRefusalReas
 		return httpserver.DecodeValueRefused, -1, true
 	}
 	if le, ok := errors.AsType[*jsonx.LimitError](oracle); ok {
-		return httpserver.DecodeOverLimit, le.Offset, true
+		return httpserver.DecodeOverLimit, le.Offset, le.Kind == jsonx.KindDepth || le.Kind == jsonx.KindElements
 	}
 	oe, ok := errors.AsType[*jsonx.OffsetError](oracle)
 	if !ok {

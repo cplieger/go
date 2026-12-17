@@ -11,7 +11,7 @@ func TestDecodeRefusalPassesAnUnnamedErrorThrough(t *testing.T) {
 	t.Parallel()
 	unnamed := errors.New("unnamed")
 	got := decodeRefusal(unnamed, new(int))
-	if _, ok := errors.AsType[*DecodeRefusalError](got); ok || !errors.Is(got, unnamed) {
+	if !errors.Is(got, unnamed) || errors.Unwrap(got) != nil {
 		t.Errorf("decodeRefusal(unnamed) = %v (%T), want the error itself", got, got)
 	}
 }

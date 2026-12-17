@@ -67,8 +67,6 @@ func decodeInto(body string, v any) error {
 	return httpserver.DecodeJSONInto(httptest.NewRecorder(), req, v, httpserver.MaxJSONBody)
 }
 
-// One body for every refusal class jsonx/v2's Unmarshal returns under
-// DecodeJSONInto's limits, each with its offset in the body as sent.
 func TestDecodeJSONInto_namesEveryRefusal(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -80,9 +78,11 @@ func TestDecodeJSONInto_namesEveryRefusal(t *testing.T) {
 	}{
 		{func() any { return new(payload) }, "a body cut short", `{"name":"a"`, httpserver.DecodeMalformed, 11},
 		{func() any { return new(payload) }, "invalid UTF-8 in a value", "{\"name\":\"a\xffb\"}", httpserver.DecodeInvalidText, 8},
-		{func() any { return new(string) }, "invalid UTF-8 at the first byte", "\"\xff\"", httpserver.DecodeInvalidText, 0},
+		{func() any { return new(string) }, "invalid UTF-8 in a string starting at byte 0", "\"\xff\"", httpserver.DecodeInvalidText, 0},
 		{func() any { return new(map[string]string) }, "a lone surrogate in a member name", ` {"a\udfffb":"v"}`, httpserver.DecodeInvalidText, 2},
 		{func() any { return new(payload) }, "a member repeated in another case", `{"name":"a","Name":"b"}`, httpserver.DecodeRepeatedMember, 12},
+		{func() any { return new(map[int]string) }, "two spellings of one numeric map key", `{"1":"a","01":"b"}`, httpserver.DecodeRepeatedMember, 9},
+		{func() any { return new(json.RawMessage) }, "a name repeated in another case inside a self-decoding type", `{"a":1,"A":2}`, httpserver.DecodeRepeatedMember, 7},
 		{func() any { return new(payload) }, "a member no field takes", `{"name":"a","intall":true}`, httpserver.DecodeUnknownMember, 12},
 		{func() any { return new(payload) }, "data after the value", `{"name":"a"} junk`, httpserver.DecodeTrailingData, 13},
 		{func() any { return new(any) }, "nesting deeper than 64", nestedArrays(65), httpserver.DecodeOverLimit, 65},
@@ -90,6 +90,8 @@ func TestDecodeJSONInto_namesEveryRefusal(t *testing.T) {
 		{func() any { return new(payload) }, "a JSON kind its Go type refuses", `{"name":1}`, httpserver.DecodeValueRefused, 9},
 		{func() any { return new(named) }, "a refused value after whitespace and multibyte text", `  {"name":"日本","n":"x"}`, httpserver.DecodeValueRefused, 26},
 		{func() any { return new(small) }, "a number past its Go type's range", `{"n":300}`, httpserver.DecodeValueRefused, 8},
+		{func() any { return new(small) }, "an array for a number, placed after its opening bracket", `  {"n":[1]}`, httpserver.DecodeValueRefused, 8},
+		{func() any { return new(small) }, "an object for a number, placed after its opening brace", `  {"n":{"k":1}}`, httpserver.DecodeValueRefused, 8},
 		{func() any { return new(ownDecode) }, "a decode method's own error", `{}`, httpserver.DecodeValueRefused, -1},
 		{func() any { return new(ownText) }, "an UnmarshalText error", `"x"`, httpserver.DecodeValueRefused, -1},
 		{func() any { return new(ownJSONX) }, "a decode method's own jsonx refusal", `{}`, httpserver.DecodeValueRefused, -1},
@@ -142,7 +144,7 @@ func TestDecodeJSONInto_returnsTheBodysReadError(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/", nil)
 	req.Body = io.NopCloser(iotest.ErrReader(errRead))
 	err := httpserver.DecodeJSONInto(httptest.NewRecorder(), req, new(payload), httpserver.MaxJSONBody)
-	if !errors.Is(err, errRead) || reasonOf(err) != 0 {
+	if !errors.Is(err, errRead) || errors.Unwrap(err) != nil {
 		t.Errorf("DecodeJSONInto = %v, want the read error itself", err)
 	}
 }
