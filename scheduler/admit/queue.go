@@ -64,8 +64,8 @@ var (
 	// ErrUnknownJob answers an id that is not in the state a call needs;
 	// [Queue.Take] and [Queue.Wait] each name the states they accept.
 	ErrUnknownJob = errors.New("admit: unknown job")
-	// ErrShuttingDown refuses a job once the queue has shut down: [Queue.Run]'s
-	// context has ended, or Run left on a panic.
+	// ErrShuttingDown refuses a job once the queue has stopped, as it does
+	// when [Queue.Run]'s context ends or Run's worker leaves early.
 	ErrShuttingDown = errors.New("admit: queue is shutting down")
 	// ErrTimeout is the Err of a job whose deadline ended its context first.
 	// It wraps context.DeadlineExceeded; a body's own error is kept as
@@ -222,13 +222,13 @@ const (
 type Queue[J any] struct {
 	running  map[ID]*entry[J]
 	active   *entry[J]       // the job Run serves
+	first    *PanicError     // the first Moved panic a watcher caught
 	runDone  <-chan struct{} // Run's ctx.Done(), read once by Run
 	shut     chan struct{}   // closed at shutdown
 	wake     chan struct{}   // tells Run's worker the run order changed
 	pending  []*entry[J]     // reserved and published queued jobs, oldest first
 	finished []*entry[J]     // oldest first
 	notes    []View[J]       // views Moved has yet to get, oldest first
-	first    caught          // the first Moved panic a delivery for Run caught
 	idle     sync.Cond       // over mu: delivery went idle, or Run stops its watcher
 	start    string
 	cfg      Config[J]
@@ -236,7 +236,6 @@ type Queue[J any] struct {
 	mu       sync.Mutex
 	phase    phase
 	draining bool // a call is delivering notes
-	watching bool // Run's watcher is alive
 	unwatch  bool // Run tells its watcher to stop
 }
 

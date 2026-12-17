@@ -75,11 +75,11 @@ func TestAJoinLooksAgainAfterCoalesce(t *testing.T) {
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				q := newQueue(t, admit.Config[string]{Run: newBodies().run, Coalesce: func(queued string, _ bool, arriving string) bool {
-					if arriving != "late" {
+					if arriving != "late" || queued != "match" {
 						return false
 					}
-					cancel()
-					return queued == "match"
+					cancel() // only at the match, so the join's own last look decides
+					return true
 				}})
 				blocker := reserve(t, q, "blocker") // the worker waits behind it, so a published match stays queued
 				match := reserve(t, q, "match")

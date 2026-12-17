@@ -9,12 +9,12 @@ import (
 
 // Run is the queue's one worker: it runs each published job with
 // Config.Run, one at a time in reservation order, under Config.Timeout. When
-// ctx ends it shuts the queue down, and once the running body has returned
-// it returns nil at the first look under the lock that finds no view queued
-// and no delivery running; with a ctx that never ends it never returns. A
-// queue with no Config.Run, or a second Run, is refused. A panic in a body or
-// in a Moved that Run calls shuts the queue down and leaves through Run as a
-// *PanicError at that same point (docs/admit.md, "Running jobs with Run").
+// ctx ends it shuts the queue down; once its worker has stopped and a look
+// under the lock finds no view queued and no delivery running, it stops its
+// watcher, waits for it and returns nil. With a ctx that never ends it never
+// returns. A queue with no Config.Run, or a second Run, is refused. A body or
+// Moved panic that Run recovers leaves through Run at that same point, as a
+// *PanicError (docs/admit.md, "Running jobs with Run").
 func (q *Queue[J]) Run(ctx context.Context) error {
 	if q.cfg.Run == nil {
 		return errors.New("admit: Run on a queue with no Config.Run")
@@ -25,17 +25,17 @@ func (q *Queue[J]) Run(ctx context.Context) error {
 		q.mu.Unlock()
 		return errors.New("admit: Run called twice")
 	}
-	q.phase, q.runDone, q.watching = serving, runDone, true
+	q.phase, q.runDone = serving, runDone
 	q.observeLocked() // the watcher delivers what this queues
 	q.mu.Unlock()
 
 	var watcher sync.WaitGroup
-	watcher.Go(q.watch)
+	watcher.Go(func() { q.watch(&watcher) })
 	worked := false
 	defer func() {
 		if !worked { // runtime.Goexit in a body, or in a Moved on the worker
 			q.abandon()
-			q.stopWatching(&watcher)
+			_ = q.stopWatching(&watcher) // the Goexit goes on, so no panic is raised
 		}
 	}()
 	returned, v := q.work(context.WithoutCancel(ctx))
@@ -43,12 +43,12 @@ func (q *Queue[J]) Run(ctx context.Context) error {
 	if !returned {
 		q.abandon()
 	}
-	c := q.stopWatching(&watcher)
+	first := q.stopWatching(&watcher)
 	switch {
 	case !returned:
 		panic(panicError(v))
-	case c.panicked:
-		panic(panicError(c.value))
+	case first != nil:
+		panic(first)
 	}
 	return nil
 }
@@ -77,14 +77,6 @@ func panicError(v any) *PanicError { return &PanicError{value: &v} }
 
 func (*PanicError) Error() string { return "admit: a callback panicked in Run" }
 
-// caught is a panic that a delivery for Run recovered. panicked is set even
-// when value is nil, as recover answers for a panic(nil) under
-// GODEBUG=panicnil=1.
-type caught struct {
-	value    any
-	panicked bool
-}
-
 // work runs published jobs until the queue stops. When a body, or a Moved
 // the worker delivers, panics, it answers returned false and the value
 // recover observed, so that panic is over before Run raises its own.
@@ -102,30 +94,24 @@ func (q *Queue[J]) work(base context.Context) (returned bool, v any) {
 
 // stopWatching is Run's exit once its worker has stopped: at the first look
 // under the lock that finds no view queued and no delivery running, it stops
-// the watcher, waits for it and answers the first panic a delivery for Run
-// caught. A watcher that left early, by runtime.Goexit in Moved, leaves the
-// views still queued to Run's own goroutine, which delivers them the same way.
-func (q *Queue[J]) stopWatching(watcher *sync.WaitGroup) caught {
+// the watcher, waits for it and answers the first panic a watcher caught.
+func (q *Queue[J]) stopWatching(watcher *sync.WaitGroup) *PanicError {
 	q.mu.Lock()
 	for len(q.notes) > 0 || q.draining { // the delivery cutoff
-		if !q.watching && !q.draining {
-			q.draining = true
-			q.deliverLocked(true, nil)
-			continue
-		}
 		q.idle.Wait()
 	}
 	q.unwatch = true
 	q.idle.Broadcast()
-	first := q.first // no delivery for Run runs after the cutoff
+	first := q.first // no watcher delivers after the cutoff
 	q.mu.Unlock()
 	watcher.Wait()
 	return first
 }
 
-// observeLocked applies shutdown once Run's context has ended. Each call
-// that reads or changes jobs runs it first under mu, so they all see
-// shutdown at one moment; a refused second Run or Take returns before it.
+// observeLocked applies shutdown once Run's context has ended. On a queue
+// Run serves, each call that reads or changes jobs runs it first under mu,
+// so they all see shutdown at one moment; a refused second Run returns
+// before it.
 func (q *Queue[J]) observeLocked() {
 	if q.phase != serving {
 		return
@@ -294,8 +280,8 @@ func (q *Queue[J]) releaseAbort(n int, abort func()) {
 
 // releaseWorker is release for the worker's own transitions. Once the queue
 // has stopped, it hands their delivery to the watcher and only wakes it, so
-// no Moved panic on the worker follows one the watcher caught. A body's own
-// calls, such as Touch, deliver as any call does.
+// no Moved panic on these transitions follows one the watcher caught. A
+// body's own calls, such as Touch, deliver as any call does.
 func (q *Queue[J]) releaseWorker(n int) {
 	if q.phase == stopped {
 		q.idle.Broadcast()
@@ -309,8 +295,9 @@ func (q *Queue[J]) releaseWorker(n int) {
 // none is left; the caller has claimed delivery. It returns with mu held and
 // the claim cleared. Each view is taken off before Moved runs, so a view
 // Moved panics on is tried once. With capture it keeps going past a Moved
-// panic and keeps the first in q.first; without, the panic leaves with mu
-// released and the claim cleared, after abort, if set, runs under mu.
+// panic and keeps the first in q.first, as a *PanicError, so the queue holds
+// the value only behind Value; without, the panic leaves with mu released and
+// the claim cleared, after abort, if set, runs under mu.
 func (q *Queue[J]) deliverLocked(capture bool, abort func()) {
 	clean := false
 	defer func() {
@@ -332,10 +319,10 @@ func (q *Queue[J]) deliverLocked(capture bool, abort func()) {
 			q.notes = nil
 		}
 		q.mu.Unlock()
-		c := q.moved(v, capture)
+		p := q.moved(v, capture)
 		q.mu.Lock()
-		if c.panicked && !q.first.panicked {
-			q.first = c
+		if p != nil && q.first == nil {
+			q.first = p
 		}
 	}
 	q.draining = false
@@ -343,23 +330,23 @@ func (q *Queue[J]) deliverLocked(capture bool, abort func()) {
 	clean = true
 }
 
-// moved calls Moved with v. With capture it recovers a panic and answers
-// it, judged by whether Moved returned, not by the value; without, a panic
-// goes on.
-func (q *Queue[J]) moved(v View[J], capture bool) (c caught) {
+// moved calls Moved with v. With capture it recovers a panic and answers it
+// as a *PanicError, judged by whether Moved returned, not by the value, so a
+// panic(nil) under GODEBUG=panicnil=1 counts; without, a panic goes on.
+func (q *Queue[J]) moved(v View[J], capture bool) (caught *PanicError) {
 	if !capture {
 		q.cfg.Moved(v)
-		return caught{}
+		return nil
 	}
 	returned := false
 	defer func() {
 		if !returned {
-			c = caught{value: recover(), panicked: true}
+			caught = panicError(recover())
 		}
 	}()
 	q.cfg.Moved(v)
 	returned = true
-	return caught{}
+	return nil
 }
 
 // watch waits for Run's context to end, or for the queue to shut down on a
@@ -367,11 +354,14 @@ func (q *Queue[J]) moved(v View[J], capture bool) (c caught) {
 // queue. From then on it delivers for Run: every view left queued while no
 // call delivers, such as after a Moved panic, whoever queued it, until Run
 // stops it. It tries every view once and keeps the first panic it caught.
-func (q *Queue[J]) watch() {
-	defer func() { // also on runtime.Goexit in Moved, so Run delivers the rest
+// A watcher that leaves early, by runtime.Goexit in Moved, starts its
+// replacement in wg first, so one watcher runs until Run stops it.
+func (q *Queue[J]) watch(wg *sync.WaitGroup) {
+	defer func() {
 		q.mu.Lock()
-		q.watching = false
-		q.idle.Broadcast()
+		if !q.unwatch { // runtime.Goexit in Moved
+			wg.Go(func() { q.watch(wg) })
+		}
 		q.mu.Unlock()
 	}()
 	select {

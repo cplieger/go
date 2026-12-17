@@ -1,9 +1,13 @@
 package admit_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -332,7 +336,7 @@ func TestShutdownAppliesWithNoCaller(t *testing.T) {
 			v   admit.View[string]
 		}
 		waited := make(chan result, 1)
-		go func() { // reports to the test goroutine, which alone may fail the test
+		go func() { // a Fatalf here would end only this goroutine, so it reports back
 			v, err := q.Wait(t.Context(), queued.ID)
 			waited <- result{err: err, v: v}
 		}()
@@ -662,8 +666,13 @@ func TestReleaseWakesTheWorker(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		ran := running(ctx, q)
 		synctest.Wait()
-		if active, _, _ := q.Snapshot(); active == nil || active.ID != later.ID {
-			t.Errorf("Snapshot's job while Run is parked = %v, want the oldest published job", active)
+		if active, _, _ := q.Snapshot(); active == nil || active.ID != later.ID || active.State != admit.Queued {
+			t.Errorf("Snapshot's job while Run is parked = %v, want the oldest published job, queued", active)
+		}
+		select {
+		case j := <-b.started:
+			t.Fatalf("%s started past the held reservation", j)
+		default:
 		}
 		q.Release(held)
 		synctest.Wait()
@@ -714,6 +723,40 @@ func TestAPanicsBacklogWaitsForAViewAddingCall(t *testing.T) {
 		enqueue(t, q, "third")
 		if got, want := s.sequence(), []string{"second queued", "third queued"}; !slices.Equal(got, want) {
 			t.Errorf("views %v, want %v from the next view-adding call", got, want)
+		}
+	})
+}
+
+// TestRunPanicValueStaysBehindValue pins where a caught panic value sits:
+// neither the queue nor the *PanicError renders it through fmt or a log
+// handler after Run has panicked, and Value still answers it.
+func TestRunPanicValueStaysBehindValue(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const secret = "s3cret-panic-value"
+		b := newBodies("body")
+		q := newQueue(t, admit.Config[string]{Run: b.run, Moved: func(v admit.View[string]) {
+			if v.Job == "panics" && v.State == admit.Cancelled {
+				panic(secret)
+			}
+		}})
+		ctx, cancel := context.WithCancel(t.Context())
+		panicked := make(chan any, 1)
+		go func() { panicked <- recoverPanic(func() { _ = q.Run(ctx) }) }()
+		enqueue(t, q, "body")
+		<-b.started
+		enqueue(t, q, "panics")
+		cancel()
+		p := <-panicked
+		if v := panicValue(t, p); v != secret {
+			t.Fatalf("Run's PanicError holds %v, want the watcher's caught panic", v)
+		}
+		var buf bytes.Buffer
+		slog.New(slog.NewTextHandler(&buf, nil)).Error("run failed", "queue", q, "panic", p)
+		slog.New(slog.NewJSONHandler(&buf, nil)).Error("run failed", "queue", q, "panic", p)
+		for _, s := range []string{fmt.Sprintf("%v %+v %#v", q, q, q), fmt.Sprintf("%v %+v %#v", p, p, p), buf.String()} {
+			if strings.Contains(s, secret) {
+				t.Errorf("%q renders the panic value", s)
+			}
 		}
 	})
 }

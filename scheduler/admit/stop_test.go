@@ -275,22 +275,31 @@ func TestWaitOnRunsContext(t *testing.T) {
 	})
 }
 
-// TestWatcherGoexitLeavesTheRestToRun pins Run's exit when a Moved calls
-// runtime.Goexit on the watcher, as t.FailNow would: Run's own goroutine
-// delivers the views still queued, and the panic the watcher caught before
-// it left still leaves through Run.
-func TestWatcherGoexitLeavesTheRestToRun(t *testing.T) {
+// TestAWatcherGoexitHandsOver pins the watcher's hand-over when a Moved
+// calls runtime.Goexit on it, as t.FailNow would, twice: a new watcher
+// delivers the views left, so a body that waits for a later view still gets
+// it, and the panic caught before still leaves through Run.
+func TestAWatcherGoexitHandsOver(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		b := newBodies("run")
-		b.stubborn["run"] = true
+		started := make(chan struct{}, 1)
+		terminal := make(chan struct{})
 		s := &sink{}
-		q := newQueue(t, admit.Config[string]{Run: b.run, Moved: func(v admit.View[string]) {
+		q := newQueue(t, admit.Config[string]{Run: func(ctx context.Context, _ admit.ID, j string) error {
+			if j == "run" {
+				started <- struct{}{}
+				<-ctx.Done()
+				<-terminal // after's end, through Moved
+			}
+			return nil
+		}, Moved: func(v admit.View[string]) {
 			if v.State == admit.Cancelled {
 				switch v.Job {
 				case "panics":
 					panic(errBoom)
-				case "exits":
+				case "exits", "exits again":
 					runtime.Goexit()
+				case "after":
+					close(terminal)
 				}
 			}
 			s.moved(v)
@@ -299,13 +308,11 @@ func TestWatcherGoexitLeavesTheRestToRun(t *testing.T) {
 		panicked := make(chan any, 1)
 		go func() { panicked <- recoverPanic(func() { _ = q.Run(ctx) }) }()
 		enqueue(t, q, "run")
-		<-b.started
-		for _, j := range []string{"panics", "exits", "after"} {
+		<-started
+		for _, j := range []string{"panics", "exits", "exits again", "after"} {
 			enqueue(t, q, j) // shutdown ends them in this order
 		}
 		cancel()
-		synctest.Wait() // the watcher caught one panic and left on the next view
-		b.release["run"] <- nil
 		if v := panicValue(t, <-panicked); v != errBoom {
 			t.Fatalf("Run's PanicError holds %v, want the panic the watcher caught", v)
 		}
@@ -333,8 +340,13 @@ func TestAWatcherNilPanic(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				b := newBodies("body")
 				q := newQueue(t, admit.Config[string]{Run: b.run, Moved: func(v admit.View[string]) {
-					if v.Job == "panics" && v.State == admit.Cancelled {
-						panic(nil)
+					if v.State == admit.Cancelled {
+						switch v.Job {
+						case "panics":
+							panic(nil)
+						case "panics again":
+							panic(errAgain) // a later panic, which must not replace the nil one
+						}
 					}
 				}})
 				ctx, cancel := context.WithCancel(t.Context())
@@ -343,13 +355,25 @@ func TestAWatcherNilPanic(t *testing.T) {
 				enqueue(t, q, "body")
 				<-b.started
 				enqueue(t, q, "panics")
+				enqueue(t, q, "panics again")
 				cancel()
-				v := panicValue(t, <-panicked)
-				if _, isNilError := v.(*runtime.PanicNilError); (legacy && v != nil) || (!legacy && !isNilError) {
-					t.Errorf("PanicError.Value() = %#v, want what recover observed under %s", v, setting)
-				}
+				wantObserved(t, panicValue(t, <-panicked), legacy)
+			})
+			synctest.Test(t, func(t *testing.T) { // a body's panic(nil) leaves through Run too
+				q := newQueue(t, admit.Config[string]{Run: func(context.Context, admit.ID, string) error { panic(nil) }})
+				enqueue(t, q, "body")
+				wantObserved(t, panicValue(t, recoverPanic(func() { _ = q.Run(t.Context()) })), legacy)
 			})
 		})
+	}
+}
+
+// wantObserved checks a PanicError's Value for a panic(nil): nil under
+// GODEBUG=panicnil=1, else the *runtime.PanicNilError recover observed.
+func wantObserved(t *testing.T, v any, legacy bool) {
+	t.Helper()
+	if _, isNilError := v.(*runtime.PanicNilError); (legacy && v != nil) || (!legacy && !isNilError) {
+		t.Errorf("PanicError.Value() = %#v, want what recover observed for a panic(nil), legacy %v", v, legacy)
 	}
 }
 
