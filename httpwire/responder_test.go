@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/cplieger/go/errcode"
@@ -85,21 +86,29 @@ func TestTheListenerWritersAnswerWithTheAPIsWireVersion(t *testing.T) {
 	}
 }
 
-// A listener responder picks, for each refusal, the API serving the path,
-// as sent and then as cleaned, by the longest Prefix or a /.well-known/
-// row's path; a path no API serves is the catalog's, with no version.
-func TestAListenerResponderPicksTheAPIServingThePath(t *testing.T) {
-	product := documentAPI(t, "/api", documentDoc("/api"))
-	tb := documentTable("/api/admin")
+// changePasswordAPI is a document API under prefix that also serves
+// /.well-known/change-password.
+func changePasswordAPI(t *testing.T, prefix string) *httpwire.API {
+	t.Helper()
+	tb := documentTable(prefix)
 	tb.Endpoints = append(tb.Endpoints, wellKnownRow("meta.change_password", http.MethodGet, "/.well-known/change-password"))
 	bs := append(documentBindings(), bindHandler("meta.change_password", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, "{}")
 	})))
-	admin, err := httpwire.New(described(tb), bs, httpwire.WithSchema(documentDoc("/api/admin")))
+	api, err := httpwire.New(described(tb), bs, httpwire.WithSchema(documentDoc(prefix)))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
+	return api
+}
+
+// A listener responder picks, for each refusal, the API serving the path,
+// once cleaned and then as sent, by the longest Prefix or a /.well-known/
+// row's path; a path no API serves is the catalog's, with no version.
+func TestAListenerResponderPicksTheAPIServingThePath(t *testing.T) {
+	product := documentAPI(t, "/api", documentDoc("/api"))
+	admin := changePasswordAPI(t, "/api/admin")
 	pv, av := versionOf(t, product, "/api"), versionOf(t, admin, "/api/admin")
 	if pv == av {
 		t.Fatalf("both APIs answer Wire-Version %q; the test needs two", pv)
@@ -149,6 +158,89 @@ func TestAListenerResponderForNoAPI(t *testing.T) {
 				}
 			}()
 			build()
+		})
+	}
+}
+
+// On a port with a root API beside a prefixed one, a refusal carries the
+// Wire-Version of the API the decoded path belongs to once cleaned,
+// whatever order the APIs are listed in.
+func TestAListenerResponderPicksTheCleanedPathsAPI(t *testing.T) {
+	root := documentAPI(t, "", documentDoc(""))
+	b := documentAPI(t, "/b", documentDoc("/b"))
+	rv, bv := versionOf(t, root, ""), versionOf(t, b, "/b")
+	if rv == bv {
+		t.Fatalf("both APIs answer Wire-Version %q; the test needs two", rv)
+	}
+	c := root.Table().Catalog
+	for _, order := range [][]*httpwire.API{{root, b}, {b, root}} {
+		respond := httpwire.ListenerResponder(c, order...)
+		for target, want := range map[string]string{
+			"/b/jobs":      bv,
+			"/x/../b/jobs": bv,
+			"/%62/jobs":    bv,
+			"/b/../x/jobs": rv,
+			"/bee":         rv,
+			"/":            rv,
+		} {
+			t.Run(target, func(t *testing.T) {
+				rec := httptest.NewRecorder()
+				respond(rec, httptest.NewRequest(http.MethodGet, target, nil), http.StatusTeapot, httpwire.CodeNonCanonicalPath, "the path is not canonical")
+				checkListenerAnswer(t, c, rec, httpwire.CodeNonCanonicalPath, want)
+			})
+		}
+	}
+}
+
+// A refusal of a path no API serves carries no Wire-Version, whatever
+// spelling of it a writer set before.
+func TestAListenerResponderClearsAVersionNoAPIServes(t *testing.T) {
+	b := documentAPI(t, "/b", documentDoc("/b"))
+	for _, target := range []string{"/elsewhere", "/b/jobs"} {
+		t.Run(target, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			rec.Header()["wire-version"] = []string{"stale"}
+			rec.Header().Set("Wire-Version", "stale")
+			b.Responder()(rec, httptest.NewRequest(http.MethodGet, target, nil), http.StatusTeapot, httpwire.CodeHostNotAllowed, "not served")
+			var got []string
+			for k, vs := range rec.Header() {
+				if strings.EqualFold(k, "Wire-Version") {
+					got = append(got, vs...)
+				}
+			}
+			want := []string{versionOf(t, b, "/b")}
+			if target == "/elsewhere" {
+				want = nil
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("Wire-Version %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// Two APIs claiming one Prefix or one /.well-known/ path leave no API to
+// pick, so ListenerResponder panics at construction.
+func TestAListenerResponderRefusesTwoAPIsServingOnePath(t *testing.T) {
+	for name, apis := range map[string]func(*testing.T) []*httpwire.API{
+		"one Prefix": func(t *testing.T) []*httpwire.API {
+			return []*httpwire.API{documentAPI(t, "/api", documentDoc("/api")), documentAPI(t, "/api", documentDoc("/api"))}
+		},
+		"one empty Prefix": func(t *testing.T) []*httpwire.API {
+			return []*httpwire.API{documentAPI(t, "", documentDoc("")), documentAPI(t, "", documentDoc(""))}
+		},
+		"one /.well-known/ path": func(t *testing.T) []*httpwire.API {
+			return []*httpwire.API{changePasswordAPI(t, "/a"), changePasswordAPI(t, "/c")}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			list := apis(t)
+			defer func() {
+				if recover() == nil {
+					t.Error("ListenerResponder did not panic")
+				}
+			}()
+			httpwire.ListenerResponder(list[0].Table().Catalog, list...)
 		})
 	}
 }
