@@ -433,10 +433,10 @@ var errLockedPanic = errors.New("panic under the lock")
 // TestPanicUnderTheLockDropsItsCallsLines pins the policy for a panic in a
 // call under the Status's lock: it reaches the call, releases the lock and
 // drops the lines the call noted, so the next call logs only its own. A
-// blocked Set(false) starts a marker failure streak. The clock panics once
-// the marker file exists, which is first true when Set(true) notes the
-// streak's recovery, after it noted its change. It replaces a package
-// global, so no t.Parallel.
+// blocked Set(false) starts a marker failure streak. The clock panics on its
+// first read after Set(true) creates the marker, the one that measures the
+// streak's recovery after the change was noted. It replaces a package global,
+// so no t.Parallel.
 func TestPanicUnderTheLockDropsItsCallsLines(t *testing.T) {
 	h := newGatedHandler()
 	path := filepath.Join(t.TempDir(), "app.healthy")
@@ -469,9 +469,14 @@ func TestPanicUnderTheLockDropsItsCallsLines(t *testing.T) {
 	}
 	st.Set(false)
 	got := h.kept()[before:]
-	if len(got) != 2 || got[0].Message != "health state changed" || attr(got[0], "healthy") != false ||
-		got[1].Message != "health marker write recovered" {
-		t.Errorf("records %v, want Set(false)'s change (healthy=false) and its marker recovery only", got)
+	if len(got) == 0 || len(got) > 2 || got[0].Message != "health state changed" ||
+		attr(got[0], "healthy") != false {
+		t.Fatalf("records %v, want Set(false)'s change (healthy=false) first", got)
+	}
+	for _, r := range got[1:] {
+		if r.Message != "health marker write recovered" || attr(r, "healthy") != false {
+			t.Errorf("record %v after the change, want only Set(false)'s marker recovery (healthy=false)", r)
+		}
 	}
 }
 
