@@ -215,11 +215,9 @@ export function checkKeys<T extends object>(o: T, pattern: string, lo: string, h
   for (const k of globalThis.Object.keys(o)) {
     const at = `${path}.${k}`;
     const n = globalThis.BigInt(checkDecimal(checkPattern(k, pattern, at), lo, hi, at));
-    // A generated decoder never fails here: wiregen passes it only
-    // httpwire's PatternJSONInt or PatternJSONUint, one spelling per
-    // integer, checked above. The check stays for a hand-written decoder
-    // with a looser pattern, which wiregen's docs/generated-files.md
-    // (Validators module) lets build on these helpers.
+    // Generated decoders validate canonical decimal keys above, so distinct
+    // keys name distinct integers; a hand-written decoder may pass a looser
+    // pattern (wiregen docs/generated-files.md, Validators module).
     if (seen.has(n)) {
       fail(at, "names the same integer key as another member");
     }
