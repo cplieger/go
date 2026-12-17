@@ -42,10 +42,7 @@ type Status struct {
 	// mirror is written under mu, so the file follows the order of the calls.
 	mirror *marker
 	// verdict is read without mu, so a reader never waits on a writer.
-	verdict atomic.Pointer[verdict]
-	// lines holds the lines the call under mu notes; locked hands them to
-	// that call, which writes them once mu is released.
-	lines    []slog.Record
+	verdict  atomic.Pointer[verdict]
 	mu       sync.Mutex
 	draining bool
 }
@@ -101,7 +98,7 @@ func WithMarker(path string) StatusOption {
 		if path == "" {
 			panic("health: WithMarker with an empty path")
 		}
-		s.mirror = &marker{path: path, note: s.note}
+		s.mirror = &marker{path: path}
 	}
 }
 
@@ -125,12 +122,12 @@ func (s *Status) Set(ok bool) {
 // record is Set without its log calls: it records ok and returns the lines
 // for the caller to write.
 func (s *Status) record(ok bool) []slog.Record {
-	return s.locked(func() { s.set(ok) })
+	return s.locked(func() batch { return s.set(ok) })
 }
 
-func (s *Status) set(ok bool) {
+func (s *Status) set(ok bool) batch {
 	if s.draining && ok {
-		return
+		return nil
 	}
 	prev := s.verdict.Load()
 	next := &verdict{healthy: ok}
@@ -138,12 +135,14 @@ func (s *Status) set(ok bool) {
 		next.at = now()
 	}
 	s.verdict.Store(next)
+	var b batch
 	if wasHealthy := prev.isHealthy(); wasHealthy != ok {
-		s.logChange(ok)
+		s.logChange(&b, ok)
 	}
 	if s.mirror != nil {
-		s.mirror.write(ok)
+		s.mirror.write(&b, ok)
 	}
+	return b
 }
 
 // BeginDrain makes the verdict unhealthy at once and for good: every later
@@ -157,55 +156,55 @@ func (s *Status) BeginDrain() {
 	s.emit(s.locked(s.drain))
 }
 
-func (s *Status) drain() {
+func (s *Status) drain() batch {
+	var b batch
 	s.draining = true
 	wasHealthy := s.verdict.Load().isHealthy()
 	if wasHealthy {
 		s.verdict.Store(&verdict{})
-		s.logChange(false, "draining", true)
+		s.logChange(&b, false, "draining", true)
 	}
 	if s.mirror != nil {
-		s.mirror.write(false)
+		s.mirror.write(&b, false)
 	}
+	return b
 }
 
-// locked runs f under mu and returns the lines f noted, for the caller to
-// write once mu is released. A panic in f drops them with the lock.
-func (s *Status) locked(f func()) []slog.Record {
+// batch is the lines one locked call notes.
+type batch []slog.Record
+
+// locked runs f under mu and returns the lines f noted once mu is released,
+// for the caller to write. A panic in f releases mu and returns no lines.
+func (s *Status) locked(f func() batch) []slog.Record {
 	s.mu.Lock()
-	defer func() {
-		s.lines = nil
-		s.mu.Unlock()
-	}()
-	f()
-	return s.lines
+	defer s.mu.Unlock()
+	return f()
 }
 
 // logChange notes the line for a change of verdict. The healthy line
 // carries how long the service was unhealthy, which a zero Status that never
 // ran NewStatus cannot know before its first write. Caller holds mu.
-func (s *Status) logChange(healthy bool, attrs ...any) {
+func (s *Status) logChange(b *batch, healthy bool, attrs ...any) {
 	if !healthy {
 		s.unhealthySince = now()
-		s.note(slog.LevelWarn, "health state changed", append([]any{"healthy", false}, attrs...)...)
+		b.note(slog.LevelWarn, "health state changed", append([]any{"healthy", false}, attrs...)...)
 		return
 	}
 	attrs = append([]any{"healthy", true}, attrs...)
 	if !s.unhealthySince.IsZero() {
 		attrs = append(attrs, "duration", since(s.unhealthySince))
 	}
-	s.note(slog.LevelInfo, "health state changed", attrs...)
+	b.note(slog.LevelInfo, "health state changed", attrs...)
 }
 
-// note keeps a line for the call in progress, stamped now and with its
-// attributes read now. Its source is note's caller, as Logger.Log would
-// record it there. Caller holds mu.
-func (s *Status) note(level slog.Level, msg string, attrs ...any) {
+// note keeps a line for the call in progress, stamped with the time under
+// mu. Its source is note's caller, as Logger.Log would record it there.
+func (b *batch) note(level slog.Level, msg string, attrs ...any) {
 	var pcs [1]uintptr
 	runtime.Callers(2, pcs[:])
 	r := slog.NewRecord(now(), level, msg, pcs[0])
 	r.Add(attrs...)
-	s.lines = append(s.lines, r)
+	*b = append(*b, r)
 }
 
 // emit hands lines in order to the handler of the logger in effect at each
