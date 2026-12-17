@@ -4,7 +4,7 @@ This page lists, newest first, what each breaking change of httpserver changed a
 
 ## DecodeJSONInto names each refusal with DecodeRefusalError
 
-`DecodeJSONInto` returns every refusal of a body that arrived whole as a `*DecodeRefusalError`, with a `Reason()` and a byte `Offset()`, instead of a mix of httpserver's and jsonx's errors. `ErrTrailingData` and `ErrUnknownField` are gone, and no jsonx value matches the error any more. httpserver now decodes with `jsonx/v2`, and the refusal reads the same whichever jsonx major your own code pins. `*http.MaxBytesError`, `io.EOF` and a read error of the body are unchanged. If your code reads these errors:
+`DecodeJSONInto` returns every refusal of a body that arrived whole as a `*DecodeRefusalError`, with a `Reason()` and a byte `Offset()`, instead of a mix of httpserver's and jsonx's errors. `ErrTrailingData` and `ErrUnknownField` are gone, and apart from an error the type's own decode method returned, no jsonx value matches the error any more. httpserver now decodes with `jsonx/v2`, and the refusal reads the same whichever jsonx major your own code pins. `*http.MaxBytesError`, `io.EOF` and a read error of the body are unchanged. If your code reads these errors:
 
 1. Read the refusal with `errors.AsType[*httpserver.DecodeRefusalError](err)` and switch on `Reason()`. Keep a `default` arm.
 2. Replace `errors.Is(err, httpserver.ErrTrailingData)` with `DecodeTrailingData`, and `errors.Is(err, httpserver.ErrUnknownField)` with `DecodeUnknownMember`.
