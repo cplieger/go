@@ -2,6 +2,11 @@
 
 This page lists, newest first, each change of ssrf that asks you to edit your code, and the edits. To find the steps between your pin and the new one, run `git diff ssrf/<your version>..ssrf/<new version> -- ssrf/docs/migrating.md` in a clone of cplieger/go, such as `git diff ssrf/v2.0.0-dev.9..ssrf/v2.0.0-dev.12 -- ssrf/docs/migrating.md`, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## SafeRoundTripper checks every request scheme
+
+1. `SafeRoundTripper(opts...)` is a new constructor. It takes the `SafeTransport` options and returns an `http.RoundTripper`. Under `WithURLPolicy` it checks every request's URL against the policy before net/http sees it, whatever the scheme. A request whose scheme the policy does not allow, such as `ftp://`, then fails with an `*ssrf.Error` of `KindBadScheme` in place of net/http's `unsupported protocol scheme` error. A round tripper that checked the scheme in front of `SafeTransport` goes: pass the same options to `SafeRoundTripper` instead.
+2. `SafeTransport` is unchanged. Code that changes fields on its transport, registers a protocol or calls `NewClientConn` keeps using it, because the transport behind `SafeRoundTripper` cannot be reached.
+
 ## Followed redirect hops carry no Referer
 
 1. `SafeRedirectPolicy` and `URLPolicy.RedirectPolicy` delete the `Referer` header from each hop they follow, after your `next` function runs. net/http filled it with the previous URL, path and query included. A server that read `Referer` on a redirected request no longer receives it, and a `next` that set it no longer sends it. Code that deleted it in its own `next` can drop that line.

@@ -1,6 +1,8 @@
 package ssrf_test
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -26,6 +28,22 @@ func ExampleSafeRedirectPolicy() {
 		CheckRedirect: ssrf.SafeRedirectPolicy(nil),
 	}
 	_ = client // use client for outbound requests
+}
+
+func ExampleSafeRoundTripper() {
+	policy := ssrf.NewURLPolicy()
+	client := &http.Client{
+		Transport:     ssrf.SafeRoundTripper(ssrf.WithURLPolicy(policy)),
+		CheckRedirect: policy.RedirectPolicy(nil),
+	}
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "ftp://example.com/data.json", http.NoBody)
+	if err != nil {
+		panic(err)
+	}
+	_, err = client.Do(req)
+	refusal, ok := errors.AsType[*ssrf.Error](err)
+	fmt.Println(ok && refusal.Kind == ssrf.KindBadScheme)
+	// Output: true
 }
 
 func ExampleURLPolicy() {

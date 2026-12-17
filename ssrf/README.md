@@ -68,7 +68,7 @@ if ssrf.IsPublicAddr(netip.MustParseAddr("8.8.8.8")) {
 ## API
 
 - Validation: `ValidateURL`, `IsPublicHost`, `IsPublicAddr`, and `URLPolicy` with `NewURLPolicy` and its `Validate` and `WithLogger` methods.
-- Transport: `SafeTransport` with the options `WithAllowedPorts`, `WithAddressPolicy`, `WithResolver`, `WithDialer`, `WithLogger` and `WithURLPolicy`, and the `TransportOption`, `AddressPolicy` and `Resolver` types.
+- Transport: `SafeTransport` and `SafeRoundTripper` with the options `WithAllowedPorts`, `WithAddressPolicy`, `WithResolver`, `WithDialer`, `WithLogger` and `WithURLPolicy`, and the `TransportOption`, `AddressPolicy` and `Resolver` types.
 - Proxy: the transport options `WithProxy`, `WithProxyTLS` and `WithFixedHosts`, the `CheckProxyURL` function, and the `ProxyError` type with its `ProxyReason` constants.
 - Redirects: `SafeRedirectPolicy` and `URLPolicy.RedirectPolicy`, which check every hop, again after your `next` function, send it without a `Referer` header and refuse the 10th redirect.
 - Errors: `Error`, with its `Kind` and `Msg` fields, its `Host()`, `Value()` and `Unwrap()` accessors and the `NewError` constructor, and the `ErrorKind` constants, whose `String` is a log line's `reason` label.
@@ -83,7 +83,7 @@ The host check accepts an IP address without a zone suffix such as `%eth0`, or a
 
 ## Ports, redirects and logging
 
-`SafeTransport` connects to port 443 only, unless you list other ports with `WithAllowedPorts`, which replaces the default. No option allows every port. The transport reads no proxy settings, so without `WithProxy` it ignores `HTTP_PROXY` and `HTTPS_PROXY`. The redirect policies refuse a hop with the hop's own `Kind`, such as `KindBadScheme`, check it again after your `next` function, and delete the `Referer` header net/http sets on it, which holds the previous URL. `WithURLPolicy(policy)` makes the transport check the URL of every `http` and `https` request against the policy, the first request and a request that reuses an HTTP/2 connection included, before a proxy is asked or a connection opened. net/http refuses any other scheme with its own error.
+`SafeTransport` connects to port 443 only, unless you list other ports with `WithAllowedPorts`, which replaces the default. No option allows every port. The transport reads no proxy settings, so without `WithProxy` it ignores `HTTP_PROXY` and `HTTPS_PROXY`. The redirect policies refuse a hop with the hop's own `Kind`, such as `KindBadScheme`, check it again after your `next` function, and delete the `Referer` header net/http sets on it, which holds the previous URL. `WithURLPolicy(policy)` makes the transport check the URL of every `http` and `https` request against the policy, the first request and a request that reuses an HTTP/2 connection included, before a proxy is asked or a connection opened. On `SafeTransport` net/http refuses any other scheme with its own error. `SafeRoundTripper` takes the same options and refuses every scheme the policy does not allow with `KindBadScheme`, because it checks the request before net/http sees it.
 
 A transport whose `Protocols` enable unencrypted HTTP/2 without HTTP/1 refuses every connection with `KindProtocolsRefused`. `Clone` is unsupported, so call `SafeTransport` again with the same options to get a second transport.
 
