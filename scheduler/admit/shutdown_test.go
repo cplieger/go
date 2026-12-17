@@ -67,10 +67,15 @@ func TestAdmissionLooksAgainAfterTheCallbacks(t *testing.T) {
 
 // TestWaitAppliesShutdownItself pins Wait's first look: a Wait that comes
 // right after Run's context ends, before Run's watcher, applies shutdown
-// itself, so a queued job that shutdown ends, with none kept, is unknown.
-// The Wait and the watcher race; the case runs in fresh bubbles.
+// itself, so a queued job that shutdown ends, with none kept, is unknown. A
+// Wait that skipped its look would find the job queued and answer its
+// cancelled view. With one P, the watcher that cancel wakes cannot run until
+// the test's goroutine blocks, so the Wait looks first unless the runtime
+// preempts it in between; the case runs in fresh bubbles for that.
 func TestWaitAppliesShutdownItself(t *testing.T) {
-	for range 32 {
+	procs := runtime.GOMAXPROCS(1)
+	t.Cleanup(func() { runtime.GOMAXPROCS(procs) })
+	for range 8 {
 		synctest.Test(t, func(t *testing.T) {
 			b := newBodies("run")
 			q := newQueue(t, admit.Config[string]{Run: b.run})
@@ -146,6 +151,92 @@ func TestADrainerHeldAcrossShutdown(t *testing.T) {
 		}
 		if most != 1 {
 			t.Errorf("%d deliveries ran at once, want one", most)
+		}
+	})
+}
+
+// TestADrainerHeldOnTheLastView pins the delivery cutoff's wait for a
+// delivery in progress: an app's call held in Moved on the last queued view,
+// when shutdown has no job to end, still holds Run, which finds no view
+// queued when it first looks.
+func TestADrainerHeldOnTheLastView(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		gate := make(chan struct{})
+		q := newQueue(t, admit.Config[string]{Run: func(context.Context, admit.ID, string) error { return nil }, Moved: func(v admit.View[string]) {
+			if v.State == admit.Cancelled {
+				<-gate
+			}
+		}})
+		reserve(t, q, "hidden") // the worker waits behind it, and shutdown keeps it
+		ctx, cancel := context.WithCancel(t.Context())
+		ran := running(ctx, q)
+		queued := enqueue(t, q, "queued")
+		cancelled := make(chan struct{})
+		go func() {
+			q.Cancel(queued.ID)
+			close(cancelled)
+		}()
+		synctest.Wait() // Cancel's call holds the last view in Moved
+		cancel()
+		synctest.Wait()
+		select {
+		case err := <-ran:
+			t.Fatalf("Run returned %v while an app's call held the last view", err)
+		default:
+		}
+		close(gate)
+		<-cancelled
+		if err := <-ran; err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+// TestADrainerPanicLeavesItsBacklog pins delivery ownership after an app's
+// Moved panics at shutdown with views still queued behind it: the call that
+// delivered gets the panic, Run's watcher delivers the rest, and Run returns
+// nil, since the panic was the call's, not Run's.
+func TestADrainerPanicLeavesItsBacklog(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := newBodies("run")
+		gate := make(chan struct{})
+		var mu sync.Mutex
+		var got []string
+		q := newQueue(t, admit.Config[string]{Run: b.run, Moved: func(v admit.View[string]) {
+			mu.Lock()
+			got = append(got, v.Job+" "+stateName(v.State))
+			n := len(got)
+			mu.Unlock()
+			if n == 4 { // queued's Touch view
+				<-gate
+				panic("moved")
+			}
+		}})
+		ctx, cancel := context.WithCancel(t.Context())
+		ran := running(ctx, q)
+		enqueue(t, q, "run")
+		<-b.started
+		queued := enqueue(t, q, "queued")
+		recovered := make(chan any, 1)
+		go func() {
+			defer func() { recovered <- recover() }()
+			q.Touch(queued.ID)
+		}()
+		synctest.Wait()
+		cancel()
+		synctest.Wait() // shutdown's two views wait behind the held one
+		close(gate)
+		if r := <-recovered; r != "moved" {
+			t.Errorf("Touch's caller recovered %v, want its Moved panic", r)
+		}
+		if err := <-ran; err != nil {
+			t.Fatalf("Run = %v, want nil", err)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		want := []string{"run queued", "run running", "queued queued", "queued queued", "queued cancelled", "run cancelled"}
+		if !slices.Equal(got, want) {
+			t.Errorf("views %v, want %v", got, want)
 		}
 	})
 }
