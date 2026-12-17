@@ -166,7 +166,7 @@ func FuzzInt(f *testing.F) {
 // input: the parsed duration when it parses, else the fallback.
 func FuzzDuration(f *testing.F) {
 	silenceWarns(f)
-	for _, s := range []string{"", "30s", "-1h", "1h30m", "30", "s", "999999h", "\t5m\n"} {
+	for _, s := range []string{"", "30s", "-1h", "1h30m", "30", "s", "999999h", "\t5m\n", "+0", "-0"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, v string) {
@@ -275,7 +275,7 @@ func FuzzIntStrict(f *testing.F) {
 // durations.
 func FuzzDurationStrict(f *testing.F) {
 	silenceWarns(f)
-	for _, s := range []string{"", "30s", "-1h", "1h30m", "30", "s", "999999h", "\t5m\n"} {
+	for _, s := range []string{"", "30s", "-1h", "1h30m", "30", "s", "999999h", "\t5m\n", "+0", "-0"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, v string) {

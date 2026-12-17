@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -184,6 +185,10 @@ func TestNoInputReachesAnyDiagnostic(t *testing.T) {
 			switch tc.want {
 			case anError:
 				assertErrorOmits(t, err, canary)
+				if name == "a too large file, KEY set beside it" {
+					// The file's measured size is a value read too.
+					assertErrorOmits(t, err, strconv.Itoa(len(files["big"].Data)))
+				}
 			case aPanic:
 				if recovered == nil {
 					t.Fatal("no panic")

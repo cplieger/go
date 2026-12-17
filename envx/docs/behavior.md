@@ -4,7 +4,7 @@ This page lists the guarantees envx gives a caller, for a developer deciding how
 
 ## Keys
 
-Every getter takes the variable as a `Key`, and a `Key` names something a developer wrote. `envx.K("APP_LISTEN")` takes only a Go constant. Its parameter type is unexported, so a `string` variable does not convert to it. `Key.String` returns the name, for an app's own log line.
+Every getter takes the variable as a `Key`, and a `Key` names something a developer wrote. `envx.K("APP_LISTEN")` takes only a Go constant. Its parameter type is unexported, so a `string` variable does not convert to it in a direct call. A generic adapter or reflection can still pass one, so the constant-only rule for `K` and `KeyOf` holds where your Go gate checks that each is a direct call with a constant first argument. `Key.String` returns the name, for an app's own log line.
 
 `envx.KeyOf(prefix, name)` takes a constant prefix and a name from configuration, such as one secret per configured provider, as in `envx.KeyOf("SECRET_", strings.ToUpper(provider))`. The name must be 1 to 32 bytes of `[A-Za-z0-9_]`, and the whole key a variable name. Otherwise `KeyOf` returns an error that holds neither the prefix nor the name. So every error, panic and log line names code or a short, bounded configuration name, never a value read at run time.
 
@@ -20,12 +20,12 @@ The value of a variable never causes a panic. Only the name can, and the name co
 
 ## Values
 
-- Empty equals unset. Compose files and CI matrices often write `KEY=` for a setting left blank, and every getter treats that as absent. Use `os.LookupEnv` when the difference matters. The blank values envx reports on its own are a blank `KEY_FILE` and a secret with no visible character, both described under [Secrets](#secrets).
+- Empty equals unset, except in the secret calls. Compose files and CI matrices often write `KEY=` for a setting left blank, and every other getter treats that as absent. Use `os.LookupEnv` when the difference matters. A secret call reads only both variables unset as absent: a blank `KEY_FILE`, an empty `KEY` beside an unset `KEY_FILE` and a secret with no visible character are errors, described under [Secrets](#secrets).
 - `String` returns the value, empty when the variable is unset. It takes no default, so there is no argument order to get wrong. Compose the default with `cmp.Or(envx.String(envx.K("APP_NAME")), "default")`. It does not trim, because whitespace can matter in a free-form string, so a whitespace-only value counts as set.
 - `Bool`, `Int` and `Duration` take a default whose type differs from the key's, so a swapped call does not compile.
 - `Bool` accepts `true`, `1`, `yes`, `on`, `false`, `0`, `no` and `off`, in any letter case, after trimming surrounding whitespace.
 - `Int` parses the trimmed value with `strconv.Atoi`.
-- `Duration` parses the trimmed value with `time.ParseDuration`, so `30s`, `6h` and `1h30m` work. A bare number without a unit is rejected, because `30` means seconds in one tool and minutes in another; `0` alone is accepted, as `time.ParseDuration` accepts it.
+- `Duration` parses the trimmed value with `time.ParseDuration`, so `30s`, `6h` and `1h30m` work. A bare number without a unit is rejected, because `30` means seconds in one tool and minutes in another; `0`, `+0` and `-0` are accepted as zero, as `time.ParseDuration` accepts them.
 
 ## Malformed values
 
@@ -87,7 +87,7 @@ Each error ends with its fix, naming the variables the operator changes and only
 | Blank `KEY_FILE` | `ErrBlankSecretFilePath` | `secret KEY from KEY_FILE: secret file path is blank; set KEY_FILE to the secret file's path, or unset it to use KEY` |
 | Unclean path | `ErrSecretFilePathRejected` | `secret KEY from KEY_FILE: secret file path rejected (must be clean and contain no ".." path component); set KEY_FILE to a clean path` |
 | Open, stat, read or close refused, or not a regular file | `ErrSecretFileUnreadable` | `secret KEY from KEY_FILE: secret file could not be read: open: permission denied; point KEY_FILE at a readable regular file` |
-| Over the cap | `ErrSecretFileTooLarge` | `secret KEY from KEY_FILE: secret file is N bytes, exceeds 1048576 byte limit; point KEY_FILE at the secret's own file` |
+| Over the cap | `ErrSecretFileTooLarge` | `secret KEY from KEY_FILE: secret file exceeds the 1048576 byte limit; point KEY_FILE at the secret's own file` |
 | Grew past the cap | `ErrSecretFileGrew` | `secret KEY from KEY_FILE: secret file grew past the 1048576 byte limit during read; point KEY_FILE at a file nothing is writing to` |
 | Blank file | `ErrBlankSecret` | `secret KEY from KEY_FILE: secret file is blank (no visible character); point KEY_FILE at a file holding the secret` |
 | Blank `KEY` | `ErrBlankSecret` | `secret KEY: secret is blank (no visible character); set KEY to the secret, or KEY_FILE to its file's path` |
@@ -153,7 +153,7 @@ envx logs two events, through `slog.Default()`. Each message is the event name, 
 | Event | Level | Fields | When |
 | --- | --- | --- | --- |
 | `envx.value.malformed` | WARN | `key`, `reason` | `Bool`, `Int` or `Duration` read a malformed value and returned the default |
-| `envx.secret.key_ignored` | WARN | `key`, `file_key` | A secret call found `KEY` and `KEY_FILE` both non-empty and reads the file instead, once per call, before the file is checked |
+| `envx.secret.key_ignored` | WARN | `key`, `file_key` | A secret call found `KEY` and `KEY_FILE` both set, empty values included, and reads the file instead, once per call, before the file is checked. Under `FileOnly` a non-empty `KEY` is refused first, so only an empty one gets here |
 
 ## State
 

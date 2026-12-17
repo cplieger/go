@@ -190,7 +190,7 @@ func TestSecret_failure_classes_are_nameable(t *testing.T) {
 		"an oversized file is its own class": {
 			path: big,
 			want: ErrSecretFileTooLarge,
-			text: fmt.Sprintf("secret file is %d bytes, exceeds %d byte limit", MaxSecretFileBytes+1, MaxSecretFileBytes),
+			text: fmt.Sprintf("secret file exceeds the %d byte limit", MaxSecretFileBytes),
 		},
 		"blank content keeps its own sentinel": {
 			path: blank,

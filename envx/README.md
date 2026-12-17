@@ -11,7 +11,7 @@ It replaces the `os.Getenv`, `strconv` and `KEY_FILE` code a service otherwise w
 envx is built for Go services in containers, configured by compose or Kubernetes through variables and mounted secret files.
 
 - `Bool`, `Int` and `Duration` return your default for an unset, empty or malformed value. A malformed one also logs a warning through `slog.Default()` naming the variable and the form it wants. It never names the value, which could be a secret set on the wrong variable.
-- Keys come from code, as `envx.K("APP_LISTEN")`, so no error or log line names data. A name no variable can have, such as `APP LISTEN`, panics where the key is made. Otherwise the getter would return its default forever.
+- Keys come from code, as `envx.K("APP_LISTEN")`, or from a constant prefix and a configuration name of at most 32 bytes, through `envx.KeyOf`, so no error or log line names data. A name no variable can have, such as `APP LISTEN`, panics where the key is made. Otherwise the getter would return its default forever.
 - `Require` returns a typed error, so startup can report every missing variable at once.
 - `Secret` takes the file `KEY_FILE` names over `KEY` when both are set, and logs a warning that `KEY` was ignored. It refuses a blank `KEY_FILE` and a secret with no visible character, and caps the file at 1 MiB. It returns the value as a `masked.Secret`, which no error, log line, JSON body or debug dump shows. Each error names the variable and the fix, never the file path.
 - `OptionalSecret` reads a secret a deployment may leave out, and `FileOnly()` reads one from `KEY_FILE` alone, refusing a `KEY` set in the environment.
@@ -69,7 +69,7 @@ if err != nil { // an unreadable APP_WEBHOOK_FILE is an error, never absence
 	slog.Error("startup", "error", err)
 	os.Exit(1)
 }
-// A set APP_SIGNING_KEY fails, telling the operator to use APP_SIGNING_KEY_FILE.
+// A non-empty APP_SIGNING_KEY fails, telling the operator to use APP_SIGNING_KEY_FILE.
 signingKey, err := envx.Secret(envx.K("APP_SIGNING_KEY"), envx.FileOnly())
 if err != nil {
 	slog.Error("startup", "error", err)

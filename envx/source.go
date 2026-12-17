@@ -8,15 +8,13 @@ import (
 )
 
 // Source reads environment variables and secret files through an injected
-// environment, so a run(os.Args, os.LookupEnv) test seam keeps every getter
-// and the secret calls, as envx.Source{Lookup: lookupenv}. The zero Source
-// reads the process environment and the operating system's files, and every
-// package-level function is its method. A panic in Lookup, Open, a method of
-// the file or FileInfo they return, or an Is, As or Unwrap method of their errors
-// is recovered and raised again as envx's own fixed text naming the
-// callback, such as "envx: Source.Open panicked", so the payload, which can
-// hold a value, is never printed; the crash output then lacks the callback's
-// own stack. [ErrSecretFileUnreadable] says what envx keeps of those errors.
+// environment, as envx.Source{Lookup: lookupenv} in a run(os.Args,
+// os.LookupEnv) test seam. The package-level getters and secret calls use the
+// zero Source: the process environment and the operating system's files. A
+// panic in Lookup, Open, a file or FileInfo method, or an error's Is, As or
+// Unwrap is raised again as fixed text naming the callback, such as "envx:
+// Source.Open panicked", never its payload, so the crash lacks the callback's
+// stack. [ErrSecretFileUnreadable] says what envx keeps of their errors.
 type Source struct {
 	// Lookup returns the named variable's value and whether it is present, as
 	// os.LookupEnv does; a value with ok false panics. nil means os.LookupEnv.

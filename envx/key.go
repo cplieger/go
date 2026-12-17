@@ -7,15 +7,18 @@ import (
 
 // Key is the name of an environment variable, such as "APP_LISTEN", never its
 // value. Its name comes from code, through [K], or from a constant prefix and
-// a short configuration name, through [KeyOf], so every error, panic and log
-// that names a Key names something a developer wrote. The zero Key panics on
-// use.
+// a configuration name of at most 32 bytes, through [KeyOf], so every error,
+// panic and log that names a Key names something a developer wrote or that
+// bounded name. The zero Key panics on use.
 type Key struct {
 	name string
 }
 
-// keyName is K's parameter type. It is unexported, so only an untyped
-// constant converts to it: K(os.Getenv("X")) does not compile.
+// keyName is K's parameter type. It is unexported, so in a direct call only
+// an untyped constant converts to it: K(os.Getenv("X")) does not compile. A
+// generic adapter or reflection can still pass a string, so the rule that
+// K and KeyOf take a constant first argument holds where the consumer's Go
+// gate checks that each is a direct call with one.
 type keyName string
 
 // K returns the Key named name, a Go constant:

@@ -67,7 +67,8 @@ const MaxSecretFileBytes = 1 << 20
 // error text.
 var (
 	// ErrBlankSecretFilePath means KEY_FILE was present but empty or
-	// whitespace only, whatever KEY holds.
+	// whitespace only, whatever KEY holds, except that a FileOnly read refuses
+	// a non-empty KEY first.
 	ErrBlankSecretFilePath = errors.New("envx: secret file path is blank")
 	// ErrSecretFilePathRejected means KEY_FILE was not clean or had a ".."
 	// component.
@@ -253,7 +254,7 @@ func (s Source) readSecretFile(r secretRead, path string) (data []byte, err erro
 	guard("the secret file's Size", func() { size = info.Size() })
 	if size > MaxSecretFileBytes {
 		return nil, r.fail(ErrSecretFileTooLarge,
-			"secret file is "+strconv.FormatInt(size, 10)+" bytes, exceeds "+strconv.Itoa(MaxSecretFileBytes)+" byte limit",
+			"secret file exceeds the "+strconv.Itoa(MaxSecretFileBytes)+" byte limit",
 			r.pointFile("the secret's own file"))
 	}
 	guard("the secret file's Read", func() { data, err = io.ReadAll(io.LimitReader(f, MaxSecretFileBytes+1)) })
