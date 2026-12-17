@@ -36,7 +36,9 @@ func (p poster) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if p.stale != "" && inm != "" {
 		tag = p.stale
 	}
-	if p.always304 || !p.ignoreINM && tag != "" && httpserver.IfNoneMatch(conditions, tag) {
+	// IfNoneMatch takes the strong form of the current tag, as binder.md
+	// tells a Conditional handler.
+	if p.always304 || !p.ignoreINM && tag != "" && httpserver.IfNoneMatch(conditions, strings.TrimPrefix(tag, "W/")) {
 		if tag != "" && !p.bare304 {
 			set("ETag", tag)
 		}
@@ -105,6 +107,23 @@ func TestContractPassesAConditionalRowThatFollowsItsRule(t *testing.T) {
 	}
 }
 
+// A weak current tag matches by weak comparison (RFC 9110 section
+// 8.8.3.2): a request naming it weak or strong is answered 304, and
+// Contract passes that 304.
+func TestContractPassesAWeakETagsNotModified(t *testing.T) {
+	api := conditionalAPI(t, poster{etag: `W/"v1"`, media: "image/webp"})
+	cases := []httpwiretest.Case{{Row: "poster.get", Request: request(t, http.MethodGet, "/api/poster", "")}}
+	for _, inm := range []string{`W/"v1"`, `"v1"`, `"v0", W/"v1"`} {
+		req := request(t, http.MethodGet, "/api/poster", "")
+		req.Header.Set("If-None-Match", inm)
+		cases = append(cases, httpwiretest.Case{Row: "poster.get", Request: req})
+	}
+	r := record(t, func(tb testing.TB) { httpwiretest.Contract(tb, api, cases) })
+	for _, s := range r.failures {
+		t.Errorf("Contract failed a correct answer: %s", s)
+	}
+}
+
 // Contract reads a field under any key naming it, as a client does: a
 // producer's lowercase ETag and Content-Type, and a request's lowercase
 // If-None-Match.
@@ -138,6 +157,9 @@ func TestContractFailsAConditionalRowOffItsRule(t *testing.T) {
 			p: poster{etag: `"v2"`, stale: `"v1"`, media: "image/webp"}, ifNoneMatch: `"v1"`, want: []string{"304", `"v2"`},
 		},
 		"a 304 without the 200's ETag": {p: poster{etag: `"v1"`, media: "image/webp", bare304: true}, want: []string{"304 with no ETag", `"v1"`}},
+		"a 304 whose weak validator is stale": {
+			p: poster{etag: `W/"v2"`, stale: `W/"v1"`, media: "image/webp"}, ifNoneMatch: `W/"v1"`, want: []string{"304", `W/"v2"`},
+		},
 		"a 304 on a row that is not Conditional": {
 			p: poster{always304: true}, row: "poster.plain", path: "/api/plain", ifNoneMatch: `"v1"`, want: []string{"304", "not Conditional"},
 		},

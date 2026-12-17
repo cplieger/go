@@ -278,9 +278,11 @@ func (c *checker) validator(r *http.Request, a answer) {
 		return
 	}
 	// httpserver.IfNoneMatch reads the canonical key, so it is handed every
-	// value the request holds under any spelling there.
+	// value the request holds under any spelling there. It compares weakly
+	// against a strong tag, so a weak current tag goes without its W/, which
+	// weak comparison ignores on both sides (RFC 9110 section 8.8.3.2).
 	inm := fieldValues(r.Header, headerIfNoneMatch)
-	if etag := fieldValue(current.Result().Header, "ETag"); !httpserver.IfNoneMatch(http.Header{headerIfNoneMatch: inm}, etag) {
+	if etag := fieldValue(current.Result().Header, "ETag"); !httpserver.IfNoneMatch(http.Header{headerIfNoneMatch: inm}, strings.TrimPrefix(etag, "W/")) {
 		a.fail("a 304 to If-None-Match %s, which does not match the current ETag %s", strings.Join(inm, ", "), etag)
 	}
 	for _, name := range []string{"ETag", "Cache-Control", "Vary", "Expires"} {
