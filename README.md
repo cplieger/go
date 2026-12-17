@@ -31,7 +31,7 @@ Nothing here imports a cplieger repository outside this one.
 | Module | What it does |
 | --- | --- |
 | [`httpclient`](httpclient) | Makes your Go HTTP calls survive flaky servers, with retries, backoff and Retry-After built in. |
-| [`proxyrule`](proxyrule) | Tells your Go app whether a forward proxy URL from a setting is one `net/http` can dial, refusing it with a fixed word that never quotes the value, and which 5xx answer may change on a retry. |
+| [`proxyrule`](proxyrule) | Checks a forward proxy URL from a setting against what `net/http` can dial, and tells which 5xx answer to `CONNECT` a retry may change. |
 | [`callgate`](callgate) | Sends every call your Go app makes to an upstream service through one gate that refuses calls while a rate limit holds, stops sending a refused credential, caps your writes and tells you whether a failed write may have run, and answers its refusals to your API's clients through httpwire, from its callwire package. |
 | [`httpcache`](httpcache) | Makes your Go client's repeated GET requests cost less: when the server answers `304 Not Modified`, the answer comes from memory. |
 | [`httpserver`](httpserver) | Hardens your Go `net/http` server with access logging, security headers, a client IP that cannot be spoofed and graceful shutdown, and serves a single-page app under a strict Content-Security-Policy. |

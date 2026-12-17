@@ -7,22 +7,22 @@ import "strconv"
 type Reason int
 
 const (
-	// NoScheme means the value has no scheme:// prefix, such as a bare
-	// host:port, or the URL has no scheme.
+	// NoScheme means the value holds no "://", such as a bare host:port.
 	NoScheme Reason = iota + 1
 	// Unparsable means url.Parse refuses the value.
 	Unparsable
 	// UnsupportedScheme means the scheme is not http, https, socks5 or
-	// socks5h.
+	// socks5h, an empty one included.
 	UnsupportedScheme
 	// NoHost means the URL has no host.
 	NoHost
-	// BadHost means the host is neither an IP literal, a zoned one included,
-	// nor a name of 1 to 63 byte labels of letters, digits, hyphens and
-	// underscores, none hyphen-bounded, at most 253 bytes after one trailing
-	// dot, whose last label is not a number (WHATWG URL's "ends in a number").
+	// BadHost means the host is neither an IPv4 address, an IPv6 address in
+	// brackets (a zone allowed), nor a name of 1 to 63 byte labels of letters,
+	// digits, hyphens and underscores, none hyphen-bounded, at most 253 bytes
+	// besides one trailing dot, whose last label is not a number (WHATWG
+	// URL's "ends in a number").
 	BadHost
-	// BadPort means the port is outside 1-65535.
+	// BadPort means the port is not a decimal number in 1-65535.
 	BadPort
 	// HasPath means the URL has a path other than "/", or an opaque part.
 	HasPath

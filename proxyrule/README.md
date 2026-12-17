@@ -8,7 +8,7 @@ It replaces a hand-written check next to the code that reads a proxy setting. It
 
 ## Why use it
 
-- It applies one grammar to `http`, `https`, `socks5` and `socks5h` URLs. The host is an IP literal or a DNS name, the port is 1 to 65535, and the URL has no path but `/`.
+- It applies one grammar to `http`, `https`, `socks5` and `socks5h` URLs. The host is an IP address or a DNS name, the port is optional and 1 to 65535 when given, and the URL has no path but `/`.
 - A refusal is an `*Error` whose `Reason` is one of ten fixed words, such as `no_scheme`. It holds no part of the value, so you can log it as it is.
 - The scheme is compared ASCII case-insensitively, so a URL you build gets the answer its parsed form gets.
 - It refuses an `http` or `https` login that RFC 7617 forbids, and a `socks5` login SOCKS5 cannot send (RFC 1929).
@@ -24,26 +24,28 @@ go get github.com/cplieger/go/proxyrule@latest
 
 ## Usage
 
-Check a setting before you build the transport:
+Check a setting before you build the transport, and leave an unset one to mean no proxy:
 
 ```go
-u, err := proxyrule.ParseURL(os.Getenv("HTTPS_PROXY"))
-if err != nil {
-	// err reads "invalid proxy URL: <word>" and never holds the value.
-	return fmt.Errorf("HTTPS_PROXY: %w", err)
+if raw := os.Getenv("HTTPS_PROXY"); raw != "" {
+	u, err := proxyrule.ParseURL(raw)
+	if err != nil {
+		// err reads "invalid proxy URL: <word>" and never holds the value.
+		return fmt.Errorf("HTTPS_PROXY: %w", err)
+	}
+	transport.Proxy = http.ProxyURL(u)
 }
-transport.Proxy = http.ProxyURL(u)
 ```
 
 Switch on the reason to tell the user what to fix:
 
 ```go
 if pe, ok := errors.AsType[*proxyrule.Error](err); ok && pe.Reason == proxyrule.NoScheme {
-	// A bare host:port: the setting needs "http://" in front.
+	// A bare host:port: the setting needs the proxy's scheme, such as "http://" or "socks5://", in front.
 }
 ```
 
-Check a URL your code builds, with a login from a secret store:
+Check a URL your code builds, with a login from a secret store. Keep its scheme lowercase, because `net/http` matches the scheme case-sensitively:
 
 ```go
 u := &url.URL{Scheme: "socks5", Host: "proxy.internal:1080", User: url.UserPassword(user, pass)}
@@ -52,27 +54,25 @@ if err := proxyrule.CheckURL(u); err != nil {
 }
 ```
 
-Decide whether a 5xx answer is worth a retry:
+Classify a 5xx answer, such as the status a proxy gave to `CONNECT`:
 
 ```go
-if proxyrule.RetryableConnectStatus(resp.StatusCode) {
-	// Back off and send the request again.
+if proxyrule.RetryableConnectStatus(code) {
+	// A retry may get another answer. Send the request again only if it is safe to repeat.
 }
 ```
 
 ## API
 
-- `ParseURL(raw)` parses a setting's value and checks it. A value without `://` is `NoScheme`, and one `url.Parse` refuses is `Unparsable`.
-- `CheckURL(u)` checks a parsed or hand-built URL and names the first rule it breaks. A nil URL is `NoScheme`.
-- `*Error` has one field, `Reason`. `Error()` reads `invalid proxy URL: <word>`.
-- `Reason` has ten constants, checked in this order: `NoScheme` (`no_scheme`), `Unparsable` (`unparsable`), `UnsupportedScheme` (`unsupported_scheme`), `NoHost` (`no_host`), `BadHost` (`bad_host`), `BadPort` (`bad_port`), `HasPath` (`has_path`), `HasQuery` (`has_query`), `HasFragment` (`has_fragment`) and `BadUserinfo` (`bad_userinfo`).
-- `RetryableConnectStatus(code)` reports whether a retry may get another answer than `code`.
+- Check a proxy URL: `ParseURL(raw)` parses a setting's value and checks it, and `CheckURL(u)` checks a parsed or hand-built URL.
+- Read a refusal: `*Error` has one field, `Reason`, a fixed word such as `no_scheme`. `Error()` reads `invalid proxy URL: <word>`.
+- Classify an answer: `RetryableConnectStatus(code)` reports whether a retry may get another answer than `code`.
 
-The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/proxyrule).
+The ten reasons and the order the rules are checked in are on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/proxyrule).
 
 ## Unsupported by design
 
-proxyrule reads no environment variable and picks no proxy for a request. Pair it with `http.ProxyURL`, or with `golang.org/x/net/http/httpproxy`, which also reads `NO_PROXY`. It does not judge the proxy's address, so a check that keeps requests off private networks refuses `socks5h`, which lets the proxy resolve names, and a zoned address itself.
+proxyrule checks the URL's syntax only. It reads no environment variable and picks no proxy for a request: pair it with `http.ProxyURL`, or with `golang.org/x/net/http/httpproxy`, which also reads `NO_PROXY`. It does not judge the proxy's address or where requests go. Through either SOCKS scheme, `net/http` sends the target's name to the proxy. To keep requests off private networks, use the `ssrf` module of this repository.
 
 ## Contributing
 

@@ -1,8 +1,9 @@
 package proxyrule_test
 
 import (
-	"errors"
+	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -45,8 +46,10 @@ func TestParseURL(t *testing.T) {
 		{"http://[::ffff:127.0.0.1]:3128", accept},
 		{"http://[fe80::1%25eth0]:3128", accept},
 		{"socks5://[fe80::1%25eth0]:1080", accept},
+		{"http://[fe80::1%25%5D]:3128", accept},
 		{"http://[fe80::1%25]:3128", proxyrule.Unparsable},
 		{"http://::1:3128", proxyrule.Unparsable},
+		{"socks5://2001:db8::12:1080", proxyrule.BadHost},
 		{"http://proxy.example.:3128", accept},
 		{"http://my_proxy:3128", accept},
 		{"http://proxy.ex_ample:3128", accept},
@@ -134,46 +137,95 @@ func TestParseURL(t *testing.T) {
 		{"socks5h://-proxy:1080", proxyrule.BadHost},
 	}
 	for _, tc := range cases {
-		u, err := proxyrule.ParseURL(tc.raw)
-		if tc.want == accept {
-			want, perr := url.Parse(tc.raw)
-			if err != nil || perr != nil || u.String() != want.String() {
-				t.Errorf("ParseURL(%q) = (%v, %v), want (%v, nil)", tc.raw, u, err, want)
+		t.Run(subtestName(tc.raw), func(t *testing.T) {
+			u, err := proxyrule.ParseURL(tc.raw)
+			if tc.want == accept {
+				want, perr := url.Parse(tc.raw)
+				if err != nil || perr != nil || u.String() != want.String() {
+					t.Errorf("ParseURL(%q) = (%v, %v), want (%v, nil)", tc.raw, u, err, want)
+				}
+				return
 			}
-			continue
-		}
-		if got := reasonOf(t, err); u != nil || got != tc.want {
-			t.Errorf("ParseURL(%q) = (%v, %v), want (nil, %v)", tc.raw, u, got, tc.want)
-		}
+			if got := reasonOf(t, err); u != nil || got != tc.want {
+				t.Errorf("ParseURL(%q) = (%v, %v), want (nil, %v)", tc.raw, u, got, tc.want)
+			}
+		})
 	}
 }
 
-// reasonOf returns err's Reason after checking that it is an *Error whose
-// text is the fixed one and that it wraps nothing.
+// subtestName keeps a raw URL readable as a subtest name; t.Run would read
+// each slash as a level.
+func subtestName(raw string) string {
+	return strings.ReplaceAll(raw, "/", "|")
+}
+
+// reasonOf returns err's Reason after checking that err itself is an *Error
+// whose text is the fixed one and that it wraps nothing.
 func reasonOf(t *testing.T, err error) proxyrule.Reason {
 	t.Helper()
-	pe, ok := errors.AsType[*proxyrule.Error](err)
-	if !ok {
-		t.Errorf("err = %v, want a *proxyrule.Error", err)
+	pe, ok := err.(*proxyrule.Error)
+	if !ok || pe == nil {
+		t.Errorf("err = %#v, want a *proxyrule.Error", err)
 		return accept
 	}
 	if want := "invalid proxy URL: " + pe.Reason.String(); err.Error() != want {
 		t.Errorf("err.Error() = %q, want %q", err.Error(), want)
 	}
-	if inner := errors.Unwrap(err); inner != nil {
-		t.Errorf("errors.Unwrap = %v, want nil", inner)
+	if _, ok := err.(interface{ Unwrap() error }); ok {
+		t.Errorf("err has Unwrap() error")
+	}
+	if _, ok := err.(interface{ Unwrap() []error }); ok {
+		t.Errorf("err has Unwrap() []error")
 	}
 	return pe.Reason
 }
 
+// A refusal holds no part of the value in any format, whichever rule the
+// value breaks.
+func TestRefusal_holds_no_part_of_the_value(t *testing.T) {
+	cases := []struct {
+		raw  string
+		want proxyrule.Reason
+	}{
+		{"alice:hunter2@secrethost:3128", proxyrule.NoScheme},
+		{"http://alice:hunter2@secrethost:3128/%zz", proxyrule.Unparsable},
+		{"ftp://alice:hunter2@secrethost:21", proxyrule.UnsupportedScheme},
+		{"http://alice:hunter2@:3128", proxyrule.NoHost},
+		{"http://alice:hunter2@-secrethost:3128", proxyrule.BadHost},
+		{"http://alice:hunter2@secrethost:0", proxyrule.BadPort},
+		{"http://alice:hunter2@secrethost:3128/secretpath", proxyrule.HasPath},
+		{"http://alice:hunter2@secrethost:3128?secretquery", proxyrule.HasQuery},
+		{"http://alice:hunter2@secrethost:3128#secretfragment", proxyrule.HasFragment},
+		{"http://al%3Aice:hunter2@secrethost:3128", proxyrule.BadUserinfo},
+	}
+	for _, tc := range cases {
+		t.Run(tc.want.String(), func(t *testing.T) {
+			u, err := proxyrule.ParseURL(tc.raw)
+			if got := reasonOf(t, err); u != nil || got != tc.want {
+				t.Fatalf("ParseURL = (%v, %v), want (nil, %v)", u, got, tc.want)
+			}
+			for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q"} {
+				text := fmt.Sprintf(verb, err)
+				for _, part := range []string{"alice", "hunter2", "secret", "3128"} {
+					if strings.Contains(text, part) {
+						t.Errorf("%s renders %q, which holds %q", verb, text, part)
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestCheckURL_built_by_hand(t *testing.T) {
+	// 128 runes each: the SOCKS5 limits count bytes.
+	bytes255, bytes256 := strings.Repeat("\u00e9", 127)+"u", strings.Repeat("\u00e9", 128)
 	cases := []struct {
 		name string
 		u    *url.URL
 		want proxyrule.Reason
 	}{
-		{"nil", nil, proxyrule.NoScheme},
-		{"no_scheme", &url.URL{Host: "proxy:3128"}, proxyrule.NoScheme},
+		{"nil", nil, proxyrule.UnsupportedScheme},
+		{"empty_scheme", &url.URL{Host: "proxy:3128"}, proxyrule.UnsupportedScheme},
 		{"upper_scheme", &url.URL{Scheme: "HTTP", Host: "proxy:3128"}, accept},
 		{"upper_socks5h", &url.URL{Scheme: "SOCKS5H", Host: "proxy"}, accept},
 		{"long_s_is_not_s", &url.URL{Scheme: "\u017focks5", Host: "proxy"}, proxyrule.UnsupportedScheme},
@@ -184,6 +236,17 @@ func TestCheckURL_built_by_hand(t *testing.T) {
 		{"slash", &url.URL{Scheme: "http", Host: "proxy", Path: "/"}, accept},
 		{"force_query", &url.URL{Scheme: "http", Host: "proxy", ForceQuery: true}, proxyrule.HasQuery},
 		{"zone", &url.URL{Scheme: "socks5", Host: "[fe80::1%eth0]:1080"}, accept},
+		{"bracketed_ipv6", &url.URL{Scheme: "http", Host: "[2001:db8::12]:8080"}, accept},
+		{"unbracketed_ipv6", &url.URL{Scheme: "http", Host: "2001:db8::12:8080"}, proxyrule.BadHost},
+		{"unbracketed_ipv6_no_port", &url.URL{Scheme: "socks5", Host: "::1"}, proxyrule.BadHost},
+		{"bracketed_name", &url.URL{Scheme: "http", Host: "[proxy]:8080"}, proxyrule.BadHost},
+		{"bracketed_ipv4", &url.URL{Scheme: "http", Host: "[192.0.2.1]:8080"}, proxyrule.BadHost},
+		{"bracket_not_closed", &url.URL{Scheme: "http", Host: "[::1:8080"}, proxyrule.BadHost},
+		{"junk_after_bracket", &url.URL{Scheme: "http", Host: "[::1]8080"}, proxyrule.BadHost},
+		{"empty_brackets", &url.URL{Scheme: "http", Host: "[]:8080"}, proxyrule.NoHost},
+		{"port_not_digits", &url.URL{Scheme: "http", Host: "proxy:abc"}, proxyrule.BadPort},
+		{"port_signed", &url.URL{Scheme: "http", Host: "proxy:+80"}, proxyrule.BadPort},
+		{"empty_port", &url.URL{Scheme: "http", Host: "proxy:"}, accept},
 		{"control_in_user", &url.URL{Scheme: "HTTP", Host: "proxy", User: url.UserPassword("a\x01b", "p")}, proxyrule.BadUserinfo},
 		{"unit_separator_in_user", &url.URL{Scheme: "https", Host: "proxy", User: url.User("a\x1f")}, proxyrule.BadUserinfo},
 		{"space_in_user", &url.URL{Scheme: "https", Host: "proxy", User: url.User("a b")}, accept},
@@ -193,6 +256,10 @@ func TestCheckURL_built_by_hand(t *testing.T) {
 		{"colon_in_user", &url.URL{Scheme: "https", Host: "proxy", User: url.User("a:b")}, proxyrule.BadUserinfo},
 		{"control_in_socks5_login", &url.URL{Scheme: "SOCKS5", Host: "proxy", User: url.UserPassword("a\x01b", "p\x7f")}, accept},
 		{"empty_socks5h_user", &url.URL{Scheme: "socks5h", Host: "proxy", User: url.User("")}, proxyrule.BadUserinfo},
+		{"socks5_user_255_bytes", &url.URL{Scheme: "socks5", Host: "proxy", User: url.User(bytes255)}, accept},
+		{"socks5_user_256_bytes", &url.URL{Scheme: "socks5", Host: "proxy", User: url.User(bytes256)}, proxyrule.BadUserinfo},
+		{"socks5_password_255_bytes", &url.URL{Scheme: "socks5", Host: "proxy", User: url.UserPassword("u", bytes255)}, accept},
+		{"socks5_password_256_bytes", &url.URL{Scheme: "socks5", Host: "proxy", User: url.UserPassword("u", bytes256)}, proxyrule.BadUserinfo},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -217,7 +284,9 @@ func TestCheckURL_names_the_first_rule_broken(t *testing.T) {
 		raw  string
 		want proxyrule.Reason
 	}{
+		{"ftp://", proxyrule.UnsupportedScheme},
 		{"ftp://-proxy:0/x?q#f", proxyrule.UnsupportedScheme},
+		{"http://:0/x?q#f", proxyrule.NoHost},
 		{"http://-proxy:0/x?q#f", proxyrule.BadHost},
 		{"http://proxy:0/x?q#f", proxyrule.BadPort},
 		{"http://u%3A@proxy/x?q#f", proxyrule.HasPath},
@@ -225,13 +294,15 @@ func TestCheckURL_names_the_first_rule_broken(t *testing.T) {
 		{"http://u%3A@proxy/#f", proxyrule.HasFragment},
 	}
 	for _, tc := range cases {
-		u, err := url.Parse(tc.raw)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := reasonOf(t, proxyrule.CheckURL(u)); got != tc.want {
-			t.Errorf("CheckURL(%q) reason = %v, want %v", tc.raw, got, tc.want)
-		}
+		t.Run(subtestName(tc.raw), func(t *testing.T) {
+			u, err := url.Parse(tc.raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := reasonOf(t, proxyrule.CheckURL(u)); got != tc.want {
+				t.Errorf("CheckURL(%q) reason = %v, want %v", tc.raw, got, tc.want)
+			}
+		})
 	}
 }
 
@@ -252,9 +323,11 @@ func TestReason_words(t *testing.T) {
 		proxyrule.Reason(-1):        "Reason(-1)",
 	}
 	for r, word := range want {
-		if got := r.String(); got != word {
-			t.Errorf("Reason(%d).String() = %q, want %q", int(r), got, word)
-		}
+		t.Run(word, func(t *testing.T) {
+			if got := r.String(); got != word {
+				t.Errorf("Reason(%d).String() = %q, want %q", int(r), got, word)
+			}
+		})
 	}
 	if got := (*proxyrule.Error)(nil).Error(); got != "invalid proxy URL" {
 		t.Errorf("nil *Error renders %q", got)
@@ -291,8 +364,10 @@ func TestRetryableConnectStatus(t *testing.T) {
 		{999, false},
 	}
 	for _, tc := range cases {
-		if got := proxyrule.RetryableConnectStatus(tc.code); got != tc.want {
-			t.Errorf("RetryableConnectStatus(%d) = %v, want %v", tc.code, got, tc.want)
-		}
+		t.Run(strconv.Itoa(tc.code), func(t *testing.T) {
+			if got := proxyrule.RetryableConnectStatus(tc.code); got != tc.want {
+				t.Errorf("RetryableConnectStatus(%d) = %v, want %v", tc.code, got, tc.want)
+			}
+		})
 	}
 }

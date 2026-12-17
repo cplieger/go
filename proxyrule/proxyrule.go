@@ -26,9 +26,12 @@ func ParseURL(raw string) (*url.URL, error) {
 
 // CheckURL reports whether u is a forward proxy URL net/http can dial. It
 // returns an *[Error] naming the first rule u breaks, in the order of the
-// [Reason] constants, or nil. The scheme is compared ASCII case-insensitively,
-// so a URL built by hand gets the answer of its parsed form. A nil u is
-// [NoScheme].
+// [Reason] constants, or nil. A nil u is checked as an empty URL.
+//
+// The scheme is compared ASCII case-insensitively, so a URL built by hand
+// gets the answer of its parsed form. net/http matches the scheme
+// case-sensitively and dials an "HTTPS" proxy without TLS, so lowercase the
+// scheme of a URL you build before you hand it on; ParseURL's always is.
 func CheckURL(u *url.URL) error {
 	if r := brokenRule(u); r != 0 {
 		return &Error{Reason: r}
@@ -37,18 +40,19 @@ func CheckURL(u *url.URL) error {
 }
 
 func brokenRule(u *url.URL) Reason {
-	if u == nil || u.Scheme == "" {
-		return NoScheme
+	if u == nil {
+		u = &url.URL{}
 	}
 	scheme, ok := dialableScheme(u.Scheme)
+	host, port, bracketed := splitHost(u.Host)
 	switch {
 	case !ok:
 		return UnsupportedScheme
-	case u.Hostname() == "":
+	case host == "":
 		return NoHost
-	case !validHost(u.Hostname()):
+	case !validHost(host, bracketed):
 		return BadHost
-	case !validPort(u.Port()):
+	case !validPort(port):
 		return BadPort
 	case u.Opaque != "" || (u.Path != "" && u.Path != "/"):
 		return HasPath
@@ -91,11 +95,40 @@ func equalFoldASCII(s, lower string) bool {
 	return true
 }
 
-// validHost reports whether h is an IP literal, a zoned one included, or a
-// name in the DNS host grammar [BadHost] states.
-func validHost(h string) bool {
-	if _, err := netip.ParseAddr(h); err == nil {
-		return true
+// splitHost splits host[:port] the way RFC 3986 section 3.2.2 reads it: an
+// IPv6 address only inside brackets, and the port after the last colon
+// outside them. URL.Hostname would split an unbracketed IPv6 address at
+// its last colon. A host with anything but a port after its "]" comes back
+// whole and unbracketed, which [validHost] refuses.
+func splitHost(hostport string) (host, port string, bracketed bool) {
+	if rest, ok := strings.CutPrefix(hostport, "["); ok {
+		end := strings.LastIndexByte(rest, ']')
+		if end < 0 {
+			return hostport, "", false
+		}
+		after := rest[end+1:]
+		if after == "" {
+			return rest[:end], "", true
+		}
+		if p, ok := strings.CutPrefix(after, ":"); ok {
+			return rest[:end], p, true
+		}
+		return hostport, "", false
+	}
+	if i := strings.LastIndexByte(hostport, ':'); i >= 0 {
+		return hostport[:i], hostport[i+1:], false
+	}
+	return hostport, "", false
+}
+
+// validHost reports whether h is an IPv4 address, an IPv6 address if
+// bracketed, or a name in the DNS host grammar [BadHost] states.
+func validHost(h string, bracketed bool) bool {
+	if addr, err := netip.ParseAddr(h); err == nil {
+		return bracketed != addr.Is4()
+	}
+	if bracketed {
+		return false
 	}
 	name := strings.TrimSuffix(h, ".")
 	if name == "" || len(name) > 253 {
@@ -119,19 +152,19 @@ func validLabel(l string) bool {
 
 const labelBytes = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
 
-// endsInNumber is WHATWG URL's ends-in-a-number checker: a last label of
-// decimal digits, or 0x followed by zero or more hex digits, makes the host
-// an IPv4 address (https://url.spec.whatwg.org/#ends-in-a-number-checker).
+// endsInNumber is WHATWG URL's ends-in-a-number checker: on a last label of
+// decimal digits, or of 0x and zero or more hex digits, a WHATWG parser
+// tries to read the host as IPv4
+// (https://url.spec.whatwg.org/#ends-in-a-number-checker).
 func endsInNumber(l string) bool {
 	digits, ok := strings.CutPrefix(strings.ToLower(l), "0x")
 	if !ok {
-		return l != "" && strings.Trim(l, "0123456789") == ""
+		return strings.Trim(l, "0123456789") == ""
 	}
 	return strings.Trim(digits, "0123456789abcdef") == ""
 }
 
-// validPort reports whether p is empty or a port in 1-65535; url.Parse has
-// already refused a port that is not all digits.
+// validPort reports whether p is empty or a decimal port in 1-65535.
 func validPort(p string) bool {
 	if p == "" {
 		return true

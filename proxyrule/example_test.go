@@ -12,13 +12,13 @@ func ExampleParseURL() {
 	_, err := proxyrule.ParseURL("proxy.internal:3128")
 	fmt.Println(err)
 	if pe, ok := errors.AsType[*proxyrule.Error](err); ok && pe.Reason == proxyrule.NoScheme {
-		fmt.Println("add http:// to the setting")
+		fmt.Println("add the proxy's scheme, such as http://, to the setting")
 	}
 	u, err := proxyrule.ParseURL("http://user:secret@proxy.internal:3128")
 	fmt.Println(u.Redacted(), err)
 	// Output:
 	// invalid proxy URL: no_scheme
-	// add http:// to the setting
+	// add the proxy's scheme, such as http://, to the setting
 	// http://user:xxxxx@proxy.internal:3128 <nil>
 }
 
