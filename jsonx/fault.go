@@ -5,10 +5,13 @@ import (
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"errors"
+	"math/big"
+	"net/netip"
 	"reflect"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // ErrWrongKind is a [DecodeFault]'s class for a value its destination's Go
@@ -129,8 +132,10 @@ func (f *DecodeFault) Path(mapKey func(key string) (string, bool)) string {
 // and answers false for any other. A path enters a struct only when each
 // field encoding/json reads has a plain json tag: "-", "-,", or a valid UTF-8
 // name, possibly empty, with no , \ ' " or backtick, then at most one each of
-// ,omitempty ,omitzero and ,string. docs/capped-decoding.md has the path
-// rules.
+// ,omitempty ,omitzero and ,string. The Field of an error encoding/json
+// returned is placed only when dst holds no interface and no type that
+// decodes itself outside a fixed set of standard-library types.
+// docs/capped-decoding.md has the path rules.
 func Fault(err error, dst reflect.Type) (*DecodeFault, bool) {
 	if se, ok := errors.AsType[*jsonv2.SemanticError](err); ok {
 		if errors.Is(se, jsonv2.ErrUnknownName) {
@@ -152,7 +157,11 @@ func Fault(err error, dst reflect.Type) (*DecodeFault, bool) {
 	}
 	if te, ok := errors.AsType[*json.UnmarshalTypeError](err); ok {
 		f := &DecodeFault{Class: ErrWrongKind, Offset: te.Offset, Want: wantKind(te.Type), Got: valueKind(te.Value)}
-		if te.Field != "" && te.Struct == structName(dst) {
+		// A method decoding through encoding/json or encoding/json/v2
+		// returns an error relative to its own value, which encoding/json
+		// labels with dst's name, so a Field is placed only for a dst
+		// whose decode runs no such method.
+		if te.Field != "" && te.Struct == structName(dst) && selfContained(dst) {
 			f.path = fieldPath(dst, te.Field, te.Type)
 		}
 		return f, true
@@ -421,8 +430,7 @@ func (w *pathWalk) key(i int, m reflect.Type) walked {
 
 // refusable reports whether the key tokens[i:] can be one key type k
 // refuses with an error naming k. A string key never is. An integer key is
-// not when it is one token k takes and the root holds no interface and no
-// type that decodes itself (selfContained).
+// not when it is one token k takes and the root is selfContained.
 func (w *pathWalk) refusable(i int, k reflect.Type) bool {
 	if !sameType(k, w.at) {
 		return false
@@ -456,9 +464,25 @@ func takesKey(k reflect.Type, key string) bool {
 
 var selfContainedTypes sync.Map
 
+// fixedDecoders are the standard library's types that decode themselves
+// without a nested JSON decode: none of their methods returns an error
+// positioned in another document.
+var fixedDecoders = map[reflect.Type]bool{
+	reflect.TypeFor[time.Time]():       true,
+	reflect.TypeFor[json.RawMessage](): true,
+	reflect.TypeFor[jsontext.Value]():  true,
+	reflect.TypeFor[json.Number]():     true,
+	reflect.TypeFor[netip.Addr]():      true,
+	reflect.TypeFor[netip.AddrPort]():  true,
+	reflect.TypeFor[netip.Prefix]():    true,
+	reflect.TypeFor[big.Int]():         true,
+	reflect.TypeFor[big.Float]():       true,
+	reflect.TypeFor[big.Rat]():         true,
+}
+
 // selfContained reports a type holding no interface and no type that
-// decodes itself. Such a decode can return another root's error, which
-// encoding/json reports under t's name.
+// decodes itself other than the fixedDecoders. Such a decode can return
+// another root's error, which encoding/json reports under t's name.
 func selfContained(t reflect.Type) bool {
 	if v, ok := selfContainedTypes.Load(t); ok {
 		contained, _ := v.(bool)
@@ -469,7 +493,7 @@ func selfContained(t reflect.Type) bool {
 	for work := []reflect.Type{t}; len(work) > 0 && contained; {
 		u := work[len(work)-1]
 		work = work[:len(work)-1]
-		if !seen[u] {
+		if !seen[u] && !fixedDecoders[u] {
 			seen[u] = true
 			contained = u.Kind() != reflect.Interface && !decodesItself(u)
 			work = appendFilled(work, u)
