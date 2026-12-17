@@ -76,7 +76,7 @@ The rule applies at every depth, in subtrees your destination ignores as well. F
 
 `Offset` is a byte offset into the document, as `LimitError.Offset` is. Read it with `errors.AsType[*jsonx.OffsetError](err)` instead of parsing the error text. `Preflight` and `Decoder.End` return the same type for a repeated key and for trailing data. A syntax error inside the value they walk is `encoding/json`'s own error, and a read failure after the value is the reader's error, neither of them an `*OffsetError`.
 
-The errors in this table never quote document bytes. A failure of the decode itself, such as a type mismatch, is `encoding/json`'s own error in a wrapper whose text is that error's, so `errors.As` and `errors.Is` still find it, while a type assertion on the returned error does not. The wrapper records where `Unmarshal` placed the failure, for `Fault`. That error can quote the document. Decoding `{"at":"PRIVATE"}` into a `time.Time` field returns a parse error that names `PRIVATE`, and an error from your own `UnmarshalJSON` carries whatever your method put in it. Redact these before you log them: [Rendering a decode failure](#rendering-a-decode-failure) renders the standard library's own errors without document bytes.
+The errors in this table never quote document bytes. A failure of the decode itself is a `*ValueError`: a value its Go type refuses, by `encoding/json`'s kind or range check or by the type's own decode method. Its text is the error inside, `encoding/json`'s or your method's, and `errors.As` and `errors.Is` find that error, while a type assertion on the returned error does not. No refusal in the table above is a `ValueError`, so `errors.AsType[*jsonx.ValueError](err)` tells a refused value from a refused document. The `ValueError` records where `Unmarshal` placed the failure, for `Fault`. That error can quote the document. Decoding `{"at":"PRIVATE"}` into a `time.Time` field returns a parse error that names `PRIVATE`, and an error from your own `UnmarshalJSON` carries whatever your method put in it. Redact these before you log them: [Rendering a decode failure](#rendering-a-decode-failure) renders the standard library's own errors without document bytes.
 
 ### What the bound costs
 
@@ -195,11 +195,11 @@ if f, ok := jsonx.Fault(err, reflect.TypeFor[report]()); ok {
 }
 ```
 
-It reads `Unmarshal`'s wrapper first, then these errors in the table's order, through `errors.AsType`, so a wrapped error is found:
+It reads a `*ValueError` first, then these errors in the table's order, through `errors.AsType`, so a wrapped error is found:
 
 | Error | `Class` | Path from | `Offset` |
 | --- | --- | --- | --- |
-| A failure of `Unmarshal`'s decode | the class of the error it wraps, below | where `Unmarshal` placed it, else none | the byte after the refused token in the whole document, else -1 |
+| `Unmarshal`'s `*ValueError` | the class of the error it wraps, below | where `Unmarshal` placed it, else none | the byte after the refused token in the whole document, else -1 |
 | `encoding/json/v2`'s `*json.SemanticError` | `ErrUnknownField` for an unknown member, else `ErrWrongKind` | `JSONPointer` | where the value starts |
 | `jsontext`'s `*SyntacticError` | `ErrDuplicateKey` for a repeated name, else `ErrMalformed` | `JSONPointer` | where the fault starts |
 | `encoding/json`'s `*UnmarshalTypeError` | `ErrWrongKind` | `Field` | the byte after the value |
@@ -245,7 +245,7 @@ Such an error's own text can quote the value, as a `*time.ParseError`'s does, wh
 ## API
 
 - `Unmarshal(data, v, lim)` decodes one whole value under `Limits`. `DefaultLimits()` returns the starting bounds, and a zero field takes its default.
-- `Limits` carries `MaxBytes`, `MaxElements`, `MaxDepth` and `RefuseUnknownFields`. `LimitError` reports which bound fired, as a `Kind` of `KindBytes`, `KindElements` or `KindDepth`, with the configured `Limit` and the byte `Offset`. `OffsetError` carries the byte `Offset` of a refusal at a position and unwraps to its sentinel. `ConfigError` names a negative bound.
+- `Limits` carries `MaxBytes`, `MaxElements`, `MaxDepth` and `RefuseUnknownFields`. `LimitError` reports which bound fired, as a `Kind` of `KindBytes`, `KindElements` or `KindDepth`, with the configured `Limit` and the byte `Offset`. `OffsetError` carries the byte `Offset` of a refusal at a position and unwraps to its sentinel. `ValueError` is a failure of the decode and unwraps to the decoder's or the method's error. `ConfigError` names a negative bound.
 - `ErrLimit`, `ErrInvalidLimits`, `ErrNoDestination`, `ErrTrailingData`, `ErrMalformed`, `ErrDuplicateKey`, `ErrInvalidUTF8` and `ErrUnknownField` match with `errors.Is`.
 - `NewDecoder(r, elementBudget)` starts a walk over one JSON value. A budget of zero or less turns the aggregate bound off, so pass a real one. `Next(r)` continues the same budget over the next body of a paginated response. A `Decoder` is not safe for concurrent use.
 - `Array`, `Map` and `Object` decode a slice, a Go map and a struct-shaped object with `json.Unmarshal`'s null, empty and repeated-key handling.

@@ -134,14 +134,14 @@ func (f *DecodeFault) Path(mapKey func(key string) (string, bool)) string {
 // Fault renders err, a failure decoding into a value of type dst, with no
 // document bytes: a map key renders as [*] unless Path's hook names it. It
 // reads the errors of encoding/json, encoding/json/v2, jsontext and jsonx,
-// and answers false for any other. A refusal of [Unmarshal]'s decode has a
+// and answers false for any other. A [*ValueError] has a
 // path only where Unmarshal placed it for dst's type, pointers aside, a bare
 // encoding/json Field only where dst holds no interface and no type that
 // decodes itself outside a fixed standard-library set, and a path enters a
 // struct only through plain json tags. docs/capped-decoding.md has the rules.
 func Fault(err error, dst reflect.Type) (*DecodeFault, bool) {
-	if de, ok := errors.AsType[*decodeError](err); ok {
-		return de.fault(dst)
+	if ve, ok := errors.AsType[*ValueError](err); ok {
+		return ve.fault(dst)
 	}
 	return fault(err, dst)
 }

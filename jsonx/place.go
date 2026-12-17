@@ -9,12 +9,16 @@ import (
 	"strings"
 )
 
-// decodeError is a refusal from Unmarshal's decode. It reads and unwraps as
-// the decoder's own error; root is the type decoded into and at, nil unless
-// place proved it, where in the document the refusal lies. root and at are
-// behind pointers, so fmt's %#v adds no document text to the error's own.
-type decodeError struct {
-	err  error
+// ValueError is a failure of [Unmarshal]'s decode: a value its Go type
+// refuses, by encoding/json's kind or range check or by the type's own decode
+// method. Its text is that error's, which can quote the document, and Unwrap
+// returns it. jsonx's own refusals of the document are never a ValueError.
+// Only Unmarshal builds one: the zero ValueError is no failure.
+type ValueError struct {
+	err error
+	// root is the type decoded into and at, nil unless place proved it, where
+	// in the document the refusal lies. Both are behind pointers, so fmt's %#v
+	// adds no document text to the error's own.
 	root reflect.Type
 	at   *placement
 }
@@ -26,14 +30,15 @@ type placement struct {
 	offset  int64
 }
 
-func (e *decodeError) Error() string { return e.err.Error() }
+// Error is the decoder's or the method's error text.
+func (e *ValueError) Error() string { return e.err.Error() }
 
-// Unwrap returns the decoder's error.
-func (e *decodeError) Unwrap() error { return e.err }
+// Unwrap returns the decoder's or the method's error.
+func (e *ValueError) Unwrap() error { return e.err }
 
 // refusal wraps err, the decode's refusal of data into a value of type root.
 func refusal(data []byte, root reflect.Type, err error) error {
-	e := &decodeError{err: err, root: root}
+	e := &ValueError{err: err, root: root}
 	if te, ok := errors.AsType[*json.UnmarshalTypeError](err); ok {
 		e.at = place(data, root, te)
 	}
@@ -44,7 +49,7 @@ func refusal(data []byte, root reflect.Type, err error) error {
 // value that decoded itself, so only a placement made for dst's type,
 // pointers aside on both, gives a path and an offset; Offset is -1
 // otherwise.
-func (e *decodeError) fault(dst reflect.Type) (*DecodeFault, bool) {
+func (e *ValueError) fault(dst reflect.Type) (*DecodeFault, bool) {
 	f, ok := fault(e.err, nil)
 	if !ok {
 		return nil, false

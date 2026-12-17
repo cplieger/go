@@ -15,7 +15,7 @@ The change below that wraps `Unmarshal`'s decode failures breaks code that asser
 
 A failure of `Unmarshal`'s decode, such as a type mismatch, now comes back wrapped. Its text is unchanged, and `errors.As` and `errors.Is` find the error inside. `Fault` reads a type refusal there with its exact path and its offset in the whole document, or with no path and `Offset` -1 where `Unmarshal` could not place it. A bare failure of `encoding/json` into a type holding an interface, or a type that decodes itself outside the standard library's fixed set, no longer has a path. If your code reads these errors:
 
-1. Replace a type assertion or a comparison on `Unmarshal`'s error, such as `err.(*json.UnmarshalTypeError)` or `err == errMine`, with `errors.AsType` or `errors.Is`. A log line that prints the error's Go type, `%T`, now prints the wrapper's: print `f.Class` from `Fault` instead.
+1. Replace a type assertion or a comparison on `Unmarshal`'s error, such as `err.(*json.UnmarshalTypeError)` or `err == errMine`, with `errors.AsType` or `errors.Is`. A log line that prints the error's Go type, `%T`, now prints the wrapper's, `*jsonx.ValueError`: print `f.Class` from `Fault` instead.
 2. Where you read `DecodeFault.Offset` for a failure of `Unmarshal`, handle -1, which `Error()` leaves out. A placed offset counts the whitespace before the value.
 
 ## Fault renders a decode failure without document bytes
