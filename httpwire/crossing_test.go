@@ -23,6 +23,21 @@ type ownJSONQuery struct {
 
 func (*ownJSONQuery) UnmarshalJSON([]byte) error { return nil }
 
+// customCode is a query value's text whose Refusal is a code of the
+// grammar that no row's union holds.
+type customCode string
+
+func (customCode) Bytes() (lo, hi int) { return 1, 8 }
+func (customCode) Refusal() string     { return "fixture_custom" }
+
+// ownJSONCodeQuery is a Query struct with a JSON reader of its own over a
+// customCode field.
+type ownJSONCodeQuery struct {
+	C customCode `json:"c"`
+}
+
+func (*ownJSONCodeQuery) UnmarshalJSON([]byte) error { return nil }
+
 // textList is a slice that crosses JSON as text, so a Count never bounds
 // it.
 type textList []string
@@ -65,6 +80,10 @@ func TestDeriveHoldsARuleToTheFormItCrossesIn(t *testing.T) {
 		"a Query struct with its own JSON reader": {
 			query(reflect.TypeFor[ownJSONQuery]()),
 			[]string{`type httpwire_test.badRefusal answers Refusal "Not-A-Code", which is not in the code grammar`},
+		},
+		"a Query field's Refusal outside the union, behind the struct's own JSON reader": {
+			query(reflect.TypeFor[ownJSONCodeQuery]()),
+			[]string{`type httpwire_test.customCode answers Refusal "fixture_custom", which is neither a field code nor in the row's union`},
 		},
 		"Count on a slice crossing as text": {edit("jobs.start", func(ep *httpwire.Endpoint) {
 			ep.Request = reflect.TypeFor[struct {

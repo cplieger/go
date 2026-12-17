@@ -44,11 +44,12 @@ func setProblem(t reflect.Type) string {
 }
 
 // isSetMember reports whether a value of t is written as its own text: a
-// string, integer or bool kind that does not decode from text itself, whose
-// text could then spell one value several ways. A uint8 is left out, since
-// encoding/json writes a slice of them as base64.
+// string, integer or bool kind that neither side carries through a method
+// of its own, whose text could then spell one value several ways, as
+// wiregen's rule holds it. A uint8 is left out, since encoding/json writes
+// a slice of them as base64.
 func isSetMember(t reflect.Type) bool {
-	if isTextType(t) {
+	if c := codecsOf(t); c.Read != CodecKind || c.Write != CodecKind {
 		return false
 	}
 	switch t.Kind() {

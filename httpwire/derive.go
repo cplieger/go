@@ -595,7 +595,7 @@ func (c *tableChecker) refusalCodes(ep *Endpoint, at string) {
 		}
 	}
 	if ep.Request != nil {
-		c.failEach(at+": ", typeProblems(ep.Request, SideRead, map[reflect.Type]bool{}, check))
+		c.failEach(at+": ", typeProblems(ep.Request, SideRead, seen, check))
 	}
 }
 

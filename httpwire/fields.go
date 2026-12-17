@@ -455,6 +455,14 @@ func textCrossing(t reflect.Type) crossing {
 	return crossOther
 }
 
+// readsText reports whether a JSON text of t on side is held to t's own
+// reader, as the binder's walk holds it: t's codec there is text and t
+// reads its text.
+func readsText(t reflect.Type, side Side) bool {
+	c := codecsOf(t)
+	return c.On(side) == CodecText && c.Read == CodecText
+}
+
 // isNumberKind reports whether k is an integer or a float kind.
 func isNumberKind(k reflect.Kind) bool {
 	switch k {
@@ -471,8 +479,11 @@ func isNumberKind(k reflect.Kind) bool {
 // in f, t's form at its position: Bytes and Values take a text, Count and
 // Set a list and Range a number; a rule whose ends a value can never meet,
 // a Values list t refuses and a Set over members with no text of their
-// own fail too. A type with its own form is ownJSONProblem's.
-func boundProblems(t reflect.Type, f crossing) []string {
+// own fail too. reads says the value's text is read through parseText, as
+// the binder reads a path, query or header value and a JSON text of a type
+// that reads its own text; else a listed value is held to textProblem
+// alone. A type with its own form is ownJSONProblem's.
+func boundProblems(t reflect.Type, f crossing, reads bool) []string {
 	if f == crossOwn {
 		return nil
 	}
@@ -504,10 +515,9 @@ func boundProblems(t reflect.Type, f crossing) []string {
 		out = append(out, boundEndsProblem(t, ruleCount, lo, hi))
 	}
 	out = append(out, typeRangeProblem(t), setProblem(t), valuesListProblem(t, func(v string) bool {
-		if t.Kind() == reflect.String || isTextType(t) {
+		if reads {
 			return parseText(reflect.New(t).Elem(), v) == nil
 		}
-		// A type that only writes its text holds a value to Bytes alone.
 		return textProblem(t, v) == nil
 	}))
 	return slices.DeleteFunc(out, func(p string) bool { return p == "" })
@@ -739,7 +749,7 @@ func textPartProblems(fields []textField, seen map[reflect.Type]bool) []string {
 		if p := refusalProblem(t); p != "" {
 			out = append(out, p)
 		}
-		out = append(out, boundProblems(t, textCrossing(t))...)
+		out = append(out, boundProblems(t, textCrossing(t), true)...)
 	}
 	return out
 }
@@ -769,7 +779,7 @@ func refusalProblems(t reflect.Type, seen map[reflect.Type]bool) []string {
 				out = append(out, p)
 			}
 		}
-		return append(out, boundProblems(t, jsonCrossing(t, SideRead))...)
+		return append(out, boundProblems(t, jsonCrossing(t, SideRead), readsText(t, SideRead))...)
 	})
 }
 
@@ -790,7 +800,7 @@ func answerProblems(t reflect.Type, seen map[reflect.Type]bool) []string {
 				out = append(out, p)
 			}
 		}
-		return append(out, boundProblems(t, jsonCrossing(t, SideWrite))...)
+		return append(out, boundProblems(t, jsonCrossing(t, SideWrite), readsText(t, SideWrite))...)
 	})...)
 }
 
