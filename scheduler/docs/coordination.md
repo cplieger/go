@@ -63,7 +63,7 @@ The directory must exist. Both files stay in it for good, because deleting a loc
 Three rules are deliberate. A deferred request stays in the counter for the next run. Only a crash or an I/O failure that tears the counter write can drop it, and the next scheduled run then covers that demand.
 
 - A failed run does not stop queued demand. Each queued request is owed a run, succeed or fail, up to the rerun cap below.
-- `WithGate(done)` puts your shutdown signal, such as the shutdown context's `Done` channel, in front of every run start. Once `done` is closed, a first run returns `OutcomeGated` and adds no request, and queued demand behind it is deferred. A run in flight is never interrupted. The gate is read once as each run start is decided, inside the counter file's lock and after any wait for it, so a shutdown that begins while a runner waits for the counter still stops that start. A closed gate stays closed. Requests still queue while it is closed.
+- `WithGate(done)` puts your shutdown signal, usually the shutdown context's `Done`, in front of every run start. Close `done` to close the gate, and never send on it. A closed gate makes a call that takes the cycle lock return `OutcomeGated` without adding a request, and makes a holder defer its queued demand. A run in flight is never interrupted, and a busy call still queues or skips. Each start reads the gate after any wait for the counter file, so a shutdown during that wait still stops the start. A closed gate stays closed.
 - One holder runs at most 8 queued reruns per acquisition. Past that cap it stops and defers the rest, so a constant stream of triggers cannot hold one runner forever.
 
 ## Log lines

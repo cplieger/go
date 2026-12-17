@@ -2,12 +2,12 @@
 
 This page lists, newest first, each change of scheduler that asks you to make an edit, and the edit. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff scheduler/<old tag>..scheduler/<new tag> -- scheduler/docs/migrating.md` in a clone of cplieger/go; a change not listed asks nothing of you.
 
-## An Exclusive gate is a channel, read inside the counter file's lock
+## An Exclusive gate is a channel
 
-`WithGate` now takes a channel that closes the gate, such as the shutdown context's `Done`, instead of a function. `Exclusive` decides each start in one transaction on its counter file, `cycle.queued`, and reads the gate inside it. A closed gate stays closed. A busy `RunOrSkip` and a closed gate now read the counter file too. So `OutcomeSkipped` and `OutcomeGated` can come with the file's error, and `OutcomeQueued` no longer comes with one. A tick that waits for the counter file while the run in flight ends now runs instead of skipping. Make these edits:
+`WithGate` now takes a channel, such as the shutdown context's `Done`, instead of a function, and closing the channel closes the gate. `Exclusive` decides each start in one transaction on its counter file, `cycle.queued`, and reads the gate inside it. A closed gate stays closed. A busy `RunOrSkip` and a closed gate now read the counter file too. So `OutcomeSkipped` and `OutcomeGated` can come with the file's error, and `OutcomeQueued` no longer comes with one. A tick that waits for the counter file while the run in flight ends now runs instead of skipping. Make these edits:
 
 1. Replace `WithGate(func() bool { return ctx.Err() == nil })` with `WithGate(ctx.Done())`.
-2. A gate that read other state closes a channel of its own once that state says stop, or keeps its check in the job. To admit runs again after the gate closed, build a new `Exclusive` with a new channel.
+2. A gate that read other state closes a channel of its own once that state says stop, and never sends on it. To admit runs again after the gate closed, build a new `Exclusive` with a new channel. Do not move the check into the job: by then the call has cleared or taken the queued requests, so a skipped job counts as a run.
 3. Check the error before the outcome for every outcome. Code that reads `OutcomeSkipped` or `OutcomeGated` as success without the error now misses a counter file failure.
 
 ## A trigger request is one line holding one JSON value

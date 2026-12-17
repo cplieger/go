@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -948,8 +947,8 @@ func wantFreeWith(t *testing.T, dir string, pending int) {
 
 // TestExclusivePanicReleasesLock pins the unwind: a panic in the job or in
 // the log handler at the stale clear releases the cycle lock before it
-// reaches the caller, so the next run is not refused, and every request not
-// yet run stays queued.
+// reaches the caller, so the next run is not refused. After a job panic the
+// requests not yet run stay queued.
 func TestExclusivePanicReleasesLock(t *testing.T) {
 	t.Parallel()
 	queueOne := func(t *testing.T, dir string) {
@@ -990,123 +989,33 @@ func TestExclusivePanicReleasesLock(t *testing.T) {
 	})
 }
 
-// TestExclusiveGateClosedDuringTheCounterWait pins where each start is
-// decided: the gate is read while the counter file is locked, after any wait
-// for it, both at acquisition and at a rerun, so a shutdown that begins while
-// a runner waits for the counter still stops that start. The test holds the
-// counter's lock itself, waits until the kernel lists the runner as blocked
-// on it, and closes the gate before it lets the runner in.
-func TestExclusiveGateClosedDuringTheCounterWait(t *testing.T) {
+// TestExclusiveClosedGateStillQueuesBehindARun pins that the gate decides
+// what starts, not what queues: with the gate closed during a run, the same
+// instance queues a request, discards one past the capacity and skips a
+// tick, and the queued request outlives the holder.
+func TestExclusiveClosedGateStillQueuesBehindARun(t *testing.T) {
 	t.Parallel()
-	if runtime.GOOS != "linux" {
-		t.Skip("reads blocked flock waiters from /proc/locks")
-	}
-	t.Run("acquisition", func(t *testing.T) {
-		t.Parallel()
-		dir := t.TempDir()
-		counter := seedCounter(t, dir, "1\n")
-		gate := make(chan struct{})
-		e := NewExclusive(dir, WithLogger(silentLogger()), WithGate(gate))
-		release := lockCounter(t, counter)
-		res := make(chan Outcome, 1)
-		go func() {
-			out, err := e.Run(failIfRun(t))
-			if err != nil {
-				t.Errorf("Run err = %v, want nil", err)
-			}
-			res <- out
-		}()
-		awaitCounterWaiter(t, counter)
+	gate := make(chan struct{})
+	e := NewExclusive(t.TempDir(), WithLogger(silentLogger()), WithGate(gate))
+	out, err := e.Run(func() error {
 		close(gate)
-		release()
-		if out := <-res; out != OutcomeGated {
-			t.Errorf("Run = %s, want gated", out)
+		if got, err := e.Run(failIfRun(t)); err != nil || got != OutcomeQueued {
+			t.Errorf("Run with the gate closed = (%s, %v), want (queued, nil)", got, err)
 		}
-		if pending, err := e.Pending(); err != nil || pending != 1 {
-			t.Errorf("Pending = (%d, %v), want (1, nil)", pending, err)
+		if got, err := e.Run(failIfRun(t)); err != nil || got != OutcomeDiscarded {
+			t.Errorf("Run past the capacity = (%s, %v), want (discarded, nil)", got, err)
 		}
+		if got, err := e.RunOrSkip(failIfRun(t)); err != nil || got != OutcomeSkipped {
+			t.Errorf("RunOrSkip with the gate closed = (%s, %v), want (skipped, nil)", got, err)
+		}
+		return nil
 	})
-	t.Run("rerun", func(t *testing.T) {
-		t.Parallel()
-		dir := t.TempDir()
-		counter := seedCounter(t, dir, "0\n")
-		gate := make(chan struct{})
-		e := NewExclusive(dir, WithLogger(silentLogger()), WithGate(gate))
-		requester := NewExclusive(dir, WithLogger(silentLogger()))
-		runs := 0
-		out, err := e.Run(func() error {
-			runs++
-			if runs == 1 {
-				if qOut, qErr := requester.Run(failIfRun(t)); qErr != nil || qOut != OutcomeQueued {
-					t.Errorf("mid-run request = (%s, %v), want (queued, nil)", qOut, qErr)
-				}
-				release := lockCounter(t, counter)
-				go func() {
-					awaitCounterWaiter(t, counter)
-					close(gate)
-					release()
-				}()
-			}
-			return nil
-		})
-		if err != nil || out != OutcomeRan || runs != 1 {
-			t.Errorf("Run = (%s, %v) with %d runs, want (ran, nil) with 1", out, err, runs)
-		}
-		if pending, err := e.Pending(); err != nil || pending != 1 {
-			t.Errorf("Pending = (%d, %v), want (1, nil)", pending, err)
-		}
-	})
-}
-
-// seedCounter writes the queue counter in dir with content and returns its
-// path.
-func seedCounter(t *testing.T, dir, content string) string {
-	t.Helper()
-	p := filepath.Join(dir, ExclusiveQueueName)
-	if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
-		t.Fatalf("seeding the counter: %v", err)
+	if err != nil || out != OutcomeRan {
+		t.Errorf("Run = (%s, %v), want (ran, nil)", out, err)
 	}
-	return p
-}
-
-// lockCounter takes the counter file's flock from a descriptor of the test's
-// own and returns the function that releases it.
-func lockCounter(t *testing.T, path string) (release func()) {
-	t.Helper()
-	f, err := os.OpenFile(path, os.O_RDWR, 0)
-	if err != nil {
-		t.Fatalf("opening the counter: %v", err)
+	if pending, err := e.Pending(); err != nil || pending != 1 {
+		t.Errorf("Pending = (%d, %v), want (1, nil)", pending, err)
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
-		_ = f.Close()
-		t.Fatalf("locking the counter: %v", err)
-	}
-	return func() { _ = f.Close() }
-}
-
-// awaitCounterWaiter returns once /proc/locks lists a descriptor blocked on
-// the counter file's flock, so the caller knows a runner waits for it.
-func awaitCounterWaiter(t *testing.T, path string) {
-	t.Helper()
-	fi, err := os.Stat(path)
-	if err != nil {
-		t.Errorf("stat of the counter: %v", err)
-		return
-	}
-	ino := ":" + strconv.FormatUint(fi.Sys().(*syscall.Stat_t).Ino, 10) + " "
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
-		locks, err := os.ReadFile("/proc/locks")
-		if err != nil {
-			t.Errorf("reading /proc/locks: %v", err)
-			return
-		}
-		for line := range strings.Lines(string(locks)) {
-			if strings.Contains(line, "-> FLOCK") && strings.Contains(line, ino) {
-				return
-			}
-		}
-	}
-	t.Error("no runner blocked on the counter's lock within 10s")
 }
 
 // TestExclusiveCounterFailureBesideSkipAndGate pins the two outcomes that

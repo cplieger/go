@@ -104,13 +104,14 @@ func WithQueueCapacity(n int) ExclusiveOption {
 }
 
 // WithGate installs a gate that closes when done is closed, typically the
-// shutdown context's Done channel; a nil channel never closes. It is read
-// once as each start is decided, inside the counter file's lock and after
-// any wait for it: on acquisition and before each queued rerun. A closed
-// gate skips an initial run (OutcomeGated, adding no request) and defers
-// queued demand; a start already decided goes ahead. A closed gate stays
-// closed. Requests still queue while it is closed: the gate decides what
-// runs, not what queues.
+// shutdown context's Done channel. Close done to close the gate, never send
+// on it; a nil channel never closes. It is read once as each start is
+// decided, after any wait for the counter file and inside its lock, or on
+// the cycle lock alone when the counter file fails: on acquisition and
+// before each queued rerun. A closed gate skips an initial run
+// (OutcomeGated, adding no request) and defers queued demand; a start
+// already decided goes ahead. A closed gate stays closed. Requests still
+// queue while it is closed: the gate decides what runs, not what queues.
 func WithGate(done <-chan struct{}) ExclusiveOption {
 	return func(e *Exclusive) { e.gate = done }
 }
@@ -149,8 +150,8 @@ func WithLogger(l *slog.Logger) ExclusiveOption {
 	return func(e *Exclusive) { e.logger = l }
 }
 
-// gateOpen reports whether a run may start: the gate is open until its
-// channel is closed.
+// gateOpen reports whether a run may start: false once the gate's channel
+// is closed, and always true for a nil gate.
 func (e *Exclusive) gateOpen() bool {
 	select {
 	case <-e.gate:
@@ -380,9 +381,10 @@ func (e *Exclusive) next(h *holding, mayRerun bool) (again bool, err error) {
 
 // mutateQueue applies fn to the queued-request counter and returns the count
 // fn saw. The counter rides SlotFile's flock'd read-modify-write transaction,
-// so a blocking lock keeps requesters effectively non-blocking (the critical
-// section is a lock probe, a gate read and one short write) while making the
-// counter race-free across processes. Torn or garbage content (a crash mid-write) parses as zero,
+// so a requester waits only for other counter transactions, never for the
+// job in flight (each holds the lock for a lock probe, a gate read and one
+// short write), and the counter stays race-free across processes. Torn or
+// garbage content (a crash mid-write) parses as zero,
 // which self-heals: the worst case is dropped rerun demand that the next
 // scheduled run satisfies.
 func (e *Exclusive) mutateQueue(fn func(int) int) (before int, err error) {
