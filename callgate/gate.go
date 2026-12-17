@@ -273,20 +273,11 @@ func (g *Gate) State() State {
 	return s.withBudget(budgetOf(budget))
 }
 
-// State returns the state [Gate.State] returns, worked out for b's
-// credential in place of the newest binding's, in the same order: the
-// credential's disable first, then the service's cooldown, the credential's
-// wait, the latest hold and the time cap, and each pool's row, which every
-// binding shares. So during a key swap the old key's binding and the new
-// key's each answer their own credential. Bindings of one credential answer
-// alike, and a released binding keeps answering, since Release stops calls,
-// not the credential's record. Once the gate drops the credential from the
-// four it remembers, b answers as a credential with no record, the service's
-// state alone, until a call or a Bind of that credential reads the stored
-// records again; a refusal not yet stored is kept apart from those four and
-// still shows. Config.Observer hears only the newest credential's state, so
-// an app reads an older binding's with State. It calls Config.Budget with no
-// gate lock held.
+// State returns [Gate.State] worked out for b's credential instead of the
+// newest binding's, in the same order, and keeps answering after Release.
+// A credential the gate no longer remembers among its four answers as one
+// with no record until a call or a Bind of it reloads the stored records.
+// It calls Config.Budget with no gate lock held.
 func (b *Binding) State() State {
 	g := b.g
 	g.mu.Lock()
@@ -360,8 +351,7 @@ func (g *Gate) setDisabled(key [32]byte, on bool, cause disableCause) {
 	}
 }
 
-// stateAt is the state now for key's credential, its pool rows without
-// Budget's; g.mu is held.
+// stateAt is key's state now, its pool rows without Budget's; g.mu is held.
 func (g *Gate) stateAt(now time.Time, key [32]byte) State {
 	s := g.summaryAt(now, key)
 	s.rest = g.poolRow(now, "")
@@ -410,9 +400,8 @@ func (g *Gate) poolRow(now time.Time, pool string) PoolState {
 	return PoolState{Name: pool, Health: HealthOK}
 }
 
-// summaryAt is the worst state now for key's credential. A credential the
-// gate dropped reads as one with no record, save a refusal not yet stored,
-// which is kept apart; g.mu is held.
+// summaryAt is the worst state now for key's credential; g.mu is held. It
+// reads with lookup, since a State call must not evict a remembered credential.
 func (g *Gate) summaryAt(now time.Time, key [32]byte) State {
 	cred := g.lookup(key)
 	switch s := g.unstored[key]; {

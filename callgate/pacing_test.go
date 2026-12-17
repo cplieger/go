@@ -488,6 +488,7 @@ func TestTimeCap(t *testing.T) {
 		u := &upstream{took: 10 * time.Second}
 		g := newGate(t, newStore(), timeCap)
 		rt := g.Wrap(u)
+		older := g.Bind(t.Context(), secret("key-older"))
 		b := g.Bind(t.Context(), secret("key-a"))
 		start := time.Now()
 		for range 3 {
@@ -502,6 +503,9 @@ func TestTimeCap(t *testing.T) {
 		}
 		refusedUntil(t, err, "upstream_paced", start.Add(70*time.Second))
 		stateIs(t, g, callgate.StatePaced, start.Add(70*time.Second))
+		if s := older.State(); s.Code != callgate.StatePaced || !s.Until.Equal(start.Add(70*time.Second)) {
+			t.Errorf("an older binding's State at the time cap = %+v, want the service's paced", s)
+		}
 		if err := b.Call(t.Context(), callgate.Person, attempt(rt, "core", nil)); err != nil {
 			t.Errorf("Person at the time cap: %v; want it sent", err)
 		}

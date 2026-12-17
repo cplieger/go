@@ -1,9 +1,7 @@
 package callgate_test
 
 import (
-	"fmt"
 	"net/http"
-	"reflect"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -12,10 +10,8 @@ import (
 	"github.com/cplieger/go/callgate"
 )
 
-// TestBindingStateOwnCredential: two credentials bound to one gate each
-// answer their own credential's state, the gate's State answers the newest
-// one's, a released binding keeps answering, and bindings of one credential
-// answer alike.
+// TestBindingStateOwnCredential: each binding answers its own credential's
+// state, and Gate.State the newest binding's.
 func TestBindingStateOwnCredential(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := newGate(t, newStore())
@@ -39,26 +35,29 @@ func TestBindingStateOwnCredential(t *testing.T) {
 		if s := replaced.State(); s.Code != callgate.StateCredentialWait || !s.Until.Equal(start.Add(5*time.Minute)) || s.Status != http.StatusUnauthorized {
 			t.Errorf("key-y's State after its refusal = %+v, want credential_wait until the wait's end, status 401", s)
 		}
-		if gs, bs := g.State(), replaced.State(); !reflect.DeepEqual(gs, bs) {
+		if gs, bs := g.State(), replaced.State(); !sameState(gs, bs) {
 			t.Errorf("Gate.State = %+v, newest binding's State = %+v, want alike", gs, bs)
 		}
 		if s := old.State(); s.Code != callgate.StateCredentialDisabled {
 			t.Errorf("key-x's State after key-y's wait = %+v, want still credential_disabled", s)
 		}
+	})
+}
 
-		old.Release()
-		if s := old.State(); s.Code != callgate.StateCredentialDisabled || s.Disable != callgate.DisableRefused {
-			t.Errorf("released key-x's State = %+v, want its credential's credential_disabled", s)
-		}
-		again := g.Bind(t.Context(), secret("key-x"))
-		if a, o := again.State(), old.State(); !reflect.DeepEqual(a, o) {
-			t.Errorf("key-x's second binding's State = %+v, its first's = %+v, want alike", a, o)
-		}
-		if s := g.State(); s.Code != callgate.StateCredentialDisabled {
-			t.Errorf("Gate.State after key-x is bound again = %+v, want credential_disabled, since key-x is the newest", s)
-		}
-		if s := replaced.State(); s.Code != callgate.StateCredentialWait {
-			t.Errorf("key-y's State after key-x is bound again = %+v, want still credential_wait", s)
+// TestBindingStateSameCredential: bindings of one credential answer alike,
+// a released one included, as the credential learns.
+func TestBindingStateSameCredential(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := newGate(t, newStore())
+		released := g.Bind(t.Context(), secret("key-z"))
+		live := g.Bind(t.Context(), secret("key-z"))
+		released.Release()
+		start := time.Now()
+		_ = live.Call(t.Context(), callgate.Person, returns(refused()))
+		for name, b := range map[string]*callgate.Binding{"released": released, "live": live} {
+			if s := b.State(); s.Code != callgate.StateCredentialWait || !s.Until.Equal(start.Add(5*time.Minute)) {
+				t.Errorf("%s binding's State = %+v, want key-z's credential_wait until the wait's end", name, s)
+			}
 		}
 	})
 }
@@ -102,31 +101,23 @@ func TestBindingStateSharesService(t *testing.T) {
 		old := g.Bind(t.Context(), secret("key-x"))
 		replaced := g.Bind(t.Context(), secret("key-y"))
 		_ = old.Call(t.Context(), callgate.Person, returns(refused()))
+		if s := old.State(); s.Code != callgate.StateCredentialWait || s.Reason == "" {
+			t.Fatalf("key-x's State after its refusal = %+v, want credential_wait with its reason", s)
+		}
 		cool(t, replaced)
 		if s := old.State(); s.Code != callgate.StateUnreachable {
 			t.Errorf("key-x's State = %+v, want unreachable over its wait, in Gate.State's order", s)
 		}
 		again := g.Bind(t.Context(), secret("key-x"))
-		if gs, bs := g.State(), again.State(); !reflect.DeepEqual(gs, bs) || gs.Code != callgate.StateUnreachable {
+		if gs, bs := g.State(), again.State(); !sameState(gs, bs) || gs.Code != callgate.StateUnreachable {
 			t.Errorf("Gate.State = %+v with key-x newest, key-x's State = %+v, want both unreachable", gs, bs)
 		}
 	})
 }
 
-// TestBindingStateDroppedRecord: once the gate drops a credential from the
-// four it remembers, its binding answers as a credential with no record, the
-// service's state alone, until a call of that credential reads the stored
-// records again; reading State keeps no credential remembered, and a refusal
-// not yet stored is kept apart and still shows.
+// TestBindingStateDroppedRecord: a credential the gate no longer remembers
+// answers with no record, and reading it evicts no other credential.
 func TestBindingStateDroppedRecord(t *testing.T) {
-	bind := func(t *testing.T, g *callgate.Gate, from, n int) *callgate.Binding {
-		t.Helper()
-		var newest *callgate.Binding
-		for i := from; i < from+n; i++ {
-			newest = g.Bind(t.Context(), secret(fmt.Sprintf("key-%d", i)))
-		}
-		return newest
-	}
 	inBubble(t, "stored", func(t *testing.T) {
 		st := newStore()
 		g := newGate(t, st)
@@ -135,13 +126,19 @@ func TestBindingStateDroppedRecord(t *testing.T) {
 		if _, ok := st.named(service); !ok {
 			t.Fatal("key-0's disable was not stored")
 		}
-		bind(t, g, 1, 3)
+		waiting := g.Bind(t.Context(), secret("key-1"))
+		_ = waiting.Call(t.Context(), callgate.Person, returns(refused()))
+		g.Bind(t.Context(), secret("key-2"))
+		g.Bind(t.Context(), secret("key-3"))
 		if s := first.State(); s.Code != callgate.StateCredentialDisabled {
 			t.Errorf("key-0's State with four credentials remembered = %+v, want credential_disabled", s)
 		}
-		newest := bind(t, g, 4, 1)
+		newest := g.Bind(t.Context(), secret("key-4"))
 		if s := first.State(); s.Health != callgate.HealthOK || s.Code != "" {
 			t.Errorf("key-0's State once its record was dropped = %+v, want ok", s)
+		}
+		if s := waiting.State(); s.Code != callgate.StateCredentialWait {
+			t.Errorf("key-1's State after key-0's was read = %+v, want its credential_wait kept", s)
 		}
 		start := time.Now()
 		_ = newest.Call(t.Context(), callgate.Person, returns(limited(callgate.Answer{RetryAfter: time.Hour})))
@@ -163,7 +160,9 @@ func TestBindingStateDroppedRecord(t *testing.T) {
 		g := newGate(t, st)
 		first := g.Bind(t.Context(), secret("key-0"))
 		_ = first.Call(t.Context(), callgate.Person, returns(attributedRefused()))
-		bind(t, g, 1, 4)
+		for _, k := range []string{"key-1", "key-2", "key-3", "key-4"} {
+			g.Bind(t.Context(), secret(k))
+		}
 		if s := first.State(); s.Code != callgate.StateCredentialDisabled || !strings.Contains(s.Reason, "(not stored)") {
 			t.Errorf("key-0's State once its credential was dropped = %+v, want credential_disabled, not stored", s)
 		}
