@@ -39,11 +39,10 @@ const (
 
 // marker mirrors a Status's verdict to a file. Only the Status's writers use
 // it, under the Status's mu, so it has no lock of its own. Its lines go to
-// note, which keeps them for the calling write to log once mu is released.
+// the calling write's batch, which that write logs once mu is released.
 type marker struct {
 	degradedSince  time.Time
 	failSince      time.Time
-	note           func(level slog.Level, msg string, attrs ...any)
 	path           string
 	loggedFailSigs []string
 	failed         bool
@@ -53,21 +52,21 @@ type marker struct {
 // open checks that the marker can be written, entering degraded mode when it
 // cannot, and removes a marker an earlier run left: in a folder that outlives
 // the process it would report the service healthy before any Set.
-func (m *marker) open() {
+func (m *marker) open(b *batch) {
 	if err := probeHealthDir(m.path); err != nil {
 		m.degrade()
-		m.note(slog.LevelWarn, "health marker directory not writable, marker in degraded mode",
+		b.note(slog.LevelWarn, "health marker directory not writable, marker in degraded mode",
 			"reason", markerReason(err), "effect", degradedEffect, "hint", dirHint)
 		return
 	}
 	if err := markerWritable(m.path); err != nil {
 		m.degrade()
-		m.note(slog.LevelWarn, "health marker not writable, marker in degraded mode",
+		b.note(slog.LevelWarn, "health marker not writable, marker in degraded mode",
 			"reason", markerReason(err), "effect", degradedEffect, "hint", markerHint)
 		return
 	}
 	if err := removeMarker(m.path); err != nil {
-		m.fail("failed to remove health marker", err)
+		m.fail(b, "failed to remove health marker", err)
 	}
 }
 
@@ -80,21 +79,21 @@ func (m *marker) degrade() {
 // degraded it first checks again whether the marker can be written, because
 // RunProbe decides degraded mode from the filesystem on every run: until it
 // can, write does nothing, and leaving is one-way.
-func (m *marker) write(ok bool) {
+func (m *marker) write(b *batch, ok bool) {
 	if m.degraded {
 		if cannotSignal(m.path) != nil {
 			return
 		}
 		m.degraded = false
-		m.note(slog.LevelInfo, "health marker writable again, leaving degraded mode",
+		b.note(slog.LevelInfo, "health marker writable again, leaving degraded mode",
 			"duration", since(m.degradedSince))
 	}
 	if msg, err := applyMarker(m.path, ok); err != nil {
-		m.fail(msg, err)
+		m.fail(b, msg, err)
 		return
 	}
 	if m.failed {
-		m.note(slog.LevelInfo, "health marker write recovered",
+		b.note(slog.LevelInfo, "health marker write recovered",
 			"healthy", ok, "duration", since(m.failSince))
 		m.failed = false
 	}
@@ -111,7 +110,7 @@ func applyMarker(path string, ok bool) (string, error) {
 
 // fail logs a write failure once per distinct (message, error) pair per
 // streak, so a lasting failure stays one line while a new one still shows.
-func (m *marker) fail(msg string, err error) {
+func (m *marker) fail(b *batch, msg string, err error) {
 	if !m.failed {
 		m.failed = true
 		m.failSince = now()
@@ -122,7 +121,7 @@ func (m *marker) fail(msg string, err error) {
 		return
 	}
 	m.loggedFailSigs = append(m.loggedFailSigs, sig)
-	m.note(slog.LevelWarn, msg, "reason", markerReason(err), "effect", writeFailEffect)
+	b.note(slog.LevelWarn, msg, "reason", markerReason(err), "effect", writeFailEffect)
 }
 
 // errSymlink is the error for a symlink at the marker path.

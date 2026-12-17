@@ -427,26 +427,31 @@ func waitValue(t *testing.T, ch <-chan any, what string) any {
 	}
 }
 
-// errMarkerPanic is the value the marker's callback panics with.
-var errMarkerPanic = errors.New("marker callback panic")
+// errLockedPanic is the value a call under the Status's lock panics with.
+var errLockedPanic = errors.New("panic under the lock")
 
-// TestMarkerPanicDropsItsCallsLines pins the policy for a panic inside the
-// marker write: it reaches the call, releases the lock and drops that call's
-// lines, so the next call logs only its own. The panic comes from the
-// marker's own note callback, on its write-failure line.
-func TestMarkerPanicDropsItsCallsLines(t *testing.T) {
+// TestPanicUnderTheLockDropsItsCallsLines pins the policy for a panic in a
+// call under the Status's lock: it reaches the call, releases the lock and
+// drops the lines the call noted, so the next call logs only its own. The
+// panic comes after a Set's change and marker warning are noted.
+func TestPanicUnderTheLockDropsItsCallsLines(t *testing.T) {
 	h := newGatedHandler()
 	path := filepath.Join(t.TempDir(), "app.healthy")
 	st := NewStatus(WithLogger(slog.New(h)), WithMarker(path))
 	blockMarker(t, path)
-	st.mirror.note = func(slog.Level, string, ...any) { panic(errMarkerPanic) }
-	if v := recovered(func() { st.Set(true) }); v != errMarkerPanic {
-		t.Fatalf("Set(true) panicked with %v, want the marker's panic", v)
+	setThenPanic := func(b *batch) {
+		st.set(b, true)
+		if len(*b) != 2 {
+			t.Errorf("Set(true) noted %d lines, want its change and its marker warning", len(*b))
+		}
+		panic(errLockedPanic)
+	}
+	if v := recovered(func() { st.emit(st.locked(setThenPanic)) }); v != errLockedPanic {
+		t.Fatalf("the call panicked with %v, want its own panic", v)
 	}
 	if !st.Healthy() {
-		t.Error("the verdict did not land before the marker write")
+		t.Error("the verdict set before the panic did not land")
 	}
-	st.mirror.note = st.note
 	done := make(chan struct{})
 	go func() {
 		st.Set(false)

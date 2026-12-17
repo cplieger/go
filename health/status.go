@@ -42,11 +42,7 @@ type Status struct {
 	// mirror is written under mu, so the file follows the order of the calls.
 	mirror *marker
 	// verdict is read without mu, so a reader never waits on a writer.
-	verdict atomic.Pointer[verdict]
-	// lines holds the lines the call under mu notes; locked hands them to
-	// that call, which writes them once mu is released. A pointer, not a
-	// slice, keeps Status comparable.
-	lines    *[]slog.Record
+	verdict  atomic.Pointer[verdict]
 	mu       sync.Mutex
 	draining bool
 }
@@ -102,7 +98,7 @@ func WithMarker(path string) StatusOption {
 		if path == "" {
 			panic("health: WithMarker with an empty path")
 		}
-		s.mirror = &marker{path: path, note: s.note}
+		s.mirror = &marker{path: path}
 	}
 }
 
@@ -126,10 +122,10 @@ func (s *Status) Set(ok bool) {
 // record is Set without its log calls: it records ok and returns the lines
 // for the caller to write.
 func (s *Status) record(ok bool) []slog.Record {
-	return s.locked(func() { s.set(ok) })
+	return s.locked(func(b *batch) { s.set(b, ok) })
 }
 
-func (s *Status) set(ok bool) {
+func (s *Status) set(b *batch, ok bool) {
 	if s.draining && ok {
 		return
 	}
@@ -140,10 +136,10 @@ func (s *Status) set(ok bool) {
 	}
 	s.verdict.Store(next)
 	if wasHealthy := prev.isHealthy(); wasHealthy != ok {
-		s.logChange(ok)
+		s.logChange(b, ok)
 	}
 	if s.mirror != nil {
-		s.mirror.write(ok)
+		s.mirror.write(b, ok)
 	}
 }
 
@@ -158,61 +154,58 @@ func (s *Status) BeginDrain() {
 	s.emit(s.locked(s.drain))
 }
 
-func (s *Status) drain() {
+func (s *Status) drain(b *batch) {
 	s.draining = true
 	wasHealthy := s.verdict.Load().isHealthy()
 	if wasHealthy {
 		s.verdict.Store(&verdict{})
-		s.logChange(false, "draining", true)
+		s.logChange(b, false, "draining", true)
 	}
 	if s.mirror != nil {
-		s.mirror.write(false)
+		s.mirror.write(b, false)
 	}
 }
 
-// locked runs f under mu and returns the lines f noted, for the caller to
-// write once mu is released. A panic in f drops them with the lock.
-func (s *Status) locked(f func()) []slog.Record {
+// batch holds the lines one call notes under mu, for that call to write once
+// mu is released.
+type batch []slog.Record
+
+// locked runs f under mu with an empty batch and returns the lines f noted,
+// for the caller to write once mu is released. A panic in f drops them with
+// the lock.
+func (s *Status) locked(f func(*batch)) []slog.Record {
 	s.mu.Lock()
-	defer func() {
-		s.lines = nil
-		s.mu.Unlock()
-	}()
-	f()
-	if s.lines == nil {
-		return nil
-	}
-	return *s.lines
+	defer s.mu.Unlock()
+	var b batch
+	f(&b)
+	return b
 }
 
 // logChange notes the line for a change of verdict. The healthy line
 // carries how long the service was unhealthy, which a zero Status that never
 // ran NewStatus cannot know before its first write. Caller holds mu.
-func (s *Status) logChange(healthy bool, attrs ...any) {
+func (s *Status) logChange(b *batch, healthy bool, attrs ...any) {
 	if !healthy {
 		s.unhealthySince = now()
-		s.note(slog.LevelWarn, "health state changed", append([]any{"healthy", false}, attrs...)...)
+		b.note(slog.LevelWarn, "health state changed", append([]any{"healthy", false}, attrs...)...)
 		return
 	}
 	attrs = append([]any{"healthy", true}, attrs...)
 	if !s.unhealthySince.IsZero() {
 		attrs = append(attrs, "duration", since(s.unhealthySince))
 	}
-	s.note(slog.LevelInfo, "health state changed", attrs...)
+	b.note(slog.LevelInfo, "health state changed", attrs...)
 }
 
 // note keeps a line for the call in progress, stamped now and with its
 // attributes read now. Its source is note's caller, as Logger.Log would
-// record it there. Caller holds mu.
-func (s *Status) note(level slog.Level, msg string, attrs ...any) {
+// record it there.
+func (b *batch) note(level slog.Level, msg string, attrs ...any) {
 	var pcs [1]uintptr
 	runtime.Callers(2, pcs[:])
 	r := slog.NewRecord(now(), level, msg, pcs[0])
 	r.Add(attrs...)
-	if s.lines == nil {
-		s.lines = new([]slog.Record)
-	}
-	*s.lines = append(*s.lines, r)
+	*b = append(*b, r)
 }
 
 // emit hands lines in order to the handler of the logger in effect at each
