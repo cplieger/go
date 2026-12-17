@@ -149,9 +149,10 @@ func callerPath(name string, err error) error {
 // *os.LinkError or *os.SyscallError that errors.As would find in err's tree.
 // When that type's cause holds no errno, it returns an error with fixed text
 // that errors.Is matches as the cause does, and through which neither
-// errors.As nor Unwrap reaches the cause. err comes back unchanged when its
-// tree holds none of these types, and nil stays nil. It is for a path the
-// caller derived, such as a lock file.
+// errors.As nor Unwrap reaches the cause. A nil one of those types, or one
+// with no cause, gives "filesafe: operating-system error" and matches no
+// error. err comes back unchanged when its tree holds none of these types,
+// and nil stays nil. It is for a path the caller derived, such as a lock file.
 func ReduceOSError(err error) error {
 	node := firstPathType(err)
 	if node == nil {
@@ -245,7 +246,6 @@ func asPathType(err error) error {
 	return nil
 }
 
-// causeOf returns a path type's cause; a nil pointer has none.
 func causeOf(node error) error {
 	switch e := node.(type) {
 	case *fs.PathError:

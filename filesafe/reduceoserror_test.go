@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"syscall"
 	"testing"
@@ -52,6 +53,13 @@ type fieldCause struct{ Path string }
 
 func (fieldCause) Error() string { return "lock held" }
 
+// multi keeps a nil member, which errors.Join drops.
+type multi []error
+
+func (multi) Error() string { return "multi" }
+
+func (m multi) Unwrap() []error { return m }
+
 func pathErr(cause error) error { return &fs.PathError{Op: "open", Path: secret, Err: cause} }
 
 func TestReduceOSError_errno(t *testing.T) {
@@ -64,6 +72,7 @@ func TestReduceOSError_errno(t *testing.T) {
 		{name: "a syscall error", err: os.NewSyscallError("getwd", syscall.EACCES), want: syscall.EACCES},
 		{name: "a wrapped path error", err: fmt.Errorf("load lock: %w", pathErr(syscall.EACCES)), want: syscall.EACCES},
 		{name: "the first of a join", err: errors.Join(&os.LinkError{Op: "rename", Old: secret, New: secret + ".new", Err: syscall.EXDEV}, pathErr(syscall.ENOENT)), want: syscall.EXDEV},
+		{name: "the first in depth-first order", err: multi{nil, fmt.Errorf("rename: %w", &os.LinkError{Op: "rename", Old: secret, New: secret + ".new", Err: syscall.EXDEV}), pathErr(syscall.ENOENT)}, want: syscall.EXDEV},
 		{name: "an errno inside the cause", err: pathErr(fmt.Errorf("x: %w", syscall.ENOENT)), want: syscall.ENOENT},
 		{name: "a path type inside the cause", err: pathErr(&os.LinkError{Op: "link", Old: secret, New: secret, Err: syscall.EXDEV}), want: syscall.EXDEV},
 		{name: "a path error behind an As method", err: pathAs{pe: &fs.PathError{Op: "stat", Path: secret, Err: syscall.ENOTDIR}}, want: syscall.ENOTDIR},
@@ -80,18 +89,26 @@ func TestReduceOSError_errno(t *testing.T) {
 	}
 	// A real failure carries the platform's own errno, which on Windows is
 	// not syscall.ENOENT.
-	t.Run("a failed open and rename", func(t *testing.T) {
-		t.Parallel()
-		missing := filepath.Join(t.TempDir(), "tenant-42")
-		_, openErr := os.Open(missing)
-		for _, err := range []error{openErr, os.Rename(missing, missing+".new")} {
+	for name, fail := range map[string]func(string) error{
+		"a failed open": func(missing string) error {
+			_, err := os.Open(missing)
+			return err
+		},
+		"a failed rename": func(missing string) error { return os.Rename(missing, missing+".new") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			err := fail(filepath.Join(t.TempDir(), "tenant-42"))
 			got := filesafe.ReduceOSError(err)
-			if _, ok := got.(syscall.Errno); !ok || !errors.Is(got, fs.ErrNotExist) {
-				t.Errorf("ReduceOSError(%q) = %#v, want an errno matching fs.ErrNotExist", err, got)
+			if _, ok := got.(syscall.Errno); !ok {
+				t.Errorf("ReduceOSError(%q) = %#v, want a syscall.Errno", err, got)
+			}
+			if !errors.Is(got, fs.ErrNotExist) {
+				t.Errorf("errors.Is(ReduceOSError(%q), fs.ErrNotExist) = false, want true", err)
 			}
 			noPath(t, got)
-		}
-	})
+		})
+	}
 }
 
 func TestReduceOSError_cause_with_no_errno(t *testing.T) {
@@ -131,6 +148,9 @@ func TestReduceOSError_cause_with_no_errno(t *testing.T) {
 				if !errors.Is(got, target) {
 					t.Errorf("errors.Is(ReduceOSError(%q), %v) = false, want true", tc.err, target)
 				}
+				if got == target {
+					t.Errorf("ReduceOSError(%q) returns %v itself, want a value of its own", tc.err, target)
+				}
 			}
 			for _, target := range tc.miss {
 				if errors.Is(got, target) {
@@ -149,8 +169,11 @@ func TestReduceOSError_cause_with_no_errno(t *testing.T) {
 		t.Run("the text of "+sentinel.Error(), func(t *testing.T) {
 			t.Parallel()
 			got := filesafe.ReduceOSError(pathErr(fmt.Errorf("x: %w", sentinel)))
-			if got == nil || got.Error() != sentinel.Error() || !errors.Is(got, sentinel) {
-				t.Errorf("ReduceOSError over %v = %v, want its text and a match", sentinel, got)
+			if got == nil || got.Error() != sentinel.Error() {
+				t.Errorf("ReduceOSError over %v = %v, want the text %q", sentinel, got, sentinel.Error())
+			}
+			if !errors.Is(got, sentinel) {
+				t.Errorf("errors.Is(ReduceOSError over %v, %v) = false, want true", sentinel, sentinel)
 			}
 		})
 	}
@@ -167,8 +190,11 @@ func TestReduceOSError_cause_with_no_errno(t *testing.T) {
 			t.Fatalf("os.Root.Open(..) = %v, want a path error over a cause that is no errno", escapeErr)
 		}
 		got := filesafe.ReduceOSError(escapeErr)
-		if got == nil || got.Error() != fallback || !errors.Is(got, cause) {
-			t.Errorf("ReduceOSError(%q) = %v, want the text %q and a match of its cause", escapeErr, got, fallback)
+		if got == nil || got.Error() != fallback {
+			t.Errorf("ReduceOSError(%q) = %v, want the text %q", escapeErr, got, fallback)
+		}
+		if !errors.Is(got, cause) {
+			t.Errorf("errors.Is(ReduceOSError(%q), %v) = false, want true", escapeErr, cause)
 		}
 		noPath(t, got)
 	})
@@ -182,8 +208,11 @@ func TestReduceOSError_cause_with_no_errno(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			got := filesafe.ReduceOSError(err)
-			if got == nil || got.Error() != fallback || errors.Is(got, fs.ErrInvalid) {
-				t.Errorf("ReduceOSError = %v, want the text %q matching no sentinel", got, fallback)
+			if got == nil || got.Error() != fallback {
+				t.Errorf("ReduceOSError = %v, want the text %q", got, fallback)
+			}
+			if errors.Is(got, fs.ErrInvalid) {
+				t.Error("errors.Is(ReduceOSError(err), fs.ErrInvalid) = true, want false")
 			}
 			noPath(t, got)
 		})
@@ -202,8 +231,6 @@ func TestReduceOSError_cause_with_no_errno(t *testing.T) {
 	}
 }
 
-// noPath fails t if errors.As reaches a path type or err unwraps at all, or
-// if a rendering of err holds tenant-42.
 func noPath(t *testing.T, err error) {
 	t.Helper()
 	if _, ok := errors.AsType[*fs.PathError](err); ok {
@@ -230,4 +257,35 @@ func noPath(t *testing.T, err error) {
 			t.Errorf("a rendering of the reduced error holds the path: %s", s)
 		}
 	}
+	if reflectHolds(reflect.ValueOf(err), 0) {
+		t.Errorf("reflection reaches tenant-42 in the fields of %#v", err)
+	}
+}
+
+// reflectHolds walks the fields, unexported ones included, that reflection
+// reaches from v. It cannot enter a func's captured variables.
+func reflectHolds(v reflect.Value, depth int) bool {
+	if depth > 16 {
+		return false
+	}
+	switch v.Kind() {
+	case reflect.Pointer, reflect.Interface:
+		return !v.IsNil() && reflectHolds(v.Elem(), depth+1)
+	case reflect.Struct:
+		for _, f := range v.Fields() {
+			if reflectHolds(f, depth+1) {
+				return true
+			}
+		}
+	case reflect.Slice, reflect.Array:
+		for i := range v.Len() {
+			if reflectHolds(v.Index(i), depth+1) {
+				return true
+			}
+		}
+	case reflect.String:
+		return strings.Contains(v.String(), "tenant-42")
+	default:
+	}
+	return false
 }

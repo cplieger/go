@@ -105,7 +105,11 @@ An operating-system failure a public call hands back arrives inside a `*NameErro
 
 `ReduceOSError` applies the same rule to an operating-system error your own code wraps. Pass it an error about a path your code derived itself, such as a lock file, a temp name or a rotation file, before you wrap or return it. A path your own caller passed may stay whole, since that caller already holds it.
 
-It returns the `syscall.Errno` held by the first `*fs.PathError`, `*os.LinkError` or `*os.SyscallError` that `errors.As` would find in the error's tree, so `errors.Is` still matches that errno and the `fs` sentinels it stands for. When that cause holds no errno, such as an `*os.Root` refusal or `fs.ErrInvalid`, it returns an error of fixed text that `errors.Is` matches as the cause does. The text is the first of `fs.ErrInvalid`, `fs.ErrPermission`, `fs.ErrExist`, `fs.ErrNotExist`, `fs.ErrClosed`, `errors.ErrUnsupported` and `os.ErrDeadlineExceeded` the cause matches, else `filesafe: operating-system error`. Neither `errors.As` nor `Unwrap` reaches the cause, so its type, fields and methods are out of reach and `==` against it is false. Match it with `errors.Is`. An error holding none of those types comes back unchanged, and nil stays nil.
+It returns the `syscall.Errno` held by the first `*fs.PathError`, `*os.LinkError` or `*os.SyscallError` that `errors.As` would find in the error's tree, so `errors.Is` still matches that errno and the `fs` sentinels it stands for. An error holding none of those types comes back unchanged, and nil stays nil.
+
+When that type's cause holds no errno, such as an `*os.Root` refusal or `fs.ErrInvalid`, it returns an error of fixed text that `errors.Is` matches as the cause does. Neither `errors.As` nor `Unwrap` reaches the cause, so its type, fields and methods are out of reach and `==` against it is false. Match it with `errors.Is`.
+
+The text is the one fixed for the first of `fs.ErrInvalid`, `fs.ErrPermission`, `fs.ErrExist`, `fs.ErrNotExist`, `fs.ErrClosed`, `errors.ErrUnsupported` and `os.ErrDeadlineExceeded` that the cause matches, such as `invalid argument` for `fs.ErrInvalid`, else `filesafe: operating-system error`. A nil one of those three types, or one with no cause, gets that last text and matches no error.
 
 Only the first of those types counts. For an `errors.Join` of two operating-system errors, reduce each one before joining them. Add your own sentinel, or a context error joined beside it, after the reduction:
 
