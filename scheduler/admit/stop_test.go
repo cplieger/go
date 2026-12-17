@@ -368,6 +368,56 @@ func TestAWatcherNilPanic(t *testing.T) {
 	}
 }
 
+// TestABodyGoexitShutsTheQueueDown pins Run's exit when a body calls
+// runtime.Goexit, as t.FailNow would: Run's goroutine ends without
+// returning, after it ended the job, shut the queue down and let its watcher
+// deliver the views that left.
+func TestABodyGoexitShutsTheQueueDown(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &sink{}
+		q := newQueue(t, admit.Config[string]{Finished: 2, Moved: s.moved, Run: func(context.Context, admit.ID, string) error {
+			runtime.Goexit()
+			return nil
+		}})
+		job := enqueue(t, q, "job")
+		queued := enqueue(t, q, "queued")
+		ended := make(chan bool, 1)
+		go func() {
+			returned := false
+			defer func() { ended <- returned }()
+			_ = q.Run(t.Context())
+			returned = true
+		}()
+		if <-ended {
+			t.Fatal("Run returned after its body called runtime.Goexit")
+		}
+		if v := wait(t, q, job.ID); v.State != admit.Failed {
+			t.Errorf("job ended %s, want failed", stateName(v.State))
+		}
+		if v := wait(t, q, queued.ID); v.State != admit.Cancelled || v.Cause != admit.CauseShutdown {
+			t.Errorf("queued ended %s cause %d, want cancelled by shutdown", stateName(v.State), v.Cause)
+		}
+		if _, _, err := q.Enqueue("new"); !errors.Is(err, admit.ErrShuttingDown) {
+			t.Errorf("Enqueue after the Goexit = %v, want ErrShuttingDown", err)
+		}
+		if got, want := s.states("queued"), []string{"queued", "cancelled"}; !slices.Equal(got, want) {
+			t.Errorf("queued's views %v, want %v before Run's goroutine ended", got, want)
+		}
+	})
+}
+
+// TestAZeroPanicErrorHoldsNoValue pins the zero PanicError: no value and
+// the fixed text.
+func TestAZeroPanicErrorHoldsNoValue(t *testing.T) {
+	var pe admit.PanicError
+	if v := pe.Value(); v != nil {
+		t.Errorf("zero PanicError.Value() = %v, want nil", v)
+	}
+	if got, want := pe.Error(), "admit: a callback panicked in Run"; got != want {
+		t.Errorf("zero PanicError.Error() = %q, want %q", got, want)
+	}
+}
+
 // wantObserved checks a PanicError's Value for a panic(nil): nil under
 // GODEBUG=panicnil=1, else the *runtime.PanicNilError recover observed.
 func wantObserved(t *testing.T, v any, legacy bool) {
