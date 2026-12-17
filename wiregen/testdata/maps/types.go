@@ -241,8 +241,9 @@ type Accepted struct {
 	ByRank   map[Rank]string     `json:"byRank"`
 }
 
-// Rank is an integer with its own JSON form and a Range, which a map key
-// of it ignores: its names are its decimal.
+// Rank is an integer with its own JSON form and a Range. A map key of it
+// ignores the JSON form, since encoding/json carries a key by its kind: its
+// names are its decimal, held to the Range.
 type Rank int
 
 // MarshalJSON writes the rank as a number.

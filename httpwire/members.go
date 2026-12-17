@@ -168,7 +168,7 @@ const (
 	keyPointer        = "is a pointer: encoding/json reads each name as a new address; key the map by the value it points to"
 	keyInterface      = "is an interface: encoding/json carries no key's dynamic type; key the map by a concrete type"
 	keyFloat          = "is a float: encoding/json builds carry it differently and many names read as one key; key the map by a string or an integer"
-	keyBool           = "is a bool: encoding/json carries no bool key; key the map by a string"
+	keyBool           = "is a bool: httpwire refuses a bool key, which encoding/json carries only through text methods; key the map by a string"
 	keyHoldsInterface = "holds an interface: a name may read as a key Go cannot compare; key the map by a type without one"
 	keyNoReader       = "is written through AppendText or MarshalText but has no UnmarshalText to read the name back; declare UnmarshalText"
 	keyReaderDecimal  = "is written as its decimal but read through UnmarshalText, so a name may read as another key; declare MarshalText on the value or drop UnmarshalText"

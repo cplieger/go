@@ -214,8 +214,7 @@ func (t *Table) CredentialNames() httpserver.CredentialNames {
 }
 
 // gateChecksWrites reports whether t needs the gate to check its writes for
-// cross-origin, and so whether a write row's union holds
-// cross_origin_refused and the binder refuses a write no covering gate
+// cross-origin, and so whether the binder refuses a write no covering gate
 // checked.
 func gateChecksWrites(t *Table) bool {
 	n := t.CredentialNames()

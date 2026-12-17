@@ -222,13 +222,16 @@ var libraryDetails = map[errcode.Code]reflect.Type{CodeActionUnresolved: reflect
 var preRouteCodes = httpserver.PreRouteCodes()
 
 // serverPreLookup classifies every code of httpserver.CodeSpecs but
-// preRouteCodes, the ones written after routing: true for a chain code
-// httpserver flags NoEffect, which answers before a handler runs; false
-// for a code a handler or a writer after it answers (recovery's
-// internal_error, RouteTimeout's timeout, DecodeBody's bad_request, the
-// SPA handler's own codes), for not_found, a chain code a handler also
-// answers, and for method_not_allowed, the chain code without NoEffect,
-// since PreLookup says nothing ran.
+// preRouteCodes, the codes no default gate writes: true for a code
+// httpserver flags NoEffect, which an optional writer in front of the
+// handler answers before it runs (a rate limit's); false for a code a
+// handler or a writer after it answers (recovery's internal_error,
+// RouteTimeout's timeout, DecodeBody's bad_request, the SPA handler's own
+// codes), for not_found, a chain code a handler also answers, and for
+// method_not_allowed, the chain code without NoEffect, since PreLookup says
+// nothing ran. everyRowUnion holds internal_error, not_found and
+// method_not_allowed; a row that meets another, such as a listener-wide
+// rate limit's rate_limited, lists it in its Codes.
 var serverPreLookup = map[errcode.Code]bool{
 	CodeMethodNotAllowed: false, CodeNotFound: false, CodeRateLimited: true, CodeTooManyAuthFailures: true,
 	CodeBadRequest: false, CodeInternalError: false, CodePreconditionFailed: false, CodeTimeout: false, CodeUIUnbuilt: false,

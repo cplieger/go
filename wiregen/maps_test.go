@@ -383,11 +383,13 @@ func TestMapType_NullByUse(t *testing.T) {
 
 // A string type or key read through UnmarshalText is a decodable request
 // shape, the key named by its string; a decimal key with JSON methods is
-// named by its decimal, which the decoder checks.
+// named by its decimal, which the answer's decoder checks on byRank itself.
 func TestMapType_TextDecodersAccepted(t *testing.T) {
 	r := mapReg(t)
 	r.Table.Endpoints[0].Request = typ[maps.Accepted]()
-	if dec := mustGen(t, r.decodersFile); !strings.Contains(dec, "checkKeys(") || !strings.Contains(dec, strconv.Quote(httpwire.PatternJSONInt)) {
+	r.Table.Endpoints[0].Response = typ[maps.Accepted]()
+	want := `byRank: own(o, "byRank") === null ? {} : checkKeys(decodeRecord(own(o, "byRank"),`
+	if dec := mustGen(t, r.decodersFile); !strings.Contains(dec, want) || !strings.Contains(dec, `"$.accepted.byRank"), `+strconv.Quote(httpwire.PatternJSONInt)) {
 		t.Errorf("decoders do not check byRank's decimal names:\n%s", dec)
 	}
 }

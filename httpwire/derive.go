@@ -36,9 +36,10 @@ var (
 		CodeIdempotencyStoreFull, CodeIdempotencyCredentialChanged, CodeStoreUnavailable, CodeOutcomeUnknown,
 	}
 	ifMatchUnion = []errcode.Code{CodeIfMatchRequired, CodeIfMatchInvalid, CodeStaleVersion}
-	// everyRowUnion is what a request may meet on any row: the codes the
-	// listener's gates answer before any route, cross_origin_refused on a
-	// read included, and httpwire's own.
+	// everyRowUnion is the part of every row's union no row feature adds:
+	// the codes the listener's gates answer before any route, each listed
+	// whatever the row's method (the gate answers cross_origin_refused only
+	// to a write), and httpwire's own.
 	everyRowUnion = append(slices.Clone(preRouteCodes), CodeInternalError, CodeInternalNotRun, CodeNotFound, CodeMethodNotAllowed)
 )
 
