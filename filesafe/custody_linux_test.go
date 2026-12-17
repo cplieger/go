@@ -957,10 +957,11 @@ func TestTrustAllows_TrustsOnlyUsers(t *testing.T) {
 	}
 }
 
-// The hint names Trust.UIDs for a user writer while none is declared, and
-// never for a group or everyone, which no declaration can cover.
+// The trust hint shows for a user writer while none is declared, and never
+// for a group or everyone, which no declaration can cover, and names no Go
+// field.
 func TestCheckCustody_NamesTheTrustKnobOnlyWhileItCanHelp(t *testing.T) {
-	const knob, stranger = "Trust.UIDs", 4242
+	const knob, stranger = "declare the user as trusted", 4242
 	userGrant := buildNFS4ACL(nfs4TypeAllow, 0, 0, nfs4WriteData, stranger)
 	everyoneGrant := buildNFS4ACL(nfs4TypeAllow, 0, nfs4WhoIsSpecial, nfs4WriteData, nfs4WhoEveryone)
 	tests := map[string]struct {
@@ -982,6 +983,9 @@ func TestCheckCustody_NamesTheTrustKnobOnlyWhileItCanHelp(t *testing.T) {
 			ce := wantCustody(t, tc.trust.CheckCustody(dir, true), CustodyWriter, dir)
 			if got := strings.Contains(ce.Error(), knob); got != tc.wantHint {
 				t.Errorf("error %q names %s = %v, want %v", ce, knob, got, tc.wantHint)
+			}
+			if strings.Contains(ce.Error(), "Trust.UIDs") {
+				t.Errorf("error %q names a Go field", ce)
 			}
 		})
 	}

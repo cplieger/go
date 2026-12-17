@@ -35,8 +35,8 @@ func TestCheckCustodyEntry_RefusesAnEntryOwnedByAnotherIdentity(t *testing.T) {
 	}
 	ce := wantCustody(t, (Trust{}).checkCustodyEntry(path, other), CustodyOwner, "")
 	wantPrincipal(t, ce, PrincipalNamedUser, int64(owner))
-	if ce.Depth != 0 || !strings.Contains(ce.Error(), "the entry is owned by uid") || !strings.Contains(ce.Error(), "Trust.UIDs") {
-		t.Errorf("refusal = %q at depth %d, want the entry's owner named at depth 0 with the Trust.UIDs hint", ce, ce.Depth)
+	if ce.Depth != 0 || !strings.Contains(ce.Error(), "the entry is owned by uid") || !strings.Contains(ce.Error(), "declare the user as trusted") {
+		t.Errorf("refusal = %q at depth %d, want the entry's owner named at depth 0 with the trust hint", ce, ce.Depth)
 	}
 	if err := (Trust{UIDs: []int{owner}}).checkCustodyEntry(path, other); err != nil {
 		t.Errorf("checkCustodyEntry refused uid %d after the caller declared it: %v", owner, err)
@@ -94,10 +94,10 @@ func TestCheckCustodyEntry_RefusesAMissingEntry(t *testing.T) {
 	}
 }
 
-// The hint names Trust.UIDs for a user writer while none is declared, and
-// never for a group or everyone.
+// The trust hint shows for a user writer while none is declared, and never
+// for a group or everyone, and names no Go field.
 func TestCheckCustodyEntry_NamesTheTrustKnobOnlyWhileItCanHelp(t *testing.T) {
-	const knob, stranger = "Trust.UIDs", 4242
+	const knob, stranger = "declare the user as trusted", 4242
 	userGrant := buildNFS4ACL(nfs4TypeAllow, 0, 0, nfs4WriteData, stranger)
 	everyoneGrant := buildNFS4ACL(nfs4TypeAllow, 0, nfs4WhoIsSpecial, nfs4WriteData, nfs4WhoEveryone)
 	tests := map[string]struct {
@@ -130,6 +130,9 @@ func TestCheckCustodyEntry_NamesTheTrustKnobOnlyWhileItCanHelp(t *testing.T) {
 			}
 			if got := strings.Contains(ce.Error(), knob); got != tc.wantHint {
 				t.Errorf("refusal %q names %s = %v, want %v", ce, knob, got, tc.wantHint)
+			}
+			if strings.Contains(ce.Error(), "Trust.UIDs") {
+				t.Errorf("refusal %q names a Go field", ce)
 			}
 		})
 	}
