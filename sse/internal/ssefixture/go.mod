@@ -13,7 +13,7 @@ require (
 	github.com/cplieger/go/health/v2 v2.1.0-dev.12 // indirect
 	github.com/cplieger/go/jsonx v1.2.0-dev.10 // indirect
 	github.com/cplieger/go/slogx v1.2.0-dev.6 // indirect
-	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.9 // indirect
+	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.14 // indirect
 	github.com/cplieger/go/textsafe v1.2.0-dev.2 // indirect
 	github.com/cplieger/go/urlform v1.3.0-dev.2 // indirect
 	golang.org/x/net v0.65.0 // indirect
