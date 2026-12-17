@@ -2,6 +2,13 @@
 
 This page lists, newest first, each change of jsonx that asks you to edit your code, and the edits. To find the steps between your pin and the new one, run `git diff jsonx/<your version>..jsonx/<new version> -- jsonx/docs/migrating.md` in a clone of cplieger/go, such as `git diff jsonx/v1.2.0-dev.6..jsonx/v1.2.0-dev.8 -- jsonx/docs/migrating.md`, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## Unmarshal wraps a failure of its decode and places it for Fault
+
+A failure of `Unmarshal`'s decode, such as a type mismatch, now comes back wrapped. Its text is unchanged, and `errors.As` and `errors.Is` find the error inside. `Fault` reads a type refusal there with its exact path and its offset in the whole document, or with no path and `Offset` -1 where `Unmarshal` could not place it. A bare failure of `encoding/json` into a type holding an interface, or a type that decodes itself outside the standard library's fixed set, no longer has a path. If your code reads these errors:
+
+1. Replace a type assertion or a comparison on `Unmarshal`'s error, such as `err.(*json.UnmarshalTypeError)` or `err == errMine`, with `errors.AsType` or `errors.Is`. A log line that prints the error's Go type, `%T`, now prints the wrapper's: print `f.Class` from `Fault` instead.
+2. Where you read `DecodeFault.Offset` for a failure of `Unmarshal`, handle -1, which `Error()` leaves out. A placed offset counts the whitespace before the value.
+
 ## Fault renders a decode failure without document bytes
 
 `Fault(err, dst)` and its `*DecodeFault` are new, with the class `ErrWrongKind`. Nothing breaks and no existing text changes. If your code renders a decode failure of `encoding/json`, `encoding/json/v2` or `Unmarshal` itself, from a class word, a JSON kind word or a field path, replace that rendering:

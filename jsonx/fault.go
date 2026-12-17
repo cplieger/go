@@ -39,7 +39,10 @@ type DecodeFault struct { //nolint:errname // named for Fault, which builds it f
 	Want, Got string
 	// Offset is the byte offset the decoder reported: the byte after the
 	// faulting value for encoding/json's errors, the byte it starts at for
-	// jsontext's and encoding/json/v2's, and a jsonx error's own Offset.
+	// jsontext's and encoding/json/v2's, and a jsonx error's own Offset. For
+	// a type refusal Unmarshal placed, it is the byte after the refused
+	// token in the whole document; for one Unmarshal's decode returned
+	// unplaced, it is -1.
 	Offset int64
 }
 
@@ -64,9 +67,9 @@ const (
 	segKey
 )
 
-// Error renders "<class> at byte <offset>[ in <path>][: want <kind>, got
-// <kind>]", the path as Path(nil) writes it and the kinds only when both are
-// known and differ.
+// Error renders "<class>[ at byte <offset>][ in <path>][: want <kind>, got
+// <kind>]", the offset only when it is not -1, the path as Path(nil) writes
+// it and the kinds only when both are known and differ.
 func (f *DecodeFault) Error() string {
 	var b strings.Builder
 	if f.Class == nil {
@@ -74,8 +77,10 @@ func (f *DecodeFault) Error() string {
 	} else {
 		b.WriteString(f.Class.Error())
 	}
-	b.WriteString(" at byte ")
-	b.WriteString(strconv.FormatInt(f.Offset, 10))
+	if f.Offset != -1 {
+		b.WriteString(" at byte ")
+		b.WriteString(strconv.FormatInt(f.Offset, 10))
+	}
 	if p := f.Path(nil); p != "" {
 		b.WriteString(" in ")
 		b.WriteString(p)
@@ -134,22 +139,38 @@ func (f *DecodeFault) Path(mapKey func(key string) (string, bool)) string {
 // name, possibly empty, with no , \ ' " or backtick, then at most one each of
 // ,omitempty ,omitzero and ,string. The Field of an error encoding/json
 // returned is placed only when dst holds no interface and no type that
-// decodes itself outside a fixed set of standard-library types.
+// decodes itself outside a fixed set of standard-library types. A refusal
+// from [Unmarshal]'s decode has a path and an offset only where Unmarshal
+// placed it, and only for the dst it decoded into.
 // docs/capped-decoding.md has the path rules.
 func Fault(err error, dst reflect.Type) (*DecodeFault, bool) {
+	if de, ok := errors.AsType[*decodeError](err); ok {
+		return de.fault(dst)
+	}
+	return fault(err, dst)
+}
+
+// fault renders err with its path through dst, a nil dst giving none.
+func fault(err error, dst reflect.Type) (*DecodeFault, bool) {
+	at := func(p jsontext.Pointer, syntax bool) *faultPath {
+		if dst == nil {
+			return nil
+		}
+		return pointerPath(dst, p, syntax)
+	}
 	if se, ok := errors.AsType[*jsonv2.SemanticError](err); ok {
 		if errors.Is(se, jsonv2.ErrUnknownName) {
 			// The pointer ends at the unknown name, which a fold could
 			// match to a declared member.
-			return &DecodeFault{Class: ErrUnknownField, Offset: se.ByteOffset, path: pointerPath(dst, se.JSONPointer.Parent(), false)}, true
+			return &DecodeFault{Class: ErrUnknownField, Offset: se.ByteOffset, path: at(se.JSONPointer.Parent(), false)}, true
 		}
 		return &DecodeFault{
-			Class: ErrWrongKind, Offset: se.ByteOffset, path: pointerPath(dst, se.JSONPointer, false),
+			Class: ErrWrongKind, Offset: se.ByteOffset, path: at(se.JSONPointer, false),
 			Want: wantKind(se.GoType), Got: kindWord(se.JSONKind),
 		}, true
 	}
 	if se, ok := errors.AsType[*jsontext.SyntacticError](err); ok {
-		f := &DecodeFault{Class: ErrMalformed, Offset: se.ByteOffset, path: pointerPath(dst, se.JSONPointer, true)}
+		f := &DecodeFault{Class: ErrMalformed, Offset: se.ByteOffset, path: at(se.JSONPointer, true)}
 		if errors.Is(se, jsontext.ErrDuplicateName) {
 			f.Class = ErrDuplicateKey
 		}
@@ -161,7 +182,7 @@ func Fault(err error, dst reflect.Type) (*DecodeFault, bool) {
 		// returns an error relative to its own value, which encoding/json
 		// labels with dst's name, so a Field is placed only for a dst
 		// whose decode runs no such method.
-		if te.Field != "" && te.Struct == structName(dst) && selfContained(dst) {
+		if dst != nil && te.Field != "" && te.Struct == structName(dst) && selfContained(dst) {
 			f.path = fieldPath(dst, te.Field, te.Type)
 		}
 		return f, true

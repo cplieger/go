@@ -81,7 +81,51 @@ type (
 		At    time.Time    `json:"at"`
 		Items []provPlainN `json:"items"`
 	}
+	// provMixed holds an interface and a type that decodes itself, so a
+	// document reaching Own runs a method and one reaching only the rest
+	// does not.
+	provMixed struct {
+		Any   any            `json:"any"`
+		At    *time.Time     `json:"at"`
+		Raw   jsontext.Value `json:"raw"`
+		Str   fmt.Stringer   `json:"str"`
+		Strs  []fmt.Stringer `json:"strs"`
+		Own   provInner      `json:"own"`
+		Items []provPlainN   `json:"items"`
+	}
+	provKey   string
+	provByKey struct {
+		M map[provKey]int `json:"m"`
+	}
+	provNumber struct {
+		Num json.Number `json:"num"`
+	}
+	// encoding/json fills provEmbedded's X.Own under "own" through a tag
+	// option the plan does not follow, and provFolded holds two names one
+	// member folds to, so the walk cannot say which field a member fills.
+	provWrap struct {
+		Own provNamedN `json:"own"`
+	}
+	provEmbedded struct {
+		N string   `json:"n"`
+		X provWrap `json:",embed"`
+	}
+	provFolded struct {
+		Ab provNamedN `json:"Ab"`
+		AB string     `json:"AB"`
+		N  string     `json:"n"`
+	}
+	provWhole struct {
+		List []provInner `json:"list"`
+	}
+	// provCaseIgnore's tag is not plain, and nothing it holds decodes
+	// itself.
+	provCaseIgnore struct {
+		N int `json:"n,case:ignore"`
+	}
 )
+
+func (k *provKey) UnmarshalText(b []byte) error { *k = provKey(b); return nil }
 
 func (d *provCounts) UnmarshalJSON(b []byte) error {
 	return jsonv2.Unmarshal(b, (*struct {
@@ -116,10 +160,11 @@ const leadingSpace = " \n\t"
 
 // TestFaultProvenance pins docs/capped-decoding.md "The path": a refusal
 // jsonx.Unmarshal reports is placed, with the document offset of the byte
-// after the refused token, only when no value on the document's way to it
-// decoded itself; any other refusal has no path.
+// after the refused token, only when no value of the document reaches a
+// type that decodes itself outside the fixed set; any other refusal has no
+// path and Offset -1.
 func TestFaultProvenance(t *testing.T) {
-	const noOffset = -1
+	const unplaced = -1
 	cases := []struct {
 		name, doc   string
 		dst         func() any
@@ -134,13 +179,26 @@ func TestFaultProvenance(t *testing.T) {
 		{name: "escaped profile key", doc: `{"profiles":{"a/b~":{"mounts":"x"}}}`, dst: func() any { return new(provProfiles) }, path: "profiles[*].mounts", named: "profiles[a/b~].mounts", offset: 33},
 		{name: "int key refused", doc: `{"m":{"key.123":[]}}`, dst: func() any { return new(provIntLists) }, path: "m", named: "m", offset: 15},
 		{name: "int key element", doc: `{"m":{"42":"x"}}`, dst: func() any { return new(provIntLists) }, path: "m[*]", named: "m[42]", offset: 14},
-		{name: "v2 delegate holds the only counts", doc: `{"own":{"counts":{"42":"x"}}}`, dst: func() any { return new(provBeside) }, offset: noOffset},
-		{name: "v2 delegate beside counts", doc: `{"counts":{"42":123},"own":{"counts":{"42":"x"}}}`, dst: func() any { return new(provBeside) }, offset: noOffset},
-		{name: "v2 delegate beside counts, offsets coincide", doc: `{"counts":{"42":123},"own":{"counts":{"42":   "x"}}}`, dst: func() any { return new(provBeside) }, offset: noOffset},
-		{name: "v2 delegate beside a member", doc: `{"n":1,"own":{"n":"x"}}`, dst: func() any { return new(provMember) }, offset: noOffset},
-		{name: "v2 delegate beside a valid blob", doc: `{"blob":"eA==","own":{"blob":      "!"}}`, dst: func() any { return new(provBlobs) }, offset: noOffset},
-		{name: "v1 delegate beside an any", doc: `{"a":1e1000,"own":{"a":1e1000}}`, dst: func() any { return new(provAny) }, offset: noOffset},
-		{name: "v1 delegate in a map", doc: `{"m":{"k":{"n":"x"}}}`, dst: func() any { return new(provByName) }, offset: noOffset},
+		{name: "v2 delegate holds the only counts", doc: `{"own":{"counts":{"42":"x"}}}`, dst: func() any { return new(provBeside) }, offset: unplaced},
+		{name: "v2 delegate beside counts", doc: `{"counts":{"42":123},"own":{"counts":{"42":"x"}}}`, dst: func() any { return new(provBeside) }, offset: unplaced},
+		{name: "v2 delegate beside counts, offsets coincide", doc: `{"counts":{"42":123},"own":{"counts":{"42":   "x"}}}`, dst: func() any { return new(provBeside) }, offset: unplaced},
+		{name: "v2 delegate beside a member", doc: `{"n":1,"own":{"n":"x"}}`, dst: func() any { return new(provMember) }, offset: unplaced},
+		{name: "v2 delegate beside a valid blob", doc: `{"blob":"eA==","own":{"blob":      "!"}}`, dst: func() any { return new(provBlobs) }, offset: unplaced},
+		{name: "v1 delegate beside an any", doc: `{"a":1e1000,"own":{"a":1e1000}}`, dst: func() any { return new(provAny) }, offset: unplaced},
+		{name: "v1 delegate in a map", doc: `{"m":{"k":{"n":"x"}}}`, dst: func() any { return new(provByName) }, offset: unplaced},
+		{name: "a document reaching no method", doc: `{"any":{"k":[1]},"at":"2020-01-01T00:00:00Z","extra":{"n":"y"},"items":[{"n":"x"}]}`, dst: func() any { return new(provMixed) }, path: "items[0].n", named: "items[0].n", offset: 80},
+		{name: "the same type reaching its method", doc: `{"own":{"n":1},"items":[{"n":"x"}]}`, dst: func() any { return new(provMixed) }, offset: unplaced},
+		{name: "a key type decoding itself", doc: `{"m":{"a":"x"}}`, dst: func() any { return new(provByKey) }, offset: unplaced},
+		{name: "a tag the plan does not follow", doc: `{"n":"x","own":{"n":"x"}}`, dst: func() any { return new(provEmbedded) }, offset: unplaced},
+		{name: "a name two fields fold to", doc: `{"n":"x","aB":{"n":"x"}}`, dst: func() any { return new(provFolded) }, offset: unplaced},
+		{name: "a container its type refuses whole", doc: `{"list":{"a":{"n":1}}}`, dst: func() any { return new(provWhole) }, path: "list", named: "list", offset: 9},
+		{name: "a raw value holding an array", doc: `{"raw":[1,{"a":2}],"items":[{"n":"x"}]}`, dst: func() any { return new(provMixed) }, path: "items[0].n", named: "items[0].n", offset: 36},
+		{name: "an interface with methods refuses later", doc: `{"items":[{"n":"x"}],"str":{"a":1}}`, dst: func() any { return new(provMixed) }, path: "items[0].n", named: "items[0].n", offset: 18},
+		{name: "an interface with methods reports where its value starts", doc: `{"str":{"a":1}}`, dst: func() any { return new(provMixed) }, offset: unplaced},
+		{name: "a first element reports where it starts", doc: `{"strs":[5]}`, dst: func() any { return new(provMixed) }, offset: unplaced},
+		{name: "a tag the plan does not follow, nothing decoding itself", doc: `{"n":"x"}`, dst: func() any { return new(provCaseIgnore) }, offset: 8},
+		{name: "a scalar into a type decoding itself", doc: `{"own":5}`, dst: func() any { return new(provAny) }, offset: unplaced},
+		{name: "json.Number names no token", doc: `{"num":"nope"}`, dst: func() any { return new(provNumber) }, offset: unplaced},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -161,7 +219,7 @@ func TestFaultProvenance(t *testing.T) {
 			if c.named == "" && calls != 0 {
 				t.Errorf("the map-key hook ran %d times for a path Fault could not place", calls)
 			}
-			if c.offset != noOffset && f.Offset != c.offset {
+			if f.Offset != c.offset {
 				t.Errorf("Offset = %d, want %d", f.Offset, c.offset)
 			}
 		})
@@ -250,6 +308,10 @@ func TestUnmarshalRefusalShape(t *testing.T) {
 	}
 	if s := fmt.Sprintf("%#v", err); strings.Contains(s, "nas") {
 		t.Errorf("%%#v = %q holds the document key", s)
+	}
+	f, ok := jsonx.Fault(err, reflect.TypeFor[provProfiles]())
+	if !ok || f.Path(nil) != "" || f.Offset != -1 {
+		t.Errorf("Fault for another type = %v, %v, want no path and Offset -1", f, ok)
 	}
 }
 

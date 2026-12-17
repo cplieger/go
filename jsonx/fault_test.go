@@ -338,6 +338,8 @@ func TestFaultError(t *testing.T) {
 		{"no path", v1Err(`{"name":`), "jsonx: malformed JSON at byte 8"},
 		{"no want for json.Number", v1Err(`{"num":"nope"}`), "jsonx: value does not fit its Go type at byte 0"},
 		{"no want for []byte", v1Err(`{"raw":1}`), "jsonx: value does not fit its Go type at byte 8 in raw"},
+		{"placed by Unmarshal", jsonx.Unmarshal([]byte(" \n"+`{"items":[{"n":1.5}]}`), new(faultDoc), jsonx.Limits{}), "jsonx: value does not fit its Go type at byte 20 in items[0].n"},
+		{"unplaced has no offset", jsonx.Unmarshal([]byte(`{"own":{"n":"x"}}`), new(faultMixed), jsonx.Limits{}), "jsonx: value does not fit its Go type: want number, got string"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
