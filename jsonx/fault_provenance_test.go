@@ -412,6 +412,11 @@ func TestUnmarshalRefusalShape(t *testing.T) {
 	if !ok || f.Path(nil) != "" || f.Offset != -1 {
 		t.Errorf("Fault for another type = %v, %v, want no path and Offset -1", f, ok)
 	}
+	byValue, _ := jsonx.Fault(err, reflect.TypeFor[provHosts]())
+	byPointer, ok := jsonx.Fault(err, reflect.TypeOf(&dst))
+	if !ok || byValue.Offset == -1 || byPointer.Path(nil) != byValue.Path(nil) || byPointer.Offset != byValue.Offset {
+		t.Errorf("Fault for the pointer type = %v, %v, want the placement %v", byPointer, ok, byValue)
+	}
 }
 
 // TestFaultLargeDottedKey places a refusal under one dotted key among many

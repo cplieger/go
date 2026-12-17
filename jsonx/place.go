@@ -41,15 +41,15 @@ func refusal(data []byte, root reflect.Type, err error) error {
 }
 
 // fault renders e for dst. The error's own coordinates can be relative to a
-// value that decoded itself, so only a placement made for dst itself gives a
-// path and an offset; Offset is -1 otherwise.
+// value that decoded itself, so only a placement made for dst itself, or a
+// pointer to it, gives a path and an offset; Offset is -1 otherwise.
 func (e *decodeError) fault(dst reflect.Type) (*DecodeFault, bool) {
 	f, ok := fault(e.err, nil)
 	if !ok {
 		return nil, false
 	}
 	f.Offset = -1
-	if e.at != nil && e.root == dst {
+	if r := pointee(e.root); e.at != nil && r != nil && r == pointee(dst) {
 		f.path, f.Offset = pointerPath(dst, e.at.pointer, false), e.at.offset
 	}
 	return f, true
