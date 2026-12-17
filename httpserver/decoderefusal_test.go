@@ -167,26 +167,26 @@ func TestDecodeJSONInto_refusalTextHoldsNoBodyByte(t *testing.T) {
 	if !ok || re.Reason() != httpserver.DecodeValueRefused {
 		t.Fatalf("DecodeJSONInto = %v, want a value_refused *httpserver.DecodeRefusalError", err)
 	}
-	if !strings.Contains(errors.Unwrap(err).Error(), "MARKER") {
-		t.Fatalf("the inner parse error %q does not quote the value, so this test proves nothing", errors.Unwrap(err))
+	if inner := errors.Unwrap(err); inner == nil || !strings.Contains(inner.Error(), "MARKER") {
+		t.Fatalf("the inner parse error %v does not quote the value, so this test proves nothing", inner)
 	}
 	value := decodeInto(`"MARKER"`, new(ownValue))
 	held, _ := errors.AsType[*httpserver.DecodeRefusalError](value)
-	if held == nil || !strings.Contains(errors.Unwrap(value).Error(), "MARKER") {
+	if inner := errors.Unwrap(value); held == nil || inner == nil || !strings.Contains(inner.Error(), "MARKER") {
 		t.Fatalf("DecodeJSONInto = %v, want a refusal holding the method's MARKER error", value)
 	}
-	for _, format := range []string{"%s", "%v", "%+v", "%#v"} {
+	for _, format := range []string{"%s", "%v", "%+v", "%#v", "%q", "%d", "%t"} {
 		for _, v := range []any{err, value, *held, struct{ e httpserver.DecodeRefusalError }{*held}} {
 			if text := fmt.Sprintf(format, v); strings.Contains(text, "MARKER") {
 				t.Errorf("Sprintf(%q, %T) = %q, carries the refused value", format, v, text)
 			}
 		}
 	}
-	if text := err.Error(); strings.Contains(text, "byte") {
-		t.Errorf("Error() = %q names a byte, want none for a method's own refusal", text)
+	if text, want := err.Error(), "httpserver: request body holds a value its Go type refuses"; text != want {
+		t.Errorf("Error() = %q, want %q, with no byte for a method's own refusal", text, want)
 	}
-	if text, want := decodeInto(`{"name":1}`, new(payload)).Error(), " at byte 9"; !strings.HasSuffix(text, want) {
-		t.Errorf("Error() = %q, want it to end %q", text, want)
+	if text, want := decodeInto(`{"name":1}`, new(payload)).Error(), "httpserver: request body holds a value its Go type refuses at byte 9"; text != want {
+		t.Errorf("Error() = %q, want %q", text, want)
 	}
 }
 

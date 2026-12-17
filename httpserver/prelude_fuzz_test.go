@@ -184,8 +184,8 @@ func checkStructDecode(t *testing.T, body []byte) {
 	}
 }
 
-// oracleRefusal names oracle, jsonx's refusal of a body into a dst, as the
-// ballot's table does, with the offset jsonx placed it at.
+// oracleRefusal names oracle, jsonx's refusal of a body into a dst, with the
+// offset jsonx placed it at.
 func oracleRefusal(oracle error, dst reflect.Type) (httpserver.DecodeRefusalReason, int, bool) {
 	if _, ok := errors.AsType[*jsonx.ValueError](oracle); ok {
 		if f, ok := jsonx.Fault(oracle, dst); ok {
