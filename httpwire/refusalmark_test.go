@@ -6,8 +6,11 @@ import (
 	"go/token"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/cplieger/go/httpwire"
 )
 
 // discardWriter is a wrapper with no Unwrap that keeps its own header and
@@ -18,12 +21,47 @@ func (d discardWriter) Header() http.Header       { return d.h }
 func (discardWriter) Write(p []byte) (int, error) { return len(p), nil }
 func (discardWriter) WriteHeader(int)             {}
 
+// lowerWriter is a wrapper with no Unwrap that keeps its own header and
+// forwards it under lowercase keys with the status.
+type lowerWriter struct {
+	w http.ResponseWriter
+	h http.Header
+}
+
+func (l lowerWriter) Header() http.Header         { return l.h }
+func (l lowerWriter) Write(p []byte) (int, error) { return l.w.Write(p) }
+func (l lowerWriter) WriteHeader(code int) {
+	for k, v := range l.h {
+		l.w.Header()[strings.ToLower(k)] = v
+	}
+	l.w.WriteHeader(code)
+}
+
+// A refusal's mark set in front of the API is dropped as the API takes the
+// answer over: the row's refusal goes out and is handed as written, and no
+// mark reaches the client.
+func TestAMarkFromInFrontOfTheAPIIsDropped(t *testing.T) {
+	c, calls, rec := auditCase(t, session, notOwned)
+	api := c.mustBuild(t)
+	front := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Httpwire-Refusal", "1")
+		api.ServeHTTP(w, r)
+	})
+	front.ServeHTTP(rec, request(http.MethodPost, "/api/archive", "", "Cookie", "sid=s1"))
+	want := []refusalCall{{row: "archive.export", code: codeNotOwned, message: "another caller started the job", kind: httpwire.ShapeSession}}
+	if rec.Code != http.StatusForbidden || !slices.EqualFunc(*calls, want, equalCall) || rec.Result().Header["Httpwire-Refusal"] != nil {
+		t.Errorf("answered %d %q with %q; Refused saw %+v, want 403, %+v and no mark", rec.Code, rec.Body, rec.Result().Header, *calls, want)
+	}
+}
+
 // WriteError reaches no writer of the API's but through the request's
-// mark: it, and every function of the package it calls, names neither the
-// row's writer type nor a lookup of it, but markFor, which reads the
-// writer's mark alone, and the mark holds no writer. So no refusal a
+// mark: it, and every function of the package it or they call by name,
+// names neither the row's writer type nor a lookup of it, but markFor,
+// which reads the writer's mark alone through rowWriter, which reads
+// nothing of the writer, and the mark holds no writer. So no refusal a
 // handler writes from a goroutine of its own reads or writes the row's
-// writer, which -race could only see in the instant two goroutines meet.
+// writer through those calls, which -race could only see in the instant
+// two goroutines meet. A call through a function value is not followed.
 func TestARefusalReachesNoWriterButThroughTheMark(t *testing.T) {
 	fset := token.NewFileSet()
 	names, err := filepath.Glob("*.go")
@@ -53,9 +91,16 @@ func TestARefusalReachesNoWriterButThroughTheMark(t *testing.T) {
 			}
 		}
 	}
-	if mark == nil || len(funcs["WriteError"]) != 1 || len(funcs["markFor"]) != 1 {
-		t.Fatal("found no handlerMark, WriteError or markFor to check")
+	if mark == nil || len(funcs["WriteError"]) != 1 || len(funcs["markFor"]) != 1 || len(funcs["rowWriter"]) != 1 {
+		t.Fatal("found no handlerMark, WriteError, markFor or rowWriter to check")
 	}
+	ast.Inspect(funcs["rowWriter"][0].Body, func(n ast.Node) bool {
+		// http.ResponseWriter names a type, no field.
+		if s, ok := n.(*ast.SelectorExpr); ok && s.Sel.Name != "Unwrap" && !isIdent(s.X, "http") {
+			t.Errorf("%s: rowWriter reads %s", fset.Position(s.Pos()), s.Sel.Name)
+		}
+		return true
+	})
 	if names := namedIn(mark); names["wireWriter"] {
 		t.Error("handlerMark holds a wireWriter")
 	}
@@ -98,17 +143,34 @@ func TestARefusalReachesNoWriterButThroughTheMark(t *testing.T) {
 }
 
 // checkMarkFor holds markFor to reading the mark of the writer rowWriter
-// finds, and nothing else of it.
+// finds, and nothing else of it: aw is named three times, where rowWriter
+// answers it, where it is compared to nil and where its mark is read, and
+// nothing else selects from a writer.
 func checkMarkFor(t *testing.T, fset *token.FileSet, fd *ast.FuncDecl) {
 	t.Helper()
+	uses := 0
 	ast.Inspect(fd.Body, func(n ast.Node) bool {
-		if s, ok := n.(*ast.SelectorExpr); ok {
-			if id, ok := s.X.(*ast.Ident); ok && id.Name == "aw" && s.Sel.Name != "mark" {
-				t.Errorf("%s: markFor reads the row writer's %s", fset.Position(s.Pos()), s.Sel.Name)
+		switch n := n.(type) {
+		case *ast.Ident:
+			if n.Name == "aw" {
+				uses++
+			}
+		case *ast.SelectorExpr:
+			if id, ok := n.X.(*ast.Ident); ok && id.Name != "aw" || n.Sel.Name != "mark" {
+				t.Errorf("%s: markFor reads %s", fset.Position(n.Pos()), n.Sel.Name)
 			}
 		}
 		return true
 	})
+	if uses != 3 {
+		t.Errorf("%s: markFor names its writer %d times, want 3: the lookup, the nil check and the mark", fset.Position(fd.Pos()), uses)
+	}
+}
+
+// isIdent reports whether e is the identifier name.
+func isIdent(e ast.Expr, name string) bool {
+	id, ok := e.(*ast.Ident)
+	return ok && id.Name == name
 }
 
 // namedIn is every identifier n holds.

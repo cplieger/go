@@ -447,7 +447,7 @@ const msgLateRefusal = "httpwire: a handler wrote a refusal into an answer it is
 // Inside an API, WriteError reads the row from the request's mark, found
 // through the API's writer w is or unwraps to, else through r (pass the
 // row's request behind a writer with no Unwrap), and touches no writer but
-// w. A code saying nothing ran, written after an unkeyed handler ran,
+// w, past reading that mark off the API's writer. A code saying nothing ran, written after an unkeyed handler ran,
 // answers internal_error, but for RequirePerson's refusal and a PreLookup
 // code a GET row lists in its own Codes. WriteError names the refusal on
 // w's header, and the API's writer judges it on its own goroutine when

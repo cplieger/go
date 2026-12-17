@@ -293,6 +293,7 @@ func (w *wireWriter) send() {
 		put(h, fieldValue{headerContentLength, strconv.Itoa(w.held.Len() + len(w.last))})
 	}
 	dropTrailers(h)
+	delete(h, refusalMark)
 	w.w.WriteHeader(w.status)
 }
 
@@ -379,17 +380,17 @@ func (w *wireWriter) complete() bool {
 
 // end runs once the API's handler returned: it sends the 200 net/http
 // would for an answer with no final status, and drops every trailer set
-// after the headers went out (dropTrailers).
+// after the headers went out (dropTrailers) and any refusal's mark a
+// wrapper left on the header, which a buffering wrapper in front of the
+// API would copy out.
 func (w *wireWriter) end() {
 	if w.status == 0 {
 		w.WriteHeader(http.StatusOK)
 	}
-	dropTrailers(w.w.Header())
+	h := w.w.Header()
+	dropTrailers(h)
+	delete(h, refusalMark)
 }
-
-// started reports whether a row's answer took its final status and was
-// not replaced: a refusal written now comes after it.
-func (w *wireWriter) started() bool { return w.ep != nil && w.status != 0 && !w.dropped }
 
 // feed reports whether the answer carries the row's Feed-Position: a
 // Changes row's success.

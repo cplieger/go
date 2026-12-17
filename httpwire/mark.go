@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/cplieger/go/errcode"
@@ -72,9 +73,6 @@ func markIn(ctx context.Context) *handlerMark {
 // routed records r, the request routed to ep, before the row's handler
 // runs.
 func (m *handlerMark) routed(r *http.Request, ep *Endpoint) {
-	if m == nil {
-		return
-	}
 	m.mu.Lock()
 	m.row, m.ep = r, ep
 	m.mu.Unlock()
@@ -191,7 +189,6 @@ type owedRefusal struct {
 	r       *http.Request // auditRequest's projection
 	e       *Error        // the auditor's own copy
 	row     string
-	status  int
 }
 
 // owed is the refusal the auditor is owed for e, about to answer r with
@@ -211,7 +208,7 @@ func (m *handlerMark) owed(r *http.Request, status int, code errcode.Code, e *Er
 	if !ok {
 		return nil
 	}
-	return &owedRefusal{auditor: ra, api: s.api, r: auditRequest(s, r), e: auditCopy(e), row: s.ep.Name, status: status}
+	return &owedRefusal{auditor: ra, api: s.api, r: auditRequest(s, r), e: auditCopy(e), row: s.ep.Name}
 }
 
 // auditRequest is the request the auditor reads, built from three of r's
@@ -293,16 +290,22 @@ func (m *handlerMark) mark(h http.Header, f markedRefusal) {
 }
 
 // unmark takes the mark off h, the header an answer's final status arrives
-// with, answering the refusal it names; a mark that names none of m's is
-// no refusal.
+// with, under any spelling a wrapper gave its key, answering the refusal
+// it names: a poisoned one for two marks, and none for a mark that names
+// none of m's.
 func (m *handlerMark) unmark(h http.Header) (markedRefusal, bool) {
-	vs, ok := h[refusalMark]
-	if !ok {
-		return markedRefusal{}, false
+	var vs []string
+	for k, v := range h {
+		if strings.EqualFold(k, refusalMark) {
+			vs = append(vs, v...)
+			delete(h, k)
+		}
 	}
-	delete(h, refusalMark)
-	if m == nil || len(vs) != 1 {
+	switch {
+	case m == nil || len(vs) == 0:
 		return markedRefusal{}, false
+	case len(vs) > 1:
+		return markedRefusal{poison: true}, true
 	}
 	n, err := strconv.Atoi(vs[0])
 	if err != nil {
@@ -316,7 +319,8 @@ func (m *handlerMark) unmark(h http.Header) (markedRefusal, bool) {
 	return m.refusals[n-1], true
 }
 
-// marked reports whether h names a refusal, unread.
+// marked reports whether h names a refusal, unread, under the canonical
+// key httpwire writes.
 func marked(h http.Header) bool {
 	_, ok := h[refusalMark]
 	return ok

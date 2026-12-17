@@ -358,6 +358,13 @@ func TestTheAuditorIsHandedTheRefusalTheWriterSends(t *testing.T) {
 			},
 			row: "archive.export", status: http.StatusForbidden, want: sent,
 		},
+		"a refusal a wrapper forwards under lowercase keys": {
+			produce: func(c *httpwire.Catalog, w http.ResponseWriter, r *http.Request) error {
+				c.WriteError(lowerWriter{w: w, h: http.Header{}}, r, refusal())
+				return nil
+			},
+			row: "archive.export", status: http.StatusForbidden, want: sent,
+		},
 		"a held refusal, then one a wrapper discards": {
 			produce: func(c *httpwire.Catalog, w http.ResponseWriter, r *http.Request) error {
 				c.WriteError(w, r, refusal())
