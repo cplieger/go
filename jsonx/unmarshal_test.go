@@ -334,6 +334,18 @@ type oddTagBeside struct {
 	Env map[string]string
 }
 
+// The literals write every field reflection reads, for deadset, as
+// fault_provenance_test.go explains.
+var (
+	_ = withEmbedded{embeddedBase: embeddedBase{ID: 0}, Env: nil}
+	_ = promotedEnv{envHolder: envHolder{Env: nil}}
+	_ = taggedEmbed{envHolder: envHolder{Env: nil}}
+	_ = shallowEnv{deepEnv: deepEnv{Env: struct{ X int }{X: 0}}, Env: nil}
+	_ = twinEnv{envHolder: envHolder{Env: nil}, deepEnv: deepEnv{Env: struct{ X int }{X: 0}}}
+	_ = selfEmbedded{selfEmbedded: nil, Env: nil}
+	_ = oddTagBeside{Odd: 0, Env: nil}
+)
+
 // TestUnmarshalFollowsTheDestinationForRepeatedKeys pins which repeat each
 // destination refuses: names equal under strings.EqualFold where a struct
 // takes them, since json.Unmarshal matches its fields case-insensitively;
@@ -980,6 +992,17 @@ type dashed struct {
 type selfDecoding struct{ X int }
 
 func (*selfDecoding) UnmarshalJSON([]byte) error { return nil }
+
+// The literals write every field reflection reads and the assertion names
+// the decode method, for deadset, as fault_provenance_test.go explains.
+var (
+	_ json.Unmarshaler = (*selfDecoding)(nil)
+
+	_ = tagWins{taggedX: taggedX{X: 0}, plainX: plainX{X: 0}}
+	_ = tagWinsStruct{taggedV: taggedV{V: struct{ B int }{B: 0}}, plainV: plainV{V: 0}}
+	_ = dashed{S: 0}
+	_ = selfDecoding{X: 0}
+)
 
 // stdlibRefusesUnknown reports whether encoding/json's DisallowUnknownFields
 // refuses body into a fresh value of dst's element type. That refusal is an

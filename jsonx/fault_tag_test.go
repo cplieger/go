@@ -120,31 +120,77 @@ var (
 	_ interface{ IsZero() bool } = tagZero{}
 )
 
-// TestReadFieldCodecEmbeds pins encoding/json/v2's rule for an unexported
-// embedded struct a tag names (fields.go handleField): Go reads none whose
-// type has a codec method, in value or pointer form.
-func TestReadFieldCodecEmbeds(t *testing.T) {
-	for _, codec := range []reflect.Type{
-		reflect.TypeFor[tagMarshalJSON](), reflect.TypeFor[tagMarshalJSONTo](), reflect.TypeFor[tagAppendText](),
-		reflect.TypeFor[tagMarshalText](), reflect.TypeFor[tagUnmarshalJSON](), reflect.TypeFor[tagUnmarshalFrom](),
-		reflect.TypeFor[tagUnmarshalText](), reflect.TypeFor[tagInner](),
+// TestReadFieldMatchesGo checks readField against encoding/json for an
+// unexported embed a tag names, in value and pointer form. Each row is
+// checked in the direction its embed's methods, promoted to the struct, do
+// not reach: json.Unmarshal refusing the member as unknown where the embed
+// has an encoding method, else json.Marshal writing it.
+func TestReadFieldMatchesGo(t *testing.T) {
+	for _, v := range []any{
+		&struct {
+			tagInner `json:"own"`
+		}{},
+		&struct {
+			tagMarshalJSON `json:"own"`
+		}{},
+		&struct {
+			*tagMarshalJSON `json:"own"`
+		}{tagMarshalJSON: &tagMarshalJSON{}},
+		&struct {
+			tagMarshalJSONTo `json:"own"`
+		}{},
+		&struct {
+			*tagMarshalJSONTo `json:"own"`
+		}{tagMarshalJSONTo: &tagMarshalJSONTo{}},
+		&struct {
+			tagAppendText `json:"own"`
+		}{},
+		&struct {
+			*tagAppendText `json:"own"`
+		}{tagAppendText: &tagAppendText{}},
+		&struct {
+			tagMarshalText `json:"own"`
+		}{},
+		&struct {
+			*tagMarshalText `json:"own"`
+		}{tagMarshalText: &tagMarshalText{}},
 	} {
-		want := codec == reflect.TypeFor[tagInner]()
-		for _, ft := range []reflect.Type{codec, reflect.PointerTo(codec)} {
-			sf := reflect.StructField{Name: codec.Name(), PkgPath: codec.PkgPath(), Type: ft, Anonymous: true, Tag: `json:"own"`}
-			if got := readField(&sf); got != want {
-				t.Errorf("readField(%v `json:\"own\"`) = %v, want %v", ft, got, want)
-			}
+		dec := json.NewDecoder(strings.NewReader(`{"own":{}}`))
+		dec.DisallowUnknownFields()
+		err := dec.Decode(v)
+		if err != nil && err.Error() != `json: unknown field "own"` {
+			t.Fatalf("Decode(%T) = %v", v, err)
+		}
+		sf := reflect.TypeOf(v).Elem().Field(0)
+		if got, want := readField(&sf), err == nil; got != want {
+			t.Errorf("readField(%T) = %v, want %v (json.Unmarshal gives %v)", v, got, want, err)
 		}
 	}
-}
-
-// TestReadFieldOmitzero checks readField against json.Marshal, which takes
-// fields by the same rule as json.Unmarshal, for an embed with IsZero under
-// each spelling of its options: Go takes an option by its leading
-// identifier.
-func TestReadFieldOmitzero(t *testing.T) {
 	for _, v := range []any{
+		struct {
+			tagInner `json:"own"`
+		}{},
+		struct {
+			*tagInner `json:"own"`
+		}{tagInner: &tagInner{}},
+		struct {
+			tagUnmarshalJSON `json:"own"`
+		}{},
+		struct {
+			*tagUnmarshalJSON `json:"own"`
+		}{tagUnmarshalJSON: &tagUnmarshalJSON{}},
+		struct {
+			tagUnmarshalFrom `json:"own"`
+		}{},
+		struct {
+			*tagUnmarshalFrom `json:"own"`
+		}{tagUnmarshalFrom: &tagUnmarshalFrom{}},
+		struct {
+			tagUnmarshalText `json:"own"`
+		}{},
+		struct {
+			*tagUnmarshalText `json:"own"`
+		}{tagUnmarshalText: &tagUnmarshalText{}},
 		struct {
 			tagZero `json:"own"`
 		}{},
@@ -167,14 +213,13 @@ func TestReadFieldOmitzero(t *testing.T) {
 			*tagInner `json:"own,omitzero"`
 		}{tagInner: &tagInner{}},
 	} {
-		st := reflect.TypeOf(v)
 		b, err := json.Marshal(v)
 		if err != nil {
-			t.Fatalf("Marshal(%v) = %v", st, err)
+			t.Fatalf("Marshal(%T) = %v", v, err)
 		}
-		sf := st.Field(0)
+		sf := reflect.TypeOf(v).Field(0)
 		if got, want := readField(&sf), strings.Contains(string(b), `"own"`); got != want {
-			t.Errorf("readField(%v) = %v, want %v (json.Marshal gives %s)", st, got, want, b)
+			t.Errorf("readField(%T) = %v, want %v (json.Marshal gives %s)", v, got, want, b)
 		}
 	}
 }

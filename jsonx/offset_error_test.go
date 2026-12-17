@@ -14,6 +14,10 @@ type nameField struct{ Name int }
 
 type aField struct{ A int }
 
+// The literal writes the field reflection reads, for deadset, as
+// fault_provenance_test.go explains.
+var _ = nameField{Name: 0}
+
 // positionedCase is one refusal with a position: the sentinel it matches, the
 // byte offset it reports and its exact text.
 type positionedCase struct {
