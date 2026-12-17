@@ -20,6 +20,8 @@ const (
 	headerAccountExpect = "Account-Expect"
 	headerAccountHint   = "Account-Hint"
 	headerAuthorization = "Authorization"
+	headerContentType   = "Content-Type"
+	headerContentLength = "Content-Length"
 )
 
 // maxHeldWhole bounds an answer held whole: a Redirect's and a
@@ -126,7 +128,7 @@ func (w *wireWriter) take(code int) {
 	w.status = code
 	h := w.w.Header()
 	if w.position != "" && code/100 == 2 {
-		h.Set(headerFeedPosition, w.position)
+		setField(h, headerFeedPosition, w.position)
 	}
 	if w.own {
 		w.checkStatus(code)
@@ -135,12 +137,32 @@ func (w *wireWriter) take(code int) {
 		w.send()
 		return
 	}
+	n, declared := oneLength(h)
 	w.committed = h.Clone()
 	w.whole = w.whole || code/100 == 3
-	if n, err := strconv.ParseInt(h.Get("Content-Length"), 10, 64); err == nil && n >= 0 && !w.head && bodyAllowed(code) {
+	if declared && !w.head && bodyAllowed(code) {
 		w.left, w.declared = n, true
 		w.over = w.whole && n > maxHeldWhole
 	}
+}
+
+// oneLength is the length a held answer declares: the first Content-Length
+// under any spelling, a decimal of at least zero, which it leaves as the
+// one Content-Length, under the canonical key. Any other is cleared, as
+// net/http drops a length it cannot parse, so the answer carries no length
+// the writer does not hold the producer to.
+func oneLength(h http.Header) (int64, bool) {
+	vs := fieldValues(h, headerContentLength)
+	if len(vs) == 0 {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(vs[0], 10, 64)
+	if err != nil || n < 0 {
+		clearFields(h, []string{headerContentLength})
+		return 0, false
+	}
+	setField(h, headerContentLength, strconv.FormatInt(n, 10))
+	return n, true
 }
 
 func (w *wireWriter) Write(p []byte) (int, error) {
@@ -231,9 +253,9 @@ func (w *wireWriter) send() {
 	switch {
 	case w.status == http.StatusNoContent:
 		// RFC 9110 section 8.6: a 204 carries no Content-Length.
-		deleteField(h, "Content-Length")
+		deleteField(h, headerContentLength)
 	case w.whole && !w.head && bodyAllowed(w.status):
-		h.Set("Content-Length", strconv.Itoa(w.held.Len()+len(w.last)))
+		setField(h, headerContentLength, strconv.Itoa(w.held.Len()+len(w.last)))
 	}
 	w.w.WriteHeader(w.status)
 }
@@ -255,37 +277,6 @@ func (w *wireWriter) stamp(h http.Header) {
 	if w.link != "" {
 		h.Add("Link", w.link)
 	}
-}
-
-// clearFields removes every key of h naming one of fields, canonical
-// keys, as a header or as a trailer, and their names from each Trailer
-// declaration. A key names the field http.CanonicalHeaderKey gives, as
-// net/http reads one in any ASCII case, so a key holding a byte no field
-// name may, which it returns unchanged, names none; a trailer is a key
-// under http.TrailerPrefix exactly, as net/http sends one.
-func clearFields(h http.Header, fields []string) {
-	named := func(k string) bool { return slices.Contains(fields, http.CanonicalHeaderKey(k)) }
-	for k, v := range h {
-		switch name, _ := strings.CutPrefix(k, http.TrailerPrefix); {
-		case named(name):
-			delete(h, k)
-		case http.CanonicalHeaderKey(k) == "Trailer":
-			h[k] = declaredTrailers(v, named)
-		}
-	}
-}
-
-// declaredTrailers is a Trailer field's names but those drop reports.
-func declaredTrailers(vs []string, drop func(string) bool) []string {
-	var out []string
-	for _, v := range vs {
-		for name := range strings.SplitSeq(v, ",") {
-			if name = strings.TrimSpace(name); name != "" && !drop(name) {
-				out = append(out, name)
-			}
-		}
-	}
-	return out
 }
 
 // FlushError and Flush send what is written past what the answer holds;
@@ -390,9 +381,9 @@ func (w *wireWriter) conditionalProblem(code int) string {
 	switch {
 	case code == http.StatusNotModified && !w.ep.Conditional:
 		return "a 304 on a row that is not Conditional"
-	case code == http.StatusNotModified && w.r.Header.Get(headerIfNoneMatch) == "":
+	case code == http.StatusNotModified && fieldValue(w.r.Header, headerIfNoneMatch) == "":
 		return "a 304 to a request with no If-None-Match"
-	case code == http.StatusOK && w.ep.Conditional && w.Header().Get("ETag") == "":
+	case code == http.StatusOK && w.ep.Conditional && fieldValue(w.Header(), "ETag") == "":
 		return "a 200 with no ETag"
 	}
 	return ""

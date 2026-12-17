@@ -101,7 +101,7 @@ func (b *answerBuffer) answer() (ans KeptAnswer, ok bool) {
 	}
 	h := b.header
 	ans = KeptAnswer{
-		Status: cmpStatus(b.status), ContentType: h.Get("Content-Type"), ETag: h.Get("ETag"), Location: h.Get("Location"),
+		Status: cmpStatus(b.status), ContentType: fieldValue(h, "Content-Type"), ETag: fieldValue(h, "ETag"), Location: fieldValue(h, "Location"),
 		Body:        bytes.Clone(b.body.Bytes()),
 		Fingerprint: b.run.call.Fingerprint, Expires: b.run.call.Expires, RunID: httpserver.RequestIDFromContext(b.run.r.Context()),
 		Credential: b.run.cred,
@@ -115,7 +115,7 @@ func (b *answerBuffer) answer() (ans KeptAnswer, ok bool) {
 			ans.Code = env.Code
 		}
 	}
-	if s, err := strconv.ParseInt(h.Get("Retry-After"), 10, 32); err == nil && s > 0 {
+	if s, err := strconv.ParseInt(fieldValue(h, "Retry-After"), 10, 32); err == nil && s > 0 {
 		ans.RetryAfter = time.Duration(s) * time.Second
 	}
 	return ans, true
@@ -240,20 +240,20 @@ func noteCode(w http.ResponseWriter, code errcode.Code) {
 func writeKept(w http.ResponseWriter, ans *KeptAnswer, body []byte) {
 	h := w.Header()
 	if ans.ContentType != "" {
-		h.Set("Content-Type", ans.ContentType)
-		h.Set("X-Content-Type-Options", "nosniff")
+		setField(h, "Content-Type", ans.ContentType)
+		setField(h, "X-Content-Type-Options", "nosniff")
 	}
 	if ans.ETag != "" {
-		h.Set("ETag", ans.ETag)
+		setField(h, "ETag", ans.ETag)
 	}
 	if ans.Location != "" {
-		h.Set("Location", ans.Location)
+		setField(h, "Location", ans.Location)
 	}
 	if ans.RetryAfter > 0 {
-		h.Set("Retry-After", strconv.FormatInt(int64((ans.RetryAfter+time.Second-1)/time.Second), 10))
+		setField(h, "Retry-After", strconv.FormatInt(int64((ans.RetryAfter+time.Second-1)/time.Second), 10))
 	}
 	if ans.Status != http.StatusNoContent && ans.Status != http.StatusNotModified {
-		h.Set("Content-Length", strconv.Itoa(len(body)))
+		setField(h, "Content-Length", strconv.Itoa(len(body)))
 	}
 	w.WriteHeader(ans.Status)
 	if len(body) > 0 {

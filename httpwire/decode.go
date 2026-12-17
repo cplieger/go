@@ -299,11 +299,22 @@ func pastCount(given []string, hi int, set bool) []int {
 	return out
 }
 
+// oneMediaType parses the one Content-Type r sends, under any spelling;
+// ok is false for none, for two or more, and for one that does not parse.
+func oneMediaType(r *http.Request) (media string, params map[string]string, ok bool) {
+	types := fieldValues(r.Header, "Content-Type")
+	if len(types) != 1 {
+		return "", nil, false
+	}
+	media, params, err := mime.ParseMediaType(types[0])
+	return media, params, err == nil
+}
+
 // jsonMediaType refuses a body r does not send as application/json in
 // UTF-8, the one encoding RFC 8259 section 8.1 allows between systems.
 func jsonMediaType(r *http.Request) *Error {
-	media, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err != nil || media != "application/json" || len(r.Header.Values("Content-Type")) != 1 {
+	media, params, ok := oneMediaType(r)
+	if !ok || media != "application/json" {
 		return &Error{Code: CodeUnsupportedMediaType, Message: "the body is not sent as application/json"}
 	}
 	if cs, ok := params["charset"]; ok && !strings.EqualFold(cs, "utf-8") {
@@ -316,8 +327,7 @@ func jsonMediaType(r *http.Request) *Error {
 // parameters aside; media types compare case-insensitively (RFC 9110
 // section 8.3.1).
 func uploadMediaType(r *http.Request, ep *Endpoint) (string, *Error) {
-	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err == nil && len(r.Header.Values("Content-Type")) == 1 {
+	if media, _, ok := oneMediaType(r); ok {
 		for _, t := range ep.RequestTypes {
 			if media == mediaOf(t) {
 				return t, nil

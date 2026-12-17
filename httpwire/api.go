@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"maps"
 	"net/http"
 	"reflect"
 	"slices"
@@ -139,7 +138,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if allow := a.allowed(r); allow != "" {
-		w.Header().Set("Allow", allow)
+		setField(w.Header(), "Allow", allow)
 		a.table.Catalog.WriteError(w, r, &Error{Code: CodeMethodNotAllowed, Message: "the path does not take this method"})
 		return
 	}
@@ -152,7 +151,7 @@ func requestIDOf(r *http.Request) (out *http.Request, id string) {
 	if id = httpserver.RequestIDFromContext(r.Context()); httpserver.ValidRequestID(id) {
 		return r, id
 	}
-	if id = r.Header.Get(httpserver.HeaderRequestID); !httpserver.ValidRequestID(id) {
+	if id = fieldValue(r.Header, httpserver.HeaderRequestID); !httpserver.ValidRequestID(id) {
 		id = httpserver.NewRequestID()
 	}
 	return r.WithContext(httpserver.WithRequestID(r.Context(), id)), id
@@ -298,8 +297,8 @@ func (a *API) http11(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		w.Header().Set("Upgrade", "HTTP/1.1")
-		w.Header().Set("Connection", "Upgrade, close")
+		setField(w.Header(), "Upgrade", "HTTP/1.1")
+		setField(w.Header(), "Connection", "Upgrade, close")
 		a.table.Catalog.WriteError(w, r, &Error{Code: CodeHTTP11Required, Message: "this answer needs HTTP/1.1 or HTTP/2"})
 	})
 }
@@ -364,20 +363,6 @@ func uploadPresent(r *http.Request, limit int) *Error {
 type readCloser struct {
 	io.Reader
 	io.Closer
-}
-
-// headerValues is every value of the field name under every key naming
-// it (deleteField), the canonical one first: net/http canonicalizes the
-// wire's names, but a middleware can set a map key in another case.
-func headerValues(h http.Header, name string) []string {
-	canon := http.CanonicalHeaderKey(name)
-	out := slices.Clone(h[canon])
-	for _, k := range slices.Sorted(maps.Keys(h)) {
-		if k != canon && http.CanonicalHeaderKey(k) == canon {
-			out = append(out, h[k]...)
-		}
-	}
-	return out
 }
 
 // handBody sets the body the handler reads: the JSON bytes the wire stage
@@ -516,7 +501,7 @@ func (a *API) runJSON(w http.ResponseWriter, r *http.Request, ep *Endpoint, b *B
 // client was built from; another write naming none passes.
 func (a *API) wireCheck(keyed bool, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		vs := headerValues(r.Header, headerWireVersion)
+		vs := fieldValues(r.Header, headerWireVersion)
 		if keyed && len(vs) == 0 {
 			a.table.Catalog.WriteError(w, r, &Error{Code: CodeWireMismatch, Message: "a keyed write must name the version of this API it was built for"})
 			return
@@ -652,7 +637,7 @@ func (a *API) typed(r *http.Request, ep *Endpoint, d *decoded) *Error {
 // floor requires it.
 func (a *API) belowFloor(w http.ResponseWriter, r *http.Request) bool {
 	f := a.o.floor
-	values := headerValues(r.Header, a.table.ClientHeader)
+	values := fieldValues(r.Header, a.table.ClientHeader)
 	if len(values) == 0 && f.Required != nil && f.Required(r) {
 		a.table.Catalog.WriteError(w, r, &Error{Code: CodeUpgradeRequired, Message: f.Message("")})
 		return true
@@ -717,7 +702,7 @@ func (a *API) accountExpected(w http.ResponseWriter, r *http.Request, ep *Endpoi
 		return true
 	}
 	p := PrincipalOf(r.Context())
-	vs := headerValues(r.Header, headerAccountExpect)
+	vs := fieldValues(r.Header, headerAccountExpect)
 	ok := len(vs) == 0 && (!isWrite(ep.Method) || p.kind != ShapeSession && !ep.SetsCredential)
 	if len(vs) == 1 {
 		got, parsed := parseSFString(strings.Trim(vs[0], " \t"))

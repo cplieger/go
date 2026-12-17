@@ -102,9 +102,9 @@ func catalogHandler(body []byte) http.Handler {
 	size := strconv.Itoa(len(body))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Type", mediaLinkset+catalogProfile)
-		h.Set("Content-Length", size)
-		h.Set("X-Content-Type-Options", "nosniff")
+		setField(h, "Content-Type", mediaLinkset+catalogProfile)
+		setField(h, "Content-Length", size)
+		setField(h, "X-Content-Type-Options", "nosniff")
 		if r.Method == http.MethodHead {
 			h.Add("Link", "<"+APICatalogPath+`>; rel="api-catalog"`)
 		}

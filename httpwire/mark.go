@@ -96,18 +96,6 @@ func (a *API) strip(r *http.Request) *http.Request {
 	return r
 }
 
-// deleteField deletes every key of h naming name's field, as clearFields
-// names one, since a middleware can set a map key net/http would not
-// canonicalise.
-func deleteField(h http.Header, name string) {
-	canon := http.CanonicalHeaderKey(name)
-	for k := range h {
-		if http.CanonicalHeaderKey(k) == canon {
-			delete(h, k)
-		}
-	}
-}
-
 // typedStageCodes are the binder's refusals that are not PreLookup: a row
 // may declare bad_query and bad_header for a check of its own.
 var typedStageCodes = []errcode.Code{CodeInvalidBody, CodeInvalidPath, CodeBadQuery, CodeBadHeader}

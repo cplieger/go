@@ -597,7 +597,10 @@ func TestInternalErrorDoesNotAskForARetry(t *testing.T) {
 // canonical key alone and never as a trailer: it clears every key naming
 // Content-Length, Content-Type, X-Request-Id or Cache-Control, in any ASCII
 // case, as a header or under http.TrailerPrefix, and their names from every
-// spelling of the Trailer declaration. An inherited Retry-After stays when
+// spelling of the Trailer declaration, which it trims as net/http does, of
+// ASCII space alone, so a name another space malforms stays as sent.
+// X-Content-Type-Options goes out once: a spelling but the canonical key
+// goes, and JSONHeaders adds nosniff. An inherited Retry-After stays when
 // WriteError gives no delay, as httpserver's rate limiter sets one first.
 // The id is the one valid id the canonical key holds, else the one the
 // other keys naming it hold, else a fresh one. A key folding to a field
@@ -628,12 +631,15 @@ func TestWriteErrorSendsEachFieldOnce(t *testing.T) {
 			h["content-type"] = []string{"text/plain"}
 			h["content-length"] = []string{"99"}
 			h["cache-control"] = []string{"public"}
+			h["x-content-type-options"] = []string{"nosniff"}
 			h.Set("Retry-After", "7")
-			h["Trailer"] = []string{"X-Request-Id, X-Other", "cache-control"}
+			h["Trailer"] = []string{"X-Request-Id, X-Other", "cache-control", "X-Keep\u00a0"}
 			h["trailer"] = []string{"x-request-id, Content-Type, X-Late"}
 			h[http.TrailerPrefix+canon] = []string{"late"}
 			h[http.TrailerPrefix+"x-request-id"] = []string{"late"}
 			h[http.TrailerPrefix+"Cache-Control"] = []string{"public"}
+			h[http.TrailerPrefix+"Content-Type"] = []string{"text/plain"}
+			h[http.TrailerPrefix+"content-length"] = []string{"9"}
 			h[http.TrailerPrefix+"X-Other"] = []string{"other"}
 			h.Set("X-App", "kept")
 			maps.Copy(h, tc.ids)
@@ -648,7 +654,7 @@ func TestWriteErrorSendsEachFieldOnce(t *testing.T) {
 				canon:                          {env.RequestID},
 				"Cache-Control":                {"no-store"},
 				"Retry-After":                  {"7"},
-				"Trailer":                      {"X-Other"},
+				"Trailer":                      {"X-Other", "X-Keep\u00a0"},
 				"trailer":                      {"X-Late"},
 				http.TrailerPrefix + "X-Other": {"other"},
 				"X-App":                        {"kept"},

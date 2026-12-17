@@ -175,15 +175,19 @@ func TestOwnedHeadersMatchInAnyCase(t *testing.T) {
 		api.ServeHTTP(w, r)
 	})
 	rec := answer(mw, request(http.MethodPost, "/api/archive", ""))
-	for k := range rec.Header() {
+	res := rec.Result()
+	for k := range res.Header {
 		if canon := http.CanonicalHeaderKey(k); k != canon && slices.Contains([]string{"Wire-Version", "Account-Hint", "X-Request-Id", "Cache-Control"}, canon) {
 			t.Errorf("the answer carries %q beside the stamped field", k)
 		}
 	}
-	if got := rec.Header()["Wire-Verſion"]; !slices.Equal(got, []string{"lookalike"}) {
+	if got := res.Header.Get("Cache-Control"); got != "no-store" || res.Header.Get("Wire-Version") == "stale" || res.Header.Get("X-Request-Id") == "stripped" {
+		t.Errorf("sent Cache-Control %q, Wire-Version %q and X-Request-Id %q, want the stamped fields", got, res.Header.Get("Wire-Version"), res.Header.Get("X-Request-Id"))
+	}
+	if got := res.Header["Wire-Verſion"]; !slices.Equal(got, []string{"lookalike"}) {
 		t.Errorf("the lookalike key holds %q, want it as the handler set it", got)
 	}
-	tr := rec.Result().Trailer
+	tr := res.Trailer
 	if tr.Get("Wire-Version") != "" || tr.Get("X-Request-Id") != "" || tr.Get("X-Kept") != "yes" {
 		t.Errorf("trailers %v, want X-Kept only", tr)
 	}

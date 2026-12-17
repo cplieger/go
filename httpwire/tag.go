@@ -17,7 +17,7 @@ const (
 // missing header is if_match_required (RFC 6585 section 3); "*", a list, a
 // weak tag or any other value is if_match_invalid.
 func ifMatch(r *http.Request) (string, *Error) {
-	vs := r.Header.Values(headerIfMatch)
+	vs := fieldValues(r.Header, headerIfMatch)
 	if len(vs) == 0 {
 		return "", &Error{Code: CodeIfMatchRequired, Message: "this write needs If-Match naming the tag a read returned"}
 	}

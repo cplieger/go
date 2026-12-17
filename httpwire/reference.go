@@ -130,10 +130,10 @@ func referenceHandler(page []byte) http.Handler {
 	size := strconv.Itoa(len(page))
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		h := w.Header()
-		h.Set("Content-Type", mediaHTML+"; charset=utf-8")
-		h.Set("Content-Length", size)
-		h.Set("Content-Security-Policy", policy)
-		h.Set("X-Content-Type-Options", "nosniff")
+		setField(h, "Content-Type", mediaHTML+"; charset=utf-8")
+		setField(h, "Content-Length", size)
+		setField(h, "Content-Security-Policy", policy)
+		setField(h, "X-Content-Type-Options", "nosniff")
 		_, _ = w.Write(page)
 	})
 }

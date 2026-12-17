@@ -166,7 +166,7 @@ func TestAListenerResponderNamesTheAPIClaimingTheCleanedPath(t *testing.T) {
 		// "|" may not stand in a RawPath, so EscapedPath re-escapes the
 		// decoded Path ("/b/x%7Cy") while RawPath stays as sent; the gate
 		// refuses the mismatch, and the decoded path names the refusal.
-		{"a RawPath Go rebuilds", http.MethodGet, "/b%2Fx|y", bv},
+		{"a path EscapedPath re-escapes", http.MethodGet, "/b%2Fx|y", bv},
 		{"a CONNECT into b", http.MethodConnect, "/api/../b/jobs", bv},
 	}
 	for order, apis := range bothOrders(product, b) {

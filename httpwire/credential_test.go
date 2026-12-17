@@ -21,16 +21,17 @@ import (
 var headerKey = httpwire.Scheme{Name: "hkey", Kind: httpwire.SchemeAPIKeyHeader, Param: "X-Api-Key"}
 
 // seenCredentials is what a handler read of the request's credentials:
-// its cookie names, whether Authorization, Proxy-Authorization or
-// X-Api-Key reached it, and whether a form a middleware parsed or a body
-// it could replay did.
+// its cookie names, every key naming Cookie, Authorization,
+// Proxy-Authorization or X-Api-Key that reached it, since r.Cookies reads
+// the canonical key alone, and whether a form a middleware parsed or a
+// body it could replay did.
 func seenCredentials(r *http.Request) []string {
 	var seen []string
 	for _, ck := range r.Cookies() {
 		seen = append(seen, "cookie "+ck.Name)
 	}
 	for k := range r.Header {
-		if slices.Contains([]string{"Authorization", "Proxy-Authorization", headerKey.Param}, http.CanonicalHeaderKey(k)) {
+		if slices.Contains([]string{"Cookie", "Authorization", "Proxy-Authorization", headerKey.Param}, http.CanonicalHeaderKey(k)) {
 			seen = append(seen, k)
 		}
 	}
