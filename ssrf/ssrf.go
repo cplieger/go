@@ -9,17 +9,7 @@
 // time, providing defense-in-depth against DNS rebinding/TOCTOU attacks even
 // if the resolve-once layer is somehow bypassed.
 //
-// # Unsupported by design
-//
-// The following features are intentionally NOT implemented (docs/non-goals.md
-// has the reasons):
-//   - Custom allow/deny IP lists: WithAddressPolicy(func(netip.Addr) bool) already provides this.
-//   - Hostname allowlist/denylist: Application-layer policy, not core SSRF defense.
-//   - Happy Eyeballs (RFC 8305): Security library prioritizes correctness over speed.
-//   - Response body size limit: Use io.LimitReader at the application layer.
-//   - Blanket 2001::/23 block: Overly broad; we block specific non-routable sub-ranges.
-//   - ISATAP embedded IPv4: Uses fe80::/64 (already blocked) or routable prefixes.
-//   - DNS-over-HTTPS/TLS resolver: WithResolver enables plugging in any implementation.
+// docs/non-goals.md lists the features left out on purpose, with the reasons.
 package ssrf
 
 import (
@@ -318,15 +308,11 @@ func orDefault(l *slog.Logger) *slog.Logger {
 
 // WithAllowedPorts sets the ports that outbound connections may target.
 // By default only port 443 is allowed (matching the HTTPS-only posture).
-// Passing no ports retains that default. Later calls replace the set, so this
-// is last-wins with itself.
+// A call with no ports changes nothing, and a call with ports replaces the set.
 //
-// There is deliberately no way to switch the port check off. A caller whose
-// peer lives on a port it cannot enumerate ahead of time should build its
-// transport once the destination IS known and pass that one port — pinning the
-// destination it already validated is a stronger check than any standing
-// permissive policy, and it keeps the widest setting off this library's
-// surface.
+// No option switches the port check off. A caller whose peer's port is known
+// only at run time builds its transport then, with that one port
+// (docs/non-goals.md).
 func WithAllowedPorts(ports ...uint16) TransportOption {
 	return func(c *transportConfig) {
 		if len(ports) == 0 {
@@ -379,11 +365,8 @@ func (p URLPolicy) WithLogger(l *slog.Logger) URLPolicy {
 // protocol-relative URL has an empty scheme, so allowing "" would let
 // //8.8.8.8/ through; if no scheme remains, the HTTPS-only default applies.
 //
-// Scheme matching is case-insensitive over ASCII and byte-exact outside it,
-// which is the whole of RFC 3986's scheme grammar. Folding it over Unicode would
-// mean a scheme the grammar excludes could match an allowed one: strings.ToLower
-// maps U+212A KELVIN SIGN to "k", so "\u212Aafka" would satisfy an allowed
-// "kafka".
+// Scheme matching ignores ASCII case only (docs/host-validation.md, "Case
+// matching").
 func NewURLPolicy(schemes ...string) URLPolicy {
 	if len(schemes) == 0 {
 		return URLPolicy{}
@@ -421,21 +404,13 @@ func ValidateURL(raw string) error {
 }
 
 // classifyURL is the classification core: it returns the *Error describing why
-// u is unsafe (nil if safe). Like every function on the validation path it
-// performs no logging; see [validateURLWithSchemes] for why.
+// u is unsafe (nil if safe). It does not log; see [validateURLWithSchemes].
 //
-// It judges the parsed URL it is handed. That is deliberate: the redirect policy
-// validates the very *url.URL net/http is about to dial, not a re-parse of its
-// text, so the check and the use cannot land on two different objects. Measured
-// on go1.27.0 over 36 adversarial seeds plus 400,000 randomized authorities,
-// url.Parse(u.String()) preserved Scheme, Hostname and Port in every case — the
-// round trip was faithful, and taking the parsed URL directly means that no
-// longer has to be re-established on each toolchain.
+// It judges the parsed URL it is handed, not a re-parse of its text, so the
+// redirect policy checks the very *url.URL net/http is about to follow.
 //
-// If schemes is nil, only HTTPS is allowed. Scheme matching folds over ASCII
-// ([urlform.EqualASCIIFold]) rather than through strings.ToLower, because u may
-// be caller-constructed rather than parsed and its Scheme can then hold bytes
-// RFC 3986's grammar excludes.
+// If schemes is nil, only HTTPS is allowed. The scheme is matched with
+// [urlform.EqualASCIIFold], because a caller-built u can hold any bytes.
 func classifyURL(u *url.URL, schemes []string) *Error {
 	if schemes == nil {
 		if !urlform.EqualASCIIFold(u.Scheme, schemeHTTPS) {
@@ -464,21 +439,12 @@ func classifyURLWithSchemes(raw string, schemes []string) *Error {
 
 // validateURLWithSchemes validates a URL against a set of allowed schemes,
 // converting the *Error from [classifyURLWithSchemes] to the error interface.
-// If schemes is nil, only HTTPS is allowed.
-//
-// It does NOT log, and that is deliberate. Validation computes a verdict and
-// returns it fully described in the *Error — Kind, Host, Msg and Err — so the
-// caller already holds everything a log line could carry, and whether to record
-// it belongs to the caller rather than to this package. Emitting here would give
-// a pure predicate a side channel into a global sink the caller cannot see,
-// configure, or silence. Only the transport half logs, because its rejections
-// fire inside net/http where the error can be retried or wrapped past
-// recognition before any caller sees it. [IsPublicHost] is silent for the same
-// reason, and every entry point on this path behaves the same way.
+// If schemes is nil, only HTTPS is allowed. Like the whole validation path it
+// does not log: it returns the verdict, and the caller decides what to record.
 //
 // The explicit nil check is load-bearing: `return classifyURLWithSchemes(...)`
 // would put a typed nil *Error into a non-nil error interface, so every valid
-// URL would report a failure. Do not collapse it.
+// URL would report a failure.
 func validateURLWithSchemes(raw string, schemes []string) error {
 	if verr := classifyURLWithSchemes(raw, schemes); verr != nil {
 		return verr
@@ -486,15 +452,13 @@ func validateURLWithSchemes(raw string, schemes []string) error {
 	return nil
 }
 
-// IsPublicHost reports whether host, as written, is a literal public address
-// or a dotted name other than localhost. It returns false for localhost, bare
-// hostnames, RFC 1918 and link-local literals, and RFC 6598 shared address
-// space. It performs no DNS lookup, so a public name that resolves to a
-// private address is reported public: pair it with SafeTransport, which checks
-// every resolved and connected address.
-//
-// Like [ValidateURL] it emits no log line: the whole validation path returns
-// its verdict and lets the caller decide whether to record it.
+// IsPublicHost reports whether host, as written, passes the host check in
+// docs/host-validation.md: a public IP literal, or a canonical dotted name
+// other than localhost. It returns false for localhost, bare hostnames, RFC
+// 1918 and link-local literals, and RFC 6598 shared address space. It logs
+// nothing and performs no DNS lookup, so a name that resolves to a private
+// address passes: pair it with SafeTransport, which checks every resolved and
+// connected address.
 func IsPublicHost(host string) bool {
 	return hostValidationError(host) == nil
 }
@@ -520,20 +484,12 @@ func normalizeHostForValidation(host string) (string, *Error) {
 	// measure. Interior whitespace is left for that gate to refuse.
 	host = strings.Trim(host, " \t\n\v\f\r")
 
-	// A single trailing dot is the root label, and RFC 1034 presentation syntax
-	// admits it: "example.com." and "example.com" name the same node, and WHATWG
-	// treats both as valid ("The example.com and example.com. domains are not
-	// equivalent and typically treated as distinct"). Strip exactly one, and do
-	// it HERE, before the localhost fold in [hostValidationError], so that
-	// "localhost." still reports KindLocalhost rather than degrading to a
-	// generic refusal.
-	//
-	// A trailing dot also DISABLES resolver search-list suffixing
-	// (resolv.conf(5)), so the dotted spelling is the safer one against
-	// ndots expansion. Refusing it would push callers toward the riskier form.
-	//
-	// Two or more trailing dots are not presentation syntax; they leave an empty
-	// label, which the gate refuses.
+	// Strip exactly one trailing dot, the root label of RFC 1034 presentation
+	// syntax, before the localhost fold in [hostValidationError], so that
+	// "localhost." still reports KindLocalhost. The dotted form also turns off
+	// resolver search-list suffixing (resolv.conf(5)), so refusing it would push
+	// callers to the riskier form. A second dot leaves an empty label, which the
+	// gate refuses.
 	host = strings.TrimSuffix(host, ".")
 
 	if host == "" {
@@ -542,33 +498,14 @@ func normalizeHostForValidation(host string) (string, *Error) {
 	return host, nil
 }
 
-// canonicalHostError is the CLOSED terminal gate: it returns nil only for a host
-// this package positively recognizes, and an *Error for everything else. It is
-// what replaced a permissive "contains a dot, therefore a public hostname" arm.
+// canonicalHostError is the closed terminal gate: it returns nil only for a
+// host this package positively recognizes, and an *Error for everything else.
+// A label admits only ASCII letters, digits, hyphen and underscore, which
+// refuses every rune UTS-46 deletes or maps to a digit with no list to keep
+// (docs/host-validation.md, "Why an allowlist").
 //
-// The arm it replaced was the root cause of a family of bypasses, each closed
-// individually as it was found: non-canonical IPv4 encodings, bracketed IPv6,
-// trailing dots, interior whitespace. Two more were found in 2026-08 and are the
-// reason this gate exists, both of which reach a private literal through
-// STANDARD IDNA processing rather than through anything exotic:
-//
-//   - Format characters UTS-46 deletes. "127.0.0.1\u200b" (ZWSP) and the same
-//     with U+00AD, U+2060, U+FEFF or U+180B all map to exactly "127.0.0.1" with
-//     no error, and "169.254.169.254\u200b" maps to the cloud metadata address.
-//   - Characters UTS-46 maps to ASCII digits. "\uff11\uff16\uff19.254.169.254"
-//     (fullwidth digits) maps to "169.254.169.254"; "\u2460.\u2461.\u2462.\u2463"
-//     (circled digits) maps to "1.2.3.4". WHATWG names this class
-//     IPv4-non-ASCII-input.
-//
-// Enumerating those runes would be endless, so the gate inverts the question:
-// only ASCII letters, digits, hyphen and underscore may appear in a label, which
-// refuses every rune in both families with one condition and refuses the next
-// such family without an edit.
-//
-// SCOPE, and it is narrower than it looks: this is SYNTACTIC closure. A
-// well-formed public-looking name that RESOLVES to a private address still
-// passes, by design — "metadata.google.internal" and "a.localhost" are the
-// canonical examples. Only [SafeTransport]'s post-resolution checks stop those.
+// The closure is syntactic: a well-formed name that resolves to a private
+// address passes. The transport's resolved-address checks are what stop it.
 func canonicalHostError(host string) *Error {
 	// Why non-ASCII is refused and not converted: docs/host-validation.md.
 	// This check is a DIAGNOSTIC, not the guard. The label byte class below
@@ -638,39 +575,24 @@ func hostLabelError(host, label string) *Error {
 
 // isHostLabelByte reports whether c may appear in a DNS label.
 //
-// Letters, digits and hyphen are RFC 1034's set. Underscore is admitted
-// deliberately, and the two authorities disagree about it: WHATWG omits it from
-// both the forbidden-host and forbidden-domain code point sets, while
-// x/net/idna's Lookup profile refuses it under UTS-46 UseSTD3ASCIIRules. It is
-// admitted here because refusing it has no security value (underscore cannot be
-// mapped to a dot or a digit, and cannot form an IP literal) while a Go consumer
-// CAN reach such a host: measured, net.Resolver puts "a_b.example.com" on the
-// wire, unlike a U-label, which it refuses before sending anything.
+// Letters, digits and hyphen are RFC 1034's set. Underscore is admitted as
+// WHATWG admits it, though x/net/idna's Lookup profile refuses it under
+// UseSTD3ASCIIRules: it cannot map to a dot or a digit or form an IP literal,
+// and net.Resolver puts "a_b.example.com" on the wire, so a Go client can
+// reach such a host.
 func isHostLabelByte(c byte) bool {
 	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
 		(c >= '0' && c <= '9') || c == '-' || c == '_'
 }
 
 // endsInNumber reports whether a name's rightmost label makes the whole name an
-// IPv4 address rather than a domain. It implements WHATWG's "ends in a number"
-// checker: the label is all ASCII digits, or it is "0x"/"0X" followed by zero or
-// more ASCII hex digits.
-//
+// IPv4 address rather than a domain: the label is all ASCII digits, or "0x" or
+// "0X" followed by zero or more ASCII hex digits.
 // https://url.spec.whatwg.org/#ends-in-a-number-checker
 //
-// A stricter rule was considered and rejected: "the rightmost label must begin
-// with an ASCII letter" gives an identical verdict on every dangerous input and
-// on every real TLD, and differs only by ALSO refusing digit-leading
-// non-numeric labels ("3internal", "4chan"). That is compatibility cost for no
-// security gain, and it would tie this grammar to today's root-zone inventory
-// rather than to a published rule.
-//
-// The sibling httpserver library carries its own numeric-IPv4 heuristic (inside
-// CanonicalHost's hostname validation) with a deliberately DIFFERENT reject set:
-// httpserver keys an exact-match inbound Host allowlist with no resolution, so it
-// accepts dotted-hex forms like "0x7f.0.0.1" as plain textual labels, while this
-// outbound classifier must reject them because they reach a resolver. The two
-// must NOT be unified — see CanonicalHost's doc for the inbound rationale.
+// httpserver's CanonicalHost accepts dotted-hex labels such as "0x7f.0.0.1"
+// for its exact-match inbound allowlist. This outbound check must refuse them,
+// because they reach a resolver, so the two rules must not be unified.
 func endsInNumber(label string) bool {
 	if label == "" {
 		return false
@@ -686,10 +608,9 @@ func endsInNumber(label string) bool {
 }
 
 // hostValidationError returns the SSRF *Error describing why host is not a
-// public hostname, or nil if it is public. It performs NO logging — it is the
-// shared classification core behind both [ValidateURL] and the [IsPublicHost]
-// predicate, and the whole validation path is silent by design
-// ([validateURLWithSchemes] carries the reasoning).
+// public hostname, or nil if it is public. It is the shared classification
+// core behind [ValidateURL] and [IsPublicHost], and it does not log (see
+// [validateURLWithSchemes]).
 func hostValidationError(host string) *Error {
 	host, verr := normalizeHostForValidation(host)
 	if verr != nil {
@@ -705,16 +626,11 @@ func hostValidationError(host string) *Error {
 
 	// Parse as IP first.
 	if addr, err := netip.ParseAddr(host); err == nil {
-		// A zone identifier scopes an address to one interface, so it is
-		// meaningless on a globally routable address and cannot be dialed as
-		// written by a normal client. netip.ParseAddr accepts one only on IPv6,
-		// which is why "2606:4700::1111%eth0" reaches here at all while
-		// "127.0.0.1%eth0" does not (that one fails to parse and is caught by
-		// the canonical-host gate below). Refusing here closes the IPv6 half:
-		// without it, isPublicAddr judges the address and reports a zoned
-		// global address PUBLIC. RFC 6874 permits a zone in a URI only for
-		// link-local, and WHATWG omits zone support from URL host parsing
-		// outright ("Support for <zone_id> is intentionally omitted").
+		// netip.ParseAddr accepts a zone only on IPv6, and isPublicAddr would
+		// report a zoned global address public, so the zone is refused here (an
+		// IPv4 zone fails to parse, and the canonical-host gate refuses it).
+		// RFC 6874 allows a zone in a URI only for link-local, and WHATWG leaves
+		// zones out of URL host parsing.
 		if addr.Zone() != "" {
 			return ssrfErr(KindInvalidHost, host, "URL host carries a zone identifier", nil).withValue(addr.Zone())
 		}
@@ -802,16 +718,8 @@ func reasonLabel(kind ErrorKind) string {
 
 // --- Log attribute shaping ---
 
-// Byte bounds for the untrusted text this package writes to a log attribute.
-// Each is the longest LEGAL value for its key, so a well-formed value is never
-// truncated and only a malformed one is cut — and on these paths every logged
-// value is malformed by definition, because the log line exists to record a
-// refusal.
-//
-// The bounds are per key rather than one number for all of them: a redirect
-// URL legitimately runs past a host's ceiling, and a port's text is five digits
-// at most, so a single bound would either truncate good data or fail to bound
-// the shortest field.
+// Byte bounds for the untrusted text an [Error] boxes: maxHostLog for the
+// host and maxAddrLog for the value. Longer text is cut.
 const (
 	// maxHostLog is RFC 1035's maximum DNS name length (253 characters as
 	// presented, 255 on the wire including the root label and its length
@@ -822,18 +730,8 @@ const (
 )
 
 // hostForLog returns host sanitized and bounded for the host [Error] boxes.
-//
-// Every site that keeps untrusted text routes it through one of these helpers
-// instead of calling textsafe directly. That keeps one policy per
-// key in one place, so a site added later cannot silently pick a different
-// bound, and it keeps the choice of preset out of the call site.
-//
-// The preset is [textsafe.SanitizeSingleLineCapped] rather than a plain byte
-// cap because a cap alone is not enough: slog's JSONHandler escapes only what
-// JSON requires plus U+2028/U+2029, so C1 controls and Unicode Bidi_Control
-// reach a JSON log sink intact. The marker counts inside the cap, so each bound
-// is the attribute's total. It is not the [textsafe.Untrusted] type either,
-// whose LogValue resolves to the unbounded multi-line form.
+// ssrfErr and withValue pass the host and the value through these helpers, so
+// each key keeps one bound and one preset.
 func hostForLog(host string) string {
 	return capForLog(host, maxHostLog)
 }
@@ -844,7 +742,11 @@ func valueForLog(v string) string {
 	return capForLog(v, maxAddrLog)
 }
 
-// capForLog is the one preset every ForLog helper applies.
+// capForLog is the one preset every ForLog helper applies. A byte cap alone is
+// not enough: slog's JSONHandler escapes only what JSON requires plus
+// U+2028/U+2029, so C1 controls and Bidi_Control would reach a JSON sink. The
+// marker counts inside the cap. [textsafe.Untrusted] does not fit: its
+// LogValue is unbounded.
 func capForLog(s string, n int) string {
 	text, _ := textsafe.SanitizeSingleLineCapped(s, n, "...")
 	return text
@@ -1115,14 +1017,11 @@ func (j *urlJudge) judge(req *http.Request) error {
 }
 
 // checkAllowedPort verifies portStr is one of the permitted ports. stage
-// ("control" or "dial") selects the log/message context so both validation
-// layers share one definition while keeping their distinct diagnostics.
-// Returns a KindBadPort error on an unparseable or disallowed port.
+// ("control" or "dial") selects the log and message context, so both layers
+// share one definition. It returns a KindBadPort error on an unparseable or
+// disallowed port.
 //
-// There is no permissive path: an empty or nil set refuses everything rather
-// than allowing everything, so a construction bug fails closed. That is why
-// an unparseable port needs no special case — it never reaches a lookup that
-// might have been switched off.
+// An empty or nil set refuses every port, so a construction bug fails closed.
 func checkAllowedPort(ctx context.Context, allowedPorts map[uint16]struct{}, logger *slog.Logger, host, portStr, stage string) error {
 	p, parseErr := strconv.ParseUint(portStr, 10, 16)
 	if parseErr != nil {

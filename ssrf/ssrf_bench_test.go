@@ -48,7 +48,7 @@ import (
 //   - ValidateURL is flat in the URL's size on every class measured: 3
 //     allocations for an accepted hostname, 1 for an accepted IP literal (the
 //     *url.URL itself), 4 refusing a private IP, 5 refusing a mapped metadata
-//     address, 4 refusing a scheme and 2 refusing localhost — each unchanged
+//     address, 4 refusing a scheme and 2 refusing localhost, each unchanged
 //     from a 16-byte path to a 64 KiB one.
 //   - Validating a resolver's answer costs a constant 5 allocations whether the
 //     resolver returned 1 address or 512, and refusing a poisoned answer costs a
@@ -59,7 +59,7 @@ import (
 //     Control hook, 5 -> 14 in the dial path, 3 -> 4 in ValidateURL, 2 -> 9 in
 //     the redirect policy. The asymmetry is inherent to returning a structured
 //     *Error, and the refusal path is the one an attacker picks. So the property
-//     asserted below is not "refusal is as cheap as acceptance" — it is not —
+//     asserted below is not "refusal is as cheap as acceptance" (it is not)
 //     but "refusal is BOUNDED and does not track the attacker's payload".
 //   - Refusals are bounded rather than pinned. A refusal's message is fixed
 //     text and the host sits capped behind [Error.Host], so ValidateURL measures 5
@@ -75,8 +75,8 @@ import (
 // Every fixture is built at package scope or before the measured closure, never
 // inside it: a strings.Repeat or a fmt.Sprintf inside an AllocsPerRun closure
 // measures the fixture instead of the function under test. None of these
-// contracts has a platform axis — nothing here touches a path, a separator or a
-// syscall — so unlike pathinside's equivalents they need no GOOS skip.
+// contracts has a platform axis (nothing here touches a path, a separator or a
+// syscall), so unlike pathinside's equivalents they need no GOOS skip.
 
 // --- IsPublicAddr benchmarks: the core IP classification hot path ---
 
@@ -256,7 +256,7 @@ var (
 // covers each blocked range docs/blocked-ranges.md lists, both verdicts for every embedded-
 // IPv4 wrapper (a wrapper whose embedded address is public must be as cheap as
 // one whose embedded address is not, or the cost itself leaks the verdict), a
-// zone-bearing literal, and the zero Addr — which reaches the IsValid guard and
+// zone-bearing literal, and the zero Addr, which reaches the IsValid guard and
 // nothing else, and is the one input a caller can produce without parsing.
 var publicAddrClasses = map[string]netip.Addr{
 	"public_v4":                netip.MustParseAddr("8.8.8.8"),
@@ -342,7 +342,7 @@ var controlPorts = map[uint16]struct{}{443: {}, 8443: {}}
 
 // payloadLadder is the attacker-payload size ladder in bytes. Each rung is 16x
 // the previous, so a cost that became proportional to the input reports ~16x
-// between rungs instead of standing still — well past any plausible measurement
+// between rungs instead of standing still, well past any plausible measurement
 // noise, and AllocsPerRun's integer division absorbs the rest.
 var payloadLadder = []int{16, 256, 4096, 65536}
 
@@ -390,7 +390,7 @@ const maxRefusalAllocs = 24
 const maxConstantDrift = 2
 
 // maxRefusalGrowth is how much the refusal count may rise across the whole
-// payload ladder — a 4096x increase in input. It is additive slack for the
+// payload ladder, a 4096x increase in input. It is additive slack for the
 // logarithmic buffer growth inside fmt.Sprintf and the log handler, and it is
 // far below what a per-byte or per-label cost would produce.
 const maxRefusalGrowth = 8
@@ -404,7 +404,7 @@ const maxRefusalGrowth = 8
 // ambient handler is a consumer's choice, so an assertion measured against it
 // would be an assertion about whatever the test binary inherited. A TextHandler
 // still formats the record and still grows its buffer, so a regression that
-// starts allocating per log line remains visible — that is the half a
+// starts allocating per log line remains visible: that is the half a
 // slog.DiscardHandler would hide, and it is worth 3 allocations of difference at
 // the 64 KiB rung.
 func pinBlockLogger(t *testing.T) {
@@ -415,9 +415,9 @@ func pinBlockLogger(t *testing.T) {
 // TestIsPublicAddrIsAllocationFree pins the strongest contract in the package:
 // IsPublicAddr allocates nothing, on any address class, whatever its verdict.
 //
-// This is the predicate every other entry point ends in — ValidateURL and
+// This is the predicate every other entry point ends in (ValidateURL and
 // IsPublicHost for a literal host, the dial path for every resolved address, the
-// Control hook for every connected socket — so an allocation here is paid once
+// Control hook for every connected socket), so an allocation here is paid once
 // per outbound request at minimum, and once per resolved address on a
 // multi-answer name.
 //
@@ -429,8 +429,8 @@ func pinBlockLogger(t *testing.T) {
 // What it catches, red-checked rather than assumed: adding a single
 // slog.Default().Debug line naming the rejected address costs 2 allocations per
 // call even though the default level DISCARDS it, because the variadic args slice
-// is built and the address boxed into an `any` before Enabled is consulted — and
-// hoisting an fmt.Sprintf error message above the branch that returns it costs
+// is built and the address boxed into an `any` before Enabled is consulted.
+// Hoisting an fmt.Sprintf error message above the branch that returns it costs
 // the same on the accept path. Both look harmless and both pass the entire
 // behavioural suite. What it does NOT catch, also measured: collecting the
 // blocked prefixes into a []netip.Prefix literal and ranging over it stays at
@@ -460,7 +460,7 @@ func TestIsPublicAddrIsAllocationFree(t *testing.T) {
 // The asymmetry is the shape of the function, and it is worth stating rather
 // than glossing. A literal reaches netip.ParseAddr, which succeeds and allocates
 // nothing, and the verdict is then IsPublicAddr's. A dotted NAME makes the same
-// ParseAddr fail, and a failed parse heap-allocates its error — that class is
+// ParseAddr fail, and a failed parse heap-allocates its error; that class is
 // held to a constant instead, by TestHostValidationCostIsIndependentOfHostSize.
 //
 // Bracketed spellings are in the table because they take a different route: the
@@ -492,8 +492,8 @@ func TestIsPublicHostIsAllocationFreeForIPLiterals(t *testing.T) {
 // safeControl's returned hook fires on every connection the transport opens,
 // after the OS has resolved the address and before the TCP handshake completes.
 // Its accept path is a SplitHostPort over the caller's string, a port lookup, a
-// netip.ParseAddr of a literal and one policy call — all of which measured at
-// zero — so allocation-free is the honest description of it and the number a
+// netip.ParseAddr of a literal and one policy call (all of which measured at
+// zero), so allocation-free is the honest description of it and the number a
 // regression should be held to.
 //
 // This is the contract the weekly chart is most blind to: there is no
@@ -526,7 +526,7 @@ func TestControlHookAcceptPathIsAllocationFree(t *testing.T) {
 // Separate from the table above because the collaborator differs, not the input:
 // WithAddressPolicy is the documented way to widen or narrow the verdict, and
 // the question here is whether routing through an AddressPolicy value costs
-// anything by itself. It does not — the policy is already an AddressPolicy field
+// anything by itself. It does not: the policy is already an AddressPolicy field
 // on the config, so no boxing happens at the call. A refactor that started
 // wrapping the caller's policy per call would show up here.
 func TestControlHookAcceptPathIsAllocationFreeUnderACustomPolicy(t *testing.T) {
@@ -557,7 +557,7 @@ func TestControlHookAcceptPathIsAllocationFreeUnderACustomPolicy(t *testing.T) {
 // the guard into the amplifier it exists to prevent. An attacker picks the URL,
 // so that is the property worth pinning.
 //
-// The ladder spans 16 bytes to 64 KiB — 4096x — and the assertion is equality
+// The ladder spans 16 bytes to 64 KiB (4096x), and the assertion is equality
 // with the smallest rung, not a threshold, because these classes measured
 // exactly flat. Both verdicts are represented: the grown part of every fixture
 // here is the path or the query, which no message interpolates, so an accepted
@@ -566,7 +566,7 @@ func TestControlHookAcceptPathIsAllocationFreeUnderACustomPolicy(t *testing.T) {
 //
 // The two hostname-shape rows are the point of the test. A 32768-label host
 // still costs what a one-label host costs, because looksLikeNumericIPv4 splits
-// into one slice whose LENGTH grows while the allocation count does not — and a
+// into one slice whose LENGTH grows while the allocation count does not. A
 // 64 KiB single label costs the same again, so nothing in the path is per-byte.
 func TestValidateURLCostIsIndependentOfURLSize(t *testing.T) {
 	pinBlockLogger(t)
@@ -654,15 +654,15 @@ func TestValidateURLCostIsIndependentOfURLSize(t *testing.T) {
 //
 // IsPublicHost is the entry point with no URL parsing in front of it, so this is
 // the classification cost on its own. Worth pinning separately from ValidateURL
-// because it is documented as the cheap pre-filter — the thing a caller runs
-// over a whole list of hosts — and because a per-label cost introduced here
+// because it is documented as the cheap pre-filter (the thing a caller runs
+// over a whole list of hosts), and because a per-label cost introduced here
 // would be invisible in ValidateURL's larger constant.
 //
 // The ladder stops at the grammar's bounds rather than running to 64 KiB. An
 // ACCEPTED host is now at most 253 bytes with labels at most 63, so a 64 KiB
 // host cannot witness the accept path at all; that input is a refusal, and
-// [TestOversizedHostRefusalIsConstant] measures it. The property is unchanged —
-// cost must not track the host — it is just measured over the range where
+// [TestOversizedHostRefusalIsConstant] measures it. The property is unchanged
+// (cost must not track the host); it is just measured over the range where
 // acceptance is reachable.
 func TestHostValidationCostIsIndependentOfHostSize(t *testing.T) {
 	tests := map[string]struct {
@@ -761,8 +761,8 @@ func TestRefusalCostDoesNotGrowWithTheHost(t *testing.T) {
 //
 // The transport validates EVERY address a resolver returns before it dials any
 // of them, and it deliberately validates them all even though maxDialIPs caps
-// the number it will attempt. That is the fail-closed order — truncating first
-// would let a resolver hide an internal address behind eight public ones — and
+// the number it will attempt. That is the fail-closed order (truncating first
+// would let a resolver hide an internal address behind eight public ones), and
 // it means the validation loop runs as long as the answer is. This pins that
 // running it 512 times costs the same allocation count as running it once, for
 // both verdicts.
@@ -830,7 +830,7 @@ func TestResolvedAddressValidationCostIsIndependentOfAnswerSize(t *testing.T) {
 // resolveAndValidate fails closed on the FIRST non-public address, so a poisoned
 // answer could plausibly cost less when the poison arrives first. It does not:
 // the counts are identical, because the per-address work that the early exit
-// skips allocates nothing at all — which is TestIsPublicAddrIsAllocationFree
+// skips allocates nothing at all, which is TestIsPublicAddrIsAllocationFree
 // stated as a cost. The consequence worth knowing is that an attacker cannot
 // route the guard down a cheaper branch by ordering the answer, and neither can
 // a legitimate caller be penalized for one.
@@ -877,14 +877,14 @@ func TestRefusalCostIsIndependentOfWhereThePoisonedAddressSits(t *testing.T) {
 // Every hop in a redirect chain is a URL the far end chose, so this is the one
 // entry point whose input is attacker-supplied by construction rather than by
 // accident. An accepted hop costs a flat 2 allocations from a 16-byte URL to a
-// 64 KiB one — cheaper than ValidateURL's 3, because the policy re-validates the
+// 64 KiB one, cheaper than ValidateURL's 3, because the policy re-validates the
 // *url.URL net/http is about to dial instead of re-parsing its text.
 //
 // The limit of a shape contract, measured and worth stating: re-parsing the hop
 // (url.Parse(u.String()), the regression classifyURL's own doc comment warns
 // about) takes the accepted hop from 2 allocations to 4 and stays PERFECTLY FLAT
 // across the ladder, because URL.String pre-sizes its builder from the URL's
-// component lengths. So this test does not catch it — nothing about a constant
+// component lengths. So this test does not catch it: nothing about a constant
 // cost is visible to a test that gates the slope. That gap is what
 // BenchmarkRedirectPolicy_AcceptedHop exists for: 2 to 4 is a ratio the weekly
 // tracker alerts on. What this test does catch is a per-byte or per-label cost
@@ -994,7 +994,7 @@ func mustHopRequest(t *testing.T, raw string) *http.Request {
 }
 
 // publicAnswer returns k distinct public IPv4 addresses, the shape of a resolver
-// answer for a name behind a large load balancer — or of one an attacker pads to
+// answer for a name behind a large load balancer, or of one an attacker pads to
 // make the validation loop as long as possible.
 func publicAnswer(k int) []netip.Addr {
 	answer := make([]netip.Addr, k)

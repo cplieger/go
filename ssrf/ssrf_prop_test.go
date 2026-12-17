@@ -68,7 +68,7 @@ func TestIsPublicAddr_rejects_all_non_public_ipv6(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		b := rapid.SliceOfN(rapid.Byte(), 16, 16).Draw(t, "ipv6")
 		addr := netip.AddrFrom16([16]byte(b))
-		// Skip IPv4-mapped forms — covered by the mapped-consistency property
+		// Skip IPv4-mapped forms, covered by the mapped-consistency property
 		// and by Unmap() inside hostValidationError/safeDialContext.
 		if addr.Is4In6() || addr.Is4() {
 			return
@@ -111,7 +111,7 @@ func TestValidateURL_ipv4_mapped_ipv6_consistency(t *testing.T) {
 }
 
 // ValidateURL must reject any host made of two-or-more all-numeric labels that
-// netip.ParseAddr does not parse as a canonical IP — the non-canonical IPv4
+// netip.ParseAddr does not parse as a canonical IP: the non-canonical IPv4
 // encoding class (dotted-octal/hex, short-form, oversized inet_aton) that a
 // libc resolver would still resolve to an internal address. The library's own
 // contract (isNumericLabel: "a real DNS name never has an all-numeric label

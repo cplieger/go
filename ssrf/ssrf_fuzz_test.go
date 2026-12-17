@@ -345,7 +345,7 @@ func FuzzIsPublicHost(f *testing.F) {
 	f.Add("10.0.0.1")
 	f.Add("::1")
 	f.Add("internal")
-	// Non-canonical IPv4 encodings (looksLikeNumericIPv4 gate) — the fuzz oracle in
+	// Non-canonical IPv4 encodings (looksLikeNumericIPv4 gate): the fuzz oracle in
 	// FuzzValidateURL/FuzzValidateURLWithSchemes deliberately skips these because
 	// netip.ParseAddr rejects them, so FuzzIsPublicHost's consistency oracle is the
 	// only fuzz coverage of this bypass class. Seed it so the shallow 2-min weekly
@@ -387,8 +387,8 @@ func FuzzIsPublicHost(f *testing.F) {
 			testURL := "https://" + host + "/"
 			// The oracle only holds when the URL actually carries host as its
 			// authority. Raw fuzz input containing URL delimiters ('#', '?',
-			// '/', '@', ...) re-parses into a DIFFERENT (often empty) host —
-			// e.g. "a.A# 0" puts "# 0" in the fragment — so IsPublicHost and
+			// '/', '@', ...) re-parses into a DIFFERENT (often empty) host
+			// ("a.A# 0" puts "# 0" in the fragment), so IsPublicHost and
 			// ValidateURL would be judging different hosts and a mismatch is
 			// not a bypass (fuzz finding 453ea43caa7c18fc).
 			if u, err := url.Parse(testURL); err != nil || u.Hostname() != host {

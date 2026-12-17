@@ -308,7 +308,7 @@ func TestIsPublicAddr_IPv4Compatible(t *testing.T) {
 // TestIsPublicAddr_NAT64Local_blocked_outright covers RFC 8215 local-use NAT64
 // (64:ff9b:1::/48): its /48 RFC 6052 embedding offset differs from the
 // well-known /96, so the whole range is blocked outright rather than
-// IPv4-extracted — even a public embedded payload stays blocked.
+// IPv4-extracted: even a public embedded payload stays blocked.
 func TestIsPublicAddr_NAT64Local_blocked_outright(t *testing.T) {
 	t.Parallel()
 	blocked := []string{

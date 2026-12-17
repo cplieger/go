@@ -257,7 +257,7 @@ func TestSafeControl_blocks_non_tcp(t *testing.T) {
 
 // TestSafeControl_blocks_private_ips_table re-validates a representative IP from
 // each non-public IPv4 range plus IPv6 loopback/ULA/link-local at the Control
-// hook — the socket-time DNS-rebinding/TOCTOU backstop. Folds the red-team
+// hook, the socket-time DNS-rebinding/TOCTOU backstop. Folds the red-team
 // Control re-validation rounds.
 func TestSafeControl_blocks_private_ips_table(t *testing.T) {
 	t.Parallel()
