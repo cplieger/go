@@ -122,12 +122,12 @@ func (s *Status) Set(ok bool) {
 // record is Set without its log calls: it records ok and returns the lines
 // for the caller to write.
 func (s *Status) record(ok bool) []slog.Record {
-	return s.locked(func(b *batch) { s.set(b, ok) })
+	return s.locked(func() batch { return s.set(ok) })
 }
 
-func (s *Status) set(b *batch, ok bool) {
+func (s *Status) set(ok bool) batch {
 	if s.draining && ok {
-		return
+		return nil
 	}
 	prev := s.verdict.Load()
 	next := &verdict{healthy: ok}
@@ -135,12 +135,14 @@ func (s *Status) set(b *batch, ok bool) {
 		next.at = now()
 	}
 	s.verdict.Store(next)
+	var b batch
 	if wasHealthy := prev.isHealthy(); wasHealthy != ok {
-		s.logChange(b, ok)
+		s.logChange(&b, ok)
 	}
 	if s.mirror != nil {
-		s.mirror.write(b, ok)
+		s.mirror.write(&b, ok)
 	}
+	return b
 }
 
 // BeginDrain makes the verdict unhealthy at once and for good: every later
@@ -154,30 +156,29 @@ func (s *Status) BeginDrain() {
 	s.emit(s.locked(s.drain))
 }
 
-func (s *Status) drain(b *batch) {
+func (s *Status) drain() batch {
+	var b batch
 	s.draining = true
 	wasHealthy := s.verdict.Load().isHealthy()
 	if wasHealthy {
 		s.verdict.Store(&verdict{})
-		s.logChange(b, false, "draining", true)
+		s.logChange(&b, false, "draining", true)
 	}
 	if s.mirror != nil {
-		s.mirror.write(b, false)
+		s.mirror.write(&b, false)
 	}
+	return b
 }
 
 // batch is the lines one locked call notes.
 type batch []slog.Record
 
-// locked runs f under mu with an empty batch and returns the lines f noted
-// once mu is released, for the caller to write. A panic in f releases mu and
-// returns no lines.
-func (s *Status) locked(f func(*batch)) []slog.Record {
+// locked runs f under mu and returns the lines f noted once mu is released,
+// for the caller to write. A panic in f releases mu and returns no lines.
+func (s *Status) locked(f func() batch) []slog.Record {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var b batch
-	f(&b)
-	return b
+	return f()
 }
 
 // logChange notes the line for a change of verdict. The healthy line

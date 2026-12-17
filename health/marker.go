@@ -51,22 +51,24 @@ type marker struct {
 // open checks that the marker can be written, entering degraded mode when it
 // cannot, and removes a marker an earlier run left: in a folder that outlives
 // the process it would report the service healthy before any Set.
-func (m *marker) open(b *batch) {
+func (m *marker) open() batch {
+	var b batch
 	if err := probeHealthDir(m.path); err != nil {
 		m.degrade()
 		b.note(slog.LevelWarn, "health marker directory not writable, marker in degraded mode",
 			"reason", markerReason(err), "effect", degradedEffect, "hint", dirHint)
-		return
+		return b
 	}
 	if err := markerWritable(m.path); err != nil {
 		m.degrade()
 		b.note(slog.LevelWarn, "health marker not writable, marker in degraded mode",
 			"reason", markerReason(err), "effect", degradedEffect, "hint", markerHint)
-		return
+		return b
 	}
 	if err := removeMarker(m.path); err != nil {
-		m.fail(b, "failed to remove health marker", err)
+		m.fail(&b, "failed to remove health marker", err)
 	}
+	return b
 }
 
 func (m *marker) degrade() {
