@@ -17,7 +17,7 @@ require (
 )
 
 require (
-	github.com/cplieger/go/filesafe v1.3.0-dev.5 // indirect
+	github.com/cplieger/go/filesafe v1.3.0-dev.7 // indirect
 	github.com/cplieger/go/httpclient/v2 v2.0.0-dev.18 // indirect
 	github.com/cplieger/go/jsonx v1.2.0-dev.10 // indirect
 	github.com/cplieger/go/slogx v1.2.0-dev.6 // indirect
