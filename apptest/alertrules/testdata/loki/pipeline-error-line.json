@@ -1,0 +1,12 @@
+{
+  "source": "Loki 3.7.11 (grafana/loki@sha256:4c86f2ad5003), a throwaway single-binary run captured 2026-12-17T12:22:11Z",
+  "read": "2026-12-17",
+  "request": "GET /loki/api/v1/query, instant, query count_over_time({c=\"x\"} | logfmt [1m]) over a line that sets __error__, under a test tenant",
+  "status": 400,
+  "headers": {
+    "Content-Type": [
+      "text/plain; charset=utf-8"
+    ]
+  },
+  "body": "pipeline error: 'old' for series: '{__error__=\"old\", c=\"x\", n=\"1\", service_name=\"unknown_service\"}'.\nUse a label filter to intentionally skip this error. (e.g | __error__!=\"old\").\nTo skip all potential errors you can match empty errors.(e.g __error__=\"\")\nThe label filter can also be specified after unwrap. (e.g | unwrap latency | __error__=\"\" )\n"
+}

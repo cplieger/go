@@ -8,8 +8,8 @@ This page lists what apptest leaves out on purpose and why, for a developer deci
 | Rules over syntax trees (a raw `http.Client`, a forbidden word) | Each such scan is specific to one app's boundary and stays in that app's tests |
 | A register of owners or single writers | Who owns which table is documentation in the app's repository, and the compiler holds a private handle |
 | File-grain import rules | Go imports by package, so a rule names packages. Code that only one file may call belongs in a package of its own |
-| Evaluating alert rules in process | `promtool test rules` runs PromQL cases in CI. A LogQL evaluator would have to match Loki's own, which comes only with the whole Loki module, so `Loki.Push` and `Tenant.Query` run the expression on a Loki the test starts |
-| Starting Loki, or modelling the ruler | The test or its CI starts the Loki version production runs and passes its URL. `Query` is one evaluation, and a rule's `for`, labels and annotations stay with the caller, who steps the evaluation time |
+| Evaluating alert rules in process | `promtool test rules` runs PromQL cases in CI. A LogQL evaluator would have to match Loki's, so `Tenant.Query` asks a real Loki |
+| Starting Loki, or modelling the ruler | The test or its CI starts Loki and passes its URL. `Query` is one evaluation; a rule's `for` and labels stay with the caller |
 | A LogQL parser beyond the subset the rule files use | Loki's parser comes only with the whole Loki module. An expression outside the subset fails the check, so nothing passes unread |
 | A binary runner that starts the app | apptest checks rule files and imports from the app's own tests; starting the built binary belongs to an outside-in test harness |
 | Recording live answers and scrubbing them | What a recorder scrubs and writes in its place belongs to one upstream. The client that records owns that pipeline and writes `fixtures.Answer` files |

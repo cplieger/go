@@ -8,20 +8,22 @@ The [shared rules](https://github.com/cplieger/.github/blob/main/CONTRIBUTING.md
 - A LogQL shape a shipped rule file uses gets a planted case in `alertrules/logql_test.go` before the reader accepts it. An expression the reader does not understand must fail the check, never pass.
 - A change to a check, or to `Loki` and `Tenant`, updates `docs/import-rules.md` or `docs/alert-rules.md` in the same change. A change to the answer file format, the replay or the answer check updates `docs/fixtures.md` in the same change.
 - Test fixtures hold no real credential, so every key, token and id in `fixtures` tests is synthetic.
-- The answers under `alertrules/testdata/loki` are recorded from the Loki version production runs, and each file's `source` names the run. An answer built in code says so in its `source`. A change to `Loki` or `Tenant`, or a new Loki version, runs the integration test below and records any answer that changed.
+- The answers under `alertrules/testdata/loki` are recorded from the Loki version production runs, and each `source` says when. An answer built in a test says so in its `source`.
 
-## The Loki integration test
+## Checks
 
-`alertrules/loki_integration_test.go` runs `Push` and `Query` on a real Loki, started with `alertrules/testdata/loki/config.yaml`. From the `apptest` directory:
+A change to `Loki` or `Tenant`, or a new Loki version, runs `alertrules/loki_integration_test.go` against that version. It needs Docker. From the `apptest` directory:
 
 ```sh
 docker run --rm -d --name apptest-loki -p 127.0.0.1:3100:3100 \
   -v "$PWD/alertrules/testdata/loki/config.yaml:/etc/loki/config.yaml:ro" \
   grafana/loki:3.7.11 -config.file=/etc/loki/config.yaml
-until curl -sf http://127.0.0.1:3100/ready >/dev/null; do sleep 1; done
-APPTEST_LOKI_URL=http://127.0.0.1:3100 go test -tags integration -run TestLokiIntegration ./alertrules
-docker stop apptest-loki
+trap 'docker stop apptest-loki >/dev/null' EXIT
+for i in $(seq 60); do curl -sf http://127.0.0.1:3100/ready >/dev/null && break; sleep 1; done
+APPTEST_LOKI_URL=http://127.0.0.1:3100 go test -count=1 -tags integration -run TestLokiIntegration ./alertrules
 ```
+
+CI does not run it. To record an answer again, send the request its file names to that Loki, and keep the status, the `Content-Type` and the body.
 
 ## One module
 

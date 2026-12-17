@@ -74,14 +74,54 @@ func TestLokiIntegration(t *testing.T) {
 	})
 
 	t.Run("a tenant per push", func(t *testing.T) {
-		line := []alertrules.Entry{{Time: at(time.Minute), Line: "one"}}
-		loki.Push(t, alertrules.Stream{Labels: map[string]string{"c": "x"}, Entries: line})
-		other := loki.Push(t, alertrules.Stream{Labels: map[string]string{"c": "y"}, Entries: line})
-		if got := other.Query(t, `count_over_time({c="x"} [1h])`, now); len(got) != 0 {
-			t.Errorf("another tenant's stream: got %v, want no series", got)
+		x := map[string]string{"c": "x"}
+		a := loki.Push(t, alertrules.Stream{Labels: x, Entries: []alertrules.Entry{{Time: at(time.Minute), Line: "line a"}}})
+		b := loki.Push(t, alertrules.Stream{Labels: x, Entries: []alertrules.Entry{{Time: at(time.Minute), Line: "line b"}}})
+		one := []alertrules.Sample{{Labels: map[string]string{}, Value: 1}}
+		for _, c := range []struct {
+			name string
+			tn   *alertrules.Tenant
+			line string
+			want []alertrules.Sample
+		}{
+			{"a reads its line", a, "line a", one},
+			{"a does not read b's", a, "line b", nil},
+			{"b reads its line", b, "line b", one},
+			{"b does not read a's", b, "line a", nil},
+		} {
+			got := c.tn.Query(t, `sum(count_over_time({c="x"} |= "`+c.line+`" [1h]))`, now)
+			if len(got) != len(c.want) || (len(got) > 0 && !reflect.DeepEqual(got, c.want)) {
+				t.Errorf("%s: got %v, want %v", c.name, got, c.want)
+			}
 		}
 		if got := loki.Push(t).Query(t, `count_over_time({c=~".+"} [1h])`, now); len(got) != 0 {
 			t.Errorf("an empty push: got %v, want no series", got)
+		}
+	})
+
+	t.Run("a stream spanning hours and Loki's order", func(t *testing.T) {
+		// Past Loki's default ingester.max_chunk_age of 2h, the older entry
+		// would not read back; the committed config raises it.
+		tn := loki.Push(t,
+			alertrules.Stream{Labels: map[string]string{"c": "span"}, Entries: []alertrules.Entry{
+				{Time: at(3 * time.Hour), Line: "old"}, {Time: at(10 * time.Second), Line: "new"},
+			}},
+			alertrules.Stream{Labels: map[string]string{"c": "a"}, Entries: []alertrules.Entry{{Time: at(time.Second), Line: "1"}}},
+			alertrules.Stream{Labels: map[string]string{"c": "b"}, Entries: []alertrules.Entry{
+				{Time: at(3 * time.Second), Line: "1"}, {Time: at(2 * time.Second), Line: "2"}, {Time: at(time.Second), Line: "3"},
+			}},
+			alertrules.Stream{Labels: map[string]string{"c": "c"}, Entries: []alertrules.Entry{
+				{Time: at(2 * time.Second), Line: "1"}, {Time: at(time.Second), Line: "2"},
+			}},
+		)
+		got := tn.Query(t, `sort_desc(sum by (c) (count_over_time({c=~"a|b|c"} [1m])))`, now)
+		want := []alertrules.Sample{
+			{Labels: map[string]string{"c": "b"}, Value: 3},
+			{Labels: map[string]string{"c": "c"}, Value: 2},
+			{Labels: map[string]string{"c": "a"}, Value: 1},
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("sort_desc: got %v, want %v", got, want)
 		}
 	})
 
@@ -117,26 +157,35 @@ func TestLokiIntegration(t *testing.T) {
 		for _, c := range []struct {
 			expr, want string
 		}{
-			{`count_over_time({c="x"} | bogus [1m])`,
-				"alertrules: Loki query: parse error at line 0, col 33: syntax error: unexpected RANGE"},
-			{`{c="x"}`,
-				"alertrules: Loki query: a log query, and Query takes a metric query, as a rule does"},
+			{
+				`count_over_time({c="x"} | bogus [1m])`,
+				"alertrules: Loki query: parse error at line 0, col 33: syntax error: unexpected RANGE",
+			},
+			{
+				`{c="x"}`,
+				"alertrules: Loki query: a log query, and Query takes a metric query, as a rule does",
+			},
 		} {
 			r := run(t, func(tb testing.TB) { tn.Query(tb, c.expr, now) })
 			if r.fatal != c.want {
 				t.Errorf("%s:\n got %q\nwant %q", c.expr, r.fatal, c.want)
 			}
 		}
-		secret := "sentinel-4f1c"
-		leaky := loki.Push(t, alertrules.Stream{Labels: map[string]string{"c": "x"},
-			Entries: []alertrules.Entry{{Time: at(time.Minute), Line: "n=" + secret}}})
-		r := run(t, func(tb testing.TB) {
-			leaky.Query(tb, `sum(count_over_time({c="x"} | logfmt | n > 1 [5m]))`, now)
-		})
-		want := "alertrules: Loki query: pipeline error LabelFilterErr, which fails the rule's evaluation in Loki too: " +
-			"keep such lines out with an __error__ filter"
-		if r.fatal != want || strings.Contains(r.fatal, secret) {
-			t.Errorf("pipeline error:\n got %q\nwant %q", r.fatal, want)
+		leaky := loki.Push(t, alertrules.Stream{Labels: map[string]string{"c": "x"}, Entries: []alertrules.Entry{
+			{Time: at(time.Minute), Line: "n=" + secret},
+			{Time: at(time.Minute), Line: "__error__=" + secret},
+		}})
+		const hint = ", which fails the rule's evaluation in Loki too: keep such lines out with an __error__ filter"
+		for _, c := range []struct {
+			expr, want string
+		}{
+			{`sum(count_over_time({c="x"} |= "n=" | logfmt | n > 1 [5m]))`, "pipeline error LabelFilterErr" + hint},
+			{`sum(count_over_time({c="x"} |= "__error__" | logfmt [5m]))`, "pipeline error of another kind" + hint},
+		} {
+			r := run(t, func(tb testing.TB) { leaky.Query(tb, c.expr, now) })
+			if want := "alertrules: Loki query: " + c.want; r.fatal != want || strings.Contains(r.fatal, secret) {
+				t.Errorf("%s:\n got %q\nwant %q", c.expr, r.fatal, want)
+			}
 		}
 	})
 }

@@ -13,9 +13,9 @@ It is built for Go apps that ship Prometheus and Loki alert rules or guard packa
 - `importrules` parses every source file's imports whatever its build tags, so a file for another OS cannot hide one. An importer pattern that matches nothing fails.
 - `alertrules.CheckPromQL` builds your registry as your app does and checks the series, labels and declared label values a rule reads, `job` and `instance` aside, condition codes included.
 - `alertrules.CheckLogQL` runs each LogQL pipeline over the log lines your handler renders, so a renamed message, field or level fails the test.
-- `alertrules.Loki` pushes timed lines to a Loki tenant of their own and returns what a rule's expression gives at any time, so a state rule is tested on Loki's own evaluation.
+- `alertrules.Loki` pushes timed lines to a Loki tenant of their own and returns what a rule's expression gives at a given time, so a state rule is tested on Loki's own evaluation.
 - `fixtures` keeps each recorded answer in one file with its headers, source and date, whatever its body bytes. It replays answers exactly and refuses a committed credential your policy describes.
-- Each finding is one test error naming the rule, and every finding is reported, not only the first.
+- Each finding of the checks is one test error naming the rule, and every finding is reported, not only the first.
 
 ## Install
 
@@ -90,33 +90,34 @@ For a quantifier `CheckLogQL` does not state, such as "every exit line matches",
 
 ### LogQL rules on Loki
 
-Start the Loki version production runs with the settings in [alert rules](docs/alert-rules.md#running-a-logql-rule-on-loki), push the lines a scenario writes, and query the rule's expression at the times that matter.
+Start the Loki version production runs with the settings in [alert rules](docs/alert-rules.md#running-a-logql-rule-on-loki). Push the lines a scenario writes, and query the rule's expression at the times that matter.
 
 ```go
 //go:build integration
 
 func TestOnBatteryRule(t *testing.T) {
-	var rules []alertrules.Rule
+	var expr string
+	n := 0
 	for _, r := range alertrules.Load(t, "alerts/logql.yaml") {
-		if r.Alert == "UPSOnBattery" {
-			rules = append(rules, r)
+		if r.Group == "nut-upsd-state" && r.Alert == "NutUpsdOnBattery" {
+			expr, n = r.Expr, n+1
 		}
 	}
-	if len(rules) != 1 {
-		t.Fatalf("%d UPSOnBattery alerts, want one", len(rules))
+	if n != 1 {
+		t.Fatalf("%d NutUpsdOnBattery alerts, want one", n)
 	}
-	expr := rules[0].Expr
 	now := time.Now().Truncate(time.Second)
 	loki := alertrules.Loki{URL: os.Getenv("APPTEST_LOKI_URL")}
 	tn := loki.Push(t, alertrules.Stream{
 		Labels: map[string]string{"container": "nut-upsd"},
 		Entries: []alertrules.Entry{
-			{Time: now.Add(-2 * time.Minute), Line: `level=WARN msg="UPS event" event=ONBATT`},
-			{Time: now.Add(-30 * time.Second), Line: `level=INFO msg="UPS event" event=ONLINE`},
+			{Time: now.Add(-2 * time.Minute), Line: `level=info msg="UPS event" event=ONBATT ups=ups@localhost`},
+			{Time: now.Add(-30 * time.Second), Line: `level=info msg="UPS event" event=ONLINE ups=ups@localhost`},
 		},
 	})
-	if got := tn.Query(t, expr, now.Add(-time.Minute)); len(got) != 1 {
-		t.Errorf("on battery: got %v, want one series", got)
+	raised := []alertrules.Sample{{Labels: map[string]string{"container": "nut-upsd"}, Value: 1}}
+	if got := tn.Query(t, expr, now.Add(-time.Minute)); !reflect.DeepEqual(got, raised) {
+		t.Errorf("on battery: got %v, want %v", got, raised)
 	}
 	if got := tn.Query(t, expr, now); len(got) != 0 {
 		t.Errorf("back online: got %v, want none", got)
@@ -124,7 +125,7 @@ func TestOnBatteryRule(t *testing.T) {
 }
 ```
 
-`Query` is one evaluation: step its time through a rule's `for` yourself.
+`Query` gives one evaluation of the expression. The rule's `for` is the ruler's: check it by querying the times its evaluation interval reaches.
 
 ### Recorded answers
 
@@ -161,7 +162,7 @@ fixtures: session.json: request: marker api_key
 - `alertrules.CheckPromQL` checks a PromQL rule file and its promtool cases against a `PromQL` value.
 - `alertrules.CheckLogQL` checks a LogQL rule file against a `LogQL` value.
 - `alertrules.Matches` reports whether an alert's pipeline selects a line, and `alertrules.Load` returns a rule file's alerting rules.
-- `alertrules.Loki.Push` sends `Stream` values of `Entry` lines to a new Loki tenant and returns it, and `Tenant.Query` returns the instant vector an expression gives, as `Sample` values.
+- `alertrules.Loki.Push` sends `Stream` values of `Entry` lines to a new Loki tenant and returns it as a `Tenant`, whose `Query` returns an instant vector of `Sample` values.
 - `fixtures.Answer` is one recorded answer, and `fixtures.Decode`, `fixtures.Encode` and `fixtures.Load` read and write its file form.
 - `fixtures.NewReplay` and `fixtures.ReplayAll` return a `Replay`, an `http.Handler` whose `Server`, `Requests` and `Misses` serve answers and keep each `Request`.
 - `fixtures.Check` and `fixtures.Scan` hold every answer under a root to a `Policy` of markers, `Shape` values, fields and allowed headers, reporting each `Finding`.
