@@ -6,6 +6,8 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"slices"
+	"strings"
 	"syscall"
 
 	"github.com/cplieger/go/filesafe/internal/osreason"
@@ -146,18 +148,24 @@ func callerPath(name string, err error) error {
 }
 
 // ReduceOSError returns the syscall.Errno held by the first *fs.PathError,
-// *os.LinkError or *os.SyscallError in err's tree or, when that cause is not
-// an errno, the cause with every such type taken out: errors.Is still matches
-// the errno and the fs sentinels, and errors.As reaches no path. err comes
-// back unchanged when its tree holds none of them, and nil stays nil. It is
-// for a path the caller derived itself, such as a lock or temp file; a path
-// its own caller passed may stay whole.
+// *os.LinkError or *os.SyscallError that errors.As would find in err's tree.
+// When that cause is no errno, it returns the cause with every such type
+// taken out, or, if the cause's text repeats a path it was reduced from, a
+// fixed error matching what the cause matches. errors.As then reaches no
+// path. err comes back unchanged when its tree holds none of these types, and
+// nil stays nil. It is for a path the caller derived, such as a lock file.
 func ReduceOSError(err error) error {
-	for {
-		cause, found := pathCause(err)
-		if !found {
+	var paths []string
+	for range maxPathTypes {
+		node := firstPathType(err)
+		if node == nil {
+			if repeatsPath(err, paths) {
+				return pathFreeError{cause: holdCause(err)}
+			}
 			return err
 		}
+		named, cause := splitPathType(node)
+		paths = append(paths, named...)
 		if errno, ok := errors.AsType[syscall.Errno](cause); ok {
 			return errno
 		}
@@ -166,44 +174,99 @@ func ReduceOSError(err error) error {
 		}
 		err = cause
 	}
+	return errNoCause
 }
+
+// maxPathTypes bounds ReduceOSError's nesting: deeper than this is an As
+// method that hands out a path type wrapping itself.
+const maxPathTypes = 32
 
 // errNoCause stands in for a path type that holds no cause, so that a failure
 // never reduces to nil.
 var errNoCause = errors.New("filesafe: operating-system error with no cause")
 
-// pathCause returns the cause of the first *fs.PathError, *os.LinkError or
-// *os.SyscallError in err's tree, visited in errors.As's order, As methods
-// included.
-func pathCause(err error) (cause error, found bool) {
-	switch err.(type) {
-	case nil:
-		return nil, false
-	case *fs.PathError, *os.LinkError, *os.SyscallError:
-		return errors.Unwrap(err), true
-	}
-	if as, ok := err.(interface{ As(any) bool }); ok {
-		if pe := new(*fs.PathError); as.As(pe) && *pe != nil {
-			return (*pe).Err, true
+// pathFreeError stands in for a cause whose text repeats a path: it matches
+// what the cause matches, and has no Unwrap, so errors.As cannot reach it.
+type pathFreeError struct{ cause *causeHolder }
+
+func (pathFreeError) Error() string {
+	return "filesafe: operating-system error whose text names a path"
+}
+
+func (e pathFreeError) Is(target error) bool { return errors.Is(e.cause.unwrap(), target) }
+
+// firstPathType returns the first *fs.PathError, *os.LinkError or
+// *os.SyscallError in err's tree, in errors.As's order, As methods included,
+// and nil for none. A nil pointer of those types counts as found.
+func firstPathType(err error) error {
+	for err != nil {
+		switch err.(type) {
+		case *fs.PathError, *os.LinkError, *os.SyscallError:
+			return err
 		}
-		if le := new(*os.LinkError); as.As(le) && *le != nil {
-			return (*le).Err, true
+		if node := asPathType(err); node != nil {
+			return node
 		}
-		if se := new(*os.SyscallError); as.As(se) && *se != nil {
-			return (*se).Err, true
-		}
-	}
-	switch u := err.(type) {
-	case interface{ Unwrap() error }:
-		return pathCause(u.Unwrap())
-	case interface{ Unwrap() []error }:
-		for _, e := range u.Unwrap() {
-			if cause, found := pathCause(e); found {
-				return cause, true
+		switch u := err.(type) {
+		case interface{ Unwrap() error }:
+			err = u.Unwrap()
+		case interface{ Unwrap() []error }:
+			for _, e := range u.Unwrap() {
+				if node := firstPathType(e); node != nil {
+					return node
+				}
 			}
+			return nil
+		default:
+			return nil
 		}
 	}
-	return nil, false
+	return nil
+}
+
+func asPathType(err error) error {
+	as, ok := err.(interface{ As(any) bool })
+	if !ok {
+		return nil
+	}
+	if pe := new(*fs.PathError); as.As(pe) {
+		return *pe
+	}
+	if le := new(*os.LinkError); as.As(le) {
+		return *le
+	}
+	if se := new(*os.SyscallError); as.As(se) {
+		return *se
+	}
+	return nil
+}
+
+// splitPathType returns the paths a path type names and its cause; a nil
+// pointer has neither.
+func splitPathType(node error) ([]string, error) {
+	switch e := node.(type) {
+	case *fs.PathError:
+		if e != nil {
+			return []string{e.Path}, e.Err
+		}
+	case *os.LinkError:
+		if e != nil {
+			return []string{e.Old, e.New}, e.Err
+		}
+	case *os.SyscallError:
+		if e != nil {
+			return nil, e.Err
+		}
+	}
+	return nil, nil
+}
+
+func repeatsPath(err error, paths []string) bool {
+	if len(paths) == 0 {
+		return false
+	}
+	text := err.Error()
+	return slices.ContainsFunc(paths, func(p string) bool { return p != "" && strings.Contains(text, p) })
 }
 
 // namedError is implemented by every error type here that refused a name.
