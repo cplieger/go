@@ -327,3 +327,37 @@ func TestJitteredDelayClampsFractionAboveOne(t *testing.T) {
 		}
 	})
 }
+
+// TestJitterBand pins the band's arithmetic in whole nanoseconds, at the top
+// of the range included: an interval whose doubled spread overflows keeps a
+// band of its own, cut at the largest Duration, not one point.
+func TestJitterBand(t *testing.T) {
+	t.Parallel()
+	const top = time.Duration(math.MaxInt64)
+	years200 := 200 * 365 * 24 * time.Hour
+	for _, tc := range []struct {
+		name             string
+		interval         time.Duration
+		fraction         float64
+		wantLo, wantSpan time.Duration
+	}{
+		{"ten percent of an hour", time.Hour, 0.1, 54 * time.Minute, 12 * time.Minute},
+		{"a spread truncated to one nanosecond", 10, 0.15, 9, 2},
+		{"a spread truncated to zero", 10, 0.01, 10, 1},
+		{"no jitter", time.Hour, 0, time.Hour, 1},
+		{"200 years, fraction 1", years200, 1, 0, top},
+		{"the largest interval, fraction 1", top, 1, 0, top},
+		{"the largest interval, fraction 0.5", top, 0.5, top - 1<<62, 1 << 62},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			lo, span := jitterBand(tc.interval, tc.fraction)
+			if lo != tc.wantLo || span != tc.wantSpan {
+				t.Errorf("jitterBand(%d, %v) = [%d, +%d), want [%d, +%d)", tc.interval, tc.fraction, lo, span, tc.wantLo, tc.wantSpan)
+			}
+			if got := JitteredDelay(tc.interval, tc.fraction); got < lo || got-lo >= span {
+				t.Errorf("JitteredDelay(%d, %v) = %d, want within [%d, +%d)", tc.interval, tc.fraction, got, lo, span)
+			}
+		})
+	}
+}
