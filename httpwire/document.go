@@ -50,11 +50,7 @@ func documentHandler(doc []byte) http.Handler {
 	doc = bytes.Clone(doc)
 	size := strconv.Itoa(len(doc))
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		h := w.Header()
-		own(h, "Content-Type", "Content-Length", "X-Content-Type-Options")
-		h.Set("Content-Type", mediaJSON)
-		h.Set("Content-Length", size)
-		h.Set("X-Content-Type-Options", "nosniff")
+		put(w.Header(), fieldValue{headerContentType, mediaJSON}, fieldValue{headerContentLength, size}, fieldValue{headerContentTypeOptions, nosniff})
 		_, _ = w.Write(doc)
 	})
 }

@@ -162,6 +162,7 @@ type (
 // script is the answer a probe row gives one request URI.
 type script struct {
 	header  map[string]string // set last, over the binder's headers
+	add     map[string]string // added after header, a second value
 	body    string
 	drop    []string     // headers removed
 	refuse  errcode.Code // a code the catalog writes as the answer
@@ -428,6 +429,9 @@ func (f *fixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	for k, v := range s.header {
 		w.Header().Set(k, v)
+	}
+	for k, v := range s.add {
+		w.Header().Add(k, v)
 	}
 	w.WriteHeader(status)
 	_, _ = w.Write(body)

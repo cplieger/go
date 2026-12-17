@@ -124,6 +124,11 @@ func TestContractFailsAnAnswerOutsideItsShapes(t *testing.T) {
 			key: "GET /api/probe/away", row: "probe.away", check: "/api/probe/away",
 			s: script{status: http.StatusFound, noJSONC: true}, want: []string{"Location"},
 		},
+		"a redirect with two Locations": {
+			key: "GET /api/probe/away", row: "probe.away", check: "/api/probe/away",
+			s:    script{status: http.StatusFound, header: map[string]string{"Location": "/x"}, add: map[string]string{"Location": "/y"}, noJSONC: true},
+			want: []string{"Location", `"/x" "/y"`},
+		},
 		"a page over its limit": {
 			key: "GET /api/probe/list?limit=2", row: "probe.list", check: "/api/probe/list?limit=2",
 			s: script{body: page(3, 6, `,"next_cursor":"n"`)}, want: []string{"3 items", "limit of 2"},

@@ -1,8 +1,10 @@
 package httpwire_test
 
 import (
+	"bufio"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -51,69 +53,40 @@ func framingAliases(h http.Header, length string) {
 	h["trailer"] = []string{"Content-Length, transfer-encoding, Trailer"}
 }
 
-// A framing field set under any spelling never reaches the wire beside
-// Go's own framing: the bytes carry one Content-Length or chunked, never
-// both, and no framing field declared a trailer, on a row's answer, on
-// the binder's own refusal (WriteError) and on a listener refusal.
+// A framing field a producer sets under any spelling never reaches the
+// wire beside Go's own framing: the bytes carry one Content-Length or
+// chunked, never both, no framing field declared a trailer, and a client
+// reads the whole body. TestEveryWritePathOwnsItsFields holds every write
+// path to the same with the framing a middleware in front set.
 func TestFramingAliasesOnTheWire(t *testing.T) {
-	t.Run("a row's answer", func(t *testing.T) {
-		for name, set := range map[string]func(http.Header){
-			"lowercase aliases":          func(h http.Header) { framingAliases(h, "2") },
-			"a length under two keys":    func(h http.Header) { h["Content-Length"], h["content-length"] = []string{"2"}, []string{"9"} },
-			"a chunked alias, no length": func(h http.Header) { h["transfer-encoding"] = []string{"chunked"} },
-		} {
-			t.Run(name, func(t *testing.T) {
-				api, _ := producerAPI(t, nil, func(w http.ResponseWriter, _ *http.Request) {
-					set(w.Header())
-					w.Header().Set("Content-Type", "application/zip")
-					_, _ = w.Write([]byte("PK"))
-				})
-				srv, _ := serveOver(t, api)
-				head := onTheWire(t, srv, wireRequest(t, srv, http.MethodPost, "/api/archive"))
-				if bad := misframed(head); !strings.HasPrefix(head, "HTTP/1.1 200 ") || bad != "" ||
-					wireFields(head, "Content-Length") != nil && !slices.Equal(wireFields(head, "Content-Length"), []string{"2"}) {
-					t.Errorf("answered\n%s\nwant 200 framed once by the length 2 or chunked: %s", head, bad)
-				}
+	for name, set := range map[string]func(http.Header){
+		"lowercase aliases":          func(h http.Header) { framingAliases(h, "2") },
+		"a length under two keys":    func(h http.Header) { h["Content-Length"], h["content-length"] = []string{"2"}, []string{"9"} },
+		"a padded length":            func(h http.Header) { h["content-length"] = []string{" \t2 "} },
+		"a chunked alias, no length": func(h http.Header) { h["transfer-encoding"] = []string{"chunked"} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			api, _ := producerAPI(t, nil, func(w http.ResponseWriter, _ *http.Request) {
+				set(w.Header())
+				w.Header().Set("Content-Type", "application/zip")
+				_, _ = w.Write([]byte("PK"))
 			})
-		}
-	})
-	t.Run("the binder's refusal", func(t *testing.T) {
-		api := newCase(t).mustBuild(t)
-		srv, _ := serveOver(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			framingAliases(w.Header(), "9")
-			api.ServeHTTP(w, r)
-		}))
-		head := onTheWire(t, srv, wireRequest(t, srv, http.MethodDelete, "/api/jobs"))
-		if bad := misframed(head); !strings.HasPrefix(head, "HTTP/1.1 405 ") || bad != "" {
-			t.Errorf("answered\n%s\nwant 405 framed once: %s", head, bad)
-		}
-	})
-	t.Run("a handler's WriteError", func(t *testing.T) {
-		c := newCase(t)
-		cat := c.tb.Catalog
-		c.binds["archive.export"] = bindHandler("archive.export", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			framingAliases(w.Header(), "9")
-			cat.WriteError(w, r, &httpwire.Error{Code: httpwire.CodeInternalError, Message: "failed"})
-		}))
-		srv, _ := serveOver(t, c.mustBuild(t))
-		head := onTheWire(t, srv, wireRequest(t, srv, http.MethodPost, "/api/archive"))
-		if bad := misframed(head); !strings.HasPrefix(head, "HTTP/1.1 500 ") || bad != "" {
-			t.Errorf("answered\n%s\nwant 500 framed once: %s", head, bad)
-		}
-	})
-	t.Run("a listener refusal", func(t *testing.T) {
-		b := documentAPI(t, "/b", documentDoc("/b"))
-		respond := b.Responder()
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			framingAliases(w.Header(), "9")
-			respond(w, r, http.StatusTeapot, httpwire.CodeHostNotAllowed, "not served")
-		}))
-		t.Cleanup(srv.Close)
-		head := onTheWire(t, srv, wireRequest(t, srv, http.MethodGet, "/b/jobs"))
-		if bad := misframed(head); bad != "" || wireFields(head, "Wire-Version") == nil {
-			t.Errorf("answered\n%s\nwant a refusal framed once, naming its version: %s", head, bad)
-		}
-	})
+			srv, _ := serveOver(t, api)
+			r := wireRequest(t, srv, http.MethodPost, "/api/archive")
+			raw := rawAnswer(t, srv, r)
+			head, _, _ := strings.Cut(raw, "\r\n\r\n")
+			resp, err := http.ReadResponse(bufio.NewReader(strings.NewReader(raw)), r)
+			if err != nil {
+				t.Fatalf("a client refused\n%s\n%v", raw, err)
+			}
+			defer resp.Body.Close()
+			body, err := io.ReadAll(resp.Body)
+			if bad := misframed(head); resp.StatusCode != http.StatusOK || bad != "" || err != nil || string(body) != "PK" ||
+				wireFields(head, "Content-Length") != nil && !slices.Equal(wireFields(head, "Content-Length"), []string{"2"}) {
+				t.Errorf("answered\n%s\nread %q, %v; want 200 PK framed once by the length 2 or chunked: %s", head, body, err, bad)
+			}
+		})
+	}
 }
 
 // A Raw producer's Content-Type set under its lowercase key alone goes out
@@ -179,6 +152,9 @@ func TestTrailersOnTheWire(t *testing.T) {
 					t.Errorf("sent the trailer %s %q", f, vs)
 				}
 			}
+			if tail := sentTrailers(raw); !strings.Contains(tail, "X-Kept: "+tc.kept+"\r\n") {
+				t.Errorf("sent the trailers %q, want the line X-Kept: %s under its canonical name", tail, tc.kept)
+			}
 			readTrailers(t, cl, wireRequest(t, srv, http.MethodPost, "/api/archive"), tc.kept)
 		})
 		t.Run(name+" on HTTP/2", func(t *testing.T) {
@@ -238,13 +214,15 @@ func TestFeedPositionIsNeverATrailer(t *testing.T) {
 	readTrailers(t, cl, wireRequest(t, srv, http.MethodGet, "/api/archive"), "kept")
 }
 
-// cookieGuard is fixtureGuard recording each Cookie it is handed.
+// cookieGuard is fixtureGuard recording each Cookie it is handed, and
+// each key of its header naming Cookie.
 type cookieGuard struct {
 	fixtureGuard
-	seen *[]string
+	seen, keys *[]string
 }
 
 func (g cookieGuard) Admit(r *http.Request, row string, a httpwire.Access, holds bool) httpwire.Admission {
+	*g.keys = append(*g.keys, keysNaming(r.Header, "Cookie")...)
 	*g.seen = append(*g.seen, r.Header.Values("Cookie")...)
 	for _, c := range r.Cookies() {
 		*g.seen = append(*g.seen, c.String())
@@ -254,12 +232,13 @@ func (g cookieGuard) Admit(r *http.Request, row string, a httpwire.Access, holds
 
 // The guard admits the request as it was sent, in the spelling the gate
 // in front checked: a Cookie a middleware sets under another key after
-// the gate never reaches admission, and the handler holds no Cookie under
-// any key, while the caller's header map stays as the caller left it.
+// the gate stays under that key in the guard's copy, so it is no Cookie
+// to net/http's accessors, and the handler holds no Cookie under any key,
+// while the caller's header map stays as the caller left it.
 func TestTheGuardAdmitsTheRequestAsSent(t *testing.T) {
-	var seen, handed []string
+	var seen, keys, handed []string
 	c := newCase(t)
-	c.opts["guard"] = httpwire.WithGuard(cookieGuard{seen: &seen})
+	c.opts["guard"] = httpwire.WithGuard(cookieGuard{seen: &seen, keys: &keys})
 	c.binds["archive.export"] = bindHandler("archive.export", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		handed = keysNaming(r.Header, "Cookie")
 		w.Header().Set("Content-Type", "application/zip")
@@ -271,10 +250,68 @@ func TestTheGuardAdmitsTheRequestAsSent(t *testing.T) {
 		r.Header["cookie"] = []string{"session=forged"}
 		api.ServeHTTP(w, r)
 	}), r)
-	if rec.Code != http.StatusOK || len(seen) != 0 || len(handed) != 0 {
-		t.Errorf("answered %d; the guard was handed %q and the handler %q, want 200 and no Cookie", rec.Code, seen, handed)
+	if rec.Code != http.StatusOK || len(seen) != 0 || !slices.Equal(keys, []string{"cookie"}) || len(handed) != 0 {
+		t.Errorf("answered %d; the guard read the Cookie %q under the keys %q and the handler %q, want 200, the alias key alone and no Cookie", rec.Code, seen, keys, handed)
 	}
 	if !slices.Equal(keysNaming(r.Header, "Cookie"), []string{"cookie"}) {
 		t.Errorf("the caller's header holds Cookie under %q, want its own lowercase key alone", keysNaming(r.Header, "Cookie"))
+	}
+}
+
+// A held producer's trailer set after its final status, as net/http lets
+// a handler set one after WriteHeader, reaches the client: the answer is
+// held until the producer's body starts, and its taken header is what goes
+// out, but the trailer goes out too.
+func TestAHeldProducersLateTrailerGoesOut(t *testing.T) {
+	api, _ := producerAPI(t, nil, func(w http.ResponseWriter, _ *http.Request) {
+		h := w.Header()
+		h.Set("Trailer", "X-Kept")
+		h.Set("Content-Type", "application/zip")
+		w.WriteHeader(http.StatusOK)
+		h.Set("X-Kept", "late")
+		h.Set("X-Ignored", "after the status")
+		_, _ = w.Write([]byte("PK"))
+	})
+	srv, cl := serveOver(t, api)
+	r := wireRequest(t, srv, http.MethodPost, "/api/archive")
+	if head := onTheWire(t, srv, r); wireFields(head, "X-Ignored") != nil || wireFields(head, "X-Kept") != nil {
+		t.Errorf("answered\n%s\nwant the header taken at the status, X-Kept a trailer alone", head)
+	}
+	readTrailers(t, cl, wireRequest(t, srv, http.MethodPost, "/api/archive"), "late")
+}
+
+// strip clears a credential from the request's trailers as from its
+// header, under any spelling: a middleware that read the body to its end,
+// which fills r.Trailer, hands the producer no credential there.
+func TestStripClearsCredentialTrailers(t *testing.T) {
+	var got http.Header
+	api, _ := producerAPI(t, nil, func(w http.ResponseWriter, r *http.Request) {
+		got = r.Trailer.Clone()
+		w.Header().Set("Content-Type", "application/zip")
+		_, _ = w.Write([]byte("PK"))
+	})
+	r := request(http.MethodPost, "/api/archive", "")
+	expectSession(r)
+	r.Trailer = http.Header{"authorization": {"Bearer t"}, "Cookie": {"s=1"}, "proxy-authorization": {"Basic x"}, "X-Checksum": {"c"}}
+	rec := answer(gateHandler(api), r)
+	if want := (http.Header{"X-Checksum": {"c"}}); rec.Code != http.StatusOK || !maps.EqualFunc(got, want, slices.Equal) {
+		t.Errorf("answered %d; the producer read the trailers %q, want %q", rec.Code, got, want)
+	}
+}
+
+// A stream's handler reads a request field under any spelling, as every
+// row's handler does: a Last-Event-ID a client sent lowercase is the
+// field sse resumes from.
+func TestAStreamReadsAFieldUnderAnySpelling(t *testing.T) {
+	var got string
+	c := newCase(t)
+	c.binds["live.stream"] = httpwire.BindStream("live.stream", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Get("Last-Event-ID")
+		w.Header().Set("Content-Type", "text/event-stream")
+	}))
+	r := request(http.MethodGet, "/api/stream", "")
+	r.Header["last-event-id"] = []string{"7"}
+	if rec := answer(gateHandler(c.mustBuild(t)), r); rec.Code != http.StatusOK || got != "7" {
+		t.Errorf("answered %d; the stream read Last-Event-ID %q, want 200 and 7", rec.Code, got)
 	}
 }

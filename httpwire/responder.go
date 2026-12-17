@@ -67,18 +67,13 @@ func ListenerResponder(c *Catalog, apis ...*API) httpserver.ErrorResponder {
 		served = append(served, s)
 	}
 	return func(w http.ResponseWriter, r *http.Request, _ int, code errcode.Code, msg string) {
-		cat := c
+		cat, version := c, ""
 		h := w.Header()
-		own(h, committedHeaders...)
-		id := requestID(r, h)
-		for _, name := range committedHeaders {
-			h.Del(name)
-		}
-		h.Set(httpserver.HeaderRequestID, id)
+		takeOver(h)
 		if s := owner(served, r); s != nil {
-			cat = s.api.table.Catalog
-			h.Set(headerWireVersion, s.api.version)
+			cat, version = s.api.table.Catalog, s.api.version
 		}
+		put(h, fieldValue{httpserver.HeaderRequestID, requestID(r, h)}, fieldValue{headerWireVersion, version}, fieldValue{headerAccountHint, ""})
 		cat.WriteError(w, r, &Error{Code: code, Message: msg})
 	}
 }

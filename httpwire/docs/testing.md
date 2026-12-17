@@ -8,9 +8,10 @@ This page covers the `httpwiretest` package and the TypeScript fixtures, for any
 
 - a success status the row does not declare;
 - a body that is not one strict JSON value (UTF-8 text with no unpaired surrogate escape, naming no member twice), does not decode strictly into the status's `Response` type (a required member missing, `null` where Go holds no nil, a value of another JSON type), or breaks its bound, `Values` or `Cases` methods; a member the type lacks passes, since an answer is open;
-- a `Raw` answer of a media type outside the row's `ContentTypes`;
+- a `Raw` answer of a media type outside the row's `ContentTypes`, read from the header its status went out with, so a producer whose type only `net/http`'s sniffing of the body would give fails: set the type before the status;
+- a `Redirect` answer whose `Location` is not one nonempty value, under any spelling;
 - on a `List` row, a page that breaks a rule of [the wire's pages](wire.md#pages), holds more items than the request's `limit` (50 when absent), or names a `next_cursor` with no items;
-- on a `Conditional` row, a 200 with no `ETag` or one that is no entity-tag, and a resend of the case naming that `ETag` in `If-None-Match` that does not answer 304, and a 304 whose request's `If-None-Match` does not match, by weak comparison, the `ETag` the request answers without it, and a 304 missing or changing the `ETag`, `Cache-Control`, `Vary` or `Expires` that 200 sends; on any row, a 304 with a body, a 304 to a request with no `If-None-Match`, and a 304 on a row that is not `Conditional`;
+- on a `Conditional` row, a 200 with no `ETag`, more than one value, or one that is no entity-tag, a 200 to a case whose own `If-None-Match` matches that `ETag`, and a resend of the case naming that `ETag` in `If-None-Match` that does not answer 304, and a 304 whose request's `If-None-Match` does not match, by weak comparison, the `ETag` the request answers without it, and a 304 missing or changing the `ETag`, `Cache-Control`, `Vary` or `Expires` that 200 sends; on any row, a 304 with a body, a 304 to a request with no `If-None-Match`, and a 304 on a row that is not `Conditional`;
 - an error that is not an envelope of a code in the row's union, at the catalog's status, or whose detail does not decode strictly into its code's `Detail` type or breaks its bounds;
 - a refusal whose `request_id` is missing or not a valid request id;
 

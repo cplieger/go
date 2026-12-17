@@ -58,8 +58,10 @@ func WithSameShape(s SameShape) Option {
 // Contract serves each case through api and fails t, naming the row, on any
 // answer outside the row's declared shapes (a status, body, media type or
 // envelope; a refusal's request_id may name an earlier request, as a
-// replay's does, and a HEAD answer's body is not read). docs/testing.md
-// lists each check.
+// replay's does, and a HEAD answer's body is not read). It judges the
+// header the answer's status went out with, so a Raw producer whose type
+// only net/http's sniffing of the body would give fails the type check:
+// set the type before the status. docs/testing.md lists each check.
 func Contract(t testing.TB, api *httpwire.API, cases []Case, opts ...Option) {
 	t.Helper()
 	if api == nil {
@@ -300,21 +302,31 @@ func (c *checker) validator(r *http.Request, a answer) {
 	}
 }
 
-// conditional checks that a Conditional row's 200 carries an entity-tag and,
-// on a request with no If-None-Match, sends it again naming that tag and
-// expects a 304.
+// conditional checks that a Conditional row's 200 carries one entity-tag,
+// and that its request's If-None-Match, when it has one, does not match
+// that tag, which asks a 304 (RFC 9110 section 13.1.2); a request with no
+// If-None-Match it sends again naming that tag and expects a 304.
 func (c *checker) conditional(ep *httpwire.Endpoint, r *http.Request, a answer) {
-	etag := a.sent().Get("ETag")
+	tags := a.sent().Values("ETag")
 	switch {
-	case etag == "":
+	case len(tags) == 0:
 		a.fail("a 200 with no ETag on a Conditional row")
 		return
-	case !isEntityTag(etag):
-		a.fail("ETag %q is not an entity-tag (RFC 9110 section 8.8.3)", etag)
+	case len(tags) > 1:
+		a.fail("a 200 with %d ETag values (%s); an answer carries one", len(tags), strings.Join(tags, ", "))
+		return
+	case !isEntityTag(tags[0]):
+		a.fail("ETag %q is not an entity-tag (RFC 9110 section 8.8.3)", tags[0])
 		return
 	case field.Given(r.Header, headerIfNoneMatch):
+		// IfNoneMatch compares weakly against the strong form of a tag
+		// (RFC 9110 section 8.8.3.2), as validator does.
+		if inm := field.Values(r.Header, headerIfNoneMatch); httpserver.IfNoneMatch(http.Header{headerIfNoneMatch: inm}, strings.TrimPrefix(tags[0], "W/")) {
+			a.fail("a 200 to If-None-Match %s, which matches its ETag %s; want 304", strings.Join(inm, ", "), tags[0])
+		}
 		return
 	}
+	etag := tags[0]
 	again := r.Clone(r.Context())
 	field.Delete(again.Header, headerIfNoneMatch)
 	again.Header.Set(headerIfNoneMatch, etag)
@@ -365,8 +377,8 @@ func success(ep *httpwire.Endpoint, status int, resp reflect.Type, a answer) {
 	body := a.rec.Body.Bytes()
 	switch {
 	case ep.Kind == httpwire.Redirect:
-		if a.sent().Get("Location") == "" {
-			a.fail("a redirect with no Location")
+		if locs := a.sent().Values("Location"); len(locs) != 1 || locs[0] == "" {
+			a.fail("a redirect with the Location values %q; it carries one", locs)
 		}
 	case ep.Kind == httpwire.Raw && status == ep.Status:
 		mediaIn(a, ep.ContentTypes)

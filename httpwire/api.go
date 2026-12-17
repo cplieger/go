@@ -100,6 +100,7 @@ type route struct {
 // r.Pattern to the row's pattern when a row answers, else to "", as
 // http.ServeMux does, so a logger or metric holding r records the route.
 func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	takeOver(w.Header())
 	// The copies below carry their own Pattern; a logger or metric outside
 	// the API reads the caller's, also when a row panics.
 	caller, pattern := r, ""
@@ -139,8 +140,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if allow := a.allowed(r); allow != "" {
-		own(w.Header(), "Allow")
-		w.Header().Set("Allow", allow)
+		put(w.Header(), fieldValue{"Allow", allow})
 		a.table.Catalog.WriteError(w, r, &Error{Code: CodeMethodNotAllowed, Message: "the path does not take this method"})
 		return
 	}
@@ -303,10 +303,7 @@ func (a *API) http11(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		h := w.Header()
-		own(h, "Upgrade", "Connection")
-		h.Set("Upgrade", "HTTP/1.1")
-		h.Set("Connection", "Upgrade, close")
+		put(w.Header(), fieldValue{"Upgrade", "HTTP/1.1"}, fieldValue{"Connection", "Upgrade, close"})
 		a.table.Catalog.WriteError(w, r, &Error{Code: CodeHTTP11Required, Message: "this answer needs HTTP/1.1 or HTTP/2"})
 	})
 }

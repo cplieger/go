@@ -2,12 +2,10 @@ package httpwire_test
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -27,116 +25,6 @@ func keysNaming(h http.Header, name string) []string {
 		}
 	}
 	return keys
-}
-
-// notOnce names each of fields h does not carry exactly once: under its
-// canonical key alone, as a header and never as a trailer, with one value.
-func notOnce(h http.Header, fields ...string) []string {
-	var out []string
-	for _, name := range fields {
-		canon := http.CanonicalHeaderKey(name)
-		if keys := keysNaming(h, name); !slices.Equal(keys, []string{canon}) || len(h[canon]) != 1 {
-			out = append(out, fmt.Sprintf("%s under %q holding %q", name, keys, h[canon]))
-		}
-	}
-	return out
-}
-
-// aliasing is an app's middleware in front of h that sets each of fields
-// under its lowercase key, as one writing the map directly does.
-func aliasing(h http.Handler, fields ...string) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		for _, f := range fields {
-			w.Header()[strings.ToLower(f)] = []string{"stale"}
-		}
-		h.ServeHTTP(w, r)
-	})
-}
-
-// Every field httpwire sets on an answer goes out once, under its
-// canonical key, whatever spelling of it the app's middleware left on the
-// writer: a JSON answer's Content-Type, X-Content-Type-Options, Location
-// and ETag; a kept answer's, on its first answer and its replay, with its
-// Content-Length; a kept refusal's Retry-After; and the Allow, Upgrade and
-// Connection of the refusals the binder writes itself. An
-// X-Content-Type-Options the app set is the app's, every spelling merged.
-func TestAnAnswerSendsEachFieldItSetsOnce(t *testing.T) {
-	jsonFields := []string{"Content-Type", "X-Content-Type-Options", "Location", "ETag"}
-	check := func(t *testing.T, what string, rec *httptest.ResponseRecorder, status int, fields ...string) {
-		t.Helper()
-		if bad := notOnce(rec.Result().Header, fields...); rec.Code != status || len(bad) > 0 {
-			t.Errorf("%s answered %d, want %d; not sent once: %v", what, rec.Code, status, bad)
-		}
-	}
-	launch := func(t *testing.T) http.Handler {
-		t.Helper()
-		c := newCase(t)
-		ep := row(c.tb, "jobs.start")
-		ep.Name, ep.Keyed, ep.Window, ep.Status = "jobs.launch", false, 0, http.StatusCreated
-		ep.Successes = []httpwire.Success{{Status: http.StatusOK, Response: reflect.TypeFor[job]()}, {Status: http.StatusNoContent}}
-		c.binds["jobs.start"] = httpwire.Bind("jobs.launch", func(context.Context, httpwire.Call[noP, noQ, startRequest, noH]) (httpwire.Status[job], error) {
-			return httpwire.Status[job]{Code: http.StatusCreated, Body: job{ID: "new"}, Location: "/api/jobs/new", ETag: `"r1"`}, nil
-		})
-		return c.mustBuild(t)
-	}
-	launched := func(t *testing.T, h http.Handler) *httptest.ResponseRecorder {
-		t.Helper()
-		return answer(h, request(http.MethodPost, "/api/jobs", `{"kind":"x"}`, "Wire-Version", httpwire.WireVersion(apiDoc(t))))
-	}
-	t.Run("a JSON answer", func(t *testing.T) {
-		check(t, "a JSON answer", launched(t, aliasing(launch(t), jsonFields...)), http.StatusCreated, jsonFields...)
-	})
-	t.Run("the app's X-Content-Type-Options", func(t *testing.T) {
-		api := launch(t)
-		rec := launched(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			h := w.Header()
-			h["X-Content-Type-Options"] = []string{"NOSNIFF"}
-			h["x-content-type-options"] = []string{"stale"}
-			h[http.TrailerPrefix+"X-Content-Type-Options"] = []string{"late"}
-			h["Trailer"] = []string{"X-Content-Type-Options, X-Other"}
-			api.ServeHTTP(w, r)
-		}))
-		res := rec.Result()
-		if got := res.Header["X-Content-Type-Options"]; rec.Code != http.StatusCreated || !slices.Equal(keysNaming(res.Header, "X-Content-Type-Options"), []string{"X-Content-Type-Options"}) ||
-			!slices.Equal(got, []string{"NOSNIFF", "stale"}) || !slices.Equal(res.Header["Trailer"], []string{"X-Other"}) {
-			t.Errorf("answered %d with X-Content-Type-Options %q under %q and Trailer %q, want 201 with the app's two values under the canonical key alone and X-Other",
-				rec.Code, got, keysNaming(res.Header, "X-Content-Type-Options"), res.Header["Trailer"])
-		}
-	})
-	t.Run("a kept answer", func(t *testing.T) {
-		kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
-		kf.location, kf.etag = "/api/users/ada", `"u1"`
-		fields := append(slices.Clone(jsonFields), "Content-Length")
-		api := aliasing(kf.api, fields...)
-		for _, round := range []string{"the first answer", "its replay"} {
-			check(t, round, answer(api, kf.request(http.MethodPost, "/api/users", `{"name":"ada"}`, testKey("one"))), http.StatusCreated, fields...)
-		}
-	})
-	t.Run("a kept refusal", func(t *testing.T) {
-		kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
-		kf.quick = func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
-			return jobAnswer{}, &httpwire.Error{Code: "queue_full", Message: "the queue is full", RetryAfter: 7 * time.Second}
-		}
-		fields := []string{"Content-Type", "X-Content-Type-Options", "Retry-After", "Content-Length"}
-		api := aliasing(kf.api, fields...)
-		for _, round := range []string{"the first answer", "its replay"} {
-			rec := answer(api, kf.request(http.MethodPost, "/api/jobs/quick", `{"kind":"a","size":1}`, testKey("r")))
-			check(t, round, rec, http.StatusServiceUnavailable, fields...)
-			if got := rec.Result().Header.Get("Retry-After"); got != "7" {
-				t.Errorf("%s sent Retry-After %q, want the kept 7", round, got)
-			}
-		}
-		if n := kf.runsOf("jobs.quick"); n != 1 {
-			t.Errorf("the kept refusal ran %d times, want one run and a replay", n)
-		}
-	})
-	t.Run("the binder's own refusals", func(t *testing.T) {
-		api := newCase(t).mustBuild(t)
-		check(t, "a method the path does not take", answer(aliasing(api, "Allow"), request(http.MethodDelete, "/api/jobs", "")), http.StatusMethodNotAllowed, "Allow")
-		r := request(http.MethodPost, "/api/archive", "")
-		r.Proto, r.ProtoMajor, r.ProtoMinor = "HTTP/1.0", 1, 0
-		check(t, "an HTTP/1.0 Raw request", answer(aliasing(api, "Upgrade", "Connection"), r), http.StatusUpgradeRequired, "Upgrade", "Connection")
-	})
 }
 
 // The binder reads a field under every key naming it, as net/http reads a

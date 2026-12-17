@@ -119,8 +119,8 @@ func (c *newChecker) reference(bound map[string]*Binding) {
 }
 
 // referenceHandler answers page, copied so the caller's slice may change
-// after New returns, under a policy admitting only its stylesheet. Its
-// Set replaces a looser policy the gate's SecurityHeaders step set before it.
+// after New returns, under a policy admitting only its stylesheet, which
+// replaces a looser one the gate's SecurityHeaders step set before it.
 func referenceHandler(page []byte) http.Handler {
 	page = bytes.Clone(page)
 	style, _ := pageStyle(page)
@@ -129,12 +129,8 @@ func referenceHandler(page []byte) http.Handler {
 		"'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 	size := strconv.Itoa(len(page))
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		h := w.Header()
-		own(h, "Content-Type", "Content-Length", "Content-Security-Policy", "X-Content-Type-Options")
-		h.Set("Content-Type", mediaHTML+"; charset=utf-8")
-		h.Set("Content-Length", size)
-		h.Set("Content-Security-Policy", policy)
-		h.Set("X-Content-Type-Options", "nosniff")
+		put(w.Header(), fieldValue{headerContentType, mediaHTML + "; charset=utf-8"}, fieldValue{headerContentLength, size},
+			fieldValue{"Content-Security-Policy", policy}, fieldValue{headerContentTypeOptions, nosniff})
 		_, _ = w.Write(page)
 	})
 }

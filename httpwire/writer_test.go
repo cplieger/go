@@ -53,6 +53,13 @@ func stripHeaders(h http.Header) {
 // binary's Wire-Version, hint as Account-Hint ("-" for none) and no-store.
 func wantWriterHeaders(t *testing.T, f *driveFixture, h http.Header, hint string) {
 	t.Helper()
+	wantStamp(t, f, h, hint, "no-store")
+}
+
+// wantStamp is wantWriterHeaders with the Cache-Control the answer's kind
+// takes: a stream's keeps no-transform.
+func wantStamp(t *testing.T, f *driveFixture, h http.Header, hint, cache string) {
+	t.Helper()
 	if got := h.Values("Wire-Version"); len(got) != 1 || got[0] != f.version {
 		t.Errorf("Wire-Version = %q, want [%s]", got, f.version)
 	}
@@ -63,8 +70,8 @@ func wantWriterHeaders(t *testing.T, f *driveFixture, h http.Header, hint string
 	case hint != "-" && (len(got) != 1 || got[0] != `"`+hint+`"`):
 		t.Errorf("Account-Hint = %q, want [%q]", got, `"`+hint+`"`)
 	}
-	if got := h.Values("Cache-Control"); len(got) != 1 || got[0] != "no-store" {
-		t.Errorf("Cache-Control = %q, want [no-store]", got)
+	if got := h.Values("Cache-Control"); len(got) != 1 || got[0] != cache {
+		t.Errorf("Cache-Control = %q, want [%s]", got, cache)
 	}
 	if got := h.Values("X-Request-Id"); len(got) != 1 || got[0] == "stripped" {
 		t.Errorf("X-Request-Id = %q, want the request's own", got)
@@ -74,14 +81,15 @@ func wantWriterHeaders(t *testing.T, f *driveFixture, h http.Header, hint string
 // The writer owns three headers (replay-record "What a replay keeps"): at
 // the first final WriteHeader, implicit Write or Flush it sets, over any
 // handler value, Wire-Version, the resolved principal's Account-Hint and
-// no-store, on a JSON, Raw and Stream row alike.
+// no-store, on a JSON, Raw and Stream row alike, a stream's with
+// no-transform.
 func TestTheWriterOwnsItsHeaders(t *testing.T) {
 	for name, c := range map[string]struct {
-		row    string
-		header []string
+		row, cache string
+		header     []string
 	}{
-		"a Raw row":    {"archive.export", []string{hHandler, "strip"}},
-		"a Stream row": {"live.stream", []string{hHandler, "strip"}},
+		"a Raw row":    {"archive.export", "no-store", []string{hHandler, "strip"}},
+		"a Stream row": {"live.stream", "no-store, no-transform", []string{hHandler, "strip"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newDrive(t)
@@ -90,7 +98,7 @@ func TestTheWriterOwnsItsHeaders(t *testing.T) {
 			if rec.Code >= 400 {
 				t.Fatalf("answered %d %s, want the row's answer", rec.Code, rec.Body)
 			}
-			wantWriterHeaders(t, f, rec.Header(), driveHint)
+			wantStamp(t, f, rec.Header(), driveHint, c.cache)
 		})
 	}
 }

@@ -74,9 +74,11 @@ func TestDeleteDeletesEveryHeaderSpelling(t *testing.T) {
 	}
 }
 
+// Untrail keeps each other declared name once, canonical: net/http's
+// server sends a trailer's value once for each declaration of its name.
 func TestUntrailDropsNamedAndFramingTrailers(t *testing.T) {
 	h := http.Header{
-		"Trailer":                                {"X-Kept, content-length", " Feed-Position ,,TRAILER", "x-other\t"},
+		"Trailer":                                {"X-Kept, content-length", " Feed-Position ,,TRAILER", "x-other\t, x-kept"},
 		http.TrailerPrefix + "Content-Length":    {"9"},
 		http.TrailerPrefix + "Transfer-Encoding": {"chunked"},
 		http.TrailerPrefix + "Feed-Position":     {"late"},
@@ -86,7 +88,7 @@ func TestUntrailDropsNamedAndFramingTrailers(t *testing.T) {
 	}
 	Untrail(h, "feed-position")
 	want := http.Header{
-		"Trailer":                     {"X-Kept", "x-other"},
+		"Trailer":                     {"X-Kept", "X-Other"},
 		http.TrailerPrefix + "X-Kept": {"kept"},
 		"Content-Length":              {"2"},
 		"Feed-Position":               {"stamped"},
@@ -97,5 +99,14 @@ func TestUntrailDropsNamedAndFramingTrailers(t *testing.T) {
 	none := http.Header{"X-Kept": {"v"}}
 	if Untrail(none); !reflect.DeepEqual(none, http.Header{"X-Kept": {"v"}}) {
 		t.Errorf("Untrail of a map declaring no trailer gave %q", none)
+	}
+}
+
+func TestNamesAreTheHeaderKeysAlone(t *testing.T) {
+	h := http.Header{"X-Id": {"a"}, "x-id": {"b"}, http.TrailerPrefix + "X-Late": {"c"}, "Trailer": {"X-Late"}}
+	got := Names(h)
+	slices.Sort(got)
+	if want := []string{"Trailer", "X-Id", "x-id"}; !slices.Equal(got, want) {
+		t.Errorf("Names = %q, want %q", got, want)
 	}
 }

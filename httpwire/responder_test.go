@@ -418,9 +418,10 @@ func TestAListenerResponderRefusesAPIsWhoseClaimsMeet(t *testing.T) {
 // trailers, and drops their names from the Trailer declaration, every
 // spelling of it merged, as a row's answer does, before it sends the
 // status; a key no field name can be, such as one folding to a field only
-// outside ASCII or one under a lowercase "trailer:", stays as set. The
-// request's id is the context's, else the one valid id under any spelling,
-// else a fresh one, as it is for two valid ids that differ.
+// outside ASCII or one under a lowercase "trailer:", stays as set, and a
+// declared name the answer sends as a header goes out once, as that
+// header. The request's id is the context's, else the one valid id under
+// any spelling, else a fresh one, as it is for two valid ids that differ.
 func TestAListenerResponderClearsTheOwnedFields(t *testing.T) {
 	b := documentAPI(t, "/b", documentDoc("/b"))
 	bv := versionOf(t, b, "/b")
@@ -470,8 +471,13 @@ func TestAListenerResponderClearsTheOwnedFields(t *testing.T) {
 			if tc.wantID != "" && id != tc.wantID || tc.wantID == "" && slices.Contains(slices.Concat(slices.Collect(maps.Values(tc.ids))...), id) {
 				t.Errorf("X-Request-Id %q, want %q (or a fresh one for \"\")", id, tc.wantID)
 			}
+			declared := []string{"X-Other", "X-Late", "X-Requeſt-Id"}
+			wantTrailers := http.Header{"X-Other": {"other"}}
+			if _, ok := tc.ids["X-Requeſt-Id"]; ok {
+				declared = declared[:2]
+			}
 			want := map[string][]string{
-				"Trailer":                      {"X-Other", "X-Late", "X-Requeſt-Id"},
+				"Trailer":                      declared,
 				http.TrailerPrefix + "X-Other": {"other"},
 				canon:                          {id},
 				"Cache-Control":                {"no-store"},
@@ -498,11 +504,6 @@ func TestAListenerResponderClearsTheOwnedFields(t *testing.T) {
 				if _, ok := res.Header[k]; !ok {
 					t.Errorf("%s was not sent", k)
 				}
-			}
-			wantTrailers := http.Header{"X-Other": {"other"}}
-			if vs, ok := tc.ids["X-Requeſt-Id"]; ok {
-				// The declaration names that key, which is no owned field.
-				wantTrailers["X-Requeſt-Id"] = vs
 			}
 			if !maps.EqualFunc(res.Trailer, wantTrailers, slices.Equal) {
 				t.Errorf("trailers %q, want %q", res.Trailer, wantTrailers)

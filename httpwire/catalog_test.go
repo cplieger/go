@@ -599,8 +599,8 @@ func TestInternalErrorDoesNotAskForARetry(t *testing.T) {
 // Cache-Control goes out as a trailer: their trailer keys go, and their
 // names leave the Trailer declaration, every spelling of it merged, which
 // it trims as net/http does, so a name a space outside ASCII malforms
-// stays as sent. X-Content-Type-Options keeps the app's merged value, and
-// JSONHeaders adds nosniff to an empty one. An inherited Retry-After stays
+// stays as sent. X-Content-Type-Options is nosniff alone (a stale value
+// is TestEveryWritePathOwnsItsFields' case). An inherited Retry-After stays
 // when WriteError gives no delay, as httpserver's rate limiter sets one
 // first. The id is the one valid id under any spelling, else a fresh one,
 // as it is for two valid ids that differ. A key folding to a field only

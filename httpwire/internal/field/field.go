@@ -6,10 +6,11 @@
 // and stays as it is. A trailer is a key under http.TrailerPrefix exactly,
 // as net/http sends one, and names the field its suffix names.
 //
-// httpwire canonicalizes a map where it takes it over, the request after
-// admission and an answer before each batch of its own writes and at its
-// final status, so every later read and write is a plain one under the
-// canonical key.
+// httpwire canonicalizes a request's map once it has admitted it, and an
+// answer's where it takes the answer over, again before each batch of its
+// own writes, at its final status and at its end: a read or write between
+// two of those under the canonical key sees and replaces every spelling a
+// peer would.
 package field
 
 import (
@@ -90,6 +91,18 @@ func Delete(h http.Header, name string) {
 	}
 }
 
+// Names is every field h holds as a header: each key not under
+// http.TrailerPrefix.
+func Names(h http.Header) []string {
+	names := make([]string, 0, len(h))
+	for k := range h {
+		if !strings.HasPrefix(k, http.TrailerPrefix) {
+			names = append(names, k)
+		}
+	}
+	return names
+}
+
 // framing are the fields no trailer carries, since they frame the answer
 // (RFC 9110 section 6.5.1): net/http's client refuses an answer that
 // declares one of them a trailer, Trailer itself included.
@@ -98,8 +111,9 @@ var framing = []string{"Content-Length", "Transfer-Encoding", "Trailer"}
 // Untrail removes from h, a canonical map, every trailer naming one of
 // names or a framing field: its trailer key, and its name in the Trailer
 // declaration, which it splits on commas and trims with
-// textproto.TrimString, as net/http's server reads one. The header keys
-// stay.
+// textproto.TrimString, as net/http's server reads one. It keeps each
+// other declared name once, canonical, since net/http sends a trailer
+// once for each time it is declared. The header keys stay.
 func Untrail(h http.Header, names ...string) {
 	drop := func(name string) bool {
 		name = http.CanonicalHeaderKey(name)
@@ -118,7 +132,7 @@ func Untrail(h http.Header, names ...string) {
 	var kept []string
 	for _, v := range vs {
 		for name := range strings.SplitSeq(v, ",") {
-			if name = textproto.TrimString(name); name != "" && !drop(name) {
+			if name = http.CanonicalHeaderKey(textproto.TrimString(name)); name != "" && !drop(name) && !slices.Contains(kept, name) {
 				kept = append(kept, name)
 			}
 		}

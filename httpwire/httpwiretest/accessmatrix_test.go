@@ -459,8 +459,7 @@ func TestAccessMatrixKeepsAnAccountExpectInAnyCase(t *testing.T) {
 
 // A credential's blank Account-Expect on a session's write asks for the
 // default under any spelling, so AccessMatrix sends the default alone in
-// its place. A read's blank field is the request's own, refused as under
-// the canonical key.
+// its place.
 func TestAccessMatrixFillsABlankAccountExpectInAnyCase(t *testing.T) {
 	tb := matrixTable(t)
 	session := matrixCredentials()[cellOf(t, "the session")]
@@ -477,6 +476,32 @@ func TestAccessMatrixFillsABlankAccountExpectInAnyCase(t *testing.T) {
 	})
 	for _, s := range r.failures {
 		t.Errorf("AccessMatrix failed a session writing with a blank lowercase Account-Expect: %s", s)
+	}
+}
+
+// A read's blank Account-Expect is the request's own: AccessMatrix sends
+// it as the credential set it, and the binder refuses it alike under its
+// canonical and its lowercase key.
+func TestAccessMatrixSendsAReadsBlankAccountExpect(t *testing.T) {
+	tb := matrixTable(t)
+	failures := map[string][]string{}
+	for _, key := range []string{"Account-Expect", "account-expect"} {
+		session := matrixCredentials()[cellOf(t, "the session")]
+		apply := session.Apply
+		session.Apply = func(r *http.Request) *http.Request {
+			c := apply(r)
+			if c.Method == http.MethodGet {
+				c.Header[key] = []string{""}
+			}
+			return c
+		}
+		failures[key] = record(t, func(rt testing.TB) {
+			httpwiretest.AccessMatrix(rt, described(tb), newMatrixGuard(), []httpwiretest.Credential{session}, matrixExpect, matrixOptions(t)...)
+		}).failures
+	}
+	if canon := failures["Account-Expect"]; len(canon) == 0 || !slices.Equal(canon, failures["account-expect"]) {
+		t.Errorf("AccessMatrix failed a read's blank Account-Expect with %q under the canonical key and %q under the lowercase one, want the same refusals",
+			canon, failures["account-expect"])
 	}
 }
 

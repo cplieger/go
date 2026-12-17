@@ -20,7 +20,6 @@ import (
 
 	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpserver/v3"
-	"github.com/cplieger/go/httpwire/internal/field"
 	"github.com/cplieger/go/textsafe"
 )
 
@@ -425,17 +424,17 @@ func checkLine(s string) error {
 	return nil
 }
 
-// WriteError answers e as the error envelope at its code's status, keeping
-// w's headers but Content-Length, Transfer-Encoding, Content-Type,
+// WriteError answers e as the error envelope at its code's status. It
+// takes w's header over (takeOver): every spelling of each field w holds
+// is merged into its canonical key, and no Content-Length or
+// Transfer-Encoding of w's stays, so net/http frames the envelope itself.
+// It then sets Content-Type, X-Content-Type-Options (nosniff),
 // X-Request-Id and Cache-Control (no-store), and Retry-After when the
-// envelope it writes gives a delay (the Spec's over e's). It first merges
-// every spelling of each field w holds into its canonical key, so each
-// field it sets goes out once; none of those fields, X-Content-Type-Options
-// and no framing field (Content-Length, Transfer-Encoding, Trailer) goes
-// out as a trailer, declared or set, and neither Content-Length nor
-// Transfer-Encoding carries a value of w's, so net/http frames the envelope
-// itself. X-Content-Type-Options keeps the values w holds under any
-// spelling, and is nosniff when the first is empty. A field set after
+// envelope it writes gives a delay (the Spec's over e's), each to its
+// value alone (put); an inherited Retry-After stays when the envelope
+// gives none, and w's other headers stay. No trailer, declared or set,
+// names a field the envelope's header carries or a framing field
+// (Content-Length, Transfer-Encoding, Trailer). A field set after
 // WriteError returns is the caller's own write. X-Request-Id is the
 // request's id, else the one valid id w holds under any spelling, else a
 // fresh one, as it is when w holds two valid ids that differ. What breaks
@@ -470,7 +469,7 @@ func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 		r = cmp.Or(r, aw.r)
 	}
 	h := w.Header()
-	field.Canonicalize(h)
+	takeOver(h)
 	var ep *Endpoint
 	if aw != nil {
 		ep = aw.ep
@@ -489,20 +488,16 @@ func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 	owe(w, aw, m.owed(r, status, env.Code, e))
 	logCode(row, env.Code)
 	noteCode(w, env.Code)
-	own(h, writtenFields...)
-	h.Del(headerContentLength)
-	h.Del(headerTransferEncoding)
-	h.Set(httpserver.HeaderRequestID, env.RequestID)
+	fs := []fieldValue{{headerContentType, mediaJSON}, {headerContentTypeOptions, nosniff}, {httpserver.HeaderRequestID, env.RequestID}, {"Cache-Control", "no-store"}}
 	if env.RetryAfterMS > 0 {
-		field.Untrail(h, "Retry-After")
-		h.Set("Retry-After", strconv.FormatInt((env.RetryAfterMS+999)/1000, 10))
+		fs = append(fs, fieldValue{headerRetryAfter, strconv.FormatInt((env.RetryAfterMS+999)/1000, 10)})
 	}
-	h.Set("Cache-Control", "no-store")
+	put(h, fs...)
+	// Outside an API no row writer sends the answer, so its fields go out
+	// once from here (unrepeat), as the row writer sends them.
+	unrepeat(h)
 	httpserver.WriteJSONStatus(w, status, env)
 }
-
-// writtenFields are the fields WriteError always sets or drops.
-var writtenFields = []string{headerContentLength, headerContentType, "X-Content-Type-Options", httpserver.HeaderRequestID, "Cache-Control"}
 
 // logCode puts a refusal's code on the access line httpserver's Logging
 // writes for r: the code alone, never its message, fields or detail.
@@ -709,7 +704,10 @@ func requestID(r *http.Request, h http.Header) string {
 			id = v
 		}
 	}
-	return cmp.Or(id, httpserver.NewRequestID())
+	if id == "" {
+		id = httpserver.NewRequestID()
+	}
+	return id
 }
 
 // boundText makes s valid UTF-8 of at most the envelope's string bound. The

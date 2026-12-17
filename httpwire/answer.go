@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/cplieger/go/errcode"
-	"github.com/cplieger/go/httpserver/v3"
 )
 
 // writeAnswer writes a JSON row's success to the request d decodes. The
@@ -42,7 +41,7 @@ func (a *API) writeAnswer(w http.ResponseWriter, r *http.Request, ep *Endpoint, 
 		return
 	}
 	if !hasBody {
-		rep.setHeaders(w.Header())
+		put(w.Header(), fieldValue{headerContentType, ""}, fieldValue{headerLocation, rep.location}, fieldValue{headerETag, rep.etag})
 		w.WriteHeader(code)
 		return
 	}
@@ -61,9 +60,8 @@ func (a *API) writeAnswer(w http.ResponseWriter, r *http.Request, ep *Endpoint, 
 		return
 	}
 	buf.WriteByte('\n')
-	own(w.Header(), headerContentType, "X-Content-Type-Options", "Location", "ETag")
-	httpserver.JSONHeaders(w)
-	rep.setHeaders(w.Header())
+	put(w.Header(), fieldValue{headerContentType, mediaJSON}, fieldValue{headerContentTypeOptions, nosniff},
+		fieldValue{headerLocation, rep.location}, fieldValue{headerETag, rep.etag})
 	w.WriteHeader(code)
 	_, _ = w.Write(buf.Bytes())
 }
@@ -78,15 +76,6 @@ func (rep reply) headerProblem() string {
 		return "an ETag that is not an entity-tag"
 	}
 	return ""
-}
-
-func (rep reply) setHeaders(h http.Header) {
-	if rep.location != "" {
-		h.Set("Location", rep.location)
-	}
-	if rep.etag != "" {
-		h.Set("ETag", rep.etag)
-	}
 }
 
 // isOriginPath reports whether loc stays on this origin as a browser
