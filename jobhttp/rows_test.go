@@ -833,7 +833,9 @@ func TestHistoryPagesAKindSet(t *testing.T) {
 
 // TestHistoryOfNoReadableKind checks jobs.history with no kind named, for a
 // caller who may read none of the kinds jobhttp serves: an empty page, with
-// no store read, since an empty kind list reads every kind.
+// no store read, since an empty kind list reads every kind. A cursor such a
+// caller sends answers cursor_invalid, never internal_error: the row opens
+// it before that empty page.
 func TestHistoryOfNoReadableKind(t *testing.T) {
 	store := newFaultStore()
 	r := newRig(t, store)
@@ -849,6 +851,9 @@ func TestHistoryOfNoReadableKind(t *testing.T) {
 	}
 	if page := decode[httpwire.List[jobhttp.Ended]](t, rec); page.Items == nil || len(page.Items) != 0 || page.Total != 0 || page.NextCursor != "" || page.PrevCursor != "" {
 		t.Errorf("jobs.history as a reader of no kind = %+v, want an empty page", page)
+	}
+	if rec := r.do(http.MethodGet, "/api/jobs/ended/history?cursor=forged", "", noReader); rec.Code != http.StatusBadRequest || code(t, rec) != "cursor_invalid" {
+		t.Errorf("a forged cursor from a reader of no kind = %d %s, want cursor_invalid", rec.Code, rec.Body)
 	}
 	if rec := r.do(http.MethodGet, "/api/jobs/ended/history", "", scanReader); rec.Code != http.StatusServiceUnavailable || code(t, rec) != "store_unavailable" {
 		t.Errorf("jobs.history as the scan reader with the store down = %d %s, want store_unavailable: its readable kinds are read", rec.Code, rec.Body)
