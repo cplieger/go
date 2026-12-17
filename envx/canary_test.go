@@ -26,7 +26,7 @@ const (
 // logs as both text and JSON.
 type teeHandler []slog.Handler
 
-func (h teeHandler) Enabled(context.Context, slog.Level) bool { return true }
+func (teeHandler) Enabled(context.Context, slog.Level) bool { return true }
 
 func (h teeHandler) Handle(ctx context.Context, r slog.Record) error {
 	for _, each := range h {

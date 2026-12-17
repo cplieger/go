@@ -62,15 +62,18 @@ func guard(callback string, call func()) {
 	}
 }
 
-// panicked runs call and reports whether it panicked. did starts true and is
-// cleared only once call returns, so a panic(nil), which recover answers as
-// nil under GODEBUG=panicnil=1, still counts; a runtime.Goexit in call runs
-// this defer and never returns here.
-func panicked(call func()) (did bool) {
-	did = true
-	defer func() { _ = recover() }()
-	call()
-	return false
+// panicked runs call and reports whether it panicked. returned is set only
+// once call returns, so a panic(nil), which recover answers as nil under
+// GODEBUG=panicnil=1, still counts; a runtime.Goexit in call runs the
+// deferred recover and never returns here.
+func panicked(call func()) bool {
+	returned := false
+	func() {
+		defer func() { _ = recover() }()
+		call()
+		returned = true
+	}()
+	return !returned
 }
 
 // getenv is lookup without presence, for the getters where empty is unset.
