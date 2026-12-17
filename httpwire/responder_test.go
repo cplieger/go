@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -49,8 +50,9 @@ func checkListenerAnswer(t *testing.T, c *httpwire.Catalog, rec *httptest.Respon
 	}
 }
 
-// Every refusal a writer in front of an API writes through api.Responder()
-// carries the API's Wire-Version, as its rows' answers do, and every code
+// Every refusal of a path the API claims that a writer in front of it
+// writes through api.Responder() carries the API's Wire-Version, as its
+// rows' answers do, and every code
 // those writers answer before routing is in every row's union, so a
 // generated client's switch over a row's codes reads it as the code.
 func TestTheListenerWritersAnswerWithTheAPIsWireVersion(t *testing.T) {
@@ -161,9 +163,9 @@ func TestAListenerResponderNamesTheAPIClaimingTheCleanedPath(t *testing.T) {
 		{"an encoded slash after b", http.MethodGet, "/b%2Fjobs", bv},
 		{"an encoded backslash after b", http.MethodGet, "/b%5Cjobs", ""},
 		{"an encoded backslash under b", http.MethodGet, "/b/jobs/a%5Cb", bv},
-		// Go cannot keep this RawPath ("|" may not stand in one), so it
-		// rebuilds one with the slash encoded, which the gate refuses; the
-		// refusal is named by the decoded path.
+		// "|" may not stand in a RawPath, so EscapedPath re-escapes the
+		// decoded Path ("/b/x%7Cy") while RawPath stays as sent; the gate
+		// refuses the mismatch, and the decoded path names the refusal.
 		{"a RawPath Go rebuilds", http.MethodGet, "/b%2Fx|y", bv},
 		{"a CONNECT into b", http.MethodConnect, "/api/../b/jobs", bv},
 	}
@@ -186,8 +188,9 @@ func TestAListenerResponderNamesTheAPIClaimingTheCleanedPath(t *testing.T) {
 }
 
 // checkGateRefusals sends each case through a LoopbackOnly gate over
-// respond in front of a handler that answers nothing, and holds the
-// refusal to the case's version.
+// respond, with no API mounted behind it (httptest's remote address is not
+// loopback, so no case reaches the 404 handler), and holds the refusal to
+// the case's version.
 func checkGateRefusals(t *testing.T, c *httpwire.Catalog, respond httpserver.ErrorResponder, cases []claimCase) {
 	t.Helper()
 	gate := httpserver.LoopbackOnly(httpserver.WithLoopbackResponder(respond))(http.NotFoundHandler())
@@ -200,9 +203,9 @@ func checkGateRefusals(t *testing.T, c *httpwire.Catalog, respond httpserver.Err
 	}
 }
 
-// A gate in front of the APIs refuses a canonical path under the version
-// of the API claiming it, whatever order the APIs are listed in, and a
-// path no API claims, such as a probe's, under none.
+// A gate refuses a canonical path under the version of the API claiming
+// it, whatever order the APIs are listed in, and a path no API claims,
+// such as a probe's, under none; the claims decide, not a mount.
 func TestAListenerResponderNamesTheAPIClaimingTheSentPath(t *testing.T) {
 	product, b, pv, bv := twoAPIs(t)
 	c := product.Table().Catalog
@@ -330,7 +333,7 @@ func TestAListenerResponderForNoAPI(t *testing.T) {
 // A refusal of a path no API claims carries no Wire-Version, whatever
 // spelling of it a writer set before, and one of a path the API claims,
 // though no row serves it, carries the API's alone.
-func TestAListenerResponderClearsAVersionNoAPIServes(t *testing.T) {
+func TestAListenerResponderClearsAVersionNoAPIClaims(t *testing.T) {
 	b := documentAPI(t, "/b", documentDoc("/b"))
 	for _, tc := range []struct {
 		name, target string
@@ -346,7 +349,7 @@ func TestAListenerResponderClearsAVersionNoAPIServes(t *testing.T) {
 			b.Responder()(rec, httptest.NewRequest(http.MethodGet, tc.target, nil), http.StatusTeapot, httpwire.CodeHostNotAllowed, "not served")
 			var got []string
 			for k, vs := range rec.Result().Header {
-				if strings.EqualFold(k, "Wire-Version") {
+				if http.CanonicalHeaderKey(k) == "Wire-Version" {
 					got = append(got, vs...)
 				}
 			}
@@ -358,39 +361,47 @@ func TestAListenerResponderClearsAVersionNoAPIServes(t *testing.T) {
 }
 
 // Two APIs whose claims meet leave a path to two APIs, so ListenerResponder
-// panics at construction, in either order, naming the path and the fix;
-// claims that only share leading bytes do not meet.
+// panics at construction, in either order, naming a path both claim and
+// the fix; claims that only share leading bytes do not meet.
 func TestAListenerResponderRefusesAPIsWhoseClaimsMeet(t *testing.T) {
-	for name, apis := range map[string]func(*testing.T) []*httpwire.API{
-		"one Prefix": func(t *testing.T) []*httpwire.API {
+	const (
+		prefixFix    = "give each API its own listener or a Prefix neither at nor under the other's"
+		emptyFix     = "give each API its own listener or a Prefix (an empty Prefix serves its listener alone)"
+		wellKnownFix = "give each API its own listener or declare the path in one table"
+	)
+	for name, tc := range map[string]struct {
+		apis      func(*testing.T) []*httpwire.API
+		path, fix string
+	}{
+		"one Prefix": {func(t *testing.T) []*httpwire.API {
 			return []*httpwire.API{documentAPI(t, "/api", documentDoc("/api")), documentAPI(t, "/api", documentDoc("/api"))}
-		},
-		"a Prefix under the other": func(t *testing.T) []*httpwire.API {
+		}, "/api", prefixFix},
+		"a Prefix under the other": {func(t *testing.T) []*httpwire.API {
 			return []*httpwire.API{documentAPI(t, "/api", documentDoc("/api")), documentAPI(t, "/api/admin", documentDoc("/api/admin"))}
-		},
-		"an empty Prefix beside another": func(t *testing.T) []*httpwire.API {
+		}, "/api/admin", prefixFix},
+		"an empty Prefix beside another": {func(t *testing.T) []*httpwire.API {
 			return []*httpwire.API{documentAPI(t, "", documentDoc("")), documentAPI(t, "/b", documentDoc("/b"))}
-		},
-		"two empty Prefixes": func(t *testing.T) []*httpwire.API {
+		}, "/b", emptyFix},
+		"two empty Prefixes": {func(t *testing.T) []*httpwire.API {
 			return []*httpwire.API{documentAPI(t, "", documentDoc("")), documentAPI(t, "", documentDoc(""))}
-		},
-		"one well-known path": func(t *testing.T) []*httpwire.API {
+		}, "/", emptyFix},
+		"one well-known path": {func(t *testing.T) []*httpwire.API {
 			return []*httpwire.API{changePasswordAPI(t, "/a", changePassword), changePasswordAPI(t, "/c", changePassword)}
-		},
-		"two spellings of one well-known path": func(t *testing.T) []*httpwire.API {
+		}, changePassword, wellKnownFix},
+		"two spellings of one well-known path": {func(t *testing.T) []*httpwire.API {
 			return []*httpwire.API{changePasswordAPI(t, "/a", changePassword), changePasswordAPI(t, "/c", "/.well-known/change%2Dpassword")}
-		},
-		"two spellings of one Prefix": func(t *testing.T) []*httpwire.API {
+		}, changePassword, wellKnownFix},
+		"two spellings of one Prefix": {func(t *testing.T) []*httpwire.API {
 			return []*httpwire.API{documentAPI(t, "/b", documentDoc("/b")), documentAPI(t, "/%62", documentDoc("/%62"))}
-		},
+		}, "/b", prefixFix},
 	} {
 		t.Run(name, func(t *testing.T) {
-			for order, list := range bothOrders(apis(t)...) {
+			want := "httpwire: ListenerResponder of two APIs claiming " + strconv.Quote(tc.path) + ": " + tc.fix
+			for order, list := range bothOrders(tc.apis(t)...) {
 				t.Run(order, func(t *testing.T) {
 					defer func() {
-						msg, _ := recover().(string)
-						if !strings.Contains(msg, "httpwire: ListenerResponder of two APIs claiming ") || !strings.Contains(msg, ": give each API its own listener or ") {
-							t.Errorf("ListenerResponder panicked with %q, want the claimed path and the fix", msg)
+						if msg, _ := recover().(string); msg != want {
+							t.Errorf("ListenerResponder panicked with %q, want %q", msg, want)
 						}
 					}()
 					httpwire.ListenerResponder(list[0].Table().Catalog, list...)
@@ -402,12 +413,14 @@ func TestAListenerResponderRefusesAPIsWhoseClaimsMeet(t *testing.T) {
 	httpwire.ListenerResponder(api.Table().Catalog, api, apiary)
 }
 
-// A listener refusal clears every spelling of the owned fields a writer
-// set before, as headers and as trailers, and drops them from every
-// spelling of the Trailer declaration, as a row's answer does, before it
-// sends the status; the request's id is the context's, else the one valid
-// id under the canonical key, else the one valid id under its other ASCII
-// spellings, else a fresh one.
+// A listener refusal clears every key naming an owned field that a writer
+// set before, in any ASCII case, as a header and as a trailer, and drops
+// the names from every spelling of the Trailer declaration, as a row's
+// answer does, before it sends the status; a key no field name can be,
+// such as one folding to a field only outside ASCII or one under a
+// lowercase "trailer:", stays as set. The request's id is the context's,
+// else the one valid id under the canonical key, else the one valid id
+// under the other keys naming it, else a fresh one.
 func TestAListenerResponderClearsTheOwnedFields(t *testing.T) {
 	b := documentAPI(t, "/b", documentDoc("/b"))
 	bv := versionOf(t, b, "/b")
@@ -438,7 +451,9 @@ func TestAListenerResponderClearsTheOwnedFields(t *testing.T) {
 			h := rec.Header()
 			h["wire-version"] = []string{"stale"}
 			h["Trailer"] = []string{"Wire-Version, X-Other", "account-hint"}
-			h["trailer"] = []string{"x-request-id, X-Late"}
+			h["trailer"] = []string{"x-request-id, X-Late, X-Requeſt-Id"}
+			h["Wire-Verſion"] = []string{"lookalike"}
+			h["trailer:X-Request-Id"] = []string{"no trailer"}
 			h[http.TrailerPrefix+"Wire-Version"] = []string{"stale"}
 			h[http.TrailerPrefix+"x-request-id"] = []string{"stale"}
 			h[http.TrailerPrefix+"X-Other"] = []string{"other"}
@@ -457,19 +472,26 @@ func TestAListenerResponderClearsTheOwnedFields(t *testing.T) {
 			}
 			want := map[string][]string{
 				"Trailer":                      {"X-Other"},
-				"trailer":                      {"X-Late"},
+				"trailer":                      {"X-Late", "X-Requeſt-Id"},
 				http.TrailerPrefix + "X-Other": {"other"},
 				canon:                          {id},
 				"Cache-Control":                {"no-store"},
 				"X-App":                        {"kept"},
+				"Wire-Verſion":                 {"lookalike"},
+				"trailer:X-Request-Id":         {"no trailer"},
 			}
 			if tc.version != "" {
 				want["Wire-Version"] = []string{tc.version}
 			}
+			for k, vs := range tc.ids {
+				if http.CanonicalHeaderKey(k) != canon {
+					want[k] = vs
+				}
+			}
 			for k, vs := range res.Header {
 				name, _ := strings.CutPrefix(k, http.TrailerPrefix)
-				owned := slices.ContainsFunc([]string{"Wire-Version", httpserver.HeaderRequestID, "Account-Hint", "Cache-Control"}, func(o string) bool { return strings.EqualFold(o, name) })
-				if w, ok := want[k]; ok && !slices.Equal(vs, w) || !ok && (owned || strings.EqualFold(k, "Trailer")) {
+				owned := slices.Contains([]string{"Wire-Version", canon, "Account-Hint", "Cache-Control"}, http.CanonicalHeaderKey(name))
+				if w, ok := want[k]; ok && !slices.Equal(vs, w) || !ok && (owned || http.CanonicalHeaderKey(k) == "Trailer") {
 					t.Errorf("%s: %q, want %q", k, vs, w)
 				}
 			}

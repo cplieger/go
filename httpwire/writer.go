@@ -100,12 +100,8 @@ func (w *wireWriter) produce(r *http.Request) {
 	w.whole = w.ep.Kind == Redirect || w.ep.SetsCredential
 }
 
-// committedHeaders are the fields the writer owns, matched in any case.
-var committedHeaders = []string{headerWireVersion, httpserver.HeaderRequestID, headerAccountHint, "Cache-Control"}
-
-func isOwned(name string) bool {
-	return slices.ContainsFunc(committedHeaders, func(o string) bool { return strings.EqualFold(o, name) })
-}
+// committedHeaders are the fields the writer owns, by canonical key.
+var committedHeaders = []string{headerWireVersion, http.CanonicalHeaderKey(httpserver.HeaderRequestID), headerAccountHint, "Cache-Control"}
 
 func (w *wireWriter) Header() http.Header { return w.w.Header() }
 
@@ -231,21 +227,21 @@ func (w *wireWriter) send() {
 	w.stamp(h)
 	// A producer's Transfer-Encoding could make the answer close-delimited,
 	// whose abort reads as a clean end; net/http chunks it instead.
-	deleteFold(h, "Transfer-Encoding")
+	deleteField(h, "Transfer-Encoding")
 	switch {
 	case w.status == http.StatusNoContent:
 		// RFC 9110 section 8.6: a 204 carries no Content-Length.
-		deleteFold(h, "Content-Length")
+		deleteField(h, "Content-Length")
 	case w.whole && !w.head && bodyAllowed(w.status):
 		h.Set("Content-Length", strconv.Itoa(w.held.Len()+len(w.last)))
 	}
 	w.w.WriteHeader(w.status)
 }
 
-// stamp sets the owned fields after clearOwned removed every spelling a
+// stamp sets the owned fields after clearFields removed every spelling a
 // handler or a writer before it set.
 func (w *wireWriter) stamp(h http.Header) {
-	clearOwned(h)
+	clearFields(h, committedHeaders)
 	h.Set(headerWireVersion, w.version)
 	h.Set(httpserver.HeaderRequestID, w.id)
 	hint, ok := w.hint.current()
@@ -261,39 +257,35 @@ func (w *wireWriter) stamp(h http.Header) {
 	}
 }
 
-// clearOwned removes every spelling of the owned fields from h, as headers
-// and as trailers, and their names from its Trailer declaration.
-func clearOwned(h http.Header) {
+// clearFields removes every key of h naming one of fields, canonical
+// keys, as a header or as a trailer, and their names from each Trailer
+// declaration. A key names the field http.CanonicalHeaderKey gives, as
+// net/http reads one in any ASCII case, so a key holding a byte no field
+// name may, which it returns unchanged, names none; a trailer is a key
+// under http.TrailerPrefix exactly, as net/http sends one.
+func clearFields(h http.Header, fields []string) {
+	named := func(k string) bool { return slices.Contains(fields, http.CanonicalHeaderKey(k)) }
 	for k, v := range h {
-		switch name, trailer := cutFold(k, http.TrailerPrefix); {
-		case trailer && isOwned(name):
+		switch name, _ := strings.CutPrefix(k, http.TrailerPrefix); {
+		case named(name):
 			delete(h, k)
-		case strings.EqualFold(k, "Trailer"):
-			h[k] = declaredTrailers(v)
-		case isOwned(k):
-			delete(h, k)
+		case http.CanonicalHeaderKey(k) == "Trailer":
+			h[k] = declaredTrailers(v, named)
 		}
 	}
 }
 
-// declaredTrailers is a Trailer field's names without the owned ones.
-func declaredTrailers(vs []string) []string {
+// declaredTrailers is a Trailer field's names but those drop reports.
+func declaredTrailers(vs []string, drop func(string) bool) []string {
 	var out []string
 	for _, v := range vs {
 		for name := range strings.SplitSeq(v, ",") {
-			if name = strings.TrimSpace(name); name != "" && !isOwned(name) {
+			if name = strings.TrimSpace(name); name != "" && !drop(name) {
 				out = append(out, name)
 			}
 		}
 	}
 	return out
-}
-
-func cutFold(s, prefix string) (string, bool) {
-	if len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix) {
-		return s[len(prefix):], true
-	}
-	return s, false
 }
 
 // FlushError and Flush send what is written past what the answer holds;
@@ -358,7 +350,7 @@ func (w *wireWriter) end() {
 	}
 	h := w.w.Header()
 	for k := range h {
-		if name, trailer := cutFold(k, http.TrailerPrefix); trailer && isOwned(name) {
+		if name, trailer := strings.CutPrefix(k, http.TrailerPrefix); trailer && slices.Contains(committedHeaders, http.CanonicalHeaderKey(name)) {
 			delete(h, k)
 		}
 	}

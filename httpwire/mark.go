@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strings"
 	"sync"
 
 	"github.com/cplieger/go/errcode"
@@ -86,22 +85,24 @@ func markRan(r *http.Request) { markOf(r).set(stageRan) }
 func (a *API) strip(r *http.Request) *http.Request {
 	r = r.Clone(r.Context())
 	for _, name := range []string{"Cookie", headerAuthorization, "Proxy-Authorization"} {
-		deleteFold(r.Header, name)
+		deleteField(r.Header, name)
 	}
 	for _, s := range a.table.Schemes {
 		if s.Kind == SchemeAPIKeyHeader {
-			deleteFold(r.Header, s.Param)
+			deleteField(r.Header, s.Param)
 		}
 	}
 	r.Form, r.PostForm, r.MultipartForm, r.GetBody = nil, nil, nil, nil
 	return r
 }
 
-// deleteFold deletes name from h under every spelling, since a middleware
-// can set a map key net/http would not canonicalise.
-func deleteFold(h http.Header, name string) {
+// deleteField deletes every key of h naming name's field, as clearFields
+// names one, since a middleware can set a map key net/http would not
+// canonicalise.
+func deleteField(h http.Header, name string) {
+	canon := http.CanonicalHeaderKey(name)
 	for k := range h {
-		if strings.EqualFold(k, name) {
+		if http.CanonicalHeaderKey(k) == canon {
 			delete(h, k)
 		}
 	}

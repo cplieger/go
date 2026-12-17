@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -592,42 +593,100 @@ func TestInternalErrorDoesNotAskForARetry(t *testing.T) {
 	}
 }
 
-// WriteError outside a table sends the one id it resolves under the
-// canonical key alone: the one valid id the canonical key holds, else the
-// one another spelling holds, else a fresh one; every other spelling is
-// dropped.
-func TestWriteErrorSendsOneRequestID(t *testing.T) {
+// WriteError outside a table sends each field it writes once, under the
+// canonical key alone and never as a trailer: it clears every key naming
+// Content-Length, Content-Type, X-Request-Id or Cache-Control, in any ASCII
+// case, as a header or under http.TrailerPrefix, and their names from every
+// spelling of the Trailer declaration. An inherited Retry-After stays when
+// WriteError gives no delay, as httpserver's rate limiter sets one first.
+// The id is the one valid id the canonical key holds, else the one the
+// other keys naming it hold, else a fresh one. A key folding to a field
+// only outside ASCII names no field and stays as set.
+func TestWriteErrorSendsEachFieldOnce(t *testing.T) {
 	c := newCatalog(t)
+	const canon = "X-Request-Id"
+	type ids = map[string][]string
 	for _, tc := range []struct {
 		name   string
-		ids    map[string][]string
+		ids    ids
 		wantID string // "" for a fresh id
 	}{
-		{"a lowercase id", map[string][]string{"x-request-id": {"req-low"}}, "req-low"},
-		{"a canonical id beside an invalid spelling", map[string][]string{"X-Request-Id": {"req-set"}, "x-request-id": {"bad id!"}}, "req-set"},
-		{"a canonical id beside another valid spelling", map[string][]string{"X-Request-Id": {"req-set"}, "x-request-id": {"req-low"}}, "req-set"},
-		{"two canonical ids", map[string][]string{"X-Request-Id": {"req-one", "req-two"}}, ""},
+		{"no id", nil, ""},
+		{"a lowercase id", ids{"x-request-id": {"req-low"}}, "req-low"},
+		{"a repeated canonical id", ids{canon: {"req-set", "req-set"}}, "req-set"},
+		{"a canonical id beside an invalid spelling", ids{canon: {"req-set"}, "x-request-id": {"bad id!"}}, "req-set"},
+		{"a canonical id beside another valid spelling", ids{canon: {"req-set"}, "x-request-id": {"req-low"}}, "req-set"},
+		{"an invalid canonical id beside a valid spelling", ids{canon: {"bad id!"}, "x-request-id": {"req-low"}}, "req-low"},
+		{"two canonical ids", ids{canon: {"req-one", "req-two"}}, ""},
+		{"two canonical ids beside a valid spelling", ids{canon: {"req-one", "req-two"}, "x-request-id": {"req-low"}}, ""},
+		{"two spellings that differ", ids{"x-request-id": {"req-one"}, "X-REQUEST-ID": {"req-two"}}, ""},
+		{"a key folding to the field only outside ASCII", ids{"X-Requeſt-Id": {"req-long-s"}}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := httptest.NewRecorder()
-			maps.Copy(rec.Header(), tc.ids)
+			h := rec.Header()
+			h["content-type"] = []string{"text/plain"}
+			h["content-length"] = []string{"99"}
+			h["cache-control"] = []string{"public"}
+			h.Set("Retry-After", "7")
+			h["Trailer"] = []string{"X-Request-Id, X-Other", "cache-control"}
+			h["trailer"] = []string{"x-request-id, Content-Type, X-Late"}
+			h[http.TrailerPrefix+canon] = []string{"late"}
+			h[http.TrailerPrefix+"x-request-id"] = []string{"late"}
+			h[http.TrailerPrefix+"Cache-Control"] = []string{"public"}
+			h[http.TrailerPrefix+"X-Other"] = []string{"other"}
+			h.Set("X-App", "kept")
+			maps.Copy(h, tc.ids)
 			c.WriteError(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/probe", nil), &httpwire.Error{Code: httpwire.CodeLoopbackOnly, Message: "loopback only"})
 			env := envelopeOf(t, rec)
-			var sent []string
-			for k, vs := range rec.Result().Header {
-				if strings.EqualFold(k, httpserver.HeaderRequestID) {
-					if k != "X-Request-Id" {
-						t.Errorf("the id went out under %q too", k)
-					}
-					sent = append(sent, vs...)
-				}
-			}
-			if len(sent) != 1 || sent[0] != env.RequestID {
-				t.Errorf("X-Request-Id %q, the envelope's request_id %q", sent, env.RequestID)
-			}
-			if tc.wantID != "" && env.RequestID != tc.wantID || tc.wantID == "" && (env.RequestID == "req-one" || env.RequestID == "req-two") {
+			if tc.wantID != "" && env.RequestID != tc.wantID || tc.wantID == "" && slices.Contains(slices.Concat(slices.Collect(maps.Values(tc.ids))...), env.RequestID) {
 				t.Errorf("request_id %q, want %q (or a fresh one for \"\")", env.RequestID, tc.wantID)
 			}
+			want := http.Header{
+				"Content-Type":                 {"application/json"},
+				"X-Content-Type-Options":       {"nosniff"},
+				canon:                          {env.RequestID},
+				"Cache-Control":                {"no-store"},
+				"Retry-After":                  {"7"},
+				"Trailer":                      {"X-Other"},
+				"trailer":                      {"X-Late"},
+				http.TrailerPrefix + "X-Other": {"other"},
+				"X-App":                        {"kept"},
+			}
+			for k, vs := range tc.ids {
+				if http.CanonicalHeaderKey(k) != canon {
+					want[k] = vs
+				}
+			}
+			res := rec.Result()
+			if !maps.EqualFunc(res.Header, want, slices.Equal) {
+				t.Errorf("sent the header %q, want %q", res.Header, want)
+			}
+			if !maps.EqualFunc(res.Trailer, http.Header{"X-Other": {"other"}}, slices.Equal) {
+				t.Errorf("trailers %q, want only X-Other", res.Trailer)
+			}
 		})
+	}
+}
+
+// A delay of WriteError's own replaces every key naming Retry-After, as a
+// header or a trailer, and its name in the Trailer declaration.
+func TestWriteErrorOwnsRetryAfterWithADelay(t *testing.T) {
+	rec := httptest.NewRecorder()
+	h := rec.Header()
+	h.Set("Retry-After", "60")
+	h["retry-after"] = []string{"60"}
+	h["Trailer"] = []string{"Retry-After"}
+	h[http.TrailerPrefix+"retry-after"] = []string{"60"}
+	newCatalog(t).WriteError(rec, requestWithID(t, "req-1"), &httpwire.Error{Code: "rate_limited", Message: "Slow down.", RetryAfter: 2 * time.Second})
+	res := rec.Result()
+	var got []string
+	for k, vs := range res.Header {
+		if name, _ := strings.CutPrefix(k, http.TrailerPrefix); http.CanonicalHeaderKey(name) == "Retry-After" {
+			got = append(got, k+": "+strings.Join(vs, ", "))
+		}
+	}
+	if !slices.Equal(got, []string{"Retry-After: 2"}) || len(res.Header["Trailer"]) != 0 || len(res.Trailer) != 0 {
+		t.Errorf("sent %q, Trailer %q and trailers %q, want Retry-After: 2 alone", got, res.Header["Trailer"], res.Trailer)
 	}
 }

@@ -1,6 +1,7 @@
 package httpwire
 
 import (
+	"cmp"
 	"net/http"
 	"net/url"
 	"slices"
@@ -15,8 +16,9 @@ import (
 // on a listener that serves a alone: pass it as GateConfig.Errors, to
 // CanonicalPaths, WithHostResponder, WithLoopbackResponder and
 // WithRecoverResponder. It is ListenerResponder of a's catalog and a, so a
-// refusal of a path a claims carries a's Wire-Version and a generated
-// client reads its code. Never hand it to a handler mounted outside a's
+// refusal of a path a claims carries a's Wire-Version, and a generated
+// client reads its code when every row's union holds it, as it holds
+// httpserver.PreRouteCodes. Never hand it to a handler mounted outside a's
 // table.
 func (a *API) Responder() httpserver.ErrorResponder {
 	return ListenerResponder(a.table.Catalog, a)
@@ -28,9 +30,11 @@ func (a *API) Responder() httpserver.ErrorResponder {
 // missing from the catalog answers internal_error. A refusal of a path one
 // of apis claims is written through that API's catalog and carries its
 // Wire-Version, X-Request-Id and Cache-Control: no-store, as its rows'
-// answers do; any other is c's, with no Wire-Version. Either way the fields
-// the binder owns, as headers or trailers, are cleared of whatever a writer
-// set before, the request's id kept.
+// answers do; any other is c's, with no Wire-Version. Either way it clears
+// what a writer set before under every key naming a field the binder owns,
+// as a header or a trailer, and drops those names from each Trailer
+// declaration, keeping the request's id; a field set after the refusal
+// returns is beyond it.
 //
 // An API claims its Prefix and every path under it at a "/" (every path,
 // for an empty Prefix), and its /.well-known/ rows' exact paths, each
@@ -41,10 +45,10 @@ func (a *API) Responder() httpserver.ErrorResponder {
 // an authority-form CONNECT, belongs to no API. The claims say which API a
 // refusal names, not where the router sends a request: mount each API at
 // what it claims. A listener that serves no API passes c alone. It panics
-// on a nil c or API, and on two APIs whose claims meet, naming the path and
-// the fix: a Prefix at or under the other's, an empty Prefix beside another
-// API (an empty Prefix serves its listener alone), or one /.well-known/
-// path.
+// on a nil c or API, and on two APIs whose claims meet, naming a path both
+// claim and the fix: a Prefix at or under the other's, an empty Prefix
+// beside another API (an empty Prefix serves its listener alone), or one
+// /.well-known/ path.
 func ListenerResponder(c *Catalog, apis ...*API) httpserver.ErrorResponder {
 	if c == nil {
 		panic("httpwire: ListenerResponder of a nil catalog")
@@ -66,7 +70,7 @@ func ListenerResponder(c *Catalog, apis ...*API) httpserver.ErrorResponder {
 		cat := c
 		h := w.Header()
 		id := requestID(r, h)
-		clearOwned(h)
+		clearFields(h, committedHeaders)
 		h.Set(httpserver.HeaderRequestID, id)
 		if s := owner(served, r); s != nil {
 			cat = s.api.table.Catalog
@@ -110,15 +114,15 @@ func (s *servedAPI) claims(p string) bool {
 	return slices.Contains(s.wellKnown, p)
 }
 
-// meets names, for a panic, a path both s and o claim and the fix: every
-// rooted path the other claims when either Prefix is empty, the inner of
+// meets names, for a panic, a path both s and o claim and the fix: the
+// other's Prefix when one Prefix is empty ("/" when both are), the inner of
 // two Prefixes one at or under the other, or a /.well-known/ path both
 // declare. Derive keeps a non-empty Prefix out of /.well-known/, so no
 // Prefix claims the other's /.well-known/ rows.
 func (s *servedAPI) meets(o *servedAPI) (claim, fix string, ok bool) {
 	switch {
 	case s.prefix == "" || o.prefix == "":
-		return "every rooted path (an empty Prefix serves its listener alone)", "give each API its own listener or a Prefix", true
+		return strconv.Quote(cmp.Or(s.prefix, o.prefix, "/")), "give each API its own listener or a Prefix (an empty Prefix serves its listener alone)", true
 	case o.claims(s.prefix):
 		return strconv.Quote(s.prefix), "give each API its own listener or a Prefix neither at nor under the other's", true
 	case s.claims(o.prefix):

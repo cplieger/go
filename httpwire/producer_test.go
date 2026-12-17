@@ -11,6 +11,7 @@ import (
 	"net/http/httptrace"
 	"net/textproto"
 	"os"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -150,16 +151,18 @@ func TestNoProducerReachesTheConnection(t *testing.T) {
 	}
 }
 
-// The writer owns its headers whatever their case and refuses them as
+// The writer owns its headers in any ASCII case and refuses them as
 // trailers: a lowercase map key the app's middleware or a handler sets
 // never goes beside the stamped field, and no owned field is declared or
-// sent as a trailer.
+// sent as a trailer. A key folding to one only outside ASCII names no
+// field and stays as set.
 func TestOwnedHeadersMatchInAnyCase(t *testing.T) {
 	api, _ := producerAPI(t, nil, func(w http.ResponseWriter, _ *http.Request) {
 		h := w.Header()
 		h["wire-version"] = []string{"stale"}
 		h["account-hint"] = []string{`"GCeNNWzHjTlMS4OcIz2OHA"`}
 		h["x-request-id"] = []string{"stripped"}
+		h["Wire-Verſion"] = []string{"lookalike"}
 		h.Set("Trailer", "Wire-Version, X-Kept")
 		h.Set("Content-Type", "application/zip")
 		_, _ = w.Write([]byte("PK"))
@@ -173,9 +176,12 @@ func TestOwnedHeadersMatchInAnyCase(t *testing.T) {
 	})
 	rec := answer(mw, request(http.MethodPost, "/api/archive", ""))
 	for k := range rec.Header() {
-		if lk := strings.ToLower(k); k != http.CanonicalHeaderKey(k) && (lk == "wire-version" || lk == "account-hint" || lk == "x-request-id" || lk == "cache-control") {
+		if canon := http.CanonicalHeaderKey(k); k != canon && slices.Contains([]string{"Wire-Version", "Account-Hint", "X-Request-Id", "Cache-Control"}, canon) {
 			t.Errorf("the answer carries %q beside the stamped field", k)
 		}
+	}
+	if got := rec.Header()["Wire-Verſion"]; !slices.Equal(got, []string{"lookalike"}) {
+		t.Errorf("the lookalike key holds %q, want it as the handler set it", got)
 	}
 	tr := rec.Result().Trailer
 	if tr.Get("Wire-Version") != "" || tr.Get("X-Request-Id") != "" || tr.Get("X-Kept") != "yes" {

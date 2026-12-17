@@ -425,18 +425,19 @@ func checkLine(s string) error {
 }
 
 // WriteError answers e as the error envelope at its code's status, keeping
-// w's headers but Content-Length, Content-Type, X-Request-Id (one value
-// under the canonical key: the request's id, else the one valid id w
-// holds, else a fresh one), Cache-Control (no-store) and Retry-After, the
-// Spec's delay over e's. What breaks the
-// wire rules is answered internal_error, logged. Inside an API the row's
-// writer, found through w or r's mark (pass the row's request behind a
-// writer with no Unwrap), judges the stage and names the request id: a code
-// saying nothing ran after an unkeyed handler ran answers internal_error,
-// and a refusal on a started answer aborts it. A writer with no Unwrap
-// passes what WriteError writes on to the row's writer, which hands a 401
-// or 403 to the guard's RefusalAuditor when it sends that status. r may be
-// nil.
+// w's headers but Content-Length, Content-Type, X-Request-Id (the
+// request's id, else the one valid id w holds, else a fresh one) and
+// Cache-Control (no-store), and Retry-After when the Spec or e gives a
+// delay (the Spec's over e's): it sends each once, clearing every key
+// naming it as a header or a trailer and its name from each Trailer
+// declaration (clearFields). What breaks the wire rules is answered
+// internal_error, logged. Inside an API the row's writer, found through w
+// or r's mark (pass the row's request behind a writer with no Unwrap),
+// judges the stage and names the request id: a code saying nothing ran
+// after an unkeyed handler ran answers internal_error, and a refusal on a
+// started answer aborts it. A writer with no Unwrap passes what WriteError
+// writes on to the row's writer, which hands a 401 or 403 to the guard's
+// RefusalAuditor when it sends that status. r may be nil.
 func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 	aw := rowWriter(w)
 	if m := markOf(r); aw == nil && m != nil {
@@ -454,7 +455,6 @@ func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 		r = cmp.Or(r, aw.r)
 	}
 	h := w.Header()
-	deleteFold(h, "Content-Length")
 	var ep *Endpoint
 	if aw != nil {
 		ep = aw.ep
@@ -473,14 +473,19 @@ func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 	owe(w, aw, m.owed(r, status, env.Code, e))
 	logCode(row, env.Code)
 	noteCode(w, env.Code)
-	deleteFold(h, httpserver.HeaderRequestID)
+	clearFields(h, writtenFields)
 	h.Set(httpserver.HeaderRequestID, env.RequestID)
 	if env.RetryAfterMS > 0 {
+		clearFields(h, []string{"Retry-After"})
 		h.Set("Retry-After", strconv.FormatInt((env.RetryAfterMS+999)/1000, 10))
 	}
 	h.Set("Cache-Control", "no-store")
 	httpserver.WriteJSONStatus(w, status, env)
 }
+
+// writtenFields are the fields WriteError always sets or drops, by
+// canonical key.
+var writtenFields = []string{"Content-Length", "Content-Type", http.CanonicalHeaderKey(httpserver.HeaderRequestID), "Cache-Control"}
 
 // logCode puts a refusal's code on the access line httpserver's Logging
 // writes for r: the code alone, never its message, fields or detail.
@@ -682,60 +687,37 @@ func requestID(r *http.Request, h http.Header) string {
 }
 
 // setRequestID is the valid id h holds: the one valid value under the
-// canonical key, else the one valid value under its other ASCII spellings,
-// since a writer may set the map key directly; "" for none, or for two
-// that differ.
+// canonical key, else the one valid value under the other keys naming the
+// field (deleteField), since a writer may set the map key directly; "" for
+// none, or for two that differ.
 func setRequestID(h http.Header) string {
 	canon := http.CanonicalHeaderKey(httpserver.HeaderRequestID)
-	if id, seen := oneValidID("", false, h[canon]); seen {
+	if id, conflict := oneValidID(h[canon]); id != "" || conflict {
 		return id
 	}
-	id, seen := "", false
+	var others []string
 	for k, vs := range h {
-		if k != canon && equalASCIIFold(k, canon) {
-			if id, seen = oneValidID(id, seen, vs); seen && id == "" {
-				return ""
-			}
+		if k != canon && http.CanonicalHeaderKey(k) == canon {
+			others = append(others, vs...)
 		}
 	}
+	id, _ := oneValidID(others)
 	return id
 }
 
-// oneValidID adds vs to found, the one valid id seen so far if seen: two
-// valid ids that differ answer "" and true.
-func oneValidID(found string, seen bool, vs []string) (string, bool) {
+// oneValidID is the one distinct valid id among vs, "" for none, or ""
+// and conflict for two that differ.
+func oneValidID(vs []string) (id string, conflict bool) {
 	for _, v := range vs {
 		switch {
-		case !httpserver.ValidRequestID(v), seen && v == found:
-		case seen:
+		case !httpserver.ValidRequestID(v), v == id:
+		case id != "":
 			return "", true
 		default:
-			found, seen = v, true
+			id = v
 		}
 	}
-	return found, seen
-}
-
-// equalASCIIFold reports whether s and t are equal with only 'A'-'Z'
-// folded: a field name is ASCII, and strings.EqualFold would take
-// "X-Requeſt-Id" (U+017F) for X-Request-Id.
-func equalASCIIFold(s, t string) bool {
-	if len(s) != len(t) {
-		return false
-	}
-	for i := range len(s) {
-		if lowerASCII(s[i]) != lowerASCII(t[i]) {
-			return false
-		}
-	}
-	return true
-}
-
-func lowerASCII(c byte) byte {
-	if c >= 'A' && c <= 'Z' {
-		return c + ('a' - 'A')
-	}
-	return c
+	return id, false
 }
 
 // boundText makes s valid UTF-8 of at most the envelope's string bound. The

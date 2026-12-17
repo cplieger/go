@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
-	"net/textproto"
 	"reflect"
 	"slices"
 	"strings"
@@ -367,14 +366,14 @@ type readCloser struct {
 	io.Closer
 }
 
-// headerValues is every value of the field name under any spelling of its
-// key, the canonical one first: net/http canonicalizes the wire's names,
-// but a middleware can set a map key in another case.
+// headerValues is every value of the field name under every key naming
+// it (deleteField), the canonical one first: net/http canonicalizes the
+// wire's names, but a middleware can set a map key in another case.
 func headerValues(h http.Header, name string) []string {
-	canon := textproto.CanonicalMIMEHeaderKey(name)
+	canon := http.CanonicalHeaderKey(name)
 	out := slices.Clone(h[canon])
 	for _, k := range slices.Sorted(maps.Keys(h)) {
-		if k != canon && strings.EqualFold(k, name) {
+		if k != canon && http.CanonicalHeaderKey(k) == canon {
 			out = append(out, h[k]...)
 		}
 	}

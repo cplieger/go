@@ -30,7 +30,7 @@ func seenCredentials(r *http.Request) []string {
 		seen = append(seen, "cookie "+ck.Name)
 	}
 	for k := range r.Header {
-		if strings.EqualFold(k, "Authorization") || strings.EqualFold(k, "Proxy-Authorization") || strings.EqualFold(k, headerKey.Param) {
+		if slices.Contains([]string{"Authorization", "Proxy-Authorization", headerKey.Param}, http.CanonicalHeaderKey(k)) {
 			seen = append(seen, k)
 		}
 	}
@@ -88,6 +88,35 @@ func TestAHandlerSeesNoCredential(t *testing.T) {
 				t.Errorf("answered %d %s; the handler saw %v, want nothing", rec.Code, rec.Body, seen)
 			}
 		})
+	}
+}
+
+// The strip deletes a credential under every key naming its field, in any
+// ASCII case, as net/http reads a name, so a lowercase key a middleware set
+// goes too; a key folding to one only outside ASCII names no field and
+// reaches the handler as set.
+func TestAHandlerSeesNoCredentialInAnyCase(t *testing.T) {
+	c := newCase(t)
+	acceptKey(t, c)
+	c.tb.Schemes = append(c.tb.Schemes, headerKey)
+	row(c.tb, "jobs.get").Access.Schemes = []string{"session", "key", "hkey"}
+	ep := row(c.tb, "archive.export")
+	ep.Access, ep.PersonActions = httpwire.Access{Class: httpwire.Public}, nil
+	var seen, lookalike []string
+	c.binds["archive.export"] = bindHandler("archive.export", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen, lookalike = seenCredentials(r), r.Header["X-Api-\u212aey"]
+		w.Header().Set("Content-Type", "application/zip")
+		_, _ = w.Write([]byte("PK"))
+	}))
+	r := request(http.MethodPost, "/api/archive", "")
+	r.Header["cookie"] = []string{"sid=s1"}
+	r.Header["authorization"] = []string{"Bearer k1"}
+	r.Header["proxy-authorization"] = []string{"Basic cDpw"}
+	r.Header["x-api-key"] = []string{"k2"}
+	r.Header["X-Api-\u212aey"] = []string{"k3"}
+	rec := answer(c.mustBuild(t), r)
+	if rec.Code != http.StatusOK || len(seen) != 0 || !slices.Equal(lookalike, []string{"k3"}) {
+		t.Errorf("answered %d %s; the handler saw %v and the lookalike %q, want nothing and k3", rec.Code, rec.Body, seen, lookalike)
 	}
 }
 
