@@ -1,0 +1,238 @@
+package jsonx_test
+
+import (
+	"encoding/json"
+	jsonv2 "encoding/json/v2"
+	"errors"
+	"fmt"
+	"reflect"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/cplieger/go/jsonx"
+)
+
+// Destinations for the provenance rule: Fault places a refusal only when
+// nothing on the document's way to it decoded itself.
+type (
+	provHost struct {
+		Egress struct {
+			Allow []struct {
+				To string `json:"to"`
+			} `json:"allow"`
+		} `json:"egress"`
+	}
+	provHosts struct {
+		Hosts map[string]provHost `json:"hosts"`
+	}
+	provProfile struct {
+		Mounts []string `json:"mounts"`
+	}
+	provProfiles struct {
+		Profiles map[string]provProfile `json:"profiles"`
+	}
+	provIntLists struct {
+		M map[int][]int `json:"m"`
+	}
+	// provCounts, provInner, provBlob and provFloat each decode themselves,
+	// so a refusal inside one is relative to the value it decodes, which
+	// encoding/json still labels with the outer root.
+	provCounts struct {
+		Counts map[string]int `json:"counts"`
+	}
+	provBeside struct {
+		Counts map[string]int `json:"counts"`
+		Own    provCounts     `json:"own"`
+	}
+	provInner struct {
+		N int `json:"n"`
+	}
+	provMember struct {
+		Own provInner `json:"own"`
+		N   int       `json:"n"`
+	}
+	provBlob struct {
+		Blob []byte `json:"blob"`
+	}
+	provBlobs struct {
+		Blob []byte   `json:"blob"`
+		Own  provBlob `json:"own"`
+	}
+	provFloat struct {
+		A float64 `json:"a"`
+	}
+	provAny struct {
+		A   any       `json:"a"`
+		Own provFloat `json:"own"`
+	}
+	provPlainN struct {
+		N int `json:"n"`
+	}
+	provNamedN struct{ V provPlainN }
+	provByName struct {
+		M map[string]provNamedN `json:"m"`
+	}
+	provPlainDoc struct {
+		At    time.Time    `json:"at"`
+		Items []provPlainN `json:"items"`
+	}
+)
+
+func (d *provCounts) UnmarshalJSON(b []byte) error {
+	return jsonv2.Unmarshal(b, (*struct {
+		Counts map[string]int `json:"counts"`
+	})(d))
+}
+
+func (d *provInner) UnmarshalJSON(b []byte) error {
+	return jsonv2.Unmarshal(b, (*struct {
+		N int `json:"n"`
+	})(d))
+}
+
+func (d *provBlob) UnmarshalJSON(b []byte) error {
+	return jsonv2.Unmarshal(b, (*struct {
+		Blob []byte `json:"blob"`
+	})(d))
+}
+
+func (d *provFloat) UnmarshalJSON(b []byte) error {
+	return json.Unmarshal(b, (*struct {
+		A float64 `json:"a"`
+	})(d))
+}
+
+// UnmarshalJSON decodes into a named struct through encoding/json.
+func (d *provNamedN) UnmarshalJSON(b []byte) error { return json.Unmarshal(b, &d.V) }
+
+// leadingSpace is JSON whitespace a settings file can open with; a placed
+// refusal's offset counts it.
+const leadingSpace = " \n\t"
+
+// TestFaultProvenance pins docs/capped-decoding.md "The path": a refusal
+// jsonx.Unmarshal reports is placed, with the document offset of the byte
+// after the refused token, only when no value on the document's way to it
+// decoded itself; any other refusal has no path.
+func TestFaultProvenance(t *testing.T) {
+	const noOffset = -1
+	cases := []struct {
+		name, doc   string
+		dst         func() any
+		path, named string
+		offset      int64
+	}{
+		{name: "host map", doc: `{"hosts":{"nas":{"egress":{"allow":[{"to":5}]}}}}`, dst: func() any { return new(provHosts) }, path: "hosts[*].egress.allow[0].to", named: "hosts[nas].egress.allow[0].to", offset: 43},
+		{name: "host map after leading space", doc: leadingSpace + `{"hosts":{"nas":{"egress":{"allow":[{"to":5}]}}}}`, dst: func() any { return new(provHosts) }, path: "hosts[*].egress.allow[0].to", named: "hosts[nas].egress.allow[0].to", offset: 46},
+		{name: "dotted profile key, string", doc: `{"profiles":{"p.v1":{"mounts":"x"}}}`, dst: func() any { return new(provProfiles) }, path: "profiles[*].mounts", named: "profiles[p.v1].mounts", offset: 33},
+		{name: "dotted profile key, number", doc: `{"profiles":{"p.v1":{"mounts":0}}}`, dst: func() any { return new(provProfiles) }, path: "profiles[*].mounts", named: "profiles[p.v1].mounts", offset: 31},
+		{name: "dotted profile key, object", doc: `{"profiles":{"p.v1":{"mounts":{}}}}`, dst: func() any { return new(provProfiles) }, path: "profiles[*].mounts", named: "profiles[p.v1].mounts", offset: 31},
+		{name: "escaped profile key", doc: `{"profiles":{"a/b~":{"mounts":"x"}}}`, dst: func() any { return new(provProfiles) }, path: "profiles[*].mounts", named: "profiles[a/b~].mounts", offset: 33},
+		{name: "int key refused", doc: `{"m":{"key.123":[]}}`, dst: func() any { return new(provIntLists) }, path: "m", named: "m", offset: 15},
+		{name: "int key element", doc: `{"m":{"42":"x"}}`, dst: func() any { return new(provIntLists) }, path: "m[*]", named: "m[42]", offset: 14},
+		{name: "v2 delegate holds the only counts", doc: `{"own":{"counts":{"42":"x"}}}`, dst: func() any { return new(provBeside) }, offset: noOffset},
+		{name: "v2 delegate beside counts", doc: `{"counts":{"42":123},"own":{"counts":{"42":"x"}}}`, dst: func() any { return new(provBeside) }, offset: noOffset},
+		{name: "v2 delegate beside counts, offsets coincide", doc: `{"counts":{"42":123},"own":{"counts":{"42":   "x"}}}`, dst: func() any { return new(provBeside) }, offset: noOffset},
+		{name: "v2 delegate beside a member", doc: `{"n":1,"own":{"n":"x"}}`, dst: func() any { return new(provMember) }, offset: noOffset},
+		{name: "v2 delegate beside a valid blob", doc: `{"blob":"eA==","own":{"blob":      "!"}}`, dst: func() any { return new(provBlobs) }, offset: noOffset},
+		{name: "v1 delegate beside an any", doc: `{"a":1e1000,"own":{"a":1e1000}}`, dst: func() any { return new(provAny) }, offset: noOffset},
+		{name: "v1 delegate in a map", doc: `{"m":{"k":{"n":"x"}}}`, dst: func() any { return new(provByName) }, offset: noOffset},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dst := c.dst()
+			err := jsonx.Unmarshal([]byte(c.doc), dst, jsonx.Limits{})
+			f, ok := jsonx.Fault(err, reflect.TypeOf(dst).Elem())
+			if !ok {
+				t.Fatalf("Fault(%v) = false, want a DecodeFault", err)
+			}
+			if !errors.Is(f, jsonx.ErrWrongKind) {
+				t.Errorf("Class = %v, want ErrWrongKind", f.Class)
+			}
+			calls := 0
+			named := f.Path(func(key string) (string, bool) { calls++; return key, true })
+			if got := f.Path(nil); got != c.path || named != c.named {
+				t.Errorf("Path = %q / %q, want %q / %q", got, named, c.path, c.named)
+			}
+			if c.named == "" && calls != 0 {
+				t.Errorf("the map-key hook ran %d times for a path Fault could not place", calls)
+			}
+			if c.offset != noOffset && f.Offset != c.offset {
+				t.Errorf("Offset = %d, want %d", f.Offset, c.offset)
+			}
+		})
+	}
+}
+
+// TestFaultBareProvenance pins the same rule for an error encoding/json
+// returned itself, which carries no proof of where it came from: its Field
+// is placed only when the destination type holds no type that decodes
+// itself, other than the standard library's fixed set, and no interface.
+func TestFaultBareProvenance(t *testing.T) {
+	cases := []struct {
+		name, doc   string
+		dst         func() any
+		path, named string
+	}{
+		{name: "v2 delegate holds the only counts", doc: `{"own":{"counts":{"42":"x"}}}`, dst: func() any { return new(provBeside) }},
+		{name: "v2 delegate beside a member", doc: `{"n":1,"own":{"n":"x"}}`, dst: func() any { return new(provMember) }},
+		{name: "v1 delegate beside an any", doc: `{"own":{"a":"x"}}`, dst: func() any { return new(provAny) }},
+		{name: "a fixed-set type keeps the path", doc: `{"items":[{"n":"x"}]}`, dst: func() any { return new(provPlainDoc) }, path: "items[0].n", named: "items[0].n"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dst := c.dst()
+			err := json.Unmarshal([]byte(c.doc), dst)
+			f, ok := jsonx.Fault(err, reflect.TypeOf(dst).Elem())
+			if !ok {
+				t.Fatalf("Fault(%v) = false, want a DecodeFault", err)
+			}
+			if got, named := f.Path(nil), f.Path(nameKey); got != c.path || named != c.named {
+				t.Errorf("Path = %q / %q, want %q / %q", got, named, c.path, c.named)
+			}
+		})
+	}
+}
+
+// TestUnmarshalRefusalShape pins what a type refusal from jsonx.Unmarshal
+// keeps: errors.As reaches encoding/json's error, the caller's destination
+// is untouched, and %#v prints no document text.
+func TestUnmarshalRefusalShape(t *testing.T) {
+	dst := provHosts{Hosts: map[string]provHost{"kept": {}}}
+	err := jsonx.Unmarshal([]byte(`{"hosts":{"nas":{"egress":{"allow":[{"to":5}]}}}}`), &dst, jsonx.Limits{})
+	if te, ok := errors.AsType[*json.UnmarshalTypeError](err); !ok || te.Value != "number" {
+		t.Fatalf("errors.As(%v) = %v, want encoding/json's type error", err, ok)
+	}
+	if _, kept := dst.Hosts["kept"]; !kept || len(dst.Hosts) != 1 {
+		t.Errorf("destination = %v, want it untouched", dst.Hosts)
+	}
+	if s := fmt.Sprintf("%#v", err); strings.Contains(s, "nas") {
+		t.Errorf("%%#v = %q holds the document key", s)
+	}
+}
+
+// TestFaultLargeDottedKey places a refusal under one dotted key among many
+// in a 64 KiB document.
+func TestFaultLargeDottedKey(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`{"profiles":{`)
+	for i := 0; b.Len() < 64<<10; i++ {
+		b.WriteString(`"p` + strconv.Itoa(i) + `":{"mounts":[]},`)
+	}
+	const key = "team.alpha.v1"
+	b.WriteString(`"` + key + `":{"mounts":"x"}}}`)
+	doc := b.String()
+	var dst provProfiles
+	err := jsonx.Unmarshal([]byte(doc), &dst, jsonx.Limits{})
+	f, ok := jsonx.Fault(err, reflect.TypeFor[provProfiles]())
+	if !ok {
+		t.Fatalf("Fault(%v) = false, want a DecodeFault", err)
+	}
+	if got, named := f.Path(nil), f.Path(nameKey); got != "profiles[*].mounts" || named != "profiles["+key+"].mounts" {
+		t.Errorf("Path = %q / %q, want profiles[*].mounts / profiles[%s].mounts", got, named, key)
+	}
+	if want := int64(len(doc) - len(`}}}`)); f.Offset != want {
+		t.Errorf("Offset = %d, want %d", f.Offset, want)
+	}
+}
