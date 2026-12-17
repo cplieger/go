@@ -53,12 +53,11 @@ type wireWriter struct {
 	committed http.Header         // a held answer's header, taken at its final status
 	pre       http.Header         // the header before the row's handler ran
 	hint      *hintCell
-	report    *hintReport // a SetsCredential producer's, nil elsewhere
-	// refusal is the RefusalAuditor's, handed when its answer is sent. It
-	// and late are atomic: a WriteError that reached the writer only
-	// through the request's mark can run on a goroutine of a wrapper's
-	// own, and it touches nothing else of the writer's.
-	refusal  atomic.Pointer[owedRefusal]
+	report    *hintReport  // a SetsCredential producer's, nil elsewhere
+	mark      *handlerMark // the request's
+	// refusal is the RefusalAuditor's record of the refusal the answer is,
+	// handed when the answer is sent.
+	refusal  *owedRefusal
 	a        *API
 	r        *http.Request
 	ep       *Endpoint
@@ -72,17 +71,16 @@ type wireWriter struct {
 	held     bytes.Buffer
 	left     int64 // bytes to the declared length
 	status   int
-	late     atomic.Int64 // the status of a refusal WriteError reached the writer for only through the mark
-	own      bool         // a producer writes the status
-	hold     bool         // a Raw or Redirect producer's answer
-	head     bool         // a HEAD: the final headers wait for finish
-	whole    bool         // the whole answer waits for finish
-	declared bool         // the answer declared its Content-Length
-	sent     bool         // the final headers went out
-	dropped  bool         // the answer was replaced, so the handler's writes go nowhere
-	over     bool         // a whole answer passed maxHeldWhole
-	past     bool         // a write went past the declared length
-	broken   bool         // a write beneath failed
+	own      bool // a producer writes the status
+	hold     bool // a Raw or Redirect producer's answer
+	head     bool // a HEAD: the final headers wait for finish
+	whole    bool // the whole answer waits for finish
+	declared bool // the answer declared its Content-Length
+	sent     bool // the final headers went out
+	dropped  bool // the answer was replaced, so the handler's writes go nowhere
+	over     bool // a whole answer passed maxHeldWhole
+	past     bool // a write went past the declared length
+	broken   bool // a write beneath failed
 }
 
 // rowWriter answers the API's writer w is or unwraps to, else nil.
@@ -103,6 +101,7 @@ func rowWriter(w http.ResponseWriter) *wireWriter {
 // route ties w to ep's request r before any of the row's stages answer.
 func (w *wireWriter) route(a *API, r *http.Request, ep *Endpoint) {
 	w.a, w.r, w.ep = a, r, ep
+	w.mark.routed(r, ep)
 	w.pre = w.w.Header().Clone()
 }
 
@@ -122,24 +121,26 @@ func (w *wireWriter) Header() http.Header { return w.w.Header() }
 
 // WriteHeader sends no informational answer, since its fields would leave
 // before the owned ones are set, and logs a 101: no row switches protocols.
-// A refusal a wrapper with no Unwrap passes on after the answer's final
-// status fails the row here, on the writer's own goroutine: WriteError
-// noted that refusal's status in late, and a status of another code is no
-// refusal of its.
+// It takes off the mark of the refusal the header names, if any, on the
+// writer's own goroutine: a routed row's refusal that arrives after the
+// answer's final status, with another status, or poisoned by a second
+// refusal fails the row, and one that arrives with its own status is the
+// answer, whose auditor record send hands. A status with no mark is no
+// refusal, whatever its code.
 func (w *wireWriter) WriteHeader(code int) {
-	late := w.late.Swap(0) == int64(code)
+	f, refused := w.mark.unmark(w.w.Header())
 	switch {
 	case w.dropped:
+	case refused && w.ep != nil && (w.status != 0 || f.poison || f.status != code):
+		w.a.failRow(w, msgLateRefusal)
 	case w.status != 0:
-		if late {
-			w.a.failRow(w, msgLateRefusal)
-		}
 	case code == http.StatusSwitchingProtocols:
 		w.log("httpwire: a handler wrote 101 Switching Protocols, which no row takes; not sent")
 	case code < http.StatusOK:
-	case w.body != nil && w.body.over:
+	case w.body != nil && w.body.over.Load():
 		w.replace(overCap(w.body.limit))
 	default:
+		w.refusal = f.owed
 		w.take(code)
 	}
 }
@@ -196,8 +197,11 @@ func oneLength(h http.Header) (int64, bool) {
 	return int64(n), true
 }
 
+// Write takes a header that names a refusal as WriteHeader does, also
+// after the final status, for a wrapper that passes the body on but not a
+// second status.
 func (w *wireWriter) Write(p []byte) (int, error) {
-	if w.status == 0 {
+	if w.status == 0 || marked(w.w.Header()) {
 		w.WriteHeader(http.StatusOK)
 	}
 	switch {
@@ -260,14 +264,15 @@ func (w *wireWriter) out(p []byte) (int, error) {
 
 // send writes the final headers once: a held answer's as taken, then the
 // stamped fields and the framing, with no trailer (dropTrailers). The
-// refusal this answer carries is handed to the guard's RefusalAuditor
-// first.
+// auditor record of the refusal this answer is goes to the guard's
+// RefusalAuditor first.
 func (w *wireWriter) send() {
 	if w.sent {
 		return
 	}
 	w.sent = true
-	if f := w.refusal.Swap(nil); f != nil && f.status == w.status {
+	if f := w.refusal; f != nil {
+		w.refusal = nil
 		f.hand()
 	}
 	h := w.w.Header()
@@ -397,7 +402,7 @@ func (w *wireWriter) replace(e *Error) {
 	h := w.w.Header()
 	clear(h)
 	maps.Copy(h, w.pre)
-	w.status, w.committed, w.last, w.left, w.body = 0, nil, nil, 0, nil
+	w.status, w.committed, w.last, w.left, w.body, w.refusal = 0, nil, nil, 0, nil, nil
 	w.held.Reset()
 	w.own, w.hold, w.head, w.whole, w.declared, w.over = false, false, false, false, false, false
 	w.a.table.Catalog.WriteError(w, w.r, e)
@@ -447,17 +452,18 @@ func bodyAllowed(code int) bool {
 }
 
 // cappedBody notes when its reader hits the cap http.MaxBytesReader holds
-// it to.
+// it to. over is atomic: a producer a wrapper runs on a goroutine of its
+// own reads the body there, while the row's writer reads over on its own.
 type cappedBody struct {
 	io.ReadCloser
 	limit int
-	over  bool
+	over  atomic.Bool
 }
 
 func (b *cappedBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
 	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-		b.over = true
+		b.over.Store(true)
 	}
 	return n, err
 }

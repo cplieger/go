@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
@@ -350,6 +351,43 @@ func TestTheAuditorIsHandedTheRefusalTheWriterSends(t *testing.T) {
 			},
 			row: "auth.sso", status: http.StatusInternalServerError,
 		},
+		"a refusal an inner http.TimeoutHandler forwards in time": {
+			produce: func(c *httpwire.Catalog, w http.ResponseWriter, r *http.Request) error {
+				inner(func(w http.ResponseWriter, r *http.Request) { c.WriteError(w, r, refusal()) }).ServeHTTP(w, r)
+				return nil
+			},
+			row: "archive.export", status: http.StatusForbidden, want: sent,
+		},
+		"a held refusal, then one a wrapper discards": {
+			produce: func(c *httpwire.Catalog, w http.ResponseWriter, r *http.Request) error {
+				c.WriteError(w, r, refusal())
+				c.WriteError(discardWriter{http.Header{}}, r, &httpwire.Error{Code: codeSignedOut, Message: "signed out"})
+				return nil
+			},
+			row: "auth.sso", status: http.StatusForbidden,
+			want: []refusalCall{{row: "auth.sso", code: codeNotOwned, message: "not yours", kind: httpwire.ShapeAnonymous}},
+		},
+		"a success, then a refusal, inside an inner http.TimeoutHandler": {
+			produce: func(c *httpwire.Catalog, w http.ResponseWriter, r *http.Request) error {
+				inner(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", "application/zip")
+					_, _ = w.Write([]byte("PK"))
+					c.WriteError(w, r, refusal())
+				}).ServeHTTP(w, r)
+				return nil
+			},
+			row: "archive.export", status: http.StatusInternalServerError,
+		},
+		"two refusals of one status inside an inner http.TimeoutHandler": {
+			produce: func(c *httpwire.Catalog, w http.ResponseWriter, r *http.Request) error {
+				inner(func(w http.ResponseWriter, r *http.Request) {
+					c.WriteError(w, r, refusal())
+					c.WriteError(w, r, refusal())
+				}).ServeHTTP(w, r)
+				return nil
+			},
+			row: "archive.export", status: http.StatusInternalServerError,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c, calls, rec := auditCase(t, session, notOwned)
@@ -366,9 +404,15 @@ func TestTheAuditorIsHandedTheRefusalTheWriterSends(t *testing.T) {
 			if rec.Code != tc.status || !slices.EqualFunc(*calls, tc.want, equalCall) {
 				t.Errorf("answered %d %s; Refused saw %+v, want %+v", rec.Code, rec.Body, *calls, tc.want)
 			}
+			if got := rec.Result().Header["Httpwire-Refusal"]; got != nil {
+				t.Errorf("the answer carries the refusal's mark %q", got)
+			}
 		})
 	}
 }
+
+// inner is h behind an http.TimeoutHandler whose deadline it meets.
+func inner(h http.HandlerFunc) http.Handler { return http.TimeoutHandler(h, time.Minute, "timed out") }
 
 // A hold's refusal reaches the auditor. An auditor that panics is logged
 // by the panic's type only, and the refusal still goes out: the hold runs

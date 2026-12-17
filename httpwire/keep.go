@@ -49,8 +49,8 @@ type answerBuffer struct {
 	ctx     context.Context
 	run     *keyedRun
 	header  http.Header
-	code    errcode.Code // the code of a refusal the catalog wrote
-	refusal *owedRefusal // the RefusalAuditor's, for the refusal the catalog wrote
+	code    errcode.Code // the code of the refusal the answer is
+	refusal *owedRefusal // the RefusalAuditor's record of the refusal the answer is
 	body    bytes.Buffer
 	status  int
 	limit   int
@@ -65,22 +65,31 @@ func newAnswerBuffer(ctx context.Context, run *keyedRun) *answerBuffer {
 
 func (b *answerBuffer) Header() http.Header { return b.header }
 
+// WriteHeader takes off the mark of the refusal the header names, if any,
+// as the row's writer does: one that arrives with the answer's first final
+// status as its own is the answer, whose code and auditor record
+// settlement reads, and any other fails the capture, so its answer is
+// never kept.
 func (b *answerBuffer) WriteHeader(code int) {
-	if b.status == 0 && code >= http.StatusOK {
-		b.status = code
+	f, refused := markIn(b.ctx).unmark(b.header)
+	switch {
+	case refused && (b.status != 0 || f.poison || f.status != code):
+		b.failed = true
+	case b.status == 0 && code >= http.StatusOK:
+		b.status, b.code, b.refusal = code, f.code, f.owed
 	}
 }
 
 func (b *answerBuffer) Write(p []byte) (int, error) {
+	if b.status == 0 || marked(b.header) {
+		b.WriteHeader(http.StatusOK)
+	}
 	switch {
 	case b.failed:
 		return 0, errCapture
 	case b.ctx.Err() != nil:
 		b.failed = true
 		return 0, b.ctx.Err()
-	}
-	if b.status == 0 {
-		b.status = http.StatusOK
 	}
 	if b.body.Len()+len(p) > b.limit {
 		b.failed, b.over = true, true
@@ -210,29 +219,6 @@ func (kr *keyedRun) owedFor(rec *KeptAnswer, buf *answerBuffer) *owedRefusal {
 		}
 	}
 	return nil
-}
-
-// bufferOf finds the answerBuffer under w through each wrapper's Unwrap.
-func bufferOf(w http.ResponseWriter) (*answerBuffer, bool) {
-	for w != nil {
-		if b, ok := w.(*answerBuffer); ok {
-			return b, true
-		}
-		u, ok := w.(interface{ Unwrap() http.ResponseWriter })
-		if !ok {
-			return nil, false
-		}
-		w = u.Unwrap()
-	}
-	return nil, false
-}
-
-// noteCode tells the answerBuffer under w the code of the refusal about to
-// be written, unless the answer has already started.
-func noteCode(w http.ResponseWriter, code errcode.Code) {
-	if b, ok := bufferOf(w); ok && b.status == 0 {
-		b.code = code
-	}
 }
 
 // writeKept writes a kept answer's status, kept headers and body, with

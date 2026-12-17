@@ -246,8 +246,8 @@ func (a *API) runClaim(w http.ResponseWriter, r *http.Request, kr *keyedRun, end
 		a.table.Catalog.WriteError(w, r, out.err)
 		return
 	}
-	if aw := rowWriter(w); aw != nil {
-		aw.refusal.Store(kr.owedFor(out.rec, buf))
+	if f := kr.owedFor(out.rec, buf); f != nil {
+		markOf(r).mark(w.Header(), markedRefusal{owed: f, code: out.rec.Code, status: out.rec.Status})
 	}
 	writeKept(w, out.rec, out.rec.Body)
 }

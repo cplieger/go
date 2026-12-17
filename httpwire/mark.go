@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"sync"
 
 	"github.com/cplieger/go/errcode"
@@ -24,12 +25,20 @@ const (
 )
 
 // handlerMark is a request's stage, one cell per request that ServeHTTP
-// installs before any check, so every derived request shares it.
+// installs before any check, so every derived request shares it. It holds
+// no writer: a refusal reaches the writer that answers only on the header
+// it is written with (markedRefusal).
 type handlerMark struct {
-	writer *wireWriter // the request's one writer
+	// row and ep are the routed request and its row, set once before the
+	// row's handler runs.
+	row *http.Request
+	ep  *Endpoint
 	// admitted is the scope the request runs under once admitted, for the
 	// guard's RefusalAuditor.
 	admitted *scope
+	// refusals are the refusals WriteError wrote for the request, each
+	// named on its answer's header by its position plus one.
+	refusals []markedRefusal
 	// person is the code RequirePerson refused with, which the row's
 	// handler answers before any effect.
 	person errcode.Code
@@ -58,6 +67,27 @@ func markOf(r *http.Request) *handlerMark {
 func markIn(ctx context.Context) *handlerMark {
 	m, _ := ctx.Value(markKey{}).(*handlerMark)
 	return m
+}
+
+// routed records r, the request routed to ep, before the row's handler
+// runs.
+func (m *handlerMark) routed(r *http.Request, ep *Endpoint) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.row, m.ep = r, ep
+	m.mu.Unlock()
+}
+
+// route is the routed request and its row, nil for both before routing.
+func (m *handlerMark) route() (*http.Request, *Endpoint) {
+	if m == nil {
+		return nil, nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.row, m.ep
 }
 
 func (m *handlerMark) set(s markStage) {
@@ -153,7 +183,8 @@ func (m *handlerMark) admit(s *scope) {
 }
 
 // owedRefusal is a refusal the guard's RefusalAuditor is handed when the
-// answer that carries it is sent, and never when that answer is replaced.
+// answer that carries it is sent, and never when that answer is replaced
+// or a wrapper discards it.
 type owedRefusal struct {
 	auditor RefusalAuditor
 	api     *API
@@ -188,7 +219,7 @@ func (m *handlerMark) owed(r *http.Request, status int, code errcode.Code, e *Er
 // context under the admitted scope. The row's name stands for the target,
 // so no URL, host, header, TLS state, body, trailer or form rides along,
 // and a credential r carries in any of them never reaches the auditor.
-// Its context reaches neither the run's KeepAnswer nor the row's writer,
+// Its context reaches neither the run's KeepAnswer nor the row's mark,
 // since the auditor is no handler.
 func auditRequest(s *scope, r *http.Request) *http.Request {
 	ctx := context.WithValue(r.Context(), scopeKey{}, s)
@@ -225,21 +256,70 @@ func clonePtr[T any](p *T) *T {
 	return &v
 }
 
-// owe leaves f, the refusal of the answer WriteError is about to write
-// through w, for the send that answers it: on the answerBuffer under w,
-// whose settlement picks the answer sent, else on the row's writer aw,
-// whose send hands it only to an answer of f's status. A nil f clears what
-// an answer this one replaces left.
-func owe(w http.ResponseWriter, aw *wireWriter, f *owedRefusal) {
-	if b, ok := bufferOf(w); ok {
-		if b.status == 0 {
-			b.refusal = f
-		}
+// refusalMark is the header key that names, on the header a refusal is
+// written with, the markedRefusal it is. httpwire's writers take it off
+// before the answer's headers go out, so it never reaches a client.
+const refusalMark = "Httpwire-Refusal"
+
+// markedRefusal is one refusal WriteError wrote: its status and code, and
+// the auditor's record (nil when none is owed). A poisoned one stands for
+// an answer that holds two refusals.
+type markedRefusal struct {
+	owed   *owedRefusal
+	code   errcode.Code
+	status int
+	poison bool
+}
+
+// mark names f on h, the header of the writer WriteError writes f
+// through, so the httpwire writer that takes the answer's final status
+// knows the refusal by the header that arrives with it, on its own
+// goroutine, past any wrapper that forwards its fields: http.TimeoutHandler
+// and httpserver.RouteTimeout copy them when the handler returned in time,
+// and never after giving up on it. A refusal written over one h already
+// names is the answer's second, so h then names a poisoned one.
+func (m *handlerMark) mark(h http.Header, f markedRefusal) {
+	if m == nil {
 		return
 	}
-	if aw != nil {
-		aw.refusal.Store(f)
+	if _, ok := h[refusalMark]; ok {
+		f = markedRefusal{poison: true}
 	}
+	m.mu.Lock()
+	m.refusals = append(m.refusals, f)
+	token := strconv.Itoa(len(m.refusals))
+	m.mu.Unlock()
+	h[refusalMark] = []string{token}
+}
+
+// unmark takes the mark off h, the header an answer's final status arrives
+// with, answering the refusal it names; a mark that names none of m's is
+// no refusal.
+func (m *handlerMark) unmark(h http.Header) (markedRefusal, bool) {
+	vs, ok := h[refusalMark]
+	if !ok {
+		return markedRefusal{}, false
+	}
+	delete(h, refusalMark)
+	if m == nil || len(vs) != 1 {
+		return markedRefusal{}, false
+	}
+	n, err := strconv.Atoi(vs[0])
+	if err != nil {
+		return markedRefusal{}, false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if n < 1 || n > len(m.refusals) {
+		return markedRefusal{}, false
+	}
+	return m.refusals[n-1], true
+}
+
+// marked reports whether h names a refusal, unread.
+func marked(h http.Header) bool {
+	_, ok := h[refusalMark]
+	return ok
 }
 
 // hand gives f to the auditor, just before its answer is sent. A panic

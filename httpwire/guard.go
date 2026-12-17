@@ -54,10 +54,11 @@ type PersonGuard interface {
 // after admission that neither Admit nor PersonGuard.Person returned: a
 // binding's own *Error, such as a job another caller owns, a hold's, and
 // the binder's person_required for a key. An answer the writer replaces
-// before it is sent, and one a Keyed run prepared but did not send, are
-// not handed; a replay of a kept refusal answers the same request again
-// and is not handed again. The gates' and Admit's refusals come before
-// admission and are the request log's and the guard's own.
+// before it is sent, one a wrapper inside the row discards, and one a
+// Keyed run prepared but did not send, are not handed; a replay of a kept
+// refusal answers the same request again and is not handed again. The
+// gates' and Admit's refusals come before admission and are the request
+// log's and the guard's own.
 type RefusalAuditor interface {
 	// Refused records e, the refusal about to answer r on row. r holds
 	// only the request's method, its socket peer's address (RemoteAddr,
@@ -69,7 +70,7 @@ type RefusalAuditor interface {
 	// handler's, its values included (among them the request id
 	// httpserver read from X-Request-Id), and holds the admitted principal
 	// (PrincipalOf answers Anonymous() on a Public row), but it reaches
-	// neither KeepAnswer nor the row's writer. e is a copy the auditor may
+	// neither KeepAnswer nor the row's mark. e is a copy the auditor may
 	// edit, its Detail shared and read only. Record e's code, the row and
 	// the principal, never e's Message, field paths or Upstream as
 	// written: they can hold what the request or another service sent. A

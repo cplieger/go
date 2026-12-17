@@ -348,11 +348,18 @@ func TestAStreamReadsAFieldUnderAnySpelling(t *testing.T) {
 
 // A producer an inner http.TimeoutHandler gave up on, which then refuses
 // through WriteError, leaves the row's answer as the wrapper sent it:
-// WriteError returns normally and touches nothing of the row's writer
-// from the producer's goroutine, a later status of another code the row
-// writes does not take that refusal for its own, and a client reads the
-// wrapper's 503.
+// WriteError returns normally, a later status the row writes, of the
+// refusal's own code or another, is no refusal, and a client reads the
+// wrapper's 503. TestARefusalReachesNoWriterButThroughTheMark holds that
+// the refusal touches nothing of the row's writer from the producer's
+// goroutine, which this ordered run cannot show.
 func TestARefusalAfterAnInnerTimeoutStaysInTheWrapper(t *testing.T) {
+	for name, later := range map[string]int{"another code": http.StatusServiceUnavailable, "the refusal's own code": http.StatusInternalServerError} {
+		t.Run(name, func(t *testing.T) { refuseAfterInnerTimeout(t, later) })
+	}
+}
+
+func refuseAfterInnerTimeout(t *testing.T, later int) {
 	gaveUp, refused := make(chan struct{}), make(chan bool, 1)
 	c := newCase(t)
 	cat := c.tb.Catalog
@@ -370,7 +377,7 @@ func TestARefusalAfterAnInnerTimeoutStaysInTheWrapper(t *testing.T) {
 		if !<-refused {
 			t.Error("WriteError did not return to the producer the wrapper gave up on")
 		}
-		w.WriteHeader(http.StatusServiceUnavailable)
+		w.WriteHeader(later)
 	}))
 	srv, cl := serveOver(t, c.mustBuild(t))
 	if status, body, err := post(t, cl, srv.URL+"/api/archive"); err != nil || status != http.StatusServiceUnavailable || string(body) != "timed out" {

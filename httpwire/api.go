@@ -107,8 +107,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer func() { caller.Pattern = pattern }()
 	r, id := requestIDOf(r)
 	r = withMark(r)
-	cw := &wireWriter{w: w, hint: &hintCell{}, version: a.version, link: a.link, id: id}
-	markOf(r).writer = cw
+	cw := &wireWriter{w: w, hint: &hintCell{}, mark: markOf(r), version: a.version, link: a.link, id: id}
 	cw.log = func(msg string) { a.log().ErrorContext(r.Context(), msg) }
 	w = cw
 	r = r.WithContext(context.WithValue(r.Context(), hintKey{}, cw.hint))
@@ -468,7 +467,7 @@ func (a *API) runOwn(aw *wireWriter, r *http.Request, b *Binding) {
 // cap, whatever it returned, while nothing of its answer went out, else
 // aborts; it reports false for one that did not.
 func answerOverCap(aw *wireWriter) bool {
-	if aw.body == nil || !aw.body.over || aw.dropped {
+	if aw.body == nil || !aw.body.over.Load() || aw.dropped {
 		return false
 	}
 	if aw.sent {
@@ -483,7 +482,7 @@ func answerOverCap(aw *wireWriter) bool {
 func (a *API) runJSON(w http.ResponseWriter, r *http.Request, ep *Endpoint, b *Binding, d *decoded) {
 	run := func(w http.ResponseWriter, r *http.Request) {
 		rep, err := b.run(r.Context(), d)
-		if c, ok := d.upload.(*cappedBody); ok && c.over && err != nil {
+		if c, ok := d.upload.(*cappedBody); ok && c.over.Load() && err != nil {
 			a.table.Catalog.WriteError(w, r, overCap(c.limit))
 			return
 		}

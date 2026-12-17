@@ -424,9 +424,10 @@ func checkLine(s string) error {
 	return nil
 }
 
-// msgLateRefusal is the log line of a refusal written after its row's
-// answer took its final status.
-const msgLateRefusal = "httpwire: a handler wrote a refusal after its answer started"
+// msgLateRefusal is the log line of a refusal that reached its row's
+// writer after the answer took its final status, with another status, or
+// in one answer with another refusal.
+const msgLateRefusal = "httpwire: a handler wrote a refusal into an answer it is not the whole of"
 
 // WriteError answers e as the error envelope at its code's status. It
 // takes w's header over (takeOver): every spelling of each field w holds
@@ -441,52 +442,42 @@ const msgLateRefusal = "httpwire: a handler wrote a refusal after its answer sta
 // WriteError returns is the caller's own write. X-Request-Id is the
 // request's id, else the one valid id w holds under any spelling, else a
 // fresh one, as it is when w holds two valid ids that differ. What breaks
-// the wire rules is answered internal_error, logged. Inside an API the
-// row's writer, found through w or r's mark (pass the row's request behind
-// a writer with no Unwrap), judges the stage as it sees the answer and
-// names the request id: a code saying nothing ran, written after an unkeyed
-// handler ran, answers internal_error, but for RequirePerson's refusal and
-// a PreLookup code a GET row lists in its own Codes; a refusal written
-// after the row's writer took the answer's final status answers
-// internal_error in its place while that writer has sent nothing of it, and
-// aborts the answer once it has, whatever a wrapper beneath holds. A writer
-// with no Unwrap passes what WriteError writes on to the row's writer,
-// which judges it as it arrives: WriteError reads and writes nothing of
-// that writer's but its fixed row and its RefusalAuditor's handoff, since
-// such a wrapper can run the handler on a goroutine of its own and give up
-// on it, as http.TimeoutHandler does. A wrapper that buffers the answer in
+// the wire rules is answered internal_error, logged. r may be nil.
+//
+// Inside an API, WriteError reads the row from the request's mark, found
+// through the API's writer w is or unwraps to, else through r (pass the
+// row's request behind a writer with no Unwrap), and touches no writer but
+// w. A code saying nothing ran, written after an unkeyed handler ran,
+// answers internal_error, but for RequirePerson's refusal and a PreLookup
+// code a GET row lists in its own Codes. WriteError names the refusal on
+// w's header, and the API's writer judges it on its own goroutine when
+// that header arrives with a final status, past any wrapper that forwards
+// the fields, also one that runs the handler on a goroutine of its own and
+// gives up on it, as http.TimeoutHandler does: a refusal that arrives
+// after the answer's final status, with another status, or in one answer
+// with another refusal answers internal_error in its place while that
+// writer has sent nothing of it, and aborts the answer once it has, and one
+// a wrapper discards changes nothing. A wrapper that buffers the answer in
 // a map of its own, such as http.TimeoutHandler or httpserver.RouteTimeout
 // inside the row, copies the fields that map holds into the row's when it
 // sends, and none it deleted: a Content-Length set on the row's writer
-// before such a refusal stays and frames the refusal, which then answers
+// before such a refusal stays and frames it, which then answers
 // internal_error while nothing went out, or aborts once bytes did, unless
 // its length is the envelope's, so set no framing field outside a wrapper
 // a refusal passes through. The guard's RefusalAuditor, when it is one, is
-// handed a
-// 401 or 403 written after admission under e's own code, other than one
-// its PersonGuard returned, as that answer is sent, and never when the
-// answer is replaced. r may be nil.
+// handed a 401 or 403 written after admission under e's own code, other
+// than one its PersonGuard returned, as that answer is sent, and never
+// when the answer is replaced or a wrapper discards it.
 func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
-	aw, viaMark := rowOf(w, r)
-	if aw != nil && !viaMark && aw.started() {
-		aw.a.failRow(aw, msgLateRefusal)
-		return
-	}
-	// The row's request holds the mark and the id; the caller's r, which may
-	// carry the Guard's admitted values, keeps the log lines.
-	row := r
-	if aw != nil && aw.r != nil {
-		row = aw.r
-		r = cmp.Or(r, aw.r)
-	}
+	m := markFor(w, r)
+	// The row's request holds the id; the caller's r, which may carry the
+	// Guard's admitted values, keeps the log lines.
+	row, ep := m.route()
+	r = cmp.Or(r, row)
+	row = cmp.Or(row, r)
 	h := w.Header()
 	takeOver(h)
-	var ep *Endpoint
-	if aw != nil {
-		ep = aw.ep
-	}
 	env, status := c.envelope(r, ep, e)
-	m := markOf(row)
 	switch {
 	case m.mayHaveRun(c, env.Code):
 		logError(r, "httpwire: a row whose handler ran answered a code saying nothing ran, answered internal_error", "code", env.Code)
@@ -496,9 +487,8 @@ func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 	}
 	env.RequestID = requestID(row, h)
 	status = c.fit(r, &env, status)
-	owe(w, aw, m.owed(r, status, env.Code, e))
+	m.mark(h, markedRefusal{owed: m.owed(r, status, env.Code, e), code: env.Code, status: status})
 	logCode(row, env.Code)
-	noteCode(w, env.Code)
 	fs := []fieldValue{{headerContentType, mediaJSON}, {headerContentTypeOptions, nosniff}, {httpserver.HeaderRequestID, env.RequestID}, {"Cache-Control", "no-store"}}
 	if env.RetryAfterMS > 0 {
 		fs = append(fs, fieldValue{headerRetryAfter, strconv.FormatInt((env.RetryAfterMS+999)/1000, 10)})
@@ -507,23 +497,16 @@ func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 	// Outside an API no row writer sends the answer, so its trailers go
 	// here, as the row writer drops them.
 	dropTrailers(h)
-	if viaMark {
-		aw.late.Store(int64(status))
-	}
 	httpserver.WriteJSONStatus(w, status, env)
 }
 
-// rowOf finds the row's writer a refusal written through w answers for:
-// the one w is or unwraps to, else, behind a writer with no Unwrap, the
-// one r's mark names, reported viaMark when that writer serves a row.
-func rowOf(w http.ResponseWriter, r *http.Request) (aw *wireWriter, viaMark bool) {
-	if row := rowWriter(w); row != nil {
-		return row, false
+// markFor is the mark of the request a refusal written through w for r
+// answers: the one the API's writer w is or unwraps to holds, else r's.
+func markFor(w http.ResponseWriter, r *http.Request) *handlerMark {
+	if aw := rowWriter(w); aw != nil {
+		return aw.mark
 	}
-	if m := markOf(r); m != nil && m.writer != nil {
-		return m.writer, m.writer.ep != nil
-	}
-	return nil, false
+	return markOf(r)
 }
 
 // logCode puts a refusal's code on the access line httpserver's Logging
