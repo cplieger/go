@@ -54,7 +54,7 @@ A lock, queue or slot file failure is an `*Error`. Its message names the operati
 
 The lock is a `flock(2)` on `cycle.lock` in the directory, so the kernel releases it when the holding process dies. A crashed run never blocks the scheduler, and the next run to start clears a queue counter left by a crash.
 
-A panic in the job or the gate releases the lock before it reaches your code, and every request not yet run stays queued. A panic or a queue file failure can leave requests queued with no run in flight. The next call that runs covers them. `Pending` reports the queued request count, and `ReadHolder` on `ExclusiveLockName` reports when the current cycle started.
+A panic in the job releases the lock before it reaches your code, and every request not yet run stays queued. A panic or a queue file failure can leave requests queued with no run in flight. The next call that runs covers them. `Pending` reports the queued request count, and `ReadHolder` on `ExclusiveLockName` reports when the current cycle started.
 
 The directory must exist. Both files stay in it for good, because deleting a locked file would let a second opener lock a different file. The same symlink caution as `TryLock` applies to the directory.
 
@@ -63,7 +63,7 @@ The directory must exist. Both files stay in it for good, because deleting a loc
 Three rules are deliberate. A deferred request stays in the counter for the next run. Only a crash or an I/O failure that tears the counter write can drop it, and the next scheduled run then covers that demand.
 
 - A failed run does not stop queued demand. Each queued request is owed a run, succeed or fail, up to the rerun cap below.
-- `WithGate(func() bool)` puts your shutdown signal, such as a check of the shutdown context's `Err`, in front of every run start. A closed gate makes a first run return `OutcomeGated` and adds no request, and queued demand behind it is deferred. A run in flight is never interrupted. The gate is read once as each run start is decided, inside the counter file's lock and after any wait for it. It must return at once, and must not use the directory's files through any `Exclusive` or `SlotFile`, or it waits on its own lock. Requests still queue while it is closed.
+- `WithGate(done)` puts your shutdown signal, such as the shutdown context's `Done` channel, in front of every run start. Once `done` is closed, a first run returns `OutcomeGated` and adds no request, and queued demand behind it is deferred. A run in flight is never interrupted. The gate is read once as each run start is decided, inside the counter file's lock and after any wait for it, so a shutdown that begins while a runner waits for the counter still stops that start. A closed gate stays closed. Requests still queue while it is closed.
 - One holder runs at most 8 queued reruns per acquisition. Past that cap it stops and defers the rest, so a constant stream of triggers cannot hold one runner forever.
 
 ## Log lines

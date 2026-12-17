@@ -103,16 +103,16 @@ func WithQueueCapacity(n int) ExclusiveOption {
 	return func(e *Exclusive) { e.capacity = max(n, 1) }
 }
 
-// WithGate installs a gate read once as each start is decided: on
-// acquisition and before each queued rerun. It runs inside the counter
-// file's lock, so it must return at once and must not use the directory's
-// files through any Exclusive or SlotFile, which would deadlock. False skips
-// an initial run (OutcomeGated, adding no request) and defers queued demand;
-// a start already decided goes ahead. Wire it to the shutdown signal,
-// typically the shutdown context's Err. Requests still queue while it is
-// closed: the gate decides what runs, not what queues.
-func WithGate(gate func() bool) ExclusiveOption {
-	return func(e *Exclusive) { e.gate = gate }
+// WithGate installs a gate that closes when done is closed, typically the
+// shutdown context's Done channel; a nil channel never closes. It is read
+// once as each start is decided, inside the counter file's lock and after
+// any wait for it: on acquisition and before each queued rerun. A closed
+// gate skips an initial run (OutcomeGated, adding no request) and defers
+// queued demand; a start already decided goes ahead. A closed gate stays
+// closed. Requests still queue while it is closed: the gate decides what
+// runs, not what queues.
+func WithGate(done <-chan struct{}) ExclusiveOption {
+	return func(e *Exclusive) { e.gate = done }
 }
 
 // Exclusive coordinates cycle runs across processes so at most one runs at a
@@ -125,7 +125,7 @@ func WithGate(gate func() bool) ExclusiveOption {
 // untrusted local users cannot write, per TryLock's symlink caveat.
 type Exclusive struct {
 	logger   *slog.Logger
-	gate     func() bool
+	gate     <-chan struct{}
 	dir      string
 	capacity int
 }
@@ -149,9 +149,15 @@ func WithLogger(l *slog.Logger) ExclusiveOption {
 	return func(e *Exclusive) { e.logger = l }
 }
 
-// gateOpen reports whether a run may start; a nil gate is always open.
+// gateOpen reports whether a run may start: the gate is open until its
+// channel is closed.
 func (e *Exclusive) gateOpen() bool {
-	return e.gate == nil || e.gate()
+	select {
+	case <-e.gate:
+		return false
+	default:
+		return true
+	}
 }
 
 // queueCapacity resolves the effective rerun-queue capacity at call time: the
@@ -186,8 +192,8 @@ func (e *Exclusive) tryLock() (*Lock, bool, error) {
 // be met by a run that starts after it arrived. Queued and Discarded are
 // success for the requester (log and exit 0). The error joins the job's own
 // across reruns with any lock or counter failure. Every queued request is owed
-// a run, succeed or fail, up to the rerun cap. A panic in job or the gate
-// releases the cycle lock and propagates; requests not yet run stay queued.
+// a run, succeed or fail, up to the rerun cap. A panic in job releases the
+// cycle lock and propagates; requests not yet run stay queued.
 func (e *Exclusive) Run(job func() error) (Outcome, error) {
 	return e.run(job, true)
 }
@@ -268,24 +274,18 @@ func (e *Exclusive) acquire(queue bool) (lock *Lock, cleared int, out Outcome, e
 }
 
 // decide is acquire's decision on counter n, or on the lock alone when n is
-// negative, and answers the counter to store. A lock it takes is released
-// again unless the run goes ahead, also when the gate panics.
+// negative, and answers the counter to store. A lock it takes at a closed
+// gate is released again.
 func (e *Exclusive) decide(d *entry, queue bool, n int) int {
 	d.decided, d.count = true, n
 	l, ok, err := e.tryLock()
 	switch {
 	case err != nil:
 		d.lockErr = err
+	case ok && !e.gateOpen():
+		l.Unlock()
+		d.out = OutcomeGated
 	case ok:
-		defer func() {
-			if d.lock == nil {
-				l.Unlock()
-			}
-		}()
-		if !e.gateOpen() {
-			d.out = OutcomeGated
-			return n
-		}
 		d.lock = l
 		return 0
 	case !queue:
@@ -314,7 +314,7 @@ func (h *holding) release() {
 // runHolding runs job under lock, then one queued rerun at a time while the
 // gate is open and the rerun budget lasts, each taken in the transaction that
 // would otherwise release the lock (see next). It releases the lock, also
-// when the job, the gate or a log handler panics. Errors are joined; the
+// when the job or a log handler panics. Errors are joined; the
 // Outcome reflects what actually ran.
 func (e *Exclusive) runHolding(lock *Lock, cleared int, job func() error) (Outcome, error) {
 	h := &holding{lock: lock}
@@ -345,18 +345,12 @@ func (e *Exclusive) runHolding(lock *Lock, cleared int, job func() error) (Outco
 // releases the cycle lock. A requester checks the lock and records its
 // request inside the same transaction (see acquire), so it either lands
 // before this check or finds the lock free. Demand left at a closed gate or
-// at the budget is logged once and waits for the next run. A gate panic
-// also releases the lock inside the transaction. A counter failure ends the
-// call, and runHolding releases the lock.
+// at the budget is logged once and waits for the next run. A counter
+// failure ends the call, and runHolding releases the lock.
 func (e *Exclusive) next(h *holding, mayRerun bool) (again bool, err error) {
 	var deferred int
 	var gated bool
 	_, err = e.mutateQueue(func(n int) int {
-		defer func() {
-			if !again {
-				h.release()
-			}
-		}()
 		switch {
 		case n == 0:
 		case !mayRerun:
@@ -367,6 +361,7 @@ func (e *Exclusive) next(h *holding, mayRerun bool) (again bool, err error) {
 			again = true
 			return n - 1
 		}
+		h.release()
 		return n
 	})
 	if err != nil {
@@ -386,7 +381,7 @@ func (e *Exclusive) next(h *holding, mayRerun bool) (again bool, err error) {
 // mutateQueue applies fn to the queued-request counter and returns the count
 // fn saw. The counter rides SlotFile's flock'd read-modify-write transaction,
 // so a blocking lock keeps requesters effectively non-blocking (the critical
-// section is a lock probe, the gate and one short write) while making the
+// section is a lock probe, a gate read and one short write) while making the
 // counter race-free across processes. Torn or garbage content (a crash mid-write) parses as zero,
 // which self-heals: the worst case is dropped rerun demand that the next
 // scheduled run satisfies.
