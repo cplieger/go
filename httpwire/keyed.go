@@ -247,7 +247,7 @@ func (a *API) runClaim(w http.ResponseWriter, r *http.Request, kr *keyedRun, end
 		return
 	}
 	if aw := rowWriter(w); aw != nil {
-		aw.refusal = kr.owedFor(out.rec, buf)
+		aw.refusal.Store(kr.owedFor(out.rec, buf))
 	}
 	writeKept(w, out.rec, out.rec.Body)
 }

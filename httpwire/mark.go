@@ -80,12 +80,13 @@ func markRan(r *http.Request) { markOf(r).set(stageRan) }
 // strip answers a copy of r whose header and trailers hold every field
 // under its canonical key alone (package field), so the binder and the
 // handler read one field the same way, with these fields cleared from both:
-// every Cookie line, Authorization, Proxy-Authorization, each table header
-// scheme's header, and a form or replayable body a middleware left, so the
-// handler reads identity from PrincipalOf. Every cookie goes, not only the schemes':
-// apps on one host share cookies across ports (RFC 6265 section 8.5). The
-// rest stays, the connection's TLS state included. The guard admitted r
-// as it was sent, in the spelling the gate in front checked.
+// every Cookie line, Authorization, Proxy-Authorization and each table
+// header scheme's header. The copy also drops a form or a replayable body
+// a middleware left, so the handler reads identity from PrincipalOf. Every
+// cookie goes, not only the schemes': apps on one host share cookies across
+// ports (RFC 6265 section 8.5). The rest stays, the connection's TLS state
+// included. The guard admitted r as it reached the API, after any
+// middleware in front, in the spelling the gate in front checked.
 func (a *API) strip(r *http.Request) *http.Request {
 	r = r.Clone(r.Context())
 	field.Canonicalize(r.Header)
@@ -226,8 +227,9 @@ func clonePtr[T any](p *T) *T {
 
 // owe leaves f, the refusal of the answer WriteError is about to write
 // through w, for the send that answers it: on the answerBuffer under w,
-// whose settlement picks the answer sent, else on the row's writer aw. A
-// nil f clears what an answer this one replaces left.
+// whose settlement picks the answer sent, else on the row's writer aw,
+// whose send hands it only to an answer of f's status. A nil f clears what
+// an answer this one replaces left.
 func owe(w http.ResponseWriter, aw *wireWriter, f *owedRefusal) {
 	if b, ok := bufferOf(w); ok {
 		if b.status == 0 {
@@ -235,8 +237,8 @@ func owe(w http.ResponseWriter, aw *wireWriter, f *owedRefusal) {
 		}
 		return
 	}
-	if aw != nil && !aw.dropped {
-		aw.refusal = f
+	if aw != nil {
+		aw.refusal.Store(f)
 	}
 }
 

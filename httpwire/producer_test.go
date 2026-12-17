@@ -151,11 +151,10 @@ func TestNoProducerReachesTheConnection(t *testing.T) {
 	}
 }
 
-// The writer owns its headers in any ASCII case and refuses them as
-// trailers: a lowercase map key the app's middleware or a handler sets
-// never goes beside the stamped field, and no owned field is declared or
-// sent as a trailer. A key folding to one only outside ASCII names no
-// field and stays as set.
+// The writer owns its headers in any ASCII case: a lowercase map key the
+// app's middleware or a handler sets never goes beside the stamped field,
+// and no field goes out as a trailer. A key folding to one only outside
+// ASCII names no field and stays as set.
 func TestOwnedHeadersMatchInAnyCase(t *testing.T) {
 	api, _ := producerAPI(t, nil, func(w http.ResponseWriter, _ *http.Request) {
 		h := w.Header()
@@ -187,9 +186,8 @@ func TestOwnedHeadersMatchInAnyCase(t *testing.T) {
 	if got := res.Header["Wire-Verſion"]; !slices.Equal(got, []string{"lookalike"}) {
 		t.Errorf("the lookalike key holds %q, want it as the handler set it", got)
 	}
-	tr := res.Trailer
-	if tr.Get("Wire-Version") != "" || tr.Get("X-Request-Id") != "" || tr.Get("X-Kept") != "yes" {
-		t.Errorf("trailers %v, want X-Kept only", tr)
+	if len(res.Trailer) != 0 {
+		t.Errorf("trailers %v, want none", res.Trailer)
 	}
 }
 

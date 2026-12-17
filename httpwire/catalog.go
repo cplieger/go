@@ -424,6 +424,10 @@ func checkLine(s string) error {
 	return nil
 }
 
+// msgLateRefusal is the log line of a refusal written after its row's
+// answer took its final status.
+const msgLateRefusal = "httpwire: a handler wrote a refusal after its answer started"
+
 // WriteError answers e as the error envelope at its code's status. It
 // takes w's header over (takeOver): every spelling of each field w holds
 // is merged into its canonical key, and no Content-Length or
@@ -432,9 +436,8 @@ func checkLine(s string) error {
 // X-Request-Id and Cache-Control (no-store), and Retry-After when the
 // envelope it writes gives a delay (the Spec's over e's), each to its
 // value alone (put); an inherited Retry-After stays when the envelope
-// gives none, and w's other headers stay. No trailer, declared or set,
-// names a field the envelope's header carries or a framing field
-// (Content-Length, Transfer-Encoding, Trailer). A field set after
+// gives none, and w's other headers stay. It sends no trailer: the Trailer
+// declaration and every key under http.TrailerPrefix go. A field set after
 // WriteError returns is the caller's own write. X-Request-Id is the
 // request's id, else the one valid id w holds under any spelling, else a
 // fresh one, as it is when w holds two valid ids that differ. What breaks
@@ -447,19 +450,31 @@ func checkLine(s string) error {
 // after the row's writer took the answer's final status answers
 // internal_error in its place while that writer has sent nothing of it, and
 // aborts the answer once it has, whatever a wrapper beneath holds. A writer
-// with no Unwrap passes what WriteError writes on to the row's writer. The
-// guard's RefusalAuditor, when it is one, is handed a 401 or 403 written
-// after admission under e's own code, other than one its PersonGuard
-// returned, as that answer is sent, and never when the answer is replaced.
-// r may be nil.
+// with no Unwrap passes what WriteError writes on to the row's writer,
+// which judges it as it arrives: WriteError reads and writes nothing of
+// that writer's but its fixed row and its RefusalAuditor's handoff, since
+// such a wrapper can run the handler on a goroutine of its own and give up
+// on it, as http.TimeoutHandler does. A wrapper that buffers the answer in
+// a map of its own, such as http.TimeoutHandler or httpserver.RouteTimeout
+// inside the row, copies the fields that map holds into the row's when it
+// sends, and none it deleted: a Content-Length set on the row's writer
+// before such a refusal stays, and the row's writer then answers
+// internal_error, so set no framing field outside a wrapper a refusal
+// passes through. The guard's RefusalAuditor, when it is one, is handed a
+// 401 or 403 written after admission under e's own code, other than one
+// its PersonGuard returned, as that answer is sent, and never when the
+// answer is replaced. r may be nil.
 func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 	aw := rowWriter(w)
-	if m := markOf(r); aw == nil && m != nil {
-		aw = m.writer
-	}
-	if aw != nil && aw.ep != nil && aw.status != 0 && !aw.dropped {
-		aw.a.failRow(aw, "httpwire: a handler wrote a refusal after its answer started")
+	switch m := markOf(r); {
+	case aw != nil && aw.ep != nil && aw.status != 0 && !aw.dropped:
+		aw.a.failRow(aw, msgLateRefusal)
 		return
+	case aw == nil && m != nil && m.writer != nil:
+		aw = m.writer
+		if aw.ep != nil {
+			aw.late.Store(true)
+		}
 	}
 	// The row's request holds the mark and the id; the caller's r, which may
 	// carry the Guard's admitted values, keeps the log lines.
@@ -493,9 +508,9 @@ func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 		fs = append(fs, fieldValue{headerRetryAfter, strconv.FormatInt((env.RetryAfterMS+999)/1000, 10)})
 	}
 	put(h, fs...)
-	// Outside an API no row writer sends the answer, so its fields go out
-	// once from here (unrepeat), as the row writer sends them.
-	unrepeat(h)
+	// Outside an API no row writer sends the answer, so its trailers go
+	// here, as the row writer drops them.
+	dropTrailers(h)
 	httpserver.WriteJSONStatus(w, status, env)
 }
 

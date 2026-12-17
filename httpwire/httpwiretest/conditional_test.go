@@ -19,7 +19,8 @@ import (
 // answered 304 with; bare304 leaves the ETag off a 304. lower reads
 // If-None-Match under any spelling and sets each field under its
 // lowercase key, as a handler writing the map directly does. second is a
-// second Content-Type a 200 adds, and etag2 a second ETag.
+// second Content-Type a 200 adds, and etag2 a second ETag a 200 and a 304
+// add. wildcard answers If-None-Match "*" with a 304 whatever the tag.
 type poster struct {
 	etag, media string
 	stale       string
@@ -29,6 +30,7 @@ type poster struct {
 	ignoreINM   bool
 	bare304     bool
 	lower       bool
+	wildcard    bool
 }
 
 func (p poster) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -43,9 +45,12 @@ func (p poster) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// IfNoneMatch takes the strong form of the current tag, as binder.md
 	// tells a Conditional handler.
-	if p.always304 || !p.ignoreINM && tag != "" && httpserver.IfNoneMatch(conditions, strings.TrimPrefix(tag, "W/")) {
+	if p.always304 || p.wildcard && inm == "*" || !p.ignoreINM && tag != "" && httpserver.IfNoneMatch(conditions, strings.TrimPrefix(tag, "W/")) {
 		if tag != "" && !p.bare304 {
 			set("ETag", tag)
+		}
+		if p.etag2 != "" {
+			w.Header().Add("ETag", p.etag2)
 		}
 		w.WriteHeader(http.StatusNotModified)
 		return
@@ -195,7 +200,11 @@ func TestContractFailsAConditionalRowOffItsRule(t *testing.T) {
 		"a 200 to the matching If-None-Match sent": {
 			p: poster{etag: `"v1"`, media: "image/webp", ignoreINM: true}, ifNoneMatch: `"v0", "v1"`, want: []string{`If-None-Match "v0", "v1"`, "matches", "want 304"},
 		},
-		"a 200 with two ETag values":               {p: poster{etag: `"v1"`, etag2: `"v2"`, media: "image/webp"}, want: []string{"2 ETag values"}},
+		"a 200 with two ETag values": {p: poster{etag: `"v1"`, etag2: `"v2"`, media: "image/webp"}, want: []string{"2 ETag values"}},
+		"a 304 beside a 200 with two ETag values": {
+			p: poster{etag: `"v1"`, etag2: `"v2"`, media: "image/webp"}, ifNoneMatch: `"v1"`, want: []string{"304", "2 ETag values"},
+		},
+		"a 304 to * beside a 200 with no ETag":     {p: poster{media: "image/webp", wildcard: true}, ifNoneMatch: "*", want: []string{"304", "no ETag"}},
 		"a 304 to a request with no If-None-Match": {p: poster{etag: `"v1"`, always304: true}, want: []string{"304", "no If-None-Match"}},
 		"a 200 of a type outside the set":          {p: poster{etag: `"v1"`, media: "image/png"}, want: []string{"Content-Type", "image/png"}},
 		"a 200 with two Content-Type values":       {p: poster{etag: `"v1"`, media: "image/webp", second: "image/jpeg"}, want: []string{"2 Content-Type values"}},

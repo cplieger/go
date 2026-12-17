@@ -1,4 +1,4 @@
-Every answer carries `Cache-Control: no-store`, refusals, replays and bodiless answers included, whatever a handler set.
+Every answer carries `Cache-Control: no-store`, refusals, replays and bodiless answers included, whatever a handler set; a stream carries `Cache-Control: no-store, no-transform`, so no compliant proxy transforms its events; one may still buffer them.
 
 A refusal that carries a wait carries `Retry-After` in whole seconds, rounded up; the envelope's `retry_after_ms` gives the exact wait. A code whose catalog entry has a delay always carries that one: 5 seconds for `store_unavailable`, `accounts_unavailable` and `sealing_key_unavailable`, 60 for `idempotency_store_full`.
 

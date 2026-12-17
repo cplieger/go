@@ -23,10 +23,18 @@ import (
 	"github.com/cplieger/go/httpwire"
 )
 
-// A field a write path owns is written through put alone, which clears
-// every spelling and trailer of it first: outside field.go, a Set, Add or
-// Del on any map but a request's own (r.Header, r.Trailer) may name only a
-// field no put call names, by a literal or a constant this check reads.
+// ownedFields are the fields a write path owns, as binder.md lists them.
+var ownedFields = []string{
+	"Wire-Version", "X-Request-Id", "Account-Hint", "Cache-Control", "Content-Type", "X-Content-Type-Options", "Location", "ETag",
+	"Content-Length", "Transfer-Encoding", "Retry-After", "Allow", "Upgrade", "Connection", "WWW-Authenticate", "Feed-Position",
+	"Content-Security-Policy",
+}
+
+// A field a write path owns is written through put alone, which merges
+// every spelling of it first: the put calls name exactly ownedFields, and
+// outside field.go, a Set, Add or Del, or an index assignment, on any map
+// but a request's own (r.Header, r.Trailer) may name only a field no put
+// call names, by a literal or a constant this check reads.
 func TestAnAnswerFieldIsWrittenThroughPut(t *testing.T) {
 	paths, err := filepath.Glob("*.go")
 	if err != nil {
@@ -55,7 +63,7 @@ func TestAnAnswerFieldIsWrittenThroughPut(t *testing.T) {
 			return http.CanonicalHeaderKey(s), ok
 		case *ast.SelectorExpr:
 			if x, ok := e.X.(*ast.Ident); ok && x.Name == "httpserver" && e.Sel.Name == "HeaderRequestID" {
-				return httpserver.HeaderRequestID, true
+				return http.CanonicalHeaderKey(httpserver.HeaderRequestID), true
 			}
 		}
 		return "", false
@@ -70,14 +78,28 @@ func TestAnAnswerFieldIsWrittenThroughPut(t *testing.T) {
 			}
 		}
 	}
-	if len(owned) == 0 {
-		t.Fatal("no put call names a field")
+	want := map[string]bool{}
+	for _, f := range ownedFields {
+		want[http.CanonicalHeaderKey(f)] = true
+	}
+	if !maps.Equal(owned, want) {
+		t.Errorf("the put calls name %q, want binder.md's owned fields %q", slices.Sorted(maps.Keys(owned)), ownedFields)
 	}
 	for _, f := range files {
 		if fset.Position(f.Pos()).Filename == "field.go" {
 			continue
 		}
 		ast.Inspect(f, func(n ast.Node) bool {
+			if as, ok := n.(*ast.AssignStmt); ok {
+				for _, lhs := range as.Lhs {
+					if ix, ok := lhs.(*ast.IndexExpr); ok && !requestMap(ix.X) {
+						if n, known := name(ix.Index); known && owned[n] {
+							t.Errorf("%s: an index assignment of %s, a field a put owns, outside put", fset.Position(ix.Pos()), n)
+						}
+					}
+				}
+				return true
+			}
 			call, ok := n.(*ast.CallExpr)
 			if !ok {
 				return true
@@ -95,6 +117,100 @@ func TestAnAnswerFieldIsWrittenThroughPut(t *testing.T) {
 			return true
 		})
 	}
+}
+
+// Each entry where httpwire meets an answer's header takes it over before
+// anything else reads or writes it: in ServeHTTP, WriteError and the
+// listener responder, the first call that uses the header is takeOver.
+func TestEachEntryTakesTheHeaderOverFirst(t *testing.T) {
+	fset := token.NewFileSet()
+	for file, fn := range map[string]string{"api.go": "ServeHTTP", "catalog.go": "WriteError", "responder.go": "ListenerResponder"} {
+		f, err := parser.ParseFile(fset, file, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var body ast.Node
+		for _, d := range f.Decls {
+			if fd, ok := d.(*ast.FuncDecl); ok && fd.Name.Name == fn {
+				body = fd.Body
+			}
+		}
+		if fn == "ListenerResponder" {
+			body = returnedFunc(body)
+		}
+		if body == nil {
+			t.Fatalf("%s: no %s to check", file, fn)
+		}
+		if got := firstHeaderUse(body); got != "takeOver" {
+			t.Errorf("%s: %s first uses the answer's header in %q, want takeOver", file, fn, got)
+		}
+	}
+}
+
+// returnedFunc is the body of the function literal n returns.
+func returnedFunc(n ast.Node) ast.Node {
+	var out ast.Node
+	ast.Inspect(n, func(n ast.Node) bool {
+		if ret, ok := n.(*ast.ReturnStmt); ok && len(ret.Results) == 1 {
+			if lit, ok := ret.Results[0].(*ast.FuncLit); ok {
+				out = lit.Body
+			}
+		}
+		return out == nil
+	})
+	return out
+}
+
+// firstHeaderUse names the first call in n, in source order, that uses an
+// answer's header: a call taking w.Header() or a variable assigned from
+// it, a method of either, or a bare Header call.
+func firstHeaderUse(n ast.Node) string {
+	isHeader := func(e ast.Expr) bool {
+		c, ok := e.(*ast.CallExpr)
+		if !ok || len(c.Args) != 0 {
+			return false
+		}
+		sel, ok := c.Fun.(*ast.SelectorExpr)
+		return ok && sel.Sel.Name == "Header"
+	}
+	vars := map[string]bool{}
+	uses := func(e ast.Expr) bool {
+		id, ok := e.(*ast.Ident)
+		return isHeader(e) || ok && vars[id.Name]
+	}
+	found := ""
+	ast.Inspect(n, func(n ast.Node) bool {
+		if found != "" {
+			return false
+		}
+		switch n := n.(type) {
+		case *ast.AssignStmt:
+			if len(n.Lhs) == 1 && len(n.Rhs) == 1 && isHeader(n.Rhs[0]) {
+				if id, ok := n.Lhs[0].(*ast.Ident); ok {
+					vars[id.Name] = true
+					return false
+				}
+			}
+		case *ast.CallExpr:
+			name := ""
+			switch fun := n.Fun.(type) {
+			case *ast.Ident:
+				name = fun.Name
+			case *ast.SelectorExpr:
+				name = fun.Sel.Name
+				if uses(fun.X) {
+					found = name
+					return false
+				}
+			}
+			if slices.ContainsFunc(n.Args, uses) || isHeader(n) {
+				found = name
+				return false
+			}
+		}
+		return true
+	})
+	return found
 }
 
 // stringConsts is each string constant files declare, by name.
@@ -177,16 +293,19 @@ func stale(name string) string {
 // inheriting is a middleware in front of h that leaves each of names and
 // both framing fields on the answer under spell, their canonical or their
 // lowercase key: a stale value, a trailer under http.TrailerPrefix, and a
-// Trailer declaration naming each of them.
+// Trailer declaration naming each of them. It also leaves X-Inherited, a
+// field no answer sends as a header, as a trailer and in the declaration
+// alone.
 func inheriting(h http.Handler, spell func(string) string, names []string) http.Handler {
 	names = append([]string{"Content-Length", "Transfer-Encoding"}, names...)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hd := w.Header()
-		declared := make([]string, len(names))
-		for i, n := range names {
+		hd[http.TrailerPrefix+spell("X-Inherited")] = []string{"stale!"}
+		declared := []string{spell("X-Inherited")}
+		for _, n := range names {
 			hd[spell(n)] = []string{stale(n)}
 			hd[http.TrailerPrefix+spell(n)] = []string{stale(n)}
-			declared[i] = spell(n)
+			declared = append(declared, spell(n))
 		}
 		hd[spell("Trailer")] = []string{strings.Join(declared, ", ")}
 		h.ServeHTTP(w, r)
@@ -202,7 +321,9 @@ const (
 // answerPath is one way an answer is written: the handler a server runs
 // behind inheriting, the request a client sends it (as HTTP/1.0 when
 // http10), how many times, and what each answer must be. fields holds each
-// field the path owns and what it must carry.
+// field the path owns and what it must carry; runs, when set, counts the
+// handler's runs across the rounds, and exact, when set, gives the values
+// a field must carry that only the API serve built knows.
 type answerPath struct {
 	serve   func(t *testing.T) http.Handler
 	request func(t *testing.T) *http.Request
@@ -211,6 +332,8 @@ type answerPath struct {
 	status  int
 	body    func(string) bool
 	fields  map[string]string
+	runs    func() int
+	exact   func(t *testing.T) map[string]string
 }
 
 func bodyIs(want string) func(string) bool { return func(b string) bool { return b == want } }
@@ -241,15 +364,26 @@ func answerPaths() map[string]answerPath {
 	raw := func(h http.HandlerFunc) func(*testing.T) http.Handler {
 		return func(t *testing.T) http.Handler { api, _ := producerAPI(t, nil, h); return api }
 	}
-	keyed := func(edit func(*keyedFixture)) func(*testing.T) http.Handler {
+	// keyed serves a fresh keyed fixture after edit, and counts row's runs
+	// on the one it served last.
+	keyed := func(row string, edit func(*keyedFixture)) (func(*testing.T) http.Handler, func() int) {
+		var kf *keyedFixture
 		return func(t *testing.T) http.Handler {
-			kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
+			kf = newKeyed(t, httpwire.IdempotencyOptions{}, nil)
 			if edit != nil {
 				edit(kf)
 			}
 			return kf.api
-		}
+		}, func() int { return kf.runsOf(row) }
 	}
+	keptServe, keptRuns := keyed("users.register", func(kf *keyedFixture) { kf.location, kf.etag = "/api/users/ada", `"u1"` })
+	plainServe, plainRuns := keyed("jobs.quick", nil)
+	refusedServe, refusedRuns := keyed("jobs.quick", func(kf *keyedFixture) {
+		kf.quick = func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
+			return jobAnswer{}, &httpwire.Error{Code: "queue_full", Message: "the queue is full", RetryAfter: 7 * time.Second}
+		}
+	})
+	var listener *httpwire.API
 	keyedRequest := func(target, body string) func(*testing.T) *http.Request {
 		return func(t *testing.T) *http.Request {
 			kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
@@ -331,21 +465,17 @@ func answerPaths() map[string]answerPath {
 			fields: with(stamped(refusal), map[string]string{"WWW-Authenticate": `Cookie realm="fixture"`, "Account-Hint": maybe}),
 		},
 		"a kept answer and its replay": {
-			serve: keyed(func(kf *keyedFixture) { kf.location, kf.etag = "/api/users/ada", `"u1"` }), request: keyedRequest("/api/users", `{"name":"ada"}`),
+			serve: keptServe, runs: keptRuns, request: keyedRequest("/api/users", `{"name":"ada"}`),
 			rounds: 2, status: http.StatusCreated, body: bodyHolds(`"ada"`),
 			fields: stamped(with(json, map[string]string{"Location": "/api/users/ada", "ETag": `"u1"`, "Retry-After": "", "Account-Hint": maybe})),
 		},
 		"a kept answer with no validator and its replay": {
-			serve: keyed(nil), request: keyedRequest("/api/jobs/quick", `{"kind":"a","size":1}`),
+			serve: plainServe, runs: plainRuns, request: keyedRequest("/api/jobs/quick", `{"kind":"a","size":1}`),
 			rounds: 2, status: http.StatusOK, body: bodyHolds(`"a-1"`),
 			fields: stamped(with(json, map[string]string{"Location": "", "ETag": "", "Retry-After": "", "Account-Hint": maybe})),
 		},
 		"a kept refusal and its replay": {
-			serve: keyed(func(kf *keyedFixture) {
-				kf.quick = func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
-					return jobAnswer{}, &httpwire.Error{Code: "queue_full", Message: "the queue is full", RetryAfter: 7 * time.Second}
-				}
-			}), request: keyedRequest("/api/jobs/quick", `{"kind":"a","size":1}`),
+			serve: refusedServe, runs: refusedRuns, request: keyedRequest("/api/jobs/quick", `{"kind":"a","size":1}`),
 			rounds: 2, status: http.StatusServiceUnavailable, body: bodyHolds(`"queue_full"`),
 			fields: stamped(with(refusal, map[string]string{"Retry-After": "7", "ETag": "", "Location": "", "Account-Hint": maybe})),
 		},
@@ -377,13 +507,31 @@ func answerPaths() map[string]answerPath {
 		},
 		"a listener refusal": {
 			serve: func(t *testing.T) http.Handler {
-				respond := documentAPI(t, "/b", documentDoc("/b")).Responder()
+				listener = documentAPI(t, "/b", documentDoc("/b"))
+				respond := listener.Responder()
 				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					respond(w, r, http.StatusTeapot, httpwire.CodeHostNotAllowed, "not served")
 				})
 			}, request: session(http.MethodGet, "/b/jobs", ""),
 			status: http.StatusForbidden, body: bodyHolds(`"host_not_allowed"`),
 			fields: with(refusal, map[string]string{"Wire-Version": once, "Account-Hint": ""}),
+			exact: func(t *testing.T) map[string]string {
+				return map[string]string{"Wire-Version": versionOf(t, listener, "/b")}
+			},
+		},
+		"a handler's refusal keeping its Allow and WWW-Authenticate": {
+			serve: func(t *testing.T) http.Handler {
+				c := newCase(t)
+				cat := c.tb.Catalog
+				c.binds["archive.export"] = bindHandler("archive.export", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Allow", "POST")
+					w.Header().Set("WWW-Authenticate", `Cookie realm="archive"`)
+					cat.WriteError(w, r, &httpwire.Error{Code: httpwire.CodeInternalError, Message: "failed"})
+				}))
+				return c.mustBuild(t)
+			}, request: session(http.MethodPost, "/api/archive", ""),
+			status: http.StatusInternalServerError, body: bodyHolds(`"internal_error"`),
+			fields: with(stamped(refusal), map[string]string{"Allow": "POST", "WWW-Authenticate": `Cookie realm="archive"`}),
 		},
 	}
 }
@@ -400,8 +548,9 @@ func with(base, more map[string]string) map[string]string {
 // listener responder) own its framing: whatever a middleware in front left
 // on each of them under its canonical or its lowercase key, as a header, a
 // trailer or a Trailer declaration, the answer a client reads carries each
-// field once with the path's value, or none, never as a trailer, and is
-// framed once by its own body.
+// field once with the path's value, or none, carries no trailer and no
+// Trailer declaration at all, and is framed once by its own body; a replay
+// round runs no handler.
 func TestEveryWritePathOwnsItsFields(t *testing.T) {
 	spellings := map[string]func(string) string{"canonical": http.CanonicalHeaderKey, "lowercase": strings.ToLower}
 	for name, p := range answerPaths() {
@@ -411,6 +560,9 @@ func TestEveryWritePathOwnsItsFields(t *testing.T) {
 				t.Cleanup(srv.Close)
 				for round := range max(p.rounds, 1) {
 					checkPathAnswer(t, round, p, srv)
+				}
+				if p.runs != nil && p.runs() != 1 {
+					t.Errorf("the handler ran %d times over %d rounds, want once", p.runs(), max(p.rounds, 1))
 				}
 			})
 		}
@@ -435,18 +587,19 @@ func checkPathAnswer(t *testing.T, round int, p answerPath, srv *httptest.Server
 	if bad := misframed(head); p.status == http.StatusNoContent && framing != nil || p.status != http.StatusNoContent && bad != "" {
 		t.Errorf("round %d: answered\n%s\nwant it framed once (a 204 by neither field): %s", round, head, bad)
 	}
-	declared := map[string]bool{}
-	for _, decl := range wireFields(head, "Trailer") {
-		for n := range strings.SplitSeq(decl, ",") {
-			declared[http.CanonicalHeaderKey(strings.TrimSpace(n))] = true
-		}
+	if decl := wireFields(head, "Trailer"); decl != nil || len(resp.Trailer) != 0 {
+		t.Errorf("round %d: answered the declaration %q and the trailers %q, want neither", round, decl, resp.Trailer)
 	}
-	for f, want := range p.fields {
+	fields := maps.Clone(p.fields)
+	if p.exact != nil {
+		maps.Copy(fields, p.exact(t))
+	}
+	for f, want := range fields {
 		got := wireFields(head, f)
 		var ok bool
 		switch want {
 		case once:
-			ok = len(got) == 1 && got[0] != stale(f)
+			ok = len(got) == 1 && got[0] != "" && got[0] != stale(f)
 		case maybe:
 			ok = len(got) == 0 || len(got) == 1 && got[0] != stale(f)
 		case "":
@@ -456,9 +609,6 @@ func checkPathAnswer(t *testing.T, round int, p answerPath, srv *httptest.Server
 		}
 		if !ok {
 			t.Errorf("round %d: %s went out as %q, want %q", round, f, got, strings.TrimPrefix(want, "\x00"))
-		}
-		if declared[f] || resp.Trailer.Values(f) != nil {
-			t.Errorf("round %d: %s went out as a trailer: declared %v, sent %q", round, f, declared[f], resp.Trailer.Values(f))
 		}
 	}
 }

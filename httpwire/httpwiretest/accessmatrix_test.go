@@ -499,9 +499,21 @@ func TestAccessMatrixSendsAReadsBlankAccountExpect(t *testing.T) {
 			httpwiretest.AccessMatrix(rt, described(tb), newMatrixGuard(), []httpwiretest.Credential{session}, matrixExpect, matrixOptions(t)...)
 		}).failures
 	}
-	if canon := failures["Account-Expect"]; len(canon) == 0 || !slices.Equal(canon, failures["account-expect"]) {
+	canon := failures["Account-Expect"]
+	if len(canon) == 0 || !slices.Equal(canon, failures["account-expect"]) {
 		t.Errorf("AccessMatrix failed a read's blank Account-Expect with %q under the canonical key and %q under the lowercase one, want the same refusals",
 			canon, failures["account-expect"])
+	}
+	gets := map[string]bool{}
+	for _, ep := range tb.Endpoints {
+		gets[ep.Name] = ep.Method == http.MethodGet
+	}
+	for _, f := range canon {
+		_, rest, _ := strings.Cut(f, `row "`)
+		name, _, _ := strings.Cut(rest, `"`)
+		if !gets[name] || !strings.Contains(f, "answered 409 account_mismatch") {
+			t.Errorf("AccessMatrix failed a read's blank Account-Expect with %q, want a GET row's 409 account_mismatch", f)
+		}
 	}
 }
 

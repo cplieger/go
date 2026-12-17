@@ -11,6 +11,7 @@ import (
 	"mime"
 	"net/http"
 	"net/http/httptest"
+	"net/textproto"
 	"reflect"
 	"slices"
 	"strings"
@@ -228,6 +229,8 @@ func (c *checker) check(ep *httpwire.Endpoint, r *http.Request, a answer) {
 				a.fail("the page breaks a page rule: %s", p)
 			}
 		}
+	case declared && ep.Kind == httpwire.Redirect:
+		redirect(a)
 	case declared:
 	case st >= 200 && st < 300, ep.Kind == httpwire.Redirect && st >= 300 && st < 400:
 		a.fail("success status %d is not declared; the row declares %v", st, sortedKeys(statuses))
@@ -265,9 +268,9 @@ func notModified(ep *httpwire.Endpoint, r *http.Request, a answer) {
 }
 
 // validator judges a Conditional row's 304 against the answer to r without
-// If-None-Match: r must match its entity-tag, and the 304 sends the ETag,
-// Cache-Control, Vary and Expires that 200 sends (RFC 9110 sections 13.1.2
-// and 15.4.5).
+// If-None-Match: that 200 carries one entity-tag, r must match it, and the
+// 304 sends the ETag, Cache-Control, Vary and Expires that 200 sends (RFC
+// 9110 sections 13.1.2 and 15.4.5).
 func (c *checker) validator(r *http.Request, a answer) {
 	plain := r.Clone(r.Context())
 	field.Delete(plain.Header, headerIfNoneMatch)
@@ -286,8 +289,13 @@ func (c *checker) validator(r *http.Request, a answer) {
 	// It compares weakly against a strong tag, so a weak current tag goes
 	// without its W/, which weak comparison ignores on both sides (RFC 9110
 	// section 8.8.3.2).
+	etag, problem := entityTag(current.Result().Header)
+	if problem != "" {
+		a.fail("a 304 while the request without If-None-Match answers %s", problem)
+		return
+	}
 	inm := field.Values(r.Header, headerIfNoneMatch)
-	if etag := current.Result().Header.Get("ETag"); !httpserver.IfNoneMatch(http.Header{headerIfNoneMatch: inm}, strings.TrimPrefix(etag, "W/")) {
+	if !httpserver.IfNoneMatch(http.Header{headerIfNoneMatch: inm}, strings.TrimPrefix(etag, "W/")) {
 		a.fail("a 304 to If-None-Match %s, which does not match the current ETag %s", strings.Join(inm, ", "), etag)
 	}
 	for _, name := range []string{"ETag", "Cache-Control", "Vary", "Expires"} {
@@ -307,26 +315,19 @@ func (c *checker) validator(r *http.Request, a answer) {
 // that tag, which asks a 304 (RFC 9110 section 13.1.2); a request with no
 // If-None-Match it sends again naming that tag and expects a 304.
 func (c *checker) conditional(ep *httpwire.Endpoint, r *http.Request, a answer) {
-	tags := a.sent().Values("ETag")
+	etag, problem := entityTag(a.sent())
 	switch {
-	case len(tags) == 0:
-		a.fail("a 200 with no ETag on a Conditional row")
-		return
-	case len(tags) > 1:
-		a.fail("a 200 with %d ETag values (%s); an answer carries one", len(tags), strings.Join(tags, ", "))
-		return
-	case !isEntityTag(tags[0]):
-		a.fail("ETag %q is not an entity-tag (RFC 9110 section 8.8.3)", tags[0])
+	case problem != "":
+		a.fail("%s", problem)
 		return
 	case field.Given(r.Header, headerIfNoneMatch):
 		// IfNoneMatch compares weakly against the strong form of a tag
 		// (RFC 9110 section 8.8.3.2), as validator does.
-		if inm := field.Values(r.Header, headerIfNoneMatch); httpserver.IfNoneMatch(http.Header{headerIfNoneMatch: inm}, strings.TrimPrefix(tags[0], "W/")) {
-			a.fail("a 200 to If-None-Match %s, which matches its ETag %s; want 304", strings.Join(inm, ", "), tags[0])
+		if inm := field.Values(r.Header, headerIfNoneMatch); httpserver.IfNoneMatch(http.Header{headerIfNoneMatch: inm}, strings.TrimPrefix(etag, "W/")) {
+			a.fail("a 200 to If-None-Match %s, which matches its ETag %s; want 304", strings.Join(inm, ", "), etag)
 		}
 		return
 	}
-	etag := tags[0]
 	again := r.Clone(r.Context())
 	field.Delete(again.Header, headerIfNoneMatch)
 	again.Header.Set(headerIfNoneMatch, etag)
@@ -339,6 +340,21 @@ func (c *checker) conditional(ep *httpwire.Endpoint, r *http.Request, a answer) 
 }
 
 const headerIfNoneMatch = "If-None-Match"
+
+// entityTag is the one entity-tag a Conditional row's 200 sends in h, else
+// why it sends none (RFC 9110 sections 8.8.3 and 13.1.2).
+func entityTag(h http.Header) (tag, problem string) {
+	tags := h.Values("ETag")
+	switch {
+	case len(tags) == 0:
+		return "", "a 200 with no ETag on a Conditional row"
+	case len(tags) > 1:
+		return "", fmt.Sprintf("a 200 with %d ETag values (%s); an answer carries one", len(tags), strings.Join(tags, ", "))
+	case !isEntityTag(tags[0]):
+		return "", fmt.Sprintf("ETag %q is not an entity-tag (RFC 9110 section 8.8.3)", tags[0])
+	}
+	return tags[0], ""
+}
 
 // isEntityTag reports whether s is [W/] DQUOTE *etagc DQUOTE.
 func isEntityTag(s string) bool {
@@ -377,9 +393,7 @@ func success(ep *httpwire.Endpoint, status int, resp reflect.Type, a answer) {
 	body := a.rec.Body.Bytes()
 	switch {
 	case ep.Kind == httpwire.Redirect:
-		if locs := a.sent().Values("Location"); len(locs) != 1 || locs[0] == "" {
-			a.fail("a redirect with the Location values %q; it carries one", locs)
-		}
+		redirect(a)
 	case ep.Kind == httpwire.Raw && status == ep.Status:
 		mediaIn(a, ep.ContentTypes)
 	case ep.Kind == httpwire.Raw || resp == nil:
@@ -392,6 +406,14 @@ func success(ep *httpwire.Endpoint, status int, resp reflect.Type, a answer) {
 				a.fail("the body breaks %s %s", resp, p)
 			}
 		}
+	}
+}
+
+// redirect fails a redirect, a HEAD's included, that carries no one
+// Location holding more than whitespace.
+func redirect(a answer) {
+	if locs := a.sent().Values("Location"); len(locs) != 1 || textproto.TrimString(locs[0]) == "" {
+		a.fail("a redirect with the Location values %q; it carries one", locs)
 	}
 }
 

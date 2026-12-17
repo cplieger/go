@@ -7,8 +7,9 @@ import (
 	"testing"
 )
 
-// aliased is a header map holding one field under three spellings, a
-// trailer under a lowercase suffix, and keys that name no field.
+// aliased is a header map holding one field under three spellings, and
+// keys that name no field: two holding a colon, one under
+// http.TrailerPrefix, and one folding to a field only outside ASCII.
 func aliased() http.Header {
 	canon := make([]string, 1, 4)
 	canon[0] = "a"
@@ -26,7 +27,7 @@ func TestCanonicalizeMergesEverySpelling(t *testing.T) {
 	canon := h["X-Id"]
 	Canonicalize(h)
 	want := http.Header{
-		"X-Id": {"a", "b", "c"}, http.TrailerPrefix + "X-Late": {"l"},
+		"X-Id": {"a", "b", "c"}, http.TrailerPrefix + "x-late": {"l"},
 		"trailer:x": {"not the prefix"}, "X-Requeſt-Id": {"outside ASCII"}, "Empty": nil,
 	}
 	if !reflect.DeepEqual(h, want) {
@@ -71,42 +72,5 @@ func TestDeleteDeletesEveryHeaderSpelling(t *testing.T) {
 	Delete(h, "X-Id")
 	if len(h) != 4 || Values(h, "X-Id") != nil || h[http.TrailerPrefix+"x-late"] == nil {
 		t.Errorf("Delete left %q, want every header spelling gone and the rest kept", h)
-	}
-}
-
-// Untrail keeps each other declared name once, canonical: net/http's
-// server sends a trailer's value once for each declaration of its name.
-func TestUntrailDropsNamedAndFramingTrailers(t *testing.T) {
-	h := http.Header{
-		"Trailer":                                {"X-Kept, content-length", " Feed-Position ,,TRAILER", "x-other\t, x-kept"},
-		http.TrailerPrefix + "Content-Length":    {"9"},
-		http.TrailerPrefix + "Transfer-Encoding": {"chunked"},
-		http.TrailerPrefix + "Feed-Position":     {"late"},
-		http.TrailerPrefix + "X-Kept":            {"kept"},
-		"Content-Length":                         {"2"},
-		"Feed-Position":                          {"stamped"},
-	}
-	Untrail(h, "feed-position")
-	want := http.Header{
-		"Trailer":                     {"X-Kept", "X-Other"},
-		http.TrailerPrefix + "X-Kept": {"kept"},
-		"Content-Length":              {"2"},
-		"Feed-Position":               {"stamped"},
-	}
-	if !reflect.DeepEqual(h, want) {
-		t.Errorf("Untrail gave %q, want %q", h, want)
-	}
-	none := http.Header{"X-Kept": {"v"}}
-	if Untrail(none); !reflect.DeepEqual(none, http.Header{"X-Kept": {"v"}}) {
-		t.Errorf("Untrail of a map declaring no trailer gave %q", none)
-	}
-}
-
-func TestNamesAreTheHeaderKeysAlone(t *testing.T) {
-	h := http.Header{"X-Id": {"a"}, "x-id": {"b"}, http.TrailerPrefix + "X-Late": {"c"}, "Trailer": {"X-Late"}}
-	got := Names(h)
-	slices.Sort(got)
-	if want := []string{"Trailer", "X-Id", "x-id"}; !slices.Equal(got, want) {
-		t.Errorf("Names = %q, want %q", got, want)
 	}
 }

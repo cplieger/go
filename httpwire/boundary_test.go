@@ -10,38 +10,24 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cplieger/go/httpwire"
 )
 
-// framingNames are the fields that frame a message, which no answer
-// declares or sends as a trailer.
-var framingNames = []string{"Content-Length", "Transfer-Encoding", "Trailer"}
-
 // misframed names how head breaks the framing rule: one Content-Length or
-// chunked, never both, and no framing field declared a trailer.
+// chunked, never both, and no Trailer declaration, since no answer carries
+// a trailer.
 func misframed(head string) string {
 	cl, te := wireFields(head, "Content-Length"), wireFields(head, "Transfer-Encoding")
 	var bad []string
 	if once := len(cl) == 1 && te == nil || cl == nil && slices.Equal(te, []string{"chunked"}); !once {
 		bad = append(bad, fmt.Sprintf("Content-Length %q beside Transfer-Encoding %q", cl, te))
 	}
-	for _, decl := range wireFields(head, "Trailer") {
-		for name := range strings.SplitSeq(decl, ",") {
-			if slices.Contains(framingNames, http.CanonicalHeaderKey(strings.TrimSpace(name))) {
-				bad = append(bad, "Trailer declares "+name)
-			}
-		}
+	if decl := wireFields(head, "Trailer"); decl != nil {
+		bad = append(bad, fmt.Sprintf("Trailer %q", decl))
 	}
 	return strings.Join(bad, "; ")
-}
-
-// sentTrailers is the trailer section of a chunked raw answer holding one
-// data chunk.
-func sentTrailers(raw string) string {
-	_, rest, _ := strings.Cut(raw, "\r\n\r\n")
-	_, tail, _ := strings.Cut(rest, "\r\n0\r\n")
-	return tail
 }
 
 // framingAliases sets every framing field under its lowercase key, as a
@@ -55,9 +41,9 @@ func framingAliases(h http.Header, length string) {
 
 // A framing field a producer sets under any spelling never reaches the
 // wire beside Go's own framing: the bytes carry one Content-Length or
-// chunked, never both, no framing field declared a trailer, and a client
-// reads the whole body. TestEveryWritePathOwnsItsFields holds every write
-// path to the same with the framing a middleware in front set.
+// chunked, never both, no Trailer declaration, and a client reads the
+// whole body. TestEveryWritePathOwnsItsFields holds every write path to
+// the same with the framing a middleware in front set.
 func TestFramingAliasesOnTheWire(t *testing.T) {
 	for name, set := range map[string]func(http.Header){
 		"lowercase aliases":          func(h http.Header) { framingAliases(h, "2") },
@@ -103,115 +89,153 @@ func TestALowercaseContentTypeGoesOutOnce(t *testing.T) {
 	}
 }
 
-// A producer's trailers reach a client under their canonical names, and
-// no framing field is declared or sent as one, whatever its spelling: a
-// prefixed trailer set before the body, one set after a write and a
-// flush, and a declaration under two keys, on HTTP/1.1 and HTTP/2.
-func TestTrailersOnTheWire(t *testing.T) {
-	for name, tc := range map[string]struct {
-		early, late func(http.Header)
-		kept        string // the X-Kept trailer a client reads
-	}{
-		"prefixed before the body": {early: func(h http.Header) {
-			h[http.TrailerPrefix+"x-kept"] = []string{"early"}
-			h[http.TrailerPrefix+"transfer-encoding"] = []string{"chunked"}
-			h[http.TrailerPrefix+"trailer"] = []string{"X-Kept"}
-		}, kept: "early"},
-		"prefixed after a write and a flush": {late: func(h http.Header) {
-			h[http.TrailerPrefix+"x-kept"] = []string{"late"}
-			h[http.TrailerPrefix+"content-length"] = []string{"9"}
-			h[http.TrailerPrefix+"Transfer-encoding"] = []string{"chunked"}
-		}, kept: "late"},
-		"declared under two keys": {early: func(h http.Header) {
-			h["Trailer"] = []string{"content-length"}
-			h["trailer"] = []string{"x-kept, Transfer-Encoding"}
-		}, late: func(h http.Header) { h.Set("X-Kept", "declared") }, kept: "declared"},
-	} {
-		producer := func(w http.ResponseWriter, _ *http.Request) {
-			h := w.Header()
-			if tc.early != nil {
-				tc.early(h)
-			}
-			h.Set("Content-Type", "application/zip")
+// trailing sets every kind of trailer a producer can on h, each carrying
+// value: a Trailer declaration under two spellings, a framing field among
+// its names, and keys under http.TrailerPrefix with a canonical and a
+// lowercase suffix, then the value of each declared name.
+func trailing(h http.Header, value string) {
+	h["Trailer"] = []string{"X-Kept, Content-Length"}
+	h["trailer"] = []string{"x-other"}
+	h[http.TrailerPrefix+"X-Checksum"] = []string{value}
+	h[http.TrailerPrefix+"x-digest"] = []string{value}
+	h.Set("X-Kept", value)
+	h.Set("X-Other", value)
+}
+
+// trailerRow is one way a row answers while its handler sets trailers.
+type trailerRow struct {
+	build        func(t *testing.T) http.Handler
+	method, path string
+	status       int
+	body         string // what the body a client reads holds
+}
+
+func trailerRows() map[string]trailerRow {
+	raw := func(h http.HandlerFunc) func(*testing.T) http.Handler {
+		return func(t *testing.T) http.Handler { api, _ := producerAPI(t, nil, h); return api }
+	}
+	return map[string]trailerRow{
+		"set before the status": {build: raw(func(w http.ResponseWriter, _ *http.Request) {
+			trailing(w.Header(), "early")
+			_, _ = w.Write([]byte("PK"))
+		}), method: http.MethodPost, path: "/api/archive", status: http.StatusOK, body: "PK"},
+		"set after the status, the body short and unflushed": {build: raw(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			trailing(w.Header(), "late")
+			_, _ = w.Write([]byte("PK"))
+		}), method: http.MethodPost, path: "/api/archive", status: http.StatusOK, body: "PK"},
+		"set after a write and a flush": {build: raw(func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = w.Write([]byte("PK"))
 			_ = http.NewResponseController(w).Flush()
-			if tc.late != nil {
-				tc.late(h)
-			}
-		}
+			trailing(w.Header(), "late")
+		}), method: http.MethodPost, path: "/api/archive", status: http.StatusOK, body: "PK"},
+		"set beside the producer's length": {build: raw(func(w http.ResponseWriter, _ *http.Request) {
+			trailing(w.Header(), "early")
+			w.Header().Set("Content-Length", "2")
+			_, _ = w.Write([]byte("PK"))
+		}), method: http.MethodPost, path: "/api/archive", status: http.StatusOK, body: "PK"},
+		"set on a 204": {build: raw(func(w http.ResponseWriter, _ *http.Request) {
+			trailing(w.Header(), "early")
+			w.WriteHeader(http.StatusNoContent)
+		}), method: http.MethodPost, path: "/api/archive", status: http.StatusNoContent},
+		"set around a refusal": {build: func(t *testing.T) http.Handler {
+			c := newCase(t)
+			cat := c.tb.Catalog
+			c.binds["archive.export"] = bindHandler("archive.export", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				trailing(w.Header(), "early")
+				cat.WriteError(w, r, &httpwire.Error{Code: httpwire.CodeInternalError, Message: "failed"})
+				trailing(w.Header(), "late")
+			}))
+			return c.mustBuild(t)
+		}, method: http.MethodPost, path: "/api/archive", status: http.StatusInternalServerError, body: `"internal_error"`},
+		"set on a Stream": {build: func(t *testing.T) http.Handler {
+			c := newCase(t)
+			c.binds["live.stream"] = httpwire.BindStream("live.stream", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				trailing(w.Header(), "early")
+				_, _ = io.WriteString(w, "event: changed\ndata: {}\n\n")
+				_ = http.NewResponseController(w).Flush()
+				trailing(w.Header(), "late")
+			}))
+			return c.mustBuild(t)
+		}, method: http.MethodGet, path: "/api/stream", status: http.StatusOK, body: "event: changed"},
+		"set on a Redirect": {build: func(t *testing.T) http.Handler {
+			c := newCase(t)
+			c.binds["auth.sso"] = bindHandler("auth.sso", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				trailing(w.Header(), "early")
+				w.Header().Set("Location", "/signed-in")
+				w.WriteHeader(http.StatusFound)
+				trailing(w.Header(), "late")
+			}))
+			return c.mustBuild(t)
+		}, method: http.MethodGet, path: "/api/sso", status: http.StatusFound},
+		"set on a Changes row, Feed-Position among them": {build: func(t *testing.T) http.Handler {
+			c := newCase(t)
+			ep := row(c.tb, "archive.export")
+			ep.Method, ep.Changes, ep.PersonActions = http.MethodGet, []string{"jobs"}, nil
+			c.opts["schema"] = httpwire.WithSchema(editDoc(t, func(paths map[string]any) {
+				p := paths["/api/archive"].(map[string]any)
+				p["get"] = p["post"]
+				delete(p, "post")
+			}))
+			c.binds["archive.export"] = bindHandler("archive.export", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				h := w.Header()
+				trailing(h, "early")
+				h["trailer"] = append(h["trailer"], "feed-position")
+				_, _ = w.Write([]byte("PK"))
+				_ = http.NewResponseController(w).Flush()
+				h[http.TrailerPrefix+"feed-position"] = []string{"late"}
+			}))
+			return c.mustBuild(t)
+		}, method: http.MethodGet, path: "/api/archive", status: http.StatusOK, body: "PK"},
+	}
+}
+
+// No answer carries a trailer, whatever its row and whenever its handler
+// sets one: before the status, after it, after a flush, beside a length,
+// on a 204, around a refusal, on a stream, a redirect or a Changes row.
+// The bytes on HTTP/1.1 declare none and end the chunked body with an
+// empty trailer section, and a client reads none on HTTP/1.1 or HTTP/2.
+func TestNoAnswerCarriesATrailer(t *testing.T) {
+	for name, tr := range trailerRows() {
 		t.Run(name+" on HTTP/1.1", func(t *testing.T) {
-			api, _ := producerAPI(t, nil, producer)
-			srv, cl := serveOver(t, api)
-			raw := rawAnswer(t, srv, wireRequest(t, srv, http.MethodPost, "/api/archive"))
+			srv, cl := serveOver(t, tr.build(t))
+			raw := rawAnswer(t, srv, wireRequest(t, srv, tr.method, tr.path))
 			head, _, _ := strings.Cut(raw, "\r\n\r\n")
-			if bad := misframed(head); bad != "" {
-				t.Errorf("answered\n%s\nwant it framed once: %s", head, bad)
+			chunked := slices.Equal(wireFields(head, "Transfer-Encoding"), []string{"chunked"})
+			if bad := misframed(head); tr.status != http.StatusNoContent && bad != "" || wireFields(head, "Trailer") != nil || chunked && !strings.HasSuffix(raw, "\r\n0\r\n\r\n") {
+				t.Errorf("sent\n%s\nwant it framed once (%s), no Trailer declaration and no trailer", raw, bad)
 			}
-			for _, f := range framingNames {
-				if vs := wireFields(sentTrailers(raw), f); vs != nil {
-					t.Errorf("sent the trailer %s %q", f, vs)
-				}
-			}
-			if tail := sentTrailers(raw); !strings.Contains(tail, "X-Kept: "+tc.kept+"\r\n") {
-				t.Errorf("sent the trailers %q, want the line X-Kept: %s under its canonical name", tail, tc.kept)
-			}
-			readTrailers(t, cl, wireRequest(t, srv, http.MethodPost, "/api/archive"), tc.kept)
+			noTrailer(t, cl, wireRequest(t, srv, tr.method, tr.path), 1, tr)
 		})
 		t.Run(name+" on HTTP/2", func(t *testing.T) {
-			api, _ := producerAPI(t, nil, producer)
-			srv := httptest.NewUnstartedServer(gateHandler(api))
+			srv := httptest.NewUnstartedServer(gateHandler(tr.build(t)))
 			srv.EnableHTTP2 = true
 			srv.StartTLS()
 			t.Cleanup(srv.Close)
-			readTrailers(t, srv.Client(), wireRequest(t, srv, http.MethodPost, "/api/archive"), tc.kept)
+			noTrailer(t, srv.Client(), wireRequest(t, srv, tr.method, tr.path), 2, tr)
 		})
 	}
 }
 
-// readTrailers checks a client reads the body PK through EOF, then the
-// X-Kept trailer kept alone.
-func readTrailers(t *testing.T, cl *http.Client, r *http.Request, kept string) {
+// noTrailer checks a client cl, over HTTP/proto, reads tr's status and
+// body through EOF with no trailer and no Trailer declaration.
+func noTrailer(t *testing.T, cl *http.Client, r *http.Request, proto int, tr trailerRow) {
 	t.Helper()
-	resp, err := cl.Do(r)
+	plain := *cl
+	plain.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := plain.Do(r)
 	if err != nil {
 		t.Fatalf("the client refused the answer: %v", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(resp.Body)
-	if err != nil || string(body) != "PK" || !slices.Equal(resp.Trailer.Values("X-Kept"), []string{kept}) || len(resp.Trailer) != 1 {
-		t.Errorf("a client read %q, %v with trailers %v over %s, want PK and X-Kept %q alone", body, err, resp.Trailer, resp.Proto, kept)
+	if err != nil || resp.StatusCode != tr.status || !strings.Contains(string(body), tr.body) || resp.ProtoMajor != proto {
+		t.Errorf("a client read %d %q, %v over %s, want %d holding %q over HTTP/%d", resp.StatusCode, body, err, resp.Proto, tr.status, tr.body, proto)
 	}
-}
-
-// A Changes row's Feed-Position goes out as the one field the writer
-// stamps, never as a trailer, declared before the body or set after it
-// under any spelling.
-func TestFeedPositionIsNeverATrailer(t *testing.T) {
-	c := newCase(t)
-	ep := row(c.tb, "archive.export")
-	ep.Method, ep.Changes, ep.PersonActions = http.MethodGet, []string{"jobs"}, nil
-	c.opts["schema"] = httpwire.WithSchema(editDoc(t, func(paths map[string]any) {
-		p := paths["/api/archive"].(map[string]any)
-		p["get"] = p["post"]
-		delete(p, "post")
-	}))
-	c.binds["archive.export"] = bindHandler("archive.export", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		h := w.Header()
-		h.Set("Content-Type", "application/zip")
-		h["trailer"] = []string{"feed-position, X-Kept"}
-		_, _ = w.Write([]byte("PK"))
-		_ = http.NewResponseController(w).Flush()
-		h[http.TrailerPrefix+"feed-position"] = []string{"late"}
-		h[http.TrailerPrefix+"X-Kept"] = []string{"kept"}
-	}))
-	srv, cl := serveOver(t, c.mustBuild(t))
-	raw := rawAnswer(t, srv, wireRequest(t, srv, http.MethodGet, "/api/archive"))
-	head, _, _ := strings.Cut(raw, "\r\n\r\n")
-	if got := wireFields(head, "Feed-Position"); !strings.HasPrefix(head, "HTTP/1.1 200 ") || !slices.Equal(got, []string{`store=1;epoch="a"`}) ||
-		!slices.Equal(wireFields(head, "Trailer"), []string{"X-Kept"}) || wireFields(sentTrailers(raw), "Feed-Position") != nil {
-		t.Errorf("answered\n%s\nwant 200 with the stamped Feed-Position alone, declaring X-Kept alone", raw)
+	if len(resp.Trailer) != 0 || resp.Header.Values("Trailer") != nil {
+		t.Errorf("a client read the trailers %q and the declaration %q over %s, want none", resp.Trailer, resp.Header.Values("Trailer"), resp.Proto)
 	}
-	readTrailers(t, cl, wireRequest(t, srv, http.MethodGet, "/api/archive"), "kept")
 }
 
 // cookieGuard is fixtureGuard recording each Cookie it is handed, and
@@ -258,28 +282,6 @@ func TestTheGuardAdmitsTheRequestAsSent(t *testing.T) {
 	}
 }
 
-// A held producer's trailer set after its final status, as net/http lets
-// a handler set one after WriteHeader, reaches the client: the answer is
-// held until the producer's body starts, and its taken header is what goes
-// out, but the trailer goes out too.
-func TestAHeldProducersLateTrailerGoesOut(t *testing.T) {
-	api, _ := producerAPI(t, nil, func(w http.ResponseWriter, _ *http.Request) {
-		h := w.Header()
-		h.Set("Trailer", "X-Kept")
-		h.Set("Content-Type", "application/zip")
-		w.WriteHeader(http.StatusOK)
-		h.Set("X-Kept", "late")
-		h.Set("X-Ignored", "after the status")
-		_, _ = w.Write([]byte("PK"))
-	})
-	srv, cl := serveOver(t, api)
-	r := wireRequest(t, srv, http.MethodPost, "/api/archive")
-	if head := onTheWire(t, srv, r); wireFields(head, "X-Ignored") != nil || wireFields(head, "X-Kept") != nil {
-		t.Errorf("answered\n%s\nwant the header taken at the status, X-Kept a trailer alone", head)
-	}
-	readTrailers(t, cl, wireRequest(t, srv, http.MethodPost, "/api/archive"), "late")
-}
-
 // strip clears a credential from the request's trailers as from its
 // header, under any spelling: a middleware that read the body to its end,
 // which fills r.Trailer, hands the producer no credential there.
@@ -313,5 +315,27 @@ func TestAStreamReadsAFieldUnderAnySpelling(t *testing.T) {
 	r.Header["last-event-id"] = []string{"7"}
 	if rec := answer(gateHandler(c.mustBuild(t)), r); rec.Code != http.StatusOK || got != "7" {
 		t.Errorf("answered %d; the stream read Last-Event-ID %q, want 200 and 7", rec.Code, got)
+	}
+}
+
+// A producer an inner http.TimeoutHandler gave up on, which then refuses
+// through WriteError, leaves the row's answer as the wrapper sent it: a
+// client reads the wrapper's 503, and the late refusal touches nothing of
+// the row's from the producer's goroutine, which -race checks.
+func TestARefusalAfterAnInnerTimeoutStaysInTheWrapper(t *testing.T) {
+	refused := make(chan struct{})
+	c := newCase(t)
+	cat := c.tb.Catalog
+	producer := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(refused)
+		<-r.Context().Done()
+		cat.WriteError(w, r, &httpwire.Error{Code: httpwire.CodeInternalError, Message: "gave up"})
+	})
+	c.binds["archive.export"] = bindHandler("archive.export", http.TimeoutHandler(producer, time.Millisecond, "timed out"))
+	srv, cl := serveOver(t, c.mustBuild(t))
+	status, body, err := post(t, cl, srv.URL+"/api/archive")
+	<-refused
+	if err != nil || status != http.StatusServiceUnavailable || string(body) != "timed out" {
+		t.Errorf("a client read %d %q, %v, want the wrapper's 503 timed out", status, body, err)
 	}
 }

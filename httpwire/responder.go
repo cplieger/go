@@ -32,9 +32,8 @@ func (a *API) Responder() httpserver.ErrorResponder {
 // Wire-Version, X-Request-Id and Cache-Control: no-store, as its rows'
 // answers do; any other is c's, with no Wire-Version. Either way it clears
 // what a writer set before under every key naming a field the binder owns,
-// as a header or a trailer, and drops those names from each Trailer
-// declaration, keeping the request's id; a field set after the refusal
-// returns is beyond it.
+// keeping the request's id, and sends no trailer, as WriteError sends none;
+// a field set after the refusal returns is beyond it.
 //
 // An API claims its Prefix and every path under it at a "/" (every path,
 // for an empty Prefix), and its /.well-known/ rows' exact paths, each

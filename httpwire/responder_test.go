@@ -414,14 +414,13 @@ func TestAListenerResponderRefusesAPIsWhoseClaimsMeet(t *testing.T) {
 }
 
 // A listener refusal merges every spelling of each field a writer set
-// before into its canonical key, clears the owned fields as headers and as
-// trailers, and drops their names from the Trailer declaration, every
-// spelling of it merged, as a row's answer does, before it sends the
-// status; a key no field name can be, such as one folding to a field only
-// outside ASCII or one under a lowercase "trailer:", stays as set, and a
-// declared name the answer sends as a header goes out once, as that
-// header. The request's id is the context's, else the one valid id under
-// any spelling, else a fresh one, as it is for two valid ids that differ.
+// before into its canonical key, clears the owned fields, and sends no
+// trailer, as a row's answer does, before it sends the status: the Trailer
+// declaration under every spelling and every key under http.TrailerPrefix
+// go. A key no field name can be, such as one folding to a field only
+// outside ASCII or one under a lowercase "trailer:", stays as set. The
+// request's id is the context's, else the one valid id under any spelling,
+// else a fresh one, as it is for two valid ids that differ.
 func TestAListenerResponderClearsTheOwnedFields(t *testing.T) {
 	b := documentAPI(t, "/b", documentDoc("/b"))
 	bv := versionOf(t, b, "/b")
@@ -471,19 +470,12 @@ func TestAListenerResponderClearsTheOwnedFields(t *testing.T) {
 			if tc.wantID != "" && id != tc.wantID || tc.wantID == "" && slices.Contains(slices.Concat(slices.Collect(maps.Values(tc.ids))...), id) {
 				t.Errorf("X-Request-Id %q, want %q (or a fresh one for \"\")", id, tc.wantID)
 			}
-			declared := []string{"X-Other", "X-Late", "X-Requeſt-Id"}
-			wantTrailers := http.Header{"X-Other": {"other"}}
-			if _, ok := tc.ids["X-Requeſt-Id"]; ok {
-				declared = declared[:2]
-			}
 			want := map[string][]string{
-				"Trailer":                      declared,
-				http.TrailerPrefix + "X-Other": {"other"},
-				canon:                          {id},
-				"Cache-Control":                {"no-store"},
-				"X-App":                        {"kept"},
-				"Wire-Verſion":                 {"lookalike"},
-				"trailer:X-Request-Id":         {"no trailer"},
+				canon:                  {id},
+				"Cache-Control":        {"no-store"},
+				"X-App":                {"kept"},
+				"Wire-Verſion":         {"lookalike"},
+				"trailer:X-Request-Id": {"no trailer"},
 			}
 			if tc.version != "" {
 				want["Wire-Version"] = []string{tc.version}
@@ -496,7 +488,7 @@ func TestAListenerResponderClearsTheOwnedFields(t *testing.T) {
 			for k, vs := range res.Header {
 				name, _ := strings.CutPrefix(k, http.TrailerPrefix)
 				owned := slices.Contains([]string{"Wire-Version", canon, "Account-Hint", "Cache-Control"}, http.CanonicalHeaderKey(name))
-				if w, ok := want[k]; ok && !slices.Equal(vs, w) || !ok && (owned || http.CanonicalHeaderKey(k) == "Trailer") {
+				if w, ok := want[k]; ok && !slices.Equal(vs, w) || !ok && (owned || name != k || http.CanonicalHeaderKey(k) == "Trailer") {
 					t.Errorf("%s: %q, want %q", k, vs, w)
 				}
 			}
@@ -505,8 +497,8 @@ func TestAListenerResponderClearsTheOwnedFields(t *testing.T) {
 					t.Errorf("%s was not sent", k)
 				}
 			}
-			if !maps.EqualFunc(res.Trailer, wantTrailers, slices.Equal) {
-				t.Errorf("trailers %q, want %q", res.Trailer, wantTrailers)
+			if len(res.Trailer) != 0 {
+				t.Errorf("trailers %q, want none", res.Trailer)
 			}
 		})
 	}

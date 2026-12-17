@@ -594,17 +594,15 @@ func TestInternalErrorDoesNotAskForARetry(t *testing.T) {
 }
 
 // WriteError outside a table merges every spelling of each field into its
-// canonical key, so each field it writes goes out once, and none of
-// Content-Length, Content-Type, X-Content-Type-Options, X-Request-Id or
-// Cache-Control goes out as a trailer: their trailer keys go, and their
-// names leave the Trailer declaration, every spelling of it merged, which
-// it trims as net/http does, so a name a space outside ASCII malforms
-// stays as sent. X-Content-Type-Options is nosniff alone (a stale value
-// is TestEveryWritePathOwnsItsFields' case). An inherited Retry-After stays
-// when WriteError gives no delay, as httpserver's rate limiter sets one
-// first. The id is the one valid id under any spelling, else a fresh one,
-// as it is for two valid ids that differ. A key folding to a field only
-// outside ASCII names no field and stays as set.
+// canonical key, so each field it writes goes out once, and it sends no
+// trailer: the Trailer declaration under every spelling and every key
+// under http.TrailerPrefix go, whatever they name. X-Content-Type-Options
+// is nosniff alone (a stale value is TestEveryWritePathOwnsItsFields'
+// case). An inherited Retry-After stays when WriteError gives no delay, as
+// httpserver's rate limiter sets one first. The id is the one valid id
+// under any spelling, else a fresh one, as it is for two valid ids that
+// differ. A key folding to a field only outside ASCII names no field and
+// stays as set.
 func TestWriteErrorSendsEachFieldOnce(t *testing.T) {
 	c := newCatalog(t)
 	const canon = "X-Request-Id"
@@ -649,14 +647,12 @@ func TestWriteErrorSendsEachFieldOnce(t *testing.T) {
 				t.Errorf("request_id %q, want %q (or a fresh one for \"\")", env.RequestID, tc.wantID)
 			}
 			want := http.Header{
-				"Content-Type":                 {"application/json"},
-				"X-Content-Type-Options":       {"nosniff"},
-				canon:                          {env.RequestID},
-				"Cache-Control":                {"no-store"},
-				"Retry-After":                  {"7"},
-				"Trailer":                      {"X-Other", "X-Keep\u00a0", "X-Late"},
-				http.TrailerPrefix + "X-Other": {"other"},
-				"X-App":                        {"kept"},
+				"Content-Type":           {"application/json"},
+				"X-Content-Type-Options": {"nosniff"},
+				canon:                    {env.RequestID},
+				"Cache-Control":          {"no-store"},
+				"Retry-After":            {"7"},
+				"X-App":                  {"kept"},
 			}
 			for k, vs := range tc.ids {
 				if http.CanonicalHeaderKey(k) != canon {
@@ -667,15 +663,15 @@ func TestWriteErrorSendsEachFieldOnce(t *testing.T) {
 			if !maps.EqualFunc(res.Header, want, slices.Equal) {
 				t.Errorf("sent the header %q, want %q", res.Header, want)
 			}
-			if !maps.EqualFunc(res.Trailer, http.Header{"X-Other": {"other"}}, slices.Equal) {
-				t.Errorf("trailers %q, want only X-Other", res.Trailer)
+			if len(res.Trailer) != 0 {
+				t.Errorf("trailers %q, want none", res.Trailer)
 			}
 		})
 	}
 }
 
-// A delay of WriteError's own replaces every key naming Retry-After, as a
-// header or a trailer, and its name in the Trailer declaration.
+// A delay of WriteError's own replaces every key naming Retry-After, and
+// no trailer carries one.
 func TestWriteErrorOwnsRetryAfterWithADelay(t *testing.T) {
 	rec := httptest.NewRecorder()
 	h := rec.Header()

@@ -227,9 +227,9 @@ func wireFields(head, name string) []string {
 }
 
 // A held answer reaches a client framed by the one length the writer
-// holds the producer to: a HEAD declares it, a 304 and a 204 carry none,
-// and no framing field goes out as a trailer or declared as one, which
-// net/http's client refuses.
+// holds the producer to: a HEAD declares it, and a 304 and a 204 carry
+// none. TestNoAnswerCarriesATrailer holds a framing field a producer
+// declares or sets as a trailer.
 func TestFramingFieldsOnTheWire(t *testing.T) {
 	poster := func(status int) http.HandlerFunc {
 		return func(w http.ResponseWriter, _ *http.Request) {
@@ -261,42 +261,15 @@ func TestFramingFieldsOnTheWire(t *testing.T) {
 			t.Errorf("a 304 answered\n%s\nwant no Content-Length", head)
 		}
 	})
-	for name, length := range map[string][]string{"a 204 with a length": {"0"}, "a 204 declaring one a trailer": nil} {
-		t.Run(name, func(t *testing.T) {
-			api, _ := producerAPI(t, nil, func(w http.ResponseWriter, _ *http.Request) {
-				if length != nil {
-					w.Header()["content-length"] = length
-				}
-				w.Header().Set("Trailer", "Content-Length, X-Kept")
-				w.WriteHeader(http.StatusNoContent)
-			})
-			srv, _ := serveOver(t, api)
-			head := onTheWire(t, srv, wireRequest(t, srv, http.MethodPost, "/api/archive"))
-			if !strings.HasPrefix(head, "HTTP/1.1 204 ") || wireFields(head, "Content-Length") != nil || !slices.Equal(wireFields(head, "Trailer"), []string{"X-Kept"}) {
-				t.Errorf("%s answered\n%s\nwant no Content-Length and Trailer X-Kept", name, head)
-			}
+	t.Run("a 204 with a length", func(t *testing.T) {
+		api, _ := producerAPI(t, nil, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header()["content-length"] = []string{"0"}
+			w.WriteHeader(http.StatusNoContent)
 		})
-	}
-	for _, framing := range []string{"Transfer-Encoding", "Content-Length"} {
-		t.Run(framing+" as a trailer", func(t *testing.T) {
-			api, _ := producerAPI(t, nil, func(w http.ResponseWriter, _ *http.Request) {
-				h := w.Header()
-				h.Set("Trailer", framing+", X-Kept")
-				h.Set("Content-Type", "application/zip")
-				_, _ = w.Write([]byte("PK"))
-				_ = http.NewResponseController(w).Flush()
-				h.Set("X-Kept", "yes")
-				h.Set(http.TrailerPrefix+framing, "9")
-			})
-			srv, cl := serveOver(t, api)
-			resp, err := cl.Do(wireRequest(t, srv, http.MethodPost, "/api/archive"))
-			if err != nil {
-				t.Fatalf("the client refused the answer: %v", err)
-			}
-			defer func() { _ = resp.Body.Close() }()
-			if body, err := io.ReadAll(resp.Body); err != nil || string(body) != "PK" || resp.Trailer.Get("X-Kept") != "yes" || resp.Trailer.Values(framing) != nil {
-				t.Errorf("the client read %q, %v with trailers %v, want PK and X-Kept alone", body, err, resp.Trailer)
-			}
-		})
-	}
+		srv, _ := serveOver(t, api)
+		head := onTheWire(t, srv, wireRequest(t, srv, http.MethodPost, "/api/archive"))
+		if !strings.HasPrefix(head, "HTTP/1.1 204 ") || wireFields(head, "Content-Length") != nil {
+			t.Errorf("a 204 with a length answered\n%s\nwant no Content-Length", head)
+		}
+	})
 }

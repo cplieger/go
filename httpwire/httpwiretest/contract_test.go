@@ -124,6 +124,14 @@ func TestContractFailsAnAnswerOutsideItsShapes(t *testing.T) {
 			key: "GET /api/probe/away", row: "probe.away", check: "/api/probe/away",
 			s: script{status: http.StatusFound, noJSONC: true}, want: []string{"Location"},
 		},
+		"a redirect with a blank Location": {
+			key: "GET /api/probe/away", row: "probe.away", check: "/api/probe/away",
+			s: script{status: http.StatusFound, header: map[string]string{"Location": " \t"}, noJSONC: true}, want: []string{"Location"},
+		},
+		"a HEAD redirect with no Location": {
+			key: "HEAD /api/probe/away", row: "probe.away", check: "/api/probe/away",
+			s: script{status: http.StatusFound, noJSONC: true}, want: []string{"Location"},
+		},
 		"a redirect with two Locations": {
 			key: "GET /api/probe/away", row: "probe.away", check: "/api/probe/away",
 			s:    script{status: http.StatusFound, header: map[string]string{"Location": "/x"}, add: map[string]string{"Location": "/y"}, noJSONC: true},

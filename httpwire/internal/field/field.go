@@ -2,35 +2,19 @@
 // apply to a header map. A key names the field http.CanonicalHeaderKey
 // gives, as a peer reads a field line in any ASCII case: net/http's parser
 // canonicalizes the names it reads, but a middleware or a handler can set a
-// key in another case. A key holding a byte no field name may names none
-// and stays as it is. A trailer is a key under http.TrailerPrefix exactly,
-// as net/http sends one, and names the field its suffix names.
+// key in another case. A key holding a byte no field name may, such as one
+// under http.TrailerPrefix, names none and stays as it is.
 //
 // httpwire canonicalizes a request's map once it has admitted it, and an
-// answer's where it takes the answer over, again before each batch of its
-// own writes, at its final status and at its end: a read or write between
-// two of those under the canonical key sees and replaces every spelling a
-// peer would.
+// answer's where it takes the answer over, at its final status and again
+// before each batch of its own writes: a read or write between two of those
+// under the canonical key sees and replaces every spelling a peer would.
 package field
 
 import (
 	"net/http"
-	"net/textproto"
 	"slices"
-	"strings"
 )
-
-// key is k's canonical key: a trailer key keeps its prefix and
-// canonicalizes the name after it.
-func key(k string) string {
-	if name, ok := strings.CutPrefix(k, http.TrailerPrefix); ok {
-		if c := http.CanonicalHeaderKey(name); c != name {
-			return http.TrailerPrefix + c
-		}
-		return k
-	}
-	return http.CanonicalHeaderKey(k)
-}
 
 // Canonicalize merges, in place, every key of h that names a field under
 // another spelling into the field's canonical key: the canonical key's
@@ -40,13 +24,13 @@ func key(k string) string {
 func Canonicalize(h http.Header) {
 	var aliases []string
 	for k := range h {
-		if key(k) != k {
+		if http.CanonicalHeaderKey(k) != k {
 			aliases = append(aliases, k)
 		}
 	}
 	slices.Sort(aliases)
 	for _, k := range aliases {
-		c := key(k)
+		c := http.CanonicalHeaderKey(k)
 		h[c] = append(slices.Clip(h[c]), h[k]...)
 		delete(h, k)
 	}
@@ -89,53 +73,4 @@ func Delete(h http.Header, name string) {
 			delete(h, k)
 		}
 	}
-}
-
-// Names is every field h holds as a header: each key not under
-// http.TrailerPrefix.
-func Names(h http.Header) []string {
-	names := make([]string, 0, len(h))
-	for k := range h {
-		if !strings.HasPrefix(k, http.TrailerPrefix) {
-			names = append(names, k)
-		}
-	}
-	return names
-}
-
-// framing are the fields no trailer carries, since they frame the answer
-// (RFC 9110 section 6.5.1): net/http's client refuses an answer that
-// declares one of them a trailer, Trailer itself included.
-var framing = []string{"Content-Length", "Transfer-Encoding", "Trailer"}
-
-// Untrail removes from h, a canonical map, every trailer naming one of
-// names or a framing field: its trailer key, and its name in the Trailer
-// declaration, which it splits on commas and trims with
-// textproto.TrimString, as net/http's server reads one. It keeps each
-// other declared name once, canonical, since net/http sends a trailer
-// once for each time it is declared. The header keys stay.
-func Untrail(h http.Header, names ...string) {
-	drop := func(name string) bool {
-		name = http.CanonicalHeaderKey(name)
-		named := func(n string) bool { return http.CanonicalHeaderKey(n) == name }
-		return slices.ContainsFunc(names, named) || slices.Contains(framing, name)
-	}
-	for k := range h {
-		if name, ok := strings.CutPrefix(k, http.TrailerPrefix); ok && drop(name) {
-			delete(h, k)
-		}
-	}
-	vs, ok := h["Trailer"]
-	if !ok {
-		return
-	}
-	var kept []string
-	for _, v := range vs {
-		for name := range strings.SplitSeq(v, ",") {
-			if name = http.CanonicalHeaderKey(textproto.TrimString(name)); name != "" && !drop(name) && !slices.Contains(kept, name) {
-				kept = append(kept, name)
-			}
-		}
-	}
-	h["Trailer"] = kept
 }

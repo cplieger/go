@@ -78,11 +78,11 @@ func wantStamp(t *testing.T, f *driveFixture, h http.Header, hint, cache string)
 	}
 }
 
-// The writer owns three headers (replay-record "What a replay keeps"): at
-// the first final WriteHeader, implicit Write or Flush it sets, over any
-// handler value, Wire-Version, the resolved principal's Account-Hint and
-// no-store, on a JSON, Raw and Stream row alike, a stream's with
-// no-transform.
+// The writer stamps four fields: at the first final WriteHeader, implicit
+// Write or Flush it sets, over any handler value, Wire-Version, the
+// request's X-Request-Id, the resolved principal's Account-Hint and
+// Cache-Control: no-store, on a JSON, Raw and Stream row alike, a
+// stream's with no-transform.
 func TestTheWriterOwnsItsHeaders(t *testing.T) {
 	for name, c := range map[string]struct {
 		row, cache string
