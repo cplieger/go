@@ -185,7 +185,11 @@ func TestDecodeJSONInto_refusalTextHoldsNoBodyByte(t *testing.T) {
 	if text, want := err.Error(), "httpserver: request body holds a value its Go type refuses"; text != want {
 		t.Errorf("Error() = %q, want %q, with no byte for a method's own refusal", text, want)
 	}
-	if text, want := decodeInto(`{"name":1}`, new(payload)).Error(), "httpserver: request body holds a value its Go type refuses at byte 9"; text != want {
+	placed, ok := errors.AsType[*httpserver.DecodeRefusalError](decodeInto(`{"name":1}`, new(payload)))
+	if !ok {
+		t.Fatal(`DecodeJSONInto({"name":1}) is no *httpserver.DecodeRefusalError`)
+	}
+	if text, want := placed.Error(), "httpserver: request body holds a value its Go type refuses at byte 9"; text != want {
 		t.Errorf("Error() = %q, want %q", text, want)
 	}
 }
