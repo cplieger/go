@@ -169,8 +169,9 @@ func TestRunServesInReservationOrder(t *testing.T) {
 		if j := <-b.started; j != "later" {
 			t.Fatalf("second body %s, want later", j)
 		}
-		b.release["later"] <- errors.New("own failure")
-		if v := wait(t, q, later.ID); v.State != admit.Failed || v.Err == nil || errors.Is(v.Err, admit.ErrTimeout) {
+		ownFailure := errors.New("own failure")
+		b.release["later"] <- ownFailure
+		if v := wait(t, q, later.ID); v.State != admit.Failed || v.Err != ownFailure {
 			t.Errorf("later ended %s %v, want failed with its own error", stateName(v.State), v.Err)
 		}
 		cancel()
@@ -221,7 +222,7 @@ func TestTimeout(t *testing.T) {
 				<-b.started
 				tc.act(q, v.ID, b)
 				got := wait(t, q, v.ID)
-				if got.State != tc.state || got.Cause != tc.cause || !errors.Is(got.Err, tc.err) {
+				if got.State != tc.state || got.Cause != tc.cause || got.Err != tc.err {
 					t.Errorf("ended %s cause %d err %v, want %s cause %d err %v", stateName(got.State), got.Cause, got.Err, stateName(tc.state), tc.cause, tc.err)
 				}
 				if tc.err == context.DeadlineExceeded && errors.Is(got.Err, admit.ErrTimeout) {
@@ -326,12 +327,19 @@ func TestShutdownAppliesWithNoCaller(t *testing.T) {
 		enqueue(t, q, "run")
 		<-b.started
 		queued := enqueue(t, q, "queued")
-		waited := make(chan admit.View[string], 1)
-		go func() { waited <- wait(t, q, queued.ID) }()
+		type result struct {
+			err error
+			v   admit.View[string]
+		}
+		waited := make(chan result, 1)
+		go func() { // reports to the test goroutine, which alone may fail the test
+			v, err := q.Wait(t.Context(), queued.ID)
+			waited <- result{err: err, v: v}
+		}()
 		synctest.Wait()
 		cancel()
-		if v := <-waited; v.State != admit.Cancelled || v.Cause != admit.CauseShutdown {
-			t.Errorf("Wait on a queued job at shutdown = %s cause %d, want cancelled by shutdown while the body runs", stateName(v.State), v.Cause)
+		if r := <-waited; r.err != nil || r.v.State != admit.Cancelled || r.v.Cause != admit.CauseShutdown {
+			t.Errorf("Wait on a queued job at shutdown = %s cause %d, %v; want cancelled by shutdown while the body runs", stateName(r.v.State), r.v.Cause, r.err)
 		}
 		b.release["run"] <- nil
 		if err := <-ran; err != nil {
@@ -376,7 +384,24 @@ func recoverPanic(f func()) (v any) {
 	return nil
 }
 
-var errBoom = errors.New("boom")
+// panicValue answers the value inside the *admit.PanicError that Run
+// panicked with, failing when Run raised anything else.
+func panicValue(t *testing.T, p any) any {
+	t.Helper()
+	pe, ok := p.(*admit.PanicError)
+	if !ok {
+		t.Fatalf("Run panicked with %T, want a *admit.PanicError", p)
+	}
+	if got, want := pe.Error(), "admit: a callback panicked in Run"; got != want {
+		t.Errorf("PanicError.Error() = %q, want the fixed %q", got, want)
+	}
+	return pe.Value()
+}
+
+var (
+	errBoom  = errors.New("boom")
+	errAgain = errors.New("again")
+)
 
 // TestBodyPanic pins abandon: a body panic ends the job, stops the queue and
 // leaves through Run, after the job's view went out; after shutdown the job
@@ -404,8 +429,8 @@ func TestBodyPanic(t *testing.T) {
 					synctest.Wait()
 				}
 				close(release)
-				if v := <-panicked; v != errBoom {
-					t.Fatalf("Run panicked with %v, want the body's panic", v)
+				if v := panicValue(t, <-panicked); v != errBoom {
+					t.Fatalf("Run's PanicError holds %v, want the body's panic", v)
 				}
 				v := wait(t, q, job.ID)
 				wantState, wantCause := admit.Failed, admit.Cause(0)
@@ -522,9 +547,10 @@ func TestRunReturnsAfterItsViewsAreDelivered(t *testing.T) {
 }
 
 // TestShutdownDeliversAfterAMovedPanic pins the watcher's delivery: at
-// shutdown it delivers the views it queued, keeps going past a Moved panic
-// on one of them, so a body that waits for a later view through Moved still
-// gets it, and Run raises that panic once its worker has stopped.
+// shutdown it delivers the views it queued, keeps going past Moved panics
+// on two of them, so a body that waits for a later view through Moved still
+// gets it, and Run raises the first of those panics once its worker has
+// stopped.
 func TestShutdownDeliversAfterAMovedPanic(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		terminal := make(chan admit.View[string], 4)
@@ -536,8 +562,11 @@ func TestShutdownDeliversAfterAMovedPanic(t *testing.T) {
 			if v.State != admit.Cancelled {
 				return
 			}
-			if v.Job == "panics" {
+			switch v.Job {
+			case "panics":
 				panic(errBoom)
+			case "panics again":
+				panic(errAgain)
 			}
 			if v.Job == "queued" {
 				terminal <- v
@@ -549,10 +578,11 @@ func TestShutdownDeliversAfterAMovedPanic(t *testing.T) {
 		enqueue(t, q, "body")
 		synctest.Wait()
 		enqueue(t, q, "panics") // ends first at shutdown, so its view goes out first
+		enqueue(t, q, "panics again")
 		enqueue(t, q, "queued")
 		cancel()
-		if v := <-panicked; v != errBoom {
-			t.Fatalf("Run panicked with %v, want the watcher's caught Moved panic", v)
+		if v := panicValue(t, <-panicked); v != errBoom {
+			t.Fatalf("Run's PanicError holds %v, want the first Moved panic the watcher caught", v)
 		}
 	})
 }
@@ -593,20 +623,99 @@ func (c *callingCtx) Done() <-chan struct{} {
 }
 
 // TestTakeHandoffPanic pins Take's cleanup: a Moved panic on the Running
-// view ends the job, so no job is left running with no done function.
+// view ends the job, so no job is left running with no done function, and
+// that end goes out at the next call that queues a view. In a bubble, so a
+// cleanup that leaves the job running fails as a deadlock, not a hang.
 func TestTakeHandoffPanic(t *testing.T) {
-	q := newQueue(t, admit.Config[string]{Finished: 1, Moved: func(v admit.View[string]) {
-		if v.State == admit.Running {
-			panic(errBoom)
+	synctest.Test(t, func(t *testing.T) {
+		s := &sink{}
+		q := newQueue(t, admit.Config[string]{Finished: 1, Moved: func(v admit.View[string]) {
+			if v.State == admit.Running {
+				panic(errBoom)
+			}
+			s.moved(v)
+		}})
+		v := enqueue(t, q, "job")
+		if p := recoverPanic(func() { _, _, _ = q.Take(v.ID) }); p != errBoom {
+			t.Fatalf("Take panicked with %v, want Moved's panic as it raised it", p)
 		}
-	}})
-	v := enqueue(t, q, "job")
-	if p := recoverPanic(func() { _, _, _ = q.Take(v.ID) }); p != errBoom {
-		t.Fatalf("Take panicked with %v, want Moved's panic", p)
-	}
-	if got := wait(t, q, v.ID); got.State != admit.Failed || got.Err == nil {
-		t.Errorf("job ended %s %v, want failed with a fixed error", stateName(got.State), got.Err)
-	}
+		if got := wait(t, q, v.ID); got.State != admit.Failed || got.Err == nil {
+			t.Errorf("job ended %s %v, want failed with a fixed error", stateName(got.State), got.Err)
+		}
+		enqueue(t, q, "next")
+		if got, want := s.sequence(), []string{"job queued", "job failed", "next queued"}; !slices.Equal(got, want) {
+			t.Errorf("views %v, want %v: the job's end goes out at the next view-adding call", got, want)
+		}
+	})
+}
+
+// TestReleaseWakesTheWorker pins the worker's wake on Release: Run parked
+// behind a held reservation starts the later body once that reservation is
+// dropped, with no other call, and while it is parked Snapshot's fallback
+// is the oldest published job.
+func TestReleaseWakesTheWorker(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := newBodies("later")
+		q := newQueue(t, admit.Config[string]{Run: b.run})
+		held := reserve(t, q, "held")
+		later := enqueue(t, q, "later")
+		ctx, cancel := context.WithCancel(t.Context())
+		ran := running(ctx, q)
+		synctest.Wait()
+		if active, _, _ := q.Snapshot(); active == nil || active.ID != later.ID {
+			t.Errorf("Snapshot's job while Run is parked = %v, want the oldest published job", active)
+		}
+		q.Release(held)
+		synctest.Wait()
+		select {
+		case j := <-b.started:
+			if j != "later" {
+				t.Errorf("body %s, want later", j)
+			}
+		default:
+			t.Error("the later body did not start after Release: the worker was not woken")
+		}
+		b.release["later"] <- nil
+		cancel()
+		if err := <-ran; err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+// TestAPanicsBacklogWaitsForAViewAddingCall pins who delivers after an
+// app call's Moved panic: a view another call queued while that delivery
+// ran stays queued through Snapshot, Reserve and Release, which queue none,
+// and goes out at the next call that queues a view.
+func TestAPanicsBacklogWaitsForAViewAddingCall(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		gate := make(chan struct{})
+		s := &sink{}
+		q := newQueue(t, admit.Config[string]{Run: newBodies().run, Moved: func(v admit.View[string]) {
+			if v.Job == "first" {
+				<-gate
+				panic(errBoom)
+			}
+			s.moved(v)
+		}})
+		recovered := make(chan any, 1)
+		go func() { recovered <- recoverPanic(func() { _, _, _ = q.Enqueue("first") }) }()
+		synctest.Wait()         // first's call delivers, held at the gate
+		enqueue(t, q, "second") // returns: its view waits behind that delivery
+		close(gate)
+		if p := <-recovered; p != errBoom {
+			t.Fatalf("first's Enqueue recovered %v, want Moved's panic", p)
+		}
+		q.Snapshot()
+		q.Release(reserve(t, q, "held"))
+		if got := s.sequence(); len(got) != 0 {
+			t.Errorf("views %v delivered by calls that queue none, want second's view still queued", got)
+		}
+		enqueue(t, q, "third")
+		if got, want := s.sequence(), []string{"second queued", "third queued"}; !slices.Equal(got, want) {
+			t.Errorf("views %v, want %v from the next view-adding call", got, want)
+		}
+	})
 }
 
 // TestSnapshotAndTouch pins Snapshot's answer and Touch's reach.
@@ -649,7 +758,9 @@ func TestSnapshotAndTouch(t *testing.T) {
 }
 
 // TestShutdownRacesEveryCall runs every call while ctx ends, with a body
-// running and calls in flight; run it with -race.
+// running and calls in flight; run it with -race. It is stress coverage
+// only: the callers can finish before cancel, so the orderings that matter
+// are pinned by the deterministic fixtures.
 func TestShutdownRacesEveryCall(t *testing.T) {
 	for range 50 {
 		started, exit := make(chan struct{}), make(chan struct{})

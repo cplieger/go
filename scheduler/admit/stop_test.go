@@ -30,7 +30,7 @@ func (s stop) String() string {
 // its body got.
 type ended struct {
 	ctxErr   error // the body's ctx.Err() after the job ended
-	err      error // the view's Err, matched with errors.Is
+	err      error // the view's Err, compared exactly
 	state    admit.State
 	cause    admit.Cause
 	timeout  bool // context.Cause of the body's context is ErrTimeout
@@ -99,6 +99,8 @@ func firstStop(t *testing.T, s stop, after time.Duration, want ended) {
 		go func() { ran <- recoverPanic(func() { _ = q.Run(ctx) }) }()
 		v := enqueue(t, q, "job")
 		body := <-jctx
+		child, stopChild := context.WithCancel(body) // a context the body derives
+		defer stopChild()
 		time.Sleep(after)
 		switch s {
 		case byCancel:
@@ -124,8 +126,11 @@ func firstStop(t *testing.T, s stop, after time.Duration, want ended) {
 			if got.Err == nil || errors.Is(got.Err, admit.ErrTimeout) || errors.Is(got.Err, context.Canceled) {
 				t.Errorf("view Err = %v, want the queue's fixed panic error", got.Err)
 			}
-		case !errors.Is(got.Err, want.err) || (want.err == nil) != (got.Err == nil):
+		case got.Err != want.err:
 			t.Errorf("view Err = %v, want %v", got.Err, want.err)
+		}
+		if err, cause := child.Err(), context.Cause(child); err != want.ctxErr || cause != context.Cause(body) {
+			t.Errorf("a child of the body's context: Err %v, Cause %v; want %v and the body's own cause", err, cause, want.ctxErr)
 		}
 		if err := body.Err(); err != want.ctxErr {
 			t.Errorf("the body's ctx.Err() = %v, want %v", err, want.ctxErr)
@@ -138,7 +143,11 @@ func firstStop(t *testing.T, s stop, after time.Duration, want ended) {
 			t.Error("Cancel found the job after it ended")
 		}
 		cancel()
-		if p := <-ran; (p != nil) != (s == byPanic) {
+		if p := <-ran; s == byPanic {
+			if v := panicValue(t, p); v != errBoom {
+				t.Errorf("Run's PanicError holds %v, want the body's panic", v)
+			}
+		} else if p != nil {
 			t.Errorf("Run panicked with %v", p)
 		}
 	})
@@ -190,8 +199,8 @@ func TestWorkerMovedPanicStillDeliversShutdown(t *testing.T) {
 		}})
 		job := enqueue(t, q, "job") // both queued before Run: its worker delivers the Running view
 		queued := enqueue(t, q, "queued")
-		if p := recoverPanic(func() { _ = q.Run(t.Context()) }); p != errBoom {
-			t.Fatalf("Run panicked with %v, want Moved's panic", p)
+		if v := panicValue(t, recoverPanic(func() { _ = q.Run(t.Context()) })); v != errBoom {
+			t.Fatalf("Run's PanicError holds %v, want Moved's panic", v)
 		}
 		if got, want := s.states("job"), []string{"queued", "failed"}; !slices.Equal(got, want) {
 			t.Errorf("job's views %v, want %v", got, want)
@@ -266,31 +275,82 @@ func TestWaitOnRunsContext(t *testing.T) {
 	})
 }
 
-// TestWatcherGoexitEndsRun pins that a Moved that calls runtime.Goexit on
-// the watcher, as t.FailNow would, never leaves Run waiting on the views
-// still queued behind it.
-func TestWatcherGoexitEndsRun(t *testing.T) {
+// TestWatcherGoexitLeavesTheRestToRun pins Run's exit when a Moved calls
+// runtime.Goexit on the watcher, as t.FailNow would: Run's own goroutine
+// delivers the views still queued, and the panic the watcher caught before
+// it left still leaves through Run.
+func TestWatcherGoexitLeavesTheRestToRun(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		b := newBodies("run")
 		b.stubborn["run"] = true
+		s := &sink{}
 		q := newQueue(t, admit.Config[string]{Run: b.run, Moved: func(v admit.View[string]) {
 			if v.State == admit.Cancelled {
-				runtime.Goexit()
+				switch v.Job {
+				case "panics":
+					panic(errBoom)
+				case "exits":
+					runtime.Goexit()
+				}
 			}
+			s.moved(v)
 		}})
 		ctx, cancel := context.WithCancel(t.Context())
-		ran := running(ctx, q)
+		panicked := make(chan any, 1)
+		go func() { panicked <- recoverPanic(func() { _ = q.Run(ctx) }) }()
 		enqueue(t, q, "run")
 		<-b.started
-		enqueue(t, q, "first")
-		enqueue(t, q, "second") // shutdown queues two views: the watcher exits on the first
+		for _, j := range []string{"panics", "exits", "after"} {
+			enqueue(t, q, j) // shutdown ends them in this order
+		}
 		cancel()
-		synctest.Wait()
+		synctest.Wait() // the watcher caught one panic and left on the next view
 		b.release["run"] <- nil
-		if err := <-ran; err != nil {
-			t.Fatal(err)
+		if v := panicValue(t, <-panicked); v != errBoom {
+			t.Fatalf("Run's PanicError holds %v, want the panic the watcher caught", v)
+		}
+		if got, want := s.states("after"), []string{"queued", "cancelled"}; !slices.Equal(got, want) {
+			t.Errorf("after's views %v, want %v: Run delivers what the watcher left", got, want)
+		}
+		if got, want := s.states("run"), []string{"queued", "running", "cancelled"}; !slices.Equal(got, want) {
+			t.Errorf("run's views %v, want %v", got, want)
 		}
 	})
+}
+
+// TestAWatcherNilPanic pins the watcher's record of a panic(nil) under both
+// panicnil settings: the panic leaves through Run, and Value answers what
+// recover observed, a *runtime.PanicNilError by default and nil under
+// GODEBUG=panicnil=1. Not parallel, since it writes the environment.
+func TestAWatcherNilPanic(t *testing.T) {
+	for _, setting := range []string{"panicnil=0", "panicnil=1"} {
+		t.Run(setting, func(t *testing.T) {
+			t.Setenv("GODEBUG", setting)
+			legacy := recoverPanic(func() { panic(nil) }) == nil
+			if legacy != (setting == "panicnil=1") {
+				t.Skipf("this runtime did not apply GODEBUG=%s", setting)
+			}
+			synctest.Test(t, func(t *testing.T) {
+				b := newBodies("body")
+				q := newQueue(t, admit.Config[string]{Run: b.run, Moved: func(v admit.View[string]) {
+					if v.Job == "panics" && v.State == admit.Cancelled {
+						panic(nil)
+					}
+				}})
+				ctx, cancel := context.WithCancel(t.Context())
+				panicked := make(chan any, 1)
+				go func() { panicked <- recoverPanic(func() { _ = q.Run(ctx) }) }()
+				enqueue(t, q, "body")
+				<-b.started
+				enqueue(t, q, "panics")
+				cancel()
+				v := panicValue(t, <-panicked)
+				if _, isNilError := v.(*runtime.PanicNilError); (legacy && v != nil) || (!legacy && !isNilError) {
+					t.Errorf("PanicError.Value() = %#v, want what recover observed under %s", v, setting)
+				}
+			})
+		})
+	}
 }
 
 // TestPublishAfterRunReturns pins a reservation published after Run has

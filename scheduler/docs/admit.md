@@ -64,14 +64,20 @@ q, err := admit.New(admit.Config[syncJob]{
 - The deadline counts from `StartedAt`. When it wins, it ends the job's context but does not force the body to return. The job ends `Failed` with `ErrTimeout` after the body returns or panics, if it started, and stays `Running` until then.
 - The queue looks at a job one last time before its body starts. A job stopped by then, its deadline included, never runs. A stop just after that look reaches the body through its context.
 
-When `ctx` ends, the queue shuts down at once, even if no call is made:
+The queue shuts down as soon as `Run`'s watcher or a call sees `ctx` end, even if no call is made:
 
 1. `Reserve` and `Enqueue` refuse new jobs with `ErrShuttingDown`. An `Enqueue` waiting on a reservation it joined answers the same.
 2. The running job is stopped the way `Cancel` stops it. When the shutdown is its first stop, `CauseShutdown` is recorded and the job's context ends. It stays `Running` until its body returns.
-3. Every published job still queued ends `Cancelled` with `CauseShutdown`, and its `Wait` returns.
+3. Every published job still queued ends `Cancelled` with `CauseShutdown`. A `Wait` already waiting on it returns that view, even with `Config.Finished` at 0.
 4. A reservation stays. Its `Publish` answers the job ended `Cancelled` with `CauseShutdown`, and `Release` drops it.
 
-`Run` returns nil once the running body has returned and every view queued so far has gone to `Config.Moved`. A second `Run`, or one on a queue with no `Config.Run`, returns an error. A panic in a body, or in a `Moved` that `Run`'s worker calls, ends the running job, shuts the queue down and leaves through `Run`. A panic in a `Moved` that `Run`'s watcher calls comes during a shutdown already under way. It leaves through `Run` once the worker stops, unless the worker's own panic leaves first. A watcher panic cannot make a body return. The queue stays shut down after that, as at a normal shutdown: a new `Reserve` or `Enqueue` answers `ErrShuttingDown`, and a job already queued, or a reservation published later, ends `Cancelled` with `CauseShutdown`.
+`Run` returns nil once the running body has returned and every view queued so far has gone to `Config.Moved`. A second `Run`, or one on a queue with no `Config.Run`, returns an error.
+
+A panic in a body, or in a `Moved` that `Run`'s worker calls, ends the running job and shuts the queue down. A panic in a `Moved` that `Run`'s watcher calls comes during a shutdown already under way, and cannot make a body return. Either way it leaves through `Run` at the same point as a normal return, after the body has returned and the views are delivered.
+
+That panic leaves as a `*PanicError`. Its message is fixed, so crash output renders no part of a payload, and `PanicError.Value()` answers the callback's own panic value. The worker's own panic is the one raised when there is one, else the first panic the watcher caught.
+
+The queue stays shut down after that, as at a normal shutdown: a new `Reserve` or `Enqueue` answers `ErrShuttingDown`, and a job already queued, or a reservation published later, ends `Cancelled` with `CauseShutdown`.
 
 ## Watching jobs
 
@@ -79,7 +85,11 @@ When `ctx` ends, the queue shuts down at once, even if no call is made:
 
 - The call that queues a view and finds no delivery running delivers every queued view, its own and those of calls made meanwhile. So a call can return before another goroutine delivers its view. Any call can be the one that applies shutdown. The views shutdown queues then go out from a delivery already running, or else from that call, so `Wait`, `Cancel` or `Snapshot` can run `Moved` too, or else from `Run`'s watcher.
 - `Moved` may call `Publish`, `Release`, `Cancel`, `Touch` or `Snapshot`, and `Wait` only for a job that has ended or with a context that has ended, so it returns at once. It must never call `Enqueue` or `Reserve`: both can make it wait on another job's reservation. It must never wait for a job to end, and never call `Run` or wait for it.
-- A panic in `Moved` unwinds the call that delivered the view, never a call that only queued one. When an app's call delivered it, that call unwinds and `Run` goes on. When `Run`'s worker delivered it, the panic shuts the queue down and leaves through `Run`. The views left go out at the next call that queues a view. At shutdown, `Run`'s own watcher delivers them, tries each once past a panic. Once its worker stops, `Run` raises the worker's own panic if one leaves it, else the first panic its watcher caught. `Moved` must not call `runtime.Goexit`, as `t.FailNow` does. If it does on the watcher, `Run` can return with views still queued, which only a later call that queues a view delivers.
+- A panic in `Moved` unwinds the call that delivered the view, never a call that only queued one. The views left go out at the next call that queues a view.
+- When an app's call delivered it, that call unwinds with the panic as `Moved` raised it, and `Run` goes on.
+- When `Run`'s worker delivered it, the panic shuts the queue down and leaves through `Run`.
+- At shutdown, `Run`'s own watcher delivers the views left and tries each once past a panic. `Run` raises the first panic it caught, as a `*PanicError`, unless its worker's own panic leaves first.
+- `Moved` must not call `runtime.Goexit`, as `t.FailNow` does. If it does on the watcher, `Run`'s own goroutine delivers the views left before it returns.
 - `Run` returns once its worker has stopped and, in one look under the lock, no view is queued and no delivery runs. A view queued later, such as by a `Publish` of a reservation after `Run` returned, goes out from that call, or from a delivery already running when it was queued. So an app that closes its view sink when `Run` returns first waits for every goroutine that publishes or releases its reservations.
 
 `Touch(id)` re-sends a queued or running job's view after the app changed its own payload. An ended job, a reservation or an unknown id is a no-op. `Snapshot` answers the job `Run` is running, or with none the oldest queued job; every published queued job in run order; and the ended jobs kept, newest first.

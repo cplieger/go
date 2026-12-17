@@ -64,7 +64,8 @@ var (
 	// ErrUnknownJob answers an id that is not in the state a call needs;
 	// [Queue.Take] and [Queue.Wait] each name the states they accept.
 	ErrUnknownJob = errors.New("admit: unknown job")
-	// ErrShuttingDown refuses a job once [Queue.Run]'s context has ended.
+	// ErrShuttingDown refuses a job once the queue has shut down: [Queue.Run]'s
+	// context has ended, or Run left on a panic.
 	ErrShuttingDown = errors.New("admit: queue is shutting down")
 	// ErrTimeout is the Err of a job whose deadline ended its context first.
 	// It wraps context.DeadlineExceeded; a body's own error is kept as
@@ -227,6 +228,7 @@ type Queue[J any] struct {
 	pending  []*entry[J]     // reserved and published queued jobs, oldest first
 	finished []*entry[J]     // oldest first
 	notes    []View[J]       // views Moved has yet to get, oldest first
+	first    caught          // the first Moved panic a delivery for Run caught
 	idle     sync.Cond       // over mu: delivery went idle, or Run stops its watcher
 	start    string
 	cfg      Config[J]
@@ -266,7 +268,7 @@ func New[J any](c Config[J]) (*Queue[J], error) {
 // it joins a reserved one, it answers that id with joined false and wait,
 // closed once that job is published or released; reserving nothing, the
 // caller then asks again. It refuses with ErrQueueFull, and with
-// ErrShuttingDown once Run's context has ended.
+// ErrShuttingDown once the queue has shut down.
 func (q *Queue[J]) Reserve(j J) (id ID, joined bool, wait <-chan struct{}, err error) {
 	q.mu.Lock()
 	defer q.release(len(q.notes))
@@ -354,7 +356,7 @@ func (q *Queue[J]) newIDLocked() ID {
 }
 
 // Publish makes the reserved job id runnable and answers its view. An id that
-// is not reserved answers the zero View. Once Run's context has ended, the
+// is not reserved answers the zero View. Once the queue has shut down, the
 // job ends Cancelled with CauseShutdown, as a queued job does at shutdown.
 func (q *Queue[J]) Publish(id ID) View[J] {
 	q.mu.Lock()
@@ -524,17 +526,10 @@ func (q *Queue[J]) Take(id ID) (ctx context.Context, done func(err error), err e
 	}
 	e.halt = h
 	q.startLocked(e)
-	handedOver := false
-	defer func() {
-		if !handedOver { // a Moved panic while Take delivered: no caller holds done
-			h.stop(errEnded)
-			q.mu.Lock()
-			q.finishLocked(e, errTakePanicked)
-			q.mu.Unlock()
-		}
-	}()
-	q.release(n)
-	handedOver = true
+	q.releaseAbort(n, func() { // a Moved panic while Take delivered: no caller holds done
+		h.stop(errEnded)
+		q.finishLocked(e, errTakePanicked)
+	})
 	var claimed atomic.Bool
 	return ctx, func(err error) {
 		if !claimed.CompareAndSwap(false, true) {

@@ -65,6 +65,42 @@ func TestAdmissionLooksAgainAfterTheCallbacks(t *testing.T) {
 	}
 }
 
+// TestAJoinLooksAgainAfterCoalesce pins the last look on a join: a Coalesce
+// that ends Run's context and answers a match, for a reserved or a published
+// job, still refuses with ErrShuttingDown and joins nothing.
+func TestAJoinLooksAgainAfterCoalesce(t *testing.T) {
+	for _, reserved := range []bool{true, false} {
+		t.Run(map[bool]string{true: "reserved", false: "published"}[reserved], func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				q := newQueue(t, admit.Config[string]{Run: newBodies().run, Coalesce: func(queued string, _ bool, arriving string) bool {
+					if arriving != "late" {
+						return false
+					}
+					cancel()
+					return queued == "match"
+				}})
+				blocker := reserve(t, q, "blocker") // the worker waits behind it, so a published match stays queued
+				match := reserve(t, q, "match")
+				if !reserved {
+					q.Publish(match)
+				}
+				ran := running(ctx, q)
+				synctest.Wait()
+				if id, joined, w, err := q.Reserve("late"); !errors.Is(err, admit.ErrShuttingDown) || id != "" || joined || w != nil {
+					t.Errorf("Reserve whose Coalesce matched as Run's context ended = %q, %v, %v, %v; want ErrShuttingDown", id, joined, w, err)
+				}
+				q.Release(blocker)
+				q.Release(match)
+				if err := <-ran; err != nil {
+					t.Fatal(err)
+				}
+			})
+		})
+	}
+}
+
 // TestWaitAppliesShutdownItself pins Wait's first look: a Wait that comes
 // right after Run's context ends, before Run's watcher, applies shutdown
 // itself, so a queued job that shutdown ends, with none kept, is unknown. A
@@ -245,22 +281,24 @@ func TestADrainerPanicLeavesItsBacklog(t *testing.T) {
 // cancels the job and then panics: the Cancel came first, so the job ends
 // Cancelled with CauseCaller.
 func TestTakeHandoffCancelThenPanic(t *testing.T) {
-	var q *admit.Queue[string]
-	q = newQueue(t, admit.Config[string]{Finished: 1, Moved: func(v admit.View[string]) {
-		if v.State == admit.Running {
-			if !q.Cancel(v.ID) {
-				t.Error("Cancel inside Moved did not find the job")
+	synctest.Test(t, func(t *testing.T) { // a cleanup that leaves the job running fails as a deadlock
+		var q *admit.Queue[string]
+		q = newQueue(t, admit.Config[string]{Finished: 1, Moved: func(v admit.View[string]) {
+			if v.State == admit.Running {
+				if !q.Cancel(v.ID) {
+					t.Error("Cancel inside Moved did not find the job")
+				}
+				panic(errBoom)
 			}
-			panic(errBoom)
+		}})
+		v := enqueue(t, q, "job")
+		if p := recoverPanic(func() { _, _, _ = q.Take(v.ID) }); p != errBoom {
+			t.Fatalf("Take panicked with %v, want Moved's panic", p)
 		}
-	}})
-	v := enqueue(t, q, "job")
-	if p := recoverPanic(func() { _, _, _ = q.Take(v.ID) }); p != errBoom {
-		t.Fatalf("Take panicked with %v, want Moved's panic", p)
-	}
-	if got := wait(t, q, v.ID); got.State != admit.Cancelled || got.Cause != admit.CauseCaller || got.Err != nil {
-		t.Errorf("job ended %s cause %d %v, want cancelled by the caller", stateName(got.State), got.Cause, got.Err)
-	}
+		if got := wait(t, q, v.ID); got.State != admit.Cancelled || got.Cause != admit.CauseCaller || got.Err != nil {
+			t.Errorf("job ended %s cause %d %v, want cancelled by the caller", stateName(got.State), got.Cause, got.Err)
+		}
+	})
 }
 
 // TestBodyPanicThroughTouch pins the body-panic path for a Moved panic
@@ -269,7 +307,6 @@ func TestTakeHandoffCancelThenPanic(t *testing.T) {
 // even when Moved panics again on the job's end.
 func TestBodyPanicThroughTouch(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		errAgain := errors.New("again")
 		var runningViews atomic.Int32
 		var again atomic.Bool
 		var q *admit.Queue[string]
@@ -288,8 +325,8 @@ func TestBodyPanicThroughTouch(t *testing.T) {
 		}})
 		job := enqueue(t, q, "job")
 		queued := enqueue(t, q, "queued")
-		if p := recoverPanic(func() { _ = q.Run(context.Background()) }); p != errBoom {
-			t.Fatalf("Run panicked with %v, want the first Moved panic", p)
+		if v := panicValue(t, recoverPanic(func() { _ = q.Run(context.Background()) })); v != errBoom {
+			t.Fatalf("Run's PanicError holds %v, want the first Moved panic", v)
 		}
 		if v := wait(t, q, job.ID); v.State != admit.Failed || v.Err == nil || errors.Is(v.Err, admit.ErrTimeout) {
 			t.Errorf("job ended %s %v, want failed with the fixed panic error", stateName(v.State), v.Err)
