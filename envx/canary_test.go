@@ -92,88 +92,74 @@ func TestNoInputReachesAnyDiagnostic(t *testing.T) {
 	for name, tc := range map[string]struct {
 		call func() error
 		want outcome
+		// is and has are what the diagnostic must also be: its class, and text
+		// naming the failed step or the key, so a row that fails earlier than
+		// it claims fails the test. omit lists values read, besides the canary,
+		// that neither the error nor the logs may hold.
+		is   error
+		has  string
+		omit []string
 	}{
-		"Bool":                                {func() error { mem.Bool(K("C_BOOL"), true); return nil }, aWarn},
-		"Int":                                 {func() error { mem.Int(K("C_INT"), canaryNumber); return nil }, aWarn},
-		"Duration":                            {func() error { mem.Duration(K("C_DUR"), canaryNumber); return nil }, aWarn},
-		"BoolStrict":                          {func() error { _, _, err := mem.BoolStrict(K("C_BOOL")); return err }, anError},
-		"IntStrict":                           {func() error { _, _, err := mem.IntStrict(K("C_INT")); return err }, anError},
-		"DurationStrict":                      {func() error { _, _, err := mem.DurationStrict(K("C_DUR")); return err }, anError},
-		"Require":                             {func() error { _, err := mem.Require(K("C_UNSET")); return err }, anError},
-		"MissingError":                        {func() error { return &MissingError{Key: K("C_UNSET")} }, anError},
-		"a too large file, KEY set beside it": {secret(mem, "C_KEY"), anError},
-		"a rejected path":                     {secret(mem, "C_REJ"), anError},
-		"a blank path":                        {secret(mem, "C_BLANKPATH"), anError},
-		"a blank file":                        {secret(mem, "C_BLANK"), anError},
-		"a directory":                         {secret(osFiles, "C_DIR"), anError},
-		"a missing file":                      {secret(osFiles, "C_GONE"), anError},
-		"an invisible KEY":                    {secret(mem, "C_INVISIBLE"), anError},
-		"FileOnly with KEY set":               {secret(mem, "C_FO", FileOnly()), anError},
-		"FileOnly with KEY_FILE unset":        {secret(mem, "C_UNSET", FileOnly()), anError},
-		"an open error":                       {secret(failing(&fakeOpener{openErr: func(string) error { return pathErr }}), "C_KEY"), anError},
-		"a stat error":                        {secret(failing(&fakeOpener{statErr: func(string) error { return pathErr }}), "C_KEY"), anError},
-		"a read error": {secret(failing(&fakeOpener{read: func(string, []byte) (int, error) {
+		"Bool":                                {call: func() error { mem.Bool(K("C_BOOL"), true); return nil }, want: aWarn, has: "C_BOOL"},
+		"Int":                                 {call: func() error { mem.Int(K("C_INT"), canaryNumber); return nil }, want: aWarn},
+		"Duration":                            {call: func() error { mem.Duration(K("C_DUR"), canaryNumber); return nil }, want: aWarn},
+		"BoolStrict":                          {call: func() error { _, _, err := mem.BoolStrict(K("C_BOOL")); return err }, want: anError},
+		"IntStrict":                           {call: func() error { _, _, err := mem.IntStrict(K("C_INT")); return err }, want: anError},
+		"DurationStrict":                      {call: func() error { _, _, err := mem.DurationStrict(K("C_DUR")); return err }, want: anError},
+		"Require":                             {call: func() error { _, err := mem.Require(K("C_UNSET")); return err }, want: anError},
+		"MissingError":                        {call: func() error { return &MissingError{Key: K("C_UNSET")} }, want: anError},
+		"a too large file, KEY set beside it": {call: secret(mem, "C_KEY"), want: anError, is: ErrSecretFileTooLarge, has: "envx.secret.key_ignored", omit: []string{strconv.Itoa(len(files["big"].Data))}},
+		"a rejected path":                     {call: secret(mem, "C_REJ"), want: anError, is: ErrSecretFilePathRejected},
+		"a blank path":                        {call: secret(mem, "C_BLANKPATH"), want: anError},
+		"a blank file":                        {call: secret(mem, "C_BLANK"), want: anError},
+		"a directory":                         {call: secret(osFiles, "C_DIR"), want: anError},
+		"a missing file":                      {call: secret(osFiles, "C_GONE"), want: anError},
+		"an invisible KEY":                    {call: secret(mem, "C_INVISIBLE"), want: anError},
+		"FileOnly with KEY set":               {call: secret(mem, "C_FO", FileOnly()), want: anError},
+		"FileOnly with KEY_FILE unset":        {call: secret(mem, "C_UNSET", FileOnly()), want: anError},
+		"an open error":                       {call: secret(failing(&fakeOpener{openErr: func(string) error { return pathErr }}), "C_KEY"), want: anError, is: ErrSecretFileUnreadable, has: ": open: "},
+		"a stat error":                        {call: secret(failing(&fakeOpener{statErr: func(string) error { return pathErr }}), "C_KEY"), want: anError, is: ErrSecretFileUnreadable, has: ": stat: "},
+		"a read error": {call: secret(failing(&fakeOpener{read: func(string, []byte) (int, error) {
 			return 0, fmt.Errorf("%s: %w", canary, pathErr)
-		}}), "C_SMALL"), anError},
-		"a close error":    {secret(failing(&fakeOpener{closeErr: pathErr}), "C_SMALL"), anError},
-		"OptionalSecret":   {func() error { _, _, err := mem.OptionalSecret(K("C_REJ")); return err }, anError},
-		"SecretWithSource": {func() error { _, _, err := mem.SecretWithSource(K("C_INVISIBLE")); return err }, anError},
-		"SecretFilePath":   {func() error { _, _, err := mem.SecretFilePath(K("C_REJ")); return err }, anError},
-		"Proxy": {func() error {
+		}}), "C_SMALL"), want: anError, is: ErrSecretFileUnreadable, has: ": read: "},
+		"a close error":    {call: secret(failing(&fakeOpener{closeErr: pathErr}), "C_SMALL"), want: anError, is: ErrSecretFileUnreadable, has: ": close: "},
+		"OptionalSecret":   {call: func() error { _, _, err := mem.OptionalSecret(K("C_REJ")); return err }, want: anError},
+		"SecretWithSource": {call: func() error { _, _, err := mem.SecretWithSource(K("C_INVISIBLE")); return err }, want: anError},
+		"SecretFilePath":   {call: func() error { _, _, err := mem.SecretFilePath(K("C_REJ")); return err }, want: anError},
+		"Proxy": {call: func() error {
 			_, err := mem.Proxy(func(h, hs, n string) (int, error) {
 				return 0, &reasoned{reason: canary, text: canary + h + hs + n}
 			})
 			return err
-		}, anError},
-		"KeyOf": {func() error { _, err := KeyOf("C_", canary+"-"); return err }, anError},
-		"a KeyOf key": {func() error {
+		}, want: anError, has: proxyReason},
+		"KeyOf": {call: func() error { _, err := KeyOf("C_", canary+"-"); return err }, want: anError, is: errKeyOfName},
+		"a KeyOf key": {call: func() error {
 			k, err := KeyOf("C_", "OF")
 			if err != nil {
 				return err
 			}
 			_, err = mem.Require(k)
 			return err
-		}, anError},
-		"package Bool":   {func() error { Bool(K("C_PKG_BOOL"), true); return nil }, aWarn},
-		"package Secret": {func() error { _, err := Secret(K("C_PKG")); return err }, anError},
-		"package Proxy": {func() error {
+		}, want: anError, has: "C_OF"},
+		"package Bool":   {call: func() error { Bool(K("C_PKG_BOOL"), true); return nil }, want: aWarn, has: "C_PKG_BOOL"},
+		"package Secret": {call: func() error { _, err := Secret(K("C_PKG")); return err }, want: anError, is: ErrSecretFilePathRejected, has: "envx.secret.key_ignored"},
+		"package Proxy": {call: func() error {
 			_, err := Proxy(func(h, hs, n string) (int, error) { return 0, errors.New(canary + h + hs + n) })
 			return err
-		}, anError},
-		"a lying Lookup": {func() error {
+		}, want: anError, has: proxyReason},
+		"a lying Lookup": {call: func() error {
 			Source{Lookup: func(string) (string, bool) { return canary, false }}.String(K("C_LIE"))
 			return nil
-		}, aPanic},
-		"a panicking Lookup": {func() error {
+		}, want: aPanic},
+		"a panicking Lookup": {call: func() error {
 			Source{Lookup: func(string) (string, bool) { panic(canary) }}.String(K("C_LIE"))
 			return nil
-		}, aPanic},
-		"a panicking Proxy build": {func() error {
+		}, want: aPanic},
+		"a panicking Proxy build": {call: func() error {
 			_, _ = mem.Proxy(func(string, string, string) (int, error) { panic(canary) })
 			return nil
-		}, aPanic},
+		}, want: aPanic},
 	} {
-		// What a row's diagnostic must also be: its class, and text naming the
-		// failed step or the key, so a row that fails earlier than it claims
-		// fails the test.
-		check := map[string]struct {
-			is  error
-			has string
-		}{
-			"an open error":                       {ErrSecretFileUnreadable, ": open: "},
-			"a stat error":                        {ErrSecretFileUnreadable, ": stat: "},
-			"a read error":                        {ErrSecretFileUnreadable, ": read: "},
-			"a close error":                       {ErrSecretFileUnreadable, ": close: "},
-			"a too large file, KEY set beside it": {ErrSecretFileTooLarge, "envx.secret.key_ignored"},
-			"a rejected path":                     {ErrSecretFilePathRejected, ""},
-			"package Secret":                      {ErrSecretFilePathRejected, "envx.secret.key_ignored"},
-			"a KeyOf key":                         {nil, "C_OF"},
-			"KeyOf":                               {errKeyOfName, ""},
-			"Bool":                                {nil, "C_BOOL"},
-			"package Bool":                        {nil, "C_PKG_BOOL"},
-			"Proxy":                               {nil, proxyReason},
-			"package Proxy":                       {nil, proxyReason},
-		}[name]
 		t.Run(name, func(t *testing.T) {
 			logs.Reset()
 			var err error
@@ -184,10 +170,8 @@ func TestNoInputReachesAnyDiagnostic(t *testing.T) {
 			}()
 			switch tc.want {
 			case anError:
-				assertErrorOmits(t, err, canary)
-				if name == "a too large file, KEY set beside it" {
-					// The file's measured size is a value read too.
-					assertErrorOmits(t, err, strconv.Itoa(len(files["big"].Data)))
+				for _, needle := range append([]string{canary}, tc.omit...) {
+					assertErrorOmits(t, err, needle)
 				}
 			case aPanic:
 				if recovered == nil {
@@ -205,22 +189,22 @@ func TestNoInputReachesAnyDiagnostic(t *testing.T) {
 					t.Errorf("logs %q carry a fallback attribute", logs.String())
 				}
 			}
-			if check.is != nil && !errors.Is(err, check.is) {
-				t.Errorf("err = %v, want errors.Is %v", err, check.is)
+			if tc.is != nil && !errors.Is(err, tc.is) {
+				t.Errorf("err = %v, want errors.Is %v", err, tc.is)
 			}
-			if check.has != "" {
+			if tc.has != "" {
 				text := logs.String()
 				if err != nil {
 					text += err.Error()
 				}
-				if !strings.Contains(text, check.has) {
-					t.Errorf("diagnostics %q lack %q", text, check.has)
+				if !strings.Contains(text, tc.has) {
+					t.Errorf("diagnostics %q lack %q", text, tc.has)
 				}
 			}
 			if recovered != nil && tc.want != aPanic {
 				t.Fatalf("panicked: %v", recovered)
 			}
-			for _, needle := range []string{canary, fmt.Sprint(canaryNumber), time.Duration(canaryNumber).String()} {
+			for _, needle := range append([]string{canary, fmt.Sprint(canaryNumber), time.Duration(canaryNumber).String()}, tc.omit...) {
 				if strings.Contains(logs.String(), needle) {
 					t.Errorf("logs %q carry %q", logs.String(), needle)
 				}

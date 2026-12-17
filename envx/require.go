@@ -188,11 +188,10 @@ func reasonsIn(err error) []error {
 // is sent. A present KEY_FILE wins: the secret is the file it names, capped at
 // MaxSecretFileBytes, minus one trailing line ending, and a set KEY beside it
 // logs envx.secret.key_ignored at WARN. With KEY_FILE unset it is KEY as set,
-// and an unset KEY is a *MissingError, the only absence. A present but blank
-// KEY_FILE is ErrBlankSecretFilePath, and a value with no visible character,
-// an empty KEY included, ErrBlankSecret.
-// Errors return the zero Secret and end with their fix, never naming the path
-// or the content. [FileOnly] reads KEY_FILE alone.
+// and an unset KEY is a *MissingError, the only absence. A blank KEY_FILE is
+// ErrBlankSecretFilePath, a value with no visible character ErrBlankSecret.
+// Errors return the zero Secret and end with their fix, naming neither the
+// path nor the content. [FileOnly] reads KEY_FILE alone.
 func Secret(key Key, opts ...SecretOption) (masked.Secret, error) {
 	return Source{}.Secret(key, opts...)
 }

@@ -100,17 +100,26 @@ func TestFileOnly_package_calls_refuse_a_set_KEY(t *testing.T) {
 // call, as without FileOnly.
 func TestFileOnly_reads_KEY_FILE(t *testing.T) {
 	p := writeSecretFile(t, t.TempDir(), "secret", "from-file\n")
-	for name, key := range map[string]envVar{"KEY unset": {}, "KEY empty": present("")} {
-		t.Run(name, func(t *testing.T) {
-			key.apply(t, K("ENVX_FO"))
+	for _, tc := range []struct {
+		name     string
+		key      envVar
+		wantWarn bool
+	}{
+		{name: "KEY unset"},
+		{name: "KEY empty", key: present(""), wantWarn: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.key.apply(t, K("ENVX_FO"))
 			t.Setenv("ENVX_FO_FILE", p)
 			for call, get := range fileOnlyCalls(Source{}) {
-				rec := captureWarns(t)
-				v, ok, err := get(K("ENVX_FO"))
-				if err != nil || !ok || v.Reveal() != "from-file" {
-					t.Errorf("%s = (%q, %v, %v), want (%q, true, nil)", call, v.Reveal(), ok, err, "from-file")
-				}
-				wantKeyIgnored(t, call, rec, name == "KEY empty")
+				t.Run(call, func(t *testing.T) {
+					rec := captureWarns(t)
+					v, ok, err := get(K("ENVX_FO"))
+					if err != nil || !ok || v.Reveal() != "from-file" {
+						t.Errorf("%s = (%q, %v, %v), want (%q, true, nil)", call, v.Reveal(), ok, err, "from-file")
+					}
+					wantKeyIgnored(t, call, rec, tc.wantWarn)
+				})
 			}
 		})
 	}
@@ -151,15 +160,22 @@ func TestFileOnly_absent_KEY_FILE(t *testing.T) {
 	if err == nil || err.Error() != wantEmpty || found {
 		t.Errorf("OptionalSecret with KEY empty = (%v, %v), want %q", found, err, wantEmpty)
 	}
-	for name, env := range map[string]map[string]string{"KEY_FILE empty": {"ENVX_FO_FILE": ""}, "KEY_FILE empty, KEY empty": {"ENVX_FO": "", "ENVX_FO_FILE": ""}} {
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		env      map[string]string
+		wantWarn bool
+	}{
+		{name: "KEY_FILE empty", env: map[string]string{"ENVX_FO_FILE": ""}},
+		{name: "KEY_FILE empty, KEY empty", env: map[string]string{"ENVX_FO": "", "ENVX_FO_FILE": ""}, wantWarn: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			rec := captureWarns(t)
-			v, found, err := Source{Lookup: mapLookup(env)}.OptionalSecret(K("ENVX_FO"), FileOnly())
+			v, found, err := Source{Lookup: mapLookup(tc.env)}.OptionalSecret(K("ENVX_FO"), FileOnly())
 			assertSecretErr(t, err, ErrBlankSecretFilePath)
 			if found || !v.IsZero() {
 				t.Errorf("OptionalSecret = (%q, %v), want (zero, false)", v.Reveal(), found)
 			}
-			wantKeyIgnored(t, "OptionalSecret", rec, name == "KEY_FILE empty, KEY empty")
+			wantKeyIgnored(t, "OptionalSecret", rec, tc.wantWarn)
 		})
 	}
 }

@@ -4,7 +4,7 @@ This page lists, newest first, each change of envx that asks you to make an edit
 
 ## Keys come from code
 
-A `Key` is now made only by `envx.K`, from a Go constant, or by `envx.KeyOf`, from a constant prefix and a name from configuration of at most 32 bytes. The compiler refuses a `string` variable passed to `K` directly; your Go gate checks that each call is a direct one with a constant first argument. No error, panic or log line carries input any more. That covers a key built from data, a proxy parser's reason, a tolerant getter's default and a callback's panic. Make these edits in order:
+A `Key` is now made only by `envx.K`, from a Go constant, or by `envx.KeyOf`, from a constant prefix and a name from configuration of at most 32 bytes. The compiler refuses a `string` variable passed to `K` directly; your Go gate checks that each call is a direct one with a constant first argument. No error, panic or log line carries a proxy parser's reason, a tolerant getter's default or a callback's panic any more. With that check, none carries a key built from data either. Make these edits in order:
 
 1. Turn each typed key constant into a package variable made by `K`: `const tokenKey envx.Key = "APP_TOKEN"` becomes `var tokenKey = envx.K("APP_TOKEN")`. A key list such as `[]envx.Key{"GH_TOKEN", "GITHUB_TOKEN"}` becomes `[]envx.Key{envx.K("GH_TOKEN"), envx.K("GITHUB_TOKEN")}`.
 2. Wrap each string literal or untyped string constant passed as a key in `envx.K`; `K` takes a constant only, never a typed `string` constant or a variable: `envx.String("APP_LISTEN")` becomes `envx.String(envx.K("APP_LISTEN"))`, or a package variable as in step 1. Helpers, slices and struct fields keep the `envx.Key` type.

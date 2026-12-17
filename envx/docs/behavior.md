@@ -6,7 +6,7 @@ This page lists the guarantees envx gives a caller, for a developer deciding how
 
 Every getter takes the variable as a `Key`, and a `Key` names something a developer wrote. `envx.K("APP_LISTEN")` takes only a Go constant. Its parameter type is unexported, so a `string` variable does not convert to it in a direct call. A generic adapter or reflection can still pass one, so the constant-only rule for `K` and `KeyOf` holds where your Go gate checks that each is a direct call with a constant first argument. `Key.String` returns the name, for an app's own log line.
 
-`envx.KeyOf(prefix, name)` takes a constant prefix and a name from configuration, such as one secret per configured provider, as in `envx.KeyOf("SECRET_", strings.ToUpper(provider))`. The name must be 1 to 32 bytes of `[A-Za-z0-9_]`, and the whole key a variable name. Otherwise `KeyOf` returns an error that holds neither the prefix nor the name. So every error, panic and log line names code or a short, bounded configuration name, never a value read at run time.
+`envx.KeyOf(prefix, name)` takes a constant prefix and a name from configuration, such as one secret per configured provider, as in `envx.KeyOf("SECRET_", strings.ToUpper(provider))`. The name must be 1 to 32 bytes of `[A-Za-z0-9_]`, and the whole key a variable name. Otherwise `KeyOf` returns an error that holds neither the prefix nor the name. With the gate check above, every error, panic and log line then names code or a short, bounded configuration name, never a value read at run time.
 
 `K` panics when its name is not an environment-variable name. The grammar is `[A-Za-z_][A-Za-z0-9_]*`, never empty. A key is usually a package variable, so the panic comes when the package loads. The panic message gives the name's length in bytes and the position of its first byte outside the grammar, counted from 1, and never the name itself, since a pasted credential is name-shaped too. An empty name has its own message. For the name `APP LISTEN`:
 
@@ -16,7 +16,7 @@ panic: envx: a Key of 10 bytes is not an environment variable name: byte 4 break
 
 The grammar is narrower than what an operating system accepts, on purpose. A typo such as `APP LISTEN` or `app.listen` then fails where the key is made. Without the panic, it would read as a variable no deployment sets, and the getter would return its default forever. The zero `Key{}` panics in every getter, before anything is read.
 
-The value of a variable never causes a panic. Only the name can, and the name comes from the code. An injected `Source` can panic too, as [Injected environment](#injected-environment) says.
+The value of a variable never causes a panic. Only a `K` name can, and that name is a constant. An injected `Source` can panic too, as [Injected environment](#injected-environment) says.
 
 ## Values
 
@@ -63,7 +63,7 @@ A tolerant getter and its strict variant share one parser, so they accept exactl
 
 `Secret` follows the Docker secrets convention. When `KEY_FILE` is present in the environment, even empty, the secret comes from the file that variable names, or the call fails, whatever `KEY` holds. Otherwise it returns `KEY`, or a `*MissingError` when `KEY` is unset too. A `KEY` set to the empty string is `ErrBlankSecret`, not absence: compose sets `AUTH_TOKEN: ${UNSET}` to the empty string when `UNSET` is undefined, and an app that reads absence as "feature off" would start with it off. It reads `KEY` and then `KEY_FILE`, once each, before it opens anything.
 
-When `KEY` and `KEY_FILE` are both set and non-empty, `KEY` is ignored, and each call logs `envx.secret.key_ignored` once at WARN, naming both variables and never a value. The warning comes before the path is checked or the file read, so it is logged even when the file then fails. The event is listed under [Log events](#log-events).
+When `KEY` and `KEY_FILE` are both present in the environment, empty values included, `KEY` is ignored, and each call logs `envx.secret.key_ignored` once at WARN, naming both variables and never a value. A `FileOnly()` read refuses a non-empty `KEY` before that, as [File-only secrets](#file-only-secrets) says. The warning comes before the path is checked or the file read, so it is logged even when the file then fails. The event is listed under [Log events](#log-events).
 
 The value comes back as a [`masked.Secret`](https://github.com/cplieger/go/tree/main/masked), never a `string`, so no `fmt` verb, `slog` handler or `encoding/json` shows it. Hold the `masked.Secret` and call `Reveal()` only where the value is sent, such as in an `Authorization` header. Every error path returns the zero `Secret`, so handle the error before the value. Only a `*MissingError` means the secret is absent, with `SecretSourceNone` from `SecretWithSource`. A zero `Secret` also comes back for a blank `KEY_FILE` or an unreadable file, so `IsZero()` alone never means absent.
 
@@ -144,7 +144,7 @@ envx recovers a panic in `Lookup` or `Open`, in a method of the file or `FileInf
 
 envx reads the callbacks' errors with `errors.Is` and `errors.As`. So a typed nil pointer error, such as a nil `*fs.PathError`, panics when its `Is`, `As` or `Unwrap` method dereferences it, and envx raises `envx: an error's Is, As or Unwrap panicked`. An error whose `Unwrap` loops back on itself does not return, as anywhere else those functions meet such an error.
 
-The zero `Source` reads the process environment and opens files through the operating system. The package-level functions are the zero `Source`'s methods, so both forms run the same parsers, trim rules, warnings and key checks.
+The zero `Source` reads the process environment and opens files through the operating system. The package-level getters, secret calls and `Proxy` are the zero `Source`'s methods, so both forms run the same parsers, trim rules, warnings and key checks.
 
 ## Log events
 

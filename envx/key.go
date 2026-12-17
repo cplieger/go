@@ -6,22 +6,22 @@ import (
 )
 
 // Key is the name of an environment variable, such as "APP_LISTEN", never its
-// value. Its name comes from code, through [K], or from a constant prefix and
-// a configuration name of at most 32 bytes, through [KeyOf], so every error,
-// panic and log that names a Key names something a developer wrote or that
-// bounded name. The zero Key panics on use.
+// value. [K] takes a Go constant, and [KeyOf] a constant prefix and a
+// configuration name of at most 32 bytes, the one runtime part a Key holds.
+// An error, panic or log naming a Key names only those while every K and
+// KeyOf call passes a constant first argument. A direct call takes nothing
+// else, but a generic adapter or reflection can pass a string, so the
+// consumer's Go gate checks the call shape. The zero Key panics on use.
 type Key struct {
 	name string
 }
 
-// keyName is K's parameter type. It is unexported, so in a direct call only
-// an untyped constant converts to it: K(os.Getenv("X")) does not compile. A
-// generic adapter or reflection can still pass a string, so the rule that
-// K and KeyOf take a constant first argument holds where the consumer's Go
-// gate checks that each is a direct call with one.
+// keyName is the type of K's name and KeyOf's prefix. It is unexported, so
+// in a direct call only an untyped constant converts to it:
+// K(os.Getenv("X")) does not compile. Key says what else holds the rule.
 type keyName string
 
-// K returns the Key named name, a Go constant:
+// K returns the Key named name, a Go constant (see [Key]):
 //
 //	var listenKey = envx.K("APP_LISTEN")
 //
@@ -46,9 +46,9 @@ var errKeyOfName = errors.New("envx: KeyOf takes a name of 1 to 32 bytes of [A-Z
 //
 //	key, err := envx.KeyOf("SECRET_", strings.ToUpper(provider))
 //
-// prefix is a Go constant. name must be 1 to 32 bytes of [A-Za-z0-9_], and
-// prefix+name a variable name; otherwise KeyOf answers an error that holds
-// neither.
+// prefix is a Go constant (see [Key]). name, the bounded configuration name
+// a Key may hold, must be 1 to 32 bytes of [A-Za-z0-9_], and prefix+name a
+// variable name; otherwise KeyOf answers an error that holds neither.
 func KeyOf(prefix keyName, name string) (Key, error) {
 	if name == "" || len(name) > maxKeyOfName {
 		return Key{}, errKeyOfName

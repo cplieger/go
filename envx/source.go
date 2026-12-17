@@ -27,11 +27,9 @@ type Source struct {
 	// SecretFilePath's checks, and returns a file or an error, as fs.FS.Open
 	// does. nil opens it read-only without blocking on a FIFO. Of an error
 	// from Open or the file, envx keeps only what ErrSecretFileUnreadable
-	// lists, so no path or file byte in its text, fields or type reaches the
-	// caller. A syscall.Errno is kept as its value and shown in the message,
-	// and envx cannot tell a genuine one from a made-up one, so Open and its
-	// file must return only reason codes the operating system gave, never one
-	// derived from the path or the content.
+	// lists, so no path or file byte reaches the caller. A syscall.Errno is
+	// kept and shown as its value, which envx cannot tell from a made-up one,
+	// so Open and its file return only codes the operating system gave.
 	Open func(string) (fs.File, error)
 }
 

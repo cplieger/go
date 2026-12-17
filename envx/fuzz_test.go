@@ -271,8 +271,8 @@ func FuzzIntStrict(f *testing.F) {
 	})
 }
 
-// FuzzDurationStrict pins the same strict/tolerant consistency contract for
-// durations.
+// FuzzDurationStrict checks DurationStrict against time.ParseDuration on the
+// trimmed input, then the same strict/tolerant consistency contract.
 func FuzzDurationStrict(f *testing.F) {
 	silenceWarns(f)
 	for _, s := range []string{"", "30s", "-1h", "1h30m", "30", "s", "999999h", "\t5m\n", "+0", "-0"} {
@@ -284,11 +284,19 @@ func FuzzDurationStrict(f *testing.F) {
 		}
 		t.Setenv("ENVX_FUZZ_DURSTRICT", v)
 		d, ok, err := DurationStrict(K("ENVX_FUZZ_DURSTRICT"))
-		if ok && err != nil {
-			t.Fatalf("ok with non-nil err for %q", v)
-		}
-		if !ok && d != 0 {
-			t.Fatalf("!ok with non-zero value %v for %q", d, v)
+		raw := strings.TrimSpace(v)
+		want, perr := time.ParseDuration(raw)
+		switch {
+		case raw == "":
+			if d != 0 || ok || err != nil {
+				t.Fatalf("DurationStrict(%q) = (%v, %v, %v), want (0, false, nil)", v, d, ok, err)
+			}
+		case perr != nil:
+			if d != 0 || ok || err == nil {
+				t.Fatalf("DurationStrict(%q) = (%v, %v, %v), want (0, false, an error)", v, d, ok, err)
+			}
+		case d != want || !ok || err != nil:
+			t.Fatalf("DurationStrict(%q) = (%v, %v, %v), want (%v, true, nil)", v, d, ok, err, want)
 		}
 		assertStrictErrorFixed(t, err, K("ENVX_FUZZ_DURSTRICT"), wantDuration)
 		const sentinel = -987654321 * time.Second
