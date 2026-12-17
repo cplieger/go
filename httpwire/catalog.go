@@ -428,23 +428,30 @@ func checkLine(s string) error {
 // w's headers but Content-Length, Content-Type, X-Request-Id and
 // Cache-Control (no-store), and Retry-After when the envelope it writes
 // gives a delay (the Spec's over e's). Each of those fields w holds when
-// WriteError runs, and every spelling of X-Content-Type-Options but its
-// canonical key, is cleared under every key naming it, as a header or a
+// WriteError runs is cleared under every key naming it, as a header or a
 // trailer, and from each Trailer declaration (clearFields), so each goes
-// out once; a field set after WriteError returns is the caller's own
-// write. X-Request-Id is the request's id, else the one valid id w holds
-// under the canonical key, else the one valid id under its other ASCII
-// spellings, else a fresh one, as it is when the first of those places to
-// hold a valid id holds two that differ. What breaks the wire rules is
-// answered internal_error, logged. Inside an API the row's writer, found
-// through w or r's mark (pass the row's request behind a writer with no
-// Unwrap), judges the stage and names the request id: a code saying
-// nothing ran after an unkeyed handler ran answers internal_error; a
-// refusal written after the row's answer took its final status answers
-// internal_error in its place while nothing of that answer was sent, and
-// aborts it once something was. A writer with no Unwrap passes what
-// WriteError writes on to the row's writer, which hands a 401 or 403 to
-// the guard's RefusalAuditor when it sends that status. r may be nil.
+// out once, Content-Length with no value of its own; X-Content-Type-Options
+// keeps the values its canonical key holds and loses every other
+// spelling, and is nosniff when that key holds none. A field set after
+// WriteError returns is the caller's own write. X-Request-Id is the
+// request's id, else the one valid id w holds under the canonical key,
+// else the one valid id under its other ASCII spellings, else a fresh
+// one, as it is when the first of those places to hold a valid id holds
+// two that differ. What breaks the wire rules is answered internal_error,
+// logged. Inside an API the row's writer, found through w or r's mark
+// (pass the row's request behind a writer with no Unwrap), judges the
+// stage as it sees the answer and names the request id: a code saying
+// nothing ran, written after an unkeyed handler ran, answers
+// internal_error, but for RequirePerson's refusal and a PreLookup code a
+// GET row lists in its own Codes; a refusal written after the row's
+// writer took the answer's final status answers internal_error in its
+// place while that writer has sent nothing of it, and aborts the answer
+// once it has, whatever a wrapper beneath holds. A writer with no Unwrap
+// passes what WriteError writes on to the row's writer. The guard's
+// RefusalAuditor, when it is one, is handed a 401 or 403 written after
+// admission under e's own code, other than one its PersonGuard returned,
+// as that answer is sent, and never when the answer is replaced. r may be
+// nil.
 func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 	aw := rowWriter(w)
 	if m := markOf(r); aw == nil && m != nil {
@@ -695,8 +702,8 @@ func requestID(r *http.Request, h http.Header) string {
 
 // setRequestID is the valid id h holds: the one valid value under the
 // canonical key, else the one valid value under the other keys naming the
-// field (fieldValues), since a writer may set the map key directly; "" for
-// none, or for two that differ at the first of those that holds one.
+// field, since a writer may set the map key directly; "" for none, or for
+// two that differ at the first of those that holds a valid one.
 func setRequestID(h http.Header) string {
 	canon := http.CanonicalHeaderKey(httpserver.HeaderRequestID)
 	if id, conflict := oneValidID(h[canon]); id != "" || conflict {

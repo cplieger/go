@@ -22,6 +22,8 @@ const (
 	headerAuthorization = "Authorization"
 	headerContentType   = "Content-Type"
 	headerContentLength = "Content-Length"
+
+	headerTransferEncoding = "Transfer-Encoding"
 )
 
 // maxHeldWhole bounds an answer held whole: a Redirect's and a
@@ -105,6 +107,11 @@ func (w *wireWriter) produce(r *http.Request) {
 // committedHeaders are the fields the writer owns, by canonical key.
 var committedHeaders = []string{headerWireVersion, http.CanonicalHeaderKey(httpserver.HeaderRequestID), headerAccountHint, "Cache-Control"}
 
+// framingFields frame an answer's body, so no trailer carries one (RFC
+// 9110 section 6.5.1), and net/http's client refuses an answer that
+// declares one as a trailer.
+var framingFields = []string{headerContentLength, headerTransferEncoding}
+
 func (w *wireWriter) Header() http.Header { return w.w.Header() }
 
 // WriteHeader sends no informational answer, since its fields would leave
@@ -147,22 +154,22 @@ func (w *wireWriter) take(code int) {
 }
 
 // oneLength is the length a held answer declares: the first Content-Length
-// under any spelling, a decimal of at least zero, which it leaves as the
-// one Content-Length, under the canonical key. Any other is cleared, as
-// net/http drops a length it cannot parse, so the answer carries no length
-// the writer does not hold the producer to.
+// under any spelling, digits alone within 63 bits as net/http's client
+// reads one (RFC 9110 section 8.6), which it leaves as the one
+// Content-Length, under the canonical key. Any other is cleared, so the
+// answer carries no length the writer does not hold the producer to.
 func oneLength(h http.Header) (int64, bool) {
 	vs := fieldValues(h, headerContentLength)
 	if len(vs) == 0 {
 		return 0, false
 	}
-	n, err := strconv.ParseInt(vs[0], 10, 64)
-	if err != nil || n < 0 {
+	n, err := strconv.ParseUint(vs[0], 10, 63)
+	if err != nil {
 		clearFields(h, []string{headerContentLength})
 		return 0, false
 	}
-	setField(h, headerContentLength, strconv.FormatInt(n, 10))
-	return n, true
+	setField(h, headerContentLength, strconv.FormatUint(n, 10))
+	return int64(n), true
 }
 
 func (w *wireWriter) Write(p []byte) (int, error) {
@@ -247,9 +254,11 @@ func (w *wireWriter) send() {
 		maps.Copy(h, w.committed)
 	}
 	w.stamp(h)
-	// A producer's Transfer-Encoding could make the answer close-delimited,
-	// whose abort reads as a clean end; net/http chunks it instead.
-	deleteField(h, "Transfer-Encoding")
+	// No framing field goes out as a trailer, and a producer's
+	// Transfer-Encoding could make the answer close-delimited, whose abort
+	// reads as a clean end; net/http chunks it instead.
+	withdrawTrailers(h, framingFields)
+	deleteField(h, headerTransferEncoding)
 	switch {
 	case w.status == http.StatusNoContent:
 		// RFC 9110 section 8.6: a 204 carries no Content-Length.
@@ -333,16 +342,18 @@ func (w *wireWriter) complete() bool {
 }
 
 // end runs once the API's handler returned: it sends the 200 net/http
-// would for an answer with no final status, and drops an owned field set
-// as a trailer after the headers went out.
+// would for an answer with no final status, and drops an owned or framing
+// field set as a trailer after the headers went out.
 func (w *wireWriter) end() {
 	if w.status == 0 {
 		w.WriteHeader(http.StatusOK)
 	}
 	h := w.w.Header()
 	for k := range h {
-		if name, trailer := strings.CutPrefix(k, http.TrailerPrefix); trailer && slices.Contains(committedHeaders, http.CanonicalHeaderKey(name)) {
-			delete(h, k)
+		if name, trailer := strings.CutPrefix(k, http.TrailerPrefix); trailer {
+			if name = http.CanonicalHeaderKey(name); slices.Contains(committedHeaders, name) || slices.Contains(framingFields, name) {
+				delete(h, k)
+			}
 		}
 	}
 }
@@ -381,7 +392,7 @@ func (w *wireWriter) conditionalProblem(code int) string {
 	switch {
 	case code == http.StatusNotModified && !w.ep.Conditional:
 		return "a 304 on a row that is not Conditional"
-	case code == http.StatusNotModified && fieldValue(w.r.Header, headerIfNoneMatch) == "":
+	case code == http.StatusNotModified && !fieldGiven(w.r.Header, headerIfNoneMatch):
 		return "a 304 to a request with no If-None-Match"
 	case code == http.StatusOK && w.ep.Conditional && fieldValue(w.Header(), "ETag") == "":
 		return "a 200 with no ETag"

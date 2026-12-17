@@ -37,6 +37,12 @@ func fieldValue(h http.Header, name string) string {
 	return ""
 }
 
+// fieldGiven reports whether h holds a value of the field name that is
+// not empty, under any key naming it.
+func fieldGiven(h http.Header, name string) bool {
+	return slices.ContainsFunc(fieldValues(h, name), func(v string) bool { return v != "" })
+}
+
 // fieldSent reports whether h has a key naming the field name, one
 // holding no value included.
 func fieldSent(h http.Header, name string) bool {
@@ -81,15 +87,24 @@ func deleteField(h http.Header, name string) {
 
 // clearFields removes every key of h naming one of fields, canonical
 // keys, as a header or as a trailer, and their names from each Trailer
-// declaration. A trailer is a key under http.TrailerPrefix exactly, as
-// net/http sends one.
+// declaration.
 func clearFields(h http.Header, fields []string) {
+	for _, name := range fields {
+		deleteField(h, name)
+	}
+	withdrawTrailers(h, fields)
+}
+
+// withdrawTrailers removes every key of h naming one of fields, canonical
+// keys, as a trailer, and their names from each Trailer declaration,
+// keeping the header keys. A trailer is a key under http.TrailerPrefix
+// exactly, as net/http sends one.
+func withdrawTrailers(h http.Header, fields []string) {
 	named := func(k string) bool { return slices.Contains(fields, http.CanonicalHeaderKey(k)) }
 	for k, v := range h {
-		switch name, _ := strings.CutPrefix(k, http.TrailerPrefix); {
-		case named(name):
+		if name, trailer := strings.CutPrefix(k, http.TrailerPrefix); trailer && named(name) {
 			delete(h, k)
-		case http.CanonicalHeaderKey(k) == "Trailer":
+		} else if http.CanonicalHeaderKey(k) == "Trailer" {
 			h[k] = declaredTrailers(v, named)
 		}
 	}

@@ -240,7 +240,7 @@ func (c *checker) conditionalAnswer(ep *httpwire.Endpoint, r *http.Request, a an
 	switch {
 	case a.rec.Code == http.StatusNotModified:
 		notModified(ep, r, a)
-		if ep.Conditional && r.Header.Get(headerIfNoneMatch) != "" {
+		if ep.Conditional && fieldGiven(r.Header, headerIfNoneMatch) {
 			c.validator(r, a)
 		}
 		return true
@@ -256,7 +256,7 @@ func notModified(ep *httpwire.Endpoint, r *http.Request, a answer) {
 	switch {
 	case !ep.Conditional:
 		a.fail("a 304 on a row that is not Conditional")
-	case r.Header.Get(headerIfNoneMatch) == "":
+	case !fieldGiven(r.Header, headerIfNoneMatch):
 		a.fail("a 304 to a request with no If-None-Match")
 	}
 }
@@ -267,7 +267,7 @@ func notModified(ep *httpwire.Endpoint, r *http.Request, a answer) {
 // and 15.4.5).
 func (c *checker) validator(r *http.Request, a answer) {
 	plain := r.Clone(r.Context())
-	plain.Header.Del(headerIfNoneMatch)
+	deleteField(plain.Header, headerIfNoneMatch)
 	if plain.Body != nil {
 		plain.Body = http.NoBody
 	}
@@ -277,11 +277,14 @@ func (c *checker) validator(r *http.Request, a answer) {
 		a.fail("a 304 while the request without If-None-Match answers %d", current.Code)
 		return
 	}
-	if etag := current.Header().Get("ETag"); !httpserver.IfNoneMatch(r.Header, etag) {
-		a.fail("a 304 to If-None-Match %s, which does not match the current ETag %s", strings.Join(r.Header.Values(headerIfNoneMatch), ", "), etag)
+	// httpserver.IfNoneMatch reads the canonical key, so it is handed every
+	// value the request holds under any spelling there.
+	inm := fieldValues(r.Header, headerIfNoneMatch)
+	if etag := fieldValue(current.Result().Header, "ETag"); !httpserver.IfNoneMatch(http.Header{headerIfNoneMatch: inm}, etag) {
+		a.fail("a 304 to If-None-Match %s, which does not match the current ETag %s", strings.Join(inm, ", "), etag)
 	}
 	for _, name := range []string{"ETag", "Cache-Control", "Vary", "Expires"} {
-		want, got := current.Header().Values(name), a.rec.Header().Values(name)
+		want, got := fieldValues(current.Result().Header, name), fieldValues(a.sent(), name)
 		switch {
 		case len(want) == 0:
 		case len(got) == 0:
@@ -296,7 +299,7 @@ func (c *checker) validator(r *http.Request, a answer) {
 // on a request with no If-None-Match, sends it again naming that tag and
 // expects a 304.
 func (c *checker) conditional(ep *httpwire.Endpoint, r *http.Request, a answer) {
-	etag := a.rec.Header().Get("ETag")
+	etag := fieldValue(a.sent(), "ETag")
 	switch {
 	case etag == "":
 		a.fail("a 200 with no ETag on a Conditional row")
@@ -304,10 +307,11 @@ func (c *checker) conditional(ep *httpwire.Endpoint, r *http.Request, a answer) 
 	case !isEntityTag(etag):
 		a.fail("ETag %q is not an entity-tag (RFC 9110 section 8.8.3)", etag)
 		return
-	case r.Header.Get(headerIfNoneMatch) != "":
+	case fieldGiven(r.Header, headerIfNoneMatch):
 		return
 	}
 	again := r.Clone(r.Context())
+	deleteField(again.Header, headerIfNoneMatch)
 	again.Header.Set(headerIfNoneMatch, etag)
 	if again.Body != nil {
 		again.Body = http.NoBody
@@ -356,7 +360,7 @@ func success(ep *httpwire.Endpoint, status int, resp reflect.Type, a answer) {
 	body := a.rec.Body.Bytes()
 	switch {
 	case ep.Kind == httpwire.Redirect:
-		if a.rec.Header().Get("Location") == "" {
+		if fieldValue(a.sent(), "Location") == "" {
 			a.fail("a redirect with no Location")
 		}
 	case ep.Kind == httpwire.Raw && status == ep.Status:
@@ -378,7 +382,7 @@ const mediaJSON = "application/json"
 
 // mediaIn fails an answer whose media type is none of types.
 func mediaIn(a answer, types []string) {
-	ct := a.rec.Header().Get("Content-Type")
+	ct := fieldValue(a.sent(), "Content-Type")
 	media, _, err := mime.ParseMediaType(ct)
 	if err == nil && slices.ContainsFunc(types, func(t string) bool {
 		m, _, _ := mime.ParseMediaType(t)
@@ -392,7 +396,7 @@ func mediaIn(a answer, types []string) {
 // mediaIs reports whether the answer's media type is want, failing it when
 // not.
 func mediaIs(a answer, want, whose string) bool {
-	ct := a.rec.Header().Get("Content-Type")
+	ct := fieldValue(a.sent(), "Content-Type")
 	media, _, err := mime.ParseMediaType(ct)
 	if err != nil || media != want {
 		a.fail("Content-Type %q; %s %s", ct, whose, want)

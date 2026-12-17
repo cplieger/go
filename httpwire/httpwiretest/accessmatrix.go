@@ -271,7 +271,7 @@ func (m *matrix) request(ep *httpwire.Endpoint, c Credential) *http.Request {
 // write: the account its screen was built for.
 func (m *matrix) accountExpect(ep *httpwire.Endpoint, c Credential, r *http.Request) {
 	write := ep.Method != http.MethodGet
-	if !write || c.Kind != Session && c.Kind != SessionStepUp && c.Kind != SessionRecent || r.Header.Get("Account-Expect") != "" {
+	if !write || c.Kind != Session && c.Kind != SessionStepUp && c.Kind != SessionRecent || fieldGiven(r.Header, "Account-Expect") {
 		return
 	}
 	if p, ok := admitted(m.guard, ep, r); ok && p.Kind() == httpwire.ShapeSession {

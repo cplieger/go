@@ -174,15 +174,15 @@ func TestOwnedHeadersMatchInAnyCase(t *testing.T) {
 		w.Header()["cache-control"] = []string{"public, max-age=60"}
 		api.ServeHTTP(w, r)
 	})
-	rec := answer(mw, request(http.MethodPost, "/api/archive", ""))
+	rec := answer(mw, request(http.MethodPost, "/api/archive", "", "X-Request-Id", "req-p"))
 	res := rec.Result()
 	for k := range res.Header {
 		if canon := http.CanonicalHeaderKey(k); k != canon && slices.Contains([]string{"Wire-Version", "Account-Hint", "X-Request-Id", "Cache-Control"}, canon) {
 			t.Errorf("the answer carries %q beside the stamped field", k)
 		}
 	}
-	if got := res.Header.Get("Cache-Control"); got != "no-store" || res.Header.Get("Wire-Version") == "stale" || res.Header.Get("X-Request-Id") == "stripped" {
-		t.Errorf("sent Cache-Control %q, Wire-Version %q and X-Request-Id %q, want the stamped fields", got, res.Header.Get("Wire-Version"), res.Header.Get("X-Request-Id"))
+	if got := res.Header.Get("Cache-Control"); got != "no-store" || res.Header.Get("Wire-Version") != httpwire.WireVersion(apiDoc(t)) || res.Header.Get("X-Request-Id") != "req-p" {
+		t.Errorf("sent Cache-Control %q, Wire-Version %q and X-Request-Id %q, want no-store, the document's version and the inbound req-p", got, res.Header.Get("Wire-Version"), res.Header.Get("X-Request-Id"))
 	}
 	if got := res.Header["Wire-Verſion"]; !slices.Equal(got, []string{"lookalike"}) {
 		t.Errorf("the lookalike key holds %q, want it as the handler set it", got)

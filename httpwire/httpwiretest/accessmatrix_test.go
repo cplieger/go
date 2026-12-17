@@ -438,6 +438,25 @@ func TestAccessMatrixFailsARowRefusedAfterTheGuard(t *testing.T) {
 	}
 }
 
+// A credential's own Account-Expect counts under any spelling, as the
+// binder reads one, so AccessMatrix adds none beside it.
+func TestAccessMatrixKeepsAnAccountExpectInAnyCase(t *testing.T) {
+	tb := matrixTable(t)
+	session := matrixCredentials()[cellOf(t, "the session")]
+	apply := session.Apply
+	session.Apply = func(r *http.Request) *http.Request {
+		c := apply(r)
+		c.Header["account-expect"] = []string{strconv.Quote(matrixHint)}
+		return c
+	}
+	r := record(t, func(rt testing.TB) {
+		httpwiretest.AccessMatrix(rt, described(tb), newMatrixGuard(), []httpwiretest.Credential{session}, matrixExpect, matrixOptions(t)...)
+	})
+	for _, s := range r.failures {
+		t.Errorf("AccessMatrix failed a session sending its own lowercase Account-Expect: %s", s)
+	}
+}
+
 // permitBody is a JSON request body; AccessMatrix sends none.
 type permitBody struct {
 	Name string `json:"name"`

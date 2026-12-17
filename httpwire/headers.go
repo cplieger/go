@@ -28,7 +28,7 @@ const HeaderPassive = "Wire-Passive"
 // itself, and HeaderPassive, which it leaves to the app.
 var ownedHeaders = []string{
 	"Connection", "Proxy-Connection", "Keep-Alive", "Proxy-Authenticate", "Proxy-Authorization", "Te", "Trailer",
-	"Transfer-Encoding", "Upgrade", headerContentType, headerContentLength, "Host", headerAuthorization, "Cookie",
+	headerTransferEncoding, "Upgrade", headerContentType, headerContentLength, "Host", headerAuthorization, "Cookie",
 	"Idempotency-Key", "If-Match", "If-None-Match", headerWireVersion, headerAccountExpect, textproto.CanonicalMIMEHeaderKey(httpserver.HeaderRequestID),
 	HeaderPassive,
 }

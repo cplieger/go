@@ -3,6 +3,7 @@ package httpwiretest_test
 import (
 	"net/http"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/cplieger/go/httpserver/v3"
@@ -13,32 +14,52 @@ import (
 // poster is how the fixture's handler answers a Conditional row: the ETag
 // it sets, the media type of a 200, and whether it reads If-None-Match.
 // stale, when set, is the tag a request with If-None-Match is matched and
-// answered 304 with; bare304 leaves the ETag off a 304.
+// answered 304 with; bare304 leaves the ETag off a 304. lower reads
+// If-None-Match under any spelling and sets each field under its
+// lowercase key, as a handler writing the map directly does.
 type poster struct {
 	etag, media string
 	stale       string
 	always304   bool
 	ignoreINM   bool
 	bare304     bool
+	lower       bool
 }
 
 func (p poster) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	inm, tag := r.Header.Get("If-None-Match"), p.etag
+	conditions, set := r.Header, w.Header().Set
+	if p.lower {
+		conditions = http.Header{"If-None-Match": anySpelling(r.Header, "If-None-Match")}
+		set = func(name, v string) { w.Header()[strings.ToLower(name)] = []string{v} }
+	}
+	inm, tag := conditions.Get("If-None-Match"), p.etag
 	if p.stale != "" && inm != "" {
 		tag = p.stale
 	}
-	if p.always304 || !p.ignoreINM && tag != "" && httpserver.IfNoneMatch(r.Header, tag) {
+	if p.always304 || !p.ignoreINM && tag != "" && httpserver.IfNoneMatch(conditions, tag) {
 		if tag != "" && !p.bare304 {
-			w.Header().Set("ETag", tag)
+			set("ETag", tag)
 		}
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
 	if p.etag != "" {
-		w.Header().Set("ETag", p.etag)
+		set("ETag", p.etag)
 	}
-	w.Header().Set("Content-Type", p.media)
+	set("Content-Type", p.media)
 	_, _ = w.Write([]byte("RIFF"))
+}
+
+// anySpelling is every value of the field name under any key of h naming
+// it.
+func anySpelling(h http.Header, name string) []string {
+	var vs []string
+	for k, v := range h {
+		if http.CanonicalHeaderKey(k) == http.CanonicalHeaderKey(name) {
+			vs = append(vs, v...)
+		}
+	}
+	return vs
 }
 
 // conditionalAPI serves a Conditional row of two media types and a plain
@@ -78,6 +99,23 @@ func TestContractPassesAConditionalRowThatFollowsItsRule(t *testing.T) {
 	weak := request(t, http.MethodGet, "/api/poster", "")
 	weak.Header.Set("If-None-Match", `W/"v1", "v0"`)
 	cases = append(cases, httpwiretest.Case{Row: "poster.get", Request: matching}, httpwiretest.Case{Row: "poster.get", Request: weak})
+	r := record(t, func(tb testing.TB) { httpwiretest.Contract(tb, api, cases) })
+	for _, s := range r.failures {
+		t.Errorf("Contract failed a correct answer: %s", s)
+	}
+}
+
+// Contract reads a field under any key naming it, as a client does: a
+// producer's lowercase ETag and Content-Type, and a request's lowercase
+// If-None-Match.
+func TestContractReadsAConditionalRowsFieldsInAnyCase(t *testing.T) {
+	api := conditionalAPI(t, poster{etag: `"v1"`, media: "image/webp", lower: true})
+	matching := request(t, http.MethodGet, "/api/poster", "")
+	matching.Header["if-none-match"] = []string{`"v1"`}
+	cases := []httpwiretest.Case{
+		{Row: "poster.get", Request: request(t, http.MethodGet, "/api/poster", "")},
+		{Row: "poster.get", Request: matching},
+	}
 	r := record(t, func(tb testing.TB) { httpwiretest.Contract(tb, api, cases) })
 	for _, s := range r.failures {
 		t.Errorf("Contract failed a correct answer: %s", s)
