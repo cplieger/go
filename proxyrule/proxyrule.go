@@ -28,18 +28,23 @@ func ParseURL(raw string) (*url.URL, error) {
 // returns an *[Error] naming the first rule u breaks, in the order of the
 // [Reason] constants, or nil. A nil u is checked as an empty URL.
 //
-// The scheme is compared ASCII case-insensitively, so a URL built by hand
-// gets the answer of its parsed form. net/http matches the scheme
-// case-sensitively and dials an "HTTPS" proxy without TLS, so lowercase the
-// scheme of a URL you build before you hand it on; ParseURL's always is.
+// The scheme is compared ASCII case-insensitively, as a parse reads it.
+// net/http matches it case-sensitively and dials an "HTTPS" proxy without
+// TLS, so CheckURL lowercases the scheme of an accepted u in place; a u
+// whose scheme is lowercase already is only read.
 func CheckURL(u *url.URL) error {
-	if r := brokenRule(u); r != 0 {
+	scheme, r := brokenRule(u)
+	if r != 0 {
 		return &Error{Reason: r}
+	}
+	if u.Scheme != scheme {
+		u.Scheme = scheme
 	}
 	return nil
 }
 
-func brokenRule(u *url.URL) Reason {
+// brokenRule returns u's lowercase scheme and the first rule u breaks, or 0.
+func brokenRule(u *url.URL) (string, Reason) {
 	if u == nil {
 		u = &url.URL{}
 	}
@@ -47,23 +52,23 @@ func brokenRule(u *url.URL) Reason {
 	host, port, bracketed := splitHost(u.Host)
 	switch {
 	case !ok:
-		return UnsupportedScheme
+		return "", UnsupportedScheme
 	case host == "":
-		return NoHost
+		return "", NoHost
 	case !validHost(host, bracketed):
-		return BadHost
+		return "", BadHost
 	case !validPort(port):
-		return BadPort
+		return "", BadPort
 	case u.Opaque != "" || (u.Path != "" && u.Path != "/"):
-		return HasPath
+		return "", HasPath
 	case u.RawQuery != "" || u.ForceQuery:
-		return HasQuery
+		return "", HasQuery
 	case u.Fragment != "":
-		return HasFragment
+		return "", HasFragment
 	case !carriesLogin(scheme, u.User):
-		return BadUserinfo
+		return "", BadUserinfo
 	}
-	return 0
+	return scheme, 0
 }
 
 // dialableScheme returns the lowercase name of s if it is a proxy scheme
