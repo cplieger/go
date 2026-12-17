@@ -1,10 +1,12 @@
 package scheduler
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -16,7 +18,8 @@ import (
 // rerun, so a shutdown that begins while a runner waits for the counter
 // still stops that start. The test holds the counter's lock itself, waits
 // until the kernel lists this process blocked on that file, and closes the
-// gate before it lets the runner in.
+// gate before it lets the runner in. Only the subtest goroutine calls t;
+// the runner's goroutines hand their results back.
 func TestExclusiveGateClosedDuringTheCounterWait(t *testing.T) {
 	t.Parallel()
 	t.Run("acquisition", func(t *testing.T) {
@@ -25,11 +28,11 @@ func TestExclusiveGateClosedDuringTheCounterWait(t *testing.T) {
 		counter := seedCounter(t, dir, "1\n")
 		gate := make(chan struct{})
 		e := NewExclusive(dir, WithLogger(silentLogger()), WithGate(gate))
-		release := lockCounter(t, counter)
-		res := goRun(func() (Outcome, error) { return e.Run(failIfRun(t)) })
-		awaitCounterWaiter(t, counter)
+		fixture := lockCounter(t, counter)
+		res := goRun(func() (Outcome, error) { return e.Run(errIfRun) })
+		awaitCounterWaiter(t, fixture)
 		close(gate)
-		release()
+		_ = fixture.Close()
 		if r := waitRun(t, res); r.err != nil || r.out != OutcomeGated {
 			t.Errorf("Run = (%s, %v), want (gated, nil)", r.out, r.err)
 		}
@@ -44,39 +47,41 @@ func TestExclusiveGateClosedDuringTheCounterWait(t *testing.T) {
 		gate := make(chan struct{})
 		e := NewExclusive(dir, WithLogger(silentLogger()), WithGate(gate))
 		requester := NewExclusive(dir, WithLogger(silentLogger()))
-		observed := make(chan struct{})
+		queued := make(chan runResult, 1)
+		proceed := make(chan struct{})
+		letGo := sync.OnceFunc(func() { close(proceed) })
+		defer letGo()
 		var runs atomic.Int32
 		res := goRun(func() (Outcome, error) {
 			return e.Run(func() error {
 				if runs.Add(1) > 1 {
 					return nil
 				}
-				if qOut, qErr := requester.Run(failIfRun(t)); qErr != nil || qOut != OutcomeQueued {
-					t.Errorf("mid-run request = (%s, %v), want (queued, nil)", qOut, qErr)
-				}
-				release := lockCounter(t, counter)
-				go func() {
-					defer close(observed)
-					awaitCounterWaiter(t, counter)
-					close(gate)
-					release()
-				}()
+				out, err := requester.Run(errIfRun)
+				queued <- runResult{err: err, out: out}
+				<-proceed
 				return nil
 			})
 		})
+		if q := waitRun(t, queued); q.err != nil || q.out != OutcomeQueued {
+			t.Fatalf("mid-run request = (%s, %v), want (queued, nil)", q.out, q.err)
+		}
+		fixture := lockCounter(t, counter)
+		letGo()
+		awaitCounterWaiter(t, fixture)
+		close(gate)
+		_ = fixture.Close()
 		if r := waitRun(t, res); r.err != nil || r.out != OutcomeRan || runs.Load() != 1 {
 			t.Errorf("Run = (%s, %v) with %d runs, want (ran, nil) with 1", r.out, r.err, runs.Load())
-		}
-		select {
-		case <-observed:
-		case <-time.After(15 * time.Second):
-			t.Fatal("the counter's waiter was never observed")
 		}
 		if pending, err := e.Pending(); err != nil || pending != 1 {
 			t.Errorf("Pending = (%d, %v), want (1, nil)", pending, err)
 		}
 	})
 }
+
+// errIfRun is a job that must not run; a call that ran it answers the error.
+func errIfRun() error { return errors.New("job ran, want it not to run") }
 
 // runResult is what an Exclusive call returned.
 type runResult struct {
@@ -120,38 +125,33 @@ func seedCounter(t *testing.T, dir, content string) string {
 }
 
 // lockCounter takes the counter file's flock, without waiting, from a
-// descriptor of the test's own, and returns the function that releases it;
-// the test's cleanup releases it too. It reports a failure without ending
-// the test, since a job calls it off the test's goroutine.
-func lockCounter(t *testing.T, path string) (release func()) {
+// descriptor of the test's own and returns it; closing it releases the
+// lock, and the test's cleanup closes it too.
+func lockCounter(t *testing.T, path string) *os.File {
 	t.Helper()
 	f, err := os.OpenFile(path, os.O_RDWR, 0)
 	if err != nil {
-		t.Errorf("opening the counter: %v", err)
-		return func() {}
+		t.Fatalf("opening the counter: %v", err)
 	}
-	release = func() { _ = f.Close() }
-	t.Cleanup(release)
+	t.Cleanup(func() { _ = f.Close() })
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		t.Errorf("locking the counter: %v", err)
+		t.Fatalf("locking the counter: %v", err)
 	}
-	return release
+	return f
 }
 
 // awaitCounterWaiter returns once /proc/locks lists this process blocked on
-// the counter file's flock, matched by its process id, device and inode, so
-// the caller knows a runner waits for it.
-func awaitCounterWaiter(t *testing.T, path string) {
+// the flock that fixture holds. The file's device and inode come from the
+// lock line the kernel prints in fixture's own fdinfo, since stat's device
+// differs from that number on some filesystems, such as btrfs.
+func awaitCounterWaiter(t *testing.T, fixture *os.File) {
 	t.Helper()
-	fi, err := os.Stat(path)
+	file, err := flockFileID(fixture)
 	if err != nil {
-		t.Errorf("stat of the counter: %v", err)
+		t.Errorf("reading the fixture's flock: %v", err)
 		return
 	}
-	st := fi.Sys().(*syscall.Stat_t)
-	dev := st.Dev
-	major, minor := dev>>8&0xfff|dev>>32&^0xfff, dev&0xff|dev>>12&^0xff
-	key := fmt.Sprintf(" %d %02x:%02x:%d ", os.Getpid(), major, minor, st.Ino)
+	key := fmt.Sprintf(" %d %s ", os.Getpid(), file)
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
 		locks, err := os.ReadFile("/proc/locks")
 		if err != nil {
@@ -165,4 +165,19 @@ func awaitCounterWaiter(t *testing.T, path string) {
 		}
 	}
 	t.Error("no runner blocked on the counter's lock within 10s")
+}
+
+// flockFileID answers the major:minor:inode field of the flock f holds, as
+// the kernel prints it in f's fdinfo.
+func flockFileID(f *os.File) (string, error) {
+	info, err := os.ReadFile(fmt.Sprintf("/proc/self/fdinfo/%d", f.Fd()))
+	if err != nil {
+		return "", err
+	}
+	for line := range strings.Lines(string(info)) {
+		if fields := strings.Fields(line); len(fields) > 6 && fields[0] == "lock:" && fields[2] == "FLOCK" {
+			return fields[6], nil
+		}
+	}
+	return "", errors.New("no FLOCK line in fdinfo")
 }

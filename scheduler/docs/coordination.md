@@ -14,9 +14,9 @@ With `TryLock` alone, a trigger that arrives mid-run is refused. `Exclusive` que
 
 ## Run coalescing across processes
 
-`Exclusive` runs at most one cycle at a time per app instance, across every entry point. Entry points include the daemon's tick and a subcommand that an operator or an external scheduler runs with `docker exec`. A request that arrives during a run does not wait. It records a rerun request in a counter file and returns at once, and the active runner runs the queued request when its current run finishes.
+`Exclusive` runs at most one cycle at a time per app instance, across every entry point. Entry points include the daemon's tick and a subcommand that an operator or an external scheduler runs with `docker exec`. A request that arrives during a run does not wait for that run. It records a rerun request in a counter file, waiting only for that file's short lock, and returns, and the active runner runs the queued request when its current run finishes. Each request queued behind a run gets a rerun of its own. Requests left from earlier runs are covered together by the next run.
 
-A request checks the lock and records itself under the counter file's lock. The runner holds that lock too for its last check and its release, so a request either reaches that check or finds the lock free and takes it.
+A request checks the lock and records itself under the counter file's lock. The runner holds that lock too for its last check and its release, so when that last check succeeds, a request either reaches it or finds the lock free and takes it. When the last check fails on the counter file, the runner releases the lock after it, and queued requests wait for the next run.
 
 The queue holds 1 request by default, set with `WithQueueCapacity`. Requests beyond it are discarded, because the queued rerun already starts after they arrived.
 
@@ -54,7 +54,7 @@ A lock, queue or slot file failure is an `*Error`. Its message names the operati
 
 The lock is a `flock(2)` on `cycle.lock` in the directory, so the kernel releases it when the holding process dies. A crashed run never blocks the scheduler, and the next run to start clears a queue counter left by a crash.
 
-A panic in the job releases the lock before it reaches your code, and every request not yet run stays queued. A panic or a queue file failure can leave requests queued with no run in flight. The next call that runs covers them. `Pending` reports the queued request count, and `ReadHolder` on `ExclusiveLockName` reports when the current cycle started.
+A panic in the job, or in your log handler, releases the lock before it reaches your code, and the demand of every request not yet run stays queued. A panic or a queue file failure can leave requests queued with no run in flight. The next call that runs covers them. `Pending` reports the queued request count, and `ReadHolder` on `ExclusiveLockName` reports when the current cycle started.
 
 The directory must exist. Both files stay in it for good, because deleting a locked file would let a second opener lock a different file. The same symlink caution as `TryLock` applies to the directory.
 
@@ -63,7 +63,7 @@ The directory must exist. Both files stay in it for good, because deleting a loc
 Three rules are deliberate. A deferred request stays in the counter for the next run. Only a crash or an I/O failure that tears the counter write can drop it, and the next scheduled run then covers that demand.
 
 - A failed run does not stop queued demand. Each queued request is owed a run, succeed or fail, up to the rerun cap below.
-- `WithGate(done)` puts your shutdown signal, usually the shutdown context's `Done`, in front of every run start. Close `done` to close the gate, and never send on it. A closed gate makes a call that takes the cycle lock return `OutcomeGated` without adding a request, and makes a holder defer its queued demand. A run in flight is never interrupted, and a busy call still queues or skips. Each start reads the gate after any wait for the counter file, so a shutdown during that wait still stops the start. A closed gate stays closed.
+- `WithGate(done)` puts your shutdown signal, usually the shutdown context's `Done`, in front of every run start. Close `done` to close the gate, and never send on it. A closed gate makes a call that takes the cycle lock return `OutcomeGated` without adding a request, and makes a holder defer its queued demand. A run in flight is never interrupted, and a busy call still queues or skips. Each start reads the gate once, when the start is decided: after any wait for the counter file, and inside its lock unless that file fails. So a shutdown during that wait still stops the start, and a start already decided goes ahead. A closed gate stays closed.
 - One holder runs at most 8 queued reruns per acquisition. Past that cap it stops and defers the rest, so a constant stream of triggers cannot hold one runner forever.
 
 ## Log lines

@@ -945,10 +945,10 @@ func wantFreeWith(t *testing.T, dir string, pending int) {
 	}
 }
 
-// TestExclusivePanicReleasesLock pins the unwind: a panic in the job or in
-// the log handler at the stale clear releases the cycle lock before it
-// reaches the caller, so the next run is not refused. After a job panic the
-// requests not yet run stay queued.
+// TestExclusivePanicReleasesLock pins the unwind: a panic in the job, or in
+// the log handler between a decided start and its job, releases the cycle
+// lock before it reaches the caller, so the next run is not refused, and
+// the demand not yet run stays queued for that run.
 func TestExclusivePanicReleasesLock(t *testing.T) {
 	t.Parallel()
 	queueOne := func(t *testing.T, dir string) {
@@ -985,7 +985,31 @@ func TestExclusivePanicReleasesLock(t *testing.T) {
 		if v := recovered(func() { _, _ = e.Run(failIfRun(t)) }); v != "log" {
 			t.Errorf("recovered %v, want the handler's panic", v)
 		}
-		wantFreeWith(t, dir, 0)
+		wantFreeWith(t, dir, 1)
+	})
+	t.Run("log handler at the rerun line", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		panicOnRerun := onLog{silentLogger().Handler(), func(r slog.Record) {
+			if r.Message == "running queued cycle request" {
+				panic("log")
+			}
+		}}
+		e := NewExclusive(dir, WithLogger(slog.New(panicOnRerun)))
+		runs := 0
+		v := recovered(func() {
+			_, _ = e.Run(func() error {
+				runs++
+				if runs == 1 {
+					queueOne(t, dir)
+				}
+				return nil
+			})
+		})
+		if v != "log" || runs != 1 {
+			t.Errorf("recovered %v with %d runs, want the handler's panic with 1", v, runs)
+		}
+		wantFreeWith(t, dir, 1)
 	})
 }
 

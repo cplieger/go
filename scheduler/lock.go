@@ -32,8 +32,12 @@ func TryLock(path string) (l *Lock, ok bool, err error) {
 	if err != nil {
 		return nil, false, fileFault("open lock file", err)
 	}
+	defer func() {
+		if l == nil {
+			_ = f.Close()
+		}
+	}()
 	if lockErr := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); lockErr != nil {
-		_ = f.Close()
 		if errors.Is(lockErr, syscall.EWOULDBLOCK) {
 			return nil, false, nil
 		}
