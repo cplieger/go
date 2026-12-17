@@ -175,12 +175,14 @@ func TestLokiIntegration(t *testing.T) {
 			{Time: at(time.Minute), Line: "n=" + secret},
 			{Time: at(time.Minute), Line: "__error__=" + secret},
 		}})
+		// Without sum, Loki keeps the parsed labels, so the line's own
+		// __error__ fails the query; a sum without grouping skips the parser.
 		const hint = ", which fails the rule's evaluation in Loki too: keep such lines out with an __error__ filter"
 		for _, c := range []struct {
 			expr, want string
 		}{
 			{`sum(count_over_time({c="x"} |= "n=" | logfmt | n > 1 [5m]))`, "pipeline error LabelFilterErr" + hint},
-			{`sum(count_over_time({c="x"} |= "__error__" | logfmt [5m]))`, "pipeline error of another kind" + hint},
+			{`count_over_time({c="x"} |= "__error__" | logfmt [5m])`, "pipeline error of another kind" + hint},
 		} {
 			r := run(t, func(tb testing.TB) { leaky.Query(tb, c.expr, now) })
 			if want := "alertrules: Loki query: " + c.want; r.fatal != want || strings.Contains(r.fatal, secret) {
