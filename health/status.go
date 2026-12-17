@@ -121,7 +121,7 @@ func (s *Status) Set(ok bool) {
 
 // record is Set without its log calls: it records ok and returns the lines
 // for the caller to write.
-func (s *Status) record(ok bool) []slog.Record {
+func (s *Status) record(ok bool) batch {
 	return s.locked(func() batch { return s.set(ok) })
 }
 
@@ -174,8 +174,9 @@ func (s *Status) drain() batch {
 type batch []slog.Record
 
 // locked runs f under mu and returns the lines f noted once mu is released,
-// for the caller to write. A panic in f releases mu and returns no lines.
-func (s *Status) locked(f func() batch) []slog.Record {
+// for the caller to write. A panic in f releases mu and propagates,
+// discarding the pending records.
+func (s *Status) locked(f func() batch) batch {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return f()
@@ -211,7 +212,7 @@ func (b *batch) note(level slog.Level, msg string, attrs ...any) {
 // line, as Logger.Log would: a level the handler does not enable is skipped.
 // It returns once the handler calls return; what the handler does with a
 // record after that is its own.
-func (s *Status) emit(lines []slog.Record) {
+func (s *Status) emit(lines batch) {
 	ctx := context.Background()
 	for i := range lines {
 		if h := s.log().Handler(); h.Enabled(ctx, lines[i].Level) {
