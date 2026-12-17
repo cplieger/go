@@ -55,13 +55,12 @@ func (l *Lock) Unlock() {
 	_ = l.f.Close()
 }
 
-// ReadHolder reads the acquisition timestamp the current holder recorded in the
-// lock file. known is false, and since the zero time, when it could not be
+// ReadHolder reads the time the current holder took the lock, as TryLock
+// recorded it. known is false, and since the zero time, when it could not be
 // read: the holder had not written it yet, the line was torn mid-write, the
 // file is longer than a holder line, or the file is absent. The value is
-// observability-only (a contender reporting how long the holder has run) and
-// never affects locking correctness; it is meaningful only while the lock is
-// actually held.
+// observability-only (a contender reporting how long the holder has held the
+// lock), never affects locking, and is meaningful only while the lock is held.
 func ReadHolder(path string) (since time.Time, known bool) {
 	f, err := os.Open(path) // #nosec G304 -- caller-supplied trusted lock path
 	if err != nil {

@@ -1063,10 +1063,6 @@ func TestExclusiveClosedGateStillQueuesBehindARun(t *testing.T) {
 	}
 }
 
-// TestExclusiveCounterFailureBesideSkipAndGate pins the two outcomes that
-// now read the counter: a busy skip and a closed gate on a free lock still
-// answer their outcome, beside the counter file's error, and nothing runs.
-// The skip answers that error itself, not inside a join.
 func TestExclusiveCounterFailureBesideSkipAndGate(t *testing.T) {
 	t.Parallel()
 	blocked := func(t *testing.T) string {
