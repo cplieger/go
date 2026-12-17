@@ -1,14 +1,18 @@
 package health
 
-func comparableType[T comparable]() {}
+import (
+	"reflect"
+	"testing"
+)
 
-// These exported structs stay comparable across compatible releases:
-// gorelease reports the loss as an incompatible change.
-var _ = []func(){
-	comparableType[Check],
-	comparableType[Lease],
-	comparableType[Loop],
-	comparableType[LoopSpec],
-	comparableType[Series],
-	comparableType[Status],
+// TestExportedStructsStayComparable pins that these exported structs stay
+// comparable across compatible releases: gorelease reports the loss as an
+// incompatible change.
+func TestExportedStructsStayComparable(t *testing.T) {
+	t.Parallel()
+	for _, v := range []any{Check{}, Lease{}, Loop{}, LoopSpec{}, Series{}, Status{}} {
+		if !reflect.TypeOf(v).Comparable() {
+			t.Errorf("%T is not comparable", v)
+		}
+	}
 }
