@@ -24,87 +24,61 @@ func ParseURL(raw string) (*url.URL, error) {
 	return u, nil
 }
 
-// CheckURL reports whether u is a forward proxy URL net/http can dial: nil,
-// or an *[Error] naming the first rule u breaks, in the order of the [Reason]
-// constants. A nil u is checked as an empty URL. The scheme is compared ASCII
-// case-insensitively, and an accepted u gets it back in lowercase, since
-// net/http matches it case-sensitively and dials an "HTTPS" proxy without
-// TLS. So CheckURL writes u unless its scheme is lowercase already: check u
-// before you share it, or check a copy of a URL you only borrow.
+// CheckURL reports whether net/http can dial u as written as a forward
+// proxy: nil, or an *[Error] naming the first rule u breaks, in the order of
+// the [Reason] constants. It only reads u, and checks a nil u as an empty URL.
 func CheckURL(u *url.URL) error {
-	scheme, r := brokenRule(u)
-	if r != 0 {
+	if r := brokenRule(u); r != 0 {
 		return &Error{Reason: r}
-	}
-	if u.Scheme != scheme {
-		u.Scheme = scheme
 	}
 	return nil
 }
 
-// brokenRule returns u's lowercase scheme and the first rule u breaks, or 0.
-func brokenRule(u *url.URL) (string, Reason) {
+// brokenRule returns the first rule u breaks, or 0.
+func brokenRule(u *url.URL) Reason {
 	if u == nil {
 		u = &url.URL{}
 	}
-	scheme, ok := dialableScheme(u.Scheme)
 	host, port, bracketed := splitHost(u.Host)
 	switch {
-	case !ok:
-		return "", UnsupportedScheme
+	case !dialableScheme(u.Scheme):
+		return UnsupportedScheme
 	case host == "":
-		return "", NoHost
+		return NoHost
 	case !validHost(host, bracketed):
-		return "", BadHost
+		return BadHost
 	case !validPort(port):
-		return "", BadPort
+		return BadPort
 	case u.Opaque != "" || (u.Path != "" && u.Path != "/"):
-		return "", HasPath
+		return HasPath
 	case u.RawQuery != "" || u.ForceQuery:
-		return "", HasQuery
+		return HasQuery
 	case u.Fragment != "":
-		return "", HasFragment
-	case !carriesLogin(scheme, u.User):
-		return "", BadUserinfo
+		return HasFragment
+	case !carriesLogin(u.Scheme, u.User):
+		return BadUserinfo
 	}
-	return scheme, 0
+	return 0
 }
 
-// dialableScheme returns the lowercase name of s if it is a proxy scheme
-// net/http's Transport dials (https://pkg.go.dev/net/http#Transport.Proxy).
-func dialableScheme(s string) (string, bool) {
-	for _, name := range [...]string{"http", "https", "socks5", "socks5h"} {
-		if equalFoldASCII(s, name) {
-			return name, true
-		}
+// dialableScheme reports whether s is a proxy scheme net/http's Transport
+// dials (https://pkg.go.dev/net/http#Transport.Proxy). Transport matches it
+// case-sensitively and dials an "HTTPS" proxy without TLS, so only lowercase
+// passes; url.Parse lowercases the scheme it reads.
+func dialableScheme(s string) bool {
+	switch s {
+	case "http", "https", "socks5", "socks5h":
+		return true
 	}
-	return "", false
+	return false
 }
 
-// equalFoldASCII reports whether s equals lower with ASCII letters folded.
-// strings.EqualFold would also fold U+017F onto "s".
-func equalFoldASCII(s, lower string) bool {
-	if len(s) != len(lower) {
-		return false
-	}
-	for i := range len(s) {
-		c := s[i]
-		if 'A' <= c && c <= 'Z' {
-			c += 'a' - 'A'
-		}
-		if c != lower[i] {
-			return false
-		}
-	}
-	return true
-}
-
-// splitHost splits host[:port] the way RFC 3986 section 3.2.2 reads it: an
-// IPv6 address only inside brackets, and as the port whatever follows the
-// last colon outside them, for [validPort] to judge. URL.Hostname would
-// split an unbracketed IPv6 address at its last colon. A host with anything
-// but a colon after its "]" comes back whole and unbracketed, which
-// [validHost] refuses.
+// splitHost splits host[:port] as RFC 3986 section 3.2.2 reads it, where an
+// IPv6 address is only ever bracketed; URL.Hostname would split an
+// unbracketed one at its last colon. After a bracketed host only ":" and the
+// port may follow its last "]"; anything else returns hostport whole and
+// unbracketed, which [validHost] refuses. An unbracketed host ends at its
+// last colon.
 func splitHost(hostport string) (host, port string, bracketed bool) {
 	if rest, ok := strings.CutPrefix(hostport, "["); ok {
 		end := strings.LastIndexByte(rest, ']')
@@ -126,12 +100,11 @@ func splitHost(hostport string) (host, port string, bracketed bool) {
 	return hostport, "", false
 }
 
-// validHost reports whether h is an IPv4 address, an IPv6 address if
-// bracketed, or a name in the DNS host grammar [BadHost] states. A zone
-// may not hold a bracket: net.SplitHostPort would misread it at dial time.
+// validHost reports whether h, found inside brackets or not, is a host
+// [BadHost] admits.
 func validHost(h string, bracketed bool) bool {
 	if addr, err := netip.ParseAddr(h); err == nil {
-		return bracketed != addr.Is4() && !strings.ContainsAny(addr.Zone(), "[]")
+		return bracketed != addr.Is4() && validZone(addr.Zone())
 	}
 	if bracketed {
 		return false
@@ -157,6 +130,20 @@ func validLabel(l string) bool {
 }
 
 const labelBytes = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
+
+// validZone reports whether every byte of zone is one url.Parse can put in a
+// zone, written or escaped, other than a bracket: netip.ParseAddr takes any
+// byte, and net.SplitHostPort would misread a bracket at dial time.
+func validZone(zone string) bool {
+	for i := range len(zone) {
+		if zone[i] < 0x80 && strings.IndexByte(zoneBytes, zone[i]) < 0 {
+			return false
+		}
+	}
+	return true
+}
+
+const zoneBytes = labelBytes + " !\"$%&'()*+,.:;<=>~"
 
 // endsInNumber is WHATWG URL's ends-in-a-number checker: on a last label of
 // decimal digits, or of 0x and zero or more hex digits, a WHATWG parser

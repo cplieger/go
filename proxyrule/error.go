@@ -12,15 +12,16 @@ const (
 	// Unparsable means url.Parse refuses the value.
 	Unparsable
 	// UnsupportedScheme means the scheme is not http, https, socks5 or
-	// socks5h, an empty one included.
+	// socks5h in lowercase, an empty one included.
 	UnsupportedScheme
 	// NoHost means the URL has no host.
 	NoHost
 	// BadHost means the host is neither an IPv4 address, an IPv6 address in
-	// brackets (a zone allowed, without brackets), nor a name of 1 to 63 byte
-	// labels of letters, digits, hyphens and underscores, none hyphen-bounded,
-	// at most 253 bytes besides one trailing dot, whose last label is not a
-	// number (WHATWG URL's "ends in a number").
+	// brackets (a zone allowed, of the bytes url.Parse admits in one but
+	// brackets), nor a name of 1 to 63 byte labels of letters, digits,
+	// hyphens and underscores, none hyphen-bounded, at most 253 bytes besides
+	// one trailing dot, whose last label is not a number (WHATWG URL's "ends
+	// in a number").
 	BadHost
 	// BadPort means a port is given and is not a decimal number in 1-65535.
 	BadPort

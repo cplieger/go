@@ -228,8 +228,6 @@ func TestCheckURL_built_by_hand(t *testing.T) {
 	}{
 		{"nil", nil, proxyrule.UnsupportedScheme},
 		{"empty_scheme", &url.URL{Host: "proxy:3128"}, proxyrule.UnsupportedScheme},
-		{"upper_scheme", &url.URL{Scheme: "HTTP", Host: "proxy:3128"}, accept},
-		{"upper_socks5h", &url.URL{Scheme: "SOCKS5H", Host: "proxy"}, accept},
 		{"long_s_is_not_s", &url.URL{Scheme: "\u017focks5", Host: "proxy"}, proxyrule.UnsupportedScheme},
 		{"kelvin_is_not_k", &url.URL{Scheme: "soc\u212as5", Host: "proxy"}, proxyrule.UnsupportedScheme},
 		{"scheme_prefix", &url.URL{Scheme: "http2", Host: "proxy"}, proxyrule.UnsupportedScheme},
@@ -238,6 +236,8 @@ func TestCheckURL_built_by_hand(t *testing.T) {
 		{"slash", &url.URL{Scheme: "http", Host: "proxy", Path: "/"}, accept},
 		{"force_query", &url.URL{Scheme: "http", Host: "proxy", ForceQuery: true}, proxyrule.HasQuery},
 		{"zone", &url.URL{Scheme: "socks5", Host: "[fe80::1%eth0]:1080"}, accept},
+		{"zone_with_cr", &url.URL{Scheme: "socks5", Host: "[fe80::1%eth\r0]:1080"}, proxyrule.BadHost},
+		{"zone_with_lf", &url.URL{Scheme: "socks5", Host: "[fe80::1%eth\n0]:1080"}, proxyrule.BadHost},
 		{"bracketed_ipv6", &url.URL{Scheme: "http", Host: "[2001:db8::12]:8080"}, accept},
 		{"unbracketed_ipv6", &url.URL{Scheme: "http", Host: "2001:db8::12:8080"}, proxyrule.BadHost},
 		{"unbracketed_ipv6_no_port", &url.URL{Scheme: "socks5", Host: "::1"}, proxyrule.BadHost},
@@ -250,14 +250,14 @@ func TestCheckURL_built_by_hand(t *testing.T) {
 		{"bracketed_port_not_digits", &url.URL{Scheme: "http", Host: "[::1]:abc"}, proxyrule.BadPort},
 		{"port_signed", &url.URL{Scheme: "http", Host: "proxy:+80"}, proxyrule.BadPort},
 		{"empty_port", &url.URL{Scheme: "http", Host: "proxy:"}, accept},
-		{"control_in_user", &url.URL{Scheme: "HTTP", Host: "proxy", User: url.UserPassword("a\x01b", "p")}, proxyrule.BadUserinfo},
+		{"control_in_user", &url.URL{Scheme: "http", Host: "proxy", User: url.UserPassword("a\x01b", "p")}, proxyrule.BadUserinfo},
 		{"unit_separator_in_user", &url.URL{Scheme: "https", Host: "proxy", User: url.User("a\x1f")}, proxyrule.BadUserinfo},
 		{"space_in_user", &url.URL{Scheme: "https", Host: "proxy", User: url.User("a b")}, accept},
 		{"del_in_password", &url.URL{Scheme: "https", Host: "proxy", User: url.UserPassword("a", "p\x7f")}, proxyrule.BadUserinfo},
 		{"tilde_in_password", &url.URL{Scheme: "https", Host: "proxy", User: url.UserPassword("a", "p~")}, accept},
 		{"high_byte_in_password", &url.URL{Scheme: "https", Host: "proxy", User: url.UserPassword("a", "p\u00e9")}, accept},
 		{"colon_in_user", &url.URL{Scheme: "https", Host: "proxy", User: url.User("a:b")}, proxyrule.BadUserinfo},
-		{"control_in_socks5_login", &url.URL{Scheme: "SOCKS5", Host: "proxy", User: url.UserPassword("a\x01b", "p\x7f")}, accept},
+		{"control_in_socks5_login", &url.URL{Scheme: "socks5", Host: "proxy", User: url.UserPassword("a\x01b", "p\x7f")}, accept},
 		{"empty_socks5h_user", &url.URL{Scheme: "socks5h", Host: "proxy", User: url.User("")}, proxyrule.BadUserinfo},
 		{"socks5_user_255_bytes", &url.URL{Scheme: "socks5", Host: "proxy", User: url.User(bytes255)}, accept},
 		{"socks5_user_256_bytes", &url.URL{Scheme: "socks5", Host: "proxy", User: url.User(bytes256)}, proxyrule.BadUserinfo},
@@ -277,6 +277,29 @@ func TestCheckURL_built_by_hand(t *testing.T) {
 				t.Errorf("CheckURL reason = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+// A hand-built zone gets its parsed form's answer: CheckURL takes a zone byte
+// exactly when url.Parse can produce it, written or escaped, and refuses a
+// bracket, which net.SplitHostPort misreads.
+func TestCheckURL_zone_bytes_are_the_ones_url_Parse_admits(t *testing.T) {
+	for b := range 256 {
+		c := string([]byte{byte(b)})
+		host := "[fe80::1%a" + c + "b]:3128"
+		parsed := false
+		for _, form := range []string{c, fmt.Sprintf("%%%02X", b)} {
+			u, err := url.Parse("http://[fe80::1%25a" + form + "b]:3128")
+			parsed = parsed || err == nil && u.Host == host
+		}
+		want := accept
+		if !parsed || c == "[" || c == "]" {
+			want = proxyrule.BadHost
+		}
+		err := proxyrule.CheckURL(&url.URL{Scheme: "http", Host: host})
+		if want == accept && err != nil || want != accept && reasonOf(t, err) != want {
+			t.Errorf("zone byte %#02x: CheckURL = %v, want reason %v", b, err, want)
+		}
 	}
 }
 
