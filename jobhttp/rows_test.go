@@ -829,21 +829,39 @@ func TestHistoryPagesAKindSet(t *testing.T) {
 	if rec := r.do(http.MethodGet, "/api/jobs?kind=batch&limit=1&cursor="+live.NextCursor, "", ""); rec.Code != http.StatusBadRequest || code(t, rec) != "cursor_invalid" {
 		t.Errorf("the list cursor under one kind = %d %s, want cursor_invalid", rec.Code, rec.Body)
 	}
+	// Page 2's prev_cursor opens backward, back to the first page.
+	second := decode[httpwire.List[jobhttp.Job]](t, r.do(http.MethodGet, "/api/jobs?kind=scan&kind=batch&limit=1&cursor="+live.NextCursor, "", ""))
+	if second.PrevCursor == "" {
+		t.Fatalf("jobs.list page 2 = %+v, want a prev cursor", second)
+	}
+	back := decode[httpwire.List[jobhttp.Job]](t, r.do(http.MethodGet, "/api/jobs?kind=scan&kind=batch&limit=1&cursor="+second.PrevCursor, "", ""))
+	if len(back.Items) != 1 || back.Items[0].ID != scan.ID || back.Total != 2 || back.Offset != 0 {
+		t.Errorf("jobs.list page 2's prev cursor = %+v, want the scan at offset 0 of 2", back)
+	}
 }
 
 // TestHistoryOfNoReadableKind checks jobs.history with no kind named, for a
 // caller who may read none of the kinds jobhttp serves: an empty page, with
-// no store read, since an empty kind list reads every kind. A cursor such a
-// caller sends answers cursor_invalid, never internal_error: the row opens
-// it before that empty page.
+// no store read, since an empty kind list reads every kind. A caller who
+// lost every kind between pages and replays a cursor it was sent gets that
+// empty page too, never internal_error: the row opens the cursor before it.
 func TestHistoryOfNoReadableKind(t *testing.T) {
 	store := newFaultStore()
 	r := newRig(t, store)
+	var hidden atomic.Bool
 	r.api = apiWith(t, r, isAdmin, func(ctx context.Context, kind string) bool {
-		return httpwire.PrincipalOf(ctx).Credential() != noReader && canRead(ctx, kind)
+		cred := httpwire.PrincipalOf(ctx).Credential()
+		return cred != noReader && (cred != scanReader || !hidden.Load()) && canRead(ctx, kind)
 	})
 	scan := r.start(t, `{"target":"a"}`)
-	eventually(t, "the scan ends", func() bool { return r.state(t, scan.ID) == scheduler.StateEnded })
+	again := r.start(t, `{"target":"b"}`)
+	eventually(t, "the scans end", func() bool {
+		return r.state(t, scan.ID) == scheduler.StateEnded && r.state(t, again.ID) == scheduler.StateEnded
+	})
+	first := decode[httpwire.List[jobhttp.Ended]](t, r.do(http.MethodGet, "/api/jobs/ended/history?limit=1", "", scanReader))
+	if first.NextCursor == "" {
+		t.Fatalf("jobs.history?limit=1 as the scan reader = %+v, want a next cursor", first)
+	}
 	store.Fail(opHistory, errDisk)
 	rec := r.do(http.MethodGet, "/api/jobs/ended/history", "", noReader)
 	if rec.Code != http.StatusOK {
@@ -852,9 +870,15 @@ func TestHistoryOfNoReadableKind(t *testing.T) {
 	if page := decode[httpwire.List[jobhttp.Ended]](t, rec); page.Items == nil || len(page.Items) != 0 || page.Total != 0 || page.NextCursor != "" || page.PrevCursor != "" {
 		t.Errorf("jobs.history as a reader of no kind = %+v, want an empty page", page)
 	}
-	if rec := r.do(http.MethodGet, "/api/jobs/ended/history?cursor=forged", "", noReader); rec.Code != http.StatusBadRequest || code(t, rec) != "cursor_invalid" {
-		t.Errorf("a forged cursor from a reader of no kind = %d %s, want cursor_invalid", rec.Code, rec.Body)
+	hidden.Store(true)
+	rec = r.do(http.MethodGet, "/api/jobs/ended/history?limit=1&cursor="+first.NextCursor, "", scanReader)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("a cursor replayed by a reader who lost every kind = %d %s, want 200 with no store read", rec.Code, rec.Body)
 	}
+	if page := decode[httpwire.List[jobhttp.Ended]](t, rec); len(page.Items) != 0 || page.Total != 0 || page.NextCursor != "" || page.PrevCursor != "" {
+		t.Errorf("a cursor replayed by a reader who lost every kind = %+v, want an empty page", page)
+	}
+	hidden.Store(false)
 	if rec := r.do(http.MethodGet, "/api/jobs/ended/history", "", scanReader); rec.Code != http.StatusServiceUnavailable || code(t, rec) != "store_unavailable" {
 		t.Errorf("jobs.history as the scan reader with the store down = %d %s, want store_unavailable: its readable kinds are read", rec.Code, rec.Body)
 	}
