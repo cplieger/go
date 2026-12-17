@@ -6,7 +6,6 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 
 	"github.com/cplieger/go/errcode"
@@ -253,9 +252,11 @@ func clonePtr[T any](p *T) *T {
 	return &v
 }
 
-// refusalMark is the header key that names, on the header a refusal is
-// written with, the markedRefusal it is. httpwire's writers take it off
-// before the answer's headers go out, so it never reaches a client.
+// refusalMark is the header field that names, on the header a refusal is
+// written with, the markedRefusal it is. Each place that reads it takes
+// every spelling of it off (takeMark), and WriteError writes none outside
+// an API, so it reaches a client only on a writer of the handler's own
+// that never leads to the API's.
 const refusalMark = "Httpwire-Refusal"
 
 // markedRefusal is one refusal WriteError wrote: its status and code, and
@@ -273,16 +274,18 @@ type markedRefusal struct {
 // knows the refusal by the header that arrives with it, on its own
 // goroutine, past any wrapper that forwards its fields: http.TimeoutHandler
 // and httpserver.RouteTimeout copy them when the handler returned in time,
-// and never after giving up on it. A refusal written over one h already
-// names is the answer's second, so h then names a poisoned one.
+// and never after giving up on it. A refusal written over a header that
+// already names one of m's is the answer's second, so h then names a
+// poisoned one. Outside an API, m is nil and h names none.
 func (m *handlerMark) mark(h http.Header, f markedRefusal) {
+	held := takeMark(h)
 	if m == nil {
 		return
 	}
-	if _, ok := h[refusalMark]; ok {
+	m.mu.Lock()
+	if _, ok := m.named(held); ok {
 		f = markedRefusal{poison: true}
 	}
-	m.mu.Lock()
 	m.refusals = append(m.refusals, f)
 	token := strconv.Itoa(len(m.refusals))
 	m.mu.Unlock()
@@ -290,41 +293,48 @@ func (m *handlerMark) mark(h http.Header, f markedRefusal) {
 }
 
 // unmark takes the mark off h, the header an answer's final status arrives
-// with, under any spelling a wrapper gave its key, answering the refusal
-// it names: a poisoned one for two marks, and none for a mark that names
-// none of m's.
+// with, answering the refusal it names.
 func (m *handlerMark) unmark(h http.Header) (markedRefusal, bool) {
-	var vs []string
-	for k, v := range h {
-		if strings.EqualFold(k, refusalMark) {
-			vs = append(vs, v...)
-			delete(h, k)
-		}
-	}
-	switch {
-	case m == nil || len(vs) == 0:
-		return markedRefusal{}, false
-	case len(vs) > 1:
-		return markedRefusal{poison: true}, true
-	}
-	n, err := strconv.Atoi(vs[0])
-	if err != nil {
+	held := takeMark(h)
+	if m == nil || len(held) == 0 {
 		return markedRefusal{}, false
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if n < 1 || n > len(m.refusals) {
+	return m.named(held)
+}
+
+// named is the refusal held, a mark's values, names: m's refusal for one
+// token of m's, given once or more, a poisoned one for two tokens, and
+// none for values that name none of m's. m.mu is held.
+func (m *handlerMark) named(held []string) (markedRefusal, bool) {
+	n := 0
+	for _, v := range held {
+		k, err := strconv.Atoi(v)
+		switch {
+		case err != nil, k < 1, k > len(m.refusals), k == n:
+		case n != 0:
+			return markedRefusal{poison: true}, true
+		default:
+			n = k
+		}
+	}
+	if n == 0 {
 		return markedRefusal{}, false
 	}
 	return m.refusals[n-1], true
 }
 
-// marked reports whether h names a refusal, unread, under the canonical
-// key httpwire writes.
-func marked(h http.Header) bool {
-	_, ok := h[refusalMark]
-	return ok
+// takeMark takes every value of the mark off h under any key naming the
+// field (package field), answering them.
+func takeMark(h http.Header) []string {
+	held := field.Values(h, refusalMark)
+	field.Delete(h, refusalMark)
+	return held
 }
+
+// marked reports whether h holds a mark under any key naming the field.
+func marked(h http.Header) bool { return len(field.Values(h, refusalMark)) > 0 }
 
 // hand gives f to the auditor, just before its answer is sent. A panic
 // in the auditor is logged by its type and the answer still goes out.

@@ -51,6 +51,7 @@ var errHeldTooLarge = errors.New("httpwire: an answer held whole is over 1 MiB")
 type wireWriter struct {
 	w         http.ResponseWriter // the server's
 	committed http.Header         // a held answer's header, taken at its final status
+	final     http.Header         // the header the final headers went out with
 	pre       http.Header         // the header before the row's handler ran
 	hint      *hintCell
 	report    *hintReport  // a SetsCredential producer's, nil elsewhere
@@ -81,27 +82,38 @@ type wireWriter struct {
 	over     bool // a whole answer passed maxHeldWhole
 	past     bool // a write went past the declared length
 	broken   bool // a write beneath failed
+	// replacing is set while replace writes the replacement, the writer's
+	// own answer, which no mark fails.
+	replacing bool
 }
 
-// rowWriter answers the API's writer w is or unwraps to, else nil.
+// maxUnwrap bounds rowWriter's walk, so a writer whose Unwrap leads back
+// to itself ends it.
+const maxUnwrap = 64
+
+// rowWriter answers the API's writer w is or unwraps to within maxUnwrap
+// steps, else nil.
 func rowWriter(w http.ResponseWriter) *wireWriter {
-	for w != nil {
-		if ww, ok := w.(*wireWriter); ok {
-			return ww
-		}
-		u, ok := w.(interface{ Unwrap() http.ResponseWriter })
-		if !ok {
+	for range maxUnwrap {
+		switch t := w.(type) {
+		case *wireWriter:
+			return t
+		case interface{ Unwrap() http.ResponseWriter }:
+			w = t.Unwrap()
+		default:
 			return nil
 		}
-		w = u.Unwrap()
 	}
 	return nil
 }
 
 // route ties w to ep's request r before any of the row's stages answer.
+// The row starts from a header with no mark, which replace restores: a
+// mark on it is no refusal of the row's.
 func (w *wireWriter) route(a *API, r *http.Request, ep *Endpoint) {
 	w.a, w.r, w.ep = a, r, ep
 	w.mark.routed(r, ep)
+	takeMark(w.w.Header())
 	w.pre = w.w.Header().Clone()
 }
 
@@ -126,12 +138,12 @@ func (w *wireWriter) Header() http.Header { return w.w.Header() }
 // answer's final status, with another status, or poisoned by a second
 // refusal fails the row, and one that arrives with its own status is the
 // answer, whose auditor record send hands. A status with no mark is no
-// refusal, whatever its code.
+// refusal, whatever its code, and replace's own answer fails nothing.
 func (w *wireWriter) WriteHeader(code int) {
 	f, refused := w.mark.unmark(w.w.Header())
 	switch {
 	case w.dropped:
-	case refused && w.ep != nil && (w.status != 0 || f.poison || f.status != code):
+	case refused && w.ep != nil && !w.replacing && (w.status != 0 || f.poison || f.status != code):
 		w.a.failRow(w, msgLateRefusal)
 	case w.status != 0:
 	case code == http.StatusSwitchingProtocols:
@@ -293,7 +305,8 @@ func (w *wireWriter) send() {
 		put(h, fieldValue{headerContentLength, strconv.Itoa(w.held.Len() + len(w.last))})
 	}
 	dropTrailers(h)
-	delete(h, refusalMark)
+	takeMark(h)
+	w.final = h.Clone()
 	w.w.WriteHeader(w.status)
 }
 
@@ -379,17 +392,16 @@ func (w *wireWriter) complete() bool {
 }
 
 // end runs once the API's handler returned: it sends the 200 net/http
-// would for an answer with no final status, and drops every trailer set
-// after the headers went out (dropTrailers) and any refusal's mark a
-// wrapper left on the header, which a buffering wrapper in front of the
-// API would copy out.
+// would for an answer with no final status, and sets the header back to
+// the one the final headers went out with, so a buffering wrapper in front
+// of the API copies out no field, trailer or mark set after them.
 func (w *wireWriter) end() {
 	if w.status == 0 {
 		w.WriteHeader(http.StatusOK)
 	}
 	h := w.w.Header()
-	dropTrailers(h)
-	delete(h, refusalMark)
+	clear(h)
+	maps.Copy(h, w.final)
 }
 
 // feed reports whether the answer carries the row's Feed-Position: a
@@ -406,8 +418,9 @@ func (w *wireWriter) replace(e *Error) {
 	w.status, w.committed, w.last, w.left, w.body, w.refusal = 0, nil, nil, 0, nil, nil
 	w.held.Reset()
 	w.own, w.hold, w.head, w.whole, w.declared, w.over = false, false, false, false, false, false
+	w.replacing = true
 	w.a.table.Catalog.WriteError(w, w.r, e)
-	w.dropped = true
+	w.replacing, w.dropped = false, true
 }
 
 // checkStatus logs a status a Raw, Stream or Redirect producer writes off

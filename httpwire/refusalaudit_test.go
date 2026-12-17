@@ -358,6 +358,23 @@ func TestTheAuditorIsHandedTheRefusalTheWriterSends(t *testing.T) {
 			},
 			row: "archive.export", status: http.StatusForbidden, want: sent,
 		},
+		"a refusal over a value the handler set in the mark's field": {
+			produce: func(c *httpwire.Catalog, w http.ResponseWriter, r *http.Request) error {
+				w.Header().Set("Httpwire-Refusal", "echoed")
+				c.WriteError(w, r, refusal())
+				return nil
+			},
+			row: "archive.export", status: http.StatusForbidden, want: sent,
+		},
+		"a success carrying two values the handler set in the mark's field": {
+			produce: func(_ *httpwire.Catalog, w http.ResponseWriter, _ *http.Request) error {
+				w.Header()["Httpwire-Refusal"] = []string{"a", "b"}
+				w.Header().Set("Content-Type", "application/zip")
+				_, err := w.Write([]byte("PK"))
+				return err
+			},
+			row: "archive.export", status: http.StatusOK,
+		},
 		"a refusal a wrapper forwards under lowercase keys": {
 			produce: func(c *httpwire.Catalog, w http.ResponseWriter, r *http.Request) error {
 				c.WriteError(lowerWriter{w: w, h: http.Header{}}, r, refusal())
