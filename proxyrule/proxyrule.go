@@ -79,21 +79,20 @@ func dialableScheme(s string) bool {
 // unbracketed, which [validHost] refuses.
 func splitHost(hostport string) (host, port string, bracketed bool) {
 	if rest, ok := strings.CutPrefix(hostport, "["); ok {
-		end := strings.LastIndexByte(rest, ']')
-		if end < 0 {
+		inside, after, found := strings.CutLast(rest, "]")
+		if !found {
 			return hostport, "", false
 		}
-		after := rest[end+1:]
 		if after == "" {
-			return rest[:end], "", true
+			return inside, "", true
 		}
 		if p, ok := strings.CutPrefix(after, ":"); ok {
-			return rest[:end], p, true
+			return inside, p, true
 		}
 		return hostport, "", false
 	}
-	if i := strings.LastIndexByte(hostport, ':'); i >= 0 {
-		return hostport[:i], hostport[i+1:], false
+	if h, p, found := strings.CutLast(hostport, ":"); found {
+		return h, p, false
 	}
 	return hostport, "", false
 }
