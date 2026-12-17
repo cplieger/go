@@ -163,8 +163,11 @@ func TestStaticHandlerWithStaticETagsRefusesBadTags(t *testing.T) {
 			if err == nil {
 				t.Fatalf("StaticHandler with %q: %q = nil error, want a refusal", tc.key, tc.tag)
 			}
-			if !strings.Contains(err.Error(), tc.key) {
-				t.Errorf("error %q does not name the path %q", err, tc.key)
+			if strings.Contains(err.Error(), tc.key) || strings.Contains(err.Error(), tc.tag) {
+				t.Errorf("error %q names the path %q or the tag %q", err, tc.key, tc.tag)
+			}
+			if !strings.Contains(err.Error(), "WithStaticETags entry 1 in path order") {
+				t.Errorf("error %q does not name the entry by its place", err)
 			}
 		})
 	}

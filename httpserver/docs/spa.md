@@ -48,7 +48,14 @@ func routes(api http.Handler, errs httpserver.ErrorResponder) (http.Handler, err
 | `Errors` | The `ErrorResponder` every refusal goes through. Nil is `WriteError` |
 | `Logger` | Where the unbuilt warning goes. Nil is `slog.Default()` |
 
-`SPA` reads the manifest and every shell once, at start. Its error names the manifest entry, shell, `CSPAdd` value or page it refuses. The bundle is embedded at build time, so an error is a build defect, and the app fails its start on it.
+`SPA` reads the manifest and every shell once, at start. Its error names what it refuses by its place, counted from 1, and never by its value.
+
+- A listed file is numbered among all the manifest's `files` keys in sorted order.
+- An entry is numbered in `entries`, and a page in `Pages`.
+- A shell is named by the page that names it, such as "page 7's shell".
+- A refused `CSPAdd` directive is numbered among the keys in sorted order, and a refused source in its directive's list.
+
+A file that does not read keeps its errno or `io/fs` class when it has one, which `errors.Is` reads, and never its path. The bundle is embedded at build time, so an error is a build defect, and the app fails its start on it.
 
 ## The manifest
 
@@ -118,7 +125,7 @@ A `Page` has a `Name`, the route's name in the browser router, a `Pattern` and a
 - more than 256 pages or more than 8 distinct shells
 - a name that is empty, repeated, or not an ASCII identifier
 - a pattern that is not a valid `http.ServeMux` pattern, or names a method or a host
-- two patterns that `ServeMux` calls conflicting, because each matches a path the other does and neither is more specific, such as `/a/{x}` beside `/{y}/b` or one pattern twice. The error names both pages.
+- two patterns that `ServeMux` calls conflicting, because each matches a path the other does and neither is more specific, such as `/a/{x}` beside `/{y}/b` or one pattern twice. The error names both pages by their places in the table.
 - a shell that is not an `.html` file name at the bundle's root.
 
 `NewPageMatcher(pages, apiPrefix)` builds the matcher `SPA` uses. It refuses what `CheckPages` refuses, an `apiPrefix` that is not a clean literal path with no trailing slash, and a page whose pattern's literal part is at or under `apiPrefix`. `Match(target)` takes the escaped path and query as the client sent them. It answers a `PageMatch` holding the page's `Name` and its wildcard `Params`, or a `Redirect`.
@@ -135,7 +142,7 @@ default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; f
 
 `CSPAdd` may add `blob:` or `data:` to `img-src`, `font-src` and `media-src`, which then starts from `'self'`, and nothing else. `SPA` refuses another directive, another source, an empty list, and a source the directive already holds. `SPAPolicy(add)` returns the policy `SPA` writes for an addition, and the same refusal.
 
-Because the policy allows no inline script or style, `SPA` refuses at start a shell holding an inline `<script>` or `<style>` element, a `style` attribute, or an `on…` event-handler attribute such as `onload` or `onclick`, whose inline code the policy would also block. It also refuses a shell that ends inside a `<script>`, because a browser never runs a script that the end of the page closed.
+Because the policy allows no inline script or style, `SPA` refuses at start a shell holding an inline `<script>` or `<style>` element, a `style` attribute, or an `on…` event-handler attribute such as `onload` or `onclick`, whose inline code the policy would also block. It also refuses a shell that ends inside a `<script>`, because a browser never runs a script that the end of the page closed. `CheckShell`'s error names the element and the attribute it refuses, and `SPA` puts the shell's page in front, such as `httpserver: page 7's shell holds the event-handler attribute "onclick" on <button>`.
 
 The shell is read once, through `html.Parse` from `golang.org/x/net/html`, which implements the HTML5 tree-building algorithm, with scripting on. Only an element in the tree it builds counts. A tag inside a comment, inside the text of a `<title>`, `<textarea>`, `<noscript>` or `<script>`, or inside another attribute's value is no element, so `<!-- <button onclick="x"> -->`, `title="onclick"` and `data-on` pass. An element inside `<svg>` or `<math>` counts, including an `<svg>` `<script>` or `<style>`. Attribute names are matched case-insensitively. A `<script>` whose `type` is not a script type, such as `application/json` or `text/template`, is a data block that never runs, and it passes. The error names the shell, the element and the attribute. `CheckShell(body)` is that check, for a bundler to run before it writes a shell; its error names the element and the attribute, and the bundler adds the shell's name.
 
@@ -207,29 +214,26 @@ page, err := httpserver.OutagePage(httpserver.OutageConfig{
 	Title:     "myapp cannot start",
 	App:       "myapp",
 	APIPrefix: "/api",
-	Files:     []httpserver.OutageFile{{Name: "ACCOUNTS_PATH, /config/accounts.db", Class: httpserver.OutageDamaged}},
+	Files:     []httpserver.OutageFile{{Setting: "ACCOUNTS_PATH", Class: httpserver.OutageDamaged}},
 	Notice:    "Sign-in is off until the accounts file opens.",
-	Commands: []httpserver.OutageCommand{{
-		Run:  "docker exec myapp myapp accounts restore <archive>",
-		Note: "Restores the accounts file from an export archive.",
-	}},
 })
 ```
+
+The page goes to any browser, before anyone signs in, so it names each file by its setting alone. In the log line that reports the failure which chose the outage page, log the setting, the file's path, its class and the commands that recover it, such as `docker exec myapp myapp accounts restore <archive>`, and keep credentials and the raw error text out of it. The page's closing line sends the operator to the server log.
 
 | Field | Meaning |
 | --- | --- |
 | `Assets` | The bundle. Its style entry styles the page when built |
 | `Style` | The style entry's logical name, such as `app.css`. Empty is unstyled |
-| `Title` | The page's title and heading. Required |
-| `App` | The app's name, written into the class sentences. Required |
+| `Title` | The page's title and heading, constant public text. Required |
+| `App` | The product's public name, written into the class sentences. Required |
 | `APIPrefix` | The API's path prefix. Required |
-| `Files` | Each file that cannot open, as a `Name` and a `Class`. Each `Name` is required |
-| `Notice` | One line drawn above the commands. Empty draws none |
-| `Commands` | The commands that recover the files, in order. Each is a `Run`, the command line as run in the container and required, and a `Note` drawn under it. An empty `Note` draws none |
-| `Restart` | The closing line names a container restart instead of a reload |
+| `Files` | Each file that cannot open, as a `Setting` and a `Class`. Each `Setting` is required: the name of the setting that names the file, such as `ACCOUNTS_PATH`, an upper-case letter and then upper-case letters, digits or `_`, at most 128 bytes |
+| `Notice` | One line of constant public text drawn under the files, such as what is off until the files open. Empty draws none |
+| `Restart` | The closing line offers a container restart beside the recovery steps |
 | `Errors` | Answers under `APIPrefix` and for a refused method. Nil is `WriteError` |
 
-The page writes each file's `Name` and the one sentence of its `OutageClass`, never an error's text. An error can carry a path, a key id or bytes someone wrote into the file, so it belongs in the log. The classes are a closed set, and any other value is refused at construction:
+The page writes each file's `Setting` and the one sentence of its `OutageClass`, never a path or an error's text. An error can carry a path, a key id or bytes someone wrote into the file, so it belongs in the log. The classes are a closed set, and any other value is refused at construction:
 
 | Class | Sentence |
 | --- | --- |
@@ -241,8 +245,8 @@ The page writes each file's `Name` and the one sentence of its `OutageClass`, ne
 | `OutageUnwritable` | The file cannot be written. Free space on its disk. |
 | `OutageUpgradeBlocked` | The file needs an upgrade step or a fix that this version of _App_ cannot apply. |
 
-The closing line is "Reload this page once the command finishes.", since a repair runs in the serving process. With `Restart` it is "Run the command above or restart the container, then reload this page." Each file's `Name`, the `Notice`, and each command's `Run` and `Note` go through `go/textsafe`'s single-line sanitizer, which turns control characters, line breaks, bidi controls and the Unicode line and paragraph separators into spaces. Each is then cut at 512 bytes, with `...` marking the cut. A `Notice` or `Note` left with nothing but spaces draws none.
+The closing line is "The steps that recover the files are in the server log. Reload this page once they are done.", since a repair runs in the serving process. With `Restart` it is "The steps that recover the files are in the server log. Follow them or restart the container, then reload this page." The `Notice` goes through `go/textsafe`'s single-line sanitizer, which turns control characters, line breaks, bidi controls and the Unicode line and paragraph separators into spaces. It is then cut at 512 bytes, with `...` marking the cut. A `Notice` left with nothing but spaces draws none.
 
 The page is rendered once, through `html/template`, with no script and no inline style. Every `GET` or `HEAD` outside `APIPrefix` answers it with 503, `Cache-Control: no-store`, `text/html` and `SPA`'s default policy. The exception is a file the manifest lists under `assets/`, or a stable entry, which answers exactly as `SPA` serves it, so the stylesheet and the fonts and icons it loads arrive. A path at or under `APIPrefix` answers `not_found`, since the API answers its own outage, and another method answers `method_not_allowed` with `Allow: GET, HEAD`. Both refusals carry `Cache-Control: no-store`, as `SPA`'s do.
 
-`OutagePage` refuses an empty or blank `Title` or `App`, an `APIPrefix` that is not a clean path, a file `Name` or command `Run` left with nothing but spaces after cleaning, a class outside the seven, a manifest `ReadBundle` refuses, and, with a built bundle, a `Style` naming no style entry.
+`OutagePage` refuses an empty or blank `Title` or `App`, an `APIPrefix` that is not a clean path, a file whose `Setting` is not a setting name, a class outside the seven, a manifest `ReadBundle` refuses, and, with a built bundle, a `Style` naming no style entry. A refusal names a file by its position, such as `outage file 2`, and quotes no value: not a `Setting`, a class or a `Style`.

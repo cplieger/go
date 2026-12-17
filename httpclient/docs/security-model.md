@@ -85,6 +85,8 @@ if err != nil {
 client := httpclient.NewRetry(tr, httpclient.DefaultRedirectPolicy, httpclient.TransportConfig{MaxAttempts: 3})
 ```
 
+`CertPool(pem)` returns the pool `CATransport` trusts. Each call builds a fresh pool from the certificates in `pem` that parse, skips a block that does not, and adds no other anchor. With none it returns a nil pool and `ErrNoCertsInPEM`. Check that error before you set `RootCAs`, because a nil `RootCAs` trusts the system roots. Use it when you build a `tls.Config` of your own, for example to present a client certificate, and keep TLS 1.2 as the minimum and verification on, as `CATransport` does.
+
 `Transport()` returns a new transport built the same way, with no proxy unless you pass `WithProxy`, for you to change, for example to set a per-attempt `ResponseHeaderTimeout` or `MaxIdleConnsPerHost`, without changing every other client in the process.
 
 ### Reading the CA file

@@ -125,6 +125,31 @@ func (r *built) entryFile(p string) (name string, body []byte, ok bool) {
 	return name, r.outputs[i].contents, true
 }
 
+// unlinkable are the characters esbuild writes unescaped in the URL of an
+// output it links, a chunk's import or an asset's url(), and a browser
+// sends as written, while httpserver.CanonicalPaths refuses them in a path.
+const unlinkable = "|^"
+
+// unlinked returns the first chunk or asset whose name holds one of
+// unlinkable, or "" for none. The file of an entry r.opts builds is no such link: Build
+// names it by the entry's name, an identifier, and BuildStyle only returns
+// its bytes. A dynamic import's chunk, which the metafile also gives an
+// entry point, is one.
+func (r *built) unlinked() string {
+	own := map[string]bool{}
+	for _, ep := range r.opts.EntryPointsAdvanced {
+		if name, ok := r.entries[path.Clean(ep.InputPath)]; ok {
+			own[name] = true
+		}
+	}
+	for _, o := range r.outputs {
+		if !own[o.path] && strings.ContainsAny(o.path, unlinkable) {
+			return o.path
+		}
+	}
+	return ""
+}
+
 // runBuild runs opts; style says whether its entries are stylesheets, since
 // a script build that emits CSS (a script importing a stylesheet) would ship
 // a file no shell links.
@@ -151,6 +176,9 @@ func runBuild(opts *api.BuildOptions, what string, style bool) (built, error) {
 	var err error
 	if b.entries, err = entryOutputs(&b.meta, opts, style); err != nil {
 		return built{}, fmt.Errorf("webbundle: %s: %w", what, err)
+	}
+	if p := b.unlinked(); p != "" {
+		return built{}, fmt.Errorf("webbundle: %s: esbuild wrote %s, whose name holds a '|' or '^': esbuild links it unescaped and httpserver.CanonicalPaths refuses that request path, so rename its source file", what, p)
 	}
 	if b.scripts, b.hollow, err = readOutputs(&b.meta, opts); err != nil {
 		return built{}, fmt.Errorf("webbundle: %s: %w", what, err)

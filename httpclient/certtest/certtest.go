@@ -1,6 +1,6 @@
 // Package certtest provides throwaway self-signed certificate material for
 // tests. It is the test-support companion to httpclient's CA-pinning surface
-// (CATransport and the caCertPool builder it wraps): a consumer that pins a
+// (CertPool and CATransport, which builds on it): a consumer that pins a
 // private or self-signed CA needs a valid CA certificate to exercise its
 // wiring, and hand-rolling the crypto/x509 dance in every such test is
 // error-prone boilerplate.
@@ -31,7 +31,7 @@ import (
 )
 
 // SelfSignedCA generates a throwaway self-signed CA certificate and returns it
-// PEM-encoded. Use it to build an x509.CertPool or an httpclient.CATransport in
+// PEM-encoded. Pass it to httpclient.CertPool or httpclient.CATransport in
 // tests without touching disk or the system trust store. A fresh key is
 // generated on every call, so certificates from separate calls are distinct and
 // mutually untrusted (handy for asserting that a pin is actually enforced). It

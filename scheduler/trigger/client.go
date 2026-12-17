@@ -47,31 +47,28 @@ func Submit[P any](ctx context.Context, socketPath string, payload P, onEvent fu
 	dialer := net.Dialer{Timeout: dialTimeout}
 	conn, err := dialer.DialContext(ctx, "unix", socketPath)
 	if err != nil {
-		return Event{}, classify(ctx, ErrUnreachable, "dial", socketPath, err)
+		return Event{}, classify(ctx, ErrUnreachable, "dial", err)
 	}
 	defer func() { _ = conn.Close() }()
 
-	// A context has no way to interrupt a blocking socket read, so closing the
-	// connection is what unblocks awaitDone. Without this, ctx would bound the
-	// dial only — and the dial is the one part of Submit that is already
-	// bounded, by dialTimeout.
+	// A context cannot interrupt a blocking socket read: closing the
+	// connection is what unblocks awaitDone.
 	stopOnCancel := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stopOnCancel()
 
 	if err := json.NewEncoder(conn).Encode(payload); err != nil {
-		return Event{}, classify(ctx, ErrSend, "write request", socketPath, err)
+		return Event{}, classify(ctx, ErrSend, "write request", err)
 	}
-	return awaitDone(ctx, socketPath, json.NewDecoder(conn), onEvent)
+	return awaitDone(ctx, json.NewDecoder(conn), onEvent)
 }
 
 // Error is a Submit failure under its transport class. Its message holds the
 // class, the fixed operation and the operating system's reason, never the
 // socket path the *net.OpError cause renders, so it is safe to log as is.
 type Error struct {
-	Class error   // ErrUnreachable, ErrSend or ErrConnectionLost
-	cause *cause  // the cause, behind Unwrap, so no rendering of this struct carries it
-	path  *string // behind Path(), so no rendering of this struct carries it
-	Op    string  // the fixed operation: "dial", "write request" or "read event"
+	Class error  // ErrUnreachable, ErrSend or ErrConnectionLost
+	cause *cause // the cause, behind Unwrap, so no rendering of this struct carries it
+	Op    string // the fixed operation: "dial", "write request" or "read event"
 }
 
 // cause holds a failed operation's cause behind a pointer. fmt renders an
@@ -96,15 +93,6 @@ func causeOf(c *cause) error {
 	return c.err
 }
 
-// Path returns the socket path the failed operation used, "" for a failure
-// that names none. The path is the caller's own text and must not be logged.
-func (e *Error) Path() string {
-	if e.path == nil {
-		return ""
-	}
-	return *e.path
-}
-
 func (e *Error) Error() string {
 	if e.Class == nil {
 		return "trigger: no failure recorded"
@@ -113,7 +101,8 @@ func (e *Error) Error() string {
 }
 
 // Unwrap returns the class and the cause, so errors.Is matches the class and
-// the cause's sentinels, and errors.As reaches the *net.OpError.
+// the cause's sentinels, and errors.As reaches the *net.OpError, whose
+// address is the socket path the caller passed.
 func (e *Error) Unwrap() []error {
 	out := make([]error, 0, 2)
 	if e.Class != nil {
@@ -133,21 +122,21 @@ func (e *Error) Unwrap() []error {
 // misreads a Ctrl-C as an unreachable daemon; a cancelled write fails with
 // net.ErrClosed and carries no context error at all. A genuine failure landing
 // in the same instant as a cancellation is reported as the cancellation.
-func classify(ctx context.Context, class error, op, path string, cause error) error {
+func classify(ctx context.Context, class error, op string, cause error) error {
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return ctxErr
 	}
-	return &Error{Op: op, path: &path, Class: class, cause: holdCause(cause)}
+	return &Error{Op: op, Class: class, cause: holdCause(cause)}
 }
 
 // awaitDone consumes the daemon's event stream until the final done event.
-func awaitDone(ctx context.Context, socketPath string, dec *json.Decoder, onEvent func(Event)) (Event, error) {
+func awaitDone(ctx context.Context, dec *json.Decoder, onEvent func(Event)) (Event, error) {
 	for {
 		var ev Event
 		if err := dec.Decode(&ev); err != nil {
 			// Cancellation reaches this read by closing the connection, so the
 			// decode error is only ever the symptom; classify reports the cause.
-			return Event{}, classify(ctx, ErrConnectionLost, "read event", socketPath, err)
+			return Event{}, classify(ctx, ErrConnectionLost, "read event", err)
 		}
 		switch ev.Kind {
 		case EventQueued, EventStarted:

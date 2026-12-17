@@ -74,6 +74,9 @@ func TestSurfaceHeaderMatch(t *testing.T) {
 		{"/torznabx/api", false},
 		{"/other", false},
 		{"/torznab/../other", true},
+		// A path Go rebuilds from its decoded form, which the gate refuses after the headers are set.
+		{"/torznab/a%2Fb|", true},
+		{"/torznab/a|b", true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.target, func(t *testing.T) {
@@ -81,6 +84,13 @@ func TestSurfaceHeaderMatch(t *testing.T) {
 				t.Errorf("surfaceHeaderMatch(%q) = %v, want %v", tc.target, got, tc.want)
 			}
 		})
+	}
+	// An escaped prefix matches its escape in either case and its decoded spelling.
+	escaped := []ProtocolSurface{{Prefix: "/tor%7Ance"}}
+	for target, want := range map[string]bool{"/tor%7Ance/api": true, "/tor%7ance/api": true, "/torznce/api": true, "/tor%7ance|/api": false, "/tor%7b/api": false} {
+		if got := surfaceHeaderMatch(escaped, mustURL(t, target)); got != want {
+			t.Errorf("surfaceHeaderMatch(%q) under /tor%%7Ance = %v, want %v", target, got, want)
+		}
 	}
 }
 
@@ -97,14 +107,14 @@ func TestCheckSurfaces(t *testing.T) {
 		{"a valid surface", []ProtocolSurface{torznab()}, false, false, ""},
 		{"an empty prefix", []ProtocolSurface{{Refuse: refuseNothing}}, true, true, "Surfaces[0]"},
 		{"a prefix not starting with a slash", []ProtocolSurface{torznab(), {Prefix: "feed", Refuse: refuseNothing}}, true, true, "Surfaces[1]"},
-		{"a prefix ending in a slash", []ProtocolSurface{{Prefix: "/torznab/", Refuse: refuseNothing}}, true, true, "/torznab/"},
+		{"a prefix ending in a slash", []ProtocolSurface{{Prefix: "/torznab/", Refuse: refuseNothing}}, true, true, "Surfaces[0]"},
 		{"the root prefix", []ProtocolSurface{{Prefix: "/", Refuse: refuseNothing}}, true, true, "Surfaces[0]"},
-		{"a prefix with a dot segment", []ProtocolSurface{{Prefix: "/feed/../torznab", Refuse: refuseNothing}}, true, true, "/feed/../torznab"},
-		{"a prefix with a doubled slash", []ProtocolSurface{{Prefix: "/feed//torznab", Refuse: refuseNothing}}, true, true, "/feed//torznab"},
-		{"a prefix with an encoded dot segment", []ProtocolSurface{{Prefix: "/feed/%2e%2e", Refuse: refuseNothing}}, true, true, "/feed/%2e%2e"},
-		{"a prefix with an encoded slash", []ProtocolSurface{{Prefix: "/torznab%2Fx", Refuse: refuseNothing}}, true, true, "/torznab%2Fx"},
-		{"a prefix with an encoded backslash", []ProtocolSurface{{Prefix: "/feed%5cx", Refuse: refuseNothing}}, true, true, "/feed%5cx"},
-		{"a prefix with a bad escape", []ProtocolSurface{{Prefix: "/a%zz", Refuse: refuseNothing}}, true, true, "/a%zz"},
+		{"a prefix with a dot segment", []ProtocolSurface{{Prefix: "/feed/../torznab", Refuse: refuseNothing}}, true, true, "Surfaces[0]"},
+		{"a prefix with a doubled slash", []ProtocolSurface{{Prefix: "/feed//torznab", Refuse: refuseNothing}}, true, true, "Surfaces[0]"},
+		{"a prefix with an encoded dot segment", []ProtocolSurface{{Prefix: "/feed/%2e%2e", Refuse: refuseNothing}}, true, true, "Surfaces[0]"},
+		{"a prefix with an encoded slash", []ProtocolSurface{{Prefix: "/torznab%2Fx", Refuse: refuseNothing}}, true, true, "Surfaces[0]"},
+		{"a prefix with an encoded backslash", []ProtocolSurface{{Prefix: "/feed%5cx", Refuse: refuseNothing}}, true, true, "Surfaces[0]"},
+		{"a prefix with a bad escape", []ProtocolSurface{{Prefix: "/a%zz", Refuse: refuseNothing}}, true, true, "Surfaces[0]"},
 		{"a prefix nested in another", []ProtocolSurface{torznab(), {Prefix: "/torznab/api", Refuse: refuseNothing}}, true, true, "Surfaces[1]"},
 		{"a prefix nesting another", []ProtocolSurface{{Prefix: "/torznab/api", Refuse: refuseNothing}, torznab()}, true, true, "Surfaces[1]"},
 		{"two equal prefixes", []ProtocolSurface{torznab(), torznab()}, true, true, "Surfaces[1]"},

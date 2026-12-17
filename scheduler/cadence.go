@@ -23,9 +23,10 @@ func Scheduled(every time.Duration) Cadence {
 // UTC), never jittered: a run that waited or ran long does not move the next.
 // A time in a spring daylight-saving gap runs at the first instant after it,
 // and one in an autumn repeat runs once, at the first. An hour or minute out
-// of range normalises as time.Date does. == compares loc by pointer, and each
-// time.LoadLocation call answers a new one, so load each zone once: Schedule
-// with a separately loaded copy counts as a cadence change.
+// of range normalises as time.Date does. == compares loc by pointer, so reuse
+// one *time.Location per zone: Schedule with a separately loaded copy counts
+// as a cadence change. time.LoadLocation answers a new pointer on each call,
+// except for "", "UTC" and "Local".
 func Daily(hour, minute int, loc *time.Location) Cadence {
 	if loc == nil {
 		loc = time.UTC
@@ -99,10 +100,13 @@ func (c Cadence) Anchor(at time.Time) time.Time {
 	if c.loc == nil {
 		return at
 	}
+	// The search starts two days ahead: real zone offsets differ by well
+	// under 48 hours, so a clock that rolls back across midnight leaves at's
+	// local date at most two days behind a date whose instant is due.
 	day := at.In(c.loc)
-	due := c.dueOn(day.Year(), day.Month(), day.Day())
+	due := c.dueOn(day.Year(), day.Month(), day.Day()+2)
 	for i := 1; due.After(at); i++ {
-		due = c.dueOn(day.Year(), day.Month(), day.Day()-i)
+		due = c.dueOn(day.Year(), day.Month(), day.Day()+2-i)
 	}
 	return due
 }

@@ -193,12 +193,14 @@ func TestCheckReachIDGrammar(t *testing.T) {
 			}
 		})
 	}
-	t.Run("binds only data_reach_wide", func(t *testing.T) {
+	t.Run("binds every code with a subject", func(t *testing.T) {
 		t.Parallel()
 		c := connectionFailing()
 		c.ID = "Owner/Repo"
-		if err := testCodes.Check(c); err != nil {
-			t.Errorf("Check() of another code's id = %v, want nil", err)
+		err := testCodes.Check(c)
+		want := `health: condition "connection_failing": id is not 1 to 128 bytes of a-z, 0-9, '.', '_', ':' or '-'`
+		if err == nil || err.Error() != want {
+			t.Errorf("Check() of another code's id = %v, want %q", err, want)
 		}
 	})
 }

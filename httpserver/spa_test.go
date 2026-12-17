@@ -1089,10 +1089,9 @@ func TestSPARefusalNamesShellElementAndAttribute(t *testing.T) {
 	if err == nil {
 		t.Fatal("SPA accepted a shell with an event handler")
 	}
-	for _, want := range []string{`"login.html"`, "<button>", `"onclick"`} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("SPA error %q does not name %s", err, want)
-		}
+	// The login page is the seventh of testPages.
+	if want := `httpserver: page 7's shell holds the event-handler attribute "onclick" on <button>`; err.Error() != want {
+		t.Errorf("SPA error %q, want %q", err, want)
 	}
 }
 

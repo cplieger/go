@@ -202,7 +202,7 @@ func TestReadOnlyNoKey(t *testing.T) {
 	check := func(t *testing.T, path string) {
 		t.Helper()
 		o, err := OpenKeyFileReadOnly(t.Context(), path)
-		if o != nil || !errors.Is(err, ErrNoKey) || errorPaths(err) != nil {
+		if _, isErr := errors.AsType[*Error](err); o != nil || !errors.Is(err, ErrNoKey) || isErr {
 			t.Errorf("OpenKeyFileReadOnly = an Opener %v, %v; want none, ErrNoKey alone", o != nil, err)
 		}
 	}

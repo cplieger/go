@@ -84,8 +84,8 @@ func FuzzCanonicalHost(f *testing.F) {
 }
 
 // FuzzHostPolicyAllows holds an active policy to admitting a request only for
-// an allowlisted name, an IP-literal Host with WithIPLiteralHosts on, or a
-// loopback Host and peer with WithLoopbackExempt on. Each admission is
+// an allowlisted name, an IP-literal or localhost Host with WithDirectHosts
+// on, or a loopback Host and peer with WithLoopbackExempt on. Each admission is
 // re-derived by an oracle written from the RFC 3986 grammar, never through
 // CanonicalHost, so a parser bug cannot vouch for itself; a refusal is never a
 // security failure, so only admissions are checked.
@@ -109,7 +109,10 @@ func FuzzHostPolicyAllows(f *testing.F) {
 	f.Add("\u212Aibana.example", "203.0.113.9:5000", false, false)
 	f.Add("k\u0130bana.example", "203.0.113.9:5000", false, false)
 	f.Add("\u212A\u0130bana.example:443", "203.0.113.9:5000", true, false)
-	// IP literals under WithIPLiteralHosts, and the names it must still refuse.
+	// IP literals and localhost under WithDirectHosts, and the names it must
+	// still refuse.
+	f.Add("LOCALHOST.:80", "203.0.113.9:5000", false, true)
+	f.Add("localhost.attacker.evil", "203.0.113.9:5000", false, true)
 	f.Add("192.0.2.7:8080", "203.0.113.9:5000", false, true)
 	f.Add("[fe80::1%eth0]:8080", "203.0.113.9:5000", false, true)
 	f.Add("[192.0.2.7]", "203.0.113.9:5000", false, true)
@@ -120,9 +123,9 @@ func FuzzHostPolicyAllows(f *testing.F) {
 	// A fixed, active allowlist: one browser-facing host, plus one whose name
 	// carries the two letters a Unicode case fold can synthesize.
 	allowed := []string{"webterm.example.com", "kibana.example"}
-	f.Fuzz(func(t *testing.T, host, remoteAddr string, exempt, ipLiterals bool) {
+	f.Fuzz(func(t *testing.T, host, remoteAddr string, exempt, direct bool) {
 		p, _ := httpserver.ParseHostEntries(allowed,
-			httpserver.WithLoopbackExempt(exempt), httpserver.WithIPLiteralHosts(ipLiterals))
+			httpserver.WithLoopbackExempt(exempt), httpserver.WithDirectHosts(direct))
 
 		req := httptest.NewRequest(http.MethodGet, "http://placeholder/x", http.NoBody)
 		req.Host = host
@@ -133,16 +136,18 @@ func FuzzHostPolicyAllows(f *testing.F) {
 		}
 		// Admitted: it must be justified by one of the three rules, re-derived
 		// independently below.
-		if name, ok := splitAuthority(host); ok && slices.Contains(allowed, strings.TrimSuffix(oracleLowerASCII(name), ".")) {
+		name, named := splitAuthority(host)
+		name = strings.TrimSuffix(oracleLowerASCII(name), ".")
+		if named && slices.Contains(allowed, name) {
 			return
 		}
-		if ipLiterals && oracleIPLiteral(host) {
+		if direct && (oracleIPLiteral(host) || named && name == "localhost") {
 			return
 		}
 		if exempt && oracleLoopbackHost(host) && loopbackAddr(remoteAddr) {
 			return
 		}
-		t.Errorf("active gate admitted an unjustified request: host=%q remoteAddr=%q exempt=%v ipLiterals=%v", host, remoteAddr, exempt, ipLiterals)
+		t.Errorf("active gate admitted an unjustified request: host=%q remoteAddr=%q exempt=%v direct=%v", host, remoteAddr, exempt, direct)
 	})
 }
 

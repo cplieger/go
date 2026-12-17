@@ -466,9 +466,9 @@ func (e *Executor[P]) wake(key ScheduledScope, t *timed, gen uint64) {
 // on job id, which ended at at. A caller notes a moving end first
 // (noteEndLocked), which re-arms a scope whose base it moved and so clears its
 // standIn, so the end moved no base of a scope left; it is held in memory
-// only, like a refusal. The next wake is a not-done end's at at
-// (Cadence.Next), so a cancel or a covering end that counts for nothing never
-// re-runs the job at once.
+// only, like a refusal. The next wake is Cadence.Next from at for a not-done
+// end, so a cancel or a covering end that counts for nothing waits as a
+// failed end would, counted from at.
 func (e *Executor[P]) releaseStandInLocked(id ID, at time.Time) {
 	for key, t := range e.scheduled {
 		if t.standIn == id {

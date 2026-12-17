@@ -2,6 +2,29 @@
 
 This page lists, newest first, what each breaking change of httpserver changed and the edits a consumer makes for it. To find the steps between your pin and the new one, run `git diff httpserver/<your version>..httpserver/<new version> -- httpserver/docs/migrating.md` in a clone of cplieger/go, such as `git diff httpserver/v3.0.0-dev.39..httpserver/v3.0.0-dev.42 -- httpserver/docs/migrating.md`, and do the edits it adds oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
+## WithDirectHosts replaces WithIPLiteralHosts
+
+`WithDirectHosts(true)` admits a `Host` that is an IP address, as `WithIPLiteralHosts(true)` did, and also the name `localhost`. These are the names a client uses to reach a listener directly rather than by a configured name, and the product ports' policy from `NewAuthorities` already admitted both. `WithIPLiteralHosts` is gone, and a policy that turned it on now admits `localhost` too. One edit:
+
+1. Rename every `WithIPLiteralHosts(...)` call to `WithDirectHosts(...)`.
+
+A `localhost` entry you list beside an option that is always on is now redundant, and you can drop it.
+
+## OutagePage names each file by its setting and draws no command
+
+The outage page goes to any browser before anyone signs in, so it no longer draws a file's path or the commands that recover it. `OutageFile.Name` is now `OutageFile.Setting`, which must be a setting name such as `ACCOUNTS_PATH` (an upper-case letter, then upper-case letters, digits or `_`). `OutageConfig.Commands` and the `OutageCommand` type are gone, and the closing line now sends the operator to the server log. A refusal names a file by its position, `outage file 2`, where it quoted the file. Edits:
+
+1. Replace each `OutageFile{Name: "ACCOUNTS_PATH, /config/accounts.db", ...}` with `OutageFile{Setting: "ACCOUNTS_PATH", ...}`.
+2. Remove `Commands`. In the log line that reports the failure which chose the outage page, log the setting, the file's path, its outage class and each recovery command with its note. Keep credentials and the raw error text out of that line.
+3. If a test matched the old refusal text, such as `outage file "DATA_PATH" has class "corrupt"`, match `outage file 1 has no outage class` instead. A refusal quotes no value of yours, a refused `Style` included.
+
+## CanonicalPaths judges the path as the request spells it
+
+`CanonicalPaths`, and both gates with it, now answers 400 `non_canonical_path` to a path holding a byte Go would escape, such as `{`, `}`, `|`, `^`, a backtick, `"`, `<`, `>`, `#` or a non-ASCII byte, sent without percent-encoding. A raw `[` or `]` still passes. Go routes such a path rebuilt from its decoded form, so `/files/a%2Fb{` reached a route as `/files/a/b%7B`, past the encoded-slash refusal. The same bytes percent-encoded, such as `/files/a%7Bb`, still pass. Edits:
+
+1. If a client of yours sends one of those bytes raw in a path, have it percent-encode the byte. Browsers encode most of them, but some leave `|` or `^` raw, so percent-encode those in the links your pages and your web manifest's shortcuts emit.
+2. Regenerate any document rendered from `CodeSpecs`, such as an OpenAPI document. The `non_canonical_path` remediation now reads `Resend the path exactly as the API documents it, with no empty, "." or ".." segment, written or percent-encoded, no percent-encoded "/" or "\" inside a segment, and every byte but a letter, a digit and -._~!$&'()*+,;=:@ percent-encoded.`
+
 ## CrossOriginCovers tells a handler which writes the gate's cross-origin check covered
 
 `CrossOriginCovers(r, names)` answers true when the gate that matched `r` ran it through a `CrossOrigin` check over every cookie in `names` and, when `names.EveryWrite` is set, over every write. `MatchedAuthority` says only that a gate matched: a gate whose `GateConfig.CredentialNames` has no cookie and no `EveryWrite` mounts no check, and one that leaves out a table's cookie does not check that cookie's writes. `WithTestAuthorityCovering(ctx, host, names)` is `WithTestAuthority` below a gate whose check covers `names`. This change needs no edit from an app that already builds each gate's `GateConfig.CredentialNames` from the `CredentialNames()` of every table it serves. Edits:
@@ -96,7 +119,7 @@ This release adds the [two-port listener](listener.md): an HTTPS port under a lo
 2. Fill in every host allowlist you parse with `ParseHostList`. A policy it returns now checks whatever its entries, so an allowlist that was nil or all blank, which admitted every `Host`, now admits only what its options admit, such as IP literals with `WithIPLiteralHosts`. A nil `*HostPolicy` still lets every request pass.
 3. List in `OpsConfig.Hosts` every name or address a scraper reaches the ops listener by. With no `Hosts` and no `HostPolicy`, the ops listener no longer answers every `Host`: it answers only a request from the host's own network stack, as `LoopbackRequest` decides one, so the image's healthcheck on `127.0.0.1` still passes.
 4. Make every trusted-proxy entry one address. `ParseCIDRs` now refuses an entry naming more than one address, such as `10.0.0.0/8` or `::ffff:10.0.0.0/104`, by its index, so an app that trusted a subnet trusts none of it until the entry names the proxy's own address. On the listener, `NewTrustedProxies` also refuses an entry equal to one of the host's default gateway addresses, and while any entry is refused no proxy is trusted.
-5. On the listener, remove your own `SecurityHeaders` and `CrossOrigin` calls from each product port and put `Logging` and `Recoverer` above the gate and nothing else there. Pass the `SecurityHeaders` options as `GateConfig.Security`, and your credential cookie names, credential query parameter names and `EveryWrite` as `GateConfig.CredentialNames`. The gates build `CrossOrigin` from the authority list, so its origins become the list's: an origin not in the list no longer passes a cookie-authenticated write, and a cookie name your `CredentialNames` starts returning between settings saves is checked from the next save on.
+5. On the listener, remove your own `SecurityHeaders` and `CrossOrigin` calls from each product port and put `Logging` and `Recoverer` directly above the gate, with nothing between them and the gate. Middleware that only adds a context value goes above `Logging` ([What each port answers](listener.md#what-each-port-answers) says why). Pass the `SecurityHeaders` options as `GateConfig.Security`, and your credential cookie names, credential query parameter names and `EveryWrite` as `GateConfig.CredentialNames`. The gates build `CrossOrigin` from the authority list, so its origins become the list's: an origin not in the list no longer passes a cookie-authenticated write, and a cookie name your `CredentialNames` starts returning between settings saves is checked from the next save on.
 6. On the listener, declare each protocol surface in `GateConfig.Surfaces` with its own `Refuse`, which must write an error your protocol's clients treat as a failure, and set neither `Referrer-Policy` nor `Cache-Control` in the surface's handler or `Refuse`. A surface's clients on a private address reach it over plain HTTP, and a write or a body on its path is refused 403.
 
 Four other changes ask for no edit, but an operator or a test may notice them:

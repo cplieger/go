@@ -4,7 +4,10 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
+
+	"github.com/cplieger/go/errcode"
 )
 
 // CrossOriginConfig names the writes CrossOrigin checks and the origins a
@@ -19,8 +22,8 @@ type CrossOriginConfig struct {
 	Origins func() []string
 	// Hosts, when active, also admits an Origin equal to the request's own
 	// origin (https over TLS, else http, with Host's host and port) when Hosts
-	// lists Host's name or, by WithIPLiteralHosts, admits it as an IP address.
-	// WithLoopbackExempt does not apply.
+	// lists Host's name or, by WithDirectHosts, admits it as an IP address or
+	// localhost. WithLoopbackExempt does not apply.
 	Hosts *HostPolicy
 	// CredentialCookies names the cookies that authenticate a request, each an
 	// RFC 6265 cookie-name, matched case-insensitively on every raw Cookie
@@ -32,6 +35,8 @@ type CrossOriginConfig struct {
 	// client certificate, network position).
 	EveryWrite bool
 }
+
+const codeCrossOriginRefused errcode.Code = "cross_origin_refused"
 
 // CrossOrigin serves next, refusing a write it checks that does not prove it
 // came from the app's own origin. It checks only a request whose method is not
@@ -45,9 +50,9 @@ func CrossOrigin(next http.Handler, errs ErrorResponder, cfg CrossOriginConfig) 
 	if len(cfg.CredentialCookies) == 0 && !cfg.EveryWrite {
 		panic("httpserver: CrossOrigin needs a credential cookie name or EveryWrite")
 	}
-	for _, name := range cfg.CredentialCookies {
+	for i, name := range cfg.CredentialCookies {
 		if !isToken(name) {
-			panic("httpserver: CrossOrigin credential cookie name " + quoteForPanic(name) + " is not an HTTP token")
+			panic("httpserver: CrossOrigin CredentialCookies[" + strconv.Itoa(i) + "] is not an HTTP token")
 		}
 	}
 	if errs == nil {
@@ -60,7 +65,7 @@ func CrossOrigin(next http.Handler, errs ErrorResponder, cfg CrossOriginConfig) 
 			next.ServeHTTP(w, r)
 			return
 		}
-		errs(w, r, http.StatusForbidden, "cross_origin_refused", "cross-origin request refused")
+		errs(w, r, http.StatusForbidden, codeCrossOriginRefused, "cross-origin request refused")
 	})
 }
 

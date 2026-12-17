@@ -141,8 +141,7 @@ type hostPolicyConfig struct {
 	responder      ErrorResponder
 	source         *hostSource
 	loopbackExempt bool
-	ipLiteralHosts bool
-	localhost      bool
+	directHosts    bool
 }
 
 // maxLoggedHost bounds the Host a refusal line records. r.Host is
@@ -170,16 +169,13 @@ func WithLoopbackExempt(exempt bool) HostAllowlistOption {
 	return func(c *hostPolicyConfig) { c.loopbackExempt = exempt }
 }
 
-// WithIPLiteralHosts selects whether a Host that is an IP address passes
-// beside the allowlist: IPv4 or IPv6, bracketed IPv6 optionally with a zone as
-// netip.ParseAddr reads one, and a port wherever CanonicalHost takes one. A
-// deployment reached by address keeps working with no entry per address. It
-// is safe because DNS rebinding needs the attacker's name in Host, and an
-// address literal names no one's domain; a name stays under the exact-match
-// list. False, the default, is the same as leaving it out, and options are
-// last-wins.
-func WithIPLiteralHosts(admit bool) HostAllowlistOption {
-	return func(c *hostPolicyConfig) { c.ipLiteralHosts = admit }
+// WithDirectHosts selects whether a Host that is an IP address (IPv4, or
+// bracketed IPv6 optionally with a zone as netip.ParseAddr reads one) or the
+// name localhost passes beside the allowlist, with a port wherever
+// CanonicalHost takes one. It adds no entry to Size. False, the default, is the
+// same as leaving it out, and options are last-wins.
+func WithDirectHosts(admit bool) HostAllowlistOption {
+	return func(c *hostPolicyConfig) { c.directHosts = admit }
 }
 
 // WithHostResponder sets the ErrorResponder that writes Middleware's refusal,
@@ -243,8 +239,7 @@ type HostPolicy struct {
 	responder      ErrorResponder
 	remediation    string // "" keeps CodeSpecs' sentence
 	loopbackExempt bool
-	ipLiteralHosts bool
-	localhost      bool
+	directHosts    bool
 	active         bool
 }
 
@@ -335,8 +330,7 @@ func newHostPolicy(c *hostPolicyConfig) *HostPolicy {
 		logger:         c.logger,
 		responder:      c.responder,
 		loopbackExempt: c.loopbackExempt,
-		ipLiteralHosts: c.ipLiteralHosts,
-		localhost:      c.localhost,
+		directHosts:    c.directHosts,
 		active:         true,
 	}
 }
@@ -377,11 +371,11 @@ func (p *HostPolicy) Size() int {
 
 // Allows reports whether the request is admitted. A nil policy admits every
 // request. Any other admits a request only when its Host is in the allowlist,
-// when WithIPLiteralHosts was set and the Host is an IP address, or, when
-// WithLoopbackExempt was set, when the request is local by LoopbackRequest's
-// rule. r.Host is the only host value consulted; X-Forwarded-Host is
-// client-controlled and ignored. A malformed Host, a bare IPv6 address
-// included, never matches.
+// when WithDirectHosts is on and the Host is an IP address or localhost,
+// or, when WithLoopbackExempt is on, when the request is local by
+// LoopbackRequest's rule. r.Host is the only host value consulted;
+// X-Forwarded-Host is client-controlled and ignored. A malformed Host, a bare
+// IPv6 address included, never matches.
 func (p *HostPolicy) Allows(r *http.Request) bool {
 	if p == nil || !p.active {
 		return true
@@ -396,12 +390,11 @@ func (p *HostPolicy) admits(r *http.Request) bool {
 }
 
 // listsHost reports whether p names hostport, canonicalized as canon, by its
-// allowlist, with WithIPLiteralHosts as an IP address, or, for Authorities'
-// policy, as localhost. It leaves out WithLoopbackExempt, which admits by the
-// socket peer rather than a name.
+// allowlist or, with WithDirectHosts, as an IP address or localhost. It leaves
+// out WithLoopbackExempt, which admits by the socket peer rather than a name.
 func (p *HostPolicy) listsHost(hostport, canon string) bool {
 	_, ok := p.allowed[canon]
-	return ok || p.ipLiteralHosts && ipLiteralHost(hostport, canon) || p.localhost && canon == localhostName
+	return ok || p.directHosts && (canon == localhostName || ipLiteralHost(hostport, canon))
 }
 
 // Middleware returns the allowlist as httpserver middleware. A nil policy

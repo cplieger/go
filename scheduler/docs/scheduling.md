@@ -37,7 +37,7 @@ No `ParseInterval` warning renders the value it was given. The interval field ca
 `LoopOptions` has four fields:
 
 - `Cadence` times the runs: `scheduler.Scheduled(every)` on an interval, or `scheduler.Daily(hour, minute, loc)` each day at that wall-clock time in `loc`, the same values `Executor.Schedule` takes. `RunLoop` returns at once on `TriggerOnly()`, the zero value. A cadence's `Retry` has no effect here, because the job reports no result.
-- `Last` is when the last run that counts ended. `RunLoop` runs the job at once when the cadence's next instant after `Last` has passed, and a zero `Last` has always passed, so a loop with no `Last` runs at start. Otherwise it waits for that instant: `Last: time.Now()` waits a whole cadence before the first run. Each later run comes at the cadence's next instant after the previous run ended, so a long run pushes an interval loop back, never a `Daily` one.
+- `Last` is when the last run that counts ended. `RunLoop` runs the job at once when the cadence's next instant after `Last` has passed, and a zero `Last` has always passed, so a loop with no `Last` runs at start. Otherwise it waits for that instant: `Last: time.Now()` counts the first wake from now, one interval spread by `Jitter` or the next `Daily` time. Each later run comes at the cadence's next instant after the previous run ended, so a long run pushes an interval loop back, never a `Daily` one.
 - `Jitter` spreads each wait of an interval cadence, the first included, across plus or minus that fraction of the interval, so instances that restart together do not all reach a shared upstream at once. `0.10` spreads waits by 10 percent, and `0` turns jitter off. A `Daily` cadence is never jittered.
 - `Scheduled`, when set, is called each time the loop arms its timer, with the time the job will run, for example to export a "next run" gauge. It runs on the loop's goroutine after the timer is armed, so a `Scheduled` still running at the fire time delays that run but not the next fire time.
 
@@ -71,7 +71,7 @@ Your job records each completed scheduled pass and its result with `stamp.Record
 
 ## Subprocesses
 
-`NewCommandRunner(grace)` returns a `CommandRunner` that builds a `*Command` for a context and an argument vector. Set `Stdin`, `Stdout`, `Stderr` and `Env` on it as you would on an `exec.Cmd`, then call `Run`, or `Start` and `Wait`, and read the exit code with `ExitCode`. A non-positive grace uses `DefaultGrace`, which is 5 seconds.
+`NewCommandRunner(grace)` returns a `CommandRunner` that builds a `*Command` for a context and an argument vector. Set `Stdin`, `Stdout`, `Stderr` and `Env` on it as you would on an `exec.Cmd`, then call `Run`, or `Start` and `Wait`, and read the exit code with `ExitCode`. A non-positive grace uses `DefaultGrace`, which is 5 seconds. A `Start` that fails answers an `*Error` whose message and cause name no path: the cause is the errno, or os/exec's `*exec.Error`, which `errors.Is` matches to `exec.ErrNotFound` for a command not found and to `exec.ErrDot` for one found only through a relative `PATH` entry. The context's own end is answered as it is.
 
 The child always starts in its own process group, so a signal sent to your process's group does not reach it. Every process it forks, as a package manager or a shell pipeline does, is in the child's group unless it starts a session or group of its own, which neither stop reaches. When the context ends while the child runs, the whole group gets SIGTERM, and SIGKILL once `grace` has passed.
 

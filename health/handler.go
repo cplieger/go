@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"time"
 )
 
 // The health body's status values.
@@ -35,17 +36,22 @@ type body struct {
 
 // CheckHandler returns a handler that answers 200 {"status":"ok"} while every
 // check is healthy, and 503 {"status":"unhealthy","reasons":[...]} listing the
-// Reason of each failing check in order. It sets Content-Type:
-// application/json, Cache-Control: no-store and X-Content-Type-Options:
-// nosniff, and reads each Signal on every request. With no checks it answers
-// 200. Register it as "GET /healthz": an http.ServeMux then also answers HEAD,
-// and 405 to every other method.
+// Reason of each failing check in order, with Content-Type: application/json,
+// Cache-Control: no-store and X-Content-Type-Options: nosniff. It reads every
+// Signal on each request; a Status and its Fresh answer from one verdict
+// (docs/status.md, "Serving it"). With no checks it answers 200. Register it as
+// "GET /healthz": an http.ServeMux then also answers HEAD, and 405 to the rest.
 func CheckHandler(checks ...Check) http.Handler {
 	checks = slices.Clone(checks)
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		var r reading
+		for _, c := range checks {
+			r.load(c.Signal)
+		}
+		r.at = now()
 		var reasons []string
 		for _, c := range checks {
-			if c.Signal == nil || !c.Signal.Healthy() {
+			if !r.healthy(c.Signal) {
 				reasons = append(reasons, cmp.Or(c.Reason, reasonUnhealthy))
 			}
 		}
@@ -60,4 +66,82 @@ func CheckHandler(checks ...Check) http.Handler {
 		w.WriteHeader(code)
 		_ = json.NewEncoder(w).Encode(b)
 	})
+}
+
+// reading is one response's snapshot: each Status's verdict and each Loop's
+// last beat, loaded once, and the clock, read after them.
+type reading struct {
+	at       time.Time
+	verdicts []readVerdict
+	beats    []readBeat
+}
+
+type readVerdict struct {
+	s *Status
+	v *verdict
+}
+
+type readBeat struct {
+	lp   *Loop
+	last *time.Time
+}
+
+// load records the state sig reads, when sig is one of this package's own
+// signals. The switch names the exact types, so a type that embeds one and
+// overrides Healthy is read through its own Healthy.
+func (r *reading) load(sig Signal) {
+	switch s := sig.(type) {
+	case *Status:
+		r.verdict(s)
+	case fresh:
+		r.verdict(s.s)
+	case *Loop:
+		r.beat(s)
+	}
+}
+
+// healthy reads sig from r: a nil Signal is unhealthy, one of this package's
+// own reads the snapshot, and any other its own Healthy.
+func (r *reading) healthy(sig Signal) bool {
+	switch s := sig.(type) {
+	case nil:
+		return false
+	case *Status:
+		return s != nil && r.verdict(s).isHealthy()
+	case fresh:
+		return s.s == nil || r.verdict(s.s).freshAt(r.at, s.d)
+	case *Loop:
+		return s.heldAt(r.beat(s), r.at)
+	}
+	return sig.Healthy()
+}
+
+// verdict is s's verdict in r, loaded on first use; nil for a nil s.
+func (r *reading) verdict(s *Status) *verdict {
+	if s == nil {
+		return nil
+	}
+	for _, rv := range r.verdicts {
+		if rv.s == s {
+			return rv.v
+		}
+	}
+	v := s.verdict.Load()
+	r.verdicts = append(r.verdicts, readVerdict{s: s, v: v})
+	return v
+}
+
+// beat is lp's last beat in r, loaded on first use; nil for a nil lp.
+func (r *reading) beat(lp *Loop) *time.Time {
+	if lp == nil {
+		return nil
+	}
+	for _, rb := range r.beats {
+		if rb.lp == lp {
+			return rb.last
+		}
+	}
+	last := lp.last.Load()
+	r.beats = append(r.beats, readBeat{lp: lp, last: last})
+	return last
 }

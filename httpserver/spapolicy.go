@@ -43,15 +43,12 @@ var (
 // SPAPolicy returns the Content-Security-Policy SPA writes for add, the
 // SPAConfig.CSPAdd value, and the error SPA refuses add with: a directive
 // other than img-src, media-src or font-src, a source other than blob: or
-// data:, an empty list, and a source the directive already holds.
+// data:, an empty list, and a source the directive already holds. The error
+// names a refused directive by its place among add's keys in sorted order and
+// a refused source by its place in its list, both from 1.
 func SPAPolicy(add map[string][]string) (string, error) {
-	for _, d := range slices.Sorted(maps.Keys(add)) {
-		if !slices.Contains(cspAddable, d) {
-			return "", fmt.Errorf("httpserver: CSPAdd extends %q; only %s take additions", d, strings.Join(cspAddable, ", "))
-		}
-		if len(add[d]) == 0 {
-			return "", fmt.Errorf("httpserver: CSPAdd gives %s no source", d)
-		}
+	if err := checkCSPAdd(add); err != nil {
+		return "", err
 	}
 	directives := make([]string, 0, len(spaDirectives)+1)
 	for _, d := range spaDirectives {
@@ -71,15 +68,31 @@ func SPAPolicy(add map[string][]string) (string, error) {
 	return strings.Join(directives, "; "), nil
 }
 
+// checkCSPAdd refuses a directive outside cspAddable, an empty list and a
+// source outside cspAddableSources, by the places SPAPolicy documents.
+func checkCSPAdd(add map[string][]string) error {
+	for i, d := range slices.Sorted(maps.Keys(add)) {
+		if !slices.Contains(cspAddable, d) {
+			return fmt.Errorf("httpserver: CSPAdd key %d in sorted order extends a directive other than %s", i+1, strings.Join(cspAddable, ", "))
+		}
+		if len(add[d]) == 0 {
+			return fmt.Errorf("httpserver: CSPAdd gives %s no source", d)
+		}
+		for k, src := range add[d] {
+			if !slices.Contains(cspAddableSources, src) {
+				return fmt.Errorf("httpserver: CSPAdd gives %s, as its source %d, a source other than %s", d, k+1, strings.Join(cspAddableSources, " and "))
+			}
+		}
+	}
+	return nil
+}
+
 // cspDirective writes name with base and the sorted extra sources.
 func cspDirective(name string, base, extra []string) (string, error) {
 	sources := slices.Clone(base)
 	for _, src := range slices.Sorted(slices.Values(extra)) {
-		if !slices.Contains(cspAddableSources, src) {
-			return "", fmt.Errorf("httpserver: CSPAdd adds %q to %s; only %s may be added", src, name, strings.Join(cspAddableSources, " and "))
-		}
 		if slices.Contains(sources, src) {
-			return "", fmt.Errorf("httpserver: CSPAdd adds %q to %s, which already holds it", src, name)
+			return "", fmt.Errorf("httpserver: CSPAdd adds %s to %s, which already holds it", src, name)
 		}
 		sources = append(sources, src)
 	}

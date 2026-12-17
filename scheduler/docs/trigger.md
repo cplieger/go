@@ -65,11 +65,11 @@ Give the socket a private directory of its own, such as `/run/myapp` for `/run/m
 
 ownersock runs on Linux. A trigger subcommand must run as the daemon's user: `docker exec` runs as the container's user (the image's `USER`, or the `--user` the container was started with) unless you pass `--user`.
 
-A request line is capped at 8 MiB, and a client has 30 seconds after connecting to send it. A connection that closes without sending a request gets no event and is logged at DEBUG.
+A request is one line holding one JSON value in valid UTF-8, at most 8 MiB with its newline. A client ends it with a newline, or closes its write side after the value, and has 30 seconds after connecting to send it. A line with anything but white space after the value, with invalid UTF-8 or over 8 MiB is refused as undecodable. The server ignores anything after the newline. A connection that closes without sending any bytes gets no event and is logged at DEBUG.
 
 ## Client errors
 
-`Submit` blocks for the whole queue wait plus the run, and has no read deadline. Cancel its context to stop waiting. A non-nil error is the context's own error, or an `*Error` that wraps one of these values. Its message names the operation and the operating system's reason, never the socket path, which `Error.Path()` answers:
+`Submit` blocks for the whole queue wait plus the run, and has no read deadline. Cancel its context to stop waiting. A non-nil error is the context's own error, or an `*Error` that wraps one of these values. Its message names the operation and the operating system's reason, never the socket path. `errors.As` reaches the `*net.OpError`, whose address is the socket path you passed:
 
 - `ErrUnreachable` means no daemon accepted within 5 seconds. The container may be down, or the exec user cannot open the socket's private directory.
 - `ErrSend` means the request could not be written.
