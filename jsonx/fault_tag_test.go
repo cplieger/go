@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
+	"fmt"
 	"maps"
 	"reflect"
 	"slices"
@@ -123,8 +124,9 @@ var (
 // TestReadFieldMatchesGo checks readField against encoding/json for an
 // unexported embed a tag names, in value and pointer form. Each row is
 // checked in the direction its embed's methods, promoted to the struct, do
-// not reach: json.Unmarshal refusing the member as unknown where the embed
-// has an encoding method, else json.Marshal writing it.
+// not reach: a Decoder with DisallowUnknownFields refusing the member as
+// unknown where the embed has an encoding method, else json.Marshal
+// writing it.
 func TestReadFieldMatchesGo(t *testing.T) {
 	for _, v := range []any{
 		&struct {
@@ -155,16 +157,18 @@ func TestReadFieldMatchesGo(t *testing.T) {
 			*tagMarshalText `json:"own"`
 		}{tagMarshalText: &tagMarshalText{}},
 	} {
-		dec := json.NewDecoder(strings.NewReader(`{"own":{}}`))
-		dec.DisallowUnknownFields()
-		err := dec.Decode(v)
-		if err != nil && err.Error() != `json: unknown field "own"` {
-			t.Fatalf("Decode(%T) = %v", v, err)
-		}
-		sf := reflect.TypeOf(v).Elem().Field(0)
-		if got, want := readField(&sf), err == nil; got != want {
-			t.Errorf("readField(%T) = %v, want %v (json.Unmarshal gives %v)", v, got, want, err)
-		}
+		t.Run(fmt.Sprintf("%T", v), func(t *testing.T) {
+			dec := json.NewDecoder(strings.NewReader(`{"own":{}}`))
+			dec.DisallowUnknownFields()
+			err := dec.Decode(v)
+			if err != nil && err.Error() != `json: unknown field "own"` {
+				t.Fatalf("Decode(%T) = %v", v, err)
+			}
+			sf := reflect.TypeOf(v).Elem().Field(0)
+			if got, want := readField(&sf), err == nil; got != want {
+				t.Errorf("readField(%T) = %v, want %v (Decode gives %v)", v, got, want, err)
+			}
+		})
 	}
 	for _, v := range []any{
 		struct {
@@ -213,14 +217,16 @@ func TestReadFieldMatchesGo(t *testing.T) {
 			*tagInner `json:"own,omitzero"`
 		}{tagInner: &tagInner{}},
 	} {
-		b, err := json.Marshal(v)
-		if err != nil {
-			t.Fatalf("Marshal(%T) = %v", v, err)
-		}
-		sf := reflect.TypeOf(v).Field(0)
-		if got, want := readField(&sf), strings.Contains(string(b), `"own"`); got != want {
-			t.Errorf("readField(%T) = %v, want %v (json.Marshal gives %s)", v, got, want, b)
-		}
+		t.Run(fmt.Sprintf("%T", v), func(t *testing.T) {
+			b, err := json.Marshal(v)
+			if err != nil {
+				t.Fatalf("Marshal(%T) = %v", v, err)
+			}
+			sf := reflect.TypeOf(v).Field(0)
+			if got, want := readField(&sf), strings.Contains(string(b), `"own"`); got != want {
+				t.Errorf("readField(%T) = %v, want %v (json.Marshal gives %s)", v, got, want, b)
+			}
+		})
 	}
 }
 

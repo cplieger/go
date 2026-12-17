@@ -334,15 +334,18 @@ type oddTagBeside struct {
 	Env map[string]string
 }
 
-// The literals write every field reflection reads, for deadset, as
-// fault_provenance_test.go explains. They name each embedded field,
-// since deadset-go sees no write through a promoted field.
+// For deadset, as fault_provenance_test.go explains. deadset-go sees no
+// write through a promoted field, so these name the embedded one.
 //
 //nolint:modernize // embedlit: the named embedded field is the write deadset-go reads
 var (
 	_ = withEmbedded{embeddedBase: embeddedBase{ID: 0}, Env: nil}
 	_ = promotedEnv{envHolder: envHolder{Env: nil}}
 	_ = taggedEmbed{envHolder: envHolder{Env: nil}}
+)
+
+// For deadset, as fault_provenance_test.go explains.
+var (
 	_ = shallowEnv{deepEnv: deepEnv{Env: struct{ X int }{X: 0}}, Env: nil}
 	_ = twinEnv{envHolder: envHolder{Env: nil}, deepEnv: deepEnv{Env: struct{ X int }{X: 0}}}
 	_ = selfEmbedded{selfEmbedded: nil, Env: nil}
@@ -996,8 +999,7 @@ type selfDecoding struct{ X int }
 
 func (*selfDecoding) UnmarshalJSON([]byte) error { return nil }
 
-// The literals write every field reflection reads and the assertion names
-// the decode method, for deadset, as fault_provenance_test.go explains.
+// For deadset, as fault_provenance_test.go explains.
 var (
 	_ json.Unmarshaler = (*selfDecoding)(nil)
 

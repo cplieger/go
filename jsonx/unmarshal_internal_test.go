@@ -65,3 +65,25 @@ func TestAPlanOfASelfPointingTypeIsUnresolved(t *testing.T) {
 		t.Fatalf("applyBounds({}, selfPointer) = %v, want nil", err)
 	}
 }
+
+// TestSameTypeFollowsPointers pins sameType: two types match once their
+// pointers are followed, and a pointer cycle matches nothing.
+func TestSameTypeFollowsPointers(t *testing.T) {
+	t.Parallel()
+	type intPointer *int
+	for _, c := range []struct {
+		t, at reflect.Type
+		want  bool
+	}{
+		{reflect.TypeFor[int](), reflect.TypeFor[*int](), true},
+		{reflect.TypeFor[**int](), reflect.TypeFor[int](), true},
+		{reflect.TypeFor[intPointer](), reflect.TypeFor[int](), true},
+		{reflect.TypeFor[int](), reflect.TypeFor[int64](), false},
+		{reflect.TypeFor[selfPointer](), reflect.TypeFor[selfPointer](), false},
+		{reflect.TypeFor[int](), reflect.TypeFor[selfPointer](), false},
+	} {
+		if got := sameType(c.t, c.at); got != c.want {
+			t.Errorf("sameType(%v, %v) = %v, want %v", c.t, c.at, got, c.want)
+		}
+	}
+}

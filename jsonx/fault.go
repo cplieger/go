@@ -135,7 +135,7 @@ func (f *DecodeFault) Path(mapKey func(key string) (string, bool)) string {
 // document bytes: a map key renders as [*] unless Path's hook names it. It
 // reads the errors of encoding/json, encoding/json/v2, jsontext and jsonx,
 // and answers false for any other. A refusal of [Unmarshal]'s decode has a
-// path only where Unmarshal placed it, for the dst it decoded into, a bare
+// path only where Unmarshal placed it for dst's type, pointers aside, a bare
 // encoding/json Field only where dst holds no interface and no type that
 // decodes itself outside a fixed standard-library set, and a path enters a
 // struct only through plain json tags. docs/capped-decoding.md has the rules.
@@ -586,9 +586,11 @@ func pointee(t reflect.Type) reflect.Type {
 	return t
 }
 
-// sameType reports whether t is at, pointers aside on both.
+// sameType reports whether t is at, pointers aside on both. A pointer cycle
+// is no type, so it matches nothing, itself included.
 func sameType(t, at reflect.Type) bool {
-	return pointee(t) == pointee(at)
+	p := pointee(t)
+	return p != nil && p == pointee(at)
 }
 
 // declared returns the declared name and type of struct t's field the member

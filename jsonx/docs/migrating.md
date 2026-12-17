@@ -22,7 +22,7 @@ A failure of `Unmarshal`'s decode, such as a type mismatch, now comes back wrapp
 
 `Fault(err, dst)` and its `*DecodeFault` are new, with the class `ErrWrongKind`. Nothing breaks and no existing text changes. If your code renders a decode failure of `encoding/json`, `encoding/json/v2` or `Unmarshal` itself, from a class word, a JSON kind word or a field path, replace that rendering:
 
-1. Where you log or forward the failure, call `jsonx.Fault(err, reflect.TypeFor[T]())` with the type you decoded into, and log `f.Class`, `f.Offset` and `f.Path(nil)`, or `f.Error()`. Keep your own fallback for a false answer, which must not quote `err`.
+1. Where you log or forward the failure, call `jsonx.Fault(err, reflect.TypeFor[T]())` with the type you decoded into, with or without its pointers, and log `f.Class`, `f.Offset` and `f.Path(nil)`, or `f.Error()`. Keep your own fallback for a false answer, which must not quote `err`.
 2. Where you named map keys in the path, pass `Path` a hook that answers the text for a key, or false to end the path there. Without a hook a key renders as `[*]`.
 3. Delete your own kind-word, field-path and pointer-path helpers.
 4. If you decode with `encoding/json` or `Unmarshal` and placed a failure of a type with its own JSON or text decode method, such as a `time.Time` that does not parse, keep that handling: `encoding/json` returns that method's error bare, with no field, so `Fault` answers false. [A time.Time that does not parse](capped-decoding.md#a-timetime-that-does-not-parse) says why.
