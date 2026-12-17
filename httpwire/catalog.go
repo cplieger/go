@@ -666,18 +666,43 @@ func boundUpstream(u *Upstream) (out *Upstream, ok bool) {
 	return out, true
 }
 
-// requestID is the id the request carries, else one already set on the
-// response, else a fresh one.
+// requestID is the id the request carries, else a valid one already set
+// on the response (setRequestID), else a fresh one.
 func requestID(r *http.Request, h http.Header) string {
 	if r != nil {
 		if id := httpserver.RequestIDFromContext(r.Context()); httpserver.ValidRequestID(id) {
 			return id
 		}
 	}
-	if id := h.Get(httpserver.HeaderRequestID); httpserver.ValidRequestID(id) {
+	if id := setRequestID(h); id != "" {
 		return id
 	}
 	return httpserver.NewRequestID()
+}
+
+// setRequestID is the valid id h holds: its canonical spelling's, else the
+// one valid value its other spellings hold, since a writer may set the map
+// key directly; "" for none, or for two that differ.
+func setRequestID(h http.Header) string {
+	if id := h.Get(httpserver.HeaderRequestID); httpserver.ValidRequestID(id) {
+		return id
+	}
+	found := ""
+	for k, vs := range h {
+		if !strings.EqualFold(k, httpserver.HeaderRequestID) {
+			continue
+		}
+		for _, v := range vs {
+			switch {
+			case !httpserver.ValidRequestID(v), v == found:
+			case found != "":
+				return ""
+			default:
+				found = v
+			}
+		}
+	}
+	return found
 }
 
 // boundText makes s valid UTF-8 of at most the envelope's string bound. The

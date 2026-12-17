@@ -30,7 +30,7 @@ This change requires httpserver/v3 `v3.0.0-dev.52`, whose `PreRouteCodes` lists 
 
 ### Source
 
-1. `(*Catalog).Responder()` is removed. Build the responder from the API after `httpwire.New`, in the listener's wiring rather than as a package variable: pass `api.Responder()` as `GateConfig.Errors`, to `CanonicalPaths`, `WithHostResponder`, `WithLoopbackResponder`, `WithRecoverResponder` and every other httpserver writer in front of that API. A port that serves two APIs passes `httpwire.ListenerResponder(catalog, apis...)`, which picks the API by the path's `Prefix` once cleaned, and panics on two APIs with one `Prefix` or one `/.well-known/` path. A listener that serves no API passes `httpwire.ListenerResponder(catalog)`. Never hand `api.Responder()` to a library handler mounted outside the API's table.
+1. `(*Catalog).Responder()` is removed. Build the responder from the API after `httpwire.New`, in the listener's wiring rather than as a package variable: pass `api.Responder()` as `GateConfig.Errors`, to `CanonicalPaths`, `WithHostResponder`, `WithLoopbackResponder`, `WithRecoverResponder` and every other httpserver writer in front of that API. A port that serves two APIs mounts each at what it claims, its `Prefix` with the paths under it and its `/.well-known/` rows' paths, and passes `httpwire.ListenerResponder(catalog, apis...)`, which names the API claiming the request's decoded path once cleaned, else as sent, and panics when two APIs' claims meet: one `Prefix` at or under the other's, an empty `Prefix` beside another API, or one `/.well-known/` path. A listener that serves no API passes `httpwire.ListenerResponder(catalog)`. Never hand `api.Responder()` to a library handler mounted outside the API's table.
 
 ### Wire
 

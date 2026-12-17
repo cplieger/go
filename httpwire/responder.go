@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/cplieger/go/errcode"
@@ -24,40 +25,39 @@ func (a *API) Responder() httpserver.ErrorResponder {
 // ListenerResponder adapts WriteError to httpserver's ErrorResponder for
 // the writers in front of every API a listener serves, apis, each built by
 // New: the catalog's status replaces the one the caller passes, and a code
-// missing from the catalog answers internal_error. A refusal of a request
-// one of apis serves is written through that API's catalog and carries its
+// missing from the catalog answers internal_error. A refusal of a path one
+// of apis claims is written through that API's catalog and carries its
 // Wire-Version, X-Request-Id and Cache-Control: no-store, as its rows'
 // answers do; any other is c's, with no Wire-Version. Either way the fields
 // the binder owns, as headers or trailers, are cleared of whatever a writer
-// set before, the request's id kept. An API serves the paths under its
-// Prefix (every path, for an empty one) and its /.well-known/ rows' paths,
-// and of the APIs serving one path the longest Prefix or row path wins.
-// Paths are compared as ServeMux matches them, segment by segment on the
-// escaped path with each segment unescaped (pathSegments), so two spellings
-// of one Prefix are one and an escaped "/" stays inside its segment. The
-// request's path is tried as httpserver.CanonicalRequestPath cleans it, then
-// as sent, so a CanonicalPaths refusal of a path that cleans into a Prefix
-// carries that API's version. A listener that serves no API passes c alone.
-// It panics on a nil c or API, and on two APIs with one Prefix or one
-// /.well-known/ path.
+// set before, the request's id kept.
+//
+// An API claims its Prefix and every path under it at a "/" (every path,
+// for an empty Prefix), and its /.well-known/ rows' exact paths, each
+// decoded once. A refusal belongs to the API claiming the request's decoded
+// path (r.URL.Path) as httpserver.CanonicalRequestPath cleans it, else as
+// sent, so a CanonicalPaths refusal of a path that cleans into a Prefix
+// carries that API's version. A request whose path is not rooted, such as
+// an authority-form CONNECT, belongs to no API. The claims say which API a
+// refusal names, not where the router sends a request: mount each API at
+// what it claims. A listener that serves no API passes c alone. It panics
+// on a nil c or API, and on two APIs whose claims meet: a Prefix at or
+// under the other's, an empty Prefix beside another API (an empty Prefix
+// serves its listener alone), or one /.well-known/ path.
 func ListenerResponder(c *Catalog, apis ...*API) httpserver.ErrorResponder {
 	if c == nil {
 		panic("httpwire: ListenerResponder of a nil catalog")
 	}
 	served := make([]servedAPI, 0, len(apis))
-	claimed := map[string]bool{}
 	for _, a := range apis {
 		if a == nil {
 			panic("httpwire: ListenerResponder of a nil API")
 		}
 		s := newServedAPI(a)
-		names := append([]string{a.table.Prefix}, s.wellKnownPaths...)
-		for i, segs := range append([][]string{s.prefix}, s.wellKnown...) {
-			key := lengthPrefixed(segs...)
-			if claimed[key] {
-				panic("httpwire: ListenerResponder of two APIs serving " + quotedPath(names[i]))
+		for i := range served {
+			if p, ok := s.meets(&served[i]); ok {
+				panic("httpwire: ListenerResponder of two APIs claiming " + p)
 			}
-			claimed[key] = true
 		}
 		served = append(served, s)
 	}
@@ -67,7 +67,7 @@ func ListenerResponder(c *Catalog, apis ...*API) httpserver.ErrorResponder {
 		id := requestID(r, h)
 		clearOwned(h)
 		h.Set(httpserver.HeaderRequestID, id)
-		if s := servingAPI(served, r); s != nil {
+		if s := owner(served, r); s != nil {
 			cat = s.api.table.Catalog
 			h.Set(headerWireVersion, s.api.version)
 		}
@@ -75,85 +75,86 @@ func ListenerResponder(c *Catalog, apis ...*API) httpserver.ErrorResponder {
 	}
 }
 
-// quotedPath names p in a panic, the empty Prefix as such.
-func quotedPath(p string) string {
-	if p == "" {
-		return "the empty Prefix"
-	}
-	return `"` + p + `"`
-}
-
-// servedAPI is an API with the paths it serves, as pathSegments: its
-// Prefix, and its /.well-known/ rows' paths, each beside its declared
-// spelling in wellKnownPaths.
+// servedAPI is an API with the paths it claims, each decoded: its Prefix
+// and its /.well-known/ rows' paths.
 type servedAPI struct {
-	api            *API
-	prefix         []string
-	wellKnown      [][]string
-	wellKnownPaths []string
+	api       *API
+	prefix    string
+	wellKnown []string
 }
 
 func newServedAPI(a *API) servedAPI {
-	s := servedAPI{api: a, prefix: pathSegments(a.table.Prefix)}
+	s := servedAPI{api: a, prefix: decodedPath(a.table.Prefix)}
 	for i := range a.table.Endpoints {
-		p := a.table.Endpoints[i].Path
-		if seg := pathSegments(p); isWellKnown(p) && !slices.ContainsFunc(s.wellKnown, func(w []string) bool { return slices.Equal(w, seg) }) {
-			s.wellKnown = append(s.wellKnown, seg)
-			s.wellKnownPaths = append(s.wellKnownPaths, p)
+		if p := a.table.Endpoints[i].Path; isWellKnown(p) {
+			if d := decodedPath(p); !slices.Contains(s.wellKnown, d) {
+				s.wellKnown = append(s.wellKnown, d)
+			}
 		}
 	}
 	return s
 }
 
-// pathSegments is p's segments as ServeMux matches a request path: split at
-// each "/" of the escaped path, then each unescaped, so an escaped "/" stays
-// inside its segment and two spellings of one segment are one. The empty
-// path has none.
-func pathSegments(p string) []string {
-	if p == "" {
-		return nil
+// decodedPath is p unescaped once, as r.URL.Path is. Derive holds a Prefix
+// and a row's path to complete escapes with no encoded "/" or "\", so the
+// decoding moves no segment boundary, and two spellings of one path are
+// one claim.
+func decodedPath(p string) string {
+	if d, err := url.PathUnescape(p); err == nil {
+		return d
 	}
-	segs := strings.Split(strings.TrimPrefix(p, "/"), "/")
-	for i, seg := range segs {
-		if u, err := url.PathUnescape(seg); err == nil {
-			segs[i] = u
+	return p
+}
+
+// claims reports whether s claims p, a decoded path.
+func (s *servedAPI) claims(p string) bool {
+	switch {
+	case !strings.HasPrefix(p, "/"):
+		return false
+	case s.prefix == "", p == s.prefix, strings.HasPrefix(p, s.prefix+"/"):
+		return true
+	}
+	return slices.Contains(s.wellKnown, p)
+}
+
+// meets names, for a panic, a path both s and o claim: every path when
+// either Prefix is empty, the inner of two Prefixes one at or under the
+// other, or a /.well-known/ path one claims of the other's.
+func (s *servedAPI) meets(o *servedAPI) (string, bool) {
+	switch {
+	case s.prefix == "" || o.prefix == "":
+		return "every path: an empty Prefix serves its listener alone", true
+	case o.claims(s.prefix):
+		return strconv.Quote(s.prefix), true
+	case s.claims(o.prefix):
+		return strconv.Quote(o.prefix), true
+	}
+	for _, p := range s.wellKnown {
+		if o.claims(p) {
+			return strconv.Quote(p), true
 		}
 	}
-	return segs
+	for _, p := range o.wellKnown {
+		if s.claims(p) {
+			return strconv.Quote(p), true
+		}
+	}
+	return "", false
 }
 
-// match is how much of p, a path's segments, s serves: the segment count of
-// a /.well-known/ row's path p is, else of the Prefix p is under, else -1.
-func (s *servedAPI) match(p []string) int {
-	if slices.ContainsFunc(s.wellKnown, func(w []string) bool { return slices.Equal(w, p) }) {
-		return len(p)
-	}
-	if len(p) >= len(s.prefix) && slices.Equal(p[:len(s.prefix)], s.prefix) {
-		return len(s.prefix)
-	}
-	return -1
-}
-
-// servingAPI is the API of served that serves r's escaped path as cleaned,
-// else as sent, or nil. ListenerResponder refuses two APIs claiming one
-// path, so the longest match is one API.
-func servingAPI(served []servedAPI, r *http.Request) *servedAPI {
-	if len(served) == 0 || r == nil || r.URL == nil {
+// owner is the API of served claiming r's decoded path as cleaned, else as
+// sent, or nil. ListenerResponder refuses two APIs whose claims meet, so
+// at most one claims a path.
+func owner(served []servedAPI, r *http.Request) *servedAPI {
+	if len(served) == 0 || r == nil || r.URL == nil || !strings.HasPrefix(r.URL.Path, "/") {
 		return nil
 	}
-	escaped := r.URL.EscapedPath()
-	clean, _ := httpserver.CanonicalRequestPath(escaped)
-	for _, p := range []string{clean, escaped} {
-		segs := pathSegments(p)
-		var best *servedAPI
-		longest := -1
+	clean, _ := httpserver.CanonicalRequestPath(r.URL.Path)
+	for _, p := range [...]string{clean, r.URL.Path} {
 		for i := range served {
-			if n := served[i].match(segs); n > longest {
-				best, longest = &served[i], n
+			if served[i].claims(p) {
+				return &served[i]
 			}
-		}
-		if best != nil {
-			return best
 		}
 	}
 	return nil
