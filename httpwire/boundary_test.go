@@ -102,19 +102,45 @@ func trailing(h http.Header, value string) {
 	h.Set("X-Other", value)
 }
 
-// trailerRow is one way a row answers while its handler sets trailers.
+// trailerRow is one way a row answers while its handler sets trailers:
+// the request carries If-None-Match inm when it is set.
 type trailerRow struct {
-	build        func(t *testing.T) http.Handler
-	method, path string
-	status       int
-	body         string // what the body a client reads holds
+	build             func(t *testing.T) http.Handler
+	method, path, inm string
+	status            int
+	body              string // what the body a client reads holds
+}
+
+func (tr trailerRow) request(t *testing.T, srv *httptest.Server) *http.Request {
+	r := wireRequest(t, srv, tr.method, tr.path)
+	if tr.inm != "" {
+		r.Header.Set("If-None-Match", tr.inm)
+	}
+	return r
 }
 
 func trailerRows() map[string]trailerRow {
 	raw := func(h http.HandlerFunc) func(*testing.T) http.Handler {
 		return func(t *testing.T) http.Handler { api, _ := producerAPI(t, nil, h); return api }
 	}
+	poster := func(t *testing.T) http.Handler {
+		api, _ := conditionalAPI(t, func(w http.ResponseWriter, r *http.Request) {
+			trailing(w.Header(), "early")
+			w.Header().Set("ETag", `"v1"`)
+			if r.Header.Get("If-None-Match") != "" {
+				w.WriteHeader(http.StatusNotModified)
+				trailing(w.Header(), "late")
+				return
+			}
+			w.Header().Set("Content-Type", "image/webp")
+			_, _ = w.Write([]byte("RIFF"))
+			trailing(w.Header(), "late")
+		})
+		return api
+	}
 	return map[string]trailerRow{
+		"set on a 304":  {build: poster, method: http.MethodGet, path: "/api/poster", inm: `"v1"`, status: http.StatusNotModified},
+		"set on a HEAD": {build: poster, method: http.MethodHead, path: "/api/poster", status: http.StatusOK},
 		"set before the status": {build: raw(func(w http.ResponseWriter, _ *http.Request) {
 			trailing(w.Header(), "early")
 			_, _ = w.Write([]byte("PK"))
@@ -193,27 +219,29 @@ func trailerRows() map[string]trailerRow {
 
 // No answer carries a trailer, whatever its row and whenever its handler
 // sets one: before the status, after it, after a flush, beside a length,
-// on a 204, around a refusal, on a stream, a redirect or a Changes row.
+// on a 204, a 304 or a HEAD, around a refusal, on a stream, a redirect or
+// a Changes row.
 // The bytes on HTTP/1.1 declare none and end the chunked body with an
 // empty trailer section, and a client reads none on HTTP/1.1 or HTTP/2.
 func TestNoAnswerCarriesATrailer(t *testing.T) {
 	for name, tr := range trailerRows() {
 		t.Run(name+" on HTTP/1.1", func(t *testing.T) {
 			srv, cl := serveOver(t, tr.build(t))
-			raw := rawAnswer(t, srv, wireRequest(t, srv, tr.method, tr.path))
+			raw := rawAnswer(t, srv, tr.request(t, srv))
 			head, _, _ := strings.Cut(raw, "\r\n\r\n")
 			chunked := slices.Equal(wireFields(head, "Transfer-Encoding"), []string{"chunked"})
-			if bad := misframed(head); tr.status != http.StatusNoContent && bad != "" || wireFields(head, "Trailer") != nil || chunked && !strings.HasSuffix(raw, "\r\n0\r\n\r\n") {
+			bodied := tr.method != http.MethodHead && tr.status != http.StatusNoContent && tr.status != http.StatusNotModified
+			if bad := misframed(head); bodied && bad != "" || wireFields(head, "Trailer") != nil || chunked && !strings.HasSuffix(raw, "\r\n0\r\n\r\n") {
 				t.Errorf("sent\n%s\nwant it framed once (%s), no Trailer declaration and no trailer", raw, bad)
 			}
-			noTrailer(t, cl, wireRequest(t, srv, tr.method, tr.path), 1, tr)
+			noTrailer(t, cl, tr.request(t, srv), 1, tr)
 		})
 		t.Run(name+" on HTTP/2", func(t *testing.T) {
 			srv := httptest.NewUnstartedServer(gateHandler(tr.build(t)))
 			srv.EnableHTTP2 = true
 			srv.StartTLS()
 			t.Cleanup(srv.Close)
-			noTrailer(t, srv.Client(), wireRequest(t, srv, tr.method, tr.path), 2, tr)
+			noTrailer(t, srv.Client(), tr.request(t, srv), 2, tr)
 		})
 	}
 }
@@ -319,23 +347,33 @@ func TestAStreamReadsAFieldUnderAnySpelling(t *testing.T) {
 }
 
 // A producer an inner http.TimeoutHandler gave up on, which then refuses
-// through WriteError, leaves the row's answer as the wrapper sent it: a
-// client reads the wrapper's 503, and the late refusal touches nothing of
-// the row's from the producer's goroutine, which -race checks.
+// through WriteError, leaves the row's answer as the wrapper sent it:
+// WriteError returns normally and touches nothing of the row's writer
+// from the producer's goroutine, a later status of another code the row
+// writes does not take that refusal for its own, and a client reads the
+// wrapper's 503.
 func TestARefusalAfterAnInnerTimeoutStaysInTheWrapper(t *testing.T) {
-	refused := make(chan struct{})
+	gaveUp, refused := make(chan struct{}), make(chan bool, 1)
 	c := newCase(t)
 	cat := c.tb.Catalog
 	producer := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		defer close(refused)
-		<-r.Context().Done()
+		<-gaveUp
+		returned := false
+		defer func() { refused <- returned }()
 		cat.WriteError(w, r, &httpwire.Error{Code: httpwire.CodeInternalError, Message: "gave up"})
+		returned = true
 	})
-	c.binds["archive.export"] = bindHandler("archive.export", http.TimeoutHandler(producer, time.Millisecond, "timed out"))
+	inner := http.TimeoutHandler(producer, time.Millisecond, "timed out")
+	c.binds["archive.export"] = bindHandler("archive.export", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		inner.ServeHTTP(w, r)
+		close(gaveUp)
+		if !<-refused {
+			t.Error("WriteError did not return to the producer the wrapper gave up on")
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
 	srv, cl := serveOver(t, c.mustBuild(t))
-	status, body, err := post(t, cl, srv.URL+"/api/archive")
-	<-refused
-	if err != nil || status != http.StatusServiceUnavailable || string(body) != "timed out" {
+	if status, body, err := post(t, cl, srv.URL+"/api/archive"); err != nil || status != http.StatusServiceUnavailable || string(body) != "timed out" {
 		t.Errorf("a client read %d %q, %v, want the wrapper's 503 timed out", status, body, err)
 	}
 }

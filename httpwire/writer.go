@@ -72,17 +72,17 @@ type wireWriter struct {
 	held     bytes.Buffer
 	left     int64 // bytes to the declared length
 	status   int
-	late     atomic.Bool // WriteError reached the writer for a refusal only through the mark
-	own      bool        // a producer writes the status
-	hold     bool        // a Raw or Redirect producer's answer
-	head     bool        // a HEAD: the final headers wait for finish
-	whole    bool        // the whole answer waits for finish
-	declared bool        // the answer declared its Content-Length
-	sent     bool        // the final headers went out
-	dropped  bool        // the answer was replaced, so the handler's writes go nowhere
-	over     bool        // a whole answer passed maxHeldWhole
-	past     bool        // a write went past the declared length
-	broken   bool        // a write beneath failed
+	late     atomic.Int64 // the status of a refusal WriteError reached the writer for only through the mark
+	own      bool         // a producer writes the status
+	hold     bool         // a Raw or Redirect producer's answer
+	head     bool         // a HEAD: the final headers wait for finish
+	whole    bool         // the whole answer waits for finish
+	declared bool         // the answer declared its Content-Length
+	sent     bool         // the final headers went out
+	dropped  bool         // the answer was replaced, so the handler's writes go nowhere
+	over     bool         // a whole answer passed maxHeldWhole
+	past     bool         // a write went past the declared length
+	broken   bool         // a write beneath failed
 }
 
 // rowWriter answers the API's writer w is or unwraps to, else nil.
@@ -123,10 +123,11 @@ func (w *wireWriter) Header() http.Header { return w.w.Header() }
 // WriteHeader sends no informational answer, since its fields would leave
 // before the owned ones are set, and logs a 101: no row switches protocols.
 // A refusal a wrapper with no Unwrap passes on after the answer's final
-// status, noted late by WriteError, fails the row here, on the writer's
-// own goroutine.
+// status fails the row here, on the writer's own goroutine: WriteError
+// noted that refusal's status in late, and a status of another code is no
+// refusal of its.
 func (w *wireWriter) WriteHeader(code int) {
-	late := w.late.Swap(false)
+	late := w.late.Swap(0) == int64(code)
 	switch {
 	case w.dropped:
 	case w.status != 0:
@@ -380,6 +381,10 @@ func (w *wireWriter) end() {
 	}
 	dropTrailers(w.w.Header())
 }
+
+// started reports whether a row's answer took its final status and was
+// not replaced: a refusal written now comes after it.
+func (w *wireWriter) started() bool { return w.ep != nil && w.status != 0 && !w.dropped }
 
 // feed reports whether the answer carries the row's Feed-Position: a
 // Changes row's success.

@@ -458,23 +458,19 @@ const msgLateRefusal = "httpwire: a handler wrote a refusal after its answer sta
 // a map of its own, such as http.TimeoutHandler or httpserver.RouteTimeout
 // inside the row, copies the fields that map holds into the row's when it
 // sends, and none it deleted: a Content-Length set on the row's writer
-// before such a refusal stays, and the row's writer then answers
-// internal_error, so set no framing field outside a wrapper a refusal
-// passes through. The guard's RefusalAuditor, when it is one, is handed a
+// before such a refusal stays and frames the refusal, which then answers
+// internal_error while nothing went out, or aborts once bytes did, unless
+// its length is the envelope's, so set no framing field outside a wrapper
+// a refusal passes through. The guard's RefusalAuditor, when it is one, is
+// handed a
 // 401 or 403 written after admission under e's own code, other than one
 // its PersonGuard returned, as that answer is sent, and never when the
 // answer is replaced. r may be nil.
 func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
-	aw := rowWriter(w)
-	switch m := markOf(r); {
-	case aw != nil && aw.ep != nil && aw.status != 0 && !aw.dropped:
+	aw, viaMark := rowOf(w, r)
+	if aw != nil && !viaMark && aw.started() {
 		aw.a.failRow(aw, msgLateRefusal)
 		return
-	case aw == nil && m != nil && m.writer != nil:
-		aw = m.writer
-		if aw.ep != nil {
-			aw.late.Store(true)
-		}
 	}
 	// The row's request holds the mark and the id; the caller's r, which may
 	// carry the Guard's admitted values, keeps the log lines.
@@ -511,7 +507,23 @@ func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 	// Outside an API no row writer sends the answer, so its trailers go
 	// here, as the row writer drops them.
 	dropTrailers(h)
+	if viaMark {
+		aw.late.Store(int64(status))
+	}
 	httpserver.WriteJSONStatus(w, status, env)
+}
+
+// rowOf finds the row's writer a refusal written through w answers for:
+// the one w is or unwraps to, else, behind a writer with no Unwrap, the
+// one r's mark names, reported viaMark when that writer serves a row.
+func rowOf(w http.ResponseWriter, r *http.Request) (aw *wireWriter, viaMark bool) {
+	if row := rowWriter(w); row != nil {
+		return row, false
+	}
+	if m := markOf(r); m != nil && m.writer != nil {
+		return m.writer, m.writer.ep != nil
+	}
+	return nil, false
 }
 
 // logCode puts a refusal's code on the access line httpserver's Logging

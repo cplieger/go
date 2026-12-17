@@ -504,16 +504,18 @@ func TestAccessMatrixSendsAReadsBlankAccountExpect(t *testing.T) {
 		t.Errorf("AccessMatrix failed a read's blank Account-Expect with %q under the canonical key and %q under the lowercase one, want the same refusals",
 			canon, failures["account-expect"])
 	}
-	gets := map[string]bool{}
-	for _, ep := range tb.Endpoints {
-		gets[ep.Name] = ep.Method == http.MethodGet
-	}
+	var rows []string
 	for _, f := range canon {
 		_, rest, _ := strings.Cut(f, `row "`)
 		name, _, _ := strings.Cut(rest, `"`)
-		if !gets[name] || !strings.Contains(f, "answered 409 account_mismatch") {
-			t.Errorf("AccessMatrix failed a read's blank Account-Expect with %q, want a GET row's 409 account_mismatch", f)
+		rows = append(rows, name)
+		if !strings.Contains(f, "answered 409 account_mismatch") {
+			t.Errorf("AccessMatrix failed a read's blank Account-Expect with %q, want 409 account_mismatch", f)
 		}
+	}
+	slices.Sort(rows)
+	if want := []string{"items.all", "items.get", "live.stream", "me.read", "roles.read", "security.read"}; !slices.Equal(rows, want) {
+		t.Errorf("AccessMatrix failed a blank Account-Expect on the rows %q, want every read the session makes, %q", rows, want)
 	}
 }
 

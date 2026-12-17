@@ -26,7 +26,9 @@ func takeOver(h http.Header) {
 // under its canonical key, or deletes it for an empty value: no value set
 // before, under any spelling, goes out beside the one put sets. It is the
 // only way httpwire writes a field a write path owns
-// (TestAnAnswerFieldIsWrittenThroughPut).
+// (TestAnAnswerFieldIsWrittenThroughPut); WriteError's
+// httpserver.WriteJSONStatus then sets the Content-Type put set, to the
+// same value.
 func put(h http.Header, fs ...fieldValue) {
 	field.Canonicalize(h)
 	for _, f := range fs {

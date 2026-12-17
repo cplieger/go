@@ -32,9 +32,10 @@ var ownedFields = []string{
 
 // A field a write path owns is written through put alone, which merges
 // every spelling of it first: the put calls name exactly ownedFields, and
-// outside field.go, a Set, Add or Del, or an index assignment, on any map
-// but a request's own (r.Header, r.Trailer) may name only a field no put
-// call names, by a literal or a constant this check reads.
+// outside field.go, a Set, Add or Del, an index assignment or a delete on
+// any map but a request's own (r.Header, r.Trailer) may name only a field
+// no put call names, by a literal or a constant this check reads, which an
+// answer header's index assignment and delete must use too.
 func TestAnAnswerFieldIsWrittenThroughPut(t *testing.T) {
 	paths, err := filepath.Glob("*.go")
 	if err != nil {
@@ -70,7 +71,7 @@ func TestAnAnswerFieldIsWrittenThroughPut(t *testing.T) {
 	}
 	owned := map[string]bool{}
 	for _, f := range files {
-		for _, lit := range fieldValues(f) {
+		for _, lit := range putValues(f) {
 			if n, ok := name(lit.Elts[0]); ok {
 				owned[n] = true
 			} else {
@@ -89,19 +90,35 @@ func TestAnAnswerFieldIsWrittenThroughPut(t *testing.T) {
 		if fset.Position(f.Pos()).Filename == "field.go" {
 			continue
 		}
+		header := headerVars(f)
+		// keyed checks a write of an answer map x under key: an owned field
+		// fails, and so does a key this check cannot read on a header.
+		keyed := func(at ast.Node, what string, x, key ast.Expr) {
+			if requestMap(x) {
+				return
+			}
+			switch n, known := name(key); {
+			case !known && header(x):
+				t.Errorf("%s: %s of an answer header names its field by an expression this check cannot read", fset.Position(at.Pos()), what)
+			case known && owned[n]:
+				t.Errorf("%s: %s of %s, a field a put owns, outside put", fset.Position(at.Pos()), what, n)
+			}
+		}
 		ast.Inspect(f, func(n ast.Node) bool {
 			if as, ok := n.(*ast.AssignStmt); ok {
 				for _, lhs := range as.Lhs {
-					if ix, ok := lhs.(*ast.IndexExpr); ok && !requestMap(ix.X) {
-						if n, known := name(ix.Index); known && owned[n] {
-							t.Errorf("%s: an index assignment of %s, a field a put owns, outside put", fset.Position(ix.Pos()), n)
-						}
+					if ix, ok := lhs.(*ast.IndexExpr); ok {
+						keyed(ix, "an index assignment", ix.X, ix.Index)
 					}
 				}
 				return true
 			}
 			call, ok := n.(*ast.CallExpr)
 			if !ok {
+				return true
+			}
+			if id, ok := call.Fun.(*ast.Ident); ok && id.Name == "delete" && len(call.Args) == 2 {
+				keyed(call, "a delete", call.Args[0], call.Args[1])
 				return true
 			}
 			sel, ok := call.Fun.(*ast.SelectorExpr)
@@ -161,18 +178,11 @@ func returnedFunc(n ast.Node) ast.Node {
 	return out
 }
 
-// firstHeaderUse names the first call in n, in source order, that uses an
-// answer's header: a call taking w.Header() or a variable assigned from
-// it, a method of either, or a bare Header call.
+// firstHeaderUse names the first use in n, in source order, of an answer's
+// header: a call taking w.Header() or a variable assigned from it, a
+// method of either, an index of either, or a bare Header call.
 func firstHeaderUse(n ast.Node) string {
-	isHeader := func(e ast.Expr) bool {
-		c, ok := e.(*ast.CallExpr)
-		if !ok || len(c.Args) != 0 {
-			return false
-		}
-		sel, ok := c.Fun.(*ast.SelectorExpr)
-		return ok && sel.Sel.Name == "Header"
-	}
+	isHeader := headerCall
 	vars := map[string]bool{}
 	uses := func(e ast.Expr) bool {
 		id, ok := e.(*ast.Ident)
@@ -184,6 +194,11 @@ func firstHeaderUse(n ast.Node) string {
 			return false
 		}
 		switch n := n.(type) {
+		case *ast.IndexExpr:
+			if uses(n.X) {
+				found = "an index"
+				return false
+			}
 		case *ast.AssignStmt:
 			if len(n.Lhs) == 1 && len(n.Rhs) == 1 && isHeader(n.Rhs[0]) {
 				if id, ok := n.Lhs[0].(*ast.Ident); ok {
@@ -238,15 +253,88 @@ func stringConsts(files []*ast.File) map[string]string {
 	return out
 }
 
-// fieldValues is every fieldValue literal f holds, standing alone or as an
+// putValues is every fieldValue literal f passes to put: an argument of a
+// put call, or one assigned to a variable a put call spreads.
+func putValues(f *ast.File) []*ast.CompositeLit {
+	spread := map[string]bool{}
+	var out []*ast.CompositeLit
+	ast.Inspect(f, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if id, isID := callee(call, ok); isID && id == "put" && len(call.Args) > 1 {
+			for _, a := range call.Args[1:] {
+				if id, ok := a.(*ast.Ident); ok && call.Ellipsis.IsValid() {
+					spread[id.Name] = true
+				}
+				out = append(out, fieldValues(a)...)
+			}
+		}
+		return true
+	})
+	ast.Inspect(f, func(n ast.Node) bool {
+		if as, ok := n.(*ast.AssignStmt); ok {
+			for i, lhs := range as.Lhs {
+				if id, ok := lhs.(*ast.Ident); ok && spread[id.Name] && i < len(as.Rhs) {
+					out = append(out, fieldValues(as.Rhs[i])...)
+				}
+			}
+		}
+		return true
+	})
+	return out
+}
+
+// callee names the function call calls when it is a plain identifier.
+func callee(call *ast.CallExpr, ok bool) (string, bool) {
+	if !ok {
+		return "", false
+	}
+	id, ok := call.Fun.(*ast.Ident)
+	if !ok {
+		return "", false
+	}
+	return id.Name, true
+}
+
+// headerVars reports whether an expression of f is an answer header: a
+// Header() call or a variable f assigns one to.
+func headerVars(f *ast.File) func(ast.Expr) bool {
+	vars := map[string]bool{}
+	ast.Inspect(f, func(n ast.Node) bool {
+		if as, ok := n.(*ast.AssignStmt); ok && len(as.Lhs) == len(as.Rhs) {
+			for i, rhs := range as.Rhs {
+				if id, ok := as.Lhs[i].(*ast.Ident); ok && headerCall(rhs) {
+					vars[id.Name] = true
+				}
+			}
+		}
+		return true
+	})
+	return func(e ast.Expr) bool {
+		id, ok := e.(*ast.Ident)
+		return headerCall(e) || ok && vars[id.Name]
+	}
+}
+
+// headerCall reports whether e is a call of a Header method with no
+// arguments.
+func headerCall(e ast.Expr) bool {
+	c, ok := e.(*ast.CallExpr)
+	if !ok || len(c.Args) != 0 {
+		return false
+	}
+	sel, ok := c.Fun.(*ast.SelectorExpr)
+	return ok && sel.Sel.Name == "Header"
+}
+
+// fieldValues is every fieldValue literal under n, standing alone or as an
 // element of a []fieldValue literal.
-func fieldValues(f *ast.File) []*ast.CompositeLit {
+func fieldValues(n ast.Node) []*ast.CompositeLit {
 	isFieldValue := func(e ast.Expr) bool {
 		id, ok := e.(*ast.Ident)
 		return ok && id.Name == "fieldValue"
 	}
 	var out []*ast.CompositeLit
-	ast.Inspect(f, func(n ast.Node) bool {
+	ast.Inspect(n, func(n ast.Node) bool {
 		lit, ok := n.(*ast.CompositeLit)
 		switch {
 		case !ok:
@@ -323,7 +411,7 @@ const (
 // http10), how many times, and what each answer must be. fields holds each
 // field the path owns and what it must carry; runs, when set, counts the
 // handler's runs across the rounds, and exact, when set, gives the values
-// a field must carry that only the API serve built knows.
+// a field must carry that come from the fixture's document.
 type answerPath struct {
 	serve   func(t *testing.T) http.Handler
 	request func(t *testing.T) *http.Request
@@ -383,7 +471,6 @@ func answerPaths() map[string]answerPath {
 			return jobAnswer{}, &httpwire.Error{Code: "queue_full", Message: "the queue is full", RetryAfter: 7 * time.Second}
 		}
 	})
-	var listener *httpwire.API
 	keyedRequest := func(target, body string) func(*testing.T) *http.Request {
 		return func(t *testing.T) *http.Request {
 			kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
@@ -507,16 +594,15 @@ func answerPaths() map[string]answerPath {
 		},
 		"a listener refusal": {
 			serve: func(t *testing.T) http.Handler {
-				listener = documentAPI(t, "/b", documentDoc("/b"))
-				respond := listener.Responder()
+				respond := documentAPI(t, "/b", documentDoc("/b")).Responder()
 				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					respond(w, r, http.StatusTeapot, httpwire.CodeHostNotAllowed, "not served")
 				})
 			}, request: session(http.MethodGet, "/b/jobs", ""),
 			status: http.StatusForbidden, body: bodyHolds(`"host_not_allowed"`),
 			fields: with(refusal, map[string]string{"Wire-Version": once, "Account-Hint": ""}),
-			exact: func(t *testing.T) map[string]string {
-				return map[string]string{"Wire-Version": versionOf(t, listener, "/b")}
+			exact: func(*testing.T) map[string]string {
+				return map[string]string{"Wire-Version": httpwire.WireVersion(documentDoc("/b"))}
 			},
 		},
 		"a handler's refusal keeping its Allow and WWW-Authenticate": {

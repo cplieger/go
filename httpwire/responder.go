@@ -30,10 +30,12 @@ func (a *API) Responder() httpserver.ErrorResponder {
 // missing from the catalog answers internal_error. A refusal of a path one
 // of apis claims is written through that API's catalog and carries its
 // Wire-Version, X-Request-Id and Cache-Control: no-store, as its rows'
-// answers do; any other is c's, with no Wire-Version. Either way it clears
-// what a writer set before under every key naming a field the binder owns,
-// keeping the request's id, and sends no trailer, as WriteError sends none;
-// a field set after the refusal returns is beyond it.
+// answers do; any other is c's, with no Wire-Version. Either way it merges
+// every spelling of each field a writer set before, drops a Content-Length
+// or Transfer-Encoding set before, sets Wire-Version, X-Request-Id
+// (keeping the request's id) and no Account-Hint, and then WriteError's
+// fields, and sends no trailer, as WriteError sends none; a field set
+// after the refusal returns is beyond it.
 //
 // An API claims its Prefix and every path under it at a "/" (every path,
 // for an empty Prefix), and its /.well-known/ rows' exact paths, each

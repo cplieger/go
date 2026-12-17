@@ -7,8 +7,9 @@
 //
 // httpwire canonicalizes a request's map once it has admitted it, and an
 // answer's where it takes the answer over, at its final status and again
-// before each batch of its own writes: a read or write between two of those
-// under the canonical key sees and replaces every spelling a peer would.
+// before each batch of its own writes: a read or write under the canonical
+// key right after one of those passes sees and replaces every spelling set
+// before it, as a peer would read them.
 package field
 
 import (
