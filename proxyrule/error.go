@@ -17,12 +17,12 @@ const (
 	// NoHost means the URL has no host.
 	NoHost
 	// BadHost means the host is neither an IPv4 address, an IPv6 address in
-	// brackets (a zone allowed), nor a name of 1 to 63 byte labels of letters,
-	// digits, hyphens and underscores, none hyphen-bounded, at most 253 bytes
-	// besides one trailing dot, whose last label is not a number (WHATWG
-	// URL's "ends in a number").
+	// brackets (a zone allowed, without brackets), nor a name of 1 to 63 byte
+	// labels of letters, digits, hyphens and underscores, none hyphen-bounded,
+	// at most 253 bytes besides one trailing dot, whose last label is not a
+	// number (WHATWG URL's "ends in a number").
 	BadHost
-	// BadPort means the port is not a decimal number in 1-65535.
+	// BadPort means a port is given and is not a decimal number in 1-65535.
 	BadPort
 	// HasPath means the URL has a path other than "/", or an opaque part.
 	HasPath

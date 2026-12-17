@@ -8,30 +8,37 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"sync"
 	"testing"
 
 	"github.com/cplieger/go/proxyrule"
 )
 
-// An accepted URL leaves with the lowercase scheme net/http matches; a
-// refused one is left as it came.
+// An accepted URL leaves with the lowercase scheme net/http matches and no
+// other change; a refused one is left as it came.
 func TestCheckURL_lowercases_an_accepted_scheme(t *testing.T) {
 	cases := []struct {
 		name, scheme, host, want string
+		reason                   proxyrule.Reason
 	}{
-		{"upper_https", "HTTPS", "proxy:3128", "https"},
-		{"mixed_https", "Https", "proxy:3128", "https"},
-		{"upper_http", "HTTP", "proxy:3128", "http"},
-		{"upper_socks5h", "SOCKS5H", "proxy:1080", "socks5h"},
-		{"lower_https", "https", "proxy:3128", "https"},
-		{"refused_upper_https", "HTTPS", "-proxy:3128", "HTTPS"},
+		{"upper_https", "HTTPS", "proxy:3128", "https", accept},
+		{"mixed_https", "Https", "proxy:3128", "https", accept},
+		{"upper_http", "HTTP", "proxy:3128", "http", accept},
+		{"upper_socks5h", "SOCKS5H", "proxy:1080", "socks5h", accept},
+		{"lower_https", "https", "proxy:3128", "https", accept},
+		{"refused_upper_https", "HTTPS", "-proxy:3128", "HTTPS", proxyrule.BadHost},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			u := &url.URL{Scheme: tc.scheme, Host: tc.host}
-			_ = proxyrule.CheckURL(u)
-			if u.Scheme != tc.want {
-				t.Errorf("scheme after CheckURL = %q, want %q", u.Scheme, tc.want)
+			u := &url.URL{Scheme: tc.scheme, Host: tc.host, User: url.UserPassword("u", "p"), Path: "/"}
+			want := *u
+			want.Scheme = tc.want
+			err := proxyrule.CheckURL(u)
+			if tc.reason == accept && err != nil || tc.reason != accept && reasonOf(t, err) != tc.reason {
+				t.Fatalf("CheckURL = %v, want reason %v", err, tc.reason)
+			}
+			if *u != want {
+				t.Errorf("URL after CheckURL = %#v, want %#v", *u, want)
 			}
 		})
 	}
@@ -43,14 +50,21 @@ func TestCheckURL_lowercases_an_accepted_scheme(t *testing.T) {
 
 // A hand-built "HTTPS" or "Https" proxy that CheckURL accepts gets TLS from
 // net/http on the proxy leg, for an http target (an absolute-form GET) and
-// an https target (CONNECT) alike. A plaintext dial would fail the proxy's
-// TLS handshake.
+// an https target (CONNECT) alike: the proxy records each request it got
+// over TLS, and a plaintext dial would fail its handshake.
 func TestCheckURL_uppercase_https_proxy_speaks_TLS(t *testing.T) {
 	target := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, "target")
 	}))
 	defer target.Close()
+	var mu sync.Mutex
+	var seen []string
 	proxy := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.TLS != nil {
+			mu.Lock()
+			seen = append(seen, r.Method+" "+r.Host)
+			mu.Unlock()
+		}
 		if r.Method == http.MethodConnect {
 			tunnel(w, r.Host)
 			return
@@ -60,13 +74,16 @@ func TestCheckURL_uppercase_https_proxy_speaks_TLS(t *testing.T) {
 	defer proxy.Close()
 	roots := x509.NewCertPool()
 	roots.AddCert(proxy.Certificate())
-	targets := []struct{ name, url, body string }{
-		{"http_target", "http://target.invalid/", "proxied http://target.invalid/"},
-		{"https_target", target.URL + "/", "target"},
+	targets := []struct{ name, url, body, request string }{
+		{"http_target", "http://target.invalid/", "proxied http://target.invalid/", "GET target.invalid"},
+		{"https_target", target.URL + "/", "target", "CONNECT " + target.Listener.Addr().String()},
 	}
 	for _, scheme := range []string{"HTTPS", "Https"} {
 		for _, tg := range targets {
 			t.Run(scheme+"_"+tg.name, func(t *testing.T) {
+				mu.Lock()
+				seen = nil
+				mu.Unlock()
 				u := &url.URL{Scheme: scheme, Host: proxy.Listener.Addr().String()}
 				if err := proxyrule.CheckURL(u); err != nil {
 					t.Fatal(err)
@@ -81,6 +98,11 @@ func TestCheckURL_uppercase_https_proxy_speaks_TLS(t *testing.T) {
 				_ = resp.Body.Close()
 				if err != nil || string(body) != tg.body {
 					t.Errorf("body = (%q, %v), want %q", body, err, tg.body)
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				if len(seen) != 1 || seen[0] != tg.request {
+					t.Errorf("proxy saw %q over TLS, want [%q]", seen, tg.request)
 				}
 			})
 		}

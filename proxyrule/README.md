@@ -8,9 +8,9 @@ It replaces a hand-written check next to the code that reads a proxy setting. It
 
 ## Why use it
 
-- It applies one grammar to `http`, `https`, `socks5` and `socks5h` URLs. The host is an IP address or a DNS name, the port is optional and 1 to 65535 when given, and the URL has no path but `/`.
+- It applies one grammar to `http`, `https`, `socks5` and `socks5h` URLs. The host is an IPv4 address, an IPv6 address in brackets or a DNS name, the port is optional and 1 to 65535 when given, and the URL has no path but `/`.
 - A refusal is an `*Error` whose `Reason` is one of ten fixed words, such as `no_scheme`. It holds no part of the value, so you can log it as it is.
-- The scheme is compared ASCII case-insensitively, so a URL you build gets the answer its parsed form gets. `CheckURL` lowercases the scheme of a URL it accepts, because `net/http` matches the scheme case-sensitively and would dial an `HTTPS` proxy without TLS.
+- The scheme is compared ASCII case-insensitively, so `HTTP` and `http` get the same answer. `CheckURL` lowercases the scheme of a URL it accepts, because `net/http` matches the scheme case-sensitively and would dial an `HTTPS` proxy without TLS.
 - It refuses an `http` or `https` login that RFC 7617 forbids, and a `socks5` login SOCKS5 cannot send (RFC 1929).
 - `RetryableConnectStatus` tells you whether a 5xx answer, a proxy's `CONNECT` answer included, may change on a retry.
 
@@ -45,7 +45,7 @@ if pe, ok := errors.AsType[*proxyrule.Error](err); ok && pe.Reason == proxyrule.
 }
 ```
 
-Check a URL your code builds, with a login from a secret store:
+Check a URL your code builds, with a login from a secret store, before you share it, since `CheckURL` may write its scheme:
 
 ```go
 u := &url.URL{Scheme: "socks5", Host: "proxy.internal:1080", User: url.UserPassword(user, pass)}

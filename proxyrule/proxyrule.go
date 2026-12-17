@@ -24,14 +24,13 @@ func ParseURL(raw string) (*url.URL, error) {
 	return u, nil
 }
 
-// CheckURL reports whether u is a forward proxy URL net/http can dial. It
-// returns an *[Error] naming the first rule u breaks, in the order of the
-// [Reason] constants, or nil. A nil u is checked as an empty URL.
-//
-// The scheme is compared ASCII case-insensitively, as a parse reads it.
+// CheckURL reports whether u is a forward proxy URL net/http can dial: nil,
+// or an *[Error] naming the first rule u breaks, in the order of the [Reason]
+// constants. A nil u is checked as an empty URL. The scheme is compared ASCII
+// case-insensitively, and an accepted u gets it back in lowercase, since
 // net/http matches it case-sensitively and dials an "HTTPS" proxy without
-// TLS, so CheckURL lowercases the scheme of an accepted u in place; a u
-// whose scheme is lowercase already is only read.
+// TLS. So CheckURL writes u unless its scheme is lowercase already: check u
+// before you share it, or check a copy of a URL you only borrow.
 func CheckURL(u *url.URL) error {
 	scheme, r := brokenRule(u)
 	if r != 0 {
@@ -101,10 +100,11 @@ func equalFoldASCII(s, lower string) bool {
 }
 
 // splitHost splits host[:port] the way RFC 3986 section 3.2.2 reads it: an
-// IPv6 address only inside brackets, and the port after the last colon
-// outside them. URL.Hostname would split an unbracketed IPv6 address at
-// its last colon. A host with anything but a port after its "]" comes back
-// whole and unbracketed, which [validHost] refuses.
+// IPv6 address only inside brackets, and as the port whatever follows the
+// last colon outside them, for [validPort] to judge. URL.Hostname would
+// split an unbracketed IPv6 address at its last colon. A host with anything
+// but a colon after its "]" comes back whole and unbracketed, which
+// [validHost] refuses.
 func splitHost(hostport string) (host, port string, bracketed bool) {
 	if rest, ok := strings.CutPrefix(hostport, "["); ok {
 		end := strings.LastIndexByte(rest, ']')
@@ -127,10 +127,11 @@ func splitHost(hostport string) (host, port string, bracketed bool) {
 }
 
 // validHost reports whether h is an IPv4 address, an IPv6 address if
-// bracketed, or a name in the DNS host grammar [BadHost] states.
+// bracketed, or a name in the DNS host grammar [BadHost] states. A zone
+// may not hold a bracket: net.SplitHostPort would misread it at dial time.
 func validHost(h string, bracketed bool) bool {
 	if addr, err := netip.ParseAddr(h); err == nil {
-		return bracketed != addr.Is4()
+		return bracketed != addr.Is4() && !strings.ContainsAny(addr.Zone(), "[]")
 	}
 	if bracketed {
 		return false
