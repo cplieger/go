@@ -2,6 +2,15 @@
 
 This page lists, newest first, each change of ssrf that asks you to edit your code, and the edits. To find the steps between your pin and the new one, run `git diff ssrf/<your version>..ssrf/<new version> -- ssrf/docs/migrating.md` in a clone of cplieger/go, such as `git diff ssrf/v2.0.0-dev.9..ssrf/v2.0.0-dev.12 -- ssrf/docs/migrating.md`, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## SafeRoundTripper checks every request scheme
+
+1. To get an `*ssrf.Error` of `KindBadScheme` for every scheme your `WithURLPolicy` policy does not allow, such as `ftp://`, switch from `SafeTransport` to the new `SafeRoundTripper`. `SafeTransport` is unchanged and still leaves every scheme but `http` and `https` to net/http, so nothing changes until you switch. `SafeRoundTripper(opts...)` takes the `SafeTransport` options and returns an `http.RoundTripper` that checks every request's URL against the policy before net/http sees it. A round tripper that checked the scheme in front of `SafeTransport` goes. The edits, in order:
+   1. Keep your options, `WithURLPolicy` included, and your client's `CheckRedirect`.
+   2. Replace the call to `SafeTransport` with `SafeRoundTripper`, with the same options.
+   3. Pass the round tripper it returns where your scheme check passed requests on, such as the `next` of your own wrapper or the client's `Transport`.
+   4. Delete your scheme check.
+2. Code that changes fields on the transport, registers a protocol or calls `NewClientConn` keeps `SafeTransport` and its own scheme check, because the transport behind `SafeRoundTripper` cannot be reached.
+
 ## Followed redirect hops carry no Referer
 
 1. `SafeRedirectPolicy` and `URLPolicy.RedirectPolicy` delete the `Referer` header from each hop they follow, after your `next` function runs. net/http filled it with the previous URL, path and query included. A server that read `Referer` on a redirected request no longer receives it, and a `next` that set it no longer sends it. Code that deleted it in its own `next` can drop that line.
@@ -13,7 +22,7 @@ This page lists, newest first, each change of ssrf that asks you to edit your co
 ## SafeTransport checks every request's URL with WithURLPolicy
 
 1. `WithURLPolicy(policy)` is a new `TransportOption` that checks the URL of every `http` and `https` request against the policy, the first request, each redirect hop and a request that reuses an HTTP/2 connection included, before a proxy is asked or a connection opened. A round tripper that called `policy.Validate` before handing the request to the transport goes: pass `ssrf.WithURLPolicy(policy)` to `SafeTransport` instead. A refusal is an `*ssrf.Error` of the URL's own `Kind`, logged as `ssrf request blocked`.
-2. A URL whose scheme is neither `http` nor `https` never reaches the check. net/http refuses it with its own `unsupported protocol scheme` error, which is not an `*ssrf.Error`, and opens no connection. Code that reads that refusal with `errors.As` keeps its own scheme check in front of the transport, or treats net/http's error as a refusal.
+2. A URL whose scheme is neither `http` nor `https` never reaches the check. net/http refuses it with its own `unsupported protocol scheme` error, which is not an `*ssrf.Error`, and opens no connection. Code that reads that refusal with `errors.As` keeps its own scheme check in front of the transport, or treats net/http's error as a refusal. [SafeRoundTripper checks every request scheme](#saferoundtripper-checks-every-request-scheme) replaces that check.
 3. Under the option the transport's `Proxy` field and its registered `http` and `https` protocols hold the check. Code that sets `Proxy` on such a transport removes part of the check: name a proxy with `WithProxy`. `RegisterProtocol` for `http` or `https` on such a transport panics, and a `Clone` of it skips the check on a reused HTTP/2 connection: call `SafeTransport` again instead.
 
 ## Upgrading to `v2.0.0-dev.12`
