@@ -466,23 +466,23 @@ var selfContainedTypes sync.Map
 
 // fixedDecoders are the standard library's types that decode themselves
 // without a nested JSON decode: none of their methods returns an error
-// positioned in another document.
+// positioned in another document. json.RawMessage is jsontext.Value.
 var fixedDecoders = map[reflect.Type]bool{
-	reflect.TypeFor[time.Time]():       true,
-	reflect.TypeFor[json.RawMessage](): true,
-	reflect.TypeFor[jsontext.Value]():  true,
-	reflect.TypeFor[json.Number]():     true,
-	reflect.TypeFor[netip.Addr]():      true,
-	reflect.TypeFor[netip.AddrPort]():  true,
-	reflect.TypeFor[netip.Prefix]():    true,
-	reflect.TypeFor[big.Int]():         true,
-	reflect.TypeFor[big.Float]():       true,
-	reflect.TypeFor[big.Rat]():         true,
+	reflect.TypeFor[time.Time]():      true,
+	reflect.TypeFor[jsontext.Value](): true,
+	reflect.TypeFor[json.Number]():    true,
+	reflect.TypeFor[netip.Addr]():     true,
+	reflect.TypeFor[netip.AddrPort](): true,
+	reflect.TypeFor[netip.Prefix]():   true,
+	reflect.TypeFor[big.Int]():        true,
+	reflect.TypeFor[big.Float]():      true,
+	reflect.TypeFor[big.Rat]():        true,
 }
 
 // selfContained reports a type holding no interface and no type that
-// decodes itself other than the fixedDecoders. Such a decode can return
-// another root's error, which encoding/json reports under t's name.
+// decodes itself other than the fixedDecoders, pointers to them included.
+// Such a decode can return another root's error, which encoding/json reports
+// under t's name.
 func selfContained(t reflect.Type) bool {
 	if v, ok := selfContainedTypes.Load(t); ok {
 		contained, _ := v.(bool)
@@ -493,7 +493,7 @@ func selfContained(t reflect.Type) bool {
 	for work := []reflect.Type{t}; len(work) > 0 && contained; {
 		u := work[len(work)-1]
 		work = work[:len(work)-1]
-		if !seen[u] && !fixedDecoders[u] {
+		if !seen[u] && !fixedDecoders[pointee(u)] {
 			seen[u] = true
 			contained = u.Kind() != reflect.Interface && !decodesItself(u)
 			work = appendFilled(work, u)

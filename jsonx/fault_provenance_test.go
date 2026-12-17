@@ -2,9 +2,12 @@ package jsonx_test
 
 import (
 	"encoding/json"
+	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
+	"math/big"
+	"net/netip"
 	"reflect"
 	"strconv"
 	"strings"
@@ -192,6 +195,44 @@ func TestFaultBareProvenance(t *testing.T) {
 				t.Errorf("Path = %q / %q, want %q / %q", got, named, c.path, c.named)
 			}
 		})
+	}
+}
+
+// TestFaultFixedDecoders pins the standard library's fixed set: a type that
+// holds one of them, or a pointer to one, beside a plain field keeps that
+// field's path, and a type holding any other self-decoding type does not.
+func TestFaultFixedDecoders(t *testing.T) {
+	for _, c := range []struct {
+		field reflect.Type
+		path  string
+	}{
+		{reflect.TypeFor[time.Time](), "name"},
+		{reflect.TypeFor[jsontext.Value](), "name"},
+		{reflect.TypeFor[json.Number](), "name"},
+		{reflect.TypeFor[netip.Addr](), "name"},
+		{reflect.TypeFor[netip.AddrPort](), "name"},
+		{reflect.TypeFor[netip.Prefix](), "name"},
+		{reflect.TypeFor[big.Int](), "name"},
+		{reflect.TypeFor[big.Float](), "name"},
+		{reflect.TypeFor[big.Rat](), "name"},
+		{reflect.TypeFor[provInner](), ""},
+	} {
+		for _, ft := range []reflect.Type{c.field, reflect.PointerTo(c.field)} {
+			t.Run(ft.String(), func(t *testing.T) {
+				dst := reflect.StructOf([]reflect.StructField{
+					{Name: "Name", Type: reflect.TypeFor[string](), Tag: `json:"name"`},
+					{Name: "X", Type: ft, Tag: `json:"x"`},
+				})
+				err := json.Unmarshal([]byte(`{"name":5}`), reflect.New(dst).Interface())
+				f, ok := jsonx.Fault(err, dst)
+				if !ok {
+					t.Fatalf("Fault(%v) = false, want a DecodeFault", err)
+				}
+				if got := f.Path(nil); got != c.path {
+					t.Errorf("Path = %q, want %q", got, c.path)
+				}
+			})
+		}
 	}
 }
 
