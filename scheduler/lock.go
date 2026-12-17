@@ -22,7 +22,7 @@ type Lock struct {
 // TryLock attempts a non-blocking exclusive lock on path, creating the file if
 // absent. ok is false without error when another holder owns the lock; the
 // caller must release an acquired lock with Unlock. See ReadHolder for the
-// best-effort timestamp it records. A failure is an *Error whose message names
+// timestamp it records. A failure is an *Error whose message names
 // no path. Place path where untrusted local users cannot write, such as a
 // container-private or service-owned directory, never a shared host /tmp.
 // Opening the path follows symlinks, and a successful acquisition can
@@ -82,9 +82,7 @@ func ReadHolder(path string) (since time.Time, known bool) {
 const holderMaxBytes = 64
 
 // writeHolder records the current UTC time as the lock-acquisition timestamp.
-// Best-effort: a failure only degrades the holder age a later contender can
-// read, never correctness. Truncate-then-write keeps a shorter line from
-// leaving a stale tail.
+// Truncate-then-write keeps a shorter line from leaving a stale tail.
 func writeHolder(f *os.File) {
 	line := time.Now().UTC().Format(time.RFC3339Nano) + "\n"
 	if err := f.Truncate(0); err != nil {

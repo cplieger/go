@@ -47,8 +47,12 @@ func ExampleExclusive() {
 }
 
 func ExampleTryLock() {
-	path := filepath.Join(os.TempDir(), "scheduler_example.lock")
-	defer func() { _ = os.Remove(path) }()
+	dir, err := os.MkdirTemp("", "scheduler_example_trylock")
+	if err != nil {
+		return
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	path := filepath.Join(dir, "job.lock")
 
 	lock, ok, err := scheduler.TryLock(path)
 	if err != nil || !ok {
@@ -58,12 +62,15 @@ func ExampleTryLock() {
 	defer lock.Unlock()
 	fmt.Println("first acquire:", ok)
 
-	_, contended, err := scheduler.TryLock(path)
+	second, took, err := scheduler.TryLock(path)
 	if err != nil {
 		fmt.Println("lock failed:", err)
 		return
 	}
-	fmt.Println("second acquire while held:", contended)
+	if took {
+		second.Unlock()
+	}
+	fmt.Println("second acquire while held:", took)
 	// Output:
 	// first acquire: true
 	// second acquire while held: false
