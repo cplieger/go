@@ -311,8 +311,8 @@ func orDefault(l *slog.Logger) *slog.Logger {
 // A call with no ports changes nothing, and a call with ports replaces the set.
 //
 // No option switches the port check off. A caller whose peer's port is known
-// only at run time builds its transport then, with that one port
-// (docs/non-goals.md).
+// only at run time builds its transport then, with the one port of a
+// destination it has already validated (docs/non-goals.md).
 func WithAllowedPorts(ports ...uint16) TransportOption {
 	return func(c *transportConfig) {
 		if len(ports) == 0 {
@@ -386,8 +386,8 @@ func NewURLPolicy(schemes ...string) URLPolicy {
 // Validate checks that raw uses an allowed scheme and that its host, as
 // written, is a literal public address or a dotted name other than localhost.
 // It performs no DNS lookup, so a public name that resolves to a private
-// address passes: pair it with SafeTransport, which checks every resolved and
-// connected address.
+// address passes: pair it with SafeTransport, which with its default address
+// policy checks every resolved and connected address.
 func (p URLPolicy) Validate(raw string) error {
 	return validateURLWithSchemes(raw, p.allowedSchemes)
 }
@@ -397,8 +397,8 @@ func (p URLPolicy) Validate(raw string) error {
 // HTTP (cleartext), non-HTTP schemes, loopback, private and link-local
 // literals, and hostnames without dots ("localhost", "internal"). It performs
 // no DNS lookup, so a public name that resolves to a private address passes:
-// pair it with SafeTransport, which checks every resolved and connected
-// address.
+// pair it with SafeTransport, which with its default address policy checks
+// every resolved and connected address.
 func ValidateURL(raw string) error {
 	return validateURLWithSchemes(raw, nil)
 }
@@ -452,13 +452,14 @@ func validateURLWithSchemes(raw string, schemes []string) error {
 	return nil
 }
 
-// IsPublicHost reports whether host, as written, passes the host check in
-// docs/host-validation.md: a public IP literal, or a canonical dotted name
-// other than localhost. It returns false for localhost, bare hostnames, RFC
-// 1918 and link-local literals, and RFC 6598 shared address space. It logs
-// nothing and performs no DNS lookup, so a name that resolves to a private
-// address can pass: pair it with SafeTransport, which checks every resolved and
-// connected address.
+// IsPublicHost reports whether host passes the host check in
+// docs/host-validation.md once surrounding ASCII whitespace and one trailing
+// dot are trimmed: a public IP literal, or a canonical dotted name other than
+// localhost. It returns false for localhost, bare hostnames, RFC 1918 and
+// link-local literals, and RFC 6598 shared address space. It logs nothing and
+// performs no DNS lookup, so a name that resolves to a private address can
+// pass: pair it with SafeTransport, which with its default address policy
+// checks every resolved and connected address.
 func IsPublicHost(host string) bool {
 	return hostValidationError(host) == nil
 }
