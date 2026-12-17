@@ -15,12 +15,13 @@ import (
 // returns it. jsonx's own refusals of the document are never a ValueError.
 // Only Unmarshal builds one: the zero ValueError is no failure.
 type ValueError struct {
-	err error
+	// err and at can hold document text, so both are boxed: no verb prints
+	// more of the document than Error does.
+	err *box[error]
 	// root is the type decoded into and at, nil unless place proved it, where
-	// in the document the refusal lies. Both are behind pointers, so fmt's %#v
-	// adds no document text to the error's own.
+	// in the document the refusal lies.
 	root reflect.Type
-	at   *placement
+	at   *box[placement]
 }
 
 // placement is a refused value's pointer in the whole document and the
@@ -31,14 +32,14 @@ type placement struct {
 }
 
 // Error is the decoder's or the method's error text.
-func (e *ValueError) Error() string { return e.err.Error() }
+func (e *ValueError) Error() string { return e.err.get().Error() }
 
 // Unwrap returns the decoder's or the method's error.
-func (e *ValueError) Unwrap() error { return e.err }
+func (e *ValueError) Unwrap() error { return e.err.get() }
 
 // refusal wraps err, the decode's refusal of data into a value of type root.
 func refusal(data []byte, root reflect.Type, err error) error {
-	e := &ValueError{err: err, root: root}
+	e := &ValueError{err: boxOf(err), root: root}
 	if te, ok := errors.AsType[*json.UnmarshalTypeError](err); ok {
 		e.at = place(data, root, te)
 	}
@@ -50,13 +51,14 @@ func refusal(data []byte, root reflect.Type, err error) error {
 // pointers aside on both, gives a path and an offset; Offset is -1
 // otherwise.
 func (e *ValueError) fault(dst reflect.Type) (*DecodeFault, bool) {
-	f, ok := fault(e.err, nil)
+	f, ok := fault(e.err.get(), nil)
 	if !ok {
 		return nil, false
 	}
 	f.Offset = -1
 	if e.at != nil && sameType(e.root, dst) {
-		f.path, f.Offset = pointerPath(dst, e.at.pointer, false), e.at.offset
+		at := e.at.get()
+		f.path, f.Offset = pointerPath(dst, at.pointer, false), at.offset
 	}
 	return f, true
 }
@@ -68,7 +70,7 @@ func (e *ValueError) fault(dst reflect.Type) (*DecodeFault, bool) {
 // fixedDecoders or a member the plans cannot resolve, and only at the one
 // token ending where te.Offset points, counted from the value's first byte,
 // whose pointer is te.Field. It runs on refusal alone.
-func place(data []byte, root reflect.Type, te *json.UnmarshalTypeError) *placement {
+func place(data []byte, root reflect.Type, te *json.UnmarshalTypeError) *box[placement] {
 	w := placeWalk{
 		dec:    newTokenizer(data, false),
 		te:     te,
@@ -91,7 +93,7 @@ type placeWalk struct {
 	dec    *jsontext.Decoder
 	te     *json.UnmarshalTypeError
 	root   reflect.Type
-	at     *placement
+	at     *box[placement]
 	stack  []placeFrame
 	target int64
 }
@@ -231,7 +233,7 @@ func (w *placeWalk) check(name bool) bool {
 	if name {
 		p = p.Parent()
 	}
-	w.at = &placement{pointer: p, offset: w.target}
+	w.at = boxOf(placement{pointer: p, offset: w.target})
 	return true
 }
 
