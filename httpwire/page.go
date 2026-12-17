@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/cplieger/go/sealed/v2"
@@ -91,9 +92,12 @@ var (
 	// opened outside a request the binder serves or on a Public row.
 	ErrSealed = errors.New("httpwire: the sealed value does not open")
 
-	errNotList    = errors.New("httpwire: SealNext and SealPrev seal only on a List row")
-	errNoScope    = errors.New("httpwire: Seal needs the context of a request the binder serves")
-	errPublicSeal = errors.New("httpwire: Seal refuses a Public row, where no credential binds the handle")
+	errNotList     = errors.New("httpwire: SealNext and SealPrev seal only on a List row")
+	errOpenNotList = errors.New("httpwire: OpenCursor opens only on a List row")
+	errOpenTwice   = errors.New("httpwire: OpenCursor opens a request's cursor once")
+	errOpenBind    = errors.New("httpwire: OpenCursor takes a bind from the next httpwire dev tag on; this tag takes only a nil or empty bind")
+	errNoScope     = errors.New("httpwire: Seal needs the context of a request the binder serves")
+	errPublicSeal  = errors.New("httpwire: Seal refuses a Public row, where no credential binds the handle")
 )
 
 // lengthPrefixed joins fields, each after its length, so no two field
@@ -227,10 +231,13 @@ func WithSealer(s *sealed.Sealer) Option {
 }
 
 // listCursor seals a List request's cursors under cursorPurpose's
-// bindings.
+// bindings and holds the cursor the request sent, as the binder opened it.
 type listCursor struct {
-	sealer  *sealed.Sealer
-	purpose sealed.Purpose
+	sealer   *sealed.Sealer
+	purpose  sealed.Purpose
+	position []byte
+	backward bool
+	opened   atomic.Bool
 }
 
 func (l *listCursor) seal(dir direction, pos []byte) (string, error) {
@@ -247,15 +254,39 @@ func (l *listCursor) seal(dir direction, pos []byte) (string, error) {
 	return v, nil
 }
 
+// OpenCursor answers the position and direction of the cursor the request
+// sent: nil and false on the first page. A List handler calls it once per
+// request, before it reads the page; a second call answers an error. The
+// binder opens the cursor before the handler runs, so a cursor that does
+// not open answers cursor_invalid without reaching the handler, and
+// OpenCursor answers what Position and Backward hold. It takes only a nil
+// or empty bind: any other answers an error, which the handler returns as
+// internal_error. An error on a row that is not a List row too.
+func (c Call[P, Q, B, H]) OpenCursor(bind []byte) (pos []byte, backward bool, err error) {
+	return c.list.open(bind)
+}
+
+func (l *listCursor) open(bind []byte) ([]byte, bool, error) {
+	switch {
+	case l == nil:
+		return nil, false, errOpenNotList
+	case len(bind) > 0:
+		return nil, false, errOpenBind
+	case !l.opened.CompareAndSwap(false, true):
+		return nil, false, errOpenTwice
+	}
+	return l.position, l.backward, nil
+}
+
 // SealNext answers the next_cursor resuming after pos, the page's last
-// item: a request with it has Position pos and Backward false. It is bound
+// item: a request with it opens at pos, forward (OpenCursor). It is bound
 // to this row, WithCursorOwner's owner, and the path values, query (Page
 // aside) and declared headers as the request sent them, and answers
 // ErrPositionTooLong for a pos over 1,024 bytes.
 func (c Call[P, Q, B, H]) SealNext(pos []byte) (string, error) { return c.list.seal(forward, pos) }
 
 // SealPrev answers the prev_cursor ending before pos, the page's first
-// item: a request with it has Position pos and Backward true, and answers
+// item: a request with it opens at pos, backward (OpenCursor), and answers
 // the Limit rows before pos in list order, or the first page when fewer
 // precede it. It is bound as SealNext's is.
 func (c Call[P, Q, B, H]) SealPrev(pos []byte) (string, error) { return c.list.seal(backward, pos) }
@@ -413,7 +444,7 @@ func (a *API) openPage(r *http.Request, ep *Endpoint, d *decoded) *Error {
 	case err != nil:
 		return &Error{Code: CodeCursorInvalid, Message: "the cursor does not open for this list"}
 	}
-	d.position, d.backward = pos, dir == backward
+	d.list.position, d.list.backward = pos, dir == backward
 	return nil
 }
 

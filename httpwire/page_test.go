@@ -940,6 +940,90 @@ func TestCursorSealBounds(t *testing.T) {
 	})
 }
 
+// OpenCursor answers the cursor the request sent, as Position and Backward
+// hold it: nil and forward on the first page, the sealed position forward
+// on a next_cursor and backward on a prev_cursor, an empty bind as nil.
+func TestOpenCursorAnswersTheSentCursor(t *testing.T) {
+	for name, bind := range map[string][]byte{"nil bind": nil, "empty bind": {}} {
+		t.Run(name, func(t *testing.T) {
+			s := newPageStore(t, 20)
+			var pos []byte
+			var back bool
+			s.answer = func(c listCall) (httpwire.List[entry], error) {
+				var err error
+				if pos, back, err = c.OpenCursor(bind); err != nil {
+					return httpwire.List[entry]{}, err
+				}
+				if !slices.Equal(pos, c.Position) || back != c.Backward {
+					t.Errorf("OpenCursor answered %v %v, Position and Backward hold %v %v", pos, back, c.Position, c.Backward)
+				}
+				return scanPage(s.sortedLocked(), c)
+			}
+			first := pageOf(t, s.get("/api/items?limit=5", sessionA))
+			if pos != nil || back {
+				t.Errorf("the first page opened at %v backward %v, want nil forward", pos, back)
+			}
+			second := pageOf(t, s.get(withCursor("/api/items", first.NextCursor, "limit", "5"), sessionA))
+			wantPage(t, second, span(6, 10), 5, 20)
+			if !slices.Equal(pos, position(5)) || back {
+				t.Errorf("a next_cursor opened at %v backward %v, want key 5 forward", pos, back)
+			}
+			wantPage(t, pageOf(t, s.get(withCursor("/api/items", second.PrevCursor, "limit", "5"), sessionA)), span(1, 5), 0, 20)
+			if !slices.Equal(pos, position(6)) || !back {
+				t.Errorf("a prev_cursor opened at %v backward %v, want key 6 backward", pos, back)
+			}
+		})
+	}
+}
+
+// OpenCursor answers an error, which the handler returns as internal_error,
+// for a bind that is not empty, for a second call in one request, and on a
+// row that is not a List row.
+func TestOpenCursorRefusesABindARepeatAndAnotherRow(t *testing.T) {
+	s := newPageStore(t, 10)
+	t.Run("a bind", func(t *testing.T) {
+		var err error
+		s.answer = func(c listCall) (httpwire.List[entry], error) {
+			_, _, err = c.OpenCursor([]byte("generation 1"))
+			return httpwire.List[entry]{}, err
+		}
+		rec := s.get("/api/items", sessionA)
+		if err == nil || !strings.Contains(err.Error(), "nil or empty bind") {
+			t.Errorf("OpenCursor with a bind answered %v, want the nil or empty bind error", err)
+		}
+		if env := envelopeOf(t, rec); rec.Code != http.StatusInternalServerError || env.Code != "internal_error" {
+			t.Errorf("answered %d %q, want 500 internal_error", rec.Code, env.Code)
+		}
+	})
+	t.Run("a second call", func(t *testing.T) {
+		var errs [2]error
+		s.answer = func(c listCall) (httpwire.List[entry], error) {
+			_, _, errs[0] = c.OpenCursor(nil)
+			_, _, errs[1] = c.OpenCursor(nil)
+			return scanPage(s.sortedLocked(), c)
+		}
+		s.get("/api/items", sessionA)
+		if errs[0] != nil || errs[1] == nil {
+			t.Errorf("two OpenCursor calls answered %v, want nil then an error", errs)
+		}
+		s.get("/api/items", sessionA)
+		if errs[0] != nil {
+			t.Errorf("the next request's first OpenCursor answered %v, want nil", errs[0])
+		}
+	})
+	t.Run("off a List row", func(t *testing.T) {
+		var err error
+		s.handle = func(_ context.Context, c handleCall) (sealedHandle, error) {
+			_, _, err = c.OpenCursor(nil)
+			return sealedHandle{}, nil
+		}
+		s.get("/api/handles", sessionA)
+		if err == nil {
+			t.Error("OpenCursor on a row that is not List answered no error")
+		}
+	})
+}
+
 func TestPublicListPagesWithoutAnOwner(t *testing.T) {
 	s := newPageStore(t, 10)
 	c := pageOf(t, s.get("/api/public/items?limit=3", "")).NextCursor
