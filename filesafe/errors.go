@@ -6,6 +6,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"syscall"
 
 	"github.com/cplieger/go/filesafe/internal/osreason"
 )
@@ -142,6 +143,67 @@ func callerPath(name string, err error) error {
 		return err
 	}
 	return errors.Join(&fs.PathError{Op: pe.Op, Path: name, Err: pe.Err}, err)
+}
+
+// ReduceOSError returns the syscall.Errno held by the first *fs.PathError,
+// *os.LinkError or *os.SyscallError in err's tree or, when that cause is not
+// an errno, the cause with every such type taken out: errors.Is still matches
+// the errno and the fs sentinels, and errors.As reaches no path. err comes
+// back unchanged when its tree holds none of them, and nil stays nil. It is
+// for a path the caller derived itself, such as a lock or temp file; a path
+// its own caller passed may stay whole.
+func ReduceOSError(err error) error {
+	for {
+		cause, found := pathCause(err)
+		if !found {
+			return err
+		}
+		if errno, ok := errors.AsType[syscall.Errno](cause); ok {
+			return errno
+		}
+		if cause == nil {
+			return errNoCause
+		}
+		err = cause
+	}
+}
+
+// errNoCause stands in for a path type that holds no cause, so that a failure
+// never reduces to nil.
+var errNoCause = errors.New("filesafe: operating-system error with no cause")
+
+// pathCause returns the cause of the first *fs.PathError, *os.LinkError or
+// *os.SyscallError in err's tree, visited in errors.As's order, As methods
+// included.
+func pathCause(err error) (cause error, found bool) {
+	switch err.(type) {
+	case nil:
+		return nil, false
+	case *fs.PathError, *os.LinkError, *os.SyscallError:
+		return errors.Unwrap(err), true
+	}
+	if as, ok := err.(interface{ As(any) bool }); ok {
+		if pe := new(*fs.PathError); as.As(pe) && *pe != nil {
+			return (*pe).Err, true
+		}
+		if le := new(*os.LinkError); as.As(le) && *le != nil {
+			return (*le).Err, true
+		}
+		if se := new(*os.SyscallError); as.As(se) && *se != nil {
+			return (*se).Err, true
+		}
+	}
+	switch u := err.(type) {
+	case interface{ Unwrap() error }:
+		return pathCause(u.Unwrap())
+	case interface{ Unwrap() []error }:
+		for _, e := range u.Unwrap() {
+			if cause, found := pathCause(e); found {
+				return cause, true
+			}
+		}
+	}
+	return nil, false
 }
 
 // namedError is implemented by every error type here that refused a name.

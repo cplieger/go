@@ -23,6 +23,14 @@ func ExampleWriteFile() {
 	// Output: hello true
 }
 
+func ExampleReduceOSError() {
+	lock := filepath.Join(os.TempDir(), "example-app", "worker.lock")
+	_, err := os.Open(lock)
+	err = filesafe.ReduceOSError(err)
+	fmt.Println(errors.Is(err, fs.ErrNotExist), strings.Contains(err.Error(), lock))
+	// Output: true false
+}
+
 func ExampleReadBounded() {
 	dir, _ := os.MkdirTemp("", "example")
 	defer os.RemoveAll(dir)
