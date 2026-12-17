@@ -191,6 +191,15 @@ func assertPermittedErrorTree(t *testing.T, err error) {
 	})
 }
 
+// noTime renders a record without its time, so a check that a rendering
+// omits a number never matches the clock's digits.
+var noTime = &slog.HandlerOptions{ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
+	if len(groups) == 0 && a.Key == slog.TimeKey {
+		return slog.Attr{}
+	}
+	return a
+}}
+
 // assertErrorOmits fails when s appears in any rendering of err: its text, the
 // fmt verbs, a slog text or JSON record, or any error in the tree errors.Is
 // and errors.As search. An error in that tree other than a class or a
@@ -201,8 +210,8 @@ func assertErrorOmits(t *testing.T, err error, s string) {
 		t.Fatal("err = nil, want an error")
 	}
 	var logged bytes.Buffer
-	slog.New(slog.NewTextHandler(&logged, nil)).Error("startup", "error", err)
-	slog.New(slog.NewJSONHandler(&logged, nil)).Error("startup", "error", err)
+	slog.New(slog.NewTextHandler(&logged, noTime)).Error("startup", "error", err)
+	slog.New(slog.NewJSONHandler(&logged, noTime)).Error("startup", "error", err)
 	outputs := []string{logged.String()}
 	for _, verb := range []string{"%v", "%+v", "%s", "%q", "%#v"} {
 		outputs = append(outputs, fmt.Sprintf(verb, err))

@@ -23,8 +23,8 @@ const (
 	canaryNumber = 7357735
 )
 
-// teeHandler hands each record to every handler, so one capture renders the
-// logs as both text and JSON.
+// teeHandler hands each record to every handler, so one default logger feeds
+// the text and JSON renderers and the recorder.
 type teeHandler []slog.Handler
 
 func (teeHandler) Enabled(context.Context, slog.Level) bool { return true }
@@ -42,8 +42,9 @@ func (h teeHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
 func (h teeHandler) WithGroup(string) slog.Handler      { return h }
 
 // assertOneWarn fails unless rec holds exactly one record with message
-// event, logged at Warn with key as its key attribute.
-func assertOneWarn(t *testing.T, rec *recorder, event, key string) {
+// event, logged at Warn with key as its key attribute, and the text and the
+// JSON rendering each hold that message once.
+func assertOneWarn(t *testing.T, rec *recorder, text, jsonLogs, event, key string) {
 	t.Helper()
 	rec.mu.Lock()
 	defer rec.mu.Unlock()
@@ -63,6 +64,14 @@ func assertOneWarn(t *testing.T, rec *recorder, event, key string) {
 	if got := rec.attrs[i]["key"]; got != key {
 		t.Errorf("%s key = %q, want %q", event, got, key)
 	}
+	for _, r := range []struct{ name, out, msg string }{
+		{"text", text, "msg=" + event},
+		{"JSON", jsonLogs, `"msg":"` + event + `"`},
+	} {
+		if got := strings.Count(r.out, r.msg); got != 1 {
+			t.Errorf("the %s logs %q hold %d %s records, want 1", r.name, r.out, got, event)
+		}
+	}
 }
 
 // TestNoInputReachesAnyDiagnostic is the class test for input in error
@@ -72,9 +81,12 @@ func assertOneWarn(t *testing.T, rec *recorder, event, key string) {
 // never reaches an error, a panic or a log line of any exported call. Each
 // case states its outcome, so a branch that stops failing fails the test.
 func TestNoInputReachesAnyDiagnostic(t *testing.T) {
-	var logs bytes.Buffer
+	// text and jsonLogs keep each renderer's output apart, so a record one
+	// renderer drops fails the test; rendered is both.
+	var text, jsonLogs bytes.Buffer
+	rendered := func() string { return text.String() + jsonLogs.String() }
 	rec := &recorder{}
-	installDefaultLogger(t, teeHandler{slog.NewTextHandler(&logs, nil), slog.NewJSONHandler(&logs, nil), rec})
+	installDefaultLogger(t, teeHandler{slog.NewTextHandler(&text, noTime), slog.NewJSONHandler(&jsonLogs, noTime), rec})
 	// The package-level calls read the process environment.
 	t.Setenv("C_PKG_BOOL", canary)
 	t.Setenv("C_PKG", canary)
@@ -121,9 +133,10 @@ func TestNoInputReachesAnyDiagnostic(t *testing.T) {
 		// the operating-system reason it keeps and text it holds (the failed
 		// step or the key), so a row that fails earlier than it claims fails
 		// the test. event is the message of the one Warn record the call logs,
-		// envx.value.malformed for an aWarn row, and key that record's key
-		// attribute. omit lists values read, besides the canary, that neither
-		// the error nor the logs may hold.
+		// rendered once as text and once as JSON, envx.value.malformed for an
+		// aWarn row, and key that record's key attribute. omit lists values
+		// read, besides the canary, that neither the error nor the logs may
+		// hold.
 		is     error
 		reason error
 		errHas string
@@ -192,7 +205,8 @@ func TestNoInputReachesAnyDiagnostic(t *testing.T) {
 		}, want: aPanic},
 	} {
 		t.Run(name, func(t *testing.T) {
-			logs.Reset()
+			text.Reset()
+			jsonLogs.Reset()
 			rec.reset()
 			var err error
 			var recovered any
@@ -214,8 +228,8 @@ func TestNoInputReachesAnyDiagnostic(t *testing.T) {
 				}
 			case aWarn:
 				// The rendered text and JSON name no fallback.
-				if strings.Contains(logs.String(), "fallback") {
-					t.Errorf("logs %q carry a fallback attribute", logs.String())
+				if strings.Contains(rendered(), "fallback") {
+					t.Errorf("logs %q carry a fallback attribute", rendered())
 				}
 			}
 			if tc.is != nil && !errors.Is(err, tc.is) {
@@ -232,14 +246,14 @@ func TestNoInputReachesAnyDiagnostic(t *testing.T) {
 				event = "envx.value.malformed"
 			}
 			if event != "" {
-				assertOneWarn(t, rec, event, tc.key)
+				assertOneWarn(t, rec, text.String(), jsonLogs.String(), event, tc.key)
 			}
 			if recovered != nil && tc.want != aPanic {
 				t.Fatalf("panicked: %v", recovered)
 			}
 			for _, needle := range append([]string{canary, fmt.Sprint(canaryNumber), time.Duration(canaryNumber).String()}, tc.omit...) {
-				if strings.Contains(logs.String(), needle) {
-					t.Errorf("logs %q carry %q", logs.String(), needle)
+				if strings.Contains(rendered(), needle) {
+					t.Errorf("logs %q carry %q", rendered(), needle)
 				}
 			}
 		})

@@ -10,8 +10,9 @@ import (
 
 // TestOptionalSecret_outcomes pins OptionalSecret's three answers: KEY and
 // KEY_FILE both unset is (zero, false, nil); a set secret is (value, true,
-// nil); and a variable that is set but empty or unusable is an error, so a
-// compose ${UNSET} or a configured mount that fails never reads as "none".
+// nil); and a blank KEY_FILE, an empty KEY with KEY_FILE unset or a KEY_FILE
+// that cannot be used is an error, so a compose ${UNSET} or a configured mount
+// that fails never reads as "none".
 func TestOptionalSecret_outcomes(t *testing.T) {
 	key := K("ENVX_OPT")
 	type want struct {
