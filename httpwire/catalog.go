@@ -20,6 +20,7 @@ import (
 
 	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/go/httpwire/internal/field"
 	"github.com/cplieger/go/textsafe"
 )
 
@@ -425,33 +426,33 @@ func checkLine(s string) error {
 }
 
 // WriteError answers e as the error envelope at its code's status, keeping
-// w's headers but Content-Length, Content-Type, X-Request-Id and
-// Cache-Control (no-store), and Retry-After when the envelope it writes
-// gives a delay (the Spec's over e's). Each of those fields w holds when
-// WriteError runs is cleared under every key naming it, as a header or a
-// trailer, and from each Trailer declaration (clearFields), so each goes
-// out once, Content-Length with no value of its own; X-Content-Type-Options
-// keeps the values its canonical key holds and loses every other
-// spelling, and is nosniff when that key holds none. A field set after
+// w's headers but Content-Length, Transfer-Encoding, Content-Type,
+// X-Request-Id and Cache-Control (no-store), and Retry-After when the
+// envelope it writes gives a delay (the Spec's over e's). It first merges
+// every spelling of each field w holds into its canonical key, so each
+// field it sets goes out once; none of those fields, X-Content-Type-Options
+// and no framing field (Content-Length, Transfer-Encoding, Trailer) goes
+// out as a trailer, declared or set, and neither Content-Length nor
+// Transfer-Encoding carries a value of w's, so net/http frames the envelope
+// itself. X-Content-Type-Options keeps the values w holds under any
+// spelling, and is nosniff when the first is empty. A field set after
 // WriteError returns is the caller's own write. X-Request-Id is the
-// request's id, else the one valid id w holds under the canonical key,
-// else the one valid id under its other ASCII spellings, else a fresh
-// one, as it is when the first of those places to hold a valid id holds
-// two that differ. What breaks the wire rules is answered internal_error,
-// logged. Inside an API the row's writer, found through w or r's mark
-// (pass the row's request behind a writer with no Unwrap), judges the
-// stage as it sees the answer and names the request id: a code saying
-// nothing ran, written after an unkeyed handler ran, answers
-// internal_error, but for RequirePerson's refusal and a PreLookup code a
-// GET row lists in its own Codes; a refusal written after the row's
-// writer took the answer's final status answers internal_error in its
-// place while that writer has sent nothing of it, and aborts the answer
-// once it has, whatever a wrapper beneath holds. A writer with no Unwrap
-// passes what WriteError writes on to the row's writer. The guard's
-// RefusalAuditor, when it is one, is handed a 401 or 403 written after
-// admission under e's own code, other than one its PersonGuard returned,
-// as that answer is sent, and never when the answer is replaced. r may be
-// nil.
+// request's id, else the one valid id w holds under any spelling, else a
+// fresh one, as it is when w holds two valid ids that differ. What breaks
+// the wire rules is answered internal_error, logged. Inside an API the
+// row's writer, found through w or r's mark (pass the row's request behind
+// a writer with no Unwrap), judges the stage as it sees the answer and
+// names the request id: a code saying nothing ran, written after an unkeyed
+// handler ran, answers internal_error, but for RequirePerson's refusal and
+// a PreLookup code a GET row lists in its own Codes; a refusal written
+// after the row's writer took the answer's final status answers
+// internal_error in its place while that writer has sent nothing of it, and
+// aborts the answer once it has, whatever a wrapper beneath holds. A writer
+// with no Unwrap passes what WriteError writes on to the row's writer. The
+// guard's RefusalAuditor, when it is one, is handed a 401 or 403 written
+// after admission under e's own code, other than one its PersonGuard
+// returned, as that answer is sent, and never when the answer is replaced.
+// r may be nil.
 func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 	aw := rowWriter(w)
 	if m := markOf(r); aw == nil && m != nil {
@@ -469,6 +470,7 @@ func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 		r = cmp.Or(r, aw.r)
 	}
 	h := w.Header()
+	field.Canonicalize(h)
 	var ep *Endpoint
 	if aw != nil {
 		ep = aw.ep
@@ -487,19 +489,20 @@ func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 	owe(w, aw, m.owed(r, status, env.Code, e))
 	logCode(row, env.Code)
 	noteCode(w, env.Code)
-	clearFields(h, writtenFields)
+	own(h, writtenFields...)
+	h.Del(headerContentLength)
+	h.Del(headerTransferEncoding)
 	h.Set(httpserver.HeaderRequestID, env.RequestID)
 	if env.RetryAfterMS > 0 {
-		setField(h, "Retry-After", strconv.FormatInt((env.RetryAfterMS+999)/1000, 10))
+		field.Untrail(h, "Retry-After")
+		h.Set("Retry-After", strconv.FormatInt((env.RetryAfterMS+999)/1000, 10))
 	}
 	h.Set("Cache-Control", "no-store")
-	clearJSONHeaders(h)
 	httpserver.WriteJSONStatus(w, status, env)
 }
 
-// writtenFields are the fields WriteError always sets or drops, by
-// canonical key.
-var writtenFields = []string{headerContentLength, headerContentType, http.CanonicalHeaderKey(httpserver.HeaderRequestID), "Cache-Control"}
+// writtenFields are the fields WriteError always sets or drops.
+var writtenFields = []string{headerContentLength, headerContentType, "X-Content-Type-Options", httpserver.HeaderRequestID, "Cache-Control"}
 
 // logCode puts a refusal's code on the access line httpserver's Logging
 // writes for r: the code alone, never its message, fields or detail.
@@ -686,52 +689,27 @@ func boundUpstream(u *Upstream) (out *Upstream, ok bool) {
 	return out, true
 }
 
-// requestID is the id the request carries, else a valid one already set
-// on the response (setRequestID), else a fresh one.
+// requestID is the id the request carries, else the one valid id h, a
+// canonical map, already holds, since a writer before may have set one;
+// else a fresh one, as it is when h holds two valid ids that differ, which
+// leaves the request's id unknown.
 func requestID(r *http.Request, h http.Header) string {
 	if r != nil {
 		if id := httpserver.RequestIDFromContext(r.Context()); httpserver.ValidRequestID(id) {
 			return id
 		}
 	}
-	if id := setRequestID(h); id != "" {
-		return id
-	}
-	return httpserver.NewRequestID()
-}
-
-// setRequestID is the valid id h holds: the one valid value under the
-// canonical key, else the one valid value under the other keys naming the
-// field, since a writer may set the map key directly; "" for none, or for
-// two that differ at the first of those that holds a valid one.
-func setRequestID(h http.Header) string {
-	canon := http.CanonicalHeaderKey(httpserver.HeaderRequestID)
-	if id, conflict := oneValidID(h[canon]); id != "" || conflict {
-		return id
-	}
-	var others []string
-	for k, vs := range h {
-		if k != canon && http.CanonicalHeaderKey(k) == canon {
-			others = append(others, vs...)
-		}
-	}
-	id, _ := oneValidID(others)
-	return id
-}
-
-// oneValidID is the one distinct valid id among vs, "" for none, or ""
-// and conflict for two that differ.
-func oneValidID(vs []string) (id string, conflict bool) {
-	for _, v := range vs {
+	id := ""
+	for _, v := range h.Values(httpserver.HeaderRequestID) {
 		switch {
 		case !httpserver.ValidRequestID(v), v == id:
 		case id != "":
-			return "", true
+			return httpserver.NewRequestID()
 		default:
 			id = v
 		}
 	}
-	return id, false
+	return cmp.Or(id, httpserver.NewRequestID())
 }
 
 // boundText makes s valid UTF-8 of at most the envelope's string bound. The

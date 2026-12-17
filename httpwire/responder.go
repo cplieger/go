@@ -69,8 +69,11 @@ func ListenerResponder(c *Catalog, apis ...*API) httpserver.ErrorResponder {
 	return func(w http.ResponseWriter, r *http.Request, _ int, code errcode.Code, msg string) {
 		cat := c
 		h := w.Header()
+		own(h, committedHeaders...)
 		id := requestID(r, h)
-		clearFields(h, committedHeaders)
+		for _, name := range committedHeaders {
+			h.Del(name)
+		}
 		h.Set(httpserver.HeaderRequestID, id)
 		if s := owner(served, r); s != nil {
 			cat = s.api.table.Catalog

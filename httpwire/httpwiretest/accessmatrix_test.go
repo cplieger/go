@@ -457,6 +457,29 @@ func TestAccessMatrixKeepsAnAccountExpectInAnyCase(t *testing.T) {
 	}
 }
 
+// A credential's blank Account-Expect on a session's write asks for the
+// default under any spelling, so AccessMatrix sends the default alone in
+// its place. A read's blank field is the request's own, refused as under
+// the canonical key.
+func TestAccessMatrixFillsABlankAccountExpectInAnyCase(t *testing.T) {
+	tb := matrixTable(t)
+	session := matrixCredentials()[cellOf(t, "the session")]
+	apply := session.Apply
+	session.Apply = func(r *http.Request) *http.Request {
+		c := apply(r)
+		if c.Method != http.MethodGet {
+			c.Header["account-expect"] = []string{""}
+		}
+		return c
+	}
+	r := record(t, func(rt testing.TB) {
+		httpwiretest.AccessMatrix(rt, described(tb), newMatrixGuard(), []httpwiretest.Credential{session}, matrixExpect, matrixOptions(t)...)
+	})
+	for _, s := range r.failures {
+		t.Errorf("AccessMatrix failed a session writing with a blank lowercase Account-Expect: %s", s)
+	}
+}
+
 // permitBody is a JSON request body; AccessMatrix sends none.
 type permitBody struct {
 	Name string `json:"name"`

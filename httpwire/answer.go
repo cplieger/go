@@ -61,7 +61,7 @@ func (a *API) writeAnswer(w http.ResponseWriter, r *http.Request, ep *Endpoint, 
 		return
 	}
 	buf.WriteByte('\n')
-	clearJSONHeaders(w.Header())
+	own(w.Header(), headerContentType, "X-Content-Type-Options", "Location", "ETag")
 	httpserver.JSONHeaders(w)
 	rep.setHeaders(w.Header())
 	w.WriteHeader(code)
@@ -82,10 +82,10 @@ func (rep reply) headerProblem() string {
 
 func (rep reply) setHeaders(h http.Header) {
 	if rep.location != "" {
-		setField(h, "Location", rep.location)
+		h.Set("Location", rep.location)
 	}
 	if rep.etag != "" {
-		setField(h, "ETag", rep.etag)
+		h.Set("ETag", rep.etag)
 	}
 }
 

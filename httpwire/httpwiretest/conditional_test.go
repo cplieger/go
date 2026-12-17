@@ -1,6 +1,7 @@
 package httpwiretest_test
 
 import (
+	"maps"
 	"net/http"
 	"os"
 	"strings"
@@ -16,10 +17,12 @@ import (
 // stale, when set, is the tag a request with If-None-Match is matched and
 // answered 304 with; bare304 leaves the ETag off a 304. lower reads
 // If-None-Match under any spelling and sets each field under its
-// lowercase key, as a handler writing the map directly does.
+// lowercase key, as a handler writing the map directly does. second is a
+// second Content-Type a 200 adds.
 type poster struct {
 	etag, media string
 	stale       string
+	second      string
 	always304   bool
 	ignoreINM   bool
 	bare304     bool
@@ -49,6 +52,9 @@ func (p poster) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		set("ETag", p.etag)
 	}
 	set("Content-Type", p.media)
+	if p.second != "" {
+		w.Header().Add("Content-Type", p.second)
+	}
 	_, _ = w.Write([]byte("RIFF"))
 }
 
@@ -141,6 +147,26 @@ func TestContractReadsAConditionalRowsFieldsInAnyCase(t *testing.T) {
 	}
 }
 
+// A request's If-None-Match under two keys reaches the handler as one
+// field, every spelling merged, and Contract judges that same field: a
+// documented matcher answering it is an answer Contract passes.
+func TestContractAndTheHandlerReadOneIfNoneMatch(t *testing.T) {
+	api := conditionalAPI(t, poster{etag: `"v1"`, media: "image/webp"})
+	for name, spellings := range map[string]http.Header{
+		"a wildcard beside a stale tag":     {"If-None-Match": {"*"}, "if-none-match": {`"v0"`}},
+		"a stale tag beside a matching one": {"If-None-Match": {`"v0"`}, "if-none-match": {`"v1"`}},
+	} {
+		req := request(t, http.MethodGet, "/api/poster", "")
+		maps.Copy(req.Header, spellings)
+		r := record(t, func(tb testing.TB) {
+			httpwiretest.Contract(tb, api, []httpwiretest.Case{{Row: "poster.get", Request: req}})
+		})
+		for _, s := range r.failures {
+			t.Errorf("%s: Contract failed the documented matcher's answer: %s", name, s)
+		}
+	}
+}
+
 func TestContractFailsAConditionalRowOffItsRule(t *testing.T) {
 	for name, tc := range map[string]struct {
 		p           poster
@@ -153,6 +179,7 @@ func TestContractFailsAConditionalRowOffItsRule(t *testing.T) {
 		"a matching If-None-Match answered 200":    {p: poster{etag: `"v1"`, media: "image/webp", ignoreINM: true}, want: []string{`If-None-Match "v1"`, "200", "want 304"}},
 		"a 304 to a request with no If-None-Match": {p: poster{etag: `"v1"`, always304: true}, want: []string{"304", "no If-None-Match"}},
 		"a 200 of a type outside the set":          {p: poster{etag: `"v1"`, media: "image/png"}, want: []string{"Content-Type", "image/png"}},
+		"a 200 with two Content-Type values":       {p: poster{etag: `"v1"`, media: "image/webp", second: "image/jpeg"}, want: []string{"2 Content-Type values"}},
 		"a 304 whose validator is stale": {
 			p: poster{etag: `"v2"`, stale: `"v1"`, media: "image/webp"}, ifNoneMatch: `"v1"`, want: []string{"304", `"v2"`},
 		},

@@ -91,7 +91,8 @@ func (a *API) refuse(w http.ResponseWriter, r *http.Request, ep *Endpoint, codes
 		a.log().ErrorContext(r.Context(), "httpwire: the guard refused with a 401 and no challenge, answered internal_not_run", "row", ep.Name)
 		e = &Error{Code: CodeInternalNotRun}
 	case adm.challenge != "":
-		setField(w.Header(), "WWW-Authenticate", adm.challenge)
+		own(w.Header(), "WWW-Authenticate")
+		w.Header().Set("WWW-Authenticate", adm.challenge)
 	}
 	if !adm.unknown && ep.Access.Class != Public {
 		hintOf(r).resolve(adm.p.hint)

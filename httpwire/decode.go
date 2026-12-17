@@ -299,10 +299,11 @@ func pastCount(given []string, hi int, set bool) []int {
 	return out
 }
 
-// oneMediaType parses the one Content-Type r sends, under any spelling;
-// ok is false for none, for two or more, and for one that does not parse.
+// oneMediaType parses the one Content-Type r sends, every spelling merged
+// into its canonical key after admission; ok is false for none, for two or
+// more, and for one that does not parse.
 func oneMediaType(r *http.Request) (media string, params map[string]string, ok bool) {
-	types := fieldValues(r.Header, "Content-Type")
+	types := r.Header.Values(headerContentType)
 	if len(types) != 1 {
 		return "", nil, false
 	}

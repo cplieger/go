@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpwire/internal/field"
 	"github.com/cplieger/go/slogx"
 )
 
@@ -76,20 +77,24 @@ func markSlot(r *http.Request) { markOf(r).set(stageSlot) }
 // lookup may still run.
 func markRan(r *http.Request) { markOf(r).set(stageRan) }
 
-// strip answers a copy of r with these fields cleared: every Cookie line,
+// strip answers a copy of r whose header holds every field under its
+// canonical key alone (package field), so the binder and the handler read
+// one field the same way, with these fields cleared: every Cookie line,
 // Authorization, Proxy-Authorization, each table header scheme's header,
 // and a form or replayable body a middleware left, so the handler reads
 // identity from PrincipalOf. Every cookie goes, not only the schemes':
 // apps on one host share cookies across ports (RFC 6265 section 8.5). The
-// rest stays, the connection's TLS state included.
+// rest stays, the connection's TLS state included. The guard admitted r
+// as it was sent, in the spelling the gate in front checked.
 func (a *API) strip(r *http.Request) *http.Request {
 	r = r.Clone(r.Context())
+	field.Canonicalize(r.Header)
 	for _, name := range []string{"Cookie", headerAuthorization, "Proxy-Authorization"} {
-		deleteField(r.Header, name)
+		r.Header.Del(name)
 	}
 	for _, s := range a.table.Schemes {
 		if s.Kind == SchemeAPIKeyHeader {
-			deleteField(r.Header, s.Param)
+			r.Header.Del(s.Param)
 		}
 	}
 	r.Form, r.PostForm, r.MultipartForm, r.GetBody = nil, nil, nil, nil

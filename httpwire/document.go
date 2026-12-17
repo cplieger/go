@@ -51,9 +51,10 @@ func documentHandler(doc []byte) http.Handler {
 	size := strconv.Itoa(len(doc))
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		h := w.Header()
-		setField(h, "Content-Type", mediaJSON)
-		setField(h, "Content-Length", size)
-		setField(h, "X-Content-Type-Options", "nosniff")
+		own(h, "Content-Type", "Content-Length", "X-Content-Type-Options")
+		h.Set("Content-Type", mediaJSON)
+		h.Set("Content-Length", size)
+		h.Set("X-Content-Type-Options", "nosniff")
 		_, _ = w.Write(doc)
 	})
 }

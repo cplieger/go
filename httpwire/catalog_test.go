@@ -593,18 +593,18 @@ func TestInternalErrorDoesNotAskForARetry(t *testing.T) {
 	}
 }
 
-// WriteError outside a table sends each field it writes once, under the
-// canonical key alone and never as a trailer: it clears every key naming
-// Content-Length, Content-Type, X-Request-Id or Cache-Control, in any ASCII
-// case, as a header or under http.TrailerPrefix, and their names from every
-// spelling of the Trailer declaration, which it trims as net/http does, of
-// ASCII space alone, so a name another space malforms stays as sent.
-// X-Content-Type-Options goes out once: a spelling but the canonical key
-// goes, and JSONHeaders adds nosniff. An inherited Retry-After stays when
-// WriteError gives no delay, as httpserver's rate limiter sets one first.
-// The id is the one valid id the canonical key holds, else the one the
-// other keys naming it hold, else a fresh one. A key folding to a field
-// only outside ASCII names no field and stays as set.
+// WriteError outside a table merges every spelling of each field into its
+// canonical key, so each field it writes goes out once, and none of
+// Content-Length, Content-Type, X-Content-Type-Options, X-Request-Id or
+// Cache-Control goes out as a trailer: their trailer keys go, and their
+// names leave the Trailer declaration, every spelling of it merged, which
+// it trims as net/http does, so a name a space outside ASCII malforms
+// stays as sent. X-Content-Type-Options keeps the app's merged value, and
+// JSONHeaders adds nosniff to an empty one. An inherited Retry-After stays
+// when WriteError gives no delay, as httpserver's rate limiter sets one
+// first. The id is the one valid id under any spelling, else a fresh one,
+// as it is for two valid ids that differ. A key folding to a field only
+// outside ASCII names no field and stays as set.
 func TestWriteErrorSendsEachFieldOnce(t *testing.T) {
 	c := newCatalog(t)
 	const canon = "X-Request-Id"
@@ -618,7 +618,7 @@ func TestWriteErrorSendsEachFieldOnce(t *testing.T) {
 		{"a lowercase id", ids{"x-request-id": {"req-low"}}, "req-low"},
 		{"a repeated canonical id", ids{canon: {"req-set", "req-set"}}, "req-set"},
 		{"a canonical id beside an invalid spelling", ids{canon: {"req-set"}, "x-request-id": {"bad id!"}}, "req-set"},
-		{"a canonical id beside another valid spelling", ids{canon: {"req-set"}, "x-request-id": {"req-low"}}, "req-set"},
+		{"a canonical id beside another valid spelling", ids{canon: {"req-set"}, "x-request-id": {"req-low"}}, ""},
 		{"an invalid canonical id beside a valid spelling", ids{canon: {"bad id!"}, "x-request-id": {"req-low"}}, "req-low"},
 		{"two canonical ids", ids{canon: {"req-one", "req-two"}}, ""},
 		{"two canonical ids beside a valid spelling", ids{canon: {"req-one", "req-two"}, "x-request-id": {"req-low"}}, ""},
@@ -654,8 +654,7 @@ func TestWriteErrorSendsEachFieldOnce(t *testing.T) {
 				canon:                          {env.RequestID},
 				"Cache-Control":                {"no-store"},
 				"Retry-After":                  {"7"},
-				"Trailer":                      {"X-Other", "X-Keep\u00a0"},
-				"trailer":                      {"X-Late"},
+				"Trailer":                      {"X-Other", "X-Keep\u00a0", "X-Late"},
 				http.TrailerPrefix + "X-Other": {"other"},
 				"X-App":                        {"kept"},
 			}

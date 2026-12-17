@@ -17,6 +17,7 @@ import (
 
 	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/go/httpwire/internal/field"
 	"github.com/cplieger/go/sealed/v2"
 	"github.com/cplieger/go/slogx"
 )
@@ -138,7 +139,8 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if allow := a.allowed(r); allow != "" {
-		setField(w.Header(), "Allow", allow)
+		own(w.Header(), "Allow")
+		w.Header().Set("Allow", allow)
 		a.table.Catalog.WriteError(w, r, &Error{Code: CodeMethodNotAllowed, Message: "the path does not take this method"})
 		return
 	}
@@ -151,8 +153,12 @@ func requestIDOf(r *http.Request) (out *http.Request, id string) {
 	if id = httpserver.RequestIDFromContext(r.Context()); httpserver.ValidRequestID(id) {
 		return r, id
 	}
-	if id = fieldValue(r.Header, httpserver.HeaderRequestID); !httpserver.ValidRequestID(id) {
+	// Before admission the request is read as sent, every spelling of the
+	// field counted: its first value.
+	if vs := field.Values(r.Header, httpserver.HeaderRequestID); len(vs) == 0 || !httpserver.ValidRequestID(vs[0]) {
 		id = httpserver.NewRequestID()
+	} else {
+		id = vs[0]
 	}
 	return r.WithContext(httpserver.WithRequestID(r.Context(), id)), id
 }
@@ -297,8 +303,10 @@ func (a *API) http11(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		setField(w.Header(), "Upgrade", "HTTP/1.1")
-		setField(w.Header(), "Connection", "Upgrade, close")
+		h := w.Header()
+		own(h, "Upgrade", "Connection")
+		h.Set("Upgrade", "HTTP/1.1")
+		h.Set("Connection", "Upgrade, close")
 		a.table.Catalog.WriteError(w, r, &Error{Code: CodeHTTP11Required, Message: "this answer needs HTTP/1.1 or HTTP/2"})
 	})
 }
@@ -501,7 +509,7 @@ func (a *API) runJSON(w http.ResponseWriter, r *http.Request, ep *Endpoint, b *B
 // client was built from; another write naming none passes.
 func (a *API) wireCheck(keyed bool, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		vs := fieldValues(r.Header, headerWireVersion)
+		vs := r.Header.Values(headerWireVersion)
 		if keyed && len(vs) == 0 {
 			a.table.Catalog.WriteError(w, r, &Error{Code: CodeWireMismatch, Message: "a keyed write must name the version of this API it was built for"})
 			return
@@ -637,7 +645,7 @@ func (a *API) typed(r *http.Request, ep *Endpoint, d *decoded) *Error {
 // floor requires it.
 func (a *API) belowFloor(w http.ResponseWriter, r *http.Request) bool {
 	f := a.o.floor
-	values := fieldValues(r.Header, a.table.ClientHeader)
+	values := field.Values(r.Header, a.table.ClientHeader)
 	if len(values) == 0 && f.Required != nil && f.Required(r) {
 		a.table.Catalog.WriteError(w, r, &Error{Code: CodeUpgradeRequired, Message: f.Message("")})
 		return true
@@ -702,7 +710,7 @@ func (a *API) accountExpected(w http.ResponseWriter, r *http.Request, ep *Endpoi
 		return true
 	}
 	p := PrincipalOf(r.Context())
-	vs := fieldValues(r.Header, headerAccountExpect)
+	vs := r.Header.Values(headerAccountExpect)
 	ok := len(vs) == 0 && (!isWrite(ep.Method) || p.kind != ShapeSession && !ep.SetsCredential)
 	if len(vs) == 1 {
 		got, parsed := parseSFString(strings.Trim(vs[0], " \t"))

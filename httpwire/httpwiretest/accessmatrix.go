@@ -13,6 +13,7 @@ import (
 	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/httpwire/internal/field"
 	"github.com/cplieger/go/httpwire/internal/wirelink"
 )
 
@@ -271,10 +272,13 @@ func (m *matrix) request(ep *httpwire.Endpoint, c Credential) *http.Request {
 // write: the account its screen was built for.
 func (m *matrix) accountExpect(ep *httpwire.Endpoint, c Credential, r *http.Request) {
 	write := ep.Method != http.MethodGet
-	if !write || c.Kind != Session && c.Kind != SessionStepUp && c.Kind != SessionRecent || fieldGiven(r.Header, "Account-Expect") {
+	if !write || c.Kind != Session && c.Kind != SessionStepUp && c.Kind != SessionRecent || field.Given(r.Header, "Account-Expect") {
 		return
 	}
 	if p, ok := admitted(m.guard, ep, r); ok && p.Kind() == httpwire.ShapeSession {
+		// A blank value under any spelling is no value: the default
+		// replaces every one.
+		field.Delete(r.Header, "Account-Expect")
 		r.Header.Set("Account-Expect", strconv.Quote(p.Hint()))
 	}
 }

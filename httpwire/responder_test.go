@@ -413,14 +413,14 @@ func TestAListenerResponderRefusesAPIsWhoseClaimsMeet(t *testing.T) {
 	httpwire.ListenerResponder(api.Table().Catalog, api, apiary)
 }
 
-// A listener refusal clears every key naming an owned field that a writer
-// set before, in any ASCII case, as a header and as a trailer, and drops
-// the names from every spelling of the Trailer declaration, as a row's
-// answer does, before it sends the status; a key no field name can be,
-// such as one folding to a field only outside ASCII or one under a
-// lowercase "trailer:", stays as set. The request's id is the context's,
-// else the one valid id under the canonical key, else the one valid id
-// under the other keys naming it, else a fresh one.
+// A listener refusal merges every spelling of each field a writer set
+// before into its canonical key, clears the owned fields as headers and as
+// trailers, and drops their names from the Trailer declaration, every
+// spelling of it merged, as a row's answer does, before it sends the
+// status; a key no field name can be, such as one folding to a field only
+// outside ASCII or one under a lowercase "trailer:", stays as set. The
+// request's id is the context's, else the one valid id under any spelling,
+// else a fresh one, as it is for two valid ids that differ.
 func TestAListenerResponderClearsTheOwnedFields(t *testing.T) {
 	b := documentAPI(t, "/b", documentDoc("/b"))
 	bv := versionOf(t, b, "/b")
@@ -434,8 +434,8 @@ func TestAListenerResponderClearsTheOwnedFields(t *testing.T) {
 		{name: "context id, unclaimed", target: "/elsewhere", ctxID: "req-ctx", ids: map[string][]string{canon: {"req-set"}}, wantID: "req-ctx"},
 		{name: "set id, claimed", target: "/b/jobs", ids: map[string][]string{canon: {"req-set"}, "x-request-id": {"stale!"}}, wantID: "req-set", version: bv},
 		{name: "set id, unclaimed", target: "/elsewhere", ids: map[string][]string{canon: {"req-set"}}, wantID: "req-set"},
-		{name: "the canonical id over another spelling's", target: "/b/jobs", ids: map[string][]string{canon: {"req-set"}, "x-request-id": {"req-low"}}, wantID: "req-set", version: bv},
-		{name: "a valid canonical id after an invalid one", target: "/b/jobs", ids: map[string][]string{canon: {"bad id!", "req-set"}, "x-request-id": {"req-low"}}, wantID: "req-set", version: bv},
+		{name: "two valid ids under two spellings", target: "/b/jobs", ids: map[string][]string{canon: {"req-set"}, "x-request-id": {"req-low"}}, version: bv},
+		{name: "a valid id after an invalid one", target: "/b/jobs", ids: map[string][]string{canon: {"bad id!", "req-set"}, "x-request-id": {"req-set"}}, wantID: "req-set", version: bv},
 		{name: "two canonical ids", target: "/b/jobs", ids: map[string][]string{canon: {"req-one", "req-two"}}, version: bv},
 		{name: "lowercase id", target: "/b/jobs", ids: map[string][]string{"x-request-id": {"req-low"}}, wantID: "req-low", version: bv},
 		{name: "two ids", target: "/b/jobs", ids: map[string][]string{"x-request-id": {"req-one"}, "X-REQUEST-ID": {"req-two"}}, version: bv},
@@ -471,8 +471,7 @@ func TestAListenerResponderClearsTheOwnedFields(t *testing.T) {
 				t.Errorf("X-Request-Id %q, want %q (or a fresh one for \"\")", id, tc.wantID)
 			}
 			want := map[string][]string{
-				"Trailer":                      {"X-Other"},
-				"trailer":                      {"X-Late", "X-Requeſt-Id"},
+				"Trailer":                      {"X-Other", "X-Late", "X-Requeſt-Id"},
 				http.TrailerPrefix + "X-Other": {"other"},
 				canon:                          {id},
 				"Cache-Control":                {"no-store"},
@@ -500,8 +499,13 @@ func TestAListenerResponderClearsTheOwnedFields(t *testing.T) {
 					t.Errorf("%s was not sent", k)
 				}
 			}
-			if !maps.EqualFunc(res.Trailer, http.Header{"X-Other": {"other"}}, slices.Equal) {
-				t.Errorf("trailers %q, want only X-Other", res.Trailer)
+			wantTrailers := http.Header{"X-Other": {"other"}}
+			if vs, ok := tc.ids["X-Requeſt-Id"]; ok {
+				// The declaration names that key, which is no owned field.
+				wantTrailers["X-Requeſt-Id"] = vs
+			}
+			if !maps.EqualFunc(res.Trailer, wantTrailers, slices.Equal) {
+				t.Errorf("trailers %q, want %q", res.Trailer, wantTrailers)
 			}
 		})
 	}

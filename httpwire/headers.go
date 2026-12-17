@@ -156,7 +156,7 @@ func (a *API) sentHeaders(r *http.Request, ep *Endpoint) map[string][]string {
 	fields, _ := headerFields(ep.Headers, a.table.ClientHeader)
 	given := map[string][]string{}
 	for _, f := range fields {
-		if vs := fieldValues(r.Header, f.name); len(vs) > 0 {
+		if vs := r.Header.Values(f.name); len(vs) > 0 {
 			given[f.name] = vs
 		}
 	}
@@ -171,7 +171,7 @@ func (a *API) decodeHeaders(r *http.Request, ep *Endpoint) (value any, ok bool) 
 	hv := reflect.New(ep.Headers).Elem()
 	fields, _ := headerFields(ep.Headers, a.table.ClientHeader)
 	for _, f := range fields {
-		if textValue(hv, inHeader, &f, fieldValues(r.Header, f.name)) != nil {
+		if textValue(hv, inHeader, &f, r.Header.Values(f.name)) != nil {
 			return nil, false
 		}
 	}

@@ -6,12 +6,13 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"net/textproto"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/go/httpwire/internal/field"
 )
 
 const (
@@ -104,13 +105,8 @@ func (w *wireWriter) produce(r *http.Request) {
 	w.whole = w.ep.Kind == Redirect || w.ep.SetsCredential
 }
 
-// committedHeaders are the fields the writer owns, by canonical key.
-var committedHeaders = []string{headerWireVersion, http.CanonicalHeaderKey(httpserver.HeaderRequestID), headerAccountHint, "Cache-Control"}
-
-// framingFields frame an answer's body, so no trailer carries one (RFC
-// 9110 section 6.5.1), and net/http's client refuses an answer that
-// declares one as a trailer.
-var framingFields = []string{headerContentLength, headerTransferEncoding}
+// committedHeaders are the fields the writer owns.
+var committedHeaders = []string{headerWireVersion, httpserver.HeaderRequestID, headerAccountHint, "Cache-Control"}
 
 func (w *wireWriter) Header() http.Header { return w.w.Header() }
 
@@ -129,13 +125,17 @@ func (w *wireWriter) WriteHeader(code int) {
 	}
 }
 
-// take fixes the answer's framing at its final status: a held answer's
-// header is copied, so later edits change nothing that goes out.
+// take fixes the answer's framing at its final status: every spelling of
+// each field the handler or a wrapper set is merged into its canonical key,
+// before the ETag check, the length and net/http's own Content-Type check
+// read it, and a held answer's header is copied, so later edits change
+// nothing that goes out.
 func (w *wireWriter) take(code int) {
 	w.status = code
 	h := w.w.Header()
-	if w.position != "" && code/100 == 2 {
-		setField(h, headerFeedPosition, w.position)
+	field.Canonicalize(h)
+	if w.feed() {
+		h.Set(headerFeedPosition, w.position)
 	}
 	if w.own {
 		w.checkStatus(code)
@@ -153,22 +153,24 @@ func (w *wireWriter) take(code int) {
 	}
 }
 
-// oneLength is the length a held answer declares: the first Content-Length
-// under any spelling, digits alone within 63 bits as net/http's client
-// reads one (RFC 9110 section 8.6), which it leaves as the one
-// Content-Length, under the canonical key. Any other is cleared, so the
-// answer carries no length the writer does not hold the producer to.
+// oneLength is the length a held answer declares, read from h, canonical,
+// as net/http's client reads one (RFC 9110 section 8.6): the first
+// Content-Length value alone, trimmed of spaces and tabs, as digits within
+// 63 bits. It leaves that length as the one Content-Length, and clears any
+// other, so the answer carries no length the writer does not hold the
+// producer to. A HEAD keeps its length unheld, and a whole answer, a 204
+// or net/http itself may set the length that goes out (send).
 func oneLength(h http.Header) (int64, bool) {
-	vs := fieldValues(h, headerContentLength)
+	vs := h[headerContentLength]
 	if len(vs) == 0 {
 		return 0, false
 	}
-	n, err := strconv.ParseUint(vs[0], 10, 63)
+	n, err := strconv.ParseUint(textproto.TrimString(vs[0]), 10, 63)
 	if err != nil {
-		clearFields(h, []string{headerContentLength})
+		h.Del(headerContentLength)
 		return 0, false
 	}
-	setField(h, headerContentLength, strconv.FormatUint(n, 10))
+	h.Set(headerContentLength, strconv.FormatUint(n, 10))
 	return int64(n), true
 }
 
@@ -254,25 +256,25 @@ func (w *wireWriter) send() {
 		maps.Copy(h, w.committed)
 	}
 	w.stamp(h)
-	// No framing field goes out as a trailer, and a producer's
-	// Transfer-Encoding could make the answer close-delimited, whose abort
-	// reads as a clean end; net/http chunks it instead.
-	withdrawTrailers(h, framingFields)
-	deleteField(h, headerTransferEncoding)
+	// A producer's Transfer-Encoding could make the answer close-delimited,
+	// whose abort reads as a clean end; net/http chunks it instead.
+	h.Del(headerTransferEncoding)
 	switch {
 	case w.status == http.StatusNoContent:
 		// RFC 9110 section 8.6: a 204 carries no Content-Length.
-		deleteField(h, headerContentLength)
+		h.Del(headerContentLength)
 	case w.whole && !w.head && bodyAllowed(w.status):
-		setField(h, headerContentLength, strconv.Itoa(w.held.Len()+len(w.last)))
+		h.Set(headerContentLength, strconv.Itoa(w.held.Len()+len(w.last)))
 	}
 	w.w.WriteHeader(w.status)
 }
 
-// stamp sets the owned fields after clearFields removed every spelling a
-// handler or a writer before it set.
+// stamp sets the owned fields in h, which take canonicalized, after own
+// withdrew every trailer of them, of a stamped Feed-Position and of a
+// framing field.
 func (w *wireWriter) stamp(h http.Header) {
-	clearFields(h, committedHeaders)
+	own(h, w.untrailed()...)
+	h.Del(headerAccountHint)
 	h.Set(headerWireVersion, w.version)
 	h.Set(httpserver.HeaderRequestID, w.id)
 	hint, ok := w.hint.current()
@@ -342,20 +344,29 @@ func (w *wireWriter) complete() bool {
 }
 
 // end runs once the API's handler returned: it sends the 200 net/http
-// would for an answer with no final status, and drops an owned or framing
-// field set as a trailer after the headers went out.
+// would for an answer with no final status, merges the spellings of each
+// trailer set after the headers went out, and drops one of an owned field,
+// of a stamped Feed-Position or of a framing field.
 func (w *wireWriter) end() {
 	if w.status == 0 {
 		w.WriteHeader(http.StatusOK)
 	}
 	h := w.w.Header()
-	for k := range h {
-		if name, trailer := strings.CutPrefix(k, http.TrailerPrefix); trailer {
-			if name = http.CanonicalHeaderKey(name); slices.Contains(committedHeaders, name) || slices.Contains(framingFields, name) {
-				delete(h, k)
-			}
-		}
+	field.Canonicalize(h)
+	field.Untrail(h, w.untrailed()...)
+}
+
+// feed reports whether the answer carries the row's Feed-Position: a
+// Changes row's success.
+func (w *wireWriter) feed() bool { return w.position != "" && w.status/100 == 2 }
+
+// untrailed are the fields besides the framing ones that no trailer of
+// the answer carries: the owned fields, and Feed-Position when stamped.
+func (w *wireWriter) untrailed() []string {
+	if w.feed() {
+		return append(slices.Clip(committedHeaders), headerFeedPosition)
 	}
+	return committedHeaders
 }
 
 // replace answers e in place of the row's answer, from the header the row
@@ -392,9 +403,9 @@ func (w *wireWriter) conditionalProblem(code int) string {
 	switch {
 	case code == http.StatusNotModified && !w.ep.Conditional:
 		return "a 304 on a row that is not Conditional"
-	case code == http.StatusNotModified && !fieldGiven(w.r.Header, headerIfNoneMatch):
+	case code == http.StatusNotModified && !field.Given(w.r.Header, headerIfNoneMatch):
 		return "a 304 to a request with no If-None-Match"
-	case code == http.StatusOK && w.ep.Conditional && fieldValue(w.Header(), "ETag") == "":
+	case code == http.StatusOK && w.ep.Conditional && w.Header().Get("ETag") == "":
 		return "a 200 with no ETag"
 	}
 	return ""

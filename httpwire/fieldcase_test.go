@@ -58,7 +58,8 @@ func aliasing(h http.Handler, fields ...string) http.Handler {
 // writer: a JSON answer's Content-Type, X-Content-Type-Options, Location
 // and ETag; a kept answer's, on its first answer and its replay, with its
 // Content-Length; a kept refusal's Retry-After; and the Allow, Upgrade and
-// Connection of the refusals the binder writes itself.
+// Connection of the refusals the binder writes itself. An
+// X-Content-Type-Options the app set is the app's, every spelling merged.
 func TestAnAnswerSendsEachFieldItSetsOnce(t *testing.T) {
 	jsonFields := []string{"Content-Type", "X-Content-Type-Options", "Location", "ETag"}
 	check := func(t *testing.T, what string, rec *httptest.ResponseRecorder, status int, fields ...string) {
@@ -95,10 +96,11 @@ func TestAnAnswerSendsEachFieldItSetsOnce(t *testing.T) {
 			h["Trailer"] = []string{"X-Content-Type-Options, X-Other"}
 			api.ServeHTTP(w, r)
 		}))
-		check(t, "a JSON answer", rec, http.StatusCreated, "X-Content-Type-Options")
 		res := rec.Result()
-		if got := res.Header["X-Content-Type-Options"]; !slices.Equal(got, []string{"NOSNIFF"}) || !slices.Equal(res.Header["Trailer"], []string{"X-Other"}) {
-			t.Errorf("sent X-Content-Type-Options %q and Trailer %q, want the app's NOSNIFF and X-Other", got, res.Header["Trailer"])
+		if got := res.Header["X-Content-Type-Options"]; rec.Code != http.StatusCreated || !slices.Equal(keysNaming(res.Header, "X-Content-Type-Options"), []string{"X-Content-Type-Options"}) ||
+			!slices.Equal(got, []string{"NOSNIFF", "stale"}) || !slices.Equal(res.Header["Trailer"], []string{"X-Other"}) {
+			t.Errorf("answered %d with X-Content-Type-Options %q under %q and Trailer %q, want 201 with the app's two values under the canonical key alone and X-Other",
+				rec.Code, got, keysNaming(res.Header, "X-Content-Type-Options"), res.Header["Trailer"])
 		}
 	})
 	t.Run("a kept answer", func(t *testing.T) {
@@ -299,6 +301,13 @@ func wireRequest(t *testing.T, srv *httptest.Server, method, path string) *http.
 // field lines as they cross the connection.
 func onTheWire(t *testing.T, srv *httptest.Server, r *http.Request) string {
 	t.Helper()
+	head, _, _ := strings.Cut(rawAnswer(t, srv, r), "\r\n\r\n")
+	return head
+}
+
+// rawAnswer is all srv sends r, as it crosses the connection.
+func rawAnswer(t *testing.T, srv *httptest.Server, r *http.Request) string {
+	t.Helper()
 	conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", srv.Listener.Addr().String())
 	if err != nil {
 		t.Fatal(err)
@@ -315,8 +324,7 @@ func onTheWire(t *testing.T, srv *httptest.Server, r *http.Request) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	head, _, _ := strings.Cut(string(b), "\r\n\r\n")
-	return head
+	return string(b)
 }
 
 // wireFields is the value of each line of head naming the field name.

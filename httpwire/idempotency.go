@@ -174,7 +174,7 @@ func (o IdempotencyOptions) limits() (l idemLimits, problems []string) {
 // section 2.1) of 22 to 255 base64url characters (section 5, so a key is
 // long enough to be unique), and refused on every other row.
 func idempotencyKeyOf(r *http.Request, ep *Endpoint) (string, *Error) {
-	vs, sent := fieldValues(r.Header, headerIdempotencyKey), fieldSent(r.Header, headerIdempotencyKey)
+	vs, sent := r.Header[headerIdempotencyKey]
 	switch {
 	case !ep.Keyed && sent:
 		return "", &Error{Code: CodeIdempotencyKeyUnsupported, Message: "this endpoint takes no Idempotency-Key"}
