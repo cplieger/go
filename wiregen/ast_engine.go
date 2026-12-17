@@ -34,8 +34,10 @@ type typeInfo struct {
 	Name   string
 	Doc    string
 	Fields []fieldInfo
-	// InRefusals are why encoding/json cannot decode the type itself, which
-	// refuse it wherever a request reaches it.
+	// InRefusals are why the generator refuses the type itself wherever a
+	// request reaches it: the client sends the form encoding/json writes,
+	// and the type's reader need not read that form back (a policy, since
+	// such a reader may happen to).
 	InRefusals []string
 }
 
@@ -66,8 +68,9 @@ type fieldInfo struct {
 	// RefName its TS name.
 	Ref     Type
 	RefName string
-	// InRefusals are why encoding/json cannot decode this field, which
-	// refuse it only in a type a request carries.
+	// InRefusals are why the generator refuses this field only in a type a
+	// request carries: its type's reader need not read the form the
+	// client sends, the one encoding/json writes.
 	InRefusals []string
 	// Ptrs counts the pointer levels above the value, each of which can be
 	// nil. presence.go derives every null and absence rule from it.
@@ -224,9 +227,9 @@ func (e *astEngine) resolvePending() error {
 	return nil
 }
 
-// refuseUndecodable refuses each field encoding/json cannot decode in a type
-// a request carries: an endpoint's Request, Params or Query type, or one they
-// reach.
+// refuseUndecodable refuses each field whose written form its reader need
+// not read back (InRefusals) in a type a request carries: an endpoint's
+// Request, Params or Query type, or one they reach.
 func (e *astEngine) refuseUndecodable() {
 	used := map[Type]map[direction]bool{}
 	for i := range e.gen.endpoints {
@@ -275,9 +278,9 @@ func (e *astEngine) usedDirections() map[Type]map[direction]bool {
 	return used
 }
 
-// inRefusals lists why encoding/json cannot decode ti, each prefixed with
-// the field's path under name, or name alone for the type itself or a named
-// map's value.
+// inRefusals lists why the generator refuses ti in a request, each
+// prefixed with the field's path under name, or name alone for the type
+// itself or a named map's value.
 func (ti *typeInfo) inRefusals(name string) []string {
 	out := make([]string, 0, len(ti.InRefusals))
 	for _, why := range ti.InRefusals {
@@ -1378,7 +1381,7 @@ func (e *astEngine) applyBounds(t *types.Named, fullName string, fi *fieldInfo) 
 	}
 }
 
-// needDecoder records an InRefusal when encoding/json reads t in another
+// needDecoder records an InRefusal when encoding/json may read t in another
 // form than the one it writes, which the client plans and sends: a
 // marshaler's output needs the unmarshaler of its own kind on *t
 // (json.Unmarshaler or json/v2's UnmarshalerFrom for JSON,
@@ -1404,13 +1407,15 @@ func (fi *fieldInfo) needDecoder(t types.Type) {
 			fi.InRefusals = append(fi.InRefusals, why)
 		}
 	case codecPtrText:
-		// A pointer-receiver MarshalText is refused before a decoder is needed.
+		// A pointer-receiver AppendText or MarshalText is refused before a
+		// decoder is needed.
 	}
 }
 
-// plainReadRefusal explains why encoding/json cannot read back a type it
-// writes in its plain shape, or returns "": a JSON reader need not read that
-// shape, and a pointer UnmarshalText with no JSON reader is called only for
+// plainReadRefusal explains why the generator refuses, in a request, a type
+// encoding/json writes in its plain shape, or returns "": a JSON reader need
+// not read that shape, and a pointer UnmarshalText with no JSON reader is
+// called only for
 // a JSON string, which for a type that is not a string holds base64 or
 // decimal text the method need not read, if the type writes one at all.
 func plainReadRefusal(t types.Type) string {

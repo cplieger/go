@@ -62,8 +62,10 @@ func init() {
 	}
 }
 
-// answerRefusals is what the answer check refuses in body, an answer of
-// type t: JSON encoding/json does not write, else what its walk refuses.
+// answerRefusals is what the answer check refuses in body, a non-empty
+// answer of type t (wirelink.Answer words an empty one itself): a body that
+// is not one strict JSON value (wireJSON), a member named twice included,
+// which encoding/json can write, else what its walk refuses.
 func answerRefusals(t reflect.Type, body []byte) []errcode.Field {
 	if f := wireJSON(body, t); f != nil {
 		return []errcode.Field{*f}

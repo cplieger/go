@@ -742,7 +742,10 @@ func (w *boundWalk) value(t reflect.Type, path string) {
 	if kind == 'n' && t.Kind() == reflect.Pointer {
 		// encoding/json writes a nil pointer as null and reads null into
 		// one as nil, holding nothing it points to, so no rule of that
-		// type applies: not its reader, nor a Count's least items.
+		// type is walked: not its reader, nor a Count's least items. A
+		// member's Refusal, registered before (register), still names
+		// the code of a refusal met at its path, such as a request's
+		// omit-only null.
 		w.skip()
 		return
 	}
