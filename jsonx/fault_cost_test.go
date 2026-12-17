@@ -28,7 +28,9 @@ type faultCostPair struct {
 // only where the program writes it
 // (github.com/cplieger/deadset-go docs/encoding-reflection.md).
 var (
-	_ = faultCostDoc{Leaves: nil, Records: nil, Next: nil, V: 0}
+	_ = faultCostDoc{Leaves: nil, Records: map[string]struct {
+		N int `json:"n"`
+	}{"": {N: 0}}, Next: nil, V: 0}
 	_ = faultCostPair{Next: nil, Values: nil}
 )
 

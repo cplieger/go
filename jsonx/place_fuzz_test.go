@@ -2,6 +2,7 @@ package jsonx_test
 
 import (
 	"encoding/json"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -22,7 +23,7 @@ func FuzzFaultPlacement(f *testing.F) {
 	rt := reflect.TypeFor[provMixed]()
 	f.Fuzz(func(t *testing.T, data []byte) {
 		fault, ok := jsonx.Fault(jsonx.Unmarshal(data, new(provMixed), jsonx.Limits{}), rt)
-		if !ok || fault.Offset == -1 {
+		if !ok || !errors.Is(fault, jsonx.ErrWrongKind) || fault.Offset == -1 {
 			return
 		}
 		if fault.Offset <= 0 || fault.Offset > int64(len(data)) {

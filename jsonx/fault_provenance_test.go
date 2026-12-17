@@ -1,6 +1,7 @@
 package jsonx_test
 
 import (
+	"encoding"
 	"encoding/json"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
@@ -126,6 +127,33 @@ type (
 )
 
 func (k *provKey) UnmarshalText(b []byte) error { *k = provKey(b); return nil }
+
+// The literals write every field and the assertions name every decode
+// method: deadset keeps a field reflection reads only where the program
+// writes it, and a method only where it can see a caller
+// (github.com/cplieger/deadset-go docs/encoding-reflection.md).
+var (
+	_ encoding.TextUnmarshaler = (*provKey)(nil)
+	_ json.Unmarshaler         = (*provCounts)(nil)
+	_ json.Unmarshaler         = (*provBlob)(nil)
+	_ json.Unmarshaler         = (*provFloat)(nil)
+	_ json.Unmarshaler         = (*provNamedN)(nil)
+
+	_ = provIntLists{M: nil}
+	_ = provBeside{Counts: nil, Own: provCounts{Counts: nil}}
+	_ = provMember{Own: provInner{N: 0}, N: 0}
+	_ = provBlobs{Blob: nil, Own: provBlob{Blob: nil}}
+	_ = provAny{A: nil, Own: provFloat{A: 0}}
+	_ = provByName{M: map[string]provNamedN{"": {V: provPlainN{N: 0}}}}
+	_ = provPlainDoc{At: time.Time{}, Items: nil}
+	_ = provMixed{Any: nil, At: nil, Raw: nil, Str: nil, Strs: nil, Own: provInner{N: 0}, Items: nil}
+	_ = provByKey{M: map[provKey]int{"": 0}}
+	_ = provNumber{Num: ""}
+	_ = provEmbedded{N: "", X: provWrap{Own: provNamedN{V: provPlainN{N: 0}}}}
+	_ = provFolded{Ab: provNamedN{V: provPlainN{N: 0}}, AB: "", N: ""}
+	_ = provWhole{List: nil}
+	_ = provCaseIgnore{N: 0}
+)
 
 func (d *provCounts) UnmarshalJSON(b []byte) error {
 	return jsonv2.Unmarshal(b, (*struct {

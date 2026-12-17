@@ -37,9 +37,8 @@ type plan struct {
 	// skips the rest unread.
 	arrayLen int
 	array    bool
-	// vague marks a struct with a field whose json tag is not plain, by the
-	// grammar in Fault's doc; such a tag can change the field a name fills in
-	// ways the plan does not follow.
+	// vague marks a struct with a field whose json tag plainTag refuses; such
+	// a tag can change the field a name fills in ways the plan does not follow.
 	vague bool
 }
 
@@ -212,9 +211,10 @@ func readField(sf *reflect.StructField) bool {
 // plainOptions are the options a plain tag can hold, each at most once.
 var plainOptions = []string{"omitempty", "omitzero", "string"}
 
-// plainTag reports a json tag of the grammar in Fault's doc. Any other tag
-// is not plain, so a spelling the grammar does not know costs a path and
-// never names a key.
+// plainTag reports a plain json tag: "-", "-,", or a valid UTF-8 name,
+// possibly empty, with no , \ ' " or backtick, then at most one each of
+// ,omitempty ,omitzero and ,string. Any other tag is not plain, so a
+// spelling the grammar does not know costs a path and never names a key.
 func plainTag(tag string) bool {
 	if tag == "-" || tag == "-," {
 		return true

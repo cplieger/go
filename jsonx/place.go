@@ -66,43 +66,17 @@ func place(data []byte, root reflect.Type, te *json.UnmarshalTypeError) *placeme
 	w := placeWalk{
 		dec:    newTokenizer(data, false),
 		te:     te,
+		root:   root,
 		target: int64(len(data)-len(bytes.TrimLeft(data, jsonWhitespace))) + te.Offset,
 	}
 	for {
-		f := w.open()
-		if f != nil && f.object && f.name && w.dec.PeekKind() == '"' {
-			if !w.member(f) {
-				return nil
-			}
-			continue
-		}
-		tok, err := w.dec.ReadToken()
-		if err != nil {
+		done, ok := w.step()
+		switch {
+		case !ok:
 			return nil
-		}
-		switch k := tok.Kind(); k {
-		case '}', ']':
-			w.stack = w.stack[:len(w.stack)-1]
-		default:
-			dest, free := root, false
-			if f != nil {
-				dest, free = f.next, f.free || f.skip
-			}
-			if !free && dispatches(dest) || !w.check(false) {
-				return nil
-			}
-			if k == '{' || k == '[' {
-				if !w.push(dest, free, k == '{') {
-					return nil
-				}
-				continue
-			}
-		}
-		top := w.open()
-		if top == nil {
+		case done:
 			return w.at
 		}
-		top.name = top.object
 	}
 }
 
@@ -110,9 +84,54 @@ func place(data []byte, root reflect.Type, te *json.UnmarshalTypeError) *placeme
 type placeWalk struct {
 	dec    *jsontext.Decoder
 	te     *json.UnmarshalTypeError
+	root   reflect.Type
 	at     *placement
 	stack  []placeFrame
 	target int64
+}
+
+// step reads one token, false where the refusal is not proven te's, and
+// done once the top-level value has ended.
+func (w *placeWalk) step() (done, ok bool) {
+	f := w.open()
+	if f != nil && f.object && f.name && w.dec.PeekKind() == '"' {
+		return false, w.member(f)
+	}
+	tok, err := w.dec.ReadToken()
+	if err != nil {
+		return false, false
+	}
+	switch k := tok.Kind(); k {
+	case '}', ']':
+		w.stack = w.stack[:len(w.stack)-1]
+	case '{', '[':
+		return false, w.value(f) && w.push(f, k == '{')
+	default:
+		if !w.value(f) {
+			return false, false
+		}
+	}
+	top := w.open()
+	if top == nil {
+		return true, true
+	}
+	top.name = top.object
+	return false, true
+}
+
+// dest is the destination of the value about to be read in frame f, nil at
+// the top level, and whether no method can run below it.
+func (w *placeWalk) dest(f *placeFrame) (reflect.Type, bool) {
+	if f == nil {
+		return w.root, false
+	}
+	return f.next, f.free || f.skip
+}
+
+// value checks the value token just read in frame f.
+func (w *placeWalk) value(f *placeFrame) bool {
+	dest, free := w.dest(f)
+	return (free || !dispatches(dest)) && w.check(false)
 }
 
 // placeFrame is one open container. It is free when no decode below it can
@@ -154,12 +173,13 @@ func (w *placeWalk) member(f *placeFrame) bool {
 	return w.check(true)
 }
 
-// push opens a container decoded into dest. Below a free frame, a skipped
-// member, a self-contained type, the fixedDecoders included, or a container
-// dest's kind does not take, an interface's included, no decode can run a
-// method; any other frame needs a struct plan that follows every tag and a
-// map key that does not decode itself.
-func (w *placeWalk) push(dest reflect.Type, free, object bool) bool {
+// push opens the container just read in frame f. Below a free frame, a
+// skipped member, a self-contained type, the fixedDecoders included, or a
+// container its type's kind does not take, an interface's included, no
+// decode can run a method; any other frame needs a struct plan that follows
+// every tag and a map key that does not decode itself.
+func (w *placeWalk) push(f *placeFrame, object bool) bool {
+	dest, free := w.dest(f)
 	if u := pointee(dest); !free {
 		free = selfContained(u) || !takes(u.Kind(), object)
 		if !free && u.Kind() == reflect.Map && dispatches(u.Key()) {
