@@ -1,5 +1,5 @@
-github.com/cplieger/go/apptest v1.0.0-dev.16 h1:ucQ5LMzyjAnOACp15ctKdE8T0HspXNc2Iw6YRlRTzSw=
-github.com/cplieger/go/apptest v1.0.0-dev.16/go.mod h1:MCLH6Zjkz/xsQyvgfFb+zprvi8WK+tBD5W0n2FTQ5Sg=
+github.com/cplieger/go/apptest v1.0.0-dev.17 h1:6WjiSXigwYcK9lrN1LsnJPGWc7FEszY1hucl8vq4o3Y=
+github.com/cplieger/go/apptest v1.0.0-dev.17/go.mod h1:F1uYqmU7Hdd9HZg+dq4HAZmhlpKz0DcToM0WGd7M57E=
 github.com/cplieger/go/callgate v1.0.0-dev.45 h1:fFeUUs8ZiUjMyqYlzuvf28KrgW2VUwloAnGY88A+eVk=
 github.com/cplieger/go/callgate v1.0.0-dev.45/go.mod h1:qWn3hXwKiJlvp+1qjP/Ja9qOzSeiVNMjm3bzYsQ5O5I=
 github.com/cplieger/go/errcode v1.0.0-dev.7 h1:/nhIvtRO7/Zz/hk/9Gx6+gfNIBbUJWJAyIhVTZwxsCQ=
