@@ -255,27 +255,32 @@ func (l *listCursor) seal(dir direction, pos []byte) (string, error) {
 }
 
 // OpenCursor answers the position and direction of the cursor the request
-// sent: nil and false on the first page. A List handler calls it once per
-// request, before it reads the page; a second call answers an error. The
-// binder opens the cursor before the handler runs, so a cursor that does
-// not open answers cursor_invalid without reaching the handler, and
-// OpenCursor answers what Position and Backward hold. It takes only a nil
-// or empty bind: any other answers an error, which the handler returns as
-// internal_error. An error on a row that is not a List row too.
+// sent, nil and false on the first page, in a slice of its own. A List
+// handler calls it once per request, before it reads the page: any later
+// call answers an error, whatever the first answered. In this tag the
+// binder still opens the cursor before the handler runs: a cursor that does
+// not open answers cursor_invalid, and a Sealer holding no key
+// sealing_key_unavailable (WithSealer), without reaching the handler, and
+// Position and Backward still hold what OpenCursor answers, for a handler
+// that reads them. It takes only a nil or empty bind: any other answers an
+// error, as does a call on a row that is not a List row, and the handler
+// returns either as internal_error.
 func (c Call[P, Q, B, H]) OpenCursor(bind []byte) (pos []byte, backward bool, err error) {
 	return c.list.open(bind)
 }
 
+// open claims the request's one open before it checks bind, so a refused
+// bind spends it too.
 func (l *listCursor) open(bind []byte) ([]byte, bool, error) {
 	switch {
 	case l == nil:
 		return nil, false, errOpenNotList
-	case len(bind) > 0:
-		return nil, false, errOpenBind
 	case !l.opened.CompareAndSwap(false, true):
 		return nil, false, errOpenTwice
+	case len(bind) > 0:
+		return nil, false, errOpenBind
 	}
-	return l.position, l.backward, nil
+	return slices.Clone(l.position), l.backward, nil
 }
 
 // SealNext answers the next_cursor resuming after pos, the page's last

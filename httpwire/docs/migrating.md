@@ -6,8 +6,8 @@ This page lists, newest first, the steps each change to httpwire asks of you. To
 
 ### Source
 
-1. httpwire adds `Call.OpenCursor(bind []byte) (pos []byte, backward bool, err error)`. A List handler calls it once per request, before it reads the page, and reads the cursor's position and direction from it in place of `Call.Position` and `Call.Backward`, which still hold the same values. A second call in one request, and a call on a row that is not a List row, answers an error.
-2. This tag takes only a nil or empty bind; any other answers an error, which the handler returns as `internal_error`. Pass `nil`. The binder still opens the cursor before the handler, so a cursor that does not open answers `cursor_invalid` without reaching it.
+1. httpwire adds `Call.OpenCursor(bind []byte) (pos []byte, backward bool, err error)`. A List handler calls it once per request, before it reads the page, and reads the cursor's position and direction from it in place of `Call.Position` and `Call.Backward`. Those fields still hold the same values in this tag, so a handler that reads them keeps working until it moves. Any second call in one request, and a call on a row that is not a List row, answers an error.
+2. This tag takes only a nil or empty bind; any other answers an error, which the handler returns as `internal_error`, and spends the request's one call. Pass `nil`. The binder still opens the cursor before the handler: a cursor that does not open answers `cursor_invalid`, and a `Sealer` holding no key answers `sealing_key_unavailable`, without reaching it.
 3. The change that seals a cursor under a bind removes `Position` and `Backward`, and then a sent cursor whose handler never calls `OpenCursor` answers `internal_error`. Move every List handler to `OpenCursor(nil)` now, before any early answer, such as an empty page, so it opens the cursor on every path.
 
 ## A scheme for an admission the request does not carry

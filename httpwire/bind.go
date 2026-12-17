@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"reflect"
+	"slices"
 )
 
 // Call is what a bound handler receives: the request's decoded parts.
@@ -188,7 +189,7 @@ func Bind[P, Q, B, H, R any](name string, h Handler[P, Q, B, H, R]) Binding {
 		c.Upload, c.UploadType = d.upload, d.uploadType
 		c.Limit, c.list = d.limit, d.list
 		if d.list != nil {
-			c.Position, c.Backward = d.list.position, d.list.backward
+			c.Position, c.Backward = slices.Clone(d.list.position), d.list.backward
 		}
 		r, err := h(ctx, c)
 		if s, ok := any(r).(statusAnswer); ok && isStatus {
