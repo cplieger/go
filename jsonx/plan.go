@@ -150,12 +150,7 @@ var (
 // decodesItself reports a type whose own method decodes it, through a
 // pointer or not, so its handling of names is its own.
 func decodesItself(t reflect.Type) bool {
-	for _, i := range []reflect.Type{unmarshalerType, unmarshalerFromType, textUnmarshalerType} {
-		if t.Implements(i) || reflect.PointerTo(t).Implements(i) {
-			return true
-		}
-	}
-	return false
+	return implementsAny(t, []reflect.Type{unmarshalerType, unmarshalerFromType, textUnmarshalerType})
 }
 
 // structPlan maps a struct's field names, promoted ones included, to their
@@ -202,10 +197,43 @@ func unfollowedTags(t reflect.Type) bool {
 }
 
 // readField reports a field json.Unmarshal reads: one not tagged "-" that is
-// exported or embeds a struct. It never reads any other unexported field,
-// whatever its tag.
+// exported or embeds a struct. Of an unexported embedded struct a tag names,
+// it reads none whose type has a method a decoder or encoder would call, or
+// IsZero under omitzero, since Go cannot call it there.
 func readField(sf *reflect.StructField) bool {
-	return sf.Tag.Get("json") != "-" && (sf.IsExported() || embedsStruct(sf))
+	tag := sf.Tag.Get("json")
+	switch {
+	case tag == "-" || !sf.IsExported() && !embedsStruct(sf):
+		return false
+	case sf.IsExported():
+		return true
+	}
+	if _, named := tagName(tag); !named {
+		return true
+	}
+	t := pointee(sf.Type)
+	_, opts, _ := strings.Cut(tag, ",")
+	omitzero := slices.Contains(strings.Split(opts, ","), "omitzero")
+	return !implementsAny(t, codecTypes) && (!omitzero || !implementsAny(t, []reflect.Type{isZeroerType}))
+}
+
+// codecTypes are the methods encoding/json calls on a value instead of
+// walking its fields.
+var codecTypes = []reflect.Type{
+	reflect.TypeFor[json.Marshaler](), reflect.TypeFor[jsonv2.MarshalerTo](), reflect.TypeFor[encoding.TextAppender](),
+	reflect.TypeFor[encoding.TextMarshaler](), unmarshalerType, unmarshalerFromType, textUnmarshalerType,
+}
+
+var isZeroerType = reflect.TypeFor[interface{ IsZero() bool }]()
+
+// implementsAny reports whether t or *t implements one of ifaces.
+func implementsAny(t reflect.Type, ifaces []reflect.Type) bool {
+	for _, i := range ifaces {
+		if t.Implements(i) || reflect.PointerTo(t).Implements(i) {
+			return true
+		}
+	}
+	return false
 }
 
 // plainOptions are the options a plain tag can hold, each at most once.
@@ -307,7 +335,7 @@ func (e embed) addFields(names map[string]fieldName, next []embed, visited map[r
 			next = e.descend(ft, unfillable, next, visited)
 			continue
 		}
-		if sf.IsExported() || embeds {
+		if readField(&sf) {
 			e.addField(names, name, named, sf.Type)
 		}
 	}

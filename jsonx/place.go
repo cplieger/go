@@ -11,8 +11,8 @@ import (
 
 // decodeError is a refusal from Unmarshal's decode. It reads and unwraps as
 // the decoder's own error; root is the type decoded into and at, nil unless
-// place proved it, where in the document the refusal lies. Every field is
-// behind a pointer or an interface, so fmt's %#v prints no document text.
+// place proved it, where in the document the refusal lies. root and at are
+// behind pointers, so fmt's %#v adds no document text to the error's own.
 type decodeError struct {
 	err  error
 	root reflect.Type
@@ -101,6 +101,9 @@ func (w *placeWalk) step() (done, ok bool) {
 	if err != nil {
 		return false, false
 	}
+	if k := tok.Kind(); f != nil && !f.object && k != ']' {
+		f.index++
+	}
 	switch k := tok.Kind(); k {
 	case '}', ']':
 		w.stack = w.stack[:len(w.stack)-1]
@@ -119,13 +122,14 @@ func (w *placeWalk) step() (done, ok bool) {
 	return false, true
 }
 
-// dest is the destination of the value about to be read in frame f, nil at
-// the top level, and whether no method can run below it.
+// dest is the destination of the value just read in frame f, nil at the
+// top level, and whether no method can run below it: an element past a Go
+// array's length is skipped unread.
 func (w *placeWalk) dest(f *placeFrame) (reflect.Type, bool) {
 	if f == nil {
 		return w.root, false
 	}
-	return f.next, f.free || f.skip
+	return f.next, f.free || f.skip || f.plan.array && f.index > f.plan.arrayLen
 }
 
 // value checks the value token just read in frame f.
@@ -138,8 +142,10 @@ func (w *placeWalk) value(f *placeFrame) bool {
 // run a method other than a fixedDecoders one, and skip marks a member the
 // decoder skips.
 type placeFrame struct {
-	plan                     *plan
-	next                     reflect.Type
+	plan *plan
+	next reflect.Type
+	// index counts an array's elements so far.
+	index                    int
 	free, skip, object, name bool
 }
 

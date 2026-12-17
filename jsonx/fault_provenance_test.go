@@ -119,6 +119,30 @@ type (
 	provWhole struct {
 		List []provInner `json:"list"`
 	}
+	// Go drops provDropped's tagged embed, whose type has a method it
+	// cannot call on an unexported field, so "own" fills the promoted
+	// ProvOwn.Own, which the embed would hide.
+	provHidden struct{ N int }
+	ProvOwn    struct {
+		Own provNamedN `json:"own"`
+	}
+	provDropped struct {
+		provHidden `json:"own"`
+		ProvOwn
+		N string `json:"n"`
+	}
+	// provArr's array has no room, so its elements are skipped unread.
+	provArr struct {
+		Arr   [0]provInner `json:"arr"`
+		Items []provPlainN `json:"items"`
+	}
+	// provWrapsV2 wraps a v2 semantic error whose pointer is relative to its
+	// own value.
+	provWrapsV2 struct{ N int }
+	provOuterV2 struct {
+		N   int         `json:"n"`
+		Own provWrapsV2 `json:"own"`
+	}
 	// provCaseIgnore's tag is not plain, and nothing it holds decodes
 	// itself.
 	provCaseIgnore struct {
@@ -127,6 +151,17 @@ type (
 )
 
 func (k *provKey) UnmarshalText(b []byte) error { *k = provKey(b); return nil }
+
+func (provHidden) MarshalJSON() ([]byte, error) { return []byte(`{}`), nil }
+
+func (d *provWrapsV2) UnmarshalJSON(b []byte) error {
+	if err := jsonv2.Unmarshal(b, (*struct {
+		N int `json:"n"`
+	})(d)); err != nil {
+		return fmt.Errorf("own: %w", err)
+	}
+	return nil
+}
 
 // The literals write every field and the assertions name every decode
 // method: deadset keeps a field reflection reads only where the program
@@ -138,6 +173,12 @@ var (
 	_ json.Unmarshaler         = (*provBlob)(nil)
 	_ json.Unmarshaler         = (*provFloat)(nil)
 	_ json.Unmarshaler         = (*provNamedN)(nil)
+	_ json.Unmarshaler         = (*provWrapsV2)(nil)
+	_ json.Marshaler           = provHidden{}
+	_                          = provDropped{provHidden: provHidden{N: 0}, ProvOwn: ProvOwn{}, N: ""}
+	_                          = ProvOwn{Own: provNamedN{V: provPlainN{N: 0}}}
+	_                          = provArr{Arr: [0]provInner{}, Items: nil}
+	_                          = provOuterV2{N: 0, Own: provWrapsV2{N: 0}}
 
 	_ = provIntLists{M: nil}
 	_ = provBeside{Counts: nil, Own: provCounts{Counts: nil}}
@@ -226,6 +267,9 @@ func TestFaultProvenance(t *testing.T) {
 		{name: "a first element reports where it starts", doc: `{"strs":[5]}`, dst: func() any { return new(provMixed) }, offset: unplaced},
 		{name: "a tag the plan does not follow, nothing decoding itself", doc: `{"n":"x"}`, dst: func() any { return new(provCaseIgnore) }, offset: 8},
 		{name: "a scalar into a type decoding itself", doc: `{"own":5}`, dst: func() any { return new(provAny) }, offset: unplaced},
+		{name: "a tagged embed Go drops", doc: `{"n":"x","own":{"n":"x"}}`, dst: func() any { return new(provDropped) }, offset: unplaced},
+		{name: "array elements past its length", doc: `{"arr":[{"n":1}],"items":[{"n":"x"}]}`, dst: func() any { return new(provArr) }, path: "items[0].n", named: "items[0].n", offset: 34},
+		{name: "a method wrapping a v2 error", doc: `{"own":{"n":"x"}}`, dst: func() any { return new(provOuterV2) }, offset: unplaced},
 		{name: "json.Number names no token", doc: `{"num":"nope"}`, dst: func() any { return new(provNumber) }, offset: unplaced},
 	}
 	for _, c := range cases {

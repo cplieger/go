@@ -61,3 +61,28 @@ func TestFaultLeafKeyProperty(t *testing.T) {
 		}
 	})
 }
+
+// TestFaultPlacedKeyProperty decodes a refusal under a map key drawn from
+// dots, digits, a member's name and the characters a pointer escapes:
+// jsonx.Unmarshal places it, so the path hands the hook the whole key and
+// the offset is the byte after the refused token.
+func TestFaultPlacedKeyProperty(t *testing.T) {
+	rt := reflect.TypeFor[provProfiles]()
+	rapid.Check(t, func(t *rapid.T) {
+		key := rapid.StringMatching(`[an0-9./~"\\ ]{1,8}`).Draw(t, "key")
+		doc, err := json.Marshal(map[string]map[string]map[string]string{"profiles": {key: {"mounts": "x"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, ok := jsonx.Fault(jsonx.Unmarshal(doc, new(provProfiles), jsonx.Limits{}), rt)
+		if !ok {
+			t.Fatal("Fault = false")
+		}
+		if got := f.Path(nameKey); got != "profiles["+key+"].mounts" {
+			t.Fatalf("Path = %q, want profiles[%s].mounts", got, key)
+		}
+		if want := int64(len(doc) - len(`}}}`)); f.Offset != want {
+			t.Fatalf("Offset = %d, want %d", f.Offset, want)
+		}
+	})
+}
