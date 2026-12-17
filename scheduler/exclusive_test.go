@@ -970,6 +970,27 @@ func TestExclusivePanicReleasesLock(t *testing.T) {
 		}
 		wantFreeWith(t, dir, 1)
 	})
+	t.Run("job with nothing queued", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		e := NewExclusive(dir, WithLogger(silentLogger()))
+		if v := recovered(func() { _, _ = e.Run(func() error { panic("job") }) }); v != "job" {
+			t.Errorf("recovered %v, want the job's panic", v)
+		}
+		wantFreeWith(t, dir, 0)
+	})
+	t.Run("nil job", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, ExclusiveQueueName), []byte("2\n"), 0o600); err != nil {
+			t.Fatalf("seeding the counter: %v", err)
+		}
+		e := NewExclusive(dir, WithLogger(silentLogger()))
+		if v, _ := recovered(func() { _, _ = e.Run(nil) }).(string); !strings.Contains(v, "nil job") {
+			t.Errorf("recovered %q, want the nil-job panic", v)
+		}
+		wantFreeWith(t, dir, 2)
+	})
 	t.Run("log handler at the stale clear", func(t *testing.T) {
 		t.Parallel()
 		dir := t.TempDir()
@@ -1096,18 +1117,19 @@ func TestExclusiveReleasesBeforeItsDeferralLine(t *testing.T) {
 			return
 		}
 		sent = true
-		res := make(chan Outcome, 1)
+		type result struct {
+			err error
+			out Outcome
+		}
+		res := make(chan result, 1)
 		go func() {
 			out, err := requester.Run(func() error { return nil })
-			if err != nil {
-				t.Errorf("request from the deferral line: %v", err)
-			}
-			res <- out
+			res <- result{err: err, out: out}
 		}()
 		select {
-		case out := <-res:
-			if out != OutcomeRan {
-				t.Errorf("request from the deferral line = %s, want ran (the lock was still held)", out)
+		case r := <-res:
+			if r.err != nil || r.out != OutcomeRan {
+				t.Errorf("request from the deferral line = (%s, %v), want (ran, nil); the lock was still held", r.out, r.err)
 			}
 		case <-time.After(5 * time.Second):
 			t.Error("request from the deferral line did not return: the line was logged under the counter lock")

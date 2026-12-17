@@ -36,7 +36,7 @@ func TestExclusiveGateClosedDuringTheCounterWait(t *testing.T) {
 		if r := waitRun(t, res); r.err != nil || r.out != OutcomeGated {
 			t.Errorf("Run = (%s, %v), want (gated, nil)", r.out, r.err)
 		}
-		if pending, err := e.Pending(); err != nil || pending != 1 {
+		if pending, err := pendingWithin(t, e); err != nil || pending != 1 {
 			t.Errorf("Pending = (%d, %v), want (1, nil)", pending, err)
 		}
 	})
@@ -74,7 +74,7 @@ func TestExclusiveGateClosedDuringTheCounterWait(t *testing.T) {
 		if r := waitRun(t, res); r.err != nil || r.out != OutcomeRan || runs.Load() != 1 {
 			t.Errorf("Run = (%s, %v) with %d runs, want (ran, nil) with 1", r.out, r.err, runs.Load())
 		}
-		if pending, err := e.Pending(); err != nil || pending != 1 {
+		if pending, err := pendingWithin(t, e); err != nil || pending != 1 {
 			t.Errorf("Pending = (%d, %v), want (1, nil)", pending, err)
 		}
 	})
@@ -113,6 +113,28 @@ func waitRun(t *testing.T, res <-chan runResult) runResult {
 	}
 }
 
+// pendingWithin answers e.Pending, failing the test if it does not return
+// within 10 seconds, as when a regression keeps the counter's lock held.
+func pendingWithin(t *testing.T, e *Exclusive) (int, error) {
+	t.Helper()
+	type pending struct {
+		err error
+		n   int
+	}
+	res := make(chan pending, 1)
+	go func() {
+		n, err := e.Pending()
+		res <- pending{err: err, n: n}
+	}()
+	select {
+	case p := <-res:
+		return p.n, p.err
+	case <-time.After(10 * time.Second):
+		t.Fatal("Pending did not return within 10s")
+		return 0, nil
+	}
+}
+
 // seedCounter writes the queue counter in dir with content and returns its
 // path.
 func seedCounter(t *testing.T, dir, content string) string {
@@ -141,22 +163,21 @@ func lockCounter(t *testing.T, path string) *os.File {
 }
 
 // awaitCounterWaiter returns once /proc/locks lists this process blocked on
-// the flock that fixture holds. The file's device and inode come from the
-// lock line the kernel prints in fixture's own fdinfo, since stat's device
-// differs from that number on some filesystems, such as btrfs.
+// the flock that fixture holds, and ends the test when it cannot. The file's
+// device and inode come from the lock line the kernel prints in fixture's own
+// fdinfo, since stat's device differs from that number on some filesystems,
+// such as btrfs.
 func awaitCounterWaiter(t *testing.T, fixture *os.File) {
 	t.Helper()
 	file, err := flockFileID(fixture)
 	if err != nil {
-		t.Errorf("reading the fixture's flock: %v", err)
-		return
+		t.Fatalf("reading the fixture's flock: %v", err)
 	}
 	key := fmt.Sprintf(" %d %s ", os.Getpid(), file)
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
 		locks, err := os.ReadFile("/proc/locks")
 		if err != nil {
-			t.Errorf("reading /proc/locks: %v", err)
-			return
+			t.Fatalf("reading /proc/locks: %v", err)
 		}
 		for line := range strings.Lines(string(locks)) {
 			if strings.Contains(line, "-> FLOCK") && strings.Contains(line, key) {
@@ -164,7 +185,7 @@ func awaitCounterWaiter(t *testing.T, fixture *os.File) {
 			}
 		}
 	}
-	t.Error("no runner blocked on the counter's lock within 10s")
+	t.Fatal("no runner blocked on the counter's lock within 10s")
 }
 
 // flockFileID answers the major:minor:inode field of the flock f holds, as
