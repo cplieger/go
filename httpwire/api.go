@@ -195,7 +195,8 @@ func (a *API) allowed(r *http.Request) string {
 
 // CredentialNames names the credentials a browser attaches to t's requests
 // by itself: every SchemeAPIKeyCookie scheme's cookie, in table order, and
-// EveryWrite when t has a SchemeMutualTLS scheme. It reads only t's Schemes,
+// EveryWrite when t has a SchemeMutualTLS or SchemeAmbient scheme, whose
+// admission no cookie name can single out. It reads only t's Schemes,
 // so it answers the same before and after New. An app merges it with its own
 // names into httpserver's GateConfig.CredentialNames, so the gate checks
 // those writes for cross-origin.
@@ -205,7 +206,7 @@ func (t *Table) CredentialNames() httpserver.CredentialNames {
 		switch s.Kind {
 		case SchemeAPIKeyCookie:
 			n.Cookies = append(n.Cookies, s.Param)
-		case SchemeMutualTLS:
+		case SchemeMutualTLS, SchemeAmbient:
 			n.EveryWrite = true
 		default:
 		}
@@ -251,7 +252,7 @@ func (a *API) gated(ep *Endpoint, next http.Handler) http.Handler {
 
 // uncoveredCredential names the first of names that the gate that matched r
 // does not cover: a cookie by its name, else every write, which a mutual-TLS
-// scheme asks for.
+// or ambient scheme asks for.
 func uncoveredCredential(r *http.Request, names httpserver.CredentialNames) string {
 	for _, c := range names.Cookies {
 		if !httpserver.CrossOriginCovers(r, httpserver.CredentialNames{Cookies: []string{c}}) {

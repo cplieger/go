@@ -25,10 +25,11 @@ func exportWrite(header ...string) *http.Request {
 
 // The schemes each case's table holds in place of the fixture's session
 // cookie: the gate checks a write for cross-origin when a browser may
-// attach a credential by itself, a cookie or a client certificate.
+// attach a credential by itself, a cookie or a client certificate, or when
+// an ambient admission needs none.
 //
-// A mutual-TLS table keeps a bearer session for its Keyed row, which takes
-// no client certificate, and archive.export accepts both.
+// A mutual-TLS or ambient table keeps a bearer session for its Keyed row,
+// and archive.export accepts both.
 var gateTables = map[string]struct {
 	schemes []httpwire.Scheme
 	names   httpserver.CredentialNames
@@ -44,14 +45,19 @@ var gateTables = map[string]struct {
 		names:   httpserver.CredentialNames{EveryWrite: true},
 		gated:   true,
 	},
+	"an ambient table": {
+		schemes: []httpwire.Scheme{{Name: "session", Kind: httpwire.SchemeBearer}, {Name: "bypass", Kind: httpwire.SchemeAmbient}},
+		names:   httpserver.CredentialNames{EveryWrite: true},
+		gated:   true,
+	},
 	"a bearer table": {
 		schemes: []httpwire.Scheme{{Name: "session", Kind: httpwire.SchemeBearer}},
 	},
 }
 
 // CredentialNames names every cookie scheme's cookie and asks the gate to
-// check every write of a table with a mutual-TLS scheme, the same on the
-// table an app writes and on the one New serves.
+// check every write of a table with a mutual-TLS or ambient scheme, the
+// same on the table an app writes and on the one New serves.
 func TestCredentialNames(t *testing.T) {
 	for name, c := range gateTables {
 		t.Run(name, func(t *testing.T) {
@@ -71,6 +77,7 @@ func TestCredentialNames(t *testing.T) {
 			httpwire.SchemeBearer:       {},
 			httpwire.SchemeMutualTLS:    {EveryWrite: true},
 			httpwire.SchemeNone:         {},
+			httpwire.SchemeAmbient:      {EveryWrite: true},
 		} {
 			param := ""
 			if kind == httpwire.SchemeAPIKeyCookie || kind == httpwire.SchemeAPIKeyHeader {
@@ -152,6 +159,7 @@ func TestWriteNeedsAGateCoveringTheTable(t *testing.T) {
 	}{
 		"a cookie table":     {gateTables["a cookie table"].schemes, httpserver.CredentialNames{Cookies: []string{"other"}}, "credential=cookie sid"},
 		"a mutual-TLS table": {gateTables["a mutual-TLS table"].schemes, httpserver.CredentialNames{Cookies: []string{"sid"}}, "credential=every write"},
+		"an ambient table":   {gateTables["an ambient table"].schemes, httpserver.CredentialNames{Cookies: []string{"sid"}}, "credential=every write"},
 		"a two-cookie table": {twoCookies, httpserver.CredentialNames{Cookies: []string{"sid"}}, "credential=cookie dev"},
 	} {
 		t.Run(name, func(t *testing.T) {

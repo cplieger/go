@@ -911,21 +911,28 @@ func (c *tableChecker) setsCredential(ep *Endpoint, at string) {
 
 // keyedScheme refuses a Keyed row accepting anything but one scheme that
 // carries its credential in a cookie or a header, so every resend under a
-// key names the same credential kind.
+// key names the same credential kind, beside at most one SchemeAmbient
+// scheme, whose admission carries none: its guard scopes the key to the
+// principal's credential as for any other.
 func (c *tableChecker) keyedScheme(ep *Endpoint, at string) {
-	if len(ep.Access.Schemes) != 1 {
-		c.fail("%s: a Keyed row names exactly one scheme in Access.Schemes, not %d", at, len(ep.Access.Schemes))
-		return
-	}
-	for _, s := range c.t.Schemes {
-		if s.Name != ep.Access.Schemes[0] {
-			continue
+	carried, ambient := 0, 0
+	for _, name := range ep.Access.Schemes {
+		i := slices.IndexFunc(c.t.Schemes, func(s Scheme) bool { return s.Name == name })
+		if i < 0 {
+			return // rowSchemes names it
 		}
-		switch s.Kind {
+		switch s := c.t.Schemes[i]; s.Kind {
 		case SchemeAPIKeyCookie, SchemeAPIKeyHeader, SchemeBearer:
+			carried++
+		case SchemeAmbient:
+			ambient++
 		default:
 			c.fail("%s: a Keyed row's scheme %q carries its credential in a cookie or header only", at, s.Name)
+			return
 		}
+	}
+	if carried != 1 || ambient > 1 {
+		c.fail("%s: a Keyed row names exactly one cookie, header or bearer scheme in Access.Schemes, and at most one SchemeAmbient scheme beside it", at)
 	}
 }
 

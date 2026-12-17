@@ -829,11 +829,26 @@ func TestDeriveRefusesKeyedAndHeldRows(t *testing.T) {
 			Name: "files.import", Method: http.MethodPost, Path: "/files", RequestTypes: []string{"application/octet-stream"},
 			Response: reflect.TypeFor[job](), Keyed: true,
 		}), []string{`row "files.import"`, "Keyed", "RequestTypes"}},
-		"keyed two schemes":        {edit("jobs.start", func(e *httpwire.Endpoint) { e.Access.Schemes = []string{"session", "key"} }), []string{`row "jobs.start"`, "Keyed", "one scheme"}},
+		"keyed two schemes": {func(tb *httpwire.Table) {
+			tb.Schemes = append(tb.Schemes, keyScheme)
+			row(tb, "jobs.start").Access.Schemes = []string{"session", "key"}
+		}, []string{`row "jobs.start"`, "Keyed", keyedSchemes}},
 		"keyed client certificate": {keyedOn(httpwire.Scheme{Name: "cert", Kind: httpwire.SchemeMutualTLS}), []string{`row "jobs.start"`, "Keyed", "cookie or header"}},
-		"held raw":                 {edit("archive.export", func(e *httpwire.Endpoint) { e.Held = true }), []string{`row "archive.export"`, "Held"}},
+		"keyed ambient alone":      {keyedOn(bypassScheme), []string{`row "jobs.start"`, "Keyed", keyedSchemes}},
+		"keyed two ambient": {func(tb *httpwire.Table) {
+			tb.Schemes = append(tb.Schemes, bypassScheme, httpwire.Scheme{Name: "bypass2", Kind: httpwire.SchemeAmbient})
+			row(tb, "jobs.start").Access.Schemes = []string{"session", "bypass", "bypass2"}
+		}, []string{`row "jobs.start"`, "Keyed", keyedSchemes}},
+		"held raw": {edit("archive.export", func(e *httpwire.Endpoint) { e.Held = true }), []string{`row "archive.export"`, "Held"}},
 	})
 }
+
+// keyedSchemes is the part of Derive's refusal of a Keyed row's scheme
+// count that names the rule.
+const keyedSchemes = "exactly one cookie, header or bearer scheme in Access.Schemes, and at most one SchemeAmbient scheme beside it"
+
+// bypassScheme is an ambient admission, a development bypass's.
+var bypassScheme = httpwire.Scheme{Name: "bypass", Kind: httpwire.SchemeAmbient}
 
 // keyedOn offers s on the fixture table and makes it jobs.start's only
 // scheme.
@@ -853,6 +868,24 @@ func TestDeriveAcceptsAKeyedRowOnOneCookieOrHeaderScheme(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			tb := fixtureTable(t)
 			keyedOn(s)(tb)
+			if _, err := httpwire.Derive(described(tb), guardCodes); err != nil {
+				t.Errorf("Derive = %v, want nil", err)
+			}
+		})
+	}
+}
+
+// A Keyed row may name one SchemeAmbient scheme beside its cookie, header
+// or bearer one, in either order.
+func TestDeriveAcceptsAKeyedRowBesideAnAmbientScheme(t *testing.T) {
+	for name, schemes := range map[string][]string{
+		"after the cookie":  {"session", "bypass"},
+		"before the cookie": {"bypass", "session"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tb := fixtureTable(t)
+			tb.Schemes = append(tb.Schemes, bypassScheme)
+			row(tb, "jobs.start").Access.Schemes = schemes
 			if _, err := httpwire.Derive(described(tb), guardCodes); err != nil {
 				t.Errorf("Derive = %v, want nil", err)
 			}

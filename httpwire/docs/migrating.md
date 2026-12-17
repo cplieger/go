@@ -2,6 +2,20 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## A scheme for an admission the request does not carry
+
+### Source
+
+1. httpwire adds `SchemeAmbient` after `SchemeNone`, so no `SchemeKind` value moves. Declare it for an admission on nothing the request carries, on a listener a browser can reach, such as a development bypass that admits every request as one principal: list it in `Table.Schemes` with no `Param`, name it in `Access.Schemes` on each row such a request may reach, and have the guard admit that request under its name.
+2. `Table.CredentialNames()` answers `EveryWrite` for a table with a `SchemeAmbient` scheme, as for `SchemeMutualTLS`. A write row of that table lists `cross_origin_refused`, and a write that no gate covering the table's names checked answers `internal_not_run`: pass the table's names into `GateConfig.CredentialNames`, as for any table.
+3. A peer on a socket no browser can reach, such as a Unix socket or an admin link, stays `SchemeNone`, so its gate-less table answers no write `internal_not_run`.
+4. A `Keyed` row may name one `SchemeAmbient` scheme beside its one cookie, header or bearer scheme. `Derive` refuses any other count with "a Keyed row names exactly one cookie, header or bearer scheme in Access.Schemes, and at most one SchemeAmbient scheme beside it", in place of "a Keyed row names exactly one scheme in Access.Schemes, not N".
+
+### Wire
+
+1. The document leaves a `SchemeAmbient` scheme out of every row's `security` and out of `components.securitySchemes`, so no `Wire-Version` moves.
+2. On a table that declares it, the gate checks every write for cross-origin: a write that sends neither `Sec-Fetch-Site: same-origin` nor one `Origin` the gate admits, a browser's from another site or a script's, answers `cross_origin_refused` (403). A script that writes to such a listener sends `Origin` with the app's own origin.
+
 ## A listener's refusals carry the API's Wire-Version
 
 This change requires httpserver/v3 `v3.0.0-dev.52`, whose `PreRouteCodes` lists the codes the listener's gates answer before any route.

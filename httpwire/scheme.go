@@ -69,7 +69,7 @@ func schemeProblem(s Scheme) string {
 		if !isToken(s.Param) {
 			return fmt.Sprintf("Param %q is not the cookie or header name an API key travels in", s.Param)
 		}
-	case SchemeBearer, SchemeMutualTLS, SchemeNone:
+	case SchemeBearer, SchemeMutualTLS, SchemeNone, SchemeAmbient:
 		if s.Param != "" {
 			return "Param is set only on an API key scheme"
 		}

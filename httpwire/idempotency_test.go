@@ -486,6 +486,29 @@ func TestRegisterAnswers201Or200Replayed(t *testing.T) {
 	}
 }
 
+// A Keyed row naming a SchemeAmbient scheme beside its cookie one runs a
+// write the guard admits under the ambient scheme, where a row not naming
+// it answers internal_not_run, and a resend under the key replays the run.
+func TestAKeyedRowRunsUnderAnAmbientScheme(t *testing.T) {
+	kf := newKeyed(t, httpwire.IdempotencyOptions{}, func(tb *httpwire.Table) {
+		tb.Schemes = append(tb.Schemes, httpwire.Scheme{Name: "bypass", Kind: httpwire.SchemeAmbient})
+		row(tb, "users.register").Access.Schemes = []string{"session", "bypass"}
+	})
+	register := func(key string) *httptest.ResponseRecorder {
+		return kf.do(http.MethodPost, "/api/users", `{"name":"ada"}`, key, "Scheme", "bypass")
+	}
+	first := register(testKey("one"))
+	if first.Code != http.StatusCreated {
+		t.Fatalf("a write admitted under the ambient scheme answered %d %q, want 201", first.Code, first.Body)
+	}
+	if replay := register(testKey("one")); replay.Code != http.StatusCreated || replay.Body.String() != first.Body.String() || kf.runsOf("users.register") != 1 {
+		t.Errorf("its replay %d %q after %d runs, want the first run's 201 and body, one run", replay.Code, replay.Body, kf.runsOf("users.register"))
+	}
+	if quick := kf.quickJob(testKey("q"), "Scheme", "bypass"); codeOf(t, quick) != "internal_not_run" {
+		t.Errorf("a write admitted under the ambient scheme on a row not naming it answered %d %q, want internal_not_run", quick.Code, quick.Body)
+	}
+}
+
 func TestReplayWritesKeptHeadersAndFreshWireHeaders(t *testing.T) {
 	kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
 	kf.quick = func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {

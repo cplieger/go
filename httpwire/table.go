@@ -100,7 +100,8 @@ type Endpoint struct {
 	Kind   Kind
 
 	// Keyed takes an Idempotency-Key, on a JSON write with no RequestTypes
-	// naming one cookie or header scheme in Access.Schemes.
+	// naming one cookie or header scheme in Access.Schemes, beside at most
+	// one SchemeAmbient scheme.
 	Keyed   bool
 	IfMatch bool // takes If-Match naming the tag it was read at
 	// Conditional marks a Raw GET row whose 200 carries an ETag and whose
@@ -281,7 +282,7 @@ type Scheme struct {
 type SchemeKind uint8
 
 // The scheme kinds, each an OpenAPI 3.1 security scheme type (section
-// 4.8.27) but SchemeNone.
+// 4.8.27) but SchemeNone and SchemeAmbient.
 const (
 	SchemeAPIKeyCookie SchemeKind = iota + 1 // apiKey in a cookie
 	SchemeAPIKeyHeader                       // apiKey in a header
@@ -289,14 +290,22 @@ const (
 	// credential with textsafe.BearerCredential(r.Header).
 	SchemeBearer
 	SchemeMutualTLS // a client certificate
-	// SchemeNone is an admission OpenAPI has no type for, a socket peer or
-	// a token in the body, which Admit reads from the form a middleware in
-	// front of the API parsed, since Admit gets no body. Its credential
-	// travels in no header field: the binder strips only the other kinds'
-	// headers before a handler, so a guard MUST declare a header credential
-	// as SchemeAPIKeyHeader. A row accepting it alone requires no scheme
-	// in the document.
+	// SchemeNone is an admission OpenAPI has no type for, a peer on a
+	// socket no browser can reach or a token in the body, which Admit
+	// reads from the form a middleware in front of the API parsed, since
+	// Admit gets no body. Its credential travels in no header field: the
+	// binder strips only the other kinds' headers before a handler, so a
+	// guard MUST declare a header credential as SchemeAPIKeyHeader. A row
+	// accepting it alone requires no scheme in the document.
 	SchemeNone
+	// SchemeAmbient is an admission on nothing the request carries, on a
+	// listener a browser can reach, such as a development bypass that
+	// admits every request as one principal. A browser on another site can
+	// send such a write as easily as a cookie one, so CredentialNames
+	// answers EveryWrite for it and the gate checks every write of the
+	// table. The document leaves it out of every row's security: it asks
+	// nothing of the client.
+	SchemeAmbient
 )
 
 // FeedSource is one source of the change feed: a store with its own epoch
