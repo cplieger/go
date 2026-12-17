@@ -131,10 +131,28 @@ type (
 		ProvOwn
 		N string `json:"n"`
 	}
-	// provArr's array has no room, so its elements are skipped unread.
+	// Go drops the same embed through a pointer, and one whose type has
+	// IsZero under omitzero.
+	provDroppedPtr struct {
+		*provHidden `json:"own"`
+		ProvOwn
+		N string `json:"n"`
+	}
+	provZero        struct{ N int }
+	provDroppedZero struct {
+		provZero `json:"own,omitzero"`
+		ProvOwn
+		N string `json:"n"`
+	}
+	// provArr's array has no room, so its elements are skipped unread;
+	// provArrFull's last element is still filled.
 	provArr struct {
 		Arr   [0]provInner `json:"arr"`
 		Items []provPlainN `json:"items"`
+	}
+	provArrFull struct {
+		N   string        `json:"n"`
+		Arr [1]provNamedN `json:"arr"`
 	}
 	// provWrapsV2 wraps a v2 semantic error whose pointer is relative to its
 	// own value.
@@ -154,6 +172,8 @@ func (k *provKey) UnmarshalText(b []byte) error { *k = provKey(b); return nil }
 
 func (provHidden) MarshalJSON() ([]byte, error) { return []byte(`{}`), nil }
 
+func (provZero) IsZero() bool { return false }
+
 func (d *provWrapsV2) UnmarshalJSON(b []byte) error {
 	if err := jsonv2.Unmarshal(b, (*struct {
 		N int `json:"n"`
@@ -168,17 +188,21 @@ func (d *provWrapsV2) UnmarshalJSON(b []byte) error {
 // writes it, and a method only where it can see a caller
 // (github.com/cplieger/deadset-go docs/encoding-reflection.md).
 var (
-	_ encoding.TextUnmarshaler = (*provKey)(nil)
-	_ json.Unmarshaler         = (*provCounts)(nil)
-	_ json.Unmarshaler         = (*provBlob)(nil)
-	_ json.Unmarshaler         = (*provFloat)(nil)
-	_ json.Unmarshaler         = (*provNamedN)(nil)
-	_ json.Unmarshaler         = (*provWrapsV2)(nil)
-	_ json.Marshaler           = provHidden{}
-	_                          = provDropped{provHidden: provHidden{N: 0}, ProvOwn: ProvOwn{}, N: ""}
-	_                          = ProvOwn{Own: provNamedN{V: provPlainN{N: 0}}}
-	_                          = provArr{Arr: [0]provInner{}, Items: nil}
-	_                          = provOuterV2{N: 0, Own: provWrapsV2{N: 0}}
+	_ encoding.TextUnmarshaler   = (*provKey)(nil)
+	_ json.Unmarshaler           = (*provCounts)(nil)
+	_ json.Unmarshaler           = (*provBlob)(nil)
+	_ json.Unmarshaler           = (*provFloat)(nil)
+	_ json.Unmarshaler           = (*provNamedN)(nil)
+	_ json.Unmarshaler           = (*provWrapsV2)(nil)
+	_ json.Marshaler             = provHidden{}
+	_ interface{ IsZero() bool } = provZero{}
+	_                            = provDropped{provHidden: provHidden{N: 0}, ProvOwn: ProvOwn{}, N: ""}
+	_                            = provDroppedPtr{provHidden: nil, ProvOwn: ProvOwn{}, N: ""}
+	_                            = provDroppedZero{provZero: provZero{N: 0}, ProvOwn: ProvOwn{}, N: ""}
+	_                            = ProvOwn{Own: provNamedN{V: provPlainN{N: 0}}}
+	_                            = provArr{Arr: [0]provInner{}, Items: nil}
+	_                            = provArrFull{N: "", Arr: [1]provNamedN{}}
+	_                            = provOuterV2{N: 0, Own: provWrapsV2{N: 0}}
 
 	_ = provIntLists{M: nil}
 	_ = provBeside{Counts: nil, Own: provCounts{Counts: nil}}
@@ -268,7 +292,10 @@ func TestFaultProvenance(t *testing.T) {
 		{name: "a tag the plan does not follow, nothing decoding itself", doc: `{"n":"x"}`, dst: func() any { return new(provCaseIgnore) }, offset: 8},
 		{name: "a scalar into a type decoding itself", doc: `{"own":5}`, dst: func() any { return new(provAny) }, offset: unplaced},
 		{name: "a tagged embed Go drops", doc: `{"n":"x","own":{"n":"x"}}`, dst: func() any { return new(provDropped) }, offset: unplaced},
+		{name: "a tagged pointer embed Go drops", doc: `{"n":"x","own":{"n":"x"}}`, dst: func() any { return new(provDroppedPtr) }, offset: unplaced},
+		{name: "a tagged embed Go drops under omitzero", doc: `{"n":"x","own":{"n":"x"}}`, dst: func() any { return new(provDroppedZero) }, offset: unplaced},
 		{name: "array elements past its length", doc: `{"arr":[{"n":1}],"items":[{"n":"x"}]}`, dst: func() any { return new(provArr) }, path: "items[0].n", named: "items[0].n", offset: 34},
+		{name: "the last element an array fills", doc: `{"n":"x","arr":[{"n":"x"}]}`, dst: func() any { return new(provArrFull) }, offset: unplaced},
 		{name: "a method wrapping a v2 error", doc: `{"own":{"n":"x"}}`, dst: func() any { return new(provOuterV2) }, offset: unplaced},
 		{name: "json.Number names no token", doc: `{"num":"nope"}`, dst: func() any { return new(provNumber) }, offset: unplaced},
 	}

@@ -183,7 +183,7 @@ func (w *placeWalk) member(f *placeFrame) bool {
 // skipped member, a self-contained type, the fixedDecoders included, or a
 // container its type's kind does not take, an interface's included, no
 // decode can run a method; any other frame needs a struct plan that follows
-// every tag and a map key that does not decode itself.
+// every tag and a map key that decodes itself only as a fixedDecoders one.
 func (w *placeWalk) push(f *placeFrame, object bool) bool {
 	dest, free := w.dest(f)
 	if u := pointee(dest); !free {

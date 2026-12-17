@@ -199,7 +199,8 @@ func unfollowedTags(t reflect.Type) bool {
 // readField reports a field json.Unmarshal reads: one not tagged "-" that is
 // exported or embeds a struct. Of an unexported embedded struct a tag names,
 // it reads none whose type has a method a decoder or encoder would call, or
-// IsZero under omitzero, since Go cannot call it there.
+// IsZero under omitzero, since Go cannot call it there. Go takes an option by
+// its leading identifier, so "omitzero!x" is omitzero.
 func readField(sf *reflect.StructField) bool {
 	tag := sf.Tag.Get("json")
 	switch {
@@ -213,7 +214,9 @@ func readField(sf *reflect.StructField) bool {
 	}
 	t := pointee(sf.Type)
 	_, opts, _ := strings.Cut(tag, ",")
-	omitzero := slices.Contains(strings.Split(opts, ","), "omitzero")
+	omitzero := slices.ContainsFunc(strings.Split(opts, ","), func(opt string) bool {
+		return opt[:len(opt)-len(strings.TrimLeftFunc(opt, isLetterOrDigit))] == "omitzero"
+	})
 	return !implementsAny(t, codecTypes) && (!omitzero || !implementsAny(t, []reflect.Type{isZeroerType}))
 }
 
