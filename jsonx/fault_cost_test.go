@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"testing"
 )
@@ -24,8 +25,6 @@ type faultCostPair struct {
 	Values map[string]int `json:"n.n"`
 }
 
-// faultCostShapes gives, for a size n, a destination and a document
-// encoding/json refuses with a Field of about n tokens.
 var faultCostShapes = map[string]func(n int) (any, string){
 	"key under leaf values": func(n int) (any, string) {
 		return new(faultCostDoc), `{"leaves":{"` + strings.Repeat("a.", n) + `b":"x"}}`
@@ -41,8 +40,6 @@ var faultCostShapes = map[string]func(n int) (any, string){
 	},
 }
 
-// costFault decodes shape's document of size n and returns the
-// destination's type and the fault.
 func costFault(tb testing.TB, shape func(int) (any, string), n int) (reflect.Type, error) {
 	tb.Helper()
 	dst, doc := shape(n)
@@ -53,8 +50,7 @@ func costFault(tb testing.TB, shape func(int) (any, string), n int) (reflect.Typ
 	return reflect.TypeOf(dst).Elem(), err
 }
 
-// minBytesPerRun is the fewest bytes one call of f allocates over trials.
-// TotalAlloc is process-global, so a test using it stays serial.
+// TotalAlloc is process-global, so a test using minBytesPerRun stays serial.
 func minBytesPerRun(trials int, f func()) uint64 {
 	var best uint64
 	for k := range trials {
@@ -93,8 +89,17 @@ func TestFaultCostIsLinearInField(t *testing.T) {
 	}
 }
 
-// BenchmarkFaultDottedKey measures Fault on a map key of 1k, 10k and 64k
-// dots.
+// TestFaultWalkDoesNotRecurse walks a Field of 64k tokens from a document two
+// objects deep under a 4 MiB stack limit, which a walk recursing per token
+// exceeds; the runtime then aborts the test binary.
+func TestFaultWalkDoesNotRecurse(t *testing.T) {
+	dst, err := costFault(t, faultCostShapes["members beside a dotted map"], 64_000)
+	defer debug.SetMaxStack(debug.SetMaxStack(4 << 20))
+	if _, ok := Fault(err, dst); !ok {
+		t.Fatal("Fault = false")
+	}
+}
+
 func BenchmarkFaultDottedKey(b *testing.B) {
 	for _, name := range []string{"key under leaf values", "key under struct values", "members beside a dotted map"} {
 		for _, n := range []int{1_000, 10_000, 64_000} {

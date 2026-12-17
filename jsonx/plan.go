@@ -189,13 +189,19 @@ func structPlan(t reflect.Type) *plan {
 	return p
 }
 
-// unfollowedTags reports a struct t with a field whose json tag holds a case
-// or embed option.
+// unfollowedTags reports a struct t with a field json.Unmarshal fills whose
+// json tag holds a case or embed option. Each comma starts an option, named
+// by its leading identifier, as json.Unmarshal reads it.
 func unfollowedTags(t reflect.Type) bool {
 	for sf := range t.Fields() {
-		_, opts, _ := strings.Cut(sf.Tag.Get("json"), ",")
+		tag := sf.Tag.Get("json")
+		if tag == "-" || (!sf.IsExported() && !sf.Anonymous) {
+			continue
+		}
+		_, opts, _ := strings.Cut(tag, ",")
 		for opt := range strings.SplitSeq(opts, ",") {
-			if opt == "embed" || strings.HasPrefix(opt, "case:") {
+			switch opt[:len(opt)-len(strings.TrimLeftFunc(opt, isLetterOrDigit))] {
+			case "case", "embed":
 				return true
 			}
 		}

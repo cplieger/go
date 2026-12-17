@@ -97,10 +97,37 @@ type (
 		A [0]float64 `json:"a"`
 		B any        `json:"a.0"`
 	}
+	intCounts struct {
+		Counts map[int]int `json:"counts"`
+	}
+	delegating struct {
+		A   any        `json:"a"`
+		AN  string     `json:"a.n"`
+		Own delegateV2 `json:"own"`
+	}
+	delegateV2 struct {
+		X int `json:"a.n"`
+	}
 )
+
+// UnmarshalJSON decodes through encoding/json/v2, whose error encoding/json
+// labels with the outer root's name.
+func (d *delegateV2) UnmarshalJSON(b []byte) error {
+	return jsonv2.Unmarshal(b, (*struct {
+		X int `json:"a.n"`
+	})(d))
+}
 
 // UnmarshalJSONFrom hands every value back to the default decoder.
 func (*defaulted) UnmarshalJSONFrom(*jsontext.Decoder) error { return errors.ErrUnsupported }
+
+// junkOption's embed option has trailing bytes, which json.Unmarshal still
+// reads as embed. It is built at run time because the linter refuses the
+// malformed tag in a literal.
+var junkOption = reflect.StructOf([]reflect.StructField{
+	{Name: "Extra", Type: reflect.TypeFor[map[string]map[string]int](), Tag: `json:",embed!"`},
+	{Name: "Items", Type: reflect.TypeFor[[]int](), Tag: `json:"a.k"`},
+})
 
 var faultDocType = reflect.TypeFor[faultDoc]()
 
@@ -164,7 +191,11 @@ func TestFaultPaths(t *testing.T) {
 		{name: "v1 map key error stops at the map", err: v1Err(`{"codes":{"x":"a"}}`), class: jsonx.ErrWrongKind, path: "codes", named: "codes", want: "number", got: "number"},
 		{name: "v1 refused key beside a dotted list has no path", err: json.Unmarshal([]byte(`{"a":{"key.123":"ok"}}`), new(keyBeside)), dst: reflect.TypeFor[keyBeside](), class: jsonx.ErrWrongKind, want: "number", got: "number"},
 		{name: "v1 key under values that can decode by default ends at the map", err: json.Unmarshal([]byte(`{"m":{"k":{"next":[]}}}`), new(byDefault)), dst: reflect.TypeFor[byDefault](), class: jsonx.ErrWrongKind, path: "m", named: "m", got: "array"},
-		{name: "v1 interface beside an index past an array's end", err: json.Unmarshal([]byte(`{"a.0":1e1000}`), new(pastTheEnd)), dst: reflect.TypeFor[pastTheEnd](), class: jsonx.ErrWrongKind, path: "a.0", named: "a.0", want: "number", got: "number"},
+		{name: "v1 interface beside an index past an array's end has no path", err: json.Unmarshal([]byte(`{"a.0":1e1000}`), new(pastTheEnd)), dst: reflect.TypeFor[pastTheEnd](), class: jsonx.ErrWrongKind, want: "number", got: "number"},
+		{name: "v1 interface beside a run the fault is not of has no path", err: json.Unmarshal([]byte(`{"own":{"a.n":"x"}}`), new(delegating)), dst: reflect.TypeFor[delegating](), class: jsonx.ErrWrongKind, want: "number", got: "string"},
+		{name: "v1 option with trailing bytes ends the path", err: json.Unmarshal([]byte(`{"a":{"k.123":"x"}}`), reflect.New(junkOption).Interface()), dst: junkOption, class: jsonx.ErrWrongKind, want: "number", got: "string"},
+		{name: "v1 bad value under a canonical int key names it", err: json.Unmarshal([]byte(`{"counts":{"42":"x"}}`), new(intCounts)), dst: reflect.TypeFor[intCounts](), class: jsonx.ErrWrongKind, path: "counts[*]", named: "counts[42]", want: "number", got: "string"},
+		{name: "v1 refused int key of an int map ends at the map", err: json.Unmarshal([]byte(`{"counts":{"x":1}}`), new(intCounts)), dst: reflect.TypeFor[intCounts](), class: jsonx.ErrWrongKind, path: "counts", named: "counts", want: "number", got: "number"},
 		{name: "v1 name two embedded fields drop takes its folded match", err: json.Unmarshal([]byte(`{"Ab":"x"}`), new(droppedName)), dst: reflect.TypeFor[droppedName](), class: jsonx.ErrWrongKind, path: "ab", named: "ab", want: "number", got: "string"},
 		{name: "v1 case and embed options end the path", err: json.Unmarshal([]byte(`{"ITEMS":{"123":"x"}}`), new(tagOptions)), dst: reflect.TypeFor[tagOptions](), class: jsonx.ErrWrongKind, want: "number", got: "string"},
 		{name: "v2 case and embed options end the path", err: jsonv2.Unmarshal([]byte(`{"ITEMS":{"123":"x"}}`), new(tagOptions)), dst: reflect.TypeFor[tagOptions](), class: jsonx.ErrWrongKind, want: "number", got: "string"},
@@ -182,7 +213,8 @@ func TestFaultPaths(t *testing.T) {
 		{name: "v2 case-variant unknown member is placed at its object", err: v2Err(`{"ptr":{"N":1}}`, jsonv2.RejectUnknownMembers(true)), class: jsonx.ErrUnknownField, path: "ptr", named: "ptr"},
 		{name: "jsontext duplicate ends before an index", err: v2Err(`{"items":[{"n":1,"n":2}]}`), class: jsonx.ErrDuplicateKey, path: "items", named: "items"},
 		{name: "jsontext object where a list is declared ends before the key", err: jsontextErr(`{"items":{"123":{"n":1,"n":2}}}`), class: jsonx.ErrDuplicateKey, path: "items", named: "items"},
-		{name: "jsontext duplicate under a map", err: v2Err(`{"by_name":{"k":{"n":1,"n":2}}}`), class: jsonx.ErrDuplicateKey, path: "by_name[*].n", named: "by_name[k].n"},
+		{name: "jsontext duplicate under a map ends before the key", err: v2Err(`{"by_name":{"k":{"n":1,"n":2}}}`), class: jsonx.ErrDuplicateKey, path: "by_name", named: "by_name"},
+		{name: "jsontext under a name two embedded fields drop has no path", err: jsonv2.Unmarshal([]byte(`{"Ab":[{"n":1,"n":2}]}`), new(droppedName)), dst: reflect.TypeFor[droppedName](), class: jsonx.ErrDuplicateKey},
 		{name: "jsontext under an interface ends the path", err: v2Err(`{"any":{"x":{"a":1,"a":2}}}`), class: jsonx.ErrDuplicateKey, path: "any", named: "any"},
 		{name: "jsontext under an undeclared member has no path", err: v2Err(`{"extra":{"a":1,"a":2}}`), class: jsonx.ErrDuplicateKey},
 		{name: "jsontext malformed", err: v2Err(`{"name" 1}`), class: jsonx.ErrMalformed, path: "name", named: "name"},
