@@ -887,9 +887,13 @@ func TestQueryStringsThroughBinder(t *testing.T) {
 		position []byte
 	}
 	list := httpwire.Bind("notes.list", func(_ context.Context, c httpwire.Call[none, table.NotesQuery, none, none]) (httpwire.List[table.Note], error) {
-		got.labels, got.position = labelStrings(c.Query.Labels), c.Position
+		pos, _, err := c.OpenCursor(nil)
+		if err != nil {
+			return httpwire.List[table.Note]{}, err
+		}
+		got.labels, got.position = labelStrings(c.Query.Labels), pos
 		note := table.Note{ID: "n1", Text: "t"}
-		if c.Position != nil {
+		if pos != nil {
 			return httpwire.List[table.Note]{Items: []table.Note{note}, Total: 1}, nil
 		}
 		next, err := c.SealNext([]byte(positionOf(got.labels)))
