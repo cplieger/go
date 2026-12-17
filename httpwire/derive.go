@@ -581,21 +581,28 @@ func (c *tableChecker) refusalCodes(ep *Endpoint, at string) {
 		}
 		return []string{fmt.Sprintf("type %s answers Refusal %q, which is neither a field code nor in the row's union", t, code)}
 	}
-	seen := map[reflect.Type]bool{}
+	// checked holds each type's check to one run; the Request walk keeps a
+	// visited set of its own, since a text part's type is checked without
+	// its JSON members.
+	checked := map[reflect.Type]bool{}
+	once := func(t reflect.Type) []string {
+		if checked[t] {
+			return nil
+		}
+		checked[t] = true
+		return check(t)
+	}
 	for _, part := range []reflect.Type{ep.Params, ep.Query} {
 		if part == nil || part == noneType {
 			continue
 		}
 		fields, _ := textFields(part)
 		for _, t := range textFieldTypes(fields) {
-			if !seen[t] {
-				seen[t] = true
-				c.failEach(at+": ", check(t))
-			}
+			c.failEach(at+": ", once(t))
 		}
 	}
 	if ep.Request != nil {
-		c.failEach(at+": ", typeProblems(ep.Request, SideRead, seen, check))
+		c.failEach(at+": ", typeProblems(ep.Request, SideRead, map[reflect.Type]bool{}, once))
 	}
 }
 

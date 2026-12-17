@@ -38,6 +38,12 @@ type ownJSONCodeQuery struct {
 
 func (*ownJSONCodeQuery) UnmarshalJSON([]byte) error { return nil }
 
+// nullCode is a query value read from its text that a JSON body reads as
+// a Null of customCode.
+type nullCode struct{ httpwire.Null[customCode] }
+
+func (*nullCode) UnmarshalText([]byte) error { return nil }
+
 // textList is a slice that crosses JSON as text, so a Count never bounds
 // it.
 type textList []string
@@ -85,6 +91,14 @@ func TestDeriveHoldsARuleToTheFormItCrossesIn(t *testing.T) {
 			query(reflect.TypeFor[ownJSONCodeQuery]()),
 			[]string{`type httpwire_test.customCode answers Refusal "fixture_custom", which is neither a field code nor in the row's union`},
 		},
+		"a JSON member's Refusal outside the union, of a type a Query field also uses": {edit("jobs.start", func(ep *httpwire.Endpoint) {
+			ep.Query = reflect.TypeFor[struct {
+				N nullCode `json:"n"`
+			}]()
+			ep.Request = reflect.TypeFor[struct {
+				N nullCode `json:"n"`
+			}]()
+		}), []string{`type httpwire_test.customCode answers Refusal "fixture_custom", which is neither a field code nor in the row's union`}},
 		"Count on a slice crossing as text": {edit("jobs.start", func(ep *httpwire.Endpoint) {
 			ep.Request = reflect.TypeFor[struct {
 				L textList `json:"l"`
