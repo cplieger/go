@@ -1,0 +1,298 @@
+package proxyrule_test
+
+import (
+	"errors"
+	"net/url"
+	"strings"
+	"testing"
+
+	"github.com/cplieger/go/proxyrule"
+)
+
+// accept is the zero Reason: ParseURL returns the URL and no error.
+const accept proxyrule.Reason = 0
+
+func TestParseURL(t *testing.T) {
+	long := strings.Repeat("u", 255)
+	host253 := strings.Repeat("a.", 126) + "a"
+	cases := []struct {
+		raw  string
+		want proxyrule.Reason
+	}{
+		{"http://proxy:3128", accept},
+		{"https://proxy:3128", accept},
+		{"socks5://proxy:1080", accept},
+		{"socks5h://proxy:1080", accept},
+		{"HTTP://proxy:3128", accept},
+		{"HtTpS://proxy:3128", accept},
+		{"SOCKS5H://proxy:1080", accept},
+		{"http://proxy", accept},
+		{"ftp://proxy:21", proxyrule.UnsupportedScheme},
+		{"socks4://proxy:1080", proxyrule.UnsupportedScheme},
+		{"://proxy:3128", proxyrule.Unparsable},
+		{"", proxyrule.NoScheme},
+		{"proxy:3128", proxyrule.NoScheme},
+		{"user:pass@proxy:3128", proxyrule.NoScheme},
+		{"http:proxy:3128", proxyrule.NoScheme},
+		{"http:/proxy:3128", proxyrule.NoScheme},
+		{"http://:3128", proxyrule.NoHost},
+		{"http://", proxyrule.NoHost},
+		{"http://10.0.0.1:3128", accept},
+		{"http://[::1]:3128", accept},
+		{"http://[::1]", accept},
+		{"http://[::1]:", accept},
+		{"http://[FE80::1]:3128", accept},
+		{"http://[::ffff:127.0.0.1]:3128", accept},
+		{"http://[fe80::1%25eth0]:3128", accept},
+		{"socks5://[fe80::1%25eth0]:1080", accept},
+		{"http://[fe80::1%25]:3128", proxyrule.Unparsable},
+		{"http://::1:3128", proxyrule.Unparsable},
+		{"http://proxy.example.:3128", accept},
+		{"http://my_proxy:3128", accept},
+		{"http://proxy.ex_ample:3128", accept},
+		{"http://1proxy.example:3128", accept},
+		{"http://xn--bcher-kva.example:3128", accept},
+		{"http://PROXY.Example:3128", accept},
+		{"http://" + strings.Repeat("a", 63) + ":3128", accept},
+		{"http://" + strings.Repeat("a", 64) + ":3128", proxyrule.BadHost},
+		{"http://" + host253 + ":3128", accept},
+		{"http://" + host253 + ".:3128", accept},
+		{"http://" + host253 + "b:3128", proxyrule.BadHost},
+		{"http://-proxy:3128", proxyrule.BadHost},
+		{"http://proxy-:3128", proxyrule.BadHost},
+		{"http://proxy.-ex:3128", proxyrule.BadHost},
+		{"http://a..b:3128", proxyrule.BadHost},
+		{"http://.proxy:3128", proxyrule.BadHost},
+		{"http://proxy..:3128", proxyrule.BadHost},
+		{"http://*.example:3128", proxyrule.BadHost},
+		{"http://b%C3%BCcher.example:3128", proxyrule.BadHost},
+		{"http://b\u00fccher.example:3128", proxyrule.BadHost},
+		{"http://xn--:3128", proxyrule.BadHost},
+		{"http://pro%78y:3128", proxyrule.Unparsable},
+		{"http://proxy.123:3128", proxyrule.BadHost},
+		{"http://123:3128", proxyrule.BadHost},
+		{"http://1.2.3:3128", proxyrule.BadHost},
+		{"http://127.1:3128", proxyrule.BadHost},
+		{"http://2130706433:3128", proxyrule.BadHost},
+		{"http://010.0.0.1:3128", proxyrule.BadHost},
+		{"http://0x7f.1:3128", proxyrule.BadHost},
+		{"http://proxy.0x:3128", proxyrule.BadHost},
+		{"http://proxy.0X7F:3128", proxyrule.BadHost},
+		{"http://proxy.0x1g:3128", accept},
+		{"http://proxy.example.1a:3128", accept},
+		{"http://proxy:0", proxyrule.BadPort},
+		{"http://proxy:1", accept},
+		{"http://proxy:65535", accept},
+		{"http://proxy:65536", proxyrule.BadPort},
+		{"http://proxy:", accept},
+		{"http://proxy:08080", accept},
+		{"http://proxy:abc", proxyrule.Unparsable},
+		{"http://proxy :3128", proxyrule.Unparsable},
+		{"http://proxy:3128 ", proxyrule.Unparsable},
+		{"http://proxy:3128/", accept},
+		{"http://proxy:3128//", proxyrule.HasPath},
+		{"http://proxy:3128/x", proxyrule.HasPath},
+		{"http://proxy:3128/.", proxyrule.HasPath},
+		{"http://proxy:3128/%2F", proxyrule.HasPath},
+		{"http://proxy:3128/%20", proxyrule.HasPath},
+		{"socks5://proxy:1080/x", proxyrule.HasPath},
+		{"http://proxy:3128?", proxyrule.HasQuery},
+		{"http://proxy:3128?a=b", proxyrule.HasQuery},
+		{"http://proxy:3128/?a", proxyrule.HasQuery},
+		{"socks5h://proxy:1080?a=b", proxyrule.HasQuery},
+		{"http://proxy:3128#", accept},
+		{"http://proxy:3128#x", proxyrule.HasFragment},
+		{"http://proxy:3128/#x", proxyrule.HasFragment},
+		{"socks5h://proxy:1080#x", proxyrule.HasFragment},
+		{"http://user:pass@proxy:3128", accept},
+		{"http://user@proxy:3128", accept},
+		{"http://:pass@proxy:3128", accept},
+		{"http://user:@proxy:3128", accept},
+		{"http://@proxy:3128", accept},
+		{"http://user:pa%3Ass@proxy:3128", accept},
+		{"http://us%20er:p%20ss%7E@proxy:3128", accept},
+		{"http://" + long + "u:p@proxy:3128", accept},
+		{"http://us%3Aer:pass@proxy:3128", proxyrule.BadUserinfo},
+		{"https://us%3Aer:pass@proxy:3128", proxyrule.BadUserinfo},
+		{"http://u%00:p@proxy:3128", proxyrule.BadUserinfo},
+		{"http://u%1F:p@proxy:3128", proxyrule.BadUserinfo},
+		{"https://u:p%7F@proxy:3128", proxyrule.BadUserinfo},
+		{"https://u:p%0A@proxy:3128", proxyrule.BadUserinfo},
+		{"socks5://user:pass@proxy:1080", accept},
+		{"socks5://user:pass@proxy", accept},
+		{"socks5://user@proxy:1080", accept},
+		{"socks5://us%3Aer:pass@proxy:1080", accept},
+		{"socks5://u%00:p%7F@proxy:1080", accept},
+		{"socks5://" + long + ":p@proxy:1080", accept},
+		{"socks5://u:" + long + "@proxy:1080", accept},
+		{"socks5://" + long + "u:p@proxy:1080", proxyrule.BadUserinfo},
+		{"socks5://u:" + long + "u@proxy:1080", proxyrule.BadUserinfo},
+		{"socks5://:pass@proxy:1080", proxyrule.BadUserinfo},
+		{"socks5://@proxy:1080", proxyrule.BadUserinfo},
+		{"socks5h://@proxy:1080", proxyrule.BadUserinfo},
+		{"SOCKS5H://:p@proxy:1080", proxyrule.BadUserinfo},
+		{"socks5h://-proxy:1080", proxyrule.BadHost},
+	}
+	for _, tc := range cases {
+		u, err := proxyrule.ParseURL(tc.raw)
+		if tc.want == accept {
+			want, perr := url.Parse(tc.raw)
+			if err != nil || perr != nil || u.String() != want.String() {
+				t.Errorf("ParseURL(%q) = (%v, %v), want (%v, nil)", tc.raw, u, err, want)
+			}
+			continue
+		}
+		if got := reasonOf(t, err); u != nil || got != tc.want {
+			t.Errorf("ParseURL(%q) = (%v, %v), want (nil, %v)", tc.raw, u, got, tc.want)
+		}
+	}
+}
+
+// reasonOf returns err's Reason after checking that it is an *Error whose
+// text is the fixed one and that it wraps nothing.
+func reasonOf(t *testing.T, err error) proxyrule.Reason {
+	t.Helper()
+	pe, ok := errors.AsType[*proxyrule.Error](err)
+	if !ok {
+		t.Errorf("err = %v, want a *proxyrule.Error", err)
+		return accept
+	}
+	if want := "invalid proxy URL: " + pe.Reason.String(); err.Error() != want {
+		t.Errorf("err.Error() = %q, want %q", err.Error(), want)
+	}
+	if inner := errors.Unwrap(err); inner != nil {
+		t.Errorf("errors.Unwrap = %v, want nil", inner)
+	}
+	return pe.Reason
+}
+
+func TestCheckURL_built_by_hand(t *testing.T) {
+	cases := []struct {
+		name string
+		u    *url.URL
+		want proxyrule.Reason
+	}{
+		{"nil", nil, proxyrule.NoScheme},
+		{"no_scheme", &url.URL{Host: "proxy:3128"}, proxyrule.NoScheme},
+		{"upper_scheme", &url.URL{Scheme: "HTTP", Host: "proxy:3128"}, accept},
+		{"upper_socks5h", &url.URL{Scheme: "SOCKS5H", Host: "proxy"}, accept},
+		{"long_s_is_not_s", &url.URL{Scheme: "\u017focks5", Host: "proxy"}, proxyrule.UnsupportedScheme},
+		{"kelvin_is_not_k", &url.URL{Scheme: "soc\u212as5", Host: "proxy"}, proxyrule.UnsupportedScheme},
+		{"scheme_prefix", &url.URL{Scheme: "http2", Host: "proxy"}, proxyrule.UnsupportedScheme},
+		{"opaque", &url.URL{Scheme: "http", Host: "proxy", Opaque: "proxy:3128"}, proxyrule.HasPath},
+		{"path", &url.URL{Scheme: "http", Host: "proxy", Path: "/x"}, proxyrule.HasPath},
+		{"slash", &url.URL{Scheme: "http", Host: "proxy", Path: "/"}, accept},
+		{"force_query", &url.URL{Scheme: "http", Host: "proxy", ForceQuery: true}, proxyrule.HasQuery},
+		{"zone", &url.URL{Scheme: "socks5", Host: "[fe80::1%eth0]:1080"}, accept},
+		{"control_in_user", &url.URL{Scheme: "HTTP", Host: "proxy", User: url.UserPassword("a\x01b", "p")}, proxyrule.BadUserinfo},
+		{"unit_separator_in_user", &url.URL{Scheme: "https", Host: "proxy", User: url.User("a\x1f")}, proxyrule.BadUserinfo},
+		{"space_in_user", &url.URL{Scheme: "https", Host: "proxy", User: url.User("a b")}, accept},
+		{"del_in_password", &url.URL{Scheme: "https", Host: "proxy", User: url.UserPassword("a", "p\x7f")}, proxyrule.BadUserinfo},
+		{"tilde_in_password", &url.URL{Scheme: "https", Host: "proxy", User: url.UserPassword("a", "p~")}, accept},
+		{"high_byte_in_password", &url.URL{Scheme: "https", Host: "proxy", User: url.UserPassword("a", "p\u00e9")}, accept},
+		{"colon_in_user", &url.URL{Scheme: "https", Host: "proxy", User: url.User("a:b")}, proxyrule.BadUserinfo},
+		{"control_in_socks5_login", &url.URL{Scheme: "SOCKS5", Host: "proxy", User: url.UserPassword("a\x01b", "p\x7f")}, accept},
+		{"empty_socks5h_user", &url.URL{Scheme: "socks5h", Host: "proxy", User: url.User("")}, proxyrule.BadUserinfo},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := proxyrule.CheckURL(tc.u)
+			if tc.want == accept {
+				if err != nil {
+					t.Errorf("CheckURL = %v, want nil", err)
+				}
+				return
+			}
+			if got := reasonOf(t, err); got != tc.want {
+				t.Errorf("CheckURL reason = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// A value that breaks several rules is refused for the first in the order of
+// the Reason constants.
+func TestCheckURL_names_the_first_rule_broken(t *testing.T) {
+	cases := []struct {
+		raw  string
+		want proxyrule.Reason
+	}{
+		{"ftp://-proxy:0/x?q#f", proxyrule.UnsupportedScheme},
+		{"http://-proxy:0/x?q#f", proxyrule.BadHost},
+		{"http://proxy:0/x?q#f", proxyrule.BadPort},
+		{"http://u%3A@proxy/x?q#f", proxyrule.HasPath},
+		{"http://u%3A@proxy/?q#f", proxyrule.HasQuery},
+		{"http://u%3A@proxy/#f", proxyrule.HasFragment},
+	}
+	for _, tc := range cases {
+		u, err := url.Parse(tc.raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := reasonOf(t, proxyrule.CheckURL(u)); got != tc.want {
+			t.Errorf("CheckURL(%q) reason = %v, want %v", tc.raw, got, tc.want)
+		}
+	}
+}
+
+func TestReason_words(t *testing.T) {
+	want := map[proxyrule.Reason]string{
+		proxyrule.NoScheme:          "no_scheme",
+		proxyrule.Unparsable:        "unparsable",
+		proxyrule.UnsupportedScheme: "unsupported_scheme",
+		proxyrule.NoHost:            "no_host",
+		proxyrule.BadHost:           "bad_host",
+		proxyrule.BadPort:           "bad_port",
+		proxyrule.HasPath:           "has_path",
+		proxyrule.HasQuery:          "has_query",
+		proxyrule.HasFragment:       "has_fragment",
+		proxyrule.BadUserinfo:       "bad_userinfo",
+		proxyrule.Reason(0):         "Reason(0)",
+		proxyrule.Reason(11):        "Reason(11)",
+		proxyrule.Reason(-1):        "Reason(-1)",
+	}
+	for r, word := range want {
+		if got := r.String(); got != word {
+			t.Errorf("Reason(%d).String() = %q, want %q", int(r), got, word)
+		}
+	}
+	if got := (*proxyrule.Error)(nil).Error(); got != "invalid proxy URL" {
+		t.Errorf("nil *Error renders %q", got)
+	}
+}
+
+func TestRetryableConnectStatus(t *testing.T) {
+	cases := []struct {
+		code int
+		want bool
+	}{
+		{-1, false},
+		{0, false},
+		{99, false},
+		{200, false},
+		{408, false},
+		{429, false},
+		{499, false},
+		{500, true},
+		{501, false},
+		{502, true},
+		{503, true},
+		{504, true},
+		{505, false},
+		{506, false},
+		{507, true},
+		{508, false},
+		{509, true},
+		{510, false},
+		{511, false},
+		{512, true},
+		{599, true},
+		{600, false},
+		{999, false},
+	}
+	for _, tc := range cases {
+		if got := proxyrule.RetryableConnectStatus(tc.code); got != tc.want {
+			t.Errorf("RetryableConnectStatus(%d) = %v, want %v", tc.code, got, tc.want)
+		}
+	}
+}

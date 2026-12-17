@@ -1,0 +1,89 @@
+# proxyrule
+
+[![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/proxyrule.svg)](https://pkg.go.dev/github.com/cplieger/go/proxyrule) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=proxyrule%2Fgo.mod)](https://github.com/cplieger/go/blob/main/proxyrule/go.mod)
+
+proxyrule tells your Go app whether a forward proxy URL, such as the value of `HTTPS_PROXY`, is one `net/http` can dial. A refusal names the broken rule with a fixed word and never quotes the value, so a password in the URL stays out of your logs. It also tells you which 5xx answer may change on a retry.
+
+It replaces a hand-written check next to the code that reads a proxy setting. It uses only the standard library and is licensed under Apache-2.0.
+
+## Why use it
+
+- It applies one grammar to `http`, `https`, `socks5` and `socks5h` URLs. The host is an IP literal or a DNS name, the port is 1 to 65535, and the URL has no path but `/`.
+- A refusal is an `*Error` whose `Reason` is one of ten fixed words, such as `no_scheme`. It holds no part of the value, so you can log it as it is.
+- The scheme is compared ASCII case-insensitively, so a URL you build gets the answer its parsed form gets.
+- It refuses an `http` or `https` login that RFC 7617 forbids, and a `socks5` login SOCKS5 cannot send (RFC 1929).
+- `RetryableConnectStatus` tells you whether a 5xx answer, a proxy's `CONNECT` answer included, may change on a retry.
+
+Use `http.ProxyURL` alone if your proxy URL is a constant in your code.
+
+## Install
+
+```sh
+go get github.com/cplieger/go/proxyrule@latest
+```
+
+## Usage
+
+Check a setting before you build the transport:
+
+```go
+u, err := proxyrule.ParseURL(os.Getenv("HTTPS_PROXY"))
+if err != nil {
+	// err reads "invalid proxy URL: <word>" and never holds the value.
+	return fmt.Errorf("HTTPS_PROXY: %w", err)
+}
+transport.Proxy = http.ProxyURL(u)
+```
+
+Switch on the reason to tell the user what to fix:
+
+```go
+if pe, ok := errors.AsType[*proxyrule.Error](err); ok && pe.Reason == proxyrule.NoScheme {
+	// A bare host:port: the setting needs "http://" in front.
+}
+```
+
+Check a URL your code builds, with a login from a secret store:
+
+```go
+u := &url.URL{Scheme: "socks5", Host: "proxy.internal:1080", User: url.UserPassword(user, pass)}
+if err := proxyrule.CheckURL(u); err != nil {
+	return err
+}
+```
+
+Decide whether a 5xx answer is worth a retry:
+
+```go
+if proxyrule.RetryableConnectStatus(resp.StatusCode) {
+	// Back off and send the request again.
+}
+```
+
+## API
+
+- `ParseURL(raw)` parses a setting's value and checks it. A value without `://` is `NoScheme`, and one `url.Parse` refuses is `Unparsable`.
+- `CheckURL(u)` checks a parsed or hand-built URL and names the first rule it breaks. A nil URL is `NoScheme`.
+- `*Error` has one field, `Reason`. `Error()` reads `invalid proxy URL: <word>`.
+- `Reason` has ten constants, checked in this order: `NoScheme` (`no_scheme`), `Unparsable` (`unparsable`), `UnsupportedScheme` (`unsupported_scheme`), `NoHost` (`no_host`), `BadHost` (`bad_host`), `BadPort` (`bad_port`), `HasPath` (`has_path`), `HasQuery` (`has_query`), `HasFragment` (`has_fragment`) and `BadUserinfo` (`bad_userinfo`).
+- `RetryableConnectStatus(code)` reports whether a retry may get another answer than `code`.
+
+The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/proxyrule).
+
+## Unsupported by design
+
+proxyrule reads no environment variable and picks no proxy for a request. Pair it with `http.ProxyURL`, or with `golang.org/x/net/http/httpproxy`, which also reads `NO_PROXY`. It does not judge the proxy's address, so a check that keeps requests off private networks refuses `socks5h`, which lets the proxy resolve names, and a zoned address itself.
+
+## Contributing
+
+Issues and pull requests are welcome. The [shared contributing rules](https://github.com/cplieger/.github/blob/main/CONTRIBUTING.md) apply.
+
+## Disclaimer
+
+This project is built with care and follows security best practices, but it is intended for personal / self-hosted use. No guarantees of fitness for production environments. Use at your own risk.
+
+This project was built with AI assistance. The human maintainer defines architecture, supervises implementation, and makes all final decisions.
+
+## License
+
+Apache-2.0. See [LICENSE](LICENSE).

@@ -1,0 +1,167 @@
+package proxyrule
+
+import (
+	"net/netip"
+	"net/url"
+	"strconv"
+	"strings"
+)
+
+// ParseURL parses raw, a proxy setting's value, and checks the URL with
+// [CheckURL]. A value without "://" is [NoScheme] and one url.Parse refuses
+// is [Unparsable]; url.Parse's error is dropped because it quotes the value.
+func ParseURL(raw string) (*url.URL, error) {
+	if !strings.Contains(raw, "://") {
+		return nil, &Error{Reason: NoScheme}
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return nil, &Error{Reason: Unparsable}
+	}
+	if err := CheckURL(u); err != nil {
+		return nil, err
+	}
+	return u, nil
+}
+
+// CheckURL reports whether u is a forward proxy URL net/http can dial. It
+// returns an *[Error] naming the first rule u breaks, in the order of the
+// [Reason] constants, or nil. The scheme is compared ASCII case-insensitively,
+// so a URL built by hand gets the answer of its parsed form. A nil u is
+// [NoScheme].
+func CheckURL(u *url.URL) error {
+	if r := brokenRule(u); r != 0 {
+		return &Error{Reason: r}
+	}
+	return nil
+}
+
+func brokenRule(u *url.URL) Reason {
+	if u == nil || u.Scheme == "" {
+		return NoScheme
+	}
+	scheme, ok := dialableScheme(u.Scheme)
+	switch {
+	case !ok:
+		return UnsupportedScheme
+	case u.Hostname() == "":
+		return NoHost
+	case !validHost(u.Hostname()):
+		return BadHost
+	case !validPort(u.Port()):
+		return BadPort
+	case u.Opaque != "" || (u.Path != "" && u.Path != "/"):
+		return HasPath
+	case u.RawQuery != "" || u.ForceQuery:
+		return HasQuery
+	case u.Fragment != "":
+		return HasFragment
+	case !carriesLogin(scheme, u.User):
+		return BadUserinfo
+	}
+	return 0
+}
+
+// dialableScheme returns the lowercase name of s if it is a proxy scheme
+// net/http's Transport dials (https://pkg.go.dev/net/http#Transport.Proxy).
+func dialableScheme(s string) (string, bool) {
+	for _, name := range [...]string{"http", "https", "socks5", "socks5h"} {
+		if equalFoldASCII(s, name) {
+			return name, true
+		}
+	}
+	return "", false
+}
+
+// equalFoldASCII reports whether s equals lower with ASCII letters folded.
+// strings.EqualFold would also fold U+017F onto "s".
+func equalFoldASCII(s, lower string) bool {
+	if len(s) != len(lower) {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != lower[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// validHost reports whether h is an IP literal, a zoned one included, or a
+// name in the DNS host grammar [BadHost] states.
+func validHost(h string) bool {
+	if _, err := netip.ParseAddr(h); err == nil {
+		return true
+	}
+	name := strings.TrimSuffix(h, ".")
+	if name == "" || len(name) > 253 {
+		return false
+	}
+	labels := strings.Split(name, ".")
+	for _, l := range labels {
+		if !validLabel(l) {
+			return false
+		}
+	}
+	return !endsInNumber(labels[len(labels)-1])
+}
+
+func validLabel(l string) bool {
+	if l == "" || len(l) > 63 || l[0] == '-' || l[len(l)-1] == '-' {
+		return false
+	}
+	return strings.Trim(l, labelBytes) == ""
+}
+
+const labelBytes = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
+
+// endsInNumber is WHATWG URL's ends-in-a-number checker: a last label of
+// decimal digits, or 0x followed by zero or more hex digits, makes the host
+// an IPv4 address (https://url.spec.whatwg.org/#ends-in-a-number-checker).
+func endsInNumber(l string) bool {
+	digits, ok := strings.CutPrefix(strings.ToLower(l), "0x")
+	if !ok {
+		return l != "" && strings.Trim(l, "0123456789") == ""
+	}
+	return strings.Trim(digits, "0123456789abcdef") == ""
+}
+
+// validPort reports whether p is empty or a port in 1-65535; url.Parse has
+// already refused a port that is not all digits.
+func validPort(p string) bool {
+	if p == "" {
+		return true
+	}
+	n, err := strconv.ParseUint(p, 10, 16)
+	return err == nil && n != 0
+}
+
+// carriesLogin reports whether scheme's login can carry user. Basic
+// authentication's user-id has no colon, and neither it nor the password a
+// control character (RFC 7617 section 2). A SOCKS5 username is 1 to 255
+// bytes and its password at most 255 (RFC 1929).
+func carriesLogin(scheme string, user *url.Userinfo) bool {
+	if user == nil {
+		return true
+	}
+	name := user.Username()
+	pass, _ := user.Password()
+	if scheme == "socks5" || scheme == "socks5h" {
+		return name != "" && len(name) <= 255 && len(pass) <= 255
+	}
+	return !strings.Contains(name, ":") && !hasControl(name) && !hasControl(pass)
+}
+
+// hasControl reports whether s holds an ABNF CTL (RFC 5234 appendix B.1).
+func hasControl(s string) bool {
+	for i := range len(s) {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return true
+		}
+	}
+	return false
+}
