@@ -2,6 +2,14 @@
 
 Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state. An additive release lists what it lets you do. To see the steps between two pins, run `git diff wiregen/v3.0.0-dev.<old>..wiregen/v3.0.0-dev.<new> -- wiregen/docs/migrating.md`.
 
+## A listener's refusals carry the API's Wire-Version
+
+Take httpwire's own steps for this change, "A listener's refusals carry the API's Wire-Version" in its `docs/migrating.md`, first.
+
+### Client
+
+1. Regenerate your document, client and reference. Every row's error codes gain the codes httpserver's gates answer before any route, `loopback_only`, `auth_https_required`, `forwarded_proto_required`, and `cross_origin_refused` where it was missing, and `WIRE_VERSION` moves. Behind `api.Responder()` those refusals carry the API's `Wire-Version`, so the client reads each as `http` with its code, where it read `unexpected`.
+
 ## wiregen reads the json/v2 and TextAppender methods
 
 Take httpwire's own steps for this change, "An answer is checked as encoding/json writes it" in its `docs/migrating.md`, first.

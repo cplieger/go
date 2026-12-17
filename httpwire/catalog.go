@@ -217,18 +217,21 @@ var libraryDelays = map[errcode.Code]time.Duration{
 // libraryDetails are the detail types of httpwire's codes that carry one.
 var libraryDetails = map[errcode.Code]reflect.Type{CodeActionUnresolved: reflect.TypeFor[ActionUnresolved]()}
 
-// serverPreLookup classifies every code of httpserver.CodeSpecs: true for
-// a chain code httpserver flags NoEffect, which answers before a handler
-// runs; false for a code a handler or a writer after it answers
-// (recovery's internal_error, RouteTimeout's timeout, DecodeBody's
-// bad_request, the SPA handler's own codes), for not_found, a chain code
-// a handler also answers, and for method_not_allowed, the chain code
-// without NoEffect, since PreLookup says nothing ran.
+// preRouteCodes are the codes a listener's gates answer before any route,
+// at their defaults: each is PreLookup and in every row's union.
+var preRouteCodes = httpserver.PreRouteCodes()
+
+// serverPreLookup classifies every code of httpserver.CodeSpecs but
+// preRouteCodes, the ones written after routing: true for a chain code
+// httpserver flags NoEffect, which answers before a handler runs; false
+// for a code a handler or a writer after it answers (recovery's
+// internal_error, RouteTimeout's timeout, DecodeBody's bad_request, the
+// SPA handler's own codes), for not_found, a chain code a handler also
+// answers, and for method_not_allowed, the chain code without NoEffect,
+// since PreLookup says nothing ran.
 var serverPreLookup = map[errcode.Code]bool{
-	CodeCrossOriginRefused: true, CodeHostNotAllowed: true, CodeLoopbackOnly: true, CodeMethodNotAllowed: false,
-	CodeNotFound: false, CodeRateLimited: true, CodeTooManyAuthFailures: true,
+	CodeMethodNotAllowed: false, CodeNotFound: false, CodeRateLimited: true, CodeTooManyAuthFailures: true,
 	CodeBadRequest: false, CodeInternalError: false, CodePreconditionFailed: false, CodeTimeout: false, CodeUIUnbuilt: false,
-	CodeAuthHTTPSRequired: true, CodeForwardedProtoRequired: true, CodeNonCanonicalPath: true,
 }
 
 // Spec is one code's catalog entry. PreLookup marks a code answered before
@@ -322,7 +325,7 @@ func PlainSpecs(set map[errcode.Code]errcode.Spec) map[errcode.Code]Spec {
 // builtinPreLookup reports whether code is a built-in code flagged
 // PreLookup.
 func builtinPreLookup(code errcode.Code) bool {
-	return serverPreLookup[code] || slices.Contains(preLookupCodes, code)
+	return serverPreLookup[code] || slices.Contains(preRouteCodes, code) || slices.Contains(preLookupCodes, code)
 }
 
 func builtinSpecs() map[errcode.Code]Spec {
@@ -656,16 +659,6 @@ func boundUpstream(u *Upstream) (out *Upstream, ok bool) {
 	}
 	out.Message, _ = textsafe.SanitizeSingleLineCapped(u.Message, maxUpstreamMessage, "…")
 	return out, true
-}
-
-// Responder adapts WriteError to httpserver's ErrorResponder, for the
-// listener's own writers (the gates, host policy, SPA, not found): the
-// catalog's status replaces the one the caller passes, and a code missing
-// from the catalog answers internal_error.
-func (c *Catalog) Responder() httpserver.ErrorResponder {
-	return func(w http.ResponseWriter, r *http.Request, _ int, code errcode.Code, msg string) {
-		c.WriteError(w, r, &Error{Code: code, Message: msg})
-	}
 }
 
 // requestID is the id the request carries, else one already set on the

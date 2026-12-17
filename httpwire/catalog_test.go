@@ -546,12 +546,14 @@ func TestWriteErrorWiringBugsLogToDefault(t *testing.T) {
 	}
 }
 
-func TestResponder(t *testing.T) {
+// A listener's responder answers the catalog's status and words for a
+// code, whatever status its caller passes.
+func TestListenerResponderAnswersTheCatalogs(t *testing.T) {
 	host := httpserver.CodeSpecs()["host_not_allowed"]
 	c := newCatalog(t, map[errcode.Code]httpwire.Spec{
 		"host_not_allowed": {Status: host.Status, Remediation: "Open the app at its configured address.", NoEffect: host.NoEffect, PreLookup: true},
 	})
-	respond := c.Responder()
+	respond := httpwire.ListenerResponder(c)
 	t.Run("catalog_status_and_words", func(t *testing.T) {
 		rec := httptest.NewRecorder()
 		respond(rec, requestWithID(t, "req-1"), http.StatusTeapot, "host_not_allowed", "This host is not served.")

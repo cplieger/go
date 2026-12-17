@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -270,7 +271,10 @@ func TestDeriveLeavesItsInputAlone(t *testing.T) {
 	}
 }
 
-var everyRow = []errcode.Code{"host_not_allowed", "internal_error", "internal_not_run", "non_canonical_path", "not_found", "method_not_allowed", "account_mismatch"}
+// everyRow is every row's tail: the codes the gates answer before any
+// route, then httpwire's own, then account_mismatch on a row that is not
+// Public.
+var everyRow = slices.Concat(httpserver.PreRouteCodes(), []errcode.Code{"internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"})
 
 var keyedCodes = []errcode.Code{
 	"idempotency_key_invalid", "idempotency_key_required", "idempotency_key_reused", "idempotency_in_flight",
@@ -285,13 +289,13 @@ func TestUnionOfEachRow(t *testing.T) {
 		"jobs.all": join([]errcode.Code{"bad_query", "idempotency_key_unsupported", "upgrade_required", "auth_required"}, everyRow),
 		"jobs.get": join([]errcode.Code{"job_missing", "invalid_path", "idempotency_key_unsupported", "upgrade_required", "auth_required"}, everyRow),
 		"jobs.start": join([]errcode.Code{"job_running", "unsupported_media_type", "bad_body", "body_too_large", "invalid_body"}, keyedCodes,
-			[]errcode.Code{"wire_mismatch", "cross_origin_refused", "rate_limited", "upgrade_required", "auth_required", "auth_forbidden"}, everyRow),
+			[]errcode.Code{"wire_mismatch", "rate_limited", "upgrade_required", "auth_required", "auth_forbidden"}, everyRow),
 		"settings.save": join([]errcode.Code{
 			"unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "if_match_required", "if_match_invalid", "stale_version", "idempotency_key_unsupported",
-			"wire_mismatch", "cross_origin_refused", "person_required", "auth_required", "auth_recent_auth_required", "upgrade_required",
+			"wire_mismatch", "person_required", "auth_required", "auth_recent_auth_required", "upgrade_required",
 		}, everyRow),
 		"archive.export": join([]errcode.Code{
-			"http11_required", "idempotency_key_unsupported", "wire_mismatch", "cross_origin_refused", "person_required",
+			"http11_required", "idempotency_key_unsupported", "wire_mismatch", "person_required",
 			"auth_required", "auth_recent_auth_required", "upgrade_required",
 		}, everyRow),
 		"events.wait": join([]errcode.Code{"idempotency_key_unsupported", "held_limit", "upgrade_required", "auth_required"}, everyRow),

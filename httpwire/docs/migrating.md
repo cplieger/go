@@ -2,6 +2,19 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## A listener's refusals carry the API's Wire-Version
+
+This change requires httpserver/v3 `v3.0.0-dev.52`, whose `PreRouteCodes` lists the codes the listener's gates answer before any route.
+
+### Source
+
+1. `(*Catalog).Responder()` is removed. Build the responder from the API after `httpwire.New`, in the listener's wiring rather than as a package variable: pass `api.Responder()` as `GateConfig.Errors`, to `CanonicalPaths`, `WithHostResponder`, `WithLoopbackResponder`, `WithRecoverResponder` and every other httpserver writer in front of that API. A port that serves two APIs passes `httpwire.ListenerResponder(catalog, apis...)`, which picks the API by the path's `Prefix`. A listener that serves no API passes `httpwire.ListenerResponder(catalog)`. Never hand `api.Responder()` to a library handler mounted outside the API's table.
+
+### Wire
+
+1. Every refusal a listener writer writes for a path an API serves carries that API's `Wire-Version`, `X-Request-Id` and `Cache-Control: no-store`, as the API's own answers do. A generated client now reads `non_canonical_path`, `host_not_allowed`, `cross_origin_refused` and the other codes the gates answer as the code, where it read `unexpected`.
+2. Every row's union, and so its `x-error-codes` and a generated client's codes, is `httpserver.PreRouteCodes()` plus `internal_error`, `internal_not_run`, `not_found` and `method_not_allowed`. Every row gains `loopback_only`, `auth_https_required` and `forwarded_proto_required`, and `cross_origin_refused` where it lacked it: on a read, and on a write of a table with no cookie or mutual-TLS scheme. Every document's `Wire-Version` moves: regenerate the document and the client.
+
 ## An answer is checked as encoding/json writes it
 
 ### Wire

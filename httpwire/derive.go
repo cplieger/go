@@ -35,8 +35,11 @@ var (
 		CodeIdempotencyKeyInvalid, CodeIdempotencyKeyRequired, CodeIdempotencyKeyReused, CodeIdempotencyInFlight,
 		CodeIdempotencyStoreFull, CodeIdempotencyCredentialChanged, CodeStoreUnavailable, CodeOutcomeUnknown,
 	}
-	ifMatchUnion  = []errcode.Code{CodeIfMatchRequired, CodeIfMatchInvalid, CodeStaleVersion}
-	everyRowUnion = []errcode.Code{CodeHostNotAllowed, CodeInternalError, CodeInternalNotRun, CodeNonCanonicalPath, CodeNotFound, CodeMethodNotAllowed}
+	ifMatchUnion = []errcode.Code{CodeIfMatchRequired, CodeIfMatchInvalid, CodeStaleVersion}
+	// everyRowUnion is what a request may meet on any row: the codes the
+	// listener's gates answer before any route, cross_origin_refused on a
+	// read included, and httpwire's own.
+	everyRowUnion = append(slices.Clone(preRouteCodes), CodeInternalError, CodeInternalNotRun, CodeNotFound, CodeMethodNotAllowed)
 )
 
 // Derive runs every table check that needs no binding and returns a copy of
@@ -157,7 +160,6 @@ func unionOf(t *Table, ep *Endpoint, guardCodes func(Access) []errcode.Code) []e
 	u.addIf(ep.Keyed, keyedUnion...)
 	u.addIf(!ep.Keyed, CodeIdempotencyKeyUnsupported)
 	u.addIf(write, CodeWireMismatch)
-	u.addIf(write && gateChecksWrites(t), CodeCrossOriginRefused)
 	if len(ep.PersonActions) > 0 {
 		u.add(CodePersonRequired)
 		if guardCodes != nil {

@@ -26,6 +26,12 @@ Decided by vote R-1 (ruling 15305).
 
 1. Regenerate your document, client and reference with wiregen. httpwire's concepts in them name `Wire-Passive`, so the document's wire version moves.
 
+## Every row lists the gates' codes
+
+### Wire
+
+1. Regenerate your document, client and reference with wiregen. Every job row's error codes gain the codes httpserver's gates answer before any route (`loopback_only`, `auth_https_required`, `forwarded_proto_required`, and `cross_origin_refused` where it was missing), so the document's wire version moves. Build the listener's writers with httpwire's `api.Responder()`, so those refusals carry the API's `Wire-Version`.
+
 ## Every row lists non_canonical_path
 
 ### Wire

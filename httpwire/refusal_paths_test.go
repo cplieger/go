@@ -251,13 +251,17 @@ var driveTargets = map[string]rowTarget{
 // notDriven are the codes of a row's union no request to the binder can
 // draw, each with why the union still holds it.
 var notDriven = map[string]map[errcode.Code]string{
-	"*": {"host_not_allowed": "httpserver's host check answers it in front of the API", "non_canonical_path": "httpserver's CanonicalPaths answers it in front of the API"},
-	"jobs.start": {
-		"internal_error":       "a Keyed row settles every fault after its handler ran as outcome_unknown; the code is every row's",
-		"cross_origin_refused": gateAnswers,
+	"*": {
+		"host_not_allowed":         "httpserver's host check answers it in front of the API",
+		"loopback_only":            "httpserver's LoopbackOnly answers it in front of the API",
+		"non_canonical_path":       "httpserver's CanonicalPaths answers it in front of the API",
+		"auth_https_required":      gateAnswers,
+		"forwarded_proto_required": gateAnswers,
+		"cross_origin_refused":     gateAnswers,
 	},
-	"settings.save":  {"cross_origin_refused": gateAnswers},
-	"archive.export": {"cross_origin_refused": gateAnswers},
+	"jobs.start": {
+		"internal_error": "a Keyed row settles every fault after its handler ran as outcome_unknown; the code is every row's",
+	},
 	"auth.sso": {
 		"internal_error": "a Public Redirect row's handler writes its own answer and no credential is read; the code is every row's",
 	},

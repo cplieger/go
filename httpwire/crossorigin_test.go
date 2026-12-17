@@ -94,10 +94,11 @@ func TestCredentialNames(t *testing.T) {
 	})
 }
 
-// A write row of a table the gate checks lists cross_origin_refused, and,
-// reached with no gate in front, answers internal_not_run (nothing ran),
-// logged once per row; under a gate covering every write it runs. A read,
-// and any row of a table the gate does not check, runs either way.
+// Every row lists cross_origin_refused, which the gates answer in front of
+// every route. A write row of a table the gate checks, reached with no gate
+// in front, answers internal_not_run (nothing ran), logged once per row;
+// under a gate covering every write it runs. A read, and any row of a table
+// the gate does not check, runs either way.
 func TestWriteNeedsTheGate(t *testing.T) {
 	for name, c := range gateTables {
 		t.Run(name, func(t *testing.T) {
@@ -105,12 +106,9 @@ func TestWriteNeedsTheGate(t *testing.T) {
 			sink := &logSink{}
 			tc.opts["logger"] = httpwire.WithLogger(slog.New(sink))
 			api := tc.mustBuild(t)
-			if got := slices.Contains(row(api.Table(), "archive.export").Errors, "cross_origin_refused"); got != c.gated {
-				t.Errorf("archive.export lists cross_origin_refused: %v, want %v", got, c.gated)
-			}
 			for _, ep := range api.Table().Endpoints {
-				if ep.Method == http.MethodGet && slices.Contains(ep.Errors, "cross_origin_refused") {
-					t.Errorf("read row %s lists cross_origin_refused", ep.Name)
+				if !slices.Contains(ep.Errors, "cross_origin_refused") {
+					t.Errorf("row %s does not list cross_origin_refused", ep.Name)
 				}
 			}
 			want := http.StatusOK

@@ -14,18 +14,15 @@ import (
 	"github.com/cplieger/go/httpwire"
 )
 
-// Each httpserver code is PreLookup exactly when httpserver flags it
-// NoEffect and every httpserver writer of it answers before a handler runs:
-// the router (ops.go, outage.go), the chain's middleware (hostallowlist.go,
-// loopbackonly.go, ratelimit.go, keyedrate.go, crossorigin.go). A code a
-// handler or a writer after it answers is not: recovery's internal_error,
-// RouteTimeout's timeout, DecodeBody's bad_request (called inside a
-// handler) and the SPA handler's own answers (spa.go). Nor is not_found,
-// though NoEffect: a handler answers its own lookup miss with it.
+// Each httpserver code httpserver.PreRouteCodes does not list is PreLookup
+// exactly when httpserver flags it NoEffect and every httpserver writer of
+// it answers before a handler runs: the key rates (ratelimit.go,
+// keyedrate.go). A code a handler or a writer after it answers is not:
+// recovery's internal_error, RouteTimeout's timeout, DecodeBody's
+// bad_request (called inside a handler) and the SPA handler's own answers
+// (spa.go). Nor is not_found, though NoEffect: a handler answers its own
+// lookup miss with it.
 var serverPreLookupWant = map[errcode.Code]bool{
-	"cross_origin_refused":   true,
-	"host_not_allowed":       true,
-	"loopback_only":          true,
 	"method_not_allowed":     false,
 	"not_found":              false,
 	"rate_limited":           true,
@@ -35,11 +32,6 @@ var serverPreLookupWant = map[errcode.Code]bool{
 	"precondition_failed":    false,
 	"timeout":                false,
 	"ui_unbuilt":             false,
-	// The listener's gates answer both before any route.
-	"auth_https_required":      true,
-	"forwarded_proto_required": true,
-	// CanonicalPaths answers it before any route (canonicalpaths.go, dev.33).
-	"non_canonical_path": true,
 }
 
 // PreLookup says nothing ran, so it implies NoEffect for every code a new
@@ -54,11 +46,20 @@ func TestPreLookupImpliesNoEffect(t *testing.T) {
 	}
 }
 
+// Every httpserver code is either one PreRouteCodes lists, which the gates
+// answer before any route and so is PreLookup, or classified by httpwire.
 func TestEveryServerCodeIsClassified(t *testing.T) {
 	c := newCatalog(t)
+	preRoute := httpserver.PreRouteCodes()
 	for code := range httpserver.CodeSpecs() {
-		if _, ok := httpwire.ServerPreLookup[code]; !ok {
-			t.Errorf("httpserver's code %q has no PreLookup classification in httpwire", code)
+		_, classified := httpwire.ServerPreLookup[code]
+		if pre := slices.Contains(preRoute, code); classified == pre {
+			t.Errorf("httpserver's code %q: classified %v, in PreRouteCodes %v; want exactly one", code, classified, pre)
+		}
+	}
+	for _, code := range preRoute {
+		if _, ok := httpserver.CodeSpecs()[code]; !ok || !c.PreLookup(code) {
+			t.Errorf("pre-route code %q: in CodeSpecs %v, PreLookup %v; want both", code, ok, c.PreLookup(code))
 		}
 	}
 	for code, want := range httpwire.ServerPreLookup {
