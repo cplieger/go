@@ -157,24 +157,34 @@ func writeNull(enc *jsontext.Encoder, n nullBox) error {
 // reach one, so a value holding none is not walked.
 type setSorter struct{ reaches map[reflect.Type]bool }
 
+// holdsSet reports whether a value of t can hold a set the binder sorts: t
+// is one, read by its kind, or a type encoding/json reads t's values
+// through holds one. It searches the whole graph below t, which a recursive
+// type reaches again before its first visit ends, and remembers only that
+// complete answer.
 func (s *setSorter) holdsSet(t reflect.Type) bool {
 	t = deref(t)
 	if r, ok := s.reaches[t]; ok {
 		return r
 	}
-	s.reaches[t] = false
-	r := false
-	if _, null := nullElem(t); null || codecsOf(t).Read == CodecKind {
-		// Null[T]'s reader decodes T as the binder does, so T's sets are
-		// its V's.
-		r = isSet(t) || slices.ContainsFunc(reached(t, SideRead), s.holdsSet)
+	seen := map[reflect.Type]bool{}
+	var reach func(t reflect.Type) bool
+	reach = func(t reflect.Type) bool {
+		t = deref(t)
+		if seen[t] {
+			return false
+		}
+		seen[t] = true
+		return isSet(t) && codecsOf(t).Read == CodecKind || slices.ContainsFunc(reached(t, SideRead), reach)
 	}
+	r := reach(t)
 	s.reaches[t] = r
 	return r
 }
 
-// sort sorts the sets v holds, skipping a value that decodes its own JSON,
-// whose members the binder never reads.
+// sort sorts the sets v holds, walking a struct's exported and embedded
+// fields (a Null's V among them), a pointer's value and a list's or map's
+// items, and skipping a value whose type holds no set.
 func (s *setSorter) sort(v reflect.Value) {
 	if !s.holdsSet(v.Type()) {
 		return
