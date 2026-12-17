@@ -4,7 +4,7 @@ import "strconv"
 
 const (
 	maxID          = 128
-	invalidID      = "invalid"
+	invalidID      = "INVALID" // outside the grammar, so no valid id equals it
 	eventInvalidID = "health.series.invalid_id"
 )
 

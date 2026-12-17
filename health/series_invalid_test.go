@@ -19,7 +19,7 @@ var invalidCodes = Codes{
 
 // TestSeriesInvalidID pins Series' fallback for an id outside the grammar,
 // configured only on one code and active only on another: each is emitted as
-// the id "invalid", and each code gets its own WARN, naming the code and never
+// the id "INVALID", and each code gets its own WARN, naming the code and never
 // the id. A code with no subject keeps its one series whatever id it carries.
 //
 // Not parallel: captureLogs swaps the process-wide slog default.
@@ -30,9 +30,9 @@ func TestSeriesInvalidID(t *testing.T) {
 
 	got := invalidCodes.Series(active, configured)
 	want := []Series{
+		{Code: "connection_failing", ID: "INVALID"},
 		{Code: "connection_failing", ID: "github"},
-		{Code: "connection_failing", ID: "invalid"},
-		{Code: "source_failing", ID: "invalid", Active: true},
+		{Code: "source_failing", ID: "INVALID", Active: true},
 		{Code: "source_failing", ID: "jellyfin"},
 		{Code: "store_full", Active: true},
 	}
@@ -50,6 +50,28 @@ func TestSeriesInvalidID(t *testing.T) {
 	}
 	if strings.Contains(out, "tok3n") {
 		t.Errorf("log = %q, carries an id", out)
+	}
+}
+
+// TestSeriesInvalidIDKeepsAnInstanceNamedInvalid pins why the fallback id is
+// outside the grammar: an instance a setting names "invalid" keeps its own
+// series at its own state beside the INVALID series that a bad id of the same
+// code sets.
+//
+// Not parallel: captureLogs swaps the process-wide slog default.
+func TestSeriesInvalidIDKeepsAnInstanceNamedInvalid(t *testing.T) {
+	captureLogs(t)
+	configured := map[string][]string{"connection": {"invalid"}}
+	active := []Condition{{Code: "connection_failing", ID: "Owner/tok3n"}}
+
+	got := invalidCodes.Series(active, configured)
+	want := []Series{
+		{Code: "connection_failing", ID: "INVALID", Active: true},
+		{Code: "connection_failing", ID: "invalid"},
+		{Code: "store_full"},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("Series() = %v, want %v", got, want)
 	}
 }
 
