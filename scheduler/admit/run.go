@@ -7,12 +7,10 @@ import (
 	"time"
 )
 
-// Run is the queue's one worker: it runs each published job with
-// Config.Run, one at a time in reservation order, under Config.Timeout. When
-// ctx ends it shuts the queue down and, once every view queued by then has
-// gone to Moved, returns nil; with a ctx that never ends it never returns. A
-// panic or runtime.Goexit on its worker, or a Moved panic its watcher
-// caught, ends it otherwise (docs/admit.md, "How Run ends"). A queue with no
+// Run is the queue's one worker: it starts the queued jobs one at a time, in
+// reservation order, and calls Config.Run for each under Config.Timeout
+// unless a stop ended the job first. It shuts the queue down when ctx ends,
+// then ends as docs/admit.md, "How Run ends", says. A queue with no
 // Config.Run, or a second Run, is refused.
 func (q *Queue[J]) Run(ctx context.Context) error {
 	if q.cfg.Run == nil {
@@ -53,9 +51,8 @@ func (q *Queue[J]) Run(ctx context.Context) error {
 }
 
 // PanicError is the value Run panics with after a body, or a Config.Moved
-// that Run called, panicked. Its message is fixed, so rendering it shows no
-// part of the recovered value, which can hold a job's payload. A caller
-// that recovers reads that value with Value.
+// that Run called, panicked (docs/admit.md, "How Run ends"). A caller that
+// recovers reads the recovered value with Value.
 type PanicError struct {
 	value *any // behind Value(), so no rendering of this struct carries it
 }

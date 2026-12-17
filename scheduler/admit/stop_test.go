@@ -302,8 +302,14 @@ func TestWaitsOwnContextOnARunQueue(t *testing.T) {
 			t.Errorf("queued jobs %v, want the waited job still queued", waiting)
 		}
 		b.release["run"] <- nil
-		if j := <-b.started; j != "queued" {
-			t.Errorf("started %s after the first job, want the waited job", j)
+		synctest.Wait()
+		select {
+		case j := <-b.started:
+			if j != "queued" {
+				t.Errorf("started %s after the first job, want the waited job", j)
+			}
+		default:
+			t.Error("the waited job did not start after the first job ended")
 		}
 		cancel()
 		if err := <-ran; err != nil {
