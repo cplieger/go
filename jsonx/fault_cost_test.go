@@ -24,6 +24,14 @@ type faultCostPair struct {
 	Values map[string]int `json:"n.n"`
 }
 
+// The literals write every field: deadset keeps a field reflection reads
+// only where the program writes it
+// (github.com/cplieger/deadset-go docs/encoding-reflection.md).
+var (
+	_ = faultCostDoc{Leaves: nil, Records: nil, Next: nil, V: 0}
+	_ = faultCostPair{Next: nil, Values: nil}
+)
+
 var faultCostShapes = map[string]func(n int) (any, string){
 	"key under leaf values": func(n int) (any, string) {
 		return new(faultCostDoc), `{"leaves":{"` + strings.Repeat("a.", n) + `b":"x"}}`
