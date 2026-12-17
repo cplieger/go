@@ -340,14 +340,13 @@ func WithAllowedPorts(ports ...uint16) TransportOption {
 	}
 }
 
-// WithURLPolicy makes the transport judge every http and https request's URL
-// against p, redirect hops and reused HTTP/2 connections included, before a
-// proxy is chosen, a connection is taken or a dial starts, so a refused URL
-// opens no connection and reaches no [WithProxy] function. A refusal is an
-// [*Error] of the Kind p.Validate gives, its Msg prefixed "request blocked
-// (SSRF): ", logged on the transport's [WithLogger] logger, never p's.
-// [SafeTransport] leaves any other scheme to net/http and its registered
-// protocols; [SafeRoundTripper] judges every scheme. Later calls replace p.
+// WithURLPolicy makes the transport judge each request's URL against p,
+// redirect hops and reused HTTP/2 connections included, before a proxy is
+// chosen, a connection is taken or a dial starts, so a refused URL opens no
+// connection and reaches no [WithProxy] function. A refusal is an [*Error] of
+// the Kind p.Validate gives, its Msg prefixed "request blocked (SSRF): ",
+// logged on the transport's [WithLogger] logger, never p's. [SafeTransport]
+// and [SafeRoundTripper] own which schemes reach it. Later calls replace p.
 func WithURLPolicy(p URLPolicy) TransportOption {
 	return func(c *transportConfig) {
 		c.urlPolicy = &p
@@ -1081,8 +1080,6 @@ type urlJudge struct {
 	policy URLPolicy
 }
 
-// RoundTrip refuses a request the policy refuses and hands any other back to
-// the Transport with [http.ErrSkipAltProtocol].
 func (j *urlJudge) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err := j.refuse(req); err != nil {
 		return nil, err
@@ -1389,13 +1386,13 @@ func refuseProtocols(ctx context.Context, tr *http.Transport, logger *slog.Logge
 }
 
 // SafeTransport returns an *http.Transport hardened against SSRF and DNS
-// rebinding; set a proxy with [WithProxy], since Proxy and the registered
-// "http" and "https" protocols hold the [WithURLPolicy] check. Its dials read
-// its Protocols and, under WithProxy, TLS fields, and a Clone skips the check
-// on a reused HTTP/2 connection: call SafeTransport again. Its HTTP2 PING
-// closes a silent connection 13 s after its last frame, before the 15 s header
-// timeout, so a request whose deadline is above 13 s fails fast and a retry
-// dials anew. Lowering ResponseHeaderTimeout means lowering HTTP2's timeouts.
+// rebinding. Its [WithURLPolicy] check, held by Proxy and the registered
+// "http" and "https" protocols, judges those two schemes only; set a proxy
+// with [WithProxy]. Its dials read its Protocols and, under WithProxy, TLS
+// fields, and a Clone skips the check on a reused HTTP/2 connection: call
+// SafeTransport again. Its HTTP2 PING closes a silent connection 13 s after
+// its last frame, before the 15 s header timeout, so lowering
+// ResponseHeaderTimeout means lowering HTTP2's timeouts.
 func SafeTransport(opts ...TransportOption) *http.Transport {
 	tr, j := safeTransport(opts)
 	if j != nil {

@@ -2,13 +2,13 @@ package ssrf
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"net/netip"
 	"net/url"
 	"strconv"
@@ -18,13 +18,10 @@ import (
 	"time"
 )
 
-// roundTripFunc is a protocol handler a test registers on the transport.
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 
-// guardedFixture is SafeRoundTripper under a URL policy, with a counting
-// resolver, WithProxy function and kafka protocol, and its two log buffers.
 type guardedFixture struct {
 	rt                      http.RoundTripper
 	res                     *tallyResolver
@@ -36,9 +33,15 @@ func newGuardedFixture(t *testing.T, schemes ...string) *guardedFixture {
 	t.Helper()
 	f := &guardedFixture{res: &tallyResolver{names: nameResolver{}}}
 	policy := NewURLPolicy(schemes...).WithLogger(slog.New(slog.NewJSONHandler(&f.policyLog, nil)))
+	untimed := &slog.HandlerOptions{ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
+		if a.Key == slog.TimeKey && len(groups) == 0 {
+			return slog.Attr{}
+		}
+		return a
+	}}
 	f.rt = SafeRoundTripper(WithURLPolicy(policy), WithResolver(f.res),
 		WithProxy(func(*http.Request) (*url.URL, error) { f.proxied.Add(1); return nil, nil }),
-		WithLogger(slog.New(slog.NewJSONHandler(&f.transportLog, nil))))
+		WithLogger(slog.New(slog.NewJSONHandler(&f.transportLog, untimed))))
 	g, ok := f.rt.(guarded)
 	if !ok {
 		t.Fatalf("SafeRoundTripper with WithURLPolicy = %T, want its guarded transport", f.rt)
@@ -51,44 +54,42 @@ func newGuardedFixture(t *testing.T, schemes ...string) *guardedFixture {
 	return f
 }
 
-// checkBlockedLine wants logged to be one Warn "ssrf request blocked" record
-// with reason and nothing else but its time.
-func checkBlockedLine(t *testing.T, logged, reason string) {
+// checkBlockedLine wants the transport log to be exactly one Warn record with
+// the reason attribute alone, so no host, URL or query text can reach it.
+func (f *guardedFixture) checkBlockedLine(t *testing.T, kind ErrorKind) {
 	t.Helper()
-	var rec map[string]any
-	if strings.Count(logged, "\n") != 1 || json.Unmarshal([]byte(logged), &rec) != nil {
-		t.Errorf("transport log = %q, want one JSON record", logged)
-		return
+	want := `{"level":"WARN","msg":"ssrf request blocked","reason":"` + kind.String() + "\"}\n"
+	if got := f.transportLog.String(); got != want {
+		t.Errorf("transport log = %q, want %q", got, want)
 	}
-	delete(rec, "time")
-	if len(rec) != 3 || rec["level"] != "WARN" || rec["msg"] != "ssrf request blocked" || rec["reason"] != reason {
-		t.Errorf("transport log record = %v, want level WARN, msg ssrf request blocked and reason %s only", rec, reason)
+	if f.policyLog.Len() != 0 {
+		t.Errorf("policy log = %q, want nothing", f.policyLog.String())
 	}
 }
 
-// TestSafeRoundTripperRefusesEveryOtherScheme pins that a scheme the policy
-// does not allow is refused with KindBadScheme before net/http dispatches it,
-// a protocol registered on the transport included, and that an HTTP/1-only
-// request is judged as well.
-func TestSafeRoundTripperRefusesEveryOtherScheme(t *testing.T) {
+// TestSafeRoundTripperRefusesBeforeDispatch pins that a request the policy
+// refuses fails before net/http dispatches it: a scheme the policy does not
+// allow gets KindBadScheme, a protocol registered on the transport included,
+// and a request net/http would send over HTTP/1 only is judged as well.
+func TestSafeRoundTripperRefusesBeforeDispatch(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
 		target string
 		edit   func(*http.Request)
 		kind   ErrorKind
 	}{
-		"ftp":                      {target: "ftp://cdn.example.com/f", kind: KindBadScheme},
-		"registered custom scheme": {target: "kafka://cdn.example.com/f", kind: KindBadScheme},
-		"cleartext http":           {target: "http://cdn.example.com/f?token=secret", kind: KindBadScheme},
+		"ftp":                               {target: "ftp://cdn.example.com/f", kind: KindBadScheme},
+		"registered custom scheme":          {target: "kafka://cdn.example.com/f", kind: KindBadScheme},
+		"cleartext http on an allowed port": {target: "http://cdn.example.com:443/f?token=secret", kind: KindBadScheme},
 		"empty scheme": {
 			target: "https://cdn.example.com/f", kind: KindBadScheme,
 			edit: func(r *http.Request) { r.URL.Scheme = "" },
 		},
-		"mixed-case registered scheme": {
+		"other-case custom scheme": {
 			target: "kafka://cdn.example.com/f", kind: KindBadScheme,
 			edit: func(r *http.Request) { r.URL.Scheme = "Kafka" },
 		},
-		"HTTP/1-only upgrade": {
+		"upgrade request to a bare host": {
 			target: "https://intranet/f", kind: KindBareHostname,
 			edit: func(r *http.Request) { r.Header.Set("Connection", "Upgrade"); r.Header.Set("Upgrade", "websocket") },
 		},
@@ -101,7 +102,6 @@ func TestSafeRoundTripperRefusesEveryOtherScheme(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Setup: NewRequest: %v", err)
 			}
-			host := req.URL.Hostname()
 			if tc.edit != nil {
 				tc.edit(req)
 			}
@@ -118,14 +118,7 @@ func TestSafeRoundTripperRefusesEveryOtherScheme(t *testing.T) {
 			if r, p, h := f.res.calls.Load(), f.proxied.Load(), f.handled.Load(); r != 0 || p != 0 || h != 0 {
 				t.Errorf("resolver %d, WithProxy %d, kafka handler %d calls, want none", r, p, h)
 			}
-			logged := f.transportLog.String()
-			checkBlockedLine(t, logged, tc.kind.String())
-			if strings.Contains(logged, host) || strings.Contains(logged, "secret") {
-				t.Errorf("transport log = %q, want no host or query", logged)
-			}
-			if f.policyLog.Len() != 0 {
-				t.Errorf("policy log = %q, want nothing", f.policyLog.String())
-			}
+			f.checkBlockedLine(t, tc.kind)
 		})
 	}
 }
@@ -147,7 +140,7 @@ func TestSafeRoundTripperRefusesANilURL(t *testing.T) {
 	if n := body.closed.Load(); n != 1 {
 		t.Errorf("body closed %d times, want 1", n)
 	}
-	checkBlockedLine(t, f.transportLog.String(), KindInvalidURL.String())
+	f.checkBlockedLine(t, KindInvalidURL)
 }
 
 // TestSafeRoundTripperJudgesAnAllowedScheme pins that a scheme the policy
@@ -177,8 +170,6 @@ func TestSafeRoundTripperJudgesAnAllowedScheme(t *testing.T) {
 	}
 }
 
-// localRoundTripper is SafeRoundTripper allowing http to srv, reached as
-// example.com, with the URL of srv's root under that name.
 func localRoundTripper(t *testing.T, srv *httptest.Server) (http.RoundTripper, string) {
 	t.Helper()
 	_, portText, err := net.SplitHostPort(srv.Listener.Addr().String())
@@ -233,7 +224,8 @@ func isTransport(rt http.RoundTripper) bool {
 }
 
 // TestSafeRoundTripperClosesIdleConnections pins that http.Client's
-// CloseIdleConnections reaches the transport behind the check.
+// CloseIdleConnections reaches the transport behind the check and closes the
+// connection it pooled.
 func TestSafeRoundTripperClosesIdleConnections(t *testing.T) {
 	t.Parallel()
 	closed := make(chan struct{}, 1)
@@ -247,16 +239,34 @@ func TestSafeRoundTripperClosesIdleConnections(t *testing.T) {
 	t.Cleanup(srv.Close)
 	rt, origin := localRoundTripper(t, srv)
 	client := &http.Client{Transport: rt}
-	if body, err := getBody(t, client, origin); err != nil || body != "ok" {
-		t.Fatalf("request = %q, %v, want ok", body, err)
+	pooled := make(chan error, 1)
+	ctx := httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{PutIdleConn: func(err error) { pooled <- err }})
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, origin, http.NoBody)
+	if err != nil {
+		t.Fatalf("Setup: NewRequest: %v", err)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if err != nil || string(body) != "ok" {
+		t.Fatalf("body = %q, %v, want ok", body, err)
+	}
+	select {
+	case err := <-pooled:
+		if err != nil {
+			t.Fatalf("the connection did not enter the idle pool: %v", err)
+		}
+	default:
+		t.Fatal("the connection was not offered to the idle pool before the body's EOF")
 	}
 	select {
 	case <-closed:
 		t.Fatal("the connection closed before CloseIdleConnections")
 	default:
 	}
-	// Reading the body to EOF put the connection in the idle pool first
-	// (net/http/transport.go, readLoop).
 	client.CloseIdleConnections()
 	select {
 	case <-closed:
