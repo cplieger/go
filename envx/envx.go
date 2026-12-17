@@ -20,27 +20,28 @@ func String(key Key) string {
 }
 
 // Bool returns the boolean value of the environment variable key, or fallback
-// when it is unset or empty. It accepts true/1/yes/on and false/0/no/off,
-// case-insensitive, with surrounding whitespace ignored. Any other value logs
-// one Warn through slog's default logger, naming the key and the accepted
-// spellings but never the value or the fallback, and returns fallback.
+// when it is unset, empty or whitespace only. It accepts true/1/yes/on and
+// false/0/no/off, case-insensitive, with surrounding whitespace ignored. Any
+// other value logs one Warn through slog's default logger, naming the key and
+// the accepted spellings but never the value or the fallback, and returns
+// fallback.
 func Bool(key Key, fallback bool) bool {
 	return Source{}.Bool(key, fallback)
 }
 
 // Int returns the integer value of the environment variable key, or fallback
-// when the variable is unset or empty. A set-but-unparseable value logs one
-// Warn through slog's default logger, never carrying the value, and returns
-// fallback.
+// when the variable is unset, empty or whitespace only. A set-but-unparseable
+// value logs one Warn through slog's default logger, never carrying the
+// value, and returns fallback.
 func Int(key Key, fallback int) int {
 	return Source{}.Int(key, fallback)
 }
 
-// Duration returns the value of the environment variable key parsed with
-// time.ParseDuration ("30s", "6h", "1h30m"), or fallback when it is unset or
-// empty. A malformed value, including a bare number with no unit other than
-// "0", "+0" or "-0", logs one Warn through slog's default logger, never carrying the value,
-// and returns fallback.
+// Duration returns the value of the environment variable key, trimmed and
+// parsed with time.ParseDuration ("30s", "6h", "1h30m"), or fallback when it
+// is unset, empty or whitespace only. A malformed value, including a bare
+// number with no unit other than "0", "+0" or "-0", logs one Warn through
+// slog's default logger, never carrying the value, and returns fallback.
 func Duration(key Key, fallback time.Duration) time.Duration {
 	return Source{}.Duration(key, fallback)
 }

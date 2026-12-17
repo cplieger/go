@@ -37,27 +37,28 @@ func malformed(key Key, f form, err error) error {
 
 // BoolStrict returns the boolean value of the environment variable key with
 // Bool's spellings, leaving a malformed value to the caller instead of logging:
-// unset or empty is (false, false, nil), malformed (false, false, err), valid
-// (b, true, nil), so only ok tells "set to false" from "not set". The error
-// names the key and the accepted spellings, never the value.
+// unset, empty or whitespace only is (false, false, nil), malformed
+// (false, false, err), valid (b, true, nil), so only ok tells "set to false"
+// from "not set". The error names the key and the accepted spellings, never
+// the value.
 func BoolStrict(key Key) (value, ok bool, err error) {
 	return Source{}.BoolStrict(key)
 }
 
 // IntStrict returns the integer value of the environment variable key, leaving
-// a malformed value to the caller instead of logging: unset or empty is
-// (0, false, nil), malformed (0, false, err), valid (n, true, nil). The error
-// names the key and the accepted form, or that the value is out of range,
-// never the value.
+// a malformed value to the caller instead of logging: unset, empty or
+// whitespace only is (0, false, nil), malformed (0, false, err), valid
+// (n, true, nil). The error names the key and the accepted form, or that the
+// value is out of range, never the value.
 func IntStrict(key Key) (value int, ok bool, err error) {
 	return Source{}.IntStrict(key)
 }
 
-// DurationStrict returns the value of the environment variable key parsed with
-// time.ParseDuration, leaving a malformed value, a bare number other than "0",
-// "+0" or "-0" included, to the caller instead of logging: unset or empty is
-// (0, false, nil), malformed (0, false, err), valid (d, true, nil). The error
-// names the key and the accepted form, never the value.
+// DurationStrict returns the value of the environment variable key, trimmed
+// and parsed with time.ParseDuration, leaving a malformed value to the caller
+// instead of logging: unset, empty or whitespace only is (0, false, nil),
+// malformed (0, false, err), valid (d, true, nil), "0", "+0" and "-0"
+// included. The error names the key and the accepted form, never the value.
 func DurationStrict(key Key) (value time.Duration, ok bool, err error) {
 	return Source{}.DurationStrict(key)
 }

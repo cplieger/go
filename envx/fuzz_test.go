@@ -271,8 +271,8 @@ func FuzzIntStrict(f *testing.F) {
 	})
 }
 
-// FuzzDurationStrict checks DurationStrict against time.ParseDuration on the
-// trimmed input, then the same strict/tolerant consistency contract.
+// FuzzDurationStrict checks DurationStrict, and Duration with a fallback,
+// against time.ParseDuration on the trimmed input.
 func FuzzDurationStrict(f *testing.F) {
 	silenceWarns(f)
 	for _, s := range []string{"", "30s", "-1h", "1h30m", "30", "s", "999999h", "\t5m\n", "+0", "-0"} {
@@ -300,12 +300,12 @@ func FuzzDurationStrict(f *testing.F) {
 		}
 		assertStrictErrorFixed(t, err, K("ENVX_FUZZ_DURSTRICT"), wantDuration)
 		const sentinel = -987654321 * time.Second
-		tolerant := Duration(K("ENVX_FUZZ_DURSTRICT"), sentinel)
-		if ok && tolerant != d {
-			t.Errorf("strict %v disagrees with tolerant %v for %q", d, tolerant, v)
+		wantTolerant := want
+		if perr != nil {
+			wantTolerant = sentinel
 		}
-		if err != nil && tolerant != sentinel {
-			t.Errorf("strict errored but tolerant parsed %v for %q", tolerant, v)
+		if tolerant := Duration(K("ENVX_FUZZ_DURSTRICT"), sentinel); tolerant != wantTolerant {
+			t.Errorf("Duration(%q) = %v, want %v", v, tolerant, wantTolerant)
 		}
 	})
 }

@@ -6,12 +6,12 @@ import (
 )
 
 // Key is the name of an environment variable, such as "APP_LISTEN", never its
-// value. [K] takes a Go constant, and [KeyOf] a constant prefix and a
-// configuration name of at most 32 bytes, the one runtime part a Key holds.
-// An error, panic or log naming a Key names only those while every K and
-// KeyOf call passes a constant first argument. A direct call takes nothing
-// else, but a generic adapter or reflection can pass a string, so the
-// consumer's Go gate checks the call shape. The zero Key panics on use.
+// value. [K] takes a Go constant, and [KeyOf] a constant prefix and a bounded
+// configuration name. A direct call takes nothing else, but a generic adapter
+// or reflection can pass a string, so the consumer's Go gate checks that each
+// call is direct with a constant first argument. With that check, an error,
+// panic or log naming a Key names a code constant, or a constant prefix and
+// KeyOf's configuration name. The zero Key panics on use.
 type Key struct {
 	name string
 }
@@ -65,9 +65,8 @@ func KeyOf(prefix keyName, name string) (Key, error) {
 	return k, nil
 }
 
-// String returns the variable's name, for an app's own log or error: K's
-// constant, or KeyOf's prefix and name. The zero Key panics, as in every
-// getter.
+// String returns the variable's name, for an app's own log or error. The
+// zero Key panics, as in every getter.
 func (k Key) String() string {
 	k.validate()
 	return k.name
