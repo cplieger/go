@@ -15,7 +15,7 @@ import (
 // on a listener that serves a alone: pass it as GateConfig.Errors, to
 // CanonicalPaths, WithHostResponder, WithLoopbackResponder and
 // WithRecoverResponder. It is ListenerResponder of a's catalog and a, so a
-// refusal of a request a serves carries a's Wire-Version and a generated
+// refusal of a path a claims carries a's Wire-Version and a generated
 // client reads its code. Never hand it to a handler mounted outside a's
 // table.
 func (a *API) Responder() httpserver.ErrorResponder {
@@ -41,9 +41,10 @@ func (a *API) Responder() httpserver.ErrorResponder {
 // an authority-form CONNECT, belongs to no API. The claims say which API a
 // refusal names, not where the router sends a request: mount each API at
 // what it claims. A listener that serves no API passes c alone. It panics
-// on a nil c or API, and on two APIs whose claims meet: a Prefix at or
-// under the other's, an empty Prefix beside another API (an empty Prefix
-// serves its listener alone), or one /.well-known/ path.
+// on a nil c or API, and on two APIs whose claims meet, naming the path and
+// the fix: a Prefix at or under the other's, an empty Prefix beside another
+// API (an empty Prefix serves its listener alone), or one /.well-known/
+// path.
 func ListenerResponder(c *Catalog, apis ...*API) httpserver.ErrorResponder {
 	if c == nil {
 		panic("httpwire: ListenerResponder of a nil catalog")
@@ -55,8 +56,8 @@ func ListenerResponder(c *Catalog, apis ...*API) httpserver.ErrorResponder {
 		}
 		s := newServedAPI(a)
 		for i := range served {
-			if p, ok := s.meets(&served[i]); ok {
-				panic("httpwire: ListenerResponder of two APIs claiming " + p)
+			if p, fix, ok := s.meets(&served[i]); ok {
+				panic("httpwire: ListenerResponder of two APIs claiming " + p + ": " + fix)
 			}
 		}
 		served = append(served, s)
@@ -75,8 +76,11 @@ func ListenerResponder(c *Catalog, apis ...*API) httpserver.ErrorResponder {
 	}
 }
 
-// servedAPI is an API with the paths it claims, each decoded: its Prefix
-// and its /.well-known/ rows' paths.
+// servedAPI is an API with the paths it claims, each unescaped once, as
+// r.URL.Path is: its Prefix and its /.well-known/ rows' paths. Derive holds
+// both to complete escapes with no encoded "/" or "\", so the decoding
+// moves no segment boundary and two spellings of one path are one claim,
+// and it keys each /.well-known/ suffix once.
 type servedAPI struct {
 	api       *API
 	prefix    string
@@ -84,26 +88,15 @@ type servedAPI struct {
 }
 
 func newServedAPI(a *API) servedAPI {
-	s := servedAPI{api: a, prefix: decodedPath(a.table.Prefix)}
+	prefix, _ := url.PathUnescape(a.table.Prefix)
+	s := servedAPI{api: a, prefix: prefix}
 	for i := range a.table.Endpoints {
 		if p := a.table.Endpoints[i].Path; isWellKnown(p) {
-			if d := decodedPath(p); !slices.Contains(s.wellKnown, d) {
-				s.wellKnown = append(s.wellKnown, d)
-			}
+			suffix, _ := wellKnownSuffix(p)
+			s.wellKnown = append(s.wellKnown, wellKnownRoot+suffix)
 		}
 	}
 	return s
-}
-
-// decodedPath is p unescaped once, as r.URL.Path is. Derive holds a Prefix
-// and a row's path to complete escapes with no encoded "/" or "\", so the
-// decoding moves no segment boundary, and two spellings of one path are
-// one claim.
-func decodedPath(p string) string {
-	if d, err := url.PathUnescape(p); err == nil {
-		return d
-	}
-	return p
 }
 
 // claims reports whether s claims p, a decoded path.
@@ -117,29 +110,26 @@ func (s *servedAPI) claims(p string) bool {
 	return slices.Contains(s.wellKnown, p)
 }
 
-// meets names, for a panic, a path both s and o claim: every path when
-// either Prefix is empty, the inner of two Prefixes one at or under the
-// other, or a /.well-known/ path one claims of the other's.
-func (s *servedAPI) meets(o *servedAPI) (string, bool) {
+// meets names, for a panic, a path both s and o claim and the fix: every
+// rooted path the other claims when either Prefix is empty, the inner of
+// two Prefixes one at or under the other, or a /.well-known/ path both
+// declare. Derive keeps a non-empty Prefix out of /.well-known/, so no
+// Prefix claims the other's /.well-known/ rows.
+func (s *servedAPI) meets(o *servedAPI) (claim, fix string, ok bool) {
 	switch {
 	case s.prefix == "" || o.prefix == "":
-		return "every path: an empty Prefix serves its listener alone", true
+		return "every rooted path (an empty Prefix serves its listener alone)", "give each API its own listener or a Prefix", true
 	case o.claims(s.prefix):
-		return strconv.Quote(s.prefix), true
+		return strconv.Quote(s.prefix), "give each API its own listener or a Prefix neither at nor under the other's", true
 	case s.claims(o.prefix):
-		return strconv.Quote(o.prefix), true
+		return strconv.Quote(o.prefix), "give each API its own listener or a Prefix neither at nor under the other's", true
 	}
 	for _, p := range s.wellKnown {
-		if o.claims(p) {
-			return strconv.Quote(p), true
+		if slices.Contains(o.wellKnown, p) {
+			return strconv.Quote(p), "give each API its own listener or declare the path in one table", true
 		}
 	}
-	for _, p := range o.wellKnown {
-		if s.claims(p) {
-			return strconv.Quote(p), true
-		}
-	}
-	return "", false
+	return "", "", false
 }
 
 // owner is the API of served claiming r's decoded path as cleaned, else as

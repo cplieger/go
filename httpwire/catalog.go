@@ -425,8 +425,10 @@ func checkLine(s string) error {
 }
 
 // WriteError answers e as the error envelope at its code's status, keeping
-// w's headers but Content-Length, Content-Type, X-Request-Id, Cache-Control
-// (no-store) and Retry-After, the Spec's delay over e's. What breaks the
+// w's headers but Content-Length, Content-Type, X-Request-Id (one value
+// under the canonical key: the request's id, else the one valid id w
+// holds, else a fresh one), Cache-Control (no-store) and Retry-After, the
+// Spec's delay over e's. What breaks the
 // wire rules is answered internal_error, logged. Inside an API the row's
 // writer, found through w or r's mark (pass the row's request behind a
 // writer with no Unwrap), judges the stage and names the request id: a code
@@ -471,9 +473,8 @@ func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 	owe(w, aw, m.owed(r, status, env.Code, e))
 	logCode(row, env.Code)
 	noteCode(w, env.Code)
-	if h.Get(httpserver.HeaderRequestID) != env.RequestID {
-		h.Set(httpserver.HeaderRequestID, env.RequestID)
-	}
+	deleteFold(h, httpserver.HeaderRequestID)
+	h.Set(httpserver.HeaderRequestID, env.RequestID)
 	if env.RetryAfterMS > 0 {
 		h.Set("Retry-After", strconv.FormatInt((env.RetryAfterMS+999)/1000, 10))
 	}
@@ -680,29 +681,61 @@ func requestID(r *http.Request, h http.Header) string {
 	return httpserver.NewRequestID()
 }
 
-// setRequestID is the valid id h holds: its canonical spelling's, else the
-// one valid value its other spellings hold, since a writer may set the map
-// key directly; "" for none, or for two that differ.
+// setRequestID is the valid id h holds: the one valid value under the
+// canonical key, else the one valid value under its other ASCII spellings,
+// since a writer may set the map key directly; "" for none, or for two
+// that differ.
 func setRequestID(h http.Header) string {
-	if id := h.Get(httpserver.HeaderRequestID); httpserver.ValidRequestID(id) {
+	canon := http.CanonicalHeaderKey(httpserver.HeaderRequestID)
+	if id, seen := oneValidID("", false, h[canon]); seen {
 		return id
 	}
-	found := ""
+	id, seen := "", false
 	for k, vs := range h {
-		if !strings.EqualFold(k, httpserver.HeaderRequestID) {
-			continue
-		}
-		for _, v := range vs {
-			switch {
-			case !httpserver.ValidRequestID(v), v == found:
-			case found != "":
+		if k != canon && equalASCIIFold(k, canon) {
+			if id, seen = oneValidID(id, seen, vs); seen && id == "" {
 				return ""
-			default:
-				found = v
 			}
 		}
 	}
-	return found
+	return id
+}
+
+// oneValidID adds vs to found, the one valid id seen so far if seen: two
+// valid ids that differ answer "" and true.
+func oneValidID(found string, seen bool, vs []string) (string, bool) {
+	for _, v := range vs {
+		switch {
+		case !httpserver.ValidRequestID(v), seen && v == found:
+		case seen:
+			return "", true
+		default:
+			found, seen = v, true
+		}
+	}
+	return found, seen
+}
+
+// equalASCIIFold reports whether s and t are equal with only 'A'-'Z'
+// folded: a field name is ASCII, and strings.EqualFold would take
+// "X-Requeſt-Id" (U+017F) for X-Request-Id.
+func equalASCIIFold(s, t string) bool {
+	if len(s) != len(t) {
+		return false
+	}
+	for i := range len(s) {
+		if lowerASCII(s[i]) != lowerASCII(t[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func lowerASCII(c byte) byte {
+	if c >= 'A' && c <= 'Z' {
+		return c + ('a' - 'A')
+	}
+	return c
 }
 
 // boundText makes s valid UTF-8 of at most the envelope's string bound. The

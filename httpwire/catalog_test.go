@@ -3,6 +3,7 @@ package httpwire_test
 import (
 	"bytes"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -588,5 +589,45 @@ func TestInternalErrorDoesNotAskForARetry(t *testing.T) {
 	}
 	if !strings.Contains(notRun.Remediation, "Retry") {
 		t.Errorf("internal_not_run's remediation %q, want a retry", notRun.Remediation)
+	}
+}
+
+// WriteError outside a table sends the one id it resolves under the
+// canonical key alone: the one valid id the canonical key holds, else the
+// one another spelling holds, else a fresh one; every other spelling is
+// dropped.
+func TestWriteErrorSendsOneRequestID(t *testing.T) {
+	c := newCatalog(t)
+	for _, tc := range []struct {
+		name   string
+		ids    map[string][]string
+		wantID string // "" for a fresh id
+	}{
+		{"a lowercase id", map[string][]string{"x-request-id": {"req-low"}}, "req-low"},
+		{"a canonical id beside an invalid spelling", map[string][]string{"X-Request-Id": {"req-set"}, "x-request-id": {"bad id!"}}, "req-set"},
+		{"a canonical id beside another valid spelling", map[string][]string{"X-Request-Id": {"req-set"}, "x-request-id": {"req-low"}}, "req-set"},
+		{"two canonical ids", map[string][]string{"X-Request-Id": {"req-one", "req-two"}}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			maps.Copy(rec.Header(), tc.ids)
+			c.WriteError(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/probe", nil), &httpwire.Error{Code: httpwire.CodeLoopbackOnly, Message: "loopback only"})
+			env := envelopeOf(t, rec)
+			var sent []string
+			for k, vs := range rec.Result().Header {
+				if strings.EqualFold(k, httpserver.HeaderRequestID) {
+					if k != "X-Request-Id" {
+						t.Errorf("the id went out under %q too", k)
+					}
+					sent = append(sent, vs...)
+				}
+			}
+			if len(sent) != 1 || sent[0] != env.RequestID {
+				t.Errorf("X-Request-Id %q, the envelope's request_id %q", sent, env.RequestID)
+			}
+			if tc.wantID != "" && env.RequestID != tc.wantID || tc.wantID == "" && (env.RequestID == "req-one" || env.RequestID == "req-two") {
+				t.Errorf("request_id %q, want %q (or a fresh one for \"\")", env.RequestID, tc.wantID)
+			}
+		})
 	}
 }
