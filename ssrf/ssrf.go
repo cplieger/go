@@ -457,7 +457,7 @@ func validateURLWithSchemes(raw string, schemes []string) error {
 // other than localhost. It returns false for localhost, bare hostnames, RFC
 // 1918 and link-local literals, and RFC 6598 shared address space. It logs
 // nothing and performs no DNS lookup, so a name that resolves to a private
-// address passes: pair it with SafeTransport, which checks every resolved and
+// address can pass: pair it with SafeTransport, which checks every resolved and
 // connected address.
 func IsPublicHost(host string) bool {
 	return hostValidationError(host) == nil
@@ -505,7 +505,7 @@ func normalizeHostForValidation(host string) (string, *Error) {
 // (docs/host-validation.md, "Why an allowlist").
 //
 // The closure is syntactic: a well-formed name that resolves to a private
-// address passes. The transport's resolved-address checks are what stop it.
+// address passes this gate. The transport's resolved-address checks judge it.
 func canonicalHostError(host string) *Error {
 	// Why non-ASCII is refused and not converted: docs/host-validation.md.
 	// This check is a DIAGNOSTIC, not the guard. The label byte class below
@@ -577,9 +577,9 @@ func hostLabelError(host, label string) *Error {
 //
 // Letters, digits and hyphen are RFC 1034's set. Underscore is admitted as
 // WHATWG admits it, though x/net/idna's Lookup profile refuses it under
-// UseSTD3ASCIIRules: it cannot map to a dot or a digit or form an IP literal,
-// and net.Resolver puts "a_b.example.com" on the wire, so a Go client can
-// reach such a host.
+// UseSTD3ASCIIRules. Refusing it buys nothing: it cannot map to a dot or a
+// digit or form an IP literal, and net.Resolver puts "a_b.example.com" on the
+// wire, so a Go client can reach such a host.
 func isHostLabelByte(c byte) bool {
 	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
 		(c >= '0' && c <= '9') || c == '-' || c == '_'
@@ -587,7 +587,7 @@ func isHostLabelByte(c byte) bool {
 
 // endsInNumber reports whether a name's rightmost label makes the whole name an
 // IPv4 address rather than a domain: the label is all ASCII digits, or "0x" or
-// "0X" followed by zero or more ASCII hex digits.
+// "0X" followed by zero or more ASCII hex digits ("4chan" stays a domain).
 // https://url.spec.whatwg.org/#ends-in-a-number-checker
 //
 // httpserver's CanonicalHost accepts dotted-hex labels such as "0x7f.0.0.1"
@@ -718,7 +718,7 @@ func reasonLabel(kind ErrorKind) string {
 
 // --- Log attribute shaping ---
 
-// Byte bounds for the untrusted text an [Error] boxes: maxHostLog for the
+// Byte bounds for the host and the value an [Error] boxes: maxHostLog for the
 // host and maxAddrLog for the value. Longer text is cut.
 const (
 	// maxHostLog is RFC 1035's maximum DNS name length (253 characters as
@@ -730,8 +730,6 @@ const (
 )
 
 // hostForLog returns host sanitized and bounded for the host [Error] boxes.
-// ssrfErr and withValue pass the host and the value through these helpers, so
-// each key keeps one bound and one preset.
 func hostForLog(host string) string {
 	return capForLog(host, maxHostLog)
 }
@@ -744,9 +742,8 @@ func valueForLog(v string) string {
 
 // capForLog is the one preset every ForLog helper applies. A byte cap alone is
 // not enough: slog's JSONHandler escapes only what JSON requires plus
-// U+2028/U+2029, so C1 controls and Bidi_Control would reach a JSON sink. The
-// marker counts inside the cap. [textsafe.Untrusted] does not fit: its
-// LogValue is unbounded.
+// U+2028/U+2029, so C1 controls and Bidi_Control would reach a JSON sink.
+// [textsafe.Untrusted] does not fit: its LogValue is unbounded.
 func capForLog(s string, n int) string {
 	text, _ := textsafe.SanitizeSingleLineCapped(s, n, "...")
 	return text
