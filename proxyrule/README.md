@@ -10,7 +10,7 @@ It replaces a hand-written check next to the code that reads a proxy setting. It
 
 - It applies one grammar to `http`, `https`, `socks5` and `socks5h` URLs. The host is an IPv4 address, an IPv6 address in brackets or a DNS name, the port is optional and 1 to 65535 when given, and the URL has no path but `/`.
 - A refusal is an `*Error` whose `Reason` is one of ten fixed words, such as `no_scheme`. It holds no part of the value, so you can log it as it is.
-- A URL your code builds must spell its scheme in lowercase, because `net/http` matches the scheme case-sensitively and would dial an `HTTPS` proxy without TLS. A setting such as `HTTPS://proxy:3128` is fine: `ParseURL` reads it with `url.Parse`, which lowercases the scheme.
+- Use a lowercase scheme in a URL you build in code. `CheckURL` refuses `HTTPS`, since `net/http` would dial that proxy without TLS. `ParseURL` accepts a setting such as `HTTPS://proxy:3128`.
 - It refuses an `http` or `https` login that RFC 7617 forbids, and a `socks5` login SOCKS5 cannot send (RFC 1929).
 - `RetryableConnectStatus` tells you whether a 5xx answer, a proxy's `CONNECT` answer included, may change on a retry.
 

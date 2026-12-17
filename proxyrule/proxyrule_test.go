@@ -25,6 +25,7 @@ func TestParseURL(t *testing.T) {
 		{"socks5://proxy:1080", accept},
 		{"socks5h://proxy:1080", accept},
 		{"HTTP://proxy:3128", accept},
+		{"HTTPS://proxy:3128", accept},
 		{"HtTpS://proxy:3128", accept},
 		{"SOCKS5H://proxy:1080", accept},
 		{"http://proxy", accept},
@@ -266,7 +267,14 @@ func TestCheckURL_built_by_hand(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			var before url.URL
+			if tc.u != nil {
+				before = *tc.u
+			}
 			err := proxyrule.CheckURL(tc.u)
+			if tc.u != nil && *tc.u != before {
+				t.Errorf("CheckURL changed the URL to %#v, want %#v", *tc.u, before)
+			}
 			if tc.want == accept {
 				if err != nil {
 					t.Errorf("CheckURL = %v, want nil", err)
@@ -280,26 +288,27 @@ func TestCheckURL_built_by_hand(t *testing.T) {
 	}
 }
 
-// A hand-built zone gets its parsed form's answer: CheckURL takes a zone byte
-// exactly when url.Parse can produce it, written or escaped, and refuses a
-// bracket, which net.SplitHostPort misreads.
+// The oracle is url.Parse: a zone byte built by hand gets the answer of the
+// same byte parsed, written or escaped, and a bracket is refused either way.
 func TestCheckURL_zone_bytes_are_the_ones_url_Parse_admits(t *testing.T) {
 	for b := range 256 {
-		c := string([]byte{byte(b)})
-		host := "[fe80::1%a" + c + "b]:3128"
-		parsed := false
-		for _, form := range []string{c, fmt.Sprintf("%%%02X", b)} {
-			u, err := url.Parse("http://[fe80::1%25a" + form + "b]:3128")
-			parsed = parsed || err == nil && u.Host == host
-		}
-		want := accept
-		if !parsed || c == "[" || c == "]" {
-			want = proxyrule.BadHost
-		}
-		err := proxyrule.CheckURL(&url.URL{Scheme: "http", Host: host})
-		if want == accept && err != nil || want != accept && reasonOf(t, err) != want {
-			t.Errorf("zone byte %#02x: CheckURL = %v, want reason %v", b, err, want)
-		}
+		t.Run(fmt.Sprintf("%#02x", b), func(t *testing.T) {
+			c := string([]byte{byte(b)})
+			host := "[fe80::1%a" + c + "b]:3128"
+			parsed := false
+			for _, form := range []string{c, fmt.Sprintf("%%%02X", b)} {
+				u, err := url.Parse("http://[fe80::1%25a" + form + "b]:3128")
+				parsed = parsed || err == nil && u.Host == host
+			}
+			want := accept
+			if !parsed || c == "[" || c == "]" {
+				want = proxyrule.BadHost
+			}
+			err := proxyrule.CheckURL(&url.URL{Scheme: "http", Host: host})
+			if want == accept && err != nil || want != accept && reasonOf(t, err) != want {
+				t.Errorf("CheckURL = %v, want reason %v", err, want)
+			}
+		})
 	}
 }
 

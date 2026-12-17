@@ -7,8 +7,6 @@ import (
 	"github.com/cplieger/go/proxyrule"
 )
 
-// net/http dials a hand-built "HTTPS" proxy without TLS, so CheckURL refuses
-// a scheme in any case but lowercase, and leaves every URL as it came.
 func TestCheckURL_refuses_a_scheme_not_in_lowercase(t *testing.T) {
 	cases := []struct {
 		scheme string
