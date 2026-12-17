@@ -36,8 +36,8 @@ type Cause int
 const (
 	// CauseCaller is a [Queue.Cancel].
 	CauseCaller Cause = iota + 1
-	// CauseShutdown is [Queue.Run]'s shutdown: the end of its context, or a
-	// panic that ended Run.
+	// CauseShutdown is [Queue.Run]'s shutdown: the end of its context, or its
+	// worker leaving on a panic or by runtime.Goexit.
 	CauseShutdown
 )
 
@@ -46,7 +46,8 @@ const (
 // a map, shows its later contents and is the caller's to guard.
 type View[J any] struct {
 	// Err is why a Failed job failed: the error its body returned or its
-	// done function received, ErrTimeout, or a fixed error after a panic.
+	// done function received, ErrTimeout, or a fixed error after Run's worker
+	// left on a panic or by runtime.Goexit.
 	Err       error
 	QueuedAt  time.Time
 	StartedAt time.Time
@@ -75,7 +76,7 @@ var (
 
 // errWorkerLeft is the Err of the job Run was serving when Run's worker left
 // on a panic or by runtime.Goexit, in its body or in a Config.Moved it
-// delivered.
+// delivered, and the job's own end was its first stop.
 var errWorkerLeft = errors.New("admit: Run's worker left on a panic or runtime.Goexit")
 
 // Besides ErrTimeout, a running job's context can record these causes.
@@ -492,9 +493,10 @@ func (q *Queue[J]) Wait(ctx context.Context, id ID) (View[J], error) {
 	return e.view, nil // e has ended: nothing changes it now
 }
 
-// endedNow is Wait's last look once its ctx has ended, on a queue Run
-// serves: it observes shutdown and reports whether e has ended, so a
-// shutdown that ends e wins over a ctx that ended first.
+// endedNow is Wait's last check for e's end once its ctx has ended, on a
+// queue with Config.Run: it observes shutdown, if Run serves the queue, and
+// reports whether e has ended, so a shutdown that ends e wins over a ctx
+// that ended first.
 func (q *Queue[J]) endedNow(e *entry[J]) bool {
 	q.mu.Lock()
 	n := len(q.notes)

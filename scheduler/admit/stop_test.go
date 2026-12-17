@@ -411,6 +411,7 @@ func TestABodyGoexitShutsTheQueueDown(t *testing.T) {
 		synctest.Wait()
 		select {
 		case <-ended:
+			close(gate) // so the held watcher can leave
 			t.Fatal("Run's goroutine ended while the watcher still held the last view")
 		default:
 		}
@@ -420,7 +421,7 @@ func TestABodyGoexitShutsTheQueueDown(t *testing.T) {
 		}
 		want := []string{"job queued", "queued queued", "job running", "job failed", "queued cancelled"}
 		if got := s.sequence(); !slices.Equal(got, want) {
-			t.Errorf("views %v, want %v, all delivered before Run's goroutine ended", got, want)
+			t.Fatalf("views %v, want %v, all delivered before Run's goroutine ended", got, want)
 		}
 		const workerLeft = "admit: Run's worker left on a panic or runtime.Goexit"
 		if v := wait(t, q, job.ID); v.State != admit.Failed || v.Err == nil || v.Err.Error() != workerLeft {
@@ -431,6 +432,9 @@ func TestABodyGoexitShutsTheQueueDown(t *testing.T) {
 		}
 		if _, _, err := q.Enqueue("new"); !errors.Is(err, admit.ErrShuttingDown) {
 			t.Errorf("Enqueue after the Goexit = %v, want ErrShuttingDown", err)
+		}
+		if got := s.sequence(); !slices.Equal(got, want) {
+			t.Errorf("views %v after Wait and Enqueue, want %v: neither adds a view", got, want)
 		}
 	})
 }
