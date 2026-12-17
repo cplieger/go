@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/cplieger/go/httpserver/v3"
-	"github.com/cplieger/go/jsonx"
 )
 
 type payload struct {
@@ -325,10 +324,9 @@ func TestDecodeJSONInto_malformedReturnsError(t *testing.T) {
 	}
 }
 
-func TestDecodeJSONInto_trailingDataIsErrTrailingData(t *testing.T) {
-	// Any well-formed second JSON value — object, scalar, array, or null —
-	// following the first must classify as ErrTrailingData, not a json type
-	// error, so a consumer's errors.Is(err, ErrTrailingData) check is reliable.
+// Any second JSON value after the first, an object, a scalar, an array or
+// null, is trailing data, not a type error.
+func TestDecodeJSONInto_trailingDataIsTrailingData(t *testing.T) {
 	cases := []struct {
 		name string
 		body string
@@ -344,8 +342,8 @@ func TestDecodeJSONInto_trailingDataIsErrTrailingData(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(tc.body))
 			var p payload
 			err := httpserver.DecodeJSONInto(rr, req, &p, httpserver.MaxJSONBody)
-			if !errors.Is(err, httpserver.ErrTrailingData) {
-				t.Fatalf("err = %v, want ErrTrailingData", err)
+			if reasonOf(err) != httpserver.DecodeTrailingData {
+				t.Fatalf("err = %v, want reason trailing_data", err)
 			}
 		})
 	}
@@ -473,29 +471,29 @@ func decodeBoth[T any](t *testing.T, body string) wireOutcome {
 	return wireOutcome{err: err, envelope: envelope, status: status}
 }
 
-// Every refusal jsonx adds over encoding/json reaches a handler as the jsonx
-// sentinel, and DecodeBody answers each with its 400.
+// Every refusal jsonx adds over encoding/json reaches a handler as
+// httpserver's reason, and DecodeBody answers each with its 400.
 func TestDecodeJSONInto_refusesWhatEncodingJSONRepairs(t *testing.T) {
 	cases := []struct {
-		want   error
 		decode func(t *testing.T, body string) wireOutcome
 		name   string
 		body   string
+		want   httpserver.DecodeRefusalReason
 	}{
-		{jsonx.ErrInvalidUTF8, decodeBoth[payload], "invalid UTF-8", "{\"name\":\"a\xffb\"}"},
-		{jsonx.ErrInvalidUTF8, decodeBoth[payload], "lone surrogate", `{"name":"a\ud800b"}`},
-		{jsonx.ErrInvalidUTF8, decodeBoth[map[string]string], "invalid UTF-8 in a member name", "{\"a\xffb\":\"v\"}"},
-		{jsonx.ErrInvalidUTF8, decodeBoth[map[string]string], "lone surrogate in a member name", `{"a\udfffb":"v"}`},
-		{jsonx.ErrDuplicateKey, decodeBoth[payload], "struct field named twice in different case", `{"name":"a","Name":"b"}`},
-		{jsonx.ErrDuplicateKey, decodeBoth[map[string]string], "map key repeated", `{"a":"1","a":"2"}`},
-		{jsonx.ErrLimit, decodeBoth[[]int], "more than 100,000 elements", zeroArray(100_001)},
-		{jsonx.ErrLimit, decodeBoth[any], "nesting deeper than 64", nestedArrays(65)},
+		{decodeBoth[payload], "invalid UTF-8", "{\"name\":\"a\xffb\"}", httpserver.DecodeInvalidText},
+		{decodeBoth[payload], "lone surrogate", `{"name":"a\ud800b"}`, httpserver.DecodeInvalidText},
+		{decodeBoth[map[string]string], "invalid UTF-8 in a member name", "{\"a\xffb\":\"v\"}", httpserver.DecodeInvalidText},
+		{decodeBoth[map[string]string], "lone surrogate in a member name", `{"a\udfffb":"v"}`, httpserver.DecodeInvalidText},
+		{decodeBoth[payload], "struct field named twice in different case", `{"name":"a","Name":"b"}`, httpserver.DecodeRepeatedMember},
+		{decodeBoth[map[string]string], "map key repeated", `{"a":"1","a":"2"}`, httpserver.DecodeRepeatedMember},
+		{decodeBoth[[]int], "more than 100,000 elements", zeroArray(100_001), httpserver.DecodeOverLimit},
+		{decodeBoth[any], "nesting deeper than 64", nestedArrays(65), httpserver.DecodeOverLimit},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			got := tc.decode(t, tc.body)
-			if !errors.Is(got.err, tc.want) {
-				t.Errorf("DecodeJSONInto err = %v, want errors.Is %v", got.err, tc.want)
+			if reasonOf(got.err) != tc.want {
+				t.Errorf("DecodeJSONInto err = %v, want reason %v", got.err, tc.want)
 			}
 			if got.status != http.StatusBadRequest || got.envelope.Code != "bad_request" || got.envelope.Message != "bad body" {
 				t.Errorf("DecodeBody answered %d %+v, want 400 bad_request %q", got.status, got.envelope, "bad body")
@@ -532,11 +530,11 @@ func TestDecodeJSONInto_admitsNoncharacters(t *testing.T) {
 	}
 }
 
-// A malformed body and a value of the wrong type reach the caller as jsonx and
-// encoding/json report them.
+// A malformed body is malformed, and a value of the wrong type keeps
+// encoding/json's error inside its value_refused refusal.
 func TestDecodeJSONInto_malformedAndWrongTypeReachTheCaller(t *testing.T) {
-	if _, err := decodeOverWire[payload](t, `{"name":}`, httpserver.MaxJSONBody); !errors.Is(err, jsonx.ErrMalformed) {
-		t.Errorf("malformed body: err = %v, want errors.Is jsonx.ErrMalformed", err)
+	if _, err := decodeOverWire[payload](t, `{"name":}`, httpserver.MaxJSONBody); reasonOf(err) != httpserver.DecodeMalformed {
+		t.Errorf("malformed body: err = %v, want reason malformed", err)
 	}
 	if _, err := decodeOverWire[payload](t, `{"name":1}`, httpserver.MaxJSONBody); err == nil {
 		t.Errorf("number into a string field: err = nil, want a *json.UnmarshalTypeError")
@@ -611,10 +609,10 @@ func TestDecodeJSONInto_mapKeepsKeysDifferingInCase(t *testing.T) {
 	}
 }
 
-func TestDecodeJSONInto_trailingDataOverTheWireIsErrTrailingData(t *testing.T) {
+func TestDecodeJSONInto_trailingDataOverTheWireIsTrailingData(t *testing.T) {
 	for _, body := range []string{`{"name":"a"}{"name":"b"}`, `{"name":"a"} junk`, `{"name":"a"}]`} {
-		if _, err := decodeOverWire[payload](t, body, httpserver.MaxJSONBody); !errors.Is(err, httpserver.ErrTrailingData) {
-			t.Errorf("body %q: err = %v, want ErrTrailingData", body, err)
+		if _, err := decodeOverWire[payload](t, body, httpserver.MaxJSONBody); reasonOf(err) != httpserver.DecodeTrailingData {
+			t.Errorf("body %q: err = %v, want reason trailing_data", body, err)
 		}
 	}
 }
@@ -665,8 +663,8 @@ func TestDecodeJSONInto_refusesAnUnknownMember(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			got := tc.decode(t, tc.body)
-			if !errors.Is(got.err, httpserver.ErrUnknownField) || !errors.Is(got.err, jsonx.ErrUnknownField) {
-				t.Errorf("DecodeJSONInto err = %v, want errors.Is httpserver.ErrUnknownField and jsonx.ErrUnknownField", got.err)
+			if reasonOf(got.err) != httpserver.DecodeUnknownMember {
+				t.Errorf("DecodeJSONInto err = %v, want reason unknown_member", got.err)
 			}
 			if got.status != http.StatusBadRequest || got.envelope.Code != "bad_request" || got.envelope.Message != "bad body" {
 				t.Errorf("DecodeBody answered %d %+v, want 400 bad_request %q", got.status, got.envelope, "bad body")
@@ -696,8 +694,8 @@ func TestDecodeJSONInto_mapAndAnyAcceptEveryMember(t *testing.T) {
 func TestDecodeJSONInto_unknownMemberErrorCarriesNoRequestBytes(t *testing.T) {
 	const marker = "MARKERabcdefghij"
 	_, err := decodeOverWire[payload](t, `{"name":"a","`+marker+`":"`+marker+`"}`, httpserver.MaxJSONBody)
-	if !errors.Is(err, httpserver.ErrUnknownField) {
-		t.Fatalf("DecodeJSONInto err = %v, want errors.Is httpserver.ErrUnknownField", err)
+	if reasonOf(err) != httpserver.DecodeUnknownMember {
+		t.Fatalf("DecodeJSONInto err = %v, want reason unknown_member", err)
 	}
 	for _, format := range []string{"%s", "%v", "%+v", "%#v"} {
 		if text := fmt.Sprintf(format, err); strings.Contains(text, "MARKER") {

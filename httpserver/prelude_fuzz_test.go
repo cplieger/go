@@ -13,7 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cplieger/go/httpserver/v3"
-	"github.com/cplieger/go/jsonx"
+	"github.com/cplieger/go/jsonx/v2"
 )
 
 // decodeSeeds is FuzzDecodeBody's corpus: the untrusted-body shapes DecodeBody
@@ -85,7 +85,7 @@ type fuzzForm struct {
 // MaxJSONBody+1 bytes; that within the cap it accepts exactly what
 // jsonx.Unmarshal accepts under the same limits, only valid UTF-8, and binds no
 // number as a float64; that into a struct a top-level null is io.EOF and an
-// unknown member is ErrUnknownField, the rest as jsonx.Unmarshal judges it;
+// unknown member is unknown_member, the rest as jsonx.Unmarshal judges it;
 // that DecodeJSONInto's error is one of its documented classes; and that
 // DecodeBody writes nothing on success and a 400 bad_request carrying errMsg on
 // failure.
@@ -168,8 +168,8 @@ func checkStructDecode(t *testing.T, body []byte) {
 			t.Fatalf("DecodeJSONInto of a top-level null into a struct err = %v, want io.EOF (body=%q)", err, body)
 		}
 	case errors.Is(oracle, jsonx.ErrUnknownField):
-		if !errors.Is(err, httpserver.ErrUnknownField) {
-			t.Fatalf("DecodeJSONInto err = %v, want errors.Is httpserver.ErrUnknownField (body=%q)", err, body)
+		if reasonOf(err) != httpserver.DecodeUnknownMember {
+			t.Fatalf("DecodeJSONInto err = %v, want reason unknown_member (body=%q)", err, body)
 		}
 	case (err == nil) != (oracle == nil):
 		t.Fatalf("DecodeJSONInto into a struct err = %v but jsonx.Unmarshal = %v (body=%q)", err, oracle, body)
@@ -179,18 +179,8 @@ func checkStructDecode(t *testing.T, body []byte) {
 // isDocumentedDecodeError reports whether err is one of the classes
 // DecodeJSONInto's godoc and docs/requests-and-responses.md name.
 func isDocumentedDecodeError(err error) bool {
-	sentinels := []error{
-		io.EOF, httpserver.ErrTrailingData, httpserver.ErrUnknownField, jsonx.ErrInvalidUTF8,
-		jsonx.ErrDuplicateKey, jsonx.ErrLimit, jsonx.ErrMalformed,
-	}
-	for _, sentinel := range sentinels {
-		if errors.Is(err, sentinel) {
-			return true
-		}
-	}
 	_, tooLarge := errors.AsType[*http.MaxBytesError](err)
-	_, wrongType := errors.AsType[*json.UnmarshalTypeError](err)
-	return tooLarge || wrongType
+	return errors.Is(err, io.EOF) || tooLarge || reasonOf(err) != 0
 }
 
 // holdsFloat64 reports whether any number in a value decoded into an any is a

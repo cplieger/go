@@ -2,6 +2,16 @@
 
 This page lists, newest first, what each breaking change of httpserver changed and the edits a consumer makes for it. To find the steps between your pin and the new one, run `git diff httpserver/<your version>..httpserver/<new version> -- httpserver/docs/migrating.md` in a clone of cplieger/go, such as `git diff httpserver/v3.0.0-dev.39..httpserver/v3.0.0-dev.42 -- httpserver/docs/migrating.md`, and do the edits it adds oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
+## DecodeJSONInto names each refusal with DecodeRefusalError
+
+`DecodeJSONInto` returns every refusal of a body that arrived whole as a `*DecodeRefusalError`, with a `Reason()` and a byte `Offset()`, instead of a mix of httpserver's and jsonx's errors. `ErrTrailingData` and `ErrUnknownField` are gone, and no jsonx value matches the error any more. httpserver now decodes with `jsonx/v2`, and the refusal reads the same whichever jsonx major your own code pins. `*http.MaxBytesError`, `io.EOF` and a read error of the body are unchanged. If your code reads these errors:
+
+1. Read the refusal with `errors.AsType[*httpserver.DecodeRefusalError](err)` and switch on `Reason()`. Keep a `default` arm.
+2. Replace `errors.Is(err, httpserver.ErrTrailingData)` with `DecodeTrailingData`, and `errors.Is(err, httpserver.ErrUnknownField)` with `DecodeUnknownMember`.
+3. Replace a jsonx value checked on this error with its reason: `jsonx.ErrInvalidUTF8` with `DecodeInvalidText`, `jsonx.ErrDuplicateKey` with `DecodeRepeatedMember`, `jsonx.ErrLimit` with `DecodeOverLimit`, `jsonx.ErrMalformed` with `DecodeMalformed`, and `jsonx.ErrUnknownField` with `DecodeUnknownMember`. These checks still compile and no longer match.
+4. A value its Go type refuses is `DecodeValueRefused`. `errors.AsType[*json.UnmarshalTypeError](err)` and your own decode method's error still match through `Unwrap`.
+5. If an answer or a test used the error's text, such as `ErrTrailingData.Error()`, write your own text for the reason. The new text is httpserver's fixed text for the reason, with ` at byte N` where there is an offset.
+
 ## WithDirectHosts replaces WithIPLiteralHosts
 
 `WithDirectHosts(true)` admits a `Host` that is an IP address, as `WithIPLiteralHosts(true)` did, and also the name `localhost`. These are the names a client uses to reach a listener directly rather than by a configured name, and the product ports' policy from `NewAuthorities` already admitted both. `WithIPLiteralHosts` is gone, and a policy that turned it on now admits `localhost` too. One edit:
@@ -168,7 +178,7 @@ Three other changes ask for no edit, but a test of yours may assert the old answ
 
 ## Upgrading to v3.0.0-dev.13
 
-`DecodeJSONInto` and `DecodeBody` now decode with [`jsonx`](https://pkg.go.dev/github.com/cplieger/go/jsonx) instead of `encoding/json`, which replaced invalid UTF-8 and lone surrogates with U+FFFD and so handed your handler text the client never sent. Bodies that decoded before are now refused. `DecodeBody` answers each with its usual 400 `bad_request`, and `DecodeJSONInto` returns an error you match with `errors.Is`:
+`DecodeJSONInto` and `DecodeBody` now decode with [`jsonx`](https://pkg.go.dev/github.com/cplieger/go/jsonx/v2) instead of `encoding/json`, which replaced invalid UTF-8 and lone surrogates with U+FFFD and so handed your handler text the client never sent. Bodies that decoded before are now refused. `DecodeBody` answers each with its usual 400 `bad_request`, and `DecodeJSONInto` returns an error you match with `errors.Is`:
 
 - invalid UTF-8 in a string, or an escaped lone surrogate such as `"\ud800"`: `jsonx.ErrInvalidUTF8`
 - a Unicode noncharacter, raw or escaped (U+FDD0 to U+FDEF, or any code point ending in FFFE or FFFF): `jsonx.ErrInvalidUTF8`
