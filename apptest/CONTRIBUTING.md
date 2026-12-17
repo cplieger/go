@@ -6,8 +6,22 @@ The [shared rules](https://github.com/cplieger/.github/blob/main/CONTRIBUTING.md
 
 - Each import-rule case lives in the planted modules under `importrules/testdata`, whose module files are named `go.mod.planted`. A file named `go.mod` there would make the directory a module of its own, which the module zip leaves out, so the self-test would fail wherever apptest is tested from the module cache. The test copies each tree and renames the file.
 - A LogQL shape a shipped rule file uses gets a planted case in `alertrules/logql_test.go` before the reader accepts it. An expression the reader does not understand must fail the check, never pass.
-- A change to a check updates `docs/import-rules.md` or `docs/alert-rules.md` in the same change. A change to the answer file format, the replay or the answer check updates `docs/fixtures.md` in the same change.
+- A change to a check, or to `Loki` and `Tenant`, updates `docs/import-rules.md` or `docs/alert-rules.md` in the same change. A change to the answer file format, the replay or the answer check updates `docs/fixtures.md` in the same change.
 - Test fixtures hold no real credential, so every key, token and id in `fixtures` tests is synthetic.
+- The answers under `alertrules/testdata/loki` are recorded from the Loki version production runs, and each file's `source` names the run. An answer built in code says so in its `source`. A change to `Loki` or `Tenant`, or a new Loki version, runs the integration test below and records any answer that changed.
+
+## The Loki integration test
+
+`alertrules/loki_integration_test.go` runs `Push` and `Query` on a real Loki, started with `alertrules/testdata/loki/config.yaml`. From the `apptest` directory:
+
+```sh
+docker run --rm -d --name apptest-loki -p 127.0.0.1:3100:3100 \
+  -v "$PWD/alertrules/testdata/loki/config.yaml:/etc/loki/config.yaml:ro" \
+  grafana/loki:3.7.11 -config.file=/etc/loki/config.yaml
+until curl -sf http://127.0.0.1:3100/ready >/dev/null; do sleep 1; done
+APPTEST_LOKI_URL=http://127.0.0.1:3100 go test -tags integration -run TestLokiIntegration ./alertrules
+docker stop apptest-loki
+```
 
 ## One module
 

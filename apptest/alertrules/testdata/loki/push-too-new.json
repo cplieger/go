@@ -1,0 +1,12 @@
+{
+  "source": "Loki 3.7.11 (grafana/loki@sha256:4c86f2ad5003), a throwaway single-binary run, oracle run 20261217T124325Z",
+  "read": "2026-12-17",
+  "request": "POST /loki/api/v1/push of one entry 20 minutes after the server's clock, under a test tenant",
+  "status": 400,
+  "headers": {
+    "Content-Type": [
+      "text/plain; charset=utf-8"
+    ]
+  },
+  "body": "entry for stream '{c=\"x\", service_name=\"unknown_service\"}' has timestamp too new: 2026-12-17T13:03:25Z\n"
+}

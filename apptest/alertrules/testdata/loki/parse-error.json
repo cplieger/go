@@ -1,0 +1,12 @@
+{
+  "source": "Loki 3.7.11 (grafana/loki@sha256:4c86f2ad5003), a throwaway single-binary run, oracle run 20261217T122211Z",
+  "read": "2026-12-17",
+  "request": "GET /loki/api/v1/query, instant, query count_over_time({c=\"x\"} | bogus [1m]), under a test tenant",
+  "status": 400,
+  "headers": {
+    "Content-Type": [
+      "text/plain; charset=utf-8"
+    ]
+  },
+  "body": "parse error at line 0, col 33: syntax error: unexpected RANGE"
+}

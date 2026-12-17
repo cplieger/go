@@ -1,0 +1,38 @@
+# The Loki configuration the alertrules integration test runs against, with
+# the version production runs (CONTRIBUTING.md gives the command). Each
+# setting below differs from a long-running Loki only so that a test can
+# push entries of any age and read them back at once:
+#   auth_enabled           each Push writes to a tenant of its own
+#   reject_old_samples     an entry may be older than a week
+#   query_ingesters_within a query reads the ingester for any time, since a
+#                          short run never flushes to the store
+auth_enabled: true
+server:
+  http_listen_port: 3100
+  log_level: warn
+common:
+  instance_addr: 127.0.0.1
+  path_prefix: /tmp/loki
+  replication_factor: 1
+  ring:
+    kvstore:
+      store: inmemory
+  storage:
+    filesystem:
+      chunks_directory: /tmp/loki/chunks
+      rules_directory: /tmp/loki/rules
+schema_config:
+  configs:
+    - from: "2020-10-24"
+      store: tsdb
+      object_store: filesystem
+      schema: v13
+      index:
+        prefix: index_
+        period: 24h
+limits_config:
+  reject_old_samples: false
+querier:
+  query_ingesters_within: 0
+analytics:
+  reporting_enabled: false

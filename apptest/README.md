@@ -2,7 +2,7 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/apptest.svg)](https://pkg.go.dev/github.com/cplieger/go/apptest) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=apptest%2Fgo.mod)](https://github.com/cplieger/go/blob/main/apptest/go.mod)
 
-apptest checks your Go app or library from its own tests. It holds package imports to your rules and checks shipped alert rules against the metrics and logs the app writes. For a client of an upstream service, it replays recorded answers and checks them for credentials.
+apptest checks your Go app or library from its own tests. It holds package imports to your rules, checks shipped alert rules against the metrics and logs the app writes, and runs a LogQL rule on a Loki your test starts. For a client of an upstream service, it replays recorded answers and checks them for credentials.
 
 Only test code imports it, so none of its dependencies reach your binary. It is licensed under Apache-2.0.
 
@@ -13,6 +13,7 @@ It is built for Go apps that ship Prometheus and Loki alert rules or guard packa
 - `importrules` parses every source file's imports whatever its build tags, so a file for another OS cannot hide one. An importer pattern that matches nothing fails.
 - `alertrules.CheckPromQL` builds your registry as your app does and checks the series, labels and declared label values a rule reads, `job` and `instance` aside, condition codes included.
 - `alertrules.CheckLogQL` runs each LogQL pipeline over the log lines your handler renders, so a renamed message, field or level fails the test.
+- `alertrules.Loki` pushes timed lines to a Loki tenant of their own and returns what a rule's expression gives at any time, so a state rule is tested on Loki's own evaluation.
 - `fixtures` keeps each recorded answer in one file with its headers, source and date, whatever its body bytes. It replays answers exactly and refuses a committed credential your policy describes.
 - Each finding is one test error naming the rule, and every finding is reported, not only the first.
 
@@ -87,6 +88,44 @@ func TestLogQLRules(t *testing.T) {
 
 For a quantifier `CheckLogQL` does not state, such as "every exit line matches", use `alertrules.Matches` in your own test, and read a rule file with `alertrules.Load`.
 
+### LogQL rules on Loki
+
+Start the Loki version production runs with the settings in [alert rules](docs/alert-rules.md#running-a-logql-rule-on-loki), push the lines a scenario writes, and query the rule's expression at the times that matter.
+
+```go
+//go:build integration
+
+func TestOnBatteryRule(t *testing.T) {
+	var rules []alertrules.Rule
+	for _, r := range alertrules.Load(t, "alerts/logql.yaml") {
+		if r.Alert == "UPSOnBattery" {
+			rules = append(rules, r)
+		}
+	}
+	if len(rules) != 1 {
+		t.Fatalf("%d UPSOnBattery alerts, want one", len(rules))
+	}
+	expr := rules[0].Expr
+	now := time.Now().Truncate(time.Second)
+	loki := alertrules.Loki{URL: os.Getenv("APPTEST_LOKI_URL")}
+	tn := loki.Push(t, alertrules.Stream{
+		Labels: map[string]string{"container": "nut-upsd"},
+		Entries: []alertrules.Entry{
+			{Time: now.Add(-2 * time.Minute), Line: `level=WARN msg="UPS event" event=ONBATT`},
+			{Time: now.Add(-30 * time.Second), Line: `level=INFO msg="UPS event" event=ONLINE`},
+		},
+	})
+	if got := tn.Query(t, expr, now.Add(-time.Minute)); len(got) != 1 {
+		t.Errorf("on battery: got %v, want one series", got)
+	}
+	if got := tn.Query(t, expr, now); len(got) != 0 {
+		t.Errorf("back online: got %v, want none", got)
+	}
+}
+```
+
+`Query` is one evaluation: step its time through a rule's `for` yourself.
+
 ### Recorded answers
 
 `Load` reads one answer file, `NewReplay` serves answers by route and `Check` holds every committed answer to your upstream's policy.
@@ -122,6 +161,7 @@ fixtures: session.json: request: marker api_key
 - `alertrules.CheckPromQL` checks a PromQL rule file and its promtool cases against a `PromQL` value.
 - `alertrules.CheckLogQL` checks a LogQL rule file against a `LogQL` value.
 - `alertrules.Matches` reports whether an alert's pipeline selects a line, and `alertrules.Load` returns a rule file's alerting rules.
+- `alertrules.Loki.Push` sends `Stream` values of `Entry` lines to a new Loki tenant and returns it, and `Tenant.Query` returns the instant vector an expression gives, as `Sample` values.
 - `fixtures.Answer` is one recorded answer, and `fixtures.Decode`, `fixtures.Encode` and `fixtures.Load` read and write its file form.
 - `fixtures.NewReplay` and `fixtures.ReplayAll` return a `Replay`, an `http.Handler` whose `Server`, `Requests` and `Misses` serve answers and keep each `Request`.
 - `fixtures.Check` and `fixtures.Scan` hold every answer under a root to a `Policy` of markers, `Shape` values, fields and allowed headers, reporting each `Finding`.
@@ -130,12 +170,12 @@ The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/
 
 ## Unsupported by design
 
-apptest checks imports, not calls or syntax trees. It does not evaluate alert rules, because `promtool test rules` runs the PromQL cases in CI and LogQL has no offline rule runner. It does not record or scrub upstream answers, which belong to the client that records them. The [non-goals](docs/non-goals.md) page lists what it leaves out and why.
+apptest checks imports, not calls or syntax trees. It does not evaluate alert rules itself: `promtool test rules` runs the PromQL cases in CI, and `Loki.Push` and `Tenant.Query` run a LogQL expression on a Loki the test starts. It does not record or scrub upstream answers, which belong to the client that records them. The [non-goals](docs/non-goals.md) page lists what it leaves out and why.
 
 ## Documentation
 
 - [Import rules](docs/import-rules.md) describes each rule, the builds `Check` lists and what it reports.
-- [Alert rules](docs/alert-rules.md) describes every check `CheckPromQL` and `CheckLogQL` make, and the LogQL the reader accepts.
+- [Alert rules](docs/alert-rules.md) describes every check `CheckPromQL` and `CheckLogQL` make, the LogQL the reader accepts, and running a rule on Loki.
 - [Recorded answers](docs/fixtures.md) describes the answer file format, the replay server and every rule a `Policy` holds an answer to.
 - [Non-goals](docs/non-goals.md) lists what apptest leaves out on purpose.
 
