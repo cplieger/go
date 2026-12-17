@@ -223,7 +223,13 @@ The class for one document can depend on the decoder: `Unmarshal` reports invali
 - `encoding/json` names in `Struct` the type a field is relative to. `Fault` places its error only when `Struct` names `dst`'s type, because an error raised inside a type's own decode names a field relative to that type. The check compares bare type names, so an inner type sharing `dst`'s name can give a path from the wrong root.
 - The path is empty when the failure is at the top-level value or cannot be placed.
 
-`encoding/json` joins `Field` with dots, writes `~` and `/` in each name as `~0` and `~1`, and writes an index as digits. `Fault` undoes the escapes, so a hook is handed a key as the document sent it, such as `a/b`. A map key or a declared name holding a dot splits across tokens, so `Fault` tries each run of tokens as one key or one declared name and keeps the run whose remainder walks to the Go type the error names. Under a map of values with no members, such as `map[string]int` or `map[string]time.Time`, that is the rest of the field as one key. Where more than one run does, such as a field `a.b` beside a map field `a`, the path ends before them, so a hook is never handed a wrong key. `encoding/json/v2` and `jsontext` name each token exactly, so their paths need no split.
+`encoding/json` joins `Field` with dots, writes `~` and `/` in each name as `~0` and `~1`, and writes an index as digits. `Fault` undoes the escapes, so a hook is handed a key as the document sent it, such as `a/b`. `Field` does not say where a map key holding a dot ends, so `Fault` never splits a key and never reads its digits as an index:
+
+- Under a map of values with no members or elements, such as `map[string]int` or `map[string]time.Time`, the key is the rest of the field.
+- Under any other map, such as `map[string]item` or `map[string][]int`, the path ends at the map.
+- A declared name can hold a dot too. `Fault` tries each run of tokens up to the most dots a declared name of that struct holds, and keeps the run whose remainder walks to the Go type the error names. Where more than one run does, such as a field `a.b` beside a map field `a`, the path ends before them, so a hook is never handed a wrong key.
+
+The walk's cost grows with the length of `Field` and no faster. `encoding/json/v2` and `jsontext` name each token exactly, so their paths go below any map.
 
 ### A time.Time that does not parse
 

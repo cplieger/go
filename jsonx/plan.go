@@ -30,6 +30,8 @@ type plan struct {
 	dropped map[string]bool
 	// elem is the destination of every member or element of a non-struct.
 	elem reflect.Type
+	// dots is the most dots one of a struct's exact names holds.
+	dots int
 	// arrayLen is how many elements a Go array destination fills; json.Unmarshal
 	// skips the rest unread.
 	arrayLen int
@@ -175,6 +177,7 @@ func structPlan(t reflect.Type) *plan {
 		level = next
 	}
 	for name, ft := range p.exact {
+		p.dots = max(p.dots, strings.Count(name, "."))
 		if !p.dropped[name] {
 			addName(p.folded, foldKey(name), ft)
 		}

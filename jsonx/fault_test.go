@@ -31,6 +31,7 @@ type faultDoc struct {
 	ByName map[string]faultItem `json:"by_name"`
 	Times  map[string]time.Time `json:"times"`
 	Codes  map[int]string       `json:"codes"`
+	Lists  map[int][]int        `json:"lists"`
 	Ptr    *faultItem           `json:"ptr"`
 	Name   string               `json:"name"`
 	Items  []faultItem          `json:"items"`
@@ -108,11 +109,14 @@ func TestFaultPaths(t *testing.T) {
 		{name: "v1 pointer", err: v1Err(`{"ptr":{"n":[]}}`), class: jsonx.ErrWrongKind, path: "ptr.n", named: "ptr.n", want: "number", got: "array"},
 		{name: "v1 member-less map takes the dotted rest as one key", err: v1Err(`{"items":[{"tags":{"a.b":"x"}}]}`), class: jsonx.ErrWrongKind, path: "items[0].tags[*]", named: "items[0].tags[a.b]", want: "number", got: "string"},
 		{name: "v1 self-decoding values take the dotted rest as one key", err: v1Err(`{"times":{"a.b.c":5}}`), class: jsonx.ErrWrongKind, path: "times[*]", named: "times[a.b.c]", got: "number"},
-		{name: "v1 dotted key under struct values", err: v1Err(`{"by_name":{"a.n":{"n":"x"}}}`), class: jsonx.ErrWrongKind, path: "by_name[*].n", named: "by_name[a.n].n", want: "number", got: "string"},
+		{name: "v1 member-less map takes a key of dots and digits whole", err: v1Err(`{"items":[{"tags":{"a.1.2":"x"}}]}`), class: jsonx.ErrWrongKind, path: "items[0].tags[*]", named: "items[0].tags[a.1.2]", want: "number", got: "string"},
+		{name: "v1 key under struct values ends the path at the map", err: v1Err(`{"by_name":{"a.n":{"n":"x"}}}`), class: jsonx.ErrWrongKind, path: "by_name", named: "by_name", want: "number", got: "string"},
+		{name: "v1 key of dots and digits under list values ends the path at the map", err: v1Err(`{"lists":{"key.123":[]}}`), class: jsonx.ErrWrongKind, path: "lists", named: "lists", want: "number", got: "number"},
 		{name: "v1 key with / and ~ is unescaped", err: v1Err(`{"items":[{"tags":{"a/b":"x"}}]}`), class: jsonx.ErrWrongKind, path: "items[0].tags[*]", named: "items[0].tags[a/b]", want: "number", got: "string"},
-		{name: "v1 key with ~ is unescaped", err: v1Err(`{"by_name":{"a~1":{"n":"x"}}}`), class: jsonx.ErrWrongKind, path: "by_name[*].n", named: "by_name[a~1].n", want: "number", got: "string"},
+		{name: "v1 key with ~ is unescaped", err: v1Err(`{"items":[{"tags":{"a~1":"x"}}]}`), class: jsonx.ErrWrongKind, path: "items[0].tags[*]", named: "items[0].tags[a~1]", want: "number", got: "string"},
 		{name: "v1 named slice root", err: json.Unmarshal([]byte(`[{"n":"x"}]`), new(faultItems)), dst: reflect.TypeFor[faultItems](), class: jsonx.ErrWrongKind, path: "[0].n", named: "[0].n", want: "number", got: "string"},
-		{name: "v1 named map root", err: json.Unmarshal([]byte(`{"k":{"n":"x"}}`), new(faultByName)), dst: reflect.TypeFor[faultByName](), class: jsonx.ErrWrongKind, path: "[*].n", named: "[k].n", want: "number", got: "string"},
+		{name: "v1 named map root of structs has no path", err: json.Unmarshal([]byte(`{"k":{"n":"x"}}`), new(faultByName)), dst: reflect.TypeFor[faultByName](), class: jsonx.ErrWrongKind, want: "number", got: "string"},
+		{name: "v2 named map root", err: jsonv2.Unmarshal([]byte(`{"k.n":{"n":"x"}}`), new(faultByName)), dst: reflect.TypeFor[faultByName](), class: jsonx.ErrWrongKind, path: "[*].n", named: "[k.n].n", want: "number", got: "string"},
 		{name: "v1 dotted declared name", err: json.Unmarshal([]byte(`{"a.b":"x"}`), new(dotOnly)), dst: reflect.TypeFor[dotOnly](), class: jsonx.ErrWrongKind, path: "a.b", named: "a.b", want: "number", got: "string"},
 		{name: "v1 dotted declared name beside a struct a", err: json.Unmarshal([]byte(`{"a.b":"x"}`), new(dotStruct)), dst: reflect.TypeFor[dotStruct](), class: jsonx.ErrWrongKind, path: "a.b", named: "a.b", want: "number", got: "string"},
 		{name: "v1 dotted declared name beside a map a has no path", err: json.Unmarshal([]byte(`{"a.b":"x"}`), new(dotMap)), dst: reflect.TypeFor[dotMap](), class: jsonx.ErrWrongKind, want: "number", got: "string"},
@@ -196,7 +200,7 @@ func TestFaultError(t *testing.T) {
 }
 
 func TestFaultMapKeyHook(t *testing.T) {
-	f := mustFault(t, v1Err(`{"by_name":{"a.n":{"tags":{"k":"x"}}}}`))
+	f := mustFault(t, v2Err(`{"by_name":{"a.n":{"tags":{"k":"x"}}}}`))
 	t.Run("names each key in turn", func(t *testing.T) {
 		var keys []string
 		got := f.Path(func(key string) (string, bool) {
@@ -246,6 +250,7 @@ func TestFaultInputFree(t *testing.T) {
 		v1Err(`{"by_name":{"` + s + `":{"n":"` + s + `"}}}`),
 		v1Err(`{"items":[{"tags":{"` + s + `.x":"` + s + `"}}]}`),
 		v1Err(`{"items":{"` + s + `":1}}`),
+		v1Err(`{"lists":{"` + s + `.123":[]}}`),
 		v1Err(`{"items":[{"n":"` + s + `"}],"` + s + `":`),
 		v2Err(`{"times":{"` + s + `":"` + s + `"}}`),
 		v2Err(`{"ptr":{"`+s+`":1}}`, jsonv2.RejectUnknownMembers(true)),
@@ -264,18 +269,6 @@ func TestFaultInputFree(t *testing.T) {
 	}
 }
 
-type deepMap map[string]deepMap
-
-// TestFaultDottedWalkIsPolynomial: a Field of many dots under maps of maps
-// has exponentially many key splits, none reaching the error's type.
-func TestFaultDottedWalkIsPolynomial(t *testing.T) {
-	te := &json.UnmarshalTypeError{Field: strings.Repeat("a.", 60) + "n", Struct: "deepMap", Type: reflect.TypeFor[int](), Value: "string"}
-	f, ok := jsonx.Fault(te, reflect.TypeFor[deepMap]())
-	if !ok || f.Path(nil) != "" {
-		t.Errorf("Fault = %v, %v, want an unplaced fault", f, ok)
-	}
-}
-
 type splitLeaf struct {
 	N int `json:"n"`
 }
@@ -286,7 +279,7 @@ type splitRoot struct {
 
 // TestFaultAmbiguousDottedKey: the Field m.a.n.n.n splits as m[a.n][n].n,
 // the document's, and as m[a][n.n].n, so encoding/json's Field cannot say
-// which key it was and the path ends before it; v2's pointer can.
+// which key it was and the path ends at the map; v2's pointer can.
 func TestFaultAmbiguousDottedKey(t *testing.T) {
 	doc := []byte(`{"m":{"a.n":{"n":{"n":"x"}}}}`)
 	rt := reflect.TypeFor[splitRoot]()

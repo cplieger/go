@@ -205,7 +205,7 @@ type pathWalk struct {
 	// at is the Go type the error names, which a dotted walk must reach.
 	at reflect.Type
 	// done memoizes each dotted walk from a token under a type, so trying
-	// every split of every member and key stays polynomial in the tokens.
+	// each run of tokens as a declared name stays linear in the tokens.
 	done   map[walkStep]walked
 	tokens []string
 	dotted bool
@@ -217,8 +217,8 @@ type walkStep struct {
 }
 
 // walked is a walk's segments and how many ways, capped at two, its tokens
-// resolve whole; the segments stop at the first token not resolved, and
-// before a map key two splits resolve.
+// resolve whole; the segments stop at the first token not resolved. A map
+// element a dotted walk cannot place counts as one way.
 type walked struct {
 	segs []segment
 	ways int
@@ -287,11 +287,13 @@ func (w *pathWalk) rest(i int, t reflect.Type) walked {
 // dottedMember resolves a member of struct t under a dot-joined Field, where
 // a declared name can hold dots: the one run of tokens naming a member whose
 // remainder walks to at or, where none does, the one run naming a member.
-// Where several do, the path ends before the member.
+// Where several do, the path ends before the member. A run is never longer
+// than t's most dotted declared name.
 func (w *pathWalk) dottedMember(i int, t reflect.Type) walked {
 	var reached, named walked
 	reaching, found := 0, 0
-	for j := i + 1; j <= len(w.tokens) && reaching < 2; j++ {
+	last := min(len(w.tokens), i+1+planFor(t).dots)
+	for j := i + 1; j <= last && reaching < 2; j++ {
 		name, ft, ok := declared(t, strings.Join(w.tokens[i:j], "."))
 		if !ok {
 			continue
@@ -316,23 +318,21 @@ func (w *pathWalk) dottedMember(i int, t reflect.Type) walked {
 	}
 }
 
-// dottedKey resolves a map element under a dot-joined Field, where the key
-// is one or more tokens: the one split whose remainder walks to at, all the
-// rest under values with no members. Where none or several do, the path
-// ends before the element rather than name a wrong key.
+// dottedKey resolves a map element under a dot-joined Field, which does not
+// say where a key holding a dot ends, so a key is never split or read as an
+// index. Under a value with no members or elements the key is the rest of
+// the Field; under any other value the path ends before the element.
 func (w *pathWalk) dottedKey(i int, elem reflect.Type) walked {
-	var out walked
-	for j := i + 1; j <= len(w.tokens) && out.ways < 2; j++ {
-		rest := w.rest(j, elem)
-		if rest.ways > 0 {
-			key := segment{kind: segKey, name: strings.Join(w.tokens[i:j], ".")}
-			out = walked{segs: append([]segment{key}, rest.segs...), ways: out.ways + rest.ways}
+	if t, ok := through(elem); ok {
+		switch t.Kind() {
+		case reflect.Struct, reflect.Map, reflect.Slice, reflect.Array:
+			return walked{ways: 1}
 		}
 	}
-	if out.ways != 1 {
-		return walked{ways: min(out.ways, 2)}
+	if !sameType(elem, w.at) {
+		return walked{}
 	}
-	return out
+	return walked{segs: []segment{{kind: segKey, name: strings.Join(w.tokens[i:], ".")}}, ways: 1}
 }
 
 // through is t with its pointers followed, false where a path cannot go
