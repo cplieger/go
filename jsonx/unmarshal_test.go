@@ -335,7 +335,10 @@ type oddTagBeside struct {
 }
 
 // The literals write every field reflection reads, for deadset, as
-// fault_provenance_test.go explains.
+// fault_provenance_test.go explains. They name each embedded field,
+// since deadset-go sees no write through a promoted field.
+//
+//nolint:modernize // embedlit: the named embedded field is the write deadset-go reads
 var (
 	_ = withEmbedded{embeddedBase: embeddedBase{ID: 0}, Env: nil}
 	_ = promotedEnv{envHolder: envHolder{Env: nil}}
