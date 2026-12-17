@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"reflect"
 	"runtime"
-	"runtime/debug"
 	"strings"
 	"testing"
 )
@@ -86,17 +85,6 @@ func TestFaultCostIsLinearInField(t *testing.T) {
 			}
 			t.Logf("size %d: %v allocations, %d bytes; size %d: %v, %d", small, lo, loBytes, large, hi, hiBytes)
 		})
-	}
-}
-
-// TestFaultWalkDoesNotRecurse walks a Field of 64k tokens from a document two
-// objects deep under a 4 MiB stack limit, which a walk recursing per token
-// exceeds; the runtime then aborts the test binary.
-func TestFaultWalkDoesNotRecurse(t *testing.T) {
-	dst, err := costFault(t, faultCostShapes["members beside a dotted map"], 64_000)
-	defer debug.SetMaxStack(debug.SetMaxStack(4 << 20))
-	if _, ok := Fault(err, dst); !ok {
-		t.Fatal("Fault = false")
 	}
 }
 

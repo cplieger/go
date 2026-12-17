@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // ErrWrongKind is a [DecodeFault]'s class for a value its destination's Go
@@ -122,14 +123,14 @@ func (f *DecodeFault) Path(mapKey func(key string) (string, bool)) string {
 	return b.String()
 }
 
-// Fault renders err, a failure decoding into a value of type dst, for a log
-// or a third-party body: no document bytes, and a map key as [*] unless
-// Path's hook names it. It reads encoding/json/v2's and jsontext's errors
-// through their JSONPointer, encoding/json's through UnmarshalTypeError's
-// Field, and jsonx's own, and answers false for any other error. That
-// includes the bare error, such as a *time.ParseError, that encoding/json
-// returns from a type's own decode method; encoding/json/v2 wraps one with
-// its path. docs/capped-decoding.md has the path rules.
+// Fault renders err, a failure decoding into a value of type dst, with no
+// document bytes: a map key renders as [*] unless Path's hook names it. It
+// reads the errors of encoding/json, encoding/json/v2, jsontext and jsonx,
+// and answers false for any other, such as the bare error encoding/json
+// returns from a type's own decode method. A path enters a struct only when
+// each field's json tag is plain: "-", "-,", or a valid UTF-8 name with no
+// , \ ' " or backtick, then at most one each of ,omitempty ,omitzero and
+// ,string. docs/capped-decoding.md has the path rules.
 func Fault(err error, dst reflect.Type) (*DecodeFault, bool) {
 	if se, ok := errors.AsType[*jsonv2.SemanticError](err); ok {
 		if errors.Is(se, jsonv2.ErrUnknownName) {
@@ -181,7 +182,8 @@ func structName(t reflect.Type) string {
 // pointerPath walks p's tokens, each exact, through t. A syntax error's
 // pointer follows the document alone, which can hold an object where t has a
 // list or a list where t has a map, so its path keeps only members t
-// declares under the very names the document sent.
+// declares under the very names the document sent, and none an index could
+// be.
 func pointerPath(t reflect.Type, p jsontext.Pointer, syntax bool) *faultPath {
 	var segs []segment
 	for tok := range p.Tokens() {
@@ -190,7 +192,7 @@ func pointerPath(t reflect.Type, p jsontext.Pointer, syntax bool) *faultPath {
 			break
 		}
 		seg, next, ok := step(u, tok)
-		if !ok || (syntax && (seg.kind != segMember || seg.name != tok)) {
+		if _, index := indexToken(tok); !ok || (syntax && (seg.kind != segMember || seg.name != tok || index)) {
 			break
 		}
 		segs = append(segs, seg)
@@ -210,7 +212,7 @@ func fieldPath(t reflect.Type, field string, at reflect.Type) *faultPath {
 	for i, tok := range tokens {
 		tokens[i] = fieldUnescaper.Replace(tok)
 	}
-	w := pathWalk{tokens: tokens, at: at, states: map[walkStep]*walkState{}}
+	w := pathWalk{tokens: tokens, at: at, root: t, states: map[walkStep]*walkState{}}
 	var segs []segment
 	for n := w.walk(t).path; n != nil; n = n.next {
 		s := n.seg
@@ -224,10 +226,10 @@ func fieldPath(t reflect.Type, field string, at reflect.Type) *faultPath {
 
 // pathWalk resolves a dot-joined Field's tokens against a destination type.
 type pathWalk struct {
-	// at is the Go type the error names.
-	at     reflect.Type
-	states map[walkStep]*walkState
-	tokens []string
+	// at is the Go type the error names; root is the type decoded into.
+	at, root reflect.Type
+	states   map[walkStep]*walkState
+	tokens   []string
 }
 
 type walkStep struct {
@@ -235,8 +237,6 @@ type walkStep struct {
 	i int
 }
 
-// walkState is one type at one token: the steps from it, and its walk once
-// known.
 type walkState struct {
 	steps  []walkEdge
 	res    walked
@@ -269,9 +269,9 @@ type pathNode struct {
 }
 
 // walk finds every state the tokens reach from t, then resolves them from
-// the last token back, so a state is resolved once, after every state it
-// steps to, and the walk never recurses: a Field's tokens can far outnumber
-// the document's depth.
+// the last token back. Every step goes to a later token, so a state is
+// resolved after each state it steps to, and the walk never recurses: a
+// Field's tokens can far outnumber the document's depth.
 func (w *pathWalk) walk(t reflect.Type) walked {
 	start := walkStep{t, 0}
 	w.states[start] = &walkState{}
@@ -292,8 +292,6 @@ func (w *pathWalk) walk(t reflect.Type) walked {
 	return w.states[start].res
 }
 
-// expand settles state at where no later token matters, or adds its steps,
-// appending each state they reach first to queue.
 func (w *pathWalk) expand(at walkStep, s *walkState, queue []walkStep) []walkStep {
 	if at.i == len(w.tokens) {
 		s.done = true
@@ -331,8 +329,6 @@ func (w *pathWalk) expand(at walkStep, s *walkState, queue []walkStep) []walkSte
 	return w.link(s, seg, walkStep{next, at.i + 1}, queue)
 }
 
-// link adds a step from s to the state at, appending at to queue when the
-// step reaches it first.
 func (w *pathWalk) link(s *walkState, seg segment, at walkStep, queue []walkStep) []walkStep {
 	to, ok := w.states[at]
 	if !ok {
@@ -349,24 +345,25 @@ func (w *pathWalk) link(s *walkState, seg segment, at walkStep, queue []walkStep
 // not tell from a nesting. The path takes a run when the fault can lie along
 // it alone and either surely does or no other run names a member, or when it
 // is the one run naming a member and the fault can lie along none. Anything
-// else ends the path before the member.
+// else ends the path before the member, sure when one of the runs is.
 func (s *walkState) pick() walked {
 	if !s.member {
 		return s.steps[0].walked()
 	}
 	var reached walked
-	reaching := 0
+	reaching, sure := 0, false
 	for _, e := range s.steps {
 		if e.to.res.ways > 0 {
 			reached = e.walked()
 			reaching++
+			sure = sure || reached.sure
 		}
 	}
 	switch {
 	case reaching == 1 && (reached.sure || len(s.steps) == 1):
 		return reached
 	case reaching > 0:
-		return walked{ways: min(reaching, 2)}
+		return walked{ways: min(reaching, 2), sure: sure}
 	case len(s.steps) == 1:
 		return s.steps[0].walked()
 	default:
@@ -387,8 +384,8 @@ func step(t reflect.Type, tok string) (segment, reflect.Type, bool) {
 		name, ft, found := declared(t, tok)
 		return segment{kind: segMember, name: name}, ft, found
 	case reflect.Slice, reflect.Array:
-		n, err := strconv.Atoi(tok)
-		if err != nil || n < 0 || strconv.Itoa(n) != tok || (t.Kind() == reflect.Array && n >= t.Len()) {
+		n, ok := indexToken(tok)
+		if !ok || (t.Kind() == reflect.Array && n >= t.Len()) {
 			return segment{}, nil, false
 		}
 		return segment{kind: segIndex, index: n}, t.Elem(), true
@@ -397,6 +394,13 @@ func step(t reflect.Type, tok string) (segment, reflect.Type, bool) {
 	default:
 		return segment{}, nil, false
 	}
+}
+
+// indexToken is the index tok names, false unless tok is the canonical
+// decimal of an index, as a pointer and a Field write one.
+func indexToken(tok string) (int, bool) {
+	n, err := strconv.Atoi(tok)
+	return n, err == nil && n >= 0 && strconv.Itoa(n) == tok
 }
 
 // key resolves the element of map m that tokens[i:] start in. A Field does
@@ -416,8 +420,9 @@ func (w *pathWalk) key(i int, m reflect.Type) walked {
 }
 
 // refusable reports whether the key tokens[i:] can be one key type k
-// refuses with an error naming k. A string key never is, and an integer key
-// is not when it is one token in canonical decimal within k's range.
+// refuses with an error naming k. A string key never is. An integer key is
+// not when it is one token k takes and the root holds no value whose own
+// decode can report another map's key under the same Field.
 func (w *pathWalk) refusable(i int, k reflect.Type) bool {
 	if !sameType(k, w.at) {
 		return false
@@ -425,19 +430,71 @@ func (w *pathWalk) refusable(i int, k reflect.Type) bool {
 	if decodesItself(k) {
 		return true
 	}
-	tok, last := w.tokens[i], i == len(w.tokens)-1
 	switch k.Kind() {
 	case reflect.String:
 		return false
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		n, err := strconv.ParseInt(tok, 10, k.Bits())
-		return !last || err != nil || strconv.FormatInt(n, 10) != tok
-	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
-		n, err := strconv.ParseUint(tok, 10, k.Bits())
-		return !last || err != nil || strconv.FormatUint(n, 10) != tok
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		return i != len(w.tokens)-1 || !takesKey(k, w.tokens[i]) || !selfContained(w.root)
 	default:
 		return true
 	}
+}
+
+// takesKey reports whether encoding/json decodes key into the integer type
+// k: a base-10 number ParseInt or ParseUint takes at k's width, or null.
+func takesKey(k reflect.Type, key string) bool {
+	var err error
+	switch k.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		_, err = strconv.ParseInt(key, 10, k.Bits())
+	default:
+		_, err = strconv.ParseUint(key, 10, k.Bits())
+	}
+	return err == nil || key == kindNull
+}
+
+// selfContainedTypes caches selfContained by type.
+var selfContainedTypes sync.Map
+
+// selfContained reports a type holding no interface and no type that
+// decodes itself. Such a decode can return another root's error, which
+// encoding/json reports under t's name.
+func selfContained(t reflect.Type) bool {
+	if v, ok := selfContainedTypes.Load(t); ok {
+		contained, _ := v.(bool)
+		return contained
+	}
+	contained := true
+	seen := map[reflect.Type]bool{}
+	for work := []reflect.Type{t}; len(work) > 0 && contained; {
+		u := work[len(work)-1]
+		work = work[:len(work)-1]
+		if !seen[u] {
+			seen[u] = true
+			contained = u.Kind() != reflect.Interface && !decodesItself(u)
+			work = appendFilled(work, u)
+		}
+	}
+	selfContainedTypes.Store(t, contained)
+	return contained
+}
+
+// appendFilled appends to work the types a decode into t fills directly.
+func appendFilled(work []reflect.Type, t reflect.Type) []reflect.Type {
+	switch t.Kind() {
+	case reflect.Struct:
+		for sf := range t.Fields() {
+			if readField(&sf) {
+				work = append(work, sf.Type)
+			}
+		}
+	case reflect.Map:
+		work = append(work, t.Key(), t.Elem())
+	case reflect.Pointer, reflect.Slice, reflect.Array:
+		work = append(work, t.Elem())
+	}
+	return work
 }
 
 // leaf reports a value no fault can lie below: one of a kind with no members

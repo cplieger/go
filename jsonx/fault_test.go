@@ -98,7 +98,41 @@ type (
 		B any        `json:"a.0"`
 	}
 	intCounts struct {
-		Counts map[int]int `json:"counts"`
+		Counts map[int]int     `json:"counts"`
+		Small  map[int8]int8   `json:"small"`
+		Bytes  map[uint8]uint8 `json:"bytes"`
+	}
+	// delegatingCounts's Own decodes an inner counts map through
+	// encoding/json/v2, whose error encoding/json labels with the outer root.
+	delegatingCounts struct {
+		Counts map[int]int    `json:"counts"`
+		Own    delegateCounts `json:"own"`
+	}
+	delegateCounts struct {
+		Counts map[string]int `json:"counts"`
+	}
+	// sharedPrefix's r holds two runs to one int, a then b and a.b; both
+	// lie under r.
+	sharedPrefix struct {
+		R  innerFork `json:"r"`
+		RA string    `json:"r.a"`
+	}
+	innerFork struct {
+		A struct {
+			B int `json:"b"`
+		} `json:"a"`
+		AB int `json:"a.b"`
+	}
+	numericName struct {
+		Zero struct {
+			N int `json:"n"`
+		} `json:"0"`
+	}
+	// besideHidden embeds an unexported scalar, which encoding/json never
+	// reads, whatever its tag.
+	besideHidden struct {
+		hiddenScalar `json:",embed"`
+		Count        int `json:"count"`
 	}
 	delegating struct {
 		A   any        `json:"a"`
@@ -108,6 +142,7 @@ type (
 	delegateV2 struct {
 		X int `json:"a.n"`
 	}
+	hiddenScalar int
 )
 
 // UnmarshalJSON decodes through encoding/json/v2, whose error encoding/json
@@ -118,16 +153,32 @@ func (d *delegateV2) UnmarshalJSON(b []byte) error {
 	})(d))
 }
 
+// UnmarshalJSON decodes through encoding/json/v2, as delegateV2's does.
+func (d *delegateCounts) UnmarshalJSON(b []byte) error {
+	return jsonv2.Unmarshal(b, (*struct {
+		Counts map[string]int `json:"counts"`
+	})(d))
+}
+
 // UnmarshalJSONFrom hands every value back to the default decoder.
 func (*defaulted) UnmarshalJSONFrom(*jsontext.Decoder) error { return errors.ErrUnsupported }
 
-// junkOption's embed option has trailing bytes, which json.Unmarshal still
-// reads as embed. It is built at run time because the linter refuses the
-// malformed tag in a literal.
-var junkOption = reflect.StructOf([]reflect.StructField{
-	{Name: "Extra", Type: reflect.TypeFor[map[string]map[string]int](), Tag: `json:",embed!"`},
-	{Name: "Items", Type: reflect.TypeFor[[]int](), Tag: `json:"a.k"`},
-})
+// junkTag is a struct with a fallback map Extra under tag and a list a.k,
+// built at run time because the linter refuses a malformed tag in a
+// literal.
+func junkTag(tag reflect.StructTag) reflect.Type {
+	return reflect.StructOf([]reflect.StructField{
+		{Name: "Extra", Type: reflect.TypeFor[map[string]map[string]int](), Tag: tag},
+		{Name: "Items", Type: reflect.TypeFor[[]int](), Tag: `json:"a.k"`},
+	})
+}
+
+// json.Unmarshal reads each of these tags as embed: an option with trailing
+// bytes, and one straight after a quoted format value.
+var (
+	junkOption  = junkTag(`json:",embed!"`)
+	afterFormat = junkTag(`json:",format:'x'embed"`)
+)
 
 var faultDocType = reflect.TypeFor[faultDoc]()
 
@@ -196,6 +247,16 @@ func TestFaultPaths(t *testing.T) {
 		{name: "v1 option with trailing bytes ends the path", err: json.Unmarshal([]byte(`{"a":{"k.123":"x"}}`), reflect.New(junkOption).Interface()), dst: junkOption, class: jsonx.ErrWrongKind, want: "number", got: "string"},
 		{name: "v1 bad value under a canonical int key names it", err: json.Unmarshal([]byte(`{"counts":{"42":"x"}}`), new(intCounts)), dst: reflect.TypeFor[intCounts](), class: jsonx.ErrWrongKind, path: "counts[*]", named: "counts[42]", want: "number", got: "string"},
 		{name: "v1 refused int key of an int map ends at the map", err: json.Unmarshal([]byte(`{"counts":{"x":1}}`), new(intCounts)), dst: reflect.TypeFor[intCounts](), class: jsonx.ErrWrongKind, path: "counts", named: "counts", want: "number", got: "number"},
+		{name: "v1 bad value under a padded int key names it", err: json.Unmarshal([]byte(`{"counts":{"0042":"x"}}`), new(intCounts)), dst: reflect.TypeFor[intCounts](), class: jsonx.ErrWrongKind, path: "counts[*]", named: "counts[0042]", want: "number", got: "string"},
+		{name: "v1 bad value under a signed int key names it", err: json.Unmarshal([]byte(`{"counts":{"+42":"x"}}`), new(intCounts)), dst: reflect.TypeFor[intCounts](), class: jsonx.ErrWrongKind, path: "counts[*]", named: "counts[+42]", want: "number", got: "string"},
+		{name: "v1 bad value under a null int key names it", err: json.Unmarshal([]byte(`{"counts":{"null":"x"}}`), new(intCounts)), dst: reflect.TypeFor[intCounts](), class: jsonx.ErrWrongKind, path: "counts[*]", named: "counts[null]", want: "number", got: "string"},
+		{name: "v1 int key past its type's width ends at the map", err: json.Unmarshal([]byte(`{"small":{"300":1}}`), new(intCounts)), dst: reflect.TypeFor[intCounts](), class: jsonx.ErrWrongKind, path: "small", named: "small", want: "number", got: "number"},
+		{name: "v1 bad value under a padded uint key names it", err: json.Unmarshal([]byte(`{"bytes":{"007":"x"}}`), new(intCounts)), dst: reflect.TypeFor[intCounts](), class: jsonx.ErrWrongKind, path: "bytes[*]", named: "bytes[007]", want: "number", got: "string"},
+		{name: "v1 signed uint key ends at the map", err: json.Unmarshal([]byte(`{"bytes":{"+1":1}}`), new(intCounts)), dst: reflect.TypeFor[intCounts](), class: jsonx.ErrWrongKind, path: "bytes", named: "bytes", want: "number", got: "number"},
+		{name: "v1 int key beside a delegating decoder ends at the map", err: json.Unmarshal([]byte(`{"own":{"counts":{"42":"x"}}}`), new(delegatingCounts)), dst: reflect.TypeFor[delegatingCounts](), class: jsonx.ErrWrongKind, path: "counts", named: "counts", want: "number", got: "string"},
+		{name: "v1 inner fork keeps the prefix both runs share", err: json.Unmarshal([]byte(`{"r":{"a":{"b":"x"}}}`), new(sharedPrefix)), dst: reflect.TypeFor[sharedPrefix](), class: jsonx.ErrWrongKind, path: "r", named: "r", want: "number", got: "string"},
+		{name: "v1 option after a quoted format value ends the path", err: json.Unmarshal([]byte(`{"a":{"k.123":"x"}}`), reflect.New(afterFormat).Interface()), dst: afterFormat, class: jsonx.ErrWrongKind, want: "number", got: "string"},
+		{name: "v1 unexported embedded scalar does not end the path", err: json.Unmarshal([]byte(`{"count":"x"}`), &besideHidden{hiddenScalar: 1}), dst: reflect.TypeFor[besideHidden](), class: jsonx.ErrWrongKind, path: "count", named: "count", want: "number", got: "string"},
 		{name: "v1 name two embedded fields drop takes its folded match", err: json.Unmarshal([]byte(`{"Ab":"x"}`), new(droppedName)), dst: reflect.TypeFor[droppedName](), class: jsonx.ErrWrongKind, path: "ab", named: "ab", want: "number", got: "string"},
 		{name: "v1 case and embed options end the path", err: json.Unmarshal([]byte(`{"ITEMS":{"123":"x"}}`), new(tagOptions)), dst: reflect.TypeFor[tagOptions](), class: jsonx.ErrWrongKind, want: "number", got: "string"},
 		{name: "v2 case and embed options end the path", err: jsonv2.Unmarshal([]byte(`{"ITEMS":{"123":"x"}}`), new(tagOptions)), dst: reflect.TypeFor[tagOptions](), class: jsonx.ErrWrongKind, want: "number", got: "string"},
@@ -215,6 +276,7 @@ func TestFaultPaths(t *testing.T) {
 		{name: "jsontext object where a list is declared ends before the key", err: jsontextErr(`{"items":{"123":{"n":1,"n":2}}}`), class: jsonx.ErrDuplicateKey, path: "items", named: "items"},
 		{name: "jsontext duplicate under a map ends before the key", err: v2Err(`{"by_name":{"k":{"n":1,"n":2}}}`), class: jsonx.ErrDuplicateKey, path: "by_name", named: "by_name"},
 		{name: "jsontext under a name two embedded fields drop has no path", err: jsonv2.Unmarshal([]byte(`{"Ab":[{"n":1,"n":2}]}`), new(droppedName)), dst: reflect.TypeFor[droppedName](), class: jsonx.ErrDuplicateKey},
+		{name: "jsontext under a name an index could be has no path", err: jsontextErr(`[{"n":1,"n":2}]`), dst: reflect.TypeFor[numericName](), class: jsonx.ErrDuplicateKey},
 		{name: "jsontext under an interface ends the path", err: v2Err(`{"any":{"x":{"a":1,"a":2}}}`), class: jsonx.ErrDuplicateKey, path: "any", named: "any"},
 		{name: "jsontext under an undeclared member has no path", err: v2Err(`{"extra":{"a":1,"a":2}}`), class: jsonx.ErrDuplicateKey},
 		{name: "jsontext malformed", err: v2Err(`{"name" 1}`), class: jsonx.ErrMalformed, path: "name", named: "name"},
