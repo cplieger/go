@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -382,6 +383,51 @@ func samePools(t *testing.T, s callgate.State, want []poolRow) {
 		return a.name == b.name && a.code == b.code && a.group == b.group && a.until.Equal(b.until) && a.reset.Equal(b.reset) && a.remaining == b.remaining && a.limit == b.limit && a.reported == b.reported
 	}) {
 		t.Errorf("State().Pools =\n%+v\nwant\n%+v", got, want)
+	}
+}
+
+// TestStateCallsBudgetUnlocked: both State reads call Config.Budget with no
+// gate lock held, so a call runs while Budget does.
+func TestStateCallsBudgetUnlocked(t *testing.T) {
+	for name, read := range map[string]func(*callgate.Gate, *callgate.Binding) callgate.State{
+		"gate":    func(g *callgate.Gate, _ *callgate.Binding) callgate.State { return g.State() },
+		"binding": func(_ *callgate.Gate, b *callgate.Binding) callgate.State { return b.State() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			var armed atomic.Bool
+			entered, release := make(chan struct{}), make(chan struct{})
+			g := newGate(t, newStore(), func(c *callgate.Config) {
+				c.Budget = func() []callgate.Pool {
+					if armed.CompareAndSwap(true, false) {
+						close(entered)
+						<-release
+					}
+					return nil
+				}
+			})
+			b := g.Bind(t.Context(), secret("key-x"))
+			armed.Store(true)
+			readDone := make(chan struct{})
+			go func() { read(g, b); close(readDone) }()
+			<-entered
+			called := make(chan error, 1)
+			go func() { called <- b.Call(t.Context(), callgate.Person, returns(nil)) }()
+			timedOut := false
+			select {
+			case err := <-called:
+				if err != nil {
+					t.Errorf("a call while Budget ran: %v", err)
+				}
+			case <-time.After(10 * time.Second):
+				timedOut = true
+				t.Error("a call waited for Budget to return, so State held the gate lock")
+			}
+			close(release)
+			<-readDone
+			if timedOut {
+				<-called
+			}
+		})
 	}
 }
 
