@@ -16,7 +16,7 @@ Take httpwire's own steps for this change, "A write's gate must check the table'
 
 ### Testing
 
-1. A test that serves the job rows in process marks each write with `httpserver.WithTestAuthorityCovering(ctx, host, table.CredentialNames())`, in place of `httpserver.WithTestAuthority(ctx, host)`, under which a job write on a table with a cookie or mutual-TLS scheme now answers `internal_not_run`.
+1. A test that serves the job rows in process marks each write with `httpserver.WithTestAuthorityCovering(ctx, host, table.CredentialNames())`, in place of `httpserver.WithTestAuthority(ctx, host)`, under which a job write on a table whose `Table.CredentialNames` names a credential now answers `internal_not_run`.
 
 ## The document names Wire-Passive
 

@@ -251,8 +251,8 @@ func (a *API) gated(ep *Endpoint, next http.Handler) http.Handler {
 }
 
 // uncoveredCredential names the first of names that the gate that matched r
-// does not cover: a cookie by its name, else every write, which a mutual-TLS
-// or ambient scheme asks for.
+// does not cover: a cookie by its name, else every write, which names'
+// EveryWrite asks for.
 func uncoveredCredential(r *http.Request, names httpserver.CredentialNames) string {
 	for _, c := range names.Cookies {
 		if !httpserver.CrossOriginCovers(r, httpserver.CredentialNames{Cookies: []string{c}}) {

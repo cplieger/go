@@ -56,9 +56,9 @@ type Expect func(row *httpwire.Endpoint, c Credential) errcode.Code
 // or the guard does not admit the credential's principal where expect
 // admits it, or the binder then refuses that principal. Each request is
 // marked as passed by httpserver's gate checking the table's credential
-// names (httpserver.WithTestAuthorityCovering), so a cookie or mutual-TLS
-// table's write reaches the guard. A table New
-// refuses fails t at once.
+// names (httpserver.WithTestAuthorityCovering), so a write of a table whose
+// CredentialNames name a credential reaches the guard. A table New refuses
+// fails t at once.
 func AccessMatrix(t testing.TB, table *httpwire.Table, guard httpwire.Guard, creds []Credential, expect Expect, opts ...httpwire.Option) {
 	t.Helper()
 	switch {
@@ -255,8 +255,8 @@ func (m *matrix) cell(ep *httpwire.Endpoint, c Credential) {
 
 // request is the request cell serves ep with as c: marked as passed by
 // httpserver's gate checking the table's credential names, so a write of
-// a cookie or mutual-TLS table reaches the guard, and a session's write
-// names its account.
+// a table whose CredentialNames name a credential reaches the guard, and a
+// session's write names its account.
 func (m *matrix) request(ep *httpwire.Endpoint, c Credential) *http.Request {
 	path := wildcard.ReplaceAllString(m.table.Path(ep), "x")
 	r := c.Apply(httptest.NewRequestWithContext(m.t.Context(), ep.Method, "https://example.com"+path, nil))

@@ -181,7 +181,8 @@ func TestDeriveRefusesSchemes(t *testing.T) {
 }
 
 // Derive refuses a table scheme no row accepts, typed, SchemeNone or
-// SchemeAmbient, so the document declares exactly the schemes rows use.
+// SchemeAmbient, so the document declares exactly the typed schemes rows
+// use.
 func TestDeriveRefusesASchemeNoRowAccepts(t *testing.T) {
 	for name, extra := range map[string]httpwire.Scheme{
 		"a typed scheme":      {Name: "spare_key", Kind: httpwire.SchemeAPIKeyHeader, Param: "X-Spare"},

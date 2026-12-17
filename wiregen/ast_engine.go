@@ -1415,9 +1415,9 @@ func (fi *fieldInfo) needDecoder(t types.Type) {
 // plainReadRefusal explains why the generator refuses, in a request, a type
 // encoding/json writes in its plain shape, or returns "": a JSON reader need
 // not read that shape, and a pointer UnmarshalText with no JSON reader is
-// called only for
-// a JSON string, which for a type that is not a string holds base64 or
-// decimal text the method need not read, if the type writes one at all.
+// called only for a JSON string, which for a type that is not a string
+// holds base64 or decimal text the method need not read, if the type
+// writes one at all.
 func plainReadRefusal(t types.Type) string {
 	b, basic := t.Underlying().(*types.Basic)
 	switch read := jsonCodecs(t).Read; {

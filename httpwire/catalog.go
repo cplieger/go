@@ -133,7 +133,8 @@ const (
 	// CodeTooManyAuthFailures answers a client past its failed-credential
 	// limit.
 	CodeTooManyAuthFailures errcode.Code = "too_many_auth_failures"
-	// CodeCrossOriginRefused answers a gate's refusal of a cross-site write.
+	// CodeCrossOriginRefused answers a gate's refusal of a write that does not
+	// prove it came from the app's own origin.
 	CodeCrossOriginRefused errcode.Code = "cross_origin_refused"
 	// CodeAuthHTTPSRequired answers a credential sent over plain HTTP.
 	CodeAuthHTTPSRequired errcode.Code = "auth_https_required"
@@ -217,8 +218,9 @@ var libraryDelays = map[errcode.Code]time.Duration{
 // libraryDetails are the detail types of httpwire's codes that carry one.
 var libraryDetails = map[errcode.Code]reflect.Type{CodeActionUnresolved: reflect.TypeFor[ActionUnresolved]()}
 
-// preRouteCodes are the codes a listener's gates answer before any route,
-// at their defaults: each is PreLookup and in every row's union.
+// preRouteCodes are httpserver's list of the codes its whole-listener gates
+// answer before any route, at their defaults: each is PreLookup and in
+// every row's union.
 var preRouteCodes = httpserver.PreRouteCodes()
 
 // serverPreLookup classifies every code of httpserver.CodeSpecs but

@@ -267,7 +267,8 @@ type Area struct {
 }
 
 // Scheme is one way a listener authenticates a request, by the name rows
-// accept it under and the document's components key it.
+// accept it under, which is also the document's components key of a typed
+// kind's scheme.
 type Scheme struct {
 	// Name is in the code grammar, unique in the table.
 	Name string

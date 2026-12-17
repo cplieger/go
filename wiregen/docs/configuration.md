@@ -25,7 +25,7 @@ The generated files import each other as `./<name>.js`, the name TypeScript reso
 | `Enums` | `[]EnumRef` | Enums, each registered with `StringEnum[T]()` or `TextEnum[T]()`. See [Type mapping](type-mapping.md#enums). |
 | `Unions` | `[]Union` | Registered structs tagged by one field. See [Type mapping](type-mapping.md#unions). |
 | `Events` | `[]Event` | The named frames of a registry with no `Table`. A non-empty list writes the events module. A `Table`'s stream rows give their own. |
-| `OpenAPI` | `OpenAPIInfo` | The document's title, version and description. Its security schemes are the `Table`'s `Schemes` that rows name, each row's requirements its `Access.Schemes`. |
+| `OpenAPI` | `OpenAPIInfo` | The document's title, version and description. Its security schemes are the `Table`'s typed `Schemes` that rows name, each row's requirements its `Access.Schemes`. |
 | `Constants` | `[]Const` | Integer constants to write into the constants file. |
 | `TSNames` | `map[Type]string` | TypeScript names for registered or reached types and enums, each keyed by its `TypeRef`, such as `TSNames[TypeRef[forges.Kind]()] = "ForgeKind"`. The name replaces the Go name everywhere the type generates: its TypeScript type, decoder, member list, arbitrary, OpenAPI component, decoder error path and manifest exports. A key that names no registered or reached type or enum is refused, as is a name no Go type could take (one that is no identifier, or `_`) and, when TS files are written, a name TypeScript reserves. |
 
@@ -76,10 +76,11 @@ type Event struct {
     Name string
 }
 
-// OpenAPIInfo is the document's info object; its security schemes are
-// the Table's Schemes its rows name.
+// OpenAPIInfo is the OpenAPI document's info object.
 type OpenAPIInfo struct {
-    Title, Version, Description string
+    Title       string
+    Version     string
+    Description string
 }
 
 type Const struct {

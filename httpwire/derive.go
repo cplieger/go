@@ -910,10 +910,10 @@ func (c *tableChecker) setsCredential(ep *Endpoint, at string) {
 }
 
 // keyedScheme refuses a Keyed row accepting anything but one scheme that
-// carries its credential in a cookie or a header, so every resend under a
-// key names the same credential kind, beside at most one SchemeAmbient
-// scheme, whose admission carries none: its guard scopes the key to the
-// principal's credential as for any other.
+// carries its credential in a cookie or a header, beside at most one
+// SchemeAmbient scheme, whose admission carries none. Whichever admits a
+// request, the key's record binds the admitted principal's kind and
+// credential id.
 func (c *tableChecker) keyedScheme(ep *Endpoint, at string) {
 	carried, ambient := 0, 0
 	for _, name := range ep.Access.Schemes {

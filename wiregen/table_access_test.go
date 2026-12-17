@@ -122,8 +122,8 @@ func moreSchemes(tbl *httpwire.Table) {
 }
 
 // TestSchemesFromRows: the document's schemes are the table's typed ones
-// (OAS 3.1.0 section 4.8.27), and each row's security is httpwire's
-// requirement list for its Access (scheme.go requirements): one
+// (OAS 3.1.0 section 4.8.27), and each row's security is wiregen's
+// requirement list for its Access (accessSecurity): one
 // single-scheme requirement per typed scheme carrying the row's scope, an
 // empty one beside them when a SchemeNone scheme also admits, and nothing
 // for a SchemeAmbient scheme, which asks nothing of the client.
