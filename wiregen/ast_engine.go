@@ -45,9 +45,8 @@ type fieldInfo struct {
 	// Elem is a slice's element or a map's value, planned like a field.
 	Elem   *fieldInfo
 	Bounds *bounds // from the field type's bound methods; nil: none
-	// KeyRange is an integer map key's range as decimal text, which
-	// encoding/json writes and reads back; nil for a string or
-	// encoding.TextMarshaler key.
+	// KeyRange is a decimal map key's range as decimal text
+	// (httpwire.KeyDecimal); nil for a key named by its string or its text.
 	KeyRange *[2]string
 	// IntRange is an integer value's Go kind range, a uint64's top held at
 	// the int64 one; checkedBounds narrows it by a declared Range.
@@ -1619,48 +1618,47 @@ func (e *astEngine) resolveMapType(ut *types.Map, fi *fieldInfo) {
 	e.planMapKey(ut.Key(), fi)
 }
 
-// planMapKey applies encoding/json's map key rules (httpwire.ClassifyJSONKey)
-// to fi: a string key is written as is, any other through AppendText or
-// MarshalText, else as an integer's decimal text, and a key is read back
-// through UnmarshalText when it has one, else by its kind.
+// planMapKey plans fi's key by httpwire.PlanJSONKey, the plan the binder
+// holds each name to. The generator's policy: a key refused on SideWrite
+// refuses the map wherever it crosses, one refused on SideRead alone only
+// in a type a request carries, and a decimal key's names are checked
+// against its kind's range. A key named by its string or text is typed
+// string, with no pattern.
 func (e *astEngine) planMapKey(key types.Type, fi *fieldInfo) {
-	b, basic := key.Underlying().(*types.Basic)
-	isString := basic && b.Info()&types.IsString != 0
-	isInt := basic && b.Info()&types.IsInteger != 0
-	has := methodsOf(key)
-	c := httpwire.ClassifyJSONKey(isString, has)
-	switch {
-	case isString && c.Read == httpwire.CodecText && hasTextWriter(has):
-		// encoding/json writes a string key as is, but reads it back through
-		// UnmarshalText, which reads the text writer's form. A key with only
-		// UnmarshalText is read as a string field of its type is.
-		fi.InRefusals = append(fi.InRefusals, "map key "+key.String()+" is written as its string but read through UnmarshalText, which reads MarshalText's form")
-	case isString:
-	case isInt && c.Write == httpwire.CodecKind:
-		// A map key is not addressable, so a pointer receiver's text writer
-		// is never called, but its UnmarshalText reads the key back, and need
-		// not accept the decimal written.
+	kind, iface, has := reflectKind(key), holdsInterface(key), methodsOf(key)
+	plan, why := httpwire.PlanJSONKey(kind, iface, httpwire.SideWrite, has)
+	if why != "" {
+		fi.Refusals = append(fi.Refusals, "map key "+key.String()+" "+why)
+		return
+	}
+	if _, why := httpwire.PlanJSONKey(kind, iface, httpwire.SideRead, has); why != "" {
+		fi.InRefusals = append(fi.InRefusals, "map key "+key.String()+" "+why)
+	}
+	if plan.Form == httpwire.KeyDecimal {
+		b, _ := key.Underlying().(*types.Basic)
 		fi.KeyRange = decimalText(e.integerRange(b.Kind()), b.Info()&types.IsUnsigned != 0)
-		if c.Read == httpwire.CodecText {
-			fi.InRefusals = append(fi.InRefusals, "map key "+key.String()+" is written as a decimal integer but read through UnmarshalText, which need not accept it")
-		}
-	case c.Write == httpwire.CodecKind:
-		fi.Refusals = append(fi.Refusals, "map key "+key.String()+" is not a string, an integer or an encoding.TextMarshaler or encoding.TextAppender")
-	case c.Read == httpwire.CodecText:
-	case isInt:
-		// With no UnmarshalText, encoding/json reads it back as a decimal.
-		fi.InRefusals = append(fi.InRefusals, "map key "+key.String()+" writes through MarshalText or AppendText but has no UnmarshalText, so encoding/json reads it back as a decimal integer, which that method need not write")
-	default:
-		fi.InRefusals = append(fi.InRefusals, "map key "+key.String()+" implements encoding.TextMarshaler or encoding.TextAppender but not encoding.TextUnmarshaler, so encoding/json cannot decode it")
 	}
 }
 
-// hasTextWriter reports whether a type, or a pointer to it, has AppendText
-// or MarshalText.
-func hasTextWriter(has func(m httpwire.JSONMethod) (onValue, onPointer bool)) bool {
-	a, ap := has(httpwire.MethodAppendText)
-	m, mp := has(httpwire.MethodMarshalText)
-	return a || ap || m || mp
+// holdsInterface reports whether t's equality reaches an interface: t is
+// one, or holds one in a struct field or an array item, not behind a
+// pointer, whose equality is its address.
+func holdsInterface(t types.Type) bool {
+	switch u := t.Underlying().(type) {
+	case *types.Interface:
+		return true
+	case *types.Array:
+		return holdsInterface(u.Elem())
+	case *types.Struct:
+		for f := range u.Fields() {
+			if holdsInterface(f.Type()) {
+				return true
+			}
+		}
+	default:
+		// Any other type compares as itself.
+	}
+	return false
 }
 
 // integerRange is kindRange for the target's width of a machine-sized kind.

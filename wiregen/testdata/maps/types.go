@@ -231,11 +231,65 @@ func (c *Coded) UnmarshalJSON(b []byte) error {
 	return err
 }
 
-// Accepted carries the text decoders a request accepts.
+// Accepted carries the text decoders a request accepts: a string key read
+// through UnmarshalText is its string on both sides, and a decimal key's
+// JSON methods never carry it.
 type Accepted struct {
-	Tag   Tag            `json:"tag"`
-	ByTag map[Tag]string `json:"byTag"`
+	Tag      Tag                 `json:"tag"`
+	ByTag    map[Tag]string      `json:"byTag"`
+	ByPrefix map[Prefixed]string `json:"byPrefix"`
+	ByRank   map[Rank]string     `json:"byRank"`
 }
+
+// Rank is an integer with its own JSON form and a Range, which a map key
+// of it ignores: its names are its decimal.
+type Rank int
+
+// MarshalJSON writes the rank as a number.
+func (r Rank) MarshalJSON() ([]byte, error) { return json.Marshal(int(r)) }
+
+// UnmarshalJSON reads the rank as a number.
+func (r *Rank) UnmarshalJSON(b []byte) error { return json.Unmarshal(b, (*int)(r)) }
+
+// Range bounds a rank.
+func (Rank) Range() (lo, hi int64) { return 1, 9 }
+
+// ByPointer is keyed by a pointer, which encoding/json reads as a new
+// address for each name.
+type ByPointer map[*Item]string
+
+// ByAny is keyed by an interface.
+type ByAny map[any]string
+
+// Flag is a bool written and read as its text; as a map key its kind
+// refuses it first.
+type Flag bool
+
+// MarshalText writes the flag.
+func (f Flag) MarshalText() ([]byte, error) { return []byte(strconv.FormatBool(bool(f))), nil }
+
+// UnmarshalText reads the flag.
+func (f *Flag) UnmarshalText(b []byte) error {
+	v, err := strconv.ParseBool(string(b))
+	*f = Flag(v)
+	return err
+}
+
+// ByFlag is keyed by Flag.
+type ByFlag map[Flag]string
+
+// Boxed holds an interface, so a name may read as a key Go cannot
+// compare.
+type Boxed struct{ V any }
+
+// MarshalText writes the box's one form.
+func (Boxed) MarshalText() ([]byte, error) { return []byte("b"), nil }
+
+// UnmarshalText reads the name into the box.
+func (b *Boxed) UnmarshalText(t []byte) error { b.V = string(t); return nil }
+
+// ByBoxed is keyed by Boxed.
+type ByBoxed map[Boxed]string
 
 // HasCoded carries a Coded.
 type HasCoded struct {

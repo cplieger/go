@@ -10,11 +10,13 @@ Take httpwire's own steps for this change, "An answer is checked as encoding/jso
 
 1. A type with `MarshalJSONTo` is refused where a `MarshalJSON` one is, since `encoding/json` writes that method's output, whose shape is unchecked; a pointer-receiver `AppendText` is refused as a pointer-receiver `MarshalText` is. Drop the method.
 2. A type that writes its plain shape or its text but reads through `UnmarshalJSON` or `UnmarshalJSONFrom` is refused where a request carries it: the client sends the form `encoding/json` writes, which that method need not read. Drop the reader, or move the type out of the request.
+3. A map key follows httpwire's key plan, `httpwire.PlanJSONKey`, as the binder does. A pointer, interface, float or bool key, a bool with text methods included, and a key whose type holds an interface are refused wherever the map crosses. A key whose value writes text with no `UnmarshalText`, and an integer key read through `UnmarshalText` with no text writer on its value, are refused where a request carries them. A string key read through `UnmarshalText` is no longer refused: it is its string on both sides.
 
 ### Client
 
 1. A type that writes its text through `AppendText` alone is a string, as `encoding/json` writes it, where it was planned by its kind. A type that reads through `UnmarshalJSONFrom` counts as one that decodes itself.
 2. A map key written through `AppendText` is its text, not a decimal integer, so its keys carry no decimal pattern; a request carrying one with no `UnmarshalText` is refused, as a `MarshalText` key is.
+3. A signed decimal key's names, and a `,string` signed integer, carry the pattern `^(?:0|-?[1-9][0-9]*)$`, which refuses `-0`, in the document and in the client's checks.
 
 ## A request sends a member an embedded pointer promotes
 

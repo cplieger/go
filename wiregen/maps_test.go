@@ -213,13 +213,22 @@ func TestMapType_Refusals(t *testing.T) {
 		}, pkg + ".Counted: declares Count, which bounds a slice type"},
 		{"a key a request cannot decode", func(r *testRegistry) {
 			r.Table.Endpoints[0].Request = typ[maps.Keyed]()
-		}, pkg + ".Keyed: map key " + pkg + ".Key writes through MarshalText or AppendText but has no UnmarshalText, so encoding/json reads it back as a decimal integer, which that method need not write, and a request carries it"},
+		}, pkg + ".Keyed: map key " + pkg + ".Key is written through AppendText or MarshalText but has no UnmarshalText to read the name back; declare UnmarshalText, and a request carries it"},
 		{"a key written through AppendText alone", func(r *testRegistry) {
 			r.Table.Endpoints[0].Request = typ[maps.ByAppended]()
-		}, pkg + ".ByAppended: map key " + pkg + ".Appended writes through MarshalText or AppendText but has no UnmarshalText, so encoding/json reads it back as a decimal integer, which that method need not write, and a request carries it"},
-		{"a string key read through UnmarshalText", func(r *testRegistry) {
-			r.Table.Endpoints[0].Request = typ[maps.ByPrefixed]()
-		}, pkg + ".ByPrefixed: map key " + pkg + ".Prefixed is written as its string but read through UnmarshalText, which reads MarshalText's form, and a request carries it"},
+		}, pkg + ".ByAppended: map key " + pkg + ".Appended is written through AppendText or MarshalText but has no UnmarshalText to read the name back; declare UnmarshalText, and a request carries it"},
+		{"a pointer key", func(r *testRegistry) {
+			r.Table.Endpoints[0].Response = typ[maps.ByPointer]()
+		}, pkg + ".ByPointer: map key *" + pkg + ".Item is a pointer: encoding/json reads each name as a new address"},
+		{"an interface key", func(r *testRegistry) {
+			r.Table.Endpoints[0].Response = typ[maps.ByAny]()
+		}, " is an interface: encoding/json carries no key's dynamic type"},
+		{"a bool key with text methods", func(r *testRegistry) {
+			r.Table.Endpoints[0].Response = typ[maps.ByFlag]()
+		}, pkg + ".ByFlag: map key " + pkg + ".Flag is a bool"},
+		{"a key holding an interface", func(r *testRegistry) {
+			r.Table.Endpoints[0].Response = typ[maps.ByBoxed]()
+		}, pkg + ".ByBoxed: map key " + pkg + ".Boxed holds an interface"},
 		{"a field read only from a JSON string", func(r *testRegistry) {
 			r.Table.Endpoints[0].Request = typ[maps.HasLevel]()
 		}, pkg + ".HasLevel.Level: " + pkg + ".Level reads through UnmarshalText alone, so encoding/json reads it only from a JSON string, through a method that need not read the form it writes, and a request carries it"},
@@ -237,7 +246,7 @@ func TestMapType_Refusals(t *testing.T) {
 		}, pkg + ".HasCoded.Coded: " + pkg + ".Coded writes its plain shape but reads through json.Unmarshaler or json/v2's UnmarshalerFrom, which need not read that shape, and a request carries it"},
 		{"a decimal key read through a pointer UnmarshalText", func(r *testRegistry) {
 			r.Table.Endpoints[0].Request = typ[maps.ByPtrID]()
-		}, pkg + ".ByPtrID: map key " + pkg + ".PtrID is written as a decimal integer but read through UnmarshalText, which need not accept it, and a request carries it"},
+		}, pkg + ".ByPtrID: map key " + pkg + ".PtrID is written as its decimal but read through UnmarshalText, so a name may read as another key; declare MarshalText on the value or drop UnmarshalText, and a request carries it"},
 	} {
 		t.Run(tc.name+" is refused", func(t *testing.T) {
 			r := mapReg(t)
@@ -286,7 +295,7 @@ func TestMapType_IntegerKeys(t *testing.T) {
 	r := mapReg(t)
 	r.opts = append(r.opts, wiregen.WithArbitraries(true))
 	doc := mustGen(t, r.openapiFile)
-	if got := mustJSON(t, component(t, doc, "Ranked")); !strings.Contains(got, `"propertyNames":{"pattern":"^-?(?:0|[1-9][0-9]*)$"}`) {
+	if got := mustJSON(t, component(t, doc, "Ranked")); !strings.Contains(got, `"propertyNames":{"pattern":`+strconv.Quote(httpwire.PatternJSONInt)+`}`) {
 		t.Errorf("Ranked = %s, want decimal property names", got)
 	}
 	lo, hi := itoa(math.MinInt64), itoa(math.MaxInt64)
@@ -373,11 +382,24 @@ func TestMapType_NullByUse(t *testing.T) {
 }
 
 // A string type or key read through UnmarshalText is a decodable request
-// shape.
+// shape, the key named by its string; a decimal key with JSON methods is
+// named by its decimal, which the decoder checks.
 func TestMapType_TextDecodersAccepted(t *testing.T) {
 	r := mapReg(t)
 	r.Table.Endpoints[0].Request = typ[maps.Accepted]()
-	mustGen(t, r.decodersFile)
+	if dec := mustGen(t, r.decodersFile); !strings.Contains(dec, "checkKeys(") || !strings.Contains(dec, strconv.Quote(httpwire.PatternJSONInt)) {
+		t.Errorf("decoders do not check byRank's decimal names:\n%s", dec)
+	}
+}
+
+// A key written through AppendText alone is its text in an answer, so its
+// names carry no decimal pattern.
+func TestMapType_AppendTextKeyAnswer(t *testing.T) {
+	r := mapReg(t)
+	r.Types = append(r.Types, wiregen.TypeRef[maps.ByAppended]())
+	if got := mustJSON(t, component(t, mustGen(t, r.openapiFile), "ByAppended")); strings.Contains(got, "propertyNames") {
+		t.Errorf("ByAppended = %s, want names with no decimal pattern", got)
+	}
 }
 
 // The PtrID fixture reads back only its prefixed form, so encoding/json's
