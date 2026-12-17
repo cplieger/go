@@ -136,24 +136,109 @@ func ClassifyJSON(pkgPath, name string, has func(m JSONMethod) (onValue, onPoint
 	return JSONCodecs{Read: pick(jsonReads, false), Write: write, WriteNeedsAddress: write != pick(jsonWrites, true)}
 }
 
-// ClassifyJSONKey answers the codecs of a map key type, from has as for
-// ClassifyJSON, its kind a string when str. encoding/json writes a string
-// key as itself and any other through AppendText or MarshalText on the
-// value, which is never addressable, else by its kind (an integer's
-// decimal); it reads any key through UnmarshalText first, else by its
-// kind. The JSON methods never carry a key. CodecKind on a key that is no
-// string and no integer is one encoding/json cannot carry.
-func ClassifyJSONKey(str bool, has func(m JSONMethod) (onValue, onPointer bool)) JSONCodecs {
-	var c JSONCodecs
-	if a, _ := has(MethodAppendText); !str && a {
-		c.Write = CodecText
-	} else if m, _ := has(MethodMarshalText); !str && m {
-		c.Write = CodecText
+// KeyForm is the form a map key crosses the wire in, as PlanJSONKey admits
+// it.
+type KeyForm uint8
+
+const (
+	// KeyRefused is a key the pair does not carry, for the reason
+	// PlanJSONKey answers.
+	KeyRefused KeyForm = iota
+	// KeyLiteral is a string kind's key, named by its string.
+	KeyLiteral
+	// KeyDecimal is an integer kind's key, named by its canonical decimal:
+	// no plus sign, no leading zero, and 0 never "-0".
+	KeyDecimal
+	// KeyText is a key named by its value's AppendText or MarshalText.
+	KeyText
+)
+
+// KeyPlan is how a map key type crosses one side: its Form, and Reads,
+// whether a check of a name runs it through the type's UnmarshalText. On
+// SideRead that is the reader encoding/json reads the key with; on
+// SideWrite it is a text key's reader, which each name written must read.
+type KeyPlan struct {
+	Form  KeyForm
+	Reads bool
+}
+
+// The reasons PlanJSONKey refuses a key for, each read after "map key
+// <type> ".
+const (
+	keyPointer        = "is a pointer: encoding/json reads each name as a new address; key the map by the value it points to"
+	keyInterface      = "is an interface: encoding/json carries no key's dynamic type; key the map by a concrete type"
+	keyFloat          = "is a float: encoding/json builds carry it differently and many names read as one key; key the map by a string or an integer"
+	keyBool           = "is a bool: encoding/json carries no bool key; key the map by a string"
+	keyHoldsInterface = "holds an interface: a name may read as a key Go cannot compare; key the map by a type without one"
+	keyNoReader       = "is written through AppendText or MarshalText but has no UnmarshalText to read the name back; declare UnmarshalText"
+	keyReaderDecimal  = "is written as its decimal but read through UnmarshalText, so a name may read as another key; declare MarshalText on the value or drop UnmarshalText"
+	keyNoForm         = "is no string or integer and has no AppendText or MarshalText on its value, so encoding/json writes it in no form; key the map by a string or declare the text methods"
+)
+
+// PlanJSONKey answers how a map key crosses side, from its kind, whether
+// its equality reaches an interface (holdsInterface: the key is one or
+// holds one in a struct field or array item, not behind a pointer), and
+// has as for ClassifyJSON; or KeyRefused and a reason that reads after
+// "map key <type> ". It follows the default Go 1.27 build, and refuses a
+// key two names may read as one Go key by more than the type's own
+// reader, or that the classic build carries another way:
+//   - a pointer, interface, float or bool key, by its kind whatever its
+//     methods: a pointer key is a new address for each name, an
+//     interface key's dynamic type is not carried, a float has many names
+//     for one value, and no build carries a bool key;
+//   - a key holding an interface, whose value Go may not compare;
+//   - a string kind's key is its string on both sides, read on SideRead
+//     through UnmarshalText when the type has one;
+//   - a key whose value has AppendText or MarshalText is that text, read
+//     back through UnmarshalText, which SideRead requires;
+//   - an integer kind's key with no such writer is its decimal, refused on
+//     SideRead when UnmarshalText would read it instead;
+//   - any other key is refused: encoding/json writes it in no form.
+//
+// The JSON methods never carry a key.
+func PlanJSONKey(kind reflect.Kind, holdsInterface bool, side Side, has func(m JSONMethod) (onValue, onPointer bool)) (plan KeyPlan, why string) {
+	if why = refusedKeyKind(kind, holdsInterface); why != "" {
+		return KeyPlan{}, why
 	}
-	if v, p := has(MethodUnmarshalText); v || p {
-		c.Read = CodecText
+	rv, rp := has(MethodUnmarshalText)
+	reader := rv || rp
+	appends, _ := has(MethodAppendText)
+	marshals, _ := has(MethodMarshalText)
+	switch {
+	case kind == reflect.String:
+		return KeyPlan{Form: KeyLiteral, Reads: reader && side == SideRead}, ""
+	case (appends || marshals) && !reader && side == SideRead:
+		return KeyPlan{}, keyNoReader
+	case appends || marshals:
+		return KeyPlan{Form: KeyText, Reads: reader}, ""
+	case kind < reflect.Int || kind > reflect.Uintptr:
+		return KeyPlan{}, keyNoForm
+	case reader && side == SideRead:
+		return KeyPlan{}, keyReaderDecimal
 	}
-	return c
+	return KeyPlan{Form: KeyDecimal}, ""
+}
+
+// refusedKeyKind is why PlanJSONKey refuses a key of kind whatever its
+// methods, or "": a pointer, interface, float or bool kind, or a key
+// holding an interface.
+func refusedKeyKind(kind reflect.Kind, holdsInterface bool) string {
+	switch kind {
+	case reflect.Pointer:
+		return keyPointer
+	case reflect.Interface:
+		return keyInterface
+	case reflect.Float32, reflect.Float64:
+		return keyFloat
+	case reflect.Bool:
+		return keyBool
+	default:
+		// Every other kind is planned by its methods.
+	}
+	if holdsInterface {
+		return keyHoldsInterface
+	}
+	return ""
 }
 
 // JSONMember is a member of a struct as encoding/json reads and writes it.
@@ -394,9 +479,30 @@ func codecsOf(t reflect.Type) JSONCodecs {
 	return c
 }
 
-// keyCodecsOf is how encoding/json writes and reads a map key of type t.
-func keyCodecsOf(t reflect.Type) JSONCodecs {
-	return ClassifyJSONKey(t.Kind() == reflect.String, methodsOf(t))
+// keyPlanOf is PlanJSONKey's answer for a map key of type t on side.
+func keyPlanOf(t reflect.Type, side Side) (plan KeyPlan, why string) {
+	return PlanJSONKey(t.Kind(), holdsInterface(t), side, methodsOf(t))
+}
+
+// holdsInterface reports whether t's equality reaches an interface: t is
+// one, or holds one in a struct field or an array item, not behind a
+// pointer, whose equality is its address.
+func holdsInterface(t reflect.Type) bool {
+	switch t.Kind() {
+	case reflect.Interface:
+		return true
+	case reflect.Array:
+		return holdsInterface(t.Elem())
+	case reflect.Struct:
+		for f := range t.Fields() {
+			if holdsInterface(f.Type) {
+				return true
+			}
+		}
+	default:
+		// Any other kind compares as itself.
+	}
+	return false
 }
 
 // methodsOf reports whether t's value, and a pointer to it, has a method.

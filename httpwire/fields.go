@@ -383,13 +383,10 @@ func typeRangeProblem(t reflect.Type) string {
 // the decode does not hold to it, or with ends a value can never meet.
 func typeSizeProblem(t reflect.Type) string {
 	check := func(method string, fits bool, takes string, lo, hi int) string {
-		switch {
-		case !fits:
+		if !fits {
 			return fmt.Sprintf("type %s has %s, which only a %s type takes", t, method, takes)
-		case lo < 0 || lo > hi || hi < 1:
-			return fmt.Sprintf("type %s has %s %d to %d; a bound takes 0 <= lo <= hi and hi >= 1", t, method, lo, hi)
 		}
-		return ""
+		return boundEndsProblem(t, method, lo, hi)
 	}
 	if b, ok := methodOf[byteBound](t); ok {
 		lo, hi := b.Bytes()
@@ -404,16 +401,34 @@ func typeSizeProblem(t reflect.Type) string {
 	return ""
 }
 
+// boundEndsProblem says why t's method, a Bytes or Count bound of lo to
+// hi, has ends a value can never meet.
+func boundEndsProblem(t reflect.Type, method string, lo, hi int) string {
+	if lo < 0 || lo > hi || hi < 1 {
+		return fmt.Sprintf("type %s has %s %d to %d; a bound takes 0 <= lo <= hi and hi >= 1", t, method, lo, hi)
+	}
+	return ""
+}
+
 // valuesProblem says why t's Values cannot be the values it takes: on a
 // type the decode does not read as text, none, one twice, or one the type
 // itself refuses.
 func valuesProblem(t reflect.Type) string {
-	e, ok := methodOf[enumerated](t)
-	if !ok {
+	if !hasMethod[enumerated](t) {
 		return ""
 	}
 	if t.Kind() != reflect.String && !isTextType(t) {
 		return fmt.Sprintf("type %s has Values, which only a string or TextUnmarshaler type takes", t)
+	}
+	return valuesListProblem(t, func(v string) bool { return parseText(reflect.New(t).Elem(), v) == nil })
+}
+
+// valuesListProblem says why t's Values cannot be the values it takes:
+// none, one twice, or one takes refuses.
+func valuesListProblem(t reflect.Type, takes func(v string) bool) string {
+	e, ok := methodOf[enumerated](t)
+	if !ok {
+		return ""
 	}
 	vals := e.Values()
 	if len(vals) == 0 {
@@ -425,11 +440,72 @@ func valuesProblem(t reflect.Type) string {
 			return fmt.Sprintf("type %s has Values listing %q twice", t, v)
 		}
 		seen[v] = true
-		if parseText(reflect.New(t).Elem(), v) != nil {
+		if !takes(v) {
 			return fmt.Sprintf("type %s has Values listing %q, which its type refuses", t, v)
 		}
 	}
 	return ""
+}
+
+// keyProblem says why map t's key cannot cross side, or declares a rule
+// its form does not take. A key is a terminal position: its plan
+// (keyPlanOf) decides its form, and its own rules hold the name it
+// crosses as: a Range a decimal, Bytes and Values a string's or text
+// name, read through the type's reader where the plan reads; no key
+// takes Count, Set or Cases. A map with its own form on side carries no
+// key of its own.
+func keyProblem(t reflect.Type, side Side) string {
+	if t.Kind() != reflect.Map || codecsOf(t).On(side) != CodecKind {
+		return ""
+	}
+	k := t.Key()
+	plan, why := keyPlanOf(k, side)
+	if why != "" {
+		return fmt.Sprintf("type %s has map key %s, which %s", t, k, why)
+	}
+	decimal := plan.Form == KeyDecimal
+	for _, r := range []struct {
+		name       string
+		has, takes bool
+	}{
+		{"Range", hasMethod[ranged](k), decimal},
+		{"Bytes", hasMethod[byteBound](k), !decimal},
+		{"Values", hasMethod[enumerated](k), !decimal},
+		{"Count", hasMethod[counted](k), false},
+		{"Set", hasMethod[setMarked](k), false},
+		{"Cases", hasMethod[unioned](k), false},
+	} {
+		if r.has && !r.takes {
+			return fmt.Sprintf("type %s has map key %s, with %s, which a key named by its %s does not take; drop %s", t, k, r.name, keyFormName(plan.Form), r.name)
+		}
+	}
+	if decimal {
+		return typeRangeProblem(k)
+	}
+	if b, ok := methodOf[byteBound](k); ok {
+		lo, hi := b.Bytes()
+		if p := boundEndsProblem(k, "Bytes", lo, hi); p != "" {
+			return p
+		}
+	}
+	return valuesListProblem(k, func(v string) bool {
+		if plan.Reads {
+			return parseText(reflect.New(k).Elem(), v) == nil
+		}
+		return textProblem(k, v) == nil
+	})
+}
+
+// keyFormName is what a key of form f is named by.
+func keyFormName(f KeyForm) string {
+	switch f {
+	case KeyLiteral:
+		return "string"
+	case KeyDecimal:
+		return "decimal"
+	default:
+		return "text"
+	}
 }
 
 // ownJSONProblem refuses a type with its own JSON form on side that also
@@ -554,7 +630,7 @@ func refusalProblems(t reflect.Type, seen map[reflect.Type]bool) []string {
 		var out []string
 		for _, p := range []string{
 			refusalProblem(t), typeRangeProblem(t), typeSizeProblem(t), setProblem(t), ambiguousProblem(t), decodeProblem(t, SideRead), valuesProblem(t),
-			unionProblem(t), ownJSONProblem(t, SideRead),
+			unionProblem(t), ownJSONProblem(t, SideRead), keyProblem(t, SideRead),
 		} {
 			if p != "" {
 				out = append(out, p)
@@ -576,7 +652,7 @@ func answerProblems(t reflect.Type, seen map[reflect.Type]bool) []string {
 		var out []string
 		for _, p := range []string{
 			typeRangeProblem(t), typeSizeProblem(t), setProblem(t), decodeProblem(t, SideWrite), valuesProblem(t), unionProblem(t),
-			ownJSONProblem(t, SideWrite), addressProblem(t),
+			ownJSONProblem(t, SideWrite), addressProblem(t), keyProblem(t, SideWrite),
 		} {
 			if p != "" {
 				out = append(out, p)
@@ -604,9 +680,10 @@ func typeProblems(t reflect.Type, side Side, seen map[reflect.Type]bool, check f
 }
 
 // reached is the types encoding/json carries t's values through on side:
-// its JSON members' types, as SelectJSON selects them, its key and element
-// types, its union cases' structs, and a Null's T; none for another type
-// with its own form on side, whose method carries it.
+// its JSON members' types, as SelectJSON selects them, its element types,
+// its union cases' structs, and a Null's T; none for another type with its
+// own form on side, whose method carries it. A map's key is no value: it
+// crosses as a name, held by keyProblem.
 func reached(t reflect.Type, side Side) []reflect.Type {
 	if elem, ok := nullElem(t); ok {
 		// Null[T]'s methods carry T as encoding/json carries it.
@@ -622,9 +699,7 @@ func reached(t reflect.Type, side Side) []reflect.Type {
 		for _, m := range members {
 			out = append(out, t.FieldByIndex(m.Path).Type)
 		}
-	case reflect.Map:
-		out = append(out, t.Key(), t.Elem())
-	case reflect.Slice, reflect.Array:
+	case reflect.Map, reflect.Slice, reflect.Array:
 		out = append(out, t.Elem())
 	default:
 		// A scalar has no member types.

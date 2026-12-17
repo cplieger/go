@@ -34,7 +34,7 @@
             "x-min-bytes": 2
           },
           "copies": {
-            "pattern": "^-?(?:0|[1-9][0-9]*)$",
+            "pattern": "^(?:0|-?[1-9][0-9]*)$",
             "type": "string"
           },
           "even": {
@@ -77,7 +77,7 @@
               "x-max-bytes": 8
             },
             "propertyNames": {
-              "pattern": "^-?(?:0|[1-9][0-9]*)$",
+              "pattern": "^(?:0|-?[1-9][0-9]*)$",
               "type": "string"
             },
             "type": "object"

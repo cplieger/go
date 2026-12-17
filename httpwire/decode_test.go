@@ -393,7 +393,7 @@ func TestDecodeBody(t *testing.T) {
 		"a ,string integer over Range":       {withItem(t, "copies", `"101"`), []string{"copies=range"}},
 		"a ,string integer past int64":       {withItem(t, "copies", `"99999999999999999999"`), []string{"copies=range"}},
 		"an integer map key that is not one": {withItem(t, "slots", `{"x":"s"}`), []string{"slots[x]=malformed"}},
-		"an integer map key spelled -0":      {withItem(t, "slots", `{"0":"a","-0":"b"}`), []string{"slots[0]=malformed"}},
+		"an integer map key spelled -0":      {withItem(t, "slots", `{"0":"a","-0":"b"}`), []string{"slots[-0]=malformed"}},
 		"an integer a unit over Range":       {withItem(t, "size", "9007199254740993"), []string{"size=range"}},
 		"a fraction under integer":           {withItem(t, "n", "1.5"), []string{"n=malformed"}},
 		"an integer below Range":             {withItem(t, "n", "0"), []string{"n=range"}},

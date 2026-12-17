@@ -297,8 +297,9 @@ type (
 		P *tagSet   `json:"p"`
 		L []*tagSet `json:"l"`
 	}
-	// readKey is a map key encoding/json reads through UnmarshalText, which
-	// reads "k1" and "K1" as one key and refuses a text without the k.
+	// readKey is a map key written as k and its digits through MarshalText
+	// and read back through UnmarshalText, which reads "k1" and "K1" as one
+	// key and refuses a text without the k.
 	readKey int
 	// listedKey is a string map key read through UnmarshalText, whose
 	// Values still list its texts.
@@ -312,6 +313,8 @@ type (
 		S httpwire.Null[tagSet] `json:"s"`
 	}
 )
+
+func (k readKey) MarshalText() ([]byte, error) { return []byte("k" + strconv.Itoa(int(k))), nil }
 
 func (k *readKey) UnmarshalText(b []byte) error {
 	s, ok := strings.CutPrefix(strings.ToLower(string(b)), "k")

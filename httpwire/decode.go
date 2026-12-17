@@ -768,6 +768,8 @@ func (w *boundWalk) value(t reflect.Type, path string) {
 		return
 	}
 	if r, ok := methodOf[refuser](t); ok {
+		// t's Refusal names the code of the refusals met at path, but a
+		// map key's own (mapMembers).
 		w.refusals[path] = errcode.Code(r.Refusal())
 	}
 	switch c := w.codec(t); {
@@ -887,7 +889,9 @@ func textRuled(t reflect.Type) bool {
 }
 
 // textRules holds s, a text of type t, to t's Bytes and Values, then, when
-// reads, to t's UnmarshalText, answering the value that reads and true.
+// reads, to the UnmarshalText of a pointer to t, answering the value that
+// method read and true; nil and false when no reader ran or s broke a
+// rule.
 func (w *boundWalk) textRules(t reflect.Type, s, path string, reads bool) (any, bool) {
 	if b, ok := methodOf[byteBound](t); ok {
 		if lo, hi := b.Bytes(); len(s) < lo || len(s) > hi {
@@ -903,7 +907,11 @@ func (w *boundWalk) textRules(t reflect.Type, s, path string, reads bool) (any, 
 		return nil, false
 	}
 	v := reflect.New(t)
-	if u, ok := reflect.TypeAssert[encoding.TextUnmarshaler](v); ok && u.UnmarshalText([]byte(s)) != nil {
+	u, ok := reflect.TypeAssert[encoding.TextUnmarshaler](v)
+	if !ok {
+		return nil, false
+	}
+	if u.UnmarshalText([]byte(s)) != nil {
 		w.add(path, errcode.FieldMalformed)
 		return nil, false
 	}
@@ -1213,22 +1221,32 @@ type jsonMember struct {
 	JSONMember
 }
 
-// mapMembers walks a map's members: each key held to the key type, then
-// each value to the element type, refusing a key that reads as the same
-// key as an earlier one ("0" and "-0", or two texts one UnmarshalText reads
-// alike), which encoding/json would merge into one entry, losing a value.
+// mapMembers walks a map's members: each name held to the key type's plan
+// on the walk's side (keyPlanOf), then its value to the element type. A
+// key's failure keeps its built-in code: the Refusal the value walk
+// registers at its path names the value's failures alone. On SideRead it
+// refuses a later name of one key, where the type's reader reads two
+// names as one Go key and encoding/json would merge their entries: of
+// the names reading as one key it keeps the first in lexical order and
+// refuses the rest in that order, whatever order the body sends them in.
 func (w *boundWalk) mapMembers(t reflect.Type, path string) {
 	w.read()
 	start, base := len(w.fields), len(w.segs)
+	plan, _ := keyPlanOf(t.Key(), w.side)
+	mapCode, mapRefuses := w.refusals[path]
 	var same map[any][]string
+	var failed []string // the paths a key failed at
 	for w.more() {
 		k := w.read().String()
 		at, s := elementPath(path, k), len(w.fields)
-		if key, ok := w.mapKey(t.Key(), k, at); ok {
+		if key, ok := w.mapKey(plan, t.Key(), k, at); ok {
 			if same == nil {
 				same = map[any][]string{}
 			}
 			same[key] = append(same[key], k)
+		}
+		if len(w.fields) > s {
+			failed = append(failed, at)
 		}
 		w.segs = append(w.segs, segment{key: k, start: s, end: len(w.fields)})
 		s = len(w.fields)
@@ -1236,40 +1254,59 @@ func (w *boundWalk) mapMembers(t reflect.Type, path string) {
 		w.segs = append(w.segs, segment{key: k, group: 1, start: s, end: len(w.fields)})
 	}
 	w.read()
-	for _, keys := range same {
-		slices.Sort(keys)
-		for _, k := range slices.Compact(keys)[1:] {
-			s := len(w.fields)
-			w.add(elementPath(path, k), errcode.FieldMalformed)
-			w.segs = append(w.segs, segment{key: k, sub: 1, start: s, end: len(w.fields)})
+	failed = append(failed, w.laterNames(path, same)...)
+	for _, at := range failed {
+		// A name that is no element is reported at the map's own path,
+		// whose Refusal is the map's.
+		if at == path && mapRefuses {
+			w.refusals[at] = mapCode
+		} else {
+			delete(w.refusals, at)
 		}
 	}
 	w.inOrder(start, base)
 }
 
-// mapKey holds k, a key of a map keyed by kt, to kt as encoding/json
-// carries the key on the walk's side (ClassifyJSONKey): a text or string
-// key to kt's text rules, read back through UnmarshalText when kt reads its
-// key that way, and an integer key to a decimal in kt's range. It answers
-// the key encoding/json reads, true, when one text may read as another's.
-func (w *boundWalk) mapKey(kt reflect.Type, k, at string) (any, bool) {
-	c := keyCodecsOf(kt)
-	text := c.On(w.side) == CodecText
-	switch {
-	case text || kt.Kind() == reflect.String:
-		key, read := w.textRules(kt, k, at, text && c.Read == CodecText)
+// laterNames refuses, of the names reading as one key in same, each but
+// the first in lexical order, in that order, and answers their paths.
+func (w *boundWalk) laterNames(path string, same map[any][]string) []string {
+	var out []string
+	for _, keys := range same {
+		slices.Sort(keys)
+		for _, k := range slices.Compact(keys)[1:] {
+			at, s := elementPath(path, k), len(w.fields)
+			w.add(at, errcode.FieldMalformed)
+			out = append(out, at)
+			w.segs = append(w.segs, segment{key: k, sub: 1, start: s, end: len(w.fields)})
+		}
+	}
+	return out
+}
+
+// mapKey holds k, a name of a key of type kt, to plan, kt's plan on the
+// walk's side: a string's or text name to kt's Bytes and Values, then
+// through UnmarshalText where the plan reads, and a decimal to its one
+// spelling within kt's kind and Range. A refused plan refuses every name,
+// as Derive refuses the type. On SideRead it answers the key a reader
+// read, and true, as another name may read as that key; a key holding an
+// interface has a refused plan, so each key answered is one Go can hash.
+func (w *boundWalk) mapKey(plan KeyPlan, kt reflect.Type, k, at string) (any, bool) {
+	switch plan.Form {
+	case KeyLiteral, KeyText:
+		key, read := w.textRules(kt, k, at, plan.Reads)
 		return key, read && w.side == SideRead
-	case !isIntegerKind(kt) && !isUnsignedKind(kt):
-		return nil, false
-	}
-	n, ok := new(big.Int).SetString(k, 10)
-	lo, hi := kindBounds(kt)
-	if !ok || !isDecimalInteger(k) || n.Cmp(lo) < 0 || n.Cmp(hi) > 0 {
+	case KeyDecimal:
+		n, ok := new(big.Int).SetString(k, 10)
+		lo, hi := kindBounds(kt)
+		if !ok || !isDecimalInteger(k) || n.Cmp(lo) < 0 || n.Cmp(hi) > 0 {
+			w.add(at, errcode.FieldMalformed)
+			return nil, false
+		}
+		w.integerText(kt, k, at)
+	default:
 		w.add(at, errcode.FieldMalformed)
-		return nil, false
 	}
-	w.integerText(kt, k, at)
-	return n.String(), true
+	return nil, false
 }
 
 // jsonMembers is struct t's members by name, as SelectJSON selects them,
@@ -1381,8 +1418,9 @@ func isJSONNumber(s string) bool {
 func isDigit(c byte) bool { return c >= '0' && c <= '9' }
 
 // isDecimalInteger reports s in the one spelling a ",string" integer and an
-// integer map key take.
+// integer map key take, the one encoding/json writes: an optional minus,
+// then digits with no leading zero, and 0 alone, never "-0".
 func isDecimalInteger(s string) bool {
 	d := strings.TrimPrefix(s, "-")
-	return d != "" && strings.Trim(d, "0123456789") == "" && (d == "0" || d[0] != '0')
+	return d != "" && strings.Trim(d, "0123456789") == "" && (d[0] != '0' || s == "0")
 }
