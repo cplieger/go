@@ -15,7 +15,7 @@ require (
 )
 
 require (
-	github.com/cplieger/go/health/v2 v2.1.0-dev.11 // indirect
+	github.com/cplieger/go/health/v2 v2.1.0-dev.12 // indirect
 	github.com/cplieger/go/jsonx v1.2.0-dev.10 // indirect
 	github.com/cplieger/go/masked v1.1.0-dev.3 // indirect
 	github.com/cplieger/go/slogx v1.2.0-dev.6 // indirect
