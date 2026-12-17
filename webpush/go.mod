@@ -10,7 +10,7 @@ require (
 
 require (
 	github.com/cplieger/go/filesafe v1.3.0-dev.5 // indirect
-	github.com/cplieger/go/textsafe v1.2.0-dev.2 // indirect
+	github.com/cplieger/go/textsafe v1.2.0-dev.3 // indirect
 	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/text v0.45.0 // indirect
 )
