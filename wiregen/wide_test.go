@@ -527,3 +527,24 @@ func TestIntegerKeys(t *testing.T) {
 		}
 	})
 }
+
+// TestCheckKeysLooserPattern: the generated decoders pass checkKeys only
+// the canonical decimal patterns, so its refusal of two keys naming one
+// integer is for a hand-written decoder with a looser pattern, which the
+// Validators module of docs/generated-files.md lets build on the helpers.
+func TestCheckKeysLooserPattern(t *testing.T) {
+	main := `import { checkKeys } from "./validators.gen.ts";
+for (const body of ['{"0":"a","-0":"b"}', '{"0":"a","1":"b"}']) {
+  try {
+    checkKeys(JSON.parse(body), "^-?[0-9]+$", "-128", "127");
+    console.log("ok");
+  } catch (e) {
+    console.log(e instanceof Error ? e.message : String(e));
+  }
+}
+`
+	got := runClient(t, wideRegistry(t), main)
+	if want := []string{"$.-0: names the same integer key as another member", "ok"}; !slices.Equal(got, want) {
+		t.Errorf("checkKeys under ^-?[0-9]+$ printed %q, want %q", got, want)
+	}
+}
