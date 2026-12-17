@@ -94,10 +94,8 @@ func TestCheckCustodyEntry_RefusesAMissingEntry(t *testing.T) {
 	}
 }
 
-// The trust hint shows for a user writer while none is declared, and never
-// for a group or everyone, and names no Go field.
-func TestCheckCustodyEntry_NamesTheTrustKnobOnlyWhileItCanHelp(t *testing.T) {
-	const knob, stranger = "declare the user as trusted", 4242
+func TestCheckCustodyEntry_ShowsTheTrustHintOnlyWhileItCanHelp(t *testing.T) {
+	const hint, stranger = "declare the user as trusted", 4242
 	userGrant := buildNFS4ACL(nfs4TypeAllow, 0, 0, nfs4WriteData, stranger)
 	everyoneGrant := buildNFS4ACL(nfs4TypeAllow, 0, nfs4WhoIsSpecial, nfs4WriteData, nfs4WhoEveryone)
 	tests := map[string]struct {
@@ -128,8 +126,8 @@ func TestCheckCustodyEntry_NamesTheTrustKnobOnlyWhileItCanHelp(t *testing.T) {
 			if ce.Principal != tc.class || !strings.Contains(ce.Error(), "the entry is writable by ") {
 				t.Errorf("refusal = %q naming %v, want a writer refusal naming %v", ce, ce.Principal, tc.class)
 			}
-			if got := strings.Contains(ce.Error(), knob); got != tc.wantHint {
-				t.Errorf("refusal %q names %s = %v, want %v", ce, knob, got, tc.wantHint)
+			if got := strings.Contains(ce.Error(), hint); got != tc.wantHint {
+				t.Errorf("refusal %q shows the trust hint = %v, want %v", ce, got, tc.wantHint)
 			}
 			if strings.Contains(ce.Error(), "Trust.UIDs") {
 				t.Errorf("refusal %q names a Go field", ce)

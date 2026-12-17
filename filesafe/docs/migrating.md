@@ -2,6 +2,10 @@
 
 This page lists, newest first, each change of filesafe that asks you to edit your code, and the edits. To find the steps between your pin and the new one, run `git diff filesafe/<your version>..filesafe/<new version> -- filesafe/docs/migrating.md` in a clone of cplieger/go, such as `git diff filesafe/v1.3.0-dev.1..filesafe/v1.3.0-dev.4 -- filesafe/docs/migrating.md`, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## The custody hint names no Go field
+
+1. A `*CustodyError` that names a user while `Trust.UIDs` is empty now ends `declare the user as trusted`, not `declare it in Trust.UIDs`. If your program offers `Trust.UIDs` under its own setting name, name that setting yourself when the refusal's `Principal` is `PrincipalNamedUser` and your `Trust.UIDs` is empty ([Custody](file-modes.md#custody)).
+
 ## Key paths refuse access-control grants and data paths report their reach
 
 The private checks now read the access-control list as well as the mode, the lease treats its lock file as data, and new data forms report who else can reach a folder or file instead of refusing it ([File modes](file-modes.md#key-material-and-data)).

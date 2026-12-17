@@ -7,8 +7,6 @@ import (
 	"testing"
 )
 
-// Each refusal renders toolbelt's sentence with the subject located by depth,
-// and the trust hint only where it was set.
 func TestCustodyError_Renders(t *testing.T) {
 	t.Parallel()
 	const prefix = "filesafe: not under this process's exclusive control: "

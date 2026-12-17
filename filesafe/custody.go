@@ -128,11 +128,11 @@ type CustodyError struct {
 	hint      bool
 }
 
-// Error renders the refusal with the subject located by depth. While
-// Trust.UIDs is empty and Principal is PrincipalNamedUser, it ends with a hint
-// to declare that user as trusted, in words that name no Go field: a program
-// that offers Trust.UIDs under its own setting name can test the same two
-// conditions and name that setting.
+// Error renders the refusal with the subject located by depth. When the Trust
+// that made the check had no UIDs and Principal is PrincipalNamedUser, it ends
+// with a hint to declare that user as trusted, in words that name no Go field:
+// a program that offers Trust.UIDs under its own setting name can test the same
+// two conditions and name that setting.
 func (e *CustodyError) Error() string {
 	msg := ErrNoCustody.Error() + ": " + e.subjectText()
 	switch e.Kind {
