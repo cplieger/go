@@ -126,11 +126,11 @@ func (f *DecodeFault) Path(mapKey func(key string) (string, bool)) string {
 // Fault renders err, a failure decoding into a value of type dst, with no
 // document bytes: a map key renders as [*] unless Path's hook names it. It
 // reads the errors of encoding/json, encoding/json/v2, jsontext and jsonx,
-// and answers false for any other, such as the bare error encoding/json
-// returns from a type's own decode method. A path enters a struct only when
-// each field's json tag is plain: "-", "-,", or a valid UTF-8 name with no
-// , \ ' " or backtick, then at most one each of ,omitempty ,omitzero and
-// ,string. docs/capped-decoding.md has the path rules.
+// and answers false for any other. A path enters a struct only when each
+// field encoding/json reads has a plain json tag: "-", "-,", or a valid UTF-8
+// name, possibly empty, with no , \ ' " or backtick, then at most one each of
+// ,omitempty ,omitzero and ,string. docs/capped-decoding.md has the path
+// rules.
 func Fault(err error, dst reflect.Type) (*DecodeFault, bool) {
 	if se, ok := errors.AsType[*jsonv2.SemanticError](err); ok {
 		if errors.Is(se, jsonv2.ErrUnknownName) {
@@ -421,8 +421,8 @@ func (w *pathWalk) key(i int, m reflect.Type) walked {
 
 // refusable reports whether the key tokens[i:] can be one key type k
 // refuses with an error naming k. A string key never is. An integer key is
-// not when it is one token k takes and the root holds no value whose own
-// decode can report another map's key under the same Field.
+// not when it is one token k takes and the root holds no interface and no
+// type that decodes itself (selfContained).
 func (w *pathWalk) refusable(i int, k reflect.Type) bool {
 	if !sameType(k, w.at) {
 		return false
@@ -454,7 +454,6 @@ func takesKey(k reflect.Type, key string) bool {
 	return err == nil || key == kindNull
 }
 
-// selfContainedTypes caches selfContained by type.
 var selfContainedTypes sync.Map
 
 // selfContained reports a type holding no interface and no type that

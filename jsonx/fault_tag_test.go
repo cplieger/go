@@ -12,8 +12,8 @@ import (
 	"testing"
 )
 
-// tagSeeds are the json tags of encoding/json/v2's own field tests and the
-// spellings Fault's reviews found.
+// tagSeeds are the json tags of encoding/json/v2's own field tests and
+// spellings at the edges of the plain grammar.
 var tagSeeds = []string{
 	"", "-", "-,", "A", "Hello", "same", "json_name", "0123456789",
 	"ABCDEFGHIJKLMOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz_", "Ελλάδα", "世界",
@@ -86,10 +86,9 @@ func TestUnfollowedTagsReadFields(t *testing.T) {
 	}
 }
 
-// FuzzPlainTagNames checks each plain tag on a plain field against
-// encoding/json/v2: it marshals with no tag error, under the name the plan
-// takes, as encoding/json does. "-," alone is encoding/json's, which
-// encoding/json/v2 refuses.
+// FuzzPlainTagNames checks each plain tag on a plain field: both decoders
+// marshal it under the name the plan takes and match that name as they do
+// with no tag. "-," alone is encoding/json's, which encoding/json/v2 refuses.
 func FuzzPlainTagNames(f *testing.F) {
 	for _, tag := range tagSeeds {
 		f.Add(tag)
@@ -104,33 +103,113 @@ func FuzzPlainTagNames(f *testing.F) {
 		v := reflect.New(st)
 		v.Elem().Field(0).SetInt(1)
 		planNamesMatch(t, st, v, tag, tag == "-,")
+		namesMatchLikeUntagged(t, st, tag, tag == "-,")
 	})
 }
 
-// TagInner is the struct FuzzPlainTagEmbeddedNames embeds.
-type TagInner struct {
-	N int `json:"n"`
-}
+type (
+	// TagInner is the struct FuzzPlainTagEmbeddedNames embeds.
+	TagInner struct {
+		N int `json:"n"`
+	}
+	// TagScalar is the scalar FuzzPlainTagEmbeddedNames embeds.
+	TagScalar int
+)
 
-// FuzzPlainTagEmbeddedNames checks each plain tag on an embedded struct: with
-// no name its members are promoted, and with one it is a member of that name.
-// encoding/json/v2 refuses options on an embedding with no name, and "-,".
+// FuzzPlainTagEmbeddedNames checks each plain tag on an embedded struct, a
+// pointer to one and a scalar. A struct with no tag name has its members
+// promoted; any other embedding is a member of its tag name, else of its type
+// name. encoding/json/v2 refuses "-,", options with no name or ,string on a
+// struct, and a scalar with no name.
 func FuzzPlainTagEmbeddedNames(f *testing.F) {
 	for _, tag := range tagSeeds {
 		f.Add(tag)
 	}
+	inner := reflect.TypeFor[TagInner]()
 	f.Fuzz(func(t *testing.T, tag string) {
 		if !plainTag(tag) {
 			return
 		}
-		st := reflect.StructOf([]reflect.StructField{
-			{Name: "TagInner", Type: reflect.TypeFor[TagInner](), Anonymous: true, Tag: reflect.StructTag("json:" + strconv.Quote(tag))},
-		})
-		v := reflect.New(st)
-		v.Elem().Field(0).Field(0).SetInt(1)
 		name, _, hasOpts := strings.Cut(tag, ",")
-		planNamesMatch(t, st, v, tag, tag == "-," || (name == "" && hasOpts))
+		quoted := hasOption(tag, "string")
+		for _, ft := range []reflect.Type{inner, reflect.PointerTo(inner), reflect.TypeFor[TagScalar]()} {
+			base := ft
+			if ft.Kind() == reflect.Pointer {
+				base = ft.Elem()
+			}
+			st := reflect.StructOf([]reflect.StructField{
+				{Name: base.Name(), Type: ft, Anonymous: true, Tag: reflect.StructTag("json:" + strconv.Quote(tag))},
+			})
+			v := reflect.New(st)
+			field := v.Elem().Field(0)
+			switch ft.Kind() {
+			case reflect.Pointer:
+				field.Set(reflect.New(inner))
+				field.Elem().Field(0).SetInt(1)
+			case reflect.Struct:
+				field.Field(0).SetInt(1)
+			default:
+				field.SetInt(1)
+			}
+			isStruct := base.Kind() == reflect.Struct
+			refused := tag == "-," || name == "" && (hasOpts || !isStruct) || quoted && isStruct
+			planNamesMatch(t, st, v, tag, refused)
+		}
 	})
+}
+
+// namesMatchLikeUntagged checks that the one name the plan of st takes fills
+// its field under both decoders, and that the name with one ASCII letter's
+// case flipped fills it under encoding/json only, as with no tag: a plain tag
+// never changes how a name matches.
+func namesMatchLikeUntagged(t *testing.T, st reflect.Type, tag string, v2Refuses bool) {
+	t.Helper()
+	names := slices.Collect(maps.Keys(planFor(st).exact))
+	if len(names) != 1 {
+		return
+	}
+	value := "1"
+	if hasOption(tag, "string") {
+		value = `"1"`
+	}
+	fills := func(v2 bool, name string) bool {
+		key, err := json.Marshal(name)
+		if err != nil {
+			t.Fatalf("Marshal(%q) = %v", name, err)
+		}
+		doc := []byte("{" + string(key) + ":" + value + "}")
+		v := reflect.New(st)
+		if v2 {
+			err = jsonv2.Unmarshal(doc, v.Interface())
+		} else {
+			err = json.Unmarshal(doc, v.Interface())
+		}
+		if err != nil {
+			t.Fatalf("Unmarshal(%s) under the tag %q = %v", doc, tag, err)
+		}
+		return v.Elem().Field(0).Int() == 1
+	}
+	if !fills(false, names[0]) || !v2Refuses && !fills(true, names[0]) {
+		t.Errorf("the name %q does not fill the field tagged %q", names[0], tag)
+	}
+	i := strings.IndexFunc(names[0], func(r rune) bool { return 'a' <= r && r <= 'z' || 'A' <= r && r <= 'Z' })
+	if i < 0 {
+		return
+	}
+	flipped := []byte(names[0])
+	flipped[i] ^= 'a' - 'A'
+	if !fills(false, string(flipped)) {
+		t.Errorf("encoding/json does not fill the field tagged %q from %q", tag, flipped)
+	}
+	if !v2Refuses && fills(true, string(flipped)) {
+		t.Errorf("encoding/json/v2 fills the field tagged %q from %q", tag, flipped)
+	}
+}
+
+// hasOption reports whether tag holds the option opt.
+func hasOption(tag, opt string) bool {
+	_, opts, _ := strings.Cut(tag, ",")
+	return slices.Contains(strings.Split(opts, ","), opt)
 }
 
 // planNamesMatch checks that the plan of st, whose one field carries tag, is
