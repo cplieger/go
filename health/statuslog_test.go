@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -431,27 +430,25 @@ func waitValue(t *testing.T, ch <-chan any, what string) any {
 // errLockedPanic is the value the clock panics with under the Status's lock.
 var errLockedPanic = errors.New("panic under the lock")
 
-// calledFrom reports whether the caller of its own caller is the function
-// name of this package.
-func calledFrom(name string) bool {
-	pc, _, _, ok := runtime.Caller(2)
-	return ok && runtime.FuncForPC(pc).Name() == "github.com/cplieger/go/health/v2."+name
-}
-
 // TestPanicUnderTheLockDropsItsCallsLines pins the policy for a panic in a
 // call under the Status's lock: it reaches the call, releases the lock and
-// drops the lines the call noted, so the next call logs only its own. The
-// clock panics once, as the marker starts its failure streak, after Set(true)
-// noted its change. It replaces a package global, so no t.Parallel.
+// drops the lines the call noted, so the next call logs only its own. A
+// blocked Set(false) starts a marker failure streak. The clock panics once
+// the marker file exists, which is first true when Set(true) notes the
+// streak's recovery, after it noted its change. It replaces a package
+// global, so no t.Parallel.
 func TestPanicUnderTheLockDropsItsCallsLines(t *testing.T) {
 	h := newGatedHandler()
 	path := filepath.Join(t.TempDir(), "app.healthy")
 	st := NewStatus(WithLogger(slog.New(h)), WithMarker(path))
 	blockMarker(t, path)
+	st.Set(false)
+	unblockMarker(t, path)
+	before := len(h.kept())
 	prev, fired := now, false
 	t.Cleanup(func() { now = prev })
 	now = func() time.Time {
-		if !fired && calledFrom("(*marker).fail") {
+		if info, err := os.Lstat(path); !fired && err == nil && info.Mode().IsRegular() {
 			fired = true
 			panic(errLockedPanic)
 		}
@@ -467,11 +464,47 @@ func TestPanicUnderTheLockDropsItsCallsLines(t *testing.T) {
 		t.Fatal("the lock was not released after the panic")
 	}
 	st.mu.Unlock()
-	st.Set(false)
-	got := h.kept()
-	if len(got) != 2 || attr(got[0], "healthy") != false || got[1].Message != "failed to remove health marker" {
-		t.Errorf("records %v, want Set(false)'s change (healthy=false) and its marker warning only", got)
+	if got := h.kept()[before:]; len(got) != 0 {
+		t.Errorf("the panicking Set(true) wrote %v, want no record", got)
 	}
+	st.Set(false)
+	got := h.kept()[before:]
+	if len(got) != 2 || got[0].Message != "health state changed" || attr(got[0], "healthy") != false ||
+		got[1].Message != "health marker write recovered" {
+		t.Errorf("records %v, want Set(false)'s change (healthy=false) and its marker recovery only", got)
+	}
+}
+
+// TestBeginDrainLogsItsMarkerWarning pins BeginDrain's lines when the marker
+// cannot be removed: from an unhealthy verdict only the removal warning, from
+// a healthy one the change of verdict first, then the warning.
+func TestBeginDrainLogsItsMarkerWarning(t *testing.T) {
+	t.Run("from unhealthy", func(t *testing.T) {
+		h := newGatedHandler()
+		path := filepath.Join(t.TempDir(), "app.healthy")
+		st := NewStatus(WithLogger(slog.New(h)), WithMarker(path))
+		blockMarker(t, path)
+		before := len(h.kept())
+		st.BeginDrain()
+		got := h.kept()[before:]
+		if len(got) != 1 || got[0].Message != "failed to remove health marker" {
+			t.Errorf("records %v, want the marker warning only", got)
+		}
+	})
+	t.Run("from healthy", func(t *testing.T) {
+		h := newGatedHandler()
+		path := filepath.Join(t.TempDir(), "app.healthy")
+		st := NewStatus(WithLogger(slog.New(h)), WithMarker(path))
+		st.Set(true)
+		blockMarker(t, path)
+		before := len(h.kept())
+		st.BeginDrain()
+		got := h.kept()[before:]
+		if len(got) != 2 || got[0].Message != "health state changed" || attr(got[0], "draining") != true ||
+			got[1].Message != "failed to remove health marker" {
+			t.Errorf("records %v, want the change (draining=true) and then the marker warning", got)
+		}
+	})
 }
 
 // switchingHandler keeps each record, then installs next as slog's default.
@@ -507,10 +540,9 @@ func TestNoLoggerReadsTheDefaultPerLine(t *testing.T) {
 	if len(first) != 1 || len(second) != 1 {
 		t.Fatalf("defaults got %d and %d records, want one each", len(first), len(second))
 	}
-	got := []string{first[0].Message, second[0].Message}
-	slices.Sort(got)
-	if want := []string{"failed to create health marker", "health state changed"}; !slices.Equal(got, want) {
-		t.Errorf("messages %q, want %q", got, want)
+	if first[0].Message != "health state changed" || second[0].Message != "failed to create health marker" {
+		t.Errorf("messages %q then %q, want the change of verdict, then the marker warning",
+			first[0].Message, second[0].Message)
 	}
 }
 
