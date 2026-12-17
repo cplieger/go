@@ -285,11 +285,12 @@ func (g *generator) eventsOf(e *endpoint) []Event {
 	return g.Events
 }
 
-// accessSecurity is the requirement list of a row's Access, the one
-// httpwire.New holds the document to: one requirement per typed scheme the
-// row accepts, each with the row's Scope as its role, and an empty one when
-// the row also accepts a SchemeNone scheme, whose request carries no
-// credential OpenAPI names.
+// accessSecurity is the requirement list of a row's Access: one
+// requirement per typed scheme the row accepts, each with the row's Scope
+// as its role, and an empty one when the row also accepts a SchemeNone
+// scheme, whose request carries no credential OpenAPI names. A
+// SchemeAmbient scheme asks nothing of the client, so it adds no
+// requirement, not even the empty one.
 func accessSecurity(schemes map[string]httpwire.Scheme, a httpwire.Access) []securityRequirement {
 	var scopes []string
 	if a.Scope != "" {
@@ -298,11 +299,13 @@ func accessSecurity(schemes map[string]httpwire.Scheme, a httpwire.Access) []sec
 	var out []securityRequirement
 	untyped := false
 	for _, name := range a.Schemes {
-		if schemes[name].Kind == httpwire.SchemeNone {
+		switch schemes[name].Kind {
+		case httpwire.SchemeNone:
 			untyped = true
-			continue
+		case httpwire.SchemeAmbient:
+		default:
+			out = append(out, securityRequirement{name: scopes})
 		}
-		out = append(out, securityRequirement{name: scopes})
 	}
 	if untyped && len(out) > 0 {
 		out = append(out, securityRequirement{})

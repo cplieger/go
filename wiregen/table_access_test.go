@@ -103,25 +103,30 @@ func TestAccessSecurity(t *testing.T) {
 	}
 }
 
-// moreSchemes adds a scheme of each kind the fixture lacks and three rows
+// moreSchemes adds a scheme of each kind the fixture lacks and five rows
 // admitted by them: one by a SchemeNone scheme alone, one by a header key
-// or a SchemeNone scheme, one by a client certificate.
+// or a SchemeNone scheme, one by a client certificate, one by a
+// SchemeAmbient scheme alone and one by the session cookie or it.
 func moreSchemes(tbl *httpwire.Table) {
 	tbl.Schemes = append(tbl.Schemes,
 		httpwire.Scheme{Name: "peer", Kind: httpwire.SchemeNone},
 		httpwire.Scheme{Name: "tls", Kind: httpwire.SchemeMutualTLS},
-		httpwire.Scheme{Name: "header_key", Kind: httpwire.SchemeAPIKeyHeader, Param: "Fixture-Key"})
+		httpwire.Scheme{Name: "header_key", Kind: httpwire.SchemeAPIKeyHeader, Param: "Fixture-Key"},
+		httpwire.Scheme{Name: "bypass", Kind: httpwire.SchemeAmbient})
 	tbl.Endpoints = append(tbl.Endpoints,
 		jobRow("peers.read", "/peers", httpwire.Access{Class: httpwire.Session, Schemes: []string{"peer"}}),
 		jobRow("peers.keyed", "/peers/keyed", httpwire.Access{Class: httpwire.Key, Scope: "read", Schemes: []string{"header_key", "peer"}}),
-		jobRow("tls.read", "/tls", httpwire.Access{Class: httpwire.Session, Schemes: []string{"tls"}}))
+		jobRow("tls.read", "/tls", httpwire.Access{Class: httpwire.Session, Schemes: []string{"tls"}}),
+		jobRow("bypass.read", "/bypass", httpwire.Access{Class: httpwire.Session, Schemes: []string{"bypass"}}),
+		jobRow("bypass.session", "/bypass/session", httpwire.Access{Class: httpwire.Session, Schemes: []string{table.SchemeSession, "bypass"}}))
 }
 
 // TestSchemesFromRows: the document's schemes are the table's typed ones
 // (OAS 3.1.0 section 4.8.27), and each row's security is httpwire's
 // requirement list for its Access (scheme.go requirements): one
 // single-scheme requirement per typed scheme carrying the row's scope, an
-// empty one beside them when a SchemeNone scheme also admits.
+// empty one beside them when a SchemeNone scheme also admits, and nothing
+// for a SchemeAmbient scheme, which asks nothing of the client.
 func TestSchemesFromRows(t *testing.T) {
 	d := derivedTable(t, moreSchemes)
 	doc := tableDoc(t, d)
@@ -133,9 +138,11 @@ func TestSchemesFromRows(t *testing.T) {
 		t.Errorf("securitySchemes = %s, want %s", got, want)
 	}
 	for name, want := range map[string]string{
-		"peers.read":  `[]`,
-		"peers.keyed": `[{"header_key":["read"]},{}]`,
-		"tls.read":    `[{"tls":[]}]`,
+		"peers.read":     `[]`,
+		"peers.keyed":    `[{"header_key":["read"]},{}]`,
+		"tls.read":       `[{"tls":[]}]`,
+		"bypass.read":    `[]`,
+		"bypass.session": `[{"session":[]}]`,
 	} {
 		if got := jsonOf(t, operationOf(doc, rowNamed(t, d, name))["security"]); got != want {
 			t.Errorf("%s security = %s, want %s", name, got, want)
@@ -148,7 +155,9 @@ func TestSchemesFromRows(t *testing.T) {
 		bindings := append(p.bindings(),
 			stub[none, none, none, table.Job]("peers.read"),
 			stub[none, none, none, table.Job]("peers.keyed"),
-			stub[none, none, none, table.Job]("tls.read"))
+			stub[none, none, none, table.Job]("tls.read"),
+			stub[none, none, none, table.Job]("bypass.read"),
+			stub[none, none, none, table.Job]("bypass.session"))
 		served := derivedTable(t, moreSchemes)
 		opts := append(p.options(t), httpwire.WithSchema([]byte(mustGen(t, tableRegistry(t, served).openapiFile))))
 		if _, err := httpwire.New(described(tbl), bindings, opts...); err != nil {

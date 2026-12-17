@@ -2,6 +2,14 @@
 
 Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state. An additive release lists what it lets you do. To see the steps between two pins, run `git diff wiregen/v3.0.0-dev.<old>..wiregen/v3.0.0-dev.<new> -- wiregen/docs/migrating.md`.
 
+## A scheme for an admission the request does not carry
+
+Additive. httpwire's steps for this change are "A scheme for an admission the request does not carry" in its `docs/migrating.md`.
+
+### Client
+
+1. Nothing to change: a `SchemeAmbient` scheme writes no `components.securitySchemes` entry and no requirement in a row's `security`, so a regenerated document, client and reference are unchanged and no `WIRE_VERSION` moves.
+
 ## A listener's refusals carry the API's Wire-Version
 
 Take httpwire's own steps for this change, "A listener's refusals carry the API's Wire-Version" in its `docs/migrating.md`, first.
