@@ -2,6 +2,10 @@
 
 This page lists, newest first, each change of filesafe that asks you to edit your code, and the edits. To find the steps between your pin and the new one, run `git diff filesafe/<your version>..filesafe/<new version> -- filesafe/docs/migrating.md` in a clone of cplieger/go, such as `git diff filesafe/v1.3.0-dev.1..filesafe/v1.3.0-dev.4 -- filesafe/docs/migrating.md`, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## The custody hint names no Go field
+
+1. A `*CustodyError` that names a user while `Trust.UIDs` is empty now ends `declare the user as trusted`, not `declare it in Trust.UIDs`. If your program offers `Trust.UIDs` under its own setting name, name that setting yourself when the refusal's `Principal` is `PrincipalNamedUser` and your `Trust.UIDs` is empty ([Custody](file-modes.md#custody)).
+
 ## A rooted directory check judges "." through the root's own handle
 
 `CheckPrivateDirInRoot` now opens a name through one handle on its parent and judges `"."` through the root's own handle, never through the path the root was opened at. The new `CheckDataDirInRoot` and `EnsureDataDirInRoot` do the same ([File modes](file-modes.md#checking-without-creating)).
