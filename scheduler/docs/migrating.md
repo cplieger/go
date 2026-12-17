@@ -4,11 +4,11 @@ This page lists, newest first, each change of scheduler that asks you to make an
 
 ## An Exclusive gate is a channel
 
-`WithGate` now takes a channel, such as the shutdown context's `Done`, instead of a function, and closing the channel closes the gate. A closed gate stays closed. While its counter file `cycle.queued` works, `Exclusive` now decides each start in one transaction on that file and reads the gate inside it. A busy `RunOrSkip` and a closed gate now read the counter file too. So `OutcomeSkipped` and `OutcomeGated` can come with the file's error, and `OutcomeQueued` no longer comes with one. A tick that waits for the counter file while the run in flight ends can now run instead of skipping. [Counter file failures and panics](coordination.md#counter-file-failures-and-panics) says what a failure of that file does. Make these edits:
+`WithGate` now takes a channel, such as the shutdown context's `Done`, instead of a function. `WithGate` says what the channel must be, and [Counter file failures and panics](coordination.md#counter-file-failures-and-panics) says what a counter file failure does. A tick that waits for the counter file while the run in flight ends can now run instead of skipping. Make these edits:
 
 1. Replace `WithGate(func() bool { return ctx.Err() == nil })` with `WithGate(ctx.Done())`.
-2. A gate that read other state closes a channel of its own once that state says stop, and never sends on it. To admit runs again after the gate closed, build a new `Exclusive` with a new channel. Do not move the check into the job: by then the call holds the cycle lock and has tried to clear or take the queued requests, so a job that returns early still counts as a run.
-3. Check the error before the outcome for every outcome, as the `Outcome` documentation says. Code that reads `OutcomeSkipped` or `OutcomeGated` as success without the error now misses a counter file failure.
+2. If the old gate read other state, close a channel of your own when that state calls for a permanent stop. If the condition can reopen, check it before you call `Run` or `RunOrSkip`. To admit runs after a gate channel closed, build a new `Exclusive` with a new channel. A check inside the job comes after the start is decided, so a job that returns early still counts as a run.
+3. Read each result as `Outcome` says, with the error first. `OutcomeSkipped` and `OutcomeGated` can now come with a counter file error, and `OutcomeQueued` no longer comes with one.
 
 ## A trigger request is one line holding one JSON value
 
