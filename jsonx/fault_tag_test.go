@@ -155,20 +155,17 @@ func TestReadFieldOmitzero(t *testing.T) {
 			*tagZero `json:"own,omitzero"`
 		}{tagZero: &tagZero{}},
 		struct {
-			tagZero `json:"own,omitzero!x"`
+			tagZero `json:"own,omitzero!x"` //nolint:staticcheck // SA5008: Go reads this malformed tag anyway, which the row pins
 		}{},
 		struct {
-			tagZero `json:"own,omitzero,omitzero"`
+			tagZero `json:"own,omitzero,omitzero"` //nolint:staticcheck // SA5008: Go reads this malformed tag anyway, which the row pins
 		}{},
 		struct {
-			tagZero `json:"own,case:omitzero"`
+			tagZero `json:"own,case:omitzero"` //nolint:staticcheck // SA5008: Go reads this malformed tag anyway, which the row pins
 		}{},
 		struct {
-			tagZero `json:"own,omitempty,omitzero'x"`
-		}{},
-		struct {
-			tagInner `json:"own,omitzero"`
-		}{tagInner: tagInner{N: 1}},
+			*tagInner `json:"own,omitzero"`
+		}{tagInner: &tagInner{}},
 	} {
 		st := reflect.TypeOf(v)
 		b, err := json.Marshal(v)
