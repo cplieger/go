@@ -558,11 +558,13 @@ func TestRunReturnsAfterItsViewsAreDelivered(t *testing.T) {
 func TestShutdownDeliversAfterAMovedPanic(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		terminal := make(chan admit.View[string], 4)
+		s := &sink{} // every Moved call, kept before it panics
 		q := newQueue(t, admit.Config[string]{Run: func(ctx context.Context, _ admit.ID, _ string) error {
 			<-ctx.Done()
 			<-terminal // the queued job's end, through Moved
 			return nil
 		}, Moved: func(v admit.View[string]) {
+			s.moved(v)
 			if v.State != admit.Cancelled {
 				return
 			}
@@ -587,6 +589,13 @@ func TestShutdownDeliversAfterAMovedPanic(t *testing.T) {
 		cancel()
 		if v := panicValue(t, <-panicked); v != errBoom {
 			t.Fatalf("Run's PanicError holds %v, want the first Moved panic the watcher caught", v)
+		}
+		want := []string{
+			"body queued", "body running", "panics queued", "panics again queued", "queued queued",
+			"panics cancelled", "panics again cancelled", "queued cancelled", "body cancelled",
+		}
+		if got := s.sequence(); !slices.Equal(got, want) {
+			t.Errorf("Moved calls %v, want %v: the later panic ran and did not replace the first", got, want)
 		}
 	})
 }

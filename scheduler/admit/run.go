@@ -247,7 +247,7 @@ func (q *Queue[J]) abandon() {
 	q.mu.Lock()
 	if e := q.active; e != nil {
 		e.halt.stop(errEnded)
-		q.finishLocked(e, errRunPanicked)
+		q.finishLocked(e, errWorkerLeft)
 	}
 	q.shutdownLocked()
 	q.idle.Broadcast()

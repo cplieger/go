@@ -277,13 +277,14 @@ func TestWaitOnRunsContext(t *testing.T) {
 
 // TestAWatcherGoexitHandsOver pins the watcher's hand-over when a Moved
 // calls runtime.Goexit on it, as t.FailNow would, twice: a new watcher
-// delivers the views left, so a body that waits for a later view still gets
-// it, and the panic caught before still leaves through Run.
+// delivers the views left, each tried once and in order, so a body that
+// waits for a later view still gets it, and the panic caught before still
+// leaves through Run.
 func TestAWatcherGoexitHandsOver(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		started := make(chan struct{}, 1)
 		terminal := make(chan struct{})
-		s := &sink{}
+		s := &sink{} // every Moved call, kept before it panics or exits
 		q := newQueue(t, admit.Config[string]{Run: func(ctx context.Context, _ admit.ID, j string) error {
 			if j == "run" {
 				started <- struct{}{}
@@ -292,6 +293,7 @@ func TestAWatcherGoexitHandsOver(t *testing.T) {
 			}
 			return nil
 		}, Moved: func(v admit.View[string]) {
+			s.moved(v)
 			if v.State == admit.Cancelled {
 				switch v.Job {
 				case "panics":
@@ -302,7 +304,6 @@ func TestAWatcherGoexitHandsOver(t *testing.T) {
 					close(terminal)
 				}
 			}
-			s.moved(v)
 		}})
 		ctx, cancel := context.WithCancel(t.Context())
 		panicked := make(chan any, 1)
@@ -316,11 +317,14 @@ func TestAWatcherGoexitHandsOver(t *testing.T) {
 		if v := panicValue(t, <-panicked); v != errBoom {
 			t.Fatalf("Run's PanicError holds %v, want the panic the watcher caught", v)
 		}
-		if got, want := s.states("after"), []string{"queued", "cancelled"}; !slices.Equal(got, want) {
-			t.Errorf("after's views %v, want %v: Run delivers what the watcher left", got, want)
+		want := []string{
+			"run queued", "run running",
+			"panics queued", "exits queued", "exits again queued", "after queued",
+			"panics cancelled", "exits cancelled", "exits again cancelled", "after cancelled",
+			"run cancelled",
 		}
-		if got, want := s.states("run"), []string{"queued", "running", "cancelled"}; !slices.Equal(got, want) {
-			t.Errorf("run's views %v, want %v", got, want)
+		if got := s.sequence(); !slices.Equal(got, want) {
+			t.Errorf("Moved calls %v, want %v: each view tried once, in order, across both hand-overs", got, want)
 		}
 	})
 }
@@ -339,7 +343,9 @@ func TestAWatcherNilPanic(t *testing.T) {
 			}
 			synctest.Test(t, func(t *testing.T) {
 				b := newBodies("body")
+				s := &sink{} // every Moved call, kept before it panics
 				q := newQueue(t, admit.Config[string]{Run: b.run, Moved: func(v admit.View[string]) {
+					s.moved(v)
 					if v.State == admit.Cancelled {
 						switch v.Job {
 						case "panics":
@@ -358,6 +364,13 @@ func TestAWatcherNilPanic(t *testing.T) {
 				enqueue(t, q, "panics again")
 				cancel()
 				wantObserved(t, panicValue(t, <-panicked), legacy)
+				want := []string{
+					"body queued", "body running", "panics queued", "panics again queued",
+					"panics cancelled", "panics again cancelled", "body cancelled",
+				}
+				if got := s.sequence(); !slices.Equal(got, want) {
+					t.Errorf("Moved calls %v, want %v: the later panic ran and did not replace the nil one", got, want)
+				}
 			})
 			synctest.Test(t, func(t *testing.T) { // a body's panic(nil) leaves through Run too
 				q := newQueue(t, admit.Config[string]{Run: func(context.Context, admit.ID, string) error { panic(nil) }})
@@ -370,12 +383,19 @@ func TestAWatcherNilPanic(t *testing.T) {
 
 // TestABodyGoexitShutsTheQueueDown pins Run's exit when a body calls
 // runtime.Goexit, as t.FailNow would: Run's goroutine ends without
-// returning, after it ended the job, shut the queue down and let its watcher
-// deliver the views that left.
+// returning, and only after it ended the job Failed with the worker's fixed
+// error, shut the queue down and let its watcher deliver the views that
+// left, in order.
 func TestABodyGoexitShutsTheQueueDown(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := &sink{}
-		q := newQueue(t, admit.Config[string]{Finished: 2, Moved: s.moved, Run: func(context.Context, admit.ID, string) error {
+		gate := make(chan struct{})
+		q := newQueue(t, admit.Config[string]{Finished: 2, Moved: func(v admit.View[string]) {
+			if v.Job == "queued" && v.State == admit.Cancelled {
+				<-gate // the last view the shutdown queued
+			}
+			s.moved(v)
+		}, Run: func(context.Context, admit.ID, string) error {
 			runtime.Goexit()
 			return nil
 		}})
@@ -388,20 +408,29 @@ func TestABodyGoexitShutsTheQueueDown(t *testing.T) {
 			_ = q.Run(t.Context())
 			returned = true
 		}()
+		synctest.Wait()
+		select {
+		case <-ended:
+			t.Fatal("Run's goroutine ended while the watcher still held the last view")
+		default:
+		}
+		close(gate)
 		if <-ended {
 			t.Fatal("Run returned after its body called runtime.Goexit")
 		}
-		if v := wait(t, q, job.ID); v.State != admit.Failed {
-			t.Errorf("job ended %s, want failed", stateName(v.State))
+		want := []string{"job queued", "queued queued", "job running", "job failed", "queued cancelled"}
+		if got := s.sequence(); !slices.Equal(got, want) {
+			t.Errorf("views %v, want %v, all delivered before Run's goroutine ended", got, want)
+		}
+		const workerLeft = "admit: Run's worker left on a panic or runtime.Goexit"
+		if v := wait(t, q, job.ID); v.State != admit.Failed || v.Err == nil || v.Err.Error() != workerLeft {
+			t.Errorf("job ended %s with %v, want failed with %q", stateName(v.State), v.Err, workerLeft)
 		}
 		if v := wait(t, q, queued.ID); v.State != admit.Cancelled || v.Cause != admit.CauseShutdown {
 			t.Errorf("queued ended %s cause %d, want cancelled by shutdown", stateName(v.State), v.Cause)
 		}
 		if _, _, err := q.Enqueue("new"); !errors.Is(err, admit.ErrShuttingDown) {
 			t.Errorf("Enqueue after the Goexit = %v, want ErrShuttingDown", err)
-		}
-		if got, want := s.states("queued"), []string{"queued", "cancelled"}; !slices.Equal(got, want) {
-			t.Errorf("queued's views %v, want %v before Run's goroutine ended", got, want)
 		}
 	})
 }
@@ -419,10 +448,11 @@ func TestAZeroPanicErrorHoldsNoValue(t *testing.T) {
 }
 
 // wantObserved checks a PanicError's Value for a panic(nil): nil under
-// GODEBUG=panicnil=1, else the *runtime.PanicNilError recover observed.
+// GODEBUG=panicnil=1, else the non-nil *runtime.PanicNilError recover
+// observed.
 func wantObserved(t *testing.T, v any, legacy bool) {
 	t.Helper()
-	if _, isNilError := v.(*runtime.PanicNilError); (legacy && v != nil) || (!legacy && !isNilError) {
+	if nilErr, isNilError := v.(*runtime.PanicNilError); (legacy && v != nil) || (!legacy && (!isNilError || nilErr == nil)) {
 		t.Errorf("PanicError.Value() = %#v, want what recover observed for a panic(nil), legacy %v", v, legacy)
 	}
 }

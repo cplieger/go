@@ -12,5 +12,6 @@
 // what to queue again.
 //
 // The job payload is a type parameter. The queue never logs it or puts it in
-// an error.
+// an error's text. A callback's panic value can hold it: Run hands that value
+// back only through [PanicError.Value], as the app's own data.
 package admit

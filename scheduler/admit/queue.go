@@ -73,9 +73,10 @@ var (
 	ErrTimeout = fmt.Errorf("admit: job outlived Config.Timeout: %w", context.DeadlineExceeded)
 )
 
-// errRunPanicked is the Err of the job Run was serving when Run ended on a
-// panic, from its body or from Config.Moved.
-var errRunPanicked = errors.New("admit: Run ended on a panic")
+// errWorkerLeft is the Err of the job Run was serving when Run's worker left
+// on a panic or by runtime.Goexit, in its body or in a Config.Moved it
+// delivered.
+var errWorkerLeft = errors.New("admit: Run's worker left on a panic or runtime.Goexit")
 
 // Besides ErrTimeout, a running job's context can record these causes.
 // Each wraps context.Canceled.
@@ -491,8 +492,9 @@ func (q *Queue[J]) Wait(ctx context.Context, id ID) (View[J], error) {
 	return e.view, nil // e has ended: nothing changes it now
 }
 
-// endedNow observes shutdown, as every call does, and reports whether e
-// has ended: a shutdown that ends it wins over a ctx that ended first.
+// endedNow is Wait's last look once its ctx has ended, on a queue Run
+// serves: it observes shutdown and reports whether e has ended, so a
+// shutdown that ends e wins over a ctx that ended first.
 func (q *Queue[J]) endedNow(e *entry[J]) bool {
 	q.mu.Lock()
 	n := len(q.notes)
