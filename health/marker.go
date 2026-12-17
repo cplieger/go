@@ -38,8 +38,7 @@ const (
 )
 
 // marker mirrors a Status's verdict to a file. Only the Status's writers use
-// it, under the Status's mu, so it has no lock of its own. Its lines go to
-// the calling write's batch, which that write logs once mu is released.
+// it, under the Status's mu, so it has no lock of its own.
 type marker struct {
 	degradedSince  time.Time
 	failSince      time.Time

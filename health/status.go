@@ -166,13 +166,12 @@ func (s *Status) drain(b *batch) {
 	}
 }
 
-// batch holds the lines one call notes under mu, for that call to write once
-// mu is released.
+// batch is the lines one locked call notes.
 type batch []slog.Record
 
-// locked runs f under mu with an empty batch and returns the lines f noted,
-// for the caller to write once mu is released. A panic in f drops them with
-// the lock.
+// locked runs f under mu with an empty batch and returns the lines f noted
+// once mu is released, for the caller to write. A panic in f releases mu and
+// returns no lines.
 func (s *Status) locked(f func(*batch)) []slog.Record {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -197,9 +196,8 @@ func (s *Status) logChange(b *batch, healthy bool, attrs ...any) {
 	b.note(slog.LevelInfo, "health state changed", attrs...)
 }
 
-// note keeps a line for the call in progress, stamped now and with its
-// attributes read now. Its source is note's caller, as Logger.Log would
-// record it there.
+// note keeps a line for the call in progress, stamped with the time under
+// mu. Its source is note's caller, as Logger.Log would record it there.
 func (b *batch) note(level slog.Level, msg string, attrs ...any) {
 	var pcs [1]uintptr
 	runtime.Callers(2, pcs[:])

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -427,37 +428,46 @@ func waitValue(t *testing.T, ch <-chan any, what string) any {
 	}
 }
 
-// errLockedPanic is the value a call under the Status's lock panics with.
+// errLockedPanic is the value the clock panics with under the Status's lock.
 var errLockedPanic = errors.New("panic under the lock")
+
+// calledFrom reports whether the caller of its own caller is the function
+// name of this package.
+func calledFrom(name string) bool {
+	pc, _, _, ok := runtime.Caller(2)
+	return ok && runtime.FuncForPC(pc).Name() == "github.com/cplieger/go/health/v2."+name
+}
 
 // TestPanicUnderTheLockDropsItsCallsLines pins the policy for a panic in a
 // call under the Status's lock: it reaches the call, releases the lock and
 // drops the lines the call noted, so the next call logs only its own. The
-// panic comes after a Set's change and marker warning are noted.
+// clock panics once, as the marker starts its failure streak, after Set(true)
+// noted its change. It replaces a package global, so no t.Parallel.
 func TestPanicUnderTheLockDropsItsCallsLines(t *testing.T) {
 	h := newGatedHandler()
 	path := filepath.Join(t.TempDir(), "app.healthy")
 	st := NewStatus(WithLogger(slog.New(h)), WithMarker(path))
 	blockMarker(t, path)
-	setThenPanic := func(b *batch) {
-		st.set(b, true)
-		if len(*b) != 2 {
-			t.Errorf("Set(true) noted %d lines, want its change and its marker warning", len(*b))
+	prev, fired := now, false
+	t.Cleanup(func() { now = prev })
+	now = func() time.Time {
+		if !fired && calledFrom("(*marker).fail") {
+			fired = true
+			panic(errLockedPanic)
 		}
-		panic(errLockedPanic)
+		return prev()
 	}
-	if v := recovered(func() { st.emit(st.locked(setThenPanic)) }); v != errLockedPanic {
-		t.Fatalf("the call panicked with %v, want its own panic", v)
+	if v := recovered(func() { st.Set(true) }); v != errLockedPanic {
+		t.Fatalf("Set(true) panicked with %v, want the clock's panic", v)
 	}
 	if !st.Healthy() {
-		t.Error("the verdict set before the panic did not land")
+		t.Error("the verdict did not land before the marker write")
 	}
-	done := make(chan struct{})
-	go func() {
-		st.Set(false)
-		close(done)
-	}()
-	waitClosed(t, done, "the lock was not released after the marker's panic")
+	if !st.mu.TryLock() {
+		t.Fatal("the lock was not released after the panic")
+	}
+	st.mu.Unlock()
+	st.Set(false)
 	got := h.kept()
 	if len(got) != 2 || attr(got[0], "healthy") != false || got[1].Message != "failed to remove health marker" {
 		t.Errorf("records %v, want Set(false)'s change (healthy=false) and its marker warning only", got)
