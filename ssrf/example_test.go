@@ -40,7 +40,10 @@ func ExampleSafeRoundTripper() {
 	if err != nil {
 		panic(err)
 	}
-	_, err = client.Do(req)
+	resp, err := client.Do(req)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
 	refusal, ok := errors.AsType[*ssrf.Error](err)
 	fmt.Println(ok && refusal.Kind == ssrf.KindBadScheme)
 	// Output: true

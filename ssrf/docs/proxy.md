@@ -47,7 +47,7 @@ Every proxied connection is a tunnel, plain `http://` destinations included. So 
 
 For an `https://` request the transport runs the TLS handshake itself, in its `DialTLSContext`. It uses its `TLSClientConfig` as it stands at that dial, with `ServerName` defaulting to the destination's host. `TLSHandshakeTimeout` bounds the handshake, and its expiry fails the dial with an i/o timeout error, never `context.DeadlineExceeded`.
 
-ALPN follows the transport's `Protocols`. `h2` is offered only when the transport runs HTTP/2, which it does by default. So HTTP/2 works as on a direct dial, and an HTTP/1-only transport stays on HTTP/1.1. `net/http` cannot tell this dial that a request needs HTTP/1.1. A request with an `Upgrade` header, such as a WebSocket handshake, can then fail against an HTTP/2 server. Set `Protocols` to HTTP/1 only for such a client.
+ALPN follows the transport's `Protocols`. `h2` is offered only when the transport runs HTTP/2, which it does by default. So HTTP/2 works as on a direct dial, and an HTTP/1-only transport stays on HTTP/1.1. `net/http` cannot tell this dial that a request needs HTTP/1.1. A request with an `Upgrade` header, such as a WebSocket handshake, can then fail against an HTTP/2 server. Set `Protocols` to HTTP/1 only for such a client, on the transport `SafeTransport` returns.
 
 A failed handshake returns fixed text, `dial: origin TLS certificate verification failed` or `dial: origin TLS handshake failed`, so no certificate host name reaches the message. `Unwrap` keeps the `crypto/tls` error, so `errors.As` finds `*tls.CertificateVerificationError`, `x509.HostnameError` and the rest. A plain-HTTP answer still matches `http.ErrSchemeMismatch`.
 

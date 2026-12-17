@@ -4,7 +4,11 @@ This page lists, newest first, each change of ssrf that asks you to edit your co
 
 ## SafeRoundTripper checks every request scheme
 
-1. `SafeRoundTripper(opts...)` is a new constructor. It takes the `SafeTransport` options and returns an `http.RoundTripper`. Under `WithURLPolicy` it checks every request's URL against the policy before net/http sees it, whatever the scheme. A request whose scheme the policy does not allow, such as `ftp://`, then fails with an `*ssrf.Error` of `KindBadScheme` in place of net/http's `unsupported protocol scheme` error. A round tripper that checked the scheme in front of `SafeTransport` goes: pass the same options to `SafeRoundTripper` instead.
+1. `SafeRoundTripper(opts...)` is a new constructor. It takes the `SafeTransport` options and returns an `http.RoundTripper`. Under `WithURLPolicy` it checks every request's URL against the policy before net/http sees it, whatever the scheme. A request whose scheme the policy does not allow, such as `ftp://`, then fails with an `*ssrf.Error` of `KindBadScheme` in place of net/http's `unsupported protocol scheme` error. A round tripper that checked the scheme in front of `SafeTransport` goes. The edits, in order:
+   1. Keep your options, `WithURLPolicy` included, and your client's `CheckRedirect`.
+   2. Replace the call to `SafeTransport` with `SafeRoundTripper`, with the same options.
+   3. Pass the round tripper it returns where your scheme check passed requests on, such as the `next` of your own wrapper or the client's `Transport`.
+   4. Delete your scheme check.
 2. `SafeTransport` is unchanged. Code that changes fields on its transport, registers a protocol or calls `NewClientConn` keeps using it, because the transport behind `SafeRoundTripper` cannot be reached.
 
 ## Followed redirect hops carry no Referer

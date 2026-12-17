@@ -346,8 +346,8 @@ func WithAllowedPorts(ports ...uint16) TransportOption {
 // opens no connection and reaches no [WithProxy] function. A refusal is an
 // [*Error] of the Kind p.Validate gives, its Msg prefixed "request blocked
 // (SSRF): ", logged on the transport's [WithLogger] logger, never p's.
-// [SafeTransport] leaves any other scheme to net/http and a protocol
-// registered for it; [SafeRoundTripper] judges it too. Later calls replace p.
+// [SafeTransport] leaves any other scheme to net/http and its registered
+// protocols; [SafeRoundTripper] judges every scheme. Later calls replace p.
 func WithURLPolicy(p URLPolicy) TransportOption {
 	return func(c *transportConfig) {
 		c.urlPolicy = &p
@@ -1076,12 +1076,6 @@ func refusedURL(stage string, u *url.URL, verr *Error) *Error {
 	return e
 }
 
-// urlJudge is the check [WithURLPolicy] installs, registered as the
-// Transport's "http" and "https" protocol and set as its Proxy. RoundTrip asks
-// a registered protocol first, before the HTTP/2 cached-connection lookup
-// (net/http/transport.go, alternateRoundTripper), so a request that reuses an
-// HTTP/2 connection is judged too; Proxy covers what skips it, an HTTP/1-only
-// https request and [http.Transport.NewClientConn].
 type urlJudge struct {
 	logger *slog.Logger
 	policy URLPolicy
@@ -1112,6 +1106,10 @@ func (j *urlJudge) proxy(req *http.Request) (*url.URL, error) {
 }
 
 func (j *urlJudge) judge(req *http.Request) error {
+	if req.URL == nil {
+		orDefault(j.logger).Log(req.Context(), slog.LevelWarn, "ssrf request blocked", "reason", reasonLabel(KindInvalidURL))
+		return ssrfErr(KindInvalidURL, "", "request blocked (SSRF): no URL", nil)
+	}
 	if verr := classifyURL(req.URL, j.policy.allowedSchemes); verr != nil {
 		orDefault(j.logger).Log(req.Context(), slog.LevelWarn, "ssrf request blocked", "reason", reasonLabel(verr.Kind))
 		return refusedURL("request", req.URL, verr)
@@ -1401,9 +1399,12 @@ func refuseProtocols(ctx context.Context, tr *http.Transport, logger *slog.Logge
 func SafeTransport(opts ...TransportOption) *http.Transport {
 	tr, j := safeTransport(opts)
 	if j != nil {
-		// Registered before first use: the HTTP/2 setup that runs then
-		// leaves an existing "https" protocol in place and still enables h2
-		// (net/http/http2.go, configureHTTP2), which the h2 reuse test pins.
+		// RoundTrip asks a registered protocol before the HTTP/2 cached-connection
+		// lookup (net/http/transport.go, alternateRoundTripper), so a reused h2
+		// connection is judged; Proxy covers what skips it, an HTTP/1-only https
+		// request and NewClientConn. Registered before first use: the HTTP/2
+		// setup then leaves an existing "https" protocol in place and still
+		// enables h2 (net/http/http2.go, configureHTTP2), as the h2 reuse test pins.
 		tr.RegisterProtocol("https", j)
 		tr.RegisterProtocol("http", j)
 		tr.Proxy = j.proxy
@@ -1412,10 +1413,12 @@ func SafeTransport(opts ...TransportOption) *http.Transport {
 }
 
 // SafeRoundTripper returns [SafeTransport]'s transport behind the
-// [WithURLPolicy] check, which then judges every request's URL before net/http
-// dispatches it, so a scheme the policy does not allow is refused whatever the
-// transport could carry. The transport behind the check cannot be reached to
-// change or clone it. Without WithURLPolicy it returns SafeTransport's.
+// [WithURLPolicy] check, which then judges every request before net/http
+// dispatches it, so a scheme the policy does not allow is refused with
+// KindBadScheme whatever the transport could carry. That transport cannot be
+// reached to change or clone it, and CloseIdleConnections reaches it, so
+// [http.Client.CloseIdleConnections] closes its idle connections. Without
+// WithURLPolicy it returns SafeTransport's transport.
 func SafeRoundTripper(opts ...TransportOption) http.RoundTripper {
 	tr, j := safeTransport(opts)
 	if j == nil {
@@ -1424,7 +1427,6 @@ func SafeRoundTripper(opts ...TransportOption) http.RoundTripper {
 	return guarded{j: j, tr: tr}
 }
 
-// guarded is [SafeRoundTripper]'s check in front of a transport holding none.
 type guarded struct {
 	j  *urlJudge
 	tr *http.Transport
@@ -1437,13 +1439,10 @@ func (g guarded) RoundTrip(req *http.Request) (*http.Response, error) {
 	return g.tr.RoundTrip(req)
 }
 
-// CloseIdleConnections lets [http.Client.CloseIdleConnections] reach the transport.
 func (g guarded) CloseIdleConnections() {
 	g.tr.CloseIdleConnections()
 }
 
-// safeTransport builds SafeTransport's transport without the URL check and
-// returns the check [WithURLPolicy] asks for, nil without it.
 func safeTransport(opts []TransportOption) (*http.Transport, *urlJudge) {
 	cfg := transportConfig{
 		policy: isPublicAddr,
