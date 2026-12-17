@@ -18,7 +18,7 @@ require (
 	github.com/cplieger/go/jsonx v1.2.0-dev.10 // indirect
 	github.com/cplieger/go/sealed/v2 v2.0.0-dev.11 // indirect
 	github.com/cplieger/go/sse/v3 v3.0.0-dev.31 // indirect
-	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.9 // indirect
+	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.14 // indirect
 	github.com/cplieger/go/textsafe v1.2.0-dev.2 // indirect
 	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/text v0.45.0 // indirect
