@@ -144,7 +144,7 @@ func FuzzBoolStrict(f *testing.F) {
 // number when it parses, else the fallback.
 func FuzzInt(f *testing.F) {
 	silenceWarns(f)
-	// The last seed parses to the first fallback, so the seeds run the switch.
+	// The last seed parses to the first fallback, so the seeds run the swap to a second one.
 	for _, s := range []string{"", "0", "-1", "9999999999999999999999", "1.5", "1e3", " 7 ", "\xff", "42"} {
 		f.Add(s)
 	}
@@ -173,7 +173,7 @@ func FuzzInt(f *testing.F) {
 // input: the parsed duration when it parses, else the fallback.
 func FuzzDuration(f *testing.F) {
 	silenceWarns(f)
-	// The last seed parses to the first fallback, so the seeds run the switch.
+	// The last seed parses to the first fallback, so the seeds run the swap to a second one.
 	for _, s := range []string{"", "30s", "-1h", "1h30m", "30", "s", "999999h", "\t5m\n", "+0", "-0", "1m"} {
 		f.Add(s)
 	}
@@ -251,7 +251,7 @@ func FuzzSecretPath(f *testing.F) {
 // on, and the three-state return is internally consistent.
 func FuzzIntStrict(f *testing.F) {
 	silenceWarns(f)
-	// The last seed parses to the first sentinel, so the seeds run the switch.
+	// The last seed parses to the first sentinel, so the seeds run the swap to a second one.
 	for _, s := range []string{"", "0", "-1", "9999999999999999999999", "1.5", " 7 ", "seven", "\xff", "-987654321"} {
 		f.Add(s)
 	}
@@ -293,7 +293,7 @@ func FuzzIntStrict(f *testing.F) {
 // against time.ParseDuration on the trimmed input.
 func FuzzDurationStrict(f *testing.F) {
 	silenceWarns(f)
-	// The last seed parses to the first fallback, so the seeds run the switch.
+	// The last seed parses to the first fallback, so the seeds run the swap to a second one.
 	for _, s := range []string{"", "30s", "-1h", "1h30m", "30", "s", "999999h", "\t5m\n", "+0", "-0", " \t ", "-987654321s"} {
 		f.Add(s)
 	}

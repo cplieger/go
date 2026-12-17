@@ -23,13 +23,15 @@ const (
 	canaryNumber = 7357735
 )
 
-// teeHandler hands each record to every handler, so one default logger feeds
-// the text and JSON renderers and the recorder.
+// teeHandler hands each record, without its time, to every handler, so one
+// default logger feeds the text and JSON renderers and the recorder, and no
+// clock digit in a rendering matches a check that a number is absent.
 type teeHandler []slog.Handler
 
 func (teeHandler) Enabled(context.Context, slog.Level) bool { return true }
 
 func (h teeHandler) Handle(ctx context.Context, r slog.Record) error {
+	r.Time = time.Time{} // the built-in handlers leave a zero time out
 	for _, each := range h {
 		if err := each.Handle(ctx, r.Clone()); err != nil {
 			return err
@@ -86,7 +88,7 @@ func TestNoInputReachesAnyDiagnostic(t *testing.T) {
 	var text, jsonLogs bytes.Buffer
 	rendered := func() string { return text.String() + jsonLogs.String() }
 	rec := &recorder{}
-	installDefaultLogger(t, teeHandler{slog.NewTextHandler(&text, noTime), slog.NewJSONHandler(&jsonLogs, noTime), rec})
+	installDefaultLogger(t, teeHandler{slog.NewTextHandler(&text, nil), slog.NewJSONHandler(&jsonLogs, nil), rec})
 	// The package-level calls read the process environment.
 	t.Setenv("C_PKG_BOOL", canary)
 	t.Setenv("C_PKG", canary)

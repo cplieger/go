@@ -104,7 +104,7 @@ What stays observable is the class, the standard reasons and each `syscall.Errno
 
 `OptionalSecret(key)` returns `(masked.Secret, bool, error)` for a secret a deployment may leave out. `KEY` and `KEY_FILE` both unset is `(zero, false, nil)`. That is the only absence. Every other outcome is `Secret`'s, with `true` on success. So a `KEY_FILE` naming a missing or unreadable file is still an error, and a secret with no visible character is `ErrBlankSecret`.
 
-A variable that is set but empty is an error here, as in every secret call, while envx's other getters read an empty variable as unset. Compose sets `AUTH_PASSWORD_FILE: ${UNSET}` to the empty string when `UNSET` is undefined, and reading that as absent would start the app with the secret's feature turned off, such as authentication. So a blank `KEY_FILE` and an empty `KEY` with `KEY_FILE` unset are errors, as [Secrets](#secrets) lists. `FileOnly()` reads the same absence, and [`FileOnly`](https://pkg.go.dev/github.com/cplieger/go/envx/v3#FileOnly) gives the order of its checks. To leave the secret out, unset both variables.
+A blank `KEY_FILE` and an empty `KEY` with `KEY_FILE` unset are errors here, as in every secret call ([Secrets](#secrets) lists them), while envx's other getters read an empty variable as unset. Compose sets `AUTH_PASSWORD_FILE: ${UNSET}` to the empty string when `UNSET` is undefined, and reading that as absent would start the app with the secret's feature turned off, such as authentication. `FileOnly()` reads the same absence, and [`FileOnly`](https://pkg.go.dev/github.com/cplieger/go/envx/v3#FileOnly) gives the order of its checks. To leave the secret out, unset both variables.
 
 ### File-only secrets
 
