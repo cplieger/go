@@ -11,6 +11,12 @@ import (
 	"github.com/cplieger/go/sealed/v2"
 )
 
+// HoldsSetKnown reports whether holdsSet has remembered its answer for t.
+func HoldsSetKnown(t reflect.Type) bool {
+	_, ok := setHolders.Load(deref(t))
+	return ok
+}
+
 // CatalogCodes answers every code c holds, sorted.
 func CatalogCodes(c *Catalog) []errcode.Code {
 	return slices.Sorted(maps.Keys(c.specs))

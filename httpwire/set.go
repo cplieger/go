@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"sync"
 )
 
 // setMarked is a list type whose order and repeats carry no meaning: the
@@ -153,19 +154,20 @@ func writeNull(enc *jsontext.Encoder, n nullBox) error {
 	return jsonv2.MarshalEncode(enc, v)
 }
 
-// setSorter sorts every set a decoded value holds, remembering which types
-// reach one, so a value holding none is not walked.
-type setSorter struct{ reaches map[reflect.Type]bool }
+// setHolders holds holdsSet's answer for each type it has searched.
+var setHolders sync.Map
 
 // holdsSet reports whether a value of t can hold a set the binder sorts: t
 // is one, read by its kind, or a type encoding/json reads t's values
 // through holds one. It searches the whole graph below t, which a recursive
-// type reaches again before its first visit ends, and remembers only that
-// complete answer.
-func (s *setSorter) holdsSet(t reflect.Type) bool {
+// type reaches again before its first visit ends, once per type for the
+// process, and remembers only that complete answer.
+func holdsSet(t reflect.Type) bool {
 	t = deref(t)
-	if r, ok := s.reaches[t]; ok {
-		return r
+	if v, ok := setHolders.Load(t); ok {
+		if r, ok := v.(bool); ok {
+			return r
+		}
 	}
 	seen := map[reflect.Type]bool{}
 	var reach func(t reflect.Type) bool
@@ -178,38 +180,38 @@ func (s *setSorter) holdsSet(t reflect.Type) bool {
 		return isSet(t) && codecsOf(t).Read == CodecKind || slices.ContainsFunc(reached(t, SideRead), reach)
 	}
 	r := reach(t)
-	s.reaches[t] = r
+	setHolders.Store(t, r)
 	return r
 }
 
-// sort sorts the sets v holds, walking a struct's exported and embedded
-// fields (a Null's V among them), a pointer's value and a list's or map's
-// items, and skipping a value whose type holds no set.
-func (s *setSorter) sort(v reflect.Value) {
-	if !s.holdsSet(v.Type()) {
+// sortSets sorts the sets v holds, walking a struct's exported and
+// embedded fields (a Null's V among them), a pointer's value and a list's
+// or map's items, and skipping a value whose type holds no set.
+func sortSets(v reflect.Value) {
+	if !holdsSet(v.Type()) {
 		return
 	}
 	switch v.Kind() {
 	case reflect.Pointer:
 		if !v.IsNil() {
-			s.sort(v.Elem())
+			sortSets(v.Elem())
 		}
 	case reflect.Struct:
 		for i := range v.NumField() {
 			if f := v.Type().Field(i); f.IsExported() || f.Anonymous {
-				s.sort(v.Field(i))
+				sortSets(v.Field(i))
 			}
 		}
 	case reflect.Slice, reflect.Array, reflect.Map:
-		s.sortItems(v)
+		sortSetItems(v)
 	default:
 		// A scalar holds nothing to sort.
 	}
 }
 
-// sortItems sorts list or map v when it is a set, else the sets its items
-// hold; a map's values are copied out, sorted and put back.
-func (s *setSorter) sortItems(v reflect.Value) {
+// sortSetItems sorts list or map v when it is a set, else the sets its
+// items hold; a map's values are copied out, sorted and put back.
+func sortSetItems(v reflect.Value) {
 	switch {
 	case isSet(v.Type()):
 		if v.CanSet() {
@@ -219,12 +221,12 @@ func (s *setSorter) sortItems(v reflect.Value) {
 		for iter := v.MapRange(); iter.Next(); {
 			e := reflect.New(v.Type().Elem()).Elem()
 			e.Set(iter.Value())
-			s.sort(e)
+			sortSets(e)
 			v.SetMapIndex(iter.Key(), e)
 		}
 	default:
 		for i := range v.Len() {
-			s.sort(v.Index(i))
+			sortSets(v.Index(i))
 		}
 	}
 }

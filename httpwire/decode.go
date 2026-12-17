@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/cplieger/go/errcode"
@@ -397,7 +398,7 @@ func decodeAs(t reflect.Type, b []byte, side Side) (v any, refused []errcode.Fie
 	if side == SideWrite {
 		return nil, nil, nil
 	}
-	(&setSorter{reaches: map[reflect.Type]bool{}}).sort(ptr.Elem())
+	sortSets(ptr.Elem())
 	return ptr.Elem().Interface(), nil, nil
 }
 
@@ -584,7 +585,6 @@ func memberType(t reflect.Type, name string) reflect.Type {
 type boundWalk struct {
 	err      error
 	refusals map[string]errcode.Code
-	members  map[reflect.Type]map[string]jsonMember
 	dec      *jsontext.Decoder
 	src      []byte // dec's input, which InputOffset indexes
 	// fields is every refusal met, each object's in the order of its
@@ -694,18 +694,6 @@ func (w *boundWalk) within(src []byte, fn func()) {
 	w.src, w.dec = src, jsontext.NewDecoder(bytes.NewBuffer(src), walkOptions...)
 	fn()
 	w.dec, w.src = dec, outer
-}
-
-func (w *boundWalk) membersOf(t reflect.Type) map[string]jsonMember {
-	m, ok := w.members[t]
-	if !ok {
-		m = jsonMembers(t)
-		if w.members == nil {
-			w.members = map[reflect.Type]map[string]jsonMember{}
-		}
-		w.members[t] = m
-	}
-	return m
 }
 
 // inOrder sorts the segments pushed since base, which hold every refusal
@@ -1027,7 +1015,7 @@ func (w *boundWalk) list(t reflect.Type, path string) {
 // struct's as t's own, refusing a member the struct lacks on SideRead,
 // since encoding/json would match it without case.
 func (w *boundWalk) object(t reflect.Type, path string) {
-	members := w.membersOf(t)
+	members := jsonMembers(t)
 	if u, ok := methodOf[unioned](t); ok {
 		w.union(u, members, path)
 		return
@@ -1086,7 +1074,7 @@ func (w *boundWalk) union(u unioned, members map[string]jsonMember, path string)
 		w.add(memberPath(path, tag), errcode.FieldUnion)
 		return
 	}
-	own := w.membersOf(ct)
+	own := jsonMembers(ct)
 	for _, m := range stash {
 		_, inCase := own[m.name]
 		_, known := members[m.name]
@@ -1310,15 +1298,25 @@ func (w *boundWalk) mapKey(plan KeyPlan, kt reflect.Type, k, at string) (any, bo
 }
 
 // jsonMembers is struct t's members by name, as SelectJSON selects them,
-// each with its field's type.
+// each with its field's type. The answer is a fact of t, kept for the
+// process, so its callers only read it.
 func jsonMembers(t reflect.Type) map[string]jsonMember {
+	if v, ok := memberSets.Load(t); ok {
+		if m, ok := v.(map[string]jsonMember); ok {
+			return m
+		}
+	}
 	members, _ := SelectJSON(t, reflectFields)
 	out := make(map[string]jsonMember, len(members))
 	for _, m := range members {
 		out[m.Name] = jsonMember{t.FieldByIndex(m.Path).Type, m}
 	}
+	memberSets.Store(t, out)
 	return out
 }
+
+// memberSets holds jsonMembers' answer for each type it has read.
+var memberSets sync.Map
 
 // jsonNumberType is json.Number, a string type encoding/json writes as a
 // JSON number, and under ",string" as a quoted one.
