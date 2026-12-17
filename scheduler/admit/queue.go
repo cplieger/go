@@ -10,7 +10,8 @@ import (
 )
 
 // ID names one job. The default Config.NewID never repeats one within a
-// queue; two queues started in the same millisecond can share ids.
+// queue, or across restarts and queues that start in distinct milliseconds;
+// two queues started in the same millisecond can share ids.
 type ID string
 
 // State is where a job is in its life.
@@ -73,8 +74,9 @@ type Config[J any] struct {
 	// queue's life, since a late Cancel, Take or Wait with an old id would
 	// act on the new job; an id the queue still holds panics. nil answers
 	// the queue's start time in milliseconds and a counter, as
-	// "1765843200000-7": unique within one queue, and across queues only
-	// when they start in distinct milliseconds.
+	// "1765843200000-7": unique within one queue, and across restarts and
+	// queues that start in distinct milliseconds. An app that holds several
+	// queues and needs ids unique across them passes its own NewID.
 	NewID func() ID
 	// MaxQueued caps the queued jobs, reserved ones included; 0 sets no cap,
 	// for a caller that bounds its queue itself.

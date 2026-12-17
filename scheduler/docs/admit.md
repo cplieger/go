@@ -43,7 +43,7 @@ q, err := admit.New(admit.Config[syncJob]{
 - `Take`, `Publish`, `Release` and `Cancel` call nothing of the app's, so an app may call them while it holds a lock of its own.
 - `Reserve` and `Enqueue` call `Config.Coalesce`, `Config.Exempt` and `Config.NewID` under the queue's lock. Each must answer at once, take no lock the app holds around its queue calls, and never call the queue.
 - `Enqueue` can wait for a reserved job it joins, and `Wait` waits for a job to end. Never call either while holding a lock that the app needs to publish, release or end that job.
-- `NewID` must never repeat an id over the queue's life, since a late call with an old id would act on the new job. The queue panics on an id it still holds. The default id is unique within one queue, and across queues only when they start in distinct milliseconds.
+- `NewID` must never repeat an id over the queue's life, since a late call with an old id would act on the new job. The queue panics on an id it still holds. The default id is unique within one queue, and across restarts and queues that start in distinct milliseconds. An app that holds several queues and needs ids unique across them passes its own `NewID`.
 
 ## Waiting for a job
 
