@@ -180,7 +180,7 @@ func TestDeriveRefusesValuesAndCases(t *testing.T) {
 		"no Values":                 {body(member(reflect.TypeFor[noValues]())), []string{`row "jobs.start": type httpwire_test.noValues has Values listing no value`}},
 		"a value twice":             {body(member(reflect.TypeFor[dupValues]())), []string{`type httpwire_test.dupValues has Values listing "a" twice`}},
 		"a value its type refuses":  {body(member(reflect.TypeFor[longValues]())), []string{`type httpwire_test.longValues has Values listing "too long", which its type refuses`}},
-		"Values on an integer":      {body(member(reflect.TypeFor[intValues]())), []string{`type httpwire_test.intValues has Values, which only a string or TextUnmarshaler type takes`}},
+		"Values on an integer":      {body(member(reflect.TypeFor[intValues]())), []string{`type httpwire_test.intValues has Values, which only a value crossing as text takes; it crosses as a number here`}},
 		"a tag no member names":     {body(member(reflect.TypeFor[noTagUnion]())), []string{`type httpwire_test.noTagUnion has Cases tagged "type", which is no string member of it`}},
 		"a tag that is no string":   {body(member(reflect.TypeFor[intTag]())), []string{`type httpwire_test.intTag has Cases tagged "kind", which is no string member of it`}},
 		"a case that is no struct":  {body(member(reflect.TypeFor[mapCase]())), []string{`type httpwire_test.mapCase has case "a" of type map[string]string, which is no struct`}},

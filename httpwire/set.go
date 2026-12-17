@@ -27,15 +27,14 @@ func isSet(t reflect.Type) bool {
 	return ok && t.Kind() == reflect.Slice && s.Set()
 }
 
-// setProblem says why t's Set cannot make it a set: on a type that is no
-// slice, answering false, or over members with no wire text of their own.
+// setProblem says why slice t's Set cannot make it a set: answering
+// false, or over members with no wire text of their own. Its form, a list,
+// makes t a slice (boundProblems).
 func setProblem(t reflect.Type) string {
 	s, ok := methodOf[setMarked](t)
 	switch {
 	case !ok:
 		return ""
-	case t.Kind() != reflect.Slice:
-		return fmt.Sprintf("type %s has Set, which only a slice type takes", t)
 	case !s.Set():
 		return fmt.Sprintf("type %s has Set answering false; an ordered list declares no Set", t)
 	case !isSetMember(t.Elem()):

@@ -533,25 +533,28 @@ func (c *tableChecker) shape(ep *Endpoint, at string) {
 }
 
 // textParts holds Params to the path's wildcards, every Headers field to a
-// header no other layer owns and every Params, Query and Headers field to
-// the types the binder parses from text.
+// header no other layer owns, every Params, Query and Headers field to the
+// types the binder parses from text and to the rules the text it crosses
+// in takes (textPartProblems), and the Request to the rules its JSON form
+// takes.
 func (c *tableChecker) textParts(ep *Endpoint, at string) {
+	text := map[reflect.Type]bool{}
 	if ep.Params != nil && ep.Params != noneType {
 		c.pathParams(ep, at)
+		fields, _ := textFields(ep.Params)
+		c.failEach(at+": ", textPartProblems(fields, text))
 	}
-	seen := map[reflect.Type]bool{}
 	if ep.Headers != nil && ep.Headers != noneType {
-		c.failEach(at+": ", headerProblems(ep.Headers, c.t.ClientHeader, seen))
+		c.failEach(at+": ", headerProblems(ep.Headers, c.t.ClientHeader, text))
 		c.schemeFields(ep, at)
 	}
 	if ep.Query != nil && ep.Query != noneType {
-		_, problems := textFields(ep.Query)
+		fields, problems := textFields(ep.Query)
 		c.failEach(at+": Query ", problems)
+		c.failEach(at+": ", textPartProblems(fields, text))
 	}
-	for _, t := range []reflect.Type{ep.Params, ep.Query, ep.Request} {
-		if t != nil {
-			c.failEach(at+": ", refusalProblems(t, seen))
-		}
+	if ep.Request != nil {
+		c.failEach(at+": ", refusalProblems(ep.Request, map[reflect.Type]bool{}))
 	}
 	answers := map[reflect.Type]bool{}
 	for _, t := range append([]reflect.Type{ep.Response}, successTypes(ep)...) {
@@ -561,27 +564,38 @@ func (c *tableChecker) textParts(ep *Endpoint, at string) {
 	}
 }
 
-// refusalCodes refuses a type ep's Params, Query or Request reaches whose
-// Refusal code the writer would not write on ep: neither one of FieldCodes
-// nor in ep's union. A Headers refusal carries no field.
+// refusalCodes refuses a type whose Refusal code the writer would not
+// write on ep, neither one of FieldCodes nor in ep's union: the type of a
+// Params or Query field, or of a list field's items, and a type ep's
+// Request reaches. A Headers refusal carries no field.
 func (c *tableChecker) refusalCodes(ep *Endpoint, at string) {
+	check := func(t reflect.Type) []string {
+		r, ok := methodOf[refuser](t)
+		if !ok {
+			return nil
+		}
+		code := errcode.Code(r.Refusal())
+		// refusalProblem refuses a code outside the grammar.
+		if _, fixed := fixedMessage(code); fixed || !isCode(string(code)) || slices.Contains(ep.Errors, code) {
+			return nil
+		}
+		return []string{fmt.Sprintf("type %s answers Refusal %q, which is neither a field code nor in the row's union", t, code)}
+	}
 	seen := map[reflect.Type]bool{}
-	for _, t := range []reflect.Type{ep.Params, ep.Query, ep.Request} {
-		if t == nil {
+	for _, part := range []reflect.Type{ep.Params, ep.Query} {
+		if part == nil || part == noneType {
 			continue
 		}
-		c.failEach(at+": ", typeProblems(t, SideRead, seen, func(t reflect.Type) []string {
-			r, ok := methodOf[refuser](t)
-			if !ok {
-				return nil
+		fields, _ := textFields(part)
+		for _, t := range textFieldTypes(fields) {
+			if !seen[t] {
+				seen[t] = true
+				c.failEach(at+": ", check(t))
 			}
-			code := errcode.Code(r.Refusal())
-			// refusalProblem refuses a code outside the grammar.
-			if _, fixed := fixedMessage(code); fixed || !isCode(string(code)) || slices.Contains(ep.Errors, code) {
-				return nil
-			}
-			return []string{fmt.Sprintf("type %s answers Refusal %q, which is neither a field code nor in the row's union", t, code)}
-		}))
+		}
+	}
+	if ep.Request != nil {
+		c.failEach(at+": ", typeProblems(ep.Request, SideRead, map[reflect.Type]bool{}, check))
 	}
 }
 

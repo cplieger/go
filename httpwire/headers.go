@@ -76,11 +76,12 @@ func CheckHeaders(t reflect.Type, clientHeader string) error {
 }
 
 // headerProblems is every reason t cannot be a row's Headers: its names,
-// its value types and their Refusals, seen shared with the row's other
-// parts so a type is named once.
+// its value types, their Refusals and the rules the text they cross in
+// takes, seen shared with the row's other text parts so a type is named
+// once.
 func headerProblems(t reflect.Type, clientHeader string, seen map[reflect.Type]bool) []string {
-	_, problems := headerFields(t, clientHeader)
-	return append(problems, refusalProblems(t, seen)...)
+	fields, problems := headerFields(t, clientHeader)
+	return append(problems, textPartProblems(fields, seen)...)
 }
 
 // headerFields lists struct t's fields, each named by its header tag in

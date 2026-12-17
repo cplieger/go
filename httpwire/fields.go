@@ -379,26 +379,138 @@ func typeRangeProblem(t reflect.Type) string {
 	return ""
 }
 
-// typeSizeProblem says why t's Bytes or Count cannot bound it: on a kind
-// the decode does not hold to it, or with ends a value can never meet.
-func typeSizeProblem(t reflect.Type) string {
-	check := func(method string, fits bool, takes string, lo, hi int) string {
-		if !fits {
-			return fmt.Sprintf("type %s has %s, which only a %s type takes", t, method, takes)
+// The rule methods' names, as Derive's refusals name them.
+const (
+	ruleValues = "Values"
+	ruleCases  = "Cases"
+	ruleRange  = "Range"
+	ruleBytes  = "Bytes"
+	ruleCount  = "Count"
+	ruleSet    = "Set"
+)
+
+// crossing is the form a value crosses the wire in at one position, which
+// decides the rules its type takes there: Bytes and Values a text, Count
+// and Set a list, Range a number.
+type crossing uint8
+
+const (
+	crossOther  crossing = iota // a bool, base64 bytes, an object, a map or an array
+	crossText                   // a JSON string, or a path, query or header value read as text
+	crossList                   // a JSON array of a slice, or a query value repeated
+	crossNumber                 // a JSON number, or an integer path, query or header value
+	crossOwn                    // the type's own JSON form, which ownJSONProblem holds
+)
+
+func (f crossing) String() string {
+	switch f {
+	case crossText:
+		return "text"
+	case crossList:
+		return "a list"
+	case crossNumber:
+		return "a number"
+	default:
+		return "another form"
+	}
+}
+
+// jsonCrossing is the form a JSON value of t crosses in on side: its own for
+// a type with a JSON method there, text for a text method or a string
+// kind, a number for json.Number and a number kind, a list for a slice
+// but a byte slice, which encoding/json writes as base64.
+func jsonCrossing(t reflect.Type, side Side) crossing {
+	switch codecsOf(t).On(side) {
+	case CodecJSON:
+		return crossOwn
+	case CodecText:
+		return crossText
+	case CodecKind:
+	}
+	switch k := t.Kind(); {
+	case t == jsonNumberType:
+		return crossNumber
+	case k == reflect.String:
+		return crossText
+	case k == reflect.Slice && t.Elem().Kind() != reflect.Uint8:
+		return crossList
+	case isNumberKind(k):
+		return crossNumber
+	}
+	return crossOther
+}
+
+// textCrossing is the form a path, query or header value of t crosses in,
+// whatever JSON method t has: a list for a query value repeated (isList),
+// text for a string or a TextUnmarshaler, a number for a number kind.
+func textCrossing(t reflect.Type) crossing {
+	switch {
+	case isList(t):
+		return crossList
+	case t.Kind() == reflect.String || isTextType(t):
+		return crossText
+	case isNumberKind(t.Kind()):
+		return crossNumber
+	}
+	return crossOther
+}
+
+// isNumberKind reports whether k is an integer or a float kind.
+func isNumberKind(k reflect.Kind) bool {
+	switch k {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
+		reflect.Float32, reflect.Float64:
+		return true
+	default:
+		return false
+	}
+}
+
+// boundProblems says why a rule t declares cannot hold a value crossing
+// in f, t's form at its position: Bytes and Values take a text, Count and
+// Set a list and Range a number; a rule whose ends a value can never meet,
+// a Values list t refuses and a Set over members with no text of their
+// own fail too. A type with its own form is ownJSONProblem's.
+func boundProblems(t reflect.Type, f crossing) []string {
+	if f == crossOwn {
+		return nil
+	}
+	var out []string
+	for _, r := range []struct {
+		name string
+		has  bool
+		want crossing
+	}{
+		{ruleBytes, hasMethod[byteBound](t), crossText},
+		{ruleValues, hasMethod[enumerated](t), crossText},
+		{ruleCount, hasMethod[counted](t), crossList},
+		{ruleSet, hasMethod[setMarked](t), crossList},
+		{ruleRange, hasMethod[ranged](t), crossNumber},
+	} {
+		if r.has && f != r.want {
+			out = append(out, fmt.Sprintf("type %s has %s, which only a value crossing as %s takes; it crosses as %s here", t, r.name, r.want, f))
 		}
-		return boundEndsProblem(t, method, lo, hi)
+	}
+	if len(out) > 0 {
+		return out
 	}
 	if b, ok := methodOf[byteBound](t); ok {
 		lo, hi := b.Bytes()
-		if p := check("Bytes", t.Kind() == reflect.String || isTextType(t), "string or TextUnmarshaler", lo, hi); p != "" {
-			return p
-		}
+		out = append(out, boundEndsProblem(t, ruleBytes, lo, hi))
 	}
 	if c, ok := methodOf[counted](t); ok {
 		lo, hi := c.Count()
-		return check("Count", t.Kind() == reflect.Slice, "slice", lo, hi)
+		out = append(out, boundEndsProblem(t, ruleCount, lo, hi))
 	}
-	return ""
+	out = append(out, typeRangeProblem(t), setProblem(t), valuesListProblem(t, func(v string) bool {
+		if t.Kind() == reflect.String || isTextType(t) {
+			return parseText(reflect.New(t).Elem(), v) == nil
+		}
+		// A type that only writes its text holds a value to Bytes alone.
+		return textProblem(t, v) == nil
+	}))
+	return slices.DeleteFunc(out, func(p string) bool { return p == "" })
 }
 
 // boundEndsProblem says why t's method, a Bytes or Count bound of lo to
@@ -408,19 +520,6 @@ func boundEndsProblem(t reflect.Type, method string, lo, hi int) string {
 		return fmt.Sprintf("type %s has %s %d to %d; a bound takes 0 <= lo <= hi and hi >= 1", t, method, lo, hi)
 	}
 	return ""
-}
-
-// valuesProblem says why t's Values cannot be the values it takes: on a
-// type the decode does not read as text, none, one twice, or one the type
-// itself refuses.
-func valuesProblem(t reflect.Type) string {
-	if !hasMethod[enumerated](t) {
-		return ""
-	}
-	if t.Kind() != reflect.String && !isTextType(t) {
-		return fmt.Sprintf("type %s has Values, which only a string or TextUnmarshaler type takes", t)
-	}
-	return valuesListProblem(t, func(v string) bool { return parseText(reflect.New(t).Elem(), v) == nil })
 }
 
 // valuesListProblem says why t's Values cannot be the values it takes:
@@ -468,12 +567,12 @@ func keyProblem(t reflect.Type, side Side) string {
 		name       string
 		has, takes bool
 	}{
-		{"Range", hasMethod[ranged](k), decimal},
-		{"Bytes", hasMethod[byteBound](k), !decimal},
-		{"Values", hasMethod[enumerated](k), !decimal},
-		{"Count", hasMethod[counted](k), false},
-		{"Set", hasMethod[setMarked](k), false},
-		{"Cases", hasMethod[unioned](k), false},
+		{ruleRange, hasMethod[ranged](k), decimal},
+		{ruleBytes, hasMethod[byteBound](k), !decimal},
+		{ruleValues, hasMethod[enumerated](k), !decimal},
+		{ruleCount, hasMethod[counted](k), false},
+		{ruleSet, hasMethod[setMarked](k), false},
+		{ruleCases, hasMethod[unioned](k), false},
 	} {
 		if r.has && !r.takes {
 			return fmt.Sprintf("type %s has map key %s, with %s, which a key named by its %s does not take; drop %s", t, k, r.name, keyFormName(plan.Form), r.name)
@@ -484,7 +583,7 @@ func keyProblem(t reflect.Type, side Side) string {
 	}
 	if b, ok := methodOf[byteBound](k); ok {
 		lo, hi := b.Bytes()
-		if p := boundEndsProblem(k, "Bytes", lo, hi); p != "" {
+		if p := boundEndsProblem(k, ruleBytes, lo, hi); p != "" {
 			return p
 		}
 	}
@@ -523,12 +622,12 @@ func ownJSONProblem(t reflect.Type, side Side) string {
 		name string
 		has  bool
 	}{
-		{"Values", hasMethod[enumerated](t)},
-		{"Cases", hasMethod[unioned](t)},
-		{"Range", hasMethod[ranged](t)},
-		{"Bytes", hasMethod[byteBound](t)},
-		{"Count", hasMethod[counted](t)},
-		{"Set", hasMethod[setMarked](t)},
+		{ruleValues, hasMethod[enumerated](t)},
+		{ruleCases, hasMethod[unioned](t)},
+		{ruleRange, hasMethod[ranged](t)},
+		{ruleBytes, hasMethod[byteBound](t)},
+		{ruleCount, hasMethod[counted](t)},
+		{ruleSet, hasMethod[setMarked](t)},
 	} {
 		if m.has {
 			return fmt.Sprintf("type %s %s its own JSON, so its %s is never checked; check it in that method and drop %s", t, verb, m.name, m.name)
@@ -625,18 +724,52 @@ func deref(t reflect.Type) reflect.Type {
 	return t
 }
 
+// textPartProblems is every rule the type of a path, query or header field
+// of fields, or a list field's item type, declares that does not fit the
+// text it crosses in, and every Refusal off the code grammar: the binder
+// reads those fields from text alone, whatever JSON method their types or
+// their struct have, and seen holds the types checked so.
+func textPartProblems(fields []textField, seen map[reflect.Type]bool) []string {
+	var out []string
+	for _, t := range textFieldTypes(fields) {
+		if seen[t] {
+			continue
+		}
+		seen[t] = true
+		if p := refusalProblem(t); p != "" {
+			out = append(out, p)
+		}
+		out = append(out, boundProblems(t, textCrossing(t))...)
+	}
+	return out
+}
+
+// textFieldTypes is the type of each of fields, and of a list field's
+// items, in order.
+func textFieldTypes(fields []textField) []reflect.Type {
+	var out []reflect.Type
+	for _, f := range fields {
+		out = append(out, f.typ)
+		if f.list {
+			out = append(out, deref(f.typ.Elem()))
+		}
+	}
+	return out
+}
+
+// refusalProblems is every rule a request body's type t reaches declares
+// that its JSON form cannot hold or the decode does not check one way.
 func refusalProblems(t reflect.Type, seen map[reflect.Type]bool) []string {
 	return typeProblems(t, SideRead, seen, func(t reflect.Type) []string {
 		var out []string
 		for _, p := range []string{
-			refusalProblem(t), typeRangeProblem(t), typeSizeProblem(t), setProblem(t), ambiguousProblem(t), decodeProblem(t, SideRead), valuesProblem(t),
-			unionProblem(t), ownJSONProblem(t, SideRead), keyProblem(t, SideRead),
+			refusalProblem(t), ambiguousProblem(t), decodeProblem(t, SideRead), unionProblem(t), ownJSONProblem(t, SideRead), keyProblem(t, SideRead),
 		} {
 			if p != "" {
 				out = append(out, p)
 			}
 		}
-		return out
+		return append(out, boundProblems(t, jsonCrossing(t, SideRead))...)
 	})
 }
 
@@ -651,14 +784,13 @@ func answerProblems(t reflect.Type, seen map[reflect.Type]bool) []string {
 	return append(out, typeProblems(t, SideWrite, seen, func(t reflect.Type) []string {
 		var out []string
 		for _, p := range []string{
-			typeRangeProblem(t), typeSizeProblem(t), setProblem(t), decodeProblem(t, SideWrite), valuesProblem(t), unionProblem(t),
-			ownJSONProblem(t, SideWrite), addressProblem(t), keyProblem(t, SideWrite),
+			decodeProblem(t, SideWrite), unionProblem(t), ownJSONProblem(t, SideWrite), addressProblem(t), keyProblem(t, SideWrite),
 		} {
 			if p != "" {
 				out = append(out, p)
 			}
 		}
-		return out
+		return append(out, boundProblems(t, jsonCrossing(t, SideWrite))...)
 	})...)
 }
 

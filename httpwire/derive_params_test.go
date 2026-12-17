@@ -105,12 +105,12 @@ func TestDeriveRefusesParamsAndQueryFields(t *testing.T) {
 			ep.Request = reflect.TypeFor[struct {
 				N bytesInt `json:"n"`
 			}]()
-		}), []string{`row "jobs.start": type httpwire_test.bytesInt has Bytes, which only a string or TextUnmarshaler type takes`}},
+		}), []string{`row "jobs.start": type httpwire_test.bytesInt has Bytes, which only a value crossing as text takes; it crosses as a number here`}},
 		"Count on a string type": {edit("jobs.start", func(ep *httpwire.Endpoint) {
 			ep.Request = reflect.TypeFor[struct {
 				S countText `json:"s"`
 			}]()
-		}), []string{`row "jobs.start": type httpwire_test.countText has Count, which only a slice type takes`}},
+		}), []string{`row "jobs.start": type httpwire_test.countText has Count, which only a value crossing as a list takes; it crosses as text here`}},
 		"a pointer Params field": {params(reflect.TypeFor[struct {
 			ID *jobID `json:"id"`
 		}]()), []string{`Params field "id" is optional; a path value is always present`}},
