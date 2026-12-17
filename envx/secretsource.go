@@ -66,10 +66,8 @@ func SecretFilePath(key Key) (path string, ok bool, err error) {
 // KEY_FILE both unset is (zero, false, nil), where Secret answers a
 // *MissingError, and every other outcome is Secret's with ok true on success.
 // So a KEY_FILE naming a missing or unreadable file is still an error, and a
-// variable set but empty fails closed, with FileOnly too: an empty KEY_FILE
-// is ErrBlankSecretFilePath, and an empty KEY beside an unset KEY_FILE
-// ErrBlankSecret, so a compose ${UNSET} never turns the secret off. A set
-// KEY_FILE still wins over an empty KEY. It takes Secret's options.
+// variable set but empty fails closed, with FileOnly too, so a compose
+// ${UNSET} never turns the secret off. It takes Secret's options.
 func OptionalSecret(key Key, opts ...SecretOption) (value masked.Secret, ok bool, err error) {
 	return Source{}.OptionalSecret(key, opts...)
 }

@@ -44,6 +44,13 @@ func (r *recorder) Handle(_ context.Context, rec slog.Record) error {
 func (r *recorder) WithAttrs([]slog.Attr) slog.Handler { return r }
 func (r *recorder) WithGroup(string) slog.Handler      { return r }
 
+// reset drops every record captured so far.
+func (r *recorder) reset() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.msgs, r.levels, r.keys, r.attrs = nil, nil, nil, nil
+}
+
 func (r *recorder) count(msg string) int {
 	r.mu.Lock()
 	defer r.mu.Unlock()

@@ -8,10 +8,11 @@ import (
 // Key is the name of an environment variable, such as "APP_LISTEN", never its
 // value. [K] takes a Go constant, and [KeyOf] a constant prefix and a bounded
 // configuration name. A direct call takes nothing else, but a generic adapter
-// or reflection can pass a string, so the consumer's Go gate checks that each
-// call is direct with a constant first argument. With that check, an error,
-// panic or log naming a Key names a code constant, or a constant prefix and
-// KeyOf's configuration name. The zero Key panics on use.
+// or reflection can pass a string. To enforce key provenance, the consumer's
+// Go gate checks that every K and KeyOf call is direct, with a constant first
+// argument. With that check, an error, panic or log naming a variable names a
+// code constant, a constant prefix with KeyOf's configuration name, or the
+// _FILE companion of either. The zero Key panics on use.
 type Key struct {
 	name string
 }

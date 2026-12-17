@@ -4,7 +4,7 @@ This page lists, newest first, each change of envx that asks you to make an edit
 
 ## Keys come from code
 
-A `Key` is now made only by `envx.K`, from a Go constant, or by `envx.KeyOf`, from a constant prefix and a name from configuration. The compiler refuses a `string` variable passed to `K` directly, and [`Key`](https://pkg.go.dev/github.com/cplieger/go/envx/v3#Key) says what your Go gate checks. No error, panic or log line carries a proxy parser's reason, a tolerant getter's default or a callback's panic any more. Make these edits in order:
+A `Key` is now made only by `envx.K` or `envx.KeyOf`. See [`Key`](https://pkg.go.dev/github.com/cplieger/go/envx/v3#Key) for what each takes and what your Go gate checks. No error, panic or log line carries a proxy parser's reason, a tolerant getter's default or a callback's panic any more. Make these edits in order:
 
 1. Turn each typed key constant into a package variable made by `K`: `const tokenKey envx.Key = "APP_TOKEN"` becomes `var tokenKey = envx.K("APP_TOKEN")`. A key list such as `[]envx.Key{"GH_TOKEN", "GITHUB_TOKEN"}` becomes `[]envx.Key{envx.K("GH_TOKEN"), envx.K("GITHUB_TOKEN")}`.
 2. Wrap each string literal or untyped string constant passed as a key in `envx.K`; `K` takes a constant only, never a typed `string` constant or a variable: `envx.String("APP_LISTEN")` becomes `envx.String(envx.K("APP_LISTEN"))`, or a package variable as in step 1. Helpers, slices and struct fields keep the `envx.Key` type.
@@ -31,7 +31,7 @@ envx now writes the warning that a set `KEY` was ignored for `KEY_FILE`, as the 
 1. Rename every `envx.ErrBlankSecretFile` to `envx.ErrBlankSecret`. It also matches a `KEY` with no visible character, and a file holding only whitespace, format characters such as a byte-order mark, or variation selectors.
 2. Take three values from `SecretWithSource`, where it returned four: drop `keySet`, and delete your own warning that `KEY` was ignored for `KEY_FILE`, since envx logs it.
 3. Check each deployment for a secret `KEY` set to only spaces, tabs or other invisible characters. Such a value now fails start with `ErrBlankSecret`, where it was returned as the secret. Set the real secret, or unset the variable where the secret is optional and read it with `OptionalSecret`.
-4. Where your app reads the secret through `Secret` or `OptionalSecret` and refuses an inline `KEY` itself, because the secret must not sit in the environment, delete that check and pass `envx.FileOnly()`. A non-empty `KEY` then fails start with an error telling the operator to use `KEY_FILE`. An empty `KEY` beside a set `KEY_FILE` is not refused, as [File-only secrets](behavior.md#file-only-secrets) says. Keep your own check where your policy refuses a `KEY` that is set at all, empty included. An app that reads `KEY_FILE` itself through `SecretFilePath` keeps its own check.
+4. Where your app reads the secret through `Secret` or `OptionalSecret` and refuses an inline `KEY` itself, because the secret must not sit in the environment, delete that check and pass `envx.FileOnly()`. [`FileOnly`](https://pkg.go.dev/github.com/cplieger/go/envx/v3#FileOnly) gives the order of its checks. Keep your own check where your policy also refuses an empty `KEY`. An app that reads `KEY_FILE` itself through `SecretFilePath` keeps its own check.
 5. Change a test that matches a secret error's whole text to the new text, which ends with the fix.
 
 ## The malformed-value warning renamed

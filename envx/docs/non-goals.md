@@ -24,4 +24,4 @@ envx has no `MustX` variants. `Require` returns an error, so startup can report 
 
 ## Accepting malformed key names
 
-A name outside `[A-Za-z_][A-Za-z0-9_]*` panics in `K`, usually when the package loads. Key names are constants written in the code, and the panic turns a typo into a failure that happens every time. A warning instead would let a mistyped key read as unset forever and return a default nobody chose.
+A name outside `[A-Za-z_][A-Za-z0-9_]*` panics in `K`, usually when the package loads. See [`Key`](https://pkg.go.dev/github.com/cplieger/go/envx/v3#Key) for where key names come from. The panic turns a typo into a failure that happens every time. A warning instead would let a mistyped key read as unset forever and return a default nobody chose.

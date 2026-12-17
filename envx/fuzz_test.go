@@ -152,11 +152,17 @@ func FuzzInt(f *testing.F) {
 			t.Skip() // setenv rejects NUL
 		}
 		t.Setenv("ENVX_FUZZ_INT", v)
-		want := 42
-		if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
-			want = n
+		// The fallback differs from a valid parse, so a call that falls back
+		// on a valid value fails.
+		fallback := 42
+		want, err := strconv.Atoi(strings.TrimSpace(v))
+		switch {
+		case err != nil:
+			want = fallback
+		case want == fallback:
+			fallback = 43
 		}
-		if got := Int(K("ENVX_FUZZ_INT"), 42); got != want {
+		if got := Int(K("ENVX_FUZZ_INT"), fallback); got != want {
 			t.Errorf("Int(%q) = %d, want %d", v, got, want)
 		}
 	})
@@ -174,11 +180,17 @@ func FuzzDuration(f *testing.F) {
 			t.Skip() // setenv rejects NUL
 		}
 		t.Setenv("ENVX_FUZZ_DUR", v)
-		want := time.Minute
-		if d, err := time.ParseDuration(strings.TrimSpace(v)); err == nil {
-			want = d
+		// The fallback differs from a valid parse, so a call that falls back
+		// on a valid value fails.
+		fallback := time.Minute
+		want, err := time.ParseDuration(strings.TrimSpace(v))
+		switch {
+		case err != nil:
+			want = fallback
+		case want == fallback:
+			fallback = time.Hour
 		}
-		if got := Duration(K("ENVX_FUZZ_DUR"), time.Minute); got != want {
+		if got := Duration(K("ENVX_FUZZ_DUR"), fallback); got != want {
 			t.Errorf("Duration(%q) = %v, want %v", v, got, want)
 		}
 	})
@@ -253,7 +265,10 @@ func FuzzIntStrict(f *testing.F) {
 			t.Fatalf("!ok with non-zero value %d for %q", n, v)
 		}
 		assertStrictErrorFixed(t, err, K("ENVX_FUZZ_INTSTRICT"), wantInt, wantRange)
-		const sentinel = -987654321
+		sentinel := -987654321
+		if ok && n == sentinel {
+			sentinel = 42 // differs from the parse, so a wrong fallback fails
+		}
 		tolerant := Int(K("ENVX_FUZZ_INTSTRICT"), sentinel)
 		switch {
 		case ok: // strict parsed: tolerant must return the same value
@@ -275,7 +290,7 @@ func FuzzIntStrict(f *testing.F) {
 // against time.ParseDuration on the trimmed input.
 func FuzzDurationStrict(f *testing.F) {
 	silenceWarns(f)
-	for _, s := range []string{"", "30s", "-1h", "1h30m", "30", "s", "999999h", "\t5m\n", "+0", "-0"} {
+	for _, s := range []string{"", "30s", "-1h", "1h30m", "30", "s", "999999h", "\t5m\n", "+0", "-0", " \t "} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, v string) {
@@ -299,12 +314,17 @@ func FuzzDurationStrict(f *testing.F) {
 			t.Fatalf("DurationStrict(%q) = (%v, %v, %v), want (%v, true, nil)", v, d, ok, err, want)
 		}
 		assertStrictErrorFixed(t, err, K("ENVX_FUZZ_DURSTRICT"), wantDuration)
-		const sentinel = -987654321 * time.Second
-		wantTolerant := want
-		if perr != nil {
-			wantTolerant = sentinel
+		// The fallback differs from the parse, so a tolerant call that falls
+		// back on a valid value fails.
+		fallback := -987654321 * time.Second
+		if fallback == want {
+			fallback = time.Second
 		}
-		if tolerant := Duration(K("ENVX_FUZZ_DURSTRICT"), sentinel); tolerant != wantTolerant {
+		wantTolerant := want
+		if raw == "" || perr != nil {
+			wantTolerant = fallback
+		}
+		if tolerant := Duration(K("ENVX_FUZZ_DURSTRICT"), fallback); tolerant != wantTolerant {
 			t.Errorf("Duration(%q) = %v, want %v", v, tolerant, wantTolerant)
 		}
 	})

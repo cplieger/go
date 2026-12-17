@@ -41,6 +41,30 @@ func (h teeHandler) Handle(ctx context.Context, r slog.Record) error {
 func (h teeHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
 func (h teeHandler) WithGroup(string) slog.Handler      { return h }
 
+// assertOneWarn fails unless rec holds exactly one record with message
+// event, logged at Warn with key as its key attribute.
+func assertOneWarn(t *testing.T, rec *recorder, event, key string) {
+	t.Helper()
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	var found []int
+	for i, msg := range rec.msgs {
+		if msg == event {
+			found = append(found, i)
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("logged %d %s records, want 1", len(found), event)
+	}
+	i := found[0]
+	if rec.levels[i] != slog.LevelWarn {
+		t.Errorf("%s logged at %v, want WARN", event, rec.levels[i])
+	}
+	if got := rec.attrs[i]["key"]; got != key {
+		t.Errorf("%s key = %q, want %q", event, got, key)
+	}
+}
+
 // TestNoInputReachesAnyDiagnostic is the class test for input in error
 // text: a canary in every input position (each variable's value, a
 // KEY_FILE path, a file's content, an opener's errors, a parser's error and
@@ -49,7 +73,8 @@ func (h teeHandler) WithGroup(string) slog.Handler      { return h }
 // case states its outcome, so a branch that stops failing fails the test.
 func TestNoInputReachesAnyDiagnostic(t *testing.T) {
 	var logs bytes.Buffer
-	installDefaultLogger(t, teeHandler{slog.NewTextHandler(&logs, nil), slog.NewJSONHandler(&logs, nil)})
+	rec := &recorder{}
+	installDefaultLogger(t, teeHandler{slog.NewTextHandler(&logs, nil), slog.NewJSONHandler(&logs, nil), rec})
 	// The package-level calls read the process environment.
 	t.Setenv("C_PKG_BOOL", canary)
 	t.Setenv("C_PKG", canary)
@@ -92,31 +117,35 @@ func TestNoInputReachesAnyDiagnostic(t *testing.T) {
 	for name, tc := range map[string]struct {
 		call func() error
 		want outcome
-		// is, errHas and logHas are what the diagnostics must also be: the
-		// error's class, text the error holds (the failed step or the key) and
-		// text a log record holds, so a row that fails earlier than it claims
-		// fails the test. omit lists values read, besides the canary, that
-		// neither the error nor the logs may hold.
+		// is, reason and errHas are what the error must also be: its class,
+		// the operating-system reason it keeps and text it holds (the failed
+		// step or the key), so a row that fails earlier than it claims fails
+		// the test. event is the message of the one Warn record the call logs,
+		// envx.value.malformed for an aWarn row, and key that record's key
+		// attribute. omit lists values read, besides the canary, that neither
+		// the error nor the logs may hold.
 		is     error
+		reason error
 		errHas string
-		logHas string
+		event  string
+		key    string
 		omit   []string
 	}{
-		"Bool":                                {call: func() error { mem.Bool(K("C_BOOL"), true); return nil }, want: aWarn, logHas: "C_BOOL"},
-		"Int":                                 {call: func() error { mem.Int(K("C_INT"), canaryNumber); return nil }, want: aWarn},
-		"Duration":                            {call: func() error { mem.Duration(K("C_DUR"), canaryNumber); return nil }, want: aWarn},
+		"Bool":                                {call: func() error { mem.Bool(K("C_BOOL"), true); return nil }, want: aWarn, key: "C_BOOL"},
+		"Int":                                 {call: func() error { mem.Int(K("C_INT"), canaryNumber); return nil }, want: aWarn, key: "C_INT"},
+		"Duration":                            {call: func() error { mem.Duration(K("C_DUR"), canaryNumber); return nil }, want: aWarn, key: "C_DUR"},
 		"BoolStrict":                          {call: func() error { _, _, err := mem.BoolStrict(K("C_BOOL")); return err }, want: anError},
 		"IntStrict":                           {call: func() error { _, _, err := mem.IntStrict(K("C_INT")); return err }, want: anError},
 		"DurationStrict":                      {call: func() error { _, _, err := mem.DurationStrict(K("C_DUR")); return err }, want: anError},
 		"Require":                             {call: func() error { _, err := mem.Require(K("C_UNSET")); return err }, want: anError},
 		"MissingError":                        {call: func() error { return &MissingError{Key: K("C_UNSET")} }, want: anError},
-		"a too large file, KEY set beside it": {call: secret(mem, "C_KEY"), want: anError, is: ErrSecretFileTooLarge, logHas: "envx.secret.key_ignored", omit: []string{strconv.Itoa(len(files["big"].Data))}},
+		"a too large file, KEY set beside it": {call: secret(mem, "C_KEY"), want: anError, is: ErrSecretFileTooLarge, event: "envx.secret.key_ignored", key: "C_KEY", omit: []string{strconv.Itoa(len(files["big"].Data))}},
 		"a rejected path":                     {call: secret(mem, "C_REJ"), want: anError, is: ErrSecretFilePathRejected},
 		"a blank path":                        {call: secret(mem, "C_BLANKPATH"), want: anError, is: ErrBlankSecretFilePath},
 		"a blank file":                        {call: secret(mem, "C_BLANK"), want: anError, is: ErrBlankSecret, errHas: "secret file is blank"},
 		"a directory":                         {call: secret(osFiles, "C_DIR"), want: anError, is: ErrSecretFileUnreadable, errHas: "not a regular file"},
-		"a missing file":                      {call: secret(osFiles, "C_GONE"), want: anError, is: ErrSecretFileUnreadable, errHas: ": open: "},
-		"an invisible KEY":                    {call: secret(mem, "C_INVISIBLE"), want: anError, is: ErrBlankSecret},
+		"a missing file":                      {call: secret(osFiles, "C_GONE"), want: anError, is: ErrSecretFileUnreadable, reason: fs.ErrNotExist, errHas: ": open: "},
+		"an invisible KEY":                    {call: secret(mem, "C_INVISIBLE"), want: anError, is: ErrBlankSecret, errHas: "C_INVISIBLE: secret is blank"},
 		"FileOnly with KEY set":               {call: secret(mem, "C_FO", FileOnly()), want: anError},
 		"FileOnly with KEY_FILE unset":        {call: secret(mem, "C_UNSET", FileOnly()), want: anError},
 		"an open error":                       {call: secret(failing(&fakeOpener{openErr: func(string) error { return pathErr }}), "C_KEY"), want: anError, is: ErrSecretFileUnreadable, errHas: ": open: "},
@@ -143,8 +172,8 @@ func TestNoInputReachesAnyDiagnostic(t *testing.T) {
 			_, err = mem.Require(k)
 			return err
 		}, want: anError, errHas: "C_OF"},
-		"package Bool":   {call: func() error { Bool(K("C_PKG_BOOL"), true); return nil }, want: aWarn, logHas: "C_PKG_BOOL"},
-		"package Secret": {call: func() error { _, err := Secret(K("C_PKG")); return err }, want: anError, is: ErrSecretFilePathRejected, logHas: "envx.secret.key_ignored"},
+		"package Bool":   {call: func() error { Bool(K("C_PKG_BOOL"), true); return nil }, want: aWarn, key: "C_PKG_BOOL"},
+		"package Secret": {call: func() error { _, err := Secret(K("C_PKG")); return err }, want: anError, is: ErrSecretFilePathRejected, event: "envx.secret.key_ignored", key: "C_PKG"},
 		"package Proxy": {call: func() error {
 			_, err := Proxy(func(h, hs, n string) (int, error) { return 0, errors.New(canary + h + hs + n) })
 			return err
@@ -164,6 +193,7 @@ func TestNoInputReachesAnyDiagnostic(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			logs.Reset()
+			rec.reset()
 			var err error
 			var recovered any
 			func() {
@@ -183,10 +213,7 @@ func TestNoInputReachesAnyDiagnostic(t *testing.T) {
 					t.Errorf("panic %q carries the input", msg)
 				}
 			case aWarn:
-				// One record per handler, text and JSON, naming no fallback.
-				if got := strings.Count(logs.String(), "envx.value.malformed"); got != 2 {
-					t.Fatalf("logs %q hold %d envx.value.malformed, want 2", logs.String(), got)
-				}
+				// The rendered text and JSON name no fallback.
 				if strings.Contains(logs.String(), "fallback") {
 					t.Errorf("logs %q carry a fallback attribute", logs.String())
 				}
@@ -194,11 +221,18 @@ func TestNoInputReachesAnyDiagnostic(t *testing.T) {
 			if tc.is != nil && !errors.Is(err, tc.is) {
 				t.Errorf("err = %v, want errors.Is %v", err, tc.is)
 			}
+			if tc.reason != nil && !errors.Is(err, tc.reason) {
+				t.Errorf("err = %v, want errors.Is %v", err, tc.reason)
+			}
 			if tc.errHas != "" && (err == nil || !strings.Contains(err.Error(), tc.errHas)) {
 				t.Errorf("err = %v, want text holding %q", err, tc.errHas)
 			}
-			if tc.logHas != "" && !strings.Contains(logs.String(), tc.logHas) {
-				t.Errorf("logs %q lack %q", logs.String(), tc.logHas)
+			event := tc.event
+			if tc.want == aWarn {
+				event = "envx.value.malformed"
+			}
+			if event != "" {
+				assertOneWarn(t, rec, event, tc.key)
 			}
 			if recovered != nil && tc.want != aPanic {
 				t.Fatalf("panicked: %v", recovered)

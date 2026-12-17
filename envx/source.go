@@ -25,11 +25,10 @@ type Source struct {
 	Lookup func(string) (string, bool)
 	// Open opens the file KEY_FILE names, once the path has passed
 	// SecretFilePath's checks, and returns a file or an error, as fs.FS.Open
-	// does. nil opens it read-only without blocking on a FIFO. Of an error
-	// from Open or the file, envx keeps only what ErrSecretFileUnreadable
-	// lists, so no path or file byte reaches the caller. Open and its file must
-	// return only genuine operating-system codes, since envx shows a
-	// syscall.Errno as its value.
+	// does. nil opens it read-only without blocking on a FIFO. See
+	// [ErrSecretFileUnreadable] for the reasons envx retains. Any
+	// syscall.Errno that Open or its file returns must come from the operating
+	// system, since envx shows it in the message.
 	Open func(string) (fs.File, error)
 }
 
