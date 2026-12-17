@@ -277,10 +277,10 @@ func TestWaitOnRunsContext(t *testing.T) {
 
 // TestWaitsOwnContextOnARunQueue pins Wait on a context of its own that
 // ends while Run serves the queue and the job is still queued: Wait answers
-// that context's error, and the job keeps its place.
+// that context's error, the job keeps its place, and Run starts it next.
 func TestWaitsOwnContextOnARunQueue(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		b := newBodies("run")
+		b := newBodies("run", "queued")
 		q := newQueue(t, admit.Config[string]{Run: b.run})
 		ctx, cancel := context.WithCancel(t.Context())
 		ran := running(ctx, q)
@@ -295,11 +295,15 @@ func TestWaitsOwnContextOnARunQueue(t *testing.T) {
 		}()
 		synctest.Wait()
 		wcancel()
-		if err := <-waited; !errors.Is(err, context.Canceled) {
-			t.Errorf("Wait = %v, want its own context's error", err)
+		if err := <-waited; err != wctx.Err() {
+			t.Errorf("Wait = %v, want its own context's error %v", err, wctx.Err())
 		}
 		if _, waiting, _ := q.Snapshot(); len(waiting) != 1 || waiting[0].ID != queued.ID || waiting[0].State != admit.Queued {
 			t.Errorf("queued jobs %v, want the waited job still queued", waiting)
+		}
+		b.release["run"] <- nil
+		if j := <-b.started; j != "queued" {
+			t.Errorf("started %s after the first job, want the waited job", j)
 		}
 		cancel()
 		if err := <-ran; err != nil {

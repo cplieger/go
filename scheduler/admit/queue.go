@@ -46,8 +46,9 @@ const (
 // a map, shows its later contents and is the caller's to guard.
 type View[J any] struct {
 	// Err is why a Failed job failed: the error its body returned or its
-	// done function received, ErrTimeout, or a fixed error after Run's worker
-	// left on a panic or by runtime.Goexit.
+	// done function received, ErrTimeout, or a fixed error when the code that
+	// would end the job is gone: Run's worker left on a panic or by
+	// runtime.Goexit, or a Moved panic left Take's delivery.
 	Err       error
 	QueuedAt  time.Time
 	StartedAt time.Time
@@ -69,14 +70,11 @@ var (
 	// when [Queue.Run]'s context ends or Run's worker leaves early.
 	ErrShuttingDown = errors.New("admit: queue is shutting down")
 	// ErrTimeout is the Err of a job whose deadline ended its context first.
-	// It wraps context.DeadlineExceeded; a body's own error is kept as
-	// returned.
+	// It wraps context.DeadlineExceeded.
 	ErrTimeout = fmt.Errorf("admit: job outlived Config.Timeout: %w", context.DeadlineExceeded)
 )
 
-// errWorkerLeft is the Err of the job Run was serving when Run's worker left
-// on a panic or by runtime.Goexit, in its body or in a Config.Moved it
-// delivered, and the job's own end was its first stop.
+// errWorkerLeft is the Err abandon gives the job Run was serving.
 var errWorkerLeft = errors.New("admit: Run's worker left on a panic or runtime.Goexit")
 
 // Besides ErrTimeout, a running job's context can record these causes.
@@ -93,15 +91,15 @@ var (
 // lock: each must answer at once and never call the queue.
 type Config[J any] struct {
 	// Run is the body [Queue.Run] calls for each job, one at a time, under a
-	// context that ends at the job's first stop: Cancel, Run's shutdown,
-	// Timeout, or the body's own return or panic. nil for a caller that
-	// starts jobs with Take.
+	// context that ends at the job's first stop (docs/admit.md, "How a
+	// running job ends"). nil for a caller that starts jobs with Take.
 	Run func(ctx context.Context, id ID, j J) error
-	// Moved gets a published job's view at each change of state and at each
-	// Touch, outside the queue's lock, one view at a time in the order of the
-	// changes (docs/admit.md, "Watching jobs"). It may call the queue, but
-	// never Enqueue or Reserve, which can make it wait on another job's
-	// reservation, and never Run; it never waits for a job or for Run.
+	// Moved receives a published job's view for each change of state and
+	// each Touch, one view at a time in the order of the changes, outside the
+	// queue's lock (docs/admit.md, "Watching jobs", says which call delivers
+	// it). It may call the queue, but never Enqueue or Reserve, which can make
+	// it wait on another job's reservation, and never Run; it never waits for
+	// a job or for Run.
 	Moved func(v View[J])
 	// Coalesce says whether an arriving job joins a queued one, which
 	// reserved says is not yet published. It is never asked about a running
@@ -126,13 +124,8 @@ type Config[J any] struct {
 	// end.
 	Finished int
 	// Timeout sets a deadline for each job Run starts, counted from its
-	// StartedAt. The first stop to end the job's context wins, even if that
-	// stop checked the clock before the deadline and reached the context after
-	// it; a stop that checks the clock at or after the deadline never ends the
-	// context itself. When the deadline wins, the context ends with
-	// context.DeadlineExceeded and the cause ErrTimeout, and the job ends
-	// Failed with ErrTimeout, after the body returns or panics if it started.
-	// 0 sets none.
+	// StartedAt; 0 sets none. The deadline is one of the job's stops
+	// (docs/admit.md, "How a running job ends").
 	Timeout time.Duration
 }
 
@@ -437,12 +430,9 @@ func (q *Queue[J]) enqueueOnce(j J) (v View[J], joined bool, wait <-chan struct{
 
 // Cancel ends the queued job id Cancelled with CauseCaller, or stops the
 // running one, and reports whether it found either; a reserved or ended job
-// answers false. A running job's first stop wins: its Timeout, Run's
-// shutdown, a Cancel, or its own end (its body returning or panicking, or
-// its done function). When this Cancel is first, it records CauseCaller and
-// ends the job's context, and the job ends Cancelled whatever its body or
-// done function returns. When another stop came first, this Cancel cannot
-// replace it, though the call may itself apply Run's shutdown.
+// answers false. On a running job it is one of the job's stops and records
+// CauseCaller only when it is the first (docs/admit.md, "How a running job
+// ends").
 func (q *Queue[J]) Cancel(id ID) bool {
 	q.mu.Lock()
 	defer q.release(len(q.notes))
@@ -494,9 +484,8 @@ func (q *Queue[J]) Wait(ctx context.Context, id ID) (View[J], error) {
 }
 
 // endedNow is Wait's last check for e's end once its ctx has ended, on a
-// queue with Config.Run: it observes shutdown, if Run serves the queue, and
-// reports whether e has ended, so a shutdown that ends e wins over a ctx
-// that ended first.
+// queue with Config.Run: it applies any shutdown it observes, if Run serves
+// the queue, then reports whether e has ended by then.
 func (q *Queue[J]) endedNow(e *entry[J]) bool {
 	q.mu.Lock()
 	n := len(q.notes)
@@ -508,11 +497,11 @@ func (q *Queue[J]) endedNow(e *entry[J]) bool {
 
 // Take marks the published queued job id running, for a caller that orders
 // the queue itself, and hands over its context; the caller must call done
-// once the job's work ends. Only done's first call counts: Cancelled if a
-// Cancel came first, else Failed on a non-nil err, else Done. When a Moved
-// panic leaves Take's delivery, Take ends the job as its first stop decides
-// and hands over no done. Take calls nothing of the caller's but Moved, so
-// with no Moved it may run under the caller's own lock. An unknown id is
+// once the job's work ends. Only done's first call counts, and the job ends
+// as its first stop decides (docs/admit.md, "How a running job ends"). When
+// a Moved panic leaves Take's delivery, Take ends the job itself and hands
+// over no done. Take calls nothing of the caller's but Moved, so with no
+// Moved it may run under the caller's own lock. An unknown id is
 // ErrUnknownJob. A queue with Config.Run refuses Take.
 func (q *Queue[J]) Take(id ID) (ctx context.Context, done func(err error), err error) {
 	if q.cfg.Run != nil {

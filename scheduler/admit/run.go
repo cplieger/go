@@ -9,12 +9,11 @@ import (
 
 // Run is the queue's one worker: it runs each published job with
 // Config.Run, one at a time in reservation order, under Config.Timeout. When
-// ctx ends it shuts the queue down; once its worker has stopped and a look
-// under the lock finds no view queued and no delivery running, it stops its
-// watcher, waits for it and returns nil. With a ctx that never ends it never
-// returns. A queue with no Config.Run, or a second Run, is refused. A body or
-// Moved panic that Run recovers leaves through Run at that same point, as a
-// *PanicError (docs/admit.md, "Running jobs with Run").
+// ctx ends it shuts the queue down and, once every view queued by then has
+// gone to Moved, returns nil; with a ctx that never ends it never returns. A
+// panic or runtime.Goexit on its worker, or a Moved panic its watcher
+// caught, ends it otherwise (docs/admit.md, "How Run ends"). A queue with no
+// Config.Run, or a second Run, is refused.
 func (q *Queue[J]) Run(ctx context.Context) error {
 	if q.cfg.Run == nil {
 		return errors.New("admit: Run on a queue with no Config.Run")
@@ -54,9 +53,9 @@ func (q *Queue[J]) Run(ctx context.Context) error {
 }
 
 // PanicError is the value Run panics with after a body, or a Config.Moved
-// that Run called, panicked. Its message is fixed, so the runtime's crash
-// output renders no part of the recovered value, which can hold a job's
-// payload. A caller that recovers reads that value with Value.
+// that Run called, panicked. Its message is fixed, so rendering it shows no
+// part of the recovered value, which can hold a job's payload. A caller
+// that recovers reads that value with Value.
 type PanicError struct {
 	value *any // behind Value(), so no rendering of this struct carries it
 }

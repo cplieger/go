@@ -12,8 +12,8 @@
 // what to queue again.
 //
 // The job payload is a type parameter. The queue never logs it or puts it in
-// an error message the queue creates; a body's own error, and one passed to
-// Take's done, is kept as it came. A callback's panic value can hold the
-// payload too: Run hands that value back only through [PanicError.Value], as
-// the app's own data.
+// an error message of its own; a panic value can hold it, and [PanicError]
+// says how Run hands one back. docs/admit.md is the guide: how a running
+// job's stops decide its end, how Run shuts down and ends, and how views
+// reach Moved.
 package admit
