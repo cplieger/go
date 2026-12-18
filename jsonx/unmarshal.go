@@ -14,8 +14,8 @@ import (
 // passes, then *v is REPLACED by a copy, so a type whose UnmarshalJSON keeps its own
 // address decodes through a pointer. A key repeated case-insensitively into a struct,
 // exactly into a string map or by value into a numeric map is [ErrDuplicateKey];
-// invalid UTF-8 or a lone surrogate is [ErrInvalidUTF8]. A positioned refusal is an [*OffsetError]. A refusal
-// from the decode itself reads and unwraps as encoding/json's error, which [Fault] places. See docs/capped-decoding.md.
+// invalid UTF-8 or a lone surrogate is [ErrInvalidUTF8]. A positioned refusal is an [*OffsetError]. A failure
+// of the decode itself is a [*ValueError] around encoding/json's or the method's error, which [Fault] places. See docs/capped-decoding.md.
 func Unmarshal(data []byte, v any, lim Limits) error {
 	dst := reflect.ValueOf(v)
 	if dst.Kind() != reflect.Pointer || dst.IsNil() {

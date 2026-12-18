@@ -28,9 +28,8 @@ type DecodeFault struct { //nolint:errname // named for Fault, which builds it f
 	// ErrInvalidUTF8, ErrDuplicateKey, ErrTrailingData, ErrUnknownField,
 	// ErrLimit or ErrWrongKind.
 	Class error
-	// path is behind a pointer so fmt's %#v prints an address, never a
-	// map key.
-	path *faultPath
+	// path holds map keys, which are document text, so it is boxed.
+	path *box[[]segment]
 	// Want and Got are, for ErrWrongKind, the JSON kind the Go type takes
 	// and the kind the document sent, each "string", "number", "object",
 	// "array", "boolean" or "null", and "" where it is not known: a type
@@ -48,7 +47,23 @@ type DecodeFault struct { //nolint:errname // named for Fault, which builds it f
 
 var _ error = (*DecodeFault)(nil)
 
-type faultPath struct{ segs []segment }
+// box holds a value two pointers away from the error that holds it. Under a
+// verb that does not fit a pointer, such as %s or %t, fmt prints any pointer
+// it meets inside the error again with %v from depth 0, which expands a
+// pointer to a struct, array, slice or map; the inner pointer then prints as
+// an address.
+type box[T any] struct{ v *T }
+
+func boxOf[T any](v T) *box[T] { return &box[T]{v: &v} }
+
+// get reads b's value, the zero value for no box.
+func (b *box[T]) get() T {
+	if b == nil {
+		var zero T
+		return zero
+	}
+	return *b.v
+}
 
 // segment is one step of a fault's path: a declared member, an array index,
 // or a map element whose key is document text.
@@ -102,11 +117,8 @@ func (f *DecodeFault) Unwrap() error { return f.Class }
 // object holding it. The path is "" for the top-level value or a failure
 // Fault could not place.
 func (f *DecodeFault) Path(mapKey func(key string) (string, bool)) string {
-	if f.path == nil {
-		return ""
-	}
 	var b strings.Builder
-	for _, s := range f.path.segs {
+	for _, s := range f.path.get() {
 		switch s.kind {
 		case segMember:
 			if b.Len() > 0 {
@@ -134,21 +146,21 @@ func (f *DecodeFault) Path(mapKey func(key string) (string, bool)) string {
 // Fault renders err, a failure decoding into a value of type dst, with no
 // document bytes: a map key renders as [*] unless Path's hook names it. It
 // reads the errors of encoding/json, encoding/json/v2, jsontext and jsonx,
-// and answers false for any other. A refusal of [Unmarshal]'s decode has a
+// and answers false for any other. A [*ValueError] has a
 // path only where Unmarshal placed it for dst's type, pointers aside, a bare
 // encoding/json Field only where dst holds no interface and no type that
 // decodes itself outside a fixed standard-library set, and a path enters a
 // struct only through plain json tags. docs/capped-decoding.md has the rules.
 func Fault(err error, dst reflect.Type) (*DecodeFault, bool) {
-	if de, ok := errors.AsType[*decodeError](err); ok {
-		return de.fault(dst)
+	if ve, ok := errors.AsType[*ValueError](err); ok {
+		return ve.fault(dst)
 	}
 	return fault(err, dst)
 }
 
 // fault renders err with its path through dst, a nil dst giving none.
 func fault(err error, dst reflect.Type) (*DecodeFault, bool) {
-	at := func(p jsontext.Pointer, syntax bool) *faultPath {
+	at := func(p jsontext.Pointer, syntax bool) *box[[]segment] {
 		if dst == nil {
 			return nil
 		}
@@ -210,7 +222,7 @@ func structName(t reflect.Type) string {
 // list or a list where t has a map, so its path keeps only members t
 // declares under the very names the document sent, and none an index could
 // be.
-func pointerPath(t reflect.Type, p jsontext.Pointer, syntax bool) *faultPath {
+func pointerPath(t reflect.Type, p jsontext.Pointer, syntax bool) *box[[]segment] {
 	var segs []segment
 	for tok := range p.Tokens() {
 		u, ok := through(t)
@@ -224,7 +236,7 @@ func pointerPath(t reflect.Type, p jsontext.Pointer, syntax bool) *faultPath {
 		segs = append(segs, seg)
 		t = next
 	}
-	return &faultPath{segs: segs}
+	return boxOf(segs)
 }
 
 // fieldUnescaper undoes the RFC 6901 escapes encoding/json writes in each
@@ -233,7 +245,7 @@ var fieldUnescaper = strings.NewReplacer("~1", "/", "~0", "~")
 
 // fieldPath walks field, a dot-joined Field split at every dot, through t to
 // a value of type at.
-func fieldPath(t reflect.Type, field string, at reflect.Type) *faultPath {
+func fieldPath(t reflect.Type, field string, at reflect.Type) *box[[]segment] {
 	tokens := strings.Split(field, ".")
 	for i, tok := range tokens {
 		tokens[i] = fieldUnescaper.Replace(tok)
@@ -247,7 +259,7 @@ func fieldPath(t reflect.Type, field string, at reflect.Type) *faultPath {
 		}
 		segs = append(segs, s)
 	}
-	return &faultPath{segs: segs}
+	return boxOf(segs)
 }
 
 // pathWalk resolves a dot-joined Field's tokens against a destination type.
