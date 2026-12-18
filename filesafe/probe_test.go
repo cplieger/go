@@ -379,7 +379,9 @@ func TestProbeData(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			phase, err := probeData(tc.open(t))
+			var r ProbeResult
+			r.probeData(tc.open(t), &cfg{})
+			phase, err := r.Phase, r.Err
 			if phase != tc.wantPhase {
 				t.Errorf("phase = %v, want %v (err %v)", phase, tc.wantPhase, err)
 			}

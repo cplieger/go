@@ -5,9 +5,9 @@ package filesafe
 import (
 	"errors"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -75,20 +75,6 @@ func TestCheckPrivateDir_RefusesWhatIsNotAPrivateDirectory(t *testing.T) {
 			t.Errorf("CheckPrivateDir(file) = %v, want ErrNotDirectory", err)
 		}
 	})
-	t.Run("group-readable directory", func(t *testing.T) {
-		dir := filepath.Join(t.TempDir(), "wide")
-		mkdirExact(t, dir, 0o750)
-		synced := stubSyncDirFile(t, nil)
-		if err := CheckPrivateDir(dir); !errors.Is(err, ErrModeTooOpen) {
-			t.Errorf("CheckPrivateDir(0750) = %v, want ErrModeTooOpen", err)
-		}
-		if got := permOf(t, dir); got != 0o750 {
-			t.Errorf("mode after check = %#o, want 0750 unchanged", got)
-		}
-		if got := synced(); len(got) != 0 {
-			t.Errorf("synced %d dirs, want none", len(got))
-		}
-	})
 	t.Run("foreign owner", func(t *testing.T) {
 		if os.Geteuid() != 0 {
 			t.Skip("needs privilege to create a directory owned by another uid")
@@ -142,10 +128,16 @@ func TestCheckPrivateDirInRoot_ChecksTheRootAsItIsNow(t *testing.T) {
 	if err := os.Chmod(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-
-	if err := CheckPrivateDirInRoot(root, "."); !errors.Is(err, ErrModeTooOpen) {
-		t.Errorf("CheckPrivateDirInRoot(.) after chmod 0755 = %v, want ErrModeTooOpen", err)
+	want, err := CheckDataDirInRoot(root, ".")
+	if err != nil || want == nil {
+		t.Fatalf("CheckDataDirInRoot(.) after chmod 0755 = (%v, %v), want a reach", want, err)
 	}
+	logged := captureDefault(t)
+
+	if err := CheckPrivateDirInRoot(root, "."); err != nil {
+		t.Errorf("CheckPrivateDirInRoot(.) after chmod 0755 = %v, want nil", err)
+	}
+	assertWarnedReach(t, logged, warnPrivateDir, want)
 	if got := permOf(t, dir); got != 0o755 {
 		t.Errorf("mode after check = %#o, want 0755 unchanged", got)
 	}
@@ -178,17 +170,6 @@ func TestCheckPrivateDirInRoot_RefusesWhatIsNotAPrivateDirectory(t *testing.T) {
 		}
 		if err := CheckPrivateDirInRoot(root, "f"); !errors.Is(err, ErrNotDirectory) {
 			t.Errorf("CheckPrivateDirInRoot(file) = %v, want ErrNotDirectory", err)
-		}
-	})
-	t.Run("group-readable subdirectory", func(t *testing.T) {
-		root, dir := openPrivateTestRoot(t)
-		sub := filepath.Join(dir, "wide")
-		mkdirExact(t, sub, 0o750)
-		if err := CheckPrivateDirInRoot(root, "wide"); !errors.Is(err, ErrModeTooOpen) {
-			t.Errorf("CheckPrivateDirInRoot(0750) = %v, want ErrModeTooOpen", err)
-		}
-		if got := permOf(t, sub); got != 0o750 {
-			t.Errorf("mode after check = %#o, want 0750 unchanged", got)
 		}
 	})
 	t.Run("foreign owner", func(t *testing.T) {
@@ -257,10 +238,11 @@ func TestCheckPrivateDirInRoot_SwappedNameIsErrRaced(t *testing.T) {
 	}
 }
 
-// The mode each check refuses is the one it read, sticky bit included, and
-// stays that after the directory is widened further. The message renders it
-// in chmod(1) octal.
-func TestModeTooOpenError_CarriesTheModeEachPrivateDirCheckRead(t *testing.T) {
+// A wide mode, sticky bit included, is the reach the data check reports:
+// EnsurePrivateDir returns it and warns once through its logger, the
+// deprecated checks warn once through slog.Default() and return nil, and none
+// changes the mode or names the path in its warning. Serial: captureDefault.
+func TestPrivateDirForms_ReportTheDataCheckReach(t *testing.T) {
 	for _, tc := range []struct {
 		octal string
 		mode  os.FileMode
@@ -270,36 +252,53 @@ func TestModeTooOpenError_CarriesTheModeEachPrivateDirCheckRead(t *testing.T) {
 		{"01770", os.ModeSticky | 0o770},
 	} {
 		t.Run(tc.octal, func(t *testing.T) {
-			check := func(t *testing.T, err error, path, name string) {
+			wide := func(t *testing.T, dir string) *Reach {
 				t.Helper()
-				if want := "(mode " + tc.octal + ")"; err == nil || !strings.Contains(err.Error(), want) {
-					t.Errorf("err = %v, want a message containing %q", err, want)
+				mkdirExact(t, dir, tc.mode)
+				want, err := CheckDataDir(dir)
+				if err != nil || want == nil {
+					t.Fatalf("CheckDataDir(%s) = (%v, %v), want a reach", tc.octal, want, err)
 				}
-				assertModeTooOpen(t, err, path, name, tc.mode)
+				return want
+			}
+			unchanged := func(t *testing.T, dir string) {
+				t.Helper()
+				fi, err := os.Lstat(dir)
+				if err != nil || chmodBits(fi.Mode()) != tc.mode {
+					t.Errorf("mode after the call = (%v, %v), want %s unchanged", fi, err, tc.octal)
+				}
 			}
 			t.Run("EnsurePrivateDir", func(t *testing.T) {
 				dir := filepath.Join(t.TempDir(), "wide")
-				mkdirExact(t, dir, tc.mode)
-				_, err := EnsurePrivateDir(dir)
-				check(t, err, dir, dir)
+				want := wide(t, dir)
+				h := &captureHandler{}
+				res, err := EnsurePrivateDir(dir, WithLogger(slog.New(h)))
+				if err != nil || !sameReach(res.Reach, want) || res.Created || res.Repaired {
+					t.Errorf("EnsurePrivateDir = (%+v, %v), want Reach %v, found, unrepaired", res, err, want)
+				}
+				assertWarnedReach(t, h, warnPrivateDir, want)
+				unchanged(t, dir)
 			})
 			t.Run("CheckPrivateDir", func(t *testing.T) {
 				dir := filepath.Join(t.TempDir(), "wide")
-				mkdirExact(t, dir, tc.mode)
-				check(t, CheckPrivateDir(dir+"/"), dir, dir)
+				want := wide(t, dir)
+				logged := captureDefault(t)
+				if err := CheckPrivateDir(dir + "/"); err != nil {
+					t.Errorf("CheckPrivateDir = %v, want nil", err)
+				}
+				assertWarnedReach(t, logged, warnPrivateDir, want)
+				unchanged(t, dir)
 			})
 			t.Run("CheckPrivateDirInRoot", func(t *testing.T) {
 				root, rootDir := openPrivateTestRoot(t)
 				dir := filepath.Join(rootDir, "wide")
-				mkdirExact(t, dir, tc.mode)
-				check(t, CheckPrivateDirInRoot(root, "./wide"), dir, "wide")
-			})
-			t.Run("CheckPrivateDirInRoot of the root itself", func(t *testing.T) {
-				root, rootDir := openPrivateTestRoot(t)
-				if err := os.Chmod(rootDir, tc.mode); err != nil {
-					t.Fatal(err)
+				want := wide(t, dir)
+				logged := captureDefault(t)
+				if err := CheckPrivateDirInRoot(root, "./wide"); err != nil {
+					t.Errorf("CheckPrivateDirInRoot = %v, want nil", err)
 				}
-				check(t, CheckPrivateDirInRoot(root, "."), rootDir, ".")
+				assertWarnedReach(t, logged, warnPrivateDir, want)
+				unchanged(t, dir)
 			})
 		})
 	}

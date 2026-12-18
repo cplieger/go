@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"syscall"
 	"testing"
 )
@@ -86,60 +85,38 @@ func TestCheckPrivateFile_JudgesTheAccessControlList(t *testing.T) {
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
-			f, path := openFileAt(t, 0o600)
+			f, _ := openFileAt(t, 0o600)
 			fakeXattrs(t, serveMany(tc.lists))
-			err := CheckPrivateFile(f)
-			if tc.want == 0 {
-				if err != nil {
-					t.Errorf("CheckPrivateFile = %v, want nil", err)
-				}
-				return
+			logged := captureDefault(t)
+			if err := CheckPrivateFile(f); err != nil {
+				t.Errorf("CheckPrivateFile = %v, want nil", err)
 			}
-			mt, ok := errors.AsType[*ModeTooOpenError](err)
-			if !ok || !errors.Is(err, ErrModeTooOpen) {
-				t.Fatalf("CheckPrivateFile = %v, want a *ModeTooOpenError", err)
+			var want *Reach
+			if tc.want != 0 {
+				want = &Reach{Kind: ReachFile, Principals: tc.want}
 			}
-			if mt.Principals != tc.want || mt.Mode != 0o600 {
-				t.Errorf("ModeTooOpenError = {Mode: %#o, Principals: %v}, want {0600, %v}", uint32(mt.Mode), mt.Principals, tc.want)
-			}
-			if !strings.Contains(err.Error(), "remove the grant") || strings.Contains(err.Error(), path) {
-				t.Errorf("Error() = %q, want the fix named and no path", err)
-			}
+			assertWarnedReach(t, logged, warnPrivateFile, want)
 		})
 	}
 }
 
-// A key judge cannot show an unreadable or undecodable list owner-only, so it
-// refuses as too open, holding only the errno.
-func TestCheckPrivateFile_RefusesAListItCannotEvaluate(t *testing.T) {
-	tests := map[string]struct {
-		read  func(int, string, []byte) (int, error)
-		cause error
-	}{
-		"a string-principal list": {read: serveMany(map[string][]byte{xattrNFS4ACL: []byte("string principals")}), cause: errACLDialectUnsupported},
-		"an undecodable XDR list": {read: serveMany(map[string][]byte{xattrNFS4XDR: []byte("not an acl")}), cause: errACLUnreadable},
-		"a read error": {
-			read:  func(int, string, []byte) (int, error) { return 0, syscall.EIO },
-			cause: syscall.EIO,
-		},
+// A list the judge cannot read or decode is reported as reach unproven, never
+// refused: a key file's reach is the operator's call.
+func TestCheckPrivateFile_ReportsAListItCannotEvaluateAsUnproven(t *testing.T) {
+	tests := map[string]func(int, string, []byte) (int, error){
+		"a string-principal list": serveMany(map[string][]byte{xattrNFS4ACL: []byte("string principals")}),
+		"an undecodable XDR list": serveMany(map[string][]byte{xattrNFS4XDR: []byte("not an acl")}),
+		"a read error":            func(int, string, []byte) (int, error) { return 0, syscall.EIO },
 	}
-	for name, tc := range tests {
+	for name, read := range tests {
 		t.Run(name, func(t *testing.T) {
-			f, path := openFileAt(t, 0o600)
-			fakeXattrs(t, tc.read)
-			err := CheckPrivateFile(f)
-			if !errors.Is(err, ErrModeTooOpen) || !errors.Is(err, tc.cause) {
-				t.Fatalf("CheckPrivateFile = %v, want ErrModeTooOpen wrapping %v", err, tc.cause)
+			f, _ := openFileAt(t, 0o600)
+			fakeXattrs(t, read)
+			logged := captureDefault(t)
+			if err := CheckPrivateFile(f); err != nil {
+				t.Errorf("CheckPrivateFile = %v, want nil", err)
 			}
-			if _, ok := errors.AsType[*ModeTooOpenError](err); ok {
-				t.Errorf("CheckPrivateFile = %#v, want no *ModeTooOpenError: no grant was read", err)
-			}
-			if strings.Contains(err.Error(), path) || strings.Contains(err.Error(), xattrNFS4XDR) {
-				t.Errorf("Error() = %q holds the path or the attribute", err)
-			}
-			if name, ok := FailedName(err); !ok || name != path {
-				t.Errorf("FailedName() = (%q, %v), want (%q, true)", name, ok, path)
-			}
+			assertWarnedReach(t, logged, warnPrivateFile, &Reach{Kind: ReachUnproven})
 		})
 	}
 }
@@ -175,19 +152,24 @@ func TestCheckPrivateDir_JudgesTheAccessControlList(t *testing.T) {
 			mkdirExact(t, dir, 0o700)
 
 			fakeXattrs(t, serveMany(inheritOnly))
+			logged := captureDefault(t)
 			if err := check(t, dir); err != nil {
 				t.Errorf("an inherit-only grant: %v, want nil", err)
 			}
+			assertWarnedReach(t, logged, warnPrivateDir, nil)
 			_ = os.Chmod(dir, 0o700)
 
 			_, removed := fakeXattrs(t, serveMany(named))
-			err := check(t, dir)
-			mt, ok := errors.AsType[*ModeTooOpenError](err)
-			if !ok || mt.Principals != PrincipalNamedUser || mt.Mode != 0o700 {
-				t.Errorf("a named-user grant: %v, want a *ModeTooOpenError {Mode: 0700, Principals: named user}", err)
+			logged = captureDefault(t)
+			if err := check(t, dir); err != nil {
+				t.Errorf("a named-user grant: %v, want nil", err)
 			}
+			assertWarnedReach(t, logged, warnPrivateDir, &Reach{Kind: ReachDir, Principals: PrincipalNamedUser})
 			if len(*removed) != 0 {
 				t.Errorf("removed %v from a found directory, want nothing removed", *removed)
+			}
+			if got := permOf(t, dir); got != 0o700 {
+				t.Errorf("mode = %#o, want 0700", got)
 			}
 		})
 	}
@@ -291,39 +273,45 @@ func TestDropInheritedACL_RefusesAListItCannotRewrite(t *testing.T) {
 	})
 }
 
-// A created key folder or WithMode temp whose list cannot be rewritten fails
-// the create rather than publishing key material others can reach.
-func TestPrivateCreate_FailsWhenTheListCannotBeDropped(t *testing.T) {
+// A created key folder or WithMode temp whose inherited list the filesystem
+// will not rewrite (OpenZFS answers EPERM to a non-root owner) is created
+// anyway, and what the list still grants is reported and warned once.
+// Serial: captureDefault.
+func TestPrivateCreate_ReportsWhatTheDropLeft(t *testing.T) {
 	inherited := map[string][]byte{xattrNFS4XDR: buildNFS4List(zfsOwnerFull, strangerInherited, zfsGroupTrivial, zfsEveryoneTrivial)}
-	t.Run("EnsurePrivateDir", func(t *testing.T) {
-		dir := filepath.Join(t.TempDir(), "keys")
-		fakeXattrs(t, serveMany(inherited))
-		fsetxattrFn = func(int, string, []byte) error { return syscall.EPERM }
-		if _, err := EnsurePrivateDir(dir); !errors.Is(err, ErrModeTooOpen) || !errors.Is(err, syscall.EPERM) {
-			t.Errorf("EnsurePrivateDir = %v, want ErrModeTooOpen wrapping EPERM", err)
-		}
-	})
-	t.Run("WriteFile under WithMode", func(t *testing.T) {
-		path := filepath.Join(t.TempDir(), "key")
-		fakeXattrs(t, serveMany(inherited))
-		fsetxattrFn = func(int, string, []byte) error { return syscall.EPERM }
-		_, err := WriteFile(t.Context(), path, []byte("k"), WithMode(0o600))
-		we, ok := errors.AsType[*WriteError](err)
-		if !ok || we.Phase != PhaseTempCreate || !errors.Is(err, ErrModeTooOpen) {
-			t.Fatalf("WriteFile = %v, want a PhaseTempCreate WriteError matching ErrModeTooOpen", err)
-		}
-		if entries, _ := os.ReadDir(filepath.Dir(path)); len(entries) != 0 {
-			t.Errorf("left %v behind, want the temp removed", entries)
-		}
-	})
-	t.Run("WriteFile under WithMode, list still granting after the drop", func(t *testing.T) {
-		path := filepath.Join(t.TempDir(), "key")
-		fakeXattrs(t, serveMany(inherited))
-		_, err := WriteFile(t.Context(), path, []byte("k"), WithMode(0o600))
-		if mt, ok := errors.AsType[*ModeTooOpenError](err); !ok || mt.Principals != PrincipalNamedUser {
-			t.Errorf("WriteFile = %v, want the judge's *ModeTooOpenError naming the named user", err)
-		}
-	})
+	for name, refuse := range map[string]bool{"the drop refused": true, "the list still granting after the drop": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Run("EnsurePrivateDir", func(t *testing.T) {
+				dir := filepath.Join(t.TempDir(), "keys")
+				fakeXattrs(t, serveMany(inherited))
+				if refuse {
+					fsetxattrFn = func(int, string, []byte) error { return syscall.EPERM }
+				}
+				logged := captureDefault(t)
+				want := &Reach{Kind: ReachDir, Principals: PrincipalNamedUser}
+				res, err := EnsurePrivateDir(dir)
+				if err != nil || !res.Created || !sameReach(res.Reach, want) || res.Mode != privateDirMode {
+					t.Errorf("EnsurePrivateDir = (%+v, %v), want created at 0700 with Reach %v", res, err, want)
+				}
+				assertWarnedReach(t, logged, warnPrivateDir, want)
+			})
+			t.Run("WriteFile under WithMode", func(t *testing.T) {
+				path := filepath.Join(t.TempDir(), "key")
+				fakeXattrs(t, serveMany(inherited))
+				if refuse {
+					fsetxattrFn = func(int, string, []byte) error { return syscall.EPERM }
+				}
+				logged := captureDefault(t)
+				want := &Reach{Kind: ReachFile, Principals: PrincipalNamedUser}
+				res, err := WriteFile(t.Context(), path, []byte("k"), WithMode(0o600))
+				if err != nil || !sameReach(res.Reach, want) {
+					t.Fatalf("WriteFile = (%+v, %v), want Reach %v", res, err, want)
+				}
+				assertWarnedReach(t, logged, warnPrivateFile, want)
+				assertContent(t, path, "k")
+			})
+		})
+	}
 }
 
 // restrictedNFS4 stands in for OpenZFS with aclmode=restricted serving list:
@@ -402,20 +390,17 @@ func TestPrivateCreate_DropsAnInheritedPOSIXList(t *testing.T) {
 	if err := syscall.Setxattr(parent, xattrPOSIXDefaultACL, encodePOSIXACL(inherit), 0); err != nil {
 		t.Skipf("this filesystem keeps no POSIX.1e default list: %v", err)
 	}
-	if err := CheckPrivateDir(parent); err != nil {
-		t.Errorf("CheckPrivateDir(a parent with only a default list) = %v, want nil: a default list grants nothing on the folder itself", err)
+	if reach, err := CheckDataDir(parent); err != nil || reach != nil {
+		t.Errorf("CheckDataDir(a parent with only a default list) = (%v, %v), want (nil, nil): a default list grants nothing on the folder itself", reach, err)
 	}
 
 	dir := filepath.Join(parent, "keys")
 	res, err := EnsurePrivateDir(dir)
-	if err != nil || !res.Repaired {
-		t.Fatalf("EnsurePrivateDir = %+v, %v; want Repaired and nil", res, err)
+	if err != nil || !res.Repaired || res.Reach != nil {
+		t.Fatalf("EnsurePrivateDir = %+v, %v; want Repaired, no reach and nil", res, err)
 	}
 	assertNoXattr(t, dir, xattrPOSIXACL)
 	assertNoXattr(t, dir, xattrPOSIXDefaultACL)
-	if err := CheckPrivateDir(dir); err != nil {
-		t.Errorf("CheckPrivateDir(created) = %v, want nil", err)
-	}
 
 	key := filepath.Join(parent, "key")
 	if _, err := WriteFile(t.Context(), key, []byte("k"), WithMode(0o600)); err != nil {
@@ -440,19 +425,21 @@ func TestPrivateCreate_DropsAnInheritedNFS4Entry(t *testing.T) {
 	if err := syscall.Setxattr(parent, xattrNFS4XDR, buildNFS4List(owner, grant, zfsGroupTrivial, zfsEveryoneTrivial), 0); err != nil {
 		t.Skipf("this filesystem refused an NFSv4 list: %v", err)
 	}
-	err := CheckPrivateDir(parent)
-	if mt, ok := errors.AsType[*ModeTooOpenError](err); !ok || mt.Principals != PrincipalNamedUser {
-		t.Errorf("CheckPrivateDir(parent granting uid %d) = %v, want a named-user refusal", stranger, err)
+	if reach, err := CheckDataDir(parent); err != nil || reach == nil || reach.Principals&PrincipalNamedUser == 0 {
+		t.Errorf("CheckDataDir(parent granting uid %d) = (%v, %v), want a named-user reach", stranger, reach, err)
 	}
 
+	// As root the drop works. As a non-root owner OpenZFS refuses it with
+	// EPERM (measured), and the entry it leaves is reported, never refused.
 	dir := filepath.Join(parent, "keys")
 	res, err := EnsurePrivateDir(dir)
-	if err != nil || !res.Repaired {
-		t.Fatalf("EnsurePrivateDir = %+v, %v; want Repaired and nil", res, err)
+	if err != nil {
+		t.Fatalf("EnsurePrivateDir = %+v, %v; want nil", res, err)
 	}
-	if err := CheckPrivateDir(dir); err != nil {
-		t.Errorf("CheckPrivateDir(created) = %v, want nil", err)
+	if want, err := CheckDataDir(dir); err != nil || !sameReach(res.Reach, want) || os.Geteuid() == 0 && res.Reach != nil {
+		t.Errorf("EnsurePrivateDir Reach = %v, CheckDataDir = (%v, %v); want them equal, nil as root", res.Reach, want, err)
 	}
+	t.Logf("euid %d: created folder reach %v", os.Geteuid(), res.Reach)
 
 	key := filepath.Join(parent, "key")
 	if _, err := WriteFile(t.Context(), key, []byte("k"), WithMode(0o600)); err != nil {
@@ -473,6 +460,9 @@ func assertNoXattr(t *testing.T, path, attr string) {
 	}
 }
 
+// assertCheckPrivateFile requires path to be a file the effective uid alone
+// can reach, as root, and as a non-root owner where the filesystem let the
+// drop happen.
 func assertCheckPrivateFile(t *testing.T, path string) {
 	t.Helper()
 	f, err := os.Open(path)
@@ -480,7 +470,61 @@ func assertCheckPrivateFile(t *testing.T, path string) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	if err := CheckPrivateFile(f); err != nil {
-		t.Errorf("CheckPrivateFile(%s) = %v, want nil", filepath.Base(path), err)
+	reach, err := CheckDataFile(f)
+	if err != nil || reach != nil && os.Geteuid() == 0 {
+		t.Errorf("CheckDataFile(%s) = (%v, %v), want (nil, nil)", filepath.Base(path), reach, err)
 	}
+	if reach != nil {
+		t.Logf("euid %d: %s reach %v", os.Geteuid(), filepath.Base(path), reach)
+	}
+}
+
+// A pending file warns about its staging reach once, after the staging setup,
+// and its commit warns again only when the final reach differs. A probe
+// under WithMode reports what the drop left instead of failing at create
+// (pg-autodump's "create probe file: operation not permitted"). Serial:
+// captureDefault.
+func TestPrivateCreate_PendingFileAndProbeReportTheDropLeft(t *testing.T) {
+	inherited := map[string][]byte{xattrNFS4XDR: buildNFS4List(zfsOwnerFull, strangerInherited, zfsGroupTrivial, zfsEveryoneTrivial)}
+	named := &Reach{Kind: ReachFile, Principals: PrincipalNamedUser}
+	t.Run("NewPendingFile, the same reach at commit", func(t *testing.T) {
+		fakeXattrs(t, serveMany(inherited))
+		fsetxattrFn = func(int, string, []byte) error { return syscall.EPERM }
+		logged := captureDefault(t)
+		pf, err := NewPendingFile(t.Context(), filepath.Join(t.TempDir(), "key"), WithMode(0o600))
+		if err != nil {
+			t.Fatalf("NewPendingFile = %v, want nil", err)
+		}
+		assertWarnedReach(t, logged, warnPrivateFile, named)
+		if res, err := writeAndCommit(t.Context(), pf, []byte("k")); err != nil || !sameReach(res.Reach, named) {
+			t.Fatalf("Commit = (%+v, %v), want Reach %v", res, err, named)
+		}
+		assertWarnedReach(t, logged, warnPrivateFile, named)
+	})
+	t.Run("NewPendingFileInRoot, another reach at commit", func(t *testing.T) {
+		root, _ := openTestRoot(t)
+		logged := captureDefault(t)
+		pf, err := NewPendingFileInRoot(t.Context(), root, "key", WithMode(0o644))
+		if err != nil {
+			t.Fatalf("NewPendingFileInRoot = %v, want nil", err)
+		}
+		assertWarnedReach(t, logged, warnPrivateFile, nil)
+		res, err := writeAndCommit(t.Context(), pf, []byte("k"))
+		if err != nil || res.Reach == nil {
+			t.Fatalf("Commit = (%+v, %v), want the 0644 reach", res, err)
+		}
+		assertWarnedReach(t, logged, warnPrivateFile, res.Reach)
+	})
+	t.Run("ProbeWritable", func(t *testing.T) {
+		fakeXattrs(t, serveMany(inherited))
+		fsetxattrFn = func(int, string, []byte) error { return syscall.EPERM }
+		logged := captureDefault(t)
+		dir := t.TempDir()
+		res, err := ProbeWritable(t.Context(), dir, WithMode(0o600))
+		if err != nil || !res.OK() || !sameReach(res.Reach, named) {
+			t.Fatalf("ProbeWritable = (%+v, %v), want OK with Reach %v", res, err, named)
+		}
+		assertWarnedReach(t, logged, warnPrivateFile, named)
+		assertNoTempLeak(t, dir)
+	})
 }

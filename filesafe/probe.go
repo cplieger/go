@@ -36,6 +36,11 @@ const (
 	// ProbePhaseWrite indicates the first data write to the probe file failed
 	// (a quota or a full filesystem, which the create alone does not reveal).
 	ProbePhaseWrite
+	// ProbePhaseChmod indicates that, under WithMode or WithDataMode, setting
+	// the probe file's final mode or reading its reach back failed, as a
+	// write's PhaseTempChmod would. A mode the filesystem did not store is no
+	// failure: ProbeResult.Reach reports it.
+	ProbePhaseChmod
 	// ProbePhaseSync indicates flushing the probe file failed, the delayed
 	// error a network filesystem reports at fsync rather than at write.
 	ProbePhaseSync
@@ -59,6 +64,8 @@ func (s ProbePhase) String() string {
 		return "create probe file"
 	case ProbePhaseWrite:
 		return "write probe file"
+	case ProbePhaseChmod:
+		return "set probe file mode"
 	case ProbePhaseSync:
 		return "sync probe file"
 	case ProbePhaseClose:
@@ -95,6 +102,11 @@ type ProbeResult struct {
 	Name string
 	// Phase is the first phase that failed, or ProbePhaseNone when all passed.
 	Phase ProbePhase
+	// Reach is the probe file's reach under WithMode or WithDataMode, read
+	// after its final mode was set, as a write's Result.Reach is: what the
+	// real write would publish. It is nil without either, and when the probe
+	// failed before ProbePhaseChmod finished.
+	Reach *Reach
 	// Leaked reports whether the probe file is still on disk. It can be true
 	// only alongside ProbePhaseRemove, or alongside ProbePhaseWrite,
 	// ProbePhaseSync or ProbePhaseClose when the follow-up unlink also failed
@@ -124,9 +136,9 @@ func (r ProbeResult) Writable() bool {
 // the first failed phase in the ProbeResult; a non-nil error means the probe
 // could not start (empty dir, done ctx, a refused mode option). dir may be
 // relative; a missing dir fails at ProbePhaseCreate unless a mkdir option
-// creates it. The mode options act as on a write, and WithDataMode reports no
-// reach. ctx is checked once, a started probe always cleans up, and
-// CleanupStaleTemps reclaims a leftover.
+// creates it. The mode options act as on a write, the final mode set after
+// the byte, and ProbeResult.Reach reports what it leaves (WithMode warns it).
+// ctx is checked once; a started probe always cleans up.
 func ProbeWritable(ctx context.Context, dir string, opts ...WriteOption) (ProbeResult, error) {
 	c := buildWriteCfg(opts)
 	if dir == "" {
@@ -159,7 +171,7 @@ func ProbeWritable(ctx context.Context, dir string, opts ...WriteOption) (ProbeR
 // relative to root ("." for root itself) and every operation runs through
 // the *os.Root, so an escaping name is refused and reported at
 // ProbePhaseCreate (ProbePhaseMkdir under WithMkdirMode or WithMkdirAll).
-// Everything else, the WithMode rule included, is ProbeWritable's. The
+// Everything else, the mode options included, is ProbeWritable's. The
 // caller owns root and keeps it open; a nil root returns ErrUnsafePath.
 func ProbeWritableInRoot(ctx context.Context, root *os.Root, name string, opts ...WriteOption) (ProbeResult, error) {
 	c := buildRootWriteCfg(opts)
@@ -194,7 +206,7 @@ func probeInRoot(root *os.Root, dir string, c *cfg) ProbeResult {
 			return ProbeResult{Dir: filepath.Join(root.Name(), dir), Phase: ProbePhaseMkdir, Err: mkErr}
 		}
 	}
-	f, tmpName, err := createTempInRoot(root, dir, destName(root, dir), c)
+	f, tmpName, _, err := createTempInRoot(root, dir, destName(root, dir), c)
 	if err != nil {
 		return ProbeResult{Dir: filepath.Join(root.Name(), dir), Phase: ProbePhaseCreate, Err: err}
 	}
@@ -203,24 +215,34 @@ func probeInRoot(root *os.Root, dir string, c *cfg) ProbeResult {
 		Name:   filepath.Base(tmpName),
 		Leaked: true,
 	}
-	if phase, sErr := probeData(f); sErr != nil {
-		res.Phase, res.Err = phase, sErr
-	}
+	res.probeData(f, c)
 	res.tearDown(root, f, tmpName, c)
+	c.warnPrivateFile(res.Reach)
 	return res
 }
 
 // probeData runs the phases that need the probe file open: the first data
-// write and the flush that surfaces a deferred filesystem error. One byte is
-// enough to force an allocation.
-func probeData(f *os.File) (ProbePhase, error) {
+// write, a mode option's final mode and its reach, and the flush that
+// surfaces a deferred filesystem error. One byte is enough to force an
+// allocation.
+func (r *ProbeResult) probeData(f *os.File, c *cfg) {
 	if _, err := f.Write([]byte{0}); err != nil {
-		return ProbePhaseWrite, err
+		r.Phase, r.Err = ProbePhaseWrite, err
+		return
+	}
+	if c.modeSet {
+		stored, err := setDataMode(f, c.mode)
+		if err == nil {
+			r.Reach, err = stagedReach(f, stored)
+		}
+		if err != nil {
+			r.Phase, r.Err = ProbePhaseChmod, err
+			return
+		}
 	}
 	if err := f.Sync(); err != nil {
-		return ProbePhaseSync, err
+		r.Phase, r.Err = ProbePhaseSync, err
 	}
-	return ProbePhaseNone, nil
 }
 
 // tearDown closes and unlinks the probe file: records a close or remove

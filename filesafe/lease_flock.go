@@ -266,7 +266,7 @@ func (a leaseAttempt) openRefusal(err error, before os.FileInfo) error {
 	if !fi.Mode().IsRegular() {
 		return notRegular(a.name, fi.Mode())
 	}
-	if oerr := ownerErr(fi, a.name); oerr != nil {
+	if oerr := ownerErr(fi, a.name, uidOf(os.Geteuid())); oerr != nil {
 		return &NameError{name: new(a.name), Class: oerr, cause: holdCause(err)}
 	}
 	return a.leafErr(err)

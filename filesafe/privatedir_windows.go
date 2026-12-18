@@ -6,24 +6,20 @@ import (
 
 // ensurePrivateDir refuses: ownership by the effective uid and a 0700 mode
 // have no Windows equivalent (access is an ACL), so no verdict could keep
-// EnsurePrivateDir's guarantee. The two checks refuse for the same reason.
+// EnsurePrivateDir's guarantee. Its rooted twin refuses for the same reason.
 func ensurePrivateDir(clean string, _ *cfg) (PrivateDirResult, error) {
 	return PrivateDirResult{}, &NameError{name: new(clean), Class: ErrModeUnsupported, Detail: "EnsurePrivateDir"}
 }
 
-func checkPrivateDir(clean string) error {
-	return &NameError{name: new(clean), Class: ErrModeUnsupported, Detail: "CheckPrivateDir"}
-}
-
-func checkPrivateDirInRoot(_ *os.Root, clean string) error {
-	return &NameError{name: new(clean), Class: ErrModeUnsupported, Detail: "CheckPrivateDirInRoot"}
+func ensurePrivateDirInRoot(_ *os.Root, clean string, _ *cfg) (PrivateDirResult, error) {
+	return PrivateDirResult{}, &NameError{name: new(clean), Class: ErrModeUnsupported, Detail: "EnsurePrivateDirInRoot"}
 }
 
 // enforcePrivateTemp is unreachable on Windows, where every mode option is
 // refused before a file is created; it sets the mode as asked.
-func enforcePrivateTemp(f *os.File, _ string) error {
+func enforcePrivateTemp(f *os.File) (*Reach, error) {
 	_, err := enforceMode(f, 0o600)
-	return err
+	return nil, err
 }
 
 // The data forms refuse for the reason ensurePrivateDir does: no owner to

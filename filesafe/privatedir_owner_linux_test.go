@@ -159,7 +159,7 @@ func closedForeign(t *testing.T, base string) (string, []string) {
 	}
 	const dir = "/root"
 	fi, err := os.Lstat(dir)
-	if err != nil || !fi.IsDir() || fi.Mode().Perm()&0o077 != 0 || ownerErr(fi, dir) == nil {
+	if err != nil || !fi.IsDir() || fi.Mode().Perm()&0o077 != 0 || ownerErr(fi, dir, uidOf(os.Geteuid())) == nil {
 		t.Fatalf("Lstat(%s) = (%v, %v), want another uid's directory closed to group and other", dir, fi, err)
 	}
 	return "/", []string{"root"}
