@@ -67,7 +67,7 @@ func methodOf[I any](t reflect.Type) (I, bool) {
 		return m, true
 	}
 	for want := range reflect.TypeFor[I]().Methods() {
-		if !byValue(t, want.Name) {
+		if _, value := declarer(t, want.Name); !value {
 			return zero, false
 		}
 	}
@@ -120,19 +120,21 @@ func embedsIndirect(t reflect.Type) bool {
 	return false
 }
 
-// byValue reports whether t's method name, which t's value has, is reached
-// through embedded values only. Under the Go spec's selector rule the
-// shallowest depth declaring the method wins, and reflect leaves out a
-// method two embeddings declare at that depth, so the first declaration
-// found walking by depth is the one t's value calls.
-func byValue(t reflect.Type, name string) bool {
+// declarer is the type that declares t's exported method name, which t or
+// a pointer to it has, and whether every embedding down to it is a value;
+// reflect lists no unexported method of a concrete type.
+// Under the Go spec's selector rule the shallowest depth declaring the
+// method wins, and reflect leaves out a method two embeddings declare at
+// that depth, so the first declaration found walking by depth is the one
+// t calls.
+func declarer(t reflect.Type, name string) (owner reflect.Type, value bool) {
 	level := []embedding{{t, true}}
 	seen := map[reflect.Type]bool{}
 	for len(level) > 0 {
 		var next []embedding
 		for _, e := range level {
 			if ownsMethod(e.t, name) {
-				return e.value
+				return e.t, e.value
 			}
 			if e.t.Kind() == reflect.Struct && !seen[e.t] {
 				seen[e.t] = true
@@ -141,10 +143,10 @@ func byValue(t reflect.Type, name string) bool {
 		}
 		level = next
 	}
-	return false
+	return nil, false
 }
 
-// embedding is a type byValue reaches from the type it walks.
+// embedding is a type declarer reaches from the type it walks.
 type embedding struct {
 	t     reflect.Type
 	value bool // every embedding from the walked type down to t is a value
@@ -835,7 +837,7 @@ func typeProblems(t reflect.Type, side Side, seen map[reflect.Type]bool, check f
 // own form on side, whose method carries it. A map's key is no value: it
 // crosses as a name, held by keyProblem.
 func reached(t reflect.Type, side Side) []reflect.Type {
-	if elem, ok := nullElem(t); ok {
+	if elem, ok := nullElem(t, side); ok {
 		// Null[T]'s methods carry T as encoding/json carries it.
 		return []reflect.Type{elem}
 	}

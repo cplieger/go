@@ -95,10 +95,7 @@ var noneType = reflect.TypeFor[None]()
 // statusBody answers T when rt is exactly a Status[T]; a type embedding one
 // carries its methods but is not one.
 func statusBody(rt reflect.Type) (reflect.Type, bool) {
-	if rt.Kind() != reflect.Struct {
-		return nil, false
-	}
-	s, ok := reflect.TypeAssert[statusAnswer](reflect.Zero(rt))
+	s, ok := methodOf[statusAnswer](rt)
 	if !ok || s.statusType() != rt {
 		return nil, false
 	}

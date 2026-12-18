@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"slices"
 	"strconv"
 	"sync/atomic"
@@ -198,8 +199,10 @@ func KeepAnswer(ctx context.Context, resp any, err error) (ans KeptAnswer, kept 
 		kr.a.writeError(b, r, kr.ep, err)
 	} else {
 		rep := reply{body: resp}
-		if s, isStatus := resp.(statusAnswer); isStatus {
-			rep = s.answer()
+		if s, isAnswer := resp.(statusAnswer); isAnswer {
+			if _, isStatus := statusBody(reflect.TypeOf(resp)); isStatus {
+				rep = s.answer()
+			}
 		}
 		kr.a.writeAnswer(b, r, kr.ep, kr.d, rep)
 	}

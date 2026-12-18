@@ -336,11 +336,11 @@ func (w *wireWriter) send() {
 	w.w.WriteHeader(w.status)
 }
 
-// closesAfter reports whether the answer of status to r closes the
-// connection: a 413 to an HTTP/1.x request, which refuses the body for its
-// size (RFC 9110 section 15.5.14), so net/http sends it without first
-// reading what is left of the body, which a client still sending would
-// wait on. HTTP/2 has no connection field.
+// closesAfter reports whether httpwire puts Connection: close on the
+// answer of status to r: a 413 to an HTTP/1.x request, which refuses the
+// body for its size (RFC 9110 section 15.5.14), so net/http sends it
+// without first reading what is left of the body, which a client still
+// sending would wait on. HTTP/2 has no connection field.
 func closesAfter(r *http.Request, status int) bool {
 	return status == http.StatusRequestEntityTooLarge && r != nil && r.ProtoMajor == 1
 }

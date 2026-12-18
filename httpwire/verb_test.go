@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
@@ -34,22 +35,39 @@ func TestReservedVerbShapes(t *testing.T) {
 		ep   httpwire.Endpoint
 		want string // "" accepts
 	}{
-		"list on a List row":                      {"list", listRow, ""},
-		"list on a GET that is not List":          {"list", jsonGet, `verb "list" is reserved for a GET row with List set`},
-		"get on a JSON GET":                       {"get", jsonGet, ""},
-		"get on a Raw GET":                        {"get", httpwire.Endpoint{Method: http.MethodGet, Kind: httpwire.Raw, ContentTypes: []string{"text/csv"}}, ""},
-		"get on a List row":                       {"get", listRow, `verb "get" is reserved for a JSON or Raw GET row that answers one resource, neither a List nor a JSON array`},
-		"get answering a slice":                   {"get", with(jsonGet, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[[]job]() }), `verb "get" is reserved for a JSON or Raw GET row that answers one resource, neither a List nor a JSON array`},
-		"get answering a named slice":             {"get", with(jsonGet, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[jobList]() }), `verb "get" is reserved`},
-		"get answering an array":                  {"get", with(jsonGet, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[[2]job]() }), `verb "get" is reserved`},
-		"get answering bytes":                     {"get", with(jsonGet, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[[]byte]() }), ""},
-		"get answering a slice with MarshalText":  {"get", with(jsonGet, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[jobTags]() }), ""},
-		"get answering a pointer to such a slice": {"get", with(jsonGet, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[*jobTags]() }), ""},
-		"get answering a pointer to a slice":      {"get", with(jsonGet, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[*[]job]() }), `verb "get" is reserved`},
-		"get answering a pointer to an array":     {"get", with(jsonGet, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[*[2]job]() }), `verb "get" is reserved`},
-		"get answering a Null slice":              {"get", with(jsonGet, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[httpwire.Null[[]job]]() }), `verb "get" is reserved`},
-		"get answering Null bytes":                {"get", with(jsonGet, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[httpwire.Null[[]byte]]() }), ""},
-		"get answering bytes with MarshalText":    {"get", with(jsonGet, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[[]octet]() }), `verb "get" is reserved`},
+		"list on a List row":                       {"list", listRow, ""},
+		"list on a GET that is not List":           {"list", jsonGet, `verb "list" is reserved for a GET row with List set`},
+		"get on a JSON GET":                        {"get", jsonGet, ""},
+		"get on a Raw GET":                         {"get", httpwire.Endpoint{Method: http.MethodGet, Kind: httpwire.Raw, ContentTypes: []string{"text/csv"}}, ""},
+		"get on a List row":                        {"get", listRow, `verb "get" is reserved for a JSON or Raw GET row that answers one resource, neither a List nor a JSON array`},
+		"get answering a slice":                    {"get", with(jsonGet, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[[]job]() }), `verb "get" is reserved for a JSON or Raw GET row that answers one resource, neither a List nor a JSON array`},
+		"get answering a named slice":              {"get", with(jsonGet, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[jobList]() }), `verb "get" is reserved`},
+		"get answering an array":                   {"get", with(jsonGet, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[[2]job]() }), `verb "get" is reserved`},
+		"get answering bytes":                      {"get", with(jsonGet, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[[]byte]() }), ""},
+		"get answering a slice with MarshalText":   {"get", with(jsonGet, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[jobTags]() }), ""},
+		"get answering a pointer to such a slice":  {"get", with(jsonGet, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[*jobTags]() }), ""},
+		"get answering a pointer to a slice":       {"get", with(jsonGet, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[*[]job]() }), `verb "get" is reserved`},
+		"get answering a pointer to an array":      {"get", with(jsonGet, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[*[2]job]() }), `verb "get" is reserved`},
+		"get answering a Null slice":               {"get", with(jsonGet, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[httpwire.Null[[]job]]() }), `verb "get" is reserved`},
+		"get answering Null bytes":                 {"get", with(jsonGet, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[httpwire.Null[[]byte]]() }), ""},
+		"get answering bytes with MarshalText":     {"get", with(jsonGet, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[[]octet]() }), `verb "get" is reserved`},
+		"get answering a pointer to a Null slice":  {"get", with(jsonGet, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[*httpwire.Null[[]job]]() }), `verb "get" is reserved`},
+		"get answering a Null of a Null slice":     {"get", with(jsonGet, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[httpwire.Null[*httpwire.Null[[]job]]]() }), `verb "get" is reserved`},
+		"get answering a named pointer to a slice": {"get", with(jsonGet, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[jobsRef]() }), `verb "get" is reserved`},
+		"get answering a Null slice beside an embedded pointer": {"get", with(jsonGet, func(e *httpwire.Endpoint) {
+			e.Response = reflect.TypeFor[struct {
+				httpwire.Null[[]job]
+				*otherBody
+			}]()
+		}), `verb "get" is reserved`},
+		"get answering a named byte slice":       {"get", with(jsonGet, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[blob]() }), ""},
+		"get answering a slice with MarshalJSON": {"get", with(jsonGet, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[jobRows]() }), ""},
+		"get answering a struct that embeds a Null slice": {"get", with(jsonGet, func(e *httpwire.Endpoint) {
+			e.Response = reflect.TypeFor[struct{ httpwire.Null[[]job] }]()
+		}), `verb "get" is reserved`},
+		"get answering a struct that embeds a Null slice and writes itself": {"get", with(jsonGet, func(e *httpwire.Endpoint) {
+			e.Response = reflect.TypeFor[jobsDigest]()
+		}), ""},
 		"get with a slice in an extra success": {"get", with(jsonGet, func(e *httpwire.Endpoint) {
 			e.Response, e.Status = nil, http.StatusNoContent
 			e.Successes = []httpwire.Success{{Status: http.StatusOK, Response: reflect.TypeFor[[]job]()}}
@@ -127,6 +145,109 @@ func (octet) MarshalText() ([]byte, error) { return []byte("o"), nil }
 type jobTags []string
 
 func (jobTags) MarshalText() ([]byte, error) { return []byte("tags"), nil }
+
+// jobsRef is a named pointer, which encoding/json writes as its slice.
+type jobsRef *[]job
+
+// nullLink is a pointer to a Null of itself, whose every value writes
+// null.
+type nullLink *httpwire.Null[nullLink]
+
+// blob is a named slice of a named byte with no text form, a base64
+// string.
+type (
+	blobByte uint8
+	blob     []blobByte
+)
+
+// jobRows is a slice that writes itself as one JSON object.
+type jobRows []job
+
+func (jobRows) MarshalJSON() ([]byte, error) { return []byte(`{"rows":0}`), nil }
+
+// jobsDigest embeds a Null of a slice and writes itself as one object.
+type jobsDigest struct {
+	httpwire.Null[[]job]
+}
+
+func (jobsDigest) MarshalJSON() ([]byte, error) { return []byte(`{"digest":"d"}`), nil }
+
+// A get answering a pointer to a Null of itself ends: Derive takes it, and
+// within a second, since no value of the type ends in an array.
+func TestAGetAnsweringARecursiveNullEnds(t *testing.T) {
+	tb := &httpwire.Table{Catalog: fixtureCatalog(t), Endpoints: []httpwire.Endpoint{{
+		Name: "items.get", Method: http.MethodGet, Path: "/items", Summary: "Go", Description: "Does it.", Access: public,
+		Response: reflect.TypeFor[nullLink](),
+	}}}
+	done := make(chan error, 1)
+	go func() {
+		_, err := httpwire.Derive(described(tb), guardCodes)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("Derive refused the row: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Derive did not end within a second")
+	}
+}
+
+// jobsNilDigest embeds a pointer to a Null that a value leaves nil, and
+// writes itself as one object.
+type jobsNilDigest struct {
+	*httpwire.Null[[]job]
+}
+
+func (jobsNilDigest) MarshalJSON() ([]byte, error) { return []byte(`{"digest":"nil"}`), nil }
+
+// A type that embeds a Null is written by its own JSON method, not as the
+// Null's V, and a nil embedded pointer is never called through.
+func TestATypeEmbeddingANullWritesItself(t *testing.T) {
+	c := newCase(t)
+	c.tb.Endpoints = append(c.tb.Endpoints, httpwire.Endpoint{
+		Name: "notes.nil_digest", Method: http.MethodGet, Path: "/notes/nil-digest", Summary: "Read the digest", Description: "Reads the digest.",
+		Response: reflect.TypeFor[jobsNilDigest](), Access: public,
+	})
+	c.extra = append(c.extra, httpwire.Bind("notes.nil_digest", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) (jobsNilDigest, error) {
+		return jobsNilDigest{}, nil
+	}))
+	c.tb.Endpoints = append(c.tb.Endpoints, httpwire.Endpoint{
+		Name: "notes.digest", Method: http.MethodGet, Path: "/notes/digest", Summary: "Read the digest", Description: "Reads the digest.",
+		Response: reflect.TypeFor[jobsDigest](), Access: public,
+	})
+	c.extra = append(c.extra, httpwire.Bind("notes.digest", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) (jobsDigest, error) {
+		return jobsDigest{httpwire.Null[[]job]{V: []job{{ID: "j1"}}, Valid: true}}, nil
+	}))
+	api := c.mustBuild(t)
+	for path, want := range map[string]string{"/api/notes/digest": "{\"digest\":\"d\"}\n", "/api/notes/nil-digest": "{\"digest\":\"nil\"}\n"} {
+		if rec := answer(api, request(http.MethodGet, path, "")); rec.Code != http.StatusOK || rec.Body.String() != want {
+			t.Errorf("%s answered %d %q, want 200 %q", path, rec.Code, rec.Body, want)
+		}
+	}
+}
+
+// statusWrap embeds a pointer to a Status that a value leaves nil.
+type statusWrap struct {
+	*httpwire.Status[jobAnswer]
+}
+
+// KeepAnswer reads a type that only embeds a Status as a plain answer,
+// calling none of the Status's methods through the nil pointer.
+func TestKeepAnswerReadsAnEmbeddedStatusAsABody(t *testing.T) {
+	kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
+	var ans httpwire.KeptAnswer
+	kf.quick = func(ctx context.Context, _ httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
+		ans, _, _ = httpwire.KeepAnswer(ctx, statusWrap{}, nil)
+		return jobAnswer{}, nil
+	}
+	kf.noCommit = true
+	kf.quickJob(testKey("sw"))
+	if ans.Status != http.StatusOK || ans.Code != "" {
+		t.Errorf("KeepAnswer kept %d %q, want the plain 200 answer", ans.Status, ans.Code)
+	}
+}
 
 // TestAStartRowsJobRunningIs409 holds a start row's job_running to 409
 // (app-api-layer.md 1.1).

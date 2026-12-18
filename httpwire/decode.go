@@ -544,7 +544,7 @@ func reachable(t reflect.Type) reflect.Type {
 		return nil
 	}
 	t = deref(t)
-	if elem, ok := nullElem(t); ok {
+	if elem, ok := nullElem(t, SideRead); ok {
 		return reachable(elem)
 	}
 	if t.Kind() == reflect.Interface || codecsOf(t).Read == CodecJSON {
@@ -761,7 +761,7 @@ func (w *boundWalk) value(t reflect.Type, path string) {
 		return
 	}
 	t = deref(t)
-	if elem, ok := nullElem(t); ok {
+	if elem, ok := nullElem(t, w.side); ok {
 		if kind == 'n' {
 			w.skip()
 		} else {
@@ -1201,8 +1201,9 @@ func (w *boundWalk) quoted(f jsonMember, at string) {
 	w.within(text, func() { w.value(f.t, at) })
 }
 
+// isNull reports whether a request reads t as a Null.
 func isNull(t reflect.Type) bool {
-	_, ok := nullElem(t)
+	_, ok := nullElem(t, SideRead)
 	return ok
 }
 

@@ -2,6 +2,7 @@ package httpwire_test
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,12 +11,14 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -212,9 +215,10 @@ func TestAFlushAnswersTheCapAsAWriteDoes(t *testing.T) {
 }
 
 // Every 413 httpwire answers on HTTP/1.x carries Connection: close (RFC
-// 9110 section 15.5.14), at each stage that answers one, from a producer's
-// own write and outside an API; HTTP/2 has no connection field, and a 415
-// sends none.
+// 9110 section 15.5.14): an upload declared or read past its cap, a
+// producer's own 413, a JSON body past MaxBody, a JSON handler's own 413
+// and a 413 written outside an API. HTTP/2 has no connection field, and a
+// 415 sends none.
 func TestEvery413ClosesAnHTTP1Connection(t *testing.T) {
 	readsAll := func(_ http.ResponseWriter, r *http.Request) { _, _ = io.Copy(io.Discard, r.Body) }
 	upload := func(t *testing.T, r *http.Request) *httptest.ResponseRecorder {
@@ -249,6 +253,13 @@ func TestEvery413ClosesAnHTTP1Connection(t *testing.T) {
 		"a JSON body past MaxBody": {func(t *testing.T) *httptest.ResponseRecorder {
 			return serve(newDecodeAPI(t, decodeDoc(t)).api, http.MethodPost, "/api/items/put", strings.Repeat(" ", 513))
 		}, http.StatusRequestEntityTooLarge, true},
+		"a JSON handler's own 413": {func(t *testing.T) *httptest.ResponseRecorder {
+			rec := answer(tooLargeNoteAPI(t), request(http.MethodPost, "/api/notes/check", `{"kind":"x"}`))
+			if code := codeOf(t, rec); code != "note_too_large" {
+				t.Errorf("answered %q, want the handler's note_too_large", code)
+			}
+			return rec
+		}, http.StatusRequestEntityTooLarge, true},
 		"a refusal of another status": {func(t *testing.T) *httptest.ResponseRecorder {
 			return upload(t, textUpload)
 		}, http.StatusUnsupportedMediaType, false},
@@ -279,6 +290,48 @@ func TestEvery413ClosesAnHTTP1Connection(t *testing.T) {
 				t.Errorf("answered %d with Connection %q, want %d with %q", res.StatusCode, got, tc.status, want)
 			}
 		})
+	}
+}
+
+// tooLargeNoteAPI serves notes.check, whose JSON handler answers its own
+// 413, note_too_large.
+func tooLargeNoteAPI(t *testing.T) http.Handler {
+	t.Helper()
+	c := newCase(t)
+	c.tb.Catalog = fixtureCatalog(t, map[errcode.Code]httpwire.Spec{"note_too_large": {Status: http.StatusRequestEntityTooLarge, Remediation: "Send a smaller note."}})
+	c.tb.Endpoints = append(c.tb.Endpoints, httpwire.Endpoint{
+		Name: "notes.check", Method: http.MethodPost, Path: "/notes/check", Summary: "Check a note", Description: "Checks a note.",
+		Request: reflect.TypeFor[startRequest](), Response: reflect.TypeFor[job](), Codes: []errcode.Code{"note_too_large"}, Access: public,
+	})
+	c.extra = append(c.extra, httpwire.Bind("notes.check", func(context.Context, httpwire.Call[noP, noQ, startRequest, noH]) (job, error) {
+		return job{}, &httpwire.Error{Code: "note_too_large", Message: "the note is too large"}
+	}))
+	return c.mustBuild(t)
+}
+
+// A Keyed row's own 413 is kept and replayed as any kept refusal is, and
+// both sends close an HTTP/1.x connection: the run that settles it and the
+// resend that replays it, with one body and one run.
+func TestAKeptOwn413ClosesOnEverySend(t *testing.T) {
+	kf := newKeyed(t, httpwire.IdempotencyOptions{}, func(tb *httpwire.Table) {
+		tb.Catalog = fixtureCatalog(t, keyedSpecs, map[errcode.Code]httpwire.Spec{"job_too_large": {Status: http.StatusRequestEntityTooLarge, Remediation: "Send a smaller job.", NoEffect: true}})
+		quick := row(tb, "jobs.quick")
+		quick.Codes = append(slices.Clip(quick.Codes), "job_too_large")
+	})
+	kf.quick = func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
+		return jobAnswer{}, &httpwire.Error{Code: "job_too_large", Message: "the job is too large"}
+	}
+	first := kf.quickJob(testKey("413"))
+	again := kf.quickJob(testKey("413"))
+	for name, rec := range map[string]*httptest.ResponseRecorder{"the run": first, "the resend": again} {
+		res := rec.Result()
+		_ = res.Body.Close()
+		if got := res.Header.Values("Connection"); res.StatusCode != http.StatusRequestEntityTooLarge || !slices.Equal(got, []string{"close"}) {
+			t.Errorf("%s answered %d with Connection %q, want 413 with close", name, res.StatusCode, got)
+		}
+	}
+	if codeOf(t, first) != "job_too_large" || again.Body.String() != first.Body.String() || kf.runsOf("jobs.quick") != 1 {
+		t.Errorf("the resend answered %q after %d runs, want %q replayed after 1", again.Body, kf.runsOf("jobs.quick"), first.Body)
 	}
 }
 
@@ -333,7 +386,16 @@ func TestA413LeavesWhileTheBodyIsOpen(t *testing.T) {
 			}
 			var once sync.Once
 			release := func() { once.Do(func() { close(done) }) }
-			t.Cleanup(func() { release(); _ = conn.Close() })
+			// A failing run frees the producer and the socket before it closes
+			// the answer's body, whose close may wait on both.
+			var resp *http.Response
+			t.Cleanup(func() {
+				release()
+				_ = conn.Close()
+				if resp != nil {
+					_ = resp.Body.Close()
+				}
+			})
 			fields := http.Header{}
 			if tc.session {
 				fields = wireRequest(t, srv, http.MethodPost, tc.path).Header
@@ -350,11 +412,10 @@ func TestA413LeavesWhileTheBodyIsOpen(t *testing.T) {
 			if err := conn.SetReadDeadline(time.Now().Add(20 * time.Second)); err != nil {
 				t.Fatal(err)
 			}
-			resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+			resp, err = http.ReadResponse(bufio.NewReader(conn), nil)
 			if err != nil {
 				t.Fatalf("no answer while the body is open: %v", err)
 			}
-			defer resp.Body.Close()
 			var env httpwire.Envelope
 			if err := json.NewDecoder(resp.Body).Decode(&env); err != nil {
 				t.Fatalf("the %d answer's envelope: %v", resp.StatusCode, err)

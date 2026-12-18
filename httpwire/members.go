@@ -505,11 +505,30 @@ func holdsInterface(t reflect.Type) bool {
 	return false
 }
 
+// codecOwner is the type that declares the method encoding/json carries t
+// with on side, the first of jsonWrites or jsonReads that t or a pointer
+// to it has, as ClassifyJSON picks it, and whether every embedding down to
+// it is a value; nil when t has none.
+func codecOwner(t reflect.Type, side Side) (owner reflect.Type, value bool) {
+	order := jsonWrites
+	if side == SideRead {
+		order = jsonReads
+	}
+	has := methodsOf(t)
+	for _, mc := range order {
+		if v, p := has(mc.m); v || p {
+			return declarer(t, string(mc.m))
+		}
+	}
+	return nil, false
+}
+
 // methodsOf reports whether t's value, and a pointer to it, has a method.
 func methodsOf(t reflect.Type) func(m JSONMethod) (onValue, onPointer bool) {
 	return func(m JSONMethod) (onValue, onPointer bool) {
 		i := jsonMethodTypes[m]
-		return t.Implements(i), reflect.PointerTo(t).Implements(i)
+		onValue = t.Implements(i)
+		return onValue, onValue || reflect.PointerTo(t).Implements(i)
 	}
 }
 
