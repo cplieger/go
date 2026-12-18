@@ -24,6 +24,11 @@ var (
 	errLiveServer = errors.New("ownersock: a server is already listening on the socket path")
 )
 
+// errOverflowPeer refuses a peer whose uid is the kernel's overflow uid, the
+// number user_namespaces(7) gives every uid with no mapping in this user
+// namespace, so a peer of that uid cannot be told from an unmapped one.
+var errOverflowPeer = errors.New("ownersock: the peer's uid is the kernel's overflow uid, which every unmapped uid also reads as")
+
 // maxPathLen is the longest socket path that binds: unix(7) gives sun_path
 // 108 bytes, and a pathname socket's path is NUL-terminated inside it.
 const maxPathLen = 107
@@ -54,21 +59,22 @@ type Config struct {
 
 // Test seams, read by each Listen or Client.
 var (
-	peerUID    = socketPeerUID
-	now        = time.Now
-	probeDial  = (&net.Dialer{}).DialContext
-	clientDial = (&net.Dialer{}).DialContext
-	chmod      = os.Chmod
+	peerUID       = socketPeerUID
+	serverPeerUID = socketPeerUID
+	now           = time.Now
+	probeDial     = (&net.Dialer{}).DialContext
+	clientDial    = (&net.Dialer{}).DialUnix
+	chmod         = (*os.Root).Chmod
 )
 
-// Listen creates c.Path's directory at 0700 if missing or proves an existing
-// one private, binds the socket at mode 0600 and returns a listener whose
-// Accept peer-checks every connection; closing it removes the socket. A path
-// over 107 bytes, or not absolute and clean, is refused before the directory
-// is touched. A live socket refuses start, a dead one is replaced and any
-// other file is refused untouched. Starts on one path wait their turn on a
-// filesafe lease on c.Path+".lock", a file that stays after Close. Directory
-// and lock file refusals match filesafe's sentinels with errors.Is.
+// Listen has filesafe.EnsurePrivateDir create c.Path's directory at 0700 or
+// judge an existing one, binds the socket, sets its mode to 0600 and returns a
+// listener whose Accept peer-checks every connection; Close removes the socket.
+// A path over 107 bytes, or not absolute and clean, is refused before the
+// directory is touched. A live socket refuses start, a dead one is replaced
+// and any other file is refused untouched. Starts on one path wait their turn
+// on a filesafe lease on c.Path+".lock", a file that stays after Close.
+// Directory and lock file refusals match filesafe's sentinels with errors.Is.
 func Listen(c Config) (net.Listener, error) {
 	path := c.Path
 	if err := checkPathLen(path); err != nil {
@@ -81,6 +87,13 @@ func Listen(c Config) (net.Listener, error) {
 	if _, err := filesafe.EnsurePrivateDir(dir); err != nil {
 		return nil, newFileError("socket directory", err)
 	}
+	// The chmod below goes through this root, opened before the lease and the
+	// bind, so a swap of the directory's name after the bind cannot redirect it.
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, newOpError("opening the socket's directory", err)
+	}
+	defer root.Close()
 	lease, err := filesafe.AcquireLease(context.Background(), path+".lock")
 	if err != nil {
 		return nil, newFileError("socket lock", err)
@@ -92,10 +105,11 @@ func Listen(c Config) (net.Listener, error) {
 	if err != nil {
 		return nil, err
 	}
-	// The socket is born with the umask's mode; the window before this chmod
-	// reaches no other non-root uid because the directory is already 0700 and
-	// ours, and Accept refuses root like any other uid but the server's.
-	if err := chmod(path, 0o600); err != nil {
+	// The socket is born with the umask's mode and set to 0600 only now, after
+	// the bind. Accept refuses every uid but the server's, so the mode is a
+	// second guard. Through the root, a name swapped since the bind is never
+	// followed out of the directory.
+	if err := chmod(root, filepath.Base(path), 0o600); err != nil {
 		// A listener bound a line earlier has nothing to report on Close.
 		_ = ul.Close()
 		return nil, newOpError("setting the socket's mode", err)
@@ -332,7 +346,10 @@ func (l *listener) warn(uid int, cause error) {
 	args := []any{"uid", uid, "server_uid", l.uid}
 	if cause != nil {
 		reason := slogx.Reason(cause)
-		if reason == "" {
+		switch {
+		case errors.Is(cause, errOverflowPeer):
+			reason = "the peer's uid is the kernel's overflow uid, which every unmapped uid also reads as"
+		case reason == "":
 			reason = "the peer's uid could not be read"
 		}
 		args = append(args, "reason", reason)

@@ -26,6 +26,23 @@ func withPeerUID(t *testing.T, f func(*net.UnixConn) (int, error)) {
 	t.Cleanup(func() { peerUID = old })
 }
 
+// withServerUID makes the Clients the test makes read their server's uid
+// through f. It swaps a package var, so its tests run serially.
+func withServerUID(t *testing.T, f func(*net.UnixConn) (int, error)) {
+	t.Helper()
+	old := serverPeerUID
+	serverPeerUID = f
+	t.Cleanup(func() { serverPeerUID = old })
+}
+
+// trustServer makes the Clients the test makes take their server for the
+// caller's own user, on every OS, so a test of the server's refusal reaches
+// it off Linux too.
+func trustServer(t *testing.T) {
+	t.Helper()
+	withServerUID(t, func(*net.UnixConn) (int, error) { return os.Geteuid(), nil })
+}
+
 type fakeClock struct {
 	mu sync.Mutex
 	t  time.Time
@@ -94,6 +111,7 @@ func TestAccept_refusesAnotherUser(t *testing.T) {
 		}
 		return os.Geteuid(), nil
 	})
+	trustServer(t)
 	logs := &syncBuffer{}
 	_, path := sockPaths(t)
 	s := serve(t, listens(t, path, slog.New(slog.NewTextHandler(logs, nil))))

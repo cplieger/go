@@ -337,3 +337,39 @@ func TestListen_hidesTheUncheckedAccept(t *testing.T) {
 		t.Errorf("Addr() = %q, want %q", got, path)
 	}
 }
+
+// TestListen_chmodStaysInTheDirectory swaps the bound socket's name for a
+// symlink to a file outside the socket's directory before the chmod, as a
+// writer of that directory could. The chmod must not reach the file.
+func TestListen_chmodStaysInTheDirectory(t *testing.T) {
+	dir, path := sockPaths(t)
+	outside := filepath.Join(filepath.Dir(dir), "outside")
+	if err := os.WriteFile(outside, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(outside, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old := chmod
+	chmod = func(root *os.Root, name string, mode os.FileMode) error {
+		if err := os.Remove(path); err != nil {
+			return err
+		}
+		if err := os.Symlink(outside, path); err != nil {
+			return err
+		}
+		return old(root, name, mode)
+	}
+	t.Cleanup(func() { chmod = old })
+	if ln, err := Listen(Config{Path: path}); err == nil {
+		_ = ln.Close()
+		t.Error("Listen succeeded with the socket's name swapped for a symlink out of its directory, want the chmod refused")
+	}
+	fi, err := os.Stat(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0o644 {
+		t.Errorf("the outside file's mode is %v, want 0644 untouched", fi.Mode().Perm())
+	}
+}

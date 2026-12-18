@@ -17,3 +17,10 @@ func TestAccept_refusesEveryConnectionOffLinux(t *testing.T) {
 		t.Errorf("%d requests reached the handler, want 0", n)
 	}
 }
+
+func TestClient_refusesEveryServerOffLinux(t *testing.T) {
+	_, path := sockPaths(t)
+	got := planted(t, path)
+	_, err := get(t, path)
+	wantServerRefused(t, err, errPeerCredLinuxOnly, got)
+}
