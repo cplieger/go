@@ -2,6 +2,7 @@ package httpserver_test
 
 import (
 	"encoding"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -158,6 +159,12 @@ func typeErrorField(err error) string {
 	return ""
 }
 
+// holdsMarker reports s holding MARKER as sent or as %x and %X write it.
+func holdsMarker(s string) bool {
+	h := hex.EncodeToString([]byte("MARKER"))
+	return strings.Contains(s, "MARKER") || strings.Contains(s, h) || strings.Contains(s, strings.ToUpper(h))
+}
+
 // The error's text is httpserver's fixed text and the offset, so a value
 // the type refuses, which its own error can quote, never reaches a log line.
 func TestDecodeJSONInto_refusalTextHoldsNoBodyByte(t *testing.T) {
@@ -175,9 +182,9 @@ func TestDecodeJSONInto_refusalTextHoldsNoBodyByte(t *testing.T) {
 	if inner := errors.Unwrap(value); held == nil || inner == nil || !strings.Contains(inner.Error(), "MARKER") {
 		t.Fatalf("DecodeJSONInto = %v, want a refusal holding the method's MARKER error", value)
 	}
-	for _, format := range []string{"%s", "%v", "%+v", "%#v", "%q", "%d", "%t"} {
+	for _, format := range []string{"%v", "%+v", "%#v", "%s", "%q", "%d", "%x", "%X", "%t"} {
 		for _, v := range []any{err, value, *held, struct{ e httpserver.DecodeRefusalError }{*held}} {
-			if text := fmt.Sprintf(format, v); strings.Contains(text, "MARKER") {
+			if text := fmt.Sprintf(format, v); holdsMarker(text) {
 				t.Errorf("Sprintf(%q, %T) = %q, carries the refused value", format, v, text)
 			}
 		}
@@ -191,6 +198,20 @@ func TestDecodeJSONInto_refusalTextHoldsNoBodyByte(t *testing.T) {
 	}
 	if text, want := placed.Error(), "httpserver: request body holds a value its Go type refuses at byte 9"; text != want {
 		t.Errorf("Error() = %q, want %q", text, want)
+	}
+}
+
+func TestDecodeRefusalError_zeroIsNoRefusal(t *testing.T) {
+	t.Parallel()
+	var re httpserver.DecodeRefusalError
+	if got, want := re.Error(), "httpserver: no decode refusal"; got != want {
+		t.Errorf("Error() = %q, want %q", got, want)
+	}
+	if got := re.Offset(); got != -1 {
+		t.Errorf("Offset() = %d, want -1", got)
+	}
+	if re.Reason() != 0 || re.Unwrap() != nil {
+		t.Errorf("Reason(), Unwrap() = %v, %v, want 0, nil", re.Reason(), re.Unwrap())
 	}
 }
 

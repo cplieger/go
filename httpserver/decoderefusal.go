@@ -60,6 +60,7 @@ func (r DecodeRefusalReason) String() string {
 }
 
 var decodeRefusalText = [...]string{
+	0:                    "httpserver: no decode refusal",
 	DecodeMalformed:      "httpserver: request body is not JSON",
 	DecodeInvalidText:    "httpserver: request body holds a string that is not Unicode text",
 	DecodeRepeatedMember: "httpserver: request body names an object member twice",
@@ -85,13 +86,18 @@ func (e *DecodeRefusalError) Reason() DecodeRefusalReason { return e.reason }
 
 // Offset is a byte offset into the body as it was sent, or -1 where the
 // refusal has none: a value its Go type refuses that the decoder did not
-// place, and DecodeNoDestination.
-func (e *DecodeRefusalError) Offset() int { return e.offset }
+// place, DecodeNoDestination and the zero DecodeRefusalError.
+func (e *DecodeRefusalError) Offset() int {
+	if e.reason == 0 {
+		return -1
+	}
+	return e.offset
+}
 
 // Error is the reason's fixed text, followed by the byte offset where there
 // is one.
 func (e *DecodeRefusalError) Error() string {
-	if e.offset < 0 {
+	if e.Offset() < 0 {
 		return decodeRefusalText[e.reason]
 	}
 	return decodeRefusalText[e.reason] + " at byte " + strconv.Itoa(e.offset)
