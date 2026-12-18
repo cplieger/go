@@ -73,6 +73,7 @@ func owner() *httpwire.Owner {
 			"ErrNotCancellable": scheduler.ErrNotCancellable, "ErrCommitting": scheduler.ErrCommitting,
 			"ErrUnknownLine": scheduler.ErrUnknownLine, "ErrStoreUnavailable": scheduler.ErrStoreUnavailable,
 			"ErrKeyMismatch": scheduler.ErrKeyMismatch, "ErrCursorInvalid": scheduler.ErrCursorInvalid,
+			"ErrGroupSurvived": scheduler.ErrGroupSurvived,
 		},
 		Types: map[string]reflect.Type{
 			"CoveredError": reflect.TypeFor[*scheduler.CoveredError](),
@@ -88,6 +89,7 @@ func owner() *httpwire.Owner {
 			"ErrProposed":      "Run.Propose's, inside a job's Run",
 			"ErrRecent":        "answered through *RecentError, whose Until gives the Retry-After",
 			"ErrKeyMismatch":   "the start rows are unkeyed, so no start reuses a key",
+			"ErrGroupSurvived": "Command.Wait's, inside a job's Run",
 		},
 		Through: map[string]string{
 			"CoveredError": "Run.Yield's, matched as ErrCovered",

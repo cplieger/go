@@ -213,14 +213,13 @@ var libraryDelays = map[errcode.Code]time.Duration{
 var libraryDetails = map[errcode.Code]reflect.Type{CodeActionUnresolved: reflect.TypeFor[ActionUnresolved]()}
 
 // serverPreLookup classifies every code of httpserver.CodeSpecs: true for
-// a chain code httpserver flags NoEffect, which answers before a handler
-// runs; false for a code a handler or a writer after it answers
+// a code httpserver flags NoEffect that only its chain answers, before a
+// handler runs; false for a code a handler or a writer after it answers
 // (recovery's internal_error, RouteTimeout's timeout, DecodeBody's
-// bad_request, the SPA handler's own codes) and for a chain code without
-// NoEffect (not_found, method_not_allowed, host_not_allowed,
-// loopback_only), since PreLookup says nothing ran.
+// bad_request, and the SPA handler's codes, not_found and
+// method_not_allowed among them), since PreLookup says nothing ran.
 var serverPreLookup = map[errcode.Code]bool{
-	CodeCrossOriginRefused: true, CodeHostNotAllowed: false, CodeLoopbackOnly: false, CodeMethodNotAllowed: false,
+	CodeCrossOriginRefused: true, CodeHostNotAllowed: true, CodeLoopbackOnly: true, CodeMethodNotAllowed: false,
 	CodeNotFound: false, CodeRateLimited: true, CodeTooManyAuthFailures: true,
 	CodeBadRequest: false, CodeInternalError: false, CodePreconditionFailed: false, CodeTimeout: false, CodeUIUnbuilt: false,
 	CodeAuthHTTPSRequired: true, CodeForwardedProtoRequired: true, CodeNonCanonicalPath: true,
