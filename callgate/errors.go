@@ -119,22 +119,15 @@ func unmatched(err error) []error {
 	return parts
 }
 
-// children is what err unwraps to, nil entries left out.
+// children is what err unwraps to.
 func children(err error) []error {
-	var kids []error
 	switch u := err.(type) { //nolint:errorlint // the tree's own links, not a match
 	case interface{ Unwrap() error }:
-		kids = []error{u.Unwrap()}
+		return []error{u.Unwrap()}
 	case interface{ Unwrap() []error }:
-		kids = u.Unwrap()
+		return u.Unwrap()
 	}
-	var out []error
-	for _, k := range kids {
-		if k != nil {
-			out = append(out, k)
-		}
-	}
-	return out
+	return nil
 }
 
 // matchesRefusal reports whether errors.Is matches err to a callgate

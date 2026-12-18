@@ -456,6 +456,7 @@ func TestResultError(t *testing.T) {
 		{name: "write_redirect_reread_refused", r: redirectReread, same: redirect, absent: []error{callgate.ErrOutcomeUnknown, callgate.ErrCooldownActive}},
 		{name: "unknown_write_redirect_reduced", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: reduced(redirect)}, same: redirect, absent: []error{callgate.ErrOutcomeUnknown}},
 		{name: "unknown_write_redirect_boxed_with_children", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: boxed{redirect, []error{errBusy}}}, same: redirect, absent: []error{callgate.ErrOutcomeUnknown}},
+		{name: "unknown_held_boxed", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: boxed{held, nil}}, matches: []error{callgate.ErrOutcomeUnknown, callgate.ErrHeld}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/cplieger/go/callgate"
@@ -176,6 +177,29 @@ func TestHiddenCause(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestHiddenCauseUnwrapIsACopy: a reader that rewrites the parts a hidden
+// cause unwrapped to changes nothing the next reader sees.
+func TestHiddenCauseUnwrapIsACopy(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		inner := &callgate.RefusedError{Code: callgate.CodeHeld, Err: errBusy}
+		ws := &writeStore{addErr: fmt.Errorf("store: %w", inner)}
+		g := newGate(t, newStore(), hookFed, func(c *callgate.Config) {
+			c.WriteCap = &callgate.WriteCap{Store: ws, Windows: []callgate.WriteWindow{{Limit: 2, Window: time.Hour}}}
+		})
+		re := refusedAdmit(t, t.Context(), g, knownWrite, "store_unavailable")
+		h, ok := re.Err.(interface{ Unwrap() []error }) //nolint:errorlint // the cause's own links
+		if !ok {
+			t.Fatalf("Err = %T, want a cause that unwraps to its parts", re.Err)
+		}
+		if parts := h.Unwrap(); len(parts) > 0 {
+			parts[0] = callgate.ErrHeld
+		}
+		if errors.Is(re, callgate.ErrHeld) || reaches(re, callgate.ErrHeld) {
+			t.Error("a rewritten copy of the parts reached the hidden ErrHeld")
+		}
+	})
 }
 
 // heldBy is a foreign error whose own Is method matches ErrHeld.
