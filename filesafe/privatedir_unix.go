@@ -104,7 +104,7 @@ func createdPrivateDir(f *os.File, fi os.FileInfo, name string, c *cfg) (Private
 		c.logger.Warn("filesafe: created directory inherited access-control entries; dropped")
 	}
 	if c.owner != nil {
-		if err := f.Chown(c.owner.UID, c.owner.GID); err != nil {
+		if err = f.Chown(c.owner.UID, c.owner.GID); err != nil {
 			return PrivateDirResult{}, err
 		}
 	}
@@ -113,7 +113,7 @@ func createdPrivateDir(f *os.File, fi os.FileInfo, name string, c *cfg) (Private
 		return PrivateDirResult{}, err
 	}
 	if c.owner != nil {
-		if err := ownerErr(now, name, int64(c.owner.UID)); err != nil {
+		if err = ownerErr(now, name, int64(c.owner.UID)); err != nil {
 			return PrivateDirResult{}, err
 		}
 	}
@@ -133,7 +133,7 @@ func createdPrivateDir(f *os.File, fi os.FileInfo, name string, c *cfg) (Private
 // to a non-root owner) and a mode not stored are the reach's to report, not
 // errors; stored is false for the second, dropped reports a changed list.
 func enforcePrivateCreate(f *os.File, want os.FileMode, dir bool) (stored, dropped bool, err error) {
-	dropped, _ = dropInheritedACL(f, dir)
+	dropped = dropInheritedACL(f, dir)
 	stored, err = setDataMode(f, want)
 	return stored, dropped, err
 }

@@ -123,7 +123,7 @@ func EnsurePrivateDirInRoot(root *os.Root, name string, opts ...PrivateDirOption
 	if err != nil {
 		return PrivateDirResult{}, err
 	}
-	if err := c.withOwnerErr(clean); err != nil {
+	if err = c.withOwnerErr(clean); err != nil {
 		return PrivateDirResult{}, err
 	}
 	res, err := ensurePrivateDirInRoot(root, clean, c)

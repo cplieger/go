@@ -9,6 +9,7 @@ import (
 
 type cfg struct {
 	logger         *slog.Logger
+	owner          *DirOwner
 	maxBytes       int64
 	mode           os.FileMode
 	mkdirMode      os.FileMode
@@ -18,7 +19,6 @@ type cfg struct {
 	dataMode       bool
 	recursive      bool
 	repairOwnedDir bool
-	owner          *DirOwner
 	// logNames lets a log line carry the operation's names, set only where
 	// they are relative to a root the caller opened: the absolute-path
 	// family's names are pieces of the caller's own path.

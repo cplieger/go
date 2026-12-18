@@ -279,6 +279,8 @@ func removeTempInRoot(root *os.Root, tmpName string, logger *slog.Logger) {
 type stagedTemp struct {
 	// file is the open temp file (see createTempInRoot for its mode).
 	file *os.File
+	// staged is the temp's reach after WithMode's staging setup.
+	staged *Reach
 	// name is the cleaned final name, relative to root.
 	name string
 	// dest is the destination path a failure reports (WriteError.Name) and a
@@ -288,8 +290,6 @@ type stagedTemp struct {
 	dir string
 	// tmpName is the temp file's name, relative to root.
 	tmpName string
-	// staged is the temp's reach after WithMode's staging setup.
-	staged *Reach
 	// dirSyncFailed records that a directory this write CREATED could not
 	// be fsynced into its own parent.
 	dirSyncFailed bool

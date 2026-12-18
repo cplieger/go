@@ -92,6 +92,11 @@ type ProbeResult struct {
 	// against fs.ErrPermission, fs.ErrNotExist or syscall.ENOSPC works. It is
 	// nil exactly when OK reports true.
 	Err error
+	// Reach is the probe file's reach under WithMode or WithDataMode, read
+	// after its final mode was set, as a write's Result.Reach is: what the
+	// real write would publish. It is nil without either, and when the probe
+	// failed before ProbePhaseChmod finished.
+	Reach *Reach
 	// Dir is the directory that was probed: the cleaned argument for
 	// ProbeWritable, or root.Name() joined with the cleaned relative name for
 	// ProbeWritableInRoot (the Result.Path convention).
@@ -102,11 +107,6 @@ type ProbeResult struct {
 	Name string
 	// Phase is the first phase that failed, or ProbePhaseNone when all passed.
 	Phase ProbePhase
-	// Reach is the probe file's reach under WithMode or WithDataMode, read
-	// after its final mode was set, as a write's Result.Reach is: what the
-	// real write would publish. It is nil without either, and when the probe
-	// failed before ProbePhaseChmod finished.
-	Reach *Reach
 	// Leaked reports whether the probe file is still on disk. It can be true
 	// only alongside ProbePhaseRemove, or alongside ProbePhaseWrite,
 	// ProbePhaseSync or ProbePhaseClose when the follow-up unlink also failed

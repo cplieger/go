@@ -12,7 +12,7 @@ const readsLists = false
 func fileACLReach(*os.File, os.FileInfo, int) (PrincipalClass, bool, error) { return 0, false, nil }
 
 // dropInheritedACL has no list to drop off Linux.
-func dropInheritedACL(*os.File, bool) (bool, error) { return false, nil }
+func dropInheritedACL(*os.File, bool) bool { return false }
 
 // modesEnforced has no portable filesystem query off Linux, so the mode
 // bits are taken as stored.

@@ -232,9 +232,8 @@ func TestDropInheritedACL(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f, _ := openFileAt(t, 0o600)
 			sets, removed := fakeXattrs(t, serveMany(tc.lists))
-			dropped, err := dropInheritedACL(f, tc.dir)
-			if err != nil || dropped != tc.wantDropped {
-				t.Fatalf("dropInheritedACL = %v, %v; want %v, nil", dropped, err, tc.wantDropped)
+			if dropped := dropInheritedACL(f, tc.dir); dropped != tc.wantDropped {
+				t.Fatalf("dropInheritedACL = %v, want %v", dropped, tc.wantDropped)
 			}
 			if got := sets[xattrNFS4XDR]; string(got) != string(tc.wantSet) {
 				t.Errorf("wrote %x, want %x", got, tc.wantSet)
@@ -246,7 +245,9 @@ func TestDropInheritedACL(t *testing.T) {
 	}
 }
 
-func TestDropInheritedACL_RefusesAListItCannotRewrite(t *testing.T) {
+// A list the drop cannot read, decode or rewrite is left as it is, and the
+// drop reports no change: the reach reports what that list grants.
+func TestDropInheritedACL_LeavesAListItCannotRewrite(t *testing.T) {
 	tests := map[string]func(int, string, []byte) (int, error){
 		"an undecodable XDR list": serveMany(map[string][]byte{xattrNFS4XDR: []byte("not an acl")}),
 		"a string-principal list": serveMany(map[string][]byte{xattrNFS4ACL: []byte("string principals")}),
@@ -255,8 +256,8 @@ func TestDropInheritedACL_RefusesAListItCannotRewrite(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f, _ := openFileAt(t, 0o600)
 			sets, _ := fakeXattrs(t, read)
-			if _, err := dropInheritedACL(f, false); !errors.Is(err, errACLUnreadable) {
-				t.Errorf("dropInheritedACL = %v, want errACLUnreadable", err)
+			if dropInheritedACL(f, false) {
+				t.Error("dropInheritedACL = true, want false")
 			}
 			if len(sets) != 0 {
 				t.Errorf("wrote %v, want nothing written", sets)
@@ -267,8 +268,8 @@ func TestDropInheritedACL_RefusesAListItCannotRewrite(t *testing.T) {
 		f, _ := openFileAt(t, 0o600)
 		fakeXattrs(t, serveMany(map[string][]byte{xattrNFS4XDR: buildNFS4List(zfsOwnerFull, strangerInherited, zfsGroupTrivial, zfsEveryoneTrivial)}))
 		fsetxattrFn = func(int, string, []byte) error { return syscall.EPERM }
-		if _, err := dropInheritedACL(f, false); !errors.Is(err, syscall.EPERM) {
-			t.Errorf("dropInheritedACL = %v, want EPERM", err)
+		if dropInheritedACL(f, false) {
+			t.Error("dropInheritedACL after a refused write = true, want false")
 		}
 	})
 }
