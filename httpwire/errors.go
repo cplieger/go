@@ -73,8 +73,9 @@ type Error struct {
 	// refuses, or whose code is neither one of FieldCodes nor a code of the
 	// row's union, answers internal_error. At most 100 are written.
 	Fields []errcode.Field
-	// RetryAfter is the wait before a retry, written as Retry-After; a code
-	// whose Spec has a RetryAfter is written with that one instead.
+	// RetryAfter is the wait before a retry, written as Retry-After and
+	// retry_after_ms; with none, or a negative one, which is logged, the
+	// answer carries its code's default wait (Spec.RetryAfter).
 	RetryAfter time.Duration
 }
 

@@ -45,11 +45,13 @@ type PersonGuard interface {
 	Person(ctx context.Context, action string) error
 }
 
-// RefusalAuditor is the optional part of a Guard that records a 401 or 403
-// the guard did not decide itself: the app's own answer about the caller.
-// The binder selects by status alone, so an app answers another service's
+// RefusalAuditor is the optional part of a Guard that records a 403 the
+// guard did not decide itself: the app's own answer about the caller. A
+// 401 is Admit's alone: one written through the catalog after admission
+// is refused.
+// The binder selects by status, so an app answers another service's
 // refusal with a code of another status. It calls Refused once,
-// synchronously, just before it sends an answer of status 401 or 403
+// synchronously, just before it sends an answer of status 403
 // carrying the code of the *Error the catalog wrote, for every such answer
 // after admission that neither Admit nor PersonGuard.Person returned: a
 // binding's own *Error, such as a job another caller owns, a hold's, and

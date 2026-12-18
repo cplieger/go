@@ -25,11 +25,8 @@ func storeOwner() *httpwire.Owner {
 	}
 }
 
-// A code is retryable exactly when its catalog entry has a delay, and every
-// writer writes that delay, replacing the Error's own; a code without one
-// keeps the Error's. The fixed delays: store_unavailable and
-// accounts_unavailable 5 s, idempotency_store_full a minute, and the
-// keyless sealer's 503 5 s.
+// Every writer writes an Error's own positive wait, else its code's
+// catalog default; a code without one carries the Error's alone.
 func TestWriteErrorRetryDelay(t *testing.T) {
 	c := newCatalog(t)
 	for _, tc := range []struct {
@@ -43,7 +40,11 @@ func TestWriteErrorRetryDelay(t *testing.T) {
 		{"accounts_unavailable carries 5 s", "accounts_unavailable", 0, "5", 5000},
 		{"idempotency_store_full carries a minute", "idempotency_store_full", 0, "60", 60000},
 		{"sealing_key_unavailable carries 5 s", "sealing_key_unavailable", 0, "5", 5000},
-		{"an Error's own delay on a delayed code is replaced", "store_unavailable", 30 * time.Second, "5", 5000},
+		{"held_limit carries a second", "held_limit", 0, "1", 1000},
+		{"rate_limited carries a second", "rate_limited", 0, "1", 1000},
+		{"too_many_auth_failures carries a minute", "too_many_auth_failures", 0, "60", 60000},
+		{"an Error's own wait takes the default's place", "store_unavailable", 30 * time.Second, "30", 30000},
+		{"an Error's own wait on a 429", "rate_limited", 3 * time.Second, "3", 3000},
 		{"idempotency_in_flight keeps the Error's", "idempotency_in_flight", 1500 * time.Millisecond, "2", 1500},
 		{"httpserver's timeout carries none", "timeout", 0, "", 0},
 	} {
@@ -104,14 +105,16 @@ func TestStoreCodesReachTheWireWithTheirDelay(t *testing.T) {
 	})
 }
 
-// A Spec's delay marks an app's or library's own 503 retryable, written by
-// every writer in place of an Error's own; a NoEffect 503 without one is
-// not retryable and keeps its writer's.
+// A Spec's default wait marks an app's or library's own NoEffect 503
+// retryable and gives its 429 a wait, written by every writer when the
+// Error gives none; a NoEffect 503 without one is not retryable and keeps
+// its writer's.
 func TestSpecRetryDelay(t *testing.T) {
 	c := newCatalog(t, map[errcode.Code]httpwire.Spec{
 		"queue_down":        {Status: http.StatusServiceUnavailable, Remediation: "Wait for the queue to open, then retry.", NoEffect: true, RetryAfter: 10 * time.Second},
 		"not_set_up":        {Status: http.StatusServiceUnavailable, Remediation: "Set the media root in Settings.", NoEffect: true},
 		"store_unavailable": {Status: http.StatusServiceUnavailable, Remediation: "Wait for the notes file to open, then retry.", NoEffect: true},
+		"queue_full":        {Status: http.StatusTooManyRequests, Remediation: "Wait for the queue to drain, then retry.", NoEffect: true, RetryAfter: 2 * time.Second},
 	})
 	for _, tc := range []struct {
 		name   string
@@ -121,7 +124,9 @@ func TestSpecRetryDelay(t *testing.T) {
 		ms     int64
 	}{
 		{"a library code's delay", "queue_down", 0, "10", 10000},
-		{"a library code's delay replaces the Error's", "queue_down", 3 * time.Second, "10", 10000},
+		{"the Error's wait replaces a library code's default", "queue_down", 3 * time.Second, "3", 3000},
+		{"a library 429's default", "queue_full", 0, "2", 2000},
+		{"the Error's wait replaces a library 429's default", "queue_full", 7 * time.Second, "7", 7000},
 		{"a 503 without a delay carries none", "not_set_up", 0, "", 0},
 		{"a 503 without a delay keeps its writer's", "not_set_up", 3 * time.Second, "3", 3000},
 		{"new words on a built-in code keep its delay", "store_unavailable", 0, "5", 5000},
@@ -133,27 +138,37 @@ func TestSpecRetryDelay(t *testing.T) {
 			}
 		})
 	}
-	t.Run("a handler's answer carries the delay", func(t *testing.T) {
-		c := newCase(t)
-		c.tb.Catalog = fixtureCatalog(t, map[errcode.Code]httpwire.Spec{"jobs_down": {Status: http.StatusServiceUnavailable, Remediation: "Retry later.", NoEffect: true, RetryAfter: 10 * time.Second}})
-		row(c.tb, "job.get").Owners = append(row(c.tb, "job.get").Owners, &httpwire.Owner{
-			Name: "runner", Sentinels: map[string]error{"ErrJobsDown": errJobsDown},
-			Codes: []httpwire.OwnerCode{{Err: errJobsDown, Code: "jobs_down"}},
+	for name, tc := range map[string]struct {
+		given  time.Duration
+		header string
+		ms     int64
+	}{
+		"a handler's answer carries the default": {0, "10", 10000},
+		"a handler's own wait wins":              {time.Second, "1", 1000},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newCase(t)
+			c.tb.Catalog = fixtureCatalog(t, map[errcode.Code]httpwire.Spec{"jobs_down": {Status: http.StatusServiceUnavailable, Remediation: "Retry later.", NoEffect: true, RetryAfter: 10 * time.Second}})
+			row(c.tb, "job.get").Owners = append(row(c.tb, "job.get").Owners, &httpwire.Owner{
+				Name: "runner", Sentinels: map[string]error{"ErrJobsDown": errJobsDown},
+				Codes: []httpwire.OwnerCode{{Err: errJobsDown, Code: "jobs_down"}},
+			})
+			c.binds["job.get"] = httpwire.Bind("job.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
+				return job{}, &httpwire.Error{Code: "jobs_down", Message: "down", RetryAfter: tc.given}
+			})
+			rec := serve(c.mustBuild(t), http.MethodGet, "/api/jobs/abc", "")
+			if env := envelopeOf(t, rec); env.Code != "jobs_down" || env.RetryAfterMS != tc.ms || rec.Header().Get("Retry-After") != tc.header {
+				t.Errorf("answer %d %s retry_after_ms %d Retry-After %q; want jobs_down, %d and %s", rec.Code, env.Code, env.RetryAfterMS, rec.Header().Get("Retry-After"), tc.ms, tc.header)
+			}
 		})
-		c.binds["job.get"] = httpwire.Bind("job.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
-			return job{}, &httpwire.Error{Code: "jobs_down", Message: "down", RetryAfter: time.Second}
-		})
-		rec := serve(c.mustBuild(t), http.MethodGet, "/api/jobs/abc", "")
-		if env := envelopeOf(t, rec); env.Code != "jobs_down" || env.RetryAfterMS != 10000 || rec.Header().Get("Retry-After") != "10" {
-			t.Errorf("answer %d %s retry_after_ms %d Retry-After %q; want jobs_down, 10000 and 10", rec.Code, env.Code, env.RetryAfterMS, rec.Header().Get("Retry-After"))
-		}
-	})
+	}
 }
 
-// NewCatalog refuses a delay where it would not make a code retryable as
-// the wire reads one: on a code that is not a NoEffect 503, under a
-// second, or on httpwire's or httpserver's own codes, whose delays are
-// fixed (RFC 9110 section 10.2.3: Retry-After counts whole seconds).
+// NewCatalog refuses a default wait where the wire reads none: on a code
+// that is neither a 429 nor a NoEffect 503, under a second, or on
+// httpwire's or httpserver's own codes, whose defaults are fixed (RFC 9110
+// section 10.2.3: Retry-After counts whole seconds); and it refuses an
+// app's 429 without one.
 func TestNewCatalogRefusesADelay(t *testing.T) {
 	good := httpwire.Spec{Status: http.StatusServiceUnavailable, Remediation: "Retry later.", NoEffect: true, RetryAfter: 10 * time.Second}
 	with := func(f func(*httpwire.Spec)) httpwire.Spec {
@@ -166,12 +181,13 @@ func TestNewCatalogRefusesADelay(t *testing.T) {
 		code errcode.Code
 		spec httpwire.Spec
 	}{
-		{"not a 503", "queue_full", with(func(s *httpwire.Spec) { s.Status = http.StatusTooManyRequests })},
+		{"a 409", "queue_held", with(func(s *httpwire.Spec) { s.Status = http.StatusConflict })},
+		{"a 429 with none", "queue_full", httpwire.Spec{Status: http.StatusTooManyRequests, Remediation: "Retry later.", NoEffect: true}},
 		{"not NoEffect", "queue_down", with(func(s *httpwire.Spec) { s.NoEffect = false })},
 		{"under a second", "queue_down", with(func(s *httpwire.Spec) { s.RetryAfter = 999 * time.Millisecond })},
 		{"negative", "queue_down", with(func(s *httpwire.Spec) { s.RetryAfter = -time.Second })},
 		{"httpwire's own code", "store_unavailable", with(func(s *httpwire.Spec) { s.Remediation = "Wait." })},
-		{"httpserver's own code", "timeout", httpwire.Spec{Status: http.StatusServiceUnavailable, Remediation: "Retry later.", RetryAfter: 10 * time.Second}},
+		{"httpserver's own code", "rate_limited", httpwire.Spec{Status: http.StatusTooManyRequests, Remediation: "Retry later.", NoEffect: true, PreLookup: true, RetryAfter: 10 * time.Second}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, err := httpwire.NewCatalog(map[errcode.Code]httpwire.Spec{tc.code: tc.spec})

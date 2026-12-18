@@ -5660,11 +5660,15 @@
             }
           },
           "answer": {
-            "kind": "refuse",
-            "code": "rate_limited",
+            "kind": "raw",
+            "status": 429,
             "headers": {
-              "Retry-After": "3"
-            }
+              "Content-Type": "application/json",
+              "Retry-After": "3",
+              "Wire-Version": "0123456789abcdef",
+              "X-Request-Id": "req-1"
+            },
+            "body": "{\"code\":\"rate_limited\",\"message\":\"rate limited\",\"remediation\":\"Wait for the Retry-After delay, then retry.\",\"request_id\":\"req-1\"}"
           }
         }
       ],
@@ -5704,11 +5708,15 @@
             }
           },
           "answer": {
-            "kind": "refuse",
-            "code": "rate_limited",
+            "kind": "raw",
+            "status": 429,
             "headers": {
-              "Retry-After": "Sun, 06 Nov 1994 08:49:37 GMT"
-            }
+              "Content-Type": "application/json",
+              "Retry-After": "Sun, 06 Nov 1994 08:49:37 GMT",
+              "Wire-Version": "0123456789abcdef",
+              "X-Request-Id": "req-1"
+            },
+            "body": "{\"code\":\"rate_limited\",\"message\":\"rate limited\",\"remediation\":\"Wait for the Retry-After delay, then retry.\",\"request_id\":\"req-1\"}"
           }
         }
       ],
@@ -5748,11 +5756,15 @@
             }
           },
           "answer": {
-            "kind": "refuse",
-            "code": "rate_limited",
+            "kind": "raw",
+            "status": 429,
             "headers": {
-              "Retry-After": "soon"
-            }
+              "Content-Type": "application/json",
+              "Retry-After": "soon",
+              "Wire-Version": "0123456789abcdef",
+              "X-Request-Id": "req-1"
+            },
+            "body": "{\"code\":\"rate_limited\",\"message\":\"rate limited\",\"remediation\":\"Wait for the Retry-After delay, then retry.\",\"request_id\":\"req-1\"}"
           }
         }
       ],
@@ -6275,7 +6287,8 @@
         "status": 429,
         "code": "rate_limited",
         "noEffect": true,
-        "preLookup": true
+        "preLookup": true,
+        "retryAfterMs": 1000
       },
       "hint": null
     },

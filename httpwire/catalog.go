@@ -208,11 +208,11 @@ var preLookupCodes = []errcode.Code{
 	CodeBadBody, CodeBodyTooLarge, CodeInternalNotRun, CodeIdempotencyStoreFull, CodeSealingKeyUnavailable, CodeHTTP11Required,
 }
 
-// libraryDelays are the fixed waits of httpwire's retryable 503s: a store
-// or the sealing key reopening takes seconds, and a keyed request's slot
-// frees as an earlier one ends, within a run's budget.
+// libraryDelays are the default waits of the built-in retryable 503s and
+// 429s.
 var libraryDelays = map[errcode.Code]time.Duration{
 	CodeStoreUnavailable: 5 * time.Second, CodeAccountsUnavailable: 5 * time.Second, CodeSealingKeyUnavailable: 5 * time.Second, CodeIdempotencyStoreFull: time.Minute,
+	CodeHeldLimit: time.Second, CodeRateLimited: time.Second, CodeTooManyAuthFailures: time.Minute,
 }
 
 // libraryDetails are the detail types of httpwire's codes that carry one.
@@ -224,14 +224,14 @@ var libraryDetails = map[errcode.Code]reflect.Type{CodeActionUnresolved: reflect
 var preRouteCodes = httpserver.PreRouteCodes()
 
 // serverPreLookup classifies every code of httpserver.CodeSpecs but
-// preRouteCodes, the codes no default gate writes: true for a code
-// httpserver flags NoEffect, which an optional writer in front of the
-// handler answers before it runs (a rate limit's); false for a code a
-// handler or a writer after it answers (recovery's internal_error,
-// RouteTimeout's timeout, DecodeBody's bad_request, the SPA handler's own
-// codes), for not_found, a chain code a handler also answers, and for
-// method_not_allowed, the chain code without NoEffect, since PreLookup says
-// nothing ran. everyRowUnion holds internal_error, not_found and
+// preRouteCodes, the codes no default gate writes, by where it is
+// answered: true for a code an optional writer in front of the handler
+// answers before it runs (a rate limit's); false for a code a handler or a
+// writer after it answers (recovery's internal_error, RouteTimeout's
+// timeout, DecodeBody's bad_request, the SPA handler's own codes), for
+// not_found, a chain code a handler also answers, and for
+// method_not_allowed, which httpserver publishes without NoEffect: a
+// built-in keeps the flags it was published with. everyRowUnion holds internal_error, not_found and
 // method_not_allowed; a row that meets another, such as a listener-wide
 // rate limit's rate_limited, lists it in its Codes.
 var serverPreLookup = map[errcode.Code]bool{
@@ -241,10 +241,13 @@ var serverPreLookup = map[errcode.Code]bool{
 
 // Spec is one code's catalog entry. PreLookup marks a code answered before
 // the binder reads a Keyed row's idempotency slot, as every code a Guard
-// declares must be; it implies NoEffect. Detail, when set, is the struct type
-// an Error answering the code may carry as its Detail. RetryAfter, when set,
-// makes a NoEffect 503 retryable: every answer of the code carries it as
-// Retry-After and retry_after_ms, in place of the Error's own.
+// declares must be. NoEffect marks a code every path of which leaves the
+// app's state and the caller's retry eligibility unchanged; it is set on
+// its own, a PreLookup code's too. Detail, when set, is the struct type an
+// Error answering the code may carry as its Detail. RetryAfter is the
+// code's default wait, which every 429 has and a NoEffect 503 may have: an
+// answer carries the Error's own positive wait, else this one, as
+// Retry-After and retry_after_ms.
 type Spec struct {
 	Detail      reflect.Type
 	Remediation string
@@ -269,10 +272,10 @@ type Catalog struct {
 // library's and the app's own), each giving codes and new words or a detail
 // type for a built-in one. It refuses, all in one error, a code two sets
 // give, a code outside the grammar, a status outside 400 to 599, a
-// remediation empty, over 4 KiB or not one line of valid UTF-8, PreLookup
-// without NoEffect, a Detail that is no struct or sits on internal_error, a
-// RetryAfter under a second or off a NoEffect 503, and a built-in code given
-// other flags, status, delay or detail type.
+// remediation empty, over 4 KiB or not one line of valid UTF-8, a Detail
+// that is no struct or sits on internal_error, a RetryAfter under a second
+// or off a 429 and a NoEffect 503, a 429 of the sets' own with none, and a
+// built-in code given other flags, status, delay or detail type.
 func NewCatalog(sets ...map[errcode.Code]Spec) (*Catalog, error) {
 	c := &Catalog{specs: builtinSpecs(), given: map[errcode.Code]bool{}}
 	var errs []error
@@ -305,9 +308,12 @@ func (c *Catalog) add(code errcode.Code, s Spec) error {
 		s.RetryAfter != 0 && s.RetryAfter != have.RetryAfter || have.Detail != nil && s.Detail != nil && s.Detail != have.Detail) {
 		return fmt.Errorf("httpwire: code %q is httpwire's or httpserver's, fixed at status %d, NoEffect %v, PreLookup %v, RetryAfter %v, detail %v", code, have.Status, have.NoEffect, have.PreLookup, have.RetryAfter, have.Detail)
 	}
-	if ok {
+	switch {
+	case ok:
 		s.RetryAfter = have.RetryAfter
 		s.Detail = cmp.Or(s.Detail, have.Detail)
+	case s.Status == http.StatusTooManyRequests && s.RetryAfter == 0:
+		return fmt.Errorf("httpwire: code %q: a 429 needs a RetryAfter, the wait an answer gives when its Error gives none", code)
 	}
 	c.specs[code] = s
 	return nil
@@ -315,14 +321,14 @@ func (c *Catalog) add(code errcode.Code, s Spec) error {
 
 // PlainSpecs lifts a code set of a library below httpwire into one of
 // NewCatalog's sets: each entry keeps its Status, Remediation and NoEffect,
-// with no Detail or RetryAfter, and PreLookup only on a NoEffect entry of a
-// built-in code that has it, so a set may re-word any built-in code, such as
-// httpserver's HostRefusalSpecs, and NewCatalog names a changed flag as the
-// built-in's. The map is the caller's own.
+// with no Detail or RetryAfter, and PreLookup on a built-in code that has
+// it, so a set may re-word any built-in code, such as httpserver's
+// HostRefusalSpecs, and NewCatalog names a changed flag as the built-in's.
+// The map is the caller's own.
 func PlainSpecs(set map[errcode.Code]errcode.Spec) map[errcode.Code]Spec {
 	out := make(map[errcode.Code]Spec, len(set))
 	for code, s := range set {
-		out[code] = Spec{Status: s.Status, Remediation: s.Remediation, NoEffect: s.NoEffect, PreLookup: s.NoEffect && builtinPreLookup(code)}
+		out[code] = Spec{Status: s.Status, Remediation: s.Remediation, NoEffect: s.NoEffect, PreLookup: builtinPreLookup(code)}
 	}
 	return out
 }
@@ -354,7 +360,8 @@ const internalRemediation = "The request may have run: check its result before s
 
 // PreLookup reports whether code is answered before the binder reads a
 // Keyed row's idempotency slot, so it says nothing about the slot: a
-// document publishes it as pre_lookup. It implies NoEffect.
+// document publishes it as pre_lookup. What its answer paths did is
+// NoEffect's.
 func (c *Catalog) PreLookup(code errcode.Code) bool {
 	return c.specs[code].PreLookup
 }
@@ -380,8 +387,6 @@ func checkSpec(code errcode.Code, s Spec) error {
 		return fmt.Errorf("httpwire: %q is httpserver's substitute for a malformed code", code)
 	case s.Status < 400 || s.Status > 599:
 		return fmt.Errorf("httpwire: code %q: status %d is not an error status", code, s.Status)
-	case s.PreLookup && !s.NoEffect:
-		return fmt.Errorf("httpwire: code %q is PreLookup without NoEffect, which PreLookup implies", code)
 	case s.Detail != nil && s.Detail.Kind() != reflect.Struct:
 		return fmt.Errorf("httpwire: code %q: detail type %s is not a struct", code, s.Detail)
 	case s.Detail != nil && code == CodeInternalError:
@@ -402,8 +407,8 @@ func checkDelay(code errcode.Code, s Spec) error {
 	switch {
 	case s.RetryAfter == 0:
 		return nil
-	case s.Status != http.StatusServiceUnavailable || !s.NoEffect:
-		return fmt.Errorf("httpwire: code %q: a RetryAfter makes only a NoEffect 503 retryable", code)
+	case s.Status != http.StatusTooManyRequests && (s.Status != http.StatusServiceUnavailable || !s.NoEffect):
+		return fmt.Errorf("httpwire: code %q: a RetryAfter is the default wait of a 429 or a NoEffect 503 only", code)
 	case s.RetryAfter < time.Second:
 		return fmt.Errorf("httpwire: code %q: RetryAfter %v is under a second, Retry-After's unit", code, s.RetryAfter)
 	}
@@ -435,7 +440,7 @@ const msgLateRefusal = "httpwire: a handler wrote a refusal into an answer it is
 // Transfer-Encoding of w's stays, so net/http frames the envelope itself.
 // It then sets Content-Type, X-Content-Type-Options (nosniff),
 // X-Request-Id and Cache-Control (no-store), and Retry-After when the
-// envelope it writes gives a delay (the Spec's over e's), each to its
+// envelope it writes gives a wait (waitOf's), each to its
 // value alone (put); an inherited Retry-After stays when the envelope
 // gives none, and w's other headers stay. It sends no trailer: the Trailer
 // declaration and every key under http.TrailerPrefix go. A field set after
@@ -461,6 +466,10 @@ func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 	h := w.Header()
 	takeOver(h)
 	env, status := c.envelope(r, ep, e)
+	if m.unchallenged(status) {
+		logError(r, "httpwire: a 401 was written after admission, which only the guard's Admit answers, so it is refused", "code", env.Code)
+		env, status = c.envelope(r, nil, &Error{Code: CodeInternalError})
+	}
 	switch {
 	case m.mayHaveRun(c, env.Code):
 		logError(r, "httpwire: a row whose handler ran answered a code saying nothing ran, answered internal_error", "code", env.Code)
@@ -574,12 +583,22 @@ func (c *Catalog) envelope(r *http.Request, ep *Endpoint, e *Error) (env Envelop
 	env.Message = boundText(e.Message)
 	env.Reason = reasonOf(r, e)
 	env.Fields = fields
-	if wait := cmp.Or(c.specs[e.Code].RetryAfter, e.RetryAfter); wait > 0 {
+	if wait := c.waitOf(r, e); wait > 0 {
 		env.RetryAfterMS = ceilDiv(wait, time.Millisecond)
 	}
 	env.Upstream = upstreamOf(r, e)
 	env.Detail = detail
 	return env, spec.Status
+}
+
+// waitOf is the wait e's answer carries: e's own when positive, else its
+// code's default (Spec.RetryAfter), which may be none.
+func (c *Catalog) waitOf(r *http.Request, e *Error) time.Duration {
+	if e.RetryAfter < 0 {
+		logError(r, "httpwire: an error's RetryAfter is negative; its code's default, if any, is answered", "code", e.Code)
+		return c.specs[e.Code].RetryAfter
+	}
+	return cmp.Or(e.RetryAfter, c.specs[e.Code].RetryAfter)
 }
 
 // encodeDetail answers e's detail as a JSON object within boundDetail's

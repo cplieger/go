@@ -34,7 +34,7 @@ type handlerMark struct {
 	row *http.Request
 	ep  *Endpoint
 	// admitted is the scope the request runs under once admitted, for the
-	// guard's RefusalAuditor.
+	// guard's RefusalAuditor and the 401 rule (unchallenged).
 	admitted *scope
 	// refusals are the refusals WriteError wrote for the request, each
 	// named on its answer's header by its position plus one.
@@ -139,7 +139,7 @@ var typedStageCodes = []errcode.Code{CodeInvalidBody, CodeInvalidPath, CodeBadQu
 // mayHaveRun reports whether code, answered for an unkeyed row whose
 // handler ran, is one only the binder answers: internal_not_run or a code
 // c flags PreLookup, but the one RequirePerson refused with or one the row
-// lists (Derive allows that only on a GET row), and a typed-stage code the
+// lists (Derive refuses that on a Keyed row), and a typed-stage code the
 // row does not declare.
 func (m *handlerMark) mayHaveRun(c *Catalog, code errcode.Code) bool {
 	if m == nil {
@@ -154,6 +154,18 @@ func (m *handlerMark) mayHaveRun(c *Catalog, code errcode.Code) bool {
 		return code != m.person && !slices.Contains(m.own, code)
 	}
 	return slices.Contains(typedStageCodes, code) && !slices.Contains(m.own, code)
+}
+
+// unchallenged reports whether status is a 401 written after admission:
+// only the guard's Admit answers a 401, with its challenge (RFC 9110
+// section 15.5.2), and it answers before admission.
+func (m *handlerMark) unchallenged(status int) bool {
+	if m == nil || status != http.StatusUnauthorized {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.admitted != nil
 }
 
 // personRefused records e, the refusal RequirePerson answers ctx's request
@@ -191,10 +203,11 @@ type owedRefusal struct {
 }
 
 // owed is the refusal the auditor is owed for e, about to answer r with
-// status and code: a 401 or 403 after admission whose code is e's own,
-// that the guard's PersonGuard did not return. Else it is nil.
+// status and code: a 403 after admission whose code is e's own, that the
+// guard's PersonGuard did not return; a 401 after admission is refused
+// (unchallenged). Else it is nil.
 func (m *handlerMark) owed(r *http.Request, status int, code errcode.Code, e *Error) *owedRefusal {
-	if m == nil || e == nil || code != e.Code || status != http.StatusUnauthorized && status != http.StatusForbidden {
+	if m == nil || e == nil || code != e.Code || status != http.StatusForbidden {
 		return nil
 	}
 	m.mu.Lock()

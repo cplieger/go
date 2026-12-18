@@ -13,7 +13,8 @@ import (
 // person_required, the action its Reason, for any principal but a
 // session, or the guard's step-up refusal. An unlisted action, a guard
 // answer off the row's union, or a ctx outside a request the binder serves
-// is internal_error, logged. A PersonOnly row's actions need no call.
+// is internal_error, logged, and the writer answers a guard's 401 as one,
+// since it carries no challenge. A PersonOnly row's actions need no call.
 func RequirePerson(ctx context.Context, action string) error {
 	s := scopeOf(ctx)
 	if s == nil {

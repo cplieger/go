@@ -137,10 +137,13 @@ func bodiless(r *http.Request) *http.Request {
 	return c
 }
 
-// anonymous runs a Public row of a table with no guard as Anonymous.
+// anonymous runs a Public row of a table with no guard as Anonymous,
+// admitted.
 func (a *API) anonymous(ep *Endpoint, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r = r.WithContext(context.WithValue(r.Context(), scopeKey{}, &scope{api: a, ep: ep, p: Anonymous(), public: true}))
+		s := &scope{api: a, ep: ep, p: Anonymous(), public: true}
+		markOf(r).admit(s)
+		r = r.WithContext(context.WithValue(r.Context(), scopeKey{}, s))
 		next.ServeHTTP(w, a.strip(r))
 	})
 }

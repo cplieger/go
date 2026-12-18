@@ -283,28 +283,58 @@ describe("refuse", () => {
     });
   });
 
-  // httpwire's catalog fixes the wait of its own retryable 503s (catalog.go libraryDelays), over any
-  // wait the caller gives, as Catalog.WriteError writes it.
+  // httpwire's catalog gives its built-in retryable 503s and 429s a default wait (catalog.go
+  // libraryDelays), which a caller's positive wait replaces, as Catalog.WriteError writes it.
   it.each([
-    { name: "store_unavailable with no wait", code: "store_unavailable", o: {}, ms: 5000 },
     {
-      name: "store_unavailable with another wait",
+      name: "store_unavailable with no wait",
       code: "store_unavailable",
-      o: { retryAfterMs: 1000 },
+      status: 503,
+      o: {},
       ms: 5000,
     },
-    { name: "accounts_unavailable", code: "accounts_unavailable", o: {}, ms: 5000 },
-    { name: "sealing_key_unavailable", code: "sealing_key_unavailable", o: {}, ms: 5000 },
+    {
+      name: "store_unavailable with its own wait",
+      code: "store_unavailable",
+      status: 503,
+      o: { retryAfterMs: 1000 },
+      ms: 1000,
+    },
+    { name: "accounts_unavailable", code: "accounts_unavailable", status: 503, o: {}, ms: 5000 },
+    {
+      name: "sealing_key_unavailable",
+      code: "sealing_key_unavailable",
+      status: 503,
+      o: {},
+      ms: 5000,
+    },
     {
       name: "idempotency_store_full",
       code: "idempotency_store_full",
+      status: 503,
       o: { retryAfterMs: 0 },
       ms: 60000,
     },
-  ])("$name carries its fixed wait", async ({ code, o, ms }) => {
+    { name: "held_limit", code: "held_limit", status: 429, o: {}, ms: 1000 },
+    { name: "rate_limited", code: "rate_limited", status: 429, o: {}, ms: 1000 },
+    {
+      name: "too_many_auth_failures",
+      code: "too_many_auth_failures",
+      status: 429,
+      o: {},
+      ms: 60000,
+    },
+    {
+      name: "rate_limited with its own wait",
+      code: "rate_limited",
+      status: 429,
+      o: { retryAfterMs: 7000 },
+      ms: 7000,
+    },
+  ])("$name carries its wait", async ({ code, status, o, ms }) => {
     const outage = row("store.read", "GET", "/api/store", (v) => v, [200], [code]);
     const f = createFakeServer({ endpoints: { "store.read": outage }, wireVersion: WIRE });
-    f.refuse(outage, code, { status: 503, ...o });
+    f.refuse(outage, code, { status, ...o });
     const r = await f.fetch("https://x.invalid/api/store");
     expect(r.headers.get("Retry-After")).toBe(String(ms / 1000));
     expect(decodeEnvelope(await r.arrayBuffer())?.retry_after_ms).toBe(ms);
@@ -352,10 +382,45 @@ describe("refuse", () => {
     expect(decodeEnvelope(await r.arrayBuffer())?.remediation).toBe("");
   });
 
+  // Every 429 carries a wait: an app's own 429, whose default the document does not publish,
+  // needs the caller's.
+  it("refuses an app's 429 with no wait", () => {
+    const busy = row("store.read", "GET", "/api/store", (v) => v, [200], ["queue_full"]);
+    const f = createFakeServer({ endpoints: { "store.read": busy }, wireVersion: WIRE });
+    expect(() => f.refuse(busy, "queue_full", { status: 429 })).toThrow("a 429 carries a wait");
+  });
+
+  // A negative wait takes the code's default, as Catalog.WriteError logs and replaces it, and
+  // a code with no default carries none; a code named like an Object.prototype member has no default.
+  it.each([
+    { name: "rate_limited", code: "rate_limited", status: 429, header: "1", ms: 1000 },
+    { name: "a code with no default", code: "job_held", status: 409, header: null, ms: undefined },
+    {
+      name: "a code named constructor",
+      code: "constructor",
+      status: 409,
+      header: null,
+      ms: undefined,
+    },
+  ])("a negative wait on $name", async ({ code, status, header, ms }) => {
+    const held = row("store.read", "GET", "/api/store", (v) => v, [200], [code]);
+    const f = createFakeServer({
+      endpoints: { "store.read": held },
+      wireVersion: WIRE,
+      errorCodes: {},
+    });
+    f.refuse(held, code, { status, retryAfterMs: -1 });
+    const r = await f.fetch("https://x.invalid/api/store");
+    expect(r.status).toBe(status);
+    expect(r.headers.get("Retry-After")).toBe(header);
+    const env = decodeEnvelope(await r.arrayBuffer());
+    expect(env?.code).toBe(code);
+    expect(env?.retry_after_ms).toBe(ms);
+  });
+
   // The envelope's bounds, decodeEnvelope's rules (envelope.ts).
   it.each<{ name: string; o: RefuseOptions }>([
     { name: "a reason outside the code grammar", o: { reason: "Not A Code" } },
-    { name: "a negative wait", o: { retryAfterMs: -1 } },
     {
       name: "more than 100 fields",
       o: { fields: Array.from({ length: 101 }, () => ({ path: "", code: "x", message: "" })) },

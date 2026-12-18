@@ -15,8 +15,7 @@ import (
 )
 
 func TestCodeSpecs(t *testing.T) {
-	// retry is the catalog's fixed delay: job_recent and job_committing
-	// carry theirs on each answer instead.
+	// retry is each code's catalog default wait.
 	want := map[errcode.Code]struct {
 		status   int
 		noEffect bool
@@ -24,7 +23,7 @@ func TestCodeSpecs(t *testing.T) {
 	}{
 		"queue_full":          {http.StatusServiceUnavailable, true, 5 * time.Second},
 		"job_capacity":        {http.StatusServiceUnavailable, true, time.Minute},
-		"job_recent":          {http.StatusTooManyRequests, true, 0},
+		"job_recent":          {http.StatusTooManyRequests, true, time.Second},
 		"job_running":         {http.StatusConflict, true, 0},
 		"job_unknown":         {http.StatusNotFound, true, 0},
 		"job_not_cancellable": {http.StatusConflict, true, 0},

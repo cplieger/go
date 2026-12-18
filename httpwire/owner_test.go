@@ -46,7 +46,7 @@ var errNeedsAdmin = errors.New("needs an admin")
 func ownerSpecs() map[errcode.Code]httpwire.Spec {
 	return map[errcode.Code]httpwire.Spec{
 		"setup_incomplete": {Status: http.StatusConflict, Remediation: "Finish setup.", Detail: reflect.TypeFor[incompleteDetail]()},
-		"call_paused":      {Status: http.StatusTooManyRequests, Remediation: "Wait."},
+		"call_paused":      {Status: http.StatusTooManyRequests, Remediation: "Wait.", RetryAfter: time.Second},
 	}
 }
 

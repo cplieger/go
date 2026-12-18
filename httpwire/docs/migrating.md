@@ -2,6 +2,20 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## A handler may answer a guard's code on a write, only a guard answers a 401, and every 429 carries a wait
+
+### Source
+
+1. A row that is not `Keyed`, a write included, may list in its `Codes`, or map through its owners, a code the catalog flags `PreLookup`, such as `rate_limited` for a write's own throttle. Its handler answers the code only on paths that keep the code's `NoEffect`.
+2. `Derive` refuses a `PreLookup` code on a `Keyed` row, and every 401 a row lists or maps, `PreLookup` or not, and a 401 written through the catalog after admission is refused, a `PersonGuard`'s included. Where a handler refuses a proof the person typed or presented, such as a password, a code or a passkey assertion, answer a 403 code of your own instead.
+3. `NewCatalog` refuses an app's or library's own 429 with no `Spec.RetryAfter`. Give each one a default wait of at least a second.
+4. `NewCatalog` no longer refuses a `PreLookup` code without `NoEffect`. Flag a guard's code that way when its refusal still has an effect, such as a throttled request the guard still counts. Serve such a code to a `@cplieger/reactive` client only once its fetch decides a resend on `no_effect` alone. A `WithHold` refusal is written as returned only when its code is `PreLookup` and `NoEffect`.
+
+### Wire
+
+1. An answer carries its `Error`'s own positive `RetryAfter`, else its code's default. A 503 whose handler sets a wait now carries that wait where it carried the catalog's, and `held_limit`, `rate_limited` and `too_many_auth_failures` carry 1, 1 and 60 seconds when the writer gives none.
+2. `pre_lookup` no longer implies `no_effect`, and `@cplieger/httpwire/testing`'s contract no longer says `preLookup` is a subset of `noEffect`: a client decides a resend on `no_effect` alone.
+
 ## Derive refuses more type shapes, and the answer check runs no reader
 
 ### Source

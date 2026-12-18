@@ -63,12 +63,12 @@ type Endpoint struct {
 	// a Raw or Stream row's only a 204 with none; a Redirect row's other
 	// redirect statuses with none.
 	Successes []Success
-	// Codes are the codes the handler answers itself. A GET row that is not
+	// Codes are the codes the handler answers itself. A row that is not
 	// Keyed may list a catalog code flagged PreLookup, such as auth_forbidden
-	// for an object the principal can't read, unless it is one of httpwire's
-	// own codes or a 401: the listing is the declaration, whatever the
-	// guard's Codes give for the row's Access. No other row lists a
-	// PreLookup code. A row may list invalid_body for a body rule its types
+	// for an object the principal can't read, and its owners may map one,
+	// unless it is one of httpwire's own codes: the listing is the
+	// declaration, whatever the guard's Codes give for the row's Access. A
+	// Keyed row declares no PreLookup code, and no row a 401. A row may list invalid_body for a body rule its types
 	// cannot state, answered with field errors; it is flagged NoEffect, so
 	// the handler answers it only before it acts.
 	Codes []errcode.Code

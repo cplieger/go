@@ -685,12 +685,13 @@ func (a *API) hold(ep *Endpoint, next http.Handler) http.Handler {
 }
 
 // holdMayAnswer reports whether a hold's refusal with code is written as
-// returned. PreLookup implies NoEffect (NewCatalog); each of httpwire's
-// fixed codes but held_limit keeps the one meaning clients act on; a 401
-// needs a challenge a hold cannot give (RFC 9110 section 15.5.2).
+// returned: a code of the row's union that is PreLookup and NoEffect, since
+// a hold answers before the slot and the row's handler; each of
+// httpwire's fixed codes but held_limit keeps the one meaning clients act
+// on; a 401 needs a challenge a hold cannot give (RFC 9110 section 15.5.2).
 func (a *API) holdMayAnswer(ep *Endpoint, code errcode.Code) bool {
 	spec, _ := a.table.Catalog.Lookup(code)
-	return slices.Contains(ep.Errors, code) && a.table.Catalog.PreLookup(code) &&
+	return slices.Contains(ep.Errors, code) && a.table.Catalog.PreLookup(code) && spec.NoEffect &&
 		(code == CodeHeldLimit || !slices.Contains(preLookupCodes, code)) && spec.Status != http.StatusUnauthorized
 }
 

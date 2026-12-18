@@ -2,11 +2,13 @@ package httpwire
 
 import (
 	"cmp"
+	"math"
 	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpserver/v3"
@@ -26,8 +28,9 @@ func (a *API) Responder() httpserver.ErrorResponder {
 
 // ListenerResponder adapts WriteError to httpserver's ErrorResponder for
 // the writers in front of every API a listener serves, apis, each built by
-// New: the catalog's status replaces the one the caller passes, and a code
-// missing from the catalog answers internal_error. A refusal of a path one
+// New: the catalog's status replaces the one the caller passes, a code
+// missing from the catalog answers internal_error, and a Retry-After in
+// delay-seconds the writer set before is the refusal's own wait. A refusal of a path one
 // of apis claims is written through that API's catalog and carries its
 // Wire-Version, X-Request-Id and Cache-Control: no-store, as its rows'
 // answers do; any other is c's, with no Wire-Version. Either way it merges
@@ -75,8 +78,24 @@ func ListenerResponder(c *Catalog, apis ...*API) httpserver.ErrorResponder {
 			cat, version = s.api.table.Catalog, s.api.version
 		}
 		put(h, fieldValue{httpserver.HeaderRequestID, requestID(r, h)}, fieldValue{headerWireVersion, version}, fieldValue{headerAccountHint, ""})
-		cat.WriteError(w, r, &Error{Code: code, Message: msg})
+		cat.WriteError(w, r, &Error{Code: code, Message: msg, RetryAfter: inheritedWait(h)})
 	}
+}
+
+// inheritedWait is the one delay-seconds Retry-After a writer in front set,
+// a rate limiter's time to its next token, so the refusal carries it and
+// not the code's default; 0 for none, several, zero, an HTTP-date or one
+// past time.Duration (RFC 9110 sections 5.5 and 10.2.3).
+func inheritedWait(h http.Header) time.Duration {
+	vs := h.Values(headerRetryAfter)
+	if len(vs) != 1 {
+		return 0
+	}
+	n, err := strconv.ParseUint(strings.Trim(vs[0], " \t"), 10, 64)
+	if err != nil || n == 0 || n > math.MaxInt64/uint64(time.Second) {
+		return 0
+	}
+	return time.Duration(n) * time.Second
 }
 
 // servedAPI is an API with the paths it claims, each unescaped once, as

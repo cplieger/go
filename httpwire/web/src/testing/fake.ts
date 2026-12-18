@@ -20,12 +20,15 @@ export interface GeneratedEndpoint<T> {
 /** A generated client's `ENDPOINTS`, keyed by row name. */
 export type GeneratedEndpoints = Readonly<Record<string, GeneratedEndpoint<unknown>>>;
 
-// The fixed waits of httpwire's own retryable 503s, catalog.go's libraryDelays.
-const FIXED_WAIT_MS: Readonly<Record<string, number>> = {
+// The default waits of httpwire's built-in retryable 503s and 429s, catalog.go's libraryDelays.
+const DEFAULT_WAIT_MS: Readonly<Record<string, number>> = {
   store_unavailable: 5000,
   accounts_unavailable: 5000,
   sealing_key_unavailable: 5000,
   idempotency_store_full: 60000,
+  held_limit: 1000,
+  rate_limited: 1000,
+  too_many_auth_failures: 60000,
 };
 
 /** A catalog row as the document's `x-error-codes` publishes it. */
@@ -36,7 +39,7 @@ export interface ErrorCodeSpec {
   readonly remediation: string;
   /** The code's `no_effect`: the refused request took no effect. */
   readonly noEffect: boolean;
-  /** The code's `pre_lookup`: answered before any idempotency slot was read; only with `noEffect`. */
+  /** The code's `pre_lookup`: answered before any idempotency slot was read, whatever its `noEffect`. */
   readonly preLookup: boolean;
 }
 
@@ -109,7 +112,7 @@ export interface RefuseOptions {
   readonly reason?: string;
   /** The envelope's `fields`. */
   readonly fields?: readonly EnvelopeField[];
-  /** The envelope's `retry_after_ms`, also sent as `Retry-After` in whole seconds; 0 is none. */
+  /** The envelope's `retry_after_ms`, also sent as `Retry-After` in whole seconds; 0, a negative one or none takes the code's default. */
   readonly retryAfterMs?: number;
   /** The envelope's `upstream`. */
   readonly upstream?: ErrorEnvelope["upstream"];
@@ -669,7 +672,10 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
       if (!ep.codes.includes(code)) {
         throw new Error(`fake server: ${code} is not in ${ep.name}'s union`);
       }
-      const spec = o.errorCodes?.[code];
+      const spec =
+        o.errorCodes !== undefined && Object.hasOwn(o.errorCodes, code)
+          ? o.errorCodes[code]
+          : undefined;
       const status = r.status ?? spec?.status;
       if (status === undefined || status < 400 || status > 599) {
         throw new Error(`fake server: ${code} needs a status from 400 to 599`);
@@ -684,8 +690,12 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
         message: internal ? "internal error" : code,
         remediation: spec?.remediation ?? "",
       };
-      // httpwire's Catalog.WriteError writes a code's fixed wait over the caller's, and a zero wait as none.
-      const wait = FIXED_WAIT_MS[code] ?? (r.retryAfterMs === 0 ? undefined : r.retryAfterMs);
+      // httpwire's Catalog.WriteError writes the caller's positive wait, else the code's default.
+      const fallback = Object.hasOwn(DEFAULT_WAIT_MS, code) ? DEFAULT_WAIT_MS[code] : undefined;
+      const wait = r.retryAfterMs !== undefined && r.retryAfterMs > 0 ? r.retryAfterMs : fallback;
+      if (status === 429 && wait === undefined) {
+        throw new Error(`fake server: a 429 carries a wait: give ${code} a retryAfterMs`);
+      }
       const upstream =
         r.upstream === undefined
           ? undefined

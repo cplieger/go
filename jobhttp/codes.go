@@ -33,13 +33,14 @@ const (
 
 // CodeSpecs answers the codes the job rows and the start rows answer, as
 // the Adapter's Specs. store_unavailable, which the rows
-// also answer, is httpwire's. job_capacity and queue_full have fixed catalog
-// delays; job_recent and job_committing carry a Retry-After on each answer.
+// also answer, is httpwire's. Each wait is a default an answer's own
+// Retry-After replaces: job_recent's and job_committing's answers carry
+// their own.
 func CodeSpecs() map[errcode.Code]httpwire.Spec {
 	return map[errcode.Code]httpwire.Spec{
 		codeQueueFull:       {Status: http.StatusServiceUnavailable, Remediation: "Wait for the Retry-After delay, then start the job again.", NoEffect: true, RetryAfter: 5 * time.Second},
 		codeCapacity:        {Status: http.StatusServiceUnavailable, Remediation: "Wait for older jobs to age out of the record store, then start the job again.", NoEffect: true, RetryAfter: time.Minute},
-		codeRecent:          {Status: http.StatusTooManyRequests, Remediation: "The job ran recently; wait for the Retry-After delay to run it again.", NoEffect: true},
+		codeRecent:          {Status: http.StatusTooManyRequests, Remediation: "The job ran recently; wait for the Retry-After delay to run it again.", NoEffect: true, RetryAfter: time.Second},
 		codeRunning:         {Status: http.StatusConflict, Remediation: "List the jobs of this kind for the job already queued or running in this scope; start again once it has ended.", NoEffect: true},
 		codeUnknownJob:      {Status: http.StatusNotFound, Remediation: "List the jobs again; no job has this id.", NoEffect: true},
 		codeNotCancellable:  {Status: http.StatusConflict, Remediation: "Read the job again; it has ended.", NoEffect: true},

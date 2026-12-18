@@ -1290,29 +1290,56 @@ func TestOwnerTypeOutsideTypes(t *testing.T) {
 	}
 }
 
-// A row's own PreLookup code is accepted only on a GET row that is not
-// Keyed, and never one of httpwire's own codes or a 401; an owner never
-// maps one.
+// A row that is not Keyed, a GET or a write, may declare a PreLookup code,
+// listed or mapped by an owner; a Keyed row may not, nor any row one of
+// httpwire's own. No row declares a 401, PreLookup or not: only the guard
+// answers one.
 func TestOwnCodePreLookup(t *testing.T) {
 	lists := func(name string, code errcode.Code) func(*httpwire.Table) {
 		return edit(name, func(e *httpwire.Endpoint) { e.Codes = append(e.Codes, code) })
 	}
-	runRefusals(t, map[string]refusal{
-		"a Keyed row":     {lists("jobs.start", "auth_forbidden"), []string{`row "jobs.start"`, `the row's own code "auth_forbidden" is PreLookup: only the handler of a GET row that is not Keyed`}},
-		"a write row":     {lists("archive.export", "auth_forbidden"), []string{`row "archive.export"`, "only the handler of a GET row that is not Keyed"}},
-		"httpwire's own":  {lists("job.get", "bad_body"), []string{`row "job.get"`, `the row's own code "bad_body" is httpwire's, which only the binder answers`}},
-		"held_limit":      {lists("job.get", "held_limit"), []string{`row "job.get"`, `"held_limit" is httpwire's`}},
-		"a 401":           {lists("job.get", "auth_required"), []string{`row "job.get"`, `the row's own code "auth_required" is a 401, which needs the guard's challenge`}},
-		"an owner's code": {edit("job.get", func(e *httpwire.Endpoint) { e.Owners[0].Codes[0].Code = "auth_forbidden" }), []string{`row "job.get"`, `the row's own code "auth_forbidden" is PreLookup, which a handler's answer never is`}},
-	})
-	tb := fixtureTable(t)
-	lists("job.get", "auth_forbidden")(tb)
-	got, err := httpwire.Derive(described(tb), guardCodes)
-	if err != nil {
-		t.Fatalf("Derive = %v, want a Session GET row listing auth_forbidden accepted", err)
+	maps := func(name string, code errcode.Code) func(*httpwire.Table) {
+		return func(tb *httpwire.Table) {
+			o := jobOwner()
+			o.Codes[0].Code = code
+			row(tb, name).Owners = []*httpwire.Owner{o}
+		}
 	}
-	if !slices.Contains(row(got, "job.get").Errors, "auth_forbidden") {
-		t.Errorf("Errors = %v, want auth_forbidden in the union", row(got, "job.get").Errors)
+	ended := func(f func(*httpwire.Table)) func(*httpwire.Table) {
+		return func(tb *httpwire.Table) {
+			tb.Catalog = fixtureCatalog(t, map[errcode.Code]httpwire.Spec{"session_ended": {Status: http.StatusUnauthorized, Remediation: "Sign in again."}})
+			f(tb)
+		}
+	}
+	runRefusals(t, map[string]refusal{
+		"a Keyed row":               {lists("jobs.start", "auth_forbidden"), []string{`row "jobs.start"`, `the row's own code "auth_forbidden" is PreLookup, which a Keyed row's handler never answers`}},
+		"an owner's on a Keyed row": {maps("jobs.start", "auth_forbidden"), []string{`row "jobs.start"`, `"auth_forbidden" is PreLookup, which a Keyed row's handler never answers`}},
+		"httpwire's own":            {lists("job.get", "bad_body"), []string{`row "job.get"`, `the row's own code "bad_body" is httpwire's, which only the binder answers`}},
+		"held_limit":                {lists("job.get", "held_limit"), []string{`row "job.get"`, `"held_limit" is httpwire's`}},
+		"a PreLookup 401":           {lists("job.get", "auth_required"), []string{`row "job.get"`, `the row's own code "auth_required" is a 401, which only the guard answers, with its challenge`}},
+		"a 401 on a write":          {ended(lists("archive.export", "session_ended")), []string{`row "archive.export"`, `"session_ended" is a 401, which only the guard answers`}},
+		"an owner's 401":            {ended(maps("job.get", "session_ended")), []string{`row "job.get"`, `"session_ended" is a 401, which only the guard answers`}},
+	})
+	for name, tc := range map[string]struct {
+		row string
+		f   func(*httpwire.Table)
+	}{
+		"a Session GET row listing auth_forbidden":   {"job.get", lists("job.get", "auth_forbidden")},
+		"a write that is not Keyed listing it":       {"archive.export", lists("archive.export", "auth_forbidden")},
+		"an owner of a GET row mapping it":           {"job.get", maps("job.get", "auth_forbidden")},
+		"an owner of a write that is not Keyed, too": {"settings.save", maps("settings.save", "auth_forbidden")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tb := fixtureTable(t)
+			tc.f(tb)
+			got, err := httpwire.Derive(described(tb), guardCodes)
+			if err != nil {
+				t.Fatalf("Derive = %v, want it accepted", err)
+			}
+			if errs := row(got, tc.row).Errors; !slices.Contains(errs, "auth_forbidden") {
+				t.Errorf("%s's Errors = %v, want auth_forbidden in the union", tc.row, errs)
+			}
+		})
 	}
 }
 

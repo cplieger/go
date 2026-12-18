@@ -222,7 +222,7 @@ func TestAMarkSetBeforeTheRowIsDropped(t *testing.T) {
 	c.opts["guard"] = httpwire.WithGuard(markingGuard{auditingGuard{calls: calls, rec: rec}, rec.Header()})
 	catalog := c.tb.Catalog
 	c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request) error {
-		catalog.WriteError(discardWriter{http.Header{}}, r, &httpwire.Error{Code: codeSignedOut, Message: "signed out"})
+		catalog.WriteError(discardWriter{http.Header{}}, r, &httpwire.Error{Code: codeNotOwned, Message: "discarded"})
 		catalog.WriteError(w, r, &httpwire.Error{Code: codeNotOwned, Message: "another caller started the job"})
 		return nil
 	})
@@ -379,7 +379,7 @@ func TestEveryBoundaryMeetsTheMarksRule(t *testing.T) {
 			c.WriteError(earlyWriter{w}, r, refusal())
 		}},
 		{"merged", func(c *httpwire.Catalog, w http.ResponseWriter, r *http.Request) {
-			c.WriteError(discardWriter{w.Header()}, r, &httpwire.Error{Code: codeSignedOut, Message: "signed out"})
+			c.WriteError(discardWriter{w.Header()}, r, &httpwire.Error{Code: codeNotOwned, Message: "discarded"})
 			c.WriteError(w, r, refusal())
 		}},
 		{"echo", func(c *httpwire.Catalog, w http.ResponseWriter, r *http.Request) {

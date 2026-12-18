@@ -23,7 +23,7 @@ import (
 const (
 	// codeNotOwned is a binding's own 403, as jobhttp's job_not_owned is.
 	codeNotOwned errcode.Code = "fixture_not_owned"
-	// codeSignedOut is a binding's own 401.
+	// codeSignedOut is a catalog 401, which no row answers.
 	codeSignedOut errcode.Code = "fixture_signed_out"
 	// codeHeldOff is a hold's 403.
 	codeHeldOff errcode.Code = "fixture_held_off"
@@ -107,7 +107,7 @@ func auditCase(t *testing.T, access httpwire.Access, do func(context.Context) er
 		codeHeldOff:   {Status: http.StatusForbidden, Remediation: "Wait for the hold.", NoEffect: true, PreLookup: true},
 	})
 	ep := row(c.tb, "archive.export")
-	ep.Access, ep.Codes, ep.PersonActions = access, []errcode.Code{codeNotOwned, codeSignedOut}, nil
+	ep.Access, ep.Codes, ep.PersonActions = access, []errcode.Code{codeNotOwned}, nil
 	if access.Class != httpwire.Public {
 		ep.PersonActions = []string{"accounts_archive"}
 	}
@@ -204,11 +204,11 @@ func TestTheAuditorReadsOnlyTheProjectedRequest(t *testing.T) {
 	}
 }
 
-// Only a 401 or 403 the guard did not decide reaches the auditor: its own
-// Admit and Person refusals, any other status and a refusal the writer
-// turns into internal_error do not; the binder's person_required for a
-// key, a binding's own 401, and a binding's own refusal with the code a
-// Person refusal used earlier do.
+// Only a 403 the guard did not decide reaches the auditor: its own Admit
+// and Person refusals, any other status and a refusal the writer turns
+// into internal_error do not, a 401 written after admission among them;
+// the binder's person_required for a key and a binding's own refusal with
+// the code a Person refusal used earlier do.
 func TestOnlyTheGuardsUndecidedRefusalsReachTheAuditor(t *testing.T) {
 	mixed := httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "read"}
 	requirePerson := func(ctx context.Context) error { return httpwire.RequirePerson(ctx, "accounts_archive") }
@@ -244,10 +244,13 @@ func TestOnlyTheGuardsUndecidedRefusalsReachTheAuditor(t *testing.T) {
 			do: requirePerson, header: []string{"Scheme", "key"}, status: http.StatusForbidden,
 			want: []refusalCall{{row: "archive.export", code: httpwire.CodePersonRequired, kind: httpwire.ShapeKey}},
 		},
-		"a binding's own 401": {
+		"a binding's 401, which only the guard answers": {
 			do:     func(context.Context) error { return &httpwire.Error{Code: codeSignedOut, Message: "the session ended"} },
-			status: http.StatusUnauthorized,
-			want:   []refusalCall{{row: "archive.export", code: codeSignedOut, message: "the session ended", kind: httpwire.ShapeSession}},
+			status: http.StatusInternalServerError,
+		},
+		"Person's 401, which carries no challenge": {
+			do: requirePerson, person: &httpwire.Error{Code: "auth_required", Message: "sign in again"},
+			status: http.StatusInternalServerError,
 		},
 		"a 404": {
 			do:     func(context.Context) error { return &httpwire.Error{Code: "job_missing"} },
@@ -264,7 +267,7 @@ func TestOnlyTheGuardsUndecidedRefusalsReachTheAuditor(t *testing.T) {
 				s.RecentAuth = httpwire.RecentStepUp
 				row(c.tb, "archive.export").Access = s
 			}
-			row(c.tb, "archive.export").Codes = []errcode.Code{codeNotOwned, codeSignedOut, "job_missing"}
+			row(c.tb, "archive.export").Codes = []errcode.Code{codeNotOwned, "job_missing"}
 			c.opts["guard"] = httpwire.WithGuard(auditingGuard{calls: calls, rec: rec, person: tc.person})
 			c.mustBuild(t).ServeHTTP(rec, request(http.MethodPost, "/api/archive/export", "", tc.header...))
 			if rec.Code != tc.status || !slices.EqualFunc(*calls, tc.want, equalCall) {
@@ -386,7 +389,7 @@ func TestTheAuditorIsHandedTheRefusalTheWriterSends(t *testing.T) {
 		},
 		"a success after a discarded refusal, carrying its token spelled another way": {
 			produce: func(c *httpwire.Catalog, w http.ResponseWriter, r *http.Request) error {
-				c.WriteError(discardWriter{http.Header{}}, r, &httpwire.Error{Code: codeSignedOut, Message: "signed out"})
+				c.WriteError(discardWriter{http.Header{}}, r, &httpwire.Error{Code: codeNotOwned, Message: "discarded"})
 				w.Header().Set("Httpwire-Refusal", "01")
 				w.Header().Set("Content-Type", "application/zip")
 				_, err := w.Write([]byte("PK"))
@@ -397,7 +400,7 @@ func TestTheAuditorIsHandedTheRefusalTheWriterSends(t *testing.T) {
 		"a success carrying the tokens of two refusals a wrapper merged": {
 			produce: func(c *httpwire.Catalog, w http.ResponseWriter, r *http.Request) error {
 				a, b := http.Header{}, http.Header{}
-				c.WriteError(discardWriter{a}, r, &httpwire.Error{Code: codeSignedOut, Message: "signed out"})
+				c.WriteError(discardWriter{a}, r, &httpwire.Error{Code: codeNotOwned, Message: "discarded"})
 				c.WriteError(discardWriter{b}, r, refusal())
 				w.Header()["Httpwire-Refusal"] = append(a["Httpwire-Refusal"], b["Httpwire-Refusal"]...)
 				w.Header().Set("Content-Type", "application/zip")
@@ -416,7 +419,7 @@ func TestTheAuditorIsHandedTheRefusalTheWriterSends(t *testing.T) {
 		"a held refusal, then one a wrapper discards": {
 			produce: func(c *httpwire.Catalog, w http.ResponseWriter, r *http.Request) error {
 				c.WriteError(w, r, refusal())
-				c.WriteError(discardWriter{http.Header{}}, r, &httpwire.Error{Code: codeSignedOut, Message: "signed out"})
+				c.WriteError(discardWriter{http.Header{}}, r, &httpwire.Error{Code: codeNotOwned, Message: "discarded"})
 				return nil
 			},
 			row: "auth.sso", status: http.StatusForbidden,
@@ -463,6 +466,115 @@ func TestTheAuditorIsHandedTheRefusalTheWriterSends(t *testing.T) {
 				t.Errorf("the answer carries the refusal's mark %q", got)
 			}
 		})
+	}
+}
+
+// A 401 written through the catalog after admission answers
+// internal_error, logged, whoever writes it: a handler returning one from
+// its row's union, a producer writing one its row does not list, or the
+// guard's PersonGuard, internal_not_run before the handler runs; a Keyed
+// run settles its handler's as any answer it cannot keep. None goes out or
+// reaches an auditor: only Admit answers a 401, with its challenge.
+func TestOnlyTheGuardAnswersA401(t *testing.T) {
+	for name, tc := range map[string]struct {
+		row    string
+		bind   func(c *apiCase) httpwire.Binding
+		req    func(c *apiCase, api http.Handler) *http.Request
+		person *httpwire.Error
+		status int
+		code   errcode.Code
+		log    string
+	}{
+		"a PersonOnly row's PersonGuard 401": {
+			row:    "settings.save",
+			person: &httpwire.Error{Code: "auth_required", Message: "sign in again"},
+			req: func(*apiCase, http.Handler) *http.Request {
+				return request(http.MethodPut, "/api/settings", `{"name":"x"}`, "Cookie", "sid=s1", "If-Match", fixtureIfMatch)
+			},
+			status: http.StatusInternalServerError, code: "internal_not_run", log: "a 401 was written after admission",
+		},
+		"a GET row returning the guard's 401": {
+			row: "job.get",
+			bind: func(*apiCase) httpwire.Binding {
+				return httpwire.Bind("job.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
+					return job{}, &httpwire.Error{Code: "auth_required", Message: "sign in"}
+				})
+			},
+			req: func(*apiCase, http.Handler) *http.Request {
+				return request(http.MethodGet, "/api/jobs/one", "", "Cookie", "sid=s1")
+			},
+			status: http.StatusInternalServerError, code: "internal_error", log: "a 401 was written after admission",
+		},
+		"a Keyed row returning the guard's 401": {
+			row: "jobs.start",
+			bind: func(*apiCase) httpwire.Binding {
+				return httpwire.Bind("jobs.start", func(context.Context, httpwire.Call[noP, noQ, startRequest, noH]) (job, error) {
+					return job{}, &httpwire.Error{Code: "auth_required", Message: "sign in"}
+				})
+			},
+			req:    func(_ *apiCase, api http.Handler) *http.Request { return startJob(api, "f") },
+			status: http.StatusBadGateway, code: "outcome_unknown", log: "a 401 was written after admission",
+		},
+		"a producer writing a catalog 401 its row does not list": {
+			row: "archive.export",
+			bind: func(c *apiCase) httpwire.Binding {
+				catalog := c.tb.Catalog
+				return httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request) error {
+					catalog.WriteError(w, r, &httpwire.Error{Code: codeSignedOut, Message: "the session ended"})
+					return nil
+				})
+			},
+			req: func(*apiCase, http.Handler) *http.Request {
+				return request(http.MethodPost, "/api/archive/export", "", "Cookie", "sid=s1")
+			},
+			status: http.StatusInternalServerError, code: "internal_error", log: "a 401 was written after admission",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, calls, rec := auditCase(t, session, notOwned)
+			sink := &logSink{}
+			c.opts["logger"] = httpwire.WithLogger(slog.New(sink))
+			if tc.bind != nil {
+				c.binds[tc.row] = tc.bind(c)
+			}
+			if tc.person != nil {
+				c.opts["guard"] = httpwire.WithGuard(auditingGuard{calls: calls, rec: rec, person: tc.person})
+			}
+			api := c.mustBuild(t)
+			api.ServeHTTP(rec, tc.req(c, api))
+			env := envelopeOf(t, rec.ResponseRecorder)
+			if rec.Code != tc.status || env.Code != tc.code || len(*calls) != 0 || rec.Header().Get("WWW-Authenticate") != "" {
+				t.Errorf("answered %d %s, challenge %q; Refused saw %+v, want %d %s and no call", rec.Code, rec.Body, rec.Header().Get("WWW-Authenticate"), *calls, tc.status, tc.code)
+			}
+			if !sink.has("ERROR", tc.log) {
+				t.Errorf("logged %q, want a line holding %q", sink.all(), tc.log)
+			}
+		})
+	}
+}
+
+// A guardless API admits its Public rows as Anonymous, so a 401 its
+// producer writes through the catalog is refused too.
+func TestAGuardlessAPIRefusesA401(t *testing.T) {
+	c := newCase(t)
+	delete(c.opts, "guard")
+	delete(c.opts, "floor")
+	c.tb.Catalog = fixtureCatalog(t, map[errcode.Code]httpwire.Spec{codeSignedOut: {Status: http.StatusUnauthorized, Remediation: "Sign in again."}})
+	c.tb.Endpoints = []httpwire.Endpoint{*row(c.tb, "auth.sso")}
+	c.tb.ClientHeader = ""
+	c.tb.Schemes = nil
+	catalog := c.tb.Catalog
+	c.binds = map[string]httpwire.Binding{"auth.sso": httpwire.BindProducer("auth.sso", func(w http.ResponseWriter, r *http.Request) error {
+		catalog.WriteError(w, r, &httpwire.Error{Code: codeSignedOut, Message: "the session ended"})
+		return nil
+	})}
+	c.opts["schema"] = httpwire.WithSchema(publicDoc(t))
+	sink := &logSink{}
+	c.opts["logger"] = httpwire.WithLogger(slog.New(sink))
+	rec := httptest.NewRecorder()
+	c.mustBuild(t).ServeHTTP(rec, request(http.MethodGet, "/api/sso", ""))
+	if env := envelopeOf(t, rec); rec.Code != http.StatusInternalServerError || env.Code != "internal_error" || !sink.has("ERROR", "a 401 was written after admission") {
+		t.Errorf("answered %d %s, logged %q; want internal_error and the 401 named", rec.Code, rec.Body, sink.all())
 	}
 }
 

@@ -1329,36 +1329,30 @@ func (c *tableChecker) codes(ep *Endpoint, at string) {
 			c.fail("%s: code %q is not in the catalog", at, code)
 		}
 	}
-	for _, code := range ep.Codes {
-		if c.t.Catalog.PreLookup(code) {
-			c.readCode(ep, at, code)
-		}
-	}
-	for _, code := range ownerCodes(ep) {
-		if c.t.Catalog.PreLookup(code) {
-			c.fail("%s: the row's own code %q is PreLookup, which a handler's answer never is", at, code)
-		}
-	}
-	for _, code := range ownCodes(ep) {
-		if code == CodeInvalidPath {
+	for _, code := range slices.Compact(slices.Sorted(slices.Values(ownCodes(ep)))) {
+		spec, _ := c.t.Catalog.Lookup(code)
+		switch {
+		case spec.Status == http.StatusUnauthorized:
+			// RFC 9110 section 15.5.2: a 401 carries the guard's challenge.
+			c.fail("%s: the row's own code %q is a 401, which only the guard answers, with its challenge", at, code)
+		case code == CodeInvalidPath:
 			c.fail("%s: the row's own code %q is the binder's typed-stage refusal, which a handler never answers", at, code)
+		case c.t.Catalog.PreLookup(code):
+			c.preLookupCode(ep, at, code)
 		}
 	}
 }
 
-// readCode refuses a PreLookup code ep lists unless ep is a GET row that is
-// not Keyed, since a write's handler may have acted; the listing is the
-// declaration, whatever the guard gives ep's Access.
-func (c *tableChecker) readCode(ep *Endpoint, at string, code errcode.Code) {
-	spec, _ := c.t.Catalog.Lookup(code)
+// preLookupCode refuses a PreLookup code ep lists or maps on a Keyed row,
+// whose handler runs after the binder claims the key's slot, and one of
+// httpwire's own, which only the binder answers. Any other row's handler
+// may answer a guard's code; keeping its NoEffect is the handler's.
+func (c *tableChecker) preLookupCode(ep *Endpoint, at string, code errcode.Code) {
 	switch {
-	case isWrite(ep.Method) || ep.Keyed:
-		c.fail("%s: the row's own code %q is PreLookup: only the handler of a GET row that is not Keyed may answer a guard's code", at, code)
+	case ep.Keyed:
+		c.fail("%s: the row's own code %q is PreLookup, which a Keyed row's handler never answers: it runs after the binder claims the key's slot", at, code)
 	case slices.Contains(preLookupCodes, code):
 		c.fail("%s: the row's own code %q is httpwire's, which only the binder answers", at, code)
-	case spec.Status == http.StatusUnauthorized:
-		// RFC 9110 section 15.5.2: a 401 carries the guard's challenge.
-		c.fail("%s: the row's own code %q is a 401, which needs the guard's challenge", at, code)
 	}
 }
 

@@ -34,10 +34,10 @@ var serverPreLookupWant = map[errcode.Code]bool{
 	"ui_unbuilt":             false,
 }
 
-// PreLookup says nothing ran, so it implies NoEffect for every code a new
-// catalog holds, httpserver's included: a chain code httpserver does not
-// flag NoEffect is not PreLookup.
-func TestPreLookupImpliesNoEffect(t *testing.T) {
+// Every built-in PreLookup code is NoEffect too, httpserver's included:
+// the built-ins keep the flags they were published with, though an app's
+// PreLookup code may lack NoEffect.
+func TestBuiltinPreLookupCodesAreNoEffect(t *testing.T) {
 	c := newCatalog(t)
 	for _, code := range httpwire.CatalogCodes(c) {
 		if spec, _ := c.Lookup(code); c.PreLookup(code) && !spec.NoEffect {
@@ -292,11 +292,11 @@ func TestAWireCodeMutatedOutOfPreLookupAnswersInternalNotRun(t *testing.T) {
 	}
 }
 
-// The handler of a GET row that is not Keyed answers a guard code its row
-// lists in Codes as returned or written, with the catalog's status and
-// remediation, whatever the guard gives the row's Access; a write's handler
-// or a row that does not list it still answers internal_error, logged.
-func TestReadRowGuardCode(t *testing.T) {
+// The handler of a row that is not Keyed, a GET or a write, answers a
+// guard code its row lists in Codes as returned or written, with the
+// catalog's status and remediation, whatever the guard gives the row's
+// Access; a row that does not list it answers internal_error, logged.
+func TestAnUnkeyedRowsGuardCode(t *testing.T) {
 	forbidden := &httpwire.Error{Code: "auth_forbidden"}
 	for name, tc := range map[string]struct {
 		row, method, path, body string
@@ -305,10 +305,11 @@ func TestReadRowGuardCode(t *testing.T) {
 		status                  int
 		code                    errcode.Code
 	}{
-		"a listing GET row's handler returning it":  {"job.get", http.MethodGet, "/api/jobs/a", "", nil, true, false, http.StatusForbidden, "auth_forbidden"},
-		"a listing Stream row's handler writing it": {"live.stream", http.MethodGet, "/api/stream", "", nil, true, true, http.StatusForbidden, "auth_forbidden"},
-		"a GET row that does not list it":           {"jobs.list", http.MethodGet, "/api/jobs", "", nil, false, false, http.StatusInternalServerError, "internal_error"},
-		"a write row's handler returning it":        {"settings.save", http.MethodPut, "/api/settings", `{"name":"x"}`, []string{"If-Match", fixtureIfMatch}, false, false, http.StatusInternalServerError, "internal_error"},
+		"a listing GET row's handler returning it":   {"job.get", http.MethodGet, "/api/jobs/a", "", nil, true, false, http.StatusForbidden, "auth_forbidden"},
+		"a listing Stream row's handler writing it":  {"live.stream", http.MethodGet, "/api/stream", "", nil, true, true, http.StatusForbidden, "auth_forbidden"},
+		"a GET row that does not list it":            {"jobs.list", http.MethodGet, "/api/jobs", "", nil, false, false, http.StatusInternalServerError, "internal_error"},
+		"a write row that does not list it":          {"settings.save", http.MethodPut, "/api/settings", `{"name":"x"}`, []string{"If-Match", fixtureIfMatch}, false, false, http.StatusInternalServerError, "internal_error"},
+		"a listing write row's handler returning it": {"settings.save", http.MethodPut, "/api/settings", `{"name":"x"}`, []string{"If-Match", fixtureIfMatch}, true, false, http.StatusForbidden, "auth_forbidden"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := newCase(t)
