@@ -41,7 +41,6 @@ func (b boxed) Is(target error) bool { return errors.Is(b.re, target) }
 
 func (b boxed) As(target any) bool { return errors.As(b.re, target) }
 
-// asOnly holds a refusal behind its As alone.
 type asOnly struct{ re *callgate.RefusedError }
 
 func (asOnly) Error() string { return "transport failure" }
@@ -85,6 +84,7 @@ func TestOutcomeOfTable(t *testing.T) {
 		{"write_redirect_behind_as_alone", asOnly{writeRedirect}, callgate.Answer{Kind: callgate.OK}, callgate.OutcomeUnknown},
 		{"write_redirect_sentinel_alone", fmt.Errorf("forge: %w", callgate.ErrWriteRedirect), callgate.Answer{Kind: callgate.OK}, callgate.OutcomeUnknown},
 		{"write_redirect_sentinel_before_a_typed_nil", errors.Join(callgate.ErrWriteRedirect, (*url.Error)(nil)), callgate.Answer{Kind: callgate.OK}, callgate.OutcomeUnknown},
+		{"write_redirect_behind_as_alone_before_a_typed_nil", errors.Join(asOnly{writeRedirect}, (*url.Error)(nil)), callgate.Answer{Kind: callgate.OK}, callgate.OutcomeUnknown},
 		{"unsure_beside_a_nil_refusal", nilAs{}, callgate.Answer{Kind: callgate.OK, Unsure: true}, callgate.OutcomeUnknown},
 		{"write_redirect_after_a_typed_nil_refusal", errors.Join((*callgate.RefusedError)(nil), writeRedirect), callgate.Answer{Kind: callgate.OK}, callgate.OutcomeUnknown},
 		{"gate_refusal_after_a_typed_nil_refusal", errors.Join((*callgate.RefusedError)(nil), gateRefusal), callgate.Answer{Kind: callgate.Transient}, callgate.OutcomeRefused},
