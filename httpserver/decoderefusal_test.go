@@ -46,6 +46,14 @@ type (
 	}
 )
 
+// The literals write every field: deadset keeps a field reflection reads
+// only where the program writes it
+// (github.com/cplieger/deadset-go docs/encoding-reflection.md).
+var (
+	_ = named{Name: "", N: 0}
+	_ = small{N: 0}
+)
+
 func (*ownDecode) UnmarshalJSON([]byte) error { return errOwnDecode }
 func (*ownText) UnmarshalText([]byte) error   { return errOwnDecode }
 func (*ownValue) UnmarshalJSON(b []byte) error {
