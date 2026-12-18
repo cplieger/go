@@ -7,12 +7,10 @@ import (
 	"testing"
 )
 
-// Each refusal renders toolbelt's sentence with the subject located by depth,
-// and the Trust.UIDs hint only where it was set.
 func TestCustodyError_Renders(t *testing.T) {
 	t.Parallel()
 	const prefix = "filesafe: not under this process's exclusive control: "
-	const hint = ". If that user is already privileged on this host, declare it in Trust.UIDs"
+	const hint = ". If that user is already privileged on this host, declare the user as trusted"
 	tests := []struct {
 		name string
 		err  *CustodyError
