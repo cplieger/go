@@ -4,7 +4,7 @@
 
 chartdata turns your Go service's series into the data its charts draw: typed frames that the `@cplieger/ui` chart elements take as they are, and live events that change a frame already drawn.
 
-It builds on [`measure`](../measure) and otherwise uses only the standard library. It is licensed under Apache-2.0.
+It builds on [`measure`](../measure), takes the largest integer a JavaScript number holds exactly from [`jsonx`](../jsonx), and otherwise uses only the standard library. It is licensed under Apache-2.0.
 
 ## Why use it
 
