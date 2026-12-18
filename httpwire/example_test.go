@@ -102,7 +102,7 @@ func ExampleNew() {
 // adminDoc is the admin table's document: its rows sit at the root.
 const adminDoc = `{"openapi": "3.1.0", "info": {"title": "admin", "version": "1"}, "paths": {
   "/openapi.json": {"get": {"operationId": "document.get", "summary": "Read the API document",
-    "description": "Answers the OpenAPI document this API checks its requests and answers against.",
+    "description": "Answers this API's committed OpenAPI document.",
     "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {}}}}}}},
   "/status": {"get": {"operationId": "admin.status", "summary": "Read the status", "description": "Reads the server's status.",
     "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {

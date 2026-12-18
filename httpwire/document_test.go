@@ -21,7 +21,7 @@ func documentDoc(prefix string) []byte {
     %[1]q: {"get": {"operationId": "health.get", "summary": "Read the health", "description": "Answers ok while the server runs.",
       "responses": {"200": {"description": "OK", "content": {"text/plain": {"schema": {}}}}}}},
     %[2]q: {"get": {"operationId": "document.get", "summary": "Read the API document",
-      "description": "Answers the OpenAPI document this API checks its requests and answers against.",
+      "description": "Answers this API's committed OpenAPI document.",
       "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {}}}}}}}
   }
 }

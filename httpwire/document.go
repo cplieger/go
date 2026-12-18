@@ -28,8 +28,8 @@ const (
 // document WithSchema gives, at DocumentPath under the table's Prefix;
 // ReferenceRow, the page WithReference gives, at ReferencePath; and
 // APICatalogRow, the RFC 9727 catalog linking each of the two the table
-// mounts, at APICatalogPath; every answer also links each mounted one. A table lists it and mounts the rows it serves: one
-// table per listener mounts the catalog, and an ops table DocumentRow.
+// mounts, at APICatalogPath. Every answer of the table also links the
+// document and the reference, each when mounted.
 func DescriptionAdapter() Adapter {
 	const name = "document"
 	public := Access{Class: Public}
@@ -40,7 +40,7 @@ func DescriptionAdapter() Adapter {
 			{
 				Name: DocumentRow, Method: http.MethodGet, Path: DocumentPath, Adapter: name,
 				Summary:     "Read the API document",
-				Description: "Answers the OpenAPI document this API checks its requests and answers against.",
+				Description: "Answers this API's committed OpenAPI document.",
 				Kind:        Raw, ContentTypes: []string{mediaJSON}, Access: public,
 			},
 			{

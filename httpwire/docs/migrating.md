@@ -7,13 +7,15 @@ This page lists, newest first, the steps each change to httpwire asks of you. To
 ### Source
 
 1. `DocumentEndpoint`, `ReferenceEndpoint`, `APICatalogEndpoint`, `DocumentBinding`, `ReferenceBinding` and `APICatalogBinding` are removed. Delete the rows they declared and their bindings.
-2. List `httpwire.DescriptionAdapter()` in `Table.Adapters` and name each of its rows in `Mount` or `Skip`: `d := httpwire.DescriptionAdapter()`, then `httpwire.AdapterUse{Adapter: &d, Mount: []string{httpwire.DocumentRow, httpwire.ReferenceRow, httpwire.APICatalogRow}}` on the product table, and `Mount: []string{httpwire.DocumentRow}, Skip: []string{httpwire.ReferenceRow, httpwire.APICatalogRow}` on an ops table.
-3. The adapter describes area `document`. Delete a `Table.Areas` entry for `document`, and each entry no row is in any more, such as an area only the old description rows were in (`meta` for rows named `meta.openapi`).
+2. List `httpwire.DescriptionAdapter()` in `Table.Adapters`, `Mount` the description rows the table served before and `Skip` the others. A table that served only its document takes `d := httpwire.DescriptionAdapter()`, then `httpwire.AdapterUse{Adapter: &d, Mount: []string{httpwire.DocumentRow}, Skip: []string{httpwire.ReferenceRow, httpwire.APICatalogRow}}`.
+3. Build each table's `New` with `WithSchema` given its regenerated document, and with `WithReference` exactly when the table mounts `httpwire.ReferenceRow`: `New` refuses a mounted reference row without it, and `WithReference` without that row.
+4. Mount `httpwire.APICatalogRow` in at most one table per listener, and keep routing `httpwire.APICatalogPath` (`/.well-known/api-catalog`) once on the root mux, to that table's API.
+5. The adapter describes area `document`. Delete a `Table.Areas` entry for `document`, and each entry no row is in any more, such as an area only the old description rows were in (`meta` for rows named `meta.openapi`).
 
 ### Wire
 
 1. Regenerate the document, the reference and the clients: the adapter's area description and row texts can change them even where the row names already match.
-2. The three rows are named `document.get`, `document.reference` and `document.api_catalog` in every table, at the paths they had. A table that named them otherwise renames their operations and its generated client's functions once: update those client calls, and give the rename in the app's release note.
+2. Each mounted row is named `document.get`, `document.reference` or `document.api_catalog`, at the path it had. A table that named one otherwise, such as `document.catalog` for the catalog, renames its operation and its generated client's function once: update those client calls, and give the rename in the app's release note where a client built on the old name has shipped.
 
 ## No answer carries a trailer
 

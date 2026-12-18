@@ -10,7 +10,7 @@ import (
 
 const documentDoc = `{"openapi": "3.1.0", "info": {"title": "document fixture", "version": "1"}, "paths": {
   "/openapi.json": {"get": {"operationId": "document.get", "summary": "Read the API document",
-    "description": "Answers the OpenAPI document this API checks its requests and answers against.",
+    "description": "Answers this API's committed OpenAPI document.",
     "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {}}}}}}}}}`
 
 // The document row's answer, on a root table, is within its row's shapes.
