@@ -1,6 +1,6 @@
 package chartdata
 
-import "github.com/cplieger/go/jsonx"
+import "github.com/cplieger/go/jsonx/v2"
 
 // UnixMilli is an instant on the wire in Unix milliseconds, as
 // time.Time.UnixMilli gives it, and a number in TypeScript.
