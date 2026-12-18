@@ -370,6 +370,10 @@ func TestDeriveRefusesCodecsThroughNilEmbeddings(t *testing.T) {
 		streamMember struct {
 			A streamRef `json:"a"`
 		}
+		streamAddressed struct {
+			P *streamRef  `json:"p"`
+			L []streamRef `json:"l"`
+		}
 		ipQuery struct {
 			At ipRef `json:"at"`
 		}
@@ -385,22 +389,23 @@ func TestDeriveRefusesCodecsThroughNilEmbeddings(t *testing.T) {
 		ep   httpwire.Endpoint
 		want string // "" accepts
 	}{
-		"a request member reading JSON through a pointer":     {with(send, func(e *httpwire.Endpoint) { e.Request = reflect.TypeFor[stampMember]() }), "httpwire_test.stampRef has time.Time's UnmarshalJSON " + refused},
-		"an answer member writing JSON through a pointer":     {with(get, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[stampMember]() }), "httpwire_test.stampRef has time.Time's MarshalJSON " + refused},
-		"a request member reading text through a pointer":     {with(send, func(e *httpwire.Endpoint) { e.Request = reflect.TypeFor[ipMember]() }), "httpwire_test.ipRef has net.IP's UnmarshalText " + refused},
-		"a request member with Values beside its reader":      {with(send, func(e *httpwire.Endpoint) { e.Request = reflect.TypeFor[valuesMember]() }), "httpwire_test.ipValues has net.IP's UnmarshalText " + refused},
-		"an answer member with Values beside its writer":      {with(get, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[valuesMember]() }), "httpwire_test.ipValues has net.IP's AppendText " + refused},
-		"a reader two embeddings down":                        {with(send, func(e *httpwire.Endpoint) { e.Request = reflect.TypeFor[deepMember]() }), "httpwire_test.deepIP has net.IP's UnmarshalText " + refused},
-		"a value's writer under a pointer-only streaming one": {with(get, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[streamMember]() }), "httpwire_test.streamRef has time.Time's MarshalJSON " + refused},
-		"a writer through an embedded interface":              {with(get, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[wrapMember]() }), "httpwire_test.codecWrap has httpwire_test.timeCodec's MarshalJSON " + refused},
-		"a query value read through a pointer":                {with(get, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[job](); e.Query = reflect.TypeFor[ipQuery]() }), "httpwire_test.ipRef has net.IP's UnmarshalText " + refused},
-		"a request key read through a pointer":                {with(send, func(e *httpwire.Endpoint) { e.Request = reflect.TypeFor[ipKeyed]() }), "httpwire_test.ipRef has net.IP's UnmarshalText " + refused},
-		"an answer key written through a pointer":             {with(get, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[ipKeyed]() }), "httpwire_test.ipRef has net.IP's AppendText " + refused},
-		"a Null's answer through an embedded pointer":         {with(get, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[struct{ *httpwire.Null[[]job] }]() }), "MarshalJSON " + refused},
-		"a Null's request through an embedded pointer":        {with(send, func(e *httpwire.Endpoint) { e.Request = reflect.TypeFor[jobsNilDigest]() }), "httpwire_test.job]'s UnmarshalJSON " + refused},
-		"an own writer shadowing a Null's through a pointer":  {with(get, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[jobsNilDigest]() }), ""},
-		"a request holding the codec type itself":             {with(send, func(e *httpwire.Endpoint) { e.Request = reflect.TypeFor[plainIP]() }), ""},
-		"an answer holding the codec type itself":             {with(get, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[plainIP]() }), ""},
+		"a request member reading JSON through a pointer":    {with(send, func(e *httpwire.Endpoint) { e.Request = reflect.TypeFor[stampMember]() }), "httpwire_test.stampRef has time.Time's UnmarshalJSON " + refused},
+		"an answer member writing JSON through a pointer":    {with(get, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[stampMember]() }), "httpwire_test.stampRef has time.Time's MarshalJSON " + refused},
+		"a request member reading text through a pointer":    {with(send, func(e *httpwire.Endpoint) { e.Request = reflect.TypeFor[ipMember]() }), "httpwire_test.ipRef has net.IP's UnmarshalText " + refused},
+		"a request member with Values beside its reader":     {with(send, func(e *httpwire.Endpoint) { e.Request = reflect.TypeFor[valuesMember]() }), "httpwire_test.ipValues has net.IP's UnmarshalText " + refused},
+		"an answer member with Values beside its writer":     {with(get, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[valuesMember]() }), "httpwire_test.ipValues has net.IP's AppendText " + refused},
+		"a reader two embeddings down":                       {with(send, func(e *httpwire.Endpoint) { e.Request = reflect.TypeFor[deepMember]() }), "httpwire_test.deepIP has net.IP's UnmarshalText " + refused},
+		"a pointer-only stream held by value":                {with(get, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[streamMember]() }), "holds httpwire_test.streamRef by value, where encoding/json may not address it, and that type's preferred writer MarshalJSONTo needs an address"},
+		"a pointer-only stream where it is addressed":        {with(get, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[streamAddressed]() }), ""},
+		"a writer through an embedded interface":             {with(get, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[wrapMember]() }), "httpwire_test.codecWrap has httpwire_test.timeCodec's MarshalJSON " + refused},
+		"a query value read through a pointer":               {with(get, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[job](); e.Query = reflect.TypeFor[ipQuery]() }), "httpwire_test.ipRef has net.IP's UnmarshalText " + refused},
+		"a request key read through a pointer":               {with(send, func(e *httpwire.Endpoint) { e.Request = reflect.TypeFor[ipKeyed]() }), "httpwire_test.ipRef has net.IP's UnmarshalText " + refused},
+		"an answer key written through a pointer":            {with(get, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[ipKeyed]() }), "httpwire_test.ipRef has net.IP's AppendText " + refused},
+		"a Null's answer through an embedded pointer":        {with(get, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[struct{ *httpwire.Null[[]job] }]() }), "MarshalJSON " + refused},
+		"a Null's request through an embedded pointer":       {with(send, func(e *httpwire.Endpoint) { e.Request = reflect.TypeFor[jobsNilDigest]() }), "httpwire_test.job]'s UnmarshalJSON " + refused},
+		"an own writer shadowing a Null's through a pointer": {with(get, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[jobsNilDigest]() }), ""},
+		"a request holding the codec type itself":            {with(send, func(e *httpwire.Endpoint) { e.Request = reflect.TypeFor[plainIP]() }), ""},
+		"an answer holding the codec type itself":            {with(get, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[plainIP]() }), ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := deriveWithin(t, tc.ep)
@@ -577,14 +582,86 @@ type countCase struct {
 }
 
 // The binder reads a union case's member, which the union holds as its
-// type, through that type's reader once: in the request's decode.
+// type, through that type's JSON reader once, a null included: in the
+// request's decode, when it succeeds.
 func TestAUnionReadsATypedCaseMemberOnce(t *testing.T) {
-	countedReads = 0
-	if _, refused := httpwire.DecodeBodyAs(reflect.TypeFor[countUnion](), []byte(`{"kind":"a","c":"x"}`)); len(refused) != 0 {
-		t.Fatalf("refused %v", refused)
+	for name, body := range map[string]string{"a string": `{"kind":"a","c":"x"}`, "a null": `{"kind":"a","c":null}`} {
+		t.Run(name, func(t *testing.T) {
+			countedReads = 0
+			if _, refused := httpwire.DecodeBodyAs(reflect.TypeFor[countUnion](), []byte(body)); len(refused) != 0 {
+				t.Fatalf("refused %v", refused)
+			}
+			if countedReads != 1 {
+				t.Errorf("the member's reader ran %d times, want once", countedReads)
+			}
+		})
 	}
-	if countedReads != 1 {
-		t.Errorf("the member's reader ran %d times, want once", countedReads)
+}
+
+var nullCountedReads int
+
+// nullCounted reads a JSON string, refuses null, and counts each read.
+type nullCounted struct{ S string }
+
+func (n *nullCounted) UnmarshalJSON(b []byte) error {
+	nullCountedReads++
+	if string(b) == "null" {
+		return errors.New("null")
+	}
+	return json.Unmarshal(b, &n.S)
+}
+
+// pointerSlotUnion holds behind a pointer a member its case names by
+// value, so encoding/json takes a null into it without the reader.
+type pointerSlotUnion struct {
+	Kind string       `json:"kind"`
+	C    *nullCounted `json:"c,omitempty"`
+}
+
+func (pointerSlotUnion) Cases() (string, map[string]reflect.Type) {
+	return "kind", map[string]reflect.Type{"a": reflect.TypeFor[nullCountedCase]()}
+}
+
+// pointersSlotUnion holds the same member behind two pointers.
+type pointersSlotUnion struct {
+	Kind string        `json:"kind"`
+	C    **nullCounted `json:"c,omitempty"`
+}
+
+func (pointersSlotUnion) Cases() (string, map[string]reflect.Type) {
+	return "kind", map[string]reflect.Type{"a": reflect.TypeFor[nullCountedCase]()}
+}
+
+type nullCountedCase struct {
+	C nullCounted `json:"c"`
+}
+
+// A union holding a case member behind pointers is held to the case
+// type's JSON reader on a null, which encoding/json takes into the first
+// pointer without it, and reads any other value once, in the request's
+// decode, when that decode succeeds.
+func TestAUnionHoldsANullToItsCaseMembersReader(t *testing.T) {
+	for name, tc := range map[string]struct {
+		union   reflect.Type
+		body    string
+		refused []errcode.Field
+		reads   int
+	}{
+		"a null":                   {reflect.TypeFor[pointerSlotUnion](), `{"kind":"a","c":null}`, []errcode.Field{{Path: "c", Code: errcode.FieldMalformed}}, 1},
+		"a string":                 {reflect.TypeFor[pointerSlotUnion](), `{"kind":"a","c":"x"}`, nil, 1},
+		"a null behind pointers":   {reflect.TypeFor[pointersSlotUnion](), `{"kind":"a","c":null}`, []errcode.Field{{Path: "c", Code: errcode.FieldMalformed}}, 1},
+		"a string behind pointers": {reflect.TypeFor[pointersSlotUnion](), `{"kind":"a","c":"x"}`, nil, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			nullCountedReads = 0
+			_, refused := httpwire.DecodeBodyAs(tc.union, []byte(tc.body))
+			if !slices.EqualFunc(refused, tc.refused, func(a, b errcode.Field) bool { return a.Path == b.Path && a.Code == b.Code }) {
+				t.Errorf("refused %v, want %v", refused, tc.refused)
+			}
+			if nullCountedReads != tc.reads {
+				t.Errorf("the member's reader ran %d times, want %d", nullCountedReads, tc.reads)
+			}
+		})
 	}
 }
 

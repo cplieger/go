@@ -46,6 +46,18 @@ type (
 		Reads readsInt   `json:"reads,string"`
 		To    streamed   `json:"to,string"`
 	}
+	// twoWriters has a pointer MarshalJSONTo beside a value MarshalJSON.
+	twoWriters      int
+	holdsTwoWriters struct {
+		V twoWriters `json:"v"`
+	}
+	holdsTwoWritersPointer struct {
+		V *twoWriters  `json:"v"`
+		L []twoWriters `json:"l"`
+	}
+	holdsTwoWritersMap struct {
+		M map[string]twoWriters `json:"m"`
+	}
 	holdsPointerText struct {
 		V pointerText `json:"v"`
 	}
@@ -185,32 +197,65 @@ func TestARequestIsReadThroughTheMethodsThatReadIt(t *testing.T) {
 	}
 }
 
+func (twoWriters) MarshalJSON() ([]byte, error) { return []byte(`1`), nil }
+
+func (*twoWriters) MarshalJSONTo(enc *jsontext.Encoder) error {
+	return enc.WriteToken(jsontext.Int(2))
+}
+
 // Derive refuses an answer type holding, where encoding/json may not
 // address it, a value whose marshal method is on the pointer receiver
-// alone, and takes it behind a pointer or in a slice.
+// alone, beside another writer of the value or none, and takes it behind a
+// pointer or in a slice.
 func TestDeriveRefusesAnAnswerEncodingJSONWritesTwoWays(t *testing.T) {
 	for name, tc := range map[string]struct {
 		typ     reflect.Type
 		refused bool
 	}{
-		"a member by value":    {reflect.TypeFor[holdsPointerText](), true},
-		"a map value":          {reflect.TypeFor[holdsPointerTextMap](), true},
-		"a Null's value":       {reflect.TypeFor[holdsPointerTextNull](), true},
-		"the answer itself":    {reflect.TypeFor[pointerText](), true},
-		"a pointer and a list": {reflect.TypeFor[holdsPointerTextPointer](), false},
+		"a member by value":                       {reflect.TypeFor[holdsPointerText](), true},
+		"a map value":                             {reflect.TypeFor[holdsPointerTextMap](), true},
+		"a Null's value":                          {reflect.TypeFor[holdsPointerTextNull](), true},
+		"the answer itself":                       {reflect.TypeFor[pointerText](), true},
+		"a pointer and a list":                    {reflect.TypeFor[holdsPointerTextPointer](), false},
+		"a member written by two JSON writers":    {reflect.TypeFor[holdsTwoWriters](), true},
+		"a map value written by two JSON writers": {reflect.TypeFor[holdsTwoWritersMap](), true},
+		"a Null's value written by two JSON writers": {reflect.TypeFor[struct {
+			V httpwire.Null[twoWriters] `json:"v"`
+		}](), true},
+		"an array item written by two JSON writers": {reflect.TypeFor[struct {
+			A [1]twoWriters `json:"a"`
+		}](), true},
+		"an answer written by two JSON writers": {reflect.TypeFor[twoWriters](), true},
+		"a member's JSON writer promoted from a Null": {reflect.TypeFor[struct {
+			V streamNull `json:"v"`
+		}](), true},
+		"an answer's JSON writer promoted from a Null": {reflect.TypeFor[streamNull](), true},
+		"two JSON writers behind a pointer and a list": {reflect.TypeFor[holdsTwoWritersPointer](), false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tb := fixtureTable(t)
 			row(tb, "job.get").Response = tc.typ
 			_, err := httpwire.Derive(described(tb), guardCodes)
-			if tc.refused && (err == nil || !strings.Contains(err.Error(), "pointer receiver alone")) || !tc.refused && err != nil {
+			if tc.refused && (err == nil || !strings.Contains(err.Error(), "needs an address")) || !tc.refused && err != nil {
 				t.Errorf("Derive = %v, want refused %v", err, tc.refused)
 			}
 		})
 	}
-	if _, err := httpwire.NewCatalog(map[errcode.Code]httpwire.Spec{"held_twice": {Status: 409, Remediation: "Retry.", Detail: reflect.TypeFor[holdsPointerText]()}}); err == nil || !strings.Contains(err.Error(), "pointer receiver alone") {
-		t.Errorf("NewCatalog = %v, want the detail refused", err)
+	for _, detail := range []reflect.Type{reflect.TypeFor[holdsPointerText](), reflect.TypeFor[holdsTwoWriters]()} {
+		if _, err := httpwire.NewCatalog(map[errcode.Code]httpwire.Spec{"held_twice": {Status: 409, Remediation: "Retry.", Detail: detail}}); err == nil || !strings.Contains(err.Error(), "needs an address") {
+			t.Errorf("NewCatalog = %v, want the detail %v refused", err, detail)
+		}
 	}
+}
+
+// streamNull has a pointer MarshalJSONTo beside the value MarshalJSON it
+// promotes from the Null it embeds by value.
+type streamNull struct {
+	httpwire.Null[[]string]
+}
+
+func (*streamNull) MarshalJSONTo(enc *jsontext.Encoder) error {
+	return enc.WriteToken(jsontext.String("s"))
 }
 
 // Derive checks only the types encoding/json carries: a "-" field and a

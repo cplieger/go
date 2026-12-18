@@ -608,9 +608,10 @@ type boundWalk struct {
 	// side is the side b crosses: SideRead holds a request to the methods
 	// that read each type, SideWrite an answer to those that write it.
 	side Side
-	// own runs each own JSON decoder the walk meets: encoding/json ran
-	// every one it reached, so only its failure, which names no path, or a
-	// union case it never decoded needs them run again.
+	// own runs a type's own JSON reader where the request's decode did
+	// not run it to an answer the walk can place: after the decode failed,
+	// as its refusal names no path, and on a union case member the decode
+	// never read as the case's type.
 	own bool
 }
 
@@ -842,10 +843,8 @@ func kindFits(t reflect.Type, kind jsontext.Kind) bool {
 }
 
 // ownJSON holds a value whose type has its own form. On SideRead it runs
-// the type's decoder when w.own: encoding/json's refusal carries no path,
-// and a member a union holds as raw JSON was never decoded as its case's
-// type. On SideWrite the strict JSON check alone holds it: its form is
-// whatever its writer writes.
+// the type's decoder when w.own. On SideWrite the strict JSON check alone
+// holds it: its form is whatever its writer writes.
 func (w *boundWalk) ownJSON(t reflect.Type, path string) {
 	if w.side == SideWrite || !w.own {
 		w.skip()
@@ -1105,7 +1104,12 @@ func (w *boundWalk) union(u unioned, members map[string]jsonMember, path string)
 			w.absent(f, at)
 			continue
 		}
-		w.own = outer || deref(members[name].t) == rawMessageType
+		// The union's decode ran no reader of the case type for a member it
+		// does not carry, one it holds as raw JSON for a case type that is
+		// not, or a null it took into a pointer, which encoding/json sets nil.
+		slot, carried := members[name]
+		w.own = outer || !carried || deref(slot.t) == rawMessageType && deref(f.t) != rawMessageType ||
+			slot.t.Kind() == reflect.Pointer && jsontext.Value(stash[i].text).Kind() == 'n'
 		w.within(stash[i].text, func() { w.member(f, at) })
 	}
 	w.own = outer

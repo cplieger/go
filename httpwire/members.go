@@ -64,11 +64,10 @@ const (
 	SideWrite
 )
 
-// JSONCodecs is a type's codec on each side. WriteNeedsAddress: the method
-// that writes it is on its pointer receiver alone, which encoding/json
-// calls only for an addressable value, writing any other value by the
-// next form it has, so a value held where it is not addressable (a map
-// value, or a member or array item reached by value) is written two ways.
+// JSONCodecs is a type's codec on each side. WriteNeedsAddress: the writer
+// encoding/json prefers for the type is on its pointer receiver alone, so
+// it calls that writer only for an addressable value and writes any other
+// through another method, even one of the same kind, or by its kind.
 type JSONCodecs struct {
 	Read, Write       Codec
 	WriteNeedsAddress bool
@@ -124,16 +123,20 @@ func ClassifyJSON(pkgPath, name string, has func(m JSONMethod) (onValue, onPoint
 	if pkgPath == "encoding/json" && name == "Number" {
 		return JSONCodecs{}
 	}
-	pick := func(order []jsonMethodCodec, valueOnly bool) Codec {
-		for _, mc := range order {
-			if v, p := has(mc.m); v || p && !valueOnly {
-				return mc.c
-			}
+	read, _ := pickJSON(jsonReads, has)
+	write, pointerOnly := pickJSON(jsonWrites, has)
+	return JSONCodecs{Read: read.c, Write: write.c, WriteNeedsAddress: pointerOnly}
+}
+
+// pickJSON is the method encoding/json prefers from order for an
+// addressable value, and whether it needs that address.
+func pickJSON(order []jsonMethodCodec, has func(m JSONMethod) (onValue, onPointer bool)) (mc jsonMethodCodec, pointerOnly bool) {
+	for _, mc := range order {
+		if v, p := has(mc.m); v || p {
+			return mc, !v
 		}
-		return CodecKind
 	}
-	write := pick(jsonWrites, false)
-	return JSONCodecs{Read: pick(jsonReads, false), Write: write, WriteNeedsAddress: write != pick(jsonWrites, true)}
+	return jsonMethodCodec{c: CodecKind}, false
 }
 
 // KeyForm is the form a map key crosses the wire in, as PlanJSONKey admits
@@ -515,25 +518,8 @@ func selectedMethod(t reflect.Type, side Side) JSONMethod {
 	if side == SideRead {
 		order = jsonReads
 	}
-	has := methodsOf(t)
-	for _, mc := range order {
-		if v, p := has(mc.m); v || p {
-			return mc.m
-		}
-	}
-	return ""
-}
-
-// valueWriter is the first of jsonWrites a value of t has, the writer
-// encoding/json calls for a t it cannot address; "" when it has none.
-func valueWriter(t reflect.Type) JSONMethod {
-	has := methodsOf(t)
-	for _, mc := range jsonWrites {
-		if v, _ := has(mc.m); v {
-			return mc.m
-		}
-	}
-	return ""
+	mc, _ := pickJSON(order, methodsOf(t))
+	return mc.m
 }
 
 // codecOwner is the type that declares t's selectedMethod on side, and

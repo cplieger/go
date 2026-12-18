@@ -671,9 +671,8 @@ func ownJSONProblem(t reflect.Type, side Side) string {
 
 // addressProblem refuses a value t holds where encoding/json may not
 // address it, a struct member or an array item that is no pointer, a map
-// value or a Null's V, of a type whose marshal method is on its pointer
-// receiver alone: encoding/json calls that method only for an addressable
-// value, so it writes the type two ways there. It reads the values a
+// value or a Null's V, of a type whose preferred writer needs an address
+// (WriteNeedsAddress). It reads the values a
 // written t stores: a slice's items are addressed, and a type with its own
 // writer stores none encoding/json writes.
 func addressProblem(t reflect.Type) string {
@@ -682,7 +681,8 @@ func addressProblem(t reflect.Type) string {
 	}
 	for _, h := range stored(t, SideWrite) {
 		if h.Kind() != reflect.Pointer && codecsOf(h).WriteNeedsAddress {
-			return fmt.Sprintf("type %s holds %s by value, whose marshal method is on the pointer receiver alone, which encoding/json calls only for an addressable value, so it writes it two ways; declare the method on the value receiver or hold a pointer", t, h)
+			m := selectedMethod(h, SideWrite)
+			return fmt.Sprintf("type %s holds %s by value, where encoding/json may not address it, and that type's preferred writer %s needs an address; hold a pointer, or move the method to a value receiver", t, h, m)
 		}
 	}
 	return ""
@@ -819,17 +819,6 @@ func embeddedMethodProblem(t reflect.Type, m JSONMethod) string {
 	return fmt.Sprintf("type %s has %s's %s through an embedded pointer or interface, which may be nil when encoding/json calls it; hold %s as a named member, embed a concrete type by value, or declare %s on %s", t, owner, m, owner, m, t)
 }
 
-// writerEmbeddingProblem is embeddedMethodProblem for the writer an
-// addressable t is written through and for the one a value of t is, which
-// differ when the first is on t's pointer alone: encoding/json skips such
-// a method for a value it cannot address.
-func writerEmbeddingProblem(t reflect.Type) string {
-	if p := embeddedMethodProblem(t, selectedMethod(t, SideWrite)); p != "" {
-		return p
-	}
-	return embeddedMethodProblem(t, valueWriter(t))
-}
-
 // textPartProblems is every rule the type of a path, query or header field
 // of fields, or a list field's item type, declares that does not fit the
 // text it crosses in, and every Refusal off the code grammar: the binder
@@ -895,12 +884,16 @@ func refusalProblems(t reflect.Type, seen map[reflect.Type]bool) []string {
 func answerProblems(t reflect.Type, seen map[reflect.Type]bool) []string {
 	var out []string
 	if t.Kind() != reflect.Pointer && codecsOf(t).WriteNeedsAddress {
-		out = append(out, fmt.Sprintf("type %s is answered by value, but its marshal method is on the pointer receiver alone, which encoding/json calls only for an addressable value; declare the method on the value receiver or answer a pointer", t))
+		m := selectedMethod(t, SideWrite)
+		out = append(out, fmt.Sprintf("type %s is written by value, which encoding/json does not address, and its preferred writer %s needs an address; move the method to a value receiver", t, m))
 	}
 	return append(out, typeProblems(t, SideWrite, seen, func(t reflect.Type) []string {
 		var out []string
+		// The check above and addressProblem refuse a writer that needs an
+		// address at the root and in the stored slots addressProblem covers,
+		// so the embedding check judges the selected writer alone.
 		for _, p := range []string{
-			cycleProblem(t, SideWrite), writerEmbeddingProblem(t), decodeProblem(t, SideWrite), unionProblem(t, SideWrite), ownJSONProblem(t, SideWrite), addressProblem(t), keyProblem(t, SideWrite),
+			cycleProblem(t, SideWrite), embeddedMethodProblem(t, selectedMethod(t, SideWrite)), decodeProblem(t, SideWrite), unionProblem(t, SideWrite), ownJSONProblem(t, SideWrite), addressProblem(t), keyProblem(t, SideWrite),
 		} {
 			if p != "" {
 				out = append(out, p)

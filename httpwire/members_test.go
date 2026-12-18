@@ -395,6 +395,33 @@ func TestJSONMembersReadEachField(t *testing.T) {
 	}
 }
 
+// ClassifyJSON needs an address where the preferred writer is on the
+// pointer alone, whichever kind the value's own writer has.
+func TestClassifyJSONNeedsAnAddressWhereTheWritersDiffer(t *testing.T) {
+	for name, tc := range map[string]struct {
+		onValue, onPointer []httpwire.JSONMethod
+		write              httpwire.Codec
+		needsAddress       bool
+	}{
+		"one value writer":                          {[]httpwire.JSONMethod{httpwire.MethodMarshalJSON}, nil, httpwire.CodecJSON, false},
+		"a pointer writer alone":                    {nil, []httpwire.JSONMethod{httpwire.MethodMarshalText}, httpwire.CodecText, true},
+		"a pointer stream beside a value writer":    {[]httpwire.JSONMethod{httpwire.MethodMarshalJSON}, []httpwire.JSONMethod{httpwire.MethodMarshalJSONTo}, httpwire.CodecJSON, true},
+		"a pointer appender beside a value text":    {[]httpwire.JSONMethod{httpwire.MethodMarshalText}, []httpwire.JSONMethod{httpwire.MethodAppendText}, httpwire.CodecText, true},
+		"a value stream beside a pointer writer":    {[]httpwire.JSONMethod{httpwire.MethodMarshalJSONTo}, []httpwire.JSONMethod{httpwire.MethodMarshalJSON}, httpwire.CodecJSON, false},
+		"a pointer text beside a value JSON writer": {[]httpwire.JSONMethod{httpwire.MethodMarshalJSON}, []httpwire.JSONMethod{httpwire.MethodMarshalText}, httpwire.CodecJSON, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := httpwire.ClassifyJSON("example.com/p", "T", func(m httpwire.JSONMethod) (onValue, onPointer bool) {
+				onValue = slices.Contains(tc.onValue, m)
+				return onValue, onValue || slices.Contains(tc.onPointer, m)
+			})
+			if c.Write != tc.write || c.WriteNeedsAddress != tc.needsAddress {
+				t.Errorf("ClassifyJSON = write %v, needs an address %v; want %v, %v", c.Write, c.WriteNeedsAddress, tc.write, tc.needsAddress)
+			}
+		})
+	}
+}
+
 // SelectJSON reads the fields of any handle a caller names its structs by,
 // and lists the names it drops.
 func TestSelectJSONTakesAnyHandle(t *testing.T) {
