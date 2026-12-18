@@ -104,6 +104,9 @@ func TestValueErrorPrintsDocumentTextOnlyThroughError(t *testing.T) {
 func TestZeroValueErrorIsNoFailure(t *testing.T) {
 	t.Parallel()
 	var ve jsonx.ValueError
+	if got, want := ve.Error(), "jsonx: no decode failure"; got != want {
+		t.Errorf("Error() = %q, want %q", got, want)
+	}
 	if err := ve.Unwrap(); err != nil {
 		t.Errorf("Unwrap() = %v, want nil", err)
 	}

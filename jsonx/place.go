@@ -31,8 +31,14 @@ type placement struct {
 	offset  int64
 }
 
-// Error is the decoder's or the method's error text.
-func (e *ValueError) Error() string { return e.err.get().Error() }
+// Error is the decoder's or the method's error text, or a fixed text for the
+// zero ValueError.
+func (e *ValueError) Error() string {
+	if err := e.err.get(); err != nil {
+		return err.Error()
+	}
+	return "jsonx: no decode failure"
+}
 
 // Unwrap returns the decoder's or the method's error.
 func (e *ValueError) Unwrap() error { return e.err.get() }
