@@ -91,7 +91,7 @@ func (w *rootWalk) run() error {
 	}
 	fi, err := w.root.Stat(".")
 	if err != nil {
-		return w.fn(".", nil, nameOSErr(".", "stat the root", err))
+		return w.fn(".", nil, derivedErr(".", "stat the root", err))
 	}
 	rootEntry := fs.FileInfoToDirEntry(fi)
 	act, cbErr := classifyWalkAnswer(w.fn(".", rootEntry, nil))
@@ -164,6 +164,7 @@ func (w *rootWalk) visitBatch(dir string, entries []fs.DirEntry) (subdirs []walk
 		if dir != "." {
 			rel = path.Join(dir, entry.Name())
 		}
+		entry = walkEntry{DirEntry: entry, rel: rel}
 		act, cbErr := classifyWalkAnswer(w.fn(rel, entry, nil))
 		switch {
 		case cbErr != nil:
@@ -183,12 +184,26 @@ func (w *rootWalk) visitBatch(dir string, entries []fs.DirEntry) (subdirs []walk
 	return subdirs, false, nil
 }
 
+// walkEntry is the fs.DirEntry the walk hands its callback. Its Info can
+// lstat the entry by this package's join with the directory, so a failure
+// there is reduced and named rel, as the walk's own failures are.
+type walkEntry struct {
+	fs.DirEntry
+	rel string
+}
+
+func (e walkEntry) Info() (fs.FileInfo, error) {
+	fi, err := e.DirEntry.Info()
+	return fi, derivedErr(e.rel, "stat the entry", err)
+}
+
 // reportDirFailure hands a directory-level failure to the callback for the
-// path it belongs to, named so its message renders no path, and translates
+// path it belongs to, named so its message renders no path, its cause
+// reduced, since every name the walk reaches is one it found, and translates
 // the answer: nil (or fs.SkipDir) leaves the walk running, fs.SkipAll ends
 // it, anything else aborts it.
 func (w *rootWalk) reportDirFailure(dir walkDir, detail string, err error) error {
-	act, cbErr := classifyWalkAnswer(w.fn(dir.rel, dir.d, nameOSErr(dir.rel, detail, err)))
+	act, cbErr := classifyWalkAnswer(w.fn(dir.rel, dir.d, derivedErr(dir.rel, detail, err)))
 	if cbErr != nil {
 		return cbErr
 	}

@@ -44,25 +44,36 @@ func EnforceMode(f *os.File, want os.FileMode) (os.FileMode, error) {
 	if err := modesSupported(); err != nil {
 		return 0, fmt.Errorf("%w: EnforceMode", err)
 	}
+	return setAndReadMode(f, want, filepath.Clean(f.Name()), nameOSErr)
+}
+
+// setAndReadMode is EnforceMode's steps on f, whose refusals name name: wrap
+// gives an operating-system failure that name, nameOSErr for the caller's own
+// file and derivedErr for a descriptor this package opened.
+func setAndReadMode(f *os.File, want os.FileMode, name string, wrap func(name, detail string, err error) error) (os.FileMode, error) {
 	// (*os.File).Chmod is fchmod(2) on the descriptor, not chmod(2) on the name.
 	if err := f.Chmod(want); err != nil {
-		return 0, nameOSErr(filepath.Clean(f.Name()), "chmod the open file", err)
+		return 0, wrap(name, "chmod the open file", err)
 	}
 	fi, err := f.Stat()
 	if err != nil {
-		return 0, nameOSErr(filepath.Clean(f.Name()), "stat the open file", err)
+		return 0, wrap(name, "stat the open file", err)
 	}
 	stored, asked := chmodBits(fi.Mode()), chmodBits(want)
 	if stored != asked {
-		return stored, &ModeNotStoredError{name: new(filepath.Clean(f.Name())), Requested: asked, Stored: stored}
+		return stored, &ModeNotStoredError{name: new(name), Requested: asked, Stored: stored}
 	}
 	return stored, nil
 }
 
-// enforceMode is EnforceMode for the write path and the directory forms. It
-// is a package var so tests can stand in for a filesystem that refuses a
-// mode.
-var enforceMode = EnforceMode
+// enforceMode is EnforceMode for the write path, the probes, the lease and
+// the directory forms, on a descriptor this package opened: its refusals name
+// name, the destination or name the caller gave, never the descriptor's own
+// name, and its causes are reduced (derivedErr). It is a package var so tests
+// can stand in for a filesystem that refuses a mode.
+var enforceMode = func(f *os.File, want os.FileMode, name string) (os.FileMode, error) {
+	return setAndReadMode(f, want, name, derivedErr)
+}
 
 // chmodBits reduces a mode to the bits chmod(2) can set, dropping the type
 // bits so a file and a directory compare.

@@ -37,36 +37,55 @@ func ensurePrivateDir(clean string, c *cfg) (PrivateDirResult, error) {
 	}
 	f, err := openDirNoFollow(clean)
 	if err != nil {
-		return PrivateDirResult{}, err
+		return PrivateDirResult{}, racedIfCreated(clean, created, err)
 	}
 	defer func() { _ = f.Close() }()
 	res, err := privateDirVerdict(f, clean, created, c)
 	if err != nil {
+		if created && !errors.Is(err, ErrRaced) {
+			err = removeRefusedLevel(ambientDir{}, clean, err)
+		}
 		return PrivateDirResult{}, err
 	}
+	// The directory stays when its parent sync fails, so its reach is warned
+	// on that failing call too.
+	warnPrivate(c.logger, "directory", res.Reach)
 	if syncErr := syncParent(clean, created); syncErr != nil {
 		return PrivateDirResult{}, syncErr
 	}
-	warnPrivate(c.logger, "directory", res.Reach)
 	return res, nil
 }
 
+// ambientDir is removeRefusedLevel's view of the absolute names
+// ensurePrivateDir creates.
+type ambientDir struct{}
+
+func (ambientDir) Lstat(name string) (os.FileInfo, error) { return os.Lstat(name) }
+
+func (ambientDir) Remove(name string) error { return os.Remove(name) }
+
 // ensurePrivateDirInRoot is EnsurePrivateDirInRoot after argument validation.
-// A directory it created for WithOwner and could not give that owner is
-// removed, so a retry does not find it owned by the effective uid.
 func ensurePrivateDirInRoot(root *os.Root, clean string, c *cfg) (PrivateDirResult, error) {
-	var res PrivateDirResult
+	var (
+		res    PrivateDirResult
+		judged bool
+	)
 	err := judgeRootedDir(root, clean, true, c.foundOwner(), func(f *os.File, created bool) (err error) {
 		res, err = privateDirVerdict(f, clean, created, c)
-		if err != nil && created && c.owner != nil {
+		if err != nil && created && !errors.Is(err, ErrRaced) {
 			err = removeRefusedLevel(root, clean, err)
 		}
+		judged = err == nil
 		return err
 	})
+	// The directory stays when its parent sync fails, so its reach is warned
+	// on that failing call too.
+	if err == nil || judged && errors.Is(err, ErrParentNotSynced) {
+		warnPrivate(c.logger, "directory", res.Reach)
+	}
 	if err != nil {
 		return PrivateDirResult{}, err
 	}
-	warnPrivate(c.logger, "directory", res.Reach)
 	return res, nil
 }
 
@@ -81,8 +100,10 @@ func (c *cfg) foundOwner() int64 {
 
 // privateDirVerdict judges the directory f is open on, which this call
 // created or found. A created one is owned by the effective uid until
-// WithOwner's chown; a found one must already be owned by foundOwner. "." is
-// root's own directory, which WithRepairOwnedDir never changes.
+// WithOwner's chown (racedIfCreated). A found one must be owned by
+// foundOwner. "." is root's own directory, which WithRepairOwnedDir never
+// changes. The caller tries to remove a created directory whose verdict
+// failed, but for ErrRaced, so a retry need not find it with lists unseen.
 func privateDirVerdict(f *os.File, name string, created bool, c *cfg) (PrivateDirResult, error) {
 	want := c.foundOwner()
 	if created {
@@ -90,12 +111,12 @@ func privateDirVerdict(f *os.File, name string, created bool, c *cfg) (PrivateDi
 	}
 	fi, err := statOwnedDir(f, name, want)
 	if err != nil {
-		return PrivateDirResult{}, err
+		return PrivateDirResult{}, racedIfCreated(name, created, err)
 	}
 	if created {
 		return createdPrivateDir(f, fi, name, c)
 	}
-	return foundPrivateDir(f, fi, c.repairOwnedDir && name != ".")
+	return foundPrivateDir(f, fi, name, c.repairOwnedDir && name != ".")
 }
 
 func createdPrivateDir(f *os.File, fi os.FileInfo, name string, c *cfg) (PrivateDirResult, error) {
@@ -149,7 +170,7 @@ func enforcePrivateCreate(f *os.File, name string, want os.FileMode, dir bool) (
 	if dropped, err = dropInheritedACL(f, dir); err != nil {
 		return false, dropped, &NameError{name: new(name), Detail: "drop the inherited access-control entries", cause: holdCause(err)}
 	}
-	stored, err = setDataMode(f, want)
+	stored, err = setDataMode(f, want, name)
 	return stored, dropped, err
 }
 
@@ -174,16 +195,17 @@ func enforcePrivateTemp(f *os.File, dest string) (*Reach, error) {
 
 // foundPrivateDir judges an owned directory this call did not create, as
 // found, or, when repair is set and it grants group or other access, after a
-// chmod to 0700 (which also recomputes an NFSv4 list's mode entries). Any
-// other access-control entry is never removed.
-func foundPrivateDir(f *os.File, fi os.FileInfo, repair bool) (PrivateDirResult, error) {
+// chmod to 0700 (which also recomputes an NFSv4 list's mode entries). No
+// other entry is touched by this package; what a chmod does to a list is the
+// filesystem's (OpenZFS's aclmode decides).
+func foundPrivateDir(f *os.File, fi os.FileInfo, name string, repair bool) (PrivateDirResult, error) {
 	found := chmodBits(fi.Mode())
 	if !repair || found&0o077 == 0 {
 		return PrivateDirResult{Reach: dataReach(f, fi, ReachDir, true), Mode: found}, nil
 	}
 	// statOwnedDir already proved this directory is ours, which is what makes
 	// narrowing it our call rather than an intrusion.
-	stored, err := setMode(f, privateDirMode)
+	stored, err := setMode(f, privateDirMode, name)
 	if err != nil {
 		return PrivateDirResult{}, err
 	}
@@ -197,7 +219,8 @@ func foundPrivateDir(f *os.File, fi os.FileInfo, repair bool) (PrivateDirResult,
 
 // syncParent fsyncs dir's parent. A parent this uid cannot read fails the
 // open on every retry, so that refusal is not ErrParentNotSynced; every other
-// failure is, the fsync's own whatever its errno.
+// failure is, the fsync's own whatever its errno. The parent is a name this
+// package derived, so every cause is reduced.
 func syncParent(dir string, created bool) error {
 	parent := filepath.Dir(dir)
 	d, err := openSyncParent(parent)
@@ -208,7 +231,7 @@ func syncParent(dir string, created bool) error {
 		return &NameError{
 			name:   new(parent),
 			Detail: "the parent is not readable by the effective uid, so it cannot be synced (" + foundOrCreated(created) + "; left in place)",
-			cause:  holdCause(err),
+			cause:  holdCause(ReduceOSError(err)),
 		}
 	}
 	defer func() { _ = d.Close() }()
@@ -218,15 +241,16 @@ func syncParent(dir string, created bool) error {
 	return nil
 }
 
-// notSyncedErr is ErrParentNotSynced for parent. The directory stays in place,
-// created or found: another caller may already hold a nil verdict on it, and a
-// retry finds it and syncs again.
+// notSyncedErr is ErrParentNotSynced for parent, a name this package derived,
+// so its cause is reduced. The directory stays in place, created or found:
+// another caller may already hold a nil verdict on it, and a retry finds it
+// and syncs again.
 func notSyncedErr(parent string, created bool, err error) error {
 	return &NameError{
 		name:   new(parent),
 		Class:  ErrParentNotSynced,
 		Detail: foundOrCreated(created) + "; left in place",
-		cause:  holdCause(err),
+		cause:  holdCause(ReduceOSError(err)),
 	}
 }
 
@@ -281,6 +305,17 @@ func occupantRefusal(err error, dir string, lstat func() (os.FileInfo, error)) e
 	default:
 		return &NameError{name: new(dir), Class: notDirectory(dir, fi.Mode()), cause: holdCause(err)}
 	}
+}
+
+// racedIfCreated is ErrRaced holding err when err is ErrNotOwned about a
+// directory this call created, which mkdir gave the effective uid: another
+// owner there means the name, or the object behind it, changed since. Any
+// other err comes back as it is.
+func racedIfCreated(name string, created bool, err error) error {
+	if !created || !errors.Is(err, ErrNotOwned) {
+		return err
+	}
+	return &NameError{name: new(name), Class: ErrRaced, Detail: "the created directory has another owner", cause: holdCause(err)}
 }
 
 // foreignDirErr is ErrNotOwned wrapping err when err is a permission error

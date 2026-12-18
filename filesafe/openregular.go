@@ -33,7 +33,8 @@ func OpenRegularInRoot(root *os.Root, name string) (*os.File, os.FileInfo, error
 	fi, err := statRegular(f, clean)
 	if err != nil {
 		_ = f.Close()
-		return nil, nil, nameOSErr(clean, "stat the open file", err)
+		// The descriptor's name joins root.Name() and clean.
+		return nil, nil, derivedErr(clean, "stat the open file", err)
 	}
 	return f, fi, nil
 }
@@ -134,7 +135,8 @@ func OpenRegularInRootNoFollow(root *os.Root, name string) (*os.File, os.FileInf
 	fi, err := f.Stat()
 	if err != nil {
 		_ = f.Close()
-		return nil, nil, nameOSErr(clean, "stat the open file", err)
+		// The descriptor's name joins root.Name() and clean.
+		return nil, nil, derivedErr(clean, "stat the open file", err)
 	}
 	if err := confirmRegularOpen(before, fi, clean); err != nil {
 		_ = f.Close()

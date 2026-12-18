@@ -166,7 +166,7 @@ func TestMkdirMode_ARefusedLevelIsRemoved(t *testing.T) {
 func TestMkdirMode_AFilledRefusedLevelStaysAndIsReported(t *testing.T) {
 	orig := enforceMode
 	t.Cleanup(func() { enforceMode = orig })
-	enforceMode = func(f *os.File, want os.FileMode) (os.FileMode, error) {
+	enforceMode = func(f *os.File, want os.FileMode, name string) (os.FileMode, error) {
 		// The racing writer's entry lands while the level is being proved.
 		if err := os.WriteFile(filepath.Join(f.Name(), "other"), []byte("theirs"), 0o600); err != nil {
 			t.Fatalf("plant the racing entry: %v", err)
@@ -190,7 +190,7 @@ func TestMkdirMode_AFilledRefusedLevelStaysAndIsReported(t *testing.T) {
 func TestMkdirMode_ASwappedRefusedLevelIsLeftAlone(t *testing.T) {
 	orig := enforceMode
 	t.Cleanup(func() { enforceMode = orig })
-	enforceMode = func(f *os.File, want os.FileMode) (os.FileMode, error) {
+	enforceMode = func(f *os.File, want os.FileMode, name string) (os.FileMode, error) {
 		if err := os.Remove(f.Name()); err != nil {
 			t.Fatalf("remove the fresh level: %v", err)
 		}

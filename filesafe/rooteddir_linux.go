@@ -29,7 +29,7 @@ func pinLeafParent(root *os.Root, clean string, readable bool) (*dirPin, error) 
 	fi, err := f.Stat()
 	if err != nil {
 		_ = f.Close()
-		return nil, descriptorErr(clean, "stat the parent", err)
+		return nil, derivedErr(clean, "stat the parent", err)
 	}
 	return &dirPin{f: f, fi: fi}, nil
 }

@@ -81,7 +81,7 @@ func leafOpenInRootErr() error { return nil }
 func openRegularLeafInRoot(root *os.Root, clean string) (*os.File, error) {
 	parent, err := openDirPathInRoot(root, filepath.Dir(clean))
 	if err != nil {
-		return nil, err
+		return nil, ReduceOSError(err) // the parent is a name this package derived
 	}
 	defer func() { _ = parent.Close() }()
 	f, err := openLeafAt(parent, filepath.Base(clean), filepath.Join(root.Name(), clean), os.O_RDONLY)
@@ -98,7 +98,7 @@ func openRegularLeafInRoot(root *os.Root, clean string) (*os.File, error) {
 func openSyncDirLeafInRoot(root *os.Root, clean string) (*os.File, error) {
 	parent, err := openDirPathInRoot(root, filepath.Dir(clean))
 	if err != nil {
-		return nil, err
+		return nil, ReduceOSError(err) // the parent is a name this package derived
 	}
 	defer func() { _ = parent.Close() }()
 	f, err := openLeafAt(parent, filepath.Base(clean), filepath.Join(root.Name(), clean),
@@ -115,7 +115,7 @@ func openSyncDirLeafInRoot(root *os.Root, clean string) (*os.File, error) {
 func openChildDirNoFollow(parent *os.Root, name string) (*os.File, error) {
 	dir, err := openDirPathInRoot(parent, ".")
 	if err != nil {
-		return nil, err
+		return nil, ReduceOSError(err)
 	}
 	defer func() { _ = dir.Close() }()
 	f, err := openLeafAt(dir, name, name, os.O_RDONLY|syscall.O_DIRECTORY)
@@ -131,7 +131,7 @@ func openChildDirNoFollow(parent *os.Root, name string) (*os.File, error) {
 func openLockLeafInRoot(root *os.Root, base string, flag int) (*os.File, error) {
 	dir, err := openDirPathInRoot(root, ".")
 	if err != nil {
-		return nil, err
+		return nil, ReduceOSError(err)
 	}
 	defer func() { _ = dir.Close() }()
 	return openLeafAt(dir, base, base, flag)

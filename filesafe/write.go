@@ -37,7 +37,8 @@ type Result struct {
 // openParentRoot validates and cleans path, refuses unsupported mode
 // options, honors ctx, optionally creates the parent directory chain, and
 // opens the parent as an *os.Root the caller must close. An OpenRoot failure
-// is a PhaseTempCreate WriteError. dirSyncFailed reports that a created
+// is a PhaseTempCreate WriteError whose cause is reduced: the parent is a
+// name this package derived from path. dirSyncFailed reports that a created
 // directory could not be fsynced into its parent (see mkdirAllInRoot).
 func openParentRoot(ctx context.Context, path string, c *cfg) (root *os.Root, base string, dirSyncFailed bool, err error) {
 	cleanPath, err := validateAbsClean(path)
@@ -60,7 +61,7 @@ func openParentRoot(ctx context.Context, path string, c *cfg) (root *os.Root, ba
 	}
 	root, err = os.OpenRoot(dirOpenName(dir))
 	if err != nil {
-		return nil, "", false, &WriteError{Phase: PhaseTempCreate, name: new(cleanPath), cause: holdCause(callerPath(dir, err))}
+		return nil, "", false, tempErr(PhaseTempCreate, cleanPath, err)
 	}
 	return root, filepath.Base(cleanPath), dirSyncFailed, nil
 }
@@ -70,11 +71,12 @@ func openParentRoot(ctx context.Context, path string, c *cfg) (root *os.Root, ba
 // existing ancestor, so a missing level a racing writer plants as an
 // escaping symlink is refused rather than followed. os.MkdirAll would not
 // say which levels are new, which the parent fsyncs need
-// (mkdirBelowExisting).
+// (mkdirBelowExisting). Every level is a name this package derived, so every
+// failure's cause is reduced.
 func mkdirAllAbs(dir string, mode os.FileMode, enforce bool, c *cfg) (dirSyncFailed bool, err error) {
 	base, rel, err := deepestExistingDir(dir)
 	if err != nil {
-		return false, err
+		return false, ReduceOSError(err)
 	}
 	return mkdirBelowExisting(base, rel, mode, enforce, c)
 }
@@ -89,10 +91,10 @@ func mkdirBelowExisting(base, rel string, mode os.FileMode, enforce bool, c *cfg
 	}
 	root, err := os.OpenRoot(dirOpenName(base))
 	if err != nil {
-		return false, callerPath(base, err)
+		return false, ReduceOSError(err)
 	}
 	defer root.Close()
-	durable, err := mkdirAllInRoot(root, rel, mode, enforce, true, c)
+	durable, err := mkdirAllInRoot(root, base, rel, mode, enforce, true, c)
 	return !durable, err
 }
 
@@ -107,7 +109,7 @@ func deepestExistingDir(dir string) (base, rel string, err error) {
 		fi, statErr := os.Stat(cur)
 		if statErr == nil {
 			if !fi.IsDir() {
-				return "", "", &fs.PathError{Op: "mkdir", Path: cur, Err: syscall.ENOTDIR}
+				return "", "", syscall.ENOTDIR
 			}
 			return cur, rel, nil
 		}
@@ -132,7 +134,8 @@ func deepestExistingDir(dir string) (base, rel string, err error) {
 // streaming interfaces cannot publish), set WithMode's or WithDataMode's mode
 // (read back as the reach it returns) when given, fsync, then
 // closeTempBeforeRename. On an error it closes the file; the caller removes
-// the temp. dest is the destination every failure reports (WriteError.Name).
+// the temp. dest is the destination every failure reports (WriteError.Name),
+// and every operating-system cause, which names the temp, is reduced.
 func finalizeTempFile(ctx context.Context, tmp *os.File, dest string, c *cfg) (*Reach, error) {
 	if err := ctx.Err(); err != nil {
 		tmp.Close()
@@ -142,7 +145,7 @@ func finalizeTempFile(ctx context.Context, tmp *os.File, dest string, c *cfg) (*
 		fi, err := tmp.Stat()
 		if err != nil {
 			tmp.Close()
-			return nil, &NameError{name: new(dest), Detail: "stat the staged file for the WithMaxBytes check", cause: holdCause(err)}
+			return nil, derivedErr(dest, "stat the staged file for the WithMaxBytes check", err)
 		}
 		if fi.Size() > c.maxBytes {
 			tmp.Close()
@@ -156,7 +159,7 @@ func finalizeTempFile(ctx context.Context, tmp *os.File, dest string, c *cfg) (*
 	}
 	if err := tmp.Sync(); err != nil {
 		tmp.Close()
-		return nil, &WriteError{Phase: PhaseTempSync, name: new(dest), cause: holdCause(err)}
+		return nil, tempErr(PhaseTempSync, dest, err)
 	}
 	if err := ctx.Err(); err != nil {
 		tmp.Close()
@@ -175,13 +178,13 @@ func finalTempMode(tmp *os.File, dest string, c *cfg) (*Reach, error) {
 	if !c.modeSet {
 		return nil, nil
 	}
-	stored, err := setDataMode(tmp, c.mode)
+	stored, err := setDataMode(tmp, c.mode, dest)
 	if err != nil {
-		return nil, &WriteError{Phase: PhaseTempChmod, name: new(dest), cause: holdCause(err)}
+		return nil, tempErr(PhaseTempChmod, dest, err)
 	}
 	reach, err := stagedReach(tmp, stored)
 	if err != nil {
-		return nil, &NameError{name: new(dest), Detail: "stat the staged file for its reach", cause: holdCause(err)}
+		return nil, derivedErr(dest, "stat the staged file for its reach", err)
 	}
 	return reach, nil
 }
@@ -233,9 +236,19 @@ func checkWriteCap(size, maxBytes int64) error {
 
 func writeBytes(data []byte) func(*os.File) error {
 	return func(tmp *os.File) error {
-		_, err := tmp.Write(data)
+		_, err := stagedWriter{tmp}.Write(data)
 		return err
 	}
+}
+
+// stagedWriter writes to the staged temp, reducing a write's failure, whose
+// path error names the temp, where it arises, so the reader a write copies
+// from keeps its own error's identity.
+type stagedWriter struct{ f *os.File }
+
+func (w stagedWriter) Write(p []byte) (int, error) {
+	n, err := w.f.Write(p)
+	return n, ReduceOSError(err)
 }
 
 // capWriter enforces a byte cap on writes to w. A write that would cross the
@@ -304,7 +317,7 @@ func WriteReader(ctx context.Context, path string, r io.Reader, opts ...WriteOpt
 // a crossing chunk is rejected whole with an error matching ErrFileTooLarge.
 func copyReader(ctx context.Context, r io.Reader, maxBytes int64) func(*os.File) error {
 	return func(tmp *os.File) error {
-		dst := io.Writer(tmp)
+		dst := io.Writer(stagedWriter{tmp})
 		if maxBytes > 0 {
 			dst = &capWriter{w: dst, limit: maxBytes}
 		}
@@ -423,7 +436,7 @@ func (p *PendingFile) Write(b []byte) (int, error) {
 	}
 	n, err := p.File.Write(b)
 	p.written += int64(n)
-	return n, nameOSErr(p.path, "write the staged file", err)
+	return n, derivedErr(p.path, "write the staged file", err)
 }
 
 // WriteString applies the same WithMaxBytes cap and byte accounting as
@@ -434,22 +447,36 @@ func (p *PendingFile) WriteString(s string) (int, error) {
 	}
 	n, err := p.File.WriteString(s)
 	p.written += int64(n)
-	return n, nameOSErr(p.path, "write the staged file", err)
+	return n, derivedErr(p.path, "write the staged file", err)
 }
 
 // ReadFrom streams r into the staged temp. With a WithMaxBytes cap set it
-// routes every chunk through Write; uncapped it delegates to the embedded
-// *os.File's ReadFrom (keeping the OS copy fast path) and records the
-// copied size.
+// routes every chunk through Write. Uncapped, an *os.File or an r with no
+// WriteTo goes to the embedded *os.File's ReadFrom, keeping the OS copy fast
+// paths, whose failure is one error, reduced when it names the temp; an r
+// whose own WriteTo could wrap the temp's failure writes through stagedWriter,
+// which reduces it where it arises, so r's error keeps its identity.
 func (p *PendingFile) ReadFrom(r io.Reader) (int64, error) {
-	if p.limit <= 0 {
-		n, err := p.File.ReadFrom(r)
-		p.written += n
+	if p.limit > 0 {
+		// The anonymous struct hides this method from io.Copy, forcing the
+		// generic loop through the capped Write.
+		n, err := io.Copy(struct{ io.Writer }{p}, r)
 		return n, nameOSErr(p.path, "stage the reader's data", err)
 	}
-	// The anonymous struct hides this method from io.Copy, forcing the
-	// generic loop through the capped Write.
-	n, err := io.Copy(struct{ io.Writer }{p}, r)
+	var (
+		n   int64
+		err error
+	)
+	_, isFile := r.(*os.File)
+	if _, wraps := r.(io.WriterTo); wraps && !isFile {
+		n, err = io.Copy(stagedWriter{p.File}, r)
+	} else {
+		n, err = p.File.ReadFrom(r)
+		if pe, isTemp := err.(*fs.PathError); isTemp && pe != nil && pe.Path == p.File.Name() { //nolint:errorlint // the fast path returns its own *fs.PathError unwrapped
+			err = ReduceOSError(err)
+		}
+	}
+	p.written += n
 	return n, nameOSErr(p.path, "stage the reader's data", err)
 }
 
@@ -461,7 +488,7 @@ func (p *PendingFile) Truncate(size int64) error {
 		return &FileTooLargeError{Size: size, Limit: p.limit}
 	}
 	if err := p.File.Truncate(size); err != nil {
-		return nameOSErr(p.path, "truncate the staged file", err)
+		return derivedErr(p.path, "truncate the staged file", err)
 	}
 	p.written = size
 	return nil
@@ -523,11 +550,13 @@ func (p *PendingFile) commit(ctx context.Context) (Result, error) {
 	}
 	committed = true
 	durable, cErr := commitTempInRoot(ctx, p.root, p.File, p.tmpName, p.name, p.dir, p.cfg)
-	if cErr != nil {
-		return Result{}, cErr
-	}
+	// A PhaseRename error can come after the rename took effect, so a reach
+	// other than the staging one is warned either way, as writeAtomicInRoot does.
 	if !sameReach(reach, p.staged) {
 		p.cfg.warnPrivateFile(reach)
+	}
+	if cErr != nil {
+		return Result{}, cErr
 	}
 	return Result{Path: p.path, Reach: reach, Durable: durable && !p.dirSyncFailed}, nil
 }
@@ -556,7 +585,7 @@ func (p *PendingFile) Cleanup() error {
 		return nil
 	case pendingCleanupFailed:
 		if err := p.root.Remove(p.tmpName); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return nameOSErr(p.path, cleanupDetail, err)
+			return derivedErr(p.path, cleanupDetail, err)
 		}
 		p.state = pendingCleaned
 		p.closeOwnedRoot()
@@ -568,7 +597,7 @@ func (p *PendingFile) Cleanup() error {
 	}
 	if err := p.root.Remove(p.tmpName); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		p.state = pendingCleanupFailed
-		return nameOSErr(p.path, cleanupDetail, err)
+		return derivedErr(p.path, cleanupDetail, err)
 	}
 	p.state = pendingCleaned
 	p.closeOwnedRoot()

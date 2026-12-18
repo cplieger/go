@@ -4,7 +4,6 @@ package filesafe
 
 import (
 	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -110,37 +109,6 @@ func sameDirs(t *testing.T, got []os.FileInfo, paths ...string) bool {
 		}
 	}
 	return true
-}
-
-// assertOnlyPath fails t unless every *fs.PathError and *os.LinkError in
-// err's whole unwrap tree names name: the first one errors.As finds can carry
-// the caller's name while a later one keeps another spelling.
-func assertOnlyPath(t *testing.T, call string, err error, name string) {
-	t.Helper()
-	var walk func(error)
-	walk = func(e error) {
-		switch v := e.(type) {
-		case *fs.PathError:
-			if v != nil && v.Path != name {
-				t.Errorf("%s = %v: a *fs.PathError in its tree names %q, want %q", call, err, v.Path, name)
-			}
-		case *os.LinkError:
-			if v != nil && (v.Old != name || v.New != name) {
-				t.Errorf("%s = %v: an *os.LinkError in its tree names %q and %q, want %q", call, err, v.Old, v.New, name)
-			}
-		}
-		switch u := e.(type) {
-		case interface{ Unwrap() []error }:
-			for _, c := range u.Unwrap() {
-				walk(c)
-			}
-		case interface{ Unwrap() error }:
-			if c := u.Unwrap(); c != nil {
-				walk(c)
-			}
-		}
-	}
-	walk(err)
 }
 
 // withUmask sets the process umask for the test's duration and restores it

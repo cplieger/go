@@ -109,6 +109,8 @@ func syncDirPath(clean string, _ *slog.Logger) (bool, error) {
 
 // syncDirInRoot flushes the clean relative name inside root, through a
 // descriptor confirmed to be the directory the lookup found at that name.
+// The descriptor's name is this package's join with root.Name(), so its
+// causes are reduced.
 func syncDirInRoot(root *os.Root, clean string, _ *slog.Logger) (bool, error) {
 	d, err := openSyncDirInRoot(root, clean)
 	if err != nil {
@@ -116,7 +118,7 @@ func syncDirInRoot(root *os.Root, clean string, _ *slog.Logger) (bool, error) {
 	}
 	defer func() { _ = d.Close() }()
 	if err := syncDirFile(d); err != nil {
-		return false, err
+		return false, derivedErr(clean, "sync the directory", err)
 	}
 	return true, nil
 }
@@ -145,7 +147,7 @@ func openSyncDirInRoot(root *os.Root, clean string) (*os.File, error) {
 	opened, err := d.Stat()
 	if err != nil {
 		_ = d.Close()
-		return nil, err
+		return nil, derivedErr(clean, "stat the opened directory", err)
 	}
 	if !os.SameFile(before, opened) {
 		_ = d.Close()

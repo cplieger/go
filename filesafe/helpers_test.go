@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -37,6 +38,60 @@ const (
 	msgStaleRemoved     = "filesafe.CleanupStaleTemps: removed stale temps"
 	msgStaleRemoveFail  = "filesafe.CleanupStaleTemps: some stale temps could not be removed"
 )
+
+// assertOnlyPath fails t unless every *fs.PathError and *os.LinkError in
+// err's whole unwrap tree names name: the first one errors.As finds can carry
+// the caller's name while a later one keeps another spelling. An
+// *os.LinkError names two paths and no call takes both from the caller, so
+// any one fails. It is the oracle of security.md's rule: only a cause naming
+// the path the caller passed, cleaned, may stay whole.
+func assertOnlyPath(t *testing.T, call string, err error, name string) {
+	t.Helper()
+	var walk func(error)
+	walk = func(e error) {
+		switch v := e.(type) {
+		case *fs.PathError:
+			if v == nil {
+				return
+			}
+			if v.Path != name {
+				t.Errorf("%s = %v: a *fs.PathError in its tree names %q, want %q", call, err, v.Path, name)
+			}
+		case *os.LinkError:
+			if v == nil {
+				return
+			}
+			t.Errorf("%s = %v: an *os.LinkError in its tree names %q and %q", call, err, v.Old, v.New)
+		}
+		// A node's own As can hand errors.As a path error no Unwrap reaches.
+		if as, ok := e.(interface{ As(any) bool }); ok {
+			if pe := new(*fs.PathError); as.As(pe) && *pe != nil && (*pe).Path != name {
+				t.Errorf("%s = %v: a node's As answers a *fs.PathError naming %q, want %q", call, err, (*pe).Path, name)
+			}
+			if le := new(*os.LinkError); as.As(le) && *le != nil {
+				t.Errorf("%s = %v: a node's As answers an *os.LinkError naming %q and %q", call, err, (*le).Old, (*le).New)
+			}
+		}
+		switch u := e.(type) {
+		case interface{ Unwrap() []error }:
+			for _, c := range u.Unwrap() {
+				walk(c)
+			}
+		case interface{ Unwrap() error }:
+			if c := u.Unwrap(); c != nil {
+				walk(c)
+			}
+		}
+	}
+	walk(err)
+}
+
+// assertNoPathCause fails t when err's tree holds any *fs.PathError or
+// *os.LinkError: every path it could name is one this package derived.
+func assertNoPathCause(t *testing.T, call string, err error) {
+	t.Helper()
+	assertOnlyPath(t, call, err, "\x00no path")
+}
 
 // replaceWithNonEmptyDir deletes the file at path and puts a non-empty
 // directory in its place, forcing a later removal to fail with ENOTEMPTY

@@ -25,7 +25,7 @@ func stubEnforceMode(t *testing.T) func() []os.FileMode {
 	orig := enforceMode
 	t.Cleanup(func() { enforceMode = orig })
 	var asked []os.FileMode
-	enforceMode = func(f *os.File, want os.FileMode) (os.FileMode, error) {
+	enforceMode = func(f *os.File, want os.FileMode, name string) (os.FileMode, error) {
 		asked = append(asked, want)
 		stored := want | 0o070
 		return stored, &ModeNotStoredError{name: new(f.Name()), Requested: want, Stored: stored}
@@ -38,7 +38,7 @@ func stubChmodErrno(t *testing.T, errno syscall.Errno) {
 	t.Helper()
 	orig := enforceMode
 	t.Cleanup(func() { enforceMode = orig })
-	enforceMode = func(f *os.File, _ os.FileMode) (os.FileMode, error) {
+	enforceMode = func(f *os.File, _ os.FileMode, _ string) (os.FileMode, error) {
 		return 0, &fs.PathError{Op: "chmod", Path: f.Name(), Err: errno}
 	}
 }
@@ -216,9 +216,9 @@ func TestWrite_WithMode_PublishesOnAWideningFilesystem(t *testing.T) {
 func TestWriteFile_WithMode_FailedFinalChmodFailsAtPhaseTempChmod(t *testing.T) {
 	orig := enforceMode
 	t.Cleanup(func() { enforceMode = orig })
-	enforceMode = func(f *os.File, want os.FileMode) (os.FileMode, error) {
+	enforceMode = func(f *os.File, want os.FileMode, name string) (os.FileMode, error) {
 		if want == 0o600 {
-			return orig(f, want)
+			return orig(f, want, name)
 		}
 		return 0, &fs.PathError{Op: "chmod", Path: f.Name(), Err: syscall.EIO}
 	}
@@ -262,9 +262,9 @@ func TestProbeWritable_FollowsTheWriteModeRule(t *testing.T) {
 	t.Run("a failed final chmod", func(t *testing.T) {
 		orig := enforceMode
 		t.Cleanup(func() { enforceMode = orig })
-		enforceMode = func(f *os.File, want os.FileMode) (os.FileMode, error) {
+		enforceMode = func(f *os.File, want os.FileMode, name string) (os.FileMode, error) {
 			if want == 0o600 {
-				return orig(f, want)
+				return orig(f, want, name)
 			}
 			return 0, &fs.PathError{Op: "chmod", Path: f.Name(), Err: syscall.EIO}
 		}

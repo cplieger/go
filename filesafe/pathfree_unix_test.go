@@ -143,9 +143,7 @@ func TestPathFree_LeaseLaterOperations(t *testing.T) {
 		}
 		err := l.Close()
 		assertNamedCause(t, "Lease.Close twice", err, path, fs.ErrClosed)
-		if _, ok := errors.AsType[*fs.PathError](err); !ok {
-			t.Errorf("Lease.Close twice = %v, want the *fs.PathError in the chain", err)
-		}
+		assertNoPathCause(t, "Lease.Close twice", err)
 	})
 	t.Run("Covers_after_Close", func(t *testing.T) {
 		t.Parallel()
@@ -257,7 +255,8 @@ func TestPathFree_PendingFileCleanupRefused(t *testing.T) {
 }
 
 // A walk that cannot open a directory hands the callback a named error, so
-// a callback returning it unchanged carries no path out of WalkDirInRoot.
+// a callback returning it unchanged carries no path out of WalkDirInRoot,
+// neither in its text nor through errors.As.
 func TestPathFree_WalkDirInRootUnopenableChild(t *testing.T) {
 	t.Parallel()
 	skipIfRoot(t)
@@ -284,9 +283,8 @@ func TestPathFree_WalkDirInRootUnopenableChild(t *testing.T) {
 	})
 	assertNamedCause(t, "the walk callback's error", seen, "tok3n-abc123", fs.ErrPermission)
 	assertNamedCause(t, "WalkDirInRoot", err, "tok3n-abc123", fs.ErrPermission)
-	if _, ok := errors.AsType[*fs.PathError](err); !ok {
-		t.Errorf("WalkDirInRoot = %v, want the *fs.PathError in the chain", err)
-	}
+	// The child is a name the walk found, so its cause is reduced.
+	assertNoPathCause(t, "WalkDirInRoot", err)
 }
 
 // A sweep whose own directory cannot be read returns a named error from both
@@ -355,9 +353,10 @@ func TestPathFree_CleanupLateExitsNameTheCallersDirectory(t *testing.T) {
 		_ = root.Close()
 		s := &ambientSweep{ctx: t.Context(), cutoff: time.Now(), logger: slog.New(slog.DiscardHandler)}
 		err = s.reapTree(root, dir)
-		if pe, ok := errors.AsType[*fs.PathError](err); !ok || pe.Path != dir {
-			t.Errorf("reapTree over a closed root = %v, want a *fs.PathError naming %s first", err, dir)
+		if name, ok := FailedName(err); !ok || name != dir {
+			t.Errorf("FailedName(reapTree over a closed root) = (%q, %v), want (%q, true)", name, ok, dir)
 		}
+		assertNoPathCause(t, "reapTree over a closed root", err)
 		assertNamedCause(t, "the recursive sweep's late exit", nameOSErr(dir, sweepDetail, err), dir, fs.ErrClosed)
 	})
 	t.Run("flat", func(t *testing.T) {

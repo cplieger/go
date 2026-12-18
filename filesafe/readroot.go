@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 )
 
 // ReadBoundedInRoot opens name inside root and reads it under maxBytes,
@@ -36,5 +37,6 @@ func ReadBoundedInRoot(ctx context.Context, root *os.Root, name string, maxBytes
 		return nil, err
 	}
 	defer f.Close()
-	return ReadBoundedFile(ctx, f, maxBytes)
+	// f's name joins root.Name() and name, which this package derived.
+	return readBoundedFile(ctx, f, maxBytes, filepath.Clean(name), derivedErr)
 }

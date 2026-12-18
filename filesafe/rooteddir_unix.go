@@ -106,7 +106,7 @@ func (d *rootedDir) openLeaf(ensure bool) error {
 	fi, err := f.Stat()
 	switch {
 	case err != nil:
-		err = descriptorErr(d.clean, "stat the opened directory", err)
+		err = derivedErr(d.clean, "stat the opened directory", err)
 	case !os.SameFile(before, fi):
 		err = d.raced(nil)
 	}
@@ -163,7 +163,8 @@ func leafTypeErr(name string, fi os.FileInfo) error {
 // refusedOpen classifies a failed open of the leaf the lstat proved a
 // directory: a change changedSince finds is ErrRaced, a denied open of that
 // same directory is foreignDirErr's answer against the uid it must be owned
-// by, and any other failure is the open's own.
+// by (racedIfCreated for one this call created), and any other failure is
+// the open's own.
 func (d *rootedDir) refusedOpen(base string, before os.FileInfo, err error) error {
 	now, changed := changedSince(err, before, leafLookup(d.pin, base, d.clean))
 	switch {
@@ -174,7 +175,7 @@ func (d *rootedDir) refusedOpen(base string, before os.FileInfo, err error) erro
 		if d.created {
 			want = uidOf(os.Geteuid())
 		}
-		return foreignDirErr(err, now, d.clean, want)
+		return racedIfCreated(d.clean, d.created, foreignDirErr(err, now, d.clean, want))
 	}
 	return err
 }
@@ -260,7 +261,7 @@ func (d *rootedDir) sync() error {
 		return nil
 	}
 	if err := d.pin.sync(); err != nil {
-		return notSyncedErr(filepath.Dir(d.clean), d.created, ReduceOSError(err))
+		return notSyncedErr(filepath.Dir(d.clean), d.created, err)
 	}
 	return nil
 }
@@ -268,9 +269,9 @@ func (d *rootedDir) sync() error {
 // verdictErr names a failure judging the opened leaf by the caller's name.
 // The Linux leaf's descriptor carries that name, so its causes stay whole.
 // Every other leaf's, and root's own, carries this package's join with
-// root.Name(), so its causes are reduced whatever name the error carries:
-// EnforceMode names its error by that join cleaned, which can equal the
-// caller's name while the cause keeps the join.
+// root.Name(), so its causes are reduced whatever name the error carries,
+// and a verdict's own *NameError keeps its class and detail under the
+// caller's name.
 func (d *rootedDir) verdictErr(err error) error {
 	if err == nil || d.f.Name() == d.clean {
 		return err
@@ -278,7 +279,7 @@ func (d *rootedDir) verdictErr(err error) error {
 	if ne, ok := err.(*NameError); ok {
 		return &NameError{name: new(d.clean), Class: ne.Class, Detail: ne.Detail, cause: holdCause(ReduceOSError(ne.cause.unwrap()))}
 	}
-	return descriptorErr(d.clean, "judge the opened directory", err)
+	return derivedErr(d.clean, "judge the opened directory", err)
 }
 
 func (d *rootedDir) raced(cause error) error {

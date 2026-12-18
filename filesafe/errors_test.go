@@ -1,6 +1,7 @@
 package filesafe
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -176,17 +177,44 @@ func TestNameOSErr_WrapsATreeHoldingANamedRefusalWhole(t *testing.T) {
 	})
 }
 
-func TestCallerPath_KeepsTheWholeTreeBehindTheCallersName(t *testing.T) {
+func TestCallerPath_KeepsOnlyTheCallersName(t *testing.T) {
 	t.Parallel()
 	pe := &fs.PathError{Op: "open", Path: "d/", Err: syscall.ENOENT}
-	err := callerPath("d", errors.Join(pe, syscall.EXDEV))
-	for _, target := range []error{pe, syscall.EXDEV, fs.ErrNotExist} {
-		if !errors.Is(err, target) {
-			t.Errorf("errors.Is(callerPath(...), %v) = false, want true", target)
-		}
+	err := callerPath("d", pe)
+	if !errors.Is(err, fs.ErrNotExist) || !errors.Is(err, syscall.ENOENT) {
+		t.Errorf("errors.Is(callerPath(...), ENOENT) = false, want true")
 	}
-	got, ok := errors.AsType[*fs.PathError](err)
-	if !ok || got.Path != "d" || got.Op != "open" || !errors.Is(got.Err, syscall.ENOENT) {
-		t.Errorf("errors.As *fs.PathError = %+v, want {Op: open, Path: d, Err: ENOENT}", got)
+	got, ok := err.(*fs.PathError)
+	if !ok || got.Path != "d" || got.Op != "open" || got.Err != syscall.ENOENT { //nolint:errorlint // the copy itself, with its bare errno, is the contract
+		t.Errorf("callerPath = %#v, want &fs.PathError{Op: open, Path: d, Err: ENOENT}", err)
+	}
+	assertOnlyPath(t, "callerPath", err, "d")
+}
+
+// The wrappers name every operating-system failure, one already reduced at
+// its source included, and pass anything else through.
+func TestNameOSErr_WrapsAReducedCause(t *testing.T) {
+	t.Parallel()
+	reduced := ReduceOSError(&fs.PathError{Op: "open", Path: "x", Err: fs.ErrClosed})
+	for name, tc := range map[string]struct {
+		err, match error
+		wrap       bool
+	}{
+		"a path error":     {&fs.PathError{Op: "open", Path: "x", Err: syscall.ENOENT}, syscall.ENOENT, true},
+		"a bare errno":     {syscall.EIO, syscall.EIO, true},
+		"a reduced cause":  {reduced, fs.ErrClosed, true},
+		"a context error":  {context.Canceled, context.Canceled, false},
+		"a plain sentinel": {ErrNotRegular, ErrNotRegular, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			for wrapName, wrap := range map[string]func(string, string, error) error{"nameOSErr": nameOSErr, "derivedErr": derivedErr} {
+				got := wrap("n", "detail", tc.err)
+				_, named := got.(*NameError)
+				if named != tc.wrap || !errors.Is(got, tc.match) {
+					t.Errorf("%s(%v) = %#v, want wrapped %v and %v matched", wrapName, tc.err, got, tc.wrap, tc.match)
+				}
+			}
+		})
 	}
 }
