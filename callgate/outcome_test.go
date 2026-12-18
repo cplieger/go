@@ -41,6 +41,12 @@ func (b boxed) Is(target error) bool { return errors.Is(b.re, target) }
 
 func (b boxed) As(target any) bool { return errors.As(b.re, target) }
 
+type asOnly struct{ re *callgate.RefusedError }
+
+func (asOnly) Error() string { return "transport failure" }
+
+func (a asOnly) As(target any) bool { return errors.As(a.re, target) }
+
 // nilAs answers As for a *RefusedError with a nil one.
 type nilAs struct{}
 
@@ -75,7 +81,10 @@ func TestOutcomeOfTable(t *testing.T) {
 		{"gate_refusal_reduced", reduced(gateRefusal), callgate.Answer{Kind: callgate.Transient}, callgate.OutcomeRefused},
 		{"write_redirect_after_a_refusal_reduced", reduced(fmt.Errorf("forge: %w", errors.Join(gateRefusal, writeRedirect))), callgate.Answer{Kind: callgate.OK}, callgate.OutcomeUnknown},
 		{"write_redirect_boxed_with_children", boxed{writeRedirect, []error{errBusy}}, callgate.Answer{Kind: callgate.OK}, callgate.OutcomeUnknown},
+		{"write_redirect_behind_as_alone", asOnly{writeRedirect}, callgate.Answer{Kind: callgate.OK}, callgate.OutcomeUnknown},
 		{"write_redirect_sentinel_alone", fmt.Errorf("forge: %w", callgate.ErrWriteRedirect), callgate.Answer{Kind: callgate.OK}, callgate.OutcomeUnknown},
+		{"write_redirect_sentinel_before_a_typed_nil", errors.Join(callgate.ErrWriteRedirect, (*url.Error)(nil)), callgate.Answer{Kind: callgate.OK}, callgate.OutcomeUnknown},
+		{"write_redirect_behind_as_alone_before_a_typed_nil", errors.Join(asOnly{writeRedirect}, (*url.Error)(nil)), callgate.Answer{Kind: callgate.OK}, callgate.OutcomeUnknown},
 		{"unsure_beside_a_nil_refusal", nilAs{}, callgate.Answer{Kind: callgate.OK, Unsure: true}, callgate.OutcomeUnknown},
 		{"write_redirect_after_a_typed_nil_refusal", errors.Join((*callgate.RefusedError)(nil), writeRedirect), callgate.Answer{Kind: callgate.OK}, callgate.OutcomeUnknown},
 		{"gate_refusal_after_a_typed_nil_refusal", errors.Join((*callgate.RefusedError)(nil), gateRefusal), callgate.Answer{Kind: callgate.Transient}, callgate.OutcomeRefused},
@@ -442,9 +451,6 @@ func TestSettleWithoutBinding(t *testing.T) {
 	}
 }
 
-// TestResultError: a handler's error is nil for OK, the action's own for a
-// write that did not run, and wraps ErrOutcomeUnknown for one that may have,
-// except write_redirect, which keeps its own code.
 func TestResultError(t *testing.T) {
 	cut := errors.New("connection reset")
 	held := &callgate.RefusedError{Code: callgate.CodeHeld, Service: service}
@@ -694,16 +700,17 @@ func TestActUnsureAfterWrite(t *testing.T) {
 	unsure := answer(callgate.Answer{Kind: callgate.OK, Unsure: true})
 	sure := answer(callgate.Answer{Kind: callgate.OK})
 	for _, tc := range []struct {
-		name  string
-		write int
-		reads int
-		err   error
-		want  callgate.Outcome
+		name   string
+		write  int
+		reads  int
+		err    error
+		want   callgate.Outcome
+		unsure bool
 	}{
-		{"write_last", http.StatusAccepted, 0, unsure, callgate.OutcomeUnknown},
-		{"read_after_a_refused_write", http.StatusConflict, 1, unsure, callgate.OutcomeUnknown},
-		{"read_after_a_refused_write_beside_a_nil_refusal", http.StatusConflict, 1, errors.Join(unsure, nilAs{}), callgate.OutcomeUnknown},
-		{"read_after_a_refused_write_sure", http.StatusConflict, 1, sure, callgate.OutcomeRefused},
+		{"write_last", http.StatusAccepted, 0, unsure, callgate.OutcomeUnknown, true},
+		{"read_after_a_refused_write", http.StatusConflict, 1, unsure, callgate.OutcomeUnknown, true},
+		{"read_after_a_refused_write_beside_a_nil_refusal", http.StatusConflict, 1, errors.Join(unsure, nilAs{}), callgate.OutcomeUnknown, true},
+		{"read_after_a_refused_write_sure", http.StatusConflict, 1, sure, callgate.OutcomeRefused, false},
 	} {
 		inBubble(t, tc.name, func(t *testing.T) {
 			g := newGate(t, newStore(), writesBy)
@@ -725,8 +732,8 @@ func TestActUnsureAfterWrite(t *testing.T) {
 				}
 				return tc.err
 			})
-			if res.Outcome != tc.want || res.Err != tc.err { //nolint:errorlint // fn's error itself
-				t.Errorf("Act = %+v, want outcome %d with fn's error", res, tc.want)
+			if res.Outcome != tc.want || res.Err != tc.err || res.Answer.Unsure != tc.unsure { //nolint:errorlint // fn's error itself
+				t.Errorf("Act = %+v, want outcome %d with fn's error and Answer.Unsure %v", res, tc.want, tc.unsure)
 			}
 		})
 	}

@@ -116,8 +116,6 @@ func TestRefusedErrorIs(t *testing.T) {
 	}
 }
 
-// TestRefusedErrorUnwrap: errors.Unwrap gives a refusal's code sentinel
-// and its cause, each once, and nil for a refusal with neither.
 func TestRefusedErrorUnwrap(t *testing.T) {
 	if u := errors.Unwrap(&callgate.RefusedError{Code: callgate.CodeGateRemoved}); u != nil {
 		t.Errorf("errors.Unwrap(a bare gate_removed refusal) = %v, want nil", u)
@@ -138,9 +136,21 @@ func TestRefusedErrorUnwrap(t *testing.T) {
 			}
 		})
 	}
-	u := errors.Unwrap(&callgate.RefusedError{Code: callgate.CodeStoreUnavailable, Err: errBusy})
-	if !errors.Is(u, callgate.ErrStoreUnavailable) || !errors.Is(u, errBusy) {
-		t.Errorf("errors.Unwrap(a store_unavailable refusal) = %v, want its sentinel and its cause", u)
+	again := fmt.Errorf("again: %w", callgate.ErrHeld)
+	for _, tc := range []struct {
+		name string
+		re   *callgate.RefusedError
+		want []error
+	}{
+		{"store_unavailable", &callgate.RefusedError{Code: callgate.CodeStoreUnavailable, Err: errBusy}, []error{callgate.ErrStoreUnavailable, errBusy}},
+		{"cause_wrapping_its_sentinel", &callgate.RefusedError{Code: callgate.CodeHeld, Err: again}, []error{callgate.ErrHeld, again}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			u := errors.Unwrap(tc.re)
+			if j, ok := u.(interface{ Unwrap() []error }); !ok || !slices.Equal(j.Unwrap(), tc.want) { //nolint:errorlint // the joined children themselves
+				t.Errorf("errors.Unwrap = %v, want %v joined in that order", u, tc.want)
+			}
+		})
 	}
 }
 
@@ -238,8 +248,6 @@ func TestHiddenCauseHoldsNoNilChild(t *testing.T) {
 	})
 }
 
-// TestNilRefusalAnswer: an As method that gives a nil *RefusedError makes
-// no gate refusal of an error.
 func TestNilRefusalAnswer(t *testing.T) {
 	held := &callgate.RefusedError{Code: callgate.CodeHeld, Service: service}
 	tests := []struct {
@@ -268,7 +276,6 @@ func TestNilRefusalAnswer(t *testing.T) {
 	}
 }
 
-// callResult is a Config mod recording each call's result.
 func callResult() (func(*callgate.Config), *string) {
 	var result string
 	return func(c *callgate.Config) {
