@@ -85,10 +85,16 @@ func (g markingGuard) Admit(r *http.Request, scheme string, a httpwire.Access, h
 	return g.auditingGuard.Admit(r, scheme, a, head)
 }
 
-// panickingGuard is an auditing guard whose Admit panics, before any row.
-type panickingGuard struct{ auditingGuard }
+// panickingGuard is an auditing guard whose Admit records whether the
+// answer's header holds a mark, then panics, before any row.
+type panickingGuard struct {
+	auditingGuard
+	h      http.Header
+	marked *bool
+}
 
-func (panickingGuard) Admit(*http.Request, string, httpwire.Access, bool) httpwire.Admission {
+func (g panickingGuard) Admit(*http.Request, string, httpwire.Access, bool) httpwire.Admission {
+	*g.marked = g.h["Httpwire-Refusal"] != nil
 	panic("the guard failed")
 }
 
@@ -143,12 +149,13 @@ func TestAMarkFromInFrontOfTheAPIIsDropped(t *testing.T) {
 	}
 }
 
-// A mark set in front of the API is off the header before the API runs
-// anything, so a panic before any row leaves none for a recoverer in front
-// of the API to send.
+// A mark set in front of the API is off the header before the guard runs,
+// so a panic before any row leaves none for a recoverer in front of the
+// API to send.
 func TestAMarkFromInFrontIsGoneBeforeAPanic(t *testing.T) {
 	c, calls, rec := auditCase(t, session, notOwned)
-	c.opts["guard"] = httpwire.WithGuard(panickingGuard{auditingGuard{calls: calls, rec: rec}})
+	var marked bool
+	c.opts["guard"] = httpwire.WithGuard(panickingGuard{auditingGuard{calls: calls, rec: rec}, rec.Header(), &marked})
 	api := c.mustBuild(t)
 	front := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Httpwire-Refusal", "1")
@@ -160,8 +167,8 @@ func TestAMarkFromInFrontIsGoneBeforeAPanic(t *testing.T) {
 		api.ServeHTTP(w, r)
 	})
 	front.ServeHTTP(rec, request(http.MethodPost, "/api/archive", "", "Cookie", "sid=s1"))
-	if rec.Code != http.StatusInternalServerError || rec.Result().Header["Httpwire-Refusal"] != nil {
-		t.Errorf("answered %d with %q, want 500 and no mark", rec.Code, rec.Result().Header)
+	if marked || rec.Code != http.StatusInternalServerError || rec.Result().Header["Httpwire-Refusal"] != nil {
+		t.Errorf("the guard saw a mark: %v; answered %d with %q, want no mark at the guard, then 500 and no mark", marked, rec.Code, rec.Result().Header)
 	}
 }
 
@@ -362,33 +369,44 @@ func checkMarkFor(t *testing.T, fset *token.FileSet, fd *ast.FuncDecl) {
 	}
 }
 
-// checkHoldsNoWriter holds handlerMark, and each type of the package its
-// fields name (a struct, a container, an alias), to naming neither
-// wireWriter nor http.ResponseWriter, short of a function or an interface
-// type.
+// checkHoldsNoWriter holds the types reachable from handlerMark's fields
+// (structs, containers and aliases of the package) to holding neither a
+// wireWriter nor an http.ResponseWriter, short of a function or an
+// interface type. It reads field types only, never field names.
 func checkHoldsNoWriter(t *testing.T, decls map[string]ast.Expr) {
 	t.Helper()
 	queue, seen := []string{"handlerMark"}, map[string]bool{}
+	var name string
+	var visit func(n ast.Node) bool
+	visit = func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.FuncType, *ast.InterfaceType:
+			return false
+		case *ast.Field:
+			ast.Inspect(n.Type, visit)
+			return false
+		case *ast.SelectorExpr:
+			if isIdent(n.X, "http") && n.Sel.Name == "ResponseWriter" {
+				t.Errorf("%s (handlerMark or a type it reaches) holds an http.ResponseWriter", name)
+			}
+			return false
+		case *ast.Ident:
+			if n.Name == "wireWriter" {
+				t.Errorf("%s (handlerMark or a type it reaches) holds a wireWriter", name)
+			}
+			queue = append(queue, n.Name)
+		}
+		return true
+	}
 	for len(queue) > 0 {
-		name := queue[0]
+		name = queue[0]
 		queue = queue[1:]
 		d := decls[name]
 		if d == nil || seen[name] {
 			continue
 		}
 		seen[name] = true
-		ast.Inspect(d, func(n ast.Node) bool {
-			switch n := n.(type) {
-			case *ast.FuncType, *ast.InterfaceType:
-				return false
-			case *ast.Ident:
-				if n.Name == "wireWriter" || n.Name == "ResponseWriter" {
-					t.Errorf("%s (handlerMark or a type it reaches) names %s", name, n.Name)
-				}
-				queue = append(queue, n.Name)
-			}
-			return true
-		})
+		ast.Inspect(d, visit)
 	}
 }
 

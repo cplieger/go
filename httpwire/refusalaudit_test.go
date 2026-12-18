@@ -319,6 +319,7 @@ func TestTheAuditorIsHandedTheRefusalTheWriterSends(t *testing.T) {
 	for name, tc := range map[string]struct {
 		produce func(c *httpwire.Catalog, w http.ResponseWriter, r *http.Request) error
 		row     string
+		body    string // a part the answer's body holds, when set
 		status  int
 		want    []refusalCall
 	}{
@@ -380,7 +381,7 @@ func TestTheAuditorIsHandedTheRefusalTheWriterSends(t *testing.T) {
 				c.WriteError(copyingWriter{w: w, h: http.Header{}}, r, refusal())
 				return nil
 			},
-			row: "auth.sso", status: http.StatusForbidden,
+			row: "auth.sso", body: `"code":"fixture_not_owned"`, status: http.StatusForbidden,
 			want: []refusalCall{{row: "auth.sso", code: codeNotOwned, message: "not yours", kind: httpwire.ShapeAnonymous}},
 		},
 		"a success after a discarded refusal, carrying its token spelled another way": {
@@ -391,7 +392,19 @@ func TestTheAuditorIsHandedTheRefusalTheWriterSends(t *testing.T) {
 				_, err := w.Write([]byte("PK"))
 				return err
 			},
-			row: "archive.export", status: http.StatusOK,
+			row: "archive.export", body: "PK", status: http.StatusOK,
+		},
+		"a success carrying the tokens of two refusals a wrapper merged": {
+			produce: func(c *httpwire.Catalog, w http.ResponseWriter, r *http.Request) error {
+				a, b := http.Header{}, http.Header{}
+				c.WriteError(discardWriter{a}, r, &httpwire.Error{Code: codeSignedOut, Message: "signed out"})
+				c.WriteError(discardWriter{b}, r, refusal())
+				w.Header()["Httpwire-Refusal"] = append(a["Httpwire-Refusal"], b["Httpwire-Refusal"]...)
+				w.Header().Set("Content-Type", "application/zip")
+				_, err := w.Write([]byte("PK"))
+				return err
+			},
+			row: "archive.export", body: `"code":"internal_error"`, status: http.StatusInternalServerError,
 		},
 		"a refusal a wrapper forwards under lowercase keys": {
 			produce: func(c *httpwire.Catalog, w http.ResponseWriter, r *http.Request) error {
@@ -443,8 +456,8 @@ func TestTheAuditorIsHandedTheRefusalTheWriterSends(t *testing.T) {
 				r = request(http.MethodGet, "/api/sso", "")
 			}
 			c.mustBuild(t).ServeHTTP(rec, r)
-			if rec.Code != tc.status || !slices.EqualFunc(*calls, tc.want, equalCall) {
-				t.Errorf("answered %d %s; Refused saw %+v, want %+v", rec.Code, rec.Body, *calls, tc.want)
+			if rec.Code != tc.status || !slices.EqualFunc(*calls, tc.want, equalCall) || !strings.Contains(rec.Body.String(), tc.body) {
+				t.Errorf("answered %d %s; Refused saw %+v, want %d holding %q, %+v", rec.Code, rec.Body, *calls, tc.status, tc.body, tc.want)
 			}
 			if got := rec.Result().Header["Httpwire-Refusal"]; got != nil {
 				t.Errorf("the answer carries the refusal's mark %q", got)

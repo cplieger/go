@@ -132,18 +132,14 @@ func (w *wireWriter) Header() http.Header { return w.w.Header() }
 // WriteHeader sends no informational answer, since its fields would leave
 // before the owned ones are set, and logs a 101: no row switches protocols.
 // It takes off the mark of the refusal the header names, if any, on the
-// writer's own goroutine: a routed row's refusal that arrives after the
-// answer's final status, with another status, or poisoned by a second
-// refusal fails the row, and one that arrives with its own status is the
-// answer, whose auditor record send hands. A status with no mark is no
-// refusal, whatever its code, nor is the answer's own refusal a wrapper
-// forwards again, and replace's own answer fails nothing.
+// writer's own goroutine: a late one fails the row, and one that arrives
+// with its own status is the answer, whose auditor record send hands. A
+// status with no mark is no refusal, whatever its code.
 func (w *wireWriter) WriteHeader(code int) {
 	f, refused := w.mark.unmark(w.w.Header())
 	switch {
 	case w.dropped:
-	case refused && f.token == w.answered:
-	case refused && w.ep != nil && !w.replacing && (w.status != 0 || f.poison || f.status != code):
+	case refused && w.late(f, code):
 		w.a.failRow(w, msgLateRefusal)
 	case w.status != 0:
 	case code == http.StatusSwitchingProtocols:
@@ -155,6 +151,19 @@ func (w *wireWriter) WriteHeader(code int) {
 		w.refusal, w.answered = f.owed, f.token
 		w.take(code)
 	}
+}
+
+// late reports whether f, a refusal whose mark arrived with status code, is
+// not the routed row's answer: it arrives after the answer's final status,
+// with another status, or poisoned by a second refusal. The answer's own
+// refusal a wrapper forwards again is the answer, and replace's own answer
+// is never late.
+func (w *wireWriter) late(f markedRefusal, code int) bool {
+	switch {
+	case w.ep == nil, w.replacing, !f.poison && f.token == w.answered:
+		return false
+	}
+	return w.status != 0 || f.poison || f.status != code
 }
 
 // take fixes the answer's framing at its final status: every spelling of

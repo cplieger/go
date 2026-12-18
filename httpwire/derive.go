@@ -706,8 +706,9 @@ func pointerAnswer(t reflect.Type) bool {
 }
 
 // answerVisit is a struct unboundAnswer reaches with the state its rule
-// reads, so one type reached by two paths is judged on each: through a
-// pointer, and its depth, 2 standing for any deeper.
+// reads: through a pointer, and its depth, 2 standing for any deeper. The
+// walk visits each distinct visit once, so a type reached in two states is
+// judged in each.
 type answerVisit struct {
 	t          reflect.Type
 	depth      int
