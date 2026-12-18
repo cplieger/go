@@ -144,7 +144,7 @@ A bundled package whose root folder holds no `LICENSE`, `LICENCE`, `COPYING`, `N
 
 ## What a build refuses
 
-`Build` checks the configuration, the page files, the icons and the shells before it clears `Out`, and each error names the entry, file or package at fault. It refuses a shell `SPA` would refuse, an import outside the allowed packages, a file type `SPA` does not serve, a stale page file, a brand mark that is not a single-colour SVG, and a theme colour, manifest member or service worker entry outside its rules. [What a build refuses](docs/checks.md) lists every case.
+`Build` checks the configuration, the page files, the icons and the shells before it clears `Out`, and each error names the entry, file or package at fault, by its place for a page-table or `bundle.json` refusal `httpserver` gives. It refuses a shell `SPA` would refuse, an import outside the allowed packages, a file type `SPA` does not serve, a stale page file, a brand mark that is not a single-colour SVG, and a theme colour, manifest member or service worker entry outside its rules. [What a build refuses](docs/checks.md) lists every case.
 
 ## Documentation
 
