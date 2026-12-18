@@ -53,10 +53,12 @@ type answerBuffer struct {
 	refusal *owedRefusal // the RefusalAuditor's record of the refusal the answer is
 	body    bytes.Buffer
 	status  int
-	limit   int
-	over    bool
-	failed  bool
-	typed   bool // the typed stage's refusal, kept though its code is a library one
+	// answered is the token of the refusal the answer is, 0 for none.
+	answered int
+	limit    int
+	over     bool
+	failed   bool
+	typed    bool // the typed stage's refusal, kept though its code is a library one
 }
 
 func newAnswerBuffer(ctx context.Context, run *keyedRun) *answerBuffer {
@@ -65,18 +67,21 @@ func newAnswerBuffer(ctx context.Context, run *keyedRun) *answerBuffer {
 
 func (b *answerBuffer) Header() http.Header { return b.header }
 
-// WriteHeader takes off the mark of the refusal the header names, if any,
-// as the row's writer does: one that arrives with the answer's first final
-// status as its own is the answer, whose code and auditor record
-// settlement reads, and any other fails the capture, so its answer is
-// never kept.
+// WriteHeader judges the mark the header holds at a final status as the
+// row's writer does (refusalMark): a refusal that arrives with the
+// answer's first final status as its own is the answer, whose code and
+// auditor record settlement reads, and a late one fails the capture, so
+// its answer is never kept. An informational status leaves the mark.
 func (b *answerBuffer) WriteHeader(code int) {
+	if code < http.StatusOK {
+		return
+	}
 	f, refused := markIn(b.ctx).unmark(b.header)
 	switch {
-	case refused && (b.status != 0 || f.poison || f.status != code):
+	case refused && f.late(b.status, b.answered, code):
 		b.failed = true
-	case b.status == 0 && code >= http.StatusOK:
-		b.status, b.code, b.refusal = code, f.code, f.owed
+	case b.status == 0:
+		b.status, b.code, b.refusal, b.answered = code, f.code, f.owed, f.token
 	}
 }
 
@@ -99,7 +104,8 @@ func (b *answerBuffer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// Flush sends nothing: the answer leaves only after settlement.
+// Flush sends nothing and implies no status, so it judges no mark: the
+// answer leaves only after settlement, and the buffer's header never does.
 func (*answerBuffer) Flush() {}
 
 // answer is what b holds as a kept answer, with its fingerprint, Expires,
@@ -210,11 +216,15 @@ func KeepAnswer(ctx context.Context, resp any, err error) (ans KeptAnswer, kept 
 
 // owedFor is the refusal the auditor is owed for rec, the record a first
 // run sends: the one of the answer the handler returned, else of the one
-// KeepAnswer kept, whichever wrote rec's body. A record neither wrote is
-// no answer of this run.
+// KeepAnswer kept, whichever capture rec matches on the wire, by status,
+// code and body; the store's Confirm says no more. A failed capture and a
+// record neither matches are no answer of this run.
 func (kr *keyedRun) owedFor(rec *KeptAnswer, buf *answerBuffer) *owedRefusal {
 	for _, b := range []*answerBuffer{buf, kr.keptAnswer.Load()} {
-		if b != nil && b.refusal != nil && bytes.Equal(rec.Body, b.body.Bytes()) {
+		if b == nil || b.refusal == nil || b.failed {
+			continue
+		}
+		if cmpStatus(b.status) == rec.Status && b.code == rec.Code && bytes.Equal(rec.Body, b.body.Bytes()) {
 			return b.refusal
 		}
 	}

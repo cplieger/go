@@ -253,22 +253,37 @@ func clonePtr[T any](p *T) *T {
 }
 
 // refusalMark is the header field that names, on the header a refusal is
-// written with, the markedRefusal it is. The API takes every spelling of
-// it off as it takes an answer over, starts a row and judges or sends one
-// (takeMark), and WriteError writes none outside an API, so it reaches a
-// client only on a writer of the handler's own that never leads to the
-// API's.
+// written with, the markedRefusal it is (mark). The first output of the
+// answer that carries that header, a final status, a body write or a
+// row's flush, judges it (unmark, late); an informational status leaves it.
+// Every other boundary takes it off under every spelling (takeMark): the
+// API's entry and its exit, a panic's too, a row's start, send, a return
+// with no final status (no output carried the refusal: a wrapper discarded
+// it) and WriteError outside an API.
 const refusalMark = "Httpwire-Refusal"
 
 // markedRefusal is one refusal WriteError wrote: its status and code, the
-// auditor's record (nil when none is owed) and its token. A poisoned one
-// stands for an answer that holds two refusals.
+// auditor's record (nil when none is owed; send hands it) and its token. A
+// poisoned one, made where a mark meets another (mark, named), stands for
+// an answer that holds two refusals and carries no record.
 type markedRefusal struct {
 	owed   *owedRefusal
 	code   errcode.Code
 	status int
 	token  int
 	poison bool
+}
+
+// late reports whether f, a refusal whose mark arrived with final status
+// code at a writer that holds status (0 before its first) for the refusal
+// answered names (0 for none), is not that writer's answer: it arrives
+// after the first final status, with another status, or poisoned. The
+// answer's own refusal a wrapper forwards again is the answer.
+func (f markedRefusal) late(status, answered, code int) bool {
+	if !f.poison && f.token == answered {
+		return false
+	}
+	return status != 0 || f.poison || f.status != code
 }
 
 // mark names f on h, the header of the writer WriteError writes f

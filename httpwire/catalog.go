@@ -452,14 +452,18 @@ const msgLateRefusal = "httpwire: a handler wrote a refusal into an answer it is
 // for RequirePerson's refusal and a PreLookup code a GET row lists in its
 // own Codes. WriteError names the refusal on w's header (a writer of the
 // handler's own that never leads to the API's keeps that name), and the
-// API's writer judges it on its own goroutine when that header arrives with
-// a final status, past any wrapper that forwards the fields, also one that
-// runs the handler on a goroutine of its own and gives up on it, as
-// http.TimeoutHandler does: a refusal that arrives after the answer's final
-// status, with another status, or in one answer with another refusal
-// answers internal_error in its place while that writer has sent nothing of
-// it, and aborts the answer once it has, and one a wrapper discards changes
-// nothing. A wrapper that buffers the answer in a map of its own, such as
+// API's writer judges it on its own goroutine at the first output that
+// carries that header (a final status, a body write or a flush), past any
+// wrapper that forwards the fields, also one that runs the handler on a
+// goroutine of its own and gives up on it, as http.TimeoutHandler does.
+// The refusal is the answer when it arrives with its own status as the
+// first final one, also when a wrapper forwards it again with the body; one
+// that arrives after the answer's final status, with another status, or in
+// one answer with another refusal answers internal_error in its place while
+// that writer has sent nothing of it, and aborts the answer once it has. A
+// wrapper that keeps the whole refusal to itself changes nothing; one that
+// forwards only its header fields leaves a name the handler's return takes
+// off, and any output after it judges that name. A wrapper that buffers the answer in a map of its own, such as
 // http.TimeoutHandler or httpserver.RouteTimeout inside the row, copies the
 // fields that map holds into the row's when it sends, and none it deleted:
 // a Content-Length set on the row's writer before such a refusal stays and

@@ -101,8 +101,12 @@ type route struct {
 // http.ServeMux does, so a logger or metric holding r records the route.
 func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	takeOver(w.Header())
-	// A mark is the API's own: none comes in from in front of it.
+	// A mark is the API's own: none comes in from in front of it, and none
+	// is left for code in front, whether the API returns or a panic unwinds
+	// it (refusalMark).
 	takeMark(w.Header())
+	front := w
+	defer func() { takeMark(front.Header()) }()
 	// The copies below carry their own Pattern; a logger or metric outside
 	// the API reads the caller's, also when a row panics.
 	caller, pattern := r, ""
@@ -457,9 +461,7 @@ func (a *API) runOwn(aw *wireWriter, r *http.Request, b *Binding) {
 		a.failRow(aw, "httpwire: a row's producer failed", "error_type", errType(err))
 		return
 	}
-	if aw.status == 0 {
-		aw.WriteHeader(http.StatusOK)
-	}
+	aw.returned()
 	if !aw.complete() {
 		a.failRow(aw, "httpwire: a row's producer wrote short of or past its Content-Length, or past the held-answer bound")
 	}

@@ -131,46 +131,38 @@ func (w *wireWriter) Header() http.Header { return w.w.Header() }
 
 // WriteHeader sends no informational answer, since its fields would leave
 // before the owned ones are set, and logs a 101: no row switches protocols.
-// It takes off the mark of the refusal the header names, if any, on the
-// writer's own goroutine: a late one fails the row, and one that arrives
-// with its own status is the answer, whose auditor record send hands. A
-// status with no mark is no refusal, whatever its code.
+// A final status judges the mark the header holds (refusalMark), on the
+// writer's own goroutine: a late refusal fails the row, and one that
+// arrives with its own status is the answer, whose auditor record send
+// hands. A status with no mark is no refusal, whatever its code. An upload
+// read past its cap is the answer while nothing went out, whatever arrives.
 func (w *wireWriter) WriteHeader(code int) {
+	if code < http.StatusOK {
+		if code == http.StatusSwitchingProtocols {
+			w.log("httpwire: a handler wrote 101 Switching Protocols, which no row takes; not sent")
+		}
+		return
+	}
 	f, refused := w.mark.unmark(w.w.Header())
 	switch {
 	case w.dropped:
-	case refused && w.late(f, code):
+	case w.body != nil && w.body.over.Load() && !w.sent:
+		w.replace(overCap(w.body.limit))
+	// Before route no row answers, and replace's own answer is never late.
+	case refused && w.ep != nil && !w.replacing && f.late(w.status, w.answered, code):
 		w.a.failRow(w, msgLateRefusal)
 	case w.status != 0:
-	case code == http.StatusSwitchingProtocols:
-		w.log("httpwire: a handler wrote 101 Switching Protocols, which no row takes; not sent")
-	case code < http.StatusOK:
-	case w.body != nil && w.body.over.Load():
-		w.replace(overCap(w.body.limit))
 	default:
 		w.refusal, w.answered = f.owed, f.token
 		w.take(code)
 	}
 }
 
-// late reports whether f, a refusal whose mark arrived with status code, is
-// not the routed row's answer: it arrives after the answer's final status,
-// with another status, or poisoned by a second refusal. The answer's own
-// refusal a wrapper forwards again is the answer, and replace's own answer
-// is never late.
-func (w *wireWriter) late(f markedRefusal, code int) bool {
-	switch {
-	case w.ep == nil, w.replacing, !f.poison && f.token == w.answered:
-		return false
-	}
-	return w.status != 0 || f.poison || f.status != code
-}
-
 // take fixes the answer's framing at its final status: every spelling of
 // each field the handler or a wrapper set is merged into its canonical key,
 // before the ETag check, the length and net/http's own Content-Type check
 // read it, and a held answer's header is copied, so later edits change
-// nothing that goes out.
+// nothing that goes out. An answer that is not held is sent at once.
 func (w *wireWriter) take(code int) {
 	w.status = code
 	h := w.w.Header()
@@ -218,7 +210,7 @@ func oneLength(h http.Header) (int64, bool) {
 	return int64(n), true
 }
 
-// Write takes a header that names a refusal as WriteHeader does, also
+// Write judges a header that names a refusal as WriteHeader does, also
 // after the final status, for a wrapper that passes the body on but not a
 // second status.
 func (w *wireWriter) Write(p []byte) (int, error) {
@@ -347,9 +339,11 @@ func (w *wireWriter) stamp(h http.Header) {
 func (w *wireWriter) stream() bool { return w.own && w.ep.Kind == Stream }
 
 // FlushError and Flush send what is written past what the answer holds;
-// a flush never starts a held answer.
+// a flush never starts a held answer. A flush judges a marked header as
+// Write does, so a refusal fares the same whether the producer flushes or
+// writes first.
 func (w *wireWriter) FlushError() error {
-	if w.status == 0 {
+	if w.status == 0 || marked(w.w.Header()) {
 		w.WriteHeader(http.StatusOK)
 	}
 	if w.dropped || !w.sent {
@@ -399,18 +393,22 @@ func (w *wireWriter) complete() bool {
 	return true
 }
 
-// end runs once the API's handler returned: it sends the 200 net/http
-// would for an answer with no final status, and drops every trailer set
-// after the headers went out (dropTrailers) and the mark of any refusal a
-// wrapper discarded, which a buffering wrapper in front of the API would
-// copy out.
-func (w *wireWriter) end() {
+// returned sends the 200 net/http would for an answer whose handler
+// returned with no final status. A mark still on the header names a
+// refusal no output carried, one a wrapper discarded, so it goes first.
+func (w *wireWriter) returned() {
 	if w.status == 0 {
+		takeMark(w.w.Header())
 		w.WriteHeader(http.StatusOK)
 	}
-	h := w.w.Header()
-	dropTrailers(h)
-	takeMark(h)
+}
+
+// end runs once the API's handler returned: it sends the 200 for an answer
+// with no final status (returned) and drops every trailer set after the
+// headers went out (dropTrailers).
+func (w *wireWriter) end() {
+	w.returned()
+	dropTrailers(w.w.Header())
 }
 
 // feed reports whether the answer carries the row's Feed-Position: a

@@ -132,6 +132,36 @@ func (c copyingWriter) Write(p []byte) (int, error) {
 	return c.w.Write(p)
 }
 
+// earlyWriter is a wrapper with no Unwrap that writes through the header
+// of the writer it wraps and sends a 103 before each status it passes on.
+type earlyWriter struct{ http.ResponseWriter }
+
+func (e earlyWriter) WriteHeader(code int) {
+	e.ResponseWriter.WriteHeader(http.StatusEarlyHints)
+	e.ResponseWriter.WriteHeader(code)
+}
+
+// boundaryFront is the writer in front of the API in the boundary matrix:
+// it notes each flush at which its header held the mark's field under any
+// spelling.
+type boundaryFront struct {
+	*sentWatch
+	marked []string
+}
+
+func (f *boundaryFront) Flush() {
+	f.note("a flush")
+	f.sentWatch.Flush()
+}
+
+func (f *boundaryFront) note(at string) {
+	for k := range f.Header() {
+		if strings.EqualFold(k, "Httpwire-Refusal") {
+			f.marked = append(f.marked, at)
+		}
+	}
+}
+
 // A refusal's mark set in front of the API is dropped as the API takes the
 // answer over: the row's refusal goes out and is handed as written, and no
 // mark reaches the client.
@@ -232,6 +262,161 @@ func TestADiscardedRefusalLeavesNoMark(t *testing.T) {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || resp.Header["Httpwire-Refusal"] != nil {
 		t.Errorf("answered %d with %q, want 200 and no mark", resp.StatusCode, resp.Header)
+	}
+}
+
+// A guard holding the answer's header that sets the mark after the API's
+// entry and panics before any row leaves no mark for a recoverer in front
+// of the API to send.
+func TestAMarkSetAfterTheEntryIsGoneAfterAPanic(t *testing.T) {
+	c, calls, rec := auditCase(t, session, notOwned)
+	c.opts["guard"] = httpwire.WithGuard(markThenPanicGuard{auditingGuard{calls: calls, rec: rec}, rec.Header()})
+	api := c.mustBuild(t)
+	front := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if recover() != nil {
+				w.WriteHeader(http.StatusInternalServerError)
+			}
+		}()
+		api.ServeHTTP(w, r)
+	})
+	front.ServeHTTP(rec, request(http.MethodPost, "/api/archive", "", "Cookie", "sid=s1"))
+	if rec.Code != http.StatusInternalServerError || rec.Result().Header["Httpwire-Refusal"] != nil {
+		t.Errorf("answered %d with %q, want 500 and no mark", rec.Code, rec.Result().Header)
+	}
+}
+
+// markThenPanicGuard sets the mark's field on the answer's header as it
+// admits, then panics.
+type markThenPanicGuard struct {
+	auditingGuard
+	h http.Header
+}
+
+func (g markThenPanicGuard) Admit(*http.Request, string, httpwire.Access, bool) httpwire.Admission {
+	g.h.Set("Httpwire-Refusal", "1")
+	panic("the guard failed")
+}
+
+// Every wrapper shape a refusal passes through, at every boundary a
+// producer reaches after it, meets the mark's one rule (refusalMark): the
+// first output carrying the refusal's header judges it, a return with no
+// output after it takes it off, and no mark reaches the client, a flush in
+// front of the API or a recoverer there. The row is archive.export, a Raw
+// producer whose final headers wait for its first body byte.
+func TestEveryBoundaryMeetsTheMarksRule(t *testing.T) {
+	type outcome struct {
+		status          int
+		body            string // the body, or a part of it for a refusal
+		handed, aborted bool
+	}
+	var (
+		sent    = outcome{http.StatusForbidden, `"code":"fixture_not_owned"`, true, false}
+		cut     = outcome{http.StatusForbidden, `"code":"fixture_not_owned"`, true, true}
+		failed  = outcome{http.StatusInternalServerError, `"code":"internal_error"`, false, false}
+		empty   = outcome{http.StatusOK, "", false, false}
+		pk      = outcome{http.StatusOK, "PK", false, false}
+		pkCut   = outcome{http.StatusOK, "PK", false, true}
+		refusal = func() *httpwire.Error { return &httpwire.Error{Code: codeNotOwned, Message: "not yours"} }
+	)
+	// Each fixture writes the refusal through its wrapper of w.
+	fixtures := []struct {
+		name  string
+		write func(c *httpwire.Catalog, w http.ResponseWriter, r *http.Request)
+	}{
+		{"straight", func(c *httpwire.Catalog, w http.ResponseWriter, r *http.Request) { c.WriteError(w, r, refusal()) }},
+		{"copying", func(c *httpwire.Catalog, w http.ResponseWriter, r *http.Request) {
+			c.WriteError(copyingWriter{w: w, h: http.Header{}}, r, refusal())
+		}},
+		{"lower", func(c *httpwire.Catalog, w http.ResponseWriter, r *http.Request) {
+			c.WriteError(lowerWriter{w: w, h: http.Header{}}, r, refusal())
+		}},
+		{"lower body", func(c *httpwire.Catalog, w http.ResponseWriter, r *http.Request) {
+			c.WriteError(lowerBodyWriter{w: w, h: http.Header{}}, r, refusal())
+		}},
+		{"lower header", func(c *httpwire.Catalog, w http.ResponseWriter, r *http.Request) {
+			c.WriteError(lowerHeaderWriter{w: w, h: http.Header{}}, r, refusal())
+		}},
+		{"discard", func(c *httpwire.Catalog, _ http.ResponseWriter, r *http.Request) {
+			c.WriteError(discardWriter{http.Header{}}, r, refusal())
+		}},
+		{"early", func(c *httpwire.Catalog, w http.ResponseWriter, r *http.Request) {
+			c.WriteError(earlyWriter{w}, r, refusal())
+		}},
+		{"merged", func(c *httpwire.Catalog, w http.ResponseWriter, r *http.Request) {
+			c.WriteError(discardWriter{w.Header()}, r, &httpwire.Error{Code: codeSignedOut, Message: "signed out"})
+			c.WriteError(w, r, refusal())
+		}},
+		{"echo", func(c *httpwire.Catalog, w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Httpwire-Refusal", "echoed")
+			c.WriteError(w, r, refusal())
+		}},
+	}
+	started := func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "application/zip")
+		_, _ = w.Write([]byte("PK"))
+		w.(http.Flusher).Flush()
+	}
+	flush := func(w http.ResponseWriter) { w.(http.Flusher).Flush() }
+	// Each boundary runs before and after the fixture, with the outcome for
+	// each fixture in the order above.
+	boundaries := []struct {
+		name          string
+		before, after func(w http.ResponseWriter)
+		want          []outcome
+	}{
+		{"then returns", nil, nil, []outcome{sent, sent, sent, failed, empty, empty, sent, failed, sent}},
+		{"then flushes", nil, flush, []outcome{sent, sent, sent, failed, failed, empty, sent, failed, sent}},
+		{"then writes", nil, func(w http.ResponseWriter) { _, _ = w.Write([]byte("PK")) }, []outcome{sent, sent, sent, failed, failed, pk, sent, failed, sent}},
+		{"then panics", nil, func(http.ResponseWriter) { panic("the producer failed") }, []outcome{cut, cut, cut, failed, failed, failed, cut, failed, cut}},
+		{"after the answer started", started, nil, []outcome{pkCut, pkCut, pkCut, pkCut, pk, pk, pkCut, pkCut, pkCut}},
+		{"after the answer started, then flushes", started, flush, []outcome{pkCut, pkCut, pkCut, pkCut, pkCut, pk, pkCut, pkCut, pkCut}},
+	}
+	for _, b := range boundaries {
+		for i, fx := range fixtures {
+			want := b.want[i]
+			t.Run(fx.name+" "+b.name, func(t *testing.T) {
+				c, calls, rec := auditCase(t, session, notOwned)
+				catalog := c.tb.Catalog
+				c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request) error {
+					if b.before != nil {
+						b.before(w)
+					}
+					fx.write(catalog, w, r)
+					if b.after != nil {
+						b.after(w)
+					}
+					return nil
+				})
+				api, front := c.mustBuild(t), &boundaryFront{sentWatch: rec}
+				aborted := func() (aborted bool) {
+					defer func() {
+						if v := recover(); v != nil {
+							if v != http.ErrAbortHandler {
+								panic(v)
+							}
+							front.note("a recoverer")
+							aborted = true
+						}
+					}()
+					api.ServeHTTP(front, request(http.MethodPost, "/api/archive", "", "Cookie", "sid=s1"))
+					return false
+				}()
+				front.note("the end")
+				body := rec.Body.String()
+				bodyOK := body == want.body || strings.HasPrefix(want.body, `"`) && strings.Contains(body, want.body)
+				var handed []refusalCall
+				if want.handed {
+					handed = []refusalCall{{row: "archive.export", code: codeNotOwned, message: "not yours", kind: httpwire.ShapeSession}}
+				}
+				if rec.Code != want.status || !bodyOK || aborted != want.aborted || !slices.EqualFunc(*calls, handed, equalCall) {
+					t.Errorf("answered %d %q, aborted %v, Refused saw %+v; want %d %q, aborted %v, handed %v", rec.Code, body, aborted, *calls, want.status, want.body, want.aborted, want.handed)
+				}
+				if len(front.marked) > 0 {
+					t.Errorf("the mark reached the front of the API at %v", front.marked)
+				}
+			})
+		}
 	}
 }
 

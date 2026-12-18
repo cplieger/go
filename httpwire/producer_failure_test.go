@@ -53,3 +53,23 @@ func TestAnOverCapUploadIsUploadOverCapHoweverTheProducerEnds(t *testing.T) {
 		})
 	}
 }
+
+// A producer that read past its upload cap is answered upload_over_cap
+// also when a refusal of another status then reaches its row through a
+// wrapper: while nothing went out, the cap is the answer.
+func TestAnOverCapUploadOutranksALateRefusal(t *testing.T) {
+	c := newCase(t)
+	bytesExport(t, c)
+	row(c.tb, "archive.export").MaxBody = 8
+	catalog := c.tb.Catalog
+	c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request) error {
+		_, _ = io.Copy(io.Discard, r.Body)
+		catalog.WriteError(lowerBodyWriter{w: w, h: http.Header{}}, r, &httpwire.Error{Code: "not_found", Message: "gone"})
+		return nil
+	})
+	c.opts["logger"] = httpwire.WithLogger(slog.New(&logSink{}))
+	rec := answer(c.mustBuild(t), chunked("123456789"))
+	if rec.Code != http.StatusRequestEntityTooLarge || codeOf(t, rec) != "upload_over_cap" {
+		t.Errorf("answered %d %s, want 413 upload_over_cap", rec.Code, rec.Body)
+	}
+}
