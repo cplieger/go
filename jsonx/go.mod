@@ -1,4 +1,4 @@
-module github.com/cplieger/go/jsonx
+module github.com/cplieger/go/jsonx/v2
 
 go 1.27.5
 

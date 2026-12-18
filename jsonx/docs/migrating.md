@@ -2,11 +2,27 @@
 
 This page lists, newest first, each change of jsonx that asks you to edit your code, and the edits. To find the steps between your pin and the new one, run `git diff jsonx/<your version>..jsonx/<new version> -- jsonx/docs/migrating.md` in a clone of cplieger/go, such as `git diff jsonx/v1.2.0-dev.6..jsonx/v1.2.0-dev.8 -- jsonx/docs/migrating.md`, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## Upgrading to v2: import github.com/cplieger/go/jsonx/v2
+
+The change below that wraps `Unmarshal`'s decode failures breaks code that asserts on their type, so jsonx moved to a new major version and its module path is now `github.com/cplieger/go/jsonx/v2`. The package is still named `jsonx`, so call sites keep their `jsonx.` prefix. The v1 versions stay published; none of them gets these changes.
+
+1. Run `go get github.com/cplieger/go/jsonx/v2@latest`.
+2. Replace every import of `github.com/cplieger/go/jsonx` with `github.com/cplieger/go/jsonx/v2`, then run `go mod tidy` to drop the old requirement.
+3. If your code checks an error from another library that decodes with jsonx, such as `httpserver.DecodeJSONInto`, against a jsonx value such as `jsonx.ErrDuplicateKey`, upgrade that library to its release on jsonx/v2 in the same change. jsonx and jsonx/v2 are separate packages with separate error values, so `errors.Is` finds neither version's values in the other's errors, and the code still compiles.
+4. Make the edits of the section below.
+
+## Unmarshal wraps a failure of its decode and places it for Fault
+
+A failure of `Unmarshal`'s decode, such as a type mismatch, now comes back wrapped. Its text is unchanged, and `errors.As` and `errors.Is` find the error inside. `Fault` reads a type refusal there with its exact path and its offset in the whole document, or with no path and `Offset` -1 where `Unmarshal` could not place it. A bare failure of `encoding/json` into a type holding an interface, or a type that decodes itself outside the standard library's fixed set, no longer has a path. If your code reads these errors:
+
+1. Replace a type assertion or a comparison on `Unmarshal`'s error, such as `err.(*json.UnmarshalTypeError)` or `err == errMine`, with `errors.AsType` or `errors.Is`. A log line that prints the error's Go type, `%T`, now prints the wrapper's: print `f.Class` from `Fault` instead.
+2. Where you read `DecodeFault.Offset` for a failure of `Unmarshal`, handle -1, which `Error()` leaves out. A placed offset counts the whitespace before the value.
+
 ## Fault renders a decode failure without document bytes
 
 `Fault(err, dst)` and its `*DecodeFault` are new, with the class `ErrWrongKind`. Nothing breaks and no existing text changes. If your code renders a decode failure of `encoding/json`, `encoding/json/v2` or `Unmarshal` itself, from a class word, a JSON kind word or a field path, replace that rendering:
 
-1. Where you log or forward the failure, call `jsonx.Fault(err, reflect.TypeFor[T]())` with the type you decoded into, and log `f.Class`, `f.Offset` and `f.Path(nil)`, or `f.Error()`. Keep your own fallback for a false answer, which must not quote `err`.
+1. Where you log or forward the failure, call `jsonx.Fault(err, reflect.TypeFor[T]())` with the type you decoded into, with or without its pointers, and log `f.Class`, `f.Offset` and `f.Path(nil)`, or `f.Error()`. Keep your own fallback for a false answer, which must not quote `err`.
 2. Where you named map keys in the path, pass `Path` a hook that answers the text for a key, or false to end the path there. Without a hook a key renders as `[*]`.
 3. Delete your own kind-word, field-path and pointer-path helpers.
 4. If you decode with `encoding/json` or `Unmarshal` and placed a failure of a type with its own JSON or text decode method, such as a `time.Time` that does not parse, keep that handling: `encoding/json` returns that method's error bare, with no field, so `Fault` answers false. [A time.Time that does not parse](capped-decoding.md#a-timetime-that-does-not-parse) says why.

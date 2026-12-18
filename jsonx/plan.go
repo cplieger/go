@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,10 +31,15 @@ type plan struct {
 	dropped map[string]bool
 	// elem is the destination of every member or element of a non-struct.
 	elem reflect.Type
+	// dots is the most dots one of a struct's exact names holds.
+	dots int
 	// arrayLen is how many elements a Go array destination fills; json.Unmarshal
 	// skips the rest unread.
 	arrayLen int
 	array    bool
+	// vague marks a struct with a field whose json tag plainTag refuses; such
+	// a tag can change the field a name fills in ways the plan does not follow.
+	vague bool
 }
 
 // unresolved is the plan of a destination the walk cannot see into.
@@ -144,12 +150,7 @@ var (
 // decodesItself reports a type whose own method decodes it, through a
 // pointer or not, so its handling of names is its own.
 func decodesItself(t reflect.Type) bool {
-	for _, i := range []reflect.Type{unmarshalerType, unmarshalerFromType, textUnmarshalerType} {
-		if t.Implements(i) || reflect.PointerTo(t).Implements(i) {
-			return true
-		}
-	}
-	return false
+	return implementsAny(t, []reflect.Type{unmarshalerType, unmarshalerFromType, textUnmarshalerType})
 }
 
 // structPlan maps a struct's field names, promoted ones included, to their
@@ -165,6 +166,7 @@ func structPlan(t reflect.Type) *plan {
 		names := map[string]fieldName{}
 		var next []embed
 		for _, e := range level {
+			p.vague = p.vague || unfollowedTags(e.t)
 			next = e.addFields(names, next, visited)
 		}
 		for name, fn := range names {
@@ -175,11 +177,105 @@ func structPlan(t reflect.Type) *plan {
 		level = next
 	}
 	for name, ft := range p.exact {
+		p.dots = max(p.dots, strings.Count(name, "."))
 		if !p.dropped[name] {
 			addName(p.folded, foldKey(name), ft)
 		}
 	}
 	return p
+}
+
+// unfollowedTags reports a struct t with a field json.Unmarshal reads whose
+// json tag is not plain.
+func unfollowedTags(t reflect.Type) bool {
+	for sf := range t.Fields() {
+		if readField(&sf) && !plainTag(sf.Tag.Get("json")) {
+			return true
+		}
+	}
+	return false
+}
+
+// readField reports a field json.Unmarshal reads: one not tagged "-" that is
+// exported or embeds a struct. Of an unexported embedded struct a tag names,
+// it reads none whose type has a method a decoder or encoder would call, or
+// IsZero under omitzero, since Go cannot call it there. Go takes an option by
+// its leading identifier, so "omitzero!x" is omitzero.
+func readField(sf *reflect.StructField) bool {
+	tag := sf.Tag.Get("json")
+	switch {
+	case tag == "-" || !sf.IsExported() && !embedsStruct(sf):
+		return false
+	case sf.IsExported():
+		return true
+	}
+	if _, named := tagName(tag); !named {
+		return true
+	}
+	t := pointee(sf.Type)
+	_, opts, _ := strings.Cut(tag, ",")
+	omitzero := slices.ContainsFunc(strings.Split(opts, ","), func(opt string) bool {
+		return opt[:len(opt)-len(strings.TrimLeftFunc(opt, isLetterOrDigit))] == "omitzero"
+	})
+	return !implementsAny(t, codecTypes) && (!omitzero || !implementsAny(t, []reflect.Type{isZeroerType}))
+}
+
+// codecTypes are the methods encoding/json calls on a value instead of
+// walking its fields.
+var codecTypes = []reflect.Type{
+	reflect.TypeFor[json.Marshaler](), reflect.TypeFor[jsonv2.MarshalerTo](), reflect.TypeFor[encoding.TextAppender](),
+	reflect.TypeFor[encoding.TextMarshaler](), unmarshalerType, unmarshalerFromType, textUnmarshalerType,
+}
+
+var isZeroerType = reflect.TypeFor[interface{ IsZero() bool }]()
+
+// implementsAny reports whether t or *t implements one of ifaces.
+func implementsAny(t reflect.Type, ifaces []reflect.Type) bool {
+	for _, i := range ifaces {
+		if t.Implements(i) || reflect.PointerTo(t).Implements(i) {
+			return true
+		}
+	}
+	return false
+}
+
+// plainOptions are the options a plain tag can hold, each at most once.
+var plainOptions = []string{"omitempty", "omitzero", "string"}
+
+// plainTag reports a plain json tag: "-", "-,", or a valid UTF-8 name,
+// possibly empty, with no , \ ' " or backtick, then at most one each of
+// ,omitempty ,omitzero and ,string. Any other tag is not plain, so a
+// spelling the grammar does not know costs a path and never names a key.
+func plainTag(tag string) bool {
+	if tag == "-" || tag == "-," {
+		return true
+	}
+	name, opts, hasOpts := strings.Cut(tag, ",")
+	if !utf8.ValidString(name) || strings.ContainsAny(name, "\\'\"`") {
+		return false
+	}
+	if !hasOpts {
+		return true
+	}
+	var seen uint
+	for opt := range strings.SplitSeq(opts, ",") {
+		i := slices.Index(plainOptions, opt)
+		if i < 0 || seen&(1<<i) != 0 {
+			return false
+		}
+		seen |= 1 << i
+	}
+	return true
+}
+
+// embedsStruct reports a field embedding a struct or a pointer to one, which
+// json.Unmarshal fills even when its type is unexported.
+func embedsStruct(sf *reflect.StructField) bool {
+	ft := sf.Type
+	if ft.Kind() == reflect.Pointer {
+		ft = ft.Elem()
+	}
+	return sf.Anonymous && ft.Kind() == reflect.Struct
 }
 
 // fieldName is every field one embedding depth gives a name: the type of the
@@ -235,14 +331,14 @@ func (e embed) addFields(names map[string]fieldName, next []embed, visited map[r
 		}
 		// json.Unmarshal fills an embedded struct of an unexported type,
 		// under its tag name or through its promoted fields.
-		embedsStruct := sf.Anonymous && ft.Kind() == reflect.Struct
-		if embedsStruct && !named {
+		embeds := embedsStruct(&sf)
+		if embeds && !named {
 			// json.Unmarshal cannot fill an unexported embedded pointer.
 			unfillable := !sf.IsExported() && sf.Type.Kind() == reflect.Pointer
 			next = e.descend(ft, unfillable, next, visited)
 			continue
 		}
-		if sf.IsExported() || embedsStruct {
+		if readField(&sf) {
 			e.addField(names, name, named, sf.Type)
 		}
 	}

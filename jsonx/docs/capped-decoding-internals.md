@@ -24,7 +24,7 @@ The checks run in this order, so a mistake in your code is never reported as a p
 2. `Limits` resolves with no negative field, or a `*ConfigError`.
 3. `len(data)` against `MaxBytes`, before anything is parsed.
 4. The counting pass: elements, depth, text, duplicate keys, unknown members, then trailing data.
-5. The decode, into fresh storage.
+5. The decode, into fresh storage. On a type refusal, a second walk over the document places it for `Fault` (see "The path" in capped-decoding.md); it runs on refusal alone.
 6. The assignment to your destination.
 
 Nothing before step 6 can write to your destination. That is what makes a refusal leave it unchanged, for reference state as well as value state: the fresh-storage decode allocates its own map or slice, so a pointer you hold is never written through. One case it cannot cover is a field whose own `UnmarshalJSON` writes somewhere other than the destination, because that method has already run.

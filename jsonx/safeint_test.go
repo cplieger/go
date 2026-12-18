@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/cplieger/go/jsonx"
+	"github.com/cplieger/go/jsonx/v2"
 )
 
 // TestMaxSafeInteger pins the constant to the binary64 boundary it names: the

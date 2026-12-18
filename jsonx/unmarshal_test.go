@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/jsonx"
+	"github.com/cplieger/go/jsonx/v2"
 )
 
 // generous returns bounds no fixture in this file reaches except the one it is
@@ -333,6 +333,24 @@ type oddTagBeside struct {
 	Odd int `json:"a·b"`
 	Env map[string]string
 }
+
+// For deadset, as fault_provenance_test.go explains. deadset-go sees no
+// write through a promoted field, so these name the embedded one.
+//
+//nolint:modernize // embedlit: the named embedded field is the write deadset-go reads
+var (
+	_ = withEmbedded{embeddedBase: embeddedBase{ID: 0}, Env: nil}
+	_ = promotedEnv{envHolder: envHolder{Env: nil}}
+	_ = taggedEmbed{envHolder: envHolder{Env: nil}}
+)
+
+// For deadset, as fault_provenance_test.go explains.
+var (
+	_ = shallowEnv{deepEnv: deepEnv{Env: struct{ X int }{X: 0}}, Env: nil}
+	_ = twinEnv{envHolder: envHolder{Env: nil}, deepEnv: deepEnv{Env: struct{ X int }{X: 0}}}
+	_ = selfEmbedded{selfEmbedded: nil, Env: nil}
+	_ = oddTagBeside{Odd: 0, Env: nil}
+)
 
 // TestUnmarshalFollowsTheDestinationForRepeatedKeys pins which repeat each
 // destination refuses: names equal under strings.EqualFold where a struct
@@ -980,6 +998,16 @@ type dashed struct {
 type selfDecoding struct{ X int }
 
 func (*selfDecoding) UnmarshalJSON([]byte) error { return nil }
+
+// For deadset, as fault_provenance_test.go explains.
+var (
+	_ json.Unmarshaler = (*selfDecoding)(nil)
+
+	_ = tagWins{taggedX: taggedX{X: 0}, plainX: plainX{X: 0}}
+	_ = tagWinsStruct{taggedV: taggedV{V: struct{ B int }{B: 0}}, plainV: plainV{V: 0}}
+	_ = dashed{S: 0}
+	_ = selfDecoding{X: 0}
+)
 
 // stdlibRefusesUnknown reports whether encoding/json's DisallowUnknownFields
 // refuses body into a fresh value of dst's element type. That refusal is an

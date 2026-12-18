@@ -1,6 +1,6 @@
 # jsonx
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/jsonx.svg)](https://pkg.go.dev/github.com/cplieger/go/jsonx) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=jsonx%2Fgo.mod)](https://github.com/cplieger/go/blob/main/jsonx/go.mod)
+[![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/jsonx/v2.svg)](https://pkg.go.dev/github.com/cplieger/go/jsonx/v2) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=jsonx%2Fgo.mod)](https://github.com/cplieger/go/blob/main/jsonx/go.mod)
 
 jsonx decodes the integer fields of someone else's JSON in Go, whether a value arrives as `14`, `"14"`, `null`, `"unknown"` or `9.0`, under one policy you choose.
 
@@ -21,7 +21,7 @@ Consider `json.Number` from `encoding/json` if a field only ever holds a valid n
 ## Install
 
 ```sh
-go get github.com/cplieger/go/jsonx@latest
+go get github.com/cplieger/go/jsonx/v2@latest
 ```
 
 ## Usage
@@ -86,7 +86,7 @@ The runnable examples on pkg.go.dev show each case, and `go test` keeps them tru
 - Capped decoding: `Decoder` from `NewDecoder` with `Next` for a paginated budget, its helpers `Array`, `Map`, `Object` and `Skip`, the token walk `Open`, `More`, `Key`, `Decode`, `Close`, `End` and `Elements`, and `Preflight`.
 - Decode-failure rendering: `Fault(err, dst)` returns a `*DecodeFault` with its `Class`, `Offset`, `Want`, `Got` and `Path(mapKey)`. `ErrWrongKind` is its class for a value its Go type refuses.
 
-Every result is an `int64`. For an `int32` or a non-negative id, set the policy's `MinValue` and `MaxValue`, then convert. The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/jsonx).
+Every result is an `int64`. For an `int32` or a non-negative id, set the policy's `MinValue` and `MaxValue`, then convert. The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/jsonx/v2).
 
 ## The three policies
 
