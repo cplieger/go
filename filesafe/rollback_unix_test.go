@@ -122,20 +122,21 @@ func TestEnsurePrivateDir_ARedirectedParentKeepsTheOtherDirectory(t *testing.T) 
 // package state.
 func TestEnsurePrivateDirInRoot_AFilledRefusedCreateReportsBoth(t *testing.T) {
 	root, dir := openTestRoot(t)
-	planted := filepath.Join(dir, "keys", "theirs")
+	mkdirStat(t, filepath.Join(dir, "sub"))
+	planted := filepath.Join(dir, "sub", "keys", "theirs")
 	stubRefusedCreate(t, func() {
 		if err := os.WriteFile(planted, []byte("theirs"), 0o600); err != nil {
 			t.Fatalf("plant the racing entry: %v", err)
 		}
 	})
-	_, err := EnsurePrivateDirInRoot(root, "keys")
+	_, err := EnsurePrivateDirInRoot(root, "sub/keys")
 	if !errors.Is(err, syscall.EIO) || !errors.Is(err, syscall.ENOTEMPTY) {
 		t.Fatalf("EnsurePrivateDirInRoot() = %v, want EIO joined with ENOTEMPTY", err)
 	}
-	if name, ok := FailedName(err); !ok || name != "keys" {
-		t.Errorf("FailedName = %q, %v; want keys", name, ok)
+	if name, ok := FailedName(err); !ok || name != "sub/keys" {
+		t.Errorf("FailedName = %q, %v; want sub/keys", name, ok)
 	}
-	assertOnlyPath(t, "EnsurePrivateDirInRoot(filled refused create)", err, "keys")
+	assertOnlyPath(t, "EnsurePrivateDirInRoot(filled refused create)", err, "sub/keys")
 	if got, readErr := os.ReadFile(planted); readErr != nil || string(got) != "theirs" {
 		t.Fatalf("the racing writer's entry = %q, %v; want it kept", got, readErr)
 	}
@@ -261,8 +262,9 @@ func TestMkdirMode_ALevelReplacedBeforeItsOpenIsRaced(t *testing.T) {
 	orig := levelCreatedHook
 	t.Cleanup(func() { levelCreatedHook = orig })
 	levelCreatedHook = func() {
-		if err := os.Remove(level); err != nil {
-			t.Fatalf("remove the created level: %v", err)
+		// Renamed aside, not removed, so the new directory cannot reuse its inode.
+		if err := os.Rename(level, level+".aside"); err != nil {
+			t.Fatalf("move the created level aside: %v", err)
 		}
 		theirs = mkdirStat(t, level)
 		theirsMode = permOf(t, level)
