@@ -469,7 +469,11 @@ func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 	env.RequestID = requestID(row, h)
 	status = c.fit(r, &env, status)
 	m.mark(h, markedRefusal{owed: m.owed(r, status, env.Code, e), code: env.Code, status: status})
-	logCode(row, env.Code)
+	// Inside an API its writer names the refusal it sends, read from this
+	// mark, on the access line (send); outside one it is named here.
+	if m == nil {
+		logCode(row, env.Code)
+	}
 	fs := []fieldValue{{headerContentType, mediaJSON}, {headerContentTypeOptions, nosniff}, {httpserver.HeaderRequestID, env.RequestID}, {"Cache-Control", "no-store"}}
 	if env.RetryAfterMS > 0 {
 		fs = append(fs, fieldValue{headerRetryAfter, strconv.FormatInt((env.RetryAfterMS+999)/1000, 10)})

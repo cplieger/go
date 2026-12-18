@@ -6,7 +6,9 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/cplieger/go/httpwire"
 )
@@ -94,14 +96,17 @@ func TestAnOverCapUploadOutranksWhatFollows(t *testing.T) {
 			if aborted || rec.Code != http.StatusRequestEntityTooLarge || codeOf(t, rec) != "upload_over_cap" {
 				t.Errorf("answered %d %s, aborted %v, want 413 upload_over_cap", rec.Code, rec.Body, aborted)
 			}
+			if _, line := accessLine(t, c.mustBuild(t), chunked("123456789")); line["code"] != "upload_over_cap" {
+				t.Errorf("the access line names %v, want upload_over_cap alone: %v", line["code"], line)
+			}
 		})
 	}
 }
 
 // A producer whose write after a held 200 let its over-cap upload replace
-// the answer ends as one the cap answered: a return of the read error logs
-// nothing, since the client sent too much, and a panic logs the panic past
-// the cap.
+// the answer ends as one the cap answered: a return of the read error
+// emits no API error line, since the client sent too much, and a panic logs
+// the panic past the cap.
 func TestAnOverCapUploadThatReplacedTheAnswerEndsAsTheCaps(t *testing.T) {
 	for name, tc := range map[string]struct {
 		end  func(error) error
@@ -185,17 +190,59 @@ func TestAFlushAnswersTheCapAsAWriteDoes(t *testing.T) {
 	row(c.tb, "archive.export").MaxBody = 8
 	rec := httptest.NewRecorder()
 	var atFlush int
+	var flushed bool
 	c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request) error {
 		w.WriteHeader(http.StatusOK)
 		_, err := io.Copy(io.Discard, r.Body)
 		_ = http.NewResponseController(w).Flush()
-		atFlush = rec.Code
+		atFlush, flushed = rec.Code, rec.Flushed
 		return err
 	})
 	c.opts["logger"] = httpwire.WithLogger(slog.New(&logSink{}))
 	c.mustBuild(t).ServeHTTP(rec, chunked("123456789"))
-	if atFlush != http.StatusRequestEntityTooLarge || rec.Code != http.StatusRequestEntityTooLarge || codeOf(t, rec) != "upload_over_cap" {
-		t.Errorf("at the flush %d, answered %d %s; want 413 upload_over_cap from the flush on", atFlush, rec.Code, rec.Body)
+	if atFlush != http.StatusRequestEntityTooLarge || !flushed || rec.Code != http.StatusRequestEntityTooLarge || codeOf(t, rec) != "upload_over_cap" {
+		t.Errorf("at the flush %d (flushed %v), answered %d %s; want 413 upload_over_cap flushed at the flush", atFlush, flushed, rec.Code, rec.Body)
+	}
+}
+
+// The cap's 413 closes an HTTP/1.1 connection rather than drain the
+// upload's rest, so a producer's flush sends it while the client still holds
+// the body open (RFC 9110 section 15.5.14).
+func TestTheCapsAnswerLeavesWhileTheUploadIsOpen(t *testing.T) {
+	c := newCase(t)
+	bytesExport(t, c)
+	row(c.tb, "archive.export").MaxBody = 8
+	answered := make(chan struct{})
+	c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request) error {
+		w.WriteHeader(http.StatusOK)
+		_, err := io.CopyN(io.Discard, r.Body, 9)
+		_ = http.NewResponseController(w).Flush()
+		select {
+		case <-answered:
+		case <-time.After(10 * time.Second):
+		}
+		return err
+	})
+	c.opts["logger"] = httpwire.WithLogger(slog.New(&logSink{}))
+	srv, cl := serveOver(t, c.mustBuild(t))
+	body, open := io.Pipe()
+	// A 413 that waits on the upload's rest never comes: the upload ends
+	// after 5 s, so the client returns.
+	timer := time.AfterFunc(5*time.Second, func() { _ = open.CloseWithError(errors.New("no 413 while the upload was open")) })
+	t.Cleanup(func() { timer.Stop(); _ = open.Close() })
+	go func() { _, _ = open.Write([]byte("123456789")) }()
+	r := wireRequest(t, srv, http.MethodPost, "/api/archive/export")
+	r.Body, r.ContentLength = body, -1
+	r.Header.Set("Content-Type", "application/octet-stream")
+	resp, err := cl.Do(r)
+	close(answered)
+	if err != nil {
+		t.Fatalf("POST = %v, want the 413 while the upload is open", err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusRequestEntityTooLarge || !resp.Close || !strings.Contains(string(b), `"upload_over_cap"`) {
+		t.Errorf("answered %d (closing %v) %s, want 413 upload_over_cap closing the connection", resp.StatusCode, resp.Close, b)
 	}
 }
 

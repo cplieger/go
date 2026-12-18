@@ -29,6 +29,7 @@ const (
 	headerRetryAfter    = "Retry-After"
 
 	headerTransferEncoding   = "Transfer-Encoding"
+	headerConnection         = "Connection"
 	headerContentTypeOptions = "X-Content-Type-Options"
 
 	// nosniff is the X-Content-Type-Options value every answer httpwire
@@ -58,7 +59,13 @@ type wireWriter struct {
 	mark      *handlerMark // the request's
 	// refusal is the RefusalAuditor's record of the refusal the answer is,
 	// handed when the answer is sent.
-	refusal  *owedRefusal
+	refusal *owedRefusal
+	// code is the code of the refusal the answer is, "" for none, named on
+	// the access line when the answer is sent.
+	code errcode.Code
+	// in is the request as it reached the API; its context holds the
+	// access line.
+	in       *http.Request
 	a        *API
 	r        *http.Request
 	ep       *Endpoint
@@ -157,7 +164,7 @@ func (w *wireWriter) WriteHeader(code int) {
 		w.a.failRow(w, msgLateRefusal)
 	case w.status != 0:
 	default:
-		w.refusal, w.answered = f.owed, f.token
+		w.refusal, w.answered, w.code = f.owed, f.token, f.code
 		w.take(code)
 	}
 }
@@ -290,7 +297,8 @@ func (w *wireWriter) out(p []byte) (int, error) {
 // send writes the final headers once: a held answer's as taken, then the
 // stamped fields and the framing, with no trailer (dropTrailers). The
 // auditor record of the refusal this answer is goes to the guard's
-// RefusalAuditor first.
+// RefusalAuditor first, and its code onto the access line (logCode), so a
+// refusal replaced before it went out is never named there.
 func (w *wireWriter) send() {
 	if w.sent {
 		return
@@ -299,6 +307,9 @@ func (w *wireWriter) send() {
 	if f := w.refusal; f != nil {
 		w.refusal = nil
 		f.hand()
+	}
+	if w.code != "" {
+		logCode(w.in, w.code)
 	}
 	h := w.w.Header()
 	if w.committed != nil {
@@ -353,12 +364,13 @@ func (w *wireWriter) stream() bool { return w.own && w.ep.Kind == Stream }
 // FlushError and Flush send what is written past what the answer holds;
 // a flush never starts a held answer. A flush judges a marked header and
 // an upload read past its cap as Write does, so a refusal or the cap fares
-// the same whether the producer flushes or writes first.
+// the same whether the producer flushes or writes first; a flush after a
+// replacement passes the bytes it wrote to the server's writer.
 func (w *wireWriter) FlushError() error {
 	if w.status == 0 || marked(w.w.Header()) || w.capped() {
 		w.WriteHeader(http.StatusOK)
 	}
-	if w.replaced != "" || !w.sent {
+	if !w.sent {
 		return nil
 	}
 	return http.NewResponseController(w.w).Flush()
@@ -408,8 +420,8 @@ func (w *wireWriter) complete() bool {
 // returned runs as the handler returns: a mark still on the header names
 // a refusal no output carried, one a wrapper discarded, so it goes before
 // any byte the writer still holds is released. An answer with no final
-// status takes the 200 net/http would give it (an over-cap upload's 413
-// instead); a held one's headers go out later.
+// status takes the 200 net/http would give it; a held one's headers go
+// out later.
 func (w *wireWriter) returned() {
 	takeMark(w.w.Header())
 	if w.status == 0 {
@@ -436,7 +448,13 @@ func (w *wireWriter) replace(e *Error) {
 	h := w.w.Header()
 	clear(h)
 	maps.Copy(h, w.pre)
-	w.status, w.committed, w.last, w.left, w.body, w.refusal, w.answered = 0, nil, nil, 0, nil, nil, 0
+	if e.Code == CodeUploadOverCap && w.r.ProtoMajor == 1 {
+		// The upload's rest stays unread, so the connection closes after
+		// the 413 (RFC 9110 section 15.5.14) rather than wait to drain it,
+		// at a flush or at the end.
+		put(h, fieldValue{headerConnection, "close"})
+	}
+	w.status, w.committed, w.last, w.left, w.body, w.refusal, w.answered, w.code = 0, nil, nil, 0, nil, nil, 0, ""
 	w.held.Reset()
 	w.own, w.hold, w.head, w.whole, w.declared, w.over = false, false, false, false, false, false
 	w.replacing = true

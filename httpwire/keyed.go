@@ -246,9 +246,7 @@ func (a *API) runClaim(w http.ResponseWriter, r *http.Request, kr *keyedRun, end
 		a.table.Catalog.WriteError(w, r, out.err)
 		return
 	}
-	if f := kr.owedFor(out.rec, buf); f != nil {
-		markOf(r).mark(w.Header(), markedRefusal{owed: f, code: out.rec.Code, status: out.rec.Status})
-	}
+	a.markKept(w, r, out.rec, kr.owedFor(out.rec, buf))
 	writeKept(w, out.rec, out.rec.Body)
 }
 
@@ -361,12 +359,17 @@ func cmpStatus(s int) int {
 // replay answers a record with its status, kept headers and body; the
 // API's writer sets Wire-Version and X-Request-Id.
 func (a *API) replay(w http.ResponseWriter, r *http.Request, ans *KeptAnswer) {
-	// The first run's WriteError logged the kept refusal's code on its own
-	// access line; the replay writes it again, so it logs it again.
-	if _, ok := a.table.Catalog.Lookup(ans.Code); ok && ans.Status >= http.StatusBadRequest {
-		logCode(r, ans.Code)
-	}
+	a.markKept(w, r, ans, nil)
 	writeKept(w, ans, ans.Body)
+}
+
+// markKept marks rec, a kept answer about to be written to w, as a
+// refusal when it is one, so the API's writer names its code on the access
+// line and hands f, its auditor record (nil for none), as it sends it.
+func (a *API) markKept(w http.ResponseWriter, r *http.Request, rec *KeptAnswer, f *owedRefusal) {
+	if _, ok := a.table.Catalog.Lookup(rec.Code); f != nil || ok && rec.Status >= http.StatusBadRequest {
+		markOf(r).mark(w.Header(), markedRefusal{owed: f, code: rec.Code, status: rec.Status})
+	}
 }
 
 // noEffect reports whether the catalog flags code NoEffect.

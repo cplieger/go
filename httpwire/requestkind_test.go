@@ -153,6 +153,13 @@ func newRequestKinds(t *testing.T) *requestKindFixture {
 
 // upload sends body as media, with no Content-Length when unannounced.
 func (f *requestKindFixture) upload(target, body, media string, unannounced bool) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	f.api.ServeHTTP(rec, f.uploadRequest(target, body, media, unannounced))
+	return rec
+}
+
+// uploadRequest is upload's request.
+func (f *requestKindFixture) uploadRequest(target, body, media string, unannounced bool) *http.Request {
 	r := gatedRequest(http.MethodPost, target, strings.NewReader(body))
 	expectSession(r)
 	if unannounced {
@@ -162,9 +169,7 @@ func (f *requestKindFixture) upload(target, body, media string, unannounced bool
 		r.Header.Set("Content-Type", media)
 	}
 	r.Header.Set("Wire-Version", f.version)
-	rec := httptest.NewRecorder()
-	f.api.ServeHTTP(rec, r)
-	return rec
+	return r
 }
 
 func resultOf(t *testing.T, rec *httptest.ResponseRecorder) importResult {
@@ -244,6 +249,9 @@ func TestRequestKinds(t *testing.T) {
 				}
 				if lines := f.log.all(); len(lines) != 0 {
 					t.Errorf("log %v, want no line: the client sent too much, no bug ran", lines)
+				}
+				if _, line := accessLine(t, f.api, f.uploadRequest(row.target, strings.Repeat("x", importMax+1), "application/octet-stream", unannounced)); line["code"] != want {
+					t.Errorf("the access line names %v, want %s alone: %v", line["code"], want, line)
 				}
 			})
 		}

@@ -110,7 +110,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer func() { caller.Pattern = pattern }()
 	r, id := requestIDOf(r)
 	r = withMark(r)
-	cw := &wireWriter{w: w, hint: &hintCell{}, mark: markOf(r), version: a.version, link: a.link, id: id}
+	cw := &wireWriter{w: w, hint: &hintCell{}, mark: markOf(r), version: a.version, link: a.link, id: id, in: r}
 	cw.log = func(msg string) { a.log().ErrorContext(r.Context(), msg) }
 	w = cw
 	r = r.WithContext(context.WithValue(r.Context(), hintKey{}, cw.hint))
@@ -305,7 +305,7 @@ func (a *API) http11(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		put(w.Header(), fieldValue{"Upgrade", "HTTP/1.1"}, fieldValue{"Connection", "Upgrade, close"})
+		put(w.Header(), fieldValue{"Upgrade", "HTTP/1.1"}, fieldValue{headerConnection, "Upgrade, close"})
 		a.table.Catalog.WriteError(w, r, &Error{Code: CodeHTTP11Required, Message: "this answer needs HTTP/1.1 or HTTP/2"})
 	})
 }

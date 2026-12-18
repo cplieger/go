@@ -27,7 +27,7 @@ const HeaderPassive = "Wire-Passive"
 // body's framing and type, the credentials, the ones the binder reads
 // itself, and HeaderPassive, which it leaves to the app.
 var ownedHeaders = []string{
-	"Connection", "Proxy-Connection", "Keep-Alive", "Proxy-Authenticate", "Proxy-Authorization", "Te", "Trailer",
+	headerConnection, "Proxy-Connection", "Keep-Alive", "Proxy-Authenticate", "Proxy-Authorization", "Te", "Trailer",
 	headerTransferEncoding, "Upgrade", headerContentType, headerContentLength, "Host", headerAuthorization, "Cookie",
 	"Idempotency-Key", "If-Match", "If-None-Match", headerWireVersion, headerAccountExpect, textproto.CanonicalMIMEHeaderKey(httpserver.HeaderRequestID),
 	HeaderPassive,
