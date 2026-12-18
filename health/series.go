@@ -18,7 +18,7 @@ type Series struct {
 // conditions carry, and a code with one as each id in configured[Subject].
 // An active condition is emitted even when its id is not configured; one of
 // a code not in the list is dropped. On a code with a Subject, an id that is
-// not a ValidID becomes "invalid", and each call logs health.series.invalid_id
+// not a ValidID becomes "INVALID", and each call logs health.series.invalid_id
 // at WARN once for each such code, never with the id. The result is sorted by
 // code, then id, one entry per pair, active if any condition for it is.
 func (cs Codes) Series(active []Condition, configured map[string][]string) []Series {
