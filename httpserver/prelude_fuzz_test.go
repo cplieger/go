@@ -13,7 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cplieger/go/httpserver/v3"
-	"github.com/cplieger/go/jsonx"
+	"github.com/cplieger/go/jsonx/v2"
 )
 
 // decodeSeeds is FuzzDecodeBody's corpus: the untrusted-body shapes DecodeBody
