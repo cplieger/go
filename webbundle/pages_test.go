@@ -250,9 +250,10 @@ func TestRenderPageCorpusRootPatterns(t *testing.T) {
 func TestBuildRefusesStalePageFiles(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
-		edit func(t testing.TB, c *webbundle.Config)
-		name string
-		want []string
+		edit   func(t testing.TB, c *webbundle.Config)
+		name   string
+		want   []string
+		absent []string
 	}{
 		{
 			name: "PagesFileEdited",
@@ -288,7 +289,8 @@ func TestBuildRefusesStalePageFiles(t *testing.T) {
 			edit: func(t testing.TB, c *webbundle.Config) {
 				c.Pages = []webbundle.Page{{Name: "a", Pattern: "/a/{x}"}, {Name: "b", Pattern: "/{y}/b"}}
 			},
-			want: []string{"page 2's pattern conflicts with page 1's"},
+			want:   []string{"page 2's pattern conflicts with page 1's"},
+			absent: []string{"/a/{x}", "/{y}/b"},
 		},
 	}
 	for _, tc := range cases {
@@ -296,7 +298,12 @@ func TestBuildRefusesStalePageFiles(t *testing.T) {
 			t.Parallel()
 			c := newFixture(t, nil)
 			tc.edit(t, &c)
-			buildRefused(t, c, tc.want...)
+			err := buildRefused(t, c, tc.want...)
+			for _, a := range tc.absent {
+				if strings.Contains(err.Error(), a) {
+					t.Errorf("Build error %q names %q; httpserver names a page by place", err, a)
+				}
+			}
 		})
 	}
 	t.Run("CustomFilesCurrent", func(t *testing.T) {

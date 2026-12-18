@@ -214,8 +214,9 @@ func mustBuild(t testing.TB, c webbundle.Config) webbundle.Result {
 	return r
 }
 
-// buildRefused builds c, which must fail with an error naming each of want.
-func buildRefused(t testing.TB, c webbundle.Config, want ...string) {
+// buildRefused builds c, which must fail with an error naming each of want,
+// and returns that error.
+func buildRefused(t testing.TB, c webbundle.Config, want ...string) error {
 	t.Helper()
 	_, err := webbundle.Build(c)
 	if err == nil {
@@ -226,6 +227,7 @@ func buildRefused(t testing.TB, c webbundle.Config, want ...string) {
 			t.Errorf("Build error %q does not name %q", err, w)
 		}
 	}
+	return err
 }
 
 // spaPages is pages as the UI package gives them to httpserver.SPA.

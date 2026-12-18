@@ -756,7 +756,10 @@ func TestBuildRefusesTreeSPACannotRead(t *testing.T) {
 		pkg + ".dist/index.js": "export function greet(to) { console.log(\"hello\", to); }\n",
 		pkg + ".dist/LICENSE":  "fixture-a dist licence\n",
 	})
-	buildRefused(t, c, "httpserver.SPA would refuse the built tree", "in path order: a segment starts with a dot")
+	err := buildRefused(t, c, "httpserver.SPA would refuse the built tree", "in path order: a segment starts with a dot")
+	if strings.Contains(err.Error(), ".dist") {
+		t.Errorf("Build error %q names the file; httpserver names it by place", err)
+	}
 	unbuilt(t, c.Out)
 }
 
