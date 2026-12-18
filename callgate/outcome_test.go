@@ -41,6 +41,19 @@ func (b boxed) Is(target error) bool { return errors.Is(b.re, target) }
 
 func (b boxed) As(target any) bool { return errors.As(b.re, target) }
 
+// nilAs answers As for a *RefusedError with a nil one.
+type nilAs struct{}
+
+func (nilAs) Error() string { return "nil as" }
+
+func (nilAs) As(target any) bool {
+	p, ok := target.(**callgate.RefusedError)
+	if ok {
+		*p = nil
+	}
+	return ok
+}
+
 func TestOutcomeOfTable(t *testing.T) {
 	sendErr := errors.New("send failed")
 	gateRefusal := &callgate.RefusedError{Code: "upstream_held", Service: service}
@@ -457,6 +470,7 @@ func TestResultError(t *testing.T) {
 		{name: "unknown_write_redirect_reduced", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: reduced(redirect)}, same: redirect, absent: []error{callgate.ErrOutcomeUnknown}},
 		{name: "unknown_write_redirect_boxed_with_children", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: boxed{redirect, []error{errBusy}}}, same: redirect, absent: []error{callgate.ErrOutcomeUnknown}},
 		{name: "unknown_held_boxed", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: boxed{held, nil}}, matches: []error{callgate.ErrOutcomeUnknown, callgate.ErrHeld}},
+		{name: "unknown_as_gives_a_nil_refusal", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: nilAs{}}, matches: []error{callgate.ErrOutcomeUnknown}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

@@ -88,7 +88,7 @@ func OutcomeOf(err error, a Answer) Outcome {
 	return OutcomeUnknown
 }
 
-func isRedirect(re *RefusedError) bool { return re.Code == CodeWriteRedirect }
+func isRedirect(re *RefusedError) bool { return re != nil && re.Code == CodeWriteRedirect }
 
 // unsent reports a cause that fails before a request byte is written.
 func unsent(c httpclient.Cause) bool {

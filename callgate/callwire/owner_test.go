@@ -193,6 +193,29 @@ func TestRefusalReduced(t *testing.T) {
 	}
 }
 
+// TestRefusalAfterANilAnswer: an error whose As gives a nil *RefusedError
+// is skipped while the answer looks for the refusal's wait.
+func TestRefusalAfterANilAnswer(t *testing.T) {
+	now := time.Now()
+	held := &callgate.RefusedError{Code: callgate.CodeHeld, Service: service, Until: now.Add(time.Minute)}
+	if w := answered(t, errors.Join(nilAs{}, held), now); w.Code != "upstream_held" || w.RetryAfter != time.Minute {
+		t.Errorf("a held refusal after a nil As answer = %+v, want upstream_held retrying after 1m", w)
+	}
+}
+
+// nilAs answers As for a *RefusedError with a nil one.
+type nilAs struct{}
+
+func (nilAs) Error() string { return "nil as" }
+
+func (nilAs) As(target any) bool {
+	p, ok := target.(**callgate.RefusedError)
+	if ok {
+		*p = nil
+	}
+	return ok
+}
+
 // TestRefusalAnswersItsOwnCode: a refusal whose cause holds an earlier
 // Owner entry's sentinel answers its own code, the reserve with its wait.
 func TestRefusalAnswersItsOwnCode(t *testing.T) {
