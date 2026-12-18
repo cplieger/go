@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/cplieger/go/callgate/internal/errtree"
 	"github.com/cplieger/go/errcode"
 )
 
@@ -49,8 +50,7 @@ type RefusedError struct {
 	Until time.Time
 	// Err is the cause behind the refusal: the client's own error for
 	// upstream_reserve, the store's for store_unavailable, and ErrRemoved or
-	// ErrClosed for gate_removed. errors.Is matches every other code through
-	// Is, which knows its sentinel. A cause holding a callgate refusal hides
+	// ErrClosed for gate_removed. A cause holding a callgate refusal hides
 	// it from errors.Is, so the refusal answers its own code.
 	Err     error
 	Code    errcode.Code
@@ -72,39 +72,96 @@ func (e *RefusedError) Error() string {
 	return s
 }
 
-func (e *RefusedError) Unwrap() error { return e.Err }
-
-// Is reports whether target is the sentinel of e's Code, so
+// Unwrap returns e's code sentinel and Err, joined when both are present
+// and distinct, else the one present, nil when neither is or e is nil; so
 // errors.Is(err, ErrHeld) holds for an upstream_held refusal.
-func (e *RefusedError) Is(target error) bool {
-	s, ok := codeSentinel[e.Code]
-	return ok && target == s
+func (e *RefusedError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	s := codeSentinel[e.Code]
+	switch {
+	case e.Err == nil || e.Err == s: //nolint:errorlint // the same error, by identity
+		return s
+	case s == nil:
+		return e.Err
+	}
+	return errors.Join(s, e.Err)
 }
 
-// cause is err as a refusal carries it: wrapped in hidden when it matches a
-// callgate sentinel, else err itself.
+func refusalIn(err error) (*RefusedError, bool) {
+	return errtree.Find(err, func(*RefusedError) bool { return true })
+}
+
+// redirectIn is the write_redirect refusal err shows, by a refusal of that
+// code in its tree or by its sentinel alone, with ErrWriteRedirect as its
+// Err so none of a reduced error's cause comes back; nil when err shows
+// none.
+func redirectIn(err error) *RefusedError {
+	if re, ok := errtree.Find(err, func(re *RefusedError) bool { return re.Code == CodeWriteRedirect }); ok {
+		out := *re
+		out.Err = ErrWriteRedirect
+		return &out
+	}
+	if errors.Is(err, ErrWriteRedirect) {
+		return &RefusedError{Code: CodeWriteRedirect, Err: ErrWriteRedirect}
+	}
+	return nil
+}
+
+// cause is err as a refusal carries it: hidden when it matches a callgate
+// sentinel, else err itself.
 func cause(err error) error {
-	for _, s := range refusalSentinels() {
-		if errors.Is(err, s) {
-			return hidden{err}
+	if !matchesRefusal(err) {
+		return err
+	}
+	return &hidden{err: err, parts: unmatched(err)}
+}
+
+// hidden is a cause whose callgate sentinels errors.Is must not reach: the
+// first Owner entry a handler's error matches answers, so an inner sentinel
+// earlier in Owner's order would answer in place of the outer code. It
+// renders the cause and unwraps to its parts that match no sentinel; the
+// errors on the way down to a sentinel go with it.
+type hidden struct {
+	err   error
+	parts []error
+}
+
+func (h *hidden) Error() string { return h.err.Error() }
+
+func (h *hidden) Unwrap() []error { return slices.Clone(h.parts) }
+
+// unmatched is the parts of err's tree that match no callgate sentinel:
+// each child that matches none whole, and the unmatched parts of each child
+// that does.
+func unmatched(err error) []error {
+	var parts []error
+	for _, c := range children(err) {
+		switch {
+		case c == nil:
+		case matchesRefusal(c):
+			parts = append(parts, unmatched(c)...)
+		default:
+			parts = append(parts, c)
 		}
 	}
-	return err
+	return parts
 }
 
-// hidden is a cause whose callgate refusal errors.Is must not reach: the
-// first Owner entry a handler's error matches answers, so an inner sentinel
-// earlier in Owner's order would answer in place of the outer code. Its
-// text and every other error it wraps stay reachable.
-type hidden struct{ err error }
-
-func (h hidden) Error() string { return h.err.Error() }
-
-func (h hidden) Is(target error) bool {
-	return !slices.Contains(refusalSentinels(), target) && errors.Is(h.err, target)
+func children(err error) []error {
+	switch u := err.(type) { //nolint:errorlint // the tree's own links, not a match
+	case interface{ Unwrap() error }:
+		return []error{u.Unwrap()}
+	case interface{ Unwrap() []error }:
+		return u.Unwrap()
+	}
+	return nil
 }
 
-func (h hidden) As(target any) bool { return errors.As(h.err, target) }
+func matchesRefusal(err error) bool {
+	return slices.ContainsFunc(refusalSentinels(), func(s error) bool { return errors.Is(err, s) })
+}
 
 // refusalSentinels is every callgate sentinel a refusal can match.
 func refusalSentinels() []error {
