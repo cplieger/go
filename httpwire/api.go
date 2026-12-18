@@ -389,7 +389,7 @@ func handBody(aw *wireWriter, w http.ResponseWriter, r *http.Request, d *decoded
 // run runs b's handler on ep's decoded parts.
 func (a *API) run(aw *wireWriter, r *http.Request, b *Binding, d *decoded) {
 	if b.kind == bindJSON {
-		a.runJSON(aw, r, aw.ep, b, d)
+		a.runJSON(aw, r, b, d)
 		return
 	}
 	a.runOwn(aw, r, b)
@@ -405,9 +405,7 @@ func (a *API) recoverRow(aw *wireWriter) {
 		panic(v)
 	default:
 		pa := slogx.PanicAttrs(v)
-		// A started answer goes to failRow, which logs the panic before
-		// it aborts; answerOverCap would abort without the log.
-		if (aw.replaced != "" || !aw.sent) && answerOverCap(aw) {
+		if answerOverCap(aw) {
 			a.log().ErrorContext(aw.r.Context(), "httpwire: a row's handler panicked after reading past its upload cap", logArgs(pa, attrRow, aw.ep.Name, attrCode, CodeUploadOverCap)...)
 			return
 		}
@@ -456,6 +454,9 @@ func (a *API) runOwn(aw *wireWriter, r *http.Request, b *Binding) {
 	switch {
 	case answerOverCap(aw):
 		return
+	case aw.replaced == "" && aw.readOverCap():
+		a.failRow(aw, "httpwire: a row's producer read past its upload cap after its answer started")
+		return
 	case err != nil:
 		a.failRow(aw, "httpwire: a row's producer failed", "error_type", errType(err))
 		return
@@ -468,29 +469,30 @@ func (a *API) runOwn(aw *wireWriter, r *http.Request, b *Binding) {
 
 // answerOverCap answers upload_over_cap for a row whose handler read past
 // its upload cap, whatever it did next, while nothing of its answer went
-// out, else aborts. It reports whether the cap answers, true also once a
-// status or write already replaced the answer with it (replace clears the
-// body), and false for an answer another cause replaced.
+// out. It reports whether the cap answers: true also once a status or
+// write already replaced the answer with it (replace clears the body),
+// false for an answer another cause replaced or one that started, which
+// its caller hands to failRow.
 func answerOverCap(aw *wireWriter) bool {
 	switch {
 	case aw.replaced == CodeUploadOverCap:
 		return true
-	case aw.replaced != "" || aw.body == nil || !aw.body.over.Load():
+	case aw.replaced != "" || !aw.capped():
 		return false
-	case aw.sent:
-		panic(http.ErrAbortHandler)
 	}
 	aw.replace(overCap(aw.body.limit))
 	return true
 }
 
 // runJSON runs a JSON row's handler and writes its answer, once per
-// Idempotency-Key on a Keyed row.
-func (a *API) runJSON(w http.ResponseWriter, r *http.Request, ep *Endpoint, b *Binding, d *decoded) {
+// Idempotency-Key on a Keyed row. An upload read past its cap answers
+// before either return value is judged (answerOverCap); a Keyed row takes
+// no upload.
+func (a *API) runJSON(aw *wireWriter, r *http.Request, b *Binding, d *decoded) {
+	ep := aw.ep
 	run := func(w http.ResponseWriter, r *http.Request) {
 		rep, err := b.run(r.Context(), d)
-		if c, ok := d.upload.(*cappedBody); ok && c.over.Load() && err != nil {
-			a.table.Catalog.WriteError(w, r, overCap(c.limit))
+		if answerOverCap(aw) {
 			return
 		}
 		if err != nil {
@@ -500,11 +502,11 @@ func (a *API) runJSON(w http.ResponseWriter, r *http.Request, ep *Endpoint, b *B
 		a.writeAnswer(w, r, ep, d, rep)
 	}
 	if ep.Keyed {
-		a.keyed(w, r, ep, d, run)
+		a.keyed(aw, r, ep, d, run)
 		return
 	}
 	markRan(r)
-	run(w, r)
+	run(aw, r)
 }
 
 // wireCheck refuses a write built for another wire version. A Keyed write

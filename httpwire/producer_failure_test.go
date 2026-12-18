@@ -134,28 +134,68 @@ func TestAnOverCapUploadThatReplacedTheAnswerEndsAsTheCaps(t *testing.T) {
 	}
 }
 
-// A producer that panics after its answer started and its upload passed
-// the cap is aborted, and its panic is logged.
-func TestAPanicPastTheCapAfterTheAnswerStartedIsLogged(t *testing.T) {
+// A producer whose upload passed the cap after its answer started is
+// aborted and logged, whether it panics, returns the read error or
+// returns nil.
+func TestAPastCapReadAfterTheAnswerStartedIsLogged(t *testing.T) {
+	const started = "a row's producer read past its upload cap after its answer started"
+	for name, tc := range map[string]struct {
+		end  func(error) error
+		want []string
+	}{
+		"panicking":                {func(err error) error { panic(err) }, []string{"a row's handler panicked", "panic_type=*http.MaxBytesError"}},
+		"returning the read error": {func(err error) error { return err }, []string{started}},
+		"returning nil":            {func(error) error { return nil }, []string{started}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newCase(t)
+			bytesExport(t, c)
+			row(c.tb, "archive.export").MaxBody = 8
+			var read error
+			c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request) error {
+				w.Header().Set("Content-Type", "application/zip")
+				_, _ = w.Write([]byte("PK"))
+				_ = http.NewResponseController(w).Flush()
+				_, read = io.Copy(io.Discard, r.Body)
+				return tc.end(read)
+			})
+			log := &logSink{}
+			c.opts["logger"] = httpwire.WithLogger(slog.New(log))
+			rec := httptest.NewRecorder()
+			aborted := func() (aborted bool) {
+				defer func() { aborted = recover() == http.ErrAbortHandler }()
+				c.mustBuild(t).ServeHTTP(rec, chunked("123456789"))
+				return false
+			}()
+			if _, ok := errors.AsType[*http.MaxBytesError](read); !ok || rec.Body.String() != "PK" {
+				t.Fatalf("the producer read %v after sending %q, want the cap's *http.MaxBytesError after PK", read, rec.Body)
+			}
+			if lines := log.all(); !aborted || len(lines) != 1 || !log.has("ERROR", append([]string{"aborted=true"}, tc.want...)...) {
+				t.Errorf("aborted %v, log %q; want an abort and one line with %q", aborted, lines, tc.want)
+			}
+		})
+	}
+}
+
+// A flush after a held 200 answers an upload read past its cap at once,
+// as a write does.
+func TestAFlushAnswersTheCapAsAWriteDoes(t *testing.T) {
 	c := newCase(t)
 	bytesExport(t, c)
 	row(c.tb, "archive.export").MaxBody = 8
+	rec := httptest.NewRecorder()
+	var atFlush int
 	c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request) error {
-		w.Header().Set("Content-Type", "application/zip")
-		_, _ = w.Write([]byte("PK"))
-		_ = http.NewResponseController(w).Flush()
+		w.WriteHeader(http.StatusOK)
 		_, err := io.Copy(io.Discard, r.Body)
-		panic(err)
+		_ = http.NewResponseController(w).Flush()
+		atFlush = rec.Code
+		return err
 	})
-	log := &logSink{}
-	c.opts["logger"] = httpwire.WithLogger(slog.New(log))
-	aborted := func() (aborted bool) {
-		defer func() { aborted = recover() == http.ErrAbortHandler }()
-		answer(c.mustBuild(t), chunked("123456789"))
-		return false
-	}()
-	if !aborted || !log.has("ERROR", "a row's handler panicked", "aborted=true", "panic_type=*http.MaxBytesError") {
-		t.Errorf("aborted %v, log %q; want an abort and the panic logged", aborted, log.all())
+	c.opts["logger"] = httpwire.WithLogger(slog.New(&logSink{}))
+	c.mustBuild(t).ServeHTTP(rec, chunked("123456789"))
+	if atFlush != http.StatusRequestEntityTooLarge || rec.Code != http.StatusRequestEntityTooLarge || codeOf(t, rec) != "upload_over_cap" {
+		t.Errorf("at the flush %d, answered %d %s; want 413 upload_over_cap from the flush on", atFlush, rec.Code, rec.Body)
 	}
 }
 

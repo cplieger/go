@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -74,7 +75,9 @@ type requestKindFixture struct {
 	deleted []string // the body each runners.delete run read
 	imports int
 	mu      sync.Mutex
-	panics  bool // importUpload panics where its upload fails to read
+	// pastCap, when set, is what importUpload does where its upload fails
+	// to read, in place of returning the read error.
+	pastCap func(error) (httpwire.Status[importResult], error)
 }
 
 func (f *requestKindFixture) runs() int {
@@ -92,15 +95,15 @@ func readUpload(c httpwire.Call[httpwire.None, httpwire.None, httpwire.None, htt
 	return importResult{Sum: hex.EncodeToString(sum[:]), Type: c.UploadType, Bytes: len(b)}, nil
 }
 
-func (f *requestKindFixture) importUpload(_ context.Context, c httpwire.Call[httpwire.None, httpwire.None, httpwire.None, httpwire.None]) (importResult, error) {
+func (f *requestKindFixture) importUpload(_ context.Context, c httpwire.Call[httpwire.None, httpwire.None, httpwire.None, httpwire.None]) (httpwire.Status[importResult], error) {
 	f.mu.Lock()
 	f.imports++
 	f.mu.Unlock()
 	res, err := readUpload(c)
-	if err != nil && f.panics {
-		panic(err)
+	if err != nil && f.pastCap != nil {
+		return f.pastCap(err)
 	}
-	return res, err
+	return httpwire.Status[importResult]{Body: res}, err
 }
 
 func newRequestKinds(t *testing.T) *requestKindFixture {
@@ -246,13 +249,31 @@ func TestRequestKinds(t *testing.T) {
 		}
 		t.Run(row.name+" whose handler panics past the cap is refused as the cap", func(t *testing.T) {
 			f := newRequestKinds(t)
-			f.panics = true
+			f.pastCap = func(err error) (httpwire.Status[importResult], error) { panic(err) }
 			rec := f.upload(row.target, strings.Repeat("x", importMax+1), "application/octet-stream", true)
 			if rec.Code != http.StatusRequestEntityTooLarge || codeOf(t, rec) != "upload_over_cap" {
 				t.Errorf("answer %d %s, want 413 upload_over_cap", rec.Code, rec.Body)
 			}
 			if lines := f.log.all(); len(lines) != 1 || !f.log.has("ERROR", "a row's handler panicked after reading past its upload cap", "code=upload_over_cap") {
 				t.Errorf("log %q, want the one panic past the cap", lines)
+			}
+		})
+		t.Run(row.name+" whose handler answers an undeclared status past the cap is refused as the cap", func(t *testing.T) {
+			f := newRequestKinds(t)
+			var read error
+			f.pastCap = func(err error) (httpwire.Status[importResult], error) {
+				read = err
+				return httpwire.Status[importResult]{Code: http.StatusAccepted}, nil
+			}
+			rec := f.upload(row.target, strings.Repeat("x", importMax+1), "application/octet-stream", true)
+			if _, ok := errors.AsType[*http.MaxBytesError](read); !ok {
+				t.Fatalf("the handler read %v, want the cap's *http.MaxBytesError", read)
+			}
+			if rec.Code != http.StatusRequestEntityTooLarge || codeOf(t, rec) != "upload_over_cap" {
+				t.Errorf("answer %d %s, want 413 upload_over_cap", rec.Code, rec.Body)
+			}
+			if lines := f.log.all(); len(lines) != 0 {
+				t.Errorf("log %q, want no line: the cap answers before the return is judged", lines)
 			}
 		})
 		for name, media := range map[string]string{"another media type": "text/plain", "no media type": "", "a JSON body": "application/json"} {

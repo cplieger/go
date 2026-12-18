@@ -216,7 +216,11 @@ func oneLength(h http.Header) (int64, bool) {
 
 // capped reports an upload read past its cap while nothing of the answer
 // went out, so the cap answers in its place.
-func (w *wireWriter) capped() bool { return w.body != nil && w.body.over.Load() && !w.sent }
+func (w *wireWriter) capped() bool { return w.readOverCap() && !w.sent }
+
+// readOverCap reports whether the upload body the writer holds was read
+// past its cap; replace drops the body, so it is false after one.
+func (w *wireWriter) readOverCap() bool { return w.body != nil && w.body.over.Load() }
 
 // Write judges a header that names a refusal as WriteHeader does, also
 // after the final status, for a wrapper that passes the body on but not a
@@ -347,11 +351,11 @@ func (w *wireWriter) stamp(h http.Header) {
 func (w *wireWriter) stream() bool { return w.own && w.ep.Kind == Stream }
 
 // FlushError and Flush send what is written past what the answer holds;
-// a flush never starts a held answer. A flush judges a marked header as
-// Write does, so a refusal fares the same whether the producer flushes or
-// writes first.
+// a flush never starts a held answer. A flush judges a marked header and
+// an upload read past its cap as Write does, so a refusal or the cap fares
+// the same whether the producer flushes or writes first.
 func (w *wireWriter) FlushError() error {
-	if w.status == 0 || marked(w.w.Header()) {
+	if w.status == 0 || marked(w.w.Header()) || w.capped() {
 		w.WriteHeader(http.StatusOK)
 	}
 	if w.replaced != "" || !w.sent {

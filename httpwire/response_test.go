@@ -510,13 +510,17 @@ func TestAStartedAnswerOverItsUploadCapIsAborted(t *testing.T) {
 	bytesExport(t, c)
 	rowOf(c.tb, "archive.export").MaxBody = 8
 	c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request) error {
+		// Full duplex keeps the upload readable on HTTP/1.1 once the
+		// answer started, so the read reaches the cap.
+		_ = http.NewResponseController(w).EnableFullDuplex()
 		w.Header().Set("Content-Type", "application/zip")
 		_, _ = w.Write([]byte("PK"))
 		_ = http.NewResponseController(w).Flush()
 		_, err := io.Copy(io.Discard, r.Body)
 		return err
 	})
-	c.opts["logger"] = httpwire.WithLogger(slog.New(&logSink{}))
+	log := &logSink{}
+	c.opts["logger"] = httpwire.WithLogger(slog.New(log))
 	srv, cl := serveOver(t, c.mustBuild(t))
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/api/archive", io.NopCloser(strings.NewReader("123456789")))
 	if err != nil {
@@ -525,11 +529,15 @@ func TestAStartedAnswerOverItsUploadCapIsAborted(t *testing.T) {
 	expectSession(req)
 	req.Header.Set("Content-Type", "application/octet-stream")
 	resp, err := cl.Do(req)
-	if err == nil {
-		defer resp.Body.Close()
-		if _, err = io.ReadAll(resp.Body); err == nil {
-			t.Errorf("the client read a whole %d after the upload passed its cap", resp.StatusCode)
-		}
+	if err != nil {
+		t.Fatalf("the client read no answer start: %v", err)
+	}
+	defer resp.Body.Close()
+	if body, err := io.ReadAll(resp.Body); err == nil || string(body) != "PK" {
+		t.Errorf("the client read %q (err %v), want PK and then a cut", body, err)
+	}
+	if !log.has("ERROR", "a row's producer read past its upload cap after its answer started", "aborted=true") {
+		t.Errorf("log %q, want the cut answer past the cap logged", log.all())
 	}
 }
 
