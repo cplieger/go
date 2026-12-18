@@ -245,7 +245,7 @@ func mkdirLevelInRoot(root *os.Root, base, prefix string, mode os.FileMode, enfo
 			return true, nil
 		}
 		if enfErr := enforceDirMode(root, prefix, filepath.Join(base, prefix), mode); enfErr != nil {
-			return false, removeRefusedLevel(root, prefix, enfErr)
+			return false, enfErr
 		}
 		return true, nil
 	case errors.Is(mkErr, fs.ErrExist):
@@ -262,39 +262,76 @@ func mkdirLevelInRoot(root *os.Root, base, prefix string, mode os.FileMode, enfo
 	}
 }
 
-// levelDir is where removeRefusedLevel looks a level up and removes it: an
-// *os.Root, or the ambient names of ensurePrivateDir.
-type levelDir interface {
-	Lstat(name string) (os.FileInfo, error)
-	Remove(name string) error
-}
+// Test hooks: levelCreatedHook runs in enforceDirMode between the created
+// level's Lstat and its open, removeCreatedHook in removeCreatedDir between
+// the entry's match and its removal.
+var levelCreatedHook, removeCreatedHook func()
 
-// removeRefusedLevel removes the level this call just created and whose mode
-// or verdict was refused, which would otherwise pass the next call as
-// pre-existing. It goes only while it is still a directory, and removing a
-// directory fails on one a racing writer already filled; that failure joins
-// refused.
-func removeRefusedLevel(root levelDir, prefix string, refused error) error {
-	fi, err := root.Lstat(prefix)
-	if err != nil || !fi.IsDir() {
+// removeCreatedDir removes the directory this call created at name inside
+// root, as want saw it, after its open, mode or verdict was refused: left in
+// place it would pass the next call as pre-existing. Through name's parent
+// opened as its own root, it removes only a directory that is want, compared
+// by device and inode, and as a directory only where the platform allows it
+// (removeDirAt). An entry a racing writer put in its place before the compare
+// stays, and one it filled fails the removal; that failure's reduced cause
+// joins refused.
+func removeCreatedDir(root *os.Root, name string, want os.FileInfo, refused error) error {
+	if !want.IsDir() {
 		return refused
 	}
-	if rmErr := root.Remove(prefix); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
+	parent, base := root, filepath.Base(name)
+	if dir := filepath.Dir(name); dir != "." {
+		var err error
+		if parent, err = root.OpenRoot(childDirOpenName(dir)); err != nil {
+			return refused
+		}
+		defer parent.Close()
+	}
+	if now, err := parent.Lstat(base); err != nil || !os.SameFile(want, now) {
+		return refused
+	}
+	if removeCreatedHook != nil {
+		removeCreatedHook()
+	}
+	if rmErr := removeDirAt(parent, base); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
 		return errors.Join(refused, ReduceOSError(rmErr))
 	}
 	return refused
 }
 
-// enforceDirMode opens a directory this process just created inside root
-// and proves the filesystem stored the requested mode, naming a refusal name.
+// enforceDirMode proves the filesystem stored mode on dir, a level this call
+// just created inside root, naming a refusal name. The level is identified by
+// an Lstat right after the Mkdir: an open that finds another object is
+// ErrRaced and changes nothing, and a level whose open or proof failed is
+// removed again (removeCreatedDir).
 func enforceDirMode(root *os.Root, dir, name string, mode os.FileMode) error {
-	d, err := openDirInRoot(root, dir)
+	made, err := root.Lstat(dir)
 	if err != nil {
 		return ReduceOSError(err)
 	}
+	if levelCreatedHook != nil {
+		levelCreatedHook()
+	}
+	d, err := openDirInRoot(root, dir)
+	if err != nil {
+		return removeCreatedDir(root, dir, made, ReduceOSError(err))
+	}
 	defer d.Close()
-	_, err = enforceMode(d, mode, name)
-	return err
+	fi, err := d.Stat()
+	switch {
+	case err != nil:
+		return removeCreatedDir(root, dir, made, ReduceOSError(err))
+	case !os.SameFile(made, fi):
+		return levelRaced(name)
+	}
+	if _, err = enforceMode(d, mode, name); err != nil {
+		return removeCreatedDir(root, dir, made, err)
+	}
+	return nil
+}
+
+func levelRaced(name string) error {
+	return &NameError{name: new(name), Class: ErrRaced, Detail: "the created level changed before its mode was proved"}
 }
 
 // removeTempInRoot deletes a temp file best-effort, logging at Debug when

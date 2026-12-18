@@ -43,7 +43,7 @@ func ensurePrivateDir(clean string, c *cfg) (PrivateDirResult, error) {
 	res, err := privateDirVerdict(f, clean, created, c)
 	if err != nil {
 		if created && !errors.Is(err, ErrRaced) {
-			err = removeRefusedLevel(ambientDir{}, clean, err)
+			err = removeCreatedAmbient(clean, f, err)
 		}
 		return PrivateDirResult{}, err
 	}
@@ -56,13 +56,21 @@ func ensurePrivateDir(clean string, c *cfg) (PrivateDirResult, error) {
 	return res, nil
 }
 
-// ambientDir is removeRefusedLevel's view of the absolute names
-// ensurePrivateDir creates.
-type ambientDir struct{}
-
-func (ambientDir) Lstat(name string) (os.FileInfo, error) { return os.Lstat(name) }
-
-func (ambientDir) Remove(name string) error { return os.Remove(name) }
+// removeCreatedAmbient is removeCreatedDir for the absolute name clean, open
+// as created, its parent opened as a root by name; a parent that no longer
+// opens leaves the directory where it is.
+func removeCreatedAmbient(clean string, created *os.File, refused error) error {
+	want, err := created.Stat()
+	if err != nil {
+		return refused
+	}
+	parent, err := os.OpenRoot(dirOpenName(filepath.Dir(clean)))
+	if err != nil {
+		return refused
+	}
+	defer parent.Close()
+	return removeCreatedDir(parent, filepath.Base(clean), want, refused)
+}
 
 // ensurePrivateDirInRoot is EnsurePrivateDirInRoot after argument validation.
 func ensurePrivateDirInRoot(root *os.Root, clean string, c *cfg) (PrivateDirResult, error) {
@@ -70,11 +78,8 @@ func ensurePrivateDirInRoot(root *os.Root, clean string, c *cfg) (PrivateDirResu
 		res    PrivateDirResult
 		judged bool
 	)
-	err := judgeRootedDir(root, clean, true, c.foundOwner(), func(f *os.File, created bool) (err error) {
+	err := judgeRootedDir(root, clean, ensureRollback, c.foundOwner(), func(f *os.File, created bool) (err error) {
 		res, err = privateDirVerdict(f, clean, created, c)
-		if err != nil && created && !errors.Is(err, ErrRaced) {
-			err = removeRefusedLevel(root, clean, err)
-		}
 		judged = err == nil
 		return err
 	})

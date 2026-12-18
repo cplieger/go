@@ -451,9 +451,10 @@ type WriteError struct {
 
 // Error renders "filesafe: <phase>: <reason>", where reason is the text of the
 // first syscall.Errno in the cause's tree. It renders neither the name nor the
-// cause's own text. A cause with no errno that is one of this package's typed
-// refusals renders that refusal's fixed reason (ownReason), such as "not
-// owned by the expected uid" for a staging temp another uid owns. A zero
+// cause's own text. A cause with no errno that is a *NotOwnedError,
+// *NotRegularError, *NotDirectoryError, *ModeNotStoredError or
+// *ModeTooOpenError renders that refusal's fixed reason, such as "not owned
+// by the expected uid" for a staging temp another uid owns. A zero
 // WriteError renders "no cause", and any other cause with no errno "no
 // operating system reason".
 func (e *WriteError) Error() string {
@@ -471,9 +472,8 @@ func (e *WriteError) Error() string {
 	return msg + ": no operating system reason"
 }
 
-// ownReason is the fixed reason of a typed refusal of this package, and ""
-// for any other error: a *NameError, whose Class and Detail a caller can
-// set, and a *WriteError, whose cause can be anything.
+// ownReason is the fixed reason of a refusal type Error names, and "" for any
+// other error.
 func ownReason(err error) string {
 	switch err.(type) { //nolint:errorlint // the cause itself, never one it wraps, decides the rendered text
 	case *NotOwnedError:

@@ -414,30 +414,51 @@ func TestEnsurePrivateDir_ARacedCreatedFolderIsLeft(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("chowning the created folder needs root")
 	}
-	base := t.TempDir()
-	if err := os.Chown(base, 0, 0); err != nil {
-		t.Fatal(err)
+	forms := []struct {
+		name string
+		call func(base string) error
+	}{
+		{"EnsurePrivateDir", func(base string) error {
+			_, err := EnsurePrivateDir(filepath.Join(base, "keys"))
+			return err
+		}},
+		{"EnsurePrivateDirInRoot", func(base string) error {
+			root, err := os.OpenRoot(base)
+			if err != nil {
+				return err
+			}
+			defer root.Close()
+			_, err = EnsurePrivateDirInRoot(root, "keys")
+			return err
+		}},
 	}
-	probe := filepath.Join(base, "chown-probe")
-	if err := os.Mkdir(probe, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chown(probe, 4242, 4242); err != nil {
-		t.Skipf("this root cannot give uid 4242 a directory: %v", err)
-	}
-	orig := privateDirCreatedHook
-	t.Cleanup(func() { privateDirCreatedHook = orig })
-	privateDirCreatedHook = func(dir string) {
-		if err := os.Chown(dir, 4242, 4242); err != nil {
-			t.Errorf("chown the created folder: %v", err)
-		}
-	}
-	dir := filepath.Join(base, "keys")
-	_, err := EnsurePrivateDir(dir)
-	if !errors.Is(err, ErrRaced) || !errors.Is(err, ErrNotOwned) {
-		t.Fatalf("EnsurePrivateDir(created folder chowned away) = %v, want ErrRaced and ErrNotOwned", err)
-	}
-	if _, statErr := os.Lstat(dir); statErr != nil {
-		t.Errorf("Lstat(the raced folder) = %v, want it left in place", statErr)
+	for _, form := range forms {
+		t.Run(form.name, func(t *testing.T) {
+			base := t.TempDir()
+			if err := os.Chown(base, 0, 0); err != nil {
+				t.Fatal(err)
+			}
+			probe := filepath.Join(base, "chown-probe")
+			if err := os.Mkdir(probe, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chown(probe, 4242, 4242); err != nil {
+				t.Skipf("this root cannot give uid 4242 a directory: %v", err)
+			}
+			dir := filepath.Join(base, "keys")
+			orig := privateDirCreatedHook
+			t.Cleanup(func() { privateDirCreatedHook = orig })
+			privateDirCreatedHook = func(string) {
+				if err := os.Chown(dir, 4242, 4242); err != nil {
+					t.Errorf("chown the created folder: %v", err)
+				}
+			}
+			if err := form.call(base); !errors.Is(err, ErrRaced) || !errors.Is(err, ErrNotOwned) {
+				t.Fatalf("%s(created folder chowned away) = %v, want ErrRaced and ErrNotOwned", form.name, err)
+			}
+			if _, statErr := os.Lstat(dir); statErr != nil {
+				t.Errorf("Lstat(the raced folder) = %v, want it left in place", statErr)
+			}
+		})
 	}
 }
