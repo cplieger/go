@@ -2,16 +2,29 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## A type whose pointers and Nulls lead back to itself, and a Null carried through an embedded pointer, are refused
+
+### Source
+
+1. `Derive` refuses a request or answer type whose pointers and `httpwire.Null`s lead back to itself with no JSON object or array between, such as `type P *P` or `type Link *httpwire.Null[Link]`, on the side the row reads or writes it, and `NewCatalog` refuses such a detail type. Hold the inner value in a struct member or a list, such as `type Link struct{ Next *Link }` with the member's JSON name and `omitempty`, so a request may leave the last one out.
+2. `Derive` refuses a type that carries a Null's JSON method through an embedded pointer, such as `struct{ *httpwire.Null[T] }`, on the side the row reads or writes it, and `NewCatalog` refuses such a detail type. Embed the Null by value, or give the type its own JSON method for that side.
+
+### Wire
+
+1. A value moved into a member or a list changes the document, the reference and the generated clients. Regenerate them and update the client code that reads or sends the value.
+
 ## A get answers one resource
 
 ### Source
 
 1. `Derive` refuses a `get` row whose answer, its `Response` or an extra success's, is a JSON array: through pointers and `httpwire.Null`, a slice or an array with no JSON or text method of its own. A slice of a byte type that has no such method either, such as `[]byte`, is a base64 string and passes. So do a type with its own JSON or text method and an object that holds a list.
-2. Make each refused read a `List` row, or a `GET` custom method `<noun>.all` at a path ending in `/all`, or have it answer one object that holds the list. `Derive` refuses a custom method's path that one request could match together with a wildcard row's, such as `/jobs/all` beside `/jobs/{id}`: there, make the read the `List` row at `/jobs`. A list of condition codes read whole, such as `status.codes.get` at `/status/codes` answering health's `Codes`, becomes `status.codes.all` at `/status/codes/all`, answering `Codes` unchanged. Give a renamed row's binding the new name: `New` refuses a binding that names no row.
+2. Make each refused read a `list` row, a `GET` custom method `<noun>.all` at a path ending in `/all`, or a `get` whose answer is one object that holds the list, such as `{"codes": [...]}`, when that object is the resource the row reads. `Derive` refuses a custom method's path that one request could match together with a wildcard row's, such as `/jobs/all` beside `/jobs/{id}`: there, make the read the `list` row at `/jobs`. A list of condition codes read whole, such as `status.codes.get` at `/status/codes` answering health's `Codes`, becomes `status.codes.all` at `/status/codes/all`, answering `Codes` unchanged.
+3. For a `list` row, name it `<noun>.list`, set `List: true`, embed `httpwire.Page` in the row's `Query` and answer `httpwire.List[T]`. Its handler reads the request's cursor and limit and answers one page of items with its counts and cursors, as [Paging](concepts/paging.md) states.
+4. Give a renamed row's binding the new name: `New` refuses a binding that names no row.
 
 ### Wire
 
-1. A moved row, or one that now answers an object, changes the document, the reference and the generated clients. Regenerate them and update the client calls: a moved row renames its operation and its generated function, such as `statusCodesGet` to `statusCodesAll`, and an object answer moves the list into its member. Give the change in the app's release note where a client built on the old row has shipped.
+1. A changed row changes the document, the reference and the generated clients. Regenerate them and update the client calls. A renamed row renames its operation and its generated function, such as `statusCodesGet` to `statusCodesAll`. A `list` row's function takes the page's `cursor` and `limit` and answers one page, so the client reads the next page through `next_cursor`. An object answer moves the list into its member. Give the change in the app's release note where a client built on the old row has shipped.
 
 ## A custom method's path ends in its verb, and a DELETE takes no body
 

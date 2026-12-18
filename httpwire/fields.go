@@ -465,12 +465,29 @@ func textCrossing(t reflect.Type) crossing {
 	return crossOther
 }
 
-// readsText reports whether a JSON text of t on side is held to t's own
-// reader, as the binder's walk holds it: t's codec there is text and t
-// reads its text.
+// readsText reports whether a text of t crossing on side is read through
+// t's text reader: every one on SideRead, and on SideWrite one the type
+// declaring t's text writer declares (pairedReader).
 func readsText(t reflect.Type, side Side) bool {
-	c := codecsOf(t)
-	return c.On(side) == CodecText && c.Read == CodecText
+	if c := codecsOf(t); c.On(side) != CodecText || c.Read != CodecText {
+		return false
+	}
+	_, paired := pairedReader(t, CodecText)
+	return side == SideRead || paired
+}
+
+// pairedReader is the concrete type that declares both t's writer and its
+// reader of kind, so the reader reads what the writer writes, and false
+// when t has no reader of kind, another type declares it, such as a Null's
+// reader promoted beside t's own writer, or an embedded interface does,
+// whose value a new t holds nil.
+func pairedReader(t reflect.Type, kind Codec) (reflect.Type, bool) {
+	if codecsOf(t).Read != kind {
+		return nil, false
+	}
+	r, _ := codecOwner(t, SideRead)
+	w, _ := codecOwner(t, SideWrite)
+	return r, r != nil && r == w && r.Kind() != reflect.Interface
 }
 
 // isNumberKind reports whether k is an integer or a float kind.
@@ -737,11 +754,73 @@ func unionProblem(t reflect.Type) string {
 	return ""
 }
 
+// deref is t with its pointers removed, or a pointer type of the cycle
+// when they lead back to a type met on the way (type P *P), which Derive
+// refuses (cycleProblem).
 func deref(t reflect.Type) reflect.Type {
-	for t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
+	t, _ = endOf(t, func(t reflect.Type) (reflect.Type, bool) {
+		if t.Kind() != reflect.Pointer {
+			return nil, false
+		}
+		return t.Elem(), true
+	})
 	return t
+}
+
+// through is the type encoding/json carries a t as on side once its
+// pointers and its Nulls on side are opened, and false when they lead back
+// to a type met on the way: type P *P, or a Null of a pointer to itself.
+func through(t reflect.Type, side Side) (reflect.Type, bool) {
+	return endOf(t, func(t reflect.Type) (reflect.Type, bool) {
+		if t.Kind() == reflect.Pointer {
+			return t.Elem(), true
+		}
+		return nullElem(t, side)
+	})
+}
+
+// endOf follows hop from t to the first type hop takes no step from, and
+// answers false, with a type of the cycle, when hop leads back to a type
+// met on the way. It keeps no list: a second walker at half speed meets
+// the first inside any cycle (Floyd's check).
+func endOf(t reflect.Type, hop func(reflect.Type) (reflect.Type, bool)) (reflect.Type, bool) {
+	slow := t
+	for i := 0; ; i++ {
+		next, ok := hop(t)
+		if !ok {
+			return t, true
+		}
+		if t = next; i%2 == 1 {
+			slow, _ = hop(slow)
+		}
+		if t == slow {
+			return t, false
+		}
+	}
+}
+
+// cycleProblem refuses a type whose pointers and Nulls on side lead back
+// to a type met on the way, with no JSON object or array between, which
+// the binder's walks of that side would follow without end.
+func cycleProblem(t reflect.Type, side Side) string {
+	if _, ends := through(t, side); ends {
+		return ""
+	}
+	return fmt.Sprintf("type %s leads back to itself through pointers and httpwire.Null alone on the %s side, with no JSON object or array between; hold the inner value in a struct member or a list", t, map[Side]string{SideRead: "read", SideWrite: "write"}[side])
+}
+
+// nullPointerProblem refuses a type whose JSON method on side is a Null's
+// reached through an embedded pointer: a nil embedding cannot call it, and
+// a set one carries the Null's V, which no walk reads as the Null's.
+func nullPointerProblem(t reflect.Type, side Side) string {
+	owner, value := codecOwner(t, side)
+	if owner == nil || value {
+		return ""
+	}
+	if _, ok := exactNull(owner); !ok {
+		return ""
+	}
+	return fmt.Sprintf("type %s carries httpwire.Null's JSON method through an embedded pointer, which a nil embedding cannot call; embed the Null by value, or give the type its own method", t)
 }
 
 // textPartProblems is every rule the type of a path, query or header field
@@ -783,7 +862,7 @@ func refusalProblems(t reflect.Type, seen map[reflect.Type]bool) []string {
 	return typeProblems(t, SideRead, seen, func(t reflect.Type) []string {
 		var out []string
 		for _, p := range []string{
-			refusalProblem(t), ambiguousProblem(t), decodeProblem(t, SideRead), unionProblem(t), ownJSONProblem(t, SideRead), keyProblem(t, SideRead),
+			cycleProblem(t, SideRead), nullPointerProblem(t, SideRead), refusalProblem(t), ambiguousProblem(t), decodeProblem(t, SideRead), unionProblem(t), ownJSONProblem(t, SideRead), keyProblem(t, SideRead),
 		} {
 			if p != "" {
 				out = append(out, p)
@@ -804,7 +883,7 @@ func answerProblems(t reflect.Type, seen map[reflect.Type]bool) []string {
 	return append(out, typeProblems(t, SideWrite, seen, func(t reflect.Type) []string {
 		var out []string
 		for _, p := range []string{
-			decodeProblem(t, SideWrite), unionProblem(t), ownJSONProblem(t, SideWrite), addressProblem(t), keyProblem(t, SideWrite),
+			cycleProblem(t, SideWrite), nullPointerProblem(t, SideWrite), decodeProblem(t, SideWrite), unionProblem(t), ownJSONProblem(t, SideWrite), addressProblem(t), keyProblem(t, SideWrite),
 		} {
 			if p != "" {
 				out = append(out, p)
@@ -817,10 +896,10 @@ func answerProblems(t reflect.Type, seen map[reflect.Type]bool) []string {
 // typeProblems is check's problems of every type t reaches on side, each
 // type once.
 func typeProblems(t reflect.Type, side Side, seen map[reflect.Type]bool, check func(reflect.Type) []string) []string {
-	for t != nil && t.Kind() == reflect.Pointer {
-		t = t.Elem()
+	if t == nil {
+		return nil
 	}
-	if t == nil || seen[t] {
+	if t = deref(t); seen[t] {
 		return nil
 	}
 	seen[t] = true
@@ -833,8 +912,9 @@ func typeProblems(t reflect.Type, side Side, seen map[reflect.Type]bool, check f
 
 // reached is the types encoding/json carries t's values through on side:
 // its JSON members' types, as SelectJSON selects them, its element types,
-// its union cases' structs, and a Null's T; none for another type with its
-// own form on side, whose method carries it. A map's key is no value: it
+// its union cases' structs with their members, which the binder's walk
+// reads whatever a case's own form, and a Null's T; none for another type
+// with its own form on side, whose method carries it. A map's key is no value: it
 // crosses as a name, held by keyProblem.
 func reached(t reflect.Type, side Side) []reflect.Type {
 	if elem, ok := nullElem(t, side); ok {
@@ -859,8 +939,14 @@ func reached(t reflect.Type, side Side) []reflect.Type {
 	if u, ok := methodOf[unioned](t); ok {
 		_, cases := u.Cases()
 		for _, v := range slices.Sorted(maps.Keys(cases)) {
-			if ct := cases[v]; ct != nil {
-				out = append(out, ct)
+			ct := cases[v]
+			if ct == nil || ct.Kind() != reflect.Struct {
+				continue
+			}
+			out = append(out, ct)
+			members := jsonMembers(ct)
+			for _, name := range slices.Sorted(maps.Keys(members)) {
+				out = append(out, members[name].t)
 			}
 		}
 	}

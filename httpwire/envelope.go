@@ -109,7 +109,7 @@ func DecodeEnvelope(body []byte) (Envelope, error) {
 	if len(body) > MaxEnvelopeBytes {
 		return Envelope{}, fmt.Errorf("httpwire: error envelope: %d bytes, over %d", len(body), MaxEnvelopeBytes)
 	}
-	if f := strictJSON(body, nil); f != nil {
+	if f := strictJSON(body, nil, SideWrite); f != nil {
 		return Envelope{}, fmt.Errorf("httpwire: error envelope: a repeated member name or text that is not UTF-8 at %q", f.Path)
 	}
 	var top map[string]json.RawMessage

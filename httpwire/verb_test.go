@@ -3,6 +3,7 @@ package httpwire_test
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"net/http"
 	"reflect"
 	"strings"
@@ -149,8 +150,8 @@ func (jobTags) MarshalText() ([]byte, error) { return []byte("tags"), nil }
 // jobsRef is a named pointer, which encoding/json writes as its slice.
 type jobsRef *[]job
 
-// nullLink is a pointer to a Null of itself, whose every value writes
-// null.
+// nullLink is a pointer to a Null of itself, with no JSON object or array
+// on its way back to itself.
 type nullLink *httpwire.Null[nullLink]
 
 // blob is a named slice of a named byte with no text form, a base64
@@ -172,13 +173,50 @@ type jobsDigest struct {
 
 func (jobsDigest) MarshalJSON() ([]byte, error) { return []byte(`{"digest":"d"}`), nil }
 
-// A get answering a pointer to a Null of itself ends: Derive takes it, and
-// within a second, since no value of the type ends in an array.
-func TestAGetAnsweringARecursiveNullEnds(t *testing.T) {
-	tb := &httpwire.Table{Catalog: fixtureCatalog(t), Endpoints: []httpwire.Endpoint{{
-		Name: "items.get", Method: http.MethodGet, Path: "/items", Summary: "Go", Description: "Does it.", Access: public,
-		Response: reflect.TypeFor[nullLink](),
-	}}}
+// pp is a pointer to itself.
+type pp *pp
+
+// ppBody holds a pointer to itself as a member.
+type ppBody struct {
+	P pp `json:"p"`
+}
+
+// selfNull reads and writes as the Null it embeds by value, a Null of a
+// pointer to itself; the pointer embedded beside it adds no JSON method.
+type selfNull struct {
+	httpwire.Null[*selfNull]
+	*otherBody
+}
+
+// loopUnion is a request union whose one case reads its own JSON but
+// holds a member that is a pointer to a Null of itself, which the binder's
+// walk reads as a member of the case.
+type loopUnion struct {
+	Kind string          `json:"kind"`
+	P    json.RawMessage `json:"p,omitempty"`
+}
+
+func (loopUnion) Cases() (string, map[string]reflect.Type) {
+	return "kind", map[string]reflect.Type{"a": reflect.TypeFor[loopCase]()}
+}
+
+type loopCase struct {
+	P nullLink `json:"p,omitempty"`
+}
+
+func (*loopCase) UnmarshalJSON([]byte) error { return nil }
+
+// chain reaches itself through a JSON member.
+type chain struct {
+	Next *chain `json:"next"`
+}
+
+// deriveWithin answers Derive's error for a table of ep alone, failing t
+// when Derive does not end within a second.
+func deriveWithin(t *testing.T, ep httpwire.Endpoint) error {
+	t.Helper()
+	ep.Summary, ep.Description, ep.Access = "Go", "Does it.", public
+	tb := &httpwire.Table{Catalog: fixtureCatalog(t), Endpoints: []httpwire.Endpoint{ep}}
 	done := make(chan error, 1)
 	go func() {
 		_, err := httpwire.Derive(described(tb), guardCodes)
@@ -186,11 +224,83 @@ func TestAGetAnsweringARecursiveNullEnds(t *testing.T) {
 	}()
 	select {
 	case err := <-done:
-		if err != nil {
-			t.Errorf("Derive refused the row: %v", err)
-		}
+		return err
 	case <-time.After(time.Second):
 		t.Fatal("Derive did not end within a second")
+		return nil
+	}
+}
+
+// Derive refuses, on the side a row carries it, a type whose pointers and
+// Nulls lead back to itself with no JSON object or array between, which
+// encoding/json reads without end, and takes a type that reaches itself
+// through a member.
+func TestDeriveRefusesTransparentCycles(t *testing.T) {
+	const cycle = "leads back to itself through pointers and httpwire.Null alone"
+	send := httpwire.Endpoint{Name: "items.send", Method: http.MethodPost, Path: "/items/send"}
+	get := httpwire.Endpoint{Name: "items.get", Method: http.MethodGet, Path: "/items"}
+	with := func(ep httpwire.Endpoint, f func(*httpwire.Endpoint)) httpwire.Endpoint { f(&ep); return ep }
+	for name, tc := range map[string]struct {
+		ep   httpwire.Endpoint
+		want string // "" accepts
+	}{
+		"a request member pointing to itself":             {with(send, func(e *httpwire.Endpoint) { e.Request = reflect.TypeFor[ppBody]() }), "type httpwire_test.pp " + cycle},
+		"a get answering a pointer to a Null of itself":   {with(get, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[nullLink]() }), cycle},
+		"a request read as a Null of itself":              {with(send, func(e *httpwire.Endpoint) { e.Request = reflect.TypeFor[selfNull]() }), "type httpwire_test.selfNull " + cycle},
+		"a union case's member that leads back to itself": {with(send, func(e *httpwire.Endpoint) { e.Request = reflect.TypeFor[loopUnion]() }), cycle + " on the read side"},
+		"an answer reaching itself through a JSON member": {with(get, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[chain]() }), ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := deriveWithin(t, tc.ep)
+			switch {
+			case tc.want == "" && err != nil:
+				t.Errorf("Derive refused the row: %v", err)
+			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+				t.Errorf("Derive answered %v, want an error holding %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// cycleDetail is a detail type holding a pointer to itself.
+type cycleDetail struct {
+	P pp `json:"p"`
+}
+
+// NewCatalog refuses a detail type holding a pointer to itself, within a
+// second.
+func TestNewCatalogRefusesATransparentCycle(t *testing.T) {
+	done := make(chan error, 1)
+	go func() {
+		_, err := httpwire.NewCatalog(map[errcode.Code]httpwire.Spec{
+			"job_odd": {Status: http.StatusConflict, Remediation: "Read the job again.", Detail: reflect.TypeFor[cycleDetail]()},
+		})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if want := "type httpwire_test.pp leads back to itself"; err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("NewCatalog answered %v, want an error holding %q", err, want)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("NewCatalog did not end within a second")
+	}
+}
+
+// Derive refuses a type that carries a Null's JSON method through an
+// embedded pointer, on the side the row carries it: a nil embedding cannot
+// call it, and a set one writes the Null's V, an array here.
+func TestDeriveRefusesANullThroughAnEmbeddedPointer(t *testing.T) {
+	const want = "carries httpwire.Null's JSON method through an embedded pointer"
+	for name, ep := range map[string]httpwire.Endpoint{
+		"a get's answer": {Name: "items.get", Method: http.MethodGet, Path: "/items", Response: reflect.TypeFor[struct{ *httpwire.Null[[]job] }]()},
+		"a request":      {Name: "items.send", Method: http.MethodPost, Path: "/items/send", Request: reflect.TypeFor[jobsNilDigest]()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := deriveWithin(t, ep); err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("Derive answered %v, want an error holding %q", err, want)
+			}
+		})
 	}
 }
 
@@ -202,8 +312,10 @@ type jobsNilDigest struct {
 
 func (jobsNilDigest) MarshalJSON() ([]byte, error) { return []byte(`{"digest":"nil"}`), nil }
 
-// A type that embeds a Null is written by its own JSON method, not as the
-// Null's V, and a nil embedded pointer is never called through.
+// A type that embeds a Null and declares its own JSON writer is written by
+// that writer, not as the Null's V, with a nil embedded pointer never
+// called through, and the answer check holds what it writes to the JSON
+// grammar alone, since its reader is the Null's.
 func TestATypeEmbeddingANullWritesItself(t *testing.T) {
 	c := newCase(t)
 	c.tb.Endpoints = append(c.tb.Endpoints, httpwire.Endpoint{
@@ -226,6 +338,11 @@ func TestATypeEmbeddingANullWritesItself(t *testing.T) {
 			t.Errorf("%s answered %d %q, want 200 %q", path, rec.Code, rec.Body, want)
 		}
 	}
+	for typ, body := range map[reflect.Type]string{reflect.TypeFor[jobsDigest](): `{"digest":"d"}`, reflect.TypeFor[jobsNilDigest](): `{"digest":"nil"}`} {
+		if got := httpwire.CheckAnswerAs(typ, []byte(body)); len(got) != 0 {
+			t.Errorf("the answer check refused %s's own answer %s: %v", typ, body, got)
+		}
+	}
 }
 
 // statusWrap embeds a pointer to a Status that a value leaves nil.
@@ -233,19 +350,71 @@ type statusWrap struct {
 	*httpwire.Status[jobAnswer]
 }
 
-// KeepAnswer reads a type that only embeds a Status as a plain answer,
-// calling none of the Status's methods through the nil pointer.
-func TestKeepAnswerReadsAnEmbeddedStatusAsABody(t *testing.T) {
-	kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
-	var ans httpwire.KeptAnswer
-	kf.quick = func(ctx context.Context, _ httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
-		ans, _, _ = httpwire.KeepAnswer(ctx, statusWrap{}, nil)
-		return jobAnswer{}, nil
+// statusVal embeds a Status by value.
+type statusVal struct {
+	httpwire.Status[jobAnswer]
+}
+
+// Bind writes a type that only embeds a Status, by value or through a
+// pointer, and a pointer to a Status, as a plain body, as KeepAnswer keeps
+// it: no Location or ETag is lifted out, and the Status's Code is a member.
+func TestBindWritesAnEmbeddedStatusAsABody(t *testing.T) {
+	set := &httpwire.Status[jobAnswer]{Body: jobAnswer{ID: "j1"}, Location: "/api/jobs/j1", ETag: `"e1"`, Code: http.StatusCreated}
+	const body = `{"Body":{"id":"j1","pad":""},"Location":"/api/jobs/j1","ETag":"\"e1\"","Code":201}`
+	c := newCase(t)
+	row := func(verb string, typ reflect.Type) httpwire.Endpoint {
+		return httpwire.Endpoint{Name: "notes." + verb, Method: http.MethodGet, Path: "/notes/" + verb, Summary: "Read it", Description: "Reads it.", Response: typ, Access: public}
 	}
-	kf.noCommit = true
-	kf.quickJob(testKey("sw"))
-	if ans.Status != http.StatusOK || ans.Code != "" {
-		t.Errorf("KeepAnswer kept %d %q, want the plain 200 answer", ans.Status, ans.Code)
+	c.tb.Endpoints = append(c.tb.Endpoints,
+		row("wrapped", reflect.TypeFor[statusWrap]()), row("valued", reflect.TypeFor[statusVal]()), row("pointed", reflect.TypeFor[*httpwire.Status[jobAnswer]]()))
+	c.extra = append(c.extra,
+		httpwire.Bind("notes.wrapped", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) (statusWrap, error) {
+			return statusWrap{set}, nil
+		}),
+		httpwire.Bind("notes.valued", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) (statusVal, error) {
+			return statusVal{*set}, nil
+		}),
+		httpwire.Bind("notes.pointed", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) (*httpwire.Status[jobAnswer], error) {
+			return set, nil
+		}))
+	api := c.mustBuild(t)
+	for _, verb := range []string{"wrapped", "valued", "pointed"} {
+		rec := answer(api, request(http.MethodGet, "/api/notes/"+verb, ""))
+		if rec.Code != http.StatusOK || rec.Header().Get("Location") != "" || rec.Header().Get("ETag") != "" || !jsonSame(t, rec.Body.Bytes(), []byte(body)) {
+			t.Errorf("%s answered %d, Location %q, ETag %q, %s; want the plain 200 answer %s", verb, rec.Code, rec.Header().Get("Location"), rec.Header().Get("ETag"), rec.Body, body)
+		}
+	}
+}
+
+// KeepAnswer keeps a type that only embeds a Status, or a pointer to a
+// Status, as a plain body, as Bind writes it: the Status's fields are the
+// body's members, no Location or ETag is lifted out, and a nil embedding
+// calls none of the Status's methods.
+func TestKeepAnswerReadsAnEmbeddedStatusAsABody(t *testing.T) {
+	set := &httpwire.Status[jobAnswer]{Body: jobAnswer{ID: "j1"}, Location: "/api/jobs/j1", ETag: `"e1"`, Code: http.StatusCreated}
+	for name, tc := range map[string]struct {
+		resp any
+		body string
+	}{
+		"a nil embedding":       {statusWrap{}, `{}`},
+		"a set embedding":       {statusWrap{set}, `{"Body":{"id":"j1","pad":""},"Location":"/api/jobs/j1","ETag":"\"e1\"","Code":201}`},
+		"a pointer to a Status": {set, `{"Body":{"id":"j1","pad":""},"Location":"/api/jobs/j1","ETag":"\"e1\"","Code":201}`},
+		"a by-value embedding":  {statusVal{*set}, `{"Body":{"id":"j1","pad":""},"Location":"/api/jobs/j1","ETag":"\"e1\"","Code":201}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
+			var ans httpwire.KeptAnswer
+			var kept bool
+			kf.quick = func(ctx context.Context, _ httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
+				ans, kept, _ = httpwire.KeepAnswer(ctx, tc.resp, nil)
+				return jobAnswer{}, nil
+			}
+			kf.noCommit = true
+			kf.quickJob(testKey("sw"))
+			if !kept || ans.Status != http.StatusOK || ans.Code != "" || ans.Location != "" || ans.ETag != "" || !jsonSame(t, ans.Body, []byte(tc.body)) {
+				t.Errorf("KeepAnswer kept %t %d %q, Location %q, ETag %q, body %s; want the plain 200 answer %s", kept, ans.Status, ans.Code, ans.Location, ans.ETag, ans.Body, tc.body)
+			}
+		})
 	}
 }
 

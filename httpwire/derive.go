@@ -469,29 +469,23 @@ const verbCreate = "create"
 // answersArray reports whether an answer of type t can be a JSON array:
 // through pointers and httpwire.Null, a slice or an array with no JSON or
 // text form of its own, other than a slice of a byte type with none either,
-// which encoding/json writes as a base64 string. A type reached again,
-// such as a pointer to a Null of itself, adds no array.
+// which encoding/json writes as a base64 string. A type whose pointers and
+// Nulls lead back to itself is none: Derive refuses it (cycleProblem).
 func answersArray(t reflect.Type) bool {
-	seen := map[reflect.Type]bool{}
-	for t != nil && !seen[t] {
-		seen[t] = true
-		e, isNull := nullElem(t, SideWrite)
-		switch {
-		case isNull:
-			t = e
-		case t.Kind() == reflect.Pointer:
-			t = t.Elem()
-		case codecsOf(t).Write != CodecKind:
-			return false
-		case t.Kind() == reflect.Array:
-			return true
-		case t.Kind() == reflect.Slice:
-			return t.Elem().Kind() != reflect.Uint8 || codecsOf(t.Elem()).Write != CodecKind
-		default:
-			return false
-		}
+	if t == nil {
+		return false
 	}
-	return false
+	t, ends := through(t, SideWrite)
+	switch {
+	case !ends || codecsOf(t).Write != CodecKind:
+		return false
+	case t.Kind() == reflect.Array:
+		return true
+	case t.Kind() == reflect.Slice:
+		return t.Elem().Kind() != reflect.Uint8 || codecsOf(t.Elem()).Write != CodecKind
+	default:
+		return false
+	}
 }
 
 // verbOf is a row name's last segment.

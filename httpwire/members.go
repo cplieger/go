@@ -505,10 +505,10 @@ func holdsInterface(t reflect.Type) bool {
 	return false
 }
 
-// codecOwner is the type that declares the method encoding/json carries t
-// with on side, the first of jsonWrites or jsonReads that t or a pointer
-// to it has, as ClassifyJSON picks it, and whether every embedding down to
-// it is a value; nil when t has none.
+// codecOwner is the type that declares the first of jsonWrites or
+// jsonReads, on side, that t or a pointer to it has, the method
+// ClassifyJSON picks for an addressable t, and whether every embedding
+// down to it is a value; nil when t has none.
 func codecOwner(t reflect.Type, side Side) (owner reflect.Type, value bool) {
 	order := jsonWrites
 	if side == SideRead {

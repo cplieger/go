@@ -145,11 +145,11 @@ func writeSet(enc *jsontext.Encoder, s setMarked) error {
 	return jsonv2.MarshalEncode(enc, sortSet(v).Interface())
 }
 
-// writeNull writes null, or the value n holds once each Null it holds in
-// turn is opened, on enc. errors.ErrUnsupported has encoding/json write as
-// usual a type that writes as no Null, judged by its type before any of
-// its methods runs, and an object member's name, which a key's text form
-// writes.
+// writeNull writes null, or the value n holds, on enc, which writes a Null
+// that value holds through writeNull again. errors.ErrUnsupported has
+// encoding/json write as usual a type that writes as no Null, judged by
+// its type before any of its methods runs, and an object member's name,
+// which a key's text form writes.
 func writeNull(enc *jsontext.Encoder, n nullBox) error {
 	if _, ok := nullElem(deref(reflect.TypeOf(n)), SideWrite); !ok {
 		return errors.ErrUnsupported
@@ -157,57 +157,11 @@ func writeNull(enc *jsontext.Encoder, n nullBox) error {
 	if kind, length := enc.StackIndex(enc.StackDepth()); kind == '{' && length%2 == 0 {
 		return errors.ErrUnsupported
 	}
-	v, valid, err := innermost(n)
-	switch {
-	case err != nil:
-		return err
-	case !valid:
+	v, valid := n.held()
+	if !valid {
 		return enc.WriteToken(jsontext.Null)
 	}
 	return jsonv2.MarshalEncode(enc, v)
-}
-
-// errNullCycle refuses a Null that holds itself again.
-var errNullCycle = errors.New("httpwire: a Null holds itself")
-
-// innermost is the value n holds once each Null it holds in turn is
-// opened, and false at the first null. Only a pointer can lead back to a
-// Null already opened.
-func innermost(n nullBox) (v any, valid bool, err error) {
-	var met []any
-	for {
-		v, valid = n.held()
-		next := nextNull(v)
-		switch {
-		case !valid:
-			return nil, false, nil
-		case next == nil:
-			return v, true, nil
-		}
-		if reflect.ValueOf(v).Kind() == reflect.Pointer {
-			if slices.Contains(met, v) {
-				return nil, false, errNullCycle
-			}
-			met = append(met, v)
-		}
-		n = next
-	}
-}
-
-// nextNull is v as a Null that writes as one, nil for any other v and for a
-// nil pointer, which encoding/json writes as null itself.
-func nextNull(v any) nullBox {
-	n, ok := v.(nullBox)
-	if !ok {
-		return nil
-	}
-	if rv := reflect.ValueOf(v); rv.Kind() == reflect.Pointer && rv.IsNil() {
-		return nil
-	}
-	if _, writes := nullElem(deref(reflect.TypeOf(v)), SideWrite); !writes {
-		return nil
-	}
-	return n
 }
 
 // setHolders holds holdsSet's answer for each type it has searched.

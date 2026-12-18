@@ -1,7 +1,9 @@
 package httpwire_test
 
 import (
+	"context"
 	"encoding/json"
+	"net/http"
 	"reflect"
 	"slices"
 	"testing"
@@ -80,5 +82,75 @@ func TestNullJSON(t *testing.T) {
 				t.Errorf("encoded %s, %v; want %s", b, err, tc.json)
 			}
 		})
+	}
+}
+
+// nullName is a map key that embeds a Null and writes its own text as a
+// name, which differs from the Null's V.
+type nullName struct {
+	httpwire.Null[string]
+}
+
+func (n nullName) MarshalText() ([]byte, error) { return []byte("k-" + n.V), nil }
+
+// An answer writes a Null-embedding map value as its V or null, and its key
+// as the key's text: the binder's Null writer leaves an object member's
+// name to encoding/json.
+func TestANullKeyWritesItsText(t *testing.T) {
+	c := newCase(t)
+	c.tb.Endpoints = append(c.tb.Endpoints, httpwire.Endpoint{
+		Name: "notes.names", Method: http.MethodGet, Path: "/notes/names", Summary: "Read the names", Description: "Reads the names.",
+		Response: reflect.TypeFor[map[nullName]nullName](), Access: public,
+	})
+	c.extra = append(c.extra, httpwire.Bind("notes.names", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) (map[nullName]nullName, error) {
+		return map[nullName]nullName{
+			{httpwire.Null[string]{V: "a", Valid: true}}: {httpwire.Null[string]{V: "x", Valid: true}},
+			{httpwire.Null[string]{V: "b", Valid: true}}: {},
+		}, nil
+	}))
+	rec := answer(c.mustBuild(t), request(http.MethodGet, "/api/notes/names", ""))
+	if want := `{"k-a":"x","k-b":null}`; rec.Code != http.StatusOK || !jsonSame(t, rec.Body.Bytes(), []byte(want)) {
+		t.Errorf("answered %d %s, want 200 %s", rec.Code, rec.Body, want)
+	}
+}
+
+// nullSetRef is a named pointer to a Null of a set.
+type nullSetRef *httpwire.Null[tagSet]
+
+// nestedNulls holds Nulls behind Nulls and behind pointers of each kind.
+type nestedNulls struct {
+	Deep httpwire.Null[*httpwire.Null[int]]     `json:"deep"`
+	Gone httpwire.Null[*httpwire.Null[int]]     `json:"gone"`
+	Nil  httpwire.Null[*httpwire.Null[int]]     `json:"nil"`
+	Ref  httpwire.Null[nullSetRef]              `json:"ref"`
+	Two  httpwire.Null[**httpwire.Null[tagSet]] `json:"two"`
+	Tags httpwire.Null[*httpwire.Null[tagSet]]  `json:"tags"`
+}
+
+// An answer writes each Null's V through Nulls behind Nulls, a named
+// pointer and a double pointer, null at an invalid Null or a nil pointer
+// on the way, and sorts the set at the end of each chain.
+func TestAnAnswerWritesNullsBehindNullsAndPointers(t *testing.T) {
+	seven := &httpwire.Null[int]{V: 7, Valid: true}
+	tags := &httpwire.Null[tagSet]{V: tagSet{"b", "a", "b"}, Valid: true}
+	given := nestedNulls{
+		Deep: httpwire.Null[*httpwire.Null[int]]{V: seven, Valid: true},
+		Gone: httpwire.Null[*httpwire.Null[int]]{V: &httpwire.Null[int]{V: 9}, Valid: true},
+		Nil:  httpwire.Null[*httpwire.Null[int]]{Valid: true},
+		Ref:  httpwire.Null[nullSetRef]{V: tags, Valid: true},
+		Two:  httpwire.Null[**httpwire.Null[tagSet]]{V: &tags, Valid: true},
+		Tags: httpwire.Null[*httpwire.Null[tagSet]]{V: &httpwire.Null[tagSet]{V: tagSet{"b", "a", "b"}, Valid: true}, Valid: true},
+	}
+	c := newCase(t)
+	c.tb.Endpoints = append(c.tb.Endpoints, httpwire.Endpoint{
+		Name: "notes.nested", Method: http.MethodGet, Path: "/notes/nested", Summary: "Read the nested values", Description: "Reads the nested values.",
+		Response: reflect.TypeFor[nestedNulls](), Access: public,
+	})
+	c.extra = append(c.extra, httpwire.Bind("notes.nested", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) (nestedNulls, error) {
+		return given, nil
+	}))
+	rec := answer(c.mustBuild(t), request(http.MethodGet, "/api/notes/nested", ""))
+	if want := `{"deep":7,"gone":null,"nil":null,"ref":["a","b"],"two":["a","b"],"tags":["a","b"]}`; rec.Code != http.StatusOK || !jsonSame(t, rec.Body.Bytes(), []byte(want)) {
+		t.Errorf("answered %d %s, want 200 %s", rec.Code, rec.Body, want)
 	}
 }

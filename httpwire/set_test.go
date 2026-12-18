@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
@@ -357,5 +358,30 @@ func TestTheBinderSortsTheSetsOfARecursiveType(t *testing.T) {
 				t.Errorf("no answer is kept for %v after a decode", c.t)
 			}
 		})
+	}
+}
+
+// skipsSelf holds a set beside a field encoding/json never reads, whose
+// type points to itself.
+type skipsSelf struct {
+	Tags tagSet `json:"tags"`
+	Self pp     `json:"-"`
+}
+
+// The binder sorts a body's sets beside a field encoding/json never reads,
+// whatever that field's type, within a second.
+func TestTheBinderSortsBesideAFieldItNeverReads(t *testing.T) {
+	done := make(chan any, 1)
+	go func() {
+		v, _ := httpwire.DecodeBodyAs(reflect.TypeFor[skipsSelf](), []byte(`{"tags":["b","a"]}`))
+		done <- v
+	}()
+	select {
+	case v := <-done:
+		if got, _ := v.(skipsSelf); !slices.Equal(got.Tags, tagSet{"a", "b"}) {
+			t.Errorf("decoded %+v, want the tags sorted", v)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the decode did not end within a second")
 	}
 }

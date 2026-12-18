@@ -351,3 +351,12 @@ type RequiredCommand struct {
 	// Payload is the command's argument, typed by its case.
 	Payload json.RawMessage `json:"payload,omitempty"`
 }
+
+// PointerLoop is a union whose member is a pointer to itself.
+type PointerLoop struct {
+	Kind string      `json:"kind"`
+	Loop SelfPointer `json:"loop,omitempty"`
+}
+
+// SelfPointer is a pointer to itself.
+type SelfPointer *SelfPointer

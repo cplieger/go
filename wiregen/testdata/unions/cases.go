@@ -326,3 +326,12 @@ type lookupName struct {
 func (Lookup) Cases() (string, map[string]reflect.Type) {
 	return "by", map[string]reflect.Type{"id": reflect.TypeFor[lookupID](), "name": reflect.TypeFor[lookupName]()}
 }
+
+type pointerLoopCase struct {
+	Loop SelfPointer `json:"loop,omitempty"`
+}
+
+// Cases names PointerLoop's one case, whose member points to itself.
+func (PointerLoop) Cases() (string, map[string]reflect.Type) {
+	return "kind", map[string]reflect.Type{"a": reflect.TypeFor[pointerLoopCase]()}
+}

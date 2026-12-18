@@ -67,7 +67,7 @@ func init() {
 // is not one strict JSON value (wireJSON), a member named twice included,
 // which encoding/json can write, else what its walk refuses.
 func answerRefusals(t reflect.Type, body []byte) []errcode.Field {
-	if f := wireJSON(body, t); f != nil {
+	if f := wireJSON(body, t, SideWrite); f != nil {
 		return []errcode.Field{*f}
 	}
 	_, refused, _ := decodeAs(t, body, SideWrite)

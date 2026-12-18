@@ -632,14 +632,20 @@ func checkPresence(u *Union, v string, ct reflect.Type, members map[string]httpw
 			return fmt.Errorf("case %q member %q is no member of %v", v, name, u.Type.rt)
 		}
 		mt, ot := memberType(ct, m), memberType(u.Type.rt, o)
+		md, mends := pointerDepth(mt)
+		od, oends := pointerDepth(ot)
 		switch {
+		case !mends:
+			return fmt.Errorf("case %q member %q is %v in %v, which leads back to itself through pointers alone", v, name, mt, ct)
+		case !oends:
+			return fmt.Errorf("case %q member %q is %v in %v, which leads back to itself through pointers alone", v, name, ot, u.Type.rt)
 		case m.QuotedOn(httpwire.SideWrite) != o.QuotedOn(httpwire.SideWrite) || m.QuotedOn(httpwire.SideRead) != o.QuotedOn(httpwire.SideRead):
 			return fmt.Errorf("case %q member %q is %s in %v but %s in %v", v, name, quoting(o), u.Type.rt, quoting(m), ct)
 		case slices.Contains(required, name):
 			if !requiredMember(m) {
 				return fmt.Errorf("case %q requires %q, but %v leaves it optional", v, name, ct)
 			}
-		case pointerDepth(mt) != pointerDepth(ot):
+		case md != od:
 			return fmt.Errorf("case %q member %q is %v in %v but %v in %v", v, name, ot, u.Type.rt, mt, ct)
 		case presence(m) != presence(o):
 			return fmt.Errorf("case %q member %q is %s in %v but %s in %v", v, name, presence(o), u.Type.rt, presence(m), ct)
@@ -687,12 +693,20 @@ func quoting(m httpwire.JSONMember) string {
 	}
 }
 
-func pointerDepth(t reflect.Type) int {
-	n := 0
-	for ; t.Kind() == reflect.Pointer; t = t.Elem() {
-		n++
+// pointerDepth is the number of pointers t is behind, and false when they
+// lead back to a type met on the way (type P *P), as httpwire's walk
+// checks: a second walker at half speed meets the first inside a cycle.
+func pointerDepth(t reflect.Type) (int, bool) {
+	n, slow := 0, t
+	for ; t.Kind() == reflect.Pointer; n++ {
+		if t = t.Elem(); n%2 == 1 {
+			slow = slow.Elem()
+		}
+		if t == slow {
+			return n, false
+		}
 	}
-	return n
+	return n, true
 }
 
 // samePayload reports whether a case struct's payload member type got is

@@ -599,7 +599,7 @@ func (a *API) wireBody(r *http.Request, ep *Endpoint, d *decoded) ([]byte, *Erro
 	if len(b) == 0 {
 		return nil, &Error{Code: CodeBadBody, Message: msgEmptyBody}
 	}
-	if f := wireJSON(b, ep.Request); f != nil {
+	if f := wireJSON(b, ep.Request, SideRead); f != nil {
 		return nil, &Error{Code: CodeBadBody, Message: "the body does not match this request", Fields: writable([]errcode.Field{*f})}
 	}
 	d.jsonBody = b
