@@ -6,7 +6,6 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 )
 
@@ -30,14 +29,15 @@ func socketPeerUID(c *net.UnixConn) (int, error) {
 		return -1, fmt.Errorf("SO_PEERCRED: %w", credErr)
 	}
 	if int64(cred.Uid) == overflowUID() {
-		return -1, errUnmappedPeer
+		return -1, errOverflowPeer
 	}
 	return int(cred.Uid), nil
 }
 
-// overflowUID is /proc/sys/kernel/overflowuid, or the kernel's default 65534
+// overflowUID reads /proc/sys/kernel/overflowuid at each check, so a change
+// of the setting is followed, and falls back to the kernel's default 65534
 // where that file cannot be read.
-var overflowUID = sync.OnceValue(func() int64 {
+var overflowUID = func() int64 {
 	b, err := os.ReadFile("/proc/sys/kernel/overflowuid")
 	if err != nil {
 		return 65534
@@ -47,4 +47,4 @@ var overflowUID = sync.OnceValue(func() int64 {
 		return 65534
 	}
 	return n
-})
+}

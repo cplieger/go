@@ -24,10 +24,10 @@ var (
 	errLiveServer = errors.New("ownersock: a server is already listening on the socket path")
 )
 
-// errUnmappedPeer refuses a peer whose uid reads as the kernel's overflow
-// uid, the number user_namespaces(7) gives every uid with no mapping in this
-// user namespace, so it cannot be told from that uid itself.
-var errUnmappedPeer = errors.New("ownersock: the peer's uid has no mapping in this user namespace")
+// errOverflowPeer refuses a peer whose uid is the kernel's overflow uid, the
+// number user_namespaces(7) gives every uid with no mapping in this user
+// namespace, so a peer of that uid cannot be told from an unmapped one.
+var errOverflowPeer = errors.New("ownersock: the peer's uid is the kernel's overflow uid, which every unmapped uid also reads as")
 
 // maxPathLen is the longest socket path that binds: unix(7) gives sun_path
 // 108 bytes, and a pathname socket's path is NUL-terminated inside it.
@@ -68,8 +68,8 @@ var (
 )
 
 // Listen has filesafe.EnsurePrivateDir create c.Path's directory at 0700 or
-// judge an existing one, binds the socket at mode 0600 and returns a listener
-// whose Accept peer-checks every connection; closing it removes the socket.
+// judge an existing one, binds the socket, sets its mode to 0600 and returns a
+// listener whose Accept peer-checks every connection; Close removes the socket.
 // A path over 107 bytes, or not absolute and clean, is refused before the
 // directory is touched. A live socket refuses start, a dead one is replaced
 // and any other file is refused untouched. Starts on one path wait their turn
@@ -87,8 +87,8 @@ func Listen(c Config) (net.Listener, error) {
 	if _, err := filesafe.EnsurePrivateDir(dir); err != nil {
 		return nil, newFileError("socket directory", err)
 	}
-	// Opened before the bind, so the chmod below reaches the directory the
-	// check passed unless the name is swapped twice.
+	// The chmod below goes through this root, opened before the lease and the
+	// bind, so a swap of the directory's name after the bind cannot redirect it.
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, newOpError("opening the socket's directory", err)
@@ -108,8 +108,7 @@ func Listen(c Config) (net.Listener, error) {
 	// The socket is born with the umask's mode and set to 0600 only now, after
 	// the bind. Accept refuses every uid but the server's, so the mode is a
 	// second guard. Through the root, a name swapped since the bind is never
-	// followed out of the directory, and a socket swapped for another fails
-	// the Client's peer check.
+	// followed out of the directory.
 	if err := chmod(root, filepath.Base(path), 0o600); err != nil {
 		// A listener bound a line earlier has nothing to report on Close.
 		_ = ul.Close()
@@ -348,8 +347,8 @@ func (l *listener) warn(uid int, cause error) {
 	if cause != nil {
 		reason := slogx.Reason(cause)
 		switch {
-		case errors.Is(cause, errUnmappedPeer):
-			reason = "the peer's uid has no mapping in this user namespace"
+		case errors.Is(cause, errOverflowPeer):
+			reason = "the peer's uid is the kernel's overflow uid, which every unmapped uid also reads as"
 		case reason == "":
 			reason = "the peer's uid could not be read"
 		}

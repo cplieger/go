@@ -38,12 +38,12 @@ func TestPeerUID_refusesTheOverflowUID(t *testing.T) {
 	s := serve(t, listens(t, path, slog.New(slog.NewTextHandler(logs, nil))))
 
 	refusedBeforeAnyByte(t, path)
-	if !strings.Contains(logs.String(), `reason="the peer's uid has no mapping in this user namespace"`) {
-		t.Errorf("the server's WARN line does not name the unmapped uid; logs: %s", logs)
+	if !strings.Contains(logs.String(), `reason="the peer's uid is the kernel's overflow uid, which every unmapped uid also reads as"`) {
+		t.Errorf("the server's WARN line does not name the overflow uid; logs: %s", logs)
 	}
 	_, err := get(t, path)
-	if oerr := asError(t, err); oerr.Code != CodePeerRefused || !errors.Is(err, errUnmappedPeer) {
-		t.Errorf("the Client: %v, want %s caused by the unmapped uid", err, CodePeerRefused)
+	if oerr := asError(t, err); oerr.Code != CodePeerRefused || !errors.Is(err, errOverflowPeer) {
+		t.Errorf("the Client: %v, want %s caused by the overflow uid", err, CodePeerRefused)
 	}
 	if n := s.hits.Load(); n != 0 {
 		t.Errorf("%d requests reached the handler, want 0", n)

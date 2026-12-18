@@ -9,7 +9,7 @@ This page lists, newest first, each change of ownersock that asks you to make an
 1. Update a test or a monitor that matches the hint of a command run as another user than the server's, or of a call off Linux that reaches a listening socket. The client's own check now answers it with the new hint, before the server's refusal can.
 2. Run the app as a uid other than the kernel's overflow uid, 65534 unless `/proc/sys/kernel/overflowuid` says otherwise. That number also stands for every uid with no mapping in the user namespace, so a peer whose uid reads as it is refused on both sides, and an app running as it can no longer use its admin socket.
 
-## Error holds no path or cause
+## Error no longer exports Path or Err
 
 `Error` no longer exports `Path` or `Err`, so `encoding/json`, `fmt`'s verbs and `slog`'s handlers show no socket path in an `*Error`. Make these edits:
 

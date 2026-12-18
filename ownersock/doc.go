@@ -1,20 +1,21 @@
 // Package ownersock is the listener and client of an admin socket: HTTP over
 // a unix socket that only processes of the server's own user can reach.
 //
-// [Listen] binds the socket at mode 0600 in a directory checked with
-// filesafe.EnsurePrivateDir: a missing directory is created at 0700, an
-// existing one is never chmodded, and one that is a symlink or that another
-// user owns is refused. Give the socket a directory of its own (/data/admin/admin.sock,
-// /run/myapp-admin/admin.sock), never the app's data directory or a shared
-// one such as /tmp. A missing directory's parent must be writable by the
-// server's user; only root can write /run, so a server running as another
-// user has its image create that directory. A live socket at the path
-// refuses start, a socket nothing answers is replaced, and any other file
-// at the path is refused and left alone. Starts on one path take turns
-// through a filesafe lease on the lock file <path>.lock, which Listen
-// creates at 0600 beside the socket and never removes. A path longer than
-// 107 bytes, the most Linux's 108-byte sun_path holds before its NUL
-// (unix(7)), is refused before the directory is touched.
+// [Listen] binds the socket in a directory checked with
+// filesafe.EnsurePrivateDir and sets its mode to 0600 right after the bind. A
+// missing directory is created at 0700, an existing one is never chmodded, and
+// one that is a symlink or that another user owns is refused. Give the socket
+// a directory of its own (/data/admin/admin.sock,
+// /run/myapp-admin/admin.sock), never the app's data directory or a shared one
+// such as /tmp. A missing directory's parent must be writable by the server's
+// user; only root can write /run, so a server running as another user has its
+// image create that directory. A live socket at the path refuses start, a
+// socket nothing answers is replaced, and any other file at the path is
+// refused and left alone. Starts on one path take turns through a filesafe
+// lease on the lock file <path>.lock, which Listen creates at 0600 beside the
+// socket and never removes. A path longer than 107 bytes, the most Linux's
+// 108-byte sun_path holds before its NUL (unix(7)), is refused before the
+// directory is touched.
 //
 // Every connection the listener accepts is peer-checked: on Linux the peer's
 // uid, read with SO_PEERCRED, must equal the server's effective uid, and on
