@@ -70,13 +70,13 @@ func typedOwner(codes []httpwire.OwnerCode, through ...reflect.Type) *httpwire.O
 	return o
 }
 
-// ownerAPI binds jobs.get to answer err, listing codes, with rowOwner on the
+// ownerAPI binds job.get to answer err, listing codes, with rowOwner on the
 // row and tableOwner on the table when set.
 func ownerAPI(t *testing.T, err error, codes []errcode.Code, rowOwner, tableOwner *httpwire.Owner) (*httpwire.API, *logSink) {
 	t.Helper()
 	c := newCase(t)
 	c.tb.Catalog = fixtureCatalog(t, ownerSpecs())
-	ep := row(c.tb, "jobs.get")
+	ep := row(c.tb, "job.get")
 	ep.Codes = codes
 	if rowOwner != nil {
 		ep.Owners = append(ep.Owners, rowOwner)
@@ -86,7 +86,7 @@ func ownerAPI(t *testing.T, err error, codes []errcode.Code, rowOwner, tableOwne
 	}
 	sink := &logSink{}
 	c.opts["logger"] = httpwire.WithLogger(slog.New(sink))
-	c.binds["jobs.get"] = httpwire.Bind("jobs.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
+	c.binds["job.get"] = httpwire.Bind("job.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
 		return job{}, err
 	})
 	return c.mustBuild(t), sink
@@ -127,7 +127,7 @@ func TestOwnerCodeType(t *testing.T) {
 				return &httpwire.Error{Code: "job_missing"}
 			}}}),
 			err: &incompleteError{}, status: http.StatusInternalServerError, code: "internal_error",
-			log: []string{"ERROR", "another code", "row=jobs.get", "owner=setup", "code=setup_incomplete"},
+			log: []string{"ERROR", "another code", "row=job.get", "owner=setup", "code=setup_incomplete"},
 		},
 		"an Answer with another detail type": {
 			owner: typedOwner([]httpwire.OwnerCode{{Type: incompleteType, Code: "setup_incomplete", Answer: func(error, time.Time) *httpwire.Error {
@@ -139,7 +139,7 @@ func TestOwnerCodeType(t *testing.T) {
 		"an Answer returning nil": {
 			owner: typedOwner([]httpwire.OwnerCode{{Type: incompleteType, Code: "setup_incomplete", Answer: func(error, time.Time) *httpwire.Error { return nil }}}),
 			err:   &incompleteError{}, status: http.StatusInternalServerError, code: "internal_error",
-			log: []string{"ERROR", "nil", "row=jobs.get", "owner=setup", "code=setup_incomplete"},
+			log: []string{"ERROR", "nil", "row=job.get", "owner=setup", "code=setup_incomplete"},
 		},
 		"an Answer turning an Until fact into a retry delay": {
 			owner: typedOwner([]httpwire.OwnerCode{{Type: untilType, Code: "call_paused", Answer: func(err error, now time.Time) *httpwire.Error {
@@ -203,7 +203,7 @@ func TestTableOwners(t *testing.T) {
 		},
 		"its code outside the row's union answers internal_error": {
 			status: http.StatusInternalServerError, code: "internal_error",
-			log: []string{"ERROR", "row=jobs.get", "error_type=*httpwire_test.incompleteError", "table_code=setup_incomplete"},
+			log: []string{"ERROR", "row=job.get", "error_type=*httpwire_test.incompleteError", "table_code=setup_incomplete"},
 		},
 		"the row's own owner wins": {
 			codes: []errcode.Code{"setup_incomplete"}, rowOwner: rowOwn, status: http.StatusConflict, code: "job_running",

@@ -23,8 +23,8 @@ func validatorRows(t *testing.T) *testRegistry {
 		}
 	}
 	return newEndpointRegistry(t,
-		row("cover.public", "/api/public/{id}", httpwire.Access{Class: httpwire.Public}),
-		row("cover.private", "/api/private/{id}", httpwire.Access{Class: httpwire.Session, Schemes: []string{table.SchemeSession}}),
+		row("cover.public", "/api/public/{id}/public", httpwire.Access{Class: httpwire.Public}),
+		row("cover.private", "/api/private/{id}/private", httpwire.Access{Class: httpwire.Session, Schemes: []string{table.SchemeSession}}),
 	)
 }
 

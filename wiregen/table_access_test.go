@@ -86,7 +86,7 @@ func TestAccessSecurity(t *testing.T) {
 	doc := tableDoc(t, d)
 	for name, want := range map[string]string{
 		"users.register": `[]`,
-		"notes.read":     `[{"session":[]}]`,
+		"notes.get":      `[{"session":[]}]`,
 		"keys.scoped":    `[{"key":["read"]}]`,
 		"keys.any":       `[{"key":[]}]`,
 		"jobs.start":     `[{"key":["operate"]}]`,
@@ -114,10 +114,10 @@ func moreSchemes(tbl *httpwire.Table) {
 		httpwire.Scheme{Name: "header_key", Kind: httpwire.SchemeAPIKeyHeader, Param: "Fixture-Key"},
 		httpwire.Scheme{Name: "bypass", Kind: httpwire.SchemeAmbient})
 	tbl.Endpoints = append(tbl.Endpoints,
-		jobRow("peers.read", "/peers", httpwire.Access{Class: httpwire.Session, Schemes: []string{"peer"}}),
+		jobRow("peers.get", "/peers", httpwire.Access{Class: httpwire.Session, Schemes: []string{"peer"}}),
 		jobRow("peers.keyed", "/peers/keyed", httpwire.Access{Class: httpwire.Key, Scope: "read", Schemes: []string{"header_key", "peer"}}),
-		jobRow("tls.read", "/tls", httpwire.Access{Class: httpwire.Session, Schemes: []string{"tls"}}),
-		jobRow("bypass.read", "/bypass", httpwire.Access{Class: httpwire.Session, Schemes: []string{"bypass"}}),
+		jobRow("tls.get", "/tls", httpwire.Access{Class: httpwire.Session, Schemes: []string{"tls"}}),
+		jobRow("bypass.get", "/bypass", httpwire.Access{Class: httpwire.Session, Schemes: []string{"bypass"}}),
 		jobRow("bypass.session", "/bypass/session", httpwire.Access{Class: httpwire.Session, Schemes: []string{table.SchemeSession, "bypass"}}))
 }
 
@@ -138,10 +138,10 @@ func TestSchemesFromRows(t *testing.T) {
 		t.Errorf("securitySchemes = %s, want %s", got, want)
 	}
 	for name, want := range map[string]string{
-		"peers.read":     `[]`,
+		"peers.get":      `[]`,
 		"peers.keyed":    `[{"header_key":["read"]},{}]`,
-		"tls.read":       `[{"tls":[]}]`,
-		"bypass.read":    `[]`,
+		"tls.get":        `[{"tls":[]}]`,
+		"bypass.get":     `[]`,
 		"bypass.session": `[{"session":[]}]`,
 	} {
 		if got := jsonOf(t, operationOf(doc, rowNamed(t, d, name))["security"]); got != want {
@@ -153,10 +153,10 @@ func TestSchemesFromRows(t *testing.T) {
 		moreSchemes(tbl)
 		p := newProduct()
 		bindings := append(p.bindings(),
-			stub[none, none, none, table.Job]("peers.read"),
+			stub[none, none, none, table.Job]("peers.get"),
 			stub[none, none, none, table.Job]("peers.keyed"),
-			stub[none, none, none, table.Job]("tls.read"),
-			stub[none, none, none, table.Job]("bypass.read"),
+			stub[none, none, none, table.Job]("tls.get"),
+			stub[none, none, none, table.Job]("bypass.get"),
 			stub[none, none, none, table.Job]("bypass.session"))
 		served := derivedTable(t, moreSchemes)
 		opts := append(p.options(t), httpwire.WithSchema([]byte(mustGen(t, tableRegistry(t, served).openapiFile))))
@@ -228,7 +228,7 @@ func TestAccessExtension(t *testing.T) {
 	})
 	doc := tableDoc(t, d)
 	for name, want := range map[string]string{
-		"notes.read":     `{"class":"session"}`,
+		"notes.get":      `{"class":"session"}`,
 		"users.register": `{"class":"public"}`,
 		"jobs.start":     `{"class":"scoped","scope":"operate"}`,
 		"flags.recent":   `{"class":"session","recent_auth":"step_up"}`,
@@ -269,8 +269,8 @@ func TestPersonOnlyExtension(t *testing.T) {
 		})
 	}
 	t.Run("a plain row", func(t *testing.T) {
-		if v, ok := operationOf(doc, rowNamed(t, d, "notes.read"))["x-person-only"]; ok {
-			t.Errorf("notes.read carries x-person-only %v", v)
+		if v, ok := operationOf(doc, rowNamed(t, d, "notes.get"))["x-person-only"]; ok {
+			t.Errorf("notes.get carries x-person-only %v", v)
 		}
 	})
 }
@@ -284,7 +284,7 @@ func TestShownOnce(t *testing.T) {
 	}{
 		{"keys.rotate", true},
 		{"notes.recent", false},
-		{"notes.read", false},
+		{"notes.get", false},
 	} {
 		t.Run(c.row, func(t *testing.T) {
 			v, ok := operationOf(doc, rowNamed(t, d, c.row))["x-shown-once"]
@@ -323,15 +323,15 @@ func TestReasonsExtension(t *testing.T) {
 	if got := jsonOf(t, operationOf(doc, rowNamed(t, d, "notes.save"))["x-reasons"]); got != want {
 		t.Errorf("notes.save x-reasons = %s, want %s", got, want)
 	}
-	if v, ok := operationOf(doc, rowNamed(t, d, "notes.read"))["x-reasons"]; ok {
-		t.Errorf("notes.read carries x-reasons %v", v)
+	if v, ok := operationOf(doc, rowNamed(t, d, "notes.get"))["x-reasons"]; ok {
+		t.Errorf("notes.get carries x-reasons %v", v)
 	}
 	client := mustGen(t, r.clientFile)
 	iface := "export interface NotesSaveReasons {\n  readonly note_missing: \"deleted\" | \"archived\";\n  readonly bad_body: \"text\" | (string & {});\n}\n"
 	if !strings.Contains(client, iface) {
 		t.Errorf("the client holds no\n%s\nin:\n%s", iface, client)
 	}
-	if strings.Contains(client, "NotesReadReasons") {
+	if strings.Contains(client, "NotesGetReasons") {
 		t.Error("the client writes a reasons interface for a row with no Reasons")
 	}
 }

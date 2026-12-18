@@ -73,17 +73,17 @@ func (unknownGuard) Codes(a httpwire.Access) []errcode.Code {
 func TestStoreCodesReachTheWireWithTheirDelay(t *testing.T) {
 	t.Run("an owner's store_unavailable is NoEffect without PreLookup", func(t *testing.T) {
 		c := newCase(t)
-		row(c.tb, "jobs.get").Owners = append(row(c.tb, "jobs.get").Owners, storeOwner())
-		c.binds["jobs.get"] = httpwire.Bind("jobs.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
+		row(c.tb, "job.get").Owners = append(row(c.tb, "job.get").Owners, storeOwner())
+		c.binds["job.get"] = httpwire.Bind("job.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
 			return job{}, errStoreClosed
 		})
 		api, err := c.build()
 		if err != nil {
 			t.Fatalf("New refused a row whose owner maps its store's could-not-begin error to store_unavailable: %v", err)
 		}
-		got := row(api.Table(), "jobs.get")
+		got := row(api.Table(), "job.get")
 		if !slices.Contains(got.Errors, "store_unavailable") {
-			t.Errorf("jobs.get's union %q lacks store_unavailable", got.Errors)
+			t.Errorf("job.get's union %q lacks store_unavailable", got.Errors)
 		}
 		spec, _ := c.tb.Catalog.Lookup("store_unavailable")
 		if !spec.NoEffect || c.tb.Catalog.PreLookup("store_unavailable") {
@@ -136,11 +136,11 @@ func TestSpecRetryDelay(t *testing.T) {
 	t.Run("a handler's answer carries the delay", func(t *testing.T) {
 		c := newCase(t)
 		c.tb.Catalog = fixtureCatalog(t, map[errcode.Code]httpwire.Spec{"jobs_down": {Status: http.StatusServiceUnavailable, Remediation: "Retry later.", NoEffect: true, RetryAfter: 10 * time.Second}})
-		row(c.tb, "jobs.get").Owners = append(row(c.tb, "jobs.get").Owners, &httpwire.Owner{
+		row(c.tb, "job.get").Owners = append(row(c.tb, "job.get").Owners, &httpwire.Owner{
 			Name: "runner", Sentinels: map[string]error{"ErrJobsDown": errJobsDown},
 			Codes: []httpwire.OwnerCode{{Err: errJobsDown, Code: "jobs_down"}},
 		})
-		c.binds["jobs.get"] = httpwire.Bind("jobs.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
+		c.binds["job.get"] = httpwire.Bind("job.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
 			return job{}, &httpwire.Error{Code: "jobs_down", Message: "down", RetryAfter: time.Second}
 		})
 		rec := serve(c.mustBuild(t), http.MethodGet, "/api/jobs/abc", "")

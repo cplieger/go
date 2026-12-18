@@ -40,11 +40,11 @@ func TestEndpointTSNames(t *testing.T) {
 		eps     []httpwire.Endpoint
 		wantErr string
 	}{
-		{"a TS global", []httpwire.Endpoint{get("global.this", "/api/x")}, `endpoint name "global.this" gives the TS name "globalThis", which is not a valid, unreserved TS identifier`},
-		{"two names give one TS name", []httpwire.Endpoint{get("a.b_c", "/api/x"), get("a_b.c", "/api/y")}, "endpoints a.b_c and a_b.c both take the TS name aBC"},
-		{"a registered type's name", []httpwire.Endpoint{get("decode.item", "/api/x")}, "endpoint decode.item and type github.com/cplieger/go/wiregen/v3/testdata/client.Item both emit the TS identifier decodeItem"},
-		{"a client binding", []httpwire.Endpoint{get("decode.blob", "/api/x")}, "decodeBlob, which the client module already uses"},
-		{"two names collide on their types", []httpwire.Endpoint{get("x.read", "/api/x"), get("x.read.endpoint", "/api/y")}, "already uses"},
+		{"a TS global", []httpwire.Endpoint{get("global.this", "/api/x/this")}, `endpoint name "global.this" gives the TS name "globalThis", which is not a valid, unreserved TS identifier`},
+		{"two names give one TS name", []httpwire.Endpoint{get("a.b_c", "/api/x/b-c"), get("a_b.c", "/api/y/c")}, "endpoints a.b_c and a_b.c both take the TS name aBC"},
+		{"a registered type's name", []httpwire.Endpoint{get("decode.item", "/api/x/item")}, "endpoint decode.item and type github.com/cplieger/go/wiregen/v3/testdata/client.Item both emit the TS identifier decodeItem"},
+		{"a client binding", []httpwire.Endpoint{get("decode.blob", "/api/x/blob")}, "decodeBlob, which the client module already uses"},
+		{"two names collide on their types", []httpwire.Endpoint{get("x.read", "/api/x/read"), get("x.read.endpoint", "/api/y/endpoint")}, "already uses"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -57,11 +57,11 @@ func TestEndpointTSNames(t *testing.T) {
 // differ only in placeholder names, which Derive takes, are refused, since
 // OpenAPI forbids such paths (OAS 3.1.0 section 4.8.8).
 func TestPathsDifferOnlyInPlaceholders(t *testing.T) {
-	read := get("items.read", "/zq9canary/{id}")
+	read := get("items.get", "/zq9canary/{id}")
 	read.Params = typ[client.ItemParams]()
 	drop := httpwire.Endpoint{Name: "items.delete", Method: http.MethodDelete, Path: "/zq9canary/{other}", Params: typ[client.OtherParams]()}
 	err := newEndpointRegistry(t, read, drop).generate(t.Context(), t.TempDir())
-	const want = `wiregen: rows "items.delete" and "items.read" have paths that differ only in placeholder names, which OpenAPI forbids (https://spec.openapis.org/oas/v3.1.0#paths-object)`
+	const want = `wiregen: rows "items.delete" and "items.get" have paths that differ only in placeholder names, which OpenAPI forbids (https://spec.openapis.org/oas/v3.1.0#paths-object)`
 	if err == nil || err.Error() != want {
 		t.Errorf("Generate() = %v, want exactly %q, naming the rows and no path", err, want)
 	}
@@ -70,10 +70,10 @@ func TestPathsDifferOnlyInPlaceholders(t *testing.T) {
 // TestEndpointFieldCodes: a row's field code is one of errcode's eight or a
 // code of the row's union, so its client types the closed set; the eight are httpwire's FieldCodes, in their order.
 func TestEndpointFieldCodes(t *testing.T) {
-	e := get("a.read", "/api/a")
+	e := get("a.get", "/api/a")
 	e.Codes = []errcode.Code{"gone"}
 	out := mustGen(t, newEndpointRegistry(t, e).clientFile)
-	want := "export type AReadFieldCode = AReadError"
+	want := "export type AGetFieldCode = AGetError"
 	for _, c := range httpwire.FieldCodes() {
 		want += ` | "` + string(c) + `"`
 	}
@@ -99,18 +99,18 @@ func TestErrorCodeGrammar(t *testing.T) {
 // cross a URL.
 func TestQueryTypeArgument(t *testing.T) {
 	t.Run("emits members and the query fold", func(t *testing.T) {
-		e := get("list.items", "/api/items/{id}")
+		e := get("items.get", "/api/items/{id}")
 		e.Params = typ[client.ItemParams]()
 		e.Query = typ[client.ListQuery]()
 		r := newEndpointRegistry(t, e)
 		r.Enums = []wiregen.EnumRef{wiregen.StringEnum[client.Genre]()}
 		out := mustGen(t, r.clientFile)
 		for _, want := range []string{
-			"export interface ListItemsArgs {\n  readonly id: string;\n  /** Cursor resumes the list after the item it names. */\n  readonly cursor?: string;\n  readonly kind?: Genre;\n  readonly limit?: number;\n  readonly fresh?: boolean;\n}",
+			"export interface ItemsGetArgs {\n  readonly id: string;\n  /** Cursor resumes the list after the item it names. */\n  readonly cursor?: string;\n  readonly kind?: Genre;\n  readonly limit?: number;\n  readonly fresh?: boolean;\n}",
 			"const seg0 = args.id;",
 			"path: `/api/items/${globalThis.encodeURIComponent(globalThis.String(seg0))}` + qs([[\"cursor\", globalThis.Object.hasOwn(args, \"cursor\") ? args.cursor : undefined], [\"kind\", globalThis.Object.hasOwn(args, \"kind\") ? args.kind : undefined], [\"limit\", globalThis.Object.hasOwn(args, \"limit\") ? args.limit : undefined], [\"fresh\", globalThis.Object.hasOwn(args, \"fresh\") ? args.fresh : undefined]]),",
 			"import type { Genre } from \"./types.gen.js\";",
-			"export function listItems(args: ListItemsArgs, opts?: ClientOpts)",
+			"export function itemsGet(args: ItemsGetArgs, opts?: ClientOpts)",
 		} {
 			if !strings.Contains(out, want) {
 				t.Errorf("client missing %q:\n%s", want, out)
@@ -118,10 +118,10 @@ func TestQueryTypeArgument(t *testing.T) {
 		}
 	})
 	t.Run("an all-optional query may be omitted", func(t *testing.T) {
-		e := get("list.items", "/api/items")
+		e := get("items.get", "/api/items")
 		e.Query = typ[client.ListQuery]()
 		out := mustGen(t, newEndpointRegistry(t, e).clientFile)
-		if want := "export function listItems(args: ListItemsArgs = {}, opts?: ClientOpts)"; !strings.Contains(out, want) {
+		if want := "export function itemsGet(args: ItemsGetArgs = {}, opts?: ClientOpts)"; !strings.Contains(out, want) {
 			t.Errorf("client missing %q:\n%s", want, out)
 		}
 	})
@@ -144,18 +144,18 @@ func TestQueryTypeArgument(t *testing.T) {
 			e.Path, e.Params, e.Query = "/api/{id}", typ[client.ItemParams](), typ[client.ItemParams]()
 		}, "argument id from both Params and Query"},
 		{"query field named body beside a body", func(e *httpwire.Endpoint) {
-			e.Method, e.Query, e.Request = "POST", typ[client.BodyQuery](), typ[client.StartRequest]()
+			e.Name, e.Path, e.Method, e.Query, e.Request = "x.submit", "/api/x/submit", "POST", typ[client.BodyQuery](), typ[client.StartRequest]()
 		}, "argument body from both Query and Request"},
 	}
 	for _, tc := range refusals {
 		t.Run(tc.name, func(t *testing.T) {
-			e := get("x.read", "/api/x")
+			e := get("x.get", "/api/x")
 			tc.mutate(&e)
 			requireGenerateError(t, newEndpointRegistry(t, e), tc.wantErr)
 		})
 	}
 	t.Run("union query", func(t *testing.T) {
-		e := get("x.read", "/api/x")
+		e := get("x.get", "/api/x")
 		e.Query = typ[unions.Lookup]()
 		r := newEndpointRegistry(t, e)
 		r.Unions = []wiregen.Union{{Type: wiregen.TypeRef[unions.Lookup](), Tag: "by", Cases: map[string][]string{"id": {"id"}, "name": {"name"}}}}
@@ -166,8 +166,8 @@ func TestQueryTypeArgument(t *testing.T) {
 // TestEndpointWithoutArguments: a row with no arguments emits no arguments object
 // and no headers.
 func TestEndpointWithoutArguments(t *testing.T) {
-	plain := mustGen(t, newEndpointRegistry(t, get("ping.read", "/api/ping")).clientFile)
-	for _, unwanted := range []string{"const headers", "headers[", "PingReadArgs", "args"} {
+	plain := mustGen(t, newEndpointRegistry(t, get("ping.get", "/api/ping")).clientFile)
+	for _, unwanted := range []string{"const headers", "headers[", "PingGetArgs", "args"} {
 		if strings.Contains(plain, unwanted) {
 			t.Errorf("an endpoint with no arguments emits %q:\n%s", unwanted, plain)
 		}
@@ -178,7 +178,7 @@ func TestEndpointWithoutArguments(t *testing.T) {
 // each part after the first (httpwire's snake-case row names), so two rows
 // whose names give one TS name are refused.
 func TestTSNameSnake(t *testing.T) {
-	e := get("toasts.mark_seen", "/api/toasts/{key}")
+	e := get("toasts.mark_seen", "/api/toasts/{key}/mark-seen")
 	e.Params = typ[client.RequiredQuery]()
 	out := mustGen(t, newEndpointRegistry(t, e).clientFile)
 	for _, want := range []string{"export function toastsMarkSeen(", "ToastsMarkSeenArgs", "export const toastsMarkSeenEndpoint ="} {
@@ -186,11 +186,11 @@ func TestTSNameSnake(t *testing.T) {
 			t.Errorf("the client of row toasts.mark_seen lacks %q:\n%s", want, out)
 		}
 	}
-	requireGenerateError(t, newEndpointRegistry(t, get("toasts.mark_seen", "/api/a"), get("toasts.mark.seen", "/api/b")),
+	requireGenerateError(t, newEndpointRegistry(t, get("toasts.mark_seen", "/api/a/mark-seen"), get("toasts.mark.seen", "/api/b/seen")),
 		"wiregen: endpoints toasts.mark.seen and toasts.mark_seen both take the TS name toastsMarkSeen; rename one")
 	// httpwire's row-name grammar refuses an empty underscore-separated
 	// part, so no such name reaches Generate.
-	if _, err := httpwire.Derive(rowsTable(t, get("a.b__c", "/api/a")), table.GuardCodes); err == nil || !strings.Contains(err.Error(), `row "a.b__c": the name is not "<area>.<verb>"`) {
+	if _, err := httpwire.Derive(rowsTable(t, get("a.b__c", "/api/a/b--c")), table.GuardCodes); err == nil || !strings.Contains(err.Error(), `row "a.b__c": the name is not "<area>.<verb>"`) {
 		t.Errorf("Derive = %v, want the row-name refusal", err)
 	}
 }
@@ -199,10 +199,10 @@ func TestTSNameSnake(t *testing.T) {
 // or "..", and holds no "/" or "\" (ECMA-262 Number::toString), so a number
 // placeholder adds no refusal and request() always answers a spec.
 func TestNumberPathArgumentUnchecked(t *testing.T) {
-	e := get("users.read", "/api/users/{key}")
+	e := get("users.get", "/api/users/{key}")
 	e.Params, e.Response = typ[client.RequiredQuery](), typ[client.Item]()
 	out := mustGen(t, newEndpointRegistry(t, e).clientFile)
-	if !strings.Contains(out, "  request(args: UsersReadArgs): EndpointSpec<200, \"GET\"> {\n") {
+	if !strings.Contains(out, "  request(args: UsersGetArgs): EndpointSpec<200, \"GET\"> {\n") {
 		t.Errorf("request() of a number placeholder may answer no spec:\n%s", out)
 	}
 	if strings.Contains(out, "unsafeSegment") {
@@ -216,19 +216,19 @@ func TestNumberPathArgumentUnchecked(t *testing.T) {
 func TestKindsEmit(t *testing.T) {
 	item := typ[client.Item]()
 	r := newEndpointRegistry(t,
-		httpwire.Endpoint{Name: "get.item", Method: "GET", Path: "/api/item", Response: item},
+		httpwire.Endpoint{Name: "items.get", Method: "GET", Path: "/api/item", Response: item},
 		httpwire.Endpoint{Name: "list.items", Method: "GET", Path: "/api/items", Response: typ[[]client.Item]()},
 		httpwire.Endpoint{Name: "items.delete", Method: "DELETE", Path: "/api/item"},
 		httpwire.Endpoint{Name: "subs.render", Method: "POST", Path: "/api/render", Kind: httpwire.Raw, ContentTypes: []string{"text/vtt"}},
 		httpwire.Endpoint{Name: "events.stream", Method: "GET", Path: "/api/events", Kind: httpwire.Stream},
-		httpwire.Endpoint{Name: "auth.callback", Method: "GET", Path: "/api/cb", Kind: httpwire.Redirect},
+		httpwire.Endpoint{Name: "auth.callback", Method: "GET", Path: "/api/auth/callback", Kind: httpwire.Redirect},
 	)
 	out := mustGen(t, r.clientFile)
 	for _, want := range []string{
 		"  decode: (v: unknown, status: number): Item => {\n" +
 			"    if (status !== 200) {\n      throw new globalThis.TypeError(`$: expected status 200, got ${status}`);\n    }\n" +
 			"    return decodeItem(v);\n  },\n",
-		"export function getItem(opts?: ClientOpts): globalThis.Promise<ClientResult<Item, GetItemError, 200>> {\n  return noDetail(clientRequest<Item, GetItemError, 200>(buildSpec(() => getItemEndpoint.request()), getItemEndpoint.decode, opts));\n}",
+		"export function itemsGet(opts?: ClientOpts): globalThis.Promise<ClientResult<Item, ItemsGetError, 200>> {\n  return noDetail(clientRequest<Item, ItemsGetError, 200>(buildSpec(() => itemsGetEndpoint.request()), itemsGetEndpoint.decode, opts));\n}",
 		"  decode: (v: unknown, status: number): Item[] => {\n" +
 			"    if (status !== 200) {\n      throw new globalThis.TypeError(`$: expected status 200, got ${status}`);\n    }\n" +
 			"    return v === null ? [] : decodeArray(v, decodeItem, \"$\");\n  },\n",
@@ -246,12 +246,12 @@ func TestKindsEmit(t *testing.T) {
 		"function decodeBlob(v: unknown): globalThis.Blob {",
 		"globalThis.Promise<ClientResult<globalThis.Blob, SubsRenderError, 200>>",
 		"export const eventsStreamEndpoint = {",
-		"export const authCallbackEndpoint = {\n  name: \"auth.callback\",\n  method: \"GET\",\n  path: \"/api/cb\",\n  codes: authCallbackCodes,\n  statuses: [302],\n",
+		"export const authCallbackEndpoint = {\n  name: \"auth.callback\",\n  method: \"GET\",\n  path: \"/api/auth/callback\",\n  codes: authCallbackCodes,\n  statuses: [302],\n",
 		"    if (status !== 302) {\n",
 		"export interface ClientOpts {\n  readonly signal?: globalThis.AbortSignal;\n  readonly timeoutMs?: number;\n  readonly key?: string;\n  readonly expect?: string;\n  /** Sends the request with fetch's keepalive, so it can outlive the page; a body over 64 KiB is refused with nothing sent. */\n  readonly keepalive?: true;\n}\n",
 		"import { clientRequest } from \"@cplieger/reactive/fetch\";\nimport type { ClientResult, EndpointSpec } from \"@cplieger/reactive/fetch\";",
-		"export const ENDPOINTS = {\n  \"auth.callback\": authCallbackEndpoint,\n  \"events.stream\": eventsStreamEndpoint,\n  \"get.item\": getItemEndpoint,\n" +
-			"  \"items.delete\": itemsDeleteEndpoint,\n  \"list.items\": listItemsEndpoint,\n  \"subs.render\": subsRenderEndpoint,\n} as const;\n",
+		"export const ENDPOINTS = {\n  \"auth.callback\": authCallbackEndpoint,\n  \"events.stream\": eventsStreamEndpoint,\n  \"items.delete\": itemsDeleteEndpoint,\n" +
+			"  \"items.get\": itemsGetEndpoint,\n  \"list.items\": listItemsEndpoint,\n  \"subs.render\": subsRenderEndpoint,\n} as const;\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("client missing %q:\n%s", want, out)
@@ -279,7 +279,7 @@ func TestSuccessesEmit(t *testing.T) {
 			Successes: []httpwire.Success{{Status: 200, Response: job}},
 		},
 		httpwire.Endpoint{
-			Name: "wait.events", Method: "POST", Path: "/api/events/wait", Response: typ[client.Position](),
+			Name: "events.wait", Method: "POST", Path: "/api/events/wait", Response: typ[client.Position](),
 			Successes: []httpwire.Success{{Status: 204}},
 		},
 		httpwire.Endpoint{
@@ -295,7 +295,7 @@ func TestSuccessesEmit(t *testing.T) {
 			Successes: []httpwire.Success{{Status: 204}},
 		},
 		httpwire.Endpoint{
-			Name: "sign.out", Method: "GET", Path: "/api/sign-out", Kind: httpwire.Redirect, Status: 303,
+			Name: "session.sign_out", Method: "GET", Path: "/api/sign-out", Kind: httpwire.Redirect, Status: 303,
 			Successes: []httpwire.Success{{Status: 307}},
 		},
 	)
@@ -315,7 +315,7 @@ func TestSuccessesEmit(t *testing.T) {
 			"      case 204:\n        return undefined;\n" +
 			"      default:\n        throw new globalThis.TypeError(`$: expected status 200 or 204, got ${status}`);\n" +
 			"    }\n  },\n",
-		"globalThis.Promise<ClientResult<Position | undefined, WaitEventsError, 200 | 204>>",
+		"globalThis.Promise<ClientResult<Position | undefined, EventsWaitError, 200 | 204>>",
 		"  decode: (v: unknown, status: number): undefined | Item => {\n" +
 			"    switch (status) {\n" +
 			"      case 204:\n        return undefined;\n" +
@@ -339,13 +339,13 @@ func TestSuccessesEmit(t *testing.T) {
 			"      case 307:\n        return undefined;\n" +
 			"      default:\n        throw new globalThis.TypeError(`$: expected status 303 or 307, got ${status}`);\n" +
 			"    }\n  },\n",
-		"export const signOutEndpoint = {",
+		"export const sessionSignOutEndpoint = {",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("client missing %q:\n%s", want, out)
 		}
 	}
-	for _, unwanted := range []string{"function eventsFeed(", "function signOut(", "ClientResult<Job | Job,"} {
+	for _, unwanted := range []string{"function eventsFeed(", "function sessionSignOut(", "ClientResult<Job | Job,"} {
 		if strings.Contains(out, unwanted) {
 			t.Errorf("client emits %q:\n%s", unwanted, out)
 		}
@@ -353,7 +353,7 @@ func TestSuccessesEmit(t *testing.T) {
 }
 
 func TestEndpointDocs(t *testing.T) {
-	e := get("get.item", "/api/item")
+	e := get("items.get", "/api/item")
 	e.Summary = "Read one item."
 	e.Description = "Answers the item.\nA closing `*/` stays inside."
 	out := mustGen(t, newEndpointRegistry(t, e).clientFile)
@@ -367,7 +367,7 @@ func TestEndpointDocs(t *testing.T) {
 // generated without being listed in Types, as is the table's error envelope.
 func TestEndpointTypesJoinRegistry(t *testing.T) {
 	rows := []httpwire.Endpoint{
-		{Name: "jobs.run", Method: "POST", Path: "/api/jobs", Request: typ[client.StartRequest](), Response: typ[client.Job]()},
+		{Name: "jobs.run", Method: "POST", Path: "/api/jobs/run", Request: typ[client.StartRequest](), Response: typ[client.Job]()},
 		{Name: "events.stream", Method: "GET", Path: "/api/events", Kind: httpwire.Stream, Events: []httpwire.Event{{Name: "tick", Data: typ[client.Tick]()}}},
 	}
 	r := newEndpointRegistry(t, rows...)
@@ -390,7 +390,7 @@ func TestEndpointTypesJoinRegistry(t *testing.T) {
 	})
 	t.Run("named only by a later success", func(t *testing.T) {
 		r := newEndpointRegistry(t, httpwire.Endpoint{
-			Name: "jobs.run", Method: "POST", Path: "/api/jobs", Status: http.StatusAccepted,
+			Name: "jobs.run", Method: "POST", Path: "/api/jobs/run", Status: http.StatusAccepted,
 			Successes: []httpwire.Success{{Status: http.StatusOK, Response: typ[client.Job]()}},
 		})
 		if types := mustGen(t, r.typesFile); !strings.Contains(types, "export interface Job {") {
@@ -404,11 +404,11 @@ func TestEndpointTypesJoinRegistry(t *testing.T) {
 		}
 	})
 	t.Run("unnamed reference refused", func(t *testing.T) {
-		r := newEndpointRegistry(t, httpwire.Endpoint{Name: "x.read", Method: "GET", Path: "/api/x", Response: typ[[]int]()})
-		requireGenerateError(t, r, "endpoint x.read success 200 Response type", "names no package-level type")
+		r := newEndpointRegistry(t, httpwire.Endpoint{Name: "x.get", Method: "GET", Path: "/api/x", Response: typ[[]int]()})
+		requireGenerateError(t, r, "endpoint x.get success 200 Response type", "names no package-level type")
 	})
 	t.Run("same name from another package refused", func(t *testing.T) {
-		r := newEndpointRegistry(t, httpwire.Endpoint{Name: "x.read", Method: "GET", Path: "/api/x", Response: typ[crossref.Item]()})
+		r := newEndpointRegistry(t, httpwire.Endpoint{Name: "x.get", Method: "GET", Path: "/api/x", Response: typ[crossref.Item]()})
 		requireGenerateError(t, r, "type github.com/cplieger/go/wiregen/v3/testdata/client.Item and type github.com/cplieger/go/wiregen/v3/testdata/crossref.Item both emit the TS identifier Item")
 	})
 }
@@ -462,7 +462,7 @@ func TestEventUnion(t *testing.T) {
 func TestGenerateWritesUnderTSDir(t *testing.T) {
 	root := t.TempDir()
 	tsDir := filepath.Join(root, "web", "wire")
-	r := newEndpointRegistry(t, get("get.item", "/api/item"), httpwire.Endpoint{
+	r := newEndpointRegistry(t, get("items.get", "/api/item"), httpwire.Endpoint{
 		Name: "events.stream", Method: "GET", Path: "/api/events", Kind: httpwire.Stream,
 		Events: []httpwire.Event{{Name: "tick", Data: typ[client.Tick]()}},
 	})
@@ -499,7 +499,7 @@ func TestGenerateWritesUnderTSDir(t *testing.T) {
 // when the table has a row.
 func TestGenerate_ClientFileOnlyWithRows(t *testing.T) {
 	dir := t.TempDir()
-	if err := newEndpointRegistry(t, get("get.item", "/api/item")).generate(t.Context(), dir); err != nil {
+	if err := newEndpointRegistry(t, get("items.get", "/api/item")).generate(t.Context(), dir); err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "client.gen.ts")); err != nil {

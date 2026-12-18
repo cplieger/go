@@ -97,11 +97,11 @@ func pageTable(t testing.TB) *httpwire.Table {
 		Endpoints: []httpwire.Endpoint{
 			listRow("items.list", "/items", "List items", session, reflect.TypeFor[httpwire.List[entry]]()),
 			listRow("items.archived", "/items/archived", "List archived items", session, reflect.TypeFor[archivedPage]()),
-			listRow("items.public", "/public/items", "List public items", public, reflect.TypeFor[httpwire.List[entry]]()),
+			listRow("items.public", "/items/public", "List public items", public, reflect.TypeFor[httpwire.List[entry]]()),
 			groupRow,
 			scopedRow,
-			handleRow("handles.seal", "/handles", "Seal a handle", session),
-			handleRow("handles.public", "/public/handles", "Seal a public handle", public),
+			handleRow("handles.seal", "/handles/seal", "Seal a handle", session),
+			handleRow("handles.public", "/handles/public", "Seal a public handle", public),
 		},
 	}
 }
@@ -941,7 +941,7 @@ func TestCursorSealBounds(t *testing.T) {
 			errs = append(errs, e1, e2)
 			return sealedHandle{}, nil
 		}
-		s.get("/api/handles", sessionA)
+		s.get("/api/handles/seal", sessionA)
 		if len(errs) != 2 || errs[0] == nil || errs[1] == nil {
 			t.Errorf("SealNext and SealPrev on a row that is not List answered %v, want errors", errs)
 		}
@@ -1089,7 +1089,7 @@ func TestOpenCursorRefusesABindARepeatAndAnotherRow(t *testing.T) {
 			_, _, err = c.OpenCursor(nil)
 			return sealedHandle{}, nil
 		}
-		s.get("/api/handles", sessionA)
+		s.get("/api/handles/seal", sessionA)
 		if err == nil {
 			t.Error("OpenCursor on a row that is not List answered no error")
 		}
@@ -1098,10 +1098,10 @@ func TestOpenCursorRefusesABindARepeatAndAnotherRow(t *testing.T) {
 
 func TestPublicListPagesWithoutAnOwner(t *testing.T) {
 	s := newPageStore(t, 10)
-	c := pageOf(t, s.get("/api/public/items?limit=3", "")).NextCursor
+	c := pageOf(t, s.get("/api/items/public?limit=3", "")).NextCursor
 	for _, p := range []string{"", otherAcc, keyOne} {
 		t.Run("page two as "+cmpOr(p, "anonymous"), func(t *testing.T) {
-			wantPage(t, pageOf(t, s.get(withCursor("/api/public/items", c, "limit", "3"), p)), span(4, 6), 3, 10)
+			wantPage(t, pageOf(t, s.get(withCursor("/api/items/public", c, "limit", "3"), p)), span(4, 6), 3, 10)
 			if got := s.last(); got.Position == nil {
 				t.Error("the handler saw no position")
 			}
@@ -1110,7 +1110,7 @@ func TestPublicListPagesWithoutAnOwner(t *testing.T) {
 	t.Run("an authenticated row's cursor", func(t *testing.T) {
 		auth := pageOf(t, s.get("/api/items?limit=3", sessionA)).NextCursor
 		n := s.ran()
-		wantCursorInvalid(t, s, s.get(withCursor("/api/public/items", auth, "limit", "3"), sessionA), n)
+		wantCursorInvalid(t, s, s.get(withCursor("/api/items/public", auth, "limit", "3"), sessionA), n)
 	})
 }
 
@@ -1149,7 +1149,7 @@ func describe(b []byte, err error) string {
 func TestSealBindsAHandleToItsCredential(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newPageStore(t, 0)
-		handle := sealOn(t, s, "/api/handles", sessionA, func(ctx context.Context) string {
+		handle := sealOn(t, s, "/api/handles/seal", sessionA, func(ctx context.Context) string {
 			v, err := httpwire.Seal(ctx, "state", []byte("payload"), time.Hour)
 			if err != nil {
 				return "error " + err.Error()
@@ -1164,32 +1164,32 @@ func TestSealBindsAHandleToItsCredential(t *testing.T) {
 		for name, tc := range map[string]struct {
 			principal, path, purpose, want string
 		}{
-			"its own credential":             {sessionA, "/api/handles", "state", "opened payload"},
-			"another session of the account": {sessionB, "/api/handles", "state", "ErrSealed"},
-			"another purpose":                {sessionA, "/api/handles", "other", "ErrSealed"},
-			"a Public row":                   {sessionA, "/api/public/handles", "state", "ErrSealed"},
+			"its own credential":             {sessionA, "/api/handles/seal", "state", "opened payload"},
+			"another session of the account": {sessionB, "/api/handles/seal", "state", "ErrSealed"},
+			"another purpose":                {sessionA, "/api/handles/seal", "other", "ErrSealed"},
+			"a Public row":                   {sessionA, "/api/handles/public", "state", "ErrSealed"},
 		} {
 			if got := openOn(s, tc.principal, tc.path, tc.purpose); got != tc.want {
 				t.Errorf("%s: Open = %s, want %s", name, got, tc.want)
 			}
 		}
-		if got := openOn(newPageStore(t, 0, httpwire.WithSealer(sealed.New([32]byte{9}))), sessionA, "/api/handles", "state"); got != "ErrSealed" {
+		if got := openOn(newPageStore(t, 0, httpwire.WithSealer(sealed.New([32]byte{9}))), sessionA, "/api/handles/seal", "state"); got != "ErrSealed" {
 			t.Errorf("Open under another sealer = %s, want ErrSealed", got)
 		}
-		if got := openOn(newPageStore(t, 0), sessionA, "/api/handles", "state"); got != "opened payload" {
+		if got := openOn(newPageStore(t, 0), sessionA, "/api/handles/seal", "state"); got != "opened payload" {
 			t.Errorf("Open under the same sealer after a restart = %s, want it opened", got)
 		}
 		time.Sleep(time.Hour - time.Second)
-		if got := openOn(s, sessionA, "/api/handles", "state"); got != "opened payload" {
+		if got := openOn(s, sessionA, "/api/handles/seal", "state"); got != "opened payload" {
 			t.Errorf("Open a second before its ttl = %s, want it opened", got)
 		}
 		time.Sleep(time.Second)
-		if got := openOn(s, sessionA, "/api/handles", "state"); got != "ErrSealed" {
+		if got := openOn(s, sessionA, "/api/handles/seal", "state"); got != "ErrSealed" {
 			t.Errorf("Open at its ttl = %s, want ErrSealed", got)
 		}
 		l := newPageStore(t, 10)
 		handle = pageOf(t, l.get("/api/items?limit=3", sessionA)).NextCursor
-		if got := openOn(s, sessionA, "/api/handles", "cursor:items.list"); got != "ErrSealed" {
+		if got := openOn(s, sessionA, "/api/handles/seal", "cursor:items.list"); got != "ErrSealed" {
 			t.Errorf("Open of a list cursor = %s, want ErrSealed", got)
 		}
 	})
@@ -1205,17 +1205,17 @@ func TestSealBindsAHandleToItsCredential(t *testing.T) {
 		}
 	}
 	t.Run("a payload over 1,024 bytes", func(t *testing.T) {
-		sealAs(t, "/api/handles", make([]byte, 1025), time.Hour, func(_ string, err error) bool {
+		sealAs(t, "/api/handles/seal", make([]byte, 1025), time.Hour, func(_ string, err error) bool {
 			return errors.Is(err, httpwire.ErrPositionTooLong)
 		})
 	})
 	t.Run("a ttl under one second", func(t *testing.T) {
-		sealAs(t, "/api/handles", []byte("p"), time.Second-1, func(_ string, err error) bool {
+		sealAs(t, "/api/handles/seal", []byte("p"), time.Second-1, func(_ string, err error) bool {
 			return errors.Is(err, sealed.ErrShortTTL)
 		})
 	})
 	t.Run("Seal refuses a Public row", func(t *testing.T) {
-		sealAs(t, "/api/public/handles", []byte("p"), time.Hour, func(v string, err error) bool {
+		sealAs(t, "/api/handles/public", []byte("p"), time.Hour, func(v string, err error) bool {
 			return err != nil && v == ""
 		})
 	})
@@ -1240,7 +1240,7 @@ func TestSealBindsAHandleToItsCredential(t *testing.T) {
 func TestAKeylessSealerAnswersSealingKeyUnavailable(t *testing.T) {
 	keyed := newPageStore(t, 10)
 	c := pageOf(t, keyed.get("/api/items?limit=3", sessionA)).NextCursor
-	handle := sealOn(t, keyed, "/api/handles", sessionA, func(ctx context.Context) string {
+	handle := sealOn(t, keyed, "/api/handles/seal", sessionA, func(ctx context.Context) string {
 		v, err := httpwire.Seal(ctx, "state", []byte("payload"), time.Hour)
 		if err != nil {
 			return "error " + err.Error()
@@ -1256,7 +1256,7 @@ func TestAKeylessSealerAnswersSealingKeyUnavailable(t *testing.T) {
 			for name, path := range map[string]string{
 				"a first page":        "/api/items?limit=3",
 				"a cursor's page":     withCursor("/api/items", c, "limit", "3"),
-				"a Public first page": "/api/public/items?limit=3",
+				"a Public first page": "/api/items/public?limit=3",
 			} {
 				t.Run(name, func(t *testing.T) {
 					n := s.ran()
@@ -1280,14 +1280,14 @@ func TestAKeylessSealerAnswersSealingKeyUnavailable(t *testing.T) {
 					s.handle = func(ctx context.Context, _ handleCall) (sealedHandle, error) {
 						return sealedHandle{}, f(ctx)
 					}
-					rec := s.get("/api/handles", sessionA)
+					rec := s.get("/api/handles/seal", sessionA)
 					if env := envelopeOf(t, rec); rec.Code != http.StatusInternalServerError || env.Code != "internal_error" {
 						t.Errorf("answered %d %q, want 500 internal_error", rec.Code, env.Code)
 					}
 				})
 			}
 			t.Run("Open on a Public row", func(t *testing.T) {
-				got := sealOn(t, s, "/api/public/handles", sessionA, func(ctx context.Context) string {
+				got := sealOn(t, s, "/api/handles/public", sessionA, func(ctx context.Context) string {
 					return describe(httpwire.Open(ctx, "state", handle))
 				})
 				if got != "ErrSealed" {
@@ -1318,10 +1318,10 @@ func TestCredentialAndOwnerOfARequest(t *testing.T) {
 		return p.Credential() + " " + p.Owner()
 	}
 	for name, tc := range map[string]struct{ path, principal, want string }{
-		"a session":             {"/api/handles", sessionA, "s:a u:acct1"},
-		"a key":                 {"/api/handles", keyOne, "k:k1 k:k1"},
-		"the socket":            {"/api/handles", socket, "o:admin-socket o:admin-socket"},
-		"a session, Public row": {"/api/public/handles", sessionA, " "},
+		"a session":             {"/api/handles/seal", sessionA, "s:a u:acct1"},
+		"a key":                 {"/api/handles/seal", keyOne, "k:k1 k:k1"},
+		"the socket":            {"/api/handles/seal", socket, "o:admin-socket o:admin-socket"},
+		"a session, Public row": {"/api/handles/public", sessionA, " "},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := sealOn(t, s, tc.path, tc.principal, read); got != tc.want {

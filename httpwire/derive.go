@@ -405,7 +405,7 @@ func (c *tableChecker) names(refs []*Endpoint) {
 func (c *tableChecker) row(ep *Endpoint) {
 	at := rowAt(ep)
 	ep.Status = primaryStatus(ep)
-	c.shape(ep, at)
+	scanned := c.shape(ep, at)
 	c.textParts(ep, at)
 	c.kindAndStatus(ep, at)
 	c.setsCredential(ep, at)
@@ -425,7 +425,7 @@ func (c *tableChecker) row(ep *Endpoint) {
 	}
 	c.rowOwners(ep, at)
 	ep.Errors = unionOf(c.t, ep, c.guard)
-	c.verb(ep, at)
+	c.verb(ep, at, scanned)
 	c.refusalCodes(ep, at)
 	c.codes(ep, at)
 	c.reasons(ep, at)
@@ -444,8 +444,10 @@ var reservedVerbs = map[string]struct {
 	verbCreate: {func(ep *Endpoint, _ *Catalog) bool {
 		return ep.Method == http.MethodPost && ep.Kind == JSON && ep.Status == http.StatusCreated && len(ep.Successes) == 0
 	}, "a JSON POST row whose one success is 201 with a Location"},
-	"save":   {func(ep *Endpoint, _ *Catalog) bool { return ep.Method == http.MethodPut && ep.IfMatch }, "a PUT row under If-Match"},
-	"delete": {func(ep *Endpoint, _ *Catalog) bool { return ep.Method == http.MethodDelete }, "a DELETE row"},
+	"save": {func(ep *Endpoint, _ *Catalog) bool { return ep.Method == http.MethodPut && ep.IfMatch }, "a PUT row under If-Match"},
+	"delete": {func(ep *Endpoint, _ *Catalog) bool {
+		return ep.Method == http.MethodDelete && ep.Request == nil && len(ep.RequestTypes) == 0
+	}, "a DELETE row with no Request or RequestTypes"},
 	"start": {func(ep *Endpoint, cat *Catalog) bool {
 		if cat == nil {
 			return true
@@ -468,27 +470,42 @@ const verbCreate = "create"
 func verbOf(name string) string { return name[strings.LastIndexByte(name, '.')+1:] }
 
 // verb holds a reserved verb to its shape and any other verb, a custom
-// method (AIP-136), to a GET or a POST. No shape takes PATCH, so
-// isRowMethod refuses it.
-func (c *tableChecker) verb(ep *Endpoint, at string) {
+// method (AIP-136), to a GET or a POST whose path ends in the verb with
+// each _ written - (app-api-layer.md 1.1), once the route scan passed its
+// path: a path the scan refused has that refusal alone. No shape takes
+// PATCH, so isRowMethod refuses it.
+func (c *tableChecker) verb(ep *Endpoint, at string, scanned bool) {
 	if !isRowName(ep.Name) {
 		return
 	}
 	verb := verbOf(ep.Name)
 	r, reserved := reservedVerbs[verb]
+	segment := strings.ReplaceAll(verb, "_", "-")
 	switch {
 	case reserved && !r.fits(ep, c.t.Catalog):
 		c.fail("%s: verb %q is reserved for %s", at, verb, r.shape)
-	case !reserved && (ep.Method == http.MethodPut || ep.Method == http.MethodDelete):
+	case reserved:
+	case ep.Method == http.MethodPut || ep.Method == http.MethodDelete:
 		c.fail("%s: verb %q is a custom method, a GET or a POST row, never %s", at, verb, ep.Method)
+	case scanned && lastSegment(ep.Path) != segment:
+		c.fail("%s: Path segment %d is not %q: a custom method's path ends in its verb with each _ written -", at, strings.Count(ep.Path, "/"), segment)
 	}
+}
+
+// lastSegment is path's last segment unescaped as the router matches it;
+// the route scan passed path, so its escapes are whole.
+func lastSegment(path string) string {
+	last, _ := url.PathUnescape(path[strings.LastIndexByte(path, '/')+1:])
+	return last
 }
 
 // path holds ep's Path to scanRoute, then a /.well-known/ row to wellKnown's
 // rules, and refuses, under no Prefix, a first wildcard segment that would
-// serve paths under /.well-known/.
-func (c *tableChecker) path(ep *Endpoint, at string) {
-	switch wildcards, f := pathWildcards(ep.Path); {
+// serve paths under /.well-known/. It reports whether the route scan
+// passed the path.
+func (c *tableChecker) path(ep *Endpoint, at string) bool {
+	wildcards, f := pathWildcards(ep.Path)
+	switch {
 	case f != nil:
 		c.fail("%s: Path %s", at, f)
 	case c.t.Prefix == "" && strings.HasPrefix(ep.Path, "/{") && strings.Count(ep.Path, "/") > 1:
@@ -499,13 +516,16 @@ func (c *tableChecker) path(ep *Endpoint, at string) {
 			c.fail("%s: Params is set exactly when the path has wildcards", at)
 		}
 	}
+	return f == nil
 }
 
-func (c *tableChecker) shape(ep *Endpoint, at string) {
+// shape checks a row's method, path, parts, texts and MaxBody, and reports
+// whether the route scan passed its path.
+func (c *tableChecker) shape(ep *Endpoint, at string) (scanned bool) {
 	if !isRowMethod(ep.Method) {
 		c.fail("%s: the method is not GET, POST, PUT or DELETE", at)
 	}
-	c.path(ep, at)
+	scanned = c.path(ep, at)
 	for _, f := range []struct {
 		t    reflect.Type
 		name string
@@ -530,6 +550,7 @@ func (c *tableChecker) shape(ep *Endpoint, at string) {
 	if ep.MaxBody < 0 {
 		c.fail("%s: MaxBody is negative: %d", at, ep.MaxBody)
 	}
+	return scanned
 }
 
 // textParts holds Params to the path's wildcards, every Headers field to a

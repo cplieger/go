@@ -28,10 +28,10 @@ func unmarkFeed(tbl *httpwire.Table) {
 
 func TestReadsHTTPWireFacts(t *testing.T) {
 	t.Run("x-feed on a Feed row of another name", func(t *testing.T) {
-		d := derivedTable(t, renameRow("events.stream", "changes.watch"))
-		feed := operationOf(tableDoc(t, d), rowNamed(t, d, "changes.watch"))["x-feed"]
+		d := derivedTable(t, renameRow("events.stream", "changes.stream"))
+		feed := operationOf(tableDoc(t, d), rowNamed(t, d, "changes.stream"))["x-feed"]
 		if want := jsonOf(t, map[string]any{"version": feedwire.Version}); jsonOf(t, feed) != want {
-			t.Errorf("changes.watch's x-feed = %v, want %s", feed, want)
+			t.Errorf("changes.stream's x-feed = %v, want %s", feed, want)
 		}
 	})
 	t.Run("no x-feed on an unmarked events.stream", func(t *testing.T) {

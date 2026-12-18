@@ -94,7 +94,7 @@
   },
   "rows": [
     {
-      "name": "notes.read",
+      "name": "notes.get",
       "method": "GET",
       "path": "/api/notes/{id}",
       "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
@@ -120,7 +120,7 @@
     {
       "name": "users.register",
       "method": "POST",
-      "path": "/api/users",
+      "path": "/api/users/register",
       "codes": [
         "account_mismatch",
         "bad_body",
@@ -141,7 +141,7 @@
       "statuses": [200, 204]
     },
     {
-      "name": "files.read",
+      "name": "files.get",
       "public": true,
       "method": "GET",
       "path": "/api/files/{id}",
@@ -152,7 +152,7 @@
       "name": "session.change",
       "public": true,
       "method": "POST",
-      "path": "/api/session",
+      "path": "/api/session/change",
       "codes": ["bad_body", "wire_mismatch"],
       "statuses": [200]
     }
@@ -163,7 +163,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -369,7 +369,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -566,9 +566,9 @@
       "name": "register first run answers 201",
       "spec": {
         "method": "POST",
-        "path": "/api/users",
+        "path": "/api/users/register",
         "operation": "users.register",
-        "route": "POST /api/users",
+        "route": "POST /api/users/register",
         "body": {
           "kind": "json",
           "value": {
@@ -619,7 +619,7 @@
         {
           "request": {
             "method": "POST",
-            "path": "/api/users",
+            "path": "/api/users/register",
             "headers": {
               "Accept": "application/json",
               "Content-Type": "application/json",
@@ -650,9 +650,9 @@
       "name": "a lost reply resent with the same key replays 201",
       "spec": {
         "method": "POST",
-        "path": "/api/users",
+        "path": "/api/users/register",
         "operation": "users.register",
-        "route": "POST /api/users",
+        "route": "POST /api/users/register",
         "body": {
           "kind": "json",
           "value": {
@@ -703,7 +703,7 @@
         {
           "request": {
             "method": "POST",
-            "path": "/api/users",
+            "path": "/api/users/register",
             "headers": {
               "Accept": "application/json",
               "Content-Type": "application/json",
@@ -735,9 +735,9 @@
       "name": "register first run answers 200",
       "spec": {
         "method": "POST",
-        "path": "/api/users",
+        "path": "/api/users/register",
         "operation": "users.register",
-        "route": "POST /api/users",
+        "route": "POST /api/users/register",
         "body": {
           "kind": "json",
           "value": {
@@ -788,7 +788,7 @@
         {
           "request": {
             "method": "POST",
-            "path": "/api/users",
+            "path": "/api/users/register",
             "headers": {
               "Accept": "application/json",
               "Content-Type": "application/json",
@@ -819,9 +819,9 @@
       "name": "a second request under a key in flight is idempotency_in_flight",
       "spec": {
         "method": "POST",
-        "path": "/api/users",
+        "path": "/api/users/register",
         "operation": "users.register",
-        "route": "POST /api/users",
+        "route": "POST /api/users/register",
         "body": {
           "kind": "json",
           "value": {
@@ -872,7 +872,7 @@
         {
           "request": {
             "method": "POST",
-            "path": "/api/users",
+            "path": "/api/users/register",
             "headers": {
               "Accept": "application/json",
               "Content-Type": "application/json",
@@ -901,9 +901,9 @@
       "name": "register refused with a code outside its union is refused",
       "spec": {
         "method": "POST",
-        "path": "/api/users",
+        "path": "/api/users/register",
         "operation": "users.register",
-        "route": "POST /api/users",
+        "route": "POST /api/users/register",
         "body": {
           "kind": "json",
           "value": {
@@ -954,7 +954,7 @@
         {
           "request": {
             "method": "POST",
-            "path": "/api/users",
+            "path": "/api/users/register",
             "headers": {
               "Accept": "application/json",
               "Content-Type": "application/json",
@@ -1116,7 +1116,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -1158,9 +1158,9 @@
       "name": "register answering an undeclared 202 is decode",
       "spec": {
         "method": "POST",
-        "path": "/api/users",
+        "path": "/api/users/register",
         "operation": "users.register",
-        "route": "POST /api/users",
+        "route": "POST /api/users/register",
         "body": {
           "kind": "json",
           "value": {
@@ -1211,7 +1211,7 @@
         {
           "request": {
             "method": "POST",
-            "path": "/api/users",
+            "path": "/api/users/register",
             "headers": {
               "Accept": "application/json",
               "Content-Type": "application/json",
@@ -1242,7 +1242,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -1285,7 +1285,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -1322,7 +1322,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -1358,7 +1358,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -1402,7 +1402,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -1452,7 +1452,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -1479,7 +1479,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -1524,9 +1524,9 @@
       "name": "changed input under one key is idempotency_key_reused",
       "spec": {
         "method": "POST",
-        "path": "/api/users",
+        "path": "/api/users/register",
         "operation": "users.register",
-        "route": "POST /api/users",
+        "route": "POST /api/users/register",
         "body": {
           "kind": "json",
           "value": {
@@ -1577,7 +1577,7 @@
         {
           "request": {
             "method": "POST",
-            "path": "/api/users",
+            "path": "/api/users/register",
             "headers": {
               "Accept": "application/json",
               "Content-Type": "application/json",
@@ -2181,7 +2181,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -3175,7 +3175,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -3233,7 +3233,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -3274,7 +3274,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -3317,7 +3317,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -3436,7 +3436,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -3478,7 +3478,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -3521,7 +3521,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/files/f1",
-        "operation": "files.read",
+        "operation": "files.get",
         "route": "GET /api/files/{id}",
         "answers": {
           "200": {
@@ -3564,7 +3564,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -3605,7 +3605,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/files/f1",
-        "operation": "files.read",
+        "operation": "files.get",
         "route": "GET /api/files/{id}",
         "answers": {
           "200": {
@@ -3649,7 +3649,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -3690,7 +3690,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/events/wait",
         "answers": {
           "200": {
@@ -3713,7 +3713,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/../events/wait",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -3736,7 +3736,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -3764,9 +3764,9 @@
       "name": "a Raw descriptor with replay is invalid",
       "spec": {
         "method": "POST",
-        "path": "/api/users",
+        "path": "/api/users/register",
         "operation": "users.register",
-        "route": "POST /api/users",
+        "route": "POST /api/users/register",
         "body": {
           "kind": "json",
           "value": {
@@ -3826,9 +3826,9 @@
       "name": "replay beside ifNoneMatch is invalid",
       "spec": {
         "method": "POST",
-        "path": "/api/users",
+        "path": "/api/users/register",
         "operation": "users.register",
-        "route": "POST /api/users",
+        "route": "POST /api/users/register",
         "body": {
           "kind": "json",
           "value": {
@@ -3888,7 +3888,7 @@
       "spec": {
         "method": "HEAD",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -3929,7 +3929,7 @@
       "spec": {
         "method": "GET",
         "path": "//other.invalid/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -3952,7 +3952,7 @@
       "spec": {
         "method": "GET",
         "path": "https://user:pass@app.invalid/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -4191,9 +4191,9 @@
       "name": "setsAccount with replay is invalid",
       "spec": {
         "method": "POST",
-        "path": "/api/users",
+        "path": "/api/users/register",
         "operation": "users.register",
-        "route": "POST /api/users",
+        "route": "POST /api/users/register",
         "body": {
           "kind": "json",
           "value": {
@@ -4253,7 +4253,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -4278,9 +4278,9 @@
       "name": "replay with a bytes body is invalid",
       "spec": {
         "method": "POST",
-        "path": "/api/users",
+        "path": "/api/users/register",
         "operation": "users.register",
-        "route": "POST /api/users",
+        "route": "POST /api/users/register",
         "body": {
           "kind": "bytes",
           "value": "ada",
@@ -4395,7 +4395,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -4420,9 +4420,9 @@
       "name": "a Keyed spec without a key is invalid",
       "spec": {
         "method": "POST",
-        "path": "/api/users",
+        "path": "/api/users/register",
         "operation": "users.register",
-        "route": "POST /api/users",
+        "route": "POST /api/users/register",
         "body": {
           "kind": "json",
           "value": {
@@ -4477,9 +4477,9 @@
       "name": "a Keyed key outside 22 to 255 base64url characters is invalid",
       "spec": {
         "method": "POST",
-        "path": "/api/users",
+        "path": "/api/users/register",
         "operation": "users.register",
-        "route": "POST /api/users",
+        "route": "POST /api/users/register",
         "body": {
           "kind": "json",
           "value": {
@@ -4569,7 +4569,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/files/f1",
-        "operation": "files.read",
+        "operation": "files.get",
         "route": "GET /api/files/{id}",
         "answers": {
           "200": {
@@ -4610,7 +4610,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/files/f1",
-        "operation": "files.read",
+        "operation": "files.get",
         "route": "GET /api/files/{id}",
         "answers": {
           "200": {
@@ -4654,7 +4654,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/files/f1",
-        "operation": "files.read",
+        "operation": "files.get",
         "route": "GET /api/files/{id}",
         "answers": {
           "200": {
@@ -4697,7 +4697,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/files/f1",
-        "operation": "files.read",
+        "operation": "files.get",
         "route": "GET /api/files/{id}",
         "answers": {
           "200": {
@@ -4740,7 +4740,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -4767,7 +4767,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -4942,7 +4942,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -4991,7 +4991,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -5038,7 +5038,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -5082,7 +5082,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -5126,7 +5126,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -5169,7 +5169,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -5212,7 +5212,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -5255,7 +5255,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -5298,7 +5298,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -5345,7 +5345,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -5388,7 +5388,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -5434,7 +5434,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -5484,7 +5484,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -5531,7 +5531,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -5583,7 +5583,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -5639,7 +5639,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -5683,7 +5683,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -5727,7 +5727,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -5770,7 +5770,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -5815,7 +5815,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -5862,7 +5862,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -6079,9 +6079,9 @@
       "name": "a sign-in names the new account's hint",
       "spec": {
         "method": "POST",
-        "path": "/api/session",
+        "path": "/api/session/change",
         "operation": "session.change",
-        "route": "POST /api/session",
+        "route": "POST /api/session/change",
         "body": {
           "kind": "json",
           "value": {
@@ -6107,7 +6107,7 @@
         {
           "request": {
             "method": "POST",
-            "path": "/api/session",
+            "path": "/api/session/change",
             "headers": {
               "Accept": "application/json",
               "Content-Type": "application/json",
@@ -6139,7 +6139,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -6240,7 +6240,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -6283,9 +6283,9 @@
       "name": "a sign-out names the empty hint",
       "spec": {
         "method": "POST",
-        "path": "/api/session",
+        "path": "/api/session/change",
         "operation": "session.change",
-        "route": "POST /api/session",
+        "route": "POST /api/session/change",
         "body": {
           "kind": "json",
           "value": {
@@ -6311,7 +6311,7 @@
         {
           "request": {
             "method": "POST",
-            "path": "/api/session",
+            "path": "/api/session/change",
             "headers": {
               "Accept": "application/json",
               "Content-Type": "application/json",
@@ -6343,9 +6343,9 @@
       "name": "a sign-in whose body fails to decode still names its hint",
       "spec": {
         "method": "POST",
-        "path": "/api/session",
+        "path": "/api/session/change",
         "operation": "session.change",
-        "route": "POST /api/session",
+        "route": "POST /api/session/change",
         "body": {
           "kind": "json",
           "value": {
@@ -6371,7 +6371,7 @@
         {
           "request": {
             "method": "POST",
-            "path": "/api/session",
+            "path": "/api/session/change",
             "headers": {
               "Accept": "application/json",
               "Content-Type": "application/json",
@@ -6489,7 +6489,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -6536,7 +6536,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {

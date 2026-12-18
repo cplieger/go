@@ -7,10 +7,10 @@ import (
 )
 
 const headRecordingMain = `import { clientRequest, recorded, respondWith, useWire, wireChanges } from "./api-client.js";
-import { WIRE_VERSION, notesReadEndpoint } from "./client.gen.js";
+import { WIRE_VERSION, notesGetEndpoint } from "./client.gen.js";
 
 const other = "fedcba9876543210";
-const get = notesReadEndpoint.request({ id: "n1" });
+const get = notesGetEndpoint.request({ id: "n1" });
 if (get === undefined) {
   throw new Error("request() refused n1");
 }
@@ -22,10 +22,10 @@ console.log(JSON.stringify({ ok: r.ok, status: r.status, method: recorded[0]?.me
 `
 
 const headFetchMain = `import { clientRequest, useFetch, wireChanges } from "./fetch-client.js";
-import { notesReadEndpoint } from "./client.gen.js";
+import { notesGetEndpoint } from "./client.gen.js";
 
 const other = "fedcba9876543210";
-const get = notesReadEndpoint.request({ id: "n1" });
+const get = notesGetEndpoint.request({ id: "n1" });
 if (get === undefined) {
   throw new Error("request() refused n1");
 }

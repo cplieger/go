@@ -183,7 +183,7 @@ func TestAMarkFromInFrontOfTheAPIIsDropped(t *testing.T) {
 		w.Header().Set("Httpwire-Refusal", "1")
 		api.ServeHTTP(w, r)
 	})
-	front.ServeHTTP(rec, request(http.MethodPost, "/api/archive", "", "Cookie", "sid=s1"))
+	front.ServeHTTP(rec, request(http.MethodPost, "/api/archive/export", "", "Cookie", "sid=s1"))
 	want := []refusalCall{{row: "archive.export", code: codeNotOwned, message: "another caller started the job", kind: httpwire.ShapeSession}}
 	if rec.Code != http.StatusForbidden || !slices.EqualFunc(*calls, want, equalCall) || rec.Result().Header["Httpwire-Refusal"] != nil {
 		t.Errorf("answered %d %q with %q; Refused saw %+v, want 403, %+v and no mark", rec.Code, rec.Body, rec.Result().Header, *calls, want)
@@ -207,7 +207,7 @@ func TestAMarkFromInFrontIsGoneBeforeAPanic(t *testing.T) {
 		}()
 		api.ServeHTTP(w, r)
 	})
-	front.ServeHTTP(rec, request(http.MethodPost, "/api/archive", "", "Cookie", "sid=s1"))
+	front.ServeHTTP(rec, request(http.MethodPost, "/api/archive/export", "", "Cookie", "sid=s1"))
 	if marked || rec.Code != http.StatusInternalServerError || rec.Result().Header["Httpwire-Refusal"] != nil {
 		t.Errorf("the guard saw a mark: %v; answered %d with %q, want no mark at the guard, then 500 and no mark", marked, rec.Code, rec.Result().Header)
 	}
@@ -226,7 +226,7 @@ func TestAMarkSetBeforeTheRowIsDropped(t *testing.T) {
 		catalog.WriteError(w, r, &httpwire.Error{Code: codeNotOwned, Message: "another caller started the job"})
 		return nil
 	})
-	c.mustBuild(t).ServeHTTP(rec, request(http.MethodPost, "/api/archive", "", "Cookie", "sid=s1"))
+	c.mustBuild(t).ServeHTTP(rec, request(http.MethodPost, "/api/archive/export", "", "Cookie", "sid=s1"))
 	want := []refusalCall{{row: "archive.export", code: codeNotOwned, message: "another caller started the job", kind: httpwire.ShapeSession}}
 	if rec.Code != http.StatusForbidden || !slices.EqualFunc(*calls, want, equalCall) || rec.Result().Header["Httpwire-Refusal"] != nil {
 		t.Errorf("answered %d %q with %q; Refused saw %+v, want 403, %+v and no mark", rec.Code, rec.Body, rec.Result().Header, *calls, want)
@@ -245,7 +245,7 @@ func TestALateRefusalUnderAnotherSpellingAborts(t *testing.T) {
 		c.WriteError(lowerBodyWriter{w: w, h: http.Header{}}, r, &httpwire.Error{Code: "not_found", Message: "gone"})
 	})
 	srv, cl := serveOver(t, api)
-	if status, body, err := post(t, cl, srv.URL+"/api/archive"); status != http.StatusOK || string(body) != "PK" || err == nil {
+	if status, body, err := post(t, cl, srv.URL+"/api/archive/export"); status != http.StatusOK || string(body) != "PK" || err == nil {
 		t.Errorf("a client read %d %q, %v, want 200 PK cut short", status, body, err)
 	}
 }
@@ -261,7 +261,7 @@ func TestADiscardedRefusalLeavesNoMark(t *testing.T) {
 		c.WriteError(lowerHeaderWriter{w: w, h: http.Header{}}, r, &httpwire.Error{Code: "not_found", Message: "gone"})
 	})
 	srv, cl := serveOver(t, http.TimeoutHandler(api, time.Minute, "timed out"))
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/api/archive", http.NoBody)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/api/archive/export", http.NoBody)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -290,7 +290,7 @@ func TestTheHeldLastByteCarriesNoMark(t *testing.T) {
 		return nil
 	})
 	front := &boundaryFront{sentWatch: rec}
-	c.mustBuild(t).ServeHTTP(front, request(http.MethodPost, "/api/archive", "", "Cookie", "sid=s1"))
+	c.mustBuild(t).ServeHTTP(front, request(http.MethodPost, "/api/archive/export", "", "Cookie", "sid=s1"))
 	if rec.Code != http.StatusOK || rec.Body.String() != "PK" || len(*calls) != 0 || len(front.marked) > 0 {
 		t.Errorf("answered %d %q, Refused saw %+v, the mark at %v; want 200 PK, no call and no mark", rec.Code, rec.Body, *calls, front.marked)
 	}
@@ -314,7 +314,7 @@ func TestAMarkSetAfterTheEntryIsGoneAfterAPanic(t *testing.T) {
 		}()
 		api.ServeHTTP(w, r)
 	})
-	front.ServeHTTP(rec, request(http.MethodPost, "/api/archive", "", "Cookie", "sid=s1"))
+	front.ServeHTTP(rec, request(http.MethodPost, "/api/archive/export", "", "Cookie", "sid=s1"))
 	if rec.Code != http.StatusInternalServerError || rec.Result().Header["Httpwire-Refusal"] != nil {
 		t.Errorf("answered %d with %q, want 500 and no mark", rec.Code, rec.Result().Header)
 	}
@@ -436,7 +436,7 @@ func TestEveryBoundaryMeetsTheMarksRule(t *testing.T) {
 							aborted = true
 						}
 					}()
-					api.ServeHTTP(front, request(http.MethodPost, "/api/archive", "", "Cookie", "sid=s1"))
+					api.ServeHTTP(front, request(http.MethodPost, "/api/archive/export", "", "Cookie", "sid=s1"))
 					return false
 				}()
 				front.note("the end")
@@ -700,7 +700,7 @@ func TestAStatusWithNoMarkIsNoRefusal(t *testing.T) {
 				_, _ = w.Write([]byte("!"))
 			})
 			srv, cl := serveOver(t, api)
-			if status, body, err := post(t, cl, srv.URL+"/api/archive"); err != nil || status != http.StatusOK || string(body) != "PK!" {
+			if status, body, err := post(t, cl, srv.URL+"/api/archive/export"); err != nil || status != http.StatusOK || string(body) != "PK!" {
 				t.Errorf("a client read %d %q, %v, want 200 PK!", status, body, err)
 			}
 		})

@@ -20,7 +20,7 @@ import (
 // exportWrite is a POST to the fixture's archive.export row, which answers
 // 200 when its handler runs.
 func exportWrite(header ...string) *http.Request {
-	return request(http.MethodPost, "/api/archive", "", header...)
+	return request(http.MethodPost, "/api/archive/export", "", header...)
 }
 
 // The schemes each case's table holds in place of the fixture's session
@@ -93,7 +93,7 @@ func TestCredentialNames(t *testing.T) {
 		tc := newCase(t)
 		acceptKey(t, tc)
 		tc.tb.Schemes = append(tc.tb.Schemes, httpwire.Scheme{Name: "device", Kind: httpwire.SchemeAPIKeyCookie, Param: "dev"})
-		row(tc.tb, "jobs.get").Access.Schemes = []string{"session", "key", "device"}
+		row(tc.tb, "job.get").Access.Schemes = []string{"session", "key", "device"}
 		want := httpserver.CredentialNames{Cookies: []string{"sid", "dev"}}
 		if got := tc.tb.CredentialNames(); !reflect.DeepEqual(got, want) {
 			t.Errorf("CredentialNames %+v, want %+v", got, want)

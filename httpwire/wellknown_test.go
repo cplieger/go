@@ -27,12 +27,12 @@ func wellKnownRow(name, method, path string) httpwire.Endpoint {
 // passkeyAdapter serves one row under /.well-known/, as access's adapter
 // serves passkey-endpoints.
 func passkeyAdapter() *httpwire.Adapter {
-	ep := wellKnownRow("access.passkeys", http.MethodGet, "/.well-known/passkey-endpoints")
+	ep := wellKnownRow("access.passkey_endpoints", http.MethodGet, "/.well-known/passkey-endpoints")
 	ep.Adapter = "accesshttp"
 	return &httpwire.Adapter{
 		Name: "accesshttp", Endpoints: []httpwire.Endpoint{ep},
 		Areas: []httpwire.Area{{Name: "access", Description: "Sign-in."}},
-		Bindings: []httpwire.Binding{bindHandler("access.passkeys", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		Bindings: []httpwire.Binding{bindHandler("access.passkey_endpoints", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, "{}")
 		}))},
@@ -83,14 +83,14 @@ func TestWellKnownRows(t *testing.T) {
 	tb := documentTable("/api")
 	tb.Endpoints = append(tb.Endpoints,
 		wellKnownRow("meta.change_password", http.MethodGet, "/.well-known/change-password"),
-		wellKnownRow("meta.any", http.MethodGet, "/{a}/{b}"))
+		wellKnownRow("meta.get", http.MethodGet, "/{a}/{b}"))
 	tb.Endpoints[len(tb.Endpoints)-1].Params = paramsType
 	bs := append(documentBindings(),
 		bindHandler("meta.change_password", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, "{}")
 		})),
-		bindHandler("meta.any", http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})))
+		bindHandler("meta.get", http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})))
 	api, err := httpwire.New(described(tb), bs, httpwire.WithSchema(documentDoc("/api")))
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -127,36 +127,36 @@ func TestWellKnownRows(t *testing.T) {
 		},
 		"one suffix twice": {
 			edit: func(tb *httpwire.Table) {
-				tb.Endpoints = append(tb.Endpoints, wellKnownRow("meta.change_password_post", http.MethodPost, "/.well-known/change-password"))
+				tb.Endpoints = append(tb.Endpoints, wellKnownRow("account.change_password", http.MethodPost, "/.well-known/change-password"))
 			},
-			want: []string{`row "meta.change_password" and row "meta.change_password_post" declare one /.well-known/ suffix: a table declares each once`},
+			want: []string{`row "meta.change_password" and row "account.change_password" declare one /.well-known/ suffix: a table declares each once`},
 		},
 		"one suffix in two spellings": {
 			edit: func(tb *httpwire.Table) {
-				tb.Endpoints = append(tb.Endpoints, wellKnownRow("meta.change_password_post", http.MethodPost, "/.well-known/change%2Dpassword"))
+				tb.Endpoints = append(tb.Endpoints, wellKnownRow("account.change_password", http.MethodPost, "/.well-known/change%2Dpassword"))
 			},
-			want: []string{`row "meta.change_password" and row "meta.change_password_post" declare one /.well-known/ suffix`},
+			want: []string{`row "meta.change_password" and row "account.change_password" declare one /.well-known/ suffix`},
 		},
 		"one suffix through an encoded root": {
 			edit: func(tb *httpwire.Table) {
 				tb.Prefix = ""
-				tb.Endpoints = append(tb.Endpoints, wellKnownRow("meta.change_password_post", http.MethodPost, "/%2Ewell-known/change-password"))
+				tb.Endpoints = append(tb.Endpoints, wellKnownRow("account.change_password", http.MethodPost, "/%2Ewell-known/change-password"))
 			},
-			want: []string{`row "meta.change_password_post": Path segment 1 decodes to ".well-known"`},
+			want: []string{`row "account.change_password": Path segment 1 decodes to ".well-known"`},
 		},
 		"one suffix through the Prefix": {
 			edit: func(tb *httpwire.Table) {
 				tb.Prefix = "/.well-known"
-				tb.Endpoints = append(tb.Endpoints, wellKnownRow("meta.change_password_post", http.MethodPost, "/change-password"))
+				tb.Endpoints = append(tb.Endpoints, wellKnownRow("account.change_password", http.MethodPost, "/change-password"))
 			},
 			want: []string{`Prefix segment 1 is ".well-known" once decoded`},
 		},
 		"an app row and an adapter's": {
 			edit: func(tb *httpwire.Table) {
-				tb.Endpoints = append(tb.Endpoints, wellKnownRow("access.passkeys_app", http.MethodPost, "/.well-known/passkey-endpoints"))
-				tb.Adapters = []httpwire.AdapterUse{{Adapter: passkeyAdapter(), Mount: []string{"access.passkeys"}}}
+				tb.Endpoints = append(tb.Endpoints, wellKnownRow("meta.passkey_endpoints", http.MethodPost, "/.well-known/passkey-endpoints"))
+				tb.Adapters = []httpwire.AdapterUse{{Adapter: passkeyAdapter(), Mount: []string{"access.passkey_endpoints"}}}
 			},
-			want: []string{`row "access.passkeys_app"`, `row "access.passkeys" (adapter "accesshttp")`, "declare one /.well-known/ suffix"},
+			want: []string{`row "meta.passkey_endpoints"`, `row "access.passkey_endpoints" (adapter "accesshttp")`, "declare one /.well-known/ suffix"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -178,14 +178,14 @@ func TestWellKnownRows(t *testing.T) {
 // suffixes are keyed.
 func TestWellKnownKeysOnlyLiteralSuffixes(t *testing.T) {
 	tb := documentTable("/api")
-	wild := wellKnownRow("meta.wild", http.MethodGet, "/.well-known/{a}")
+	wild := wellKnownRow("meta.get", http.MethodGet, "/.well-known/{a}")
 	wild.Params = paramsType
-	tb.Endpoints = append(tb.Endpoints, wild, wellKnownRow("meta.literal", http.MethodPost, "/.well-known/%7Ba%7D"))
+	tb.Endpoints = append(tb.Endpoints, wild, wellKnownRow("meta.cancel", http.MethodPost, "/.well-known/%7Ba%7D"))
 	_, err := httpwire.Derive(described(tb), nil)
-	if err == nil || !strings.Contains(err.Error(), `row "meta.wild": Path is under /.well-known/, so it is /.well-known/ then one literal suffix segment`) {
+	if err == nil || !strings.Contains(err.Error(), `row "meta.get": Path is under /.well-known/, so it is /.well-known/ then one literal suffix segment`) {
 		t.Fatalf("Derive = %v, want the wildcard suffix refused", err)
 	}
-	if strings.Contains(err.Error(), "meta.literal") || strings.Contains(err.Error(), "declare one") {
+	if strings.Contains(err.Error(), "meta.cancel") || strings.Contains(err.Error(), "declare one") {
 		t.Errorf("Derive = %v, want no refusal of the literal row and no duplicate", err)
 	}
 }
@@ -195,7 +195,7 @@ func TestWellKnownKeysOnlyLiteralSuffixes(t *testing.T) {
 // /.well-known/ and is accepted beside a /.well-known/ row.
 func TestWellKnownBesideARootWildcard(t *testing.T) {
 	tb := documentTable("")
-	any := wellKnownRow("meta.any", http.MethodPost, "/{a}")
+	any := wellKnownRow("meta.cancel", http.MethodPost, "/{a}")
 	any.Params = reflect.TypeFor[struct {
 		A userName `json:"a"`
 	}]()

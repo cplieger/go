@@ -16,10 +16,10 @@ import (
 // last the spec path of a literal "%2F" argument and the specs of a "/" and
 // a "\" one.
 // It follows a per-transport prelude defining sends().
-const routeMain = `import { ENDPOINTS, filesGetEndpoint, notesListEndpoint, notesReadEndpoint, sessionSignInEndpoint } from "./client.gen.ts";
+const routeMain = `import { ENDPOINTS, filesGetEndpoint, notesListEndpoint, notesGetEndpoint, sessionSignInEndpoint } from "./client.gen.ts";
 
 const args: Record<string, unknown> = {
-  "notes.read": { id: "n1" }, "notes.save": { id: "n1", body: { text: "t" }, ifMatch: "0123456789abcdef.1" }, "notes.delete": { id: "n1" },
+  "notes.get": { id: "n1" }, "notes.save": { id: "n1", body: { text: "t" }, ifMatch: "0123456789abcdef.1" }, "notes.delete": { id: "n1" },
   "notes.list": { limit: 2 }, "covers.get": { id: "c1" }, "files.get": { name: "a.txt" },
   "jobs.start": { body: { kind: "x" } }, "jobs.import": { body: { kind: "x" } }, "notes.import": { body: { text: "t" } },
   "users.register": { body: { name: "n" } }, "session.sign_in": { body: { name: "n" } },
@@ -28,17 +28,17 @@ type Requester = { request(a: unknown): { readonly route: string } | undefined }
 const endpoints = ENDPOINTS as unknown as Record<string, Requester>;
 console.log(JSON.stringify(Object.fromEntries(Object.keys(endpoints).map((n) => [n, endpoints[n]!.request(args[n] ?? {})?.route ?? null]))));
 
-const read = notesReadEndpoint.request({ id: "n1" })!;
+const read = notesGetEndpoint.request({ id: "n1" })!;
 const file = filesGetEndpoint.request({ name: "a.txt" })!;
 const signIn = sessionSignInEndpoint.request({ body: { name: "n" } })!;
 const cases: [string, Parameters<typeof clientRequest>[0]][] = [
   ["a read", read],
   ["a query", notesListEndpoint.request({ limit: 2 })!],
-  ["a literal %2F in an argument", notesReadEndpoint.request({ id: "a%2Fb" })!],
+  ["a literal %2F in an argument", notesGetEndpoint.request({ id: "a%2Fb" })!],
   ["a write", signIn],
   ["the HEAD of a GET row", { ...read, method: "HEAD", answers: { 200: { body: "none" } } }],
-  ["a slash in an argument", notesReadEndpoint.request({ id: "a/b" })],
-  ["a backslash in an argument", notesReadEndpoint.request({ id: "a\\b" })],
+  ["a slash in an argument", notesGetEndpoint.request({ id: "a/b" })],
+  ["a backslash in an argument", notesGetEndpoint.request({ id: "a\\b" })],
   ["a dot-segment path", { ...read, path: "/api/notes/x/../../files/a.txt" }],
   ["an encoded dot-segment path", { ...read, path: "/api/notes/%2E%2e/files/a.txt" }],
   ["another row's route", { ...file, route: read.route }],
@@ -59,9 +59,9 @@ for (const [name, spec] of cases) {
 }
 console.log(sends() - before);
 console.log(JSON.stringify([
-  notesReadEndpoint.request({ id: "a%2Fb" })?.path ?? null,
-  notesReadEndpoint.request({ id: "a/b" }) ?? null,
-  notesReadEndpoint.request({ id: "a\\b" }) ?? null,
+  notesGetEndpoint.request({ id: "a%2Fb" })?.path ?? null,
+  notesGetEndpoint.request({ id: "a/b" }) ?? null,
+  notesGetEndpoint.request({ id: "a\\b" }) ?? null,
 ]));
 `
 

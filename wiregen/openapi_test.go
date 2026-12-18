@@ -32,25 +32,25 @@ func fullReg(t testing.TB, extra ...httpwire.Endpoint) *testRegistry {
 	tick := []httpwire.Event{{Name: "tick", Data: typ[openapi.Tick]()}}
 	rows := []httpwire.Endpoint{
 		{
-			Name: "get.item", Method: "GET", Path: "/api/items/{id}", Params: params, Response: typ[openapi.Detail](),
+			Name: "items.get", Method: "GET", Path: "/api/items/{id}", Params: params, Response: typ[openapi.Detail](),
 			Summary: "Read an item.", Description: "The whole row.",
 			Access: httpwire.Access{Class: httpwire.Scoped, Scope: "items_read", Schemes: []string{table.SchemeSession, table.SchemeKey}},
 			Codes:  []errcode.Code{"item_unknown", "removed"},
 		},
 		{Name: "list.items", Method: "GET", Path: "/api/items", Query: typ[openapi.ListQuery](), Response: typ[[]openapi.Item]()},
 		{
-			Name: "create.item", Method: "POST", Path: "/api/items", Request: typ[openapi.Create](), Status: 202, Response: typ[openapi.Item](),
+			Name: "create.item", Method: "POST", Path: "/api/create/item", Request: typ[openapi.Create](), Status: 202, Response: typ[openapi.Item](),
 		},
 		{Name: "items.delete", Method: "DELETE", Path: "/api/items/{id}", Params: params},
-		{Name: "items.retime", Method: "POST", Path: "/api/items/{id}/timing", Params: params, Request: typ[openapi.Retime](), Response: typ[openapi.Stamped]()},
+		{Name: "items.retime", Method: "POST", Path: "/api/items/{id}/retime", Params: params, Request: typ[openapi.Retime](), Response: typ[openapi.Stamped]()},
 		{Name: "items.poster", Method: "GET", Path: "/api/items/{id}/poster", Kind: httpwire.Raw, Params: params, ContentTypes: []string{"image/jpeg"}},
 		{Name: "events.stream", Method: "GET", Path: "/api/events", Kind: httpwire.Stream, Events: tick},
-		{Name: "sign.in", Method: "GET", Path: "/api/sign-in", Kind: httpwire.Redirect, Status: 303},
+		{Name: "session.sign_in", Method: "GET", Path: "/api/sign-in", Kind: httpwire.Redirect, Status: 303},
 		{
 			Name: "users.register", Method: "POST", Path: "/api/register", Status: 201, Response: typ[openapi.Item](),
 			Successes: []httpwire.Success{{Status: 200, Response: typ[openapi.Item]()}},
 		},
-		{Name: "wait.tick", Method: "POST", Path: "/api/tick/wait", Response: typ[openapi.Tick](), Successes: []httpwire.Success{{Status: 204}}},
+		{Name: "tick.wait", Method: "POST", Path: "/api/tick/wait", Response: typ[openapi.Tick](), Successes: []httpwire.Success{{Status: 204}}},
 		{
 			Name: "items.batch", Method: "POST", Path: "/api/batch", Response: typ[[]openapi.Item](),
 			Successes: []httpwire.Success{{Status: 202, Response: typ[[]openapi.Item]()}},
@@ -60,8 +60,8 @@ func fullReg(t testing.TB, extra ...httpwire.Endpoint) *testRegistry {
 			Successes: []httpwire.Success{{Status: 204}},
 		},
 		{Name: "events.feed", Method: "GET", Path: "/api/feed", Kind: httpwire.Stream, Events: tick, Successes: []httpwire.Success{{Status: 204}}},
-		{Name: "sign.out", Method: "GET", Path: "/api/sign-out", Kind: httpwire.Redirect, Status: 303, Successes: []httpwire.Success{{Status: 307}}},
-		{Name: "ping.send", Method: "POST", Path: "/api/ping", Successes: []httpwire.Success{{Status: 200, Response: typ[openapi.Item]()}}},
+		{Name: "session.sign_out", Method: "GET", Path: "/api/sign-out", Kind: httpwire.Redirect, Status: 303, Successes: []httpwire.Success{{Status: 307}}},
+		{Name: "ping.send", Method: "POST", Path: "/api/ping/send", Successes: []httpwire.Success{{Status: 200, Response: typ[openapi.Item]()}}},
 	}
 	r := newEndpointRegistry(t, append(rows, extra...)...)
 	r.Types = []wiregen.Type{
@@ -383,11 +383,11 @@ func TestOpenAPIOperations(t *testing.T) {
 	for _, tc := range []struct {
 		name, method, path, key, want string
 	}{
-		{"path and header parameters", "post", "/api/items/{id}/timing", "parameters", `[{"in":"path","name":"id","required":true,"schema":{"maximum":9007199254740991,"minimum":-9007199254740991,"type":"integer"}},{"in":"header","name":"Wire-Version","required":false,"schema":{"maxLength":16,"minLength":16,"pattern":"^[\\x20-\\x7E]*$","type":"string"}},{"description":"The account the request was built for, as an RFC 9651 String: the Account-Hint of the answer the screen was built from, \"\" signed out. Required on a write by a signed-in session; a write with no principal may omit it. A request authenticated by anything but a session must omit it. A malformed value, or one naming another account, is refused account_mismatch.","in":"header","name":"Account-Expect","required":false,"schema":{"minLength":2,"pattern":"^[\\x20-\\x7E]*$","type":"string"}}]`},
+		{"path and header parameters", "post", "/api/items/{id}/retime", "parameters", `[{"in":"path","name":"id","required":true,"schema":{"maximum":9007199254740991,"minimum":-9007199254740991,"type":"integer"}},{"in":"header","name":"Wire-Version","required":false,"schema":{"maxLength":16,"minLength":16,"pattern":"^[\\x20-\\x7E]*$","type":"string"}},{"description":"The account the request was built for, as an RFC 9651 String: the Account-Hint of the answer the screen was built from, \"\" signed out. Required on a write by a signed-in session; a write with no principal may omit it. A request authenticated by anything but a session must omit it. A malformed value, or one naming another account, is refused account_mismatch.","in":"header","name":"Account-Expect","required":false,"schema":{"minLength":2,"pattern":"^[\\x20-\\x7E]*$","type":"string"}}]`},
 		{"query parameters", "get", "/api/items", "parameters", `[{"in":"query","name":"limit","required":false,"schema":{"maximum":500,"minimum":1,"type":"integer"}},{"in":"query","name":"cursor","required":true,"schema":{"maxLength":64,"type":"string","x-max-bytes":64}}]`},
 		{"path parameter", "get", "/api/items/{id}", "parameters", `[{"in":"path","name":"id","required":true,"schema":{"maximum":9007199254740991,"minimum":-9007199254740991,"type":"integer"}}]`},
-		{"request body", "post", "/api/items", "requestBody", `{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Create"}}},"required":true}`},
-		{"declared success status", "post", "/api/items", "responses", `{"202":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Item"}}},"description":"Accepted",` + statusHeadersJSON + `}}`},
+		{"request body", "post", "/api/create/item", "requestBody", `{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Create"}}},"required":true}`},
+		{"declared success status", "post", "/api/create/item", "responses", `{"202":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Item"}}},"description":"Accepted",` + statusHeadersJSON + `}}`},
 		{"array response", "get", "/api/items", "responses", `{"200":{"content":{"application/json":{"schema":{"items":{"$ref":"#/components/schemas/Item"},"type":["array","null"]}}},"description":"OK",` + statusHeadersJSON + `}}`},
 		{"no body is 204", "delete", "/api/items/{id}", "responses", `{"204":{"description":"No Content",` + statusHeadersJSON + `}}`},
 		{"raw", "get", "/api/items/{id}/poster", "responses", `{"200":{"content":{"image/jpeg":{}},"description":"OK"}}`},
@@ -399,9 +399,9 @@ func TestOpenAPIOperations(t *testing.T) {
 		{"a raw later success", "get", "/api/items/{id}/thumb", "responses", `{"200":{"content":{"image/png":{}},"description":"OK"},"204":{"description":"No Content"}}`},
 		{"an event-stream later success", "get", "/api/feed", "responses", `{"200":{"content":{"text/event-stream":{"schema":{"type":"string"},"x-events":{"tick":{"$ref":"#/components/schemas/Tick"}}}},"description":"OK"},"204":{"description":"No Content"}}`},
 		{"a redirect later success", "get", "/api/sign-out", "responses", `{"303":{"description":"See Other","headers":{"Location":{"required":true,"schema":{"format":"uri-reference","type":"string"}}}},"307":{"description":"Temporary Redirect","headers":{"Location":{"required":true,"schema":{"format":"uri-reference","type":"string"}}}}}`},
-		{"a bodiless primary with a later body", "post", "/api/ping", "responses", `{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Item"}}},"description":"OK",` + statusHeadersJSON + `},"204":{"description":"No Content",` + statusHeadersJSON + `}}`},
+		{"a bodiless primary with a later body", "post", "/api/ping/send", "responses", `{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Item"}}},"description":"OK",` + statusHeadersJSON + `},"204":{"description":"No Content",` + statusHeadersJSON + `}}`},
 		{"summary", "get", "/api/items/{id}", "summary", `"Read an item."`},
-		{"operation id", "get", "/api/items/{id}", "operationId", `"get.item"`},
+		{"operation id", "get", "/api/items/{id}", "operationId", `"items.get"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			v := operation(t, doc, tc.method, tc.path)[tc.key]
@@ -530,7 +530,7 @@ func TestGenerateAtomicPass(t *testing.T) {
 // parameters-only type.
 func TestOpenAPIRefsResolve(t *testing.T) {
 	probe := fullReg(t, httpwire.Endpoint{
-		Name: "put.inner", Method: "POST", Path: "/api/inner/{id}", Params: typ[openapi.ItemParams](), Request: typ[openapi.Inner](), Response: typ[openapi.Item](),
+		Name: "put.inner", Method: "POST", Path: "/api/inner/{id}/inner", Params: typ[openapi.ItemParams](), Request: typ[openapi.Inner](), Response: typ[openapi.Item](),
 	})
 	probe.Types = append(probe.Types, wiregen.TypeRef[openapi.Wrapper]())
 	for name, r := range map[string]*testRegistry{"full": fullReg(t), "unreached": probe} {
@@ -627,7 +627,7 @@ func TestClosedObjects(t *testing.T) {
 		t.Fatalf("New: %v", err)
 	}
 	for _, c := range bodies {
-		req := httptest.NewRequest(http.MethodPost, "/api/users", strings.NewReader(c.body))
+		req := httptest.NewRequest(http.MethodPost, "/api/users/register", strings.NewReader(c.body))
 		req = req.WithContext(httpserver.WithTestAuthorityCovering(req.Context(), "example.com", httpserver.CredentialNames{EveryWrite: true}))
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
@@ -648,7 +648,7 @@ func adapterTable(t *testing.T) *httpwire.Table {
 			Name:  "toasthttp",
 			Specs: map[errcode.Code]httpwire.Spec{"toast_gone": {Status: http.StatusNotFound, Remediation: "Read the toasts again."}},
 			Endpoints: []httpwire.Endpoint{{
-				Name: "toasts.mark_seen", Method: http.MethodPost, Path: "/toasts/seen", Summary: "Mark seen", Description: "Marks the toasts seen.",
+				Name: "toasts.mark_seen", Method: http.MethodPost, Path: "/toasts/mark-seen", Summary: "Mark seen", Description: "Marks the toasts seen.",
 				Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{table.SchemeSession}}, Codes: []errcode.Code{"toast_gone"}, Adapter: "toasthttp",
 			}},
 			Bindings: []httpwire.Binding{httpwire.BindProducer("toasts.mark_seen", func(http.ResponseWriter, *http.Request) error { return nil })},
@@ -753,7 +753,7 @@ func TestDocumentConcepts(t *testing.T) {
 		ids  []string
 	}{
 		{"the fixture table", derivedTable(t), nil},
-		{"one plain row", derive(t, rowsTable(t, get("items.read", "/items"))), []string{"envelope", "wire-version", "request-id", "transport", "client-answers"}},
+		{"one plain row", derive(t, rowsTable(t, get("items.get", "/items"))), []string{"envelope", "wire-version", "request-id", "transport", "client-answers"}},
 		{"a row of each feature", every, []string{
 			"envelope", "wire-version", "request-id", "accounts", "bodies", "paging", "idempotency",
 			"if-match", "conditional", "streams", "transport", "client-answers",
@@ -807,15 +807,15 @@ func TestDocumentProseSubset(t *testing.T) {
 	}{
 		{"info", "OpenAPIInfo Description", func(r *testRegistry) { r.OpenAPI.Description = bare }},
 		{"area", "area items Description", func(r *testRegistry) {
-			r.Table = derive(t, rowsTable(t, get("items.read", "/items")))
+			r.Table = derive(t, rowsTable(t, get("items.get", "/items")))
 			r.Table.Areas[0].Description = bare
 		}},
-		{"row", "row items.read Description", func(r *testRegistry) {
-			r.Table = derive(t, rowsTable(t, httpwire.Endpoint{Name: "items.read", Method: http.MethodGet, Path: "/items", Description: "# Detail\n\nA heading in a row."}))
+		{"row", "row items.get Description", func(r *testRegistry) {
+			r.Table = derive(t, rowsTable(t, httpwire.Endpoint{Name: "items.get", Method: http.MethodGet, Path: "/items", Description: "# Detail\n\nA heading in a row."}))
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			r := tableRegistry(t, derive(t, rowsTable(t, get("items.read", "/items"))))
+			r := tableRegistry(t, derive(t, rowsTable(t, get("items.get", "/items"))))
 			c.edit(r)
 			err := generateErr(t, r)
 			if err == nil || !strings.Contains(err.Error(), "wiregen: "+c.field+", line 1 column ") {

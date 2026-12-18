@@ -70,12 +70,12 @@ func tableExports(t *testing.T, d *httpwire.Table) (clientExports, []byte, strin
 }
 
 // withSecondSource adds an unlogged source with its own kind, which
-// notes.read serves beside notes.
+// notes.get serves beside notes.
 func withSecondSource(tbl *httpwire.Table) {
 	tbl.Sources = append(tbl.Sources, httpwire.FeedSource{Name: "cache"})
 	tbl.Kinds = append(tbl.Kinds, httpwire.FeedKind{Name: "jobs", Source: "cache"})
 	for i := range tbl.Endpoints {
-		if tbl.Endpoints[i].Name == "notes.read" {
+		if tbl.Endpoints[i].Name == "notes.get" {
 			tbl.Endpoints[i].Changes = []string{"notes", "jobs"}
 		}
 	}
@@ -158,7 +158,7 @@ func TestFeedVersionConstant(t *testing.T) {
 		t.Errorf("FEED_VERSION = %d (exported: %v), want feedwire.Version %d", got.FeedVersion, slices.Contains(got.Names, "FEED_VERSION"), feedwire.Version)
 	}
 	t.Run("a Feed row of another name", func(t *testing.T) {
-		got, _, _ := tableExports(t, derivedTable(t, renameRow("events.stream", "changes.watch")))
+		got, _, _ := tableExports(t, derivedTable(t, renameRow("events.stream", "changes.stream")))
 		if !slices.Contains(got.Names, "FEED_VERSION") || got.FeedVersion != feedwire.Version {
 			t.Errorf("FEED_VERSION = %d (exported: %v), want feedwire.Version %d", got.FeedVersion, slices.Contains(got.Names, "FEED_VERSION"), feedwire.Version)
 		}
@@ -184,7 +184,7 @@ func TestChangesSorted(t *testing.T) {
 	if forward != reversed {
 		t.Errorf("reversing the table's rows changed the client:\n%s\nreversed:\n%s", changesBlock(forward), changesBlock(reversed))
 	}
-	if got, want := changesBlock(forward), "  \"notes.list\": [\"notes\"],\n  \"notes.read\": [\"notes\", \"jobs\"],\n"; got != want {
+	if got, want := changesBlock(forward), "  \"notes.get\": [\"notes\", \"jobs\"],\n  \"notes.list\": [\"notes\"],\n"; got != want {
 		t.Errorf("CHANGES =\n%s\nwant\n%s", got, want)
 	}
 }

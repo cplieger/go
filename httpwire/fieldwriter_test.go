@@ -22,17 +22,17 @@ func fieldSpecs() map[errcode.Code]httpwire.Spec {
 	}
 }
 
-// fieldAPI binds jobs.get, whose union holds both fieldSpecs codes, to
+// fieldAPI binds job.get, whose union holds both fieldSpecs codes, to
 // answer settings_invalid with fields.
 func fieldAPI(t *testing.T, fields []errcode.Field) (*httpwire.API, *logSink) {
 	t.Helper()
 	c := newCase(t)
 	c.tb.Catalog = fixtureCatalog(t, fieldSpecs())
-	ep := row(c.tb, "jobs.get")
+	ep := row(c.tb, "job.get")
 	ep.Codes = append(ep.Codes, "settings_invalid", "auth_username_taken")
 	sink := &logSink{}
 	c.opts["logger"] = httpwire.WithLogger(slog.New(sink))
-	c.binds["jobs.get"] = httpwire.Bind("jobs.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
+	c.binds["job.get"] = httpwire.Bind("job.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
 		return job{}, &httpwire.Error{Code: "settings_invalid", Fields: fields}
 	})
 	return c.mustBuild(t), sink
@@ -86,19 +86,19 @@ func TestWriterFields(t *testing.T) {
 		},
 		"a path out of errcode's grammar": {
 			fields:  []errcode.Field{{Path: "user-name", Code: errcode.FieldRequired}},
-			problem: []string{"breaks errcode's rules", "row=jobs.get", "code=settings_invalid", "field=0", "problem=invalid"},
+			problem: []string{"breaks errcode's rules", "row=job.get", "code=settings_invalid", "field=0", "problem=invalid"},
 		},
 		"a path over 4096 bytes": {
 			fields:  []errcode.Field{{Path: "theme", Code: errcode.FieldRequired}, {Path: long, Code: errcode.FieldRequired}},
-			problem: []string{"breaks errcode's rules", "row=jobs.get", "field=1", "problem=path over 4096 bytes"},
+			problem: []string{"breaks errcode's rules", "row=job.get", "field=1", "problem=path over 4096 bytes"},
 		},
 		"a range on another code": {
 			fields:  []errcode.Field{{Path: "theme", Code: errcode.FieldRequired, Range: &errcode.Range{Of: errcode.RangeValue}}},
-			problem: []string{"breaks errcode's rules", "row=jobs.get", "field=0", "problem=invalid"},
+			problem: []string{"breaks errcode's rules", "row=job.get", "field=0", "problem=invalid"},
 		},
 		"a code outside the row's union": {
 			fields:  []errcode.Field{{Path: "theme", Code: "job_running"}},
-			problem: []string{"neither a field code nor in the row's union", "row=jobs.get", "code=settings_invalid", "field=0", "field_code=job_running"},
+			problem: []string{"neither a field code nor in the row's union", "row=job.get", "code=settings_invalid", "field=0", "field_code=job_running"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

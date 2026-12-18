@@ -55,7 +55,7 @@ func requestKindTable(t testing.TB) *httpwire.Table {
 				Request: reflect.TypeFor[renderBody](), Kind: httpwire.Raw, ContentTypes: []string{"text/vtt"}, Access: session,
 			},
 			{
-				Name: "snapshot.import", Method: http.MethodPost, Path: "/snapshot", Summary: "Import a snapshot", Description: "Imports a snapshot.",
+				Name: "snapshot.import", Method: http.MethodPost, Path: "/snapshot/import", Summary: "Import a snapshot", Description: "Imports a snapshot.",
 				RequestTypes: []string{"application/octet-stream", "application/zip"}, Response: reflect.TypeFor[importResult](),
 				Access: session, MaxBody: importMax,
 			},
@@ -212,7 +212,7 @@ func TestRequestKinds(t *testing.T) {
 		}
 	})
 	for _, row := range []struct{ name, target string }{
-		{"a bytes upload", "/api/snapshot"},
+		{"a bytes upload", "/api/snapshot/import"},
 		{"a second bytes row's upload", "/api/snapshot/check"},
 	} {
 		t.Run(row.name+" reaches the typed handler exactly", func(t *testing.T) {

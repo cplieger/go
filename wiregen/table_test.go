@@ -292,7 +292,7 @@ func checkSuccessBody(t *testing.T, doc map[string]any, ep *httpwire.Endpoint, s
 func TestTableUnionIsDerives(t *testing.T) {
 	d := derivedTable(t, func(tbl *httpwire.Table) {
 		tbl.Endpoints = append(tbl.Endpoints, httpwire.Endpoint{
-			Name: "session.sign_in", Method: http.MethodGet, Path: "/session", Summary: "Read the session", Description: "Reads the session.",
+			Name: "session.get", Method: http.MethodGet, Path: "/session", Summary: "Read the session", Description: "Reads the session.",
 			Response: reflect.TypeFor[table.Note](), Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{table.SchemeSession}},
 		})
 	})
@@ -966,10 +966,10 @@ func TestGolden_Prose(t *testing.T) {
 			case "jobs":
 				tbl.Areas[i].Description = "Background jobs.\n\n# Examples\n\nStart one with [the start row](#opJobsStart)."
 			case "notes":
-				tbl.Areas[i].Description = "Notes, each read by its id.\n\n# Examples\n\nRead one with [the read row](#opNotesRead)."
+				tbl.Areas[i].Description = "Notes, each read by its id.\n\n# Examples\n\nRead one with [the read row](#opNotesGet)."
 			}
 		}
-		i := slices.IndexFunc(tbl.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Name == "notes.read" })
+		i := slices.IndexFunc(tbl.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Name == "notes.get" })
 		tbl.Endpoints[i].Description = "Reads one note, keyed by its `id`.\n\n" +
 			"- by its id, as **JSON**\n- with its _cover_,\n  when it has one\n\n" +
 			"```json\n{\"id\": \"n1\"}\n```\n\n" +

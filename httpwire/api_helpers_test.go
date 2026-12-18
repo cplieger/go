@@ -81,12 +81,12 @@ func publicDoc(t *testing.T) []byte {
 	return editSchemes(t, doc, func(s map[string]any) { clear(s) })
 }
 
-// acceptKey makes jobs.get admit keyScheme beside a session, in the table
+// acceptKey makes job.get admit keyScheme beside a session, in the table
 // and in its document.
 func acceptKey(t *testing.T, c *apiCase) {
 	t.Helper()
 	c.tb.Schemes = append(c.tb.Schemes, keyScheme)
-	row(c.tb, "jobs.get").Access = httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "read"}
+	row(c.tb, "job.get").Access = httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "read"}
 	doc := editDoc(t, func(paths map[string]any) {
 		get := paths["/api/jobs/{id}"].(map[string]any)["get"].(map[string]any)
 		get["security"] = []any{map[string]any{"session": []any{"read"}}, map[string]any{"key": []any{"read"}}}
@@ -151,10 +151,10 @@ type (
 // the store store answers when it runs.
 func fixtureBindings(store func() committer) map[string]httpwire.Binding {
 	return map[string]httpwire.Binding{
-		"jobs.all": httpwire.Bind("jobs.all", func(context.Context, httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
+		"jobs.get": httpwire.Bind("jobs.get", func(context.Context, httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
 			return []job{{ID: "a"}}, nil
 		}),
-		"jobs.get": httpwire.Bind("jobs.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
+		"job.get": httpwire.Bind("job.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
 			return job{ID: "one"}, nil
 		}),
 		"jobs.start": httpwire.Bind("jobs.start", func(ctx context.Context, _ httpwire.Call[noP, noQ, startRequest, noH]) (job, error) {

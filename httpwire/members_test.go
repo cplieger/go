@@ -298,7 +298,7 @@ func TestDeriveRefusesAMemberEncodingJSONCannotReadBack(t *testing.T) {
 				t.Errorf("Derive = %v, want %s refused in a request", err, tc.want)
 			}
 			tb = fixtureTable(t)
-			row(tb, "jobs.get").Response = tc.typ
+			row(tb, "job.get").Response = tc.typ
 			_, err := httpwire.Derive(described(tb), guardCodes)
 			if refused := err != nil && strings.Contains(err.Error(), tc.want); refused != tc.inAnswer {
 				t.Errorf("Derive = %v, want %s refused in an answer: %v", err, tc.want, tc.inAnswer)

@@ -31,7 +31,7 @@ func docTable(t *testing.T, resp reflect.Type, remediation string, edit func(*ht
 		t.Fatal(err)
 	}
 	row := httpwire.Endpoint{
-		Name: "docs.read", Method: http.MethodGet, Path: "/docs", Summary: "Read the doc", Description: "Reads the doc.",
+		Name: "docs.get", Method: http.MethodGet, Path: "/docs", Summary: "Read the doc", Description: "Reads the doc.",
 		Response: resp, Access: httpwire.Access{Class: httpwire.Public}, Codes: []errcode.Code{"doc_missing"},
 	}
 	if edit != nil {

@@ -130,9 +130,9 @@ func TestTheWriterHoldsTheWireStageToPreLookupCodes(t *testing.T) {
 		t.Errorf("a hold's PreLookup held_limit answered %d %s, want it unchanged", rec.Code, rec.Body)
 	}
 	tb := f.api.Table()
-	jobs := tb.Endpoints[slices.IndexFunc(tb.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Name == "jobs.all" })]
+	jobs := tb.Endpoints[slices.IndexFunc(tb.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Name == "jobs.get" })]
 	if !slices.Contains(jobs.Errors, "bad_query") {
-		t.Fatal("jobs.all does not take a query")
+		t.Fatal("jobs.get does not take a query")
 	}
 	rec = answer(f, request(http.MethodGet, "/api/jobs?state="+strings.Repeat("s", 17), ""))
 	if codeOf(t, rec) != "bad_query" {
@@ -286,7 +286,7 @@ func TestAWireCodeMutatedOutOfPreLookupAnswersInternalNotRun(t *testing.T) {
 	f := newDrive(t)
 	spec, _ := f.catalog.Lookup("wire_mismatch")
 	httpwire.SetFlags(f.catalog, "wire_mismatch", spec.NoEffect, false)
-	rec := answer(f, request(http.MethodPost, "/api/archive", "", "Wire-Version", "other"))
+	rec := answer(f, request(http.MethodPost, "/api/archive/export", "", "Wire-Version", "other"))
 	if codeOf(t, rec) != "internal_not_run" {
 		t.Errorf("an unflagged wire_mismatch at wire answered %d %s, want internal_not_run", rec.Code, rec.Body)
 	}
@@ -305,9 +305,9 @@ func TestReadRowGuardCode(t *testing.T) {
 		status                  int
 		code                    errcode.Code
 	}{
-		"a listing GET row's handler returning it":  {"jobs.get", http.MethodGet, "/api/jobs/a", "", nil, true, false, http.StatusForbidden, "auth_forbidden"},
+		"a listing GET row's handler returning it":  {"job.get", http.MethodGet, "/api/jobs/a", "", nil, true, false, http.StatusForbidden, "auth_forbidden"},
 		"a listing Stream row's handler writing it": {"live.stream", http.MethodGet, "/api/stream", "", nil, true, true, http.StatusForbidden, "auth_forbidden"},
-		"a GET row that does not list it":           {"jobs.all", http.MethodGet, "/api/jobs", "", nil, false, false, http.StatusInternalServerError, "internal_error"},
+		"a GET row that does not list it":           {"jobs.get", http.MethodGet, "/api/jobs", "", nil, false, false, http.StatusInternalServerError, "internal_error"},
 		"a write row's handler returning it":        {"settings.save", http.MethodPut, "/api/settings", `{"name":"x"}`, []string{"If-Match", fixtureIfMatch}, false, false, http.StatusInternalServerError, "internal_error"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -322,9 +322,9 @@ func TestReadRowGuardCode(t *testing.T) {
 				c.binds[tc.row] = httpwire.BindStream(tc.row, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					c.tb.Catalog.WriteError(w, r, forbidden)
 				}))
-			case tc.row == "jobs.get":
+			case tc.row == "job.get":
 				c.binds[tc.row] = httpwire.Bind(tc.row, func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) { return job{}, forbidden })
-			case tc.row == "jobs.all":
+			case tc.row == "jobs.get":
 				c.binds[tc.row] = httpwire.Bind(tc.row, func(context.Context, httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) { return nil, forbidden })
 			default:
 				c.binds[tc.row] = httpwire.Bind(tc.row, func(context.Context, httpwire.Call[noP, noQ, otherBody, noH]) (httpwire.None, error) {

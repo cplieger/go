@@ -65,22 +65,22 @@ func (countText) Count() (lo, hi int)     { return 0, 4 }
 func (codeRefusal) Refusal() string       { return "some_code" }
 
 func params(t reflect.Type) func(*httpwire.Table) {
-	return edit("jobs.get", func(ep *httpwire.Endpoint) { ep.Params = t })
+	return edit("job.get", func(ep *httpwire.Endpoint) { ep.Params = t })
 }
 
 func query(t reflect.Type) func(*httpwire.Table) {
-	return edit("jobs.all", func(ep *httpwire.Endpoint) { ep.Query = t })
+	return edit("jobs.get", func(ep *httpwire.Endpoint) { ep.Query = t })
 }
 
 func TestDeriveRefusesParamsAndQueryFields(t *testing.T) {
 	runRefusals(t, map[string]refusal{
 		"a wildcard with no Params field": {params(reflect.TypeFor[struct {
 			Other jobID `json:"other"`
-		}]()), []string{`row "jobs.get": Path segment 2's wildcard has no Params field`, `Params field "other" names no path wildcard`}},
+		}]()), []string{`row "job.get": Path segment 2's wildcard has no Params field`, `Params field "other" names no path wildcard`}},
 		"a Params field named by its Go name only": {params(reflect.TypeFor[struct{ ID jobID }]()), []string{`Params field "ID" names no path wildcard`}},
 		"a Params field outside the binder set": {params(reflect.TypeFor[struct {
 			ID string `json:"id"`
-		}]()), []string{`row "jobs.get": Params field "id" is string`, "a TextUnmarshaler"}},
+		}]()), []string{`row "job.get": Params field "id" is string`, "a TextUnmarshaler"}},
 		"an integer with no Range": {params(reflect.TypeFor[struct {
 			ID plainInt `json:"id"`
 		}]()), []string{`Params field "id" is httpwire_test.plainInt`}},
@@ -95,7 +95,7 @@ func TestDeriveRefusesParamsAndQueryFields(t *testing.T) {
 		}]()), []string{`Params field "id" is httpwire_test.ptrBytes`}},
 		"Bytes whose ends cross": {params(reflect.TypeFor[struct {
 			ID emptyBytes `json:"id"`
-		}]()), []string{`row "jobs.get": type httpwire_test.emptyBytes has Bytes 5 to 4`}},
+		}]()), []string{`row "job.get": type httpwire_test.emptyBytes has Bytes 5 to 4`}},
 		"Bytes below zero": {edit("jobs.start", func(ep *httpwire.Endpoint) {
 			ep.Request = reflect.TypeFor[struct {
 				Name negativeBytes `json:"name"`
@@ -117,25 +117,25 @@ func TestDeriveRefusesParamsAndQueryFields(t *testing.T) {
 		"an omitempty Params field": {params(reflect.TypeFor[struct {
 			ID jobID `json:"id,omitempty"`
 		}]()), []string{`Params field "id" is optional; a path value is always present`}},
-		"Params that is not a struct": {params(reflect.TypeFor[jobID]()), []string{`row "jobs.get": Params httpwire_test.jobID is not a struct`}},
+		"Params that is not a struct": {params(reflect.TypeFor[jobID]()), []string{`row "job.get": Params httpwire_test.jobID is not a struct`}},
 		"a Query field outside the binder set": {query(reflect.TypeFor[struct {
 			Ratio float64 `json:"ratio"`
-		}]()), []string{`row "jobs.all": Query field "ratio" is float64`}},
+		}]()), []string{`row "jobs.get": Query field "ratio" is float64`}},
 		"a Query field twice": {query(reflect.StructOf([]reflect.StructField{
 			{Name: "A", Type: reflect.TypeFor[jobState](), Tag: `json:"state"`},
 			{Name: "B", Type: reflect.TypeFor[jobState](), Tag: `json:"state,omitempty"`},
-		})), []string{`row "jobs.all": Query field "state" is declared twice`}},
+		})), []string{`row "jobs.get": Query field "state" is declared twice`}},
 		"a Query pointer to a pointer": {query(reflect.TypeFor[struct {
 			S **jobState `json:"state"`
 		}]()), []string{`Query field "state" is **httpwire_test.jobState`}},
-		"an embedded pointer struct": {query(reflect.TypeFor[embedsPagePtr]()), []string{`row "jobs.all": Query embeds *httpwire_test.pageLike`}},
-		"Query that is not a struct": {query(reflect.TypeFor[[]string]()), []string{`row "jobs.all": Query []string is not a struct`}},
+		"an embedded pointer struct": {query(reflect.TypeFor[embedsPagePtr]()), []string{`row "jobs.get": Query embeds *httpwire_test.pageLike`}},
+		"Query that is not a struct": {query(reflect.TypeFor[[]string]()), []string{`row "jobs.get": Query []string is not a struct`}},
 		"a Refusal outside the code grammar": {edit("jobs.start", func(ep *httpwire.Endpoint) {
 			ep.Request = reflect.TypeFor[badBody]()
 		}), []string{`row "jobs.start": type httpwire_test.badRefusal answers Refusal "Not-A-Code", which is not in the code grammar`}},
 		"a Refusal on a pointer receiver": {params(reflect.TypeFor[struct {
 			ID ptrRefusal `json:"id"`
-		}]()), []string{`row "jobs.get": type httpwire_test.ptrRefusal has Refusal only through a pointer`}},
+		}]()), []string{`row "job.get": type httpwire_test.ptrRefusal has Refusal only through a pointer`}},
 		"a Refusal through an embedded pointer": {edit("jobs.start", func(ep *httpwire.Endpoint) {
 			ep.Request = reflect.TypeFor[struct {
 				Code promotedRefusal `json:"code"`
@@ -161,16 +161,16 @@ func TestDeriveRefusesParamsAndQueryFields(t *testing.T) {
 		}), []string{`row "jobs.start": type httpwire_test.ifaceRefusal has Refusal only through a pointer`}},
 		"a Cursor outside Page": {query(reflect.TypeFor[struct {
 			After httpwire.Cursor `json:"after"`
-		}]()), []string{`row "jobs.all": Query field "after" is an httpwire.Cursor, which only an embedded httpwire.Page carries`}},
+		}]()), []string{`row "jobs.get": Query field "after" is an httpwire.Cursor, which only an embedded httpwire.Page carries`}},
 	})
 }
 
 func TestDeriveAcceptsEveryBinderFieldType(t *testing.T) {
 	tb := fixtureTable(t)
 	tb.Catalog = fixtureCatalog(t, map[errcode.Code]httpwire.Spec{"key_list": {Status: http.StatusBadRequest, Remediation: "Fix the keys."}})
-	row(tb, "jobs.all").Codes = []errcode.Code{"key_list"}
-	row(tb, "jobs.get").Codes = append(row(tb, "jobs.get").Codes, "key_list")
-	row(tb, "jobs.all").Query = reflect.TypeFor[struct {
+	row(tb, "jobs.get").Codes = []errcode.Code{"key_list"}
+	row(tb, "job.get").Codes = append(row(tb, "job.get").Codes, "key_list")
+	row(tb, "jobs.get").Query = reflect.TypeFor[struct {
 		Text  jobState  `json:"text"`
 		Num   itemNum   `json:"num"`
 		Flag  bool      `json:"flag"`
@@ -180,14 +180,14 @@ func TestDeriveAcceptsEveryBinderFieldType(t *testing.T) {
 		skip  int
 		Gone  float64 `json:"-"`
 	}]()
-	row(tb, "jobs.get").Params = reflect.TypeFor[struct {
+	row(tb, "job.get").Params = reflect.TypeFor[struct {
 		ID keyList `json:"id"`
 	}]()
 	if _, err := httpwire.Derive(described(tb), guardCodes); err != nil {
 		t.Fatalf("Derive: %v", err)
 	}
 	tb = fixtureTable(t)
-	row(tb, "jobs.all").Query = reflect.TypeFor[embedsPage]()
+	row(tb, "jobs.get").Query = reflect.TypeFor[embedsPage]()
 	if _, err := httpwire.Derive(described(tb), guardCodes); err != nil {
 		t.Errorf("Derive refused a Query embedding a struct: %v", err)
 	}
@@ -218,10 +218,10 @@ func TestRefusalCodeInUnion(t *testing.T) {
 		"a Request type's code outside the union": {body(), `row "jobs.start": type httpwire_test.codeRefusal answers Refusal "some_code", which is neither a field code nor in the row's union`},
 		"a Query type's code outside the union": {query(reflect.TypeFor[struct {
 			Keys keyList `json:"keys"`
-		}]()), `row "jobs.all": type httpwire_test.keyList answers Refusal "key_list"`},
+		}]()), `row "jobs.get": type httpwire_test.keyList answers Refusal "key_list"`},
 		"a Params type's code outside the union": {params(reflect.TypeFor[struct {
 			ID keyList `json:"id"`
-		}]()), `row "jobs.get": type httpwire_test.keyList answers Refusal "key_list"`},
+		}]()), `row "job.get": type httpwire_test.keyList answers Refusal "key_list"`},
 		"the code in the row's Codes": {body("some_code"), ""},
 	} {
 		t.Run(name, func(t *testing.T) {

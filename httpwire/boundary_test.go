@@ -58,7 +58,7 @@ func TestFramingAliasesOnTheWire(t *testing.T) {
 				_, _ = w.Write([]byte("PK"))
 			})
 			srv, _ := serveOver(t, api)
-			r := wireRequest(t, srv, http.MethodPost, "/api/archive")
+			r := wireRequest(t, srv, http.MethodPost, "/api/archive/export")
 			raw := rawAnswer(t, srv, r)
 			head, _, _ := strings.Cut(raw, "\r\n\r\n")
 			resp, err := http.ReadResponse(bufio.NewReader(strings.NewReader(raw)), r)
@@ -83,7 +83,7 @@ func TestALowercaseContentTypeGoesOutOnce(t *testing.T) {
 		_, _ = w.Write([]byte("PK"))
 	})
 	srv, _ := serveOver(t, api)
-	head := onTheWire(t, srv, wireRequest(t, srv, http.MethodPost, "/api/archive"))
+	head := onTheWire(t, srv, wireRequest(t, srv, http.MethodPost, "/api/archive/export"))
 	if got := wireFields(head, "Content-Type"); !strings.HasPrefix(head, "HTTP/1.1 200 ") || !slices.Equal(got, []string{"application/zip"}) {
 		t.Errorf("answered\n%s\nwant 200 with the one Content-Type application/zip", head)
 	}
@@ -144,26 +144,26 @@ func trailerRows() map[string]trailerRow {
 		"set before the status": {build: raw(func(w http.ResponseWriter, _ *http.Request) {
 			trailing(w.Header(), "early")
 			_, _ = w.Write([]byte("PK"))
-		}), method: http.MethodPost, path: "/api/archive", status: http.StatusOK, body: "PK"},
+		}), method: http.MethodPost, path: "/api/archive/export", status: http.StatusOK, body: "PK"},
 		"set after the status, the body short and unflushed": {build: raw(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusOK)
 			trailing(w.Header(), "late")
 			_, _ = w.Write([]byte("PK"))
-		}), method: http.MethodPost, path: "/api/archive", status: http.StatusOK, body: "PK"},
+		}), method: http.MethodPost, path: "/api/archive/export", status: http.StatusOK, body: "PK"},
 		"set after a write and a flush": {build: raw(func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = w.Write([]byte("PK"))
 			_ = http.NewResponseController(w).Flush()
 			trailing(w.Header(), "late")
-		}), method: http.MethodPost, path: "/api/archive", status: http.StatusOK, body: "PK"},
+		}), method: http.MethodPost, path: "/api/archive/export", status: http.StatusOK, body: "PK"},
 		"set beside the producer's length": {build: raw(func(w http.ResponseWriter, _ *http.Request) {
 			trailing(w.Header(), "early")
 			w.Header().Set("Content-Length", "2")
 			_, _ = w.Write([]byte("PK"))
-		}), method: http.MethodPost, path: "/api/archive", status: http.StatusOK, body: "PK"},
+		}), method: http.MethodPost, path: "/api/archive/export", status: http.StatusOK, body: "PK"},
 		"set on a 204": {build: raw(func(w http.ResponseWriter, _ *http.Request) {
 			trailing(w.Header(), "early")
 			w.WriteHeader(http.StatusNoContent)
-		}), method: http.MethodPost, path: "/api/archive", status: http.StatusNoContent},
+		}), method: http.MethodPost, path: "/api/archive/export", status: http.StatusNoContent},
 		"set around a refusal": {build: func(t *testing.T) http.Handler {
 			c := newCase(t)
 			cat := c.tb.Catalog
@@ -173,7 +173,7 @@ func trailerRows() map[string]trailerRow {
 				trailing(w.Header(), "late")
 			}))
 			return c.mustBuild(t)
-		}, method: http.MethodPost, path: "/api/archive", status: http.StatusInternalServerError, body: `"internal_error"`},
+		}, method: http.MethodPost, path: "/api/archive/export", status: http.StatusInternalServerError, body: `"internal_error"`},
 		"set on a Stream": {build: func(t *testing.T) http.Handler {
 			c := newCase(t)
 			c.binds["live.stream"] = httpwire.BindStream("live.stream", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -200,7 +200,7 @@ func trailerRows() map[string]trailerRow {
 			ep := row(c.tb, "archive.export")
 			ep.Method, ep.Changes, ep.PersonActions = http.MethodGet, []string{"jobs"}, nil
 			c.opts["schema"] = httpwire.WithSchema(editDoc(t, func(paths map[string]any) {
-				p := paths["/api/archive"].(map[string]any)
+				p := paths["/api/archive/export"].(map[string]any)
 				p["get"] = p["post"]
 				delete(p, "post")
 			}))
@@ -213,7 +213,7 @@ func trailerRows() map[string]trailerRow {
 				h[http.TrailerPrefix+"feed-position"] = []string{"late"}
 			}))
 			return c.mustBuild(t)
-		}, method: http.MethodGet, path: "/api/archive", status: http.StatusOK, body: "PK"},
+		}, method: http.MethodGet, path: "/api/archive/export", status: http.StatusOK, body: "PK"},
 	}
 }
 
@@ -297,7 +297,7 @@ func TestTheGuardAdmitsTheRequestAsSent(t *testing.T) {
 		_, _ = w.Write([]byte("PK"))
 	}))
 	api := c.mustBuild(t)
-	r := request(http.MethodPost, "/api/archive", "")
+	r := request(http.MethodPost, "/api/archive/export", "")
 	rec := answer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Header["cookie"] = []string{"session=forged"}
 		api.ServeHTTP(w, r)
@@ -320,7 +320,7 @@ func TestStripClearsCredentialTrailers(t *testing.T) {
 		w.Header().Set("Content-Type", "application/zip")
 		_, _ = w.Write([]byte("PK"))
 	})
-	r := request(http.MethodPost, "/api/archive", "")
+	r := request(http.MethodPost, "/api/archive/export", "")
 	expectSession(r)
 	r.Trailer = http.Header{"authorization": {"Bearer t"}, "Cookie": {"s=1"}, "proxy-authorization": {"Basic x"}, "X-Checksum": {"c"}}
 	rec := answer(gateHandler(api), r)
@@ -380,7 +380,7 @@ func refuseAfterInnerTimeout(t *testing.T, later int) {
 		w.WriteHeader(later)
 	}))
 	srv, cl := serveOver(t, c.mustBuild(t))
-	if status, body, err := post(t, cl, srv.URL+"/api/archive"); err != nil || status != http.StatusServiceUnavailable || string(body) != "timed out" {
+	if status, body, err := post(t, cl, srv.URL+"/api/archive/export"); err != nil || status != http.StatusServiceUnavailable || string(body) != "timed out" {
 		t.Errorf("a client read %d %q, %v, want the wrapper's 503 timed out", status, body, err)
 	}
 }

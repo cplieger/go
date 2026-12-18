@@ -30,7 +30,7 @@ func TestNullOnARequestMember(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := newDecodeAPI(t, opaqueDoc)
-			rec := serve(d.api, http.MethodPost, "/api/items", tc.body)
+			rec := serve(d.api, http.MethodPost, "/api/items/put", tc.body)
 			if tc.code == "" {
 				if rec.Code != http.StatusNoContent || !d.ran() {
 					t.Errorf("answer %d %s, ran %v; want 204 from the handler", rec.Code, rec.Body, d.ran())
@@ -56,18 +56,18 @@ func TestTheGoTypeIsTheOnlyRequestCheck(t *testing.T) {
 		code                 errcode.Code
 		want                 []string
 	}{
-		"a body value outside Values":        {http.MethodPost, "/api/items", withItem(t, "kind", `"tape"`), 400, "invalid_body", []string{"kind=enum"}},
-		"a query value outside Values":       {http.MethodGet, "/api/items?limit=5&kind=tape", "", 400, "bad_query", []string{"kind=enum"}},
+		"a body value outside Values":        {http.MethodPost, "/api/items/put", withItem(t, "kind", `"tape"`), 400, "invalid_body", []string{"kind=enum"}},
+		"a query value outside Values":       {http.MethodGet, "/api/items/all?limit=5&kind=tape", "", 400, "bad_query", []string{"kind=enum"}},
 		"a path value outside Values":        {http.MethodGet, "/api/items/tape/7", "", 404, "invalid_path", nil},
-		"a member of another case":           {http.MethodPost, "/api/items", withItem(t, "shape", `{"type":"circle","radius":1,"side":2}`), 400, "invalid_body", []string{"shape.side=union"}},
-		"a tag naming no case":               {http.MethodPost, "/api/items", withItem(t, "shape", `{"type":"oval","radius":1}`), 400, "invalid_body", []string{"shape.type=union"}},
-		"no tag":                             {http.MethodPost, "/api/items", withItem(t, "shape", `{"radius":1}`), 400, "invalid_body", []string{"shape.type=union"}},
-		"a case's own member missing":        {http.MethodPost, "/api/items", withItem(t, "shape", `{"type":"circle"}`), 400, "invalid_body", []string{"shape.radius=required"}},
-		"a required member missing":          {http.MethodPost, "/api/items", withItem(t, "name", ""), 400, "invalid_body", []string{"name=required"}},
-		"a required member null":             {http.MethodPost, "/api/items", withItem(t, "name", "null"), 400, "invalid_body", []string{"name=required"}},
-		"a ,string integer off its grammar":  {http.MethodPost, "/api/items", withItem(t, "copies", `"5x"`), 400, "invalid_body", []string{"copies=malformed"}},
-		"an integer map key that is not one": {http.MethodPost, "/api/items", withItem(t, "slots", `{"x":"s"}`), 400, "invalid_body", []string{"slots[x]=malformed"}},
-		"an integer past its kind":           {http.MethodPost, "/api/items", withItem(t, "small", "128"), 400, "invalid_body", []string{"small=range"}},
+		"a member of another case":           {http.MethodPost, "/api/items/put", withItem(t, "shape", `{"type":"circle","radius":1,"side":2}`), 400, "invalid_body", []string{"shape.side=union"}},
+		"a tag naming no case":               {http.MethodPost, "/api/items/put", withItem(t, "shape", `{"type":"oval","radius":1}`), 400, "invalid_body", []string{"shape.type=union"}},
+		"no tag":                             {http.MethodPost, "/api/items/put", withItem(t, "shape", `{"radius":1}`), 400, "invalid_body", []string{"shape.type=union"}},
+		"a case's own member missing":        {http.MethodPost, "/api/items/put", withItem(t, "shape", `{"type":"circle"}`), 400, "invalid_body", []string{"shape.radius=required"}},
+		"a required member missing":          {http.MethodPost, "/api/items/put", withItem(t, "name", ""), 400, "invalid_body", []string{"name=required"}},
+		"a required member null":             {http.MethodPost, "/api/items/put", withItem(t, "name", "null"), 400, "invalid_body", []string{"name=required"}},
+		"a ,string integer off its grammar":  {http.MethodPost, "/api/items/put", withItem(t, "copies", `"5x"`), 400, "invalid_body", []string{"copies=malformed"}},
+		"an integer map key that is not one": {http.MethodPost, "/api/items/put", withItem(t, "slots", `{"x":"s"}`), 400, "invalid_body", []string{"slots[x]=malformed"}},
+		"an integer past its kind":           {http.MethodPost, "/api/items/put", withItem(t, "small", "128"), 400, "invalid_body", []string{"small=range"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := newDecodeAPI(t, opaqueDoc)
@@ -84,7 +84,7 @@ func TestTheGoTypeIsTheOnlyRequestCheck(t *testing.T) {
 	t.Run("a valid body of each case decodes", func(t *testing.T) {
 		for _, s := range []string{`{"type":"circle","radius":2}`, `{"type":"square","side":3}`} {
 			d := newDecodeAPI(t, opaqueDoc)
-			if rec := serve(d.api, http.MethodPost, "/api/items", withItem(t, "shape", s)); rec.Code != http.StatusNoContent {
+			if rec := serve(d.api, http.MethodPost, "/api/items/put", withItem(t, "shape", s)); rec.Code != http.StatusNoContent {
 				t.Errorf("%s: answer %d %s", s, rec.Code, rec.Body)
 			}
 		}
@@ -191,12 +191,12 @@ func TestDeriveRefusesValuesAndCases(t *testing.T) {
 		"invalid_path among Codes": {edit("jobs.start", func(ep *httpwire.Endpoint) {
 			ep.Codes = append(ep.Codes, "invalid_path")
 		}), []string{`row "jobs.start": the row's own code "invalid_path" is the binder's typed-stage refusal`}},
-		"invalid_path from an owner": {edit("jobs.get", func(ep *httpwire.Endpoint) {
+		"invalid_path from an owner": {edit("job.get", func(ep *httpwire.Endpoint) {
 			o := jobOwner()
 			o.Codes = append(o.Codes, httpwire.OwnerCode{Err: errStray, Code: "invalid_path"})
 			o.Sentinels["ErrStray"] = errStray
 			ep.Owners = []*httpwire.Owner{o}
-		}), []string{`row "jobs.get": the row's own code "invalid_path" is the binder's typed-stage refusal`}},
+		}), []string{`row "job.get": the row's own code "invalid_path" is the binder's typed-stage refusal`}},
 	})
 	t.Run("a plain union passes", func(t *testing.T) {
 		tb := fixtureTable(t)

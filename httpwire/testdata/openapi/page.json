@@ -161,7 +161,7 @@
         "summary": "List a group's items"
       }
     },
-    "/api/handles": {
+    "/api/handles/seal": {
       "get": {
         "description": "Seal a handle.",
         "operationId": "handles.seal",
@@ -365,7 +365,7 @@
         "summary": "List a scope's items"
       }
     },
-    "/api/public/handles": {
+    "/api/handles/public": {
       "get": {
         "description": "Seal a public handle.",
         "operationId": "handles.public",
@@ -384,7 +384,7 @@
         "summary": "Seal a public handle"
       }
     },
-    "/api/public/items": {
+    "/api/items/public": {
       "get": {
         "description": "List public items.",
         "operationId": "items.public",

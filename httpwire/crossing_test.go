@@ -104,7 +104,7 @@ func TestDeriveHoldsARuleToTheFormItCrossesIn(t *testing.T) {
 				L textList `json:"l"`
 			}]()
 		}), []string{`type httpwire_test.textList has Count, which only a value crossing as a list takes; it crosses as text here`}},
-		"Bytes on an answer's number that reads text": {edit("jobs.get", func(ep *httpwire.Endpoint) {
+		"Bytes on an answer's number that reads text": {edit("job.get", func(ep *httpwire.Endpoint) {
 			ep.Response = reflect.TypeFor[struct {
 				N readTextInt `json:"n"`
 			}]()
@@ -119,7 +119,7 @@ func TestDeriveHoldsARuleToTheFormItCrossesIn(t *testing.T) {
 // Bytes bound it.
 func TestDeriveTakesBytesOnAnAnswersTextInteger(t *testing.T) {
 	tb := fixtureTable(t)
-	edit("jobs.get", func(ep *httpwire.Endpoint) {
+	edit("job.get", func(ep *httpwire.Endpoint) {
 		ep.Response = reflect.TypeFor[struct {
 			C wireCode `json:"c"`
 		}]()

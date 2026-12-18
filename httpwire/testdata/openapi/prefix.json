@@ -2,7 +2,7 @@
   "info": { "title": "prefix fixture", "version": "1" },
   "openapi": "3.1.0",
   "paths": {
-    "/api/api/notes": {
+    "/api/api/notes/again": {
       "get": {
         "description": "Reads the notes again.",
         "operationId": "notes.again",
@@ -18,7 +18,7 @@
     "/api/notes": {
       "get": {
         "description": "Reads the notes.",
-        "operationId": "notes.read",
+        "operationId": "notes.get",
         "responses": {
           "200": {
             "content": { "text/plain": { "schema": {} } },

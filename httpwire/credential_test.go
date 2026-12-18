@@ -75,7 +75,7 @@ func TestAHandlerSeesNoCredential(t *testing.T) {
 			c := newCase(t)
 			acceptKey(t, c)
 			c.tb.Schemes = append(c.tb.Schemes, headerKey)
-			row(c.tb, "jobs.get").Access.Schemes = []string{"session", "key", "hkey"}
+			row(c.tb, "job.get").Access.Schemes = []string{"session", "key", "hkey"}
 			ep := row(c.tb, "archive.export")
 			ep.Access, ep.PersonActions = tc.access, nil
 			var seen []string
@@ -84,7 +84,7 @@ func TestAHandlerSeesNoCredential(t *testing.T) {
 				w.Header().Set("Content-Type", "application/zip")
 				_, _ = w.Write([]byte("PK"))
 			}))
-			rec := answer(c.mustBuild(t), parsedBefore(request(http.MethodPost, "/api/archive", "", tc.header...)))
+			rec := answer(c.mustBuild(t), parsedBefore(request(http.MethodPost, "/api/archive/export", "", tc.header...)))
 			if rec.Code != http.StatusOK || len(seen) != 0 {
 				t.Errorf("answered %d %s; the handler saw %v, want nothing", rec.Code, rec.Body, seen)
 			}
@@ -100,7 +100,7 @@ func TestAHandlerSeesNoCredentialInAnyCase(t *testing.T) {
 	c := newCase(t)
 	acceptKey(t, c)
 	c.tb.Schemes = append(c.tb.Schemes, headerKey)
-	row(c.tb, "jobs.get").Access.Schemes = []string{"session", "key", "hkey"}
+	row(c.tb, "job.get").Access.Schemes = []string{"session", "key", "hkey"}
 	ep := row(c.tb, "archive.export")
 	ep.Access, ep.PersonActions = httpwire.Access{Class: httpwire.Public}, nil
 	var seen, lookalike []string
@@ -109,7 +109,7 @@ func TestAHandlerSeesNoCredentialInAnyCase(t *testing.T) {
 		w.Header().Set("Content-Type", "application/zip")
 		_, _ = w.Write([]byte("PK"))
 	}))
-	r := request(http.MethodPost, "/api/archive", "")
+	r := request(http.MethodPost, "/api/archive/export", "")
 	r.Header["cookie"] = []string{"sid=s1"}
 	r.Header["authorization"] = []string{"Bearer k1"}
 	r.Header["proxy-authorization"] = []string{"Basic cDpw"}
@@ -154,12 +154,12 @@ func TestANestedDispatchSetsNoCredential(t *testing.T) {
 		return err
 	})
 	outer := producing(t, setsCredential("archive.export"), "archive.export", func(w http.ResponseWriter, r *http.Request) error {
-		inner.ServeHTTP(httptest.NewRecorder(), gated(request(http.MethodPost, "/api/archive", "").WithContext(r.Context())))
+		inner.ServeHTTP(httptest.NewRecorder(), gated(request(http.MethodPost, "/api/archive/export", "").WithContext(r.Context())))
 		w.Header().Set("Content-Type", "application/zip")
 		_, err := w.Write([]byte("PK"))
 		return err
 	})
-	rec := answer(outer, request(http.MethodPost, "/api/archive", ""))
+	rec := answer(outer, request(http.MethodPost, "/api/archive/export", ""))
 	if rec.Code != http.StatusOK || rec.Header().Get("Account-Hint") != fixtureExpect {
 		t.Errorf("answered %d Account-Hint %q, want 200 and the admitted %q", rec.Code, rec.Header().Get("Account-Hint"), fixtureExpect)
 	}
@@ -259,7 +259,7 @@ func TestACredentialAnswerLeavesOnlyOnSuccess(t *testing.T) {
 			sink := &logSink{}
 			c.opts["logger"] = httpwire.WithLogger(slog.New(sink))
 			overEach(t, c.mustBuild(t), func(t *testing.T, srv *httptest.Server) {
-				req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/api/archive", http.NoBody)
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/api/archive/export", http.NoBody)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -325,7 +325,7 @@ func TestSetsCredentialIsTheProducersRun(t *testing.T) {
 				_, err := w.Write([]byte("PK"))
 				return err
 			})
-			rec := answer(c.mustBuild(t), request(http.MethodPost, "/api/archive", ""))
+			rec := answer(c.mustBuild(t), request(http.MethodPost, "/api/archive/export", ""))
 			if producer != nil {
 				got = append(got, httpwire.SetsCredential(producer))
 			}

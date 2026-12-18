@@ -71,7 +71,7 @@ func Table() *httpwire.Table {
 				Response: reflect.TypeFor[Status](),
 			},
 			{
-				Name: "runners.all", Method: http.MethodGet, Path: "/runners", Access: public,
+				Name: "runners.get", Method: http.MethodGet, Path: "/runners", Access: public,
 				Summary: "List the runners", Description: "Answers every runner the host holds.",
 				Response: reflect.TypeFor[RunnerList](),
 			},
@@ -105,7 +105,7 @@ func Ops() *httpwire.Table {
 		Areas:   []httpwire.Area{{Name: "ops", Description: "The operations listener's liveness and metrics."}},
 		Endpoints: []httpwire.Endpoint{
 			{
-				Name: "ops.health", Method: http.MethodGet, Path: "/healthz", Access: public,
+				Name: "ops.healthz", Method: http.MethodGet, Path: "/healthz", Access: public,
 				Summary: "Read liveness", Description: "Answers while the process serves.",
 				Response: reflect.TypeFor[Health](),
 			},

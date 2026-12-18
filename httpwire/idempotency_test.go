@@ -79,17 +79,17 @@ func keyedTable(t testing.TB) *httpwire.Table {
 		Prefix:  "/api", Catalog: c,
 		Endpoints: []httpwire.Endpoint{
 			{
-				Name: "users.read", Method: http.MethodGet, Path: "/users", Summary: "Read the users", Description: "Read the users.",
+				Name: "users.get", Method: http.MethodGet, Path: "/users", Summary: "Read the users", Description: "Read the users.",
 				Response: reflect.TypeFor[[]account](), Access: session,
 			},
 			{
-				Name: "users.register", Method: http.MethodPost, Path: "/users", Summary: "Register a user", Description: "Register a user.",
+				Name: "users.register", Method: http.MethodPost, Path: "/users/register", Summary: "Register a user", Description: "Register a user.",
 				Request: reflect.TypeFor[regBody](), Response: reflect.TypeFor[account](), Status: http.StatusCreated,
 				Successes: []httpwire.Success{{Status: http.StatusOK, Response: reflect.TypeFor[account]()}},
 				Access:    session, Keyed: true,
 			},
 			{
-				Name: "jobs.read", Method: http.MethodGet, Path: "/jobs", Summary: "Read the jobs", Description: "Read the jobs.",
+				Name: "jobs.get", Method: http.MethodGet, Path: "/jobs", Summary: "Read the jobs", Description: "Read the jobs.",
 				Response: reflect.TypeFor[[]jobAnswer](), Access: session,
 			},
 			{
@@ -192,7 +192,7 @@ func (kf *keyedFixture) bindings() []httpwire.Binding {
 		retry = *kf.retry
 	}
 	return []httpwire.Binding{
-		httpwire.Bind("users.read", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) ([]account, error) { return nil, nil }),
+		httpwire.Bind("users.get", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) ([]account, error) { return nil, nil }),
 		httpwire.Bind("users.register", func(ctx context.Context, c httpwire.Call[noP, noQ, regBody, noH]) (httpwire.Status[account], error) {
 			kf.ran("users.register")
 			name := string(c.Body.Name)
@@ -205,7 +205,7 @@ func (kf *keyedFixture) bindings() []httpwire.Binding {
 			created := httpwire.Status[account]{Code: http.StatusCreated, Body: account{Name: name, Created: true}, Location: kf.location, ETag: kf.etag}
 			return keepJSON(ctx, kf.commit, created, nil)
 		}),
-		httpwire.Bind("jobs.read", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) ([]jobAnswer, error) { return nil, nil }),
+		httpwire.Bind("jobs.get", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) ([]jobAnswer, error) { return nil, nil }),
 		kf.jobs("jobs.start"),
 		kf.jobs("jobs.quick"),
 		retry,
@@ -439,7 +439,7 @@ func TestKeyRefusedOnRowsNotKeyed(t *testing.T) {
 	kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
 	for name, tc := range map[string]struct{ method, target, row string }{
 		"a write": {http.MethodPost, "/api/notes/touch", "notes.touch"},
-		"a read":  {http.MethodGet, "/api/users", "users.read"},
+		"a read":  {http.MethodGet, "/api/users", "users.get"},
 		"a Raw":   {http.MethodGet, "/api/files", "files.get"},
 	} {
 		for kname, key := range map[string]string{"quoted": `"k"`, "bare": "k", "empty": " "} {
@@ -464,7 +464,7 @@ func TestKeyRefusedOnRowsNotKeyed(t *testing.T) {
 func TestRegisterAnswers201Or200Replayed(t *testing.T) {
 	kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
 	register := func(key string) *httptest.ResponseRecorder {
-		return kf.do(http.MethodPost, "/api/users", `{"name":"ada"}`, key)
+		return kf.do(http.MethodPost, "/api/users/register", `{"name":"ada"}`, key)
 	}
 	first := register(testKey("one"))
 	if first.Code != http.StatusCreated || first.Body.String() != "{\"name\":\"ada\",\"created\":true}\n" {
@@ -495,7 +495,7 @@ func TestAKeyedRowRunsUnderAnAmbientScheme(t *testing.T) {
 		row(tb, "users.register").Access.Schemes = []string{"session", "bypass"}
 	})
 	register := func(key string) *httptest.ResponseRecorder {
-		return kf.do(http.MethodPost, "/api/users", `{"name":"ada"}`, key, "Scheme", "bypass")
+		return kf.do(http.MethodPost, "/api/users/register", `{"name":"ada"}`, key, "Scheme", "bypass")
 	}
 	first := register(testKey("one"))
 	if first.Code != http.StatusCreated {

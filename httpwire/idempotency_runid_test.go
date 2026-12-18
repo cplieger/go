@@ -37,7 +37,7 @@ func TestAKeyedRunMintsItsRequestID(t *testing.T) {
 	t.Run("a success", func(t *testing.T) {
 		kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
 		send := func() *httptest.ResponseRecorder {
-			return kf.do(http.MethodPost, "/api/users", `{"name":"ada"}`, testKey("k"), httpserver.HeaderRequestID, inbound)
+			return kf.do(http.MethodPost, "/api/users/register", `{"name":"ada"}`, testKey("k"), httpserver.HeaderRequestID, inbound)
 		}
 		first := send()
 		run := first.Header().Get(httpserver.HeaderRequestID)
@@ -126,7 +126,7 @@ func TestAHostileRequestIDIsNeverImported(t *testing.T) {
 		var buf bytes.Buffer
 		logged := httpserver.Logging(httpserver.WithLogger(slog.New(slog.NewJSONHandler(&buf, nil))))(kf.api)
 		rec := httptest.NewRecorder()
-		logged.ServeHTTP(rec, kf.request(http.MethodPost, "/api/users", `{"name":"ada"}`, testKey("h"), httpserver.HeaderRequestID, hostileRequestID))
+		logged.ServeHTTP(rec, kf.request(http.MethodPost, "/api/users/register", `{"name":"ada"}`, testKey("h"), httpserver.HeaderRequestID, hostileRequestID))
 		run := rec.Header().Get(httpserver.HeaderRequestID)
 		freshRunID(t, run, hostileRequestID)
 		var access string
@@ -156,7 +156,7 @@ func TestAHostileRequestIDIsNeverImported(t *testing.T) {
 			seen = append(seen, httpserver.RequestIDFromContext(r.Context()))
 		}})
 		row(c.tb, "archive.export").RequestTypes = []string{"application/zip"}
-		r := parsedBefore(request(http.MethodPost, "/api/archive", "PK", "Content-Type", "application/zip",
+		r := parsedBefore(request(http.MethodPost, "/api/archive/export", "PK", "Content-Type", "application/zip",
 			"Cookie", "sid=s1", "Scheme", "session", httpserver.HeaderRequestID, hostileRequestID))
 		c.mustBuild(t).ServeHTTP(rec, r)
 		if rec.Code != http.StatusForbidden || len(seen) != 1 {

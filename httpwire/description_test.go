@@ -123,8 +123,8 @@ func TestDescriptionLinks(t *testing.T) {
 		t.Fatalf("New: %v", err)
 	}
 	kf.api = keyed
-	first := kf.do(http.MethodPost, "/api/users", `{"name":"ada"}`, testKey("one"))
-	replay := kf.do(http.MethodPost, "/api/users", `{"name":"ada"}`, testKey("one"))
+	first := kf.do(http.MethodPost, "/api/users/register", `{"name":"ada"}`, testKey("one"))
+	replay := kf.do(http.MethodPost, "/api/users/register", `{"name":"ada"}`, testKey("one"))
 	if got := kf.runsOf("users.register"); got != 1 {
 		t.Fatalf("users.register ran %d times, want once and a replay", got)
 	}

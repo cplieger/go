@@ -208,10 +208,10 @@
         "summary": "Read the holders"
       }
     },
-    "/api/items": {
+    "/api/items/all": {
       "get": {
         "description": "Lists the items.",
-        "operationId": "items.list",
+        "operationId": "items.all",
         "parameters": [
           {
             "in": "query",
@@ -265,7 +265,9 @@
           }
         },
         "summary": "List items"
-      },
+      }
+    },
+    "/api/items/put": {
       "post": {
         "description": "Stores one item.",
         "operationId": "items.put",

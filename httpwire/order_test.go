@@ -47,12 +47,12 @@ func newOrderCase(t *testing.T) *orderCase {
 	t.Helper()
 	o := &orderCase{apiCase: newCase(t)}
 	o.opts["guard"] = httpwire.WithGuard(orderGuard{ran: &o.guarded})
-	o.binds["jobs.all"] = httpwire.Bind("jobs.all", func(context.Context, httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
-		o.handled = append(o.handled, "jobs.all")
+	o.binds["jobs.get"] = httpwire.Bind("jobs.get", func(context.Context, httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
+		o.handled = append(o.handled, "jobs.get")
 		return nil, nil
 	})
-	o.binds["jobs.get"] = httpwire.Bind("jobs.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
-		o.handled = append(o.handled, "jobs.get")
+	o.binds["job.get"] = httpwire.Bind("job.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
+		o.handled = append(o.handled, "job.get")
 		return job{ID: "one"}, nil
 	})
 	o.binds["settings.save"] = httpwire.Bind("settings.save", func(context.Context, httpwire.Call[noP, noQ, otherBody, noH]) (httpwire.None, error) {
@@ -328,7 +328,7 @@ func TestEmptyOwnerIsInternalNotRun(t *testing.T) {
 			if len(o.guarded) != 1 || len(o.handled) != 0 {
 				t.Errorf("guarded %v, handled %v; want the guard once and no handler", o.guarded, o.handled)
 			}
-			if !sink.has("ERROR", `row=jobs.all`) {
+			if !sink.has("ERROR", `row=jobs.get`) {
 				t.Errorf("no ERROR line names the row: %v", sink.all())
 			}
 			if rec := answer(api, request(http.MethodGet, "/api/sso", "")); rec.Code != http.StatusFound {
@@ -338,7 +338,7 @@ func TestEmptyOwnerIsInternalNotRun(t *testing.T) {
 	}
 }
 
-// keyRateCase makes jobs.get admit a key, which orderGuard admits from the
+// keyRateCase makes job.get admit a key, which orderGuard admits from the
 // X-Key header, under a limiter of one token per interval.
 func keyRateCase(t *testing.T, interval time.Duration) *orderCase {
 	t.Helper()

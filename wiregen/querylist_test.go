@@ -11,11 +11,11 @@ import (
 )
 
 // listRegistry is two GET endpoints taking query lists: listHolders with an
-// optional path list and kind list, needPaths with a required path list.
+// optional path list and kind list, needsGet with a required path list.
 func listRegistry(t testing.TB) *testRegistry {
 	optional := get("list.holders", "/api/holders")
 	optional.Query = typ[client.PathsQuery]()
-	required := get("need.paths", "/api/needs")
+	required := get("needs.get", "/api/needs")
 	required.Query = typ[client.RequiredPathsQuery]()
 	r := newEndpointRegistry(t, optional, required)
 	r.Enums = []wiregen.EnumRef{wiregen.StringEnum[client.Genre]()}
@@ -102,19 +102,19 @@ func TestRepeatedQuerySendsEachValue(t *testing.T) {
 	out := mustGen(t, r.clientFile)
 	for _, want := range []string{
 		"export interface ListHoldersArgs {\n  /** Path names a path to match; each value is one parameter. */\n  readonly path?: readonly string[];\n  readonly kind?: readonly Genre[];\n}",
-		"export interface NeedPathsArgs {\n  readonly path: readonly string[];\n}",
+		"export interface NeedsGetArgs {\n  readonly path: readonly string[];\n}",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("client missing %q:\n%s", want, out)
 		}
 	}
-	main := `import { listHoldersEndpoint, needPathsEndpoint } from "./client.gen.ts";
+	main := `import { listHoldersEndpoint, needsGetEndpoint } from "./client.gen.ts";
 console.log(listHoldersEndpoint.request({ path: ["a/b", "c"] }).path);
 console.log(listHoldersEndpoint.request({ path: [] }).path);
 console.log(listHoldersEndpoint.request({}).path);
 console.log(listHoldersEndpoint.request({ path: ["x"], kind: ["movie", "series"] }).path);
 console.log(listHoldersEndpoint.request({ path: ["a b", "é&="] }).path);
-console.log(needPathsEndpoint.request({ path: ["only"] }).path);
+console.log(needsGetEndpoint.request({ path: ["only"] }).path);
 `
 	got := runClient(t, r, main)
 	want := []string{
@@ -136,12 +136,12 @@ console.log(needPathsEndpoint.request({ path: ["only"] }).path);
 // counted, as the binder counts no absent list.
 func TestQueryListCountCheckedBeforeSend(t *testing.T) {
 	r := listRegistry(t)
-	main := `import { listHoldersEndpoint, needPathsEndpoint } from "./client.gen.ts";
+	main := `import { listHoldersEndpoint, needsGetEndpoint } from "./client.gen.ts";
 console.log(listHoldersEndpoint.request({ path: ["1", "2", "3", "4", "5", "6", "7", "8", "9"] }) === undefined);
 console.log(listHoldersEndpoint.request({ kind: ["movie", "series", "movie"] }) === undefined);
 console.log(listHoldersEndpoint.request({ path: [] }) === undefined);
-console.log(needPathsEndpoint.request({ path: [] }) === undefined);
-console.log(needPathsEndpoint.request({ path: ["1", "2", "3", "4", "5", "6", "7", "8"] }) === undefined);
+console.log(needsGetEndpoint.request({ path: [] }) === undefined);
+console.log(needsGetEndpoint.request({ path: ["1", "2", "3", "4", "5", "6", "7", "8"] }) === undefined);
 `
 	got := runClient(t, r, main)
 	if want := []string{"true", "true", "false", "true", "false"}; !reflect.DeepEqual(got, want) {
@@ -152,7 +152,7 @@ console.log(needPathsEndpoint.request({ path: ["1", "2", "3", "4", "5", "6", "7"
 // TestCountedListInABody: one Count bounds a list in a query and in a JSON
 // body alike, so a Query type a response also carries generates.
 func TestCountedListInABody(t *testing.T) {
-	e := get("x.read", "/api/x")
+	e := get("x.get", "/api/x")
 	e.Query = typ[client.PathsQuery]()
 	e.Response = typ[client.PathsQuery]()
 	r := newEndpointRegistry(t, e)

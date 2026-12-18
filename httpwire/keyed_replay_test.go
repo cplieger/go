@@ -111,7 +111,7 @@ func TestKeyedReplayRule(t *testing.T) {
 			replayed := map[string]bool{}
 			for _, send := range []func() *httptest.ResponseRecorder{
 				func() *httptest.ResponseRecorder {
-					return kf.do(http.MethodPost, "/api/users", `{"name":"ann"}`, testKey("d"))
+					return kf.do(http.MethodPost, "/api/users/register", `{"name":"ann"}`, testKey("d"))
 				},
 				func() *httptest.ResponseRecorder { return kf.quickJob(testKey("e")) },
 			} {

@@ -174,7 +174,7 @@ func TestManifest_Table(t *testing.T) {
 		}
 	}
 	for _, p := range pairs {
-		if p.TS.Export == "notesReadEndpoint" || p.TS.Export == "jobsStartEndpoint" || p.TS.Export == "ENUM_VALUES" {
+		if p.TS.Export == "notesGetEndpoint" || p.TS.Export == "jobsStartEndpoint" || p.TS.Export == "ENUM_VALUES" {
 			t.Errorf("%s pairs an aggregate of several declarations", p)
 		}
 	}

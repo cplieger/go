@@ -100,7 +100,7 @@ func TestGuardMatrix(t *testing.T) {
 	c := newCase(t)
 	g := matrixGuard{mu: &sync.Mutex{}, seen: map[string]httpwire.Access{}}
 	c.opts["guard"] = httpwire.WithGuard(g)
-	c.binds["jobs.get"] = httpwire.Bind("jobs.get", func(ctx context.Context, _ httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
+	c.binds["job.get"] = httpwire.Bind("job.get", func(ctx context.Context, _ httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
 		return job{ID: "as " + httpwire.PrincipalOf(ctx).Credential()}, nil
 	})
 	api := c.mustBuild(t)
@@ -167,7 +167,7 @@ func checkMatrixAdmitted(t *testing.T, ep *httpwire.Endpoint, p string, rec *htt
 	if res.StatusCode != primary {
 		t.Errorf("answer %d %s, want the row's %d", res.StatusCode, rec.Body, primary)
 	}
-	if ep.Name != "jobs.get" {
+	if ep.Name != "job.get" {
 		return
 	}
 	var buf [64]byte

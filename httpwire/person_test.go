@@ -56,11 +56,11 @@ func personTable(t *testing.T) *httpwire.Table {
 		Prefix:  "/api", Catalog: fixtureCatalog(t),
 		Endpoints: []httpwire.Endpoint{
 			{
-				Name: "archive.export", Method: http.MethodPost, Path: "/archive", Summary: "Export an archive", Description: "Export an archive.",
+				Name: "archive.export", Method: http.MethodPost, Path: "/archive/export", Summary: "Export an archive", Description: "Export an archive.",
 				Kind: httpwire.Raw, ContentTypes: []string{"application/zip"}, Access: keyed, PersonActions: []string{"accounts_archive"},
 			},
 			{
-				Name: "settings.change", Method: http.MethodPost, Path: "/settings", Summary: "Save settings", Description: "Save settings.",
+				Name: "settings.change", Method: http.MethodPost, Path: "/settings/change", Summary: "Save settings", Description: "Save settings.",
 				Access: keyed, PersonActions: []string{"secret_retarget", "person_setting", personName64},
 			},
 			{
@@ -126,20 +126,20 @@ func TestRequirePersonRefusals(t *testing.T) {
 		reason                  string
 		logged                  bool
 	}{
-		"a key":                         {"key", "/api/settings", "secret_retarget", 403, "person_required", "secret_retarget", false},
-		"a key, the row's own name":     {"key", "/api/settings", "person_setting", 403, "person_required", "person_setting", false},
-		"a key, a 64-byte name":         {"key", "/api/settings", personName64, 403, "person_required", personName64, false},
-		"a key on a Raw row":            {"key", "/api/archive", "accounts_archive", 403, "person_required", "accounts_archive", false},
-		"a session past the window":     {"stale session", "/api/settings", "secret_retarget", 403, "auth_recent_auth_required", "", false},
-		"a stepped-up session":          {"fresh session", "/api/settings", "secret_retarget", 204, "", "", false},
-		"the admin socket's peer":       {"socket", "/api/settings", "secret_retarget", 204, "", "", false},
-		"a stepped-up session, Raw row": {"fresh session", "/api/archive", "accounts_archive", 200, "", "", false},
-		"an action the row lacks":       {"fresh session", "/api/settings", "admin_account", 500, "internal_error", "", true},
+		"a key":                         {"key", "/api/settings/change", "secret_retarget", 403, "person_required", "secret_retarget", false},
+		"a key, the row's own name":     {"key", "/api/settings/change", "person_setting", 403, "person_required", "person_setting", false},
+		"a key, a 64-byte name":         {"key", "/api/settings/change", personName64, 403, "person_required", personName64, false},
+		"a key on a Raw row":            {"key", "/api/archive/export", "accounts_archive", 403, "person_required", "accounts_archive", false},
+		"a session past the window":     {"stale session", "/api/settings/change", "secret_retarget", 403, "auth_recent_auth_required", "", false},
+		"a stepped-up session":          {"fresh session", "/api/settings/change", "secret_retarget", 204, "", "", false},
+		"the admin socket's peer":       {"socket", "/api/settings/change", "secret_retarget", 204, "", "", false},
+		"a stepped-up session, Raw row": {"fresh session", "/api/archive/export", "accounts_archive", 200, "", "", false},
+		"an action the row lacks":       {"fresh session", "/api/settings/change", "admin_account", 500, "internal_error", "", true},
 		"PersonOnly row, recent":        {"fresh session", "/api/keys/rotate", "key_rotate", 204, "", "", false},
 		"PersonOnly row, past window":   {"stale session", "/api/keys/rotate", "key_rotate", 403, "auth_recent_auth_required", "", false},
 		"PersonOnly row, a key":         {"key", "/api/keys/rotate", "key_rotate", 403, "person_required", "", false},
-		"a guard error":                 {"nobody", "/api/settings", "secret_retarget", 500, "internal_error", "", true},
-		"a guard code off the union":    {"stray code", "/api/settings", "secret_retarget", 500, "internal_error", "", true},
+		"a guard error":                 {"nobody", "/api/settings/change", "secret_retarget", 500, "internal_error", "", true},
+		"a guard code off the union":    {"stray code", "/api/settings/change", "secret_retarget", 500, "internal_error", "", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			sink := &logSink{}

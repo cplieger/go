@@ -64,16 +64,16 @@ func TestRoutingReachesEachKindOfRow(t *testing.T) {
 	api := newCase(t).mustBuild(t)
 	t.Run("a JSON row", func(t *testing.T) {
 		if rec := serve(api, http.MethodGet, "/api/jobs/abc", ""); rec.Code != http.StatusOK || rec.Body.String() != "{\"id\":\"one\"}\n" {
-			t.Errorf("GET jobs.get = %d %q", rec.Code, rec.Body.String())
+			t.Errorf("GET job.get = %d %q", rec.Code, rec.Body.String())
 		}
 	})
 	t.Run("a GET row answers HEAD", func(t *testing.T) {
 		if rec := serve(api, http.MethodHead, "/api/jobs/abc", ""); rec.Code != http.StatusOK {
-			t.Errorf("HEAD jobs.get = %d", rec.Code)
+			t.Errorf("HEAD job.get = %d", rec.Code)
 		}
 	})
 	t.Run("a Raw row", func(t *testing.T) {
-		rec := serveSession(api, http.MethodPost, "/api/archive", "")
+		rec := serveSession(api, http.MethodPost, "/api/archive/export", "")
 		if rec.Code != http.StatusOK || rec.Body.String() != "PK" || rec.Header().Get("Content-Type") != "application/zip" {
 			t.Errorf("POST archive.export = %d %q %q", rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
 		}
@@ -97,7 +97,7 @@ func TestRoutingReachesEachKindOfRow(t *testing.T) {
 func TestDotSegmentPathValue(t *testing.T) {
 	c := newCase(t)
 	reached := 0
-	c.binds["jobs.get"] = httpwire.Bind("jobs.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
+	c.binds["job.get"] = httpwire.Bind("job.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
 		reached++
 		return job{}, nil
 	})
@@ -127,7 +127,7 @@ func TestDotSegmentPathValue(t *testing.T) {
 func TestRoutingAMatchedWildcardIsTheRow(t *testing.T) {
 	c := newCase(t)
 	var got string
-	c.binds["jobs.get"] = httpwire.Bind("jobs.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
+	c.binds["job.get"] = httpwire.Bind("job.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
 		got = "reached"
 		return job{}, nil
 	})
@@ -157,7 +157,7 @@ func TestRoutingSetsTheRowPatternOnTheCallersRequest(t *testing.T) {
 		"a read row":                           {http.MethodGet, "/api/jobs/abc", "GET /api/jobs/{id}"},
 		"a HEAD to a read row":                 {http.MethodHead, "/api/jobs/abc", "GET /api/jobs/{id}"},
 		"a write row":                          {http.MethodPut, "/api/settings", "PUT /api/settings"},
-		"a row that aborts":                    {http.MethodPost, "/api/archive", "POST /api/archive"},
+		"a row that aborts":                    {http.MethodPost, "/api/archive/export", "POST /api/archive/export"},
 		"a path no row has":                    {http.MethodGet, "/api/nothing", ""},
 		"a method no row has":                  {http.MethodDelete, "/api/settings", ""},
 		"a HEAD to a row setting a credential": {http.MethodHead, "/api/sso", ""},

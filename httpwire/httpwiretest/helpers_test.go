@@ -177,7 +177,7 @@ type fixture struct {
 	api     *httpwire.API
 	catalog *httpwire.Catalog
 	scripts map[string]script
-	seen    map[principal]int // jobs.all calls by credential
+	seen    map[principal]int // jobs.list calls by credential
 	jobs    []job
 	store   *memStore
 	mu      sync.Mutex
@@ -190,11 +190,11 @@ func fixtureScripts() map[string]script {
 		"GET /api/probe":              {body: goodProbe},
 		"GET /api/probe?escaped":      {body: `{"name":"<b>&</b>","state":"off","tags":["<",">"],"shape":{"kind":"square","side":2}}`},
 		"GET /api/probe?dated":        {body: strings.Replace(goodProbe, `"name"`, `"at":"2026-11-15T10:00:00.5+01:00","name"`, 1)},
-		"GET /api/probes/thing":       {body: goodProbe},
-		"GET /api/probes/a%2Fb":       {body: goodProbe},
+		"GET /api/probes/thing/item":  {body: goodProbe},
+		"GET /api/probes/a%2Fb/item":  {body: goodProbe},
 		"GET /api/probe?missing":      {refuse: "probe_missing"},
-		"POST /api/probe":             {status: http.StatusCreated, body: goodProbe, want: `{"any":"body"}`},
-		"POST /api/probe?again":       {status: http.StatusOK, body: goodProbe},
+		"POST /api/probe/make":        {status: http.StatusCreated, body: goodProbe, want: `{"any":"body"}`},
+		"POST /api/probe/make?again":  {status: http.StatusOK, body: goodProbe},
 		"DELETE /api/probe":           {status: http.StatusNoContent, noJSONC: true},
 		"POST /api/probe/queue":       {status: http.StatusAccepted, noJSONC: true},
 		"GET /api/probe/file":         {header: map[string]string{"Content-Type": "text/csv"}, body: "a,b\n", noJSONC: true},
@@ -265,15 +265,15 @@ func (f *fixture) table(personal bool) *httpwire.Table {
 	row := func(name, method, path, summary string, a httpwire.Access) httpwire.Endpoint {
 		return httpwire.Endpoint{Name: name, Method: method, Path: path, Summary: summary, Description: summary + ".", Access: a}
 	}
-	mine := row("jobs.mine", http.MethodGet, "/my/jobs", "List my jobs", session)
+	mine := row("jobs.mine", http.MethodGet, "/my/jobs/mine", "List my jobs", session)
 	mine.Response, mine.Changes, mine.Personal = reflect.TypeFor[jobsAnswer](), []string{"jobs"}, personal
-	own := row("jobs.own", http.MethodGet, "/own/jobs", "List own jobs", session)
+	own := row("jobs.own", http.MethodGet, "/own/jobs/own", "List own jobs", session)
 	own.Response, own.Personal = reflect.TypeFor[jobsAnswer](), true
-	all := row("jobs.all", http.MethodGet, "/jobs", "List jobs", session)
+	all := row("jobs.list", http.MethodGet, "/jobs", "List jobs", session)
 	all.Query, all.Response, all.List, all.Changes = reflect.TypeFor[jobQuery](), reflect.TypeFor[httpwire.List[job]](), true, []string{"jobs"}
 	get := row("jobs.get", http.MethodGet, "/jobs/{id}", "Read a job", session)
 	get.Params, get.Response, get.Codes, get.Changes = reflect.TypeFor[jobParams](), reflect.TypeFor[job](), []errcode.Code{"job_missing"}, []string{"jobs"}
-	csv := row("jobs.csv", http.MethodGet, "/jobs.csv", "Export jobs", session)
+	csv := row("jobs.csv", http.MethodGet, "/jobs.csv/csv", "Export jobs", session)
 	csv.Kind, csv.ContentTypes, csv.Changes, csv.Personal = httpwire.Raw, []string{"text/csv"}, []string{"jobs"}, personal
 	csv.Successes = []httpwire.Success{{Status: http.StatusNoContent}}
 	stream := row("live.stream", http.MethodGet, "/stream", "Stream", session)
@@ -282,7 +282,7 @@ func (f *fixture) table(personal bool) *httpwire.Table {
 	run.Request, run.Response, run.Codes, run.Keyed = reflect.TypeFor[runBody](), reflect.TypeFor[job](), []errcode.Code{"job_missing"}, true
 	pget := row("probe.get", http.MethodGet, "/probe", "Read the probe", public)
 	pget.Response, pget.Codes = reflect.TypeFor[probe](), []errcode.Code{"probe_missing"}
-	pmake := row("probe.make", http.MethodPost, "/probe", "Make a probe", public)
+	pmake := row("probe.make", http.MethodPost, "/probe/make", "Make a probe", public)
 	pmake.Status, pmake.Response = http.StatusCreated, reflect.TypeFor[probe]()
 	pmake.Successes = []httpwire.Success{{Status: http.StatusOK, Response: reflect.TypeFor[probe]()}}
 	pdrop := row("probe.delete", http.MethodDelete, "/probe", "Drop the probe", public)
@@ -292,7 +292,7 @@ func (f *fixture) table(personal bool) *httpwire.Table {
 	pfile.Kind, pfile.ContentTypes = httpwire.Raw, []string{"text/csv"}
 	paway := row("probe.away", http.MethodGet, "/probe/away", "Leave the probe", public)
 	paway.Kind = httpwire.Redirect
-	pitem := row("probe.item", http.MethodGet, "/probes/{name}", "Read a named probe", public)
+	pitem := row("probe.item", http.MethodGet, "/probes/{name}/item", "Read a named probe", public)
 	pitem.Params, pitem.Response = reflect.TypeFor[probeParams](), reflect.TypeFor[probe]()
 	plist := row("probe.list", http.MethodGet, "/probe/list", "List the probe's jobs", public)
 	plist.Query, plist.Response, plist.List = reflect.TypeFor[jobQuery](), reflect.TypeFor[httpwire.List[job]](), true
@@ -324,7 +324,7 @@ func (f *fixture) bindings() []httpwire.Binding {
 	return append(scripted(f.table(false), probeRows...),
 		httpwire.Bind("jobs.mine", f.mine),
 		httpwire.Bind("jobs.own", f.mine),
-		httpwire.Bind("jobs.all", f.all),
+		httpwire.Bind("jobs.list", f.all),
 		httpwire.Bind("jobs.get", f.get),
 		bindHandler("jobs.csv", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if account(r.Context()) == "erin" {

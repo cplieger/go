@@ -183,7 +183,7 @@ func TestUnionRequired_OpenAPI(t *testing.T) {
 // the case that does not list it leaves the pointer optional, never null,
 // which httpwire's binder refuses on a pointer member.
 func TestUnionRequired_OpenAPIRequest(t *testing.T) {
-	r := withRows(t, checkedReg(), httpwire.Endpoint{Name: "checks.send", Method: "POST", Path: "/api/check", Request: typ[unions.Checked]()})
+	r := withRows(t, checkedReg(), httpwire.Endpoint{Name: "checks.send", Method: "POST", Path: "/api/check/send", Request: typ[unions.Checked]()})
 	doc := mustGen(t, r.openapiFile)
 	if got := requiredOf(t, component(t, doc, "Checked.gone")); !slices.Equal(got, []string{"state", "stored"}) {
 		t.Errorf("Checked.gone required = %v, want [state stored]", got)

@@ -17,7 +17,7 @@
     "/api/act": {
       "get": {
         "description": "Read the act.",
-        "operationId": "act.read",
+        "operationId": "act.get",
         "responses": {
           "204": {
             "description": "No Content"
@@ -29,7 +29,9 @@
           }
         ],
         "summary": "Read the act"
-      },
+      }
+    },
+    "/api/act/unkeyed": {
       "post": {
         "description": "Act unkeyed.",
         "operationId": "act.unkeyed",

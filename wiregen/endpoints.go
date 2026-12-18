@@ -84,8 +84,8 @@ type endpoint struct {
 	Query      Type
 	Request    Type
 	// Name is the operationId and the ENDPOINTS key. Its TS name splits it
-	// on '.' and '_' and joins the parts in camel case ("notes.read" is
-	// notesRead, "session.sign_in" is sessionSignIn). The TS name names the
+	// on '.' and '_' and joins the parts in camel case ("notes.get" is
+	// notesGet, "session.sign_in" is sessionSignIn). The TS name names the
 	// function, the <name>Endpoint descriptor and, with its first letter
 	// upper-cased, the Error union, the Args interface and the FieldCode
 	// union.

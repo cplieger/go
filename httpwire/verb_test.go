@@ -1,6 +1,7 @@
 package httpwire_test
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"reflect"
@@ -45,28 +46,44 @@ func TestReservedVerbShapes(t *testing.T) {
 		"create with another success": {"create", with(created, func(e *httpwire.Endpoint) {
 			e.Successes = []httpwire.Success{{Status: http.StatusOK, Response: reflect.TypeFor[job]()}}
 		}), `verb "create" is reserved`},
-		"create on a PUT":                      {"create", with(created, func(e *httpwire.Endpoint) { e.Method = http.MethodPut }), `verb "create" is reserved`},
-		"save on a PUT under IfMatch":          {"save", saved, ""},
-		"save on a PUT with no IfMatch":        {"save", with(saved, func(e *httpwire.Endpoint) { e.IfMatch = false }), `verb "save" is reserved for a PUT row under If-Match`},
-		"save on a PATCH":                      {"save", with(saved, func(e *httpwire.Endpoint) { e.Method = http.MethodPatch }), `verb "save" is reserved`},
-		"delete on a DELETE":                   {"delete", httpwire.Endpoint{Method: http.MethodDelete}, ""},
-		"delete on a POST":                     {"delete", httpwire.Endpoint{Method: http.MethodPost}, `verb "delete" is reserved for a DELETE row`},
-		"start answering 202 with job_running": {"start", started, ""},
-		"start answering 200":                  {"start", with(started, func(e *httpwire.Endpoint) { e.Status, e.Response = 0, reflect.TypeFor[job]() }), `verb "start" is reserved for a POST row answering 202, with 409 job_running in its union`},
-		"start with no job_running":            {"start", with(started, func(e *httpwire.Endpoint) { e.Codes = nil }), `verb "start" is reserved`},
-		"cancel on a POST":                     {"cancel", httpwire.Endpoint{Method: http.MethodPost}, ""},
-		"cancel on a DELETE":                   {"cancel", httpwire.Endpoint{Method: http.MethodDelete}, `verb "cancel" is reserved for a POST row`},
-		"stream on a Stream row":               {"stream", stream, ""},
-		"stream on a JSON GET":                 {"stream", jsonGet, `verb "stream" is reserved for a GET row of kind Stream`},
-		"a custom verb on a GET":               {"history", jsonGet, ""},
-		"a custom verb on a POST":              {"stop_now", httpwire.Endpoint{Method: http.MethodPost}, ""},
-		"a custom verb on a PUT":               {"rename", with(saved, func(e *httpwire.Endpoint) { e.IfMatch = false }), `verb "rename" is a custom method, a GET or a POST row, never PUT`},
-		"a custom verb on a DELETE":            {"purge", httpwire.Endpoint{Method: http.MethodDelete}, `verb "purge" is a custom method, a GET or a POST row, never DELETE`},
+		"create on a PUT":                                  {"create", with(created, func(e *httpwire.Endpoint) { e.Method = http.MethodPut }), `verb "create" is reserved`},
+		"save on a PUT under IfMatch":                      {"save", saved, ""},
+		"save on a PUT with no IfMatch":                    {"save", with(saved, func(e *httpwire.Endpoint) { e.IfMatch = false }), `verb "save" is reserved for a PUT row under If-Match`},
+		"save on a PATCH":                                  {"save", with(saved, func(e *httpwire.Endpoint) { e.Method = http.MethodPatch }), `verb "save" is reserved`},
+		"delete on a DELETE":                               {"delete", httpwire.Endpoint{Method: http.MethodDelete}, ""},
+		"delete on a POST":                                 {"delete", httpwire.Endpoint{Method: http.MethodPost}, `verb "delete" is reserved for a DELETE row with no Request or RequestTypes`},
+		"delete with a Request":                            {"delete", httpwire.Endpoint{Method: http.MethodDelete, Request: reflect.TypeFor[otherBody]()}, `verb "delete" is reserved for a DELETE row with no Request or RequestTypes`},
+		"delete with RequestTypes":                         {"delete", httpwire.Endpoint{Method: http.MethodDelete, RequestTypes: []string{"application/octet-stream"}}, `verb "delete" is reserved for a DELETE row with no Request or RequestTypes`},
+		"start answering 202 with job_running":             {"start", started, ""},
+		"start answering 200":                              {"start", with(started, func(e *httpwire.Endpoint) { e.Status, e.Response = 0, reflect.TypeFor[job]() }), `verb "start" is reserved for a POST row answering 202, with 409 job_running in its union`},
+		"start with no job_running":                        {"start", with(started, func(e *httpwire.Endpoint) { e.Codes = nil }), `verb "start" is reserved`},
+		"cancel on a POST":                                 {"cancel", httpwire.Endpoint{Method: http.MethodPost}, ""},
+		"cancel on a DELETE":                               {"cancel", httpwire.Endpoint{Method: http.MethodDelete}, `verb "cancel" is reserved for a POST row`},
+		"stream on a Stream row":                           {"stream", stream, ""},
+		"stream on a JSON GET":                             {"stream", jsonGet, `verb "stream" is reserved for a GET row of kind Stream`},
+		"a custom verb on a GET":                           {"history", jsonGet, ""},
+		"a custom verb on a POST":                          {"stop_now", httpwire.Endpoint{Method: http.MethodPost}, ""},
+		"a custom verb on a PUT":                           {"rename", with(saved, func(e *httpwire.Endpoint) { e.IfMatch = false }), `verb "rename" is a custom method, a GET or a POST row, never PUT`},
+		"a custom verb on a DELETE":                        {"purge", httpwire.Endpoint{Method: http.MethodDelete}, `verb "purge" is a custom method, a GET or a POST row, never DELETE`},
+		"a custom verb whose path ends in another segment": {"history", jsonGet, `Path segment 1 is not "history": a custom method's path ends in its verb`},
+		"a custom verb whose path keeps its _":             {"stop_now", httpwire.Endpoint{Method: http.MethodPost}, `Path segment 2 is not "stop-now": a custom method's path ends in its verb`},
+		"a custom verb whose path encodes its -":           {"stop_now", httpwire.Endpoint{Method: http.MethodPost}, ""},
+	}
+	// A custom method's path ends in its verb (1.1); the reserved verbs keep
+	// /items.
+	paths := map[string]string{
+		"a custom verb on a GET":               "/items/history",
+		"a custom verb on a POST":              "/items/stop-now",
+		"a custom verb on a PUT":               "/items/rename",
+		"a custom verb on a DELETE":            "/items/purge",
+		"a custom verb whose path keeps its _": "/items/stop_now",
+		// The router matches a segment once unescaped, so %2D is the verb's -.
+		"a custom verb whose path encodes its -": "/items/stop%2Dnow",
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			ep := c.ep
-			ep.Name, ep.Path, ep.Summary, ep.Description, ep.Access = "items."+c.verb, "/items", "Go", "Does it.", public
+			ep.Name, ep.Path, ep.Summary, ep.Description, ep.Access = "items."+c.verb, cmp.Or(paths[name], "/items"), "Go", "Does it.", public
 			tb := &httpwire.Table{Catalog: runningCatalog(t, http.StatusConflict), Endpoints: []httpwire.Endpoint{ep}}
 			_, err := httpwire.Derive(described(tb), guardCodes)
 			switch {

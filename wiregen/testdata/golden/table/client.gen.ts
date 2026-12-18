@@ -368,28 +368,28 @@ export function jobsStart(args: JobsStartArgs, opts?: ClientOpts): globalThis.Pr
   return withDetail(clientRequest<Job, JobsStartError, 202>(buildSpec(() => jobsStartEndpoint.request(args)), jobsStartEndpoint.decode, opts));
 }
 
-export interface NotesReadArgs {
+export interface NotesGetArgs {
   readonly id: string;
 }
 
-const notesReadCodes = ["note_missing", "invalid_path", "idempotency_key_unsupported", "upgrade_required", "auth_required", "host_not_allowed", "loopback_only", "non_canonical_path", "auth_https_required", "forwarded_proto_required", "cross_origin_refused", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
+const notesGetCodes = ["note_missing", "invalid_path", "idempotency_key_unsupported", "upgrade_required", "auth_required", "host_not_allowed", "loopback_only", "non_canonical_path", "auth_https_required", "forwarded_proto_required", "cross_origin_refused", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
 
-export type NotesReadError = (typeof notesReadCodes)[number];
+export type NotesGetError = (typeof notesGetCodes)[number];
 
-export type NotesReadFieldCode = NotesReadError | "malformed" | "required" | "unknown" | "enum" | "union" | "range" | "pattern" | "duplicate";
+export type NotesGetFieldCode = NotesGetError | "malformed" | "required" | "unknown" | "enum" | "union" | "range" | "pattern" | "duplicate";
 
 /**
  * Read a note
  *
  * Reads one note.
  */
-export const notesReadEndpoint = {
-  name: "notes.read",
+export const notesGetEndpoint = {
+  name: "notes.get",
   method: "GET",
   path: "/api/notes/{id}",
-  codes: notesReadCodes,
+  codes: notesGetCodes,
   statuses: [200],
-  request(args: NotesReadArgs): EndpointSpec<200, "GET"> | undefined {
+  request(args: NotesGetArgs): EndpointSpec<200, "GET"> | undefined {
     const seg0 = args.id;
     if (unsafeSegment(seg0)) {
       return undefined;
@@ -397,11 +397,11 @@ export const notesReadEndpoint = {
     return {
       method: "GET",
       path: `/api/notes/${globalThis.encodeURIComponent(globalThis.String(seg0))}`,
-      operation: "notes.read",
+      operation: "notes.get",
       route: "GET /api/notes/{id}",
       wire: WIRE_VERSION,
       answers: { 200: { body: "json" } },
-      codes: notesReadCodes,
+      codes: notesGetCodes,
       noEffect: ["invalid_path", "idempotency_key_unsupported", "upgrade_required", "auth_required", "host_not_allowed", "loopback_only", "non_canonical_path", "auth_https_required", "forwarded_proto_required", "cross_origin_refused", "internal_not_run", "not_found", "account_mismatch"],
       preLookup: ["idempotency_key_unsupported", "upgrade_required", "auth_required", "host_not_allowed", "loopback_only", "non_canonical_path", "auth_https_required", "forwarded_proto_required", "cross_origin_refused", "internal_not_run", "account_mismatch"],
     };
@@ -419,8 +419,8 @@ export const notesReadEndpoint = {
  *
  * Reads one note.
  */
-export function notesRead(args: NotesReadArgs, opts?: ClientOpts): globalThis.Promise<ClientResult<Note, NotesReadError, 200>> {
-  return noDetail(clientRequest<Note, NotesReadError, 200>(buildSpec(() => notesReadEndpoint.request(args)), notesReadEndpoint.decode, opts));
+export function notesGet(args: NotesGetArgs, opts?: ClientOpts): globalThis.Promise<ClientResult<Note, NotesGetError, 200>> {
+  return noDetail(clientRequest<Note, NotesGetError, 200>(buildSpec(() => notesGetEndpoint.request(args)), notesGetEndpoint.decode, opts));
 }
 
 export interface UsersRegisterArgs {
@@ -441,15 +441,15 @@ export type UsersRegisterFieldCode = UsersRegisterError | "malformed" | "require
 export const usersRegisterEndpoint = {
   name: "users.register",
   method: "POST",
-  path: "/api/users",
+  path: "/api/users/register",
   codes: usersRegisterCodes,
   statuses: [201, 200],
   request(args: UsersRegisterArgs): EndpointSpec<201 | 200, "POST"> {
     return {
       method: "POST",
-      path: "/api/users",
+      path: "/api/users/register",
       operation: "users.register",
-      route: "POST /api/users",
+      route: "POST /api/users/register",
       wire: WIRE_VERSION,
       body: { kind: "json", value: args.body },
       answers: { 201: { body: "json" }, 200: { body: "json" } },
@@ -487,7 +487,7 @@ export const ENDPOINTS = {
   "events.stream": eventsStreamEndpoint,
   "files.get": filesGetEndpoint,
   "jobs.start": jobsStartEndpoint,
-  "notes.read": notesReadEndpoint,
+  "notes.get": notesGetEndpoint,
   "users.register": usersRegisterEndpoint,
 } as const;
 
@@ -539,11 +539,11 @@ export const LOGGED_SOURCES = ["store"] as const;
 
 /** The change kinds each read row serves, by row name. */
 export const CHANGES = {
-  "notes.read": ["notes"],
+  "notes.get": ["notes"],
 } as const;
 
 /** The wire version of this client's document, which the transport compares with each answer's Wire-Version. */
-export const WIRE_VERSION = "9f0b28bc548b3002";
+export const WIRE_VERSION = "21a0cb25581d177d";
 
 /** The change feed's frame format, the feed row's x-feed version, which createFeed checks against its parser's. */
 export const FEED_VERSION = 1;

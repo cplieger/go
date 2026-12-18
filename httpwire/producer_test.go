@@ -74,7 +74,7 @@ func TestAProducerFailingAfterItsLastByteNeverCompletes(t *testing.T) {
 		panic("the export failed after its last byte")
 	})
 	srv, cl := serveOver(t, api)
-	status, body, err := post(t, cl, srv.URL+"/api/archive")
+	status, body, err := post(t, cl, srv.URL+"/api/archive/export")
 	if err == nil && status == http.StatusOK && string(body) == "PKPK" {
 		t.Errorf("the client read a whole 200 %q from a failed producer", body)
 	}
@@ -89,7 +89,7 @@ func TestABodilessAnswerWaitsForTheProducer(t *testing.T) {
 		panic("the producer failed after its 204")
 	})
 	srv, cl := serveOver(t, api)
-	status, body, err := post(t, cl, srv.URL+"/api/archive")
+	status, body, err := post(t, cl, srv.URL+"/api/archive/export")
 	if err != nil || status != http.StatusInternalServerError || !strings.Contains(string(body), `"internal_error"`) {
 		t.Errorf("answered %d %s %v, want 500 internal_error", status, body, err)
 	}
@@ -108,7 +108,7 @@ func TestASetsCredentialAnswerWaitsForTheProducer(t *testing.T) {
 		panic("the sign-in failed to commit")
 	})
 	srv, cl := serveOver(t, api)
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/api/archive", http.NoBody)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/api/archive/export", http.NoBody)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +137,7 @@ func TestNoProducerReachesTheConnection(t *testing.T) {
 		unwrap.Store(ok)
 		w.WriteHeader(http.StatusNoContent)
 	}
-	for name, path := range map[string]string{"a Raw handler": "/api/archive"} {
+	for name, path := range map[string]string{"a Raw handler": "/api/archive/export"} {
 		t.Run(name, func(t *testing.T) {
 			api, _ := producerAPI(t, nil, probe)
 			srv, cl := serveOver(t, api)
@@ -173,7 +173,7 @@ func TestOwnedHeadersMatchInAnyCase(t *testing.T) {
 		w.Header()["cache-control"] = []string{"public, max-age=60"}
 		api.ServeHTTP(w, r)
 	})
-	rec := answer(mw, request(http.MethodPost, "/api/archive", "", "X-Request-Id", "req-p"))
+	rec := answer(mw, request(http.MethodPost, "/api/archive/export", "", "X-Request-Id", "req-p"))
 	res := rec.Result()
 	for k := range res.Header {
 		if canon := http.CanonicalHeaderKey(k); k != canon && slices.Contains([]string{"Wire-Version", "Account-Hint", "X-Request-Id", "Cache-Control"}, canon) {
@@ -207,7 +207,7 @@ func TestInformationalAnswersAreNotSent(t *testing.T) {
 			var got1xx atomic.Int64
 			req, err := http.NewRequestWithContext(httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{
 				Got1xxResponse: func(int, textproto.MIMEHeader) error { got1xx.Add(1); return nil },
-			}), http.MethodPost, srv.URL+"/api/archive", http.NoBody)
+			}), http.MethodPost, srv.URL+"/api/archive/export", http.NoBody)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -240,7 +240,7 @@ func TestAWritePastTheDeclaredLengthIsRefused(t *testing.T) {
 		excess <- err
 	})
 	srv, cl := serveOver(t, api)
-	status, body, err := post(t, cl, srv.URL+"/api/archive")
+	status, body, err := post(t, cl, srv.URL+"/api/archive/export")
 	if err == nil {
 		t.Errorf("the client read %d %q whole, want the started answer aborted", status, body)
 	}
@@ -324,7 +324,7 @@ func TestAProducerErrorIsNeverASuccess(t *testing.T) {
 			})
 			c.opts["logger"] = httpwire.WithLogger(slog.New(&logSink{}))
 			srv, cl := serveOver(t, c.mustBuild(t))
-			status, body, err := post(t, cl, srv.URL+"/api/archive")
+			status, body, err := post(t, cl, srv.URL+"/api/archive/export")
 			switch {
 			case tc.prefix && err == nil:
 				t.Errorf("the client read a whole %d %q after the producer failed", status, body)
@@ -377,7 +377,7 @@ func TestAProducersParsedFormIsRemoved(t *testing.T) {
 		w.Header().Set("Content-Type", "application/zip")
 		_, _ = w.Write([]byte("PK"))
 	})
-	rec := answer(api, request(http.MethodPost, "/api/archive", body.String(), "Content-Type", mw.FormDataContentType()))
+	rec := answer(api, request(http.MethodPost, "/api/archive/export", body.String(), "Content-Type", mw.FormDataContentType()))
 	left, err := os.ReadDir(tmp)
 	if err != nil {
 		t.Fatal(err)

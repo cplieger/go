@@ -34,16 +34,16 @@ func toastAdapter() *httpwire.Adapter {
 		Specs: map[errcode.Code]httpwire.Spec{"toast_gone": {Status: http.StatusNotFound, Remediation: "Read the toasts again."}},
 		Endpoints: []httpwire.Endpoint{
 			{
-				Name: "toasts.all", Method: http.MethodGet, Path: "/toasts", Summary: "List toasts", Description: "Lists the toasts.",
+				Name: "toasts.get", Method: http.MethodGet, Path: "/toasts", Summary: "List toasts", Description: "Lists the toasts.",
 				Response: reflect.TypeFor[[]toast](), Access: session, Adapter: "toasthttp",
 			},
 			{
-				Name: "toasts.mark_seen", Method: http.MethodPost, Path: "/toasts/seen", Summary: "Mark seen", Description: "Marks the toasts seen.",
+				Name: "toasts.mark_seen", Method: http.MethodPost, Path: "/toasts/mark-seen", Summary: "Mark seen", Description: "Marks the toasts seen.",
 				Access: session, Codes: []errcode.Code{"toast_gone"}, Adapter: "toasthttp",
 			},
 		},
 		Bindings: []httpwire.Binding{
-			httpwire.Bind("toasts.all", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) ([]toast, error) {
+			httpwire.Bind("toasts.get", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) ([]toast, error) {
 				return []toast{{ID: "t1"}}, nil
 			}),
 			httpwire.Bind("toasts.mark_seen", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) (httpwire.None, error) {
@@ -61,7 +61,7 @@ func toastAdapter() *httpwire.Adapter {
 
 // mountToasts lists a in tb, mounting both of its rows.
 func mountToasts(tb *httpwire.Table, a *httpwire.Adapter) {
-	tb.Adapters = append(tb.Adapters, httpwire.AdapterUse{Adapter: a, Mount: []string{"toasts.all", "toasts.mark_seen"}})
+	tb.Adapters = append(tb.Adapters, httpwire.AdapterUse{Adapter: a, Mount: []string{"toasts.get", "toasts.mark_seen"}})
 }
 
 // Derive refuses each fault of an adapter's listing, naming the adapter.
@@ -105,21 +105,21 @@ func TestAdapterDerive(t *testing.T) {
 			want: `adapter "toasthttp": Skip names "toasts.gone", which is not one of its rows`,
 		},
 		"a row in Mount and Skip": {
-			edit: func(_ *httpwire.Table, u *httpwire.AdapterUse) { u.Skip = []string{"toasts.all"} },
-			want: `adapter "toasthttp": row "toasts.all" is in both Mount and Skip`,
+			edit: func(_ *httpwire.Table, u *httpwire.AdapterUse) { u.Skip = []string{"toasts.get"} },
+			want: `adapter "toasthttp": row "toasts.get" is in both Mount and Skip`,
 		},
 		"Mount listing a row twice": {
-			edit: func(_ *httpwire.Table, u *httpwire.AdapterUse) { u.Mount = append(u.Mount, "toasts.all") },
-			want: `adapter "toasthttp": Mount lists "toasts.all" twice`,
+			edit: func(_ *httpwire.Table, u *httpwire.AdapterUse) { u.Mount = append(u.Mount, "toasts.get") },
+			want: `adapter "toasthttp": Mount lists "toasts.get" twice`,
 		},
 		"Skip listing a row twice": {
 			edit: func(_ *httpwire.Table, u *httpwire.AdapterUse) {
-				u.Mount, u.Skip = []string{"toasts.all"}, []string{"toasts.mark_seen", "toasts.mark_seen"}
+				u.Mount, u.Skip = []string{"toasts.get"}, []string{"toasts.mark_seen", "toasts.mark_seen"}
 			},
 			want: `adapter "toasthttp": Skip lists "toasts.mark_seen" twice`,
 		},
 		"a row neither mounted nor skipped": {
-			edit: func(_ *httpwire.Table, u *httpwire.AdapterUse) { u.Mount = []string{"toasts.all"} },
+			edit: func(_ *httpwire.Table, u *httpwire.AdapterUse) { u.Mount = []string{"toasts.get"} },
 			want: `adapter "toasthttp": row "toasts.mark_seen" is neither mounted nor skipped`,
 		},
 		"a binding naming no row": {
@@ -136,7 +136,7 @@ func TestAdapterDerive(t *testing.T) {
 			edit: func(_ *httpwire.Table, u *httpwire.AdapterUse) {
 				u.Adapter.Bindings = append(u.Adapter.Bindings, u.Adapter.Bindings[0])
 			},
-			want: `adapter "toasthttp": row "toasts.all" is bound twice`,
+			want: `adapter "toasthttp": row "toasts.get" is bound twice`,
 		},
 		"an empty topic name": {
 			edit: func(_ *httpwire.Table, u *httpwire.AdapterUse) { u.Adapter.Topics = []httpwire.Topic{{Name: ""}} },
@@ -197,21 +197,21 @@ func TestAdapterDerive(t *testing.T) {
 		},
 		"an adapter row named like an app row": {
 			edit: func(tb *httpwire.Table, _ *httpwire.AdapterUse) {
-				ep := *row(tb, "jobs.get")
-				ep.Name, ep.Path = "toasts.all", "/mine/{id}"
+				ep := *row(tb, "job.get")
+				ep.Name, ep.Path = "toasts.get", "/mine/{id}"
 				tb.Endpoints = append(tb.Endpoints, ep)
 			},
-			want: `row "toasts.all" (adapter "toasthttp"): the name is used twice`,
+			want: `row "toasts.get" (adapter "toasthttp"): the name is used twice`,
 		},
 		"two adapters mounting one row name": {
 			edit: func(tb *httpwire.Table, _ *httpwire.AdapterUse) {
-				tb.Adapters = []httpwire.AdapterUse{reader("a", "x.read"), reader("b", "x.read")}
+				tb.Adapters = []httpwire.AdapterUse{reader("a", "x.get"), reader("b", "x.get")}
 			},
-			want: `row "x.read" (adapter "b"): the name is used twice, also by row "x.read" (adapter "a")`,
+			want: `row "x.get" (adapter "b"): the name is used twice, also by row "x.get" (adapter "a")`,
 		},
 		"two adapters mounting distinct row names": {
 			edit: func(tb *httpwire.Table, _ *httpwire.AdapterUse) {
-				tb.Adapters = []httpwire.AdapterUse{reader("a", "x.read"), reader("b", "y.read")}
+				tb.Adapters = []httpwire.AdapterUse{reader("a", "x.get"), reader("b", "y.get")}
 			},
 		},
 		"a library row naming another adapter": {
@@ -220,15 +220,15 @@ func TestAdapterDerive(t *testing.T) {
 		},
 		"a library row naming no adapter": {
 			edit: func(_ *httpwire.Table, u *httpwire.AdapterUse) { u.Adapter.Endpoints[0].Adapter = "" },
-			want: `adapter "toasthttp": row "toasts.all" carries Adapter "", not the adapter's name`,
+			want: `adapter "toasthttp": row "toasts.get" carries Adapter "", not the adapter's name`,
 		},
 		"a table row naming an adapter the table does not list": {
-			edit: func(tb *httpwire.Table, _ *httpwire.AdapterUse) { row(tb, "jobs.get").Adapter = "x" },
-			want: `row "jobs.get" carries adapter "x", which the table's Adapters do not list: mount the adapter's rows through an AdapterUse`,
+			edit: func(tb *httpwire.Table, _ *httpwire.AdapterUse) { row(tb, "job.get").Adapter = "x" },
+			want: `row "job.get" carries adapter "x", which the table's Adapters do not list: mount the adapter's rows through an AdapterUse`,
 		},
 		"a copied row its AdapterUse skips": {
 			edit: func(tb *httpwire.Table, u *httpwire.AdapterUse) {
-				u.Mount, u.Skip = []string{"toasts.all"}, []string{"toasts.mark_seen"}
+				u.Mount, u.Skip = []string{"toasts.get"}, []string{"toasts.mark_seen"}
 				tb.Endpoints = append(tb.Endpoints, u.Adapter.Endpoints[1])
 			},
 			want: `row "toasts.mark_seen" of adapter "toasthttp" is already among the table's rows: an adapter's rows come only from its AdapterUse`,
@@ -252,11 +252,11 @@ func TestAdapterDerive(t *testing.T) {
 		want string
 	}{
 		"a derived table with adapter rows": {
-			use:  httpwire.AdapterUse{Mount: []string{"toasts.all", "toasts.mark_seen"}},
-			want: `row "toasts.all" of adapter "toasthttp" is already among the table's rows: an adapter's rows come only from its AdapterUse`,
+			use:  httpwire.AdapterUse{Mount: []string{"toasts.get", "toasts.mark_seen"}},
+			want: `row "toasts.get" of adapter "toasthttp" is already among the table's rows: an adapter's rows come only from its AdapterUse`,
 		},
 		"a derived table whose adapter skips every row": {
-			use:  httpwire.AdapterUse{Skip: []string{"toasts.all", "toasts.mark_seen"}},
+			use:  httpwire.AdapterUse{Skip: []string{"toasts.get", "toasts.mark_seen"}},
 			want: `the catalog already holds code "toast_gone" of adapter "toasthttp": pass the table Derive was given, not its result`,
 		},
 	} {
@@ -288,7 +288,7 @@ func TestAdapterServes(t *testing.T) {
 	product := newCase(t)
 	mountToasts(product.tb, a)
 	admin := newCase(t)
-	admin.tb.Adapters = []httpwire.AdapterUse{{Adapter: a, Mount: []string{"toasts.mark_seen"}, Skip: []string{"toasts.all"}}}
+	admin.tb.Adapters = []httpwire.AdapterUse{{Adapter: a, Mount: []string{"toasts.mark_seen"}, Skip: []string{"toasts.get"}}}
 	papi, aapi := product.mustBuild(t), admin.mustBuild(t)
 
 	t.Run("a mounted row answers through the adapter's binding", func(t *testing.T) {
@@ -304,9 +304,9 @@ func TestAdapterServes(t *testing.T) {
 	})
 	t.Run("the adapter's owner answers its code on each table", func(t *testing.T) {
 		for name, api := range map[string]*httpwire.API{"product": papi, "admin": aapi} {
-			rec := serveSession(api, http.MethodPost, "/api/toasts/seen", "")
+			rec := serveSession(api, http.MethodPost, "/api/toasts/mark-seen", "")
 			if env := envelopeOf(t, rec); rec.Code != http.StatusNotFound || env.Code != "toast_gone" {
-				t.Errorf("%s: POST /api/toasts/seen = %d %s, want 404 toast_gone", name, rec.Code, env.Code)
+				t.Errorf("%s: POST /api/toasts/mark-seen = %d %s, want 404 toast_gone", name, rec.Code, env.Code)
 			}
 		}
 	})
@@ -340,7 +340,7 @@ func TestAdapterServes(t *testing.T) {
 		mountToasts(c.tb, toastAdapter())
 		c.extra = []httpwire.Binding{toastAdapter().Bindings[0]}
 		_, err := c.build()
-		if want := `binding "toasts.all" names row "toasts.all", which adapter "toasthttp" binds`; err == nil || !strings.Contains(err.Error(), want) {
+		if want := `binding "toasts.get" names row "toasts.get", which adapter "toasthttp" binds`; err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("New = %v, want a refusal holding %q", err, want)
 		}
 	})
@@ -351,7 +351,7 @@ func TestAdapterServes(t *testing.T) {
 		c.extra = a.Bindings
 		_, err := c.build()
 		for _, want := range []string{
-			`row "toasts.all" carries adapter "toasthttp", which the table's Adapters do not list`,
+			`row "toasts.get" carries adapter "toasthttp", which the table's Adapters do not list`,
 			`row "toasts.mark_seen" carries adapter "toasthttp", which the table's Adapters do not list`,
 		} {
 			if err == nil || !strings.Contains(err.Error(), want) {
@@ -445,7 +445,7 @@ func TestAdapterEvents(t *testing.T) {
 			},
 			use: func(a *httpwire.Adapter) httpwire.AdapterUse {
 				toastStream(a)
-				return httpwire.AdapterUse{Adapter: a, Mount: []string{"toasts.all", "toasts.mark_seen", "toasts.stream"}}
+				return httpwire.AdapterUse{Adapter: a, Mount: []string{"toasts.get", "toasts.mark_seen", "toasts.stream"}}
 			},
 			rows: []string{"toasts.stream"},
 		},

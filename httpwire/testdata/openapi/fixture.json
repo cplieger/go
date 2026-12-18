@@ -69,7 +69,7 @@
   },
   "openapi": "3.1.0",
   "paths": {
-    "/api/archive": {
+    "/api/archive/export": {
       "post": {
         "description": "Exports an archive.",
         "operationId": "archive.export",
@@ -121,7 +121,7 @@
     "/api/jobs": {
       "get": {
         "description": "Lists the jobs.",
-        "operationId": "jobs.all",
+        "operationId": "jobs.get",
         "parameters": [
           {
             "in": "query",
@@ -212,7 +212,7 @@
     "/api/jobs/{id}": {
       "get": {
         "description": "Reads one job.",
-        "operationId": "jobs.get",
+        "operationId": "job.get",
         "parameters": [
           {
             "in": "path",

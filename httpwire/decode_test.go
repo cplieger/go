@@ -142,7 +142,7 @@ func decodeTable() *httpwire.Table {
 				Access: public,
 			},
 			{
-				Name: "items.all", Method: http.MethodGet, Path: "/items", Summary: "List items", Description: "Lists the items.",
+				Name: "items.all", Method: http.MethodGet, Path: "/items/all", Summary: "List items", Description: "Lists the items.",
 				Query: reflect.TypeFor[itemQuery](), Response: reflect.TypeFor[[]itemOut](), Access: public, Codes: keys,
 			},
 			{
@@ -151,7 +151,7 @@ func decodeTable() *httpwire.Table {
 				Access: public,
 			},
 			{
-				Name: "items.put", Method: http.MethodPost, Path: "/items", Summary: "Store an item", Description: "Stores one item.",
+				Name: "items.put", Method: http.MethodPost, Path: "/items/put", Summary: "Store an item", Description: "Stores one item.",
 				Request: reflect.TypeFor[itemBody](), Access: public, Codes: keys,
 			},
 			{
@@ -267,7 +267,7 @@ func TestDecodePathFields(t *testing.T) {
 func TestDecodeQuery(t *testing.T) {
 	t.Run("every field type decodes", func(t *testing.T) {
 		d := newDecodeAPI(t, decodeDoc(t))
-		rec := serve(d.api, http.MethodGet, "/api/items?limit=5&kind=disc&flag=true&keys=ab,c", "")
+		rec := serve(d.api, http.MethodGet, "/api/items/all?limit=5&kind=disc&flag=true&keys=ab,c", "")
 		if rec.Code != http.StatusOK || d.query == nil {
 			t.Fatalf("answer %d %q", rec.Code, rec.Body.String())
 		}
@@ -278,7 +278,7 @@ func TestDecodeQuery(t *testing.T) {
 	})
 	t.Run("an optional field left out stays zero", func(t *testing.T) {
 		d := newDecodeAPI(t, decodeDoc(t))
-		if rec := serve(d.api, http.MethodGet, "/api/items?limit=1", ""); rec.Code != http.StatusOK || d.query == nil || *d.query != (itemQuery{Limit: 1}) {
+		if rec := serve(d.api, http.MethodGet, "/api/items/all?limit=1", ""); rec.Code != http.StatusOK || d.query == nil || *d.query != (itemQuery{Limit: 1}) {
 			t.Errorf("answer %d, Query %+v", rec.Code, d.query)
 		}
 	})
@@ -307,7 +307,7 @@ func TestDecodeQuery(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := newDecodeAPI(t, decodeDoc(t))
-			rec := serve(d.api, http.MethodGet, "/api/items?"+tc.query, "")
+			rec := serve(d.api, http.MethodGet, "/api/items/all?"+tc.query, "")
 			env := envelopeOf(t, rec)
 			if rec.Code != http.StatusBadRequest || env.Code != "bad_query" || !slices.Equal(fieldCodes(env), tc.want) {
 				t.Errorf("answer %d %s %v, want 400 bad_query %v", rec.Code, env.Code, fieldCodes(env), tc.want)
@@ -346,7 +346,7 @@ func TestDecodeBody(t *testing.T) {
 		d := newDecodeAPI(t, decodeDoc(t))
 		body := withItem(t, "slots", `{"-3":"s"}`)
 		body = strings.Replace(body, "{", `{"even":4,"small":-128,`, 1)
-		rec := serve(d.api, http.MethodPost, "/api/items", body)
+		rec := serve(d.api, http.MethodPost, "/api/items/put", body)
 		if rec.Code != http.StatusNoContent || d.body == nil {
 			t.Fatalf("answer %d %q", rec.Code, rec.Body.String())
 		}
@@ -359,14 +359,14 @@ func TestDecodeBody(t *testing.T) {
 	t.Run("a body of exactly MaxBody bytes decodes", func(t *testing.T) {
 		d := newDecodeAPI(t, decodeDoc(t))
 		body := validItem + strings.Repeat(" ", 512-len(validItem))
-		if rec := serve(d.api, http.MethodPost, "/api/items", body); rec.Code != http.StatusNoContent {
+		if rec := serve(d.api, http.MethodPost, "/api/items/put", body); rec.Code != http.StatusNoContent {
 			t.Errorf("answer %d %q", rec.Code, rec.Body.String())
 		}
 	})
 	t.Run("a body a byte over MaxBody answers body_too_large", func(t *testing.T) {
 		d := newDecodeAPI(t, decodeDoc(t))
 		body := validItem + strings.Repeat(" ", 513-len(validItem))
-		rec := serve(d.api, http.MethodPost, "/api/items", body)
+		rec := serve(d.api, http.MethodPost, "/api/items/put", body)
 		if env := envelopeOf(t, rec); rec.Code != http.StatusRequestEntityTooLarge || env.Code != "body_too_large" {
 			t.Errorf("answer %d %s", rec.Code, env.Code)
 		}
@@ -411,7 +411,7 @@ func TestDecodeBody(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := newDecodeAPI(t, decodeDoc(t))
-			rec := serve(d.api, http.MethodPost, "/api/items", tc.body)
+			rec := serve(d.api, http.MethodPost, "/api/items/put", tc.body)
 			env := envelopeOf(t, rec)
 			// The wire stage refuses what is not one JSON value; the typed
 			// stage refuses the rest.
@@ -440,7 +440,7 @@ func TestRepeatedMembers(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := newDecodeAPI(t, decodeDoc(t))
-			rec := serve(d.api, http.MethodPost, "/api/items", tc.body)
+			rec := serve(d.api, http.MethodPost, "/api/items/put", tc.body)
 			env := envelopeOf(t, rec)
 			if rec.Code != http.StatusBadRequest || env.Code != "bad_body" || !slices.Equal(fieldCodes(env), []string{tc.want}) {
 				t.Errorf("answer %d %s %v, want 400 bad_body [%s]", rec.Code, env.Code, fieldCodes(env), tc.want)
@@ -452,7 +452,7 @@ func TestRepeatedMembers(t *testing.T) {
 	}
 	t.Run("map keys distinct only by letter case both arrive", func(t *testing.T) {
 		d := newDecodeAPI(t, decodeDoc(t))
-		rec := serve(d.api, http.MethodPost, "/api/items", withItem(t, "notes", `{"K":"a","k":"b"}`))
+		rec := serve(d.api, http.MethodPost, "/api/items/put", withItem(t, "notes", `{"K":"a","k":"b"}`))
 		if rec.Code != http.StatusNoContent || d.body == nil || d.body.Notes["K"] != "a" || d.body.Notes["k"] != "b" {
 			t.Errorf("answer %d %q, notes %v", rec.Code, rec.Body.String(), d.body)
 		}
@@ -473,7 +473,7 @@ func TestBodyUTF8(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := newDecodeAPI(t, decodeDoc(t))
-			rec := serve(d.api, http.MethodPost, "/api/items", tc.body)
+			rec := serve(d.api, http.MethodPost, "/api/items/put", tc.body)
 			env := envelopeOf(t, rec)
 			if rec.Code != http.StatusBadRequest || env.Code != "bad_body" || !slices.Equal(fieldCodes(env), tc.want) {
 				t.Errorf("answer %d %s %v, want 400 bad_body %v", rec.Code, env.Code, fieldCodes(env), tc.want)
@@ -500,7 +500,7 @@ func TestBodyAdmitsNoncharacters(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := newDecodeAPI(t, decodeDoc(t))
-			rec := serve(d.api, http.MethodPost, "/api/items", tc.body)
+			rec := serve(d.api, http.MethodPost, "/api/items/put", tc.body)
 			if rec.Code != http.StatusNoContent || d.body == nil {
 				t.Fatalf("answer %d %q, want 204", rec.Code, rec.Body.String())
 			}
@@ -521,7 +521,7 @@ func TestBodyAdmitsNoncharacters(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if rec := serve(d.api, http.MethodPost, "/api/items", withItem(t, "name", string(name))); rec.Code != http.StatusNoContent || d.body == nil || string(d.body.Name) != d.answer {
+		if rec := serve(d.api, http.MethodPost, "/api/items/put", withItem(t, "name", string(name))); rec.Code != http.StatusNoContent || d.body == nil || string(d.body.Name) != d.answer {
 			t.Errorf("sent back: answer %d %q, bound %v", rec.Code, rec.Body.String(), d.body)
 		}
 	})
@@ -565,7 +565,7 @@ func TestBodyMediaTypeRefusals(t *testing.T) {
 		"a type the JSON one prefixes": "application/jsonl",
 		"a structured suffix":          "application/json-patch+json",
 	} {
-		for _, target := range []string{"/api/items", "/api/items/import"} {
+		for _, target := range []string{"/api/items/put", "/api/items/import"} {
 			t.Run(name+" "+target, func(t *testing.T) {
 				d := newDecodeAPI(t, decodeDoc(t))
 				rec := post(d.api, target, validItem, ct)
@@ -584,14 +584,14 @@ func TestBodyMediaTypeRefusals(t *testing.T) {
 	} {
 		t.Run("passes "+name, func(t *testing.T) {
 			d := newDecodeAPI(t, decodeDoc(t))
-			if rec := post(d.api, "/api/items", validItem, ct); rec.Code != http.StatusNoContent || d.body == nil {
+			if rec := post(d.api, "/api/items/put", validItem, ct); rec.Code != http.StatusNoContent || d.body == nil {
 				t.Errorf("answer %d %q, want the body decoded", rec.Code, rec.Body)
 			}
 		})
 	}
 	t.Run("an empty JSON body is still a missing body", func(t *testing.T) {
 		d := newDecodeAPI(t, decodeDoc(t))
-		if env := envelopeOf(t, post(d.api, "/api/items", "", "application/json")); env.Code != "bad_body" || len(env.Fields) != 0 || env.Message != "the body is empty" {
+		if env := envelopeOf(t, post(d.api, "/api/items/put", "", "application/json")); env.Code != "bad_body" || len(env.Fields) != 0 || env.Message != "the body is empty" {
 			t.Errorf("answered %s %q %v, want bad_body, the body is empty, with no field", env.Code, env.Message, fieldCodes(env))
 		}
 	})
@@ -635,7 +635,7 @@ func openItemDoc(t *testing.T) []byte {
 	props["tags"] = map[string]any{"type": []any{"array", "null"}, "items": map[string]any{"type": "string"}}
 	paths := doc["paths"].(map[string]any)
 	paths["/api/items/{kind}/{n}"].(map[string]any)["get"].(map[string]any)["parameters"].([]any)[1].(map[string]any)["schema"] = plainInt
-	for _, p := range paths["/api/items"].(map[string]any)["get"].(map[string]any)["parameters"].([]any) {
+	for _, p := range paths["/api/items/all"].(map[string]any)["get"].(map[string]any)["parameters"].([]any) {
 		if p.(map[string]any)["name"] == "limit" {
 			p.(map[string]any)["schema"] = plainInt
 		}
@@ -665,7 +665,7 @@ func TestDecodeHoldsBoundsAnyDocumentLacks(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := newDecodeAPI(t, plain)
-			rec := serve(d.api, http.MethodPost, "/api/items", withItem(t, tc.member, tc.raw))
+			rec := serve(d.api, http.MethodPost, "/api/items/put", withItem(t, tc.member, tc.raw))
 			if env := envelopeOf(t, rec); env.Code != "invalid_body" || !slices.Equal(fieldCodes(env), []string{tc.want}) {
 				t.Errorf("answer %d %s %v, want invalid_body [%s]", rec.Code, env.Code, fieldCodes(env), tc.want)
 			}
@@ -673,7 +673,7 @@ func TestDecodeHoldsBoundsAnyDocumentLacks(t *testing.T) {
 	}
 	t.Run("a query value's Range", func(t *testing.T) {
 		d := newDecodeAPI(t, plain)
-		rec := serve(d.api, http.MethodGet, "/api/items?limit=101", "")
+		rec := serve(d.api, http.MethodGet, "/api/items/all?limit=101", "")
 		if env := envelopeOf(t, rec); env.Code != "bad_query" || !slices.Equal(fieldCodes(env), []string{"limit=range"}) {
 			t.Errorf("answer %d %s %v, want bad_query [limit=range]", rec.Code, env.Code, fieldCodes(env))
 		}
@@ -708,7 +708,7 @@ func TestBodyRefusalsNameNoGoInternals(t *testing.T) {
 		"past a Go type the document lacks": {open, withItem(t, "small", "300")},
 	} {
 		t.Run(name, func(t *testing.T) {
-			rec := serve(newDecodeAPI(t, tc.doc).api, http.MethodPost, "/api/items", tc.body)
+			rec := serve(newDecodeAPI(t, tc.doc).api, http.MethodPost, "/api/items/put", tc.body)
 			env := envelopeOf(t, rec)
 			if env.Code != "bad_body" && env.Code != "invalid_body" {
 				t.Fatalf("answer %d %s %v, want bad_body or invalid_body", rec.Code, env.Code, env.Fields)
@@ -736,7 +736,7 @@ func TestBodyDecoderErrorIsLoggedAtDebug(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			sink := &logSink{}
 			d := newDecodeAPI(t, decodeDoc(t), httpwire.WithLogger(slog.New(sink)))
-			if rec := serve(d.api, http.MethodPost, "/api/items", tc.body); rec.Code != http.StatusBadRequest {
+			if rec := serve(d.api, http.MethodPost, "/api/items/put", tc.body); rec.Code != http.StatusBadRequest {
 				t.Fatalf("answer %d %s", rec.Code, rec.Body)
 			}
 			if !sink.has("DEBUG", "row=items.put", tc.text) {
@@ -747,7 +747,7 @@ func TestBodyDecoderErrorIsLoggedAtDebug(t *testing.T) {
 	t.Run("an accepted body logs nothing", func(t *testing.T) {
 		sink := &logSink{}
 		d := newDecodeAPI(t, decodeDoc(t), httpwire.WithLogger(slog.New(sink)))
-		if rec := serve(d.api, http.MethodPost, "/api/items", validItem); rec.Code != http.StatusNoContent || len(sink.all()) != 0 {
+		if rec := serve(d.api, http.MethodPost, "/api/items/put", validItem); rec.Code != http.StatusNoContent || len(sink.all()) != 0 {
 			t.Errorf("answer %d, lines %q", rec.Code, sink.all())
 		}
 	})
@@ -777,11 +777,11 @@ func pathsAPI(t *testing.T) http.Handler {
 		Prefix: "/api", Catalog: builtins,
 		Endpoints: []httpwire.Endpoint{
 			{
-				Name: "paths.put", Method: http.MethodPost, Path: "/paths", Summary: "Store paths", Description: "Stores a tree.",
+				Name: "paths.put", Method: http.MethodPost, Path: "/paths/put", Summary: "Store paths", Description: "Stores a tree.",
 				Request: reflect.TypeFor[pathsBody](), MaxBody: 16 << 10, Access: public,
 			},
 			{
-				Name: "paths.all", Method: http.MethodGet, Path: "/paths", Summary: "List paths", Description: "Lists the paths.",
+				Name: "paths.get", Method: http.MethodGet, Path: "/paths", Summary: "List paths", Description: "Lists the paths.",
 				Query: reflect.TypeFor[pathsQuery](), Response: reflect.TypeFor[itemOut](), Access: public,
 			},
 			{
@@ -794,7 +794,7 @@ func pathsAPI(t *testing.T) http.Handler {
 		httpwire.Bind("paths.put", func(context.Context, httpwire.Call[noP, noQ, pathsBody, noH]) (httpwire.None, error) {
 			return httpwire.None{}, nil
 		}),
-		httpwire.Bind("paths.all", func(context.Context, httpwire.Call[noP, pathsQuery, noB, noH]) (itemOut, error) {
+		httpwire.Bind("paths.get", func(context.Context, httpwire.Call[noP, pathsQuery, noB, noH]) (itemOut, error) {
 			return itemOut{}, nil
 		}),
 		httpwire.Bind("paths.env", func(context.Context, httpwire.Call[noP, noQ, noB, pathsHeaders]) (itemOut, error) {
@@ -845,7 +845,7 @@ func TestBinderFieldPaths(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			target := tc.target
 			if target == "" {
-				target = "/api/paths"
+				target = "/api/paths/put"
 			}
 			rec := answer(api, request(tc.method, target, tc.body, tc.header...))
 			var env struct {

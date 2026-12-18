@@ -16,14 +16,14 @@ import (
 // rows, never a path.
 func TestDeriveRefusesOverlappingRoutes(t *testing.T) {
 	jobs := reflect.TypeFor[jobParams]()
-	byID := httpwire.Endpoint{Name: "jobs.stop", Method: http.MethodPost, Path: "/jobs/{id}", Params: jobs}
+	byID := httpwire.Endpoint{Name: "jobs.cancel", Method: http.MethodPost, Path: "/jobs/{id}", Params: jobs}
 	current := httpwire.Endpoint{Name: "jobs.current", Method: http.MethodPost, Path: "/jobs/current"}
 	for name, rows := range map[string][]httpwire.Endpoint{
 		"a wildcard then a literal": {byID, current},
 		"a literal then a wildcard": {current, byID},
 		"neither more specific": {
-			{Name: "jobs.stop", Method: http.MethodPost, Path: "/jobs/{id}/zq9canary", Params: jobs},
-			{Name: "jobs.current", Method: http.MethodPost, Path: "/jobs/zq9canary/{id}", Params: jobs},
+			{Name: "jobs.cancel", Method: http.MethodPost, Path: "/jobs/{id}/zq9canary", Params: jobs},
+			{Name: "job.cancel", Method: http.MethodPost, Path: "/jobs/zq9canary/{id}", Params: jobs},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -32,7 +32,7 @@ func TestDeriveRefusesOverlappingRoutes(t *testing.T) {
 				addRow(ep)(tb)
 			}
 			_, err := httpwire.Derive(described(tb), guardCodes)
-			if err == nil || !strings.Contains(err.Error(), `"jobs.stop"`) || !strings.Contains(err.Error(), `"jobs.current"`) || !strings.Contains(err.Error(), "overlap") {
+			if err == nil || !strings.Contains(err.Error(), `"`+rows[0].Name+`"`) || !strings.Contains(err.Error(), `"`+rows[1].Name+`"`) || !strings.Contains(err.Error(), "overlap") {
 				t.Errorf("Derive = %v, want the two rows refused as overlapping", err)
 			}
 			if err != nil && (strings.Contains(err.Error(), "zq9canary") || strings.Contains(err.Error(), "/jobs")) {
@@ -66,9 +66,9 @@ func TestDeriveRefusesAPointerAnswer(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			tb := fixtureTable(t)
 			if typ != nil {
-				row(tb, "jobs.get").Response = typ
+				row(tb, "job.get").Response = typ
 			} else {
-				row(tb, "jobs.get").Response = reflect.TypeFor[*job]()
+				row(tb, "job.get").Response = reflect.TypeFor[*job]()
 			}
 			_, err := httpwire.Derive(described(tb), guardCodes)
 			if refused := err != nil && strings.Contains(err.Error(), "pointer"); refused != (typ != nil) {
@@ -101,7 +101,7 @@ func TestDeriveRefusesARangePastItsTypeInAnAnswer(t *testing.T) {
 		Count tinyCount `json:"count"`
 	}
 	tb := fixtureTable(t)
-	row(tb, "jobs.get").Response = reflect.TypeFor[answer]()
+	row(tb, "job.get").Response = reflect.TypeFor[answer]()
 	if _, err := httpwire.Derive(described(tb), guardCodes); err == nil || !strings.Contains(err.Error(), "Range") {
 		t.Errorf("Derive = %v, want the answer's Range past int8 refused", err)
 	}

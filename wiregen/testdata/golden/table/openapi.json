@@ -3812,7 +3812,7 @@
     "/api/notes/{id}": {
       "get": {
         "description": "Reads one note.",
-        "operationId": "notes.read",
+        "operationId": "notes.get",
         "parameters": [
           {
             "in": "path",
@@ -4365,7 +4365,7 @@
         }
       }
     },
-    "/api/users": {
+    "/api/users/register": {
       "post": {
         "description": "Registers a user, or answers the one already registered.",
         "operationId": "users.register",

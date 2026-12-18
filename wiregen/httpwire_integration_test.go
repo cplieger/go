@@ -65,19 +65,19 @@ func TestClientTypeChecksAgainstHTTPWire(t *testing.T) {
 
 const fakeServerMain = `import { createFakeServer } from "@cplieger/httpwire/testing";
 import { useFetch } from "./fetch-client.js";
-import { ENDPOINTS, ERROR_CODES, WIRE_VERSION, eventsWait, notesRead, usersRegister } from "./client.gen.js";
+import { ENDPOINTS, ERROR_CODES, WIRE_VERSION, eventsWait, notesGet, usersRegister } from "./client.gen.js";
 
 const fake = createFakeServer({ endpoints: ENDPOINTS, wireVersion: WIRE_VERSION, errorCodes: ERROR_CODES });
 useFetch(fake.fetch);
 fake.answer(ENDPOINTS["users.register"], { id: "u1", name: "ada" }, { status: 200 });
 fake.answer(ENDPOINTS["events.wait"], undefined, { status: 204 });
-fake.refuse(ENDPOINTS["notes.read"], "not_found");
+fake.refuse(ENDPOINTS["notes.get"], "not_found");
 const show = (r: { ok: boolean; status: number; data?: unknown; code?: string }): string =>
   JSON.stringify({ ok: r.ok, status: r.status, data: r.data, code: r.code });
 const ada = { body: { name: "ada" } };
 console.log(show(await usersRegister(ada, { key: "00000000-0000-4000-8000-000000000001" })));
 console.log(show(await eventsWait()));
-console.log(show(await notesRead({ id: "n1" })));
+console.log(show(await notesGet({ id: "n1" })));
 const tryAnswer = (answer: () => void): void => {
   try {
     answer();
@@ -109,7 +109,7 @@ func TestEndpointsFeedTheFakeServer(t *testing.T) {
 const fixtureCasesMain = `import { serveTransportCase, TRANSPORT_FIXTURE, type TransportCase } from "@cplieger/httpwire/testing";
 import { clientRequest, useFetch, type ClientResult, type NotModified, type RequestOpts, type StorableSpec } from "./fetch-client.js";
 import {
-  ENDPOINTS, ERROR_CODES, WIRE_VERSION, eventsWait, eventsWaitEndpoint, filesRead, filesReadEndpoint, notesRead, notesReadEndpoint,
+  ENDPOINTS, ERROR_CODES, WIRE_VERSION, eventsWait, eventsWaitEndpoint, filesGet, filesGetEndpoint, notesGet, notesGetEndpoint,
   notesSave, notesSaveEndpoint, sessionChangeEndpoint, usersRegister, usersRegisterEndpoint,
 } from "./client.gen.js";
 
@@ -127,10 +127,10 @@ const tagOf = (h: string | undefined): string => (h !== undefined && /^"[^"]*"$/
 function generated(s: Spec): Generated | undefined {
   const id = decodeURIComponent(s.path.split("/")[3] ?? "");
   switch (s.operation + " " + s.method) {
-    case "notes.read GET":
-      return { spec: notesReadEndpoint.request({ id }), call: (o) => notesRead({ id }, o) };
-    case "notes.read HEAD": {
-      const get = notesReadEndpoint.request({ id });
+    case "notes.get GET":
+      return { spec: notesGetEndpoint.request({ id }), call: (o) => notesGet({ id }, o) };
+    case "notes.get HEAD": {
+      const get = notesGetEndpoint.request({ id });
       const head = get === undefined ? undefined : { ...get, method: "HEAD" as const, answers: { 200: { body: "none" } } as const };
       return { spec: head, call: (o) => clientRequest<undefined, string, 200>(head, () => undefined, o) };
     }
@@ -144,8 +144,8 @@ function generated(s: Spec): Generated | undefined {
     }
     case "events.wait GET":
       return { spec: eventsWaitEndpoint.request(), call: (o) => eventsWait(o) };
-    case "files.read GET":
-      return { spec: filesReadEndpoint.request({ id }, s.ifNoneMatch), call: (o) => filesRead({ id }, s.ifNoneMatch, o) };
+    case "files.get GET":
+      return { spec: filesGetEndpoint.request({ id }, s.ifNoneMatch), call: (o) => filesGet({ id }, s.ifNoneMatch, o) };
     case "session.change POST": {
       // The fixture reads this row's answer as JSON, as access's requestRaw
       // does, so only its descriptor's request facts are compared.
@@ -350,7 +350,7 @@ func lowerKeys(h map[string]string) map[string]string {
 var handWritten = map[string]bool{"session.change": true}
 
 // handWrittenSpecs holds the cases whose spec no generated descriptor of
-// their row writes: a validator on notes.read, which is not Public (only a
+// their row writes: a validator on notes.get, which is not Public (only a
 // Public conditional GET takes one).
 var handWrittenSpecs = map[string]bool{"a 304 without Wire-Version is unexpected": true}
 

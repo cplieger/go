@@ -57,7 +57,7 @@ func TestTheExpectedAccountComparesThePrincipalKind(t *testing.T) {
 			api := c.mustBuild(t)
 			method, path, header := http.MethodGet, "/api/jobs/x", append([]string{hNoExp, "1"}, tc.header...)
 			if len(header) >= 2 && header[0] == "Method" {
-				method, path, header = header[1], "/api/archive", append([]string{hNoExp, "1"}, header[2:]...)
+				method, path, header = header[1], "/api/archive/export", append([]string{hNoExp, "1"}, header[2:]...)
 			}
 			rec := answer(api, request(method, path, "", header...))
 			if got := codeOf(t, rec); got != tc.code {

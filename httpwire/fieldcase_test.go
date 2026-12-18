@@ -94,7 +94,7 @@ func TestTheBinderReadsAFieldUnderAnySpelling(t *testing.T) {
 	t.Run("Idempotency-Key", func(t *testing.T) {
 		kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
 		for _, round := range []string{"the first answer", "its replay"} {
-			r := alias(kf.request(http.MethodPost, "/api/users", `{"name":"ada"}`, ""), "Idempotency-Key", testKey("one"))
+			r := alias(kf.request(http.MethodPost, "/api/users/register", `{"name":"ada"}`, ""), "Idempotency-Key", testKey("one"))
 			if rec := answer(kf.api, r); rec.Code != http.StatusCreated || kf.runsOf("users.register") != 1 {
 				t.Errorf("%s under a lowercase key answered %d %s after %d runs, want 201 and one run", round, rec.Code, rec.Body, kf.runsOf("users.register"))
 			}
@@ -164,7 +164,7 @@ func TestTheBinderReadsAFieldUnderAnySpelling(t *testing.T) {
 				w.Header().Set("Content-Type", "application/zip")
 				_, _ = w.Write([]byte(tc.body))
 			})
-			rec := answer(api, request(http.MethodPost, "/api/archive", ""))
+			rec := answer(api, request(http.MethodPost, "/api/archive/export", ""))
 			res := rec.Result()
 			if rec.Code != http.StatusOK || !slices.Equal(res.Header["Content-Length"], tc.want) || len(keysNaming(res.Header, "Content-Length")) != len(tc.want) {
 				t.Errorf("a lowercase Content-Length %q answered %d with %q, want 200 and %q alone", length, rec.Code, res.Header, tc.want)
@@ -267,7 +267,7 @@ func TestFramingFieldsOnTheWire(t *testing.T) {
 			w.WriteHeader(http.StatusNoContent)
 		})
 		srv, _ := serveOver(t, api)
-		head := onTheWire(t, srv, wireRequest(t, srv, http.MethodPost, "/api/archive"))
+		head := onTheWire(t, srv, wireRequest(t, srv, http.MethodPost, "/api/archive/export"))
 		if !strings.HasPrefix(head, "HTTP/1.1 204 ") || wireFields(head, "Content-Length") != nil {
 			t.Errorf("a 204 with a length answered\n%s\nwant no Content-Length", head)
 		}

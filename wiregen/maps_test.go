@@ -280,7 +280,7 @@ func TestMapType_BodyRoles(t *testing.T) {
 // A named map whose value reads differently by direction has a request form
 // whose values are the value type's request form.
 func TestMapType_RequestForm(t *testing.T) {
-	r := withRows(t, newTestRegistry(), httpwire.Endpoint{Name: "opts.put", Method: "POST", Path: "/api/opts", Request: typ[maps.Opts](), Response: typ[maps.Opts]()})
+	r := withRows(t, newTestRegistry(), httpwire.Endpoint{Name: "opts.put", Method: "POST", Path: "/api/opts/put", Request: typ[maps.Opts](), Response: typ[maps.Opts]()})
 	r.Types = []wiregen.Type{wiregen.TypeRef[maps.Opt]()}
 	doc := mustGen(t, r.openapiFile)
 	if got := mustJSON(t, component(t, doc, "OptsInput")); !strings.Contains(got, `"additionalProperties":{"$ref":"#/components/schemas/OptInput"}`) {
@@ -368,9 +368,9 @@ func TestMapType_BoundedValuePath(t *testing.T) {
 func TestMapType_NullByUse(t *testing.T) {
 	internal := []errcode.Code{"internal_error"}
 	r := mapReg(t, httpwire.Endpoint{
-		Name: "labels.all", Method: "GET", Path: "/api/labels", Response: typ[[]maps.Labels](), Errors: internal,
+		Name: "labels.get", Method: "GET", Path: "/api/labels", Response: typ[[]maps.Labels](), Errors: internal,
 	}, httpwire.Endpoint{
-		Name: "prefixed.read", Method: "GET", Path: "/api/prefixed", Response: typ[maps.ByPrefixed](), Errors: internal,
+		Name: "prefixed.get", Method: "GET", Path: "/api/prefixed", Response: typ[maps.ByPrefixed](), Errors: internal,
 	}, streamRow("labels.stream", "/api/stream", httpwire.Event{Name: "labels", Data: typ[maps.Labels]()}))
 	doc := mustGen(t, r.openapiFile)
 	if got := mustJSON(t, operation(t, doc, "get", "/api/labels")["responses"]); !strings.Contains(got, `"schema":{"items":{"anyOf":[{"$ref":"#/components/schemas/Labels"},{"type":"null"}]},"type":["array","null"]}`) {

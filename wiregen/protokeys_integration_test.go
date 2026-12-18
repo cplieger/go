@@ -67,12 +67,12 @@ for (const body of ['{"__proto__":"a","n":1}', '{"__proto__":"b"}']) {
 	t.Run("optional query", func(t *testing.T) {
 		// A member access on args reads an inherited __proto__ or
 		// constructor when the caller omits it; JSON.parse makes both own.
-		r := newEndpointRegistry(t, httpwire.Endpoint{Name: "proto.query", Method: "GET", Path: "/p", Query: typ[client.ProtoQuery](), Response: typ[client.Item]()})
+		r := newEndpointRegistry(t, httpwire.Endpoint{Name: "proto.get", Method: "GET", Path: "/p", Query: typ[client.ProtoQuery](), Response: typ[client.Item]()})
 		_, out := recordedClient(t, r, `import { json, marked, recorded, respondWith } from "./api-client.ts";
-import { protoQuery, type ProtoQueryArgs } from "./client.gen.ts";
+import { protoGet, type ProtoGetArgs } from "./client.gen.ts";
 respondWith(() => marked(json({ status: 200, body: { id: "i", name: "n" } })));
-const omitted = await protoQuery({});
-const given = await protoQuery(JSON.parse('{"__proto__":"x","constructor":"c"}') as ProtoQueryArgs);
+const omitted = await protoGet({});
+const given = await protoGet(JSON.parse('{"__proto__":"x","constructor":"c"}') as ProtoGetArgs);
 console.log(JSON.stringify([omitted.ok, given.ok, recorded.map((s) => s.path)]));
 `)
 		if want := `[true,true,["/p","/p?__proto__=x&constructor=c"]]` + "\n"; out != want {

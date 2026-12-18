@@ -377,7 +377,7 @@ func TestTransportFixtureOffUnionCodesAreOffTheDerivedUnion(t *testing.T) {
 	table := &httpwire.Table{Prefix: "/api", Catalog: newCatalog(t)}
 	derived := map[string]*httpwire.Endpoint{
 		"users.register": {
-			Name: "users.register", Method: http.MethodPost, Path: "/users", Summary: "Register a user", Description: "Register a user.",
+			Name: "users.register", Method: http.MethodPost, Path: "/users/register", Summary: "Register a user", Description: "Register a user.",
 			Request: reflect.TypeFor[regBody](), Response: reflect.TypeFor[account](), Status: http.StatusCreated,
 			Successes: []httpwire.Success{{Status: http.StatusOK, Response: reflect.TypeFor[account]()}},
 			Access:    session, Keyed: true,
@@ -459,7 +459,7 @@ var transportStore = &httpwire.Owner{
 }
 
 // transportTable is the Go table of the fixture's rows, as wiregen's
-// testdata/transport declares them, with files.read and session.change
+// testdata/transport declares them, with files.get and session.change
 // beside them and the notes rows reaching store_unavailable through their
 // store's owner; its catalog adds the guard's codes to NewCatalog's.
 // transportAccess admits a session or a key holding scope, so a case's
@@ -474,7 +474,7 @@ func transportTable(t *testing.T) *httpwire.Table {
 		Prefix: "/api", Catalog: fixtureCatalog(t), Schemes: append(fixtureSchemes(), keyScheme),
 		Endpoints: []httpwire.Endpoint{
 			{
-				Name: "notes.read", Method: http.MethodGet, Path: "/notes/{id}", Summary: "Read a note", Description: "Reads one note.",
+				Name: "notes.get", Method: http.MethodGet, Path: "/notes/{id}", Summary: "Read a note", Description: "Reads one note.",
 				Params: reflect.TypeFor[transportID](), Response: reflect.TypeFor[transportNote](), Access: transportAccess("read"),
 				Owners: []*httpwire.Owner{storeOwner()},
 			},
@@ -484,7 +484,7 @@ func transportTable(t *testing.T) *httpwire.Table {
 				Access: transportAccess("write"), IfMatch: true, Owners: []*httpwire.Owner{transportStore, storeOwner()},
 			},
 			{
-				Name: "users.register", Method: http.MethodPost, Path: "/users", Summary: "Register", Description: "Registers a user, or answers the one a resend registered.",
+				Name: "users.register", Method: http.MethodPost, Path: "/users/register", Summary: "Register", Description: "Registers a user, or answers the one a resend registered.",
 				Request: reflect.TypeFor[transportRegistration](), Response: reflect.TypeFor[transportUser](), Status: http.StatusCreated,
 				Successes: []httpwire.Success{{Status: http.StatusOK, Response: reflect.TypeFor[transportUser]()}},
 				Access:    httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"key"}, Scope: "write"}, Keyed: true,
@@ -494,11 +494,11 @@ func transportTable(t *testing.T) *httpwire.Table {
 				Response: reflect.TypeFor[transportNudge](), Successes: []httpwire.Success{{Status: http.StatusNoContent}}, Access: public, Held: true,
 			},
 			{
-				Name: "session.change", Method: http.MethodPost, Path: "/session", Summary: "Change the session", Description: "Signs in or out as the named account.",
+				Name: "session.change", Method: http.MethodPost, Path: "/session/change", Summary: "Change the session", Description: "Signs in or out as the named account.",
 				Request: reflect.TypeFor[transportHint](), Kind: httpwire.Raw, ContentTypes: []string{"application/json"}, Access: public, SetsCredential: true,
 			},
 			{
-				Name: "files.read", Method: http.MethodGet, Path: "/files/{id}", Summary: "Read a file", Description: "Reads a file.",
+				Name: "files.get", Method: http.MethodGet, Path: "/files/{id}", Summary: "Read a file", Description: "Reads a file.",
 				Params: reflect.TypeFor[transportID](), Kind: httpwire.Raw, ContentTypes: []string{"text/plain"}, Access: public, Conditional: true,
 			},
 		},
@@ -524,7 +524,7 @@ func (g transportGuard) Admit(r *http.Request, _ string, a httpwire.Access, _ bo
 	return httpwire.Admitted(r.Context(), httpwire.SessionPrincipal("s:transport", *g.account, nil), a.Schemes[0])
 }
 
-// transportFileTag is the ETag the Conditional files.read row answers.
+// transportFileTag is the ETag the Conditional files.get row answers.
 const transportFileTag = `"v1"`
 
 // binderCodes are the refusals the binder writes from the request alone;
@@ -580,7 +580,7 @@ func transportStatus[T any](s *transportServer) (httpwire.Status[T], error) {
 
 func (s *transportServer) bindings() []httpwire.Binding {
 	return []httpwire.Binding{
-		httpwire.Bind("notes.read", func(context.Context, httpwire.Call[transportID, noQ, noB, noH]) (transportNote, error) {
+		httpwire.Bind("notes.get", func(context.Context, httpwire.Call[transportID, noQ, noB, noH]) (transportNote, error) {
 			return transportData[transportNote](s)
 		}),
 		httpwire.Bind("notes.save", func(context.Context, httpwire.Call[transportID, noQ, transportNoteBody, noH]) (transportNote, error) {
@@ -613,7 +613,7 @@ func (s *transportServer) bindings() []httpwire.Binding {
 			w.Header().Set("Content-Type", "application/json")
 			return json.NewEncoder(w).Encode(v)
 		}),
-		httpwire.BindProducer("files.read", func(w http.ResponseWriter, r *http.Request) error {
+		httpwire.BindProducer("files.get", func(w http.ResponseWriter, r *http.Request) error {
 			if e := s.refusal(); e != nil {
 				s.cat.WriteError(w, r, e)
 				return nil

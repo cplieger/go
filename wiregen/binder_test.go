@@ -79,7 +79,7 @@ func (p *product) startJob() httpwire.Binding {
 // bindings binds every row of table.Table.
 func (p *product) bindings() []httpwire.Binding {
 	return []httpwire.Binding{
-		stub[table.NoteParams, none, none, table.Note]("notes.read"),
+		stub[table.NoteParams, none, none, table.Note]("notes.get"),
 		p.startJob(),
 		stub[none, none, table.Registration, httpwire.Status[table.User]]("users.register"),
 		httpwire.BindProducer("covers.get", notFound),
@@ -225,7 +225,7 @@ func TestTablesGenerateApart(t *testing.T) {
 	product := generatedDoc(t, table.Table(), table.GuardCodes)
 	host := generatedDoc(t, hosttable.Table(), nil)
 	t.Run("each document holds only its table's rows", func(t *testing.T) {
-		if got, want := operationIDs(t, host), []string{httpwire.DocumentRow, "events.stream", "runners.all", "runners.delete", "status.get"}; !slices.Equal(got, want) {
+		if got, want := operationIDs(t, host), []string{httpwire.DocumentRow, "events.stream", "runners.delete", "runners.get", "status.get"}; !slices.Equal(got, want) {
 			t.Errorf("the host document's operations = %v, want %v", got, want)
 		}
 		var rows []string

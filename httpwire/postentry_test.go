@@ -19,7 +19,7 @@ import (
 func TestARunHandlerNeverSaysNothingRan(t *testing.T) {
 	returning := func(row string, code errcode.Code, ran *atomic.Int64) httpwire.Binding {
 		e := &httpwire.Error{Code: code, Message: "downstream"}
-		if row == "jobs.get" {
+		if row == "job.get" {
 			return httpwire.Bind(row, func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
 				ran.Add(1)
 				return job{}, e
@@ -48,8 +48,8 @@ func TestARunHandlerNeverSaysNothingRan(t *testing.T) {
 	}{
 		"a write returning internal_not_run":    {"settings.save", http.MethodPut, "/api/settings", `{"name":"x"}`, []string{"If-Match", fixtureIfMatch}, "internal_not_run", false},
 		"a write returning account_mismatch":    {"settings.save", http.MethodPut, "/api/settings", `{"name":"x"}`, []string{"If-Match", fixtureIfMatch}, "account_mismatch", false},
-		"a read returning account_mismatch":     {"jobs.get", http.MethodGet, "/api/jobs/a", "", nil, "account_mismatch", false},
-		"a read returning internal_not_run":     {"jobs.get", http.MethodGet, "/api/jobs/a", "", nil, "internal_not_run", false},
+		"a read returning account_mismatch":     {"job.get", http.MethodGet, "/api/jobs/a", "", nil, "account_mismatch", false},
+		"a read returning internal_not_run":     {"job.get", http.MethodGet, "/api/jobs/a", "", nil, "internal_not_run", false},
 		"a Raw read writing bad_body":           {"auth.sso", http.MethodGet, "/api/sso", "", nil, "bad_body", true},
 		"a Stream row writing bad_body":         {"live.stream", http.MethodGet, "/api/stream", "", nil, "bad_body", true},
 		"a Stream row writing held_limit":       {"live.stream", http.MethodGet, "/api/stream", "", nil, "held_limit", true},
@@ -76,12 +76,12 @@ func TestARunHandlerNeverSaysNothingRan(t *testing.T) {
 func TestDeriveRefusesOverlapThroughEscapes(t *testing.T) {
 	for name, rows := range map[string][]httpwire.Endpoint{
 		"an escaped wildcard row then a literal": {
-			{Name: "teams.stop", Method: http.MethodPost, Path: "/te%61ms/{id}", Params: reflect.TypeFor[jobParams]()},
+			{Name: "teams.cancel", Method: http.MethodPost, Path: "/te%61ms/{id}", Params: reflect.TypeFor[jobParams]()},
 			{Name: "teams.current", Method: http.MethodPost, Path: "/teams/current"},
 		},
 		"a literal then an escaped wildcard row": {
 			{Name: "teams.current", Method: http.MethodPost, Path: "/teams/current"},
-			{Name: "teams.stop", Method: http.MethodPost, Path: "/te%61ms/{id}", Params: reflect.TypeFor[jobParams]()},
+			{Name: "teams.cancel", Method: http.MethodPost, Path: "/te%61ms/{id}", Params: reflect.TypeFor[jobParams]()},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

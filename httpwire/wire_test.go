@@ -22,7 +22,7 @@ var wireRequests = map[string]struct{ method, path, body string }{
 	"a held 200":        {http.MethodGet, "/api/events/wait", ""},
 	"a refused body":    {http.MethodPut, "/api/settings", `{"name":1}`},
 	"a refused path":    {http.MethodGet, "/api/jobs/" + strings.Repeat("a", 65), ""},
-	"a Raw answer":      {http.MethodPost, "/api/archive", ""},
+	"a Raw answer":      {http.MethodPost, "/api/archive/export", ""},
 	"a Stream answer":   {http.MethodGet, "/api/stream", ""},
 	"a Redirect answer": {http.MethodGet, "/api/sso", ""},
 	"no route":          {http.MethodGet, "/api/nowhere", ""},
@@ -62,7 +62,7 @@ func TestEveryAnswerCarriesWireVersionAndRequestID(t *testing.T) {
 func TestRequestIDIsTheRequestsOwn(t *testing.T) {
 	var seen string
 	c := newCase(t)
-	c.binds["jobs.all"] = httpwire.Bind("jobs.all", func(ctx context.Context, _ httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
+	c.binds["jobs.get"] = httpwire.Bind("jobs.get", func(ctx context.Context, _ httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
 		seen = httpserver.RequestIDFromContext(ctx)
 		return nil, nil
 	})
@@ -117,7 +117,7 @@ func TestWriteWithAnotherWireVersionIsMismatch(t *testing.T) {
 		"a table write with a stale body": {http.MethodPut, "/api/settings", `{"title":"x"}`, []string{otherVersion}},
 		"a table write with an empty pin": {http.MethodPut, "/api/settings", `{"name":"x"}`, []string{""}},
 		"a table write with two pins":     {http.MethodPut, "/api/settings", `{"name":"x"}`, []string{version, otherVersion}},
-		"a Raw write":                     {http.MethodPost, "/api/archive", "", []string{otherVersion}},
+		"a Raw write":                     {http.MethodPost, "/api/archive/export", "", []string{otherVersion}},
 		"a table write in upper case":     {http.MethodPut, "/api/settings", `{"name":"x"}`, []string{strings.ToUpper(version)}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -179,7 +179,7 @@ func newFeedCase(t *testing.T) (*orderCase, *[]string) {
 	o := newOrderCase(t)
 	var kinds []string
 	o.opts["feed"] = httpwire.WithFeed(orderFeed{ran: &o.handled, kinds: &kinds})
-	o.binds["jobs.get"] = httpwire.Bind("jobs.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
+	o.binds["job.get"] = httpwire.Bind("job.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
 		return job{}, errJobMissing
 	})
 	return o, &kinds
@@ -192,7 +192,7 @@ func TestFeedPositionSeedsAFeedRowsSuccess(t *testing.T) {
 		if got := rec.Header().Values("Feed-Position"); rec.Code != http.StatusOK || len(got) != 1 || got[0] != `store=4;epoch="b"` {
 			t.Errorf("answer %d Feed-Position %q", rec.Code, got)
 		}
-		if strings.Join(o.handled, ",") != "position,jobs.all" {
+		if strings.Join(o.handled, ",") != "position,jobs.get" {
 			t.Errorf("ran %v, want the position read before the handler", o.handled)
 		}
 		if strings.Join(*kinds, ",") != "jobs,status" {

@@ -222,7 +222,7 @@ func TestOutcomeUnknownUnion(t *testing.T) {
 		{"an unkeyed write with no such owner", false, nil, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ep := httpwire.Endpoint{Name: "jobs.go", Method: http.MethodPost, Path: "/jobs", Keyed: tc.keyed, Owners: tc.owners, Access: session}
+			ep := httpwire.Endpoint{Name: "jobs.go", Method: http.MethodPost, Path: "/jobs/go", Keyed: tc.keyed, Owners: tc.owners, Access: session}
 			if u := httpwire.Union(&httpwire.Table{Catalog: newCatalog(t)}, &ep, nil); slices.Contains(u, "outcome_unknown") != tc.want {
 				t.Errorf("outcome_unknown in the union %q is %v, want %v", u, !tc.want, tc.want)
 			}

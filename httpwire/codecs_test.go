@@ -201,7 +201,7 @@ func TestDeriveRefusesAnAnswerEncodingJSONWritesTwoWays(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			tb := fixtureTable(t)
-			row(tb, "jobs.get").Response = tc.typ
+			row(tb, "job.get").Response = tc.typ
 			_, err := httpwire.Derive(described(tb), guardCodes)
 			if tc.refused && (err == nil || !strings.Contains(err.Error(), "pointer receiver alone")) || !tc.refused && err != nil {
 				t.Errorf("Derive = %v, want refused %v", err, tc.refused)

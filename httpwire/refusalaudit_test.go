@@ -100,7 +100,7 @@ func auditCase(t *testing.T, access httpwire.Access, do func(context.Context) er
 	c := newCase(t)
 	acceptKey(t, c)
 	c.tb.Schemes = append(c.tb.Schemes, headerKey, httpwire.Scheme{Name: "cert", Kind: httpwire.SchemeMutualTLS}, httpwire.Scheme{Name: "enrol", Kind: httpwire.SchemeNone})
-	row(c.tb, "jobs.get").Access.Schemes = []string{"session", "key", "hkey", "cert", "enrol"}
+	row(c.tb, "job.get").Access.Schemes = []string{"session", "key", "hkey", "cert", "enrol"}
 	c.tb.Catalog = fixtureCatalog(t, map[errcode.Code]httpwire.Spec{
 		codeNotOwned:  {Status: http.StatusForbidden, Remediation: "Ask the job's starter.", NoEffect: true},
 		codeSignedOut: {Status: http.StatusUnauthorized, Remediation: "Sign in again."},
@@ -160,7 +160,7 @@ func TestARowsOwnRefusalReachesTheAuditor(t *testing.T) {
 			c, calls, rec := auditCase(t, tc.access, notOwned)
 			// An upload row, so the handler's own request carries the body.
 			row(c.tb, "archive.export").RequestTypes = []string{"application/zip"}
-			r := parsedBefore(request(http.MethodPost, "/api/archive", tc.body, append([]string{"Content-Type", "application/zip"}, tc.header...)...))
+			r := parsedBefore(request(http.MethodPost, "/api/archive/export", tc.body, append([]string{"Content-Type", "application/zip"}, tc.header...)...))
 			r.Trailer = http.Header{"Checksum": nil}
 			if tc.tls {
 				r = withClientCertificate(r)
@@ -185,8 +185,8 @@ func TestARowsOwnRefusalReachesTheAuditor(t *testing.T) {
 // a client redirect's response, hands it none of them.
 func TestTheAuditorReadsOnlyTheProjectedRequest(t *testing.T) {
 	c, calls, rec := auditCase(t, session, notOwned)
-	row(c.tb, "jobs.get").Codes = []errcode.Code{codeNotOwned}
-	c.binds["jobs.get"] = httpwire.Bind("jobs.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
+	row(c.tb, "job.get").Codes = []errcode.Code{codeNotOwned}
+	c.binds["job.get"] = httpwire.Bind("job.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
 		return job{}, &httpwire.Error{Code: codeNotOwned}
 	})
 	r := request(http.MethodGet, "http://u:pw@ticket.example/api/jobs/t1%2Dsecret?token=t2", "",
@@ -198,7 +198,7 @@ func TestTheAuditorReadsOnlyTheProjectedRequest(t *testing.T) {
 	r.TLS.ServerName = "ticket.example"
 	r.RemoteAddr, r.Close, r.TransferEncoding = "198.51.100.7:4321", true, []string{"chunked"}
 	c.mustBuild(t).ServeHTTP(rec, r)
-	want := []refusalCall{{row: "jobs.get", code: codeNotOwned, kind: httpwire.ShapeSession, method: http.MethodGet, remote: "198.51.100.7:4321"}}
+	want := []refusalCall{{row: "job.get", code: codeNotOwned, kind: httpwire.ShapeSession, method: http.MethodGet, remote: "198.51.100.7:4321"}}
 	if rec.Code != http.StatusForbidden || !slices.EqualFunc(*calls, want, equalCall) {
 		t.Fatalf("answered %d %s; Refused saw %+v, want %+v", rec.Code, rec.Body, *calls, want)
 	}
@@ -266,7 +266,7 @@ func TestOnlyTheGuardsUndecidedRefusalsReachTheAuditor(t *testing.T) {
 			}
 			row(c.tb, "archive.export").Codes = []errcode.Code{codeNotOwned, codeSignedOut, "job_missing"}
 			c.opts["guard"] = httpwire.WithGuard(auditingGuard{calls: calls, rec: rec, person: tc.person})
-			c.mustBuild(t).ServeHTTP(rec, request(http.MethodPost, "/api/archive", "", tc.header...))
+			c.mustBuild(t).ServeHTTP(rec, request(http.MethodPost, "/api/archive/export", "", tc.header...))
 			if rec.Code != tc.status || !slices.EqualFunc(*calls, tc.want, equalCall) {
 				t.Errorf("answered %d %s; Refused saw %+v, want %+v", rec.Code, rec.Body, *calls, tc.want)
 			}
@@ -283,22 +283,22 @@ func TestABoundRowsRefusalReachesTheAuditor(t *testing.T) {
 		status int
 		want   []refusalCall
 	}{
-		"a code of the row":                 {codeNotOwned, http.StatusForbidden, []refusalCall{{row: "jobs.get", code: codeNotOwned, kind: httpwire.ShapeSession}}},
+		"a code of the row":                 {codeNotOwned, http.StatusForbidden, []refusalCall{{row: "job.get", code: codeNotOwned, kind: httpwire.ShapeSession}}},
 		"a code outside its union":          {"auth_recent_auth_required", http.StatusInternalServerError, nil},
-		"a code of a row read with a query": {codeNotOwned, http.StatusForbidden, []refusalCall{{row: "jobs.all", code: codeNotOwned, kind: httpwire.ShapeSession}}},
+		"a code of a row read with a query": {codeNotOwned, http.StatusForbidden, []refusalCall{{row: "jobs.get", code: codeNotOwned, kind: httpwire.ShapeSession}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c, calls, rec := auditCase(t, session, notOwned)
+			row(c.tb, "job.get").Codes = []errcode.Code{codeNotOwned}
 			row(c.tb, "jobs.get").Codes = []errcode.Code{codeNotOwned}
-			row(c.tb, "jobs.all").Codes = []errcode.Code{codeNotOwned}
-			c.binds["jobs.get"] = httpwire.Bind("jobs.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
+			c.binds["job.get"] = httpwire.Bind("job.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
 				return job{}, &httpwire.Error{Code: tc.code}
 			})
-			c.binds["jobs.all"] = httpwire.Bind("jobs.all", func(context.Context, httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
+			c.binds["jobs.get"] = httpwire.Bind("jobs.get", func(context.Context, httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
 				return nil, &httpwire.Error{Code: tc.code}
 			})
 			target := "/api/jobs/one"
-			if tc.want != nil && tc.want[0].row == "jobs.all" {
+			if tc.want != nil && tc.want[0].row == "jobs.get" {
 				target = "/api/jobs?state=t1-secret"
 			}
 			c.mustBuild(t).ServeHTTP(rec, request(http.MethodGet, target, "", "Cookie", "sid=s1"))
@@ -451,7 +451,7 @@ func TestTheAuditorIsHandedTheRefusalTheWriterSends(t *testing.T) {
 			c.binds[tc.row] = httpwire.BindProducer(tc.row, func(w http.ResponseWriter, r *http.Request) error {
 				return tc.produce(catalog, w, r)
 			})
-			r := request(http.MethodPost, "/api/archive", "", "Cookie", "sid=s1")
+			r := request(http.MethodPost, "/api/archive/export", "", "Cookie", "sid=s1")
 			if tc.row == "auth.sso" {
 				r = request(http.MethodGet, "/api/sso", "")
 			}
@@ -594,7 +594,7 @@ func TestTheAuditorsCopyIsItsOwn(t *testing.T) {
 	lo, hi := int64(1), int64(9)
 	orig := &httpwire.Error{Code: codeNotOwned, Message: "not yours", Fields: []errcode.Field{{Path: "size", Code: errcode.FieldRange, Range: &errcode.Range{Min: &lo, Max: &hi, Of: errcode.RangeValue}}}}
 	c, calls, rec := auditCase(t, session, func(context.Context) error { return orig })
-	c.mustBuild(t).ServeHTTP(rec, request(http.MethodPost, "/api/archive", "", "Cookie", "sid=s1"))
+	c.mustBuild(t).ServeHTTP(rec, request(http.MethodPost, "/api/archive/export", "", "Cookie", "sid=s1"))
 	env := envelopeOf(t, rec.ResponseRecorder)
 	switch {
 	case len(*calls) != 1:

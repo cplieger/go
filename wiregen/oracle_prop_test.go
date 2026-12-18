@@ -40,7 +40,7 @@ func newOracleCase(tb testing.TB, response, request []reflect.Type, more ...wire
 		rows = append(rows, httpwire.Endpoint{Name: fmt.Sprintf("r%d.get", i), Method: "GET", Path: fmt.Sprintf("/r/%d", i), Response: t})
 	}
 	for i, t := range request {
-		rows = append(rows, httpwire.Endpoint{Name: fmt.Sprintf("q%d.put", i), Method: "POST", Path: fmt.Sprintf("/q/%d", i), Request: t})
+		rows = append(rows, httpwire.Endpoint{Name: fmt.Sprintf("q%d.put", i), Method: "POST", Path: fmt.Sprintf("/q/%d/put", i), Request: t})
 	}
 	r := withRows(tb, newTestRegistry(), rows...)
 	r.Types = more

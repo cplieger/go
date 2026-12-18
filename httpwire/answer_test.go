@@ -111,9 +111,9 @@ func TestASingleStatusRowSendsLocation(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			c := newCase(t)
 			ep := row(c.tb, "jobs.start")
-			ep.Name, ep.Keyed, ep.Window = "jobs.launch", false, 0
+			ep.Name, ep.Keyed, ep.Window = "jobs.create", false, 0
 			ep.Status = tc.status
-			c.binds["jobs.start"] = httpwire.Bind("jobs.launch", func(context.Context, httpwire.Call[noP, noQ, startRequest, noH]) (httpwire.Status[job], error) {
+			c.binds["jobs.start"] = httpwire.Bind("jobs.create", func(context.Context, httpwire.Call[noP, noQ, startRequest, noH]) (httpwire.Status[job], error) {
 				return tc.answer, nil
 			})
 			rec := answer(c.mustBuild(t), request(http.MethodPost, "/api/jobs", `{"kind":"x"}`, "Wire-Version", httpwire.WireVersion(apiDoc(t))))
@@ -165,7 +165,7 @@ func TestStatusCarriesLocationAndETag(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			c := newCase(t)
 			ep := row(c.tb, "jobs.start")
-			ep.Name, ep.Keyed, ep.Window = "jobs.launch", false, 0
+			ep.Name, ep.Path, ep.Keyed, ep.Window = "jobs.launch", "/jobs/launch", false, 0
 			ep.Status = http.StatusCreated
 			ep.Successes = []httpwire.Success{{Status: http.StatusOK, Response: reflect.TypeFor[job]()}, {Status: http.StatusNoContent}}
 			sink := &logSink{}
@@ -173,7 +173,7 @@ func TestStatusCarriesLocationAndETag(t *testing.T) {
 			c.binds["jobs.start"] = httpwire.Bind("jobs.launch", func(context.Context, httpwire.Call[noP, noQ, startRequest, noH]) (httpwire.Status[job], error) {
 				return tc.answer, nil
 			})
-			rec := answer(c.mustBuild(t), request(http.MethodPost, "/api/jobs", `{"kind":"x"}`, "Wire-Version", httpwire.WireVersion(apiDoc(t))))
+			rec := answer(c.mustBuild(t), request(http.MethodPost, "/api/jobs/launch", `{"kind":"x"}`, "Wire-Version", httpwire.WireVersion(apiDoc(t))))
 			if tc.refused {
 				if rec.Code != http.StatusInternalServerError || codeOf(t, rec) != "internal_error" {
 					t.Errorf("answer %d %q, want internal_error", rec.Code, rec.Body.String())
@@ -199,7 +199,7 @@ var (
 	errUnmapped = errors.New("disk read /var/lib/app/secret.db failed")
 )
 
-// errorAPI binds jobs.get to answer err, with a second owner whose code is
+// errorAPI binds job.get to answer err, with a second owner whose code is
 // a 503.
 func errorAPI(t *testing.T, err error) (*httpwire.API, *logSink) {
 	t.Helper()
@@ -210,11 +210,11 @@ func errorAPI(t *testing.T, err error) (*httpwire.API, *logSink) {
 		Codes:     []httpwire.OwnerCode{{Err: errJobsDown, Code: "jobs_down"}},
 		Sentinels: map[string]error{"ErrJobsDown": errJobsDown},
 	}
-	ep := row(c.tb, "jobs.get")
+	ep := row(c.tb, "job.get")
 	ep.Owners = append(ep.Owners, down)
 	sink := &logSink{}
 	c.opts["logger"] = httpwire.WithLogger(slog.New(sink))
-	c.binds["jobs.get"] = httpwire.Bind("jobs.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
+	c.binds["job.get"] = httpwire.Bind("job.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
 		return job{ID: "x"}, err
 	})
 	return c.mustBuild(t), sink
@@ -251,7 +251,7 @@ func TestMapErrorAnswersHandlerErrors(t *testing.T) {
 func TestMapErrorLogsA5xxOwnerCodeAtWarn(t *testing.T) {
 	api, sink := errorAPI(t, errJobsDown)
 	serve(api, http.MethodGet, "/api/jobs/abc", "")
-	if !sink.has("WARN", "row=jobs.get", "code=jobs_down") {
+	if !sink.has("WARN", "row=job.get", "code=jobs_down") {
 		t.Errorf("no WARN line naming the row and the code: %v", sink.all())
 	}
 	api, sink = errorAPI(t, errJobMissing)
@@ -266,11 +266,11 @@ func TestMapErrorAnswersInternalErrorForAWiringBug(t *testing.T) {
 		err  error
 		want []string
 	}{
-		"an Error outside the union":    {&httpwire.Error{Code: "job_running", Message: "busy"}, []string{"row=jobs.get", "code=job_running"}},
-		"an Error with an empty code":   {&httpwire.Error{Message: "what"}, []string{"row=jobs.get"}},
-		"an error matching no owner":    {errUnmapped, []string{"row=jobs.get", "error_type=*errors.errorString"}},
-		"a nil Error pointer":           {(*httpwire.Error)(nil), []string{"row=jobs.get"}},
-		"an owner sentinel kept inside": {errLocked, []string{"row=jobs.get"}},
+		"an Error outside the union":    {&httpwire.Error{Code: "job_running", Message: "busy"}, []string{"row=job.get", "code=job_running"}},
+		"an Error with an empty code":   {&httpwire.Error{Message: "what"}, []string{"row=job.get"}},
+		"an error matching no owner":    {errUnmapped, []string{"row=job.get", "error_type=*errors.errorString"}},
+		"a nil Error pointer":           {(*httpwire.Error)(nil), []string{"row=job.get"}},
+		"an owner sentinel kept inside": {errLocked, []string{"row=job.get"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			api, sink := errorAPI(t, tc.err)
@@ -295,7 +295,7 @@ func TestMapErrorLogsALeftClientAtDebug(t *testing.T) {
 	cancel()
 	rec := httptest.NewRecorder()
 	api.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/jobs/abc", nil))
-	if !sink.has("DEBUG", "row=jobs.get") {
+	if !sink.has("DEBUG", "row=job.get") {
 		t.Errorf("no DEBUG line for a client that left: %v", sink.all())
 	}
 	if sink.has("ERROR") || sink.has("WARN") {
@@ -305,7 +305,7 @@ func TestMapErrorLogsALeftClientAtDebug(t *testing.T) {
 
 func TestBinderLinesGoToTheDefaultLoggerWhenWritten(t *testing.T) {
 	c := newCase(t)
-	c.binds["jobs.get"] = httpwire.Bind("jobs.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
+	c.binds["job.get"] = httpwire.Bind("job.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
 		return job{}, errUnmapped
 	})
 	api := c.mustBuild(t)
@@ -314,7 +314,7 @@ func TestBinderLinesGoToTheDefaultLoggerWhenWritten(t *testing.T) {
 	slog.SetDefault(slog.New(sink))
 	t.Cleanup(func() { slog.SetDefault(prev) })
 	serve(api, http.MethodGet, "/api/jobs/abc", "")
-	if !sink.has("ERROR", "row=jobs.get") {
+	if !sink.has("ERROR", "row=job.get") {
 		t.Errorf("a default logger set after New heard nothing: %v", sink.all())
 	}
 }
@@ -326,8 +326,8 @@ type wrappedStatus struct {
 
 func TestATypeEmbeddingStatusIsAPlainBody(t *testing.T) {
 	c := newCase(t)
-	row(c.tb, "jobs.get").Response = reflect.TypeFor[wrappedStatus]()
-	c.binds["jobs.get"] = httpwire.Bind("jobs.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (wrappedStatus, error) {
+	row(c.tb, "job.get").Response = reflect.TypeFor[wrappedStatus]()
+	c.binds["job.get"] = httpwire.Bind("job.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (wrappedStatus, error) {
 		return wrappedStatus{httpwire.Answer(http.StatusCreated, nudge{At: 3})}, nil
 	})
 	rec := serve(c.mustBuild(t), http.MethodGet, "/api/jobs/abc", "")
@@ -394,10 +394,10 @@ func TestOwnerFieldErrors(t *testing.T) {
 			o := &httpwire.Owner{Name: "settings", Codes: []httpwire.OwnerCode{{Type: typ, Code: "settings_invalid"}}}
 			c := newCase(t)
 			c.tb.Catalog = fixtureCatalog(t, specs)
-			ep := row(c.tb, "jobs.get")
+			ep := row(c.tb, "job.get")
 			ep.Codes = append(ep.Codes, "settings_invalid")
 			ep.Owners = append(ep.Owners, o)
-			c.binds["jobs.get"] = httpwire.Bind("jobs.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
+			c.binds["job.get"] = httpwire.Bind("job.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
 				return job{}, fmt.Errorf("save: %w", &settingsError{fields: theme})
 			})
 			rec := serve(c.mustBuild(t), http.MethodGet, "/api/jobs/abc", "")

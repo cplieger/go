@@ -82,7 +82,7 @@ func admitting(p httpwire.Principal, scheme string) funcGuard {
 	}}
 }
 
-// principalCase builds the fixture with g as its guard, jobs.get admitting
+// principalCase builds the fixture with g as its guard, job.get admitting
 // a key beside a session, and every row's handler recording the
 // principal it ran as.
 func principalCase(t *testing.T, g httpwire.Guard) (*apiCase, *atomic.Int64, *atomic.Pointer[httpwire.Principal]) {
@@ -103,11 +103,11 @@ func principalCase(t *testing.T, g httpwire.Guard) (*apiCase, *atomic.Int64, *at
 		p := httpwire.PrincipalOf(ctx)
 		ran.Store(&p)
 	}
-	c.binds["jobs.get"] = httpwire.Bind("jobs.get", func(ctx context.Context, _ httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
+	c.binds["job.get"] = httpwire.Bind("job.get", func(ctx context.Context, _ httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
 		record(ctx)
 		return job{ID: "one"}, nil
 	})
-	c.binds["jobs.all"] = httpwire.Bind("jobs.all", func(ctx context.Context, _ httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
+	c.binds["jobs.get"] = httpwire.Bind("jobs.get", func(ctx context.Context, _ httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
 		record(ctx)
 		return []job{}, nil
 	})
@@ -409,7 +409,7 @@ func TestAdmitIsToldWhetherTheRowHolds(t *testing.T) {
 		r := gatedRequest(http.MethodGet, path, nil)
 		api.ServeHTTP(httptest.NewRecorder(), r)
 	}
-	want := map[string]bool{"jobs.all": false, "jobs.get": false, "auth.sso": false, "events.wait": true, "live.stream": true}
+	want := map[string]bool{"jobs.get": false, "job.get": false, "auth.sso": false, "events.wait": true, "live.stream": true}
 	for row, w := range want {
 		if got, ok := holds[row]; !ok || got != w {
 			t.Errorf("row %s: holds %v (called %v), want %v", row, got, ok, w)
@@ -440,7 +440,7 @@ func TestAdmitSeesACopy(t *testing.T) {
 	}))
 	api := c.mustBuild(t)
 	for range 2 {
-		r := gatedRequest(http.MethodPost, "/api/archive", strings.NewReader("x"))
+		r := gatedRequest(http.MethodPost, "/api/archive/export", strings.NewReader("x"))
 		r.Header.Set("Account-Expect", `"`+hintA+`"`)
 		rec := httptest.NewRecorder()
 		api.ServeHTTP(rec, r)
@@ -451,7 +451,7 @@ func TestAdmitSeesACopy(t *testing.T) {
 	if want := []bool{true, true}; !slices.Equal(bodies, want) {
 		t.Errorf("Admit saw a bodiless request %v, want %v", bodies, want)
 	}
-	if want := []string{"POST /api/archive ", "POST /api/archive "}; !slices.Equal(got, want) {
+	if want := []string{"POST /api/archive/export ", "POST /api/archive/export "}; !slices.Equal(got, want) {
 		t.Errorf("the handler saw %q, want %q", got, want)
 	}
 }
@@ -467,7 +467,7 @@ func TestTheRowRunsUnderTheAdmissionsContext(t *testing.T) {
 		}}
 		c, _, _ := principalCase(t, g)
 		var got any
-		c.binds["jobs.all"] = httpwire.Bind("jobs.all", func(ctx context.Context, _ httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
+		c.binds["jobs.get"] = httpwire.Bind("jobs.get", func(ctx context.Context, _ httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
 			got = ctx.Value(ctxKey{})
 			return []job{}, nil
 		})
@@ -527,7 +527,7 @@ func TestAHoldingRowRunsOnlyUnderItsHoldsContext(t *testing.T) {
 	}{
 		"a streaming row refuses":       {"/api/stream", "live.stream", http.StatusInternalServerError, false},
 		"a held row refuses":            {"/api/events/wait", "events.wait", http.StatusInternalServerError, false},
-		"a row that does not hold runs": {"/api/jobs", "jobs.all", http.StatusOK, true},
+		"a row that does not hold runs": {"/api/jobs", "jobs.get", http.StatusOK, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			g := funcGuard{admit: func(*http.Request, string, httpwire.Access, bool) httpwire.Admission {
@@ -537,7 +537,7 @@ func TestAHoldingRowRunsOnlyUnderItsHoldsContext(t *testing.T) {
 			sink := &logSink{}
 			c.opts["logger"] = httpwire.WithLogger(slog.New(sink))
 			var got []any
-			c.binds["jobs.all"] = httpwire.Bind("jobs.all", func(ctx context.Context, _ httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
+			c.binds["jobs.get"] = httpwire.Bind("jobs.get", func(ctx context.Context, _ httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
 				got = append(got, ctx.Value(ctxKey{}))
 				return []job{}, nil
 			})
@@ -658,11 +658,11 @@ func TestNewRefusesAMissingPrincipalOption(t *testing.T) {
 	}
 }
 
-// acceptKeyRow makes jobs.get a Scoped row accepting a key, for New's
+// acceptKeyRow makes job.get a Scoped row accepting a key, for New's
 // checks alone.
 func acceptKeyRow(c *apiCase) {
 	c.tb.Schemes = append(c.tb.Schemes, keyScheme)
-	row(c.tb, "jobs.get").Access = httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "read"}
+	row(c.tb, "job.get").Access = httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "read"}
 }
 
 // A standalone app's two-method Guard serves its table, and no row
@@ -727,7 +727,7 @@ func TestASealedHandleFollowsTheCredential(t *testing.T) {
 		return httpwire.Admitted(r.Context(), httpwire.SessionPrincipal(cred, hint, nil), "session")
 	}}
 	c, _, _ := principalCase(t, g)
-	c.binds["jobs.all"] = httpwire.Bind("jobs.all", func(ctx context.Context, _ httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
+	c.binds["jobs.get"] = httpwire.Bind("jobs.get", func(ctx context.Context, _ httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
 		if handle == "" {
 			h, err := httpwire.Seal(ctx, "test", []byte("v"), time.Minute)
 			if err != nil {
@@ -783,7 +783,7 @@ func TestWirePassiveReachesTheGuardAsSent(t *testing.T) {
 	runRefusals(t, map[string]refusal{
 		"a header scheme": {func(tb *httpwire.Table) {
 			tb.Schemes = append(tb.Schemes, httpwire.Scheme{Name: "agent", Kind: httpwire.SchemeAPIKeyHeader, Param: "wire-passive"})
-			row(tb, "jobs.get").Access.Schemes = append(row(tb, "jobs.get").Access.Schemes, "agent")
+			row(tb, "job.get").Access.Schemes = append(row(tb, "job.get").Access.Schemes, "agent")
 		}, []string{`scheme "agent"`, `Param "Wire-Passive" is a header httpwire or the platform owns`}},
 		"the ClientHeader": {func(tb *httpwire.Table) { tb.ClientHeader = httpwire.HeaderPassive }, []string{`ClientHeader "Wire-Passive" names a header httpwire or the platform owns`}},
 	})

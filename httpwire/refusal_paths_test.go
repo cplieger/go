@@ -134,10 +134,10 @@ func newDriveWith(t *testing.T, edit func(tb *httpwire.Table)) *driveFixture {
 	f.catalog = c.tb.Catalog
 	archivePublic := row(c.tb, "archive.export").Access.Class == httpwire.Public
 	big := strings.Repeat("x", 2<<10)
-	c.binds["jobs.all"] = httpwire.Bind("jobs.all", func(ctx context.Context, _ httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
+	c.binds["jobs.get"] = httpwire.Bind("jobs.get", func(ctx context.Context, _ httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
 		return []job{}, f.handlerError(answerOf(ctx))
 	})
-	c.binds["jobs.get"] = httpwire.Bind("jobs.get", func(ctx context.Context, _ httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
+	c.binds["job.get"] = httpwire.Bind("job.get", func(ctx context.Context, _ httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
 		return job{ID: "one"}, f.handlerError(answerOf(ctx))
 	})
 	c.binds["jobs.start"] = httpwire.Bind("jobs.start", func(ctx context.Context, c httpwire.Call[noP, noQ, startRequest, noH]) (job, error) {
@@ -238,11 +238,11 @@ type rowTarget struct {
 }
 
 var driveTargets = map[string]rowTarget{
-	"jobs.all":       {http.MethodGet, "/api/jobs", "", nil},
-	"jobs.get":       {http.MethodGet, "/api/jobs/a", "", nil},
+	"jobs.get":       {http.MethodGet, "/api/jobs", "", nil},
+	"job.get":        {http.MethodGet, "/api/jobs/a", "", nil},
 	"jobs.start":     {http.MethodPost, "/api/jobs", `{"kind":"a"}`, []string{"Idempotency-Key", testKey("k")}},
 	"settings.save":  {http.MethodPut, "/api/settings", `{"name":"x"}`, []string{"If-Match", fixtureIfMatch}},
-	"archive.export": {http.MethodPost, "/api/archive", "", nil},
+	"archive.export": {http.MethodPost, "/api/archive/export", "", nil},
 	"events.wait":    {http.MethodGet, "/api/events/wait", "", nil},
 	"live.stream":    {http.MethodGet, "/api/stream", "", nil},
 	"auth.sso":       {http.MethodGet, "/api/sso", "", nil},
@@ -406,17 +406,17 @@ func driveEveryRow(d *drove, ep httpwire.Endpoint) {
 
 // driveRowFeatures draws the codes each row's own features bring.
 func driveRowFeatures(d *drove) {
-	d.send("jobs.all", "internal_error", header(hHandler, "stray"))
+	d.send("jobs.get", "internal_error", header(hHandler, "stray"))
 	d.send("settings.save", "internal_error", header(hHandler, "stray"))
 	d.send("events.wait", "internal_error", header(hHandler, "stray"))
 	d.send("archive.export", "internal_error", header(hHandler, "panic"))
 	d.send("live.stream", "internal_error", header(hHandler, "panic"))
-	d.send("jobs.all", "bad_query", func(tg *rowTarget) { tg.path += "?state=" + strings.Repeat("s", 17) })
-	d.send("jobs.get", "invalid_path", func(tg *rowTarget) { tg.path = "/api/jobs/" + strings.Repeat("i", 65) })
-	d.send("jobs.get", "not_found", func(tg *rowTarget) { tg.path = "/api/jobs/%2E%2E" })
-	d.send("jobs.get", "job_missing", header(hHandler, "ErrJobMissing"))
-	d.send("jobs.get", "job_missing", header(hHandler, "ErrRunMissing"))
-	d.send("jobs.get", "internal_error", header(hHandler, "stray"))
+	d.send("jobs.get", "bad_query", func(tg *rowTarget) { tg.path += "?state=" + strings.Repeat("s", 17) })
+	d.send("job.get", "invalid_path", func(tg *rowTarget) { tg.path = "/api/jobs/" + strings.Repeat("i", 65) })
+	d.send("job.get", "not_found", func(tg *rowTarget) { tg.path = "/api/jobs/%2E%2E" })
+	d.send("job.get", "job_missing", header(hHandler, "ErrJobMissing"))
+	d.send("job.get", "job_missing", header(hHandler, "ErrRunMissing"))
+	d.send("job.get", "internal_error", header(hHandler, "stray"))
 
 	d.send("settings.save", "unsupported_media_type", func(tg *rowTarget) { tg.header = append(tg.header, "Content-Type", "text/plain") })
 	d.send("settings.save", "bad_body", func(tg *rowTarget) { tg.body = `{` })

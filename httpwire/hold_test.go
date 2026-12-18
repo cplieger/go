@@ -198,7 +198,7 @@ func TestHeldLimitOnlyOnHeldRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, want := range map[string]bool{
-		"events.wait": true, "events.nudge": true, "live.stream": false, "jobs.start": false, "jobs.all": false,
+		"events.wait": true, "events.nudge": true, "live.stream": false, "jobs.start": false, "jobs.get": false,
 	} {
 		if has := slices.Contains(row(got, name).Errors, "held_limit"); has != want {
 			t.Errorf("%s publishes held_limit %v, want %v", name, has, want)

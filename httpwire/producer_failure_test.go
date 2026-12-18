@@ -25,7 +25,7 @@ func TestAProducerCannotChooseACloseDelimitedAnswer(t *testing.T) {
 	})
 	c.opts["logger"] = httpwire.WithLogger(slog.New(&logSink{}))
 	srv, cl := serveOver(t, c.mustBuild(t))
-	if status, body, err := post(t, cl, srv.URL+"/api/archive"); err == nil {
+	if status, body, err := post(t, cl, srv.URL+"/api/archive/export"); err == nil {
 		t.Errorf("the client read a whole %d %q after the producer failed", status, body)
 	}
 }

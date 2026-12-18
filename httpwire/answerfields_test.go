@@ -503,7 +503,7 @@ func answerPaths() map[string]answerPath {
 			serve: raw(func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Type", "application/zip")
 				_, _ = w.Write([]byte("PK"))
-			}), request: session(http.MethodPost, "/api/archive", ""),
+			}), request: session(http.MethodPost, "/api/archive/export", ""),
 			status: http.StatusOK, body: bodyIs("PK"), fields: stamped(map[string]string{"Content-Type": "application/zip"}),
 		},
 		"a Stream answer": {
@@ -530,7 +530,7 @@ func answerPaths() map[string]answerPath {
 					cat.WriteError(w, r, &httpwire.Error{Code: httpwire.CodeInternalError, Message: "failed"})
 				}))
 				return c.mustBuild(t)
-			}, request: session(http.MethodPost, "/api/archive", ""),
+			}, request: session(http.MethodPost, "/api/archive/export", ""),
 			status: http.StatusInternalServerError, body: bodyHolds(`"internal_error"`), fields: stamped(refusal),
 		},
 		"the binder's 405": {
@@ -539,7 +539,7 @@ func answerPaths() map[string]answerPath {
 			fields: with(stamped(refusal), map[string]string{"Allow": once, "Account-Hint": ""}),
 		},
 		"an HTTP/1.0 Raw request": {
-			serve: func(t *testing.T) http.Handler { return newCase(t).mustBuild(t) }, request: session(http.MethodPost, "/api/archive", ""), http10: true,
+			serve: func(t *testing.T) http.Handler { return newCase(t).mustBuild(t) }, request: session(http.MethodPost, "/api/archive/export", ""), http10: true,
 			status: http.StatusUpgradeRequired, body: bodyHolds(`"http11_required"`),
 			fields: with(stamped(refusal), map[string]string{"Upgrade": "HTTP/1.1", "Connection": "Upgrade, close", "Account-Hint": ""}),
 		},
@@ -552,7 +552,7 @@ func answerPaths() map[string]answerPath {
 			fields: with(stamped(refusal), map[string]string{"WWW-Authenticate": `Cookie realm="fixture"`, "Account-Hint": maybe}),
 		},
 		"a kept answer and its replay": {
-			serve: keptServe, runs: keptRuns, request: keyedRequest("/api/users", `{"name":"ada"}`),
+			serve: keptServe, runs: keptRuns, request: keyedRequest("/api/users/register", `{"name":"ada"}`),
 			rounds: 2, status: http.StatusCreated, body: bodyHolds(`"ada"`),
 			fields: stamped(with(json, map[string]string{"Location": "/api/users/ada", "ETag": `"u1"`, "Retry-After": "", "Account-Hint": maybe})),
 		},
@@ -615,7 +615,7 @@ func answerPaths() map[string]answerPath {
 					cat.WriteError(w, r, &httpwire.Error{Code: httpwire.CodeInternalError, Message: "failed"})
 				}))
 				return c.mustBuild(t)
-			}, request: session(http.MethodPost, "/api/archive", ""),
+			}, request: session(http.MethodPost, "/api/archive/export", ""),
 			status: http.StatusInternalServerError, body: bodyHolds(`"internal_error"`),
 			fields: with(stamped(refusal), map[string]string{"Allow": "POST", "WWW-Authenticate": `Cookie realm="archive"`}),
 		},

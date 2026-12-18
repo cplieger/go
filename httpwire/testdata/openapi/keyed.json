@@ -106,7 +106,7 @@
     "/api/jobs": {
       "get": {
         "description": "Read the jobs.",
-        "operationId": "jobs.read",
+        "operationId": "jobs.get",
         "responses": {
           "200": {
             "content": {
@@ -387,7 +387,7 @@
     "/api/users": {
       "get": {
         "description": "Read the users.",
-        "operationId": "users.read",
+        "operationId": "users.get",
         "responses": {
           "200": {
             "content": {
@@ -409,7 +409,9 @@
           }
         ],
         "summary": "Read the users"
-      },
+      }
+    },
+    "/api/users/register": {
       "post": {
         "description": "Register a user.",
         "operationId": "users.register",
