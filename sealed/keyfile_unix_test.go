@@ -1069,10 +1069,10 @@ func TestLockFileRefused(t *testing.T) {
 	}
 }
 
-// TestWideLockFileIsLeased checks that a lock file open to group or other,
-// which the private key directory closes to every other user, refuses
-// neither a keyless Create nor either open, as filesafe's AcquireLease
-// leases it, and keeps the mode it was found with.
+// TestWideLockFileIsLeased checks that a lock file open to group or other
+// refuses neither a keyless Create, which holds the lease on it, nor either
+// open, as filesafe's AcquireLease leases it, and is still the same file at
+// the mode it was found with.
 func TestWideLockFileIsLeased(t *testing.T) {
 	for _, mode := range []os.FileMode{0o644, 0o640} {
 		t.Run(fmt.Sprintf("%#o", mode), func(t *testing.T) {
@@ -1080,9 +1080,14 @@ func TestWideLockFileIsLeased(t *testing.T) {
 			lockPath := path + lockSuffix
 			f := openKeyless(t, path)
 			wideLockFile(mode)(t, lockPath)
+			made, err := os.Lstat(lockPath)
+			if err != nil {
+				t.Fatal(err)
+			}
 			if err := f.Create(t.Context()); err != nil {
 				t.Fatalf("Create beside a %#o lock file = %v, want nil", mode, err)
 			}
+			checkLeaseHeld(t, path)
 			if err := f.Close(); err != nil {
 				t.Fatalf("Close: %v", err)
 			}
@@ -1095,8 +1100,8 @@ func TestWideLockFileIsLeased(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Lstat(the lock file): %v", err)
 			}
-			if got := fi.Mode().Perm(); got != mode {
-				t.Errorf("the lock file's mode = %#o, want %#o kept", got, mode)
+			if !os.SameFile(made, fi) || fi.Mode().Perm() != mode {
+				t.Errorf("the lock file is %v at %#o, want the one made at %#o, kept", fi.Name(), fi.Mode().Perm(), mode)
 			}
 		})
 	}

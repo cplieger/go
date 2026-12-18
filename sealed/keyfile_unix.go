@@ -64,9 +64,8 @@ func unreadableErr(p place, fi fs.FileInfo, err error) error {
 
 // lockFileRefusal is filesafe's refusal of the lock file whose Lstat is fi,
 // as AcquireLease gives it, nil where it gives none: a symlink, not a
-// regular file, or another owner than the effective uid. Like the lease it
-// leaves the mode alone: the key directory, checked private first, closes
-// the lock file to every other user.
+// regular file, or another owner than the effective uid. Like the lease, it
+// never judges the mode.
 func lockFileRefusal(fi fs.FileInfo) error {
 	switch {
 	case fi.Mode()&fs.ModeSymlink != 0:

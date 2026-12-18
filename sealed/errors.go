@@ -381,7 +381,7 @@ var reasons = []struct {
 	{filesafe.ErrNotRegular, "not a regular file"},
 	{filesafe.ErrNotDirectory, "not a directory"},
 	{filesafe.ErrNotOwned, "not owned by the effective uid"},
-	{filesafe.ErrModeTooOpen, "mode grants group or other access"},
+	{filesafe.ErrModeTooOpen, "wider access than a private file or directory allows"},
 	{filesafe.ErrModeNotStored, "the filesystem did not store the mode"},
 	{filesafe.ErrModeUnsupported, "file modes are not supported on this platform"},
 	{filesafe.ErrLeaseHeld, "lease held by another holder"},

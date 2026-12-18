@@ -29,7 +29,7 @@ Call `Create` only at the app's first start, or when the app gives up what a los
 
 ## One process holds the file
 
-Beside the key file, the module keeps an empty lock file, the key file's name with `.lock` added. `Create`, or an `OpenKeyFile` of an existing key file, creates it at 0600 when it is missing, and nothing removes it. Leave it in place at that mode. A lock file that is a symlink, not a regular file or another user's is refused with `ErrUnsafeKeyFile`. Its mode is not judged, as filesafe's lease does not judge it: the key directory, which only the app's user can enter, closes it to every other user.
+Beside the key file, the module keeps an empty lock file, the key file's name with `.lock` added. `Create`, or an `OpenKeyFile` of an existing key file, creates it at 0600 when it is missing, and nothing removes it. Leave it in place at that mode. A lock file that is a symlink, not a regular file or another user's is refused with `ErrUnsafeKeyFile`. Its mode is not judged, as filesafe's lease does not judge it: keep the key directory one only the app's user can enter, as [Where to put it](#where-to-put-it) asks, and no other user reaches the lock file.
 
 A `KeyFile` that holds a key holds an exclusive lease on the lock file, from `OpenKeyFile` or `Create` until `Close`. While the key directory and its lock file stay in place, a second `KeyFile` on the same path waits for the lease. In the same process or another, it waits until its context ends, then answers `ErrKeyFileInUse`. So:
 
@@ -89,7 +89,7 @@ The errors `rotate-key` and `RetireKey` add are in [What it prints](rotation.md#
 | `io.ErrUnexpectedEOF` | The key file was shorter at the read than at its open | Open again, or retry. If it stays short, restore the key file |
 | `fs.ErrClosed` | A write on a `KeyFile` whose `Close` has begun | Nothing at shutdown, since nothing was written |
 | `fs.ErrPermission` | The app's user cannot read a directory on the path, such as the parent `Create` syncs | Make it readable by the app's user |
-| `filesafe.ErrModeNotStored` | The filesystem did not keep the 0600 of a new key file | Move the key file to a filesystem that keeps modes |
+| `filesafe.ErrModeNotStored` | The filesystem did not keep the 0600 of a new key file or the 0700 of a key directory `Create` made | Move the key file to a filesystem that keeps modes |
 | `filesafe.ErrEmptyPath`, `filesafe.ErrUnsafePath` | The path is empty, relative or holds a NUL byte | Pass an absolute path |
 
 Three failures around a write answer differently:

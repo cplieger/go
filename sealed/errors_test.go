@@ -94,7 +94,7 @@ func TestErrorPathFree(t *testing.T) {
 			"the key directory open to group", pathErr(keyDirAt(dir), fmt.Errorf("%w: %s (mode 0770)", filesafe.ErrModeTooOpen, dir)),
 			[]error{ErrUnsafeKeyFile, filesafe.ErrModeTooOpen},
 			"",
-			"sealed: key file not private: key directory: mode grants group or other access",
+			"sealed: key file not private: key directory: wider access than a private file or directory allows",
 		},
 		{
 			"not a key file", formatErr(),

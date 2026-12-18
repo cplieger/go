@@ -17,7 +17,7 @@ This page says what sealed protects, what it assumes and where its limits are, f
 ## What it assumes
 
 - Only the app's user and root can read the key file and its directory. Anyone who runs as that user, or as root, or reads the app's memory holds the keys.
-- The owner and the mode bits say who else can reach them. The module does not read ACLs. So it does not refuse an ACL that lets another user read the key file or enter its directory. Both macOS and ZFS NFSv4 datasets allow such an ACL.
+- The owner and the mode bits say who else can reach the key file. On Linux, filesafe also reads the access-control list of the key directory and of the rotation directory, POSIX.1e or NFSv4, and refuses one that lets another user, a group or everyone enter them, so nobody else reaches a file inside. The module reads no list of the key file itself, and on macOS and the BSDs it reads none at all: there it does not refuse an ACL that lets another user read the key file or enter its directory.
 - A backup of the key file is kept as safe as the file itself, since it holds the same keys.
 - The key lives only in the key file. Do not derive a key for `New` from a secret in the environment, such as an API token. Anyone who can read the process's environment could then open every value, and a change to that secret would leave every value unopenable.
 - The clock is right. `Seal` and `Open` read `time.Now` themselves. Setting the clock back by an hour lengthens every live value's life by an hour, as it does for any expiring cookie.
