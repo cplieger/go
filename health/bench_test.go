@@ -15,7 +15,7 @@ func BenchmarkProbe_Healthy(b *testing.B) {
 	if err := os.WriteFile(path, nil, 0o600); err != nil {
 		b.Fatal(err)
 	}
-	b.ResetTimer()
+	b.ReportAllocs()
 	for b.Loop() {
 		probeCode(path)
 	}
@@ -25,7 +25,7 @@ func BenchmarkProbe_Healthy(b *testing.B) {
 // absent from a writable directory.
 func BenchmarkProbe_Unhealthy(b *testing.B) {
 	path := filepath.Join(b.TempDir(), "app.healthy")
-	b.ResetTimer()
+	b.ReportAllocs()
 	for b.Loop() {
 		probeCode(path)
 	}
@@ -36,6 +36,7 @@ func BenchmarkProbe_Unhealthy(b *testing.B) {
 func BenchmarkStatusHealthy(b *testing.B) {
 	st := NewStatus(WithLogger(discard))
 	st.Set(true)
+	b.ReportAllocs()
 	for b.Loop() {
 		st.Healthy()
 	}
@@ -46,7 +47,7 @@ func BenchmarkStatusHealthy(b *testing.B) {
 func BenchmarkHandlerHealthy(b *testing.B) {
 	h := CheckHandler(Check{Signal: stubSignal{healthy: true}, Reason: "the store is not writable"})
 	req := httptest.NewRequest(http.MethodGet, "/health", nil)
-	b.ResetTimer()
+	b.ReportAllocs()
 	for b.Loop() {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
@@ -57,7 +58,7 @@ func BenchmarkHandlerHealthy(b *testing.B) {
 func BenchmarkHandlerUnhealthy(b *testing.B) {
 	h := CheckHandler(Check{Signal: stubSignal{healthy: false}, Reason: "the store is not writable"})
 	req := httptest.NewRequest(http.MethodGet, "/health", nil)
-	b.ResetTimer()
+	b.ReportAllocs()
 	for b.Loop() {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
@@ -68,6 +69,7 @@ func BenchmarkHandlerUnhealthy(b *testing.B) {
 // refreshes the file on every call.
 func BenchmarkStatusSetWithMarker(b *testing.B) {
 	st := NewStatus(WithLogger(discard), WithMarker(filepath.Join(b.TempDir(), "app.healthy")))
+	b.ReportAllocs()
 	for b.Loop() {
 		st.Set(true)
 	}
