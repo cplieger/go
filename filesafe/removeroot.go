@@ -130,7 +130,6 @@ func nameStoppedResolving(err error) bool {
 	return ok && (errno == syscall.ENOTDIR || errno == syscall.ELOOP)
 }
 
-// racedOpen is racedLookup with name looked up again through root.
 func racedOpen(root *os.Root, name string, before os.FileInfo, err error) error {
 	return racedLookup(func() (os.FileInfo, error) { return root.Lstat(name) }, name, before, err)
 }

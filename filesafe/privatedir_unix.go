@@ -20,15 +20,10 @@ const privateDirMode os.FileMode = 0o700
 // filesystem that ignores the requested mode has already stored its own.
 var privateDirCreatedHook func(dir string)
 
-// fsyncDir opens dir as a directory and fsyncs it. It is a package var so
-// tests can record the sync and inject a failure.
-var fsyncDir = func(dir string) error {
-	d, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = d.Close() }()
-	return d.Sync()
+// openSyncParent opens parent read-only for its fsync. It is a package var so
+// tests can refuse the open as a parent the effective uid cannot read does.
+var openSyncParent = func(parent string) (*os.File, error) {
+	return os.OpenFile(parent, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NONBLOCK, 0)
 }
 
 // ensurePrivateDir is EnsurePrivateDir after path validation; the sequence
@@ -172,7 +167,7 @@ func checkPrivateDirInRoot(root *os.Root, clean string) error {
 	}
 	defer d.close()
 	if err := checkPrivateDirHandle(d.f, clean); err != nil {
-		return err
+		return d.verdictErr(err)
 	}
 	return d.confirm()
 }
@@ -234,26 +229,27 @@ func aclRefusal(name, detail string, err error) error {
 	return &NameError{name: new(name), Class: ErrModeTooOpen, Detail: detail, cause: holdCause(err)}
 }
 
-// syncParent fsyncs dir's parent.
+// syncParent fsyncs dir's parent. A parent this uid cannot read fails the
+// open on every retry, so that refusal is not ErrParentNotSynced; every other
+// failure is, the fsync's own whatever its errno.
 func syncParent(dir string, created bool) error {
 	parent := filepath.Dir(dir)
-	if err := fsyncDir(parent); err != nil {
-		return parentSyncErr(parent, created, err)
-	}
-	return nil
-}
-
-// parentSyncErr names a failed open and sync of parent. A parent this uid
-// cannot read fails every retry, so that one is not ErrParentNotSynced.
-func parentSyncErr(parent string, created bool, err error) error {
-	if errors.Is(err, fs.ErrPermission) {
+	d, err := openSyncParent(parent)
+	if err != nil {
+		if !errors.Is(err, fs.ErrPermission) {
+			return notSyncedErr(parent, created, err)
+		}
 		return &NameError{
 			name:   new(parent),
 			Detail: "the parent is not readable by the effective uid, so it cannot be synced (" + foundOrCreated(created) + "; left in place)",
 			cause:  holdCause(err),
 		}
 	}
-	return notSyncedErr(parent, created, err)
+	defer func() { _ = d.Close() }()
+	if err := syncDirFile(d); err != nil {
+		return notSyncedErr(parent, created, err)
+	}
+	return nil
 }
 
 // notSyncedErr is ErrParentNotSynced for parent. The directory stays in place,

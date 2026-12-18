@@ -2,6 +2,7 @@ package filesafe
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -32,6 +33,120 @@ func TestRootedDirForms_OpenTheLeafWithNoFollowInTheKernel(t *testing.T) {
 				t.Errorf("readable opens of sub = %#x, want one O_RDONLY with O_NOFOLLOW|O_DIRECTORY", reads)
 			}
 		})
+	}
+}
+
+// The lstat's O_PATH handle on the leaf is still open, on the leaf, when the
+// readable open runs, so the inode number the compare reads cannot have been
+// freed and reused in between.
+func TestRootedDirForms_HoldTheLstatHandleUntilTheOpen(t *testing.T) {
+	for _, form := range rootedDirForms {
+		t.Run(form.name, func(t *testing.T) {
+			root, dir := openPrivateTestRoot(t)
+			sub := filepath.Join(dir, "sub")
+			mkdirExact(t, sub, 0o700)
+			var want syscall.Stat_t
+			if err := syscall.Stat(sub, &want); err != nil {
+				t.Fatal(err)
+			}
+			orig := openatLeaf
+			t.Cleanup(func() { openatLeaf = orig })
+			held, checked := -1, false
+			openatLeaf = func(dirfd int, path string, flags int, mode uint32) (int, error) {
+				if path == "sub" && flags&oPath == 0 {
+					var st syscall.Stat_t
+					checked = true
+					if held < 0 || syscall.Fstat(held, &st) != nil || st.Ino != want.Ino || st.Dev != want.Dev {
+						t.Errorf("at the readable open of sub, the lstat's handle %d is not open on sub", held)
+					}
+				}
+				fd, err := orig(dirfd, path, flags, mode)
+				if path == "sub" && flags&oPath != 0 && held < 0 {
+					held = fd
+				}
+				return fd, err
+			}
+			if err := form.call(root, "sub"); err != nil {
+				t.Fatalf("%s(sub) = %v, want nil", form.name, err)
+			}
+			if !checked {
+				t.Errorf("%s(sub) made no readable open of sub", form.name)
+			}
+		})
+	}
+}
+
+// A leaf the lstat saw that is gone once its readable open is denied changed
+// during the call: ErrRaced, not the permission error.
+func TestRootedDirForms_DeniedOpenOfALeafNowGoneIsErrRaced(t *testing.T) {
+	for _, form := range rootedDirForms {
+		t.Run(form.name, func(t *testing.T) {
+			root, dir := openPrivateTestRoot(t)
+			sub := filepath.Join(dir, "sub")
+			mkdirExact(t, sub, 0o700)
+			orig := openatLeaf
+			t.Cleanup(func() { openatLeaf = orig })
+			openatLeaf = func(dirfd int, path string, flags int, mode uint32) (int, error) {
+				if path == "sub" && flags&oPath == 0 {
+					if err := os.Remove(sub); err != nil {
+						t.Error(err)
+					}
+					return -1, syscall.EACCES
+				}
+				return orig(dirfd, path, flags, mode)
+			}
+			if err := form.call(root, "sub"); !errors.Is(err, ErrRaced) {
+				t.Errorf("%s(sub) = %v, want ErrRaced", form.name, err)
+			}
+		})
+	}
+}
+
+// A leaf the ensure's mkdir found that is gone at its lstat changed during the
+// call: ErrRaced, which a retry cures by creating it, not a missing name.
+func TestEnsureDataDirInRoot_AFoundLeafGoneAtItsLstatIsErrRaced(t *testing.T) {
+	root, dir := openPrivateTestRoot(t)
+	data := filepath.Join(dir, "data")
+	mkdirExact(t, data, 0o700)
+	orig := openatLeaf
+	t.Cleanup(func() { openatLeaf = orig })
+	openatLeaf = func(dirfd int, path string, flags int, mode uint32) (int, error) {
+		if path == "data" && flags&oPath != 0 {
+			if err := os.Remove(data); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				t.Error(err)
+			}
+		}
+		return orig(dirfd, path, flags, mode)
+	}
+	_, err := EnsureDataDirInRoot(root, "data")
+	if !errors.Is(err, ErrRaced) || !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("EnsureDataDirInRoot(data) = %v, want ErrRaced matching fs.ErrNotExist", err)
+	}
+}
+
+// A parent swapped during the ensure's sync for one the caller cannot search
+// is ErrRaced, not the permission error a leaf lookup there would give: the
+// final lookup compares the parent before it looks the leaf up.
+func TestEnsureDataDirInRoot_ParentSwappedForAnUnsearchableOneIsErrRaced(t *testing.T) {
+	base, ok := asNobody(t, ownWorkspace, nil)
+	if !ok {
+		return
+	}
+	own := ownDir(t, base)
+	p := filepath.Join(own, "p")
+	mkdirExact(t, p, 0o700)
+	root := openRootAt(t, own)
+	orig := syncDirFile
+	t.Cleanup(func() { syncDirFile = orig })
+	syncDirFile = func(d *os.File) error {
+		mustRename(t, p, p+".old")
+		mkdirExact(t, p, 0o700)
+		mkdirExact(t, filepath.Join(p, "data"), 0o700)
+		closeDir(t, p)
+		return orig(d)
+	}
+	if _, err := EnsureDataDirInRoot(root, "p/data"); !errors.Is(err, ErrRaced) {
+		t.Errorf("EnsureDataDirInRoot(p/data) = %v, want ErrRaced", err)
 	}
 }
 

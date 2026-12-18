@@ -182,7 +182,7 @@ func TestEnsureDataDir_ReturnsAnotherChmodFailure(t *testing.T) {
 }
 
 func TestEnsureDataDir_ParentNotSyncedLeavesTheDirectory(t *testing.T) {
-	stubFsyncDir(t, func(string) error { return errInjectedSync })
+	stubSyncDirFile(t, errInjectedSync)
 	dir := filepath.Join(t.TempDir(), "data")
 
 	reach, err := EnsureDataDir(dir)

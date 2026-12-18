@@ -10,9 +10,9 @@ import (
 )
 
 // rootedDir is the directory a rooted directory form judges: the leaf, open
-// read-only, the lstat it matched, and the pin on its parent that the final
-// lookups and an ensure's sync go through. For "." the leaf is root's own
-// directory and there is no pin.
+// read-only, the lstat it matched, and the pin on its parent that an ensure's
+// create and sync go through and the final lookup compares. For "." the leaf
+// is root's own directory and there is no pin.
 type rootedDir struct {
 	root    *os.Root
 	pin     *dirPin
@@ -21,6 +21,10 @@ type rootedDir struct {
 	clean   string
 	created bool
 }
+
+// confirmPinHook, when set by a test, runs in confirm after the fresh parent
+// is pinned and compared and before the leaf is looked up through it.
+var confirmPinHook func(name string)
 
 // openRootedDir opens clean, validated by validateRootDirName, inside root for
 // a rooted directory form, creating the leaf at 0700 through the pin when
@@ -54,53 +58,34 @@ func openRootDot(root *os.Root) (*rootedDir, error) {
 		}
 		return nil, err
 	}
-	return &rootedDir{f: f}, nil
+	return &rootedDir{f: f, clean: "."}, nil
 }
 
-// openLeaf creates the leaf when ensure is set, then opens it through the pin
-// and requires the open to reach the directory its lstat saw, so no verdict
-// and no 0700 set lands on another object. The lstat's handle is held until
-// that compare, so its inode number cannot be reused in between.
+// openLeaf opens the leaf through the pin and requires the open to reach the
+// object its lstat saw, so no verdict and no 0700 set lands on another
+// object. On Linux the lstat's handle stays open until that compare, so its
+// inode number cannot be reused in between; elsewhere the compare is of two
+// samples of the number.
 func (d *rootedDir) openLeaf(ensure bool) error {
 	base := filepath.Base(d.clean)
-	if ensure {
-		created, err := d.pin.mkdir(base, d.clean)
-		if err != nil {
-			return err
-		}
-		d.created = created
-		if created && privateDirCreatedHook != nil {
-			privateDirCreatedHook(d.clean)
-		}
-	}
-	before, release, err := d.pin.holdLeaf(base, d.clean)
+	before, release, err := d.holdSeenLeaf(base, ensure)
 	if err != nil {
-		if d.created && nameStoppedResolving(err) {
-			return &NameError{name: new(d.clean), Class: ErrRaced, cause: holdCause(err)}
-		}
 		return err
 	}
 	defer release()
-	lookup := func() (os.FileInfo, error) { return d.pin.lstat(base, d.clean) }
-	switch {
-	case before.Mode()&os.ModeSymlink != 0:
-		return &NameError{name: new(d.clean), Class: ErrSymlinkTarget}
-	case !before.IsDir():
-		return notDirectory(d.clean, before.Mode())
-	}
 	if pinOpenHook != nil {
 		pinOpenHook(d.clean)
 	}
 	f, err := d.pin.openDir(base, d.clean)
 	if err != nil {
-		return refusedLeafOpen(lookup, d.clean, before, err)
+		return d.refusedOpen(base, before, err)
 	}
 	fi, err := f.Stat()
 	switch {
 	case err != nil:
 		err = descriptorErr(d.clean, "stat the opened directory", err)
 	case !os.SameFile(before, fi):
-		err = &NameError{name: new(d.clean), Class: ErrRaced}
+		err = d.raced(nil)
 	}
 	if err != nil {
 		_ = f.Close()
@@ -110,40 +95,98 @@ func (d *rootedDir) openLeaf(ensure bool) error {
 	return nil
 }
 
-// refusedLeafOpen classifies a failed open of a leaf the lstat proved a
-// directory by a lookup after it: a denied open of that same directory is
-// foreignDirErr's answer, a leaf that changed is ErrRaced, and any other
-// failure racedLookup's.
-func refusedLeafOpen(lookup func() (os.FileInfo, error), name string, before os.FileInfo, err error) error {
-	if !errors.Is(err, fs.ErrPermission) {
-		return racedLookup(lookup, name, before, err)
+// holdSeenLeaf creates the leaf at 0700 when ensure is set and it is absent,
+// then lstats it through the pin, holding the lstat's handle on Linux. A leaf
+// the mkdir found or made that the lstat finds gone, or that it made and the
+// lstat finds no directory, was replaced: ErrRaced, holding what was seen.
+func (d *rootedDir) holdSeenLeaf(base string, ensure bool) (fi os.FileInfo, release func(), err error) {
+	if ensure {
+		var created bool
+		if created, err = d.pin.mkdir(base, d.clean); err != nil {
+			return nil, nil, err
+		}
+		d.created = created
+		if created && privateDirCreatedHook != nil {
+			privateDirCreatedHook(d.clean)
+		}
+	}
+	if fi, release, err = d.pin.holdLeaf(base, d.clean); err != nil {
+		if ensure && nameStoppedResolving(err) {
+			err = d.raced(err)
+		}
+		return nil, nil, err
+	}
+	if err = leafTypeErr(d.clean, fi); err != nil {
+		release()
+		if d.created {
+			err = d.raced(err)
+		}
+		return nil, nil, err
+	}
+	return fi, release, nil
+}
+
+// leafTypeErr refuses a leaf whose lstat shows a link or a non-directory.
+func leafTypeErr(name string, fi os.FileInfo) error {
+	switch {
+	case fi.Mode()&os.ModeSymlink != 0:
+		return &NameError{name: new(name), Class: ErrSymlinkTarget}
+	case !fi.IsDir():
+		return notDirectory(name, fi.Mode())
+	}
+	return nil
+}
+
+// refusedOpen classifies a failed open of the leaf the lstat proved a
+// directory. A name that no longer resolves at the open, or that a lookup
+// after a denied open finds gone or another object, changed during the call:
+// ErrRaced. A denied open of that same directory is foreignDirErr's answer,
+// and any other failure racedLookup's.
+func (d *rootedDir) refusedOpen(base string, before os.FileInfo, err error) error {
+	lookup := func() (os.FileInfo, error) { return d.pin.lstat(base, d.clean) }
+	switch {
+	case nameStoppedResolving(err):
+		return d.raced(err)
+	case !errors.Is(err, fs.ErrPermission):
+		return racedLookup(lookup, d.clean, before, err)
 	}
 	now, lerr := lookup()
 	switch {
+	case lerr != nil && nameStoppedResolving(lerr), lerr == nil && !os.SameFile(before, now):
+		return d.raced(err)
 	case lerr != nil:
 		return err
-	case !os.SameFile(before, now):
-		return &NameError{name: new(name), Class: ErrRaced, cause: holdCause(err)}
 	}
-	return foreignDirErr(err, now, name)
+	return foreignDirErr(err, now, d.clean)
 }
 
 // confirm looks the name up again before a pass is returned, since a pass
-// speaks for the name: from root through a fresh parent, which must be the
-// pinned one (so the synced parent holds the leaf) and must hold the opened
-// directory at the name. Any other observation is ErrRaced.
+// speaks for the name: it pins the parent afresh from root, which must be the
+// pinned parent (so the synced parent holds the leaf), and looks the leaf up
+// through that fresh pin, which must find the opened directory. Any other
+// observation is ErrRaced. "." is judged on root's own handle and is not
+// looked up again.
 func (d *rootedDir) confirm() error {
 	if d.pin == nil {
 		return nil
 	}
-	parent, now, err := lookupInRoot(d.root, d.clean)
-	if err != nil && !nameStoppedResolving(err) {
-		return err
+	var now os.FileInfo
+	fresh, err := pinLeafParent(d.root, d.clean, false)
+	if err == nil {
+		defer fresh.close()
+		if !os.SameFile(d.pin.fi, fresh.fi) {
+			return d.raced(nil)
+		}
+		if confirmPinHook != nil {
+			confirmPinHook(d.clean)
+		}
+		now, err = fresh.lstat(filepath.Base(d.clean), d.clean)
 	}
-	if err != nil || !os.SameFile(d.pin.fi, parent) || !os.SameFile(d.leaf, now) {
-		return &NameError{name: new(d.clean), Class: ErrRaced, cause: holdCause(err)}
+	switch {
+	case err != nil && nameStoppedResolving(err), err == nil && !os.SameFile(d.leaf, now):
+		return d.raced(err)
 	}
-	return nil
+	return err
 }
 
 // sync names every failure ErrParentNotSynced: the pin was opened readable
@@ -157,6 +200,26 @@ func (d *rootedDir) sync() error {
 		return notSyncedErr(filepath.Dir(d.clean), d.created, ReduceOSError(err))
 	}
 	return nil
+}
+
+// verdictErr names a failure judging the opened leaf by the caller's name. The
+// Linux leaf's descriptor carries that name, so its causes stay whole; every
+// other leaf's, and root's own, carries this package's join with
+// root.Name(), so a cause it names is reduced, and EnforceMode's error, named
+// by that join, is named again.
+func (d *rootedDir) verdictErr(err error) error {
+	if err == nil || d.f.Name() == d.clean {
+		return err
+	}
+	if ne, ok := err.(*NameError); ok && ne.Name() != d.clean {
+		return &NameError{name: new(d.clean), Class: ne.Class, Detail: ne.Detail, cause: holdCause(ReduceOSError(ne.cause.unwrap()))}
+	}
+	return descriptorErr(d.clean, "judge the opened directory", err)
+}
+
+// raced is ErrRaced for the leaf, holding what was seen.
+func (d *rootedDir) raced(cause error) error {
+	return &NameError{name: new(d.clean), Class: ErrRaced, cause: holdCause(cause)}
 }
 
 // leafPathErr renames a leaf operation's *fs.PathError from the base the pin

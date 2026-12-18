@@ -96,30 +96,21 @@ func stubSyncDirFile(t *testing.T, err error) func() []os.FileInfo {
 	}
 }
 
-// stubFsyncDir replaces the package fsyncDir seam with fn, restoring the
-// original on test end. Callers must not use t.Parallel: package state.
-func stubFsyncDir(t *testing.T, fn func(dir string) error) {
-	t.Helper()
-	orig := fsyncDir
-	t.Cleanup(func() { fsyncDir = orig })
-	fsyncDir = fn
-}
-
-// recordFsyncDir replaces the package fsyncDir seam with one that records
-// every dir it is asked to sync and then runs the original, restoring it on
-// test end. Returns a function reporting the recorded dirs in call order.
-// Callers must not use t.Parallel: package state.
+// recordFsyncDir replaces the syncDirFile seam with one that records the
+// name of every directory it syncs, as it was opened, and then syncs it,
+// restoring the seam on test end. Returns a function reporting the recorded
+// names in call order. Callers must not use t.Parallel: package state.
 func recordFsyncDir(t *testing.T) func() []string {
 	t.Helper()
-	orig := fsyncDir
-	t.Cleanup(func() { fsyncDir = orig })
+	orig := syncDirFile
+	t.Cleanup(func() { syncDirFile = orig })
 	var mu sync.Mutex
 	var seen []string
-	fsyncDir = func(dir string) error {
+	syncDirFile = func(d *os.File) error {
 		mu.Lock()
-		seen = append(seen, dir)
+		seen = append(seen, d.Name())
 		mu.Unlock()
-		return orig(dir)
+		return orig(d)
 	}
 	return func() []string {
 		mu.Lock()

@@ -49,10 +49,10 @@ func checkDataDirInRoot(root *os.Root, clean string) (*Reach, error) {
 	}
 	defer d.close()
 	reach, err := dataDirReach(d.f, clean, false)
-	if err == nil {
-		err = d.confirm()
-	}
 	if err != nil {
+		return nil, d.verdictErr(err)
+	}
+	if err := d.confirm(); err != nil {
 		return nil, err
 	}
 	return reach, nil
@@ -66,13 +66,13 @@ func ensureDataDirInRoot(root *os.Root, clean string) (*Reach, error) {
 	}
 	defer d.close()
 	reach, err := dataDirReach(d.f, clean, d.created)
-	if err == nil {
-		err = d.sync()
-	}
-	if err == nil {
-		err = d.confirm()
-	}
 	if err != nil {
+		return nil, d.verdictErr(err)
+	}
+	if err := d.sync(); err != nil {
+		return nil, err
+	}
+	if err := d.confirm(); err != nil {
 		return nil, err
 	}
 	return reach, nil

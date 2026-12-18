@@ -87,13 +87,3 @@ func (p *dirPin) mkdir(base, clean string) (bool, error) {
 }
 
 func (p *dirPin) sync() error { return syncDirFile(p.parent) }
-
-func lookupInRoot(root *os.Root, clean string) (parent, leaf os.FileInfo, err error) {
-	if parent, err = root.Stat(filepath.Dir(clean)); err != nil {
-		return nil, nil, err
-	}
-	if leaf, err = root.Lstat(clean); err != nil {
-		return nil, nil, err
-	}
-	return parent, leaf, nil
-}

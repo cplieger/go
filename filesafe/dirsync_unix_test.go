@@ -113,17 +113,17 @@ func TestFsyncRootDir_Production(t *testing.T) {
 	})
 }
 
-func TestFsyncDir_Production(t *testing.T) {
-	t.Run("valid_dir_returns_nil", func(t *testing.T) {
-		if err := fsyncDir(t.TempDir()); err != nil {
-			t.Errorf("fsyncDir(validDir) = %v, want nil", err)
+func TestSyncParent_Production(t *testing.T) {
+	t.Run("valid_parent_returns_nil", func(t *testing.T) {
+		if err := syncParent(filepath.Join(t.TempDir(), "child"), false); err != nil {
+			t.Errorf("syncParent(child of a valid dir) = %v, want nil", err)
 		}
 	})
 
-	t.Run("missing_dir_returns_open_error", func(t *testing.T) {
-		err := fsyncDir(filepath.Join(t.TempDir(), "does-not-exist"))
-		if !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("fsyncDir(missingDir) = %v, want errors.Is os.ErrNotExist", err)
+	t.Run("missing_parent_is_not_synced", func(t *testing.T) {
+		err := syncParent(filepath.Join(t.TempDir(), "does-not-exist", "child"), false)
+		if !errors.Is(err, ErrParentNotSynced) || !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("syncParent(child of a missing dir) = %v, want ErrParentNotSynced matching os.ErrNotExist", err)
 		}
 	})
 }

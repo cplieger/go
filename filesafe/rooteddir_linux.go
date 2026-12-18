@@ -79,26 +79,6 @@ func (p *dirPin) mkdir(base, clean string) (bool, error) {
 
 func (p *dirPin) sync() error { return syncDirFile(p.f) }
 
-// lookupInRoot looks clean up from root again through a fresh O_PATH parent,
-// as the pin was taken (root.Lstat would open that parent read-only), and
-// returns that parent's and the leaf's stat.
-func lookupInRoot(root *os.Root, clean string) (parent, leaf os.FileInfo, err error) {
-	dir, err := openDirPathInRoot(root, filepath.Dir(clean))
-	if err != nil {
-		return nil, nil, err
-	}
-	defer func() { _ = dir.Close() }()
-	if parent, err = dir.Stat(); err != nil {
-		return nil, nil, err
-	}
-	leaf, release, err := lstatLeafAt(dir, filepath.Base(clean), clean)
-	if err != nil {
-		return nil, nil, err
-	}
-	release()
-	return parent, leaf, nil
-}
-
 // lstatLeafAt stats base inside dir without following a link, through an
 // O_PATH open with O_NOFOLLOW, which is the entry itself, a link included,
 // and needs only search on dir. release closes that handle.
