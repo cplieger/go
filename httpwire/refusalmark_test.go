@@ -1,6 +1,7 @@
 package httpwire_test
 
 import (
+	"encoding/json"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -331,25 +332,26 @@ func (g markThenPanicGuard) Admit(*http.Request, string, httpwire.Access, bool) 
 	panic("the guard failed")
 }
 
-// Every wrapper shape a refusal passes through, at every boundary a
-// producer reaches after it, meets the mark's one rule (refusalMark): the
+// Each wrapper fixture below, at each boundary the Raw fixture's producer
+// reaches after it, meets the mark's one rule (refusalMark): the
 // first output carrying the refusal's header judges it, a return with no
 // output after it takes it off, and no mark reaches the client, a flush in
 // front of the API or a recoverer there. The row is archive.export, a Raw
 // producer whose final headers wait for its first body byte.
 func TestEveryBoundaryMeetsTheMarksRule(t *testing.T) {
 	type outcome struct {
+		code            string // a refusal's code; "" for a body of its own
+		body            string
 		status          int
-		body            string // the body, or a part of it for a refusal
 		handed, aborted bool
 	}
 	var (
-		sent    = outcome{http.StatusForbidden, `"code":"fixture_not_owned"`, true, false}
-		cut     = outcome{http.StatusForbidden, `"code":"fixture_not_owned"`, true, true}
-		failed  = outcome{http.StatusInternalServerError, `"code":"internal_error"`, false, false}
-		empty   = outcome{http.StatusOK, "", false, false}
-		pk      = outcome{http.StatusOK, "PK", false, false}
-		pkCut   = outcome{http.StatusOK, "PK", false, true}
+		sent    = outcome{"fixture_not_owned", "", http.StatusForbidden, true, false}
+		cut     = outcome{"fixture_not_owned", "", http.StatusForbidden, true, true}
+		failed  = outcome{"internal_error", "", http.StatusInternalServerError, false, false}
+		empty   = outcome{"", "", http.StatusOK, false, false}
+		pk      = outcome{"", "PK", http.StatusOK, false, false}
+		pkCut   = outcome{"", "PK", http.StatusOK, false, true}
 		refusal = func() *httpwire.Error { return &httpwire.Error{Code: codeNotOwned, Message: "not yours"} }
 	)
 	// Each fixture writes the refusal through its wrapper of w.
@@ -445,19 +447,19 @@ func TestEveryBoundaryMeetsTheMarksRule(t *testing.T) {
 				}
 				body := rec.Body.String()
 				bodyOK := body == want.body
-				if strings.HasPrefix(want.body, `"`) {
+				if want.code != "" {
 					tail := ""
 					if want.handed {
 						tail = b.tail
 					}
-					bodyOK = strings.Contains(body, want.body) && strings.HasSuffix(body, "}\n"+tail)
+					bodyOK = envelopeThen(body, want.code, tail)
 				}
 				var handed []refusalCall
 				if want.handed {
 					handed = []refusalCall{{row: "archive.export", code: codeNotOwned, message: "not yours", kind: httpwire.ShapeSession}}
 				}
 				if rec.Code != want.status || !bodyOK || aborted != want.aborted || !slices.EqualFunc(*calls, handed, equalCall) {
-					t.Errorf("answered %d %q, aborted %v, Refused saw %+v; want %d %q, aborted %v, handed %v", rec.Code, body, aborted, *calls, want.status, want.body, want.aborted, want.handed)
+					t.Errorf("answered %d %q, aborted %v, Refused saw %+v; want %d %q%s, aborted %v, handed %v", rec.Code, body, aborted, *calls, want.status, want.code, want.body, want.aborted, want.handed)
 				}
 				if len(front.marked) > 0 {
 					t.Errorf("the mark reached the front of the API at %v", front.marked)
@@ -465,6 +467,18 @@ func TestEveryBoundaryMeetsTheMarksRule(t *testing.T) {
 			})
 		}
 	}
+}
+
+// envelopeThen reports whether body is one valid error envelope of code,
+// then a newline and tail.
+func envelopeThen(body, code, tail string) bool {
+	dec := json.NewDecoder(strings.NewReader(body))
+	var raw json.RawMessage
+	if dec.Decode(&raw) != nil {
+		return false
+	}
+	env, err := httpwire.DecodeEnvelope(raw)
+	return err == nil && string(env.Code) == code && body[dec.InputOffset():] == "\n"+tail
 }
 
 // A refusal written outside any API, as a listener's writers write theirs,

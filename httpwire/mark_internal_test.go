@@ -31,10 +31,11 @@ func TestAuditCopyOwnsItsParts(t *testing.T) {
 	}
 }
 
-// The Keyed buffer judges a mark as the row's writer does: an
+// The Keyed buffer judges a mark as the row's writer does, consuming it: an
 // informational status leaves it, the answer's own refusal forwarded again
 // with the body is the answer, and a refusal after the first final status,
-// with another status or poisoned by a second one fails the capture.
+// through a status or a body write, with another status or poisoned by a
+// second one fails the capture.
 func TestTheKeyedBufferJudgesTheMarkAsTheRowWriter(t *testing.T) {
 	refusal := markedRefusal{code: "fixture_not_owned", status: http.StatusForbidden}
 	for name, tc := range map[string]struct {
@@ -58,6 +59,11 @@ func TestTheKeyedBufferJudgesTheMarkAsTheRowWriter(t *testing.T) {
 			m.mark(b.header, refusal)
 			b.WriteHeader(http.StatusForbidden)
 		}, true},
+		"a refusal through a body write after the first final status": {func(m *handlerMark, b *answerBuffer) {
+			b.WriteHeader(http.StatusOK)
+			m.mark(b.header, refusal)
+			_, _ = b.Write([]byte("{}"))
+		}, true},
 		"a refusal with another status": {func(m *handlerMark, b *answerBuffer) {
 			m.mark(b.header, refusal)
 			b.WriteHeader(http.StatusOK)
@@ -74,6 +80,9 @@ func TestTheKeyedBufferJudgesTheMarkAsTheRowWriter(t *testing.T) {
 			tc.do(m, b)
 			if b.failed != tc.failed || !tc.failed && (b.status != http.StatusForbidden || b.code != refusal.code) {
 				t.Errorf("failed %v with status %d and code %q, want failed %v (else 403 and the refusal's code)", b.failed, b.status, b.code, tc.failed)
+			}
+			if marked(b.header) {
+				t.Errorf("the header still holds the mark: %q", b.header)
 			}
 		})
 	}
