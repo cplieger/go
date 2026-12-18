@@ -289,8 +289,8 @@ func unboxName(p *string) string {
 
 // FailedName returns the path, root-relative name or path component the
 // refusal in err was about, and whether err holds one: it reaches
-// *NameError, *WriteError, *NotRegularError, *ModeTooOpenError,
-// *NotDirectoryError, *NotOwnedError and *ModeNotStoredError through
+// *NameError, *WriteError, *NotRegularError, *NotDirectoryError,
+// *NotOwnedError and *ModeNotStoredError through
 // errors.As, so one call covers every refusal this package reports about a
 // name. No rendering of the error holds the name (see NameError), so this and
 // each type's Name method are the way to it. *FileTooLargeError is about two
@@ -552,8 +552,6 @@ func (*ModeTooOpenError) Unwrap() error { return ErrModeTooOpen }
 // Name returns the path or root-relative name as the caller supplied it,
 // cleaned.
 func (e *ModeTooOpenError) Name() string { return unboxName(e.name) }
-
-func (e *ModeTooOpenError) failedName() string { return e.Name() }
 
 // NotDirectoryError reports that a name resolved to something other than a
 // directory, and carries the mode that decided it. It unwraps to

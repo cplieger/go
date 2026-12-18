@@ -74,16 +74,6 @@ func TestTypedErrors_RenderNoNameAndFailedNameGivesItBack(t *testing.T) {
 			want: "filesafe: not a regular file (type p---------)",
 		},
 		{
-			name: "ModeTooOpenError",
-			err:  &ModeTooOpenError{name: new(secretPath), Mode: 0o755},
-			want: "filesafe: wider access than a private file or directory allows (mode 0755)",
-		},
-		{
-			name: "ModeTooOpenError_acl",
-			err:  &ModeTooOpenError{name: new(secretPath), Mode: 0o700, Principals: PrincipalNamedUser | PrincipalEveryone},
-			want: "filesafe: wider access than a private file or directory allows (mode 0700; access-control list grants named user, everyone; remove the grant)",
-		},
-		{
 			name: "NotDirectoryError",
 			err:  &NotDirectoryError{name: new(secretPath), Mode: 0o600},
 			want: "filesafe: not a directory (type regular file)",

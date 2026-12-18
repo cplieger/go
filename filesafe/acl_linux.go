@@ -650,9 +650,8 @@ func fremovexattr(fd int, attr string) error {
 // neither is stored unless it names more than the mode. An NFSv4 list with a
 // named principal or an inheritable or inherited entry becomes the trivial
 // owner@, group@ and everyone@ list, which the caller's next fchmod recomputes
-// from the mode (measured on OpenZFS with aclmode=passthrough). A list it
-// cannot read, decode or rewrite is left as it is and reports false: the
-// reach then reports what it grants.
+// (measured on OpenZFS with aclmode=passthrough). A list it cannot read,
+// decode or rewrite is left as it is, for the reach to report.
 func dropInheritedACL(f *os.File, dir bool) bool {
 	dialect, blob, err := readACLFile(f)
 	if err != nil {

@@ -104,8 +104,8 @@ func createdPrivateDir(f *os.File, fi os.FileInfo, name string, c *cfg) (Private
 		c.logger.Warn("filesafe: created directory inherited access-control entries; dropped")
 	}
 	if c.owner != nil {
-		if err = f.Chown(c.owner.UID, c.owner.GID); err != nil {
-			return PrivateDirResult{}, err
+		if cerr := f.Chown(c.owner.UID, c.owner.GID); cerr != nil {
+			return PrivateDirResult{}, cerr
 		}
 	}
 	now, err := f.Stat()
@@ -113,8 +113,8 @@ func createdPrivateDir(f *os.File, fi os.FileInfo, name string, c *cfg) (Private
 		return PrivateDirResult{}, err
 	}
 	if c.owner != nil {
-		if err = ownerErr(now, name, int64(c.owner.UID)); err != nil {
-			return PrivateDirResult{}, err
+		if oerr := ownerErr(now, name, int64(c.owner.UID)); oerr != nil {
+			return PrivateDirResult{}, oerr
 		}
 	}
 	return PrivateDirResult{
