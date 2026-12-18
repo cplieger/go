@@ -2,6 +2,18 @@
 
 This page lists, newest first, what each breaking change of httpserver changed and the edits a consumer makes for it. To find the steps between your pin and the new one, run `git diff httpserver/<your version>..httpserver/<new version> -- httpserver/docs/migrating.md` in a clone of cplieger/go, such as `git diff httpserver/v3.0.0-dev.39..httpserver/v3.0.0-dev.42 -- httpserver/docs/migrating.md`, and do the edits it adds oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
+## DecodeJSONInto names each refusal with DecodeRefusalError
+
+`DecodeJSONInto` returns every refusal of a body that arrived whole as a `*DecodeRefusalError`, with a `Reason()` and a byte `Offset()`, instead of a mix of httpserver's and jsonx's errors. `ErrTrailingData` and `ErrUnknownField` are gone, and apart from an error the type's own decode method returned, no jsonx value matches the error any more. httpserver now decodes with `jsonx/v2`, and the refusal reads the same whichever jsonx major your own code pins. `*http.MaxBytesError`, `io.EOF` and a read error of the body are unchanged. If your code reads these errors:
+
+1. Read the refusal with `errors.AsType[*httpserver.DecodeRefusalError](err)` and switch on `Reason()`. Keep a `default` arm.
+2. Replace `errors.Is(err, httpserver.ErrTrailingData)` with `DecodeTrailingData`, and `errors.Is(err, httpserver.ErrUnknownField)` with `DecodeUnknownMember`.
+3. Replace a jsonx value checked on this error with its reason: `jsonx.ErrInvalidUTF8` with `DecodeInvalidText`, `jsonx.ErrDuplicateKey` with `DecodeRepeatedMember`, `jsonx.ErrLimit` with `DecodeOverLimit`, `jsonx.ErrMalformed` with `DecodeMalformed`, `jsonx.ErrUnknownField` with `DecodeUnknownMember`, and `jsonx.ErrNoDestination` with `DecodeNoDestination`. These checks still compile and no longer match a refused document. A `*jsonx.LimitError` read from this error is now `DecodeOverLimit` with its `Offset()`, and the refusal names no bound `Kind` or `Limit`.
+4. A value its Go type refuses is `DecodeValueRefused`. `errors.AsType[*json.UnmarshalTypeError](err)` and your own decode method's error still match through `Unwrap`. Its `Offset()` is the byte after the refused token where the decoder placed it, which for an object or an array is just after its opening bracket, and -1 otherwise.
+5. If an answer or a test used the error's text, such as `ErrTrailingData.Error()`, write your own text for the reason. The new text is httpserver's fixed text for the reason, followed by the byte offset where there is one.
+
+Because the two values are gone, a module that still names them no longer builds. A module whose dependency checks them, directly or through another module, takes this release with or after that dependency's own move, and the build holds it to that order.
+
 ## WithDirectHosts replaces WithIPLiteralHosts
 
 `WithDirectHosts(true)` admits a `Host` that is an IP address, as `WithIPLiteralHosts(true)` did, and also the name `localhost`. These are the names a client uses to reach a listener directly rather than by a configured name, and the product ports' policy from `NewAuthorities` already admitted both. `WithIPLiteralHosts` is gone, and a policy that turned it on now admits `localhost` too. One edit:

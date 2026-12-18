@@ -2,29 +2,14 @@ package httpserver
 
 import (
 	"bytes"
-	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"reflect"
 	"slices"
 	"strings"
 
-	"github.com/cplieger/go/jsonx"
+	"github.com/cplieger/go/jsonx/v2"
 )
-
-// ErrTrailingData is returned by DecodeJSONInto when anything but JSON
-// whitespace follows the first value, a second value and garbage alike.
-// Callers that map decode errors to a status treat it like any other
-// malformed-body error (400).
-var ErrTrailingData = errors.New("httpserver: unexpected data after JSON value")
-
-// ErrUnknownField is matched by DecodeJSONInto's error, as is
-// jsonx.ErrUnknownField, for an object member that names no field of the
-// struct it decodes into, at any depth, as encoding/json's
-// DisallowUnknownFields judges it. A map or interface destination has no
-// unknown members. The error names no member, so it is safe to log.
-var ErrUnknownField = errors.New("httpserver: JSON object member names no field")
 
 // MaxJSONBody is the default maximum JSON request-body size (1 MiB) applied by
 // DecodeBody.
@@ -120,13 +105,12 @@ func RequireMethod(w http.ResponseWriter, r *http.Request, method string) bool {
 }
 
 // DecodeJSONInto caps the body at maxBytes (LimitBody) and decodes exactly one
-// JSON value into v with [jsonx.Unmarshal], writing nothing to w. Its error is
-// the *http.MaxBytesError past the cap, io.EOF for an empty or blank body or a
-// top-level null into a struct, ErrUnknownField, ErrTrailingData, or one of
-// jsonx.Unmarshal's, among them [jsonx.ErrInvalidUTF8], [jsonx.ErrDuplicateKey],
-// [jsonx.ErrLimit] and [jsonx.ErrMalformed]; a noncharacter decodes as sent. A
-// success replaces *v rather than merging into it, and a number decoded into an
-// interface is a json.Number; an error leaves *v untouched.
+// JSON value into v, writing nothing to w. Its error is the *http.MaxBytesError
+// past the cap, io.EOF for an empty or blank body or a top-level null into a
+// struct, the body's read error, or a [*DecodeRefusalError] naming the
+// refusal; a noncharacter decodes as sent. A success replaces *v rather than
+// merging into it, and a number decoded into an interface is a json.Number; an
+// error leaves *v untouched.
 func DecodeJSONInto(w http.ResponseWriter, r *http.Request, v any, maxBytes int64) error {
 	LimitBody(w, r, maxBytes)
 	data, err := io.ReadAll(r.Body)
@@ -138,15 +122,9 @@ func DecodeJSONInto(w http.ResponseWriter, r *http.Request, v any, maxBytes int6
 		return io.EOF
 	}
 	// len(data) as jsonx's byte bound leaves the transport cap the only one.
-	lim := jsonx.Limits{MaxBytes: len(data), RefuseUnknownFields: true}
+	lim := jsonx.Limits{MaxBytes: len(data), MaxElements: 100_000, MaxDepth: 64, RefuseUnknownFields: true}
 	if err := jsonx.Unmarshal(data, v, lim); err != nil {
-		switch {
-		case errors.Is(err, jsonx.ErrTrailingData):
-			return ErrTrailingData
-		case errors.Is(err, jsonx.ErrUnknownField):
-			return fmt.Errorf("%w: %w", ErrUnknownField, jsonx.ErrUnknownField)
-		}
-		return err
+		return decodeRefusal(err, v)
 	}
 	return nil
 }

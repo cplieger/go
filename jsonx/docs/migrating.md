@@ -8,7 +8,7 @@ The change below that wraps `Unmarshal`'s decode failures breaks code that asser
 
 1. Run `go get github.com/cplieger/go/jsonx/v2@latest`.
 2. Replace every import of `github.com/cplieger/go/jsonx` with `github.com/cplieger/go/jsonx/v2`, then run `go mod tidy` to drop the old requirement.
-3. If your code checks an error from another library that decodes with jsonx, such as `httpserver.DecodeJSONInto`, against a jsonx value such as `jsonx.ErrDuplicateKey`, upgrade that library to its release on jsonx/v2 in the same change. jsonx and jsonx/v2 are separate packages with separate error values, so `errors.Is` finds neither version's values in the other's errors, and the code still compiles.
+3. If your code checks an error from another library that decodes with jsonx against a jsonx value such as `jsonx.ErrDuplicateKey`, upgrade that library to its release on jsonx/v2 in the same change. jsonx and jsonx/v2 are separate packages with separate error values, so `errors.Is` finds neither version's values in the other's errors, and the code still compiles. httpserver's `DecodeJSONInto` names its refusals with its own `DecodeRefusalError` instead: follow httpserver's docs/migrating.md.
 4. Make the edits of the section below.
 
 ## Unmarshal wraps a failure of its decode and places it for Fault

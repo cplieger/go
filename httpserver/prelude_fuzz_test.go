@@ -7,13 +7,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
 
 	"github.com/cplieger/go/httpserver/v3"
-	"github.com/cplieger/go/jsonx"
+	"github.com/cplieger/go/jsonx/v2"
 )
 
 // decodeSeeds is FuzzDecodeBody's corpus: the untrusted-body shapes DecodeBody
@@ -85,7 +86,7 @@ type fuzzForm struct {
 // MaxJSONBody+1 bytes; that within the cap it accepts exactly what
 // jsonx.Unmarshal accepts under the same limits, only valid UTF-8, and binds no
 // number as a float64; that into a struct a top-level null is io.EOF and an
-// unknown member is ErrUnknownField, the rest as jsonx.Unmarshal judges it;
+// unknown member is unknown_member, the rest as jsonx.Unmarshal judges it;
 // that DecodeJSONInto's error is one of its documented classes; and that
 // DecodeBody writes nothing on success and a 400 bad_request carrying errMsg on
 // failure.
@@ -107,7 +108,7 @@ func FuzzDecodeBody(f *testing.F) {
 		}
 
 		if int64(len(body)) <= httpserver.MaxJSONBody {
-			lim := jsonx.Limits{MaxBytes: int(httpserver.MaxJSONBody)}
+			lim := jsonx.Limits{MaxBytes: int(httpserver.MaxJSONBody), MaxElements: 100_000, MaxDepth: 64}
 			if oracleOK := jsonx.Unmarshal(body, new(any), lim) == nil; ok != oracleOK {
 				t.Fatalf("DecodeBody=%v but jsonx.Unmarshal=%v (body=%q)", ok, oracleOK, body)
 			}
@@ -160,37 +161,64 @@ func checkStructDecode(t *testing.T, body []byte) {
 	if int64(len(body)) > httpserver.MaxJSONBody {
 		return
 	}
-	lim := jsonx.Limits{MaxBytes: int(httpserver.MaxJSONBody), RefuseUnknownFields: true}
+	lim := jsonx.Limits{MaxBytes: int(httpserver.MaxJSONBody), MaxElements: 100_000, MaxDepth: 64, RefuseUnknownFields: true}
 	oracle := jsonx.Unmarshal(body, new(fuzzForm), lim)
-	switch {
-	case string(bytes.Trim(body, " \t\r\n")) == "null":
-		if !errors.Is(err, io.EOF) {
-			t.Fatalf("DecodeJSONInto of a top-level null into a struct err = %v, want io.EOF (body=%q)", err, body)
+	switch value := bytes.Trim(body, " \t\r\n"); {
+	case len(value) == 0 || string(value) == "null":
+		if err != io.EOF {
+			t.Fatalf("DecodeJSONInto of an empty body or a top-level null into a struct err = %v, want io.EOF (body=%q)", err, body)
 		}
-	case errors.Is(oracle, jsonx.ErrUnknownField):
-		if !errors.Is(err, httpserver.ErrUnknownField) {
-			t.Fatalf("DecodeJSONInto err = %v, want errors.Is httpserver.ErrUnknownField (body=%q)", err, body)
+	case oracle == nil:
+		if err != nil {
+			t.Fatalf("DecodeJSONInto into a struct err = %v but jsonx.Unmarshal accepts it (body=%q)", err, body)
 		}
-	case (err == nil) != (oracle == nil):
-		t.Fatalf("DecodeJSONInto into a struct err = %v but jsonx.Unmarshal = %v (body=%q)", err, oracle, body)
+	default:
+		want, offset, known := oracleRefusal(oracle, reflect.TypeFor[fuzzForm]())
+		if !known {
+			t.Fatalf("jsonx.Unmarshal = %v (%T), a class this oracle does not name (body=%q)", oracle, oracle, body)
+		}
+		re, ok := errors.AsType[*httpserver.DecodeRefusalError](err)
+		if !ok || re.Reason() != want || re.Offset() != offset {
+			t.Fatalf("DecodeJSONInto into a struct err = %v, want reason %v at %d (body=%q)", err, want, offset, body)
+		}
 	}
+}
+
+// oracleRefusal names oracle, jsonx's refusal of a body into a dst, with the
+// offset jsonx placed it at.
+func oracleRefusal(oracle error, dst reflect.Type) (httpserver.DecodeRefusalReason, int, bool) {
+	if _, ok := errors.AsType[*jsonx.ValueError](oracle); ok {
+		if f, ok := jsonx.Fault(oracle, dst); ok {
+			return httpserver.DecodeValueRefused, int(f.Offset), true
+		}
+		return httpserver.DecodeValueRefused, -1, true
+	}
+	if le, ok := errors.AsType[*jsonx.LimitError](oracle); ok {
+		return httpserver.DecodeOverLimit, le.Offset, le.Kind == jsonx.KindDepth || le.Kind == jsonx.KindElements
+	}
+	oe, ok := errors.AsType[*jsonx.OffsetError](oracle)
+	if !ok {
+		return 0, 0, false
+	}
+	for sentinel, reason := range map[error]httpserver.DecodeRefusalReason{
+		jsonx.ErrMalformed:    httpserver.DecodeMalformed,
+		jsonx.ErrInvalidUTF8:  httpserver.DecodeInvalidText,
+		jsonx.ErrDuplicateKey: httpserver.DecodeRepeatedMember,
+		jsonx.ErrUnknownField: httpserver.DecodeUnknownMember,
+		jsonx.ErrTrailingData: httpserver.DecodeTrailingData,
+	} {
+		if errors.Is(oe, sentinel) {
+			return reason, oe.Offset, true
+		}
+	}
+	return 0, 0, false
 }
 
 // isDocumentedDecodeError reports whether err is one of the classes
 // DecodeJSONInto's godoc and docs/requests-and-responses.md name.
 func isDocumentedDecodeError(err error) bool {
-	sentinels := []error{
-		io.EOF, httpserver.ErrTrailingData, httpserver.ErrUnknownField, jsonx.ErrInvalidUTF8,
-		jsonx.ErrDuplicateKey, jsonx.ErrLimit, jsonx.ErrMalformed,
-	}
-	for _, sentinel := range sentinels {
-		if errors.Is(err, sentinel) {
-			return true
-		}
-	}
 	_, tooLarge := errors.AsType[*http.MaxBytesError](err)
-	_, wrongType := errors.AsType[*json.UnmarshalTypeError](err)
-	return tooLarge || wrongType
+	return errors.Is(err, io.EOF) || tooLarge || reasonOf(err) != 0
 }
 
 // holdsFloat64 reports whether any number in a value decoded into an any is a

@@ -144,7 +144,10 @@ func unboxName(p *string) string {
 	return *p
 }
 
-type causeHolder struct{ err error }
+// causeHolder keeps its error behind a second pointer: a bad verb such as %s
+// makes fmt print the holder from depth 0, which would print an error held by
+// value field by field.
+type causeHolder struct{ err *error }
 
 // holdCause boxes err, and returns nil for a nil error so Unwrap keeps
 // answering nil.
@@ -152,7 +155,7 @@ func holdCause(err error) *causeHolder {
 	if err == nil {
 		return nil
 	}
-	return &causeHolder{err: err}
+	return &causeHolder{err: &err}
 }
 
 // unwrap returns the held error, and nil for no holder.
@@ -160,5 +163,5 @@ func (h *causeHolder) unwrap() error {
 	if h == nil {
 		return nil
 	}
-	return h.err
+	return *h.err
 }
