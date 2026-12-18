@@ -684,8 +684,8 @@ func (c *tableChecker) kindAndStatus(ep *Endpoint, at string) {
 
 func (c *tableChecker) pointerAnswers(ep *Endpoint, at string) {
 	for _, t := range append([]reflect.Type{ep.Response}, successTypes(ep)...) {
-		if pointerAnswer(t) {
-			c.fail("%s: answer type %v reaches List through a pointer or embedded below another embedded struct, where its bounds do not read it; embed the value directly", at, t)
+		if strayList(t) {
+			c.fail("%s: answer type %v reaches a List where its bounds do not read it: a second List, one through a pointer or embedded below another embedded struct, or one in a field, slice or map; answer one List, or embed it by value directly", at, t)
 		}
 	}
 }
@@ -698,41 +698,60 @@ func successTypes(ep *Endpoint) []reflect.Type {
 	return out
 }
 
-// pointerAnswer reports an answer reaching List where its bounds do not
-// read it: through a pointer, at any level, or embedded deeper than one
-// level.
-func pointerAnswer(t reflect.Type) bool {
-	return unboundAnswer(t, false, 0, map[answerVisit]bool{})
-}
-
-// answerVisit is a struct unboundAnswer reaches with the state its rule
-// reads: through a pointer, and its depth, 2 standing for any deeper. The
-// walk visits each distinct visit once, so a type reached in two states is
-// judged in each.
-type answerVisit struct {
-	t          reflect.Type
-	depth      int
-	viaPointer bool
-}
-
-func unboundAnswer(t reflect.Type, viaPointer bool, depth int, seen map[answerVisit]bool) bool {
-	for t != nil && t.Kind() == reflect.Pointer {
-		t, viaPointer = t.Elem(), true
-	}
-	v := answerVisit{t: t, depth: min(depth, 2), viaPointer: viaPointer}
-	if t == nil || t.Kind() != reflect.Struct || seen[v] {
+// strayList reports whether t, an answer type, reaches a type that is or
+// embeds List anywhere but the one List its page rules read (listIndex: t
+// itself, or the List t embeds by value): any other List goes out with no
+// bound.
+func strayList(t reflect.Type) bool {
+	if t == nil {
 		return false
 	}
-	seen[v] = true
-	if _, list := listIndex(t); list && (viaPointer || depth > 1) {
+	bound, _ := listIndex(t)
+	return listWalk{}.parts(t, bound)
+}
+
+// listWalk is strayList's walk: it reads each type's parts once, so a
+// recursive type ends it.
+type listWalk map[reflect.Type]bool
+
+// reaches reports a List at t, a place no page rule reads, or in t's parts.
+func (w listWalk) reaches(t reflect.Type) bool {
+	if _, list := listIndex(t); list {
 		return true
 	}
-	for f := range t.Fields() {
-		if f.Anonymous && unboundAnswer(f.Type, viaPointer, depth+1, seen) {
-			return true
+	return w.parts(t, nil)
+}
+
+// parts reports a List no page rule reads in t's parts; bound is the index
+// of the field holding the List they read, if any.
+func (w listWalk) parts(t reflect.Type, bound []int) bool {
+	if w[t] {
+		return false
+	}
+	w[t] = true
+	switch t.Kind() {
+	case reflect.Pointer, reflect.Slice, reflect.Array, reflect.Map:
+		return w.reaches(t.Elem())
+	case reflect.Struct:
+		for f := range t.Fields() {
+			if w.field(&f, bound) {
+				return true
+			}
 		}
 	}
 	return false
+}
+
+// field reports a List no page rule reads in f: a field the JSON encoding
+// leaves out holds none, and the bound List's own parts are walked.
+func (w listWalk) field(f *reflect.StructField, bound []int) bool {
+	switch {
+	case !f.IsExported() && !f.Anonymous, f.Tag.Get("json") == "-":
+		return false
+	case len(bound) == 1 && f.Index[0] == bound[0]:
+		return w.parts(f.Type, nil)
+	}
+	return w.reaches(f.Type)
 }
 
 // rawFields holds ContentTypes and Conditional to a Raw row, refusing an
