@@ -61,7 +61,7 @@ var (
 	// determined, wrapping the permission error when that owner's mode refused
 	// the lookup or open. Match with errors.Is; for the uids, errors.As a
 	// *NotOwnedError.
-	ErrNotOwned = errors.New("filesafe: not owned by the effective uid")
+	ErrNotOwned = errors.New("filesafe: not owned by the expected uid")
 	// ErrModeTooOpen was the refusal of a private directory or key file whose
 	// mode or access-control list granted wider access than its owner's.
 	//

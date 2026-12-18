@@ -320,6 +320,20 @@ const (
 	warnPrivateFile = "filesafe: private file is not shown owner-only"
 )
 
+// assertOnlyReachWarn is assertWarnedReach for a call whose reach warning is
+// its only warning.
+func assertOnlyReachWarn(t *testing.T, h *captureHandler, msg string, want *Reach) {
+	t.Helper()
+	assertWarnedReach(t, h, msg, want)
+	n := 0
+	if want != nil {
+		n = 1
+	}
+	if got := h.CountLevel(slog.LevelWarn); got != n {
+		t.Errorf("%d warnings, want %d: the reach warning is the call's only one", got, n)
+	}
+}
+
 // assertWarnedReach requires h to hold exactly one Warn of message msg whose
 // only attribute is reach, rendering want, or none when want is nil.
 func assertWarnedReach(t *testing.T, h *captureHandler, msg string, want *Reach) {

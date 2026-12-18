@@ -82,10 +82,10 @@ func randomTempName() string {
 // createTempInRoot creates an exclusive temp in dir (relative to root),
 // retrying a name collision as os.CreateTemp does; a failure, an escaping dir
 // included, is a PhaseTempCreate WriteError naming dest. Under WithMode the
-// temp is created 0o600 and made owner-only before any data goes into it
-// (enforcePrivateTemp), and staged is its reach then. Under WithDataMode it is
-// created and chmod'ed at the mode, which is not proved. Without either it is
-// created 0o666 like os.Create and never chmod'ed.
+// temp is created 0o600, its owner checked and owner-only access attempted
+// before any data goes into it (enforcePrivateTemp); staged is its reach then.
+// Under WithDataMode it is created and chmod'ed at the mode, which is not
+// proved. Without either it is created 0o666 like os.Create, never chmod'ed.
 func createTempInRoot(root *os.Root, dir, dest string, c *cfg) (f *os.File, name string, staged *Reach, err error) {
 	perm := os.FileMode(0o666)
 	switch {
@@ -98,7 +98,7 @@ func createTempInRoot(root *os.Root, dir, dest string, c *cfg) (f *os.File, name
 		name = filepath.Join(dir, randomTempName())
 		f, err = root.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, perm)
 		if err == nil {
-			staged, err = stageTempMode(f, c)
+			staged, err = stageTempMode(f, dest, c)
 			if err != nil {
 				f.Close()
 				_ = root.Remove(name)
@@ -115,25 +115,33 @@ func createTempInRoot(root *os.Root, dir, dest string, c *cfg) (f *os.File, name
 
 // stageTempMode sets a new temp's mode before any data goes into it, as
 // createTempInRoot describes.
-func stageTempMode(f *os.File, c *cfg) (*Reach, error) {
+func stageTempMode(f *os.File, dest string, c *cfg) (*Reach, error) {
 	switch {
 	case c.dataMode:
 		_, err := setDataMode(f, c.mode)
 		return nil, err
 	case c.modeSet:
-		return enforcePrivateTemp(f)
+		return enforcePrivateTemp(f, dest)
 	}
 	return nil, nil
 }
 
-// setDataMode chmods f, which the caller just created, to mode and reports
-// whether the filesystem stored it; a mode not stored is no error, any other
-// failure is. EPERM counts as not stored: on an object the caller owns it is
-// OpenZFS aclmode=restricted refusing a chmod over an inherited list
-// (zfsprops(7)).
+// setDataMode is setMode on f, which the caller just created, where EPERM
+// counts as not stored too: on an object the caller owns it is OpenZFS
+// aclmode=restricted refusing a chmod over an inherited list (zfsprops(7)).
 func setDataMode(f *os.File, mode os.FileMode) (stored bool, err error) {
+	stored, err = setMode(f, mode)
+	if errors.Is(err, syscall.EPERM) {
+		return false, nil
+	}
+	return stored, err
+}
+
+// setMode chmods f to mode and reports whether the filesystem stored it; a
+// mode not stored is no error, any other failure is.
+func setMode(f *os.File, mode os.FileMode) (stored bool, err error) {
 	if _, err = enforceMode(f, mode); err != nil {
-		if _, notStored := errors.AsType[*ModeNotStoredError](err); notStored || errors.Is(err, syscall.EPERM) {
+		if _, notStored := errors.AsType[*ModeNotStoredError](err); notStored {
 			return false, nil
 		}
 		return false, err

@@ -82,11 +82,12 @@ func (o loggerOption) applyPrivateDir(c *cfg) { c.logger = o.l }
 func WithLogger(l *slog.Logger) Option { return loggerOption{l: l} }
 
 // WithRepairOwnedDir makes EnsurePrivateDir and EnsurePrivateDirInRoot chmod
-// a pre-existing directory whose mode grants group or other access to 0700,
-// and report the reach that remains. The repair is sound because its
-// ownership is proved first. It is not the default because a wide mode on an
-// owned directory can be deliberate. PrivateDirResult.Repaired reports
-// whether the mode changed.
+// a pre-existing directory whose mode grants group or other access to 0700
+// (on an NFSv4 list the chmod also recomputes the mode entries), and report
+// the reach that remains; root's own "." is never changed. The repair is
+// sound because its ownership is proved first. It is not the default because
+// a wide mode on an owned directory can be deliberate.
+// PrivateDirResult.Repaired reports whether the mode changed.
 func WithRepairOwnedDir(repair bool) PrivateDirOption {
 	return privateDirOption(func(c *cfg) { c.repairOwnedDir = repair })
 }
@@ -114,9 +115,6 @@ func WithOwner(owner DirOwner) PrivateDirOption {
 	return privateDirOption(func(c *cfg) { c.owner = &owner })
 }
 
-// withOwnerErr refuses WithOwner where EnsurePrivateDirInRoot cannot honor
-// it: a name other than a direct child of the root, or an id chown(2) cannot
-// take.
 func (c *cfg) withOwnerErr(clean string) error {
 	if c.owner == nil {
 		return nil

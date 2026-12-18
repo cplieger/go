@@ -14,10 +14,6 @@ import (
 	"time"
 )
 
-// msgPrivateDirRepaired is the line EnsurePrivateDir logs after repairing a
-// created directory's mode.
-const msgPrivateDirRepaired = "filesafe: created directory did not keep the requested mode; repaired"
-
 // strangerUID is another user's uid, never the effective uid of the run.
 var strangerUID = func() uint32 {
 	if os.Geteuid() == 4242 {

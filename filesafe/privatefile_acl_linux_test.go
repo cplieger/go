@@ -2,7 +2,9 @@ package filesafe
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -232,8 +234,8 @@ func TestDropInheritedACL(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f, _ := openFileAt(t, 0o600)
 			sets, removed := fakeXattrs(t, serveMany(tc.lists))
-			if dropped := dropInheritedACL(f, tc.dir); dropped != tc.wantDropped {
-				t.Fatalf("dropInheritedACL = %v, want %v", dropped, tc.wantDropped)
+			if dropped, err := dropInheritedACL(f, tc.dir); err != nil || dropped != tc.wantDropped {
+				t.Fatalf("dropInheritedACL = (%v, %v), want (%v, nil)", dropped, err, tc.wantDropped)
 			}
 			if got := sets[xattrNFS4XDR]; string(got) != string(tc.wantSet) {
 				t.Errorf("wrote %x, want %x", got, tc.wantSet)
@@ -245,32 +247,103 @@ func TestDropInheritedACL(t *testing.T) {
 	}
 }
 
-// A list the drop cannot read, decode or rewrite is left as it is, and the
-// drop reports no change: the reach reports what that list grants.
-func TestDropInheritedACL_LeavesAListItCannotRewrite(t *testing.T) {
-	tests := map[string]func(int, string, []byte) (int, error){
-		"an undecodable XDR list": serveMany(map[string][]byte{xattrNFS4XDR: []byte("not an acl")}),
-		"a string-principal list": serveMany(map[string][]byte{xattrNFS4ACL: []byte("string principals")}),
+// An access list the drop cannot read or decode, or whose change the
+// filesystem refuses with EPERM, is left as it is with no error: the reach
+// reports what that list grants.
+func TestDropInheritedACL_LeavesWhatTheReachReports(t *testing.T) {
+	inherited := map[string][]byte{xattrNFS4XDR: buildNFS4List(zfsOwnerFull, strangerInherited, zfsGroupTrivial, zfsEveryoneTrivial)}
+	tests := map[string]struct {
+		read   func(int, string, []byte) (int, error)
+		set    func(int, string, []byte) error
+		remove func(int, string) error
+	}{
+		"an undecodable XDR list": {read: serveMany(map[string][]byte{xattrNFS4XDR: []byte("not an acl")})},
+		"a string-principal list": {read: serveMany(map[string][]byte{xattrNFS4ACL: []byte("string principals")})},
+		"an unreadable list":      {read: func(int, string, []byte) (int, error) { return 0, syscall.EIO }},
+		"a refused NFSv4 rewrite": {read: serveMany(inherited), set: func(int, string, []byte) error { return syscall.EPERM }},
+		"a refused POSIX.1e removal": {
+			read:   serveMany(map[string][]byte{xattrPOSIXACL: encodePOSIXACL(posixMasked)}),
+			remove: func(int, string) error { return syscall.EPERM },
+		},
 	}
-	for name, read := range tests {
+	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			f, _ := openFileAt(t, 0o600)
-			sets, _ := fakeXattrs(t, read)
-			if dropInheritedACL(f, false) {
-				t.Error("dropInheritedACL = true, want false")
+			sets, _ := fakeXattrs(t, tc.read)
+			if tc.set != nil {
+				fsetxattrFn = tc.set
+			}
+			if tc.remove != nil {
+				fremovexattrFn = tc.remove
+			}
+			if dropped, err := dropInheritedACL(f, false); dropped || err != nil {
+				t.Errorf("dropInheritedACL = (%v, %v), want (false, nil)", dropped, err)
 			}
 			if len(sets) != 0 {
 				t.Errorf("wrote %v, want nothing written", sets)
 			}
 		})
 	}
-	t.Run("a failed write", func(t *testing.T) {
+}
+
+// Every other failure is returned, beside whether the drop had already
+// changed a list. A directory's default list, which no reach reads, is never
+// left behind silently.
+func TestDropInheritedACL_ReturnsOtherFailures(t *testing.T) {
+	inherited := buildNFS4List(zfsOwnerFull, strangerInherited, zfsGroupTrivial, zfsEveryoneTrivial)
+	t.Run("a failed NFSv4 rewrite", func(t *testing.T) {
 		f, _ := openFileAt(t, 0o600)
-		fakeXattrs(t, serveMany(map[string][]byte{xattrNFS4XDR: buildNFS4List(zfsOwnerFull, strangerInherited, zfsGroupTrivial, zfsEveryoneTrivial)}))
-		fsetxattrFn = func(int, string, []byte) error { return syscall.EPERM }
-		if dropInheritedACL(f, false) {
-			t.Error("dropInheritedACL after a refused write = true, want false")
+		fakeXattrs(t, serveMany(map[string][]byte{xattrNFS4XDR: inherited}))
+		fsetxattrFn = func(int, string, []byte) error { return syscall.EIO }
+		if dropped, err := dropInheritedACL(f, false); dropped || !errors.Is(err, syscall.EIO) {
+			t.Errorf("dropInheritedACL = (%v, %v), want (false, EIO)", dropped, err)
 		}
+	})
+	t.Run("a failed rewrite after the default list went", func(t *testing.T) {
+		f, _ := openFileAt(t, 0o600)
+		_, removed := fakeXattrs(t, serveMany(map[string][]byte{xattrPOSIXDefaultACL: encodePOSIXACL(posixMasked), xattrNFS4XDR: inherited}))
+		fsetxattrFn = func(int, string, []byte) error { return syscall.EIO }
+		if dropped, err := dropInheritedACL(f, true); !dropped || !errors.Is(err, syscall.EIO) {
+			t.Errorf("dropInheritedACL = (%v, %v), want (true, EIO): the default list was removed", dropped, err)
+		}
+		if !slices.Equal(*removed, []string{xattrPOSIXDefaultACL}) {
+			t.Errorf("removed %v, want the default list", *removed)
+		}
+	})
+	t.Run("a refused default-list removal", func(t *testing.T) {
+		f, _ := openFileAt(t, 0o600)
+		fakeXattrs(t, serveMany(map[string][]byte{xattrPOSIXDefaultACL: encodePOSIXACL(posixMasked)}))
+		fremovexattrFn = func(int, string) error { return syscall.EPERM }
+		if dropped, err := dropInheritedACL(f, true); dropped || !errors.Is(err, syscall.EPERM) {
+			t.Errorf("dropInheritedACL = (%v, %v), want (false, EPERM)", dropped, err)
+		}
+	})
+}
+
+// A hard failure of the drop fails the create form that ran it.
+func TestPrivateCreate_FailsWhenTheDropFails(t *testing.T) {
+	inherited := map[string][]byte{xattrNFS4XDR: buildNFS4List(zfsOwnerFull, strangerInherited, zfsGroupTrivial, zfsEveryoneTrivial)}
+	failSet := func(t *testing.T) {
+		t.Helper()
+		fakeXattrs(t, serveMany(inherited))
+		fsetxattrFn = func(int, string, []byte) error { return syscall.EIO }
+	}
+	t.Run("EnsurePrivateDir", func(t *testing.T) {
+		failSet(t)
+		if _, err := EnsurePrivateDir(filepath.Join(t.TempDir(), "keys")); !errors.Is(err, syscall.EIO) {
+			t.Errorf("EnsurePrivateDir = %v, want EIO", err)
+		}
+	})
+	t.Run("WriteFile under WithMode", func(t *testing.T) {
+		failSet(t)
+		dir := t.TempDir()
+		path := filepath.Join(dir, "key")
+		_, err := WriteFile(t.Context(), path, []byte("k"), WithMode(0o600))
+		if we, ok := errors.AsType[*WriteError](err); !ok || we.Phase != PhaseTempCreate || !errors.Is(err, syscall.EIO) {
+			t.Errorf("WriteFile = %v, want a *WriteError at PhaseTempCreate matching EIO", err)
+		}
+		assertNotExist(t, path)
+		assertNoTempLeak(t, dir)
 	})
 }
 
@@ -516,16 +589,48 @@ func TestPrivateCreate_PendingFileAndProbeReportTheDropLeft(t *testing.T) {
 		}
 		assertWarnedReach(t, logged, warnPrivateFile, res.Reach)
 	})
-	t.Run("ProbeWritable", func(t *testing.T) {
-		fakeXattrs(t, serveMany(inherited))
+	t.Run("NewPendingFile, another wide reach at commit", func(t *testing.T) {
+		list := inherited
+		fakeXattrs(t, func(fd int, name string, dest []byte) (int, error) { return serveMany(list)(fd, name, dest) })
 		fsetxattrFn = func(int, string, []byte) error { return syscall.EPERM }
 		logged := captureDefault(t)
-		dir := t.TempDir()
-		res, err := ProbeWritable(t.Context(), dir, WithMode(0o600))
-		if err != nil || !res.OK() || !sameReach(res.Reach, named) {
-			t.Fatalf("ProbeWritable = (%+v, %v), want OK with Reach %v", res, err, named)
+		pf, err := NewPendingFile(t.Context(), filepath.Join(t.TempDir(), "key"), WithMode(0o600))
+		if err != nil {
+			t.Fatalf("NewPendingFile = %v, want nil", err)
 		}
 		assertWarnedReach(t, logged, warnPrivateFile, named)
-		assertNoTempLeak(t, dir)
+		list = map[string][]byte{xattrNFS4XDR: buildNFS4List(zfsOwnerFull, strangerInherited, strangerGroupRead, zfsGroupTrivial, zfsEveryoneTrivial)}
+		want := &Reach{Kind: ReachFile, Principals: PrincipalNamedUser | PrincipalNamedGroup}
+		if res, err := writeAndCommit(t.Context(), pf, []byte("k")); err != nil || !sameReach(res.Reach, want) {
+			t.Fatalf("Commit = (%+v, %v), want Reach %v", res, err, want)
+		}
+		if got := logged.CountLevelExact(slog.LevelWarn, warnPrivateFile); got != 2 {
+			t.Errorf("%d warnings, want 2: the staging reach, then the commit's other one", got)
+		}
 	})
+	for _, inRoot := range []bool{false, true} {
+		t.Run(fmt.Sprintf("ProbeWritable, in root %v", inRoot), func(t *testing.T) {
+			fakeXattrs(t, serveMany(inherited))
+			fsetxattrFn = func(int, string, []byte) error { return syscall.EPERM }
+			logged := captureDefault(t)
+			dir := t.TempDir()
+			var res ProbeResult
+			var err error
+			if inRoot {
+				root, rerr := os.OpenRoot(dir)
+				if rerr != nil {
+					t.Fatal(rerr)
+				}
+				t.Cleanup(func() { _ = root.Close() })
+				res, err = ProbeWritableInRoot(t.Context(), root, ".", WithMode(0o600))
+			} else {
+				res, err = ProbeWritable(t.Context(), dir, WithMode(0o600))
+			}
+			if err != nil || !res.OK() || !sameReach(res.Reach, named) {
+				t.Fatalf("probe = (%+v, %v), want OK with Reach %v", res, err, named)
+			}
+			assertWarnedReach(t, logged, warnPrivateFile, named)
+			assertNoTempLeak(t, dir)
+		})
+	}
 }

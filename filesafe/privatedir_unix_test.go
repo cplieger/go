@@ -323,8 +323,7 @@ func TestEnsurePrivateDirRefusesForeignOwner(t *testing.T) {
 // TestEnsurePrivateDirRepairsACreateTheFilesystemWidened pins the same
 // repair on every Unix: the hook stores 0770 between the mkdir and the open,
 // the mode a 0700 mkdir stores on ZFS with nfs4acl, so the created directory
-// must come back repaired, re-verified and logged. Serial: the hook is
-// package state.
+// must come back repaired and re-verified. Serial: the hook is package state.
 func TestEnsurePrivateDirRepairsACreateTheFilesystemWidened(t *testing.T) {
 	const widened os.FileMode = 0o770
 	privateDirCreatedHook = func(dir string) {
@@ -352,26 +351,37 @@ func TestEnsurePrivateDirRepairsACreateTheFilesystemWidened(t *testing.T) {
 	if onDisk := permOf(t, dir); onDisk != privateDirMode {
 		t.Errorf("directory is %#o on disk, want %#o: the widening survived the repair", onDisk, privateDirMode)
 	}
-	if got := h.CountLevelExact(slog.LevelWarn, msgPrivateDirRepaired); got != 1 {
-		t.Errorf("Warn %q count = %d, want 1: a filesystem that ignores mode requests is operator-visible news",
-			msgPrivateDirRepaired, got)
-	}
+	assertOnlyReachWarn(t, h, warnPrivateDir, pd.Reach)
 }
 
-// TestEnsurePrivateDirDoesNotWarnWithoutARepair pins that the Warn must
-// not fire on a filesystem that honoured the mode request.
-func TestEnsurePrivateDirDoesNotWarnWithoutARepair(t *testing.T) {
+// TestEnsurePrivateDirWarnsOnlyItsReach pins that a create logs no warning
+// of its own beside its reach's.
+func TestEnsurePrivateDirWarnsOnlyItsReach(t *testing.T) {
 	t.Parallel()
-	parent := t.TempDir()
-	if !mkdirStoresRequestedMode(t, parent) {
-		t.Skip("this filesystem widens a 0700 mkdir, so every create here is a repair")
-	}
 	h := &captureHandler{}
-	if _, err := EnsurePrivateDir(filepath.Join(parent, "state"), WithLogger(slog.New(h))); err != nil {
+	res, err := EnsurePrivateDir(filepath.Join(t.TempDir(), "state"), WithLogger(slog.New(h)))
+	if err != nil {
 		t.Fatalf("EnsurePrivateDir = %v, want nil", err)
 	}
-	if got := h.CountLevelExact(slog.LevelWarn, msgPrivateDirRepaired); got != 0 {
-		t.Errorf("Warn %q count = %d, want 0", msgPrivateDirRepaired, got)
+	assertOnlyReachWarn(t, h, warnPrivateDir, res.Reach)
+}
+
+// A repair of a found directory that the filesystem refuses fails the call:
+// EPERM counts as a mode not stored only on an object the call created.
+// Serial: enforceMode is package state.
+func TestEnsurePrivateDir_ARefusedRepairFails(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "found")
+	mkdirExact(t, dir, 0o750)
+	orig := enforceMode
+	t.Cleanup(func() { enforceMode = orig })
+	enforceMode = func(f *os.File, _ os.FileMode) (os.FileMode, error) {
+		return 0, &fs.PathError{Op: "chmod", Path: f.Name(), Err: syscall.EPERM}
+	}
+	if _, err := EnsurePrivateDir(dir, WithRepairOwnedDir(true)); !errors.Is(err, syscall.EPERM) {
+		t.Errorf("EnsurePrivateDir(found 0750, repair refused) = %v, want EPERM", err)
+	}
+	if got := permOf(t, dir); got != 0o750 {
+		t.Errorf("mode = %#o, want 0750 unchanged", got)
 	}
 }
 
@@ -697,7 +707,7 @@ func TestNotOwnedError_UndeterminedOwnerIsMinusOne(t *testing.T) {
 	if no.Name() != "d" || no.Owner != -1 || no.EUID != uidOf(os.Geteuid()) {
 		t.Errorf("NotOwnedError = %+v, want {Name: d, Owner: -1, EUID: %d}", *no, uidOf(os.Geteuid()))
 	}
-	if want := "filesafe: not owned by the effective uid: ownership could not be determined"; err.Error() != want {
+	if want := "filesafe: not owned by the expected uid: ownership could not be determined"; err.Error() != want {
 		t.Errorf("message = %q, want %q", err.Error(), want)
 	}
 }
@@ -726,7 +736,7 @@ func TestNotOwnedError_AUidPastInt32StaysPositive(t *testing.T) {
 	if no.Owner != 1<<31 || no.EUID < 0 {
 		t.Errorf("NotOwnedError = %+v, want Owner 2147483648 and a non-negative EUID", *no)
 	}
-	if want := "filesafe: not owned by the effective uid: owned by uid 2147483648, want the effective uid "; !strings.HasPrefix(err.Error(), want) {
+	if want := "filesafe: not owned by the expected uid: owned by uid 2147483648, want the effective uid "; !strings.HasPrefix(err.Error(), want) {
 		t.Errorf("message = %q, want it to start %q", err.Error(), want)
 	}
 }

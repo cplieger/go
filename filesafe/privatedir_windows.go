@@ -15,11 +15,10 @@ func ensurePrivateDirInRoot(_ *os.Root, clean string, _ *cfg) (PrivateDirResult,
 	return PrivateDirResult{}, &NameError{name: new(clean), Class: ErrModeUnsupported, Detail: "EnsurePrivateDirInRoot"}
 }
 
-// enforcePrivateTemp is unreachable on Windows, where every mode option is
-// refused before a file is created; it sets the mode as asked.
-func enforcePrivateTemp(f *os.File) (*Reach, error) {
-	_, err := enforceMode(f, 0o600)
-	return nil, err
+// enforcePrivateTemp is unreachable: a write refuses WithMode on Windows
+// before it stages anything.
+func enforcePrivateTemp(*os.File, string) (*Reach, error) {
+	return nil, ErrModeUnsupported
 }
 
 // The data forms refuse for the reason ensurePrivateDir does: no owner to

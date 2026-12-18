@@ -160,8 +160,7 @@ func CheckPrivateDirInRoot(root *os.Root, name string) error {
 	return nil
 }
 
-// warnPrivate logs reach, a private directory's or file's, as one path-free
-// warning, and nothing when it is nil.
+// warnPrivate's warning names no path: reach, rendered, is its one attribute.
 func warnPrivate(l *slog.Logger, what string, reach *Reach) {
 	if reach != nil {
 		l.Warn("filesafe: private "+what+" is not shown owner-only", "reach", reach.String())

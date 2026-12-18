@@ -9,7 +9,8 @@ import (
 
 // TestEnsurePrivateDirRepairsWidenedCreate pins that a directory this
 // call created, whose mode came back WIDER than 0700, is repaired and
-// re-verified rather than returned as compliant.
+// re-verified rather than returned as compliant, and that its one warning
+// is its reach's.
 //
 // Linux only: a new directory inherits its parent's S_ISGID there (mkdir(2),
 // fs/inode.c inode_init_owner), and macOS and the BSDs never set it on mkdir.
@@ -49,8 +50,5 @@ func TestEnsurePrivateDirRepairsWidenedCreate(t *testing.T) {
 	if onDisk := permOf(t, dir); onDisk != privateDirMode {
 		t.Errorf("directory is %#o on disk, want %#o: the widening survived the repair", onDisk, privateDirMode)
 	}
-	if got := h.CountLevelExact(slog.LevelWarn, msgPrivateDirRepaired); got != 1 {
-		t.Errorf("Warn %q count = %d, want 1: a filesystem that ignores mode requests is operator-visible news",
-			msgPrivateDirRepaired, got)
-	}
+	assertOnlyReachWarn(t, h, warnPrivateDir, pd.Reach)
 }

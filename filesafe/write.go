@@ -186,8 +186,8 @@ func finalTempMode(tmp *os.File, dest string, c *cfg) (*Reach, error) {
 	return reach, nil
 }
 
-// warnPrivateFile logs a WithMode file's reach as one path-free warning; the
-// other write modes leave their reach to the caller.
+// warnPrivateFile warns only for WithMode: the other write modes leave their
+// reach to the caller.
 func (c *cfg) warnPrivateFile(reach *Reach) {
 	if c.modeSet && !c.dataMode {
 		warnPrivate(c.logger, "file", reach)

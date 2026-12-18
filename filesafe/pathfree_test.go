@@ -81,12 +81,12 @@ func TestTypedErrors_RenderNoNameAndFailedNameGivesItBack(t *testing.T) {
 		{
 			name: "NotOwnedError",
 			err:  &NotOwnedError{name: new(secretPath), Owner: 1000, EUID: 0},
-			want: "filesafe: not owned by the effective uid: owned by uid 1000, want the effective uid 0; its owner could replace the checked path",
+			want: "filesafe: not owned by the expected uid: owned by uid 1000, want the effective uid 0; its owner could replace the checked path",
 		},
 		{
 			name: "NotOwnedError_undetermined",
 			err:  &NotOwnedError{name: new(secretPath), Owner: -1, EUID: 0},
-			want: "filesafe: not owned by the effective uid: ownership could not be determined",
+			want: "filesafe: not owned by the expected uid: ownership could not be determined",
 		},
 		{
 			name: "ModeNotStoredError",

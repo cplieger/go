@@ -138,7 +138,7 @@ func (r ProbeResult) Writable() bool {
 // relative; a missing dir fails at ProbePhaseCreate unless a mkdir option
 // creates it. The mode options act as on a write, the final mode set after
 // the byte, and ProbeResult.Reach reports what it leaves (WithMode warns it).
-// ctx is checked once; a started probe always cleans up.
+// ctx is checked once; a started probe always attempts its cleanup (Leaked).
 func ProbeWritable(ctx context.Context, dir string, opts ...WriteOption) (ProbeResult, error) {
 	c := buildWriteCfg(opts)
 	if dir == "" {

@@ -20,7 +20,6 @@ type Reach struct {
 	Principals PrincipalClass
 }
 
-// sameReach reports whether a and b report the same reach, nil included.
 func sameReach(a, b *Reach) bool {
 	if a == nil || b == nil {
 		return a == b

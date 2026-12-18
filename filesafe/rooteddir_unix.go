@@ -12,13 +12,15 @@ import (
 // rootedDir is the directory a rooted directory form judges: the leaf, open
 // read-only, the lstat it matched, and the pin on its parent that an ensure's
 // create and sync go through and the final lookup compares. For "." the leaf
-// is root's own directory and there is no pin.
+// is root's own directory and there is no pin. owner is the uid a found leaf
+// must be owned by.
 type rootedDir struct {
 	root    *os.Root
 	pin     *dirPin
 	f       *os.File
 	leaf    os.FileInfo
 	clean   string
+	owner   int64
 	created bool
 }
 
@@ -30,9 +32,9 @@ var confirmPinHook func(name string)
 // validateRootDirName, names inside root, which an ensure first creates at
 // 0700 when it is absent, then syncs an ensure's parent and confirms the
 // name. It is the rooted forms' one path, so a verdict's failure leaves by
-// verdictErr alone.
-func judgeRootedDir(root *os.Root, clean string, ensure bool, verdict func(f *os.File, created bool) error) error {
-	d, err := openRootedDir(root, clean, ensure)
+// verdictErr alone. owner is the uid a found directory must be owned by.
+func judgeRootedDir(root *os.Root, clean string, ensure bool, owner int64, verdict func(f *os.File, created bool) error) error {
+	d, err := openRootedDir(root, clean, ensure, owner)
 	if err != nil {
 		return err
 	}
@@ -52,15 +54,15 @@ func judgeRootedDir(root *os.Root, clean string, ensure bool, verdict func(f *os
 // the pin when ensure is set and it is absent. Any name but "." pins its
 // resolved parent once, so the create, the leaf's lstat and open, and the
 // sync address one directory.
-func openRootedDir(root *os.Root, clean string, ensure bool) (*rootedDir, error) {
+func openRootedDir(root *os.Root, clean string, ensure bool, owner int64) (*rootedDir, error) {
 	if clean == "." {
-		return openRootDot(root)
+		return openRootDot(root, owner)
 	}
 	pin, err := pinLeafParent(root, clean, ensure)
 	if err != nil {
 		return nil, err
 	}
-	d := &rootedDir{root: root, clean: clean, pin: pin}
+	d := &rootedDir{root: root, clean: clean, pin: pin, owner: owner}
 	if err := d.openLeaf(ensure); err != nil {
 		d.close()
 		return nil, err
@@ -71,15 +73,15 @@ func openRootedDir(root *os.Root, clean string, ensure bool) (*rootedDir, error)
 // openRootDot opens root's own directory. A refused open is classified by a
 // lookup on root's handle, never on root.Name(), which can name another
 // directory by then; that lookup fails too once root lost search.
-func openRootDot(root *os.Root) (*rootedDir, error) {
+func openRootDot(root *os.Root, owner int64) (*rootedDir, error) {
 	f, err := openDirInRoot(root, ".")
 	if err != nil {
 		if fi, lerr := root.Lstat("."); lerr == nil {
-			return nil, foreignDirErr(err, fi, ".")
+			return nil, foreignDirErr(err, fi, ".", owner)
 		}
 		return nil, err
 	}
-	return &rootedDir{f: f, clean: "."}, nil
+	return &rootedDir{f: f, clean: ".", owner: owner}, nil
 }
 
 // openLeaf opens the leaf through the pin and compares the open with its
@@ -160,15 +162,19 @@ func leafTypeErr(name string, fi os.FileInfo) error {
 
 // refusedOpen classifies a failed open of the leaf the lstat proved a
 // directory: a change changedSince finds is ErrRaced, a denied open of that
-// same directory is foreignDirErr's answer, and any other failure is the
-// open's own.
+// same directory is foreignDirErr's answer against the uid it must be owned
+// by, and any other failure is the open's own.
 func (d *rootedDir) refusedOpen(base string, before os.FileInfo, err error) error {
 	now, changed := changedSince(err, before, leafLookup(d.pin, base, d.clean))
 	switch {
 	case changed:
 		return d.raced(err)
 	case now != nil:
-		return foreignDirErr(err, now, d.clean)
+		want := d.owner
+		if d.created {
+			want = uidOf(os.Geteuid())
+		}
+		return foreignDirErr(err, now, d.clean, want)
 	}
 	return err
 }
