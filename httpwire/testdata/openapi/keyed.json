@@ -104,31 +104,6 @@
       }
     },
     "/api/jobs": {
-      "get": {
-        "description": "Read the jobs.",
-        "operationId": "jobs.get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/Job"
-                  },
-                  "type": "array"
-                }
-              }
-            },
-            "description": "OK"
-          }
-        },
-        "security": [
-          {
-            "session": []
-          }
-        ],
-        "summary": "Read the jobs"
-      },
       "post": {
         "description": "Start a job.",
         "operationId": "jobs.start",
@@ -181,6 +156,33 @@
             }
           }
         ]
+      }
+    },
+    "/api/jobs/all": {
+      "get": {
+        "description": "Read the jobs.",
+        "operationId": "jobs.all",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Job"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Read the jobs"
       }
     },
     "/api/jobs/quick": {
@@ -384,10 +386,10 @@
         "summary": "Touch the note"
       }
     },
-    "/api/users": {
+    "/api/users/all": {
       "get": {
         "description": "Read the users.",
-        "operationId": "users.get",
+        "operationId": "users.all",
         "responses": {
           "200": {
             "content": {

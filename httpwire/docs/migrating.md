@@ -2,16 +2,17 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
-## A custom method's path ends in its verb, and a DELETE takes no body
+## A custom method's path ends in its verb, a get answers one resource, and a DELETE takes no body
 
 ### Source
 
 1. `Derive` refuses a custom-method row, one whose verb is not reserved, when the last segment of its `Path`, unescaped as the router matches it, is not its verb with each `_` written as `-`: `runners.stop_now` is `POST /api/runners/{id}/stop-now`. The refusal names the row, the number of the `Path` segment and the segment it wants.
-2. Where the row has a reserved verb's shape (the table in the API layer guide's [section 1.1](app-api-layer.md#11-declare-every-route-as-one-row-of-its-contracts-table)) and that name is free in its table, rename the row to that verb and keep its path, such as `notes.read` to `notes.get`. Otherwise move its path to end in its verb. A collection read beside a `GET` row whose path ends in a wildcard, such as `/jobs` beside `/jobs/{id}`, cannot gain a segment, since `Derive` refuses the two overlapping paths: rename it, and rename the one-resource read first where the two names would collide, such as `job.get` at `/jobs/{id}` beside `jobs.get` at `/jobs`. Describe each area a rename brings, such as `job`, in `Table.Areas`, or in `Adapter.Areas` for an adapter's rows.
-3. Give a renamed row's binding the new name, such as `httpwire.Bind("notes.get", ...)`: `New` refuses a binding that names no row.
-4. A row renamed to `create` returns `httpwire.Status[T]` and sets its `Location`: `New` refuses a binding that cannot set it, and a 201 answered with no `Location` answers `internal_error`.
-5. A `Keyed` row keeps each answer under its row name and the request's `Idempotency-Key`, so once the row is renamed, a write resent under the same key finds no kept answer and runs again. Let the writes in flight settle before the deploy, or have their clients read the outcome before they resend.
-6. `Derive` refuses a `DELETE` row with a `Request` type or `RequestTypes`: a delete takes no request body. A delete that needs a proof or options is a `POST` custom method ending in its verb, such as `hosts.remove` at `POST /api/hosts/{id}/remove`. Move the row and its request type to that shape.
+2. Where the row has a reserved verb's shape (the table in the API layer guide's [section 1.1](app-api-layer.md#11-declare-every-route-as-one-row-of-its-contracts-table)) and that name is free in its table, rename the row to that verb and keep its path, such as `notes.read` to `notes.get`. Otherwise move its path to end in its verb. A read of a whole collection is never a `get` (step 3): make it a `List` row, or a `GET` custom method such as `sources.all` at `/sources/all`. Beside a `GET` row whose path ends in a wildcard at the same depth, such as `/jobs/{id}`, only a `List` row fits, since `Derive` refuses `/jobs/all` there as overlapping it. Describe each area a rename brings in `Table.Areas`, or in `Adapter.Areas` for an adapter's rows.
+3. `Derive` refuses a `get` row whose answer, its `Response` or an extra success's, is through pointers and `httpwire.Null` a slice or an array with no JSON or text form of its own (a `[]byte` is a string): a `get` answers one resource. Move such a read to a `List` row or a custom method as step 2 says. An object that wraps many, such as `{"runners": [...]}`, passes, since `Derive` cannot tell it from one resource with a list member; move that read too.
+4. Give a renamed row's binding the new name, such as `httpwire.Bind("notes.get", ...)`: `New` refuses a binding that names no row.
+5. A row renamed to `create` returns `httpwire.Status[T]` and sets its `Location`: `New` refuses a binding that cannot set it, and a 201 answered with no `Location` answers `internal_error`.
+6. A `Keyed` row keeps each answer under its row name and the request's `Idempotency-Key`, so once the row is renamed, a write resent under the same key finds no kept answer and runs again. Let the writes in flight settle before the deploy, or have their clients read the outcome before they resend.
+7. `Derive` refuses a `DELETE` row with a `Request` type or `RequestTypes`: a delete takes no request body. A delete that needs a proof or options is a `POST` custom method ending in its verb, such as `hosts.remove` at `POST /api/hosts/{id}/remove`. Move the row and its request type to that shape.
 
 ### Wire
 

@@ -62,9 +62,9 @@ func TestEveryAnswerCarriesWireVersionAndRequestID(t *testing.T) {
 func TestRequestIDIsTheRequestsOwn(t *testing.T) {
 	var seen string
 	c := newCase(t)
-	c.binds["jobs.get"] = httpwire.Bind("jobs.get", func(ctx context.Context, _ httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
+	c.binds["jobs.list"] = httpwire.Bind("jobs.list", func(ctx context.Context, _ httpwire.Call[noP, jobsQuery, noB, noH]) (httpwire.List[job], error) {
 		seen = httpserver.RequestIDFromContext(ctx)
-		return nil, nil
+		return httpwire.List[job]{}, nil
 	})
 	api := c.mustBuild(t)
 	t.Run("the context's id wins", func(t *testing.T) {
@@ -192,7 +192,7 @@ func TestFeedPositionSeedsAFeedRowsSuccess(t *testing.T) {
 		if got := rec.Header().Values("Feed-Position"); rec.Code != http.StatusOK || len(got) != 1 || got[0] != `store=4;epoch="b"` {
 			t.Errorf("answer %d Feed-Position %q", rec.Code, got)
 		}
-		if strings.Join(o.handled, ",") != "position,jobs.get" {
+		if strings.Join(o.handled, ",") != "position,jobs.list" {
 			t.Errorf("ran %v, want the position read before the handler", o.handled)
 		}
 		if strings.Join(*kinds, ",") != "jobs,status" {

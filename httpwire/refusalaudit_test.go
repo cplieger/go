@@ -285,20 +285,20 @@ func TestABoundRowsRefusalReachesTheAuditor(t *testing.T) {
 	}{
 		"a code of the row":                 {codeNotOwned, http.StatusForbidden, []refusalCall{{row: "job.get", code: codeNotOwned, kind: httpwire.ShapeSession}}},
 		"a code outside its union":          {"auth_recent_auth_required", http.StatusInternalServerError, nil},
-		"a code of a row read with a query": {codeNotOwned, http.StatusForbidden, []refusalCall{{row: "jobs.get", code: codeNotOwned, kind: httpwire.ShapeSession}}},
+		"a code of a row read with a query": {codeNotOwned, http.StatusForbidden, []refusalCall{{row: "jobs.list", code: codeNotOwned, kind: httpwire.ShapeSession}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c, calls, rec := auditCase(t, session, notOwned)
 			row(c.tb, "job.get").Codes = []errcode.Code{codeNotOwned}
-			row(c.tb, "jobs.get").Codes = []errcode.Code{codeNotOwned}
+			row(c.tb, "jobs.list").Codes = []errcode.Code{codeNotOwned}
 			c.binds["job.get"] = httpwire.Bind("job.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
 				return job{}, &httpwire.Error{Code: tc.code}
 			})
-			c.binds["jobs.get"] = httpwire.Bind("jobs.get", func(context.Context, httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
-				return nil, &httpwire.Error{Code: tc.code}
+			c.binds["jobs.list"] = httpwire.Bind("jobs.list", func(context.Context, httpwire.Call[noP, jobsQuery, noB, noH]) (httpwire.List[job], error) {
+				return httpwire.List[job]{}, &httpwire.Error{Code: tc.code}
 			})
 			target := "/api/jobs/one"
-			if tc.want != nil && tc.want[0].row == "jobs.get" {
+			if tc.want != nil && tc.want[0].row == "jobs.list" {
 				target = "/api/jobs?state=t1-secret"
 			}
 			c.mustBuild(t).ServeHTTP(rec, request(http.MethodGet, target, "", "Cookie", "sid=s1"))

@@ -130,9 +130,9 @@ func TestTheWriterHoldsTheWireStageToPreLookupCodes(t *testing.T) {
 		t.Errorf("a hold's PreLookup held_limit answered %d %s, want it unchanged", rec.Code, rec.Body)
 	}
 	tb := f.api.Table()
-	jobs := tb.Endpoints[slices.IndexFunc(tb.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Name == "jobs.get" })]
+	jobs := tb.Endpoints[slices.IndexFunc(tb.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Name == "jobs.list" })]
 	if !slices.Contains(jobs.Errors, "bad_query") {
-		t.Fatal("jobs.get does not take a query")
+		t.Fatal("jobs.list does not take a query")
 	}
 	rec = answer(f, request(http.MethodGet, "/api/jobs?state="+strings.Repeat("s", 17), ""))
 	if codeOf(t, rec) != "bad_query" {
@@ -224,7 +224,7 @@ var statedOutcome = map[errcode.Code]outcome{
 	"idempotency_key_unsupported": readNoSlot, "unsupported_media_type": readNoSlot, "bad_body": readNoSlot,
 	"body_too_large": readNoSlot, "if_match_required": readNoSlot, "if_match_invalid": readNoSlot,
 	"held_limit": readNoSlot, "idempotency_key_required": readNoSlot, "idempotency_key_invalid": readNoSlot,
-	"idempotency_store_full": readNoSlot, "http11_required": readNoSlot,
+	"idempotency_store_full": readNoSlot, "http11_required": readNoSlot, "cursor_invalid": readNoSlot,
 	"bad_query": slotNoRun, "invalid_path": slotNoRun, "invalid_body": slotNoRun,
 	"idempotency_key_reused":         slotNoRun,
 	"idempotency_credential_changed": slotNoRun, "idempotency_in_flight": slotNoRun,
@@ -307,7 +307,7 @@ func TestReadRowGuardCode(t *testing.T) {
 	}{
 		"a listing GET row's handler returning it":  {"job.get", http.MethodGet, "/api/jobs/a", "", nil, true, false, http.StatusForbidden, "auth_forbidden"},
 		"a listing Stream row's handler writing it": {"live.stream", http.MethodGet, "/api/stream", "", nil, true, true, http.StatusForbidden, "auth_forbidden"},
-		"a GET row that does not list it":           {"jobs.get", http.MethodGet, "/api/jobs", "", nil, false, false, http.StatusInternalServerError, "internal_error"},
+		"a GET row that does not list it":           {"jobs.list", http.MethodGet, "/api/jobs", "", nil, false, false, http.StatusInternalServerError, "internal_error"},
 		"a write row's handler returning it":        {"settings.save", http.MethodPut, "/api/settings", `{"name":"x"}`, []string{"If-Match", fixtureIfMatch}, false, false, http.StatusInternalServerError, "internal_error"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -324,8 +324,10 @@ func TestReadRowGuardCode(t *testing.T) {
 				}))
 			case tc.row == "job.get":
 				c.binds[tc.row] = httpwire.Bind(tc.row, func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) { return job{}, forbidden })
-			case tc.row == "jobs.get":
-				c.binds[tc.row] = httpwire.Bind(tc.row, func(context.Context, httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) { return nil, forbidden })
+			case tc.row == "jobs.list":
+				c.binds[tc.row] = httpwire.Bind(tc.row, func(context.Context, httpwire.Call[noP, jobsQuery, noB, noH]) (httpwire.List[job], error) {
+					return httpwire.List[job]{}, forbidden
+				})
 			default:
 				c.binds[tc.row] = httpwire.Bind(tc.row, func(context.Context, httpwire.Call[noP, noQ, otherBody, noH]) (httpwire.None, error) {
 					return httpwire.None{}, forbidden

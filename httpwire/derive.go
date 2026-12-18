@@ -439,8 +439,8 @@ var reservedVerbs = map[string]struct {
 }{
 	"list": {func(ep *Endpoint, _ *Catalog) bool { return ep.Method == http.MethodGet && ep.List }, "a GET row with List set"},
 	"get": {func(ep *Endpoint, _ *Catalog) bool {
-		return ep.Method == http.MethodGet && !ep.List && (ep.Kind == JSON || ep.Kind == Raw)
-	}, "a JSON or Raw GET row that is not a List"},
+		return ep.Method == http.MethodGet && !ep.List && (ep.Kind == JSON || ep.Kind == Raw) && !answersArray(bodyOf(ep))
+	}, "a JSON or Raw GET row that answers one resource, neither a List nor a JSON array"},
 	verbCreate: {func(ep *Endpoint, _ *Catalog) bool {
 		return ep.Method == http.MethodPost && ep.Kind == JSON && ep.Status == http.StatusCreated && len(ep.Successes) == 0
 	}, "a JSON POST row whose one success is 201 with a Location"},
@@ -465,6 +465,33 @@ const codeJobRunning errcode.Code = "job_running"
 
 // verbCreate is the verb whose row answers 201 with a Location.
 const verbCreate = "create"
+
+// answersArray reports whether an answer of type t can be a JSON array:
+// through pointers and httpwire.Null, a slice or an array with no JSON or
+// text form of its own, other than a slice of a byte type with none either,
+// which encoding/json writes as a base64 string.
+func answersArray(t reflect.Type) bool {
+	for t != nil {
+		if e, ok := nullElem(t); ok {
+			t = e
+			continue
+		}
+		if codecsOf(t).Write != CodecKind {
+			return false
+		}
+		switch t.Kind() {
+		case reflect.Pointer:
+			t = t.Elem()
+		case reflect.Array:
+			return true
+		case reflect.Slice:
+			return t.Elem().Kind() != reflect.Uint8 || codecsOf(t.Elem()).Write != CodecKind
+		default:
+			return false
+		}
+	}
+	return false
+}
 
 // verbOf is a row name's last segment.
 func verbOf(name string) string { return name[strings.LastIndexByte(name, '.')+1:] }

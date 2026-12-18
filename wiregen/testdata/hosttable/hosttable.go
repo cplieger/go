@@ -71,7 +71,7 @@ func Table() *httpwire.Table {
 				Response: reflect.TypeFor[Status](),
 			},
 			{
-				Name: "runners.get", Method: http.MethodGet, Path: "/runners", Access: public,
+				Name: "runners.all", Method: http.MethodGet, Path: "/runners/all", Access: public,
 				Summary: "List the runners", Description: "Answers every runner the host holds.",
 				Response: reflect.TypeFor[RunnerList](),
 			},

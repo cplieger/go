@@ -26,7 +26,7 @@ func TestJSONRowAnswersItsPrimaryStatus(t *testing.T) {
 		status             int
 		want               string
 	}{
-		"a 200 read":                  {http.MethodGet, "/api/jobs", "", nil, http.StatusOK, "[{\"id\":\"a\"}]\n"},
+		"a 200 read":                  {http.MethodGet, "/api/jobs", "", nil, http.StatusOK, "{\"items\":[{\"id\":\"a\"}],\"offset\":0,\"total\":1}\n"},
 		"a declared 202":              {http.MethodPost, "/api/jobs", `{"kind":"x"}`, []string{"Idempotency-Key", testKey("k"), "Wire-Version", httpwire.WireVersion(apiDoc(t))}, http.StatusAccepted, "{\"id\":\"new\"}\n"},
 		"a row with no Response, 204": {http.MethodPut, "/api/settings", `{"name":"x"}`, []string{"If-Match", fixtureIfMatch}, http.StatusNoContent, ""},
 	} {

@@ -107,9 +107,9 @@ func principalCase(t *testing.T, g httpwire.Guard) (*apiCase, *atomic.Int64, *at
 		record(ctx)
 		return job{ID: "one"}, nil
 	})
-	c.binds["jobs.get"] = httpwire.Bind("jobs.get", func(ctx context.Context, _ httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
+	c.binds["jobs.list"] = httpwire.Bind("jobs.list", func(ctx context.Context, _ httpwire.Call[noP, jobsQuery, noB, noH]) (httpwire.List[job], error) {
 		record(ctx)
-		return []job{}, nil
+		return httpwire.List[job]{}, nil
 	})
 	c.binds["auth.sso"] = bindHandler("auth.sso", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		record(r.Context())
@@ -409,7 +409,7 @@ func TestAdmitIsToldWhetherTheRowHolds(t *testing.T) {
 		r := gatedRequest(http.MethodGet, path, nil)
 		api.ServeHTTP(httptest.NewRecorder(), r)
 	}
-	want := map[string]bool{"jobs.get": false, "job.get": false, "auth.sso": false, "events.wait": true, "live.stream": true}
+	want := map[string]bool{"jobs.list": false, "job.get": false, "auth.sso": false, "events.wait": true, "live.stream": true}
 	for row, w := range want {
 		if got, ok := holds[row]; !ok || got != w {
 			t.Errorf("row %s: holds %v (called %v), want %v", row, got, ok, w)
@@ -467,9 +467,9 @@ func TestTheRowRunsUnderTheAdmissionsContext(t *testing.T) {
 		}}
 		c, _, _ := principalCase(t, g)
 		var got any
-		c.binds["jobs.get"] = httpwire.Bind("jobs.get", func(ctx context.Context, _ httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
+		c.binds["jobs.list"] = httpwire.Bind("jobs.list", func(ctx context.Context, _ httpwire.Call[noP, jobsQuery, noB, noH]) (httpwire.List[job], error) {
 			got = ctx.Value(ctxKey{})
-			return []job{}, nil
+			return httpwire.List[job]{}, nil
 		})
 		c.mustBuild(t).ServeHTTP(httptest.NewRecorder(), gatedRequest(http.MethodGet, "/api/jobs", nil))
 		if got != "guard" {
@@ -527,7 +527,7 @@ func TestAHoldingRowRunsOnlyUnderItsHoldsContext(t *testing.T) {
 	}{
 		"a streaming row refuses":       {"/api/stream", "live.stream", http.StatusInternalServerError, false},
 		"a held row refuses":            {"/api/events/wait", "events.wait", http.StatusInternalServerError, false},
-		"a row that does not hold runs": {"/api/jobs", "jobs.get", http.StatusOK, true},
+		"a row that does not hold runs": {"/api/jobs", "jobs.list", http.StatusOK, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			g := funcGuard{admit: func(*http.Request, string, httpwire.Access, bool) httpwire.Admission {
@@ -537,9 +537,9 @@ func TestAHoldingRowRunsOnlyUnderItsHoldsContext(t *testing.T) {
 			sink := &logSink{}
 			c.opts["logger"] = httpwire.WithLogger(slog.New(sink))
 			var got []any
-			c.binds["jobs.get"] = httpwire.Bind("jobs.get", func(ctx context.Context, _ httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
+			c.binds["jobs.list"] = httpwire.Bind("jobs.list", func(ctx context.Context, _ httpwire.Call[noP, jobsQuery, noB, noH]) (httpwire.List[job], error) {
 				got = append(got, ctx.Value(ctxKey{}))
-				return []job{}, nil
+				return httpwire.List[job]{}, nil
 			})
 			c.binds["events.wait"] = httpwire.Bind("events.wait", func(ctx context.Context, _ httpwire.Call[noP, noQ, noB, noH]) (httpwire.Status[nudge], error) {
 				got = append(got, ctx.Value(ctxKey{}))
@@ -727,18 +727,18 @@ func TestASealedHandleFollowsTheCredential(t *testing.T) {
 		return httpwire.Admitted(r.Context(), httpwire.SessionPrincipal(cred, hint, nil), "session")
 	}}
 	c, _, _ := principalCase(t, g)
-	c.binds["jobs.get"] = httpwire.Bind("jobs.get", func(ctx context.Context, _ httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
+	c.binds["jobs.list"] = httpwire.Bind("jobs.list", func(ctx context.Context, _ httpwire.Call[noP, jobsQuery, noB, noH]) (httpwire.List[job], error) {
 		if handle == "" {
 			h, err := httpwire.Seal(ctx, "test", []byte("v"), time.Minute)
 			if err != nil {
-				return nil, err
+				return httpwire.List[job]{}, err
 			}
 			handle = h
-			return []job{}, nil
+			return httpwire.List[job]{}, nil
 		}
 		_, err := httpwire.Open(ctx, "test", handle)
 		opened = append(opened, err == nil)
-		return []job{}, nil
+		return httpwire.List[job]{}, nil
 	})
 	api := c.mustBuild(t)
 	for _, as := range []string{"s:1 " + hintA, "s:1 " + hintB, "s:2 " + hintA} {

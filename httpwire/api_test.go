@@ -20,7 +20,7 @@ func TestNewAcceptsFixtureTable(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := api.Table()
-	for _, name := range []string{"jobs.get", "jobs.start", "events.wait", "auth.sso", "settings.save", "archive.export"} {
+	for _, name := range []string{"jobs.list", "jobs.start", "events.wait", "auth.sso", "settings.save", "archive.export"} {
 		if g, w := row(got, name).Errors, row(want, name).Errors; !slices.Equal(g, w) {
 			t.Errorf("row %s Errors = %v, want Derive's %v", name, g, w)
 		}
@@ -47,7 +47,7 @@ func TestTableAnswersACopy(t *testing.T) {
 	if c := row(again, "job.get").Changes[0]; c != "jobs" {
 		t.Errorf("an edit of Table's Changes reached the API: %q", c)
 	}
-	if again.Endpoints[0].Name != "jobs.get" {
+	if again.Endpoints[0].Name != "jobs.list" {
 		t.Errorf("an edit of a row name reached the API: %q", again.Endpoints[0].Name)
 	}
 }
@@ -110,8 +110,8 @@ func TestNewRefusesBindings(t *testing.T) {
 			c.extra = append(c.extra, bindHandler("auth.sso", rawHandler()))
 		}, []string{`row "auth.sso" is bound twice`}},
 		"nil handler": {func(_ *testing.T, c *apiCase) {
-			c.binds["jobs.get"] = httpwire.Bind[noP, jobQuery, noB, noH, []job]("jobs.get", nil)
-		}, []string{`binding "jobs.get" has a nil handler`}},
+			c.binds["jobs.list"] = httpwire.Bind[noP, jobsQuery, noB, noH, httpwire.List[job]]("jobs.list", nil)
+		}, []string{`binding "jobs.list" has a nil handler`}},
 		"nil raw handler": {func(_ *testing.T, c *apiCase) {
 			c.binds["auth.sso"] = bindHandler("auth.sso", nil)
 		}, []string{`binding "auth.sso" has a nil handler`}},
@@ -119,11 +119,11 @@ func TestNewRefusesBindings(t *testing.T) {
 			c.binds["live.stream"] = httpwire.BindStream("live.stream", nil)
 		}, []string{`binding "live.stream" has a nil handler`}},
 		"raw binding on a JSON row": {func(_ *testing.T, c *apiCase) {
-			c.binds["jobs.get"] = bindHandler("jobs.get", rawHandler())
-		}, []string{`row "jobs.get" is a JSON row, bound with BindProducer; bind it with Bind`}},
+			c.binds["jobs.list"] = bindHandler("jobs.list", rawHandler())
+		}, []string{`row "jobs.list" is a JSON row, bound with BindProducer; bind it with Bind`}},
 		"stream binding on a JSON row": {func(_ *testing.T, c *apiCase) {
-			c.binds["jobs.get"] = httpwire.BindStream("jobs.get", rawHandler())
-		}, []string{`row "jobs.get" is a JSON row, bound with BindStream; bind it with Bind`}},
+			c.binds["jobs.list"] = httpwire.BindStream("jobs.list", rawHandler())
+		}, []string{`row "jobs.list" is a JSON row, bound with BindStream; bind it with Bind`}},
 		"JSON binding on a Raw row": {func(_ *testing.T, c *apiCase) {
 			c.binds["archive.export"] = httpwire.Bind("archive.export", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) (httpwire.None, error) {
 				return httpwire.None{}, nil
@@ -144,14 +144,18 @@ func TestNewRefusesBindingTypes(t *testing.T) {
 			c.binds["job.get"] = httpwire.Bind("job.get", func(context.Context, httpwire.Call[otherBody, noQ, noB, noH]) (job, error) { return job{}, nil })
 		}, []string{`row "job.get": the binding's P is httpwire_test.otherBody, but the row's Params is httpwire_test.jobParams`}},
 		"P where the row has no Params": {func(_ *testing.T, c *apiCase) {
-			c.binds["jobs.get"] = httpwire.Bind("jobs.get", func(context.Context, httpwire.Call[jobParams, jobQuery, noB, noH]) ([]job, error) { return nil, nil })
-		}, []string{`row "jobs.get": the binding's P is httpwire_test.jobParams, but the row's Params is none (httpwire.None)`}},
+			c.binds["jobs.list"] = httpwire.Bind("jobs.list", func(context.Context, httpwire.Call[jobParams, jobsQuery, noB, noH]) (httpwire.List[job], error) {
+				return httpwire.List[job]{}, nil
+			})
+		}, []string{`row "jobs.list": the binding's P is httpwire_test.jobParams, but the row's Params is none (httpwire.None)`}},
 		"None where the row has Params": {func(_ *testing.T, c *apiCase) {
 			c.binds["job.get"] = httpwire.Bind("job.get", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) (job, error) { return job{}, nil })
 		}, []string{`row "job.get": the binding's P is httpwire.None, but the row's Params is httpwire_test.jobParams`}},
 		"wrong Q": {func(_ *testing.T, c *apiCase) {
-			c.binds["jobs.get"] = httpwire.Bind("jobs.get", func(context.Context, httpwire.Call[noP, jobParams, noB, noH]) ([]job, error) { return nil, nil })
-		}, []string{`row "jobs.get": the binding's Q is httpwire_test.jobParams, but the row's Query is httpwire_test.jobQuery`}},
+			c.binds["jobs.list"] = httpwire.Bind("jobs.list", func(context.Context, httpwire.Call[noP, jobParams, noB, noH]) (httpwire.List[job], error) {
+				return httpwire.List[job]{}, nil
+			})
+		}, []string{`row "jobs.list": the binding's Q is httpwire_test.jobParams, but the row's Query is httpwire_test.jobsQuery`}},
 		"wrong B": {func(_ *testing.T, c *apiCase) {
 			c.binds["jobs.start"] = httpwire.Bind("jobs.start", func(context.Context, httpwire.Call[noP, noQ, otherBody, noH]) (job, error) { return job{}, nil })
 		}, []string{`row "jobs.start": the binding's B is httpwire_test.otherBody, but the row's Request is httpwire_test.startRequest`}},
@@ -203,10 +207,10 @@ func TestTwoBodyTypesRefused(t *testing.T) {
 func TestNewRefusesMissingOptions(t *testing.T) {
 	runNewRefusals(t, map[string]newRefusal{
 		"no guard": {func(_ *testing.T, c *apiCase) { delete(c.opts, "guard") }, []string{
-			`row "jobs.get" admits a Session class, which needs a guard: pass WithGuard to New, or the guard's Codes to Derive`,
+			`row "jobs.list" admits a Session class, which needs a guard: pass WithGuard to New, or the guard's Codes to Derive`,
 		}},
 		"no cursor owner": {func(_ *testing.T, c *apiCase) { delete(c.opts, "cursorOwner") }, []string{
-			`row "jobs.get": a row whose class is not Public needs WithCursorOwner`,
+			`row "jobs.list": a row whose class is not Public needs WithCursorOwner`,
 		}},
 		"no key rate": {func(_ *testing.T, c *apiCase) { delete(c.opts, "keyRate") }, []string{
 			`row "jobs.start": a row whose class admits a key needs WithKeyRate`,
@@ -230,7 +234,7 @@ func TestNewRefusesMissingOptions(t *testing.T) {
 			c.opts["floor"] = httpwire.WithClientFloor(httpwire.ClientFloor{Below: func(string) bool { return true }})
 		}, []string{"WithClientFloor needs both Below and Message"}},
 		"no feed": {func(_ *testing.T, c *apiCase) { delete(c.opts, "feed") }, []string{
-			`row "jobs.get": a row with Changes needs WithFeed`,
+			`row "jobs.list": a row with Changes needs WithFeed`,
 		}},
 	})
 }
@@ -295,7 +299,7 @@ func opOf(paths map[string]any, path, method string) map[string]any {
 
 func TestNewIncludesDeriveRefusals(t *testing.T) {
 	runNewRefusals(t, map[string]newRefusal{
-		"an empty Summary": {func(_ *testing.T, c *apiCase) { row(c.tb, "jobs.get").Summary = "" }, []string{`row "jobs.get": Summary is empty`}},
+		"an empty Summary": {func(_ *testing.T, c *apiCase) { row(c.tb, "jobs.list").Summary = "" }, []string{`row "jobs.list": Summary is empty`}},
 		"two rows on one pattern": {func(t *testing.T, c *apiCase) {
 			dup := *row(c.tb, "job.get")
 			dup.Name = "job.again.get"
@@ -309,7 +313,7 @@ func TestNewListsEveryRefusalInOneError(t *testing.T) {
 	c := newCase(t)
 	delete(c.binds, "job.get")
 	delete(c.opts, "guard")
-	row(c.tb, "jobs.get").Summary = ""
+	row(c.tb, "jobs.list").Summary = ""
 	row(c.tb, "jobs.start").Codes = append(row(c.tb, "jobs.start").Codes, "invalid_path")
 	_, err := c.build()
 	if err == nil {
@@ -320,7 +324,7 @@ func TestNewListsEveryRefusalInOneError(t *testing.T) {
 		t.Errorf("want one joined error of at least 4 refusals, got %v", err)
 	}
 	for _, w := range []string{
-		`row "job.get" has no binding`, "needs a guard: pass WithGuard", `row "jobs.get": Summary is empty`,
+		`row "job.get" has no binding`, "needs a guard: pass WithGuard", `row "jobs.list": Summary is empty`,
 		`row "jobs.start": the row's own code "invalid_path"`,
 	} {
 		if !strings.Contains(err.Error(), w) {

@@ -151,8 +151,8 @@ type (
 // the store store answers when it runs.
 func fixtureBindings(store func() committer) map[string]httpwire.Binding {
 	return map[string]httpwire.Binding{
-		"jobs.get": httpwire.Bind("jobs.get", func(context.Context, httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
-			return []job{{ID: "a"}}, nil
+		"jobs.list": httpwire.Bind("jobs.list", func(context.Context, httpwire.Call[noP, jobsQuery, noB, noH]) (httpwire.List[job], error) {
+			return httpwire.List[job]{Items: []job{{ID: "a"}}, Total: 1}, nil
 		}),
 		"job.get": httpwire.Bind("job.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
 			return job{ID: "one"}, nil

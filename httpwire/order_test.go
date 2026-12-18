@@ -47,9 +47,9 @@ func newOrderCase(t *testing.T) *orderCase {
 	t.Helper()
 	o := &orderCase{apiCase: newCase(t)}
 	o.opts["guard"] = httpwire.WithGuard(orderGuard{ran: &o.guarded})
-	o.binds["jobs.get"] = httpwire.Bind("jobs.get", func(context.Context, httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
-		o.handled = append(o.handled, "jobs.get")
-		return nil, nil
+	o.binds["jobs.list"] = httpwire.Bind("jobs.list", func(context.Context, httpwire.Call[noP, jobsQuery, noB, noH]) (httpwire.List[job], error) {
+		o.handled = append(o.handled, "jobs.list")
+		return httpwire.List[job]{}, nil
 	})
 	o.binds["job.get"] = httpwire.Bind("job.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
 		o.handled = append(o.handled, "job.get")
@@ -328,7 +328,7 @@ func TestEmptyOwnerIsInternalNotRun(t *testing.T) {
 			if len(o.guarded) != 1 || len(o.handled) != 0 {
 				t.Errorf("guarded %v, handled %v; want the guard once and no handler", o.guarded, o.handled)
 			}
-			if !sink.has("ERROR", `row=jobs.get`) {
+			if !sink.has("ERROR", `row=jobs.list`) {
 				t.Errorf("no ERROR line names the row: %v", sink.all())
 			}
 			if rec := answer(api, request(http.MethodGet, "/api/sso", "")); rec.Code != http.StatusFound {

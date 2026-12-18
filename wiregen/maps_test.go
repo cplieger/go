@@ -368,12 +368,12 @@ func TestMapType_BoundedValuePath(t *testing.T) {
 func TestMapType_NullByUse(t *testing.T) {
 	internal := []errcode.Code{"internal_error"}
 	r := mapReg(t, httpwire.Endpoint{
-		Name: "labels.get", Method: "GET", Path: "/api/labels", Response: typ[[]maps.Labels](), Errors: internal,
+		Name: "labels.all", Method: "GET", Path: "/api/labels/all", Response: typ[[]maps.Labels](), Errors: internal,
 	}, httpwire.Endpoint{
 		Name: "prefixed.get", Method: "GET", Path: "/api/prefixed", Response: typ[maps.ByPrefixed](), Errors: internal,
 	}, streamRow("labels.stream", "/api/stream", httpwire.Event{Name: "labels", Data: typ[maps.Labels]()}))
 	doc := mustGen(t, r.openapiFile)
-	if got := mustJSON(t, operation(t, doc, "get", "/api/labels")["responses"]); !strings.Contains(got, `"schema":{"items":{"anyOf":[{"$ref":"#/components/schemas/Labels"},{"type":"null"}]},"type":["array","null"]}`) {
+	if got := mustJSON(t, operation(t, doc, "get", "/api/labels/all")["responses"]); !strings.Contains(got, `"schema":{"items":{"anyOf":[{"$ref":"#/components/schemas/Labels"},{"type":"null"}]},"type":["array","null"]}`) {
 		t.Errorf("array response = %s, want a nullable array of nullable Labels items", got)
 	}
 	if got := mustJSON(t, operation(t, doc, "get", "/api/stream")["responses"]); !strings.Contains(got, `"labels":{"anyOf":[{"$ref":"#/components/schemas/Labels"},{"type":"null"}]}`) {

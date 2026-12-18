@@ -984,15 +984,15 @@ func positionOf(labels []string) string {
 }
 
 const pointerElementsMain = `import { json, marked, respondWith } from "./api-client.js";
-import { itemsGet } from "./client.gen.js";
+import { itemsAll } from "./client.gen.js";
 
-const r = await itemsGet();
+const r = await itemsAll();
 if (r.ok) {
   const admitsNull: null extends (typeof r.data)[number] ? true : false = true;
   console.log(JSON.stringify([admitsNull, r.data]));
 }
 respondWith(() => marked(json({ status: 200, body: null })));
-const empty = await itemsGet();
+const empty = await itemsAll();
 console.log(JSON.stringify(empty.ok && empty.data));
 `
 
@@ -1000,9 +1000,9 @@ console.log(JSON.stringify(empty.ok && empty.data));
 // as null, so a []*Item success types, decodes and documents its elements
 // as Item or null, and a nil slice (null) still reads as [].
 func TestPointerElementSuccess(t *testing.T) {
-	r := newEndpointRegistry(t, httpwire.Endpoint{Name: "items.get", Method: http.MethodGet, Path: "/api/items", Response: typ[[]*client.Item]()})
+	r := newEndpointRegistry(t, httpwire.Endpoint{Name: "items.all", Method: http.MethodGet, Path: "/api/items/all", Response: typ[[]*client.Item]()})
 	t.Run("schema", func(t *testing.T) {
-		resp := operation(t, mustGen(t, r.openapiFile), "get", "/api/items")["responses"].(map[string]any)["200"].(map[string]any)
+		resp := operation(t, mustGen(t, r.openapiFile), "get", "/api/items/all")["responses"].(map[string]any)["200"].(map[string]any)
 		schema := resp["content"].(map[string]any)["application/json"].(map[string]any)["schema"].(map[string]any)
 		items, _ := json.Marshal(schema["items"])
 		if want := `{"anyOf":[{"$ref":"#/components/schemas/Item"},{"type":"null"}]}`; string(items) != want {

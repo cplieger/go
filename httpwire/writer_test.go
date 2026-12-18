@@ -243,7 +243,7 @@ func TestDeriveSetsCredential(t *testing.T) {
 		row  string
 		want []string
 	}{
-		"a JSON read":        {"jobs.get", []string{`row "jobs.get": SetsCredential is set only on a Raw or Redirect row`}},
+		"a JSON read":        {"jobs.list", []string{`row "jobs.list": SetsCredential is set only on a Raw or Redirect row`}},
 		"a Keyed JSON write": {"jobs.start", []string{`row "jobs.start": a Keyed row is not SetsCredential`, `row "jobs.start": SetsCredential is set only`}},
 		"a Raw write":        {"archive.export", nil},
 		"a Redirect read":    {"auth.sso", nil},

@@ -39,19 +39,19 @@ func TestDeriveRefusesURLIntegersPastSafe(t *testing.T) {
 		}]()), `row "job.get": Params field "id" is uint64`},
 		"a query integer below -(2^53 - 1)": {query(reflect.TypeFor[struct {
 			N lowID `json:"n"`
-		}]()), `row "jobs.get": Query field "n" is httpwire_test.lowID, whose Range -9007199254740992 to 0 passes`},
+		}]()), `row "job.get": Query field "n" is httpwire_test.lowID, whose Range -9007199254740992 to 0 passes`},
 		"a query list of wide integers": {query(reflect.TypeFor[struct {
 			N wideList `json:"n"`
-		}]()), `row "jobs.get": Query field "n" is httpwire_test.wideID, whose Range 0 to 9007199254740992 passes`},
+		}]()), `row "job.get": Query field "n" is httpwire_test.wideID, whose Range 0 to 9007199254740992 passes`},
 		"a header integer capped at 2^53 - 1": {headers(reflect.TypeFor[struct {
 			N safeID `header:"X-N"`
 		}]()), ""},
 		"a header integer past 2^53 - 1": {headers(reflect.TypeFor[struct {
 			N wideID `header:"X-N"`
-		}]()), `row "jobs.get": Headers field "X-N" is httpwire_test.wideID, whose Range 0 to 9007199254740992 passes`},
+		}]()), `row "jobs.list": Headers field "X-N" is httpwire_test.wideID, whose Range 0 to 9007199254740992 passes`},
 		"a header uint64": {headers(reflect.TypeFor[struct {
 			N uint64 `header:"X-N"`
-		}]()), `row "jobs.get": Headers field "X-N" is uint64`},
+		}]()), `row "jobs.list": Headers field "X-N" is uint64`},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

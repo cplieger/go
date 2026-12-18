@@ -404,8 +404,8 @@ func TestEndpointTypesJoinRegistry(t *testing.T) {
 		}
 	})
 	t.Run("unnamed reference refused", func(t *testing.T) {
-		r := newEndpointRegistry(t, httpwire.Endpoint{Name: "x.get", Method: "GET", Path: "/api/x", Response: typ[[]int]()})
-		requireGenerateError(t, r, "endpoint x.get success 200 Response type", "names no package-level type")
+		r := newEndpointRegistry(t, httpwire.Endpoint{Name: "x.all", Method: "GET", Path: "/api/x/all", Response: typ[[]int]()})
+		requireGenerateError(t, r, "endpoint x.all success 200 Response type", "names no package-level type")
 	})
 	t.Run("same name from another package refused", func(t *testing.T) {
 		r := newEndpointRegistry(t, httpwire.Endpoint{Name: "x.get", Method: "GET", Path: "/api/x", Response: typ[crossref.Item]()})

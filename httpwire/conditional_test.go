@@ -63,7 +63,7 @@ func TestDeriveRefusesContentTypesAndConditional(t *testing.T) {
 			e.ContentTypes = []string{"application/zip", "image/png", "Application/ZIP"}
 		}), []string{`row "archive.export"`, "twice"}},
 		"raw with an empty set":       {edit("archive.export", func(e *httpwire.Endpoint) { e.ContentTypes = []string{} }), []string{`row "archive.export"`, "ContentTypes"}},
-		"conditional on a JSON row":   {edit("jobs.get", func(e *httpwire.Endpoint) { e.Conditional = true }), []string{`row "jobs.get"`, "Conditional"}},
+		"conditional on a JSON row":   {edit("jobs.list", func(e *httpwire.Endpoint) { e.Conditional = true }), []string{`row "jobs.list"`, "Conditional"}},
 		"conditional on a Raw POST":   {edit("archive.export", func(e *httpwire.Endpoint) { e.Conditional = true }), []string{`row "archive.export"`, "Conditional"}},
 		"conditional on a Stream row": {edit("live.stream", func(e *httpwire.Endpoint) { e.Conditional = true }), []string{`row "live.stream"`, "Conditional"}},
 		"conditional on a Redirect":   {edit("auth.sso", func(e *httpwire.Endpoint) { e.Conditional = true }), []string{`row "auth.sso"`, "Conditional"}},

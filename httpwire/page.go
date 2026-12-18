@@ -477,8 +477,8 @@ func keyless() *Error {
 	return &Error{Code: CodeSealingKeyUnavailable, Message: "the server's sealing key is not loaded"}
 }
 
-// listProblems names how ep misuses Page or List; every list read is a
-// List row, and only a List row takes Page or answers List[T].
+// listProblems names how ep misuses Page or List: only a List row takes
+// Page or answers List[T], and a List row takes and answers both.
 func listProblems(ep *Endpoint) []string {
 	_, hasPage := pageIndex(ep.Query)
 	_, isList := listIndex(bodyOf(ep))
@@ -500,7 +500,7 @@ func listProblems(ep *Endpoint) []string {
 		p = append(p, "a List row's Response is, or embeds, an httpwire.List[T]")
 	}
 	if ep.Method != http.MethodGet || ep.Kind != JSON {
-		p = append(p, fmt.Sprintf("a List row is a JSON GET, not a %s %s", kindNames[ep.Kind], ep.Method))
+		p = append(p, "a List row is a JSON GET")
 	}
 	return p
 }

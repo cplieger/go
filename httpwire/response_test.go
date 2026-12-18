@@ -694,8 +694,8 @@ func TestOnlyTheBinderAnswersItsCodes(t *testing.T) {
 // the cursor is the binder's alone.
 func TestAListHandlerNeverAnswersCursorInvalid(t *testing.T) {
 	c := newCase(t)
-	c.binds["jobs.get"] = httpwire.Bind("jobs.get", func(context.Context, httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
-		return nil, &httpwire.Error{Code: "cursor_invalid", Message: "gone"}
+	c.binds["jobs.list"] = httpwire.Bind("jobs.list", func(context.Context, httpwire.Call[noP, jobsQuery, noB, noH]) (httpwire.List[job], error) {
+		return httpwire.List[job]{}, &httpwire.Error{Code: "cursor_invalid", Message: "gone"}
 	})
 	rec := answer(c.mustBuild(t), request(http.MethodGet, "/api/jobs", ""))
 	if got := codeOf(t, rec); got != "internal_error" {

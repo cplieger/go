@@ -29,13 +29,13 @@ func TestTheExpectedAccountCheck(t *testing.T) {
 	}{
 		"a session's write without one":            {nil, "settings.save", []string{hNoExp, "1"}, true, driveHint},
 		"a session's Keyed write without one":      {nil, "jobs.start", []string{hNoExp, "1"}, true, driveHint},
-		"a session's read without one":             {nil, "jobs.get", []string{hNoExp, "1"}, false, ""},
+		"a session's read without one":             {nil, "jobs.list", []string{hNoExp, "1"}, false, ""},
 		"a session's write naming its hint":        {nil, "settings.save", nil, false, ""},
 		"a session's write naming another":         {nil, "settings.save", []string{"Account-Expect", other}, true, driveHint},
-		"a session's read naming another":          {nil, "jobs.get", []string{"Account-Expect", other}, true, driveHint},
-		"a session's read naming signed out":       {nil, "jobs.get", []string{"Account-Expect", `""`}, true, driveHint},
-		"an unquoted value":                        {nil, "jobs.get", []string{"Account-Expect", driveHint}, true, driveHint},
-		"two field lines":                          {nil, "jobs.get", []string{"Account-Expect", `"` + driveHint + `"`, "Account-Expect", `"` + driveHint + `"`}, true, driveHint},
+		"a session's read naming another":          {nil, "jobs.list", []string{"Account-Expect", other}, true, driveHint},
+		"a session's read naming signed out":       {nil, "jobs.list", []string{"Account-Expect", `""`}, true, driveHint},
+		"an unquoted value":                        {nil, "jobs.list", []string{"Account-Expect", driveHint}, true, driveHint},
+		"two field lines":                          {nil, "jobs.list", []string{"Account-Expect", `"` + driveHint + `"`, "Account-Expect", `"` + driveHint + `"`}, true, driveHint},
 		"a Public write without one":               {public, "settings.save", []string{hNoExp, "1"}, false, ""},
 		"a Public write naming signed out":         {public, "settings.save", []string{"Account-Expect", `""`}, false, ""},
 		"a Public write naming an account":         {public, "settings.save", []string{"Account-Expect", other}, false, ""},
@@ -72,7 +72,7 @@ func TestDeriveRefusesAccountExpectAsADeclaredHeader(t *testing.T) {
 		Expect sessionToken `header:"Account-Expect"`
 	}
 	tb := fixtureTable(t)
-	row(tb, "jobs.get").Headers = reflect.TypeFor[expectHeaders]()
+	row(tb, "jobs.list").Headers = reflect.TypeFor[expectHeaders]()
 	_, err := httpwire.Derive(described(tb), guardCodes)
 	if err == nil || !strings.Contains(err.Error(), `Headers field "Account-Expect" names a header httpwire or the platform owns`) {
 		t.Errorf("Derive = %v, want a refusal naming Account-Expect as owned", err)

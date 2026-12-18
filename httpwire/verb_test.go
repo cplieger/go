@@ -34,15 +34,31 @@ func TestReservedVerbShapes(t *testing.T) {
 		ep   httpwire.Endpoint
 		want string // "" accepts
 	}{
-		"list on a List row":             {"list", listRow, ""},
-		"list on a GET that is not List": {"list", jsonGet, `verb "list" is reserved for a GET row with List set`},
-		"get on a JSON GET":              {"get", jsonGet, ""},
-		"get on a Raw GET":               {"get", httpwire.Endpoint{Method: http.MethodGet, Kind: httpwire.Raw, ContentTypes: []string{"text/csv"}}, ""},
-		"get on a List row":              {"get", listRow, `verb "get" is reserved for a JSON or Raw GET row that is not a List`},
-		"get on a POST":                  {"get", post, `verb "get" is reserved`},
-		"get on a Stream row":            {"get", stream, `verb "get" is reserved`},
-		"create answering 201":           {"create", created, ""},
-		"create answering 200":           {"create", post, `verb "create" is reserved for a JSON POST row whose one success is 201`},
+		"list on a List row":                      {"list", listRow, ""},
+		"list on a GET that is not List":          {"list", jsonGet, `verb "list" is reserved for a GET row with List set`},
+		"get on a JSON GET":                       {"get", jsonGet, ""},
+		"get on a Raw GET":                        {"get", httpwire.Endpoint{Method: http.MethodGet, Kind: httpwire.Raw, ContentTypes: []string{"text/csv"}}, ""},
+		"get on a List row":                       {"get", listRow, `verb "get" is reserved for a JSON or Raw GET row that answers one resource, neither a List nor a JSON array`},
+		"get answering a slice":                   {"get", with(jsonGet, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[[]job]() }), `verb "get" is reserved for a JSON or Raw GET row that answers one resource, neither a List nor a JSON array`},
+		"get answering a named slice":             {"get", with(jsonGet, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[jobList]() }), `verb "get" is reserved`},
+		"get answering an array":                  {"get", with(jsonGet, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[[2]job]() }), `verb "get" is reserved`},
+		"get answering bytes":                     {"get", with(jsonGet, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[[]byte]() }), ""},
+		"get answering a slice with MarshalText":  {"get", with(jsonGet, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[jobTags]() }), ""},
+		"get answering a pointer to such a slice": {"get", with(jsonGet, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[*jobTags]() }), ""},
+		"get answering a pointer to a slice":      {"get", with(jsonGet, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[*[]job]() }), `verb "get" is reserved`},
+		"get answering a pointer to an array":     {"get", with(jsonGet, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[*[2]job]() }), `verb "get" is reserved`},
+		"get answering a Null slice":              {"get", with(jsonGet, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[httpwire.Null[[]job]]() }), `verb "get" is reserved`},
+		"get answering Null bytes":                {"get", with(jsonGet, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[httpwire.Null[[]byte]]() }), ""},
+		"get answering bytes with MarshalText":    {"get", with(jsonGet, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[[]octet]() }), `verb "get" is reserved`},
+		"get with a slice in an extra success": {"get", with(jsonGet, func(e *httpwire.Endpoint) {
+			e.Response, e.Status = nil, http.StatusNoContent
+			e.Successes = []httpwire.Success{{Status: http.StatusOK, Response: reflect.TypeFor[[]job]()}}
+		}), `verb "get" is reserved`},
+		"a custom verb answering a slice": {"all", with(jsonGet, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[[]job]() }), ""},
+		"get on a POST":                   {"get", post, `verb "get" is reserved`},
+		"get on a Stream row":             {"get", stream, `verb "get" is reserved`},
+		"create answering 201":            {"create", created, ""},
+		"create answering 200":            {"create", post, `verb "create" is reserved for a JSON POST row whose one success is 201`},
 		"create with another success": {"create", with(created, func(e *httpwire.Endpoint) {
 			e.Successes = []httpwire.Success{{Status: http.StatusOK, Response: reflect.TypeFor[job]()}}
 		}), `verb "create" is reserved`},
@@ -73,6 +89,7 @@ func TestReservedVerbShapes(t *testing.T) {
 	// /items.
 	paths := map[string]string{
 		"a custom verb on a GET":               "/items/history",
+		"a custom verb answering a slice":      "/items/all",
 		"a custom verb on a POST":              "/items/stop-now",
 		"a custom verb on a PUT":               "/items/rename",
 		"a custom verb on a DELETE":            "/items/purge",
@@ -97,6 +114,19 @@ func TestReservedVerbShapes(t *testing.T) {
 		})
 	}
 }
+
+type jobList []job
+
+// octet is a byte with its own text form, so a slice of it is a JSON
+// array of strings rather than base64.
+type octet uint8
+
+func (octet) MarshalText() ([]byte, error) { return []byte("o"), nil }
+
+// jobTags is a slice that writes itself as one JSON string.
+type jobTags []string
+
+func (jobTags) MarshalText() ([]byte, error) { return []byte("tags"), nil }
 
 // TestAStartRowsJobRunningIs409 holds a start row's job_running to 409
 // (app-api-layer.md 1.1).
