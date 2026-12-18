@@ -19,12 +19,13 @@ func TestWithDataMode_PublishesTheModeAndReportsItsReach(t *testing.T) {
 	}{
 		{"0600", 0o600, nil},
 		{"0400", 0o400, nil},
-		{"0644", 0o644, &Reach{Kind: ReachFile, Principals: PrincipalModeBits}},
-		{"0604", 0o604, &Reach{Kind: ReachFile, Principals: PrincipalModeBits}},
+		{"0644", 0o644, &Reach{Kind: ReachFile, Principals: PrincipalGroupBits | PrincipalOtherBits}},
+		{"0604", 0o604, &Reach{Kind: ReachFile, Principals: PrincipalOtherBits}},
 	} {
 		for _, form := range writeForms() {
 			t.Run(tc.name+" "+form.name, func(t *testing.T) {
 				withUmask(t, 0o077)
+				withoutLists(t)
 				root, dir := openTestRoot(t)
 				res, err := form.write(t.Context(), root, dir, "data.json", []byte("{}"), WithDataMode(tc.mode))
 				if err != nil {
@@ -132,13 +133,14 @@ func TestWithDataMode_PublishesAChmodEPERM(t *testing.T) {
 		failAt int
 		want   *Reach
 	}{
-		{"at create", 1, &Reach{Kind: ReachFile, Principals: PrincipalModeBits}},
-		{"before the rename", 2, &Reach{Kind: ReachUnproven, Principals: PrincipalModeBits}},
+		{"at create", 1, &Reach{Kind: ReachFile, Principals: PrincipalGroupBits | PrincipalOtherBits}},
+		{"before the rename", 2, &Reach{Kind: ReachUnproven, Principals: PrincipalGroupBits | PrincipalOtherBits}},
 	} {
 		for _, form := range writeForms() {
 			t.Run(tc.name+" "+form.name, func(t *testing.T) {
 				withUmask(t, 0o022)
 				failChmodAt(t, tc.failAt, syscall.EPERM)
+				withoutLists(t)
 				root, dir := openTestRoot(t)
 				res, err := form.write(t.Context(), root, dir, "data", []byte("payload"), WithDataMode(0o644))
 				if err != nil {

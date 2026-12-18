@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"sync"
 	"time"
 )
 
@@ -68,6 +69,8 @@ func rootLeaseTarget(root *os.Root, name string) (leaseTarget, error) {
 type Lease struct {
 	f      *os.File
 	target leaseTarget
+	// mu holds Reach's whole sample against Close.
+	mu sync.Mutex
 }
 
 // AcquireLease takes an exclusive lease on the lock file at the absolute
@@ -218,7 +221,22 @@ func tryLease(t leaseTarget, shared bool) (*Lease, error) {
 // and so does the *os.Root an InRoot form took it through. A second Close
 // returns an error matching fs.ErrClosed.
 func (l *Lease) Close() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	return nameOSErr(l.target.name, "close the lease", l.f.Close())
+}
+
+// Reach reports who besides the owner can reach the locked file now, judged
+// at each call on the lease's descriptor as CheckDataFile judges a file, so a
+// change since the take shows and another owner is ErrNotOwned. It answers for
+// the locked file, not its name (Covers). A Close waits for a Reach in
+// progress; after Close it returns an error matching fs.ErrClosed. Its cause
+// holds no path, since the descriptor's name can be a temp the lease staged.
+func (l *Lease) Reach() (*Reach, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	reach, err := checkDataFile(l.f, l.target.name)
+	return reach, descriptorErr(l.target.name, "check the locked file", err)
 }
 
 // Covers reports whether the lock file this lease locked is still the one at

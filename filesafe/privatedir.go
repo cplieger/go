@@ -121,13 +121,14 @@ func CheckPrivateDir(dir string) error {
 // CheckPrivateDirInRoot is CheckPrivateDir for name inside root, where "."
 // checks root's own directory as it is now. A symlink at name is refused, an
 // in-root symlinked ancestor resolves, and a name whose identity changes
-// during the check is ErrRaced. A relative, NUL-free name is required
-// (ErrEmptyPath, ErrUnsafePath) and a nil root returns ErrUnsafePath.
+// during the check is ErrRaced. A relative, NUL-free name that stays inside
+// root is required (ErrEmptyPath, ErrUnsafePath) and a nil root returns
+// ErrUnsafePath.
 func CheckPrivateDirInRoot(root *os.Root, name string) error {
 	if root == nil {
 		return fmt.Errorf("%w: nil root", ErrUnsafePath)
 	}
-	clean, err := validateRootName(name)
+	clean, err := validateRootDirName(name)
 	if err != nil {
 		return err
 	}
@@ -165,5 +166,39 @@ func EnsureDataDir(dir string) (*Reach, error) {
 		return nil, err
 	}
 	reach, err := ensureDataDir(clean)
+	return reach, nameOSErr(clean, "ensure the data directory", err)
+}
+
+// CheckDataDirInRoot is CheckDataDir for name inside root, where "." judges
+// root's own directory as it is now. Names resolve as in
+// CheckPrivateDirInRoot, its arguments are refused as there, and errors name
+// name, relative to root.
+func CheckDataDirInRoot(root *os.Root, name string) (*Reach, error) {
+	if root == nil {
+		return nil, fmt.Errorf("%w: nil root", ErrUnsafePath)
+	}
+	clean, err := validateRootDirName(name)
+	if err != nil {
+		return nil, err
+	}
+	reach, err := checkDataDirInRoot(root, clean)
+	return reach, nameOSErr(clean, "check the data directory", err)
+}
+
+// EnsureDataDirInRoot is EnsureDataDir for name inside root: it creates the
+// leaf, opens it and fsyncs the parent, found or created, through one handle
+// on name's resolved parent, so an unreadable parent is fs.ErrPermission
+// before any create, and ErrParentNotSynced names that parent, relative to
+// root. "." judges root's own directory with no create, chmod or sync. Names
+// and arguments are CheckDataDirInRoot's.
+func EnsureDataDirInRoot(root *os.Root, name string) (*Reach, error) {
+	if root == nil {
+		return nil, fmt.Errorf("%w: nil root", ErrUnsafePath)
+	}
+	clean, err := validateRootDirName(name)
+	if err != nil {
+		return nil, err
+	}
+	reach, err := ensureDataDirInRoot(root, clean)
 	return reach, nameOSErr(clean, "ensure the data directory", err)
 }

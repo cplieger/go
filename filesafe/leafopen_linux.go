@@ -8,12 +8,15 @@ import (
 	"syscall"
 )
 
-// oPathDirectory names a directory for openat(2) alone, granting no access to
-// the directory itself, so a parent whose mode permits search but not read
-// still yields a usable descriptor. Package syscall does not export O_PATH on
+// oPath names an entry for fstat(2) and openat(2) alone, granting no access to
+// the entry itself, so a parent whose mode permits search but not read still
+// yields a usable descriptor. Package syscall does not export O_PATH on
 // linux/386, linux/amd64 or linux/arm (syscall/exec_linux_test.go names the
 // first two); the value is the same on every Linux architecture.
-const oPathDirectory = 0x200000 | syscall.O_DIRECTORY
+const (
+	oPath          = 0x200000
+	oPathDirectory = oPath | syscall.O_DIRECTORY
+)
 
 // openatLeaf is the openat(2) every leaf open goes through, a package var so a
 // test can drive openLeafAt's EINTR retry.
@@ -65,15 +68,6 @@ func openLeafAt(dir *os.File, base, display string, flag int) (*os.File, error) 
 		return nil, &fs.PathError{Op: "openat", Path: base, Err: openErr}
 	}
 	return os.NewFile(uintptr(fd), display), nil
-}
-
-// leafPathErr renames a leaf open's *fs.PathError from the base openat(2) saw
-// to the whole name the caller gave.
-func leafPathErr(err error, clean string) error {
-	if pErr, ok := errors.AsType[*fs.PathError](err); ok {
-		return &fs.PathError{Op: pErr.Op, Path: clean, Err: pErr.Err}
-	}
-	return err
 }
 
 // leafOpenInRootErr reports whether this platform can open a leaf inside a

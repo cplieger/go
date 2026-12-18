@@ -13,6 +13,10 @@ func checkDataFile(_ *os.File, name string) (*Reach, error) {
 	return nil, &NameError{name: new(name), Class: ErrModeUnsupported, Detail: "CheckDataFile"}
 }
 
+func probeReach(_ *os.File, name string) (*Reach, error) {
+	return nil, &NameError{name: new(name), Class: ErrModeUnsupported, Detail: "ReachOf"}
+}
+
 // stagedReach is unreachable: a write refuses WithDataMode on Windows before
 // it stages anything.
 func stagedReach(*os.File, bool) (*Reach, error) {

@@ -81,7 +81,7 @@ func TestDataForms_ReportAReachTheyCannotShowAsUnproven(t *testing.T) {
 		"a CIFS filesystem":       {read: serveMany(nil), magic: cifsMagic},
 		"an SMB2 filesystem":      {read: serveMany(nil), magic: smb2Magic},
 		"no filesystem answer":    {read: serveMany(nil), fsErr: syscall.ENOSYS},
-		"a mode that shows reach": {read: func(int, string, []byte) (int, error) { return 0, syscall.EIO }, mode: PrincipalModeBits},
+		"a mode that shows reach": {read: func(int, string, []byte) (int, error) { return 0, syscall.EIO }, mode: PrincipalGroupBits},
 	}
 	for name, tc := range tests {
 		perm := os.FileMode(0o700)

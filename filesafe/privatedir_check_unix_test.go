@@ -34,13 +34,13 @@ func assertNotExist(t *testing.T, path string) {
 func TestCheckPrivateDir_AcceptsAPrivateDirectory(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "priv")
 	mkdirExact(t, dir, 0o700)
-	synced := recordFsyncDir(t)
+	synced := stubSyncDirFile(t, nil)
 
 	if err := CheckPrivateDir(dir); err != nil {
 		t.Errorf("CheckPrivateDir = %v, want nil", err)
 	}
 	if got := synced(); len(got) != 0 {
-		t.Errorf("synced dirs = %q, want none", got)
+		t.Errorf("synced %d dirs, want none", len(got))
 	}
 }
 
@@ -78,7 +78,7 @@ func TestCheckPrivateDir_RefusesWhatIsNotAPrivateDirectory(t *testing.T) {
 	t.Run("group-readable directory", func(t *testing.T) {
 		dir := filepath.Join(t.TempDir(), "wide")
 		mkdirExact(t, dir, 0o750)
-		synced := recordFsyncDir(t)
+		synced := stubSyncDirFile(t, nil)
 		if err := CheckPrivateDir(dir); !errors.Is(err, ErrModeTooOpen) {
 			t.Errorf("CheckPrivateDir(0750) = %v, want ErrModeTooOpen", err)
 		}
@@ -86,7 +86,7 @@ func TestCheckPrivateDir_RefusesWhatIsNotAPrivateDirectory(t *testing.T) {
 			t.Errorf("mode after check = %#o, want 0750 unchanged", got)
 		}
 		if got := synced(); len(got) != 0 {
-			t.Errorf("synced dirs = %q, want none", got)
+			t.Errorf("synced %d dirs, want none", len(got))
 		}
 	})
 	t.Run("foreign owner", func(t *testing.T) {
@@ -120,12 +120,12 @@ func TestCheckPrivateDir_RejectsBadPaths(t *testing.T) {
 func TestCheckPrivateDirInRoot_AcceptsAPrivateDirectory(t *testing.T) {
 	t.Run("the root itself", func(t *testing.T) {
 		root, _ := openPrivateTestRoot(t)
-		synced := recordFsyncDir(t)
+		synced := stubSyncDirFile(t, nil)
 		if err := CheckPrivateDirInRoot(root, "."); err != nil {
 			t.Errorf("CheckPrivateDirInRoot(.) = %v, want nil", err)
 		}
 		if got := synced(); len(got) != 0 {
-			t.Errorf("synced dirs = %q, want none", got)
+			t.Errorf("synced %d dirs, want none", len(got))
 		}
 	})
 	t.Run("a named subdirectory", func(t *testing.T) {

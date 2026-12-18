@@ -299,8 +299,9 @@ func TestCheckPrivateDirInRoot_RefusesAClosedForeignDirAsNotOwned(t *testing.T) 
 
 // The child opens a root over each directory while nobody owns it, and the
 // parent then hands both to root: at 0700 nothing inside can be looked up,
-// and at 0711 nothing can be listed.
-func TestCheckPrivateDirInRoot_RefusesItsOwnDirectoryOnceAnotherUidOwnsIt(t *testing.T) {
+// and at 0711 nothing can be listed. Every rooted directory form judges "."
+// alike.
+func TestRootedDirForms_RefuseTheirOwnDirectoryOnceAnotherUidOwnsIt(t *testing.T) {
 	setup := func(t *testing.T, base string) {
 		for _, name := range []string{"mine", "mine-711"} {
 			dir := filepath.Join(base, name)
@@ -327,8 +328,10 @@ func TestCheckPrivateDirInRoot_RefusesItsOwnDirectoryOnceAnotherUidOwnsIt(t *tes
 	if base == "" {
 		// Unprivileged, no root this process can open can be taken from it,
 		// so this pins only the verdict on an open root another uid owns.
-		if err := CheckPrivateDirInRoot(openRootAt(t, "/"), "."); !errors.Is(err, ErrNotOwned) {
-			t.Errorf("CheckPrivateDirInRoot(/, .) = %v, want ErrNotOwned", err)
+		for _, form := range rootedDirForms {
+			if err := form.call(openRootAt(t, "/"), "."); !errors.Is(err, ErrNotOwned) {
+				t.Errorf("%s(/, .) = %v, want ErrNotOwned", form.name, err)
+			}
 		}
 		return
 	}
@@ -339,13 +342,14 @@ func TestCheckPrivateDirInRoot_RefusesItsOwnDirectoryOnceAnotherUidOwnsIt(t *tes
 			t.Fatalf("CheckPrivateDirInRoot(%s, .) while nobody owns it = %v, want nil", name, err)
 		}
 	}
-	// A refused lookup is named by the root's path; at 0711 the lookup
-	// passes and the open of "." is what is refused.
-	wantName := map[string]string{"mine": filepath.Join(base, "mine"), "mine-711": "."}
 	awaitParent(t)
-	for name, root := range roots {
-		t.Run(name, func(t *testing.T) {
-			assertNotOwnedAtOpen(t, "CheckPrivateDirInRoot("+name+", .)", CheckPrivateDirInRoot(root, "."), wantName[name])
+	for _, form := range rootedDirForms {
+		t.Run(form.name, func(t *testing.T) {
+			// With no search left, root's own handle cannot be looked up, so
+			// the open's refusal stands alone; at 0711 the lookup passes and
+			// the open of "." is what is refused.
+			assertPlainPermission(t, form.name+"(mine, .)", form.call(roots["mine"], "."))
+			assertNotOwnedAtOpen(t, form.name+"(mine-711, .)", form.call(roots["mine-711"], "."), ".")
 		})
 	}
 }
@@ -430,10 +434,9 @@ func TestPrivateDir_AnswersAPermissionErrorForAClosedDirItOwns(t *testing.T) {
 	})
 }
 
-// For "." on a root closed to the caller, the owner is that of the directory
-// the root's path names now, so a path repointed at another uid's directory
-// is labelled from that directory.
-func TestCheckPrivateDirInRoot_ReadsAClosedRootsOwnerFromItsPath(t *testing.T) {
+// "." on a root closed to the caller is judged from root's own handle, so a
+// path repointed at another uid's directory changes nothing.
+func TestRootedDirForms_JudgeAClosedRootFromItsOwnHandle(t *testing.T) {
 	base, ok := asNobody(t, ownWorkspace, nil)
 	if !ok {
 		return
@@ -442,11 +445,13 @@ func TestCheckPrivateDirInRoot_ReadsAClosedRootsOwnerFromItsPath(t *testing.T) {
 	root, link := linkedRoot(t, dir)
 	closeDir(t, dir)
 	repoint(t, link, rootOwnedDir(base))
-	assertNotOwnedAtOpen(t, "CheckPrivateDirInRoot("+link+", .)", CheckPrivateDirInRoot(root, "."), link)
+	for _, form := range rootedDirForms {
+		assertPlainPermission(t, form.name+"("+link+", .)", form.call(root, "."))
+	}
 }
 
 // A refused open is classified from a lookup taken after it, not from the
-// Lstat before it, so what changed in between names the refusal.
+// lstat before it, so an owner change in between names the refusal.
 func TestCheckPrivateDirInRoot_ClassifiesARefusedOpenByALookupAfterIt(t *testing.T) {
 	setup := func(t *testing.T, base string) {
 		ownWorkspace(t, base)
@@ -465,26 +470,14 @@ func TestCheckPrivateDirInRoot_ClassifiesARefusedOpenByALookupAfterIt(t *testing
 	if !ok {
 		return
 	}
-	own := ownDir(t, base)
-
-	t.Run("its own directory closed and its path repointed", func(t *testing.T) {
-		dir := filepath.Join(own, "mine")
-		root, link := linkedRoot(t, dir)
-		withPinOpenHook(t, func(string) {
-			closeDir(t, dir)
-			repoint(t, link, rootOwnedDir(base))
-		})
-		assertNotOwnedAtOpen(t, "CheckPrivateDirInRoot("+link+", .)", CheckPrivateDirInRoot(root, "."), link)
-	})
 	if base == "" {
 		// Unprivileged, no directory can be handed to another uid.
 		return
 	}
-	t.Run("a child another uid took over", func(t *testing.T) {
-		root := openRootAt(t, own)
-		withPinOpenHook(t, func(string) { awaitParent(t) })
-		assertNotOwnedAtOpen(t, "CheckPrivateDirInRoot("+own+", turned)", CheckPrivateDirInRoot(root, "turned"), "turned")
-	})
+	own := ownDir(t, base)
+	root := openRootAt(t, own)
+	withPinOpenHook(t, func(string) { awaitParent(t) })
+	assertNotOwnedAtOpen(t, "CheckPrivateDirInRoot("+own+", turned)", CheckPrivateDirInRoot(root, "turned"), "turned")
 }
 
 // A refused open of a name swapped since its Lstat is ErrRaced, the refusal a

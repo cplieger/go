@@ -130,19 +130,29 @@ func nameStoppedResolving(err error) bool {
 	return ok && (errno == syscall.ENOTDIR || errno == syscall.ELOOP)
 }
 
-// racedOpen classifies an open of name that failed after an Lstat of it
-// proved a directory or a regular file and no symlink. ENOTDIR (a directory
-// is opened through name/.), ELOOP, ENXIO and os.Root's own errors mean the
-// name changed. Any other failure is a race when name, looked up again, is not
-// the file the Lstat saw, or is present after an open that found nothing. That
-// covers EOPNOTSUPP, a socket's answer off Linux that a FUSE filesystem can
-// also give for an unchanged file. A race is ErrRaced, which a retry can cure;
-// a closed root, a name now gone and every other failure come back as they are.
-func racedOpen(root *os.Root, name string, before os.FileInfo, err error) error {
+// rootOwnRefusal reports a failure that holds no errno and is not a closed
+// root: os.Root's own refusal of a name it was resolving.
+func rootOwnRefusal(err error) bool {
 	_, isErrno := errors.AsType[syscall.Errno](err)
-	changed := nameChangedUnderOpen(err) || !isErrno && !errors.Is(err, os.ErrClosed)
+	return !isErrno && !errors.Is(err, os.ErrClosed)
+}
+
+func racedOpen(root *os.Root, name string, before os.FileInfo, err error) error {
+	return racedLookup(func() (os.FileInfo, error) { return root.Lstat(name) }, name, before, err)
+}
+
+// racedLookup classifies an open of name that failed after an Lstat proved a
+// directory or a regular file and no symlink, looking name up again by lookup.
+// ENOTDIR (a directory is opened through name/.), ELOOP, ENXIO and os.Root's
+// own errors mean the name changed. Any other failure is a race when name is
+// now not the file the Lstat saw, or is present after an open that found
+// nothing: EOPNOTSUPP is a socket's answer off Linux and a FUSE filesystem's
+// for an unchanged file. A race is ErrRaced, which a retry can cure; a closed
+// root, a name now gone and every other failure come back as they are.
+func racedLookup(lookup func() (os.FileInfo, error), name string, before os.FileInfo, err error) error {
+	changed := nameChangedUnderOpen(err) || rootOwnRefusal(err)
 	if !changed {
-		now, lErr := root.Lstat(name)
+		now, lErr := lookup()
 		switch {
 		case lErr != nil:
 			// Gone or unstatable now: the open's own error is the answer.

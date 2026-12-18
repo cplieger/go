@@ -23,12 +23,15 @@ This page maps each job to the filesafe call that does it and lists every option
 | Prove a key file you opened is owner-only, by mode and access-control list (not on Windows) | `CheckPrivateFile` |
 | Check a data directory and report who else can reach it, never refusing for that (not on Windows) | `CheckDataDir` |
 | Create a data directory if absent and report its reach (not on Windows) | `EnsureDataDir` |
+| Check or create a data directory inside an `os.Root` you hold and report its reach (not on Windows) | `CheckDataDirInRoot`, `EnsureDataDirInRoot` |
 | Check a data file you opened and report its reach (not on Windows) | `CheckDataFile` |
+| Report who besides its owner can reach a file or folder you hold open, whoever owns it, refusing for neither (not on Windows) | `ReachOf` |
 | Refuse a directory another user could modify or redirect, ancestors and symlinks included (Linux only) | `Trust.CheckCustody` |
 | Refuse a file or directory another user could modify (Linux only) | `Trust.CheckCustodyEntry` |
-| Let one process at a time work on a file (not on Windows) | `AcquireLease`, or `TryLease` to give up at once |
-| Let many readers in while no writer holds the file (not on Windows) | `AcquireSharedLease`, or `TrySharedLease` to give up at once |
+| Let one process at a time work on a file (not on Windows, Solaris or AIX) | `AcquireLease`, or `TryLease` to give up at once |
+| Let many readers in while no writer holds the file (not on Windows, Solaris or AIX) | `AcquireSharedLease`, or `TrySharedLease` to give up at once |
 | Hold any of those four on a directory you pinned with `os.OpenRoot` (Linux only) | `AcquireLeaseInRoot`, `TryLeaseInRoot`, `AcquireSharedLeaseInRoot`, `TrySharedLeaseInRoot` |
+| Report who besides its owner can reach the lock file a lease holds, read again at each call (not on Windows, Solaris or AIX) | `Lease.Reach` |
 | Check that a directory takes writes before relying on it | `ProbeWritable`, `ProbeWritableInRoot` |
 | Reclaim temp files left by a crash | `CleanupStaleTemps`, `CleanupStaleTempsInRoot` |
 | Flush a directory you filled through another library, so its new names survive a crash | `SyncDir`, or `SyncDirInRoot` inside a tree |

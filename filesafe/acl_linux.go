@@ -322,10 +322,11 @@ func getxattrAll(read xattrRead, dialect *aclDialect) ([]byte, error) {
 	return buf[:n], nil
 }
 
-// writersOf returns every principal other than the owner that can modify
-// path. With no list, or under NFSv4, the mode's group and other write bits
-// grant too. Under POSIX.1e they are the list's mask, not a grant, so the list
-// alone answers: reading them as a grant names a group the list denies.
+// writersOf returns every principal but the owner entry (user::, owner@) that
+// can modify path; a named user is returned whatever uid it names. With no
+// list, or under NFSv4, the mode's group and other write bits grant too.
+// Under POSIX.1e the list alone answers: the mode's group field is the list's
+// mask, not a grant, and reading it as one names a group the list denies.
 func writersOf(path string, fi os.FileInfo, stat *syscall.Stat_t) ([]principal, error) {
 	dialect, blob, err := readACLPath(path)
 	if err != nil {
@@ -371,32 +372,34 @@ func controllersOf(path string, stat *syscall.Stat_t) ([]principal, error) {
 	return parseDialect(dialect, blob, stat, wantControl)
 }
 
+const readsLists = true
+
 // fileACLReach returns the classes of principal the list on f's object grants
-// more than the trivial metadata reads to, leaving out the owner and a named
-// user equal to euid. It reads no mode bits; a list it cannot read or decode
-// is an error wrapping errACLUnreadable.
-func fileACLReach(f *os.File, fi os.FileInfo, euid int) (PrincipalClass, error) {
+// more than the trivial metadata reads to, leaving out the owner entry and a
+// named user equal to owner, and whether it decoded a list. It reads no mode
+// bits; a list it cannot read or decode is an error wrapping errACLUnreadable.
+func fileACLReach(f *os.File, fi os.FileInfo, owner int) (PrincipalClass, bool, error) {
 	stat, ok := fi.Sys().(*syscall.Stat_t)
 	if !ok {
-		return 0, fmt.Errorf("%w: the filesystem reported no ownership information", errACLUnreadable)
+		return 0, false, fmt.Errorf("%w: the filesystem reported no ownership information", errACLUnreadable)
 	}
 	dialect, blob, err := readACLFile(f)
 	if err != nil || dialect == nil {
-		return 0, err
+		return 0, false, err
 	}
 	ps, err := parseDialect(dialect, blob, stat, wantReach)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
-	return reachClasses(ps, euid), nil
+	return reachClasses(ps, owner), true, nil
 }
 
 // reachClasses folds ps into a PrincipalClass, leaving out a named user equal
-// to euid, who is the owner by another name.
-func reachClasses(ps []principal, euid int) PrincipalClass {
+// to owner, who is the owner by another name.
+func reachClasses(ps []principal, owner int) PrincipalClass {
 	var c PrincipalClass
 	for _, p := range ps {
-		if p.kind == principalUser && p.id == euid {
+		if p.kind == principalUser && p.id == owner {
 			continue
 		}
 		c |= p.class()
@@ -404,9 +407,9 @@ func reachClasses(ps []principal, euid int) PrincipalClass {
 	return c
 }
 
-// parsePOSIXACL returns the principals other than the owner that a POSIX.1e
-// access list grants any bit of want.posix to. The mask caps named users and
-// groups and the owning group; it does not cap other.
+// parsePOSIXACL returns the principals but user:: that a POSIX.1e access list
+// grants any bit of want.posix to. The mask caps named users and groups and
+// the owning group; it does not cap other.
 func parsePOSIXACL(blob []byte, stat *syscall.Stat_t, want aclWant) ([]principal, error) {
 	entries, err := decodePOSIXACL(blob)
 	if err != nil {

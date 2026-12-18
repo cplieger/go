@@ -4,6 +4,7 @@ package filesafe
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,6 +17,14 @@ import (
 // msgPrivateDirRepaired is the line EnsurePrivateDir logs after repairing a
 // created directory's mode.
 const msgPrivateDirRepaired = "filesafe: created directory did not keep the requested mode; repaired"
+
+// strangerUID is another user's uid, never the effective uid of the run.
+var strangerUID = func() uint32 {
+	if os.Geteuid() == 4242 {
+		return 4243
+	}
+	return 4242
+}()
 
 // stubFsyncRootDir replaces the package fsyncRootDir seam with one that
 // returns err, restoring the original on test end. Every write entry point
@@ -88,36 +97,54 @@ func stubSyncDirFile(t *testing.T, err error) func() []os.FileInfo {
 	}
 }
 
-// stubFsyncDir replaces the package fsyncDir seam with fn, restoring the
-// original on test end. Callers must not use t.Parallel: package state.
-func stubFsyncDir(t *testing.T, fn func(dir string) error) {
+// sameDirs reports whether got holds exactly the directories at paths, in
+// order.
+func sameDirs(t *testing.T, got []os.FileInfo, paths ...string) bool {
 	t.Helper()
-	orig := fsyncDir
-	t.Cleanup(func() { fsyncDir = orig })
-	fsyncDir = fn
+	if len(got) != len(paths) {
+		return false
+	}
+	for i, p := range paths {
+		fi, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !os.SameFile(fi, got[i]) {
+			return false
+		}
+	}
+	return true
 }
 
-// recordFsyncDir replaces the package fsyncDir seam with one that records
-// every dir it is asked to sync and then runs the original, restoring it on
-// test end. Returns a function reporting the recorded dirs in call order.
-// Callers must not use t.Parallel: package state.
-func recordFsyncDir(t *testing.T) func() []string {
+// assertOnlyPath fails t unless every *fs.PathError and *os.LinkError in
+// err's whole unwrap tree names name: the first one errors.As finds can carry
+// the caller's name while a later one keeps another spelling.
+func assertOnlyPath(t *testing.T, call string, err error, name string) {
 	t.Helper()
-	orig := fsyncDir
-	t.Cleanup(func() { fsyncDir = orig })
-	var mu sync.Mutex
-	var seen []string
-	fsyncDir = func(dir string) error {
-		mu.Lock()
-		seen = append(seen, dir)
-		mu.Unlock()
-		return orig(dir)
+	var walk func(error)
+	walk = func(e error) {
+		switch v := e.(type) {
+		case *fs.PathError:
+			if v != nil && v.Path != name {
+				t.Errorf("%s = %v: a *fs.PathError in its tree names %q, want %q", call, err, v.Path, name)
+			}
+		case *os.LinkError:
+			if v != nil && (v.Old != name || v.New != name) {
+				t.Errorf("%s = %v: an *os.LinkError in its tree names %q and %q, want %q", call, err, v.Old, v.New, name)
+			}
+		}
+		switch u := e.(type) {
+		case interface{ Unwrap() []error }:
+			for _, c := range u.Unwrap() {
+				walk(c)
+			}
+		case interface{ Unwrap() error }:
+			if c := u.Unwrap(); c != nil {
+				walk(c)
+			}
+		}
 	}
-	return func() []string {
-		mu.Lock()
-		defer mu.Unlock()
-		return slices.Clone(seen)
-	}
+	walk(err)
 }
 
 // withUmask sets the process umask for the test's duration and restores it
