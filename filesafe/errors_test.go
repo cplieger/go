@@ -176,17 +176,16 @@ func TestNameOSErr_WrapsATreeHoldingANamedRefusalWhole(t *testing.T) {
 	})
 }
 
-func TestCallerPath_KeepsTheWholeTreeBehindTheCallersName(t *testing.T) {
+func TestCallerPath_KeepsOnlyTheCallersName(t *testing.T) {
 	t.Parallel()
 	pe := &fs.PathError{Op: "open", Path: "d/", Err: syscall.ENOENT}
-	err := callerPath("d", errors.Join(pe, syscall.EXDEV))
-	for _, target := range []error{pe, syscall.EXDEV, fs.ErrNotExist} {
-		if !errors.Is(err, target) {
-			t.Errorf("errors.Is(callerPath(...), %v) = false, want true", target)
-		}
+	err := callerPath("d", pe)
+	if !errors.Is(err, fs.ErrNotExist) || !errors.Is(err, syscall.ENOENT) {
+		t.Errorf("errors.Is(callerPath(...), ENOENT) = false, want true")
 	}
-	got, ok := errors.AsType[*fs.PathError](err)
-	if !ok || got.Path != "d" || got.Op != "open" || !errors.Is(got.Err, syscall.ENOENT) {
-		t.Errorf("errors.As *fs.PathError = %+v, want {Op: open, Path: d, Err: ENOENT}", got)
+	got, ok := err.(*fs.PathError)
+	if !ok || got.Path != "d" || got.Op != "open" || got.Err != syscall.ENOENT { //nolint:errorlint // the copy itself, with its bare errno, is the contract
+		t.Errorf("callerPath = %#v, want &fs.PathError{Op: open, Path: d, Err: ENOENT}", err)
 	}
+	assertOnlyPath(t, "callerPath", err, "d")
 }

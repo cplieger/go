@@ -25,7 +25,7 @@ func pinLeafParent(root *os.Root, clean string, readable bool) (*dirPin, error) 
 	if dir := filepath.Dir(clean); dir != "." {
 		r, err := root.OpenRoot(childDirOpenName(dir))
 		if err != nil {
-			return nil, descriptorErr(clean, "open the parent", err)
+			return nil, derivedErr(clean, "open the parent", err)
 		}
 		p.root, p.owned = r, true
 	}
@@ -35,7 +35,7 @@ func pinLeafParent(root *os.Root, clean string, readable bool) (*dirPin, error) 
 	}
 	if err != nil {
 		p.close()
-		return nil, descriptorErr(clean, "open the parent", err)
+		return nil, derivedErr(clean, "open the parent", err)
 	}
 	p.fi = fi
 	return p, nil

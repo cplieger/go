@@ -417,9 +417,7 @@ func TestWriteFile_MkdirAllRefusalNamesNoPath(t *testing.T) {
 	if !errors.Is(err, syscall.ENOTDIR) {
 		t.Errorf("errors.Is(err, ENOTDIR) = false, want true")
 	}
-	if pe, ok := errors.AsType[*fs.PathError](err); !ok || pe.Path != blocker {
-		t.Errorf("errors.As(err, &pathError) = %v, want one naming %s", pe, blocker)
-	}
+	assertNoPathCause(t, "WriteFile(WithMkdirAll, through a file)", err)
 }
 
 // lookupReason is the errno text an independent failed lookup of path gives,
@@ -476,9 +474,7 @@ func TestPathFree_PendingFileStagingMethods(t *testing.T) {
 			_ = p.File.Close()
 			err = call(p)
 			assertNamedCause(t, "PendingFile."+name+" after its descriptor closed", err, dest, fs.ErrClosed)
-			if _, ok := errors.AsType[*fs.PathError](err); !ok {
-				t.Errorf("PendingFile.%s = %v, want the *fs.PathError in the chain", name, err)
-			}
+			assertNoPathCause(t, "PendingFile."+name, err)
 		})
 	}
 }

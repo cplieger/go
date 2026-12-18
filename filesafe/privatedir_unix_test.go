@@ -383,7 +383,7 @@ func TestEnsurePrivateDir_ARefusedRepairFails(t *testing.T) {
 	mkdirExact(t, dir, 0o750)
 	orig := enforceMode
 	t.Cleanup(func() { enforceMode = orig })
-	enforceMode = func(f *os.File, _ os.FileMode) (os.FileMode, error) {
+	enforceMode = func(f *os.File, _ os.FileMode, _ string) (os.FileMode, error) {
 		return 0, &fs.PathError{Op: "chmod", Path: f.Name(), Err: syscall.EPERM}
 	}
 	if _, err := EnsurePrivateDir(dir, WithRepairOwnedDir(true)); !errors.Is(err, syscall.EPERM) {

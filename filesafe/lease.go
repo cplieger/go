@@ -219,11 +219,12 @@ func tryLease(t leaseTarget, shared bool) (*Lease, error) {
 
 // Close releases the lease by closing its descriptor; the lock file stays,
 // and so does the *os.Root an InRoot form took it through. A second Close
-// returns an error matching fs.ErrClosed.
+// returns an error matching fs.ErrClosed. Its cause holds no path, as
+// Reach's does.
 func (l *Lease) Close() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return nameOSErr(l.target.name, "close the lease", l.f.Close())
+	return derivedErr(l.target.name, "close the lease", l.f.Close())
 }
 
 // Reach reports who besides the owner can reach the locked file now, judged
@@ -236,21 +237,22 @@ func (l *Lease) Reach() (*Reach, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	reach, err := checkDataFile(l.f, l.target.name)
-	return reach, descriptorErr(l.target.name, "check the locked file", err)
+	return reach, derivedErr(l.target.name, "check the locked file", err)
 }
 
 // Covers reports whether the lock file this lease locked is still the one at
 // its name, read through the *os.Root it was taken through when it has one,
 // so a closed root is an error rather than a verdict. It is false when
 // nothing is there or another file is (the file was removed, and perhaps made
-// again); any other stat failure is the error, which is evidence of neither.
+// again); any other stat failure is the error, which is evidence of neither:
+// the descriptor's, whose cause holds no path, as Reach's does, or the name's.
 // True means the stat on the lookup it completed matched, not that the name
 // denoted the locked file throughout the call, so a stronger inference needs
 // stable ancestors or a pinned immediate parent (docs/leases.md).
 func (l *Lease) Covers() (bool, error) {
 	held, err := l.f.Stat()
 	if err != nil {
-		return false, nameOSErr(l.target.name, "stat the locked file", err)
+		return false, derivedErr(l.target.name, "stat the locked file", err)
 	}
 	at, err := l.target.lstat()
 	if errors.Is(err, fs.ErrNotExist) {

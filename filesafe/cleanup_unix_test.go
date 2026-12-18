@@ -211,16 +211,18 @@ func TestCleanupStaleTemps_MissingDirIsNotAnError(t *testing.T) {
 	}
 }
 
-// The directory opens append /. to the name, so each error that reaches a
-// caller is given the caller's own path back.
+// The directory opens append /. to the name, so an error about the
+// directory the caller gave is given the caller's own path back, and one
+// about a parent this package derived reaches no path error at all.
 func TestDirOpenErrors_NameTheCallersPath(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	missing := filepath.Join(dir, "missing")
 	_, err := WriteFile(t.Context(), filepath.Join(missing, "x"), []byte("x"))
-	if pe, ok := errors.AsType[*fs.PathError](err); !ok || pe.Path != missing {
-		t.Errorf("WriteFile(into a missing parent) = %v, want a *fs.PathError naming %s", err, missing)
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("WriteFile(into a missing parent) = %v, want fs.ErrNotExist", err)
 	}
+	assertNoPathCause(t, "WriteFile(into a missing parent)", err)
 	file := filepath.Join(dir, "file")
 	if writeErr := os.WriteFile(file, nil, 0o600); writeErr != nil {
 		t.Fatal(writeErr)

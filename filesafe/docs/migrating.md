@@ -2,6 +2,18 @@
 
 This page lists, newest first, each change of filesafe that asks you to edit your code, and the edits. To find the steps between your pin and the new one, run `git diff filesafe/<your version>..filesafe/<new version> -- filesafe/docs/migrating.md` in a clone of cplieger/go, such as `git diff filesafe/v1.3.0-dev.1..filesafe/v1.3.0-dev.4 -- filesafe/docs/migrating.md`, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## Derived names no longer reach errors.As
+
+An operating-system error about a name filesafe derived from your arguments is now reduced to its errno before filesafe wraps it, so `errors.As` finds no `*fs.PathError` or `*os.LinkError` naming that name. That covers the temp of a write or `PendingFile`, the probe file, a lease's lock file and its staging name, a parent, ancestor or path component filesafe split from your name, a directory entry a walk found, and a descriptor filesafe opened whose name joins the root's. An error about the path you passed, cleaned, keeps its path error. `errors.Is` matches as before, and `FailedName` and the typed errors' `Name()` still give the name ([Durability and errors](durability.md#errors)).
+
+1. Where you read the failing path from a filesafe error with `errors.As` to `*fs.PathError` or `*os.LinkError`, such as a write's `PhaseRename` cause or a walk callback's error, read `FailedName(err)` or the typed error's `Name()` instead, and match the reason with `errors.Is` or `errors.As` to a `syscall.Errno`.
+2. Delete code that strips the path out of such a cause yourself: it now finds none.
+3. Read the destination, not the temp, from a `*NameError` or `*ModeNotStoredError` inside a `*WriteError` or a `ProbeResult.Err`.
+4. Expect a private folder that `EnsurePrivateDir` or `EnsurePrivateDirInRoot` created and could not finish (a failed drop of its inherited list, chmod or `WithOwner` step) to be removed, so the next call creates it again, and a folder it created that another uid owns by the check to fail with `ErrRaced` as well as `ErrNotOwned`.
+5. Expect the reach warning of a `WithMode` write or `PendingFile.Commit` whose rename answered an error, and of a private ensure whose parent sync failed, on that failing call.
+6. Read `ProbeResult.Leaked` and `Name` at `ProbePhaseCreate` too: a probe whose mode setup failed and whose unlink was refused reports the file it left.
+7. Update a log or test matcher that reads `no operating system reason` after a `WriteError`'s phase: a cause that is a filesafe typed error, such as the `*NotOwnedError` of a staging temp another uid owns, now renders its own text.
+
 ## Key forms report reach and never refuse it
 
 Every check and create form now refuses only a wrong file, a symlink, the wrong type, a name outside the root or another owner, and reports who else can reach the right one as a `*Reach`. The owner-only create forms also log a reach that is not nil as one warning through `WithLogger` ([File modes](file-modes.md#key-material-and-data)).

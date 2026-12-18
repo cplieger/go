@@ -202,7 +202,7 @@ func (a leaseAttempt) stat() (os.FileInfo, error) {
 	fi, err := a.dir.Lstat(a.base)
 	switch {
 	case errors.Is(err, syscall.ELOOP):
-		return nil, &NameError{name: new(a.name), Class: ErrSymlinkTarget, cause: holdCause(err)}
+		return nil, &NameError{name: new(a.name), Class: ErrSymlinkTarget, cause: holdCause(a.cause(err))}
 	case err != nil:
 		return nil, a.leafErr(err)
 	case fi.Mode()&os.ModeSymlink != 0:
@@ -267,7 +267,7 @@ func (a leaseAttempt) openRefusal(err error, before os.FileInfo) error {
 		return notRegular(a.name, fi.Mode())
 	}
 	if oerr := ownerErr(fi, a.name, uidOf(os.Geteuid())); oerr != nil {
-		return &NameError{name: new(a.name), Class: oerr, cause: holdCause(err)}
+		return &NameError{name: new(a.name), Class: oerr, cause: holdCause(a.cause(err))}
 	}
 	return a.leafErr(err)
 }
@@ -278,9 +278,9 @@ func (a leaseAttempt) openRefusal(err error, before os.FileInfo) error {
 // waiting form retries instead of stopping on what is evidence of a race.
 func (a leaseAttempt) symlinkRefusal(err error, before os.FileInfo) error {
 	if before.Mode()&os.ModeSymlink != 0 {
-		return &NameError{name: new(a.name), Class: ErrSymlinkTarget, cause: holdCause(err)}
+		return &NameError{name: new(a.name), Class: ErrSymlinkTarget, cause: holdCause(a.cause(err))}
 	}
-	return &NameError{name: new(a.name), Class: ErrSymlinkTarget, cause: holdCause(fmt.Errorf("%w: %w", ErrRaced, err))}
+	return &NameError{name: new(a.name), Class: ErrSymlinkTarget, cause: holdCause(fmt.Errorf("%w: %w", ErrRaced, a.cause(err)))}
 }
 
 // replaced reports ErrRaced when base no longer holds the file the attempt
@@ -292,12 +292,26 @@ func (a leaseAttempt) replaced(before, now os.FileInfo) error {
 	return a.raced("the lock file was replaced", nil)
 }
 
-// leafErr wraps a raw leaf failure with the name the caller gave, so
-// FailedName reports that name rather than the one element openat(2), os.Root
-// or a hard link name in their own path-rendering error, which stays in the
-// chain. nameOSErr decides which errors are already this package's own.
+// leafErr wraps a raw failure on base with the name the caller gave, so
+// FailedName reports that name. base is that name for the absolute-path
+// forms and for a name inside a root with no directory; otherwise it is the
+// name's final element, a spelling this package derived, so the cause is
+// reduced (cause). nameOSErr decides which errors are already this package's
+// own.
 func (a leaseAttempt) leafErr(err error) error {
-	return nameOSErr(a.name, "", err)
+	if a.base == a.name {
+		return nameOSErr(a.name, "", err)
+	}
+	return derivedErr(a.name, "", err)
+}
+
+// cause is a raw failure on base as a refusal holds it: whole when base is
+// the caller's name, reduced when it is a spelling this package derived.
+func (a leaseAttempt) cause(err error) error {
+	if a.base == a.name {
+		return err
+	}
+	return ReduceOSError(err)
 }
 
 // create makes the lock file at a package temp name in the attempt's own
@@ -307,23 +321,24 @@ func (a leaseAttempt) leafErr(err error) error {
 // any lock file's reach is. The bool reports that another creator linked
 // first. The later Link and Remove name that temp again, so a cooperating
 // writer must leave the staging name alone for the whole attempt
-// (docs/leases.md).
+// (docs/leases.md). Every failure names the staging temp, so its cause is
+// reduced.
 func (a leaseAttempt) create() (*os.File, bool, error) {
 	f, tmp, err := a.createTemp()
 	if err != nil {
-		return nil, false, &NameError{name: new(a.name), Detail: "create the lock file", cause: holdCause(err)}
+		return nil, false, derivedErr(a.name, "create the lock file", err)
 	}
 	defer func() { _ = a.dir.Remove(tmp) }()
-	if _, err = setDataMode(f, lockFileMode); err != nil {
+	if _, err = setDataMode(f, lockFileMode, a.name); err != nil {
 		_ = f.Close()
-		return nil, false, a.leafErr(err)
+		return nil, false, err
 	}
 	if err = a.dir.Link(tmp, a.base); err != nil {
 		_ = f.Close()
 		if errors.Is(err, fs.ErrExist) {
 			return nil, true, nil
 		}
-		return nil, false, a.leafErr(err)
+		return nil, false, derivedErr(a.name, "link the lock file", err)
 	}
 	return f, false, nil
 }
@@ -351,7 +366,8 @@ func (a leaseAttempt) createTemp() (*os.File, string, error) {
 func (a leaseAttempt) confirm(f *os.File, before os.FileInfo) (os.FileInfo, error) {
 	fi, err := f.Stat()
 	if err != nil {
-		return nil, a.leafErr(err)
+		// A created lock file's descriptor carries its staging name.
+		return nil, derivedErr(a.name, "", err)
 	}
 	if before != nil && !os.SameFile(before, fi) {
 		return nil, a.raced("the lock file was replaced", nil)
@@ -432,7 +448,7 @@ func (a leaseAttempt) sameAtName(fi os.FileInfo) error {
 
 // raced names a refusal a retry can cure, keeping cause matchable.
 func (a leaseAttempt) raced(what string, cause error) error {
-	return &NameError{name: new(a.name), Class: ErrRaced, Detail: what, cause: holdCause(cause)}
+	return &NameError{name: new(a.name), Class: ErrRaced, Detail: what, cause: holdCause(a.cause(cause))}
 }
 
 // flockNonBlocking takes flock(2) with LOCK_NB, retrying EINTR. A lock held

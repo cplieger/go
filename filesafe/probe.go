@@ -109,10 +109,11 @@ type ProbeResult struct {
 	// Phase is the first phase that failed, or ProbePhaseNone when all passed.
 	Phase ProbePhase
 	// Leaked reports whether the probe file is still on disk. It can be true
-	// only alongside ProbePhaseRemove, or alongside ProbePhaseWrite,
-	// ProbePhaseChmod, ProbePhaseSync or ProbePhaseClose when the follow-up
-	// unlink also failed (that secondary error is logged at Debug, since Err
-	// holds the first and more informative failure).
+	// only alongside ProbePhaseRemove, or alongside ProbePhaseCreate (a mode
+	// option's staging setup failed), ProbePhaseWrite, ProbePhaseChmod,
+	// ProbePhaseSync or ProbePhaseClose when the follow-up unlink also failed
+	// (that secondary error is logged at Debug, since Err holds the first and
+	// more informative failure).
 	Leaked bool
 }
 
@@ -207,9 +208,13 @@ func probeInRoot(root *os.Root, dir string, c *cfg) ProbeResult {
 			return ProbeResult{Dir: filepath.Join(root.Name(), dir), Phase: ProbePhaseMkdir, Err: mkErr}
 		}
 	}
-	f, tmpName, _, err := createTempInRoot(root, dir, destName(root, dir), c)
+	f, tmpName, _, leaked, err := createTempInRoot(root, dir, destName(root, dir), c)
 	if err != nil {
-		return ProbeResult{Dir: filepath.Join(root.Name(), dir), Phase: ProbePhaseCreate, Err: err}
+		res := ProbeResult{Dir: filepath.Join(root.Name(), dir), Phase: ProbePhaseCreate, Err: err}
+		if leaked != "" {
+			res.Name, res.Leaked = filepath.Base(leaked), true
+		}
+		return res
 	}
 	res := ProbeResult{
 		Dir:    filepath.Join(root.Name(), dir),
@@ -225,24 +230,24 @@ func probeInRoot(root *os.Root, dir string, c *cfg) ProbeResult {
 // probeData runs the phases that need the probe file open: the first data
 // write, a mode option's final mode and its reach, and the flush that
 // surfaces a deferred filesystem error. One byte is enough to force an
-// allocation.
+// allocation. Every cause names the probe file, so each is reduced.
 func (r *ProbeResult) probeData(f *os.File, c *cfg) {
 	if _, err := f.Write([]byte{0}); err != nil {
-		r.Phase, r.Err = ProbePhaseWrite, err
+		r.Phase, r.Err = ProbePhaseWrite, ReduceOSError(err)
 		return
 	}
 	if c.modeSet {
-		stored, err := setDataMode(f, c.mode)
+		stored, err := setDataMode(f, c.mode, r.Dir)
 		if err == nil {
 			r.Reach, err = stagedReach(f, stored)
 		}
 		if err != nil {
-			r.Phase, r.Err = ProbePhaseChmod, err
+			r.Phase, r.Err = ProbePhaseChmod, ReduceOSError(err)
 			return
 		}
 	}
 	if err := f.Sync(); err != nil {
-		r.Phase, r.Err = ProbePhaseSync, err
+		r.Phase, r.Err = ProbePhaseSync, ReduceOSError(err)
 	}
 }
 
@@ -262,11 +267,12 @@ func (r *ProbeResult) tearDown(root *os.Root, f *os.File, tmpName string, c *cfg
 	r.recordTeardown(ProbePhaseRemove, rmErr, c)
 }
 
-// recordTeardown adopts a teardown failure as the reported outcome only when
-// nothing has failed yet; a later one goes to Debug.
+// recordTeardown adopts a teardown failure, reduced since it names the probe
+// file, as the reported outcome only when nothing has failed yet; a later one
+// goes to Debug.
 func (r *ProbeResult) recordTeardown(phase ProbePhase, err error, c *cfg) {
 	if r.OK() {
-		r.Phase, r.Err = phase, err
+		r.Phase, r.Err = phase, ReduceOSError(err)
 		return
 	}
 	c.logger.Debug("filesafe: writability probe teardown failed",

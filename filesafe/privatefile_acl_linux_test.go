@@ -334,6 +334,36 @@ func TestPrivateCreate_FailsWhenTheDropFails(t *testing.T) {
 			t.Errorf("EnsurePrivateDir = %v, want EIO", err)
 		}
 	})
+	// The folder the failed start created is removed, so the next start
+	// creates it again rather than finding it with its lists unseen.
+	for name, ensure := range map[string]func(t *testing.T, dir string) (PrivateDirResult, error){
+		"EnsurePrivateDir, two starts": func(_ *testing.T, dir string) (PrivateDirResult, error) {
+			return EnsurePrivateDir(filepath.Join(dir, "keys"))
+		},
+		"EnsurePrivateDirInRoot, two starts": func(t *testing.T, dir string) (PrivateDirResult, error) {
+			root, err := os.OpenRoot(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = root.Close() }()
+			return EnsurePrivateDirInRoot(root, "keys")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Run("first", func(t *testing.T) {
+				failSet(t)
+				if _, err := ensure(t, dir); !errors.Is(err, syscall.EIO) {
+					t.Fatalf("first start = %v, want EIO", err)
+				}
+				assertNotExist(t, filepath.Join(dir, "keys"))
+			})
+			res, err := ensure(t, dir)
+			if err != nil || !res.Created {
+				t.Errorf("second start = (%+v, %v), want the folder created again", res, err)
+			}
+		})
+	}
 	t.Run("WriteFile under WithMode", func(t *testing.T) {
 		failSet(t)
 		dir := t.TempDir()
@@ -404,11 +434,11 @@ func restrictedNFS4(t *testing.T, list []byte) func() []byte {
 	}
 	orig := enforceMode
 	t.Cleanup(func() { enforceMode = orig })
-	enforceMode = func(f *os.File, want os.FileMode) (os.FileMode, error) {
+	enforceMode = func(f *os.File, want os.FileMode, name string) (os.FileMode, error) {
 		if _, reset, err := nfs4TrivialList(list); err != nil || reset {
 			return 0, &fs.PathError{Op: "chmod", Path: f.Name(), Err: syscall.EPERM}
 		}
-		return orig(f, want)
+		return orig(f, want, name)
 	}
 	return func() []byte { return list }
 }

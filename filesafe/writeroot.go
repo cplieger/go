@@ -81,12 +81,14 @@ func randomTempName() string {
 
 // createTempInRoot creates an exclusive temp in dir (relative to root),
 // retrying a name collision as os.CreateTemp does; a failure, an escaping dir
-// included, is a PhaseTempCreate WriteError naming dest. Under WithMode the
-// temp is created 0o600, its owner checked and owner-only access attempted
-// before any data goes into it (enforcePrivateTemp); staged is its reach then.
-// Under WithDataMode it is created and chmod'ed at the mode, which is not
-// proved. Without either it is created 0o666 like os.Create, never chmod'ed.
-func createTempInRoot(root *os.Root, dir, dest string, c *cfg) (f *os.File, name string, staged *Reach, err error) {
+// included, is a PhaseTempCreate WriteError naming dest, its cause reduced,
+// since the open names the temp. Under WithMode the temp is created 0o600, its
+// owner checked and owner-only access attempted before any data goes into it
+// (enforcePrivateTemp); staged is its reach then. Under WithDataMode it is
+// created and chmod'ed at the mode, which is not proved. Without either it is
+// created 0o666 like os.Create, never chmod'ed. A staging failure removes the
+// temp; leaked is its name when that removal failed, "" otherwise.
+func createTempInRoot(root *os.Root, dir, dest string, c *cfg) (f *os.File, name string, staged *Reach, leaked string, err error) {
 	perm := os.FileMode(0o666)
 	switch {
 	case c.dataMode:
@@ -101,16 +103,25 @@ func createTempInRoot(root *os.Root, dir, dest string, c *cfg) (f *os.File, name
 			staged, err = stageTempMode(f, dest, c)
 			if err != nil {
 				f.Close()
-				_ = root.Remove(name)
-				return nil, "", nil, &WriteError{Phase: PhaseTempCreate, name: new(dest), cause: holdCause(err)}
+				if rmErr := root.Remove(name); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
+					c.logger.Debug("filesafe: temp file cleanup failed", "path", name, "reason", osreason.Reason(rmErr))
+					leaked = name
+				}
+				return nil, "", nil, leaked, tempErr(PhaseTempCreate, dest, err)
 			}
-			return f, name, staged, nil
+			return f, name, staged, "", nil
 		}
 		if errors.Is(err, fs.ErrExist) && try < 10000 {
 			continue
 		}
-		return nil, "", nil, &WriteError{Phase: PhaseTempCreate, name: new(dest), cause: holdCause(err)}
+		return nil, "", nil, "", tempErr(PhaseTempCreate, dest, err)
 	}
+}
+
+// tempErr is the WriteError in phase for a failure on the staged temp, whose
+// name this package derived, so its cause is reduced (ReduceOSError).
+func tempErr(phase WritePhase, dest string, err error) *WriteError {
+	return &WriteError{Phase: phase, name: new(dest), cause: holdCause(ReduceOSError(err))}
 }
 
 // stageTempMode sets a new temp's mode before any data goes into it, as
@@ -118,7 +129,7 @@ func createTempInRoot(root *os.Root, dir, dest string, c *cfg) (f *os.File, name
 func stageTempMode(f *os.File, dest string, c *cfg) (*Reach, error) {
 	switch {
 	case c.dataMode:
-		_, err := setDataMode(f, c.mode)
+		_, err := setDataMode(f, c.mode, dest)
 		return nil, err
 	case c.modeSet:
 		return enforcePrivateTemp(f, dest)
@@ -129,18 +140,19 @@ func stageTempMode(f *os.File, dest string, c *cfg) (*Reach, error) {
 // setDataMode is setMode on f, which the caller just created, where EPERM
 // counts as not stored too: on an object the caller owns it is OpenZFS
 // aclmode=restricted refusing a chmod over an inherited list (zfsprops(7)).
-func setDataMode(f *os.File, mode os.FileMode) (stored bool, err error) {
-	stored, err = setMode(f, mode)
+func setDataMode(f *os.File, mode os.FileMode, name string) (stored bool, err error) {
+	stored, err = setMode(f, mode, name)
 	if errors.Is(err, syscall.EPERM) {
 		return false, nil
 	}
 	return stored, err
 }
 
-// setMode chmods f to mode and reports whether the filesystem stored it; a
-// mode not stored is no error, any other failure is.
-func setMode(f *os.File, mode os.FileMode) (stored bool, err error) {
-	if _, err = enforceMode(f, mode); err != nil {
+// setMode chmods f, a descriptor this package opened, to mode and reports
+// whether the filesystem stored it; a mode not stored is no error, any other
+// failure is, named name with its cause reduced (enforceMode).
+func setMode(f *os.File, mode os.FileMode, name string) (stored bool, err error) {
+	if _, err = enforceMode(f, mode, name); err != nil {
 		if _, notStored := errors.AsType[*ModeNotStoredError](err); notStored {
 			return false, nil
 		}
@@ -160,7 +172,9 @@ func checkWriteTargetInRoot(root *os.Root, name string) error {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
-		return &NameError{name: new(name), Detail: "stat the target", cause: holdCause(err)}
+		// name is the base name an absolute-path write derived, or the
+		// caller's own: reduced either way.
+		return derivedErr(name, "stat the target", err)
 	}
 	switch {
 	case fi.Mode()&os.ModeSymlink != 0:
@@ -221,9 +235,10 @@ func mkdirAllInRoot(root *os.Root, dir string, mode os.FileMode, enforce, syncEx
 // mkdirLevelInRoot creates one level of the chain inside root and reports
 // whether THIS call created it, which licenses the mode enforcement (when
 // enforce) and the parent fsync. A level that already exists as a directory
-// is left untouched.
+// is left untouched. prefix is a level this package derived from the
+// caller's name, so every failure's cause is reduced.
 func mkdirLevelInRoot(root *os.Root, prefix string, mode os.FileMode, enforce bool) (created bool, err error) {
-	mkErr := root.Mkdir(prefix, mode)
+	mkErr := ReduceOSError(root.Mkdir(prefix, mode))
 	switch {
 	case mkErr == nil:
 		if !enforce {
@@ -239,7 +254,7 @@ func mkdirLevelInRoot(root *os.Root, prefix string, mode os.FileMode, enforce bo
 			return false, mkErr
 		}
 		if !fi.IsDir() {
-			return false, &fs.PathError{Op: "mkdir", Path: prefix, Err: syscall.ENOTDIR}
+			return false, syscall.ENOTDIR
 		}
 		return false, nil
 	default:
@@ -247,30 +262,39 @@ func mkdirLevelInRoot(root *os.Root, prefix string, mode os.FileMode, enforce bo
 	}
 }
 
+// levelDir is where removeRefusedLevel looks a level up and removes it: an
+// *os.Root, or the ambient names of ensurePrivateDir.
+type levelDir interface {
+	Lstat(name string) (os.FileInfo, error)
+	Remove(name string) error
+}
+
 // removeRefusedLevel removes the level this call just created and whose mode
-// was refused, which would otherwise pass the next write as pre-existing. It
-// goes only while it is still a directory, and removing a directory fails
-// on one a racing writer already filled; that failure joins refused.
-func removeRefusedLevel(root *os.Root, prefix string, refused error) error {
+// or verdict was refused, which would otherwise pass the next call as
+// pre-existing. It goes only while it is still a directory, and removing a
+// directory fails on one a racing writer already filled; that failure joins
+// refused.
+func removeRefusedLevel(root levelDir, prefix string, refused error) error {
 	fi, err := root.Lstat(prefix)
 	if err != nil || !fi.IsDir() {
 		return refused
 	}
 	if rmErr := root.Remove(prefix); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
-		return errors.Join(refused, rmErr)
+		return errors.Join(refused, ReduceOSError(rmErr))
 	}
 	return refused
 }
 
 // enforceDirMode opens a directory this process just created inside root
-// and proves the filesystem stored the requested mode.
+// and proves the filesystem stored the requested mode, naming a refusal by
+// root.Name() joined with dir, as Result.Path names a write's destination.
 func enforceDirMode(root *os.Root, dir string, mode os.FileMode) error {
 	d, err := openDirInRoot(root, dir)
 	if err != nil {
-		return err
+		return ReduceOSError(err)
 	}
 	defer d.Close()
-	_, err = enforceMode(d, mode)
+	_, err = enforceMode(d, mode, destName(root, dir))
 	return err
 }
 
@@ -337,7 +361,7 @@ func openTempForRoot(ctx context.Context, root *os.Root, name string, c *cfg) (s
 		dirSyncFailed = !durable
 	}
 	dest := destName(root, cleanName)
-	tmp, tmpName, staged, err := createTempInRoot(root, dir, dest, c)
+	tmp, tmpName, staged, _, err := createTempInRoot(root, dir, dest, c)
 	if err != nil {
 		return stagedTemp{}, err
 	}
@@ -376,6 +400,8 @@ func writeAtomicInRoot(ctx context.Context, root *os.Root, name string, c *cfg, 
 			removeTempInRoot(root, st.tmpName, c.logger)
 		}
 	}()
+	// writeData writes through stagedWriter, so a failure the temp names is
+	// already reduced and a caller reader's own error keeps its identity.
 	if wErr := writeData(st.file); wErr != nil {
 		st.file.Close()
 		return Result{}, &WriteError{Phase: PhaseTempWrite, name: new(st.dest), cause: holdCause(wErr)}
@@ -386,10 +412,12 @@ func writeAtomicInRoot(ctx context.Context, root *os.Root, name string, c *cfg, 
 	}
 	committed = true
 	durable, cErr := commitTempInRoot(ctx, root, st.file, st.tmpName, st.name, st.dir, c)
+	// A PhaseRename error can come after the rename took effect, so the reach
+	// is warned whether or not the write reports publication.
+	c.warnPrivateFile(reach)
 	if cErr != nil {
 		return Result{}, cErr
 	}
-	c.warnPrivateFile(reach)
 	return Result{Path: st.dest, Reach: reach, Durable: durable && !st.dirSyncFailed}, nil
 }
 

@@ -67,7 +67,7 @@ func commitTempInRoot(ctx context.Context, root *os.Root, tmp *os.File, tmpName,
 			c.logger.Debug("filesafe: temp file close failed", "path", tmpName, "reason", osreason.Reason(clErr))
 		}
 		removeTempInRoot(root, tmpName, c.logger)
-		return false, &WriteError{Phase: PhaseRename, name: new(destName(root, name)), cause: holdCause(rnErr)}
+		return false, tempErr(PhaseRename, destName(root, name), rnErr)
 	}
 	durable = publishDurable(tmp, name, c)
 	if clErr := tmp.Close(); clErr != nil {
@@ -79,7 +79,8 @@ func commitTempInRoot(ctx context.Context, root *os.Root, tmp *os.File, tmpName,
 
 // renameWithRetry retries a replace refused by another handle, waiting
 // renameRetryDelays between attempts, and wraps the last refusal in
-// ErrFileBusy once they run out or ctx ends. Any other error returns at once.
+// ErrFileBusy once they run out or ctx ends, its cause reduced, since the
+// rename's *os.LinkError names the temp. Any other error returns at once.
 func renameWithRetry(ctx context.Context, root *os.Root, tmpName, name string) error {
 	for attempt := 0; ; attempt++ {
 		err := rootRename(root, tmpName, name)
@@ -91,7 +92,7 @@ func renameWithRetry(ctx context.Context, root *os.Root, tmpName, name string) e
 				name:   new(name),
 				Class:  ErrFileBusy,
 				Detail: strconv.Itoa(attempt+1) + " attempts",
-				cause:  holdCause(err),
+				cause:  holdCause(ReduceOSError(err)),
 			}
 		}
 		t := time.NewTimer(renameRetryDelays[attempt])
@@ -102,7 +103,7 @@ func renameWithRetry(ctx context.Context, root *os.Root, tmpName, name string) e
 				name:   new(name),
 				Class:  ErrFileBusy,
 				Detail: "the wait for the target ended",
-				cause:  holdCause(errors.Join(ctx.Err(), err)),
+				cause:  holdCause(errors.Join(ctx.Err(), ReduceOSError(err))),
 			}
 		case <-t.C:
 		}

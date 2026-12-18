@@ -93,7 +93,7 @@ func WithRepairOwnedDir(repair bool) PrivateDirOption {
 }
 
 // DirOwner is the owner WithOwner gives a directory: a uid and a gid, each
-// from 0 to 4294967294.
+// from 0 to 4294967294, as far as int holds it on a 32-bit platform.
 type DirOwner struct {
 	UID int
 	GID int

@@ -91,7 +91,7 @@ func (w *rootWalk) run() error {
 	}
 	fi, err := w.root.Stat(".")
 	if err != nil {
-		return w.fn(".", nil, nameOSErr(".", "stat the root", err))
+		return w.fn(".", nil, derivedErr(".", "stat the root", err))
 	}
 	rootEntry := fs.FileInfoToDirEntry(fi)
 	act, cbErr := classifyWalkAnswer(w.fn(".", rootEntry, nil))
@@ -184,11 +184,12 @@ func (w *rootWalk) visitBatch(dir string, entries []fs.DirEntry) (subdirs []walk
 }
 
 // reportDirFailure hands a directory-level failure to the callback for the
-// path it belongs to, named so its message renders no path, and translates
+// path it belongs to, named so its message renders no path, its cause
+// reduced, since every name the walk reaches is one it found, and translates
 // the answer: nil (or fs.SkipDir) leaves the walk running, fs.SkipAll ends
 // it, anything else aborts it.
 func (w *rootWalk) reportDirFailure(dir walkDir, detail string, err error) error {
-	act, cbErr := classifyWalkAnswer(w.fn(dir.rel, dir.d, nameOSErr(dir.rel, detail, err)))
+	act, cbErr := classifyWalkAnswer(w.fn(dir.rel, dir.d, derivedErr(dir.rel, detail, err)))
 	if cbErr != nil {
 		return cbErr
 	}

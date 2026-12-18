@@ -182,12 +182,12 @@ func failChmodAt(t *testing.T, at int, errno syscall.Errno) {
 	orig := enforceMode
 	t.Cleanup(func() { enforceMode = orig })
 	calls := 0
-	enforceMode = func(f *os.File, want os.FileMode) (os.FileMode, error) {
+	enforceMode = func(f *os.File, want os.FileMode, name string) (os.FileMode, error) {
 		calls++
 		if calls == at {
 			return 0, &fs.PathError{Op: "chmod", Path: f.Name(), Err: errno}
 		}
-		return orig(f, want)
+		return orig(f, want, name)
 	}
 }
 

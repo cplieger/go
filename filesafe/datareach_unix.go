@@ -73,7 +73,7 @@ func dataDirReach(f *os.File, dir string, created bool) (*Reach, error) {
 	}
 	shown := true
 	if created {
-		if shown, err = setDataMode(f, privateDirMode); err != nil {
+		if shown, err = setDataMode(f, privateDirMode, dir); err != nil {
 			return nil, err
 		}
 		if fi, err = f.Stat(); err != nil {
@@ -104,8 +104,8 @@ func checkDataFileHandle(f *os.File, fi os.FileInfo, name string) (*Reach, error
 	return dataReach(f, fi, ReachFile, true), nil
 }
 
-// stagedReach is a WithDataMode write's reach on its staged temp; stored is
-// false when the filesystem did not store the mode the write set.
+// stagedReach is a mode option's reach on the staged temp or probe file f;
+// stored is false when the filesystem did not store the mode it set.
 func stagedReach(f *os.File, stored bool) (*Reach, error) {
 	fi, err := f.Stat()
 	if err != nil {

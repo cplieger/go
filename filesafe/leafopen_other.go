@@ -48,7 +48,7 @@ func openRegularLeafInRoot(root *os.Root, clean string) (*os.File, error) {
 func openSyncDirLeafInRoot(root *os.Root, clean string) (*os.File, error) {
 	parent, base, err := resolveLeafParentInRoot(root, clean)
 	if err != nil {
-		return nil, err
+		return nil, ReduceOSError(err) // the parent is a name this package derived
 	}
 	defer func() { _ = parent.Close() }()
 	leaf, err := pinChildInRoot(parent, base)
@@ -56,7 +56,8 @@ func openSyncDirLeafInRoot(root *os.Root, clean string) (*os.File, error) {
 		return nil, err
 	}
 	defer func() { _ = leaf.Close() }()
-	return openDirInRoot(leaf, ".")
+	d, err := openDirInRoot(leaf, ".")
+	return d, ReduceOSError(err)
 }
 
 // resolveLeafParentInRoot opens the parent directory of clean as its own

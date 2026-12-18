@@ -248,7 +248,8 @@ func (s *ambientSweep) reapTree(root *os.Root, dir string) error {
 		path := filepath.Join(dir, filepath.FromSlash(rel))
 		if walkErr != nil {
 			if rel == "." {
-				return callerPath(dir, walkErr)
+				// The walk names the root "."; the caller named it dir.
+				return &NameError{name: new(dir), Detail: sweepDetail, cause: holdCause(walkErr)}
 			}
 			s.logger.Debug("filesafe.CleanupStaleTemps: skipping unreadable path", "path", filepath.FromSlash(rel), "reason", osreason.Reason(walkErr))
 			s.result.Unreadable++

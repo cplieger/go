@@ -3,7 +3,6 @@
 package filesafe
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -33,7 +32,5 @@ func TestPathFree_LeaseCreateRefusedLink(t *testing.T) {
 		_ = f.Close()
 	}
 	assertNamedCause(t, "leaseAttempt.create with a refused link", err, path, syscall.EOPNOTSUPP)
-	if le, ok := errors.AsType[*os.LinkError](err); !ok || le.New != path {
-		t.Errorf("leaseAttempt.create = %v, want the *os.LinkError for %s kept in the chain", err, path)
-	}
+	assertNoPathCause(t, "leaseAttempt.create with a refused link", err)
 }

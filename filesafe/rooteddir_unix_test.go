@@ -498,7 +498,7 @@ func TestEnsureDataDirInRoot_AHardChmodFailureNamesTheCallersName(t *testing.T) 
 			}
 			orig := enforceMode
 			t.Cleanup(func() { enforceMode = orig })
-			enforceMode = func(f *os.File, _ os.FileMode) (os.FileMode, error) {
+			enforceMode = func(f *os.File, _ os.FileMode, _ string) (os.FileMode, error) {
 				return 0, nameOSErr(filepath.Clean(f.Name()), "chmod the open file", &fs.PathError{Op: "fchmod", Path: f.Name(), Err: syscall.EIO})
 			}
 			_, err := EnsureDataDirInRoot(root, "p/data")

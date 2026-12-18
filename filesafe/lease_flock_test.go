@@ -635,9 +635,9 @@ func wrapEnforceMode(t *testing.T, before func()) {
 	t.Helper()
 	orig := enforceMode
 	t.Cleanup(func() { enforceMode = orig })
-	enforceMode = func(f *os.File, want os.FileMode) (os.FileMode, error) {
+	enforceMode = func(f *os.File, want os.FileMode, name string) (os.FileMode, error) {
 		before()
-		return orig(f, want)
+		return orig(f, want, name)
 	}
 }
 

@@ -119,39 +119,60 @@ func pathBearing(err error) bool {
 	return ok
 }
 
+// osFailure reports whether err is an operating-system failure a refusal
+// names: one of pathBearing's shapes, or a cause already reduced from one at
+// its source (a syscall.Errno, or the fixed text of a reducedError).
+func osFailure(err error) bool {
+	if pathBearing(err) {
+		return true
+	}
+	if _, ok := errors.AsType[syscall.Errno](err); ok {
+		return true
+	}
+	_, ok := errors.AsType[*reducedError](err)
+	return ok
+}
+
 // nameOSErr gives an operating-system failure this package hands back the
 // redacting wrapper, so no public refusal renders the path while errors.Is,
-// errors.As and FailedName still reach the cause. Only this package's own
-// named error passes through as the outermost value: a join or %w wrapper
-// around one can render a path on another branch, so it is wrapped whole.
+// errors.As and FailedName still reach the cause. It is for a cause whose path
+// errors name only the caller's own name, as passed and cleaned; a cause
+// naming anything this package derived goes through derivedErr. Only this
+// package's own named error passes through as the outermost value: a join or
+// %w wrapper around one can render a path on another branch, so it is wrapped
+// whole.
 func nameOSErr(name, detail string, err error) error {
-	if _, named := err.(namedError); named || !pathBearing(err) {
+	if _, named := err.(namedError); named || !osFailure(err) {
 		return err
 	}
 	return &NameError{name: new(name), Detail: detail, cause: holdCause(err)}
 }
 
-// descriptorErr is nameOSErr for a failure on a descriptor this package opened,
-// whose own name the caller never passed and can be a temp this package
-// staged: the cause is reduced (ReduceOSError), so errors.As reaches no path
-// while errors.Is still matches it, fs.ErrClosed included.
-func descriptorErr(name, detail string, err error) error {
-	if _, named := err.(namedError); named || !pathBearing(err) {
+// derivedErr is nameOSErr for a failure on a name this package derived: a
+// temp or probe file, a lock file's staging name, a computed parent, ancestor
+// or path component, a directory entry a walk found, or a descriptor this
+// package opened, whose name joins root.Name() or adds ".". The cause is
+// reduced (ReduceOSError), so errors.As reaches no path while errors.Is still
+// matches it, fs.ErrClosed included (security.md: a derived path is reduced
+// before it is wrapped).
+func derivedErr(name, detail string, err error) error {
+	if _, named := err.(namedError); named || !osFailure(err) {
 		return err
 	}
 	return &NameError{name: new(name), Detail: detail, cause: holdCause(ReduceOSError(err))}
 }
 
-// callerPath puts a copy of err's first path error, carrying the name the
-// caller gave, ahead of err itself. The directory opens pass dirOpenName's
-// appended separator to the kernel, and errors.As must find the caller's
-// form first, while errors.Is still reaches every error in the original tree.
+// callerPath replaces err, whose first path error names a spelling of the
+// caller's name this package made (dirOpenName's appended separator), by a
+// copy of that error carrying the name as the caller gave it, its cause
+// reduced, so errors.As reaches no other spelling. An err with no path error
+// comes back as it is.
 func callerPath(name string, err error) error {
 	pe, ok := errors.AsType[*fs.PathError](err)
 	if !ok {
 		return err
 	}
-	return errors.Join(&fs.PathError{Op: pe.Op, Path: name, Err: pe.Err}, err)
+	return &fs.PathError{Op: pe.Op, Path: name, Err: ReduceOSError(pe.Err)}
 }
 
 // ReduceOSError returns the syscall.Errno held by the first *fs.PathError,
@@ -430,19 +451,24 @@ type WriteError struct {
 
 // Error renders "filesafe: <phase>: <reason>", where reason is the text of the
 // first syscall.Errno in the cause's tree. It renders neither the name nor the
-// cause's own text, which in most phases is an *fs.PathError's or
-// *os.LinkError's and names the path. A zero WriteError renders "no cause" and
-// a cause carrying no errno "no operating system reason".
+// cause's own text, which an operating-system error's would hold, except for
+// a cause that is this package's own typed error, whose text names no path,
+// such as the *NotOwnedError of a staging temp another uid owns. A zero
+// WriteError renders "no cause", and any other cause carrying no errno "no
+// operating system reason".
 func (e *WriteError) Error() string {
 	msg := "filesafe: " + e.Phase.String()
 	cause := e.cause.unwrap()
-	switch {
-	case cause == nil:
-		return msg + ": no cause"
-	case osreason.Reason(cause) == "":
-		return msg + ": no operating system reason"
+	if reason := osreason.Reason(cause); reason != "" {
+		return msg + ": " + reason
 	}
-	return msg + ": " + osreason.Reason(cause)
+	if _, own := cause.(namedError); own {
+		return msg + ": " + cause.Error()
+	}
+	if cause == nil {
+		return msg + ": no cause"
+	}
+	return msg + ": no operating system reason"
 }
 
 // Format writes Error at every verb, for a copy too, as NameError's does.

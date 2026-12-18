@@ -14,7 +14,7 @@ import (
 // in place, so a close failure fails the write as PhaseTempClose.
 func closeTempBeforeRename(tmp *os.File, dest string) error {
 	if err := tmp.Close(); err != nil {
-		return &WriteError{Phase: PhaseTempClose, name: new(dest), cause: holdCause(err)}
+		return tempErr(PhaseTempClose, dest, err)
 	}
 	return nil
 }
@@ -23,7 +23,7 @@ func closeTempBeforeRename(tmp *os.File, dest string) error {
 // fsyncs dir. A failed rename removes the temp, then flushes dir, and returns
 // a PhaseRename WriteError. Once the rename succeeds the data is at name; a
 // failed directory fsync is logged at Warn and gives durable=false with a nil
-// error.
+// error. The rename's *os.LinkError names the temp, so its cause is reduced.
 func commitTempInRoot(_ context.Context, root *os.Root, _ *os.File, tmpName, name, dir string, c *cfg) (durable bool, err error) {
 	if rnErr := rootRename(root, tmpName, name); rnErr != nil {
 		// The rename can report an error after taking effect: an EIO once the
@@ -34,7 +34,7 @@ func commitTempInRoot(_ context.Context, root *os.Root, _ *os.File, tmpName, nam
 		if syncErr := fsyncRootDir(root, dir); syncErr != nil {
 			c.logger.Debug("filesafe: directory fsync after a failed rename", "reason", osreason.Reason(syncErr))
 		}
-		return false, &WriteError{Phase: PhaseRename, name: new(destName(root, name)), cause: holdCause(rnErr)}
+		return false, tempErr(PhaseRename, destName(root, name), rnErr)
 	}
 	if syncErr := fsyncRootDir(root, dir); syncErr != nil {
 		c.logger.Warn("filesafe: parent-directory fsync failed; write is not durable",

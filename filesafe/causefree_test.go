@@ -5,23 +5,28 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 )
 
-// A real refusal holds the operating system's path error, and no default
-// rendering of it reaches that error's path, while errors.As still does.
+// No default rendering of a real refusal reaches a path. errors.As reaches
+// the operating system's path error only when it names the path the caller
+// passed; a cause about a name this package derived (a parent, a temp) is
+// reduced, and errors.Is still matches its errno (security.md).
 func TestRealRefusals_RenderNoPath(t *testing.T) {
 	t.Parallel()
 	t.Run("SyncDir_NameError", func(t *testing.T) {
 		t.Parallel()
-		_, err := SyncDir(filepath.Join(t.TempDir(), "tok3n-abc123"))
+		missing := filepath.Join(t.TempDir(), "tok3n-abc123")
+		_, err := SyncDir(missing)
 		if _, ok := errors.AsType[*NameError](err); !ok {
 			t.Fatalf("SyncDir(missing) = %v, want a *NameError", err)
 		}
 		assertRendersNoPath(t, err)
-		if _, ok := errors.AsType[*fs.PathError](err); !ok {
-			t.Errorf("errors.As(err, &pathError) = false, want the cause reached")
+		if pe, ok := errors.AsType[*fs.PathError](err); !ok || pe.Path != missing {
+			t.Errorf("errors.As(err, &pathError) = %v, want the cause naming the caller's path reached", pe)
 		}
+		assertOnlyPath(t, "SyncDir(missing)", err, missing)
 	})
 	t.Run("WriteFile_WriteError", func(t *testing.T) {
 		t.Parallel()
@@ -30,9 +35,10 @@ func TestRealRefusals_RenderNoPath(t *testing.T) {
 			t.Fatalf("WriteFile(missing parent) = %v, want a *WriteError", err)
 		}
 		assertRendersNoPath(t, err)
-		if _, ok := errors.AsType[*fs.PathError](err); !ok {
-			t.Errorf("errors.As(err, &pathError) = false, want the cause reached")
+		if !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("errors.Is(err, fs.ErrNotExist) = false, want the reduced cause matched")
 		}
+		assertNoPathCause(t, "WriteFile(missing parent)", err)
 	})
 	t.Run("Commit_rename_WriteError", func(t *testing.T) {
 		t.Parallel()
@@ -50,8 +56,9 @@ func TestRealRefusals_RenderNoPath(t *testing.T) {
 			t.Fatalf("Commit(onto a non-empty directory) = %v, want a *WriteError at PhaseRename", err)
 		}
 		assertRendersNoPath(t, err)
-		if _, ok := errors.AsType[*os.LinkError](err); !ok {
-			t.Errorf("errors.As(err, &linkError) = false, want the cause reached")
+		if _, ok := errors.AsType[syscall.Errno](err); !ok {
+			t.Errorf("Commit(onto a non-empty directory) = %v, want the rename's errno kept", err)
 		}
+		assertNoPathCause(t, "Commit(onto a non-empty directory)", err)
 	})
 }

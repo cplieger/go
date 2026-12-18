@@ -79,14 +79,15 @@ func RemoveFileInRoot(root *os.Root, name string) error {
 	defer func() { _ = parent.Close() }()
 
 	// Lstat, not Stat: a symlink must be reported as itself, never resolved.
+	// Both name base, the final element of name, so their causes are reduced.
 	fi, err := parent.Lstat(base)
 	if err != nil {
-		return nameOSErr(name, "stat the file", err)
+		return derivedErr(name, "stat the file", err)
 	}
 	if !fi.Mode().IsRegular() {
 		return notRegular(name, fi.Mode())
 	}
-	return nameOSErr(name, "remove the file", parent.Remove(base))
+	return derivedErr(name, "remove the file", parent.Remove(base))
 }
 
 // componentChanged is the reason every pin refusal gives for a component that
@@ -177,7 +178,7 @@ func pinDirInRoot(root *os.Root, dir string) (*os.Root, error) {
 	// cannot be redirected — the open handle IS the pin.
 	current, err := root.OpenRoot(".")
 	if err != nil {
-		return nil, &NameError{name: new("."), Detail: "open the caller's root", cause: holdCause(err)}
+		return nil, &NameError{name: new("."), Detail: "open the caller's root", cause: holdCause(ReduceOSError(err))}
 	}
 	if dir == "." {
 		return current, nil
@@ -197,11 +198,12 @@ func pinDirInRoot(root *os.Root, dir string) (*os.Root, error) {
 // pinChildInRoot opens one directory component of parent as its own root,
 // refusing anything that is not a real directory, anything whose identity
 // changed between the Lstat and the open, and any component that no longer
-// denotes that directory itself once the pin is open.
+// denotes that directory itself once the pin is open. name is a component
+// this package split from the caller's name, so every cause is reduced.
 func pinChildInRoot(parent *os.Root, name string) (*os.Root, error) {
 	fi, err := parent.Lstat(name)
 	if err != nil {
-		return nil, &NameError{name: new(name), Detail: "inspect a path component of the name", cause: holdCause(err)}
+		return nil, &NameError{name: new(name), Detail: "inspect a path component of the name", cause: holdCause(ReduceOSError(err))}
 	}
 	if fi.Mode()&os.ModeSymlink != 0 {
 		// os.Root would otherwise follow it.
@@ -232,13 +234,13 @@ func pinChildInRoot(parent *os.Root, name string) (*os.Root, error) {
 		return nil, &NameError{
 			name:   new(name),
 			Detail: "open a path component of the name",
-			cause:  holdCause(racedOpen(parent, name, fi, callerPath(name, err))),
+			cause:  holdCause(racedOpen(parent, name, fi, ReduceOSError(err))),
 		}
 	}
 	opened, err := next.Stat(".")
 	if err != nil {
 		_ = next.Close()
-		return nil, &NameError{name: new(name), Detail: confirmComponent, cause: holdCause(err)}
+		return nil, &NameError{name: new(name), Detail: confirmComponent, cause: holdCause(ReduceOSError(err))}
 	}
 	if !os.SameFile(fi, opened) {
 		_ = next.Close()
@@ -266,13 +268,13 @@ func confirmChildEntry(parent *os.Root, name string, fi os.FileInfo) error {
 	switch {
 	case err != nil:
 		if !nameStoppedResolving(err) {
-			return &NameError{name: new(name), Detail: confirmComponent, cause: holdCause(err)}
+			return &NameError{name: new(name), Detail: confirmComponent, cause: holdCause(ReduceOSError(err))}
 		}
 		return &NameError{
 			name:   new(name),
 			Class:  ErrRaced,
 			Detail: componentChanged,
-			cause:  holdCause(err),
+			cause:  holdCause(ReduceOSError(err)),
 		}
 	case now.Mode()&os.ModeSymlink != 0:
 		return &NameError{
@@ -310,7 +312,7 @@ func confirmChildNoFollow(parent *os.Root, name string, fi os.FileInfo) error {
 	defer func() { _ = d.Close() }()
 	opened, err := d.Stat()
 	if err != nil {
-		return &NameError{name: new(name), Detail: confirmComponent, cause: holdCause(err)}
+		return &NameError{name: new(name), Detail: confirmComponent, cause: holdCause(ReduceOSError(err))}
 	}
 	if !os.SameFile(fi, opened) {
 		return &NameError{
@@ -334,12 +336,12 @@ func childNoFollowRefusal(parent *os.Root, name string, fi os.FileInfo, err erro
 			Detail: "a path component of the name became a symlink while it was being opened",
 			// ErrRaced too: a waiting caller retries a planted link, unlike
 			// one the caller's own name points at.
-			cause: holdCause(fmt.Errorf("%w: %w", ErrRaced, err)),
+			cause: holdCause(fmt.Errorf("%w: %w", ErrRaced, ReduceOSError(err))),
 		}
 	}
 	return &NameError{
 		name:   new(name),
 		Detail: "open a path component of the name",
-		cause:  holdCause(racedOpen(parent, name, fi, err)),
+		cause:  holdCause(racedOpen(parent, name, fi, ReduceOSError(err))),
 	}
 }
