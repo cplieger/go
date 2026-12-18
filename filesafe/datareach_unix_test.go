@@ -113,7 +113,7 @@ func TestEnsureDataDir_CreatesAt0700AndSyncsTheParent(t *testing.T) {
 	withUmask(t, 0o022)
 	parent := t.TempDir()
 	dir := filepath.Join(parent, "data")
-	synced := recordFsyncDir(t)
+	synced := stubSyncDirFile(t, nil)
 
 	reach, err := EnsureDataDir(dir)
 	if err != nil {
@@ -121,8 +121,8 @@ func TestEnsureDataDir_CreatesAt0700AndSyncsTheParent(t *testing.T) {
 	}
 	assertReach(t, reach, nil)
 	assertDirMode(t, dir, 0o700)
-	if got, want := synced(), []string{parent}; !slices.Equal(got, want) {
-		t.Errorf("synced dirs = %q, want %q", got, want)
+	if !sameDirs(t, synced(), parent) {
+		t.Errorf("synced %d dirs, want %s alone", len(synced()), parent)
 	}
 }
 
@@ -130,7 +130,7 @@ func TestEnsureDataDir_ReportsAFoundDirectoryAsItIs(t *testing.T) {
 	parent := t.TempDir()
 	dir := filepath.Join(parent, "data")
 	mkdirExact(t, dir, 0o755)
-	synced := recordFsyncDir(t)
+	synced := stubSyncDirFile(t, nil)
 	withoutLists(t)
 
 	reach, err := EnsureDataDir(dir)
@@ -139,8 +139,8 @@ func TestEnsureDataDir_ReportsAFoundDirectoryAsItIs(t *testing.T) {
 	}
 	assertReach(t, reach, &Reach{Kind: ReachDir, Principals: PrincipalGroupBits | PrincipalOtherBits})
 	assertDirMode(t, dir, 0o755)
-	if got, want := synced(), []string{parent}; !slices.Equal(got, want) {
-		t.Errorf("synced dirs = %q, want %q", got, want)
+	if !sameDirs(t, synced(), parent) {
+		t.Errorf("synced %d dirs, want %s alone", len(synced()), parent)
 	}
 }
 

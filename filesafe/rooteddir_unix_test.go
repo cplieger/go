@@ -64,9 +64,7 @@ func TestRootedDirForms_ResolveNamesAsCheckPrivateDirInRoot(t *testing.T) {
 				if name, ok := FailedName(err); tc.want != nil && (!ok || name != tc.name) {
 					t.Errorf("%s(%s): FailedName = (%q, %t), want (%q, true)", form.name, tc.name, name, ok, tc.name)
 				}
-				if pErr, ok := errors.AsType[*fs.PathError](err); ok && pErr.Path != tc.name {
-					t.Errorf("%s(%s): *fs.PathError names %q, want %q", form.name, tc.name, pErr.Path, tc.name)
-				}
+				assertOnlyPath(t, form.name+"("+tc.name+")", err, tc.name)
 			}
 			if !form.ensure {
 				if err := form.call(root, "absent"); !errors.Is(err, fs.ErrNotExist) {
@@ -253,25 +251,6 @@ func TestCheckDataDirInRoot_ReportsReachByModeBits(t *testing.T) {
 	assertReach(t, reach, &Reach{Kind: ReachDir, Principals: PrincipalOtherBits})
 }
 
-// sameDirs reports whether got holds exactly the directories at paths, in
-// order.
-func sameDirs(t *testing.T, got []os.FileInfo, paths ...string) bool {
-	t.Helper()
-	if len(got) != len(paths) {
-		return false
-	}
-	for i, p := range paths {
-		fi, err := os.Stat(p)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !os.SameFile(fi, got[i]) {
-			return false
-		}
-	}
-	return true
-}
-
 func TestEnsureDataDirInRoot_CreatesAt0700AndSyncsTheParent(t *testing.T) {
 	withUmask(t, 0o022)
 	for _, name := range []string{"data", "p/data"} {
@@ -359,12 +338,58 @@ func TestEnsureDataDirInRoot_ParentSwappedDuringTheSyncIsErrRaced(t *testing.T) 
 	orig := syncDirFile
 	t.Cleanup(func() { syncDirFile = orig })
 	syncDirFile = func(d *os.File) error {
-		if fi, err := d.Stat(); err != nil || !sameDirs(t, []os.FileInfo{fi}, p) {
-			t.Errorf("the ensure synced a descriptor that is not %s", p)
-		}
 		mustRename(t, p, p+".old")
 		mkdirExact(t, p, 0o700)
 		mustRename(t, filepath.Join(p+".old", "data"), filepath.Join(p, "data"))
+		return orig(d)
+	}
+	if _, err := EnsureDataDirInRoot(root, "p/data"); !errors.Is(err, ErrRaced) {
+		t.Errorf("EnsureDataDirInRoot(p/data) = %v, want ErrRaced", err)
+	}
+}
+
+// A parent moved aside once the ensure made its leaf, and replaced at its
+// name, is still the parent the ensure syncs, through the handle it pinned
+// and never by name, and the final lookup then finds another parent there:
+// ErrRaced.
+func TestEnsureDataDirInRoot_SyncsThePinnedParentAfterASwap(t *testing.T) {
+	root, dir := openPrivateTestRoot(t)
+	p := filepath.Join(dir, "p")
+	mkdirExact(t, p, 0o700)
+	pinned, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	privateDirCreatedHook = func(string) {
+		mustRename(t, p, p+".old")
+		mkdirExact(t, p, 0o700)
+	}
+	t.Cleanup(func() { privateDirCreatedHook = nil })
+	synced := stubSyncDirFile(t, nil)
+	if _, err := EnsureDataDirInRoot(root, "p/data"); !errors.Is(err, ErrRaced) {
+		t.Errorf("EnsureDataDirInRoot(p/data) = %v, want ErrRaced", err)
+	}
+	if got := synced(); len(got) != 1 || !os.SameFile(got[0], pinned) {
+		t.Errorf("synced %d dirs, want the pinned parent alone", len(got))
+	}
+}
+
+// A parent replaced during the ensure's sync by a link that leads out of the
+// root fails the final pin with os.Root's own refusal, which says the name
+// changed: ErrRaced, holding that refusal.
+func TestEnsureDataDirInRoot_ParentReplacedByALinkOutOfTheRootIsErrRaced(t *testing.T) {
+	root, dir := openPrivateTestRoot(t)
+	p := filepath.Join(dir, "p")
+	mkdirExact(t, p, 0o700)
+	away := t.TempDir()
+	mkdirExact(t, filepath.Join(away, "data"), 0o700)
+	orig := syncDirFile
+	t.Cleanup(func() { syncDirFile = orig })
+	syncDirFile = func(d *os.File) error {
+		mustRename(t, p, p+".old")
+		if err := os.Symlink(away, p); err != nil {
+			t.Fatal(err)
+		}
 		return orig(d)
 	}
 	if _, err := EnsureDataDirInRoot(root, "p/data"); !errors.Is(err, ErrRaced) {
@@ -392,9 +417,7 @@ func TestEnsureDataDirInRoot_ParentGoneBeforeTheFinalLookupNamesTheCallersName(t
 	if name, ok := FailedName(err); !ok || name != "p/data" {
 		t.Errorf("FailedName = (%q, %t), want (%q, true)", name, ok, "p/data")
 	}
-	if pErr, ok := errors.AsType[*fs.PathError](err); ok && pErr.Path != "p/data" {
-		t.Errorf("*fs.PathError names %q, want %q", pErr.Path, "p/data")
-	}
+	assertOnlyPath(t, "EnsureDataDirInRoot(p/data)", err, "p/data")
 }
 
 // A directory the ensure created that is gone before its lstat is ErrRaced,
@@ -450,31 +473,46 @@ func TestEnsureDataDirInRoot_ACreatedLeafReplacedIsErrRaced(t *testing.T) {
 
 // A hard chmod failure on a created leaf names the caller's name, relative to
 // root, and holds no path but that name, whatever name the leaf's descriptor
-// carries on this platform.
+// carries on this platform, for a root opened as "." too: there EnforceMode's
+// cleaned name is the caller's while its cause keeps the descriptor's.
 func TestEnsureDataDirInRoot_AHardChmodFailureNamesTheCallersName(t *testing.T) {
-	root, dir := openPrivateTestRoot(t)
-	mkdirExact(t, filepath.Join(dir, "p"), 0o700)
-	orig := enforceMode
-	t.Cleanup(func() { enforceMode = orig })
-	enforceMode = func(f *os.File, _ os.FileMode) (os.FileMode, error) {
-		return 0, nameOSErr(filepath.Clean(f.Name()), "chmod the open file", &fs.PathError{Op: "fchmod", Path: f.Name(), Err: syscall.EIO})
-	}
-	_, err := EnsureDataDirInRoot(root, "p/data")
-	if !errors.Is(err, syscall.EIO) {
-		t.Fatalf("EnsureDataDirInRoot(p/data) = %v, want EIO", err)
-	}
-	if name, ok := FailedName(err); !ok || name != "p/data" {
-		t.Errorf("FailedName = (%q, %t), want (%q, true)", name, ok, "p/data")
-	}
-	if pErr, ok := errors.AsType[*fs.PathError](err); ok && pErr.Path != "p/data" {
-		t.Errorf("*fs.PathError names %q, want %q", pErr.Path, "p/data")
+	for _, tc := range []struct {
+		what string
+		dot  bool
+	}{{"a root opened by its path", false}, {"a root opened as .", true}} {
+		t.Run(tc.what, func(t *testing.T) {
+			root, dir := openPrivateTestRoot(t)
+			mkdirExact(t, filepath.Join(dir, "p"), 0o700)
+			if tc.dot {
+				t.Chdir(dir)
+				var err error
+				if root, err = os.OpenRoot("."); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = root.Close() })
+			}
+			orig := enforceMode
+			t.Cleanup(func() { enforceMode = orig })
+			enforceMode = func(f *os.File, _ os.FileMode) (os.FileMode, error) {
+				return 0, nameOSErr(filepath.Clean(f.Name()), "chmod the open file", &fs.PathError{Op: "fchmod", Path: f.Name(), Err: syscall.EIO})
+			}
+			_, err := EnsureDataDirInRoot(root, "p/data")
+			if !errors.Is(err, syscall.EIO) {
+				t.Fatalf("EnsureDataDirInRoot(p/data) = %v, want EIO", err)
+			}
+			if name, ok := FailedName(err); !ok || name != "p/data" {
+				t.Errorf("FailedName = (%q, %t), want (%q, true)", name, ok, "p/data")
+			}
+			assertOnlyPath(t, "EnsureDataDirInRoot(p/data)", err, "p/data")
+		})
 	}
 }
 
 // verdictErr names a verdict failure on a leaf whose descriptor carries this
 // package's join with root.Name(), as the leaf's does off Linux, by the
-// caller's name and reduces its cause, and passes one already named by the
-// caller's name, or on a descriptor that carries it, as it is.
+// caller's name and reduces its cause, one already named by the caller's
+// name included. It passes an error that holds no cause, and any error on a
+// descriptor that carries the caller's name, as it is.
 func TestRootedDir_VerdictErrNamesTheCallersName(t *testing.T) {
 	root, dir := openPrivateTestRoot(t)
 	mkdirExact(t, filepath.Join(dir, "p"), 0o700)
@@ -486,8 +524,9 @@ func TestRootedDir_VerdictErrNamesTheCallersName(t *testing.T) {
 	t.Cleanup(func() { _ = f.Close() })
 	joined := &rootedDir{f: f, clean: "p/data"}
 	for what, in := range map[string]error{
-		"EnforceMode's error": nameOSErr(filepath.Clean(f.Name()), "chmod the open file", &fs.PathError{Op: "fchmod", Path: f.Name(), Err: syscall.EIO}),
-		"a descriptor error":  &fs.PathError{Op: "fstat", Path: f.Name(), Err: syscall.EIO},
+		"EnforceMode's error":                         nameOSErr(filepath.Clean(f.Name()), "chmod the open file", &fs.PathError{Op: "fchmod", Path: f.Name(), Err: syscall.EIO}),
+		"EnforceMode's error under the caller's name": nameOSErr("p/data", "chmod the open file", &fs.PathError{Op: "fchmod", Path: f.Name(), Err: syscall.EIO}),
+		"a descriptor error":                          &fs.PathError{Op: "fstat", Path: f.Name(), Err: syscall.EIO},
 	} {
 		got := joined.verdictErr(in)
 		if name, ok := FailedName(got); !ok || name != "p/data" || !errors.Is(got, syscall.EIO) {

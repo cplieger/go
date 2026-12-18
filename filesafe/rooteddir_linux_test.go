@@ -76,34 +76,115 @@ func TestRootedDirForms_HoldTheLstatHandleUntilTheOpen(t *testing.T) {
 	}
 }
 
-// A leaf the lstat saw that is gone once its readable open is denied changed
-// during the call: ErrRaced, not the permission error.
-func TestRootedDirForms_DeniedOpenOfALeafNowGoneIsErrRaced(t *testing.T) {
+// A leaf the lstat saw that is gone once its readable open fails, whatever
+// the open's errno, changed during the call: ErrRaced, holding that errno.
+func TestRootedDirForms_AFailedOpenOfALeafNowGoneIsErrRaced(t *testing.T) {
+	for _, errno := range []syscall.Errno{syscall.EACCES, syscall.EIO, syscall.ESTALE} {
+		for _, form := range rootedDirForms {
+			t.Run(form.name+" "+errno.Error(), func(t *testing.T) {
+				root, dir := openPrivateTestRoot(t)
+				sub := filepath.Join(dir, "sub")
+				mkdirExact(t, sub, 0o700)
+				orig := openatLeaf
+				t.Cleanup(func() { openatLeaf = orig })
+				openatLeaf = func(dirfd int, path string, flags int, mode uint32) (int, error) {
+					if path == "sub" && flags&oPath == 0 {
+						if err := os.Remove(sub); err != nil {
+							t.Error(err)
+						}
+						return -1, errno
+					}
+					return orig(dirfd, path, flags, mode)
+				}
+				if err := form.call(root, "sub"); !errors.Is(err, ErrRaced) || !errors.Is(err, errno) {
+					t.Errorf("%s(sub) = %v, want ErrRaced holding %v", form.name, err, errno)
+				}
+			})
+		}
+	}
+}
+
+// A leaf whose final lookup fails with an errno that says nothing of the name,
+// and that the lookup after finds gone, changed during the call: ErrRaced,
+// holding that errno.
+func TestRootedDirForms_AFailedFinalLookupOfALeafNowGoneIsErrRaced(t *testing.T) {
 	for _, form := range rootedDirForms {
 		t.Run(form.name, func(t *testing.T) {
 			root, dir := openPrivateTestRoot(t)
 			sub := filepath.Join(dir, "sub")
 			mkdirExact(t, sub, 0o700)
+			confirming := false
+			confirmPinHook = func(string) { confirming = true }
+			t.Cleanup(func() { confirmPinHook = nil })
+			orig := openatLeaf
+			t.Cleanup(func() { openatLeaf = orig })
+			openatLeaf = func(dirfd int, path string, flags int, mode uint32) (int, error) {
+				if path == "sub" && flags&oPath != 0 && confirming {
+					confirming = false
+					if err := os.Remove(sub); err != nil {
+						t.Error(err)
+					}
+					return -1, syscall.EIO
+				}
+				return orig(dirfd, path, flags, mode)
+			}
+			if err := form.call(root, "sub"); !errors.Is(err, ErrRaced) || !errors.Is(err, syscall.EIO) {
+				t.Errorf("%s(sub) = %v, want ErrRaced holding EIO", form.name, err)
+			}
+		})
+	}
+}
+
+// A leaf the ensure's mkdir found whose lstat fails with an errno that says
+// nothing of the name, and that the lookup after finds gone, changed during
+// the call: ErrRaced, holding that errno.
+func TestEnsureDataDirInRoot_AFoundLeafWhoseLstatFailsAndIsGoneIsErrRaced(t *testing.T) {
+	root, dir := openPrivateTestRoot(t)
+	data := filepath.Join(dir, "data")
+	mkdirExact(t, data, 0o700)
+	orig := openatLeaf
+	t.Cleanup(func() { openatLeaf = orig })
+	failed := false
+	openatLeaf = func(dirfd int, path string, flags int, mode uint32) (int, error) {
+		if path == "data" && flags&oPath != 0 && !failed {
+			failed = true
+			if err := os.Remove(data); err != nil {
+				t.Error(err)
+			}
+			return -1, syscall.EIO
+		}
+		return orig(dirfd, path, flags, mode)
+	}
+	if _, err := EnsureDataDirInRoot(root, "data"); !errors.Is(err, ErrRaced) || !errors.Is(err, syscall.EIO) {
+		t.Errorf("EnsureDataDirInRoot(data) = %v, want ErrRaced holding EIO", err)
+	}
+}
+
+// An open that finds nothing at a name the lstat proved a directory, and the
+// lookup after finds again, changed during the call: ErrRaced, still matching
+// fs.ErrNotExist, never a missing name.
+func TestRootedDirForms_AnOpenThatFindsNothingOfALeafStillThereIsErrRaced(t *testing.T) {
+	for _, form := range rootedDirForms {
+		t.Run(form.name, func(t *testing.T) {
+			root, dir := openPrivateTestRoot(t)
+			mkdirExact(t, filepath.Join(dir, "sub"), 0o700)
 			orig := openatLeaf
 			t.Cleanup(func() { openatLeaf = orig })
 			openatLeaf = func(dirfd int, path string, flags int, mode uint32) (int, error) {
 				if path == "sub" && flags&oPath == 0 {
-					if err := os.Remove(sub); err != nil {
-						t.Error(err)
-					}
-					return -1, syscall.EACCES
+					return -1, syscall.ENOENT
 				}
 				return orig(dirfd, path, flags, mode)
 			}
-			if err := form.call(root, "sub"); !errors.Is(err, ErrRaced) {
-				t.Errorf("%s(sub) = %v, want ErrRaced", form.name, err)
+			if err := form.call(root, "sub"); !errors.Is(err, ErrRaced) || !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("%s(sub) = %v, want ErrRaced matching fs.ErrNotExist", form.name, err)
 			}
 		})
 	}
 }
 
 // A leaf the ensure's mkdir found that is gone at its lstat changed during the
-// call: ErrRaced, which a retry cures by creating it, not a missing name.
+// call: ErrRaced, which is safe to retry, not a missing name.
 func TestEnsureDataDirInRoot_AFoundLeafGoneAtItsLstatIsErrRaced(t *testing.T) {
 	root, dir := openPrivateTestRoot(t)
 	data := filepath.Join(dir, "data")

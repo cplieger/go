@@ -43,36 +43,21 @@ func ensureDataDir(clean string) (*Reach, error) {
 
 // checkDataDirInRoot is CheckDataDirInRoot after argument validation.
 func checkDataDirInRoot(root *os.Root, clean string) (*Reach, error) {
-	d, err := openRootedDir(root, clean, false)
-	if err != nil {
-		return nil, err
-	}
-	defer d.close()
-	reach, err := dataDirReach(d.f, clean, false)
-	if err != nil {
-		return nil, d.verdictErr(err)
-	}
-	if err := d.confirm(); err != nil {
-		return nil, err
-	}
-	return reach, nil
+	return dataDirInRoot(root, clean, false)
 }
 
 // ensureDataDirInRoot is EnsureDataDirInRoot after argument validation.
 func ensureDataDirInRoot(root *os.Root, clean string) (*Reach, error) {
-	d, err := openRootedDir(root, clean, true)
+	return dataDirInRoot(root, clean, true)
+}
+
+func dataDirInRoot(root *os.Root, clean string, ensure bool) (*Reach, error) {
+	var reach *Reach
+	err := judgeRootedDir(root, clean, ensure, func(f *os.File, created bool) (err error) {
+		reach, err = dataDirReach(f, clean, created)
+		return err
+	})
 	if err != nil {
-		return nil, err
-	}
-	defer d.close()
-	reach, err := dataDirReach(d.f, clean, d.created)
-	if err != nil {
-		return nil, d.verdictErr(err)
-	}
-	if err := d.sync(); err != nil {
-		return nil, err
-	}
-	if err := d.confirm(); err != nil {
 		return nil, err
 	}
 	return reach, nil

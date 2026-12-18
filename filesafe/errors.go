@@ -83,8 +83,10 @@ var (
 	// *ModeNotStoredError.
 	ErrModeNotStored = errors.New("filesafe: filesystem did not store the requested mode")
 	// ErrParentNotSynced is returned by EnsurePrivateDir and EnsureDataDir
-	// when dir's parent could not be fsynced; unlike their other errors, a
-	// retry is safe (PrivateDirResult). Match with errors.Is.
+	// when dir's parent could not be opened for its sync, an unreadable
+	// parent aside, or fsynced, and by EnsureDataDirInRoot when the parent it
+	// holds could not be fsynced; unlike their other errors, a retry is safe
+	// (PrivateDirResult). Match with errors.Is.
 	ErrParentNotSynced = errors.New("filesafe: parent directory not synced")
 	// ErrAborted is returned by PendingFile.Commit when the pending file was
 	// already aborted by a prior Cleanup or Close.

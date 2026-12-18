@@ -7,7 +7,7 @@ This page lists, newest first, each change of filesafe that asks you to edit you
 `CheckPrivateDirInRoot` now opens a name through one handle on its parent and judges `"."` through the root's own handle, never through the path the root was opened at. The new `CheckDataDirInRoot` and `EnsureDataDirInRoot` do the same ([File modes](file-modes.md#checking-without-creating)).
 
 1. Where you tell `ErrNotOwned` from `fs.ErrPermission` after `CheckPrivateDirInRoot(root, ".")`, expect a root that no longer lets you search it to return an error matching `fs.ErrPermission` alone. It returned `ErrNotOwned`, read from the directory at the root's path. A root another user owns that you can search but not read still returns `ErrNotOwned`.
-2. Expect `ErrUnsafePath`, before any lookup, for a name that cleans to `..` or starts with it.
+2. Expect `ErrUnsafePath`, before any lookup, for a name whose first component, once cleaned, is `..`.
 3. On Linux, expect `ErrRaced` for a symlink planted at the name during the check, even one that leads back to the same directory.
 
 ## The mode-bits class is split into group bits and other bits

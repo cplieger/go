@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"syscall"
 	"testing"
 )
@@ -34,7 +33,7 @@ func failFirstFsyncDir(t *testing.T) func() int {
 func TestEnsurePrivateDir_SyncsTheParentOfADirectoryItCreates(t *testing.T) {
 	parent := t.TempDir()
 	dir := filepath.Join(parent, "priv")
-	synced := recordFsyncDir(t)
+	synced := stubSyncDirFile(t, nil)
 
 	res, err := EnsurePrivateDir(dir)
 	if err != nil {
@@ -43,8 +42,8 @@ func TestEnsurePrivateDir_SyncsTheParentOfADirectoryItCreates(t *testing.T) {
 	if !res.Created {
 		t.Errorf("Created = false, want true")
 	}
-	if got, want := synced(), []string{parent}; !slices.Equal(got, want) {
-		t.Errorf("synced dirs = %q, want %q", got, want)
+	if !sameDirs(t, synced(), parent) {
+		t.Errorf("synced %d dirs, want %s alone", len(synced()), parent)
 	}
 }
 
@@ -53,7 +52,7 @@ func TestEnsurePrivateDir_SyncsTheParentOfADirectoryItFinds(t *testing.T) {
 		parent := t.TempDir()
 		dir := filepath.Join(parent, "priv")
 		mkdirExact(t, dir, 0o700)
-		synced := recordFsyncDir(t)
+		synced := stubSyncDirFile(t, nil)
 
 		res, err := EnsurePrivateDir(dir)
 		if err != nil {
@@ -62,15 +61,15 @@ func TestEnsurePrivateDir_SyncsTheParentOfADirectoryItFinds(t *testing.T) {
 		if res.Created {
 			t.Errorf("Created = true, want false")
 		}
-		if got, want := synced(), []string{parent}; !slices.Equal(got, want) {
-			t.Errorf("synced dirs = %q, want %q", got, want)
+		if !sameDirs(t, synced(), parent) {
+			t.Errorf("synced %d dirs, want %s alone", len(synced()), parent)
 		}
 	})
 	t.Run("repaired under WithRepairOwnedDir", func(t *testing.T) {
 		parent := t.TempDir()
 		dir := filepath.Join(parent, "priv")
 		mkdirExact(t, dir, 0o750)
-		synced := recordFsyncDir(t)
+		synced := stubSyncDirFile(t, nil)
 
 		res, err := EnsurePrivateDir(dir, WithRepairOwnedDir(true))
 		if err != nil {
@@ -79,8 +78,8 @@ func TestEnsurePrivateDir_SyncsTheParentOfADirectoryItFinds(t *testing.T) {
 		if !res.Repaired {
 			t.Errorf("Repaired = false, want true")
 		}
-		if got, want := synced(), []string{parent}; !slices.Equal(got, want) {
-			t.Errorf("synced dirs = %q, want %q", got, want)
+		if !sameDirs(t, synced(), parent) {
+			t.Errorf("synced %d dirs, want %s alone", len(synced()), parent)
 		}
 	})
 }
@@ -265,12 +264,12 @@ func TestEnsurePrivateDir_RetryAfterAFailedSyncSucceeds(t *testing.T) {
 func TestEnsurePrivateDir_RefusalsDoNotSync(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "priv")
 	mkdirExact(t, dir, 0o755)
-	synced := recordFsyncDir(t)
+	synced := stubSyncDirFile(t, nil)
 
 	if _, err := EnsurePrivateDir(dir); !errors.Is(err, ErrModeTooOpen) {
 		t.Fatalf("EnsurePrivateDir = %v, want ErrModeTooOpen", err)
 	}
 	if got := synced(); len(got) != 0 {
-		t.Errorf("synced dirs = %q, want none", got)
+		t.Errorf("synced %d dirs, want none", len(got))
 	}
 }

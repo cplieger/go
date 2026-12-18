@@ -161,15 +161,9 @@ func checkPrivateDir(clean string) error {
 
 // checkPrivateDirInRoot is CheckPrivateDirInRoot after argument validation.
 func checkPrivateDirInRoot(root *os.Root, clean string) error {
-	d, err := openRootedDir(root, clean, false)
-	if err != nil {
-		return err
-	}
-	defer d.close()
-	if err := checkPrivateDirHandle(d.f, clean); err != nil {
-		return d.verdictErr(err)
-	}
-	return d.confirm()
+	return judgeRootedDir(root, clean, false, func(f *os.File, _ bool) error {
+		return checkPrivateDirHandle(f, clean)
+	})
 }
 
 // checkPrivateDirHandle is the private-directory verdict on an open

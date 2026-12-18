@@ -4,9 +4,9 @@ package filesafe
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -27,16 +27,16 @@ func fuzzRootRefusal(name string) error {
 }
 
 // FuzzRootedDirForms drives the three rooted directory forms at arbitrary
-// names inside a root holding a directory p and a link out of the root. A
-// refused name gets its contract's refusal and names nothing of the host
-// layout; nothing outside the root changes; no entry inside it changes; a
-// check adds nothing; an ensure adds at most the one directory the name
-// reaches inside the root; and a name whose parent is the root or p and that
-// names nothing yet, or names p or the root itself, passes.
+// names in a root holding a directory p and a link out of the root. A refused
+// name gets its contract's refusal, naming nothing of the host; a name through
+// the link is refused; a check of a name that names nothing is fs.ErrNotExist;
+// no entry anywhere is removed, re-moded or replaced; a check adds nothing and
+// an ensure at most the directory the name reaches inside the root; and p, the
+// root itself or, for an ensure, an absent name under either passes.
 func FuzzRootedDirForms(f *testing.F) {
 	for _, name := range []string{
 		"data", ".", "", "..", "../x", "a/../..", "a/../data", "p/data", "./data", "data/",
-		"/etc", "has\x00null", "missing/data", "p", "out", "out/data", "P/data", "rootx",
+		"/etc", "has\x00null", "missing/data", "p", "out", "out/data", "P/data", "rootx", "..x",
 	} {
 		f.Add(name)
 	}
@@ -54,14 +54,20 @@ func FuzzRootedDirForms(f *testing.F) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			t.Cleanup(func() { _ = root.Close() })
 			want := fuzzRootRefusal(name)
 			clean := filepath.Clean(name)
-			_, absent := os.Lstat(filepath.Join(dir, clean))
+			first, _, _ := strings.Cut(clean, string(filepath.Separator))
+			absent := false
+			if want == nil {
+				_, lerr := root.Lstat(clean)
+				absent = errors.Is(lerr, fs.ErrNotExist)
+			}
 			parent := filepath.Dir(clean)
 			mustPass := want == nil && (clean == "." || clean == "p" ||
-				(parent == "." || parent == "p") && errors.Is(absent, os.ErrNotExist) && form.ensure &&
+				(parent == "." || parent == "p") && absent && form.ensure &&
 					utf8.ValidString(name) && len(filepath.Base(clean)) <= 255)
-			outerBefore, before := fuzzOutside(t, outer), fuzzTreeSnapshot(t, dir)
+			before := fuzzEntries(t, outer)
 			err = form.call(root, name)
 			var made os.FileInfo
 			if form.ensure && err == nil && clean != "." {
@@ -69,45 +75,63 @@ func FuzzRootedDirForms(f *testing.F) {
 					t.Fatalf("%s(%q) passed, but the confined lookup of %q fails: %v", form.name, name, clean, err)
 				}
 			}
-			_ = root.Close()
 			switch {
 			case want != nil && !errors.Is(err, want):
 				t.Fatalf("%s(%q) = %v, want %v", form.name, name, err, want)
 			case want != nil && strings.Contains(err.Error(), outer):
 				t.Fatalf("%s(%q) refusal names the host path: %q", form.name, name, err)
+			case want == nil && first == "out" && err == nil:
+				t.Fatalf("%s(%q) passed a name through the link out of the root", form.name, name)
 			case mustPass && err != nil:
 				t.Fatalf("%s(%q) = %v, want a pass", form.name, name, err)
+			case !form.ensure && absent && !errors.Is(err, fs.ErrNotExist):
+				t.Fatalf("%s(%q) = %v, want fs.ErrNotExist for a name that names nothing", form.name, name, err)
 			}
-			if outerAfter := fuzzOutside(t, outer); !slices.Equal(outerBefore, outerAfter) {
-				t.Fatalf("%s(%q) changed the tree outside the root: %q, was %q", form.name, name, outerAfter, outerBefore)
-			}
-			after := fuzzTreeSnapshot(t, dir)
-			for _, e := range before {
-				if !slices.Contains(after, e) {
-					t.Fatalf("%s(%q) changed %q inside the root: %q", form.name, name, e, after)
+			after := fuzzEntries(t, outer)
+			for rel, was := range before {
+				if now, ok := after[rel]; !ok || now.Mode() != was.Mode() || !os.SameFile(was, now) {
+					t.Fatalf("%s(%q) removed, re-moded or replaced %q", form.name, name, rel)
 				}
 			}
-			added := slices.DeleteFunc(slices.Clone(after), func(e string) bool { return slices.Contains(before, e) })
+			var added []string
+			for rel := range after {
+				if _, ok := before[rel]; !ok {
+					added = append(added, rel)
+				}
+			}
 			switch {
 			case len(added) == 0:
 			case !form.ensure || len(added) > 1 || made == nil:
-				t.Fatalf("%s(%q) added %q inside the root", form.name, name, added)
-			default:
-				rel := added[0][:strings.LastIndexByte(added[0], ' ')]
-				fi, err := os.Lstat(filepath.Join(dir, rel))
-				if err != nil || !fi.IsDir() || !os.SameFile(fi, made) {
-					t.Fatalf("%s(%q) added %q, which is not the directory %q reaches inside the root", form.name, name, added[0], clean)
-				}
+				t.Fatalf("%s(%q) added %q", form.name, name, added)
+			case !strings.HasPrefix(added[0], "root"+string(filepath.Separator)) || !after[added[0]].IsDir() || !os.SameFile(after[added[0]], made):
+				t.Fatalf("%s(%q) added %q, which is not the directory %q reaches inside the root", form.name, name, added[0], clean)
 			}
 		}
 	})
 }
 
-// fuzzOutside snapshots outer without the root's own subtree.
-func fuzzOutside(t *testing.T, outer string) []string {
+// fuzzEntries maps every entry of dir's tree, by its path relative to dir, to
+// its lstat, so a replacement at the same name and mode shows by identity.
+func fuzzEntries(t *testing.T, dir string) map[string]os.FileInfo {
 	t.Helper()
-	return slices.DeleteFunc(fuzzTreeSnapshot(t, outer), func(e string) bool {
-		rel := e[:strings.LastIndexByte(e, ' ')]
-		return rel == "root" || strings.HasPrefix(rel, "root"+string(filepath.Separator))
+	out := map[string]os.FileInfo{}
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return err
+		}
+		fi, err := d.Info()
+		if err != nil {
+			return err
+		}
+		out[rel] = fi
+		return nil
 	})
+	if err != nil {
+		t.Fatalf("WalkDir(%q) = %v", dir, err)
+	}
+	return out
 }

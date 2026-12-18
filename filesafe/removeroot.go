@@ -130,6 +130,13 @@ func nameStoppedResolving(err error) bool {
 	return ok && (errno == syscall.ENOTDIR || errno == syscall.ELOOP)
 }
 
+// rootOwnRefusal reports a failure that holds no errno and is not a closed
+// root: os.Root's own refusal of a name it was resolving.
+func rootOwnRefusal(err error) bool {
+	_, isErrno := errors.AsType[syscall.Errno](err)
+	return !isErrno && !errors.Is(err, os.ErrClosed)
+}
+
 func racedOpen(root *os.Root, name string, before os.FileInfo, err error) error {
 	return racedLookup(func() (os.FileInfo, error) { return root.Lstat(name) }, name, before, err)
 }
@@ -143,8 +150,7 @@ func racedOpen(root *os.Root, name string, before os.FileInfo, err error) error 
 // for an unchanged file. A race is ErrRaced, which a retry can cure; a closed
 // root, a name now gone and every other failure come back as they are.
 func racedLookup(lookup func() (os.FileInfo, error), name string, before os.FileInfo, err error) error {
-	_, isErrno := errors.AsType[syscall.Errno](err)
-	changed := nameChangedUnderOpen(err) || !isErrno && !errors.Is(err, os.ErrClosed)
+	changed := nameChangedUnderOpen(err) || rootOwnRefusal(err)
 	if !changed {
 		now, lErr := lookup()
 		switch {

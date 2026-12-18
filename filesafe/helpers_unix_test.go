@@ -4,6 +4,7 @@ package filesafe
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -96,27 +97,54 @@ func stubSyncDirFile(t *testing.T, err error) func() []os.FileInfo {
 	}
 }
 
-// recordFsyncDir replaces the syncDirFile seam with one that records the
-// name of every directory it syncs, as it was opened, and then syncs it,
-// restoring the seam on test end. Returns a function reporting the recorded
-// names in call order. Callers must not use t.Parallel: package state.
-func recordFsyncDir(t *testing.T) func() []string {
+// sameDirs reports whether got holds exactly the directories at paths, in
+// order.
+func sameDirs(t *testing.T, got []os.FileInfo, paths ...string) bool {
 	t.Helper()
-	orig := syncDirFile
-	t.Cleanup(func() { syncDirFile = orig })
-	var mu sync.Mutex
-	var seen []string
-	syncDirFile = func(d *os.File) error {
-		mu.Lock()
-		seen = append(seen, d.Name())
-		mu.Unlock()
-		return orig(d)
+	if len(got) != len(paths) {
+		return false
 	}
-	return func() []string {
-		mu.Lock()
-		defer mu.Unlock()
-		return slices.Clone(seen)
+	for i, p := range paths {
+		fi, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !os.SameFile(fi, got[i]) {
+			return false
+		}
 	}
+	return true
+}
+
+// assertOnlyPath fails t unless every *fs.PathError and *os.LinkError in
+// err's whole unwrap tree names name: the first one errors.As finds can carry
+// the caller's name while a later one keeps another spelling.
+func assertOnlyPath(t *testing.T, call string, err error, name string) {
+	t.Helper()
+	var walk func(error)
+	walk = func(e error) {
+		switch v := e.(type) {
+		case *fs.PathError:
+			if v != nil && v.Path != name {
+				t.Errorf("%s = %v: a *fs.PathError in its tree names %q, want %q", call, err, v.Path, name)
+			}
+		case *os.LinkError:
+			if v != nil && (v.Old != name || v.New != name) {
+				t.Errorf("%s = %v: an *os.LinkError in its tree names %q and %q, want %q", call, err, v.Old, v.New, name)
+			}
+		}
+		switch u := e.(type) {
+		case interface{ Unwrap() []error }:
+			for _, c := range u.Unwrap() {
+				walk(c)
+			}
+		case interface{ Unwrap() error }:
+			if c := u.Unwrap(); c != nil {
+				walk(c)
+			}
+		}
+	}
+	walk(err)
 }
 
 // withUmask sets the process umask for the test's duration and restores it
