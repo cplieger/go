@@ -16,7 +16,7 @@ func TestRollback_AFileSwappedInAfterTheMatchStays(t *testing.T) {
 	stubRefusedCreate(t, func() {})
 	orig := removeCreatedHook
 	t.Cleanup(func() { removeCreatedHook = orig })
-	removeCreatedHook = func(string) {
+	removeCreatedHook = func() {
 		if err := os.Remove(path); err != nil {
 			t.Fatalf("remove the created directory: %v", err)
 		}

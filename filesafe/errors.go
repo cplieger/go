@@ -473,9 +473,7 @@ func (e *WriteError) Error() string {
 }
 
 // ownReason is the fixed reason of a refusal type Error names, and "" for any
-// other error: another refusal such as *FileTooLargeError, a *NameError,
-// whose Class and Detail a caller can set, and a *WriteError, whose cause can
-// be anything.
+// other error.
 func ownReason(err error) string {
 	switch err.(type) { //nolint:errorlint // the cause itself, never one it wraps, decides the rendered text
 	case *NotOwnedError:

@@ -32,9 +32,9 @@ var confirmPinHook func(name string)
 type leafCreate int
 
 const (
-	checkOnly      leafCreate = iota // judge only a leaf that exists
-	ensureKeep                       // create it; a refused verdict leaves it
-	ensureRollback                   // create it; a refused verdict removes it again
+	checkOnly leafCreate = iota
+	ensureKeep
+	ensureRollback // a refused verdict removes the leaf this call created
 )
 
 // judgeRootedDir runs verdict on the directory that clean, validated by
@@ -53,7 +53,7 @@ func judgeRootedDir(root *os.Root, clean string, create leafCreate, owner int64,
 	if err := verdict(d.f, d.created); err != nil {
 		err = d.verdictErr(err)
 		if create == ensureRollback && d.created && !errors.Is(err, ErrRaced) {
-			err = removeCreatedDir(root, clean, d.f, err)
+			err = removeCreatedDir(root, clean, d.leaf, err)
 		}
 		return err
 	}

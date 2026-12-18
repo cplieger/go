@@ -262,35 +262,33 @@ func mkdirLevelInRoot(root *os.Root, base, prefix string, mode os.FileMode, enfo
 	}
 }
 
-// removeCreatedHook, when set by a test, runs in removeCreatedDir after the
-// entry matched the created directory and before it is removed.
-var removeCreatedHook func(name string)
+// Test hooks: levelCreatedHook runs in enforceDirMode between the created
+// level's Lstat and its open, removeCreatedHook in removeCreatedDir between
+// the entry's match and its removal.
+var levelCreatedHook, removeCreatedHook func()
 
 // removeCreatedDir removes the directory this call created at name inside
-// root, still open as created, after its mode or verdict was refused: left in
+// root, as want saw it, after its open, mode or verdict was refused: left in
 // place it would pass the next call as pre-existing. Through name's parent
-// opened as its own root, it removes only the entry that is created, compared
-// by device and inode (the open handle keeps the number from being reused),
-// and as a directory only where the platform allows it (removeDirAt). An
-// entry a racing writer put in its place stays, and one it filled fails the
-// removal; that failure's reduced cause joins refused.
-func removeCreatedDir(root *os.Root, name string, created *os.File, refused error) error {
-	want, err := created.Stat()
-	if err != nil {
-		return refused
-	}
+// opened as its own root, it removes only the entry that is want, compared by
+// device and inode, and as a directory only where the platform allows it
+// (removeDirAt). An entry a racing writer put in its place before the compare
+// stays, and one it filled fails the removal; that failure's reduced cause
+// joins refused.
+func removeCreatedDir(root *os.Root, name string, want os.FileInfo, refused error) error {
 	parent, base := root, filepath.Base(name)
 	if dir := filepath.Dir(name); dir != "." {
+		var err error
 		if parent, err = root.OpenRoot(childDirOpenName(dir)); err != nil {
 			return refused
 		}
 		defer parent.Close()
 	}
-	if now, lerr := parent.Lstat(base); lerr != nil || !os.SameFile(want, now) {
+	if now, err := parent.Lstat(base); err != nil || !os.SameFile(want, now) {
 		return refused
 	}
 	if removeCreatedHook != nil {
-		removeCreatedHook(name)
+		removeCreatedHook()
 	}
 	if rmErr := removeDirAt(parent, base); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
 		return errors.Join(refused, ReduceOSError(rmErr))
@@ -298,19 +296,42 @@ func removeCreatedDir(root *os.Root, name string, created *os.File, refused erro
 	return refused
 }
 
-// enforceDirMode opens a directory this process just created inside root
-// and proves the filesystem stored the requested mode, naming a refusal
-// name; a refused one is removed again (removeCreatedDir).
+// enforceDirMode proves the filesystem stored mode on dir, a level this call
+// just created inside root, naming a refusal name. The level is identified by
+// an Lstat right after the Mkdir: an open that finds another object is
+// ErrRaced and changes nothing, and a level whose open or proof failed is
+// removed again (removeCreatedDir).
 func enforceDirMode(root *os.Root, dir, name string, mode os.FileMode) error {
+	made, err := root.Lstat(dir)
+	switch {
+	case err != nil:
+		return ReduceOSError(err)
+	case !made.IsDir():
+		return levelRaced(name)
+	}
+	if levelCreatedHook != nil {
+		levelCreatedHook()
+	}
 	d, err := openDirInRoot(root, dir)
 	if err != nil {
-		return ReduceOSError(err)
+		return removeCreatedDir(root, dir, made, ReduceOSError(err))
 	}
 	defer d.Close()
+	fi, err := d.Stat()
+	switch {
+	case err != nil:
+		return removeCreatedDir(root, dir, made, ReduceOSError(err))
+	case !os.SameFile(made, fi):
+		return levelRaced(name)
+	}
 	if _, err = enforceMode(d, mode, name); err != nil {
-		return removeCreatedDir(root, dir, d, err)
+		return removeCreatedDir(root, dir, made, err)
 	}
 	return nil
+}
+
+func levelRaced(name string) error {
+	return &NameError{name: new(name), Class: ErrRaced, Detail: "the created level changed before its mode was proved"}
 }
 
 // removeTempInRoot deletes a temp file best-effort, logging at Debug when

@@ -56,16 +56,20 @@ func ensurePrivateDir(clean string, c *cfg) (PrivateDirResult, error) {
 	return res, nil
 }
 
-// removeCreatedAmbient is removeCreatedDir for the absolute name clean, its
-// parent opened as a root by name; a parent that no longer opens leaves the
-// directory where it is.
+// removeCreatedAmbient is removeCreatedDir for the absolute name clean, open
+// as created, its parent opened as a root by name; a parent that no longer
+// opens leaves the directory where it is.
 func removeCreatedAmbient(clean string, created *os.File, refused error) error {
+	want, err := created.Stat()
+	if err != nil {
+		return refused
+	}
 	parent, err := os.OpenRoot(dirOpenName(filepath.Dir(clean)))
 	if err != nil {
 		return refused
 	}
 	defer parent.Close()
-	return removeCreatedDir(parent, filepath.Base(clean), created, refused)
+	return removeCreatedDir(parent, filepath.Base(clean), want, refused)
 }
 
 // ensurePrivateDirInRoot is EnsurePrivateDirInRoot after argument validation.

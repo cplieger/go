@@ -132,6 +132,10 @@ func TestEnsurePrivateDirInRoot_AFilledRefusedCreateReportsBoth(t *testing.T) {
 	if !errors.Is(err, syscall.EIO) || !errors.Is(err, syscall.ENOTEMPTY) {
 		t.Fatalf("EnsurePrivateDirInRoot() = %v, want EIO joined with ENOTEMPTY", err)
 	}
+	if name, ok := FailedName(err); !ok || name != "keys" {
+		t.Errorf("FailedName = %q, %v; want keys", name, ok)
+	}
+	assertOnlyPath(t, "EnsurePrivateDirInRoot(filled refused create)", err, "keys")
 	if got, readErr := os.ReadFile(planted); readErr != nil || string(got) != "theirs" {
 		t.Fatalf("the racing writer's entry = %q, %v; want it kept", got, readErr)
 	}
@@ -145,7 +149,7 @@ func TestRollback_ADirectoryGoneBeforeItsRemovalLeavesTheRefusalAlone(t *testing
 	stubRefusedCreate(t, func() {})
 	orig := removeCreatedHook
 	t.Cleanup(func() { removeCreatedHook = orig })
-	removeCreatedHook = func(string) {
+	removeCreatedHook = func() {
 		if err := os.Remove(path); err != nil {
 			t.Fatalf("remove the created directory: %v", err)
 		}
@@ -188,6 +192,88 @@ func TestEnsureDataDir_ARefusedCreateStays(t *testing.T) {
 				t.Fatalf("after the refused create, lstat = %v, %v; want the directory kept", fi, err)
 			}
 		})
+	}
+}
+
+// A nested rooted create whose parent is redirected after the entry matched
+// is removed through the parent the match used: the directory the redirect
+// leads to stays. Serial: enforceMode and removeCreatedHook are package
+// state.
+func TestEnsurePrivateDirInRoot_ARedirectAtTheRemovalKeepsTheOtherDirectory(t *testing.T) {
+	root, dir := openTestRoot(t)
+	sub, other := filepath.Join(dir, "sub"), filepath.Join(dir, "other")
+	mkdirStat(t, sub)
+	mkdirStat(t, other)
+	theirs := mkdirStat(t, filepath.Join(other, "keys"))
+	stubRefusedCreate(t, func() {})
+	orig := removeCreatedHook
+	t.Cleanup(func() { removeCreatedHook = orig })
+	removeCreatedHook = func() {
+		if err := os.Rename(sub, sub+".moved"); err != nil {
+			t.Fatalf("move the parent: %v", err)
+		}
+		if err := os.Symlink("other", sub); err != nil {
+			t.Fatalf("redirect the parent: %v", err)
+		}
+	}
+	if _, err := EnsurePrivateDirInRoot(root, "sub/keys"); !errors.Is(err, syscall.EIO) {
+		t.Fatalf("EnsurePrivateDirInRoot(sub/keys) = %v, want EIO", err)
+	}
+	assertSameDir(t, filepath.Join(other, "keys"), theirs)
+	if _, err := os.Lstat(filepath.Join(sub+".moved", "keys")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the created directory under the moved parent: lstat = %v, want it removed", err)
+	}
+}
+
+// A WithMkdirMode level whose open fails right after its create is removed,
+// so a retry does not take an unproven level as pre-existing. A 0300 level
+// refuses the open to a uid without CAP_DAC_OVERRIDE.
+func TestMkdirMode_ALevelWhoseOpenFailsIsRemoved(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	probe := filepath.Join(dir, "probe")
+	if err := os.Mkdir(probe, 0o300); err != nil {
+		t.Fatal(err)
+	}
+	if f, err := os.Open(probe); err == nil {
+		_ = f.Close()
+		t.Skip("this uid or filesystem opens a 0300 directory")
+	}
+	_, err := WriteFile(t.Context(), filepath.Join(dir, "a", "f.txt"), []byte("x"), WithMkdirMode(0o300))
+	if !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("WriteFile(WithMkdirMode(0300)) = %v, want fs.ErrPermission", err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "a")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("after the failed open, lstat = %v, want the level gone", err)
+	}
+}
+
+// A WithMkdirMode level replaced between its create and its open is
+// ErrRaced, and the replacement is neither chmodded nor removed. Serial:
+// levelCreatedHook is package state.
+func TestMkdirMode_ALevelReplacedBeforeItsOpenIsRaced(t *testing.T) {
+	dir := t.TempDir()
+	level := filepath.Join(dir, "a")
+	var (
+		theirs     os.FileInfo
+		theirsMode os.FileMode
+	)
+	orig := levelCreatedHook
+	t.Cleanup(func() { levelCreatedHook = orig })
+	levelCreatedHook = func() {
+		if err := os.Remove(level); err != nil {
+			t.Fatalf("remove the created level: %v", err)
+		}
+		theirs = mkdirStat(t, level)
+		theirsMode = permOf(t, level)
+	}
+	_, err := WriteFile(t.Context(), filepath.Join(level, "f.txt"), []byte("x"), WithMkdirMode(0o750))
+	if !errors.Is(err, ErrRaced) {
+		t.Fatalf("WriteFile(level replaced) = %v, want ErrRaced", err)
+	}
+	assertSameDir(t, level, theirs)
+	if got := permOf(t, level); got != theirsMode {
+		t.Errorf("the replacement's mode = %#o, want %#o unchanged", got, theirsMode)
 	}
 }
 

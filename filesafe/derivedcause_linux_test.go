@@ -137,7 +137,7 @@ func TestReadBoundedInRoot_AFailedReadReachesNoPath(t *testing.T) {
 		t.Skipf("open /proc/self: %v", err)
 	}
 	t.Cleanup(func() { _ = root.Close() })
-	f, _, err := OpenRegularInRoot(root, "mem")
+	f, err := os.Open("/proc/self/mem")
 	if err != nil {
 		t.Skipf("open /proc/self/mem: %v", err)
 	}
