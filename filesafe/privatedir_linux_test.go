@@ -7,10 +7,9 @@ import (
 	"testing"
 )
 
-// TestEnsurePrivateDirRepairsWidenedCreate pins that a directory this
-// call created, whose mode came back WIDER than 0700, is repaired and
-// re-verified rather than returned as compliant, and that its one warning
-// is its reach's.
+// TestEnsurePrivateDirRepairsWidenedCreate pins that a directory this call
+// created, whose mode came back WIDER than 0700, is repaired and re-verified
+// rather than returned as compliant, with its reach as its one warning.
 //
 // Linux only: a new directory inherits its parent's S_ISGID there (mkdir(2),
 // fs/inode.c inode_init_owner), and macOS and the BSDs never set it on mkdir.
