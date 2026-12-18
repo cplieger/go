@@ -104,8 +104,8 @@ type ProbeResult struct {
 	Dir string
 	// Name is the probe file's base name once it was created, and "" when the
 	// probe never got that far or, at ProbePhaseCreate, when nothing was left.
-	// It always satisfies IsPackageTemp, so a leftover is reclaimable by
-	// CleanupStaleTemps.
+	// A nonempty Name satisfies IsPackageTemp, so a leftover is reclaimable
+	// by CleanupStaleTemps.
 	Name string
 	// Phase is the first phase that failed, or ProbePhaseNone when all passed.
 	Phase ProbePhase

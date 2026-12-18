@@ -201,15 +201,13 @@ var fsyncRootDir = func(root *os.Root, dir string) error {
 }
 
 // mkdirAllInRoot creates dir and every missing ancestor inside root at mode,
-// enforcing the mode on each directory it creates when enforce, and syncing
-// that directory's parent (syncCreatedDirParent). os.Root.MkdirAll would not
-// do: an entry never fsynced into its parent can vanish in a crash with
-// every descendant. Pre-existing directories are left as found, and their
-// parents are synced too when syncExisting (a caller that saw them absent).
-// durable is false when such a parent could not be fsynced. A refused level
-// is named base joined with it: base is "" for a name inside the caller's
-// root, so the name stays root-relative, and the existing ancestor for an
-// absolute path, so it is a prefix of the caller's path.
+// enforcing the mode on each it creates when enforce, and fsyncing its parent
+// (syncCreatedDirParent), which os.Root.MkdirAll would not: an entry never
+// fsynced into its parent can vanish in a crash. Pre-existing directories are
+// left as found, their parents synced too when syncExisting; durable is false
+// when such a sync failed. A level whose mode is refused is named base joined
+// with it: "" inside the caller's root, keeping it root-relative, or an
+// absolute path's existing ancestor, keeping it a prefix of that path.
 func mkdirAllInRoot(root *os.Root, base, dir string, mode os.FileMode, enforce, syncExisting bool, c *cfg) (durable bool, err error) {
 	if dir == "." {
 		return true, nil

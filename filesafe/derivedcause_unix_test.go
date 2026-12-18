@@ -220,18 +220,20 @@ func TestWriteFile_APublishedRenameErrorWarnsTheReach(t *testing.T) {
 		}
 		// A platform that cannot show the staging reach warns it at once
 		// (macOS); the commit then adds one warning for the final reach.
-		staged := h.CountLevel(slog.LevelWarn)
+		staged := len(h.Records())
 		_, err = pf.Commit(t.Context())
 		if we, ok := errors.AsType[*WriteError](err); !ok || we.Phase != PhaseRename || !errors.Is(err, syscall.EIO) {
 			t.Fatalf("Commit = %v, want a *WriteError at PhaseRename matching EIO", err)
 		}
 		assertContent(t, path, "new")
 		assertNoPathCause(t, "Commit (rename answered EIO after it took effect)", err)
-		if got := h.CountLevel(slog.LevelWarn) - staged; got != 1 {
-			t.Errorf("Commit logged %d warnings, want 1, the final reach's", got)
+		added := &captureHandler{}
+		for _, r := range h.Records()[staged:] {
+			_ = added.Handle(t.Context(), r)
 		}
-		if _, again := pf.Commit(t.Context()); !errors.Is(again, syscall.EIO) || h.CountLevel(slog.LevelWarn)-staged != 1 {
-			t.Errorf("a second Commit = %v with %d warnings in all, want the cached error and no new warning", again, h.CountLevel(slog.LevelWarn)-staged)
+		assertOnlyReachWarn(t, added, warnPrivateFile, ref.Reach)
+		if _, again := pf.Commit(t.Context()); !errors.Is(again, syscall.EIO) || len(h.Records()) != staged+1 {
+			t.Errorf("a second Commit = %v with %d new records, want the cached error and none", again, len(h.Records())-staged-1)
 		}
 	})
 }
@@ -357,24 +359,35 @@ func TestWalkDirInRoot_AnEntrysInfoReachesNoPath(t *testing.T) {
 		t.Errorf("FailedName = (%q, %v), want (sub/gone, true)", name, ok)
 	}
 	assertNoPathCause(t, "walkEntry.Info", err)
-	root, dir := openTestRoot(t)
-	if err := os.WriteFile(filepath.Join(dir, "f"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	err = WalkDirInRoot(t.Context(), root, func(rel string, d fs.DirEntry, walkErr error) error {
-		if _, wrapped := d.(walkEntry); rel == "f" && !wrapped {
-			t.Errorf("the entry for f is a %T, want walkEntry", d)
+	// Through the callback: the walk's batch hands an entry whose lstat fails
+	// to a callback that calls Info and returns what it answers.
+	root, _ := openTestRoot(t)
+	called := false
+	w := &rootWalk{ctx: t.Context(), root: root, fn: func(rel string, d fs.DirEntry, walkErr error) error {
+		called = true
+		if walkErr != nil {
+			return walkErr
 		}
-		return walkErr
-	})
-	if err != nil {
-		t.Fatal(err)
+		_, infoErr := d.Info()
+		return infoErr
+	}}
+	_, _, err = w.visitBatch("sub", []fs.DirEntry{infoFails{}})
+	if !called || !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("visitBatch = %v (callback ran %v), want the entry's fs.ErrNotExist from the callback", err, called)
 	}
+	if name, ok := FailedName(err); !ok || name != "sub/gone" {
+		t.Errorf("FailedName = (%q, %v), want (sub/gone, true)", name, ok)
+	}
+	assertNoPathCause(t, "a walk callback returning Info's failure", err)
 }
 
-// infoFails is a directory entry whose Info fails as a vanished entry's
-// lstat does, naming the joined path.
+// infoFails is a directory entry named gone whose Info fails as a vanished
+// entry's lstat does, naming the joined path.
 type infoFails struct{ fs.DirEntry }
+
+func (infoFails) Name() string { return "gone" }
+
+func (infoFails) IsDir() bool { return false }
 
 func (infoFails) Info() (fs.FileInfo, error) {
 	return nil, &fs.PathError{Op: "lstat", Path: "/srv/tok3n-abc123/sub/gone", Err: syscall.ENOENT}

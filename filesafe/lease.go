@@ -245,9 +245,8 @@ func (l *Lease) Reach() (*Reach, error) {
 // so a closed root is an error rather than a verdict. It is false when
 // nothing is there or another file is (removed, perhaps made again); any
 // other stat failure is the error, evidence of neither, reduced as Reach's
-// is when the descriptor failed. True means the stat on the lookup it
-// completed matched, not that the name denoted the locked file throughout,
-// so a stronger inference needs a pinned parent (docs/leases.md).
+// is when the descriptor failed. True describes the lookup it completed, not
+// the whole call; docs/leases.md has what a stronger inference needs.
 func (l *Lease) Covers() (bool, error) {
 	held, err := l.f.Stat()
 	if err != nil {

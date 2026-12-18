@@ -471,15 +471,21 @@ func (e *WriteError) Error() string {
 	return msg + ": no operating system reason"
 }
 
-// ownSentinel is the sentinel a typed refusal of this package unwraps to, and
-// nil for any other error, a *NameError included, whose Class and Detail a
-// caller may have set.
+// ownSentinel is the fixed sentinel of a typed refusal of this package, and
+// nil for any other error: a *NameError, whose Class and Detail a caller can
+// set, and a *WriteError, whose cause can be anything.
 func ownSentinel(err error) error {
-	if _, own := err.(namedError); !own {
-		return nil
-	}
-	if u, ok := err.(interface{ Unwrap() error }); ok {
-		return u.Unwrap()
+	switch err.(type) { //nolint:errorlint // the cause itself, never one it wraps, decides the rendered text
+	case *NotOwnedError:
+		return ErrNotOwned
+	case *NotRegularError:
+		return ErrNotRegular
+	case *NotDirectoryError:
+		return ErrNotDirectory
+	case *ModeNotStoredError:
+		return ErrModeNotStored
+	case *ModeTooOpenError:
+		return ErrModeTooOpen
 	}
 	return nil
 }

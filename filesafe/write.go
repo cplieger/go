@@ -451,11 +451,11 @@ func (p *PendingFile) WriteString(s string) (int, error) {
 }
 
 // ReadFrom streams r into the staged temp. With a WithMaxBytes cap set it
-// routes every chunk through Write. Uncapped, an *os.File r goes to the
-// embedded *os.File's ReadFrom, keeping the OS copy fast path, whose failure
-// is one error, reduced when it names the temp; any other r writes through
-// stagedWriter, so a failure the temp names is reduced where it arises and
-// r's own error, which a WriterTo may wrap around it, keeps its identity.
+// routes every chunk through Write. Uncapped, an *os.File or an r with no
+// WriteTo goes to the embedded *os.File's ReadFrom, keeping the OS copy fast
+// paths, whose failure is one error, reduced when it names the temp; an r
+// whose own WriteTo could wrap the temp's failure writes through stagedWriter,
+// which reduces it where it arises, so r's error keeps its identity.
 func (p *PendingFile) ReadFrom(r io.Reader) (int64, error) {
 	if p.limit > 0 {
 		// The anonymous struct hides this method from io.Copy, forcing the
@@ -467,13 +467,14 @@ func (p *PendingFile) ReadFrom(r io.Reader) (int64, error) {
 		n   int64
 		err error
 	)
-	if f, ok := r.(*os.File); ok {
-		n, err = p.File.ReadFrom(f)
+	_, isFile := r.(*os.File)
+	if _, wraps := r.(io.WriterTo); wraps && !isFile {
+		n, err = io.Copy(stagedWriter{p.File}, r)
+	} else {
+		n, err = p.File.ReadFrom(r)
 		if pe, isTemp := err.(*fs.PathError); isTemp && pe.Path == p.File.Name() { //nolint:errorlint // the fast path returns its own *fs.PathError unwrapped
 			err = ReduceOSError(err)
 		}
-	} else {
-		n, err = io.Copy(stagedWriter{p.File}, r)
 	}
 	p.written += n
 	return n, nameOSErr(p.path, "stage the reader's data", err)

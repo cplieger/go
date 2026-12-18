@@ -102,8 +102,8 @@ func (c *cfg) foundOwner() int64 {
 // created or found. A created one is owned by the effective uid until
 // WithOwner's chown (racedIfCreated). A found one must be owned by
 // foundOwner. "." is root's own directory, which WithRepairOwnedDir never
-// changes. The caller removes a created directory whose verdict failed, but
-// for ErrRaced, so a retry does not find it with its lists unseen.
+// changes. The caller tries to remove a created directory whose verdict
+// failed, but for ErrRaced, so a retry need not find it with lists unseen.
 func privateDirVerdict(f *os.File, name string, created bool, c *cfg) (PrivateDirResult, error) {
 	want := c.foundOwner()
 	if created {
@@ -308,9 +308,9 @@ func occupantRefusal(err error, dir string, lstat func() (os.FileInfo, error)) e
 }
 
 // racedIfCreated is ErrRaced holding err when err is ErrNotOwned about a
-// directory this call created, which is the effective uid's until anything
-// chowns it: the name no longer holds what the call made. Any other err comes
-// back as it is.
+// directory this call created, which mkdir gave the effective uid: another
+// owner there means the name, or the object behind it, changed since. Any
+// other err comes back as it is.
 func racedIfCreated(name string, created bool, err error) error {
 	if !created || !errors.Is(err, ErrNotOwned) {
 		return err

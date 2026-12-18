@@ -97,6 +97,13 @@ func TestEnsurePrivateDirInRoot_ADeniedCreatedLeafOfAnotherOwnerIsRaced(t *testi
 		t.Skip("chowning the created leaf needs root")
 	}
 	root, dir := openPrivateTestRoot(t)
+	probe := filepath.Join(dir, "chown-probe")
+	if err := os.Mkdir(probe, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chown(probe, 4242, 4242); err != nil {
+		t.Skipf("this root cannot give uid 4242 a directory: %v", err)
+	}
 	origHook, origOpen := privateDirCreatedHook, openatLeaf
 	t.Cleanup(func() { privateDirCreatedHook, openatLeaf = origHook, origOpen })
 	privateDirCreatedHook = func(string) {
@@ -113,5 +120,8 @@ func TestEnsurePrivateDirInRoot_ADeniedCreatedLeafOfAnotherOwnerIsRaced(t *testi
 	_, err := EnsurePrivateDirInRoot(root, "d")
 	if !errors.Is(err, ErrRaced) || !errors.Is(err, ErrNotOwned) || !errors.Is(err, fs.ErrPermission) {
 		t.Errorf("EnsurePrivateDirInRoot(created leaf chowned away, open denied) = %v, want ErrRaced, ErrNotOwned and fs.ErrPermission", err)
+	}
+	if no, ok := errors.AsType[*NotOwnedError](err); !ok || no.Owner != 4242 || no.ExpectedUID != 0 {
+		t.Errorf("EnsurePrivateDirInRoot(created leaf chowned away) = %v, want a *NotOwnedError of owner 4242 expecting 0", err)
 	}
 }

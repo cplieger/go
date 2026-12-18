@@ -2,6 +2,8 @@ package filesafe
 
 import (
 	"errors"
+	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -76,6 +78,13 @@ func TestDerivedCauses_ReachNoPath(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, err := WriteFile(t.Context(), filepath.Join(dir, "file", "a", "state.json"), []byte("x"), WithMkdirAll(true))
+			return err
+		}},
+		"WriteFileInRoot's parent chain through a file": {want: syscall.ENOTDIR, call: func(t *testing.T, root *os.Root, dir string) error {
+			if err := os.WriteFile(filepath.Join(dir, "file"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := WriteFileInRoot(t.Context(), root, "file/a/state.json", []byte("x"), WithMkdirAll(true))
 			return err
 		}},
 		"WalkDirInRoot over a closed root": {want: fs.ErrClosed, call: func(t *testing.T, _ *os.Root, dir string) error {
@@ -170,12 +179,104 @@ func TestWriteError_RendersAnOwnTypedCause(t *testing.T) {
 	if want := "filesafe: create temp file: not owned by the expected uid"; err.Error() != want {
 		t.Errorf("Error() = %q, want %q", err.Error(), want)
 	}
+	const noReason = "filesafe: write temp file: no operating system reason"
 	caller := &NameError{Class: errors.New("tok3n-abc123"), Detail: "tok3n-abc123"}
-	if want := "filesafe: write temp file: no operating system reason"; tempErr(PhaseTempWrite, "d", caller).Error() != want {
-		t.Errorf("Error() of a caller-built *NameError cause = %q, want %q", tempErr(PhaseTempWrite, "d", caller).Error(), want)
+	if got := tempErr(PhaseTempWrite, "d", caller).Error(); got != noReason {
+		t.Errorf("Error() of a caller-built *NameError cause = %q, want %q", got, noReason)
+	}
+	// An earlier write's error a reader hands back, its cause holding no errno.
+	nested := &WriteError{Phase: PhaseRename, name: new("d"), cause: holdCause(&fs.PathError{Op: "openat", Path: secretPath, Err: errors.New("path escapes from parent")})}
+	if got := tempErr(PhaseTempWrite, "d", nested).Error(); got != noReason {
+		t.Errorf("Error() of a nested *WriteError cause = %q, want %q", got, noReason)
 	}
 	assertRendersNoPath(t, err)
 	if !errors.Is(err, ErrNotOwned) {
 		t.Errorf("errors.Is(err, ErrNotOwned) = false, want true")
 	}
 }
+
+// PendingFile.ReadFrom reduces the staged temp's failure where it arises, so
+// a WriterTo reader that wraps it carries no temp path out, while a reader's
+// own error keeps its path error.
+func TestPendingFileReadFrom_ReducesOnlyTheTempsFailure(t *testing.T) {
+	t.Parallel()
+	open := func(t *testing.T) *PendingFile {
+		t.Helper()
+		p, err := NewPendingFile(t.Context(), filepath.Join(t.TempDir(), "state.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = p.Cleanup() })
+		return p
+	}
+	t.Run("a WriterTo wrapping the temp's failure", func(t *testing.T) {
+		t.Parallel()
+		p := open(t)
+		_ = p.File.Close()
+		_, err := p.ReadFrom(wrappingWriterTo{})
+		if !errors.Is(err, fs.ErrClosed) {
+			t.Fatalf("ReadFrom = %v, want fs.ErrClosed", err)
+		}
+		assertNoPathCause(t, "ReadFrom(a WriterTo wrapping the temp's failure)", err)
+	})
+	for order, join := range map[string]func(own, write error) error{
+		"the reader's error first": func(own, write error) error { return errors.Join(own, write) },
+		"the temp's failure first": func(own, write error) error { return errors.Join(write, own) },
+	} {
+		t.Run("a WriterTo joining, "+order, func(t *testing.T) {
+			t.Parallel()
+			p := open(t)
+			_ = p.File.Close()
+			const src = "/srv/caller/source.json"
+			own := &fs.PathError{Op: "read", Path: src, Err: syscall.EIO}
+			_, err := p.ReadFrom(joiningWriterTo{own: own, join: join})
+			if !errors.Is(err, fs.ErrClosed) || !errors.Is(err, own) {
+				t.Fatalf("ReadFrom = %v, want the temp's fs.ErrClosed and the reader's own error", err)
+			}
+			assertOnlyPath(t, "ReadFrom(a WriterTo joining, "+order+")", err, src)
+		})
+	}
+	t.Run("the reader's own error", func(t *testing.T) {
+		t.Parallel()
+		p := open(t)
+		const src = "/srv/caller/source.json"
+		_, err := p.ReadFrom(failingReader{&fs.PathError{Op: "read", Path: src, Err: syscall.EIO}})
+		if pe, ok := errors.AsType[*fs.PathError](err); !ok || pe.Path != src {
+			t.Errorf("ReadFrom = %v, want the reader's own *fs.PathError naming %s", err, src)
+		}
+		assertOnlyPath(t, "ReadFrom(a failing reader)", err, src)
+	})
+}
+
+// wrappingWriterTo writes one byte through WriteTo and wraps what the write
+// answered, as a decorating source may.
+type wrappingWriterTo struct{}
+
+func (wrappingWriterTo) Read([]byte) (int, error) { return 0, io.EOF }
+
+func (wrappingWriterTo) WriteTo(w io.Writer) (int64, error) {
+	n, err := w.Write([]byte("x"))
+	if err != nil {
+		return int64(n), fmt.Errorf("the source's copy: %w", err)
+	}
+	return int64(n), nil
+}
+
+// joiningWriterTo writes one byte through WriteTo and joins its own error
+// with what the write answered, in join's order.
+type joiningWriterTo struct {
+	own  error
+	join func(own, write error) error
+}
+
+func (joiningWriterTo) Read([]byte) (int, error) { return 0, io.EOF }
+
+func (r joiningWriterTo) WriteTo(w io.Writer) (int64, error) {
+	n, err := w.Write([]byte("x"))
+	return int64(n), r.join(r.own, err)
+}
+
+// failingReader fails every Read with err.
+type failingReader struct{ err error }
+
+func (r failingReader) Read([]byte) (int, error) { return 0, r.err }

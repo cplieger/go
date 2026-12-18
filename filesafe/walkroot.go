@@ -184,9 +184,9 @@ func (w *rootWalk) visitBatch(dir string, entries []fs.DirEntry) (subdirs []walk
 	return subdirs, false, nil
 }
 
-// walkEntry is the fs.DirEntry the walk hands its callback. Its Info lstats
-// the entry by this package's join with the directory, so a failure there is
-// reduced and named rel, as the walk's own failures are.
+// walkEntry is the fs.DirEntry the walk hands its callback. Its Info can
+// lstat the entry by this package's join with the directory, so a failure
+// there is reduced and named rel, as the walk's own failures are.
 type walkEntry struct {
 	fs.DirEntry
 	rel string
