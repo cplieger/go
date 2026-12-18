@@ -36,11 +36,6 @@ const (
 	// ProbePhaseWrite indicates the first data write to the probe file failed
 	// (a quota or a full filesystem, which the create alone does not reveal).
 	ProbePhaseWrite
-	// ProbePhaseChmod indicates that, under WithMode or WithDataMode, setting
-	// the probe file's final mode or reading its reach back failed, as a
-	// write's PhaseTempChmod would. A mode the filesystem did not store is no
-	// failure: ProbeResult.Reach reports it.
-	ProbePhaseChmod
 	// ProbePhaseSync indicates flushing the probe file failed, the delayed
 	// error a network filesystem reports at fsync rather than at write.
 	ProbePhaseSync
@@ -51,6 +46,12 @@ const (
 	// directory accepts writes but refuses cleanup. ProbeResult.Leaked is then
 	// true and the leftover is reclaimable by the package's stale-temp sweep.
 	ProbePhaseRemove
+	// ProbePhaseChmod indicates that, under WithMode or WithDataMode, setting
+	// the probe file's final mode after the write and before the sync, or
+	// reading its reach back, failed, as a write's PhaseTempChmod would. A mode
+	// the filesystem did not store is no failure: ProbeResult.Reach reports it.
+	// It comes last so the earlier phases keep their values.
+	ProbePhaseChmod
 )
 
 // String names the phase in the words a log line uses.

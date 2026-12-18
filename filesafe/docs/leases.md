@@ -74,8 +74,12 @@ if err != nil {
 }
 defer parent.Close()
 
-if err := filesafe.CheckPrivateDirInRoot(parent, "."); err != nil {
+reach, err := filesafe.CheckDataDirInRoot(parent, ".")
+if err != nil {
     return err
+}
+if reach != nil {
+    slog.Warn("lock folder is reachable by others", "reach", reach.String())
 }
 lease, err := filesafe.AcquireLeaseInRoot(ctx, parent, base+".lock")
 if err != nil {

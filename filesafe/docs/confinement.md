@@ -36,7 +36,7 @@ Three openers return the open descriptor together with the `FileInfo` of that sa
 
 On Windows every one of these handles, and the one `ReadBounded` opens, shares delete access, so holding one open never blocks a filesafe write of the same file.
 
-One permission limit applies to every `*InRoot` call, not only these three. `os.Root` opens each path component above the last one read-only, so a name whose ancestor grants search but not read is refused with `fs.ErrPermission` before this package sees it. Keep a name's ancestors readable by the process, or open a root at the directory that holds the name. On Linux the rooted directory checks, `CheckPrivateDirInRoot` and `CheckDataDirInRoot`, need only search on the name's own parent, as the absolute checks do. `EnsureDataDirInRoot` reads that parent to sync it, and elsewhere all three open it read-only.
+One permission limit applies to every `*InRoot` call, not only these three. `os.Root` opens each path component above the last one read-only, so a name whose ancestor grants search but not read is refused with `fs.ErrPermission` before this package sees it. Keep a name's ancestors readable by the process, or open a root at the directory that holds the name. On Linux the rooted directory check `CheckDataDirInRoot`, and the deprecated `CheckPrivateDirInRoot`, need only search on the name's own parent, as the absolute checks do. `EnsureDataDirInRoot` reads that parent to sync it, and elsewhere all three open it read-only.
 
 You own the returned file and close it. None of the three pins the ancestor directories of the name. `OpenParentInRoot` does that.
 
