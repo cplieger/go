@@ -318,7 +318,7 @@ func textFieldOf(f *reflect.StructField, index []int) (tf *textField, embedded b
 		return nil, false, ""
 	case f.Anonymous && name == "" && f.Type.Kind() == reflect.Pointer && f.Type.Elem().Kind() == reflect.Struct:
 		return nil, false, fmt.Sprintf("embeds %s; embed the struct itself", f.Type)
-	case f.Anonymous && name == "" && f.Type.Kind() == reflect.Struct:
+	case textEmbeds(f):
 		return nil, true, ""
 	case !f.IsExported():
 		return nil, false, ""
@@ -329,6 +329,14 @@ func textFieldOf(f *reflect.StructField, index []int) (tf *textField, embedded b
 	}
 	tf.optional = tf.pointer || hasOption(opts, "omitempty") || hasOption(opts, "omitzero")
 	return tf, false, ""
+}
+
+// textEmbeds reports whether the text encoding reads f's members as its
+// struct's own: f embeds a struct by value under no json name.
+func textEmbeds(f *reflect.StructField) bool {
+	tag := f.Tag.Get("json")
+	name, _, _ := strings.Cut(tag, ",")
+	return f.Anonymous && tag != "-" && name == "" && f.Type.Kind() == reflect.Struct
 }
 
 func hasOption(opts, want string) bool {

@@ -685,7 +685,7 @@ func (c *tableChecker) kindAndStatus(ep *Endpoint, at string) {
 func (c *tableChecker) pointerAnswers(ep *Endpoint, at string) {
 	for _, t := range append([]reflect.Type{ep.Response}, successTypes(ep)...) {
 		if strayList(t) {
-			c.fail("%s: answer type %v reaches a List where its bounds do not read it: a second List, one through a pointer or embedded below another embedded struct, or one in a field, slice, array or map; %s", at, t, strayRepair(ep))
+			c.fail("%s: answer type %v carries a List its page rules do not read: a second List, one embedded through a pointer, under a JSON name or below another embedded struct, one whose members the answer's own shadow, or one in a field, slice, array, map, Null or union case; %s", at, t, strayRepair(ep))
 		}
 	}
 }
@@ -698,19 +698,16 @@ func successTypes(ep *Endpoint) []reflect.Type {
 	return out
 }
 
-// strayRepair is the repair strayList's refusal names: a List row keeps
-// one List, embedded by value, and any other row answers none.
 func strayRepair(ep *Endpoint) string {
+	const bound = "the List itself, or a struct written by its members that embeds it once by value, exported, under no JSON name, and names no member of its own items, next_cursor, prev_cursor, offset or total (rename one that does)"
 	if ep.List {
-		return "keep the one List the answer is or embeds by value, and move the others out"
+		return "answer " + bound + ", and move every other List out"
 	}
-	return "remove the List, or make the row a List row"
+	return "remove the List, or make the row a List row answering " + bound
 }
 
-// strayList reports whether t, an answer type, reaches a type that is or
-// embeds List anywhere but the one List its page rules read (listIndex: t
-// itself, or the List t embeds by value): any other List goes out with no
-// bound.
+// strayList reports whether t, an answer type, carries in its JSON a List
+// its page rules do not read: any List but the one listIndex binds.
 func strayList(t reflect.Type) bool {
 	if t == nil {
 		return false
@@ -719,8 +716,8 @@ func strayList(t reflect.Type) bool {
 	return listWalk{}.parts(t, bound)
 }
 
-// listWalk is strayList's walk: it reads each type's parts once, so a
-// recursive type ends it.
+// listWalk is strayList's walk over what the JSON encoding writes: it
+// reads each type's parts once, so a recursive type ends it.
 type listWalk map[reflect.Type]bool
 
 // reaches reports a List at t, a place no page rule reads, or in t's parts.
@@ -731,36 +728,65 @@ func (w listWalk) reaches(t reflect.Type) bool {
 	return w.parts(t, nil)
 }
 
-// parts reports a List no page rule reads in t's parts; bound is the index
-// of the field holding the List they read, if any.
+// parts reports a List no page rule reads in what encoding/json writes of
+// t, as reached walks it: a Null's T, a pointer's element, then, for a type
+// with no JSON method of its own, its inner types and union cases. bound
+// is the index of the List the rules read, if any, whose members are its
+// parts.
 func (w listWalk) parts(t reflect.Type, bound []int) bool {
 	if w[t] {
 		return false
 	}
 	w[t] = true
+	if elem, ok := nullElem(t); ok {
+		return w.reaches(elem)
+	}
+	switch {
+	case t.Kind() == reflect.Pointer:
+		return w.reaches(t.Elem())
+	case codecsOf(t).Write != CodecKind:
+		return false
+	}
+	return w.inner(t, bound) || w.cases(t)
+}
+
+func (w listWalk) inner(t reflect.Type, bound []int) bool {
 	switch t.Kind() {
-	case reflect.Pointer, reflect.Slice, reflect.Array, reflect.Map:
+	case reflect.Slice, reflect.Array, reflect.Map:
 		return w.reaches(t.Elem())
 	case reflect.Struct:
-		for f := range t.Fields() {
-			if w.field(&f, bound) {
-				return true
-			}
+		members, _ := SelectJSON(t, reflectFields)
+		return slices.ContainsFunc(members, func(m JSONMember) bool { return w.member(t, m.Path, bound) })
+	default:
+		return false
+	}
+}
+
+func (w listWalk) cases(t reflect.Type) bool {
+	u, ok := methodOf[unioned](t)
+	if !ok {
+		return false
+	}
+	_, cases := u.Cases()
+	for _, ct := range cases {
+		if ct != nil && w.reaches(ct) {
+			return true
 		}
 	}
 	return false
 }
 
-// field reports a List no page rule reads in f: a field the JSON encoding
-// leaves out holds none, and the bound List's own parts are walked.
-func (w listWalk) field(f *reflect.StructField, bound []int) bool {
-	switch {
-	case !f.IsExported() && !f.Anonymous, f.Tag.Get("json") == "-":
-		return false
-	case len(bound) == 1 && f.Index[0] == bound[0]:
-		return w.parts(f.Type, nil)
+// member reports a List no page rule reads on the path to struct t's
+// member at path: a List the path flattens on its way, but the bound one,
+// or one in the member's type.
+func (w listWalk) member(t reflect.Type, path, bound []int) bool {
+	for i := 1; i < len(path); i++ {
+		f := t.FieldByIndex(path[:i])
+		if isListAnswer(deref(f.Type)) && !slices.Equal(path[:i], bound) {
+			return true
+		}
 	}
-	return w.reaches(f.Type)
+	return w.reaches(t.FieldByIndex(path).Type)
 }
 
 // rawFields holds ContentTypes and Conditional to a Raw row, refusing an

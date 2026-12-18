@@ -1373,7 +1373,32 @@ func TestDeriveRefusesListMisuse(t *testing.T) {
 				httpwire.List[entry]
 				archivedPage `json:"archived"`
 			}]()
-		}, []string{`row "items.list"`, "embedded below another embedded struct"}},
+		}, []string{`row "items.list"`, "carries a List its page rules do not read", "move every other List out"}},
+		"a List row whose Response embeds List under a JSON name": {func(tb *httpwire.Table) {
+			listRow(tb).Response = reflect.TypeFor[struct {
+				httpwire.List[entry] `json:"page"`
+			}]()
+		}, []string{`row "items.list"`, "Response is, or embeds", "under a JSON name", "move every other List out"}},
+		"a List row whose Response shadows its List's items": {func(tb *httpwire.Table) {
+			listRow(tb).Response = reflect.TypeFor[struct {
+				httpwire.List[entry]
+				Items []string `json:"items"`
+			}]()
+		}, []string{`row "items.list"`, "Response is, or embeds", "shadow"}},
+		"a List row whose Query embeds Page hidden from JSON": {func(tb *httpwire.Table) {
+			listRow(tb).Query = reflect.TypeFor[struct {
+				httpwire.Page `json:"-"`
+			}]()
+		}, []string{`row "items.list"`, "Query embeds httpwire.Page"}},
+		"a List row whose Response embeds a Null of a List": {func(tb *httpwire.Table) {
+			listRow(tb).Response = reflect.TypeFor[struct {
+				httpwire.Null[httpwire.List[entry]]
+				V string `json:"V"` // shadows the Null's own V, which its codec still writes
+			}]()
+		}, []string{`row "items.list"`, "Response is, or embeds", "carries a List its page rules do not read"}},
+		"a row that is not List whose Query embeds Page through a helper": {func(tb *httpwire.Table) {
+			handles(tb).Query = reflect.TypeFor[struct{ entryQuery }]()
+		}, []string{`row "handles.seal"`, "Page"}},
 		"a List row whose Response embeds List hidden from JSON": {func(tb *httpwire.Table) {
 			listRow(tb).Response = reflect.TypeFor[struct {
 				httpwire.List[entry] `json:"-"`
@@ -1387,30 +1412,30 @@ func TestDeriveRefusesListMisuse(t *testing.T) {
 				httpwire.List[entry]
 				entryList `json:"more"`
 			}]()
-		}, []string{`row "items.list"`, "where its bounds do not read it"}},
+		}, []string{`row "items.list"`, "carries a List its page rules do not read", "move every other List out"}},
 		"a List row whose Response embeds List and holds another in a field": {func(tb *httpwire.Table) {
 			listRow(tb).Response = reflect.TypeFor[struct {
 				httpwire.List[entry]
 				Archived archivedPage `json:"archived"`
 			}]()
-		}, []string{`row "items.list"`, "where its bounds do not read it"}},
+		}, []string{`row "items.list"`, "carries a List its page rules do not read", "move every other List out"}},
 		"a List row whose Response embeds List and holds Lists in a slice": {func(tb *httpwire.Table) {
 			listRow(tb).Response = reflect.TypeFor[struct {
 				httpwire.List[entry]
 				Pages []httpwire.List[entry] `json:"pages"`
 			}]()
-		}, []string{`row "items.list"`, "where its bounds do not read it"}},
+		}, []string{`row "items.list"`, "carries a List its page rules do not read", "move every other List out"}},
 		"a List row whose items are Lists": {func(tb *httpwire.Table) {
 			listRow(tb).Response = reflect.TypeFor[httpwire.List[httpwire.List[entry]]]()
-		}, []string{`row "items.list"`, "where its bounds do not read it"}},
+		}, []string{`row "items.list"`, "carries a List its page rules do not read", "move every other List out"}},
 		"a List row whose Response holds itself": {func(tb *httpwire.Table) {
 			listRow(tb).Response = reflect.TypeFor[chainedPage]()
-		}, []string{`row "items.list"`, "where its bounds do not read it"}},
+		}, []string{`row "items.list"`, "carries a List its page rules do not read", "move every other List out"}},
 		"a row that is not List whose Response holds a List in a field": {func(tb *httpwire.Table) {
 			handles(tb).Response = reflect.TypeFor[struct {
 				Page archivedPage `json:"page"`
 			}]()
-		}, []string{`row "handles.seal"`, "where its bounds do not read it"}},
+		}, []string{`row "handles.seal"`, "carries a List its page rules do not read", "make the row a List row answering the List itself"}},
 		"a List row with no Response":    {func(tb *httpwire.Table) { listRow(tb).Response = nil }, []string{`row "items.list"`, "List[T]"}},
 		"Page on a row that is not List": {func(tb *httpwire.Table) { handles(tb).Query = reflect.TypeFor[entryQuery]() }, []string{`row "handles.seal"`, "Page"}},
 		"a List answer on a row that is not List": {func(tb *httpwire.Table) {
@@ -1440,9 +1465,31 @@ func TestDeriveRefusesListMisuse(t *testing.T) {
 			}
 		})
 	}
-	t.Run("the fixture table", func(t *testing.T) {
-		if _, err := httpwire.Derive(described(pageTable(t)), guardCodes); err != nil {
-			t.Errorf("Derive = %v", err)
-		}
-	})
+	type shadowedPage struct {
+		Page httpwire.List[entry] `json:"page"`
+	}
+	response := func(r reflect.Type) func(*httpwire.Endpoint) { return func(ep *httpwire.Endpoint) { ep.Response = r } }
+	for name, edit := range map[string]func(*httpwire.Endpoint){
+		"the fixture table": func(*httpwire.Endpoint) {},
+		"a List embedded under an option alone": response(reflect.TypeFor[struct {
+			httpwire.List[entry] `json:",omitzero"`
+		}]()),
+		"a List flattened from a field under the embed option": response(reflect.TypeFor[struct {
+			Page httpwire.List[entry] `json:",embed"`
+		}]()),
+		"a List no JSON member reaches beside the bound one": response(reflect.TypeFor[struct {
+			httpwire.List[entry]
+			shadowedPage
+			Page string `json:"page"`
+		}]()),
+		"a Query embedding Page through a helper": func(ep *httpwire.Endpoint) { ep.Query = reflect.TypeFor[struct{ entryQuery }]() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			tb := pageTable(t)
+			edit(listRow(tb))
+			if _, err := httpwire.Derive(described(tb), guardCodes); err != nil {
+				t.Errorf("Derive = %v", err)
+			}
+		})
+	}
 }

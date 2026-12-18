@@ -41,8 +41,10 @@ type Page struct {
 	Limit  Limit  `json:"limit,omitempty"`
 }
 
-// List is a List row's Response, or embedded in it beside the app's own
-// fields. The binder writes a nil Items as [] and answers internal_error,
+// List is a List row's Response, or held by value in an exported field of
+// it, embedded with no JSON name or under json:",embed", beside the app's
+// own fields, none of which may take one of its five member names.
+// The binder writes a nil Items as [] and answers internal_error,
 // writing nothing, unless 0 <= Offset <= Total <= 999,999,999,999,999,
 // Offset+len(Items) <= Total, len(Items) <= the request's Limit, PrevCursor
 // is absent exactly when Offset is 0, NextCursor is absent exactly when the
@@ -311,14 +313,21 @@ var (
 	}()
 )
 
-// pageIndex answers the index of struct t's embedded Page.
+// pageIndex answers the index of the Page whose members struct t's query
+// carries as its own, through the embeddings textFields walks.
 func pageIndex(t reflect.Type) ([]int, bool) {
 	if t == nil || t.Kind() != reflect.Struct {
 		return nil, false
 	}
 	for f := range t.Fields() {
-		if f.Anonymous && f.Type == pageType {
+		if !textEmbeds(&f) {
+			continue
+		}
+		if f.Type == pageType {
 			return f.Index, true
+		}
+		if sub, ok := pageIndex(f.Type); ok {
+			return append(slices.Clip(f.Index), sub...), true
 		}
 	}
 	return nil, false
@@ -329,29 +338,36 @@ type pageAnswer interface {
 	facts() listFacts
 }
 
-// listIndex answers the index of the List[T] that t is or embeds, empty
-// when t is one.
+// listIndex answers the index of the List[T] whose members t's JSON
+// carries at its top level, the one List the page rules read: t itself
+// (empty), or an exported field of t holding a List by value (the rules
+// read and set it through reflection), each of whose members is t's member
+// from it. t writes by its members, with no JSON method of its own.
 func listIndex(t reflect.Type) ([]int, bool) {
-	return answerIndex(t, isListAnswer)
-}
-
-// answerIndex answers the index of the field of t that is, by is, the
-// answer type t is or embeds, empty when t is one.
-func answerIndex(t reflect.Type, is func(reflect.Type) bool) ([]int, bool) {
-	if t == nil || t.Kind() != reflect.Struct {
+	switch {
+	case t == nil || t.Kind() != reflect.Struct || codecsOf(t).Write != CodecKind:
 		return nil, false
-	}
-	if is(t) {
+	case isListAnswer(t):
 		return []int{}, true
 	}
+	members := JSONMembers(t)
 	for f := range t.Fields() {
-		// The page rules read the List through reflection and the wire
-		// carries its members, so an unexported or hidden one is none.
-		if f.Anonymous && f.IsExported() && f.Tag.Get("json") != "-" && is(f.Type) {
+		if f.IsExported() && isListAnswer(f.Type) && membersFrom(members, f.Index, f.Type) {
 			return f.Index, true
 		}
 	}
 	return nil, false
+}
+
+// membersFrom reports whether each JSON member of list, a struct at index
+// at, is among members with its path through at.
+func membersFrom(members map[string]JSONMember, at []int, list reflect.Type) bool {
+	for name, m := range JSONMembers(list) {
+		if got, ok := members[name]; !ok || !slices.Equal(got.Path, append(slices.Clip(at), m.Path...)) {
+			return false
+		}
+	}
+	return true
 }
 
 type listFacts struct {
