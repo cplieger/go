@@ -110,9 +110,9 @@ type ProbeResult struct {
 	Phase ProbePhase
 	// Leaked reports whether the probe file is still on disk. It can be true
 	// only alongside ProbePhaseRemove, or alongside ProbePhaseWrite,
-	// ProbePhaseSync or ProbePhaseClose when the follow-up unlink also failed
-	// (that secondary error is logged at Debug, since Err holds the first and
-	// more informative failure).
+	// ProbePhaseChmod, ProbePhaseSync or ProbePhaseClose when the follow-up
+	// unlink also failed (that secondary error is logged at Debug, since Err
+	// holds the first and more informative failure).
 	Leaked bool
 }
 

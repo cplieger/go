@@ -22,7 +22,7 @@ A mode passed to `mkdir(2)` or `open(2)` is a request, not a result. The umask n
 
 ## Private directories
 
-`EnsurePrivateDir(dir)` sets up one directory level that only the effective user may enter. It is for a private directory inside a parent other users can write, such as a state directory under `/tmp` or a directory for an admin socket. It runs these steps:
+`EnsurePrivateDir(dir)` sets up one directory level that the effective user owns, made owner-only where the filesystem allows. It is for a private directory inside a parent other users can write, such as a state directory under `/tmp` or a directory for an admin socket. It runs these steps:
 
 - It calls `mkdir` at 0700 and records whether this call created the level. Every later decision turns on that, and `os.MkdirAll` cannot report it.
 - It opens the result with `O_DIRECTORY|O_NOFOLLOW|O_RDONLY`. The kernel refuses a planted symlink instead of following it, which returns `ErrSymlinkTarget`, and anything that is not a directory, which returns `ErrNotDirectory`. A planted FIFO cannot stall the call.
@@ -32,7 +32,7 @@ A mode passed to `mkdir(2)` or `open(2)` is a request, not a result. The umask n
 - It reports the directory's reach in `PrivateDirResult.Reach`, as `CheckDataDir` does, and logs a reach that is not nil as one warning through `WithLogger`. A list the filesystem would not let filesafe change, and a 0700 it did not store, are reported there, never refused.
 - Once every check has passed, it fsyncs the parent of `dir`, whether this call created `dir` or found it, because another process may have created `dir` a moment earlier and not synced it yet. Without that sync, `dir` and every file in it can vanish in a power loss. Opening the parent for the sync needs read access to it, so a parent the effective user can only traverse fails here, with an error matching `fs.ErrPermission` that a retry does not cure. The directory stays in place.
 
-`WithRepairOwnedDir(true)` narrows a pre-existing directory's mode to 0700 when it grants group or other access, because the ownership check has already proved it belongs to the caller, and reports the reach that remains. On an NFSv4 list the chmod also recomputes the mode's entries, and no other grant is removed. A refused chmod fails the call. It never changes a root's own `"."`. It is not the default, because a wide mode on a directory you own can be deliberate.
+`WithRepairOwnedDir(true)` narrows a pre-existing directory's mode to 0700 when it grants group or other access, because the ownership check has already proved it belongs to the caller, and reports the reach that remains. On an NFSv4 list the filesystem's `aclmode` decides what the chmod rewrites, and filesafe removes no entry itself. A refused chmod fails the call. It never changes a root's own `"."`. It is not the default, because a wide mode on a directory you own can be deliberate.
 
 ```go
 type PrivateDirResult struct {

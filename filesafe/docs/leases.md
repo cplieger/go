@@ -68,7 +68,7 @@ Step 6 is what makes a nested name safe, and it answers `ErrRaced` when either l
 A lease protects the lock file. It does not pin the path resolution of your data file, and a lock taken through one directory says nothing about a write published into another. Run the whole sequence through one pinned parent:
 
 ```go
-parent, base, err := filesafe.OpenParentInRoot(root, "tenants/acme/key.json")
+parent, base, err := filesafe.OpenParentInRoot(root, "tenants/acme/state.json")
 if err != nil {
     return err
 }

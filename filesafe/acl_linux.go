@@ -211,7 +211,7 @@ const nfs4ControlMask = nfs4WriteACL | nfs4WriteOwner
 const nfs4TrivialMask = nfs4ReadNamedAttrs | nfs4ReadAttributes | nfs4ReadACL | nfs4Synchronize
 
 // errACLUnreadable reports a list that is present but could not be evaluated,
-// which the key and custody judges refuse.
+// which the custody judge refuses and a reach reports as unproven.
 var errACLUnreadable = errors.New("the access-control list could not be evaluated")
 
 // errACLDialectUnsupported reports a list in a dialect this package does not
@@ -706,7 +706,10 @@ func removeACLAttr(fd int, attr string) (bool, error) {
 	case n <= 0:
 		return false, nil
 	}
-	if err := fremovexattrFn(fd, attr); err != nil && !errors.Is(err, syscall.ENODATA) {
+	switch err := fremovexattrFn(fd, attr); {
+	case errors.Is(err, syscall.ENODATA):
+		return false, nil
+	case err != nil:
 		return false, err
 	}
 	return true, nil

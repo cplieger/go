@@ -38,7 +38,7 @@ A `maxAge` of zero or less returns `ErrInvalidArgument` and sweeps nothing, so a
 
 ## Probing a directory
 
-`ProbeWritable(ctx, dir)` proves a directory takes writes by doing what a write does. It creates a temp file, writes and syncs one byte, closes the file and removes it, then reports which phase failed. `dir` may be relative, and `WithMkdirMode` or `WithMkdirAll(true)` creates it first. Under `WithMkdirMode` the probe proves the mode on each level it creates, as a write would, and reports `ProbePhaseMkdir` with `ErrModeNotStored` when the filesystem stores another. Under `WithMode` the probe must also prove an owner-only staging file, as a write would. Under `WithDataMode` it stages the file at that mode and reports no reach. On Windows any mode option with a nonzero mode makes the probe return `ErrModeUnsupported` before it creates anything.
+`ProbeWritable(ctx, dir)` proves a directory takes writes by doing what a write does. It creates a temp file, writes and syncs one byte, closes the file and removes it, then reports which phase failed. `dir` may be relative, and `WithMkdirMode` or `WithMkdirAll(true)` creates it first. Under `WithMkdirMode` the probe proves the mode on each level it creates, as a write would, and reports `ProbePhaseMkdir` with `ErrModeNotStored` when the filesystem stores another. Under `WithMode` or `WithDataMode` the probe stages its file as a write would, sets the final mode after its byte and before its sync, and reports who else can reach the file in `ProbeResult.Reach`. A failure setting that mode or reading the reach is `ProbePhaseChmod`. Under `WithMode` the probe also logs a reach that is not nil as one warning. On Windows any mode option with a nonzero mode makes the probe return `ErrModeUnsupported` before it creates anything.
 
 `ProbeWritableInRoot(ctx, root, name)` runs the same probe through an `*os.Root` you already hold, with `"."` for the root itself. A name that escapes the root is refused.
 
@@ -48,11 +48,12 @@ type ProbeResult struct {
 	Dir    string     // directory probed
 	Name   string     // probe file's base name; always satisfies IsPackageTemp
 	Phase  ProbePhase // first phase that failed, or ProbePhaseNone
+	Reach  *Reach     // who besides the owner can reach the probe file, under a mode option
 	Leaked bool       // probe file still on disk
 }
 ```
 
-Reading the mode bits does not answer the question. An NFS or FUSE mount, a read-only bind mount and a Docker volume owned by another UID all show a directory that looks writable and refuses the first write. The phases are `ProbePhaseMkdir`, `ProbePhaseCreate`, `ProbePhaseWrite`, `ProbePhaseSync`, `ProbePhaseClose` and `ProbePhaseRemove`, because a filesystem can fail at any one of them.
+Reading the mode bits does not answer the question. An NFS or FUSE mount, a read-only bind mount and a Docker volume owned by another UID all show a directory that looks writable and refuses the first write. The phases are `ProbePhaseMkdir`, `ProbePhaseCreate`, `ProbePhaseWrite`, `ProbePhaseChmod`, `ProbePhaseSync`, `ProbePhaseClose` and `ProbePhaseRemove`, because a filesystem can fail at any one of them.
 
 The policy stays with you. A failed phase is reported in the `ProbeResult`, never as the error return. A non-nil error means only that the probe could not start, for an empty `dir`, a cancelled context or a refused option, and the zero `ProbeResult` beside it is not a verdict. `res.OK()` reports that every phase passed. `res.Writable()` is true when only teardown failed, at `ProbePhaseClose` or `ProbePhaseRemove`, because the directory still took the bytes. A caller can then warn and keep running.
 

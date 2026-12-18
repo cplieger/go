@@ -364,8 +364,8 @@ func TestPrivateCreate_ReportsWhatTheDropLeft(t *testing.T) {
 				logged := captureDefault(t)
 				want := &Reach{Kind: ReachDir, Principals: PrincipalNamedUser}
 				res, err := EnsurePrivateDir(dir)
-				if err != nil || !res.Created || !sameReach(res.Reach, want) || res.Mode != privateDirMode {
-					t.Errorf("EnsurePrivateDir = (%+v, %v), want created at 0700 with Reach %v", res, err, want)
+				if err != nil || !res.Created || !sameReach(res.Reach, want) || res.Mode != privateDirMode || res.Repaired == refuse {
+					t.Errorf("EnsurePrivateDir = (%+v, %v), want created at 0700 with Reach %v, Repaired %v (the list rewritten)", res, err, want, !refuse)
 				}
 				assertWarnedReach(t, logged, warnPrivateDir, want)
 			})
@@ -444,7 +444,7 @@ func TestPrivateCreate_DropsBeforeTheChmod(t *testing.T) {
 		if got := list(); string(got) != string(want) {
 			t.Errorf("list = %x, want %x", got, want)
 		}
-		assertCheckPrivateFile(t, path)
+		assertKeyReach(t, path, nil)
 	})
 }
 
@@ -481,7 +481,7 @@ func TestPrivateCreate_DropsAnInheritedPOSIXList(t *testing.T) {
 		t.Fatalf("WriteFile under WithMode = %v", err)
 	}
 	assertNoXattr(t, key, xattrPOSIXACL)
-	assertCheckPrivateFile(t, key)
+	assertKeyReach(t, key, nil)
 }
 
 // On OpenZFS with acltype=nfsv4 an inheritable named-user entry survives
@@ -505,26 +505,30 @@ func TestPrivateCreate_DropsAnInheritedNFS4Entry(t *testing.T) {
 
 	// As root the drop works. As a non-root owner OpenZFS refuses it with
 	// EPERM (measured), and the entry it leaves is reported, never refused.
+	var wantDir, wantFile *Reach
+	if os.Geteuid() != 0 {
+		wantDir = &Reach{Kind: ReachDir, Principals: PrincipalNamedUser}
+		wantFile = &Reach{Kind: ReachFile, Principals: PrincipalNamedUser}
+	}
 	dir := filepath.Join(parent, "keys")
+	logged := captureDefault(t)
 	res, err := EnsurePrivateDir(dir)
-	if err != nil {
-		t.Fatalf("EnsurePrivateDir = %+v, %v; want nil", res, err)
+	if err != nil || !sameReach(res.Reach, wantDir) {
+		t.Fatalf("EnsurePrivateDir = %+v, %v; want Reach %v", res, err, wantDir)
 	}
-	if want, err := CheckDataDir(dir); err != nil || !sameReach(res.Reach, want) || os.Geteuid() == 0 && res.Reach != nil {
-		t.Errorf("EnsurePrivateDir Reach = %v, CheckDataDir = (%v, %v); want them equal, nil as root", res.Reach, want, err)
-	}
+	assertWarnedReach(t, logged, warnPrivateDir, wantDir)
 	t.Logf("euid %d: created folder reach %v", os.Geteuid(), res.Reach)
 
 	key := filepath.Join(parent, "key")
 	if _, err := WriteFile(t.Context(), key, []byte("k"), WithMode(0o600)); err != nil {
 		t.Fatalf("WriteFile under WithMode = %v", err)
 	}
-	assertCheckPrivateFile(t, key)
+	assertKeyReach(t, key, wantFile)
 	inner := filepath.Join(dir, "key")
 	if _, err := WriteFile(t.Context(), inner, []byte("k"), WithMode(0o600)); err != nil {
 		t.Fatalf("WriteFile in the created folder = %v", err)
 	}
-	assertCheckPrivateFile(t, inner)
+	assertKeyReach(t, inner, wantFile)
 }
 
 func assertNoXattr(t *testing.T, path, attr string) {
@@ -534,10 +538,9 @@ func assertNoXattr(t *testing.T, path, attr string) {
 	}
 }
 
-// assertCheckPrivateFile requires path to be a file the effective uid alone
-// can reach, as root, and as a non-root owner where the filesystem let the
-// drop happen.
-func assertCheckPrivateFile(t *testing.T, path string) {
+// assertKeyReach requires CheckDataFile's reach of the file at path to be
+// want.
+func assertKeyReach(t *testing.T, path string, want *Reach) {
 	t.Helper()
 	f, err := os.Open(path)
 	if err != nil {
@@ -545,8 +548,8 @@ func assertCheckPrivateFile(t *testing.T, path string) {
 	}
 	defer f.Close()
 	reach, err := CheckDataFile(f)
-	if err != nil || reach != nil && os.Geteuid() == 0 {
-		t.Errorf("CheckDataFile(%s) = (%v, %v), want (nil, nil)", filepath.Base(path), reach, err)
+	if err != nil || !sameReach(reach, want) {
+		t.Errorf("CheckDataFile(%s) = (%v, %v), want (%v, nil)", filepath.Base(path), reach, err, want)
 	}
 	if reach != nil {
 		t.Logf("euid %d: %s reach %v", os.Geteuid(), filepath.Base(path), reach)

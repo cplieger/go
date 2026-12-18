@@ -11,8 +11,7 @@ import (
 
 // TestLease_JudgesTheLockFileAsData pins that every form reads the lock
 // file's access-control list, as CheckDataFile does, and takes the lease on
-// a grant or a list that cannot be shown, where a key judge would refuse.
-// Nothing is written to the list.
+// a grant or a list that cannot be shown. Nothing is written to the list.
 func TestLease_JudgesTheLockFileAsData(t *testing.T) {
 	lists := map[string]func(int, string, []byte) (int, error){
 		"a named-user grant": serveMany(map[string][]byte{

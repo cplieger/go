@@ -5,9 +5,11 @@ package filesafe
 import (
 	"errors"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -78,6 +80,14 @@ func TestResultReach_IsSetUnderAModeOption(t *testing.T) {
 				}
 				if !tc.warns {
 					want = nil
+				}
+				// Off Linux the pending form's 0600 staging file is unproven too, so it
+				// warns at its staging and again at commit.
+				if want != nil && !readsLists && strings.HasPrefix(form.name, "PendingFile") {
+					if n := logged.CountLevelExact(slog.LevelWarn, warnPrivateFile); n != 2 {
+						t.Errorf("%d warnings, want 2: the staging reach, then the commit's", n)
+					}
+					return
 				}
 				assertWarnedReach(t, logged, warnPrivateFile, want)
 			})

@@ -42,7 +42,8 @@ func TestCheckPrivateFile_AcceptsOwnerOnlyModes(t *testing.T) {
 
 // A mode beyond 0600 is reported as CheckDataFile reports it, and only its
 // group and other bits are reach: an owner's execute bit or a setuid, setgid
-// or sticky bit reaches no one else. Serial: captureDefault.
+// or sticky bit reaches no one else. Off Linux every reach is unproven.
+// Serial: captureDefault.
 func TestCheckPrivateFile_WarnsTheDataReachOfAWideMode(t *testing.T) {
 	for _, tc := range []struct {
 		octal string
@@ -59,7 +60,7 @@ func TestCheckPrivateFile_WarnsTheDataReachOfAWideMode(t *testing.T) {
 		t.Run(tc.octal, func(t *testing.T) {
 			f, _ := openFileAt(t, tc.mode)
 			want, err := CheckDataFile(f)
-			if err != nil || (want != nil) != tc.reach {
+			if err != nil || (want != nil) != (tc.reach || !readsLists) {
 				t.Fatalf("CheckDataFile(%s) = (%v, %v), want a reach: %v", tc.octal, want, err, tc.reach)
 			}
 			logged := captureDefault(t)

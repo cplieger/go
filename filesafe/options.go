@@ -140,9 +140,9 @@ func WithRecursive(recursive bool) SweepOption {
 // WithMode writes a key or other restricted file owner-only where the
 // filesystem allows: the staging file is created at 0600 with its inherited
 // access-control entries dropped before any data lands, then set to mode. A
-// drop or a mode the filesystem refuses is no error: Result.Reach reports the
-// published file's reach, as CheckDataFile does, and one that is not nil is
-// logged as a path-free warning (WithLogger). WithMode(0) is
+// drop refused with EPERM, or a mode not stored, is no error: Result.Reach
+// reports the published file's reach, as CheckDataFile does, and one that is
+// not nil is logged as a path-free warning (WithLogger). WithMode(0) is
 // ErrInvalidArgument; on Windows a nonzero mode is ErrModeUnsupported. It and
 // WithDataMode replace each other; the last call wins.
 func WithMode(mode os.FileMode) WriteOption {

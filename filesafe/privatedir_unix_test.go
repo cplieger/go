@@ -366,6 +366,15 @@ func TestEnsurePrivateDirWarnsOnlyItsReach(t *testing.T) {
 	assertOnlyReachWarn(t, h, warnPrivateDir, res.Reach)
 }
 
+// A chmod of a directory the call created that fails for a reason other than
+// EPERM fails the call. Serial: enforceMode is package state.
+func TestEnsurePrivateDir_AFailedCreateChmodFails(t *testing.T) {
+	stubChmodErrno(t, syscall.EIO)
+	if _, err := EnsurePrivateDir(filepath.Join(t.TempDir(), "keys")); !errors.Is(err, syscall.EIO) {
+		t.Errorf("EnsurePrivateDir(chmod EIO) = %v, want EIO", err)
+	}
+}
+
 // A repair of a found directory that the filesystem refuses fails the call:
 // EPERM counts as a mode not stored only on an object the call created.
 // Serial: enforceMode is package state.
@@ -450,8 +459,8 @@ func TestEnsurePrivateDirLoopsForAMultiLevelPath(t *testing.T) {
 
 // TestEnsurePrivateDir_RepairOwnedDirAdoptsTheAppsOwnPastOutput pins the
 // upgrade case: an app whose earlier release created a 0700 dir that
-// stored 0770 meets its OWN directory on the next run, and the default
-// rule would refuse it.
+// stored 0770 meets its OWN directory on the next run, which the default
+// leaves as it is.
 func TestEnsurePrivateDir_RepairOwnedDirAdoptsTheAppsOwnPastOutput(t *testing.T) {
 	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "legacy")
