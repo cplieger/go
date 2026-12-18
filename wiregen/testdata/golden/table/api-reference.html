@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="wire-version" content="472b6a905f143dd8">
+<meta name="wire-version" content="dfb0fc8e091b8bb5">
 <meta name="generator" content="wiregen">
 <title>Fixture 1.0.0</title>
 <!-- [html-validate-disable-next no-style-tag] -->
@@ -61,7 +61,7 @@ footer { margin-top: 3rem; color: var(--muted); }
 <h1>Fixture 1.0.0</h1>
 <dl>
 <dt>Wire version</dt>
-<dd><code>472b6a905f143dd8</code></dd>
+<dd><code>dfb0fc8e091b8bb5</code></dd>
 <dt>Client version header</dt>
 <dd><code>Fixture-Version</code></dd>
 </dl>
@@ -240,8 +240,8 @@ footer { margin-top: 3rem; color: var(--muted); }
 <tbody>
 <tr><td>400</td><td><code>idempotency_key_unsupported</code></td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Resend without the Idempotency-Key header; this endpoint does not take one.</td></tr>
 <tr><td>400</td><td><code>upgrade_required</code></td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Install the client release the message names.</td></tr>
-<tr><td>403</td><td><code>host_not_allowed</code></td><td>no</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Use one of the server&#39;s configured host names.</td></tr>
-<tr><td>404</td><td><code>not_found</code></td><td>no</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Check the path; nothing is served at it.</td></tr>
+<tr><td>403</td><td><code>host_not_allowed</code></td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Use one of the server&#39;s configured host names.</td></tr>
+<tr><td>404</td><td><code>not_found</code></td><td>yes</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Check the path; nothing is served at it.</td></tr>
 <tr><td>405</td><td><code>method_not_allowed</code></td><td>no</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Resend with a method the Allow header lists.</td></tr>
 <tr><td>500</td><td><code>internal_error</code></td><td>no</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>The request may have run: check its result before sending it again; if it fails again, report its request id.</td></tr>
 <tr><td>500</td><td><code>internal_not_run</code></td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>The server failed before running the request, and nothing ran. Retry it; if it fails again, report its request id.</td></tr>
@@ -287,9 +287,9 @@ footer { margin-top: 3rem; color: var(--muted); }
 <tbody>
 <tr><td>400</td><td><code>idempotency_key_unsupported</code></td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Resend without the Idempotency-Key header; this endpoint does not take one.</td></tr>
 <tr><td>400</td><td><code>upgrade_required</code></td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Install the client release the message names.</td></tr>
-<tr><td>403</td><td><code>host_not_allowed</code></td><td>no</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Use one of the server&#39;s configured host names.</td></tr>
+<tr><td>403</td><td><code>host_not_allowed</code></td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Use one of the server&#39;s configured host names.</td></tr>
 <tr><td>404</td><td><code>invalid_path</code></td><td>yes</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Check the path&#39;s values; nothing is served at them.</td></tr>
-<tr><td>404</td><td><code>not_found</code></td><td>no</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Check the path; nothing is served at it.</td></tr>
+<tr><td>404</td><td><code>not_found</code></td><td>yes</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Check the path; nothing is served at it.</td></tr>
 <tr><td>405</td><td><code>method_not_allowed</code></td><td>no</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Resend with a method the Allow header lists.</td></tr>
 <tr><td>426</td><td><code>http11_required</code></td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Retry over HTTP/1.1 or HTTP/2.</td></tr>
 <tr><td>500</td><td><code>internal_error</code></td><td>no</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>The request may have run: check its result before sending it again; if it fails again, report its request id.</td></tr>
@@ -349,8 +349,8 @@ footer { margin-top: 3rem; color: var(--muted); }
 <tr><td>400</td><td><code>idempotency_key_unsupported</code></td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Resend without the Idempotency-Key header; this endpoint does not take one.</td></tr>
 <tr><td>400</td><td><code>upgrade_required</code></td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Install the client release the message names.</td></tr>
 <tr><td>401</td><td><code>auth_required</code></td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Sign in, then retry.</td></tr>
-<tr><td>403</td><td><code>host_not_allowed</code></td><td>no</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Use one of the server&#39;s configured host names.</td></tr>
-<tr><td>404</td><td><code>not_found</code></td><td>no</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Check the path; nothing is served at it.</td></tr>
+<tr><td>403</td><td><code>host_not_allowed</code></td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Use one of the server&#39;s configured host names.</td></tr>
+<tr><td>404</td><td><code>not_found</code></td><td>yes</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Check the path; nothing is served at it.</td></tr>
 <tr><td>405</td><td><code>method_not_allowed</code></td><td>no</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Resend with a method the Allow header lists.</td></tr>
 <tr><td>409</td><td><code>account_mismatch</code></td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Another account is signed in on this server now; reload, then act again as that account or sign in again.</td></tr>
 <tr><td>500</td><td><code>internal_error</code></td><td>no</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>The request may have run: check its result before sending it again; if it fails again, report its request id.</td></tr>
@@ -399,9 +399,9 @@ footer { margin-top: 3rem; color: var(--muted); }
 <tr><td>400</td><td><code>upgrade_required</code></td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Install the client release the message names.</td></tr>
 <tr><td>401</td><td><code>auth_required</code></td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Sign in, then retry.</td></tr>
 <tr><td>403</td><td><code>auth_forbidden</code></td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Use a key with the scope this needs.</td></tr>
-<tr><td>403</td><td><code>host_not_allowed</code></td><td>no</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Use one of the server&#39;s configured host names.</td></tr>
+<tr><td>403</td><td><code>host_not_allowed</code></td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Use one of the server&#39;s configured host names.</td></tr>
 <tr><td>404</td><td><code>invalid_path</code></td><td>yes</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Check the path&#39;s values; nothing is served at them.</td></tr>
-<tr><td>404</td><td><code>not_found</code></td><td>no</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Check the path; nothing is served at it.</td></tr>
+<tr><td>404</td><td><code>not_found</code></td><td>yes</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Check the path; nothing is served at it.</td></tr>
 <tr><td>405</td><td><code>method_not_allowed</code></td><td>no</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Resend with a method the Allow header lists.</td></tr>
 <tr><td>409</td><td><code>account_mismatch</code></td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Another account is signed in on this server now; reload, then act again as that account or sign in again.</td></tr>
 <tr><td>426</td><td><code>http11_required</code></td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Retry over HTTP/1.1 or HTTP/2.</td></tr>
@@ -462,8 +462,8 @@ footer { margin-top: 3rem; color: var(--muted); }
 <tr><td>401</td><td><code>auth_required</code></td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Sign in, then retry.</td></tr>
 <tr><td>403</td><td><code>auth_forbidden</code></td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Use a key with the scope this needs.</td></tr>
 <tr><td>403</td><td><code>cross_origin_refused</code></td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Send the request from a page served by this server&#39;s own origin.</td></tr>
-<tr><td>403</td><td><code>host_not_allowed</code></td><td>no</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Use one of the server&#39;s configured host names.</td></tr>
-<tr><td>404</td><td><code>not_found</code></td><td>no</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Check the path; nothing is served at it.</td></tr>
+<tr><td>403</td><td><code>host_not_allowed</code></td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Use one of the server&#39;s configured host names.</td></tr>
+<tr><td>404</td><td><code>not_found</code></td><td>yes</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Check the path; nothing is served at it.</td></tr>
 <tr><td>405</td><td><code>method_not_allowed</code></td><td>no</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Resend with a method the Allow header lists.</td></tr>
 <tr><td>409</td><td><code>account_mismatch</code></td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Another account is signed in on this server now; reload, then act again as that account or sign in again.</td></tr>
 <tr><td>409</td><td><code>idempotency_credential_changed</code></td><td>yes</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>This key&#39;s request was made under an earlier sign-in and was answered there. Check whether the action happened before doing it again.</td></tr>
@@ -523,9 +523,9 @@ footer { margin-top: 3rem; color: var(--muted); }
 <tr><td>400</td><td><code>idempotency_key_unsupported</code></td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Resend without the Idempotency-Key header; this endpoint does not take one.</td></tr>
 <tr><td>400</td><td><code>upgrade_required</code></td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Install the client release the message names.</td></tr>
 <tr><td>401</td><td><code>auth_required</code></td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Sign in, then retry.</td></tr>
-<tr><td>403</td><td><code>host_not_allowed</code></td><td>no</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Use one of the server&#39;s configured host names.</td></tr>
+<tr><td>403</td><td><code>host_not_allowed</code></td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Use one of the server&#39;s configured host names.</td></tr>
 <tr><td>404</td><td><code>invalid_path</code></td><td>yes</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Check the path&#39;s values; nothing is served at them.</td></tr>
-<tr><td>404</td><td><code>not_found</code></td><td>no</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Check the path; nothing is served at it.</td></tr>
+<tr><td>404</td><td><code>not_found</code></td><td>yes</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Check the path; nothing is served at it.</td></tr>
 <tr><td>404</td><td><code>note_missing</code></td><td>no</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Read the note list again; this note is gone.</td></tr>
 <tr><td>405</td><td><code>method_not_allowed</code></td><td>no</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Resend with a method the Allow header lists.</td></tr>
 <tr><td>409</td><td><code>account_mismatch</code></td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Another account is signed in on this server now; reload, then act again as that account or sign in again.</td></tr>
@@ -578,8 +578,8 @@ footer { margin-top: 3rem; color: var(--muted); }
 <tr><td>400</td><td><code>invalid_body</code></td><td>yes</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Fix the fields the error names, then send the request again.</td></tr>
 <tr><td>400</td><td><code>upgrade_required</code></td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Install the client release the message names.</td></tr>
 <tr><td>403</td><td><code>cross_origin_refused</code></td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Send the request from a page served by this server&#39;s own origin.</td></tr>
-<tr><td>403</td><td><code>host_not_allowed</code></td><td>no</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Use one of the server&#39;s configured host names.</td></tr>
-<tr><td>404</td><td><code>not_found</code></td><td>no</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Check the path; nothing is served at it.</td></tr>
+<tr><td>403</td><td><code>host_not_allowed</code></td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Use one of the server&#39;s configured host names.</td></tr>
+<tr><td>404</td><td><code>not_found</code></td><td>yes</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Check the path; nothing is served at it.</td></tr>
 <tr><td>405</td><td><code>method_not_allowed</code></td><td>no</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Resend with a method the Allow header lists.</td></tr>
 <tr><td>409</td><td><code>wire_mismatch</code></td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Reload the client: the server&#39;s API changed since it loaded.</td></tr>
 <tr><td>413</td><td><code>body_too_large</code></td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Send a smaller request body.</td></tr>
@@ -756,7 +756,7 @@ footer { margin-top: 3rem; color: var(--muted); }
 </section>
 </main>
 <footer>
-<p>Generated by wiregen from the OpenAPI document; wire version <code>472b6a905f143dd8</code>.</p>
+<p>Generated by wiregen from the OpenAPI document; wire version <code>dfb0fc8e091b8bb5</code>.</p>
 </footer>
 </body>
 </html>
