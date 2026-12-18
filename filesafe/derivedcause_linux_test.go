@@ -125,3 +125,26 @@ func TestEnsurePrivateDirInRoot_ADeniedCreatedLeafOfAnotherOwnerIsRaced(t *testi
 		t.Errorf("EnsurePrivateDirInRoot(created leaf chowned away) = %v, want a *NotOwnedError of owner 4242 expecting 0", err)
 	}
 }
+
+// A read that fails after the open and the stat keeps its errno and reaches
+// no path: the descriptor's name is this package's join of root.Name() and
+// name. Reading /proc/self/mem at offset 0, which no mapping covers, answers
+// EIO.
+func TestReadBoundedInRoot_AFailedReadReachesNoPath(t *testing.T) {
+	t.Parallel()
+	root, err := os.OpenRoot("/proc/self")
+	if err != nil {
+		t.Skipf("open /proc/self: %v", err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+	f, _, err := OpenRegularInRoot(root, "mem")
+	if err != nil {
+		t.Skipf("open /proc/self/mem: %v", err)
+	}
+	_ = f.Close()
+	_, err = ReadBoundedInRoot(t.Context(), root, "mem", 1)
+	if !errors.Is(err, syscall.EIO) {
+		t.Fatalf("ReadBoundedInRoot(/proc/self, mem) = %v, want EIO", err)
+	}
+	assertNoPathCause(t, "ReadBoundedInRoot(/proc/self, mem)", err)
+}

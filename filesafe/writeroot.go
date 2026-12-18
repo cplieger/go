@@ -245,7 +245,7 @@ func mkdirLevelInRoot(root *os.Root, base, prefix string, mode os.FileMode, enfo
 			return true, nil
 		}
 		if enfErr := enforceDirMode(root, prefix, filepath.Join(base, prefix), mode); enfErr != nil {
-			return false, removeRefusedLevel(root, prefix, enfErr)
+			return false, enfErr
 		}
 		return true, nil
 	case errors.Is(mkErr, fs.ErrExist):
@@ -262,39 +262,55 @@ func mkdirLevelInRoot(root *os.Root, base, prefix string, mode os.FileMode, enfo
 	}
 }
 
-// levelDir is where removeRefusedLevel looks a level up and removes it: an
-// *os.Root, or the ambient names of ensurePrivateDir.
-type levelDir interface {
-	Lstat(name string) (os.FileInfo, error)
-	Remove(name string) error
-}
+// removeCreatedHook, when set by a test, runs in removeCreatedDir after the
+// entry matched the created directory and before it is removed.
+var removeCreatedHook func(name string)
 
-// removeRefusedLevel removes the level this call just created and whose mode
-// or verdict was refused, which would otherwise pass the next call as
-// pre-existing. It goes only while it is still a directory, and removing a
-// directory fails on one a racing writer already filled; that failure joins
-// refused.
-func removeRefusedLevel(root levelDir, prefix string, refused error) error {
-	fi, err := root.Lstat(prefix)
-	if err != nil || !fi.IsDir() {
+// removeCreatedDir removes the directory this call created at name inside
+// root, still open as created, after its mode or verdict was refused: left in
+// place it would pass the next call as pre-existing. Through name's parent
+// opened as its own root, it removes only the entry that is created, compared
+// by device and inode (the open handle keeps the number from being reused),
+// and as a directory only where the platform allows it (removeDirAt). An
+// entry a racing writer put in its place stays, and one it filled fails the
+// removal; that failure's reduced cause joins refused.
+func removeCreatedDir(root *os.Root, name string, created *os.File, refused error) error {
+	want, err := created.Stat()
+	if err != nil {
 		return refused
 	}
-	if rmErr := root.Remove(prefix); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
+	parent, base := root, filepath.Base(name)
+	if dir := filepath.Dir(name); dir != "." {
+		if parent, err = root.OpenRoot(childDirOpenName(dir)); err != nil {
+			return refused
+		}
+		defer parent.Close()
+	}
+	if now, lerr := parent.Lstat(base); lerr != nil || !os.SameFile(want, now) {
+		return refused
+	}
+	if removeCreatedHook != nil {
+		removeCreatedHook(name)
+	}
+	if rmErr := removeDirAt(parent, base); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
 		return errors.Join(refused, ReduceOSError(rmErr))
 	}
 	return refused
 }
 
 // enforceDirMode opens a directory this process just created inside root
-// and proves the filesystem stored the requested mode, naming a refusal name.
+// and proves the filesystem stored the requested mode, naming a refusal
+// name; a refused one is removed again (removeCreatedDir).
 func enforceDirMode(root *os.Root, dir, name string, mode os.FileMode) error {
 	d, err := openDirInRoot(root, dir)
 	if err != nil {
 		return ReduceOSError(err)
 	}
 	defer d.Close()
-	_, err = enforceMode(d, mode, name)
-	return err
+	if _, err = enforceMode(d, mode, name); err != nil {
+		return removeCreatedDir(root, dir, d, err)
+	}
+	return nil
 }
 
 // removeTempInRoot deletes a temp file best-effort, logging at Debug when

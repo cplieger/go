@@ -28,19 +28,34 @@ type rootedDir struct {
 // is pinned and compared and before the leaf is looked up through it.
 var confirmPinHook func(name string)
 
+// leafCreate is what judgeRootedDir does about an absent leaf.
+type leafCreate int
+
+const (
+	checkOnly      leafCreate = iota // judge only a leaf that exists
+	ensureKeep                       // create it; a refused verdict leaves it
+	ensureRollback                   // create it; a refused verdict removes it again
+)
+
 // judgeRootedDir runs verdict on the directory that clean, validated by
 // validateRootDirName, names inside root, which an ensure first creates at
 // 0700 when it is absent, then syncs an ensure's parent and confirms the
 // name. It is the rooted forms' one path, so a verdict's failure leaves by
-// verdictErr alone. owner is the uid a found directory must be owned by.
-func judgeRootedDir(root *os.Root, clean string, ensure bool, owner int64, verdict func(f *os.File, created bool) error) error {
+// verdictErr, reduced before ensureRollback joins a failed removal's cause.
+// owner is the uid a found directory must be owned by.
+func judgeRootedDir(root *os.Root, clean string, create leafCreate, owner int64, verdict func(f *os.File, created bool) error) error {
+	ensure := create != checkOnly
 	d, err := openRootedDir(root, clean, ensure, owner)
 	if err != nil {
 		return err
 	}
 	defer d.close()
 	if err := verdict(d.f, d.created); err != nil {
-		return d.verdictErr(err)
+		err = d.verdictErr(err)
+		if create == ensureRollback && d.created && !errors.Is(err, ErrRaced) {
+			err = removeCreatedDir(root, clean, d.f, err)
+		}
+		return err
 	}
 	if ensure {
 		if err := d.sync(); err != nil {
