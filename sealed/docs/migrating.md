@@ -2,6 +2,13 @@
 
 This page lists, newest first, each change of sealed that asks you to make an edit, and the edit. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff sealed/<old tag>..sealed/<new tag> -- sealed/docs/migrating.md` in a clone of cplieger/go; a change not listed asks nothing of you. Every release reads the key files earlier releases wrote and opens the values they sealed, as [Versioning](format.md#versioning) promises, so no upgrade migrates a key or a value.
 
+## Key directories refuse access-control grants
+
+sealed now checks its directories through filesafe v1.3.0-dev.8, which reads a directory's access-control list on Linux as well as its mode. It judges a lock file as filesafe's lease does: a symlink, a file that is not regular and another user's file are refused, never the mode.
+
+1. Before taking this version on Linux, read the access-control lists of the key directory and of the rotation directory (`<key>.rotation`), with `getfacl` for POSIX.1e or `nfs4xdr_getfacl` on OpenZFS, and remove any entry that grants another user, a group or everyone more than read-attributes, read-named-attributes, read-ACL and synchronize. The opens, `Create`, `rotate-key` and `RetireKey` now refuse such a directory with `ErrUnsafeKeyFile`, matching `filesafe.ErrModeTooOpen`, and so they do on a filesystem whose list filesafe cannot read or decode.
+2. Update any test or alert that matches the too-open reason. `mode grants group or other access` now reads `wider access than a private file or directory allows`, as in `sealed: key file not private: key directory: wider access than a private file or directory allows`.
+
 ## `Error.Path` removed, derived causes reduced
 
 `Error.Path` is removed. `File` names which file failed, and the lock file (`<key>.lock`) and the rotation directory (`<key>.rotation`) sit at fixed paths beside the key file. An operating system error at a path the app did not pass is reduced to its sentinels and errnos: the lock file's, the rotation directory's and its files', a write's temporary file and rename, and the key directory's parent. `errors.As` no longer reaches its `*fs.PathError`, `*os.LinkError` or filesafe error type, and `filesafe.FailedName` finds no name in it. An error at the key file's or the key directory's own path keeps its `*fs.PathError`. `errors.Is` matches every class, sentinel and errno as before. Make these edits:

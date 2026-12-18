@@ -1010,16 +1010,14 @@ func checkClosedWrites(t *testing.T, f *KeyFile) {
 // TestLockFileRefused checks that each unsafe thing at <path>.lock an
 // unprivileged test can make is, from OpenKeyFile and a keyless Create,
 // ErrUnsafeKeyFile wrapping filesafe's AcquireLease refusal (its godoc: "a
-// symlink (ErrSymlinkTarget), a non-regular file (ErrNotRegular) ... group
-// or other access (ErrModeTooOpen)"), naming the lock file, before the key
-// file is read (it is no key file) or written. A FIFO does not block the
-// open (open(2) O_NONBLOCK), and a wide mode is left as found.
+// symlink (ErrSymlinkTarget), ErrNotRegular and ErrNotOwned refuse"),
+// naming the lock file, before the key file is read (it is no key file) or
+// written. A FIFO does not block the open (open(2) O_NONBLOCK).
 func TestLockFileRefused(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		make func(t *testing.T, lockPath string)
 		is   error
-		mode os.FileMode
 	}{
 		{"symlink", func(t *testing.T, lockPath string) {
 			target := lockPath + ".target"
@@ -1029,12 +1027,12 @@ func TestLockFileRefused(t *testing.T) {
 			if err := os.Symlink(target, lockPath); err != nil {
 				t.Fatal(err)
 			}
-		}, filesafe.ErrSymlinkTarget, 0},
+		}, filesafe.ErrSymlinkTarget},
 		{"directory", func(t *testing.T, lockPath string) {
 			if err := os.Mkdir(lockPath, 0o700); err != nil {
 				t.Fatal(err)
 			}
-		}, filesafe.ErrNotRegular, 0},
+		}, filesafe.ErrNotRegular},
 		{"unix socket", func(t *testing.T, lockPath string) {
 			// A socket path holds at most 107 bytes (unix(7) sun_path), which
 			// a temporary directory's can pass: bind it from its directory.
@@ -1044,28 +1042,13 @@ func TestLockFileRefused(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = l.Close() })
-		}, filesafe.ErrNotRegular, 0},
+		}, filesafe.ErrNotRegular},
 		{"FIFO", func(t *testing.T, lockPath string) {
 			if err := mkfifo(lockPath); err != nil {
 				t.Fatal(err)
 			}
-		}, filesafe.ErrNotRegular, 0},
-		{"mode 0644", wideLockFile(0o644), filesafe.ErrModeTooOpen, 0o644},
-		{"mode 0640", wideLockFile(0o640), filesafe.ErrModeTooOpen, 0o640},
+		}, filesafe.ErrNotRegular},
 	} {
-		checkMode := func(t *testing.T, lockPath string) {
-			t.Helper()
-			if tc.mode == 0 {
-				return
-			}
-			fi, err := os.Lstat(lockPath)
-			if err != nil {
-				t.Fatalf("Lstat(the lock file): %v", err)
-			}
-			if got := fi.Mode().Perm(); got != tc.mode {
-				t.Errorf("the lock file's mode after the refusal = %#o, want %#o kept", got, tc.mode)
-			}
-		}
 		t.Run("open "+tc.name, func(t *testing.T) {
 			bothOpens(t, func(t *testing.T, open openFunc) {
 				path := writeKeyFile(t, privateDir(t), "not a key file\n", 0o600)
@@ -1073,7 +1056,6 @@ func TestLockFileRefused(t *testing.T) {
 				tc.make(t, lockPath)
 				err := open(t.Context(), path)
 				checkErr(t, err, lockPath, []error{ErrUnsafeKeyFile, tc.is}, []error{ErrKeyFileFormat, ErrKeyFileInUse})
-				checkMode(t, lockPath)
 			})
 		})
 		t.Run("Create "+tc.name, func(t *testing.T) {
@@ -1083,7 +1065,44 @@ func TestLockFileRefused(t *testing.T) {
 			tc.make(t, lockPath)
 			checkErr(t, f.Create(t.Context()), lockPath, []error{ErrUnsafeKeyFile, tc.is}, []error{ErrKeyExists, ErrKeyFileInUse})
 			checkNoWrite(t, f, path)
-			checkMode(t, lockPath)
+		})
+	}
+}
+
+// TestWideLockFileIsLeased checks that a lock file open to group or other
+// refuses neither a keyless Create, which holds the lease on it, nor either
+// open, as filesafe's AcquireLease leases it, and is still the same file at
+// the mode it was found with.
+func TestWideLockFileIsLeased(t *testing.T) {
+	for _, mode := range []os.FileMode{0o644, 0o640} {
+		t.Run(fmt.Sprintf("%#o", mode), func(t *testing.T) {
+			path := filepath.Join(privateDir(t), "sealing.key")
+			lockPath := path + lockSuffix
+			f := openKeyless(t, path)
+			wideLockFile(mode)(t, lockPath)
+			made, err := os.Lstat(lockPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := f.Create(t.Context()); err != nil {
+				t.Fatalf("Create beside a %#o lock file = %v, want nil", mode, err)
+			}
+			checkLeaseHeld(t, path)
+			if err := f.Close(); err != nil {
+				t.Fatalf("Close: %v", err)
+			}
+			bothOpens(t, func(t *testing.T, open openFunc) {
+				if err := open(t.Context(), path); err != nil {
+					t.Errorf("open beside a %#o lock file = %v, want nil", mode, err)
+				}
+			})
+			fi, err := os.Lstat(lockPath)
+			if err != nil {
+				t.Fatalf("Lstat(the lock file): %v", err)
+			}
+			if !os.SameFile(made, fi) || fi.Mode().Perm() != mode {
+				t.Errorf("the lock file is %v at %#o, want the one made at %#o, kept", fi.Name(), fi.Mode().Perm(), mode)
+			}
 		})
 	}
 }
@@ -1120,8 +1139,8 @@ type leaseCtxKey struct{}
 // TestLeaseAnswers checks, through the acquireLease seam, how OpenKeyFile
 // and a keyless Create answer each error filesafe's AcquireLease and
 // ErrLeaseHeld godoc name: ErrLeaseHeld is ErrKeyFileInUse; each refusal
-// ErrUnsafeKeyFile; a bare context error, ErrModeNotStored, ENOLCK, ErrRaced
-// and fs.ErrNotExist are themselves, the last a missing key file to
+// ErrUnsafeKeyFile; a bare context error, ENOLCK, ErrRaced and
+// fs.ErrNotExist are themselves, the last a missing key file to
 // OpenKeyFile once the key file is gone too; a wait Close ended is
 // fs.ErrClosed (context.Cause). Each call gets a context of the caller's
 // and path+".lock", and each error names the file.
@@ -1148,12 +1167,6 @@ func TestLeaseAnswers(t *testing.T) {
 		{"not owned", func(p string) error {
 			return fmt.Errorf("%w: %s: owned by uid 0, want the effective uid 1000", filesafe.ErrNotOwned, p)
 		}, []error{ErrUnsafeKeyFile, filesafe.ErrNotOwned}, []error{ErrKeyFileInUse}},
-		{"mode too open", func(p string) error {
-			return fmt.Errorf("%w: %s (mode 0644)", filesafe.ErrModeTooOpen, p)
-		}, []error{ErrUnsafeKeyFile, filesafe.ErrModeTooOpen}, []error{ErrKeyFileInUse}},
-		{"mode not stored", func(p string) error {
-			return fmt.Errorf("%w: %s: asked for 0600, filesystem stored 0644", filesafe.ErrModeNotStored, p)
-		}, []error{filesafe.ErrModeNotStored}, []error{ErrUnsafeKeyFile, ErrKeyFileInUse}},
 		{"flock ENOLCK", func(p string) error {
 			return &fs.PathError{Op: "flock", Path: p, Err: syscall.ENOLCK}
 		}, []error{syscall.ENOLCK}, []error{ErrUnsafeKeyFile, ErrKeyFileInUse}},

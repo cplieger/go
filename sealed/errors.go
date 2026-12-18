@@ -83,7 +83,7 @@ var ErrKeyFileFormat = errors.New("sealed: not a key file this release reads")
 // replace: a symlink, not a regular file, another user's, a mode with a bit
 // outside 0600, at a key directory path that, once found, names a symlink,
 // a file or a directory that is not private, or beside a lock file that is
-// a symlink, not a regular file, another user's or open to group or other.
+// a symlink, not a regular file or another user's.
 // It wraps filesafe's error where filesafe checked, a refused open or lookup
 // it explains, and filesafe.ErrModeUnsupported on Windows, AIX and Solaris.
 // At OpenKeyFile's first look, a file on the way matches syscall.ENOTDIR.
@@ -381,7 +381,7 @@ var reasons = []struct {
 	{filesafe.ErrNotRegular, "not a regular file"},
 	{filesafe.ErrNotDirectory, "not a directory"},
 	{filesafe.ErrNotOwned, "not owned by the effective uid"},
-	{filesafe.ErrModeTooOpen, "mode grants group or other access"},
+	{filesafe.ErrModeTooOpen, "wider access than a private file or directory allows"},
 	{filesafe.ErrModeNotStored, "the filesystem did not store the mode"},
 	{filesafe.ErrModeUnsupported, "file modes are not supported on this platform"},
 	{filesafe.ErrLeaseHeld, "lease held by another holder"},
