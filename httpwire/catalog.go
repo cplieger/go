@@ -452,8 +452,8 @@ const msgLateRefusal = "httpwire: a handler wrote a refusal into an answer it is
 // for RequirePerson's refusal and a PreLookup code a GET row lists in its
 // own Codes. WriteError names the refusal on w's header (a writer of the
 // handler's own that never leads to the API's keeps that name), and the
-// API's writer judges it on its own goroutine at the first output that
-// carries that header (a final status, a body write or a flush), past any
+// API's writer judges it on its own goroutine at the first explicit final
+// status, body write or flush that carries that header, past any
 // wrapper that forwards the fields, also one that runs the handler on a
 // goroutine of its own and gives up on it, as http.TimeoutHandler does.
 // The refusal is the answer when it arrives with its own status as the
@@ -463,7 +463,8 @@ const msgLateRefusal = "httpwire: a handler wrote a refusal into an answer it is
 // that writer has sent nothing of it, and aborts the answer once it has. A
 // wrapper that keeps the whole refusal to itself changes nothing; one that
 // forwards only its header fields leaves a name the handler's return takes
-// off, and any output after it judges that name. A wrapper that buffers the answer in a map of its own, such as
+// off, and a final status, body write or flush after it judges that name.
+// A wrapper that buffers the answer in a map of its own, such as
 // http.TimeoutHandler or httpserver.RouteTimeout inside the row, copies the
 // fields that map holds into the row's when it sends, and none it deleted:
 // a Content-Length set on the row's writer before such a refusal stays and

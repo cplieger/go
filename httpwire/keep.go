@@ -217,8 +217,8 @@ func KeepAnswer(ctx context.Context, resp any, err error) (ans KeptAnswer, kept 
 // owedFor is the refusal the auditor is owed for rec, the record a first
 // run sends: the one of the answer the handler returned, else of the one
 // KeepAnswer kept, whichever capture rec matches on the wire, by status,
-// code and body; the store's Confirm says no more. A failed capture and a
-// record neither matches are no answer of this run.
+// code and body; the store's Confirm says no more. A failed capture lends
+// none, and a record neither matches is sent with no record handed.
 func (kr *keyedRun) owedFor(rec *KeptAnswer, buf *answerBuffer) *owedRefusal {
 	for _, b := range []*answerBuffer{buf, kr.keptAnswer.Load()} {
 		if b == nil || b.refusal == nil || b.failed {

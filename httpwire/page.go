@@ -345,7 +345,9 @@ func answerIndex(t reflect.Type, is func(reflect.Type) bool) ([]int, bool) {
 		return []int{}, true
 	}
 	for f := range t.Fields() {
-		if f.Anonymous && is(f.Type) {
+		// The page rules read the List through reflection and the wire
+		// carries its members, so an unexported or hidden one is none.
+		if f.Anonymous && f.IsExported() && f.Tag.Get("json") != "-" && is(f.Type) {
 			return f.Index, true
 		}
 	}

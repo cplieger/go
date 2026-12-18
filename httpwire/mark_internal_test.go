@@ -86,6 +86,8 @@ func TestOwedForMatchesTheSentRecordOnTheWire(t *testing.T) {
 	body := `{"code":"fixture_not_owned"}`
 	sent := &answerBuffer{status: http.StatusForbidden, code: "fixture_not_owned", refusal: owed}
 	sent.body.WriteString(body)
+	failedSent := &answerBuffer{status: http.StatusForbidden, code: "fixture_not_owned", refusal: owed, failed: true}
+	failedSent.body.WriteString(body)
 	kr := &keyedRun{}
 	kr.keptAnswer.Store(&answerBuffer{status: http.StatusNoContent})
 	for name, tc := range map[string]struct {
@@ -97,6 +99,8 @@ func TestOwedForMatchesTheSentRecordOnTheWire(t *testing.T) {
 		"a kept 204 after a refusal whose capture failed": {KeptAnswer{Status: http.StatusNoContent}, &answerBuffer{status: http.StatusForbidden, code: "fixture_not_owned", refusal: owed, failed: true}, nil},
 		"a record of another code, the same body":         {KeptAnswer{Status: http.StatusForbidden, Code: "fixture_other", Body: []byte(body)}, sent, nil},
 		"a record of another status, the same body":       {KeptAnswer{Status: http.StatusUnauthorized, Code: "fixture_not_owned", Body: []byte(body)}, sent, nil},
+		"a record of another body":                        {KeptAnswer{Status: http.StatusForbidden, Code: "fixture_not_owned", Body: []byte(`{}`)}, sent, nil},
+		"a failed capture the record matches":             {KeptAnswer{Status: http.StatusForbidden, Code: "fixture_not_owned", Body: []byte(body)}, failedSent, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := kr.owedFor(&tc.rec, tc.buf); got != tc.want {

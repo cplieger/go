@@ -101,9 +101,7 @@ type route struct {
 // http.ServeMux does, so a logger or metric holding r records the route.
 func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	takeOver(w.Header())
-	// A mark is the API's own: none comes in from in front of it, and none
-	// is left for code in front, whether the API returns or a panic unwinds
-	// it (refusalMark).
+	// The entry and the exit, a panic's too, take the mark off (refusalMark).
 	takeMark(w.Header())
 	front := w
 	defer func() { takeMark(front.Header()) }()

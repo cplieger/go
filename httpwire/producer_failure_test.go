@@ -5,6 +5,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/cplieger/go/httpwire"
@@ -55,21 +56,47 @@ func TestAnOverCapUploadIsUploadOverCapHoweverTheProducerEnds(t *testing.T) {
 }
 
 // A producer that read past its upload cap is answered upload_over_cap
-// also when a refusal of another status then reaches its row through a
-// wrapper: while nothing went out, the cap is the answer.
-func TestAnOverCapUploadOutranksALateRefusal(t *testing.T) {
-	c := newCase(t)
-	bytesExport(t, c)
-	row(c.tb, "archive.export").MaxBody = 8
-	catalog := c.tb.Catalog
-	c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request) error {
-		_, _ = io.Copy(io.Discard, r.Body)
-		catalog.WriteError(lowerBodyWriter{w: w, h: http.Header{}}, r, &httpwire.Error{Code: "not_found", Message: "gone"})
-		return nil
-	})
-	c.opts["logger"] = httpwire.WithLogger(slog.New(&logSink{}))
-	rec := answer(c.mustBuild(t), chunked("123456789"))
-	if rec.Code != http.StatusRequestEntityTooLarge || codeOf(t, rec) != "upload_over_cap" {
-		t.Errorf("answered %d %s, want 413 upload_over_cap", rec.Code, rec.Body)
+// while nothing of its answer went out, whatever reaches its row next: a
+// refusal of another status through a wrapper, or a body write after a
+// held status.
+func TestAnOverCapUploadOutranksWhatFollows(t *testing.T) {
+	for name, produce := range map[string]func(c *httpwire.Catalog, w http.ResponseWriter, r *http.Request) error{
+		"a refusal of another status through a wrapper": func(c *httpwire.Catalog, w http.ResponseWriter, r *http.Request) error {
+			_, _ = io.Copy(io.Discard, r.Body)
+			c.WriteError(lowerBodyWriter{w: w, h: http.Header{}}, r, &httpwire.Error{Code: "not_found", Message: "gone"})
+			return nil
+		},
+		"a body write after a held 200": func(_ *httpwire.Catalog, w http.ResponseWriter, r *http.Request) error {
+			w.WriteHeader(http.StatusOK)
+			data, err := io.ReadAll(r.Body)
+			_, _ = w.Write(data)
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newCase(t)
+			bytesExport(t, c)
+			row(c.tb, "archive.export").MaxBody = 8
+			catalog := c.tb.Catalog
+			c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request) error {
+				return produce(catalog, w, r)
+			})
+			c.opts["logger"] = httpwire.WithLogger(slog.New(&logSink{}))
+			rec, aborted := httptest.NewRecorder(), false
+			func() {
+				defer func() {
+					if v := recover(); v != nil {
+						aborted = v == http.ErrAbortHandler || panicAgain(v)
+					}
+				}()
+				c.mustBuild(t).ServeHTTP(rec, chunked("123456789"))
+			}()
+			if aborted || rec.Code != http.StatusRequestEntityTooLarge || codeOf(t, rec) != "upload_over_cap" {
+				t.Errorf("answered %d %s, aborted %v, want 413 upload_over_cap", rec.Code, rec.Body, aborted)
+			}
+		})
 	}
 }
+
+// panicAgain re-raises v, a panic no test here expects.
+func panicAgain(v any) bool { panic(v) }

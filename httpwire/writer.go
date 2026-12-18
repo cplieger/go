@@ -135,7 +135,7 @@ func (w *wireWriter) Header() http.Header { return w.w.Header() }
 // writer's own goroutine: a late refusal fails the row, and one that
 // arrives with its own status is the answer, whose auditor record send
 // hands. A status with no mark is no refusal, whatever its code. An upload
-// read past its cap is the answer while nothing went out, whatever arrives.
+// read past its cap is the answer while nothing went out (capped).
 func (w *wireWriter) WriteHeader(code int) {
 	if code < http.StatusOK {
 		if code == http.StatusSwitchingProtocols {
@@ -146,7 +146,7 @@ func (w *wireWriter) WriteHeader(code int) {
 	f, refused := w.mark.unmark(w.w.Header())
 	switch {
 	case w.dropped:
-	case w.body != nil && w.body.over.Load() && !w.sent:
+	case w.capped():
 		w.replace(overCap(w.body.limit))
 	// Before route no row answers, and replace's own answer is never late.
 	case refused && w.ep != nil && !w.replacing && f.late(w.status, w.answered, code):
@@ -210,11 +210,15 @@ func oneLength(h http.Header) (int64, bool) {
 	return int64(n), true
 }
 
+// capped reports an upload read past its cap while nothing of the answer
+// went out, so the cap answers in its place.
+func (w *wireWriter) capped() bool { return w.body != nil && w.body.over.Load() && !w.sent }
+
 // Write judges a header that names a refusal as WriteHeader does, also
 // after the final status, for a wrapper that passes the body on but not a
-// second status.
+// second status, and answers a latched cap first.
 func (w *wireWriter) Write(p []byte) (int, error) {
-	if w.status == 0 || marked(w.w.Header()) {
+	if w.status == 0 || marked(w.w.Header()) || w.capped() {
 		w.WriteHeader(http.StatusOK)
 	}
 	switch {
@@ -393,12 +397,14 @@ func (w *wireWriter) complete() bool {
 	return true
 }
 
-// returned sends the 200 net/http would for an answer whose handler
-// returned with no final status. A mark still on the header names a
-// refusal no output carried, one a wrapper discarded, so it goes first.
+// returned runs as the handler returns: a mark still on the header names
+// a refusal no output carried, one a wrapper discarded, so it goes before
+// any byte the writer still holds is released. An answer with no final
+// status takes the 200 net/http would give it (an over-cap upload's 413
+// instead); a held one's headers go out later.
 func (w *wireWriter) returned() {
+	takeMark(w.w.Header())
 	if w.status == 0 {
-		takeMark(w.w.Header())
 		w.WriteHeader(http.StatusOK)
 	}
 }

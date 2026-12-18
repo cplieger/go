@@ -253,13 +253,13 @@ func clonePtr[T any](p *T) *T {
 }
 
 // refusalMark is the header field that names, on the header a refusal is
-// written with, the markedRefusal it is (mark). The first output of the
-// answer that carries that header, a final status, a body write or a
-// row's flush, judges it (unmark, late); an informational status leaves it.
-// Every other boundary takes it off under every spelling (takeMark): the
-// API's entry and its exit, a panic's too, a row's start, send, a return
-// with no final status (no output carried the refusal: a wrapper discarded
-// it) and WriteError outside an API.
+// written with, the markedRefusal it is (mark). An explicit final status,
+// body write or row flush that carries that header judges it (unmark,
+// late); an informational status and the Keyed buffer's flush leave it.
+// These take it off under every spelling (takeMark): the API's entry and
+// exit, a panic's too, a row's start, send, the handler's return (no output
+// carried the refusal: a wrapper discarded it) and WriteError outside an
+// API.
 const refusalMark = "Httpwire-Refusal"
 
 // markedRefusal is one refusal WriteError wrote: its status and code, the

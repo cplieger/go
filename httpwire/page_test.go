@@ -1374,6 +1374,14 @@ func TestDeriveRefusesListMisuse(t *testing.T) {
 				archivedPage `json:"archived"`
 			}]()
 		}, []string{`row "items.list"`, "embedded below another embedded struct"}},
+		"a List row whose Response embeds List hidden from JSON": {func(tb *httpwire.Table) {
+			listRow(tb).Response = reflect.TypeFor[struct {
+				httpwire.List[entry] `json:"-"`
+			}]()
+		}, []string{`row "items.list"`, "Response is, or embeds"}},
+		"a List row whose Response embeds an unexported alias of List": {func(tb *httpwire.Table) {
+			listRow(tb).Response = reflect.TypeFor[struct{ entryList }]()
+		}, []string{`row "items.list"`, "Response is, or embeds"}},
 		"a List row whose Response embeds List and an alias of it under a JSON name": {func(tb *httpwire.Table) {
 			listRow(tb).Response = reflect.TypeFor[struct {
 				httpwire.List[entry]

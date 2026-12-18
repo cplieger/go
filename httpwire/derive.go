@@ -685,7 +685,7 @@ func (c *tableChecker) kindAndStatus(ep *Endpoint, at string) {
 func (c *tableChecker) pointerAnswers(ep *Endpoint, at string) {
 	for _, t := range append([]reflect.Type{ep.Response}, successTypes(ep)...) {
 		if strayList(t) {
-			c.fail("%s: answer type %v reaches a List where its bounds do not read it: a second List, one through a pointer or embedded below another embedded struct, or one in a field, slice or map; answer one List, or embed it by value directly", at, t)
+			c.fail("%s: answer type %v reaches a List where its bounds do not read it: a second List, one through a pointer or embedded below another embedded struct, or one in a field, slice, array or map; %s", at, t, strayRepair(ep))
 		}
 	}
 }
@@ -696,6 +696,15 @@ func successTypes(ep *Endpoint) []reflect.Type {
 		out = append(out, s.Response)
 	}
 	return out
+}
+
+// strayRepair is the repair strayList's refusal names: a List row keeps
+// one List, embedded by value, and any other row answers none.
+func strayRepair(ep *Endpoint) string {
+	if ep.List {
+		return "keep the one List the answer is or embeds by value, and move the others out"
+	}
+	return "remove the List, or make the row a List row"
 }
 
 // strayList reports whether t, an answer type, reaches a type that is or

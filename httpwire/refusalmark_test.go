@@ -142,11 +142,21 @@ func (e earlyWriter) WriteHeader(code int) {
 }
 
 // boundaryFront is the writer in front of the API in the boundary matrix:
-// it notes each flush at which its header held the mark's field under any
-// spelling.
+// it notes each status, body write and flush at which its header held the
+// mark's field under any spelling.
 type boundaryFront struct {
 	*sentWatch
 	marked []string
+}
+
+func (f *boundaryFront) WriteHeader(code int) {
+	f.note("a status")
+	f.sentWatch.WriteHeader(code)
+}
+
+func (f *boundaryFront) Write(p []byte) (int, error) {
+	f.note("a write")
+	return f.sentWatch.Write(p)
 }
 
 func (f *boundaryFront) Flush() {
@@ -265,6 +275,29 @@ func TestADiscardedRefusalLeavesNoMark(t *testing.T) {
 	}
 }
 
+// A declared length's last byte, which the writer holds until the producer
+// returns, goes out with no mark a wrapper left on the header after
+// discarding its refusal.
+func TestTheHeldLastByteCarriesNoMark(t *testing.T) {
+	c, calls, rec := auditCase(t, session, notOwned)
+	catalog := c.tb.Catalog
+	c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request) error {
+		w.Header().Set("Content-Type", "application/zip")
+		w.Header().Set("Content-Length", "2")
+		_, _ = w.Write([]byte("PK"))
+		catalog.WriteError(lowerHeaderWriter{w: w, h: http.Header{}}, r, refusal403())
+		return nil
+	})
+	front := &boundaryFront{sentWatch: rec}
+	c.mustBuild(t).ServeHTTP(front, request(http.MethodPost, "/api/archive", "", "Cookie", "sid=s1"))
+	if rec.Code != http.StatusOK || rec.Body.String() != "PK" || len(*calls) != 0 || len(front.marked) > 0 {
+		t.Errorf("answered %d %q, Refused saw %+v, the mark at %v; want 200 PK, no call and no mark", rec.Code, rec.Body, *calls, front.marked)
+	}
+}
+
+// refusal403 is the auditing fixture's 403 refusal.
+func refusal403() *httpwire.Error { return &httpwire.Error{Code: codeNotOwned, Message: "not yours"} }
+
 // A guard holding the answer's header that sets the mark after the API's
 // entry and panics before any row leaves no mark for a recoverer in front
 // of the API to send.
@@ -358,19 +391,21 @@ func TestEveryBoundaryMeetsTheMarksRule(t *testing.T) {
 		w.(http.Flusher).Flush()
 	}
 	flush := func(w http.ResponseWriter) { w.(http.Flusher).Flush() }
-	// Each boundary runs before and after the fixture, with the outcome for
-	// each fixture in the order above.
+	// Each boundary is what the producer does before and after the fixture,
+	// with the outcome for each fixture in the order above; tail is what a
+	// sent refusal's envelope is followed by.
 	boundaries := []struct {
 		name          string
 		before, after func(w http.ResponseWriter)
+		tail          string
 		want          []outcome
 	}{
-		{"then returns", nil, nil, []outcome{sent, sent, sent, failed, empty, empty, sent, failed, sent}},
-		{"then flushes", nil, flush, []outcome{sent, sent, sent, failed, failed, empty, sent, failed, sent}},
-		{"then writes", nil, func(w http.ResponseWriter) { _, _ = w.Write([]byte("PK")) }, []outcome{sent, sent, sent, failed, failed, pk, sent, failed, sent}},
-		{"then panics", nil, func(http.ResponseWriter) { panic("the producer failed") }, []outcome{cut, cut, cut, failed, failed, failed, cut, failed, cut}},
-		{"after the answer started", started, nil, []outcome{pkCut, pkCut, pkCut, pkCut, pk, pk, pkCut, pkCut, pkCut}},
-		{"after the answer started, then flushes", started, flush, []outcome{pkCut, pkCut, pkCut, pkCut, pkCut, pk, pkCut, pkCut, pkCut}},
+		{"then returns", nil, nil, "", []outcome{sent, sent, sent, failed, empty, empty, sent, failed, sent}},
+		{"then flushes", nil, flush, "", []outcome{sent, sent, sent, failed, failed, empty, sent, failed, sent}},
+		{"then writes", nil, func(w http.ResponseWriter) { _, _ = w.Write([]byte("PK")) }, "PK", []outcome{sent, sent, sent, failed, failed, pk, sent, failed, sent}},
+		{"then panics", nil, func(http.ResponseWriter) { panic("the producer failed") }, "", []outcome{cut, cut, cut, failed, failed, failed, cut, failed, cut}},
+		{"after the answer started", started, nil, "", []outcome{pkCut, pkCut, pkCut, pkCut, pk, pk, pkCut, pkCut, pkCut}},
+		{"after the answer started, then flushes", started, flush, "", []outcome{pkCut, pkCut, pkCut, pkCut, pkCut, pk, pkCut, pkCut, pkCut}},
 	}
 	for _, b := range boundaries {
 		for i, fx := range fixtures {
@@ -403,8 +438,20 @@ func TestEveryBoundaryMeetsTheMarksRule(t *testing.T) {
 					return false
 				}()
 				front.note("the end")
+				for k := range rec.Result().Header {
+					if strings.EqualFold(k, "Httpwire-Refusal") {
+						front.marked = append(front.marked, "the client")
+					}
+				}
 				body := rec.Body.String()
-				bodyOK := body == want.body || strings.HasPrefix(want.body, `"`) && strings.Contains(body, want.body)
+				bodyOK := body == want.body
+				if strings.HasPrefix(want.body, `"`) {
+					tail := ""
+					if want.handed {
+						tail = b.tail
+					}
+					bodyOK = strings.Contains(body, want.body) && strings.HasSuffix(body, "}\n"+tail)
+				}
 				var handed []refusalCall
 				if want.handed {
 					handed = []refusalCall{{row: "archive.export", code: codeNotOwned, message: "not yours", kind: httpwire.ShapeSession}}
