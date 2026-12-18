@@ -14,4 +14,7 @@ require (
 	golang.org/x/sync v0.25.0
 )
 
-require github.com/cplieger/go/urlform v1.3.0-dev.2 // indirect
+require (
+	github.com/cplieger/go/jsonx v1.2.0-dev.9 // indirect
+	github.com/cplieger/go/urlform v1.3.0-dev.2 // indirect
+)
