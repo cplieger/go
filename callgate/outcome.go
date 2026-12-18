@@ -61,7 +61,7 @@ func OutcomeOf(err error, a Answer) Outcome {
 	if err == nil {
 		return OutcomeOK
 	}
-	if _, ok := errtree.Find(err, isRedirect); ok {
+	if errors.Is(err, ErrWriteRedirect) {
 		return OutcomeUnknown
 	}
 	if _, ok := errors.AsType[*RefusedError](err); ok {

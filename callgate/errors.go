@@ -92,8 +92,9 @@ func cause(err error) error {
 // first Owner entry a handler's error matches answers, so an inner sentinel
 // earlier in Owner's order would answer in place of the outer code. It
 // renders the cause, and unwraps to the parts of the cause that match no
-// callgate sentinel, so every other error it wraps stays reachable, to a
-// reader that follows Unwrap alone too.
+// callgate sentinel, so every branch that holds none stays reachable, to a
+// reader that follows Unwrap alone too; the errors on the way down to a
+// sentinel go with it.
 type hidden struct {
 	err   error
 	parts []error
@@ -101,11 +102,11 @@ type hidden struct {
 
 func (h *hidden) Error() string { return h.err.Error() }
 
-func (h *hidden) Unwrap() []error { return h.parts }
+func (h *hidden) Unwrap() []error { return slices.Clone(h.parts) }
 
 // unmatched is the parts of err's tree that match no callgate sentinel:
 // each child that matches none whole, and the unmatched parts of each child
-// that does. The errors on the way down to a sentinel are left out with it.
+// that does.
 func unmatched(err error) []error {
 	var parts []error
 	for _, c := range children(err) {

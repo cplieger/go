@@ -26,6 +26,21 @@ func reduced(err error) error {
 	return httpclient.LogSafeError(&url.Error{Op: "Post", URL: "https://api.example.test/items?token=cred-marker", Err: err})
 }
 
+// boxed holds a refusal behind its As and Is alone, beside children of its
+// own, as a reduction that keeps the value it reduces in a box can.
+type boxed struct {
+	re       *callgate.RefusedError
+	children []error
+}
+
+func (b boxed) Error() string { return "transport failure" }
+
+func (b boxed) Unwrap() []error { return b.children }
+
+func (b boxed) Is(target error) bool { return errors.Is(b.re, target) }
+
+func (b boxed) As(target any) bool { return errors.As(b.re, target) }
+
 func TestOutcomeOfTable(t *testing.T) {
 	sendErr := errors.New("send failed")
 	gateRefusal := &callgate.RefusedError{Code: "upstream_held", Service: service}
@@ -45,6 +60,8 @@ func TestOutcomeOfTable(t *testing.T) {
 		{"write_redirect_after_a_refusal", errors.Join(gateRefusal, writeRedirect), callgate.Answer{Kind: callgate.OK}, callgate.OutcomeUnknown},
 		{"write_redirect_reduced", reduced(writeRedirect), callgate.Answer{Kind: callgate.OK}, callgate.OutcomeUnknown},
 		{"gate_refusal_reduced", reduced(gateRefusal), callgate.Answer{Kind: callgate.Transient}, callgate.OutcomeRefused},
+		{"write_redirect_after_a_refusal_reduced", reduced(fmt.Errorf("forge: %w", errors.Join(gateRefusal, writeRedirect))), callgate.Answer{Kind: callgate.OK}, callgate.OutcomeUnknown},
+		{"write_redirect_boxed_with_children", boxed{writeRedirect, []error{errBusy}}, callgate.Answer{Kind: callgate.OK}, callgate.OutcomeUnknown},
 		{"unsure_ok", sendErr, callgate.Answer{Kind: callgate.OK, Unsure: true}, callgate.OutcomeUnknown},
 		{"unsure_refused", sendErr, callgate.Answer{Kind: callgate.Refused, Attributed: true, Unsure: true}, callgate.OutcomeUnknown},
 		{"unsure_dns", sendErr, callgate.Answer{Kind: callgate.Transient, Cause: httpclient.CauseDNS, Unsure: true}, callgate.OutcomeUnknown},
@@ -438,6 +455,7 @@ func TestResultError(t *testing.T) {
 		{name: "unknown_reread_failed", r: reread, matches: []error{callgate.ErrOutcomeUnknown, cut, errBusy}},
 		{name: "write_redirect_reread_refused", r: redirectReread, same: redirect, absent: []error{callgate.ErrOutcomeUnknown, callgate.ErrCooldownActive}},
 		{name: "unknown_write_redirect_reduced", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: reduced(redirect)}, same: redirect, absent: []error{callgate.ErrOutcomeUnknown}},
+		{name: "unknown_write_redirect_boxed_with_children", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: boxed{redirect, []error{errBusy}}}, same: redirect, absent: []error{callgate.ErrOutcomeUnknown}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

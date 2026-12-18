@@ -6,7 +6,7 @@ This page lists the codes a gate's refusals carry, for anyone serving an API who
 
 Every refusal is a `*callgate.RefusedError` with a `Code`, the `Service` it names and, where its cause ends, `Until`. The refused attempt sent nothing, so every code but `write_redirect` is `NoEffect`: a client may send that request again once the wait has passed. A `write_redirect` follows a write that may have run, so it is not `NoEffect`. An earlier attempt of the same call may have been sent, so before repeating an action read `Act`'s `Result.Outcome`, and `Settle` an unknown one.
 
-Each code has its own sentinel, which `errors.Is` matches through `RefusedError.Is`: `errors.Is(err, callgate.ErrHeld)` holds for an `upstream_held` refusal, and `gate_removed` matches the `ErrRemoved` or `ErrClosed` it wraps. A refusal matches its own code alone: where its cause, the client's error inside an `upstream_reserve` or the store's inside a `store_unavailable`, holds another callgate refusal or sentinel, `errors.Is` does not reach that one, while the cause's text and every other error in it stay reachable.
+Each code has its own sentinel, which a refusal unwraps to beside its cause: `errors.Is(err, callgate.ErrHeld)` holds for an `upstream_held` refusal, and `gate_removed` matches the `ErrRemoved` or `ErrClosed` it wraps. A refusal matches its own code alone: where its cause, the client's error inside an `upstream_reserve` or the store's inside a `store_unavailable`, holds another callgate refusal or sentinel, `errors.Is` does not reach that one. The cause's text and every branch of it that holds none stay reachable, and the errors on the way down to that refusal or sentinel go with it.
 
 | Code | Status | When |
 | --- | --- | --- |

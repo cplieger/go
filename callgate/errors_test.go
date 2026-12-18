@@ -115,9 +115,21 @@ func TestRefusedErrorIs(t *testing.T) {
 	}
 }
 
-// TestHiddenCause: a cause that holds a callgate refusal or sentinel keeps
-// its text and every other error it wraps, for errors.Is and for a reader
-// that follows Unwrap alone, and hides the sentinels from both.
+// TestRefusedErrorUnwrap: errors.Unwrap gives a refusal's code sentinel
+// and its cause, and nil for a refusal with neither.
+func TestRefusedErrorUnwrap(t *testing.T) {
+	if u := errors.Unwrap(&callgate.RefusedError{Code: callgate.CodeGateRemoved}); u != nil {
+		t.Errorf("errors.Unwrap(a bare gate_removed refusal) = %v, want nil", u)
+	}
+	u := errors.Unwrap(&callgate.RefusedError{Code: callgate.CodeStoreUnavailable, Err: errBusy})
+	if !errors.Is(u, callgate.ErrStoreUnavailable) || !errors.Is(u, errBusy) {
+		t.Errorf("errors.Unwrap(a store_unavailable refusal) = %v, want its sentinel and its cause", u)
+	}
+}
+
+// TestHiddenCause: a store error that holds a callgate refusal or sentinel
+// keeps its text and every branch that holds none, for errors.Is and for a
+// reader that follows Unwrap alone, and hides the sentinels from both.
 func TestHiddenCause(t *testing.T) {
 	errDisk := errors.New("disk full")
 	inner := &callgate.RefusedError{Code: callgate.CodeHeld, Err: fmt.Errorf("read: %w", errDisk)}
@@ -133,11 +145,24 @@ func TestHiddenCause(t *testing.T) {
 		{"matched_by_a_method", heldBy{errDisk}, []error{errDisk}, []error{callgate.ErrHeld}},
 		{"nested_refusals", fmt.Errorf("outer: %w", &callgate.RefusedError{Code: callgate.CodeCooling, Err: fmt.Errorf("again: %w", inner)}), []error{errDisk}, []error{callgate.ErrCooling, callgate.ErrHeld}},
 	}
+	capWrites := func(c *callgate.Config) {
+		c.WriteCap = &callgate.WriteCap{Store: &writeStore{addErr: errDisk}, Windows: []callgate.WriteWindow{{Limit: 2, Window: time.Hour}}}
+	}
+	inBubble(t, "plain_store_error", func(t *testing.T) {
+		re := refusedAdmit(t, t.Context(), newGate(t, newStore(), hookFed, capWrites), knownWrite, "store_unavailable")
+		if re.Err != errDisk { //nolint:errorlint // the value itself
+			t.Errorf("Err = %v, want the store's error itself when it holds no callgate sentinel", re.Err)
+		}
+	})
 	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			re := &callgate.RefusedError{Code: callgate.CodeStoreUnavailable, Err: callgate.Cause(tc.cause)}
-			if want := "callgate: refused the call: store_unavailable: " + tc.cause.Error(); re.Error() != want {
-				t.Errorf("Error() = %q, want %q", re.Error(), want)
+		inBubble(t, tc.name, func(t *testing.T) {
+			ws := &writeStore{addErr: tc.cause}
+			g := newGate(t, newStore(), hookFed, func(c *callgate.Config) {
+				c.WriteCap = &callgate.WriteCap{Store: ws, Windows: []callgate.WriteWindow{{Limit: 2, Window: time.Hour}}}
+			})
+			re := refusedAdmit(t, t.Context(), g, knownWrite, "store_unavailable")
+			if want := "store_unavailable: " + tc.cause.Error(); !strings.HasSuffix(re.Error(), want) {
+				t.Errorf("Error() = %q, want it to end with %q", re.Error(), want)
 			}
 			for _, w := range append([]error{callgate.ErrStoreUnavailable}, tc.reach...) {
 				if !errors.Is(re, w) || !reaches(re, w) {
@@ -150,9 +175,6 @@ func TestHiddenCause(t *testing.T) {
 				}
 			}
 		})
-	}
-	if c := callgate.Cause(errDisk); c != errDisk { //nolint:errorlint // the value itself
-		t.Errorf("Cause(%v) = %v, want the cause itself when it holds no callgate sentinel", errDisk, c)
 	}
 }
 
