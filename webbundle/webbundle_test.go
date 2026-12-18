@@ -747,7 +747,7 @@ func prefixed(prefix string, tree map[string][]byte) map[string][]byte {
 
 // Build reads its tree back as httpserver.SPA will: a
 // package's notice under a dot-directory would be listed at a path SPA
-// never serves.
+// never serves. httpserver names that file by its place in path order.
 func TestBuildRefusesTreeSPACannotRead(t *testing.T) {
 	t.Parallel()
 	const pkg = "node_modules/@cplieger/fixture-a/"
@@ -756,7 +756,7 @@ func TestBuildRefusesTreeSPACannotRead(t *testing.T) {
 		pkg + ".dist/index.js": "export function greet(to) { console.log(\"hello\", to); }\n",
 		pkg + ".dist/LICENSE":  "fixture-a dist licence\n",
 	})
-	buildRefused(t, c, ".dist/LICENSE", "httpserver")
+	buildRefused(t, c, "httpserver.SPA would refuse the built tree", "in path order: a segment starts with a dot")
 	unbuilt(t, c.Out)
 }
 

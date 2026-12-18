@@ -288,7 +288,7 @@ func TestBuildRefusesStalePageFiles(t *testing.T) {
 			edit: func(t testing.TB, c *webbundle.Config) {
 				c.Pages = []webbundle.Page{{Name: "a", Pattern: "/a/{x}"}, {Name: "b", Pattern: "/{y}/b"}}
 			},
-			want: []string{"/a/{x}"},
+			want: []string{"page 2's pattern conflicts with page 1's"},
 		},
 	}
 	for _, tc := range cases {
