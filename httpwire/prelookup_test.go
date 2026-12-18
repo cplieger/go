@@ -25,8 +25,8 @@ import (
 // SPA handler's own answers (spa.go:261, 321).
 var serverPreLookupWant = map[errcode.Code]bool{
 	"cross_origin_refused":   true,
-	"host_not_allowed":       false,
-	"loopback_only":          false,
+	"host_not_allowed":       true,
+	"loopback_only":          true,
 	"method_not_allowed":     false,
 	"not_found":              false,
 	"rate_limited":           true,
@@ -210,13 +210,14 @@ const (
 	notBegun                          // the handler's store could not begin, nothing committed: NoEffect only
 	rowsOwn                           // the row's handler decided it: never PreLookup
 	mayHaveRun                        // the request may have run: neither flag
-	chainUnflagged                    // a chain code httpserver does not flag NoEffect: neither flag until it does
+	chainUnflagged                    // a chain code httpserver does not flag NoEffect: neither flag
+	handlerToo                        // a chain code a handler also answers: never PreLookup
 )
 
 // statedOutcome is each code the refusal drive draws from the binder's rows,
 // by replay-record "No effect".
 var statedOutcome = map[errcode.Code]outcome{
-	"method_not_allowed": chainUnflagged, "not_found": chainUnflagged, "upgrade_required": readNoSlot, "account_mismatch": readNoSlot,
+	"method_not_allowed": chainUnflagged, "not_found": handlerToo, "upgrade_required": readNoSlot, "account_mismatch": readNoSlot,
 	"accounts_unavailable": readNoSlot, "store_unavailable": notBegun,
 	"internal_not_run": readNoSlot, "wire_mismatch": readNoSlot, "rate_limited": readNoSlot,
 	"cross_origin_refused": readNoSlot, "auth_required": readNoSlot, "auth_forbidden": readNoSlot,
