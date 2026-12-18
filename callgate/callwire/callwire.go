@@ -94,7 +94,7 @@ func outcomeUnknown(error, time.Time) *httpwire.Error {
 func refused(code errcode.Code) func(error, time.Time) *httpwire.Error {
 	return func(err error, now time.Time) *httpwire.Error {
 		w := &httpwire.Error{Code: code}
-		re, ok := errtree.Find(err, func(re *callgate.RefusedError) bool { return re != nil && re.Code == code })
+		re, ok := errtree.Find(err, func(re *callgate.RefusedError) bool { return re.Code == code })
 		if !ok {
 			return w
 		}

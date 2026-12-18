@@ -2,7 +2,6 @@ package callgate
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/cplieger/go/masked"
@@ -43,7 +42,7 @@ func (g *Gate) Probe(ctx context.Context, credential masked.Secret, fn func(cont
 		result = resultOK
 		return g.clearRecord(ctx, &cfg, credential)
 	}
-	re, refused := errors.AsType[*RefusedError](err)
+	re, refused := refusalIn(err)
 	var a Answer
 	if !refused {
 		a = cfg.answer(err)

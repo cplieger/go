@@ -33,7 +33,7 @@ type boxed struct {
 	children []error
 }
 
-func (b boxed) Error() string { return "transport failure" }
+func (boxed) Error() string { return "transport failure" }
 
 func (b boxed) Unwrap() []error { return b.children }
 
@@ -75,6 +75,10 @@ func TestOutcomeOfTable(t *testing.T) {
 		{"gate_refusal_reduced", reduced(gateRefusal), callgate.Answer{Kind: callgate.Transient}, callgate.OutcomeRefused},
 		{"write_redirect_after_a_refusal_reduced", reduced(fmt.Errorf("forge: %w", errors.Join(gateRefusal, writeRedirect))), callgate.Answer{Kind: callgate.OK}, callgate.OutcomeUnknown},
 		{"write_redirect_boxed_with_children", boxed{writeRedirect, []error{errBusy}}, callgate.Answer{Kind: callgate.OK}, callgate.OutcomeUnknown},
+		{"write_redirect_sentinel_alone", fmt.Errorf("forge: %w", callgate.ErrWriteRedirect), callgate.Answer{Kind: callgate.OK}, callgate.OutcomeUnknown},
+		{"unsure_beside_a_nil_refusal", nilAs{}, callgate.Answer{Kind: callgate.OK, Unsure: true}, callgate.OutcomeUnknown},
+		{"write_redirect_after_a_typed_nil_refusal", errors.Join((*callgate.RefusedError)(nil), writeRedirect), callgate.Answer{Kind: callgate.OK}, callgate.OutcomeUnknown},
+		{"gate_refusal_after_a_typed_nil_refusal", errors.Join((*callgate.RefusedError)(nil), gateRefusal), callgate.Answer{Kind: callgate.Transient}, callgate.OutcomeRefused},
 		{"unsure_ok", sendErr, callgate.Answer{Kind: callgate.OK, Unsure: true}, callgate.OutcomeUnknown},
 		{"unsure_refused", sendErr, callgate.Answer{Kind: callgate.Refused, Attributed: true, Unsure: true}, callgate.OutcomeUnknown},
 		{"unsure_dns", sendErr, callgate.Answer{Kind: callgate.Transient, Cause: httpclient.CauseDNS, Unsure: true}, callgate.OutcomeUnknown},
@@ -445,41 +449,62 @@ func TestResultError(t *testing.T) {
 	cut := errors.New("connection reset")
 	held := &callgate.RefusedError{Code: callgate.CodeHeld, Service: service}
 	redirect := &callgate.RefusedError{Code: callgate.CodeWriteRedirect, Service: service, Err: callgate.ErrWriteRedirect}
+	bareRedirect := &callgate.RefusedError{Code: callgate.CodeWriteRedirect, Err: callgate.ErrWriteRedirect}
+	canary := errors.New("token=canary-in-err")
+	leaky := &callgate.RefusedError{Code: callgate.CodeWriteRedirect, Service: service, Until: time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC), Err: canary}
+	leakyRebuilt := &callgate.RefusedError{Code: callgate.CodeWriteRedirect, Service: service, Until: leaky.Until}
 	reread := callgate.Settle(t.Context(), callgate.Result{Outcome: callgate.OutcomeUnknown, Err: cut},
 		func(context.Context) (bool, error) { return false, errBusy })
 	cooldown := &callgate.RefusedError{Code: callgate.CodeCooldownActive, Until: time.Now().Add(time.Minute)}
 	redirectReread := callgate.Settle(t.Context(), callgate.Result{Outcome: callgate.OutcomeUnknown, Err: redirect},
 		func(context.Context) (bool, error) { return false, cooldown })
 	tests := []struct {
-		name    string
-		r       callgate.Result
-		same    error // Error() returns this error itself
-		matches []error
-		absent  []error
+		name     string
+		r        callgate.Result
+		same     error                  // Error() returns this error itself
+		redirect *callgate.RefusedError // Error() is a refusal alone with this Code, Service and Until, and ErrWriteRedirect itself as Err
+		matches  []error
+		absent   []error
 	}{
 		{name: "ok", r: callgate.Result{Outcome: callgate.OutcomeOK}},
 		{name: "refused_held", r: callgate.Result{Outcome: callgate.OutcomeRefused, Err: held}, same: held},
 		{name: "call_held", r: callgate.Result{Err: held}, same: held},
 		{name: "unknown_cut", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: cut}, matches: []error{callgate.ErrOutcomeUnknown, cut}},
 		{name: "unknown_held", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: held}, matches: []error{callgate.ErrOutcomeUnknown, callgate.ErrHeld}},
-		{name: "unknown_write_redirect", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: redirect}, same: redirect, absent: []error{callgate.ErrOutcomeUnknown}},
-		{name: "unknown_write_redirect_after_a_refusal", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: errors.Join(held, redirect)}, same: redirect, absent: []error{callgate.ErrOutcomeUnknown, callgate.ErrHeld}},
+		{name: "unknown_write_redirect", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: redirect}, redirect: redirect, absent: []error{callgate.ErrOutcomeUnknown}},
+		{name: "unknown_write_redirect_after_a_refusal", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: errors.Join(held, redirect)}, redirect: redirect, absent: []error{callgate.ErrOutcomeUnknown, callgate.ErrHeld}},
 		{name: "unknown_nil_err", r: callgate.Result{Outcome: callgate.OutcomeUnknown}, same: callgate.ErrOutcomeUnknown},
 		{name: "unknown_reread_failed", r: reread, matches: []error{callgate.ErrOutcomeUnknown, cut, errBusy}},
-		{name: "write_redirect_reread_refused", r: redirectReread, same: redirect, absent: []error{callgate.ErrOutcomeUnknown, callgate.ErrCooldownActive}},
-		{name: "unknown_write_redirect_reduced", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: reduced(redirect)}, same: redirect, absent: []error{callgate.ErrOutcomeUnknown}},
-		{name: "unknown_write_redirect_boxed_with_children", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: boxed{redirect, []error{errBusy}}}, same: redirect, absent: []error{callgate.ErrOutcomeUnknown}},
+		{name: "write_redirect_reread_refused", r: redirectReread, redirect: redirect, absent: []error{callgate.ErrOutcomeUnknown, callgate.ErrCooldownActive}},
+		{name: "unknown_write_redirect_reduced", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: reduced(redirect)}, redirect: redirect, absent: []error{callgate.ErrOutcomeUnknown}},
+		{name: "unknown_write_redirect_boxed_with_children", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: boxed{redirect, []error{errBusy}}}, redirect: redirect, absent: []error{callgate.ErrOutcomeUnknown}},
+		{name: "unknown_write_redirect_after_a_refusal_reduced", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: reduced(fmt.Errorf("forge: %w", errors.Join(held, redirect)))}, redirect: bareRedirect, absent: []error{callgate.ErrOutcomeUnknown, callgate.ErrHeld}},
+		{name: "unknown_write_redirect_sentinel_alone", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: fmt.Errorf("forge: %w", callgate.ErrWriteRedirect)}, redirect: bareRedirect, absent: []error{callgate.ErrOutcomeUnknown}},
+		{name: "unknown_write_redirect_drops_its_cause", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: leaky}, redirect: leakyRebuilt, absent: []error{callgate.ErrOutcomeUnknown, canary}},
+		{name: "unknown_write_redirect_reduced_drops_its_cause", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: reduced(leaky)}, redirect: leakyRebuilt, absent: []error{callgate.ErrOutcomeUnknown, canary}},
 		{name: "unknown_held_boxed", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: boxed{held, nil}}, matches: []error{callgate.ErrOutcomeUnknown, callgate.ErrHeld}},
 		{name: "unknown_as_gives_a_nil_refusal", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: nilAs{}}, matches: []error{callgate.ErrOutcomeUnknown}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			got := tc.r.Error()
-			if tc.same == nil && tc.matches == nil && got != nil {
+			if leaky.Err != canary { //nolint:errorlint // the cause itself
+				t.Errorf("Error() rewrote the refusal it read: Err = %v", leaky.Err)
+			}
+			if tc.same == nil && tc.redirect == nil && tc.matches == nil && got != nil {
 				t.Errorf("Error() = %v, want nil", got)
 			}
 			if tc.same != nil && got != tc.same {
 				t.Errorf("Error() = %v, want %v itself", got, tc.same)
+			}
+			if w := tc.redirect; w != nil {
+				re, ok := got.(*callgate.RefusedError) //nolint:errorlint // the refusal alone
+				if !ok {
+					t.Fatalf("Error() = %#v, want a *callgate.RefusedError alone", got)
+				}
+				if re.Code != w.Code || re.Service != w.Service || !re.Until.Equal(w.Until) || re.Err != callgate.ErrWriteRedirect { //nolint:errorlint // the sentinel itself
+					t.Errorf("Error() = %#v, want a refusal with %+v and ErrWriteRedirect itself as Err", got, *w)
+				}
 			}
 			for _, want := range tc.matches {
 				if !errors.Is(got, want) {
@@ -664,20 +689,28 @@ func TestActWriteThenRefusedRead(t *testing.T) {
 }
 
 // TestActUnsureAfterWrite: a classifier's Unsure for fn's own error makes
-// the outcome unknown after an accepted write, whether a read followed it
-// or not.
+// the outcome unknown after a write, whether a read followed it or not.
 func TestActUnsureAfterWrite(t *testing.T) {
 	unsure := answer(callgate.Answer{Kind: callgate.OK, Unsure: true})
+	sure := answer(callgate.Answer{Kind: callgate.OK})
 	for _, tc := range []struct {
 		name  string
+		write int
 		reads int
-	}{{"read_after", 1}, {"write_last", 0}} {
+		err   error
+		want  callgate.Outcome
+	}{
+		{"write_last", http.StatusAccepted, 0, unsure, callgate.OutcomeUnknown},
+		{"read_after_a_refused_write", http.StatusConflict, 1, unsure, callgate.OutcomeUnknown},
+		{"read_after_a_refused_write_beside_a_nil_refusal", http.StatusConflict, 1, errors.Join(unsure, nilAs{}), callgate.OutcomeUnknown},
+		{"read_after_a_refused_write_sure", http.StatusConflict, 1, sure, callgate.OutcomeRefused},
+	} {
 		inBubble(t, tc.name, func(t *testing.T) {
 			g := newGate(t, newStore(), writesBy)
 			b := g.Bind(t.Context(), secret("key-a"))
 			rt := g.Wrap(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				if r.Method == http.MethodPost {
-					return status(http.StatusAccepted)(r)
+					return status(tc.write)(r)
 				}
 				return status(http.StatusOK)(r)
 			}))
@@ -690,10 +723,10 @@ func TestActUnsureAfterWrite(t *testing.T) {
 						return err
 					}
 				}
-				return unsure
+				return tc.err
 			})
-			if res.Outcome != callgate.OutcomeUnknown || !errors.Is(res.Err, unsure) {
-				t.Errorf("Act = %+v, want OutcomeUnknown with fn's error", res)
+			if res.Outcome != tc.want || res.Err != tc.err { //nolint:errorlint // fn's error itself
+				t.Errorf("Act = %+v, want outcome %d with fn's error", res, tc.want)
 			}
 		})
 	}

@@ -1,18 +1,19 @@
 // Package errtree finds an error in a wrapped error's tree.
 package errtree
 
-// Find returns the first error of type T in err's tree that match accepts,
-// in errors.As's order: each error is itself a T, or its own As method
-// gives one, before its Unwrap() error or Unwrap() []error children are
-// walked depth first. httpclient's LogSafeError keeps the error it reduces
-// behind its As alone.
-func Find[T error](err error, match func(T) bool) (T, bool) {
-	if t, ok := err.(T); ok && match(t) { //nolint:errorlint // Find walks the tree itself
+// Find returns the first non-nil T in err's tree that match accepts, in
+// errors.As's order: each error itself, then the T its own As method gives,
+// then its Unwrap() error or Unwrap() []error children, depth first.
+func Find[E any, T interface {
+	*E
+	error
+}](err error, match func(T) bool) (T, bool) {
+	if t, ok := err.(T); ok && t != nil && match(t) { //nolint:errorlint // Find walks the tree itself
 		return t, true
 	}
 	if a, ok := err.(interface{ As(any) bool }); ok { //nolint:errorlint // Find walks the tree itself
 		var t T
-		if a.As(&t) && match(t) {
+		if a.As(&t) && t != nil && match(t) {
 			return t, true
 		}
 	}
@@ -26,6 +27,5 @@ func Find[T error](err error, match func(T) bool) (T, bool) {
 			}
 		}
 	}
-	var zero T
-	return zero, false
+	return nil, false
 }

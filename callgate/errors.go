@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/cplieger/go/callgate/internal/errtree"
 	"github.com/cplieger/go/errcode"
 )
 
@@ -71,12 +72,41 @@ func (e *RefusedError) Error() string {
 	return s
 }
 
-// Unwrap returns the sentinel of e's Code joined with Err, nil when e has
-// neither, so errors.Is(err, ErrHeld) holds for an upstream_held refusal
-// and a reader that follows Unwrap alone, such as httpclient's
-// LogSafeError, reaches both.
+// Unwrap returns e's code sentinel and Err, joined when both are present
+// and distinct, else the one present, nil when neither is or e is nil; so
+// errors.Is(err, ErrHeld) holds for an upstream_held refusal.
 func (e *RefusedError) Unwrap() error {
-	return errors.Join(codeSentinel[e.Code], e.Err)
+	if e == nil {
+		return nil
+	}
+	s := codeSentinel[e.Code]
+	switch {
+	case e.Err == nil || e.Err == s: //nolint:errorlint // the same error, by identity
+		return s
+	case s == nil:
+		return e.Err
+	}
+	return errors.Join(s, e.Err)
+}
+
+func refusalIn(err error) (*RefusedError, bool) {
+	return errtree.Find(err, func(*RefusedError) bool { return true })
+}
+
+// redirectIn is the write_redirect refusal err shows, by a refusal of that
+// code in its tree or by its sentinel alone, with ErrWriteRedirect as its
+// Err so none of a reduced error's cause comes back; nil when err shows
+// none.
+func redirectIn(err error) *RefusedError {
+	if re, ok := errtree.Find(err, func(re *RefusedError) bool { return re.Code == CodeWriteRedirect }); ok {
+		out := *re
+		out.Err = ErrWriteRedirect
+		return &out
+	}
+	if errors.Is(err, ErrWriteRedirect) {
+		return &RefusedError{Code: CodeWriteRedirect, Err: ErrWriteRedirect}
+	}
+	return nil
 }
 
 // cause is err as a refusal carries it: hidden when it matches a callgate
@@ -88,13 +118,11 @@ func cause(err error) error {
 	return &hidden{err: err, parts: unmatched(err)}
 }
 
-// hidden is a cause whose callgate refusals errors.Is must not reach: the
+// hidden is a cause whose callgate sentinels errors.Is must not reach: the
 // first Owner entry a handler's error matches answers, so an inner sentinel
 // earlier in Owner's order would answer in place of the outer code. It
-// renders the cause, and unwraps to the parts of the cause that match no
-// callgate sentinel, so every branch that holds none stays reachable, to a
-// reader that follows Unwrap alone too; the errors on the way down to a
-// sentinel go with it.
+// renders the cause and unwraps to its parts that match no sentinel; the
+// errors on the way down to a sentinel go with it.
 type hidden struct {
 	err   error
 	parts []error
@@ -110,16 +138,17 @@ func (h *hidden) Unwrap() []error { return slices.Clone(h.parts) }
 func unmatched(err error) []error {
 	var parts []error
 	for _, c := range children(err) {
-		if matchesRefusal(c) {
+		switch {
+		case c == nil:
+		case matchesRefusal(c):
 			parts = append(parts, unmatched(c)...)
-		} else {
+		default:
 			parts = append(parts, c)
 		}
 	}
 	return parts
 }
 
-// children is what err unwraps to.
 func children(err error) []error {
 	switch u := err.(type) { //nolint:errorlint // the tree's own links, not a match
 	case interface{ Unwrap() error }:
@@ -130,8 +159,6 @@ func children(err error) []error {
 	return nil
 }
 
-// matchesRefusal reports whether errors.Is matches err to a callgate
-// sentinel.
 func matchesRefusal(err error) bool {
 	return slices.ContainsFunc(refusalSentinels(), func(s error) bool { return errors.Is(err, s) })
 }

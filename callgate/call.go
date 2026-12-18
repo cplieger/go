@@ -375,7 +375,7 @@ func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error, la
 // refusal from the gate teaches nothing itself, and the attempt sent before it,
 // which fn never saw, is learned from what it met; no answer may have run.
 func (c *Config) lesson(err error, last *sent) (Answer, bool) {
-	if _, ok := errors.AsType[*RefusedError](err); !ok {
+	if _, ok := refusalIn(err); !ok {
 		return c.answer(err), true
 	}
 	switch {
@@ -426,7 +426,7 @@ func kindResult(k Kind) string {
 
 // refusalResult names a call that never ran.
 func refusalResult(err error) string {
-	if re, ok := errors.AsType[*RefusedError](err); ok {
+	if re, ok := refusalIn(err); ok {
 		return string(re.Code)
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {

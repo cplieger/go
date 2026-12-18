@@ -117,10 +117,26 @@ func TestRefusedErrorIs(t *testing.T) {
 }
 
 // TestRefusedErrorUnwrap: errors.Unwrap gives a refusal's code sentinel
-// and its cause, and nil for a refusal with neither.
+// and its cause, each once, and nil for a refusal with neither.
 func TestRefusedErrorUnwrap(t *testing.T) {
 	if u := errors.Unwrap(&callgate.RefusedError{Code: callgate.CodeGateRemoved}); u != nil {
 		t.Errorf("errors.Unwrap(a bare gate_removed refusal) = %v, want nil", u)
+	}
+	for _, tc := range []struct {
+		name string
+		re   *callgate.RefusedError
+		want error
+	}{
+		{"bare_held", &callgate.RefusedError{Code: callgate.CodeHeld}, callgate.ErrHeld},
+		{"gate_removed", &callgate.RefusedError{Code: callgate.CodeGateRemoved, Err: callgate.ErrRemoved}, callgate.ErrRemoved},
+		{"write_redirect", &callgate.RefusedError{Code: callgate.CodeWriteRedirect, Err: callgate.ErrWriteRedirect}, callgate.ErrWriteRedirect},
+		{"destination_refused", &callgate.RefusedError{Code: callgate.CodeDestinationRefused, Err: callgate.ErrDestinationRefused}, callgate.ErrDestinationRefused},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if u := errors.Unwrap(tc.re); u != tc.want { //nolint:errorlint // the one child itself
+				t.Errorf("errors.Unwrap = %v, want %v itself", u, tc.want)
+			}
+		})
 	}
 	u := errors.Unwrap(&callgate.RefusedError{Code: callgate.CodeStoreUnavailable, Err: errBusy})
 	if !errors.Is(u, callgate.ErrStoreUnavailable) || !errors.Is(u, errBusy) {
@@ -202,14 +218,72 @@ func TestHiddenCauseUnwrapIsACopy(t *testing.T) {
 	})
 }
 
+// TestHiddenCauseHoldsNoNilChild: a store error that matches a callgate
+// sentinel by its own Is and unwraps to nil leaves its hidden cause no nil
+// child, which errors forbids in an Unwrap() []error.
+func TestHiddenCauseHoldsNoNilChild(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ws := &writeStore{addErr: heldBy{}}
+		g := newGate(t, newStore(), hookFed, func(c *callgate.Config) {
+			c.WriteCap = &callgate.WriteCap{Store: ws, Windows: []callgate.WriteWindow{{Limit: 2, Window: time.Hour}}}
+		})
+		re := refusedAdmit(t, t.Context(), g, knownWrite, "store_unavailable")
+		h, ok := re.Err.(interface{ Unwrap() []error }) //nolint:errorlint // the cause's own links
+		if !ok {
+			t.Fatalf("Err = %T, want a cause that unwraps to its parts", re.Err)
+		}
+		if parts := h.Unwrap(); len(parts) != 0 {
+			t.Errorf("hidden cause unwraps to %v, want no child", parts)
+		}
+	})
+}
+
+// TestNilRefusalAnswer: an As method that gives a nil *RefusedError makes
+// no gate refusal of an error.
+func TestNilRefusalAnswer(t *testing.T) {
+	held := &callgate.RefusedError{Code: callgate.CodeHeld, Service: service}
+	tests := []struct {
+		name   string
+		err    error
+		result string
+	}{
+		{"alone", nilAs{}, "error"},
+		{"beside_a_refusal", errors.Join(nilAs{}, held), "upstream_held"},
+		{"beside_a_typed_nil_refusal", errors.Join((*callgate.RefusedError)(nil), nilAs{}, held), "upstream_held"},
+	}
+	for _, tc := range tests {
+		inBubble(t, "call_"+tc.name, func(t *testing.T) {
+			obs, result := callResult()
+			b := newGate(t, newStore(), obs).Bind(t.Context(), secret("key-a"))
+			if err := b.Call(t.Context(), callgate.Person, returns(tc.err)); err != tc.err || *result != tc.result { //nolint:errorlint // fn's error itself
+				t.Errorf("Call = %v, observed %q; want fn's own error, observed %q", err, *result, tc.result)
+			}
+		})
+		inBubble(t, "probe_"+tc.name, func(t *testing.T) {
+			obs, result := callResult()
+			if called, cleared, err := probe(t, newGate(t, newStore(), obs), "key-a", tc.err); !called || cleared || err != tc.err || *result != tc.result { //nolint:errorlint // fn's error itself
+				t.Errorf("Probe: ran %v, cleared %v, err %v, observed %q; want fn's own error, nothing cleared, observed %q", called, cleared, err, *result, tc.result)
+			}
+		})
+	}
+}
+
+// callResult is a Config mod recording each call's result.
+func callResult() (func(*callgate.Config), *string) {
+	var result string
+	return func(c *callgate.Config) {
+		c.Observer.Call = func(_ string, _ callgate.Class, r string, _ time.Duration) { result = r }
+	}, &result
+}
+
 // heldBy is a foreign error whose own Is method matches ErrHeld.
 type heldBy struct{ err error }
 
-func (e heldBy) Error() string { return "held by: " + e.err.Error() }
+func (heldBy) Error() string { return "held by a store error" }
 
 func (e heldBy) Unwrap() error { return e.err }
 
-func (e heldBy) Is(target error) bool { return target == callgate.ErrHeld } //nolint:errorlint // the sentinel itself
+func (heldBy) Is(target error) bool { return target == callgate.ErrHeld } //nolint:errorlint // the sentinel itself
 
 // reaches reports whether target is in err's tree by identity, through
 // Unwrap() error and Unwrap() []error alone and never an Is or As method,

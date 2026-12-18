@@ -120,6 +120,8 @@ func TestRefusalOutcome(t *testing.T) {
 		{name: "unknown_upstream_error", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: cut}, want: "outcome_unknown", status: http.StatusBadGateway},
 		{name: "unknown_redirect", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: redirect}, want: "write_redirect", status: http.StatusBadGateway},
 		{name: "unknown_redirect_reread_refused", r: redirectReread, want: "write_redirect", status: http.StatusBadGateway},
+		{name: "unknown_redirect_after_a_refusal_reduced", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: httpclient.LogSafeError(&url.Error{Op: "Post", URL: "https://api.example.test/items", Err: fmt.Errorf("forge: %w", errors.Join(held, redirect))})}, want: "write_redirect", status: http.StatusBadGateway},
+		{name: "unknown_redirect_sentinel_alone", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: fmt.Errorf("forge: %w", callgate.ErrWriteRedirect)}, want: "write_redirect", status: http.StatusBadGateway},
 		{name: "refused_by_the_gate", r: callgate.Result{Outcome: callgate.OutcomeRefused, Err: held}, want: "upstream_held", status: http.StatusServiceUnavailable},
 		{name: "a_calls_refusal", r: callgate.Result{Err: held}, want: "upstream_held", status: http.StatusServiceUnavailable},
 		{name: "refused_upstream_error", r: callgate.Result{Outcome: callgate.OutcomeRefused, Err: cut}, want: "internal_error", status: http.StatusInternalServerError},
