@@ -54,15 +54,17 @@ type Config struct {
 
 // Test seams, read by each Listen or Client.
 var (
-	peerUID    = socketPeerUID
-	now        = time.Now
-	probeDial  = (&net.Dialer{}).DialContext
-	clientDial = (&net.Dialer{}).DialContext
-	chmod      = os.Chmod
+	peerUID       = socketPeerUID
+	serverPeerUID = socketPeerUID
+	now           = time.Now
+	probeDial     = (&net.Dialer{}).DialContext
+	clientDial    = (&net.Dialer{}).DialUnix
+	chmod         = (*os.Root).Chmod
 )
 
-// Listen creates c.Path's directory at 0700 if missing or proves an existing
-// one private, binds the socket at mode 0600 and returns a listener whose
+// Listen creates c.Path's directory at 0700 if missing or has
+// filesafe.EnsurePrivateDir judge an existing one, never changing its mode,
+// binds the socket at mode 0600 and returns a listener whose
 // Accept peer-checks every connection; closing it removes the socket. A path
 // over 107 bytes, or not absolute and clean, is refused before the directory
 // is touched. A live socket refuses start, a dead one is replaced and any
@@ -92,10 +94,11 @@ func Listen(c Config) (net.Listener, error) {
 	if err != nil {
 		return nil, err
 	}
-	// The socket is born with the umask's mode; the window before this chmod
-	// reaches no other non-root uid because the directory is already 0700 and
-	// ours, and Accept refuses root like any other uid but the server's.
-	if err := chmod(path, 0o600); err != nil {
+	// The socket is born with the umask's mode. Accept refuses every uid but
+	// the server's, so the mode is a second guard, set through a root on the
+	// directory so a name swapped in since the bind is never followed out of
+	// it; a socket swapped for another fails the Client's peer check.
+	if err := chmodSocket(dir, filepath.Base(path)); err != nil {
 		// A listener bound a line earlier has nothing to report on Close.
 		_ = ul.Close()
 		return nil, newOpError("setting the socket's mode", err)
@@ -113,6 +116,16 @@ func Listen(c Config) (net.Listener, error) {
 		log:     logger,
 		warns:   warns,
 	}, nil
+}
+
+// chmodSocket sets the socket's mode to 0600 through a root on dir.
+func chmodSocket(dir, name string) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return chmod(root, name, 0o600)
 }
 
 func checkPathLen(path string) error {

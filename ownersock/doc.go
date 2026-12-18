@@ -1,11 +1,10 @@
 // Package ownersock is the listener and client of an admin socket: HTTP over
 // a unix socket that only processes of the server's own user can reach.
 //
-// [Listen] binds the socket at mode 0600 in a private directory, checked
-// with filesafe.EnsurePrivateDir: a missing directory is created at 0700,
-// and an existing one with group or other access is refused with
-// filesafe.ErrModeTooOpen and left unchanged, never chmodded. Give the
-// socket a directory of its own (/data/admin/admin.sock,
+// [Listen] binds the socket at mode 0600 in a directory checked with
+// filesafe.EnsurePrivateDir: a missing directory is created at 0700, an
+// existing one is never chmodded, and one that is a symlink or that another
+// user owns is refused. Give the socket a directory of its own (/data/admin/admin.sock,
 // /run/myapp-admin/admin.sock), never the app's data directory or a shared
 // one such as /tmp. A missing directory's parent must be writable by the
 // server's user; only root can write /run, so a server running as another
@@ -32,7 +31,11 @@
 // whether a request arrived on a connection this package's listener accepted
 // and peer-checked. No header or cookie can set that mark.
 //
-// [Client] returns an *http.Client that dials the socket. Its dial and
+// [Client] returns an *http.Client that dials the socket and peer-checks
+// every connection before it writes a byte: on Linux the server's uid, read
+// with SO_PEERCRED, must equal the caller's effective uid, and on every other
+// OS every connection is refused. So a socket another user bound at the path,
+// in a directory that user can write, never receives a request. Its dial and
 // refusal errors are [*Error] values carrying one of [CodePeerRefused],
 // [CodeUnavailable], [CodeDenied] or [CodeDialFailed] and a hint a
 // command-line tool can print. The codes are stable strings a command-line

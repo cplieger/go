@@ -17,6 +17,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 const runAsTheServersUser = "docker exec --user <PUID>:<PGID>"
@@ -65,6 +66,7 @@ func TestClient_reportsNoServer(t *testing.T) {
 
 func TestClient_reportsARefusedPeer(t *testing.T) {
 	withPeerUID(t, func(*net.UnixConn) (int, error) { return otherUID(), nil })
+	trustServer(t)
 	_, path := sockPaths(t)
 	s := serve(t, listens(t, path, nil))
 	_, err := get(t, path)
@@ -86,6 +88,7 @@ func TestClient_reportsARefusedPeer(t *testing.T) {
 // refusal's code. Repeated because which loop's error wins is a race.
 func TestClient_reportsARefusedPeerSendingABody(t *testing.T) {
 	withPeerUID(t, func(*net.UnixConn) (int, error) { return otherUID(), nil })
+	trustServer(t)
 	_, path := sockPaths(t)
 	s := serve(t, listens(t, path, nil))
 	for i := range 20 {
@@ -150,8 +153,82 @@ func TestClientConn_aWriteAfterTheRefusalCarriesTheCode(t *testing.T) {
 	}
 }
 
+// acceptOne accepts one connection on ln and sends how many bytes its
+// first read returned: zero when the client closed without writing.
+func acceptOne(t *testing.T, ln *net.UnixListener) <-chan int {
+	t.Helper()
+	got := make(chan int, 1)
+	go func() {
+		c, err := ln.AcceptUnix()
+		if err != nil {
+			got <- -1
+			return
+		}
+		defer c.Close()
+		_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+		n, _ := c.Read(make([]byte, 512))
+		got <- n
+	}()
+	return got
+}
+
+// planted binds a plain listener at path, a socket no ownersock server
+// stands behind, such as another user could bind in a directory it can
+// write.
+func planted(t *testing.T, path string) <-chan int {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	return acceptOne(t, ln)
+}
+
+func wantServerRefused(t *testing.T, err error, cause error, got <-chan int) {
+	t.Helper()
+	oerr := asError(t, err)
+	if oerr.Code != CodePeerRefused {
+		t.Errorf("Code = %q, want %q", oerr.Code, CodePeerRefused)
+	}
+	if oerr.Hint != serverHint || !strings.Contains(oerr.Hint, runAsTheServersUser) {
+		t.Errorf("hint %q, want the server hint %q", oerr.Hint, serverHint)
+	}
+	if !errors.Is(err, cause) {
+		t.Errorf("errors.Is(%v, %v) = false, want the cause kept", err, cause)
+	}
+	if n := <-got; n != 0 {
+		t.Errorf("the planted server read %d bytes, want 0", n)
+	}
+}
+
+func TestClient_refusesAServerOfAnotherUser(t *testing.T) {
+	withServerUID(t, func(*net.UnixConn) (int, error) { return otherUID(), nil })
+	_, path := sockPaths(t)
+	got := planted(t, path)
+	_, err := get(t, path)
+	wantServerRefused(t, err, errServerUID, got)
+}
+
+func TestClient_refusesAServerWhoseUserItCannotRead(t *testing.T) {
+	withServerUID(t, func(*net.UnixConn) (int, error) {
+		return -1, os.NewSyscallError("getsockopt", syscall.EINVAL)
+	})
+	_, path := sockPaths(t)
+	got := planted(t, path)
+	_, err := get(t, path)
+	wantServerRefused(t, err, syscall.EINVAL, got)
+	if msg := err.Error(); !strings.Contains(msg, syscall.EINVAL.Error()) {
+		t.Errorf("error %q, want the operating system's reason", msg)
+	}
+}
+
 func TestClient_answersOnAServedSocket(t *testing.T) {
 	withPeerUID(t, func(*net.UnixConn) (int, error) { return os.Geteuid(), nil })
+	trustServer(t)
 	_, path := sockPaths(t)
 	serve(t, listens(t, path, nil))
 	for range 2 {
@@ -284,8 +361,8 @@ func TestClientFailuresRenderNoPath(t *testing.T) {
 	seam := func(t *testing.T, errno syscall.Errno) {
 		t.Helper()
 		old := clientDial
-		clientDial = func(_ context.Context, _, addr string) (net.Conn, error) {
-			return nil, realDialFailure(addr, os.NewSyscallError("connect", errno))
+		clientDial = func(_ context.Context, _ string, _, raddr *net.UnixAddr) (*net.UnixConn, error) {
+			return nil, realDialFailure(raddr.Name, os.NewSyscallError("connect", errno))
 		}
 		t.Cleanup(func() { clientDial = old })
 	}
@@ -312,6 +389,14 @@ func TestClientFailuresRenderNoPath(t *testing.T) {
 			name: "a refused peer", code: CodePeerRefused, cause: nil,
 			setup: func(t *testing.T, _, path string) {
 				withPeerUID(t, func(*net.UnixConn) (int, error) { return otherUID(), nil })
+				trustServer(t)
+				serve(t, listens(t, path, nil))
+			},
+		},
+		{
+			name: "a server of another user", code: CodePeerRefused, cause: errServerUID,
+			setup: func(t *testing.T, _, path string) {
+				withServerUID(t, func(*net.UnixConn) (int, error) { return otherUID(), nil })
 				serve(t, listens(t, path, nil))
 			},
 		},
@@ -328,7 +413,7 @@ func TestClientFailuresRenderNoPath(t *testing.T) {
 			if tc.cause != nil && !errors.Is(err, tc.cause) {
 				t.Errorf("errors.Is(%v, %v) = false, want the cause kept", err, tc.cause)
 			}
-			if oe, ok := errors.AsType[*net.OpError](err); tc.cause != nil && (!ok || oe.Op != "dial" || oe.Net != "unix") {
+			if oe, ok := errors.AsType[*net.OpError](err); tc.cause != nil && !errors.Is(tc.cause, errServerUID) && (!ok || oe.Op != "dial" || oe.Net != "unix") {
 				t.Errorf("errors.As finds %#v, want the dial's *net.OpError with Op and Net kept", oe)
 			}
 			noSecret(t, err, "")
