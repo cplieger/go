@@ -442,7 +442,9 @@ const msgLateRefusal = "httpwire: a handler wrote a refusal into an answer it is
 // WriteError returns is the caller's own write. X-Request-Id is the
 // request's id, else the one valid id w holds under any spelling, else a
 // fresh one, as it is when w holds two valid ids that differ. What breaks
-// the wire rules is answered internal_error, logged. r may be nil.
+// the wire rules is answered internal_error, logged. r may be nil. A 413
+// to an HTTP/1.x request carries Connection: close: inside an API its
+// writer adds it, and outside one WriteError does when r is given.
 //
 // Inside an API, pass the API's writer or one that unwraps to it, else
 // the row's request as r. docs/binder.md "Answers and errors" holds which
@@ -477,6 +479,9 @@ func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 	fs := []fieldValue{{headerContentType, mediaJSON}, {headerContentTypeOptions, nosniff}, {httpserver.HeaderRequestID, env.RequestID}, {"Cache-Control", "no-store"}}
 	if env.RetryAfterMS > 0 {
 		fs = append(fs, fieldValue{headerRetryAfter, strconv.FormatInt((env.RetryAfterMS+999)/1000, 10)})
+	}
+	if m == nil && closesAfter(r, status) {
+		fs = append(fs, fieldValue{headerConnection, "close"})
 	}
 	put(h, fs...)
 	// Outside an API no row writer sends the answer, so its trailers go

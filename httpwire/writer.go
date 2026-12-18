@@ -328,9 +328,21 @@ func (w *wireWriter) send() {
 	case w.whole && !w.head && bodyAllowed(w.status):
 		put(h, fieldValue{headerContentLength, strconv.Itoa(w.held.Len() + len(w.last))})
 	}
+	if closesAfter(w.in, w.status) {
+		put(h, fieldValue{headerConnection, "close"})
+	}
 	dropTrailers(h)
 	takeMark(h)
 	w.w.WriteHeader(w.status)
+}
+
+// closesAfter reports whether the answer of status to r closes the
+// connection: a 413 to an HTTP/1.x request, which refuses the body for its
+// size (RFC 9110 section 15.5.14), so net/http sends it without first
+// reading what is left of the body, which a client still sending would
+// wait on. HTTP/2 has no connection field.
+func closesAfter(r *http.Request, status int) bool {
+	return status == http.StatusRequestEntityTooLarge && r != nil && r.ProtoMajor == 1
 }
 
 // stamp sets the fields the writer owns on every answer: Wire-Version, the
@@ -448,12 +460,6 @@ func (w *wireWriter) replace(e *Error) {
 	h := w.w.Header()
 	clear(h)
 	maps.Copy(h, w.pre)
-	if e.Code == CodeUploadOverCap && w.r.ProtoMajor == 1 {
-		// The upload's rest stays unread, so the connection closes after
-		// the 413 (RFC 9110 section 15.5.14) rather than wait to drain it,
-		// at a flush or at the end.
-		put(h, fieldValue{headerConnection, "close"})
-	}
 	w.status, w.committed, w.last, w.left, w.body, w.refusal, w.answered, w.code = 0, nil, nil, 0, nil, nil, 0, ""
 	w.held.Reset()
 	w.own, w.hold, w.head, w.whole, w.declared, w.over = false, false, false, false, false, false
