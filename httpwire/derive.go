@@ -702,17 +702,27 @@ func successTypes(ep *Endpoint) []reflect.Type {
 // read it: through a pointer, at any level, or embedded deeper than one
 // level.
 func pointerAnswer(t reflect.Type) bool {
-	return unboundAnswer(t, false, 0, map[reflect.Type]bool{})
+	return unboundAnswer(t, false, 0, map[answerVisit]bool{})
 }
 
-func unboundAnswer(t reflect.Type, viaPointer bool, depth int, seen map[reflect.Type]bool) bool {
+// answerVisit is a struct unboundAnswer reaches with the state its rule
+// reads, so one type reached by two paths is judged on each: through a
+// pointer, and its depth, 2 standing for any deeper.
+type answerVisit struct {
+	t          reflect.Type
+	depth      int
+	viaPointer bool
+}
+
+func unboundAnswer(t reflect.Type, viaPointer bool, depth int, seen map[answerVisit]bool) bool {
 	for t != nil && t.Kind() == reflect.Pointer {
 		t, viaPointer = t.Elem(), true
 	}
-	if t == nil || t.Kind() != reflect.Struct || seen[t] {
+	v := answerVisit{t: t, depth: min(depth, 2), viaPointer: viaPointer}
+	if t == nil || t.Kind() != reflect.Struct || seen[v] {
 		return false
 	}
-	seen[t] = true
+	seen[v] = true
 	if _, list := listIndex(t); list && (viaPointer || depth > 1) {
 		return true
 	}

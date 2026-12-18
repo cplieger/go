@@ -253,19 +253,21 @@ func clonePtr[T any](p *T) *T {
 }
 
 // refusalMark is the header field that names, on the header a refusal is
-// written with, the markedRefusal it is. Each place that reads it takes
-// every spelling of it off (takeMark), and WriteError writes none outside
-// an API, so it reaches a client only on a writer of the handler's own
-// that never leads to the API's.
+// written with, the markedRefusal it is. The API takes every spelling of
+// it off as it takes an answer over, starts a row and judges or sends one
+// (takeMark), and WriteError writes none outside an API, so it reaches a
+// client only on a writer of the handler's own that never leads to the
+// API's.
 const refusalMark = "Httpwire-Refusal"
 
-// markedRefusal is one refusal WriteError wrote: its status and code, and
-// the auditor's record (nil when none is owed). A poisoned one stands for
-// an answer that holds two refusals.
+// markedRefusal is one refusal WriteError wrote: its status and code, the
+// auditor's record (nil when none is owed) and its token. A poisoned one
+// stands for an answer that holds two refusals.
 type markedRefusal struct {
 	owed   *owedRefusal
 	code   errcode.Code
 	status int
+	token  int
 	poison bool
 }
 
@@ -286,13 +288,13 @@ func (m *handlerMark) mark(h http.Header, f markedRefusal) {
 	if _, ok := m.named(held); ok {
 		f = markedRefusal{poison: true}
 	}
+	f.token = len(m.refusals) + 1
 	m.refusals = append(m.refusals, f)
-	token := strconv.Itoa(len(m.refusals))
 	m.mu.Unlock()
-	h[refusalMark] = []string{token}
+	h[refusalMark] = []string{strconv.Itoa(f.token)}
 }
 
-// unmark takes the mark off h, the header an answer's final status arrives
+// unmark takes the mark off h, the header a status or a body write arrives
 // with, answering the refusal it names.
 func (m *handlerMark) unmark(h http.Header) (markedRefusal, bool) {
 	held := takeMark(h)
@@ -305,14 +307,14 @@ func (m *handlerMark) unmark(h http.Header) (markedRefusal, bool) {
 }
 
 // named is the refusal held, a mark's values, names: m's refusal for one
-// token of m's, given once or more, a poisoned one for two tokens, and
-// none for values that name none of m's. m.mu is held.
+// token of m's as mark wrote it, given once or more, a poisoned one for two
+// tokens, and none for values that name none of m's. m.mu is held.
 func (m *handlerMark) named(held []string) (markedRefusal, bool) {
 	n := 0
 	for _, v := range held {
 		k, err := strconv.Atoi(v)
 		switch {
-		case err != nil, k < 1, k > len(m.refusals), k == n:
+		case err != nil, k < 1, k > len(m.refusals), strconv.Itoa(k) != v, k == n:
 		case n != 0:
 			return markedRefusal{poison: true}, true
 		default:
@@ -333,7 +335,8 @@ func takeMark(h http.Header) []string {
 	return held
 }
 
-// marked reports whether h holds a mark under any key naming the field.
+// marked reports whether h holds a value under any key naming the mark's
+// field, leaving h as it is.
 func marked(h http.Header) bool { return len(field.Values(h, refusalMark)) > 0 }
 
 // hand gives f to the auditor, just before its answer is sent. A panic

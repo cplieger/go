@@ -1360,6 +1360,12 @@ func TestDeriveRefusesListMisuse(t *testing.T) {
 		"a List row whose Response embeds List two levels down": {func(tb *httpwire.Table) {
 			listRow(tb).Response = reflect.TypeFor[struct{ archivedPage }]()
 		}, []string{`row "items.list"`, "Response is, or embeds"}},
+		"a List row whose Response embeds List and the same List two levels down": {func(tb *httpwire.Table) {
+			listRow(tb).Response = reflect.TypeFor[struct {
+				httpwire.List[entry]
+				archivedPage `json:"archived"`
+			}]()
+		}, []string{`row "items.list"`, "embedded below another embedded struct"}},
 		"a List row with no Response":    {func(tb *httpwire.Table) { listRow(tb).Response = nil }, []string{`row "items.list"`, "List[T]"}},
 		"Page on a row that is not List": {func(tb *httpwire.Table) { handles(tb).Query = reflect.TypeFor[entryQuery]() }, []string{`row "handles.seal"`, "Page"}},
 		"a List answer on a row that is not List": {func(tb *httpwire.Table) {

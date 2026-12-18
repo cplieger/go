@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -84,10 +85,46 @@ func (g markingGuard) Admit(r *http.Request, scheme string, a httpwire.Access, h
 	return g.auditingGuard.Admit(r, scheme, a, head)
 }
 
-// selfWriter is a writer whose Unwrap answers itself.
-type selfWriter struct{ http.ResponseWriter }
+// panickingGuard is an auditing guard whose Admit panics, before any row.
+type panickingGuard struct{ auditingGuard }
 
-func (s selfWriter) Unwrap() http.ResponseWriter { return s }
+func (panickingGuard) Admit(*http.Request, string, httpwire.Access, bool) httpwire.Admission {
+	panic("the guard failed")
+}
+
+// selfWriter is a writer whose Unwrap answers itself, and panics past a
+// budget of calls, so a walk with no bound fails at once.
+type selfWriter struct {
+	http.ResponseWriter
+	calls *int
+}
+
+func (s selfWriter) Unwrap() http.ResponseWriter {
+	if *s.calls++; *s.calls > 1000 {
+		panic("Unwrap called past its budget")
+	}
+	return s
+}
+
+// copyingWriter is a wrapper with no Unwrap that keeps its own header and
+// copies it onto the writer it wraps before each status and each body
+// write it passes on.
+type copyingWriter struct {
+	w http.ResponseWriter
+	h http.Header
+}
+
+func (c copyingWriter) Header() http.Header { return c.h }
+
+func (c copyingWriter) WriteHeader(code int) {
+	maps.Copy(c.w.Header(), c.h)
+	c.w.WriteHeader(code)
+}
+
+func (c copyingWriter) Write(p []byte) (int, error) {
+	maps.Copy(c.w.Header(), c.h)
+	return c.w.Write(p)
+}
 
 // A refusal's mark set in front of the API is dropped as the API takes the
 // answer over: the row's refusal goes out and is handed as written, and no
@@ -103,6 +140,28 @@ func TestAMarkFromInFrontOfTheAPIIsDropped(t *testing.T) {
 	want := []refusalCall{{row: "archive.export", code: codeNotOwned, message: "another caller started the job", kind: httpwire.ShapeSession}}
 	if rec.Code != http.StatusForbidden || !slices.EqualFunc(*calls, want, equalCall) || rec.Result().Header["Httpwire-Refusal"] != nil {
 		t.Errorf("answered %d %q with %q; Refused saw %+v, want 403, %+v and no mark", rec.Code, rec.Body, rec.Result().Header, *calls, want)
+	}
+}
+
+// A mark set in front of the API is off the header before the API runs
+// anything, so a panic before any row leaves none for a recoverer in front
+// of the API to send.
+func TestAMarkFromInFrontIsGoneBeforeAPanic(t *testing.T) {
+	c, calls, rec := auditCase(t, session, notOwned)
+	c.opts["guard"] = httpwire.WithGuard(panickingGuard{auditingGuard{calls: calls, rec: rec}})
+	api := c.mustBuild(t)
+	front := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Httpwire-Refusal", "1")
+		defer func() {
+			if recover() != nil {
+				w.WriteHeader(http.StatusInternalServerError)
+			}
+		}()
+		api.ServeHTTP(w, r)
+	})
+	front.ServeHTTP(rec, request(http.MethodPost, "/api/archive", "", "Cookie", "sid=s1"))
+	if rec.Code != http.StatusInternalServerError || rec.Result().Header["Httpwire-Refusal"] != nil {
+		t.Errorf("answered %d with %q, want 500 and no mark", rec.Code, rec.Result().Header)
 	}
 }
 
@@ -134,18 +193,19 @@ func TestALateRefusalUnderAnotherSpellingAborts(t *testing.T) {
 	api, _ := producerAPI(t, nil, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/zip")
 		_, _ = w.Write([]byte("PK"))
+		w.(http.Flusher).Flush()
 		c.WriteError(lowerBodyWriter{w: w, h: http.Header{}}, r, &httpwire.Error{Code: "not_found", Message: "gone"})
 	})
 	srv, cl := serveOver(t, api)
-	if status, body, err := post(t, cl, srv.URL+"/api/archive"); err == nil {
-		t.Errorf("a client read %d %q whole, want the answer aborted", status, body)
+	if status, body, err := post(t, cl, srv.URL+"/api/archive"); status != http.StatusOK || string(body) != "PK" || err == nil {
+		t.Errorf("a client read %d %q, %v, want 200 PK cut short", status, body, err)
 	}
 }
 
-// A refusal a wrapper discards after the answer's headers went out changes
-// none of them for a buffering wrapper in front of the API to copy out: no
-// field or mark it set reaches the client under any spelling.
-func TestADiscardedLateRefusalChangesNoSentField(t *testing.T) {
+// A refusal a wrapper discards after the answer's headers went out leaves
+// no mark under any spelling for a buffering wrapper in front of the API to
+// copy out.
+func TestADiscardedRefusalLeavesNoMark(t *testing.T) {
 	c := newCatalog(t)
 	api, _ := producerAPI(t, nil, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/zip")
@@ -163,8 +223,8 @@ func TestADiscardedLateRefusalChangesNoSentField(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	if ct := resp.Header["Content-Type"]; resp.StatusCode != http.StatusOK || len(ct) != 1 || ct[0] != "application/zip" || resp.Header["Httpwire-Refusal"] != nil {
-		t.Errorf("answered %d with %q, want 200, application/zip alone and no mark", resp.StatusCode, resp.Header)
+	if resp.StatusCode != http.StatusOK || resp.Header["Httpwire-Refusal"] != nil {
+		t.Errorf("answered %d with %q, want 200 and no mark", resp.StatusCode, resp.Header)
 	}
 }
 
@@ -183,7 +243,7 @@ func TestAListenerRefusalCarriesNoMark(t *testing.T) {
 // refusal: the walk to the API's writer ends.
 func TestWriteErrorEndsAnUnwrapThatLoops(t *testing.T) {
 	rec := httptest.NewRecorder()
-	newCatalog(t).WriteError(selfWriter{rec}, nil, &httpwire.Error{Code: "not_found", Message: "gone"})
+	newCatalog(t).WriteError(selfWriter{rec, new(int)}, nil, &httpwire.Error{Code: "not_found", Message: "gone"})
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("answered %d, want 404", rec.Code)
 	}
@@ -193,12 +253,12 @@ func TestWriteErrorEndsAnUnwrapThatLoops(t *testing.T) {
 // mark: it, and every function of the package it or they call by name,
 // names neither the row's writer type nor a lookup of it, but markFor,
 // which reads the writer's mark alone through rowWriter, which reads
-// nothing of the writer, and no field of the mark, or of a struct of the
-// package one holds, is a writer. So no refusal a handler writes from a
+// nothing of the writer, and no field of the mark, or of a type of the
+// package one names, is a writer. So no refusal a handler writes from a
 // goroutine of its own reads or writes the row's writer through those
-// calls, which -race could only see in the instant two goroutines meet. A
-// call through a function value is not followed, and a field typed by a
-// function or an interface holds no writer.
+// calls, which -race could only see in the instant two goroutines meet.
+// Neither walk follows a function value, and the type walk stops at
+// function and interface types.
 func TestARefusalReachesNoWriterButThroughTheMark(t *testing.T) {
 	fset := token.NewFileSet()
 	names, err := filepath.Glob("*.go")
@@ -206,7 +266,7 @@ func TestARefusalReachesNoWriterButThroughTheMark(t *testing.T) {
 		t.Fatal(err)
 	}
 	funcs := map[string][]*ast.FuncDecl{}
-	structs := map[string]*ast.StructType{}
+	decls := map[string]ast.Expr{}
 	for _, name := range names {
 		if strings.HasSuffix(name, "_test.go") {
 			continue
@@ -222,15 +282,13 @@ func TestARefusalReachesNoWriterButThroughTheMark(t *testing.T) {
 			case *ast.GenDecl:
 				for _, s := range d.Specs {
 					if ts, ok := s.(*ast.TypeSpec); ok {
-						if st, ok := ts.Type.(*ast.StructType); ok {
-							structs[ts.Name.Name] = st
-						}
+						decls[ts.Name.Name] = ts.Type
 					}
 				}
 			}
 		}
 	}
-	if structs["handlerMark"] == nil || len(funcs["WriteError"]) != 1 || len(funcs["markFor"]) != 1 || len(funcs["rowWriter"]) != 1 {
+	if decls["handlerMark"] == nil || len(funcs["WriteError"]) != 1 || len(funcs["markFor"]) != 1 || len(funcs["rowWriter"]) != 1 {
 		t.Fatal("found no handlerMark, WriteError, markFor or rowWriter to check")
 	}
 	ast.Inspect(funcs["rowWriter"][0].Body, func(n ast.Node) bool {
@@ -240,7 +298,7 @@ func TestARefusalReachesNoWriterButThroughTheMark(t *testing.T) {
 		}
 		return true
 	})
-	checkHoldsNoWriter(t, structs)
+	checkHoldsNoWriter(t, decls)
 	seen := map[*ast.FuncDecl]bool{}
 	queue := funcs["WriteError"]
 	for len(queue) > 0 {
@@ -304,34 +362,33 @@ func checkMarkFor(t *testing.T, fset *token.FileSet, fd *ast.FuncDecl) {
 	}
 }
 
-// checkHoldsNoWriter holds handlerMark, and each struct of the package its
-// fields' types name, to no field whose type names wireWriter or
-// http.ResponseWriter.
-func checkHoldsNoWriter(t *testing.T, structs map[string]*ast.StructType) {
+// checkHoldsNoWriter holds handlerMark, and each type of the package its
+// fields name (a struct, a container, an alias), to naming neither
+// wireWriter nor http.ResponseWriter, short of a function or an interface
+// type.
+func checkHoldsNoWriter(t *testing.T, decls map[string]ast.Expr) {
 	t.Helper()
 	queue, seen := []string{"handlerMark"}, map[string]bool{}
 	for len(queue) > 0 {
 		name := queue[0]
 		queue = queue[1:]
-		st := structs[name]
-		if st == nil || seen[name] {
+		d := decls[name]
+		if d == nil || seen[name] {
 			continue
 		}
 		seen[name] = true
-		for _, f := range st.Fields.List {
-			ast.Inspect(f.Type, func(n ast.Node) bool {
-				switch n := n.(type) {
-				case *ast.FuncType, *ast.InterfaceType:
-					return false
-				case *ast.Ident:
-					if n.Name == "wireWriter" || n.Name == "ResponseWriter" {
-						t.Errorf("%s (handlerMark or a struct it reaches) holds a %s", name, n.Name)
-					}
-					queue = append(queue, n.Name)
+		ast.Inspect(d, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.FuncType, *ast.InterfaceType:
+				return false
+			case *ast.Ident:
+				if n.Name == "wireWriter" || n.Name == "ResponseWriter" {
+					t.Errorf("%s (handlerMark or a type it reaches) names %s", name, n.Name)
 				}
-				return true
-			})
-		}
+				queue = append(queue, n.Name)
+			}
+			return true
+		})
 	}
 }
 

@@ -375,6 +375,24 @@ func TestTheAuditorIsHandedTheRefusalTheWriterSends(t *testing.T) {
 			},
 			row: "archive.export", status: http.StatusOK,
 		},
+		"a held refusal a wrapper forwards, its header copied at the status and again with the body": {
+			produce: func(c *httpwire.Catalog, w http.ResponseWriter, r *http.Request) error {
+				c.WriteError(copyingWriter{w: w, h: http.Header{}}, r, refusal())
+				return nil
+			},
+			row: "auth.sso", status: http.StatusForbidden,
+			want: []refusalCall{{row: "auth.sso", code: codeNotOwned, message: "not yours", kind: httpwire.ShapeAnonymous}},
+		},
+		"a success after a discarded refusal, carrying its token spelled another way": {
+			produce: func(c *httpwire.Catalog, w http.ResponseWriter, r *http.Request) error {
+				c.WriteError(discardWriter{http.Header{}}, r, &httpwire.Error{Code: codeSignedOut, Message: "signed out"})
+				w.Header().Set("Httpwire-Refusal", "01")
+				w.Header().Set("Content-Type", "application/zip")
+				_, err := w.Write([]byte("PK"))
+				return err
+			},
+			row: "archive.export", status: http.StatusOK,
+		},
 		"a refusal a wrapper forwards under lowercase keys": {
 			produce: func(c *httpwire.Catalog, w http.ResponseWriter, r *http.Request) error {
 				c.WriteError(lowerWriter{w: w, h: http.Header{}}, r, refusal())

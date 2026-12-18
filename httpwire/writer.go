@@ -51,7 +51,6 @@ var errHeldTooLarge = errors.New("httpwire: an answer held whole is over 1 MiB")
 type wireWriter struct {
 	w         http.ResponseWriter // the server's
 	committed http.Header         // a held answer's header, taken at its final status
-	final     http.Header         // the header the final headers went out with
 	pre       http.Header         // the header before the row's handler ran
 	hint      *hintCell
 	report    *hintReport  // a SetsCredential producer's, nil elsewhere
@@ -72,6 +71,7 @@ type wireWriter struct {
 	held     bytes.Buffer
 	left     int64 // bytes to the declared length
 	status   int
+	answered int  // the token of the refusal the answer is, 0 for none
 	own      bool // a producer writes the status
 	hold     bool // a Raw or Redirect producer's answer
 	head     bool // a HEAD: the final headers wait for finish
@@ -95,21 +95,19 @@ const maxUnwrap = 64
 // steps, else nil.
 func rowWriter(w http.ResponseWriter) *wireWriter {
 	for range maxUnwrap {
-		switch t := w.(type) {
-		case *wireWriter:
-			return t
-		case interface{ Unwrap() http.ResponseWriter }:
-			w = t.Unwrap()
-		default:
-			return nil
+		u, ok := w.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			break
 		}
+		w = u.Unwrap()
 	}
-	return nil
+	ww, _ := w.(*wireWriter)
+	return ww
 }
 
-// route ties w to ep's request r before any of the row's stages answer.
-// The row starts from a header with no mark, which replace restores: a
-// mark on it is no refusal of the row's.
+// route ties w to ep's request r as the row's decode starts, after its
+// admission, hold and wire check. The row starts from a header with no
+// mark, which replace restores: a mark on it is no refusal of the row's.
 func (w *wireWriter) route(a *API, r *http.Request, ep *Endpoint) {
 	w.a, w.r, w.ep = a, r, ep
 	w.mark.routed(r, ep)
@@ -138,11 +136,13 @@ func (w *wireWriter) Header() http.Header { return w.w.Header() }
 // answer's final status, with another status, or poisoned by a second
 // refusal fails the row, and one that arrives with its own status is the
 // answer, whose auditor record send hands. A status with no mark is no
-// refusal, whatever its code, and replace's own answer fails nothing.
+// refusal, whatever its code, nor is the answer's own refusal a wrapper
+// forwards again, and replace's own answer fails nothing.
 func (w *wireWriter) WriteHeader(code int) {
 	f, refused := w.mark.unmark(w.w.Header())
 	switch {
 	case w.dropped:
+	case refused && f.token == w.answered:
 	case refused && w.ep != nil && !w.replacing && (w.status != 0 || f.poison || f.status != code):
 		w.a.failRow(w, msgLateRefusal)
 	case w.status != 0:
@@ -152,7 +152,7 @@ func (w *wireWriter) WriteHeader(code int) {
 	case w.body != nil && w.body.over.Load():
 		w.replace(overCap(w.body.limit))
 	default:
-		w.refusal = f.owed
+		w.refusal, w.answered = f.owed, f.token
 		w.take(code)
 	}
 }
@@ -306,7 +306,6 @@ func (w *wireWriter) send() {
 	}
 	dropTrailers(h)
 	takeMark(h)
-	w.final = h.Clone()
 	w.w.WriteHeader(w.status)
 }
 
@@ -392,16 +391,17 @@ func (w *wireWriter) complete() bool {
 }
 
 // end runs once the API's handler returned: it sends the 200 net/http
-// would for an answer with no final status, and sets the header back to
-// the one the final headers went out with, so a buffering wrapper in front
-// of the API copies out no field, trailer or mark set after them.
+// would for an answer with no final status, and drops every trailer set
+// after the headers went out (dropTrailers) and the mark of any refusal a
+// wrapper discarded, which a buffering wrapper in front of the API would
+// copy out.
 func (w *wireWriter) end() {
 	if w.status == 0 {
 		w.WriteHeader(http.StatusOK)
 	}
 	h := w.w.Header()
-	clear(h)
-	maps.Copy(h, w.final)
+	dropTrailers(h)
+	takeMark(h)
 }
 
 // feed reports whether the answer carries the row's Feed-Position: a
@@ -415,7 +415,7 @@ func (w *wireWriter) replace(e *Error) {
 	h := w.w.Header()
 	clear(h)
 	maps.Copy(h, w.pre)
-	w.status, w.committed, w.last, w.left, w.body, w.refusal = 0, nil, nil, 0, nil, nil
+	w.status, w.committed, w.last, w.left, w.body, w.refusal, w.answered = 0, nil, nil, 0, nil, nil, 0
 	w.held.Reset()
 	w.own, w.hold, w.head, w.whole, w.declared, w.over = false, false, false, false, false, false
 	w.replacing = true

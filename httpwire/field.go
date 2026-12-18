@@ -44,7 +44,8 @@ func put(h http.Header, fs ...fieldValue) {
 // answer httpwire sends carries one, on HTTP/1.1 or HTTP/2: the Trailer
 // declaration under every spelling, and each key under http.TrailerPrefix,
 // the one spelling net/http sends as a trailer. The row writer calls it as
-// the final headers go out, and WriteError as its envelope goes out.
+// the final headers go out and once the API's handler returned, and
+// WriteError as its envelope goes out.
 func dropTrailers(h http.Header) {
 	field.Delete(h, "Trailer")
 	for k := range h {

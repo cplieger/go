@@ -468,8 +468,8 @@ const msgLateRefusal = "httpwire: a handler wrote a refusal into an answer it is
 // framing field outside a wrapper a refusal passes through. The guard's
 // RefusalAuditor, when it is one, is handed a 401 or 403 written after
 // admission under e's own code, other than one its PersonGuard returned, as
-// that answer is sent, and never when the answer is replaced or a wrapper
-// discards it.
+// the API's writer sends that answer, and never when the answer is replaced
+// or a wrapper inside the row discards it.
 func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 	m := markFor(w, r)
 	// The row's request holds the id; the caller's r, which may carry the
