@@ -35,3 +35,11 @@ func checkDataDir(clean string) (*Reach, error) {
 func ensureDataDir(clean string) (*Reach, error) {
 	return nil, &NameError{name: new(clean), Class: ErrModeUnsupported, Detail: "EnsureDataDir"}
 }
+
+func checkDataDirInRoot(_ *os.Root, clean string) (*Reach, error) {
+	return nil, &NameError{name: new(clean), Class: ErrModeUnsupported, Detail: "CheckDataDirInRoot"}
+}
+
+func ensureDataDirInRoot(_ *os.Root, clean string) (*Reach, error) {
+	return nil, &NameError{name: new(clean), Class: ErrModeUnsupported, Detail: "EnsureDataDirInRoot"}
+}

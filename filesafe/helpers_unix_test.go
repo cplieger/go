@@ -17,6 +17,14 @@ import (
 // created directory's mode.
 const msgPrivateDirRepaired = "filesafe: created directory did not keep the requested mode; repaired"
 
+// strangerUID is another user's uid, never the effective uid of the run.
+var strangerUID = func() uint32 {
+	if os.Geteuid() == 4242 {
+		return 4243
+	}
+	return 4242
+}()
+
 // stubFsyncRootDir replaces the package fsyncRootDir seam with one that
 // returns err, restoring the original on test end. Every write entry point
 // commits through this seam. Callers must not use t.Parallel: package state.

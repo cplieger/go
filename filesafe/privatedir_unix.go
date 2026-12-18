@@ -161,62 +161,30 @@ func checkPrivateDir(clean string) error {
 		return err
 	}
 	defer func() { _ = f.Close() }()
-	_, err = checkPrivateDirHandle(f, clean)
-	return err
+	return checkPrivateDirHandle(f, clean)
 }
 
 // checkPrivateDirInRoot is CheckPrivateDirInRoot after argument validation.
-// os.Root follows an in-root symlink at the final component, so the Lstat
-// before the open is the refusal, and SameFile proves the open reached the
-// directory the Lstat saw.
 func checkPrivateDirInRoot(root *os.Root, clean string) error {
-	before, err := root.Lstat(clean)
-	switch {
-	case err != nil:
-		return rootDirRefusal(root, clean, err)
-	case before.Mode()&os.ModeSymlink != 0:
-		return &NameError{name: new(clean), Class: ErrSymlinkTarget}
-	case !before.IsDir():
-		return notDirectory(clean, before.Mode())
-	}
-	if pinOpenHook != nil {
-		pinOpenHook(clean)
-	}
-	f, err := openDirInRoot(root, clean)
-	if err != nil {
-		if !errors.Is(err, fs.ErrPermission) {
-			return racedOpen(root, clean, before, err)
-		}
-		// One lookup after the refusal classifies it, so an owner change
-		// since the Lstat is seen and a swap is ErrRaced.
-		now, lerr := root.Lstat(clean)
-		switch {
-		case lerr != nil:
-			return rootDirRefusal(root, clean, err)
-		case !os.SameFile(before, now):
-			return &NameError{name: new(clean), Class: ErrRaced, cause: holdCause(err)}
-		}
-		return foreignDirErr(err, now, clean)
-	}
-	defer func() { _ = f.Close() }()
-	fi, err := checkPrivateDirHandle(f, clean)
+	d, err := openRootedDir(root, clean, false)
 	if err != nil {
 		return err
 	}
-	if !os.SameFile(before, fi) {
-		return &NameError{name: new(clean), Class: ErrRaced}
+	defer d.close()
+	if err := checkPrivateDirHandle(d.f, clean); err != nil {
+		return err
 	}
-	return nil
+	return d.confirm()
 }
 
 // checkPrivateDirHandle is the private-directory verdict on an open
 // directory; ensurePrivateDir reaches the same one through its two halves.
-func checkPrivateDirHandle(f *os.File, dir string) (os.FileInfo, error) {
+func checkPrivateDirHandle(f *os.File, dir string) error {
 	fi, err := statOwnedDir(f, dir)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	return fi, privateAccessErr(f, fi, dir, privateDirTooOpen)
+	return privateAccessErr(f, fi, dir, privateDirTooOpen)
 }
 
 // The mode bits a private directory and a private file refuse: a folder may
@@ -246,11 +214,11 @@ func privateModeErr(fi os.FileInfo, name string, tooOpen os.FileMode) error {
 }
 
 // privateACLErr returns a *ModeTooOpenError when the list on f's object grants
-// a principal other than the owner more than the trivial metadata reads, and
-// refuses a list it cannot read or decode, since key material must be shown
-// owner-only.
+// a principal other than the effective uid more than the trivial metadata
+// reads, whatever uid fi names, and refuses a list it cannot read or decode,
+// since key material must be shown reachable by the effective uid alone.
 func privateACLErr(f *os.File, fi os.FileInfo, name string) error {
-	classes, err := fileACLReach(f, fi, os.Geteuid())
+	classes, _, err := fileACLReach(f, fi, os.Geteuid())
 	switch {
 	case err != nil:
 		return aclRefusal(name, "the access-control list could not be evaluated", err)
@@ -266,33 +234,45 @@ func aclRefusal(name, detail string, err error) error {
 	return &NameError{name: new(name), Class: ErrModeTooOpen, Detail: detail, cause: holdCause(err)}
 }
 
-// syncParent fsyncs dir's parent. A failure leaves dir in place, created or
-// found: another caller may already hold a nil verdict on it, and a retry
-// finds it and syncs again. A parent this uid cannot read fails every retry,
-// so that one is not ErrParentNotSynced.
+// syncParent fsyncs dir's parent.
 func syncParent(dir string, created bool) error {
 	parent := filepath.Dir(dir)
-	err := fsyncDir(parent)
-	if err == nil {
-		return nil
+	if err := fsyncDir(parent); err != nil {
+		return parentSyncErr(parent, created, err)
 	}
-	how := "found"
-	if created {
-		how = "created"
-	}
+	return nil
+}
+
+// parentSyncErr names a failed open and sync of parent. A parent this uid
+// cannot read fails every retry, so that one is not ErrParentNotSynced.
+func parentSyncErr(parent string, created bool, err error) error {
 	if errors.Is(err, fs.ErrPermission) {
 		return &NameError{
 			name:   new(parent),
-			Detail: "the parent is not readable by the effective uid, so it cannot be synced (" + how + "; left in place)",
+			Detail: "the parent is not readable by the effective uid, so it cannot be synced (" + foundOrCreated(created) + "; left in place)",
 			cause:  holdCause(err),
 		}
 	}
+	return notSyncedErr(parent, created, err)
+}
+
+// notSyncedErr is ErrParentNotSynced for parent. The directory stays in place,
+// created or found: another caller may already hold a nil verdict on it, and a
+// retry finds it and syncs again.
+func notSyncedErr(parent string, created bool, err error) error {
 	return &NameError{
 		name:   new(parent),
 		Class:  ErrParentNotSynced,
-		Detail: how + "; left in place",
+		Detail: foundOrCreated(created) + "; left in place",
 		cause:  holdCause(err),
 	}
+}
+
+func foundOrCreated(created bool) string {
+	if created {
+		return "created"
+	}
+	return "found"
 }
 
 // mkdirPrivate creates dir at 0700 and reports whether THIS call created
@@ -354,26 +334,8 @@ func foreignDirErr(err error, fi os.FileInfo, name string) error {
 	return err
 }
 
-// rootDirRefusal names a refusal on root's own directory. os.Root
-// exposes no descriptor to fstat, and every lookup through it, "." included,
-// needs search permission on that directory, so the owner is that of what
-// root.Name() names now, relative to the current directory. A directory moved
-// off that name answers err; a name that now names another directory is
-// labelled from it. Any other name comes back as err.
-func rootDirRefusal(root *os.Root, clean string, err error) error {
-	if clean != "." || !errors.Is(err, fs.ErrPermission) {
-		return err
-	}
-	dir := filepath.Clean(root.Name())
-	fi, serr := os.Stat(dir)
-	if serr != nil || !fi.IsDir() {
-		return err
-	}
-	return foreignDirErr(err, fi, dir)
-}
-
 // statOwnedDir stats the OPEN descriptor and refuses anything that is not
-// a directory owned by the effective uid — the handle, not the path, so no
+// a directory owned by the effective uid: the handle, not the path, so no
 // later check depends on the name. The type check is not redundant with
 // O_DIRECTORY: it stays true even if the open flags ever change.
 func statOwnedDir(f *os.File, dir string) (os.FileInfo, error) {

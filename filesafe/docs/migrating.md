@@ -2,6 +2,28 @@
 
 This page lists, newest first, each change of filesafe that asks you to edit your code, and the edits. To find the steps between your pin and the new one, run `git diff filesafe/<your version>..filesafe/<new version> -- filesafe/docs/migrating.md` in a clone of cplieger/go, such as `git diff filesafe/v1.3.0-dev.1..filesafe/v1.3.0-dev.4 -- filesafe/docs/migrating.md`, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## A rooted directory check judges "." through the root's own handle
+
+`CheckPrivateDirInRoot` now opens a name through one handle on its parent and judges `"."` through the root's own handle, never through the path the root was opened at. The new `CheckDataDirInRoot` and `EnsureDataDirInRoot` do the same ([File modes](file-modes.md#checking-without-creating)).
+
+1. Where you tell `ErrNotOwned` from `fs.ErrPermission` after `CheckPrivateDirInRoot(root, ".")`, expect a root that no longer lets you search it to return an error matching `fs.ErrPermission` alone. It returned `ErrNotOwned`, read from the directory at the root's path. A root another user owns that you can search but not read still returns `ErrNotOwned`.
+2. Expect `ErrUnsafePath`, before any lookup, for a name that cleans to `..` or starts with it.
+3. On Linux, expect `ErrRaced` for a symlink planted at the name during the check, even one that leads back to the same directory.
+
+## The mode-bits class is split into group bits and other bits
+
+A data reach now tells the mode's group bits from its other bits, and counts neither beside a list it decoded ([File modes](file-modes.md#key-material-and-data)).
+
+1. Replace `filesafe.PrincipalModeBits` with `filesafe.PrincipalGroupBits` or `filesafe.PrincipalOtherBits`, whichever you mean. A test of `r.Principals&filesafe.PrincipalModeBits != 0` becomes `r.Principals&(filesafe.PrincipalGroupBits|filesafe.PrincipalOtherBits) != 0`. On an object with no list, a 0750 folder now gives `PrincipalGroupBits`, a 0705 folder `PrincipalOtherBits`, and a 0755 folder both.
+2. Read a grant on an object with an access-control list from the list's classes, such as `PrincipalOwningGroup` and `PrincipalEveryone`: neither mode class is set beside a decoded list.
+3. Update a log matcher or test that reads an unproven reach's text. `reach unproven; reachable at least by mode bits` now reads `reach unproven; observed group bits`, `reach unproven; observed other bits` or `reach unproven; observed group bits, other bits`, by the classes observed.
+
+## Off Linux a data reach is unproven
+
+On every platform but Linux and Windows, filesafe reads no access-control list, so `CheckDataDir`, `EnsureDataDir`, `CheckDataFile` and a `WithDataMode` write's `Result.Reach` now answer `ReachUnproven` with the classes the mode shows, where they answered nil or a proven kind. The new `ReachOf` answers the same way there, and so does the new `Lease.Reach` where a lease is taken: macOS, FreeBSD, OpenBSD, NetBSD, DragonFly and illumos. Nothing changes on Linux or for the key checks.
+
+1. Expect a non-nil `*Reach` off Linux, and raise it as a warning, as on Linux.
+
 ## Key paths refuse access-control grants and data paths report their reach
 
 The private checks now read the access-control list as well as the mode, the lease treats its lock file as data, and new data forms report who else can reach a folder or file instead of refusing it ([File modes](file-modes.md#key-material-and-data)).

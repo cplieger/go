@@ -38,6 +38,20 @@ func validateRootName(name string) (string, error) {
 	return filepath.Clean(name), nil
 }
 
+// validateRootDirName is validateRootName for the rooted directory forms,
+// which also refuse a name that leaves root, on every platform: their parent
+// pin takes a raw openat(2), which would follow "..".
+func validateRootDirName(name string) (string, error) {
+	clean, err := validateRootName(name)
+	if err != nil {
+		return "", err
+	}
+	if clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+		return "", &NameError{name: new(clean), Class: ErrUnsafePath, Detail: "outside the root"}
+	}
+	return clean, nil
+}
+
 // validateRootEntry is validateRootName for an operation that must name an
 // ENTRY inside root rather than a directory: it additionally refuses a name
 // whose final element is ".", ".." or the separator, none of which an

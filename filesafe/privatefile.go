@@ -22,6 +22,22 @@ func CheckPrivateFile(f *os.File) error {
 	return nameOSErr(name, "check the private file", checkPrivateFile(f, name))
 }
 
+// ReachOf reports who besides its owner can reach the regular file or
+// directory f is open on, as CheckDataFile and CheckDataDir do, whoever owns
+// it: the owner left out is the uid on f's descriptor. It refuses no owner or
+// mode and authorizes no write; probe the descriptor you read or write
+// through (docs/file-modes.md). Refusals (errors.Is): ErrUnsafePath for a nil
+// f, ErrNotRegular for another kind of object, and a failed stat, such as
+// fs.ErrClosed after a Close. On Windows a non-nil f is ErrModeUnsupported.
+func ReachOf(f *os.File) (*Reach, error) {
+	if f == nil {
+		return nil, fmt.Errorf("%w: nil file", ErrUnsafePath)
+	}
+	name := filepath.Clean(f.Name())
+	reach, err := probeReach(f, name)
+	return reach, nameOSErr(name, "probe the reach", err)
+}
+
 // CheckDataFile proves from the open handle f that it is a regular file the
 // effective uid owns, and reports who else can reach it as CheckDataDir does:
 // nil for the owner alone, a *Reach of Kind ReachFile naming the classes, or

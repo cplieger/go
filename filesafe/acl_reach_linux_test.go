@@ -46,7 +46,7 @@ func TestNFS4TrivialMaskIsZFSsTrivialGrant(t *testing.T) {
 // TestParseNFS4ACLReachMask pins which entries count as reach: anything past
 // the trivial metadata reads, on an entry that applies to the object.
 func TestParseNFS4ACLReachMask(t *testing.T) {
-	const euid = 1000
+	const owner = 1000
 	tests := map[string]struct {
 		entries [][5]uint32
 		want    PrincipalClass
@@ -69,8 +69,8 @@ func TestParseNFS4ACLReachMask(t *testing.T) {
 			entries: [][5]uint32{zfsOwnerFull, {nfs4TypeAllow, 0x3, 0, 0x1, 4242}},
 			want:    PrincipalNamedUser,
 		},
-		"a named user equal to the euid is the owner": {
-			entries: [][5]uint32{zfsOwnerFull, {nfs4TypeAllow, 0, 0, 0x7, euid}},
+		"a named user equal to the owner's uid is the owner": {
+			entries: [][5]uint32{zfsOwnerFull, {nfs4TypeAllow, 0, 0, 0x7, owner}},
 		},
 		"a named group with read only": {
 			entries: [][5]uint32{{nfs4TypeAllow, nfs4FlagIdentifierGroup, 0, 0x1, 77}},
@@ -89,7 +89,7 @@ func TestParseNFS4ACLReachMask(t *testing.T) {
 			if err != nil {
 				t.Fatalf("parseNFS4ACL: %v", err)
 			}
-			if got := reachClasses(ps, euid); got != tc.want {
+			if got := reachClasses(ps, owner); got != tc.want {
 				t.Errorf("reach = %v, want %v (principals %v)", got, tc.want, ps)
 			}
 		})
@@ -222,7 +222,7 @@ func TestFileACLReachReadsTheDescriptor(t *testing.T) {
 			fgetxattrFn = serveFile(tc.attr, tc.blob)
 			defer func() { fgetxattrFn = old }()
 
-			got, err := fileACLReach(f, fi, os.Geteuid())
+			got, decoded, err := fileACLReach(f, fi, os.Geteuid())
 			if tc.wantErr {
 				if !errors.Is(err, errACLUnreadable) {
 					t.Errorf("fileACLReach = %v, %v; want errACLUnreadable", got, err)
@@ -231,6 +231,9 @@ func TestFileACLReachReadsTheDescriptor(t *testing.T) {
 			}
 			if err != nil || got != tc.want {
 				t.Errorf("fileACLReach = %v, %v; want %v, nil", got, err, tc.want)
+			}
+			if wantDecoded := tc.attr != "system.nothing.served"; decoded != wantDecoded {
+				t.Errorf("fileACLReach decoded = %t, want %t", decoded, wantDecoded)
 			}
 		})
 	}
@@ -242,7 +245,7 @@ func TestFileACLReachRefusesAReadError(t *testing.T) {
 	fgetxattrFn = func(int, string, []byte) (int, error) { return 0, syscall.EIO }
 	defer func() { fgetxattrFn = old }()
 
-	_, err := fileACLReach(f, fi, os.Geteuid())
+	_, _, err := fileACLReach(f, fi, os.Geteuid())
 	if !errors.Is(err, errACLUnreadable) || !errors.Is(err, syscall.EIO) {
 		t.Errorf("fileACLReach error = %v, want errACLUnreadable wrapping EIO", err)
 	}
@@ -251,7 +254,7 @@ func TestFileACLReachRefusesAReadError(t *testing.T) {
 func TestFileACLReachRefusesAClosedFile(t *testing.T) {
 	f, fi := openReachTarget(t)
 	_ = f.Close()
-	if _, err := fileACLReach(f, fi, os.Geteuid()); !errors.Is(err, errACLUnreadable) {
+	if _, _, err := fileACLReach(f, fi, os.Geteuid()); !errors.Is(err, errACLUnreadable) {
 		t.Errorf("fileACLReach on a closed file = %v, want errACLUnreadable", err)
 	}
 }
@@ -295,7 +298,7 @@ func TestFgetxattrReadsTheKernelAttribute(t *testing.T) {
 func TestFileACLReachOnTheRealFilesystem(t *testing.T) {
 	f, fi := openReachTarget(t)
 	euid := os.Geteuid()
-	got, err := fileACLReach(f, fi, euid)
+	got, _, err := fileACLReach(f, fi, os.Geteuid())
 	if err != nil || got != 0 {
 		t.Fatalf("fileACLReach on a new 0600 file = %v, %v; want none", got, err)
 	}
@@ -307,7 +310,7 @@ func TestFileACLReachOnTheRealFilesystem(t *testing.T) {
 	if err := syscall.Setxattr(f.Name(), xattrNFS4XDR, list, 0); err != nil {
 		t.Skipf("this filesystem refused an NFSv4 list: %v", err)
 	}
-	got, err = fileACLReach(f, fi, euid)
+	got, _, err = fileACLReach(f, fi, os.Geteuid())
 	if err != nil || got != PrincipalNamedUser {
 		t.Errorf("fileACLReach after granting uid %d rw = %v, %v; want %v", stranger, got, err, PrincipalNamedUser)
 	}

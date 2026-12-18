@@ -44,10 +44,10 @@ func fakeXattrs(t *testing.T, read func(int, string, []byte) (int, error)) (sets
 }
 
 var (
-	strangerRW         = [5]uint32{nfs4TypeAllow, 0, 0, 0x3, 4242}
+	strangerRW         = [5]uint32{nfs4TypeAllow, 0, 0, 0x3, strangerUID}
 	strangerGroupRead  = [5]uint32{nfs4TypeAllow, nfs4FlagIdentifierGroup, 0, 0x1, 4343}
-	strangerInheritRWX = [5]uint32{nfs4TypeAllow, nfs4FlagFileInherit | nfs4FlagDirectoryInherit | nfs4FlagInheritOnly, 0, 0x7, 4242}
-	strangerInherited  = [5]uint32{nfs4TypeAllow, nfs4FlagInherited, 0, 0x7, 4242}
+	strangerInheritRWX = [5]uint32{nfs4TypeAllow, nfs4FlagFileInherit | nfs4FlagDirectoryInherit | nfs4FlagInheritOnly, 0, 0x7, strangerUID}
+	strangerInherited  = [5]uint32{nfs4TypeAllow, nfs4FlagInherited, 0, 0x7, strangerUID}
 	everyoneRead       = [5]uint32{nfs4TypeAllow, 0, nfs4WhoIsSpecial, nfs4TrivialMask | 0x1, nfs4WhoEveryone}
 )
 

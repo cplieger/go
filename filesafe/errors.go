@@ -133,6 +133,17 @@ func nameOSErr(name, detail string, err error) error {
 	return &NameError{name: new(name), Detail: detail, cause: holdCause(err)}
 }
 
+// descriptorErr is nameOSErr for a failure on a descriptor this package opened,
+// whose own name the caller never passed and can be a temp this package
+// staged: the cause is reduced (ReduceOSError), so errors.As reaches no path
+// while errors.Is still matches it, fs.ErrClosed included.
+func descriptorErr(name, detail string, err error) error {
+	if _, named := err.(namedError); named || !pathBearing(err) {
+		return err
+	}
+	return &NameError{name: new(name), Detail: detail, cause: holdCause(ReduceOSError(err))}
+}
+
 // callerPath puts a copy of err's first path error, carrying the name the
 // caller gave, ahead of err itself. The directory opens pass dirOpenName's
 // appended separator to the kernel, and errors.As must find the caller's
@@ -518,8 +529,9 @@ type ModeTooOpenError struct {
 	// Mode is what the check read from the open handle: the permission bits
 	// plus setuid, setgid and sticky.
 	Mode os.FileMode
-	// Principals is the classes of principal the object's access-control list
-	// grants access to, and zero when the mode decided.
+	// Principals is the classes of principal besides the effective uid that the
+	// object's access-control list grants access to, and zero when the mode
+	// decided.
 	Principals PrincipalClass
 }
 
@@ -601,8 +613,7 @@ func (e *NotOwnedError) Error() string {
 func (*NotOwnedError) Unwrap() error { return ErrNotOwned }
 
 // Name returns the path or root-relative name checked, cleaned, as the caller
-// supplied it. When a lookup of a root's own directory is refused, it is the
-// path the root was opened at, the path its owner was read from.
+// supplied it.
 func (e *NotOwnedError) Name() string { return unboxName(e.name) }
 
 func (e *NotOwnedError) failedName() string { return e.Name() }
