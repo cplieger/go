@@ -85,7 +85,7 @@ func TestUnionCasesRefusals(t *testing.T) {
 		}, `case "unchanged" requires "stored", but unions.checkedStored leaves it optional`},
 		{"a case member pointing to itself", func() wiregen.Union {
 			return wiregen.Union{Type: wiregen.TypeRef[unions.PointerLoop](), Tag: "kind", Cases: map[string][]string{"a": {"loop"}}}
-		}, `case "a" member "loop" is unions.SelfPointer in unions.pointerLoopCase, which leads back to itself through pointers alone`},
+		}, `case "a" member "loop" in unions.pointerLoopCase is unions.SelfPointer, which enters a cycle through pointers alone`},
 		{"a Cases promoted through an embedded pointer", func() wiregen.Union {
 			return wiregen.Union{Type: wiregen.TypeRef[unions.Promoted](), Tag: "kind", Cases: map[string][]string{"a": {}}}
 		}, "unions.Promoted: has no Cases() (tag string, cases map[string]reflect.Type)"},

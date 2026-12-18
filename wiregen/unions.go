@@ -636,9 +636,9 @@ func checkPresence(u *Union, v string, ct reflect.Type, members map[string]httpw
 		od, oends := pointerDepth(ot)
 		switch {
 		case !mends:
-			return fmt.Errorf("case %q member %q is %v in %v, which leads back to itself through pointers alone", v, name, mt, ct)
+			return fmt.Errorf("case %q member %q in %v is %v, which enters a cycle through pointers alone", v, name, ct, mt)
 		case !oends:
-			return fmt.Errorf("case %q member %q is %v in %v, which leads back to itself through pointers alone", v, name, ot, u.Type.rt)
+			return fmt.Errorf("case %q member %q in %v is %v, which enters a cycle through pointers alone", v, name, u.Type.rt, ot)
 		case m.QuotedOn(httpwire.SideWrite) != o.QuotedOn(httpwire.SideWrite) || m.QuotedOn(httpwire.SideRead) != o.QuotedOn(httpwire.SideRead):
 			return fmt.Errorf("case %q member %q is %s in %v but %s in %v", v, name, quoting(o), u.Type.rt, quoting(m), ct)
 		case slices.Contains(required, name):

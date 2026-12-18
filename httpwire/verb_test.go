@@ -4,8 +4,12 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
+	"errors"
+	"net"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -232,11 +236,11 @@ func deriveWithin(t *testing.T, ep httpwire.Endpoint) error {
 }
 
 // Derive refuses, on the side a row carries it, a type whose pointers and
-// Nulls lead back to itself with no JSON object or array between, which
-// encoding/json reads without end, and takes a type that reaches itself
-// through a member.
+// Nulls enter a cycle with no JSON object or array between, which the
+// binder's walks would follow without end, and takes a type that reaches
+// itself through a member.
 func TestDeriveRefusesTransparentCycles(t *testing.T) {
-	const cycle = "leads back to itself through pointers and httpwire.Null alone"
+	const cycle = "enters a cycle through pointers and httpwire.Null alone"
 	send := httpwire.Endpoint{Name: "items.send", Method: http.MethodPost, Path: "/items/send"}
 	get := httpwire.Endpoint{Name: "items.get", Method: http.MethodGet, Path: "/items"}
 	with := func(ep httpwire.Endpoint, f func(*httpwire.Endpoint)) httpwire.Endpoint { f(&ep); return ep }
@@ -279,7 +283,7 @@ func TestNewCatalogRefusesATransparentCycle(t *testing.T) {
 	}()
 	select {
 	case err := <-done:
-		if want := "type httpwire_test.pp leads back to itself"; err == nil || !strings.Contains(err.Error(), want) {
+		if want := "type httpwire_test.pp enters a cycle"; err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("NewCatalog answered %v, want an error holding %q", err, want)
 		}
 	case <-time.After(time.Second):
@@ -287,18 +291,440 @@ func TestNewCatalogRefusesATransparentCycle(t *testing.T) {
 	}
 }
 
-// Derive refuses a type that carries a Null's JSON method through an
-// embedded pointer, on the side the row carries it: a nil embedding cannot
-// call it, and a set one writes the Null's V, an array here.
-func TestDeriveRefusesANullThroughAnEmbeddedPointer(t *testing.T) {
-	const want = "carries httpwire.Null's JSON method through an embedded pointer"
-	for name, ep := range map[string]httpwire.Endpoint{
-		"a get's answer": {Name: "items.get", Method: http.MethodGet, Path: "/items", Response: reflect.TypeFor[struct{ *httpwire.Null[[]job] }]()},
-		"a request":      {Name: "items.send", Method: http.MethodPost, Path: "/items/send", Request: reflect.TypeFor[jobsNilDigest]()},
+// stampRef carries time.Time's JSON methods through an embedded pointer.
+type stampRef struct {
+	*time.Time
+}
+
+// ipRef carries net.IP's text methods through an embedded pointer.
+type ipRef struct {
+	*net.IP
+}
+
+// ipValues is an ipRef listing the one address it takes.
+type ipValues struct {
+	*net.IP
+}
+
+func (ipValues) Values() []string { return []string{"192.0.2.1"} }
+
+// deepIP carries net.IP's text methods two embeddings down: a value, then
+// a pointer.
+type deepIP struct {
+	ipRef
+}
+
+// streamRef streams itself through its pointer alone, so encoding/json
+// writes a value it cannot address through the MarshalJSON it promotes
+// from an embedded pointer.
+type streamRef struct {
+	*time.Time
+}
+
+func (*streamRef) MarshalJSONTo(enc *jsontext.Encoder) error {
+	return enc.WriteToken(jsontext.String("s"))
+}
+
+// ipByValue carries net.IP's text methods through a value embedding.
+type ipByValue struct {
+	net.IP
+}
+
+// timeCodec is a JSON codec interface, which a *time.Time satisfies.
+type timeCodec interface {
+	json.Marshaler
+	json.Unmarshaler
+}
+
+// codecWrap carries its JSON methods through an embedded interface.
+type codecWrap struct {
+	timeCodec
+}
+
+// Derive refuses, on the side a row carries it, a type whose JSON or text
+// method, or a key's or query value's text method, is promoted through an
+// embedded pointer or interface at any depth, which a nil embedding cannot
+// call, before any Values check calls it; a pointer to the codec type, a
+// value embedding and an own writer shadowing the embedded one are taken.
+func TestDeriveRefusesCodecsThroughNilEmbeddings(t *testing.T) {
+	const refused = "through an embedded pointer or interface, which may be nil when encoding/json calls it"
+	send := httpwire.Endpoint{Name: "items.send", Method: http.MethodPost, Path: "/items/send"}
+	get := httpwire.Endpoint{Name: "items.get", Method: http.MethodGet, Path: "/items"}
+	with := func(ep httpwire.Endpoint, f func(*httpwire.Endpoint)) httpwire.Endpoint { f(&ep); return ep }
+	type (
+		stampMember struct {
+			A stampRef `json:"a"`
+		}
+		ipMember struct {
+			A ipRef `json:"a"`
+		}
+		valuesMember struct {
+			A ipValues `json:"a"`
+		}
+		deepMember struct {
+			A deepIP `json:"a"`
+		}
+		wrapMember struct {
+			A codecWrap `json:"a"`
+		}
+		streamMember struct {
+			A streamRef `json:"a"`
+		}
+		ipQuery struct {
+			At ipRef `json:"at"`
+		}
+		ipKeyed struct {
+			M map[ipRef]int `json:"m"`
+		}
+		plainIP struct {
+			A *net.IP   `json:"a,omitempty"`
+			B ipByValue `json:"b"`
+		}
+	)
+	for name, tc := range map[string]struct {
+		ep   httpwire.Endpoint
+		want string // "" accepts
+	}{
+		"a request member reading JSON through a pointer":     {with(send, func(e *httpwire.Endpoint) { e.Request = reflect.TypeFor[stampMember]() }), "httpwire_test.stampRef has time.Time's UnmarshalJSON " + refused},
+		"an answer member writing JSON through a pointer":     {with(get, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[stampMember]() }), "httpwire_test.stampRef has time.Time's MarshalJSON " + refused},
+		"a request member reading text through a pointer":     {with(send, func(e *httpwire.Endpoint) { e.Request = reflect.TypeFor[ipMember]() }), "httpwire_test.ipRef has net.IP's UnmarshalText " + refused},
+		"a request member with Values beside its reader":      {with(send, func(e *httpwire.Endpoint) { e.Request = reflect.TypeFor[valuesMember]() }), "httpwire_test.ipValues has net.IP's UnmarshalText " + refused},
+		"an answer member with Values beside its writer":      {with(get, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[valuesMember]() }), "httpwire_test.ipValues has net.IP's AppendText " + refused},
+		"a reader two embeddings down":                        {with(send, func(e *httpwire.Endpoint) { e.Request = reflect.TypeFor[deepMember]() }), "httpwire_test.deepIP has net.IP's UnmarshalText " + refused},
+		"a value's writer under a pointer-only streaming one": {with(get, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[streamMember]() }), "httpwire_test.streamRef has time.Time's MarshalJSON " + refused},
+		"a writer through an embedded interface":              {with(get, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[wrapMember]() }), "httpwire_test.codecWrap has httpwire_test.timeCodec's MarshalJSON " + refused},
+		"a query value read through a pointer":                {with(get, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[job](); e.Query = reflect.TypeFor[ipQuery]() }), "httpwire_test.ipRef has net.IP's UnmarshalText " + refused},
+		"a request key read through a pointer":                {with(send, func(e *httpwire.Endpoint) { e.Request = reflect.TypeFor[ipKeyed]() }), "httpwire_test.ipRef has net.IP's UnmarshalText " + refused},
+		"an answer key written through a pointer":             {with(get, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[ipKeyed]() }), "httpwire_test.ipRef has net.IP's AppendText " + refused},
+		"a Null's answer through an embedded pointer":         {with(get, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[struct{ *httpwire.Null[[]job] }]() }), "MarshalJSON " + refused},
+		"a Null's request through an embedded pointer":        {with(send, func(e *httpwire.Endpoint) { e.Request = reflect.TypeFor[jobsNilDigest]() }), "httpwire_test.job]'s UnmarshalJSON " + refused},
+		"an own writer shadowing a Null's through a pointer":  {with(get, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[jobsNilDigest]() }), ""},
+		"a request holding the codec type itself":             {with(send, func(e *httpwire.Endpoint) { e.Request = reflect.TypeFor[plainIP]() }), ""},
+		"an answer holding the codec type itself":             {with(get, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[plainIP]() }), ""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if err := deriveWithin(t, ep); err == nil || !strings.Contains(err.Error(), want) {
-				t.Errorf("Derive answered %v, want an error holding %q", err, want)
+			err := deriveWithin(t, tc.ep)
+			switch {
+			case tc.want == "" && err != nil:
+				t.Errorf("Derive refused the row: %v", err)
+			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+				t.Errorf("Derive answered %v, want an error holding %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// NewCatalog refuses a detail type writing its JSON through an embedded
+// pointer.
+func TestNewCatalogRefusesADetailCodecThroughANilEmbedding(t *testing.T) {
+	type stampDetail struct {
+		A stampRef `json:"a"`
+	}
+	_, err := httpwire.NewCatalog(map[errcode.Code]httpwire.Spec{
+		"job_odd": {Status: http.StatusConflict, Remediation: "Read the job again.", Detail: reflect.TypeFor[stampDetail]()},
+	})
+	if want := "httpwire_test.stampRef has time.Time's MarshalJSON through an embedded pointer or interface"; err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("NewCatalog answered %v, want an error holding %q", err, want)
+	}
+}
+
+// descUnion's one case describes its member p with a struct that also
+// carries a Null's JSON methods through an embedded pointer and a Refusal,
+// neither of which the binder or a writer ever calls.
+type descUnion struct {
+	Kind string `json:"kind"`
+	P    int    `json:"p,omitempty"`
+}
+
+func (descUnion) Cases() (string, map[string]reflect.Type) {
+	return "kind", map[string]reflect.Type{"a": reflect.TypeFor[descCase]()}
+}
+
+type descCase struct {
+	*httpwire.Null[int] `json:"-"`
+	P                   int `json:"p,omitempty"`
+}
+
+func (descCase) Refusal() string { return "case_odd" }
+
+// A union case's struct describes its members and is never a value: Derive
+// reads its members' types, on both sides, and none of the struct's own
+// methods.
+func TestAUnionCaseDescribesOnlyItsMembers(t *testing.T) {
+	for name, ep := range map[string]httpwire.Endpoint{
+		"a request": {Name: "items.send", Method: http.MethodPost, Path: "/items/send", Request: reflect.TypeFor[descUnion]()},
+		"an answer": {Name: "items.get", Method: http.MethodGet, Path: "/items", Response: reflect.TypeFor[descUnion]()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := deriveWithin(t, ep); err != nil {
+				t.Errorf("Derive refused the row: %v", err)
+			}
+		})
+	}
+}
+
+// listUnion holds its case's page as raw JSON; the case's struct writes
+// its own JSON, which no writer calls.
+type listUnion struct {
+	Kind string          `json:"kind"`
+	Page json.RawMessage `json:"page,omitempty"`
+}
+
+func (listUnion) Cases() (string, map[string]reflect.Type) {
+	return "kind", map[string]reflect.Type{"a": reflect.TypeFor[listCase]()}
+}
+
+type listCase struct {
+	Page httpwire.List[job] `json:"page"`
+}
+
+func (listCase) MarshalJSON() ([]byte, error) { return []byte(`{}`), nil }
+
+// Derive refuses a List a union case's member carries, which no page rule
+// reads, whatever the case's struct writes itself as.
+func TestDeriveRefusesAListInACaseMember(t *testing.T) {
+	err := deriveWithin(t, httpwire.Endpoint{Name: "items.get", Method: http.MethodGet, Path: "/items", Response: reflect.TypeFor[listUnion]()})
+	if want := "carries a List its page rules do not read"; err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("Derive answered %v, want an error holding %q", err, want)
+	}
+}
+
+// rawSetUnion and ptrSetUnion hold their case's set as raw JSON, by value
+// and through a pointer; typedSetUnion holds it as its type.
+type (
+	rawSetUnion struct {
+		Kind string          `json:"kind"`
+		Tags json.RawMessage `json:"tags,omitempty"`
+	}
+	ptrSetUnion struct {
+		Kind string           `json:"kind"`
+		Tags *json.RawMessage `json:"tags,omitempty"`
+	}
+	typedSetUnion struct {
+		Kind string `json:"kind"`
+		Tags tagSet `json:"tags,omitempty"`
+	}
+	setCase struct {
+		Tags tagSet `json:"tags,omitempty"`
+	}
+)
+
+func (rawSetUnion) Cases() (string, map[string]reflect.Type) {
+	return "kind", map[string]reflect.Type{"a": reflect.TypeFor[setCase]()}
+}
+
+func (ptrSetUnion) Cases() (string, map[string]reflect.Type) {
+	return "kind", map[string]reflect.Type{"a": reflect.TypeFor[setCase]()}
+}
+
+func (typedSetUnion) Cases() (string, map[string]reflect.Type) {
+	return "kind", map[string]reflect.Type{"a": reflect.TypeFor[setCase]()}
+}
+
+// Derive refuses, on both sides, a set a union case describes in a member
+// the union holds as raw JSON, whose bytes the binder neither sorts nor
+// rids of repeats, and takes the set held as its type.
+func TestDeriveRefusesASetInARawCasePayload(t *testing.T) {
+	const refused = "which holds a set, but it holds the member as raw JSON"
+	for name, tc := range map[string]struct {
+		typ  reflect.Type
+		want string // "" accepts
+	}{
+		"raw JSON":                   {reflect.TypeFor[rawSetUnion](), refused},
+		"raw JSON through a pointer": {reflect.TypeFor[ptrSetUnion](), refused},
+		"the set's own type":         {reflect.TypeFor[typedSetUnion](), ""},
+	} {
+		for side, ep := range map[string]httpwire.Endpoint{
+			"request": {Name: "items.send", Method: http.MethodPost, Path: "/items/send", Request: tc.typ},
+			"answer":  {Name: "items.get", Method: http.MethodGet, Path: "/items", Response: tc.typ},
+		} {
+			t.Run(name+" in a "+side, func(t *testing.T) {
+				err := deriveWithin(t, ep)
+				switch {
+				case tc.want == "" && err != nil:
+					t.Errorf("Derive refused the row: %v", err)
+				case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+					t.Errorf("Derive answered %v, want an error holding %q", err, tc.want)
+				}
+			})
+		}
+	}
+}
+
+// countedReads counts countedText's reads.
+var countedReads int
+
+// countedText reads a JSON string and counts each read.
+type countedText struct{ S string }
+
+func (c *countedText) UnmarshalJSON(b []byte) error {
+	countedReads++
+	return json.Unmarshal(b, &c.S)
+}
+
+// countUnion holds its case's member as its type.
+type countUnion struct {
+	Kind string      `json:"kind"`
+	C    countedText `json:"c,omitzero"`
+}
+
+func (countUnion) Cases() (string, map[string]reflect.Type) {
+	return "kind", map[string]reflect.Type{"a": reflect.TypeFor[countCase]()}
+}
+
+type countCase struct {
+	C countedText `json:"c,omitzero"`
+}
+
+// The binder reads a union case's member, which the union holds as its
+// type, through that type's reader once: in the request's decode.
+func TestAUnionReadsATypedCaseMemberOnce(t *testing.T) {
+	countedReads = 0
+	if _, refused := httpwire.DecodeBodyAs(reflect.TypeFor[countUnion](), []byte(`{"kind":"a","c":"x"}`)); len(refused) != 0 {
+		t.Fatalf("refused %v", refused)
+	}
+	if countedReads != 1 {
+		t.Errorf("the member's reader ran %d times, want once", countedReads)
+	}
+}
+
+// shoutKey writes its own text LOUD, reads only ok, and lists LOUD as its
+// one value.
+type shoutKey int
+
+func (shoutKey) MarshalText() ([]byte, error) { return []byte("LOUD"), nil }
+
+func (k *shoutKey) UnmarshalText(b []byte) error {
+	if string(b) != "ok" {
+		return errors.New("not ok")
+	}
+	*k = 1
+	return nil
+}
+
+func (shoutKey) Values() []string { return []string{"LOUD"} }
+
+// An answer type's Values are held to the text its writer writes, and a
+// request type's to its reader, as a value and as a map key.
+func TestValuesAreHeldToTheSideTheyCross(t *testing.T) {
+	const refused = "type httpwire_test.shoutKey has Values listing \"LOUD\", which its type refuses"
+	type (
+		shoutValue struct {
+			V shoutKey `json:"v"`
+		}
+		shoutMap struct {
+			M map[shoutKey]int `json:"m"`
+		}
+	)
+	for name, typ := range map[string]reflect.Type{"a value": reflect.TypeFor[shoutValue](), "a key": reflect.TypeFor[shoutMap]()} {
+		t.Run(name, func(t *testing.T) {
+			if ps := httpwire.AnswerTypeProblems(typ); len(ps) != 0 {
+				t.Errorf("answer problems %q, want none", ps)
+			}
+			if ps := httpwire.RequestTypeProblems(typ); !slices.ContainsFunc(ps, func(p string) bool { return strings.Contains(p, refused) }) {
+				t.Errorf("request problems %q, want one holding %q", ps, refused)
+			}
+		})
+	}
+}
+
+// textUnion writes itself as text, so an answer carries none of its
+// members, while a request reads them.
+type textUnion struct {
+	Kind string          `json:"kind"`
+	Tags json.RawMessage `json:"tags,omitempty"`
+}
+
+func (textUnion) MarshalText() ([]byte, error) { return []byte("t"), nil }
+
+func (textUnion) Cases() (string, map[string]reflect.Type) {
+	return "kind", map[string]reflect.Type{"a": reflect.TypeFor[setCase]()}
+}
+
+// Derive checks a union's cases on the side its members carry it alone:
+// textUnion's raw set is refused in a request, which reads its members,
+// and not in an answer, which its text writer carries.
+func TestAUnionIsCheckedWhereItsMembersCarryIt(t *testing.T) {
+	const refused = "holds the member as raw JSON"
+	ut := reflect.TypeFor[textUnion]()
+	if ps := httpwire.AnswerTypeProblems(ut); len(ps) != 0 {
+		t.Errorf("answer problems %q, want none", ps)
+	}
+	if ps := httpwire.RequestTypeProblems(ut); !slices.ContainsFunc(ps, func(p string) bool { return strings.Contains(p, refused) }) {
+		t.Errorf("request problems %q, want one holding %q", ps, refused)
+	}
+}
+
+// ptrWriter writes itself only through its pointer.
+type ptrWriter struct {
+	N int `json:"n"`
+}
+
+func (*ptrWriter) MarshalJSON() ([]byte, error) { return []byte(`{"n":0}`), nil }
+
+// ownPayload writes itself whole, so the ptrWriter it holds by value is
+// never handed to encoding/json.
+type ownPayload struct {
+	W ptrWriter `json:"w"`
+}
+
+func (ownPayload) MarshalJSON() ([]byte, error) { return []byte(`{}`), nil }
+
+// ambA and ambB both name X; ownAmbiguous embeds both, which drops X, but
+// reads its own JSON.
+type (
+	ambA         struct{ X int }
+	ambB         struct{ X int }
+	ownAmbiguous struct {
+		ambA
+		ambB
+	}
+)
+
+func (*ownAmbiguous) UnmarshalJSON([]byte) error { return nil }
+
+// opaqueUnion holds each case's body as raw JSON, of a type with its own
+// form on the side the row carries it.
+type opaqueUnion struct {
+	Kind string          `json:"kind"`
+	Body json.RawMessage `json:"body,omitempty"`
+}
+
+func (opaqueUnion) Cases() (string, map[string]reflect.Type) {
+	return "kind", map[string]reflect.Type{"w": reflect.TypeFor[writesCase](), "r": reflect.TypeFor[readsCase]()}
+}
+
+type (
+	writesCase struct {
+		Body ownPayload `json:"body,omitzero"`
+	}
+	readsCase struct {
+		Body ownAmbiguous `json:"body,omitzero"`
+	}
+)
+
+// A union case's member whose type has its own form on a side owns that
+// form: Derive holds none of its fields there, while a pointer-only writer
+// held by value where encoding/json writes it is still refused.
+func TestAnOpaqueCaseMemberOwnsItsForm(t *testing.T) {
+	type heldByValue struct {
+		W ptrWriter `json:"w"`
+	}
+	for name, tc := range map[string]struct {
+		ep   httpwire.Endpoint
+		want string // "" accepts
+	}{
+		"an answer case member writing itself": {httpwire.Endpoint{Name: "items.get", Method: http.MethodGet, Path: "/items", Response: reflect.TypeFor[opaqueUnion]()}, ""},
+		"a request case member reading itself": {httpwire.Endpoint{Name: "items.send", Method: http.MethodPost, Path: "/items/send", Request: reflect.TypeFor[opaqueUnion]()}, ""},
+		"a pointer-only writer held by value":  {httpwire.Endpoint{Name: "items.get", Method: http.MethodGet, Path: "/items", Response: reflect.TypeFor[heldByValue]()}, "holds httpwire_test.ptrWriter by value"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := deriveWithin(t, tc.ep)
+			switch {
+			case tc.want == "" && err != nil:
+				t.Errorf("Derive refused the row: %v", err)
+			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+				t.Errorf("Derive answered %v, want an error holding %q", err, tc.want)
 			}
 		})
 	}
@@ -315,7 +741,7 @@ func (jobsNilDigest) MarshalJSON() ([]byte, error) { return []byte(`{"digest":"n
 // A type that embeds a Null and declares its own JSON writer is written by
 // that writer, not as the Null's V, with a nil embedded pointer never
 // called through, and the answer check holds what it writes to the JSON
-// grammar alone, since its reader is the Null's.
+// grammar alone, as it holds every form a type's own writer writes.
 func TestATypeEmbeddingANullWritesItself(t *testing.T) {
 	c := newCase(t)
 	c.tb.Endpoints = append(c.tb.Endpoints, httpwire.Endpoint{

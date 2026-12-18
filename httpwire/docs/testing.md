@@ -7,7 +7,7 @@ This page covers the `httpwiretest` package and the TypeScript fixtures, for any
 `httpwiretest.Contract(t, api, cases)` serves each `Case` through the API and fails the test, naming the row, on any answer outside the row's declared shapes:
 
 - a success status the row does not declare;
-- a body that is not one strict JSON value (UTF-8 text with no unpaired surrogate escape, naming no member twice), does not decode strictly into the status's `Response` type (a required member missing, `null` where Go holds no nil, a value of another JSON type), or breaks its bound, `Values` or `Cases` methods; a member the type lacks passes, since an answer is open;
+- a body that is not one strict JSON value (UTF-8 text with no unpaired surrogate escape, naming no member twice), is not the form `encoding/json` writes for the status's `Response` type (a required member missing, `null` where Go holds no nil, a value of another JSON type), or breaks its bound, `Values` or `Cases` methods; a member the type lacks passes, since an answer is open, and no reading method of the type runs: a form a type's own JSON method writes is held to the JSON grammar, and a text form to a JSON string within its bounds and `Values` ([binder.md](binder.md));
 - a `Raw` answer of a media type outside the row's `ContentTypes`, read from the header its status went out with, so a producer whose type only `net/http`'s sniffing of the body would give fails: set the type before the status;
 - a `Redirect` answer whose `Location` is not one nonempty value, under any spelling;
 - on a `List` row, a page that breaks a rule of [the wire's pages](wire.md#pages), holds more items than the request's `limit` (50 when absent), or names a `next_cursor` with no items;

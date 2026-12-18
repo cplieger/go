@@ -1,9 +1,7 @@
 package httpwire_test
 
 import (
-	"encoding/json"
 	"errors"
-	"net"
 	"reflect"
 	"slices"
 	"testing"
@@ -29,44 +27,24 @@ func TestAStrictAnswerFaultNamesTheWrittenPath(t *testing.T) {
 	}
 }
 
-// stampRef carries time.Time's JSON methods, writer and reader, through an
-// embedded pointer.
-type stampRef struct {
-	*time.Time
-}
+// pickyJSON writes one object and reads none.
+type pickyJSON struct{}
 
-// ipRef carries net.IP's text methods, writer and reader, through an
-// embedded pointer.
-type ipRef struct {
-	*net.IP
-}
+func (pickyJSON) MarshalJSON() ([]byte, error) { return []byte(`{"a":1}`), nil }
 
-// timeCodec is a JSON codec interface, which a *time.Time satisfies.
-type timeCodec interface {
-	json.Marshaler
-	json.Unmarshaler
-}
+func (*pickyJSON) UnmarshalJSON([]byte) error { return errors.New("reads nothing") }
 
-// codecWrap carries its JSON methods through an embedded interface.
-type codecWrap struct {
-	timeCodec
-}
-
-// The answer check holds a written form to the reader its writer's
-// concrete type declares, run on a value of that type, so a JSON or text
-// reader reached through an embedded pointer is never called through a nil
-// one; an embedded interface's methods leave the form to the JSON grammar.
-func TestTheAnswerCheckRunsAPairedReaderOnItsOwnType(t *testing.T) {
+// The answer check holds a form a type's own JSON writer writes to the
+// JSON grammar alone and runs no reader on it: the writer defines the form.
+func TestTheAnswerCheckHoldsAnOwnJSONFormToTheGrammar(t *testing.T) {
 	for name, tc := range map[string]struct {
 		typ  reflect.Type
 		body string
 		want int
 	}{
-		"a time it reads":        {reflect.TypeFor[stampRef](), `"2026-12-18T15:00:00Z"`, 0},
-		"a time it refuses":      {reflect.TypeFor[stampRef](), `"yesterday"`, 1},
-		"an address it reads":    {reflect.TypeFor[ipRef](), `"192.0.2.1"`, 0},
-		"an address it refuses":  {reflect.TypeFor[ipRef](), `"not an address"`, 1},
-		"an interface's methods": {reflect.TypeFor[codecWrap](), `"2026-12-18T15:00:00Z"`, 0},
+		"a time its reader would refuse":   {reflect.TypeFor[time.Time](), `"yesterday"`, 0},
+		"a form its own reader refuses":    {reflect.TypeFor[pickyJSON](), `{"a":1}`, 0},
+		"a body that is no one JSON value": {reflect.TypeFor[pickyJSON](), `{"a":`, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := httpwire.CheckAnswerAs(tc.typ, []byte(tc.body)); len(got) != tc.want {
@@ -95,11 +73,24 @@ type loudText struct {
 
 func (loudText) MarshalText() ([]byte, error) { return []byte("LOUD"), nil }
 
-// The answer check holds a text writer beside another type's text reader to
-// a JSON string alone: the embedded reader says nothing of what the outer
-// type writes.
-func TestTheAnswerCheckHoldsTextOnlyToItsWritersReader(t *testing.T) {
-	if got := httpwire.CheckAnswerAs(reflect.TypeFor[loudText](), []byte(`"LOUD"`)); len(got) != 0 {
-		t.Errorf("the answer check refused loudText's own answer: %v", got)
+// The answer check holds a text a type's own writer writes, as a value or
+// as a map key's name, to a JSON string alone: a reader the type has, here
+// another type's, says nothing of what it writes.
+func TestTheAnswerCheckAcceptsItsWritersText(t *testing.T) {
+	type keyedByLoud struct {
+		M map[loudText]int `json:"m"`
+	}
+	for name, tc := range map[string]struct {
+		typ  reflect.Type
+		body string
+	}{
+		"a value": {reflect.TypeFor[loudText](), `"LOUD"`},
+		"a key":   {reflect.TypeFor[keyedByLoud](), `{"m":{"LOUD":1}}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := httpwire.CheckAnswerAs(tc.typ, []byte(tc.body)); len(got) != 0 {
+				t.Errorf("the answer check refused loudText's own text %s: %v", tc.body, got)
+			}
+		})
 	}
 }

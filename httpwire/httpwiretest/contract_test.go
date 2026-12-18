@@ -84,7 +84,6 @@ func TestContractFailsAnAnswerOutsideItsShapes(t *testing.T) {
 		"a string a byte over its bound":    {s: body(`"p"`, `"123456789"`), want: []string{`"name"`, "range"}},
 		"a null under a count of one":       {s: body(`["x"]`, "null"), want: []string{`"tags"`, "required"}},
 		"an array under its count":          {s: body(`["x"]`, "[]"), want: []string{`"tags"`, "range"}},
-		"a date-time with no offset":        {s: body(`"name"`, `"at":"2026-11-15T10:00:00","name"`), want: []string{`"at"`, "malformed"}},
 		"a body cut short":                  {s: script{body: goodProbe[:20]}, want: []string{`at ""`, "malformed"}},
 		"a union case with another's field": {s: body(`"radius":1`, `"radius":1,"side":2`), want: []string{"shape.side", "union"}},
 		"a union case with another's tag":   {s: body(`"circle"`, `"square"`), want: []string{"shape", "union"}},

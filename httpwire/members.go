@@ -154,9 +154,9 @@ const (
 )
 
 // KeyPlan is how a map key type crosses one side: its Form, and Reads,
-// whether a check of a name runs it through the type's UnmarshalText. On
-// SideRead that is the reader encoding/json reads the key with; on
-// SideWrite it is a text key's reader, which each name written must read.
+// whether a check of a name runs it through the type's UnmarshalText, the
+// reader encoding/json reads the key with: on SideRead alone, since a name
+// written is held to its form and its type's Bytes and Values.
 type KeyPlan struct {
 	Form  KeyForm
 	Reads bool
@@ -190,7 +190,7 @@ const (
 //   - a string kind's key is its string on both sides, read on SideRead
 //     through UnmarshalText when the type has one;
 //   - a key whose value has AppendText or MarshalText is that text, read
-//     back through UnmarshalText, which SideRead requires;
+//     on SideRead through UnmarshalText, which that side requires;
 //   - an integer kind's key with no such writer is its decimal, refused on
 //     SideRead when UnmarshalText would read it instead;
 //   - any other key is refused: encoding/json writes it in no form.
@@ -202,18 +202,19 @@ func PlanJSONKey(kind reflect.Kind, holdsInterface bool, side Side, has func(m J
 	}
 	rv, rp := has(MethodUnmarshalText)
 	reader := rv || rp
+	reads := reader && side == SideRead
 	appends, _ := has(MethodAppendText)
 	marshals, _ := has(MethodMarshalText)
 	switch {
 	case kind == reflect.String:
-		return KeyPlan{Form: KeyLiteral, Reads: reader && side == SideRead}, ""
+		return KeyPlan{Form: KeyLiteral, Reads: reads}, ""
 	case (appends || marshals) && !reader && side == SideRead:
 		return KeyPlan{}, keyNoReader
 	case appends || marshals:
-		return KeyPlan{Form: KeyText, Reads: reader}, ""
+		return KeyPlan{Form: KeyText, Reads: reads}, ""
 	case kind < reflect.Int || kind > reflect.Uintptr:
 		return KeyPlan{}, keyNoForm
-	case reader && side == SideRead:
+	case reads:
 		return KeyPlan{}, keyReaderDecimal
 	}
 	return KeyPlan{Form: KeyDecimal}, ""
@@ -505,11 +506,11 @@ func holdsInterface(t reflect.Type) bool {
 	return false
 }
 
-// codecOwner is the type that declares the first of jsonWrites or
-// jsonReads, on side, that t or a pointer to it has, the method
-// ClassifyJSON picks for an addressable t, and whether every embedding
-// down to it is a value; nil when t has none.
-func codecOwner(t reflect.Type, side Side) (owner reflect.Type, value bool) {
+// selectedMethod is the first of jsonWrites or jsonReads, on side, that t
+// or a pointer to it has, the method ClassifyJSON picks for an addressable
+// t, whose json.Number exception carries the number by its kind; "" when t
+// has none.
+func selectedMethod(t reflect.Type, side Side) JSONMethod {
 	order := jsonWrites
 	if side == SideRead {
 		order = jsonReads
@@ -517,8 +518,29 @@ func codecOwner(t reflect.Type, side Side) (owner reflect.Type, value bool) {
 	has := methodsOf(t)
 	for _, mc := range order {
 		if v, p := has(mc.m); v || p {
-			return declarer(t, string(mc.m))
+			return mc.m
 		}
+	}
+	return ""
+}
+
+// valueWriter is the first of jsonWrites a value of t has, the writer
+// encoding/json calls for a t it cannot address; "" when it has none.
+func valueWriter(t reflect.Type) JSONMethod {
+	has := methodsOf(t)
+	for _, mc := range jsonWrites {
+		if v, _ := has(mc.m); v {
+			return mc.m
+		}
+	}
+	return ""
+}
+
+// codecOwner is the type that declares t's selectedMethod on side, and
+// whether every embedding down to it is a value; nil when t has none.
+func codecOwner(t reflect.Type, side Side) (owner reflect.Type, value bool) {
+	if m := selectedMethod(t, side); m != "" {
+		return declarer(t, string(m))
 	}
 	return nil, false
 }

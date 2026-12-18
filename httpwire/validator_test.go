@@ -184,8 +184,8 @@ func TestDeriveRefusesValuesAndCases(t *testing.T) {
 		"a tag no member names":     {body(member(reflect.TypeFor[noTagUnion]())), []string{`type httpwire_test.noTagUnion has Cases tagged "type", which is no string member of it`}},
 		"a tag that is no string":   {body(member(reflect.TypeFor[intTag]())), []string{`type httpwire_test.intTag has Cases tagged "kind", which is no string member of it`}},
 		"a case that is no struct":  {body(member(reflect.TypeFor[mapCase]())), []string{`type httpwire_test.mapCase has case "a" of type map[string]string, which is no struct`}},
-		"a case member not decoded": {body(member(reflect.TypeFor[strayCase]())), []string{`type httpwire_test.strayCase has case "a" with member "other", which it does not decode`}},
-		"a case member retyped":     {body(member(reflect.TypeFor[retypedCase]())), []string{`type httpwire_test.retypedCase has case "a" with member "n" of type string, but it decodes int64`}},
+		"a case member not decoded": {body(member(reflect.TypeFor[strayCase]())), []string{`type httpwire_test.strayCase has case "a" with member "other", which it does not carry`}},
+		"a case member retyped":     {body(member(reflect.TypeFor[retypedCase]())), []string{`type httpwire_test.retypedCase has case "a" with member "n" of type string, but it carries int64`}},
 		"a case naming the tag":     {body(member(reflect.TypeFor[tagInCase]())), []string{`type httpwire_test.tagInCase has case "a" with member "kind", its tag`}},
 		"no case":                   {body(member(reflect.TypeFor[emptyCases]())), []string{`type httpwire_test.emptyCases has Cases listing no case`}},
 		"invalid_path among Codes": {edit("jobs.start", func(ep *httpwire.Endpoint) {

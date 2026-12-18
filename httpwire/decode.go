@@ -384,14 +384,16 @@ func (a *API) decodeBody(ctx context.Context, b []byte, ep *Endpoint) (any, *Err
 
 // decodeAs holds b, one JSON value, to t's types on side. On SideRead it
 // decodes b into a new t, answering the value or every refusal, with
-// encoding/json's own error. On SideWrite it decodes no t: it holds b to
-// the form encoding/json writes for t, admitting members t lacks, running
-// a reader only where the type declaring a value's writer declares it too
-// (pairedReader), at the root as at any member, and answering a nil value
-// or every refusal.
+// encoding/json's own error. On SideWrite it runs no reading method of t's
+// types: it holds b to the form encoding/json writes for t, admitting
+// members t lacks, a form a type's own method writes to the JSON grammar
+// or, for a text form, a JSON string within its Bytes and Values, and
+// answers a nil value or every refusal; it decodes a set's members, plain
+// strings, numbers and booleans, only to count the distinct ones.
 func decodeAs(t reflect.Type, b []byte, side Side) (v any, refused []errcode.Field, err error) {
-	ptr := reflect.New(t)
+	var ptr reflect.Value
 	if side == SideRead {
+		ptr = reflect.New(t)
 		err = json.Unmarshal(b, ptr.Interface())
 	}
 	w := boundWalk{refusals: map[string]errcode.Code{}, side: side, own: err != nil}
@@ -840,22 +842,17 @@ func kindFits(t reflect.Type, kind jsontext.Kind) bool {
 }
 
 // ownJSON holds a value whose type has its own form. On SideRead it runs
-// the type's decoder when w.own, since encoding/json reports its refusal
-// without a path. On SideWrite a type whose JSON reader the type declaring
-// its writer declares is held to that reader, which defines the form
-// (time.Time's RFC 3339 text), run on a value of that declaring type; a
-// writer with no such reader is held to the JSON grammar alone.
+// the type's decoder when w.own: encoding/json's refusal carries no path,
+// and a member a union holds as raw JSON was never decoded as its case's
+// type. On SideWrite the strict JSON check alone holds it: its form is
+// whatever its writer writes.
 func (w *boundWalk) ownJSON(t reflect.Type, path string) {
-	check, into := w.own, t
-	if w.side == SideWrite {
-		into, check = pairedReader(t, CodecJSON)
-	}
-	if !check {
+	if w.side == SideWrite || !w.own {
 		w.skip()
 		return
 	}
 	b := w.readValue()
-	if w.err == nil && json.Unmarshal(b, reflect.New(into).Interface()) != nil {
+	if w.err == nil && json.Unmarshal(b, reflect.New(t).Interface()) != nil {
 		w.add(path, errcode.FieldMalformed)
 	}
 }
@@ -877,15 +874,11 @@ func (w *boundWalk) text(t reflect.Type, kind jsontext.Kind, path string) {
 		return
 	}
 	tok := w.read()
-	// A text type's own reader holds its text as ownJSON holds a JSON form
-	// (readsText).
-	reads := readsText(t, w.side)
+	// A request's text is read by its type's text reader, as ownJSON reads
+	// a JSON form; an answer's is held to its rules alone.
+	reads := w.side == SideRead && codecsOf(t).Read == CodecText
 	if w.err == nil && (reads || textRuled(t)) {
-		into := t
-		if p, paired := pairedReader(t, CodecText); paired && w.side == SideWrite {
-			into = p
-		}
-		w.textRules(t, into, tok.String(), path, reads)
+		w.textRules(t, tok.String(), path, reads)
 	}
 }
 
@@ -896,10 +889,9 @@ func textRuled(t reflect.Type) bool {
 }
 
 // textRules holds s, a text of type t, to t's Bytes and Values, then, when
-// reads, to the UnmarshalText of a pointer to into, the type declaring
-// t's reader, answering the value that method read and true; nil and false
-// when no reader ran or s broke a rule.
-func (w *boundWalk) textRules(t, into reflect.Type, s, path string, reads bool) (any, bool) {
+// reads, to the UnmarshalText of a new t, answering the value that method
+// read and true; nil and false when no reader ran or s broke a rule.
+func (w *boundWalk) textRules(t reflect.Type, s, path string, reads bool) (any, bool) {
 	if b, ok := methodOf[byteBound](t); ok {
 		if lo, hi := b.Bytes(); len(s) < lo || len(s) > hi {
 			w.addRange(path, span(int64(lo), int64(hi), errcode.RangeBytes))
@@ -913,7 +905,7 @@ func (w *boundWalk) textRules(t, into reflect.Type, s, path string, reads bool) 
 	if !reads {
 		return nil, false
 	}
-	v := reflect.New(into)
+	v := reflect.New(t)
 	u, ok := reflect.TypeAssert[encoding.TextUnmarshaler](v)
 	if !ok {
 		return nil, false
@@ -1106,7 +1098,6 @@ func (w *boundWalk) union(u unioned, members map[string]jsonMember, path string)
 		}
 	}
 	outer := w.own
-	w.own = true
 	for _, name := range slices.Sorted(maps.Keys(own)) {
 		f, at := own[name], memberPath(path, name)
 		i, found := slices.BinarySearchFunc(stash, name, func(m stashed, n string) int { return cmp.Compare(m.name, n) })
@@ -1114,6 +1105,7 @@ func (w *boundWalk) union(u unioned, members map[string]jsonMember, path string)
 			w.absent(f, at)
 			continue
 		}
+		w.own = outer || deref(members[name].t) == rawMessageType
 		w.within(stash[i].text, func() { w.member(f, at) })
 	}
 	w.own = outer
@@ -1293,16 +1285,16 @@ func (w *boundWalk) laterNames(path string, same map[any][]string) []string {
 
 // mapKey holds k, a name of a key of type kt, to plan, kt's plan on the
 // walk's side: a string's or text name to kt's Bytes and Values, then
-// through UnmarshalText where the plan reads, and a decimal to its one
-// spelling within kt's kind and Range. A refused plan refuses every name,
-// as Derive refuses the type. On SideRead it answers the key a reader
-// read, and true, as another name may read as that key; a key holding an
-// interface has a refused plan, so each key answered is one Go can hash.
+// through UnmarshalText where the plan reads, on SideRead alone, and a
+// decimal to its one spelling within kt's kind and Range. A refused plan
+// refuses every name, as Derive refuses the type. Where the plan reads it
+// answers the key the reader read, and true, as another name may read as
+// that key; a key holding an interface has a refused plan, so each key
+// answered is one Go can hash.
 func (w *boundWalk) mapKey(plan KeyPlan, kt reflect.Type, k, at string) (any, bool) {
 	switch plan.Form {
 	case KeyLiteral, KeyText:
-		key, read := w.textRules(kt, kt, k, at, plan.Reads)
-		return key, read && w.side == SideRead
+		return w.textRules(kt, k, at, plan.Reads)
 	case KeyDecimal:
 		n, ok := new(big.Int).SetString(k, 10)
 		lo, hi := kindBounds(kt)
@@ -1386,9 +1378,10 @@ func decodeProblem(t reflect.Type, side Side) string {
 }
 
 // ambiguousProblem names the JSON members struct t drops as ambiguous,
-// which a document could require while encoding/json reads none.
+// which a document could require while encoding/json reads none; a type
+// that reads its own JSON reads no member.
 func ambiguousProblem(t reflect.Type) string {
-	if t.Kind() != reflect.Struct {
+	if t.Kind() != reflect.Struct || codecsOf(t).Read != CodecKind {
 		return ""
 	}
 	if _, names := SelectJSON(t, reflectFields); len(names) > 0 {

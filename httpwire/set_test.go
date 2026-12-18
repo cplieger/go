@@ -352,11 +352,6 @@ func TestTheBinderSortsTheSetsOfARecursiveType(t *testing.T) {
 					t.Errorf("depth %d holds %v, want %v", depth, got, sorted)
 				}
 			}
-			// The answer is a fact of the type, kept for the process
-			// once a decode has searched it.
-			if !httpwire.HoldsSetKnown(c.t) {
-				t.Errorf("no answer is kept for %v after a decode", c.t)
-			}
 		})
 	}
 }

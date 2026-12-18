@@ -773,9 +773,9 @@ func (w listWalk) reaches(t reflect.Type) bool {
 
 // parts reports a List no page rule reads in what encoding/json writes of
 // t, as reached walks it: a Null's T, a pointer's element, then, for a type
-// with no JSON method of its own, its inner types and union cases. bound
-// is the index of the List the rules read, if any, whose members are its
-// parts.
+// with no method of its own that writes it, its inner types and its union
+// cases' members. bound is the index of the List the rules read, if any, whose
+// members are its parts.
 func (w listWalk) parts(t reflect.Type, bound []int) bool {
 	if w[t] {
 		return false
@@ -805,6 +805,9 @@ func (w listWalk) inner(t reflect.Type, bound []int) bool {
 	}
 }
 
+// cases reports a List no page rule reads on the path to a member of a
+// case of union t, a path its case flattens included; the case's own
+// struct is a description of its members, never a value.
 func (w listWalk) cases(t reflect.Type) bool {
 	u, ok := methodOf[unioned](t)
 	if !ok {
@@ -812,7 +815,11 @@ func (w listWalk) cases(t reflect.Type) bool {
 	}
 	_, cases := u.Cases()
 	for _, ct := range cases {
-		if ct != nil && w.reaches(ct) {
+		if ct == nil || ct.Kind() != reflect.Struct {
+			continue
+		}
+		members, _ := SelectJSON(ct, reflectFields)
+		if slices.ContainsFunc(members, func(m JSONMember) bool { return w.member(ct, m.Path, nil) }) {
 			return true
 		}
 	}

@@ -265,8 +265,9 @@ func TestADecimalTakesOneSpelling(t *testing.T) {
 
 // Of two names one reader reads as one key, the binder keeps the first in
 // lexical order and refuses the rest in that order, whatever order the
-// request sends them in; an answer keeps distinct names distinct, each
-// held to the reader.
+// request sends them in, and refuses a name the reader refuses; an answer
+// keeps distinct names distinct and reads none, since a name written is
+// the key's own text.
 func TestTheBinderRefusesTheLaterNamesOfOneKey(t *testing.T) {
 	type keyed struct {
 		M map[keyPaired]int `json:"m"`
@@ -279,8 +280,11 @@ func TestTheBinderRefusesTheLaterNamesOfOneKey(t *testing.T) {
 	if got := refusedCodes(httpwire.CheckAnswerAs(kt, []byte(`{"m":{"k1":1,"K1":2}}`))); len(got) != 0 {
 		t.Errorf("answer refused two distinct names: %v", got)
 	}
-	if got, want := refusedCodes(httpwire.CheckAnswerAs(kt, []byte(`{"m":{"x":1}}`))), []string{"m[x]=malformed"}; !slices.Equal(got, want) {
-		t.Errorf("answer refused %v, want %v", got, want)
+	if got := refusedCodes(httpwire.CheckAnswerAs(kt, []byte(`{"m":{"x":1}}`))); len(got) != 0 {
+		t.Errorf("answer refused a name its key's reader would refuse: %v", got)
+	}
+	if got, want := refusedCodes(httpwire.CheckBodyAs(kt, []byte(`{"m":{"x":1}}`))), []string{"m[x]=malformed"}; !slices.Equal(got, want) {
+		t.Errorf("request refused %v, want %v", got, want)
 	}
 	v, refused := httpwire.DecodeBodyAs(kt, []byte(`{"m":{"k3":1}}`))
 	if len(refused) != 0 || !reflect.DeepEqual(v, keyed{M: map[keyPaired]int{3: 1}}) {

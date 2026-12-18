@@ -2,12 +2,14 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
-## A type whose pointers and Nulls lead back to itself, and a Null carried through an embedded pointer, are refused
+## Derive refuses more type shapes, and the answer check runs no reader
 
 ### Source
 
-1. `Derive` refuses a request or answer type whose pointers and `httpwire.Null`s lead back to itself with no JSON object or array between, such as `type P *P` or `type Link *httpwire.Null[Link]`, on the side the row reads or writes it, and `NewCatalog` refuses such a detail type. Hold the inner value in a struct member or a list, such as `type Link struct{ Next *Link }` with the member's JSON name and `omitempty`, so a request may leave the last one out.
-2. `Derive` refuses a type that carries a Null's JSON method through an embedded pointer, such as `struct{ *httpwire.Null[T] }`, on the side the row reads or writes it, and `NewCatalog` refuses such a detail type. Embed the Null by value, or give the type its own JSON method for that side.
+1. `Derive` refuses a request or answer type whose pointers and `httpwire.Null`s enter a cycle with no JSON object or array between, such as `type P *P` or `type Link *httpwire.Null[Link]`, on the side the row reads or writes it, and `NewCatalog` refuses such a detail type. Hold the inner value in a struct member or a list, such as `type Link struct{ Next *Link }` with the member's JSON name and `omitempty`, so a request may leave the last one out.
+2. `Derive` refuses, on the side the row reads or writes it, a type whose JSON or text method is promoted through an embedded pointer or interface at any depth, such as `struct{ *httpwire.Null[T] }`, `struct{ *time.Time }`, `struct{ *net.IP }` or a struct embedding an interface. `Derive` refuses the same for the type of a path, query or header field read through `UnmarshalText` and for a map key's type whose name is read or written through a text method, and `NewCatalog` refuses such a detail type. Hold the value as a named member, embed a concrete type by value, or declare the method on the outer type.
+3. `Derive` refuses a union case that names, in a member the union holds as `json.RawMessage` or a pointer to one, a type holding a set (a slice type with `Set`), on the side the row carries it, since the binder neither sorts raw bytes nor rids them of repeats. Hold that member as its type in the union.
+4. The answer check, which `httpwiretest.Contract` runs, runs no reading method of an answer's types: a form a type's own JSON method writes is held to the JSON grammar, a text form to a JSON string within its bounds and `Values`, and a map key's name to its key plan, whatever the type's reader would read. A test that relied on it to catch a writer whose output its own reader refuses checks that round trip in the codec's own test.
 
 ### Wire
 

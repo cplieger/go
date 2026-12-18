@@ -167,15 +167,20 @@ func writeNull(enc *jsontext.Encoder, n nullBox) error {
 // setHolders holds holdsSet's answer for each type it has searched.
 var setHolders sync.Map
 
-// holdsSet reports whether a value of t can hold a set the binder sorts: t
-// is one, read by its kind, or a type encoding/json reads t's values
-// through holds one. It searches the whole graph below t, which a recursive
-// type reaches again before its first visit ends, and keeps only that
-// complete answer for the process, so a later call reads it. Two first
-// calls at once may both search; each stores the same answer.
-func holdsSet(t reflect.Type) bool {
-	t = deref(t)
-	if v, ok := setHolders.Load(t); ok {
+// setHolder is a type and the side holdsSet searched it on.
+type setHolder struct {
+	t    reflect.Type
+	side Side
+}
+
+// holdsSet reports whether a value of t can hold a set on side: t is one,
+// carried by its kind, or a type a value of t stores on side holds one. It
+// keeps for the process only the answer of a finished search, by type and
+// side, since a recursive type's inner visit ends before it is answered;
+// two first calls at once may both search, and each stores the same answer.
+func holdsSet(t reflect.Type, side Side) bool {
+	key := setHolder{deref(t), side}
+	if v, ok := setHolders.Load(key); ok {
 		if r, ok := v.(bool); ok {
 			return r
 		}
@@ -188,10 +193,10 @@ func holdsSet(t reflect.Type) bool {
 			return false
 		}
 		seen[t] = true
-		return isSet(t) && codecsOf(t).Read == CodecKind || slices.ContainsFunc(reached(t, SideRead), reach)
+		return isSet(t) && codecsOf(t).On(side) == CodecKind || slices.ContainsFunc(stored(t, side), reach)
 	}
-	r := reach(t)
-	setHolders.Store(t, r)
+	r := reach(key.t)
+	setHolders.Store(key, r)
 	return r
 }
 
@@ -199,7 +204,7 @@ func holdsSet(t reflect.Type) bool {
 // embedded fields (a Null's V among them), a pointer's value and a list's
 // or map's items, and skipping a value whose type holds no set.
 func sortSets(v reflect.Value) {
-	if !holdsSet(v.Type()) {
+	if !holdsSet(v.Type(), SideRead) {
 		return
 	}
 	switch v.Kind() {
