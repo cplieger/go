@@ -101,7 +101,6 @@ type route struct {
 // http.ServeMux does, so a logger or metric holding r records the route.
 func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	takeOver(w.Header())
-	// The entry and the exit, a panic's too, take the mark off (refusalMark).
 	takeMark(w.Header())
 	front := w
 	defer func() { takeMark(front.Header()) }()
@@ -396,8 +395,9 @@ func (a *API) run(aw *wireWriter, r *http.Request, b *Binding, d *decoded) {
 	a.runOwn(aw, r, b)
 }
 
-// recoverRow, deferred, answers a row's panic through failRow, passing
-// http.ErrAbortHandler untouched (net/http's silent abort).
+// recoverRow, deferred, answers a row's panic as its upload cap does
+// (answerOverCap), else through failRow, passing http.ErrAbortHandler
+// untouched (net/http's silent abort).
 func (a *API) recoverRow(aw *wireWriter) {
 	switch v := recover(); v {
 	case nil:
@@ -405,7 +405,9 @@ func (a *API) recoverRow(aw *wireWriter) {
 		panic(v)
 	default:
 		pa := slogx.PanicAttrs(v)
-		if aw.hold && answerOverCap(aw) {
+		// A started answer goes to failRow, which logs the panic before
+		// it aborts; answerOverCap would abort without the log.
+		if (aw.replaced != "" || !aw.sent) && answerOverCap(aw) {
 			a.log().ErrorContext(aw.r.Context(), "httpwire: a row's handler panicked after reading past its upload cap", logArgs(pa, attrRow, aw.ep.Name, attrCode, CodeUploadOverCap)...)
 			return
 		}
@@ -419,7 +421,7 @@ func (a *API) recoverRow(aw *wireWriter) {
 func (a *API) failRow(aw *wireWriter, msg string, args ...any) {
 	ctx := aw.r.Context()
 	switch {
-	case aw.dropped:
+	case aw.replaced != "":
 		a.log().ErrorContext(ctx, msg, append([]any{attrRow, aw.ep.Name}, args...)...)
 	case aw.sent:
 		a.log().ErrorContext(ctx, msg, append([]any{attrRow, aw.ep.Name, "aborted", true}, args...)...)
@@ -430,9 +432,8 @@ func (a *API) failRow(aw *wireWriter, msg string, args ...any) {
 	}
 }
 
-// runOwn runs a Raw, Redirect or Stream producer. One that read past its
-// upload cap is answered upload_over_cap in place of whatever it started,
-// while nothing of it went out, else aborted.
+// runOwn runs a Raw, Redirect or Stream producer, whose upload cap answers
+// before what it returned (answerOverCap).
 func (a *API) runOwn(aw *wireWriter, r *http.Request, b *Binding) {
 	aw.produce(r)
 	if aw.ep.SetsCredential {
@@ -465,14 +466,18 @@ func (a *API) runOwn(aw *wireWriter, r *http.Request, b *Binding) {
 	}
 }
 
-// answerOverCap answers upload_over_cap for a producer that read past its upload
-// cap, whatever it returned, while nothing of its answer went out, else
-// aborts; it reports false for one that did not.
+// answerOverCap answers upload_over_cap for a row whose handler read past
+// its upload cap, whatever it did next, while nothing of its answer went
+// out, else aborts. It reports whether the cap answers, true also once a
+// status or write already replaced the answer with it (replace clears the
+// body), and false for an answer another cause replaced.
 func answerOverCap(aw *wireWriter) bool {
-	if aw.body == nil || !aw.body.over.Load() || aw.dropped {
+	switch {
+	case aw.replaced == CodeUploadOverCap:
+		return true
+	case aw.replaced != "" || aw.body == nil || !aw.body.over.Load():
 		return false
-	}
-	if aw.sent {
+	case aw.sent:
 		panic(http.ErrAbortHandler)
 	}
 	aw.replace(overCap(aw.body.limit))

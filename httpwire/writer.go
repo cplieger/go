@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/httpwire/internal/field"
 )
@@ -67,6 +68,10 @@ type wireWriter struct {
 	link     string // added at the final status, never set
 	id       string
 	position string
+	// replaced is the code of the answer replace wrote in place of the
+	// row's, "" while the row's stands: what the handler writes after it
+	// goes nowhere, and a later exit reads why the answer was replaced.
+	replaced errcode.Code
 	last     []byte // a declared length's last byte, once written
 	held     bytes.Buffer
 	left     int64 // bytes to the declared length
@@ -78,7 +83,6 @@ type wireWriter struct {
 	whole    bool // the whole answer waits for finish
 	declared bool // the answer declared its Content-Length
 	sent     bool // the final headers went out
-	dropped  bool // the answer was replaced, so the handler's writes go nowhere
 	over     bool // a whole answer passed maxHeldWhole
 	past     bool // a write went past the declared length
 	broken   bool // a write beneath failed
@@ -145,7 +149,7 @@ func (w *wireWriter) WriteHeader(code int) {
 	}
 	f, refused := w.mark.unmark(w.w.Header())
 	switch {
-	case w.dropped:
+	case w.replaced != "":
 	case w.capped():
 		w.replace(overCap(w.body.limit))
 	// Before route no row answers, and replace's own answer is never late.
@@ -222,7 +226,7 @@ func (w *wireWriter) Write(p []byte) (int, error) {
 		w.WriteHeader(http.StatusOK)
 	}
 	switch {
-	case w.dropped || w.head:
+	case w.replaced != "" || w.head:
 		return len(p), nil
 	case len(p) == 0:
 		// net/http's own writer takes an empty write as nothing written.
@@ -350,7 +354,7 @@ func (w *wireWriter) FlushError() error {
 	if w.status == 0 || marked(w.w.Header()) {
 		w.WriteHeader(http.StatusOK)
 	}
-	if w.dropped || !w.sent {
+	if w.replaced != "" || !w.sent {
 		return nil
 	}
 	return http.NewResponseController(w.w).Flush()
@@ -375,7 +379,7 @@ func (w *wireWriter) EnableFullDuplex() error {
 // written past its declared length; a failed write aborts.
 func (w *wireWriter) complete() bool {
 	switch {
-	case w.dropped:
+	case w.replaced != "":
 		return true
 	case w.broken:
 		panic(http.ErrAbortHandler)
@@ -433,7 +437,7 @@ func (w *wireWriter) replace(e *Error) {
 	w.own, w.hold, w.head, w.whole, w.declared, w.over = false, false, false, false, false, false
 	w.replacing = true
 	w.a.table.Catalog.WriteError(w, w.r, e)
-	w.replacing, w.dropped = false, true
+	w.replacing, w.replaced = false, e.Code
 }
 
 // checkStatus logs a status a Raw, Stream or Redirect producer writes off
