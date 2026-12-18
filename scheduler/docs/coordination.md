@@ -4,81 +4,78 @@ This page covers how scheduler stops two runs of one job from overlapping when t
 
 ## The overlap guard
 
-`TryLock(path)` takes a non-blocking `flock(2)` lock on a file, creating the file when it is absent, and `Unlock` releases it. The lock serializes runs within one process, such as a startup run racing a tick, and across processes, such as a `docker exec` trigger racing the loop. When another holder owns the lock, `TryLock` returns `ok == false` with no error.
+`TryLock(path)` takes a non-blocking `flock(2)` lock on a file, and `Unlock` releases it. `Lock` says which runs it serializes, and `TryLock` what it returns, where to put the file and what it records in it.
 
-Each acquisition writes the current time into the file. `ReadHolder(path)` reads it back, so a contender can report how long the current holder has run. That value is for logs only and never affects locking.
-
-Put the lock file where untrusted local users cannot write, such as a container-private directory, never a shared host `/tmp`. The file is opened following symlinks, so a planted symlink would be overwritten.
-
-With `TryLock` alone, a trigger that arrives mid-run is refused. `Exclusive` queues it as a rerun instead.
+With `TryLock` alone, a trigger that arrives mid-run is refused. With `Exclusive`, it can be recorded as a request, as `OutcomeQueued` says.
 
 ## Run coalescing across processes
 
-`Exclusive` runs at most one cycle at a time per app instance, across every entry point. Entry points include the daemon's tick and a subcommand that an operator or an external scheduler runs with `docker exec`. A request that arrives during a run does not wait. It records a rerun request in a counter file and returns at once, and the active runner runs the queued request when its current run finishes.
+`Exclusive` runs at most one job at a time among the calls that share its directory. Pass the same directory to `NewExclusive` at every entry point of the job, such as the daemon's tick and a subcommand that an operator or an external scheduler runs with `docker exec`. `Outcome` says what a call records when the job is busy, and `WithQueueCapacity` sets how many requests the queue holds.
 
-The queue holds 1 request by default, set with `WithQueueCapacity`. Requests beyond it are discarded, because the queued rerun already starts after they arrived.
-
-`Run` is queue mode, for callers whose request must be met by a run that starts after it arrives. `RunOrSkip` is skip mode, for timer ticks. When a run is in flight, it logs a warning and skips the tick, because the next tick brings fresh results.
+After the job returns, with or without an error, the holder checks the counter file `cycle.queued`. It takes one request before each rerun, until a deferral rule or a counter file failure below stops it. The counter file schedules no work on its own. When a later call clears a positive count as it starts and then calls the job, that run covers the requests it cleared.
 
 ```go
 ex := scheduler.NewExclusive("/config", scheduler.WithLogger(logger))
 
-// Daemon: RunLoop ticks use skip mode. A busy lock means the job is already
-// running, and the next tick provides freshness, so never queue a tick.
+// Daemon ticks use skip mode.
 scheduler.RunLoop(ctx, func(ctx context.Context) {
-	_, _ = ex.RunOrSkip(func() error { return runCycle(ctx) })
+	_, err := ex.RunOrSkip(func() error { return runCycle(ctx) })
+	if err != nil {
+		logger.Error("timer run failed", "err", err)
+	}
 }, scheduler.LoopOptions{Cadence: scheduler.Scheduled(sched.Interval)})
 
-// Poll subcommand, run by an operator or an external scheduler, uses queue
-// mode: the request must be met by a run that starts after it arrived.
+// Poll subcommand, run by an operator or an external scheduler, submits in
+// queue mode.
 outcome, err := ex.Run(func() error { return runCycle(ctx) })
+if err != nil {
+	logger.Error("poll failed", "err", err)
+	os.Exit(1)
+}
 switch outcome {
 case scheduler.OutcomeQueued, scheduler.OutcomeDiscarded:
-	os.Exit(0) // the in-flight runner covers this request; nothing to wait for
-default:
-	if err != nil {
-		os.Exit(1)
-	}
+	os.Exit(0)
 }
 ```
 
-`OutcomeQueued` and `OutcomeDiscarded` are success for the requesting process, so it can log and exit 0. The outcome stays meaningful beside an error:
+`OutcomeQueued` and `OutcomeDiscarded` are success for the requesting process, so it can exit 0. See `Outcome` for result handling and `Error.Unwrap` for the causes of a file error.
 
-- `OutcomeRan` or `OutcomeRanQueued` with an error means the job ran. The error joins the job's own errors across reruns and any lock or queue failure met from acquiring the lock through the last queue check, so a job that succeeded can still come back with a queue file's `*Error`.
-- `OutcomeNone` with an error means the lock or queue file failed, and nothing ran or queued.
-- `OutcomeQueued` with an error means the request was recorded but the check after it failed. The queued request still stands.
+`Pending` reports the queued request count. For holder diagnostics, call `ReadHolder` with `filepath.Join(dir, ExclusiveLockName)`. `NewExclusive` and `Exclusive` say what the directory needs and where to put it.
 
-A lock, queue or slot file failure is an `*Error`. Its message names the operation and the operating system's reason, never the file's path, and `errors.Is(err, fs.ErrNotExist)` still matches the cause. A `TryLock`, `SlotFile.Mutate` or `Stamp.Record` failure keeps the `*fs.PathError` whole, for `errors.As`, since its path is the one you passed. An `Exclusive` failure names its file, `cycle.lock` or `cycle.queued`, in the operation and keeps only the errno, since Exclusive built that path itself.
+## Counter file failures and panics
 
-The lock is a `flock(2)` on `cycle.lock` in the directory, so the kernel releases it when the holding process dies. A crashed run never blocks the scheduler, and a queue counter left by a crash is cleared at the next acquisition. `Pending` reports the queued request count, and `ReadHolder` on `ExclusiveLockName` reports when the current cycle started.
+`Exclusive` normally decides each start inside a transaction on `cycle.queued`. `Outcome` says how a file failure shows in the result. This is what each failure and each panic does:
 
-The directory must exist. Both files stay in it for good, because deleting a locked file would let a second opener lock a different file. The same symlink caution as `TryLock` applies to the directory.
+- When the transaction fails before the decision, the call probes the cycle lock alone. A failed probe returns `OutcomeNone`. A busy lock returns `OutcomeSkipped` from `RunOrSkip` and `OutcomeNone` from `Run`, which cannot record the request. A call that takes the lock reads the gate, then calls the job or returns `OutcomeGated`.
+- When the clear at the start fails, the call still calls the job. Old requests can stay in the file, or the failed write can leave the count incomplete. When the write that records a request fails, the call returns `OutcomeNone`.
+- When the transaction after the job fails before it reads a count, the holder releases the cycle lock without changing the counter. Every request still recorded, including one recorded before that release, stays pending for a later call. When the write that takes a rerun fails, the job is not called for that rerun.
+- When a panic unwinds the call, the call releases any cycle lock it still holds before the panic reaches your code. A panic in the job makes no further counter update. After a failed rerun write, or a panic in your log handler between a decided start and its job, the call tries to leave at least one request queued.
+- A restore that fails can lose that request. On an ordinary return, its error joins the call's error.
 
 ## Deferral rules
 
-Three rules are deliberate. A deferred request stays in the counter for the next run. Only a crash or an I/O failure that tears the counter write can drop it, and the next scheduled run then covers that demand.
+Two rules are deliberate. A request a rule defers stays in the counter file.
 
-- A failed run does not stop queued demand. Each queued request is owed a run, succeed or fail, up to the rerun cap below.
-- `WithGate(func() bool)` puts your shutdown signal, usually a check of the shutdown context's `Err`, in front of every run start. A closed gate makes a first run return `OutcomeGated`, and queued demand behind it is deferred. A run in flight is never interrupted. The gate is checked before each new run starts, and requests still queue while it is closed.
-- One holder runs at most 8 queued reruns per acquisition. Past that cap it stops and defers the rest, so a constant stream of triggers cannot hold one runner forever.
+- See `WithGate` for when a closed gate defers a rerun.
+- One holder runs at most 8 queued reruns per acquisition. Past that cap it stops and defers the rest.
 
 ## Log lines
 
-`NewExclusive` takes a `*slog.Logger`, and a nil logger falls back to `slog.Default()`. The message text is stable, so alert rules can match it, and a change to any message is a breaking change. The `pending`, `capacity`, `cap` and `attempt` attributes are published measurements of the queue `Exclusive` owns. Each one is a count it read from its own marker file, or a bound it applied itself. None of them can hold a value a caller supplied.
+Set the logger with `WithLogger`. The message text is stable, so alert rules can match it, and a change to any message is a breaking change.
+
+Every attribute added by `Exclusive` is an integer. `pending` is the new count when `Run` records a request, and the count read from the counter file otherwise. `capacity` is the queue capacity in effect, `cap` is the rerun cap, and `attempt` numbers the reruns from 1. When your log handler panics on either line logged just before the job is called, that job is not called.
 
 | Message | Level | When |
 | --- | --- | --- |
-| `cycle lock busy; queued rerun request` | INFO | `Run` queued a request behind a run in flight |
-| `cycle lock busy; rerun already queued; discarding request` | INFO | `Run` found the queue full and discarded the request |
-| `cycle lock busy; skipping tick` | WARN | `RunOrSkip` found a run in flight |
-| `running queued cycle request` | INFO | A holder starts a queued rerun. The `attempt` attribute counts from 1 |
-| `stale queued-run marker cleared at startup` | WARN | A fresh holder found a counter left by a crash |
-| `rerun cap reached; deferring queued demand` | WARN | A holder ran 8 reruns and left the rest queued |
-| `cycle gate closed; skipping run` | INFO | The gate was closed when a run was about to start |
-| `cycle gate closed; deferring queued demand` | INFO | The gate closed with requests still queued |
+| `cycle lock busy; queued rerun request` | INFO | A `Run` call decided `OutcomeQueued` |
+| `cycle lock busy; rerun already queued; discarding request` | INFO | A `Run` call decided `OutcomeDiscarded` |
+| `cycle lock busy; skipping tick` | WARN | A `RunOrSkip` call decided `OutcomeSkipped` |
+| `running queued cycle request` | INFO | The holder took a queued request and is about to call the job |
+| `stale queued-run marker cleared at startup` | WARN | A call that just took the lock cleared a positive count and is about to call the job |
+| `rerun cap reached; deferring queued demand` | WARN | The holder reached the rerun cap with requests still queued |
+| `cycle gate closed; skipping run` | INFO | A call decided `OutcomeGated` |
+| `cycle gate closed; deferring queued demand` | INFO | The holder had rerun budget left and found requests queued at a closed gate |
 
 ## Custom coalescing state
 
-The counter under the queue is exported as `SlotFile`. It stores one payload of bytes, shared across processes through one file, and changes it by read-modify-write transactions under a short exclusive `flock` on the file itself. Build on it when your coalescing state needs more than a count.
-
-`SlotFile` owns only the transaction. It creates the file on first use, takes a blocking lock, skips the write when the bytes are unchanged and never deletes a live slot. Your function gets its own copy of the bytes, so it may edit them in place and return them. A payload holds at most 64 KiB: a larger file or a larger return fails the transaction with an `*Error` matching `syscall.EFBIG`, with no `*fs.PathError` behind it, and leaves the file's bytes as they were. A first use that fails this way still leaves the new empty file. What the bytes mean, how concurrent requests merge and when a request counts as served are your policy. Your parser must read torn or unreadable bytes as the zero value, because a crash mid-write can tear the slot.
+Use `SlotFile` to share your own coalescing payload across processes, when your state needs more than a count. `SlotFile` and `SlotFile.Mutate` say how a transaction locks the file, what your function gets, how your parser reads damaged bytes, the size limit and the errors. What the bytes mean, how concurrent requests merge and when a request counts as served are your policy.

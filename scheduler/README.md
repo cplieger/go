@@ -13,7 +13,7 @@ scheduler is built for a long-running container with one job, such as a backup, 
 - `ParseInterval` reads a setting such as `JOB_INTERVAL` as a cadence, external-trigger mode or run-once mode.
 - `RunLoop` runs one job at a time on an interval or each day at a wall-clock time, at once when a run has come due since the last one, and waits for it on shutdown.
 - `Stamp` records the last run on a volume, so a recreated container keeps its schedule and runs at start only when due.
-- `TryLock` lets a `docker exec` trigger skip its run during a timer run, and `Exclusive` queues it instead.
+- `TryLock` and `Exclusive` keep two runs of one job from overlapping when it starts from more than one place, such as a timer and a `docker exec` trigger. [Overlap guard and run coalescing](docs/coordination.md) explains both.
 - `NewCommandRunner` stops a child's whole process group on cancel and after it exits, with SIGTERM, then SIGKILL after a default 5-second grace.
 - With the `trigger` package, one daemon runs every job and each trigger waits for its own run's result. The daemon binds its socket with [ownersock](https://github.com/cplieger/go/tree/main/ownersock) in a private directory of its own and passes the listener to `Server.Serve`.
 - `Executor` runs every job an app starts, whether its own timer, a person through the API or the CLI asked for it. It coalesces and covers requests, orders a slot's waiting jobs by class, cancels with a protected commit step, records batch lines and proposals, and turns a scheduled scope unhealthy once its deadline passes.
@@ -28,7 +28,7 @@ go get github.com/cplieger/go/scheduler/v3@latest
 
 ## Usage
 
-A typical `main` reads the interval setting, picks a mode, and runs each pass under the overlap lock:
+A typical `main` reads the interval setting, picks a mode, and runs each pass under the overlap lock. It keeps the lock file in `/config`, a directory the service owns:
 
 ```go
 package main
@@ -43,7 +43,7 @@ import (
 	"github.com/cplieger/go/scheduler/v3"
 )
 
-const lockPath = "/tmp/.myjob.lock"
+const lockPath = "/config/myjob.lock"
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
