@@ -232,8 +232,9 @@ func TestWriteFile_APublishedRenameErrorWarnsTheReach(t *testing.T) {
 			_ = added.Handle(t.Context(), r)
 		}
 		assertOnlyReachWarn(t, added, warnPrivateFile, ref.Reach)
-		if _, again := pf.Commit(t.Context()); !errors.Is(again, syscall.EIO) || len(h.Records()) != staged+1 {
-			t.Errorf("a second Commit = %v with %d new records, want the cached error and none", again, len(h.Records())-staged-1)
+		before := len(h.Records())
+		if _, again := pf.Commit(t.Context()); !errors.Is(again, syscall.EIO) || len(h.Records()) != before {
+			t.Errorf("a second Commit = %v with %d new records, want the cached error and none", again, len(h.Records())-before)
 		}
 	})
 }
@@ -324,6 +325,18 @@ func TestDerivedCauses_AnUnwritableDirectoryNamesNoTemp(t *testing.T) {
 		t.Fatalf("ProbeWritable(unwritable dir) = (%+v, %v), want ProbePhaseCreate", res, err)
 	}
 	assertNoPathCause(t, "ProbeWritable(unwritable dir)", res.Err)
+	// A level the chain cannot create names a prefix this package split
+	// from the caller's name.
+	root, err := os.OpenRoot(filepath.Dir(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+	_, err = WriteFileInRoot(t.Context(), root, filepath.Join(filepath.Base(dir), "a", "state.json"), []byte("x"), WithMkdirAll(true))
+	if !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("WriteFileInRoot(under an unwritable level) = %v, want fs.ErrPermission", err)
+	}
+	assertNoPathCause(t, "WriteFileInRoot(under an unwritable level)", err)
 }
 
 // A refused mkdir level is named as its family names it: relative to the
@@ -391,4 +404,40 @@ func (infoFails) IsDir() bool { return false }
 
 func (infoFails) Info() (fs.FileInfo, error) {
 	return nil, &fs.PathError{Op: "lstat", Path: "/srv/tok3n-abc123/sub/gone", Err: syscall.ENOENT}
+}
+
+// A folder this call created that another uid owns by the check is left
+// where it is: ErrRaced says the name may no longer hold the call's own
+// folder, so the rollback does not remove it. Root only (it chowns the
+// created folder). Serial: privateDirCreatedHook is package state.
+func TestEnsurePrivateDir_ARacedCreatedFolderIsLeft(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("chowning the created folder needs root")
+	}
+	base := t.TempDir()
+	if err := os.Chown(base, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	probe := filepath.Join(base, "chown-probe")
+	if err := os.Mkdir(probe, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chown(probe, 4242, 4242); err != nil {
+		t.Skipf("this root cannot give uid 4242 a directory: %v", err)
+	}
+	orig := privateDirCreatedHook
+	t.Cleanup(func() { privateDirCreatedHook = orig })
+	privateDirCreatedHook = func(dir string) {
+		if err := os.Chown(dir, 4242, 4242); err != nil {
+			t.Errorf("chown the created folder: %v", err)
+		}
+	}
+	dir := filepath.Join(base, "keys")
+	_, err := EnsurePrivateDir(dir)
+	if !errors.Is(err, ErrRaced) || !errors.Is(err, ErrNotOwned) {
+		t.Fatalf("EnsurePrivateDir(created folder chowned away) = %v, want ErrRaced and ErrNotOwned", err)
+	}
+	if _, statErr := os.Lstat(dir); statErr != nil {
+		t.Errorf("Lstat(the raced folder) = %v, want it left in place", statErr)
+	}
 }

@@ -37,6 +37,12 @@ func TestDerivedCauses_ReachNoPath(t *testing.T) {
 		call func(*testing.T, *os.Root, string) error
 		want error
 	}
+	// Windows' rooted lookup of a name through a file can refuse it with its
+	// own errno before the chain's ENOTDIR.
+	chainThroughAFile := error(syscall.ENOTDIR)
+	if isWindows() {
+		chainThroughAFile = nil
+	}
 	notExist := func(call func(*testing.T, *os.Root, string) error) derivedCase {
 		return derivedCase{call, fs.ErrNotExist}
 	}
@@ -80,7 +86,7 @@ func TestDerivedCauses_ReachNoPath(t *testing.T) {
 			_, err := WriteFile(t.Context(), filepath.Join(dir, "file", "a", "state.json"), []byte("x"), WithMkdirAll(true))
 			return err
 		}},
-		"WriteFileInRoot's parent chain through a file": {want: syscall.ENOTDIR, call: func(t *testing.T, root *os.Root, dir string) error {
+		"WriteFileInRoot's parent chain through a file": {want: chainThroughAFile, call: func(t *testing.T, root *os.Root, dir string) error {
 			if err := os.WriteFile(filepath.Join(dir, "file"), nil, 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -105,7 +111,11 @@ func TestDerivedCauses_ReachNoPath(t *testing.T) {
 			t.Parallel()
 			root, dir := open(t)
 			err := tc.call(t, root, dir)
-			if !errors.Is(err, tc.want) {
+			if tc.want == nil {
+				if _, ok := errors.AsType[syscall.Errno](err); !ok {
+					t.Errorf("%s = %v, want an errno kept", name, err)
+				}
+			} else if !errors.Is(err, tc.want) {
 				t.Errorf("%s = %v, want it to match %v", name, err, tc.want)
 			}
 			assertNoPathCause(t, name, err)
@@ -185,8 +195,9 @@ func TestWriteError_RendersAnOwnTypedCause(t *testing.T) {
 		t.Errorf("Error() of a caller-built *NameError cause = %q, want %q", got, noReason)
 	}
 	// An earlier write's error a reader hands back, its cause holding no errno.
-	nested := &WriteError{Phase: PhaseRename, name: new("d"), cause: holdCause(&fs.PathError{Op: "openat", Path: secretPath, Err: errors.New("path escapes from parent")})}
-	if got := tempErr(PhaseTempWrite, "d", nested).Error(); got != noReason {
+	nested := &WriteError{Phase: PhaseRename, name: new("d"), cause: holdCause(errors.New(secretPath))}
+	outer := &WriteError{Phase: PhaseTempWrite, name: new("d"), cause: holdCause(nested)}
+	if got := outer.Error(); got != noReason {
 		t.Errorf("Error() of a nested *WriteError cause = %q, want %q", got, noReason)
 	}
 	assertRendersNoPath(t, err)

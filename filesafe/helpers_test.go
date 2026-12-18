@@ -51,13 +51,17 @@ func assertOnlyPath(t *testing.T, call string, err error, name string) {
 	walk = func(e error) {
 		switch v := e.(type) {
 		case *fs.PathError:
-			if v != nil && v.Path != name {
+			if v == nil {
+				return
+			}
+			if v.Path != name {
 				t.Errorf("%s = %v: a *fs.PathError in its tree names %q, want %q", call, err, v.Path, name)
 			}
 		case *os.LinkError:
-			if v != nil {
-				t.Errorf("%s = %v: an *os.LinkError in its tree names %q and %q", call, err, v.Old, v.New)
+			if v == nil {
+				return
 			}
+			t.Errorf("%s = %v: an *os.LinkError in its tree names %q and %q", call, err, v.Old, v.New)
 		}
 		// A node's own As can hand errors.As a path error no Unwrap reaches.
 		if as, ok := e.(interface{ As(any) bool }); ok {
@@ -80,12 +84,6 @@ func assertOnlyPath(t *testing.T, call string, err error, name string) {
 		}
 	}
 	walk(err)
-	if pe, ok := errors.AsType[*fs.PathError](err); ok && pe != nil && pe.Path != name {
-		t.Errorf("%s = %v: errors.As reaches a *fs.PathError naming %q, want %q", call, err, pe.Path, name)
-	}
-	if le, ok := errors.AsType[*os.LinkError](err); ok && le != nil {
-		t.Errorf("%s = %v: errors.As reaches an *os.LinkError naming %q and %q", call, err, le.Old, le.New)
-	}
 }
 
 // assertNoPathCause fails t when err's tree holds any *fs.PathError or

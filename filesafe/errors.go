@@ -6,7 +6,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"strings"
 	"syscall"
 
 	"github.com/cplieger/go/filesafe/internal/osreason"
@@ -453,17 +452,18 @@ type WriteError struct {
 // Error renders "filesafe: <phase>: <reason>", where reason is the text of the
 // first syscall.Errno in the cause's tree. It renders neither the name nor the
 // cause's own text. A cause with no errno that is one of this package's typed
-// refusals renders the fixed text of the sentinel it unwraps to, such as
-// ErrNotOwned's for a staging temp another uid owns. A zero WriteError renders
-// "no cause", and any other cause with no errno "no operating system reason".
+// refusals renders that refusal's fixed reason (ownReason), such as "not
+// owned by the expected uid" for a staging temp another uid owns. A zero
+// WriteError renders "no cause", and any other cause with no errno "no
+// operating system reason".
 func (e *WriteError) Error() string {
 	msg := "filesafe: " + e.Phase.String()
 	cause := e.cause.unwrap()
 	if reason := osreason.Reason(cause); reason != "" {
 		return msg + ": " + reason
 	}
-	if sentinel := ownSentinel(cause); sentinel != nil {
-		return msg + ": " + strings.TrimPrefix(sentinel.Error(), "filesafe: ")
+	if reason := ownReason(cause); reason != "" {
+		return msg + ": " + reason
 	}
 	if cause == nil {
 		return msg + ": no cause"
@@ -471,23 +471,23 @@ func (e *WriteError) Error() string {
 	return msg + ": no operating system reason"
 }
 
-// ownSentinel is the fixed sentinel of a typed refusal of this package, and
-// nil for any other error: a *NameError, whose Class and Detail a caller can
+// ownReason is the fixed reason of a typed refusal of this package, and ""
+// for any other error: a *NameError, whose Class and Detail a caller can
 // set, and a *WriteError, whose cause can be anything.
-func ownSentinel(err error) error {
+func ownReason(err error) string {
 	switch err.(type) { //nolint:errorlint // the cause itself, never one it wraps, decides the rendered text
 	case *NotOwnedError:
-		return ErrNotOwned
+		return "not owned by the expected uid"
 	case *NotRegularError:
-		return ErrNotRegular
+		return "not a regular file"
 	case *NotDirectoryError:
-		return ErrNotDirectory
+		return "not a directory"
 	case *ModeNotStoredError:
-		return ErrModeNotStored
+		return "filesystem did not store the requested mode"
 	case *ModeTooOpenError:
-		return ErrModeTooOpen
+		return "wider access than a private file or directory allows"
 	}
-	return nil
+	return ""
 }
 
 // Format writes Error at every verb, for a copy too, as NameError's does.

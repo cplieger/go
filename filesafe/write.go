@@ -472,7 +472,7 @@ func (p *PendingFile) ReadFrom(r io.Reader) (int64, error) {
 		n, err = io.Copy(stagedWriter{p.File}, r)
 	} else {
 		n, err = p.File.ReadFrom(r)
-		if pe, isTemp := err.(*fs.PathError); isTemp && pe.Path == p.File.Name() { //nolint:errorlint // the fast path returns its own *fs.PathError unwrapped
+		if pe, isTemp := err.(*fs.PathError); isTemp && pe != nil && pe.Path == p.File.Name() { //nolint:errorlint // the fast path returns its own *fs.PathError unwrapped
 			err = ReduceOSError(err)
 		}
 	}
