@@ -82,11 +82,11 @@ func randomTempName() string {
 // createTempInRoot creates an exclusive temp in dir (relative to root),
 // retrying a name collision as os.CreateTemp does; a failure, an escaping dir
 // included, is a PhaseTempCreate WriteError naming dest. Under WithMode the
-// temp is created 0o600, its inherited access-control entries are dropped,
-// and it is proved owner-only before any data goes into it. Under
-// WithDataMode it is created and chmod'ed at the mode, which is not proved.
-// Without either it is created 0o666 like os.Create and never chmod'ed.
-func createTempInRoot(root *os.Root, dir, dest string, c *cfg) (*os.File, string, error) {
+// temp is created 0o600, its owner checked and owner-only access attempted
+// before any data goes into it (enforcePrivateTemp); staged is its reach then.
+// Under WithDataMode it is created and chmod'ed at the mode, which is not
+// proved. Without either it is created 0o666 like os.Create, never chmod'ed.
+func createTempInRoot(root *os.Root, dir, dest string, c *cfg) (f *os.File, name string, staged *Reach, err error) {
 	perm := os.FileMode(0o666)
 	switch {
 	case c.dataMode:
@@ -95,44 +95,53 @@ func createTempInRoot(root *os.Root, dir, dest string, c *cfg) (*os.File, string
 		perm = 0o600
 	}
 	for try := 0; ; try++ {
-		name := filepath.Join(dir, randomTempName())
-		f, err := root.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, perm)
+		name = filepath.Join(dir, randomTempName())
+		f, err = root.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, perm)
 		if err == nil {
-			if mErr := stageTempMode(f, dest, c); mErr != nil {
+			staged, err = stageTempMode(f, dest, c)
+			if err != nil {
 				f.Close()
 				_ = root.Remove(name)
-				return nil, "", &WriteError{Phase: PhaseTempCreate, name: new(dest), cause: holdCause(mErr)}
+				return nil, "", nil, &WriteError{Phase: PhaseTempCreate, name: new(dest), cause: holdCause(err)}
 			}
-			return f, name, nil
+			return f, name, staged, nil
 		}
 		if errors.Is(err, fs.ErrExist) && try < 10000 {
 			continue
 		}
-		return nil, "", &WriteError{Phase: PhaseTempCreate, name: new(dest), cause: holdCause(err)}
+		return nil, "", nil, &WriteError{Phase: PhaseTempCreate, name: new(dest), cause: holdCause(err)}
 	}
 }
 
 // stageTempMode sets a new temp's mode before any data goes into it, as
 // createTempInRoot describes.
-func stageTempMode(f *os.File, dest string, c *cfg) error {
+func stageTempMode(f *os.File, dest string, c *cfg) (*Reach, error) {
 	switch {
 	case c.dataMode:
 		_, err := setDataMode(f, c.mode)
-		return err
+		return nil, err
 	case c.modeSet:
 		return enforcePrivateTemp(f, dest)
 	}
-	return nil
+	return nil, nil
 }
 
-// setDataMode chmods f, which the caller just created, to mode and reports
-// whether the filesystem stored it; a mode not stored is no error, any other
-// failure is. EPERM counts as not stored: on an object the caller owns it is
-// OpenZFS aclmode=restricted refusing a chmod over an inherited list
-// (zfsprops(7)).
+// setDataMode is setMode on f, which the caller just created, where EPERM
+// counts as not stored too: on an object the caller owns it is OpenZFS
+// aclmode=restricted refusing a chmod over an inherited list (zfsprops(7)).
 func setDataMode(f *os.File, mode os.FileMode) (stored bool, err error) {
+	stored, err = setMode(f, mode)
+	if errors.Is(err, syscall.EPERM) {
+		return false, nil
+	}
+	return stored, err
+}
+
+// setMode chmods f to mode and reports whether the filesystem stored it; a
+// mode not stored is no error, any other failure is.
+func setMode(f *os.File, mode os.FileMode) (stored bool, err error) {
 	if _, err = enforceMode(f, mode); err != nil {
-		if _, notStored := errors.AsType[*ModeNotStoredError](err); notStored || errors.Is(err, syscall.EPERM) {
+		if _, notStored := errors.AsType[*ModeNotStoredError](err); notStored {
 			return false, nil
 		}
 		return false, err
@@ -278,6 +287,8 @@ func removeTempInRoot(root *os.Root, tmpName string, logger *slog.Logger) {
 type stagedTemp struct {
 	// file is the open temp file (see createTempInRoot for its mode).
 	file *os.File
+	// staged is the temp's reach after WithMode's staging setup.
+	staged *Reach
 	// name is the cleaned final name, relative to root.
 	name string
 	// dest is the destination path a failure reports (WriteError.Name) and a
@@ -326,7 +337,7 @@ func openTempForRoot(ctx context.Context, root *os.Root, name string, c *cfg) (s
 		dirSyncFailed = !durable
 	}
 	dest := destName(root, cleanName)
-	tmp, tmpName, err := createTempInRoot(root, dir, dest, c)
+	tmp, tmpName, staged, err := createTempInRoot(root, dir, dest, c)
 	if err != nil {
 		return stagedTemp{}, err
 	}
@@ -336,6 +347,7 @@ func openTempForRoot(ctx context.Context, root *os.Root, name string, c *cfg) (s
 		dest:          dest,
 		dir:           dir,
 		tmpName:       tmpName,
+		staged:        staged,
 		dirSyncFailed: dirSyncFailed,
 	}, nil
 }
@@ -377,6 +389,7 @@ func writeAtomicInRoot(ctx context.Context, root *os.Root, name string, c *cfg, 
 	if cErr != nil {
 		return Result{}, cErr
 	}
+	c.warnPrivateFile(reach)
 	return Result{Path: st.dest, Reach: reach, Durable: durable && !st.dirSyncFailed}, nil
 }
 

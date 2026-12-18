@@ -16,9 +16,9 @@ import (
 // Result reports the outcome of an atomic write that reached its final path.
 type Result struct {
 	// Reach is the published file's reach, as CheckDataFile reports it, read
-	// from the staged file before the rename. It is set only under
-	// WithDataMode, where nil means the owner alone can reach the file;
-	// without WithDataMode it is always nil.
+	// from the staged file before the rename. It is set only under WithMode
+	// or WithDataMode, where nil means the owner alone can reach the file;
+	// without either it is always nil.
 	Reach *Reach
 	// Path is the cleaned final path the data was written to. It is
 	// absolute for the package-level write functions; for the *InRoot
@@ -129,8 +129,8 @@ func deepestExistingDir(dir string) (base, rel string, err error) {
 
 // finalizeTempFile runs the temp-side barrier on a staged temp: check a
 // WithMaxBytes cap against the fstat size (so bytes staged outside the
-// streaming interfaces cannot publish), set WithMode's mode (proved) or
-// WithDataMode's (read back as the reach it returns) when given, fsync, then
+// streaming interfaces cannot publish), set WithMode's or WithDataMode's mode
+// (read back as the reach it returns) when given, fsync, then
 // closeTempBeforeRename. On an error it closes the file; the caller removes
 // the temp. dest is the destination every failure reports (WriteError.Name).
 func finalizeTempFile(ctx context.Context, tmp *os.File, dest string, c *cfg) (*Reach, error) {
@@ -168,26 +168,30 @@ func finalizeTempFile(ctx context.Context, tmp *os.File, dest string, c *cfg) (*
 	return reach, nil
 }
 
-// finalTempMode sets the staged temp's final mode: WithMode's, proved, or
-// WithDataMode's, read back as the reach it returns.
+// finalTempMode sets a mode option's final mode on the staged temp and reads
+// back the reach it leaves; a mode the filesystem did not store is
+// ReachUnproven, not an error.
 func finalTempMode(tmp *os.File, dest string, c *cfg) (*Reach, error) {
-	switch {
-	case c.dataMode:
-		stored, err := setDataMode(tmp, c.mode)
-		if err != nil {
-			return nil, &WriteError{Phase: PhaseTempChmod, name: new(dest), cause: holdCause(err)}
-		}
-		reach, err := stagedReach(tmp, stored)
-		if err != nil {
-			return nil, &NameError{name: new(dest), Detail: "stat the staged file for its reach", cause: holdCause(err)}
-		}
-		return reach, nil
-	case c.modeSet:
-		if _, err := enforceMode(tmp, c.mode); err != nil {
-			return nil, &WriteError{Phase: PhaseTempChmod, name: new(dest), cause: holdCause(err)}
-		}
+	if !c.modeSet {
+		return nil, nil
 	}
-	return nil, nil
+	stored, err := setDataMode(tmp, c.mode)
+	if err != nil {
+		return nil, &WriteError{Phase: PhaseTempChmod, name: new(dest), cause: holdCause(err)}
+	}
+	reach, err := stagedReach(tmp, stored)
+	if err != nil {
+		return nil, &NameError{name: new(dest), Detail: "stat the staged file for its reach", cause: holdCause(err)}
+	}
+	return reach, nil
+}
+
+// warnPrivateFile warns only for WithMode: the other write modes leave their
+// reach to the caller.
+func (c *cfg) warnPrivateFile(reach *Reach) {
+	if c.modeSet && !c.dataMode {
+		warnPrivate(c.logger, "file", reach)
+	}
 }
 
 // writeAtomic adapts an absolute-path write onto the root-confined engine:
@@ -345,6 +349,7 @@ type PendingFile struct {
 	name    string // final name, relative to root
 	dir     string // parent of name inside root, for the commit-side dir fsync
 	tmpName string // temp name, relative to root
+	staged  *Reach // the staging reach WithMode warned about
 	result  Result
 	limit   int64 // WithMaxBytes cap; <= 0 means uncapped
 	written int64 // bytes staged under the append-stream model; see BytesWritten
@@ -364,6 +369,7 @@ func newPendingFromRoot(ctx context.Context, root *os.Root, name string, ownRoot
 	if err != nil {
 		return nil, err
 	}
+	c.warnPrivateFile(st.staged)
 	return &PendingFile{
 		File:          st.file,
 		cfg:           c,
@@ -372,6 +378,7 @@ func newPendingFromRoot(ctx context.Context, root *os.Root, name string, ownRoot
 		name:          st.name,
 		dir:           st.dir,
 		tmpName:       st.tmpName,
+		staged:        st.staged,
 		limit:         c.maxBytes,
 		ownRoot:       ownRoot,
 		dirSyncFailed: st.dirSyncFailed,
@@ -518,6 +525,9 @@ func (p *PendingFile) commit(ctx context.Context) (Result, error) {
 	durable, cErr := commitTempInRoot(ctx, p.root, p.File, p.tmpName, p.name, p.dir, p.cfg)
 	if cErr != nil {
 		return Result{}, cErr
+	}
+	if !sameReach(reach, p.staged) {
+		p.cfg.warnPrivateFile(reach)
 	}
 	return Result{Path: p.path, Reach: reach, Durable: durable && !p.dirSyncFailed}, nil
 }

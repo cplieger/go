@@ -266,23 +266,32 @@ func TestEnsurePrivateDirRefusesPlantedOccupant(t *testing.T) {
 	}
 }
 
-// TestEnsurePrivateDirRefusesWideExistingMode pins that any group or
-// other bit on a pre-existing directory is refused AND the directory is
-// left exactly as found — chmod'ing another principal's directory into
-// compliance would take over their name.
-func TestEnsurePrivateDirRefusesWideExistingMode(t *testing.T) {
+// TestEnsurePrivateDirReportsWideExistingMode pins that any group or other
+// bit on a pre-existing directory is reported as the data check's reach,
+// never refused, and the directory is left exactly as found: a wide mode on
+// an owned directory can be deliberate.
+func TestEnsurePrivateDirReportsWideExistingMode(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []os.FileMode{0o770, 0o750, 0o710, 0o707, 0o701, 0o704} {
 		t.Run(mode.String(), func(t *testing.T) {
 			t.Parallel()
 			dir := filepath.Join(t.TempDir(), "state")
 			mkdirExact(t, dir, mode)
+			want, err := CheckDataDir(dir)
+			if err != nil || want == nil {
+				t.Fatalf("CheckDataDir(%#o) = (%v, %v), want a reach", mode, want, err)
+			}
+			logger, logged := captureWarn()
 
-			if _, err := EnsurePrivateDir(dir); !errors.Is(err, ErrModeTooOpen) {
-				t.Errorf("EnsurePrivateDir(pre-existing %#o) = %v, want ErrModeTooOpen", mode, err)
+			res, err := EnsurePrivateDir(dir, WithLogger(logger))
+			if err != nil || !sameReach(res.Reach, want) || res.Mode != mode || res.Repaired {
+				t.Errorf("EnsurePrivateDir(pre-existing %#o) = (%+v, %v), want Reach %v, the mode as found, unrepaired", mode, res, err, want)
+			}
+			if got := logged(); !strings.Contains(got, warnPrivateDir) || strings.Contains(got, dir) {
+				t.Errorf("logged %q, want the reach warning and no path", got)
 			}
 			if got := permOf(t, dir); got != mode {
-				t.Errorf("directory is now %#o, want it left at %#o: a refused directory must not be repaired", got, mode)
+				t.Errorf("directory is now %#o, want it left at %#o without WithRepairOwnedDir", got, mode)
 			}
 		})
 	}
@@ -314,8 +323,7 @@ func TestEnsurePrivateDirRefusesForeignOwner(t *testing.T) {
 // TestEnsurePrivateDirRepairsACreateTheFilesystemWidened pins the same
 // repair on every Unix: the hook stores 0770 between the mkdir and the open,
 // the mode a 0700 mkdir stores on ZFS with nfs4acl, so the created directory
-// must come back repaired, re-verified and logged. Serial: the hook is
-// package state.
+// must come back repaired and re-verified. Serial: the hook is package state.
 func TestEnsurePrivateDirRepairsACreateTheFilesystemWidened(t *testing.T) {
 	const widened os.FileMode = 0o770
 	privateDirCreatedHook = func(dir string) {
@@ -343,26 +351,46 @@ func TestEnsurePrivateDirRepairsACreateTheFilesystemWidened(t *testing.T) {
 	if onDisk := permOf(t, dir); onDisk != privateDirMode {
 		t.Errorf("directory is %#o on disk, want %#o: the widening survived the repair", onDisk, privateDirMode)
 	}
-	if got := h.CountLevelExact(slog.LevelWarn, msgPrivateDirRepaired); got != 1 {
-		t.Errorf("Warn %q count = %d, want 1: a filesystem that ignores mode requests is operator-visible news",
-			msgPrivateDirRepaired, got)
+	assertOnlyReachWarn(t, h, warnPrivateDir, pd.Reach)
+}
+
+// TestEnsurePrivateDirWarnsOnlyItsReach pins that a create logs no warning
+// of its own beside its reach's.
+func TestEnsurePrivateDirWarnsOnlyItsReach(t *testing.T) {
+	t.Parallel()
+	h := &captureHandler{}
+	res, err := EnsurePrivateDir(filepath.Join(t.TempDir(), "state"), WithLogger(slog.New(h)))
+	if err != nil {
+		t.Fatalf("EnsurePrivateDir = %v, want nil", err)
+	}
+	assertOnlyReachWarn(t, h, warnPrivateDir, res.Reach)
+}
+
+// A chmod of a directory the call created that fails for a reason other than
+// EPERM fails the call. Serial: enforceMode is package state.
+func TestEnsurePrivateDir_AFailedCreateChmodFails(t *testing.T) {
+	stubChmodErrno(t, syscall.EIO)
+	if _, err := EnsurePrivateDir(filepath.Join(t.TempDir(), "keys")); !errors.Is(err, syscall.EIO) {
+		t.Errorf("EnsurePrivateDir(chmod EIO) = %v, want EIO", err)
 	}
 }
 
-// TestEnsurePrivateDirDoesNotWarnWithoutARepair pins that the Warn must
-// not fire on a filesystem that honoured the mode request.
-func TestEnsurePrivateDirDoesNotWarnWithoutARepair(t *testing.T) {
-	t.Parallel()
-	parent := t.TempDir()
-	if !mkdirStoresRequestedMode(t, parent) {
-		t.Skip("this filesystem widens a 0700 mkdir, so every create here is a repair")
+// A repair of a found directory that the filesystem refuses fails the call:
+// EPERM counts as a mode not stored only on an object the call created.
+// Serial: enforceMode is package state.
+func TestEnsurePrivateDir_ARefusedRepairFails(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "found")
+	mkdirExact(t, dir, 0o750)
+	orig := enforceMode
+	t.Cleanup(func() { enforceMode = orig })
+	enforceMode = func(f *os.File, _ os.FileMode) (os.FileMode, error) {
+		return 0, &fs.PathError{Op: "chmod", Path: f.Name(), Err: syscall.EPERM}
 	}
-	h := &captureHandler{}
-	if _, err := EnsurePrivateDir(filepath.Join(parent, "state"), WithLogger(slog.New(h))); err != nil {
-		t.Fatalf("EnsurePrivateDir = %v, want nil", err)
+	if _, err := EnsurePrivateDir(dir, WithRepairOwnedDir(true)); !errors.Is(err, syscall.EPERM) {
+		t.Errorf("EnsurePrivateDir(found 0750, repair refused) = %v, want EPERM", err)
 	}
-	if got := h.CountLevelExact(slog.LevelWarn, msgPrivateDirRepaired); got != 0 {
-		t.Errorf("Warn %q count = %d, want 0", msgPrivateDirRepaired, got)
+	if got := permOf(t, dir); got != 0o750 {
+		t.Errorf("mode = %#o, want 0750 unchanged", got)
 	}
 }
 
@@ -431,8 +459,8 @@ func TestEnsurePrivateDirLoopsForAMultiLevelPath(t *testing.T) {
 
 // TestEnsurePrivateDir_RepairOwnedDirAdoptsTheAppsOwnPastOutput pins the
 // upgrade case: an app whose earlier release created a 0700 dir that
-// stored 0770 meets its OWN directory on the next run, and the default
-// rule would refuse it.
+// stored 0770 meets its OWN directory on the next run, which the default
+// leaves as it is.
 func TestEnsurePrivateDir_RepairOwnedDirAdoptsTheAppsOwnPastOutput(t *testing.T) {
 	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "legacy")
@@ -456,19 +484,19 @@ func TestEnsurePrivateDir_RepairOwnedDirAdoptsTheAppsOwnPastOutput(t *testing.T)
 	}
 }
 
-// TestEnsurePrivateDir_RefusesAnOwnedWideDirWithoutTheOption pins that
-// the default is unchanged: the option must not silently narrow a
-// directory somebody widened on purpose.
-func TestEnsurePrivateDir_RefusesAnOwnedWideDirWithoutTheOption(t *testing.T) {
+// TestEnsurePrivateDir_LeavesAnOwnedWideDirWithoutTheOption pins that the
+// default never narrows a directory somebody widened on purpose.
+func TestEnsurePrivateDir_LeavesAnOwnedWideDirWithoutTheOption(t *testing.T) {
 	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "shared")
 	mkdirExact(t, dir, 0o750)
 
-	if _, err := EnsurePrivateDir(dir); !errors.Is(err, ErrModeTooOpen) {
-		t.Fatalf("err = %v, want ErrModeTooOpen: the default must still refuse", err)
+	res, err := EnsurePrivateDir(dir, WithLogger(slog.New(slog.DiscardHandler)))
+	if err != nil || res.Reach == nil || res.Repaired {
+		t.Fatalf("EnsurePrivateDir = (%+v, %v), want a reach, unrepaired", res, err)
 	}
 	if got := permOf(t, dir); got != 0o750 {
-		t.Errorf("mode changed to %#o; a refusal must not mutate the directory", got)
+		t.Errorf("mode changed to %#o without WithRepairOwnedDir", got)
 	}
 }
 
@@ -653,7 +681,7 @@ func TestNotDirectoryError_CarriesTheModeEachProducerRead(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer func() { _ = f.Close() }()
-		_, err = statOwnedDir(f, "f")
+		_, err = statOwnedDir(f, "f", uidOf(os.Geteuid()))
 		assertNotDirectory(t, err, "f", 0)
 	})
 	t.Run("occupantRefusal of a socket", func(t *testing.T) {
@@ -677,7 +705,7 @@ func TestNotOwnedError_UndeterminedOwnerIsMinusOne(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = ownerErr(sysless{fi}, "d")
+	err = ownerErr(sysless{fi}, "d", uidOf(os.Geteuid()))
 	if !errors.Is(err, ErrNotOwned) {
 		t.Errorf("ownerErr = %v, want it to match ErrNotOwned", err)
 	}
@@ -688,7 +716,7 @@ func TestNotOwnedError_UndeterminedOwnerIsMinusOne(t *testing.T) {
 	if no.Name() != "d" || no.Owner != -1 || no.EUID != uidOf(os.Geteuid()) {
 		t.Errorf("NotOwnedError = %+v, want {Name: d, Owner: -1, EUID: %d}", *no, uidOf(os.Geteuid()))
 	}
-	if want := "filesafe: not owned by the effective uid: ownership could not be determined"; err.Error() != want {
+	if want := "filesafe: not owned by the expected uid: ownership could not be determined"; err.Error() != want {
 		t.Errorf("message = %q, want %q", err.Error(), want)
 	}
 }
@@ -709,7 +737,7 @@ func TestNotOwnedError_AUidPastInt32StaysPositive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = ownerErr(ownedBy{fi, 1 << 31}, "d")
+	err = ownerErr(ownedBy{fi, 1 << 31}, "d", uidOf(os.Geteuid()))
 	no, ok := errors.AsType[*NotOwnedError](err)
 	if !ok {
 		t.Fatalf("ownerErr = %v, want a *NotOwnedError", err)
@@ -717,7 +745,7 @@ func TestNotOwnedError_AUidPastInt32StaysPositive(t *testing.T) {
 	if no.Owner != 1<<31 || no.EUID < 0 {
 		t.Errorf("NotOwnedError = %+v, want Owner 2147483648 and a non-negative EUID", *no)
 	}
-	if want := "filesafe: not owned by the effective uid: owned by uid 2147483648, want the effective uid "; !strings.HasPrefix(err.Error(), want) {
+	if want := "filesafe: not owned by the expected uid: owned by uid 2147483648, want the effective uid "; !strings.HasPrefix(err.Error(), want) {
 		t.Errorf("message = %q, want it to start %q", err.Error(), want)
 	}
 }

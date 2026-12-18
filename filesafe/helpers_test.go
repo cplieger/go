@@ -301,3 +301,64 @@ func writeAndCommit(ctx context.Context, pf *PendingFile, data []byte) (Result, 
 	}
 	return pf.Commit(ctx)
 }
+
+// captureDefault swaps slog.Default for a capturing logger until the test
+// ends. A test calling it must not be parallel: slog.Default is process
+// state.
+func captureDefault(t *testing.T) *captureHandler {
+	t.Helper()
+	h := &captureHandler{}
+	old := slog.Default()
+	slog.SetDefault(slog.New(h))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	return h
+}
+
+// Warning messages of the owner-only forms.
+const (
+	warnPrivateDir  = "filesafe: private directory is not shown owner-only"
+	warnPrivateFile = "filesafe: private file is not shown owner-only"
+)
+
+// assertOnlyReachWarn is assertWarnedReach for a call whose reach warning is
+// its only warning.
+func assertOnlyReachWarn(t *testing.T, h *captureHandler, msg string, want *Reach) {
+	t.Helper()
+	assertWarnedReach(t, h, msg, want)
+	n := 0
+	if want != nil {
+		n = 1
+	}
+	if got := h.CountLevel(slog.LevelWarn); got != n {
+		t.Errorf("%d warnings, want %d: the reach warning is the call's only one", got, n)
+	}
+}
+
+// assertWarnedReach requires h to hold exactly one Warn of message msg whose
+// only attribute is reach, rendering want, or none when want is nil.
+func assertWarnedReach(t *testing.T, h *captureHandler, msg string, want *Reach) {
+	t.Helper()
+	var got []slog.Record
+	for _, r := range h.Records() {
+		if r.Level == slog.LevelWarn && r.Message == msg {
+			got = append(got, r)
+		}
+	}
+	if want == nil {
+		if len(got) != 0 {
+			t.Errorf("%d warnings %q, want none", len(got), msg)
+		}
+		return
+	}
+	if len(got) != 1 {
+		t.Fatalf("%d warnings %q, want one", len(got), msg)
+	}
+	var attrs []string
+	got[0].Attrs(func(a slog.Attr) bool {
+		attrs = append(attrs, a.Key+"="+a.Value.String())
+		return true
+	})
+	if w := "reach=" + want.String(); len(attrs) != 1 || attrs[0] != w {
+		t.Errorf("warning attributes = %q, want [%q]", attrs, w)
+	}
+}

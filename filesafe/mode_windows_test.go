@@ -197,6 +197,12 @@ func TestModeOptionsRefuse(t *testing.T) {
 				t.Errorf("%s(..\\x) = (%v, %v), want (nil, ErrUnsafePath) before the platform refusal", name, reach, err)
 			}
 		}
+		if res, err := EnsurePrivateDirInRoot(root, "keys"); !errors.Is(err, ErrModeUnsupported) || res != (PrivateDirResult{}) {
+			t.Errorf("EnsurePrivateDirInRoot(keys) = (%+v, %v), want ErrModeUnsupported", res, err)
+		}
+		if _, err := os.Lstat(filepath.Join(dir, "keys")); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("Lstat(keys) = %v, want nothing created", err)
+		}
 		if err := CheckPrivateDirInRoot(root, ".."); !errors.Is(err, ErrUnsafePath) {
 			t.Errorf("CheckPrivateDirInRoot(..) = %v, want ErrUnsafePath before the platform refusal", err)
 		}

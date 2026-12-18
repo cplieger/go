@@ -53,7 +53,7 @@ func ensureDataDirInRoot(root *os.Root, clean string) (*Reach, error) {
 
 func dataDirInRoot(root *os.Root, clean string, ensure bool) (*Reach, error) {
 	var reach *Reach
-	err := judgeRootedDir(root, clean, ensure, func(f *os.File, created bool) (err error) {
+	err := judgeRootedDir(root, clean, ensure, uidOf(os.Geteuid()), func(f *os.File, created bool) (err error) {
 		reach, err = dataDirReach(f, clean, created)
 		return err
 	})
@@ -67,7 +67,7 @@ func dataDirInRoot(root *os.Root, clean string, ensure bool) (*Reach, error) {
 // call created gets 0700 set again, since the filesystem may have widened the
 // mkdir's mode, but keeps its inherited access-control entries.
 func dataDirReach(f *os.File, dir string, created bool) (*Reach, error) {
-	fi, err := statOwnedDir(f, dir)
+	fi, err := statOwnedDir(f, dir, uidOf(os.Geteuid()))
 	if err != nil {
 		return nil, err
 	}
@@ -98,7 +98,7 @@ func checkDataFileHandle(f *os.File, fi os.FileInfo, name string) (*Reach, error
 	if !fi.Mode().IsRegular() {
 		return nil, notRegular(name, fi.Mode())
 	}
-	if err := ownerErr(fi, name); err != nil {
+	if err := ownerErr(fi, name, uidOf(os.Geteuid())); err != nil {
 		return nil, err
 	}
 	return dataReach(f, fi, ReachFile, true), nil

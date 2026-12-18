@@ -10,11 +10,24 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/cplieger/go/filesafe/internal/osreason"
 )
 
 // canaryErr is the path-bearing shape an operating-system failure inside a
 // root takes, naming secretPath.
 var canaryErr = &fs.PathError{Op: "sync", Path: secretPath, Err: syscall.EIO}
+
+// removeReason is the reason a removal of path in a sealed directory fails
+// with here: EACCES on most filesystems, EPERM on OpenZFS with an NFSv4 list.
+func removeReason(t *testing.T, path string) string {
+	t.Helper()
+	err := os.Remove(path)
+	if err == nil {
+		t.Fatalf("Remove(%s) = nil, want the sealed directory to refuse it", path)
+	}
+	return osreason.Reason(err)
+}
 
 // commitPending commits p, failing t when it could not be created or
 // committed.
@@ -135,35 +148,6 @@ func TestLogPathFree_CreatedDirParentSyncWarn(t *testing.T) {
 	}
 }
 
-// EnsurePrivateDir takes only an absolute path, so its repair Warns carry no
-// path at all. Serial: privateDirCreatedHook is package state.
-func TestLogPathFree_PrivateDirRepairWarns(t *testing.T) {
-	t.Run("created", func(t *testing.T) {
-		privateDirCreatedHook = func(dir string) {
-			if err := os.Chmod(dir, 0o770); err != nil {
-				t.Errorf("widen %s: %v", dir, err)
-			}
-		}
-		t.Cleanup(func() { privateDirCreatedHook = nil })
-		h := &captureHandler{}
-		dir := filepath.Join(canaryDir(t), "priv")
-		if _, err := EnsurePrivateDir(dir, WithLogger(slog.New(h))); err != nil {
-			t.Fatalf("EnsurePrivateDir = %v, want nil", err)
-		}
-		assertLogLine(t, h, slog.LevelWarn, msgPrivateDirRepaired, "stored=-rwxrwx---")
-	})
-	t.Run("pre_existing", func(t *testing.T) {
-		h := &captureHandler{}
-		dir := filepath.Join(canaryDir(t), "priv")
-		mkdirExact(t, dir, 0o750)
-		if _, err := EnsurePrivateDir(dir, WithRepairOwnedDir(true), WithLogger(slog.New(h))); err != nil {
-			t.Fatalf("EnsurePrivateDir = %v, want nil", err)
-		}
-		assertLogLine(t, h, slog.LevelWarn, "filesafe: pre-existing directory was not private; repaired",
-			"found=-rwxr-x---")
-	})
-}
-
 // sealDir sets dir's mode for the test and restores 0700 at cleanup, so
 // t.TempDir can remove what it holds.
 func sealDir(t *testing.T, dir string, mode os.FileMode) {
@@ -220,7 +204,7 @@ func TestLogPathFree_SweepDebugLines(t *testing.T) {
 			writeAgedTemp(t, dir, temp)
 			sealDir(t, dir, 0o500)
 			h := sweep(t, form.inRoot, dir)
-			assertLogLine(t, h, slog.LevelDebug, form.prefix+"remove failed", temp, `reason="permission denied"`)
+			assertLogLine(t, h, slog.LevelDebug, form.prefix+"remove failed", temp, `reason="`+removeReason(t, filepath.Join(dir, temp))+`"`)
 		})
 		t.Run(form.name+"_unreadable", func(t *testing.T) {
 			dir := canaryDir(t)

@@ -6,9 +6,9 @@
 // library. A nil error from a write means the data reached its final path.
 //
 // A write without [WithMode] creates the file like [os.Create] and never
-// chmods it. WithMode and the key checks ([CheckPrivateFile],
-// [CheckPrivateDir]) refuse any access beyond the owner's; [WithDataMode] and
-// the data checks ([CheckDataDir], [CheckDataFile]) refuse only a redirect and
-// report reach as a [Reach]. [Trust.CheckCustody] runs on Linux.
+// chmods it. WithMode and [EnsurePrivateDir] create owner-only where the
+// filesystem allows; [WithDataMode] keeps what a file inherits. Every check
+// and create form ([CheckDataDir], [CheckDataFile]) refuses only a redirect
+// and reports reach as a [Reach]. [Trust.CheckCustody] runs on Linux.
 // https://github.com/cplieger/go/tree/main/filesafe documents every guarantee.
 package filesafe

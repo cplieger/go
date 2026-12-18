@@ -5,6 +5,7 @@ package filesafe
 import (
 	"errors"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,8 +13,8 @@ import (
 	"testing"
 )
 
-// rootedDirForms are the three rooted directory forms, which resolve names
-// and refuse alike.
+// rootedDirForms are the rooted directory forms, which resolve names and
+// refuse alike.
 var rootedDirForms = []struct {
 	name   string
 	ensure bool
@@ -26,6 +27,10 @@ var rootedDirForms = []struct {
 	}},
 	{"EnsureDataDirInRoot", true, func(root *os.Root, name string) error {
 		_, err := EnsureDataDirInRoot(root, name)
+		return err
+	}},
+	{"EnsurePrivateDirInRoot", true, func(root *os.Root, name string) error {
+		_, err := EnsurePrivateDirInRoot(root, name, WithLogger(slog.New(slog.DiscardHandler)))
 		return err
 	}},
 }

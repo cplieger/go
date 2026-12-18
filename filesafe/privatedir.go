@@ -2,29 +2,32 @@ package filesafe
 
 import (
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 )
 
-// PrivateDirResult reports the outcome of one EnsurePrivateDir call, and only
-// beside a nil error: a non-nil error means no verdict, not "nothing
-// happened", since the mkdir may have succeeded before a later step refused
-// the result. Treat a failure as fatal, except ErrParentNotSynced: the
-// directory was left in place, and a retry finds it and syncs again.
+// PrivateDirResult reports the outcome of one EnsurePrivateDir or
+// EnsurePrivateDirInRoot call, and only beside a nil error: a non-nil error
+// means no verdict, not "nothing happened", since the mkdir may have succeeded
+// before a later step failed. Treat a failure as fatal, except
+// ErrParentNotSynced: the directory was left in place, and a retry finds it
+// and syncs again.
 type PrivateDirResult struct {
-	// Mode is the mode the filesystem actually stored, read back from the
-	// open handle (permission bits plus setuid/setgid/sticky). Always 0700
-	// when the error is nil, except on the pre-existing-and-already-private
-	// path, where it is what was found.
+	// Reach reports who besides the directory's owner can reach it, as
+	// CheckDataDir does: nil for the owner alone. The call also logs it as a
+	// warning (WithLogger).
+	Reach *Reach
+	// Mode is the mode read back from the open handle (permission bits plus
+	// setuid, setgid and sticky): 0700 for a directory this call created
+	// unless the filesystem did not store it, which Reach then reports.
 	Mode os.FileMode
-	// Created reports whether THIS call created the directory, one no other
-	// writer has ever held a name to, so a widened mode is always repaired.
+	// Created reports whether THIS call created the directory.
 	Created bool
-	// Repaired reports whether this call made the directory private: a
-	// Created directory whose stored mode was not what was asked or that
-	// inherited access-control entries (both always repaired, the entries
-	// dropped), or, under WithRepairOwnedDir, a pre-existing owned directory
-	// whose mode granted group or other access.
+	// Repaired reports whether this call changed the directory: the mode of
+	// one it created that the filesystem had widened, the access-control
+	// entries one it created inherited, or, under WithRepairOwnedDir, the mode
+	// of a pre-existing directory that granted group or other access.
 	Repaired bool
 }
 
@@ -56,9 +59,9 @@ func EnforceMode(f *os.File, want os.FileMode) (os.FileMode, error) {
 	return stored, nil
 }
 
-// enforceMode is EnforceMode for the write path, EnsureDataDir and
-// EnsurePrivateDir's create. It is a package var so tests can stand in for a
-// filesystem that refuses a mode.
+// enforceMode is EnforceMode for the write path and the directory forms. It
+// is a package var so tests can stand in for a filesystem that refuses a
+// mode.
 var enforceMode = EnforceMode
 
 // chmodBits reduces a mode to the bits chmod(2) can set, dropping the type
@@ -84,55 +87,84 @@ func octalMode(m os.FileMode) string {
 	return fmt.Sprintf("%#o", o)
 }
 
-// EnsurePrivateDir creates the one absolute directory level dir at 0700 if
-// absent, proves it private from an open handle as CheckPrivateDir does, then
-// fsyncs dir's parent (docs/file-modes.md). A directory it created has its
-// inherited access-control entries dropped; a grant on one it found is
-// refused, never removed. Refusals are CheckPrivateDir's, ErrModeTooOpen
-// unless WithRepairOwnedDir repairs the mode, ErrModeNotStored,
-// fs.ErrPermission for an unreadable parent, and ErrParentNotSynced, the one
-// worth a retry. On Windows a valid dir returns ErrModeUnsupported.
+// EnsurePrivateDir creates the one absolute directory level dir if absent,
+// owner-only (0700, inherited access-control entries dropped where the
+// filesystem allows), proves it is a directory, not a symlink, owned by the
+// effective uid, fsyncs its parent, and reports its reach as CheckDataDir
+// does, logging one path-free warning when it is not nil. A found directory
+// is judged, not changed, unless WithRepairOwnedDir narrows its mode. Refusals
+// are CheckDataDir's, ErrInvalidArgument for WithOwner, fs.ErrPermission for
+// an unreadable parent, and ErrParentNotSynced, the one worth a retry.
 func EnsurePrivateDir(dir string, opts ...PrivateDirOption) (PrivateDirResult, error) {
 	c := buildPrivateDirCfg(opts)
 	clean, err := validateAbsClean(dir)
 	if err != nil {
 		return PrivateDirResult{}, err
 	}
+	if c.owner != nil {
+		return PrivateDirResult{}, fmt.Errorf("%w: WithOwner applies to EnsurePrivateDirInRoot only", ErrInvalidArgument)
+	}
 	res, err := ensurePrivateDir(clean, c)
 	return res, nameOSErr(clean, "ensure the private directory", err)
 }
 
-// CheckPrivateDir proves from an open handle that the absolute dir is a
-// directory, not a symlink, owned by the effective uid, with no group or other
-// mode bit and no access-control entry granting another principal more than
-// the metadata reads, creating, changing and syncing nothing. A missing dir
-// matches fs.ErrNotExist, an unsearchable parent fs.ErrPermission. Refusals
-// (errors.Is): ErrEmptyPath, ErrUnsafePath, ErrSymlinkTarget,
-// ErrNotDirectory, ErrNotOwned and ErrModeTooOpen, an unreadable list
-// included. On Windows a valid dir returns ErrModeUnsupported.
-func CheckPrivateDir(dir string) error {
-	clean, err := validateAbsClean(dir)
-	if err != nil {
-		return err
-	}
-	return nameOSErr(clean, "check the private directory", checkPrivateDir(clean))
-}
-
-// CheckPrivateDirInRoot is CheckPrivateDir for name inside root, where "."
-// checks root's own directory as it is now. A symlink at name is refused, an
-// in-root symlinked ancestor resolves, and a name whose identity changes
-// during the check is ErrRaced. A relative, NUL-free name that stays inside
-// root is required (ErrEmptyPath, ErrUnsafePath) and a nil root returns
-// ErrUnsafePath.
-func CheckPrivateDirInRoot(root *os.Root, name string) error {
+// EnsurePrivateDirInRoot is EnsurePrivateDir for name inside root: it creates
+// the leaf, opens it and fsyncs the parent, found or created, through one
+// handle on name's resolved parent, as EnsureDataDirInRoot does. "." judges
+// root's own directory with no create, chmod or sync. Under WithOwner the
+// directory it creates is given that owner, and one it finds must already
+// have it. Names and arguments are CheckDataDirInRoot's.
+func EnsurePrivateDirInRoot(root *os.Root, name string, opts ...PrivateDirOption) (PrivateDirResult, error) {
 	if root == nil {
-		return fmt.Errorf("%w: nil root", ErrUnsafePath)
+		return PrivateDirResult{}, fmt.Errorf("%w: nil root", ErrUnsafePath)
 	}
+	c := buildPrivateDirCfg(opts)
 	clean, err := validateRootDirName(name)
 	if err != nil {
+		return PrivateDirResult{}, err
+	}
+	if oerr := c.withOwnerErr(clean); oerr != nil {
+		return PrivateDirResult{}, oerr
+	}
+	res, err := ensurePrivateDirInRoot(root, clean, c)
+	return res, nameOSErr(clean, "ensure the private directory", err)
+}
+
+// CheckPrivateDir judges dir as CheckDataDir does, refusing what it refuses.
+// When dir is reachable by others it logs one path-free warning through
+// slog.Default() and returns nil.
+//
+// Deprecated: use CheckDataDir, which returns the reach. CheckPrivateDir no
+// longer refuses a directory for its reach and goes at the next major version.
+func CheckPrivateDir(dir string) error {
+	reach, err := CheckDataDir(dir)
+	if err != nil {
 		return err
 	}
-	return nameOSErr(clean, "check the private directory", checkPrivateDirInRoot(root, clean))
+	warnPrivate(slog.Default(), "directory", reach)
+	return nil
+}
+
+// CheckPrivateDirInRoot is CheckPrivateDir for name inside root, judged as
+// CheckDataDirInRoot does.
+//
+// Deprecated: use CheckDataDirInRoot, which returns the reach.
+// CheckPrivateDirInRoot no longer refuses a directory for its reach and goes
+// at the next major version.
+func CheckPrivateDirInRoot(root *os.Root, name string) error {
+	reach, err := CheckDataDirInRoot(root, name)
+	if err != nil {
+		return err
+	}
+	warnPrivate(slog.Default(), "directory", reach)
+	return nil
+}
+
+// warnPrivate's warning names no path: reach, rendered, is its one attribute.
+func warnPrivate(l *slog.Logger, what string, reach *Reach) {
+	if reach != nil {
+		l.Warn("filesafe: private "+what+" is not shown owner-only", "reach", reach.String())
+	}
 }
 
 // CheckDataDir proves from an open handle that the absolute dir is a
@@ -170,9 +202,11 @@ func EnsureDataDir(dir string) (*Reach, error) {
 }
 
 // CheckDataDirInRoot is CheckDataDir for name inside root, where "." judges
-// root's own directory as it is now. Names resolve as in
-// CheckPrivateDirInRoot, its arguments are refused as there, and errors name
-// name, relative to root.
+// root's own directory as it is now. A symlink at name is refused, an in-root
+// symlinked ancestor resolves, and a name whose identity changes during the
+// check is ErrRaced. A relative, NUL-free name that stays inside root is
+// required (ErrEmptyPath, ErrUnsafePath), a nil root returns ErrUnsafePath,
+// and errors name name, relative to root.
 func CheckDataDirInRoot(root *os.Root, name string) (*Reach, error) {
 	if root == nil {
 		return nil, fmt.Errorf("%w: nil root", ErrUnsafePath)

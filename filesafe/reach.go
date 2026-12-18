@@ -20,6 +20,13 @@ type Reach struct {
 	Principals PrincipalClass
 }
 
+func sameReach(a, b *Reach) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
 // String renders the kind and the classes in words, for a warning.
 func (r Reach) String() string {
 	if r.Kind == ReachUnproven {

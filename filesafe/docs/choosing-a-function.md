@@ -17,11 +17,10 @@ This page maps each job to the filesafe call that does it and lists every option
 | Remove a file in such a tree | `RemoveFileInRoot` |
 | Act twice on one name and know it is the same file both times | `OpenParentInRoot` |
 | Set a mode and prove the filesystem stored it (not on Windows) | `EnforceMode` |
-| Create a directory only your user can enter (not on Windows) | `EnsurePrivateDir` |
-| Prove a directory is private without creating it (not on Windows) | `CheckPrivateDir` |
-| Re-check a directory you hold open as an `os.Root` (not on Windows) | `CheckPrivateDirInRoot` |
-| Prove a key file you opened is owner-only, by mode and access-control list (not on Windows) | `CheckPrivateFile` |
-| Check a data directory and report who else can reach it, never refusing for that (not on Windows) | `CheckDataDir` |
+| Create a directory only your user can enter, and report who else can reach it (not on Windows) | `EnsurePrivateDir` |
+| Do that inside an `os.Root` you hold, or for another user (not on Windows) | `EnsurePrivateDirInRoot` with `WithOwner` |
+| Check a key file you opened and report who else can reach it, by mode and access-control list (not on Windows) | `CheckDataFile` |
+| Check a key or data directory and report who else can reach it, never refusing for that (not on Windows) | `CheckDataDir` |
 | Create a data directory if absent and report its reach (not on Windows) | `EnsureDataDir` |
 | Check or create a data directory inside an `os.Root` you hold and report its reach (not on Windows) | `CheckDataDirInRoot`, `EnsureDataDirInRoot` |
 | Check a data file you opened and report its reach (not on Windows) | `CheckDataFile` |
@@ -91,17 +90,18 @@ No filesafe message holds the path, the root-relative name or the path component
 
 ## Options
 
-Writes and probes take `WriteOption` values, sweeps take `SweepOption` values and `EnsurePrivateDir` takes `PrivateDirOption` values. `SyncDir` and `SyncDirInRoot` take `SyncDirOption`, which is `Option`. `WithLogger` is an `Option`, so every one of these calls accepts it, and it is the only option the two `SyncDir` forms take. An option passed to a call it does not configure does not compile. A probe does what a write does, so give it the options of the write it stands in for.
+Writes and probes take `WriteOption` values, sweeps take `SweepOption` values and `EnsurePrivateDir` and `EnsurePrivateDirInRoot` take `PrivateDirOption` values. `SyncDir` and `SyncDirInRoot` take `SyncDirOption`, which is `Option`. `WithLogger` is an `Option`, so every one of these calls accepts it, and it is the only option the two `SyncDir` forms take. An option passed to a call it does not configure does not compile. A probe does what a write does, so give it the options of the write it stands in for.
 
 | Option | Applies to | Effect |
 | --- | --- | --- |
-| `WithMode(mode)` | writes, probes | Stages the file owner-only, with its inherited access-control entries dropped, and proves the final file holds `mode`, or fails with `ErrModeNotStored`. The last call wins. A zero `mode` fails with `ErrInvalidArgument` on every platform. On Windows a nonzero `mode` fails with `ErrModeUnsupported` |
+| `WithMode(mode)` | writes, probes | Stages the file owner-only where the filesystem allows, with its inherited access-control entries dropped, sets `mode` on the final file, reports its reach in `Result.Reach` and logs a reach that is not nil as one warning. The last call wins. A zero `mode` fails with `ErrInvalidArgument` on every platform. On Windows a nonzero `mode` fails with `ErrModeUnsupported` |
 | `WithDataMode(mode)` | writes, probes | Creates the staging file at `mode`, keeps the access-control entries it inherits, sets `mode` again before the rename and reports the published file's reach in `Result.Reach`. A mode the filesystem did not store is not an error; the reach then says `ReachUnproven`. It and `WithMode` replace each other; the last call wins. A zero `mode` fails with `ErrInvalidArgument` on every platform. On Windows a nonzero `mode` fails with `ErrModeUnsupported` |
 | `WithMkdirMode(mode)` | writes, probes | Creates missing parent directories at `mode`, proven on each, and syncs each one's parent. Without it or `WithMkdirAll(true)` a missing parent is an error. A zero `mode` fails with `ErrInvalidArgument` on every platform. On Windows a nonzero `mode` fails with `ErrModeUnsupported` |
 | `WithMkdirAll(create)` | writes, probes | `true` creates missing parent directories as `os.MkdirAll` does, at 0777 through the umask, and syncs each one's parent where the platform syncs directories. It sets and checks no mode, so it works on Windows too. `false` creates nothing. It and `WithMkdirMode` replace each other; the last call wins |
 | `WithMaxBytes(n)` | writes, probes | Caps staged content at `n` bytes, checked while staging and before the rename. Over-cap writes match `ErrFileTooLarge`. `n <= 0` means no cap. A probe stages one byte, so no cap refuses it |
 | `WithLogger(l)` | every call that takes options | The `*slog.Logger` for diagnostics. A nil logger, like none, uses `slog.Default()` |
 | `WithRecursive(recursive)` | stale-temp sweeps | `true` descends into subdirectories. The default sweeps one directory |
-| `WithRepairOwnedDir(repair)` | `EnsurePrivateDir` | `true` repairs a too-open pre-existing directory the effective user owns, instead of refusing it |
+| `WithRepairOwnedDir(repair)` | `EnsurePrivateDir`, `EnsurePrivateDirInRoot` | `true` narrows a pre-existing directory the expected user owns to 0700 when it grants group or other access, and reports the reach that remains |
+| `WithOwner(owner)` | `EnsurePrivateDirInRoot` | Creates a direct child of the root for `owner`'s uid and gid, and requires a found one to have that uid. Anywhere else, or with an id out of range, it is `ErrInvalidArgument` |
 
 Without `WithMode`, the file is created like `os.Create`, at 0666 through the umask and inherited ACLs, and its mode is never checked. [File modes and private directories](file-modes.md) explains when to pass it. On Windows the file takes the ACL it inherits from its directory.

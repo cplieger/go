@@ -2,24 +2,24 @@ package filesafe
 
 import (
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 )
 
-// CheckPrivateFile proves from the open handle f that it is a regular file the
-// effective uid owns, holding no mode bit beyond 0600 (no execute, setuid,
-// setgid or sticky bit) and no access-control entry granting another principal
-// more than the metadata reads: the verdict for a key file. A list that cannot
-// be read or decoded is refused too, an O_PATH handle's included, so f must be
-// open for reading or writing. Refusals (errors.Is): ErrUnsafePath for a nil f,
-// ErrNotRegular, ErrNotOwned and ErrModeTooOpen. On Windows it returns
-// ErrModeUnsupported.
+// CheckPrivateFile judges the file f is open on as CheckDataFile does,
+// refusing what it refuses. When the file is reachable by others it logs one
+// path-free warning through slog.Default() and returns nil.
+//
+// Deprecated: use CheckDataFile, which returns the reach. CheckPrivateFile no
+// longer refuses a key file for its reach and goes at the next major version.
 func CheckPrivateFile(f *os.File) error {
-	if f == nil {
-		return fmt.Errorf("%w: nil file", ErrUnsafePath)
+	reach, err := CheckDataFile(f)
+	if err != nil {
+		return err
 	}
-	name := filepath.Clean(f.Name())
-	return nameOSErr(name, "check the private file", checkPrivateFile(f, name))
+	warnPrivate(slog.Default(), "file", reach)
+	return nil
 }
 
 // ReachOf reports who besides its owner can reach the regular file or

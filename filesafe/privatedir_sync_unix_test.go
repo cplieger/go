@@ -263,11 +263,13 @@ func TestEnsurePrivateDir_RetryAfterAFailedSyncSucceeds(t *testing.T) {
 
 func TestEnsurePrivateDir_RefusalsDoNotSync(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "priv")
-	mkdirExact(t, dir, 0o755)
+	if err := os.WriteFile(dir, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	synced := stubSyncDirFile(t, nil)
 
-	if _, err := EnsurePrivateDir(dir); !errors.Is(err, ErrModeTooOpen) {
-		t.Fatalf("EnsurePrivateDir = %v, want ErrModeTooOpen", err)
+	if _, err := EnsurePrivateDir(dir); !errors.Is(err, ErrNotDirectory) {
+		t.Fatalf("EnsurePrivateDir = %v, want ErrNotDirectory", err)
 	}
 	if got := synced(); len(got) != 0 {
 		t.Errorf("synced %d dirs, want none", len(got))
