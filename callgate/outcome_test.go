@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -18,6 +19,12 @@ import (
 	"github.com/cplieger/go/callgate"
 	"github.com/cplieger/go/httpclient/v2"
 )
+
+// reduced is err as a GetBytes call that a gate refused returns it: under
+// net/http's *url.Error, reduced by httpclient's LogSafeError.
+func reduced(err error) error {
+	return httpclient.LogSafeError(&url.Error{Op: "Post", URL: "https://api.example.test/items?token=cred-marker", Err: err})
+}
 
 func TestOutcomeOfTable(t *testing.T) {
 	sendErr := errors.New("send failed")
@@ -36,6 +43,8 @@ func TestOutcomeOfTable(t *testing.T) {
 		{"write_redirect", writeRedirect, callgate.Answer{Kind: callgate.OK}, callgate.OutcomeUnknown},
 		{"write_redirect_wrapped", fmt.Errorf("forge: %w", writeRedirect), callgate.Answer{Kind: callgate.OK}, callgate.OutcomeUnknown},
 		{"write_redirect_after_a_refusal", errors.Join(gateRefusal, writeRedirect), callgate.Answer{Kind: callgate.OK}, callgate.OutcomeUnknown},
+		{"write_redirect_reduced", reduced(writeRedirect), callgate.Answer{Kind: callgate.OK}, callgate.OutcomeUnknown},
+		{"gate_refusal_reduced", reduced(gateRefusal), callgate.Answer{Kind: callgate.Transient}, callgate.OutcomeRefused},
 		{"unsure_ok", sendErr, callgate.Answer{Kind: callgate.OK, Unsure: true}, callgate.OutcomeUnknown},
 		{"unsure_refused", sendErr, callgate.Answer{Kind: callgate.Refused, Attributed: true, Unsure: true}, callgate.OutcomeUnknown},
 		{"unsure_dns", sendErr, callgate.Answer{Kind: callgate.Transient, Cause: httpclient.CauseDNS, Unsure: true}, callgate.OutcomeUnknown},
@@ -428,6 +437,7 @@ func TestResultError(t *testing.T) {
 		{name: "unknown_nil_err", r: callgate.Result{Outcome: callgate.OutcomeUnknown}, same: callgate.ErrOutcomeUnknown},
 		{name: "unknown_reread_failed", r: reread, matches: []error{callgate.ErrOutcomeUnknown, cut, errBusy}},
 		{name: "write_redirect_reread_refused", r: redirectReread, same: redirect, absent: []error{callgate.ErrOutcomeUnknown, callgate.ErrCooldownActive}},
+		{name: "unknown_write_redirect_reduced", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: reduced(redirect)}, same: redirect, absent: []error{callgate.ErrOutcomeUnknown}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

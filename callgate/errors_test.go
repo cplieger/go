@@ -3,6 +3,7 @@ package callgate_test
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -59,7 +60,8 @@ var sentinels = map[string]error{
 }
 
 // TestRefusedErrorIs: a refusal matches its own code's sentinel and no
-// other, and still unwraps to the error it carries.
+// other, and still unwraps to the error it carries, as children a reader
+// that follows Unwrap alone reaches too.
 func TestRefusedErrorIs(t *testing.T) {
 	clientErr := errors.New("client at its reserve")
 	tests := []struct {
@@ -99,8 +101,91 @@ func TestRefusedErrorIs(t *testing.T) {
 					t.Errorf("errors.Is(%v, %s) = true, want false", err, name)
 				}
 			}
+			for _, want := range tc.want {
+				if !reaches(err, want) {
+					t.Errorf("%v does not reach %v through Unwrap alone, want it a child", err, want)
+				}
+			}
+			for name, s := range sentinels {
+				if !slices.Contains(tc.want, s) && reaches(err, s) {
+					t.Errorf("%v reaches %s through Unwrap alone, want it absent", err, name)
+				}
+			}
 		})
 	}
+}
+
+// TestHiddenCause: a cause that holds a callgate refusal or sentinel keeps
+// its text and every other error it wraps, for errors.Is and for a reader
+// that follows Unwrap alone, and hides the sentinels from both.
+func TestHiddenCause(t *testing.T) {
+	errDisk := errors.New("disk full")
+	inner := &callgate.RefusedError{Code: callgate.CodeHeld, Err: fmt.Errorf("read: %w", errDisk)}
+	tests := []struct {
+		name   string
+		cause  error
+		reach  []error
+		hidden []error
+	}{
+		{"inner_refusal", fmt.Errorf("store: %w", inner), []error{errDisk}, []error{callgate.ErrHeld}},
+		{"bare_sentinel", fmt.Errorf("store: %w", callgate.ErrRemoved), nil, []error{callgate.ErrRemoved}},
+		{"joined", errors.Join(callgate.ErrClosed, errDisk), []error{errDisk}, []error{callgate.ErrClosed}},
+		{"matched_by_a_method", heldBy{errDisk}, []error{errDisk}, []error{callgate.ErrHeld}},
+		{"nested_refusals", fmt.Errorf("outer: %w", &callgate.RefusedError{Code: callgate.CodeCooling, Err: fmt.Errorf("again: %w", inner)}), []error{errDisk}, []error{callgate.ErrCooling, callgate.ErrHeld}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			re := &callgate.RefusedError{Code: callgate.CodeStoreUnavailable, Err: callgate.Cause(tc.cause)}
+			if want := "callgate: refused the call: store_unavailable: " + tc.cause.Error(); re.Error() != want {
+				t.Errorf("Error() = %q, want %q", re.Error(), want)
+			}
+			for _, w := range append([]error{callgate.ErrStoreUnavailable}, tc.reach...) {
+				if !errors.Is(re, w) || !reaches(re, w) {
+					t.Errorf("errors.Is %v, reaches %v for %v, want both true", errors.Is(re, w), reaches(re, w), w)
+				}
+			}
+			for _, h := range tc.hidden {
+				if errors.Is(re, h) || reaches(re, h) {
+					t.Errorf("errors.Is %v, reaches %v for %v, want both false", errors.Is(re, h), reaches(re, h), h)
+				}
+			}
+		})
+	}
+	if c := callgate.Cause(errDisk); c != errDisk { //nolint:errorlint // the value itself
+		t.Errorf("Cause(%v) = %v, want the cause itself when it holds no callgate sentinel", errDisk, c)
+	}
+}
+
+// heldBy is a foreign error whose own Is method matches ErrHeld.
+type heldBy struct{ err error }
+
+func (e heldBy) Error() string { return "held by: " + e.err.Error() }
+
+func (e heldBy) Unwrap() error { return e.err }
+
+func (e heldBy) Is(target error) bool { return target == callgate.ErrHeld } //nolint:errorlint // the sentinel itself
+
+// reaches reports whether target is in err's tree by identity, through
+// Unwrap() error and Unwrap() []error alone and never an Is or As method,
+// as a reader such as httpclient's LogSafeError walks it.
+func reaches(err, target error) bool {
+	if err == nil {
+		return false
+	}
+	if reflect.TypeOf(err).Comparable() && err == target { //nolint:errorlint // identity is the test
+		return true
+	}
+	switch u := err.(type) { //nolint:errorlint // the tree's own links
+	case interface{ Unwrap() error }:
+		return reaches(u.Unwrap(), target)
+	case interface{ Unwrap() []error }:
+		for _, c := range u.Unwrap() {
+			if reaches(c, target) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // TestEveryCodeHasASentinel: each code but gate_removed, whose two

@@ -49,8 +49,7 @@ type RefusedError struct {
 	Until time.Time
 	// Err is the cause behind the refusal: the client's own error for
 	// upstream_reserve, the store's for store_unavailable, and ErrRemoved or
-	// ErrClosed for gate_removed. errors.Is matches every other code through
-	// Is, which knows its sentinel. A cause holding a callgate refusal hides
+	// ErrClosed for gate_removed. A cause holding a callgate refusal hides
 	// it from errors.Is, so the refusal answers its own code.
 	Err     error
 	Code    errcode.Code
@@ -72,39 +71,76 @@ func (e *RefusedError) Error() string {
 	return s
 }
 
-func (e *RefusedError) Unwrap() error { return e.Err }
-
-// Is reports whether target is the sentinel of e's Code, so
-// errors.Is(err, ErrHeld) holds for an upstream_held refusal.
-func (e *RefusedError) Is(target error) bool {
-	s, ok := codeSentinel[e.Code]
-	return ok && target == s
+// Unwrap returns the sentinel of e's Code joined with Err, nil when e has
+// neither, so errors.Is(err, ErrHeld) holds for an upstream_held refusal
+// and a reader that follows Unwrap alone, such as httpclient's
+// LogSafeError, reaches both.
+func (e *RefusedError) Unwrap() error {
+	return errors.Join(codeSentinel[e.Code], e.Err)
 }
 
-// cause is err as a refusal carries it: wrapped in hidden when it matches a
-// callgate sentinel, else err itself.
+// cause is err as a refusal carries it: hidden when it matches a callgate
+// sentinel, else err itself.
 func cause(err error) error {
-	for _, s := range refusalSentinels() {
-		if errors.Is(err, s) {
-			return hidden{err}
+	if !matchesRefusal(err) {
+		return err
+	}
+	return &hidden{err: err, parts: unmatched(err)}
+}
+
+// hidden is a cause whose callgate refusals errors.Is must not reach: the
+// first Owner entry a handler's error matches answers, so an inner sentinel
+// earlier in Owner's order would answer in place of the outer code. It
+// renders the cause, and unwraps to the parts of the cause that match no
+// callgate sentinel, so every other error it wraps stays reachable, to a
+// reader that follows Unwrap alone too.
+type hidden struct {
+	err   error
+	parts []error
+}
+
+func (h *hidden) Error() string { return h.err.Error() }
+
+func (h *hidden) Unwrap() []error { return h.parts }
+
+// unmatched is the parts of err's tree that match no callgate sentinel:
+// each child that matches none whole, and the unmatched parts of each child
+// that does. The errors on the way down to a sentinel are left out with it.
+func unmatched(err error) []error {
+	var parts []error
+	for _, c := range children(err) {
+		if matchesRefusal(c) {
+			parts = append(parts, unmatched(c)...)
+		} else {
+			parts = append(parts, c)
 		}
 	}
-	return err
+	return parts
 }
 
-// hidden is a cause whose callgate refusal errors.Is must not reach: the
-// first Owner entry a handler's error matches answers, so an inner sentinel
-// earlier in Owner's order would answer in place of the outer code. Its
-// text and every other error it wraps stay reachable.
-type hidden struct{ err error }
-
-func (h hidden) Error() string { return h.err.Error() }
-
-func (h hidden) Is(target error) bool {
-	return !slices.Contains(refusalSentinels(), target) && errors.Is(h.err, target)
+// children is what err unwraps to, nil entries left out.
+func children(err error) []error {
+	var kids []error
+	switch u := err.(type) { //nolint:errorlint // the tree's own links, not a match
+	case interface{ Unwrap() error }:
+		kids = []error{u.Unwrap()}
+	case interface{ Unwrap() []error }:
+		kids = u.Unwrap()
+	}
+	var out []error
+	for _, k := range kids {
+		if k != nil {
+			out = append(out, k)
+		}
+	}
+	return out
 }
 
-func (h hidden) As(target any) bool { return errors.As(h.err, target) }
+// matchesRefusal reports whether errors.Is matches err to a callgate
+// sentinel.
+func matchesRefusal(err error) bool {
+	return slices.ContainsFunc(refusalSentinels(), func(s error) bool { return errors.Is(err, s) })
+}
 
 // refusalSentinels is every callgate sentinel a refusal can match.
 func refusalSentinels() []error {

@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"github.com/cplieger/go/callgate"
 	"github.com/cplieger/go/callgate/callwire"
 	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/httpwire/httpwiretest"
 	"github.com/cplieger/go/masked"
@@ -177,6 +179,17 @@ func TestRefusalJoined(t *testing.T) {
 	w := answered(t, errors.Join(cooldown, held), now)
 	if w.Code != "upstream_held" || w.RetryAfter != 5*time.Minute || w.Upstream == nil || w.Upstream.Service != service {
 		t.Errorf("errors.Join(cooldown, held) = %+v, want upstream_held retrying after 5m for %q", w, service)
+	}
+}
+
+// TestRefusalReduced: a refusal that httpclient's LogSafeError reduced, as a
+// GetBytes call returns it, answers its code with its own wait and service.
+func TestRefusalReduced(t *testing.T) {
+	now := time.Now()
+	held := &callgate.RefusedError{Code: callgate.CodeHeld, Service: service, Until: now.Add(5 * time.Minute)}
+	err := httpclient.LogSafeError(&url.Error{Op: "Get", URL: "https://api.example.test/items?token=cred-marker", Err: held})
+	if w := answered(t, err, now); w.Code != "upstream_held" || w.RetryAfter != 5*time.Minute || w.Upstream == nil || w.Upstream.Service != service {
+		t.Errorf("a reduced upstream_held refusal = %+v, want upstream_held retrying after 5m for %q", w, service)
 	}
 }
 

@@ -1,0 +1,3 @@
+# A refusal's code sentinel is one of its children now (Unwrap joins it with
+# Err), so errors.Is matches it without a method of its own.
+github.com/cplieger/go/callgate: (*RefusedError).Is: removed
