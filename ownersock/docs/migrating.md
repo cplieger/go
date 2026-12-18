@@ -6,9 +6,10 @@ This page lists, newest first, each change of ownersock that asks you to make an
 
 `Client` now reads the server's uid with `SO_PEERCRED` on every connection, before it writes a byte. It refuses a server that runs as another user than the caller, or whose uid it cannot read, with `admin_peer_refused` and a hint of its own. The code is unchanged, so a switch over `Code` needs no edit. Make this edit:
 
-1. Update a test or a monitor that matches the hint of a command run as another user than the server's, or of any call off Linux. The client's own check now answers it with the new hint, before the server's refusal can.
+1. Update a test or a monitor that matches the hint of a command run as another user than the server's, or of a call off Linux that reaches a listening socket. The client's own check now answers it with the new hint, before the server's refusal can.
+2. Run the app as a uid other than the kernel's overflow uid, 65534 unless `/proc/sys/kernel/overflowuid` says otherwise. That number also stands for every uid with no mapping in the user namespace, so a peer whose uid reads as it is refused on both sides, and an app running as it can no longer use its admin socket.
 
-## Upgrading to v1.1.0-dev.8
+## Error holds no path or cause
 
 `Error` no longer exports `Path` or `Err`, so `encoding/json`, `fmt`'s verbs and `slog`'s handlers show no socket path in an `*Error`. Make these edits:
 
@@ -16,7 +17,7 @@ This page lists, newest first, each change of ownersock that asks you to make an
 2. Replace a read of `Error.Err` with `errors.Is` or `errors.As` on the error, which still reach the cause through `Unwrap`.
 3. Replace an `&ownersock.Error{...}` literal that sets `Err` or `Path` with a real `Client` failure, since the cause field is unexported. A literal that sets only `Code` and `Hint` still compiles.
 
-## Upgrading to v1.1.0-dev.7
+## Listener and connection errors drop the socket path
 
 These changes ship first in `ownersock/v1.1.0-dev.7`, the next dev tag above `ownersock/v1.1.0-dev.6`. None of them names the socket path any more. Match each cause with `errors.Is`, and update a test or a log query that matches the old text.
 
@@ -24,7 +25,7 @@ These changes ship first in `ownersock/v1.1.0-dev.7`, the next dev tag above `ow
 2. An error from the listener's `Accept` or `Close`, or from a method of an accepted or dialled connection, that was a `*net.OpError` is still one, with the same `Op` and cause. It carries no address that names the path. For example, an `Accept` on a closed listener reads `accept unix: use of closed network connection`.
 3. An accepted connection keeps `net.Conn`'s methods and `CloseWrite`, and no longer has the other methods of `*net.UnixConn`, such as `CloseRead`, `File` and `ReadMsgUnix`. Code that reached one through an interface assertion stops finding it.
 
-## Upgrading to v1.1.0-dev.2
+## Client failures carry a code and name no path
 
 These changes ship first in `ownersock/v1.1.0-dev.2`, the next dev tag above `ownersock/v1.1.0-dev.1`.
 

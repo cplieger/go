@@ -153,21 +153,30 @@ func TestClientConn_aWriteAfterTheRefusalCarriesTheCode(t *testing.T) {
 	}
 }
 
-// acceptOne accepts one connection on ln and sends how many bytes its
-// first read returned: zero when the client closed without writing.
-func acceptOne(t *testing.T, ln *net.UnixListener) <-chan int {
+// acceptOne accepts one connection on ln and sends what its first read
+// found: "" for the client's close with no byte written, else what came
+// instead. Both waits end after 10 seconds, so a client that never dials or
+// never closes fails the test instead of hanging it.
+func acceptOne(t *testing.T, ln *net.UnixListener) <-chan string {
 	t.Helper()
-	got := make(chan int, 1)
+	if err := ln.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	got := make(chan string, 1)
 	go func() {
 		c, err := ln.AcceptUnix()
 		if err != nil {
-			got <- -1
+			got <- "no connection: " + err.Error()
 			return
 		}
 		defer c.Close()
 		_ = c.SetDeadline(time.Now().Add(10 * time.Second))
-		n, _ := c.Read(make([]byte, 512))
-		got <- n
+		n, err := c.Read(make([]byte, 512))
+		if n != 0 || !errors.Is(err, io.EOF) {
+			got <- fmt.Sprintf("read %d bytes and %v", n, err)
+			return
+		}
+		got <- ""
 	}()
 	return got
 }
@@ -175,7 +184,7 @@ func acceptOne(t *testing.T, ln *net.UnixListener) <-chan int {
 // planted binds a plain listener at path, a socket no ownersock server
 // stands behind, such as another user could bind in a directory it can
 // write.
-func planted(t *testing.T, path string) <-chan int {
+func planted(t *testing.T, path string) <-chan string {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
@@ -188,20 +197,25 @@ func planted(t *testing.T, path string) <-chan int {
 	return acceptOne(t, ln)
 }
 
-func wantServerRefused(t *testing.T, err error, cause error, got <-chan int) {
+// wantServerRefused requires the Client's own refusal: its code, a hint
+// that names both cases (the command run as another user, a socket that is
+// not the app's), the cause, and a planted server that got no byte.
+func wantServerRefused(t *testing.T, err, cause error, got <-chan string) {
 	t.Helper()
 	oerr := asError(t, err)
 	if oerr.Code != CodePeerRefused {
 		t.Errorf("Code = %q, want %q", oerr.Code, CodePeerRefused)
 	}
-	if oerr.Hint != serverHint || !strings.Contains(oerr.Hint, runAsTheServersUser) {
-		t.Errorf("hint %q, want the server hint %q", oerr.Hint, serverHint)
+	for _, want := range []string{runAsTheServersUser, "the socket at the path is not the app's"} {
+		if !strings.Contains(oerr.Hint, want) {
+			t.Errorf("hint %q, want it to carry %q", oerr.Hint, want)
+		}
 	}
 	if !errors.Is(err, cause) {
 		t.Errorf("errors.Is(%v, %v) = false, want the cause kept", err, cause)
 	}
-	if n := <-got; n != 0 {
-		t.Errorf("the planted server read %d bytes, want 0", n)
+	if msg := <-got; msg != "" {
+		t.Errorf("the planted server %s, want the client's close with no byte", msg)
 	}
 }
 

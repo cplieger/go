@@ -31,14 +31,16 @@
 // whether a request arrived on a connection this package's listener accepted
 // and peer-checked. No header or cookie can set that mark.
 //
-// [Client] returns an *http.Client that dials the socket and peer-checks
-// every connection before it writes a byte: on Linux the server's uid, read
-// with SO_PEERCRED, must equal the caller's effective uid, and on every other
-// OS every connection is refused. So a socket another user bound at the path,
-// in a directory that user can write, never receives a request. Its dial and
-// refusal errors are [*Error] values carrying one of [CodePeerRefused],
-// [CodeUnavailable], [CodeDenied] or [CodeDialFailed] and a hint a
-// command-line tool can print. The codes are stable strings a command-line
-// tool may map to its own sentences. No message or hint names the socket
-// path, which the caller passed.
+// [Client] returns an *http.Client that dials the socket and peer-checks every
+// connection before it writes a byte: on Linux the uid SO_PEERCRED recorded at
+// the server's listen(2) must equal the caller's effective uid, and on every
+// other OS every dialled connection is refused. So a socket another user bound
+// at the path, in a directory that user can write, never receives a request.
+// Both sides refuse a peer whose uid reads as the kernel's overflow uid (65534
+// by default), which also stands for a uid with no mapping in the user
+// namespace. Its dial and refusal errors are [*Error] values carrying one of
+// [CodePeerRefused], [CodeUnavailable], [CodeDenied] or [CodeDialFailed] and a
+// hint a command-line tool can print. The codes are stable strings a
+// command-line tool may map to its own sentences. No message or hint names the
+// socket path, which the caller passed.
 package ownersock

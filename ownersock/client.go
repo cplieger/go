@@ -70,17 +70,13 @@ func (e *Error) Error() string {
 func (e *Error) Unwrap() error { return e.cause }
 
 // Client returns an *http.Client that dials the socket at path whatever a
-// request's host, with keep-alives off so each request has its own
-// connection. Each connection is peer-checked before a byte is written: on
-// Linux the server's uid, read with SO_PEERCRED, must equal the caller's
-// effective uid, and on every other OS every connection is refused. So a
-// socket another user bound at the path, in a directory that user can
-// write, never receives a request. Its errors match [*Error] with errors.As
-// when the caller's uid is not the server's ([CodePeerRefused]), no server
-// listens ([CodeUnavailable]), the caller may not reach the socket
-// ([CodeDenied]) or the dial failed any other way ([CodeDialFailed]). It
-// sets no timeout: the caller bounds a call with its request's context or
-// Client's Timeout.
+// request's host, with keep-alives off. Before a connection writes a byte,
+// the uid SO_PEERCRED recorded at the server's listen(2) must equal the
+// caller's effective uid; off Linux every dialled connection is refused.
+// Errors match [*Error]: [CodePeerRefused] when the caller's uid is not the
+// server's, [CodeUnavailable] when no server listens, [CodeDenied] when the
+// caller may not reach the socket, [CodeDialFailed] for any other failure.
+// It sets no timeout: bound a call with its request's context or Timeout.
 func Client(path string) *http.Client {
 	dial, serverUID := clientDial, serverPeerUID
 	return &http.Client{Transport: &http.Transport{
@@ -102,12 +98,8 @@ func Client(path string) *http.Client {
 	}}
 }
 
-// errServerUID is the cause of a [CodePeerRefused] the client decided: the
-// socket's server runs as another uid than the caller.
 var errServerUID = errors.New("ownersock: the socket's server runs as another user")
 
-// checkServer refuses a connection whose server's uid is not the caller's
-// effective uid, or cannot be read.
 func checkServer(c *net.UnixConn, serverUID func(*net.UnixConn) (int, error)) error {
 	uid, err := serverUID(c)
 	if err != nil {
