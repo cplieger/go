@@ -16,7 +16,7 @@ Every error body is `httpwire.Envelope`, and every type a row names joins the do
 
 An app serving two tables on two listeners, such as its product API under `/api` and a root operations table with `/healthz` and `/metrics`, runs `Generate` once per table, each with its own TS directory and document, and passes each server its own document: a document lists only its table's rows, and `httpwire.New` serves and hashes the one it is given. The document has no `servers`, so each path is relative to where the document is served (OAS 3.1, [OpenAPI Object](https://spec.openapis.org/oas/v3.1.0#openapi-object)), and the TypeScript client calls same-origin paths.
 
-A table that serves its own document carries `httpwire.DocumentEndpoint`, bound with `httpwire.DocumentBinding`. wiregen writes it as an ordinary Raw GET row: `GET /openapi.json` under the table's `Prefix`, answering `application/json`, with a client function returning a `Blob`. The binding answers exactly the bytes `httpwire.WithSchema` was given, so a listener serves the document `Generate` wrote for its table.
+A table that serves its own document mounts `document.get` from `httpwire.DescriptionAdapter()`. wiregen writes it as an ordinary Raw GET row: `GET /openapi.json` under the table's `Prefix`, answering `application/json`, with a client function returning a `Blob`. The row answers exactly the bytes `httpwire.WithSchema` was given, so a listener serves the document `Generate` wrote for its table.
 
 ## What a row may hold
 

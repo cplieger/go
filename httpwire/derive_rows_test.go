@@ -78,26 +78,6 @@ func TestDeriveRefusesAPointerAnswer(t *testing.T) {
 	}
 }
 
-// A DocumentBinding serves the document at 200 with no-store, so New
-// refuses it on a row declaring another status.
-func TestDocumentBindingRefusesAnotherStatus(t *testing.T) {
-	for name, edit := range map[string]func(*httpwire.Endpoint){
-		"a 201": func(ep *httpwire.Endpoint) { ep.Status = http.StatusCreated },
-	} {
-		t.Run(name, func(t *testing.T) {
-			tb := documentTable("")
-			for i := range tb.Endpoints {
-				if tb.Endpoints[i].Name == "meta.document" {
-					edit(&tb.Endpoints[i])
-				}
-			}
-			if _, err := httpwire.New(described(tb), documentBindings(), httpwire.WithSchema(documentDoc(""))); err == nil || !strings.Contains(err.Error(), "DocumentBinding") {
-				t.Errorf("New = %v, want the DocumentBinding refused", err)
-			}
-		})
-	}
-}
-
 type tinyCount int8
 
 func (tinyCount) Range() (lo, hi int64) { return 0, 200 }

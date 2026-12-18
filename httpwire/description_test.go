@@ -37,14 +37,16 @@ func linkTable(t *testing.T, document, reference bool) (*httpwire.API, error) {
 	}
 	doc := conditionalDoc(t)
 	opts := []httpwire.Option{httpwire.WithSchema(doc)}
+	var rows []string
 	if document {
-		tb.Endpoints = append(tb.Endpoints, httpwire.DocumentEndpoint("meta.document"))
-		bs = append(bs, httpwire.DocumentBinding("meta.document"))
+		rows = append(rows, httpwire.DocumentRow)
 	}
 	if reference {
-		tb.Endpoints = append(tb.Endpoints, httpwire.ReferenceEndpoint("meta.reference"))
-		bs = append(bs, httpwire.ReferenceBinding("meta.reference"))
+		rows = append(rows, httpwire.ReferenceRow)
 		opts = append(opts, httpwire.WithReference(referencePage(httpwire.WireVersion(doc), referenceStyle)))
+	}
+	if rows != nil {
+		tb.Adapters = []httpwire.AdapterUse{descriptionUse(rows...)}
 	}
 	return httpwire.New(described(tb), bs, opts...)
 }
@@ -114,9 +116,9 @@ func TestDescriptionLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	add := func(tb *httpwire.Table) {
-		tb.Endpoints = append(tb.Endpoints, httpwire.DocumentEndpoint("meta.document"))
+		tb.Adapters = append(tb.Adapters, descriptionUse(httpwire.DocumentRow))
 	}
-	keyed, kf, err := buildKeyedDoc(t, httpwire.IdempotencyOptions{}, add, doc, httpwire.DocumentBinding("meta.document"))
+	keyed, kf, err := buildKeyedDoc(t, httpwire.IdempotencyOptions{}, add, doc)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -133,15 +135,11 @@ func TestDescriptionLinks(t *testing.T) {
 	}
 }
 
-// A row bound with a description binding is Public, whatever its Access.
+// A description row is Public: one edited to another Access is refused.
 func TestDescriptionRowsPublic(t *testing.T) {
-	for _, row := range []string{"meta.document", "meta.reference", "meta.catalog"} {
+	for _, row := range []string{httpwire.DocumentRow, httpwire.ReferenceRow, httpwire.APICatalogRow} {
 		tb, bs := catalogTable("/api", true, true)
-		for i := range tb.Endpoints {
-			if tb.Endpoints[i].Name == row {
-				tb.Endpoints[i].Access = session
-			}
-		}
+		descriptionRow(t, tb, row).Access = session
 		doc := documentDoc("/api")
 		_, err := referenceNew(tb, bs, doc, referencePage(httpwire.WireVersion(doc), referenceStyle))
 		if want := "httpwire: row \"" + row + "\" serves the API's description, which is Public"; err == nil || !strings.Contains(err.Error(), want) {
@@ -150,20 +148,19 @@ func TestDescriptionRowsPublic(t *testing.T) {
 	}
 }
 
-// catalogTable holds a health row, the description rows asked for and the
-// API catalog row, with their bindings.
+// catalogTable holds a health row and mounts the description rows asked
+// for and the API catalog row, with the health row's binding.
 func catalogTable(prefix string, document, reference bool) (*httpwire.Table, []httpwire.Binding) {
 	tb := documentTable(prefix)
-	bs := documentBindings()
-	if !document {
-		tb.Endpoints, bs = tb.Endpoints[:1], bs[:1]
+	var rows []string
+	if document {
+		rows = append(rows, httpwire.DocumentRow)
 	}
 	if reference {
-		tb.Endpoints = append(tb.Endpoints, httpwire.ReferenceEndpoint("meta.reference"))
-		bs = append(bs, httpwire.ReferenceBinding("meta.reference"))
+		rows = append(rows, httpwire.ReferenceRow)
 	}
-	tb.Endpoints = append(tb.Endpoints, httpwire.APICatalogEndpoint("meta.catalog"))
-	return tb, append(bs, httpwire.APICatalogBinding("meta.catalog"))
+	tb.Adapters = []httpwire.AdapterUse{descriptionUse(append(rows, httpwire.APICatalogRow)...)}
+	return tb, documentBindings()
 }
 
 func catalogNew(t *testing.T, prefix string, document, reference bool) (*httpwire.API, error) {
@@ -243,21 +240,42 @@ func TestAPICatalog(t *testing.T) {
 	}
 
 	_, err := catalogNew(t, "/api", false, false)
-	if want := `httpwire: row "meta.catalog" is bound with APICatalogBinding, which needs a row bound with DocumentBinding or ReferenceBinding`; err == nil || !strings.Contains(err.Error(), want) {
+	if want := `httpwire: row "document.api_catalog", the API catalog, needs the table to mount document.get or document.reference`; err == nil || !strings.Contains(err.Error(), want) {
 		t.Errorf("New with neither description row = %v, want %q", err, want)
 	}
 	tb, bs := catalogTable("/api", true, false)
-	tb.Endpoints[len(tb.Endpoints)-1].Path = "/.well-known/other"
+	descriptionRow(t, tb, httpwire.APICatalogRow).Path = "/.well-known/other"
 	_, err = referenceNew(tb, bs, documentDoc("/api"), nil)
-	if want := `row "meta.catalog" is bound with APICatalogBinding, which serves only a Raw GET row at /.well-known/api-catalog answering application/linkset+json at 200 alone, not Conditional, as APICatalogEndpoint writes it`; err == nil || !strings.Contains(err.Error(), want) {
+	if want := `row "document.api_catalog" serves the API catalog, which only a Raw GET row at /.well-known/api-catalog answering application/linkset+json at 200 alone, not Conditional, serves, as DescriptionAdapter writes it`; err == nil || !strings.Contains(err.Error(), want) {
 		t.Errorf("New with the catalog row elsewhere = %v, want %q", err, want)
 	}
-	ep := httpwire.APICatalogEndpoint("meta.catalog")
-	if ep.Path != httpwire.APICatalogPath || ep.Method != http.MethodGet || ep.Kind != httpwire.Raw || ep.Access.Class != httpwire.Public ||
-		!slices.Equal(ep.ContentTypes, []string{"application/linkset+json"}) || ep.Summary == "" {
-		t.Errorf("APICatalogEndpoint = %+v", ep)
+}
+
+// DescriptionAdapter answers the adapter named document, describing its
+// area, with the three rows at their paths, each Public and Raw, and each
+// call a copy of its own.
+func TestDescriptionAdapter(t *testing.T) {
+	d := httpwire.DescriptionAdapter()
+	if d.Name != "document" || len(d.Areas) != 1 || d.Areas[0].Name != "document" || d.Areas[0].Description == "" {
+		t.Errorf("adapter %q with areas %+v, want document describing area document", d.Name, d.Areas)
 	}
-	if d := httpwire.DocumentEndpoint("meta.document"); d.Access.Class != httpwire.Public {
-		t.Errorf("DocumentEndpoint's access %+v, want Public", d.Access)
+	want := []struct{ name, path, media string }{
+		{"document.get", "/openapi.json", "application/json"},
+		{"document.reference", "/reference", "text/html"},
+		{"document.api_catalog", "/.well-known/api-catalog", "application/linkset+json"},
+	}
+	if len(d.Endpoints) != len(want) || len(d.Bindings) != len(want) {
+		t.Fatalf("%d rows and %d bindings, want %d of each", len(d.Endpoints), len(d.Bindings), len(want))
+	}
+	for i, w := range want {
+		ep := d.Endpoints[i]
+		if ep.Name != w.name || ep.Path != w.path || ep.Method != http.MethodGet || ep.Kind != httpwire.Raw || ep.Adapter != "document" ||
+			ep.Access.Class != httpwire.Public || !slices.Equal(ep.ContentTypes, []string{w.media}) || ep.Summary == "" || ep.Description == "" {
+			t.Errorf("row %d = %+v, want %s at GET %s answering %s, Public and Raw", i, ep, w.name, w.path, w.media)
+		}
+	}
+	d.Endpoints[0].Path = "/edited"
+	if again := httpwire.DescriptionAdapter(); again.Endpoints[0].Path != "/openapi.json" {
+		t.Errorf("an edit to one copy reached the next: %q", again.Endpoints[0].Path)
 	}
 }

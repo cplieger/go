@@ -83,10 +83,18 @@ func extraRows() []httpwire.Endpoint {
 			Name: "session.ticket", Method: http.MethodGet, Path: "/session/ticket", Summary: "Redeem a ticket", Description: "Sets the session cookie a mailed link carries.",
 			Kind: httpwire.Raw, ContentTypes: []string{"text/plain"}, Access: httpwire.Access{Class: httpwire.Public}, SetsCredential: true,
 		},
-		// The API catalog row, served at /.well-known/api-catalog outside
-		// the Prefix.
-		httpwire.APICatalogEndpoint("document.api_catalog"),
+		catalogRow(),
 	}
+}
+
+// catalogRow is DescriptionAdapter's API catalog row, served at
+// /.well-known/api-catalog outside the Prefix, as a row of the table
+// itself: the generator-only fixtures list it without the adapter.
+func catalogRow() httpwire.Endpoint {
+	eps := httpwire.DescriptionAdapter().Endpoints
+	ep := eps[slices.IndexFunc(eps, func(ep httpwire.Endpoint) bool { return ep.Name == httpwire.APICatalogRow })]
+	ep.Adapter = ""
+	return ep
 }
 
 // withRowsNamed answers an edit adding the named extraRows to a fixture

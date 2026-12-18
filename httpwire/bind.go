@@ -257,9 +257,8 @@ func bodyOf(ep *Endpoint) reflect.Type {
 	return nil
 }
 
-// descriptionProblem answers why b, bound with DocumentBinding,
-// ReferenceBinding or APICatalogBinding, cannot serve ep, "" when it can
-// or b is none of them.
+// descriptionProblem answers why b, one of DescriptionAdapter's bindings,
+// cannot serve ep, "" when it can or b is none of them.
 func descriptionProblem(ep *Endpoint, b *Binding) string {
 	switch {
 	case !b.document && !b.reference && !b.catalog:

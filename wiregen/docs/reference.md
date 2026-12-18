@@ -6,7 +6,7 @@ This page covers the human reference wiregen renders from a table's OpenAPI docu
 
 Both files are rendered from the document's bytes and nothing else, so they state only what the served document states:
 
-- the HTML page, one self-contained file with no script, its stylesheet in its one `<style>` element. An app embeds it and serves it with httpwire's `ReferenceEndpoint`, `ReferenceBinding` and `WithReference`. `New` refuses a page rendered from another document than `WithSchema`'s, so commit both from one generator run.
+- the HTML page, one self-contained file with no script, its stylesheet in its one `<style>` element. An app embeds it and serves it with `WithReference` and the `document.reference` row of httpwire's `DescriptionAdapter`. `New` refuses a page rendered from another document than `WithSchema`'s, so commit both from one generator run.
 - the Markdown page, the same content for GitHub to render at every tag. It holds no raw HTML.
 
 Each operation's area is its row name's first segment, and the document carries it as the operation's `tags` entry. The root `tags` list is the derived table's `Areas`, each with its description, in name order. The root `x-concepts` list is httpwire's shared concepts that the table's rows use, then [how the TypeScript client reads an answer](concepts/client-answers.md). No app writes these concepts again.

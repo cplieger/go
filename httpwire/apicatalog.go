@@ -17,33 +17,12 @@ const (
 	catalogProfile = `; profile="https://www.rfc-editor.org/info/rfc9727"`
 )
 
-// APICatalogEndpoint is the row serving the API catalog: a Public Raw GET
-// named name at APICatalogPath, answering application/linkset+json. Bind it
-// with APICatalogBinding.
-func APICatalogEndpoint(name string) Endpoint {
-	return Endpoint{
-		Name: name, Method: http.MethodGet, Path: APICatalogPath,
-		Summary:     "Read the API catalog",
-		Description: "Answers the RFC 9727 API catalog, which links this API's document and reference.",
-		Kind:        Raw, ContentTypes: []string{mediaLinkset}, Access: Access{Class: Public},
-	}
-}
-
-// APICatalogBinding binds the row named name, an APICatalogEndpoint, to a
-// handler New builds: it answers RFC 9727's linkset naming the rows bound
-// with DocumentBinding and ReferenceBinding, by path-absolute references
-// from the table's Prefix, never from the request's Host. New refuses it on
-// a table bound with neither.
-func APICatalogBinding(name string) Binding {
-	return Binding{name: name, kind: bindRaw, catalog: true}
-}
-
 func apiCatalogProblem(ep *Endpoint) string {
 	if ep.Kind == Raw && ep.Method == http.MethodGet && ep.Path == APICatalogPath && !ep.Conditional && ep.Status == http.StatusOK &&
 		len(ep.Successes) == 0 && len(ep.ContentTypes) == 1 && mediaOf(ep.ContentTypes[0]) == mediaLinkset {
 		return ""
 	}
-	return fmt.Sprintf("row %q is bound with APICatalogBinding, which serves only a Raw GET row at %s answering %s at 200 alone, not Conditional, as APICatalogEndpoint writes it", ep.Name, APICatalogPath, mediaLinkset)
+	return fmt.Sprintf("row %q serves the API catalog, which only a Raw GET row at %s answering %s at 200 alone, not Conditional, serves, as DescriptionAdapter writes it", ep.Name, APICatalogPath, mediaLinkset)
 }
 
 type catalogLink struct {
@@ -58,9 +37,9 @@ type catalogContext struct {
 	Doc    []catalogLink `json:"service-doc,omitempty"`
 }
 
-// descriptions answers the Link field line naming the rows bound with
-// DocumentBinding and ReferenceBinding (RFC 8288 section 3, RFC 8631), and
-// builds each APICatalogBinding's handler over the same rows.
+// descriptions answers the Link field line naming the mounted DocumentRow
+// and ReferenceRow (RFC 8288 section 3, RFC 8631), and builds the mounted
+// APICatalogRow's handler over the same rows.
 func (c *newChecker) descriptions(bound map[string]*Binding) string {
 	var desc, doc []catalogLink
 	var catalogs []string
@@ -85,7 +64,7 @@ func (c *newChecker) descriptions(bound map[string]*Binding) string {
 	}
 	for _, name := range catalogs {
 		if len(links) == 0 {
-			c.fail("row %q is bound with APICatalogBinding, which needs a row bound with DocumentBinding or ReferenceBinding", name)
+			c.fail("row %q, the API catalog, needs the table to mount %s or %s", name, DocumentRow, ReferenceRow)
 			continue
 		}
 		body, _ := json.Marshal(struct {

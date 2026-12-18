@@ -50,12 +50,6 @@ type Health struct {
 	OK bool `json:"ok"`
 }
 
-// The document rows' names.
-const (
-	DocumentRow    = "host.document"
-	OpsDocumentRow = "ops.document"
-)
-
 // public admits every row: the listener that admitted the connection
 // authenticates it before any row runs.
 var public = httpwire.Access{Class: httpwire.Public}
@@ -67,7 +61,6 @@ func Table() *httpwire.Table {
 		Prefix:  "/api",
 		Areas: []httpwire.Area{
 			{Name: "events", Description: "The host's change stream."},
-			{Name: "host", Description: "The host's own document."},
 			{Name: "runners", Description: "The runners the host holds."},
 			{Name: "status", Description: "The host's status."},
 		},
@@ -99,8 +92,8 @@ func Table() *httpwire.Table {
 					{Name: "runner", Data: reflect.TypeFor[Event]()},
 				},
 			},
-			httpwire.DocumentEndpoint(DocumentRow),
 		},
+		Adapters: documentOnly(),
 	}
 }
 
@@ -109,7 +102,7 @@ func Table() *httpwire.Table {
 func Ops() *httpwire.Table {
 	return &httpwire.Table{
 		Catalog: emptyCatalog(),
-		Areas:   []httpwire.Area{{Name: "ops", Description: "The operations listener's liveness, metrics and document."}},
+		Areas:   []httpwire.Area{{Name: "ops", Description: "The operations listener's liveness and metrics."}},
 		Endpoints: []httpwire.Endpoint{
 			{
 				Name: "ops.health", Method: http.MethodGet, Path: "/healthz", Access: public,
@@ -121,9 +114,16 @@ func Ops() *httpwire.Table {
 				Summary: "Read the metrics", Description: "Answers the process's metrics in the Prometheus text format.",
 				Kind: httpwire.Raw, ContentTypes: []string{"text/plain"},
 			},
-			httpwire.DocumentEndpoint(OpsDocumentRow),
 		},
+		Adapters: documentOnly(),
 	}
+}
+
+// documentOnly lists a fresh DescriptionAdapter mounting its document row
+// alone.
+func documentOnly() []httpwire.AdapterUse {
+	d := httpwire.DescriptionAdapter()
+	return []httpwire.AdapterUse{{Adapter: &d, Mount: []string{httpwire.DocumentRow}, Skip: []string{httpwire.ReferenceRow, httpwire.APICatalogRow}}}
 }
 
 // emptyCatalog is httpwire's built-in catalog, which never fails to build.

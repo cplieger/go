@@ -172,10 +172,11 @@ func WithOpenAPIFiles(paths ...string) Option {
 }
 
 // WithReferenceFiles makes Generate write the human reference of the
-// table's OpenAPI document: the HTML page an app serves through
-// httpwire.ReferenceBinding at htmlPath, and the Markdown page GitHub
-// renders at markdownPath, each relative to the working directory like
-// WithOpenAPIFiles' paths. A Registry with a Table requires it.
+// table's OpenAPI document: the HTML page to the file htmlPath, which
+// httpwire.DescriptionAdapter's reference row serves at {Prefix}/reference,
+// and the Markdown page GitHub renders to markdownPath, each relative to
+// the working directory like WithOpenAPIFiles' paths. A Registry with a
+// Table requires it.
 func WithReferenceFiles(htmlPath, markdownPath string) Option {
 	return func(o *options) { o.referenceFiles = []string{htmlPath, markdownPath} }
 }

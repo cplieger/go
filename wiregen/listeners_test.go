@@ -19,7 +19,6 @@ func hostBindings() []httpwire.Binding {
 		stub[none, none, none, hosttable.RunnerList]("runners.all"),
 		httpwire.BindProducer("runners.delete", notFound),
 		httpwire.BindStream("events.stream", http.NotFoundHandler()),
-		httpwire.DocumentBinding(hosttable.DocumentRow),
 	}
 }
 
@@ -30,7 +29,6 @@ func opsBindings() []httpwire.Binding {
 			_, err := w.Write([]byte("up 1\n"))
 			return err
 		}),
-		httpwire.DocumentBinding(hosttable.OpsDocumentRow),
 	}
 }
 
@@ -55,7 +53,7 @@ func TestTwoListeners(t *testing.T) {
 	opsDoc := generatedDoc(t, hosttable.Ops(), nil)
 	hostDoc := generatedDoc(t, hosttable.Table(), nil)
 	t.Run("the ops document holds only the ops rows, at the root", func(t *testing.T) {
-		if got, want := operationIDs(t, opsDoc), []string{"ops.document", "ops.health", "ops.metrics"}; !slices.Equal(got, want) {
+		if got, want := operationIDs(t, opsDoc), []string{httpwire.DocumentRow, "ops.health", "ops.metrics"}; !slices.Equal(got, want) {
 			t.Errorf("the ops document's operations = %v, want %v", got, want)
 		}
 		paths := slices.Sorted(maps.Keys(obj(decodeDoc(t, string(opsDoc))["paths"])))
@@ -64,7 +62,7 @@ func TestTwoListeners(t *testing.T) {
 		}
 	})
 	t.Run("the host document holds only the host rows, under its prefix", func(t *testing.T) {
-		want := []string{"events.stream", hosttable.DocumentRow, "runners.all", "runners.delete", "status.get"}
+		want := []string{httpwire.DocumentRow, "events.stream", "runners.all", "runners.delete", "status.get"}
 		if got := operationIDs(t, hostDoc); !slices.Equal(got, want) {
 			t.Errorf("the host document's operations = %v, want %v", got, want)
 		}
@@ -104,15 +102,15 @@ func TestTwoListeners(t *testing.T) {
 
 func TestDocumentRow(t *testing.T) {
 	for _, c := range []struct {
+		name     string
 		tbl      func() *httpwire.Table
 		bindings func() []httpwire.Binding
-		row      string
 		path     string
 	}{
-		{tbl: hosttable.Ops, bindings: opsBindings, row: hosttable.OpsDocumentRow, path: "/openapi.json"},
-		{tbl: hosttable.Table, bindings: hostBindings, row: hosttable.DocumentRow, path: "/api/openapi.json"},
+		{name: "the root table", tbl: hosttable.Ops, bindings: opsBindings, path: "/openapi.json"},
+		{name: "the prefixed table", tbl: hosttable.Table, bindings: hostBindings, path: "/api/openapi.json"},
 	} {
-		t.Run(c.row, func(t *testing.T) {
+		t.Run(c.name, func(t *testing.T) {
 			doc := generatedDoc(t, c.tbl(), nil)
 			w := answerOf(t, startAPI(t, c.tbl(), c.bindings(), doc), c.path)
 			if w.Code != http.StatusOK || !bytes.Equal(w.Body.Bytes(), doc) {
@@ -122,11 +120,11 @@ func TestDocumentRow(t *testing.T) {
 				t.Errorf("GET %s Content-Type = %q, want application/json", c.path, got)
 			}
 			op := obj(obj(obj(decodeDoc(t, string(doc))["paths"])[c.path])["get"])
-			if op["operationId"] != c.row {
-				t.Fatalf("the document has no GET %s operation %s", c.path, c.row)
+			if op["operationId"] != httpwire.DocumentRow {
+				t.Fatalf("the document has no GET %s operation %s", c.path, httpwire.DocumentRow)
 			}
 			if got := jsonOf(t, obj(obj(op["responses"])["200"])["content"]); got != `{"application/json":{}}` {
-				t.Errorf("%s 200 content = %s, want a Raw row's application/json", c.row, got)
+				t.Errorf("%s 200 content = %s, want a Raw row's application/json", httpwire.DocumentRow, got)
 			}
 		})
 	}
@@ -136,7 +134,7 @@ func TestDocumentRow(t *testing.T) {
 			t.Fatal(err)
 		}
 		client := mustGen(t, tableRegistry(t, d).clientFile)
-		for _, fn := range []string{"opsDocument", "opsMetrics"} {
+		for _, fn := range []string{"documentGet", "opsMetrics"} {
 			want := "export function " + fn + "(opts?: ClientOpts): globalThis.Promise<ClientResult<globalThis.Blob, "
 			if !strings.Contains(client, want) {
 				t.Errorf("the client has no %q", want)

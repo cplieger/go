@@ -23,15 +23,11 @@ func referencePage(version, style string) []byte {
 		"<style>" + style + "</style>\n</head>\n<body><h1>fixture</h1></body>\n</html>\n")
 }
 
-// referenceTable is documentTable with the reference row.
+// referenceTable is documentTable mounting the reference row too.
 func referenceTable(prefix string) *httpwire.Table {
 	tb := documentTable(prefix)
-	tb.Endpoints = append(tb.Endpoints, httpwire.ReferenceEndpoint("meta.reference"))
+	tb.Adapters = []httpwire.AdapterUse{descriptionUse(httpwire.DocumentRow, httpwire.ReferenceRow)}
 	return tb
-}
-
-func referenceBindings() []httpwire.Binding {
-	return append(documentBindings(), httpwire.ReferenceBinding("meta.reference"))
 }
 
 func referenceNew(tb *httpwire.Table, bs []httpwire.Binding, doc, page []byte) (*httpwire.API, error) {
@@ -67,7 +63,7 @@ func TestReferenceRow(t *testing.T) {
 	doc := documentDoc("/api")
 	page := referencePage(httpwire.WireVersion(doc), referenceStyle)
 	want := bytes.Clone(page)
-	api, err := referenceNew(referenceTable("/api"), referenceBindings(), doc, page)
+	api, err := referenceNew(referenceTable("/api"), documentBindings(), doc, page)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -117,7 +113,7 @@ func TestReferenceStyleHash(t *testing.T) {
 	doc := documentDoc("")
 	for _, style := range []string{"p{color:red}", "", "a{b:c}\n/* x */"} {
 		page := referencePage(httpwire.WireVersion(doc), style)
-		api, err := referenceNew(referenceTable(""), referenceBindings(), doc, page)
+		api, err := referenceNew(referenceTable(""), documentBindings(), doc, page)
 		if err != nil {
 			t.Fatalf("New with stylesheet %q: %v", style, err)
 		}
@@ -127,7 +123,7 @@ func TestReferenceStyleHash(t *testing.T) {
 	}
 	page := bytes.Replace(referencePage(httpwire.WireVersion(doc), "p{}"), []byte("<style>"), []byte("<STYLE>"), 1)
 	page = bytes.Replace(page, []byte("</style>"), []byte("</Style>"), 1)
-	api, err := referenceNew(referenceTable(""), referenceBindings(), doc, page)
+	api, err := referenceNew(referenceTable(""), documentBindings(), doc, page)
 	if err != nil {
 		t.Fatalf("New with <STYLE>: %v", err)
 	}
@@ -142,19 +138,20 @@ func TestReferenceRefusals(t *testing.T) {
 	good := referencePage(httpwire.WireVersion(doc), referenceStyle)
 	const notWiregen = "the WithReference page is not one wiregen wrote: regenerate it"
 	const oneStyle = "the WithReference page is not one wiregen wrote: it must hold exactly one <style> element; regenerate it"
-	shape := `row "meta.reference" is bound with ReferenceBinding, which serves only a Raw GET row answering text/html at 200 alone, not Conditional, as ReferenceEndpoint writes it`
+	shape := `row "document.reference" serves the API reference, which only a Raw GET row at /reference answering text/html at 200 alone, not Conditional, serves, as DescriptionAdapter writes it`
 	other := httpwire.WireVersion([]byte("another document"))
 	for name, tc := range map[string]struct {
-		edit func(*httpwire.Endpoint)
-		bs   []httpwire.Binding
-		page []byte
-		want string
+		edit  func(*httpwire.Endpoint)
+		page  []byte
+		want  string
+		noRow bool
 	}{
-		"no option":     {want: `New needs WithReference: the committed reference page row "meta.reference" serves`},
-		"no row":        {bs: documentBindings(), page: good, want: "WithReference is set, but no row is bound with ReferenceBinding"},
+		"no option":     {want: `New needs WithReference: the committed reference page row "document.reference" serves`},
+		"no row":        {noRow: true, page: good, want: "WithReference is set, but the table mounts no document.reference"},
 		"a JSON row":    {edit: func(ep *httpwire.Endpoint) { ep.Kind, ep.ContentTypes = httpwire.JSON, nil }, page: good, want: shape},
 		"a text row":    {edit: func(ep *httpwire.Endpoint) { ep.ContentTypes = []string{"text/plain"} }, page: good, want: shape},
 		"a POST row":    {edit: func(ep *httpwire.Endpoint) { ep.Method = http.MethodPost }, page: good, want: shape},
+		"another path":  {edit: func(ep *httpwire.Endpoint) { ep.Path = "/docs" }, page: good, want: shape},
 		"a Conditional": {edit: func(ep *httpwire.Endpoint) { ep.Conditional = true }, page: good, want: shape},
 		"a 203 row":     {edit: func(ep *httpwire.Endpoint) { ep.Status = http.StatusNonAuthoritativeInfo }, page: good, want: shape},
 		"two media":     {edit: func(ep *httpwire.Endpoint) { ep.ContentTypes = append(ep.ContentTypes, "text/plain") }, page: good, want: shape},
@@ -187,35 +184,17 @@ func TestReferenceRefusals(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			tb := referenceTable("")
+			if tc.noRow {
+				tb = documentTable("")
+			}
 			if tc.edit != nil {
-				tc.edit(&tb.Endpoints[2])
+				tc.edit(descriptionRow(t, tb, httpwire.ReferenceRow))
 			}
-			bs := tc.bs
-			if bs == nil {
-				bs = referenceBindings()
-			}
-			_, err := referenceNew(tb, bs, doc, tc.page)
+			_, err := referenceNew(tb, documentBindings(), doc, tc.page)
 			if err == nil || !strings.Contains(err.Error(), "httpwire: "+tc.want) {
 				t.Fatalf("New = %v, want %q", err, tc.want)
 			}
 		})
-	}
-	bs := append(documentBindings()[1:], httpwire.ReferenceBinding("health.get"), httpwire.ReferenceBinding("meta.reference"))
-	_, err := referenceNew(referenceTable(""), bs, doc, good)
-	if err == nil || !strings.Contains(err.Error(), `row "health.get" is bound with ReferenceBinding`) {
-		t.Fatalf("New with health.get bound by ReferenceBinding = %v, want a refusal", err)
-	}
-}
-
-// ReferenceEndpoint writes the shape ReferenceBinding serves, Public.
-func TestReferenceEndpoint(t *testing.T) {
-	ep := httpwire.ReferenceEndpoint("meta.reference")
-	if ep.Path != httpwire.ReferencePath || ep.Method != http.MethodGet || ep.Kind != httpwire.Raw ||
-		len(ep.ContentTypes) != 1 || ep.ContentTypes[0] != "text/html" || ep.Access.Class != httpwire.Public || ep.Summary == "" {
-		t.Errorf("ReferenceEndpoint = %+v", ep)
-	}
-	if d := httpwire.DocumentEndpoint("meta.document"); d.Path != httpwire.DocumentPath {
-		t.Errorf("DocumentEndpoint's path %q, want DocumentPath %q", d.Path, httpwire.DocumentPath)
 	}
 }
 

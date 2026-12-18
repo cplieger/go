@@ -481,10 +481,10 @@ func hintText(h *string) string {
 // table with its reference row, which serves the page's bytes under a
 // policy admitting the page's own stylesheet.
 func TestReferenceServes(t *testing.T) {
-	const row = "host.reference"
 	tbl := func() *httpwire.Table {
 		tb := hosttable.Table()
-		tb.Endpoints = append(tb.Endpoints, httpwire.ReferenceEndpoint(row))
+		d := httpwire.DescriptionAdapter()
+		tb.Adapters = []httpwire.AdapterUse{{Adapter: &d, Mount: []string{httpwire.DocumentRow, httpwire.ReferenceRow}, Skip: []string{httpwire.APICatalogRow}}}
 		return tb
 	}
 	d, err := httpwire.Derive(tbl(), nil)
@@ -499,7 +499,7 @@ func TestReferenceServes(t *testing.T) {
 	}
 	doc, _ := os.ReadFile(docPath)
 	page, _ := os.ReadFile(pagePath)
-	api, err := httpwire.New(tbl(), append(hostBindings(), httpwire.ReferenceBinding(row)), httpwire.WithSchema(doc), httpwire.WithReference(page))
+	api, err := httpwire.New(tbl(), hostBindings(), httpwire.WithSchema(doc), httpwire.WithReference(page))
 	if err != nil {
 		t.Fatalf("New with the generated document and page: %v", err)
 	}

@@ -108,20 +108,20 @@ func TestWellKnownRows(t *testing.T) {
 		want []string
 	}{
 		"a Session row": {
-			edit: func(tb *httpwire.Table) { tb.Endpoints[2].Access = session },
+			edit: func(tb *httpwire.Table) { row(tb, "meta.change_password").Access = session },
 			want: []string{`row "meta.change_password": Path is under /.well-known/, outside the Prefix, so the row is Public`},
 		},
 		"no suffix": {
-			edit: func(tb *httpwire.Table) { tb.Endpoints[2].Path = "/.well-known/" },
+			edit: func(tb *httpwire.Table) { row(tb, "meta.change_password").Path = "/.well-known/" },
 			want: []string{`row "meta.change_password": Path segment 2 is empty`},
 		},
 		"two segments": {
-			edit: func(tb *httpwire.Table) { tb.Endpoints[2].Path = "/.well-known/a/b" },
+			edit: func(tb *httpwire.Table) { row(tb, "meta.change_password").Path = "/.well-known/a/b" },
 			want: []string{`row "meta.change_password": ` + suffixRule},
 		},
 		"a wildcard suffix": {
 			edit: func(tb *httpwire.Table) {
-				tb.Endpoints[2].Path, tb.Endpoints[2].Params = "/.well-known/{a}", paramsType
+				row(tb, "meta.change_password").Path, row(tb, "meta.change_password").Params = "/.well-known/{a}", paramsType
 			},
 			want: []string{`row "meta.change_password": ` + suffixRule},
 		},
