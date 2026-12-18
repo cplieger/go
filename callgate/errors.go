@@ -96,7 +96,8 @@ func refusalIn(err error) (*RefusedError, bool) {
 // redirectIn is the first write_redirect err shows in errors.As's order, a
 // refusal of that code or its sentinel, as a refusal with ErrWriteRedirect
 // as its Err so none of a reduced error's cause comes back; nil when err
-// shows none. One walk reads both, so it stops at whichever comes first.
+// shows none. One walk reads both, so it stops before a later child, such
+// as a typed nil error whose Unwrap would panic.
 func redirectIn(err error) *RefusedError {
 	var out *RefusedError
 	errtree.Walk(err, func(e error) bool {

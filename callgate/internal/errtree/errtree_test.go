@@ -27,6 +27,20 @@ func TestFindSkipsNil(t *testing.T) {
 	}
 }
 
+func TestWalkVisitsNoNil(t *testing.T) {
+	for _, err := range []error{nil, nilChild{}} {
+		if errtree.Walk(err, func(e error) bool { return e == nil }) {
+			t.Errorf("Walk(%v) visited a nil error", err)
+		}
+	}
+}
+
+type nilChild struct{}
+
+func (nilChild) Error() string { return "nil child" }
+
+func (nilChild) Unwrap() error { return nil }
+
 type codeErr struct{ code string }
 
 func (e *codeErr) Error() string { return e.code }

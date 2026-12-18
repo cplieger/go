@@ -5,6 +5,9 @@ package errtree
 // error before its Unwrap() error or Unwrap() []error children, depth first,
 // and stops at the first visit that returns true, reporting whether one did.
 func Walk(err error, visit func(error) bool) bool {
+	if err == nil {
+		return false
+	}
 	if visit(err) {
 		return true
 	}
