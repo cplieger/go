@@ -15,14 +15,14 @@ import (
 )
 
 // Each httpserver code is PreLookup exactly when httpserver flags it
-// NoEffect and every httpserver writer of it answers before a handler runs
-// (httpserver v2.0.0-dev.15): the router
-// (ops.go, outage.go), the chain's middleware (hostallowlist.go,
-// loopbackonly.go, ratelimit.go, keyedrate.go, crossorigin.go). A code a
-// handler or a writer after it answers is not: recovery's internal_error
-// (middleware.go:186), RouteTimeout's timeout (middleware.go:567),
-// DecodeBody's bad_request (prelude.go:232, called inside a handler) and the
-// SPA handler's own answers (spa.go:261, 321).
+// NoEffect and every httpserver writer of it answers before a handler runs:
+// the router and the listener's gates (ops.go, outage.go, gate.go) and the
+// chain's middleware (hostallowlist.go, loopbackonly.go, ratelimit.go,
+// keyedrate.go, crossorigin.go). A code a handler or a writer after it
+// answers is not: recovery's internal_error and RouteTimeout's timeout
+// (middleware.go), DecodeBody's bad_request (prelude.go, called inside a
+// handler) and the SPA handler's answers (spa.go), not_found and
+// method_not_allowed among them.
 var serverPreLookupWant = map[errcode.Code]bool{
 	"cross_origin_refused":   true,
 	"host_not_allowed":       true,
@@ -210,7 +210,7 @@ const (
 	notBegun                          // the handler's store could not begin, nothing committed: NoEffect only
 	rowsOwn                           // the row's handler decided it: never PreLookup
 	mayHaveRun                        // the request may have run: neither flag
-	chainUnflagged                    // a chain code httpserver does not flag NoEffect: neither flag
+	chainUnflagged                    // a code httpserver does not flag NoEffect: neither flag
 	handlerToo                        // a chain code a handler also answers: never PreLookup
 )
 
