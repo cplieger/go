@@ -214,7 +214,7 @@ func TestIsPublicHost(t *testing.T) {
 // Regression (h-f1): ValidateURL must reject non-canonical IPv4 encodings.
 // netip.ParseAddr is strict and rejects dotted-octal/hex/short/oversized
 // inet_aton forms, so before the looksLikeNumericIPv4 gate they slipped past
-// the "has a dot => hostname" arm and ValidateURL returned nil — yet glibc
+// the "has a dot => hostname" arm and ValidateURL returned nil, yet glibc
 // getaddrinfo resolves e.g. 0177.0.0.1 / 0x7f.0.0.1 / 127.1 to 127.0.0.1,
 // reaching internal addresses for a consumer using ValidateURL standalone.
 func TestValidateURL_rejects_noncanonical_ipv4(t *testing.T) {
@@ -453,7 +453,7 @@ func TestValidateURL_empty_brackets_rejected(t *testing.T) {
 // JSON requires plus U+2028 and U+2029). Refusing to log is what closes both, and it costs nothing the
 // returned error does not already carry.
 //
-// This test mutates slog.Default(), so it is NOT parallel — the testing
+// This test mutates slog.Default(), so it is NOT parallel: the testing
 // framework runs non-parallel tests to completion before parallel ones start,
 // so the global default is never swapped under a concurrent test. It captures
 // at Debug so a line at ANY level fails it, not just a Warn.
@@ -492,7 +492,7 @@ func TestValidationPathIsSilent(t *testing.T) {
 // rejects a raw control character in a URL, so these branches are only
 // reachable through the host-level entry point ([IsPublicHost] shares this
 // core). Each case asserts the Kind it expects: two earlier versions of this
-// test were vacuous — the first appended a newline, which the then-existing
+// test were vacuous: the first appended a newline, which the then-existing
 // interior-whitespace gate caught first, and the second appended U+007F, which
 // url.Parse rejected before any host branch ran. Both passed with the fix
 // reverted, so the Kind assertion is what keeps this test honest.

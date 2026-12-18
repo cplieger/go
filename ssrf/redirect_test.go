@@ -58,7 +58,7 @@ func TestSafeRedirectPolicy_stops_after_10_redirects(t *testing.T) {
 }
 
 // The hop-cap denial must report KindTooManyRedirects, not a blanket
-// KindNonPublicIP — "stopped after N redirects" is not an IP condition.
+// KindNonPublicIP: "stopped after N redirects" is not an IP condition.
 func TestSafeRedirectPolicy_hop_cap_kind(t *testing.T) {
 	t.Parallel()
 	policy := SafeRedirectPolicy(nil)
@@ -118,7 +118,7 @@ func TestSafeRedirectPolicy_error_states_inner_reason_once(t *testing.T) {
 }
 
 // Even when a caller supplies a custom next, the 10-redirect cap must
-// still apply — next could be a trivial passthrough that has no cap.
+// still apply: next could be a trivial passthrough that has no cap.
 func TestSafeRedirectPolicy_caps_redirects_with_custom_next(t *testing.T) {
 	t.Parallel()
 	called := false
@@ -259,8 +259,8 @@ func TestURLPolicy_zero_value_is_https_default(t *testing.T) {
 }
 
 // The redirect policy judges the *url.URL net/http is about to dial, so a
-// caller-constructed URL reaches the scheme check with whatever bytes it holds
-// — url.Parse can never produce a non-ASCII scheme, but a struct literal can.
+// caller-constructed URL reaches the scheme check with whatever bytes it holds.
+// url.Parse can never produce a non-ASCII scheme, but a struct literal can.
 // Folding that scheme over Unicode would let U+212A KELVIN SIGN launder into an
 // allowed scheme containing "k": strings.ToLower("\u212Aafka") is exactly
 // "kafka". Folding over ASCII refuses it.

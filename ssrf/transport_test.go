@@ -103,7 +103,7 @@ func TestWithAddressPolicy_and_WithDialer_combined(t *testing.T) {
 		t.Errorf("expected SSRF policy error for 1.1.1.1, got: %v", err)
 	}
 
-	// 198.41.0.4 should pass policy (but may fail to connect — timeout).
+	// 198.41.0.4 should pass policy (but may fail to connect: timeout).
 	_, err = dial(ctx, "tcp", "198.41.0.4:80")
 	if err != nil && strings.Contains(err.Error(), "not public") {
 		t.Errorf("custom policy should allow 198.41.0.4, got SSRF error: %v", err)
@@ -129,7 +129,7 @@ func TestSafeTransport_custom_policy_denial_kind(t *testing.T) {
 }
 
 // The default policy (no WithAddressPolicy) must keep emitting KindNonPublicIP,
-// not KindPolicyDenied — the denyKind wiring must not alter default behavior.
+// not KindPolicyDenied: the denyKind wiring must not alter default behavior.
 func TestSafeTransport_default_policy_denial_kind(t *testing.T) {
 	t.Parallel()
 	tr := SafeTransport()
@@ -368,7 +368,7 @@ func TestWithAllowedPorts_empty_retains_default(t *testing.T) {
 
 // The port axis has no off switch, and it fails CLOSED: an empty allowlist
 // refuses every port rather than allowing them. This is the invariant that
-// replaced WithAnyPort, so it is pinned directly — a regression that
+// replaced WithAnyPort, so it is pinned directly: a regression that
 // reintroduced a nil-means-everything branch would otherwise be silent.
 func TestEmptyPortSetRefusesEverything(t *testing.T) {
 	t.Parallel()
