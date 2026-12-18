@@ -270,12 +270,15 @@ var levelCreatedHook, removeCreatedHook func()
 // removeCreatedDir removes the directory this call created at name inside
 // root, as want saw it, after its open, mode or verdict was refused: left in
 // place it would pass the next call as pre-existing. Through name's parent
-// opened as its own root, it removes only the entry that is want, compared by
-// device and inode, and as a directory only where the platform allows it
+// opened as its own root, it removes only a directory that is want, compared
+// by device and inode, and as a directory only where the platform allows it
 // (removeDirAt). An entry a racing writer put in its place before the compare
 // stays, and one it filled fails the removal; that failure's reduced cause
 // joins refused.
 func removeCreatedDir(root *os.Root, name string, want os.FileInfo, refused error) error {
+	if !want.IsDir() {
+		return refused
+	}
 	parent, base := root, filepath.Base(name)
 	if dir := filepath.Dir(name); dir != "." {
 		var err error
@@ -303,11 +306,8 @@ func removeCreatedDir(root *os.Root, name string, want os.FileInfo, refused erro
 // removed again (removeCreatedDir).
 func enforceDirMode(root *os.Root, dir, name string, mode os.FileMode) error {
 	made, err := root.Lstat(dir)
-	switch {
-	case err != nil:
+	if err != nil {
 		return ReduceOSError(err)
-	case !made.IsDir():
-		return levelRaced(name)
 	}
 	if levelCreatedHook != nil {
 		levelCreatedHook()

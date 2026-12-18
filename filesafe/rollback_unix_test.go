@@ -298,3 +298,25 @@ func assertSameDir(t *testing.T, path string, want os.FileInfo) {
 		t.Fatalf("after the refused create, lstat(%s) = %v, %v; want the other writer's directory kept", path, got, err)
 	}
 }
+
+// The rollback takes only a directory: an identity that is a file, as a
+// level swapped for one before its Lstat shows, leaves the entry alone.
+func TestRemoveCreatedDir_ANonDirectoryIdentityLeavesTheEntry(t *testing.T) {
+	t.Parallel()
+	root, dir := openTestRoot(t)
+	path := filepath.Join(dir, "a")
+	if err := os.WriteFile(path, []byte("theirs"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused := errors.New("refused")
+	if got := removeCreatedDir(root, "a", fi, refused); got != refused { //nolint:errorlint // the refusal itself, unjoined
+		t.Errorf("removeCreatedDir(file identity) = %v, want the refusal alone", got)
+	}
+	if got, readErr := os.ReadFile(path); readErr != nil || string(got) != "theirs" {
+		t.Errorf("the file = %q, %v; want it kept", got, readErr)
+	}
+}
