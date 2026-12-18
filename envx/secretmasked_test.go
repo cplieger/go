@@ -41,7 +41,7 @@ func TestSecretAnswersMasked(t *testing.T) {
 			t.Run("failure answers the zero Secret", func(t *testing.T) {
 				t.Setenv("ENVX_MASKED", text)
 				t.Setenv("ENVX_MASKED_FILE", filepath.Join(t.TempDir(), "absent"))
-				v, err := get("ENVX_MASKED")
+				v, err := get(K("ENVX_MASKED"))
 				if err == nil {
 					t.Fatal("err = nil for an absent secret file, want an error")
 				}
@@ -55,7 +55,7 @@ func TestSecretAnswersMasked(t *testing.T) {
 
 func checkMasked(t *testing.T, get func(Key) (masked.Secret, error), text string) {
 	t.Helper()
-	v, err := get("ENVX_MASKED")
+	v, err := get(K("ENVX_MASKED"))
 	if err != nil {
 		t.Fatalf("err = %v, want nil", err)
 	}

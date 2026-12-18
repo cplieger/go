@@ -10,10 +10,11 @@ import (
 
 // TestOptionalSecret_outcomes pins OptionalSecret's three answers: KEY and
 // KEY_FILE both unset is (zero, false, nil); a set secret is (value, true,
-// nil); and a variable that is set but empty or unusable is an error, so a
-// compose ${UNSET} or a configured mount that fails never reads as "none".
+// nil); and a blank KEY_FILE, an empty KEY with KEY_FILE unset or a KEY_FILE
+// that cannot be used is an error, so a compose ${UNSET} or a configured mount
+// that fails never reads as "none".
 func TestOptionalSecret_outcomes(t *testing.T) {
-	const key Key = "ENVX_OPT"
+	key := K("ENVX_OPT")
 	type want struct {
 		err   error
 		value string
@@ -67,26 +68,26 @@ func TestOptionalSecret_outcomes(t *testing.T) {
 // process environment and the real filesystem: unset is absent, a file is
 // read, and a KEY_FILE naming a file that does not exist is an error.
 func TestOptionalSecret_reads_the_process(t *testing.T) {
-	const key Key = "ENVX_OPT_PROC"
+	key := K("ENVX_OPT_PROC")
 	t.Run("unset", func(t *testing.T) {
-		unsetEnv(t, string(key))
-		unsetEnv(t, string(key)+"_FILE")
+		unsetEnv(t, key.String())
+		unsetEnv(t, key.String()+"_FILE")
 		v, ok, err := OptionalSecret(key)
 		if err != nil || ok || !v.IsZero() {
 			t.Errorf("OptionalSecret = (%q, %v, %v), want (zero, false, nil)", v.Reveal(), ok, err)
 		}
 	})
 	t.Run("a file", func(t *testing.T) {
-		unsetEnv(t, string(key))
-		t.Setenv(string(key)+"_FILE", writeSecretFile(t, t.TempDir(), "secret", "from-file\n"))
+		unsetEnv(t, key.String())
+		t.Setenv(key.String()+"_FILE", writeSecretFile(t, t.TempDir(), "secret", "from-file\n"))
 		v, ok, err := OptionalSecret(key)
 		if err != nil || !ok || v.Reveal() != "from-file" {
 			t.Errorf("OptionalSecret = (%q, %v, %v), want (%q, true, nil)", v.Reveal(), ok, err, "from-file")
 		}
 	})
 	t.Run("a missing file", func(t *testing.T) {
-		unsetEnv(t, string(key))
-		t.Setenv(string(key)+"_FILE", filepath.Join(t.TempDir(), "nope"))
+		unsetEnv(t, key.String())
+		t.Setenv(key.String()+"_FILE", filepath.Join(t.TempDir(), "nope"))
 		v, ok, err := OptionalSecret(key)
 		assertSecretErr(t, err, ErrSecretFileUnreadable)
 		if !errors.Is(err, fs.ErrNotExist) || ok || !v.IsZero() {
@@ -99,7 +100,7 @@ func TestOptionalSecret_reads_the_process(t *testing.T) {
 // Secret's": in each state but absence, OptionalSecret answers Secret's value
 // and error, with ok true exactly when Secret succeeds.
 func TestOptionalSecret_agrees_with_Secret(t *testing.T) {
-	const key Key = "ENVX_OPT_AGREE"
+	key := K("ENVX_OPT_AGREE")
 	for state, apply := range secretStates(t) {
 		t.Run(state, func(t *testing.T) {
 			apply(t, key)
@@ -131,7 +132,7 @@ func TestOptionalSecret_agrees_with_Secret(t *testing.T) {
 // through the package-level call over the process environment. An app that
 // turns authentication off on absence must see the error, never (zero, false).
 func TestOptionalSecret_compose_unset_interpolation(t *testing.T) {
-	const key Key = "ENVX_OPT_COMPOSE"
+	key := K("ENVX_OPT_COMPOSE")
 	type vars struct{ key, file envVar }
 	cases := []struct {
 		name string
@@ -150,7 +151,7 @@ func TestOptionalSecret_compose_unset_interpolation(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.env.key.apply(t, key)
-			tc.env.file.apply(t, secretFileKey(key))
+			tc.env.file.apply(t, key.file())
 			v, ok, err := OptionalSecret(key, tc.opts...)
 			assertSecretErr(t, err, tc.want)
 			if ok || !v.IsZero() {

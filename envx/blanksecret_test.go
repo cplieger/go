@@ -27,7 +27,7 @@ var invisibleValues = map[string]string{
 // with no visible character is ErrBlankSecret whether it arrives in KEY or in
 // the file KEY_FILE names, through Secret and OptionalSecret alike.
 func TestSecret_invisible_value_is_refused_on_both_channels(t *testing.T) {
-	const key Key = "ENVX_BLANK"
+	key := K("ENVX_BLANK")
 	for name, value := range invisibleValues {
 		channels := map[string]Source{
 			"KEY": {Lookup: mapLookup(map[string]string{"ENVX_BLANK": value})},
@@ -57,7 +57,7 @@ func TestSecret_invisible_value_is_refused_on_both_channels(t *testing.T) {
 // visible character keeps every byte on KEY, padding and invisible characters
 // included, and on the file channel loses only one trailing line ending.
 func TestSecret_visible_value_is_returned_verbatim(t *testing.T) {
-	const key Key = "ENVX_PAD"
+	key := K("ENVX_PAD")
 	for _, value := range []string{" tok ", "\ttok\t", "\ufefftok", "tok\u200b", "\u00a0x\u00a0", "x\ufe0f", "  .  "} {
 		t.Run("KEY: "+strconv.Quote(value), func(t *testing.T) {
 			v, err := Source{Lookup: mapLookup(map[string]string{"ENVX_PAD": value})}.Secret(key)
@@ -78,7 +78,7 @@ func TestSecret_visible_value_is_returned_verbatim(t *testing.T) {
 // TestSecret_blank_KEY_error_names_its_fix pins the refusal's text: it names
 // KEY and the fix by variable, never the value.
 func TestSecret_blank_KEY_error_names_its_fix(t *testing.T) {
-	_, err := Source{Lookup: mapLookup(map[string]string{"ENVX_BLANK": "\ufeff"})}.Secret("ENVX_BLANK")
+	_, err := Source{Lookup: mapLookup(map[string]string{"ENVX_BLANK": "\ufeff"})}.Secret(K("ENVX_BLANK"))
 	want := "secret ENVX_BLANK: secret is blank (no visible character); set ENVX_BLANK to the secret, or ENVX_BLANK_FILE to its file's path"
 	if err == nil || err.Error() != want {
 		t.Errorf("err = %v, want %q", err, want)

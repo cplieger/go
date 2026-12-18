@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -35,10 +36,10 @@ func assertStrictErrorFixed(t *testing.T, err error, key Key, reasons ...string)
 	t.Fatalf("strict error for %s = %q, want one of the fixed messages for %v", key, err, reasons)
 }
 
-// FuzzKeyValidation checks Key's grammar against a regexp oracle: a getter
-// panics on exactly the strings [A-Za-z_][A-Za-z0-9_]* rejects, with the
-// message wantKeyPanic builds from the oracle, so no key ever reaches it.
-// String is the probe because it has no parse and no Warn.
+// FuzzKeyValidation checks Key's grammar against a regexp oracle: K panics
+// on exactly the strings [A-Za-z_][A-Za-z0-9_]* rejects, with the message
+// wantKeyPanic builds from the oracle, so no key ever reaches it. A valid
+// key then reads through String, which has no parse and no Warn.
 func FuzzKeyValidation(f *testing.F) {
 	for _, s := range []string{
 		"", "A", "_", "APP_PORT", "127.0.0.1:7681", "1PORT", "APP-KEY",
@@ -69,11 +70,11 @@ func FuzzKeyValidation(f *testing.F) {
 			if !ok {
 				t.Fatalf("panic value is a %T, want a string message", r)
 			}
-			if want := wantKeyPanic(Key(s)); msg != want {
+			if want := wantKeyPanic(keyName(s)); msg != want {
 				t.Fatalf("String of an invalid %d-byte key panicked with a %d-byte message, want %q", len(s), len(msg), want)
 			}
 		}()
-		_ = String(Key(s))
+		_ = String(K(keyName(s)))
 	})
 }
 
@@ -90,8 +91,8 @@ func FuzzBool(f *testing.F) {
 			t.Skip() // setenv rejects NUL
 		}
 		t.Setenv("ENVX_FUZZ_BOOL", v)
-		gotTrue := Bool("ENVX_FUZZ_BOOL", true)
-		gotFalse := Bool("ENVX_FUZZ_BOOL", false)
+		gotTrue := Bool(K("ENVX_FUZZ_BOOL"), true)
+		gotFalse := Bool(K("ENVX_FUZZ_BOOL"), false)
 		// If the two fallbacks disagree, the value was unrecognized (or
 		// empty) and each call returned its own fallback. If they agree, the
 		// value decided the result deterministically.
@@ -117,15 +118,15 @@ func FuzzBoolStrict(f *testing.F) {
 			t.Skip() // setenv rejects NUL
 		}
 		t.Setenv("ENVX_FUZZ_BOOLSTRICT", v)
-		b, ok, err := BoolStrict("ENVX_FUZZ_BOOLSTRICT")
+		b, ok, err := BoolStrict(K("ENVX_FUZZ_BOOLSTRICT"))
 		if ok && err != nil {
 			t.Fatalf("ok with non-nil err for %q", v)
 		}
 		if !ok && b {
 			t.Fatalf("!ok with true value for %q", v)
 		}
-		tolerantTrue := Bool("ENVX_FUZZ_BOOLSTRICT", true)
-		tolerantFalse := Bool("ENVX_FUZZ_BOOLSTRICT", false)
+		tolerantTrue := Bool(K("ENVX_FUZZ_BOOLSTRICT"), true)
+		tolerantFalse := Bool(K("ENVX_FUZZ_BOOLSTRICT"), false)
 		if ok { // strict parsed: the value decides, both fallbacks agree with it
 			if tolerantTrue != b || tolerantFalse != b {
 				t.Errorf("strict %v disagrees with tolerant (%v,%v) for %q", b, tolerantTrue, tolerantFalse, v)
@@ -139,10 +140,12 @@ func FuzzBoolStrict(f *testing.F) {
 	})
 }
 
-// FuzzInt asserts Int never panics and unparseable input returns the fallback.
+// FuzzInt checks Int against strconv.Atoi on the trimmed input: the parsed
+// number when it parses, else the fallback.
 func FuzzInt(f *testing.F) {
 	silenceWarns(f)
-	for _, s := range []string{"", "0", "-1", "9999999999999999999999", "1.5", "1e3", " 7 ", "\xff"} {
+	// The last seed parses to the first fallback, so the seeds run the swap to a second one.
+	for _, s := range []string{"", "0", "-1", "9999999999999999999999", "1.5", "1e3", " 7 ", "\xff", "42"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, v string) {
@@ -150,15 +153,28 @@ func FuzzInt(f *testing.F) {
 			t.Skip() // setenv rejects NUL
 		}
 		t.Setenv("ENVX_FUZZ_INT", v)
-		_ = Int("ENVX_FUZZ_INT", 42)
+		// The fallback differs from a valid parse, so a call that falls back
+		// on a valid value fails.
+		fallback := 42
+		want, err := strconv.Atoi(strings.TrimSpace(v))
+		switch {
+		case err != nil:
+			want = fallback
+		case want == fallback:
+			fallback = 43
+		}
+		if got := Int(K("ENVX_FUZZ_INT"), fallback); got != want {
+			t.Errorf("Int(%q) = %d, want %d", v, got, want)
+		}
 	})
 }
 
-// FuzzDuration asserts Duration never panics and never returns a value that
-// time.ParseDuration would not have produced for the trimmed input.
+// FuzzDuration checks Duration against time.ParseDuration on the trimmed
+// input: the parsed duration when it parses, else the fallback.
 func FuzzDuration(f *testing.F) {
 	silenceWarns(f)
-	for _, s := range []string{"", "30s", "-1h", "1h30m", "30", "s", "999999h", "\t5m\n"} {
+	// The last seed parses to the first fallback, so the seeds run the swap to a second one.
+	for _, s := range []string{"", "30s", "-1h", "1h30m", "30", "s", "999999h", "\t5m\n", "+0", "-0", "1m"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, v string) {
@@ -166,12 +182,18 @@ func FuzzDuration(f *testing.F) {
 			t.Skip() // setenv rejects NUL
 		}
 		t.Setenv("ENVX_FUZZ_DUR", v)
-		got := Duration("ENVX_FUZZ_DUR", time.Minute)
-		if got != time.Minute {
-			// A non-fallback return must round-trip through ParseDuration.
-			if _, err := time.ParseDuration(got.String()); err != nil {
-				t.Errorf("Duration returned unparseable %v for %q", got, v)
-			}
+		// The fallback differs from a valid parse, so a call that falls back
+		// on a valid value fails.
+		fallback := time.Minute
+		want, err := time.ParseDuration(strings.TrimSpace(v))
+		switch {
+		case err != nil:
+			want = fallback
+		case want == fallback:
+			fallback = time.Hour
+		}
+		if got := Duration(K("ENVX_FUZZ_DUR"), fallback); got != want {
+			t.Errorf("Duration(%q) = %v, want %v", v, got, want)
 		}
 	})
 }
@@ -194,7 +216,7 @@ func FuzzSecretPath(f *testing.F) {
 	resolve := func(path string) (SecretSource, []string, error) {
 		o := &fakeOpener{files: files}
 		env := map[string]string{"ENVX_FUZZ_SEC": "from-env", "ENVX_FUZZ_SEC_FILE": path}
-		_, src, err := Source{Lookup: mapLookup(env), Open: o.Open}.SecretWithSource("ENVX_FUZZ_SEC")
+		_, src, err := Source{Lookup: mapLookup(env), Open: o.Open}.SecretWithSource(K("ENVX_FUZZ_SEC"))
 		return src, o.names, err
 	}
 	// The marker must name a file the path rule accepts on every platform, or the
@@ -229,7 +251,8 @@ func FuzzSecretPath(f *testing.F) {
 // on, and the three-state return is internally consistent.
 func FuzzIntStrict(f *testing.F) {
 	silenceWarns(f)
-	for _, s := range []string{"", "0", "-1", "9999999999999999999999", "1.5", " 7 ", "seven", "\xff"} {
+	// The last seed parses to the first sentinel, so the seeds run the swap to a second one.
+	for _, s := range []string{"", "0", "-1", "9999999999999999999999", "1.5", " 7 ", "seven", "\xff", "-987654321"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, v string) {
@@ -237,16 +260,19 @@ func FuzzIntStrict(f *testing.F) {
 			t.Skip() // setenv rejects NUL
 		}
 		t.Setenv("ENVX_FUZZ_INTSTRICT", v)
-		n, ok, err := IntStrict("ENVX_FUZZ_INTSTRICT")
+		n, ok, err := IntStrict(K("ENVX_FUZZ_INTSTRICT"))
 		if ok && err != nil {
 			t.Fatalf("ok with non-nil err for %q", v)
 		}
 		if !ok && n != 0 {
 			t.Fatalf("!ok with non-zero value %d for %q", n, v)
 		}
-		assertStrictErrorFixed(t, err, "ENVX_FUZZ_INTSTRICT", wantInt, wantRange)
-		const sentinel = -987654321
-		tolerant := Int("ENVX_FUZZ_INTSTRICT", sentinel)
+		assertStrictErrorFixed(t, err, K("ENVX_FUZZ_INTSTRICT"), wantInt, wantRange)
+		sentinel := -987654321
+		if ok && n == sentinel {
+			sentinel = 42 // differs from the parse, so a wrong fallback fails
+		}
+		tolerant := Int(K("ENVX_FUZZ_INTSTRICT"), sentinel)
 		switch {
 		case ok: // strict parsed: tolerant must return the same value
 			if tolerant != n {
@@ -263,11 +289,12 @@ func FuzzIntStrict(f *testing.F) {
 	})
 }
 
-// FuzzDurationStrict pins the same strict/tolerant consistency contract for
-// durations.
+// FuzzDurationStrict checks DurationStrict, and Duration with a fallback,
+// against time.ParseDuration on the trimmed input.
 func FuzzDurationStrict(f *testing.F) {
 	silenceWarns(f)
-	for _, s := range []string{"", "30s", "-1h", "1h30m", "30", "s", "999999h", "\t5m\n"} {
+	// The last seed parses to the first fallback, so the seeds run the swap to a second one.
+	for _, s := range []string{"", "30s", "-1h", "1h30m", "30", "s", "999999h", "\t5m\n", "+0", "-0", " \t ", "-987654321s"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, v string) {
@@ -275,21 +302,34 @@ func FuzzDurationStrict(f *testing.F) {
 			t.Skip() // setenv rejects NUL
 		}
 		t.Setenv("ENVX_FUZZ_DURSTRICT", v)
-		d, ok, err := DurationStrict("ENVX_FUZZ_DURSTRICT")
-		if ok && err != nil {
-			t.Fatalf("ok with non-nil err for %q", v)
+		d, ok, err := DurationStrict(K("ENVX_FUZZ_DURSTRICT"))
+		raw := strings.TrimSpace(v)
+		want, perr := time.ParseDuration(raw)
+		switch {
+		case raw == "":
+			if d != 0 || ok || err != nil {
+				t.Fatalf("DurationStrict(%q) = (%v, %v, %v), want (0, false, nil)", v, d, ok, err)
+			}
+		case perr != nil:
+			if d != 0 || ok || err == nil {
+				t.Fatalf("DurationStrict(%q) = (%v, %v, %v), want (0, false, an error)", v, d, ok, err)
+			}
+		case d != want || !ok || err != nil:
+			t.Fatalf("DurationStrict(%q) = (%v, %v, %v), want (%v, true, nil)", v, d, ok, err, want)
 		}
-		if !ok && d != 0 {
-			t.Fatalf("!ok with non-zero value %v for %q", d, v)
+		assertStrictErrorFixed(t, err, K("ENVX_FUZZ_DURSTRICT"), wantDuration)
+		// The fallback differs from the parse, so a tolerant call that falls
+		// back on a valid value fails.
+		fallback := -987654321 * time.Second
+		if fallback == want {
+			fallback = time.Second
 		}
-		assertStrictErrorFixed(t, err, "ENVX_FUZZ_DURSTRICT", wantDuration)
-		const sentinel = -987654321 * time.Second
-		tolerant := Duration("ENVX_FUZZ_DURSTRICT", sentinel)
-		if ok && tolerant != d {
-			t.Errorf("strict %v disagrees with tolerant %v for %q", d, tolerant, v)
+		wantTolerant := want
+		if raw == "" || perr != nil {
+			wantTolerant = fallback
 		}
-		if err != nil && tolerant != sentinel {
-			t.Errorf("strict errored but tolerant parsed %v for %q", tolerant, v)
+		if tolerant := Duration(K("ENVX_FUZZ_DURSTRICT"), fallback); tolerant != wantTolerant {
+			t.Errorf("Duration(%q) = %v, want %v", v, tolerant, wantTolerant)
 		}
 	})
 }

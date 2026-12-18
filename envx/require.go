@@ -2,11 +2,11 @@ package envx
 
 import (
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -18,17 +18,32 @@ import (
 // empty secret variable is an error of its own. It carries the key so a
 // caller can aggregate several missing variables into one startup failure.
 type MissingError struct {
-	fix string // the variables to set, from a secret call; empty from Require
 	// Key is the environment variable name that was required.
 	Key Key
+	fix missingFix
 }
 
+// missingFix is which variables a MissingError tells the operator to set.
+type missingFix int
+
+// The zero missingFix is Require's, or that of a MissingError an app built:
+// no fix beyond the name.
+const (
+	fixEither missingFix = iota + 1 // a secret call: KEY or KEY_FILE
+	fixKey                          // a file-only secret call, whose Key is KEY_FILE
+)
+
 // Error implements the error interface. From a secret call it ends with the
-// variables the call reads, as "; set API_KEY or API_KEY_FILE".
+// variables the call reads, as "; set API_KEY or API_KEY_FILE". A zero Key
+// panics, as in every getter.
 func (e *MissingError) Error() string {
-	msg := "required environment variable is missing: " + string(e.Key)
-	if e.fix != "" {
-		msg += "; " + e.fix
+	e.Key.validate()
+	msg := "required environment variable is missing: " + e.Key.name
+	switch e.fix {
+	case fixEither:
+		msg += "; set " + e.Key.name + " or " + e.Key.file().name
+	case fixKey:
+		msg += "; set " + e.Key.name
 	}
 	return msg
 }
@@ -52,7 +67,8 @@ const MaxSecretFileBytes = 1 << 20
 // error text.
 var (
 	// ErrBlankSecretFilePath means KEY_FILE was present but empty or
-	// whitespace only, whatever KEY holds.
+	// whitespace only, whatever KEY holds, except that a FileOnly read refuses
+	// a non-empty KEY first.
 	ErrBlankSecretFilePath = errors.New("envx: secret file path is blank")
 	// ErrSecretFilePathRejected means KEY_FILE was not clean or had a ".."
 	// component.
@@ -102,39 +118,40 @@ type secretRead struct {
 }
 
 // fileKey is r's KEY_FILE.
-func (r secretRead) fileKey() Key { return secretFileKey(r.key) }
+func (r secretRead) fileKey() Key { return r.key.file() }
 
 // fail reports r's KEY_FILE failure as the detail, then the fix the operator
 // makes. The message names variables, a fileOnly read's KEY_FILE alone, and
 // never the path, which is the secret itself when an operator sets KEY_FILE to
 // the value by mistake (CWE-209).
 func (r secretRead) fail(class error, detail, fix string, reasons ...error) error {
-	subject := "secret " + string(r.key) + " from "
+	subject := "secret " + r.key.name + " from "
 	if r.fileOnly {
 		subject = "secret from "
 	}
 	return &classifiedError{
 		class:   class,
 		reasons: reasons,
-		msg:     subject + string(r.fileKey()) + ": " + detail + "; " + fix,
+		msg:     subject + r.fileKey().name + ": " + detail + "; " + fix,
 	}
 }
 
 // failKey reports r's KEY holding a value envx refuses, as fail does for
 // KEY_FILE, never with the value.
 func (r secretRead) failKey(class error, detail, fix string) error {
-	return &classifiedError{class: class, msg: "secret " + string(r.key) + ": " + detail + "; " + fix}
+	return &classifiedError{class: class, msg: "secret " + r.key.name + ": " + detail + "; " + fix}
 }
 
 // pointFile is the fix for a KEY_FILE naming a file envx cannot use.
 func (r secretRead) pointFile(file string) string {
-	return "point " + string(r.fileKey()) + " at " + file
+	return "point " + r.fileKey().name + " at " + file
 }
 
 // unreadable reports a failed open, stat, read or close as the step envx ran
 // and the reasons err holds, as "open: permission denied".
 func (r secretRead) unreadable(step string, err error) error {
-	reasons := reasonsIn(err)
+	var reasons []error
+	guard("an error's Is, As or Unwrap", func() { reasons = reasonsIn(err) })
 	text := "unrecognized reason"
 	if len(reasons) > 0 {
 		texts := make([]string, len(reasons))
@@ -168,14 +185,13 @@ func reasonsIn(err error) []error {
 }
 
 // Secret returns a required secret as a [masked.Secret]; call Reveal where it
-// is sent. A present KEY_FILE wins: the secret is the file it names, capped at
-// MaxSecretFileBytes, minus one trailing line ending, and a set KEY beside it
-// logs envx.secret.key_ignored at WARN. With KEY_FILE unset it is KEY as set,
-// and an unset KEY is a *MissingError, the only absence. A present but blank
-// KEY_FILE is ErrBlankSecretFilePath, and a value with no visible character,
-// an empty KEY included, ErrBlankSecret.
-// Errors return the zero Secret and end with their fix, never naming the path
-// or the content. [FileOnly] reads KEY_FILE alone.
+// is sent. Without [FileOnly], a present KEY_FILE selects the file channel:
+// the secret is the file it names, capped at MaxSecretFileBytes, minus one
+// trailing line ending, and a KEY set beside it is ignored with a warning.
+// With KEY_FILE unset it is KEY as set, and an unset KEY is a *MissingError,
+// the only absence. A blank KEY_FILE is ErrBlankSecretFilePath, a value with
+// no visible character ErrBlankSecret. Errors return the zero Secret and end
+// with their fix, naming neither the path nor the content.
 func Secret(key Key, opts ...SecretOption) (masked.Secret, error) {
 	return Source{}.Secret(key, opts...)
 }
@@ -193,7 +209,7 @@ func (s Source) openSecretFile(path string) (fs.File, error) {
 	// followed, so a Kubernetes secret's ..data link still reaches its file.
 	// checkPath refused any path Clean would rewrite, so Clean is a no-op
 	// backstop that gosec does not count as a G703 sanitizer, hence the nosec.
-	f, err := os.OpenFile(filepath.Clean(path), os.O_RDONLY|openFlagNonblock, 0) // #nosec G703 -- checkPath refuses a non-canonical path or a ".." component, so no traversal is reachable
+	f, err := os.OpenFile(filepath.Clean(path), os.O_RDONLY|openFlagNonblock, 0) // #nosec G703 -- KEY_FILE is operator configuration; checkPath refuses a path Clean would rewrite or one with a ".." component, while absolute paths and symlinks are accepted on purpose
 	if err != nil {
 		return nil, err
 	}
@@ -204,34 +220,43 @@ func (s Source) openSecretFile(path string) (fs.File, error) {
 // through one handle, so the file whose type and size are checked is the one
 // read. The content is returned only once the file has closed
 // cleanly, since an opener may report a failed read only when it closes.
+// Every call into the file runs under guard, since an opener's file is the
+// app's code.
 func (s Source) readSecretFile(r secretRead, path string) (data []byte, err error) {
-	f, err := s.openSecretFile(path)
+	var f fs.File
+	guard("Source.Open", func() { f, err = s.openSecretFile(path) })
 	if err != nil {
 		return nil, r.unreadable("open", err)
 	}
 	defer func() {
-		if closeErr := f.Close(); closeErr != nil && err == nil {
+		var closeErr error
+		guard("the secret file's Close", func() { closeErr = f.Close() })
+		if closeErr != nil && err == nil {
 			data, err = nil, r.unreadable("close", closeErr)
 		}
 	}()
-	info, err := f.Stat()
+	var info fs.FileInfo
+	guard("the secret file's Stat", func() { info, err = f.Stat() })
 	if err != nil {
 		return nil, r.unreadable("stat", err)
 	}
+	var regular bool
+	guard("the secret file's Mode", func() { regular = info.Mode().IsRegular() })
 	if secretStatHook != nil {
 		secretStatHook()
 	}
-	if !info.Mode().IsRegular() {
-		return nil, r.fail(ErrSecretFileUnreadable,
-			fmt.Sprintf("secret file could not be read: not a regular file (mode %s)", info.Mode()),
+	if !regular {
+		return nil, r.fail(ErrSecretFileUnreadable, "secret file could not be read: not a regular file",
 			r.pointFile("a readable regular file"))
 	}
-	if info.Size() > MaxSecretFileBytes {
+	var size int64
+	guard("the secret file's Size", func() { size = info.Size() })
+	if size > MaxSecretFileBytes {
 		return nil, r.fail(ErrSecretFileTooLarge,
-			fmt.Sprintf("secret file is %d bytes, exceeds %d byte limit", info.Size(), MaxSecretFileBytes),
+			"secret file exceeds the "+strconv.Itoa(MaxSecretFileBytes)+" byte limit",
 			r.pointFile("the secret's own file"))
 	}
-	data, err = io.ReadAll(io.LimitReader(f, MaxSecretFileBytes+1))
+	guard("the secret file's Read", func() { data, err = io.ReadAll(io.LimitReader(f, MaxSecretFileBytes+1)) })
 	if err != nil {
 		return nil, r.unreadable("read", err)
 	}
@@ -239,7 +264,7 @@ func (s Source) readSecretFile(r secretRead, path string) (data []byte, err erro
 	// otherwise pass the size gate and return silently truncated content.
 	if len(data) > MaxSecretFileBytes {
 		return nil, r.fail(ErrSecretFileGrew,
-			fmt.Sprintf("secret file grew past the %d byte limit during read", MaxSecretFileBytes),
+			"secret file grew past the "+strconv.Itoa(MaxSecretFileBytes)+" byte limit during read",
 			r.pointFile("a file nothing is writing to"))
 	}
 	return data, nil
