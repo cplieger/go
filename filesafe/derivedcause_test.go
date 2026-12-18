@@ -160,14 +160,19 @@ func TestCallerNameCauses_StayWhole(t *testing.T) {
 	})
 }
 
-// A WriteError whose cause is this package's own typed error, which holds no
-// errno, renders that error's path-free text instead of no reason at all.
+// A WriteError whose cause is one of this package's typed refusals, holding
+// no errno, renders the fixed text of the sentinel it unwraps to, and a
+// *NameError a caller built renders none of its text.
 func TestWriteError_RendersAnOwnTypedCause(t *testing.T) {
 	t.Parallel()
 	no := &NotOwnedError{name: new("/srv/tok3n-abc123/key"), Owner: 4242, EUID: 1000, ExpectedUID: 1000}
 	err := tempErr(PhaseTempCreate, "/srv/tok3n-abc123/key", no)
-	if want := "filesafe: create temp file: " + no.Error(); err.Error() != want {
+	if want := "filesafe: create temp file: not owned by the expected uid"; err.Error() != want {
 		t.Errorf("Error() = %q, want %q", err.Error(), want)
+	}
+	caller := &NameError{Class: errors.New("tok3n-abc123"), Detail: "tok3n-abc123"}
+	if want := "filesafe: write temp file: no operating system reason"; tempErr(PhaseTempWrite, "d", caller).Error() != want {
+		t.Errorf("Error() of a caller-built *NameError cause = %q, want %q", tempErr(PhaseTempWrite, "d", caller).Error(), want)
 	}
 	assertRendersNoPath(t, err)
 	if !errors.Is(err, ErrNotOwned) {

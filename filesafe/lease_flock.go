@@ -317,12 +317,10 @@ func (a leaseAttempt) cause(err error) error {
 // create makes the lock file at a package temp name in the attempt's own
 // directory, sets lockFileMode on it, since the umask may have narrowed it or
 // an inherited ACL widened it, and only then links it to base, so nobody opens
-// it there at another mode. A mode the filesystem did not store is kept, as
-// any lock file's reach is. The bool reports that another creator linked
-// first. The later Link and Remove name that temp again, so a cooperating
-// writer must leave the staging name alone for the whole attempt
-// (docs/leases.md). Every failure names the staging temp, so its cause is
-// reduced.
+// it there at another mode. A mode not stored is kept, as any lock file's
+// reach is. The bool reports that another creator linked first. The Link and
+// Remove name that temp again, so a cooperating writer leaves the staging name
+// alone (docs/leases.md). Every failure names the temp: its cause is reduced.
 func (a leaseAttempt) create() (*os.File, bool, error) {
 	f, tmp, err := a.createTemp()
 	if err != nil {

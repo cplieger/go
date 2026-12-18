@@ -28,7 +28,7 @@ func ensureDataDir(clean string) (*Reach, error) {
 	}
 	f, err := openDirNoFollow(clean)
 	if err != nil {
-		return nil, err
+		return nil, racedIfCreated(clean, created, err)
 	}
 	defer func() { _ = f.Close() }()
 	reach, err := dataDirReach(f, clean, created)
@@ -69,7 +69,7 @@ func dataDirInRoot(root *os.Root, clean string, ensure bool) (*Reach, error) {
 func dataDirReach(f *os.File, dir string, created bool) (*Reach, error) {
 	fi, err := statOwnedDir(f, dir, uidOf(os.Geteuid()))
 	if err != nil {
-		return nil, err
+		return nil, racedIfCreated(dir, created, err)
 	}
 	shown := true
 	if created {

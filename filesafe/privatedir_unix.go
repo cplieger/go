@@ -37,7 +37,7 @@ func ensurePrivateDir(clean string, c *cfg) (PrivateDirResult, error) {
 	}
 	f, err := openDirNoFollow(clean)
 	if err != nil {
-		return PrivateDirResult{}, err
+		return PrivateDirResult{}, racedIfCreated(clean, created, err)
 	}
 	defer func() { _ = f.Close() }()
 	res, err := privateDirVerdict(f, clean, created, c)
@@ -100,24 +100,18 @@ func (c *cfg) foundOwner() int64 {
 
 // privateDirVerdict judges the directory f is open on, which this call
 // created or found. A created one is owned by the effective uid until
-// WithOwner's chown, so another owner there is ErrRaced as well as
-// ErrNotOwned: the name no longer holds what this call made. A found one must
-// already be owned by foundOwner. "." is root's own directory, which
-// WithRepairOwnedDir never changes. A verdict that fails on a directory this
-// call created, unless ErrRaced says the name no longer holds it, leaves it
-// to the caller to remove, so a retry does not find it, its access lists
-// unseen.
+// WithOwner's chown (racedIfCreated). A found one must be owned by
+// foundOwner. "." is root's own directory, which WithRepairOwnedDir never
+// changes. The caller removes a created directory whose verdict failed, but
+// for ErrRaced, so a retry does not find it with its lists unseen.
 func privateDirVerdict(f *os.File, name string, created bool, c *cfg) (PrivateDirResult, error) {
 	want := c.foundOwner()
 	if created {
 		want = uidOf(os.Geteuid())
 	}
 	fi, err := statOwnedDir(f, name, want)
-	if created && errors.Is(err, ErrNotOwned) {
-		return PrivateDirResult{}, &NameError{name: new(name), Class: ErrRaced, Detail: "the created directory has another owner", cause: holdCause(err)}
-	}
 	if err != nil {
-		return PrivateDirResult{}, err
+		return PrivateDirResult{}, racedIfCreated(name, created, err)
 	}
 	if created {
 		return createdPrivateDir(f, fi, name, c)
@@ -311,6 +305,17 @@ func occupantRefusal(err error, dir string, lstat func() (os.FileInfo, error)) e
 	default:
 		return &NameError{name: new(dir), Class: notDirectory(dir, fi.Mode()), cause: holdCause(err)}
 	}
+}
+
+// racedIfCreated is ErrRaced holding err when err is ErrNotOwned about a
+// directory this call created, which is the effective uid's until anything
+// chowns it: the name no longer holds what the call made. Any other err comes
+// back as it is.
+func racedIfCreated(name string, created bool, err error) error {
+	if !created || !errors.Is(err, ErrNotOwned) {
+		return err
+	}
+	return &NameError{name: new(name), Class: ErrRaced, Detail: "the created directory has another owner", cause: holdCause(err)}
 }
 
 // foreignDirErr is ErrNotOwned wrapping err when err is a permission error

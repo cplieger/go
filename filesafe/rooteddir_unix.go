@@ -163,7 +163,8 @@ func leafTypeErr(name string, fi os.FileInfo) error {
 // refusedOpen classifies a failed open of the leaf the lstat proved a
 // directory: a change changedSince finds is ErrRaced, a denied open of that
 // same directory is foreignDirErr's answer against the uid it must be owned
-// by, and any other failure is the open's own.
+// by (racedIfCreated for one this call created), and any other failure is
+// the open's own.
 func (d *rootedDir) refusedOpen(base string, before os.FileInfo, err error) error {
 	now, changed := changedSince(err, before, leafLookup(d.pin, base, d.clean))
 	switch {
@@ -174,7 +175,7 @@ func (d *rootedDir) refusedOpen(base string, before os.FileInfo, err error) erro
 		if d.created {
 			want = uidOf(os.Geteuid())
 		}
-		return foreignDirErr(err, now, d.clean, want)
+		return racedIfCreated(d.clean, d.created, foreignDirErr(err, now, d.clean, want))
 	}
 	return err
 }

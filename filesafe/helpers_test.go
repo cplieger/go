@@ -71,6 +71,12 @@ func assertOnlyPath(t *testing.T, call string, err error, name string) {
 		}
 	}
 	walk(err)
+	if pe, ok := errors.AsType[*fs.PathError](err); ok && pe.Path != name {
+		t.Errorf("%s = %v: errors.As reaches a *fs.PathError naming %q, want %q", call, err, pe.Path, name)
+	}
+	if le, ok := errors.AsType[*os.LinkError](err); ok {
+		t.Errorf("%s = %v: errors.As reaches an *os.LinkError naming %q and %q", call, err, le.Old, le.New)
+	}
 }
 
 // assertNoPathCause fails t when err's tree holds any *fs.PathError or

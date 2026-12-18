@@ -68,6 +68,9 @@ func TestEnforceMode_TheInternalFormNamesTheGivenName(t *testing.T) {
 	}
 	assertNoPathCause(t, "enforceMode(closed)", err)
 	assertNamesOnly(t, "enforceMode(closed)", err, "/srv/dest")
+	if name, ok := FailedName(err); !ok || name != "/srv/dest" {
+		t.Errorf("FailedName(enforceMode(closed)) = (%q, %v), want (/srv/dest, true)", name, ok)
+	}
 	_, err = EnforceMode(f, 0o600)
 	if name, ok := FailedName(err); !ok || name != filepath.Clean(f.Name()) {
 		t.Errorf("FailedName(EnforceMode(closed)) = (%q, %v), want (%q, true)", name, ok, f.Name())
@@ -194,39 +197,47 @@ func TestWriteFile_APublishedRenameErrorWarnsTheReach(t *testing.T) {
 		}
 		return &os.LinkError{Op: "rename", Old: oldname, New: newname, Err: syscall.EIO}
 	})
-	for name, write := range map[string]func(path string, l *slog.Logger) error{
-		"WriteFile": func(path string, l *slog.Logger) error {
-			_, err := WriteFile(t.Context(), path, []byte("new"), WithMode(0o644), WithLogger(l))
-			return err
-		},
-		"PendingFile.Commit": func(path string, l *slog.Logger) error {
-			pf, err := NewPendingFile(t.Context(), path, WithMode(0o644), WithLogger(l))
-			if err != nil {
-				return err
-			}
-			if _, err := pf.WriteString("new"); err != nil {
-				return err
-			}
-			_, err = pf.Commit(t.Context())
-			return err
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "key")
-			h := &captureHandler{}
-			err := write(path, slog.New(h))
-			if we, ok := errors.AsType[*WriteError](err); !ok || we.Phase != PhaseRename || !errors.Is(err, syscall.EIO) {
-				t.Fatalf("%s = %v, want a *WriteError at PhaseRename matching EIO", name, err)
-			}
-			assertContent(t, path, "new")
-			assertNoPathCause(t, name+" (rename answered EIO after it took effect)", err)
-			assertOnlyReachWarn(t, h, warnPrivateFile, ref.Reach)
-		})
-	}
+	t.Run("WriteFile", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "key")
+		h := &captureHandler{}
+		_, err := WriteFile(t.Context(), path, []byte("new"), WithMode(0o644), WithLogger(slog.New(h)))
+		if we, ok := errors.AsType[*WriteError](err); !ok || we.Phase != PhaseRename || !errors.Is(err, syscall.EIO) {
+			t.Fatalf("WriteFile = %v, want a *WriteError at PhaseRename matching EIO", err)
+		}
+		assertContent(t, path, "new")
+		assertNoPathCause(t, "WriteFile (rename answered EIO after it took effect)", err)
+		assertOnlyReachWarn(t, h, warnPrivateFile, ref.Reach)
+	})
+	t.Run("PendingFile.Commit", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "key")
+		h := &captureHandler{}
+		pf, err := NewPendingFile(t.Context(), path, WithMode(0o644), WithLogger(slog.New(h)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pf.WriteString("new"); err != nil {
+			t.Fatal(err)
+		}
+		// A platform that cannot show the staging reach warns it at once
+		// (macOS); the commit then adds one warning for the final reach.
+		staged := h.CountLevel(slog.LevelWarn)
+		_, err = pf.Commit(t.Context())
+		if we, ok := errors.AsType[*WriteError](err); !ok || we.Phase != PhaseRename || !errors.Is(err, syscall.EIO) {
+			t.Fatalf("Commit = %v, want a *WriteError at PhaseRename matching EIO", err)
+		}
+		assertContent(t, path, "new")
+		assertNoPathCause(t, "Commit (rename answered EIO after it took effect)", err)
+		if got := h.CountLevel(slog.LevelWarn) - staged; got != 1 {
+			t.Errorf("Commit logged %d warnings, want 1, the final reach's", got)
+		}
+		if _, again := pf.Commit(t.Context()); !errors.Is(again, syscall.EIO) || h.CountLevel(slog.LevelWarn)-staged != 1 {
+			t.Errorf("a second Commit = %v with %d warnings in all, want the cached error and no new warning", again, h.CountLevel(slog.LevelWarn)-staged)
+		}
+	})
 }
 
-// M13: WithOwner reads the group back too, and one the filesystem did not
-// store is refused.
+// WithOwner reads the group back too, and one the filesystem did not store
+// is refused.
 func TestDirOwner_ReadBackRefusesAGroupNotStored(t *testing.T) {
 	t.Parallel()
 	fi := ownedBy{FileInfo: fixedFileInfo{mode: os.ModeDir | 0o700}, uid: 42}
@@ -311,4 +322,60 @@ func TestDerivedCauses_AnUnwritableDirectoryNamesNoTemp(t *testing.T) {
 		t.Fatalf("ProbeWritable(unwritable dir) = (%+v, %v), want ProbePhaseCreate", res, err)
 	}
 	assertNoPathCause(t, "ProbeWritable(unwritable dir)", res.Err)
+}
+
+// A refused mkdir level is named as its family names it: relative to the
+// caller's root inside one, a prefix of the caller's path for an absolute
+// write. Serial: enforceMode is package state.
+func TestMkdirMode_ARefusedLevelIsNamedAsTheCallerSpeaks(t *testing.T) {
+	orig := enforceMode
+	t.Cleanup(func() { enforceMode = orig })
+	enforceMode = func(_ *os.File, want os.FileMode, name string) (os.FileMode, error) {
+		return want | 0o070, &ModeNotStoredError{name: new(name), Requested: want, Stored: want | 0o070}
+	}
+	root, dir := openTestRoot(t)
+	_, err := WriteFileInRoot(t.Context(), root, "a/f.txt", []byte("x"), WithMkdirMode(0o750))
+	if mn, ok := errors.AsType[*ModeNotStoredError](err); !ok || mn.Name() != "a" {
+		t.Errorf("WriteFileInRoot(a/f.txt) = %v, want a *ModeNotStoredError naming a", err)
+	}
+	_, err = WriteFile(t.Context(), filepath.Join(dir, "b", "f.txt"), []byte("x"), WithMkdirMode(0o750))
+	if mn, ok := errors.AsType[*ModeNotStoredError](err); !ok || mn.Name() != filepath.Join(dir, "b") {
+		t.Errorf("WriteFile(b/f.txt) = %v, want a *ModeNotStoredError naming %s", err, filepath.Join(dir, "b"))
+	}
+}
+
+// The walk's entries answer Info with a failure named by the entry, its cause
+// reduced, though the lstat behind it joins the directory's path, and the
+// walk hands its callback those entries.
+func TestWalkDirInRoot_AnEntrysInfoReachesNoPath(t *testing.T) {
+	t.Parallel()
+	_, err := walkEntry{DirEntry: infoFails{}, rel: "sub/gone"}.Info()
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("walkEntry.Info = %v, want fs.ErrNotExist", err)
+	}
+	if name, ok := FailedName(err); !ok || name != "sub/gone" {
+		t.Errorf("FailedName = (%q, %v), want (sub/gone, true)", name, ok)
+	}
+	assertNoPathCause(t, "walkEntry.Info", err)
+	root, dir := openTestRoot(t)
+	if err := os.WriteFile(filepath.Join(dir, "f"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err = WalkDirInRoot(t.Context(), root, func(rel string, d fs.DirEntry, walkErr error) error {
+		if _, wrapped := d.(walkEntry); rel == "f" && !wrapped {
+			t.Errorf("the entry for f is a %T, want walkEntry", d)
+		}
+		return walkErr
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// infoFails is a directory entry whose Info fails as a vanished entry's
+// lstat does, naming the joined path.
+type infoFails struct{ fs.DirEntry }
+
+func (infoFails) Info() (fs.FileInfo, error) {
+	return nil, &fs.PathError{Op: "lstat", Path: "/srv/tok3n-abc123/sub/gone", Err: syscall.ENOENT}
 }

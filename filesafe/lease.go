@@ -243,12 +243,11 @@ func (l *Lease) Reach() (*Reach, error) {
 // Covers reports whether the lock file this lease locked is still the one at
 // its name, read through the *os.Root it was taken through when it has one,
 // so a closed root is an error rather than a verdict. It is false when
-// nothing is there or another file is (the file was removed, and perhaps made
-// again); any other stat failure is the error, which is evidence of neither:
-// the descriptor's, whose cause holds no path, as Reach's does, or the name's.
-// True means the stat on the lookup it completed matched, not that the name
-// denoted the locked file throughout the call, so a stronger inference needs
-// stable ancestors or a pinned immediate parent (docs/leases.md).
+// nothing is there or another file is (removed, perhaps made again); any
+// other stat failure is the error, evidence of neither, reduced as Reach's
+// is when the descriptor failed. True means the stat on the lookup it
+// completed matched, not that the name denoted the locked file throughout,
+// so a stronger inference needs a pinned parent (docs/leases.md).
 func (l *Lease) Covers() (bool, error) {
 	held, err := l.f.Stat()
 	if err != nil {

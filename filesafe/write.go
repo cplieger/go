@@ -94,7 +94,7 @@ func mkdirBelowExisting(base, rel string, mode os.FileMode, enforce bool, c *cfg
 		return false, ReduceOSError(err)
 	}
 	defer root.Close()
-	durable, err := mkdirAllInRoot(root, rel, mode, enforce, true, c)
+	durable, err := mkdirAllInRoot(root, base, rel, mode, enforce, true, c)
 	return !durable, err
 }
 
@@ -451,22 +451,31 @@ func (p *PendingFile) WriteString(s string) (int, error) {
 }
 
 // ReadFrom streams r into the staged temp. With a WithMaxBytes cap set it
-// routes every chunk through Write; uncapped it delegates to the embedded
-// *os.File's ReadFrom (keeping the OS copy fast path) and records the
-// copied size. A failure naming the temp is reduced; r's own error keeps its
-// identity.
+// routes every chunk through Write. Uncapped, an *os.File r goes to the
+// embedded *os.File's ReadFrom, keeping the OS copy fast path, whose failure
+// is one error, reduced when it names the temp; any other r writes through
+// stagedWriter, so a failure the temp names is reduced where it arises and
+// r's own error, which a WriterTo may wrap around it, keeps its identity.
 func (p *PendingFile) ReadFrom(r io.Reader) (int64, error) {
-	if p.limit <= 0 {
-		n, err := p.File.ReadFrom(r)
-		p.written += n
-		if pe, ok := errors.AsType[*fs.PathError](err); ok && pe.Path == p.File.Name() {
-			return n, derivedErr(p.path, "stage the reader's data", err)
-		}
+	if p.limit > 0 {
+		// The anonymous struct hides this method from io.Copy, forcing the
+		// generic loop through the capped Write.
+		n, err := io.Copy(struct{ io.Writer }{p}, r)
 		return n, nameOSErr(p.path, "stage the reader's data", err)
 	}
-	// The anonymous struct hides this method from io.Copy, forcing the
-	// generic loop through the capped Write.
-	n, err := io.Copy(struct{ io.Writer }{p}, r)
+	var (
+		n   int64
+		err error
+	)
+	if f, ok := r.(*os.File); ok {
+		n, err = p.File.ReadFrom(f)
+		if pe, isTemp := err.(*fs.PathError); isTemp && pe.Path == p.File.Name() { //nolint:errorlint // the fast path returns its own *fs.PathError unwrapped
+			err = ReduceOSError(err)
+		}
+	} else {
+		n, err = io.Copy(stagedWriter{p.File}, r)
+	}
+	p.written += n
 	return n, nameOSErr(p.path, "stage the reader's data", err)
 }
 

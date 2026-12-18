@@ -1,6 +1,7 @@
 package filesafe
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -188,4 +189,32 @@ func TestCallerPath_KeepsOnlyTheCallersName(t *testing.T) {
 		t.Errorf("callerPath = %#v, want &fs.PathError{Op: open, Path: d, Err: ENOENT}", err)
 	}
 	assertOnlyPath(t, "callerPath", err, "d")
+}
+
+// The wrappers name every operating-system failure, one already reduced at
+// its source included, and pass anything else through.
+func TestNameOSErr_WrapsAReducedCause(t *testing.T) {
+	t.Parallel()
+	reduced := ReduceOSError(&fs.PathError{Op: "open", Path: "x", Err: fs.ErrClosed})
+	for name, tc := range map[string]struct {
+		err, match error
+		wrap       bool
+	}{
+		"a path error":     {&fs.PathError{Op: "open", Path: "x", Err: syscall.ENOENT}, syscall.ENOENT, true},
+		"a bare errno":     {syscall.EIO, syscall.EIO, true},
+		"a reduced cause":  {reduced, fs.ErrClosed, true},
+		"a context error":  {context.Canceled, context.Canceled, false},
+		"a plain sentinel": {ErrNotRegular, ErrNotRegular, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			for wrapName, wrap := range map[string]func(string, string, error) error{"nameOSErr": nameOSErr, "derivedErr": derivedErr} {
+				got := wrap("n", "detail", tc.err)
+				_, named := got.(*NameError)
+				if named != tc.wrap || !errors.Is(got, tc.match) {
+					t.Errorf("%s(%v) = %#v, want wrapped %v and %v matched", wrapName, tc.err, got, tc.wrap, tc.match)
+				}
+			}
+		})
+	}
 }

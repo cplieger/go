@@ -81,13 +81,12 @@ func randomTempName() string {
 
 // createTempInRoot creates an exclusive temp in dir (relative to root),
 // retrying a name collision as os.CreateTemp does; a failure, an escaping dir
-// included, is a PhaseTempCreate WriteError naming dest, its cause reduced,
-// since the open names the temp. Under WithMode the temp is created 0o600, its
-// owner checked and owner-only access attempted before any data goes into it
-// (enforcePrivateTemp); staged is its reach then. Under WithDataMode it is
-// created and chmod'ed at the mode, which is not proved. Without either it is
-// created 0o666 like os.Create, never chmod'ed. A staging failure removes the
-// temp; leaked is its name when that removal failed, "" otherwise.
+// included, is tempErr's PhaseTempCreate WriteError naming dest. Under
+// WithMode the temp is created 0o600, its owner checked and owner-only access
+// attempted before any data goes in (enforcePrivateTemp); staged is its reach
+// then. Under WithDataMode it is created and chmod'ed at the mode, unproved;
+// without either, 0o666 like os.Create. A staging failure removes the temp;
+// leaked is its name when that removal failed.
 func createTempInRoot(root *os.Root, dir, dest string, c *cfg) (f *os.File, name string, staged *Reach, leaked string, err error) {
 	perm := os.FileMode(0o666)
 	switch {
@@ -207,8 +206,11 @@ var fsyncRootDir = func(root *os.Root, dir string) error {
 // do: an entry never fsynced into its parent can vanish in a crash with
 // every descendant. Pre-existing directories are left as found, and their
 // parents are synced too when syncExisting (a caller that saw them absent).
-// durable is false when such a parent could not be fsynced.
-func mkdirAllInRoot(root *os.Root, dir string, mode os.FileMode, enforce, syncExisting bool, c *cfg) (durable bool, err error) {
+// durable is false when such a parent could not be fsynced. A refused level
+// is named base joined with it: base is "" for a name inside the caller's
+// root, so the name stays root-relative, and the existing ancestor for an
+// absolute path, so it is a prefix of the caller's path.
+func mkdirAllInRoot(root *os.Root, base, dir string, mode os.FileMode, enforce, syncExisting bool, c *cfg) (durable bool, err error) {
 	if dir == "." {
 		return true, nil
 	}
@@ -216,7 +218,7 @@ func mkdirAllInRoot(root *os.Root, dir string, mode os.FileMode, enforce, syncEx
 	prefix := ""
 	for component := range strings.SplitSeq(dir, string(filepath.Separator)) {
 		prefix = filepath.Join(prefix, component)
-		created, levelErr := mkdirLevelInRoot(root, prefix, mode, enforce)
+		created, levelErr := mkdirLevelInRoot(root, base, prefix, mode, enforce)
 		if levelErr != nil {
 			return false, levelErr
 		}
@@ -237,14 +239,14 @@ func mkdirAllInRoot(root *os.Root, dir string, mode os.FileMode, enforce, syncEx
 // enforce) and the parent fsync. A level that already exists as a directory
 // is left untouched. prefix is a level this package derived from the
 // caller's name, so every failure's cause is reduced.
-func mkdirLevelInRoot(root *os.Root, prefix string, mode os.FileMode, enforce bool) (created bool, err error) {
+func mkdirLevelInRoot(root *os.Root, base, prefix string, mode os.FileMode, enforce bool) (created bool, err error) {
 	mkErr := ReduceOSError(root.Mkdir(prefix, mode))
 	switch {
 	case mkErr == nil:
 		if !enforce {
 			return true, nil
 		}
-		if enfErr := enforceDirMode(root, prefix, mode); enfErr != nil {
+		if enfErr := enforceDirMode(root, prefix, filepath.Join(base, prefix), mode); enfErr != nil {
 			return false, removeRefusedLevel(root, prefix, enfErr)
 		}
 		return true, nil
@@ -286,15 +288,14 @@ func removeRefusedLevel(root levelDir, prefix string, refused error) error {
 }
 
 // enforceDirMode opens a directory this process just created inside root
-// and proves the filesystem stored the requested mode, naming a refusal by
-// root.Name() joined with dir, as Result.Path names a write's destination.
-func enforceDirMode(root *os.Root, dir string, mode os.FileMode) error {
+// and proves the filesystem stored the requested mode, naming a refusal name.
+func enforceDirMode(root *os.Root, dir, name string, mode os.FileMode) error {
 	d, err := openDirInRoot(root, dir)
 	if err != nil {
 		return ReduceOSError(err)
 	}
 	defer d.Close()
-	_, err = enforceMode(d, mode, destName(root, dir))
+	_, err = enforceMode(d, mode, name)
 	return err
 }
 
@@ -354,7 +355,7 @@ func openTempForRoot(ctx context.Context, root *os.Root, name string, c *cfg) (s
 	dir := filepath.Dir(cleanName)
 	dirSyncFailed := false
 	if mode, enforce, create := c.parentDirs(); create {
-		durable, mkErr := mkdirAllInRoot(root, dir, mode, enforce, false, c)
+		durable, mkErr := mkdirAllInRoot(root, "", dir, mode, enforce, false, c)
 		if mkErr != nil {
 			return stagedTemp{}, &NameError{name: new(dir), Detail: "create parent directory", cause: holdCause(mkErr)}
 		}
