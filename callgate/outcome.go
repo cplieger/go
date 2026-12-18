@@ -60,7 +60,8 @@ func OutcomeOf(err error, a Answer) Outcome {
 	if err == nil {
 		return OutcomeOK
 	}
-	if redirectIn(err) != nil {
+	// errors.Is first: it stops at the sentinel, where redirectIn walks on.
+	if errors.Is(err, ErrWriteRedirect) || redirectIn(err) != nil {
 		return OutcomeUnknown
 	}
 	if _, ok := refusalIn(err); ok {

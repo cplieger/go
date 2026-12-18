@@ -100,9 +100,6 @@ func TestRefusalHidesCause(t *testing.T) {
 	})
 }
 
-// TestRefusalOutcome: a write that may have run answers outcome_unknown
-// whatever its error, except a write_redirect, and an error with no gate
-// refusal and a known outcome is the app's own, here internal_error.
 func TestRefusalOutcome(t *testing.T) {
 	held := &callgate.RefusedError{Code: callgate.CodeHeld, Service: service, Until: time.Now().Add(time.Minute)}
 	redirect := &callgate.RefusedError{Code: callgate.CodeWriteRedirect, Service: service, Err: callgate.ErrWriteRedirect}
