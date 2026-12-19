@@ -11,12 +11,6 @@ import (
 	"syscall"
 )
 
-// openLockLeafInRoot cannot be authoritative here, so it opens nothing:
-// leafOpenInRootErr refuses every caller that needs it first.
-func openLockLeafInRoot(*os.Root, string, int) (*os.File, error) {
-	return nil, leafOpenInRootErr()
-}
-
 // leafOpenInRootErr refuses the lease forms that take a name inside an
 // *os.Root: package syscall has no Openat on this platform, so no open of the
 // lock file's base name can refuse a symlink at it in the kernel, and os.Root

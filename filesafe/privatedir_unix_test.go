@@ -623,6 +623,10 @@ func TestNotDirectoryError_CarriesTheModeEachProducerRead(t *testing.T) {
 			_, err := EnsurePrivateDir(path)
 			return path, err
 		},
+		"EnsureDataDir": func(_ *testing.T, path string) (string, error) {
+			_, err := EnsureDataDir(path)
+			return path, err
+		},
 		"CheckPrivateDir": func(_ *testing.T, path string) (string, error) {
 			return path, CheckPrivateDir(path)
 		},
@@ -644,9 +648,9 @@ func TestNotDirectoryError_CarriesTheModeEachProducerRead(t *testing.T) {
 		},
 	}
 	context := map[string]string{
-		// The open's own ENOTDIR, whose text repeats the verdict's.
-		// EnsurePrivateDir judges through its parent's handle, as
-		// EnsurePrivateDirInRoot does, so it opens nothing at a file.
+		// The open's own ENOTDIR, whose text repeats the verdict's. The
+		// ensures judge through their parent's handle, as the rooted forms
+		// do, so they open nothing at a file and hold no errno.
 		"CheckPrivateDir":                     ": " + syscall.ENOTDIR.Error(),
 		"RemoveFileInRoot of a name under it": ": a path component of the name",
 	}
@@ -658,6 +662,9 @@ func TestNotDirectoryError_CarriesTheModeEachProducerRead(t *testing.T) {
 			}
 			name, err := refuse(t, path)
 			assertNotDirectory(t, err, name, 0)
+			if context[call] == "" && errors.Is(err, syscall.ENOTDIR) {
+				t.Errorf("err = %v, want no open's ENOTDIR: nothing was opened at the file", err)
+			}
 			msg := err.Error()
 			if want := "filesafe: not a directory (type regular file)" + context[call]; msg != want {
 				t.Errorf("message = %q, want %q", msg, want)

@@ -146,6 +146,17 @@ func openTestRoot(t *testing.T) (*os.Root, string) {
 	return root, dir
 }
 
+// mustOpenRoot opens dir as a root closed at the test's end.
+func mustOpenRoot(t *testing.T, dir string) *os.Root {
+	t.Helper()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatalf("OpenRoot(%s): %v", dir, err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+	return root
+}
+
 // plainReader wraps an io.Reader so the wrapper does NOT satisfy io.WriterTo,
 // forcing WriteReader down the readerCtx (io.Copy) path.
 type plainReader struct {

@@ -20,7 +20,7 @@ The result is a `SweepResult` with three counts. `Removed` counts reclaimed file
 
 A sweep covers one directory unless you pass `WithRecursive(true)`. A temp file sits in the same directory as its target, so a write to `out/example.com/cert.pfx` leaves its orphan in `out/example.com`, where a flat sweep of `out` does not look.
 
-`CleanupStaleTemps` builds paths with `filepath.Join`, which is safe for a directory you own outright. For a directory another writer can modify underneath you, use `CleanupStaleTempsInRoot`, which [stays inside the tree](confinement.md#walking-a-shared-tree).
+`CleanupStaleTemps` opens the directory once by its path and runs `CleanupStaleTempsInRoot` through it, so a writer that moves an ancestor meanwhile moves no removal elsewhere. Pass `CleanupStaleTempsInRoot` a root you already hold to sweep inside it. Either way the sweep [stays inside the tree](confinement.md#walking-a-shared-tree).
 
 ## Choosing maxAge
 

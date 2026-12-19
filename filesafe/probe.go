@@ -78,15 +78,11 @@ func (s ProbePhase) String() string {
 	}
 }
 
-// ProbeResult reports the outcome of one directory writability probe.
-//
-// It is an outcome record, not an error: a phase failure arrives here, never
-// as the probe function's error return, so the caller decides which phases
-// are fatal. A caller that wants pass/fail asks OK once.
-//
-// It is only meaningful alongside a nil error: a non-nil error means no
-// probe ran, and OK and Writable on the zero ProbeResult returned with it
-// are not a verdict.
+// ProbeResult reports the outcome of one directory writability probe. It is
+// an outcome record, not an error: a phase failure arrives here, never as the
+// probe function's error return, so the caller decides which phases are fatal
+// (OK, Writable). It is meaningful only beside a nil error: the zero
+// ProbeResult a non-nil error comes with is not a verdict.
 type ProbeResult struct {
 	// Err is the failure from Phase, a *NameError naming Dir whose message
 	// renders no path, over the underlying filesystem error so errors.Is

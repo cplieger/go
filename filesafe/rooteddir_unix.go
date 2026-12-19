@@ -177,8 +177,6 @@ func (d *rootedDir) holdSeenLeaf(base string, ensure bool) (fi os.FileInfo, rele
 	return fi, release, nil
 }
 
-// createLeaf makes the leaf at 0700 through the pin when it is absent and,
-// when this call made it, reads made through the pin's root.
 func (d *rootedDir) createLeaf(base string) error {
 	created, err := d.pin.mkdir(base, d.clean)
 	if err != nil || !created {

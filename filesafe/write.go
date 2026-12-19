@@ -286,16 +286,14 @@ const (
 	pendingCleanupFailed                     // Cleanup closed the temp but removal failed; Commit still fails and Cleanup retries removal
 )
 
-// PendingFile is a temp file open for writing, destined to atomically
-// replace a target on Commit. It embeds *os.File; Name reports the temp's
-// path, so the staged file can be checked before Commit. Write, WriteString
-// and ReadFrom enforce WithMaxBytes and count BytesWritten; other writes
-// through the embedded file escape the count but not the cap, which Commit
-// re-checks. NewPendingFile owns the root it opens and closes it at Commit or
-// a successful Cleanup. Close is Cleanup, so a deferred Close aborts an
-// uncommitted write instead of leaking its temp. A PendingFile is not safe for
-// concurrent use. Create one with NewPendingFile or NewPendingFileInRoot; the
-// zero value is not usable.
+// PendingFile is a temp file open for writing that Commit atomically
+// publishes over its target. It embeds *os.File; Name reports the temp's path.
+// Write, WriteString and ReadFrom enforce WithMaxBytes and count BytesWritten;
+// other writes escape the count but not the cap, which Commit re-checks.
+// NewPendingFile owns the root it opens and closes it at Commit or a
+// successful Cleanup. Close is Cleanup, so a deferred Close aborts an
+// uncommitted write. Not safe for concurrent use; create one with
+// NewPendingFile or NewPendingFileInRoot, the zero value is not usable.
 type PendingFile struct {
 	*os.File
 	cfg     *cfg
@@ -311,7 +309,7 @@ type PendingFile struct {
 	ownRoot bool  // this package opened root and must close it at a terminal state
 	// dirSyncFailed records that a directory this write CREATED could not be
 	// fsynced into its own parent, so Commit reports Durable=false even when
-	// the commit-side directory fsync succeeds. See mkdirAllInRoot.
+	// the commit-side directory fsync succeeds.
 	dirSyncFailed bool
 	state         pendingState
 }
@@ -527,16 +525,12 @@ func (p *PendingFile) Cleanup() error {
 	case pendingCommitted, pendingCleaned:
 		return nil
 	case pendingCleanupFailed:
-		if err := p.root.Remove(filepath.Base(p.tmpName)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return derivedErr(p.path, cleanupDetail, err)
+		// The descriptor was closed by the failed Cleanup; only the removal is retried.
+	default:
+		if clErr := p.File.Close(); clErr != nil {
+			p.cfg.logger.Debug("filesafe: pending file close during cleanup failed",
+				"path", p.tmpName, "reason", osreason.Reason(clErr))
 		}
-		p.state = pendingCleaned
-		p.closeOwnedRoot()
-		return nil
-	}
-	if clErr := p.File.Close(); clErr != nil {
-		p.cfg.logger.Debug("filesafe: pending file close during cleanup failed",
-			"path", p.tmpName, "reason", osreason.Reason(clErr))
 	}
 	if err := p.root.Remove(filepath.Base(p.tmpName)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		p.state = pendingCleanupFailed

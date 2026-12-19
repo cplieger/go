@@ -113,21 +113,6 @@ func TestFsyncRootDir_Production(t *testing.T) {
 	})
 }
 
-func TestSyncParent_Production(t *testing.T) {
-	t.Run("valid_parent_returns_nil", func(t *testing.T) {
-		if err := syncParent(filepath.Join(t.TempDir(), "child"), false); err != nil {
-			t.Errorf("syncParent(child of a valid dir) = %v, want nil", err)
-		}
-	})
-
-	t.Run("missing_parent_is_not_synced", func(t *testing.T) {
-		err := syncParent(filepath.Join(t.TempDir(), "does-not-exist", "child"), false)
-		if !errors.Is(err, ErrParentNotSynced) || !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("syncParent(child of a missing dir) = %v, want ErrParentNotSynced matching os.ErrNotExist", err)
-		}
-	})
-}
-
 // Commit is idempotent even when the first call hit a dir-fsync failure: the
 // recorded (not-durable, nil-error) Result is returned again, and the content
 // remains at the final path.

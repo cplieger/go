@@ -17,43 +17,32 @@ func checkDataDir(clean string) (*Reach, error) {
 	return dataDirReach(f, clean, false)
 }
 
-// ensureDataDir is EnsureDataDir after path validation.
+// ensureDataDir is EnsureDataDir after path validation: the rooted engine
+// on clean's parent, opened once, as ensurePrivateDir runs it.
 func ensureDataDir(clean string) (*Reach, error) {
-	created, err := mkdirPrivate(clean)
+	root, rel, err := openParentOf(clean)
 	if err != nil {
 		return nil, err
 	}
-	if created && privateDirCreatedHook != nil {
-		privateDirCreatedHook(clean)
-	}
-	f, err := openDirNoFollow(clean)
-	if err != nil {
-		return nil, racedIfCreated(clean, created, err)
-	}
-	defer func() { _ = f.Close() }()
-	reach, err := dataDirReach(f, clean, created)
-	if err != nil {
-		return nil, err
-	}
-	if err := syncParent(clean, created); err != nil {
-		return nil, err
-	}
-	return reach, nil
+	defer root.Close()
+	return dataDirInRoot(root, rel, clean, ensureKeep)
 }
 
 // checkDataDirInRoot is CheckDataDirInRoot after argument validation.
 func checkDataDirInRoot(root *os.Root, clean string) (*Reach, error) {
-	return dataDirInRoot(root, clean, checkOnly)
+	return dataDirInRoot(root, clean, clean, checkOnly)
 }
 
 // ensureDataDirInRoot is EnsureDataDirInRoot after argument validation.
 func ensureDataDirInRoot(root *os.Root, clean string) (*Reach, error) {
-	return dataDirInRoot(root, clean, ensureKeep)
+	return dataDirInRoot(root, clean, clean, ensureKeep)
 }
 
-func dataDirInRoot(root *os.Root, clean string, create leafCreate) (*Reach, error) {
+// dataDirInRoot judges rel inside root as a data directory, errors naming
+// clean.
+func dataDirInRoot(root *os.Root, rel, clean string, create leafCreate) (*Reach, error) {
 	var reach *Reach
-	err := judgeRootedDir(root, clean, clean, create, uidOf(os.Geteuid()), func(f *os.File, created bool) (err error) {
+	err := judgeRootedDir(root, rel, clean, create, uidOf(os.Geteuid()), func(f *os.File, created bool) (err error) {
 		reach, err = dataDirReach(f, clean, created)
 		return err
 	})

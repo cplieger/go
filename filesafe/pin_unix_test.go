@@ -48,38 +48,32 @@ func stubModeProof(t *testing.T, act func()) {
 // and the same-named file in the directory the redirect leads to keeps its
 // content. Serial: enforceMode is package state.
 func TestMkdirMode_AnAncestorRedirectedDuringTheChainMovesNoStep(t *testing.T) {
+	// Each form returns the name it reports, Result.Path or PendingFile.Name's
+	// directory, and the spelling it should be, the caller's own.
 	forms := []struct {
 		name  string
-		write func(t *testing.T, dir string) error
+		write func(t *testing.T, dir string) (got, want string, err error)
 	}{
-		{"WriteFile", func(t *testing.T, dir string) error {
-			_, err := WriteFile(t.Context(), filepath.Join(dir, "p", "a", "f.txt"), []byte("mine"), WithMkdirMode(0o750))
-			return err
+		{"WriteFile", func(t *testing.T, dir string) (string, string, error) {
+			want := filepath.Join(dir, "p", "a", "f.txt")
+			res, err := WriteFile(t.Context(), want, []byte("mine"), WithMkdirMode(0o750))
+			return res.Path, want, err
 		}},
-		{"WriteFileInRoot", func(t *testing.T, dir string) error {
-			root, err := os.OpenRoot(dir)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer root.Close()
-			_, err = WriteFileInRoot(t.Context(), root, "p/a/f.txt", []byte("mine"), WithMkdirMode(0o750))
-			return err
+		{"WriteFileInRoot", func(t *testing.T, dir string) (string, string, error) {
+			res, err := WriteFileInRoot(t.Context(), mustOpenRoot(t, dir), "p/a/f.txt", []byte("mine"), WithMkdirMode(0o750))
+			return res.Path, filepath.Join(dir, "p", "a", "f.txt"), err
 		}},
-		{"NewPendingFileInRoot", func(t *testing.T, dir string) error {
-			root, err := os.OpenRoot(dir)
+		{"NewPendingFileInRoot", func(t *testing.T, dir string) (string, string, error) {
+			pf, err := NewPendingFileInRoot(t.Context(), mustOpenRoot(t, dir), "p/a/f.txt", WithMkdirMode(0o750))
 			if err != nil {
-				t.Fatal(err)
+				return "", "", err
 			}
-			defer root.Close()
-			pf, err := NewPendingFileInRoot(t.Context(), root, "p/a/f.txt", WithMkdirMode(0o750))
-			if err != nil {
-				return err
-			}
+			staged := filepath.Dir(pf.Name())
 			if _, err := pf.WriteString("mine"); err != nil {
 				t.Fatal(err)
 			}
 			_, err = pf.Commit(t.Context())
-			return err
+			return staged, filepath.Join(dir, "p", "a"), err
 		}},
 	}
 	for _, form := range forms {
@@ -93,8 +87,12 @@ func TestMkdirMode_AnAncestorRedirectedDuringTheChainMovesNoStep(t *testing.T) {
 				t.Fatal(err)
 			}
 			stubModeProof(t, redirectOnce(t, filepath.Join(dir, "p"), "other"))
-			if err := form.write(t, dir); err != nil {
+			got, want, err := form.write(t, dir)
+			if err != nil {
 				t.Fatalf("%s() = %v, want nil", form.name, err)
+			}
+			if got != want {
+				t.Errorf("%s reports %q, want the caller's spelling %q", form.name, got, want)
 			}
 			assertContent(t, theirs, "theirs")
 			assertContent(t, filepath.Join(dir, "p.moved", "a", "f.txt"), "mine")
@@ -113,6 +111,9 @@ func TestProbeWritableInRoot_AnAncestorRedirectedDuringTheChainMovesNoStep(t *te
 	res, err := ProbeWritableInRoot(t.Context(), root, "p/a", WithMkdirMode(0o750))
 	if err != nil || res.Err != nil {
 		t.Fatalf("ProbeWritableInRoot() = %+v, %v; want a passing probe", res, err)
+	}
+	if want := filepath.Join(dir, "p", "a"); res.Dir != want {
+		t.Errorf("ProbeResult.Dir = %q, want the caller's spelling %q", res.Dir, want)
 	}
 	if _, err := os.Lstat(filepath.Join(dir, "other", "a")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("lstat(other/a) = %v, want nothing made there", err)
@@ -242,6 +243,13 @@ func TestMkdirMode_ANonDirectoryAtTheMadeLevelIsRaced(t *testing.T) {
 			_, err = WriteFileInRoot(t.Context(), root, "a/f.txt", []byte("x"), WithMkdirAll(true))
 			return err
 		},
+		"ProbeWritable WithMkdirAll": func(t *testing.T, dir string) error {
+			res, err := ProbeWritable(t.Context(), filepath.Join(dir, "a"), WithMkdirAll(true))
+			if err != nil {
+				return err
+			}
+			return res.Err
+		},
 	}
 	for oname, occupy := range occupants {
 		for wname, write := range writes {
@@ -360,6 +368,13 @@ func makeTheirs(t *testing.T, path string) {
 	}
 }
 
+// stubCreatedHook runs act once a rooted ensure made its leaf.
+func stubCreatedHook(t *testing.T, act func()) {
+	orig := privateDirCreatedHook
+	t.Cleanup(func() { privateDirCreatedHook = orig })
+	privateDirCreatedHook = func(string) { act() }
+}
+
 // A non-empty directory a writer of the parent swaps in right after this
 // call's Mkdir is ErrRaced, and no mode, list or owner change lands on it: a
 // directory this call just made holds no entry. Serial: levelMadeHook and
@@ -378,25 +393,25 @@ func TestCreate_ANonEmptyDirectorySwappedInIsRaced(t *testing.T) {
 			_, err := WriteFile(t.Context(), filepath.Join(dir, "a", "f.txt"), []byte("mine"), WithMkdirMode(0o700))
 			return err
 		}},
-		{"EnsurePrivateDir", func(t *testing.T, act func()) {
-			orig := privateDirCreatedHook
-			t.Cleanup(func() { privateDirCreatedHook = orig })
-			privateDirCreatedHook = func(string) { act() }
-		}, func(_ *testing.T, dir string) error {
+		{"EnsurePrivateDir", stubCreatedHook, func(_ *testing.T, dir string) error {
 			_, err := EnsurePrivateDir(filepath.Join(dir, "a"))
 			return err
 		}},
-		{"EnsurePrivateDirInRoot", func(t *testing.T, act func()) {
-			orig := privateDirCreatedHook
-			t.Cleanup(func() { privateDirCreatedHook = orig })
-			privateDirCreatedHook = func(string) { act() }
-		}, func(t *testing.T, dir string) error {
+		{"EnsurePrivateDirInRoot", stubCreatedHook, func(t *testing.T, dir string) error {
 			root, err := os.OpenRoot(dir)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer root.Close()
 			_, err = EnsurePrivateDirInRoot(root, "a")
+			return err
+		}},
+		{"EnsureDataDir", stubCreatedHook, func(_ *testing.T, dir string) error {
+			_, err := EnsureDataDir(filepath.Join(dir, "a"))
+			return err
+		}},
+		{"EnsureDataDirInRoot", stubCreatedHook, func(t *testing.T, dir string) error {
+			_, err := EnsureDataDirInRoot(mustOpenRoot(t, dir), "a")
 			return err
 		}},
 	}

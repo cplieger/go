@@ -35,13 +35,13 @@ var (
 	// by OpenParentInRoot (so RemoveFileInRoot) for a symlinked ancestor.
 	ErrSymlinkTarget = errors.New("filesafe: target is a symlink")
 	// ErrRaced is returned when a name changed between a check and the act
-	// after it: by OpenRegularInRootNoFollow, the rooted directory forms,
-	// SyncDirInRoot, the lease functions (also for a lock file no longer at
-	// the name, instead of ErrLeaseHeld for one), OpenParentInRoot (so
-	// RemoveFileInRoot), and a write or probe whose WithMkdirMode or
-	// WithMkdirAll level its mkdir made was then gone, not a directory or
-	// another one. A retry is the sane response, unlike ErrSymlinkTarget, a
-	// permanent verdict about what is at the name. Match with errors.Is.
+	// after it: by OpenRegularInRootNoFollow, the directory ensures and rooted
+	// checks, SyncDirInRoot, the lease functions (also for a lock file no
+	// longer at the name, instead of ErrLeaseHeld for one), OpenParentInRoot
+	// (so RemoveFileInRoot), and a write or probe whose mkdir-made level was
+	// then gone, not a directory, another one or, under WithMkdirMode, not
+	// empty. A retry is the sane response, unlike ErrSymlinkTarget, a permanent
+	// verdict about what is at the name. Match with errors.Is.
 	ErrRaced = errors.New("filesafe: path changed between the check and the open")
 	// ErrNotRegular is returned when a name resolves to something other than a
 	// regular file, which ReadBounded, ReadBoundedInRoot, the OpenRegular
@@ -435,13 +435,11 @@ func (p WritePhase) String() string {
 
 // WriteError wraps a failure inside an atomic write, once its temp file is
 // being created, with the phase that failed. Every phase before PhaseRename
-// left the final path untouched by this write; PhaseRename's own doc owns
-// what it leaves unknown. A refusal before the temp file (a bad argument or
-// option, a done context, an over-cap size, a bad target, an uncreatable
-// parent directory) is a *NameError or a plain error matching its sentinel,
-// and so are the two barrier failures after staging: a done context and a
-// WithMaxBytes cap the staged size exceeds. Like NameError, no rendering of
-// it holds the name or the cause; errors.As reaches the cause.
+// left the final path untouched; PhaseRename's doc owns what it leaves
+// unknown. A refusal before the temp file, and the two barrier failures after
+// staging (a done context, a WithMaxBytes cap the staged size exceeds), are a
+// *NameError or a plain error matching its sentinel. No rendering of it holds
+// the name or the cause; errors.As reaches the cause.
 type WriteError struct {
 	cause *causeHolder
 	name  *string

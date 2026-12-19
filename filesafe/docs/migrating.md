@@ -2,14 +2,26 @@
 
 This page lists, newest first, each change of filesafe that asks you to edit your code, and the edits. To find the steps between your pin and the new one, run `git diff filesafe/<your version>..filesafe/<new version> -- filesafe/docs/migrating.md` in a clone of cplieger/go, such as `git diff filesafe/v1.3.0-dev.1..filesafe/v1.3.0-dev.4 -- filesafe/docs/migrating.md`, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## The sweep, the leases and EnsureDataDir go through the directory opened at the start
+
+`CleanupStaleTemps`, `EnsureDataDir`, `AcquireLease`, `TryLease`, `AcquireSharedLease` and `TrySharedLease` now open the directory they work in once and run every later step through that handle, as the writes do since the next section. A call that meets no other writer behaves as before, except for these errors and log lines:
+
+1. Expect `EnsureDataDir` to fail before it creates anything when its parent cannot be read, with an error matching `fs.ErrPermission`. It used to create the directory first and fail at the parent's sync, leaving it in place. `EnsureDataDir("/")` no longer syncs `/`.
+2. Match a regular file or a symlink at an `EnsureDataDir` name with `errors.Is(err, filesafe.ErrNotDirectory)` or `errors.Is(err, filesafe.ErrSymlinkTarget)`, as for `EnsureDataDirInRoot`. They no longer also match the open's errno, such as `syscall.ENOTDIR` or `syscall.ELOOP`.
+3. Treat `ErrRaced` from `EnsureDataDir` as a retry, as from `EnsureDataDirInRoot`: the directory it had just made was gone, not a directory, another directory or not empty at its open. It used to judge whatever it then opened at the name.
+4. Read the lock file's name with `FailedName(err)` when an absolute-path lease cannot open the lock file's directory, a missing one included, and match the reason with `errors.Is`, such as `fs.ErrNotExist`. The error no longer holds an `*fs.PathError`. A directory the process can search but not read now fails there with `fs.ErrPermission`.
+5. Treat `ErrRaced` from an absolute-path lease as the `*InRoot` forms' answer when the lock file's path no longer reaches the file it locked before the lease returns. The waiting forms retry it.
+6. Expect `CleanupStaleTemps` to return an error matching `fs.ErrPermission`, named the directory you passed, for a directory the process can list but not search, as `CleanupStaleTempsInRoot` does. It used to count each temp there in `SweepResult.Failed`.
+7. Update a log matcher that reads `CleanupStaleTemps`' Debug lines. They are now `CleanupStaleTempsInRoot`'s: `filesafe.CleanupStaleTempsInRoot: stat failed`, `remove failed`, `skipping unreadable path` and `could not pin the parent directory`, with a `path` field relative to the swept directory instead of a `name` field.
+
 ## Each step goes through the directory opened at the start
 
-A write, a `PendingFile`, a probe and `EnsurePrivateDir` now open the directory they work in once and run every later step through that handle, including the levels `WithMkdirMode` and `WithMkdirAll` create. Nothing changes for a call that meets no other writer. A few errors read differently:
+A write, a `PendingFile`, a probe and `EnsurePrivateDir` now open the directory they work in once and run every later step through that handle, including the levels `WithMkdirMode` and `WithMkdirAll` create. A call that meets no other writer behaves as before, except for these errors:
 
-1. Match a regular file at an `EnsurePrivateDir` name with `errors.Is(err, filesafe.ErrNotDirectory)`, as for `EnsurePrivateDirInRoot`. It no longer also matches `syscall.ENOTDIR`, and its text no longer ends in the open's errno.
-2. Expect `EnsurePrivateDir` to fail before it creates anything when its parent cannot be read, with an error matching `fs.ErrPermission`. It used to create the directory first and fail at the parent's sync, leaving it in place.
+1. Match a regular file or a symlink at an `EnsurePrivateDir` name with `errors.Is(err, filesafe.ErrNotDirectory)` or `errors.Is(err, filesafe.ErrSymlinkTarget)`, as for `EnsurePrivateDirInRoot`. They no longer also match the open's errno, such as `syscall.ENOTDIR` or `syscall.ELOOP`, and their text no longer ends in it.
+2. Expect `EnsurePrivateDir` to fail before it creates anything when its parent cannot be read, with an error matching `fs.ErrPermission`. It used to create the directory first and fail at the parent's sync, leaving it in place. `EnsurePrivateDir("/")` no longer syncs `/`.
 3. Expect a regular file where a rooted write needs its parent directory to fail as a `PhaseTempCreate` `*WriteError` naming the destination, or, under `WithMkdirMode` or `WithMkdirAll`, as the parent-directory `*NameError` naming that directory. It used to fail at the target's check with a `*NameError` naming the relative destination. `errors.Is(err, syscall.ENOTDIR)` matches either way, on every platform, and the absolute-path writes report it as before.
-4. Treat `ErrRaced` from a write or probe under `WithMkdirAll` as you do under `WithMkdirMode`: a level its own `mkdir` made was gone, not a directory, or another directory at its open, and a retry is the right response.
+4. Treat `ErrRaced` from a write or probe under `WithMkdirAll` as you do under `WithMkdirMode`: a level its own `mkdir` made was gone, not a directory, or another directory at its open, and a retry is the right response. Under `WithMkdirMode` a level that is not empty at its open is `ErrRaced` too; `WithMkdirAll` sets no mode on a level and uses a non-empty one as found.
 
 ## Derived names no longer reach errors.As
 
