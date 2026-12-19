@@ -76,7 +76,8 @@ const (
 	// credential holds.
 	CodeIdempotencyCredentialChanged errcode.Code = "idempotency_credential_changed" //nolint:gosec // G101: a wire code, not a credential
 	// CodeUpgradeRequired answers a client below the release the table
-	// requires.
+	// requires, or one sending no Client-Version where the floor requires
+	// it.
 	CodeUpgradeRequired errcode.Code = "upgrade_required"
 	// CodeHeldLimit answers a Held row past its hold's cap.
 	CodeHeldLimit errcode.Code = "held_limit"

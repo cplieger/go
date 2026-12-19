@@ -93,8 +93,9 @@ type route struct {
 	own []errcode.Code // the row's handler and owner codes
 }
 
-// ServeHTTP answers upgrade_required for a client below the floor, before
-// routing, then a row, or method_not_allowed with Allow when the path is a
+// ServeHTTP answers upgrade_required for a client below the floor, or one
+// without Client-Version where the floor requires it, before routing, then
+// a row, or method_not_allowed with Allow when the path is a
 // row's under another method or a HEAD would reach a SetsCredential row,
 // or not_found. Every answer goes through one wireWriter. It sets
 // r.Pattern to the row's pattern when a row answers, else to "", as
@@ -651,17 +652,12 @@ func (a *API) typed(r *http.Request, ep *Endpoint, d *decoded) *Error {
 func (a *API) belowFloor(w http.ResponseWriter, r *http.Request) bool {
 	f := a.o.floor
 	values := field.Values(r.Header, HeaderClientVersion)
-	if len(values) == 0 && f.Required != nil && f.Required(r) {
-		a.table.Catalog.WriteError(w, r, &Error{Code: CodeUpgradeRequired, Message: f.Message("")})
-		return true
+	missing := len(values) == 0 && f.Required != nil && f.Required(r)
+	if !missing && !slices.ContainsFunc(values, f.Below) {
+		return false
 	}
-	for _, v := range values {
-		if f.Below(v) {
-			a.table.Catalog.WriteError(w, r, &Error{Code: CodeUpgradeRequired, Message: f.Message(v)})
-			return true
-		}
-	}
-	return false
+	a.table.Catalog.WriteError(w, r, &Error{Code: CodeUpgradeRequired, Message: f.Message})
+	return true
 }
 
 // hold runs next under the app's hold, writing the hold's refusal, or
@@ -912,16 +908,16 @@ func binderOnly(code errcode.Code) bool {
 	return code == CodeInternalError || own && !slices.Contains(guardOwnCodes, code)
 }
 
-// guardCodes names each code the guard declares for a row that only the
-// binder answers, or that the catalog does not flag PreLookup: the guard
-// answers before any slot is read.
+// guardCodes names each code the guard declares for a row (rowGuardCodes)
+// that only the binder answers, or that the catalog does not flag
+// PreLookup: the guard answers before any slot is read.
 func (c *newChecker) guardCodes() {
 	if c.o.guard == nil || c.t.Catalog == nil {
 		return
 	}
 	named := map[errcode.Code]bool{}
 	for i := range c.t.Endpoints {
-		for _, code := range c.o.guard.Codes(cloneAccess(c.t.Endpoints[i].Access)) {
+		for _, code := range rowGuardCodes(&c.t.Endpoints[i], c.o.guard.Codes) {
 			switch {
 			case named[code]:
 			case binderOnly(code):
@@ -983,7 +979,7 @@ func (c *newChecker) floor() {
 		c.fail("the table's ClientVersion needs WithClientFloor")
 	case f != nil && !on:
 		c.fail("WithClientFloor is set, but the table's ClientVersion is false")
-	case f != nil && (f.Below == nil || f.Message == nil):
+	case f != nil && (f.Below == nil || f.Message == ""):
 		c.fail("WithClientFloor needs both Below and Message")
 	}
 }

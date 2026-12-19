@@ -176,6 +176,45 @@ type codesGuard struct {
 
 func (g codesGuard) Codes(httpwire.Access) []errcode.Code { return g.codes }
 
+// New checks the codes a guard declares for each RecentAuth form
+// PersonGuard.Person may ask on a row listing PersonActions as it checks
+// those for a row's own Access, since the row's union holds both.
+func TestNewChecksTheGuardCodesOfEachPersonForm(t *testing.T) {
+	for name, tc := range map[string]struct {
+		code errcode.Code
+		want string
+		form httpwire.Recency
+	}{
+		"a code only the binder answers, for a step-up": {"held_limit", "which is httpwire's own code that only the binder answers", httpwire.RecentStepUp},
+		"a code not PreLookup, for a full sign-in":      {"job_running", "which the catalog does not flag PreLookup", httpwire.RecentFullSignIn},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newCase(t)
+			c.opts["guard"] = httpwire.WithGuard(formGuard{code: tc.code, form: tc.form})
+			_, err := c.build()
+			if err == nil || !strings.Contains(err.Error(), `"`+string(tc.code)+`", `+tc.want) {
+				t.Errorf("New = %v; want a refusal naming %s", err, tc.code)
+			}
+		})
+	}
+}
+
+// formGuard is the fixture guard that also declares code for the Access
+// a person action's form asks, which names no scheme, unlike every session
+// row's.
+type formGuard struct {
+	fixtureGuard
+	code errcode.Code
+	form httpwire.Recency
+}
+
+func (g formGuard) Codes(a httpwire.Access) []errcode.Code {
+	if a.Schemes == nil && a.Class == httpwire.Session && a.RecentAuth == g.form {
+		return slices.Concat(guardCodes(a), []errcode.Code{g.code})
+	}
+	return guardCodes(a)
+}
+
 // An owner's 401 is refused once, at the owner, on a Keyed row too, where
 // the row's PreLookup check would name the code again.
 func TestAnOwners401IsNamedOnce(t *testing.T) {

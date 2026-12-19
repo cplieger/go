@@ -203,7 +203,7 @@ func newDriveWith(t *testing.T, edit func(tb *httpwire.Table)) *driveFixture {
 	})
 	c.opts["floor"] = httpwire.WithClientFloor(httpwire.ClientFloor{
 		Below:   func(v string) bool { return v == "0" },
-		Message: func(v string) string { return "install a client newer than " + v },
+		Message: "install a newer client",
 	})
 	f.store = newMemStore()
 	c.opts["idempotency"] = httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: f.store, MaxAnswer: 1 << 10})

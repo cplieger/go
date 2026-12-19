@@ -304,11 +304,11 @@ func TestUnionOfEachRow(t *testing.T) {
 			[]errcode.Code{"wire_mismatch", "rate_limited", "upgrade_required", "auth_required", "auth_forbidden"}, everyRow),
 		"settings.save": join([]errcode.Code{
 			"unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "if_match_required", "if_match_invalid", "stale_version", "idempotency_key_unsupported",
-			"wire_mismatch", "person_required", "auth_required", "auth_recent_auth_required", "upgrade_required",
+			"wire_mismatch", "person_required", "upgrade_required", "auth_required", "auth_recent_auth_required",
 		}, everyRow),
 		"archive.export": join([]errcode.Code{
 			"http11_required", "idempotency_key_unsupported", "wire_mismatch", "person_required",
-			"auth_required", "auth_recent_auth_required", "upgrade_required",
+			"upgrade_required", "auth_required", "auth_recent_auth_required",
 		}, everyRow),
 		"events.wait": join([]errcode.Code{"idempotency_key_unsupported", "held_limit", "upgrade_required", "auth_required"}, everyRow),
 		"live.stream": join([]errcode.Code{"idempotency_key_unsupported", "upgrade_required", "auth_required"}, everyRow),

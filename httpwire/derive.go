@@ -96,8 +96,9 @@ func derive(t *Table, guardCodes func(Access) []errcode.Code) (*Table, []error) 
 
 // Union is a row's error union, deduplicated in a fixed order: the row's own
 // codes and its owners', the codes its features bring, the guard's codes for
-// its Access, and the codes every row may answer. Derive fills Errors with
-// it, so the binder and the client generator read one derivation.
+// its Access and, on a row listing PersonActions, for both RecentAuth forms,
+// and the codes every row may answer. Derive fills Errors with it, so the
+// binder and the client generator read one derivation.
 func Union(t *Table, ep *Endpoint, guardCodes func(Access) []errcode.Code) []errcode.Code {
 	return unionOf(t, ep, guardCodes)
 }
@@ -160,24 +161,29 @@ func unionOf(t *Table, ep *Endpoint, guardCodes func(Access) []errcode.Code) []e
 	u.addIf(ep.Keyed, keyedUnion...)
 	u.addIf(!ep.Keyed, CodeIdempotencyKeyUnsupported)
 	u.addIf(write, CodeWireMismatch)
-	if len(ep.PersonActions) > 0 {
-		u.add(CodePersonRequired)
-		if guardCodes != nil {
-			// PersonGuard.Person may ask either form.
-			u.add(guardCodes(Access{Class: Session, RecentAuth: RecentStepUp})...)
-			u.add(guardCodes(Access{Class: Session, RecentAuth: RecentFullSignIn})...)
-		}
-	}
+	u.addIf(len(ep.PersonActions) > 0, CodePersonRequired)
 	u.addIf(admitsKey(ep.Access.Class), CodeRateLimited)
 	u.addIf(ep.Held, CodeHeldLimit)
 	u.addIf(t.ClientVersion, CodeUpgradeRequired)
 	if guardCodes != nil {
-		u.add(guardCodes(cloneAccess(ep.Access))...)
+		u.add(rowGuardCodes(ep, guardCodes)...)
 	}
 	u.add(everyRowUnion...)
 	// A Public row reads no account, so it never answers account_mismatch.
 	u.addIf(ep.Access.Class != Public, CodeAccountMismatch)
 	return u.list
+}
+
+// rowGuardCodes answers the guard's codes for each Access it is asked on
+// ep: the row's own and, on a row listing PersonActions, both RecentAuth
+// forms, since PersonGuard.Person may ask either.
+func rowGuardCodes(ep *Endpoint, guardCodes func(Access) []errcode.Code) []errcode.Code {
+	codes := slices.Clone(guardCodes(cloneAccess(ep.Access)))
+	if len(ep.PersonActions) > 0 {
+		codes = append(codes, guardCodes(Access{Class: Session, RecentAuth: RecentStepUp})...)
+		codes = append(codes, guardCodes(Access{Class: Session, RecentAuth: RecentFullSignIn})...)
+	}
+	return codes
 }
 
 func cloneTable(t *Table) *Table {

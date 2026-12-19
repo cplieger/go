@@ -16,7 +16,9 @@ type Guard interface {
 	// context that ends with the credential.
 	Admit(r *http.Request, row string, a Access, holds bool) Admission
 	// Codes are the refusal codes Admit may answer for a row with this
-	// Access; each must be PreLookup in the catalog, and neither
+	// Access; on a row listing PersonActions it is also asked for a Session
+	// Access of each RecentAuth form, which PersonGuard.Person may ask.
+	// Each code must be PreLookup in the catalog, and neither
 	// internal_error nor one of httpwire's own but person_required and
 	// accounts_unavailable.
 	Codes(a Access) []errcode.Code
@@ -61,9 +63,9 @@ type RefusalAuditor interface {
 	// the row and the principal alone, since e is the producer's data as
 	// given. r holds only the request's method, its socket peer's address
 	// and the handler's context, which holds the admitted principal, so no
-	// credential the request carried reaches the auditor through r. e is a
-	// copy, its Detail shared and read only. A panic in Refused is logged
-	// by its type and the answer still goes out.
+	// credential the request carried reaches the auditor through r's
+	// fields. e is a copy, its Detail shared and read only. A panic in
+	// Refused is logged by its type and the answer still goes out.
 	Refused(r *http.Request, row string, e *Error)
 }
 

@@ -228,10 +228,10 @@ func TestNewRefusesMissingOptions(t *testing.T) {
 			"WithClientFloor is set, but the table's ClientVersion is false",
 		}},
 		"a client floor with no Below": {func(_ *testing.T, c *apiCase) {
-			c.opts["floor"] = httpwire.WithClientFloor(httpwire.ClientFloor{Message: func(string) string { return "x" }})
+			c.opts["floor"] = httpwire.WithClientFloor(httpwire.ClientFloor{Message: "x"})
 		}, []string{"WithClientFloor needs both Below and Message"}},
-		"a client floor with no Message": {func(_ *testing.T, c *apiCase) {
-			c.opts["floor"] = httpwire.WithClientFloor(httpwire.ClientFloor{Below: func(string) bool { return true }})
+		"a client floor with an empty Message": {func(_ *testing.T, c *apiCase) {
+			c.opts["floor"] = httpwire.WithClientFloor(httpwire.ClientFloor{Below: func(string) bool { return true }, Message: ""})
 		}, []string{"WithClientFloor needs both Below and Message"}},
 		"no feed": {func(_ *testing.T, c *apiCase) { delete(c.opts, "feed") }, []string{
 			`row "jobs.list": a row with Changes needs WithFeed`,

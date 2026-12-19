@@ -135,10 +135,12 @@ func TestUngatedWriteIsRefusedBeforeTheGuard(t *testing.T) {
 	})
 }
 
+const floorLine = "This server needs client 2 or later."
+
 func floorOption() httpwire.Option {
 	return httpwire.WithClientFloor(httpwire.ClientFloor{
 		Below:   func(v string) bool { return v < "2" },
-		Message: func(v string) string { return "This server needs client 2 or later; you run " + v + "." },
+		Message: floorLine,
 	})
 }
 
@@ -147,7 +149,7 @@ func floorOption() httpwire.Option {
 func requiredFloor() httpwire.Option {
 	return httpwire.WithClientFloor(httpwire.ClientFloor{
 		Below:    func(v string) bool { return v < "2" },
-		Message:  func(v string) string { return "This server needs client 2 or later; you run " + v + "." },
+		Message:  floorLine,
 		Required: func(r *http.Request) bool { return r.Header.Get("Require") != "" },
 	})
 }
@@ -158,8 +160,8 @@ func TestClientFloorRequired(t *testing.T) {
 		o.opts["floor"] = requiredFloor()
 		rec := answer(o.mustBuild(t), request(http.MethodGet, "/api/jobs", "", "Require", "yes"))
 		env := envelopeOf(t, rec)
-		if rec.Code != http.StatusBadRequest || env.Code != "upgrade_required" || env.Message != "This server needs client 2 or later; you run ." {
-			t.Errorf("answer %d %s %q, want 400 upgrade_required with Message(\"\")", rec.Code, env.Code, env.Message)
+		if rec.Code != http.StatusBadRequest || env.Code != "upgrade_required" || env.Message != floorLine {
+			t.Errorf("answer %d %s %q, want 400 upgrade_required with the floor's line", rec.Code, env.Code, env.Message)
 		}
 		if len(o.guarded) != 0 || len(o.handled) != 0 {
 			t.Errorf("the guard ran for %v and the handler for %v", o.guarded, o.handled)
@@ -169,7 +171,7 @@ func TestClientFloorRequired(t *testing.T) {
 		o := newOrderCase(t)
 		o.opts["floor"] = requiredFloor()
 		rec := answer(o.mustBuild(t), request(http.MethodGet, "/api/jobs", "", "Require", "yes", "Client-Version", "1"))
-		if env := envelopeOf(t, rec); env.Code != "upgrade_required" || env.Message != "This server needs client 2 or later; you run 1." {
+		if env := envelopeOf(t, rec); env.Code != "upgrade_required" || env.Message != floorLine {
 			t.Errorf("answer %d %s %q", rec.Code, env.Code, env.Message)
 		}
 	})
@@ -222,8 +224,8 @@ func TestClientFloorUnmatched(t *testing.T) {
 		c := newCase(t)
 		c.opts["floor"] = floorOption()
 		rec := answer(c.mustBuild(t), request(http.MethodGet, "/api/gone", "", "Client-Version", "1"))
-		if env := envelopeOf(t, rec); rec.Code != http.StatusBadRequest || env.Message != "This server needs client 2 or later; you run 1." {
-			t.Errorf("answer %d %q, want 400 with Message(\"1\")", rec.Code, env.Message)
+		if env := envelopeOf(t, rec); rec.Code != http.StatusBadRequest || env.Message != floorLine {
+			t.Errorf("answer %d %q, want 400 with %q", rec.Code, env.Message, floorLine)
 		}
 		if got := rec.Header().Get("Cache-Control"); got != "no-store" {
 			t.Errorf("Cache-Control = %q, want no-store", got)
@@ -246,7 +248,7 @@ func TestClientFloorRefusesBeforeTheGuard(t *testing.T) {
 		o.opts["floor"] = floorOption()
 		rec := answer(o.mustBuild(t), request(http.MethodGet, "/api/jobs", "", "Client-Version", "1.4", "Refuse", "yes"))
 		env := envelopeOf(t, rec)
-		if rec.Code != http.StatusBadRequest || env.Code != "upgrade_required" || env.Message != "This server needs client 2 or later; you run 1.4." {
+		if rec.Code != http.StatusBadRequest || env.Code != "upgrade_required" || env.Message != floorLine {
 			t.Errorf("answer %d %s %q", rec.Code, env.Code, env.Message)
 		}
 		if rec.Header().Get("Upgrade") != "" {

@@ -190,7 +190,7 @@ func fixtureOptions(t *testing.T) map[string]httpwire.Option {
 		"hold":        httpwire.WithHold(func(*http.Request) (func(), *httpwire.Error) { return nil, nil }),
 		"floor": httpwire.WithClientFloor(httpwire.ClientFloor{
 			Below:   func(string) bool { return false },
-			Message: func(v string) string { return "install a client newer than " + v },
+			Message: "install a newer client",
 		}),
 		"feed": httpwire.WithFeed(fixtureFeed{}),
 	}

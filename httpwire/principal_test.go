@@ -451,7 +451,7 @@ func TestAdmitIsCalledOncePerRequestReachingIt(t *testing.T) {
 			c, _, _ := principalCase(t, g)
 			c.opts["floor"] = httpwire.WithClientFloor(httpwire.ClientFloor{
 				Below:   func(v string) bool { return v == "0" },
-				Message: func(string) string { return "install a newer client" },
+				Message: "install a newer client",
 			})
 			c.mustBuild(t).ServeHTTP(httptest.NewRecorder(), tc.build())
 			if got := calls.Load(); got != tc.calls {
@@ -679,7 +679,7 @@ func TestPrincipalOf(t *testing.T) {
 			http.Redirect(w, r, "/signed-in", http.StatusFound)
 		}))
 		api, err := httpwire.New(described(tb), []httpwire.Binding{b}, httpwire.WithSchema([]byte(`{}`)), httpwire.WithClientFloor(httpwire.ClientFloor{
-			Below: func(string) bool { return false }, Message: func(string) string { return "" },
+			Below: func(string) bool { return false }, Message: "install a newer client",
 		}))
 		if err != nil {
 			t.Fatal(err)

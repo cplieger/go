@@ -150,7 +150,7 @@ func TestRoutingSetsTheRowPatternOnTheCallersRequest(t *testing.T) {
 	api := c.mustBuild(t)
 	c.opts["floor"] = httpwire.WithClientFloor(httpwire.ClientFloor{
 		Below:   func(string) bool { return true },
-		Message: func(v string) string { return "install a client newer than " + v },
+		Message: "install a newer client",
 	})
 	floored := c.mustBuild(t)
 	for name, tc := range map[string]struct{ method, path, want string }{

@@ -125,7 +125,7 @@ func (p *product) options(t *testing.T) []httpwire.Option {
 		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: p.store}),
 		httpwire.WithClientFloor(httpwire.ClientFloor{
 			Below:   func(string) bool { return false },
-			Message: func(string) string { return "Install the current client." },
+			Message: "Install the current client.",
 		}),
 	}
 }

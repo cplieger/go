@@ -2,6 +2,17 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## The client floor's message is one fixed line
+
+### Source
+
+1. Set `ClientFloor.Message` to the line your `Message` func returned, as a string: the one line naming this server's version and the client release to install. It is no longer given the client's version, so it names none. An app that also moves to `Client-Version` (next section), such as grelot v2, makes both edits at once.
+2. Give every `ClientFloor` a `Message`, a test's included: `New` refuses an empty one.
+
+### Wire
+
+1. Every `upgrade_required` the floor writes carries that line, for a version below the floor and for a missing `Client-Version` where `Required` asks for one, and no text the request sent.
+
 ## One Client-Version header
 
 ### Source
@@ -14,7 +25,7 @@ This page lists, newest first, the steps each change to httpwire asks of you. To
 ### Wire
 
 1. The floor reads only `Client-Version`. A client that still sends the old request header sends no version to the new floor, so `ClientFloor.Required` decides whether it gets `upgrade_required` or its request goes on.
-2. `x-client-floor` and each row's header parameter name `Client-Version`. Regenerate the document, the reference and the clients: Wire-Version moves.
+2. On a table whose `ClientVersion` is set, `x-client-floor` and each row's header parameter name `Client-Version`. Regenerate the document, the reference and the clients: Wire-Version moves.
 
 ## Upstream carries no message
 
@@ -25,7 +36,7 @@ This page lists, newest first, the steps each change to httpwire asks of you. To
 
 ### Wire
 
-1. The envelope's `upstream` member is `service` and `status` alone. A decoder ignores a `message` an older server still sends there, but an older decoder refuses an `upstream` that carries none: ship each client built on this `@cplieger/httpwire` together with the server that sends the new member.
+1. The envelope's `upstream` member is `service` and `status` alone. A decoder ignores a `message` an older server still sends there, but an older decoder, Go's `DecodeEnvelope` and `@cplieger/httpwire`'s `decodeEnvelope` alike, refuses an `upstream` that carries none: rebuild each Go or TypeScript client that decodes the envelope, such as grelot v2's CLI, on this release and ship it together with the server that sends the new member.
 2. Regenerate the document, the reference and the clients: Wire-Version moves.
 
 ### Testing
@@ -41,12 +52,13 @@ This page lists, newest first, the steps each change to httpwire asks of you. To
 3. `NewCatalog` refuses an app's or library's own 429 with no `Spec.RetryAfter`. Give each one a default wait of at least a second.
 4. `NewCatalog` no longer refuses a `PreLookup` code without `NoEffect`. Flag a guard's code that way when its refusal still has an effect, such as a throttled request the guard still counts. Serve such a code to a `@cplieger/reactive` client only once its fetch decides a resend on `no_effect` alone. A `WithHold` refusal is written as returned only when its code is `PreLookup` and `NoEffect`.
 5. `RequirePerson`, and the binder on a `PersonOnly` row, refuse a `PersonGuard` answer holding a code only the binder answers, such as `wire_mismatch` or `internal_not_run`, as they refuse one off the row's union. Return a code of the row's union that is the guard's own, and `PreLookup` on a `PersonOnly` row.
+6. `New` checks the codes your guard's `Codes` answers for a `Session` `Access` of each `RecentAuth` form, which it is asked on a row listing `PersonActions`, as it checks those for each row's own `Access`: answer only `PreLookup` codes there, and none only the binder answers.
 
 ### Wire
 
 1. An answer carries its `Error`'s own positive `RetryAfter`, else its code's default. A 503 whose handler sets a wait now carries that wait where it carried the catalog's, and `held_limit`, `rate_limited` and `too_many_auth_failures` carry 1, 1 and 60 seconds when the writer gives none.
 2. `pre_lookup` no longer implies `no_effect`, and `@cplieger/httpwire/testing`'s contract no longer says `preLookup` is a subset of `noEffect`: a client decides a resend on `no_effect` alone.
-3. A guard's refusal the binder cannot write as given answers `internal_error` in place of `internal_not_run` when the catalog holds its code without `NoEffect`, since the guard may have acted. Such a refusal holds a code outside `Codes` for the row's `Access`, is a 401 with no challenge, carries a `Detail` or a field its code cannot carry, or does not fit `MaxEnvelopeBytes` once its fields are cut. A `PersonOnly` row's `Person` answer off the row's union, not `PreLookup`, or holding a code only the binder answers, answers the same way, and a bare `internal_error` from the guard still answers `internal_not_run`. Inside a handler, `RequirePerson` answers such a `Person` answer as `internal_error`. After `internal_error`, read the request's result before you send it again.
+3. A guard's refusal the binder cannot write as given answers `internal_error` in place of `internal_not_run` when the catalog holds its code without `NoEffect`, since the guard may have acted. Such a refusal holds a code outside `Codes` for the row's `Access`, is a 401 with no challenge, carries a `Detail` or a field its code cannot carry, or does not fit `MaxEnvelopeBytes` once its fields are cut. A `PersonOnly` row's `Person` answer off the row's union, not `PreLookup`, or holding a code only the binder answers, answers the same way, and a bare `internal_error` from the guard still answers `internal_not_run`. Inside a handler, `RequirePerson` answers a `Person` answer off the row's union, or holding a code only the binder answers, as `internal_error`. After `internal_error`, read the request's result before you send it again.
 4. Regenerate the document, the reference and the clients: the embedded concept docs changed, so Wire-Version moves.
 
 ### Testing
