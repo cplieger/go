@@ -20,7 +20,7 @@ type recorder struct {
 	mu     sync.Mutex
 }
 
-func (r *recorder) Helper() {}
+func (*recorder) Helper() {}
 
 func (r *recorder) Errorf(format string, args ...any) {
 	r.mu.Lock()
