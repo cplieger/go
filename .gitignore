@@ -12,6 +12,10 @@ stryker-setup-*.js
 # Go build and test output
 # wiregen's moduleTempDir: a chdir test's working directory inside the module
 _chdir-*/
+# sse's fixture server: its module is one main package, so `go build ./...`
+# there writes this executable for a non-Windows target (the file only)
+/sse/internal/ssefixture/ssefixture
+!/sse/internal/ssefixture/ssefixture/
 *.exe
 *.dll
 *.so
