@@ -340,8 +340,7 @@ func TestMkdirMode_ALevelWhoseOpenIsRefusedIsRemoved(t *testing.T) {
 }
 
 // swapInTheirs moves the entry at name aside, keeping its inode, and renames
-// theirs, a non-empty directory with mode 0755, into its place, as a writer
-// of name's parent can.
+// theirs into its place, as a writer of name's parent can.
 func swapInTheirs(t *testing.T, name, theirs string) {
 	t.Helper()
 	if err := os.Rename(name, name+".aside"); err != nil {
@@ -570,20 +569,79 @@ func TestWriteFileInRoot_ANestedSymlinkTargetIsRefused(t *testing.T) {
 	}
 }
 
-// An empty directory swapped in for a private leaf between the made lookup and
-// the held lookup is ErrRaced and keeps its mode: the two looks must find one
-// object. Serial: leafMadeHook is package state.
+// An empty directory, a file or a symlink swapped in for a private leaf
+// between the made lookup and the held lookup is ErrRaced, with the type
+// class for a non-directory, and is left unchanged: the two looks must find
+// one object. Serial: leafMadeHook is package state.
 func TestEnsurePrivateDirInRoot_ALeafSwappedAfterItsMadeLookupIsRaced(t *testing.T) {
-	root, dir := openTestRoot(t)
-	leaf, theirs := filepath.Join(dir, "keys"), filepath.Join(dir, "theirs")
-	mkdirExact(t, theirs, 0o755)
-	orig := leafMadeHook
-	t.Cleanup(func() { leafMadeHook = orig })
-	leafMadeHook = func(string) { swapInTheirs(t, leaf, theirs) }
-	if _, err := EnsurePrivateDirInRoot(root, "keys"); !errors.Is(err, ErrRaced) {
-		t.Fatalf("EnsurePrivateDirInRoot() = %v, want ErrRaced", err)
+	for name, tc := range map[string]struct {
+		make  func(t *testing.T, path string)
+		class error
+	}{
+		"an empty directory": {func(t *testing.T, path string) { mkdirExact(t, path, 0o755) }, nil},
+		"a file": {func(t *testing.T, path string) {
+			if err := os.WriteFile(path, []byte("theirs"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}, ErrNotDirectory},
+		"a symlink": {func(t *testing.T, path string) {
+			if err := os.Symlink(".", path); err != nil {
+				t.Fatal(err)
+			}
+		}, ErrSymlinkTarget},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root, dir := openTestRoot(t)
+			leaf, theirs := filepath.Join(dir, "keys"), filepath.Join(dir, "theirs")
+			tc.make(t, theirs)
+			before, err := os.Lstat(theirs)
+			if err != nil {
+				t.Fatal(err)
+			}
+			orig := leafMadeHook
+			t.Cleanup(func() { leafMadeHook = orig })
+			leafMadeHook = func(string) { swapInTheirs(t, leaf, theirs) }
+			_, err = EnsurePrivateDirInRoot(root, "keys")
+			if !errors.Is(err, ErrRaced) || tc.class != nil && !errors.Is(err, tc.class) {
+				t.Fatalf("EnsurePrivateDirInRoot() = %v, want ErrRaced (and %v)", err, tc.class)
+			}
+			now, err := os.Lstat(leaf)
+			if err != nil || !os.SameFile(before, now) || now.Mode() != before.Mode() {
+				t.Errorf("the swapped-in entry = %v, %v; want it unchanged", now, err)
+			}
+		})
 	}
-	if got := permOf(t, leaf); got != 0o755 {
-		t.Errorf("the swapped-in directory's mode = %#o, want 0755 unchanged", got)
+}
+
+// A level whose open meets a link that leaves its parent, os.Root's own
+// refusal, and that is back by the time the call looks again is ErrRaced, and
+// this call's level is removed. Serial: openLevel is package state.
+func TestMkdirMode_ALevelBehindAnEscapingLinkAtItsOpenIsRaced(t *testing.T) {
+	dir := t.TempDir()
+	level := filepath.Join(dir, "a")
+	orig := openLevel
+	t.Cleanup(func() { openLevel = orig })
+	openLevel = func(parent *os.Root, base string) (*os.Root, error) {
+		if err := os.Rename(level, level+".aside"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("..", level); err != nil {
+			t.Fatal(err)
+		}
+		r, err := orig(parent, base)
+		if rerr := os.Remove(level); rerr != nil {
+			t.Fatal(rerr)
+		}
+		if rerr := os.Rename(level+".aside", level); rerr != nil {
+			t.Fatal(rerr)
+		}
+		return r, err
+	}
+	_, err := WriteFile(t.Context(), filepath.Join(level, "f.txt"), []byte("x"), WithMkdirMode(0o750))
+	if !errors.Is(err, ErrRaced) {
+		t.Fatalf("WriteFile() = %v, want ErrRaced", err)
+	}
+	if _, err := os.Lstat(level); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("lstat(level) = %v, want this call's level removed", err)
 	}
 }
