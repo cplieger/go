@@ -98,28 +98,18 @@ func writerCases(t *testing.T) []writerCase {
 		},
 		{
 			name: "catalog-upstream", status: 502,
-			write: catalogWrites(t, &httpwire.Error{Code: "arr_refused", Message: "Sonarr refused the search.", Upstream: &httpwire.Upstream{Service: "sonarr", Status: 401, Message: "Unauthorized"}}),
-			want:  httpwire.Envelope{Code: "arr_refused", Message: "Sonarr refused the search.", Remediation: sonarr, RequestID: "req-1", Upstream: &httpwire.Upstream{Service: "sonarr", Status: 401, Message: "Unauthorized"}},
+			write: catalogWrites(t, &httpwire.Error{Code: "arr_refused", Message: "Sonarr refused the search.", Upstream: &httpwire.Upstream{Service: "sonarr", Status: 401}}),
+			want:  httpwire.Envelope{Code: "arr_refused", Message: "Sonarr refused the search.", Remediation: sonarr, RequestID: "req-1", Upstream: &httpwire.Upstream{Service: "sonarr", Status: 401}},
 		},
 		{
 			name: "catalog-upstream-no-status", status: 502,
-			write: catalogWrites(t, &httpwire.Error{Code: "arr_refused", Message: "Sonarr did not answer.", Upstream: &httpwire.Upstream{Service: "sonarr", Message: "connection refused"}}),
-			want:  httpwire.Envelope{Code: "arr_refused", Message: "Sonarr did not answer.", Remediation: sonarr, RequestID: "req-1", Upstream: &httpwire.Upstream{Service: "sonarr", Message: "connection refused"}},
+			write: catalogWrites(t, &httpwire.Error{Code: "arr_refused", Message: "Sonarr did not answer.", Upstream: &httpwire.Upstream{Service: "sonarr"}}),
+			want:  httpwire.Envelope{Code: "arr_refused", Message: "Sonarr did not answer.", Remediation: sonarr, RequestID: "req-1", Upstream: &httpwire.Upstream{Service: "sonarr"}},
 		},
 		{
 			name: "catalog-upstream-status-outside-range", status: 502,
-			write: catalogWrites(t, &httpwire.Error{Code: "arr_refused", Message: "Sonarr answered oddly.", Upstream: &httpwire.Upstream{Service: "sonarr", Status: 42, Message: "odd"}}),
-			want:  httpwire.Envelope{Code: "arr_refused", Message: "Sonarr answered oddly.", Remediation: sonarr, RequestID: "req-1", Upstream: &httpwire.Upstream{Service: "sonarr", Message: "odd"}},
-		},
-		{
-			name: "catalog-upstream-message-long", status: 502,
-			write: catalogWrites(t, &httpwire.Error{Code: "arr_refused", Message: "Sonarr refused the search.", Upstream: &httpwire.Upstream{Service: "sonarr", Status: 500, Message: strings.Repeat("a", 600)}}),
-			want:  httpwire.Envelope{Code: "arr_refused", Message: "Sonarr refused the search.", Remediation: sonarr, RequestID: "req-1", Upstream: &httpwire.Upstream{Service: "sonarr", Status: 500, Message: strings.Repeat("a", 509) + "…"}},
-		},
-		{
-			name: "catalog-upstream-message-control", status: 502,
-			write: catalogWrites(t, &httpwire.Error{Code: "arr_refused", Message: "Sonarr refused the search.", Upstream: &httpwire.Upstream{Service: "sonarr", Status: 400, Message: "Bad\x1b[31m key\nretry\u202e"}}),
-			want:  httpwire.Envelope{Code: "arr_refused", Message: "Sonarr refused the search.", Remediation: sonarr, RequestID: "req-1", Upstream: &httpwire.Upstream{Service: "sonarr", Status: 400, Message: "Bad [31m key retry "}},
+			write: catalogWrites(t, &httpwire.Error{Code: "arr_refused", Message: "Sonarr answered oddly.", Upstream: &httpwire.Upstream{Service: "sonarr", Status: 42}}),
+			want:  httpwire.Envelope{Code: "arr_refused", Message: "Sonarr answered oddly.", Remediation: sonarr, RequestID: "req-1", Upstream: &httpwire.Upstream{Service: "sonarr"}},
 		},
 		{
 			name: "catalog-detail", status: 409,
@@ -210,8 +200,9 @@ func fieldRange(raw string) string {
 	return `[{"path":"n","code":"range","message":"x","range":` + raw + `}]`
 }
 
-func upstreamOf(service, status, message string) string {
-	return envelopeBody(member{"upstream", "{" + strings.Join(slices.DeleteFunc([]string{service, status, message}, func(s string) bool { return s == "" }), ",") + "}"})
+// upstreamOf is an envelope whose upstream object holds members.
+func upstreamOf(members ...string) string {
+	return envelopeBody(member{"upstream", "{" + strings.Join(members, ",") + "}"})
 }
 
 // handCases are bodies no production writer produces, each with the verdict
@@ -233,23 +224,25 @@ func handCases() map[string]envelopeFixture {
 		"valid-retry-after-minus-zero":  envelopeBody(member{"retry_after_ms", `-0`}),
 		"valid-retry-after-zero-e400":   envelopeBody(member{"retry_after_ms", `0e400`}),
 		"valid-retry-after-max-safe":    envelopeBody(member{"retry_after_ms", `9007199254740991`}),
-		"valid-upstream-status-100":     upstreamOf(`"service":"github"`, `"status":100`, `"message":"Continue"`),
-		"valid-upstream-status-599":     upstreamOf(`"service":"github"`, `"status":599`, `"message":"x"`),
-		"valid-upstream-status-decimal": upstreamOf(`"service":"github"`, `"status":4.01e2`, `"message":"x"`),
-		"valid-upstream-message-at-cap": upstreamOf(`"service":"github"`, "", `"message":`+quoted(at512)),
-		"valid-detail-object":           envelopeBody(member{"detail", `{"queue":"sonarr","position":3}`}),
-		"valid-detail-empty-object":     envelopeBody(member{"detail", `{}`}),
-		"valid-field-range-both":        envelopeBody(member{"fields", fieldRange(`{"min":1,"max":8,"of":"items"}`)}),
-		"valid-field-range-min-only":    envelopeBody(member{"fields", fieldRange(`{"min":-9007199254740991,"of":"value"}`)}),
-		"valid-field-range-equal":       envelopeBody(member{"fields", fieldRange(`{"min":4,"max":4,"of":"characters"}`)}),
-		"valid-field-range-no-bounds":   envelopeBody(member{"fields", fieldRange(`{"of":"bytes"}`)}),
-		"valid-detail-at-cap":           envelopeBody(member{"detail", detailOfSize(4096)}),
-		"valid-detail-spaced-at-cap":    envelopeBody(member{"detail", strings.ReplaceAll(detailOfSize(4096), ",", " , ")}),
-		"valid-detail-string-at-cap":    envelopeBody(member{"detail", `{"q":` + quoted(at512) + `}`}),
-		"valid-detail-members-at-cap":   envelopeBody(member{"detail", detailMembers(100)}),
-		"valid-detail-items-at-cap":     envelopeBody(member{"detail", detailItems(100)}),
-		"valid-detail-depth-at-cap":     envelopeBody(member{"detail", detailDepth(8)}),
-		"valid-detail-number-rounded":   envelopeBody(member{"detail", `{"n":1.00000000000000001}`}),
+		"valid-upstream-status-100":     upstreamOf(`"service":"github"`, `"status":100`),
+		"valid-upstream-status-599":     upstreamOf(`"service":"github"`, `"status":599`),
+		"valid-upstream-status-decimal": upstreamOf(`"service":"github"`, `"status":4.01e2`),
+		"valid-upstream-no-status":      upstreamOf(`"service":"github"`),
+		// An older server's upstream text is a member the envelope ignores.
+		"valid-upstream-message-ignored": upstreamOf(`"service":"github"`, `"status":502`, `"message":`+quoted(at512+"a\n")),
+		"valid-detail-object":            envelopeBody(member{"detail", `{"queue":"sonarr","position":3}`}),
+		"valid-detail-empty-object":      envelopeBody(member{"detail", `{}`}),
+		"valid-field-range-both":         envelopeBody(member{"fields", fieldRange(`{"min":1,"max":8,"of":"items"}`)}),
+		"valid-field-range-min-only":     envelopeBody(member{"fields", fieldRange(`{"min":-9007199254740991,"of":"value"}`)}),
+		"valid-field-range-equal":        envelopeBody(member{"fields", fieldRange(`{"min":4,"max":4,"of":"characters"}`)}),
+		"valid-field-range-no-bounds":    envelopeBody(member{"fields", fieldRange(`{"of":"bytes"}`)}),
+		"valid-detail-at-cap":            envelopeBody(member{"detail", detailOfSize(4096)}),
+		"valid-detail-spaced-at-cap":     envelopeBody(member{"detail", strings.ReplaceAll(detailOfSize(4096), ",", " , ")}),
+		"valid-detail-string-at-cap":     envelopeBody(member{"detail", `{"q":` + quoted(at512) + `}`}),
+		"valid-detail-members-at-cap":    envelopeBody(member{"detail", detailMembers(100)}),
+		"valid-detail-items-at-cap":      envelopeBody(member{"detail", detailItems(100)}),
+		"valid-detail-depth-at-cap":      envelopeBody(member{"detail", detailDepth(8)}),
+		"valid-detail-number-rounded":    envelopeBody(member{"detail", `{"n":1.00000000000000001}`}),
 	}
 	refused := map[string]string{
 		"refused-not-json":                        `{"code":`,
@@ -292,16 +285,14 @@ func handCases() map[string]envelopeFixture {
 		"refused-retry-after-null":                envelopeBody(member{"retry_after_ms", `null`}),
 		"refused-upstream-not-object":             envelopeBody(member{"upstream", `"sonarr"`}),
 		"refused-upstream-null":                   envelopeBody(member{"upstream", `null`}),
-		"refused-upstream-missing-service":        upstreamOf("", `"status":401`, `"message":"x"`),
-		"refused-upstream-missing-message":        upstreamOf(`"service":"sonarr"`, `"status":401`, ""),
-		"refused-upstream-service-grammar":        upstreamOf(`"service":"Sonarr"`, `"status":401`, `"message":"x"`),
-		"refused-upstream-status-below-range":     upstreamOf(`"service":"sonarr"`, `"status":99`, `"message":"x"`),
-		"refused-upstream-status-above-range":     upstreamOf(`"service":"sonarr"`, `"status":600`, `"message":"x"`),
-		"refused-upstream-status-zero":            upstreamOf(`"service":"sonarr"`, `"status":0`, `"message":"x"`),
-		"refused-upstream-status-fraction":        upstreamOf(`"service":"sonarr"`, `"status":401.5`, `"message":"x"`),
-		"refused-upstream-status-null":            upstreamOf(`"service":"sonarr"`, `"status":null`, `"message":"x"`),
-		"refused-upstream-status-string":          upstreamOf(`"service":"sonarr"`, `"status":"401"`, `"message":"x"`),
-		"refused-upstream-message-over-cap":       upstreamOf(`"service":"sonarr"`, "", `"message":`+quoted(at512+"a")),
+		"refused-upstream-missing-service":        upstreamOf(`"status":401`),
+		"refused-upstream-service-grammar":        upstreamOf(`"service":"Sonarr"`, `"status":401`),
+		"refused-upstream-status-below-range":     upstreamOf(`"service":"sonarr"`, `"status":99`),
+		"refused-upstream-status-above-range":     upstreamOf(`"service":"sonarr"`, `"status":600`),
+		"refused-upstream-status-zero":            upstreamOf(`"service":"sonarr"`, `"status":0`),
+		"refused-upstream-status-fraction":        upstreamOf(`"service":"sonarr"`, `"status":401.5`),
+		"refused-upstream-status-null":            upstreamOf(`"service":"sonarr"`, `"status":null`),
+		"refused-upstream-status-string":          upstreamOf(`"service":"sonarr"`, `"status":"401"`),
 		"refused-detail-null":                     envelopeBody(member{"detail", `null`}),
 		"refused-detail-array":                    envelopeBody(member{"detail", `[{"queue":"sonarr"}]`}),
 		"refused-detail-string":                   envelopeBody(member{"detail", `"sonarr"`}),
@@ -383,6 +374,22 @@ func tsString(t *testing.T, s string) string {
 	inner = strings.ReplaceAll(inner, `\"`, `"`)
 	inner = strings.ReplaceAll(inner, `'`, `\'`)
 	return "'" + inner + "'"
+}
+
+// TestUpstreamCarriesNoText holds the writer's upstream member to the
+// other service's name and status: its bytes hold no other member.
+func TestUpstreamCarriesNoText(t *testing.T) {
+	rec := httptest.NewRecorder()
+	newCatalog(t).WriteError(rec, requestWithID(t, "req-1"), &httpwire.Error{Code: "bad_query", Upstream: &httpwire.Upstream{Service: "sonarr", Status: 401}})
+	var body struct {
+		Upstream map[string]json.RawMessage `json:"upstream"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if got := slices.Sorted(maps.Keys(body.Upstream)); !slices.Equal(got, []string{"service", "status"}) {
+		t.Errorf("upstream members = %v, want service and status", got)
+	}
 }
 
 func TestEnvelopeFixtures(t *testing.T) {
@@ -518,3 +525,33 @@ func TestWriteErrorFitsTheEnvelopeBudget(t *testing.T) {
 // internalWords are internal_error's words inside an API, which never ask
 // for a plain retry.
 const internalWords = "The request may have run: check its result before sending it again; if it fails again, report its request id."
+
+// DecodeEnvelope's error names the member or byte offset and the rule it
+// breaks, never the text it refused, which a server it does not trust may
+// fill with a secret or a forged line.
+func TestDecodeEnvelopeErrorsCarryNoReceivedText(t *testing.T) {
+	const canary, digits = "sk_live_c4n4ry", "98765432109876543210"
+	head := `"code":"x","message":"m","remediation":"r","request_id":"i"`
+	for name, tc := range map[string]struct {
+		body   string
+		atByte bool // the error names a byte offset
+	}{
+		"a repeated member name":                  {body: `{` + head + `,"` + canary + `":1,"` + canary + `":2}`, atByte: true},
+		"a syntax error":                          {body: `{"` + canary + `":1,` + canary + `}`, atByte: true},
+		"a code outside the grammar":              {body: `{"code":"` + canary + `!","message":"m","remediation":"r","request_id":"i"}`},
+		"a reason outside the grammar":            {body: `{` + head + `,"reason":"` + canary + `!"}`},
+		"an upstream service outside the grammar": {body: `{` + head + `,"upstream":{"service":"` + canary + `!","status":502}}`},
+		"a wait past its bound":                   {body: `{` + head + `,"retry_after_ms":` + digits + `}`},
+		"a range bound past its bound":            {body: `{` + head + `,"fields":[{"path":"a","code":"range","message":"m","range":{"of":"value","min":` + digits + `}}]}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := httpwire.DecodeEnvelope([]byte(tc.body))
+			if err == nil {
+				t.Fatalf("DecodeEnvelope(%s) accepted it", tc.body)
+			}
+			if msg := err.Error(); strings.Contains(msg, canary) || strings.Contains(msg, digits) || tc.atByte && !strings.Contains(msg, " at byte ") {
+				t.Errorf("DecodeEnvelope's error %q, want one naming no received text (and a byte offset: %v)", msg, tc.atByte)
+			}
+		})
+	}
+}

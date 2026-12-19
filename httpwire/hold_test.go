@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -24,11 +25,12 @@ func heldWrite() httpwire.Endpoint {
 }
 
 // busyGuard is the fixture guard also listing app_busy, an app's
-// retryable 503 whose catalog entry carries a 10-second delay.
+// retryable 503 whose catalog entry carries a 10-second default, and
+// app_counting, a 429 that counts the request it refuses.
 type busyGuard struct{ fixtureGuard }
 
 func (busyGuard) Codes(a httpwire.Access) []errcode.Code {
-	return append(guardCodes(a), "app_busy")
+	return append(guardCodes(a), "app_busy", "app_counting")
 }
 
 // holdFixture counts what the hold sees and releases and what the
@@ -48,7 +50,8 @@ func newHoldFixture(t *testing.T) *holdFixture {
 	f := &holdFixture{log: &logSink{}, answer: func(context.Context) error { return nil }}
 	c := newCase(t)
 	c.tb.Catalog = fixtureCatalog(t, map[errcode.Code]httpwire.Spec{
-		"app_busy": {Status: http.StatusServiceUnavailable, Remediation: "Wait.", NoEffect: true, PreLookup: true, RetryAfter: 10 * time.Second},
+		"app_busy":     {Status: http.StatusServiceUnavailable, Remediation: "Wait.", NoEffect: true, PreLookup: true, RetryAfter: 10 * time.Second},
+		"app_counting": {Status: http.StatusTooManyRequests, Remediation: "Wait.", PreLookup: true, RetryAfter: time.Second},
 	})
 	c.tb.Endpoints = append(c.tb.Endpoints, heldWrite())
 	c.binds["events.wait"] = httpwire.Bind("events.wait", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) (httpwire.Status[nudge], error) {
@@ -100,10 +103,10 @@ func TestHoldReturnsAValue(t *testing.T) {
 	})
 }
 
-// A hold's refusal is
+// WithHold's rule: a hold's refusal is
 // written as returned only when its code is in the row's union, flagged
-// NoEffect and PreLookup, and held_limit or a code not httpwire's own;
-// else it answers internal_not_run, logged.
+// NoEffect and PreLookup, not a 401, and held_limit or a code not
+// httpwire's own; else it answers internal_not_run, logged.
 func TestHoldRefusalMembership(t *testing.T) {
 	for name, c := range map[string]struct {
 		req    func() *http.Request
@@ -112,9 +115,10 @@ func TestHoldRefusalMembership(t *testing.T) {
 		status int
 		retry  string
 	}{
-		"held_limit": {waitRequest, "held_limit", "held_limit", http.StatusTooManyRequests, ""},
-		"an app's 503 its guard lists, at its delay":           {waitRequest, "app_busy", "app_busy", http.StatusServiceUnavailable, "10"},
-		"httpserver's code in the union":                       {func() *http.Request { return nudgeRequest(`{"name":"x"}`) }, "cross_origin_refused", "cross_origin_refused", http.StatusForbidden, ""},
+		"held_limit": {waitRequest, "held_limit", "held_limit", http.StatusTooManyRequests, "3"},
+		"an app's 503 its guard lists, at the hold's wait":     {waitRequest, "app_busy", "app_busy", http.StatusServiceUnavailable, "3"},
+		"a PreLookup code without NoEffect":                    {waitRequest, "app_counting", "internal_not_run", http.StatusInternalServerError, ""},
+		"httpserver's code in the union":                       {func() *http.Request { return nudgeRequest(`{"name":"x"}`) }, "cross_origin_refused", "cross_origin_refused", http.StatusForbidden, "3"},
 		"a code outside the union":                             {waitRequest, "rate_limited", "internal_not_run", http.StatusInternalServerError, ""},
 		"the row's code with neither flag":                     {func() *http.Request { return nudgeRequest(`{"name":"x"}`) }, "job_running", "internal_not_run", http.StatusInternalServerError, ""},
 		"a NoEffect code without PreLookup":                    {func() *http.Request { return nudgeRequest(`{"name":"x"}`) }, "invalid_body", "internal_not_run", http.StatusInternalServerError, ""},
@@ -130,8 +134,17 @@ func TestHoldRefusalMembership(t *testing.T) {
 			if rec.Code != c.status || env.Code != c.want {
 				t.Errorf("answer %d %s, want %d %s", rec.Code, env.Code, c.status, c.want)
 			}
-			if c.retry != "" && rec.Header().Get("Retry-After") != c.retry {
-				t.Errorf("Retry-After %q, want %q", rec.Header().Get("Retry-After"), c.retry)
+			ms := int64(0)
+			if c.retry != "" {
+				n, _ := strconv.Atoi(c.retry)
+				ms = int64(n) * 1000
+			}
+			var want []string
+			if c.retry != "" {
+				want = []string{c.retry}
+			}
+			if got := rec.Header().Values("Retry-After"); !slices.Equal(got, want) || env.RetryAfterMS != ms {
+				t.Errorf("Retry-After %q, retry_after_ms %d; want %q and %d", got, env.RetryAfterMS, want, ms)
 			}
 			if f.runs != 0 || f.releases != 0 {
 				t.Errorf("%d handler entries and %d releases, want none", f.runs, f.releases)
@@ -198,7 +211,7 @@ func TestHeldLimitOnlyOnHeldRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, want := range map[string]bool{
-		"events.wait": true, "events.nudge": true, "live.stream": false, "jobs.start": false, "jobs.all": false,
+		"events.wait": true, "events.nudge": true, "live.stream": false, "jobs.start": false, "jobs.list": false,
 	} {
 		if has := slices.Contains(row(got, name).Errors, "held_limit"); has != want {
 			t.Errorf("%s publishes held_limit %v, want %v", name, has, want)

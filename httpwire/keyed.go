@@ -211,8 +211,8 @@ func unknownOutcome() *Error {
 }
 
 // runClaim runs the typed stage, then the handler, for kr's claim until
-// end, into a buffer, settles every exit by one Confirm, releases the
-// claim, then answers. The claim is released on every exit, a panic past
+// end, into a buffer, settles every exit but a typed stage's
+// internal_error by one Confirm, releases the claim, then answers. The claim is released on every exit, a panic past
 // the handler included.
 func (a *API) runClaim(w http.ResponseWriter, r *http.Request, kr *keyedRun, end time.Time, run http.HandlerFunc) {
 	ep, d := kr.ep, kr.d
@@ -246,6 +246,7 @@ func (a *API) runClaim(w http.ResponseWriter, r *http.Request, kr *keyedRun, end
 		a.table.Catalog.WriteError(w, r, out.err)
 		return
 	}
+	a.markKept(w, r, out.rec, kr.owedFor(out.rec, buf))
 	writeKept(w, out.rec, out.rec.Body)
 }
 
@@ -264,11 +265,13 @@ func (a *API) runBuffered(buf *answerBuffer, r *http.Request, run http.HandlerFu
 }
 
 // settle reads the run's outcome from one Confirm, inserting a kept
-// typed-stage or NoEffect refusal, and answers the record found,
+// typed-stage or NoEffect refusal, and answers the record found when its
+// credential and fingerprint are the run's, as Load requires of a replay,
 // internal_not_run when none was written after KeepAnswer refused an
 // answer past MaxAnswer, a handler's store_unavailable as written when
 // none was found, or outcome_unknown for anything else the store does not
-// establish.
+// establish, another request's record included, since the handler may have
+// acted.
 func (a *API) settle(kr *keyedRun, buf *answerBuffer) settled {
 	s, ep, r := a.idem, kr.ep, kr.r
 	ans, captured := buf.answer()
@@ -288,6 +291,10 @@ func (a *API) settle(kr *keyedRun, buf *answerBuffer) settled {
 		return settled{rec: &ans}
 	default:
 		a.logUnsettled(kr, owed, err)
+		return settled{err: unknownOutcome()}
+	}
+	if got.Credential != kr.cred || got.Fingerprint != kr.call.Fingerprint {
+		a.log().ErrorContext(r.Context(), "httpwire: the record Confirm found holds another credential or request, so the run's outcome is unknown", "row", ep.Name)
 		return settled{err: unknownOutcome()}
 	}
 	if captured && (got.Status != buf.status && buf.status != 0 || !bytes.Equal(got.Body, buf.body.Bytes())) {
@@ -358,12 +365,17 @@ func cmpStatus(s int) int {
 // replay answers a record with its status, kept headers and body; the
 // API's writer sets Wire-Version and X-Request-Id.
 func (a *API) replay(w http.ResponseWriter, r *http.Request, ans *KeptAnswer) {
-	// The first run's WriteError logged the kept refusal's code on its own
-	// access line; the replay writes it again, so it logs it again.
-	if _, ok := a.table.Catalog.Lookup(ans.Code); ok && ans.Status >= http.StatusBadRequest {
-		logCode(r, ans.Code)
-	}
+	a.markKept(w, r, ans, nil)
 	writeKept(w, ans, ans.Body)
+}
+
+// markKept marks rec, a kept answer about to be written to w, as a
+// refusal when it is one, so the API's writer names its code on the access
+// line and hands f, its auditor record (nil for none), as it sends it.
+func (a *API) markKept(w http.ResponseWriter, r *http.Request, rec *KeptAnswer, f *owedRefusal) {
+	if _, ok := a.table.Catalog.Lookup(rec.Code); f != nil || ok && rec.Status >= http.StatusBadRequest {
+		markOf(r).mark(w.Header(), markedRefusal{owed: f, code: rec.Code, status: rec.Status})
+	}
 }
 
 // noEffect reports whether the catalog flags code NoEffect.

@@ -3,15 +3,18 @@ package httpwire
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"slices"
-	"strings"
+	"strconv"
 	"sync"
 
 	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpwire/internal/field"
+	"github.com/cplieger/go/slogx"
 )
 
-// markStage is where a request stands against its row's handler. Before
-// stageRan no answer may say the request may have run.
+// markStage is where a request stands against its row's handler, which
+// runs only from stageRan on.
 type markStage uint8
 
 const (
@@ -22,12 +25,26 @@ const (
 )
 
 // handlerMark is a request's stage, one cell per request that ServeHTTP
-// installs before any check, so every derived request shares it.
+// installs before any check, so every derived request shares it. It holds
+// no writer: a refusal reaches the writer that answers only on the header
+// it is written with (markedRefusal).
 type handlerMark struct {
-	writer *wireWriter // the request's one writer
+	// row and ep are the routed request and its row, set once before the
+	// row's handler runs.
+	row *http.Request
+	ep  *Endpoint
+	// admitted is the scope the request runs under once admitted, for the
+	// guard's RefusalAuditor and the 401 rule (unchallenged).
+	admitted *scope
+	// refusals are the refusals WriteError wrote for the request, each
+	// named on its answer's header by its position plus one.
+	refusals []markedRefusal
 	// person is the code RequirePerson refused with, which the row's
 	// handler answers before any effect.
-	person  errcode.Code
+	person errcode.Code
+	// decided are the refusals the guard's PersonGuard returned, each the
+	// *Error RequirePerson answered, so the auditor is handed none of them.
+	decided []*Error
 	own     []errcode.Code // the routed row's handler and owner codes
 	mu      sync.Mutex
 	stage   markStage
@@ -52,6 +69,24 @@ func markIn(ctx context.Context) *handlerMark {
 	return m
 }
 
+// routed records r, the request routed to ep, before the row's handler
+// runs.
+func (m *handlerMark) routed(r *http.Request, ep *Endpoint) {
+	m.mu.Lock()
+	m.row, m.ep = r, ep
+	m.mu.Unlock()
+}
+
+// route is the routed request and its row, nil for both before routing.
+func (m *handlerMark) route() (*http.Request, *Endpoint) {
+	if m == nil {
+		return nil, nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.row, m.ep
+}
+
 func (m *handlerMark) set(s markStage) {
 	if m == nil {
 		return
@@ -69,44 +104,42 @@ func markSlot(r *http.Request) { markOf(r).set(stageSlot) }
 // lookup may still run.
 func markRan(r *http.Request) { markOf(r).set(stageRan) }
 
-// strip answers a copy of r with no credential a handler could read: no
-// Cookie line, no Authorization or Proxy-Authorization, no table scheme's
-// header, and no form or replayable body a middleware left, so identity
-// comes only from PrincipalOf. Every cookie goes, not only the schemes':
-// apps on one host share cookies across ports (RFC 6265 section 8.5).
+// strip answers a copy of r whose header and trailers hold every field
+// under its canonical key alone (package field), so the binder and the
+// handler read one field the same way, with these fields cleared from both:
+// every Cookie line, Authorization, Proxy-Authorization and each table
+// header scheme's header. The copy also drops a form or a replayable body
+// a middleware left, so the handler reads identity from PrincipalOf. Every
+// cookie goes, not only the schemes': apps on one host share cookies across
+// ports (RFC 6265 section 8.5). The rest stays, the connection's TLS state
+// included. The guard admitted r as it reached the API, after any
+// middleware in front, in the spelling the gate in front checked.
 func (a *API) strip(r *http.Request) *http.Request {
 	r = r.Clone(r.Context())
-	for _, name := range []string{"Cookie", headerAuthorization, "Proxy-Authorization"} {
-		deleteFold(r.Header, name)
-	}
+	field.Canonicalize(r.Header)
+	field.Canonicalize(r.Trailer)
+	credentials := []string{"Cookie", headerAuthorization, "Proxy-Authorization"}
 	for _, s := range a.table.Schemes {
 		if s.Kind == SchemeAPIKeyHeader {
-			deleteFold(r.Header, s.Param)
+			credentials = append(credentials, s.Param)
 		}
+	}
+	for _, name := range credentials {
+		r.Header.Del(name)
+		r.Trailer.Del(name)
 	}
 	r.Form, r.PostForm, r.MultipartForm, r.GetBody = nil, nil, nil, nil
 	return r
-}
-
-// deleteFold deletes name from h under every spelling, since a middleware
-// can set a map key net/http would not canonicalise.
-func deleteFold(h http.Header, name string) {
-	for k := range h {
-		if strings.EqualFold(k, name) {
-			delete(h, k)
-		}
-	}
 }
 
 // typedStageCodes are the binder's refusals that are not PreLookup: a row
 // may declare bad_query and bad_header for a check of its own.
 var typedStageCodes = []errcode.Code{CodeInvalidBody, CodeInvalidPath, CodeBadQuery, CodeBadHeader}
 
-// mayHaveRun reports whether code, answered for an unkeyed row whose
-// handler ran, is one only the binder answers: internal_not_run or a code
-// c flags PreLookup, but the one RequirePerson refused with or one the row
-// lists (Derive allows that only on a GET row), and a typed-stage code the
-// row does not declare.
+// mayHaveRun reports whether code, answered once an unkeyed row's handler
+// ran, is one the row answers only before it: internal_not_run or a
+// PreLookup code but RequirePerson's refusal, or a typed-stage code, the
+// row's own codes aside.
 func (m *handlerMark) mayHaveRun(c *Catalog, code errcode.Code) bool {
 	if m == nil {
 		return false
@@ -122,34 +155,254 @@ func (m *handlerMark) mayHaveRun(c *Catalog, code errcode.Code) bool {
 	return slices.Contains(typedStageCodes, code) && !slices.Contains(m.own, code)
 }
 
-// personRefused records the code RequirePerson refused ctx's request with.
-func personRefused(ctx context.Context, code errcode.Code) {
+// unchallenged reports whether status is a 401 written after admission:
+// only the guard's Admit answers a 401, with its challenge (RFC 9110
+// section 15.5.2), and it answers before admission.
+func (m *handlerMark) unchallenged(status int) bool {
+	if m == nil || status != http.StatusUnauthorized {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.admitted != nil
+}
+
+// personRefused records e, the refusal RequirePerson answers ctx's request
+// with, byGuard when the guard's PersonGuard decided it.
+func personRefused(ctx context.Context, e *Error, byGuard bool) {
 	if m := markIn(ctx); m != nil {
 		m.mu.Lock()
-		m.person = code
+		m.person = e.Code
+		if byGuard {
+			m.decided = append(m.decided, e)
+		}
 		m.mu.Unlock()
 	}
 }
 
-// notRun reports whether code, about to be written for r through c, must
-// be written as internal_not_run: an internal_error before the handler
-// ran, or a code c does not flag PreLookup before any slot was read,
-// logged.
-func (m *handlerMark) notRun(r *http.Request, c *Catalog, code errcode.Code) bool {
+// admit records the scope r's request runs under from admission on.
+func (m *handlerMark) admit(s *scope) {
 	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.admitted = s
+	m.mu.Unlock()
+}
+
+// owedRefusal is a refusal the guard's RefusalAuditor is handed when the
+// answer that carries it is sent, and never when that answer is replaced
+// or a wrapper discards it.
+type owedRefusal struct {
+	auditor RefusalAuditor
+	api     *API
+	r       *http.Request // auditRequest's projection
+	e       *Error        // the auditor's own copy
+	row     string
+}
+
+// owed is the refusal the auditor is owed for e, about to answer r with
+// status and code: a 403 after admission whose code is e's own, that the
+// guard's PersonGuard did not return; a 401 after admission is refused
+// (unchallenged). Else it is nil.
+func (m *handlerMark) owed(r *http.Request, status int, code errcode.Code, e *Error) *owedRefusal {
+	if m == nil || e == nil || code != e.Code || status != http.StatusForbidden {
+		return nil
+	}
+	m.mu.Lock()
+	s, decided := m.admitted, slices.Contains(m.decided, e)
+	m.mu.Unlock()
+	if s == nil || decided {
+		return nil
+	}
+	ra, ok := s.api.o.guard.(RefusalAuditor)
+	if !ok {
+		return nil
+	}
+	return &owedRefusal{auditor: ra, api: s.api, r: auditRequest(s, r), e: auditCopy(e), row: s.ep.Name}
+}
+
+// auditRequest is the request the auditor reads, built from three of r's
+// parts only: its method, the client's socket address and the handler's
+// context under the admitted scope. The row's name stands for the target,
+// so no URL, host, header, TLS state, body, trailer or form rides along,
+// and a credential r carries in any of them never reaches the auditor.
+// Its context reaches neither the run's KeepAnswer nor the row's mark,
+// since the auditor is no handler.
+func auditRequest(s *scope, r *http.Request) *http.Request {
+	ctx := context.WithValue(r.Context(), scopeKey{}, s)
+	ctx = context.WithValue(ctx, idemCallKey{}, (*keyedRun)(nil))
+	ctx = context.WithValue(ctx, markKey{}, (*handlerMark)(nil))
+	c := &http.Request{Method: r.Method, URL: &url.URL{}, Header: http.Header{}, Body: http.NoBody, RemoteAddr: r.RemoteAddr}
+	return c.WithContext(ctx)
+}
+
+// auditCopy is a copy of e the auditor may edit: its Fields, their Range
+// bounds and its Upstream are its own. Detail is shared and read only.
+func auditCopy(e *Error) *Error {
+	c := *e
+	c.Fields = slices.Clone(e.Fields)
+	for i := range c.Fields {
+		if rg := c.Fields[i].Range; rg != nil {
+			cp := *rg
+			cp.Min, cp.Max = clonePtr(rg.Min), clonePtr(rg.Max)
+			c.Fields[i].Range = &cp
+		}
+	}
+	if e.Upstream != nil {
+		u := *e.Upstream
+		c.Upstream = &u
+	}
+	return &c
+}
+
+func clonePtr[T any](p *T) *T {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
+// refusalMark is the header field that names, on the header a refusal is
+// written with, the markedRefusal it is (mark). An explicit final status,
+// body write or row flush that carries that header judges it (unmark,
+// late); an informational status and the Keyed buffer's flush leave it.
+// These take it off under every spelling (takeMark): the API's entry and
+// exit, a panic's too, a row's start, send, the handler's return (no output
+// carried the refusal: a wrapper discarded it) and WriteError outside an
+// API.
+const refusalMark = "Httpwire-Refusal"
+
+// markedRefusal is one refusal WriteError wrote: its status and code, the
+// auditor's record (nil when none is owed; send hands it) and its token. A
+// poisoned one, made where a mark meets another (mark, named), stands for
+// an answer that holds two refusals and carries no record.
+type markedRefusal struct {
+	owed   *owedRefusal
+	code   errcode.Code
+	status int
+	token  int
+	poison bool
+}
+
+// late reports whether f, a refusal whose mark arrived with final status
+// code at a writer that holds status (0 before its first) for the refusal
+// answered names (0 for none), is not that writer's answer: it arrives
+// after the first final status, with another status, or poisoned. The
+// answer's own refusal a wrapper forwards again is the answer.
+func (f markedRefusal) late(status, answered, code int) bool {
+	if !f.poison && f.token == answered {
 		return false
 	}
+	return status != 0 || f.poison || f.status != code
+}
+
+// mark names f on h, the header of the writer WriteError writes f
+// through, so the httpwire writer that takes the answer's final status
+// knows the refusal by the header that arrives with it, on its own
+// goroutine, past any wrapper that forwards its fields: http.TimeoutHandler
+// and httpserver.RouteTimeout copy them when the handler returned in time,
+// and never after giving up on it. A refusal written over a header that
+// already names one of m's is the answer's second, so h then names a
+// poisoned one. Outside an API, m is nil and h names none.
+func (m *handlerMark) mark(h http.Header, f markedRefusal) {
+	held := takeMark(h)
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	if _, ok := m.named(held); ok {
+		f = markedRefusal{poison: true}
+	}
+	f.token = len(m.refusals) + 1
+	m.refusals = append(m.refusals, f)
+	m.mu.Unlock()
+	h[refusalMark] = []string{strconv.Itoa(f.token)}
+}
+
+// unmark takes the mark off h, the header a status or a body write arrives
+// with, answering the refusal it names.
+func (m *handlerMark) unmark(h http.Header) (markedRefusal, bool) {
+	held := takeMark(h)
+	if m == nil || len(held) == 0 {
+		return markedRefusal{}, false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.named(held)
+}
+
+// named is the refusal held, a mark's values, names: m's refusal for one
+// token of m's as mark wrote it, given once or more, a poisoned one for two
+// tokens, and none for values that name none of m's. m.mu is held.
+func (m *handlerMark) named(held []string) (markedRefusal, bool) {
+	n := 0
+	for _, v := range held {
+		k, err := strconv.Atoi(v)
+		switch {
+		case err != nil, k < 1, k > len(m.refusals), strconv.Itoa(k) != v, k == n:
+		case n != 0:
+			return markedRefusal{poison: true}, true
+		default:
+			n = k
+		}
+	}
+	if n == 0 {
+		return markedRefusal{}, false
+	}
+	return m.refusals[n-1], true
+}
+
+// takeMark takes every value of the mark off h under any key naming the
+// field (package field), answering them.
+func takeMark(h http.Header) []string {
+	held := field.Values(h, refusalMark)
+	field.Delete(h, refusalMark)
+	return held
+}
+
+// marked reports whether h holds a value under any key naming the mark's
+// field, leaving h as it is.
+func marked(h http.Header) bool { return len(field.Values(h, refusalMark)) > 0 }
+
+// hand gives f to the auditor, just before its answer is sent. A panic
+// in the auditor is logged by its type and the answer still goes out.
+func (f *owedRefusal) hand() {
+	defer func() {
+		if v := recover(); v != nil {
+			f.api.log().ErrorContext(f.r.Context(), "httpwire: the guard's RefusalAuditor panicked; the refusal is sent", logArgs(slogx.PanicAttrs(v), attrRow, f.row)...)
+		}
+	}()
+	f.auditor.Refused(f.r, f.row, f.e)
+}
+
+// failBefore is the failure env takes when written for r through c in a
+// routed stage before the row's handler ran, for a refusal with code
+// refused, or "" to keep it: an internal_error, and before any slot is read
+// a code c does not flag PreLookup (logged), say nothing ran,
+// internal_not_run, unless c holds refused without NoEffect, whose answer
+// path may have acted: then internal_error. A nil or uncatalogued refusal,
+// and an internal_error of the binder's or the guard's own, say nothing ran.
+func (m *handlerMark) failBefore(r *http.Request, c *Catalog, refused errcode.Code, env *Envelope) errcode.Code {
+	if m == nil {
+		return ""
+	}
+	code := env.Code
 	m.mu.Lock()
 	stage := m.stage
 	m.mu.Unlock()
 	switch {
 	case stage == stageRan || stage == stageNone:
-		return false
+		return ""
 	case code == CodeInternalError:
-		return true
 	case stage != stageSlot && !c.PreLookup(code):
-		logError(r, "httpwire: a code the catalog does not flag PreLookup was answered before any slot was read, answered internal_not_run", "code", code)
-		return true
+		logError(r, "httpwire: a code the catalog does not flag PreLookup was attempted before any slot was read", "code", code)
+	default:
+		return ""
 	}
-	return false
+	if c.mayHaveActed(refused) {
+		return CodeInternalError
+	}
+	return CodeInternalNotRun
 }

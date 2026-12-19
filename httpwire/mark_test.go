@@ -36,7 +36,7 @@ func TestAFaultBeforeTheHandlerAnswersInternalNotRun(t *testing.T) {
 func TestAFaultAfterTheHandlerAnswersInternalError(t *testing.T) {
 	for name, r := range map[string]*http.Request{
 		"an unmatched error":       request(http.MethodGet, "/api/jobs", "", hHandler, "stray"),
-		"a Raw handler's panic":    request(http.MethodPost, "/api/archive", "", hHandler, "panic"),
+		"a Raw handler's panic":    request(http.MethodPost, "/api/archive/export", "", hHandler, "panic"),
 		"a stream handler's panic": request(http.MethodGet, "/api/stream", "", hHandler, "panic"),
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -9,8 +9,10 @@ export {
 } from "./envelope.js";
 export type { EnvelopeField, EnvelopeRange, ErrorEnvelope } from "./envelope.js";
 export {
+  CLIENT_VERSION_HEADER,
   IDEMPOTENCY_HEADER,
   ifMatchHeader,
+  PASSIVE_HEADER,
   REQUEST_ID_HEADER,
   WIRE_VERSION_HEADER,
 } from "./headers.js";

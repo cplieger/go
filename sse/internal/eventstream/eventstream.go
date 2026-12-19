@@ -95,11 +95,6 @@ func (p *Parser) Next() (Block, error) {
 	}
 }
 
-// held is the decoded storage the parser holds, for the bound's tests.
-func (p *Parser) held() int {
-	return cap(p.hold) + len(p.id) + len(p.event) + len(p.retry)
-}
-
 // readLine returns the next line without its terminator. spanning reports
 // that the line sits in hold after the joined data, not in the read buffer.
 func (p *Parser) readLine() (line []byte, spanning bool, err error) {

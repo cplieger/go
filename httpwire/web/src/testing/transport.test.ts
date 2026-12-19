@@ -638,7 +638,9 @@ describe("TRANSPORT_FIXTURE", () => {
     } catch {
       env = undefined;
     }
-    expect(env === undefined || !ep.codes.includes(env.code)).toBe(true);
+    // The fake writes every 429 with a wait, so a 429 with none is beyond it.
+    const waitless = a.status === 429 && env?.retry_after_ms === undefined;
+    expect(env === undefined || !ep.codes.includes(env.code) || waitless).toBe(true);
   });
 
   it.each(TRANSPORT_FIXTURE.cases)("$name", async (c) => {

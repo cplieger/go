@@ -38,7 +38,7 @@ func TestDeriveRefusesADeepPointerAnswer(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			tb := fixtureTable(t)
-			row(tb, "jobs.get").Response = typ
+			row(tb, "job.get").Response = typ
 			if _, err := httpwire.Derive(described(tb), guardCodes); err == nil || !strings.Contains(err.Error(), "pointer") {
 				t.Errorf("Derive = %v, want a pointer refusal", err)
 			}

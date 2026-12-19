@@ -11,8 +11,9 @@ const (
 	PatternJSONString = `^"(?:[^"\\\x00-\x1F]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"$`
 	// PatternJSONNumber is the JSON text of a ,string float.
 	PatternJSONNumber = `^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$`
-	// PatternJSONInt is a ,string signed integer, and a signed integer map key.
-	PatternJSONInt = `^-?(?:0|[1-9][0-9]*)$`
+	// PatternJSONInt is a ,string signed integer, and a signed integer map
+	// key: the one decimal encoding/json writes, with no "-0".
+	PatternJSONInt = `^(?:0|-?[1-9][0-9]*)$`
 	// PatternJSONUint is a ,string unsigned integer, and an unsigned integer
 	// map key.
 	PatternJSONUint = `^(?:0|[1-9][0-9]*)$`

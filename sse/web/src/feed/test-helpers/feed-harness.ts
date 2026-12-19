@@ -98,6 +98,8 @@ interface CatchUpCall {
 interface Read {
   seed(headers: Headers): void;
   readonly signal: AbortSignal;
+  /** The `passive` flag the feed passed. */
+  readonly passive: boolean;
   resolve(): void;
   reject(e: unknown): void;
   /** Seeds each of `pages` in order, resolves, and lets the feed settle the read. */
@@ -124,12 +126,13 @@ export function sink(
     reads,
     upserted,
     removed,
-    read(seed, signal) {
+    read(seed, signal, { passive }) {
       log.push("read");
       const d = deferred<undefined>();
       const read: Read = {
         seed,
         signal,
+        passive,
         resolve: () => {
           d.resolve(undefined);
         },

@@ -19,8 +19,8 @@ func prefixTable() *httpwire.Table {
 		}
 	}
 	return &httpwire.Table{Prefix: "/api", Catalog: builtins, Endpoints: []httpwire.Endpoint{
-		raw("notes.read", "/notes", "Read the notes", "Reads the notes."),
-		raw("notes.again", "/api/notes", "Read the notes again", "Reads the notes again."),
+		raw("notes.get", "/notes", "Read the notes", "Reads the notes."),
+		raw("notes.again", "/api/notes/again", "Read the notes again", "Reads the notes again."),
 	}}
 }
 
@@ -32,7 +32,7 @@ func prefixBindings() []httpwire.Binding {
 		})
 	}
 	return []httpwire.Binding{
-		bindHandler("notes.read", answer("read")),
+		bindHandler("notes.get", answer("read")),
 		bindHandler("notes.again", answer("again")),
 	}
 }
@@ -53,7 +53,7 @@ func TestRowPathIsUnderPrefix(t *testing.T) {
 	}
 	for _, tc := range []struct{ path, body string }{
 		{"/api/notes", "read"},
-		{"/api/api/notes", "again"},
+		{"/api/api/notes/again", "again"},
 	} {
 		if rec := serve(api, http.MethodGet, tc.path, ""); rec.Code != http.StatusOK || rec.Body.String() != tc.body {
 			t.Errorf("GET %s = %d %q, want 200 %q", tc.path, rec.Code, rec.Body.String(), tc.body)
@@ -71,19 +71,19 @@ func TestDeriveAcceptsAPathUnderPrefix(t *testing.T) {
 }
 
 func TestDeriveRefusesARowPathOffThePattern(t *testing.T) {
-	for name, path := range map[string]string{
-		"no leading slash": "notes",
-		"empty":            "",
-		"only a slash":     "/",
-		"trailing slash":   "/notes/",
-		"empty segment":    "//notes",
+	for name, tc := range map[string]struct{ path, reason string }{
+		"no leading slash": {"notes", `does not start with "/"`},
+		"empty":            {"", `does not start with "/"`},
+		"only a slash":     {"/", "segment 1 is empty"},
+		"trailing slash":   {"/notes/", "segment 2 is empty"},
+		"empty segment":    {"//notes", "segment 1 is empty"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tb := prefixTable()
-			tb.Endpoints[0].Path = path
+			tb.Endpoints[0].Path = tc.path
 			_, err := httpwire.Derive(described(tb), nil)
-			if err == nil || !strings.Contains(err.Error(), `row "notes.read"`) || !strings.Contains(err.Error(), "path") {
-				t.Fatalf("Derive with Path %q = %v, want a refusal of row notes.read's path", path, err)
+			if want := `row "notes.get": Path ` + tc.reason; err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("Derive with Path %q = %v, want %q", tc.path, err, want)
 			}
 		})
 	}

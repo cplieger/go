@@ -167,7 +167,7 @@ func TestStoreRecordsTheKeptAnswer(t *testing.T) {
 	t.Run("a success", func(t *testing.T) {
 		kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
 		send := func(id string) *httptest.ResponseRecorder {
-			return kf.do(http.MethodPost, "/api/users", `{"name":"ada"}`, testKey("k"), httpserver.HeaderRequestID, id)
+			return kf.do(http.MethodPost, "/api/users/register", `{"name":"ada"}`, testKey("k"), httpserver.HeaderRequestID, id)
 		}
 		first := send("inbound-0000000000000001")
 		ans, ok := kf.store.lastConfirm()

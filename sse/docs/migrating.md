@@ -1,6 +1,20 @@
 # Upgrading
 
-This page lists, newest first, what each release of sse asks you to change. A release not listed here needs no change on your side.
+This page lists, newest first, what each release of sse asks you to change. A release not listed here needs no change on your side. To see the steps between two pins, run `git diff sse/v3.0.0-dev.<old>..sse/v3.0.0-dev.<new> -- sse/docs/migrating.md`.
+
+## sse builds on httpserver/v3 v3.0.0-dev.56 and jsonx/v2
+
+1. sse requires httpserver/v3 `v3.0.0-dev.56`, whose `DecodeJSONInto` names each refusal with `DecodeRefusalError`, and `github.com/cplieger/go/jsonx/v2`. Where your code reads an error from `DecodeJSONInto`, take httpserver's steps in [DecodeJSONInto names each refusal with DecodeRefusalError](../../httpserver/docs/migrating.md#decodejsoninto-names-each-refusal-with-decoderefusalerror). The digest and scope endpoints answer the same refusals as before.
+
+## A feed option refusal names the option, never its value
+
+1. `createFeed`'s `RangeError` for a bad `stream.worker`, `stream.path`, `logged` name or `kinds` entry, and `watch`'s for an undeclared kind, name the option (`stream.worker`, `logged[1]`, `kinds entry 0`) and the rule, never the value, since a worker URL can carry credentials. The feed worker's refusal of its `stream` query parameter names the parameter only. A test that matched the value in the message matches the option instead.
+
+## A feed marks the reads it starts on its own passive
+
+Decided by vote R-1 (ruling 15305).
+
+1. `FeedSink.read` takes a third argument, `{ passive: boolean }`: false for `watch`'s first read and for `reread()`, true for every read the feed starts on its own. Send a passive read with httpwire's `Wire-Passive: ?1` (`PASSIVE_HEADER` from `@cplieger/httpwire`), and send every `catchUp` request with it, so a server that tracks a person's activity counts these reads as polls. A sink that ignores the argument still type-checks, and its reads count as activity.
 
 ## Upgrading to v3.0.0-dev.6
 

@@ -1,6 +1,10 @@
 package httpwire
 
-import "reflect"
+import (
+	"reflect"
+
+	"github.com/cplieger/go/jsonx/v2"
+)
 
 // IntBound is the inclusive range of one wire integer.
 type IntBound struct {
@@ -12,14 +16,14 @@ type IntBound struct {
 // retry_after_ms, Upstream's status and EnvelopeRange's min and max. ok is
 // false for any other type.
 func Bounds(t reflect.Type) (map[string]IntBound, bool) {
-	safe := IntBound{Min: -maxSafeInteger, Max: maxSafeInteger}
+	safe := IntBound{Min: -jsonx.MaxSafeInteger, Max: jsonx.MaxSafeInteger}
 	switch {
 	case t == nil:
 		return nil, false
 	case isListAnswer(t):
 		return map[string]IntBound{"offset": {0, maxTotal}, "total": {0, maxTotal}}, true
 	case t == reflect.TypeFor[Envelope]():
-		return map[string]IntBound{"retry_after_ms": {0, maxSafeInteger}}, true
+		return map[string]IntBound{"retry_after_ms": {0, jsonx.MaxSafeInteger}}, true
 	case t == reflect.TypeFor[Upstream]():
 		return map[string]IntBound{"status": {100, 599}}, true
 	case t == reflect.TypeFor[EnvelopeRange]():

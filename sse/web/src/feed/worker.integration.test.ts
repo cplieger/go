@@ -195,35 +195,40 @@ describe.skipIf(!fixture || !sharedWorker)("the feed's shipped SharedWorker entr
   );
 
   it.each([
-    ["no stream parameter", "", "stream"],
-    ["an empty path", "stream=", "stream"],
-    ["a relative path", "stream=events", '"events"'],
-    ["a scheme-relative path", "stream=%2F%2Fevil.example%2Fevents", '"//evil.example/events"'],
+    ["no stream parameter", ""],
+    ["an empty path", "stream="],
+  ])("the entry refuses %s, naming the parameter", async (_, query) => {
+    expect(await entryError(query)).toContain("stream");
+  });
+
+  it.each([
+    ["a relative path", "stream=events", "events"],
+    ["a scheme-relative path", "stream=%2F%2Fevil.example%2Fevents", "//evil.example/events"],
     [
       "a scheme-relative path to the first sentinel host",
       "stream=%2F%2Ffeed.invalid%2Fevents",
-      '"//feed.invalid/events"',
+      "//feed.invalid/events",
     ],
     [
       "a scheme-relative path to the second sentinel host",
       "stream=%2F%2Fsecond.feed.invalid%2Fevents",
-      '"//second.feed.invalid/events"',
+      "//second.feed.invalid/events",
     ],
     [
       "a tab inside the authority",
       "stream=%2F%09%2Fevil.example%2Fevents",
-      '"/\t/evil.example/events"',
+      "/\t/evil.example/events",
     ],
     [
       "an absolute URL",
       "stream=https%3A%2F%2Fevil.example%2Fevents",
-      '"https://evil.example/events"',
+      "https://evil.example/events",
     ],
-    ["a path the URL parser refuses", "stream=%2F%2F", '"//"'],
-  ])("the entry refuses %s, naming it", async (_, query, named) => {
+    ["a path the URL parser refuses", "stream=%2F%2F", "//"],
+  ])("the entry refuses %s, naming the parameter, never its value", async (_, query, value) => {
     const message = await entryError(query);
     expect(message).toContain("stream");
-    expect(message).toContain(named);
+    expect(message).not.toContain(value);
   });
 
   it.each([

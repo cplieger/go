@@ -13,8 +13,10 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"sync/atomic"
 	"time"
 
+	"github.com/cplieger/go/httpwire/jsonshape"
 	"github.com/cplieger/go/sealed/v2"
 )
 
@@ -40,8 +42,10 @@ type Page struct {
 	Limit  Limit  `json:"limit,omitempty"`
 }
 
-// List is a List row's Response, or embedded in it beside the app's own
-// fields. The binder writes a nil Items as [] and answers internal_error,
+// List is a List row's Response, or held by value in an exported field of
+// it, embedded with no JSON name or under json:",embed", beside the app's
+// own fields, none of which may take one of its five member names.
+// The binder writes a nil Items as [] and answers internal_error,
 // writing nothing, unless 0 <= Offset <= Total <= 999,999,999,999,999,
 // Offset+len(Items) <= Total, len(Items) <= the request's Limit, PrevCursor
 // is absent exactly when Offset is 0, NextCursor is absent exactly when the
@@ -91,9 +95,12 @@ var (
 	// opened outside a request the binder serves or on a Public row.
 	ErrSealed = errors.New("httpwire: the sealed value does not open")
 
-	errNotList    = errors.New("httpwire: SealNext and SealPrev seal only on a List row")
-	errNoScope    = errors.New("httpwire: Seal needs the context of a request the binder serves")
-	errPublicSeal = errors.New("httpwire: Seal refuses a Public row, where no credential binds the handle")
+	errNotList     = errors.New("httpwire: SealNext and SealPrev seal only on a List row")
+	errOpenNotList = errors.New("httpwire: OpenCursor opens only on a List row")
+	errOpenTwice   = errors.New("httpwire: OpenCursor opens a request's cursor once")
+	errOpenBind    = errors.New("httpwire: OpenCursor takes a bind from the next httpwire dev tag on; this tag takes only a nil or empty bind")
+	errNoScope     = errors.New("httpwire: Seal needs the context of a request the binder serves")
+	errPublicSeal  = errors.New("httpwire: Seal refuses a Public row, where no credential binds the handle")
 )
 
 // lengthPrefixed joins fields, each after its length, so no two field
@@ -227,10 +234,13 @@ func WithSealer(s *sealed.Sealer) Option {
 }
 
 // listCursor seals a List request's cursors under cursorPurpose's
-// bindings.
+// bindings and holds the cursor the request sent, as the binder opened it.
 type listCursor struct {
-	sealer  *sealed.Sealer
-	purpose sealed.Purpose
+	sealer   *sealed.Sealer
+	purpose  sealed.Purpose
+	position []byte
+	backward bool
+	opened   atomic.Bool
 }
 
 func (l *listCursor) seal(dir direction, pos []byte) (string, error) {
@@ -247,15 +257,44 @@ func (l *listCursor) seal(dir direction, pos []byte) (string, error) {
 	return v, nil
 }
 
+// OpenCursor answers the position and direction of the cursor the request
+// sent, nil and false on the first page, in a slice of its own. A List
+// handler calls it once per request, before it reads the page: any later
+// call answers an error, whatever the first answered. In this tag the
+// binder still opens the cursor before the handler runs: a cursor that does
+// not open answers cursor_invalid, and a Sealer holding no key
+// sealing_key_unavailable (WithSealer), without reaching the handler, and
+// Position and Backward still hold what OpenCursor answers, for a handler
+// that reads them. It takes only a nil or empty bind: any other answers an
+// error, as does a call on a row that is not a List row, and the handler
+// returns either as internal_error.
+func (c Call[P, Q, B, H]) OpenCursor(bind []byte) (pos []byte, backward bool, err error) {
+	return c.list.open(bind)
+}
+
+// open claims the request's one open before it checks bind, so a refused
+// bind spends it too.
+func (l *listCursor) open(bind []byte) (pos []byte, backward bool, err error) {
+	switch {
+	case l == nil:
+		return nil, false, errOpenNotList
+	case !l.opened.CompareAndSwap(false, true):
+		return nil, false, errOpenTwice
+	case len(bind) > 0:
+		return nil, false, errOpenBind
+	}
+	return slices.Clone(l.position), l.backward, nil
+}
+
 // SealNext answers the next_cursor resuming after pos, the page's last
-// item: a request with it has Position pos and Backward false. It is bound
+// item: a request with it opens at pos, forward (OpenCursor). It is bound
 // to this row, WithCursorOwner's owner, and the path values, query (Page
 // aside) and declared headers as the request sent them, and answers
 // ErrPositionTooLong for a pos over 1,024 bytes.
 func (c Call[P, Q, B, H]) SealNext(pos []byte) (string, error) { return c.list.seal(forward, pos) }
 
 // SealPrev answers the prev_cursor ending before pos, the page's first
-// item: a request with it has Position pos and Backward true, and answers
+// item: a request with it opens at pos, backward (OpenCursor), and answers
 // the Limit rows before pos in list order, or the first page when fewer
 // precede it. It is bound as SealNext's is.
 func (c Call[P, Q, B, H]) SealPrev(pos []byte) (string, error) { return c.list.seal(backward, pos) }
@@ -275,14 +314,21 @@ var (
 	}()
 )
 
-// pageIndex answers the index of struct t's embedded Page.
+// pageIndex answers the index of the Page whose members struct t's query
+// carries as its own, through the embeddings textFields walks.
 func pageIndex(t reflect.Type) ([]int, bool) {
 	if t == nil || t.Kind() != reflect.Struct {
 		return nil, false
 	}
 	for f := range t.Fields() {
-		if f.Anonymous && f.Type == pageType {
+		if !textEmbeds(&f) {
+			continue
+		}
+		if f.Type == pageType {
 			return f.Index, true
+		}
+		if sub, ok := pageIndex(f.Type); ok {
+			return append(slices.Clip(f.Index), sub...), true
 		}
 	}
 	return nil, false
@@ -293,27 +339,36 @@ type pageAnswer interface {
 	facts() listFacts
 }
 
-// listIndex answers the index of the List[T] that t is or embeds, empty
-// when t is one.
+// listIndex answers the index of the List[T] whose members t's JSON
+// carries at its top level, the one List the page rules read: t itself
+// (empty), or an exported field of t holding a List by value (the rules
+// read and set it through reflection), each of whose members is t's member
+// from it. t writes by its members, with no JSON method of its own.
 func listIndex(t reflect.Type) ([]int, bool) {
-	return answerIndex(t, isListAnswer)
-}
-
-// answerIndex answers the index of the field of t that is, by is, the
-// answer type t is or embeds, empty when t is one.
-func answerIndex(t reflect.Type, is func(reflect.Type) bool) ([]int, bool) {
-	if t == nil || t.Kind() != reflect.Struct {
+	switch {
+	case t == nil || t.Kind() != reflect.Struct || jsonshape.CodecsOf(t).Write != jsonshape.CodecKind:
 		return nil, false
-	}
-	if is(t) {
+	case isListAnswer(t):
 		return []int{}, true
 	}
+	members := jsonshape.Members(t)
 	for f := range t.Fields() {
-		if f.Anonymous && is(f.Type) {
+		if f.IsExported() && isListAnswer(f.Type) && membersFrom(members, f.Index, f.Type) {
 			return f.Index, true
 		}
 	}
 	return nil, false
+}
+
+// membersFrom reports whether each JSON member of list, a struct at index
+// at, is among members with its path through at.
+func membersFrom(members map[string]jsonshape.Member, at []int, list reflect.Type) bool {
+	for name, m := range jsonshape.Members(list) {
+		if got, ok := members[name]; !ok || !slices.Equal(got.Path, append(slices.Clip(at), m.Path...)) {
+			return false
+		}
+	}
+	return true
 }
 
 type listFacts struct {
@@ -413,7 +468,7 @@ func (a *API) openPage(r *http.Request, ep *Endpoint, d *decoded) *Error {
 	case err != nil:
 		return &Error{Code: CodeCursorInvalid, Message: "the cursor does not open for this list"}
 	}
-	d.position, d.backward = pos, dir == backward
+	d.list.position, d.list.backward = pos, dir == backward
 	return nil
 }
 
@@ -423,8 +478,8 @@ func keyless() *Error {
 	return &Error{Code: CodeSealingKeyUnavailable, Message: "the server's sealing key is not loaded"}
 }
 
-// listProblems names how ep misuses Page or List; every list read is a
-// List row, and only a List row takes Page or answers List[T].
+// listProblems names how ep misuses Page or List: only a List row takes
+// Page or answers List[T], and a List row takes and answers both.
 func listProblems(ep *Endpoint) []string {
 	_, hasPage := pageIndex(ep.Query)
 	_, isList := listIndex(bodyOf(ep))
@@ -446,7 +501,7 @@ func listProblems(ep *Endpoint) []string {
 		p = append(p, "a List row's Response is, or embeds, an httpwire.List[T]")
 	}
 	if ep.Method != http.MethodGet || ep.Kind != JSON {
-		p = append(p, fmt.Sprintf("a List row is a JSON GET, not a %s %s", kindNames[ep.Kind], ep.Method))
+		p = append(p, "a List row is a JSON GET")
 	}
 	return p
 }

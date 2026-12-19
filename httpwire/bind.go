@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"reflect"
+	"slices"
 )
 
 // Call is what a bound handler receives: the request's decoded parts.
@@ -25,7 +26,8 @@ type Call[P, Q, B, H any] struct {
 	// tag byte for byte. Empty on any other row.
 	IfMatch string
 	// Position is the position a List row's cursor sealed; nil on the first
-	// page. See SealNext and SealPrev.
+	// page. OpenCursor(nil) answers it with Backward. See SealNext and
+	// SealPrev.
 	Position []byte
 	// Limit is a List row's page size.
 	Limit int
@@ -93,10 +95,7 @@ var noneType = reflect.TypeFor[None]()
 // statusBody answers T when rt is exactly a Status[T]; a type embedding one
 // carries its methods but is not one.
 func statusBody(rt reflect.Type) (reflect.Type, bool) {
-	if rt.Kind() != reflect.Struct {
-		return nil, false
-	}
-	s, ok := reflect.TypeAssert[statusAnswer](reflect.Zero(rt))
+	s, ok := methodOf[statusAnswer](rt)
 	if !ok || s.statusType() != rt {
 		return nil, false
 	}
@@ -142,10 +141,8 @@ type decoded struct {
 	uploadType                   string
 	ifMatch                      string
 	sent                         sent
-	position                     []byte
 	jsonBody                     []byte // the JSON body as received
 	limit                        int
-	backward                     bool
 }
 
 // sent is what a request carried for its declared text parts, as the
@@ -154,9 +151,11 @@ type decoded struct {
 // values in request order. The cursor purpose binds these, and the
 // fingerprint binds them beside the body as received, never the decoded query
 // or headers, whose json.Marshal can drop a field or miss what a type's
-// own decoder read.
+// own decoder read; for a query url.ParseQuery refuses, which leaves no
+// query map, the fingerprint binds rawQuery, the query as received.
 type sent struct {
 	query, headers map[string][]string
+	rawQuery       string
 	path           []string
 }
 
@@ -187,7 +186,10 @@ func Bind[P, Q, B, H, R any](name string, h Handler[P, Q, B, H, R]) Binding {
 		}
 		c.IfMatch = d.ifMatch
 		c.Upload, c.UploadType = d.upload, d.uploadType
-		c.Position, c.Backward, c.Limit, c.list = d.position, d.backward, d.limit, d.list
+		c.Limit, c.list = d.limit, d.list
+		if d.list != nil {
+			c.Position, c.Backward = slices.Clone(d.list.position), d.list.backward
+		}
 		r, err := h(ctx, c)
 		if s, ok := any(r).(statusAnswer); ok && isStatus {
 			return s.answer(), err
@@ -254,9 +256,8 @@ func bodyOf(ep *Endpoint) reflect.Type {
 	return nil
 }
 
-// descriptionProblem answers why b, bound with DocumentBinding,
-// ReferenceBinding or APICatalogBinding, cannot serve ep, "" when it can
-// or b is none of them.
+// descriptionProblem answers why b, one of DescriptionAdapter's bindings,
+// cannot serve ep, "" when it can or b is none of them.
 func descriptionProblem(ep *Endpoint, b *Binding) string {
 	switch {
 	case !b.document && !b.reference && !b.catalog:

@@ -13,6 +13,7 @@ import (
 	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/httpwire/internal/field"
 	"github.com/cplieger/go/httpwire/internal/wirelink"
 )
 
@@ -55,9 +56,10 @@ type Expect func(row *httpwire.Endpoint, c Credential) errcode.Code
 // wherever the answer is not the code expect gives for the row,
 // or the guard does not admit the credential's principal where expect
 // admits it, or the binder then refuses that principal. Each request is
-// marked as passed by httpserver's gate (httpserver.WithTestAuthority), so
-// a cookie or mutual-TLS table's write reaches the guard. A table New
-// refuses fails t at once.
+// marked as passed by httpserver's gate checking the table's credential
+// names (httpserver.WithTestAuthorityCovering), so a write of a table whose
+// CredentialNames name a credential reaches the guard. A table New refuses
+// fails t at once.
 func AccessMatrix(t testing.TB, table *httpwire.Table, guard httpwire.Guard, creds []Credential, expect Expect, opts ...httpwire.Option) {
 	t.Helper()
 	switch {
@@ -85,17 +87,14 @@ func AccessMatrix(t testing.TB, table *httpwire.Table, guard httpwire.Guard, cre
 	}
 	sg, _ := guard.(httpwire.ShapeGuard)
 	mg := markGuard{Guard: guard, shape: sg, m: m}
-	var marked httpwire.Guard = mg
-	if pg, ok := guard.(httpwire.PersonGuard); ok {
-		marked = personMarkGuard{PersonGuard: pg, markGuard: mg}
-	}
+	marked := markedGuard(guard, mg)
 	api, err := httpwire.New(stubAdapters(table), bs, append(slices.Clone(opts), httpwire.WithGuard(marked))...)
 	if err != nil {
 		t.Fatalf("httpwiretest: AccessMatrix: New: %v", err)
 		return
 	}
 	tb := api.Table()
-	m.api, m.catalog, m.prefix, m.guard = api, tb.Catalog, table.Prefix, guard
+	m.api, m.catalog, m.table, m.guard = api, tb.Catalog, tb, guard
 	for i := range tb.Endpoints {
 		for _, c := range creds {
 			m.cell(&tb.Endpoints[i], c)
@@ -132,7 +131,7 @@ type matrix struct {
 	guard   httpwire.Guard
 	want    Expect
 	ran     *ranRow // set by markGuard when the guard admits, reset before each request
-	prefix  string
+	table   *httpwire.Table
 }
 
 type ranRow struct {
@@ -174,6 +173,36 @@ func (g personMarkGuard) Person(ctx context.Context, action string) error {
 		g.m.ran.person = true
 	}
 	return err
+}
+
+// auditMarkGuard is markGuard over a guard that is a RefusalAuditor too.
+type auditMarkGuard struct {
+	httpwire.RefusalAuditor
+	markGuard
+}
+
+// personAuditMarkGuard is personMarkGuard over a guard that is a
+// RefusalAuditor too.
+type personAuditMarkGuard struct {
+	httpwire.RefusalAuditor
+	personMarkGuard
+}
+
+// markedGuard answers mg with the two optional parts it forwards when guard
+// has them, PersonGuard and RefusalAuditor, so the binder hands each what
+// it would in production.
+func markedGuard(guard httpwire.Guard, mg markGuard) httpwire.Guard {
+	pg, person := guard.(httpwire.PersonGuard)
+	ra, audit := guard.(httpwire.RefusalAuditor)
+	switch {
+	case person && audit:
+		return personAuditMarkGuard{RefusalAuditor: ra, personMarkGuard: personMarkGuard{pg, mg}}
+	case person:
+		return personMarkGuard{PersonGuard: pg, markGuard: mg}
+	case audit:
+		return auditMarkGuard{RefusalAuditor: ra, markGuard: mg}
+	}
+	return mg
 }
 
 func isShapeGuard(g httpwire.Guard) bool {
@@ -226,11 +255,15 @@ func (m *matrix) cell(ep *httpwire.Endpoint, c Credential) {
 }
 
 // request is the request cell serves ep with as c: marked as passed by
-// httpserver's gate, so a write of a cookie or mutual-TLS table reaches
-// the guard, and a session's write names its account.
+// httpserver's gate checking the table's credential names, so a write of
+// a table whose CredentialNames name a credential reaches the guard, and a
+// session's write names its account.
 func (m *matrix) request(ep *httpwire.Endpoint, c Credential) *http.Request {
-	path := wildcard.ReplaceAllString(wirelink.FullPath(m.prefix, ep), "x")
-	r := c.Apply(httptest.NewRequestWithContext(httpserver.WithTestAuthority(m.t.Context(), "example.com"), ep.Method, "https://example.com"+path, nil))
+	path := wildcard.ReplaceAllString(m.table.Path(ep), "x")
+	r := c.Apply(httptest.NewRequestWithContext(m.t.Context(), ep.Method, "https://example.com"+path, nil))
+	// The mark goes on the request Apply answered, which may carry its own
+	// context.
+	r = r.WithContext(httpserver.WithTestAuthorityCovering(r.Context(), "example.com", m.table.CredentialNames()))
 	m.accountExpect(ep, c, r)
 	return r
 }
@@ -239,10 +272,13 @@ func (m *matrix) request(ep *httpwire.Endpoint, c Credential) *http.Request {
 // write: the account its screen was built for.
 func (m *matrix) accountExpect(ep *httpwire.Endpoint, c Credential, r *http.Request) {
 	write := ep.Method != http.MethodGet
-	if !write || c.Kind != Session && c.Kind != SessionStepUp && c.Kind != SessionRecent || r.Header.Get("Account-Expect") != "" {
+	if !write || c.Kind != Session && c.Kind != SessionStepUp && c.Kind != SessionRecent || field.Given(r.Header, "Account-Expect") {
 		return
 	}
 	if p, ok := admitted(m.guard, ep, r); ok && p.Kind() == httpwire.ShapeSession {
+		// A blank value under any spelling is no value: the default
+		// replaces every one.
+		field.Delete(r.Header, "Account-Expect")
 		r.Header.Set("Account-Expect", strconv.Quote(p.Hint()))
 	}
 }

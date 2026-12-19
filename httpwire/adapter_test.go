@@ -34,11 +34,11 @@ func toastAdapter() *httpwire.Adapter {
 		Specs: map[errcode.Code]httpwire.Spec{"toast_gone": {Status: http.StatusNotFound, Remediation: "Read the toasts again."}},
 		Endpoints: []httpwire.Endpoint{
 			{
-				Name: "toasts.all", Method: http.MethodGet, Path: "/toasts", Summary: "List toasts", Description: "Lists the toasts.",
+				Name: "toasts.all", Method: http.MethodGet, Path: "/toasts/all", Summary: "List toasts", Description: "Lists the toasts.",
 				Response: reflect.TypeFor[[]toast](), Access: session, Adapter: "toasthttp",
 			},
 			{
-				Name: "toasts.mark_seen", Method: http.MethodPost, Path: "/toasts/seen", Summary: "Mark seen", Description: "Marks the toasts seen.",
+				Name: "toasts.mark_seen", Method: http.MethodPost, Path: "/toasts/mark-seen", Summary: "Mark seen", Description: "Marks the toasts seen.",
 				Access: session, Codes: []errcode.Code{"toast_gone"}, Adapter: "toasthttp",
 			},
 		},
@@ -76,10 +76,10 @@ func TestAdapterDerive(t *testing.T) {
 			Name: name,
 			Endpoints: []httpwire.Endpoint{{
 				Name: row, Method: http.MethodGet, Path: "/" + name, Summary: "Read", Description: "Reads it.",
-				Response: reflect.TypeFor[[]toast](), Access: session, Adapter: name,
+				Response: reflect.TypeFor[toast](), Access: session, Adapter: name,
 			}},
-			Bindings: []httpwire.Binding{httpwire.Bind(row, func(context.Context, httpwire.Call[noP, noQ, noB, noH]) ([]toast, error) {
-				return nil, nil
+			Bindings: []httpwire.Binding{httpwire.Bind(row, func(context.Context, httpwire.Call[noP, noQ, noB, noH]) (toast, error) {
+				return toast{}, nil
 			})},
 		}}
 	}
@@ -197,7 +197,7 @@ func TestAdapterDerive(t *testing.T) {
 		},
 		"an adapter row named like an app row": {
 			edit: func(tb *httpwire.Table, _ *httpwire.AdapterUse) {
-				ep := *row(tb, "jobs.get")
+				ep := *row(tb, "job.get")
 				ep.Name, ep.Path = "toasts.all", "/mine/{id}"
 				tb.Endpoints = append(tb.Endpoints, ep)
 			},
@@ -205,13 +205,13 @@ func TestAdapterDerive(t *testing.T) {
 		},
 		"two adapters mounting one row name": {
 			edit: func(tb *httpwire.Table, _ *httpwire.AdapterUse) {
-				tb.Adapters = []httpwire.AdapterUse{reader("a", "x.read"), reader("b", "x.read")}
+				tb.Adapters = []httpwire.AdapterUse{reader("a", "x.get"), reader("b", "x.get")}
 			},
-			want: `row "x.read" (adapter "b"): the name is used twice, also by row "x.read" (adapter "a")`,
+			want: `row "x.get" (adapter "b"): the name is used twice, also by row "x.get" (adapter "a")`,
 		},
 		"two adapters mounting distinct row names": {
 			edit: func(tb *httpwire.Table, _ *httpwire.AdapterUse) {
-				tb.Adapters = []httpwire.AdapterUse{reader("a", "x.read"), reader("b", "y.read")}
+				tb.Adapters = []httpwire.AdapterUse{reader("a", "x.get"), reader("b", "y.get")}
 			},
 		},
 		"a library row naming another adapter": {
@@ -223,8 +223,8 @@ func TestAdapterDerive(t *testing.T) {
 			want: `adapter "toasthttp": row "toasts.all" carries Adapter "", not the adapter's name`,
 		},
 		"a table row naming an adapter the table does not list": {
-			edit: func(tb *httpwire.Table, _ *httpwire.AdapterUse) { row(tb, "jobs.get").Adapter = "x" },
-			want: `row "jobs.get" carries adapter "x", which the table's Adapters do not list: mount the adapter's rows through an AdapterUse`,
+			edit: func(tb *httpwire.Table, _ *httpwire.AdapterUse) { row(tb, "job.get").Adapter = "x" },
+			want: `row "job.get" carries adapter "x", which the table's Adapters do not list: mount the adapter's rows through an AdapterUse`,
 		},
 		"a copied row its AdapterUse skips": {
 			edit: func(tb *httpwire.Table, u *httpwire.AdapterUse) {
@@ -292,21 +292,21 @@ func TestAdapterServes(t *testing.T) {
 	papi, aapi := product.mustBuild(t), admin.mustBuild(t)
 
 	t.Run("a mounted row answers through the adapter's binding", func(t *testing.T) {
-		rec := serve(papi, http.MethodGet, "/api/toasts", "")
+		rec := serve(papi, http.MethodGet, "/api/toasts/all", "")
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"t1"`) {
-			t.Errorf("GET /api/toasts = %d %s, want 200 with the adapter's toast", rec.Code, rec.Body)
+			t.Errorf("GET /api/toasts/all = %d %s, want 200 with the adapter's toast", rec.Code, rec.Body)
 		}
 	})
 	t.Run("a skipped row is not served", func(t *testing.T) {
-		if rec := serve(aapi, http.MethodGet, "/api/toasts", ""); rec.Code != http.StatusNotFound {
-			t.Errorf("GET /api/toasts on the admin table = %d, want 404", rec.Code)
+		if rec := serve(aapi, http.MethodGet, "/api/toasts/all", ""); rec.Code != http.StatusNotFound {
+			t.Errorf("GET /api/toasts/all on the admin table = %d, want 404", rec.Code)
 		}
 	})
 	t.Run("the adapter's owner answers its code on each table", func(t *testing.T) {
 		for name, api := range map[string]*httpwire.API{"product": papi, "admin": aapi} {
-			rec := serveSession(api, http.MethodPost, "/api/toasts/seen", "")
+			rec := serveSession(api, http.MethodPost, "/api/toasts/mark-seen", "")
 			if env := envelopeOf(t, rec); rec.Code != http.StatusNotFound || env.Code != "toast_gone" {
-				t.Errorf("%s: POST /api/toasts/seen = %d %s, want 404 toast_gone", name, rec.Code, env.Code)
+				t.Errorf("%s: POST /api/toasts/mark-seen = %d %s, want 404 toast_gone", name, rec.Code, env.Code)
 			}
 		}
 	})

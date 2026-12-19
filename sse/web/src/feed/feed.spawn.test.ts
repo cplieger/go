@@ -101,18 +101,26 @@ describe("createFeed's stream option opens the shared worker", () => {
   });
 
   it.each([
-    ["a stream query parameter", "/w.js?stream=/old"],
-    ["a stream query parameter after another", "/w.js?v=1&stream=/old"],
-    ["a fragment", "/w.js#h"],
-    ["an empty fragment", "/w.js#"],
-    ["no URL the parser accepts", "http://["],
-  ])("refuses an entry URL with %s, spawning nothing", (_, worker) => {
+    ["a stream query parameter", "/w.js?zq9canary&stream=/old", 'has its own "stream" parameter'],
+    [
+      "a stream query parameter after another",
+      "/w.js?v=zq9canary&stream=/old",
+      'has its own "stream" parameter',
+    ],
+    ["a fragment", "/w.js#zq9canary", "has a fragment"],
+    ["an empty fragment", "/w.js?zq9canary#", "has a fragment"],
+    ["no URL the parser accepts", "http://zq9canary@[", "is not a URL"],
+  ])("refuses an entry URL with %s, spawning nothing and naming no value", (_, worker, rule) => {
     expect(() => {
       open({ path: "/events", worker });
-    }).toThrow(RangeError);
+    }).toThrow(new RangeError(`createFeed: stream.worker ${rule}`));
+    expect(spawns).toEqual([]);
+  });
+
+  it("refuses a stream path that is not root-relative, naming no value", () => {
     expect(() => {
-      open({ path: "/events", worker });
-    }).toThrow(`"${worker}"`);
+      open({ path: "zq9canary", worker: "/w.js" });
+    }).toThrow(new RangeError("createFeed: stream.path is not a root-relative path"));
     expect(spawns).toEqual([]);
   });
 });

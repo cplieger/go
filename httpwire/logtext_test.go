@@ -47,15 +47,15 @@ func TestBinderLogsNoErrorText(t *testing.T) {
 			api, sink := errorAPI(t, secret)
 			serve(api, http.MethodGet, "/api/jobs/abc", "")
 			return sink.all()
-		}, []string{"ERROR", "row=jobs.get", "code=internal_error", "error_type=*errors.errorString"}},
+		}, []string{"ERROR", "row=job.get", "code=internal_error", "error_type=*errors.errorString"}},
 		"a handler code outside the catalog": {func(t *testing.T) []string {
 			api, sink := errorAPI(t, &httpwire.Error{Code: errcode.Code(secretText)})
 			rec := serve(api, http.MethodGet, "/api/jobs/abc", "")
 			return append(sink.all(), "response "+rec.Body.String())
-		}, []string{"ERROR", "row=jobs.get", "outside its row's union", "code_bytes=34"}},
+		}, []string{"ERROR", "row=job.get", "outside its row's union", "code_bytes=34"}},
 		"a JSON handler's panic with an error": {func(t *testing.T) []string {
-			return panicLines(t, "jobs.get", http.MethodGet, "/api/jobs/abc", fmt.Errorf("query: %w", secret))
-		}, []string{"ERROR", "row=jobs.get", "code=internal_error", "panic_type=*fmt.wrapError"}},
+			return panicLines(t, "job.get", http.MethodGet, "/api/jobs/abc", fmt.Errorf("query: %w", secret))
+		}, []string{"ERROR", "row=job.get", "code=internal_error", "panic_type=*fmt.wrapError"}},
 		"a Stream handler's string panic": {func(t *testing.T) []string {
 			return panicLines(t, "live.stream", http.MethodGet, "/api/stream", "dial "+secretText)
 		}, []string{"ERROR", "row=live.stream", "code=internal_error", "panic_type=string"}},
@@ -99,26 +99,26 @@ func TestBinderLogsNoErrorText(t *testing.T) {
 			c := newCase(t)
 			sink := &logSink{}
 			c.opts["logger"] = httpwire.WithLogger(slog.New(sink))
-			row(c.tb, "jobs.get").Response = reflect.TypeFor[leakyJob]()
-			c.binds["jobs.get"] = httpwire.Bind("jobs.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (leakyJob, error) {
+			row(c.tb, "job.get").Response = reflect.TypeFor[leakyJob]()
+			c.binds["job.get"] = httpwire.Bind("job.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (leakyJob, error) {
 				return leakyJob{ID: "x"}, nil
 			})
 			serve(c.mustBuild(t), http.MethodGet, "/api/jobs/abc", "")
 			return sink.all()
-		}, []string{"ERROR", "row=jobs.get", "code=internal_error", "error_type=*json.MarshalerError"}},
+		}, []string{"ERROR", "row=job.get", "code=internal_error", "error_type=*json.MarshalerError"}},
 		"a producer's error": {func(t *testing.T) []string {
 			c := newCase(t)
 			sink := &logSink{}
 			c.opts["logger"] = httpwire.WithLogger(slog.New(sink))
 			c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(http.ResponseWriter, *http.Request) error { return secret })
-			serveSession(c.mustBuild(t), http.MethodPost, "/api/archive", "")
+			serveSession(c.mustBuild(t), http.MethodPost, "/api/archive/export", "")
 			return sink.all()
 		}, []string{"ERROR", "row=archive.export", "error_type=*errors.errorString"}},
 		"a guard's Person error": {func(t *testing.T) []string {
 			sink := &logSink{}
 			pc := newPersonCase(t, httpwire.WithLogger(slog.New(sink)))
 			pc.action = "secret_retarget"
-			answer(pc.api, request(http.MethodPost, "/api/settings", "", "Principal", "nobody"))
+			answer(pc.api, request(http.MethodPost, "/api/settings/change", "", "Principal", "nobody"))
 			return sink.all()
 		}, []string{"ERROR", "row=settings.change", "error_type=*errors.errorString"}},
 		"a store's failed lookup": {func(t *testing.T) []string {

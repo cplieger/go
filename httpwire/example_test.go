@@ -101,8 +101,8 @@ func ExampleNew() {
 
 // adminDoc is the admin table's document: its rows sit at the root.
 const adminDoc = `{"openapi": "3.1.0", "info": {"title": "admin", "version": "1"}, "paths": {
-  "/openapi.json": {"get": {"operationId": "meta.document", "summary": "Read the API document",
-    "description": "Answers the OpenAPI document this API checks its requests and answers against.",
+  "/openapi.json": {"get": {"operationId": "document.get", "summary": "Read the API document",
+    "description": "Answers this API's committed OpenAPI document.",
     "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {}}}}}}},
   "/status": {"get": {"operationId": "admin.status", "summary": "Read the status", "description": "Reads the server's status.",
     "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {
@@ -122,6 +122,7 @@ func ExampleNew_adminSocket() {
 		fmt.Println(err)
 		return
 	}
+	description := httpwire.DescriptionAdapter()
 	table := &httpwire.Table{
 		Catalog: catalog,
 		Endpoints: []httpwire.Endpoint{
@@ -130,19 +131,20 @@ func ExampleNew_adminSocket() {
 				Summary: "Read the status", Description: "Reads the server's status.",
 				Response: reflect.TypeFor[adminStatus](), Access: httpwire.Access{Class: httpwire.Public},
 			},
-			httpwire.DocumentEndpoint("meta.document"),
 		},
-		Areas: []httpwire.Area{
-			{Name: "admin", Description: "The server's own state."},
-			{Name: "meta", Description: "This API's own description."},
-		},
+		Areas: []httpwire.Area{{Name: "admin", Description: "The server's own state."}},
+		// The admin socket serves its document, not the reference or the
+		// catalog, which belong to the public listener.
+		Adapters: []httpwire.AdapterUse{{
+			Adapter: &description, Mount: []string{httpwire.DocumentRow},
+			Skip: []string{httpwire.ReferenceRow, httpwire.APICatalogRow},
+		}},
 	}
 	status := func(context.Context, httpwire.Call[httpwire.None, httpwire.None, httpwire.None, httpwire.None]) (adminStatus, error) {
 		return adminStatus{Up: true}, nil
 	}
 	api, err := httpwire.New(table, []httpwire.Binding{
 		httpwire.Bind("admin.status", status),
-		httpwire.DocumentBinding("meta.document"),
 	}, httpwire.WithSchema([]byte(adminDoc)))
 	if err != nil {
 		fmt.Println(err)

@@ -6,12 +6,14 @@ import (
 	"io"
 	"maps"
 	"net/http"
-	"slices"
+	"net/textproto"
 	"strconv"
-	"strings"
+	"sync/atomic"
 	"time"
 
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/go/httpwire/internal/field"
 )
 
 const (
@@ -20,6 +22,19 @@ const (
 	headerAccountExpect = "Account-Expect"
 	headerAccountHint   = "Account-Hint"
 	headerAuthorization = "Authorization"
+	headerContentType   = "Content-Type"
+	headerContentLength = "Content-Length"
+	headerETag          = "ETag"
+	headerLocation      = "Location"
+	headerRetryAfter    = "Retry-After"
+
+	headerTransferEncoding   = "Transfer-Encoding"
+	headerConnection         = "Connection"
+	headerContentTypeOptions = "X-Content-Type-Options"
+
+	// nosniff is the X-Content-Type-Options value every answer httpwire
+	// types itself sends alone.
+	nosniff = "nosniff"
 )
 
 // maxHeldWhole bounds an answer held whole: a Redirect's and a
@@ -40,50 +55,74 @@ type wireWriter struct {
 	committed http.Header         // a held answer's header, taken at its final status
 	pre       http.Header         // the header before the row's handler ran
 	hint      *hintCell
-	report    *hintReport // a SetsCredential producer's, nil elsewhere
-	a         *API
-	r         *http.Request
-	ep        *Endpoint
-	body      *cappedBody
-	log       func(msg string)
-	version   string
-	link      string // added at the final status, never set
-	id        string
-	position  string
-	last      []byte // a declared length's last byte, once written
-	held      bytes.Buffer
-	left      int64 // bytes to the declared length
-	status    int
-	own       bool // a producer writes the status
-	hold      bool // a Raw or Redirect producer's answer
-	head      bool // a HEAD: the final headers wait for finish
-	whole     bool // the whole answer waits for finish
-	declared  bool // the answer declared its Content-Length
-	sent      bool // the final headers went out
-	dropped   bool // the answer was replaced, so the handler's writes go nowhere
-	over      bool // a whole answer passed maxHeldWhole
-	past      bool // a write went past the declared length
-	broken    bool // a write beneath failed
+	report    *hintReport  // a SetsCredential producer's, nil elsewhere
+	mark      *handlerMark // the request's
+	// refusal is the RefusalAuditor's record of the refusal the answer is,
+	// handed when the answer is sent.
+	refusal *owedRefusal
+	// code is the code of the refusal the answer is, "" for none, named on
+	// the access line when the answer is sent.
+	code errcode.Code
+	// in is the request as it reached the API; its context holds the
+	// access line.
+	in       *http.Request
+	a        *API
+	r        *http.Request
+	ep       *Endpoint
+	body     *cappedBody
+	log      func(msg string)
+	version  string
+	link     string // added at the final status, never set
+	id       string
+	position string
+	// replaced is the code of the answer replace wrote in place of the
+	// row's, "" while the row's stands: what the handler writes after it
+	// goes nowhere, and a later exit reads why the answer was replaced.
+	replaced errcode.Code
+	last     []byte // a declared length's last byte, once written
+	held     bytes.Buffer
+	left     int64 // bytes to the declared length
+	status   int
+	answered int  // the token of the refusal the answer is, 0 for none
+	own      bool // a producer writes the status
+	hold     bool // a Raw or Redirect producer's answer
+	head     bool // a HEAD: the final headers wait for finish
+	whole    bool // the whole answer waits for finish
+	declared bool // the answer declared its Content-Length
+	sent     bool // the final headers went out
+	over     bool // a whole answer passed maxHeldWhole
+	past     bool // a write went past the declared length
+	broken   bool // a write beneath failed
+	// replacing is set while replace writes the replacement, the writer's
+	// own answer, which no mark fails.
+	replacing bool
 }
 
-// rowWriter answers the API's writer w is or unwraps to, else nil.
+// maxUnwrap bounds rowWriter's walk, so a writer whose Unwrap leads back
+// to itself ends it.
+const maxUnwrap = 64
+
+// rowWriter answers the API's writer w is or unwraps to within maxUnwrap
+// steps, else nil.
 func rowWriter(w http.ResponseWriter) *wireWriter {
-	for w != nil {
-		if ww, ok := w.(*wireWriter); ok {
-			return ww
-		}
+	for range maxUnwrap {
 		u, ok := w.(interface{ Unwrap() http.ResponseWriter })
 		if !ok {
-			return nil
+			break
 		}
 		w = u.Unwrap()
 	}
-	return nil
+	ww, _ := w.(*wireWriter)
+	return ww
 }
 
-// route ties w to ep's request r before any of the row's stages answer.
+// route ties w to ep's request r as the row's decode starts, after its
+// admission, hold and wire check. The row starts from a header with no
+// mark, which replace restores: a mark on it is no refusal of the row's.
 func (w *wireWriter) route(a *API, r *http.Request, ep *Endpoint) {
 	w.a, w.r, w.ep = a, r, ep
+	w.mark.routed(r, ep)
+	takeMark(w.w.Header())
 	w.pre = w.w.Header().Clone()
 }
 
@@ -99,37 +138,48 @@ func (w *wireWriter) produce(r *http.Request) {
 	w.whole = w.ep.Kind == Redirect || w.ep.SetsCredential
 }
 
-// committedHeaders are the fields the writer owns, matched in any case.
-var committedHeaders = []string{headerWireVersion, httpserver.HeaderRequestID, headerAccountHint, "Cache-Control"}
-
-func isOwned(name string) bool {
-	return slices.ContainsFunc(committedHeaders, func(o string) bool { return strings.EqualFold(o, name) })
-}
-
 func (w *wireWriter) Header() http.Header { return w.w.Header() }
 
 // WriteHeader sends no informational answer, since its fields would leave
 // before the owned ones are set, and logs a 101: no row switches protocols.
+// A final status judges the mark the header holds (refusalMark), on the
+// writer's own goroutine: a late refusal fails the row, and one that
+// arrives with its own status is the answer, whose auditor record send
+// hands. A status with no mark is no refusal, whatever its code. An upload
+// read past its cap is the answer while nothing went out (capped).
 func (w *wireWriter) WriteHeader(code int) {
+	if code < http.StatusOK {
+		if code == http.StatusSwitchingProtocols {
+			w.log("httpwire: a handler wrote 101 Switching Protocols, which no row takes; not sent")
+		}
+		return
+	}
+	f, refused := w.mark.unmark(w.w.Header())
 	switch {
-	case w.dropped || w.status != 0:
-	case code == http.StatusSwitchingProtocols:
-		w.log("httpwire: a handler wrote 101 Switching Protocols, which no row takes; not sent")
-	case code < http.StatusOK:
-	case w.body != nil && w.body.over:
+	case w.replaced != "":
+	case w.capped():
 		w.replace(overCap(w.body.limit))
+	// Before route no row answers, and replace's own answer is never late.
+	case refused && w.ep != nil && !w.replacing && f.late(w.status, w.answered, code):
+		w.a.failRow(w, msgLateRefusal)
+	case w.status != 0:
 	default:
+		w.refusal, w.answered, w.code = f.owed, f.token, f.code
 		w.take(code)
 	}
 }
 
-// take fixes the answer's framing at its final status: a held answer's
-// header is copied, so later edits change nothing that goes out.
+// take fixes the answer's framing at its final status: every spelling of
+// each field the handler or a wrapper set is merged into its canonical key,
+// before the ETag check, the length and net/http's own Content-Type check
+// read it, and a held answer's header is copied, so later edits change
+// nothing that goes out. An answer that is not held is sent at once.
 func (w *wireWriter) take(code int) {
 	w.status = code
 	h := w.w.Header()
-	if w.position != "" && code/100 == 2 {
-		h.Set(headerFeedPosition, w.position)
+	field.Canonicalize(h)
+	if w.feed() {
+		put(h, fieldValue{headerFeedPosition, w.position})
 	}
 	if w.own {
 		w.checkStatus(code)
@@ -138,20 +188,56 @@ func (w *wireWriter) take(code int) {
 		w.send()
 		return
 	}
+	n, declared := oneLength(h)
 	w.committed = h.Clone()
 	w.whole = w.whole || code/100 == 3
-	if n, err := strconv.ParseInt(h.Get("Content-Length"), 10, 64); err == nil && n >= 0 && !w.head && bodyAllowed(code) {
+	if declared && !w.head && bodyAllowed(code) {
 		w.left, w.declared = n, true
 		w.over = w.whole && n > maxHeldWhole
 	}
 }
 
+// oneLength is the length a held answer's producer declares, read from h,
+// canonical (RFC 9110 section 8.6): the first Content-Length value alone,
+// trimmed by textproto.TrimString, as digits within 63 bits. takeOver
+// cleared any length set in front of the API, so the length is the
+// producer's. It leaves that length as the one Content-Length, and clears
+// any other value, so the answer carries no length the writer does not
+// hold the producer to, and never two, which net/http's client refuses
+// when they differ. A HEAD keeps its length unheld; a whole answer or
+// net/http itself may set the length that goes out, and a 204 sends none
+// (send).
+func oneLength(h http.Header) (int64, bool) {
+	vs := h[headerContentLength]
+	if len(vs) == 0 {
+		return 0, false
+	}
+	n, err := strconv.ParseUint(textproto.TrimString(vs[0]), 10, 63)
+	if err != nil {
+		put(h, fieldValue{headerContentLength, ""})
+		return 0, false
+	}
+	put(h, fieldValue{headerContentLength, strconv.FormatUint(n, 10)})
+	return int64(n), true
+}
+
+// capped reports an upload read past its cap while nothing of the answer
+// went out, so the cap answers in its place.
+func (w *wireWriter) capped() bool { return w.readOverCap() && !w.sent }
+
+// readOverCap reports whether the upload body the writer holds was read
+// past its cap; replace drops the body, so it is false after one.
+func (w *wireWriter) readOverCap() bool { return w.body != nil && w.body.over.Load() }
+
+// Write judges a header that names a refusal as WriteHeader does, also
+// after the final status, for a wrapper that passes the body on but not a
+// second status, and answers a latched cap first.
 func (w *wireWriter) Write(p []byte) (int, error) {
-	if w.status == 0 {
+	if w.status == 0 || marked(w.w.Header()) || w.capped() {
 		w.WriteHeader(http.StatusOK)
 	}
 	switch {
-	case w.dropped || w.head:
+	case w.replaced != "" || w.head:
 		return len(p), nil
 	case len(p) == 0:
 		// net/http's own writer takes an empty write as nothing written.
@@ -209,12 +295,22 @@ func (w *wireWriter) out(p []byte) (int, error) {
 }
 
 // send writes the final headers once: a held answer's as taken, then the
-// owned fields.
+// stamped fields and the framing, with no trailer (dropTrailers). The
+// auditor record of the refusal this answer is goes to the guard's
+// RefusalAuditor first, and its code onto the access line (logCode), so a
+// refusal replaced before it went out is never named there.
 func (w *wireWriter) send() {
 	if w.sent {
 		return
 	}
 	w.sent = true
+	if f := w.refusal; f != nil {
+		w.refusal = nil
+		f.hand()
+	}
+	if w.code != "" {
+		logCode(w.in, w.code)
+	}
 	h := w.w.Header()
 	if w.committed != nil {
 		clear(h)
@@ -223,72 +319,70 @@ func (w *wireWriter) send() {
 	w.stamp(h)
 	// A producer's Transfer-Encoding could make the answer close-delimited,
 	// whose abort reads as a clean end; net/http chunks it instead.
-	deleteFold(h, "Transfer-Encoding")
+	put(h, fieldValue{headerTransferEncoding, ""})
 	switch {
-	case w.status == http.StatusNoContent:
-		// RFC 9110 section 8.6: a 204 carries no Content-Length.
-		deleteFold(h, "Content-Length")
+	case w.status == http.StatusNoContent, w.stream():
+		// RFC 9110 section 8.6: a 204 carries no Content-Length, and a
+		// stream has no length to declare.
+		put(h, fieldValue{headerContentLength, ""})
 	case w.whole && !w.head && bodyAllowed(w.status):
-		h.Set("Content-Length", strconv.Itoa(w.held.Len()+len(w.last)))
+		put(h, fieldValue{headerContentLength, strconv.Itoa(w.held.Len() + len(w.last))})
 	}
+	if closesAfter(w.in, w.status) {
+		put(h, fieldValue{headerConnection, "close"})
+	}
+	dropTrailers(h)
+	takeMark(h)
 	w.w.WriteHeader(w.status)
 }
 
-// stamp removes every spelling of the owned fields, as headers and as
-// trailers, before setting them.
+// closesAfter reports whether httpwire puts Connection: close on the
+// answer of status to r: a 413 to an HTTP/1.x request, which refuses the
+// body for its size (RFC 9110 section 15.5.14), so net/http sends it
+// without first reading what is left of the body, which a client still
+// sending would wait on. HTTP/2 has no connection field.
+func closesAfter(r *http.Request, status int) bool {
+	return status == http.StatusRequestEntityTooLarge && r != nil && r.ProtoMajor == 1
+}
+
+// stamp sets the fields the writer owns on every answer: Wire-Version, the
+// request's X-Request-Id, the resolved principal's Account-Hint, and
+// Cache-Control, whose no-transform on a stream (RFC 9111 section
+// 5.2.2.6) forbids a compliant intermediary to transform its events; one
+// may still buffer them.
 func (w *wireWriter) stamp(h http.Header) {
-	for k, v := range h {
-		switch name, trailer := cutFold(k, http.TrailerPrefix); {
-		case trailer && isOwned(name):
-			delete(h, k)
-		case strings.EqualFold(k, "Trailer"):
-			h[k] = declaredTrailers(v)
-		case isOwned(k):
-			delete(h, k)
-		}
-	}
-	h.Set(headerWireVersion, w.version)
-	h.Set(httpserver.HeaderRequestID, w.id)
 	hint, ok := w.hint.current()
 	if named, has := w.report.reported(); has && w.status < http.StatusBadRequest {
 		hint, ok = named, true
 	}
+	accountHint := ""
 	if ok {
-		h.Set(headerAccountHint, sfString(hint))
+		accountHint = sfString(hint)
 	}
-	h.Set("Cache-Control", "no-store")
+	cache := "no-store"
+	if w.stream() {
+		cache = "no-store, no-transform"
+	}
+	put(h, fieldValue{headerWireVersion, w.version}, fieldValue{httpserver.HeaderRequestID, w.id},
+		fieldValue{headerAccountHint, accountHint}, fieldValue{"Cache-Control", cache})
 	if w.link != "" {
 		h.Add("Link", w.link)
 	}
 }
 
-// declaredTrailers is a Trailer field's names without the owned ones.
-func declaredTrailers(vs []string) []string {
-	var out []string
-	for _, v := range vs {
-		for name := range strings.SplitSeq(v, ",") {
-			if name = strings.TrimSpace(name); name != "" && !isOwned(name) {
-				out = append(out, name)
-			}
-		}
-	}
-	return out
-}
-
-func cutFold(s, prefix string) (string, bool) {
-	if len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix) {
-		return s[len(prefix):], true
-	}
-	return s, false
-}
+// stream reports whether a Stream row's producer writes the answer.
+func (w *wireWriter) stream() bool { return w.own && w.ep.Kind == Stream }
 
 // FlushError and Flush send what is written past what the answer holds;
-// a flush never starts a held answer.
+// a flush never starts a held answer. A flush judges a marked header and
+// an upload read past its cap as Write does, so a refusal or the cap fares
+// the same whether the producer flushes or writes first; a flush after a
+// replacement passes the bytes it wrote to the server's writer.
 func (w *wireWriter) FlushError() error {
-	if w.status == 0 {
+	if w.status == 0 || marked(w.w.Header()) || w.capped() {
 		w.WriteHeader(http.StatusOK)
 	}
-	if w.dropped || !w.sent {
+	if !w.sent {
 		return nil
 	}
 	return http.NewResponseController(w.w).Flush()
@@ -313,7 +407,7 @@ func (w *wireWriter) EnableFullDuplex() error {
 // written past its declared length; a failed write aborts.
 func (w *wireWriter) complete() bool {
 	switch {
-	case w.dropped:
+	case w.replaced != "":
 		return true
 	case w.broken:
 		panic(http.ErrAbortHandler)
@@ -335,20 +429,29 @@ func (w *wireWriter) complete() bool {
 	return true
 }
 
-// end runs once the API's handler returned: it sends the 200 net/http
-// would for an answer with no final status, and drops an owned field set
-// as a trailer after the headers went out.
-func (w *wireWriter) end() {
+// returned runs as the handler returns: a mark still on the header names
+// a refusal no output carried, one a wrapper discarded, so it goes before
+// any byte the writer still holds is released. An answer with no final
+// status takes the 200 net/http would give it; a held one's headers go
+// out later.
+func (w *wireWriter) returned() {
+	takeMark(w.w.Header())
 	if w.status == 0 {
 		w.WriteHeader(http.StatusOK)
 	}
-	h := w.w.Header()
-	for k := range h {
-		if name, trailer := cutFold(k, http.TrailerPrefix); trailer && isOwned(name) {
-			delete(h, k)
-		}
-	}
 }
+
+// end runs once the API's handler returned: it sends the 200 for an answer
+// with no final status (returned) and drops every trailer set after the
+// headers went out (dropTrailers).
+func (w *wireWriter) end() {
+	w.returned()
+	dropTrailers(w.w.Header())
+}
+
+// feed reports whether the answer carries the row's Feed-Position: a
+// Changes row's success.
+func (w *wireWriter) feed() bool { return w.position != "" && w.status/100 == 2 }
 
 // replace answers e in place of the row's answer, from the header the row
 // started with; e's status is at least 400, so a producer's hint report
@@ -357,11 +460,12 @@ func (w *wireWriter) replace(e *Error) {
 	h := w.w.Header()
 	clear(h)
 	maps.Copy(h, w.pre)
-	w.status, w.committed, w.last, w.left, w.body = 0, nil, nil, 0, nil
+	w.status, w.committed, w.last, w.left, w.body, w.refusal, w.answered, w.code = 0, nil, nil, 0, nil, nil, 0, ""
 	w.held.Reset()
 	w.own, w.hold, w.head, w.whole, w.declared, w.over = false, false, false, false, false, false
+	w.replacing = true
 	w.a.table.Catalog.WriteError(w, w.r, e)
-	w.dropped = true
+	w.replacing, w.replaced = false, e.Code
 }
 
 // checkStatus logs a status a Raw, Stream or Redirect producer writes off
@@ -384,9 +488,9 @@ func (w *wireWriter) conditionalProblem(code int) string {
 	switch {
 	case code == http.StatusNotModified && !w.ep.Conditional:
 		return "a 304 on a row that is not Conditional"
-	case code == http.StatusNotModified && w.r.Header.Get(headerIfNoneMatch) == "":
+	case code == http.StatusNotModified && !field.Given(w.r.Header, headerIfNoneMatch):
 		return "a 304 to a request with no If-None-Match"
-	case code == http.StatusOK && w.ep.Conditional && w.Header().Get("ETag") == "":
+	case code == http.StatusOK && w.ep.Conditional && w.Header().Get(headerETag) == "":
 		return "a 200 with no ETag"
 	}
 	return ""
@@ -407,17 +511,18 @@ func bodyAllowed(code int) bool {
 }
 
 // cappedBody notes when its reader hits the cap http.MaxBytesReader holds
-// it to.
+// it to. over is atomic: a producer a wrapper runs on a goroutine of its
+// own reads the body there, while the row's writer reads over on its own.
 type cappedBody struct {
 	io.ReadCloser
 	limit int
-	over  bool
+	over  atomic.Bool
 }
 
 func (b *cappedBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
 	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-		b.over = true
+		b.over.Store(true)
 	}
 	return n, err
 }

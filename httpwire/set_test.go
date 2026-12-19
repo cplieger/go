@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
@@ -297,5 +298,85 @@ func TestSetAnswer(t *testing.T) {
 	if !slices.Equal(given.Tags, tagSet{"a", "a", "b"}) || !slices.Equal(given.Groups[0].Tags, tagSet{"b", "a"}) ||
 		!slices.Equal(given.ByName["x"], tagSet{"b", "a", "a"}) || !slices.Equal(nums, numSet{9, 10, 9}) {
 		t.Errorf("the handler's value changed to %+v", given)
+	}
+}
+
+type (
+	// nullNode reaches itself through a Null declared before its set.
+	nullNode struct {
+		Next httpwire.Null[*nullNode] `json:"next"`
+		Tags tagSet                   `json:"tags"`
+	}
+	// listNode reaches itself through a slice declared before its set.
+	listNode struct {
+		Kids []listNode `json:"kids"`
+		Tags tagSet     `json:"tags"`
+	}
+	// mapNode reaches itself through a map declared before its set.
+	mapNode struct {
+		Kids map[string]mapNode `json:"kids"`
+		Tags tagSet             `json:"tags"`
+	}
+)
+
+// The binder sorts the sets a recursive type holds at every depth: a type
+// it reaches again while still reading it holds a set as surely as one it
+// has read.
+func TestTheBinderSortsTheSetsOfARecursiveType(t *testing.T) {
+	sorted := tagSet{"a", "b"}
+	for name, c := range map[string]struct {
+		t    reflect.Type
+		body string
+		kids func(v any) []tagSet
+	}{
+		"through a Null": {reflect.TypeFor[nullNode](), `{"next":{"next":null,"tags":["b","a"]},"tags":["b","a"]}`, func(v any) []tagSet {
+			n := v.(nullNode)
+			return []tagSet{n.Tags, n.Next.V.Tags}
+		}},
+		"through a slice": {reflect.TypeFor[listNode](), `{"kids":[{"kids":[],"tags":["b","a"]}],"tags":["b","a"]}`, func(v any) []tagSet {
+			n := v.(listNode)
+			return []tagSet{n.Tags, n.Kids[0].Tags}
+		}},
+		"through a map": {reflect.TypeFor[mapNode](), `{"kids":{"x":{"kids":{},"tags":["b","a"]}},"tags":["b","a"]}`, func(v any) []tagSet {
+			n := v.(mapNode)
+			return []tagSet{n.Tags, n.Kids["x"].Tags}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			v, refused := httpwire.DecodeBodyAs(c.t, []byte(c.body))
+			if len(refused) != 0 {
+				t.Fatalf("refused %v", refused)
+			}
+			for depth, got := range c.kids(v) {
+				if !slices.Equal(got, sorted) {
+					t.Errorf("depth %d holds %v, want %v", depth, got, sorted)
+				}
+			}
+		})
+	}
+}
+
+// skipsSelf holds a set beside a field encoding/json never reads, whose
+// type points to itself.
+type skipsSelf struct {
+	Tags tagSet `json:"tags"`
+	Self pp     `json:"-"`
+}
+
+// The binder sorts a body's sets beside a field encoding/json never reads,
+// whatever that field's type, within a second.
+func TestTheBinderSortsBesideAFieldItNeverReads(t *testing.T) {
+	done := make(chan any, 1)
+	go func() {
+		v, _ := httpwire.DecodeBodyAs(reflect.TypeFor[skipsSelf](), []byte(`{"tags":["b","a"]}`))
+		done <- v
+	}()
+	select {
+	case v := <-done:
+		if got, _ := v.(skipsSelf); !slices.Equal(got.Tags, tagSet{"a", "b"}) {
+			t.Errorf("decoded %+v, want the tags sorted", v)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the decode did not end within a second")
 	}
 }

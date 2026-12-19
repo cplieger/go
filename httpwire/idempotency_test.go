@@ -79,17 +79,17 @@ func keyedTable(t testing.TB) *httpwire.Table {
 		Prefix:  "/api", Catalog: c,
 		Endpoints: []httpwire.Endpoint{
 			{
-				Name: "users.read", Method: http.MethodGet, Path: "/users", Summary: "Read the users", Description: "Read the users.",
+				Name: "users.all", Method: http.MethodGet, Path: "/users/all", Summary: "Read the users", Description: "Read the users.",
 				Response: reflect.TypeFor[[]account](), Access: session,
 			},
 			{
-				Name: "users.register", Method: http.MethodPost, Path: "/users", Summary: "Register a user", Description: "Register a user.",
+				Name: "users.register", Method: http.MethodPost, Path: "/users/register", Summary: "Register a user", Description: "Register a user.",
 				Request: reflect.TypeFor[regBody](), Response: reflect.TypeFor[account](), Status: http.StatusCreated,
 				Successes: []httpwire.Success{{Status: http.StatusOK, Response: reflect.TypeFor[account]()}},
 				Access:    session, Keyed: true,
 			},
 			{
-				Name: "jobs.read", Method: http.MethodGet, Path: "/jobs", Summary: "Read the jobs", Description: "Read the jobs.",
+				Name: "jobs.all", Method: http.MethodGet, Path: "/jobs/all", Summary: "Read the jobs", Description: "Read the jobs.",
 				Response: reflect.TypeFor[[]jobAnswer](), Access: session,
 			},
 			{
@@ -192,7 +192,7 @@ func (kf *keyedFixture) bindings() []httpwire.Binding {
 		retry = *kf.retry
 	}
 	return []httpwire.Binding{
-		httpwire.Bind("users.read", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) ([]account, error) { return nil, nil }),
+		httpwire.Bind("users.all", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) ([]account, error) { return []account{}, nil }),
 		httpwire.Bind("users.register", func(ctx context.Context, c httpwire.Call[noP, noQ, regBody, noH]) (httpwire.Status[account], error) {
 			kf.ran("users.register")
 			name := string(c.Body.Name)
@@ -205,7 +205,9 @@ func (kf *keyedFixture) bindings() []httpwire.Binding {
 			created := httpwire.Status[account]{Code: http.StatusCreated, Body: account{Name: name, Created: true}, Location: kf.location, ETag: kf.etag}
 			return keepJSON(ctx, kf.commit, created, nil)
 		}),
-		httpwire.Bind("jobs.read", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) ([]jobAnswer, error) { return nil, nil }),
+		httpwire.Bind("jobs.all", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) ([]jobAnswer, error) {
+			return []jobAnswer{}, nil
+		}),
 		kf.jobs("jobs.start"),
 		kf.jobs("jobs.quick"),
 		retry,
@@ -299,7 +301,7 @@ func publishPolicies(t testing.TB, doc []byte, tb *httpwire.Table) []byte {
 			continue
 		}
 		window := cmp.Or(ep.Window, tb.Window, 10*time.Minute)
-		op := d["paths"].(map[string]any)[tb.Prefix+ep.Path].(map[string]any)[strings.ToLower(ep.Method)].(map[string]any)
+		op := d["paths"].(map[string]any)[tb.Path(&ep)].(map[string]any)[strings.ToLower(ep.Method)].(map[string]any)
 		op["x-idempotency"] = map[string]any{"window_s": int(window / time.Second)}
 	}
 	b, err := json.Marshal(d)
@@ -439,7 +441,7 @@ func TestKeyRefusedOnRowsNotKeyed(t *testing.T) {
 	kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
 	for name, tc := range map[string]struct{ method, target, row string }{
 		"a write": {http.MethodPost, "/api/notes/touch", "notes.touch"},
-		"a read":  {http.MethodGet, "/api/users", "users.read"},
+		"a read":  {http.MethodGet, "/api/users/all", "users.all"},
 		"a Raw":   {http.MethodGet, "/api/files", "files.get"},
 	} {
 		for kname, key := range map[string]string{"quoted": `"k"`, "bare": "k", "empty": " "} {
@@ -464,7 +466,7 @@ func TestKeyRefusedOnRowsNotKeyed(t *testing.T) {
 func TestRegisterAnswers201Or200Replayed(t *testing.T) {
 	kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
 	register := func(key string) *httptest.ResponseRecorder {
-		return kf.do(http.MethodPost, "/api/users", `{"name":"ada"}`, key)
+		return kf.do(http.MethodPost, "/api/users/register", `{"name":"ada"}`, key)
 	}
 	first := register(testKey("one"))
 	if first.Code != http.StatusCreated || first.Body.String() != "{\"name\":\"ada\",\"created\":true}\n" {
@@ -483,6 +485,29 @@ func TestRegisterAnswers201Or200Replayed(t *testing.T) {
 	}
 	if again := register(testKey("one")); again.Code != http.StatusCreated {
 		t.Errorf("the first key again %d, want its 201", again.Code)
+	}
+}
+
+// A Keyed row naming a SchemeAmbient scheme beside its cookie one runs a
+// write the guard admits under the ambient scheme, where a row not naming
+// it answers internal_not_run, and a resend under the key replays the run.
+func TestAKeyedRowRunsUnderAnAmbientScheme(t *testing.T) {
+	kf := newKeyed(t, httpwire.IdempotencyOptions{}, func(tb *httpwire.Table) {
+		tb.Schemes = append(tb.Schemes, httpwire.Scheme{Name: "bypass", Kind: httpwire.SchemeAmbient})
+		row(tb, "users.register").Access.Schemes = []string{"session", "bypass"}
+	})
+	register := func(key string) *httptest.ResponseRecorder {
+		return kf.do(http.MethodPost, "/api/users/register", `{"name":"ada"}`, key, "Scheme", "bypass")
+	}
+	first := register(testKey("one"))
+	if first.Code != http.StatusCreated {
+		t.Fatalf("a write admitted under the ambient scheme answered %d %q, want 201", first.Code, first.Body)
+	}
+	if replay := register(testKey("one")); replay.Code != http.StatusCreated || replay.Body.String() != first.Body.String() || kf.runsOf("users.register") != 1 {
+		t.Errorf("its replay %d %q after %d runs, want the first run's 201 and body, one run", replay.Code, replay.Body, kf.runsOf("users.register"))
+	}
+	if quick := kf.quickJob(testKey("q"), "Scheme", "bypass"); codeOf(t, quick) != "internal_not_run" {
+		t.Errorf("a write admitted under the ambient scheme on a row not naming it answered %d %q, want internal_not_run", quick.Code, quick.Body)
 	}
 }
 
@@ -837,5 +862,35 @@ func TestIdempotencyKeyBounds(t *testing.T) {
 		if rec := kf.quickJob(`"` + key + `"`); codeOf(t, rec) != "idempotency_key_invalid" {
 			t.Errorf("key %q answered %d %s, want idempotency_key_invalid", key, rec.Code, rec.Body)
 		}
+	}
+}
+
+// A query url.ParseQuery refuses is fingerprinted by its raw bytes, so a
+// resend that corrects it under the same key, or a malformed resend of a
+// query that ran, is another request in either order.
+func TestAMalformedQueryHasItsOwnFingerprint(t *testing.T) {
+	for name, tc := range map[string]struct {
+		sends [2]string
+		first int
+	}{
+		"the malformed query first": {[2]string{"mode=a&%zz", "mode=a"}, http.StatusBadRequest},
+		"the valid query first":     {[2]string{"mode=a", "mode=a&%zz"}, http.StatusOK},
+		"two malformed queries":     {[2]string{"mode=a&%zz", "mode=a&%zy"}, http.StatusBadRequest},
+	} {
+		t.Run(name, func(t *testing.T) {
+			kf := retryWith[struct {
+				Mode heldKind `json:"mode,omitzero"`
+			}](t)
+			send := func(query string) *httptest.ResponseRecorder {
+				return kf.do(http.MethodPost, "/api/jobs/ab/retry?"+query, `{"kind":"a","size":1}`, testKey("q"))
+			}
+			first := send(tc.sends[0])
+			if first.Code != tc.first {
+				t.Fatalf("?%s answered %d %s, want %d", tc.sends[0], first.Code, first.Body, tc.first)
+			}
+			if again := send(tc.sends[1]); codeOf(t, again) != "idempotency_key_reused" {
+				t.Errorf("after ?%s answered %d, ?%s answered %d %s, want idempotency_key_reused", tc.sends[0], first.Code, tc.sends[1], again.Code, again.Body)
+			}
+		})
 	}
 }

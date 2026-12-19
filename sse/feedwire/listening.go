@@ -7,6 +7,8 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+
+	"github.com/cplieger/go/jsonx/v2"
 )
 
 var (
@@ -115,7 +117,7 @@ func peek(obj map[string]json.RawMessage) (Frozen, error) {
 		return Frozen{}, errFeedMember
 	}
 	feed, ok := integer(raw)
-	if !ok || feed < -maxSafeInteger || feed > maxSafeInteger {
+	if !ok || feed < -jsonx.MaxSafeInteger || feed > jsonx.MaxSafeInteger {
 		return Frozen{}, errFeedMember
 	}
 	fr := Frozen{Feed: int(feed)}

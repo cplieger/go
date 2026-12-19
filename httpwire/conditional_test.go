@@ -63,7 +63,7 @@ func TestDeriveRefusesContentTypesAndConditional(t *testing.T) {
 			e.ContentTypes = []string{"application/zip", "image/png", "Application/ZIP"}
 		}), []string{`row "archive.export"`, "twice"}},
 		"raw with an empty set":       {edit("archive.export", func(e *httpwire.Endpoint) { e.ContentTypes = []string{} }), []string{`row "archive.export"`, "ContentTypes"}},
-		"conditional on a JSON row":   {edit("jobs.all", func(e *httpwire.Endpoint) { e.Conditional = true }), []string{`row "jobs.all"`, "Conditional"}},
+		"conditional on a JSON row":   {edit("jobs.list", func(e *httpwire.Endpoint) { e.Conditional = true }), []string{`row "jobs.list"`, "Conditional"}},
 		"conditional on a Raw POST":   {edit("archive.export", func(e *httpwire.Endpoint) { e.Conditional = true }), []string{`row "archive.export"`, "Conditional"}},
 		"conditional on a Stream row": {edit("live.stream", func(e *httpwire.Endpoint) { e.Conditional = true }), []string{`row "live.stream"`, "Conditional"}},
 		"conditional on a Redirect":   {edit("auth.sso", func(e *httpwire.Endpoint) { e.Conditional = true }), []string{`row "auth.sso"`, "Conditional"}},
@@ -87,23 +87,26 @@ func answers(w http.ResponseWriter, r *http.Request) {
 
 func TestConditionalRowLogsAnAnswerOffItsRule(t *testing.T) {
 	for name, tc := range map[string]struct {
-		path, want, ifNoneMatch string
-		status                  int
-		logged                  string
+		path, want  string
+		ifNoneMatch []string // the request's If-None-Match lines
+		status      int
+		logged      string
 	}{
-		"a 200 with an ETag":                     {"/api/poster", `200 "v1"`, "", http.StatusOK, ""},
-		"a 304 to a matching If-None-Match":      {"/api/poster", `304 "v1"`, `"v1"`, http.StatusNotModified, ""},
-		"a 200 with no ETag":                     {"/api/poster", "200", "", http.StatusOK, "no ETag"},
-		"a 304 to a request with none":           {"/api/poster", `304 "v1"`, "", http.StatusNotModified, "no If-None-Match"},
-		"a 304 on a row that is not Conditional": {"/api/plain", `304 "v1"`, `"v1"`, http.StatusNotModified, "not Conditional"},
-		"a plain 200 with no ETag":               {"/api/plain", "200", "", http.StatusOK, ""},
+		"a 200 with an ETag":                          {"/api/poster", `200 "v1"`, nil, http.StatusOK, ""},
+		"a 304 to a matching If-None-Match":           {"/api/poster", `304 "v1"`, []string{`"v1"`}, http.StatusNotModified, ""},
+		"a 304 to a matching line after an empty one": {"/api/poster", `304 "v1"`, []string{"", `"v1"`}, http.StatusNotModified, ""},
+		"a 200 with no ETag":                          {"/api/poster", "200", nil, http.StatusOK, "no ETag"},
+		"a 304 to a request with none":                {"/api/poster", `304 "v1"`, nil, http.StatusNotModified, "no If-None-Match"},
+		"a 304 to an empty If-None-Match":             {"/api/poster", `304 "v1"`, []string{""}, http.StatusNotModified, "no If-None-Match"},
+		"a 304 on a row that is not Conditional":      {"/api/plain", `304 "v1"`, []string{`"v1"`}, http.StatusNotModified, "not Conditional"},
+		"a plain 200 with no ETag":                    {"/api/plain", "200", nil, http.StatusOK, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			api, sink := conditionalAPI(t, answers)
 			r := gatedRequest(http.MethodGet, tc.path, nil)
 			r.Header.Set("Want", tc.want)
-			if tc.ifNoneMatch != "" {
-				r.Header.Set("If-None-Match", tc.ifNoneMatch)
+			if tc.ifNoneMatch != nil {
+				r.Header["If-None-Match"] = tc.ifNoneMatch
 			}
 			rec := httptest.NewRecorder()
 			api.ServeHTTP(rec, r)

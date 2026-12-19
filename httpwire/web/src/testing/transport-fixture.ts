@@ -73,11 +73,11 @@ function decodeFile(v: unknown): Blob {
 }
 
 const decoders: Readonly<Record<string, GeneratedEndpoint<unknown>["decode"]>> = {
-  "notes.read": decodeNote,
+  "notes.get": decodeNote,
   "notes.save": decodeNote,
   "users.register": decodeUser,
   "events.wait": decodeNudge,
-  "files.read": decodeFile,
+  "files.get": decodeFile,
   "session.change": decodeSession,
 };
 

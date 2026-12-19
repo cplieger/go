@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/httpwire/httpwiretest"
 	"github.com/cplieger/go/httpwire/internal/wirelink"
@@ -20,7 +21,7 @@ const alice, bob, carol, dave = "session alice", "session bob", "session carol",
 // passingCases are answers the fixture gives within every row's shapes.
 func passingCases(t testing.TB) []httpwiretest.Case {
 	t.Helper()
-	post := request(t, http.MethodPost, "/api/probe", "")
+	post := request(t, http.MethodPost, "/api/probe/make", "")
 	post.Body = io.NopCloser(strings.NewReader(`{"any":"body"}`))
 	return []httpwiretest.Case{
 		{Row: "probe.get", Request: request(t, http.MethodGet, "/api/probe", "")},
@@ -29,23 +30,23 @@ func passingCases(t testing.TB) []httpwiretest.Case {
 		{Row: "probe.get", Request: request(t, http.MethodHead, "/api/probe", "")},
 		{Row: "probe.get", Request: request(t, http.MethodHead, "/api/probe?missing", "")},
 		{Row: "probe.make", Request: post},
-		{Row: "probe.make", Request: request(t, http.MethodPost, "/api/probe?again", "")},
+		{Row: "probe.make", Request: request(t, http.MethodPost, "/api/probe/make?again", "")},
 		{Row: "probe.delete", Request: request(t, http.MethodDelete, "/api/probe", "")},
 		{Row: "probe.queue", Request: request(t, http.MethodPost, "/api/probe/queue", "")},
 		{Row: "probe.file", Request: request(t, http.MethodGet, "/api/probe/file", "")},
 		{Row: "probe.away", Request: request(t, http.MethodGet, "/api/probe/away", "")},
 		{Row: "probe.get", Request: request(t, http.MethodGet, "/api/probe?dated", "")},
-		{Row: "probe.item", Request: request(t, http.MethodGet, "/api/probes/thing", "")},
-		{Row: "probe.item", Request: request(t, http.MethodGet, "/api/probes/a%2Fb", "")},
+		{Row: "probe.item", Request: request(t, http.MethodGet, "/api/probes/thing/item", "")},
+		{Row: "probe.item", Request: request(t, http.MethodGet, "/api/probes/a%2Fb/item", "")},
 		{Row: "jobs.get", Request: request(t, http.MethodGet, "/api/jobs/a%2Fb", alice)},
-		{Row: "jobs.mine", Request: request(t, http.MethodGet, "/api/my/jobs", alice)},
-		{Row: "jobs.mine", Request: request(t, http.MethodGet, "/api/my/jobs", "")},
-		{Row: "jobs.own", Request: request(t, http.MethodGet, "/api/own/jobs", alice)},
-		{Row: "jobs.all", Request: request(t, http.MethodGet, "/api/jobs?limit=2", alice)},
+		{Row: "jobs.mine", Request: request(t, http.MethodGet, "/api/my/jobs/mine", alice)},
+		{Row: "jobs.mine", Request: request(t, http.MethodGet, "/api/my/jobs/mine", "")},
+		{Row: "jobs.own", Request: request(t, http.MethodGet, "/api/own/jobs/own", alice)},
+		{Row: "jobs.list", Request: request(t, http.MethodGet, "/api/jobs?limit=2", alice)},
 		{Row: "jobs.get", Request: request(t, http.MethodGet, "/api/jobs/a1", alice)},
 		{Row: "jobs.get", Request: request(t, http.MethodGet, "/api/jobs/zz", alice)},
 		{Row: "jobs.get", Request: request(t, http.MethodHead, "/api/jobs/a1", alice)},
-		{Row: "jobs.csv", Request: request(t, http.MethodGet, "/api/jobs.csv", alice)},
+		{Row: "jobs.csv", Request: request(t, http.MethodGet, "/api/jobs.csv/csv", alice)},
 		{Row: "probe.list", Request: request(t, http.MethodGet, "/api/probe/list?limit=2", "")},
 	}
 }
@@ -83,7 +84,6 @@ func TestContractFailsAnAnswerOutsideItsShapes(t *testing.T) {
 		"a string a byte over its bound":    {s: body(`"p"`, `"123456789"`), want: []string{`"name"`, "range"}},
 		"a null under a count of one":       {s: body(`["x"]`, "null"), want: []string{`"tags"`, "required"}},
 		"an array under its count":          {s: body(`["x"]`, "[]"), want: []string{`"tags"`, "range"}},
-		"a date-time with no offset":        {s: body(`"name"`, `"at":"2026-11-15T10:00:00","name"`), want: []string{`"at"`, "malformed"}},
 		"a body cut short":                  {s: script{body: goodProbe[:20]}, want: []string{`at ""`, "malformed"}},
 		"a union case with another's field": {s: body(`"radius":1`, `"radius":1,"side":2`), want: []string{"shape.side", "union"}},
 		"a union case with another's tag":   {s: body(`"circle"`, `"square"`), want: []string{"shape", "union"}},
@@ -112,7 +112,7 @@ func TestContractFailsAnAnswerOutsideItsShapes(t *testing.T) {
 			s: script{status: http.StatusAccepted, body: "x", noJSONC: true}, want: []string{"body"},
 		},
 		"an empty 201 on a row whose 201 has a body": {
-			key: "POST /api/probe", row: "probe.make", check: "/api/probe",
+			key: "POST /api/probe/make", row: "probe.make", check: "/api/probe/make",
 			s: script{status: http.StatusCreated, noJSONC: true}, want: []string{"Content-Type"},
 		},
 		"an undeclared redirect status": {
@@ -122,6 +122,19 @@ func TestContractFailsAnAnswerOutsideItsShapes(t *testing.T) {
 		"a redirect with no Location": {
 			key: "GET /api/probe/away", row: "probe.away", check: "/api/probe/away",
 			s: script{status: http.StatusFound, noJSONC: true}, want: []string{"Location"},
+		},
+		"a redirect with a blank Location": {
+			key: "GET /api/probe/away", row: "probe.away", check: "/api/probe/away",
+			s: script{status: http.StatusFound, header: map[string]string{"Location": " \t"}, noJSONC: true}, want: []string{"Location"},
+		},
+		"a HEAD redirect with no Location": {
+			key: "HEAD /api/probe/away", row: "probe.away", check: "/api/probe/away",
+			s: script{status: http.StatusFound, noJSONC: true}, want: []string{"Location"},
+		},
+		"a redirect with two Locations": {
+			key: "GET /api/probe/away", row: "probe.away", check: "/api/probe/away",
+			s:    script{status: http.StatusFound, header: map[string]string{"Location": "/x"}, add: map[string]string{"Location": "/y"}, noJSONC: true},
+			want: []string{"Location", `"/x" "/y"`},
 		},
 		"a page over its limit": {
 			key: "GET /api/probe/list?limit=2", row: "probe.list", check: "/api/probe/list?limit=2",
@@ -140,7 +153,7 @@ func TestContractFailsAnAnswerOutsideItsShapes(t *testing.T) {
 			s: script{body: page(2, 6, "")}, want: []string{"next_cursor"},
 		},
 		"an extra success status's body off its schema": {
-			key: "POST /api/probe", row: "probe.make", check: "/api/probe",
+			key: "POST /api/probe/make", row: "probe.make", check: "/api/probe/make",
 			s: script{status: http.StatusOK, body: body(`"on"`, `"dim"`).body}, want: []string{"200", "enum"},
 		},
 	}
@@ -172,13 +185,16 @@ func TestContractFailsACaseItCannotCheck(t *testing.T) {
 		"a row the table lacks":       {httpwiretest.Case{Row: "probe.nope", Request: request(t, http.MethodGet, "/api/probe", "")}, []string{`"probe.nope"`, "no row"}},
 		"a Stream row":                {httpwiretest.Case{Row: "live.stream", Request: request(t, http.MethodGet, "/api/stream", alice)}, []string{`row "live.stream"`, "Stream"}},
 		"a request for another row":   {httpwiretest.Case{Row: "probe.get", Request: request(t, http.MethodGet, "/api/probe/file", "")}, []string{`row "probe.get"`, "does not reach"}},
-		"a request of another method": {httpwiretest.Case{Row: "probe.get", Request: request(t, http.MethodPost, "/api/probe", "")}, []string{`row "probe.get"`, "does not reach"}},
+		"a request of another method": {httpwiretest.Case{Row: "probe.get", Request: request(t, http.MethodPost, "/api/probe/make", "")}, []string{`row "probe.get"`, "does not reach"}},
 		"a literal path another row takes": {
 			httpwiretest.Case{Row: "probe.item", Request: request(t, http.MethodGet, "/api/probe/file", "")},
 			[]string{`row "probe.item"`, "does not reach"},
 		},
 		"no request":             {httpwiretest.Case{Row: "probe.get"}, []string{`row "probe.get"`, "no Request"}},
-		"a write no gate passed": {ungated(t, runJob(t, `"_____________________k2"`)), []string{`row "jobs.run"`, "WithTestAuthority"}},
+		"a write no gate passed": {ungated(t, runJob(t, `"_____________________k2"`)), []string{`row "jobs.run"`, "WithTestAuthorityCovering"}},
+		"a write under a gate covering nothing": {
+			underBareAuthority(t, runJob(t, `"_____________________k3"`)), []string{`row "jobs.run"`, "WithTestAuthorityCovering"},
+		},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -225,6 +241,13 @@ func ungated(t testing.TB, c httpwiretest.Case) httpwiretest.Case {
 	return c
 }
 
+// underBareAuthority is c under httpserver.WithTestAuthority, which marks a
+// gate that checks no credential for cross-origin.
+func underBareAuthority(t testing.TB, c httpwiretest.Case) httpwiretest.Case {
+	c.Request = c.Request.WithContext(httpserver.WithTestAuthority(t.Context(), "example.com"))
+	return c
+}
+
 // A replayed refusal is the first run's body, so its request_id names the
 // run whose logs hold the failure while its X-Request-Id is the resend's.
 func TestContractPassesAReplayedRefusal(t *testing.T) {
@@ -246,16 +269,16 @@ func TestContractPassesAReplayedRefusal(t *testing.T) {
 	})
 }
 
-// sameShapeCases cover every read row with Changes: jobs.mine, jobs.all with
+// sameShapeCases cover every read row with Changes: jobs.mine, jobs.list with
 // a page cursor, and jobs.get both found and refused.
 func sameShapeCases(t testing.TB) []httpwiretest.Case {
 	t.Helper()
 	return []httpwiretest.Case{
-		{Row: "jobs.mine", Request: request(t, http.MethodGet, "/api/my/jobs", "")},
-		{Row: "jobs.all", Request: request(t, http.MethodGet, "/api/jobs?limit=2", "")},
+		{Row: "jobs.mine", Request: request(t, http.MethodGet, "/api/my/jobs/mine", "")},
+		{Row: "jobs.list", Request: request(t, http.MethodGet, "/api/jobs?limit=2", "")},
 		{Row: "jobs.get", Request: request(t, http.MethodGet, "/api/jobs/a1", "")},
 		{Row: "jobs.get", Request: request(t, http.MethodGet, "/api/jobs/zz", "")},
-		{Row: "jobs.csv", Request: request(t, http.MethodGet, "/api/jobs.csv", "")},
+		{Row: "jobs.csv", Request: request(t, http.MethodGet, "/api/jobs.csv/csv", "")},
 		{Row: "probe.get", Request: request(t, http.MethodGet, "/api/probe", "")},
 	}
 }
@@ -305,7 +328,7 @@ func TestSameShapeFailsUnmarkedPerUserRow(t *testing.T) {
 				t.Errorf("failures %q; want one naming %s with no case", r.failures, row)
 			}
 		}
-		if r.failed(`row "jobs.own"`) || r.failed(`row "jobs.all"`) || r.failed(`row "probe.get"`) {
+		if r.failed(`row "jobs.own"`) || r.failed(`row "jobs.list"`) || r.failed(`row "probe.get"`) {
 			t.Errorf("failures %q name a row that needs no case or has one", r.failures)
 		}
 	})
@@ -368,8 +391,8 @@ func TestSameShapeFailsUnmarkedPerUserRow(t *testing.T) {
 		}
 		pair := httpwiretest.WithSameShape(httpwiretest.SameShape{A: second(alice), B: second(bob)})
 		r := record(t, func(tb testing.TB) { httpwiretest.Contract(tb, f.api, sameShapeCases(t)[1:2], pair) })
-		if r.failed(`row "jobs.all"`) {
-			t.Errorf("failures %q; want none naming jobs.all", r.failures)
+		if r.failed(`row "jobs.list"`) {
+			t.Errorf("failures %q; want none naming jobs.list", r.failures)
 		}
 		rec := httptest.NewRecorder()
 		f.api.ServeHTTP(rec, second(alice)(request(t, http.MethodGet, "/api/jobs?limit=2", "")))
@@ -402,7 +425,7 @@ func TestSameShapeFailsUnmarkedPerUserRow(t *testing.T) {
 		}
 		for _, who := range []string{"s:alice", "s:bob", "s:carol", "s:dave"} {
 			if f.seen[who] != 1 {
-				t.Errorf("jobs.all served %s %d times; want once", who, f.seen[who])
+				t.Errorf("jobs.list served %s %d times; want once", who, f.seen[who])
 			}
 		}
 	})

@@ -11,6 +11,7 @@ import (
 	"mime"
 	"net/http"
 	"net/http/httptest"
+	"net/textproto"
 	"reflect"
 	"slices"
 	"strings"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/httpwire/internal/field"
 	"github.com/cplieger/go/httpwire/internal/wirelink"
 )
 
@@ -57,8 +59,10 @@ func WithSameShape(s SameShape) Option {
 // Contract serves each case through api and fails t, naming the row, on any
 // answer outside the row's declared shapes (a status, body, media type or
 // envelope; a refusal's request_id may name an earlier request, as a
-// replay's does, and a HEAD answer's body is not read). docs/testing.md
-// lists each check.
+// replay's does, and a HEAD answer's body is not read). It judges the
+// header the answer's status went out with, so a Raw producer whose type
+// only net/http's sniffing of the body would give fails the type check:
+// set the type before the status. docs/testing.md lists each check.
 func Contract(t testing.TB, api *httpwire.API, cases []Case, opts ...Option) {
 	t.Helper()
 	if api == nil {
@@ -104,23 +108,24 @@ type checker struct {
 	catalog *httpwire.Catalog
 	rows    map[string]*httpwire.Endpoint
 	mux     *http.ServeMux
-	prefix  string
+	table   *httpwire.Table
 	order   []*httpwire.Endpoint
-	// gateChecked is whether the binder refuses a write no gate passed.
+	// gateChecked is whether the binder refuses a write no gate covering
+	// the table's credential names passed.
 	gateChecked bool
 }
 
 func newChecker(t testing.TB, api *httpwire.API) *checker {
 	b := wirelink.Inspect(api)
 	tb := api.Table()
-	c := &checker{t: t, api: api, catalog: tb.Catalog, rows: map[string]*httpwire.Endpoint{}, mux: http.NewServeMux(), prefix: tb.Prefix}
+	c := &checker{t: t, api: api, catalog: tb.Catalog, rows: map[string]*httpwire.Endpoint{}, mux: http.NewServeMux(), table: tb}
 	c.guard, _ = b.Guard.(httpwire.Guard)
-	n := api.CredentialNames()
+	n := tb.CredentialNames()
 	c.gateChecked = len(n.Cookies) > 0 || n.EveryWrite
 	add := func(ep *httpwire.Endpoint) {
 		c.rows[ep.Name] = ep
 		c.order = append(c.order, ep)
-		c.mux.Handle(pattern(tb.Prefix, ep), http.NotFoundHandler())
+		c.mux.Handle(pattern(tb, ep), http.NotFoundHandler())
 	}
 	for i := range tb.Endpoints {
 		add(&tb.Endpoints[i])
@@ -157,8 +162,8 @@ func (c *checker) admit(cs Case) (ep *httpwire.Endpoint, body []byte, ok bool) {
 		return nil, nil, false
 	}
 	if c.gateChecked && ep.Method != http.MethodGet && ep.Method != http.MethodHead {
-		if host, _ := httpserver.MatchedAuthority(cs.Request.Context()); host == "" {
-			c.t.Errorf("httpwiretest: row %q: the case's write passed no gate, so it answers internal_not_run and no handler runs; build its request under httpserver.WithTestAuthority(ctx, host)", cs.Row)
+		if !httpserver.CrossOriginCovers(cs.Request, c.table.CredentialNames()) {
+			c.t.Errorf("httpwiretest: row %q: the case's write passed no gate covering the table's credential names, so the binder would answer internal_not_run with no handler run and the case is not served; build its request under httpserver.WithTestAuthorityCovering(ctx, host, table.CredentialNames())", cs.Row)
 			return nil, nil, false
 		}
 	}
@@ -176,11 +181,11 @@ func (c *checker) admit(cs Case) (ep *httpwire.Endpoint, body []byte, ok bool) {
 // row's path never reaches a parameter row beside it.
 func (c *checker) reaches(ep *httpwire.Endpoint, r *http.Request) bool {
 	_, got := c.mux.Handler(r)
-	return got == pattern(c.prefix, ep)
+	return got == pattern(c.table, ep)
 }
 
-func pattern(prefix string, ep *httpwire.Endpoint) string {
-	return ep.Method + " " + wirelink.FullPath(prefix, ep)
+func pattern(table *httpwire.Table, ep *httpwire.Endpoint) string {
+	return ep.Method + " " + table.Path(ep)
 }
 
 // withBody is a copy of r reading body.
@@ -219,11 +224,13 @@ func (c *checker) check(ep *httpwire.Endpoint, r *http.Request, a answer) {
 	switch {
 	case declared && r.Method != http.MethodHead:
 		success(ep, st, resp, a)
-		if ep.List && st == wirelink.Primary(ep) {
+		if ep.List && st == ep.Status {
 			if p := wirelink.PageProblem(r, a.rec.Body.Bytes()); p != "" {
 				a.fail("the page breaks a page rule: %s", p)
 			}
 		}
+	case declared && ep.Kind == httpwire.Redirect:
+		redirect(a)
 	case declared:
 	case st >= 200 && st < 300, ep.Kind == httpwire.Redirect && st >= 300 && st < 400:
 		a.fail("success status %d is not declared; the row declares %v", st, sortedKeys(statuses))
@@ -239,7 +246,7 @@ func (c *checker) conditionalAnswer(ep *httpwire.Endpoint, r *http.Request, a an
 	switch {
 	case a.rec.Code == http.StatusNotModified:
 		notModified(ep, r, a)
-		if ep.Conditional && r.Header.Get(headerIfNoneMatch) != "" {
+		if ep.Conditional && field.Given(r.Header, headerIfNoneMatch) {
 			c.validator(r, a)
 		}
 		return true
@@ -255,18 +262,18 @@ func notModified(ep *httpwire.Endpoint, r *http.Request, a answer) {
 	switch {
 	case !ep.Conditional:
 		a.fail("a 304 on a row that is not Conditional")
-	case r.Header.Get(headerIfNoneMatch) == "":
+	case !field.Given(r.Header, headerIfNoneMatch):
 		a.fail("a 304 to a request with no If-None-Match")
 	}
 }
 
 // validator judges a Conditional row's 304 against the answer to r without
-// If-None-Match: r must match its entity-tag, and the 304 sends the ETag,
-// Cache-Control, Vary and Expires that 200 sends (RFC 9110 sections 13.1.2
-// and 15.4.5).
+// If-None-Match: that 200 carries one entity-tag, r must match it, and the
+// 304 sends the ETag, Cache-Control, Vary and Expires that 200 sends (RFC
+// 9110 sections 13.1.2 and 15.4.5).
 func (c *checker) validator(r *http.Request, a answer) {
 	plain := r.Clone(r.Context())
-	plain.Header.Del(headerIfNoneMatch)
+	field.Delete(plain.Header, headerIfNoneMatch)
 	if plain.Body != nil {
 		plain.Body = http.NoBody
 	}
@@ -276,11 +283,23 @@ func (c *checker) validator(r *http.Request, a answer) {
 		a.fail("a 304 while the request without If-None-Match answers %d", current.Code)
 		return
 	}
-	if etag := current.Header().Get("ETag"); !httpserver.IfNoneMatch(r.Header, etag) {
-		a.fail("a 304 to If-None-Match %s, which does not match the current ETag %s", strings.Join(r.Header.Values(headerIfNoneMatch), ", "), etag)
+	// The binder hands the handler a header with every spelling of a field
+	// merged under its canonical key, which httpserver.IfNoneMatch reads,
+	// so the case's values under every spelling are what it judges here.
+	// It compares weakly against a strong tag, so a weak current tag goes
+	// without its W/, which weak comparison ignores on both sides (RFC 9110
+	// section 8.8.3.2).
+	etag, problem := entityTag(current.Result().Header)
+	if problem != "" {
+		a.fail("a 304 while the request without If-None-Match answers %s", problem)
+		return
+	}
+	inm := field.Values(r.Header, headerIfNoneMatch)
+	if !httpserver.IfNoneMatch(http.Header{headerIfNoneMatch: inm}, strings.TrimPrefix(etag, "W/")) {
+		a.fail("a 304 to If-None-Match %s, which does not match the current ETag %s", strings.Join(inm, ", "), etag)
 	}
 	for _, name := range []string{"ETag", "Cache-Control", "Vary", "Expires"} {
-		want, got := current.Header().Values(name), a.rec.Header().Values(name)
+		want, got := current.Result().Header.Values(name), a.sent().Values(name)
 		switch {
 		case len(want) == 0:
 		case len(got) == 0:
@@ -291,22 +310,26 @@ func (c *checker) validator(r *http.Request, a answer) {
 	}
 }
 
-// conditional checks that a Conditional row's 200 carries an entity-tag and,
-// on a request with no If-None-Match, sends it again naming that tag and
-// expects a 304.
+// conditional checks that a Conditional row's 200 carries one entity-tag,
+// and that its request's If-None-Match, when it has one, does not match
+// that tag, which asks a 304 (RFC 9110 section 13.1.2); a request with no
+// If-None-Match it sends again naming that tag and expects a 304.
 func (c *checker) conditional(ep *httpwire.Endpoint, r *http.Request, a answer) {
-	etag := a.rec.Header().Get("ETag")
+	etag, problem := entityTag(a.sent())
 	switch {
-	case etag == "":
-		a.fail("a 200 with no ETag on a Conditional row")
+	case problem != "":
+		a.fail("%s", problem)
 		return
-	case !isEntityTag(etag):
-		a.fail("ETag %q is not an entity-tag (RFC 9110 section 8.8.3)", etag)
-		return
-	case r.Header.Get(headerIfNoneMatch) != "":
+	case field.Given(r.Header, headerIfNoneMatch):
+		// IfNoneMatch compares weakly against the strong form of a tag
+		// (RFC 9110 section 8.8.3.2), as validator does.
+		if inm := field.Values(r.Header, headerIfNoneMatch); httpserver.IfNoneMatch(http.Header{headerIfNoneMatch: inm}, strings.TrimPrefix(etag, "W/")) {
+			a.fail("a 200 to If-None-Match %s, which matches its ETag %s; want 304", strings.Join(inm, ", "), etag)
+		}
 		return
 	}
 	again := r.Clone(r.Context())
+	field.Delete(again.Header, headerIfNoneMatch)
 	again.Header.Set(headerIfNoneMatch, etag)
 	if again.Body != nil {
 		again.Body = http.NoBody
@@ -317,6 +340,21 @@ func (c *checker) conditional(ep *httpwire.Endpoint, r *http.Request, a answer) 
 }
 
 const headerIfNoneMatch = "If-None-Match"
+
+// entityTag is the one entity-tag a Conditional row's 200 sends in h, else
+// why it sends none (RFC 9110 sections 8.8.3 and 13.1.2).
+func entityTag(h http.Header) (tag, problem string) {
+	tags := h.Values("ETag")
+	switch {
+	case len(tags) == 0:
+		return "", "a 200 with no ETag on a Conditional row"
+	case len(tags) > 1:
+		return "", fmt.Sprintf("a 200 with %d ETag values (%s); an answer carries one", len(tags), strings.Join(tags, ", "))
+	case !isEntityTag(tags[0]):
+		return "", fmt.Sprintf("ETag %q is not an entity-tag (RFC 9110 section 8.8.3)", tags[0])
+	}
+	return tags[0], ""
+}
 
 // isEntityTag reports whether s is [W/] DQUOTE *etagc DQUOTE.
 func isEntityTag(s string) bool {
@@ -335,7 +373,7 @@ func isEntityTag(s string) bool {
 // successes are ep's success statuses, each to its Response type (nil for
 // none).
 func successes(ep *httpwire.Endpoint) map[int]reflect.Type {
-	out := map[int]reflect.Type{wirelink.Primary(ep): ep.Response}
+	out := map[int]reflect.Type{ep.Status: ep.Response}
 	for _, s := range ep.Successes {
 		out[s.Status] = s.Response
 	}
@@ -355,10 +393,8 @@ func success(ep *httpwire.Endpoint, status int, resp reflect.Type, a answer) {
 	body := a.rec.Body.Bytes()
 	switch {
 	case ep.Kind == httpwire.Redirect:
-		if a.rec.Header().Get("Location") == "" {
-			a.fail("a redirect with no Location")
-		}
-	case ep.Kind == httpwire.Raw && status == wirelink.Primary(ep):
+		redirect(a)
+	case ep.Kind == httpwire.Raw && status == ep.Status:
 		mediaIn(a, ep.ContentTypes)
 	case ep.Kind == httpwire.Raw || resp == nil:
 		if len(body) != 0 {
@@ -373,11 +409,22 @@ func success(ep *httpwire.Endpoint, status int, resp reflect.Type, a answer) {
 	}
 }
 
+// redirect fails a redirect, a HEAD's included, that carries no one
+// Location holding more than whitespace.
+func redirect(a answer) {
+	if locs := a.sent().Values("Location"); len(locs) != 1 || textproto.TrimString(locs[0]) == "" {
+		a.fail("a redirect with the Location values %q; it carries one", locs)
+	}
+}
+
 const mediaJSON = "application/json"
 
 // mediaIn fails an answer whose media type is none of types.
 func mediaIn(a answer, types []string) {
-	ct := a.rec.Header().Get("Content-Type")
+	ct, ok := oneContentType(a)
+	if !ok {
+		return
+	}
 	media, _, err := mime.ParseMediaType(ct)
 	if err == nil && slices.ContainsFunc(types, func(t string) bool {
 		m, _, _ := mime.ParseMediaType(t)
@@ -391,7 +438,10 @@ func mediaIn(a answer, types []string) {
 // mediaIs reports whether the answer's media type is want, failing it when
 // not.
 func mediaIs(a answer, want, whose string) bool {
-	ct := a.rec.Header().Get("Content-Type")
+	ct, ok := oneContentType(a)
+	if !ok {
+		return false
+	}
 	media, _, err := mime.ParseMediaType(ct)
 	if err != nil || media != want {
 		a.fail("Content-Type %q; %s %s", ct, whose, want)
@@ -399,6 +449,21 @@ func mediaIs(a answer, want, whose string) bool {
 	}
 	return true
 }
+
+// oneContentType is the answer's one Content-Type, failing it for two or
+// more: the binder merges every spelling into the canonical key before the
+// status goes out, so two values are two the producer set.
+func oneContentType(a answer) (string, bool) {
+	if vs := a.sent().Values("Content-Type"); len(vs) > 1 {
+		a.fail("%d Content-Type values (%s); an answer carries one", len(vs), strings.Join(vs, ", "))
+		return "", false
+	}
+	return a.sent().Get("Content-Type"), true
+}
+
+// sent is the header the answer went out with, as its status was written.
+// The binder canonicalized it, so every read is under the canonical key.
+func (a answer) sent() http.Header { return a.rec.Result().Header }
 
 func (c *checker) refusal(ep *httpwire.Endpoint, a answer) {
 	if !mediaIs(a, mediaJSON, "an error envelope is") {

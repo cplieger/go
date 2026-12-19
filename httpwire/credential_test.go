@@ -21,16 +21,17 @@ import (
 var headerKey = httpwire.Scheme{Name: "hkey", Kind: httpwire.SchemeAPIKeyHeader, Param: "X-Api-Key"}
 
 // seenCredentials is what a handler read of the request's credentials:
-// its cookie names, whether Authorization, Proxy-Authorization or
-// X-Api-Key reached it, and whether a form a middleware parsed or a body
-// it could replay did.
+// its cookie names, every key naming Cookie, Authorization,
+// Proxy-Authorization or X-Api-Key that reached it, since r.Cookies reads
+// the canonical key alone, and whether a form a middleware parsed or a
+// body it could replay did.
 func seenCredentials(r *http.Request) []string {
 	var seen []string
 	for _, ck := range r.Cookies() {
 		seen = append(seen, "cookie "+ck.Name)
 	}
 	for k := range r.Header {
-		if strings.EqualFold(k, "Authorization") || strings.EqualFold(k, "Proxy-Authorization") || strings.EqualFold(k, headerKey.Param) {
+		if slices.Contains([]string{"Cookie", "Authorization", "Proxy-Authorization", headerKey.Param}, http.CanonicalHeaderKey(k)) {
 			seen = append(seen, k)
 		}
 	}
@@ -74,7 +75,7 @@ func TestAHandlerSeesNoCredential(t *testing.T) {
 			c := newCase(t)
 			acceptKey(t, c)
 			c.tb.Schemes = append(c.tb.Schemes, headerKey)
-			row(c.tb, "jobs.get").Access.Schemes = []string{"session", "key", "hkey"}
+			row(c.tb, "job.get").Access.Schemes = []string{"session", "key", "hkey"}
 			ep := row(c.tb, "archive.export")
 			ep.Access, ep.PersonActions = tc.access, nil
 			var seen []string
@@ -83,11 +84,40 @@ func TestAHandlerSeesNoCredential(t *testing.T) {
 				w.Header().Set("Content-Type", "application/zip")
 				_, _ = w.Write([]byte("PK"))
 			}))
-			rec := answer(c.mustBuild(t), parsedBefore(request(http.MethodPost, "/api/archive", "", tc.header...)))
+			rec := answer(c.mustBuild(t), parsedBefore(request(http.MethodPost, "/api/archive/export", "", tc.header...)))
 			if rec.Code != http.StatusOK || len(seen) != 0 {
 				t.Errorf("answered %d %s; the handler saw %v, want nothing", rec.Code, rec.Body, seen)
 			}
 		})
+	}
+}
+
+// The strip deletes a credential under every key naming its field, in any
+// ASCII case, as net/http reads a name, so a lowercase key a middleware set
+// goes too; a key folding to one only outside ASCII names no field and
+// reaches the handler as set.
+func TestAHandlerSeesNoCredentialInAnyCase(t *testing.T) {
+	c := newCase(t)
+	acceptKey(t, c)
+	c.tb.Schemes = append(c.tb.Schemes, headerKey)
+	row(c.tb, "job.get").Access.Schemes = []string{"session", "key", "hkey"}
+	ep := row(c.tb, "archive.export")
+	ep.Access, ep.PersonActions = httpwire.Access{Class: httpwire.Public}, nil
+	var seen, lookalike []string
+	c.binds["archive.export"] = bindHandler("archive.export", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen, lookalike = seenCredentials(r), r.Header["X-Api-\u212aey"]
+		w.Header().Set("Content-Type", "application/zip")
+		_, _ = w.Write([]byte("PK"))
+	}))
+	r := request(http.MethodPost, "/api/archive/export", "")
+	r.Header["cookie"] = []string{"sid=s1"}
+	r.Header["authorization"] = []string{"Bearer k1"}
+	r.Header["proxy-authorization"] = []string{"Basic cDpw"}
+	r.Header["x-api-key"] = []string{"k2"}
+	r.Header["X-Api-\u212aey"] = []string{"k3"}
+	rec := answer(c.mustBuild(t), r)
+	if rec.Code != http.StatusOK || len(seen) != 0 || !slices.Equal(lookalike, []string{"k3"}) {
+		t.Errorf("answered %d %s; the handler saw %v and the lookalike %q, want nothing and k3", rec.Code, rec.Body, seen, lookalike)
 	}
 }
 
@@ -96,7 +126,7 @@ func TestAHandlerSeesNoCredential(t *testing.T) {
 func TestAGuardlessPublicRowSeesNoCredential(t *testing.T) {
 	c := newCase(t)
 	c.tb.Endpoints = []httpwire.Endpoint{*row(c.tb, "auth.sso")}
-	c.tb.ClientHeader = ""
+	c.tb.ClientVersion = false
 	c.tb.Schemes = nil
 	var seen []string
 	c.binds = map[string]httpwire.Binding{"auth.sso": bindHandler("auth.sso", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -124,12 +154,12 @@ func TestANestedDispatchSetsNoCredential(t *testing.T) {
 		return err
 	})
 	outer := producing(t, setsCredential("archive.export"), "archive.export", func(w http.ResponseWriter, r *http.Request) error {
-		inner.ServeHTTP(httptest.NewRecorder(), gated(request(http.MethodPost, "/api/archive", "").WithContext(r.Context())))
+		inner.ServeHTTP(httptest.NewRecorder(), gated(request(http.MethodPost, "/api/archive/export", "").WithContext(r.Context())))
 		w.Header().Set("Content-Type", "application/zip")
 		_, err := w.Write([]byte("PK"))
 		return err
 	})
-	rec := answer(outer, request(http.MethodPost, "/api/archive", ""))
+	rec := answer(outer, request(http.MethodPost, "/api/archive/export", ""))
 	if rec.Code != http.StatusOK || rec.Header().Get("Account-Hint") != fixtureExpect {
 		t.Errorf("answered %d Account-Hint %q, want 200 and the admitted %q", rec.Code, rec.Header().Get("Account-Hint"), fixtureExpect)
 	}
@@ -229,7 +259,7 @@ func TestACredentialAnswerLeavesOnlyOnSuccess(t *testing.T) {
 			sink := &logSink{}
 			c.opts["logger"] = httpwire.WithLogger(slog.New(sink))
 			overEach(t, c.mustBuild(t), func(t *testing.T, srv *httptest.Server) {
-				req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/api/archive", http.NoBody)
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/api/archive/export", http.NoBody)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -295,7 +325,7 @@ func TestSetsCredentialIsTheProducersRun(t *testing.T) {
 				_, err := w.Write([]byte("PK"))
 				return err
 			})
-			rec := answer(c.mustBuild(t), request(http.MethodPost, "/api/archive", ""))
+			rec := answer(c.mustBuild(t), request(http.MethodPost, "/api/archive/export", ""))
 			if producer != nil {
 				got = append(got, httpwire.SetsCredential(producer))
 			}

@@ -54,11 +54,11 @@ func TestOwnAnswerRowLogsAnUndeclaredSuccessStatus(t *testing.T) {
 		status       int
 		logged       bool
 	}{
-		"a Raw row's primary":             {nil, http.MethodPost, "/api/archive", http.StatusOK, false},
-		"a Raw row's undeclared 201":      {nil, http.MethodPost, "/api/archive", http.StatusCreated, true},
-		"a Raw row's undeclared 204":      {nil, http.MethodPost, "/api/archive", http.StatusNoContent, true},
-		"a Raw row's declared 204":        {declare204("archive.export"), http.MethodPost, "/api/archive", http.StatusNoContent, false},
-		"a Raw row's refusal":             {nil, http.MethodPost, "/api/archive", http.StatusBadRequest, false},
+		"a Raw row's primary":             {nil, http.MethodPost, "/api/archive/export", http.StatusOK, false},
+		"a Raw row's undeclared 201":      {nil, http.MethodPost, "/api/archive/export", http.StatusCreated, true},
+		"a Raw row's undeclared 204":      {nil, http.MethodPost, "/api/archive/export", http.StatusNoContent, true},
+		"a Raw row's declared 204":        {declare204("archive.export"), http.MethodPost, "/api/archive/export", http.StatusNoContent, false},
+		"a Raw row's refusal":             {nil, http.MethodPost, "/api/archive/export", http.StatusBadRequest, false},
 		"a Stream row's primary":          {nil, http.MethodGet, "/api/stream", http.StatusOK, false},
 		"a Stream row's undeclared 202":   {nil, http.MethodGet, "/api/stream", http.StatusAccepted, true},
 		"a Stream row's declared 204":     {declare204("live.stream"), http.MethodGet, "/api/stream", http.StatusNoContent, false},
@@ -90,7 +90,7 @@ func TestOwnAnswerRowLogsAnUndeclaredSuccessStatus(t *testing.T) {
 		if rec := serveSession(api, http.MethodGet, "/api/sso", ""); rec.Code != http.StatusOK || !sink.has("ERROR", "row=auth.sso", "status=200") {
 			t.Errorf("answer %d, log %v", rec.Code, sink.all())
 		}
-		if rec := serveSession(api, http.MethodPost, "/api/archive", ""); rec.Code != http.StatusOK || sink.has("ERROR", "row=archive.export") {
+		if rec := serveSession(api, http.MethodPost, "/api/archive/export", ""); rec.Code != http.StatusOK || sink.has("ERROR", "row=archive.export") {
 			t.Errorf("answer %d, log %v", rec.Code, sink.all())
 		}
 	})
@@ -99,7 +99,7 @@ func TestOwnAnswerRowLogsAnUndeclaredSuccessStatus(t *testing.T) {
 			w.WriteHeader(http.StatusOK)
 			w.WriteHeader(http.StatusCreated)
 		})
-		if rec := serveSession(api, http.MethodPost, "/api/archive", ""); rec.Code != http.StatusOK || len(sink.all()) != 0 {
+		if rec := serveSession(api, http.MethodPost, "/api/archive/export", ""); rec.Code != http.StatusOK || len(sink.all()) != 0 {
 			t.Errorf("answer %d, log %v", rec.Code, sink.all())
 		}
 	})
@@ -113,7 +113,7 @@ func TestInformationalStatusPassesThrough(t *testing.T) {
 	})
 	srv := httptest.NewServer(gateHandler(api))
 	defer srv.Close()
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/api/archive", http.NoBody)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/api/archive/export", http.NoBody)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +153,7 @@ func bytesExport(t *testing.T, c *apiCase) {
 	t.Helper()
 	row(c.tb, "archive.export").RequestTypes = []string{"application/octet-stream"}
 	c.opts["schema"] = httpwire.WithSchema(editDoc(t, func(paths map[string]any) {
-		opOf(paths, "/api/archive", "post")["requestBody"] = map[string]any{
+		opOf(paths, "/api/archive/export", "post")["requestBody"] = map[string]any{
 			"required": true, "content": map[string]any{"application/octet-stream": map[string]any{"schema": map[string]any{}}},
 		}
 	}))
@@ -176,7 +176,7 @@ func rawWriteAPI(t *testing.T, h http.HandlerFunc) (*httpwire.API, *int) {
 
 // exportUpload is a bytes request to the Raw write row.
 func exportUpload(body string) *http.Request {
-	r := gatedRequest(http.MethodPost, "/api/archive", strings.NewReader(body))
+	r := gatedRequest(http.MethodPost, "/api/archive/export", strings.NewReader(body))
 	expectSession(r)
 	r.Header.Set("Content-Type", "application/octet-stream")
 	return r

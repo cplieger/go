@@ -56,7 +56,7 @@ func TestAHeldKeyedRowEntersTheHoldOncePerRequest(t *testing.T) {
 // (response-ownership test 8, its Keyed cases).
 func TestAKeyedCreatedAnswerKeepsLocationAndETag(t *testing.T) {
 	register := func(kf *keyedFixture) *httptest.ResponseRecorder {
-		return kf.do(http.MethodPost, "/api/users", `{"name":"ann"}`, testKey("c"))
+		return kf.do(http.MethodPost, "/api/users/register", `{"name":"ann"}`, testKey("c"))
 	}
 	t.Run("replayed", func(t *testing.T) {
 		kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)

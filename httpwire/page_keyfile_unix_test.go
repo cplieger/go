@@ -35,7 +35,7 @@ func TestAClosedKeyFileAnswersSealingKeyUnavailable(t *testing.T) {
 	sink := &logSink{}
 	s := newPageStore(t, 10, httpwire.WithSealer(kf.Sealer()), httpwire.WithLogger(slog.New(sink)))
 	c := pageOf(t, s.get("/api/items?limit=3", sessionA)).NextCursor
-	handle := sealOn(t, s, "/api/handles", sessionA, func(ctx context.Context) string {
+	handle := sealOn(t, s, "/api/handles/seal", sessionA, func(ctx context.Context) string {
 		v, err := httpwire.Seal(ctx, "state", []byte("payload"), time.Hour)
 		if err != nil {
 			return "error " + err.Error()
@@ -60,7 +60,7 @@ func TestAClosedKeyFileAnswersSealingKeyUnavailable(t *testing.T) {
 		wantKeyless(t, s.get("/api/items?limit=3", sessionA))
 	})
 	t.Run("Seal", func(t *testing.T) {
-		got := sealOn(t, s, "/api/handles", sessionA, func(ctx context.Context) string {
+		got := sealOn(t, s, "/api/handles/seal", sessionA, func(ctx context.Context) string {
 			_, err := httpwire.Seal(ctx, "state", []byte("payload"), time.Hour)
 			return strconv.FormatBool(errors.Is(err, sealed.ErrNoKey))
 		})
@@ -69,7 +69,7 @@ func TestAClosedKeyFileAnswersSealingKeyUnavailable(t *testing.T) {
 		}
 	})
 	t.Run("Open", func(t *testing.T) {
-		got := sealOn(t, s, "/api/handles", sessionA, func(ctx context.Context) string {
+		got := sealOn(t, s, "/api/handles/seal", sessionA, func(ctx context.Context) string {
 			_, err := httpwire.Open(ctx, "state", handle)
 			return strconv.FormatBool(errors.Is(err, sealed.ErrNoKey) && !errors.Is(err, httpwire.ErrSealed))
 		})

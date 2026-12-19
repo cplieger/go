@@ -52,7 +52,7 @@ func listRow() httpwire.Endpoint {
 
 func conditionalRow() httpwire.Endpoint {
 	return httpwire.Endpoint{
-		Name: "files.read", Method: http.MethodGet, Path: "/files/{id}", Summary: "Read a file", Description: "Reads a file.",
+		Name: "files.get", Method: http.MethodGet, Path: "/files/{id}", Summary: "Read a file", Description: "Reads a file.",
 		Params: reflect.TypeFor[transportID](), Kind: httpwire.Raw, ContentTypes: []string{"text/plain"}, Access: public, Conditional: true,
 	}
 }
@@ -105,14 +105,14 @@ func TestConcepts(t *testing.T) {
 		},
 		"a JSON body": {
 			row: &httpwire.Endpoint{
-				Name: "notes.add", Method: http.MethodPost, Path: "/notes", Summary: "Add a note", Description: "Adds a note.",
+				Name: "notes.add", Method: http.MethodPost, Path: "/notes/add", Summary: "Add a note", Description: "Adds a note.",
 				Request: reflect.TypeFor[startRequest](), Response: reflect.TypeFor[job](), Access: public,
 			},
 			want: with("bodies"),
 		},
 		"a bytes body": {
 			row: &httpwire.Endpoint{
-				Name: "files.upload", Method: http.MethodPost, Path: "/files/{id}", Summary: "Store a file", Description: "Stores a file.",
+				Name: "files.upload", Method: http.MethodPost, Path: "/files/{id}/upload", Summary: "Store a file", Description: "Stores a file.",
 				Params: reflect.TypeFor[transportID](), RequestTypes: []string{"image/png"}, Access: public,
 			},
 			want: with("bodies"),
@@ -122,7 +122,7 @@ func TestConcepts(t *testing.T) {
 		"a Keyed row": {
 			schemes: []httpwire.Scheme{keyScheme},
 			row: &httpwire.Endpoint{
-				Name: "jobs.launch", Method: http.MethodPost, Path: "/jobs", Summary: "Launch a job", Description: "Launches a job.",
+				Name: "jobs.launch", Method: http.MethodPost, Path: "/jobs/launch", Summary: "Launch a job", Description: "Launches a job.",
 				Request: reflect.TypeFor[startRequest](), Response: reflect.TypeFor[job](), Status: http.StatusAccepted, Access: key, Keyed: true,
 			},
 			want: with("bodies", "idempotency"),

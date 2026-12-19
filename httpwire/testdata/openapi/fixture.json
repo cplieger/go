@@ -24,6 +24,35 @@
         "required": ["id"],
         "type": "object"
       },
+      "JobPage": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Job"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": "string"
+          },
+          "offset": {
+            "maximum": 999999999999999,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "prev_cursor": {
+            "type": "string"
+          },
+          "total": {
+            "maximum": 999999999999999,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["items", "offset", "total"],
+        "type": "object"
+      },
       "Nudge": {
         "additionalProperties": false,
         "properties": {
@@ -69,7 +98,7 @@
   },
   "openapi": "3.1.0",
   "paths": {
-    "/api/archive": {
+    "/api/archive/export": {
       "post": {
         "description": "Exports an archive.",
         "operationId": "archive.export",
@@ -121,8 +150,27 @@
     "/api/jobs": {
       "get": {
         "description": "Lists the jobs.",
-        "operationId": "jobs.all",
+        "operationId": "jobs.list",
         "parameters": [
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "x-max-bytes": 1416
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
           {
             "in": "query",
             "name": "state",
@@ -138,10 +186,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/Job"
-                  },
-                  "type": ["array", "null"]
+                  "$ref": "#/components/schemas/JobPage"
                 }
               }
             },
@@ -212,7 +257,7 @@
     "/api/jobs/{id}": {
       "get": {
         "description": "Reads one job.",
-        "operationId": "jobs.get",
+        "operationId": "job.get",
         "parameters": [
           {
             "in": "path",
