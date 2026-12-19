@@ -2,6 +2,9 @@ package httpserver
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 
@@ -21,7 +24,6 @@ const (
 	maxKeyFileBytes             = 64 << 10
 )
 
-// msgFileReachable is the one line for a key file that others can reach.
 const msgFileReachable = "httpserver.file.reachable"
 
 // keyDir is CertConfig.Dir opened as a root, the one way the store reaches
@@ -42,6 +44,15 @@ var writeKeyFile = func(ctx context.Context, root *os.Root, name string, data []
 // stand in another owner, since they cannot chown.
 var checkKeyFile = filesafe.CheckDataFile
 
+// openKeyFile is every key-file open; tests swap it to replay a lookup that
+// raced.
+var openKeyFile = filesafe.OpenRegularInRootNoFollow
+
+// errNoKeyFile marks a key-file open that found nothing at the name, the one
+// absence the store acts on: a lookup that raced (filesafe.ErrRaced, whose
+// cause can be ENOENT) or a failed read of an opened file is not absence.
+var errNoKeyFile = errors.New("httpserver: no key file at the name")
+
 // keyRead keeps a refused file's bytes beside the policy's verdict, since a
 // commit's read-back names a refused file by its bytes when it moves it aside.
 type keyRead struct {
@@ -53,16 +64,24 @@ type keyRead struct {
 // readRaw judges the descriptor it read, so the verdict is about these bytes.
 // Only a failed open or read is err.
 func (d *keyDir) readRaw(ctx context.Context, name string) (keyRead, error) {
-	f, _, err := filesafe.OpenRegularInRootNoFollow(d.root, name)
+	f, _, err := openKeyFile(d.root, name)
 	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) && !errors.Is(err, filesafe.ErrRaced) {
+			err = fmt.Errorf("%w: %w", errNoKeyFile, err)
+		}
 		return keyRead{}, err
 	}
 	defer func() { _ = f.Close() }()
 	b, err := filesafe.ReadBoundedFile(ctx, f, maxKeyFileBytes)
 	if err != nil {
-		return keyRead{}, err
+		// The descriptor's name is the derived path of the file in Dir.
+		return keyRead{}, filesafe.ReduceOSError(err)
 	}
 	reach, refused := checkKeyFile(f)
+	if refused != nil && !errors.Is(refused, filesafe.ErrNotOwned) && !errors.Is(refused, filesafe.ErrNotRegular) {
+		// A failed descriptor stat names the file's derived path in Dir.
+		refused = filesafe.ReduceOSError(refused)
+	}
 	return keyRead{b: b, reach: reach, refused: refused}, nil
 }
 

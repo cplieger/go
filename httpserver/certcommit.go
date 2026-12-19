@@ -27,9 +27,11 @@ var unreadableSuffix = func() string {
 
 // commit writes p at name as a commit point: the creation, the stage or the
 // activation. prev is the fingerprint name held before, nil when it held
-// nothing. nil means p is at name. An error means it is not, and a found
-// file that would otherwise be adopted has been moved aside. The caller holds
-// the save lock, so the read-back after a rename error is conclusive.
+// nothing. nil means p is at name. Any error means p is not known to be
+// there: a found file that would otherwise be adopted is moved aside, and
+// under RootKeyFileNotMoved or an error matching filesafe.ErrRaced what name
+// holds is unknown. The caller's save lock makes the read-back conclusive
+// against this store only, not another writer.
 func (d *keyDir) commit(ctx context.Context, name string, p *certPair, prev *[sha256.Size]byte) error {
 	b, err := p.encode()
 	if err != nil {
@@ -47,14 +49,15 @@ func (d *keyDir) commit(ctx context.Context, name string, p *certPair, prev *[sh
 
 // readBack decides a rename error by what name holds: the intended pair
 // (committed), the previous one or nothing (not committed), or anything else,
-// which is moved aside.
+// which is moved aside. A read whose lookup raced decides nothing.
 func (d *keyDir) readBack(ctx context.Context, name string, intended [sha256.Size]byte, prev *[sha256.Size]byte, werr error) error {
 	r, err := d.readRaw(ctx, name)
-	if errors.Is(err, fs.ErrNotExist) {
+	switch {
+	case errors.Is(err, errNoKeyFile):
 		return werr
+	case errors.Is(err, filesafe.ErrRaced):
+		return errors.Join(werr, err)
 	}
-	// why is the reason the found file is not adopted: unreadable, refused
-	// by the policy, or not a pair.
 	why := err
 	if why == nil {
 		why = r.refused
@@ -103,7 +106,7 @@ func (d *keyDir) moveAside(name string, b []byte, readable bool, intended, found
 	}
 	log := orDefault(d.logger)
 	if mverr == nil {
-		mverr = renameAside(d.root, name, rr.Sibling())
+		mverr = filesafe.ReduceOSError(renameAside(d.root, name, rr.Sibling()))
 		// A rename error does not prove the move failed; the name decides.
 		if _, err := d.root.Lstat(name); errors.Is(err, fs.ErrNotExist) {
 			_, serr := filesafe.SyncDirInRoot(d.root, ".", filesafe.WithLogger(d.logger))
@@ -131,7 +134,7 @@ func (d *keyDir) freeSibling(prefix string) (string, error) {
 			return s, nil
 		}
 		if err != nil {
-			return "", err
+			return "", filesafe.ReduceOSError(err)
 		}
 	}
 	return "", fmt.Errorf("httpserver: both drawn sibling names are taken: %w", fs.ErrExist)

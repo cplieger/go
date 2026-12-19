@@ -44,9 +44,9 @@ func assertLogFree(t *testing.T, log, want string, canaries ...string) {
 	}
 }
 
-// A kept file that cannot be read logs its name and the operating
-// system's reason, never the read error naming the cache root's path.
-func TestLogPathFree_ServeFileReadFailed(t *testing.T) {
+// A kept name that holds no regular file logs its name and a fixed reason,
+// never the open error naming the cache root's path.
+func TestLogPathFree_ServeFileOpenRefused(t *testing.T) {
 	c, dir, buf := canaryCache(t, nil)
 	if err := os.Mkdir(filepath.Join(dir, "kept"), 0o700); err != nil {
 		t.Fatal(err)
@@ -54,7 +54,7 @@ func TestLogPathFree_ServeFileReadFailed(t *testing.T) {
 	if c.serveFile(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/img", http.NoBody), &entry{name: "kept"}) {
 		t.Fatal("serveFile(a directory) = true, want false")
 	}
-	assertLogFree(t, buf.String(), `msg="imagecache: read failed" file=kept reason="is a directory"`)
+	assertLogFree(t, buf.String(), `msg="imagecache: open failed" file=kept reason=other`)
 }
 
 // A kept file whose header does not parse logs only its name.

@@ -67,7 +67,7 @@ func failBundleWrites(t *testing.T) {
 	t.Helper()
 	prev := writeBundle
 	t.Cleanup(func() { writeBundle = prev })
-	writeBundle = func(context.Context, string, []byte, *slog.Logger) error { return syscall.ENOSPC }
+	writeBundle = func(context.Context, *bundleDir, []byte, *slog.Logger) error { return syscall.ENOSPC }
 }
 
 // stopAfterCommit puts the store in row 5: ActivateRoot(C) writes C over the

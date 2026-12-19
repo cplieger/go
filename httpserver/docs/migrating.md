@@ -2,6 +2,12 @@
 
 This page lists, newest first, what each breaking change of httpserver changed and the edits a consumer makes for it. To find the steps between your pin and the new one, run `git diff httpserver/<your version>..httpserver/<new version> -- httpserver/docs/migrating.md` in a clone of cplieger/go, such as `git diff httpserver/v3.0.0-dev.39..httpserver/v3.0.0-dev.42 -- httpserver/docs/migrating.md`, and do the edits it adds oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
+## CertConfig.Dir is read as filepath.Clean leaves it
+
+`OpenCerts` now creates, opens and judges `CertConfig.Dir` as `filepath.Clean` leaves it. It used to create the cleaned path and open the path as given, and those two name different directories only when `Dir` holds `..` after a symbolic link: the store then used the directory the raw path reaches. A link, a FIFO or anything but a directory put at `Dir` while the store starts now fails the start. If your app set such a `Dir`:
+
+1. Before you upgrade, find the directory that holds the `root.pem` your clients trust, and set `CertConfig.Dir` to it, written with no `..`. The start uses whatever it finds at the cleaned path: a root there, a refusal, or a new root that every client must trust again.
+
 ## Key files report who else can reach them
 
 A key file's mode no longer refuses it in `OpenCerts`, `StageRoot` and `ActivateRoot`; it only counts in the file's reach. The exact-0600 gate is gone: a key file the process owns and can read is used at any mode, such as 0640 or 0400. One that others can reach, by its mode or an access-control entry, is logged at each read as a Warn `httpserver.file.reachable` with `file` and `reach`; the read-back after a write that reported an error logs none.

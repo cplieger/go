@@ -298,17 +298,14 @@ func isCacheName(name string) bool {
 
 // loadFile answers name's entry when the file holds an image Serve would
 // have kept under the current options, errNotKept when it fails a check,
-// and the I/O error when it cannot be read.
+// and the I/O error when it cannot be read; only the regular file found at
+// the name is read.
 func (c *Cache) loadFile(name string) (*entry, error) {
-	f, err := c.root.Open(name)
+	f, st, err := filesafe.OpenRegularInRootNoFollow(c.root, name)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	st, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
 	buf := make([]byte, min(st.Size(), headerCap+sniffLen))
 	if _, err = io.ReadFull(f, buf); err != nil {
 		return nil, err

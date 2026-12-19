@@ -179,3 +179,22 @@ func TestKeyFileWriteIsOwnerOnly(t *testing.T) {
 		t.Errorf("load of the written file: %v", err)
 	}
 }
+
+// TestRacedRootReadIsNotAbsence checks that a root file whose lookup raced
+// fails the start as unreadable instead of reading as absent, which would
+// create a root over the one at the name.
+func TestRacedRootReadIsNotAbsence(t *testing.T) {
+	f := newCertsFixture(t)
+	if err := f.mustOpen(t).Close(); err != nil {
+		t.Fatal(err)
+	}
+	key := f.read(t, rootFileName)
+	raceKeyOpens(t, rootFileName)
+	_, err := f.open(t)
+	if rr, ok := errors.AsType[*RootRefusalError](err); !ok || rr.Reason() != RootFileUnreadable {
+		t.Errorf("OpenCerts: %v, want RootFileUnreadable", err)
+	}
+	if !bytes.Equal(f.read(t, rootFileName), key) {
+		t.Error("the root file was replaced")
+	}
+}
