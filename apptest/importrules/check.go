@@ -294,7 +294,7 @@ func (c *checker) standard(path string) bool {
 func (c *checker) direct(importer string, inModule, test bool, imports []string) {
 	for i := range c.rules {
 		r := &c.rules[i]
-		if r.production && test || !c.applies(r, importer, inModule) {
+		if r.production && test || !r.applies(importer, inModule) {
 			continue
 		}
 		for _, imp := range imports {
@@ -305,8 +305,7 @@ func (c *checker) direct(importer string, inModule, test bool, imports []string)
 	}
 }
 
-// applies reports whether r checks importer's direct imports.
-func (c *checker) applies(r *Rule, importer string, inModule bool) bool {
+func (r *Rule) applies(importer string, inModule bool) bool {
 	switch r.kind {
 	case kindOnlyFrom, kindNotFrom:
 		return (inModule || r.deps) && !match(r.target, importer) && matchAny(r.patterns, importer) == (r.kind == kindNotFrom)
