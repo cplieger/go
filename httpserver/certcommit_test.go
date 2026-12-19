@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -21,17 +22,75 @@ import (
 )
 
 // replayRename swaps writeKeyFile for one that leaves install's bytes at the
-// name (nothing when install is nil) and reports a rename error carrying
-// errno, the replay rename(2) allows on NFS.
+// name at 0600 (nothing when install is nil) and reports a rename error
+// carrying errno, the replay rename(2) allows on NFS.
 func replayRename(t *testing.T, dir string, install []byte, errno syscall.Errno) {
+	t.Helper()
+	replayRenameAt(t, dir, install, 0o600, errno)
+}
+
+func replayRenameAt(t *testing.T, dir string, install []byte, mode os.FileMode, errno syscall.Errno) {
 	t.Helper()
 	prev := writeKeyFile
 	t.Cleanup(func() { writeKeyFile = prev })
 	writeKeyFile = func(_ context.Context, _ *os.Root, name string, _ []byte, _ *slog.Logger) error {
 		if install != nil {
-			putFile(t, dir, name, install, 0o600)
+			putFile(t, dir, name, install, mode)
 		}
 		return writeFailure(filesafe.PhaseRename, &os.LinkError{Op: "rename", Old: "tmp", New: name, Err: errno})
+	}
+}
+
+// raceKeyOpens swaps openKeyFile for one that answers name's open as a
+// lookup that raced, whose cause is ENOENT, as filesafe answers a file
+// present before and after the open but not at it.
+func raceKeyOpens(t *testing.T, name string) {
+	t.Helper()
+	prev := openKeyFile
+	t.Cleanup(func() { openKeyFile = prev })
+	openKeyFile = func(root *os.Root, n string) (*os.File, os.FileInfo, error) {
+		if n == name {
+			return nil, nil, fmt.Errorf("%w: %w", filesafe.ErrRaced, syscall.ENOENT)
+		}
+		return prev(root, n)
+	}
+}
+
+// TestCommitReadBackAtAWiderModeSucceeds checks that the read-back adopts the
+// intended pair whatever its mode, with the rename's warning and no reach
+// line: the read-back judges content, not mode.
+func TestCommitReadBackAtAWiderModeSucceeds(t *testing.T) {
+	d, dir, logs := testKeyDir(t)
+	p, b := encodedRoot(t)
+	replayRenameAt(t, dir, b, 0o640, syscall.EIO)
+	if err := d.commit(t.Context(), candidateFileName, p, nil); err != nil {
+		t.Fatalf("commit: %v, want nil once the intended pair is at the name", err)
+	}
+	if n := warnLines(logs); n != 1 {
+		t.Errorf("%d Warn lines, want the rename's only:\n%s", n, logs)
+	}
+	if strings.Contains(logs.String(), msgFileReachable) {
+		t.Errorf("the read-back logged a reach line:\n%s", logs)
+	}
+}
+
+// TestCommitReadBackThatRacedIsNotAbsence checks that a read-back whose
+// lookup raced decides nothing: the commit fails with both causes, neither
+// taken for an empty name nor moving what the name holds.
+func TestCommitReadBackThatRacedIsNotAbsence(t *testing.T) {
+	d, dir, _ := testKeyDir(t)
+	p, b := encodedRoot(t)
+	replayRename(t, dir, b, syscall.EIO)
+	raceKeyOpens(t, candidateFileName)
+	err := d.commit(t.Context(), candidateFileName, p, nil)
+	if !errors.Is(err, filesafe.ErrRaced) || !errors.Is(err, syscall.EIO) {
+		t.Fatalf("commit: %v, want the rename error and the race", err)
+	}
+	if rr, ok := errors.AsType[*RootRefusalError](err); ok {
+		t.Errorf("commit refused %v, want nothing moved", rr)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, candidateFileName)); !bytes.Equal(got, b) {
+		t.Error("the file at the name changed")
 	}
 }
 

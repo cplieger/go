@@ -173,11 +173,12 @@ func swapKeyDir(t *testing.T, put func(dir string)) {
 	t.Helper()
 	prev := ensureKeyDir
 	t.Cleanup(func() { ensureKeyDir = prev })
-	ensureKeyDir = func(dir string, opts ...filesafe.PrivateDirOption) (filesafe.PrivateDirResult, error) {
-		res, err := prev(dir, opts...)
+	ensureKeyDir = func(parent *os.Root, name string, opts ...filesafe.PrivateDirOption) (filesafe.PrivateDirResult, error) {
+		res, err := prev(parent, name, opts...)
 		if err != nil {
 			t.Fatalf("create: %v", err)
 		}
+		dir := filepath.Join(parent.Name(), name)
 		if rerr := os.Remove(dir); rerr != nil {
 			t.Fatal(rerr)
 		}
@@ -187,15 +188,18 @@ func swapKeyDir(t *testing.T, put func(dir string)) {
 }
 
 // TestKeyRootJudgesTheDirectoryItOpens checks that the store judges the
-// directory it opens, not the one it created: one another uid owns, put at
-// the name between the create and the open, is refused. The stand-in is a
-// link to "/", which root owns.
+// directory it opens, not the one it created: a directory another uid owns,
+// put at the name between the create and the open, is refused. Only root can
+// give the stand-in another owner.
 func TestKeyRootJudgesTheDirectoryItOpens(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root owns the stand-in directory")
+	if os.Geteuid() != 0 {
+		t.Skip("only root can make a directory another uid owns")
 	}
 	swapKeyDir(t, func(dir string) {
-		if err := os.Symlink("/", dir); err != nil {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chown(dir, 568, 568); err != nil {
 			t.Fatal(err)
 		}
 	})

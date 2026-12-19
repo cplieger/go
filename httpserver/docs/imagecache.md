@@ -103,7 +103,7 @@ The message is fixed, `image not found` or `image unavailable`, so no fetch erro
 
 ## Restart
 
-Each file carries its key, type, digest and the time it was fetched, so `New` rebuilds the cache from the directory with no index file. It keeps every file that still passes the checks under the current options. It removes a hex-named file that does not, such as one over a lowered `MaxImage`, and logs one Warn line with the count. A file it cannot read, for an I/O error, is left in place as an orphan with a Warn line naming it. It also removes temp files over a minute old that an interrupted write left. Every other name, directory or symlink is left alone.
+Each file carries its key, type, digest and the time it was fetched, so `New` rebuilds the cache from the directory with no index file. It keeps every file that still passes the checks under the current options. It removes a hex-named file that does not, such as one over a lowered `MaxImage`, and logs one Warn line with the count. A file it cannot read, for an I/O error, is left in place as an orphan with a Warn line naming it. It also removes temp files over a minute old that an interrupted write left. Every other name, directory or symlink is left alone. A cache file is read only as the regular file found at its own name, so a link, a FIFO or a directory put there is not read and cannot stall a request. A request that finds one at a kept image's name fetches the image again and serves it, but keeps nothing until that object is removed, since the write does not replace it.
 
 The fetch time is the one recorded in the file, never its modification time, so a restart changes no image's age: a file older than `Refresh` is served on the first request after the restart and refetched in the background. If `MaxBytes` was lowered, the oldest are evicted until the total fits.
 
@@ -129,7 +129,7 @@ A foreground fetch runs under the first request's deadline, or 30 seconds when t
 | --- | --- |
 | Warn | `image dropped`, with the reason, the declared and sniffed types and the size |
 | Warn | `key part over 128 bytes`, `image larger than MaxBytes not kept` |
-| Warn | `write failed`, `remove failed`, `open failed`, `stat failed`, `read failed`, `cache file unreadable`, `cache file not read` |
+| Warn | `write failed`, `remove failed`, `open failed`, `read failed`, `cache file unreadable`, `cache file not read` |
 | Warn | `cache files it cannot keep` and `stale temps not removed`, from `New` |
 | Debug | `fetch failed` and `fetch not started`, because the app's upstream client already logs its failures and a line per request would flood while the upstream is down |
 | Error | `Fetch panicked`, with the stack. The panic is recovered and answered as a failed fetch |

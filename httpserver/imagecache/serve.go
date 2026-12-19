@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/cplieger/go/filesafe"
 	"github.com/cplieger/go/httpserver/v3"
 )
 
@@ -79,10 +80,11 @@ func (c *Cache) lookup(r *http.Request, k Key, name string) *entry {
 }
 
 // serveFile streams e's file, answering false when it is gone or unreadable
-// and nothing was written. Type, ETag and length come from the opened file
-// itself, which a concurrent refetch or eviction cannot change under it.
+// and nothing was written; only the regular file found at the name is read.
+// Type, ETag and length come from the opened file itself, which a
+// concurrent refetch or eviction cannot change under it.
 func (c *Cache) serveFile(w http.ResponseWriter, r *http.Request, e *entry) bool {
-	f, err := c.root.Open(e.name)
+	f, st, err := filesafe.OpenRegularInRootNoFollow(c.root, e.name)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
 			c.log().Warn("imagecache: open failed", "file", e.name, "reason", logReason(err))
@@ -90,11 +92,6 @@ func (c *Cache) serveFile(w http.ResponseWriter, r *http.Request, e *entry) bool
 		return false
 	}
 	defer f.Close()
-	st, err := f.Stat()
-	if err != nil {
-		c.log().Warn("imagecache: stat failed", "file", e.name, "reason", logReason(err))
-		return false
-	}
 	buf := make([]byte, min(st.Size(), headerCap))
 	if _, err = io.ReadFull(f, buf); err != nil {
 		c.log().Warn("imagecache: read failed", "file", e.name, "reason", logReason(err))
