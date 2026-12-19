@@ -50,9 +50,10 @@ func syncDirRefusal(name string, before os.FileInfo, lstat func(string) (os.File
 	case !os.SameFile(before, now):
 		return racedName(name, occupantReplaced, err)
 	// The name resolved before the open and resolves to the same directory
-	// now, so an open that found nothing, a link loop or a non-directory
-	// component met an occupant that is already gone again.
-	case errors.Is(err, fs.ErrNotExist) || nameChangedUnderOpen(err):
+	// now, so an open that found nothing, a link loop, a non-directory
+	// component or os.Root's own refusal of a link met an occupant that is
+	// already gone again.
+	case errors.Is(err, fs.ErrNotExist) || nameChangedUnderOpen(err) || rootOwnRefusal(err):
 		return racedName(name, occupantPlanted, err)
 	default:
 		return err
@@ -127,10 +128,10 @@ func openSyncDirInRoot(root *os.Root, clean string) (*os.File, error) {
 
 // openSyncDirAt opens the directory at base in parent for a flush. The check
 // runs first, through the same parent, so a stable symlink or non-directory
-// keeps its own vocabulary and a refusal after it is a name that changed
-// (syncDirRefusal); the descriptor is then confirmed to be the directory the
-// check found, and where the open follows a link, the name to hold none.
-// name is what errors report, display the handle's Name.
+// keeps its own vocabulary, and a refused open after it is classed by what the
+// name holds then (syncDirRefusal); where the open follows a link, the name
+// must hold none after it, and the descriptor must be the directory the check
+// found. name is what errors report, display the handle's Name.
 func openSyncDirAt(parent leafParent, base, name, display string) (*os.File, error) {
 	lstat := func(string) (os.FileInfo, error) {
 		fi, err := parent.lstat(base)
@@ -152,15 +153,15 @@ func openSyncDirAt(parent leafParent, base, name, display string) (*os.File, err
 		_ = d.Close()
 		return nil, derivedErr(name, "stat the opened directory", err)
 	}
-	if !os.SameFile(before, opened) {
-		_ = d.Close()
-		return nil, racedName(name, occupantReplaced, nil)
-	}
 	if parent.followsLinks() {
 		if now, lerr := lstat(name); lerr == nil && now.Mode()&os.ModeSymlink != 0 {
 			_ = d.Close()
 			return nil, plantedOccupant(name, ErrSymlinkTarget, nil)
 		}
+	}
+	if !os.SameFile(before, opened) {
+		_ = d.Close()
+		return nil, racedName(name, occupantReplaced, nil)
 	}
 	return d, nil
 }

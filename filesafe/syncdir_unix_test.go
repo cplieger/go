@@ -441,6 +441,12 @@ func TestSyncDirRefusal_ClassesTheNameAfterAFailedOpen(t *testing.T) {
 	openFailed := func(errno syscall.Errno) error {
 		return &fs.PathError{Op: "openat", Path: "sub", Err: errno}
 	}
+	escapeRoot, err := os.OpenRoot(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, escaped := escapeRoot.OpenFile("..", os.O_RDONLY, 0)
+	_ = escapeRoot.Close()
 
 	tests := []struct {
 		name  string
@@ -460,6 +466,7 @@ func TestSyncDirRefusal_ClassesTheNameAfterAFailedOpen(t *testing.T) {
 		{name: "the occupant is gone again", lstat: holds(dir), err: openFailed(syscall.ELOOP), raced: true},
 		{name: "the name was absent at the open and resolves again", lstat: holds(dir), err: openFailed(syscall.ENOENT), raced: true},
 		{name: "the directory itself refused the open", lstat: holds(dir), err: openFailed(syscall.EACCES)},
+		{name: "os.Root refused a link that is gone again", lstat: holds(dir), err: escaped, raced: true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -473,8 +480,8 @@ func TestSyncDirRefusal_ClassesTheNameAfterAFailedOpen(t *testing.T) {
 			if !tc.raced && got != tc.err {
 				t.Errorf("syncDirRefusal = %v, want the open's own error so the caller classifies", got)
 			}
-			if _, ok := errors.AsType[syscall.Errno](got); !ok {
-				t.Errorf("syncDirRefusal = %v, lost the open's own errno", got)
+			if !errors.Is(got, tc.err) {
+				t.Errorf("syncDirRefusal = %v, lost the open's own error", got)
 			}
 		})
 	}
@@ -509,8 +516,8 @@ func TestSyncDir_RefusesBadPaths(t *testing.T) {
 		}
 		defer root.Close()
 
-		// The leaf is opened on its parent's descriptor, which os.Root's own
-		// escape check never sees, so a name leaving the root is refused first.
+		// On Linux the leaf is opened with a raw openat on its parent, which
+		// os.Root's own escape check never sees, so such a name is refused first.
 		synced := stubSyncDirFile(t, nil)
 		for _, name := range []string{"..", "a/../..", "../escape"} {
 			res, err := SyncDirInRoot(root, name)

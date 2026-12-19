@@ -1,14 +1,7 @@
 package filesafe
 
-import (
-	"syscall"
-	"testing"
-)
+import "syscall"
 
-// NetBSD refuses a no-follow open of a link with EFTYPE, which the lease
-// classes as a link like ELOOP (TestOpenRefusal_ARefusalNoRegularFileGivesIsRaced).
-func TestLeafLinkErrno_NetBSDsEFTYPEIsALink(t *testing.T) {
-	if !leafLinkErrno(syscall.EFTYPE) {
-		t.Error("leafLinkErrno(EFTYPE) = false, want true")
-	}
-}
+// extraLinkErrnos are the link errnos of a no-follow open on this platform
+// beyond ELOOP and EMLINK, rows of TestOpenRefusal_ARefusalNoRegularFileGivesIsRaced.
+var extraLinkErrnos = []syscall.Errno{syscall.EFTYPE}

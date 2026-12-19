@@ -2,6 +2,7 @@ package filesafe
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -68,6 +69,43 @@ func TestLeafParentForms_TheRefusalsLookStaysInTheOpenedParent(t *testing.T) {
 			}
 			if !errors.Is(err, syscall.EACCES) || errors.Is(err, ErrRaced) {
 				t.Errorf("%s() = %v, want the open's EACCES and no ErrRaced", form, err)
+			}
+		})
+	}
+}
+
+// A sync open the directory itself refuses keeps that refusal under the name
+// as the caller gave it, its *fs.PathError included, although the open named
+// only the base: the EACCES a directory the process may look up but not read
+// gives, injected so the case runs as root too.
+func TestSyncDir_ARefusedOpenIsNamedAsTheCallerGaveIt(t *testing.T) {
+	dir := t.TempDir()
+	leaf := filepath.Join(dir, "p", "d")
+	mkdirStat(t, filepath.Dir(leaf))
+	mkdirStat(t, leaf)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	for _, tc := range []struct {
+		form, name string
+		call       func() error
+	}{
+		{"SyncDir", leaf, func() error { _, err := SyncDir(leaf); return err }},
+		{"SyncDirInRoot", filepath.Join("p", "d"), func() error { _, err := SyncDirInRoot(root, filepath.Join("p", "d")); return err }},
+	} {
+		t.Run(tc.form, func(t *testing.T) {
+			refuseLeafOpenAfter(t, func() {})
+			err := tc.call()
+			if !errors.Is(err, syscall.EACCES) || errors.Is(err, ErrRaced) {
+				t.Errorf("%s() = %v, want the open's EACCES and no ErrRaced", tc.form, err)
+			}
+			if name, ok := FailedName(err); !ok || name != tc.name {
+				t.Errorf("FailedName = (%q, %v), want (%q, true)", name, ok, tc.name)
+			}
+			if pe, ok := errors.AsType[*fs.PathError](err); !ok || pe.Path != tc.name {
+				t.Errorf("%s() = %v, want a *fs.PathError naming %q", tc.form, err, tc.name)
 			}
 		})
 	}

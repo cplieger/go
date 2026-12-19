@@ -930,25 +930,31 @@ func TestOpenRefusal_ARefusalNoRegularFileGivesIsRaced(t *testing.T) {
 	}
 	_, escape := escapeRoot.OpenFile("..", os.O_RDONLY, 0)
 	_ = escapeRoot.Close()
-	if !rootOwnRefusal(escape) {
-		t.Fatalf("os.Root's refusal of \"..\" = %v, want an errno-free refusal", escape)
+	escapePE, ok := escape.(*fs.PathError) //nolint:errorlint // os.Root's own error, unwrapped
+	if !ok || !rootOwnRefusal(escape) {
+		t.Fatalf("os.Root's refusal of \"..\" = %v, want an errno-free *fs.PathError", escape)
 	}
+	type row struct {
+		name           string
+		refusal, cause error
+		symlink, raced bool
+	}
+	openErr := func(errno syscall.Errno) error { return &fs.PathError{Op: "openat", Path: "app.lock", Err: errno} }
 	dragonfly := runtime.GOOS == "dragonfly"
-	for _, tc := range []struct {
-		name    string
-		err     error
-		symlink bool
-		raced   bool
-	}{
-		{"EINVAL, DragonFly's errno for a link", syscall.EINVAL, dragonfly, dragonfly},
-		{"a directory opened for writing", syscall.EISDIR, false, true},
-		{"a link through a non-directory", syscall.ENOTDIR, false, true},
-		{"a device with no driver", syscall.ENXIO, false, true},
-		{"a link's ELOOP", syscall.ELOOP, true, true},
-		{"a link's EMLINK", syscall.EMLINK, true, true},
-		{"os.Root's own refusal", escape, true, true},
-		{"an access refusal", syscall.EACCES, false, false},
-	} {
+	rows := []row{
+		{"a directory opened for writing", openErr(syscall.EISDIR), syscall.EISDIR, false, true},
+		{"a link through a non-directory", openErr(syscall.ENOTDIR), syscall.ENOTDIR, false, true},
+		{"a device with no driver", openErr(syscall.ENXIO), syscall.ENXIO, false, true},
+		{"a link's ELOOP", openErr(syscall.ELOOP), syscall.ELOOP, true, true},
+		{"a link's EMLINK", openErr(syscall.EMLINK), syscall.EMLINK, true, true},
+		{"EINVAL, DragonFly's errno for a link", openErr(syscall.EINVAL), syscall.EINVAL, dragonfly, dragonfly},
+		{"os.Root's own refusal", escape, escapePE.Err, true, true},
+		{"an access refusal", openErr(syscall.EACCES), syscall.EACCES, false, false},
+	}
+	for _, errno := range extraLinkErrnos {
+		rows = append(rows, row{"this platform's link errno " + errno.Error(), openErr(errno), errno, true, true})
+	}
+	for _, tc := range rows {
 		t.Run(tc.name, func(t *testing.T) {
 			path := newLockFile(t)
 			before, err := os.Lstat(path)
@@ -960,12 +966,12 @@ func TestOpenRefusal_ARefusalNoRegularFileGivesIsRaced(t *testing.T) {
 				t.Fatalf("resolve the attempt: %v", err)
 			}
 			defer closeDir()
-			got := a.openRefusal(&fs.PathError{Op: "openat", Path: a.base, Err: tc.err}, before)
+			got := a.openRefusal(tc.refusal, before)
 			if errors.Is(got, ErrSymlinkTarget) != tc.symlink || errors.Is(got, ErrRaced) != tc.raced {
-				t.Errorf("openRefusal(%v, the file back) = %v, want ErrSymlinkTarget %t, ErrRaced %t", tc.err, got, tc.symlink, tc.raced)
+				t.Errorf("openRefusal(%v, the file back) = %v, want ErrSymlinkTarget %t, ErrRaced %t", tc.refusal, got, tc.symlink, tc.raced)
 			}
-			if !errors.Is(got, tc.err) {
-				t.Errorf("openRefusal(%v) = %v, want the open's refusal in the chain", tc.err, got)
+			if !errors.Is(got, tc.cause) {
+				t.Errorf("openRefusal(%v) = %v, want the open's refusal in the chain", tc.refusal, got)
 			}
 			if name, ok := FailedName(got); !ok || name != path {
 				t.Errorf("FailedName = %q (ok %v), want %q", name, ok, path)

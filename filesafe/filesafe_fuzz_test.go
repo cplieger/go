@@ -650,6 +650,7 @@ func FuzzSyncDirInRoot(f *testing.F) {
 	f.Add("/etc", true)
 	f.Add("has\x00null", false)
 	f.Add("tok3n-abc123/state.json", false)
+	f.Add("a/../..", true)
 
 	f.Fuzz(func(t *testing.T, name string, directory bool) {
 		dir := t.TempDir()
@@ -659,7 +660,13 @@ func FuzzSyncDirInRoot(f *testing.F) {
 		}
 		defer root.Close()
 
-		clean, gate := validateRootDirName(name)
+		clean, gate := validateRootName(name)
+		if gate == nil && (clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator))) {
+			if _, err := SyncDirInRoot(root, name); !errors.Is(err, ErrUnsafePath) {
+				t.Fatalf("SyncDirInRoot(%q) = %v, want ErrUnsafePath for a name leaving the root", name, err)
+			}
+			return
+		}
 		if gate != nil {
 			_, err := SyncDirInRoot(root, name)
 			if err == nil {
@@ -674,7 +681,7 @@ func FuzzSyncDirInRoot(f *testing.F) {
 			return
 		}
 
-		// Planted through root, never through a joined path: validateRootDirName
+		// Planted through root, never through a joined path: validateRootName
 		// admits an internal "..", which a join would follow out of dir.
 		if directory {
 			_ = root.MkdirAll(clean, 0o755)

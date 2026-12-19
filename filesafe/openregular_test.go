@@ -560,8 +560,8 @@ func TestOpenRegularInRootNoFollow(t *testing.T) {
 		}
 	})
 
-	// The leaf is opened on its parent's descriptor, which os.Root's own
-	// escape check never sees, so a name leaving the root is refused first.
+	// On Linux the leaf is opened with a raw openat on its parent, which
+	// os.Root's own escape check never sees, so such a name is refused first.
 	t.Run("refuses_a_name_leaving_the_root", func(t *testing.T) {
 		t.Parallel()
 		dir := filepath.Join(t.TempDir(), "r")
