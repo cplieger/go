@@ -58,9 +58,9 @@ export interface ErrorEnvelope {
   fields?: readonly EnvelopeField[];
   /** How long to wait before a retry, in milliseconds. */
   retry_after_ms?: number;
-  /** What another service said. Untrusted: show it only as quoted text under the app's own sentence. */
-  upstream?: { service: string; status?: number; message: string };
-  /** The code's typed detail, one JSON object of the type the server declares for `code`, an integer whose token rounds held as NaN. Untrusted text, as upstream's is. */
+  /** The other service behind a failure and the HTTP status it answered, never its text. */
+  upstream?: { service: string; status?: number };
+  /** The code's typed detail, one JSON object of the type the server declares for `code`, an integer whose token rounds held as NaN. */
   detail?: Readonly<Record<string, unknown>>;
 }
 
@@ -68,7 +68,7 @@ export interface ErrorEnvelope {
 const MAX_STRING = 4096;
 const MAX_REASON = 64;
 const MAX_FIELDS = 100;
-const MAX_UPSTREAM_MESSAGE = 512;
+const MAX_DETAIL_STRING = 512;
 /**
  * The most bytes an error body may take, Go's MaxEnvelopeBytes: a reader stops at it and answers
  * the body unreadable, and decodeEnvelope refuses a longer one before parsing it.
@@ -188,30 +188,6 @@ function unsafeRune(c: number): boolean {
   );
 }
 
-/**
- * @internal s as the Go writer cleans an upstream message: each unsafeRune a space, and past cap
- * UTF-8 bytes cut on a code point boundary to end in "…" within the cap.
- */
-export function singleLine(s: string, cap: number): string {
-  let clean = "";
-  for (const ch of s) {
-    clean += unsafeRune(ch.codePointAt(0) ?? 0) ? " " : ch;
-  }
-  if (utf8.encode(clean).length <= cap) {
-    return clean;
-  }
-  let out = "";
-  let n = utf8.encode("…").length;
-  for (const ch of clean) {
-    n += utf8.encode(ch).length;
-    if (n > cap) {
-      break;
-    }
-    out += ch;
-  }
-  return out + "…";
-}
-
 function detailString(s: string): boolean {
   if (!s.isWellFormed()) {
     return false;
@@ -221,7 +197,7 @@ function detailString(s: string): boolean {
       return false;
     }
   }
-  return utf8.encode(s).length <= MAX_UPSTREAM_MESSAGE;
+  return utf8.encode(s).length <= MAX_DETAIL_STRING;
 }
 
 /**
@@ -283,15 +259,14 @@ function decodeUpstream(v: unknown, rounded: Rounded): ErrorEnvelope["upstream"]
     return undefined;
   }
   const service = code(v, "service", MAX_STRING);
-  const message = str(v, "message", MAX_UPSTREAM_MESSAGE);
-  if (service === undefined || message === undefined) {
+  if (service === undefined) {
     return undefined;
   }
   if (!Object.hasOwn(v, "status")) {
-    return { service, message };
+    return { service };
   }
   const status = integer(v, "status", 100, 599, rounded);
-  return status === undefined ? undefined : { service, status, message };
+  return status === undefined ? undefined : { service, status };
 }
 
 /**

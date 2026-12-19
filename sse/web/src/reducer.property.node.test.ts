@@ -247,32 +247,38 @@ describe("reducer properties", () => {
     );
   });
 
-  it("stop aborts, disarms everything, and stopped absorbs all but start", () => {
-    fc.assert(
-      fc.property(arbSequence, (specs) => {
-        for (const step of run(specs)) {
-          if (step.after.kind === "stopped") {
-            continue;
+  // About 0.6 s on one loaded CPU, past a tenth of vitest's 5 s default, so it takes its own
+  // timeout.
+  it(
+    "stop aborts, disarms everything, and stopped absorbs all but start",
+    { timeout: 10_000 },
+    () => {
+      fc.assert(
+        fc.property(arbSequence, (specs) => {
+          for (const step of run(specs)) {
+            if (step.after.kind === "stopped") {
+              continue;
+            }
+            const out = reduce(step.after, { type: "stop" }, cfg);
+            expect(out.state).toEqual({ kind: "stopped", generation: step.after.generation + 1 });
+            expect(out.effects).toContainEqual({
+              kind: "abort",
+              generation: step.after.generation,
+              reason: "stop",
+            });
+            for (const timer of ["watchdog", "hidden", "backoff", "stable"]) {
+              expect(out.effects).toContainEqual({ kind: "disarm", timer });
+            }
+            for (const event of nonStartEvents(T0)) {
+              const absorbed = reduce(out.state, event, cfg);
+              expect(absorbed.state).toBe(out.state);
+              expect(absorbed.effects).toEqual([]);
+            }
           }
-          const out = reduce(step.after, { type: "stop" }, cfg);
-          expect(out.state).toEqual({ kind: "stopped", generation: step.after.generation + 1 });
-          expect(out.effects).toContainEqual({
-            kind: "abort",
-            generation: step.after.generation,
-            reason: "stop",
-          });
-          for (const timer of ["watchdog", "hidden", "backoff", "stable"]) {
-            expect(out.effects).toContainEqual({ kind: "disarm", timer });
-          }
-          for (const event of nonStartEvents(T0)) {
-            const absorbed = reduce(out.state, event, cfg);
-            expect(absorbed.state).toBe(out.state);
-            expect(absorbed.effects).toEqual([]);
-          }
-        }
-      }),
-    );
-  });
+        }),
+      );
+    },
+  );
 
   it("a stale-generation transport event changes nothing", () => {
     fc.assert(

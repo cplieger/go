@@ -129,7 +129,7 @@
     "/api/files/{id}": {
       "get": {
         "description": "Reads a file.",
-        "operationId": "files.read",
+        "operationId": "files.get",
         "parameters": [
           {
             "in": "path",
@@ -168,7 +168,7 @@
     "/api/notes/{id}": {
       "get": {
         "description": "Reads one note.",
-        "operationId": "notes.read",
+        "operationId": "notes.get",
         "parameters": [
           {
             "in": "path",
@@ -246,7 +246,7 @@
         "summary": "Save a note"
       }
     },
-    "/api/session": {
+    "/api/session/change": {
       "post": {
         "description": "Signs in or out as the named account.",
         "operationId": "session.change",
@@ -273,7 +273,7 @@
         "summary": "Change the session"
       }
     },
-    "/api/users": {
+    "/api/users/register": {
       "post": {
         "description": "Registers a user, or answers the one a resend registered.",
         "operationId": "users.register",

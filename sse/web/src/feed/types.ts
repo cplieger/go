@@ -24,7 +24,8 @@ export type CatchUpFailure = "retry" | "refused";
 
 /**
  * Sends one `changes.get` request. The feed aborts `signal` once every subscription the request
- * still answers has stopped, or the connection's view no longer holds its source.
+ * still answers has stopped, or the connection's view no longer holds its source. Every catch-up
+ * is a read the feed starts on its own, so send it with httpwire's `Wire-Passive: ?1`.
  */
 export type CatchUp<R extends Record<string, unknown>> = (
   q: {
@@ -50,8 +51,16 @@ export interface FeedSink<Row> {
    * keyset or a stable snapshot, or restarts an offset traversal when the collection changed;
    * stages pages by key, shows them only once the read succeeded unaborted, passes `signal` to
    * its requests and commits no row once it aborted: the feed aborts a read of a lost source.
+   * `passive` is false for the first read of a `watch` and for `reread()`, the reads a view or a
+   * person asks for, and true for every read the feed starts on its own (a re-read a frame or a
+   * catch-up calls for, a retry after a failed read): send a passive read with httpwire's
+   * `Wire-Passive: ?1` (`PASSIVE_HEADER`), so the server counts it as a poll, not activity.
    */
-  read(seed: (headers: Headers) => void, signal: AbortSignal): PromiseLike<unknown>;
+  read(
+    seed: (headers: Headers) => void,
+    signal: AbortSignal,
+    opts: { readonly passive: boolean },
+  ): PromiseLike<unknown>;
   /** Drops every row the sink shows: its source left the connection's view. */
   clear(): void;
 }

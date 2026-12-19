@@ -9,11 +9,9 @@ import (
 )
 
 // admit runs ep's admission and hands next the request under the admitted
-// principal's scope, or writes the answer itself: a refusal through the
-// catalog, and internal_not_run, logged, for a refusal off the row's
-// Codes, a 401 with no challenge or a principal the row does not admit.
-// A PersonOnly row's listed actions are decided here, through the
-// PersonGuard, so a refusal runs nothing.
+// principal's scope, or writes the answer: the guard's refusal, else a
+// failure, logged. A PersonOnly row's listed actions are decided here,
+// before entry, so its handler never runs on a refusal.
 // A Public row reads no account, so its answers name no Account-Hint but
 // the one a SetsCredential handler sets.
 func (a *API) admit(ep *Endpoint, next http.Handler) http.Handler {
@@ -31,7 +29,7 @@ func (a *API) admit(ep *Endpoint, next http.Handler) http.Handler {
 		}
 		if !eligible(ep.Access, adm.p, adm.scheme) {
 			a.log().ErrorContext(r.Context(), "httpwire: the guard admitted a principal the row does not admit, or by a scheme it does not accept, answered internal_not_run",
-				"row", ep.Name, "kind", adm.p.kind, "scheme", adm.scheme)
+				append([]any{attrRow, ep.Name, "kind", adm.p.kind}, a.schemeAttr(adm.scheme)...)...)
 			a.table.Catalog.WriteError(w, r, &Error{Code: CodeInternalNotRun})
 			return
 		}
@@ -53,49 +51,50 @@ func (a *API) admit(ep *Endpoint, next http.Handler) http.Handler {
 			a.table.Catalog.WriteError(w, r, &Error{Code: CodeInternalNotRun})
 			return
 		}
+		markOf(r).admit(s)
 		ctx = context.WithValue(ctx, scopeKey{}, s)
-		if e := s.wholeRow(ctx); e != nil {
-			a.table.Catalog.WriteError(w, r, e)
+		if e, refused := s.wholeRow(ctx); e != nil {
+			a.table.Catalog.writeError(w, r, e, refused)
 			return
 		}
 		next.ServeHTTP(w, a.strip(r).WithContext(ctx))
 	})
 }
 
-// wholeRow decides a PersonOnly row's listed actions, answering the first
-// refusal; any other row decides its actions inside, through RequirePerson.
-func (s *scope) wholeRow(ctx context.Context) *Error {
+// wholeRow decides a PersonOnly row's listed actions: the first refusal and
+// the code it stands for (person).
+func (s *scope) wholeRow(ctx context.Context) (*Error, errcode.Code) {
 	if !s.ep.Access.PersonOnly {
-		return nil
+		return nil, ""
 	}
 	for _, action := range s.ep.PersonActions {
-		if e := s.person(ctx, action); e != nil {
-			return e
+		if e, refused := s.person(ctx, action); e != nil {
+			return e, refused
 		}
 	}
-	return nil
+	return nil, ""
 }
 
 // refuse writes adm's refusal with its challenge and, on a row that is not
 // Public, its principal's Account-Hint; Unknown's names none.
 func (a *API) refuse(w http.ResponseWriter, r *http.Request, ep *Endpoint, codes []errcode.Code, adm *Admission) {
-	e := adm.refusal
+	e, refused := adm.refusal, adm.refusal.Code
 	spec, _ := a.table.Catalog.Lookup(e.Code)
 	switch {
 	case !slices.Contains(codes, e.Code):
-		a.log().ErrorContext(r.Context(), "httpwire: the guard refused with a code outside Guard.Codes for the row's Access, answered internal_not_run", append([]any{"row", ep.Name}, a.table.Catalog.codeAttr(e.Code)...)...)
-		e = &Error{Code: CodeInternalNotRun}
+		a.log().ErrorContext(r.Context(), "httpwire: the guard refused with a code outside Guard.Codes for the row's Access", append([]any{attrRow, ep.Name}, a.table.Catalog.codeAttr(e.Code)...)...)
+		e = &Error{Code: CodeInternalError}
 	case spec.Status == http.StatusUnauthorized && adm.challenge == "":
 		// RFC 9110 section 15.5.2: a 401 carries WWW-Authenticate.
-		a.log().ErrorContext(r.Context(), "httpwire: the guard refused with a 401 and no challenge, answered internal_not_run", "row", ep.Name)
-		e = &Error{Code: CodeInternalNotRun}
+		a.log().ErrorContext(r.Context(), "httpwire: the guard refused with a 401 and no challenge", "row", ep.Name)
+		e = &Error{Code: CodeInternalError}
 	case adm.challenge != "":
-		w.Header().Set("WWW-Authenticate", adm.challenge)
+		put(w.Header(), fieldValue{"WWW-Authenticate", adm.challenge})
 	}
 	if !adm.unknown && ep.Access.Class != Public {
 		hintOf(r).resolve(adm.p.hint)
 	}
-	a.table.Catalog.WriteError(w, r, e)
+	a.table.Catalog.writeError(w, r, e, refused)
 }
 
 // eligible reports whether p is of a's class and, on a row that is not
@@ -116,18 +115,33 @@ func eligible(a Access, p Principal, scheme string) bool {
 // and so runs only under a non-nil admission context.
 func rowHolds(ep *Endpoint) bool { return ep.Held || ep.Kind == Stream }
 
-// bodiless is the copy of r Admit sees: its edits reach no other request,
-// and it reads no body.
+// schemeAttr names scheme in a log line when the table declares it, else
+// only its length: a name no table scheme holds may come from the request.
+func (a *API) schemeAttr(scheme string) []any {
+	if slices.ContainsFunc(a.table.Schemes, func(s Scheme) bool { return s.Name == scheme }) {
+		return []any{"scheme", scheme}
+	}
+	return []any{"scheme_bytes", len(scheme)}
+}
+
+// bodiless is the copy of r Admit and the hold see: its body and trailer
+// are cleared, and its header, URL and form maps are its own, so their
+// edits reach no other request. Its context, its TLS state, a Response an
+// adapter set and the files of a multipart form a middleware parsed are
+// shared, and a caller treats them as read only.
 func bodiless(r *http.Request) *http.Request {
 	c := r.Clone(r.Context())
-	c.Body, c.GetBody, c.ContentLength = http.NoBody, nil, 0
+	c.Body, c.GetBody, c.ContentLength, c.Trailer = http.NoBody, nil, 0, nil
 	return c
 }
 
-// anonymous runs a Public row of a table with no guard as Anonymous.
+// anonymous runs a Public row of a table with no guard as Anonymous,
+// admitted.
 func (a *API) anonymous(ep *Endpoint, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r = r.WithContext(context.WithValue(r.Context(), scopeKey{}, &scope{api: a, ep: ep, p: Anonymous(), public: true}))
+		s := &scope{api: a, ep: ep, p: Anonymous(), public: true}
+		markOf(r).admit(s)
+		r = r.WithContext(context.WithValue(r.Context(), scopeKey{}, s))
 		next.ServeHTTP(w, a.strip(r))
 	})
 }

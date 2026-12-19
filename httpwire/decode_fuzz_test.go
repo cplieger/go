@@ -45,14 +45,17 @@ func FuzzDecode_acceptedValuesInBounds(f *testing.F) {
 	f.Fuzz(func(t *testing.T, kind, n, query string, body []byte) {
 		d := newDecodeAPI(t, decodeDoc(t))
 		get := gatedRequest(http.MethodGet, "/api/items", nil)
-		get.URL.Path, get.URL.RawPath = "/items/"+kind+"/"+n, ""
+		get.URL.Path, get.URL.RawPath = "/api/items/"+kind+"/"+n, ""
 		rec := httptest.NewRecorder()
 		d.api.ServeHTTP(rec, get)
 		clientAnswer(t, "the path", rec)
+		if kind == "book" && n == "7" && (rec.Code != http.StatusOK || d.params == nil) {
+			t.Errorf("the seed book/7 answered %d with Params %v, want 200 and its decoded Params", rec.Code, d.params)
+		}
 		if p := d.params; p != nil && (!inKind(p.Kind) || p.N < 1 || p.N > 100) {
 			t.Errorf("Params outside their bounds: %+v", *p)
 		}
-		list := gatedRequest(http.MethodGet, "/api/items", nil)
+		list := gatedRequest(http.MethodGet, "/api/items/all", nil)
 		list.URL.RawQuery = query
 		rec = httptest.NewRecorder()
 		d.api.ServeHTTP(rec, list)
@@ -61,7 +64,7 @@ func FuzzDecode_acceptedValuesInBounds(f *testing.F) {
 			t.Errorf("Query outside its bounds: %+v", *q)
 		}
 		rec = httptest.NewRecorder()
-		d.api.ServeHTTP(rec, gatedRequest(http.MethodPost, "/api/items", bytes.NewReader(body)))
+		d.api.ServeHTTP(rec, gatedRequest(http.MethodPost, "/api/items/put", bytes.NewReader(body)))
 		clientAnswer(t, "the body", rec)
 		b := d.body
 		if b == nil {

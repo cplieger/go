@@ -16,14 +16,6 @@ func init() {
 		a, _ := v.(*API)
 		return wirelink.Built{Guard: a.o.guard, Version: a.version}
 	}
-	wirelink.FullPath = func(prefix string, v any) string {
-		ep, _ := v.(*Endpoint)
-		return fullPath(prefix, ep)
-	}
-	wirelink.Primary = func(v any) int {
-		ep, _ := v.(*Endpoint)
-		return primaryStatus(ep)
-	}
 	wirelink.OwnerProblems = func(v any) []error {
 		o, _ := v.(*Owner)
 		c := &tableChecker{t: &Table{}, owners: map[*Owner]bool{}}
@@ -39,12 +31,7 @@ func init() {
 		if len(body) == 0 {
 			return []string{fmt.Sprintf("at %q: the body is empty", at)}
 		}
-		refused := []errcode.Field{}
-		if f := wireJSON(body, t); f != nil {
-			refused = append(refused, *f)
-		} else {
-			_, refused, _ = decodeAs(t, body, true)
-		}
+		refused := answerRefusals(t, body)
 		out := make([]string, len(refused))
 		for i, f := range refused {
 			path := at
@@ -73,4 +60,16 @@ func init() {
 			a.scripts[row] = h
 		}
 	}
+}
+
+// answerRefusals is what the answer check refuses in body, a non-empty
+// answer of type t (wirelink.Answer words an empty one itself): a body that
+// is not one strict JSON value (wireJSON), a member named twice included,
+// which encoding/json can write, else what its walk refuses.
+func answerRefusals(t reflect.Type, body []byte) []errcode.Field {
+	if f := wireJSON(body, t, SideWrite); f != nil {
+		return []errcode.Field{*f}
+	}
+	_, refused, _ := decodeAs(t, body, SideWrite)
+	return refused
 }

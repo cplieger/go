@@ -70,7 +70,7 @@ func slotAPI(t *testing.T) (*httpwire.API, *slotMount) {
 		Access: public, Response: reflect.TypeFor[slot](), Codes: []errcode.Code{"slot_taken", "slot_full", "slot_bad"},
 	}
 	put := httpwire.Endpoint{
-		Name: "slot.take", Method: http.MethodPost, Path: "/slot", Summary: "Take the slot", Description: "Take the slot.",
+		Name: "slot.take", Method: http.MethodPost, Path: "/slot/take", Summary: "Take the slot", Description: "Take the slot.",
 		Access: public, Request: reflect.TypeFor[slot](),
 	}
 	m := &slotMount{catalog: c}
@@ -102,7 +102,7 @@ func TestContractOpenSuccess(t *testing.T) {
 	for _, s := range r.failures {
 		t.Errorf("Contract failed an answer with an extra member: %s", s)
 	}
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/slot", strings.NewReader(`{"id":"a","more":1}`))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/slot/take", strings.NewReader(`{"id":"a","more":1}`))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	api.ServeHTTP(rec, req)

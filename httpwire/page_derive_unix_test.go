@@ -39,7 +39,7 @@ func openKeyFile(t *testing.T, create bool, opts ...sealed.KeyFileOption) *seale
 // it, or the error's text after "error ".
 func sealHandle(t *testing.T, s *pageStore, ttl time.Duration) string {
 	t.Helper()
-	return sealOn(t, s, "/api/handles", sessionA, func(ctx context.Context) string {
+	return sealOn(t, s, "/api/handles/seal", sessionA, func(ctx context.Context) string {
 		v, err := httpwire.Seal(ctx, "state", []byte("payload"), ttl)
 		if err != nil {
 			return "error " + err.Error()
@@ -51,7 +51,7 @@ func sealHandle(t *testing.T, s *pageStore, ttl time.Duration) string {
 // openHandle answers what Open gave for v in a handles row's handler.
 func openHandle(t *testing.T, s *pageStore, v string) string {
 	t.Helper()
-	return sealOn(t, s, "/api/handles", sessionA, func(ctx context.Context) string {
+	return sealOn(t, s, "/api/handles/seal", sessionA, func(ctx context.Context) string {
 		return describe(httpwire.Open(ctx, "state", v))
 	})
 }

@@ -3,6 +3,7 @@ package httpwire
 import (
 	"encoding/json"
 	"reflect"
+	"sync"
 )
 
 // Null is a T whose JSON null is a value, the shape of database/sql.Null:
@@ -37,21 +38,63 @@ func (n *Null[T]) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-func (Null[T]) nullOf() reflect.Type { return reflect.TypeFor[T]() }
+func (Null[T]) nullType() reflect.Type { return reflect.TypeFor[Null[T]]() }
+func (Null[T]) nullOf() reflect.Type   { return reflect.TypeFor[T]() }
 
 func (n Null[T]) held() (any, bool) { return n.V, n.Valid }
 
-// nullBox is every Null, which the binder's walk reads as its T or null.
+// nullBox is implemented by every Null, which the binder's walk reads as
+// its T or null, and by a type embedding one, which nullElem tells apart.
 type nullBox interface {
+	nullType() reflect.Type
 	nullOf() reflect.Type
 	held() (any, bool)
 }
 
-// nullElem is the T of a Null type t, false for any other t.
-func nullElem(t reflect.Type) (reflect.Type, bool) {
-	n, ok := methodOf[nullBox](t)
+// nullElems holds nullElem's answer for each type and side it classified.
+var nullElems sync.Map
+
+type nullKey struct {
+	t    reflect.Type
+	side Side
+}
+
+// nullElem is the T of t where encoding/json carries t on side as a Null:
+// t is a Null[T], or the JSON method encoding/json picks for t on side is
+// a Null's, reached through embedded values. A type with a form of its own
+// on side is none.
+func nullElem(t reflect.Type, side Side) (reflect.Type, bool) {
+	key := nullKey{t, side}
+	if v, ok := nullElems.Load(key); ok {
+		elem, _ := v.(reflect.Type)
+		return elem, elem != nil
+	}
+	n, ok := exactNull(t)
 	if !ok {
+		if owner, value := codecOwner(t, side); value && owner != nil {
+			n, ok = exactNull(owner)
+		}
+	}
+	var elem reflect.Type
+	if ok {
+		elem = n.nullOf()
+	}
+	nullElems.Store(key, elem)
+	return elem, ok
+}
+
+// exactNull is t's methods when t is exactly a Null[T]. Only a Null holds
+// nullBox's methods as its own; a struct embedding nothing reaches none
+// through a nil pointer.
+func exactNull(t reflect.Type) (nullBox, bool) {
+	if t.Kind() != reflect.Struct {
 		return nil, false
 	}
-	return n.nullOf(), true
+	for f := range t.Fields() {
+		if f.Anonymous {
+			return nil, false
+		}
+	}
+	n, ok := reflect.TypeAssert[nullBox](reflect.Zero(t))
+	return n, ok && n.nullType() == t
 }

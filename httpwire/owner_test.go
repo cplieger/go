@@ -46,7 +46,7 @@ var errNeedsAdmin = errors.New("needs an admin")
 func ownerSpecs() map[errcode.Code]httpwire.Spec {
 	return map[errcode.Code]httpwire.Spec{
 		"setup_incomplete": {Status: http.StatusConflict, Remediation: "Finish setup.", Detail: reflect.TypeFor[incompleteDetail]()},
-		"call_paused":      {Status: http.StatusTooManyRequests, Remediation: "Wait."},
+		"call_paused":      {Status: http.StatusTooManyRequests, Remediation: "Wait.", RetryAfter: time.Second},
 	}
 }
 
@@ -70,13 +70,13 @@ func typedOwner(codes []httpwire.OwnerCode, through ...reflect.Type) *httpwire.O
 	return o
 }
 
-// ownerAPI binds jobs.get to answer err, listing codes, with rowOwner on the
+// ownerAPI binds job.get to answer err, listing codes, with rowOwner on the
 // row and tableOwner on the table when set.
 func ownerAPI(t *testing.T, err error, codes []errcode.Code, rowOwner, tableOwner *httpwire.Owner) (*httpwire.API, *logSink) {
 	t.Helper()
 	c := newCase(t)
 	c.tb.Catalog = fixtureCatalog(t, ownerSpecs())
-	ep := row(c.tb, "jobs.get")
+	ep := row(c.tb, "job.get")
 	ep.Codes = codes
 	if rowOwner != nil {
 		ep.Owners = append(ep.Owners, rowOwner)
@@ -86,7 +86,7 @@ func ownerAPI(t *testing.T, err error, codes []errcode.Code, rowOwner, tableOwne
 	}
 	sink := &logSink{}
 	c.opts["logger"] = httpwire.WithLogger(slog.New(sink))
-	c.binds["jobs.get"] = httpwire.Bind("jobs.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
+	c.binds["job.get"] = httpwire.Bind("job.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
 		return job{}, err
 	})
 	return c.mustBuild(t), sink
@@ -127,7 +127,7 @@ func TestOwnerCodeType(t *testing.T) {
 				return &httpwire.Error{Code: "job_missing"}
 			}}}),
 			err: &incompleteError{}, status: http.StatusInternalServerError, code: "internal_error",
-			log: []string{"ERROR", "another code", "row=jobs.get", "owner=setup", "code=setup_incomplete"},
+			log: []string{"ERROR", "another code", "row=job.get", "owner=setup", "code=setup_incomplete"},
 		},
 		"an Answer with another detail type": {
 			owner: typedOwner([]httpwire.OwnerCode{{Type: incompleteType, Code: "setup_incomplete", Answer: func(error, time.Time) *httpwire.Error {
@@ -139,7 +139,7 @@ func TestOwnerCodeType(t *testing.T) {
 		"an Answer returning nil": {
 			owner: typedOwner([]httpwire.OwnerCode{{Type: incompleteType, Code: "setup_incomplete", Answer: func(error, time.Time) *httpwire.Error { return nil }}}),
 			err:   &incompleteError{}, status: http.StatusInternalServerError, code: "internal_error",
-			log: []string{"ERROR", "nil", "row=jobs.get", "owner=setup", "code=setup_incomplete"},
+			log: []string{"ERROR", "nil", "row=job.get", "owner=setup", "code=setup_incomplete"},
 		},
 		"an Answer turning an Until fact into a retry delay": {
 			owner: typedOwner([]httpwire.OwnerCode{{Type: untilType, Code: "call_paused", Answer: func(err error, now time.Time) *httpwire.Error {
@@ -203,7 +203,7 @@ func TestTableOwners(t *testing.T) {
 		},
 		"its code outside the row's union answers internal_error": {
 			status: http.StatusInternalServerError, code: "internal_error",
-			log: []string{"ERROR", "row=jobs.get", "error_type=*httpwire_test.incompleteError", "table_code=setup_incomplete"},
+			log: []string{"ERROR", "row=job.get", "error_type=*httpwire_test.incompleteError", "table_code=setup_incomplete"},
 		},
 		"the row's own owner wins": {
 			codes: []errcode.Code{"setup_incomplete"}, rowOwner: rowOwn, status: http.StatusConflict, code: "job_running",
@@ -218,6 +218,63 @@ func TestTableOwners(t *testing.T) {
 			}
 			if tc.log != nil && !sink.has(tc.log[0], tc.log[1:]...) {
 				t.Errorf("no line holding %v: %v", tc.log, sink.all())
+			}
+		})
+	}
+}
+
+// throttleGuard is the fixture guard also refusing with app_counting, a
+// throttle that counts the request, on every row but Public.
+type throttleGuard struct{ fixtureGuard }
+
+func (throttleGuard) Codes(a httpwire.Access) []errcode.Code {
+	if a.Class == httpwire.Public {
+		return nil
+	}
+	return append(guardCodes(a), "app_counting")
+}
+
+// An unkeyed write's handler answers a PreLookup code its row's owner maps
+// as the catalog writes it, its default wait included. A row that holds
+// the code only through its guard answers internal_error, logged, once its
+// handler returns it.
+func TestAnOwnerMapsAGuardCodeOnAWrite(t *testing.T) {
+	errThrottled := errors.New("throttled")
+	for name, tc := range map[string]struct {
+		code   errcode.Code
+		retry  string
+		status int
+		ms     int64
+		mapped bool
+	}{
+		"mapped by the row's owner":   {"app_counting", "2", http.StatusTooManyRequests, 2000, true},
+		"held only through the guard": {"internal_error", "", http.StatusInternalServerError, 0, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newCase(t)
+			c.tb.Catalog = fixtureCatalog(t, map[errcode.Code]httpwire.Spec{"app_counting": {Status: http.StatusTooManyRequests, Remediation: "Wait.", PreLookup: true, RetryAfter: 2 * time.Second}})
+			c.opts["guard"] = httpwire.WithGuard(throttleGuard{})
+			sink := &logSink{}
+			c.opts["logger"] = httpwire.WithLogger(slog.New(sink))
+			var returned error = &httpwire.Error{Code: "app_counting", Message: "slow down"}
+			if tc.mapped {
+				row(c.tb, "settings.save").Owners = []*httpwire.Owner{{
+					Name:      "throttle",
+					Codes:     []httpwire.OwnerCode{{Err: errThrottled, Code: "app_counting"}},
+					Sentinels: map[string]error{"ErrThrottled": errThrottled},
+				}}
+				returned = errThrottled
+			}
+			c.binds["settings.save"] = httpwire.Bind("settings.save", func(context.Context, httpwire.Call[noP, noQ, otherBody, noH]) (httpwire.None, error) {
+				return httpwire.None{}, returned
+			})
+			rec := answer(c.mustBuild(t), request(http.MethodPut, "/api/settings", `{"name":"x"}`, "If-Match", fixtureIfMatch))
+			env := envelopeOf(t, rec)
+			if rec.Code != tc.status || env.Code != tc.code || rec.Header().Get("Retry-After") != tc.retry || env.RetryAfterMS != tc.ms {
+				t.Errorf("answered %d %s, Retry-After %q, retry_after_ms %d; want %d %s, %q, %d", rec.Code, env.Code, rec.Header().Get("Retry-After"), env.RetryAfterMS, tc.status, tc.code, tc.retry, tc.ms)
+			}
+			if logged := sink.has("ERROR", "a code its row answers only before the handler"); logged == tc.mapped {
+				t.Errorf("the post-entry line logged = %v, want %v: %v", logged, !tc.mapped, sink.all())
 			}
 		})
 	}

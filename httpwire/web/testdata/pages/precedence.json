@@ -45,11 +45,8 @@
       "name": "tree"
     },
     {
-      "params": {
-        "name": "a/b"
-      },
       "path": "/files/a%2Fb",
-      "name": "file"
+      "refused": true
     },
     {
       "params": {
@@ -69,14 +66,12 @@
       "path": "/a/x/c"
     },
     {
-      "params": {
-        "x": "x/y"
-      },
       "path": "/a/x%2Fy/b",
-      "name": "pair"
+      "refused": true
     },
     {
-      "path": "/a//b"
+      "path": "/a//b",
+      "refused": true
     },
     {
       "path": "/"

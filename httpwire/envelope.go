@@ -10,16 +10,15 @@ import (
 	"strings"
 
 	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/jsonx/v2"
 )
 
 // The envelope's bounds, shared by the writer and both decoders: string
 // lengths are UTF-8 bytes.
 const (
-	maxEnvelopeString  = 4096
-	maxReason          = 64
-	maxFields          = 100
-	maxUpstreamMessage = 512
-	maxSafeInteger     = 1<<53 - 1 // the largest integer a JS number holds exactly
+	maxEnvelopeString = 4096
+	maxReason         = 64
+	maxFields         = 100
 )
 
 // MaxEnvelopeBytes is the most bytes an error body takes, the TypeScript
@@ -109,7 +108,7 @@ func DecodeEnvelope(body []byte) (Envelope, error) {
 	if len(body) > MaxEnvelopeBytes {
 		return Envelope{}, fmt.Errorf("httpwire: error envelope: %d bytes, over %d", len(body), MaxEnvelopeBytes)
 	}
-	if f := strictJSON(body, nil); f != nil {
+	if f := strictJSON(body, nil, SideWrite); f != nil {
 		return Envelope{}, fmt.Errorf("httpwire: error envelope: a repeated member name or text that is not UTF-8 at %q", f.Path)
 	}
 	var top map[string]json.RawMessage
@@ -144,7 +143,7 @@ func DecodeEnvelope(body []byte) (Envelope, error) {
 		note("fields", err)
 	}
 	if raw, ok := top["retry_after_ms"]; ok {
-		env.RetryAfterMS, err = decodeInteger(raw, 0, maxSafeInteger)
+		env.RetryAfterMS, err = decodeInteger(raw, 0, jsonx.MaxSafeInteger)
 		note("retry_after_ms", err)
 	}
 	if raw, ok := top["upstream"]; ok {
@@ -231,7 +230,7 @@ func decodeRange(raw json.RawMessage, code errcode.Code) (*EnvelopeRange, error)
 		if !ok {
 			continue
 		}
-		n, err := decodeInteger(v, -maxSafeInteger, maxSafeInteger)
+		n, err := decodeInteger(v, -jsonx.MaxSafeInteger, jsonx.MaxSafeInteger)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", b.name, err)
 		}
@@ -255,9 +254,6 @@ func decodeUpstream(raw json.RawMessage) (*Upstream, error) {
 	var errs []error
 	if u.Service, err = codeMember(obj, "service", maxEnvelopeString); err != nil {
 		errs = append(errs, fmt.Errorf("service: %w", err))
-	}
-	if u.Message, err = stringMember(obj, "message", maxUpstreamMessage); err != nil {
-		errs = append(errs, fmt.Errorf("message: %w", err))
 	}
 	if s, ok := obj["status"]; ok {
 		status, err := decodeInteger(s, 100, 599)

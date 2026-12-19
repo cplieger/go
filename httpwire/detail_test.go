@@ -172,9 +172,9 @@ func TestWriteErrorDetail(t *testing.T) {
 }
 
 // TestDetailCleaned holds a written detail's strings, member names
-// included, to one line of at most 512 bytes, as upstream.message is: each
-// unsafe rune becomes a space and an over-long string ends in "…" within
-// the 512 (textsafe.SanitizeSingleLineCapped).
+// included, to one line of at most 512 bytes: each unsafe rune becomes a
+// space and an over-long string ends in "…" within the 512
+// (textsafe.SanitizeSingleLineCapped).
 func TestDetailCleaned(t *testing.T) {
 	c := detailCatalog(t)
 	for _, tc := range []struct{ name, raw, want string }{
@@ -241,5 +241,23 @@ func TestDetailBounds(t *testing.T) {
 				t.Errorf("log = %q; want an ERROR line naming arr_raw", line)
 			}
 		})
+	}
+}
+
+// setDetail holds a set and a Null, which a detail writes as an answer.
+type setDetail struct {
+	Tags tagSet                `json:"tags"`
+	Note httpwire.Null[string] `json:"note"`
+}
+
+// A detail is written as an answer is: each set sorted, each item once,
+// and a Null that is not Valid as null.
+func TestADetailIsWrittenAsAnAnswer(t *testing.T) {
+	c := newCatalog(t, map[errcode.Code]httpwire.Spec{
+		"arr_tagged": {Status: http.StatusConflict, Remediation: "Retry.", Detail: reflect.TypeFor[setDetail]()},
+	})
+	rec, env := writeOne(t, c, requestWithID(t, "req-1"), &httpwire.Error{Code: "arr_tagged", Message: "x", Detail: setDetail{Tags: tagSet{"b", "a", "b"}}})
+	if rec.Code != http.StatusConflict || !jsonSame(t, env.Detail, []byte(`{"tags":["a","b"],"note":null}`)) {
+		t.Errorf("= %d, detail %s; want 409 with the set sorted once", rec.Code, env.Detail)
 	}
 }

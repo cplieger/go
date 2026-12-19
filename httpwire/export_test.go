@@ -16,6 +16,9 @@ func CatalogCodes(c *Catalog) []errcode.Code {
 	return slices.Sorted(maps.Keys(c.specs))
 }
 
+// HandlerLibraryCodes are the library codes a handler's refusal keeps.
+var HandlerLibraryCodes = handlerLibraryCodes
+
 // ServerPreLookup is httpwire's PreLookup classification of httpserver's
 // codes.
 var ServerPreLookup = serverPreLookup
@@ -46,25 +49,26 @@ func ParseIdempotencyKey(v string) (string, bool) {
 // CheckBodyAs answers the refusals the binder's typed stage finds in body
 // for a request of type t.
 func CheckBodyAs(t reflect.Type, body []byte) []errcode.Field {
-	_, refused, _ := decodeAs(t, body, false)
+	_, refused, _ := decodeAs(t, body, SideRead)
 	return refused
 }
 
-// CheckAnswerAs answers the refusals the open walk an answer is read with
-// finds in body for type t.
-func CheckAnswerAs(t reflect.Type, body []byte) []errcode.Field {
-	_, refused, _ := decodeAs(t, body, true)
-	return refused
-}
+// CheckAnswerAs answers the refusals the answer check finds in body, held
+// to the form encoding/json writes for type t.
+func CheckAnswerAs(t reflect.Type, body []byte) []errcode.Field { return answerRefusals(t, body) }
 
 // RequestTypeProblems answers every reason Derive refuses t as a request
 // part's type.
 func RequestTypeProblems(t reflect.Type) []string { return refusalProblems(t, map[reflect.Type]bool{}) }
 
+// AnswerTypeProblems answers every reason Derive refuses t as an answer
+// type.
+func AnswerTypeProblems(t reflect.Type) []string { return answerProblems(t, map[reflect.Type]bool{}) }
+
 // DecodeBodyAs answers the value the binder's typed stage decodes from body
 // for a request of type t, or its refusals.
 func DecodeBodyAs(t reflect.Type, body []byte) (any, []errcode.Field) {
-	v, refused, _ := decodeAs(t, body, false)
+	v, refused, _ := decodeAs(t, body, SideRead)
 	return v, refused
 }
 

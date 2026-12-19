@@ -33,7 +33,7 @@
     "/api/exports": {
       "get": {
         "description": "Read the exports.",
-        "operationId": "exports.read",
+        "operationId": "exports.get",
         "responses": {
           "204": {
             "description": "No Content"
@@ -50,7 +50,7 @@
     "/api/feed": {
       "get": {
         "description": "Read the feed.",
-        "operationId": "feed.read",
+        "operationId": "feed.get",
         "responses": {
           "200": {
             "content": {
@@ -90,7 +90,7 @@
       },
       "get": {
         "description": "List the items.",
-        "operationId": "items.all",
+        "operationId": "items.get",
         "responses": {
           "204": {
             "description": "No Content"
@@ -110,7 +110,7 @@
     "/api/items/{id}": {
       "get": {
         "description": "Read an item.",
-        "operationId": "items.get",
+        "operationId": "item.get",
         "parameters": [
           {
             "in": "path",
@@ -189,7 +189,7 @@
     "/api/me": {
       "get": {
         "description": "Read me.",
-        "operationId": "me.read",
+        "operationId": "me.get",
         "responses": {
           "204": {
             "description": "No Content"
@@ -201,7 +201,9 @@
           }
         ],
         "summary": "Read me"
-      },
+      }
+    },
+    "/api/me/edit": {
       "post": {
         "description": "Save me.",
         "operationId": "me.edit",
@@ -221,7 +223,7 @@
     "/api/open": {
       "get": {
         "description": "Read the open page.",
-        "operationId": "open.read",
+        "operationId": "open.get",
         "responses": {
           "204": {
             "description": "No Content"
@@ -233,7 +235,7 @@
     "/api/roles": {
       "get": {
         "description": "Read the roles.",
-        "operationId": "roles.read",
+        "operationId": "roles.get",
         "responses": {
           "204": {
             "description": "No Content"
@@ -250,7 +252,7 @@
     "/api/security": {
       "get": {
         "description": "Read the security settings.",
-        "operationId": "security.read",
+        "operationId": "security.get",
         "responses": {
           "204": {
             "description": "No Content"
@@ -262,7 +264,9 @@
           }
         ],
         "summary": "Read the security settings"
-      },
+      }
+    },
+    "/api/security/edit": {
       "post": {
         "description": "Save the security settings.",
         "operationId": "security.edit",

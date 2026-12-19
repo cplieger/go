@@ -42,8 +42,7 @@ describe("the golden envelope fixtures", () => {
     for (const name of [
       "catalog-upstream",
       "catalog-upstream-no-status",
-      "catalog-upstream-message-long",
-      "catalog-upstream-message-control",
+      "valid-upstream-message-ignored",
       "server-default-not-found",
       "server-default-outside-specs",
     ]) {
@@ -82,7 +81,7 @@ describe("decodeEnvelope's byte entry", () => {
     ],
     [
       "upstream.status rounded onto an integer",
-      body(`,"upstream":{"service":"a","status":401.00000000000000001,"message":""}`),
+      body(`,"upstream":{"service":"a","status":401.00000000000000001}`),
       false,
     ],
     [
@@ -145,13 +144,13 @@ describe("decodeEnvelope", () => {
       message: "Sonarr refused the search.",
       remediation: "Check the Sonarr connection in Settings.",
       request_id: "req-1",
-      upstream: { service: "sonarr", status: 401, message: "Unauthorized" },
+      upstream: { service: "sonarr", status: 401 },
     });
   });
 
   it("leaves status out of an upstream that gave none", () => {
     const env = decodeBody(fixture("catalog-upstream-no-status"));
-    expect(env?.upstream).toStrictEqual({ service: "sonarr", message: "connection refused" });
+    expect(env?.upstream).toStrictEqual({ service: "sonarr" });
   });
 
   it("answers fields, reason and retry_after_ms as sent", () => {
@@ -170,7 +169,7 @@ describe("decodeEnvelope", () => {
     });
   });
 
-  it("drops members outside the envelope, at the top, in a field and in upstream", () => {
+  it("drops members outside the envelope, at the top, in a field and in upstream, an old message included", () => {
     expect(
       decode({
         ...minimal,
@@ -181,7 +180,7 @@ describe("decodeEnvelope", () => {
     ).toStrictEqual({
       ...minimal,
       fields: [{ path: "a", code: "required", message: "x" }],
-      upstream: { service: "github", message: "x" },
+      upstream: { service: "github" },
     });
   });
 
@@ -189,12 +188,6 @@ describe("decodeEnvelope", () => {
     expect(decode({ ...minimal, message: "é".repeat(2048) })).toBeDefined();
     expect(decode({ ...minimal, message: "é".repeat(2048) + "a" })).toBeUndefined();
     expect(decode({ ...minimal, reason: "a".repeat(65) })).toBeUndefined();
-    expect(
-      decode({ ...minimal, upstream: { service: "x", message: "é".repeat(256) } }),
-    ).toBeDefined();
-    expect(
-      decode({ ...minimal, upstream: { service: "x", message: "é".repeat(256) + "a" } }),
-    ).toBeUndefined();
   });
 
   // RFC 8259 section 8.2: an unpaired surrogate is no Unicode text, and Go's DecodeEnvelope refuses it.
@@ -210,9 +203,7 @@ describe("decodeEnvelope", () => {
     expect(decode({ ...minimal, retry_after_ms: Number.MAX_SAFE_INTEGER + 2 })).toBeUndefined();
     expect(decode({ ...minimal, retry_after_ms: -0 })?.retry_after_ms).toBe(0);
     for (const status of [99, 600, 401.5]) {
-      expect(
-        decode({ ...minimal, upstream: { service: "x", status, message: "" } }),
-      ).toBeUndefined();
+      expect(decode({ ...minimal, upstream: { service: "x", status } })).toBeUndefined();
     }
   });
 });

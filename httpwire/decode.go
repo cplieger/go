@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"encoding"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/json/jsontext"
 	"errors"
@@ -20,9 +21,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/jsonx/v2"
 )
 
 // parseText sets v, of a type inBinderSet admits, from text in its one
@@ -42,10 +45,11 @@ func parseText(v reflect.Value, text string) *errcode.Field {
 	case reflect.String:
 		v.SetString(text)
 	case reflect.Bool:
-		if text != "true" && text != "false" {
+		b, ok := parseJSONBool(text)
+		if !ok {
 			return &errcode.Field{Code: errcode.FieldMalformed}
 		}
-		v.SetBool(text == "true")
+		v.SetBool(b)
 	default:
 		return setInt(v, text)
 	}
@@ -101,10 +105,10 @@ func rangeField(r *errcode.Range) *errcode.Field {
 // a JS reader cannot hold it exactly; nil when both are.
 func span(lo, hi int64, of errcode.RangeUnit) *errcode.Range {
 	r := &errcode.Range{Of: of}
-	if lo >= -maxSafeInteger && lo <= maxSafeInteger {
+	if lo >= -jsonx.MaxSafeInteger && lo <= jsonx.MaxSafeInteger {
 		r.Min = &lo
 	}
-	if hi >= -maxSafeInteger && hi <= maxSafeInteger {
+	if hi >= -jsonx.MaxSafeInteger && hi <= jsonx.MaxSafeInteger {
 		r.Max = &hi
 	}
 	if r.Min == nil && r.Max == nil {
@@ -295,11 +299,23 @@ func pastCount(given []string, hi int, set bool) []int {
 	return out
 }
 
+// oneMediaType parses the one Content-Type r sends, every spelling merged
+// into its canonical key after admission; ok is false for none, for two or
+// more, and for one that does not parse.
+func oneMediaType(r *http.Request) (media string, params map[string]string, ok bool) {
+	types := r.Header.Values(headerContentType)
+	if len(types) != 1 {
+		return "", nil, false
+	}
+	media, params, err := mime.ParseMediaType(types[0])
+	return media, params, err == nil
+}
+
 // jsonMediaType refuses a body r does not send as application/json in
 // UTF-8, the one encoding RFC 8259 section 8.1 allows between systems.
 func jsonMediaType(r *http.Request) *Error {
-	media, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err != nil || media != "application/json" || len(r.Header.Values("Content-Type")) != 1 {
+	media, params, ok := oneMediaType(r)
+	if !ok || media != "application/json" {
 		return &Error{Code: CodeUnsupportedMediaType, Message: "the body is not sent as application/json"}
 	}
 	if cs, ok := params["charset"]; ok && !strings.EqualFold(cs, "utf-8") {
@@ -312,8 +328,7 @@ func jsonMediaType(r *http.Request) *Error {
 // parameters aside; media types compare case-insensitively (RFC 9110
 // section 8.3.1).
 func uploadMediaType(r *http.Request, ep *Endpoint) (string, *Error) {
-	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err == nil && len(r.Header.Values("Content-Type")) == 1 {
+	if media, _, ok := oneMediaType(r); ok {
 		for _, t := range ep.RequestTypes {
 			if media == mediaOf(t) {
 				return t, nil
@@ -342,9 +357,10 @@ const msgEmptyBody = "the body is empty"
 
 // wireJSON refuses a non-empty body that is not one strict JSON value, UTF-8
 // text with no unpaired surrogate escape naming no member twice, the bytes
-// the fingerprint hashes, or answers nil.
-func wireJSON(b []byte, t reflect.Type) *errcode.Field {
-	f := strictJSON(b, t)
+// the fingerprint hashes, or answers nil; a field's path follows t's form
+// on side.
+func wireJSON(b []byte, t reflect.Type, side Side) *errcode.Field {
+	f := strictJSON(b, t, side)
 	if f == nil && !jsontext.Value(b).IsValid() {
 		f = &errcode.Field{Code: errcode.FieldMalformed}
 	}
@@ -356,7 +372,7 @@ func wireJSON(b []byte, t reflect.Type) *errcode.Field {
 // bound methods. The decoder's own error stays in a DEBUG line, since its
 // text names Go types.
 func (a *API) decodeBody(ctx context.Context, b []byte, ep *Endpoint) (any, *Error) {
-	v, refused, err := decodeAs(ep.Request, b, false)
+	v, refused, err := decodeAs(ep.Request, b, SideRead)
 	if len(refused) > 0 {
 		if err != nil {
 			a.log().DebugContext(ctx, "httpwire: a request body did not decode", "row", ep.Name, "error_type", errType(err))
@@ -366,14 +382,21 @@ func (a *API) decodeBody(ctx context.Context, b []byte, ep *Endpoint) (any, *Err
 	return v, nil
 }
 
-// decodeAs decodes b, one JSON value, into a new t and holds it to t's
-// types, answering the value or every refusal, with encoding/json's own
-// error. An open walk admits members t lacks and leaves a pointer member
-// optional only under an omit option, as an answer is read.
-func decodeAs(t reflect.Type, b []byte, open bool) (v any, refused []errcode.Field, err error) {
-	ptr := reflect.New(t)
-	err = json.Unmarshal(b, ptr.Interface())
-	w := boundWalk{refusals: map[string]errcode.Code{}, open: open, own: err != nil}
+// decodeAs holds b, one JSON value, to t's types on side. On SideRead it
+// decodes b into a new t, answering the value or every refusal, with
+// encoding/json's own error. On SideWrite it runs no reading method of t's
+// types: it holds b to the form encoding/json writes for t, admitting
+// members t lacks, a form a type's own method writes to the JSON grammar
+// or, for a text form, a JSON string within its Bytes and Values, and
+// answers a nil value or every refusal; it decodes a set's members, plain
+// strings, numbers and booleans, only to count the distinct ones.
+func decodeAs(t reflect.Type, b []byte, side Side) (v any, refused []errcode.Field, err error) {
+	var ptr reflect.Value
+	if side == SideRead {
+		ptr = reflect.New(t)
+		err = json.Unmarshal(b, ptr.Interface())
+	}
+	w := boundWalk{refusals: map[string]errcode.Code{}, side: side, own: err != nil}
 	if !w.walk(t, b) {
 		// The walk read no value of b; encoding/json's error alone answers,
 		// and a body it accepted is refused rather than left unchecked.
@@ -387,7 +410,10 @@ func decodeAs(t reflect.Type, b []byte, open bool) (v any, refused []errcode.Fie
 		w.applyRefusals()
 		return nil, w.out, err
 	}
-	(&setSorter{reaches: map[reflect.Type]bool{}}).sort(ptr.Elem())
+	if side == SideWrite {
+		return nil, nil, nil
+	}
+	sortSets(ptr.Elem())
 	return ptr.Elem().Interface(), nil, nil
 }
 
@@ -441,7 +467,7 @@ func elementPath(parent, key string) string {
 // name (RFC 8259 section 4), which it settles by the last value, and invalid
 // UTF-8 or an unpaired surrogate escape (sections 8.1, 8.2), which it reads as
 // U+FFFD. It answers nil for any other syntax fault, the decoders' to refuse.
-func strictJSON(b []byte, t reflect.Type) *errcode.Field {
+func strictJSON(b []byte, t reflect.Type, side Side) *errcode.Field {
 	dec := jsontext.NewDecoder(bytes.NewReader(b))
 	err := readTokens(dec)
 	se, ok := errors.AsType[*jsontext.SyntacticError](err)
@@ -449,7 +475,7 @@ func strictJSON(b []byte, t reflect.Type) *errcode.Field {
 		jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true))) != io.EOF {
 		return nil
 	}
-	return &errcode.Field{Path: pointerPath(dec, se.JSONPointer, t), Code: errcode.FieldMalformed}
+	return &errcode.Field{Path: pointerPath(dec, se.JSONPointer, t, side), Code: errcode.FieldMalformed}
 }
 
 // readTokens reads dec to its first error, io.EOF after the last value.
@@ -461,40 +487,39 @@ func readTokens(dec *jsontext.Decoder) error {
 	}
 }
 
-// pointerPath converts p, a JSON Pointer into dec's open values of a t, to
-// a field path (typedPath).
-func pointerPath(dec *jsontext.Decoder, p jsontext.Pointer, t reflect.Type) string {
-	return typedPath(t, slices.Collect(p.Tokens()), func(level int) bool {
+// pointerPath converts p, a JSON Pointer into dec's open values of a t
+// crossing on side, to a field path (typedPath).
+func pointerPath(dec *jsontext.Decoder, p jsontext.Pointer, t reflect.Type, side Side) string {
+	return typedPath(t, side, slices.Collect(p.Tokens()), func(level int) bool {
 		kind, _ := dec.StackIndex(level + 1)
 		return kind == '['
 	})
 }
 
-// jsonErrorPath is where encoding/json's refusal of a t points, as a field
-// path (typedPath); its Field joins the tokens with ".", a digit token past
-// the first an index where t does not say.
+// jsonErrorPath is where encoding/json's refusal of a t points, as the field
+// path jsonx.Fault renders: declared members only, and a map key written
+// where errcode's grammar takes it as an element, else the path ends at the
+// map, as elementPath does, and at a map whose values hold members. It is
+// empty where t holds an interface or a type that decodes itself outside
+// jsonx's standard-library set, which jsonx.Fault does not place.
 func jsonErrorPath(err error, t reflect.Type) string {
-	te, ok := errors.AsType[*json.UnmarshalTypeError](err)
-	if !ok || te.Field == "" {
+	f, ok := jsonx.Fault(err, t)
+	if !ok {
 		return ""
 	}
-	tokens := strings.Split(te.Field, ".")
-	return typedPath(t, tokens, func(level int) bool {
-		_, notIndex := strconv.Atoi(tokens[level])
-		return notIndex == nil && level > 0
-	})
+	return f.Path(func(key string) (string, bool) { return key, elementPath("a", key) != "a" })
 }
 
-// typedPath joins tokens, a path into a value of type t, as a field path: a
+// typedPath joins tokens, a path into a value of type t on side, as a field path: a
 // token under a struct is a member, under a slice or array an index, and
 // under a map an element (elementPath, which ends the path when the key
 // cannot be one); under a map of values with no members, the rest is one key.
 // Where t does not reach, a token is an index when isList says so, else a
 // member. A nil t reaches nowhere.
-func typedPath(t reflect.Type, tokens []string, isList func(level int) bool) string {
+func typedPath(t reflect.Type, side Side, tokens []string, isList func(level int) bool) string {
 	path := ""
 	for i := 0; i < len(tokens); i++ {
-		t = reachable(t)
+		t = reachable(t, side)
 		switch kind := kindOf(t); {
 		case kind == reflect.Map:
 			key := tokens[i]
@@ -518,17 +543,15 @@ func typedPath(t reflect.Type, tokens []string, isList func(level int) bool) str
 	return path
 }
 
-// reachable is t with its pointers removed, or nil where a path cannot
-// follow it: nil, an interface or a type decoding its own JSON.
-func reachable(t reflect.Type) reflect.Type {
+// reachable is t once its pointers and its Nulls on side are opened, or
+// nil where a path cannot follow it: nil, a cycle of them, an interface or
+// a type with its own JSON form on side.
+func reachable(t reflect.Type, side Side) reflect.Type {
 	if t == nil {
 		return nil
 	}
-	t = deref(t)
-	if elem, ok := nullElem(t); ok {
-		return reachable(elem)
-	}
-	if t.Kind() == reflect.Interface || reflect.PointerTo(t).Implements(jsonUnmarshalerType) {
+	t, ends := through(t, side)
+	if !ends || t.Kind() == reflect.Interface || codecsOf(t).On(side) == CodecJSON {
 		return nil
 	}
 	return t
@@ -564,17 +587,19 @@ func memberType(t reflect.Type, name string) reflect.Type {
 	return m.t
 }
 
-// boundWalk reads a body's JSON tokens against the Go types it decodes
-// into: each member a struct declares, by its exact name, present unless
-// optional and null only where Go holds nil off a request's pointer member,
-// each union's case, each own decoder's verdict, and the bound and Values
-// methods. It notes the Refusal code each path's type names. It reads the
-// JSON text, so a TextUnmarshaler's bound is held on the text it parses, and
-// it holds no decoded copy of the body.
+// boundWalk reads a body's JSON tokens against the Go types of its side:
+// on SideRead the types it decodes into, through the methods that read
+// them, and on SideWrite the form encoding/json writes for them, through
+// the methods that write them. It holds each member a struct declares, by
+// its exact name, present unless optional and null only where Go holds nil
+// off a request's pointer member, each union's case, each own decoder's
+// verdict on SideRead, and the bound and Values methods. It notes the
+// Refusal code each path's type names. It reads the JSON text, so a text
+// type's bound is held on its text, and it holds no decoded copy of the
+// body.
 type boundWalk struct {
 	err      error
 	refusals map[string]errcode.Code
-	members  map[reflect.Type]map[string]jsonMember
 	dec      *jsontext.Decoder
 	src      []byte // dec's input, which InputOffset indexes
 	// fields is every refusal met, each object's in the order of its
@@ -582,10 +607,13 @@ type boundWalk struct {
 	fields []errcode.Field
 	out    []errcode.Field
 	segs   []segment
-	open   bool
-	// own runs each own JSON decoder the walk meets: encoding/json ran
-	// every one it reached, so only its failure, which names no path, or a
-	// union case it never decoded needs them run again.
+	// side is the side b crosses: SideRead holds a request to the methods
+	// that read each type, SideWrite an answer to those that write it.
+	side Side
+	// own runs a type's own JSON reader where the request's decode did
+	// not run it to an answer the walk can place: after the decode failed,
+	// as its refusal names no path, and on a union case member the decode
+	// never read as the case's type.
 	own bool
 }
 
@@ -684,18 +712,6 @@ func (w *boundWalk) within(src []byte, fn func()) {
 	w.dec, w.src = dec, outer
 }
 
-func (w *boundWalk) membersOf(t reflect.Type) map[string]jsonMember {
-	m, ok := w.members[t]
-	if !ok {
-		m = jsonMembers(t)
-		if w.members == nil {
-			w.members = map[reflect.Type]map[string]jsonMember{}
-		}
-		w.members[t] = m
-	}
-	return m
-}
-
 // inOrder sorts the segments pushed since base, which hold every refusal
 // added since start, and puts those refusals in their order.
 func (w *boundWalk) inOrder(start, base int) {
@@ -727,17 +743,30 @@ func (w *boundWalk) applyRefusals() {
 	}
 }
 
+// codec is t's codec on the walk's side.
+func (w *boundWalk) codec(t reflect.Type) Codec { return codecsOf(t).On(w.side) }
+
 func (w *boundWalk) value(t reflect.Type, path string) {
 	kind := w.peek()
-	if kind == 'n' && !nilable(t) && !ownsJSON(t) {
+	if kind == 'n' && !nilable(t) && w.codec(t) != CodecJSON {
 		// encoding/json leaves a zero value for null, skipping every
 		// required member below it.
 		w.add(path, errcode.FieldRequired)
 		w.skip()
 		return
 	}
+	if kind == 'n' && t.Kind() == reflect.Pointer {
+		// encoding/json writes a nil pointer as null and reads null into
+		// one as nil, holding nothing it points to, so no rule of that
+		// type is walked: not its reader, nor a Count's least items. A
+		// member's Refusal, registered before (register), still names
+		// the code of a refusal met at its path, such as a request's
+		// omit-only null.
+		w.skip()
+		return
+	}
 	t = deref(t)
-	if elem, ok := nullElem(t); ok {
+	if elem, ok := nullElem(t, w.side); ok {
 		if kind == 'n' {
 			w.skip()
 		} else {
@@ -746,16 +775,20 @@ func (w *boundWalk) value(t reflect.Type, path string) {
 		return
 	}
 	if r, ok := methodOf[refuser](t); ok {
+		// t's Refusal names the code of the refusals met at path, but a
+		// map key's own (mapMembers).
 		w.refusals[path] = errcode.Code(r.Refusal())
 	}
-	switch {
-	case ownsJSON(t):
+	switch c := w.codec(t); {
+	case c == CodecJSON:
 		w.ownJSON(t, path)
 	case kind == 'n':
 		w.skip()
 		w.null(t, path)
-	case isTextType(t):
+	case c == CodecText:
 		w.text(t, kind, path)
+	case t == jsonNumberType:
+		w.number(kind, path)
 	case !kindFits(t, kind):
 		w.add(path, errcode.FieldMalformed)
 		w.skip()
@@ -769,8 +802,10 @@ func (w *boundWalk) typed(t reflect.Type, kind jsontext.Kind, path string) {
 	case reflect.String:
 		w.text(t, kind, path)
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64, reflect.Uint, reflect.Uint8, reflect.Uint16,
-		reflect.Uint32, reflect.Uint64:
+		reflect.Uint32, reflect.Uint64, reflect.Uintptr:
 		w.integer(t, path)
+	case reflect.Float32, reflect.Float64:
+		w.float(t, path)
 	case reflect.Slice, reflect.Array:
 		w.list(t, path)
 	case reflect.Map:
@@ -782,8 +817,6 @@ func (w *boundWalk) typed(t reflect.Type, kind jsontext.Kind, path string) {
 	}
 }
 
-func ownsJSON(t reflect.Type) bool { return reflect.PointerTo(t).Implements(jsonUnmarshalerType) }
-
 // kindFits reports whether a JSON value of kind is one t reads, as a union
 // case's json.RawMessage member need not be.
 func kindFits(t reflect.Type, kind jsontext.Kind) bool {
@@ -792,8 +825,10 @@ func kindFits(t reflect.Type, kind jsontext.Kind) bool {
 		return kind == '"'
 	case reflect.Bool:
 		return kind == 't' || kind == 'f'
+	case reflect.Float32, reflect.Float64:
+		return kind == '0'
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64, reflect.Uint, reflect.Uint8, reflect.Uint16,
-		reflect.Uint32, reflect.Uint64:
+		reflect.Uint32, reflect.Uint64, reflect.Uintptr:
 		return kind == '0'
 	case reflect.Slice:
 		if t.Elem().Kind() == reflect.Uint8 {
@@ -809,16 +844,16 @@ func kindFits(t reflect.Type, kind jsontext.Kind) bool {
 	}
 }
 
-// ownJSON runs t's own JSON decoder on the value when w.own, since
-// encoding/json reports its refusal without a path; else it skips it.
+// ownJSON holds a value whose type has its own form. On SideRead it runs
+// the type's decoder when w.own. On SideWrite the strict JSON check alone
+// holds it: its form is whatever its writer writes.
 func (w *boundWalk) ownJSON(t reflect.Type, path string) {
-	if !w.own {
+	if w.side == SideWrite || !w.own {
 		w.skip()
 		return
 	}
 	b := w.readValue()
-	u, _ := reflect.TypeAssert[json.Unmarshaler](reflect.New(t))
-	if w.err == nil && u.UnmarshalJSON(b) != nil {
+	if w.err == nil && json.Unmarshal(b, reflect.New(t).Interface()) != nil {
 		w.add(path, errcode.FieldMalformed)
 	}
 }
@@ -834,44 +869,93 @@ func (w *boundWalk) null(t reflect.Type, path string) {
 
 func (w *boundWalk) text(t reflect.Type, kind jsontext.Kind, path string) {
 	if kind != '"' {
+		// encoding/json reads a text type from a JSON string alone.
+		w.add(path, errcode.FieldMalformed)
 		w.skip()
 		return
 	}
 	tok := w.read()
-	b, bounded := methodOf[byteBound](t)
-	e, listed := methodOf[enumerated](t)
-	if w.err != nil || !bounded && !listed && !isTextType(t) {
-		return
+	// A request's text is read by its type's text reader, as ownJSON reads
+	// a JSON form; an answer's is held to its rules alone.
+	reads := w.side == SideRead && codecsOf(t).Read == CodecText
+	if w.err == nil && (reads || textRuled(t)) {
+		w.textRules(t, tok.String(), path, reads)
 	}
-	s := tok.String()
-	if bounded {
+}
+
+// textRuled reports whether t declares Bytes or Values, the rules a text
+// of t is held to.
+func textRuled(t reflect.Type) bool {
+	return hasMethod[byteBound](t) || hasMethod[enumerated](t)
+}
+
+// textRules holds s, a text of type t, to t's Bytes and Values, then, when
+// reads, to the UnmarshalText of a new t, answering the value that method
+// read and true; nil and false when no reader ran or s broke a rule.
+func (w *boundWalk) textRules(t reflect.Type, s, path string, reads bool) (any, bool) {
+	if b, ok := methodOf[byteBound](t); ok {
 		if lo, hi := b.Bytes(); len(s) < lo || len(s) > hi {
 			w.addRange(path, span(int64(lo), int64(hi), errcode.RangeBytes))
-			return
+			return nil, false
 		}
 	}
-	if listed && !slices.Contains(e.Values(), s) {
+	if e, ok := methodOf[enumerated](t); ok && !slices.Contains(e.Values(), s) {
 		w.add(path, errcode.FieldEnum)
-		return
+		return nil, false
 	}
-	if u, ok := reflect.TypeAssert[encoding.TextUnmarshaler](reflect.New(t)); ok && u.UnmarshalText([]byte(s)) != nil {
+	if !reads {
+		return nil, false
+	}
+	v := reflect.New(t)
+	u, ok := reflect.TypeAssert[encoding.TextUnmarshaler](v)
+	if !ok {
+		return nil, false
+	}
+	if u.UnmarshalText([]byte(s)) != nil {
+		w.add(path, errcode.FieldMalformed)
+		return nil, false
+	}
+	return v.Elem().Interface(), true
+}
+
+// bytes holds a byte slice's JSON string to base64 text, the form
+// encoding/json writes and reads.
+func (w *boundWalk) bytes(path string) {
+	tok := w.read()
+	if _, err := base64.StdEncoding.DecodeString(tok.String()); w.err == nil && err != nil {
 		w.add(path, errcode.FieldMalformed)
 	}
 }
 
+// integer holds an integer's JSON number to t's range. A fraction, an
+// exponent and an unsigned -0 are refused on both sides, as encoding/json
+// refuses each, and on SideWrite any other spelling it never writes.
 func (w *boundWalk) integer(t reflect.Type, path string) {
 	tok := w.read()
-	if w.err == nil {
+	switch {
+	case w.err != nil:
+	case !isIntegerText(tok.String()), w.side == SideWrite && !isDecimalInteger(tok.String()),
+		isUnsignedKind(t) && tok.String() == "-0":
+		w.add(path, errcode.FieldMalformed)
+	default:
 		w.integerText(t, tok.String(), path)
+	}
+}
+
+// float holds a float's JSON number to t's size, as encoding/json does.
+func (w *boundWalk) float(t reflect.Type, path string) {
+	tok := w.read()
+	if w.err != nil {
+		return
+	}
+	if _, err := strconv.ParseFloat(tok.String(), t.Bits()); err != nil {
+		w.add(path, errcode.FieldMalformed)
 	}
 }
 
 // integerText holds num, an integer's JSON text, to t's Range, else to its
 // kind's.
 func (w *boundWalk) integerText(t reflect.Type, num, path string) {
-	if !isIntegerText(num) {
-		return
-	}
 	n, ok := new(big.Int).SetString(num, 10)
 	lo, hi := kindBounds(t)
 	if r, declared := methodOf[ranged](t); declared {
@@ -896,10 +980,12 @@ func kindBounds(t reflect.Type) (lo, hi *big.Int) {
 	return big.NewInt(-1 << (t.Bits() - 1)), big.NewInt(1<<(t.Bits()-1) - 1)
 }
 
-// list walks an array's items, its Count refusal ahead of theirs.
+// list walks an array's items, its Count refusal ahead of theirs: a
+// byte slice's base64 text, and on SideWrite an array's every item, which
+// encoding/json writes.
 func (w *boundWalk) list(t reflect.Type, path string) {
 	if t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.Uint8 {
-		w.skip()
+		w.bytes(path)
 		return
 	}
 	w.read()
@@ -910,16 +996,12 @@ func (w *boundWalk) list(t reflect.Type, path string) {
 		members = map[string]bool{}
 	}
 	for ; w.more(); n++ {
-		at := path + "[" + strconv.Itoa(n) + "]"
-		if !set {
-			w.value(t.Elem(), at)
-			continue
-		}
-		raw := w.readValue()
-		w.within(raw, func() { w.value(t.Elem(), at) })
-		members[jsonMemberText(t.Elem(), raw)] = true
+		w.item(t, path, n, members)
 	}
 	w.read()
+	if t.Kind() == reflect.Array && w.side == SideWrite && n != t.Len() {
+		w.add(path, errcode.FieldMalformed)
+	}
 	if set {
 		n = len(members)
 	}
@@ -931,11 +1013,28 @@ func (w *boundWalk) list(t reflect.Type, path string) {
 	}
 }
 
+// item walks item n of list t at path, counting a set's member in members
+// (nil for a list that is no set). On SideRead an array's item past its
+// length goes unchecked, as encoding/json discards it.
+func (w *boundWalk) item(t reflect.Type, path string, n int, members map[string]bool) {
+	at := path + "[" + strconv.Itoa(n) + "]"
+	switch {
+	case t.Kind() == reflect.Array && w.side == SideRead && n >= t.Len():
+		w.readValue()
+	case members == nil:
+		w.value(t.Elem(), at)
+	default:
+		raw := w.readValue()
+		w.within(raw, func() { w.value(t.Elem(), at) })
+		members[jsonMemberText(t.Elem(), raw)] = true
+	}
+}
+
 // object walks struct t's members by their exact JSON name, an embedded
-// struct's as t's own, refusing a member the struct lacks, since
-// encoding/json would match it without case, unless the walk is open.
+// struct's as t's own, refusing a member the struct lacks on SideRead,
+// since encoding/json would match it without case.
 func (w *boundWalk) object(t reflect.Type, path string) {
-	members := w.membersOf(t)
+	members := jsonMembers(t)
 	if u, ok := methodOf[unioned](t); ok {
 		w.union(u, members, path)
 		return
@@ -951,7 +1050,7 @@ func (w *boundWalk) object(t reflect.Type, path string) {
 			w.member(f, memberPath(path, name))
 		} else {
 			group = 0
-			if !w.open {
+			if w.side == SideRead {
 				w.add(memberPath(path, name), errcode.FieldUnknown)
 			}
 			w.skip()
@@ -994,7 +1093,7 @@ func (w *boundWalk) union(u unioned, members map[string]jsonMember, path string)
 		w.add(memberPath(path, tag), errcode.FieldUnion)
 		return
 	}
-	own := w.membersOf(ct)
+	own := jsonMembers(ct)
 	for _, m := range stash {
 		_, inCase := own[m.name]
 		_, known := members[m.name]
@@ -1002,12 +1101,11 @@ func (w *boundWalk) union(u unioned, members map[string]jsonMember, path string)
 		case m.name == tag || inCase:
 		case known:
 			w.add(memberPath(path, m.name), errcode.FieldUnion)
-		case !w.open:
+		case w.side == SideRead:
 			w.add(memberPath(path, m.name), errcode.FieldUnknown)
 		}
 	}
 	outer := w.own
-	w.own = true
 	for _, name := range slices.Sorted(maps.Keys(own)) {
 		f, at := own[name], memberPath(path, name)
 		i, found := slices.BinarySearchFunc(stash, name, func(m stashed, n string) int { return cmp.Compare(m.name, n) })
@@ -1015,6 +1113,12 @@ func (w *boundWalk) union(u unioned, members map[string]jsonMember, path string)
 			w.absent(f, at)
 			continue
 		}
+		// The union's decode ran no reader of the case type for a member it
+		// does not carry, one it holds as raw JSON for a case type that is
+		// not, or a null it took into a pointer, which encoding/json sets nil.
+		slot, carried := members[name]
+		w.own = outer || !carried || deref(slot.t) == rawMessageType && deref(f.t) != rawMessageType ||
+			slot.t.Kind() == reflect.Pointer && jsontext.Value(stash[i].text).Kind() == 'n'
 		w.within(stash[i].text, func() { w.member(f, at) })
 	}
 	w.own = outer
@@ -1040,31 +1144,35 @@ func (w *boundWalk) register(f jsonMember, at string) {
 	}
 }
 
-// absent refuses f left out unless it is optional; a request's pointer
-// member is omit-only.
+// absent refuses f left out unless a request may leave it out, or on
+// SideWrite an answer may.
 func (w *boundWalk) absent(f jsonMember, at string) {
 	w.register(f, at)
-	if !f.omittable && (w.open || !f.pointer) {
+	optional := f.RequestOptional()
+	if w.side == SideWrite {
+		optional = f.AnswerOptional()
+	}
+	if !optional {
 		w.add(at, errcode.FieldRequired)
 	}
 }
 
-// member walks f's value, a ",string" integer read as its number, after
-// refusing a null f does not take. A request's pointer member is
-// omit-only, since encoding/json reads its null as absent, except a *Null,
-// whose null and absence mean the same; a member whose type decodes itself
-// is handed its null.
+// member walks f's value, a ",string" one inside its string on a side
+// that quotes it, after refusing a null f does not take. A request's
+// pointer member is omit-only, since encoding/json reads its null as
+// absent, except a *Null, whose null and absence mean the same; a member
+// whose type has its own form on the side may be null.
 func (w *boundWalk) member(f jsonMember, at string) {
 	w.register(f, at)
-	kind := w.peek()
+	kind, quoted := w.peek(), f.QuotedOn(w.side)
 	switch {
-	case kind == 'n' && f.pointer && !w.open && !isNull(deref(f.t)):
+	case kind == 'n' && f.Pointer && w.side == SideRead && !isNull(deref(f.t)):
 		w.add(at, errcode.FieldMalformed)
 		w.skip()
-	case kind == 'n' && !nilable(f.t) && !ownsJSON(f.t):
+	case kind == 'n' && !nilable(f.t) && w.codec(f.t) != CodecJSON:
 		w.add(at, errcode.FieldRequired)
 		w.skip()
-	case kind == 'n' || !f.quoted:
+	case kind == 'n' || !quoted:
 		w.value(f.t, at)
 	default:
 		w.quoted(f, at)
@@ -1072,41 +1180,40 @@ func (w *boundWalk) member(f jsonMember, at string) {
 }
 
 // quoted walks a ",string" member's value inside its JSON string, as
-// encoding/json reads it: a string's own JSON text, or an integer's
-// decimal digits.
+// encoding/json reads it: a string's own JSON string literal, an integer's
+// decimal digits, a float's or json.Number's JSON number, or true or false.
 func (w *boundWalk) quoted(f jsonMember, at string) {
-	ft := deref(f.t)
-	isString, isInt := ft.Kind() == reflect.String, isIntegerKind(ft) || isUnsignedKind(ft)
-	if !isString && !isInt {
-		w.value(f.t, at)
-		return
-	}
 	if w.peek() != '"' {
 		w.add(at, errcode.FieldMalformed)
 		w.skip()
 		return
 	}
 	s := w.read().String()
-	text := []byte(s)
-	if isString {
-		var inner string
-		err := json.Unmarshal(text, &inner)
+	text, ok := []byte(s), false
+	switch ft := deref(f.t); {
+	case ft.Kind() == reflect.String && ft != jsonNumberType:
+		inner, err := jsontext.AppendUnquote(nil, text)
 		if err == nil {
 			text, err = jsontext.AppendQuote(nil, inner)
 		}
-		if err != nil {
-			w.add(at, errcode.FieldMalformed)
-			return
-		}
-	} else if !isDecimalInteger(s) {
+		ok = err == nil
+	case isIntegerKind(ft) || isUnsignedKind(ft):
+		ok = isDecimalInteger(s)
+	case ft.Kind() == reflect.Bool:
+		_, ok = parseJSONBool(s)
+	default:
+		ok = isJSONNumber(s)
+	}
+	if !ok {
 		w.add(at, errcode.FieldMalformed)
 		return
 	}
 	w.within(text, func() { w.value(f.t, at) })
 }
 
+// isNull reports whether a request reads t as a Null.
 func isNull(t reflect.Type) bool {
-	_, ok := nullElem(t)
+	_, ok := nullElem(t, SideRead)
 	return ok
 }
 
@@ -1121,33 +1228,38 @@ func nilable(t reflect.Type) bool {
 	}
 }
 
-// jsonMember is a struct field as encoding/json reads it: its type, quoted
-// for a ",string" option, whose number travels inside a JSON string,
-// omittable under omitzero, or omitempty on a kind it empties, and pointer
-// for a pointer field, which a request may leave out.
+// jsonMember is a JSON member the walk reads, with its field's type.
 type jsonMember struct {
-	t         reflect.Type
-	quoted    bool
-	omittable bool
-	pointer   bool
+	t reflect.Type
+	JSONMember
 }
 
-// mapMembers walks a map's members: each key held to the key type, then
-// each value to the element type, refusing an integer key naming the same
-// integer as an earlier one ("0" and "-0"), which encoding/json would merge
-// into one entry, losing a value.
+// mapMembers walks a map's members: each name held to the key type's plan
+// on the walk's side (keyPlanOf), then its value to the element type. A
+// key's failure keeps its built-in code: the Refusal the value walk
+// registers at its path names the value's failures alone. On SideRead it
+// refuses a later name of one key, where the type's reader reads two
+// names as one Go key and encoding/json would merge their entries: of
+// the names reading as one key it keeps the first in lexical order and
+// refuses the rest in that order, whatever order the body sends them in.
 func (w *boundWalk) mapMembers(t reflect.Type, path string) {
 	w.read()
 	start, base := len(w.fields), len(w.segs)
-	var ints map[string][]string
+	plan, _ := keyPlanOf(t.Key(), w.side)
+	mapCode, mapRefuses := w.refusals[path]
+	var same map[any][]string
+	var failed []string // the paths a key failed at
 	for w.more() {
 		k := w.read().String()
 		at, s := elementPath(path, k), len(w.fields)
-		if n, ok := w.mapKey(t.Key(), k, at); ok {
-			if ints == nil {
-				ints = map[string][]string{}
+		if key, ok := w.mapKey(plan, t.Key(), k, at); ok {
+			if same == nil {
+				same = map[any][]string{}
 			}
-			ints[n] = append(ints[n], k)
+			same[key] = append(same[key], k)
+		}
+		if len(w.fields) > s {
+			failed = append(failed, at)
 		}
 		w.segs = append(w.segs, segment{key: k, start: s, end: len(w.fields)})
 		s = len(w.fields)
@@ -1155,154 +1267,140 @@ func (w *boundWalk) mapMembers(t reflect.Type, path string) {
 		w.segs = append(w.segs, segment{key: k, group: 1, start: s, end: len(w.fields)})
 	}
 	w.read()
-	for _, keys := range ints {
-		slices.Sort(keys)
-		for _, k := range slices.Compact(keys)[1:] {
-			s := len(w.fields)
-			w.add(elementPath(path, k), errcode.FieldMalformed)
-			w.segs = append(w.segs, segment{key: k, sub: 1, start: s, end: len(w.fields)})
+	failed = append(failed, w.laterNames(path, same)...)
+	for _, at := range failed {
+		// A name that is no element is reported at the map's own path,
+		// whose Refusal is the map's.
+		if at == path && mapRefuses {
+			w.refusals[at] = mapCode
+		} else {
+			delete(w.refusals, at)
 		}
 	}
 	w.inOrder(start, base)
 }
 
-// mapKey holds k, a key of a map keyed by kt, to kt: an integer key
-// answers its integer, true, once it names one.
-func (w *boundWalk) mapKey(kt reflect.Type, k, at string) (string, bool) {
-	switch {
-	case isIntegerKind(kt) || isUnsignedKind(kt):
-	case kt.Kind() == reflect.String:
-		if e, ok := methodOf[enumerated](kt); ok && !slices.Contains(e.Values(), k) {
-			w.add(at, errcode.FieldEnum)
+// laterNames refuses, of the names reading as one key in same, each but
+// the first in lexical order, in that order, and answers their paths.
+func (w *boundWalk) laterNames(path string, same map[any][]string) []string {
+	var out []string
+	for _, keys := range same {
+		slices.Sort(keys)
+		for _, k := range slices.Compact(keys)[1:] {
+			at, s := elementPath(path, k), len(w.fields)
+			w.add(at, errcode.FieldMalformed)
+			out = append(out, at)
+			w.segs = append(w.segs, segment{key: k, sub: 1, start: s, end: len(w.fields)})
 		}
-		return "", false
-	default:
-		return "", false
 	}
-	n, ok := new(big.Int).SetString(k, 10)
-	lo, hi := kindBounds(kt)
-	if !ok || !isDecimalInteger(k) || n.Cmp(lo) < 0 || n.Cmp(hi) > 0 {
-		w.add(at, errcode.FieldMalformed)
-		return "", false
-	}
-	w.integerText(kt, k, at)
-	return n.String(), true
-}
-
-// jsonMembers is struct t's fields by JSON name, as encoding/json reads
-// them: the shallowest field of a name wins, a tagged one over untagged
-// ones at its depth, and a name two fields share at its shallowest depth is
-// no member at all.
-func jsonMembers(t reflect.Type) map[string]jsonMember {
-	out, _ := jsonFields(t)
 	return out
 }
 
-// jsonCandidate is a field naming a JSON member at one embedding depth.
-type jsonCandidate struct {
-	m      jsonMember
-	tagged bool
-}
-
-// jsonFields is jsonMembers' members and the names it drops as ambiguous.
-func jsonFields(t reflect.Type) (out map[string]jsonMember, ambiguous []string) {
-	out = map[string]jsonMember{}
-	decided, visited := map[string]bool{}, map[reflect.Type]bool{}
-	for level := []reflect.Type{t}; len(level) > 0; {
-		found, next := levelFields(level, visited)
-		for _, n := range slices.Sorted(maps.Keys(found)) {
-			if decided[n] {
-				continue
-			}
-			decided[n] = true
-			if m, ok := dominant(found[n]); ok {
-				out[n] = m
-			} else {
-				ambiguous = append(ambiguous, n)
-			}
+// mapKey holds k, a name of a key of type kt, to plan, kt's plan on the
+// walk's side: a string's or text name to kt's Bytes and Values, then
+// through UnmarshalText where the plan reads, on SideRead alone, and a
+// decimal to its one spelling within kt's kind and Range. A refused plan
+// refuses every name, as Derive refuses the type. Where the plan reads it
+// answers the key the reader read, and true, as another name may read as
+// that key; a key holding an interface has a refused plan, so each key
+// answered is one Go can hash.
+func (w *boundWalk) mapKey(plan KeyPlan, kt reflect.Type, k, at string) (any, bool) {
+	switch plan.Form {
+	case KeyLiteral, KeyText:
+		return w.textRules(kt, k, at, plan.Reads)
+	case KeyDecimal:
+		n, ok := new(big.Int).SetString(k, 10)
+		lo, hi := kindBounds(kt)
+		if !ok || !isDecimalInteger(k) || n.Cmp(lo) < 0 || n.Cmp(hi) > 0 {
+			w.add(at, errcode.FieldMalformed)
+			return nil, false
 		}
-		level = next
+		w.integerText(kt, k, at)
+	default:
+		w.add(at, errcode.FieldMalformed)
 	}
-	return out, ambiguous
+	return nil, false
 }
 
-// levelFields is the members one embedding depth's structs name, and the
-// structs they embed untagged, the next depth; a struct an earlier depth
-// read is read again at none.
-func levelFields(level []reflect.Type, visited map[reflect.Type]bool) (map[string][]jsonCandidate, []reflect.Type) {
-	found := map[string][]jsonCandidate{}
-	var next []reflect.Type
-	for _, lt := range level {
-		if visited[lt] {
-			continue
-		}
-		for f := range lt.Fields() {
-			tag := f.Tag.Get("json")
-			name, opts, _ := strings.Cut(tag, ",")
-			ft := f.Type
-			if f.Anonymous && name == "" && ft.Kind() == reflect.Pointer {
-				ft = ft.Elem()
-			}
-			switch {
-			case tag == "-":
-			case f.Anonymous && name == "" && ft.Kind() == reflect.Struct:
-				next = append(next, ft)
-			case f.IsExported():
-				n := cmp.Or(name, f.Name)
-				found[n] = append(found[n], jsonCandidate{memberOf(f.Type, opts), name != ""})
-			}
+// jsonMembers is struct t's members by name, as SelectJSON selects them,
+// each with its field's type. The answer is a fact of t, kept for the
+// process, so its callers only read it.
+func jsonMembers(t reflect.Type) map[string]jsonMember {
+	if v, ok := memberSets.Load(t); ok {
+		if m, ok := v.(map[string]jsonMember); ok {
+			return m
 		}
 	}
-	for _, lt := range level {
-		visited[lt] = true
+	members, _ := SelectJSON(t, reflectFields)
+	out := make(map[string]jsonMember, len(members))
+	for _, m := range members {
+		out[m.Name] = jsonMember{t.FieldByIndex(m.Path).Type, m}
 	}
-	return found, next
+	memberSets.Store(t, out)
+	return out
 }
 
-// memberOf is a field of type t under the json tag options opts.
-func memberOf(t reflect.Type, opts string) jsonMember {
-	return jsonMember{
-		t: t, quoted: hasOption(opts, "string"), pointer: t.Kind() == reflect.Pointer,
-		omittable: hasOption(opts, "omitzero") || hasOption(opts, "omitempty") && emptiable(t),
+// memberSets holds jsonMembers' answer for each type it has read.
+var memberSets sync.Map
+
+// jsonNumberType is json.Number, a string type encoding/json writes as a
+// JSON number, and under ",string" as a quoted one.
+var jsonNumberType = reflect.TypeFor[json.Number]()
+
+// number walks a json.Number's value, which encoding/json writes as a JSON
+// number.
+func (w *boundWalk) number(kind jsontext.Kind, path string) {
+	if kind != '0' {
+		w.add(path, errcode.FieldMalformed)
 	}
+	w.skip()
 }
 
-// dominant is the one tagged candidate, else the only one; false when
-// encoding/json drops the name.
-func dominant(cs []jsonCandidate) (jsonMember, bool) {
-	tagged := slices.DeleteFunc(slices.Clone(cs), func(c jsonCandidate) bool { return !c.tagged })
-	switch {
-	case len(tagged) == 1:
-		return tagged[0].m, true
-	case len(cs) == 1:
-		return cs[0].m, true
-	}
-	return jsonMember{}, false
-}
-
-// ambiguousProblem names the JSON members struct t drops as ambiguous,
-// which a document could require while encoding/json reads none.
-func ambiguousProblem(t reflect.Type) string {
-	if t.Kind() != reflect.Struct {
+// decodeProblem names a field of struct t encoding/json cannot carry on
+// side as it does on the other: an exported field of t or of a struct it
+// flattens with no json name and the embed option on a type that is no
+// struct, which the default Go 1.27 build carries as the struct's unknown
+// members (a map or a jsontext.Value) or refuses, and on SideRead a member
+// that is a tagged embedded pointer to an unexported struct, which
+// decoding cannot allocate. A type with its own form on side is left to
+// its method.
+func decodeProblem(t reflect.Type, side Side) string {
+	if t.Kind() != reflect.Struct || codecsOf(t).On(side) != CodecKind {
 		return ""
 	}
-	if _, names := jsonFields(t); len(names) > 0 {
-		return fmt.Sprintf("type %s has JSON members %q that two embedded fields name at one depth, which encoding/json drops; name each once", t, names)
+	var problem string
+	members, _ := SelectJSON(t, func(s reflect.Type) []JSONField[reflect.Type] {
+		fs := reflectFields(s)
+		for _, f := range fs {
+			name, opts, _ := strings.Cut(f.Tag.Get("json"), ",")
+			if problem == "" && f.Exported && f.Struct == nil && name == "" && hasOption(opts, "embed") {
+				problem = fmt.Sprintf("type %s has field %s with the embed option on a type that is no struct, which encoding/json versions read differently; drop the option", s, f.Name)
+			}
+		}
+		return fs
+	})
+	if problem != "" || side == SideWrite {
+		return problem
+	}
+	for _, m := range members {
+		if f := t.FieldByIndex(m.Path); f.Anonymous && !f.IsExported() && f.Type.Kind() == reflect.Pointer {
+			return fmt.Sprintf("type %s has member %q, the embedded pointer to unexported %s, which encoding/json cannot allocate to decode into; export the type or embed it by value", t, m.Name, f.Type.Elem())
+		}
 	}
 	return ""
 }
 
-// emptiable reports whether omitempty leaves out t's empty value: never a
-// struct's, and an array's only at length zero.
-func emptiable(t reflect.Type) bool {
-	switch t.Kind() {
-	case reflect.Struct:
-		return false
-	case reflect.Array:
-		return t.Len() == 0
-	default:
-		return true
+// ambiguousProblem names the JSON members struct t drops as ambiguous,
+// which a document could require while encoding/json reads none; a type
+// that reads its own JSON reads no member.
+func ambiguousProblem(t reflect.Type) string {
+	if t.Kind() != reflect.Struct || codecsOf(t).Read != CodecKind {
+		return ""
 	}
+	if _, names := SelectJSON(t, reflectFields); len(names) > 0 {
+		return fmt.Sprintf("type %s has JSON members %q that two embedded fields name at one depth, which encoding/json drops; name each once", t, names)
+	}
+	return ""
 }
 
 func isIntegerKind(t reflect.Type) bool {
@@ -1316,16 +1414,37 @@ func isIntegerKind(t reflect.Type) bool {
 
 func isUnsignedKind(t reflect.Type) bool {
 	switch t.Kind() {
-	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
 		return true
 	default:
 		return false
 	}
 }
 
+// parseJSONBool reads s, JSON's true or false.
+func parseJSONBool(s string) (v, ok bool) {
+	switch s {
+	case "true":
+		return true, true
+	case "false":
+		return false, true
+	default:
+		return false, false
+	}
+}
+
+// isJSONNumber reports whether s is one JSON number and nothing else, which
+// starts with a minus or a digit and ends with a digit.
+func isJSONNumber(s string) bool {
+	return s != "" && (s[0] == '-' || isDigit(s[0])) && isDigit(s[len(s)-1]) && jsontext.Value(s).IsValid()
+}
+
+func isDigit(c byte) bool { return c >= '0' && c <= '9' }
+
 // isDecimalInteger reports s in the one spelling a ",string" integer and an
-// integer map key take.
+// integer map key take, the one encoding/json writes: an optional minus,
+// then digits with no leading zero, and 0 alone, never "-0".
 func isDecimalInteger(s string) bool {
 	d := strings.TrimPrefix(s, "-")
-	return d != "" && strings.Trim(d, "0123456789") == "" && (d == "0" || d[0] != '0')
+	return d != "" && strings.Trim(d, "0123456789") == "" && (d[0] != '0' || s == "0")
 }

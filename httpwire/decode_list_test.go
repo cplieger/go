@@ -124,6 +124,7 @@ func TestDeriveRefusesQueryLists(t *testing.T) {
 		if params != nil {
 			path += "/{path}"
 		}
+		path += "/" + strings.ReplaceAll(name[strings.LastIndexByte(name, '.')+1:], "_", "-")
 		return addRow(httpwire.Endpoint{Name: name, Method: http.MethodGet, Path: path, Params: params, Query: query})
 	}
 	runRefusals(t, map[string]refusal{
@@ -136,7 +137,7 @@ func TestDeriveRefusesQueryLists(t *testing.T) {
 		"a Count whose ends cross":   {list("holders.crossed", nil, reflect.TypeFor[crossedQuery]()), []string{`row "holders.crossed"`, "Count 3 to 2"}},
 	})
 	tb := fixtureTable(t)
-	addRow(httpwire.Endpoint{Name: "holders.optional", Method: http.MethodGet, Path: "/holders", Query: reflect.TypeFor[optionalHolders]()})(tb)
+	addRow(httpwire.Endpoint{Name: "holders.optional", Method: http.MethodGet, Path: "/holders/optional", Query: reflect.TypeFor[optionalHolders]()})(tb)
 	if _, err := httpwire.Derive(described(tb), guardCodes); err != nil {
 		t.Errorf("Derive of an optional query list = %v, want nil", err)
 	}

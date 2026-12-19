@@ -12,14 +12,32 @@ import (
 	"github.com/cplieger/go/httpserver/v3"
 )
 
-// ownedHeaders are the request headers no Headers field may name, in
-// canonical form: the connection-specific ones (RFC 9110 section 7.6.1,
-// and net/http/httputil's hop-by-hop list), the body's framing and type,
-// the credentials, and the ones the binder reads itself.
+// HeaderPassive is the request header a client sends as ?1 on a read it
+// starts on its own, such as the change feed's re-read after a changed
+// frame or its catch-up, so an app that tracks a person's activity counts
+// the read as a poll. Any other value counts as activity. It is the wire's
+// own header, like Wire-Version: no row lists it, Derive refuses a Headers
+// field or a header scheme naming it, and the binder neither reads nor
+// strips it, so the app's Guard reads it from the request.
+const HeaderPassive = "Wire-Passive"
+
+// HeaderClientVersion is the request header a client the app ships sends
+// its version in, which the client version floor reads on a table whose
+// ClientVersion is set (WithClientFloor). It is the wire's own header: no
+// row declares it as a field of its own, and Derive refuses a Headers field
+// or a header scheme naming it.
+const HeaderClientVersion = "Client-Version"
+
+// ownedHeaders are the request headers no Headers field or header scheme
+// may name, in canonical form: the connection-specific ones (RFC 9110
+// section 7.6.1, and net/http/httputil's hop-by-hop list), the body's
+// framing and type, the credentials, the ones the binder reads itself, and
+// HeaderPassive, which it leaves to the app.
 var ownedHeaders = []string{
-	"Connection", "Proxy-Connection", "Keep-Alive", "Proxy-Authenticate", "Proxy-Authorization", "Te", "Trailer",
-	"Transfer-Encoding", "Upgrade", "Content-Type", "Content-Length", "Host", headerAuthorization, "Cookie",
+	headerConnection, "Proxy-Connection", "Keep-Alive", "Proxy-Authenticate", "Proxy-Authorization", "Te", "Trailer",
+	headerTransferEncoding, "Upgrade", headerContentType, headerContentLength, "Host", headerAuthorization, "Cookie",
 	"Idempotency-Key", "If-Match", "If-None-Match", headerWireVersion, headerAccountExpect, textproto.CanonicalMIMEHeaderKey(httpserver.HeaderRequestID),
+	HeaderClientVersion, HeaderPassive,
 }
 
 // fetchForbidden are the Fetch standard's forbidden request-header names
@@ -50,37 +68,38 @@ func isHeaderText(v string) bool {
 	return true
 }
 
-// CheckHeaders answers every reason Derive refuses t as a table row's
-// Headers under a table whose ClientHeader is clientHeader, joined with
-// errors.Join, or nil.
-func CheckHeaders(t reflect.Type, clientHeader string) error {
+// CheckHeaders answers every reason Derive refuses the type t as a row's
+// Headers, joined with errors.Join, or nil. Derive also refuses a field a
+// header scheme of the row's table reads, which only the table can tell.
+func CheckHeaders(t reflect.Type) error {
 	if t == nil {
 		return errors.New("httpwire: CheckHeaders of a nil type")
 	}
 	var errs []error
-	for _, p := range headerProblems(t, clientHeader, map[reflect.Type]bool{}) {
+	for _, p := range headerProblems(t, map[reflect.Type]bool{}) {
 		errs = append(errs, errors.New(p))
 	}
 	return errors.Join(errs...)
 }
 
 // headerProblems is every reason t cannot be a row's Headers: its names,
-// its value types and their Refusals, seen shared with the row's other
-// parts so a type is named once.
-func headerProblems(t reflect.Type, clientHeader string, seen map[reflect.Type]bool) []string {
-	_, problems := headerFields(t, clientHeader)
-	return append(problems, refusalProblems(t, seen)...)
+// its value types, their Refusals and the rules the text they cross in
+// takes, seen shared with the row's other text parts so a type is named
+// once.
+func headerProblems(t reflect.Type, seen map[reflect.Type]bool) []string {
+	fields, problems := headerFields(t)
+	return append(problems, textPartProblems(fields, seen)...)
 }
 
 // headerFields lists struct t's fields, each named by its header tag in
 // canonical form, with every reason one cannot be decoded.
-func headerFields(t reflect.Type, clientHeader string) (fields []textField, problems []string) {
+func headerFields(t reflect.Type) (fields []textField, problems []string) {
 	if t.Kind() != reflect.Struct {
 		return nil, []string{fmt.Sprintf("Headers %s is not a struct", t)}
 	}
 	seen := map[string]bool{}
 	for f := range t.Fields() {
-		tf, problem := headerFieldOf(&f, clientHeader)
+		tf, problem := headerFieldOf(&f)
 		switch {
 		case problem != "":
 			problems = append(problems, problem)
@@ -98,7 +117,7 @@ func headerFields(t reflect.Type, clientHeader string) (fields []textField, prob
 	return fields, problems
 }
 
-func headerFieldOf(f *reflect.StructField, clientHeader string) (tf *textField, problem string) {
+func headerFieldOf(f *reflect.StructField) (tf *textField, problem string) {
 	tag := f.Tag.Get("header")
 	name, opts, _ := strings.Cut(tag, ",")
 	canonical := textproto.CanonicalMIMEHeaderKey(name)
@@ -111,8 +130,6 @@ func headerFieldOf(f *reflect.StructField, clientHeader string) (tf *textField, 
 		return nil, fmt.Sprintf("Headers field %s names %q, which is not a header name", f.Name, name)
 	case slices.Contains(ownedHeaders, canonical):
 		return nil, fmt.Sprintf("Headers field %q names a header httpwire or the platform owns", canonical)
-	case clientHeader != "" && canonical == textproto.CanonicalMIMEHeaderKey(clientHeader):
-		return nil, fmt.Sprintf("Headers field %q names the table's ClientHeader", canonical)
 	case fetchForbids(canonical):
 		return nil, fmt.Sprintf("Headers field %q names a header a browser's Fetch forbids a script to set", canonical)
 	}
@@ -142,7 +159,7 @@ func headerTypeProblem(tf *textField, t reflect.Type) string {
 // sentHeaders answers the values r carries for each header ep's Headers
 // declares, by name, in request order.
 func (a *API) sentHeaders(r *http.Request, ep *Endpoint) map[string][]string {
-	fields, _ := headerFields(ep.Headers, a.table.ClientHeader)
+	fields, _ := headerFields(ep.Headers)
 	given := map[string][]string{}
 	for _, f := range fields {
 		if vs := r.Header.Values(f.name); len(vs) > 0 {
@@ -158,7 +175,7 @@ func (a *API) sentHeaders(r *http.Request, ep *Endpoint) map[string][]string {
 // header name is never in errcode's path grammar.
 func (a *API) decodeHeaders(r *http.Request, ep *Endpoint) (value any, ok bool) {
 	hv := reflect.New(ep.Headers).Elem()
-	fields, _ := headerFields(ep.Headers, a.table.ClientHeader)
+	fields, _ := headerFields(ep.Headers)
 	for _, f := range fields {
 		if textValue(hv, inHeader, &f, r.Header.Values(f.name)) != nil {
 			return nil, false
@@ -175,12 +192,12 @@ type HeaderField struct {
 }
 
 // HeaderFields answers t's fields as header parameters, or CheckHeaders's
-// error for t and clientHeader.
-func HeaderFields(t reflect.Type, clientHeader string) ([]HeaderField, error) {
-	if err := CheckHeaders(t, clientHeader); err != nil {
+// error for t.
+func HeaderFields(t reflect.Type) ([]HeaderField, error) {
+	if err := CheckHeaders(t); err != nil {
 		return nil, err
 	}
-	fields, _ := headerFields(t, clientHeader)
+	fields, _ := headerFields(t)
 	out := make([]HeaderField, 0, len(fields))
 	for i := range fields {
 		f := &fields[i]

@@ -28,9 +28,17 @@ type Endpoint struct {
 	// Method is GET, POST, PUT or DELETE; a GET row also answers HEAD.
 	Method string
 	// Path is relative to the table's Prefix, which New prepends: "/" then
-	// literal segments and whole-segment {name} wildcards. A Path under
-	// /.well-known/ is absolute (RFC 8615): one literal suffix segment, on a
-	// Public row, each suffix declared once in the table.
+	// literal segments and whole-segment {name} wildcards, with no literal
+	// segment httpserver's CanonicalPaths refuses (one that is or decodes to
+	// "." or "..", or holds a "\" or a percent-encoded "/" or "\"), since the
+	// listener refuses every request spelling it so. A Path under
+	// /.well-known/, its first segment written so and never percent-encoded,
+	// is absolute (RFC 8615): one literal suffix segment, on a Public row, each
+	// suffix declared once in the table. Table.Path answers the path the row
+	// is served at. Under no Prefix, a Path's first segment is a wildcard
+	// only when it is the Path's one segment. Derive's refusals name the row,
+	// the field and, for one segment's fault, the segment's number, never the
+	// path's text.
 	Path string
 	// Summary is one line of at most 200 bytes, required: the row's entry in
 	// the reference and in every OpenAPI viewer. Description is wiregen's
@@ -55,12 +63,12 @@ type Endpoint struct {
 	// a Raw or Stream row's only a 204 with none; a Redirect row's other
 	// redirect statuses with none.
 	Successes []Success
-	// Codes are the codes the handler answers itself. A GET row that is not
+	// Codes are the codes the handler answers itself. A row that is not
 	// Keyed may list a catalog code flagged PreLookup, such as auth_forbidden
-	// for an object the principal can't read, unless it is one of httpwire's
-	// own codes or a 401: the listing is the declaration, whatever the
-	// guard's Codes give for the row's Access. No other row lists a
-	// PreLookup code. A row may list invalid_body for a body rule its types
+	// for an object the principal can't read, and its owners may map one,
+	// unless it is one of httpwire's own codes: the listing is the
+	// declaration, whatever the guard's Codes give for the row's Access. A
+	// Keyed row declares no PreLookup code, and no row a 401. A row may list invalid_body for a body rule its types
 	// cannot state, answered with field errors; it is flagged NoEffect, so
 	// the handler answers it only before it acts.
 	Codes []errcode.Code
@@ -81,7 +89,7 @@ type Endpoint struct {
 
 	Access Access
 	// Status is the primary success status. Zero is 200, 204 for a JSON row
-	// with no Response, and 302 for a Redirect.
+	// with no Response, and 302 for a Redirect, which Derive writes.
 	Status int
 	// MaxBody is the request body cap when not the table's; zero is the
 	// table's.
@@ -92,7 +100,8 @@ type Endpoint struct {
 	Kind   Kind
 
 	// Keyed takes an Idempotency-Key, on a JSON write with no RequestTypes
-	// naming one cookie or header scheme in Access.Schemes.
+	// naming one cookie or header scheme in Access.Schemes, beside at most
+	// one SchemeAmbient scheme.
 	Keyed   bool
 	IfMatch bool // takes If-Match naming the tag it was read at
 	// Conditional marks a Raw GET row whose 200 carries an ETag and whose
@@ -119,8 +128,8 @@ type Endpoint struct {
 }
 
 // ReasonSet is the reasons one code may carry on a row. Open marks a set the
-// row cannot close (a field name or an upstream code rides in the reason):
-// Listed holds the known ones, and a client must accept any other.
+// row cannot close (a field name rides in the reason): Listed holds the
+// known ones, and a client must accept any other.
 type ReasonSet struct {
 	Listed []string
 	Open   bool
@@ -208,13 +217,13 @@ type Table struct {
 	// derivedAs is the table Derive returned, so a copy of it reads as
 	// underived.
 	derivedAs *Table
-	// Prefix starts every row's full path, Prefix then Path: "/api", "/v1",
-	// or "" for rows at the root.
-	Prefix string
-	// ClientHeader is the header a client version floor reads, never one
-	// httpwire or the platform owns (docs/binder.md); "" is no floor.
-	ClientHeader string
-	Endpoints    []Endpoint
+	// Prefix starts every row's full path but a /.well-known/ row's, Prefix
+	// then Path (Table.Path): "/api", "/v1", or "" for rows at the root. Its
+	// segments are literal ones a Path may hold, the first never ".well-known"
+	// however spelled: a row sits under /.well-known/ only through its own
+	// Path.
+	Prefix    string
+	Endpoints []Endpoint
 	// Areas describe every area the table's own rows are in, each once,
 	// and no area no row is in. Derive adds each adapter's Areas a mounted
 	// row is in, and refuses an area a row is in that neither describes.
@@ -241,6 +250,10 @@ type Table struct {
 	// OnePerson says only one person can sign in, so a Personal read may
 	// name kinds.
 	OnePerson bool
+	// ClientVersion says the clients the app ships send their version in
+	// Client-Version (HeaderClientVersion), which the client version floor
+	// reads (WithClientFloor); false is no floor.
+	ClientVersion bool
 }
 
 // Area describes one row-name area, the first segment of each of its rows'
@@ -255,7 +268,8 @@ type Area struct {
 }
 
 // Scheme is one way a listener authenticates a request, by the name rows
-// accept it under and the document's components key it.
+// accept it under, which is also the document's components key of a typed
+// kind's scheme.
 type Scheme struct {
 	// Name is in the code grammar, unique in the table.
 	Name string
@@ -270,16 +284,30 @@ type Scheme struct {
 type SchemeKind uint8
 
 // The scheme kinds, each an OpenAPI 3.1 security scheme type (section
-// 4.8.27) but SchemeNone.
+// 4.8.27) but SchemeNone and SchemeAmbient.
 const (
 	SchemeAPIKeyCookie SchemeKind = iota + 1 // apiKey in a cookie
 	SchemeAPIKeyHeader                       // apiKey in a header
-	SchemeBearer                             // http bearer (RFC 6750)
-	SchemeMutualTLS                          // a client certificate
-	// SchemeNone is an admission OpenAPI has no type for, a socket peer or
-	// a token in the body: a row accepting it alone requires no scheme in
-	// the document.
+	// SchemeBearer is http bearer (RFC 6750). An app's Guard reads its
+	// credential with textsafe.BearerCredential(r.Header).
+	SchemeBearer
+	SchemeMutualTLS // a client certificate
+	// SchemeNone is an admission OpenAPI has no type for, a peer on a
+	// socket no browser can reach or a token in the body, which Admit
+	// reads from the form a middleware in front of the API parsed, since
+	// Admit gets no body. Its credential travels in no header field: the
+	// binder strips only the other kinds' headers before a handler, so a
+	// guard MUST declare a header credential as SchemeAPIKeyHeader. A row
+	// accepting it alone requires no scheme in the document.
 	SchemeNone
+	// SchemeAmbient is an admission on nothing the request carries, on a
+	// listener a browser can reach, such as a development bypass that
+	// admits every request as one principal. A browser on another site can
+	// send such a write as easily as a cookie one, so CredentialNames
+	// answers EveryWrite for it and the gate checks every write of the
+	// table. The document leaves it out of every row's security: it asks
+	// nothing of the client.
+	SchemeAmbient
 )
 
 // FeedSource is one source of the change feed: a store with its own epoch

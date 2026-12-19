@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -54,7 +55,7 @@ func requestKindTable(t testing.TB) *httpwire.Table {
 				Request: reflect.TypeFor[renderBody](), Kind: httpwire.Raw, ContentTypes: []string{"text/vtt"}, Access: session,
 			},
 			{
-				Name: "snapshot.import", Method: http.MethodPost, Path: "/snapshot", Summary: "Import a snapshot", Description: "Imports a snapshot.",
+				Name: "snapshot.import", Method: http.MethodPost, Path: "/snapshot/import", Summary: "Import a snapshot", Description: "Imports a snapshot.",
 				RequestTypes: []string{"application/octet-stream", "application/zip"}, Response: reflect.TypeFor[importResult](),
 				Access: session, MaxBody: importMax,
 			},
@@ -74,6 +75,9 @@ type requestKindFixture struct {
 	deleted []string // the body each runners.delete run read
 	imports int
 	mu      sync.Mutex
+	// pastCap, when set, is what importUpload does where its upload fails
+	// to read, in place of returning the read error.
+	pastCap func(error) (httpwire.Status[importResult], error)
 }
 
 func (f *requestKindFixture) runs() int {
@@ -89,6 +93,17 @@ func readUpload(c httpwire.Call[httpwire.None, httpwire.None, httpwire.None, htt
 	}
 	sum := sha256.Sum256(b)
 	return importResult{Sum: hex.EncodeToString(sum[:]), Type: c.UploadType, Bytes: len(b)}, nil
+}
+
+func (f *requestKindFixture) importUpload(_ context.Context, c httpwire.Call[httpwire.None, httpwire.None, httpwire.None, httpwire.None]) (httpwire.Status[importResult], error) {
+	f.mu.Lock()
+	f.imports++
+	f.mu.Unlock()
+	res, err := readUpload(c)
+	if err != nil && f.pastCap != nil {
+		return f.pastCap(err)
+	}
+	return httpwire.Status[importResult]{Body: res}, err
 }
 
 func newRequestKinds(t *testing.T) *requestKindFixture {
@@ -120,18 +135,8 @@ func newRequestKinds(t *testing.T) *requestKindFixture {
 			w.Header().Set("Content-Type", "text/vtt")
 			_, _ = io.WriteString(w, "WEBVTT "+b.Name)
 		})),
-		httpwire.Bind("snapshot.import", func(_ context.Context, c httpwire.Call[httpwire.None, httpwire.None, httpwire.None, httpwire.None]) (importResult, error) {
-			f.mu.Lock()
-			f.imports++
-			f.mu.Unlock()
-			return readUpload(c)
-		}),
-		httpwire.Bind("snapshot.check", func(_ context.Context, c httpwire.Call[httpwire.None, httpwire.None, httpwire.None, httpwire.None]) (importResult, error) {
-			f.mu.Lock()
-			f.imports++
-			f.mu.Unlock()
-			return readUpload(c)
-		}),
+		httpwire.Bind("snapshot.import", f.importUpload),
+		httpwire.Bind("snapshot.check", f.importUpload),
 	}
 	api, err := httpwire.New(described(requestKindTable(t)), bindings,
 		httpwire.WithSchema(doc),
@@ -148,6 +153,13 @@ func newRequestKinds(t *testing.T) *requestKindFixture {
 
 // upload sends body as media, with no Content-Length when unannounced.
 func (f *requestKindFixture) upload(target, body, media string, unannounced bool) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	f.api.ServeHTTP(rec, f.uploadRequest(target, body, media, unannounced))
+	return rec
+}
+
+// uploadRequest is upload's request.
+func (f *requestKindFixture) uploadRequest(target, body, media string, unannounced bool) *http.Request {
 	r := gatedRequest(http.MethodPost, target, strings.NewReader(body))
 	expectSession(r)
 	if unannounced {
@@ -157,9 +169,7 @@ func (f *requestKindFixture) upload(target, body, media string, unannounced bool
 		r.Header.Set("Content-Type", media)
 	}
 	r.Header.Set("Wire-Version", f.version)
-	rec := httptest.NewRecorder()
-	f.api.ServeHTTP(rec, r)
-	return rec
+	return r
 }
 
 func resultOf(t *testing.T, rec *httptest.ResponseRecorder) importResult {
@@ -207,7 +217,7 @@ func TestRequestKinds(t *testing.T) {
 		}
 	})
 	for _, row := range []struct{ name, target string }{
-		{"a bytes upload", "/api/snapshot"},
+		{"a bytes upload", "/api/snapshot/import"},
 		{"a second bytes row's upload", "/api/snapshot/check"},
 	} {
 		t.Run(row.name+" reaches the typed handler exactly", func(t *testing.T) {
@@ -240,8 +250,40 @@ func TestRequestKinds(t *testing.T) {
 				if lines := f.log.all(); len(lines) != 0 {
 					t.Errorf("log %v, want no line: the client sent too much, no bug ran", lines)
 				}
+				if _, line := accessLine(t, f.api, f.uploadRequest(row.target, strings.Repeat("x", importMax+1), "application/octet-stream", unannounced)); line["code"] != want {
+					t.Errorf("the access line names %v, want %s alone: %v", line["code"], want, line)
+				}
 			})
 		}
+		t.Run(row.name+" whose handler panics past the cap is refused as the cap", func(t *testing.T) {
+			f := newRequestKinds(t)
+			f.pastCap = func(err error) (httpwire.Status[importResult], error) { panic(err) }
+			rec := f.upload(row.target, strings.Repeat("x", importMax+1), "application/octet-stream", true)
+			if rec.Code != http.StatusRequestEntityTooLarge || codeOf(t, rec) != "upload_over_cap" {
+				t.Errorf("answer %d %s, want 413 upload_over_cap", rec.Code, rec.Body)
+			}
+			if lines := f.log.all(); len(lines) != 1 || !f.log.has("ERROR", "a row's handler panicked after reading past its upload cap", "code=upload_over_cap") {
+				t.Errorf("log %q, want the one panic past the cap", lines)
+			}
+		})
+		t.Run(row.name+" whose handler answers an undeclared status past the cap is refused as the cap", func(t *testing.T) {
+			f := newRequestKinds(t)
+			var read error
+			f.pastCap = func(err error) (httpwire.Status[importResult], error) {
+				read = err
+				return httpwire.Status[importResult]{Code: http.StatusAccepted}, nil
+			}
+			rec := f.upload(row.target, strings.Repeat("x", importMax+1), "application/octet-stream", true)
+			if _, ok := errors.AsType[*http.MaxBytesError](read); !ok {
+				t.Fatalf("the handler read %v, want the cap's *http.MaxBytesError", read)
+			}
+			if rec.Code != http.StatusRequestEntityTooLarge || codeOf(t, rec) != "upload_over_cap" {
+				t.Errorf("answer %d %s, want 413 upload_over_cap", rec.Code, rec.Body)
+			}
+			if lines := f.log.all(); len(lines) != 0 {
+				t.Errorf("log %q, want no line: the cap answers before the return is judged", lines)
+			}
+		})
 		for name, media := range map[string]string{"another media type": "text/plain", "no media type": "", "a JSON body": "application/json"} {
 			t.Run(row.name+" with "+name+" is refused", func(t *testing.T) {
 				f := newRequestKinds(t)

@@ -374,7 +374,7 @@
         "summary": "Watch the agent"
       }
     },
-    "/api/agents/{kind}": {
+    "/api/agents/{kind}/post": {
       "post": {
         "description": "Posts one message to an agent.",
         "operationId": "agents.post",

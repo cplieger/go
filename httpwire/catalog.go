@@ -1,9 +1,11 @@
 package httpwire
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -74,7 +76,8 @@ const (
 	// credential holds.
 	CodeIdempotencyCredentialChanged errcode.Code = "idempotency_credential_changed" //nolint:gosec // G101: a wire code, not a credential
 	// CodeUpgradeRequired answers a client below the release the table
-	// requires.
+	// requires, or one sending no Client-Version where the floor requires
+	// it.
 	CodeUpgradeRequired errcode.Code = "upgrade_required"
 	// CodeHeldLimit answers a Held row past its hold's cap.
 	CodeHeldLimit errcode.Code = "held_limit"
@@ -131,14 +134,18 @@ const (
 	// CodeTooManyAuthFailures answers a client past its failed-credential
 	// limit.
 	CodeTooManyAuthFailures errcode.Code = "too_many_auth_failures"
-	// CodeCrossOriginRefused answers a gate's refusal of a cross-site write.
+	// CodeCrossOriginRefused answers a gate's refusal of a write that does not
+	// prove it came from the app's own origin.
 	CodeCrossOriginRefused errcode.Code = "cross_origin_refused"
 	// CodeAuthHTTPSRequired answers a credential sent over plain HTTP.
 	CodeAuthHTTPSRequired errcode.Code = "auth_https_required"
 	// CodeForwardedProtoRequired answers a proxied request without one
 	// X-Forwarded-Proto.
 	CodeForwardedProtoRequired errcode.Code = "forwarded_proto_required"
-	// CodeNonCanonicalPath answers a path with an empty, "." or ".." segment.
+	// CodeNonCanonicalPath answers httpserver's CanonicalPaths refusal of a
+	// path the router would not serve as written (see CanonicalPaths): one
+	// ServeMux would clean, or with a segment that percent-decodes to "." or
+	// "..", or holds a percent-encoded "/" or "\".
 	CodeNonCanonicalPath errcode.Code = "non_canonical_path"
 	// CodeTimeout answers a route past its timeout; it may have run.
 	CodeTimeout errcode.Code = "timeout"
@@ -155,8 +162,8 @@ const (
 )
 
 // libraryCodes are the codes httpwire's own layers answer, each with its
-// default remediation. NoEffect marks a code answered without running the
-// row's handler; it describes the attempt, never the key's slot.
+// default remediation. NoEffect says no answer path of the code had an
+// effect; it describes the attempt, never the key's slot.
 var libraryCodes = map[errcode.Code]errcode.Spec{
 	CodeBadBody:                      {Status: http.StatusBadRequest, Remediation: "Fix the request body as the fields describe, then resend it.", NoEffect: true},
 	CodeBadQuery:                     {Status: http.StatusBadRequest, Remediation: "Fix the query parameters as the fields describe, then resend the request.", NoEffect: true},
@@ -202,35 +209,46 @@ var preLookupCodes = []errcode.Code{
 	CodeBadBody, CodeBodyTooLarge, CodeInternalNotRun, CodeIdempotencyStoreFull, CodeSealingKeyUnavailable, CodeHTTP11Required,
 }
 
-// libraryDelays are the fixed waits of httpwire's retryable 503s: a store
-// or the sealing key reopening takes seconds, and a keyed request's slot
-// frees as an earlier one ends, within a run's budget.
+// libraryDelays are the default waits of the built-in retryable 503s and
+// 429s.
 var libraryDelays = map[errcode.Code]time.Duration{
 	CodeStoreUnavailable: 5 * time.Second, CodeAccountsUnavailable: 5 * time.Second, CodeSealingKeyUnavailable: 5 * time.Second, CodeIdempotencyStoreFull: time.Minute,
+	CodeHeldLimit: time.Second, CodeRateLimited: time.Second, CodeTooManyAuthFailures: time.Minute,
 }
 
 // libraryDetails are the detail types of httpwire's codes that carry one.
 var libraryDetails = map[errcode.Code]reflect.Type{CodeActionUnresolved: reflect.TypeFor[ActionUnresolved]()}
 
-// serverPreLookup classifies every code of httpserver.CodeSpecs: true for
-// a code httpserver flags NoEffect that only its chain answers, before a
-// handler runs; false for a code a handler or a writer after it answers
-// (recovery's internal_error, RouteTimeout's timeout, DecodeBody's
-// bad_request, and the SPA handler's codes, not_found and
-// method_not_allowed among them), since PreLookup says nothing ran.
+// preRouteCodes are httpserver's list of the codes its whole-listener gates
+// answer before any route, at their defaults: each is PreLookup and in
+// every row's union.
+var preRouteCodes = httpserver.PreRouteCodes()
+
+// serverPreLookup classifies every code of httpserver.CodeSpecs but
+// preRouteCodes, the codes no default gate writes, by where it is
+// answered: true for a code an optional writer in front of the handler
+// answers before it runs (a rate limit's); false for a code a handler or a
+// writer after it answers (recovery's internal_error, RouteTimeout's
+// timeout, DecodeBody's bad_request, the SPA handler's own codes), for
+// not_found, a chain code a handler also answers, and for
+// method_not_allowed, which httpserver publishes without NoEffect: a
+// built-in keeps the flags it was published with. everyRowUnion holds internal_error, not_found and
+// method_not_allowed; a row that meets another, such as a listener-wide
+// rate limit's rate_limited, lists it in its Codes.
 var serverPreLookup = map[errcode.Code]bool{
-	CodeCrossOriginRefused: true, CodeHostNotAllowed: true, CodeLoopbackOnly: true, CodeMethodNotAllowed: false,
-	CodeNotFound: false, CodeRateLimited: true, CodeTooManyAuthFailures: true,
+	CodeMethodNotAllowed: false, CodeNotFound: false, CodeRateLimited: true, CodeTooManyAuthFailures: true,
 	CodeBadRequest: false, CodeInternalError: false, CodePreconditionFailed: false, CodeTimeout: false, CodeUIUnbuilt: false,
-	CodeAuthHTTPSRequired: true, CodeForwardedProtoRequired: true, CodeNonCanonicalPath: true,
 }
 
 // Spec is one code's catalog entry. PreLookup marks a code answered before
 // the binder reads a Keyed row's idempotency slot, as every code a Guard
-// declares must be; it implies NoEffect. Detail, when set, is the struct type
-// an Error answering the code may carry as its Detail. RetryAfter, when set,
-// makes a NoEffect 503 retryable: every answer of the code carries it as
-// Retry-After and retry_after_ms, in place of the Error's own.
+// declares must be. NoEffect marks a code every path of which leaves the
+// app's state and the caller's retry eligibility unchanged; it is set on
+// its own, a PreLookup code's too. Detail, when set, is the struct type an
+// Error answering the code may carry as its Detail. RetryAfter is the
+// code's default wait, which every 429 has and a NoEffect 503 may have: an
+// answer carries the Error's own positive wait, else this one, as
+// Retry-After and retry_after_ms.
 type Spec struct {
 	Detail      reflect.Type
 	Remediation string
@@ -255,10 +273,10 @@ type Catalog struct {
 // library's and the app's own), each giving codes and new words or a detail
 // type for a built-in one. It refuses, all in one error, a code two sets
 // give, a code outside the grammar, a status outside 400 to 599, a
-// remediation empty, over 4 KiB or not one line of valid UTF-8, PreLookup
-// without NoEffect, a Detail that is no struct or sits on internal_error, a
-// RetryAfter under a second or off a NoEffect 503, and a built-in code given
-// other flags, status, delay or detail type.
+// remediation empty, over 4 KiB or not one line of valid UTF-8, a Detail
+// that is no struct or sits on internal_error, a RetryAfter under a second
+// or off a 429 and a NoEffect 503, a 429 of the sets' own with none, and a
+// built-in code given other flags, status, delay or detail type.
 func NewCatalog(sets ...map[errcode.Code]Spec) (*Catalog, error) {
 	c := &Catalog{specs: builtinSpecs(), given: map[errcode.Code]bool{}}
 	var errs []error
@@ -291,9 +309,12 @@ func (c *Catalog) add(code errcode.Code, s Spec) error {
 		s.RetryAfter != 0 && s.RetryAfter != have.RetryAfter || have.Detail != nil && s.Detail != nil && s.Detail != have.Detail) {
 		return fmt.Errorf("httpwire: code %q is httpwire's or httpserver's, fixed at status %d, NoEffect %v, PreLookup %v, RetryAfter %v, detail %v", code, have.Status, have.NoEffect, have.PreLookup, have.RetryAfter, have.Detail)
 	}
-	if ok {
+	switch {
+	case ok:
 		s.RetryAfter = have.RetryAfter
 		s.Detail = cmp.Or(s.Detail, have.Detail)
+	case s.Status == http.StatusTooManyRequests && s.RetryAfter == 0:
+		return fmt.Errorf("httpwire: code %q: a 429 needs a RetryAfter, the wait an answer gives when its Error gives none", code)
 	}
 	c.specs[code] = s
 	return nil
@@ -301,14 +322,14 @@ func (c *Catalog) add(code errcode.Code, s Spec) error {
 
 // PlainSpecs lifts a code set of a library below httpwire into one of
 // NewCatalog's sets: each entry keeps its Status, Remediation and NoEffect,
-// with no Detail or RetryAfter, and PreLookup only on a NoEffect entry of a
-// built-in code that has it, so a set may re-word any built-in code, such as
-// httpserver's HostRefusalSpecs, and NewCatalog names a changed flag as the
-// built-in's. The map is the caller's own.
+// with no Detail or RetryAfter, and PreLookup on a built-in code that has
+// it, so a set may re-word any built-in code, such as httpserver's
+// HostRefusalSpecs, and NewCatalog names a changed flag as the built-in's.
+// The map is the caller's own.
 func PlainSpecs(set map[errcode.Code]errcode.Spec) map[errcode.Code]Spec {
 	out := make(map[errcode.Code]Spec, len(set))
 	for code, s := range set {
-		out[code] = Spec{Status: s.Status, Remediation: s.Remediation, NoEffect: s.NoEffect, PreLookup: s.NoEffect && builtinPreLookup(code)}
+		out[code] = Spec{Status: s.Status, Remediation: s.Remediation, NoEffect: s.NoEffect, PreLookup: builtinPreLookup(code)}
 	}
 	return out
 }
@@ -316,7 +337,7 @@ func PlainSpecs(set map[errcode.Code]errcode.Spec) map[errcode.Code]Spec {
 // builtinPreLookup reports whether code is a built-in code flagged
 // PreLookup.
 func builtinPreLookup(code errcode.Code) bool {
-	return serverPreLookup[code] || slices.Contains(preLookupCodes, code)
+	return serverPreLookup[code] || slices.Contains(preRouteCodes, code) || slices.Contains(preLookupCodes, code)
 }
 
 func builtinSpecs() map[errcode.Code]Spec {
@@ -340,9 +361,18 @@ const internalRemediation = "The request may have run: check its result before s
 
 // PreLookup reports whether code is answered before the binder reads a
 // Keyed row's idempotency slot, so it says nothing about the slot: a
-// document publishes it as pre_lookup. It implies NoEffect.
+// document publishes it as pre_lookup. What its answer paths did is
+// NoEffect's.
 func (c *Catalog) PreLookup(code errcode.Code) bool {
 	return c.specs[code].PreLookup
+}
+
+// mayHaveActed reports whether a refusal with code may have acted before
+// it was answered: c holds code without NoEffect. A bare internal_error
+// stands for no refusal, so it answers false.
+func (c *Catalog) mayHaveActed(code errcode.Code) bool {
+	s, ok := c.specs[code]
+	return ok && !s.NoEffect && code != CodeInternalError
 }
 
 // Detail returns code's Spec.Detail.
@@ -366,8 +396,6 @@ func checkSpec(code errcode.Code, s Spec) error {
 		return fmt.Errorf("httpwire: %q is httpserver's substitute for a malformed code", code)
 	case s.Status < 400 || s.Status > 599:
 		return fmt.Errorf("httpwire: code %q: status %d is not an error status", code, s.Status)
-	case s.PreLookup && !s.NoEffect:
-		return fmt.Errorf("httpwire: code %q is PreLookup without NoEffect, which PreLookup implies", code)
 	case s.Detail != nil && s.Detail.Kind() != reflect.Struct:
 		return fmt.Errorf("httpwire: code %q: detail type %s is not a struct", code, s.Detail)
 	case s.Detail != nil && code == CodeInternalError:
@@ -376,6 +404,11 @@ func checkSpec(code errcode.Code, s Spec) error {
 	if err := checkLine(s.Remediation); err != nil {
 		return fmt.Errorf("httpwire: code %q: %w", code, err)
 	}
+	if s.Detail != nil {
+		if ps := answerProblems(s.Detail, map[reflect.Type]bool{}); len(ps) > 0 {
+			return fmt.Errorf("httpwire: code %q: detail: %s", code, ps[0])
+		}
+	}
 	return checkDelay(code, s)
 }
 
@@ -383,8 +416,8 @@ func checkDelay(code errcode.Code, s Spec) error {
 	switch {
 	case s.RetryAfter == 0:
 		return nil
-	case s.Status != http.StatusServiceUnavailable || !s.NoEffect:
-		return fmt.Errorf("httpwire: code %q: a RetryAfter makes only a NoEffect 503 retryable", code)
+	case s.Status != http.StatusTooManyRequests && (s.Status != http.StatusServiceUnavailable || !s.NoEffect):
+		return fmt.Errorf("httpwire: code %q: a RetryAfter is the default wait of a 429 or a NoEffect 503 only", code)
 	case s.RetryAfter < time.Second:
 		return fmt.Errorf("httpwire: code %q: RetryAfter %v is under a second, Retry-After's unit", code, s.RetryAfter)
 	}
@@ -405,57 +438,83 @@ func checkLine(s string) error {
 	return nil
 }
 
-// WriteError answers e as the error envelope at its code's status, keeping
-// w's headers but Content-Length, Content-Type, X-Request-Id, Cache-Control
-// (no-store) and Retry-After, the Spec's delay over e's. What breaks the
-// wire rules is answered internal_error, logged. Inside an API the row's
-// writer, found through w or r's mark (pass the row's request behind a
-// writer with no Unwrap), judges the stage and names the request id: a code
-// saying nothing ran after an unkeyed handler ran answers internal_error,
-// and a refusal on a started answer aborts it. r may be nil.
+// msgLateRefusal is the log line of a refusal that reached its row's
+// writer after the answer took its final status, with another status, or
+// in one answer with another refusal.
+const msgLateRefusal = "httpwire: a handler wrote a refusal into an answer it is not the whole of"
+
+// WriteError answers e as the error envelope at its code's status, taking
+// w's header over and setting the fields docs/binder.md "Answers and
+// errors" lists, with no trailer; an e that breaks the wire rules answers
+// a failure, logged. r may be nil. Inside an API, pass the API's writer or
+// one that unwraps to it, else the row's request as r. That section also
+// holds which codes a handler may answer after it ran and how the writer
+// judges a refusal written through a wrapper, and "Refusals the guard did
+// not decide" which the RefusalAuditor is handed.
 func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
-	aw := rowWriter(w)
-	if m := markOf(r); aw == nil && m != nil {
-		aw = m.writer
+	var refused errcode.Code
+	if e != nil {
+		refused = e.Code
 	}
-	if aw != nil && aw.ep != nil && aw.status != 0 && !aw.dropped {
-		aw.a.failRow(aw, "httpwire: a handler wrote a refusal after its answer started")
-		return
-	}
-	// The row's request holds the mark and the id; the caller's r, which may
-	// carry the Guard's admitted values, keeps the log lines.
-	row := r
-	if aw != nil && aw.r != nil {
-		row = aw.r
-		r = cmp.Or(r, aw.r)
-	}
+	c.writeError(w, r, e, refused)
+}
+
+// writeError is WriteError for a refusal with code refused (failBefore).
+func (c *Catalog) writeError(w http.ResponseWriter, r *http.Request, e *Error, refused errcode.Code) {
+	m := markFor(w, r)
+	// The row's request holds the id; the caller's r, which may carry the
+	// Guard's admitted values, keeps the log lines.
+	row, ep := m.route()
+	r = cmp.Or(r, row)
+	row = cmp.Or(row, r)
 	h := w.Header()
-	deleteFold(h, "Content-Length")
-	var ep *Endpoint
-	if aw != nil {
-		ep = aw.ep
-	}
+	takeOver(h)
 	env, status := c.envelope(r, ep, e)
-	m := markOf(row)
-	switch {
-	case m.mayHaveRun(c, env.Code):
-		logError(r, "httpwire: a row whose handler ran answered a code saying nothing ran, answered internal_error", "code", env.Code)
+	if m.unchallenged(status) {
+		logError(r, "httpwire: a 401 was written after admission, which only the guard's Admit answers, so it is refused", "code", env.Code)
 		env, status = c.envelope(r, nil, &Error{Code: CodeInternalError})
-	case m.notRun(r, c, env.Code):
-		env, status = c.envelope(r, nil, &Error{Code: CodeInternalNotRun, Message: notRunMessage})
+	}
+	if m.mayHaveRun(c, env.Code) {
+		logError(r, "httpwire: a handler answered a code its row answers only before the handler", "code", env.Code)
+		env, status = c.envelope(r, nil, &Error{Code: CodeInternalError})
 	}
 	env.RequestID = requestID(row, h)
 	status = c.fit(r, &env, status)
-	logCode(row, env.Code)
-	noteCode(w, env.Code)
-	if h.Get(httpserver.HeaderRequestID) != env.RequestID {
-		h.Set(httpserver.HeaderRequestID, env.RequestID)
+	if failure := m.failBefore(r, c, refused, &env); failure != "" && failure != env.Code {
+		id, f := env.RequestID, &Error{Code: failure}
+		if failure == CodeInternalNotRun {
+			f.Message = notRunMessage
+		}
+		env, status = c.envelope(r, nil, f)
+		env.RequestID = id
 	}
+	m.mark(h, markedRefusal{owed: m.owed(r, status, env.Code, e), code: env.Code, status: status})
+	// Inside an API its writer names the refusal it sends, read from this
+	// mark, on the access line (send); outside one it is named here.
+	if m == nil {
+		logCode(row, env.Code)
+	}
+	fs := []fieldValue{{headerContentType, mediaJSON}, {headerContentTypeOptions, nosniff}, {httpserver.HeaderRequestID, env.RequestID}, {"Cache-Control", "no-store"}}
 	if env.RetryAfterMS > 0 {
-		h.Set("Retry-After", strconv.FormatInt((env.RetryAfterMS+999)/1000, 10))
+		fs = append(fs, fieldValue{headerRetryAfter, strconv.FormatInt((env.RetryAfterMS+999)/1000, 10)})
 	}
-	h.Set("Cache-Control", "no-store")
+	if m == nil && closesAfter(r, status) {
+		fs = append(fs, fieldValue{headerConnection, "close"})
+	}
+	put(h, fs...)
+	// Outside an API no row writer sends the answer, so its trailers go
+	// here, as the row writer drops them.
+	dropTrailers(h)
 	httpserver.WriteJSONStatus(w, status, env)
+}
+
+// markFor is the mark of the request a refusal written through w for r
+// answers: the one the API's writer w is or unwraps to holds, else r's.
+func markFor(w http.ResponseWriter, r *http.Request) *handlerMark {
+	if aw := rowWriter(w); aw != nil {
+		return aw.mark
+	}
+	return markOf(r)
 }
 
 // logCode puts a refusal's code on the access line httpserver's Logging
@@ -492,7 +551,7 @@ func (c *Catalog) fit(r *http.Request, env *Envelope, status int) int {
 		case len(env.Fields) > 0:
 			env.Fields = env.Fields[:len(env.Fields)/2]
 		default:
-			logError(r, "httpwire: an error envelope is over MaxEnvelopeBytes without fields, answered internal_error", "code", env.Code, "fields", had)
+			logError(r, "httpwire: an error envelope is over MaxEnvelopeBytes without fields", "code", env.Code, "fields", had)
 			id := env.RequestID
 			*env, status = c.envelope(r, nil, &Error{Code: CodeInternalError})
 			env.RequestID = id
@@ -516,7 +575,7 @@ func (c *Catalog) envelope(r *http.Request, ep *Endpoint, e *Error) (env Envelop
 	}
 	detail, problem := c.encodeDetail(e)
 	if problem != "" {
-		logError(r, "httpwire: an error's detail breaks its code's detail type or the detail bounds, answered internal_error", "code", e.Code, "problem", problem)
+		logError(r, "httpwire: an error's detail breaks its code's detail type or the detail bounds", "code", e.Code, "problem", problem)
 		spec, _ = c.Lookup(CodeInternalError)
 		e = &Error{Code: CodeInternalError}
 	}
@@ -533,12 +592,22 @@ func (c *Catalog) envelope(r *http.Request, ep *Endpoint, e *Error) (env Envelop
 	env.Message = boundText(e.Message)
 	env.Reason = reasonOf(r, e)
 	env.Fields = fields
-	if wait := cmp.Or(c.specs[e.Code].RetryAfter, e.RetryAfter); wait > 0 {
+	if wait := c.waitOf(r, e); wait > 0 {
 		env.RetryAfterMS = ceilDiv(wait, time.Millisecond)
 	}
 	env.Upstream = upstreamOf(r, e)
 	env.Detail = detail
 	return env, spec.Status
+}
+
+// waitOf is the wait e's answer carries: e's own when positive, else its
+// code's default (Spec.RetryAfter), which may be none.
+func (c *Catalog) waitOf(r *http.Request, e *Error) time.Duration {
+	if e.RetryAfter < 0 {
+		logError(r, "httpwire: an error's RetryAfter is negative; its code's default, if any, is answered", "code", e.Code)
+		return c.specs[e.Code].RetryAfter
+	}
+	return cmp.Or(e.RetryAfter, c.specs[e.Code].RetryAfter)
 }
 
 // encodeDetail answers e's detail as a JSON object within boundDetail's
@@ -555,7 +624,9 @@ func (c *Catalog) encodeDetail(e *Error) (detail json.RawMessage, problem string
 	case got != want:
 		return nil, fmt.Sprintf("the detail is a %s, not the code's %s", got, want)
 	}
-	b, err := json.Marshal(e.Detail)
+	var buf bytes.Buffer
+	err := jsonv2.MarshalWrite(&buf, e.Detail, answerOptions)
+	b := buf.Bytes()
 	if err != nil {
 		return nil, fmt.Sprintf("the detail does not encode (%T)", err)
 	}
@@ -583,10 +654,10 @@ func (c *Catalog) fieldsOf(r *http.Request, ep *Endpoint, e *Error) ([]EnvelopeF
 		}
 		switch {
 		case !f.Valid():
-			logError(r, "httpwire: an error's field breaks errcode's rules, answered internal_error", append(args, "problem", "invalid")...)
+			logError(r, "httpwire: an error's field breaks errcode's rules", append(args, "problem", "invalid")...)
 			return nil, false
 		case len(f.Path) > maxEnvelopeString:
-			logError(r, "httpwire: an error's field breaks errcode's rules, answered internal_error", append(args, "problem", "path over 4096 bytes")...)
+			logError(r, "httpwire: an error's field path is over the envelope's string bound", append(args, "problem", "path over 4096 bytes")...)
 			return nil, false
 		}
 		message, ok := fixedMessage(f.Code)
@@ -598,7 +669,7 @@ func (c *Catalog) fieldsOf(r *http.Request, ep *Endpoint, e *Error) ([]EnvelopeF
 			if _, listed := c.Lookup(f.Code); listed {
 				fieldCode = []any{"field_code", f.Code}
 			}
-			logError(r, "httpwire: an error's field code is neither a field code nor in the row's union, answered internal_error", append(args, fieldCode...)...)
+			logError(r, "httpwire: an error's field code is neither a field code nor in the row's union", append(args, fieldCode...)...)
 			return nil, false
 		}
 		if len(out) < maxFields {
@@ -618,14 +689,14 @@ func envelopeRange(r *errcode.Range) *EnvelopeRange {
 func upstreamOf(r *http.Request, e *Error) *Upstream {
 	out, ok := boundUpstream(e.Upstream)
 	if !ok {
-		logError(r, "httpwire: upstream service outside the code grammar, left out", "code", e.Code, "service_bytes", len(e.Upstream.Service))
+		logError(r, "httpwire: upstream service outside the code grammar or over 4096 bytes, left out", "code", e.Code, "service_bytes", len(e.Upstream.Service))
 	}
 	return out
 }
 
 // boundUpstream holds u to the envelope's rules: a status outside 100 to
-// 599 left out, the message one line of at most 512 bytes. ok is false,
-// and out nil, for a service outside the code grammar.
+// 599 left out. ok is false, and out nil, for a service outside the code
+// grammar or over 4096 bytes.
 func boundUpstream(u *Upstream) (out *Upstream, ok bool) {
 	if u == nil {
 		return nil, true
@@ -637,32 +708,33 @@ func boundUpstream(u *Upstream) (out *Upstream, ok bool) {
 	if u.Status >= 100 && u.Status <= 599 {
 		out.Status = u.Status
 	}
-	out.Message, _ = textsafe.SanitizeSingleLineCapped(u.Message, maxUpstreamMessage, "…")
 	return out, true
 }
 
-// Responder adapts WriteError to httpserver's ErrorResponder, for the
-// listener's own writers (the gates, host policy, SPA, not found): the
-// catalog's status replaces the one the caller passes, and a code missing
-// from the catalog answers internal_error.
-func (c *Catalog) Responder() httpserver.ErrorResponder {
-	return func(w http.ResponseWriter, r *http.Request, _ int, code errcode.Code, msg string) {
-		c.WriteError(w, r, &Error{Code: code, Message: msg})
-	}
-}
-
-// requestID is the id the request carries, else one already set on the
-// response, else a fresh one.
+// requestID is the id the request carries, else the one valid id h, a
+// canonical map, already holds, since a writer before may have set one;
+// else a fresh one, as it is when h holds two valid ids that differ, which
+// leaves the request's id unknown.
 func requestID(r *http.Request, h http.Header) string {
 	if r != nil {
 		if id := httpserver.RequestIDFromContext(r.Context()); httpserver.ValidRequestID(id) {
 			return id
 		}
 	}
-	if id := h.Get(httpserver.HeaderRequestID); httpserver.ValidRequestID(id) {
-		return id
+	id := ""
+	for _, v := range h.Values(httpserver.HeaderRequestID) {
+		switch {
+		case !httpserver.ValidRequestID(v), v == id:
+		case id != "":
+			return httpserver.NewRequestID()
+		default:
+			id = v
+		}
 	}
-	return httpserver.NewRequestID()
+	if id == "" {
+		id = httpserver.NewRequestID()
+	}
+	return id
 }
 
 // boundText makes s valid UTF-8 of at most the envelope's string bound. The

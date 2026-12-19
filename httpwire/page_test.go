@@ -38,6 +38,14 @@ type (
 		httpwire.List[entry]
 		State string `json:"state"`
 	}
+	// entryList is an alias of the List archivedPage embeds, so a struct
+	// may embed both under two names.
+	entryList = httpwire.List[entry]
+	// chainedPage is a page whose next page rides inside it.
+	chainedPage struct {
+		httpwire.List[entry]
+		Next *chainedPage `json:"next,omitempty"`
+	}
 	sealedHandle struct {
 		Value string `json:"value"`
 	}
@@ -89,11 +97,11 @@ func pageTable(t testing.TB) *httpwire.Table {
 		Endpoints: []httpwire.Endpoint{
 			listRow("items.list", "/items", "List items", session, reflect.TypeFor[httpwire.List[entry]]()),
 			listRow("items.archived", "/items/archived", "List archived items", session, reflect.TypeFor[archivedPage]()),
-			listRow("items.public", "/public/items", "List public items", public, reflect.TypeFor[httpwire.List[entry]]()),
+			listRow("items.public", "/items/public", "List public items", public, reflect.TypeFor[httpwire.List[entry]]()),
 			groupRow,
 			scopedRow,
-			handleRow("handles.seal", "/handles", "Seal a handle", session),
-			handleRow("handles.public", "/public/handles", "Seal a public handle", public),
+			handleRow("handles.seal", "/handles/seal", "Seal a handle", session),
+			handleRow("handles.public", "/handles/public", "Seal a public handle", public),
 		},
 	}
 }
@@ -933,19 +941,167 @@ func TestCursorSealBounds(t *testing.T) {
 			errs = append(errs, e1, e2)
 			return sealedHandle{}, nil
 		}
-		s.get("/api/handles", sessionA)
+		s.get("/api/handles/seal", sessionA)
 		if len(errs) != 2 || errs[0] == nil || errs[1] == nil {
 			t.Errorf("SealNext and SealPrev on a row that is not List answered %v, want errors", errs)
 		}
 	})
 }
 
+// OpenCursor answers the cursor the request sent, as Position and Backward
+// hold it: nil and forward on the first page, the sealed position forward
+// on a next_cursor and backward on a prev_cursor, an empty bind as nil.
+func TestOpenCursorAnswersTheSentCursor(t *testing.T) {
+	for name, bind := range map[string][]byte{"nil bind": nil, "empty bind": {}} {
+		t.Run(name, func(t *testing.T) {
+			s := newPageStore(t, 20)
+			var pos []byte
+			var back bool
+			s.answer = func(c listCall) (httpwire.List[entry], error) {
+				var err error
+				if pos, back, err = c.OpenCursor(bind); err != nil {
+					return httpwire.List[entry]{}, err
+				}
+				if !slices.Equal(pos, c.Position) || back != c.Backward {
+					t.Errorf("OpenCursor answered %v %v, Position and Backward hold %v %v", pos, back, c.Position, c.Backward)
+				}
+				return scanPage(s.sortedLocked(), c)
+			}
+			first := pageOf(t, s.get("/api/items?limit=5", sessionA))
+			if pos != nil || back {
+				t.Errorf("the first page opened at %v backward %v, want nil forward", pos, back)
+			}
+			second := pageOf(t, s.get(withCursor("/api/items", first.NextCursor, "limit", "5"), sessionA))
+			wantPage(t, second, span(6, 10), 5, 20)
+			if !slices.Equal(pos, position(5)) || back {
+				t.Errorf("a next_cursor opened at %v backward %v, want key 5 forward", pos, back)
+			}
+			wantPage(t, pageOf(t, s.get(withCursor("/api/items", second.PrevCursor, "limit", "5"), sessionA)), span(1, 5), 0, 20)
+			if !slices.Equal(pos, position(6)) || !back {
+				t.Errorf("a prev_cursor opened at %v backward %v, want key 6 backward", pos, back)
+			}
+		})
+	}
+}
+
+// OpenCursor's position and the Position field are two slices, so a
+// handler editing one leaves the other as the cursor sealed it.
+func TestOpenCursorAnswersASliceOfItsOwn(t *testing.T) {
+	s := newPageStore(t, 20)
+	var sealed, opened, field []byte
+	s.answer = func(c listCall) (httpwire.List[entry], error) {
+		sealed = slices.Clone(c.Position)
+		if len(c.Position) > 0 {
+			c.Position[0] ^= 0xff
+		}
+		pos, _, err := c.OpenCursor(nil)
+		if err != nil {
+			return httpwire.List[entry]{}, err
+		}
+		opened = slices.Clone(pos)
+		if len(pos) > 0 {
+			pos[len(pos)-1] ^= 0xff
+		}
+		field = slices.Clone(c.Position)
+		return scanPage(s.sortedLocked(), c)
+	}
+	first := pageOf(t, s.get("/api/items?limit=5", sessionA))
+	pageOf(t, s.get(withCursor("/api/items", first.NextCursor, "limit", "5"), sessionA))
+	if len(sealed) == 0 || !slices.Equal(opened, sealed) {
+		t.Errorf("OpenCursor answered %v after the handler edited Position, want the sealed %v", opened, sealed)
+	}
+	edited := slices.Clone(sealed)
+	edited[0] ^= 0xff
+	if !slices.Equal(field, edited) {
+		t.Errorf("Position holds %v after the handler edited OpenCursor's answer, want its own edit %v", field, edited)
+	}
+}
+
+// OpenCursor answers an error, which the handler returns as internal_error,
+// for a bind that is not empty, for a second call in one request, and on a
+// row that is not a List row.
+func TestOpenCursorRefusesABindARepeatAndAnotherRow(t *testing.T) {
+	s := newPageStore(t, 10)
+	t.Run("a bind", func(t *testing.T) {
+		var err, retry error
+		s.answer = func(c listCall) (httpwire.List[entry], error) {
+			_, _, err = c.OpenCursor([]byte("generation 1"))
+			_, _, retry = c.OpenCursor(nil)
+			return httpwire.List[entry]{}, err
+		}
+		rec := s.get("/api/items", sessionA)
+		if err == nil || !strings.Contains(err.Error(), "nil or empty bind") || !strings.Contains(err.Error(), "next httpwire dev tag") {
+			t.Errorf("OpenCursor with a bind answered %v, want the error naming the next httpwire dev tag", err)
+		}
+		if retry == nil {
+			t.Error("OpenCursor(nil) after a refused bind answered no error: the refused call spends the request's one open")
+		}
+		if env := envelopeOf(t, rec); rec.Code != http.StatusInternalServerError || env.Code != "internal_error" {
+			t.Errorf("answered %d %q, want 500 internal_error", rec.Code, env.Code)
+		}
+	})
+	t.Run("a second call", func(t *testing.T) {
+		var errs [2]error
+		s.answer = func(c listCall) (httpwire.List[entry], error) {
+			_, _, errs[0] = c.OpenCursor(nil)
+			_, _, errs[1] = c.OpenCursor(nil)
+			return scanPage(s.sortedLocked(), c)
+		}
+		s.get("/api/items", sessionA)
+		if errs[0] != nil || errs[1] == nil {
+			t.Errorf("two OpenCursor calls answered %v, want nil then an error", errs)
+		}
+		s.get("/api/items", sessionA)
+		if errs[0] != nil {
+			t.Errorf("the next request's first OpenCursor answered %v, want nil", errs[0])
+		}
+	})
+	t.Run("two copies of one call at once", func(t *testing.T) {
+		var errs [8]error
+		s.answer = func(c listCall) (httpwire.List[entry], error) {
+			var wg sync.WaitGroup
+			start := make(chan struct{})
+			for i := range errs {
+				copied := c
+				wg.Go(func() {
+					<-start
+					_, _, errs[i] = copied.OpenCursor(nil)
+				})
+			}
+			close(start)
+			wg.Wait()
+			return scanPage(s.sortedLocked(), c)
+		}
+		s.get("/api/items", sessionA)
+		opened := 0
+		for _, err := range errs {
+			if err == nil {
+				opened++
+			}
+		}
+		if opened != 1 {
+			t.Errorf("%d of %d concurrent OpenCursor calls on copies of one call opened, want 1: %v", opened, len(errs), errs)
+		}
+	})
+	t.Run("off a List row", func(t *testing.T) {
+		var err error
+		s.handle = func(_ context.Context, c handleCall) (sealedHandle, error) {
+			_, _, err = c.OpenCursor(nil)
+			return sealedHandle{}, nil
+		}
+		s.get("/api/handles/seal", sessionA)
+		if err == nil {
+			t.Error("OpenCursor on a row that is not List answered no error")
+		}
+	})
+}
+
 func TestPublicListPagesWithoutAnOwner(t *testing.T) {
 	s := newPageStore(t, 10)
-	c := pageOf(t, s.get("/api/public/items?limit=3", "")).NextCursor
+	c := pageOf(t, s.get("/api/items/public?limit=3", "")).NextCursor
 	for _, p := range []string{"", otherAcc, keyOne} {
 		t.Run("page two as "+cmpOr(p, "anonymous"), func(t *testing.T) {
-			wantPage(t, pageOf(t, s.get(withCursor("/api/public/items", c, "limit", "3"), p)), span(4, 6), 3, 10)
+			wantPage(t, pageOf(t, s.get(withCursor("/api/items/public", c, "limit", "3"), p)), span(4, 6), 3, 10)
 			if got := s.last(); got.Position == nil {
 				t.Error("the handler saw no position")
 			}
@@ -954,7 +1110,7 @@ func TestPublicListPagesWithoutAnOwner(t *testing.T) {
 	t.Run("an authenticated row's cursor", func(t *testing.T) {
 		auth := pageOf(t, s.get("/api/items?limit=3", sessionA)).NextCursor
 		n := s.ran()
-		wantCursorInvalid(t, s, s.get(withCursor("/api/public/items", auth, "limit", "3"), sessionA), n)
+		wantCursorInvalid(t, s, s.get(withCursor("/api/items/public", auth, "limit", "3"), sessionA), n)
 	})
 }
 
@@ -993,7 +1149,7 @@ func describe(b []byte, err error) string {
 func TestSealBindsAHandleToItsCredential(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newPageStore(t, 0)
-		handle := sealOn(t, s, "/api/handles", sessionA, func(ctx context.Context) string {
+		handle := sealOn(t, s, "/api/handles/seal", sessionA, func(ctx context.Context) string {
 			v, err := httpwire.Seal(ctx, "state", []byte("payload"), time.Hour)
 			if err != nil {
 				return "error " + err.Error()
@@ -1008,32 +1164,32 @@ func TestSealBindsAHandleToItsCredential(t *testing.T) {
 		for name, tc := range map[string]struct {
 			principal, path, purpose, want string
 		}{
-			"its own credential":             {sessionA, "/api/handles", "state", "opened payload"},
-			"another session of the account": {sessionB, "/api/handles", "state", "ErrSealed"},
-			"another purpose":                {sessionA, "/api/handles", "other", "ErrSealed"},
-			"a Public row":                   {sessionA, "/api/public/handles", "state", "ErrSealed"},
+			"its own credential":             {sessionA, "/api/handles/seal", "state", "opened payload"},
+			"another session of the account": {sessionB, "/api/handles/seal", "state", "ErrSealed"},
+			"another purpose":                {sessionA, "/api/handles/seal", "other", "ErrSealed"},
+			"a Public row":                   {sessionA, "/api/handles/public", "state", "ErrSealed"},
 		} {
 			if got := openOn(s, tc.principal, tc.path, tc.purpose); got != tc.want {
 				t.Errorf("%s: Open = %s, want %s", name, got, tc.want)
 			}
 		}
-		if got := openOn(newPageStore(t, 0, httpwire.WithSealer(sealed.New([32]byte{9}))), sessionA, "/api/handles", "state"); got != "ErrSealed" {
+		if got := openOn(newPageStore(t, 0, httpwire.WithSealer(sealed.New([32]byte{9}))), sessionA, "/api/handles/seal", "state"); got != "ErrSealed" {
 			t.Errorf("Open under another sealer = %s, want ErrSealed", got)
 		}
-		if got := openOn(newPageStore(t, 0), sessionA, "/api/handles", "state"); got != "opened payload" {
+		if got := openOn(newPageStore(t, 0), sessionA, "/api/handles/seal", "state"); got != "opened payload" {
 			t.Errorf("Open under the same sealer after a restart = %s, want it opened", got)
 		}
 		time.Sleep(time.Hour - time.Second)
-		if got := openOn(s, sessionA, "/api/handles", "state"); got != "opened payload" {
+		if got := openOn(s, sessionA, "/api/handles/seal", "state"); got != "opened payload" {
 			t.Errorf("Open a second before its ttl = %s, want it opened", got)
 		}
 		time.Sleep(time.Second)
-		if got := openOn(s, sessionA, "/api/handles", "state"); got != "ErrSealed" {
+		if got := openOn(s, sessionA, "/api/handles/seal", "state"); got != "ErrSealed" {
 			t.Errorf("Open at its ttl = %s, want ErrSealed", got)
 		}
 		l := newPageStore(t, 10)
 		handle = pageOf(t, l.get("/api/items?limit=3", sessionA)).NextCursor
-		if got := openOn(s, sessionA, "/api/handles", "cursor:items.list"); got != "ErrSealed" {
+		if got := openOn(s, sessionA, "/api/handles/seal", "cursor:items.list"); got != "ErrSealed" {
 			t.Errorf("Open of a list cursor = %s, want ErrSealed", got)
 		}
 	})
@@ -1049,17 +1205,17 @@ func TestSealBindsAHandleToItsCredential(t *testing.T) {
 		}
 	}
 	t.Run("a payload over 1,024 bytes", func(t *testing.T) {
-		sealAs(t, "/api/handles", make([]byte, 1025), time.Hour, func(_ string, err error) bool {
+		sealAs(t, "/api/handles/seal", make([]byte, 1025), time.Hour, func(_ string, err error) bool {
 			return errors.Is(err, httpwire.ErrPositionTooLong)
 		})
 	})
 	t.Run("a ttl under one second", func(t *testing.T) {
-		sealAs(t, "/api/handles", []byte("p"), time.Second-1, func(_ string, err error) bool {
+		sealAs(t, "/api/handles/seal", []byte("p"), time.Second-1, func(_ string, err error) bool {
 			return errors.Is(err, sealed.ErrShortTTL)
 		})
 	})
 	t.Run("Seal refuses a Public row", func(t *testing.T) {
-		sealAs(t, "/api/public/handles", []byte("p"), time.Hour, func(v string, err error) bool {
+		sealAs(t, "/api/handles/public", []byte("p"), time.Hour, func(v string, err error) bool {
 			return err != nil && v == ""
 		})
 	})
@@ -1076,15 +1232,14 @@ func TestSealBindsAHandleToItsCredential(t *testing.T) {
 // TestAKeylessSealerAnswersSealingKeyUnavailable serves a list and a
 // handle row under a sealer holding no key, as an app whose key file is not
 // yet created runs. Every list read, Public ones included, needs the key, so
-// it answers to wait before its handler runs, never that the server failed
-// or that the cursor is bad. Only that check may say nothing ran: a
-// handler whose Seal or Open meets no key answers internal_error, since
-// only the binder answers a code saying nothing ran. Open on a Public row answers
-// ErrSealed, since no handle is sealed to one.
+// it answers sealing_key_unavailable before its handler runs. A handler
+// whose Seal or Open meets no key answers internal_error, since only the
+// binder answers that code. Open on a Public row answers ErrSealed, since no
+// handle is sealed to one.
 func TestAKeylessSealerAnswersSealingKeyUnavailable(t *testing.T) {
 	keyed := newPageStore(t, 10)
 	c := pageOf(t, keyed.get("/api/items?limit=3", sessionA)).NextCursor
-	handle := sealOn(t, keyed, "/api/handles", sessionA, func(ctx context.Context) string {
+	handle := sealOn(t, keyed, "/api/handles/seal", sessionA, func(ctx context.Context) string {
 		v, err := httpwire.Seal(ctx, "state", []byte("payload"), time.Hour)
 		if err != nil {
 			return "error " + err.Error()
@@ -1100,7 +1255,7 @@ func TestAKeylessSealerAnswersSealingKeyUnavailable(t *testing.T) {
 			for name, path := range map[string]string{
 				"a first page":        "/api/items?limit=3",
 				"a cursor's page":     withCursor("/api/items", c, "limit", "3"),
-				"a Public first page": "/api/public/items?limit=3",
+				"a Public first page": "/api/items/public?limit=3",
 			} {
 				t.Run(name, func(t *testing.T) {
 					n := s.ran()
@@ -1124,14 +1279,14 @@ func TestAKeylessSealerAnswersSealingKeyUnavailable(t *testing.T) {
 					s.handle = func(ctx context.Context, _ handleCall) (sealedHandle, error) {
 						return sealedHandle{}, f(ctx)
 					}
-					rec := s.get("/api/handles", sessionA)
+					rec := s.get("/api/handles/seal", sessionA)
 					if env := envelopeOf(t, rec); rec.Code != http.StatusInternalServerError || env.Code != "internal_error" {
 						t.Errorf("answered %d %q, want 500 internal_error", rec.Code, env.Code)
 					}
 				})
 			}
 			t.Run("Open on a Public row", func(t *testing.T) {
-				got := sealOn(t, s, "/api/public/handles", sessionA, func(ctx context.Context) string {
+				got := sealOn(t, s, "/api/handles/public", sessionA, func(ctx context.Context) string {
 					return describe(httpwire.Open(ctx, "state", handle))
 				})
 				if got != "ErrSealed" {
@@ -1162,10 +1317,10 @@ func TestCredentialAndOwnerOfARequest(t *testing.T) {
 		return p.Credential() + " " + p.Owner()
 	}
 	for name, tc := range map[string]struct{ path, principal, want string }{
-		"a session":             {"/api/handles", sessionA, "s:a u:acct1"},
-		"a key":                 {"/api/handles", keyOne, "k:k1 k:k1"},
-		"the socket":            {"/api/handles", socket, "o:admin-socket o:admin-socket"},
-		"a session, Public row": {"/api/public/handles", sessionA, " "},
+		"a session":             {"/api/handles/seal", sessionA, "s:a u:acct1"},
+		"a key":                 {"/api/handles/seal", keyOne, "k:k1 k:k1"},
+		"the socket":            {"/api/handles/seal", socket, "o:admin-socket o:admin-socket"},
+		"a session, Public row": {"/api/handles/public", sessionA, " "},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := sealOn(t, s, tc.path, tc.principal, read); got != tc.want {
@@ -1212,6 +1367,74 @@ func TestDeriveRefusesListMisuse(t *testing.T) {
 		"a List row whose Response embeds List two levels down": {func(tb *httpwire.Table) {
 			listRow(tb).Response = reflect.TypeFor[struct{ archivedPage }]()
 		}, []string{`row "items.list"`, "Response is, or embeds"}},
+		"a List row whose Response embeds List and the same List two levels down": {func(tb *httpwire.Table) {
+			listRow(tb).Response = reflect.TypeFor[struct {
+				httpwire.List[entry]
+				archivedPage `json:"archived"`
+			}]()
+		}, []string{`row "items.list"`, "carries a List its page rules do not read", "move every other List out"}},
+		"a List row whose Response embeds List under a JSON name": {func(tb *httpwire.Table) {
+			listRow(tb).Response = reflect.TypeFor[struct {
+				httpwire.List[entry] `json:"page"`
+			}]()
+		}, []string{`row "items.list"`, "Response is, or embeds", "under a JSON name", "move every other List out"}},
+		"a List row whose Response shadows its List's items": {func(tb *httpwire.Table) {
+			listRow(tb).Response = reflect.TypeFor[struct {
+				httpwire.List[entry]
+				Items []string `json:"items"`
+			}]()
+		}, []string{`row "items.list"`, "Response is, or embeds", "shadow"}},
+		"a List row whose Query embeds Page hidden from JSON": {func(tb *httpwire.Table) {
+			listRow(tb).Query = reflect.TypeFor[struct {
+				httpwire.Page `json:"-"`
+			}]()
+		}, []string{`row "items.list"`, "Query embeds httpwire.Page"}},
+		"a List row whose Response embeds a Null of a List": {func(tb *httpwire.Table) {
+			listRow(tb).Response = reflect.TypeFor[struct {
+				httpwire.Null[httpwire.List[entry]]
+				V string `json:"V"` // shadows the Null's own V, which its codec still writes
+			}]()
+		}, []string{`row "items.list"`, "Response is, or embeds", "carries a List its page rules do not read"}},
+		"a row that is not List whose Query embeds Page through a helper": {func(tb *httpwire.Table) {
+			handles(tb).Query = reflect.TypeFor[struct{ entryQuery }]()
+		}, []string{`row "handles.seal"`, "Page"}},
+		"a List row whose Response embeds List hidden from JSON": {func(tb *httpwire.Table) {
+			listRow(tb).Response = reflect.TypeFor[struct {
+				httpwire.List[entry] `json:"-"`
+			}]()
+		}, []string{`row "items.list"`, "Response is, or embeds"}},
+		"a List row whose Response embeds an unexported alias of List": {func(tb *httpwire.Table) {
+			listRow(tb).Response = reflect.TypeFor[struct{ entryList }]()
+		}, []string{`row "items.list"`, "Response is, or embeds"}},
+		"a List row whose Response embeds List and an alias of it under a JSON name": {func(tb *httpwire.Table) {
+			listRow(tb).Response = reflect.TypeFor[struct {
+				httpwire.List[entry]
+				entryList `json:"more"`
+			}]()
+		}, []string{`row "items.list"`, "carries a List its page rules do not read", "move every other List out"}},
+		"a List row whose Response embeds List and holds another in a field": {func(tb *httpwire.Table) {
+			listRow(tb).Response = reflect.TypeFor[struct {
+				httpwire.List[entry]
+				Archived archivedPage `json:"archived"`
+			}]()
+		}, []string{`row "items.list"`, "carries a List its page rules do not read", "move every other List out"}},
+		"a List row whose Response embeds List and holds Lists in a slice": {func(tb *httpwire.Table) {
+			listRow(tb).Response = reflect.TypeFor[struct {
+				httpwire.List[entry]
+				Pages []httpwire.List[entry] `json:"pages"`
+			}]()
+		}, []string{`row "items.list"`, "carries a List its page rules do not read", "move every other List out"}},
+		"a List row whose items are Lists": {func(tb *httpwire.Table) {
+			listRow(tb).Response = reflect.TypeFor[httpwire.List[httpwire.List[entry]]]()
+		}, []string{`row "items.list"`, "carries a List its page rules do not read", "move every other List out"}},
+		"a List row whose Response holds itself": {func(tb *httpwire.Table) {
+			listRow(tb).Response = reflect.TypeFor[chainedPage]()
+		}, []string{`row "items.list"`, "carries a List its page rules do not read", "move every other List out"}},
+		"a row that is not List whose Response holds a List in a field": {func(tb *httpwire.Table) {
+			handles(tb).Response = reflect.TypeFor[struct {
+				Page archivedPage `json:"page"`
+			}]()
+		}, []string{`row "handles.seal"`, "carries a List its page rules do not read", "make the row a List row answering the List itself"}},
 		"a List row with no Response":    {func(tb *httpwire.Table) { listRow(tb).Response = nil }, []string{`row "items.list"`, "List[T]"}},
 		"Page on a row that is not List": {func(tb *httpwire.Table) { handles(tb).Query = reflect.TypeFor[entryQuery]() }, []string{`row "handles.seal"`, "Page"}},
 		"a List answer on a row that is not List": {func(tb *httpwire.Table) {
@@ -1241,9 +1464,31 @@ func TestDeriveRefusesListMisuse(t *testing.T) {
 			}
 		})
 	}
-	t.Run("the fixture table", func(t *testing.T) {
-		if _, err := httpwire.Derive(described(pageTable(t)), guardCodes); err != nil {
-			t.Errorf("Derive = %v", err)
-		}
-	})
+	type shadowedPage struct {
+		Page httpwire.List[entry] `json:"page"`
+	}
+	response := func(r reflect.Type) func(*httpwire.Endpoint) { return func(ep *httpwire.Endpoint) { ep.Response = r } }
+	for name, edit := range map[string]func(*httpwire.Endpoint){
+		"the fixture table": func(*httpwire.Endpoint) {},
+		"a List embedded under an option alone": response(reflect.TypeFor[struct {
+			httpwire.List[entry] `json:",omitzero"`
+		}]()),
+		"a List flattened from a field under the embed option": response(reflect.TypeFor[struct {
+			Page httpwire.List[entry] `json:",embed"`
+		}]()),
+		"a List no JSON member reaches beside the bound one": response(reflect.TypeFor[struct {
+			httpwire.List[entry]
+			shadowedPage
+			Page string `json:"page"`
+		}]()),
+		"a Query embedding Page through a helper": func(ep *httpwire.Endpoint) { ep.Query = reflect.TypeFor[struct{ entryQuery }]() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			tb := pageTable(t)
+			edit(listRow(tb))
+			if _, err := httpwire.Derive(described(tb), guardCodes); err != nil {
+				t.Errorf("Derive = %v", err)
+			}
+		})
+	}
 }

@@ -27,7 +27,7 @@
     },
     {
       "path": "/x/../about",
-      "redirect": "/about",
+      "refused": true,
       "serverOnly": true
     },
     {
