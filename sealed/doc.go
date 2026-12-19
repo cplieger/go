@@ -17,13 +17,14 @@
 // A failed file operation answers an error that errors.As reaches an
 // [*Error] in: its message names the file it concerns, never its path. Log
 // the setting that named the key file beside it; the lock file and the
-// rotation directory sit at fixed paths beside it (docs/key-file.md). A refusal of the key file's
-// state, such as [ErrNoKey], is the sentinel alone.
+// rotation directory sit at fixed paths beside it (docs/key-file.md). A
+// refusal of the key file's state, such as [ErrNoKey], is the sentinel
+// alone.
 //
-// A key file call logs only warnings: one sealed.file.reachable line for
-// each key file, key directory or rotation file that others can reach, and
-// the warnings of the filesafe calls it makes. They go to the logger
-// [WithLogger] passes, or to slog.Default() without one.
+// sealed's warnings (sealed.file.reachable) and the lines of the filesafe
+// calls it makes go to the logger [WithLogger] passes, or to
+// slog.Default() without one; docs/key-file.md, "What it logs", lists
+// them.
 //
 // The formats of the key file and of sealed values are in docs/format.md.
 package sealed

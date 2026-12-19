@@ -114,9 +114,9 @@ Neither stream holds a key, a sealed value, a value's plaintext, the key file's 
 
 ## The rotation directory
 
-The verbs keep their progress and their copies in the key file's path with `.rotation` added, inside the key directory. For `/data/keys/sealed.key`, it is `/data/keys/sealed.key.rotation/`. It is made at 0700 on first use. It is refused (`ErrUnsafeKeyFile`) when it is a symlink, not a directory or another user's, and one that others can reach is logged as a warning.
+The verbs keep their progress and their copies in the key file's path with `.rotation` added, inside the key directory. For `/data/keys/sealed.key`, it is `/data/keys/sealed.key.rotation/`. It is made on first use, asking for 0700. It is refused (`ErrUnsafeKeyFile`) when it is a symlink, not a directory or another user's, and one that others can reach is logged as a warning.
 
-Its files are 0600, written whole and synced before the next step. Their format is in [Key file and sealed value formats](format.md#the-rotation-directory). Its copies hold usable keys. Keep the directory out of every root the app serves, and encrypt a data backup that holds it, as [Backup and restore](durability.md#backup-and-restore) says.
+Its files are written asking for 0600, whole and synced before the next step. Their format is in [Key file and sealed value formats](format.md#the-rotation-directory). Its copies hold usable keys. Keep the directory out of every root the app serves, and encrypt a data backup that holds it, as [Backup and restore](durability.md#backup-and-restore) says.
 
 | Name | Written by | Holds | Needed for |
 | --- | --- | --- | --- |
