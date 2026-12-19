@@ -190,7 +190,10 @@ func TestRacedRootReadIsNotAbsence(t *testing.T) {
 	}
 	key := f.read(t, rootFileName)
 	raceKeyOpens(t, rootFileName)
-	_, err := f.open(t)
+	c, err := f.open(t)
+	if c != nil {
+		t.Cleanup(func() { _ = c.Close() })
+	}
 	if rr, ok := errors.AsType[*RootRefusalError](err); !ok || rr.Reason() != RootFileUnreadable {
 		t.Errorf("OpenCerts: %v, want RootFileUnreadable", err)
 	}

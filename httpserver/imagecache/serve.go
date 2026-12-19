@@ -30,21 +30,12 @@ func (c *Cache) Serve(w http.ResponseWriter, r *http.Request, k Key) {
 		c.notFound(w, r)
 		return
 	}
-	name := fileName(k)
-	if e := c.lookup(r, k, name); e != nil {
-		if notModified(w, r, e.etag) || c.serveFile(w, r, e) {
-			return
-		}
-		c.mu.Lock()
-		if c.index[name] == e {
-			c.unindexLocked(e)
-			c.orphans[name] = struct{}{}
-		}
-		c.mu.Unlock()
-	}
-	fl, ok := c.join(r, k, name)
-	if !ok {
+	fl, ok := c.serveKept(w, r, k, fileName(k))
+	switch {
+	case !ok:
 		c.unavailable(w, r)
+		return
+	case fl == nil:
 		return
 	}
 	select {
@@ -67,26 +58,48 @@ func (c *Cache) Serve(w http.ResponseWriter, r *http.Request, k Key) {
 	}
 }
 
-// lookup answers name's kept entry, starting its background refetch when it
-// is older than Refresh.
-func (c *Cache) lookup(r *http.Request, k Key, name string) *entry {
+// serveKept answers name's kept image, or returns the flight the request
+// waits on, and false when it needs one and the cache is shut down. Each
+// decision reads the index under mu: an entry other than the last one whose
+// file failed is tried outside the lock, its refetch started when older than
+// Refresh; else that entry becomes an orphan and the request joins the key's
+// flight in the same hold. A refetch indexes its image before it drops its
+// flight, so a request whose open raced its rename finds one or the other.
+func (c *Cache) serveKept(w http.ResponseWriter, r *http.Request, k Key, name string) (*flight, bool) {
+	var failed *entry
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	e := c.index[name]
-	if e != nil && time.Since(e.fetched) > c.refresh {
-		c.refetchLocked(r, k, name)
+	for {
+		e := c.index[name]
+		if e == nil || e == failed {
+			if e != nil {
+				c.unindexLocked(e)
+				c.orphans[name] = struct{}{}
+			}
+			fl, ok := c.joinLocked(r, k, name)
+			c.mu.Unlock()
+			return fl, ok
+		}
+		if time.Since(e.fetched) > c.refresh {
+			c.refetchLocked(r, k, name)
+		}
+		c.mu.Unlock()
+		if c.serveFile(w, r, e) {
+			return nil, true
+		}
+		failed = e
+		c.mu.Lock()
 	}
-	return e
 }
 
-// serveFile streams e's file, answering false when it is gone or unreadable
-// and nothing was written; only the regular file found at the name is read.
-// Type, ETag and length come from the opened file itself, which a
-// concurrent refetch or eviction cannot change under it.
+// serveFile answers from e's file, 304 when If-None-Match matches its ETag,
+// and false when it is gone or unreadable and nothing was written. Only the
+// regular file found at the name is read, and type, ETag and length come
+// from that file, which a concurrent refetch or eviction cannot change under
+// it.
 func (c *Cache) serveFile(w http.ResponseWriter, r *http.Request, e *entry) bool {
-	f, st, err := filesafe.OpenRegularInRootNoFollow(c.root, e.name)
+	f, st, err := openCacheFile(c.root, e.name)
 	if err != nil {
-		if !errors.Is(err, fs.ErrNotExist) {
+		if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, filesafe.ErrRaced) {
 			c.log().Warn("imagecache: open failed", "file", e.name, "reason", logReason(err))
 		}
 		return false
@@ -102,9 +115,15 @@ func (c *Cache) serveFile(w http.ResponseWriter, r *http.Request, e *entry) bool
 		c.log().Warn("imagecache: cache file unreadable", "file", e.name)
 		return false
 	}
-	send(w, r, h.typ, etagOf(h.sum), h.n, io.NewSectionReader(f, int64(hlen), h.n))
+	if etag := etagOf(h.sum); !notModified(w, r, etag) {
+		send(w, r, h.typ, etag, h.n, io.NewSectionReader(f, int64(hlen), h.n))
+	}
 	return true
 }
+
+// openCacheFile is every cache file read's open; tests swap it to publish a
+// refetch between a lookup and the open.
+var openCacheFile = filesafe.OpenRegularInRootNoFollow
 
 // notModified answers 304 when If-None-Match matches etag (RFC 9110 section
 // 13.1.2); a 304 carries the headers a 200 would cache by (section 15.4.5).

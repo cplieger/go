@@ -23,20 +23,16 @@ const (
 	maxBundleBytes             = 64 << 10
 )
 
-// bundleDir is the trust bundle's directory, opened once and compared with
-// the key root, and the bundle's name in it. Every bundle read and write goes
-// through the handle, so a directory put at its path later cannot redirect
-// one into CertConfig.Dir.
+// bundleDir is the trust bundle's directory, opened once, and the bundle's
+// name in it. Every bundle read and write goes through the handle, so a
+// directory put at its path later cannot redirect one into CertConfig.Dir.
 type bundleDir struct {
 	root *os.Root
 	name string
 }
 
-// openBundle opens the bundle's directory, creating it when absent, and when
-// the handle is the key root's directory, however reached (any spelling,
-// letter case, symlinked parent or second mount), refuses a bundle name that
-// is a key file or a name a refused key file is moved to. The bundle's own
-// name is not resolved: the write refuses a symlink there.
+// openBundle answers the bundle's directory, created when absent. The
+// bundle's own name is not resolved: the write refuses a symlink there.
 func openBundle(keyRoot *os.Root, bundle string) (*bundleDir, error) {
 	keyInfo, err := keyRoot.Stat(".")
 	if err != nil {
@@ -102,9 +98,14 @@ func resolveErr(err error) error {
 // another object at the name before the open.
 var mkBundleDir = func(parent *os.Root, name string) error { return parent.Mkdir(name, bundleDirMode) }
 
-// admit refuses a made directory that is the key root, then gives one this
-// start made its mode (setMode). The compare comes first: the key root moved
-// to the name is empty at a first start, and a chmod would widen it.
+// admit compares the handle with the key root's directory by the identity
+// the system reports for each (os.SameFile), so any spelling, letter case or
+// symlinked parent of Dir matches. A directory
+// this start made that is the key root is refused before any chmod: the key
+// root moved to the name is empty at a first start, and the chmod would
+// widen it. A found one that is the key root refuses a bundle name that is a
+// key file's or one a refused key file is moved to, in any letter case. A
+// made directory then gets its mode (setMode).
 func (b *bundleDir) admit(keyInfo os.FileInfo, made bool) error {
 	info, err := b.root.Stat(".")
 	if err != nil {
@@ -166,9 +167,8 @@ func hasPrefixFold(s, prefix string) bool {
 	return n == 0 && strings.EqualFold(s, prefix)
 }
 
-// projectBundle brings the trust bundle to the root file's certificate, then
-// the candidate's when one loads and differs, rewriting it only when its
-// certificates or their order differ.
+// projectBundle makes the trust bundle hold the root file's certificate,
+// then the candidate's when one loads and differs.
 func (c *Certs) projectBundle(ctx context.Context, st *rootState) error {
 	want := []*certPair{st.root}
 	if st.candidate == candidateLoads && st.candFP != st.rootFP {

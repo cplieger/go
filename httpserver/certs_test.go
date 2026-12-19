@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/go/filesafe/filesafetest"
 )
 
 // fakeClock is a certClock whose time moves only by advance.
@@ -282,7 +283,7 @@ func replayWrite(t *testing.T, dir, target string, install func(data []byte) []b
 		if b := install(data); b != nil {
 			putFile(t, dir, name, b, 0o600)
 		}
-		return writeFailure(filesafe.PhaseRename, &os.LinkError{Op: "rename", Old: "tmp", New: name, Err: errno})
+		return filesafetest.WriteError(filesafe.PhaseRename, &os.LinkError{Op: "rename", Old: "tmp", New: name, Err: errno})
 	}
 }
 
@@ -665,7 +666,7 @@ func failLeafWrites(t *testing.T) {
 	t.Cleanup(func() { writeKeyFile = prev })
 	writeKeyFile = func(ctx context.Context, root *os.Root, name string, data []byte, log *slog.Logger) error {
 		if name == leafFileName {
-			return writeFailure(filesafe.PhaseTempSync, syscall.ENOSPC)
+			return filesafetest.WriteError(filesafe.PhaseTempSync, syscall.ENOSPC)
 		}
 		return prev(ctx, root, name, data, log)
 	}

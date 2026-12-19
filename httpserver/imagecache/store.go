@@ -95,7 +95,6 @@ type entry struct {
 	fetched time.Time
 	elem    *list.Element
 	name    string
-	etag    string
 	key     Key
 	size    int64
 }
@@ -301,7 +300,7 @@ func isCacheName(name string) bool {
 // and the I/O error when it cannot be read; only the regular file found at
 // the name is read.
 func (c *Cache) loadFile(name string) (*entry, error) {
-	f, st, err := filesafe.OpenRegularInRootNoFollow(c.root, name)
+	f, st, err := openCacheFile(c.root, name)
 	if err != nil {
 		return nil, err
 	}
@@ -315,7 +314,7 @@ func (c *Cache) loadFile(name string) (*entry, error) {
 		http.DetectContentType(buf[hlen:]) != h.typ {
 		return nil, errNotKept
 	}
-	return &entry{key: h.key, name: name, etag: etagOf(h.sum), fetched: h.fetched, size: st.Size()}, nil
+	return &entry{key: h.key, name: name, fetched: h.fetched, size: st.Size()}, nil
 }
 
 // store writes a freshly fetched image and indexes it, unless the cache shut
@@ -346,7 +345,7 @@ func (c *Cache) store(fl *flight, img Image, at time.Time) {
 			"space", forLog(fl.key.Space), "file", forLog(fl.key.File), "reason", logReason(err))
 		return
 	}
-	e := &entry{key: fl.key, name: fl.name, etag: etagOf(h.sum), fetched: at, size: size}
+	e := &entry{key: fl.key, name: fl.name, fetched: at, size: size}
 	c.mu.Lock()
 	victims := c.evictLocked(c.indexLocked(e))
 	c.mu.Unlock()
