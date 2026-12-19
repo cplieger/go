@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -464,10 +465,11 @@ func TestAcquireLease_RefusesASymlink(t *testing.T) {
 					t.Errorf("FailedName = (%q, %v), want (%q, true)", name, ok, path)
 				}
 				pe, ok := errors.AsType[*fs.PathError](err)
-				if lockLeafFollowsLinks {
-					// The attempt's lstat refuses the link before any open.
-					if ok {
-						t.Errorf("errors.As *fs.PathError = %v, want none: nothing was opened", pe)
+				if runtime.GOOS != "linux" {
+					// The attempt's look refuses the link before any open
+					// (docs/leases.md), so no open's error is in the chain.
+					if _, isErrno := errors.AsType[syscall.Errno](err); ok || isErrno {
+						t.Errorf("err = %v, want no *fs.PathError or errno: nothing was opened", err)
 					}
 				} else {
 					// The refusal is the kernel's, so the native chain a caller
