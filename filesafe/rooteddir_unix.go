@@ -4,7 +4,6 @@ package filesafe
 
 import (
 	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
 )
@@ -329,15 +328,6 @@ func (d *rootedDir) verdictErr(err error) error {
 
 func (d *rootedDir) raced(cause error) error {
 	return &NameError{name: new(d.clean), Class: ErrRaced, cause: holdCause(cause)}
-}
-
-// leafPathErr renames a leaf operation's *fs.PathError from the base the pin
-// saw to the whole name the caller gave.
-func leafPathErr(err error, clean string) error {
-	if pErr, ok := errors.AsType[*fs.PathError](err); ok {
-		return &fs.PathError{Op: pErr.Op, Path: clean, Err: pErr.Err}
-	}
-	return err
 }
 
 func (d *rootedDir) close() {

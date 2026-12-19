@@ -2,6 +2,19 @@
 
 This page lists, newest first, each change of filesafe that asks you to edit your code, and the edits. To find the steps between your pin and the new one, run `git diff filesafe/<your version>..filesafe/<new version> -- filesafe/docs/migrating.md` in a clone of cplieger/go, such as `git diff filesafe/v1.3.0-dev.1..filesafe/v1.3.0-dev.4 -- filesafe/docs/migrating.md`, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## OpenRegularInRootNoFollow and the directory syncs open the parent once
+
+`OpenRegularInRootNoFollow`, `SyncDir` and `SyncDirInRoot` now open the name's parent once and run the check, the open and any refusal's second look in it, as the sweep and the leases do since the next section. A call that meets no other writer behaves as before, except for these errors:
+
+1. Expect the file or directory the check saw, not `ErrRaced`, when an ancestor of the name is moved between the check and the open: the call stays in the parent it opened first.
+2. For a missing or refused parent, read the name with `FailedName(err)` and match the reason with `errors.Is`, such as `fs.ErrNotExist` or `fs.ErrPermission`. The error no longer holds an `*fs.PathError`, since the parent is a name this package derived.
+3. On macOS and the BSDs, give the parent read permission: these three calls open it for reading there, as every other call that opens a parent does, so a parent the process can search but not read now fails with `fs.ErrPermission`. `SyncDirInRoot(root, ".")` opens only the root itself. On Linux such a parent still serves.
+4. Expect `ErrUnsafePath` from `OpenRegularInRootNoFollow` and `SyncDirInRoot` for a name that leaves the root, such as `..` or `../x`, before anything is opened. The root's own escape refusal used to answer it.
+5. On macOS and the BSDs, expect `ErrRaced` for a link or file planted at a `SyncDir` name after its check, with `ErrSymlinkTarget` or `ErrNotDirectory` too when the look after the open still finds it. The error carries the open's errno only where the open itself failed, as for a planted file's `ENOTDIR`; a link the open followed gives none.
+6. Match a `SyncDir` directory the process may look up but not open with `fs.ErrPermission`. It no longer also matches `ErrNotOwned` when another user owns it.
+7. On macOS and the BSDs, report the name you passed rather than the `Name()` of the file `OpenRegularInRootNoFollow` returns, which can now hold a `.` element between the parent and the file.
+8. Treat `ErrRaced` from a lease as a retry when its open of the lock file was refused with an error no regular file gives, such as `EISDIR` or a link's errno, and the next look finds the lock file back at the name. It used to be returned as that open's error, which stopped a waiting form.
+
 ## The sweep, the leases and EnsureDataDir go through the directory opened at the start
 
 `CleanupStaleTemps`, `EnsureDataDir`, `AcquireLease`, `TryLease`, `AcquireSharedLease` and `TrySharedLease` now open the directory they work in once and run every later step through that handle, as the writes do since the next section. A call that meets no other writer behaves as before, except for these errors and log lines:

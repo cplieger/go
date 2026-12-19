@@ -215,8 +215,12 @@ func TestSyncDir_NameRepointedWhileOpeningIsRefused(t *testing.T) {
 		if !errors.Is(err, ErrRaced) {
 			t.Errorf("SyncDir(name repointed while opening) = %v, want ErrRaced too", err)
 		}
-		if _, ok := errors.AsType[syscall.Errno](err); !ok {
-			t.Errorf("SyncDir(name repointed while opening) = %v, lost the open's own errno", err)
+		// Only on Linux is the leaf open the kernel's own no-follow open, so
+		// only there is there a failed syscall to keep an errno from.
+		if runtime.GOOS == "linux" {
+			if _, ok := errors.AsType[syscall.Errno](err); !ok {
+				t.Errorf("SyncDir(name repointed while opening) = %v, lost the open's own errno", err)
+			}
 		}
 		if len(synced()) != 0 {
 			t.Error("the call flushed a directory although it refused the name")
@@ -297,8 +301,10 @@ func TestSyncDir_NonDirectoryPlantedWhileOpeningIsRefused(t *testing.T) {
 		if !errors.Is(err, ErrRaced) {
 			t.Errorf("SyncDir(a file planted at the name) = %v, want ErrRaced too", err)
 		}
-		if _, ok := errors.AsType[syscall.Errno](err); !ok {
-			t.Errorf("SyncDir(a file planted at the name) = %v, lost the open's own errno", err)
+		if runtime.GOOS == "linux" {
+			if _, ok := errors.AsType[syscall.Errno](err); !ok {
+				t.Errorf("SyncDir(a file planted at the name) = %v, lost the open's own errno", err)
+			}
 		}
 		if n := len(synced()); n != 0 {
 			t.Errorf("flushes = %d, want 0", n)
@@ -363,6 +369,9 @@ func TestSyncDir_NameGoneWhileOpeningIsRaced(t *testing.T) {
 		if !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("SyncDir(the name taken away while opening) = %v, want fs.ErrNotExist too", err)
 		}
+		if pe, ok := errors.AsType[*fs.PathError](err); !ok || pe.Path != dir {
+			t.Errorf("SyncDir(the name taken away while opening) = %v, want the open's *fs.PathError naming %s", err, dir)
+		}
 		if n := len(synced()); n != 0 {
 			t.Errorf("flushes = %d, want 0", n)
 		}
@@ -392,6 +401,9 @@ func TestSyncDir_NameGoneWhileOpeningIsRaced(t *testing.T) {
 		}
 		if !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("SyncDirInRoot(the name taken away while opening) = %v, want fs.ErrNotExist too", err)
+		}
+		if pe, ok := errors.AsType[*fs.PathError](err); !ok || pe.Path != "sub" {
+			t.Errorf("SyncDirInRoot(the name taken away while opening) = %v, want the open's *fs.PathError naming sub", err)
 		}
 		if n := len(synced()); n != 0 {
 			t.Errorf("flushes = %d, want 0", n)
@@ -435,6 +447,12 @@ func TestSyncDirRefusal_ClassesTheNameAfterAFailedOpen(t *testing.T) {
 	openFailed := func(errno syscall.Errno) error {
 		return &fs.PathError{Op: "openat", Path: "sub", Err: errno}
 	}
+	escapeRoot, err := os.OpenRoot(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, escaped := escapeRoot.OpenFile("..", os.O_RDONLY, 0)
+	_ = escapeRoot.Close()
 
 	tests := []struct {
 		name  string
@@ -454,6 +472,7 @@ func TestSyncDirRefusal_ClassesTheNameAfterAFailedOpen(t *testing.T) {
 		{name: "the occupant is gone again", lstat: holds(dir), err: openFailed(syscall.ELOOP), raced: true},
 		{name: "the name was absent at the open and resolves again", lstat: holds(dir), err: openFailed(syscall.ENOENT), raced: true},
 		{name: "the directory itself refused the open", lstat: holds(dir), err: openFailed(syscall.EACCES)},
+		{name: "os.Root refused a link that is gone again", lstat: holds(dir), err: escaped, raced: true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -467,8 +486,8 @@ func TestSyncDirRefusal_ClassesTheNameAfterAFailedOpen(t *testing.T) {
 			if !tc.raced && got != tc.err {
 				t.Errorf("syncDirRefusal = %v, want the open's own error so the caller classifies", got)
 			}
-			if _, ok := errors.AsType[syscall.Errno](got); !ok {
-				t.Errorf("syncDirRefusal = %v, lost the open's own errno", got)
+			if !errors.Is(got, tc.err) {
+				t.Errorf("syncDirRefusal = %v, lost the open's own error", got)
 			}
 		})
 	}
@@ -503,14 +522,17 @@ func TestSyncDir_RefusesBadPaths(t *testing.T) {
 		}
 		defer root.Close()
 
-		// validateRootName allows "..": the root itself refuses a name that
-		// leaves its tree, which is the confinement this package relies on.
-		res, err := SyncDirInRoot(root, "../escape")
-		if err == nil {
-			t.Fatalf("SyncDirInRoot(..) = nil, want the root's escape refusal")
+		// On Linux the leaf is opened with a raw openat on its parent, which
+		// os.Root's own escape check never sees, so such a name is refused first.
+		synced := stubSyncDirFile(t, nil)
+		for _, name := range []string{"..", "a/../..", "../escape"} {
+			res, err := SyncDirInRoot(root, name)
+			if !errors.Is(err, ErrUnsafePath) || res.Durable {
+				t.Errorf("SyncDirInRoot(%q) = (%+v, %v), want ErrUnsafePath and no flush", name, res, err)
+			}
 		}
-		if res.Durable {
-			t.Errorf("SyncDirInRoot(..).Durable = true, want false")
+		if n := len(synced()); n != 0 {
+			t.Errorf("flushed %d directories, want none", n)
 		}
 	})
 

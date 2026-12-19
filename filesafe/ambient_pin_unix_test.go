@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -111,6 +112,58 @@ func TestEnsureDataDir_AParentRedirectedDuringTheCallMovesNoStep(t *testing.T) {
 		if !sameDirs(t, synced(), parent+".moved") {
 			t.Errorf("found %t: synced %d directories, want only the parent the call opened", found, len(synced()))
 		}
+	}
+}
+
+// EnsureDataDir's final look reads the leaf again in the parent it opened: a
+// leaf replaced there just before that look is ErrRaced, for a directory the
+// call found and one it created. Serial: confirmPinHook is package state.
+func TestEnsureDataDir_ALeafReplacedBeforeTheFinalLookIsRaced(t *testing.T) {
+	for _, found := range []bool{false, true} {
+		data := filepath.Join(t.TempDir(), "data")
+		if found {
+			mkdirExact(t, data, 0o700)
+		}
+		confirmPinHook = func(string) {
+			mustRename(t, data, data+".old")
+			mkdirExact(t, data, 0o700)
+		}
+		t.Cleanup(func() { confirmPinHook = nil })
+		if _, err := EnsureDataDir(data); !errors.Is(err, ErrRaced) {
+			t.Errorf("found %t: EnsureDataDir() = %v, want ErrRaced", found, err)
+		}
+		confirmPinHook = nil
+	}
+}
+
+// A missing parent is fs.ErrNotExist named by the path the caller gave, with
+// no *fs.PathError: the parent is a name this package derived.
+func TestEnsureDataDir_AMissingParentIsNamedByThePathWithNoPathCause(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tok3n-abc123", "state.json")
+	_, err := EnsureDataDir(path)
+	assertNamedCause(t, "EnsureDataDir(a missing parent)", err, path, fs.ErrNotExist)
+	assertNoPathCause(t, "EnsureDataDir(a missing parent)", err)
+}
+
+// "/" is judged as its own directory, with no parent to create in or to
+// flush: its owner decides the verdict, and no directory is synced. Serial:
+// syncDirFile is package state.
+func TestEnsureDataDir_TheRootDirectoryIsItsOwnLeafAndSyncsNothing(t *testing.T) {
+	synced := stubSyncDirFile(t, nil)
+	_, err := EnsureDataDir("/")
+	st, ok := lstatT(t, "/").Sys().(*syscall.Stat_t)
+	if !ok {
+		t.Fatal("no Stat_t for /")
+	}
+	if int64(st.Uid) == int64(os.Geteuid()) {
+		if err != nil {
+			t.Errorf("EnsureDataDir(/) = %v, want nil: / is this user's", err)
+		}
+	} else if !errors.Is(err, ErrNotOwned) {
+		t.Errorf("EnsureDataDir(/) = %v, want ErrNotOwned: / is another user's", err)
+	}
+	if n := len(synced()); n != 0 {
+		t.Errorf("EnsureDataDir(/) synced %d directories, want none", n)
 	}
 }
 

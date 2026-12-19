@@ -22,43 +22,15 @@ func leafOpenInRootErr() error {
 		ErrModeUnsupported, runtime.GOOS, errors.ErrUnsupported)
 }
 
-// openRegularLeafInRoot opens clean read-only through root, which resolves a
-// symlink at the final component itself. The refusal is therefore the Lstat
-// before this call and the identity check on the descriptor after it: a link
-// planted between the two is followed when it resolves to the file that Lstat
-// saw, and is ErrRaced for anything else. OpenRegularNoFollow, whose open is
-// os.OpenFile with O_NOFOLLOW, refuses a link in the kernel.
-func openRegularLeafInRoot(root *os.Root, clean string) (*os.File, error) {
-	return root.OpenFile(clean, os.O_RDONLY|syscall.O_NONBLOCK, 0)
-}
+// leafParent is the directory holding a name's final element, opened once as
+// a root: the element's lstat and open both run through it. os.Root opens a
+// directory for reading, so that parent needs read permission here.
+type leafParent struct{ r *os.Root }
 
-// openSyncDirLeafInRoot opens the directory at clean inside root for a flush
-// through pinChildInRoot, which refuses a symlink at the final component,
-// confirms the opened directory is the one it inspected, and reads the entry
-// again afterwards, so a link left in the component's own former place is
-// refused rather than followed. Linux refuses that link in the kernel
-// instead, on the parent's own descriptor (docs/durability.md).
-func openSyncDirLeafInRoot(root *os.Root, clean string) (*os.File, error) {
-	parent, base, err := resolveLeafParentInRoot(root, clean)
-	if err != nil {
-		return nil, ReduceOSError(err) // the parent is a name this package derived
-	}
-	defer func() { _ = parent.Close() }()
-	leaf, err := pinChildInRoot(parent, base)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = leaf.Close() }()
-	d, err := openDirInRoot(leaf, ".")
-	return d, ReduceOSError(err)
-}
-
-// resolveLeafParentInRoot opens the parent directory of clean as its own
-// root, so a caller can name only clean's final element inside it. Ancestor
-// components resolve through root, in-root symlinks included; pinDirInRoot is
-// for a caller that must refuse those. The returned root is always a fresh
-// handle the caller closes, never root itself.
-func resolveLeafParentInRoot(root *os.Root, clean string) (*os.Root, string, error) {
+// openLeafParentInRoot opens the parent of clean inside root, its ancestors
+// resolving through root, in-root links included, and returns clean's final
+// element. clean must not leave root (validateRootDirName), as on Linux.
+func openLeafParentInRoot(root *os.Root, clean string) (leafParent, string, error) {
 	dir, base := filepath.Dir(clean), filepath.Base(clean)
 	open := "."
 	if dir != "." {
@@ -66,12 +38,51 @@ func resolveLeafParentInRoot(root *os.Root, clean string) (*os.Root, string, err
 		// for it answers ENOTDIR instead of blocking the open.
 		open = childDirOpenName(dir)
 	}
-	parent, err := root.OpenRoot(open)
+	r, err := root.OpenRoot(open)
 	if err != nil {
-		return nil, "", err
+		return leafParent{}, "", err
 	}
-	return parent, base, nil
+	return leafParent{r}, base, nil
 }
+
+// openLeafParent is openLeafParentInRoot for the absolute clean, whose
+// ancestors resolve as any absolute path's do; "/" is "." in itself.
+func openLeafParent(clean string) (leafParent, string, error) {
+	dir, base := filepath.Dir(clean), filepath.Base(clean)
+	if base == string(filepath.Separator) {
+		dir, base = clean, "."
+	}
+	r, err := os.OpenRoot(dirOpenName(dir))
+	if err != nil {
+		return leafParent{}, "", err
+	}
+	return leafParent{r}, base, nil
+}
+
+func (p leafParent) close() { _ = p.r.Close() }
+
+func (p leafParent) lstat(base string) (os.FileInfo, error) { return p.r.Lstat(base) }
+
+// open opens base with flag through the parent, which resolves a link at base
+// itself, inside the parent only. The refusal is therefore the lstat before
+// this call and the identity check on the descriptor after it: a link planted
+// between the two is followed when it resolves to the file the lstat saw, and
+// is ErrRaced for anything else.
+func (p leafParent) open(base, _ string, flag int) (*os.File, error) {
+	return p.r.OpenFile(base, flag|syscall.O_NONBLOCK, 0)
+}
+
+// openSyncDir opens the directory at base for a flush with one open through
+// the parent, which follows a link at base inside the parent only: the
+// caller's identity compare refuses another directory, and its look after the
+// open (followsLinks) a link left at the name.
+func (p leafParent) openSyncDir(base, _ string) (*os.File, error) {
+	return openDirInRoot(p.r, base)
+}
+
+// followsLinks is true here: an open through os.Root follows a link at the
+// name.
+func (leafParent) followsLinks() bool { return true }
 
 // openChildDirNoFollow opens nothing here, so pinChildInRoot keeps its own
 // Lstat-and-confirm check: no open of one component's name can refuse a
