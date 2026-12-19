@@ -9,7 +9,11 @@ import (
 // coreOf answers the members of rec every job answer carries. live is the
 // executor's Live, nil where none is read: Position, Done, Total and Until
 // come from the LiveJob of rec's id, so a job absent from it carries none.
-func coreOf(rec *scheduler.Record, live map[scheduler.ID]scheduler.LiveJob) JobCore {
+// cover reports whether the caller may read every kind, asked only for a
+// covered end: the covering job's id, CoveredBy and that reason's Subject,
+// is answered only then, since its kind may be one the caller may not read
+// (nil: never).
+func coreOf(rec *scheduler.Record, live map[scheduler.ID]scheduler.LiveJob, cover func() bool) JobCore {
 	c := JobCore{
 		ID:       string(rec.ID),
 		Kind:     string(rec.Kind),
@@ -27,12 +31,7 @@ func coreOf(rec *scheduler.Record, live map[scheduler.ID]scheduler.LiveJob) JobC
 	c.EndedAt = instant(rec.EndedAt)
 	if rec.End != nil {
 		c.Result = Result(rec.End.Result)
-		for _, r := range rec.End.Reasons {
-			c.Reasons = append(c.Reasons, Reason{Code: r.Code, Subject: r.Subject})
-			if r.Code == scheduler.ReasonCovered && c.CoveredBy == "" {
-				c.CoveredBy = r.Subject
-			}
-		}
+		c.Reasons, c.CoveredBy = reasonsOf(rec.End.Reasons, cover)
 	}
 	l, ok := live[rec.ID]
 	if !ok {
@@ -53,6 +52,29 @@ func coreOf(rec *scheduler.Record, live map[scheduler.ID]scheduler.LiveJob) JobC
 	return c
 }
 
+// reasonsOf answers an end's reasons and the covering job's id, the first
+// covered reason's subject. cover is asked once, at the first covered
+// reason; when it is nil or answers false, every covered reason's subject
+// is blanked and no id is answered.
+func reasonsOf(rs []scheduler.Reason, cover func() bool) (out []Reason, coveredBy string) {
+	asked, shown := false, false
+	for _, r := range rs {
+		if r.Code == scheduler.ReasonCovered {
+			if !asked {
+				asked, shown = true, cover != nil && cover()
+			}
+			switch {
+			case !shown:
+				r.Subject = ""
+			case coveredBy == "":
+				coveredBy = r.Subject
+			}
+		}
+		out = append(out, Reason{Code: r.Code, Subject: r.Subject})
+	}
+	return out, coveredBy
+}
+
 func instant(t time.Time) *time.Time {
 	if t.IsZero() {
 		return nil
@@ -60,8 +82,8 @@ func instant(t time.Time) *time.Time {
 	return &t
 }
 
-func jobOf(rec *scheduler.Record, live map[scheduler.ID]scheduler.LiveJob) Job {
-	j := Job{JobCore: coreOf(rec, live)}
+func jobOf(rec *scheduler.Record, live map[scheduler.ID]scheduler.LiveJob, cover func() bool) Job {
+	j := Job{JobCore: coreOf(rec, live, cover)}
 	if len(rec.Lines) > 0 {
 		var n LineCounts
 		for _, l := range rec.Lines {
@@ -101,12 +123,12 @@ func factsOf(rec *scheduler.Record) []byte {
 	return rec.End.Facts
 }
 
-func endedOf(rec *scheduler.Record) Ended {
-	return Ended{Job: jobOf(rec, nil), Phases: phasesOf(rec), Facts: factsOf(rec)}
+func endedOf(rec *scheduler.Record, cover func() bool) Ended {
+	return Ended{Job: jobOf(rec, nil, cover), Phases: phasesOf(rec), Facts: factsOf(rec)}
 }
 
-func detailOf(rec *scheduler.Record, live map[scheduler.ID]scheduler.LiveJob) Detail {
-	d := Detail{JobCore: coreOf(rec, live), Phases: phasesOf(rec), Facts: factsOf(rec)}
+func detailOf(rec *scheduler.Record, live map[scheduler.ID]scheduler.LiveJob, cover func() bool) Detail {
+	d := Detail{JobCore: coreOf(rec, live, cover), Phases: phasesOf(rec), Facts: factsOf(rec)}
 	for i, l := range rec.Lines {
 		d.Lines = append(d.Lines, Line{Item: LineNumber(i), State: LineState(l.State), Reason: l.Reason, Facts: l.Facts})
 	}

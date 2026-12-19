@@ -33,14 +33,18 @@ const (
 
 // CodeSpecs answers the codes the job rows and the start rows answer, as
 // the Adapter's Specs. store_unavailable, which the rows
-// also answer, is httpwire's. job_capacity and queue_full have fixed catalog
-// delays; job_recent and job_committing carry a Retry-After on each answer.
+// also answer, is httpwire's. Each wait is a default an answer's own wait
+// replaces: job_committing's answers carry their own, and job_recent's the
+// time left in the join's window. queue_full is not NoEffect, since a start
+// refused at the queue or proposal bound, of a kind that keeps records, has
+// its record inserted and ended skipped, so its answers carry their wait
+// (owner's ErrQueueFull entry), which only a NoEffect 503 may default.
 func CodeSpecs() map[errcode.Code]httpwire.Spec {
 	return map[errcode.Code]httpwire.Spec{
-		codeQueueFull:       {Status: http.StatusServiceUnavailable, Remediation: "Wait for the Retry-After delay, then start the job again.", NoEffect: true, RetryAfter: 5 * time.Second},
+		codeQueueFull:       {Status: http.StatusServiceUnavailable, Remediation: "Wait for the Retry-After delay, then start the job again."},
 		codeCapacity:        {Status: http.StatusServiceUnavailable, Remediation: "Wait for older jobs to age out of the record store, then start the job again.", NoEffect: true, RetryAfter: time.Minute},
-		codeRecent:          {Status: http.StatusTooManyRequests, Remediation: "The job ran recently; wait for the Retry-After delay to run it again.", NoEffect: true},
-		codeRunning:         {Status: http.StatusConflict, Remediation: "List the jobs of this kind for the job already queued or running in this scope; start again once it has ended.", NoEffect: true},
+		codeRecent:          {Status: http.StatusTooManyRequests, Remediation: "The job ran recently; wait for the Retry-After delay to run it again.", NoEffect: true, RetryAfter: time.Second},
+		codeRunning:         {Status: http.StatusConflict, Remediation: "List the jobs you may read for the job that holds this start, of this kind and scope, or a queued job of a kind that covers it, whose scope may differ; start again once it has ended.", NoEffect: true},
 		codeUnknownJob:      {Status: http.StatusNotFound, Remediation: "List the jobs again; no job has this id.", NoEffect: true},
 		codeNotCancellable:  {Status: http.StatusConflict, Remediation: "Read the job again; it has ended.", NoEffect: true},
 		codeNotOwned:        {Status: http.StatusForbidden, Remediation: "Ask an admin, or the job's starter where its kind allows, to act on it.", NoEffect: true},
@@ -53,8 +57,8 @@ func CodeSpecs() map[errcode.Code]httpwire.Spec {
 	}
 }
 
-// The Retry-After job_committing answers carry.
-const committedRetry = 5 * time.Second
+// The wait queue_full's and job_committing's answers carry.
+const answerRetry = 5 * time.Second
 
 // owner maps scheduler's sentinels and error types to the codes the rows
 // answer, each with jobhttp's text in place of the sentinel's. Adapter
@@ -100,11 +104,11 @@ func owner() *httpwire.Owner {
 		Codes: []httpwire.OwnerCode{
 			{Err: scheduler.ErrScope, Code: codeInvalid, Answer: said(codeInvalid, "the body asks for a job its kind refuses", 0)},
 			{Err: scheduler.ErrBatchSize, Code: codeInvalid, Answer: said(codeInvalid, "the body asks for a job its kind refuses", 0)},
-			{Err: scheduler.ErrQueueFull, Code: codeQueueFull, Answer: said(codeQueueFull, "the job queue is full", 0)},
+			{Err: scheduler.ErrQueueFull, Code: codeQueueFull, Answer: said(codeQueueFull, "the job queue is full", answerRetry)},
 			{Err: scheduler.ErrCapacity, Code: codeCapacity, Answer: said(codeCapacity, "the record store has no room for another job", 0)},
 			{Err: scheduler.ErrUnknownJob, Code: codeUnknownJob, Answer: said(codeUnknownJob, "no job has this id", 0)},
 			{Err: scheduler.ErrNotCancellable, Code: codeNotCancellable, Answer: said(codeNotCancellable, "the job has ended", 0)},
-			{Err: scheduler.ErrCommitting, Code: codeCommitting, Answer: said(codeCommitting, "the job is committing its result", committedRetry)},
+			{Err: scheduler.ErrCommitting, Code: codeCommitting, Answer: said(codeCommitting, "the job is committing its result", answerRetry)},
 			{Err: scheduler.ErrUnknownLine, Code: codeUnknownLine, Answer: said(codeUnknownLine, "the job has no line of this number", 0)},
 			{Err: scheduler.ErrCursorInvalid, Code: codeCursorStale, Answer: said(codeCursorStale, "the cursor's position is no longer in the history", 0)},
 			{Err: scheduler.ErrStoreUnavailable, Code: codeStoreDown, Answer: said(codeStoreDown, "the job record store is unavailable", 0)},
@@ -114,18 +118,19 @@ func owner() *httpwire.Owner {
 }
 
 // said answers an OwnerCode's Answer of code with message and retry, the
-// Retry-After the answer carries, 0 for none.
+// wait the answer carries; 0 leaves the code's catalog default, if any.
 func said(code errcode.Code, message string, retry time.Duration) func(error, time.Time) *httpwire.Error {
 	return func(error, time.Time) *httpwire.Error {
 		return &httpwire.Error{Code: code, Message: message, RetryAfter: retry}
 	}
 }
 
-// recentAnswer answers a *scheduler.RecentError with a Retry-After at its
-// Until, at least a second ahead.
+// recentAnswer answers a *scheduler.RecentError with the time left until
+// its Until as the wait, under a second included; once Until has passed,
+// with none, so the answer carries job_recent's default.
 func recentAnswer(err error, now time.Time) *httpwire.Error {
 	recent, _ := errors.AsType[*scheduler.RecentError](err) // the entry's Type
-	return &httpwire.Error{Code: codeRecent, Message: "the job ran recently", RetryAfter: max(recent.Until.Sub(now), time.Second)}
+	return &httpwire.Error{Code: codeRecent, Message: "the job ran recently", RetryAfter: max(recent.Until.Sub(now), 0)}
 }
 
 // errUnnamed answers a jobs.list position the row sealed that does not
@@ -136,8 +141,9 @@ var errUnnamed = errors.New("jobhttp: an error no code of the row names")
 // owner answers store_unavailable once no sentinel the error carries
 // answers a code of the row: every other error of the store is a fault of
 // it. An exact context error stays as it is, the request's own ending; a
-// decorated one keeps only its class. The answer never renders the store's
-// text, which can name its file.
+// decorated one renders only its class, and still matches what it wraps
+// under errors.Is. The answer never renders the store's text, which can
+// name its file.
 func storeRefusal(err error) error {
 	switch {
 	case err == context.Canceled, err == context.DeadlineExceeded: // the bare sentinel only; a decorated one is boxed below
@@ -160,9 +166,22 @@ func (e storeError) Error() string { return e.class.Error() }
 
 func (e storeError) Is(target error) bool { return target == e.class || errors.Is(e.err, target) }
 
-// running is a start's refusal when the scheduler answered it with another
-// job: one queued or running in its scope, or a proposing kind's job
-// holding its owner's proposal of the scope.
+// schedulerRefusal answers an Executor call's err for a row. The scheduler
+// makes no *httpwire.Error, so one its chain holds is another party's (the
+// store's, or a kept payload's MarshalJSON's) and is never the answer: the
+// error is answered as storeRefusal answers a failed Records call. Any
+// other error is answered as owner maps it.
+func schedulerRefusal(err error) error {
+	if _, ok := errors.AsType[*httpwire.Error](err); ok {
+		return storeRefusal(err)
+	}
+	return err
+}
+
+// running is a start's refusal when the scheduler joined it to another job
+// with no JoinUntil: one queued or running in its scope, ended since the join
+// included, or a proposing kind's job holding its owner's proposal of the
+// scope.
 func running() *httpwire.Error {
 	return &httpwire.Error{Code: codeRunning, Message: "a job of this scope is already queued or running"}
 }
