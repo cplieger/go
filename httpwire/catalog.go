@@ -161,8 +161,8 @@ const (
 )
 
 // libraryCodes are the codes httpwire's own layers answer, each with its
-// default remediation. NoEffect marks a code answered without running the
-// row's handler; it describes the attempt, never the key's slot.
+// default remediation. NoEffect says no answer path of the code had an
+// effect; it describes the attempt, never the key's slot.
 var libraryCodes = map[errcode.Code]errcode.Spec{
 	CodeBadBody:                      {Status: http.StatusBadRequest, Remediation: "Fix the request body as the fields describe, then resend it.", NoEffect: true},
 	CodeBadQuery:                     {Status: http.StatusBadRequest, Remediation: "Fix the query parameters as the fields describe, then resend the request.", NoEffect: true},
@@ -367,8 +367,8 @@ func (c *Catalog) PreLookup(code errcode.Code) bool {
 }
 
 // mayHaveActed reports whether a refusal with code may have acted before
-// it was answered: c holds code without NoEffect. An internal_error of its
-// own is a failure, not a refusal: before a handler it says nothing ran.
+// it was answered: c holds code without NoEffect. A bare internal_error
+// stands for no refusal, so it answers false.
 func (c *Catalog) mayHaveActed(code errcode.Code) bool {
 	s, ok := c.specs[code]
 	return ok && !s.NoEffect && code != CodeInternalError
@@ -442,29 +442,14 @@ func checkLine(s string) error {
 // in one answer with another refusal.
 const msgLateRefusal = "httpwire: a handler wrote a refusal into an answer it is not the whole of"
 
-// WriteError answers e as the error envelope at its code's status. It
-// takes w's header over (takeOver): every spelling of each field w holds
-// is merged into its canonical key, and no Content-Length or
-// Transfer-Encoding of w's stays, so net/http frames the envelope itself.
-// It then sets Content-Type, X-Content-Type-Options (nosniff),
-// X-Request-Id and Cache-Control (no-store), and Retry-After when the
-// envelope it writes gives a wait (waitOf's), each to its
-// value alone (put); an inherited Retry-After stays when the envelope
-// gives none, and w's other headers stay. It sends no trailer: the Trailer
-// declaration and every key under http.TrailerPrefix go. A field set after
-// WriteError returns is the caller's own write. X-Request-Id is the
-// request's id, else the one valid id w holds under any spelling, else a
-// fresh one, as it is when w holds two valid ids that differ. What breaks
-// the wire rules answers a failure, logged: internal_error, or before the
-// row's handler as failBefore says. r may be nil. A 413
-// to an HTTP/1.x request carries Connection: close: inside an API its
-// writer adds it, and outside one WriteError does when r is given.
-//
-// Inside an API, pass the API's writer or one that unwraps to it, else
-// the row's request as r. docs/binder.md "Answers and errors" holds which
-// codes a handler may answer after it ran and how the API's writer judges
-// a refusal written through a wrapper, and "Refusals the guard did not
-// decide" which the RefusalAuditor is handed.
+// WriteError answers e as the error envelope at its code's status, taking
+// w's header over and setting the fields docs/binder.md "Answers and
+// errors" lists, with no trailer; an e that breaks the wire rules answers
+// a failure, logged. r may be nil. Inside an API, pass the API's writer or
+// one that unwraps to it, else the row's request as r. That section also
+// holds which codes a handler may answer after it ran and how the writer
+// judges a refusal written through a wrapper, and "Refusals the guard did
+// not decide" which the RefusalAuditor is handed.
 func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 	var refused errcode.Code
 	if e != nil {
@@ -495,8 +480,11 @@ func (c *Catalog) writeError(w http.ResponseWriter, r *http.Request, e *Error, r
 	env.RequestID = requestID(row, h)
 	status = c.fit(r, &env, status)
 	if failure := m.failBefore(r, c, refused, &env); failure != "" && failure != env.Code {
-		id := env.RequestID
-		env, status = c.envelope(r, nil, &Error{Code: failure, Message: notRunMessage})
+		id, f := env.RequestID, &Error{Code: failure}
+		if failure == CodeInternalNotRun {
+			f.Message = notRunMessage
+		}
+		env, status = c.envelope(r, nil, f)
 		env.RequestID = id
 	}
 	m.mark(h, markedRefusal{owed: m.owed(r, status, env.Code, e), code: env.Code, status: status})

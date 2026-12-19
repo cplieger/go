@@ -48,6 +48,8 @@ func (personGuard) Person(ctx context.Context, _ string) error {
 		return &httpwire.Error{Code: "method_not_allowed", Message: "no"}
 	case "unplaced quiet code":
 		return &httpwire.Error{Code: "not_found", Message: "no"}
+	case "binder code":
+		return &httpwire.Error{Code: "wire_mismatch", Message: "reload"}
 	}
 	return errors.New("the guard could not read the principal")
 }
@@ -132,20 +134,22 @@ func TestRequirePersonRefusals(t *testing.T) {
 		reason                  string
 		log                     string // the ERROR line's text, "" for none
 	}{
-		"a key":                         {"key", "/api/settings/change", "secret_retarget", 403, "person_required", "secret_retarget", ""},
-		"a key, the row's own name":     {"key", "/api/settings/change", "person_setting", 403, "person_required", "person_setting", ""},
-		"a key, a 64-byte name":         {"key", "/api/settings/change", personName64, 403, "person_required", personName64, ""},
-		"a key on a Raw row":            {"key", "/api/archive/export", "accounts_archive", 403, "person_required", "accounts_archive", ""},
-		"a session past the window":     {"stale session", "/api/settings/change", "secret_retarget", 403, "auth_recent_auth_required", "", ""},
-		"a stepped-up session":          {"fresh session", "/api/settings/change", "secret_retarget", 204, "", "", ""},
-		"the admin socket's peer":       {"socket", "/api/settings/change", "secret_retarget", 204, "", "", ""},
-		"a stepped-up session, Raw row": {"fresh session", "/api/archive/export", "accounts_archive", 200, "", "", ""},
-		"an action the row lacks":       {"fresh session", "/api/settings/change", "admin_account", 500, "internal_error", "", "does not list in PersonActions"},
-		"PersonOnly row, recent":        {"fresh session", "/api/keys/rotate", "key_rotate", 204, "", "", ""},
-		"PersonOnly row, past window":   {"stale session", "/api/keys/rotate", "key_rotate", 403, "auth_recent_auth_required", "", ""},
-		"PersonOnly row, a key":         {"key", "/api/keys/rotate", "key_rotate", 403, "person_required", "", ""},
-		"a guard error":                 {"nobody", "/api/settings/change", "secret_retarget", 500, "internal_error", "", "is no *Error"},
-		"a guard code off the union":    {"stray code", "/api/settings/change", "secret_retarget", 500, "internal_error", "", "outside its row's union"},
+		"a key":                                          {"key", "/api/settings/change", "secret_retarget", 403, "person_required", "secret_retarget", ""},
+		"a key, the row's own name":                      {"key", "/api/settings/change", "person_setting", 403, "person_required", "person_setting", ""},
+		"a key, a 64-byte name":                          {"key", "/api/settings/change", personName64, 403, "person_required", personName64, ""},
+		"a key on a Raw row":                             {"key", "/api/archive/export", "accounts_archive", 403, "person_required", "accounts_archive", ""},
+		"a session past the window":                      {"stale session", "/api/settings/change", "secret_retarget", 403, "auth_recent_auth_required", "", ""},
+		"a stepped-up session":                           {"fresh session", "/api/settings/change", "secret_retarget", 204, "", "", ""},
+		"the admin socket's peer":                        {"socket", "/api/settings/change", "secret_retarget", 204, "", "", ""},
+		"a stepped-up session, Raw row":                  {"fresh session", "/api/archive/export", "accounts_archive", 200, "", "", ""},
+		"an action the row lacks":                        {"fresh session", "/api/settings/change", "admin_account", 500, "internal_error", "", "does not list in PersonActions"},
+		"PersonOnly row, recent":                         {"fresh session", "/api/keys/rotate", "key_rotate", 204, "", "", ""},
+		"PersonOnly row, past window":                    {"stale session", "/api/keys/rotate", "key_rotate", 403, "auth_recent_auth_required", "", ""},
+		"PersonOnly row, a key":                          {"key", "/api/keys/rotate", "key_rotate", 403, "person_required", "", ""},
+		"a guard error":                                  {"nobody", "/api/settings/change", "secret_retarget", 500, "internal_error", "", "is no *Error"},
+		"a guard code off the union":                     {"stray code", "/api/settings/change", "secret_retarget", 500, "internal_error", "", "outside its row's union"},
+		"a guard code only the binder answers":           {"binder code", "/api/settings/change", "secret_retarget", 500, "internal_error", "", "only the binder answers"},
+		"PersonOnly row, a code only the binder answers": {"binder code", "/api/keys/rotate", "key_rotate", 500, "internal_not_run", "", "only the binder answers"},
 		// Before the handler, a Person answer the binder cannot write as
 		// given says nothing ran only for a NoEffect code.
 		"PersonOnly row, an effectful code off the union": {"stray code", "/api/keys/rotate", "key_rotate", 500, "internal_error", "", "outside its row's union"},

@@ -59,7 +59,7 @@ type Error struct {
 	// Code's Spec.Detail names. It is written with every string, member
 	// names included, cleaned to one line of at most 512 bytes; one over 100
 	// members per object or items per array, depth 8 (the detail is 1) or
-	// 4 KiB as RFC 8785 encodes it answers internal_error.
+	// 4 KiB as RFC 8785 encodes it answers a failure, logged (WriteError).
 	Detail any
 	// Reason is optional machine detail: the code grammar, at most 64 bytes.
 	Reason string
@@ -69,7 +69,8 @@ type Error struct {
 	// Fields names the refused parts of the request, each a fact the writer
 	// holds to errcode's rules and words itself: a field errcode.Field.Valid
 	// refuses, or whose code is neither one of FieldCodes nor a code of the
-	// row's union, answers internal_error. At most 100 are written.
+	// row's union, answers a failure, logged (WriteError). At most 100 are
+	// written.
 	Fields []errcode.Field
 	// RetryAfter is the wait before a retry, written as Retry-After and
 	// retry_after_ms; with none, or a negative one, which is logged, the

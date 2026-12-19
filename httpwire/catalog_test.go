@@ -440,12 +440,16 @@ func TestWriteError(t *testing.T) {
 		}
 	})
 	t.Run("request_id_from_response_header", func(t *testing.T) {
-		rec := httptest.NewRecorder()
-		rec.Header().Set(httpserver.HeaderRequestID, "set-upstream")
-		newCatalog(t).WriteError(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", http.NoBody), &httpwire.Error{Code: "not_found"})
-		env, err := httpwire.DecodeEnvelope(rec.Body.Bytes())
-		if err != nil || env.RequestID != "set-upstream" {
-			t.Errorf("request_id = %q, %v; want the response header's set-upstream", env.RequestID, err)
+		for spelling, key := range map[string]string{"canonical": httpserver.HeaderRequestID, "lowercase": strings.ToLower(httpserver.HeaderRequestID)} {
+			t.Run(spelling, func(t *testing.T) {
+				rec := httptest.NewRecorder()
+				rec.Header()[key] = []string{"set-upstream"}
+				newCatalog(t).WriteError(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", http.NoBody), &httpwire.Error{Code: "not_found"})
+				env, err := httpwire.DecodeEnvelope(rec.Body.Bytes())
+				if err != nil || env.RequestID != "set-upstream" || rec.Header().Get(httpserver.HeaderRequestID) != "set-upstream" {
+					t.Errorf("request_id = %q, %v, header %q; want the response header's set-upstream on both", env.RequestID, err, rec.Header().Get(httpserver.HeaderRequestID))
+				}
+			})
 		}
 	})
 	t.Run("request_id_context_wins_over_header", func(t *testing.T) {

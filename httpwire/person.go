@@ -14,9 +14,9 @@ import (
 // PersonGuard passes for it. Else it answers the *Error to return:
 // person_required, the action its Reason, for any principal but a
 // session, or the guard's step-up refusal. An unlisted action, a guard
-// answer off the row's union, or a ctx outside a request the binder serves
-// is internal_error, logged, and the writer answers a guard's 401 as one,
-// since it carries no challenge. A PersonOnly row's actions need no call.
+// answer off the row's union or only the binder's, or a ctx outside a
+// request the binder serves is internal_error, logged, and the writer
+// answers a guard's 401 as one. A PersonOnly row's actions need no call.
 func RequirePerson(ctx context.Context, action string) error {
 	s := scopeOf(ctx)
 	if s == nil {
@@ -38,7 +38,7 @@ func RequirePerson(ctx context.Context, action string) error {
 
 // person decides action for s's principal: nil when it may act, else the
 // refusal and the code it stands for: internal_error for a guard answer
-// off the row's union, standing for that answer's code.
+// off the row's union or only the binder's, standing for that answer's code.
 func (s *scope) person(ctx context.Context, action string) (*Error, errcode.Code) {
 	a, ep := s.api, s.ep
 	var err error
@@ -58,6 +58,9 @@ func (s *scope) person(ctx context.Context, action string) (*Error, errcode.Code
 		return &Error{Code: CodeInternalError}, CodeInternalError
 	case !slices.Contains(ep.Errors, e.Code):
 		a.log().ErrorContext(ctx, "httpwire: the guard's PersonGuard answered a code outside its row's union", append([]any{attrRow, ep.Name}, a.table.Catalog.codeAttr(e.Code)...)...)
+		return &Error{Code: CodeInternalError}, e.Code
+	case e.Code != CodeInternalError && binderOnly(e.Code):
+		a.log().ErrorContext(ctx, "httpwire: the guard's PersonGuard answered a code only the binder answers", attrRow, ep.Name, attrCode, e.Code)
 		return &Error{Code: CodeInternalError}, e.Code
 	case e.Code == CodePersonRequired:
 		refusal := *e

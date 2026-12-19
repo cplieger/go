@@ -27,6 +27,9 @@ const (
 	codeSignedOut errcode.Code = "fixture_signed_out"
 	// codeHeldOff is a hold's 403.
 	codeHeldOff errcode.Code = "fixture_held_off"
+	// codeCountedOut is a guard's 401 that still counts the request:
+	// PreLookup without NoEffect.
+	codeCountedOut errcode.Code = "fixture_counted_out"
 )
 
 // refusalCall is one Refused call as the auditor saw it.
@@ -58,14 +61,23 @@ func (w *sentWatch) Write(p []byte) (int, error) {
 }
 
 // auditingGuard is the fixture guard with a RefusalAuditor recording each
-// call, a Person that answers person's refusal when set, and hook, run
-// inside each call when set.
+// call, a Person that answers person's refusal when set, hook, run inside
+// each call when set, and more codes on every row but a Public one.
 type auditingGuard struct {
 	fixtureGuard
 	calls  *[]refusalCall
 	rec    *sentWatch
 	person *httpwire.Error
 	hook   func(*http.Request, *httpwire.Error)
+	more   []errcode.Code
+}
+
+func (g auditingGuard) Codes(a httpwire.Access) []errcode.Code {
+	codes := g.fixtureGuard.Codes(a)
+	if a.Class != httpwire.Public {
+		codes = append(codes, g.more...)
+	}
+	return codes
 }
 
 func (g auditingGuard) Person(context.Context, string) error {
@@ -102,9 +114,10 @@ func auditCase(t *testing.T, access httpwire.Access, do func(context.Context) er
 	c.tb.Schemes = append(c.tb.Schemes, headerKey, httpwire.Scheme{Name: "cert", Kind: httpwire.SchemeMutualTLS}, httpwire.Scheme{Name: "enrol", Kind: httpwire.SchemeNone})
 	row(c.tb, "job.get").Access.Schemes = []string{"session", "key", "hkey", "cert", "enrol"}
 	c.tb.Catalog = fixtureCatalog(t, map[errcode.Code]httpwire.Spec{
-		codeNotOwned:  {Status: http.StatusForbidden, Remediation: "Ask the job's starter.", NoEffect: true},
-		codeSignedOut: {Status: http.StatusUnauthorized, Remediation: "Sign in again."},
-		codeHeldOff:   {Status: http.StatusForbidden, Remediation: "Wait for the hold.", NoEffect: true, PreLookup: true},
+		codeNotOwned:   {Status: http.StatusForbidden, Remediation: "Ask the job's starter.", NoEffect: true},
+		codeSignedOut:  {Status: http.StatusUnauthorized, Remediation: "Sign in again."},
+		codeHeldOff:    {Status: http.StatusForbidden, Remediation: "Wait for the hold.", NoEffect: true, PreLookup: true},
+		codeCountedOut: {Status: http.StatusUnauthorized, Remediation: "Sign in again.", PreLookup: true},
 	})
 	ep := row(c.tb, "archive.export")
 	ep.Access, ep.Codes, ep.PersonActions = access, []errcode.Code{codeNotOwned}, nil
@@ -472,9 +485,10 @@ func TestTheAuditorIsHandedTheRefusalTheWriterSends(t *testing.T) {
 // A 401 written through the catalog after admission answers
 // internal_error, logged, whoever writes it: a handler returning one from
 // its row's union, a producer writing one its row does not list, or the
-// guard's PersonGuard, internal_not_run before the handler runs; a Keyed
-// run settles its handler's as any answer it cannot keep. None goes out or
-// reaches an auditor: only Admit answers a 401, with its challenge.
+// guard's PersonGuard, before the handler runs internal_not_run unless its
+// code may have acted; a Keyed run settles its handler's as any answer it
+// cannot keep. None goes out or reaches an auditor: only Admit answers a
+// 401, with its challenge.
 func TestOnlyTheGuardAnswersA401(t *testing.T) {
 	for name, tc := range map[string]struct {
 		row    string
@@ -492,6 +506,14 @@ func TestOnlyTheGuardAnswersA401(t *testing.T) {
 				return request(http.MethodPut, "/api/settings", `{"name":"x"}`, "Cookie", "sid=s1", "If-Match", fixtureIfMatch)
 			},
 			status: http.StatusInternalServerError, code: "internal_not_run", log: "a 401 was written after admission",
+		},
+		"a PersonOnly row's PersonGuard 401 that may have acted": {
+			row:    "settings.save",
+			person: &httpwire.Error{Code: codeCountedOut, Message: "sign in again"},
+			req: func(*apiCase, http.Handler) *http.Request {
+				return request(http.MethodPut, "/api/settings", `{"name":"x"}`, "Cookie", "sid=s1", "If-Match", fixtureIfMatch)
+			},
+			status: http.StatusInternalServerError, code: "internal_error", log: "a 401 was written after admission",
 		},
 		"a GET row returning the guard's 401": {
 			row: "job.get",
@@ -538,7 +560,7 @@ func TestOnlyTheGuardAnswersA401(t *testing.T) {
 				c.binds[tc.row] = tc.bind(c)
 			}
 			if tc.person != nil {
-				c.opts["guard"] = httpwire.WithGuard(auditingGuard{calls: calls, rec: rec, person: tc.person})
+				c.opts["guard"] = httpwire.WithGuard(auditingGuard{calls: calls, rec: rec, person: tc.person, more: []errcode.Code{codeCountedOut}})
 			}
 			api := c.mustBuild(t)
 			api.ServeHTTP(rec, tc.req(c, api))

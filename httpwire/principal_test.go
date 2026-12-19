@@ -350,6 +350,8 @@ func TestAGuardsUnwritableRefusalKeepsItsEffect(t *testing.T) {
 	}{
 		"an effectful code with a detail it does not declare": {&httpwire.Error{Code: "app_counting", Detail: undeclared{1}}, "internal_error", "detail"},
 		"a NoEffect code with a detail it does not declare":   {&httpwire.Error{Code: "app_quiet", Detail: undeclared{1}}, "internal_not_run", "detail"},
+		"an effectful code with a field it cannot carry":      {&httpwire.Error{Code: "app_counting", Fields: []errcode.Field{{Path: "n", Code: "app_unlisted"}}}, "internal_error", "field code is neither"},
+		"a NoEffect code with a field it cannot carry":        {&httpwire.Error{Code: "app_quiet", Fields: []errcode.Field{{Path: "n", Code: "app_unlisted"}}}, "internal_not_run", "field code is neither"},
 		"an effectful code over the envelope's size":          {&httpwire.Error{Code: "app_bulky_counting", Message: long, Detail: big}, "internal_error", "over MaxEnvelopeBytes"},
 		"a NoEffect code over the envelope's size":            {&httpwire.Error{Code: "app_bulky", Message: long, Detail: big}, "internal_not_run", "over MaxEnvelopeBytes"},
 		"an effectful code off the row's Codes":               {&httpwire.Error{Code: "app_unlisted"}, "internal_error", "outside Guard.Codes"},
