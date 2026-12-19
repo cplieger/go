@@ -200,11 +200,9 @@ func openCerts(ctx context.Context, cfg CertConfig, a *Authorities, o certOption
 // it to put another object at the name between the create and the open.
 var ensureKeyDir = filesafe.EnsurePrivateDirInRoot
 
-// openKeyRoot is dir, created owner-only when absent, as the root the store
-// uses. The create and the open go through one handle on dir's parent, the
-// open through filesafe's pin, so a link or a FIFO put at dir cannot become
-// the store, and the verdict and its one line describe the pinned handle,
-// whatever directory it is. dir is used cleaned, as filesafe reads it.
+// openKeyRoot answers the root the store uses for dir. A link or a FIFO put
+// at dir cannot become it, and the verdict and its one line describe that
+// handle, whatever directory it is.
 func openKeyRoot(dir string, logger *slog.Logger) (*os.Root, error) {
 	if err := filesafe.ValidatePath(dir); err != nil {
 		return nil, err

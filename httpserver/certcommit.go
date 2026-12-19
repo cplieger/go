@@ -105,22 +105,57 @@ func (d *keyDir) moveAside(name string, b []byte, readable bool, intended, found
 		rr.sibling = &sibling
 	}
 	log := orDefault(d.logger)
+	moved := false
 	if mverr == nil {
-		mverr = filesafe.ReduceOSError(renameAside(d.root, name, rr.Sibling()))
-		// A rename error does not prove the move failed; the name decides.
-		if _, err := d.root.Lstat(name); errors.Is(err, fs.ErrNotExist) {
-			_, serr := filesafe.SyncDirInRoot(d.root, ".", filesafe.WithLogger(d.logger))
-			rr.cause = holdCause(errors.Join(werr, serr))
-			log.Warn("httpserver: a key file found after a commit write was moved aside",
-				"file", name, "sibling", rr.Sibling(), "intended", hex.EncodeToString(intended[:]), "found", foundValue(rr), "error", rr.Unwrap())
-			return rr
+		before, berr := d.root.Lstat(rr.Sibling())
+		if errors.Is(berr, fs.ErrNotExist) {
+			berr = nil
 		}
+		berr = filesafe.ReduceOSError(berr)
+		mverr = filesafe.ReduceOSError(renameAside(d.root, name, rr.Sibling()))
+		var lerr error
+		moved, lerr = d.movedAside(name, rr.Sibling(), mverr == nil, before, berr)
+		mverr = errors.Join(mverr, berr, lerr)
+	}
+	if moved {
+		_, serr := filesafe.SyncDirInRoot(d.root, ".", filesafe.WithLogger(d.logger))
+		rr.cause = holdCause(errors.Join(werr, mverr, serr))
+		log.Warn("httpserver: a key file found after a commit write was moved aside",
+			"file", name, "sibling", rr.Sibling(), "intended", hex.EncodeToString(intended[:]), "found", foundValue(rr), "error", rr.Unwrap())
+		return rr
 	}
 	rr.reason, rr.sibling = RootKeyFileNotMoved, nil
 	rr.cause = holdCause(errors.Join(werr, mverr))
-	log.Warn("httpserver: a key file found after a commit write could not be moved aside",
+	log.Warn("httpserver: a key file found after a commit write was not confirmed moved aside",
 		"file", name, "intended", hex.EncodeToString(intended[:]), "found", foundValue(rr), "error", rr.Unwrap())
 	return rr
+}
+
+// movedAside reports whether the rename of name to sibling took. name must be
+// gone, whatever the rename returned: renaming one of two links to a file
+// onto the other succeeds and moves nothing. After a rename error it also
+// needs a known baseline, before being sibling's earlier lookup (nil when
+// absent) and berr that lookup's failure, and a sibling present or replaced
+// since, as an earlier archive of the same content proves nothing. A lookup
+// that fails another way is returned, and the move is not confirmed.
+func (d *keyDir) movedAside(name, sibling string, renamed bool, before os.FileInfo, berr error) (bool, error) {
+	if _, err := d.root.Lstat(name); !errors.Is(err, fs.ErrNotExist) {
+		return false, filesafe.ReduceOSError(err)
+	}
+	if renamed {
+		return true, nil
+	}
+	if berr != nil {
+		return false, nil
+	}
+	after, err := d.root.Lstat(sibling)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return false, nil
+	case err != nil:
+		return false, filesafe.ReduceOSError(err)
+	}
+	return before == nil || !os.SameFile(before, after), nil
 }
 
 // freeSibling is prefix and a suffix no entry holds, drawn at most twice. A

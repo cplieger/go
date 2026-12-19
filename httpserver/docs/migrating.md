@@ -2,6 +2,13 @@
 
 This page lists, newest first, what each breaking change of httpserver changed and the edits a consumer makes for it. To find the steps between your pin and the new one, run `git diff httpserver/<your version>..httpserver/<new version> -- httpserver/docs/migrating.md` in a clone of cplieger/go, such as `git diff httpserver/v3.0.0-dev.39..httpserver/v3.0.0-dev.42 -- httpserver/docs/migrating.md`, and do the edits it adds oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
+## The trust bundle's directory is opened once, at the start
+
+`OpenCerts` opens the directory of `CertConfig.TrustBundleFile` once, and every bundle read and write of that store goes through it, where each write used to resolve the bundle's path. When the directory is absent, the start creates it through its parent, which it opens for reading. If your deployment does either of these:
+
+1. If it replaces the bundle's directory, or points a link at its path elsewhere, while the app runs, restart the app after the change: the running store keeps the directory it opened.
+2. If the bundle directory's parent gives the app write and search permission but not read, create the bundle's directory before the first start, owned by the app's user at 0755, or give the app read permission on the parent.
+
 ## CertConfig.Dir is read as filepath.Clean leaves it
 
 `OpenCerts` now creates, opens and judges `CertConfig.Dir` as `filepath.Clean` leaves it. It used to create the cleaned path and open the path as given, and those two name different directories only when `Dir` holds `..` after a symbolic link: the store then used the directory the raw path reaches. A link, a FIFO or anything but a directory put at `Dir` while the store starts now fails the start. If your app set such a `Dir`:

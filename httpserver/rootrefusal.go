@@ -39,7 +39,8 @@ const (
 	// it aside, to the name [RootRefusalError.Sibling] gives.
 	RootKeyFileMovedAside
 	// RootKeyFileNotMoved: a commit found an unexpected key file and could not
-	// move it aside, so it is removed by hand before the next call or start.
+	// move it aside or confirm the move, so a file still at its name is
+	// removed by hand before the next call or start.
 	RootKeyFileNotMoved
 )
 
@@ -123,7 +124,7 @@ func (e *RootRefusalError) Error() string {
 func (e *RootRefusalError) File() string { return unboxName(e.file) }
 
 // Sibling is the name in CertConfig.Dir the found file was moved to, or ""
-// when no move took.
+// when no move took or none was confirmed.
 func (e *RootRefusalError) Sibling() string { return unboxName(e.sibling) }
 
 // Unwrap returns the failure underneath, nil for a state check. A commit

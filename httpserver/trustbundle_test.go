@@ -312,3 +312,61 @@ func TestBundleDirUnderASearchOnlyParentOpens(t *testing.T) {
 		t.Errorf("bundle %x, want the root alone", got)
 	}
 }
+
+// openPublic opens f's store through the exported OpenCerts and closes it at
+// cleanup.
+func openPublic(t *testing.T, f *certsFixture) *Certs {
+	t.Helper()
+	a, _ := NewAuthorities(nil, nil)
+	c, err := OpenCerts(t.Context(), f.config(), a)
+	if err != nil {
+		t.Fatalf("OpenCerts: %v", err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	return c
+}
+
+// TestBundleDirThatIsALinkUnderASearchOnlyParentOpens checks that an existing
+// bundle directory reached through a link opens: the link is the operator's
+// choice, and its parent needs search permission only.
+func TestBundleDirThatIsALinkUnderASearchOnlyParentOpens(t *testing.T) {
+	f := newCertsFixture(t)
+	target, pub := filepath.Join(f.dir, "target"), filepath.Join(f.dir, "public")
+	for _, d := range []string{target, pub} {
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(target, filepath.Join(pub, "tls")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(pub, 0o111); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(pub, 0o755) })
+	f.bundle = filepath.Join(pub, "tls", "bundle.pem")
+	c := openPublic(t, f)
+	f.bundle = filepath.Join(target, "bundle.pem")
+	if got := f.bundleFPs(t); len(got) != 1 || got[0] != c.RootFingerprint() {
+		t.Errorf("bundle %x in the link's target, want the root alone", got)
+	}
+}
+
+// TestBundleInDirUnderAnotherNameIsWritten checks that a bundle named in
+// CertConfig.Dir itself under a name no key file uses is written there, and
+// that the found Dir keeps its mode.
+func TestBundleInDirUnderAnotherNameIsWritten(t *testing.T) {
+	f := newCertsFixture(t)
+	f.bundle = filepath.Join(f.keys, "bundle.pem")
+	c := openPublic(t, f)
+	if got := f.bundleFPs(t); len(got) != 1 || got[0] != c.RootFingerprint() {
+		t.Errorf("bundle %x, want the root alone", got)
+	}
+	fi, err := os.Stat(f.keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fi.Mode().Perm(); got != 0o700 {
+		t.Errorf("Dir mode %#o, want 0700", got)
+	}
+}
