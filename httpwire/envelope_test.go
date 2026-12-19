@@ -525,3 +525,33 @@ func TestWriteErrorFitsTheEnvelopeBudget(t *testing.T) {
 // internalWords are internal_error's words inside an API, which never ask
 // for a plain retry.
 const internalWords = "The request may have run: check its result before sending it again; if it fails again, report its request id."
+
+// DecodeEnvelope's error names the member or byte offset and the rule it
+// breaks, never the text it refused, which a server it does not trust may
+// fill with a secret or a forged line.
+func TestDecodeEnvelopeErrorsCarryNoReceivedText(t *testing.T) {
+	const canary, digits = "sk_live_c4n4ry", "98765432109876543210"
+	head := `"code":"x","message":"m","remediation":"r","request_id":"i"`
+	for name, tc := range map[string]struct {
+		body   string
+		atByte bool // the error names a byte offset
+	}{
+		"a repeated member name":                  {body: `{` + head + `,"` + canary + `":1,"` + canary + `":2}`, atByte: true},
+		"a syntax error":                          {body: `{"` + canary + `":1,` + canary + `}`, atByte: true},
+		"a code outside the grammar":              {body: `{"code":"` + canary + `!","message":"m","remediation":"r","request_id":"i"}`},
+		"a reason outside the grammar":            {body: `{` + head + `,"reason":"` + canary + `!"}`},
+		"an upstream service outside the grammar": {body: `{` + head + `,"upstream":{"service":"` + canary + `!","status":502}}`},
+		"a wait past its bound":                   {body: `{` + head + `,"retry_after_ms":` + digits + `}`},
+		"a range bound past its bound":            {body: `{` + head + `,"fields":[{"path":"a","code":"range","message":"m","range":{"of":"value","min":` + digits + `}}]}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := httpwire.DecodeEnvelope([]byte(tc.body))
+			if err == nil {
+				t.Fatalf("DecodeEnvelope(%s) accepted it", tc.body)
+			}
+			if msg := err.Error(); strings.Contains(msg, canary) || strings.Contains(msg, digits) || tc.atByte && !strings.Contains(msg, " at byte ") {
+				t.Errorf("DecodeEnvelope's error %q, want one naming no received text (and a byte offset: %v)", msg, tc.atByte)
+			}
+		})
+	}
+}

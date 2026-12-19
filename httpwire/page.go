@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/cplieger/go/httpwire/jsonshape"
 	"github.com/cplieger/go/sealed/v2"
 )
 
@@ -345,12 +346,12 @@ type pageAnswer interface {
 // from it. t writes by its members, with no JSON method of its own.
 func listIndex(t reflect.Type) ([]int, bool) {
 	switch {
-	case t == nil || t.Kind() != reflect.Struct || codecsOf(t).Write != CodecKind:
+	case t == nil || t.Kind() != reflect.Struct || jsonshape.CodecsOf(t).Write != jsonshape.CodecKind:
 		return nil, false
 	case isListAnswer(t):
 		return []int{}, true
 	}
-	members := JSONMembers(t)
+	members := jsonshape.Members(t)
 	for f := range t.Fields() {
 		if f.IsExported() && isListAnswer(f.Type) && membersFrom(members, f.Index, f.Type) {
 			return f.Index, true
@@ -361,8 +362,8 @@ func listIndex(t reflect.Type) ([]int, bool) {
 
 // membersFrom reports whether each JSON member of list, a struct at index
 // at, is among members with its path through at.
-func membersFrom(members map[string]JSONMember, at []int, list reflect.Type) bool {
-	for name, m := range JSONMembers(list) {
+func membersFrom(members map[string]jsonshape.Member, at []int, list reflect.Type) bool {
+	for name, m := range jsonshape.Members(list) {
 		if got, ok := members[name]; !ok || !slices.Equal(got.Path, append(slices.Clip(at), m.Path...)) {
 			return false
 		}

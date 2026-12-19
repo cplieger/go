@@ -211,8 +211,8 @@ func unknownOutcome() *Error {
 }
 
 // runClaim runs the typed stage, then the handler, for kr's claim until
-// end, into a buffer, settles every exit by one Confirm, releases the
-// claim, then answers. The claim is released on every exit, a panic past
+// end, into a buffer, settles every exit but a typed stage's
+// internal_error by one Confirm, releases the claim, then answers. The claim is released on every exit, a panic past
 // the handler included.
 func (a *API) runClaim(w http.ResponseWriter, r *http.Request, kr *keyedRun, end time.Time, run http.HandlerFunc) {
 	ep, d := kr.ep, kr.d
@@ -265,11 +265,13 @@ func (a *API) runBuffered(buf *answerBuffer, r *http.Request, run http.HandlerFu
 }
 
 // settle reads the run's outcome from one Confirm, inserting a kept
-// typed-stage or NoEffect refusal, and answers the record found,
+// typed-stage or NoEffect refusal, and answers the record found when its
+// credential and fingerprint are the run's, as Load requires of a replay,
 // internal_not_run when none was written after KeepAnswer refused an
 // answer past MaxAnswer, a handler's store_unavailable as written when
 // none was found, or outcome_unknown for anything else the store does not
-// establish.
+// establish, another request's record included, since the handler may have
+// acted.
 func (a *API) settle(kr *keyedRun, buf *answerBuffer) settled {
 	s, ep, r := a.idem, kr.ep, kr.r
 	ans, captured := buf.answer()
@@ -289,6 +291,10 @@ func (a *API) settle(kr *keyedRun, buf *answerBuffer) settled {
 		return settled{rec: &ans}
 	default:
 		a.logUnsettled(kr, owed, err)
+		return settled{err: unknownOutcome()}
+	}
+	if got.Credential != kr.cred || got.Fingerprint != kr.call.Fingerprint {
+		a.log().ErrorContext(r.Context(), "httpwire: the record Confirm found holds another credential or request, so the run's outcome is unknown", "row", ep.Name)
 		return settled{err: unknownOutcome()}
 	}
 	if captured && (got.Status != buf.status && buf.status != 0 || !bytes.Equal(got.Body, buf.body.Bytes())) {

@@ -117,7 +117,7 @@ func (r *readsInt) UnmarshalText(b []byte) error {
 	return err
 }
 
-func (p *pointerText) MarshalText() ([]byte, error) { return []byte("p"), nil }
+func (*pointerText) MarshalText() ([]byte, error) { return []byte("p"), nil }
 
 func (*ownsValues) UnmarshalJSON([]byte) error { return nil }
 

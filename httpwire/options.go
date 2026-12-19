@@ -98,7 +98,8 @@ type ClientFloor struct {
 
 // WithClientFloor turns on the client version floor, which ServeHTTP
 // checks on every request before routing. New requires it exactly when
-// the table's ClientVersion is set, with Below set and Message not empty.
+// the table's ClientVersion is set, with Below set and Message one line of
+// valid UTF-8, at most 4096 bytes.
 func WithClientFloor(f ClientFloor) Option {
 	return func(o *options) { o.floor = &f }
 }

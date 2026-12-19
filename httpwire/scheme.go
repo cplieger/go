@@ -21,7 +21,7 @@ func (c *tableChecker) schemes() map[string]bool {
 		if p := schemeProblem(s); p != "" {
 			c.fail("%s: %s", at, p)
 		}
-		if p := c.schemeHeaderProblem(s); p != "" {
+		if p := schemeHeaderProblem(s); p != "" {
 			c.fail("%s: %s", at, p)
 		}
 	}
@@ -31,7 +31,7 @@ func (c *tableChecker) schemes() map[string]bool {
 // schemeHeaderProblem refuses a header scheme whose field the binder uses
 // for something else, since strip deletes the credential's field before
 // the handler: Authorization stays a credential's carrier.
-func (c *tableChecker) schemeHeaderProblem(s Scheme) string {
+func schemeHeaderProblem(s Scheme) string {
 	if s.Kind != SchemeAPIKeyHeader {
 		return ""
 	}

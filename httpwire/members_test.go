@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/httpwire/jsonshape"
 )
 
 type (
@@ -124,12 +125,13 @@ func (y *yesNo) UnmarshalText(b []byte) error {
 	}
 }
 
-// JSONMembers answers exactly the keys encoding/json writes for a value
-// with every embed set, so the binder reads the members Go clients send.
-func TestJSONMembersAreTheKeysEncodingJSONWrites(t *testing.T) {
+// jsonshape.Members answers exactly the keys encoding/json writes for a
+// value with every embed set, so the binder reads the members Go clients
+// send.
+func TestMembersAreTheKeysEncodingJSONWrites(t *testing.T) {
 	for name, v := range map[string]any{
-		"a tie across subtrees":     tieAcrossSubtrees{},
-		"a deep diamond":            deepDiamond{},
+		"a tie across subtrees":     tieAcrossSubtrees{tieSubtreeA: tieSubtreeA{tieLeafB: tieLeafB{X: 1}, tieLeafC: tieLeafC{X: 2}}, tieSubtreeD: tieSubtreeD{tieLeafE: tieLeafE{X: 3}}, Y: 4},
+		"a deep diamond":            deepDiamond{deepA: deepA{deepC: deepC{deepD: deepD{X: 1}, Z: 2}}, deepB: deepB{deepC: deepC{deepD: deepD{X: 3}, Z: 4}}, ID: 5},
 		"a tagged unexported embed": taggedPrivateEmbed{taggedInner: taggedInner{N: 1}, K: 2},
 		"an embedded pointer":       viaPointer{PromotedBase: &PromotedBase{ID: 1, Name: "a"}, Name: "b"},
 		"the embed option":          embedOption{Child: embedChild{A: 1}, B: 2},
@@ -143,9 +145,9 @@ func TestJSONMembersAreTheKeysEncodingJSONWrites(t *testing.T) {
 			if err := json.Unmarshal(b, &keys); err != nil {
 				t.Fatal(err)
 			}
-			got := slices.Sorted(maps.Keys(httpwire.JSONMembers(reflect.TypeOf(v))))
+			got := slices.Sorted(maps.Keys(jsonshape.Members(reflect.TypeOf(v))))
 			if want := slices.Sorted(maps.Keys(keys)); !slices.Equal(got, want) {
-				t.Errorf("JSONMembers = %v, want the keys %s writes, %v", got, b, want)
+				t.Errorf("Members = %v, want the keys %s writes, %v", got, b, want)
 			}
 		})
 	}
@@ -154,8 +156,8 @@ func TestJSONMembersAreTheKeysEncodingJSONWrites(t *testing.T) {
 // The binder reads what encoding/json writes for each selection fixture.
 func TestTheBinderReadsWhatEncodingJSONWrites(t *testing.T) {
 	for name, v := range map[string]any{
-		"a tie across subtrees":     tieAcrossSubtrees{},
-		"a deep diamond":            deepDiamond{},
+		"a tie across subtrees":     tieAcrossSubtrees{tieSubtreeA: tieSubtreeA{tieLeafB: tieLeafB{X: 1}, tieLeafC: tieLeafC{X: 2}}, tieSubtreeD: tieSubtreeD{tieLeafE: tieLeafE{X: 3}}, Y: 4},
+		"a deep diamond":            deepDiamond{deepA: deepA{deepC: deepC{deepD: deepD{X: 1}, Z: 2}}, deepB: deepB{deepC: deepC{deepD: deepD{X: 3}, Z: 4}}, ID: 5},
 		"a tagged unexported embed": taggedPrivateEmbed{taggedInner: taggedInner{N: 1}, K: 2},
 		"an embedded pointer":       viaPointer{PromotedBase: &PromotedBase{ID: 1, Name: "a"}, Name: "b"},
 		"every quoted kind":         quotedKinds{Flag: true, Ratio: 1.25, Count: 3},
@@ -334,117 +336,20 @@ func TestAMemberAnEmbeddedPointerPromotes(t *testing.T) {
 	}
 }
 
-// memberFacts has one field per fact JSONMembers reads from a field.
-type memberFacts struct {
-	Plain   string          `json:"plain"`
-	Omit    []int           `json:"omit,omitempty"`
-	Box     struct{ A int } `json:"box,omitempty"` //nolint:modernize // the fixture pins that omitempty never omits a struct
-	Zero    struct{ A int } `json:"zero,omitzero"`
-	NoArray [0]int          `json:"no_array,omitempty"`
-	Array   [2]int          `json:"array,omitempty"`
-	Count   *int            `json:"count,string"`
-	Tags    []string        `json:"tags,string"` //nolint:staticcheck // the fixture pins that ,string does not apply to a slice
-	Word    yesNo           `json:"word,string"`
-	Digits  digits          `json:"digits,string"`
-	Reads   readsText       `json:"reads,string"`
-	*PromotedBase
-}
-
-// textBoth is the codecs of a type that writes and reads its own text.
-var textBoth = httpwire.JSONCodecs{Read: httpwire.CodecText, Write: httpwire.CodecText}
-
-// JSONMembers reads each member's facts from its field: its path, its omit
-// option where it applies, its ",string" option and whether it applies, a
-// pointer and an embedded pointer promoting it.
-func TestJSONMembersReadEachField(t *testing.T) {
-	want := map[string]httpwire.JSONMember{
-		"plain":    {Name: "plain", Path: []int{0}, Tagged: true},
-		"omit":     {Name: "omit", Path: []int{1}, Tagged: true, Omittable: true},
-		"box":      {Name: "box", Path: []int{2}, Tagged: true},
-		"zero":     {Name: "zero", Path: []int{3}, Tagged: true, Omittable: true},
-		"no_array": {Name: "no_array", Path: []int{4}, Tagged: true, Omittable: true},
-		"array":    {Name: "array", Path: []int{5}, Tagged: true},
-		"count":    {Name: "count", Path: []int{6}, Tagged: true, StringOption: true, Quotable: true, Pointer: true},
-		"tags":     {Name: "tags", Path: []int{7}, Tagged: true, StringOption: true},
-		"word":     {Name: "word", Path: []int{8}, Tagged: true, StringOption: true, Quotable: true, Codecs: textBoth},
-		"digits":   {Name: "digits", Path: []int{9}, Tagged: true, StringOption: true, Quotable: true, Codecs: httpwire.JSONCodecs{Write: httpwire.CodecText}},
-		"reads":    {Name: "reads", Path: []int{10}, Tagged: true, StringOption: true, Quotable: true, Codecs: httpwire.JSONCodecs{Read: httpwire.CodecText}},
-		"id":       {Name: "id", Path: []int{11, 0}, Tagged: true, ViaPointer: true},
-		"name":     {Name: "name", Path: []int{11, 1}, Tagged: true, ViaPointer: true},
+// A request may leave out a member under an omit option that applies, or a
+// pointer member, which encoding/json leaves nil; promotion through an
+// embedded pointer adds no optionality.
+func TestARequestMayLeaveOutAnOptionalMember(t *testing.T) {
+	type facts struct {
+		Plain string `json:"plain"`
+		Omit  []int  `json:"omit,omitempty"`
+		Count *int   `json:"count"`
+		*PromotedBase
 	}
-	got := httpwire.JSONMembers(reflect.TypeFor[memberFacts]())
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("JSONMembers =\n%+v\nwant\n%+v", got, want)
-	}
-	for name, tc := range map[string]struct{ request, answer bool }{
-		"plain": {false, false}, "omit": {true, true}, "count": {true, false}, "id": {false, true},
-	} {
-		if m := got[name]; m.RequestOptional() != tc.request || m.AnswerOptional() != tc.answer {
-			t.Errorf("%s: RequestOptional %v, AnswerOptional %v, want %v, %v", name, m.RequestOptional(), m.AnswerOptional(), tc.request, tc.answer)
+	members := jsonshape.Members(reflect.TypeFor[facts]())
+	for name, want := range map[string]bool{"plain": false, "omit": true, "count": true, "id": false} {
+		if got := httpwire.RequestMemberOptional(members[name]); got != want {
+			t.Errorf("RequestMemberOptional(%s) = %v, want %v", name, got, want)
 		}
-	}
-	for name, tc := range map[string]struct{ read, write bool }{
-		"count": {true, true}, "tags": {false, false}, "word": {false, false}, "digits": {true, false}, "reads": {false, true},
-	} {
-		if m := got[name]; m.QuotedOn(httpwire.SideRead) != tc.read || m.QuotedOn(httpwire.SideWrite) != tc.write {
-			t.Errorf("%s: QuotedOn read %v, write %v, want %v, %v", name, m.QuotedOn(httpwire.SideRead), m.QuotedOn(httpwire.SideWrite), tc.read, tc.write)
-		}
-	}
-	if httpwire.JSONMembers(reflect.TypeFor[int]()) != nil {
-		t.Error("JSONMembers answered members for an int")
-	}
-}
-
-// ClassifyJSON needs an address where the preferred writer is on the
-// pointer alone, whichever kind the value's own writer has.
-func TestClassifyJSONNeedsAnAddressWhereTheWritersDiffer(t *testing.T) {
-	for name, tc := range map[string]struct {
-		onValue, onPointer []httpwire.JSONMethod
-		write              httpwire.Codec
-		needsAddress       bool
-	}{
-		"one value writer":                          {[]httpwire.JSONMethod{httpwire.MethodMarshalJSON}, nil, httpwire.CodecJSON, false},
-		"a pointer writer alone":                    {nil, []httpwire.JSONMethod{httpwire.MethodMarshalText}, httpwire.CodecText, true},
-		"a pointer stream beside a value writer":    {[]httpwire.JSONMethod{httpwire.MethodMarshalJSON}, []httpwire.JSONMethod{httpwire.MethodMarshalJSONTo}, httpwire.CodecJSON, true},
-		"a pointer appender beside a value text":    {[]httpwire.JSONMethod{httpwire.MethodMarshalText}, []httpwire.JSONMethod{httpwire.MethodAppendText}, httpwire.CodecText, true},
-		"a value stream beside a pointer writer":    {[]httpwire.JSONMethod{httpwire.MethodMarshalJSONTo}, []httpwire.JSONMethod{httpwire.MethodMarshalJSON}, httpwire.CodecJSON, false},
-		"a pointer text beside a value JSON writer": {[]httpwire.JSONMethod{httpwire.MethodMarshalJSON}, []httpwire.JSONMethod{httpwire.MethodMarshalText}, httpwire.CodecJSON, false},
-	} {
-		t.Run(name, func(t *testing.T) {
-			c := httpwire.ClassifyJSON("example.com/p", "T", func(m httpwire.JSONMethod) (onValue, onPointer bool) {
-				onValue = slices.Contains(tc.onValue, m)
-				return onValue, onValue || slices.Contains(tc.onPointer, m)
-			})
-			if c.Write != tc.write || c.WriteNeedsAddress != tc.needsAddress {
-				t.Errorf("ClassifyJSON = write %v, needs an address %v; want %v, %v", c.Write, c.WriteNeedsAddress, tc.write, tc.needsAddress)
-			}
-		})
-	}
-}
-
-// SelectJSON reads the fields of any handle a caller names its structs by,
-// and lists the names it drops.
-func TestSelectJSONTakesAnyHandle(t *testing.T) {
-	structs := map[string][]httpwire.JSONField[string]{
-		"root": {
-			{Name: "A", Exported: true, Embedded: true, Kind: reflect.Struct, Struct: "a"},
-			{Name: "B", Exported: true, Embedded: true, Kind: reflect.Pointer, Elem: reflect.Struct, Struct: "b"},
-			{Name: "Y", Tag: `json:"y,omitempty"`, Exported: true, Kind: reflect.Int},
-			{Name: "C", Tag: `json:",embed"`, Exported: true, Kind: reflect.Struct, Struct: "c"},
-			{Name: "D", Tag: `json:"d"`, Exported: true, Kind: reflect.Struct, Struct: "c"},
-		},
-		"a": {{Name: "X", Exported: true, Kind: reflect.Int}, {Name: "W", Exported: true, Kind: reflect.Bool}},
-		"b": {{Name: "X", Exported: true, Kind: reflect.Int}},
-		"c": {{Name: "V", Tag: `json:"v,string"`, Exported: true, Kind: reflect.Bool, Codecs: textBoth}},
-	}
-	members, ambiguous := httpwire.SelectJSON("root", func(s string) []httpwire.JSONField[string] { return structs[s] })
-	want := []httpwire.JSONMember{
-		{Name: "W", Path: []int{0, 1}},
-		{Name: "y", Path: []int{2}, Tagged: true, Omittable: true},
-		{Name: "v", Path: []int{3, 0}, Tagged: true, StringOption: true, Quotable: true, Codecs: textBoth},
-		{Name: "d", Path: []int{4}, Tagged: true},
-	}
-	if !reflect.DeepEqual(members, want) || !slices.Equal(ambiguous, []string{"X"}) {
-		t.Errorf("SelectJSON = %+v, %v, want %+v, [X]", members, ambiguous, want)
 	}
 }

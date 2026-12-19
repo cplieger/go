@@ -104,18 +104,21 @@ func fixedMessage(code errcode.Code) (string, bool) {
 // four strings present, each member within the bounds above and written as
 // its type (docs/wire.md, "The error envelope"), detail kept undecoded. A
 // null member breaks its rule, an unknown one is ignored, a repeat refused.
+// An error names the member or byte offset and the rule it breaks, never
+// the text refused.
 func DecodeEnvelope(body []byte) (Envelope, error) {
 	if len(body) > MaxEnvelopeBytes {
 		return Envelope{}, fmt.Errorf("httpwire: error envelope: %d bytes, over %d", len(body), MaxEnvelopeBytes)
 	}
-	if f := strictJSON(body, nil, SideWrite); f != nil {
-		return Envelope{}, fmt.Errorf("httpwire: error envelope: a repeated member name or text that is not UTF-8 at %q", f.Path)
+	if _, se := strictFault(body); se != nil {
+		return Envelope{}, fmt.Errorf("httpwire: error envelope: a repeated member name, text that is not UTF-8 or an unpaired surrogate escape at byte %d", se.ByteOffset)
 	}
 	var top map[string]json.RawMessage
-	if err := json.Unmarshal(body, &top); err != nil {
-		return Envelope{}, fmt.Errorf("httpwire: error envelope: %w", err)
+	err := json.Unmarshal(body, &top)
+	if se, ok := errors.AsType[*json.SyntaxError](err); ok {
+		return Envelope{}, fmt.Errorf("httpwire: error envelope: not JSON at byte %d", se.Offset)
 	}
-	if top == nil {
+	if err != nil || top == nil {
 		return Envelope{}, errors.New("httpwire: error envelope: not an object")
 	}
 	var env Envelope
@@ -163,13 +166,9 @@ func DecodeEnvelope(body []byte) (Envelope, error) {
 }
 
 func decodeFields(raw json.RawMessage) ([]EnvelopeField, error) {
-	raw = bytes.TrimSpace(raw)
-	if len(raw) == 0 || raw[0] != '[' {
-		return nil, errors.New("not an array")
-	}
 	var items []json.RawMessage
-	if err := json.Unmarshal(raw, &items); err != nil {
-		return nil, err
+	if raw = bytes.TrimSpace(raw); len(raw) == 0 || raw[0] != '[' || json.Unmarshal(raw, &items) != nil {
+		return nil, errors.New("not an array")
 	}
 	if len(items) > maxFields {
 		return nil, fmt.Errorf("%d entries, over %d", len(items), maxFields)
@@ -269,13 +268,9 @@ func decodeUpstream(raw json.RawMessage) (*Upstream, error) {
 }
 
 func decodeObject(raw json.RawMessage) (map[string]json.RawMessage, error) {
-	raw = bytes.TrimSpace(raw)
-	if len(raw) == 0 || raw[0] != '{' {
-		return nil, errors.New("not an object")
-	}
 	var obj map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &obj); err != nil {
-		return nil, err
+	if raw = bytes.TrimSpace(raw); len(raw) == 0 || raw[0] != '{' || json.Unmarshal(raw, &obj) != nil {
+		return nil, errors.New("not an object")
 	}
 	return obj, nil
 }
@@ -286,13 +281,9 @@ func stringMember(obj map[string]json.RawMessage, name string, limit int) (strin
 	if !ok {
 		return "", errors.New("missing")
 	}
-	raw = bytes.TrimSpace(raw)
-	if len(raw) == 0 || raw[0] != '"' {
-		return "", errors.New("not a string")
-	}
 	var s string
-	if err := json.Unmarshal(raw, &s); err != nil {
-		return "", err
+	if raw = bytes.TrimSpace(raw); len(raw) == 0 || raw[0] != '"' || json.Unmarshal(raw, &s) != nil {
+		return "", errors.New("not a string")
 	}
 	if len(s) > limit {
 		return "", fmt.Errorf("%d bytes, over %d", len(s), limit)
@@ -306,7 +297,7 @@ func codeMember(obj map[string]json.RawMessage, name string, limit int) (string,
 		return "", err
 	}
 	if !isCode(s) {
-		return "", fmt.Errorf("%q is not a code", s)
+		return "", errors.New("not a code: one or more of a-z, 0-9 and _")
 	}
 	return s, nil
 }
@@ -321,7 +312,7 @@ func decodeInteger(raw json.RawMessage, lo, hi float64) (int64, error) {
 	}
 	r, ok := exactDecimal(string(raw))
 	if !ok || !r.IsInt() || !r.Num().IsInt64() || r.Num().Int64() < int64(lo) || r.Num().Int64() > int64(hi) {
-		return 0, fmt.Errorf("%s is not an integer from %.0f to %.0f", raw, lo, hi)
+		return 0, fmt.Errorf("not an integer from %.0f to %.0f", lo, hi)
 	}
 	return r.Num().Int64(), nil
 }

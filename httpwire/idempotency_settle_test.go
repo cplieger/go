@@ -127,7 +127,9 @@ func TestSettlementWithNoOwnRecordIsAnUnknownOutcome(t *testing.T) {
 				return jobAnswer{ID: "two"}, nil
 			}
 		}, again: "outcome_unknown", runs: 2},
-		"a record past its Expires": {edit: committed(func(a *httpwire.KeptAnswer) { a.Expires = time.Now().Add(-time.Second) }), again: "outcome_unknown", runs: 2},
+		"a record past its Expires":      {edit: committed(func(a *httpwire.KeptAnswer) { a.Expires = time.Now().Add(-time.Second) }), again: "outcome_unknown", runs: 2},
+		"a record of another request":    {edit: committed(func(a *httpwire.KeptAnswer) { a.Fingerprint = [32]byte{9} }), again: "idempotency_key_reused", runs: 1},
+		"a record of another credential": {edit: committed(func(a *httpwire.KeptAnswer) { a.Credential = [32]byte{9} }), again: "idempotency_credential_changed", runs: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			kf := newKeyed(t, tc.opts, nil)
@@ -374,14 +376,13 @@ func TestAMillisecondStoreConfirmsItsOwnRun(t *testing.T) {
 	}
 }
 
-// A record Confirm finds is the run's answer as the store holds it: the
-// binder checks none of its run id, fingerprint or Expires against the run
-// (replay-record "Admission and settlement", settlement's first case).
+// A record Confirm finds under the run's credential and fingerprint is the
+// run's answer as the store holds it: the binder checks neither its run id
+// nor its Expires against the run.
 func TestAFoundRecordIsTheAnswer(t *testing.T) {
 	for name, edit := range map[string]func(*httpwire.KeptAnswer){
-		"another run id":      func(a *httpwire.KeptAnswer) { a.RunID = "another-run" },
-		"another fingerprint": func(a *httpwire.KeptAnswer) { a.Fingerprint = [32]byte{9} },
-		"another Expires":     func(a *httpwire.KeptAnswer) { a.Expires = a.Expires.Add(time.Hour) },
+		"another run id":  func(a *httpwire.KeptAnswer) { a.RunID = "another-run" },
+		"another Expires": func(a *httpwire.KeptAnswer) { a.Expires = a.Expires.Add(time.Hour) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)

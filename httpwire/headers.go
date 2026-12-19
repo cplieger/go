@@ -158,7 +158,7 @@ func headerTypeProblem(tf *textField, t reflect.Type) string {
 
 // sentHeaders answers the values r carries for each header ep's Headers
 // declares, by name, in request order.
-func (a *API) sentHeaders(r *http.Request, ep *Endpoint) map[string][]string {
+func sentHeaders(r *http.Request, ep *Endpoint) map[string][]string {
 	fields, _ := headerFields(ep.Headers)
 	given := map[string][]string{}
 	for _, f := range fields {
@@ -173,7 +173,7 @@ func (a *API) sentHeaders(r *http.Request, ep *Endpoint) map[string][]string {
 // header missing when required, given twice, or whose value does not parse.
 // A header no field names is ignored. A refusal names no field, since a
 // header name is never in errcode's path grammar.
-func (a *API) decodeHeaders(r *http.Request, ep *Endpoint) (value any, ok bool) {
+func decodeHeaders(r *http.Request, ep *Endpoint) (value any, ok bool) {
 	hv := reflect.New(ep.Headers).Elem()
 	fields, _ := headerFields(ep.Headers)
 	for _, f := range fields {

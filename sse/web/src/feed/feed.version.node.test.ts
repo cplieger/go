@@ -37,9 +37,11 @@ describe("createFeed", () => {
     );
   });
 
-  it("refuses coalesceMs outside 0 to 1,000", () => {
+  it("refuses coalesceMs outside 0 to 1,000, naming no value", () => {
     for (const ms of [-1, 1_001, Number.NaN, Number.POSITIVE_INFINITY]) {
-      expect(() => createFeed({ ...base, coalesceMs: ms })).toThrow(RangeError);
+      expect(() => createFeed({ ...base, coalesceMs: ms })).toThrow(
+        new RangeError("createFeed: coalesceMs is not a number from 0 to 1,000"),
+      );
     }
     for (const ms of [0, 1_000]) {
       expect(() => createFeed({ ...base, coalesceMs: ms })).not.toThrow();

@@ -864,3 +864,33 @@ func TestIdempotencyKeyBounds(t *testing.T) {
 		}
 	}
 }
+
+// A query url.ParseQuery refuses is fingerprinted by its raw bytes, so a
+// resend that corrects it under the same key, or a malformed resend of a
+// query that ran, is another request in either order.
+func TestAMalformedQueryHasItsOwnFingerprint(t *testing.T) {
+	for name, tc := range map[string]struct {
+		sends [2]string
+		first int
+	}{
+		"the malformed query first": {[2]string{"mode=a&%zz", "mode=a"}, http.StatusBadRequest},
+		"the valid query first":     {[2]string{"mode=a", "mode=a&%zz"}, http.StatusOK},
+		"two malformed queries":     {[2]string{"mode=a&%zz", "mode=a&%zy"}, http.StatusBadRequest},
+	} {
+		t.Run(name, func(t *testing.T) {
+			kf := retryWith[struct {
+				Mode heldKind `json:"mode,omitzero"`
+			}](t)
+			send := func(query string) *httptest.ResponseRecorder {
+				return kf.do(http.MethodPost, "/api/jobs/ab/retry?"+query, `{"kind":"a","size":1}`, testKey("q"))
+			}
+			first := send(tc.sends[0])
+			if first.Code != tc.first {
+				t.Fatalf("?%s answered %d %s, want %d", tc.sends[0], first.Code, first.Body, tc.first)
+			}
+			if again := send(tc.sends[1]); codeOf(t, again) != "idempotency_key_reused" {
+				t.Errorf("after ?%s answered %d, ?%s answered %d %s, want idempotency_key_reused", tc.sends[0], first.Code, tc.sends[1], again.Code, again.Body)
+			}
+		})
+	}
+}

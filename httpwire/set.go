@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+
+	"github.com/cplieger/go/httpwire/jsonshape"
 )
 
 // setMarked is a list type whose order and repeats carry no meaning: the
@@ -49,7 +51,7 @@ func setProblem(t reflect.Type) string {
 // wiregen's rule holds it. A uint8 is left out, since encoding/json writes
 // a slice of them as base64.
 func isSetMember(t reflect.Type) bool {
-	if c := codecsOf(t); c.Read != CodecKind || c.Write != CodecKind {
+	if c := jsonshape.CodecsOf(t); c.Read != jsonshape.CodecKind || c.Write != jsonshape.CodecKind {
 		return false
 	}
 	switch t.Kind() {
@@ -151,7 +153,7 @@ func writeSet(enc *jsontext.Encoder, s setMarked) error {
 // its type before any of its methods runs, and an object member's name,
 // which a key's text form writes.
 func writeNull(enc *jsontext.Encoder, n nullBox) error {
-	if _, ok := nullElem(deref(reflect.TypeOf(n)), SideWrite); !ok {
+	if _, ok := nullElem(deref(reflect.TypeOf(n)), jsonshape.SideWrite); !ok {
 		return errors.ErrUnsupported
 	}
 	if kind, length := enc.StackIndex(enc.StackDepth()); kind == '{' && length%2 == 0 {
@@ -170,7 +172,7 @@ var setHolders sync.Map
 // setHolder is a type and the side holdsSet searched it on.
 type setHolder struct {
 	t    reflect.Type
-	side Side
+	side jsonshape.Side
 }
 
 // holdsSet reports whether a value of t can hold a set on side: t is one,
@@ -178,7 +180,7 @@ type setHolder struct {
 // keeps for the process only the answer of a finished search, by type and
 // side, since a recursive type's inner visit ends before it is answered;
 // two first calls at once may both search, and each stores the same answer.
-func holdsSet(t reflect.Type, side Side) bool {
+func holdsSet(t reflect.Type, side jsonshape.Side) bool {
 	key := setHolder{deref(t), side}
 	if v, ok := setHolders.Load(key); ok {
 		if r, ok := v.(bool); ok {
@@ -193,7 +195,7 @@ func holdsSet(t reflect.Type, side Side) bool {
 			return false
 		}
 		seen[t] = true
-		return isSet(t) && codecsOf(t).On(side) == CodecKind || slices.ContainsFunc(stored(t, side), reach)
+		return isSet(t) && jsonshape.CodecsOf(t).On(side) == jsonshape.CodecKind || slices.ContainsFunc(stored(t, side), reach)
 	}
 	r := reach(key.t)
 	setHolders.Store(key, r)
@@ -204,7 +206,7 @@ func holdsSet(t reflect.Type, side Side) bool {
 // embedded fields (a Null's V among them), a pointer's value and a list's
 // or map's items, and skipping a value whose type holds no set.
 func sortSets(v reflect.Value) {
-	if !holdsSet(v.Type(), SideRead) {
+	if !holdsSet(v.Type(), jsonshape.SideRead) {
 		return
 	}
 	switch v.Kind() {

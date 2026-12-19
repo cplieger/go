@@ -238,3 +238,8 @@ func FuzzParser_bounded(f *testing.F) {
 		}
 	})
 }
+
+// held is the decoded storage p holds, which the bound's tests watch.
+func (p *Parser) held() int {
+	return cap(p.hold) + len(p.id) + len(p.event) + len(p.retry)
+}

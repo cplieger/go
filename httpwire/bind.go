@@ -151,9 +151,11 @@ type decoded struct {
 // values in request order. The cursor purpose binds these, and the
 // fingerprint binds them beside the body as received, never the decoded query
 // or headers, whose json.Marshal can drop a field or miss what a type's
-// own decoder read.
+// own decoder read; for a query url.ParseQuery refuses, which leaves no
+// query map, the fingerprint binds rawQuery, the query as received.
 type sent struct {
 	query, headers map[string][]string
+	rawQuery       string
 	path           []string
 }
 

@@ -9,6 +9,7 @@ import (
 
 	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire/internal/wirelink"
+	"github.com/cplieger/go/httpwire/jsonshape"
 )
 
 func init() {
@@ -67,9 +68,9 @@ func init() {
 // is not one strict JSON value (wireJSON), a member named twice included,
 // which encoding/json can write, else what its walk refuses.
 func answerRefusals(t reflect.Type, body []byte) []errcode.Field {
-	if f := wireJSON(body, t, SideWrite); f != nil {
+	if f := wireJSON(body, t, jsonshape.SideWrite); f != nil {
 		return []errcode.Field{*f}
 	}
-	_, refused, _ := decodeAs(t, body, SideWrite)
+	_, refused, _ := decodeAs(t, body, jsonshape.SideWrite)
 	return refused
 }

@@ -166,7 +166,7 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
   }
   const coalesceMs = o.coalesceMs ?? DEFAULT_COALESCE_MS;
   if (!(coalesceMs >= 0 && coalesceMs <= MAX_COALESCE_MS)) {
-    throw new RangeError(`createFeed: coalesceMs ${String(coalesceMs)} is not 0 to 1,000`);
+    throw new RangeError("createFeed: coalesceMs is not a number from 0 to 1,000");
   }
   if (o.stream !== undefined && !rootPath(o.stream.path)) {
     throw new RangeError("createFeed: stream.path is not a root-relative path");

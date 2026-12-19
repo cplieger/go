@@ -233,6 +233,12 @@ func TestNewRefusesMissingOptions(t *testing.T) {
 		"a client floor with an empty Message": {func(_ *testing.T, c *apiCase) {
 			c.opts["floor"] = httpwire.WithClientFloor(httpwire.ClientFloor{Below: func(string) bool { return true }, Message: ""})
 		}, []string{"WithClientFloor needs both Below and Message"}},
+		"a client floor with a two-line Message": {func(_ *testing.T, c *apiCase) {
+			c.opts["floor"] = httpwire.WithClientFloor(httpwire.ClientFloor{Below: func(string) bool { return true }, Message: "Run 2.0\ninstall it"})
+		}, []string{"WithClientFloor: Message holds a line break or a control character"}},
+		"a client floor with a Message past the envelope's bound": {func(_ *testing.T, c *apiCase) {
+			c.opts["floor"] = httpwire.WithClientFloor(httpwire.ClientFloor{Below: func(string) bool { return true }, Message: strings.Repeat("x", 4097)})
+		}, []string{"WithClientFloor: Message of 4097 bytes, over 4096"}},
 		"no feed": {func(_ *testing.T, c *apiCase) { delete(c.opts, "feed") }, []string{
 			`row "jobs.list": a row with Changes needs WithFeed`,
 		}},

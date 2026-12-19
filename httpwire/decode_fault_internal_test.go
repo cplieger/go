@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpwire/jsonshape"
 )
 
 type faultLeaf struct {
@@ -102,7 +103,7 @@ func TestTheWalkReadsNumbersAsEncodingJSON(t *testing.T) {
 		if err := json.Unmarshal([]byte(body), new(faultNums)); err != nil {
 			t.Fatalf("%s: encoding/json answered %v", body, err)
 		}
-		if _, refused, _ := decodeAs(ty, []byte(body), SideRead); len(refused) != 0 {
+		if _, refused, _ := decodeAs(ty, []byte(body), jsonshape.SideRead); len(refused) != 0 {
 			t.Errorf("%s: refused %v, want none: encoding/json reads it", body, refused)
 		}
 	}
@@ -116,7 +117,7 @@ func TestTheWalkReadsNumbersAsEncodingJSON(t *testing.T) {
 // malformedPaths are the paths decodeAs refuses as malformed in body, read
 // as a t.
 func malformedPaths(t reflect.Type, body string) []string {
-	_, refused, _ := decodeAs(t, []byte(body), SideRead)
+	_, refused, _ := decodeAs(t, []byte(body), jsonshape.SideRead)
 	var paths []string
 	for _, f := range refused {
 		if f.Code == errcode.FieldMalformed {

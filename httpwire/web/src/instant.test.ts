@@ -105,12 +105,7 @@ describe("parseInstant", () => {
     ["a trailing newline", "2026-11-17T10:00:05Z\n"],
     ["a Unix time", "1794909605000"],
     ["an HTTP date", "Tue, 17 Nov 2026 10:00:05 GMT"],
-  ])("throws on %s, naming the text", (_, text) => {
-    expect(() => parseInstant(text)).toThrow(JSON.stringify(text));
-  });
-
-  it("names a long text by its start only", () => {
-    const text = "x".repeat(10_000);
-    expect(() => parseInstant(text)).toThrow(/^parseInstant: not an RFC 3339 date-time: "x{64}"…$/);
+  ])("throws on %s, naming none of the text", (_, text) => {
+    expect(() => parseInstant(text)).toThrow(/^parseInstant: not an RFC 3339 date-time$/);
   });
 });

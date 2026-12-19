@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpwire/jsonshape"
 	"github.com/cplieger/go/textsafe"
 )
 
@@ -472,14 +473,14 @@ func answersArray(t reflect.Type) bool {
 	if t == nil {
 		return false
 	}
-	t, ends := through(t, SideWrite)
+	t, ends := through(t, jsonshape.SideWrite)
 	switch {
-	case !ends || codecsOf(t).Write != CodecKind:
+	case !ends || jsonshape.CodecsOf(t).Write != jsonshape.CodecKind:
 		return false
 	case t.Kind() == reflect.Array:
 		return true
 	case t.Kind() == reflect.Slice:
-		return t.Elem().Kind() != reflect.Uint8 || codecsOf(t.Elem()).Write != CodecKind
+		return t.Elem().Kind() != reflect.Uint8 || jsonshape.CodecsOf(t.Elem()).Write != jsonshape.CodecKind
 	default:
 		return false
 	}
@@ -642,7 +643,7 @@ func (c *tableChecker) refusalCodes(ep *Endpoint, at string) {
 		}
 	}
 	if ep.Request != nil {
-		c.failEach(at+": ", typeProblems(ep.Request, SideRead, map[reflect.Type]bool{}, once))
+		c.failEach(at+": ", typeProblems(ep.Request, jsonshape.SideRead, map[reflect.Type]bool{}, once))
 	}
 }
 
@@ -778,13 +779,13 @@ func (w listWalk) parts(t reflect.Type, bound []int) bool {
 		return false
 	}
 	w[t] = true
-	if elem, ok := nullElem(t, SideWrite); ok {
+	if elem, ok := nullElem(t, jsonshape.SideWrite); ok {
 		return w.reaches(elem)
 	}
 	switch {
 	case t.Kind() == reflect.Pointer:
 		return w.reaches(t.Elem())
-	case codecsOf(t).Write != CodecKind:
+	case jsonshape.CodecsOf(t).Write != jsonshape.CodecKind:
 		return false
 	}
 	return w.inner(t, bound) || w.cases(t)
@@ -795,8 +796,8 @@ func (w listWalk) inner(t reflect.Type, bound []int) bool {
 	case reflect.Slice, reflect.Array, reflect.Map:
 		return w.reaches(t.Elem())
 	case reflect.Struct:
-		members, _ := SelectJSON(t, reflectFields)
-		return slices.ContainsFunc(members, func(m JSONMember) bool { return w.member(t, m.Path, bound) })
+		members, _ := jsonshape.Select(t, jsonshape.Fields)
+		return slices.ContainsFunc(members, func(m jsonshape.Member) bool { return w.member(t, m.Path, bound) })
 	default:
 		return false
 	}
@@ -815,8 +816,8 @@ func (w listWalk) cases(t reflect.Type) bool {
 		if ct == nil || ct.Kind() != reflect.Struct {
 			continue
 		}
-		members, _ := SelectJSON(ct, reflectFields)
-		if slices.ContainsFunc(members, func(m JSONMember) bool { return w.member(ct, m.Path, nil) }) {
+		members, _ := jsonshape.Select(ct, jsonshape.Fields)
+		if slices.ContainsFunc(members, func(m jsonshape.Member) bool { return w.member(ct, m.Path, nil) }) {
 			return true
 		}
 	}

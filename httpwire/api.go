@@ -18,6 +18,7 @@ import (
 	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/httpwire/internal/field"
+	"github.com/cplieger/go/httpwire/jsonshape"
 	"github.com/cplieger/go/sealed/v2"
 	"github.com/cplieger/go/slogx"
 )
@@ -535,7 +536,7 @@ func (a *API) wireCheck(keyed bool, next http.Handler) http.Handler {
 // type, the body to one strict JSON value, If-Match and the Idempotency-Key. It
 // answers the body bytes it read.
 func (a *API) wire(r *http.Request, ep *Endpoint) (*decoded, []byte, *Error) {
-	d, e := a.sentParts(r, ep)
+	d, e := sentParts(r, ep)
 	if e != nil {
 		return nil, nil, e
 	}
@@ -556,7 +557,7 @@ func (a *API) wire(r *http.Request, ep *Endpoint) (*decoded, []byte, *Error) {
 
 // sentParts reads the path values, the query and the declared headers as
 // sent.
-func (a *API) sentParts(r *http.Request, ep *Endpoint) (*decoded, *Error) {
+func sentParts(r *http.Request, ep *Endpoint) (*decoded, *Error) {
 	d := &decoded{}
 	wildcards, _ := pathWildcards(ep.Path)
 	for _, w := range wildcards {
@@ -570,10 +571,10 @@ func (a *API) sentParts(r *http.Request, ep *Endpoint) (*decoded, *Error) {
 		d.sent.path = append(d.sent.path, v)
 	}
 	if ep.Query != nil {
-		d.sent.query = sentQuery(r, ep.Query)
+		d.sent.query, d.sent.rawQuery = sentQuery(r, ep.Query)
 	}
 	if ep.Headers != nil {
-		d.sent.headers = a.sentHeaders(r, ep)
+		d.sent.headers = sentHeaders(r, ep)
 	}
 	return d, nil
 }
@@ -600,7 +601,7 @@ func (a *API) wireBody(r *http.Request, ep *Endpoint, d *decoded) ([]byte, *Erro
 	if len(b) == 0 {
 		return nil, &Error{Code: CodeBadBody, Message: msgEmptyBody}
 	}
-	if f := wireJSON(b, ep.Request, SideRead); f != nil {
+	if f := wireJSON(b, ep.Request, jsonshape.SideRead); f != nil {
 		return nil, &Error{Code: CodeBadBody, Message: "the body does not match this request", Fields: writable([]errcode.Field{*f})}
 	}
 	d.jsonBody = b
@@ -627,7 +628,7 @@ func (a *API) typed(r *http.Request, ep *Endpoint, d *decoded) *Error {
 		d.query = v
 	}
 	if ep.Headers != nil {
-		v, ok := a.decodeHeaders(r, ep)
+		v, ok := decodeHeaders(r, ep)
 		if !ok {
 			return &Error{Code: CodeBadHeader, Message: "the request headers do not match this request"}
 		}
@@ -981,6 +982,10 @@ func (c *newChecker) floor() {
 		c.fail("WithClientFloor is set, but the table's ClientVersion is false")
 	case f != nil && (f.Below == nil || f.Message == ""):
 		c.fail("WithClientFloor needs both Below and Message")
+	case f != nil:
+		if err := checkLine("Message", f.Message); err != nil {
+			c.fail("WithClientFloor: %v", err)
+		}
 	}
 }
 

@@ -401,7 +401,7 @@ func checkSpec(code errcode.Code, s Spec) error {
 	case s.Detail != nil && code == CodeInternalError:
 		return fmt.Errorf("httpwire: code %q carries no detail", code)
 	}
-	if err := checkLine(s.Remediation); err != nil {
+	if err := checkLine("remediation", s.Remediation); err != nil {
 		return fmt.Errorf("httpwire: code %q: %w", code, err)
 	}
 	if s.Detail != nil {
@@ -424,16 +424,18 @@ func checkDelay(code errcode.Code, s Spec) error {
 	return nil
 }
 
-func checkLine(s string) error {
+// checkLine refuses s, an envelope's what written as given, unless it is
+// one line of valid UTF-8 within the envelope's string bound.
+func checkLine(what, s string) error {
 	switch {
 	case s == "":
-		return errors.New("empty remediation")
+		return fmt.Errorf("empty %s", what)
 	case len(s) > maxEnvelopeString:
-		return fmt.Errorf("remediation of %d bytes, over %d", len(s), maxEnvelopeString)
+		return fmt.Errorf("%s of %d bytes, over %d", what, len(s), maxEnvelopeString)
 	case !utf8.ValidString(s):
-		return errors.New("remediation is not valid UTF-8")
+		return fmt.Errorf("%s is not valid UTF-8", what)
 	case strings.ContainsFunc(s, textsafe.IsUnsafeSingleLine):
-		return errors.New("remediation holds a line break or a control character")
+		return fmt.Errorf("%s holds a line break or a control character", what)
 	}
 	return nil
 }

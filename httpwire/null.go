@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"reflect"
 	"sync"
+
+	"github.com/cplieger/go/httpwire/jsonshape"
 )
 
 // Null is a T whose JSON null is a value, the shape of database/sql.Null:
@@ -56,14 +58,23 @@ var nullElems sync.Map
 
 type nullKey struct {
 	t    reflect.Type
-	side Side
+	side jsonshape.Side
+}
+
+// codecOwner is the type that declares t's preferred method on side, and
+// whether every embedding down to it is a value; nil when t has none.
+func codecOwner(t reflect.Type, side jsonshape.Side) (owner reflect.Type, value bool) {
+	if m := jsonshape.PreferredMethod(t, side); m != "" {
+		return declarer(t, string(m))
+	}
+	return nil, false
 }
 
 // nullElem is the T of t where encoding/json carries t on side as a Null:
 // t is a Null[T], or the JSON method encoding/json picks for t on side is
 // a Null's, reached through embedded values. A type with a form of its own
 // on side is none.
-func nullElem(t reflect.Type, side Side) (reflect.Type, bool) {
+func nullElem(t reflect.Type, side jsonshape.Side) (reflect.Type, bool) {
 	key := nullKey{t, side}
 	if v, ok := nullElems.Load(key); ok {
 		elem, _ := v.(reflect.Type)

@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpwire/jsonshape"
 	"github.com/cplieger/go/sealed/v2"
 )
 
@@ -49,7 +50,7 @@ func ParseIdempotencyKey(v string) (string, bool) {
 // CheckBodyAs answers the refusals the binder's typed stage finds in body
 // for a request of type t.
 func CheckBodyAs(t reflect.Type, body []byte) []errcode.Field {
-	_, refused, _ := decodeAs(t, body, SideRead)
+	_, refused, _ := decodeAs(t, body, jsonshape.SideRead)
 	return refused
 }
 
@@ -68,7 +69,7 @@ func AnswerTypeProblems(t reflect.Type) []string { return answerProblems(t, map[
 // DecodeBodyAs answers the value the binder's typed stage decodes from body
 // for a request of type t, or its refusals.
 func DecodeBodyAs(t reflect.Type, body []byte) (any, []errcode.Field) {
-	v, refused, _ := decodeAs(t, body, SideRead)
+	v, refused, _ := decodeAs(t, body, jsonshape.SideRead)
 	return v, refused
 }
 
