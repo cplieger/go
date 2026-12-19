@@ -150,11 +150,7 @@ func TestEnsurePrivateDir_AFailedParentSyncWarnsTheReach(t *testing.T) {
 		if err != nil || want == nil {
 			t.Fatalf("CheckDataDir(found 0750) = (%v, %v), want a reach", want, err)
 		}
-		orig := openSyncParent
-		t.Cleanup(func() { openSyncParent = orig })
-		openSyncParent = func(parent string) (*os.File, error) {
-			return nil, &fs.PathError{Op: "open", Path: parent, Err: syscall.EIO}
-		}
+		stubSyncFailure(t)
 		h := &captureHandler{}
 		_, err = EnsurePrivateDir(dir, WithLogger(slog.New(h)))
 		if !errors.Is(err, ErrParentNotSynced) || !errors.Is(err, syscall.EIO) {

@@ -32,18 +32,23 @@ func stubFsyncRootDir(t *testing.T, err error) {
 }
 
 // recordFsyncRootDir replaces the package fsyncRootDir seam with one that
-// records every dir it is asked to sync and then runs the original,
-// restoring it on test end. Returns a function reporting the recorded dirs
-// in call order. Callers must not use t.Parallel: package state.
-func recordFsyncRootDir(t *testing.T) func() []string {
+// records every directory it is asked to sync, as a path relative to base,
+// and then runs the original, restoring it on test end. Returns a function
+// reporting the recorded directories in call order. Callers must not use
+// t.Parallel: package state.
+func recordFsyncRootDir(t *testing.T, base string) func() []string {
 	t.Helper()
 	orig := fsyncRootDir
 	t.Cleanup(func() { fsyncRootDir = orig })
 	var mu sync.Mutex
 	var seen []string
 	fsyncRootDir = func(root *os.Root, dir string) error {
+		rel, err := filepath.Rel(base, filepath.Join(root.Name(), dir))
+		if err != nil {
+			t.Errorf("fsync outside %s: %v", base, err)
+		}
 		mu.Lock()
-		seen = append(seen, dir)
+		seen = append(seen, rel)
 		mu.Unlock()
 		return orig(root, dir)
 	}

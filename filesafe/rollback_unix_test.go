@@ -299,12 +299,11 @@ func assertSameDir(t *testing.T, path string, want os.FileInfo) {
 	}
 }
 
-// The rollback takes only a directory: an identity that is a file, as a
-// level swapped for one before its Lstat shows, leaves the entry alone.
-func TestRemoveCreatedDir_ANonDirectoryIdentityLeavesTheEntry(t *testing.T) {
+// The rollback takes only a directory: an entry that is a file now, even one
+// whose identity matches, as inode reuse can make it, is left alone.
+func TestRemoveCreated_ANonDirectoryEntryIsLeft(t *testing.T) {
 	t.Parallel()
-	root, dir := openTestRoot(t)
-	path := filepath.Join(dir, "a")
+	path := filepath.Join(t.TempDir(), "a")
 	if err := os.WriteFile(path, []byte("theirs"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -312,11 +311,39 @@ func TestRemoveCreatedDir_ANonDirectoryIdentityLeavesTheEntry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	refused := errors.New("refused")
-	if got := removeCreatedDir(root, "a", fi, refused); got != refused { //nolint:errorlint // the refusal itself, unjoined
-		t.Errorf("removeCreatedDir(file identity) = %v, want the refusal alone", got)
+	refused, removed := errors.New("refused"), false
+	got := removeCreated(func() (os.FileInfo, error) { return os.Lstat(path) },
+		func() error { removed = true; return os.Remove(path) }, fi, refused)
+	if got != refused { //nolint:errorlint // the refusal itself, unjoined
+		t.Errorf("removeCreated(file entry) = %v, want the refusal alone", got)
+	}
+	if removed {
+		t.Error("removeCreated ran the removal on a file")
 	}
 	if got, readErr := os.ReadFile(path); readErr != nil || string(got) != "theirs" {
 		t.Errorf("the file = %q, %v; want it kept", got, readErr)
+	}
+}
+
+// A rollback whose lookup fails for a reason other than absence keeps the
+// entry, since it cannot tell it is the created one, and joins the lookup's
+// errno to the refusal, so the caller sees why the directory stayed.
+func TestRemoveCreated_AFailedLookupJoinsTheRefusal(t *testing.T) {
+	t.Parallel()
+	want, err := os.Lstat(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused, removed := errors.New("refused"), false
+	got := removeCreated(func() (os.FileInfo, error) { return nil, &fs.PathError{Op: "fstatat", Path: "a", Err: syscall.EIO} },
+		func() error { removed = true; return nil }, want, refused)
+	if !errors.Is(got, refused) || !errors.Is(got, syscall.EIO) {
+		t.Errorf("removeCreated(failed lookup) = %v, want the refusal joined with EIO", got)
+	}
+	if _, ok := errors.AsType[*fs.PathError](got); ok {
+		t.Errorf("removeCreated(failed lookup) = %v, want the lookup's cause reduced", got)
+	}
+	if removed {
+		t.Error("removeCreated ran the removal after a failed lookup")
 	}
 }

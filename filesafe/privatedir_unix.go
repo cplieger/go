@@ -25,60 +25,31 @@ var openSyncParent = func(parent string) (*os.File, error) {
 	return os.OpenFile(parent, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NONBLOCK, 0)
 }
 
-// ensurePrivateDir is EnsurePrivateDir after path validation; the sequence
-// is documented there.
+// ensurePrivateDir is EnsurePrivateDir after path validation: the rooted
+// engine (ensurePrivateDirInRoot) on clean's parent, opened once as a root,
+// so the create, the verdict, a rollback and the sync go through that one
+// handle while errors name clean. "/" is judged as that root's own directory.
 func ensurePrivateDir(clean string, c *cfg) (PrivateDirResult, error) {
-	created, err := mkdirPrivate(clean)
+	parent, rel := filepath.Dir(clean), filepath.Base(clean)
+	if parent == clean {
+		rel = "."
+	}
+	root, err := os.OpenRoot(dirOpenName(parent))
 	if err != nil {
-		return PrivateDirResult{}, err
+		return PrivateDirResult{}, derivedErr(clean, "open the parent", err)
 	}
-	if created && privateDirCreatedHook != nil {
-		privateDirCreatedHook(clean)
-	}
-	f, err := openDirNoFollow(clean)
-	if err != nil {
-		return PrivateDirResult{}, racedIfCreated(clean, created, err)
-	}
-	defer func() { _ = f.Close() }()
-	res, err := privateDirVerdict(f, clean, created, c)
-	if err != nil {
-		if created && !errors.Is(err, ErrRaced) {
-			err = removeCreatedAmbient(clean, f, err)
-		}
-		return PrivateDirResult{}, err
-	}
-	// The directory stays when its parent sync fails, so its reach is warned
-	// on that failing call too.
-	warnPrivate(c.logger, "directory", res.Reach)
-	if syncErr := syncParent(clean, created); syncErr != nil {
-		return PrivateDirResult{}, syncErr
-	}
-	return res, nil
+	defer root.Close()
+	return ensurePrivateDirInRoot(root, rel, clean, c)
 }
 
-// removeCreatedAmbient is removeCreatedDir for the absolute name clean, open
-// as created, its parent opened as a root by name; a parent that no longer
-// opens leaves the directory where it is.
-func removeCreatedAmbient(clean string, created *os.File, refused error) error {
-	want, err := created.Stat()
-	if err != nil {
-		return refused
-	}
-	parent, err := os.OpenRoot(dirOpenName(filepath.Dir(clean)))
-	if err != nil {
-		return refused
-	}
-	defer parent.Close()
-	return removeCreatedDir(parent, filepath.Base(clean), want, refused)
-}
-
-// ensurePrivateDirInRoot is EnsurePrivateDirInRoot after argument validation.
-func ensurePrivateDirInRoot(root *os.Root, clean string, c *cfg) (PrivateDirResult, error) {
+// ensurePrivateDirInRoot is EnsurePrivateDirInRoot after argument validation,
+// for rel inside root with errors naming clean.
+func ensurePrivateDirInRoot(root *os.Root, rel, clean string, c *cfg) (PrivateDirResult, error) {
 	var (
 		res    PrivateDirResult
 		judged bool
 	)
-	err := judgeRootedDir(root, clean, ensureRollback, c.foundOwner(), func(f *os.File, created bool) (err error) {
+	err := judgeRootedDir(root, rel, clean, ensureRollback, c.foundOwner(), func(f *os.File, created bool) (err error) {
 		res, err = privateDirVerdict(f, clean, created, c)
 		judged = err == nil
 		return err

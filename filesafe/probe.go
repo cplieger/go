@@ -98,9 +98,10 @@ type ProbeResult struct {
 	// real write would publish. It is nil without either, and when the probe
 	// failed before ProbePhaseChmod finished.
 	Reach *Reach
-	// Dir is the directory that was probed: the cleaned argument for
-	// ProbeWritable, or root.Name() joined with the cleaned relative name for
-	// ProbeWritableInRoot (the Result.Path convention).
+	// Dir is the directory that was probed, as the caller spelled it: the
+	// cleaned argument for ProbeWritable, or root.Name() joined with the
+	// cleaned relative name for ProbeWritableInRoot (the Result.Path
+	// convention, which says how it reads after the directory moved).
 	Dir string
 	// Name is the probe file's base name once it was created, and "" when the
 	// probe never got that far or, at ProbePhaseCreate, when nothing was left.
@@ -154,14 +155,13 @@ func ProbeWritable(ctx context.Context, dir string, opts ...WriteOption) (ProbeR
 		return ProbeResult{}, fmt.Errorf("filesafe: %w", ctxErr)
 	}
 	clean := filepath.Clean(dir)
-	if mode, enforce, create := c.parentDirs(); create {
-		if _, mkErr := mkdirAllAbs(clean, mode, enforce, c); mkErr != nil {
-			return ProbeResult{Dir: clean, Phase: ProbePhaseMkdir, Err: probeErr(clean, ProbePhaseMkdir, mkErr)}, nil
-		}
-	}
-	root, err := os.OpenRoot(dirOpenName(clean))
+	root, _, err := openDir(openAbsDir, clean, c)
 	if err != nil {
-		return ProbeResult{Dir: clean, Phase: ProbePhaseCreate, Err: probeErr(clean, ProbePhaseCreate, callerPath(clean, err))}, nil
+		phase := ProbePhaseCreate
+		if _, _, create := c.parentDirs(); create {
+			phase = ProbePhaseMkdir
+		}
+		return ProbeResult{Dir: clean, Phase: phase, Err: probeErr(clean, phase, callerPath(clean, err))}, nil
 	}
 	defer root.Close()
 	res := probeInRoot(root, ".", c)
@@ -197,19 +197,22 @@ func ProbeWritableInRoot(ctx context.Context, root *os.Root, name string, opts .
 }
 
 // probeInRoot is the probe engine both entry points run: optionally create
-// the directory, create a package-shaped temp inside it, write and flush a
-// byte, then always close and always unlink. dir is relative to root.
+// the directory, open it once, create a package-shaped temp inside it, write
+// and flush a byte, then always close and always unlink, every step through
+// that one handle. dir is relative to root.
 //
 // Once the temp exists teardown runs unconditionally, so an earlier phase
 // failure never leaks a file the directory would happily remove. Only the
 // first failure is reported; a secondary teardown failure goes to Debug.
 func probeInRoot(root *os.Root, dir string, c *cfg) ProbeResult {
-	if mode, enforce, create := c.parentDirs(); create {
-		if _, mkErr := mkdirAllInRoot(root, "", dir, mode, enforce, false, c); mkErr != nil {
-			return ProbeResult{Dir: filepath.Join(root.Name(), dir), Phase: ProbePhaseMkdir, Err: mkErr}
-		}
+	parent, own, phase, err := openProbeDir(root, dir, c)
+	if err != nil {
+		return ProbeResult{Dir: filepath.Join(root.Name(), dir), Phase: phase, Err: err}
 	}
-	f, tmpName, _, leaked, err := createTempInRoot(root, dir, destName(root, dir), c)
+	if own {
+		defer parent.Close()
+	}
+	f, tmpName, _, leaked, err := createTempInRoot(parent, dir, destName(root, dir), c)
 	if err != nil {
 		res := ProbeResult{Dir: filepath.Join(root.Name(), dir), Phase: ProbePhaseCreate, Err: err}
 		if leaked != "" {
@@ -223,7 +226,7 @@ func probeInRoot(root *os.Root, dir string, c *cfg) ProbeResult {
 		Leaked: true,
 	}
 	res.probeData(f, c)
-	res.tearDown(root, f, tmpName, c)
+	res.tearDown(parent, f, tmpName, c)
 	c.warnPrivateFile(res.Reach)
 	return res
 }
@@ -252,15 +255,29 @@ func (r *ProbeResult) probeData(f *os.File, c *cfg) {
 	}
 }
 
-// tearDown closes and unlinks the probe file: records a close or remove
-// failure only when no earlier phase failed, clears Leaked once the file is
-// gone, and logs any teardown failure it isn't reporting at Debug. A remove
-// of an already-gone file is success.
-func (r *ProbeResult) tearDown(root *os.Root, f *os.File, tmpName string, c *cfg) {
+// openProbeDir is openWriteDir for the probed dir: a failure is
+// ProbePhaseMkdir's under a mkdir option, else ProbePhaseCreate's with the
+// error the temp's create would give.
+func openProbeDir(root *os.Root, dir string, c *cfg) (parent *os.Root, own bool, phase ProbePhase, err error) {
+	parent, own, _, err = openWriteDir(root, dir, c)
+	switch _, _, create := c.parentDirs(); {
+	case err == nil:
+		return parent, own, 0, nil
+	case create:
+		return nil, false, ProbePhaseMkdir, reducedOpen(err)
+	}
+	return nil, false, ProbePhaseCreate, tempErr(PhaseTempCreate, destName(root, dir), err)
+}
+
+// tearDown closes and unlinks the probe file through parent, its directory:
+// records a close or remove failure only when no earlier phase failed, clears
+// Leaked once the file is gone, and logs any teardown failure it isn't
+// reporting at Debug. A remove of an already-gone file is success.
+func (r *ProbeResult) tearDown(parent *os.Root, f *os.File, tmpName string, c *cfg) {
 	if clErr := f.Close(); clErr != nil {
 		r.recordTeardown(ProbePhaseClose, clErr, c)
 	}
-	rmErr := root.Remove(tmpName)
+	rmErr := parent.Remove(filepath.Base(tmpName))
 	if rmErr == nil || errors.Is(rmErr, fs.ErrNotExist) {
 		r.Leaked = false
 		return

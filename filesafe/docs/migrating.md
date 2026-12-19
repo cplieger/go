@@ -2,6 +2,15 @@
 
 This page lists, newest first, each change of filesafe that asks you to edit your code, and the edits. To find the steps between your pin and the new one, run `git diff filesafe/<your version>..filesafe/<new version> -- filesafe/docs/migrating.md` in a clone of cplieger/go, such as `git diff filesafe/v1.3.0-dev.1..filesafe/v1.3.0-dev.4 -- filesafe/docs/migrating.md`, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## Each step goes through the directory opened at the start
+
+A write, a `PendingFile`, a probe and `EnsurePrivateDir` now open the directory they work in once and run every later step through that handle, including the levels `WithMkdirMode` and `WithMkdirAll` create. Nothing changes for a call that meets no other writer. A few errors read differently:
+
+1. Match a regular file at an `EnsurePrivateDir` name with `errors.Is(err, filesafe.ErrNotDirectory)`, as for `EnsurePrivateDirInRoot`. It no longer also matches `syscall.ENOTDIR`, and its text no longer ends in the open's errno.
+2. Expect `EnsurePrivateDir` to fail before it creates anything when its parent cannot be read, with an error matching `fs.ErrPermission`. It used to create the directory first and fail at the parent's sync, leaving it in place.
+3. Expect a regular file where a rooted write needs its parent directory to fail as a `PhaseTempCreate` `*WriteError` naming the destination, or, under `WithMkdirMode` or `WithMkdirAll`, as the parent-directory `*NameError` naming that directory. It used to fail at the target's check with a `*NameError` naming the relative destination. `errors.Is(err, syscall.ENOTDIR)` matches either way, on every platform, and the absolute-path writes report it as before.
+4. Treat `ErrRaced` from a write or probe under `WithMkdirAll` as you do under `WithMkdirMode`: a level its own `mkdir` made was gone, not a directory, or another directory at its open, and a retry is the right response.
+
 ## Derived names no longer reach errors.As
 
 An operating-system error about a name filesafe derived from your arguments is now reduced before filesafe wraps it, to its errno or, when it holds none, to fixed text that `errors.Is` matches as it did, so `errors.As` finds no `*fs.PathError` or `*os.LinkError` naming that name. That covers the temp of a write or `PendingFile`, the probe file, a lease's lock file and its staging name, a parent, ancestor or path component filesafe split from your name, a directory entry a walk found (its `Info` included), and a descriptor filesafe opened whose name joins the root's. Only an error about the path you passed, cleaned, can keep its path error, and some keep it, such as `ReadBoundedInRoot`'s open of your name, whose cause is still the root's own refusal of a link out of it. `FailedName` and the typed errors' `Name()` still give the name ([Durability and errors](durability.md#errors)).

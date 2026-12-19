@@ -11,7 +11,7 @@ func ensurePrivateDir(clean string, _ *cfg) (PrivateDirResult, error) {
 	return PrivateDirResult{}, &NameError{name: new(clean), Class: ErrModeUnsupported, Detail: "EnsurePrivateDir"}
 }
 
-func ensurePrivateDirInRoot(_ *os.Root, clean string, _ *cfg) (PrivateDirResult, error) {
+func ensurePrivateDirInRoot(_ *os.Root, _, clean string, _ *cfg) (PrivateDirResult, error) {
 	return PrivateDirResult{}, &NameError{name: new(clean), Class: ErrModeUnsupported, Detail: "EnsurePrivateDirInRoot"}
 }
 
