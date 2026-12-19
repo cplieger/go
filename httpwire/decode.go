@@ -802,7 +802,7 @@ func (w *boundWalk) value(t reflect.Type, path string) {
 		w.text(t, kind, path)
 	case t == jsonNumberType:
 		w.number(kind, path)
-	case !kindFits(t, kind):
+	case !kindFits(t, kind, w.side):
 		w.add(path, errcode.FieldMalformed)
 		w.skip()
 	default:
@@ -820,7 +820,12 @@ func (w *boundWalk) typed(t reflect.Type, kind jsontext.Kind, path string) {
 	case reflect.Float32, reflect.Float64:
 		w.float(t, path)
 	case reflect.Slice, reflect.Array:
-		w.list(t, path)
+		if kind == '"' {
+			// kindFits admits a string only for a byte slice (isBytes).
+			w.bytes(path)
+		} else {
+			w.list(t, path)
+		}
 	case reflect.Map:
 		w.mapMembers(t, path)
 	case reflect.Struct:
@@ -830,9 +835,9 @@ func (w *boundWalk) typed(t reflect.Type, kind jsontext.Kind, path string) {
 	}
 }
 
-// kindFits reports whether a JSON value of kind is one t reads, as a union
-// case's json.RawMessage member need not be.
-func kindFits(t reflect.Type, kind jsontext.Kind) bool {
+// kindFits reports whether a JSON value of kind is one t carries on side,
+// as a union case's json.RawMessage member need not be.
+func kindFits(t reflect.Type, kind jsontext.Kind, side jsonshape.Side) bool {
 	switch t.Kind() {
 	case reflect.String:
 		return kind == '"'
@@ -844,7 +849,7 @@ func kindFits(t reflect.Type, kind jsontext.Kind) bool {
 		reflect.Uint32, reflect.Uint64, reflect.Uintptr:
 		return kind == '0'
 	case reflect.Slice:
-		if t.Elem().Kind() == reflect.Uint8 {
+		if isBytes(t, side) {
 			return kind == '"'
 		}
 		return kind == '['
@@ -993,14 +998,10 @@ func kindBounds(t reflect.Type) (lo, hi *big.Int) {
 	return big.NewInt(-1 << (t.Bits() - 1)), big.NewInt(1<<(t.Bits()-1) - 1)
 }
 
-// list walks an array's items, its Count refusal ahead of theirs: a byte
-// slice's base64 text, and on jsonshape.SideWrite an array's every item, which
+// list walks a JSON array's items, its Count refusal ahead of theirs, and
+// on jsonshape.SideWrite holds an array type to its exact length, which
 // encoding/json writes.
 func (w *boundWalk) list(t reflect.Type, path string) {
-	if t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.Uint8 {
-		w.bytes(path)
-		return
-	}
 	w.read()
 	start, n := len(w.fields), 0
 	set := isSet(t)
@@ -1381,9 +1382,10 @@ func (w *boundWalk) number(kind jsontext.Kind, path string) {
 // as it does on the other: an exported field of t or of a struct it flattens
 // with no json name and the embed option on a type that is no struct, which
 // the default Go 1.27 build carries as the struct's unknown members (a map or
-// a jsontext.Value) or refuses, and on jsonshape.SideRead a member that is a
-// tagged embedded pointer to an unexported struct, which decoding cannot
-// allocate. A type with its own form on side is left to its method.
+// a jsontext.Value) or refuses, and on jsonshape.SideRead a member that is,
+// or is promoted through, an embedded pointer under an unexported name,
+// which decoding cannot allocate. A type with its own form on side is left
+// to its method.
 func decodeProblem(t reflect.Type, side jsonshape.Side) string {
 	if t.Kind() != reflect.Struct || jsonshape.CodecsOf(t).On(side) != jsonshape.CodecKind {
 		return ""
@@ -1403,9 +1405,27 @@ func decodeProblem(t reflect.Type, side jsonshape.Side) string {
 		return problem
 	}
 	for _, m := range members {
-		if f := t.FieldByIndex(m.Path); f.Anonymous && !f.IsExported() && f.Type.Kind() == reflect.Pointer {
-			return fmt.Sprintf("type %s has member %q, the embedded pointer to unexported %s, which encoding/json cannot allocate to decode into; export the type or embed it by value", t, m.Name, f.Type.Elem())
+		if p := unexportedPointerProblem(t, m); p != "" {
+			return p
 		}
+	}
+	return ""
+}
+
+// unexportedPointerProblem refuses struct t's member m when it is, or is
+// promoted through, an embedded pointer under an unexported name, which
+// encoding/json cannot allocate to decode into.
+func unexportedPointerProblem(t reflect.Type, m jsonshape.Member) string {
+	for n := range m.Path {
+		f := t.FieldByIndex(m.Path[:n+1])
+		if !f.Anonymous || f.IsExported() || f.Type.Kind() != reflect.Pointer {
+			continue
+		}
+		how := "is"
+		if n < len(m.Path)-1 {
+			how = "is promoted through"
+		}
+		return fmt.Sprintf("type %s has member %q, which %s the embedded pointer %s to %s under an unexported name, which encoding/json cannot allocate to decode into; embed it under an exported type name, or by value", t, m.Name, how, f.Name, f.Type.Elem())
 	}
 	return ""
 }

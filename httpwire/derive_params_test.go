@@ -135,30 +135,30 @@ func TestDeriveRefusesParamsAndQueryFields(t *testing.T) {
 		}), []string{`row "jobs.start": type httpwire_test.badRefusal answers Refusal "Not-A-Code", which is not in the code grammar`}},
 		"a Refusal on a pointer receiver": {params(reflect.TypeFor[struct {
 			ID ptrRefusal `json:"id"`
-		}]()), []string{`row "job.get": type httpwire_test.ptrRefusal has Refusal only through a pointer`}},
+		}]()), []string{`row "job.get": type httpwire_test.ptrRefusal has Refusal on its pointer receiver, which the binder never reads`}},
 		"a Refusal through an embedded pointer": {edit("jobs.start", func(ep *httpwire.Endpoint) {
 			ep.Request = reflect.TypeFor[struct {
 				Code promotedRefusal `json:"code"`
 			}]()
-		}), []string{`row "jobs.start": type httpwire_test.promotedRefusal has Refusal only through a pointer`}},
+		}), []string{`row "jobs.start": type httpwire_test.promotedRefusal has Refusal through an embedded pointer or interface, which the binder never reads`}},
 		"a Refusal through a pointer embedded two levels down": {edit("jobs.start", func(ep *httpwire.Endpoint) {
 			ep.Request = reflect.TypeFor[struct {
 				Code deepRefusal `json:"code"`
 			}]()
-		}), []string{`row "jobs.start": type httpwire_test.deepRefusal has Refusal only through a pointer`}},
+		}), []string{`row "jobs.start": type httpwire_test.deepRefusal has Refusal through an embedded pointer or interface, which the binder never reads`}},
 		// A Refusal reached only through an embedded pointer or interface
 		// is refused even when calling it on the zero value would not
-		// panic: Derive decides from the type (go-runtime-owner 9568).
+		// panic: Derive decides from the type.
 		"a pointer-receiver Refusal through an embedded pointer": {edit("jobs.start", func(ep *httpwire.Endpoint) {
 			ep.Request = reflect.TypeFor[struct {
 				Code ptrPromotedRefusal `json:"code"`
 			}]()
-		}), []string{`row "jobs.start": type httpwire_test.ptrPromotedRefusal has Refusal only through a pointer`}},
+		}), []string{`row "jobs.start": type httpwire_test.ptrPromotedRefusal has Refusal through an embedded pointer or interface, which the binder never reads`}},
 		"a Refusal through an embedded interface": {edit("jobs.start", func(ep *httpwire.Endpoint) {
 			ep.Request = reflect.TypeFor[struct {
 				Code ifaceRefusal `json:"code"`
 			}]()
-		}), []string{`row "jobs.start": type httpwire_test.ifaceRefusal has Refusal only through a pointer`}},
+		}), []string{`row "jobs.start": type httpwire_test.ifaceRefusal has Refusal through an embedded pointer or interface, which the binder never reads`}},
 		"a Cursor outside Page": {query(reflect.TypeFor[struct {
 			After httpwire.Cursor `json:"after"`
 		}]()), []string{`row "job.get": Query field "after" is an httpwire.Cursor, which only an embedded httpwire.Page carries`}},

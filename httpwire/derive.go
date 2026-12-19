@@ -67,7 +67,7 @@ func derive(t *Table, guardCodes func(Access) []errcode.Code) (*Table, []error) 
 	if d.MaxBody == 0 {
 		d.MaxBody = defaultMaxBody
 	}
-	c := &tableChecker{t: d, guard: guardCodes, owners: map[*Owner]bool{}}
+	c := &tableChecker{t: d, guard: guardCodes, owners: map[*Owner]bool{}, eventAdapters: map[eventAt]string{}}
 	c.table()
 	c.adapters()
 	c.needsGuard()
@@ -280,7 +280,16 @@ type tableChecker struct {
 	kinds  map[string]bool
 	// offered are the table's scheme names.
 	offered map[string]bool
-	errs    []error
+	// eventAdapters names the adapter each folded event came from
+	// (foldEvents).
+	eventAdapters map[eventAt]string
+	errs          []error
+}
+
+// eventAt is the event at index i of row ep's Events.
+type eventAt struct {
+	ep *Endpoint
+	i  int
 }
 
 func (c *tableChecker) fail(format string, args ...any) {
@@ -480,7 +489,7 @@ func answersArray(t reflect.Type) bool {
 	case t.Kind() == reflect.Array:
 		return true
 	case t.Kind() == reflect.Slice:
-		return t.Elem().Kind() != reflect.Uint8 || jsonshape.CodecsOf(t.Elem()).Write != jsonshape.CodecKind
+		return !isBytes(t, jsonshape.SideWrite)
 	default:
 		return false
 	}
@@ -1113,13 +1122,23 @@ func (c *tableChecker) changes(ep *Endpoint, at string) {
 	}
 }
 
+// events holds a Stream row's events, the adapters' folded in before rows
+// are checked (foldEvents): each named once in the code grammar, with a
+// Data type every check of an answer's type holds (answerProblems), since
+// a client reads it as it reads an answer, and Readers an Access would
+// admit, with no Schemes of their own.
 func (c *tableChecker) events(ep *Endpoint, at string) {
 	if len(ep.Events) > 0 && ep.Kind != Stream {
 		c.fail("%s: only a Stream row declares Events", at)
 	}
 	seen := map[string]bool{}
-	for _, e := range ep.Events {
+	answers := map[reflect.Type]bool{}
+	for i := range ep.Events {
+		e := &ep.Events[i]
 		ev := fmt.Sprintf("%s: event %q", at, e.Name)
+		if a, ok := c.eventAdapters[eventAt{ep, i}]; ok {
+			ev += fmt.Sprintf(" (adapter %q)", a)
+		}
 		switch {
 		case !isCode(e.Name):
 			c.fail("%s: the name is not in the code grammar", ev)
@@ -1127,16 +1146,24 @@ func (c *tableChecker) events(ep *Endpoint, at string) {
 			c.fail("%s: declared twice", ev)
 		}
 		seen[e.Name] = true
-		if e.Data == nil || e.Data == noneType {
-			c.fail("%s: no Data type", ev)
-		}
-		if len(e.Readers.Schemes) > 0 {
-			c.fail("%s: Readers: Schemes are set only on a row's Access, which admits the stream", ev)
-		}
-		if !reflect.ValueOf(e.Readers).IsZero() {
-			for _, p := range accessProblems(e.Readers) {
-				c.fail("%s: Readers: %s", ev, p)
-			}
+		c.event(e, ev, answers)
+	}
+}
+
+// event holds e's Data and Readers, ev naming it; answers holds the types
+// the row's events reached already.
+func (c *tableChecker) event(e *Event, ev string, answers map[reflect.Type]bool) {
+	if e.Data == nil || e.Data == noneType {
+		c.fail("%s: no Data type", ev)
+	} else {
+		c.failEach(ev+": ", answerProblems(e.Data, answers))
+	}
+	if len(e.Readers.Schemes) > 0 {
+		c.fail("%s: Readers: Schemes are set only on a row's Access, which admits the stream", ev)
+	}
+	if !reflect.ValueOf(e.Readers).IsZero() {
+		for _, p := range accessProblems(e.Readers) {
+			c.fail("%s: Readers: %s", ev, p)
 		}
 	}
 }

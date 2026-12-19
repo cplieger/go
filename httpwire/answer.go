@@ -53,8 +53,8 @@ func (a *API) writeAnswer(w http.ResponseWriter, r *http.Request, ep *Endpoint, 
 			return
 		}
 	}
-	var buf bytes.Buffer
-	if err := jsonv2.MarshalWrite(&buf, body, answerOptions); err != nil {
+	buf, err := encodeAnswer(body)
+	if err != nil {
 		a.log().ErrorContext(r.Context(), "httpwire: a handler's answer does not encode as JSON", "row", ep.Name, "code", CodeInternalError, "error_type", errType(err))
 		a.table.Catalog.WriteError(w, r, &Error{Code: CodeInternalError})
 		return
@@ -64,6 +64,14 @@ func (a *API) writeAnswer(w http.ResponseWriter, r *http.Request, ep *Endpoint, 
 		fieldValue{headerLocation, rep.location}, fieldValue{headerETag, rep.etag})
 	w.WriteHeader(code)
 	_, _ = w.Write(buf.Bytes())
+}
+
+// encodeAnswer encodes a JSON row's answer body as encoding/json does, each
+// set sorted (answerOptions).
+func encodeAnswer(body any) (*bytes.Buffer, error) {
+	var buf bytes.Buffer
+	err := jsonv2.MarshalWrite(&buf, body, answerOptions)
+	return &buf, err
 }
 
 // headerProblem says which of rep's Location and ETag breaks Status's

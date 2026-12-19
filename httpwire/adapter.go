@@ -375,6 +375,9 @@ func (ac *adapterChecker) foldEvents() {
 		switch a := u.Adapter; {
 		case a == nil || len(a.Events) == 0:
 		case feed != nil:
+			for i := range a.Events {
+				ac.eventAdapters[eventAt{feed, len(feed.Events) + i}] = a.Name
+			}
 			feed.Events = append(feed.Events, a.Events...)
 		case len(streams) > 1:
 			ac.fail("adapter %q declares Events, and the table has several Stream rows and no Feed row to send them", a.Name)
