@@ -40,7 +40,7 @@ func newArbRegistry() *testRegistry {
 		wiregen.TypeRef[edges.MapVal](),
 		wiregen.TypeRef[unions.Holder](),
 	}
-	r.Enums = []wiregen.EnumRef{wiregen.StringEnum[basic.Status](), wiregen.StringEnum[basic.Priority](), wiregen.TextEnum[unions.Kind]()}
+	r.Enums = []wiregen.EnumRef{wiregen.StringEnum[basic.Status](), wiregen.StringEnum[basic.Priority](), wiregen.StringEnum[unions.Kind]()}
 	r.Unions = []wiregen.Union{timingUnion(), shapeUnion()}
 	return r
 }

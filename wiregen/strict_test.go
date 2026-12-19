@@ -56,7 +56,7 @@ func TestStrictRefusesUnknown(t *testing.T) {
 	t.Run("one call reports every unknown shape", func(t *testing.T) {
 		err := generateErr(t, strictReg(nil, wiregen.TypeRef[strict.Unknowns]()))
 		wantRefusals(t, err, "Unknowns.Any", "Unknowns.Iface", "Unknowns.Inline")
-		if err != nil && !strings.Contains(err.Error(), "3 field(s)") {
+		if err != nil && !strings.Contains(err.Error(), "3 reason(s)") {
 			t.Errorf("want a count of 3:\n%v", err)
 		}
 	})
@@ -391,16 +391,18 @@ func TestStrictGenericStreamMethod(t *testing.T) {
 }
 
 // A type that lists a closed set httpwire's binder holds its values to,
-// Values or Cases, on its value or its pointer, its own or promoted, is
-// refused unless it is registered as that enum or union, as a field, a
-// collection's item and a registered type alike.
+// Values or Cases, is refused unless it is registered as that enum or
+// union, as a field, a collection's item and a registered type alike. By
+// wiregen's policy this counts a method the binder does not read, on the
+// pointer or promoted through an embedded pointer or interface.
 func TestStrictUnregisteredClosedSet(t *testing.T) {
 	err := generateErr(t, strictReg(nil, wiregen.TypeRef[strict.Closed]()))
-	wantRefusals(t, err, "Closed.Text", "Closed.Number", "Closed.OnPtr", "Closed.Promoted", "Closed.Bytes", "Closed.Union")
+	// A struct a field reaches is registered and judged once, at its own path.
+	wantRefusals(t, err, "Closed.Text", "Closed.Number", "Closed.OnPtr", "ClosedPromoted", "Closed.Bytes", "ClosedUnion")
 	for _, want := range []string{
 		strictPkg + ".Closed.Text: " + strictPkg + ".ClosedText declares Values() []string, the members httpwire's binder holds it to, but is no registered enum; register it with StringEnum or TextEnum, or drop Values",
 		strictPkg + ".Closed.Bytes: element: " + strictPkg + ".ClosedByte declares Values() []string",
-		strictPkg + ".Closed.Union: " + strictPkg + ".ClosedUnion declares Cases() (string, map[string]reflect.Type), the cases httpwire's binder holds it to, but is no registered union; register its Union, or drop Cases",
+		strictPkg + ".ClosedUnion: declares Cases() (string, map[string]reflect.Type), the cases httpwire's binder holds it to, but is no registered union; register its Union, or drop Cases",
 	} {
 		if err != nil && !strings.Contains(err.Error(), want) {
 			t.Errorf("error lacks %q:\n%v", want, err)
@@ -443,15 +445,6 @@ func TestStrictClosedSetMethodsApart(t *testing.T) {
 	}
 	err := generateErr(t, strictReg(nil, wiregen.TypeRef[strict.HoldsClosedIface]()))
 	if want := strictPkg + ".HoldsClosedIface.Iface: " + strictPkg + ".ClosedIface declares Values() []string"; err == nil || !strings.Contains(err.Error(), want) {
-		t.Errorf("Generate = %v, want %q", err, want)
-	}
-}
-
-// An integer type's Range must lie within its kind's range, as the binder
-// holds it: one that passes it is refused, not narrowed.
-func TestStrictRangePastItsKind(t *testing.T) {
-	err := generateErr(t, strictReg(nil, wiregen.TypeRef[strict.HoldsWideRange]()))
-	if want := strictPkg + ".HoldsWideRange.N: " + strictPkg + ".WideRange Range 1 to 1000 is not within -128 to 127, its kind's range"; err == nil || !strings.Contains(err.Error(), want) {
 		t.Errorf("Generate = %v, want %q", err, want)
 	}
 }

@@ -581,12 +581,10 @@ func scalarFields(e *endpoint, role string, wt Type, engine *astEngine) ([]argFi
 // time.Time, which a URL argument carries as its text.
 func urlScalar(f *fieldInfo) bool {
 	switch f.Kind {
-	case kindSlice, kindMap, kindStruct, kindRaw, kindBytes, kindRefused:
-		return false
 	case kindString, kindNumber, kindInt, kindUint, kindBool, kindQuoted, kindTime, kindEnum:
 		return true
 	}
-	return true
+	return false
 }
 
 // --- client generation ---

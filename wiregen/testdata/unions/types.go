@@ -3,32 +3,19 @@ package unions
 
 import (
 	"encoding/json"
-	"errors"
 	"reflect"
 )
 
-// Kind names a Timing's shape.
-type Kind uint8
+// Kind names a Timing's shape: a string enum, since httpwire's binder reads
+// a union's tag by its Go string kind.
+type Kind string
 
-// The Timing kinds; the zero is no kind.
+// The Timing kinds.
 const (
-	KindIdentity Kind = iota + 1
-	KindShift
-	KindLinear
+	KindIdentity Kind = "identity"
+	KindShift    Kind = "shift"
+	KindLinear   Kind = "linear"
 )
-
-// MarshalText names a kind on the wire.
-func (k Kind) MarshalText() ([]byte, error) {
-	switch k {
-	case KindIdentity:
-		return []byte("identity"), nil
-	case KindShift:
-		return []byte("shift"), nil
-	case KindLinear:
-		return []byte("linear"), nil
-	}
-	return nil, errors.New("unknown kind")
-}
 
 // Timing is a union tagged by an enum.
 type Timing struct {
@@ -204,7 +191,9 @@ type Parcel struct {
 type Labels map[string]string
 
 // Values lists Kind's members.
-func (Kind) Values() []string { return []string{"identity", "shift", "linear"} }
+func (Kind) Values() []string {
+	return []string{string(KindIdentity), string(KindShift), string(KindLinear)}
+}
 
 // OmitEmptyPayload has a payload omitempty drops only when it is no bytes.
 type OmitEmptyPayload struct {

@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/httpwire/jsonshape"
@@ -30,6 +31,9 @@ type typeInfo struct {
 	// map[K]V as an inline map field, its Elem the plan of V. Such a type has
 	// no Fields; a field of type X references it by name (fieldInfo.mapRef).
 	Map *fieldInfo
+	// decl is the declared type, whose closed sets and bounds typeRules
+	// judges.
+	decl types.Type
 	// Type is the registered type ti plans, and Name its TS name.
 	Type   Type
 	Name   string
@@ -60,8 +64,10 @@ type fieldInfo struct {
 	// Quoted is the field as planned without its ,string option: the scalar
 	// a path or query value carries, since the binder parses it unquoted.
 	Quoted *fieldInfo
-	// Refusals are why this field cannot cross the wire; Generate fails
-	// listing every one.
+	// Refusals are why this field cannot cross the wire. Generate's error
+	// lists those of a registered type's fields and map, an element's and a
+	// map value's through inheritRefusals; a copy's (a union case's, a typed
+	// payload's, Quoted) are never read.
 	Refusals []string
 	WireName string
 	GoName   string // the Go selector a refusal's path names, through embeds
@@ -101,7 +107,7 @@ type fieldInfo struct {
 type wireKind uint8
 
 const (
-	kindRefused wireKind = iota // no checked shape; Refusals say why
+	kindNone wireKind = iota // no wire shape a client can hold; Refusals say why
 	kindString
 	kindNumber // a float, or json.Number
 	kindInt
@@ -117,10 +123,9 @@ const (
 	kindMap
 )
 
-// refuse marks fi as unable to cross the wire for reason.
+// refuse records why fi cannot cross the wire. fi keeps the shape it was
+// planned as, which every later check reads.
 func (fi *fieldInfo) refuse(reason string) {
-	fi.Kind = kindRefused
-	fi.TSType = tsUnknown
 	fi.Refusals = append(fi.Refusals, reason)
 }
 
@@ -140,7 +145,9 @@ type astEngine struct {
 	// uintptr are 32 or 64 bits by GOARCH.
 	sizes types.Sizes
 	// types are every registered and reached type, sorted by TS name.
-	types    []*typeInfo
+	types []*typeInfo
+	// unions are the registered unions resolveUnions installed, in order.
+	unions   []*Union
 	refusals []string
 }
 
@@ -189,26 +196,21 @@ func newASTEngine(ctx context.Context, g *generator) (*astEngine, error) {
 	if err := e.resolvePending(); err != nil {
 		return nil, err
 	}
-	if err := e.resolveUnions(); err != nil {
-		return nil, err
-	}
-	if err := e.resolvePending(); err != nil {
-		return nil, err
-	}
-	if err := e.rankEnds(); err != nil {
-		return nil, err
-	}
-	if err := e.checkUnionQuoting(); err != nil {
-		return nil, err
-	}
-	if err := e.checkURLArguments(); err != nil {
-		return nil, err
-	}
+	// A union that does not fit its type is reported beside every other
+	// reason and left uninstalled, so the passes after it read only the
+	// installed ones.
+	unionsErr := e.resolveUnions()
+	used := e.usedDirections()
+	errs := []error{unionsErr, e.checkUnionQuoting(used), e.rankEnds(), e.checkURLArguments()}
+	e.typeRules(used)
 	e.refuseUndecodable()
 	if len(e.refusals) > 0 {
 		slices.Sort(e.refusals)
-		return nil, fmt.Errorf("wiregen: %d field(s) cannot cross the wire with a checked shape:\n  %s",
-			len(e.refusals), strings.Join(e.refusals, "\n  "))
+		errs = append(errs, fmt.Errorf("wiregen: %d reason(s) a field or type cannot cross the wire with a checked shape:\n  %s",
+			len(e.refusals), strings.Join(e.refusals, "\n  ")))
+	}
+	if err := errors.Join(errs...); err != nil {
+		return nil, err
 	}
 
 	// Sort by TS name for deterministic output, and by Go name among two
@@ -642,8 +644,32 @@ func (e *astEngine) enumMembers(ref EnumRef) (values, consts []string, err error
 	if values, err = enumValues(ref.Type); err != nil {
 		return nil, nil, err
 	}
+	if why := e.enumRules(t, values); len(why) > 0 {
+		return nil, nil, errors.New(strings.Join(why, "; "))
+	}
 	consts, err = memberNames(ref, typedConsts(pkg, t), values)
 	return values, consts, err
+}
+
+// enumRules says why enum type t, whose members values lists, declares a
+// rule its text does not take, or lists a member its Bytes refuses or that
+// is no UTF-8 text, as httpwire's binder holds an answer's text. Each member
+// is named by its position, never its value.
+func (e *astEngine) enumRules(t types.Type, values []string) []string {
+	n, ok := types.Unalias(t).(*types.Named)
+	if !ok {
+		return nil
+	}
+	b, why := e.declaredBounds(n, crossText)
+	for i, v := range values {
+		switch {
+		case !utf8.ValidString(v):
+			why = append(why, fmt.Sprintf("has Values listing a member at position %d that is no UTF-8 text", i))
+		case b != nil && b.maxBytes > 0 && (len(v) < b.minBytes || len(v) > b.maxBytes):
+			why = append(why, fmt.Sprintf("has Values listing a member at position %d of %d bytes, outside its Bytes %d to %d", i, len(v), b.minBytes, b.maxBytes))
+		}
+	}
+	return why
 }
 
 // enumType is the type wt names in pkg: a declared type, or an
@@ -842,11 +868,8 @@ func (e *astEngine) resolveType(wt Type, allPkgs map[string]*packages.Package) (
 		return nil, err
 	}
 
-	ti := &typeInfo{Type: wt, Name: e.gen.names[wt]}
+	ti := &typeInfo{Type: wt, Name: e.gen.names[wt], decl: t}
 	full := goName(wt)
-	if why := e.closedSetRefusal(t, wt.named()); why != "" {
-		e.refusals = append(e.refusals, full+": "+why)
-	}
 
 	ti.Doc = commentToJSDoc(typeDoc(pkg, declaredName(wt)))
 	c := jsonCodecs(t)
@@ -874,6 +897,28 @@ func (e *astEngine) resolveType(wt Type, allPkgs map[string]*packages.Package) (
 	}
 
 	return ti, nil
+}
+
+// typeRules refuses, for each registered type that crosses as JSON in a
+// direction of used, a closed set it is not registered for, and each bound
+// (Range, Bytes, Count, Set) it declares when encoding/json writes it by its
+// kind: a struct or a map crosses as an object, which takes none. A type
+// that is only an endpoint's Params or Query crosses as URL text, whose
+// fields alone the binder reads.
+func (e *astEngine) typeRules(used map[Type]map[direction]bool) {
+	for _, ti := range e.types {
+		if len(used[ti.Type]) == 0 {
+			continue
+		}
+		why := e.closedSetRefusals(ti.decl, ti.Type.named())
+		if n, ok := ti.decl.(*types.Named); ok && jsonCodecs(n).Write == jsonshape.CodecKind {
+			_, w := e.declaredBounds(n, crossOther)
+			why = append(why, w...)
+		}
+		for _, w := range why {
+			e.refusals = append(e.refusals, goName(ti.Type)+": "+w)
+		}
+	}
 }
 
 // roleShape is what a type named by role must be: a struct for URL
@@ -919,14 +964,12 @@ func (e *astEngine) checkURLArguments() error {
 
 // resolveMapTypeInfo plans a named map type as an inline field of its
 // underlying map would be planned, its Elem the plan of the value, and lists
-// its refusals; a bound it declares is refused, as none applies to a map.
+// its refusals; typeRules judges the rules the type declares.
 func (e *astEngine) resolveMapTypeInfo(ti *typeInfo, named *types.Named, full string) {
 	fi := fieldInfo{}
 	e.resolveInto(named.Underlying(), &fi, byValue)
-	e.applyBounds(named, full, &fi)
 	for _, why := range fi.Refusals {
-		// applyBounds names the type in its own refusals; name it once.
-		e.refusals = append(e.refusals, full+": "+strings.TrimPrefix(why, full+" "))
+		e.refusals = append(e.refusals, full+": "+why)
 	}
 	ti.Map = &fi
 }
@@ -967,9 +1010,6 @@ func (e *astEngine) resolveMember(st *types.Struct, m jsonshape.Member, pkg *pac
 	f := st.Field(leaf)
 	fi := e.resolveNamedField(f, m, st.Tag(leaf), pkg, allPkgs)
 	fi.ViaEmbedPtr = m.ViaPointer
-	if p, ok := types.Unalias(f.Type()).(*types.Pointer); ok && f.Anonymous() && !f.Exported() {
-		fi.InRefusals = append(fi.InRefusals, "is the embedded pointer to unexported "+p.Elem().String()+", which encoding/json cannot allocate to decode into; export the type or embed it by value")
-	}
 	for _, em := range slices.Backward(embeds) {
 		_, viaPtr := types.Unalias(em.f.Type()).(*types.Pointer)
 		_, tagged := reflect.StructTag(em.tag).Lookup("wiregen")
@@ -1150,17 +1190,19 @@ func (e *astEngine) applyConst(tag string, fi *fieldInfo) {
 // quote plans fi under the ,string option, which encoding/json applies to
 // the scalar it resolved to: the value crosses as the text of its JSON
 // encoding, held to that encoding's grammar. A signed integer keeps its
-// Range, which the binder checks on the number the text carries.
+// Range, which the binder checks on the number the text carries; any other
+// bound is refused, and the field is still planned quoted.
 func (fi *fieldInfo) quote() {
-	switch {
-	case fi.Bounds != nil && (fi.Kind != kindInt || !fi.Bounds.hasRange):
-		fi.refuse("is bounded, and a ,string field crosses as text its bounds do not describe")
-	case fi.Kind != kindRefused:
-		plain := *fi
-		fi.Quoted = &plain
-		fi.Bounds = &bounds{pattern: quotedPatterns[fi.Kind], decimal: plain.decimalRange()}
-		fi.Kind, fi.TSType = kindQuoted, tsString
+	if fi.Kind == kindNone {
+		return
 	}
+	if fi.Bounds != nil && (fi.Kind != kindInt || !fi.Bounds.hasRange) {
+		fi.refuse("is bounded, and a ,string field crosses as text its bounds do not describe")
+	}
+	plain := *fi
+	fi.Quoted = &plain
+	fi.Bounds = &bounds{pattern: quotedPatterns[fi.Kind], decimal: plain.decimalRange()}
+	fi.Kind, fi.TSType = kindQuoted, tsString
 }
 
 // decimalRange is integer fi's checked range as decimal text, a 64-bit
@@ -1223,7 +1265,7 @@ func (e *astEngine) resolveFieldType(t types.Type, at place) fieldInfo {
 func (e *astEngine) resolveBasic(ut *types.Basic, fi *fieldInfo) {
 	fi.Kind, fi.TSType = basicKind(ut)
 	switch fi.Kind {
-	case kindRefused:
+	case kindNone:
 		fi.refuse("a " + ut.Name() + " has no JSON encoding")
 	case kindInt, kindUint:
 		fi.IntRange = e.integerRange(ut.Kind())
@@ -1280,17 +1322,28 @@ func (e *astEngine) resolveNamedType(ut *types.Named, fi *fieldInfo, at place) {
 
 	if declaresPattern(ut) {
 		fi.refuse(fullName + " " + patternRefusal)
-		return
 	}
 	if stdlibWireType(pkgPath, name, fi) {
 		return
 	}
-	// A registered type's own resolution refuses it once (resolveType).
-	if why := e.closedSetRefusal(ut, ref); why != "" && !registered {
-		fi.refuse(fullName + " " + why)
+	c := jsonCodecs(ut)
+	unplanned := false
+	if !registered && c.Write == jsonshape.CodecKind && structOrMap(ut) {
+		why := e.registerReached(ut)
+		if unplanned = why != ""; unplanned {
+			fi.refuse(why)
+		}
+		ref, key, fullName, registered = e.gen.namedRef(ut)
+	}
+	// A registered type is judged once, at its own path (typeRules).
+	if !registered {
+		for _, why := range e.closedSetRefusals(ut, ref) {
+			fi.refuse(fullName + " " + why)
+		}
+	}
+	if unplanned {
 		return
 	}
-	c := jsonCodecs(ut)
 	if _, ok := e.gen.enums[ref]; ok {
 		fi.Kind, fi.TSType, fi.Ref, fi.RefName = kindEnum, key, ref, key
 		fi.needDecoder(ut, c)
@@ -1300,13 +1353,6 @@ func (e *astEngine) resolveNamedType(ut *types.Named, fi *fieldInfo, at place) {
 	if _, ok := ut.Underlying().(*types.Interface); ok {
 		fi.refuse("interface " + fullName + " has no checked shape; use json.RawMessage")
 		return
-	}
-	if !registered && c.Write == jsonshape.CodecKind && structOrMap(ut) {
-		if why := e.registerReached(ut); why != "" {
-			fi.refuse(why)
-			return
-		}
-		ref, key, fullName, registered = e.gen.namedRef(ut)
 	}
 	if registered {
 		referenceRegistered(ut, ref, key, fullName, c.Write, fi)
@@ -1350,19 +1396,24 @@ func writerRefusal(t *types.Named, c jsonshape.Codecs, at place) string {
 
 var httpwirePath = reflect.TypeFor[httpwire.Envelope]().PkgPath()
 
-// closedSetRefusal says why the generator refuses t, registered as ref,
-// read after its name: t declares a closed set httpwire's binder holds its
-// values to (closedSets) and is not registered as that enum or union, so
-// the client would carry it as a plain value; "" otherwise.
-func (e *astEngine) closedSetRefusal(t types.Type, ref Type) string {
+// valuesUnregistered is why the generator refuses a type declaring Values
+// that is no registered enum, whose members the client would not know.
+const valuesUnregistered = "declares Values() []string, the members httpwire's binder holds it to, but is no registered enum; register it with StringEnum or TextEnum, or drop Values"
+
+// closedSetRefusals are why the generator refuses t, registered as ref,
+// each read after its name: t declares a closed set httpwire's binder holds
+// its values to (closedSets) and is not registered as that enum or union,
+// so the client would carry it as a plain value.
+func (e *astEngine) closedSetRefusals(t types.Type, ref Type) []string {
 	values, cases := closedSets(t)
+	var why []string
 	if _, ok := e.gen.enums[ref]; values && !ok {
-		return "declares Values() []string, the members httpwire's binder holds it to, but is no registered enum; register it with StringEnum or TextEnum, or drop Values"
+		why = append(why, valuesUnregistered)
 	}
 	if cases && !e.isUnion(ref) {
-		return "declares Cases() (string, map[string]reflect.Type), the cases httpwire's binder holds it to, but is no registered union; register its Union, or drop Cases"
+		why = append(why, "declares Cases() (string, map[string]reflect.Type), the cases httpwire's binder holds it to, but is no registered union; register its Union, or drop Cases")
 	}
-	return ""
+	return why
 }
 
 // isUnion reports whether ref is a registered Union's type.
@@ -1373,7 +1424,10 @@ func (e *astEngine) isUnion(ref Type) bool {
 // closedSets reports whether t's value or pointer, or an interface t
 // itself, has each closed-set method, its own or promoted, with the
 // signature the binder reads: Values() []string and Cases() (string,
-// map[string]reflect.Type).
+// map[string]reflect.Type). It counts a method the binder does not read, on
+// the pointer receiver or promoted through an embedded pointer or
+// interface: wiregen's policy refuses such a type rather than carry a
+// declared closed set as a plain value.
 func closedSets(t types.Type) (values, cases bool) {
 	ms := types.NewMethodSet(types.NewPointer(t))
 	if types.IsInterface(t) {
@@ -1405,7 +1459,7 @@ func closedSets(t types.Type) (values, cases bool) {
 func (e *astEngine) resolveNull(ut *types.Named, fi *fieldInfo) {
 	ptrs := fi.Ptrs
 	e.resolveInto(ut.TypeArgs().At(0), fi, byValue)
-	if fi.Kind != kindRefused && (fi.Null || fi.Ptrs > ptrs || fi.Kind == kindRaw || fi.nilValue()) {
+	if fi.Kind != kindNone && (fi.Null || fi.Ptrs > ptrs || fi.Kind == kindRaw || fi.nilValue()) {
 		fi.refuse(types.TypeString(ut, nil) + " holds a value encoding/json can write as null, which would read back as Valid false; use a type that is never null")
 	}
 	fi.Null = true
@@ -1461,26 +1515,28 @@ func (e *astEngine) resolveInline(ut *types.Named, fullName string, fi *fieldInf
 // and keeps a map's null rules: Elem stays nil and the value's plan lives on
 // the registered type.
 func referenceRegistered(ut *types.Named, ref Type, name, fullName string, write jsonshape.Codec, fi *fieldInfo) {
-	switch _, isMap := ut.Underlying().(*types.Map); {
-	case write != jsonshape.CodecKind:
+	fi.Kind, fi.TSType, fi.Ref, fi.RefName = kindStruct, name, ref, name
+	if _, isMap := ut.Underlying().(*types.Map); isMap {
+		fi.Kind = kindMap
+	}
+	if write != jsonshape.CodecKind {
 		fi.refuse(fullName + " is registered, but " + codecWhy(write))
-	case isMap:
-		fi.Kind, fi.TSType, fi.Ref, fi.RefName = kindMap, name, ref, name
-	default:
-		fi.Kind, fi.TSType, fi.Ref, fi.RefName = kindStruct, name, ref, name
 	}
 }
 
-// applyBounds gives fi the bounds named type t declares, refusing any it
-// cannot read or that does not fit fi's shape.
+// applyBounds gives fi the bounds named type t declares that fit the form
+// fi crosses in, refusing every one that does not; a value with no wire
+// shape takes no rule check. A defined pointer type declares no method, so
+// the bounds its pointee gave fi stay.
 func (e *astEngine) applyBounds(t *types.Named, fullName string, fi *fieldInfo) {
-	b, why := e.namedBounds(t)
+	form, ok := fi.crossing()
+	if !ok {
+		return
+	}
+	b, why := e.declaredBounds(t, form)
 	if b != nil {
-		why = append(why, b.misfits(t, fi)...)
 		fi.Bounds = b
 	}
-	// Refused only after every check: a refusal makes fi refused, whose kind
-	// the checks would read.
 	for _, w := range why {
 		fi.refuse(fullName + " " + w)
 	}
@@ -1675,27 +1731,39 @@ func embeddedMethodRefusal(t types.Type, m jsonshape.Method) string {
 	if sel == nil {
 		return ""
 	}
+	owner, ok := indirectOwner(t, sel)
+	if !ok {
+		return ""
+	}
+	o, q := types.TypeString(owner, pkgName), types.TypeString(t, pkgName)
+	return fmt.Sprintf("has %s's %s through an embedded pointer or interface, which may be nil when encoding/json calls it; hold %s as a named member, embed a concrete type by value, or declare %s on %s", o, m, o, m, q)
+}
+
+// indirectOwner answers the type declaring sel's method, a method of t's
+// pointer method set, when its promotion steps through an embedded pointer
+// or interface, which t's zero value holds nil; ok is false for t's own
+// method or one promoted through embedded values alone.
+func indirectOwner(t types.Type, sel *types.Selection) (owner types.Type, ok bool) {
 	path, cur := sel.Index(), t
 	for _, i := range path[:len(path)-1] {
-		st, ok := cur.Underlying().(*types.Struct)
-		if !ok {
-			return ""
+		st, isStruct := cur.Underlying().(*types.Struct)
+		if !isStruct {
+			return nil, false
 		}
 		f := st.Field(i)
 		if _, ptr := types.Unalias(f.Type()).(*types.Pointer); ptr || types.IsInterface(f.Type()) {
-			owner := f.Type()
-			if sig, ok := sel.Obj().Type().(*types.Signature); ok && sig.Recv() != nil {
+			owner = f.Type()
+			if sig, isSig := sel.Obj().Type().(*types.Signature); isSig && sig.Recv() != nil {
 				owner = sig.Recv().Type()
 			}
-			if p, ok := types.Unalias(owner).(*types.Pointer); ok {
+			if p, isPtr := types.Unalias(owner).(*types.Pointer); isPtr {
 				owner = p.Elem()
 			}
-			o, q := types.TypeString(owner, pkgName), types.TypeString(t, pkgName)
-			return fmt.Sprintf("has %s's %s through an embedded pointer or interface, which may be nil when encoding/json calls it; hold %s as a named member, embed a concrete type by value, or declare %s on %s", o, m, o, m, q)
+			return owner, true
 		}
 		cur = f.Type()
 	}
-	return ""
+	return nil, false
 }
 
 // pkgName qualifies a type by its package's name.
@@ -1736,6 +1804,13 @@ func (e *astEngine) resolveSliceType(ut *types.Slice, fi *fieldInfo) {
 	values, cases := closedSets(elem)
 	if b, ok := elem.Underlying().(*types.Basic); ok && b.Kind() == types.Uint8 && jsonCodecs(elem).Write == jsonshape.CodecKind && !values && !cases {
 		fi.Kind, fi.TSType = kindBytes, tsString
+		// The binder judges the element's rules, though base64 text carries it.
+		if n, ok := types.Unalias(elem).(*types.Named); ok {
+			_, why := e.declaredBounds(n, crossNumber)
+			for _, w := range why {
+				fi.refuse("element: " + n.String() + " " + w)
+			}
+		}
 		return
 	}
 	elemFI := e.resolveFieldType(elem, addressed)
@@ -1756,13 +1831,14 @@ func (e *astEngine) resolveMapType(ut *types.Map, fi *fieldInfo) {
 	e.planMapKey(ut.Key(), fi)
 }
 
-// planMapKey plans fi's key by jsonshape.PlanKey, the plan the binder
-// holds each name to, refusing a key whose written name's method is
-// promoted through an embedded pointer or interface. The generator's
-// policy: a key refused on SideWrite refuses the map wherever it crosses,
-// one refused on SideRead alone only in a type a request carries, and a
-// decimal key's names are checked against its kind's range. A key named by
-// its string or text is typed string, with no pattern.
+// planMapKey plans fi's key by jsonshape.PlanKey on the side wiregen
+// writes, the plan the binder holds each written name to, and holds the key
+// to httpwire's keyProblem: its written name's method is not promoted
+// through an embedded pointer or interface, and it declares only the rules
+// its form takes. A decimal key's names are checked against its kind's
+// range, narrowed by its Range; a key named by its string or text is typed
+// string, with no pattern. The read side is the binder's alone: a request
+// reaches the generator only through a table httpwire.Derive accepted.
 func (e *astEngine) planMapKey(key types.Type, fi *fieldInfo) {
 	kind, iface, has := reflectKind(key), holdsInterface(key), methodsOf(key)
 	plan, why := jsonshape.PlanKey(kind, iface, jsonshape.SideWrite, has)
@@ -1773,36 +1849,51 @@ func (e *astEngine) planMapKey(key types.Type, fi *fieldInfo) {
 		fi.Refusals = append(fi.Refusals, "map key "+key.String()+" "+why)
 		return
 	}
-	if _, why := jsonshape.PlanKey(kind, iface, jsonshape.SideRead, has); why != "" {
-		fi.InRefusals = append(fi.InRefusals, "map key "+key.String()+" "+why)
-	}
-	if plan.Form == jsonshape.KeyDecimal {
-		e.planDecimalKey(key, fi)
-	}
-}
-
-// planDecimalKey gives map fi its decimal key's checked range, the key
-// kind's narrowed by a Range the key type declares, which the bound rules
-// hold to the kind as they hold a field's (applyBounds), and its pattern.
-func (e *astEngine) planDecimalKey(key types.Type, fi *fieldInfo) {
-	b, _ := key.Underlying().(*types.Basic)
-	k := fieldInfo{IntRange: e.integerRange(b.Kind())}
-	k.Kind, k.TSType = basicKind(b)
+	var b *bounds
 	if n, ok := types.Unalias(key).(*types.Named); ok {
-		e.applyBounds(n, key.String(), &k)
+		b = e.keyRules(n, plan.Form, fi)
 	}
-	for _, why := range k.Refusals {
-		fi.Refusals = append(fi.Refusals, "map key "+why)
-	}
-	if len(k.Refusals) > 0 {
+	if plan.Form != jsonshape.KeyDecimal {
 		return
 	}
+	// PlanKey names a key by its decimal only for an integer kind.
+	bt, _ := key.Underlying().(*types.Basic)
+	k := fieldInfo{IntRange: e.integerRange(bt.Kind()), Bounds: b}
+	k.Kind, k.TSType = basicKind(bt)
 	c := k.checkedBounds()
-	unsigned := b.Info()&types.IsUnsigned != 0
+	unsigned := bt.Info()&types.IsUnsigned != 0
 	fi.KeyRange, fi.KeyPattern = decimalText(&[2]int64{c.min, c.max}, unsigned), httpwire.PatternJSONInt
 	if unsigned {
 		fi.KeyPattern = httpwire.PatternJSONUint
 	}
+}
+
+// keyRules refuses on map fi each rule key type t declares that a key of
+// form does not take (httpwire's keyProblem), and returns the bounds fit to
+// check: a decimal key takes Range, a key named by its string or text takes
+// Bytes and the Values of a registered enum, whose members enum discovery
+// checks, and no key takes Count, Set or Cases.
+func (e *astEngine) keyRules(t *types.Named, form jsonshape.KeyForm, fi *fieldInfo) *bounds {
+	c := crossText
+	if form == jsonshape.KeyDecimal {
+		c = crossNumber
+	}
+	b, why := e.declaredBounds(t, c)
+	values, cases := closedSets(t)
+	if cases {
+		why = append(why, "declares Cases, which no map key takes; drop Cases")
+	}
+	ref, _, _, _ := e.gen.namedRef(t)
+	switch _, enum := e.gen.enums[ref]; {
+	case values && form == jsonshape.KeyDecimal:
+		why = append(why, "declares Values, which a key named by its decimal does not take; drop Values")
+	case values && !enum:
+		why = append(why, valuesUnregistered)
+	}
+	for _, w := range why {
+		fi.Refusals = append(fi.Refusals, "map key "+t.String()+" "+w)
+	}
+	return b
 }
 
 // holdsInterface reports whether t's equality reaches an interface: t is
@@ -2021,7 +2112,7 @@ func basicKind(b *types.Basic) (kind wireKind, ts string) {
 	case info&types.IsFloat != 0:
 		return kindNumber, tsNumber
 	}
-	return kindRefused, tsUnknown
+	return kindNone, tsUnknown
 }
 
 func defaultEnv() []string {

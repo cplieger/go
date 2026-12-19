@@ -138,9 +138,10 @@ func TestUnionCaseEmbeddingItselfEnds(t *testing.T) {
 	mustGen(t, r.typesFile)
 }
 
-// A case member's ,string quoting is held to the union's on the sides the
-// union crosses: an answer-only union whose case quotes a member only where
-// it is read generates.
+// A case member's ,string quoting is held to the union's as encoding/json
+// writes both, the form the document publishes; the read side is the
+// binder's: a union whose case quotes a member only where it is read
+// generates.
 func TestUnionQuotingOnTheSidesItCrosses(t *testing.T) {
 	r := newTestRegistry()
 	r.Unions = []wiregen.Union{{Type: wiregen.TypeRef[unions.ReadQuoted](), Tag: "kind", Cases: map[string][]string{"a": {"n"}}}}

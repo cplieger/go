@@ -46,7 +46,7 @@ func TestGenerate_DeterministicAcrossRuns(t *testing.T) {
 			wiregen.StringEnum[basic.Status](),
 			wiregen.StringEnum[basic.Priority](),
 			wiregen.StringEnum[edges.MyEnum](),
-			wiregen.TextEnum[unions.Kind](),
+			wiregen.StringEnum[unions.Kind](),
 		}
 		r.Unions = []wiregen.Union{timingUnion(), shapeUnion()}
 		r.Events = []wiregen.Event{

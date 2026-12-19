@@ -14,10 +14,11 @@ import (
 	"github.com/cplieger/go/jsonx/v2"
 )
 
-// bounds are the limits a field type declares through its bound methods.
-// The binder calls the same methods, so the schema keywords and the
-// generated validator checks have one source. pattern is never an app's: only
-// the ,string option sets it, to one of httpwire's fixed patterns.
+// bounds are the limits a value's type declares through the rule methods
+// httpwire's binder reads, each fit to the form the value crosses in; the
+// schema keywords and the generated validator checks read them. pattern is
+// never an app's: only the ,string option sets it, to one of httpwire's
+// fixed patterns.
 type bounds struct {
 	// decimal is a ,string integer's lowest and highest value as decimal
 	// text, which a uint64's top needs; nil for any other field.
@@ -35,14 +36,59 @@ type bounds struct {
 	unique bool
 }
 
-// boundMethod is one method wiregen reads a bound from: its name and the
-// basic kinds of its results.
-type boundMethod struct {
-	name    string
-	results []types.BasicKind
+// crossing is the form a value crosses the wire in, which decides the rules
+// its type takes, as httpwire's binder reads them: Bytes a text, Count and
+// Set a list, Range a number; an object, a map, a bool, base64 bytes and raw
+// JSON take none.
+type crossing uint8
+
+const (
+	crossOther crossing = iota
+	crossText
+	crossList
+	crossNumber
+)
+
+func (c crossing) String() string {
+	switch c {
+	case crossText:
+		return "text"
+	case crossList:
+		return "a list"
+	case crossNumber:
+		return "a number"
+	default:
+		return "another form"
+	}
 }
 
-// The bound method names, as httpwire's binder reads them.
+// crossing is the form fi's planned value crosses in; ok is false for a
+// value with no wire shape, which takes no rule check.
+func (fi *fieldInfo) crossing() (c crossing, ok bool) {
+	switch fi.Kind {
+	case kindNone:
+		return crossOther, false
+	case kindString, kindEnum, kindQuoted:
+		return crossText, true
+	case kindSlice:
+		return crossList, true
+	case kindInt, kindUint, kindNumber:
+		return crossNumber, true
+	case kindBool, kindBytes, kindTime, kindRaw, kindStruct, kindMap:
+	}
+	return crossOther, true
+}
+
+// ruleMethod is one rule method httpwire's binder reads from a value: its
+// name, the basic kinds of its results and the one form a value declaring
+// it crosses in.
+type ruleMethod struct {
+	name    string
+	results []types.BasicKind
+	takes   crossing
+}
+
+// The rule methods' names, as httpwire's binder reads them.
 const (
 	methodRange = "Range"
 	methodBytes = "Bytes"
@@ -50,33 +96,117 @@ const (
 	methodSet   = "Set"
 )
 
-var boundMethods = []boundMethod{
-	{methodRange, []types.BasicKind{types.Int64, types.Int64}},
-	{methodBytes, []types.BasicKind{types.Int, types.Int}},
-	{methodCount, []types.BasicKind{types.Int, types.Int}},
-	{methodSet, []types.BasicKind{types.Bool}},
+var ruleMethods = []ruleMethod{
+	{methodRange, []types.BasicKind{types.Int64, types.Int64}, crossNumber},
+	{methodBytes, []types.BasicKind{types.Int, types.Int}, crossText},
+	{methodCount, []types.BasicKind{types.Int, types.Int}, crossList},
+	{methodSet, []types.BasicKind{types.Bool}, crossList},
 }
 
-// namedBounds reads t's bound methods. Each must have a value receiver, its
-// boundMethods signature, and a body that is one return of constants, which
-// is what lets wiregen read the value without running the code.
-func (e *astEngine) namedBounds(t *types.Named) (b *bounds, refusals []string) {
-	for _, m := range boundMethods {
-		vals, why, ok := e.boundValues(t, m)
-		if why != "" {
-			refusals = append(refusals, why)
-		}
-		if !ok {
-			continue
-		}
-		if b == nil {
-			b = &bounds{}
-		}
-		if why := b.set(m.name, vals); why != "" {
-			refusals = append(refusals, why)
+// declaredBounds reads the rule methods t declares and judges each against
+// form, the form a value of t crosses in, returning every reason one fails
+// and the bounds fit to publish. A method of a rule's name with another
+// signature is no rule, as for the binder. Each one with the rule's
+// signature is judged twice, independently: whether the binder reads it and
+// form takes it, and whether its values can bound a value. A body that is
+// not one return of constants is refused, since wiregen reads the values
+// without running the code.
+func (e *astEngine) declaredBounds(t *types.Named, form crossing) (fit *bounds, why []string) {
+	var b bounds
+	for _, m := range ruleMethods {
+		published, w := e.judgeRule(t, m, form, &b)
+		why = append(why, w...)
+		if published {
+			fit = &b
 		}
 	}
-	return b, refusals
+	return fit, why
+}
+
+// judgeRule reads rule method m of t into b when it is fit to publish, and
+// returns why it is not: the binder does not read it, else its placement on
+// form and its values, each judged alone.
+func (e *astEngine) judgeRule(t *types.Named, m ruleMethod, form crossing, b *bounds) (published bool, why []string) {
+	fn, unread, ok := ruleMethodOf(t, m)
+	switch {
+	case !ok:
+		return false, nil
+	case unread != "":
+		return false, []string{unread}
+	}
+	fits := form == m.takes
+	if !fits {
+		why = append(why, fmt.Sprintf("declares %s, which only a value crossing as %s takes; it crosses as %s here", m.name, m.takes, form))
+	}
+	vals, err := e.constReturns(fn)
+	if err != nil {
+		return false, append(why, m.name+" "+err.Error())
+	}
+	w := b.set(m.name, vals)
+	if w == "" {
+		w = e.fitProblem(t, m.name, b)
+	}
+	if w != "" {
+		why = append(why, w)
+	}
+	if w != "" || !fits {
+		b.drop(m.name)
+		return false, why
+	}
+	return true, why
+}
+
+// fitProblem says why rule name's values in b, read from t, cannot bound
+// t's values wherever t crosses: a Range on no signed integer or past its
+// kind, or a Set of a slice whose members have no text of their own; the
+// member check reads slices alone.
+func (e *astEngine) fitProblem(t *types.Named, name string, b *bounds) string {
+	switch name {
+	case methodRange:
+		return e.rangeKindProblem(t, b.min, b.max)
+	case methodSet:
+		if st, ok := t.Underlying().(*types.Slice); ok {
+			return setMembersRefusal(st.Elem())
+		}
+	}
+	return ""
+}
+
+// ruleMethodOf finds rule method m on t. ok is false when neither t's value
+// nor its pointer has a method of m's name and signature; unread says why
+// the binder does not read the one found: it is on the pointer receiver, or
+// promoted through an embedded pointer or interface (httpwire's methodOf),
+// which wiregen refuses rather than leave a declared bound unchecked.
+func ruleMethodOf(t *types.Named, m ruleMethod) (fn *types.Func, unread string, ok bool) {
+	sel := types.NewMethodSet(types.NewPointer(t)).Lookup(nil, m.name)
+	if sel == nil {
+		return nil, "", false
+	}
+	fn, isFunc := sel.Obj().(*types.Func)
+	if !isFunc || !ruleSignature(fn.Signature(), m.results) {
+		return nil, "", false
+	}
+	if owner, ok := indirectOwner(t, sel); ok {
+		return fn, fmt.Sprintf("has %s's %s through an embedded pointer or interface, which httpwire's binder does not read; declare %s on %s", owner, m.name, m.name, t), true
+	}
+	if _, ptr := types.Unalias(fn.Signature().Recv().Type()).(*types.Pointer); ptr {
+		return fn, "declares " + m.name + " on the pointer receiver, which httpwire's binder does not read; declare it on the value", true
+	}
+	return fn, "", true
+}
+
+// ruleSignature reports whether sig takes nothing and returns exactly the
+// basic kinds want; types.Identical sees through an alias of one.
+func ruleSignature(sig *types.Signature, want []types.BasicKind) bool {
+	if sig.Params().Len() != 0 || sig.Results().Len() != len(want) {
+		return false
+	}
+	for i, k := range want {
+		if !types.Identical(sig.Results().At(i).Type(), types.Typ[k]) {
+			return false
+		}
+	}
+	return true
 }
 
 // patternRefusal is why a wire type may not declare Pattern() string: a
@@ -87,45 +217,12 @@ const patternRefusal = "declares Pattern, which no check reads: a document carri
 // declaresPattern reports whether t has a Pattern() string method, under
 // either receiver.
 func declaresPattern(t *types.Named) bool {
-	obj, _, _ := types.LookupFieldOrMethod(t, true, t.Obj().Pkg(), "Pattern")
-	fn, ok := obj.(*types.Func)
-	return ok && boundSignature(fn.Signature(), []types.BasicKind{types.String})
-}
-
-// boundValues returns the constants method m of t returns; ok is false when
-// t has no such method or it cannot be read, why saying which.
-func (e *astEngine) boundValues(t *types.Named, m boundMethod) (vals []constant.Value, why string, ok bool) {
-	obj, _, _ := types.LookupFieldOrMethod(t, true, t.Obj().Pkg(), m.name)
-	fn, isFunc := obj.(*types.Func)
-	if !isFunc {
-		return nil, "", false
-	}
-	if _, ptr := fn.Signature().Recv().Type().(*types.Pointer); ptr {
-		return nil, "has a pointer-receiver " + m.name + "; bound methods take a value receiver", false
-	}
-	if !boundSignature(fn.Signature(), m.results) {
-		return nil, m.name + " is not a bound method's signature", false
-	}
-	vals, err := e.constReturns(fn)
-	if err != nil {
-		return nil, m.name + " " + err.Error(), false
-	}
-	return vals, "", true
-}
-
-// boundSignature reports whether sig takes nothing and returns exactly the
-// basic kinds want.
-func boundSignature(sig *types.Signature, want []types.BasicKind) bool {
-	if sig.Params().Len() != 0 || sig.Results().Len() != len(want) {
+	sel := types.NewMethodSet(types.NewPointer(t)).Lookup(nil, "Pattern")
+	if sel == nil {
 		return false
 	}
-	for i, k := range want {
-		b, ok := sig.Results().At(i).Type().(*types.Basic)
-		if !ok || b.Kind() != k {
-			return false
-		}
-	}
-	return true
+	fn, ok := sel.Obj().(*types.Func)
+	return ok && ruleSignature(fn.Signature(), []types.BasicKind{types.String})
 }
 
 // constReturns returns the constant values of fn's body, which must be one
@@ -168,51 +265,73 @@ func funcDeclAt(files []*ast.File, fn *types.Func) *ast.FuncDecl {
 	return nil
 }
 
-// set records method name's values, returning why they are not a bound.
+// set records method name's values, returning why they bound no value.
 func (b *bounds) set(name string, vals []constant.Value) string {
 	if name == methodSet {
-		return b.markSet(vals[0])
+		if !constant.BoolVal(vals[0]) {
+			return "Set answers false; an ordered list declares no Set"
+		}
+		b.unique = true
+		return ""
 	}
-	ints := make([]int64, 0, len(vals))
-	for _, v := range vals {
-		n, exact := constant.Int64Val(v)
-		if !exact {
-			return name + " returns a constant outside int64"
-		}
-		ints = append(ints, n)
+	lo, loExact := constant.Int64Val(vals[0])
+	hi, hiExact := constant.Int64Val(vals[1])
+	switch {
+	case !loExact || !hiExact:
+		return name + " returns a constant outside int64"
+	case name != methodRange:
+		return b.setEnds(name, lo, hi)
+	case lo > hi:
+		return fmt.Sprintf("Range %d to %d is empty", lo, hi)
 	}
-	switch name {
-	case methodRange:
-		b.hasRange, b.min, b.max = true, ints[0], ints[1]
-		if b.min > b.max {
-			return fmt.Sprintf("Range %d to %d is empty", b.min, b.max)
-		}
-	case methodBytes, methodCount:
-		lo, hi := ints[0], ints[1]
-		// httpwire's Derive refuses the same ends (docs/binder.md). An end
-		// is also written as a TypeScript number literal, exact only up
-		// to 2^53 - 1.
-		if lo < 0 || lo > hi || hi < 1 {
-			return fmt.Sprintf("%s %d to %d is not 0 <= lo <= hi with hi >= 1", name, lo, hi)
-		}
-		if hi > jsonx.MaxSafeInteger {
-			return fmt.Sprintf("%s ends at %d, past 2^53 - 1, the largest integer a TypeScript number holds exactly", name, hi)
-		}
-		if name == methodBytes {
-			b.minBytes, b.maxBytes = int(lo), int(hi)
-		} else {
-			b.hasCount, b.minItems, b.maxItems = true, int(lo), int(hi)
-		}
+	b.hasRange, b.min, b.max = true, lo, hi
+	return ""
+}
+
+// setEnds records Bytes or Count, named name, from lo to hi, returning why
+// it does not: the ends are not 0 <= lo <= hi with hi >= 1, which httpwire's
+// Derive refuses too (docs/binder.md), or hi passes 2^53 - 1, the maximum
+// safe integer, past which the TypeScript number literal an end is written
+// as does not hold every integer exactly.
+func (b *bounds) setEnds(name string, lo, hi int64) string {
+	switch {
+	case lo < 0 || lo > hi || hi < 1:
+		return fmt.Sprintf("%s %d to %d is not 0 <= lo <= hi with hi >= 1", name, lo, hi)
+	case hi > jsonx.MaxSafeInteger:
+		return fmt.Sprintf("%s ends at %d, past 2^53 - 1, the maximum safe integer of a TypeScript number", name, hi)
+	case name == methodBytes:
+		b.minBytes, b.maxBytes = int(lo), int(hi)
+	default:
+		b.hasCount, b.minItems, b.maxItems = true, int(lo), int(hi)
 	}
 	return ""
 }
 
-// markSet records a Set method's value, returning why it marks no set.
-func (b *bounds) markSet(v constant.Value) string {
-	if !constant.BoolVal(v) {
-		return "Set answers false; an ordered list declares no Set"
+// drop forgets method name's bound, one that may not be published.
+func (b *bounds) drop(name string) {
+	switch name {
+	case methodRange:
+		b.hasRange, b.min, b.max = false, 0, 0
+	case methodBytes:
+		b.minBytes, b.maxBytes = 0, 0
+	case methodCount:
+		b.hasCount, b.minItems, b.maxItems = false, 0, 0
+	case methodSet:
+		b.unique = false
 	}
-	b.unique = true
+}
+
+// rangeKindProblem says why a Range lo to hi cannot bound t's values: t is
+// no signed integer type, or the range reaches past its kind's
+// (httpwire's typeRangeProblem).
+func (e *astEngine) rangeKindProblem(t *types.Named, lo, hi int64) string {
+	bt, ok := t.Underlying().(*types.Basic)
+	if !ok || bt.Info()&types.IsInteger == 0 || bt.Info()&types.IsUnsigned != 0 {
+		return "declares Range, which only a signed integer type takes"
+	}
+	if r := e.integerRange(bt.Kind()); lo < r[0] || hi > r[1] {
+		return fmt.Sprintf("Range %d to %d is not within %d to %d, its kind's range", lo, hi, r[0], r[1])
+	}
 	return ""
 }
 
@@ -241,53 +360,13 @@ func (b *bounds) addKeywords(s map[string]any) {
 	}
 }
 
-// misfits returns why b, declared by t, cannot bound a value of fi's shape,
-// one reason per bound: Range bounds a signed integer within its kind's
-// range, Bytes a string, Count a slice, and Set a slice of members with wire
-// text of their own.
-func (b *bounds) misfits(t *types.Named, fi *fieldInfo) []string {
-	var why []string
-	switch r := fi.IntRange; {
-	case !b.hasRange:
-	case fi.Kind == kindUint:
-		// httpwire refuses it on every table type (typeRangeProblem).
-		why = append(why, "declares Range, which only a signed integer type takes")
-	case fi.Kind != kindInt:
-		why = append(why, "declares Range, which bounds an integer type")
-	case b.min > b.max:
-		// namedBounds refused it as empty.
-	case r != nil && (b.min < r[0] || b.max > r[1]):
-		why = append(why, fmt.Sprintf("Range %d to %d is not within %d to %d, its kind's range", b.min, b.max, r[0], r[1]))
-	}
-	if b.maxBytes > 0 && fi.Kind != kindString {
-		why = append(why, "declares Bytes, which bounds a string type")
-	}
-	if b.hasCount && fi.Kind != kindSlice {
-		why = append(why, "declares Count, which bounds a slice type")
-	}
-	switch {
-	case !b.unique:
-	case fi.Kind != kindSlice:
-		why = append(why, "declares Set, which marks a slice type")
-	default:
-		if m := setMembersRefusal(t); m != "" {
-			why = append(why, m)
-		}
-	}
-	return why
-}
-
-// setMembersRefusal is why slice type t cannot be a set, or "": the binder
-// sorts a set's members by their wire text, which only a string, integer or
-// bool that does not encode or decode itself states as its value (httpwire
-// docs/binder.md). A uint8 slice is base64 text, no list.
-func setMembersRefusal(t *types.Named) string {
+// setMembersRefusal is why a slice of elem cannot be a set, or "": the
+// binder sorts a set's members by their wire text, which only a string,
+// integer or bool that neither writes nor reads itself states as its value
+// (httpwire's isSetMember); a uint8 member is left out, since encoding/json
+// writes a slice of them as base64 text.
+func setMembersRefusal(elem types.Type) string {
 	const why = "declares Set over members with no wire text of their own; a set's members are strings, integers or bools"
-	st, ok := t.Underlying().(*types.Slice)
-	if !ok {
-		return ""
-	}
-	elem := st.Elem()
 	if c := jsonCodecs(elem); c.Write != jsonshape.CodecKind || c.Read != jsonshape.CodecKind {
 		return why
 	}
@@ -318,10 +397,11 @@ func (fi *fieldInfo) checkedBounds() *bounds {
 	return &c
 }
 
-// wideRefusal is why an integer whose checked range passes ±(2^53 - 1) cannot
-// cross: a JavaScript number is exact only within it
+// wideRefusal is why an integer whose checked range passes ±(2^53 - 1), the
+// maximum safe integer of a JavaScript number, cannot cross: past it, a
+// number no longer holds every integer exactly
 // (https://tc39.es/ecma262/#sec-number.max_safe_integer).
-const wideRefusal = "can pass ±(2^53 - 1), past which a JavaScript number is not exact; give its type a Range within that, or send the field as decimal text with ,string"
+const wideRefusal = "can pass ±(2^53 - 1), the maximum safe integer of a JavaScript number, past which not every integer is exact; give its type a Range within that, or send the field as decimal text with ,string"
 
 // refuseWide refuses fi when it is an integer whose checked range passes
 // ±(2^53 - 1).

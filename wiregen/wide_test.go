@@ -74,9 +74,10 @@ func send(t *testing.T, h http.Handler, method, path, body string) *httptest.Res
 	return w
 }
 
-// TestWideIntegers: a JavaScript number is exact only within ±(2^53 - 1)
-// (ECMA-262 Number.MAX_SAFE_INTEGER), so an integer member whose range can
-// pass it is refused unless ,string sends it as decimal text.
+// TestWideIntegers: past ±(2^53 - 1), the maximum safe integer (ECMA-262
+// Number.MAX_SAFE_INTEGER), a JavaScript number no longer holds every
+// integer exactly, so an integer member whose range can pass it is refused
+// unless ,string sends it as decimal text.
 func TestWideIntegers(t *testing.T) {
 	t.Run("refused", func(t *testing.T) {
 		// int, uint and uintptr are 64 bits here (https://go.dev/ref/spec#Numeric_types).

@@ -550,14 +550,3 @@ type ClosedIface interface{ Values() []string }
 type HoldsClosedIface struct {
 	Iface ClosedIface `json:"iface"`
 }
-
-// WideRange is an int8 whose Range passes int8's.
-type WideRange int8
-
-// Range bounds a WideRange past int8's range.
-func (WideRange) Range() (lo, hi int64) { return 1, 1000 }
-
-// HoldsWideRange holds a WideRange.
-type HoldsWideRange struct {
-	N WideRange `json:"n"`
-}

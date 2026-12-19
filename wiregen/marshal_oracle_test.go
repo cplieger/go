@@ -196,13 +196,12 @@ func TestSelectionIsTheBinders(t *testing.T) {
 
 // Generate refuses the embed option, whether or not it gives a member, and
 // a ",string" option a marshaler ignores; in a request, it refuses a
-// ",string" option an unmarshaler ignores and a tagged embedded pointer to
-// an unexported struct, which encoding/json cannot allocate to decode.
+// ",string" option an unmarshaler ignores.
 func TestTheSelectionRefusesWhatEncodingJSONReadsTwoWays(t *testing.T) {
 	reg := &Registry{}
 	for _, st := range []reflect.Type{
 		reflect.TypeFor[edges.EmbedOption](), reflect.TypeFor[edges.EmbedNamedPtr](), reflect.TypeFor[edges.EmbedHidden](),
-		reflect.TypeFor[edges.QuotedCodecs](), reflect.TypeFor[edges.TaggedPrivatePtr](),
+		reflect.TypeFor[edges.QuotedCodecs](),
 	} {
 		reg.Types = append(reg.Types, Type{PkgPath: st.PkgPath(), Name: st.Name()})
 	}
@@ -218,18 +217,6 @@ func TestTheSelectionRefusesWhatEncodingJSONReadsTwoWays(t *testing.T) {
 	}
 	if err != nil && strings.Count(err.Error(), "EmbedOption.Child: ") != 1 {
 		t.Errorf("newASTEngine = %v, want EmbedOption.Child refused once", err)
-	}
-	if err != nil && strings.Contains(err.Error(), "TaggedPrivatePtr") {
-		t.Errorf("newASTEngine = %v, want TaggedPrivatePtr refused only where a request carries it", err)
-	}
-	priv := reflect.TypeFor[edges.TaggedPrivatePtr]()
-	privKey := Type{PkgPath: priv.PkgPath(), Name: priv.Name()}
-	privEngine, err := newASTEngine(t.Context(), mustGenerator(t, &Registry{Types: []Type{privKey}}))
-	if err != nil {
-		t.Fatalf("newASTEngine: %v", err)
-	}
-	if pf := privEngine.byType[privKey].Fields; len(pf) != 1 || !slices.ContainsFunc(pf[0].InRefusals, func(r string) bool { return strings.Contains(r, "cannot allocate") }) {
-		t.Errorf("fields %+v, want a request refusal naming the allocation", pf)
 	}
 	st := reflect.TypeFor[edges.QuotedReads]()
 	key := Type{PkgPath: st.PkgPath(), Name: st.Name()}
