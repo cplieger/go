@@ -33,16 +33,6 @@ var (
 	sharedLeaseRootForms = []leaseRootForm{acquireSharedRootForm, trySharedRootForm}
 )
 
-func mustOpenRoot(t *testing.T, dir string) *os.Root {
-	t.Helper()
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		t.Fatalf("OpenRoot(%s): %v", dir, err)
-	}
-	t.Cleanup(func() { _ = root.Close() })
-	return root
-}
-
 func mustTryLeaseInRoot(t *testing.T, root *os.Root, name string) *Lease {
 	t.Helper()
 	l, err := TryLeaseInRoot(root, name)

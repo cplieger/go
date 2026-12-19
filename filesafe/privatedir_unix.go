@@ -14,32 +14,36 @@ import (
 // owner-only access.
 const privateDirMode os.FileMode = 0o700
 
-// privateDirCreatedHook, when set by a test, runs after ensurePrivateDir
-// created the directory and before it opens it, the point where a
+// privateDirCreatedHook, when set by a test, runs after a rooted ensure
+// created the leaf and before it reads what it made, the point where a
 // filesystem that ignores the requested mode has already stored its own.
 var privateDirCreatedHook func(dir string)
 
-// openSyncParent opens parent read-only for its fsync. It is a package var so
-// tests can refuse the open as a parent the effective uid cannot read does.
-var openSyncParent = func(parent string) (*os.File, error) {
-	return os.OpenFile(parent, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NONBLOCK, 0)
+// ensurePrivateDir is EnsurePrivateDir after path validation: the rooted
+// engine (ensurePrivateDirInRoot) on clean's parent, opened once.
+func ensurePrivateDir(clean string, c *cfg) (PrivateDirResult, error) {
+	root, rel, err := openParentOf(clean)
+	if err != nil {
+		return PrivateDirResult{}, err
+	}
+	defer root.Close()
+	return ensurePrivateDirInRoot(root, rel, clean, c)
 }
 
-// ensurePrivateDir is EnsurePrivateDir after path validation: the rooted
-// engine (ensurePrivateDirInRoot) on clean's parent, opened once as a root,
-// so the create, the verdict, a rollback and the sync go through that one
-// handle while errors name clean. "/" is judged as that root's own directory.
-func ensurePrivateDir(clean string, c *cfg) (PrivateDirResult, error) {
+// openParentOf opens clean's parent once as a root for an absolute ensure, so
+// the create, the verdict, a rollback and the sync go through that one handle
+// while errors name clean, and returns the leaf's name inside it: "." for "/",
+// which is judged as that root's own directory.
+func openParentOf(clean string) (*os.Root, string, error) {
 	parent, rel := filepath.Dir(clean), filepath.Base(clean)
 	if parent == clean {
 		rel = "."
 	}
 	root, err := os.OpenRoot(dirOpenName(parent))
 	if err != nil {
-		return PrivateDirResult{}, derivedErr(clean, "open the parent", err)
+		return nil, "", derivedErr(clean, "open the parent", err)
 	}
-	defer root.Close()
-	return ensurePrivateDirInRoot(root, rel, clean, c)
+	return root, rel, nil
 }
 
 // ensurePrivateDirInRoot is EnsurePrivateDirInRoot after argument validation,
@@ -193,30 +197,6 @@ func foundPrivateDir(f *os.File, fi os.FileInfo, name string, repair bool) (Priv
 	return PrivateDirResult{Reach: dataReach(f, now, ReachDir, stored), Mode: mode, Repaired: mode != found}, nil
 }
 
-// syncParent fsyncs dir's parent. A parent this uid cannot read fails the
-// open on every retry, so that refusal is not ErrParentNotSynced; every other
-// failure is, the fsync's own whatever its errno. The parent is a name this
-// package derived, so every cause is reduced.
-func syncParent(dir string, created bool) error {
-	parent := filepath.Dir(dir)
-	d, err := openSyncParent(parent)
-	if err != nil {
-		if !errors.Is(err, fs.ErrPermission) {
-			return notSyncedErr(parent, created, err)
-		}
-		return &NameError{
-			name:   new(parent),
-			Detail: "the parent is not readable by the effective uid, so it cannot be synced (" + foundOrCreated(created) + "; left in place)",
-			cause:  holdCause(ReduceOSError(err)),
-		}
-	}
-	defer func() { _ = d.Close() }()
-	if err := syncDirFile(d); err != nil {
-		return notSyncedErr(parent, created, err)
-	}
-	return nil
-}
-
 // notSyncedErr is ErrParentNotSynced for parent, a name this package derived,
 // so its cause is reduced. The directory stays in place, created or found:
 // another caller may already hold a nil verdict on it, and a retry finds it
@@ -235,20 +215,6 @@ func foundOrCreated(created bool) string {
 		return "created"
 	}
 	return "found"
-}
-
-// mkdirPrivate creates dir at 0700 and reports whether THIS call created
-// it. fs.ErrExist means it did not, not a failure; every other error is the
-// filesystem's.
-func mkdirPrivate(dir string) (bool, error) {
-	err := os.Mkdir(dir, privateDirMode)
-	if err == nil {
-		return true, nil
-	}
-	if errors.Is(err, fs.ErrExist) {
-		return false, nil
-	}
-	return false, err
 }
 
 // openDirNoFollow opens dir with O_DIRECTORY|O_NOFOLLOW, so the kernel

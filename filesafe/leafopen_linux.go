@@ -125,10 +125,12 @@ func openChildDirNoFollow(parent *os.Root, name string) (*os.File, error) {
 	return f, nil
 }
 
-// openLockLeafInRoot opens the lock file's base name on root's own
-// descriptor, so the kernel refuses a symlink at that name rather than
-// resolving it.
-func openLockLeafInRoot(root *os.Root, base string, flag int) (*os.File, error) {
+// lockLeafFollowsLinks is false here: openLockLeaf's kernel refuses a link.
+const lockLeafFollowsLinks = false
+
+// openLockLeaf opens the lock file's base name on root's own descriptor, so
+// the kernel refuses a symlink at that name rather than resolving it.
+func openLockLeaf(root *os.Root, base string, flag int) (*os.File, error) {
 	dir, err := openDirPathInRoot(root, ".")
 	if err != nil {
 		return nil, ReduceOSError(err)

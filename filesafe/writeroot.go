@@ -286,8 +286,8 @@ var openLevel = func(parent *os.Root, base string) (*os.Root, error) {
 // own root; a level a racing writer made first is opened as found. The level
 // this call made is identified by an Lstat through parent right after the
 // Mkdir. A change there before its mode is proved (gone, another object at
-// its open, a non-directory, or entries in it) is ErrRaced and changes
-// nothing; a level whose open or proof failed is removed again through parent
+// its open, a non-directory, or under enforce entries in it) is ErrRaced and
+// changes nothing; a level whose open or proof failed is removed again through parent
 // (removeCreated). name is the level's name for errors; each cause is reduced.
 func mkdirLevel(parent *os.Root, base, name string, mode os.FileMode, enforce bool) (*os.Root, error) {
 	hold, err := holdForRemove(parent)
@@ -318,12 +318,11 @@ func mkdirLevel(parent *os.Root, base, name string, mode os.FileMode, enforce bo
 	next, err := openLevel(parent, base)
 	if err != nil {
 		err = ReduceOSError(err)
-		if levelOpenChanged(err) {
-			err = levelRaced(name, err)
-		} else if same, lerr := sameEntry(lookup, made); lerr == nil && !same {
+		same, lerr := sameEntry(lookup, made)
+		if levelOpenChanged(err) || lerr == nil && !same {
 			err = levelRaced(name, err)
 		}
-		return nil, removeCreated(lookup, remove, made, err)
+		return nil, removeIfSame(same, lerr, remove, err)
 	}
 	if err := proveLevel(next, made, name, mode, enforce); err != nil {
 		next.Close()
@@ -417,6 +416,12 @@ func sameEntry(lookup func() (os.FileInfo, error), want os.FileInfo) (bool, erro
 // such as for an entry a writer filled, joins its reduced cause to refused.
 func removeCreated(lookup func() (os.FileInfo, error), remove func() error, want os.FileInfo, refused error) error {
 	same, err := sameEntry(lookup, want)
+	return removeIfSame(same, err, remove, refused)
+}
+
+// removeIfSame is removeCreated after its lookup, for a caller that read
+// sameEntry's answer (same, err) itself.
+func removeIfSame(same bool, err error, remove func() error, refused error) error {
 	switch {
 	case err != nil:
 		return errors.Join(refused, ReduceOSError(err))

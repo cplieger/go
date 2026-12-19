@@ -196,13 +196,13 @@ func CheckDataDir(dir string) (*Reach, error) {
 }
 
 // EnsureDataDir creates the one absolute directory level dir at 0700 if
-// absent, proves it is a directory the effective uid owns, fsyncs its parent
-// and reports its reach as CheckDataDir does. It keeps the access-control
-// entries a created directory inherits and never changes one it found; a
-// created directory whose 0700 was not stored reports ReachUnproven.
-// Refusals are CheckDataDir's, fs.ErrPermission for an unreadable parent, and
-// ErrParentNotSynced, the one worth a retry. On Windows a valid dir returns
-// ErrModeUnsupported.
+// absent, through its parent opened once; proves it is a directory the
+// effective uid owns, fsyncs the parent and reports its reach as CheckDataDir
+// does. It keeps the access-control entries a created directory inherits and
+// never changes one it found; a created one whose 0700 was not stored reports
+// ReachUnproven. Refusals: CheckDataDir's, fs.ErrPermission for an unreadable
+// parent before any create, and ErrParentNotSynced (retry). On Windows a valid
+// dir returns ErrModeUnsupported.
 func EnsureDataDir(dir string) (*Reach, error) {
 	clean, err := validateAbsClean(dir)
 	if err != nil {

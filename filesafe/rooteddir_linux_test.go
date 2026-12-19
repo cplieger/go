@@ -216,7 +216,7 @@ func TestEnsureDataDirInRoot_ParentSwappedForAnUnsearchableOneIsErrRaced(t *test
 	own := ownDir(t, base)
 	p := filepath.Join(own, "p")
 	mkdirExact(t, p, 0o700)
-	root := openRootAt(t, own)
+	root := mustOpenRoot(t, own)
 	orig := syncDirFile
 	t.Cleanup(func() { syncDirFile = orig })
 	syncDirFile = func(d *os.File) error {
@@ -269,7 +269,7 @@ func TestRootedDirForms_SearchOnlyParent(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(held, 0o700) })
-	root := openRootAt(t, own)
+	root := mustOpenRoot(t, own)
 	withoutLists(t)
 
 	if err := CheckPrivateDirInRoot(root, "held/data"); err != nil {

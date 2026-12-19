@@ -164,20 +164,17 @@ func TestEnsurePrivateDir_FailedSyncAfterFindRemovesNothing(t *testing.T) {
 	}
 }
 
-// A parent the effective uid can traverse but not read fails EnsureDataDir's
-// sync open on every call, so a retry cannot cure it and it is not
-// ErrParentNotSynced. The same errno from the fsync itself, once the open
-// succeeded, is: both absolute ensures judge by the phase that failed, never
-// by the errno. EnsurePrivateDir opens its parent before anything else
-// (TestEnsurePrivateDir_AnUnreadableParentRefusesBeforeTheCreate).
-func TestEnsureDirs_UnreadableParentIsFatalAndAFailedFsyncIsNot(t *testing.T) {
+// A failed fsync of the parent, once its open succeeded, is
+// ErrParentNotSynced whatever its errno, created or found: both absolute
+// ensures judge by the phase that failed, never by the errno. Both open the
+// parent before anything else (TestEnsureDirs_AnUnreadableParentRefusesBeforeTheCreate).
+func TestEnsureDirs_AFailedFsyncIsNotSynced(t *testing.T) {
 	ensures := []struct {
-		name     string
-		ensure   func(dir string) error
-		syncOpen bool
+		name   string
+		ensure func(dir string) error
 	}{
-		{"EnsurePrivateDir", func(dir string) error { _, err := EnsurePrivateDir(dir); return err }, false},
-		{"EnsureDataDir", func(dir string) error { _, err := EnsureDataDir(dir); return err }, true},
+		{"EnsurePrivateDir", func(dir string) error { _, err := EnsurePrivateDir(dir); return err }},
+		{"EnsureDataDir", func(dir string) error { _, err := EnsureDataDir(dir); return err }},
 	}
 	setups := []struct {
 		name  string
@@ -188,26 +185,6 @@ func TestEnsureDirs_UnreadableParentIsFatalAndAFailedFsyncIsNot(t *testing.T) {
 	}
 	for _, e := range ensures {
 		for _, tc := range setups {
-			t.Run(e.name+", "+tc.name+", open", func(t *testing.T) {
-				if !e.syncOpen {
-					t.Skip("the parent is opened once, before the create")
-				}
-				dir := filepath.Join(t.TempDir(), "priv")
-				tc.setup(t, dir)
-				orig := openSyncParent
-				t.Cleanup(func() { openSyncParent = orig })
-				openSyncParent = func(parent string) (*os.File, error) {
-					return nil, &fs.PathError{Op: "open", Path: parent, Err: syscall.EACCES}
-				}
-
-				err := e.ensure(dir)
-				if !errors.Is(err, syscall.EACCES) || errors.Is(err, ErrParentNotSynced) {
-					t.Errorf("err = %v, want EACCES and not ErrParentNotSynced, which promises a retry", err)
-				}
-				if _, lerr := os.Lstat(dir); lerr != nil {
-					t.Errorf("Lstat(dir) = %v, want the directory left in place", lerr)
-				}
-			})
 			for _, errno := range []syscall.Errno{syscall.EACCES, syscall.EPERM} {
 				t.Run(e.name+", "+tc.name+", fsync "+errno.Error(), func(t *testing.T) {
 					dir := filepath.Join(t.TempDir(), "priv")
@@ -282,27 +259,35 @@ func TestEnsurePrivateDir_RefusalsDoNotSync(t *testing.T) {
 	}
 }
 
-// EnsurePrivateDir opens its parent once, readable, before it creates
+// Both absolute ensures open their parent once, readable, before they create
 // anything, so a parent the effective uid can traverse but not read is
-// refused first and leaves nothing behind, found or created.
-func TestEnsurePrivateDir_AnUnreadableParentRefusesBeforeTheCreate(t *testing.T) {
+// refused first and leaves nothing behind.
+func TestEnsureDirs_AnUnreadableParentRefusesBeforeTheCreate(t *testing.T) {
 	t.Parallel()
-	parent := filepath.Join(t.TempDir(), "p")
-	mkdirExact(t, parent, 0o300)
-	t.Cleanup(func() { _ = os.Chmod(parent, 0o700) })
-	if f, err := os.Open(parent); err == nil {
-		_ = f.Close()
-		t.Skip("this uid or filesystem reads a 0300 directory")
-	}
-	dir := filepath.Join(parent, "priv")
-	_, err := EnsurePrivateDir(dir)
-	if !errors.Is(err, fs.ErrPermission) || errors.Is(err, ErrParentNotSynced) {
-		t.Fatalf("EnsurePrivateDir() = %v, want fs.ErrPermission and not ErrParentNotSynced", err)
-	}
-	if name, ok := FailedName(err); !ok || name != dir {
-		t.Errorf("FailedName = (%q, %t), want (%q, true)", name, ok, dir)
-	}
-	if _, lerr := os.Lstat(dir); !errors.Is(lerr, fs.ErrNotExist) {
-		t.Errorf("Lstat(dir) = %v, want nothing created", lerr)
+	for name, ensure := range map[string]func(dir string) error{
+		"EnsurePrivateDir": func(dir string) error { _, err := EnsurePrivateDir(dir); return err },
+		"EnsureDataDir":    func(dir string) error { _, err := EnsureDataDir(dir); return err },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			parent := filepath.Join(t.TempDir(), "p")
+			mkdirExact(t, parent, 0o300)
+			t.Cleanup(func() { _ = os.Chmod(parent, 0o700) })
+			if f, err := os.Open(parent); err == nil {
+				_ = f.Close()
+				t.Skip("this uid or filesystem reads a 0300 directory")
+			}
+			dir := filepath.Join(parent, "priv")
+			err := ensure(dir)
+			if !errors.Is(err, fs.ErrPermission) || errors.Is(err, ErrParentNotSynced) {
+				t.Fatalf("%s() = %v, want fs.ErrPermission and not ErrParentNotSynced", name, err)
+			}
+			if got, ok := FailedName(err); !ok || got != dir {
+				t.Errorf("FailedName = (%q, %t), want (%q, true)", got, ok, dir)
+			}
+			if _, lerr := os.Lstat(dir); !errors.Is(lerr, fs.ErrNotExist) {
+				t.Errorf("Lstat(dir) = %v, want nothing created", lerr)
+			}
+		})
 	}
 }

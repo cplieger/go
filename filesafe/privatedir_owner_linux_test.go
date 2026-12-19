@@ -231,7 +231,7 @@ func linkedRoot(t *testing.T, dir string) (root *os.Root, link string) {
 	if err := os.Symlink(dir, link); err != nil {
 		t.Fatalf("symlink %s: %v", link, err)
 	}
-	return openRootAt(t, link), link
+	return mustOpenRoot(t, link), link
 }
 
 func repoint(t *testing.T, link, target string) {
@@ -242,16 +242,6 @@ func repoint(t *testing.T, link, target string) {
 	if err := os.Symlink(target, link); err != nil {
 		t.Fatalf("symlink %s to %s: %v", link, target, err)
 	}
-}
-
-func openRootAt(t *testing.T, dir string) *os.Root {
-	t.Helper()
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		t.Fatalf("OpenRoot(%s): %v", dir, err)
-	}
-	t.Cleanup(func() { _ = root.Close() })
-	return root
 }
 
 func TestEnsurePrivateDir_RefusesAClosedForeignDirAsNotOwned(t *testing.T) {
@@ -289,7 +279,7 @@ func TestCheckPrivateDirInRoot_RefusesAClosedForeignDirAsNotOwned(t *testing.T) 
 		return
 	}
 	parent, names := closedForeign(t, base)
-	root := openRootAt(t, parent)
+	root := mustOpenRoot(t, parent)
 	for _, name := range names {
 		t.Run(name, func(t *testing.T) {
 			assertNotOwnedAtOpen(t, "CheckPrivateDirInRoot("+parent+", "+name+")", CheckPrivateDirInRoot(root, name), name)
@@ -329,7 +319,7 @@ func TestRootedDirForms_RefuseTheirOwnDirectoryOnceAnotherUidOwnsIt(t *testing.T
 		// Unprivileged, no root this process can open can be taken from it,
 		// so this pins only the verdict on an open root another uid owns.
 		for _, form := range rootedDirForms {
-			if err := form.call(openRootAt(t, "/"), "."); !errors.Is(err, ErrNotOwned) {
+			if err := form.call(mustOpenRoot(t, "/"), "."); !errors.Is(err, ErrNotOwned) {
 				t.Errorf("%s(/, .) = %v, want ErrNotOwned", form.name, err)
 			}
 		}
@@ -337,7 +327,7 @@ func TestRootedDirForms_RefuseTheirOwnDirectoryOnceAnotherUidOwnsIt(t *testing.T
 	}
 	roots := map[string]*os.Root{}
 	for _, name := range []string{"mine", "mine-711"} {
-		roots[name] = openRootAt(t, filepath.Join(base, name))
+		roots[name] = mustOpenRoot(t, filepath.Join(base, name))
 		if err := CheckPrivateDirInRoot(roots[name], "."); err != nil {
 			t.Fatalf("CheckPrivateDirInRoot(%s, .) while nobody owns it = %v, want nil", name, err)
 		}
@@ -398,7 +388,7 @@ func TestPrivateDir_AnswersAPermissionErrorForAParentItCannotRead(t *testing.T) 
 	})
 	t.Run("CheckPrivateDirInRoot under a closed foreign parent", func(t *testing.T) {
 		name := filepath.Join(names[0], "credentials")
-		assertPlainPermission(t, "CheckPrivateDirInRoot("+name+")", CheckPrivateDirInRoot(openRootAt(t, rootDir), name))
+		assertPlainPermission(t, "CheckPrivateDirInRoot("+name+")", CheckPrivateDirInRoot(mustOpenRoot(t, rootDir), name))
 	})
 }
 
@@ -414,8 +404,8 @@ func TestPrivateDir_AnswersAPermissionErrorForAClosedDirItOwns(t *testing.T) {
 	mkdirExact(t, closed, 0o700)
 	rootDir := filepath.Join(own, "root")
 	mkdirExact(t, rootDir, 0o700)
-	ownRoot := openRootAt(t, own)
-	closedRoot := openRootAt(t, rootDir)
+	ownRoot := mustOpenRoot(t, own)
+	closedRoot := mustOpenRoot(t, rootDir)
 	closeDir(t, closed)
 	closeDir(t, rootDir)
 
@@ -475,7 +465,7 @@ func TestCheckPrivateDirInRoot_ClassifiesARefusedOpenByALookupAfterIt(t *testing
 		return
 	}
 	own := ownDir(t, base)
-	root := openRootAt(t, own)
+	root := mustOpenRoot(t, own)
 	withPinOpenHook(t, func(string) { awaitParent(t) })
 	assertNotOwnedAtOpen(t, "CheckPrivateDirInRoot("+own+", turned)", CheckPrivateDirInRoot(root, "turned"), "turned")
 }
@@ -495,7 +485,7 @@ func TestCheckPrivateDirInRoot_AnswersErrRacedForANameSwappedBeforeARefusedOpen(
 		t.Cleanup(func() { _ = os.Chmod(d, 0o700) })
 	}
 	mkdirExact(t, dir, 0)
-	root := openRootAt(t, own)
+	root := mustOpenRoot(t, own)
 	withPinOpenHook(t, func(string) {
 		mustRename(t, dir, moved)
 		mkdirExact(t, dir, 0)
@@ -524,7 +514,7 @@ func TestCheckPrivateDirInRoot_RefusesAClosedRootWhoseDirectoryMoved(t *testing.
 		t.Run(name, func(t *testing.T) {
 			dir := filepath.Join(own, "moving")
 			mkdirExact(t, dir, 0o700)
-			root := openRootAt(t, dir)
+			root := mustOpenRoot(t, dir)
 			away, err := os.MkdirTemp(own, "away-")
 			if err != nil {
 				t.Fatalf("MkdirTemp: %v", err)
@@ -581,7 +571,7 @@ func TestNotOwnedError_CarriesBothUidsEachPrivateDirCheckCompared(t *testing.T) 
 	}{
 		{ensureErr, "EnsurePrivateDir", dir},
 		{CheckPrivateDir(dir), "CheckPrivateDir", dir},
-		{CheckPrivateDirInRoot(openRootAt(t, rootDir), name), "CheckPrivateDirInRoot", name},
+		{CheckPrivateDirInRoot(mustOpenRoot(t, rootDir), name), "CheckPrivateDirInRoot", name},
 	}
 	msgs := make([]string, len(got))
 	for i, g := range got {

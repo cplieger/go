@@ -12,10 +12,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -359,37 +361,48 @@ func TestAcquireLease_ContextCancelWhileWaiting(t *testing.T) {
 	}
 }
 
+// A waiter takes the lease at its first poll after the holder's Close, so
+// within one poll interval of it, on the bubble's clock: no wall-clock bound
+// a loaded runner can miss.
 func TestAcquireLease_SeesAReleaseWithinOnePoll(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "app.lock")
-	holder, err := TryLease(path)
-	if err != nil {
-		t.Fatalf("TryLease: %v", err)
-	}
-	type result struct {
-		at  time.Time
-		err error
-	}
-	got := make(chan result, 1)
-	go func() {
-		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-		defer cancel()
-		l, err := AcquireLease(ctx, path)
-		at := time.Now()
-		closeIfLease(l)
-		got <- result{at: at, err: err}
-	}()
-	pause(t, 170*time.Millisecond)
-	if err := holder.Close(); err != nil {
-		t.Fatalf("Close: %v", err)
-	}
-	closed := time.Now()
-	r := <-got
-	if r.err != nil {
-		t.Fatalf("waiting AcquireLease = %v, want a lease", r.err)
-	}
-	if d := r.at.Sub(closed); d > 100*time.Millisecond {
-		t.Errorf("waiter returned %v after the holder's Close, want within 100ms", d)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		holder, err := TryLease(path)
+		if err != nil {
+			t.Fatalf("TryLease: %v", err)
+		}
+		type result struct {
+			at  time.Time
+			err error
+		}
+		got := make(chan result, 1)
+		go func() {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			l, err := AcquireLease(ctx, path)
+			at := time.Now()
+			closeIfLease(l)
+			got <- result{at: at, err: err}
+		}()
+		time.Sleep(170 * time.Millisecond)
+		select {
+		case r := <-got:
+			t.Fatalf("waiting AcquireLease returned %v before the holder's Close", r.err)
+		default:
+		}
+		if err := holder.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+		closed := time.Now()
+		r := <-got
+		if r.err != nil {
+			t.Fatalf("waiting AcquireLease = %v, want a lease", r.err)
+		}
+		// docs/leases.md: the waiting forms retry every 50 ms.
+		if d := r.at.Sub(closed); d < 0 || d > 50*time.Millisecond {
+			t.Errorf("waiter returned %v after the holder's Close, want within one 50 ms retry", d)
+		}
+	})
 }
 
 func TestAcquireLease_DoneContextOpensNothing(t *testing.T) {
@@ -448,15 +461,27 @@ func TestAcquireLease_RefusesASymlink(t *testing.T) {
 				if !errors.Is(err, ErrSymlinkTarget) {
 					t.Errorf("err = %v, want ErrSymlinkTarget", err)
 				}
-				// The refusal is the kernel's, so the native chain a caller
-				// could already match stays reachable: the open's own
-				// *fs.PathError and the errno this kernel picks for a
-				// no-follow open, which is not ELOOP everywhere.
-				if want := noFollowErrno(t, path); !errors.Is(err, want) {
-					t.Errorf("err = %v, want it to match the no-follow open's %v", err, want)
+				if name, ok := FailedName(err); !ok || name != path {
+					t.Errorf("FailedName = (%q, %v), want (%q, true)", name, ok, path)
 				}
-				if pe, ok := errors.AsType[*fs.PathError](err); !ok || pe.Path != path {
-					t.Errorf("errors.As *fs.PathError = %v (ok %v), want one naming %s", pe, ok, path)
+				pe, ok := errors.AsType[*fs.PathError](err)
+				if runtime.GOOS != "linux" {
+					// The attempt's look refuses the link before any open
+					// (docs/leases.md), so no open's error is in the chain.
+					if _, isErrno := errors.AsType[syscall.Errno](err); ok || isErrno {
+						t.Errorf("err = %v, want no *fs.PathError or errno: nothing was opened", err)
+					}
+				} else {
+					// The refusal is the kernel's, so the native chain a caller
+					// could already match stays reachable: the open's own
+					// *fs.PathError and the errno this kernel picks for a
+					// no-follow open, which is not ELOOP everywhere.
+					if want := noFollowErrno(t, path); !errors.Is(err, want) {
+						t.Errorf("err = %v, want it to match the no-follow open's %v", err, want)
+					}
+					if !ok || pe.Path != path {
+						t.Errorf("errors.As *fs.PathError = %v (ok %v), want one naming %s", pe, ok, path)
+					}
 				}
 				free := mustTryLease(t, target)
 				_ = free.Close()
@@ -707,6 +732,7 @@ func TestAcquireLease_RejectsBadPaths(t *testing.T) {
 	}{
 		{name: "empty", path: "", want: ErrEmptyPath},
 		{name: "relative", path: "app.lock", want: ErrUnsafePath},
+		{name: "the root directory", path: "/", want: ErrNotRegular},
 		{name: "null byte", path: "/tmp/app\x00.lock", want: ErrUnsafePath},
 	}
 	for _, form := range allLeaseForms {
@@ -822,8 +848,12 @@ func TestOpenRefusal_EntryGoneAfterARefusedOpenIsRaced(t *testing.T) {
 		t.Fatalf("remove the lock file: %v", err)
 	}
 
-	a := leaseAttempt{dir: osLockDir{}, base: path, name: path}
-	refusal := &fs.PathError{Op: "openat", Path: path, Err: syscall.EACCES}
+	a, closeDir, err := resolveLeaseAttempt(leaseTarget{name: path})
+	if err != nil {
+		t.Fatalf("resolve the attempt: %v", err)
+	}
+	defer closeDir()
+	refusal := &fs.PathError{Op: "openat", Path: a.base, Err: syscall.EACCES}
 	got := a.openRefusal(refusal, before)
 	if !errors.Is(got, ErrRaced) {
 		t.Errorf("openRefusal(refused, entry gone) = %v, want ErrRaced", got)
@@ -837,22 +867,27 @@ func TestOpenRefusal_EntryGoneAfterARefusedOpenIsRaced(t *testing.T) {
 }
 
 // TestOpenRefusal_UnreadableNameKeepsTheRefusalUnclassed is the other arm: a
-// re-read that fails for any other reason establishes no race, so the
-// kernel's refusal is named and returned as it stands.
+// re-read that fails for any other reason, here the attempt's directory
+// closed under it, establishes no race, so the kernel's refusal is named and
+// returned as it stands.
 func TestOpenRefusal_UnreadableNameKeepsTheRefusalUnclassed(t *testing.T) {
 	dir := t.TempDir()
-	blocker := filepath.Join(dir, "file")
-	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
-		t.Fatalf("seed the blocking file: %v", err)
+	path := filepath.Join(dir, "app.lock")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatalf("seed the lock file: %v", err)
 	}
-	before, err := os.Lstat(blocker)
+	before, err := os.Lstat(path)
 	if err != nil {
-		t.Fatalf("lstat the blocking file: %v", err)
+		t.Fatalf("lstat the lock file: %v", err)
 	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = root.Close()
 
-	path := filepath.Join(blocker, "app.lock")
-	a := leaseAttempt{dir: osLockDir{}, base: path, name: path}
-	refusal := &fs.PathError{Op: "openat", Path: path, Err: syscall.EACCES}
+	a := leaseAttempt{dir: lockDir{root}, base: "app.lock", name: path, whole: true}
+	refusal := &fs.PathError{Op: "openat", Path: a.base, Err: syscall.EACCES}
 	got := a.openRefusal(refusal, before)
 	if errors.Is(got, ErrRaced) {
 		t.Errorf("openRefusal(refused, unreadable name) = %v, want no race verdict", got)
@@ -1027,4 +1062,74 @@ func TestSharedLease_MissingFileIsNotExist(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A writer of an ancestor that redirects the lock file's directory while an
+// absolute-path lease creates its lock file moves no step: the temp is linked
+// in, and removed from, the directory the attempt opened, and the lease then
+// finds its name reaching another file and takes the lock there on a retry.
+// Serial: enforceMode is package state.
+func TestAcquireLease_AnAncestorRedirectedDuringTheCreateMovesNoStep(t *testing.T) {
+	dir := t.TempDir()
+	parent := filepath.Join(dir, "p")
+	mkdirStat(t, parent)
+	mkdirStat(t, filepath.Join(dir, "other"))
+	stubModeProof(t, redirectOnce(t, parent, "other"))
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+
+	l, err := AcquireLease(ctx, filepath.Join(parent, "app.lock"))
+	if err != nil {
+		t.Fatalf("AcquireLease() = %v, want a lease", err)
+	}
+	defer func() { _ = l.Close() }()
+	if covers, err := l.Covers(); err != nil || !covers {
+		t.Errorf("Covers() = (%t, %v), want (true, nil)", covers, err)
+	}
+	entries, err := os.ReadDir(parent + ".moved")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if IsPackageTemp(e.Name()) {
+			t.Errorf("the directory the attempt opened still holds the staging temp %s", e.Name())
+		}
+	}
+}
+
+// A writer of an ancestor that redirects the lock file's directory between
+// the attempt's lstat and its open of an existing lock file gets the attempt
+// no lock on the file the redirect leads to: TryLease is ErrRaced, and that
+// file stays free. On Linux the open goes through the opened directory and
+// the final check finds the name moved; elsewhere the open goes by name and
+// the descriptor fails the compare with the lstat. Serial: leaseOpenHook is
+// package state.
+func TestTryLease_AnAncestorRedirectedBeforeTheOpenIsRaced(t *testing.T) {
+	dir := t.TempDir()
+	parent, other := filepath.Join(dir, "p"), filepath.Join(dir, "other")
+	mkdirStat(t, parent)
+	mkdirStat(t, other)
+	for _, d := range []string{parent, other} {
+		if err := os.WriteFile(filepath.Join(d, "app.lock"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	redirect := redirectOnce(t, parent, "other")
+	orig := leaseOpenHook
+	t.Cleanup(func() { leaseOpenHook = orig })
+	leaseOpenHook = func(string) { redirect() }
+
+	l, err := TryLease(filepath.Join(parent, "app.lock"))
+	if l != nil {
+		_ = l.Close()
+	}
+	if !errors.Is(err, ErrRaced) {
+		t.Fatalf("TryLease() = %v, want ErrRaced", err)
+	}
+	leaseOpenHook = orig
+	theirs, err := TryLease(filepath.Join(other, "app.lock"))
+	if err != nil {
+		t.Fatalf("TryLease(the redirect target) = %v, want it free", err)
+	}
+	_ = theirs.Close()
 }
