@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/jsonx/v2"
 )
 
 // Type names a registered Go type by package path and name. An
@@ -171,10 +172,11 @@ func WithOpenAPIFiles(paths ...string) Option {
 }
 
 // WithReferenceFiles makes Generate write the human reference of the
-// table's OpenAPI document: the HTML page an app serves through
-// httpwire.ReferenceBinding at htmlPath, and the Markdown page GitHub
-// renders at markdownPath, each relative to the working directory like
-// WithOpenAPIFiles' paths. A Registry with a Table requires it.
+// table's OpenAPI document: the HTML page to the file htmlPath, which
+// httpwire.DescriptionAdapter's reference row serves at {Prefix}/reference,
+// and the Markdown page GitHub renders to markdownPath, each relative to
+// the working directory like WithOpenAPIFiles' paths. A Registry with a
+// Table requires it.
 func WithReferenceFiles(htmlPath, markdownPath string) Option {
 	return func(o *options) { o.referenceFiles = []string{htmlPath, markdownPath} }
 }
@@ -362,7 +364,7 @@ func (g *generator) referencedTypes() []typeReference {
 		}{{roleParams, e.Params}, {roleQuery, e.Query}, {"Request", e.Request}} {
 			refs = append(refs, typeReference{role: "endpoint " + e.Name + " " + f.role + " type", wt: f.wt})
 		}
-		for _, s := range e.successes() {
+		for _, s := range e.Successes {
 			refs = append(refs, typeReference{role: fmt.Sprintf("endpoint %s success %d Response type", e.Name, s.Status), wt: s.Response})
 		}
 		for _, er := range e.Errors {
@@ -559,7 +561,7 @@ func (g *generator) validateConstants() error {
 			errs = append(errs, fmt.Errorf("wiregen: constant %q gives the TS name %q, which is reserved", c.TSName, id))
 		case taken:
 			errs = append(errs, fmt.Errorf("wiregen: constants %q and %q both give the TS name %q", prev, c.TSName, id))
-		case int64(c.Value) < -maxSafeInteger || int64(c.Value) > maxSafeInteger:
+		case int64(c.Value) < -jsonx.MaxSafeInteger || int64(c.Value) > jsonx.MaxSafeInteger:
 			errs = append(errs, fmt.Errorf("wiregen: constant %q with value %d is past ±(2^53 - 1), which a TS number literal cannot hold exactly", c.TSName, c.Value))
 		default:
 			claimed[id] = c.TSName

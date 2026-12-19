@@ -217,7 +217,8 @@ type Tag string
 func (t *Tag) UnmarshalText(b []byte) error { *t = Tag(b); return nil }
 
 // Coded is an int read through its pointer UnmarshalJSON, which wins over
-// UnmarshalText.
+// UnmarshalText, so a request refuses it: encoding/json writes its
+// decimal, which that method need not read.
 type Coded int32
 
 // UnmarshalText is never called: UnmarshalJSON wins.
@@ -230,11 +231,70 @@ func (c *Coded) UnmarshalJSON(b []byte) error {
 	return err
 }
 
-// Accepted carries the text decoders a request accepts.
+// Accepted carries the text decoders a request accepts: a string key read
+// through UnmarshalText is its string on both sides, and a decimal key's
+// JSON methods never carry it.
 type Accepted struct {
-	Tag   Tag            `json:"tag"`
-	Coded Coded          `json:"coded"`
-	ByTag map[Tag]string `json:"byTag"`
+	Tag      Tag                 `json:"tag"`
+	ByTag    map[Tag]string      `json:"byTag"`
+	ByPrefix map[Prefixed]string `json:"byPrefix"`
+	ByRank   map[Rank]string     `json:"byRank"`
+}
+
+// Rank is an integer with its own JSON form and a Range. A map key of it
+// ignores the JSON form, since encoding/json carries a key by its kind: its
+// names are its decimal, held to the Range.
+type Rank int
+
+// MarshalJSON writes the rank as a number.
+func (r Rank) MarshalJSON() ([]byte, error) { return json.Marshal(int(r)) }
+
+// UnmarshalJSON reads the rank as a number.
+func (r *Rank) UnmarshalJSON(b []byte) error { return json.Unmarshal(b, (*int)(r)) }
+
+// Range bounds a rank.
+func (Rank) Range() (lo, hi int64) { return 1, 9 }
+
+// ByPointer is keyed by a pointer, which encoding/json reads as a new
+// address for each name.
+type ByPointer map[*Item]string
+
+// ByAny is keyed by an interface.
+type ByAny map[any]string
+
+// Flag is a bool written and read as its text; as a map key its kind
+// refuses it first.
+type Flag bool
+
+// MarshalText writes the flag.
+func (f Flag) MarshalText() ([]byte, error) { return []byte(strconv.FormatBool(bool(f))), nil }
+
+// UnmarshalText reads the flag.
+func (f *Flag) UnmarshalText(b []byte) error {
+	v, err := strconv.ParseBool(string(b))
+	*f = Flag(v)
+	return err
+}
+
+// ByFlag is keyed by Flag.
+type ByFlag map[Flag]string
+
+// Boxed holds an interface, so a name may read as a key Go cannot
+// compare.
+type Boxed struct{ V any }
+
+// MarshalText writes the box's one form.
+func (Boxed) MarshalText() ([]byte, error) { return []byte("b"), nil }
+
+// UnmarshalText reads the name into the box.
+func (b *Boxed) UnmarshalText(t []byte) error { b.V = string(t); return nil }
+
+// ByBoxed is keyed by Boxed.
+type ByBoxed map[Boxed]string
+
+// HasCoded carries a Coded.
+type HasCoded struct {
+	Coded Coded `json:"coded"`
 }
 
 // Blob is written as base64 text and read through its pointer UnmarshalText,
@@ -285,3 +345,24 @@ type commandCreate struct {
 func (Command) Cases() (string, map[string]reflect.Type) {
 	return "type", map[string]reflect.Type{"create": reflect.TypeFor[commandCreate]()}
 }
+
+// Appended is a map key written through AppendText alone, as "a" and its
+// digits, which only an UnmarshalText could read back.
+type Appended int
+
+// AppendText writes the key as a and its digits.
+func (a Appended) AppendText(b []byte) ([]byte, error) {
+	return append(b, "a"+strconv.Itoa(int(a))...), nil
+}
+
+// ByAppended is keyed by Appended.
+type ByAppended map[Appended]string
+
+// Tiny is an int8 key whose Range passes int8's.
+type Tiny int8
+
+// Range bounds a Tiny past int8's range.
+func (Tiny) Range() (lo, hi int64) { return 1, 1000 }
+
+// ByTiny is keyed by a Tiny.
+type ByTiny map[Tiny]string

@@ -112,7 +112,7 @@ func Table() *httpwire.Table {
 		},
 		Endpoints: []httpwire.Endpoint{
 			{
-				Name: "notes.read", Method: http.MethodGet, Path: "/notes/{id}", Summary: "Read a note", Description: "Reads one note.",
+				Name: "notes.get", Method: http.MethodGet, Path: "/notes/{id}", Summary: "Read a note", Description: "Reads one note.",
 				Params: reflect.TypeFor[NoteParams](), Response: reflect.TypeFor[Note](), Access: scoped("read"),
 				Owners: []*httpwire.Owner{store},
 			},
@@ -122,7 +122,7 @@ func Table() *httpwire.Table {
 				Access: scoped("write"), IfMatch: true, Owners: []*httpwire.Owner{commits, store},
 			},
 			{
-				Name: "users.register", Method: http.MethodPost, Path: "/users", Summary: "Register", Description: "Registers a user, or answers the one a resend registered.",
+				Name: "users.register", Method: http.MethodPost, Path: "/users/register", Summary: "Register", Description: "Registers a user, or answers the one a resend registered.",
 				Request: reflect.TypeFor[Registration](), Response: reflect.TypeFor[User](), Status: http.StatusCreated,
 				Successes: []httpwire.Success{{Status: http.StatusOK, Response: reflect.TypeFor[User]()}},
 				Access:    httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"key"}, Scope: "write"}, Keyed: true, Window: 90 * time.Second,
@@ -132,11 +132,11 @@ func Table() *httpwire.Table {
 				Response: reflect.TypeFor[Nudge](), Successes: []httpwire.Success{{Status: http.StatusNoContent}}, Access: public, Held: true,
 			},
 			{
-				Name: "session.change", Method: http.MethodPost, Path: "/session", Summary: "Change the session", Description: "Signs in or out as the named account.",
+				Name: "session.change", Method: http.MethodPost, Path: "/session/change", Summary: "Change the session", Description: "Signs in or out as the named account.",
 				Request: reflect.TypeFor[Hint](), Kind: httpwire.Raw, ContentTypes: []string{"application/json"}, Access: public, SetsCredential: true,
 			},
 			{
-				Name: "files.read", Method: http.MethodGet, Path: "/files/{id}", Summary: "Read a file", Description: "Reads a file.",
+				Name: "files.get", Method: http.MethodGet, Path: "/files/{id}", Summary: "Read a file", Description: "Reads a file.",
 				Params: reflect.TypeFor[FileParams](), Kind: httpwire.Raw, ContentTypes: []string{"text/plain"}, Access: public, Conditional: true,
 			},
 		},

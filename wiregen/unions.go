@@ -1,20 +1,23 @@
 package wiregen
 
 import (
-	"cmp"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"reflect"
-	"runtime"
 	"slices"
 	"strings"
+
+	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/httpwire/jsonshape"
 )
 
 // Union declares Type, a registered struct, a union tagged by its Tag field,
-// named by wire name. The TS type is a discriminated union, the decoder
-// refuses a field another case owns, and OpenAPI gets a oneOf with a
-// discriminator whose cases admit no other property. Type answers Cases()
+// named by wire name. The TS type is a discriminated union, whose decoder
+// drops a member only another case carries, and OpenAPI gets a oneOf with
+// a discriminator over one component per case, closed in a request and
+// open in a response. Type answers Cases()
 // (tag string, cases map[string]reflect.Type) on the value receiver, as
 // httpwire's binder reads it, and Generate refuses a Union that disagrees
 // with it.
@@ -377,7 +380,7 @@ func (e *astEngine) caseValues(u *Union, ti *typeInfo) ([]string, error) {
 	}
 	members := e.gen.enums[tag.Ref].values
 	if !slices.Equal(slices.Sorted(slices.Values(members)), values) {
-		return nil, fmt.Errorf("cases %v must be exactly the members of tag enum %s, %v", values, tag.Ref.Name, members)
+		return nil, fmt.Errorf("cases %v must be exactly the members of tag enum %s", values, tag.Ref.Name)
 	}
 	return members, nil
 }
@@ -562,19 +565,23 @@ func checkCases(u *Union) error {
 	if u.Type.rt == nil {
 		return errors.New("its Type names no Go type to call Cases on; name it with TypeRef or TypeOf")
 	}
-	m, ok := valueMethod[interface {
-		Cases() (string, map[string]reflect.Type)
-	}](u.Type.rt)
+	tag, cases, ok := httpwire.UnionCases(u.Type.rt)
 	if !ok {
 		return errors.New("has no Cases() (tag string, cases map[string]reflect.Type) on the value receiver, which httpwire's binder reads")
 	}
-	tag, cases := m.Cases()
 	if tag != u.Tag {
-		return fmt.Errorf("its Tag is %q, but its Cases names the tag %q", u.Tag, tag)
+		return fmt.Errorf("its Tag is %q, but its Cases names another tag", u.Tag)
 	}
-	want, got := slices.Sorted(maps.Keys(u.Cases)), slices.Sorted(maps.Keys(cases))
-	if !slices.Equal(want, got) {
-		return fmt.Errorf("its Union lists the cases %v, but its Cases method lists %v", want, got)
+	want := slices.Sorted(maps.Keys(u.Cases))
+	missing := slices.DeleteFunc(slices.Clone(want), func(v string) bool { _, ok := cases[v]; return ok })
+	extra := len(cases) - len(want) + len(missing)
+	switch {
+	case len(missing) > 0 && extra > 0:
+		return fmt.Errorf("its Union lists the cases %v, which its Cases method does not name, and its Cases method names %d case(s) its Union does not list", missing, extra)
+	case len(missing) > 0:
+		return fmt.Errorf("its Union lists the cases %v, which its Cases method does not name", missing)
+	case extra > 0:
+		return fmt.Errorf("its Cases method names %d case(s) its Union does not list", extra)
 	}
 	for _, v := range want {
 		if err := checkCase(u, v, cases[v]); err != nil {
@@ -585,15 +592,14 @@ func checkCases(u *Union) error {
 }
 
 // checkCase holds case v of u to ct, the struct its type's Cases names:
-// the same member names besides the payload, each member present as the
-// union type's is (its omit option and pointer depth) unless u.Required
-// lists it for v, which ct must then require, and the payload member typed
-// as u.PayloadTypes gives it.
+// the same member names besides the payload, each with the union type's
+// member type, pointer depth and presence, or required where u.Required
+// lists it for v, and the payload member typed as u.PayloadTypes gives it.
 func checkCase(u *Union, v string, ct reflect.Type) error {
 	if ct == nil || ct.Kind() != reflect.Struct {
 		return fmt.Errorf("case %q is %v in its Cases method, which is no struct", v, ct)
 	}
-	members := jsonMembers(ct)
+	members := jsonshape.Members(ct)
 	payload, carries := members[u.Payload]
 	if u.Payload != "" {
 		delete(members, u.Payload)
@@ -612,62 +618,158 @@ func checkCase(u *Union, v string, ct reflect.Type) error {
 		return fmt.Errorf("case %q has no PayloadTypes entry, but %v carries the payload %q", v, ct, u.Payload)
 	case pt != (Type{}) && !carries:
 		return fmt.Errorf("case %q has the payload type %s, but %v carries no %q", v, pt.Name, ct, u.Payload)
-	case pt != (Type{}) && !samePayload(TypeOf(payload.t), u.PayloadTypes[v]):
-		return fmt.Errorf("case %q has the payload type %s, but %v carries %q as %v", v, pt.Name, ct, u.Payload, payload.t)
+	case pt != (Type{}) && !samePayload(TypeOf(memberType(ct, payload)), u.PayloadTypes[v]):
+		return fmt.Errorf("case %q has the payload type %s, but %v carries %q as %v", v, pt.Name, ct, u.Payload, memberType(ct, payload))
 	}
 	return nil
 }
 
-// checkPresence holds each of case v's members to the presence httpwire's
-// binder reads from ct: a member u.Required lists for v is required there,
-// with no omit option and no pointer, and any other is present as the
-// union type's member of that name is.
-func checkPresence(u *Union, v string, ct reflect.Type, members map[string]caseMember, payload caseMember, carries bool) error {
-	own := jsonMembers(u.Type.rt)
+// checkPresence holds each of case v's members to the union type's member
+// of that name, as httpwire reads both: the same type under its pointers,
+// unless the union holds the member as raw JSON, and the same pointer depth
+// and presence in a request and in an answer, except that a member
+// u.Required lists for v is required in both, with or without the union
+// member's pointer. Their quoting is held once the sides the union crosses
+// are known (checkUnionQuoting).
+func checkPresence(u *Union, v string, ct reflect.Type, members map[string]jsonshape.Member, payload jsonshape.Member, carries bool) error {
+	own := jsonshape.Members(u.Type.rt)
 	required := u.Required[v]
-	if carries && slices.Contains(required, u.Payload) && !payload.required() {
+	if carries && slices.Contains(required, u.Payload) && !requiredMember(payload) {
 		return fmt.Errorf("case %q requires %q, but %v leaves it optional", v, u.Payload, ct)
 	}
 	for _, name := range slices.Sorted(maps.Keys(members)) {
-		m, o := members[name], own[name]
+		m := members[name]
+		o, ok := own[name]
+		if !ok {
+			return fmt.Errorf("case %q member %q is no member of %v", v, name, u.Type.rt)
+		}
+		mt, ot := memberType(ct, m), memberType(u.Type.rt, o)
+		md, mterm, mends := pointerDepth(mt)
+		od, oterm, oends := pointerDepth(ot)
 		switch {
+		case !mends:
+			return fmt.Errorf("case %q member %q in %v is %v, which enters a cycle through pointers alone", v, name, ct, mt)
+		case !oends:
+			return fmt.Errorf("case %q member %q in %v is %v, which enters a cycle through pointers alone", v, name, u.Type.rt, ot)
+		case mterm != oterm && oterm != rawMessage:
+			return fmt.Errorf("case %q member %q is %v in %v but %v in %v", v, name, ot, u.Type.rt, mt, ct)
 		case slices.Contains(required, name):
-			if !m.required() {
+			if !requiredMember(m) {
 				return fmt.Errorf("case %q requires %q, but %v leaves it optional", v, name, ct)
 			}
-		case m.omit != o.omit:
-			return fmt.Errorf("case %q member %q is %s in %v but %s in %v", v, name, o.presence(), u.Type.rt, m.presence(), ct)
-		case pointerDepth(m.t) != pointerDepth(o.t):
-			return fmt.Errorf("case %q member %q is %v in %v but %v in %v", v, name, o.t, u.Type.rt, m.t, ct)
+		case md != od:
+			return fmt.Errorf("case %q member %q is %v in %v but %v in %v", v, name, ot, u.Type.rt, mt, ct)
+		case presence(m) != presence(o):
+			return fmt.Errorf("case %q member %q is %s in %v but %s in %v", v, name, presence(o), u.Type.rt, presence(m), ct)
 		}
 	}
 	return nil
 }
 
-// caseMember is a JSON member encoding/json reads from a struct: its
-// field's type and whether an omit option lets it be left out.
-type caseMember struct {
-	t    reflect.Type
-	omit bool
+// requiredMember reports whether httpwire's binder refuses m absent from a
+// request and encoding/json writes it in every answer.
+func requiredMember(m jsonshape.Member) bool {
+	return !httpwire.RequestMemberOptional(m) && !m.MayOmitOnWrite()
 }
 
-// required reports whether httpwire's binder refuses m absent: no omit
-// option and no pointer.
-func (m caseMember) required() bool { return !m.omit && m.t.Kind() != reflect.Pointer }
-
-func (m caseMember) presence() string {
-	if m.omit {
+// presence names where m may be left out: in a request, in an answer.
+func presence(m jsonshape.Member) string {
+	switch request, answer := httpwire.RequestMemberOptional(m), m.MayOmitOnWrite(); {
+	case request && answer:
 		return "optional"
+	case request:
+		return "optional in a request only"
+	case answer:
+		return "optional in an answer only"
+	default:
+		return "required"
 	}
-	return "required"
 }
 
-func pointerDepth(t reflect.Type) int {
-	n := 0
-	for ; t.Kind() == reflect.Pointer; t = t.Elem() {
-		n++
+// memberType is the type of struct t's field that member m names.
+func memberType(t reflect.Type, m jsonshape.Member) reflect.Type {
+	return t.FieldByIndex(m.Path).Type
+}
+
+func quoting(m jsonshape.Member) string {
+	write, read := m.QuotedOn(jsonshape.SideWrite), m.QuotedOn(jsonshape.SideRead)
+	switch {
+	case write && read:
+		return "quoted by ,string"
+	case write:
+		return "quoted by ,string when written"
+	case read:
+		return "quoted by ,string when read"
+	default:
+		return "unquoted"
 	}
-	return n
+}
+
+// pointerDepth is the number of pointers t is behind and the type under
+// them, and false when they lead back to a type met on the way (type P *P),
+// as httpwire's walk checks: a second walker at half speed meets the first
+// inside a cycle.
+func pointerDepth(t reflect.Type) (depth int, terminal reflect.Type, ends bool) {
+	n, slow := 0, t
+	for ; t.Kind() == reflect.Pointer; n++ {
+		if t = t.Elem(); n%2 == 1 {
+			slow = slow.Elem()
+		}
+		if t == slow {
+			return n, nil, false
+		}
+	}
+	return n, t, true
+}
+
+// rawMessage is the raw JSON a union may hold a member as, whose bytes
+// carry any case's type.
+var rawMessage = reflect.TypeFor[json.RawMessage]()
+
+// checkUnionQuoting holds each case member of every union to the union
+// type's member of that name in its ,string quoting, as httpwire reads
+// both, on each side the union crosses: read where a request reaches it,
+// written where an answer does.
+func (e *astEngine) checkUnionQuoting() error {
+	used := e.usedDirections()
+	var errs []error
+	for i := range e.gen.Unions {
+		u := &e.gen.Unions[i]
+		var sides []jsonshape.Side
+		if used[u.Type.named()][dirRequest] {
+			sides = append(sides, jsonshape.SideRead)
+		}
+		if used[u.Type.named()][dirResponse] {
+			sides = append(sides, jsonshape.SideWrite)
+		}
+		if err := unionQuoting(u, sides); err != nil {
+			errs = append(errs, fmt.Errorf("wiregen: union %s: %w", goName(u.Type), err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// unionQuoting holds u's case members to its own on sides; checkCases has
+// held u to its Cases.
+func unionQuoting(u *Union, sides []jsonshape.Side) error {
+	_, cases, _ := httpwire.UnionCases(u.Type.rt)
+	own := jsonshape.Members(u.Type.rt)
+	for _, v := range slices.Sorted(maps.Keys(u.Cases)) {
+		ct := cases[v]
+		members := jsonshape.Members(ct)
+		for _, name := range slices.Sorted(maps.Keys(members)) {
+			m, o := members[name], own[name]
+			if _, ot, _ := pointerDepth(memberType(u.Type.rt, o)); name == u.Payload || ot == rawMessage {
+				continue
+			}
+			for _, side := range sides {
+				if m.QuotedOn(side) != o.QuotedOn(side) {
+					return fmt.Errorf("case %q member %q is %s in %v but %s in %v", v, name, quoting(o), u.Type.rt, quoting(m), ct)
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // samePayload reports whether a case struct's payload member type got is
@@ -679,210 +781,4 @@ func samePayload(got, want Type) bool {
 	}
 	sp, err := spellingOfType(got)
 	return err == nil && sp.key() == want.named()
-}
-
-// jsonMembers maps each JSON member encoding/json reads from struct t to
-// its field's type: a shallower field hides a deeper one, and of two at one
-// depth only a sole tagged one stays.
-func jsonMembers(t reflect.Type) map[string]caseMember {
-	out := map[string]caseMember{}
-	decided, visited := map[string]bool{}, map[reflect.Type]bool{}
-	for level := []reflect.Type{t}; len(level) > 0; {
-		found, next := levelMembers(level, visited)
-		for name, cs := range found {
-			if decided[name] {
-				continue
-			}
-			decided[name] = true
-			if m, ok := dominantMember(cs); ok {
-				out[name] = m
-			}
-		}
-		level = next
-	}
-	return out
-}
-
-// memberCandidate is a field naming a JSON member at one embedding depth.
-type memberCandidate struct {
-	m      caseMember
-	tagged bool
-}
-
-// levelMembers is the members one depth's structs name, and the structs
-// they embed untagged, the next depth; a struct an earlier depth read is
-// read again at none, as encoding/json reads it.
-func levelMembers(level []reflect.Type, visited map[reflect.Type]bool) (map[string][]memberCandidate, []reflect.Type) {
-	found := map[string][]memberCandidate{}
-	var next []reflect.Type
-	for _, lt := range level {
-		if visited[lt] {
-			continue
-		}
-		visited[lt] = true
-		for f := range lt.Fields() {
-			tag := f.Tag.Get("json")
-			if tag == "-" {
-				continue
-			}
-			name, opts, _ := strings.Cut(tag, ",")
-			if embed, ok := promotedStruct(&f, name); ok {
-				next = append(next, embed)
-			} else if f.IsExported() {
-				key := cmp.Or(name, f.Name)
-				found[key] = append(found[key], memberCandidate{caseMember{f.Type, omits(opts)}, name != ""})
-			}
-		}
-	}
-	return found, next
-}
-
-// promotedStruct is the struct an untagged embedded field f promotes its
-// members from, through one pointer at most.
-func promotedStruct(f *reflect.StructField, name string) (reflect.Type, bool) {
-	ft := f.Type
-	if ft.Kind() == reflect.Pointer {
-		ft = ft.Elem()
-	}
-	return ft, f.Anonymous && name == "" && ft.Kind() == reflect.Struct
-}
-
-// omits reports whether a json tag's options let encoding/json leave the
-// member out.
-func omits(opts string) bool {
-	return slices.ContainsFunc(strings.Split(opts, ","), func(o string) bool { return o == "omitempty" || o == "omitzero" })
-}
-
-// dominantMember is the field encoding/json keeps of one depth's
-// candidates for a name: the only one, or the only tagged one.
-func dominantMember(cs []memberCandidate) (caseMember, bool) {
-	if len(cs) == 1 {
-		return cs[0].m, true
-	}
-	var tagged []memberCandidate
-	for _, c := range cs {
-		if c.tagged {
-			tagged = append(tagged, c)
-		}
-	}
-	if len(tagged) == 1 {
-		return tagged[0].m, true
-	}
-	return caseMember{}, false
-}
-
-// valueMethod answers t's methods of interface I, every one taking no
-// argument, when the zero value of t answers them, as httpwire's binder
-// reads them: never for a pointer t, nor for a method reached through an
-// embedded pointer or interface, which the zero value holds nil.
-func valueMethod[I any](t reflect.Type) (I, bool) {
-	var zero I
-	if t.Kind() == reflect.Pointer {
-		return zero, false
-	}
-	m, ok := reflect.TypeAssert[I](reflect.Zero(t))
-	if !ok {
-		return zero, false
-	}
-	if !embedsIndirect(t) {
-		return m, true
-	}
-	for want := range reflect.TypeFor[I]().Methods() {
-		if !byValue(t, want.Name) {
-			return zero, false
-		}
-	}
-	return m, true
-}
-
-// embedsIndirect reports whether struct t embeds a pointer or an interface,
-// directly or through embedded structs; without one, every method t's value
-// has is reached through values.
-func embedsIndirect(t reflect.Type) bool {
-	if t.Kind() != reflect.Struct {
-		return false
-	}
-	for f := range t.Fields() {
-		if !f.Anonymous {
-			continue
-		}
-		if k := f.Type.Kind(); k == reflect.Pointer || k == reflect.Interface || embedsIndirect(f.Type) {
-			return true
-		}
-	}
-	return false
-}
-
-// byValue reports whether t's method name, which t's value has, is reached
-// through embedded values only. Under the Go spec's selector rule the
-// shallowest depth declaring the method wins, and reflect leaves out a
-// method two embeddings declare at that depth, so the first declaration
-// found walking by depth is the one t's value calls.
-func byValue(t reflect.Type, name string) bool {
-	level := []embedding{{t, true}}
-	seen := map[reflect.Type]bool{}
-	for len(level) > 0 {
-		var next []embedding
-		for _, e := range level {
-			if ownsMethod(e.t, name) {
-				return e.value
-			}
-			if e.t.Kind() == reflect.Struct && !seen[e.t] {
-				seen[e.t] = true
-				next = append(next, e.embedded()...)
-			}
-		}
-		level = next
-	}
-	return false
-}
-
-// embedding is a type byValue reaches from the type it walks.
-type embedding struct {
-	t     reflect.Type
-	value bool // every embedding from the walked type down to t is a value
-}
-
-// embedded answers the types struct e.t embeds, one depth down, each under
-// its pointer.
-func (e embedding) embedded() []embedding {
-	var out []embedding
-	for f := range e.t.Fields() {
-		if !f.Anonymous {
-			continue
-		}
-		ft, value := f.Type, e.value && f.Type.Kind() != reflect.Interface
-		if ft.Kind() == reflect.Pointer {
-			ft, value = ft.Elem(), false
-		}
-		out = append(out, embedding{ft, value})
-	}
-	return out
-}
-
-// ownsMethod reports whether t itself, not a type it embeds, holds method
-// name. Reflect lists a struct's promoted methods beside its own; the
-// function of a promoted one is a wrapper the compiler writes, which the
-// runtime places in the file "<autogenerated>".
-func ownsMethod(t reflect.Type, name string) bool {
-	switch t.Kind() {
-	case reflect.Interface:
-		_, ok := t.MethodByName(name)
-		return ok
-	case reflect.Struct:
-	default:
-		_, ok := reflect.PointerTo(t).MethodByName(name)
-		return ok
-	}
-	for _, rt := range []reflect.Type{t, reflect.PointerTo(t)} {
-		m, ok := rt.MethodByName(name)
-		if !ok {
-			continue
-		}
-		f := runtime.FuncForPC(m.Func.Pointer())
-		if file, _ := f.FileLine(f.Entry()); file != "<autogenerated>" {
-			return true
-		}
-	}
-	return false
 }

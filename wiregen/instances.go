@@ -154,23 +154,19 @@ func spellingOf(t types.Type) (typeSpelling, bool) {
 	return typeSpelling{}, false
 }
 
-// eachType calls fn on every Type the registry names outside Enums, union
+// eachType calls fn on every Type the registry names, enums included, union
 // payloads last in case order, so fn can rewrite it.
 func (g *generator) eachType(fn func(*Type)) {
-	slots := make([]*Type, 0, 1+len(g.Types)+5*len(g.endpoints)+len(g.Events)+len(g.Unions))
+	slots := make([]*Type, 0, 1+len(g.Types)+len(g.Enums)+5*len(g.endpoints)+len(g.Events)+len(g.Unions))
 	slots = append(slots, &g.errorEnvelope)
 	for i := range g.Types {
 		slots = append(slots, &g.Types[i])
 	}
+	for i := range g.Enums {
+		slots = append(slots, &g.Enums[i].Type)
+	}
 	for i := range g.endpoints {
-		e := &g.endpoints[i]
-		slots = append(slots, &e.Params, &e.Query, &e.Request)
-		for j := range e.Successes {
-			slots = append(slots, &e.Successes[j].Response)
-		}
-		for j := range e.Errors {
-			slots = append(slots, &e.Errors[j].detail)
-		}
+		slots = append(slots, g.endpoints[i].typeSlots()...)
 	}
 	for i := range g.Events {
 		slots = append(slots, &g.Events[i].Data)
@@ -251,7 +247,21 @@ func (g *generator) readTSNames() error {
 	return nil
 }
 
-// keyTypes rewrites every type the registry names outside Enums to its key,
+// typeSlots are the Types endpoint e names: its params, query and request,
+// each success's response and each error's detail.
+func (e *endpoint) typeSlots() []*Type {
+	slots := make([]*Type, 0, 3+len(e.Successes)+len(e.Errors))
+	slots = append(slots, &e.Params, &e.Query, &e.Request)
+	for j := range e.Successes {
+		slots = append(slots, &e.Successes[j].Response)
+	}
+	for j := range e.Errors {
+		slots = append(slots, &e.Errors[j].detail)
+	}
+	return slots
+}
+
+// keyTypes rewrites every type the registry names to its key,
 // keeping its reflect type for the checks that call its methods.
 // registerName refuses a Type with no package or name, so one is skipped.
 func (g *generator) keyTypes() error {

@@ -66,7 +66,7 @@ type errorRef struct {
 // Status, or no body when Response is zero.
 type success struct {
 	Response Type // zero: no body
-	Status   int  // zero on the first entry only: the kind's default
+	Status   int  // the first entry's is the row's Status, which Derive fills
 	Array    bool // the body is a JSON array of Response
 	NullElem bool // with Array: an element may be null, a []*T's nil
 }
@@ -84,8 +84,8 @@ type endpoint struct {
 	Query      Type
 	Request    Type
 	// Name is the operationId and the ENDPOINTS key. Its TS name splits it
-	// on '.' and '_' and joins the parts in camel case ("notes.read" is
-	// notesRead, "session.sign_in" is sessionSignIn). The TS name names the
+	// on '.' and '_' and joins the parts in camel case ("notes.get" is
+	// notesGet, "session.sign_in" is sessionSignIn). The TS name names the
 	// function, the <name>Endpoint descriptor and, with its first letter
 	// upper-cased, the Error union, the Args interface and the FieldCode
 	// union.
@@ -101,14 +101,13 @@ type endpoint struct {
 	Summary      string
 	Description  string
 	Errors       []errorRef
-	// Security are the operation's alternatives, in order: a request must
-	// satisfy one of them. nil: public.
+	// Security are the operation's OpenAPI security alternatives, in order,
+	// as accessSecurity projects the row's schemes; empty for a row that
+	// publishes none.
 	Security []securityRequirement
 	// Successes are the success responses it answers, each status once, the
-	// first the primary, which the client's decode tries first. No Successes,
-	// or a zero first Status, is the kind's default: 200, 204 for
-	// endpointJSON with no Response, 302 for endpointRedirect. Only
-	// endpointJSON sets Response or Array; a 204 never has one, and a 202
+	// first the primary, at the status Derive gives the row; the client's
+	// decode dispatches on the status it receives. Only endpointJSON sets Response or Array; a 204 never has one, and a 202
 	// may go without one for work not done when it answers.
 	// An endpointRaw or endpointEventStream endpoint's later ones are a
 	// bodiless 204, an endpointEventStream's first is 200, and an
@@ -144,31 +143,6 @@ type endpoint struct {
 // optional.
 type securityRequirement map[string][]string
 
-// successes returns e's success responses, the primary first with its
-// status resolved to the kind's default when zero.
-func (e *endpoint) successes() []success {
-	var primary success
-	if len(e.Successes) > 0 {
-		primary = e.Successes[0]
-	}
-	if primary.Status == 0 {
-		switch {
-		case e.Kind == endpointRedirect:
-			primary.Status = http.StatusFound
-		case e.Kind == endpointJSON && primary.Response == (Type{}):
-			primary.Status = http.StatusNoContent
-		default:
-			primary.Status = http.StatusOK
-		}
-	}
-	out := make([]success, 0, max(1, len(e.Successes)))
-	out = append(out, primary)
-	if len(e.Successes) > 1 {
-		out = append(out, e.Successes[1:]...)
-	}
-	return out
-}
-
 // Event is one named frame of an event-stream endpoint, whose data is a JSON
 // Data.
 type Event struct {
@@ -177,7 +151,8 @@ type Event struct {
 }
 
 // pathTemplate is path with each placeholder's name dropped, so two paths
-// that match the same requests compare equal.
+// whose literal segments are spelled alike compare equal; it compares the
+// spelling, never the unescaped text.
 func pathTemplate(path string) string {
 	var b strings.Builder
 	for rest := path; rest != ""; {
@@ -257,7 +232,7 @@ const (
 // transport cannot carry, and claims each endpoint's TS names in taken on a
 // run writing TS.
 func (g *generator) checkEndpoints(taken map[string]string) error {
-	paths, tsNames := map[string]string{}, map[string]string{}
+	paths, tsNames := map[string]*endpoint{}, map[string]string{}
 	for i := range g.endpoints {
 		e := &g.endpoints[i]
 		if err := claimPath(e, paths); err != nil {
@@ -279,13 +254,14 @@ func (g *generator) checkEndpoints(taken map[string]string) error {
 // claimPath claims e's path template, refusing a path differing from a
 // claimed one only in placeholder names, which OpenAPI forbids
 // (https://spec.openapis.org/oas/v3.1.0#paths-object) and Derive takes on
-// rows of two methods.
-func claimPath(e *endpoint, paths map[string]string) error {
+// rows of two methods. The refusal names both rows, never a path, as
+// Derive's route refusals do.
+func claimPath(e *endpoint, paths map[string]*endpoint) error {
 	template := pathTemplate(e.Path)
-	if prev, ok := paths[template]; ok && prev != e.Path {
-		return fmt.Errorf("wiregen: paths %s and %s differ only in placeholder names, which OpenAPI forbids (https://spec.openapis.org/oas/v3.1.0#paths-object)", prev, e.Path)
+	if prev, ok := paths[template]; ok && prev.Path != e.Path {
+		return fmt.Errorf("wiregen: rows %q and %q have paths that differ only in placeholder names, which OpenAPI forbids (https://spec.openapis.org/oas/v3.1.0#paths-object)", prev.Name, e.Name)
 	}
-	paths[template] = e.Path
+	paths[template] = e
 	return nil
 }
 
@@ -346,15 +322,9 @@ func (e *endpoint) hasFunction() bool {
 	return (e.Kind == endpointJSON || e.Kind == endpointRaw) && !navigated
 }
 
-// isRedirectStatus reports whether st is a status an endpointRedirect endpoint
-// answers.
-func isRedirectStatus(st int) bool {
-	switch st {
-	case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
-		return true
-	}
-	return false
-}
+// is2xx reports whether st is a 2xx, the one class beside a redirect row's
+// 3xx that Derive lets a success status take.
+func is2xx(st int) bool { return st >= 200 && st <= 299 }
 
 func isAlnum(c byte) bool {
 	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
@@ -696,10 +666,13 @@ func (g *generator) generateClient(w *strings.Builder, args map[string]*endpoint
 	}
 	if st.segments {
 		// WHATWG URL parsing drops a "." segment and pops a ".." one, and an
-		// empty segment routes to another path: none can name the argument.
-		// encodeURIComponent throws on a lone surrogate (ECMA-262 Encode).
+		// empty value leaves an empty segment, which fills no {name}
+		// wildcard: none can name the argument.
+		// A "/" or "\" is encoded as %2F or %5C, which the listener's gates
+		// refuse in front of every route. encodeURIComponent throws on a
+		// lone surrogate (ECMA-262 Encode).
 		w.WriteString("function unsafeSegment(v: string): boolean {\n")
-		w.WriteString("  return v === \"\" || v === \".\" || v === \"..\" || /\\p{Cs}/u.test(v);\n")
+		w.WriteString("  return v === \"\" || v === \".\" || v === \"..\" || v.includes(\"/\") || v.includes(\"\\\\\") || /\\p{Cs}/u.test(v);\n")
 		w.WriteString("}\n\n")
 	}
 	if st.blob {
@@ -768,7 +741,7 @@ func emitEndpoint(w *strings.Builder, e *endpoint, args *endpointArgs, st *clien
 	w.WriteString("  method: \"" + e.Method + "\",\n")
 	w.WriteString("  path: \"" + e.Path + "\",\n")
 	w.WriteString("  codes: " + codes + ",\n")
-	w.WriteString("  statuses: " + statusList(e.successes()) + ",\n")
+	w.WriteString("  statuses: " + statusList(e.Successes) + ",\n")
 	st.spec = true
 	statuses := answerStatuses(e)
 	spec := tsEndpointSpec + "<" + statuses + ", \"" + e.Method + "\">"
@@ -922,8 +895,8 @@ func joinParams(a, b string) string {
 // its success result, which a direct clientRequest call infers from answers.
 func answerStatuses(e *endpoint) string {
 	var statuses []string
-	for _, s := range e.successes() {
-		if !isRedirectStatus(s.Status) {
+	for _, s := range e.Successes {
+		if is2xx(s.Status) {
 			statuses = append(statuses, strconv.Itoa(s.Status))
 		}
 	}
@@ -1110,10 +1083,10 @@ func flaggedList(e *endpoint, flag string) string {
 // A redirect row's statuses stay out: the transport refuses a spec answering
 // outside 2xx, and only a navigation follows one.
 func answersLiteral(e *endpoint) string {
-	successes := e.successes()
+	successes := e.Successes
 	parts := make([]string, 0, len(successes))
 	for i, s := range successes {
-		if isRedirectStatus(s.Status) {
+		if !is2xx(s.Status) {
 			continue
 		}
 		shape := `{ body: "none" }`
@@ -1285,7 +1258,7 @@ func pathExpr(path string, args *endpointArgs, st *clientState) string {
 // endpointResult returns e's success type and its descriptor's decode, which
 // takes the answer's status and decodes the body that status declares.
 func endpointResult(e *endpoint, st *clientState) (tsType, decode string) {
-	successes := e.successes()
+	successes := e.Successes
 	bodies := make([]successBody, len(successes))
 	for i, s := range successes {
 		if e.Kind == endpointRaw && i == 0 {

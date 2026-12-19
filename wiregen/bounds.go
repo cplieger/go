@@ -8,9 +8,10 @@ import (
 	"go/types"
 	"reflect"
 	"strconv"
-	"strings"
 
 	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/httpwire/jsonshape"
+	"github.com/cplieger/go/jsonx/v2"
 )
 
 // bounds are the limits a field type declares through its bound methods.
@@ -194,7 +195,7 @@ func (b *bounds) set(name string, vals []constant.Value) string {
 		if lo < 0 || lo > hi || hi < 1 {
 			return fmt.Sprintf("%s %d to %d is not 0 <= lo <= hi with hi >= 1", name, lo, hi)
 		}
-		if hi > maxSafeInteger {
+		if hi > jsonx.MaxSafeInteger {
 			return fmt.Sprintf("%s ends at %d, past 2^53 - 1, the largest integer a TypeScript number holds exactly", name, hi)
 		}
 		if name == methodBytes {
@@ -240,23 +241,40 @@ func (b *bounds) addKeywords(s map[string]any) {
 	}
 }
 
-// misfit returns why b cannot bound a field of fi's shape, or "": Range bounds
-// an integer, Bytes a string, Count a slice.
-func (b *bounds) misfit(fi *fieldInfo) string {
-	switch {
-	case b.hasRange && fi.Kind == kindUint:
+// misfits returns why b, declared by t, cannot bound a value of fi's shape,
+// one reason per bound: Range bounds a signed integer within its kind's
+// range, Bytes a string, Count a slice, and Set a slice of members with wire
+// text of their own.
+func (b *bounds) misfits(t *types.Named, fi *fieldInfo) []string {
+	var why []string
+	switch r := fi.IntRange; {
+	case !b.hasRange:
+	case fi.Kind == kindUint:
 		// httpwire refuses it on every table type (typeRangeProblem).
-		return "declares Range, which only a signed integer type takes"
-	case b.hasRange && fi.Kind != kindInt:
-		return "declares Range, which bounds an integer type"
-	case b.maxBytes > 0 && fi.Kind != kindString:
-		return "declares Bytes, which bounds a string type"
-	case b.hasCount && fi.Kind != kindSlice:
-		return "declares Count, which bounds a slice type"
-	case b.unique && fi.Kind != kindSlice:
-		return "declares Set, which marks a slice type"
+		why = append(why, "declares Range, which only a signed integer type takes")
+	case fi.Kind != kindInt:
+		why = append(why, "declares Range, which bounds an integer type")
+	case b.min > b.max:
+		// namedBounds refused it as empty.
+	case r != nil && (b.min < r[0] || b.max > r[1]):
+		why = append(why, fmt.Sprintf("Range %d to %d is not within %d to %d, its kind's range", b.min, b.max, r[0], r[1]))
 	}
-	return ""
+	if b.maxBytes > 0 && fi.Kind != kindString {
+		why = append(why, "declares Bytes, which bounds a string type")
+	}
+	if b.hasCount && fi.Kind != kindSlice {
+		why = append(why, "declares Count, which bounds a slice type")
+	}
+	switch {
+	case !b.unique:
+	case fi.Kind != kindSlice:
+		why = append(why, "declares Set, which marks a slice type")
+	default:
+		if m := setMembersRefusal(t); m != "" {
+			why = append(why, m)
+		}
+	}
+	return why
 }
 
 // setMembersRefusal is why slice type t cannot be a set, or "": the binder
@@ -270,8 +288,7 @@ func setMembersRefusal(t *types.Named) string {
 		return ""
 	}
 	elem := st.Elem()
-	if marshalCodec(elem) != codecPlain || types.Implements(types.NewPointer(elem), textUnmarshaler) ||
-		types.Implements(types.NewPointer(elem), jsonUnmarshaler) {
+	if c := jsonCodecs(elem); c.Write != jsonshape.CodecKind || c.Read != jsonshape.CodecKind {
 		return why
 	}
 	b, ok := elem.Underlying().(*types.Basic)
@@ -312,7 +329,7 @@ func (fi *fieldInfo) refuseWide() {
 	if fi.Kind != kindInt && fi.Kind != kindUint {
 		return
 	}
-	if c := fi.checkedBounds(); c.min < -maxSafeInteger || c.max > maxSafeInteger {
+	if c := fi.checkedBounds(); c.min < -jsonx.MaxSafeInteger || c.max > jsonx.MaxSafeInteger {
 		fi.refuse(wideRefusal)
 	}
 }
@@ -407,13 +424,5 @@ func (fi *fieldInfo) keyCheck(expr, path string, used *usedIdents) string {
 		return expr
 	}
 	used.helper("checkKeys")
-	return "checkKeys(" + expr + ", " + jsString(keyPattern(r)) + ", \"" + r[0] + "\", \"" + r[1] + "\", " + path + ")"
-}
-
-// keyPattern is the text encoding/json writes for an integer key in range r.
-func keyPattern(r *[2]string) string {
-	if strings.HasPrefix(r[0], "-") {
-		return httpwire.PatternJSONInt
-	}
-	return httpwire.PatternJSONUint
+	return "checkKeys(" + expr + ", " + jsString(fi.KeyPattern) + ", \"" + r[0] + "\", \"" + r[1] + "\", " + path + ")"
 }

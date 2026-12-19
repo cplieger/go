@@ -175,8 +175,8 @@ func tableMembers(doc map[string]any, t *httpwire.Table) error {
 	if doc["x-concepts"], err = tableConcepts(t); err != nil {
 		return err
 	}
-	if t.ClientHeader != "" {
-		doc["x-client-floor"] = t.ClientHeader
+	if t.ClientVersion {
+		doc["x-client-floor"] = httpwire.HeaderClientVersion
 	}
 	if topics := tableTopics(t); len(topics) > 0 {
 		doc["x-topics"] = topics
@@ -560,7 +560,7 @@ func (b *docBuilder) valueSchema(f *fieldInfo, d direction) map[string]any {
 		if r := f.KeyRange; r != nil {
 			// encoding/json writes an integer key as its decimal text, and
 			// reads back only that.
-			s["propertyNames"] = map[string]any{kwPattern: keyPattern(r)}
+			s["propertyNames"] = map[string]any{kwPattern: f.KeyPattern}
 		}
 	default:
 		s = map[string]any{kwType: scalarTypes[f.Kind]}
@@ -607,7 +607,7 @@ func (b *docBuilder) operation(e *endpoint) map[string]any {
 		op["requestBody"] = map[string]any{kwRequired: true, kwContent: content}
 	}
 	responses := map[string]any{}
-	for i, s := range e.successes() {
+	for i, s := range e.Successes {
 		responses[strconv.Itoa(s.Status)] = b.successResponse(e, s, i == 0)
 	}
 	if e.conditional {

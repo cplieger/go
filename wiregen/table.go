@@ -67,10 +67,9 @@ func (g *generator) declareSchemes(schemes map[string]httpwire.Scheme, reqs []se
 	}
 }
 
-// checkTableRegistry refuses a Table Derive did not return, whose rows
-// nothing has checked, events beside the Table, whose stream rows give their
-// own, a run writing no document or no reference and a ClientHeader the
-// client cannot send; it answers the Table's schemes by name.
+// checkTableRegistry refuses a Table Derive did not return, Events beside
+// a Table, and a run writing no document or no reference; it answers the
+// Table's schemes by name.
 func (g *generator) checkTableRegistry() (map[string]httpwire.Scheme, error) {
 	switch {
 	case !g.Table.Derived():
@@ -82,42 +81,30 @@ func (g *generator) checkTableRegistry() (map[string]httpwire.Scheme, error) {
 	case g.o.referenceFiles == nil:
 		return nil, errors.New("wiregen: a Table needs WithReferenceFiles: every document is written with its reference")
 	}
-	if err := checkClientHeader(g.Table.ClientHeader); err != nil {
-		return nil, err
-	}
 	return schemesByName(g.Table.Schemes), nil
-}
-
-// checkClientHeader refuses a ClientHeader the transport sets; Derive
-// refuses one httpwire owns or a browser's fetch forbids a script to set.
-func checkClientHeader(name string) error {
-	if transportSets(name) {
-		return fmt.Errorf("wiregen: the Table's ClientHeader %q is a header the transport sets", name)
-	}
-	return nil
 }
 
 // transportHeaders are the request headers the transport sets itself and
 // refuses in a spec's headers (docs/http-client.md "Transport module"), so
-// no row header and no ClientHeader may name one.
+// no row header may name one.
 var transportHeaders = []string{
 	"Accept", "Content-Type", headerIfNoneMatch, headerIdempotencyKey, headerWireVersion,
 	headerAccountExpect, "Authorization", "Proxy-Authorization", "Cookie",
 }
 
-// transportSets reports whether name is one of transportHeaders; header
-// names are case-insensitive (RFC 9110 section 5.1).
+// transportSets reports whether name is one of transportHeaders, in any
+// ASCII case (RFC 9110 section 5.1), as net/http reads a field name.
 func transportSets(name string) bool {
-	return slices.ContainsFunc(transportHeaders, func(h string) bool { return strings.EqualFold(h, name) })
+	return slices.Contains(transportHeaders, http.CanonicalHeaderKey(name))
 }
 
 // rowHeaderFields are row's Headers as httpwire describes them, refusing a
 // header the transport sets.
-func rowHeaderFields(t *httpwire.Table, row *httpwire.Endpoint) ([]httpwire.HeaderField, error) {
+func rowHeaderFields(row *httpwire.Endpoint) ([]httpwire.HeaderField, error) {
 	if row.Headers == nil {
 		return nil, nil
 	}
-	fields, err := httpwire.HeaderFields(row.Headers, t.ClientHeader)
+	fields, err := httpwire.HeaderFields(row.Headers)
 	if err != nil {
 		return nil, fmt.Errorf("wiregen: row %s Headers: %w", row.Name, err)
 	}
@@ -196,12 +183,12 @@ func eventData(row *httpwire.Endpoint, name string) reflect.Type {
 // tableEndpoint converts one derived row. Its errors are the row's union in
 // Derive's order, each with the catalog's entry.
 func tableEndpoint(t *httpwire.Table, schemes map[string]httpwire.Scheme, row *httpwire.Endpoint) (endpoint, error) {
-	headers, err := rowHeaderFields(t, row)
+	headers, err := rowHeaderFields(row)
 	if err != nil {
 		return endpoint{}, err
 	}
 	e := endpoint{
-		Name: row.Name, Method: row.Method, Path: t.Prefix + row.Path, ContentTypes: row.ContentTypes, RequestTypes: row.RequestTypes,
+		Name: row.Name, Method: row.Method, Path: t.Path(row), ContentTypes: row.ContentTypes, RequestTypes: row.RequestTypes,
 		Summary: row.Summary, Description: row.Description, Kind: tableKinds[row.Kind],
 		Params: TypeOf(row.Params), Query: TypeOf(row.Query), Request: TypeOf(row.Request),
 		Successes:   []success{tableSuccess(row.Status, row.Response)},
@@ -285,11 +272,12 @@ func (g *generator) eventsOf(e *endpoint) []Event {
 	return g.Events
 }
 
-// accessSecurity is the requirement list of a row's Access, the one
-// httpwire.New holds the document to: one requirement per typed scheme the
-// row accepts, each with the row's Scope as its role, and an empty one when
-// the row also accepts a SchemeNone scheme, whose request carries no
-// credential OpenAPI names.
+// accessSecurity is the requirement list of a row's Access: one
+// requirement per typed scheme the row accepts, each with the row's Scope
+// as its role, and an empty one when the row also accepts a SchemeNone
+// scheme, whose request carries no credential OpenAPI names. A
+// SchemeAmbient scheme asks nothing of the client, so it adds no
+// requirement, not even the empty one.
 func accessSecurity(schemes map[string]httpwire.Scheme, a httpwire.Access) []securityRequirement {
 	var scopes []string
 	if a.Scope != "" {
@@ -298,11 +286,13 @@ func accessSecurity(schemes map[string]httpwire.Scheme, a httpwire.Access) []sec
 	var out []securityRequirement
 	untyped := false
 	for _, name := range a.Schemes {
-		if schemes[name].Kind == httpwire.SchemeNone {
+		switch schemes[name].Kind {
+		case httpwire.SchemeNone:
 			untyped = true
-			continue
+		case httpwire.SchemeAmbient:
+		default:
+			out = append(out, securityRequirement{name: scopes})
 		}
-		out = append(out, securityRequirement{name: scopes})
 	}
 	if untyped && len(out) > 0 {
 		out = append(out, securityRequirement{})
@@ -410,11 +400,9 @@ func accountExpectHeader(setsCredential bool) wireHeader {
 	}
 }
 
-// rowHeaders are row's header parameters: its Headers fields, the
-// Idempotency-Key a Keyed row takes, the If-Match an IfMatch row takes, the
-// If-None-Match a Conditional row may carry, the Wire-Version a write may
-// carry and a Keyed write must, a write's Account-Expect, and t's client
-// floor header.
+// rowHeaders are row's header parameters, in document order: its Headers
+// fields, then the headers the binder reads for row's options and t's
+// ClientVersion.
 func rowHeaders(t *httpwire.Table, row *httpwire.Endpoint, fields []httpwire.HeaderField) []wireHeader {
 	printable := func(lo, hi int) map[string]any {
 		return map[string]any{kwType: schemaString, kwMinLength: lo, "maxLength": hi, kwPattern: httpwire.PatternHeader}
@@ -438,8 +426,8 @@ func rowHeaders(t *httpwire.Table, row *httpwire.Endpoint, fields []httpwire.Hea
 		hs = append(hs, wireHeader{name: headerWireVersion, required: row.Keyed, schema: printable(wireVersionLen, wireVersionLen)},
 			accountExpectHeader(row.SetsCredential))
 	}
-	if t.ClientHeader != "" {
-		hs = append(hs, wireHeader{name: t.ClientHeader, schema: map[string]any{kwType: schemaString, kwPattern: httpwire.PatternHeader}})
+	if t.ClientVersion {
+		hs = append(hs, wireHeader{name: httpwire.HeaderClientVersion, schema: map[string]any{kwType: schemaString, kwPattern: httpwire.PatternHeader}})
 	}
 	return hs
 }

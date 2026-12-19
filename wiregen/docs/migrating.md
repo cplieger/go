@@ -1,6 +1,164 @@
 # Migrating
 
-Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state. An additive release lists what it lets you do.
+Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state. An additive release lists what it lets you do. To see the steps between two pins, run `git diff wiregen/v3.0.0-dev.<old>..wiregen/v3.0.0-dev.<new> -- wiregen/docs/migrating.md`.
+
+## wiregen reads the JSON rules from httpwire's jsonshape
+
+Take httpwire's own steps up to `v1.0.0-dev.77` first: `git diff httpwire/v1.0.0-dev.76..httpwire/v1.0.0-dev.77 -- httpwire/docs/migrating.md` lists them.
+
+### Source
+
+1. Require `github.com/cplieger/go/httpwire` at `v1.0.0-dev.77` beside wiregen. wiregen reads the JSON rules from its `jsonshape` package (`github.com/cplieger/go/httpwire/jsonshape`), so the two move together.
+
+### Client
+
+1. Pin npm `@cplieger/httpwire` to `1.0.0-dev.77`, then regenerate your document, client and reference.
+
+## A request body's readers, and Range bounds
+
+### Source
+
+1. The reader refusals, such as a type that writes its plain shape but reads through `UnmarshalJSON`, now apply where a request body reaches the type alone: a `Params` or `Query` type, which the binder reads from URL text, may hold one.
+2. An integer type's `Range`, a decimal map key's type's included, must lie within its kind's range, as the binder holds it: one that passes it is refused, where a field's was narrowed to the kind. Narrow the `Range`.
+
+### Client
+
+1. A decimal key's names are checked against its type's `Range`, before sending and when decoding, where they were checked against its kind's range alone, and the arbitraries draw within it.
+
+## A union's case members carry the union's types
+
+### Source
+
+1. A case struct's member must have the type the union type's member of that name has under its pointers, a `Required` member's included; one of another type is refused. Give the case struct the union's member type.
+2. A case member's `,string` quoting is held to the union's on the sides the union crosses alone: read where a request reaches it, written where an answer does. A member the union holds as a `json.RawMessage`, behind a pointer or not, is held to none.
+
+## A type that lists a closed set is registered
+
+### Source
+
+1. A type that declares `Values() []string` and is not a registered enum, or `Cases() (string, map[string]reflect.Type)` and is not a registered union, is refused wherever a value of it is reached, a registered type included, where it was a plain value; a map key keeps its own key rules. Register it with `StringEnum`, `TextEnum` or a `Union`, or drop the method.
+
+### Client
+
+1. Regenerate: such a field is typed by its enum or union, whose decoder checks its members or cases.
+
+## A writer that needs an address is taken where encoding/json addresses it
+
+### Source
+
+1. A type whose preferred writer, `AppendText` or `MarshalText`, is on its pointer receiver alone is now a `string` behind a pointer and as a slice item, where it was refused. Held by value, as a struct member, a map value or an `httpwire.Null`'s value, it stays refused: hold a pointer, or move the method to a value receiver.
+2. A writer, or a map key's text method, that an embedded pointer or interface promotes is refused, since it may run on nil. Hold the embedded type as a named member, embed a concrete type by value, or declare the method on the type itself.
+3. A `TextEnum` whose value has an `AppendText` beside its `MarshalText`, or whose `MarshalText` is on the pointer alone, is refused, since `encoding/json` would not write the names `MarshalText` gives. Drop the other writer, or move `MarshalText` to a value receiver.
+4. A stream method with a type parameter, such as `MarshalJSONTo[T]`, is no writer, as for `encoding/json`: the type is planned by its kind.
+
+### Client
+
+1. Regenerate: a field of such a type behind a pointer or in a slice is typed `string`.
+
+## One Client-Version header
+
+Take httpwire's own steps for this change, "One Client-Version header" in its `docs/migrating.md`, first.
+
+### Client
+
+1. Regenerate your document, client and reference. On a table whose `ClientVersion` is set, `x-client-floor` and every row's header parameter name `Client-Version`, and `WIRE_VERSION` moves.
+2. Have each client you ship send its version in the `Client-Version` request header where it sent the table's old one.
+
+## Upstream carries no message
+
+Take httpwire's own steps for this change, "Upstream carries no message" in its `docs/migrating.md`, first.
+
+### Client
+
+1. Regenerate your document, client and reference. The `Upstream` type holds `service` and `status`, with no `message`, and `WIRE_VERSION` moves. Drop a read of `upstream.message`, and ship the regenerated client with the server: a client on an older `@cplieger/httpwire` refuses an `upstream` member with no `message`.
+
+## A scheme for an admission the request does not carry
+
+Additive. httpwire's steps for this change are "A scheme for an admission the request does not carry" in its `docs/migrating.md`.
+
+### Client
+
+1. Nothing to change: a `SchemeAmbient` scheme writes no `components.securitySchemes` entry and no requirement in a row's `security`, so a regenerated document, client and reference are unchanged and no `WIRE_VERSION` moves.
+
+## A listener's refusals carry the API's Wire-Version
+
+Take httpwire's own steps for this change, "A listener's refusals carry the API's Wire-Version" in its `docs/migrating.md`, first.
+
+### Client
+
+1. Regenerate your document, client and reference. Every row's error codes gain the codes httpserver's gates answer before any route, `loopback_only`, `auth_https_required`, `forwarded_proto_required`, and `cross_origin_refused` where it was missing, and `WIRE_VERSION` moves. Behind `api.Responder()` those refusals carry the API's `Wire-Version`, so the client reads each as `http` with its code, where it read `unexpected`.
+
+## wiregen reads the json/v2 and TextAppender methods
+
+Take httpwire's own steps for this change, "An answer is checked as encoding/json writes it" in its `docs/migrating.md`, first.
+
+### Source
+
+1. A type with `MarshalJSONTo` is refused where a `MarshalJSON` one is, since `encoding/json` writes that method's output, whose shape is unchecked. Drop the method.
+2. A type that writes its plain shape or its text but reads through `UnmarshalJSON` or `UnmarshalJSONFrom` is refused where a request body carries it: the client sends the form `encoding/json` writes, which that method need not read. Drop the reader, or move the type out of the request.
+3. A map key follows the key plan `jsonshape.PlanKey` answers (`github.com/cplieger/go/httpwire/jsonshape`), as the binder does. A pointer, interface, float or bool key, a bool with text methods included, and a key whose type holds an interface are refused wherever the map crosses. A key whose value writes text with no `UnmarshalText`, and an integer key read through `UnmarshalText` with no text writer on its value, are refused where a request carries them. A string key read through `UnmarshalText` is no longer refused: it is its string on both sides.
+
+### Client
+
+1. A type that writes its text through `AppendText` alone is a string, as `encoding/json` writes it, where it was planned by its kind. A type that reads through `UnmarshalJSONFrom` counts as one that decodes itself.
+2. A map key written through `AppendText` is its text, not a decimal integer, so its keys carry no decimal pattern. (A request carrying one with no `UnmarshalText` is refused at generation: Source item 3.)
+3. A signed decimal key's names, and a `,string` signed integer, carry the pattern `^(?:0|-?[1-9][0-9]*)$`, which refuses `-0`, in the document and in the client's checks.
+
+## A request sends a member an embedded pointer promotes
+
+Take httpwire's own steps for this change, "The binder reads every member encoding/json writes" in its `docs/migrating.md`, first.
+
+### Source
+
+1. A union whose `Required` lists a member an embedded pointer promotes is refused, since an answer leaves that member out when the pointer is nil. Move the field into the case struct, or embed its owner by value.
+2. A field whose json tag has the `embed` option and no name is refused, since the default Go 1.27 build flattens it and classic `encoding/json` keeps it one member. Embed the field, or drop the option.
+3. A type with a tagged embedded pointer to an unexported struct is refused, since `encoding/json` cannot allocate it to decode into. Export the type, or embed it by value.
+4. In a request, the `,string` option on a type with a marshaler or an unmarshaler without the other is refused, since `encoding/json` applies the option on one side only. Drop the option, or give the type both methods.
+
+### Client
+
+1. A request form now requires a member an embedded pointer promotes, unless its own field is a pointer or under an omit option that applies (`omitempty` never omits a struct), as httpwire's binder always did: a call that left it out compiled and was refused with `invalid_body` and the field code `required`. Send it.
+2. A request type's members follow httpwire's selection: a tagged unexported embedded struct is one member, and a struct reached twice at one depth keeps the members of the struct it embeds. Two fields sharing a name at one depth across embedded subtrees drop the name, as `encoding/json` does.
+
+### Wire
+
+1. Regenerate your document, client and reference. A request schema's `required` lists gain the members an embedded pointer promotes, and `WIRE_VERSION` moves where they change.
+
+## The document names Wire-Passive
+
+Take httpwire's own steps for this change, "Wire-Passive marks a read the client starts on its own" in its `docs/migrating.md`, first.
+
+### Wire
+
+1. Regenerate your document, client and reference. httpwire's concepts in them name `Wire-Passive`, so `WIRE_VERSION` moves.
+
+## A path argument holding / or \ is refused locally
+
+### Client
+
+1. A path argument holding `/` or `\` is refused locally as an invalid argument: the descriptor's `request()` answers `undefined` and the call answers `invalid` with nothing sent. It previously reached the listener, which answered `400 non_canonical_path` without `Wire-Version`, so the call answered `unexpected`. A caller that handled `unexpected` for such a value handles `invalid` instead. Literal `%2F` text is still escaped and sent.
+
+## Every row lists non_canonical_path
+
+Take httpwire's own steps for this change, "Every row lists non_canonical_path" in its `docs/migrating.md`, first.
+
+### Wire
+
+1. Regenerate your document, client and reference. Every row's error codes gain `non_canonical_path`, and `WIRE_VERSION` moves.
+
+## A /.well-known/ row is named at the path it is served at
+
+### Wire
+
+1. Regenerate your document, client and reference. A row under `/.well-known/`, such as the API catalog row, is now named at the path the API serves it at, `/.well-known/api-catalog`, rather than under the table's `Prefix` (`/api/.well-known/api-catalog`, which nothing served). wiregen reads each row's path from httpwire's `Table.Path`. Only a table with such a row and a nonempty `Prefix` sees a change: that row's path and `WIRE_VERSION` move, and nothing else in the output does.
+
+## NoEffect and PreLookup on httpserver's pre-handler refusals
+
+This change requires httpserver/v3 `v3.0.0-dev.43`. Take httpwire's own steps for this change, "NoEffect and PreLookup on httpserver's pre-handler refusals" in its `docs/migrating.md`, first.
+
+### Wire
+
+1. Regenerate your document, client and reference. Every row's `host_not_allowed` entry gains `no_effect` and `pre_lookup`, and its `not_found` entry `no_effect`; each generated endpoint's `noEffect` and `preLookup` lists name them, and `WIRE_VERSION` moves.
 
 ## Upgrading to v3.0.0-dev.54
 

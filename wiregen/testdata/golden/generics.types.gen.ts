@@ -86,8 +86,8 @@ export interface Tree_int16 {
 }
 
 /**
- * Upstream is another service's answer when the app's call to it failed. It
- * is untrusted text: no code or remediation depends on it.
+ * Upstream names the other service behind a failure of the app's call to
+ * it and the HTTP status it answered, never that service's text.
  */
 export interface Upstream {
   /** Service names the other service in the code grammar ("sonarr"). */
@@ -97,10 +97,5 @@ export interface Upstream {
    * is not written.
    */
   status?: number;
-  /**
-   * Message is the service's own text, written as one line of at most 512
-   * bytes.
-   */
-  message: string;
 }
 

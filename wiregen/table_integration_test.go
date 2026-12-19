@@ -35,8 +35,8 @@ func TestTableClientAgainstTransport(t *testing.T) {
 	out := runHTTPWireTS(t, r, map[string]string{"api-client.ts": transportTS(t), "main.ts": tableMain})
 	want := strings.Join([]string{
 		`rows [["auth.sso","auth.sso",[303]],["covers.get","covers.get",[200]],["events.stream","events.stream",[200]],` +
-			`["files.get","files.get",[200]],["jobs.start","jobs.start",[202]],["notes.list","notes.list",[200]],` +
-			`["notes.read","notes.read",[200]],["notes.recent","notes.recent",[200,204]],["users.register","users.register",[201,200]]]`,
+			`["files.get","files.get",[200]],["jobs.start","jobs.start",[202]],["notes.get","notes.get",[200]],` +
+			`["notes.list","notes.list",[200]],["notes.recent","notes.recent",[200,204]],["users.register","users.register",[201,200]]]`,
 		`register {"ok":true,"status":201,"data":{"id":"u1","name":"n"},"headers":{}}`,
 		`list {"ok":true,"status":200,"data":{"items":[{"id":"a","text":"t","tag":"0000000000000000.1"}],"offset":0,"total":1},"headers":{}}`,
 		`recent.204 {"ok":true,"status":204,"headers":{}}`,
@@ -206,7 +206,7 @@ func transportRegistries(t *testing.T) map[string]struct {
 }
 
 const authorityMain = `
-import { coversGet, notesRead, notesReadEndpoint, notesDelete, notesDeleteEndpoint } from "./client.gen.js";
+import { coversGet, notesGet, notesGetEndpoint, notesDelete, notesDeleteEndpoint } from "./client.gen.js";
 
 const other = "fedcba9876543210";
 const note = { id: "n1", text: "t", tag: "0123456789abcdef.1" };
@@ -215,7 +215,7 @@ const mismatch = { code: "wire_mismatch", message: "Reload.", remediation: "Relo
 const json: [string, string] = ["Content-Type", "application/json"];
 const unlisted = { code: "not_listed", message: "No.", remediation: "Ask an admin.", request_id: "req-3" };
 const malformed = { ...missing, retry_after_ms: -1 };
-const read = () => notesRead({ id: "n1" });
+const read = () => notesGet({ id: "n1" });
 const cover = () => coversGet({ id: "a" }, "\"v1\"");
 const write = () => notesDelete({ id: "n1" });
 // A spec its caller edits while the request is out: the answer is judged by
@@ -229,11 +229,11 @@ const writeEdited = () => {
 };
 // Another generated client's spec, which goes and is judged under its own wire.
 const writeAs = (wire: string) => () => dispatch<undefined, string>({ ...notesDeleteEndpoint.request({ id: "n1" })!, wire }, notesDeleteEndpoint.decode);
-const heldRead = { ...notesReadEndpoint.request({ id: "n1" })! };
+const heldRead = { ...notesGetEndpoint.request({ id: "n1" })! };
 const edited = held as { method: string };
 const editedRead = heldRead as unknown as { ifNoneMatch?: string };
 const writeHeld = () => dispatch<undefined, string>(held, notesDeleteEndpoint.decode);
-const readHeld = () => dispatch<unknown, string>(heldRead, notesReadEndpoint.decode);
+const readHeld = () => dispatch<unknown, string>(heldRead, notesGetEndpoint.decode);
 const envelopeShaped = { code: "note_missing", message: "No such note.", remediation: "Pick another note.", request_id: "req-4" };
 const cases: [string, () => Promise<{ ok: boolean; status: number; failure?: string; code?: string }>, Served][] = [
   ["read.bundle", read, { status: 200, body: note, headers: [json, ["Wire-Version", WIRE_VERSION]] }],

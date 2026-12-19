@@ -32,13 +32,13 @@ const (
 
 func wideBindings(answer wide.Counter) []httpwire.Binding {
 	return []httpwire.Binding{
-		httpwire.Bind("counters.read", func(context.Context, httpwire.Call[none, none, none, none]) (wide.Counter, error) {
+		httpwire.Bind("counters.get", func(context.Context, httpwire.Call[none, none, none, none]) (wide.Counter, error) {
 			return answer, nil
 		}),
 		httpwire.Bind("items.put", func(_ context.Context, c httpwire.Call[none, none, wide.Item, none]) (wide.Item, error) {
 			return c.Body, nil
 		}),
-		httpwire.Bind("counters.get", func(_ context.Context, c httpwire.Call[wide.CounterKey, wide.CounterSince, none, none]) (wide.Counter, error) {
+		httpwire.Bind("counter.get", func(_ context.Context, c httpwire.Call[wide.CounterKey, wide.CounterSince, none, none]) (wide.Counter, error) {
 			id, err := strconv.ParseUint(string(c.Params.ID), 10, 64)
 			if err != nil {
 				return wide.Counter{}, &httpwire.Error{Code: "not_found"}
@@ -139,7 +139,7 @@ func TestWideIntegers(t *testing.T) {
 	api := startAPI(t, wide.Table(), wideBindings(served), []byte(doc))
 	answer := answerOf(t, api, "/api/counters")
 	if answer.Code != http.StatusOK {
-		t.Fatalf("counters.read answered %d %s", answer.Code, answer.Body)
+		t.Fatalf("counters.get answered %d %s", answer.Code, answer.Body)
 	}
 	written := strings.TrimSpace(answer.Body.String())
 	with := func(member, raw string) string {
@@ -186,17 +186,17 @@ func TestWideURLArguments(t *testing.T) {
 	t.Run("Derive refuses a uint64 path value", func(t *testing.T) {
 		tbl := wide.Table()
 		for i := range tbl.Endpoints {
-			if tbl.Endpoints[i].Name == "counters.get" {
+			if tbl.Endpoints[i].Name == "counter.get" {
 				tbl.Endpoints[i].Params, tbl.Endpoints[i].Query = reflect.TypeFor[wide.WideKey](), nil
 			}
 		}
 		_, err := httpwire.Derive(tbl, nil)
-		if want := `row "counters.get": Params field "id" is uint64`; err == nil || !strings.Contains(err.Error(), want) {
+		if want := `row "counter.get": Params field "id" is uint64`; err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("Derive = %v, want an error naming %q", err, want)
 		}
 	})
 	doc := mustGen(t, wideRegistry(t).openapiFile)
-	get := operationOf(decodeDoc(t, doc), &httpwire.Endpoint{Name: "counters.get", Method: http.MethodGet})
+	get := operationOf(decodeDoc(t, doc), &httpwire.Endpoint{Name: "counter.get", Method: http.MethodGet})
 	for _, p := range get["parameters"].([]any) {
 		if got := mustJSON(t, obj(p)["schema"]); got != `{"maxLength":20,"type":"string","x-max-bytes":20,"x-min-bytes":1}` {
 			t.Errorf("parameter %v schema %s, want a 1 to 20 byte string", obj(p)["name"], got)
@@ -275,13 +275,13 @@ func TestDirectionalObjects(t *testing.T) {
 		{"an unknown nested member", `{"name":"a","tags":[{"label":"x","color":1}]}`},
 	} {
 		t.Run("the binder refuses "+tc.name, func(t *testing.T) {
-			w := send(t, api, http.MethodPost, "/api/items", tc.body)
+			w := send(t, api, http.MethodPost, "/api/items/put", tc.body)
 			if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"unknown"`) {
 				t.Errorf("POST %s answered %d %s, want 400 naming the unknown member", tc.body, w.Code, w.Body)
 			}
 		})
 	}
-	echoed := send(t, api, http.MethodPost, "/api/items", `{"name":"a","tags":[{"label":"x"}]}`)
+	echoed := send(t, api, http.MethodPost, "/api/items/put", `{"name":"a","tags":[{"label":"x"}]}`)
 	if echoed.Code != http.StatusOK {
 		t.Fatalf("items.put answered %d %s", echoed.Code, echoed.Body)
 	}
@@ -340,11 +340,11 @@ func TestEnvelopePerStatus(t *testing.T) {
 		name, method, path, body, code string
 		status                         int
 	}{
-		{"an unknown member", http.MethodPost, "/api/users", `{"bogus":1}`, "invalid_body", http.StatusBadRequest},
-		{"a method the path does not take", http.MethodPatch, "/api/users", `{}`, "", 0},
+		{"an unknown member", http.MethodPost, "/api/users/register", `{"bogus":1}`, "invalid_body", http.StatusBadRequest},
+		{"a method the path does not take", http.MethodPatch, "/api/users/register", `{}`, "method_not_allowed", http.StatusMethodNotAllowed},
 	}
 	for _, a := range answers {
-		req := httptest.NewRequestWithContext(httpserver.WithTestAuthority(t.Context(), "example.com"), a.method, a.path, strings.NewReader(a.body))
+		req := httptest.NewRequestWithContext(httpserver.WithTestAuthorityCovering(t.Context(), "example.com", httpserver.CredentialNames{EveryWrite: true}), a.method, a.path, strings.NewReader(a.body))
 		req.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
 		api.ServeHTTP(w, req)
@@ -356,6 +356,9 @@ func TestEnvelopePerStatus(t *testing.T) {
 		}
 		if a.code != "" && (w.Code != a.status || env.Code != a.code) {
 			t.Errorf("%s answered %d %s, want %d %s", a.name, w.Code, w.Body, a.status, a.code)
+		}
+		if a.status == http.StatusMethodNotAllowed && w.Header().Get("Allow") != http.MethodPost {
+			t.Errorf("%s answered Allow %q, want POST", a.name, w.Header().Get("Allow"))
 		}
 		t.Run("the binder's answer to "+a.name+" is in its status's enum", func(t *testing.T) {
 			register := operationOf(served, &httpwire.Endpoint{Name: "users.register", Method: http.MethodPost})
@@ -416,7 +419,7 @@ func TestWideTextIntegers(t *testing.T) {
 	}
 	decoded := decodeVerdicts(t, r, "decodeTally", bodies)
 	var main strings.Builder
-	main.WriteString("import { talliesPutEndpoint, countersGetEndpoint } from \"./client.gen.ts\";\n")
+	main.WriteString("import { talliesPutEndpoint, counterGetEndpoint } from \"./client.gen.ts\";\n")
 	for _, c := range cases {
 		main.WriteString("console.log(talliesPutEndpoint.request({ body: " + c.body + " }) === undefined ? \"refused\" : \"sent\");\n")
 	}
@@ -425,7 +428,7 @@ func TestWideTextIntegers(t *testing.T) {
 		ok        bool
 	}{{u64Max, "0", true}, {"", "0", false}}
 	for _, u := range urls {
-		main.WriteString("console.log(countersGetEndpoint.request({ id: \"" + u.id + "\", after: \"" + u.after + "\" }) === undefined ? \"refused\" : \"sent\");\n")
+		main.WriteString("console.log(counterGetEndpoint.request({ id: \"" + u.id + "\", after: \"" + u.after + "\" }) === undefined ? \"refused\" : \"sent\");\n")
 	}
 	sent := runClient(t, r, main.String())
 	if len(sent) != len(cases)+len(urls) {
@@ -433,7 +436,7 @@ func TestWideTextIntegers(t *testing.T) {
 	}
 	for i, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			w := send(t, api, http.MethodPost, "/api/tallies", c.body)
+			w := send(t, api, http.MethodPost, "/api/tallies/put", c.body)
 			if got := w.Code == http.StatusOK; got != c.ok {
 				t.Errorf("the binder answered %d %s, want ok %v", w.Code, w.Body, c.ok)
 			}
@@ -446,9 +449,9 @@ func TestWideTextIntegers(t *testing.T) {
 		})
 	}
 	for i, u := range urls {
-		t.Run("counters.get "+u.id+" after "+u.after, func(t *testing.T) {
+		t.Run("counter.get "+u.id+" after "+u.after, func(t *testing.T) {
 			if want := map[bool]string{true: "sent", false: "refused"}[u.ok]; sent[len(cases)+i] != want {
-				t.Errorf("countersGetEndpoint.request = %s, want %s", sent[len(cases)+i], want)
+				t.Errorf("counterGetEndpoint.request = %s, want %s", sent[len(cases)+i], want)
 			}
 		})
 	}
@@ -478,16 +481,16 @@ func TestIntegerKeys(t *testing.T) {
 		name, decoder, row, path, body string
 		ok                             bool
 	}{
-		{"uint64 keys at each extreme", "decodeTally", "talliesPutEndpoint", "/api/tallies", tally(`"keys":{"0":"a","18446744073709551615":"b"}`), true},
-		{"a uint64 key one past its kind", "decodeTally", "talliesPutEndpoint", "/api/tallies", tally(`"keys":{"18446744073709551616":"a"}`), false},
-		{"a key that is no integer", "decodeTally", "talliesPutEndpoint", "/api/tallies", tally(`"keys":{"abc":"a"}`), false},
-		{"a negative unsigned key", "decodeTally", "talliesPutEndpoint", "/api/tallies", tally(`"keys":{"-1":"a"}`), false},
-		{"a key with a leading zero", "decodeTally", "talliesPutEndpoint", "/api/tallies", tally(`"keys":{"042":"a"}`), false},
-		{"int8 keys at each extreme", "decodeTally", "talliesPutEndpoint", "/api/tallies", tally(`"signed":{"-128":true,"127":false}`), true},
-		{"an int8 key one past its kind", "decodeTally", "talliesPutEndpoint", "/api/tallies", tally(`"signed":{"128":true}`), false},
-		{"two keys naming one integer", "decodeTally", "talliesPutEndpoint", "/api/tallies", tally(`"signed":{"0":true,"-0":false}`), false},
-		{"a named map's top key", "decodeSlots", "slotsPutEndpoint", "/api/slots", `{"65535":"a"}`, true},
-		{"a named map's key one past its kind", "decodeSlots", "slotsPutEndpoint", "/api/slots", `{"65536":"a"}`, false},
+		{"uint64 keys at each extreme", "decodeTally", "talliesPutEndpoint", "/api/tallies/put", tally(`"keys":{"0":"a","18446744073709551615":"b"}`), true},
+		{"a uint64 key one past its kind", "decodeTally", "talliesPutEndpoint", "/api/tallies/put", tally(`"keys":{"18446744073709551616":"a"}`), false},
+		{"a key that is no integer", "decodeTally", "talliesPutEndpoint", "/api/tallies/put", tally(`"keys":{"abc":"a"}`), false},
+		{"a negative unsigned key", "decodeTally", "talliesPutEndpoint", "/api/tallies/put", tally(`"keys":{"-1":"a"}`), false},
+		{"a key with a leading zero", "decodeTally", "talliesPutEndpoint", "/api/tallies/put", tally(`"keys":{"042":"a"}`), false},
+		{"int8 keys at each extreme", "decodeTally", "talliesPutEndpoint", "/api/tallies/put", tally(`"signed":{"-128":true,"127":false}`), true},
+		{"an int8 key one past its kind", "decodeTally", "talliesPutEndpoint", "/api/tallies/put", tally(`"signed":{"128":true}`), false},
+		{"two keys naming one integer", "decodeTally", "talliesPutEndpoint", "/api/tallies/put", tally(`"signed":{"0":true,"-0":false}`), false},
+		{"a named map's top key", "decodeSlots", "slotsPutEndpoint", "/api/slots/put", `{"65535":"a"}`, true},
+		{"a named map's key one past its kind", "decodeSlots", "slotsPutEndpoint", "/api/slots/put", `{"65536":"a"}`, false},
 	}
 	r := wideRegistry(t)
 	doc := mustGen(t, r.openapiFile)
@@ -526,4 +529,25 @@ func TestIntegerKeys(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestCheckKeysLooserPattern: the generated decoders pass checkKeys only
+// the canonical decimal patterns, so its refusal of two keys naming one
+// integer is for a hand-written decoder with a looser pattern, which the
+// Validators module of docs/generated-files.md lets build on the helpers.
+func TestCheckKeysLooserPattern(t *testing.T) {
+	main := `import { checkKeys } from "./validators.gen.ts";
+for (const body of ['{"0":"a","-0":"b"}', '{"0":"a","1":"b"}']) {
+  try {
+    checkKeys(JSON.parse(body), "^-?[0-9]+$", "-128", "127");
+    console.log("ok");
+  } catch (e) {
+    console.log(e instanceof Error ? e.message : String(e));
+  }
+}
+`
+	got := runClient(t, wideRegistry(t), main)
+	if want := []string{"$.-0: names the same integer key as another member", "ok"}; !slices.Equal(got, want) {
+		t.Errorf("checkKeys under ^-?[0-9]+$ printed %q, want %q", got, want)
+	}
 }

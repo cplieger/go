@@ -20,7 +20,7 @@ const reachedPkg = "github.com/cplieger/go/wiregen/v3/testdata/reached"
 func reachedRow(response reflect.Type) func(*httpwire.Table) {
 	return func(tbl *httpwire.Table) {
 		tbl.Endpoints = append(tbl.Endpoints, httpwire.Endpoint{
-			Name: "reports.read", Method: http.MethodGet, Path: "/reports", Summary: "Read a report", Description: "Reads the report.",
+			Name: "reports.get", Method: http.MethodGet, Path: "/reports", Summary: "Read a report", Description: "Reads the report.",
 			Response: response, Access: httpwire.Access{Class: httpwire.Public},
 		})
 	}

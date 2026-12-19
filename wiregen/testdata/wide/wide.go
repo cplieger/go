@@ -121,6 +121,7 @@ func Table() *httpwire.Table {
 		Catalog: emptyCatalog(),
 		Prefix:  "/api",
 		Areas: []httpwire.Area{
+			{Name: "counter", Description: "One counter, by its id."},
 			{Name: "counters", Description: "The counters."},
 			{Name: "items", Description: "The items."},
 			{Name: "orders", Description: "The orders."},
@@ -129,32 +130,32 @@ func Table() *httpwire.Table {
 		},
 		Endpoints: []httpwire.Endpoint{
 			{
-				Name: "counters.read", Method: http.MethodGet, Path: "/counters", Access: public,
+				Name: "counters.get", Method: http.MethodGet, Path: "/counters", Access: public,
 				Summary: "Read the counters", Description: "Answers the counters.",
 				Response: reflect.TypeFor[Counter](),
 			},
 			{
-				Name: "counters.get", Method: http.MethodGet, Path: "/counters/{id}", Access: public,
+				Name: "counter.get", Method: http.MethodGet, Path: "/counters/{id}", Access: public,
 				Summary: "Read one counter", Description: "Answers the counter the id names, after the query's id.",
 				Params: reflect.TypeFor[CounterKey](), Query: reflect.TypeFor[CounterSince](), Response: reflect.TypeFor[Counter](),
 			},
 			{
-				Name: "items.put", Method: http.MethodPost, Path: "/items", Access: public,
+				Name: "items.put", Method: http.MethodPost, Path: "/items/put", Access: public,
 				Summary: "Save an item", Description: "Saves the item and answers it.",
 				Request: reflect.TypeFor[Item](), Response: reflect.TypeFor[Item](),
 			},
 			{
-				Name: "tallies.put", Method: http.MethodPost, Path: "/tallies", Access: public,
+				Name: "tallies.put", Method: http.MethodPost, Path: "/tallies/put", Access: public,
 				Summary: "Save a tally", Description: "Saves the tally and answers it.",
 				Request: reflect.TypeFor[Tally](), Response: reflect.TypeFor[Tally](),
 			},
 			{
-				Name: "slots.put", Method: http.MethodPost, Path: "/slots", Access: public,
+				Name: "slots.put", Method: http.MethodPost, Path: "/slots/put", Access: public,
 				Summary: "Save the slots", Description: "Saves the slots and answers them.",
 				Request: reflect.TypeFor[Slots](), Response: reflect.TypeFor[Slots](),
 			},
 			{
-				Name: "orders.place", Method: http.MethodPost, Path: "/orders", Access: public,
+				Name: "orders.place", Method: http.MethodPost, Path: "/orders/place", Access: public,
 				Summary: "Place an order", Description: "Places the order and answers the counters.",
 				Request: reflect.TypeFor[Order](), Response: reflect.TypeFor[Counter](),
 			},
@@ -178,7 +179,7 @@ func CmdTable() *httpwire.Table {
 		Prefix:  "/api",
 		Areas:   []httpwire.Area{{Name: "cmds", Description: "Commands the counters run."}},
 		Endpoints: []httpwire.Endpoint{{
-			Name: "cmds.send", Method: http.MethodPost, Path: "/cmds", Access: public,
+			Name: "cmds.send", Method: http.MethodPost, Path: "/cmds/send", Access: public,
 			Summary: "Send a command", Description: "Runs the command and answers the counters.",
 			Request: reflect.TypeFor[Cmd](), Response: reflect.TypeFor[Counter](),
 		}},

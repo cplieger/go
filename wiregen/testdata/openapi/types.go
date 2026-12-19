@@ -243,19 +243,33 @@ type CodedSet []Coded
 // Set marks CodedSet a set.
 func (CodedSet) Set() bool { return true }
 
+// InvertedNarrow is an int8 whose Range is empty and past its kind's.
+type InvertedNarrow int8
+
+// Range is inverted.
+func (InvertedNarrow) Range() (lo, hi int64) { return 200, 150 }
+
+// BytesSet declares Set on a byte slice, which is base64 text, no list.
+type BytesSet []byte
+
+// Set marks no list.
+func (BytesSet) Set() bool { return true }
+
 // Misbound gathers the refused bounds.
 type Misbound struct {
-	A BadRange     `json:"a"`
-	B PtrBound     `json:"b"`
-	C Computed     `json:"c"`
-	D EmptyRange   `json:"d"`
-	E TextRange    `json:"e"`
-	F CrossedBytes `json:"f"`
-	G HugeBytes    `json:"g"`
-	H SetScalar    `json:"h"`
-	I FalseSet     `json:"i"`
-	J LevelSet     `json:"j"`
-	K CodedSet     `json:"k"`
+	A BadRange       `json:"a"`
+	B PtrBound       `json:"b"`
+	C Computed       `json:"c"`
+	D EmptyRange     `json:"d"`
+	E TextRange      `json:"e"`
+	F CrossedBytes   `json:"f"`
+	G HugeBytes      `json:"g"`
+	H SetScalar      `json:"h"`
+	I FalseSet       `json:"i"`
+	J LevelSet       `json:"j"`
+	K CodedSet       `json:"k"`
+	L BytesSet       `json:"l"`
+	M InvertedNarrow `json:"m"`
 }
 
 // Names is a set of one to three names.

@@ -30,6 +30,24 @@ func (l Level) MarshalText() ([]byte, error) {
 	return nil, errors.New("invalid level")
 }
 
+// Code is a generic string enum: each instantiation lists the same
+// members.
+type Code[T any] string
+
+// The members of Code[int].
+const (
+	CodeA Code[int] = "a"
+	CodeB Code[int] = "b"
+)
+
+// Values lists Code's members.
+func (Code[T]) Values() []string { return []string{"a", "b"} }
+
+// Coded carries a required Code[int].
+type Coded struct {
+	C Code[int] `json:"c"`
+}
+
 // Job carries a required Level.
 type Job struct {
 	Level Level `json:"level"`
