@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -176,26 +175,6 @@ func TestCleanupStaleTemps_RecursiveSweepsThroughDirSymlink(t *testing.T) {
 	for _, p := range []string{top, nested} {
 		if _, statErr := os.Lstat(p); !errors.Is(statErr, fs.ErrNotExist) {
 			t.Errorf("Lstat(%s) = %v, want the stale temp removed", p, statErr)
-		}
-	}
-}
-
-// A recursive sweep handed a stale temp-named FILE refuses it with ENOTDIR,
-// as the flat sweep does, rather than reaping the path as its own entry.
-func TestCleanupStaleTemps_FileIsNotADirectory(t *testing.T) {
-	t.Parallel()
-	file := filepath.Join(t.TempDir(), ".atomicfile-1.tmp")
-	writeStaleTemp(t, file)
-	for _, recursive := range []bool{false, true} {
-		_, err := CleanupStaleTemps(t.Context(), file, time.Hour, WithRecursive(recursive))
-		if !errors.Is(err, syscall.ENOTDIR) {
-			t.Errorf("CleanupStaleTemps(file, recursive=%v) = %v, want ENOTDIR", recursive, err)
-		}
-		if pe, ok := errors.AsType[*fs.PathError](err); !ok || pe.Path != file {
-			t.Errorf("CleanupStaleTemps(file, recursive=%v) = %v, want a *fs.PathError naming %s", recursive, err, file)
-		}
-		if _, statErr := os.Lstat(file); statErr != nil {
-			t.Errorf("recursive=%v: Lstat(file) = %v, want the file kept", recursive, statErr)
 		}
 	}
 }

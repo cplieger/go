@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -413,4 +415,34 @@ func TestReapStaleTempInRoot_RevalidatesBeforeRemove(t *testing.T) {
 			t.Errorf("reapStaleTempInRoot(vanished file) = (%v, %v), want (false, false)", didRemove, didFail)
 		}
 	})
+}
+
+// A sweep handed a stale temp-named FILE refuses it with ENOTDIR in both
+// modes, naming the caller's path, rather than reaping the path as its own
+// entry. Windows gives that error no errno at the open (rootOpenErr).
+func TestCleanupStaleTemps_FileIsNotADirectory(t *testing.T) {
+	t.Parallel()
+	file := filepath.Join(t.TempDir(), ".atomicfile-1.tmp")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(file, old, old); err != nil {
+		t.Fatal(err)
+	}
+	for _, recursive := range []bool{false, true} {
+		_, err := CleanupStaleTemps(t.Context(), file, time.Hour, WithRecursive(recursive))
+		if !errors.Is(err, syscall.ENOTDIR) {
+			t.Errorf("CleanupStaleTemps(file, recursive=%v) = %v, want ENOTDIR", recursive, err)
+		}
+		if name, ok := FailedName(err); !ok || name != file {
+			t.Errorf("recursive=%v: FailedName = (%q, %v), want (%q, true)", recursive, name, ok, file)
+		}
+		if pe, ok := errors.AsType[*fs.PathError](err); !ok || pe.Path != file {
+			t.Errorf("CleanupStaleTemps(file, recursive=%v) = %v, want a *fs.PathError naming %s", recursive, err, file)
+		}
+		if _, statErr := os.Lstat(file); statErr != nil {
+			t.Errorf("recursive=%v: Lstat(file) = %v, want the file kept", recursive, statErr)
+		}
+	}
 }

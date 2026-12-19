@@ -34,12 +34,12 @@ var linkLockFile = (*os.Root).Link
 // leaseOpenedHook sees.
 var leaseLeafOpenHook func(base string)
 
-// takeLease is one attempt at the lease. It resolves the lock file's directory
+// takeLease is one attempt at the lease. It opens the lock file's directory
 // once and works through it, so a swapped ancestor cannot redirect the lock,
-// its temp or its cleanup, and the open of the lock file itself refuses a
-// symlink at the name in the kernel rather than resolving it. Only then does
-// it judge the descriptor's type and owner, flock it, and confirm that
-// the file it locked is still the one the caller's name reaches.
+// its temp or its cleanup, and the lock file's own open refuses a link at the
+// name (openLockLeaf). Only then does it judge the descriptor's type and
+// owner, flock it, and confirm that the file it locked is still the one the
+// caller's name reaches.
 func takeLease(t leaseTarget, shared bool) (*Lease, error) {
 	a, closeDir, resolveErr := resolveLeaseAttempt(t)
 	if resolveErr != nil {
@@ -75,27 +75,10 @@ func takeLease(t leaseTarget, shared bool) (*Lease, error) {
 // lock file's own path as the directory reached it, so a failure on base keeps
 // its cause under that name rather than reduced.
 type leaseAttempt struct {
-	dir   lockDir
+	dir   *os.Root
 	base  string
 	name  string
 	whole bool
-}
-
-// lockDir is the directory one lease attempt works through, opened once: the
-// lock file's parent as a *os.Root.
-type lockDir struct{ *os.Root }
-
-// openLeaf opens base with the given access mode through the directory
-// (openLockLeaf).
-func (d lockDir) openLeaf(base string, flag int) (*os.File, error) {
-	return openLockLeaf(d.Root, base, flag)
-}
-
-// createExcl creates name exclusively at lockFileMode. It needs no no-follow
-// flag: Go skips its symlink retry for an exclusive create, so a link at name
-// is fs.ErrExist rather than a file created at the link's target.
-func (d lockDir) createExcl(name string) (*os.File, error) {
-	return d.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL|syscall.O_NONBLOCK, lockFileMode)
 }
 
 // resolveLeaseAttempt opens the directory the lock file lives in, once per
@@ -118,7 +101,7 @@ func resolveLeaseAttempt(t leaseTarget) (leaseAttempt, func(), error) {
 		case err != nil:
 			return leaseAttempt{}, nil, derivedErr(t.name, "open the lock file's directory", err)
 		}
-		a := leaseAttempt{dir: lockDir{parent}, base: base, name: t.name, whole: true}
+		a := leaseAttempt{dir: parent, base: base, name: t.name, whole: true}
 		return a, func() { _ = parent.Close() }, nil
 	}
 	if unsupported := leafOpenInRootErr(); unsupported != nil {
@@ -128,7 +111,7 @@ func resolveLeaseAttempt(t leaseTarget) (leaseAttempt, func(), error) {
 	if err != nil {
 		return leaseAttempt{}, nil, err
 	}
-	a := leaseAttempt{dir: lockDir{parent}, base: base, name: t.name, whole: base == t.name}
+	a := leaseAttempt{dir: parent, base: base, name: t.name, whole: base == t.name}
 	return a, func() { _ = parent.Close() }, nil
 }
 
@@ -176,19 +159,16 @@ func (a leaseAttempt) open(shared bool) (*os.File, os.FileInfo, error) {
 	return f, before, err
 }
 
-// stat reads what is at base, from the same directory the open uses. An
-// ancestor loop is ErrSymlinkTarget; a directory, FIFO, socket or device is
-// ErrNotRegular before anything is opened, so a special file stable at the
-// name, and the target of a final symlink, are never opened at all; and a
-// symlink is refused here where the open would follow it, else left to the
-// open, whose kernel refusal carries this platform's errno. One substituted
-// at the name after this read is opened, non-blocking, and refused by
-// confirm (docs/leases.md).
+// stat reads what is at base, from the same directory the open uses. A
+// directory, FIFO, socket or device is ErrNotRegular before anything is
+// opened, so a special file stable at the name, and the target of a final
+// symlink, are never opened at all; and a symlink is refused here where the
+// open would follow it, else left to the open, whose kernel refusal carries
+// this platform's errno. One substituted at the name after this read is
+// opened, non-blocking, and refused by confirm (docs/leases.md).
 func (a leaseAttempt) stat() (os.FileInfo, error) {
 	fi, err := a.dir.Lstat(a.base)
 	switch {
-	case errors.Is(err, syscall.ELOOP):
-		return nil, &NameError{name: new(a.name), Class: ErrSymlinkTarget, cause: holdCause(a.cause(err))}
 	case err != nil:
 		return nil, a.leafErr(err)
 	case fi.Mode()&os.ModeSymlink != 0 && lockLeafFollowsLinks:
@@ -220,7 +200,7 @@ func (a leaseAttempt) openExisting(flag int, before os.FileInfo) (*os.File, erro
 	if leaseLeafOpenHook != nil {
 		leaseLeafOpenHook(a.base)
 	}
-	f, err := a.dir.openLeaf(a.base, flag)
+	f, err := openLockLeaf(a.dir, a.base, flag)
 	switch {
 	case err == nil:
 		return f, nil
@@ -230,16 +210,16 @@ func (a leaseAttempt) openExisting(flag int, before os.FileInfo) (*os.File, erro
 	return nil, a.openRefusal(err, before)
 }
 
-// openRefusal names a refused lock-file open, reading what is at base now
-// through the same directory the open used; before is the file the attempt
-// read there. A final link is ErrSymlinkTarget, whichever errno a kernel
-// picks for one, and so is os.Root's own refusal of a link off Linux. For
-// any other refusal the identity comes first: a name that no longer holds
-// the file the attempt read is ErrRaced, because a type or owner verdict
-// about a foreign file is not a verdict about the caller's lock file.
+// openRefusal names a refused lock-file open from what is at base now in the
+// open's directory; before is what the attempt read there. A link's errno
+// (leafLinkErrno) and os.Root's own refusal are ErrSymlinkTarget. Otherwise
+// identity comes first: a name no longer holding the file read is ErrRaced,
+// since a type or owner verdict about a foreign file is not one about the
+// caller's lock file, and so is a refusal that file's open cannot give
+// (nameChangedUnderOpen).
 func (a leaseAttempt) openRefusal(err error, before os.FileInfo) error {
 	fi, lerr := a.dir.Lstat(a.base)
-	if errors.Is(err, syscall.ELOOP) || rootOwnRefusal(err) || lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
+	if leafLinkErrno(err) || rootOwnRefusal(err) || lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
 		return a.symlinkRefusal(err, before)
 	}
 	if lerr != nil {
@@ -253,6 +233,9 @@ func (a leaseAttempt) openRefusal(err error, before os.FileInfo) error {
 	}
 	if !fi.Mode().IsRegular() {
 		return notRegular(a.name, fi.Mode())
+	}
+	if nameChangedUnderOpen(err) {
+		return a.raced("the lock file's name changed while it was opened", err)
 	}
 	if oerr := ownerErr(fi, a.name, uidOf(os.Geteuid())); oerr != nil {
 		return &NameError{name: new(a.name), Class: oerr, cause: holdCause(a.cause(err))}
@@ -281,15 +264,9 @@ func (a leaseAttempt) replaced(before, now os.FileInfo) error {
 }
 
 // leafErr wraps a raw failure on base with the name the caller gave, so
-// FailedName reports that name: whole, under that name, when the name is the
-// lock file's own path (whole), and otherwise reduced, since base is then a
-// spelling this package derived (cause). nameOSErr decides which errors are
-// already this package's own.
+// FailedName reports that name, its cause held as cause holds it.
 func (a leaseAttempt) leafErr(err error) error {
-	if a.whole {
-		return nameOSErr(a.name, "", leafPathErr(err, a.name))
-	}
-	return derivedErr(a.name, "", err)
+	return nameOSErr(a.name, "", a.cause(err))
 }
 
 // cause is a raw failure on base as a refusal holds it: whole under the
@@ -318,7 +295,7 @@ func (a leaseAttempt) create() (*os.File, bool, error) {
 		_ = f.Close()
 		return nil, false, err
 	}
-	if err = linkLockFile(a.dir.Root, tmp, a.base); err != nil {
+	if err = linkLockFile(a.dir, tmp, a.base); err != nil {
 		_ = f.Close()
 		if errors.Is(err, fs.ErrExist) {
 			return nil, true, nil
@@ -328,12 +305,14 @@ func (a leaseAttempt) create() (*os.File, bool, error) {
 	return f, false, nil
 }
 
-// createTemp creates an exclusive temp beside the lock file, retrying a name
-// collision.
+// createTemp creates an exclusive temp beside the lock file at lockFileMode,
+// retrying a name collision. It needs no no-follow flag: Go skips its symlink
+// retry for an exclusive create, so a link at the name is fs.ErrExist rather
+// than a file created at the link's target.
 func (a leaseAttempt) createTemp() (*os.File, string, error) {
 	for try := 0; ; try++ {
 		tmp := randomTempName()
-		f, err := a.dir.createExcl(tmp)
+		f, err := a.dir.OpenFile(tmp, os.O_RDWR|os.O_CREATE|os.O_EXCL|syscall.O_NONBLOCK, lockFileMode)
 		if errors.Is(err, fs.ErrExist) && try < 10000 {
 			continue
 		}
@@ -384,25 +363,22 @@ func (a leaseAttempt) lock(f *os.File, fi os.FileInfo, t leaseTarget, shared boo
 }
 
 // coverage is the last check before the lease is returned: the locked file is
-// the one at base inside the directory this attempt resolved, and, for the
-// InRoot forms, the one the caller's own name reaches, which is what Covers
-// reads. The second lookup is not the first: a directory swapped above base
-// after the pin leaves the lock on a file the caller's name no longer reaches,
-// and that is ErrRaced rather than a lease. Both are observations of one
-// instant and establish nothing beyond it: a name moved immediately after
-// makes Covers false, which is why a holder that must know re-reads it.
+// the one at base inside the directory this attempt resolved, and the one the
+// caller's own name reaches, which is what Covers reads. The second lookup is
+// not the first: a directory swapped above base after the pin leaves the lock
+// on a file the caller's name no longer reaches, and that is ErrRaced rather
+// than a lease. Both are observations of one instant and establish nothing
+// beyond it: a name moved immediately after makes Covers false, which is why
+// a holder that must know re-reads it.
 func (a leaseAttempt) coverage(fi os.FileInfo, t leaseTarget) error {
 	if err := a.sameAtName(fi); err != nil {
 		return err
 	}
 	at, err := t.lstat()
 	switch {
-	case errors.Is(err, fs.ErrNotExist),
-		errors.Is(err, syscall.ENOTDIR),
-		errors.Is(err, syscall.ELOOP):
-		// racedOpen's rule: a pinned directory above base replaced by a file
-		// (ENOTDIR) or by a symlink loop (ELOOP) leaves the name reaching
-		// nothing, which a retry can cure.
+	case nameStoppedResolving(err):
+		// A pinned directory above base replaced by a file or a link loop
+		// leaves the name reaching nothing, which a retry can cure.
 		return a.raced("the name no longer reaches the locked lock file", err)
 	case err != nil:
 		return a.leafErr(err)

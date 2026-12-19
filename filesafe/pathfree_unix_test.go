@@ -359,6 +359,29 @@ func TestPathFree_CleanupLateExitNamesTheCallersDirectory(t *testing.T) {
 	}
 }
 
+// The same late exit through CleanupStaleTemps itself: the directory loses
+// its modes after the sweep opened it, so the walk's first look at "." is
+// refused, and the error names the caller's directory, not ".", with no path.
+func TestPathFree_CleanupStaleTempsLateExitNamesTheCallersDirectory(t *testing.T) {
+	t.Parallel()
+	skipIfRoot(t)
+	for _, recursive := range []bool{false, true} {
+		dir := filepath.Join(t.TempDir(), "tok3n-abc123")
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+		ctx := &redirectCtx{Context: t.Context(), act: func() {
+			if err := os.Chmod(dir, 0); err != nil {
+				t.Error(err)
+			}
+		}}
+		_, err := CleanupStaleTemps(ctx, dir, time.Hour, WithRecursive(recursive))
+		assertNamedCause(t, "CleanupStaleTemps' late exit", err, dir, fs.ErrPermission)
+		assertNoPathCause(t, "CleanupStaleTemps' late exit", err)
+	}
+}
+
 // A descriptor that is already closed reaches fs.ErrClosed here, because the
 // unix File.Stat refuses on the standard library's own validity check.
 // Windows surfaces the operating system's invalid-handle error instead, so

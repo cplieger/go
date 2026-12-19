@@ -4,7 +4,7 @@ This page explains when a filesafe write leaves a temp file behind, how to recla
 
 ## When a temp file is left behind
 
-A temp file exists on disk between its creation and the rename that publishes it. Each write removes its own temp file on every failure path, but a deferred removal only runs if the process lives to run it.
+A temp file exists on disk between its creation and the rename that publishes it. Each write tries to remove its own temp file on every failure path, but a removal can fail, and a deferred one only runs if the process lives to run it.
 
 SIGKILL does not let it run, and neither does Go's default handling of SIGINT and SIGTERM, which exits without unwinding. A power loss, an out-of-memory kill or a `docker stop` that escalates leaves a temp file behind. So does a `PendingFile` abandoned without `Commit` or `Cleanup`. Atomicity is unaffected, because nothing was published and the previous file at the target is untouched. An orphan costs disk space, not correctness.
 
@@ -14,9 +14,9 @@ Nothing in the library reclaims orphans on its own. There is no background sweep
 
 A finalizer would unlink with no ordering against a live `Commit`, so abandonment would work only sometimes. An `O_TMPFILE` publish cannot replace an existing entry, so the named temp file stays.
 
-A sweep reclaims only files of the package's exact temp shape, `.atomicfile-<digits>.tmp`, older than `maxAge`. A file that only shares the prefix or suffix, such as `.atomicfile-notes.tmp` or `config.tmp-backup`, is never touched. Each candidate is checked again right before removal, so a fresh temp file created during the sweep is spared. A missing directory is not an error. The sweep stops once `ctx` is done and returns `ctx.Err()` with the counts so far.
+A sweep reclaims only files of the package's exact temp shape, `.atomicfile-<digits>.tmp`, last modified `maxAge` or more ago. A file that only shares the prefix or suffix, such as `.atomicfile-notes.tmp` or `config.tmp-backup`, is never touched. Each candidate is checked again right before removal, so a fresh temp file created during the sweep is spared. A missing directory is not an error. The sweep stops once `ctx` is done and returns `ctx.Err()` with the counts so far.
 
-The result is a `SweepResult` with three counts. `Removed` counts reclaimed files. `Failed` counts temp files that were found but could not be removed, so orphans are piling up. `Unreadable` counts subdirectories the sweep could not enter, which may hide orphans nobody counted. On Windows a temp file another process holds open without delete sharing cannot be removed, so it counts in `Failed` and a later sweep reclaims it.
+The result is a `SweepResult` with three counts. `Removed` counts reclaimed files. `Failed` counts temp files that were found but could not be inspected or removed, their parent included, so orphans may be piling up. `Unreadable` counts subdirectories the sweep could not enter, which may hide orphans nobody counted. On Windows a temp file another process holds open without delete sharing cannot be removed, so it counts in `Failed` and a later sweep reclaims it.
 
 A sweep covers one directory unless you pass `WithRecursive(true)`. A temp file sits in the same directory as its target, so a write to `out/example.com/cert.pfx` leaves its orphan in `out/example.com`, where a flat sweep of `out` does not look.
 

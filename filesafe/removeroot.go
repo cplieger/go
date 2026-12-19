@@ -109,12 +109,13 @@ var pinConfirmedHook func(name string)
 
 // nameChangedUnderOpen reads a failed open of a name an Lstat had just proved,
 // for the errnos that say the name itself changed while it was resolving: a
-// directory opened through name/. answers ENOTDIR, a link loop ELOOP, and a
-// device with no listener ENXIO. Both classifiers of that event read this one
-// predicate, so neither can grow or lose a case the other keeps.
+// directory opened through name/. answers ENOTDIR, a directory opened for
+// writing EISDIR, a link loop ELOOP, and a device with no listener ENXIO.
+// Every classifier of that event reads this one predicate, so none can grow
+// or lose a case another keeps.
 func nameChangedUnderOpen(err error) bool {
 	errno, ok := errors.AsType[syscall.Errno](err)
-	return ok && (errno == syscall.ENOTDIR || errno == syscall.ELOOP || errno == syscall.ENXIO)
+	return ok && (errno == syscall.ENOTDIR || errno == syscall.EISDIR || errno == syscall.ELOOP || errno == syscall.ENXIO)
 }
 
 // nameStoppedResolving reads a failed lstat of a name an earlier stat had

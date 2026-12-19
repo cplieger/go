@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"path/filepath"
 )
 
 // syncDirFile fsyncs an open directory. It is a package var so a test can
@@ -74,35 +75,25 @@ func racedName(name, detail string, err error) error {
 	return &NameError{name: new(name), Class: ErrRaced, Detail: detail, cause: holdCause(err)}
 }
 
-// syncDirPath flushes the absolute clean directory through a descriptor the
-// kernel opened without following a symlink at the final component, confirmed
-// against the directory the check inspected: these forms pin no ancestor, so a
-// real directory moved into the name while it is being opened would otherwise
-// be flushed and reported as the named one's durability. The sync is real on
-// every unix, so a nil error means this directory's entries reached the
-// filesystem.
+// syncDirPath flushes the absolute clean directory through a descriptor
+// opened in its parent, opened once, and confirmed against the directory the
+// check found there (openSyncDirAt), so a directory moved into the name or
+// above it meanwhile is never the one flushed and reported as durable. The
+// sync is real on every unix, so a nil error means this directory's entries
+// reached the filesystem.
 func syncDirPath(clean string, _ *slog.Logger) (bool, error) {
-	before, err := checkSyncDirTarget(clean, os.Lstat)
+	parent, base, err := openLeafParent(clean)
+	if err != nil {
+		return false, derivedErr(clean, "open the directory's parent", err)
+	}
+	defer parent.close()
+	d, err := openSyncDirAt(parent, base, clean, clean)
 	if err != nil {
 		return false, err
-	}
-	if pinOpenHook != nil {
-		pinOpenHook(clean)
-	}
-	d, err := openDirNoFollow(clean)
-	if err != nil {
-		return false, syncDirRefusal(clean, before, os.Lstat, err)
 	}
 	defer func() { _ = d.Close() }()
-	opened, err := d.Stat()
-	if err != nil {
-		return false, err
-	}
-	if !os.SameFile(before, opened) {
-		return false, racedName(clean, occupantReplaced, nil)
-	}
 	if err := syncDirFile(d); err != nil {
-		return false, err
+		return false, leafPathErr(err, clean)
 	}
 	return true, nil
 }
@@ -125,33 +116,49 @@ func syncDirInRoot(root *os.Root, clean string, _ *slog.Logger) (bool, error) {
 
 // openSyncDirInRoot opens the directory to flush. "." is root's own
 // directory: openat(fd, ".") resolves no name, so there is no leaf to refuse.
-// For any other name the check runs first, so a stable symlink or
-// non-directory keeps its own vocabulary, and a refusal after it is a name
-// that changed, which syncDirRefusal classes for both forms alike.
-// docs/durability.md has how each platform opens the leaf.
+// Any other name is opened in its parent, opened once (openSyncDirAt).
 func openSyncDirInRoot(root *os.Root, clean string) (*os.File, error) {
 	if clean == "." {
 		return openDirInRoot(root, ".")
 	}
-	before, err := checkSyncDirTarget(clean, root.Lstat)
+	parent, base, err := openLeafParentInRoot(root, clean)
+	if err != nil {
+		return nil, ReduceOSError(err) // the parent is a name this package derived
+	}
+	defer parent.close()
+	return openSyncDirAt(parent, base, clean, filepath.Join(root.Name(), clean))
+}
+
+// openSyncDirAt opens the directory at base in parent for a flush. The check
+// runs first, through the same parent, so a stable symlink or non-directory
+// keeps its own vocabulary and a refusal after it is a name that changed,
+// which syncDirRefusal classes for both forms alike; the descriptor is then
+// confirmed to be the directory the check found. name is what errors report,
+// display the handle's Name; docs/durability.md has each platform's open.
+func openSyncDirAt(parent leafParent, base, name, display string) (*os.File, error) {
+	lstat := func(string) (os.FileInfo, error) {
+		fi, err := parent.lstat(base)
+		return fi, leafPathErr(err, name)
+	}
+	before, err := checkSyncDirTarget(name, lstat)
 	if err != nil {
 		return nil, err
 	}
 	if pinOpenHook != nil {
-		pinOpenHook(clean)
+		pinOpenHook(name)
 	}
-	d, err := openSyncDirLeafInRoot(root, clean)
+	d, err := parent.openSyncDir(base, display)
 	if err != nil {
-		return nil, syncDirRefusal(clean, before, root.Lstat, err)
+		return nil, syncDirRefusal(name, before, lstat, err)
 	}
 	opened, err := d.Stat()
 	if err != nil {
 		_ = d.Close()
-		return nil, derivedErr(clean, "stat the opened directory", err)
+		return nil, derivedErr(name, "stat the opened directory", err)
 	}
 	if !os.SameFile(before, opened) {
 		_ = d.Close()
-		return nil, racedName(clean, occupantReplaced, nil)
+		return nil, racedName(name, occupantReplaced, nil)
 	}
 	return d, nil
 }

@@ -162,6 +162,15 @@ func derivedErr(name, detail string, err error) error {
 	return &NameError{name: new(name), Detail: detail, cause: holdCause(ReduceOSError(err))}
 }
 
+// leafPathErr renames a leaf operation's *fs.PathError from the base the pin
+// saw to the whole name the caller gave.
+func leafPathErr(err error, clean string) error {
+	if pErr, ok := errors.AsType[*fs.PathError](err); ok {
+		return &fs.PathError{Op: pErr.Op, Path: clean, Err: pErr.Err}
+	}
+	return err
+}
+
 // callerPath replaces err, whose first path error names a spelling of the
 // caller's name this package made (dirOpenName's appended separator), by a
 // copy of that error carrying the name as the caller gave it, its cause
