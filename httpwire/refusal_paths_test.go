@@ -377,9 +377,9 @@ func drawAll(t *testing.T) map[errcode.Code]bool {
 }
 
 // driveEveryRow draws the codes every row may answer, from the router, the
-// floor, the guard and the binder's write checks;
-// a fault before the handler answers internal_not_run, one after it
-// internal_error.
+// floor, the guard and the binder's write checks; the wiring faults it
+// plants before the handler (an ungated write, a guard code off its Codes)
+// answer internal_not_run.
 func driveEveryRow(d *drove, ep httpwire.Endpoint) {
 	tg := driveTargets[ep.Name]
 	write := tg.method != http.MethodGet

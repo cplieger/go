@@ -5,6 +5,8 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+
+	"github.com/cplieger/go/errcode"
 )
 
 // RequirePerson answers nil when the request ctx belongs to may take
@@ -28,15 +30,16 @@ func RequirePerson(ctx context.Context, action string) error {
 		a.log().ErrorContext(ctx, "httpwire: RequirePerson called with an action its row does not list in PersonActions", "row", ep.Name, "action_bytes", len(action))
 		return &Error{Code: CodeInternalError}
 	}
-	if e := s.person(ctx, action); e != nil {
+	if e, _ := s.person(ctx, action); e != nil {
 		return e
 	}
 	return nil
 }
 
 // person decides action for s's principal: nil when it may act, else the
-// refusal, internal_error for a guard answer off the row's union.
-func (s *scope) person(ctx context.Context, action string) *Error {
+// refusal and the code it stands for: internal_error for a guard answer
+// off the row's union, standing for that answer's code.
+func (s *scope) person(ctx context.Context, action string) (*Error, errcode.Code) {
 	a, ep := s.api, s.ep
 	var err error
 	byGuard := false
@@ -46,18 +49,21 @@ func (s *scope) person(ctx context.Context, action string) *Error {
 		err, byGuard = pg.Person(ctx, action), true
 	}
 	if err == nil {
-		return nil
+		return nil, ""
 	}
 	e, ok := errors.AsType[*Error](err)
 	switch {
-	case !ok || e == nil || !slices.Contains(ep.Errors, e.Code):
-		a.log().ErrorContext(ctx, "httpwire: RequirePerson got a guard answer outside its row's union", "row", ep.Name, "error_type", errType(err))
-		return &Error{Code: CodeInternalError}
+	case !ok || e == nil:
+		a.log().ErrorContext(ctx, "httpwire: the guard's PersonGuard answered an error that is no *Error", "row", ep.Name, "error_type", errType(err))
+		return &Error{Code: CodeInternalError}, CodeInternalError
+	case !slices.Contains(ep.Errors, e.Code):
+		a.log().ErrorContext(ctx, "httpwire: the guard's PersonGuard answered a code outside its row's union", append([]any{attrRow, ep.Name}, a.table.Catalog.codeAttr(e.Code)...)...)
+		return &Error{Code: CodeInternalError}, e.Code
 	case e.Code == CodePersonRequired:
 		refusal := *e
 		refusal.Reason = action
 		e = &refusal
 	}
 	personRefused(ctx, e, byGuard)
-	return e
+	return e, e.Code
 }

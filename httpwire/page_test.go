@@ -1233,10 +1233,11 @@ func TestSealBindsAHandleToItsCredential(t *testing.T) {
 // handle row under a sealer holding no key, as an app whose key file is not
 // yet created runs. Every list read, Public ones included, needs the key, so
 // it answers to wait before its handler runs, never that the server failed
-// or that the cursor is bad. Only that check may say nothing ran: a
-// handler whose Seal or Open meets no key answers internal_error, since
-// only the binder answers a code saying nothing ran. Open on a Public row answers
-// ErrSealed, since no handle is sealed to one.
+// or that the cursor is bad. Only that check answers
+// sealing_key_unavailable: a handler whose Seal or Open meets no key
+// answers internal_error, since the code is httpwire's own, which only the
+// binder answers. Open on a Public row answers ErrSealed, since no handle
+// is sealed to one.
 func TestAKeylessSealerAnswersSealingKeyUnavailable(t *testing.T) {
 	keyed := newPageStore(t, 10)
 	c := pageOf(t, keyed.get("/api/items?limit=3", sessionA)).NextCursor

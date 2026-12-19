@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -228,10 +229,11 @@ func TestPublicRowsReadNoAccount(t *testing.T) {
 // The binder writes every admission's answer: an admitted principal of
 // the row's class by one of its schemes runs the row; a refusal is written
 // through the catalog with no-store, the principal's Account-Hint and the
-// challenge; a refusal off the row's Codes, a 401 with no challenge, a
-// principal of another class, a scheme the row does not accept and a zero
-// admission answer internal_not_run and run nothing; Unknown answers
-// accounts_unavailable with its fixed Retry-After and no Account-Hint.
+// challenge; a refusal off the row's Codes or a 401 with no challenge whose
+// code is NoEffect or no catalog code, a principal of another class, a
+// scheme the row does not accept and a zero admission answer
+// internal_not_run and run nothing; Unknown answers accounts_unavailable
+// with its fixed Retry-After and no Account-Hint.
 func TestTheBinderWritesEveryAdmission(t *testing.T) {
 	session := httpwire.SessionPrincipal("s:1", hintA, nil)
 	key := httpwire.KeyPrincipal("k:1", nil)
@@ -307,6 +309,74 @@ func TestTheBinderWritesEveryAdmission(t *testing.T) {
 			}
 			if got := runs.Load(); got != tc.runs {
 				t.Errorf("the row ran %d times, want %d", got, tc.runs)
+			}
+		})
+	}
+}
+
+// A guard's refusal the binder cannot write as given answers
+// internal_not_run only for a NoEffect code; one without NoEffect may have
+// acted, such as a throttle that counts the request, so it answers
+// internal_error, logged.
+func TestAGuardsUnwritableRefusalKeepsItsEffect(t *testing.T) {
+	type undeclared struct{ N int }
+	// bulky's members, each at the 512-byte bound, escape six-fold in JSON:
+	// with the longest message and remediation the envelope cannot fit.
+	type bulky struct {
+		A string `json:"a"`
+		B string `json:"b"`
+		C string `json:"c"`
+		D string `json:"d"`
+		E string `json:"e"`
+		F string `json:"f"`
+		G string `json:"g"`
+	}
+	wide := strings.Repeat("<", 512)
+	big := bulky{wide, wide, wide, wide, wide, wide, wide}
+	long := strings.Repeat("<", 4096)
+	specs := map[errcode.Code]httpwire.Spec{
+		"app_bulky":           {Status: http.StatusForbidden, Remediation: long, NoEffect: true, PreLookup: true, Detail: reflect.TypeFor[bulky]()},
+		"app_bulky_counting":  {Status: http.StatusForbidden, Remediation: long, PreLookup: true, Detail: reflect.TypeFor[bulky]()},
+		"auth_scope_required": {Status: http.StatusForbidden, Remediation: "Use a key with the scope.", NoEffect: true, PreLookup: true},
+		"app_counting":        {Status: http.StatusTooManyRequests, Remediation: "Wait.", PreLookup: true, RetryAfter: time.Second},
+		"app_quiet":           {Status: http.StatusTooManyRequests, Remediation: "Wait.", NoEffect: true, PreLookup: true, RetryAfter: time.Second},
+		"auth_counted":        {Status: http.StatusUnauthorized, Remediation: "Sign in.", PreLookup: true},
+		"app_unlisted":        {Status: http.StatusForbidden, Remediation: "Ask the owner.", PreLookup: true},
+	}
+	for name, tc := range map[string]struct {
+		e    *httpwire.Error
+		code errcode.Code
+		log  string
+	}{
+		"an effectful code with a detail it does not declare": {&httpwire.Error{Code: "app_counting", Detail: undeclared{1}}, "internal_error", "detail"},
+		"a NoEffect code with a detail it does not declare":   {&httpwire.Error{Code: "app_quiet", Detail: undeclared{1}}, "internal_not_run", "detail"},
+		"an effectful code over the envelope's size":          {&httpwire.Error{Code: "app_bulky_counting", Message: long, Detail: big}, "internal_error", "over MaxEnvelopeBytes"},
+		"a NoEffect code over the envelope's size":            {&httpwire.Error{Code: "app_bulky", Message: long, Detail: big}, "internal_not_run", "over MaxEnvelopeBytes"},
+		"an effectful code off the row's Codes":               {&httpwire.Error{Code: "app_unlisted"}, "internal_error", "outside Guard.Codes"},
+		"a NoEffect code off the row's Codes":                 {&httpwire.Error{Code: "auth_forbidden"}, "internal_not_run", "outside Guard.Codes"},
+		"an effectful 401 with no challenge":                  {&httpwire.Error{Code: "auth_counted"}, "internal_error", "a 401 and no challenge"},
+		"a NoEffect 401 with no challenge":                    {&httpwire.Error{Code: "auth_required"}, "internal_not_run", "a 401 and no challenge"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var admits atomic.Int64
+			g := funcGuard{admit: func(*http.Request, string, httpwire.Access, bool) httpwire.Admission {
+				admits.Add(1)
+				return httpwire.Refuse(httpwire.Anonymous(), tc.e, "")
+			}, more: []errcode.Code{"auth_scope_required", "app_counting", "app_quiet", "auth_counted", "app_bulky", "app_bulky_counting"}}
+			c, runs, _ := principalCase(t, g)
+			c.tb.Catalog = fixtureCatalog(t, specs)
+			sink := &logSink{}
+			c.opts["logger"] = httpwire.WithLogger(slog.New(sink))
+			rec := httptest.NewRecorder()
+			c.mustBuild(t).ServeHTTP(rec, gatedRequest(http.MethodGet, "/api/jobs", nil))
+			if env := envelopeOf(t, rec); rec.Code != http.StatusInternalServerError || env.Code != tc.code {
+				t.Errorf("answered %d %s, want 500 %s", rec.Code, env.Code, tc.code)
+			}
+			if admits.Load() != 1 || runs.Load() != 0 || rec.Header().Get("WWW-Authenticate") != "" {
+				t.Errorf("Admit ran %d times, the row %d, challenge %q; want one Admit, no run and no challenge", admits.Load(), runs.Load(), rec.Header().Get("WWW-Authenticate"))
+			}
+			if !sink.has("ERROR", tc.log) {
+				t.Errorf("logged %q, want a line holding %q", sink.all(), tc.log)
 			}
 		})
 	}

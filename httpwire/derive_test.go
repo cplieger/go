@@ -99,8 +99,8 @@ func fixtureSpecs() map[errcode.Code]httpwire.Spec {
 	return specs
 }
 
-// guardSpecs is a guard's refusals as a Guard's codes must be: NoEffect
-// and PreLookup.
+// guardSpecs is the fixture guard's refusals: PreLookup, as a Guard's codes
+// must be, and NoEffect.
 func guardSpecs(codes map[errcode.Code]int) map[errcode.Code]httpwire.Spec {
 	out := map[errcode.Code]httpwire.Spec{}
 	for code, status := range codes {
@@ -1292,8 +1292,8 @@ func TestOwnerTypeOutsideTypes(t *testing.T) {
 
 // A row that is not Keyed, a GET or a write, may declare a PreLookup code,
 // listed or mapped by an owner; a Keyed row may not, nor any row one of
-// httpwire's own. No row declares a 401, PreLookup or not: only the guard
-// answers one.
+// httpwire's own. No row lists a 401, PreLookup or not, and no owner maps
+// one, the table's included: only the guard answers one.
 func TestOwnCodePreLookup(t *testing.T) {
 	lists := func(name string, code errcode.Code) func(*httpwire.Table) {
 		return edit(name, func(e *httpwire.Endpoint) { e.Codes = append(e.Codes, code) })
@@ -1303,6 +1303,13 @@ func TestOwnCodePreLookup(t *testing.T) {
 			o := jobOwner()
 			o.Codes[0].Code = code
 			row(tb, name).Owners = []*httpwire.Owner{o}
+		}
+	}
+	tableMaps := func(code errcode.Code) func(*httpwire.Table) {
+		return func(tb *httpwire.Table) {
+			o := jobOwner()
+			o.Codes[0].Code = code
+			tb.Owners = append(tb.Owners, o)
 		}
 	}
 	ended := func(f func(*httpwire.Table)) func(*httpwire.Table) {
@@ -1318,7 +1325,9 @@ func TestOwnCodePreLookup(t *testing.T) {
 		"held_limit":                {lists("job.get", "held_limit"), []string{`row "job.get"`, `"held_limit" is httpwire's`}},
 		"a PreLookup 401":           {lists("job.get", "auth_required"), []string{`row "job.get"`, `the row's own code "auth_required" is a 401, which only the guard answers, with its challenge`}},
 		"a 401 on a write":          {ended(lists("archive.export", "session_ended")), []string{`row "archive.export"`, `"session_ended" is a 401, which only the guard answers`}},
-		"an owner's 401":            {ended(maps("job.get", "session_ended")), []string{`row "job.get"`, `"session_ended" is a 401, which only the guard answers`}},
+		"an owner's 401":            {ended(maps("job.get", "session_ended")), []string{`owner "jobs"`, `sentinel ErrJobMissing maps to "session_ended", a 401, which only the guard answers, with its challenge`}},
+		"a table owner's 401":       {ended(tableMaps("session_ended")), []string{`owner "jobs"`, `sentinel ErrJobMissing maps to "session_ended", a 401`}},
+		"a table owner's guard 401": {tableMaps("auth_required"), []string{`owner "jobs"`, `sentinel ErrJobMissing maps to "auth_required", a 401`}},
 	})
 	for name, tc := range map[string]struct {
 		row string

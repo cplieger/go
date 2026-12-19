@@ -41,7 +41,10 @@ type ShapeGuard interface {
 type PersonGuard interface {
 	// Person answers nil when the session in ctx may take action now, else
 	// an *Error whose code is in the row's union, such as a step-up refusal
-	// from Codes; RequirePerson answers internal_error for any other error.
+	// from Codes, and PreLookup on a PersonOnly row, which decides it
+	// before the handler. A 401 is Admit's alone: the writer refuses one
+	// Person returns. RequirePerson answers internal_error for any other
+	// error.
 	Person(ctx context.Context, action string) error
 }
 

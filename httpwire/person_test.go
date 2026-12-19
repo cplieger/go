@@ -42,6 +42,12 @@ func (personGuard) Person(ctx context.Context, _ string) error {
 		return &httpwire.Error{Code: "auth_recent_auth_required", Message: "sign in again"}
 	case "stray code":
 		return &httpwire.Error{Code: "job_running", Message: "busy"}
+	case "stray quiet code":
+		return &httpwire.Error{Code: "auth_forbidden", Message: "no"}
+	case "unplaced code":
+		return &httpwire.Error{Code: "method_not_allowed", Message: "no"}
+	case "unplaced quiet code":
+		return &httpwire.Error{Code: "not_found", Message: "no"}
 	}
 	return errors.New("the guard could not read the principal")
 }
@@ -124,22 +130,28 @@ func TestRequirePersonRefusals(t *testing.T) {
 		status                  int
 		code                    errcode.Code
 		reason                  string
-		logged                  bool
+		log                     string // the ERROR line's text, "" for none
 	}{
-		"a key":                         {"key", "/api/settings/change", "secret_retarget", 403, "person_required", "secret_retarget", false},
-		"a key, the row's own name":     {"key", "/api/settings/change", "person_setting", 403, "person_required", "person_setting", false},
-		"a key, a 64-byte name":         {"key", "/api/settings/change", personName64, 403, "person_required", personName64, false},
-		"a key on a Raw row":            {"key", "/api/archive/export", "accounts_archive", 403, "person_required", "accounts_archive", false},
-		"a session past the window":     {"stale session", "/api/settings/change", "secret_retarget", 403, "auth_recent_auth_required", "", false},
-		"a stepped-up session":          {"fresh session", "/api/settings/change", "secret_retarget", 204, "", "", false},
-		"the admin socket's peer":       {"socket", "/api/settings/change", "secret_retarget", 204, "", "", false},
-		"a stepped-up session, Raw row": {"fresh session", "/api/archive/export", "accounts_archive", 200, "", "", false},
-		"an action the row lacks":       {"fresh session", "/api/settings/change", "admin_account", 500, "internal_error", "", true},
-		"PersonOnly row, recent":        {"fresh session", "/api/keys/rotate", "key_rotate", 204, "", "", false},
-		"PersonOnly row, past window":   {"stale session", "/api/keys/rotate", "key_rotate", 403, "auth_recent_auth_required", "", false},
-		"PersonOnly row, a key":         {"key", "/api/keys/rotate", "key_rotate", 403, "person_required", "", false},
-		"a guard error":                 {"nobody", "/api/settings/change", "secret_retarget", 500, "internal_error", "", true},
-		"a guard code off the union":    {"stray code", "/api/settings/change", "secret_retarget", 500, "internal_error", "", true},
+		"a key":                         {"key", "/api/settings/change", "secret_retarget", 403, "person_required", "secret_retarget", ""},
+		"a key, the row's own name":     {"key", "/api/settings/change", "person_setting", 403, "person_required", "person_setting", ""},
+		"a key, a 64-byte name":         {"key", "/api/settings/change", personName64, 403, "person_required", personName64, ""},
+		"a key on a Raw row":            {"key", "/api/archive/export", "accounts_archive", 403, "person_required", "accounts_archive", ""},
+		"a session past the window":     {"stale session", "/api/settings/change", "secret_retarget", 403, "auth_recent_auth_required", "", ""},
+		"a stepped-up session":          {"fresh session", "/api/settings/change", "secret_retarget", 204, "", "", ""},
+		"the admin socket's peer":       {"socket", "/api/settings/change", "secret_retarget", 204, "", "", ""},
+		"a stepped-up session, Raw row": {"fresh session", "/api/archive/export", "accounts_archive", 200, "", "", ""},
+		"an action the row lacks":       {"fresh session", "/api/settings/change", "admin_account", 500, "internal_error", "", "does not list in PersonActions"},
+		"PersonOnly row, recent":        {"fresh session", "/api/keys/rotate", "key_rotate", 204, "", "", ""},
+		"PersonOnly row, past window":   {"stale session", "/api/keys/rotate", "key_rotate", 403, "auth_recent_auth_required", "", ""},
+		"PersonOnly row, a key":         {"key", "/api/keys/rotate", "key_rotate", 403, "person_required", "", ""},
+		"a guard error":                 {"nobody", "/api/settings/change", "secret_retarget", 500, "internal_error", "", "is no *Error"},
+		"a guard code off the union":    {"stray code", "/api/settings/change", "secret_retarget", 500, "internal_error", "", "outside its row's union"},
+		// Before the handler, a Person answer the binder cannot write as
+		// given says nothing ran only for a NoEffect code.
+		"PersonOnly row, an effectful code off the union": {"stray code", "/api/keys/rotate", "key_rotate", 500, "internal_error", "", "outside its row's union"},
+		"PersonOnly row, a NoEffect code off the union":   {"stray quiet code", "/api/keys/rotate", "key_rotate", 500, "internal_not_run", "", "outside its row's union"},
+		"PersonOnly row, an effectful code not PreLookup": {"unplaced code", "/api/keys/rotate", "key_rotate", 500, "internal_error", "", "does not flag PreLookup"},
+		"PersonOnly row, a NoEffect code not PreLookup":   {"unplaced quiet code", "/api/keys/rotate", "key_rotate", 500, "internal_not_run", "", "does not flag PreLookup"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			sink := &logSink{}
@@ -156,10 +168,12 @@ func TestRequirePersonRefusals(t *testing.T) {
 			}
 			if tc.path == "/api/keys/rotate" {
 				// The binder decides a PersonOnly row's listed actions through
-				// PersonGuard.Person before entry, so a refusal runs nothing.
+				// PersonGuard.Person before entry, so the handler never runs on
+				// a refusal.
 				if want := btoi(tc.code == ""); pc.entries != want || len(pc.got) != 0 {
 					t.Errorf("the row ran %d times and RequirePerson %d, want %d and none", pc.entries, len(pc.got), want)
 				}
+				wantLogged(t, sink, tc.log)
 				return
 			}
 			if len(pc.got) != 1 {
@@ -168,9 +182,7 @@ func TestRequirePersonRefusals(t *testing.T) {
 			if err := pc.got[0]; (err == nil) != (tc.code == "") || err != nil && reflect.TypeOf(err) != reflect.TypeFor[*httpwire.Error]() {
 				t.Errorf("RequirePerson = %#v, want nil or an *Error", err)
 			}
-			if got := sink.has("ERROR", "RequirePerson"); got != tc.logged {
-				t.Errorf("logged at ERROR = %v, want %v: %q", got, tc.logged, sink.all())
-			}
+			wantLogged(t, sink, tc.log)
 		})
 	}
 }
@@ -211,4 +223,12 @@ func btoi(b bool) int {
 		return 1
 	}
 	return 0
+}
+
+// wantLogged checks sink holds an ERROR line holding want, or none for "".
+func wantLogged(t *testing.T, sink *logSink, want string) {
+	t.Helper()
+	if want == "" && sink.has("ERROR") || want != "" && !sink.has("ERROR", want) {
+		t.Errorf("ERROR lines %q, want one holding %q (none for \"\")", sink.all(), want)
+	}
 }

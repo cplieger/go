@@ -90,7 +90,7 @@ func TestWriterFields(t *testing.T) {
 		},
 		"a path over 4096 bytes": {
 			fields:  []errcode.Field{{Path: "theme", Code: errcode.FieldRequired}, {Path: long, Code: errcode.FieldRequired}},
-			problem: []string{"breaks errcode's rules", "row=job.get", "field=1", "problem=path over 4096 bytes"},
+			problem: []string{"field path is over the envelope's string bound", "row=job.get", "field=1", "problem=path over 4096 bytes"},
 		},
 		"a range on another code": {
 			fields:  []errcode.Field{{Path: "theme", Code: errcode.FieldRequired, Range: &errcode.Range{Of: errcode.RangeValue}}},

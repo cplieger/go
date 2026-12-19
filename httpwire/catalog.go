@@ -366,6 +366,14 @@ func (c *Catalog) PreLookup(code errcode.Code) bool {
 	return c.specs[code].PreLookup
 }
 
+// mayHaveActed reports whether a refusal with code may have acted before
+// it was answered: c holds code without NoEffect. An internal_error of its
+// own is a failure, not a refusal: before a handler it says nothing ran.
+func (c *Catalog) mayHaveActed(code errcode.Code) bool {
+	s, ok := c.specs[code]
+	return ok && !s.NoEffect && code != CodeInternalError
+}
+
 // Detail returns code's Spec.Detail.
 func (c *Catalog) Detail(code errcode.Code) (reflect.Type, bool) {
 	t := c.specs[code].Detail
@@ -447,7 +455,8 @@ const msgLateRefusal = "httpwire: a handler wrote a refusal into an answer it is
 // WriteError returns is the caller's own write. X-Request-Id is the
 // request's id, else the one valid id w holds under any spelling, else a
 // fresh one, as it is when w holds two valid ids that differ. What breaks
-// the wire rules is answered internal_error, logged. r may be nil. A 413
+// the wire rules answers a failure, logged: internal_error, or before the
+// row's handler as failBefore says. r may be nil. A 413
 // to an HTTP/1.x request carries Connection: close: inside an API its
 // writer adds it, and outside one WriteError does when r is given.
 //
@@ -457,6 +466,15 @@ const msgLateRefusal = "httpwire: a handler wrote a refusal into an answer it is
 // a refusal written through a wrapper, and "Refusals the guard did not
 // decide" which the RefusalAuditor is handed.
 func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
+	var refused errcode.Code
+	if e != nil {
+		refused = e.Code
+	}
+	c.writeError(w, r, e, refused)
+}
+
+// writeError is WriteError for a refusal with code refused (failBefore).
+func (c *Catalog) writeError(w http.ResponseWriter, r *http.Request, e *Error, refused errcode.Code) {
 	m := markFor(w, r)
 	// The row's request holds the id; the caller's r, which may carry the
 	// Guard's admitted values, keeps the log lines.
@@ -470,15 +488,17 @@ func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 		logError(r, "httpwire: a 401 was written after admission, which only the guard's Admit answers, so it is refused", "code", env.Code)
 		env, status = c.envelope(r, nil, &Error{Code: CodeInternalError})
 	}
-	switch {
-	case m.mayHaveRun(c, env.Code):
-		logError(r, "httpwire: a row whose handler ran answered a code saying nothing ran, answered internal_error", "code", env.Code)
+	if m.mayHaveRun(c, env.Code) {
+		logError(r, "httpwire: a handler answered a code its row answers only before the handler", "code", env.Code)
 		env, status = c.envelope(r, nil, &Error{Code: CodeInternalError})
-	case m.notRun(r, c, env.Code):
-		env, status = c.envelope(r, nil, &Error{Code: CodeInternalNotRun, Message: notRunMessage})
 	}
 	env.RequestID = requestID(row, h)
 	status = c.fit(r, &env, status)
+	if failure := m.failBefore(r, c, refused, &env); failure != "" && failure != env.Code {
+		id := env.RequestID
+		env, status = c.envelope(r, nil, &Error{Code: failure, Message: notRunMessage})
+		env.RequestID = id
+	}
 	m.mark(h, markedRefusal{owed: m.owed(r, status, env.Code, e), code: env.Code, status: status})
 	// Inside an API its writer names the refusal it sends, read from this
 	// mark, on the access line (send); outside one it is named here.
@@ -542,7 +562,7 @@ func (c *Catalog) fit(r *http.Request, env *Envelope, status int) int {
 		case len(env.Fields) > 0:
 			env.Fields = env.Fields[:len(env.Fields)/2]
 		default:
-			logError(r, "httpwire: an error envelope is over MaxEnvelopeBytes without fields, answered internal_error", "code", env.Code, "fields", had)
+			logError(r, "httpwire: an error envelope is over MaxEnvelopeBytes without fields", "code", env.Code, "fields", had)
 			id := env.RequestID
 			*env, status = c.envelope(r, nil, &Error{Code: CodeInternalError})
 			env.RequestID = id
@@ -566,7 +586,7 @@ func (c *Catalog) envelope(r *http.Request, ep *Endpoint, e *Error) (env Envelop
 	}
 	detail, problem := c.encodeDetail(e)
 	if problem != "" {
-		logError(r, "httpwire: an error's detail breaks its code's detail type or the detail bounds, answered internal_error", "code", e.Code, "problem", problem)
+		logError(r, "httpwire: an error's detail breaks its code's detail type or the detail bounds", "code", e.Code, "problem", problem)
 		spec, _ = c.Lookup(CodeInternalError)
 		e = &Error{Code: CodeInternalError}
 	}
@@ -645,10 +665,10 @@ func (c *Catalog) fieldsOf(r *http.Request, ep *Endpoint, e *Error) ([]EnvelopeF
 		}
 		switch {
 		case !f.Valid():
-			logError(r, "httpwire: an error's field breaks errcode's rules, answered internal_error", append(args, "problem", "invalid")...)
+			logError(r, "httpwire: an error's field breaks errcode's rules", append(args, "problem", "invalid")...)
 			return nil, false
 		case len(f.Path) > maxEnvelopeString:
-			logError(r, "httpwire: an error's field breaks errcode's rules, answered internal_error", append(args, "problem", "path over 4096 bytes")...)
+			logError(r, "httpwire: an error's field path is over the envelope's string bound", append(args, "problem", "path over 4096 bytes")...)
 			return nil, false
 		}
 		message, ok := fixedMessage(f.Code)
@@ -660,7 +680,7 @@ func (c *Catalog) fieldsOf(r *http.Request, ep *Endpoint, e *Error) ([]EnvelopeF
 			if _, listed := c.Lookup(f.Code); listed {
 				fieldCode = []any{"field_code", f.Code}
 			}
-			logError(r, "httpwire: an error's field code is neither a field code nor in the row's union, answered internal_error", append(args, fieldCode...)...)
+			logError(r, "httpwire: an error's field code is neither a field code nor in the row's union", append(args, fieldCode...)...)
 			return nil, false
 		}
 		if len(out) < maxFields {

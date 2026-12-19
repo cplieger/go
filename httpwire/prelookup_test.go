@@ -103,29 +103,16 @@ func TestLibraryCodesPreLookup(t *testing.T) {
 			t.Errorf("library code %q has no stated PreLookup", code)
 			continue
 		}
-		spec, _ := c.Lookup(code)
 		if got := c.PreLookup(code); got != w {
 			t.Errorf("PreLookup(%q) = %v, want %v", code, got, w)
-		}
-		if c.PreLookup(code) && !spec.NoEffect {
-			t.Errorf("%q is PreLookup without NoEffect; the flag implies NoEffect", code)
 		}
 	}
 }
 
-// At wire, before any slot is read, only a PreLookup code leaves: another,
-// here a hold answering an app code of a row's own, is a wiring bug
-// answered internal_not_run and logged.
-func TestTheWriterHoldsTheWireStageToPreLookupCodes(t *testing.T) {
+// Before the handler, a code its stage may answer leaves as written.
+func TestTheStagesBeforeTheHandlerAnswerTheirCodes(t *testing.T) {
 	f := newDrive(t)
-	rec := answer(f, request(http.MethodGet, "/api/events/wait", "", hHold, "job_running"))
-	if rec.Code != http.StatusInternalServerError || codeOf(t, rec) != "internal_not_run" {
-		t.Errorf("a hold's job_running answered %d %s, want 500 internal_not_run", rec.Code, rec.Body)
-	}
-	if !f.log.has("ERROR", "job_running") {
-		t.Errorf("the unflagged code at wire was not logged: %v", f.log.all())
-	}
-	rec = answer(f, request(http.MethodGet, "/api/events/wait", "", hHold, "held_limit"))
+	rec := answer(f, request(http.MethodGet, "/api/events/wait", "", hHold, "held_limit"))
 	if codeOf(t, rec) != "held_limit" {
 		t.Errorf("a hold's PreLookup held_limit answered %d %s, want it unchanged", rec.Code, rec.Body)
 	}
@@ -189,19 +176,21 @@ type codesGuard struct {
 
 func (g codesGuard) Codes(httpwire.Access) []errcode.Code { return g.codes }
 
-// Derive refuses a row of the binder's whose own codes hold a PreLookup
-// code, so a kept refusal never carries pre_lookup.
-func TestDeriveRefusesARowsOwnPreLookupCode(t *testing.T) {
+// An owner's 401 is refused once, at the owner, on a Keyed row too, where
+// the row's PreLookup check would name the code again.
+func TestAnOwners401IsNamedOnce(t *testing.T) {
 	tb := fixtureTable(t)
-	i := slices.IndexFunc(tb.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Name == "jobs.start" })
-	tb.Endpoints[i].Codes = append(tb.Endpoints[i].Codes, "auth_required")
+	o := jobOwner()
+	o.Codes[0].Code = "auth_required"
+	row(tb, "jobs.start").Owners = []*httpwire.Owner{o}
 	_, err := httpwire.Derive(described(tb), guardCodes)
-	if err == nil || !strings.Contains(err.Error(), `"auth_required"`) {
-		t.Errorf("Derive = %v; want a refusal naming auth_required", err)
+	if err == nil || strings.Count(err.Error(), `"auth_required"`) != 1 || !strings.Contains(err.Error(), `owner "jobs"`) {
+		t.Errorf("Derive = %v; want one refusal, by the owner, naming auth_required", err)
 	}
 }
 
-// outcome is what an answer says happened, stated apart from the catalog.
+// outcome is what an answer says happened, stated apart from the catalog,
+// where it was answered and what its paths did each on its own (flags).
 type outcome uint8
 
 const (
@@ -232,6 +221,22 @@ var statedOutcome = map[errcode.Code]outcome{
 	"internal_error": mayHaveRun, "outcome_unknown": mayHaveRun, "upload_over_cap": mayHaveRun,
 }
 
+// flags are the catalog flags o states: PreLookup where it is answered
+// before any slot is read, NoEffect where none of its paths acts. judged is
+// false where o says nothing of NoEffect: a row's own code is the app's to
+// flag, and httpserver flags its chain codes.
+func (o outcome) flags() (pre, noEffect, judged bool) {
+	switch o {
+	case readNoSlot:
+		return true, true, true
+	case slotNoRun, notBegun:
+		return false, true, true
+	case mayHaveRun:
+		return false, false, true
+	}
+	return false, false, false
+}
+
 // flagProblems lists each drawn code whose catalog flags disagree with its
 // stated outcome. NoEffect of httpserver's codes is httpserver's to set;
 // this judges the flags httpwire's catalog owns.
@@ -246,11 +251,12 @@ func flagProblems(c *httpwire.Catalog, drawn map[errcode.Code]bool) []string {
 		spec, _ := c.Lookup(code)
 		_, server := httpserver.CodeSpecs()[code]
 		pre, noEffect := c.PreLookup(code), spec.NoEffect
+		wantPre, wantNoEffect, judged := o.flags()
 		switch {
-		case pre != (o == readNoSlot):
+		case pre != wantPre:
 			out = append(out, string(code)+": PreLookup disagrees with its outcome")
-		case server || o == rowsOwn:
-		case noEffect != (o != mayHaveRun):
+		case server || !judged:
+		case noEffect != wantNoEffect:
 			out = append(out, string(code)+": NoEffect disagrees with its outcome")
 		}
 	}

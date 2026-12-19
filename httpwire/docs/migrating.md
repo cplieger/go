@@ -6,8 +6,8 @@ This page lists, newest first, the steps each change to httpwire asks of you. To
 
 ### Source
 
-1. A row that is not `Keyed`, a write included, may list in its `Codes`, or map through its owners, a code the catalog flags `PreLookup`, such as `rate_limited` for a write's own throttle. Its handler answers the code only on paths that keep the code's `NoEffect`.
-2. `Derive` refuses a `PreLookup` code on a `Keyed` row, and every 401 a row lists or maps, `PreLookup` or not, and a 401 written through the catalog after admission is refused, a `PersonGuard`'s included. Where a handler refuses a proof the person typed or presented, such as a password, a code or a passkey assertion, answer a 403 code of your own instead.
+1. A row that is not `Keyed`, a write included, may list in its `Codes`, or map through its owners, a code the catalog flags `PreLookup`, such as `rate_limited` for a write's own throttle. Its handler answers the code only on paths that keep the code's `NoEffect`, when the code has it.
+2. `Derive` refuses a `PreLookup` code on a `Keyed` row, and every 401 a row lists or any owner maps, a table's and an adapter's owners included, `PreLookup` or not. Remove or remap each such entry: only the guard's `Admit` answers a 401. A 401 written through the catalog after admission is refused, a `PersonGuard`'s included. Where a handler refuses a proof the person typed or presented, such as a password, a code or a passkey assertion, answer a 403 code of your own instead.
 3. `NewCatalog` refuses an app's or library's own 429 with no `Spec.RetryAfter`. Give each one a default wait of at least a second.
 4. `NewCatalog` no longer refuses a `PreLookup` code without `NoEffect`. Flag a guard's code that way when its refusal still has an effect, such as a throttled request the guard still counts. Serve such a code to a `@cplieger/reactive` client only once its fetch decides a resend on `no_effect` alone. A `WithHold` refusal is written as returned only when its code is `PreLookup` and `NoEffect`.
 
@@ -15,6 +15,12 @@ This page lists, newest first, the steps each change to httpwire asks of you. To
 
 1. An answer carries its `Error`'s own positive `RetryAfter`, else its code's default. A 503 whose handler sets a wait now carries that wait where it carried the catalog's, and `held_limit`, `rate_limited` and `too_many_auth_failures` carry 1, 1 and 60 seconds when the writer gives none.
 2. `pre_lookup` no longer implies `no_effect`, and `@cplieger/httpwire/testing`'s contract no longer says `preLookup` is a subset of `noEffect`: a client decides a resend on `no_effect` alone.
+3. A guard's refusal the binder cannot write as given answers `internal_error` in place of `internal_not_run` when the catalog holds its code without `NoEffect`, since the guard may have acted. Such a refusal holds a code outside `Codes` for the row's `Access`, is a 401 with no challenge, or carries a `Detail` its code does not declare. A `PersonOnly` row's `Person` answer off the row's union or not `PreLookup` answers the same way. After `internal_error`, read the request's result before you send it again.
+4. Regenerate the document, the reference and the clients: the embedded concept docs changed, so Wire-Version moves.
+
+### Testing
+
+1. In a test that refuses an app's own 429 through `createFakeServer`'s `refuse`, give it a positive `retryAfterMs`, a safe integer of milliseconds: `refuse` throws for a 429 with no wait, and knows only the built-in 429 defaults of `held_limit`, `rate_limited` and `too_many_auth_failures`. A positive `retryAfterMs` now replaces a built-in default, as the server's writer does, so a test that gave its own wait expects that wait.
 
 ## Derive refuses more type shapes, and the answer check runs no reader
 

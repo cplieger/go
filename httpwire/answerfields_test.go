@@ -137,11 +137,12 @@ func TestAnAnswerFieldIsWrittenThroughPut(t *testing.T) {
 }
 
 // Each entry where httpwire meets an answer's header takes it over before
-// anything else reads or writes it: in ServeHTTP, WriteError and the
-// listener responder, the first call that uses the header is takeOver.
+// anything else reads or writes it: in ServeHTTP, the writer WriteError
+// calls and the listener responder, the first call that uses the header is
+// takeOver.
 func TestEachEntryTakesTheHeaderOverFirst(t *testing.T) {
 	fset := token.NewFileSet()
-	for file, fn := range map[string]string{"api.go": "ServeHTTP", "catalog.go": "WriteError", "responder.go": "ListenerResponder"} {
+	for file, fn := range map[string]string{"api.go": "ServeHTTP", "catalog.go": "writeError", "responder.go": "ListenerResponder"} {
 		f, err := parser.ParseFile(fset, file, nil, parser.SkipObjectResolution)
 		if err != nil {
 			t.Fatal(err)

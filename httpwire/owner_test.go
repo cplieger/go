@@ -222,3 +222,60 @@ func TestTableOwners(t *testing.T) {
 		})
 	}
 }
+
+// throttleGuard is the fixture guard also refusing with app_counting, a
+// throttle that counts the request, on every row but Public.
+type throttleGuard struct{ fixtureGuard }
+
+func (throttleGuard) Codes(a httpwire.Access) []errcode.Code {
+	if a.Class == httpwire.Public {
+		return nil
+	}
+	return append(guardCodes(a), "app_counting")
+}
+
+// An unkeyed write's handler answers a PreLookup code its row's owner maps
+// as the catalog writes it, its default wait included. A row that holds
+// the code only through its guard answers internal_error, logged, once its
+// handler returns it.
+func TestAnOwnerMapsAGuardCodeOnAWrite(t *testing.T) {
+	errThrottled := errors.New("throttled")
+	for name, tc := range map[string]struct {
+		code   errcode.Code
+		retry  string
+		status int
+		ms     int64
+		mapped bool
+	}{
+		"mapped by the row's owner":   {"app_counting", "2", http.StatusTooManyRequests, 2000, true},
+		"held only through the guard": {"internal_error", "", http.StatusInternalServerError, 0, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newCase(t)
+			c.tb.Catalog = fixtureCatalog(t, map[errcode.Code]httpwire.Spec{"app_counting": {Status: http.StatusTooManyRequests, Remediation: "Wait.", PreLookup: true, RetryAfter: 2 * time.Second}})
+			c.opts["guard"] = httpwire.WithGuard(throttleGuard{})
+			sink := &logSink{}
+			c.opts["logger"] = httpwire.WithLogger(slog.New(sink))
+			var returned error = &httpwire.Error{Code: "app_counting", Message: "slow down"}
+			if tc.mapped {
+				row(c.tb, "settings.save").Owners = []*httpwire.Owner{{
+					Name:      "throttle",
+					Codes:     []httpwire.OwnerCode{{Err: errThrottled, Code: "app_counting"}},
+					Sentinels: map[string]error{"ErrThrottled": errThrottled},
+				}}
+				returned = errThrottled
+			}
+			c.binds["settings.save"] = httpwire.Bind("settings.save", func(context.Context, httpwire.Call[noP, noQ, otherBody, noH]) (httpwire.None, error) {
+				return httpwire.None{}, returned
+			})
+			rec := answer(c.mustBuild(t), request(http.MethodPut, "/api/settings", `{"name":"x"}`, "If-Match", fixtureIfMatch))
+			env := envelopeOf(t, rec)
+			if rec.Code != tc.status || env.Code != tc.code || rec.Header().Get("Retry-After") != tc.retry || env.RetryAfterMS != tc.ms {
+				t.Errorf("answered %d %s, Retry-After %q, retry_after_ms %d; want %d %s, %q, %d", rec.Code, env.Code, rec.Header().Get("Retry-After"), env.RetryAfterMS, tc.status, tc.code, tc.retry, tc.ms)
+			}
+			if logged := sink.has("ERROR", "a code its row answers only before the handler"); logged == tc.mapped {
+				t.Errorf("the post-entry line logged = %v, want %v: %v", logged, !tc.mapped, sink.all())
+			}
+		})
+	}
+}

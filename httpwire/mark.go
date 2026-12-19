@@ -13,8 +13,8 @@ import (
 	"github.com/cplieger/go/slogx"
 )
 
-// markStage is where a request stands against its row's handler. Before
-// stageRan no answer may say the request may have run.
+// markStage is where a request stands against its row's handler, which
+// runs only from stageRan on.
 type markStage uint8
 
 const (
@@ -136,11 +136,10 @@ func (a *API) strip(r *http.Request) *http.Request {
 // may declare bad_query and bad_header for a check of its own.
 var typedStageCodes = []errcode.Code{CodeInvalidBody, CodeInvalidPath, CodeBadQuery, CodeBadHeader}
 
-// mayHaveRun reports whether code, answered for an unkeyed row whose
-// handler ran, is one only the binder answers: internal_not_run or a code
-// c flags PreLookup, but the one RequirePerson refused with or one the row
-// lists (Derive refuses that on a Keyed row), and a typed-stage code the
-// row does not declare.
+// mayHaveRun reports whether code, answered once an unkeyed row's handler
+// ran, is one the row answers only before it: internal_not_run or a
+// PreLookup code but RequirePerson's refusal, or a typed-stage code, the
+// row's own codes aside.
 func (m *handlerMark) mayHaveRun(c *Catalog, code errcode.Code) bool {
 	if m == nil {
 		return false
@@ -378,25 +377,32 @@ func (f *owedRefusal) hand() {
 	f.auditor.Refused(f.r, f.row, f.e)
 }
 
-// notRun reports whether code, about to be written for r through c, must
-// be written as internal_not_run: an internal_error before the handler
-// ran, or a code c does not flag PreLookup before any slot was read,
-// logged.
-func (m *handlerMark) notRun(r *http.Request, c *Catalog, code errcode.Code) bool {
+// failBefore is the failure env takes when written for r through c in a
+// routed stage before the row's handler ran, for a refusal with code
+// refused, or "" to keep it: an internal_error, and before any slot is read
+// a code c does not flag PreLookup (logged), say nothing ran,
+// internal_not_run, unless c holds refused without NoEffect, whose answer
+// path may have acted: then internal_error. A nil or uncatalogued refusal,
+// and an internal_error of the binder's or the guard's own, say nothing ran.
+func (m *handlerMark) failBefore(r *http.Request, c *Catalog, refused errcode.Code, env *Envelope) errcode.Code {
 	if m == nil {
-		return false
+		return ""
 	}
+	code := env.Code
 	m.mu.Lock()
 	stage := m.stage
 	m.mu.Unlock()
 	switch {
 	case stage == stageRan || stage == stageNone:
-		return false
+		return ""
 	case code == CodeInternalError:
-		return true
 	case stage != stageSlot && !c.PreLookup(code):
-		logError(r, "httpwire: a code the catalog does not flag PreLookup was answered before any slot was read, answered internal_not_run", "code", code)
-		return true
+		logError(r, "httpwire: a code the catalog does not flag PreLookup was attempted before any slot was read", "code", code)
+	default:
+		return ""
 	}
-	return false
+	if c.mayHaveActed(refused) {
+		return CodeInternalError
+	}
+	return CodeInternalNotRun
 }

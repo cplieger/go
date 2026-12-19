@@ -13,10 +13,10 @@ import (
 	"github.com/cplieger/go/httpwire"
 )
 
-// A handler that ran never answers a code saying nothing ran, on any row:
-// internal_not_run or a PreLookup code it returns or writes is answered
-// internal_error, since only the binder answers before a handler.
-func TestARunHandlerNeverSaysNothingRan(t *testing.T) {
+// The handler of a row the binder does not key, once it ran, never answers
+// one of the binder's own codes: internal_not_run or a PreLookup code of
+// httpwire's own, returned or written, is answered internal_error.
+func TestAnUnkeyedHandlerNeverAnswersABindersCode(t *testing.T) {
 	returning := func(row string, code errcode.Code, ran *atomic.Int64) httpwire.Binding {
 		e := &httpwire.Error{Code: code, Message: "downstream"}
 		if row == "job.get" {

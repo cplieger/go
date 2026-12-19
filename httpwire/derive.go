@@ -1310,10 +1310,15 @@ func (c *tableChecker) ownerCode(at, what string, code errcode.Code) {
 		c.fail("%s: %s maps to an empty code", at, what)
 		return
 	}
-	if c.t.Catalog != nil {
-		if _, ok := c.t.Catalog.Lookup(code); !ok {
-			c.fail("%s: code %q of %s is not in the catalog", at, code, what)
-		}
+	if c.t.Catalog == nil {
+		return
+	}
+	switch spec, ok := c.t.Catalog.Lookup(code); {
+	case !ok:
+		c.fail("%s: code %q of %s is not in the catalog", at, code, what)
+	case spec.Status == http.StatusUnauthorized:
+		// RFC 9110 section 15.5.2: a 401 carries the guard's challenge.
+		c.fail("%s: %s maps to %q, a 401, which only the guard answers, with its challenge", at, what, code)
 	}
 }
 
@@ -1334,7 +1339,10 @@ func (c *tableChecker) codes(ep *Endpoint, at string) {
 		switch {
 		case spec.Status == http.StatusUnauthorized:
 			// RFC 9110 section 15.5.2: a 401 carries the guard's challenge.
-			c.fail("%s: the row's own code %q is a 401, which only the guard answers, with its challenge", at, code)
+			// An owner's is refused at the owner (ownerCode).
+			if slices.Contains(ep.Codes, code) {
+				c.fail("%s: the row's own code %q is a 401, which only the guard answers, with its challenge", at, code)
+			}
 		case code == CodeInvalidPath:
 			c.fail("%s: the row's own code %q is the binder's typed-stage refusal, which a handler never answers", at, code)
 		case c.t.Catalog.PreLookup(code):
