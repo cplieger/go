@@ -12,8 +12,8 @@ import (
 // has no Flock on AIX or Solaris, so filesafe cannot take a lease there.
 const platformRefusal = "this system has no flock(2) for the key file's lease"
 
-// ownerModeErr is never reached: OpenKeyFile refuses this system first.
-func ownerModeErr(p place, _ fs.FileInfo, _ error) error { return unsupportedErr(p.path) }
+// ownerErr is never reached: OpenKeyFile refuses this system first.
+func ownerErr(p place, _ fs.FileInfo, _ error) error { return unsupportedErr(p.path) }
 
 // unreadableErr is never reached: OpenKeyFile refuses this system first.
 func unreadableErr(p place, _ fs.FileInfo, _ error) error { return unsupportedErr(p.path) }

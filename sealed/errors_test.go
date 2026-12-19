@@ -91,10 +91,10 @@ func TestErrorPathFree(t *testing.T) {
 		msg    string
 	}{
 		{
-			"the key directory open to group", pathErr(keyDirAt(dir), fmt.Errorf("%w: %s (mode 0770)", filesafe.ErrModeTooOpen, dir)),
-			[]error{ErrUnsafeKeyFile, filesafe.ErrModeTooOpen},
+			"the key directory another user's", pathErr(keyDirAt(dir), fmt.Errorf("%w: %s", filesafe.ErrNotOwned, dir)),
+			[]error{ErrUnsafeKeyFile, filesafe.ErrNotOwned},
 			"",
-			"sealed: key file not private: key directory: wider access than a private file or directory allows",
+			"sealed: key file not private: key directory: not owned by the effective uid",
 		},
 		{
 			"not a key file", formatErr(),
@@ -157,10 +157,10 @@ func TestErrorPathFree(t *testing.T) {
 			"sealed: key file: the filesystem did not store the mode",
 		},
 		{
-			"a key file at mode 0644", keyFileAt(path).err(ErrUnsafeKeyFile, "mode 0644, want 0600 or narrower", nil),
+			"another user's key file", keyFileAt(path).err(ErrUnsafeKeyFile, "owned by uid 1000, not the effective uid 0", nil),
 			[]error{ErrUnsafeKeyFile},
 			"",
-			"sealed: key file not private: mode 0644, want 0600 or narrower",
+			"sealed: key file not private: owned by uid 1000, not the effective uid 0",
 		},
 		{
 			"a copy that does not match", (&rotationDir{path: path + rotationSuffix}).at("after-1").err(ErrCopyMismatch, "missing", nil),

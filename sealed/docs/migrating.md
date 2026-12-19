@@ -2,6 +2,16 @@
 
 This page lists, newest first, each change of sealed that asks you to make an edit, and the edit. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff sealed/<old tag>..sealed/<new tag> -- sealed/docs/migrating.md` in a clone of cplieger/go; a change not listed asks nothing of you. Every release reads the key files earlier releases wrote and opens the values they sealed, as [Versioning](format.md#versioning) promises, so no upgrade migrates a key or a value.
 
+## Key files and directories report who else can reach them
+
+sealed now builds on filesafe v1.3.0-dev.16 and reports reach instead of refusing it. A key file, key directory, rotation directory, rotation record or copy that someone besides the app's user can read or enter no longer fails `OpenKeyFile`, `OpenKeyFileReadOnly`, `Create`, `rotate-key` or `RetireKey`. sealed logs each one an open or a rotation finds as a `sealed.file.reachable` warning, once per call. filesafe warns about each directory `Create` or `rotate-key` makes, or `Create` finds, and about each file write, as it happens ([What it logs](key-file.md#what-it-logs)).
+
+1. Pass the app's logger to `OpenKeyFile` and `OpenKeyFileReadOnly` with `WithLogger`, as in `sealed.OpenKeyFile(ctx, path, sealed.WithLongestTTL(ttl), sealed.WithLogger(logger))`. The `KeyFile` keeps it for `Create`, `rotate-key` and `RetireKey`. Without it, or with a nil logger, the lines go to `slog.Default()`, read again for each line.
+2. Watch for the warning `sealed.file.reachable`, with its `file` attribute (`key_file`, `key_dir`, `rotation_dir`, `rotation_record` or `rotation_copy`) and its `reach` attribute. The warnings of the filesafe calls sealed makes go to the same logger. On macOS and the BSDs filesafe reads no access-control list, so every open there logs a line for the key file and one for its directory, as unproven.
+3. Remove any handling of the refusals that are gone. `ErrUnsafeKeyFile` no longer matches `filesafe.ErrModeTooOpen`, and the texts `mode <mode>, want 0600 or narrower` and `wider access than a private file or directory allows` no longer appear. A key file the app's user owns but cannot open answers the open's own `fs.ErrPermission`, without `ErrUnsafeKeyFile`.
+4. `OpenKeyFile` writes a key file it finds at a wider mode, such as 0640, again, asking for the same permission bits ([Opening and creating](key-file.md#opening-and-creating)). Its read logs the file's reach, and the new file gets a second line only when its reach differs.
+5. `OpenKeyFileReadOnly` now takes `...KeyFileOption`. A program that stores it in a variable of the type `func(context.Context, string) (*sealed.Opener, error)` no longer compiles: change the variable's type, or call it from a function literal of that type.
+
 ## Key directories refuse access-control grants
 
 sealed now checks its directories through filesafe v1.3.0-dev.8, which reads a directory's access-control list on Linux as well as its mode. It judges a lock file as filesafe's lease does: a symlink, a file that is not regular and another user's file are refused, never the mode.

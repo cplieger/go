@@ -1,4 +1,5 @@
-# The path-free amendment to sealed's errors: Error.Path is removed, since
-# File names which file failed, and the lock file and the rotation directory
-# sit at fixed paths beside the key file. The steps are in docs/migrating.md.
-github.com/cplieger/go/sealed/v2: (*Error).Path: removed
+# OpenKeyFileReadOnly takes the KeyFileOption list OpenKeyFile takes, so
+# WithLogger reaches both openers. A call compiles unchanged; a stored
+# function value of the old type does not. The steps are in
+# docs/migrating.md.
+github.com/cplieger/go/sealed/v2: OpenKeyFileReadOnly: changed from func(context.Context, string) (*Opener, error) to func(context.Context, string, ...KeyFileOption) (*Opener, error)

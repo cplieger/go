@@ -221,11 +221,11 @@ func TestReadOnlyNoKey(t *testing.T) {
 	t.Run("key file gone by the read", func(t *testing.T) {
 		dir := privateDir(t)
 		path := writeKeyFile(t, dir, keyFileText(t, "one key"), 0o600)
-		stubCheckPrivateDir(t, func(d string) error {
+		stubCheckDataDir(t, func(d string) (*filesafe.Reach, error) {
 			if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				t.Errorf("remove the key file: %v", err)
 			}
-			return filesafe.CheckPrivateDir(d)
+			return filesafe.CheckDataDir(d)
 		})
 		check(t, path)
 		checkEntries(t, dir)
@@ -422,12 +422,12 @@ func TestReadOnlyLockFile(t *testing.T) {
 			}
 			return root.Lstat(name)
 		})
-		stubCheckPrivateDir(t, func(d string) error {
+		stubCheckDataDir(t, func(d string) (*filesafe.Reach, error) {
 			if taken && d == dir {
-				return fmt.Errorf("%w: ownership could not be determined: %w", filesafe.ErrNotOwned,
+				return nil, fmt.Errorf("%w: ownership could not be determined: %w", filesafe.ErrNotOwned,
 					&fs.PathError{Op: "open", Path: d, Err: syscall.EACCES})
 			}
-			return filesafe.CheckPrivateDir(d)
+			return filesafe.CheckDataDir(d)
 		})
 		o, err := OpenKeyFileReadOnly(t.Context(), path)
 		if o != nil {

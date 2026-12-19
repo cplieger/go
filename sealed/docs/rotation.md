@@ -84,7 +84,7 @@ stderr holds a refusal:
 - A line per fact the command computed (key ids, hook names, counts, a value's reference, a copy's name).
 - A last line `fix: <fix>` with the fix below.
 
-Neither stream holds a key, a sealed value, a value's plaintext, the key file's path or an error's own text. That text can carry a holder's detail. A reference is printed in Go's quoted form, with every byte outside printable ASCII escaped. Neither verb writes a log line. `rotate-key` reports on its two streams, and `RetireKey` returns its report or refusal to the admin verb that calls it, which logs it.
+Neither stream holds a key, a sealed value, a value's plaintext, the key file's path or an error's own text. That text can carry a holder's detail. A reference is printed in Go's quoted form, with every byte outside printable ASCII escaped. Neither verb writes a log line of its own beyond the warnings [What it logs](key-file.md#what-it-logs) lists, which go to the `KeyFile`'s logger. `rotate-key` reports on its two streams, and `RetireKey` returns its report or refusal to the admin verb that calls it, which logs it.
 
 | Error | Fix |
 | --- | --- |
@@ -98,7 +98,7 @@ Neither stream holds a key, a sealed value, a value's plaintext, the key file's 
 | `hook failed` | fix the hook named above, then run rotate-key again, which resumes |
 | `ErrNotDurable` | fix the disk, then run rotate-key again, which resumes |
 | `ErrKeyFileChanged` | decide which key file is right and restore it with the app stopped (docs/durability.md), then run rotate-key again |
-| `ErrUnsafeKeyFile` | make the key directory, the key file, the rotation directory and its files the app user's own and private, then run rotate-key again |
+| `ErrUnsafeKeyFile` | make the key directory, the key file, the rotation directory and its files the app user's own, with no symlink, then run rotate-key again |
 | `ErrKeyFileFormat` | restore the key file from its copy with the app stopped (docs/durability.md) |
 | `stopped` | run rotate-key again, which resumes where it stopped |
 | `I/O error` | run rotate-key again, which resumes where it stopped |
@@ -114,7 +114,7 @@ Neither stream holds a key, a sealed value, a value's plaintext, the key file's 
 
 ## The rotation directory
 
-The verbs keep their progress and their copies in the key file's path with `.rotation` added, inside the key directory. For `/data/keys/sealed.key`, it is `/data/keys/sealed.key.rotation/`. It is made at 0700 on first use. It is refused (`ErrUnsafeKeyFile`) when it is a symlink, not a directory, another user's or open to group or other.
+The verbs keep their progress and their copies in the key file's path with `.rotation` added, inside the key directory. For `/data/keys/sealed.key`, it is `/data/keys/sealed.key.rotation/`. It is made at 0700 on first use. It is refused (`ErrUnsafeKeyFile`) when it is a symlink, not a directory or another user's, and one that others can reach is logged as a warning.
 
 Its files are 0600, written whole and synced before the next step. Their format is in [Key file and sealed value formats](format.md#the-rotation-directory). Its copies hold usable keys. Keep the directory out of every root the app serves, and encrypt a data backup that holds it, as [Backup and restore](durability.md#backup-and-restore) says.
 
