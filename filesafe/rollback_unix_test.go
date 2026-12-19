@@ -324,3 +324,26 @@ func TestRemoveCreated_ANonDirectoryEntryIsLeft(t *testing.T) {
 		t.Errorf("the file = %q, %v; want it kept", got, readErr)
 	}
 }
+
+// A rollback whose lookup fails for a reason other than absence keeps the
+// entry, since it cannot tell it is the created one, and joins the lookup's
+// errno to the refusal, so the caller sees why the directory stayed.
+func TestRemoveCreated_AFailedLookupJoinsTheRefusal(t *testing.T) {
+	t.Parallel()
+	want, err := os.Lstat(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused, removed := errors.New("refused"), false
+	got := removeCreated(func() (os.FileInfo, error) { return nil, &fs.PathError{Op: "fstatat", Path: "a", Err: syscall.EIO} },
+		func() error { removed = true; return nil }, want, refused)
+	if !errors.Is(got, refused) || !errors.Is(got, syscall.EIO) {
+		t.Errorf("removeCreated(failed lookup) = %v, want the refusal joined with EIO", got)
+	}
+	if _, ok := errors.AsType[*fs.PathError](got); ok {
+		t.Errorf("removeCreated(failed lookup) = %v, want the lookup's cause reduced", got)
+	}
+	if removed {
+		t.Error("removeCreated ran the removal after a failed lookup")
+	}
+}
