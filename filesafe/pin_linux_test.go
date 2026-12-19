@@ -23,7 +23,7 @@ func fillDescriptors(t *testing.T) (release func()) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	low := syscall.Rlimit{Cur: uint64(f.Fd()) + 16, Max: lim.Max}
+	low := syscall.Rlimit{Cur: min(uint64(f.Fd())+16, lim.Cur), Max: lim.Max}
 	_ = f.Close()
 	if err := syscall.Setrlimit(syscall.RLIMIT_NOFILE, &low); err != nil {
 		t.Fatal(err)
@@ -32,6 +32,9 @@ func fillDescriptors(t *testing.T) (release func()) {
 	for {
 		f, err := os.Open(os.DevNull)
 		if err != nil {
+			if !errors.Is(err, syscall.EMFILE) {
+				t.Fatalf("fill the descriptor table: %v", err)
+			}
 			break
 		}
 		fillers = append(fillers, f)

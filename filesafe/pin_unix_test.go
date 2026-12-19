@@ -422,30 +422,33 @@ func TestCreate_ANonEmptyDirectorySwappedInIsRaced(t *testing.T) {
 // is ErrRaced holding the open's errno, for a write and a probe, whose phase
 // is ProbePhaseMkdir. Serial: levelCreatedHook is package state.
 func TestMkdirMode_ALevelChangedBeforeItsOpenIsRaced(t *testing.T) {
-	for name, change := range map[string]func(t *testing.T, level string){
-		"gone": func(t *testing.T, level string) {
+	for name, tc := range map[string]struct {
+		change func(t *testing.T, level string)
+		errno  error
+	}{
+		"gone": {func(t *testing.T, level string) {
 			if err := os.Remove(level); err != nil {
 				t.Fatal(err)
 			}
-		},
-		"a file": func(t *testing.T, level string) {
+		}, fs.ErrNotExist},
+		"a file": {func(t *testing.T, level string) {
 			if err := os.Remove(level); err != nil {
 				t.Fatal(err)
 			}
 			if err := os.WriteFile(level, []byte("theirs"), 0o644); err != nil {
 				t.Fatal(err)
 			}
-		},
+		}, syscall.ENOTDIR},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root, dir := openTestRoot(t)
 			level := filepath.Join(dir, "a")
 			orig := levelCreatedHook
 			t.Cleanup(func() { levelCreatedHook = orig })
-			levelCreatedHook = func() { change(t, level) }
+			levelCreatedHook = func() { tc.change(t, level) }
 			_, err := WriteFileInRoot(t.Context(), root, "a/f.txt", []byte("x"), WithMkdirMode(0o750))
-			if !errors.Is(err, ErrRaced) {
-				t.Fatalf("WriteFileInRoot() = %v, want ErrRaced", err)
+			if !errors.Is(err, ErrRaced) || !errors.Is(err, tc.errno) {
+				t.Fatalf("WriteFileInRoot() = %v, want ErrRaced holding %v", err, tc.errno)
 			}
 			_ = os.Remove(level)
 			res, err := ProbeWritableInRoot(t.Context(), root, "a", WithMkdirMode(0o750))
@@ -456,6 +459,33 @@ func TestMkdirMode_ALevelChangedBeforeItsOpenIsRaced(t *testing.T) {
 				t.Errorf("FailedName = %q, %v; want %s", name, ok, level)
 			}
 		})
+	}
+}
+
+// A level that is gone when its open runs and back by the time the call looks
+// again is still ErrRaced, holding the open's errno, and the level, this
+// call's own, is removed. Serial: openLevel is package state.
+func TestMkdirMode_ALevelBackAfterAFailedOpenIsRacedAndRemoved(t *testing.T) {
+	dir := t.TempDir()
+	level := filepath.Join(dir, "a")
+	orig := openLevel
+	t.Cleanup(func() { openLevel = orig })
+	openLevel = func(parent *os.Root, base string) (*os.Root, error) {
+		if err := os.Rename(level, level+".aside"); err != nil {
+			t.Fatal(err)
+		}
+		r, err := orig(parent, base)
+		if rerr := os.Rename(level+".aside", level); rerr != nil {
+			t.Fatal(rerr)
+		}
+		return r, err
+	}
+	_, err := WriteFile(t.Context(), filepath.Join(level, "f.txt"), []byte("x"), WithMkdirMode(0o750))
+	if !errors.Is(err, ErrRaced) || !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("WriteFile() = %v, want ErrRaced holding fs.ErrNotExist", err)
+	}
+	if _, err := os.Lstat(level); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("lstat(level) = %v, want this call's level removed", err)
 	}
 }
 
@@ -488,28 +518,25 @@ func TestWriteFileInRoot_AFileInTheParentsPlace(t *testing.T) {
 
 // A nested rooted PendingFile whose Cleanup failed retries in the directory it
 // staged in, though its parent was moved and redirected in between, and leaves
-// the caller's root open. Needs a uid a 0500 directory refuses.
+// the caller's root open. A non-empty directory at the temp's name makes the
+// first removal fail, as root too.
 func TestPendingFileInRoot_ACleanupRetryStaysInTheStagingDirectory(t *testing.T) {
 	t.Parallel()
-	if os.Geteuid() == 0 {
-		t.Skip("root removes entries of a 0500 directory")
-	}
 	root, dir := openTestRoot(t)
 	sub := filepath.Join(dir, "sub")
-	mkdirExact(t, sub, 0o700)
+	mkdirStat(t, sub)
 	mkdirStat(t, filepath.Join(dir, "other"))
 	pf, err := NewPendingFileInRoot(t.Context(), root, "sub/f.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(sub, 0o500); err != nil {
-		t.Fatal(err)
-	}
+	tmp := filepath.Join(sub, filepath.Base(pf.Name()))
+	replaceWithNonEmptyDir(t, tmp)
 	if err := pf.Cleanup(); err == nil {
-		t.Fatal("Cleanup() in a 0500 directory = nil, want its refusal")
+		t.Fatal("Cleanup() of a non-empty directory = nil, want its refusal")
 	}
 	redirectOnce(t, sub, "other")()
-	if err := os.Chmod(sub+".moved", 0o700); err != nil {
+	if err := os.Remove(filepath.Join(sub+".moved", filepath.Base(tmp), "child")); err != nil {
 		t.Fatal(err)
 	}
 	if err := pf.Cleanup(); err != nil {
@@ -522,5 +549,23 @@ func TestPendingFileInRoot_ACleanupRetryStaysInTheStagingDirectory(t *testing.T)
 	}
 	if _, err := root.Stat("."); err != nil {
 		t.Errorf("the caller's root after Cleanup: %v, want it open", err)
+	}
+}
+
+// A symlink at a nested target is refused, the check reading the target
+// through the parent the rename goes through, and the link is kept.
+func TestWriteFileInRoot_ANestedSymlinkTargetIsRefused(t *testing.T) {
+	t.Parallel()
+	root, dir := openTestRoot(t)
+	mkdirStat(t, filepath.Join(dir, "sub"))
+	link := filepath.Join(dir, "sub", "f.txt")
+	if err := os.Symlink("elsewhere", link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := WriteFileInRoot(t.Context(), root, "sub/f.txt", []byte("x")); !errors.Is(err, ErrSymlinkTarget) {
+		t.Fatalf("WriteFileInRoot(nested symlink) = %v, want ErrSymlinkTarget", err)
+	}
+	if fi, err := os.Lstat(link); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("the link = %v, %v; want it kept", fi, err)
 	}
 }

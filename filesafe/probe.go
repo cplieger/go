@@ -264,7 +264,7 @@ func openProbeDir(root *os.Root, dir string, c *cfg) (parent *os.Root, own bool,
 	case err == nil:
 		return parent, own, 0, nil
 	case create:
-		return nil, false, ProbePhaseMkdir, ReduceOSError(err)
+		return nil, false, ProbePhaseMkdir, reducedOpen(err)
 	}
 	return nil, false, ProbePhaseCreate, tempErr(PhaseTempCreate, destName(root, dir), err)
 }

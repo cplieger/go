@@ -23,7 +23,8 @@ type Result struct {
 	// spelled it: absolute for the package-level write functions, and for
 	// the *InRoot functions root.Name() joined with the cleaned relative
 	// name. The write ran in the directory it opened at its start, so after
-	// another process moved that directory, the data is where it went.
+	// another process moved that directory or changed a link on the path,
+	// reopening Path resolves it again and can reach another place.
 	Path string
 	// Durable reports whether the write is guaranteed to survive a crash:
 	// true only when the file, its directory, and every directory this
@@ -56,7 +57,7 @@ func openParentRoot(ctx context.Context, path string, c *cfg) (root *os.Root, ba
 	dir := filepath.Dir(cleanPath)
 	if root, dirSyncFailed, err = openDir(openAbsDir, dir, c); err != nil {
 		if _, _, create := c.parentDirs(); create {
-			return nil, "", false, &NameError{name: new(dir), Detail: "create parent directory", cause: holdCause(ReduceOSError(err))}
+			return nil, "", false, &NameError{name: new(dir), Detail: "create parent directory", cause: holdCause(reducedOpen(err))}
 		}
 		return nil, "", false, tempErr(PhaseTempCreate, cleanPath, err)
 	}
@@ -66,7 +67,10 @@ func openParentRoot(ctx context.Context, path string, c *cfg) (root *os.Root, ba
 // openAbsDir opens the absolute directory dir as a root, the absolute-path
 // family's one ambient resolution (openDir); a missing level that a racing
 // writer plants as an escaping symlink below it is refused, not followed.
-func openAbsDir(dir string) (*os.Root, error) { return os.OpenRoot(dirOpenName(dir)) }
+func openAbsDir(dir string) (*os.Root, error) {
+	r, err := os.OpenRoot(dirOpenName(dir))
+	return r, rootOpenErr(err, func() (fs.FileInfo, error) { return os.Stat(dir) })
+}
 
 // finalizeTempFile runs the temp-side barrier on a staged temp: check a
 // WithMaxBytes cap against the fstat size (so bytes staged outside the
@@ -154,8 +158,8 @@ func writeAtomic(ctx context.Context, path string, c *cfg, writeData func(*os.Fi
 }
 
 // WriteFile atomically writes data to path. File mode: see WithMode. A nil
-// error means the data is at path; check Result.Durable for crash
-// durability.
+// error means the data was published in the directory the write opened for
+// path (see Result.Path); check Result.Durable for crash durability.
 func WriteFile(ctx context.Context, path string, data []byte, opts ...WriteOption) (Result, error) {
 	c := buildWriteCfg(opts)
 	if err := checkWriteCap(int64(len(data)), c.maxBytes); err != nil {

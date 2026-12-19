@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 )
 
@@ -88,4 +89,26 @@ func TestMkdirAll_CreatesMissingParentsOnEveryPlatform(t *testing.T) {
 			t.Fatalf("WriteFile(WithMkdirAll(false)) into a missing parent = %v, want a PhaseTempCreate WriteError", err)
 		}
 	})
+}
+
+// A regular file where WithMkdirAll(true) needs a parent directory matches
+// ENOTDIR on every platform, for the absolute and the rooted write and probe.
+func TestMkdirAll_AFileInAParentsPlaceIsENOTDIR(t *testing.T) {
+	t.Parallel()
+	root, dir := openTestRoot(t)
+	if err := os.WriteFile(filepath.Join(dir, "file"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := WriteFile(t.Context(), filepath.Join(dir, "file", "f.txt"), []byte("x"), WithMkdirAll(true))
+	if !errors.Is(err, syscall.ENOTDIR) {
+		t.Errorf("WriteFile(WithMkdirAll) = %v, want errors.Is syscall.ENOTDIR", err)
+	}
+	_, err = WriteFileInRoot(t.Context(), root, "file/f.txt", []byte("x"), WithMkdirAll(true))
+	if !errors.Is(err, syscall.ENOTDIR) {
+		t.Errorf("WriteFileInRoot(WithMkdirAll) = %v, want errors.Is syscall.ENOTDIR", err)
+	}
+	res, err := ProbeWritable(t.Context(), filepath.Join(dir, "file"), WithMkdirAll(true))
+	if err != nil || res.Phase != ProbePhaseMkdir || !errors.Is(res.Err, syscall.ENOTDIR) {
+		t.Errorf("ProbeWritable(WithMkdirAll) = %+v, %v; want ProbePhaseMkdir matching ENOTDIR", res, err)
+	}
 }

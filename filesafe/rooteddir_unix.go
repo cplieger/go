@@ -90,7 +90,8 @@ func openRootedDir(root *os.Root, rel, clean string, ensure bool, owner int64) (
 		return nil, err
 	}
 	d := &rootedDir{root: root, rel: rel, clean: clean, pin: pin, owner: owner}
-	return d, d.openLeaf(ensure)
+	err = d.openLeaf(ensure)
+	return d, err
 }
 
 // openRootDot opens root's own directory. A refused open is classified by a
@@ -151,18 +152,8 @@ func (d *rootedDir) openLeaf(ensure bool) error {
 // replaced: ErrRaced, holding the type class.
 func (d *rootedDir) holdSeenLeaf(base string, ensure bool) (fi os.FileInfo, release func(), err error) {
 	if ensure {
-		var created bool
-		if created, err = d.pin.mkdir(base, d.clean); err != nil {
-			return nil, nil, err
-		}
-		d.created = created
-		if created && privateDirCreatedHook != nil {
-			privateDirCreatedHook(d.clean)
-		}
-		if created {
-			if d.made, err = d.pin.entry(base, d.clean); err != nil {
-				return nil, nil, d.racedIf(err, nil, leafLookup(d.pin, base, d.clean))
-			}
+		if createErr := d.createLeaf(base); createErr != nil {
+			return nil, nil, createErr
 		}
 	}
 	if fi, release, err = d.pin.holdLeaf(base, d.clean); err != nil {
@@ -170,6 +161,10 @@ func (d *rootedDir) holdSeenLeaf(base string, ensure bool) (fi os.FileInfo, rele
 			err = d.racedIf(err, nil, leafLookup(d.pin, base, d.clean))
 		}
 		return nil, nil, err
+	}
+	if d.made != nil && !os.SameFile(d.made, fi) {
+		release()
+		return nil, nil, d.raced(nil)
 	}
 	if err = leafTypeErr(d.clean, fi); err != nil {
 		release()
@@ -179,6 +174,23 @@ func (d *rootedDir) holdSeenLeaf(base string, ensure bool) (fi os.FileInfo, rele
 		return nil, nil, err
 	}
 	return fi, release, nil
+}
+
+// createLeaf makes the leaf at 0700 through the pin when it is absent and,
+// when this call made it, reads made through the pin's root.
+func (d *rootedDir) createLeaf(base string) error {
+	created, err := d.pin.mkdir(base, d.clean)
+	if err != nil || !created {
+		return err
+	}
+	d.created = true
+	if privateDirCreatedHook != nil {
+		privateDirCreatedHook(d.clean)
+	}
+	if d.made, err = d.pin.entry(base, d.clean); err != nil {
+		return d.racedIf(err, nil, leafLookup(d.pin, base, d.clean))
+	}
+	return nil
 }
 
 func leafTypeErr(name string, fi os.FileInfo) error {

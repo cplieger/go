@@ -8,7 +8,7 @@ A write, a `PendingFile`, a probe and `EnsurePrivateDir` now open the directory 
 
 1. Match a regular file at an `EnsurePrivateDir` name with `errors.Is(err, filesafe.ErrNotDirectory)`, as for `EnsurePrivateDirInRoot`. It no longer also matches `syscall.ENOTDIR`, and its text no longer ends in the open's errno.
 2. Expect `EnsurePrivateDir` to fail before it creates anything when its parent cannot be read, with an error matching `fs.ErrPermission`. It used to create the directory first and fail at the parent's sync, leaving it in place.
-3. Expect a regular file where a rooted write needs its parent directory to fail as a `PhaseTempCreate` `*WriteError` naming the destination, or, under `WithMkdirMode` or `WithMkdirAll`, as the parent-directory `*NameError` naming that directory. It used to fail at the target's check with a `*NameError` naming the relative destination. `errors.Is(err, syscall.ENOTDIR)` matches either way, and the absolute-path writes report it as before.
+3. Expect a regular file where a rooted write needs its parent directory to fail as a `PhaseTempCreate` `*WriteError` naming the destination, or, under `WithMkdirMode` or `WithMkdirAll`, as the parent-directory `*NameError` naming that directory. It used to fail at the target's check with a `*NameError` naming the relative destination. `errors.Is(err, syscall.ENOTDIR)` matches either way, on every platform, and the absolute-path writes report it as before.
 4. Treat `ErrRaced` from a write or probe under `WithMkdirAll` as you do under `WithMkdirMode`: a level its own `mkdir` made was gone, not a directory, or another directory at its open, and a retry is the right response.
 
 ## Derived names no longer reach errors.As
