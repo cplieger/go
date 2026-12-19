@@ -126,8 +126,9 @@ func (e *RootRefusalError) File() string { return unboxName(e.file) }
 // when no move took.
 func (e *RootRefusalError) Sibling() string { return unboxName(e.sibling) }
 
-// Unwrap returns the failure underneath, such as a *filesafe.WriteError, or
-// both errors joined when a move aside did not take; nil for a state check.
+// Unwrap returns the failure underneath, nil for a state check. A commit
+// refusal carries the write's *filesafe.WriteError and whichever read-back,
+// move or sync errors occurred; errors.Is and errors.As reach each one.
 func (e *RootRefusalError) Unwrap() error { return e.cause.unwrap() }
 
 // Format writes Error at every verb, %#v included, so no key file name or

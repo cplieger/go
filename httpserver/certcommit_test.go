@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -26,7 +27,7 @@ func replayRename(t *testing.T, dir string, install []byte, errno syscall.Errno)
 	t.Helper()
 	prev := writeKeyFile
 	t.Cleanup(func() { writeKeyFile = prev })
-	writeKeyFile = func(_ context.Context, _ *os.Root, name string, _ []byte) error {
+	writeKeyFile = func(_ context.Context, _ *os.Root, name string, _ []byte, _ *slog.Logger) error {
 		if install != nil {
 			putFile(t, dir, name, install, 0o600)
 		}
@@ -94,7 +95,7 @@ func TestCommitBeforeTheRenameReturnsUnchanged(t *testing.T) {
 	prevWrite := writeKeyFile
 	t.Cleanup(func() { writeKeyFile = prevWrite })
 	want := writeFailure(filesafe.PhaseTempSync, syscall.EIO)
-	writeKeyFile = func(_ context.Context, _ *os.Root, name string, _ []byte) error {
+	writeKeyFile = func(_ context.Context, _ *os.Root, name string, _ []byte, _ *slog.Logger) error {
 		putFile(t, dir, name, other, 0o600)
 		return want
 	}

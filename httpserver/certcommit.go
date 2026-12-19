@@ -35,7 +35,7 @@ func (d *keyDir) commit(ctx context.Context, name string, p *certPair, prev *[sh
 	if err != nil {
 		return err
 	}
-	werr := writeKeyFile(ctx, d.root, name, b)
+	werr := writeKeyFile(ctx, d.root, name, b, d.logger)
 	// Only the rename can fail after taking effect; every earlier phase left
 	// name untouched.
 	var we *filesafe.WriteError
@@ -49,14 +49,21 @@ func (d *keyDir) commit(ctx context.Context, name string, p *certPair, prev *[sh
 // (committed), the previous one or nothing (not committed), or anything else,
 // which is moved aside.
 func (d *keyDir) readBack(ctx context.Context, name string, intended [sha256.Size]byte, prev *[sha256.Size]byte, werr error) error {
-	b, fi, err := d.readRaw(ctx, name)
+	r, err := d.readRaw(ctx, name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return werr
 	}
+	// why is the reason the found file is not adopted: unreadable, refused
+	// by the policy, or not a pair.
+	why := err
+	if why == nil {
+		why = r.refused
+	}
 	var found [sha256.Size]byte
 	loaded := false
-	if err == nil && checkKeyFile(name, fi, os.Geteuid()) == nil {
-		if pair, perr := decodePair(b); perr == nil {
+	if why == nil {
+		var pair *certPair
+		if pair, why = decodePair(r.b); why == nil {
 			found, loaded = fingerprint(pair.cert.Raw), true
 		}
 	}
@@ -68,7 +75,10 @@ func (d *keyDir) readBack(ctx context.Context, name string, intended [sha256.Siz
 	case loaded && prev != nil && found == *prev:
 		return werr
 	}
-	return d.moveAside(name, b, err == nil, intended, found, loaded, werr)
+	if why != nil {
+		werr = errors.Join(werr, why)
+	}
+	return d.moveAside(name, r.b, err == nil, intended, found, loaded, werr)
 }
 
 // moveAside renames a refused file to a sibling named for its certificate's
@@ -96,7 +106,7 @@ func (d *keyDir) moveAside(name string, b []byte, readable bool, intended, found
 		mverr = renameAside(d.root, name, rr.Sibling())
 		// A rename error does not prove the move failed; the name decides.
 		if _, err := d.root.Lstat(name); errors.Is(err, fs.ErrNotExist) {
-			_, serr := filesafe.SyncDirInRoot(d.root, ".")
+			_, serr := filesafe.SyncDirInRoot(d.root, ".", filesafe.WithLogger(d.logger))
 			rr.cause = holdCause(errors.Join(werr, serr))
 			log.Warn("httpserver: a key file found after a commit write was moved aside",
 				"file", name, "sibling", rr.Sibling(), "intended", hex.EncodeToString(intended[:]), "found", foundValue(rr), "error", rr.Unwrap())
