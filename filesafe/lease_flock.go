@@ -232,14 +232,14 @@ func (a leaseAttempt) openExisting(flag int, before os.FileInfo) (*os.File, erro
 
 // openRefusal names a refused lock-file open, reading what is at base now
 // through the same directory the open used; before is the file the attempt
-// read there, which every caller of this path has. A final link is
-// ErrSymlinkTarget, whichever errno a kernel picks for one. For any other
-// refusal the identity comes first: a name that no longer holds the file the
-// attempt read is ErrRaced, because a type or owner verdict about a
-// foreign file is not a verdict about the caller's lock file.
+// read there. A final link is ErrSymlinkTarget, whichever errno a kernel
+// picks for one, and so is os.Root's own refusal of a link off Linux. For
+// any other refusal the identity comes first: a name that no longer holds
+// the file the attempt read is ErrRaced, because a type or owner verdict
+// about a foreign file is not a verdict about the caller's lock file.
 func (a leaseAttempt) openRefusal(err error, before os.FileInfo) error {
 	fi, lerr := a.dir.Lstat(a.base)
-	if errors.Is(err, syscall.ELOOP) || lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
+	if errors.Is(err, syscall.ELOOP) || rootOwnRefusal(err) || lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
 		return a.symlinkRefusal(err, before)
 	}
 	if lerr != nil {

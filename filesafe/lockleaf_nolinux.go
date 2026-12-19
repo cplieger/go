@@ -14,9 +14,10 @@ const lockLeafFollowsLinks = true
 
 // openLockLeaf opens the lock file's base name through root, the directory the
 // attempt opened, non-blocking. A link planted at the name after the
-// attempt's lstat is followed inside root only, and the descriptor then fails
-// the compare with that lstat (ErrRaced). The InRoot forms never get here:
-// leafOpenInRootErr refuses them first.
+// attempt's lstat is followed inside root only: the compare with that lstat
+// refuses another file, and the coverage look refuses a link left at the
+// name (ErrRaced). The InRoot forms never get here: leafOpenInRootErr
+// refuses them first.
 func openLockLeaf(root *os.Root, base string, flag int) (*os.File, error) {
 	return root.OpenFile(base, flag|syscall.O_NONBLOCK, 0)
 }

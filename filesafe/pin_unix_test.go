@@ -432,27 +432,26 @@ func TestCreate_ANonEmptyDirectorySwappedInIsRaced(t *testing.T) {
 	}
 }
 
-// A level replaced, between its made lookup and its open, by a directory
-// this process cannot open is ErrRaced, and the replacement stays: the
-// refused open is read against what the mkdir made, whatever its errno.
-// Unprivileged: root opens a mode-0 directory. Serial: levelCreatedHook is
+// A level replaced, between its made lookup and its open, by another
+// directory whose open is then refused is ErrRaced holding the refusal, and
+// the replacement stays: the refused open is read against what the mkdir
+// made, whatever its errno. Serial: levelCreatedHook and openLevel are
 // package state.
-func TestMkdirMode_ALevelSwappedForAnUnopenableDirectoryIsRaced(t *testing.T) {
-	skipIfRoot(t)
+func TestMkdirMode_ALevelSwappedBeforeARefusedOpenIsRaced(t *testing.T) {
 	dir := t.TempDir()
 	level, theirs := filepath.Join(dir, "a"), filepath.Join(dir, "theirs")
-	mkdirExact(t, theirs, 0)
-	t.Cleanup(func() { _ = os.Chmod(level, 0o700) })
-	orig := levelCreatedHook
-	t.Cleanup(func() { levelCreatedHook = orig })
+	mine := mkdirStat(t, theirs)
+	origHook, origOpen := levelCreatedHook, openLevel
+	t.Cleanup(func() { levelCreatedHook, openLevel = origHook, origOpen })
 	levelCreatedHook = func() { swapInTheirs(t, level, theirs) }
+	openLevel = func(_ *os.Root, base string) (*os.Root, error) {
+		return nil, &fs.PathError{Op: "openat", Path: base, Err: syscall.EACCES}
+	}
 	_, err := WriteFile(t.Context(), filepath.Join(level, "f.txt"), []byte("x"), WithMkdirMode(0o750))
-	if !errors.Is(err, ErrRaced) {
-		t.Fatalf("WriteFile() = %v, want ErrRaced", err)
+	if !errors.Is(err, ErrRaced) || !errors.Is(err, syscall.EACCES) {
+		t.Fatalf("WriteFile() = %v, want ErrRaced holding EACCES", err)
 	}
-	if got := permOf(t, level); got != 0 {
-		t.Errorf("the swapped-in directory's mode = %#o, want 0 unchanged", got)
-	}
+	assertSameDir(t, level, mine)
 }
 
 // A level removed, or turned into a file, after its Lstat and before its open

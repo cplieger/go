@@ -460,15 +460,26 @@ func TestAcquireLease_RefusesASymlink(t *testing.T) {
 				if !errors.Is(err, ErrSymlinkTarget) {
 					t.Errorf("err = %v, want ErrSymlinkTarget", err)
 				}
-				// The refusal is the kernel's, so the native chain a caller
-				// could already match stays reachable: the open's own
-				// *fs.PathError and the errno this kernel picks for a
-				// no-follow open, which is not ELOOP everywhere.
-				if want := noFollowErrno(t, path); !errors.Is(err, want) {
-					t.Errorf("err = %v, want it to match the no-follow open's %v", err, want)
+				if name, ok := FailedName(err); !ok || name != path {
+					t.Errorf("FailedName = (%q, %v), want (%q, true)", name, ok, path)
 				}
-				if pe, ok := errors.AsType[*fs.PathError](err); !ok || pe.Path != path {
-					t.Errorf("errors.As *fs.PathError = %v (ok %v), want one naming %s", pe, ok, path)
+				pe, ok := errors.AsType[*fs.PathError](err)
+				if lockLeafFollowsLinks {
+					// The attempt's lstat refuses the link before any open.
+					if ok {
+						t.Errorf("errors.As *fs.PathError = %v, want none: nothing was opened", pe)
+					}
+				} else {
+					// The refusal is the kernel's, so the native chain a caller
+					// could already match stays reachable: the open's own
+					// *fs.PathError and the errno this kernel picks for a
+					// no-follow open, which is not ELOOP everywhere.
+					if want := noFollowErrno(t, path); !errors.Is(err, want) {
+						t.Errorf("err = %v, want it to match the no-follow open's %v", err, want)
+					}
+					if !ok || pe.Path != path {
+						t.Errorf("errors.As *fs.PathError = %v (ok %v), want one naming %s", pe, ok, path)
+					}
 				}
 				free := mustTryLease(t, target)
 				_ = free.Close()

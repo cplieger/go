@@ -96,7 +96,10 @@ func TestEnsureDataDir_AParentRedirectedDuringTheCallMovesNoStep(t *testing.T) {
 		synced := stubSyncDirFile(t, nil)
 
 		reach, err := EnsureDataDir(filepath.Join(parent, "data"))
-		if err != nil || reach != nil {
+		// An owner-only directory: no reach, or unproven with no mode class
+		// where the platform reads no access-control list.
+		ownerOnly := reach == nil || reach.Kind == ReachUnproven && reach.Principals&(PrincipalGroupBits|PrincipalOtherBits) == 0
+		if err != nil || !ownerOnly {
 			t.Fatalf("found %t: EnsureDataDir() = (%v, %v), want the owner-only directory the call opened", found, reach, err)
 		}
 		if got := permOf(t, theirs); got != 0o755 {
