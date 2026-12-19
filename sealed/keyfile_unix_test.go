@@ -563,8 +563,8 @@ func TestOpenKeyFileMissing(t *testing.T) {
 // filesafe.OpenRegularInRootNoFollow (a final symlink, anything not a
 // regular file, a FIFO without blocking: open(2) O_NOFOLLOW, O_NONBLOCK) and
 // filesafe.CheckDataDir (a symlink). Each holds the refused file's path,
-// and the lease taken for the read is given back; a 0400 file opens. The
-// modes no longer refused are TestReachableModesOpen's.
+// and the lease taken for the read is given back; a 0400 file opens. No
+// mode is refused: TestReachableModesOpen.
 func TestUnsafeKeyFile(t *testing.T) {
 	text := keyFileText(t, "one key")
 	for _, tc := range []struct {

@@ -365,7 +365,7 @@ func TestRotationDirSwappedAfterItsCheck(t *testing.T) {
 			if merr := os.Mkdir(rot, 0o700); merr != nil {
 				t.Errorf("make another in its place: %v", merr)
 			}
-		case name == "." && swapped && strings.HasSuffix(root.Name(), rotationSuffix):
+		case name == "." && swapped && strings.HasSuffix(filepath.Clean(root.Name()), rotationSuffix):
 			return nil, fmt.Errorf("%w: owned by uid %d, want the effective uid %d", filesafe.ErrNotOwned, os.Geteuid()+1, os.Geteuid())
 		}
 		return reach, err

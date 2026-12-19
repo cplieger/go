@@ -6,7 +6,7 @@ This page says what a key file write leaves at the path when the power fails or 
 
 Every write goes through filesafe's atomic write. It writes a new file in the key directory, syncs it, renames it over the key file and syncs the directory. A write installs its new keys only when filesafe reports it durable and the key path still names the directory the `KeyFile` opened.
 
-Every `OpenKeyFile` that finds a key file writes it again before it hands out a key. It keeps the same bytes and mode, as [Opening and creating](key-file.md#opening-and-creating) describes. No later sync can prove an earlier write. That is because fsync(2) reports a writeback error only to the descriptors open when it happened. So the open's own write decides.
+Every `OpenKeyFile` that finds a key file writes it again before it hands out a key. It keeps the same bytes and asks filesafe for the same permission bits, as [Opening and creating](key-file.md#opening-and-creating) describes. No later sync can prove an earlier write. That is because fsync(2) reports a writeback error only to the descriptors open when it happened. So the open's own write decides.
 
 When that write fails or cannot be reported durable, the open answers `ErrNotDurable` and holds no key and no lease. It leaves the same bytes at the path, on a new inode where the rename landed. Retry the open once the disk is fixed.
 

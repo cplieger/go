@@ -18,7 +18,6 @@ import (
 	"github.com/cplieger/go/filesafe"
 )
 
-// newRecorder returns a logger that keeps its lines in the recorder.
 func newRecorder() (*logRecorder, KeyFileOption) {
 	h := new(logRecorder)
 	return h, WithLogger(slog.New(h))
@@ -149,9 +148,9 @@ func TestWithLoggerRotation(t *testing.T) {
 
 // TestNoLoggerReadsDefaultAtEachLine checks "A nil l, or no WithLogger,
 // means slog.Default(), read again for each line": a KeyFile opened with no
-// logger,
-// or a nil one, logs a rotation's line on the slog.Default set after the
-// open, not the one in place at it. Serial: it swaps slog.Default.
+// logger, or a nil one, logs a rotation's line on the slog.Default set
+// after the open, not the one in place at it. Serial: it swaps
+// slog.Default.
 func TestNoLoggerReadsDefaultAtEachLine(t *testing.T) {
 	for name, opts := range map[string][]KeyFileOption{"no WithLogger": nil, "WithLogger(nil)": {WithLogger(nil)}} {
 		t.Run(name, func(t *testing.T) {
@@ -278,9 +277,6 @@ func TestOpenLogsTheRewritesOwnReach(t *testing.T) {
 // on Linux the objects sealed makes are owner-only and filesafe stays
 // silent. Serial: it swaps slog.Default.
 func TestWithLoggerFilesafeLines(t *testing.T) {
-	// needLines checks slog.Default stayed empty and, off Linux, that the
-	// passed logger received filesafe's warning for the files sealed wrote
-	// and one for each of the dirs directories it made.
 	needLines := func(t *testing.T, rec, def *logRecorder, step string, dirs int) {
 		t.Helper()
 		if got := def.got(); len(got) != 0 {

@@ -10,7 +10,7 @@ It replaces the key file and the AES-GCM code each app would otherwise write for
 
 sealed is built for Go services that keep secrets in a store or hand out cookies and page cursors. Those services must rotate their key without losing either.
 
-- One key file per app, written atomically at 0600 in a private directory. It is refused when it is a symlink, not a regular file or another user's, and a key file or directory that others can reach is logged as a warning, never refused.
+- One key file per app, written atomically, asking for 0600, in a private directory. It is refused when it is a symlink, not a regular file or another user's, and a key file or directory that others can reach is logged as a warning, never refused.
 - A rotation keeps the previous key for opening, and every open reports `current`, false for a stored value you should seal again.
 - Each value is bound to a purpose you name, so it never opens for another purpose or as the other kind of value.
 - Expiring values fit in a cookie, and stored values take up to 64 KiB.
@@ -85,7 +85,7 @@ The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/
 
 ## The key file
 
-Put the key file in a directory only your app's user can enter, and pass its absolute path. `Create` makes that directory, one level, at 0700, and needs its parent to be readable by the app's user. An open never makes the key file or a directory. A key file or directory that others can reach still opens, with one `sealed.file.reachable` warning for each on the logger `WithLogger` passes, or on `slog.Default` without it.
+Put the key file in a directory only your app's user can enter, and pass its absolute path. `Create` makes that directory, one level, asking for 0700, and needs its parent to be readable by the app's user. An open never makes the key file or a directory. A key file or directory that others can reach still opens, with one `sealed.file.reachable` warning for each on the logger `WithLogger` passes, or on `slog.Default` without it.
 
 One process holds the key file at a time, from `OpenKeyFile` to `Close`, through a lease on a lock file beside it. A second one waits until its context ends, then gets `ErrKeyFileInUse`. So `rotate-key` holds the key file while the app is stopped, and `RetireKey` runs in the serving process. Close the `KeyFile` last at shutdown.
 

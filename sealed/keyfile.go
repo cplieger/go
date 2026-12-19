@@ -41,13 +41,12 @@ var errRotationPending = errors.New("sealed: previous key not retired")
 // one its KeyFile opened is ErrKeyFileChanged.
 var errOtherDir = errors.New("not the key directory this KeyFile opened")
 
-// discardFS goes to the one filesafe call whose warning would repeat a line
-// sealed has logged: the write of a key file found at a path again, at the
-// mode it was found at, after its read logged that file's reach.
+// discardFS quiets a filesafe call whose warning another line covers: the
+// open's write of the key file it read, whose read logged that file's
+// reach, and a directory's ensure, judged again on the handle opened after
+// it.
 var discardFS = filesafe.WithLogger(slog.New(slog.DiscardHandler))
 
-// The file attribute of a sealed.file.reachable line names the object whose
-// reach it reports.
 const (
 	reachKeyFile        = "key_file"
 	reachKeyDir         = "key_dir"
@@ -290,8 +289,10 @@ func (st *fileState) open(ctx context.Context, path string) error {
 }
 
 // openKeyDir is the first look of both opens at path: the key file's
-// Lstat, then its directory checked, its reach logged to l, and opened. A
-// nil root with no error is nothing at path.
+// Lstat, then its directory checked, opened and judged on the opened
+// handle (checkPinned), whose reach it logs to l, so the line describes
+// the directory the open goes on with. A nil root with no error is nothing
+// at path.
 func openKeyDir(path string, l *slog.Logger) (*os.Root, error) {
 	if _, err := lstatPath(path); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -300,16 +301,40 @@ func openKeyDir(path string, l *slog.Logger) (*os.Root, error) {
 		return nil, lstatErr(path, err)
 	}
 	dir := filepath.Dir(path)
-	reach, err := checkDataDir(dir)
-	if err != nil {
+	if _, err := checkDataDir(dir); err != nil {
 		return nil, unlessGone(path, err, pathErr(keyDirAt(dir), err))
 	}
-	logReach(l, reachKeyDir, reach)
-	root, err := os.OpenRoot(dir)
+	root, err := openDirRoot(dir)
 	if err != nil {
-		return nil, unlessGone(path, err, rootErr(dir, err))
+		if rerr := rootRefusal(dir); rerr != nil {
+			return nil, rerr
+		}
+		return nil, unlessGone(path, err, pathErr(keyDirAt(dir), err))
 	}
+	reach, err := checkPinned(root, dir)
+	if err != nil {
+		_ = root.Close() // a directory opened read-only: its close loses nothing
+		return nil, unlessGone(path, err, err)
+	}
+	logReach(l, reachKeyDir, reach)
 	return root, nil
+}
+
+// openDirRoot opens the directory dir as an os.Root through dir with a
+// trailing separator, which the kernel resolves only to a directory: a
+// FIFO put at dir after its check answers ENOTDIR at once, where
+// os.OpenRoot(dir), which opens with neither O_DIRECTORY nor O_NONBLOCK,
+// would wait for a writer. Its error names dir.
+func openDirRoot(dir string) (*os.Root, error) {
+	name := dir
+	if !strings.HasSuffix(name, string(filepath.Separator)) {
+		name += string(filepath.Separator)
+	}
+	root, err := os.OpenRoot(name)
+	if pe, ok := errors.AsType[*fs.PathError](err); ok {
+		pe.Path = dir
+	}
+	return root, err
 }
 
 // openRing is open's steps under the lease: the key file read (readRing),
@@ -343,7 +368,7 @@ func readRing(ctx context.Context, root *os.Root, path string) (*ring, keyBytes,
 	if _, err := checkDataDir(dir); err != nil {
 		return nil, keyBytes{}, unlessGone(path, err, pathErr(keyDirAt(dir), err))
 	}
-	if err := checkPinned(root, dir); err != nil {
+	if _, err := checkPinned(root, dir); err != nil {
 		return nil, keyBytes{}, unlessGone(path, err, err)
 	}
 	b := readKeyBytes(ctx, root, keyFileAt(path))
@@ -380,11 +405,11 @@ func unlessGone(path string, err, mapped error) error {
 
 // keyDirGone checks path's key directory once a step's error err says a
 // name on the way to it is missing or not a directory (noDir): nil where it
-// is a directory the check accepts, ErrKeyFileChanged wrapping err where its path
-// names nothing, else the check's error, so only a verified directory
-// shows a key file absent. err is the caller's to reduce: the key file's
-// lookups and the directory's open and checks pass it whole, and the lease
-// step passes the lock file's reduced.
+// is a directory the check accepts, ErrKeyFileChanged wrapping err where
+// its path names nothing, else the check's error, so only a verified
+// directory shows a key file absent. err is the caller's to reduce: the key
+// file's lookups and the directory's open and checks pass it whole, and the
+// lease step passes the lock file's reduced.
 func keyDirGone(path string, err error) error {
 	dir := filepath.Dir(path)
 	_, derr := checkDataDir(dir)
@@ -397,15 +422,15 @@ func keyDirGone(path string, err error) error {
 	return pathErr(keyDirAt(dir), derr)
 }
 
-// rootErr maps err, os.OpenRoot's error for the key directory dir: the
-// refusal of what dir names where the check refuses it, since OpenRoot
-// opens a file there and answers an error of its own for it (os.newRoot's
-// "not a directory", no errno), else the open's error.
-func rootErr(dir string, err error) error {
+// rootRefusal is, after openDirRoot failed for the key directory dir, the
+// refusal of what dir names where the check refuses it, else nil: the open
+// answers a bare ENOTDIR for a file or FIFO there, which reads as a missing
+// directory (noDir) but is not one.
+func rootRefusal(dir string) error {
 	if _, derr := checkDataDir(dir); refused(derr) {
 		return pathErr(keyDirAt(dir), derr)
 	}
-	return pathErr(keyDirAt(dir), err)
+	return nil
 }
 
 // noDir reports whether err, a lookup's error, says the path names no
@@ -421,39 +446,40 @@ func noDir(err error) bool {
 }
 
 // checkPinned answers nil when dir, a key directory's path, still names
-// root's directory and that directory passes the check, whose reach it
-// discards. What dir names is classified before its identity:
-// ErrUnsafeKeyFile for a symlink, a file or another user's directory,
-// ErrKeyFileChanged for another directory. A lookup that finds nothing answers its error (noDir), any
-// other failed step its own.
-func checkPinned(root *os.Root, dir string) error {
+// root's directory and that directory passes the check on root's handle,
+// whose reach it returns. What dir names is classified before its
+// identity: ErrUnsafeKeyFile for a symlink, a file or another user's
+// directory, ErrKeyFileChanged for another directory. A lookup that finds
+// nothing answers its error (noDir), any other failed step its own.
+func checkPinned(root *os.Root, dir string) (*filesafe.Reach, error) {
 	at := keyDirAt(dir)
 	fi, err := os.Lstat(dir) // #nosec G703 -- the key path's own directory (keyPath); its identity is checked against root below
 	if err != nil {
-		return pathErr(at, err)
+		return nil, pathErr(at, err)
 	}
 	if fi.Mode()&fs.ModeSymlink != 0 {
-		return pathErr(at, filesafe.ErrSymlinkTarget)
+		return nil, pathErr(at, filesafe.ErrSymlinkTarget)
 	}
 	pinned, err := root.Stat(".")
 	if err != nil {
-		return pathErr(at, err)
+		return nil, pathErr(at, err)
 	}
 	if !os.SameFile(fi, pinned) {
 		if _, derr := checkDataDir(dir); refused(derr) {
-			return pathErr(at, derr)
+			return nil, pathErr(at, derr)
 		}
-		return at.err(ErrKeyFileChanged, "", errOtherDir)
+		return nil, at.err(ErrKeyFileChanged, "", errOtherDir)
 	}
-	if _, err := checkDataDirInRoot(root, "."); err != nil {
-		return pathErr(at, err)
+	reach, err := checkDataDirInRoot(root, ".")
+	if err != nil {
+		return nil, pathErr(at, err)
 	}
-	return nil
+	return reach, nil
 }
 
 // movedErr maps err, checkPinned's answer for the key directory of path:
-// ErrKeyFileChanged when path names another private directory, or none,
-// wrapping the lookup's error (noDir), else nil.
+// ErrKeyFileChanged when path names another directory of the app's user,
+// or none, wrapping the lookup's error (noDir), else nil.
 func movedErr(path string, err error) error {
 	switch {
 	case errors.Is(err, errOtherDir):
@@ -603,7 +629,7 @@ func publish(ctx context.Context, root *os.Root, path string, data []byte, mode 
 	}
 	at, _ = lstatInRoot(root, name) // a failed Lstat leaves nil: unknown
 	if err == nil {
-		if perr := checkPinned(root, filepath.Dir(path)); perr != nil {
+		if _, perr := checkPinned(root, filepath.Dir(path)); perr != nil {
 			err = perr
 			if merr := movedErr(path, perr); merr != nil {
 				err = merr
@@ -661,9 +687,10 @@ func refused(err error) bool {
 }
 
 // dirErr maps an EnsurePrivateDir or EnsurePrivateDirInRoot error for dir,
-// a key or rotation directory: a failed parent sync leaves the directory's entry where a
-// power loss can take it, with every file in it. A cause that names another
-// path, dir's parent, names one the caller never passed, so it is reduced.
+// a key or rotation directory: a failed parent sync leaves the directory's
+// entry where a power loss can take it, with every file in it. A cause that
+// names another path, dir's parent, names one the caller never passed, so
+// it is reduced.
 func dirErr(dir place, err error) error {
 	if !namesOnly(err, dir.path) {
 		err = reduce(err)
@@ -748,14 +775,14 @@ func (f *KeyFile) Close() error {
 	return nil
 }
 
-// Create writes a key file holding one new random key where nothing is at
-// the path, installed in f once filesafe reports it durable. It makes a
-// missing directory (one level, 0700), takes the lease and writes the file
-// at 0600. It answers ErrKeyExists, writing nothing, when f holds a key or a
-// file is at the path. Retried after its ErrNotDurable, it installs the file
-// it wrote, writes afresh where none is, and answers ErrKeyFileChanged while
-// the path names another private directory or none, or, with ErrKeyExists,
-// another file. A new key opens nothing sealed before it.
+// Create writes a key file holding one new random key where nothing is at the
+// path, installed in f once filesafe reports it durable. It makes a missing
+// directory (one level, asking for 0700), takes the lease and writes the file
+// asking for 0600. It answers ErrKeyExists, writing nothing, when f holds a
+// key or a file is at the path. Retried after ErrNotDurable, it installs the
+// file it wrote, writes afresh where none is, and answers ErrKeyFileChanged
+// while the path names none or another directory of the app's user, or, with
+// ErrKeyExists, another file. A new key opens nothing sealed before it.
 func (f *KeyFile) Create(ctx context.Context) error {
 	if f.path == "" {
 		return errNoPath
@@ -788,7 +815,7 @@ func (f *KeyFile) create(ctx context.Context) error {
 		}
 	}
 	dir := filepath.Dir(f.path)
-	if _, err := ensurePrivateDir(dir, filesafe.WithLogger(st.log)); err != nil {
+	if _, err := ensurePrivateDir(dir, discardFS); err != nil {
 		return f.unlessClosing(dirErr(keyDirAt(dir), err))
 	}
 	if err := f.takeKeyDir(ctx, dir); err != nil {
@@ -847,27 +874,36 @@ func (f *KeyFile) writeNew(ctx context.Context) error {
 	return f.write(ctx, opCreate, &ring{keys: [2]ringKey{rk}, n: 1}, nil)
 }
 
-// takeKeyDir opens the key directory dir as f's root, takes the lease and
-// checks the directory again, since a lease wait has no bound. A step that
-// finds no directory on the way answers for what dir names (keyDirGone).
-func (f *KeyFile) takeKeyDir(ctx context.Context, dir string) error {
-	root, err := os.OpenRoot(dir)
+// takeKeyDir opens the key directory dir as f's root and takes the lease.
+// The directory is checked again after the lease, since a lease wait has
+// no bound. Create's ensure is quiet, so filesafe reports the directory
+// opened here, on the way out whatever the answer; the report decides
+// nothing, as checkPinned judges that directory.
+func (f *KeyFile) takeKeyDir(ctx context.Context, dir string) (err error) {
+	root, err := openDirRoot(dir)
 	if err != nil {
-		return f.unlessDirGone(err, rootErr(dir, err))
-	}
-	lease, err := f.takeLease(ctx)
-	if err == nil {
-		if _, err = checkDataDir(dir); err != nil {
-			err = pathErr(keyDirAt(dir), err)
-		} else {
-			err = checkPinned(root, dir)
+		if rerr := rootRefusal(dir); rerr != nil {
+			return rerr
 		}
+		return f.unlessDirGone(err, pathErr(keyDirAt(dir), err))
+	}
+	defer func() {
+		_, _ = ensurePrivateDirInRoot(root, ".", filesafe.WithLogger(f.st.log))
 		if err != nil {
-			releaseLease(lease)
+			_ = root.Close()
 		}
+	}()
+	lease, err := f.takeLease(ctx)
+	if err != nil {
+		return f.unlessDirGone(err, err)
+	}
+	if _, err = checkDataDir(dir); err != nil {
+		err = pathErr(keyDirAt(dir), err)
+	} else {
+		_, err = checkPinned(root, dir)
 	}
 	if err != nil {
-		_ = root.Close()
+		releaseLease(lease)
 		return f.unlessDirGone(err, err)
 	}
 	f.st.root, f.st.src.lease = root, lease
@@ -933,7 +969,7 @@ func (f *KeyFile) look(ctx context.Context) (b keyBytes, lost bool, err error) {
 	if _, derr := checkDataDir(dir); derr != nil && !noDir(derr) {
 		return keyBytes{}, false, pathErr(keyDirAt(dir), derr)
 	}
-	perr := checkPinned(st.root, dir)
+	_, perr := checkPinned(st.root, dir)
 	merr := movedErr(f.path, perr)
 	switch {
 	case merr != nil:

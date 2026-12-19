@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -196,11 +197,10 @@ func TestReachIsLoggedNotRefused(t *testing.T) {
 }
 
 // TestReachableModesOpen checks that no mode refuses a key file or key
-// directory: each mode the open used to refuse (group or other access,
-// owner execute, setuid, sticky; a key directory at 0755) now opens with
-// both opens, and logs exactly the lines filesafe's own verdicts call for.
-// OpenKeyFile keeps the file's permission bits. Serial: it swaps
-// slog.Default.
+// directory: each mode below (group or other access, owner execute,
+// setuid, sticky; a key directory at 0755) opens with both opens, and logs
+// exactly the lines filesafe's own verdicts call for. OpenKeyFile keeps
+// the file's permission bits. Serial: it swaps slog.Default.
 func TestReachableModesOpen(t *testing.T) {
 	text := keyFileText(t, "one key")
 	for _, tc := range []struct {
@@ -223,7 +223,18 @@ func TestReachableModesOpen(t *testing.T) {
 					if err := os.Mkdir(dir, 0o700); err != nil {
 						t.Fatal(err)
 					}
+					if tc.mode&os.ModeSticky != 0 && runtime.GOOS != "linux" && os.Geteuid() != 0 {
+						t.Skip("only Linux lets a user other than root set the sticky bit on a file (chmod(2): EFTYPE on macOS and the BSDs, cleared on illumos)")
+					}
 					path := writeKeyFile(t, dir, text, tc.mode)
+					fi, lerr := os.Lstat(path)
+					if lerr != nil {
+						t.Fatal(lerr)
+					}
+					const special = os.ModeSetuid | os.ModeSticky
+					if got := fi.Mode() & special; got != tc.mode&special {
+						t.Fatalf("fixture invalid: the key file's special bits are %v, want %v", got, tc.mode&special)
+					}
 					if err := os.Chmod(dir, tc.dirMode); err != nil {
 						t.Fatal(err)
 					}

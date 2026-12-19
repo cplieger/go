@@ -5,15 +5,15 @@ This page covers where to put the key file, how one process holds it and how its
 ## Where to put it
 
 - Pass an absolute path from your app's own setting. The module reads no environment variable.
-- Put the file in a directory only the app's user can enter, owned by that user, with no group or other access. A key directory others can enter still works, with a warning ([What it logs](#what-it-logs)). `Create` makes a missing directory, one level, at 0700. It also syncs the directory's entry into its parent. So the app's user must be able to read the parent at the start that creates the file.
+- Put the file in a directory only the app's user can enter, owned by that user, with no group or other access. A key directory others can enter still works, with a warning ([What it logs](#what-it-logs)). `Create` makes a missing directory, one level, asking for 0700. It also syncs the directory's entry into its parent. So the app's user must be able to read the parent at the start that creates the file.
 - Pass the directory itself, not a symlink to it. A key directory that is a symlink is refused with `ErrUnsafeKeyFile`. A symlink higher up the path is followed when the `KeyFile` opens the directory.
-- The file is written at 0600, owned by the app's effective user. An open refuses another user's file, a symlink and anything that is not a regular file. It refuses no mode: a key file others can reach opens with a warning, and `OpenKeyFile` writes it again at that mode.
+- The file is written asking for 0600, owned by the app's effective user. An open refuses another user's file, a symlink and anything that is not a regular file. It refuses no mode: a key file others can reach opens with a warning, and `OpenKeyFile` writes it again, asking for its permission bits.
 - The app's user must be able to write in the directory at every start, on a writable filesystem. The lock file, every open of an existing key file and every rotation write there. A read-only key directory refuses every `OpenKeyFile` of an existing key file, with no key.
-- Keep the directory for the key file alone. A `Create` checks that nothing is at the path just before it writes. Only another writer running as the app's user could put a file there in between.
+- Keep the directory for the key file alone. A `Create` checks that nothing is at the path just before it writes. Anyone who can write in the directory could put a file there in between: the lease keeps out only other sealed callers.
 
 ## Opening and creating
 
-`OpenKeyFile` never creates the key file or a directory. For an existing key file it creates the lock file beside it when that is missing, as [One process holds the file](#one-process-holds-the-file) describes. It writes an existing key file again, with the same bytes, asking filesafe for the same permission bits. A setuid, setgid or sticky bit is not kept, and a file at 0000, which only a privileged user can read, is written at 0400 instead.
+`OpenKeyFile` never creates the key file or a directory. For an existing key file it creates the lock file beside it when that is missing, as [One process holds the file](#one-process-holds-the-file) describes. It writes an existing key file again, with the same bytes, asking filesafe for the same permission bits. A setuid, setgid or sticky bit is not kept, and for a file at 0000, which only a privileged user can read, it asks for 0400 instead.
 
 `OpenKeyFile` hands out its keys only once that write is durable, as [Writes that survive a power loss](durability.md#writes-that-survive-a-power-loss) describes. So change the key file only while every process that opens it is stopped. The next open can overwrite a file anything but sealed writes to the key path while the app runs, with the file that open read.
 
@@ -62,7 +62,7 @@ The key changes of `rotate-key` and `RetireKey` answer `ErrKeyFileChanged` in th
 
 - The file is missing, or is not a file this `KeyFile` installed or wrote, such as a copy of it. They tell a copy from the file by its inode number. A file system such as ext4 can give a freed number to the next file it makes. So a copy made after the file it copies was replaced or removed can get that file's number, and is then taken for it.
 - Its lock file was replaced.
-- The path names no directory, or another private directory than the one the `KeyFile` opened. A symlink higher up may now point elsewhere, or a file took the place of a directory above it. Or the key directory was moved or made again.
+- The path names no directory, or another directory of the app's user than the one the `KeyFile` opened. A symlink higher up may now point elsewhere, or a file took the place of a directory above it. Or the key directory was moved or made again.
 
 They check this first, so a changed file answers `ErrKeyFileChanged` even where the change would otherwise have had nothing to do.
 
@@ -74,11 +74,11 @@ They check the key directory too, and answer for it before the file and before w
 
 ## What it logs
 
-sealed writes only warnings, and only about who can reach the key file and the files beside it. Pass the app's logger with `WithLogger` to `OpenKeyFile` and to `OpenKeyFileReadOnly`. Without it, or with a nil logger, the lines go to `slog.Default()`, read at each line, so `slog.SetDefault` routes them. A `KeyFile` keeps its logger for `Create`, `rotate-key` and `RetireKey`.
+sealed's own lines are warnings about who can reach the key file and the files beside it. Pass the app's logger with `WithLogger` to `OpenKeyFile` and to `OpenKeyFileReadOnly`. Without it, or with a nil logger, the lines go to `slog.Default()`, read at each line, so `slog.SetDefault` routes them. A `KeyFile` keeps its logger for `Create`, `rotate-key` and `RetireKey`.
 
-- One `sealed.file.reachable` warning for each key file, key directory, rotation directory, rotation record or copy sealed finds and someone besides the app's user can reach. Its `file` attribute is `key_file`, `key_dir`, `rotation_dir`, `rotation_record` or `rotation_copy`, and its `reach` attribute says who, in filesafe's words. It holds no path. One call logs each of them once.
-- filesafe's own warnings for what sealed makes or writes: a directory `Create` or `rotate-key` makes, or `Create` finds, that others can reach, a file it writes that others can reach, and a write filesafe cannot report durable.
-- On Linux the reach comes from the mode bits and the access-control list. On macOS and the BSDs filesafe reads no list, so every reach there is unproven: each open logs a line for the key file and one for its directory, and filesafe warns at each write.
+- One `sealed.file.reachable` warning for each key file, key directory, rotation directory, rotation record or copy sealed reads and filesafe does not show as the app's user's alone. Its `file` attribute is `key_file`, `key_dir`, `rotation_dir`, `rotation_record` or `rotation_copy`, and its `reach` attribute says who, in filesafe's words. It holds no path. One call logs each of them once, at the step that judges it. An open looks for the key file first, judges the key directory once it has opened it, and judges the key file when it reads it. So an open that finds no key file at its first look logs neither, and one that stops before the read, such as a lease wait that runs out or a key file gone in between, logs only the directory.
+- filesafe's own lines for what sealed makes or writes: a warning for a directory `Create` or `rotate-key` makes, or `Create` finds, that others can reach, judged on the directory sealed opened after making it; one for each file it writes that others can reach, except the open's write of the file it read; one for a write filesafe cannot report durable; and debug lines where a cleanup step fails.
+- On Linux the reach comes from the mode bits and the access-control list. On macOS and the BSDs filesafe reads no list, so every reach there is unproven and every one of these warnings appears.
 
 The open's write of the key file it read adds no filesafe line: its read logged that file, and a write it cannot report durable answers `ErrNotDurable`. If the new file's reach differs from the one read, the open logs a second `key_file` line for it. The lock file is never judged by its mode and logs nothing.
 
