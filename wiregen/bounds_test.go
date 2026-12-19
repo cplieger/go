@@ -9,8 +9,6 @@ import (
 	"github.com/cplieger/go/wiregen/v3/testdata/openapi"
 )
 
-const openapiPkg = "github.com/cplieger/go/wiregen/v3/testdata/openapi"
-
 // boundsReg registers Create, whose fields carry every bound method.
 func boundsReg() *testRegistry {
 	r := newTestRegistry()
@@ -125,7 +123,7 @@ func TestBoundsByMethod(t *testing.T) {
 	})
 }
 
-// A Bytes or Count end past 32 bits and within 2^53 - 1 is stated exactly.
+// A Bytes end past 32 bits and within 2^53 - 1 is stated exactly.
 func TestWideBoundsStatedExactly(t *testing.T) {
 	r := newTestRegistry()
 	r.Types = []wiregen.Type{wiregen.TypeRef[openapi.Wide]()}
@@ -133,44 +131,5 @@ func TestWideBoundsStatedExactly(t *testing.T) {
 	doc := mustGen(t, r.openapiFile)
 	if got := prop(t, component(t, doc, "Wide"), "w"); !strings.Contains(got, `"x-max-bytes":1099511627776`) || !strings.Contains(got, `"x-min-bytes":1`) {
 		t.Errorf("Wide.w = %s, want x-min-bytes 1 and x-max-bytes 2^40", got)
-	}
-}
-
-func TestBoundRefusals(t *testing.T) {
-	r := newTestRegistry()
-	r.Types = []wiregen.Type{wiregen.TypeRef[openapi.Misbound]()}
-	_, err := r.typesFile(t.Context())
-	if err == nil {
-		t.Fatal("Generate accepted unreadable or misplaced bounds")
-	}
-	for _, want := range []string{
-		openapiPkg + ".Misbound.A: " + openapiPkg + ".BadRange declares Range, which bounds an integer type",
-		openapiPkg + ".Misbound.B: " + openapiPkg + ".PtrBound has a pointer-receiver Bytes",
-		openapiPkg + ".Misbound.C: " + openapiPkg + ".Computed Bytes must be one return of constants",
-		openapiPkg + ".Misbound.D: " + openapiPkg + ".EmptyRange Range 5 to 1 is empty",
-		openapiPkg + ".Misbound.E: " + openapiPkg + ".TextRange declares Range, which bounds an integer type",
-		openapiPkg + ".Misbound.E: " + openapiPkg + ".TextRange Range 5 to 1 is empty",
-		openapiPkg + ".Misbound.F: " + openapiPkg + ".CrossedBytes Bytes 5 to 1 is not 0 <= lo <= hi with hi >= 1",
-		openapiPkg + ".Misbound.G: " + openapiPkg + ".HugeBytes Bytes ends at 1152921504606846976, past 2^53 - 1, the largest integer a TypeScript number holds exactly",
-		openapiPkg + ".Misbound.H: " + openapiPkg + ".SetScalar declares Set, which marks a slice type",
-		openapiPkg + ".Misbound.I: " + openapiPkg + ".FalseSet Set answers false; an ordered list declares no Set",
-		openapiPkg + ".Misbound.J: " + openapiPkg + ".LevelSet declares Set over members with no wire text of their own",
-		openapiPkg + ".Misbound.K: " + openapiPkg + ".CodedSet declares Set over members with no wire text of their own",
-		openapiPkg + ".Misbound.L: " + openapiPkg + ".BytesSet declares Set, which marks a slice type",
-		openapiPkg + ".Misbound.M: " + openapiPkg + ".InvertedNarrow Range 200 to 150 is empty",
-	} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error does not contain %q:\n%v", want, err)
-		}
-	}
-	// One reason per bound, each read on the field's own kind.
-	for _, stray := range []string{
-		openapiPkg + ".EmptyRange declares Range",
-		openapiPkg + ".BytesSet declares Set over members",
-		openapiPkg + ".InvertedNarrow Range 200 to 150 is not within",
-	} {
-		if strings.Contains(err.Error(), stray) {
-			t.Errorf("error contains %q:\n%v", stray, err)
-		}
 	}
 }

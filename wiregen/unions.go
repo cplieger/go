@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/types"
 	"maps"
 	"reflect"
 	"slices"
@@ -88,9 +89,104 @@ func (e *astEngine) resolveUnions() error {
 			errs = append(errs, fmt.Errorf("wiregen: union %s: %w", goName(u.Type), err))
 			continue
 		}
+		e.checkRawMembers(&u)
 		ti.Union = ui
 	}
 	return errors.Join(errs...)
+}
+
+// checkRawMembers refuses each rule a case member u's type holds as raw
+// JSON reaches that its form does not take: httpwire's binder walks a
+// case's members whatever the union holds them as, so the concrete types
+// behind a raw slot are judged though the generator never plans them.
+// checkCases has held u to its Cases.
+func (e *astEngine) checkRawMembers(u *Union) {
+	_, cases, _ := httpwire.UnionCases(u.Type.rt)
+	own := jsonshape.Members(u.Type.rt)
+	seen := map[reflect.Type]bool{}
+	for _, v := range slices.Sorted(maps.Keys(cases)) {
+		members := jsonshape.Members(cases[v])
+		for _, name := range slices.Sorted(maps.Keys(members)) {
+			if _, ot, _ := pointerDepth(memberType(u.Type.rt, own[name])); ot != rawMessage {
+				continue
+			}
+			at := fmt.Sprintf("%s: case %q member %q", goName(u.Type), v, name)
+			e.reachedRules(memberType(cases[v], members[name]), at, seen)
+		}
+	}
+}
+
+// reachedRules refuses, under at, each rule a type a written value of t
+// reaches declares that its form does not take, as httpwire's binder walks
+// them: t, then the types its JSON members, elements and map values hold,
+// through pointers and an httpwire.Null's V, up to a type that writes
+// itself. A key's rules are planMapKey's, which every planned map runs.
+func (e *astEngine) reachedRules(t reflect.Type, at string, seen map[reflect.Type]bool) {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if seen[t] {
+		return
+	}
+	seen[t] = true
+	if t.PkgPath() == httpwirePath && strings.HasPrefix(t.Name(), "Null[") {
+		v, _ := t.FieldByName("V")
+		e.reachedRules(v.Type, at, seen)
+		return
+	}
+	c := jsonshape.CodecsOf(t)
+	if n := e.namedOf(t); n != nil && c.Write != jsonshape.CodecJSON {
+		_, why := e.declaredBounds(n, reflectCrossing(t, c.Write))
+		for _, w := range why {
+			e.refusals = append(e.refusals, at+": "+n.String()+" "+w)
+		}
+	}
+	if c.Write != jsonshape.CodecKind {
+		return
+	}
+	switch t.Kind() {
+	case reflect.Struct:
+		members, _ := jsonshape.Select(t, jsonshape.Fields)
+		for _, m := range members {
+			e.reachedRules(t.FieldByIndex(m.Path).Type, at, seen)
+		}
+	case reflect.Slice, reflect.Array, reflect.Map:
+		e.reachedRules(t.Elem(), at, seen)
+	default:
+		// A scalar holds no other value.
+	}
+}
+
+// namedOf is the loaded declaration of reflect type t, or nil for an
+// unnamed type, an instance of a generic type, which no package scope
+// names, or a type of a package wiregen did not load.
+func (e *astEngine) namedOf(t reflect.Type) *types.Named {
+	pkg := e.pkgs[t.PkgPath()]
+	if t.Name() == "" || pkg == nil || pkg.Types == nil {
+		return nil
+	}
+	tn, ok := pkg.Types.Scope().Lookup(t.Name()).(*types.TypeName)
+	if !ok {
+		return nil
+	}
+	n, _ := tn.Type().(*types.Named)
+	return n
+}
+
+// reflectCrossing is the form a written value of t crosses in, write its
+// codec on that side (httpwire's jsonCrossing): text for a text writer or a
+// string kind, a list for a slice but a byte slice, a number for a number
+// kind, another form otherwise.
+func reflectCrossing(t reflect.Type, write jsonshape.Codec) crossing {
+	switch k := t.Kind(); {
+	case write == jsonshape.CodecText || k == reflect.String:
+		return crossText
+	case k == reflect.Slice && t.Elem().Kind() != reflect.Uint8:
+		return crossList
+	case k >= reflect.Int && k <= reflect.Float64:
+		return crossNumber
+	}
+	return crossOther
 }
 
 // resolveUnion checks u against ti's fields and orders its cases: by the tag
@@ -225,7 +321,7 @@ func (e *astEngine) rankEnds() error {
 	}
 	var errs []error
 	for _, u := range e.gen.Unions {
-		if !ended[u.Type.named()] {
+		if e.byType[u.Type.named()].Union != nil && !ended[u.Type.named()] {
 			errs = append(errs, fmt.Errorf("wiregen: union %s: every case requires a field no finite value fills", goName(u.Type)))
 		}
 	}
@@ -735,6 +831,10 @@ func (e *astEngine) checkUnionQuoting() error {
 	var errs []error
 	for i := range e.gen.Unions {
 		u := &e.gen.Unions[i]
+		if e.byType[u.Type.named()].Union == nil {
+			// resolveUnions refused it.
+			continue
+		}
 		var sides []jsonshape.Side
 		if used[u.Type.named()][dirRequest] {
 			sides = append(sides, jsonshape.SideRead)

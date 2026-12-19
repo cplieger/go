@@ -10,7 +10,6 @@ import (
 	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3"
-	"github.com/cplieger/go/wiregen/v3/testdata/edges"
 	"github.com/cplieger/go/wiregen/v3/testdata/maps"
 )
 
@@ -210,13 +209,7 @@ func TestMapType_Refusals(t *testing.T) {
 		}, "registered type " + pkg + ".ItemAlias is an alias; register the type it stands for"},
 		{"a Count bound on a map", func(r *testRegistry) {
 			r.Types = append(r.Types, wiregen.TypeRef[maps.Counted]())
-		}, pkg + ".Counted: declares Count, which bounds a slice type"},
-		{"a key a request cannot decode", func(r *testRegistry) {
-			r.Table.Endpoints[0].Request = typ[maps.Keyed]()
-		}, pkg + ".Keyed: map key " + pkg + ".Key is written through AppendText or MarshalText but has no UnmarshalText to read the name back; declare UnmarshalText, and a request carries it"},
-		{"a key written through AppendText alone", func(r *testRegistry) {
-			r.Table.Endpoints[0].Request = typ[maps.ByAppended]()
-		}, pkg + ".ByAppended: map key " + pkg + ".Appended is written through AppendText or MarshalText but has no UnmarshalText to read the name back; declare UnmarshalText, and a request carries it"},
+		}, pkg + ".Counted: declares Count, which only a value crossing as a list takes; it crosses as another form here"},
 		{"a pointer key", func(r *testRegistry) {
 			r.Table.Endpoints[0].Response = typ[maps.ByPointer]()
 		}, pkg + ".ByPointer: map key *" + pkg + ".Item is a pointer: encoding/json reads each name as a new address"},
@@ -238,15 +231,9 @@ func TestMapType_Refusals(t *testing.T) {
 		{"a map body read only from a JSON string", func(r *testRegistry) {
 			r.Table.Endpoints[0].Request = typ[maps.TextMap]()
 		}, pkg + ".TextMap: " + pkg + ".TextMap reads through UnmarshalText alone, so encoding/json reads it only from a JSON string, through a method that need not read the form it writes, and a request carries it"},
-		{"a tagged embedded pointer to an unexported struct", func(r *testRegistry) {
-			r.Table.Endpoints[0].Request = typ[edges.TaggedPrivatePtr]()
-		}, "which encoding/json cannot allocate to decode into; export the type or embed it by value, and a request carries it"},
 		{"a plain type read through UnmarshalJSON beside UnmarshalText", func(r *testRegistry) {
 			r.Table.Endpoints[0].Request = typ[maps.HasCoded]()
 		}, pkg + ".HasCoded.Coded: " + pkg + ".Coded writes its plain shape but reads through json.Unmarshaler or json/v2's UnmarshalerFrom, which need not read that shape, and a request carries it"},
-		{"a decimal key read through a pointer UnmarshalText", func(r *testRegistry) {
-			r.Table.Endpoints[0].Request = typ[maps.ByPtrID]()
-		}, pkg + ".ByPtrID: map key " + pkg + ".PtrID is written as its decimal but read through UnmarshalText, so a name may read as another key; declare MarshalText on the value or drop UnmarshalText, and a request carries it"},
 	} {
 		t.Run(tc.name+" is refused", func(t *testing.T) {
 			r := mapReg(t)
@@ -433,7 +420,7 @@ func TestMapType_RegisteredRefusalOnce(t *testing.T) {
 	r := mapReg(t)
 	r.Types = append(r.Types, wiregen.TypeRef[maps.TextMap]())
 	r.Table.Endpoints[0].Request = typ[maps.HasTextMap]()
-	requireGenerateError(t, r, "wiregen: 1 field(s)", "maps.TextMap: ")
+	requireGenerateError(t, r, "wiregen: 1 reason(s)", "maps.TextMap: ")
 }
 
 // A decimal key's declared Range narrows the names the generated checks

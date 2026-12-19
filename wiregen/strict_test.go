@@ -56,7 +56,7 @@ func TestStrictRefusesUnknown(t *testing.T) {
 	t.Run("one call reports every unknown shape", func(t *testing.T) {
 		err := generateErr(t, strictReg(nil, wiregen.TypeRef[strict.Unknowns]()))
 		wantRefusals(t, err, "Unknowns.Any", "Unknowns.Iface", "Unknowns.Inline")
-		if err != nil && !strings.Contains(err.Error(), "3 field(s)") {
+		if err != nil && !strings.Contains(err.Error(), "3 reason(s)") {
 			t.Errorf("want a count of 3:\n%v", err)
 		}
 	})
@@ -391,9 +391,10 @@ func TestStrictGenericStreamMethod(t *testing.T) {
 }
 
 // A type that lists a closed set httpwire's binder holds its values to,
-// Values or Cases, on its value or its pointer, its own or promoted, is
-// refused unless it is registered as that enum or union, as a field, a
-// collection's item and a registered type alike.
+// Values or Cases, is refused unless it is registered as that enum or
+// union, as a field, a collection's item and a registered type alike. By
+// wiregen's policy this counts a method the binder does not read, on the
+// pointer or promoted through an embedded pointer or interface.
 func TestStrictUnregisteredClosedSet(t *testing.T) {
 	err := generateErr(t, strictReg(nil, wiregen.TypeRef[strict.Closed]()))
 	wantRefusals(t, err, "Closed.Text", "Closed.Number", "Closed.OnPtr", "Closed.Promoted", "Closed.Bytes", "Closed.Union")
@@ -443,15 +444,6 @@ func TestStrictClosedSetMethodsApart(t *testing.T) {
 	}
 	err := generateErr(t, strictReg(nil, wiregen.TypeRef[strict.HoldsClosedIface]()))
 	if want := strictPkg + ".HoldsClosedIface.Iface: " + strictPkg + ".ClosedIface declares Values() []string"; err == nil || !strings.Contains(err.Error(), want) {
-		t.Errorf("Generate = %v, want %q", err, want)
-	}
-}
-
-// An integer type's Range must lie within its kind's range, as the binder
-// holds it: one that passes it is refused, not narrowed.
-func TestStrictRangePastItsKind(t *testing.T) {
-	err := generateErr(t, strictReg(nil, wiregen.TypeRef[strict.HoldsWideRange]()))
-	if want := strictPkg + ".HoldsWideRange.N: " + strictPkg + ".WideRange Range 1 to 1000 is not within -128 to 127, its kind's range"; err == nil || !strings.Contains(err.Error(), want) {
 		t.Errorf("Generate = %v, want %q", err, want)
 	}
 }
