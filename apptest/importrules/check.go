@@ -305,7 +305,6 @@ func (c *checker) direct(importer string, inModule, test bool, imports []string)
 	}
 }
 
-// applies reports whether r checks importer's direct imports.
 func (r *Rule) applies(importer string, inModule bool) bool {
 	switch r.kind {
 	case kindOnlyFrom, kindNotFrom:
