@@ -29,8 +29,9 @@ type rootedDir struct {
 }
 
 // confirmPinHook, when set by a test, runs in confirm after the fresh parent
-// is pinned and compared and before the leaf is looked up through it.
-var confirmPinHook func(name string)
+// is pinned and compared and before the leaf is looked up through it;
+// leafMadeHook runs in createLeaf after the made lookup.
+var confirmPinHook, leafMadeHook func(name string)
 
 // leafCreate is what judgeRootedDir does about an absent leaf: checkOnly
 // creates nothing, ensureKeep creates it and keeps it whatever the verdict,
@@ -162,16 +163,16 @@ func (d *rootedDir) holdSeenLeaf(base string, ensure bool) (fi os.FileInfo, rele
 		}
 		return nil, nil, err
 	}
-	if d.made != nil && !os.SameFile(d.made, fi) {
-		release()
-		return nil, nil, d.raced(nil)
-	}
 	if err = leafTypeErr(d.clean, fi); err != nil {
 		release()
 		if d.created {
 			err = d.raced(err)
 		}
 		return nil, nil, err
+	}
+	if d.made != nil && !os.SameFile(d.made, fi) {
+		release()
+		return nil, nil, d.raced(nil)
 	}
 	return fi, release, nil
 }
@@ -189,6 +190,9 @@ func (d *rootedDir) createLeaf(base string) error {
 	}
 	if d.made, err = d.pin.entry(base, d.clean); err != nil {
 		return d.racedIf(err, nil, leafLookup(d.pin, base, d.clean))
+	}
+	if leafMadeHook != nil {
+		leafMadeHook(d.clean)
 	}
 	return nil
 }

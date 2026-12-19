@@ -25,22 +25,9 @@ func fillDescriptors(t *testing.T) (release func()) {
 	}
 	low := syscall.Rlimit{Cur: min(uint64(f.Fd())+16, lim.Cur), Max: lim.Max}
 	_ = f.Close()
-	if err := syscall.Setrlimit(syscall.RLIMIT_NOFILE, &low); err != nil {
-		t.Fatal(err)
-	}
 	var fillers []*os.File
-	for {
-		f, err := os.Open(os.DevNull)
-		if err != nil {
-			if !errors.Is(err, syscall.EMFILE) {
-				t.Fatalf("fill the descriptor table: %v", err)
-			}
-			break
-		}
-		fillers = append(fillers, f)
-	}
 	released := false
-	return func() {
+	release = func() {
 		if released {
 			return
 		}
@@ -52,6 +39,21 @@ func fillDescriptors(t *testing.T) (release func()) {
 			t.Errorf("restore the descriptor limit: %v", err)
 		}
 	}
+	t.Cleanup(release)
+	if err := syscall.Setrlimit(syscall.RLIMIT_NOFILE, &low); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		f, err := os.Open(os.DevNull)
+		if err != nil {
+			if !errors.Is(err, syscall.EMFILE) {
+				t.Fatalf("fill the descriptor table: %v", err)
+			}
+			break
+		}
+		fillers = append(fillers, f)
+	}
+	return release
 }
 
 // A process at its descriptor limit right after a level's create still

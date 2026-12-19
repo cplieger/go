@@ -569,3 +569,21 @@ func TestWriteFileInRoot_ANestedSymlinkTargetIsRefused(t *testing.T) {
 		t.Errorf("the link = %v, %v; want it kept", fi, err)
 	}
 }
+
+// An empty directory swapped in for a private leaf between the made lookup and
+// the held lookup is ErrRaced and keeps its mode: the two looks must find one
+// object. Serial: leafMadeHook is package state.
+func TestEnsurePrivateDirInRoot_ALeafSwappedAfterItsMadeLookupIsRaced(t *testing.T) {
+	root, dir := openTestRoot(t)
+	leaf, theirs := filepath.Join(dir, "keys"), filepath.Join(dir, "theirs")
+	mkdirExact(t, theirs, 0o755)
+	orig := leafMadeHook
+	t.Cleanup(func() { leafMadeHook = orig })
+	leafMadeHook = func(string) { swapInTheirs(t, leaf, theirs) }
+	if _, err := EnsurePrivateDirInRoot(root, "keys"); !errors.Is(err, ErrRaced) {
+		t.Fatalf("EnsurePrivateDirInRoot() = %v, want ErrRaced", err)
+	}
+	if got := permOf(t, leaf); got != 0o755 {
+		t.Errorf("the swapped-in directory's mode = %#o, want 0755 unchanged", got)
+	}
+}

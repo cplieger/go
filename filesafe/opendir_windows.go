@@ -1,6 +1,7 @@
 package filesafe
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"syscall"
@@ -36,9 +37,13 @@ func childDirOpenName(name string) string { return name }
 // rootOpenErr gives a failed open of a directory as a root the ENOTDIR the Unix
 // open gives, when stat, a diagnostic look only, finds a non-directory there:
 // os.OpenRoot reports that case on Windows with an error that holds no errno.
+// An error that holds one, such as a sharing violation, is kept.
 func rootOpenErr(err error, stat func() (os.FileInfo, error)) error {
 	pe, ok := err.(*fs.PathError) //nolint:errorlint // the open's own error, unwrapped
 	if !ok {
+		return err
+	}
+	if _, isErrno := errors.AsType[syscall.Errno](pe.Err); isErrno {
 		return err
 	}
 	if fi, serr := stat(); serr == nil && !fi.IsDir() {

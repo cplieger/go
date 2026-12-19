@@ -99,16 +99,41 @@ func TestMkdirAll_AFileInAParentsPlaceIsENOTDIR(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "file"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, err := WriteFile(t.Context(), filepath.Join(dir, "file", "f.txt"), []byte("x"), WithMkdirAll(true))
-	if !errors.Is(err, syscall.ENOTDIR) {
-		t.Errorf("WriteFile(WithMkdirAll) = %v, want errors.Is syscall.ENOTDIR", err)
+	file := filepath.Join(dir, "file")
+	for name, write := range map[string]func() error{
+		"WriteFile": func() error {
+			_, err := WriteFile(t.Context(), filepath.Join(file, "f.txt"), []byte("x"), WithMkdirAll(true))
+			return err
+		},
+		"WriteFileInRoot": func() error {
+			_, err := WriteFileInRoot(t.Context(), root, "file/f.txt", []byte("x"), WithMkdirAll(true))
+			return err
+		},
+	} {
+		err := write()
+		_, isName := errors.AsType[*NameError](err)
+		if !isName || !errors.Is(err, syscall.ENOTDIR) {
+			t.Errorf("%s(WithMkdirAll) = %v, want the parent-directory *NameError matching syscall.ENOTDIR", name, err)
+		}
+		want := map[string]string{"WriteFile": file, "WriteFileInRoot": "file"}[name]
+		if got, ok := FailedName(err); !ok || got != want {
+			t.Errorf("%s: FailedName = %q, %v; want %q", name, got, ok, want)
+		}
 	}
-	_, err = WriteFileInRoot(t.Context(), root, "file/f.txt", []byte("x"), WithMkdirAll(true))
-	if !errors.Is(err, syscall.ENOTDIR) {
-		t.Errorf("WriteFileInRoot(WithMkdirAll) = %v, want errors.Is syscall.ENOTDIR", err)
-	}
-	res, err := ProbeWritable(t.Context(), filepath.Join(dir, "file"), WithMkdirAll(true))
-	if err != nil || res.Phase != ProbePhaseMkdir || !errors.Is(res.Err, syscall.ENOTDIR) {
-		t.Errorf("ProbeWritable(WithMkdirAll) = %+v, %v; want ProbePhaseMkdir matching ENOTDIR", res, err)
+	for name, probe := range map[string]func() (ProbeResult, error){
+		"ProbeWritable": func() (ProbeResult, error) {
+			return ProbeWritable(t.Context(), file, WithMkdirAll(true))
+		},
+		"ProbeWritableInRoot": func() (ProbeResult, error) {
+			return ProbeWritableInRoot(t.Context(), root, "file", WithMkdirAll(true))
+		},
+	} {
+		res, err := probe()
+		if err != nil || res.Phase != ProbePhaseMkdir || !errors.Is(res.Err, syscall.ENOTDIR) {
+			t.Errorf("%s(WithMkdirAll) = %+v, %v; want ProbePhaseMkdir matching ENOTDIR", name, res, err)
+		}
+		if got, ok := FailedName(res.Err); !ok || got != file {
+			t.Errorf("%s: FailedName = %q, %v; want %q", name, got, ok, file)
+		}
 	}
 }

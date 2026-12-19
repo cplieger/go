@@ -308,6 +308,8 @@ func mkdirLevel(parent *os.Root, base, name string, mode os.FileMode, enforce bo
 		return nil, levelRaced(name, ReduceOSError(err))
 	case err != nil:
 		return nil, ReduceOSError(err)
+	case !made.IsDir():
+		return nil, levelRaced(name, nil)
 	}
 	if levelCreatedHook != nil {
 		levelCreatedHook()
@@ -372,10 +374,11 @@ func proveLevel(level *os.Root, made os.FileInfo, name string, mode os.FileMode,
 }
 
 // levelOpenChanged reports an open of a level the Lstat had just seen as this
-// call's directory that failed as no directory being there now: the level
-// changed in between, even if it is back by the time anyone looks.
+// call's directory that failed as no directory being there now, or as
+// os.Root's own refusal of a link that leaves the parent: the level changed in
+// between, even if it is back by the time anyone looks.
 func levelOpenChanged(err error) bool {
-	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ELOOP)
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ELOOP) || rootOwnRefusal(err)
 }
 
 // madeEmpty refuses, as ErrRaced, a directory this call just made that already
