@@ -28,19 +28,20 @@ type Opener struct {
 }
 
 // OpenKeyFileReadOnly reads the key file at path, an absolute path, once,
-// for a process that only opens values while another holds the file. It
-// takes no lease and writes nothing: no lock file, no key file, no
-// directory. It answers ErrNoKey where no file is, and refuses a key file,
-// key directory or lock file as OpenKeyFile does, with the same errors, but
-// a missing lock file passes. A file renamed into place during the read is
-// read up to three times, then answers an error matching filesafe.ErrRaced.
-// Its Opener keeps the keys it read, so open again after a rotation.
-func OpenKeyFileReadOnly(ctx context.Context, path string) (*Opener, error) {
+// for a process that only opens values while another holds the file: no
+// lease, no write. It answers ErrNoKey where no file is, and refuses and
+// logs as OpenKeyFile does, but a missing lock file passes. A file renamed
+// into place during the read is read up to three times, then answers an
+// error matching filesafe.ErrRaced. Its Opener keeps the keys it read, so
+// open again after a rotation. WithLongestTTL has no effect here: an Opener
+// seals nothing.
+func OpenKeyFileReadOnly(ctx context.Context, path string, opts ...KeyFileOption) (*Opener, error) {
 	path, err := keyPath(path)
 	if err != nil {
 		return nil, err
 	}
-	root, err := openKeyDir(path)
+	cfg := keyFileOptions(opts)
+	root, err := openKeyDir(path, cfg.log)
 	if err != nil {
 		return nil, err
 	}
@@ -51,12 +52,16 @@ func OpenKeyFileReadOnly(ctx context.Context, path string) (*Opener, error) {
 	if lerr := checkLockFile(root, path); lerr != nil {
 		return nil, lerr
 	}
-	var r *ring
+	var (
+		r *ring
+		b keyBytes
+	)
 	for range readTries {
-		if r, _, err = readRing(ctx, root, path); !errors.Is(err, filesafe.ErrRaced) {
+		if r, b, err = readRing(ctx, root, path); !errors.Is(err, filesafe.ErrRaced) {
 			break
 		}
 	}
+	logReach(cfg.log, reachKeyFile, b.reach)
 	switch {
 	case err != nil:
 		return nil, err

@@ -152,7 +152,7 @@ var rotateFixes = []struct {
 	{errHookFailed, "hook failed", "fix the hook named above, then run rotate-key again, which resumes"},
 	{ErrNotDurable, "ErrNotDurable", "fix the disk, then run rotate-key again, which resumes"},
 	{ErrKeyFileChanged, "ErrKeyFileChanged", "decide which key file is right and restore it with the app stopped (docs/durability.md), then run rotate-key again"},
-	{ErrUnsafeKeyFile, "ErrUnsafeKeyFile", "make the key directory, the key file, the rotation directory and its files the app user's own and private, then run rotate-key again"},
+	{ErrUnsafeKeyFile, "ErrUnsafeKeyFile", "make the key directory, the key file, the rotation directory and its files the app user's own, with no symlink, then run rotate-key again"},
 	{ErrKeyFileFormat, "ErrKeyFileFormat", "restore the key file from its copy with the app stopped (docs/durability.md)"},
 }
 

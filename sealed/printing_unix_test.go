@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -18,15 +19,15 @@ import (
 // TestPrinting checks that no printer shows a key (the Sealer godoc: "no
 // printer shows its keys"; masked's docs): maskedtest.Unmasked finds no
 // text field in a Sealer or a KeyFile beyond the key ids, the path, the
-// lease, the key directory, the key file's Lstat and a derived Sealer's
-// label, which the caller declares as a constant, and maskedtest.Leak
+// lease, the key directory, the logger, the key file's Lstat and a derived
+// Sealer's label, which the caller declares as a constant, and maskedtest.Leak
 // finds no form of a key, its HMAC pads included (RFC 2104 §2), in fmt's
 // and encoding/json's renderings of a Sealer, a KeyFile holding an
 // uninstalled write, and their KeyIDs.
 func TestPrinting(t *testing.T) {
 	t.Run("fields", func(t *testing.T) {
 		allow := maskedtest.Allow{
-			Types: []reflect.Type{reflect.TypeFor[filesafe.Lease](), reflect.TypeFor[os.Root]()},
+			Types: []reflect.Type{reflect.TypeFor[filesafe.Lease](), reflect.TypeFor[os.Root](), reflect.TypeFor[slog.Logger]()},
 			Fields: []maskedtest.Field{
 				{In: reflect.TypeFor[ringKey](), Name: "id"},
 				{In: reflect.TypeFor[KeyFile](), Name: "path"},
