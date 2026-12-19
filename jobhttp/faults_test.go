@@ -26,29 +26,38 @@ const (
 // lists every record it inserted.
 type faultStore struct {
 	*memrecords.Store
-	mu    sync.Mutex
-	fails map[op]error
-	ids   []scheduler.ID
+	mu     sync.Mutex
+	fails  map[op]error
+	passes map[op]int
+	ids    []scheduler.ID
 }
 
 func newFaultStore() *faultStore {
-	return &faultStore{Store: memrecords.New(), fails: map[op]error{}}
+	return &faultStore{Store: memrecords.New(), fails: map[op]error{}, passes: map[op]int{}}
 }
 
 // Fail makes every later call of o answer err; a nil err ends the fault.
-func (s *faultStore) Fail(o op, err error) {
+func (s *faultStore) Fail(o op, err error) { s.FailAfter(o, 0, err) }
+
+// FailAfter makes the calls of o after its next n answer err, as Fail.
+func (s *faultStore) FailAfter(o op, n int, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err == nil {
 		delete(s.fails, o)
+		delete(s.passes, o)
 		return
 	}
-	s.fails[o] = err
+	s.fails[o], s.passes[o] = err, n
 }
 
 func (s *faultStore) fault(o op) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.passes[o] > 0 {
+		s.passes[o]--
+		return nil
+	}
 	return s.fails[o]
 }
 

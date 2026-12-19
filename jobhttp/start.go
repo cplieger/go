@@ -17,7 +17,7 @@ func Start(name, path string, access httpwire.Access, body reflect.Type) httpwir
 	return httpwire.Endpoint{
 		Name: name, Method: http.MethodPost, Path: path, Access: access,
 		Summary:     "Start a job",
-		Description: "Queues the job the request asks for and answers it. A start whose scope already has a queued or running job is refused with job_running; jobs.list?kind= answers that job. A start inside the kind's window after its scope's job ended, or of a proposing kind's scope whose ended job still holds the owner's proposal, is refused with job_recent and a Retry-After at the end of that wait. A start whose answer was lost reads the kind's jobs.list and jobs.history, since a scope runs one job at a time.",
+		Description: "Queues the job the request asks for and answers it. A start whose scope already has a queued or running job of its kind, or that a queued job of a kind covering it takes in, is refused with job_running; jobs.list answers that job under its own kind and scope, when the caller may read that kind. A start inside the kind's window after its scope's job ended, or of a proposing kind's scope whose ended job still holds the owner's proposal, is refused with job_recent and a Retry-After at the end of that wait. A start whose answer was lost reads the jobs it may read for its scope, of every kind; a job found there may be an older one, another kind's or another request's, so the start's outcome stays unknown unless the client can tell which request the job answered.",
 		Request:     body, Response: reflect.TypeFor[Job](),
 		Status: http.StatusAccepted,
 		Codes:  []errcode.Code{codeQueueFull, codeCapacity, codeRecent, codeRunning, codeInvalid, codeStoreDown},
@@ -55,19 +55,20 @@ func BindStart[P, B any](e *scheduler.Executor[P], name string, kind scheduler.K
 		s, err := e.Start(ctx, j)
 		switch {
 		case err != nil:
-			return Job{}, err
+			return Job{}, schedulerRefusal(err)
 		case s.Joined:
 			return Job{}, joinRefusal(&s)
 		}
-		return jobOf(&s.Record, e.Live()), nil
+		return jobOf(&s.Record, e.Live(), nil), nil
 	}), nil
 }
 
-// joinRefusal answers a start the scheduler joined to another job:
-// job_running for a queued or running one, job_recent until JoinUntil for
-// an ended one, a proposing kind's job holding its owner's proposal.
+// joinRefusal answers a start the scheduler joined to another job: job_recent
+// until JoinUntil, which the scheduler sets only for an ended job holding a
+// proposing kind's proposal, and job_running for any other join, a live job
+// that ended before its record was read included.
 func joinRefusal(s *scheduler.Started) error {
-	if s.Record.State != scheduler.StateEnded {
+	if s.JoinUntil.IsZero() {
 		return running()
 	}
 	return &scheduler.RecentError{Until: s.JoinUntil}

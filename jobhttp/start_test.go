@@ -256,9 +256,11 @@ func TestStartDropsTheStartFuncsKey(t *testing.T) {
 	}
 }
 
-// A start's lost answer needs no key: a scope runs one job at a time, so
-// the kind's jobs.list, then its jobs.history once it ends, holds the job.
-func TestLostStartAnswerIsTheKindsListedJob(t *testing.T) {
+// TestADuplicateStartIsRefusedAndTheKindsReadsHoldTheJob checks a resend of
+// a scan start whose scope runs it, beside a batch of that scope, is refused
+// job_running, and that the scan kind's jobs.list, then its jobs.history
+// once it ends, holds the scan the first start answered.
+func TestADuplicateStartIsRefusedAndTheKindsReadsHoldTheJob(t *testing.T) {
 	r := newRig(t, newFaultStore())
 	batch := r.startBatch(t, `{"target":"a","mode":"block"}`)
 	started := r.start(t, `{"target":"a","mode":"block"}`)

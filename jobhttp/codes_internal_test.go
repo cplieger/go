@@ -2,11 +2,16 @@ package jobhttp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"testing"
+	"time"
 
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/scheduler/v3"
 )
@@ -83,5 +88,100 @@ func TestStartFuncErrorHandsBackOnlyRecentError(t *testing.T) {
 	}
 	if _, ok := errors.AsType[*scheduler.RecentError](startFuncError{errors.New("no scan")}); ok {
 		t.Error("errors.As found a RecentError the StartFunc's error does not carry")
+	}
+}
+
+// TestRecentAnswerKeepsTheWindowsEnd checks job_recent's answer through the
+// catalog: 250 ms left in the window is retry_after_ms 250 and a Retry-After
+// of 1, its whole-second ceiling; a window that has passed answers the
+// code's default wait, a second.
+func TestRecentAnswerKeepsTheWindowsEnd(t *testing.T) {
+	cat, err := httpwire.NewCatalog(CodeSpecs())
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	for _, tc := range []struct {
+		name   string
+		until  time.Time
+		wantMS int64
+	}{
+		{"250 ms left", now.Add(250 * time.Millisecond), 250},
+		{"the window has passed", now.Add(-time.Second), 1000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			cat.WriteError(rec, httptest.NewRequest(http.MethodPost, "/api/scans", nil), recentAnswer(&scheduler.RecentError{Until: tc.until}, now))
+			var env httpwire.Envelope
+			if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
+				t.Fatalf("the answer %d %s does not decode: %v", rec.Code, rec.Body, err)
+			}
+			if rec.Code != http.StatusTooManyRequests || env.Code != codeRecent || env.RetryAfterMS != tc.wantMS || rec.Header().Get("Retry-After") != "1" {
+				t.Errorf("job_recent answer = %d, code %q, retry_after_ms %d, Retry-After %q; want 429 job_recent, %d, 1", rec.Code, env.Code, env.RetryAfterMS, rec.Header().Get("Retry-After"), tc.wantMS)
+			}
+		})
+	}
+}
+
+// TestJoinRefusalReadsJoinUntil checks a join is job_recent only with the
+// scheduler's JoinUntil: a live job that ended before its record was read
+// carries none and answers job_running, never a job_recent with no window.
+func TestJoinRefusalReadsJoinUntil(t *testing.T) {
+	until := time.Now().Add(time.Minute)
+	ended := scheduler.Record{State: scheduler.StateEnded}
+	if err := joinRefusal(&scheduler.Started{Joined: true, Record: ended}); !answersCode(err, codeRunning) {
+		t.Errorf("a join of a job that ended since, with no JoinUntil = %v, want job_running", err)
+	}
+	recent, ok := errors.AsType[*scheduler.RecentError](joinRefusal(&scheduler.Started{Joined: true, Record: ended, JoinUntil: until}))
+	if !ok || !recent.Until.Equal(until) {
+		t.Errorf("a join with JoinUntil = %v, want a RecentError until %v", recent, until)
+	}
+}
+
+func answersCode(err error, code errcode.Code) bool {
+	e, ok := errors.AsType[*httpwire.Error](err)
+	return ok && e.Code == code
+}
+
+// TestSchedulerRefusalHidesAWrappedAnswer checks a store fault an Executor
+// call hands back with an *httpwire.Error in its chain answers as the store
+// fault, never as that error.
+func TestSchedulerRefusalHidesAWrappedAnswer(t *testing.T) {
+	err := fmt.Errorf("insert record: %w", &httpwire.Error{Code: codeRunning, Message: "storemarker"})
+	got := schedulerRefusal(err)
+	if _, ok := errors.AsType[*httpwire.Error](got); ok || !errors.Is(got, scheduler.ErrStoreUnavailable) {
+		t.Errorf("schedulerRefusal(%v) = %v, want the store fault with no *httpwire.Error", err, got)
+	}
+	if plain := fmt.Errorf("start: %w", scheduler.ErrQueueFull); schedulerRefusal(plain) != plain {
+		t.Error("schedulerRefusal changed an error with no *httpwire.Error in it")
+	}
+}
+
+// TestCoveringJobNeedsEveryKind checks a covered end answers the covering
+// job's id, in covered_by and the reason's subject, only to a caller who may
+// read every kind, and asks the check only for such an end.
+func TestCoveringJobNeedsEveryKind(t *testing.T) {
+	rec := scheduler.Record{ID: "j1", State: scheduler.StateEnded, End: &scheduler.End{Reasons: []scheduler.Reason{{Code: scheduler.ReasonCovered, Subject: "j9"}}}}
+	asked := 0
+	for _, tc := range []struct {
+		name  string
+		cover func() bool
+		want  string
+	}{
+		{"a reader of every kind", func() bool { asked++; return true }, "j9"},
+		{"a reader of some kinds", func() bool { asked++; return false }, ""},
+		{"no check", nil, ""},
+	} {
+		c := coreOf(&rec, nil, tc.cover)
+		if c.CoveredBy != tc.want || len(c.Reasons) != 1 || c.Reasons[0].Code != scheduler.ReasonCovered || c.Reasons[0].Subject != tc.want {
+			t.Errorf("%s: covered_by %q, reasons %+v; want %q in both", tc.name, c.CoveredBy, c.Reasons, tc.want)
+		}
+	}
+	if asked != 2 {
+		t.Errorf("the cover check was asked %d times, want once per covered end", asked)
+	}
+	plain := scheduler.Record{ID: "j2", State: scheduler.StateEnded, End: &scheduler.End{Reasons: []scheduler.Reason{{Code: "failed", Subject: "x"}}}}
+	if c := coreOf(&plain, nil, func() bool { t.Error("the cover check was asked for an end with no covered reason"); return false }); c.Reasons[0].Subject != "x" {
+		t.Errorf("an end with no covered reason lost its subject: %+v", c.Reasons)
 	}
 }

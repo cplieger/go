@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/jsonx/v2"
 	"github.com/cplieger/go/scheduler/v3"
 )
 
@@ -174,19 +175,16 @@ type PhaseAt struct {
 	At    time.Time `json:"at"`
 }
 
-// Count is a count a job answer carries, 0 to 2^53 - 1, the largest
-// integer a JavaScript number holds exactly.
+// Count is a count a job answer carries, 0 to 2^53 - 1, the largest safe
+// integer of a JavaScript number.
 type Count int64
 
-// maxCount is Count's upper end.
-const maxCount = 1<<53 - 1
-
 // Range bounds a Count.
-func (Count) Range() (lo, hi int64) { return 0, maxCount }
+func (Count) Range() (lo, hi int64) { return 0, jsonx.MaxSafeInteger }
 
 // countOf answers n as a Count, clamped into its Range: Run.Progress takes
 // any int.
-func countOf(n int) Count { return Count(min(max(int64(n), 0), maxCount)) }
+func countOf(n int) Count { return Count(min(max(int64(n), 0), jsonx.MaxSafeInteger)) }
 
 // KindName is a kind filter, at most 64 bytes.
 type KindName string

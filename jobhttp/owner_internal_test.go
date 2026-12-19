@@ -65,7 +65,7 @@ func TestHistoryOfAnExecutorWithNoKinds(t *testing.T) {
 		t.Fatal(err)
 	}
 	everyKind := func(context.Context, string) bool { return true }
-	page, err := history(t.Context(), ex, everyKind, &httpwire.Call[httpwire.None, HistoryQuery, httpwire.None, httpwire.None]{Limit: 10})
+	page, err := history(t.Context(), ex, everyKind, &httpwire.Call[httpwire.None, HistoryQuery, httpwire.None, httpwire.None]{Limit: 10}, nil, false)
 	if err != nil || page.Items == nil || len(page.Items) != 0 || page.Total != 0 {
 		t.Errorf("history over no kinds = %+v, %v, want an empty page with no store read", page, err)
 	}
