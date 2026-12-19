@@ -384,6 +384,11 @@ func TestAcquireLease_SeesAReleaseWithinOnePoll(t *testing.T) {
 			got <- result{at: at, err: err}
 		}()
 		time.Sleep(170 * time.Millisecond)
+		select {
+		case r := <-got:
+			t.Fatalf("waiting AcquireLease returned %v before the holder's Close", r.err)
+		default:
+		}
 		if err := holder.Close(); err != nil {
 			t.Fatalf("Close: %v", err)
 		}
@@ -392,8 +397,9 @@ func TestAcquireLease_SeesAReleaseWithinOnePoll(t *testing.T) {
 		if r.err != nil {
 			t.Fatalf("waiting AcquireLease = %v, want a lease", r.err)
 		}
-		if d := r.at.Sub(closed); d > leasePollInterval {
-			t.Errorf("waiter returned %v after the holder's Close, want within one poll (%v)", d, leasePollInterval)
+		// docs/leases.md: the waiting forms retry every 50 ms.
+		if d := r.at.Sub(closed); d < 0 || d > 50*time.Millisecond {
+			t.Errorf("waiter returned %v after the holder's Close, want within one 50 ms retry", d)
 		}
 	})
 }
@@ -713,6 +719,7 @@ func TestAcquireLease_RejectsBadPaths(t *testing.T) {
 	}{
 		{name: "empty", path: "", want: ErrEmptyPath},
 		{name: "relative", path: "app.lock", want: ErrUnsafePath},
+		{name: "the root directory", path: "/", want: ErrNotRegular},
 		{name: "null byte", path: "/tmp/app\x00.lock", want: ErrUnsafePath},
 	}
 	for _, form := range allLeaseForms {
@@ -866,7 +873,7 @@ func TestOpenRefusal_UnreadableNameKeepsTheRefusalUnclassed(t *testing.T) {
 	}
 	_ = root.Close()
 
-	a := leaseAttempt{dir: lockDir{Root: root, abs: dir}, base: "app.lock", name: path, whole: true}
+	a := leaseAttempt{dir: lockDir{root}, base: "app.lock", name: path, whole: true}
 	refusal := &fs.PathError{Op: "openat", Path: a.base, Err: syscall.EACCES}
 	got := a.openRefusal(refusal, before)
 	if errors.Is(got, ErrRaced) {

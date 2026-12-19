@@ -82,19 +82,13 @@ type leaseAttempt struct {
 }
 
 // lockDir is the directory one lease attempt works through, opened once: the
-// lock file's parent as a *os.Root. abs is that directory's absolute path for
-// the absolute-path forms, which open the lock file's own name by it where
-// the platform has no openat(2) (openLockLeaf), and empty for the InRoot
-// forms.
-type lockDir struct {
-	*os.Root
-	abs string
-}
+// lock file's parent as a *os.Root.
+type lockDir struct{ *os.Root }
 
-// openLeaf opens base with the given access mode and refuses a symlink at
-// base in the kernel, never resolving it.
+// openLeaf opens base with the given access mode through the directory
+// (openLockLeaf).
 func (d lockDir) openLeaf(base string, flag int) (*os.File, error) {
-	return openLockLeaf(d.Root, d.abs, base, flag)
+	return openLockLeaf(d.Root, base, flag)
 }
 
 // createExcl creates name exclusively at lockFileMode. It needs no no-follow
@@ -113,8 +107,10 @@ func (d lockDir) createExcl(name string) (*os.File, error) {
 func resolveLeaseAttempt(t leaseTarget) (leaseAttempt, func(), error) {
 	base := filepath.Base(t.name)
 	if t.root == nil {
-		abs := filepath.Dir(t.name)
-		parent, err := os.OpenRoot(dirOpenName(abs))
+		if base == string(filepath.Separator) {
+			base = "." // "/" names its own root, whose type the attempt then judges.
+		}
+		parent, err := os.OpenRoot(dirOpenName(filepath.Dir(t.name)))
 		switch {
 		case errors.Is(err, syscall.ELOOP):
 			// An ancestor loop, as stat reads one at the lock file's name.
@@ -122,7 +118,7 @@ func resolveLeaseAttempt(t leaseTarget) (leaseAttempt, func(), error) {
 		case err != nil:
 			return leaseAttempt{}, nil, derivedErr(t.name, "open the lock file's directory", err)
 		}
-		a := leaseAttempt{dir: lockDir{Root: parent, abs: abs}, base: base, name: t.name, whole: true}
+		a := leaseAttempt{dir: lockDir{parent}, base: base, name: t.name, whole: true}
 		return a, func() { _ = parent.Close() }, nil
 	}
 	if unsupported := leafOpenInRootErr(); unsupported != nil {
@@ -132,7 +128,7 @@ func resolveLeaseAttempt(t leaseTarget) (leaseAttempt, func(), error) {
 	if err != nil {
 		return leaseAttempt{}, nil, err
 	}
-	a := leaseAttempt{dir: lockDir{Root: parent}, base: base, name: t.name, whole: base == t.name}
+	a := leaseAttempt{dir: lockDir{parent}, base: base, name: t.name, whole: base == t.name}
 	return a, func() { _ = parent.Close() }, nil
 }
 
@@ -184,9 +180,10 @@ func (a leaseAttempt) open(shared bool) (*os.File, os.FileInfo, error) {
 // ancestor loop is ErrSymlinkTarget; a directory, FIFO, socket or device is
 // ErrNotRegular before anything is opened, so a special file stable at the
 // name, and the target of a final symlink, are never opened at all; and a
-// symlink is left to the open, whose kernel refusal carries the errno this
-// platform chose for one. One substituted directly at the name after this
-// read is opened, non-blocking, and refused by confirm (docs/leases.md).
+// symlink is refused here where the open would follow it, else left to the
+// open, whose kernel refusal carries this platform's errno. One substituted
+// at the name after this read is opened, non-blocking, and refused by
+// confirm (docs/leases.md).
 func (a leaseAttempt) stat() (os.FileInfo, error) {
 	fi, err := a.dir.Lstat(a.base)
 	switch {
@@ -194,6 +191,8 @@ func (a leaseAttempt) stat() (os.FileInfo, error) {
 		return nil, &NameError{name: new(a.name), Class: ErrSymlinkTarget, cause: holdCause(a.cause(err))}
 	case err != nil:
 		return nil, a.leafErr(err)
+	case fi.Mode()&os.ModeSymlink != 0 && lockLeafFollowsLinks:
+		return nil, &NameError{name: new(a.name), Class: ErrSymlinkTarget}
 	case fi.Mode()&os.ModeSymlink != 0:
 		return fi, nil
 	case !fi.Mode().IsRegular():
@@ -332,9 +331,8 @@ func (a leaseAttempt) create() (*os.File, bool, error) {
 // createTemp creates an exclusive temp beside the lock file, retrying a name
 // collision.
 func (a leaseAttempt) createTemp() (*os.File, string, error) {
-	parent := filepath.Dir(a.base)
 	for try := 0; ; try++ {
-		tmp := filepath.Join(parent, randomTempName())
+		tmp := randomTempName()
 		f, err := a.dir.createExcl(tmp)
 		if errors.Is(err, fs.ErrExist) && try < 10000 {
 			continue

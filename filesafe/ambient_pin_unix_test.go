@@ -49,11 +49,15 @@ func TestCleanupStaleTemps_AnAncestorRedirectedAfterTheOpenMovesNoRemoval(t *tes
 		}
 		writeAgedTemp(t, mine, temp)
 		writeAgedTemp(t, theirs, temp)
+		before := lstatT(t, swept)
 		ctx := &redirectCtx{Context: t.Context(), act: redirectOnce(t, swept, "other")}
 
 		res, err := CleanupStaleTemps(ctx, swept, time.Hour, WithRecursive(recursive))
 		if err != nil || res.Removed != 1 {
 			t.Fatalf("recursive %t: CleanupStaleTemps() = (%+v, %v), want one removal", recursive, res, err)
+		}
+		if moved := lstatT(t, swept+".moved"); !os.SameFile(before, moved) {
+			t.Fatalf("recursive %t: the redirect did not run: %s is not the swept directory", recursive, swept+".moved")
 		}
 		if _, err := os.Lstat(filepath.Join(theirs, temp)); err != nil {
 			t.Errorf("recursive %t: the temp in the redirect target: lstat = %v, want it kept", recursive, err)
@@ -68,29 +72,51 @@ func TestCleanupStaleTemps_AnAncestorRedirectedAfterTheOpenMovesNoRemoval(t *tes
 	}
 }
 
-// A writer of an ancestor that redirects the parent right after EnsureDataDir
-// made the directory moves no step: the made directory is judged in the
-// parent the create used, and the same-named directory the redirect leads to
-// keeps its mode. Serial: privateDirCreatedHook is package state.
-func TestEnsureDataDir_AParentRedirectedAfterTheMkdirMovesNoStep(t *testing.T) {
-	dir := t.TempDir()
-	parent := filepath.Join(dir, "p")
-	mkdirStat(t, parent)
-	mkdirStat(t, filepath.Join(dir, "other"))
-	theirs := filepath.Join(dir, "other", "data")
-	mkdirExact(t, theirs, 0o755)
-	redirect := redirectOnce(t, parent, "other")
-	orig := privateDirCreatedHook
-	t.Cleanup(func() { privateDirCreatedHook = orig })
-	privateDirCreatedHook = func(string) { redirect() }
+// A writer of an ancestor that redirects the parent while EnsureDataDir runs
+// moves no step: the directory is made or found, judged and synced in the
+// parent the call opened, and the same-named directory the redirect leads to
+// keeps its mode. Serial: privateDirCreatedHook, pinOpenHook and syncDirFile
+// are package state.
+func TestEnsureDataDir_AParentRedirectedDuringTheCallMovesNoStep(t *testing.T) {
+	for _, found := range []bool{false, true} {
+		dir := t.TempDir()
+		parent := filepath.Join(dir, "p")
+		mkdirStat(t, parent)
+		mkdirStat(t, filepath.Join(dir, "other"))
+		theirs := filepath.Join(dir, "other", "data")
+		mkdirExact(t, theirs, 0o755)
+		if found {
+			mkdirExact(t, filepath.Join(parent, "data"), 0o700)
+		}
+		redirect := redirectOnce(t, parent, "other")
+		origMade, origOpen := privateDirCreatedHook, pinOpenHook
+		t.Cleanup(func() { privateDirCreatedHook, pinOpenHook = origMade, origOpen })
+		privateDirCreatedHook = func(string) { redirect() }
+		pinOpenHook = func(string) { redirect() }
+		synced := stubSyncDirFile(t, nil)
 
-	if _, err := EnsureDataDir(filepath.Join(parent, "data")); err != nil {
-		t.Fatalf("EnsureDataDir() = %v, want nil", err)
+		reach, err := EnsureDataDir(filepath.Join(parent, "data"))
+		if err != nil || reach != nil {
+			t.Fatalf("found %t: EnsureDataDir() = (%v, %v), want the owner-only directory the call opened", found, reach, err)
+		}
+		if got := permOf(t, theirs); got != 0o755 {
+			t.Errorf("found %t: the directory the redirect leads to: mode %#o, want 0755 unchanged", found, got)
+		}
+		if got := permOf(t, filepath.Join(parent+".moved", "data")); got != 0o700 {
+			t.Errorf("found %t: the directory the call made or found: mode %#o, want 0700", found, got)
+		}
+		if !sameDirs(t, synced(), parent+".moved") {
+			t.Errorf("found %t: synced %d directories, want only the parent the call opened", found, len(synced()))
+		}
 	}
-	if got := permOf(t, theirs); got != 0o755 {
-		t.Errorf("the directory the redirect leads to: mode %#o, want 0755 unchanged", got)
+}
+
+// lstatT is os.Lstat that fails t.
+func lstatT(t *testing.T, path string) os.FileInfo {
+	t.Helper()
+	fi, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := permOf(t, filepath.Join(parent+".moved", "data")); got != 0o700 {
-		t.Errorf("the made directory: mode %#o, want 0700", got)
-	}
+	return fi
 }

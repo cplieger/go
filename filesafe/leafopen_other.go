@@ -14,10 +14,9 @@ import (
 // leafOpenInRootErr refuses the lease forms that take a name inside an
 // *os.Root: package syscall has no Openat on this platform, so no open of the
 // lock file's base name can refuse a symlink at it in the kernel, and os.Root
-// resolves a final link itself. A lease whose exclusion is weaker than its
-// documentation is worse than no lease, so it is refused rather than weakened.
-// The absolute-path forms, whose open is os.OpenFile with O_NOFOLLOW, work
-// here.
+// resolves a final link itself. The absolute-path forms run here on a
+// directory they opened themselves: they refuse a link their lstat sees and
+// compare what they opened with it (lockLeafFollowsLinks).
 func leafOpenInRootErr() error {
 	return fmt.Errorf("%w: a lease on a name inside an *os.Root needs openat(2), which package syscall does not provide on %s: %w",
 		ErrModeUnsupported, runtime.GOOS, errors.ErrUnsupported)

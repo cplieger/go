@@ -107,29 +107,12 @@ func (s *rootSweep) visit(rel string, d fs.DirEntry, walkErr error) error {
 	return nil
 }
 
-// reapStaleTempInRoot is reapStaleTemp with every filesystem touch routed through
-// root, and through a PINNED parent directory rather than through the multi-component
-// path the walk reported. rel is the root-relative path; base is its final element,
-// which is what the temp-name shape is matched against.
-//
-// Pinning the parent is what makes the promise below true of the whole path rather
-// than only of its last component. An *os.Root confines a path but deliberately
-// FOLLOWS a symlink component that stays inside it, so stat-ing rel and then unlinking
-// rel — two lookups of a multi-component name — can address two different files if an
-// ancestor DIRECTORY is swapped for a symlink in between: the confinement still holds,
-// and the unlink still lands on a name of this package's own temp shape, but on one the
-// sweep never inspected and whose age it never checked. OpenParentInRoot descends
-// component by component, refusing a symlink and confirming each directory's identity,
-// so only the BASENAME is ever looked up afterwards and no ancestor remains in the
-// unlink's path. A pin refused after the walk enumerated the entry is a candidate this
-// sweep cannot account for, so it counts as Failed like any other uninspectable
-// candidate; a component that has simply vanished is benign, as below.
-//
-// The re-stat before removal is not redundant. The walk's DirEntry came from a
-// readdir that may be several entries stale, so the name could since have become a
-// directory or a symlink; Lstat through the pinned parent re-establishes that this is
-// still a regular file immediately before unlinking it, and never follows a symlink
-// left under a temp's name.
+// reapStaleTempInRoot reaps rel, whose final element base matched the temp
+// shape, through its parent pinned by OpenParentInRoot, so the Lstat and the
+// unlink look up only base in one directory and no swapped ancestor can move
+// either. The Lstat right before the unlink spares an entry that became a
+// directory, a symlink or fresh since the walk's readdir. A pin refused after
+// the walk listed the entry counts as Failed; a vanished component is benign.
 func reapStaleTempInRoot(root *os.Root, rel, base string, cutoff time.Time, logger *slog.Logger) (didRemove, didFail bool) {
 	if !isStaleTempName(base) {
 		return false, false

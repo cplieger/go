@@ -78,6 +78,7 @@ func CleanupStaleTemps(ctx context.Context, dir string, maxAge time.Duration, op
 		if errors.Is(err, fs.ErrNotExist) {
 			return SweepResult{}, nil
 		}
+		err = rootOpenErr(err, func() (fs.FileInfo, error) { return os.Stat(dir) })
 		return SweepResult{}, nameOSErr(dir, sweepDetail, callerPath(dir, err))
 	}
 	defer func() { _ = root.Close() }()
