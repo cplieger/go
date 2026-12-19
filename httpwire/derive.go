@@ -43,11 +43,11 @@ var (
 	everyRowUnion = append(slices.Clone(preRouteCodes), CodeInternalError, CodeInternalNotRun, CodeNotFound, CodeMethodNotAllowed)
 )
 
-// Derive runs every table check that needs no binding and returns a copy of
-// t with each listed adapter folded in, each row's Errors filled and its
-// Status and MaxBody defaulted. Its error lists every refusal at once, each
-// naming its row, owner, adapter, source or kind. guardCodes answers the guard's codes
-// for an Access; nil is no guard, which only a table of Public rows takes.
+// Derive checks t apart from the bindings and options New takes, and
+// returns a copy of t with each listed adapter folded in, each row's Errors
+// filled and its Status and MaxBody defaulted. Its error joins the
+// refusals it finds. guardCodes answers the guard's codes for an Access;
+// nil is no guard, which only a table of Public rows takes.
 func Derive(t *Table, guardCodes func(Access) []errcode.Code) (*Table, error) {
 	if t == nil {
 		return nil, errors.New("httpwire: Derive of a nil table")
@@ -1182,9 +1182,11 @@ func (c *tableChecker) checkOwner(o *Owner, at string) {
 	}
 }
 
+// sameErr reports whether a and b are one sentinel by ==; a comparison
+// panic means they cannot match.
 func sameErr(a, b error) bool {
-	ta := reflect.TypeOf(a)
-	return ta == reflect.TypeOf(b) && ta.Comparable() && a == b
+	defer func() { _ = recover() }()
+	return a == b
 }
 
 func sentinelName(o *Owner, err error) (string, bool) {
@@ -1218,11 +1220,20 @@ func (c *tableChecker) owner(o *Owner) {
 	c.types(o, at, typed)
 }
 
+// unlistedSentinelError renders only the diagnostic; the cause is behind Unwrap.
+type unlistedSentinelError struct {
+	err error
+	msg string
+}
+
+func (e *unlistedSentinelError) Error() string { return e.msg }
+func (e *unlistedSentinelError) Unwrap() error { return e.err }
+
 func (c *tableChecker) sentinelCode(o *Owner, at string, i int, oc OwnerCode, coded map[string]bool) {
 	name, ok := sentinelName(o, oc.Err)
 	switch {
 	case !ok:
-		c.fail("%s: Codes[%d] maps %q, which is not one of its Sentinels", at, i, oc.Err.Error())
+		c.errs = append(c.errs, &unlistedSentinelError{err: oc.Err, msg: fmt.Sprintf("httpwire: %s: Codes[%d] maps an error of type %T, which is not one of its Sentinels", at, i, oc.Err)})
 		return
 	case coded[name]:
 		c.fail("%s: sentinel %s is listed twice in Codes, so the second entry never answers", at, name)

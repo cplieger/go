@@ -1202,7 +1202,7 @@ func TestDeriveRefusesOwners(t *testing.T) {
 		"empty code":    {owner(func(o *httpwire.Owner) { o.Codes[0].Code = "" }), []string{`owner "jobs"`, "ErrJobMissing", "code"}},
 		"not a sentinel": {owner(func(o *httpwire.Owner) {
 			o.Codes = append(o.Codes, httpwire.OwnerCode{Err: errStray, Code: "job_missing"})
-		}), []string{`owner "jobs"`, "stray", "Sentinels"}},
+		}), []string{`owner "jobs"`, fmt.Sprintf("Codes[2] maps an error of type %T", errStray), "Sentinels"}},
 		"unlisted sentinel": {
 			owner(func(o *httpwire.Owner) { o.Codes = o.Codes[:1] }), []string{`owner "jobs"`, "ErrRunMissing", "neither"},
 		},
@@ -1357,15 +1357,70 @@ type listErr struct{ items []string }
 
 func (e listErr) Error() string { return strings.Join(e.items, ",") }
 
+// heldErr can hold an incomparable value in a comparable struct.
+type heldErr struct{ v any }
+
+func (heldErr) Error() string { return "held" }
+
+// emptyErr is a zero-length array of incomparable structs: == panics on it.
+type emptyErr [0]struct{ items []string }
+
+func (emptyErr) Error() string { return "empty" }
+
 func TestDeriveRefusesAnIncomparableSentinel(t *testing.T) {
-	tb := fixtureTable(t)
-	o := jobOwner()
-	o.Sentinels["ErrList"] = listErr{items: []string{"a"}}
-	o.Codes = append(o.Codes, httpwire.OwnerCode{Err: listErr{items: []string{"a"}}, Code: "job_missing"})
-	row(tb, "job.get").Owners = []*httpwire.Owner{o}
-	_, err := httpwire.Derive(described(tb), guardCodes)
-	if err == nil || !strings.Contains(err.Error(), "Codes[2]") || !strings.Contains(err.Error(), "Sentinels") {
-		t.Errorf("Derive = %v, want Codes[2] refused as no sentinel errors.Is can match", err)
+	for name, sentinel := range map[string]func() error{
+		"a slice member":                    func() error { return listErr{items: []string{"a"}} },
+		"an interface member holding slice": func() error { return heldErr{v: []string{"a"}} },
+		"a zero-length array":               func() error { return emptyErr{} },
+		"an interface member holding one":   func() error { return heldErr{v: emptyErr{}} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			tb := fixtureTable(t)
+			o := jobOwner()
+			o.Sentinels["ErrList"] = sentinel()
+			o.Codes = append(o.Codes, httpwire.OwnerCode{Err: sentinel(), Code: "job_missing"})
+			row(tb, "job.get").Owners = []*httpwire.Owner{o}
+			_, err := httpwire.Derive(described(tb), guardCodes)
+			if err == nil || !strings.Contains(err.Error(), "Codes[2]") || !strings.Contains(err.Error(), "Sentinels") {
+				t.Errorf("Derive = %v, want Codes[2] refused as no sentinel errors.Is can match", err)
+			}
+		})
+	}
+}
+
+// The whole message is checked, so even a fragment of the cause shows.
+func TestAnUnlistedSentinelIsNamedByItsType(t *testing.T) {
+	secret := errors.New("dial postgres://app:canary-pw@db.internal:5432/app")
+	unlisted := func(tb *httpwire.Table) {
+		o := jobOwner()
+		o.Codes = append(o.Codes, httpwire.OwnerCode{Err: secret, Code: "job_missing"})
+		row(tb, "job.get").Owners = []*httpwire.Owner{o}
+	}
+	t.Run("Derive", func(t *testing.T) {
+		tb := fixtureTable(t)
+		unlisted(tb)
+		_, err := httpwire.Derive(described(tb), guardCodes)
+		unlistedNamed(t, err, secret)
+	})
+	t.Run("New", func(t *testing.T) {
+		c := newCase(t)
+		unlisted(c.tb)
+		_, err := c.build()
+		unlistedNamed(t, err, secret)
+	})
+}
+
+func unlistedNamed(t *testing.T, err, secret error) {
+	t.Helper()
+	if err == nil {
+		t.Fatal("accepted an owner entry whose Err is none of its Sentinels")
+	}
+	want := fmt.Sprintf(`httpwire: owner "jobs": Codes[2] maps an error of type %T, which is not one of its Sentinels`, secret)
+	if got := err.Error(); got != want {
+		t.Errorf("error %q, want exactly %q", got, want)
+	}
+	if !errors.Is(err, secret) {
+		t.Errorf("errors.Is(%v, the unlisted error) = false, want it behind Unwrap", err)
 	}
 }
 
