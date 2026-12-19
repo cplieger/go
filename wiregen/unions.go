@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"go/types"
 	"maps"
 	"reflect"
 	"slices"
@@ -67,11 +66,12 @@ type unionCase struct {
 	fields   []string
 }
 
-// resolveUnions attaches each registered Union to its type, reporting every
-// union that does not fit its type.
+// resolveUnions attaches each registered Union to its type, recording it in
+// e.unions, and reports every union that does not fit its type.
 func (e *astEngine) resolveUnions() error {
 	var errs []error
-	for _, u := range e.gen.Unions {
+	for i := range e.gen.Unions {
+		u := &e.gen.Unions[i]
 		ti := e.byType[u.Type.named()]
 		if ti.Map != nil {
 			errs = append(errs, fmt.Errorf("wiregen: union %s: a union type is a struct, not a map", goName(u.Type)))
@@ -81,112 +81,73 @@ func (e *astEngine) resolveUnions() error {
 			errs = append(errs, fmt.Errorf("wiregen: union %s is declared twice", goName(u.Type)))
 			continue
 		}
-		ui, err := e.resolveUnion(&u, ti)
+		ui, err := e.resolveUnion(u, ti)
 		if err == nil {
-			err = checkCases(&u)
+			err = checkCases(u)
+		}
+		if err == nil {
+			err = e.payloadSet(u)
 		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("wiregen: union %s: %w", goName(u.Type), err))
 			continue
 		}
-		e.checkRawMembers(&u)
 		ti.Union = ui
+		e.unions = append(e.unions, u)
 	}
 	return errors.Join(errs...)
 }
 
-// checkRawMembers refuses each rule a case member u's type holds as raw
-// JSON reaches that its form does not take: httpwire's binder walks a
-// case's members whatever the union holds them as, so the concrete types
-// behind a raw slot are judged though the generator never plans them.
-// checkCases has held u to its Cases.
-func (e *astEngine) checkRawMembers(u *Union) {
-	_, cases, _ := httpwire.UnionCases(u.Type.rt)
-	own := jsonshape.Members(u.Type.rt)
-	seen := map[reflect.Type]bool{}
-	for _, v := range slices.Sorted(maps.Keys(cases)) {
-		members := jsonshape.Members(cases[v])
-		for _, name := range slices.Sorted(maps.Keys(members)) {
-			if _, ot, _ := pointerDepth(memberType(u.Type.rt, own[name])); ot != rawMessage {
-				continue
-			}
-			at := fmt.Sprintf("%s: case %q member %q", goName(u.Type), v, name)
-			e.reachedRules(memberType(cases[v], members[name]), at, seen)
+// payloadSet says why a payload type of u holds a set where u holds the
+// payload as raw JSON: httpwire's binder cannot sort a raw member's bytes
+// or drop their repeats (its caseMemberProblem), so its request and answer
+// walks refuse the declaration. The set is one the payload's planned values
+// reach through fields, elements, map values and registered types, up to
+// raw JSON.
+func (e *astEngine) payloadSet(u *Union) error {
+	for _, v := range slices.Sorted(maps.Keys(u.PayloadTypes)) {
+		pt := u.PayloadTypes[v]
+		if pt == (Type{}) {
+			continue
+		}
+		if at := e.setAt(pt.named(), goName(pt), map[Type]bool{}); at != "" {
+			return fmt.Errorf("case %q payload holds a set at %s, but the union holds its payload as raw JSON, whose bytes httpwire's binder neither sorts nor rids of repeats; drop Set from the payload's types", v, at)
 		}
 	}
+	return nil
 }
 
-// reachedRules refuses, under at, each rule a type a written value of t
-// reaches declares that its form does not take, as httpwire's binder walks
-// them: t, then the types its JSON members, elements and map values hold,
-// through pointers and an httpwire.Null's V, up to a type that writes
-// itself. A key's rules are planMapKey's, which every planned map runs.
-func (e *astEngine) reachedRules(t reflect.Type, at string, seen map[reflect.Type]bool) {
-	for t.Kind() == reflect.Pointer {
-		t = t.Elem()
+// setAt is the path, under at, of a set registered type wt's planned
+// values reach, or "".
+func (e *astEngine) setAt(wt Type, at string, seen map[Type]bool) string {
+	ti := e.byType[wt]
+	if ti == nil || seen[wt] {
+		return ""
 	}
-	if seen[t] {
-		return
+	seen[wt] = true
+	if ti.Map != nil {
+		return e.fieldSetAt(ti.Map, at, seen)
 	}
-	seen[t] = true
-	if t.PkgPath() == httpwirePath && strings.HasPrefix(t.Name(), "Null[") {
-		v, _ := t.FieldByName("V")
-		e.reachedRules(v.Type, at, seen)
-		return
-	}
-	c := jsonshape.CodecsOf(t)
-	if n := e.namedOf(t); n != nil && c.Write != jsonshape.CodecJSON {
-		_, why := e.declaredBounds(n, reflectCrossing(t, c.Write))
-		for _, w := range why {
-			e.refusals = append(e.refusals, at+": "+n.String()+" "+w)
+	for i := range ti.Fields {
+		if p := e.fieldSetAt(&ti.Fields[i], at+"."+ti.Fields[i].GoName, seen); p != "" {
+			return p
 		}
 	}
-	if c.Write != jsonshape.CodecKind {
-		return
-	}
-	switch t.Kind() {
-	case reflect.Struct:
-		members, _ := jsonshape.Select(t, jsonshape.Fields)
-		for _, m := range members {
-			e.reachedRules(t.FieldByIndex(m.Path).Type, at, seen)
-		}
-	case reflect.Slice, reflect.Array, reflect.Map:
-		e.reachedRules(t.Elem(), at, seen)
-	default:
-		// A scalar holds no other value.
-	}
+	return ""
 }
 
-// namedOf is the loaded declaration of reflect type t, or nil for an
-// unnamed type, an instance of a generic type, which no package scope
-// names, or a type of a package wiregen did not load.
-func (e *astEngine) namedOf(t reflect.Type) *types.Named {
-	pkg := e.pkgs[t.PkgPath()]
-	if t.Name() == "" || pkg == nil || pkg.Types == nil {
-		return nil
+// fieldSetAt is setAt for field fi at path at: fi itself, its element or
+// map value, or the registered type it names.
+func (e *astEngine) fieldSetAt(fi *fieldInfo, at string, seen map[Type]bool) string {
+	switch {
+	case fi.Bounds != nil && fi.Bounds.unique:
+		return at
+	case fi.Elem != nil:
+		return e.fieldSetAt(fi.Elem, at+"[]", seen)
+	case fi.Ref != (Type{}) && (fi.Kind == kindStruct || fi.Kind == kindMap):
+		return e.setAt(fi.Ref, at, seen)
 	}
-	tn, ok := pkg.Types.Scope().Lookup(t.Name()).(*types.TypeName)
-	if !ok {
-		return nil
-	}
-	n, _ := tn.Type().(*types.Named)
-	return n
-}
-
-// reflectCrossing is the form a written value of t crosses in, write its
-// codec on that side (httpwire's jsonCrossing): text for a text writer or a
-// string kind, a list for a slice but a byte slice, a number for a number
-// kind, another form otherwise.
-func reflectCrossing(t reflect.Type, write jsonshape.Codec) crossing {
-	switch k := t.Kind(); {
-	case write == jsonshape.CodecText || k == reflect.String:
-		return crossText
-	case k == reflect.Slice && t.Elem().Kind() != reflect.Uint8:
-		return crossList
-	case k >= reflect.Int && k <= reflect.Float64:
-		return crossNumber
-	}
-	return crossOther
+	return ""
 }
 
 // resolveUnion checks u against ti's fields and orders its cases: by the tag
@@ -304,11 +265,15 @@ func (ui *unionInfo) requiredInEveryCase(ti *typeInfo, name string) bool {
 // Required entry can close a cycle of them, since Go refuses a struct that
 // holds itself by value.
 func (e *astEngine) rankEnds() error {
+	ranked := map[Type]bool{}
+	for _, u := range e.unions {
+		ranked[u.Type.named()] = true
+	}
 	ended := map[Type]bool{}
 	for {
 		var next []Type
 		for _, ti := range e.types {
-			if !ended[ti.Type] && e.endsWith(ti, ended) {
+			if !ended[ti.Type] && e.endsWith(ti, ended, ranked[ti.Type]) {
 				next = append(next, ti.Type)
 			}
 		}
@@ -320,8 +285,8 @@ func (e *astEngine) rankEnds() error {
 		}
 	}
 	var errs []error
-	for _, u := range e.gen.Unions {
-		if e.byType[u.Type.named()].Union != nil && !ended[u.Type.named()] {
+	for _, u := range e.unions {
+		if !ended[u.Type.named()] {
 			errs = append(errs, fmt.Errorf("wiregen: union %s: every case requires a field no finite value fills", goName(u.Type)))
 		}
 	}
@@ -329,9 +294,10 @@ func (e *astEngine) rankEnds() error {
 }
 
 // endsWith reports whether ti's value can end given the types in ended,
-// setting a union's end to its first case that can.
-func (*astEngine) endsWith(ti *typeInfo, ended map[Type]bool) bool {
-	if ti.Union == nil {
+// setting a ranked union's end to its first case that can; a union the
+// quoting check dropped is ranked as the struct it is.
+func (*astEngine) endsWith(ti *typeInfo, ended map[Type]bool, ranked bool) bool {
+	if ti.Union == nil || !ranked {
 		fields := make([]*fieldInfo, 0, len(ti.Fields))
 		for i := range ti.Fields {
 			fields = append(fields, &ti.Fields[i])
@@ -668,6 +634,10 @@ func checkCases(u *Union) error {
 	if tag != u.Tag {
 		return fmt.Errorf("its Tag is %q, but its Cases names another tag", u.Tag)
 	}
+	// The binder reads the tag member by its Go kind, whatever text it writes.
+	if !stringMember(u.Type.rt, tag) {
+		return fmt.Errorf("tag %q is no member of a Go string kind, which httpwire's binder reads a tag as", u.Tag)
+	}
 	want := slices.Sorted(maps.Keys(u.Cases))
 	missing := slices.DeleteFunc(slices.Clone(want), func(v string) bool { _, ok := cases[v]; return ok })
 	extra := len(cases) - len(want) + len(missing)
@@ -782,6 +752,17 @@ func presence(m jsonshape.Member) string {
 	}
 }
 
+// stringMember reports whether struct t has JSON member name of a Go
+// string kind under its pointers.
+func stringMember(t reflect.Type, name string) bool {
+	m, ok := jsonshape.Members(t)[name]
+	if !ok {
+		return false
+	}
+	_, mt, ends := pointerDepth(memberType(t, m))
+	return ends && mt.Kind() == reflect.String
+}
+
 // memberType is the type of struct t's field that member m names.
 func memberType(t reflect.Type, m jsonshape.Member) reflect.Type {
 	return t.FieldByIndex(m.Path).Type
@@ -822,36 +803,32 @@ func pointerDepth(t reflect.Type) (depth int, terminal reflect.Type, ends bool) 
 // carry any case's type.
 var rawMessage = reflect.TypeFor[json.RawMessage]()
 
-// checkUnionQuoting holds each case member of every union to the union
-// type's member of that name in its ,string quoting, as httpwire reads
-// both, on each side the union crosses: read where a request reaches it,
-// written where an answer does.
-func (e *astEngine) checkUnionQuoting() error {
-	used := e.usedDirections()
+// checkUnionQuoting holds each case member of every installed union an
+// answer reaches, in the directions used gives, to the union type's member
+// of that name in its ,string quoting as encoding/json writes both, the
+// form the document publishes, and drops a union that fails from e.unions,
+// so rankEnds ranks it as the plain struct it is; its union plan stays for
+// every other check. The read side is the binder's alone (httpwire's
+// caseMemberProblem).
+func (e *astEngine) checkUnionQuoting(used map[Type]map[direction]bool) error {
 	var errs []error
-	for i := range e.gen.Unions {
-		u := &e.gen.Unions[i]
-		if e.byType[u.Type.named()].Union == nil {
-			// resolveUnions refused it.
-			continue
-		}
-		var sides []jsonshape.Side
-		if used[u.Type.named()][dirRequest] {
-			sides = append(sides, jsonshape.SideRead)
-		}
+	kept := e.unions[:0]
+	for _, u := range e.unions {
 		if used[u.Type.named()][dirResponse] {
-			sides = append(sides, jsonshape.SideWrite)
+			if err := unionQuoting(u); err != nil {
+				errs = append(errs, fmt.Errorf("wiregen: union %s: %w", goName(u.Type), err))
+				continue
+			}
 		}
-		if err := unionQuoting(u, sides); err != nil {
-			errs = append(errs, fmt.Errorf("wiregen: union %s: %w", goName(u.Type), err))
-		}
+		kept = append(kept, u)
 	}
+	e.unions = kept
 	return errors.Join(errs...)
 }
 
-// unionQuoting holds u's case members to its own on sides; checkCases has
-// held u to its Cases.
-func unionQuoting(u *Union, sides []jsonshape.Side) error {
+// unionQuoting holds u's case members to its own on the write side;
+// checkCases has held u to its Cases.
+func unionQuoting(u *Union) error {
 	_, cases, _ := httpwire.UnionCases(u.Type.rt)
 	own := jsonshape.Members(u.Type.rt)
 	for _, v := range slices.Sorted(maps.Keys(u.Cases)) {
@@ -862,10 +839,8 @@ func unionQuoting(u *Union, sides []jsonshape.Side) error {
 			if _, ot, _ := pointerDepth(memberType(u.Type.rt, o)); name == u.Payload || ot == rawMessage {
 				continue
 			}
-			for _, side := range sides {
-				if m.QuotedOn(side) != o.QuotedOn(side) {
-					return fmt.Errorf("case %q member %q is %s in %v but %s in %v", v, name, quoting(o), u.Type.rt, quoting(m), ct)
-				}
+			if m.QuotedOn(jsonshape.SideWrite) != o.QuotedOn(jsonshape.SideWrite) {
+				return fmt.Errorf("case %q member %q is %s in %v but %s in %v", v, name, quoting(o), u.Type.rt, quoting(m), ct)
 			}
 		}
 	}

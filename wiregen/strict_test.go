@@ -397,11 +397,12 @@ func TestStrictGenericStreamMethod(t *testing.T) {
 // pointer or promoted through an embedded pointer or interface.
 func TestStrictUnregisteredClosedSet(t *testing.T) {
 	err := generateErr(t, strictReg(nil, wiregen.TypeRef[strict.Closed]()))
-	wantRefusals(t, err, "Closed.Text", "Closed.Number", "Closed.OnPtr", "Closed.Promoted", "Closed.Bytes", "Closed.Union")
+	// A struct a field reaches is registered and judged once, at its own path.
+	wantRefusals(t, err, "Closed.Text", "Closed.Number", "Closed.OnPtr", "ClosedPromoted", "Closed.Bytes", "ClosedUnion")
 	for _, want := range []string{
 		strictPkg + ".Closed.Text: " + strictPkg + ".ClosedText declares Values() []string, the members httpwire's binder holds it to, but is no registered enum; register it with StringEnum or TextEnum, or drop Values",
 		strictPkg + ".Closed.Bytes: element: " + strictPkg + ".ClosedByte declares Values() []string",
-		strictPkg + ".Closed.Union: " + strictPkg + ".ClosedUnion declares Cases() (string, map[string]reflect.Type), the cases httpwire's binder holds it to, but is no registered union; register its Union, or drop Cases",
+		strictPkg + ".ClosedUnion: declares Cases() (string, map[string]reflect.Type), the cases httpwire's binder holds it to, but is no registered union; register its Union, or drop Cases",
 	} {
 		if err != nil && !strings.Contains(err.Error(), want) {
 			t.Errorf("error lacks %q:\n%v", want, err)

@@ -392,7 +392,7 @@ func TestMapType_AppendTextKeyAnswer(t *testing.T) {
 }
 
 // The PtrID fixture reads back only its prefixed form, so encoding/json's
-// decimal key is the refusal TestMapType_Refusals pins.
+// decimal key is the request refusal TestRulesParity pins through Derive.
 func TestMapType_PtrIDFixture(t *testing.T) {
 	var got maps.ByPtrID
 	if err := json.Unmarshal([]byte(`{"1":"x"}`), &got); err == nil {

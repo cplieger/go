@@ -124,7 +124,8 @@ func (e *astEngine) declaredBounds(t *types.Named, form crossing) (fit *bounds, 
 }
 
 // judgeRule reads rule method m of t into b when it is fit to publish, and
-// returns every reason it is not.
+// returns why it is not: the binder does not read it, else its placement on
+// form and its values, each judged alone.
 func (e *astEngine) judgeRule(t *types.Named, m ruleMethod, form crossing, b *bounds) (published bool, why []string) {
 	fn, unread, ok := ruleMethodOf(t, m)
 	switch {
@@ -142,7 +143,7 @@ func (e *astEngine) judgeRule(t *types.Named, m ruleMethod, form crossing, b *bo
 		return false, append(why, m.name+" "+err.Error())
 	}
 	w := b.set(m.name, vals)
-	if w == "" && fits {
+	if w == "" {
 		w = e.fitProblem(t, m.name, b)
 	}
 	if w != "" {
@@ -155,17 +156,18 @@ func (e *astEngine) judgeRule(t *types.Named, m ruleMethod, form crossing, b *bo
 	return true, why
 }
 
-// fitProblem says why rule name's values in b, read from t and on the form
-// it takes, still cannot bound t's values: a Range past t's kind, or a Set
-// over members with no text of their own.
+// fitProblem says why rule name's values in b, read from t, cannot bound
+// t's values wherever t crosses: a Range on no signed integer or past its
+// kind, or a Set of a slice whose members have no text of their own; the
+// member check reads slices alone.
 func (e *astEngine) fitProblem(t *types.Named, name string, b *bounds) string {
 	switch name {
 	case methodRange:
 		return e.rangeKindProblem(t, b.min, b.max)
 	case methodSet:
-		// A list is a slice's form (fieldInfo.crossing).
-		st, _ := t.Underlying().(*types.Slice)
-		return setMembersRefusal(st.Elem())
+		if st, ok := t.Underlying().(*types.Slice); ok {
+			return setMembersRefusal(st.Elem())
+		}
 	}
 	return ""
 }
@@ -287,9 +289,10 @@ func (b *bounds) set(name string, vals []constant.Value) string {
 }
 
 // setEnds records Bytes or Count, named name, from lo to hi, returning why
-// no value meets those ends. httpwire's Derive refuses the same ends
-// (docs/binder.md); an end is also written as a TypeScript number literal,
-// exact only up to the maximum safe integer, 2^53 - 1.
+// it does not: the ends are not 0 <= lo <= hi with hi >= 1, which httpwire's
+// Derive refuses too (docs/binder.md), or hi passes 2^53 - 1, the maximum
+// safe integer, past which the TypeScript number literal an end is written
+// as does not hold every integer exactly.
 func (b *bounds) setEnds(name string, lo, hi int64) string {
 	switch {
 	case lo < 0 || lo > hi || hi < 1:
@@ -398,7 +401,7 @@ func (fi *fieldInfo) checkedBounds() *bounds {
 // maximum safe integer of a JavaScript number, cannot cross: past it, a
 // number no longer holds every integer exactly
 // (https://tc39.es/ecma262/#sec-number.max_safe_integer).
-const wideRefusal = "can pass ±(2^53 - 1), past which a JavaScript number is not exact; give its type a Range within that, or send the field as decimal text with ,string"
+const wideRefusal = "can pass ±(2^53 - 1), the maximum safe integer of a JavaScript number, past which not every integer is exact; give its type a Range within that, or send the field as decimal text with ,string"
 
 // refuseWide refuses fi when it is an integer whose checked range passes
 // ±(2^53 - 1).

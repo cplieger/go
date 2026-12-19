@@ -142,7 +142,7 @@ func TestDeclarationOrderInvariant(t *testing.T) {
 			wiregen.StringEnum[basic.Priority](),
 			wiregen.StringEnum[edges.MyEnum](),
 			wiregen.StringEnum[crossref.Color](),
-			wiregen.TextEnum[unions.Kind](),
+			wiregen.StringEnum[unions.Kind](),
 		}
 		reg := func(perm func(int) []int) *testRegistry {
 			r := newTestRegistry()
