@@ -44,19 +44,9 @@ func syncDirRefusal(name string, before os.FileInfo, lstat func(string) (os.File
 		}
 		return racedName(name, occupantGone, err)
 	case now.Mode()&os.ModeSymlink != 0:
-		return &NameError{
-			name:   new(name),
-			Class:  ErrSymlinkTarget,
-			Detail: occupantPlanted,
-			cause:  holdCause(errors.Join(ErrRaced, err)),
-		}
+		return plantedOccupant(name, ErrSymlinkTarget, err)
 	case !now.IsDir():
-		return &NameError{
-			name:   new(name),
-			Class:  notDirectory(name, now.Mode()),
-			Detail: occupantPlanted,
-			cause:  holdCause(errors.Join(ErrRaced, err)),
-		}
+		return plantedOccupant(name, notDirectory(name, now.Mode()), err)
 	case !os.SameFile(before, now):
 		return racedName(name, occupantReplaced, err)
 	// The name resolved before the open and resolves to the same directory
@@ -67,6 +57,12 @@ func syncDirRefusal(name string, before os.FileInfo, lstat func(string) (os.File
 	default:
 		return err
 	}
+}
+
+// plantedOccupant is the refusal of an occupant planted at the name after the
+// check: its own class, and ErrRaced, a retry's cure, with err as the cause.
+func plantedOccupant(name string, class, err error) error {
+	return &NameError{name: new(name), Class: class, Detail: occupantPlanted, cause: holdCause(errors.Join(ErrRaced, err))}
 }
 
 // racedName is a refusal earned by a name that changed while it was being
@@ -84,7 +80,7 @@ func racedName(name, detail string, err error) error {
 func syncDirPath(clean string, _ *slog.Logger) (bool, error) {
 	parent, base, err := openLeafParent(clean)
 	if err != nil {
-		return false, derivedErr(clean, "open the directory's parent", err)
+		return false, derivedErr(clean, "sync the directory", err)
 	}
 	defer parent.close()
 	d, err := openSyncDirAt(parent, base, clean, clean)
@@ -131,10 +127,10 @@ func openSyncDirInRoot(root *os.Root, clean string) (*os.File, error) {
 
 // openSyncDirAt opens the directory at base in parent for a flush. The check
 // runs first, through the same parent, so a stable symlink or non-directory
-// keeps its own vocabulary and a refusal after it is a name that changed,
-// which syncDirRefusal classes for both forms alike; the descriptor is then
-// confirmed to be the directory the check found. name is what errors report,
-// display the handle's Name; docs/durability.md has each platform's open.
+// keeps its own vocabulary and a refusal after it is a name that changed
+// (syncDirRefusal); the descriptor is then confirmed to be the directory the
+// check found, and where the open follows a link, the name to hold none.
+// name is what errors report, display the handle's Name.
 func openSyncDirAt(parent leafParent, base, name, display string) (*os.File, error) {
 	lstat := func(string) (os.FileInfo, error) {
 		fi, err := parent.lstat(base)
@@ -149,7 +145,7 @@ func openSyncDirAt(parent leafParent, base, name, display string) (*os.File, err
 	}
 	d, err := parent.openSyncDir(base, display)
 	if err != nil {
-		return nil, syncDirRefusal(name, before, lstat, err)
+		return nil, syncDirRefusal(name, before, lstat, leafPathErr(err, name))
 	}
 	opened, err := d.Stat()
 	if err != nil {
@@ -159,6 +155,12 @@ func openSyncDirAt(parent leafParent, base, name, display string) (*os.File, err
 	if !os.SameFile(before, opened) {
 		_ = d.Close()
 		return nil, racedName(name, occupantReplaced, nil)
+	}
+	if parent.followsLinks() {
+		if now, lerr := lstat(name); lerr == nil && now.Mode()&os.ModeSymlink != 0 {
+			_ = d.Close()
+			return nil, plantedOccupant(name, ErrSymlinkTarget, nil)
+		}
 	}
 	return d, nil
 }

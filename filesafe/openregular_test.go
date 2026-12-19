@@ -560,6 +560,25 @@ func TestOpenRegularInRootNoFollow(t *testing.T) {
 		}
 	})
 
+	// The leaf is opened on its parent's descriptor, which os.Root's own
+	// escape check never sees, so a name leaving the root is refused first.
+	t.Run("refuses_a_name_leaving_the_root", func(t *testing.T) {
+		t.Parallel()
+		dir := filepath.Join(t.TempDir(), "r")
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		root := openTestRoot(t, dir)
+		for _, name := range []string{"..", "a/../..", "../r/x"} {
+			if f, _, err := filesafe.OpenRegularInRootNoFollow(root, name); !errors.Is(err, filesafe.ErrUnsafePath) {
+				if f != nil {
+					_ = f.Close()
+				}
+				t.Errorf("NoFollow(%q) = %v, want ErrUnsafePath", name, err)
+			}
+		}
+	})
+
 	t.Run("a_nil_root_is_refused", func(t *testing.T) {
 		t.Parallel()
 		if _, _, err := filesafe.OpenRegularInRootNoFollow(nil, "x"); err == nil {

@@ -107,22 +107,20 @@ func OpenRegularInRootNoFollow(root *os.Root, name string) (*os.File, os.FileInf
 	if root == nil {
 		return nil, nil, fmt.Errorf("%w: nil root", ErrUnsafePath)
 	}
-	clean, err := validateRootName(name)
+	clean, err := validateRootDirName(name)
 	if err != nil {
 		return nil, nil, err
 	}
 
 	parent, base, err := openLeafParentInRoot(root, clean)
 	if err != nil {
-		return nil, nil, derivedErr(clean, "open the file's directory", err)
+		return nil, nil, derivedErr(clean, "stat the name", err)
 	}
 	defer parent.close()
 	lstat := func() (os.FileInfo, error) {
-		fi, err := parent.lstat(base)
-		return fi, leafPathErr(err, clean)
+		fi, lerr := parent.lstat(base)
+		return fi, leafPathErr(lerr, clean)
 	}
-	// The lstat refuses what is at the name now, and the descriptor's
-	// identity is checked against it below.
 	before, err := lstat()
 	if err != nil {
 		return nil, nil, nameOSErr(clean, "stat the name", err)

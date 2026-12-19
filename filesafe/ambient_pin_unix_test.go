@@ -139,7 +139,7 @@ func TestEnsureDataDir_ALeafReplacedBeforeTheFinalLookIsRaced(t *testing.T) {
 // A missing parent is fs.ErrNotExist named by the path the caller gave, with
 // no *fs.PathError: the parent is a name this package derived.
 func TestEnsureDataDir_AMissingParentIsNamedByThePathWithNoPathCause(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "missing", "data")
+	path := filepath.Join(t.TempDir(), "tok3n-abc123", "state.json")
 	_, err := EnsureDataDir(path)
 	assertNamedCause(t, "EnsureDataDir(a missing parent)", err, path, fs.ErrNotExist)
 	assertNoPathCause(t, "EnsureDataDir(a missing parent)", err)

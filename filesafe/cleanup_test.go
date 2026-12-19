@@ -127,15 +127,11 @@ func TestCleanupStaleTemps(t *testing.T) {
 	})
 }
 
-// TestCleanupStaleTemps_reaps_past_the_first_read_batch pins the property the batched
-// readdir exists for: the sweep drains a directory a batch at a time so a directory
-// holding thousands of orphans is never materialized whole, and that only helps if the
-// drain keeps going until the directory is exhausted.
-//
-// A drain that stopped after its first batch is the worst shape this function can take,
-// because nothing outside it can tell: the count it returns is the count it did, so a
-// caller watching SweepResult.Removed sees a healthy number every run while orphans
-// accumulate behind the batch boundary. Only a directory bigger than one batch shows it.
+// TestCleanupStaleTemps_reaps_past_the_first_read_batch pins the batched
+// readdir's purpose: the sweep drains a directory a batch at a time and keeps
+// going until it is exhausted. A drain that stopped after its first batch would
+// still report a healthy Removed count while orphans pile up behind the batch
+// boundary, so only a directory bigger than one batch shows it.
 func TestCleanupStaleTemps_reaps_past_the_first_read_batch(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

@@ -1,0 +1,74 @@
+package filesafe
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"syscall"
+	"testing"
+)
+
+// refuseLeafOpenAfter makes the next real leaf open (not an O_PATH lookup)
+// fail with EACCES, after act runs: an open refusal the file itself could
+// give, so its class comes from the second look alone. Serial: openatLeaf is
+// package state.
+func refuseLeafOpenAfter(t *testing.T, act func()) {
+	t.Helper()
+	orig := openatLeaf
+	t.Cleanup(func() { openatLeaf = orig })
+	done := false
+	openatLeaf = func(dirfd int, path string, flags int, mode uint32) (int, error) {
+		if flags&oPath == 0 && !done {
+			done = true
+			act()
+			return -1, syscall.EACCES
+		}
+		return orig(dirfd, path, flags, mode)
+	}
+}
+
+// The second look after a refused open goes through the parent the call
+// opened: with an ancestor redirected before the open, that parent still
+// holds the entry the check saw, so the access refusal comes back as it
+// stands. A look by the caller's name would reach the other entry and answer
+// ErrRaced.
+func TestLeafParentForms_TheRefusalsLookStaysInTheOpenedParent(t *testing.T) {
+	for _, form := range []string{"OpenRegularInRootNoFollow", "SyncDir", "SyncDirInRoot"} {
+		t.Run(form, func(t *testing.T) {
+			dir := t.TempDir()
+			parent, other := filepath.Join(dir, "p"), filepath.Join(dir, "other")
+			mkdirStat(t, parent)
+			mkdirStat(t, other)
+			leaf := "d"
+			if form == "OpenRegularInRootNoFollow" {
+				leaf = "f"
+				for _, d := range []string{parent, other} {
+					if err := os.WriteFile(filepath.Join(d, leaf), []byte(d), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			} else {
+				mkdirStat(t, filepath.Join(parent, leaf))
+				mkdirStat(t, filepath.Join(other, leaf))
+			}
+			refuseLeafOpenAfter(t, redirectOnce(t, parent, "other"))
+			root, err := os.OpenRoot(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = root.Close() }()
+
+			switch form {
+			case "OpenRegularInRootNoFollow":
+				_, _, err = OpenRegularInRootNoFollow(root, filepath.Join("p", leaf))
+			case "SyncDir":
+				_, err = SyncDir(filepath.Join(parent, leaf))
+			default:
+				_, err = SyncDirInRoot(root, filepath.Join("p", leaf))
+			}
+			if !errors.Is(err, syscall.EACCES) || errors.Is(err, ErrRaced) {
+				t.Errorf("%s() = %v, want the open's EACCES and no ErrRaced", form, err)
+			}
+		})
+	}
+}

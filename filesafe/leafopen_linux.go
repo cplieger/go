@@ -81,7 +81,8 @@ type leafParent struct{ f *os.File }
 
 // openLeafParentInRoot opens the parent of clean inside root, its ancestors
 // resolving through root, in-root links included, and returns clean's final
-// element.
+// element. clean must not leave root (validateRootDirName): that element is
+// opened with a raw openat(2), which would follow "..".
 func openLeafParentInRoot(root *os.Root, clean string) (leafParent, string, error) {
 	f, err := openDirPathInRoot(root, filepath.Dir(clean))
 	if err != nil {
@@ -130,6 +131,9 @@ func (p leafParent) open(base, display string, flag int) (*os.File, error) {
 func (p leafParent) openSyncDir(base, display string) (*os.File, error) {
 	return p.open(base, display, os.O_RDONLY|syscall.O_DIRECTORY)
 }
+
+// followsLinks is false here: open refuses a link at the name in the kernel.
+func (leafParent) followsLinks() bool { return false }
 
 // openChildDirNoFollow opens name, one directory entry inside parent, without
 // following a symlink at it, so pinChildInRoot's refusal of a link planted

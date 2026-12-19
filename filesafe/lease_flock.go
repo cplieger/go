@@ -36,8 +36,8 @@ var leaseLeafOpenHook func(base string)
 
 // takeLease is one attempt at the lease. It opens the lock file's directory
 // once and works through it, so a swapped ancestor cannot redirect the lock,
-// its temp or its cleanup, and the lock file's own open refuses a link at the
-// name (openLockLeaf). Only then does it judge the descriptor's type and
+// its temp or its cleanup, and the lock file's own open stays in that
+// directory (openLockLeaf). Only then does it judge the descriptor's type and
 // owner, flock it, and confirm that the file it locked is still the one the
 // caller's name reaches.
 func takeLease(t leaseTarget, shared bool) (*Lease, error) {
@@ -367,9 +367,9 @@ func (a leaseAttempt) lock(f *os.File, fi os.FileInfo, t leaseTarget, shared boo
 // caller's own name reaches, which is what Covers reads. The second lookup is
 // not the first: a directory swapped above base after the pin leaves the lock
 // on a file the caller's name no longer reaches, and that is ErrRaced rather
-// than a lease. Both are observations of one instant and establish nothing
-// beyond it: a name moved immediately after makes Covers false, which is why
-// a holder that must know re-reads it.
+// than a lease. Each observes its own instant and establishes nothing beyond
+// it: a name moved immediately after makes Covers false, which is why a
+// holder that must know re-reads it.
 func (a leaseAttempt) coverage(fi os.FileInfo, t leaseTarget) error {
 	if err := a.sameAtName(fi); err != nil {
 		return err

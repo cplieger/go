@@ -659,7 +659,7 @@ func FuzzSyncDirInRoot(f *testing.F) {
 		}
 		defer root.Close()
 
-		clean, gate := validateRootName(name)
+		clean, gate := validateRootDirName(name)
 		if gate != nil {
 			_, err := SyncDirInRoot(root, name)
 			if err == nil {
@@ -674,7 +674,7 @@ func FuzzSyncDirInRoot(f *testing.F) {
 			return
 		}
 
-		// Planted through root, never through a joined path: validateRootName
+		// Planted through root, never through a joined path: validateRootDirName
 		// admits an internal "..", which a join would follow out of dir.
 		if directory {
 			_ = root.MkdirAll(clean, 0o755)

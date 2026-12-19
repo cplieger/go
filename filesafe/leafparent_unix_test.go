@@ -3,7 +3,9 @@
 package filesafe
 
 import (
+	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -86,5 +88,43 @@ func TestSyncDir_AnAncestorRedirectedAfterTheCheckMovesNoStep(t *testing.T) {
 				t.Error("the directory the redirect leads to was opened")
 			}
 		})
+	}
+}
+
+// A directory the process can look up but not read fails the sync's open, and
+// the error names the directory as the caller gave it, its cause too, never
+// the base name the open used, for the absolute and a nested rooted form.
+func TestSyncDir_AnUnreadableDirectoryIsNamedAsTheCallerGaveIt(t *testing.T) {
+	skipIfRoot(t)
+	dir := t.TempDir()
+	leaf := filepath.Join(dir, "p", "d")
+	mkdirStat(t, filepath.Dir(leaf))
+	mkdirStat(t, leaf)
+	if err := os.Chmod(leaf, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(leaf, 0o700) })
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	for _, tc := range []struct {
+		form, name string
+		call       func() error
+	}{
+		{"SyncDir", leaf, func() error { _, err := SyncDir(leaf); return err }},
+		{"SyncDirInRoot", filepath.Join("p", "d"), func() error { _, err := SyncDirInRoot(root, filepath.Join("p", "d")); return err }},
+	} {
+		err := tc.call()
+		if !errors.Is(err, fs.ErrPermission) {
+			t.Errorf("%s() = %v, want fs.ErrPermission", tc.form, err)
+		}
+		if name, ok := FailedName(err); !ok || name != tc.name {
+			t.Errorf("%s: FailedName = (%q, %v), want (%q, true)", tc.form, name, ok, tc.name)
+		}
+		if pe, ok := errors.AsType[*fs.PathError](err); ok && pe.Path != tc.name {
+			t.Errorf("%s: the cause names %q, want only %q", tc.form, pe.Path, tc.name)
+		}
 	}
 }

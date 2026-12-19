@@ -29,7 +29,7 @@ type leafParent struct{ r *os.Root }
 
 // openLeafParentInRoot opens the parent of clean inside root, its ancestors
 // resolving through root, in-root links included, and returns clean's final
-// element.
+// element. clean must not leave root (validateRootDirName), as on Linux.
 func openLeafParentInRoot(root *os.Root, clean string) (leafParent, string, error) {
 	dir, base := filepath.Dir(clean), filepath.Base(clean)
 	open := "."
@@ -72,22 +72,17 @@ func (p leafParent) open(base, _ string, flag int) (*os.File, error) {
 	return p.r.OpenFile(base, flag|syscall.O_NONBLOCK, 0)
 }
 
-// openSyncDir opens the directory at base for a flush through pinChildInRoot,
-// which refuses a symlink at base, confirms the opened directory is the one it
-// inspected, and reads the entry again afterwards, so a link left in base's
-// former place is refused rather than followed (docs/durability.md).
+// openSyncDir opens the directory at base for a flush with one open through
+// the parent, which follows a link at base inside the parent only: the
+// caller's identity compare refuses another directory, and its look after the
+// open (followsLinks) a link left at the name.
 func (p leafParent) openSyncDir(base, _ string) (*os.File, error) {
-	if base == "." {
-		return openDirInRoot(p.r, ".")
-	}
-	leaf, err := pinChildInRoot(p.r, base)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = leaf.Close() }()
-	d, err := openDirInRoot(leaf, ".")
-	return d, ReduceOSError(err)
+	return openDirInRoot(p.r, base)
 }
+
+// followsLinks is true here: an open through os.Root follows a link at the
+// name.
+func (leafParent) followsLinks() bool { return true }
 
 // openChildDirNoFollow opens nothing here, so pinChildInRoot keeps its own
 // Lstat-and-confirm check: no open of one component's name can refuse a

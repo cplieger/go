@@ -4,13 +4,13 @@
 
 filesafe writes files from Go so that a crash or a power loss leaves the complete old content or the complete new content, never a partial file.
 
-It replaces the temp file, fsync and rename sequence you would otherwise write around `os.WriteFile`. It runs on Linux, containers included, and on Windows, with the limits listed under [Windows](#windows). It uses only the standard library at run time and is licensed under Apache-2.0. macOS and BSD may work but are untested.
+It replaces the temp file, fsync and rename sequence you would otherwise write around `os.WriteFile`. It runs on Linux, containers included, and on Windows, with the limits listed under [Windows](#windows). It uses only the standard library at run time and is licensed under Apache-2.0. CI also runs its tests on macOS; the BSDs build but are untested.
 
 ## Why use it
 
 filesafe is built for Go services that keep state, configuration or credentials on disk and must not lose them to a crash.
 
-- Every write syncs the file and the directory it publishes into, and `Result.Durable` reports whether every sync succeeded: a nil error with `Durable` false means the data is published but may not survive a power loss.
+- Every write syncs the file and, on Unix, the directory it publishes into, and `Result.Durable` reports whether every sync succeeded: a nil error with `Durable` false means the data is published but may not survive a power loss.
 - A nil error means the new data is at its name in the directory the write opened at its start, which is the path unless a directory on it moved during the call. An error before the rename means this write did not publish. An error from the rename itself leaves publication unknown, so a caller that must know reads the path back. A failure inside the write is a `*WriteError` naming the step, a cancelled copy and an over-cap streamed chunk included. A bad argument, a symlink at the target or over-cap data handed to `WriteFile` refuses before the temp file exists, as a `*NameError` or a plain error matching its sentinel. Two failures after staging carry no `*WriteError` either, a `PendingFile.Commit` whose context is already done and a file staged through the pending file's own descriptor that the `WithMaxBytes` check finds over cap.
 - `WithMode` stages a key owner-only where the filesystem allows, drops the access-control entries it inherited, and reports who else can reach the published file, by mode bits and by POSIX.1e or NFSv4 access-control list, as a `*Reach` it also logs as a warning. It is not available on Windows.
 - Every check refuses only a wrong file, such as a symlink or another user's folder, and reports who else can reach the right one as a `*Reach`. Who may reach a key or a data folder is the operator's call.

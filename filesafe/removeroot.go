@@ -10,35 +10,14 @@ import (
 	"syscall"
 )
 
-// OpenParentInRoot opens the parent directory of name as its own *os.Root,
-// pinned to the directory that was inspected, and returns that root
-// together with name's final element.
-//
-// *os.Root confines a path but does not pin it: it FOLLOWS an in-root
-// symlink component, so a multi-component name that is stat-ed and then
-// operated on can address two different files if an ancestor directory is
-// swapped for a symlink in between. The descent here closes that window:
-// each component is Lstat-ed (a symlink is refused, not followed), required
-// to be a real directory, opened as its own root, and confirmed with
-// os.SameFile against what was inspected. Naming only the returned base
-// through the returned root then removes every ancestor from the
-// operation's path.
-//
-// Reach for it whenever two operations on one path must address the same
-// file and the tree is one other writers can modify. A single operation
-// through the caller's own root needs none of this.
-//
-// The returned root is ALWAYS a fresh handle the caller must close, even
-// for a name directly under root, so the close never risks closing the
-// caller's root. The caller owns root; OpenParentInRoot does not close it.
-//
-// A vanished component matches fs.ErrNotExist and a denied one
-// fs.ErrPermission. A component that is a symlink matches ErrSymlinkTarget,
-// one that is any other non-directory matches ErrNotDirectory, and one that
-// changed while it was being opened matches ErrRaced, the one refusal a
-// retry can cure; FailedName gives the component. An empty name is
-// ErrEmptyPath; an absolute or NUL-holding name, ".", ".." and a nil root
-// are ErrUnsafePath.
+// OpenParentInRoot opens the parent directory of name as its own *os.Root and
+// returns it with name's final element. Each component is Lstat-ed, refused as
+// a symlink (ErrSymlinkTarget) or another non-directory (ErrNotDirectory),
+// opened and confirmed to be the directory inspected (ErrRaced otherwise), so
+// two operations on the base through it address one file whatever an ancestor
+// does (docs/confinement.md). The root is always a fresh handle the caller
+// closes; FailedName gives a refused component. An empty name is ErrEmptyPath;
+// an absolute or NUL-holding name, ".", ".." and a nil root ErrUnsafePath.
 func OpenParentInRoot(root *os.Root, name string) (*os.Root, string, error) {
 	if root == nil {
 		return nil, "", fmt.Errorf("%w: nil root", ErrUnsafePath)
@@ -54,23 +33,13 @@ func OpenParentInRoot(root *os.Root, name string) (*os.Root, string, error) {
 	return parent, filepath.Base(clean), nil
 }
 
-// RemoveFileInRoot removes the regular file at name inside root, unlinking
-// it through a parent directory pinned by OpenParentInRoot so no ancestor
-// component can redirect the removal at another file. It is the removal
-// counterpart to WriteFileInRoot.
-//
-// Only a regular file is removed. A directory, symlink, device node, socket
-// or named pipe wearing the name is refused with ErrNotRegular and left as
-// found — the same rule ReadBoundedInRoot applies to what it reads. The
-// refusal is a check before the unlink, and os.Root has no unlink that
-// refuses a directory, so an empty directory a racing writer swaps in after
-// the check can be removed.
-// Removing a symlink itself, or an empty directory, is not this function's
-// job; use the pinned root from OpenParentInRoot for that.
-//
-// A missing file is reported (matching fs.ErrNotExist) rather than
-// swallowed. The caller owns root; RemoveFileInRoot does not close it. The
-// parent's refusals are OpenParentInRoot's.
+// RemoveFileInRoot removes the regular file at name inside root through the
+// parent OpenParentInRoot pins, so no ancestor can redirect the removal. A
+// directory, symlink, device node, socket or FIFO at the name is refused with
+// ErrNotRegular and left as found; the check comes before the unlink, so an
+// empty directory a writer of that parent swaps in after it can be removed
+// (docs/confinement.md). A missing file matches fs.ErrNotExist. The caller
+// owns root; the parent's refusals are OpenParentInRoot's.
 func RemoveFileInRoot(root *os.Root, name string) error {
 	parent, base, err := OpenParentInRoot(root, name)
 	if err != nil {

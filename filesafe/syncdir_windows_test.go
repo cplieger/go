@@ -57,15 +57,15 @@ func TestSyncDir_WindowsNoSyncButSameRefusals(t *testing.T) {
 		}
 	})
 
-	t.Run("an escaping name is refused by the root", func(t *testing.T) {
+	t.Run("an escaping name is refused", func(t *testing.T) {
 		root, err := os.OpenRoot(t.TempDir())
 		if err != nil {
 			t.Fatalf("OpenRoot = %v", err)
 		}
 		defer root.Close()
 		res, err := SyncDirInRoot(root, "../outside")
-		if err == nil {
-			t.Fatalf("SyncDirInRoot(../outside) = nil, want the root's escape refusal")
+		if !errors.Is(err, ErrUnsafePath) {
+			t.Fatalf("SyncDirInRoot(../outside) = %v, want ErrUnsafePath", err)
 		}
 		if res.Durable {
 			t.Errorf("SyncDirInRoot(../outside).Durable = true, want false")

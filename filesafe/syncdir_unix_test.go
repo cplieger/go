@@ -215,8 +215,12 @@ func TestSyncDir_NameRepointedWhileOpeningIsRefused(t *testing.T) {
 		if !errors.Is(err, ErrRaced) {
 			t.Errorf("SyncDir(name repointed while opening) = %v, want ErrRaced too", err)
 		}
-		if _, ok := errors.AsType[syscall.Errno](err); !ok {
-			t.Errorf("SyncDir(name repointed while opening) = %v, lost the open's own errno", err)
+		// Only on Linux is the leaf open the kernel's own no-follow open, so
+		// only there is there a failed syscall to keep an errno from.
+		if runtime.GOOS == "linux" {
+			if _, ok := errors.AsType[syscall.Errno](err); !ok {
+				t.Errorf("SyncDir(name repointed while opening) = %v, lost the open's own errno", err)
+			}
 		}
 		if len(synced()) != 0 {
 			t.Error("the call flushed a directory although it refused the name")
@@ -297,8 +301,10 @@ func TestSyncDir_NonDirectoryPlantedWhileOpeningIsRefused(t *testing.T) {
 		if !errors.Is(err, ErrRaced) {
 			t.Errorf("SyncDir(a file planted at the name) = %v, want ErrRaced too", err)
 		}
-		if _, ok := errors.AsType[syscall.Errno](err); !ok {
-			t.Errorf("SyncDir(a file planted at the name) = %v, lost the open's own errno", err)
+		if runtime.GOOS == "linux" {
+			if _, ok := errors.AsType[syscall.Errno](err); !ok {
+				t.Errorf("SyncDir(a file planted at the name) = %v, lost the open's own errno", err)
+			}
 		}
 		if n := len(synced()); n != 0 {
 			t.Errorf("flushes = %d, want 0", n)
@@ -503,14 +509,17 @@ func TestSyncDir_RefusesBadPaths(t *testing.T) {
 		}
 		defer root.Close()
 
-		// validateRootName allows "..": the root itself refuses a name that
-		// leaves its tree, which is the confinement this package relies on.
-		res, err := SyncDirInRoot(root, "../escape")
-		if err == nil {
-			t.Fatalf("SyncDirInRoot(..) = nil, want the root's escape refusal")
+		// The leaf is opened on its parent's descriptor, which os.Root's own
+		// escape check never sees, so a name leaving the root is refused first.
+		synced := stubSyncDirFile(t, nil)
+		for _, name := range []string{"..", "a/../..", "../escape"} {
+			res, err := SyncDirInRoot(root, name)
+			if !errors.Is(err, ErrUnsafePath) || res.Durable {
+				t.Errorf("SyncDirInRoot(%q) = (%+v, %v), want ErrUnsafePath and no flush", name, res, err)
+			}
 		}
-		if res.Durable {
-			t.Errorf("SyncDirInRoot(..).Durable = true, want false")
+		if n := len(synced()); n != 0 {
+			t.Errorf("flushed %d directories, want none", n)
 		}
 	})
 

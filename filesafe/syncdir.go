@@ -54,7 +54,7 @@ func SyncDirInRoot(root *os.Root, name string, opts ...SyncDirOption) (SyncDirRe
 	if root == nil {
 		return SyncDirResult{}, fmt.Errorf("%w: nil root", ErrUnsafePath)
 	}
-	clean, err := validateRootName(name)
+	clean, err := validateRootDirName(name)
 	if err != nil {
 		return SyncDirResult{}, err
 	}

@@ -924,13 +924,23 @@ func TestOpenRefusal_UnreadableNameKeepsTheRefusalUnclassed(t *testing.T) {
 // that is also ErrRaced, the other structural errnos ErrRaced; an access
 // refusal is the file's own, returned as it stands.
 func TestOpenRefusal_ARefusalNoRegularFileGivesIsRaced(t *testing.T) {
-	escape := errors.New("path escapes from parent")
+	escapeRoot, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, escape := escapeRoot.OpenFile("..", os.O_RDONLY, 0)
+	_ = escapeRoot.Close()
+	if !rootOwnRefusal(escape) {
+		t.Fatalf("os.Root's refusal of \"..\" = %v, want an errno-free refusal", escape)
+	}
+	dragonfly := runtime.GOOS == "dragonfly"
 	for _, tc := range []struct {
 		name    string
 		err     error
 		symlink bool
 		raced   bool
 	}{
+		{"EINVAL, DragonFly's errno for a link", syscall.EINVAL, dragonfly, dragonfly},
 		{"a directory opened for writing", syscall.EISDIR, false, true},
 		{"a link through a non-directory", syscall.ENOTDIR, false, true},
 		{"a device with no driver", syscall.ENXIO, false, true},
@@ -1176,24 +1186,16 @@ func TestTryLease_AnAncestorRedirectedDuringTheCreateIsRacedAndMovesNoStep(t *te
 	}
 }
 
-// assertLockEntryOnly fails unless dir holds app.lock and no staging temp.
+// assertLockEntryOnly fails unless dir holds exactly one entry, the regular
+// app.lock the attempt published there.
 func assertLockEntryOnly(t *testing.T, dir string) {
 	t.Helper()
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	found := false
-	for _, e := range entries {
-		switch {
-		case e.Name() == "app.lock":
-			found = true
-		case IsPackageTemp(e.Name()):
-			t.Errorf("%s still holds the staging temp %s", dir, e.Name())
-		}
-	}
-	if !found {
-		t.Errorf("%s holds no app.lock, want the lock file the attempt published there", dir)
+	if len(entries) != 1 || entries[0].Name() != "app.lock" || !entries[0].Type().IsRegular() {
+		t.Errorf("%s holds %v, want exactly the regular app.lock the attempt published", dir, entries)
 	}
 }
 
@@ -1215,9 +1217,11 @@ func TestTryLease_AnAncestorRedirectedBeforeTheOpenIsRaced(t *testing.T) {
 	}
 	opened := watchOpens(t, filepath.Join(other, "app.lock"))
 	redirect := redirectOnce(t, parent, "other")
-	orig := leaseOpenHook
-	t.Cleanup(func() { leaseOpenHook = orig })
+	orig, origOpened := leaseOpenHook, leaseOpenedHook
+	t.Cleanup(func() { leaseOpenHook, leaseOpenedHook = orig, origOpened })
 	leaseOpenHook = func(string) { redirect() }
+	confirmed := false
+	leaseOpenedHook = func(string) { confirmed = true }
 
 	l, err := TryLease(filepath.Join(parent, "app.lock"))
 	if l != nil {
@@ -1228,6 +1232,9 @@ func TestTryLease_AnAncestorRedirectedBeforeTheOpenIsRaced(t *testing.T) {
 	}
 	if opened() {
 		t.Error("the lock file the redirect leads to was opened")
+	}
+	if !confirmed {
+		t.Error("the opened lock file failed the compare with the look: it was not the one in the opened directory")
 	}
 	leaseOpenHook = orig
 	theirs, err := TryLease(filepath.Join(other, "app.lock"))
