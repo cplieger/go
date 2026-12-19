@@ -53,7 +53,7 @@ func ensureDataDirInRoot(root *os.Root, clean string) (*Reach, error) {
 
 func dataDirInRoot(root *os.Root, clean string, create leafCreate) (*Reach, error) {
 	var reach *Reach
-	err := judgeRootedDir(root, clean, create, uidOf(os.Geteuid()), func(f *os.File, created bool) (err error) {
+	err := judgeRootedDir(root, clean, clean, create, uidOf(os.Geteuid()), func(f *os.File, created bool) (err error) {
 		reach, err = dataDirReach(f, clean, created)
 		return err
 	})

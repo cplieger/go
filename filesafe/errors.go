@@ -36,12 +36,14 @@ var (
 	ErrSymlinkTarget = errors.New("filesafe: target is a symlink")
 	// ErrRaced is returned when a name changed between a check and the open
 	// after it: by OpenRegularInRootNoFollow, the rooted directory forms,
-	// SyncDirInRoot, the lease functions and OpenParentInRoot (so
-	// RemoveFileInRoot). A lease also returns it when the name no longer
-	// reaches the file it locked, and instead of ErrLeaseHeld when the busy
-	// file is no longer the one at the name. A retry is the sane response,
-	// unlike ErrSymlinkTarget, a permanent verdict about what is at the name.
-	// Match with errors.Is.
+	// SyncDirInRoot, the lease functions, OpenParentInRoot (so
+	// RemoveFileInRoot), and a write or probe under WithMkdirMode or
+	// WithMkdirAll that found a level its own mkdir made gone, not a
+	// directory, or another directory at its open. A lease also returns it
+	// when the name no longer reaches the file it locked, and instead of
+	// ErrLeaseHeld when the busy file is no longer the one at the name. A
+	// retry is the sane response, unlike ErrSymlinkTarget, a permanent verdict
+	// about what is at the name. Match with errors.Is.
 	ErrRaced = errors.New("filesafe: path changed between the check and the open")
 	// ErrNotRegular is returned when a name resolves to something other than a
 	// regular file, which ReadBounded, ReadBoundedInRoot, the OpenRegular

@@ -53,60 +53,53 @@ func openParentRoot(ctx context.Context, path string, c *cfg) (root *os.Root, ba
 	}
 	dir := filepath.Dir(cleanPath)
 	if mode, enforce, create := c.parentDirs(); create {
-		failed, mkErr := mkdirAllAbs(dir, mode, enforce, c)
+		made, failed, mkErr := mkdirAllAbs(dir, mode, enforce, c)
 		if mkErr != nil {
 			return nil, "", false, &NameError{name: new(dir), Detail: "create parent directory", cause: holdCause(mkErr)}
 		}
-		dirSyncFailed = failed
+		root, dirSyncFailed = made, failed
 	}
-	root, err = os.OpenRoot(dirOpenName(dir))
-	if err != nil {
-		return nil, "", false, tempErr(PhaseTempCreate, cleanPath, err)
+	if root == nil {
+		if root, err = os.OpenRoot(dirOpenName(dir)); err != nil {
+			return nil, "", false, tempErr(PhaseTempCreate, cleanPath, err)
+		}
 	}
 	return root, filepath.Base(cleanPath), dirSyncFailed, nil
 }
 
 // mkdirAllAbs creates the directory dir and every missing ancestor at mode
-// (proved on each when enforce), inside an *os.Root opened on the deepest
-// existing ancestor, so a missing level a racing writer plants as an
-// escaping symlink is refused rather than followed. os.MkdirAll would not
-// say which levels are new, which the parent fsyncs need
-// (mkdirBelowExisting). Every level is a name this package derived, so every
-// failure's cause is reduced.
-func mkdirAllAbs(dir string, mode os.FileMode, enforce bool, c *cfg) (dirSyncFailed bool, err error) {
-	base, rel, err := deepestExistingDir(dir)
+// (proved on each when enforce) below the deepest existing ancestor, opened
+// once as a root, so a missing level a racing writer plants as an escaping
+// symlink is refused rather than followed, and returns dir opened as a root,
+// or nil when dir already existed (mkdirAllInRoot). dirSyncFailed is
+// mkdirBelow's durable, inverted. Every level is a name this package derived,
+// so every failure's cause is reduced.
+func mkdirAllAbs(dir string, mode os.FileMode, enforce bool, c *cfg) (made *os.Root, dirSyncFailed bool, err error) {
+	base, rel, err := deepestExistingDir(dir, os.Stat)
 	if err != nil {
-		return false, ReduceOSError(err)
+		return nil, false, ReduceOSError(err)
 	}
-	return mkdirBelowExisting(base, rel, mode, enforce, c)
-}
-
-// mkdirBelowExisting creates rel inside base, every level of which was
-// absent at the caller's stat, so a level that now exists is a racing
-// writer's and is synced into its parent too. dirSyncFailed is
-// mkdirAllInRoot's durable, inverted.
-func mkdirBelowExisting(base, rel string, mode os.FileMode, enforce bool, c *cfg) (dirSyncFailed bool, err error) {
 	if rel == "." {
-		return false, nil
+		return nil, false, nil
 	}
-	root, err := os.OpenRoot(dirOpenName(base))
+	cur, err := os.OpenRoot(dirOpenName(base))
 	if err != nil {
-		return false, ReduceOSError(err)
+		return nil, false, ReduceOSError(err)
 	}
-	defer root.Close()
-	durable, err := mkdirAllInRoot(root, base, rel, mode, enforce, true, c)
-	return !durable, err
+	made, durable, err := mkdirBelow(cur, base, rel, mode, enforce, c)
+	return made, !durable, err
 }
 
-// deepestExistingDir splits the absolute, cleaned dir into the deepest
-// ancestor that already exists and the relative remainder still to be
-// created (rel is "." when dir exists). A non-directory on the way up is
-// ENOTDIR, as os.MkdirAll gives. It is the absolute-path family's one
-// ambient resolution, read-only; everything after it runs through a root.
-func deepestExistingDir(dir string) (base, rel string, err error) {
+// deepestExistingDir splits the cleaned dir into the deepest ancestor that
+// stat finds and the relative remainder still to be created (rel is "." when
+// dir exists). A non-directory on the way up is ENOTDIR, as os.MkdirAll
+// gives. stat is os.Stat for an absolute dir, the family's one ambient
+// resolution, or a root's Stat for a name inside it, which ends at "."; it is
+// read-only, and everything after it runs through a root.
+func deepestExistingDir(dir string, stat func(string) (fs.FileInfo, error)) (base, rel string, err error) {
 	rel = "."
 	for cur := dir; ; {
-		fi, statErr := os.Stat(cur)
+		fi, statErr := stat(cur)
 		if statErr == nil {
 			if !fi.IsDir() {
 				return "", "", syscall.ENOTDIR
@@ -356,17 +349,16 @@ const (
 type PendingFile struct {
 	*os.File
 	cfg     *cfg
-	root    *os.Root
+	root    *os.Root // the final name's parent, which every step goes through
 	err     error
-	path    string // Result.Path value: root.Name() joined with the final name
-	name    string // final name, relative to root
-	dir     string // parent of name inside root, for the commit-side dir fsync
-	tmpName string // temp name, relative to root
+	path    string // Result.Path value: the caller's root's Name() joined with the final name
+	name    string // final name, relative to the caller's root
+	tmpName string // temp name, relative to the caller's root
 	staged  *Reach // the staging reach WithMode warned about
 	result  Result
 	limit   int64 // WithMaxBytes cap; <= 0 means uncapped
 	written int64 // bytes staged under the append-stream model; see BytesWritten
-	ownRoot bool  // NewPendingFile opened root and must close it at a terminal state
+	ownRoot bool  // this package opened root and must close it at a terminal state
 	// dirSyncFailed records that a directory this write CREATED could not be
 	// fsynced into its own parent, so Commit reports Durable=false even when
 	// the commit-side directory fsync succeeds. See mkdirAllInRoot.
@@ -375,8 +367,10 @@ type PendingFile struct {
 }
 
 // newPendingFromRoot creates the staged temp inside root via the engine
-// preamble and assembles the PendingFile. ownRoot records whether the
-// PendingFile must close root when it reaches a terminal state.
+// preamble and assembles the PendingFile, which keeps the preamble's handle
+// on the final name's parent. ownRoot records that the caller opened root for
+// this PendingFile, which is then root itself (the absolute-path family's
+// parent), so the PendingFile closes it when it reaches a terminal state.
 func newPendingFromRoot(ctx context.Context, root *os.Root, name string, ownRoot bool, c *cfg) (*PendingFile, error) {
 	st, err := openTempForRoot(ctx, root, name, c)
 	if err != nil {
@@ -386,14 +380,13 @@ func newPendingFromRoot(ctx context.Context, root *os.Root, name string, ownRoot
 	return &PendingFile{
 		File:          st.file,
 		cfg:           c,
-		root:          root,
+		root:          st.parent,
 		path:          st.dest,
 		name:          st.name,
-		dir:           st.dir,
 		tmpName:       st.tmpName,
 		staged:        st.staged,
 		limit:         c.maxBytes,
-		ownRoot:       ownRoot,
+		ownRoot:       st.ownParent || ownRoot,
 		dirSyncFailed: st.dirSyncFailed,
 	}, nil
 }
@@ -508,9 +501,9 @@ func (p *PendingFile) BytesWritten() int64 { return p.written }
 // symlink followed by ".." is named as written, not as resolved.
 func (p *PendingFile) Name() string { return filepath.Clean(p.File.Name()) }
 
-// closeOwnedRoot closes the parent-directory root when this PendingFile
-// opened it (NewPendingFile). Idempotent. A caller-provided root
-// (NewPendingFileInRoot) is never closed.
+// closeOwnedRoot closes the parent-directory root when this package opened
+// it (NewPendingFile, or a nested name's parent). Idempotent. A
+// caller-provided root (NewPendingFileInRoot) is never closed.
 func (p *PendingFile) closeOwnedRoot() {
 	if !p.ownRoot {
 		return
@@ -549,7 +542,7 @@ func (p *PendingFile) commit(ctx context.Context) (Result, error) {
 		return Result{}, fErr
 	}
 	committed = true
-	durable, cErr := commitTempInRoot(ctx, p.root, p.File, p.tmpName, p.name, p.dir, p.cfg)
+	durable, cErr := commitTempInRoot(ctx, p.root, p.File, p.tmpName, p.name, p.path, p.cfg)
 	// A PhaseRename error can come after the rename took effect, so a reach
 	// other than the staging one is warned either way, as writeAtomicInRoot does.
 	if !sameReach(reach, p.staged) {
@@ -584,7 +577,7 @@ func (p *PendingFile) Cleanup() error {
 	case pendingCommitted, pendingCleaned:
 		return nil
 	case pendingCleanupFailed:
-		if err := p.root.Remove(p.tmpName); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := p.root.Remove(filepath.Base(p.tmpName)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return derivedErr(p.path, cleanupDetail, err)
 		}
 		p.state = pendingCleaned
@@ -595,7 +588,7 @@ func (p *PendingFile) Cleanup() error {
 		p.cfg.logger.Debug("filesafe: pending file close during cleanup failed",
 			"path", p.tmpName, "reason", osreason.Reason(clErr))
 	}
-	if err := p.root.Remove(p.tmpName); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := p.root.Remove(filepath.Base(p.tmpName)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		p.state = pendingCleanupFailed
 		return derivedErr(p.path, cleanupDetail, err)
 	}

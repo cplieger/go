@@ -17,12 +17,13 @@ type dirPin struct {
 	fi os.FileInfo
 }
 
-func pinLeafParent(root *os.Root, clean string, readable bool) (*dirPin, error) {
+// pinLeafParent pins rel's resolved parent inside root; errors name clean.
+func pinLeafParent(root *os.Root, rel, clean string, readable bool) (*dirPin, error) {
 	open := openDirPathInRoot
 	if readable {
 		open = openDirInRoot
 	}
-	f, err := open(root, filepath.Dir(clean))
+	f, err := open(root, filepath.Dir(rel))
 	if err != nil {
 		return nil, leafPathErr(err, clean)
 	}
@@ -78,6 +79,15 @@ func (p *dirPin) mkdir(base, clean string) (bool, error) {
 }
 
 func (p *dirPin) sync() error { return syncDirFile(p.f) }
+
+// removeCreated removes base, the leaf this call created as want saw it,
+// through the pin (removeCreated), directory-only on the pin's own
+// descriptor. The compare's lookup opens one O_PATH descriptor, so at the
+// descriptor limit the leaf stays, and a retry finds it and reports its reach.
+func (p *dirPin) removeCreated(base, clean string, want os.FileInfo, refused error) error {
+	return removeCreated(func() (os.FileInfo, error) { return p.lstat(base, clean) },
+		func() error { return unlinkDirAt(p.f, base) }, want, refused)
+}
 
 // lstatLeafAt stats base inside dir without following a link, through an
 // O_PATH open with O_NOFOLLOW, which is the entry itself, a link included,

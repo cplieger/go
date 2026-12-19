@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"syscall"
@@ -54,20 +55,21 @@ const (
 func closeTempBeforeRename(*os.File, string) error { return nil }
 
 // commitTempInRoot replaces name with the synced, still-open temp through
-// root.Rename, retrying a busy refusal, then flushes the published file
-// through tmp and closes it. Windows has no directory fsync: on NTFS the
+// parent.Rename, parent being the directory both live in, retrying a busy
+// refusal, then flushes the published file through tmp and closes it.
+// tmpName and name are relative to the caller's root; dest names a failure. Windows has no directory fsync: on NTFS the
 // flush after a successful rename persists it ([MS-FSA] 2.1.5.7,
 // https://learn.microsoft.com/openspecs/windows_protocols/ms-fsa/). A failed
 // replace closes and removes the temp and returns a PhaseRename WriteError
 // with no flush, because neither thing a flush could mean there is worth
 // reporting (docs/durability.md).
-func commitTempInRoot(ctx context.Context, root *os.Root, tmp *os.File, tmpName, name, _ string, c *cfg) (durable bool, err error) {
-	if rnErr := renameWithRetry(ctx, root, tmpName, name); rnErr != nil {
+func commitTempInRoot(ctx context.Context, parent *os.Root, tmp *os.File, tmpName, name, dest string, c *cfg) (durable bool, err error) {
+	if rnErr := renameWithRetry(ctx, parent, tmpName, name); rnErr != nil {
 		if clErr := tmp.Close(); clErr != nil {
 			c.logger.Debug("filesafe: temp file close failed", "path", tmpName, "reason", osreason.Reason(clErr))
 		}
-		removeTempInRoot(root, tmpName, c.logger)
-		return false, tempErr(PhaseRename, destName(root, name), rnErr)
+		removeTempInRoot(parent, tmpName, c.logger)
+		return false, tempErr(PhaseRename, dest, rnErr)
 	}
 	durable = publishDurable(tmp, name, c)
 	if clErr := tmp.Close(); clErr != nil {
@@ -81,9 +83,9 @@ func commitTempInRoot(ctx context.Context, root *os.Root, tmp *os.File, tmpName,
 // renameRetryDelays between attempts, and wraps the last refusal in
 // ErrFileBusy once they run out or ctx ends, its cause reduced, since the
 // rename's *os.LinkError names the temp. Any other error returns at once.
-func renameWithRetry(ctx context.Context, root *os.Root, tmpName, name string) error {
+func renameWithRetry(ctx context.Context, parent *os.Root, tmpName, name string) error {
 	for attempt := 0; ; attempt++ {
-		err := rootRename(root, tmpName, name)
+		err := rootRename(parent, filepath.Base(tmpName), filepath.Base(name))
 		if err == nil || !replaceBusy(err) {
 			return err
 		}

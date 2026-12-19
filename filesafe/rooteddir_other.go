@@ -20,9 +20,10 @@ type dirPin struct {
 	owned  bool
 }
 
-func pinLeafParent(root *os.Root, clean string, readable bool) (*dirPin, error) {
+// pinLeafParent pins rel's resolved parent inside root; errors name clean.
+func pinLeafParent(root *os.Root, rel, clean string, readable bool) (*dirPin, error) {
 	p := &dirPin{root: root}
-	if dir := filepath.Dir(clean); dir != "." {
+	if dir := filepath.Dir(rel); dir != "." {
 		r, err := root.OpenRoot(childDirOpenName(dir))
 		if err != nil {
 			return nil, derivedErr(clean, "open the parent", err)
@@ -87,3 +88,11 @@ func (p *dirPin) mkdir(base, clean string) (bool, error) {
 }
 
 func (p *dirPin) sync() error { return syncDirFile(p.parent) }
+
+// removeCreated removes base, the leaf this call created as want saw it,
+// through the pin's root (removeCreated); os.Root's Remove there is not
+// directory-only (removeHold).
+func (p *dirPin) removeCreated(base, clean string, want os.FileInfo, refused error) error {
+	return removeCreated(func() (os.FileInfo, error) { return p.lstat(base, clean) },
+		func() error { return p.root.Remove(base) }, want, refused)
+}

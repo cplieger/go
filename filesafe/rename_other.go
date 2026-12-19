@@ -6,6 +6,7 @@ import (
 	"context"
 	"io/fs"
 	"os"
+	"path/filepath"
 
 	"github.com/cplieger/go/filesafe/internal/osreason"
 )
@@ -19,24 +20,26 @@ func closeTempBeforeRename(tmp *os.File, dest string) error {
 	return nil
 }
 
-// commitTempInRoot renames the synced, closed temp to name inside root, then
-// fsyncs dir. A failed rename removes the temp, then flushes dir, and returns
-// a PhaseRename WriteError. Once the rename succeeds the data is at name; a
+// commitTempInRoot renames the synced, closed temp to name inside parent,
+// the directory both live in, then fsyncs parent. tmpName and name are
+// relative to the caller's root and name the logs; dest names a failure. A
+// failed rename removes the temp, then flushes parent, and returns a
+// PhaseRename WriteError. Once the rename succeeds the data is at name; a
 // failed directory fsync is logged at Warn and gives durable=false with a nil
 // error. The rename's *os.LinkError names the temp, so its cause is reduced.
-func commitTempInRoot(_ context.Context, root *os.Root, _ *os.File, tmpName, name, dir string, c *cfg) (durable bool, err error) {
-	if rnErr := rootRename(root, tmpName, name); rnErr != nil {
+func commitTempInRoot(_ context.Context, parent *os.Root, _ *os.File, tmpName, name, dest string, c *cfg) (durable bool, err error) {
+	if rnErr := rootRename(parent, filepath.Base(tmpName), filepath.Base(name)); rnErr != nil {
 		// The rename can report an error after taking effect: an EIO once the
 		// new name is in place, or an NFS replay answering ENOENT after the
-		// temp is gone. Remove the temp before flushing dir, so no flush
+		// temp is gone. Remove the temp before flushing parent, so no flush
 		// persists an entry a crash would bring back.
-		removeTempInRoot(root, tmpName, c.logger)
-		if syncErr := fsyncRootDir(root, dir); syncErr != nil {
+		removeTempInRoot(parent, tmpName, c.logger)
+		if syncErr := fsyncRootDir(parent, "."); syncErr != nil {
 			c.logger.Debug("filesafe: directory fsync after a failed rename", "reason", osreason.Reason(syncErr))
 		}
-		return false, tempErr(PhaseRename, destName(root, name), rnErr)
+		return false, tempErr(PhaseRename, dest, rnErr)
 	}
-	if syncErr := fsyncRootDir(root, dir); syncErr != nil {
+	if syncErr := fsyncRootDir(parent, "."); syncErr != nil {
 		c.logger.Warn("filesafe: parent-directory fsync failed; write is not durable",
 			c.nameArgs("path", name, "reason", osreason.Reason(syncErr))...)
 		return false, nil

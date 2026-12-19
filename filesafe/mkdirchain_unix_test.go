@@ -22,8 +22,8 @@ import (
 // Serial (no t.Parallel): the fsyncRootDir seam is package state.
 func TestMkdirMode_FsyncsEveryCreatedDirectoryParent(t *testing.T) {
 	t.Run("WriteFile", func(t *testing.T) {
-		recorded := recordFsyncRootDir(t)
 		dir := t.TempDir()
+		recorded := recordFsyncRootDir(t, dir)
 		path := filepath.Join(dir, "a", "b", "c", "f.txt")
 		res, err := WriteFile(t.Context(), path, []byte("payload"), WithMkdirMode(0o755))
 		if err != nil {
@@ -33,16 +33,14 @@ func TestMkdirMode_FsyncsEveryCreatedDirectoryParent(t *testing.T) {
 			t.Errorf("Result.Durable = false, want true")
 		}
 		assertContent(t, path, "payload")
-		// The mkdir chain runs inside a root on the deepest EXISTING ancestor
-		// (dir), so its fsync targets are relative to that root: "." for a's
-		// parent, "a" for b's, "a/b" for c's. The commit-side fsync then runs
-		// inside a root on the file's own parent, where the target is ".".
-		assertFsynced(t, recorded(), []string{".", "a", "a/b", "."})
+		// Each created level's parent, outermost first, then the file's own
+		// parent for the commit.
+		assertFsynced(t, recorded(), []string{".", "a", "a/b", "a/b/c"})
 	})
 
 	t.Run("WriteFileInRoot", func(t *testing.T) {
-		recorded := recordFsyncRootDir(t)
 		root, dir := openTestRoot(t)
+		recorded := recordFsyncRootDir(t, dir)
 		res, err := WriteFileInRoot(t.Context(), root, "a/b/c/f.txt", []byte("payload"), WithMkdirMode(0o755))
 		if err != nil {
 			t.Fatalf("WriteFileInRoot() = %v", err)
@@ -51,14 +49,12 @@ func TestMkdirMode_FsyncsEveryCreatedDirectoryParent(t *testing.T) {
 			t.Errorf("Result.Durable = false, want true")
 		}
 		assertContent(t, filepath.Join(dir, "a", "b", "c", "f.txt"), "payload")
-		// One root for the whole write, so every target is root-relative and the
-		// commit-side fsync of the file's parent is the last one.
 		assertFsynced(t, recorded(), []string{".", "a", "a/b", "a/b/c"})
 	})
 
 	t.Run("NewPendingFile", func(t *testing.T) {
-		recorded := recordFsyncRootDir(t)
 		dir := t.TempDir()
+		recorded := recordFsyncRootDir(t, dir)
 		path := filepath.Join(dir, "a", "b", "f.txt")
 		pf, err := NewPendingFile(t.Context(), path, WithMkdirMode(0o755))
 		if err != nil {
@@ -74,15 +70,15 @@ func TestMkdirMode_FsyncsEveryCreatedDirectoryParent(t *testing.T) {
 		if !res.Durable {
 			t.Errorf("Result.Durable = false, want true")
 		}
-		assertFsynced(t, recorded(), []string{".", "a", "."})
+		assertFsynced(t, recorded(), []string{".", "a", "a/b"})
 	})
 
 	// A write into a directory that already exists creates nothing, so the only
 	// fsync is the commit-side one. This is the control: it proves the extra
 	// syncs above come from the creation and are not unconditional.
 	t.Run("existing_parent_syncs_once", func(t *testing.T) {
-		recorded := recordFsyncRootDir(t)
-		root, _ := openTestRoot(t)
+		root, dir := openTestRoot(t)
+		recorded := recordFsyncRootDir(t, dir)
 		if err := root.Mkdir("a", 0o755); err != nil {
 			t.Fatalf("Mkdir() = %v", err)
 		}
@@ -227,7 +223,10 @@ func TestMkdirAllInRoot_NonDirectoryInChain(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "a"), []byte("i am a file"), 0o600); err != nil {
 		t.Fatalf("WriteFile() = %v", err)
 	}
-	durable, err := mkdirAllInRoot(root, "", filepath.Join("a", "b"), 0o755, true, false, buildWriteCfg(nil))
+	made, durable, err := mkdirAllInRoot(root, "", filepath.Join("a", "b"), 0o755, true, buildWriteCfg(nil))
+	if made != nil {
+		made.Close()
+	}
 	if err == nil {
 		t.Fatal("mkdirAllInRoot(file in the chain) = nil, want an error")
 	}
@@ -250,7 +249,7 @@ func TestMkdirAllInRoot_RefusesAnEscapingSymlinkInTheChain(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(dir, "a")); err != nil {
 		t.Skipf("symlink unsupported: %v", err)
 	}
-	if _, err := mkdirAllInRoot(root, "", filepath.Join("a", "b"), 0o755, true, false, buildWriteCfg(nil)); err == nil {
+	if _, _, err := mkdirAllInRoot(root, "", filepath.Join("a", "b"), 0o755, true, buildWriteCfg(nil)); err == nil {
 		t.Fatal("mkdirAllInRoot(through an escaping symlink) = nil, want a refusal")
 	}
 	if _, statErr := os.Stat(filepath.Join(outside, "b")); statErr == nil {
@@ -296,7 +295,7 @@ func TestDeepestExistingDir(t *testing.T) {
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			gotBase, gotRel, err := deepestExistingDir(tc.dir)
+			gotBase, gotRel, err := deepestExistingDir(tc.dir, os.Stat)
 			if err != nil {
 				t.Fatalf("deepestExistingDir(%q) = error %v", tc.dir, err)
 			}
@@ -313,7 +312,7 @@ func TestDeepestExistingDir(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(d, "f"), nil, 0o600); err != nil {
 			t.Fatalf("WriteFile() = %v", err)
 		}
-		_, _, err := deepestExistingDir(filepath.Join(d, "f", "g"))
+		_, _, err := deepestExistingDir(filepath.Join(d, "f", "g"), os.Stat)
 		if !errors.Is(err, syscall.ENOTDIR) {
 			t.Errorf("deepestExistingDir(under a file) = %v, want errors.Is syscall.ENOTDIR", err)
 		}

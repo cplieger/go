@@ -6,6 +6,10 @@ This page explains how filesafe keeps reads, writes and removals inside a direct
 
 Every write runs through an `*os.Root`. The `*InRoot` functions use the root you pass, and the absolute-path functions open the target's parent directory as a root and write through it. A symlink or `..` component in a name passed to an `*InRoot` function cannot reach outside the root's tree.
 
+A write resolves the target's parent directory once, at its start, and runs every later step through that one handle: the check of the target, the temp file's create, the rename, the directory sync and the removal of a temp it gives up on. A `PendingFile` keeps the same handle until `Commit` or `Cleanup`, and a probe does the same in the directory it tests. So a writer that renames or swaps an ancestor directory while the write runs cannot move any of those steps to another directory. The write finishes in the directory it started in, as if the ancestor had been renamed right after it.
+
+Under `WithMkdirMode` or `WithMkdirAll` the write looks up the deepest directory that already exists, opens it once, and creates each missing level through the handle on that level's parent. It then opens the new level and compares it with the directory its own `mkdir` made, so a level replaced in between is `ErrRaced`. A level whose mode or open is refused is removed again through the same parent handle, and only while it is still that directory. That removal needs no new file descriptor, so it also runs when the process has none left. Only a writer of that same parent can still swap the level in the instant between the compare and the removal, and on Linux the removal is directory-only.
+
 `ReadBoundedInRoot` is the read-side counterpart. It reads only a regular file, and its open does not block. A FIFO planted in the tree is refused with `ErrNotRegular` instead of stalling the caller. You keep ownership of the root and close it yourself.
 
 ## The path check is not containment
@@ -51,6 +55,8 @@ Confinement still holds and nothing outside the root is reachable, but the opera
 The returned root is always a fresh handle you close. For a name directly under the root, it is a second handle on the root's own directory. So the close is unconditional and never closes your root. A vanished component matches `fs.ErrNotExist`, which is the harmless case of a racing deletion. A refused component does not.
 
 `RemoveFileInRoot(root, name)` applies that descent to an unlink. It removes only a regular file. A directory, symlink, device node, socket or FIFO at the name is refused with `ErrNotRegular` and left as found. A missing file is reported as `fs.ErrNotExist` rather than swallowed, because whether an already-gone name counts as success is the caller's call.
+
+POSIX has no unlink that applies only to the object a check saw, so one window stays: between the final `Lstat` and the unlink, a writer of the pinned parent itself can replace the entry at the base name. That writer could remove the entry on its own, so the window gives it nothing it lacked. `CleanupStaleTempsInRoot` has the same window for each temp it removes.
 
 `AcquireLeaseInRoot` and its three siblings take a lease through a root you opened. The lock file they create and lock belongs to the parent directory the attempt resolves once and pins, whatever an ancestor symlink does afterwards. Its own name is opened with `openat(2)` and `O_NOFOLLOW`, so the kernel refuses a symlink there. For a guarantee that spans a read and a later write, pin the data file's parent with `OpenParentInRoot` and run the lease, the check, the read and the write on base names through it. [Leases](leases.md) has that sequence and the platforms these four forms refuse.
 

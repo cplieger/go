@@ -645,7 +645,8 @@ func TestNotDirectoryError_CarriesTheModeEachProducerRead(t *testing.T) {
 	}
 	context := map[string]string{
 		// The open's own ENOTDIR, whose text repeats the verdict's.
-		"EnsurePrivateDir":                    ": " + syscall.ENOTDIR.Error(),
+		// EnsurePrivateDir judges through its parent's handle, as
+		// EnsurePrivateDirInRoot does, so it opens nothing at a file.
 		"CheckPrivateDir":                     ": " + syscall.ENOTDIR.Error(),
 		"RemoveFileInRoot of a name under it": ": a path component of the name",
 	}

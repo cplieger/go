@@ -79,15 +79,16 @@ func randomTempName() string {
 	return tempPrefix + strconv.FormatUint(binary.LittleEndian.Uint64(b[:]), 10) + tempSuffix
 }
 
-// createTempInRoot creates an exclusive temp in dir (relative to root),
-// retrying a name collision as os.CreateTemp does; a failure, an escaping dir
-// included, is tempErr's PhaseTempCreate WriteError naming dest. Under
-// WithMode the temp is created 0o600, its owner checked and owner-only access
-// attempted before any data goes in (enforcePrivateTemp); staged is its reach
-// then. Under WithDataMode it is created and chmod'ed at the mode, unproved;
-// without either, 0o666 like os.Create. A staging failure removes the temp;
-// leaked is its name when that removal failed.
-func createTempInRoot(root *os.Root, dir, dest string, c *cfg) (f *os.File, name string, staged *Reach, leaked string, err error) {
+// createTempInRoot creates an exclusive temp inside parent, the staging
+// directory dir names relative to the caller's root, retrying a name
+// collision as os.CreateTemp does; a failure is tempErr's PhaseTempCreate
+// WriteError naming dest. name is the temp's name relative to the caller's
+// root. Under WithMode the temp is created 0o600, its owner checked and
+// owner-only access attempted before any data goes in (enforcePrivateTemp);
+// staged is its reach then. Under WithDataMode it is created and chmod'ed at
+// the mode, unproved; without either, 0o666 like os.Create. A staging failure
+// removes the temp; leaked is its name when that removal failed.
+func createTempInRoot(parent *os.Root, dir, dest string, c *cfg) (f *os.File, name string, staged *Reach, leaked string, err error) {
 	perm := os.FileMode(0o666)
 	switch {
 	case c.dataMode:
@@ -96,13 +97,14 @@ func createTempInRoot(root *os.Root, dir, dest string, c *cfg) (f *os.File, name
 		perm = 0o600
 	}
 	for try := 0; ; try++ {
-		name = filepath.Join(dir, randomTempName())
-		f, err = root.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, perm)
+		base := randomTempName()
+		name = filepath.Join(dir, base)
+		f, err = parent.OpenFile(base, os.O_RDWR|os.O_CREATE|os.O_EXCL, perm)
 		if err == nil {
 			staged, err = stageTempMode(f, dest, c)
 			if err != nil {
 				f.Close()
-				if rmErr := root.Remove(name); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
+				if rmErr := parent.Remove(base); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
 					c.logger.Debug("filesafe: temp file cleanup failed", "path", name, "reason", osreason.Reason(rmErr))
 					leaked = name
 				}
@@ -160,13 +162,15 @@ func setMode(f *os.File, mode os.FileMode, name string) (stored bool, err error)
 	return true, nil
 }
 
-// checkWriteTargetInRoot refuses a target an atomic write must not replace:
-// a symlink (ErrSymlinkTarget, the rename would replace the link), anything
+// checkWriteTargetInRoot refuses a target an atomic write must not replace,
+// looking it up inside parent, the directory the rename goes through: a
+// symlink (ErrSymlinkTarget, the rename would replace the link), anything
 // else not regular (ErrNotRegular, since rename(2) replaces a FIFO, socket or
 // device node), and a target refuseReadOnlyTarget refuses. A missing target
 // is fine. It is a check-then-act: rename(2) has no "only if regular" mode.
-func checkWriteTargetInRoot(root *os.Root, name string) error {
-	fi, err := root.Lstat(name)
+// name, relative to the caller's root, names a refusal.
+func checkWriteTargetInRoot(parent *os.Root, name string) error {
+	fi, err := parent.Lstat(filepath.Base(name))
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
@@ -190,7 +194,8 @@ func checkWriteTargetInRoot(root *os.Root, name string) error {
 var rootRename = (*os.Root).Rename
 
 // fsyncRootDir fsyncs a directory inside root so a prior rename survives a
-// crash. It is a package var so tests can inject a failure.
+// crash; the write's own calls pass the staging directory's root and ".". It
+// is a package var so tests can inject a failure.
 var fsyncRootDir = func(root *os.Root, dir string) error {
 	d, err := openDirInRoot(root, dir)
 	if err != nil {
@@ -201,143 +206,176 @@ var fsyncRootDir = func(root *os.Root, dir string) error {
 }
 
 // mkdirAllInRoot creates dir and every missing ancestor inside root at mode,
-// enforcing the mode on each it creates when enforce, and fsyncing its parent
-// (syncCreatedDirParent), which os.Root.MkdirAll would not: an entry never
-// fsynced into its parent can vanish in a crash. Pre-existing directories are
-// left as found, their parents synced too when syncExisting; durable is false
-// when such a sync failed. A level whose mode is refused is named base joined
-// with it: "" inside the caller's root, keeping it root-relative, or an
-// absolute path's existing ancestor, keeping it a prefix of that path.
-func mkdirAllInRoot(root *os.Root, base, dir string, mode os.FileMode, enforce, syncExisting bool, c *cfg) (durable bool, err error) {
-	if dir == "." {
-		return true, nil
+// proving the mode on each level it creates when enforce, and returns dir
+// opened as its own root, which the caller closes, or nil when dir already
+// existed. The deepest existing level is opened once by name, in-root links
+// resolving as root resolves them (deepestExistingDir), and every missing
+// level below it is made through its parent's handle (mkdirBelow). A level
+// whose mode is refused is named base joined with it: "" inside the caller's
+// root, keeping it root-relative, or an absolute path's existing ancestor,
+// keeping it a prefix of that path.
+func mkdirAllInRoot(root *os.Root, base, dir string, mode os.FileMode, enforce bool, c *cfg) (made *os.Root, durable bool, err error) {
+	found, rel, err := deepestExistingDir(dir, root.Stat)
+	if err != nil {
+		return nil, false, ReduceOSError(err)
 	}
+	if rel == "." {
+		return nil, true, nil
+	}
+	cur, err := root.OpenRoot(childDirOpenName(found))
+	if err != nil {
+		return nil, false, ReduceOSError(err)
+	}
+	return mkdirBelow(cur, filepath.Join(base, found), rel, mode, enforce, c)
+}
+
+// mkdirBelow makes each level of rel inside cur, the opened deepest existing
+// level named name, through the handle on that level's parent, and returns the
+// last level opened as a root; it closes cur and every level it passes. Every
+// level was absent at the scan, so each is fsynced into its parent, one a
+// racing writer made since included, which os.Root.MkdirAll would not do: an
+// entry never fsynced into its parent can vanish in a crash. durable is false
+// when such a sync failed.
+func mkdirBelow(cur *os.Root, name, rel string, mode os.FileMode, enforce bool, c *cfg) (made *os.Root, durable bool, err error) {
 	durable = true
-	prefix := ""
-	for component := range strings.SplitSeq(dir, string(filepath.Separator)) {
-		prefix = filepath.Join(prefix, component)
-		created, levelErr := mkdirLevelInRoot(root, base, prefix, mode, enforce)
+	for component := range strings.SplitSeq(rel, string(filepath.Separator)) {
+		name = filepath.Join(name, component)
+		next, levelErr := mkdirLevel(cur, component, name, mode, enforce)
 		if levelErr != nil {
-			return false, levelErr
+			cur.Close()
+			return nil, false, levelErr
 		}
-		if !created && !syncExisting {
-			continue
-		}
-		if syncErr := syncCreatedDirParent(root, filepath.Dir(prefix)); syncErr != nil {
+		if syncErr := syncCreatedDirParent(cur, "."); syncErr != nil {
 			c.logger.Warn("filesafe: fsync of a created directory's parent failed; write is not durable",
-				c.nameArgs("dir", prefix, "reason", osreason.Reason(syncErr))...)
+				c.nameArgs("dir", name, "reason", osreason.Reason(syncErr))...)
 			durable = false
 		}
+		cur.Close()
+		cur = next
 	}
-	return durable, nil
+	return cur, durable, nil
 }
 
-// mkdirLevelInRoot creates one level of the chain inside root and reports
-// whether THIS call created it, which licenses the mode enforcement (when
-// enforce) and the parent fsync. A level that already exists as a directory
-// is left untouched. prefix is a level this package derived from the
-// caller's name, so every failure's cause is reduced.
-func mkdirLevelInRoot(root *os.Root, base, prefix string, mode os.FileMode, enforce bool) (created bool, err error) {
-	mkErr := ReduceOSError(root.Mkdir(prefix, mode))
+// Test hooks: levelMadeHook runs in mkdirLevel between the Mkdir and the
+// level's Lstat, levelCreatedHook between that Lstat and the level's open,
+// and removeCreatedHook in removeCreated between the entry's match and its
+// removal.
+var levelMadeHook, levelCreatedHook, removeCreatedHook func()
+
+// openLevel opens a level mkdirLevel made as its own root. It is a package
+// var so a test can fail the open as a process at its descriptor limit does.
+var openLevel = func(parent *os.Root, base string) (*os.Root, error) {
+	return parent.OpenRoot(childDirOpenName(base))
+}
+
+// mkdirLevel makes base inside parent at mode and returns it opened as its
+// own root. A level a racing writer made first is opened as found. The level
+// this call made is identified by an Lstat through parent right after the
+// Mkdir: a non-directory there, or an open that finds another object, is
+// ErrRaced and changes nothing, and a level whose open or mode proof failed is
+// removed again through parent (removeCreated), with no new descriptor.
+// name is the level's name for errors; every cause is reduced, since this
+// package derived it.
+func mkdirLevel(parent *os.Root, base, name string, mode os.FileMode, enforce bool) (*os.Root, error) {
+	hold, err := holdForRemove(parent)
+	if err != nil {
+		return nil, ReduceOSError(err)
+	}
+	defer hold.close()
+	if err := parent.Mkdir(base, mode); err != nil {
+		if !errors.Is(err, fs.ErrExist) {
+			return nil, ReduceOSError(err)
+		}
+		next, err := parent.OpenRoot(childDirOpenName(base))
+		if err != nil {
+			return nil, ReduceOSError(err)
+		}
+		return next, nil
+	}
+	if levelMadeHook != nil {
+		levelMadeHook()
+	}
+	made, err := parent.Lstat(base)
 	switch {
-	case mkErr == nil:
-		if !enforce {
-			return true, nil
-		}
-		if enfErr := enforceDirMode(root, prefix, filepath.Join(base, prefix), mode); enfErr != nil {
-			return false, enfErr
-		}
-		return true, nil
-	case errors.Is(mkErr, fs.ErrExist):
-		fi, statErr := root.Stat(prefix)
-		if statErr != nil {
-			return false, mkErr
-		}
-		if !fi.IsDir() {
-			return false, syscall.ENOTDIR
-		}
-		return false, nil
-	default:
-		return false, mkErr
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, levelRaced(name, ReduceOSError(err))
+	case err != nil:
+		return nil, ReduceOSError(err)
+	case !made.IsDir():
+		return nil, levelRaced(name, nil)
 	}
+	if levelCreatedHook != nil {
+		levelCreatedHook()
+	}
+	rollback := func(refused error) error {
+		return removeCreated(func() (os.FileInfo, error) { return parent.Lstat(base) },
+			func() error { return hold.removeDir(parent, base) }, made, refused)
+	}
+	next, err := openLevel(parent, base)
+	if err != nil {
+		return nil, rollback(ReduceOSError(err))
+	}
+	if err := proveLevel(next, made, name, mode, enforce); err != nil {
+		next.Close()
+		if errors.Is(err, ErrRaced) {
+			return nil, err
+		}
+		return nil, rollback(err)
+	}
+	return next, nil
 }
 
-// Test hooks: levelCreatedHook runs in enforceDirMode between the created
-// level's Lstat and its open, removeCreatedHook in removeCreatedDir between
-// the entry's match and its removal.
-var levelCreatedHook, removeCreatedHook func()
+// proveLevel compares the opened level with the object its create made, then,
+// when enforce, proves the filesystem stored mode on it.
+func proveLevel(level *os.Root, made os.FileInfo, name string, mode os.FileMode, enforce bool) error {
+	now, err := level.Stat(".")
+	switch {
+	case err != nil:
+		return ReduceOSError(err)
+	case !os.SameFile(made, now):
+		return levelRaced(name, nil)
+	case !enforce:
+		return nil
+	}
+	d, err := openDirInRoot(level, ".")
+	if err != nil {
+		return ReduceOSError(err)
+	}
+	defer d.Close()
+	_, err = enforceMode(d, mode, name)
+	return err
+}
 
-// removeCreatedDir removes the directory this call created at name inside
-// root, as want saw it, after its open, mode or verdict was refused: left in
-// place it would pass the next call as pre-existing. Through name's parent
-// opened as its own root, it removes only a directory that is want, compared
-// by device and inode, and as a directory only where the platform allows it
-// (removeDirAt). An entry a racing writer put in its place before the compare
-// stays, and one it filled fails the removal; that failure's reduced cause
-// joins refused.
-func removeCreatedDir(root *os.Root, name string, want os.FileInfo, refused error) error {
-	if !want.IsDir() {
-		return refused
-	}
-	parent, base := root, filepath.Base(name)
-	if dir := filepath.Dir(name); dir != "." {
-		var err error
-		if parent, err = root.OpenRoot(childDirOpenName(dir)); err != nil {
-			return refused
-		}
-		defer parent.Close()
-	}
-	if now, err := parent.Lstat(base); err != nil || !os.SameFile(want, now) {
+// removeCreated removes the directory this call created, as want saw it,
+// after its open, mode or verdict was refused: left in place it would pass
+// the next call as pre-existing. lookup reads the entry now through the
+// handle on its parent the create used, and remove removes it through that
+// handle, so a writer of an ancestor cannot redirect either. Only a directory
+// that is want, compared by device and inode, is removed; an entry a writer
+// of that parent put in its place before the compare stays, and one it
+// filled fails the removal, whose reduced cause joins refused.
+func removeCreated(lookup func() (os.FileInfo, error), remove func() error, want os.FileInfo, refused error) error {
+	if now, err := lookup(); err != nil || !now.IsDir() || !os.SameFile(want, now) {
 		return refused
 	}
 	if removeCreatedHook != nil {
 		removeCreatedHook()
 	}
-	if rmErr := removeDirAt(parent, base); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
+	if rmErr := remove(); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
 		return errors.Join(refused, ReduceOSError(rmErr))
 	}
 	return refused
 }
 
-// enforceDirMode proves the filesystem stored mode on dir, a level this call
-// just created inside root, naming a refusal name. The level is identified by
-// an Lstat right after the Mkdir: an open that finds another object is
-// ErrRaced and changes nothing, and a level whose open or proof failed is
-// removed again (removeCreatedDir).
-func enforceDirMode(root *os.Root, dir, name string, mode os.FileMode) error {
-	made, err := root.Lstat(dir)
-	if err != nil {
-		return ReduceOSError(err)
-	}
-	if levelCreatedHook != nil {
-		levelCreatedHook()
-	}
-	d, err := openDirInRoot(root, dir)
-	if err != nil {
-		return removeCreatedDir(root, dir, made, ReduceOSError(err))
-	}
-	defer d.Close()
-	fi, err := d.Stat()
-	switch {
-	case err != nil:
-		return removeCreatedDir(root, dir, made, ReduceOSError(err))
-	case !os.SameFile(made, fi):
-		return levelRaced(name)
-	}
-	if _, err = enforceMode(d, mode, name); err != nil {
-		return removeCreatedDir(root, dir, made, err)
-	}
-	return nil
+func levelRaced(name string, cause error) error {
+	return &NameError{name: new(name), Class: ErrRaced, Detail: "the created level changed before it was opened", cause: holdCause(cause)}
 }
 
-func levelRaced(name string) error {
-	return &NameError{name: new(name), Class: ErrRaced, Detail: "the created level changed before its mode was proved"}
-}
-
-// removeTempInRoot deletes a temp file best-effort, logging at Debug when
-// removal fails for a reason other than the file already being gone.
-func removeTempInRoot(root *os.Root, tmpName string, logger *slog.Logger) {
-	if rmErr := root.Remove(tmpName); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
+// removeTempInRoot deletes the temp tmpName names relative to the caller's
+// root through parent, its staging directory, best-effort, logging at Debug
+// when removal fails for a reason other than the file already being gone.
+func removeTempInRoot(parent *os.Root, tmpName string, logger *slog.Logger) {
+	if rmErr := parent.Remove(filepath.Base(tmpName)); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
 		logger.Debug("filesafe: temp file cleanup failed", "path", tmpName, "reason", osreason.Reason(rmErr))
 	}
 }
@@ -354,8 +392,12 @@ type stagedTemp struct {
 	// dest is the destination path a failure reports (WriteError.Name) and a
 	// published write returns as Result.Path: destName's value.
 	dest string
-	// dir is name's parent inside root, the commit-side dir-fsync target.
-	dir string
+	// parent is name's parent directory opened once as a root: the temp is
+	// created, renamed, synced and removed through it alone.
+	parent *os.Root
+	// ownParent records that the preamble opened parent, so the write closes
+	// it; otherwise parent is the caller's root.
+	ownParent bool
 	// tmpName is the temp file's name, relative to root.
 	tmpName string
 	// dirSyncFailed records that a directory this write CREATED could not
@@ -364,12 +406,15 @@ type stagedTemp struct {
 }
 
 // openTempForRoot runs the pre-barrier preamble for every write: validate
-// the relative name, honor ctx, refuse a target already occupied by
-// something a write must not replace, optionally create the parent
-// directory chain, and create the temp file inside root. The guard sequence
-// (nil-root -> validateRootEntry -> writeOptionsErr -> ctx ->
-// checkWriteTargetInRoot -> mkdir -> createTempInRoot) must not be
-// reordered.
+// the relative name, honor ctx, open the parent directory once, creating the
+// missing chain when the options ask (openStagingDir), refuse a target there
+// that a write must not replace, and create the temp file in it. Every later
+// step of the write goes through that one handle, so a writer of an ancestor
+// cannot move the rename, the sync or a cleanup to another directory. The
+// guard sequence (nil-root -> validateRootEntry -> writeOptionsErr -> ctx ->
+// openStagingDir -> checkWriteTargetInRoot -> createTempInRoot) must not be
+// reordered; a level the chain creates holds no target, so the check after it
+// refuses nothing that a check before it would not have.
 func openTempForRoot(ctx context.Context, root *os.Root, name string, c *cfg) (stagedTemp, error) {
 	if root == nil {
 		return stagedTemp{}, fmt.Errorf("%w: nil root", ErrUnsafePath)
@@ -384,32 +429,51 @@ func openTempForRoot(ctx context.Context, root *os.Root, name string, c *cfg) (s
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return stagedTemp{}, fmt.Errorf("filesafe: %w", ctxErr)
 	}
-	if tgtErr := checkWriteTargetInRoot(root, cleanName); tgtErr != nil {
-		return stagedTemp{}, tgtErr
-	}
-	dir := filepath.Dir(cleanName)
-	dirSyncFailed := false
-	if mode, enforce, create := c.parentDirs(); create {
-		durable, mkErr := mkdirAllInRoot(root, "", dir, mode, enforce, false, c)
-		if mkErr != nil {
-			return stagedTemp{}, &NameError{name: new(dir), Detail: "create parent directory", cause: holdCause(mkErr)}
-		}
-		dirSyncFailed = !durable
-	}
-	dest := destName(root, cleanName)
-	tmp, tmpName, staged, _, err := createTempInRoot(root, dir, dest, c)
-	if err != nil {
+	dir, dest := filepath.Dir(cleanName), destName(root, cleanName)
+	st := stagedTemp{name: cleanName, dest: dest}
+	if st.parent, st.ownParent, st.dirSyncFailed, err = openStagingDir(root, dir, dest, c); err != nil {
 		return stagedTemp{}, err
 	}
-	return stagedTemp{
-		file:          tmp,
-		name:          cleanName,
-		dest:          dest,
-		dir:           dir,
-		tmpName:       tmpName,
-		staged:        staged,
-		dirSyncFailed: dirSyncFailed,
-	}, nil
+	if err = checkWriteTargetInRoot(st.parent, cleanName); err == nil {
+		st.file, st.tmpName, st.staged, _, err = createTempInRoot(st.parent, dir, dest, c)
+	}
+	if err != nil {
+		st.closeParent()
+		return stagedTemp{}, err
+	}
+	return st, nil
+}
+
+// openStagingDir opens dir, the target's parent inside root, once: through
+// the mkdir chain when the options ask for one and it creates a level
+// (mkdirAllInRoot), as root itself for ".", or else by name. own reports that
+// the caller must close parent. A failure to open an existing dir is the
+// PhaseTempCreate WriteError naming dest that the temp's create would give.
+func openStagingDir(root *os.Root, dir, dest string, c *cfg) (parent *os.Root, own, dirSyncFailed bool, err error) {
+	if mode, enforce, create := c.parentDirs(); create {
+		made, durable, mkErr := mkdirAllInRoot(root, "", dir, mode, enforce, c)
+		if mkErr != nil {
+			return nil, false, false, &NameError{name: new(dir), Detail: "create parent directory", cause: holdCause(mkErr)}
+		}
+		if made != nil {
+			return made, true, !durable, nil
+		}
+	}
+	if dir == "." {
+		return root, false, false, nil
+	}
+	if parent, err = root.OpenRoot(childDirOpenName(dir)); err != nil {
+		return nil, false, false, tempErr(PhaseTempCreate, dest, err)
+	}
+	return parent, true, false, nil
+}
+
+// closeParent closes parent when the preamble opened it.
+func (st *stagedTemp) closeParent() {
+	if st.ownParent {
+		st.ownParent = false
+		st.parent.Close()
+	}
 }
 
 // destName is the destination path an atomic write reports: root.Name()
@@ -423,17 +487,18 @@ func destName(root *os.Root, name string) string {
 // (openTempForRoot), run the caller's writeData step, then hand off to the
 // temp-side barrier (finalizeTempFile) and the commit-side barrier
 // (commitTempInRoot). Every filesystem operation runs through the
-// *os.Root, so a symlink or ".." component can never cause a write outside
-// root's tree.
+// *os.Root, and after the preamble through the parent's one handle, so a
+// symlink or ".." component can never cause a write outside root's tree.
 func writeAtomicInRoot(ctx context.Context, root *os.Root, name string, c *cfg, writeData func(*os.File) error) (Result, error) {
 	st, err := openTempForRoot(ctx, root, name, c)
 	if err != nil {
 		return Result{}, err
 	}
+	defer st.closeParent()
 	committed := false
 	defer func() {
 		if !committed {
-			removeTempInRoot(root, st.tmpName, c.logger)
+			removeTempInRoot(st.parent, st.tmpName, c.logger)
 		}
 	}()
 	// writeData writes through stagedWriter, so a failure the temp names is
@@ -447,7 +512,7 @@ func writeAtomicInRoot(ctx context.Context, root *os.Root, name string, c *cfg, 
 		return Result{}, fErr
 	}
 	committed = true
-	durable, cErr := commitTempInRoot(ctx, root, st.file, st.tmpName, st.name, st.dir, c)
+	durable, cErr := commitTempInRoot(ctx, st.parent, st.file, st.tmpName, st.name, st.dest, c)
 	// A PhaseRename error can come after the rename took effect, so the reach
 	// is warned whether or not the write reports publication.
 	c.warnPrivateFile(reach)
