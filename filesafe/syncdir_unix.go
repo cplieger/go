@@ -129,9 +129,10 @@ func openSyncDirInRoot(root *os.Root, clean string) (*os.File, error) {
 // openSyncDirAt opens the directory at base in parent for a flush. The check
 // runs first, through the same parent, so a stable symlink or non-directory
 // keeps its own vocabulary, and a refused open after it is classed by what the
-// name holds then (syncDirRefusal); where the open follows a link, the name
-// must hold none after it, and the descriptor must be the directory the check
-// found. name is what errors report, display the handle's Name.
+// name holds then (syncDirRefusal). Where the open can follow a link, a link
+// the look after it sees at the name is refused before the identity compare,
+// which then requires the directory the check found. name is what errors
+// report, display the handle's Name.
 func openSyncDirAt(parent leafParent, base, name, display string) (*os.File, error) {
 	lstat := func(string) (os.FileInfo, error) {
 		fi, err := parent.lstat(base)

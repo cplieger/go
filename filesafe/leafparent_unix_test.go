@@ -123,8 +123,8 @@ func TestSyncDir_AnUnreadableDirectoryIsNamedAsTheCallerGaveIt(t *testing.T) {
 		if name, ok := FailedName(err); !ok || name != tc.name {
 			t.Errorf("%s: FailedName = (%q, %v), want (%q, true)", tc.form, name, ok, tc.name)
 		}
-		if pe, ok := errors.AsType[*fs.PathError](err); ok && pe.Path != tc.name {
-			t.Errorf("%s: the cause names %q, want only %q", tc.form, pe.Path, tc.name)
+		if pe, ok := errors.AsType[*fs.PathError](err); !ok || pe.Path != tc.name {
+			t.Errorf("%s() = %v, want a *fs.PathError naming %q", tc.form, err, tc.name)
 		}
 	}
 }

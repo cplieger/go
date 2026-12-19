@@ -369,6 +369,9 @@ func TestSyncDir_NameGoneWhileOpeningIsRaced(t *testing.T) {
 		if !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("SyncDir(the name taken away while opening) = %v, want fs.ErrNotExist too", err)
 		}
+		if pe, ok := errors.AsType[*fs.PathError](err); !ok || pe.Path != dir {
+			t.Errorf("SyncDir(the name taken away while opening) = %v, want the open's *fs.PathError naming %s", err, dir)
+		}
 		if n := len(synced()); n != 0 {
 			t.Errorf("flushes = %d, want 0", n)
 		}
@@ -398,6 +401,9 @@ func TestSyncDir_NameGoneWhileOpeningIsRaced(t *testing.T) {
 		}
 		if !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("SyncDirInRoot(the name taken away while opening) = %v, want fs.ErrNotExist too", err)
+		}
+		if pe, ok := errors.AsType[*fs.PathError](err); !ok || pe.Path != "sub" {
+			t.Errorf("SyncDirInRoot(the name taken away while opening) = %v, want the open's *fs.PathError naming sub", err)
 		}
 		if n := len(synced()); n != 0 {
 			t.Errorf("flushes = %d, want 0", n)

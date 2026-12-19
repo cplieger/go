@@ -661,7 +661,7 @@ func FuzzSyncDirInRoot(f *testing.F) {
 		defer root.Close()
 
 		clean, gate := validateRootName(name)
-		if gate == nil && (clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator))) {
+		if c := filepath.Clean(name); gate == nil && (c == ".." || strings.HasPrefix(c, ".."+string(filepath.Separator))) {
 			if _, err := SyncDirInRoot(root, name); !errors.Is(err, ErrUnsafePath) {
 				t.Fatalf("SyncDirInRoot(%q) = %v, want ErrUnsafePath for a name leaving the root", name, err)
 			}
