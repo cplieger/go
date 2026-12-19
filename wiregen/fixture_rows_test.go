@@ -41,7 +41,7 @@ func extraRows() []httpwire.Endpoint {
 			Params: reflect.TypeFor[table.NoteParams](), Access: fixtureSession,
 		},
 		{
-			Name: "notes.attach", Method: http.MethodPost, Path: "/notes/{id}/attachment", Summary: "Attach an image", Description: "Attaches a PNG or JPEG image to a note.",
+			Name: "notes.attach", Method: http.MethodPost, Path: "/notes/{id}/attach", Summary: "Attach an image", Description: "Attaches a PNG or JPEG image to a note.",
 			Params: reflect.TypeFor[table.NoteParams](), RequestTypes: []string{"image/png", "image/jpeg"}, Response: reflect.TypeFor[table.Note](), Access: fixtureSession,
 		},
 		{
@@ -62,7 +62,7 @@ func extraRows() []httpwire.Endpoint {
 			Request: reflect.TypeFor[table.NoteBody](), Response: reflect.TypeFor[table.Note](), Access: fixtureSession, Keyed: true,
 		},
 		{
-			Name: "archive.export", Method: http.MethodGet, Path: "/archive", Summary: "Export", Description: "Exports an archive.",
+			Name: "archive.export", Method: http.MethodGet, Path: "/archive/export", Summary: "Export", Description: "Exports an archive.",
 			Kind: httpwire.Raw, ContentTypes: []string{"application/zip", "application/gzip"}, Access: fixtureSession,
 		},
 		{
@@ -71,7 +71,7 @@ func extraRows() []httpwire.Endpoint {
 			Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{table.SchemeSession}, PersonOnly: true, RecentAuth: httpwire.RecentFullSignIn},
 		},
 		{
-			Name: "session.sign_in", Method: http.MethodPost, Path: "/session", Summary: "Sign in", Description: "Signs in and sets the session cookie.",
+			Name: "session.sign_in", Method: http.MethodPost, Path: "/session/sign-in", Summary: "Sign in", Description: "Signs in and sets the session cookie.",
 			Request: reflect.TypeFor[table.Registration](), Kind: httpwire.Raw, ContentTypes: []string{"text/plain"},
 			Access: httpwire.Access{Class: httpwire.Public}, SetsCredential: true,
 		},
@@ -83,7 +83,18 @@ func extraRows() []httpwire.Endpoint {
 			Name: "session.ticket", Method: http.MethodGet, Path: "/session/ticket", Summary: "Redeem a ticket", Description: "Sets the session cookie a mailed link carries.",
 			Kind: httpwire.Raw, ContentTypes: []string{"text/plain"}, Access: httpwire.Access{Class: httpwire.Public}, SetsCredential: true,
 		},
+		catalogRow(),
 	}
+}
+
+// catalogRow is DescriptionAdapter's API catalog row, served at
+// /.well-known/api-catalog outside the Prefix, as a row of the table
+// itself: the generator-only fixtures list it without the adapter.
+func catalogRow() httpwire.Endpoint {
+	eps := httpwire.DescriptionAdapter().Endpoints
+	ep := eps[slices.IndexFunc(eps, func(ep httpwire.Endpoint) bool { return ep.Name == httpwire.APICatalogRow })]
+	ep.Adapter = ""
+	return ep
 }
 
 // withRowsNamed answers an edit adding the named extraRows to a fixture

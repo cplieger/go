@@ -17,7 +17,7 @@ func TestFixtureOneRowPerKind(t *testing.T) {
 	}
 	want := map[string]pair{
 		"users.register": {httpwire.JSON, httpwire.Public},
-		"notes.read":     {httpwire.JSON, httpwire.Session},
+		"notes.get":      {httpwire.JSON, httpwire.Session},
 		"jobs.start":     {httpwire.JSON, httpwire.Scoped},
 		"covers.get":     {httpwire.Raw, httpwire.Public},
 		"files.get":      {httpwire.Raw, httpwire.Key},

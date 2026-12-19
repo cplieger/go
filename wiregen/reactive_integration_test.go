@@ -22,9 +22,9 @@ const reactiveCommit = "a0396efde059d29997cf9fa425f3548eeda1dac2"
 // reactiveMain calls the golden client as an app does and holds each result
 // to the narrow type its row declares.
 const reactiveMain = `import { clientRequest } from "@cplieger/reactive/fetch";
-import { coversGet, coversGetEndpoint, filesGet, filesGetEndpoint, notesRead } from "./client.gen.js";
+import { coversGet, coversGetEndpoint, filesGet, filesGetEndpoint, notesGet } from "./client.gen.js";
 
-const read = await notesRead({ id: "n1" });
+const read = await notesGet({ id: "n1" });
 if (read.ok) {
   const status: 200 = read.status;
   console.log(status, read.data.id);
@@ -41,7 +41,7 @@ if (held.ok && "notModified" in held) {
 }
 const file = await filesGet({ name: "a" });
 console.log(file.ok);
-const unloading = await notesRead({ id: "n1" }, { keepalive: true });
+const unloading = await notesGet({ id: "n1" }, { keepalive: true });
 console.log(unloading.ok);
 const direct = await clientRequest(filesGetEndpoint.request({ name: "a" }), filesGetEndpoint.decode);
 if (direct.ok) {

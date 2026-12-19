@@ -79,7 +79,7 @@ func (p *product) startJob() httpwire.Binding {
 // bindings binds every row of table.Table.
 func (p *product) bindings() []httpwire.Binding {
 	return []httpwire.Binding{
-		stub[table.NoteParams, none, none, table.Note]("notes.read"),
+		stub[table.NoteParams, none, none, table.Note]("notes.get"),
 		p.startJob(),
 		stub[none, none, table.Registration, httpwire.Status[table.User]]("users.register"),
 		httpwire.BindProducer("covers.get", notFound),
@@ -125,7 +125,7 @@ func (p *product) options(t *testing.T) []httpwire.Option {
 		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: p.store}),
 		httpwire.WithClientFloor(httpwire.ClientFloor{
 			Below:   func(string) bool { return false },
-			Message: func(string) string { return "Install the current client." },
+			Message: "Install the current client.",
 		}),
 	}
 }
@@ -202,7 +202,7 @@ func TestNewServesKeyedRow(t *testing.T) {
 	key := `"` + strings.Repeat("k", httpwire.IdempotencyKeyMin) + `"`
 	var bodies []string
 	for range 2 {
-		req := httptest.NewRequestWithContext(httpserver.WithTestAuthority(t.Context(), "example.com"), http.MethodPost, "/api/jobs", strings.NewReader(`{"kind":"scan"}`))
+		req := httptest.NewRequestWithContext(httpserver.WithTestAuthorityCovering(t.Context(), "example.com", httpserver.CredentialNames{EveryWrite: true}), http.MethodPost, "/api/jobs", strings.NewReader(`{"kind":"scan"}`))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Idempotency-Key", key)
 		req.Header.Set("Wire-Version", httpwire.WireVersion(doc))
@@ -225,7 +225,7 @@ func TestTablesGenerateApart(t *testing.T) {
 	product := generatedDoc(t, table.Table(), table.GuardCodes)
 	host := generatedDoc(t, hosttable.Table(), nil)
 	t.Run("each document holds only its table's rows", func(t *testing.T) {
-		if got, want := operationIDs(t, host), []string{"events.stream", hosttable.DocumentRow, "runners.all", "runners.delete", "status.get"}; !slices.Equal(got, want) {
+		if got, want := operationIDs(t, host), []string{httpwire.DocumentRow, "events.stream", "runners.all", "runners.delete", "status.get"}; !slices.Equal(got, want) {
 			t.Errorf("the host document's operations = %v, want %v", got, want)
 		}
 		var rows []string

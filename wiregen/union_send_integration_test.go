@@ -63,7 +63,7 @@ func TestUnionSendChecks(t *testing.T) {
 	for i, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			payloads = nil
-			w := send(t, api, http.MethodPost, "/api/cmds", c.body)
+			w := send(t, api, http.MethodPost, "/api/cmds/send", c.body)
 			ok := w.Code == http.StatusOK && (len(payloads) == 0 || payloads[0] == nil)
 			if ok != c.ok {
 				t.Errorf("the binder answered %d %s, payload decodes %v, want ok %v", w.Code, w.Body, payloads, c.ok)

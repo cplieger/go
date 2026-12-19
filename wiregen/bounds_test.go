@@ -156,9 +156,21 @@ func TestBoundRefusals(t *testing.T) {
 		openapiPkg + ".Misbound.I: " + openapiPkg + ".FalseSet Set answers false; an ordered list declares no Set",
 		openapiPkg + ".Misbound.J: " + openapiPkg + ".LevelSet declares Set over members with no wire text of their own",
 		openapiPkg + ".Misbound.K: " + openapiPkg + ".CodedSet declares Set over members with no wire text of their own",
+		openapiPkg + ".Misbound.L: " + openapiPkg + ".BytesSet declares Set, which marks a slice type",
+		openapiPkg + ".Misbound.M: " + openapiPkg + ".InvertedNarrow Range 200 to 150 is empty",
 	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error does not contain %q:\n%v", want, err)
+		}
+	}
+	// One reason per bound, each read on the field's own kind.
+	for _, stray := range []string{
+		openapiPkg + ".EmptyRange declares Range",
+		openapiPkg + ".BytesSet declares Set over members",
+		openapiPkg + ".InvertedNarrow Range 200 to 150 is not within",
+	} {
+		if strings.Contains(err.Error(), stray) {
+			t.Errorf("error contains %q:\n%v", stray, err)
 		}
 	}
 }

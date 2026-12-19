@@ -6,7 +6,7 @@ This page covers the human reference wiregen renders from a table's OpenAPI docu
 
 Both files are rendered from the document's bytes and nothing else, so they state only what the served document states:
 
-- the HTML page, one self-contained file with no script, its stylesheet in its one `<style>` element. An app embeds it and serves it with httpwire's `ReferenceEndpoint`, `ReferenceBinding` and `WithReference`. `New` refuses a page rendered from another document than `WithSchema`'s, so commit both from one generator run.
+- the HTML page, one self-contained file with no script, its stylesheet in its one `<style>` element. An app embeds it and serves it with `WithReference` and the `document.reference` row of httpwire's `DescriptionAdapter`. `New` refuses a page rendered from another document than `WithSchema`'s, so commit both from one generator run.
 - the Markdown page, the same content for GitHub to render at every tag. It holds no raw HTML.
 
 Each operation's area is its row name's first segment, and the document carries it as the operation's `tags` entry. The root `tags` list is the derived table's `Areas`, each with its description, in name order. The root `x-concepts` list is httpwire's shared concepts that the table's rows use, then [how the TypeScript client reads an answer](concepts/client-answers.md). No app writes these concepts again.
@@ -17,7 +17,7 @@ The bytes depend only on the document: no time, host, path or wiregen version is
 
 One page, in this order:
 
-1. The title, `info.title` and `info.version`, at most 70 UTF-16 code units together, as html-validate's `long-title` counts, with the wire version, the client version header when the table sets `ClientHeader`, and a contents list.
+1. The title, `info.title` and `info.version`, at most 70 UTF-16 code units together, as html-validate's `long-title` counts, with the wire version, `Client-Version` when the table sets `ClientVersion`, and a contents list.
 2. Overview: `info.description`, left out when empty.
 3. Shared concepts: one section per `x-concepts` entry.
 4. One section per area, headed `` Area `jobs` ``: the area's description, then each operation in operation-id order, headed by its method, path and row name. An operation lists its summary, description, access, parameters, request, answers by status, idempotency, feed, reasons and errors by status and code, each error with its remediation.
@@ -66,4 +66,4 @@ A heading's slug is the one [lychee](https://github.com/lycheeverse/lychee) 0.24
 
 ## Checking the committed pages
 
-Commit both pages beside the document, `docs/api-reference.html` and `docs/api-reference.md` beside `docs/openapi.json`, and have the CI step that regenerates and diffs the document cover them: a step diffing `docs/` does, and one listing files names both ([Checking the committed files](generated-files.md#checking-the-committed-files)). The fleet's `markdown` job lints the Markdown page and checks its anchors like any other `.md` file.
+Commit both pages beside the document, `docs/api-reference.html` and `docs/api-reference.md` beside `docs/openapi.json`, and have the CI step that regenerates and diffs the document cover them: a step diffing `docs/` does, and one listing files names both ([Checking the committed files](generated-files.md#checking-the-committed-files)). CI's `markdown` job lints the Markdown page and checks its anchors like any other `.md` file.

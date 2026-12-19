@@ -86,7 +86,7 @@ func TestAccessSecurity(t *testing.T) {
 	doc := tableDoc(t, d)
 	for name, want := range map[string]string{
 		"users.register": `[]`,
-		"notes.read":     `[{"session":[]}]`,
+		"notes.get":      `[{"session":[]}]`,
 		"keys.scoped":    `[{"key":["read"]}]`,
 		"keys.any":       `[{"key":[]}]`,
 		"jobs.start":     `[{"key":["operate"]}]`,
@@ -103,25 +103,30 @@ func TestAccessSecurity(t *testing.T) {
 	}
 }
 
-// moreSchemes adds a scheme of each kind the fixture lacks and three rows
+// moreSchemes adds a scheme of each kind the fixture lacks and five rows
 // admitted by them: one by a SchemeNone scheme alone, one by a header key
-// or a SchemeNone scheme, one by a client certificate.
+// or a SchemeNone scheme, one by a client certificate, one by a
+// SchemeAmbient scheme alone and one by the session cookie or it.
 func moreSchemes(tbl *httpwire.Table) {
 	tbl.Schemes = append(tbl.Schemes,
 		httpwire.Scheme{Name: "peer", Kind: httpwire.SchemeNone},
 		httpwire.Scheme{Name: "tls", Kind: httpwire.SchemeMutualTLS},
-		httpwire.Scheme{Name: "header_key", Kind: httpwire.SchemeAPIKeyHeader, Param: "Fixture-Key"})
+		httpwire.Scheme{Name: "header_key", Kind: httpwire.SchemeAPIKeyHeader, Param: "Fixture-Key"},
+		httpwire.Scheme{Name: "bypass", Kind: httpwire.SchemeAmbient})
 	tbl.Endpoints = append(tbl.Endpoints,
-		jobRow("peers.read", "/peers", httpwire.Access{Class: httpwire.Session, Schemes: []string{"peer"}}),
+		jobRow("peers.get", "/peers", httpwire.Access{Class: httpwire.Session, Schemes: []string{"peer"}}),
 		jobRow("peers.keyed", "/peers/keyed", httpwire.Access{Class: httpwire.Key, Scope: "read", Schemes: []string{"header_key", "peer"}}),
-		jobRow("tls.read", "/tls", httpwire.Access{Class: httpwire.Session, Schemes: []string{"tls"}}))
+		jobRow("tls.get", "/tls", httpwire.Access{Class: httpwire.Session, Schemes: []string{"tls"}}),
+		jobRow("bypass.get", "/bypass", httpwire.Access{Class: httpwire.Session, Schemes: []string{"bypass"}}),
+		jobRow("bypass.session", "/bypass/session", httpwire.Access{Class: httpwire.Session, Schemes: []string{table.SchemeSession, "bypass"}}))
 }
 
 // TestSchemesFromRows: the document's schemes are the table's typed ones
-// (OAS 3.1.0 section 4.8.27), and each row's security is httpwire's
-// requirement list for its Access (scheme.go requirements): one
+// (OAS 3.1.0 section 4.8.27), and each row's security is wiregen's
+// requirement list for its Access (accessSecurity): one
 // single-scheme requirement per typed scheme carrying the row's scope, an
-// empty one beside them when a SchemeNone scheme also admits.
+// empty one beside them when a SchemeNone scheme also admits, and nothing
+// for a SchemeAmbient scheme, which asks nothing of the client.
 func TestSchemesFromRows(t *testing.T) {
 	d := derivedTable(t, moreSchemes)
 	doc := tableDoc(t, d)
@@ -133,9 +138,11 @@ func TestSchemesFromRows(t *testing.T) {
 		t.Errorf("securitySchemes = %s, want %s", got, want)
 	}
 	for name, want := range map[string]string{
-		"peers.read":  `[]`,
-		"peers.keyed": `[{"header_key":["read"]},{}]`,
-		"tls.read":    `[{"tls":[]}]`,
+		"peers.get":      `[]`,
+		"peers.keyed":    `[{"header_key":["read"]},{}]`,
+		"tls.get":        `[{"tls":[]}]`,
+		"bypass.get":     `[]`,
+		"bypass.session": `[{"session":[]}]`,
 	} {
 		if got := jsonOf(t, operationOf(doc, rowNamed(t, d, name))["security"]); got != want {
 			t.Errorf("%s security = %s, want %s", name, got, want)
@@ -146,9 +153,11 @@ func TestSchemesFromRows(t *testing.T) {
 		moreSchemes(tbl)
 		p := newProduct()
 		bindings := append(p.bindings(),
-			stub[none, none, none, table.Job]("peers.read"),
+			stub[none, none, none, table.Job]("peers.get"),
 			stub[none, none, none, table.Job]("peers.keyed"),
-			stub[none, none, none, table.Job]("tls.read"))
+			stub[none, none, none, table.Job]("tls.get"),
+			stub[none, none, none, table.Job]("bypass.get"),
+			stub[none, none, none, table.Job]("bypass.session"))
 		served := derivedTable(t, moreSchemes)
 		opts := append(p.options(t), httpwire.WithSchema([]byte(mustGen(t, tableRegistry(t, served).openapiFile))))
 		if _, err := httpwire.New(described(tbl), bindings, opts...); err != nil {
@@ -219,7 +228,7 @@ func TestAccessExtension(t *testing.T) {
 	})
 	doc := tableDoc(t, d)
 	for name, want := range map[string]string{
-		"notes.read":     `{"class":"session"}`,
+		"notes.get":      `{"class":"session"}`,
 		"users.register": `{"class":"public"}`,
 		"jobs.start":     `{"class":"scoped","scope":"operate"}`,
 		"flags.recent":   `{"class":"session","recent_auth":"step_up"}`,
@@ -260,8 +269,8 @@ func TestPersonOnlyExtension(t *testing.T) {
 		})
 	}
 	t.Run("a plain row", func(t *testing.T) {
-		if v, ok := operationOf(doc, rowNamed(t, d, "notes.read"))["x-person-only"]; ok {
-			t.Errorf("notes.read carries x-person-only %v", v)
+		if v, ok := operationOf(doc, rowNamed(t, d, "notes.get"))["x-person-only"]; ok {
+			t.Errorf("notes.get carries x-person-only %v", v)
 		}
 	})
 }
@@ -275,7 +284,7 @@ func TestShownOnce(t *testing.T) {
 	}{
 		{"keys.rotate", true},
 		{"notes.recent", false},
-		{"notes.read", false},
+		{"notes.get", false},
 	} {
 		t.Run(c.row, func(t *testing.T) {
 			v, ok := operationOf(doc, rowNamed(t, d, c.row))["x-shown-once"]
@@ -314,71 +323,46 @@ func TestReasonsExtension(t *testing.T) {
 	if got := jsonOf(t, operationOf(doc, rowNamed(t, d, "notes.save"))["x-reasons"]); got != want {
 		t.Errorf("notes.save x-reasons = %s, want %s", got, want)
 	}
-	if v, ok := operationOf(doc, rowNamed(t, d, "notes.read"))["x-reasons"]; ok {
-		t.Errorf("notes.read carries x-reasons %v", v)
+	if v, ok := operationOf(doc, rowNamed(t, d, "notes.get"))["x-reasons"]; ok {
+		t.Errorf("notes.get carries x-reasons %v", v)
 	}
 	client := mustGen(t, r.clientFile)
 	iface := "export interface NotesSaveReasons {\n  readonly note_missing: \"deleted\" | \"archived\";\n  readonly bad_body: \"text\" | (string & {});\n}\n"
 	if !strings.Contains(client, iface) {
 		t.Errorf("the client holds no\n%s\nin:\n%s", iface, client)
 	}
-	if strings.Contains(client, "NotesReadReasons") {
+	if strings.Contains(client, "NotesGetReasons") {
 		t.Error("the client writes a reasons interface for a row with no Reasons")
 	}
 }
 
 func TestClientFloorHeader(t *testing.T) {
 	headerSchema := map[string]any{"type": "string", "pattern": httpwire.PatternHeader}
-	t.Run("with a ClientHeader", func(t *testing.T) {
+	t.Run("with ClientVersion", func(t *testing.T) {
 		d := derivedTable(t)
 		doc := tableDoc(t, d)
-		if doc["x-client-floor"] != "Fixture-Version" {
-			t.Errorf("x-client-floor = %v, want Fixture-Version", doc["x-client-floor"])
+		if doc["x-client-floor"] != "Client-Version" {
+			t.Errorf("x-client-floor = %v, want Client-Version", doc["x-client-floor"])
 		}
 		for _, ep := range tableRows(d) {
-			p := headerParam(operationOf(doc, &ep), "Fixture-Version")
+			p := headerParam(operationOf(doc, &ep), "Client-Version")
 			if p == nil || p["required"] != false || jsonOf(t, p["schema"]) != jsonOf(t, headerSchema) {
-				t.Errorf("%s Fixture-Version parameter = %v, want an optional printable string", ep.Name, p)
+				t.Errorf("%s Client-Version parameter = %v, want an optional printable string", ep.Name, p)
 			}
 		}
 	})
-	t.Run("without one", func(t *testing.T) {
-		d := derivedTable(t, func(tbl *httpwire.Table) { tbl.ClientHeader = "" })
+	t.Run("without it", func(t *testing.T) {
+		d := derivedTable(t, func(tbl *httpwire.Table) { tbl.ClientVersion = false })
 		doc := tableDoc(t, d)
 		if v, ok := doc["x-client-floor"]; ok {
 			t.Errorf("x-client-floor = %v, want absent", v)
 		}
 		for _, ep := range tableRows(d) {
-			if p := headerParam(operationOf(doc, &ep), "Fixture-Version"); p != nil {
+			if p := headerParam(operationOf(doc, &ep), "Client-Version"); p != nil {
 				t.Errorf("%s has a floor header %v", ep.Name, p)
 			}
 		}
 	})
-	// Derive refuses a ClientHeader httpwire owns (its docs/binder.md), so
-	// the client never sends one.
-	for _, h := range []string{"wire-version", "Idempotency-Key", "IF-MATCH", "if-none-match"} {
-		t.Run("a ClientHeader of "+h, func(t *testing.T) {
-			tbl := table.Table()
-			tbl.ClientHeader = h
-			_, err := httpwire.Derive(tbl, table.GuardCodes)
-			if want := `ClientHeader "` + h + `" names a header httpwire or the platform owns`; err == nil || !strings.Contains(err.Error(), want) {
-				t.Errorf("Derive = %v, want a refusal %q", err, want)
-			}
-		})
-	}
-	// Derive refuses a ClientHeader on the Fetch standard's forbidden list
-	// (https://fetch.spec.whatwg.org/#forbidden-request-header), which a
-	// browser never sends, so no such table reaches Generate.
-	for _, h := range []string{"Origin", "Sec-Fetch-Site", "Accept-Encoding", "Proxy-Foo"} {
-		t.Run("a forbidden ClientHeader of "+h, func(t *testing.T) {
-			tbl := table.Table()
-			tbl.ClientHeader = h
-			_, err := httpwire.Derive(tbl, table.GuardCodes)
-			if want := `ClientHeader "` + h + `" is a header a browser's fetch cannot set`; err == nil || !strings.Contains(err.Error(), want) {
-				t.Errorf("Derive = %v, want a refusal %q", err, want)
-			}
-		})
-	}
 }
 
 func TestWireVersionHeaderOnWrites(t *testing.T) {

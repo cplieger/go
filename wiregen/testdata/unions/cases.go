@@ -258,6 +258,25 @@ func (Presence) Cases() (string, map[string]reflect.Type) {
 	return "kind", map[string]reflect.Type{"a": reflect.TypeFor[presenceRequired](), "c": reflect.TypeFor[presenceSame]()}
 }
 
+type presenceStruct struct {
+	When Stamp `json:"when,omitempty"`
+}
+
+// Cases names PresenceStruct's case: a's when is required, since
+// omitempty leaves no struct out.
+func (PresenceStruct) Cases() (string, map[string]reflect.Type) {
+	return "kind", map[string]reflect.Type{"a": reflect.TypeFor[presenceStruct]()}
+}
+
+type presenceQuoted struct {
+	N int32 `json:"n,omitempty"`
+}
+
+// Cases names PresenceQuoted's case: a's n is unquoted.
+func (PresenceQuoted) Cases() (string, map[string]reflect.Type) {
+	return "kind", map[string]reflect.Type{"a": reflect.TypeFor[presenceQuoted]()}
+}
+
 // Cases names PresencePointer's cases: b's note is no pointer.
 func (PresencePointer) Cases() (string, map[string]reflect.Type) {
 	return "kind", map[string]reflect.Type{"b": reflect.TypeFor[presencePointer](), "c": reflect.TypeFor[presenceSame]()}
@@ -306,4 +325,13 @@ type lookupName struct {
 // Cases names Lookup's cases.
 func (Lookup) Cases() (string, map[string]reflect.Type) {
 	return "by", map[string]reflect.Type{"id": reflect.TypeFor[lookupID](), "name": reflect.TypeFor[lookupName]()}
+}
+
+type pointerLoopCase struct {
+	Loop SelfPointer `json:"loop,omitempty"`
+}
+
+// Cases names PointerLoop's one case, whose member points to itself.
+func (PointerLoop) Cases() (string, map[string]reflect.Type) {
+	return "kind", map[string]reflect.Type{"a": reflect.TypeFor[pointerLoopCase]()}
 }

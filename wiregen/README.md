@@ -139,7 +139,7 @@ Each row gets an arguments interface, an error union of the codes `Derive` gave 
 
 wiregen reads your types from source with `go/packages` and applies the field rules of `encoding/json`, so the TypeScript matches what your server puts on the wire.
 
-- Unexported fields are skipped. A field `encoding/json` can leave out, such as an `omitempty` or `omitzero` field or one promoted through an embedded pointer, becomes optional, `key?: T`. A pointer field with no omit option is always written, as `null` when nil, so it is required and nullable, `key: T | null`. An untagged field takes its Go name.
+- Unexported fields are skipped, except an unexported embedded struct with a json name, which is one member. A field `encoding/json` can leave out, such as an `omitempty` or `omitzero` field or, in an answer, one promoted through an embedded pointer, becomes optional, `key?: T`; in a request, promotion through an embedded pointer makes no field optional, as httpwire's binder reads it. A pointer field with no omit option is always written, as `null` when nil, so it is required and nullable, `key: T | null`. An untagged field takes its Go name.
 - A string or string enum field tagged `wiregen:"const=<value>"` becomes that literal, such as `type: "bins"`, and its decoder accepts that value alone, so a union of such types narrows on the field.
 - `time.Time` becomes `string`, `json.Number` becomes `number`, `[]byte` becomes a base64 `string`, and a type implementing `encoding.TextMarshaler` becomes `string`.
 - `json.RawMessage` becomes `unknown`, and is the one opaque type allowed.

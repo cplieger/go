@@ -155,21 +155,21 @@ func libGlobals(t *testing.T, dir string) []string {
 // Map and TypeError.
 func TestGenerated_typeNamedAfterAGlobal(t *testing.T) {
 	r := newEndpointRegistry(t,
-		httpwire.Endpoint{Name: "get.item", Method: "GET", Path: "/api/items/{id}", Params: typ[client.ItemParams](), Response: typ[globals.AbortSignal]()},
-		httpwire.Endpoint{Name: "start.job", Method: "POST", Path: "/api/jobs", Request: typ[globals.Promise](), Status: 202, Response: typ[globals.Map]()},
+		httpwire.Endpoint{Name: "items.get", Method: "GET", Path: "/api/items/{id}", Params: typ[client.ItemParams](), Response: typ[globals.AbortSignal]()},
+		httpwire.Endpoint{Name: "start.job", Method: "POST", Path: "/api/start/job", Request: typ[globals.Promise](), Status: 202, Response: typ[globals.Map]()},
 		httpwire.Endpoint{
 			Name: "events.stream", Method: "GET", Path: "/api/events", Kind: httpwire.Stream,
 			Events: []httpwire.Event{{Name: "tick", Data: typ[globals.TypeError]()}},
 		},
 	)
 	out := runHTTPWireTS(t, r, map[string]string{"api-client.ts": transportTS(t), "main.ts": `import { json, marked, respondWith } from "./api-client.js";
-import { getItem, startJob } from "./client.gen.js";
-respondWith((spec) => marked(json(spec.method === "GET" ? { status: 200, body: { id: "a/b", name: "n" } } : { status: 202, body: { id: "j" } })));
-console.log("getItem " + JSON.stringify(await getItem({ id: "a/b" })));
+import { itemsGet, startJob } from "./client.gen.js";
+respondWith((spec) => marked(json(spec.method === "GET" ? { status: 200, body: { id: "a?b", name: "n" } } : { status: 202, body: { id: "j" } })));
+console.log("itemsGet " + JSON.stringify(await itemsGet({ id: "a?b" })));
 console.log("startJob " + JSON.stringify(await startJob({ body: { item: "a" } })));
 `})
 	for _, want := range []string{
-		`getItem {"ok":true,"status":200,"data":{"id":"a/b","name":"n"},"headers":{}}`,
+		`itemsGet {"ok":true,"status":200,"data":{"id":"a?b","name":"n"},"headers":{}}`,
 		`startJob {"ok":true,"status":202,"data":{"id":"j"},"headers":{}}`,
 	} {
 		if !strings.Contains(out, want) {

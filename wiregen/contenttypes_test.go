@@ -13,7 +13,7 @@ import (
 // matches one to one with its primary response's content entries.
 
 func rawEndpoint(types ...string) httpwire.Endpoint {
-	return httpwire.Endpoint{Name: "files.read", Method: "GET", Path: "/api/file", Kind: httpwire.Raw, ContentTypes: types}
+	return httpwire.Endpoint{Name: "files.get", Method: "GET", Path: "/api/file", Kind: httpwire.Raw, ContentTypes: types}
 }
 
 func TestRawContentTypes(t *testing.T) {

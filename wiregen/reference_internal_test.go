@@ -151,7 +151,7 @@ func TestReferenceEscaping(t *testing.T) {
 	d := refDoc(t)
 	refAt(d, "paths", "/api/jobs", "post")["summary"] = "<script>alert(1)</script>"
 	refAt(d, "paths", "/api/jobs", "post", "responses", "400", "x-error-codes", "bad_body")["remediation"] = `"><img src=x onerror=1>`
-	refAt(d, "paths", "/api/users", "post", "parameters", "Account-Expect")["description"] = "<style>"
+	refAt(d, "paths", "/api/users/register", "post", "parameters", "Account-Expect")["description"] = "<style>"
 	refAt(d, "components", "schemas", "RangeUnit")["enum"] = []any{"a`|b", "javascript:x"}
 	refAt(d, "info")["title"] = "</title><style>"
 	page, err := refHTML(refEncode(t, d))

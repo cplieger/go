@@ -142,7 +142,6 @@ export const decodeUpstream: Decoder<Upstream> = (v) => {
   const o = asObject(v, "$.upstream");
   const out: Upstream = {
     service: reqStr(o, "service", "$.upstream"),
-    message: reqStr(o, "message", "$.upstream"),
   };
   {
     const $v = own(o, "status");

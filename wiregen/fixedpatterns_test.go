@@ -47,7 +47,7 @@ func TestPatternMethodRefused(t *testing.T) {
 // integer-keyed map and a Keyed row's header parameters.
 func patternsReg(t testing.TB) *testRegistry {
 	r := newEndpointRegistry(t, httpwire.Endpoint{
-		Name: "items.change", Method: "POST", Path: "/api/save", Keyed: true,
+		Name: "items.change", Method: "POST", Path: "/api/save/change", Keyed: true,
 		Access:  httpwire.Access{Class: httpwire.Session, Schemes: []string{table.SchemeSession}},
 		Request: typ[patterns.Quoted](), Response: typ[patterns.Keyed](),
 	})
@@ -109,7 +109,7 @@ func TestFixedPatternsAreHTTPWires(t *testing.T) {
 		"/components/schemas/Quoted/properties/bool/pattern":                  httpwire.PatternJSONBool,
 		"/components/schemas/Keyed/properties/signed/propertyNames/pattern":   httpwire.PatternJSONInt,
 		"/components/schemas/Keyed/properties/unsigned/propertyNames/pattern": httpwire.PatternJSONUint,
-		"/paths/~1api~1save/post/parameters/0/schema/pattern":                 httpwire.PatternHeader,
+		"/paths/~1api~1save~1change/post/parameters/0/schema/pattern":         httpwire.PatternHeader,
 	} {
 		if got[at] != want {
 			t.Errorf("%s = %q, want %q", at, got[at], want)

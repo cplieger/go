@@ -27,7 +27,7 @@ func TestReferenceMarkdownEscaping(t *testing.T) {
 	refAt(d, jobs...)["description"] = "Starts a job, see <https://x.example/a?b=1&c=2>.\n\n```sh\necho ```` x\n```"
 	refAt(d, append(jobs, "responses", "400", "x-error-codes", "bad_body")...)["remediation"] = `"><img src=x onerror=1> See https://x.example, www.example.com or admin@example.com; a|b.`
 	refAt(d, append(jobs, "parameters", "Idempotency-Key", "schema")...)["pattern"] = "a|b"
-	refAt(d, "paths", "/api/users", "post", "parameters", "Account-Expect")["description"] = "<style>"
+	refAt(d, "paths", "/api/users/register", "post", "parameters", "Account-Expect")["description"] = "<style>"
 	refAt(d, "components", "schemas", "RangeUnit")["enum"] = []any{"a`|b", "javascript:x"}
 	refAt(d, "info")["title"] = "</title><style>"
 	refAt(d, "info")["description"] = "1. one\n2. two\n   \\- not a list\n\n**Strong** text $5 and $6, \\[x\\]: y."

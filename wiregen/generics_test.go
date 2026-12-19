@@ -386,9 +386,8 @@ func TestGenerics_Refusals(t *testing.T) {
 }
 
 // An instantiation a listed type reaches, and a type argument its fields
-// reach, are generated as if listed; an unregistered enum argument is the
-// string it is, as an unregistered enum field is, even when another
-// package's namesake is a registered enum.
+// reach, are generated as if listed; a registered enum argument takes its
+// enum's type.
 func TestGenerics_ReachedInstances(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -421,16 +420,10 @@ func TestGenerics_ReachedInstances(t *testing.T) {
 			[]string{"names: List_string;", "export interface List_string {", "items: string[];"},
 		},
 		{
-			"an unregistered enum argument",
-			nil,
+			"a registered enum argument",
+			[]wiregen.EnumRef{wiregen.StringEnum[generics.Status]()},
 			[]wiregen.Type{wiregen.TypeRef[generics.List[generics.Status]]()},
-			[]string{"export interface List_Status {", "items: string[];"},
-		},
-		{
-			"an enum argument whose namesake of another package is registered",
-			[]wiregen.EnumRef{wiregen.StringEnum[other.Status]()},
-			[]wiregen.Type{wiregen.TypeRef[generics.List[generics.Status]]()},
-			[]string{"export interface List_Status {", "items: string[];"},
+			[]string{"export interface List_Status {", "items: Status[];"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -520,6 +513,24 @@ func TestGenerics_OpenAPIRefusesANonASCIIComponent(t *testing.T) {
 			want := `OpenAPI component name "` + tc.component + `", of type ` + tc.goType + ","
 			if err == nil || !strings.Contains(err.Error(), want) {
 				t.Errorf("openapi error = %v, want one naming %q", err, want)
+			}
+		})
+	}
+}
+
+// An enum argument that is not registered, its namesake of another
+// package's registration aside, is refused where the instance holds it.
+func TestGenerics_UnregisteredEnumArgument(t *testing.T) {
+	for name, enums := range map[string][]wiregen.EnumRef{
+		"no enum registered":                         nil,
+		"its namesake of another package registered": {wiregen.StringEnum[other.Status]()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newTestRegistry()
+			r.Enums, r.Types = enums, []wiregen.Type{wiregen.TypeRef[generics.List[generics.Status]]()}
+			err := generateErr(t, r)
+			if want := genericsPkg + ".Status declares Values() []string"; err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("err = %v, want it to contain %q", err, want)
 			}
 		})
 	}

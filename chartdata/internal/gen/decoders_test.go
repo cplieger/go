@@ -76,6 +76,9 @@ func TestDecodersReadEveryFixture(t *testing.T) {
 	for _, typ := range chartdata.WireEnums() {
 		r.Enums = append(r.Enums, wiregen.EnumRef{Type: wiregen.TypeOf(typ)})
 	}
+	for _, u := range chartdata.WireUnions() {
+		r.Unions = append(r.Unions, wiregen.Union{Type: wiregen.TypeOf(u.Type), Tag: u.Tag, Cases: u.Cases})
+	}
 	dir := t.TempDir()
 	if err := r.Generate(t.Context(), wiregen.WithTSDir(dir)); err != nil {
 		t.Fatalf("Generate: %v", err)

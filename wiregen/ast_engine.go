@@ -16,9 +16,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode"
 
 	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/httpwire/jsonshape"
 	"golang.org/x/tools/go/gcexportdata"
 	"golang.org/x/tools/go/packages"
 )
@@ -35,8 +35,10 @@ type typeInfo struct {
 	Name   string
 	Doc    string
 	Fields []fieldInfo
-	// InRefusals are why encoding/json cannot decode the type itself, which
-	// refuse it wherever a request reaches it.
+	// InRefusals are why the generator refuses the type itself wherever a
+	// request reaches it: the client sends the form encoding/json writes,
+	// and the type's reader need not read that form back (a policy, since
+	// such a reader may happen to).
 	InRefusals []string
 }
 
@@ -46,10 +48,12 @@ type fieldInfo struct {
 	// Elem is a slice's element or a map's value, planned like a field.
 	Elem   *fieldInfo
 	Bounds *bounds // from the field type's bound methods; nil: none
-	// KeyRange is an integer map key's range as decimal text, which
-	// encoding/json writes and reads back; nil for a string or
-	// encoding.TextMarshaler key.
-	KeyRange *[2]string
+	// KeyRange is a decimal map key's range as decimal text
+	// (jsonshape.KeyDecimal), its kind's narrowed by the key type's Range,
+	// and KeyPattern the decimal grammar of the key's sign; nil and "" for a
+	// key named by its string or its text.
+	KeyRange   *[2]string
+	KeyPattern string
 	// IntRange is an integer value's Go kind range, a uint64's top held at
 	// the int64 one; checkedBounds narrows it by a declared Range.
 	IntRange *[2]int64
@@ -68,10 +72,10 @@ type fieldInfo struct {
 	// RefName its TS name.
 	Ref     Type
 	RefName string
-	// InRefusals are why encoding/json cannot decode this field, which
-	// refuse it only in a type a request carries.
+	// InRefusals are why the generator refuses this field only in a type a
+	// request carries: its type's reader need not read the form the
+	// client sends, the one encoding/json writes.
 	InRefusals []string
-	Depth      int
 	// Ptrs counts the pointer levels above the value, each of which can be
 	// nil. presence.go derives every null and absence rule from it.
 	Ptrs int
@@ -90,8 +94,7 @@ type fieldInfo struct {
 	CaseRequired bool
 	// Null: an httpwire.Null of the value, whose null is a value in both
 	// directions; presence.go derives its rules.
-	Null   bool
-	Tagged bool // wire name came from an explicit json tag
+	Null bool
 }
 
 // wireKind is the one wire form encoding/json gives a value.
@@ -128,12 +131,11 @@ type astEngine struct {
 	// expanding holds the named slices and scalars being planned inline, so
 	// one that reaches itself is refused rather than expanded without end.
 	expanding map[string]bool
-	// selected are the fields encoding/json selects in the struct being
-	// resolved, chosen before any field's type is: a shadowed field's type
-	// never crosses the wire, so it is neither registered nor checked.
-	selected map[*types.Var]bool
-	gen      *generator
-	forms    *inputs // requestForms' answer, once types are planned
+	// keys are the struct types the member selection has read, each its
+	// handle there (typeKey).
+	keys  []types.Type
+	gen   *generator
+	forms *inputs // requestForms' answer, once types are planned
 	// sizes is the target's, from the loaded packages: int, uint and
 	// uintptr are 32 or 64 bits by GOARCH.
 	sizes types.Sizes
@@ -180,7 +182,7 @@ func newASTEngine(ctx context.Context, g *generator) (*astEngine, error) {
 	}
 	allPkgs := indexPackages(pkgs)
 	e.pkgs = allPkgs
-	if err := g.discoverEnums(allPkgs); err != nil {
+	if err := e.discoverEnums(); err != nil {
 		return nil, err
 	}
 
@@ -194,6 +196,9 @@ func newASTEngine(ctx context.Context, g *generator) (*astEngine, error) {
 		return nil, err
 	}
 	if err := e.rankEnds(); err != nil {
+		return nil, err
+	}
+	if err := e.checkUnionQuoting(); err != nil {
 		return nil, err
 	}
 	if err := e.checkURLArguments(); err != nil {
@@ -229,16 +234,14 @@ func (e *astEngine) resolvePending() error {
 	return nil
 }
 
-// refuseUndecodable refuses each field encoding/json cannot decode in a type
-// a request carries: an endpoint's Request, Params or Query type, or one they
-// reach.
+// refuseUndecodable refuses each field whose written form its reader need
+// not read back (InRefusals) in a type a request body carries: an
+// endpoint's Request type, or one it reaches. Params and Query are read
+// from URL text, which no JSON reader takes.
 func (e *astEngine) refuseUndecodable() {
 	used := map[Type]map[direction]bool{}
 	for i := range e.gen.endpoints {
-		ep := &e.gen.endpoints[i]
-		for _, wt := range []Type{ep.Request, ep.Params, ep.Query} {
-			e.reach(used, wt, dirRequest)
-		}
+		e.reach(used, e.gen.endpoints[i].Request, dirRequest)
 	}
 	for _, ti := range e.types {
 		if used[ti.Type][dirRequest] {
@@ -280,9 +283,9 @@ func (e *astEngine) usedDirections() map[Type]map[direction]bool {
 	return used
 }
 
-// inRefusals lists why encoding/json cannot decode ti, each prefixed with
-// the field's path under name, or name alone for the type itself or a named
-// map's value.
+// inRefusals lists why the generator refuses ti in a request, each
+// prefixed with the field's path under name, or name alone for the type
+// itself or a named map's value.
 func (ti *typeInfo) inRefusals(name string) []string {
 	out := make([]string, 0, len(ti.InRefusals))
 	for _, why := range ti.InRefusals {
@@ -332,7 +335,8 @@ func (e *astEngine) reachFields(used map[Type]map[direction]bool, wt Type, d dir
 }
 
 // rootPackages returns the packages of every registered type and enum, in
-// first-registration order, then those an instantiation names.
+// first-registration order, then those an instantiation's arguments name,
+// a type's or an enum's.
 func (g *generator) rootPackages() []string {
 	var paths []string
 	seen := map[string]bool{}
@@ -356,7 +360,11 @@ func (g *generator) rootPackages() []string {
 			addArgs(&sp.args[i])
 		}
 	}
-	for _, wt := range g.Types {
+	instances := slices.Clone(g.Types)
+	for _, ref := range g.Enums {
+		instances = append(instances, ref.Type)
+	}
+	for _, wt := range instances {
 		if sp, generic, err := parseInstance(wt); generic && err == nil {
 			addArgs(&sp)
 		}
@@ -576,10 +584,11 @@ func indexPackages(pkgs []*packages.Package) map[string]*packages.Package {
 // discoverEnums fills each registered enum's members from its Values and
 // its constants from its own package, reporting every enum it cannot
 // resolve.
-func (g *generator) discoverEnums(allPkgs map[string]*packages.Package) error {
+func (e *astEngine) discoverEnums() error {
+	g := e.gen
 	var errs []error
 	for _, ref := range g.Enums {
-		values, consts, err := enumMembers(ref, allPkgs[ref.Type.PkgPath])
+		values, consts, err := e.enumMembers(ref)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("wiregen: enum %s.%s: %w", ref.Type.PkgPath, ref.Type.Name, err))
 			continue
@@ -595,47 +604,70 @@ func enumValues(wt Type) ([]string, error) {
 	if wt.rt == nil {
 		return nil, errors.New("its Type names no Go type to call Values on; name it with TypeRef or TypeOf")
 	}
-	e, ok := valueMethod[interface{ Values() []string }](wt.rt)
+	values, ok := httpwire.EnumValues(wt.rt)
 	if !ok {
 		return nil, errors.New("has no Values() []string on the value receiver listing its members, which the document, the client and httpwire's binder read")
 	}
-	values := e.Values()
 	if len(values) == 0 {
 		return nil, errors.New("has Values listing no member")
 	}
-	seen := map[string]bool{}
-	for _, v := range values {
-		if seen[v] {
-			return nil, fmt.Errorf("has Values listing %q twice", v)
+	seen := map[string]int{}
+	for i, v := range values {
+		if j, dup := seen[v]; dup {
+			return nil, fmt.Errorf("has Values listing one member at positions %d and %d", j, i)
 		}
-		seen[v] = true
+		seen[v] = i
 	}
-	return slices.Clone(values), nil
+	return values, nil
 }
 
 // enumMembers returns ref's members, its Values, and the Go constants of
-// exactly ref's type in pkg whose wire names, each its value or the name
-// ref.Wire gives it, are among them, in declaration order.
-func enumMembers(ref EnumRef, pkg *packages.Package) (values, consts []string, err error) {
+// exactly ref's type in its package whose wire names, each its value or
+// the name ref.Wire gives it, are among them, in declaration order.
+func (e *astEngine) enumMembers(ref EnumRef) (values, consts []string, err error) {
+	pkg := e.pkgs[ref.Type.PkgPath]
 	if pkg == nil || pkg.Types == nil {
 		return nil, nil, errors.New("package not loaded")
 	}
-	tn, ok := pkg.Types.Scope().Lookup(ref.Type.Name).(*types.TypeName)
-	if !ok {
-		return nil, nil, errors.New("no such type")
+	t, err := e.enumType(pkg, ref.Type)
+	if err != nil {
+		return nil, nil, err
 	}
-	if kindErr := checkEnumKind(ref, tn.Type()); kindErr != nil {
+	if kindErr := checkEnumKind(ref, t); kindErr != nil {
 		return nil, nil, kindErr
+	}
+	if _, cases := closedSets(t); cases {
+		return nil, nil, errors.New("declares Cases() (string, map[string]reflect.Type), the cases httpwire's binder holds a union to, and wiregen refuses it on an enum; drop Cases, or declare the union on a struct type of its own")
 	}
 	if values, err = enumValues(ref.Type); err != nil {
 		return nil, nil, err
 	}
-	consts, err = memberNames(ref, typedConsts(pkg, tn.Type()), values)
+	consts, err = memberNames(ref, typedConsts(pkg, t), values)
 	return values, consts, err
 }
 
-// checkEnumKind rejects an enum type whose kind ref cannot name: a string
-// enum names members by value, an integer enum through Wire.
+// enumType is the type wt names in pkg: a declared type, or an
+// instantiation built from its generic origin and its arguments, each
+// from its own package, whose kind and constants Generate checks.
+func (e *astEngine) enumType(pkg *packages.Package, wt Type) (types.Type, error) {
+	if sp, generic, err := parseInstance(wt); generic {
+		if err != nil {
+			return nil, err
+		}
+		return e.instantiate(&sp)
+	}
+	tn, ok := pkg.Types.Scope().Lookup(wt.Name).(*types.TypeName)
+	if !ok {
+		return nil, errors.New("no such type")
+	}
+	return tn.Type(), nil
+}
+
+// checkEnumKind rejects an enum type whose kind ref cannot name, or that
+// encoding/json writes through another method than the one naming its
+// members: a string enum names them by value and has no writer, an integer
+// enum names them through Wire, which TextEnum takes from its value's
+// MarshalText.
 func checkEnumKind(ref EnumRef, t types.Type) error {
 	basic, ok := t.Underlying().(*types.Basic)
 	switch {
@@ -650,13 +682,25 @@ func checkEnumKind(ref EnumRef, t types.Type) error {
 	default:
 		return errors.New("an enum's underlying type must be a string or an integer")
 	}
-	switch c := marshalCodec(t); {
-	case ref.Wire == nil && c != codecPlain:
-		return errors.New("a string enum's members are its constants' values, but it " + c.why() + "; drop the method")
-	case ref.Wire != nil && c == codecPlain:
-		return errors.New("an integer enum needs a value-receiver MarshalText, or encoding/json writes it as a number")
-	case ref.Wire != nil && c != codecText:
-		return errors.New("an integer enum is named by its MarshalText, but it " + c.why())
+	return enumWriterRefusal(ref, t)
+}
+
+// enumWriterRefusal refuses an enum encoding/json writes through another
+// method than the one naming its members: a string enum with any writer, an
+// integer enum whose value's MarshalText is not its preferred writer.
+func enumWriterRefusal(ref EnumRef, t types.Type) error {
+	c, m := jsonCodecs(t), preferredMethod(t, jsonshape.SideWrite)
+	switch {
+	case ref.Wire == nil && c.Write != jsonshape.CodecKind:
+		return errors.New("a string enum's members are its constants' values, but it " + codecWhy(c.Write) + "; drop the method")
+	case ref.Wire != nil && c.Write == jsonshape.CodecKind:
+		return errors.New("an integer enum needs MarshalText on its value, or encoding/json writes it as a number")
+	case ref.Wire != nil && c.Write == jsonshape.CodecJSON:
+		return errors.New("an integer enum is named by its MarshalText, but it " + codecWhy(c.Write))
+	case ref.Wire != nil && m != jsonshape.MethodMarshalText:
+		return errors.New("an integer enum is named by its MarshalText, but encoding/json writes it through " + string(m) + ", which need not spell it alike; drop " + string(m))
+	case ref.Wire != nil && c.WriteNeedsAddress:
+		return errors.New("an integer enum is named by its value's MarshalText, but its MarshalText is on the pointer alone; move it to a value receiver")
 	}
 	return nil
 }
@@ -685,7 +729,7 @@ func memberNames(ref EnumRef, consts []*types.Const, values []string) (goNames [
 			continue
 		}
 		if prev, dup := byName[name]; dup {
-			return nil, fmt.Errorf("constants %s and %s both encode as %q", prev, c.Name(), name)
+			return nil, fmt.Errorf("constants %s and %s encode alike", prev, c.Name())
 		}
 		byName[name] = c.Name()
 		goNames = append(goNames, c.Name())
@@ -800,27 +844,29 @@ func (e *astEngine) resolveType(wt Type, allPkgs map[string]*packages.Package) (
 
 	ti := &typeInfo{Type: wt, Name: e.gen.names[wt]}
 	full := goName(wt)
+	if why := e.closedSetRefusal(t, wt.named()); why != "" {
+		e.refusals = append(e.refusals, full+": "+why)
+	}
 
 	ti.Doc = commentToJSDoc(typeDoc(pkg, declaredName(wt)))
-	// A type with a marshaler is refused for it below, and is written as
-	// its marshaler's output, so only a plain one is checked here.
-	if why := textOnlyDecoder(t); why != "" && marshalCodec(t) == codecPlain {
+	c := jsonCodecs(t)
+	// A type with a writer is refused for it below, and is written through
+	// that method, so only one written by its kind is checked here.
+	if why := plainReadRefusal(t, c.Read); why != "" && c.Write == jsonshape.CodecKind {
 		ti.InRefusals = append(ti.InRefusals, why)
 	}
 
-	switch c, role := marshalCodec(t), e.gen.typeRoles[wt]; {
-	case c != codecPlain && role != "":
-		e.refusals = append(e.refusals, full+": is the "+role+", but "+c.why()+"; drop the method")
-	case c != codecPlain:
-		e.refusals = append(e.refusals, full+": is registered, but "+c.why()+"; drop the method")
+	switch role := e.gen.typeRoles[wt]; {
+	case c.Write != jsonshape.CodecKind && role != "":
+		e.refusals = append(e.refusals, full+": is the "+role+", but "+codecWhy(c.Write)+"; drop the method")
+	case c.Write != jsonshape.CodecKind:
+		e.refusals = append(e.refusals, full+": is registered, but "+codecWhy(c.Write)+"; drop the method")
 	}
 	if mp != nil {
 		e.resolveMapTypeInfo(ti, mp, full)
 		return ti, nil
 	}
-	e.selected = selectedFields(st)
-	ti.Fields = e.resolveStructFields(st, pkg, allPkgs, 0, nil)
-	e.selected = nil
+	ti.Fields = e.resolveStructFields(t, st, pkg, allPkgs)
 	for i := range ti.Fields {
 		for _, why := range ti.Fields[i].Refusals {
 			e.refusals = append(e.refusals, full+"."+ti.Fields[i].GoName+": "+why)
@@ -876,7 +922,7 @@ func (e *astEngine) checkURLArguments() error {
 // its refusals; a bound it declares is refused, as none applies to a map.
 func (e *astEngine) resolveMapTypeInfo(ti *typeInfo, named *types.Named, full string) {
 	fi := fieldInfo{}
-	e.resolveInto(named.Underlying(), &fi)
+	e.resolveInto(named.Underlying(), &fi, byValue)
 	e.applyBounds(named, full, &fi)
 	for _, why := range fi.Refusals {
 		// applyBounds names the type in its own refusals; name it once.
@@ -885,179 +931,147 @@ func (e *astEngine) resolveMapTypeInfo(ti *typeInfo, named *types.Named, full st
 	ti.Map = &fi
 }
 
-func (e *astEngine) resolveStructFields(st *types.Struct, pkg *packages.Package, allPkgs map[string]*packages.Package, depth int, visited map[*types.Struct]bool) []fieldInfo {
-	if visited == nil {
-		visited = make(map[*types.Struct]bool)
+// resolveStructFields plans struct type t's JSON members, as httpwire
+// selects them for its binder, in field order.
+func (e *astEngine) resolveStructFields(t types.Type, st *types.Struct, pkg *packages.Package, allPkgs map[string]*packages.Package) []fieldInfo {
+	members, _ := jsonshape.Select(e.typeKey(t), e.jsonFields)
+	fields := make([]fieldInfo, 0, len(members))
+	for _, m := range members {
+		fields = append(fields, e.resolveMember(st, m, pkg, allPkgs))
 	}
-	if visited[st] {
-		return nil
-	}
-	visited[st] = true
-	// Scope visited to the current ancestry path: a struct on its own path is
-	// a real cycle (skipped above), but a common base reached via two sibling
-	// embeds (diamond) must be walked on both paths so its duplicated fields
-	// collide at equal depth and drop in dedupJSONFields (encoding/json behavior).
-	defer delete(visited, st)
+	return fields
+}
 
-	var raw []fieldInfo
+// resolveMember plans member m of struct st: the field at the end of m's
+// path, then each embedded field on the path that promotes it, innermost
+// first.
+func (e *astEngine) resolveMember(st *types.Struct, m jsonshape.Member, pkg *packages.Package, allPkgs map[string]*packages.Package) fieldInfo {
+	type embed struct {
+		f      *types.Var
+		target types.Type
+		tag    string
+	}
+	embeds := make([]embed, 0, len(m.Path)-1)
+	for _, i := range m.Path[:len(m.Path)-1] {
+		f := st.Field(i)
+		target := types.Unalias(f.Type())
+		if p, ok := target.(*types.Pointer); ok {
+			target = types.Unalias(p.Elem())
+		}
+		embeds = append(embeds, embed{f, target, st.Tag(i)})
+		// jsonshape.Select flattens a field only when it names a struct, as
+		// itself or through an unnamed pointer.
+		st, _ = target.Underlying().(*types.Struct)
+	}
+	leaf := m.Path[len(m.Path)-1]
+	f := st.Field(leaf)
+	fi := e.resolveNamedField(f, m, st.Tag(leaf), pkg, allPkgs)
+	fi.ViaEmbedPtr = m.ViaPointer
+	if p, ok := types.Unalias(f.Type()).(*types.Pointer); ok && f.Anonymous() && !f.Exported() {
+		fi.InRefusals = append(fi.InRefusals, "is the embedded pointer to unexported "+p.Elem().String()+", which encoding/json cannot allocate to decode into; export the type or embed it by value")
+	}
+	for _, em := range slices.Backward(embeds) {
+		_, viaPtr := types.Unalias(em.f.Type()).(*types.Pointer)
+		_, tagged := reflect.StructTag(em.tag).Lookup("wiregen")
+		promote(&fi, em.f, em.target, viaPtr, tagged)
+	}
+	return fi
+}
+
+// embedOptionWhy is why a field the json embed option marks is refused.
+const embedOptionWhy = "has the json embed option and no json name, which encoding/json versions read differently: the default Go 1.27 build flattens the field or reads the struct's unknown members into it, and classic encoding/json keeps it one member; embed the field or drop the option"
+
+// embedOption reports whether struct tag tag gives no json name and has the
+// embed option.
+func embedOption(tag string) bool {
+	name, opts, _ := strings.Cut(reflect.StructTag(tag).Get("json"), ",")
+	return name == "" && slices.Contains(strings.Split(opts, ","), "embed")
+}
+
+// jsonFields lists struct type t's fields for jsonshape.Select, a
+// struct a field names by its key, and refuses a field the embed option
+// marks, whether or not it gives a member.
+func (e *astEngine) jsonFields(t types.Type) []jsonshape.Field[types.Type] {
+	// Select passes the root, a struct, and the structs fields flatten.
+	st, _ := t.Underlying().(*types.Struct)
+	out := make([]jsonshape.Field[types.Type], 0, st.NumFields())
 	for i := range st.NumFields() {
 		f := st.Field(i)
-		tag := parseJSONTag(st.Tag(i))
-		if f.Anonymous() {
-			raw = append(raw, e.resolveEmbeddedField(f, tag, depth, pkg, allPkgs, visited)...)
-			continue
+		jf := jsonshape.Field[types.Type]{Name: f.Name(), Tag: reflect.StructTag(st.Tag(i)), Exported: f.Exported(), Embedded: f.Anonymous(), Kind: reflectKind(f.Type())}
+		target := types.Unalias(f.Type())
+		switch u := target.Underlying().(type) {
+		case *types.Pointer:
+			target = types.Unalias(u.Elem())
+			jf.Elem = reflectKind(target)
+		case *types.Array:
+			jf.Len = int(u.Len())
 		}
-		if f.Exported() && !tag.skip && e.selects(f) {
-			raw = append(raw, e.resolveNamedField(f, tag, depth, pkg, allPkgs))
+		// encoding/json flattens a struct or an unnamed pointer to one.
+		_, unnamed := types.Unalias(f.Type()).(*types.Pointer)
+		if _, isStruct := target.Underlying().(*types.Struct); isStruct && (jf.Kind != reflect.Pointer || unnamed) {
+			jf.Struct = e.typeKey(target)
 		}
+		jf.Codecs = jsonCodecs(target)
+		if embedOption(st.Tag(i)) {
+			e.refuseOnce(t.String() + "." + f.Name() + ": " + embedOptionWhy)
+		}
+		out = append(out, jf)
 	}
-	return dedupJSONFields(raw)
+	return out
 }
 
-// selects reports whether f is among the selected fields.
-func (e *astEngine) selects(f *types.Var) bool { return e.selected == nil || e.selected[f] }
-
-// selectedFields are the named fields of st, promoted ones included, that
-// survive encoding/json's selection as resolveStructFields applies it,
-// decided from names, depths and tags alone.
-func selectedFields(st *types.Struct) map[*types.Var]bool {
-	var sel fieldSelector
-	kept := sel.walk(st, 0, map[*types.Struct]bool{})
-	selected := make(map[*types.Var]bool, len(kept))
-	for i := range kept {
-		n, _ := strconv.Atoi(kept[i].GoName)
-		selected[sel.vars[n]] = true
-	}
-	return selected
-}
-
-// fieldSelector walks a struct's fields as resolveStructFields does,
-// standing each in for a fieldInfo whose GoName is its index into vars.
-type fieldSelector struct{ vars []*types.Var }
-
-func (s *fieldSelector) walk(st *types.Struct, depth int, visited map[*types.Struct]bool) []fieldInfo {
-	if visited[st] {
-		return nil
-	}
-	visited[st] = true
-	defer delete(visited, st)
-	var raw []fieldInfo
-	for i := range st.NumFields() {
-		f := st.Field(i)
-		tag := parseJSONTag(st.Tag(i))
-		embSt, isStruct := embeddedStruct(f)
-		switch {
-		case tag.skip, !f.Anonymous() && !f.Exported(), f.Anonymous() && !f.Exported() && !isStruct:
-		case f.Anonymous() && tag.name == "" && tag.badName == "" && isStruct:
-			raw = append(raw, s.walk(embSt, depth+1, visited)...)
-		default:
-			s.vars = append(s.vars, f)
-			raw = append(raw, fieldInfo{WireName: cmp.Or(tag.name, f.Name()), Tagged: tag.name != "", Depth: depth, GoName: strconv.Itoa(len(s.vars) - 1)})
+// typeKey is t's one handle for the member selection: the first type seen
+// identical to it, since go/types may build an instantiation twice.
+func (e *astEngine) typeKey(t types.Type) types.Type {
+	for _, k := range e.keys {
+		if types.Identical(k, t) {
+			return k
 		}
 	}
-	return dedupJSONFields(raw)
-}
-
-// embeddedStruct is the struct embedded field f flattens, through one
-// pointer, and whether its type is a struct.
-func embeddedStruct(f *types.Var) (*types.Struct, bool) {
-	t := types.Unalias(f.Type())
-	if p, ok := t.(*types.Pointer); ok {
-		t = types.Unalias(p.Elem())
-	}
-	st, ok := t.Underlying().(*types.Struct)
-	return st, ok
-}
-
-// jsonTag is a struct field's json tag as encoding/json's typeFields reads
-// it, and its wiregen tag.
-type jsonTag struct {
-	name       string // "" when absent or not a valid key name
-	badName    string // a name isValidJSONName refuses
-	wiregen    string
-	skip       bool // json:"-"
-	omitEmpty  bool
-	omitZero   bool
-	quoted     bool // the ,string option is present
-	hasWiregen bool // tells an empty wiregen tag from none
-}
-
-func parseJSONTag(tag string) jsonTag {
-	v := reflect.StructTag(tag).Get("json")
-	wg, hasWG := reflect.StructTag(tag).Lookup("wiregen")
-	if v == "-" {
-		return jsonTag{skip: true}
-	}
-	name, opts, _ := strings.Cut(v, ",")
-	t := jsonTag{name: name, wiregen: wg, hasWiregen: hasWG}
-	if name != "" && !isValidJSONName(name) {
-		t.name, t.badName = "", name
-	}
-	for o := range strings.SplitSeq(opts, ",") {
-		switch o {
-		case "omitempty":
-			t.omitEmpty = true
-		case "omitzero":
-			t.omitZero = true
-		case "string":
-			t.quoted = true
-		}
-	}
+	e.keys = append(e.keys, t)
 	return t
 }
 
-// isValidJSONName is encoding/json's v1 isValidTag
-// (https://cs.opensource.google/go/go/+/refs/tags/go1.27.2:src/encoding/json/encode.go;l=946).
-// v1 ignores a name outside this set and keeps the Go name, while the
-// encoder Go 1.27 builds by default (GOEXPERIMENT=jsonv2) reads it up to a
-// reserved character, so Generate refuses such a name.
-func isValidJSONName(s string) bool {
-	if s == "" {
-		return false
+// reflectKind is the reflect.Kind of a value of type t.
+func reflectKind(t types.Type) reflect.Kind {
+	switch u := t.Underlying().(type) {
+	case *types.Basic:
+		return basicKinds[u.Kind()]
+	case *types.Pointer:
+		return reflect.Pointer
+	case *types.Struct:
+		return reflect.Struct
+	case *types.Array:
+		return reflect.Array
+	case *types.Slice:
+		return reflect.Slice
+	case *types.Map:
+		return reflect.Map
+	case *types.Interface:
+		return reflect.Interface
+	case *types.Signature:
+		return reflect.Func
+	case *types.Chan:
+		return reflect.Chan
+	default:
+		return reflect.Invalid
 	}
-	for _, c := range s {
-		if !strings.ContainsRune("!#$%&()*+-./:;<=>?@[]^_{|}~ ", c) && !unicode.IsLetter(c) && !unicode.IsDigit(c) {
-			return false
-		}
-	}
-	return true
 }
 
-// resolveEmbeddedField applies encoding/json's typeFields rules to an
-// embedded field: an untagged struct embed, exported or not, is flattened
-// into the parent; an unexported non-struct embed is skipped; any other embed
-// is a field named by its tag or its type name.
-func (e *astEngine) resolveEmbeddedField(f *types.Var, tag jsonTag, depth int, pkg *packages.Package, allPkgs map[string]*packages.Package, visited map[*types.Struct]bool) []fieldInfo {
-	declared := f.Type()
-	ptr, viaPtr := types.Unalias(declared).(*types.Pointer)
-	if viaPtr {
-		declared = ptr.Elem()
-	}
-	embType := types.Unalias(declared)
-	embSt, isStruct := embType.Underlying().(*types.Struct)
-	if (!f.Exported() && !isStruct) || tag.skip {
-		return nil
-	}
-	if tag.name != "" || tag.badName != "" || !isStruct {
-		if !e.selects(f) {
-			return nil
-		}
-		return []fieldInfo{e.resolveNamedField(f, tag, depth, pkg, allPkgs)}
-	}
-	promoted := e.resolveStructFields(embSt, pkg, allPkgs, depth+1, visited)
-	for i := range promoted {
-		promote(&promoted[i], f, embType, viaPtr, tag.hasWiregen)
-	}
-	return promoted
+// basicKinds are the reflect kinds of the typed basic types.
+var basicKinds = map[types.BasicKind]reflect.Kind{
+	types.Bool: reflect.Bool, types.String: reflect.String, types.UnsafePointer: reflect.UnsafePointer,
+	types.Int: reflect.Int, types.Int8: reflect.Int8, types.Int16: reflect.Int16, types.Int32: reflect.Int32, types.Int64: reflect.Int64,
+	types.Uint: reflect.Uint, types.Uint8: reflect.Uint8, types.Uint16: reflect.Uint16, types.Uint32: reflect.Uint32, types.Uint64: reflect.Uint64,
+	types.Uintptr: reflect.Uintptr, types.Float32: reflect.Float32, types.Float64: reflect.Float64,
+	types.Complex64: reflect.Complex64, types.Complex128: reflect.Complex128,
 }
 
 // promote applies to p, promoted through embedded field f of type embType,
-// what the embed changes: its selector, its absence through a pointer, and
-// the refusals of a wiregen tag on the embed and of a pointer encoding/json
-// cannot allocate.
+// what the embed changes: its selector, and the refusals of a wiregen tag on
+// the embed and of a pointer encoding/json cannot allocate.
 func promote(p *fieldInfo, f *types.Var, embType types.Type, viaPtr, tagged bool) {
 	p.GoName = f.Name() + "." + p.GoName
-	p.ViaEmbedPtr = p.ViaEmbedPtr || viaPtr
 	if tagged {
 		p.refuse("the wiregen tag on embedded " + f.Name() + " pins no field; tag the field itself")
 	}
@@ -1069,10 +1083,14 @@ func promote(p *fieldInfo, f *types.Var, embType types.Type, viaPtr, tagged bool
 	}
 }
 
-func (e *astEngine) resolveNamedField(f *types.Var, tag jsonTag, depth int, pkg *packages.Package, allPkgs map[string]*packages.Package) fieldInfo {
-	quoted := tag.quoted && quotable(f.Type())
-	fi := e.resolveFieldType(f.Type(), depth)
-	fi.WireName = cmp.Or(tag.name, f.Name())
+// resolveNamedField plans field f as member m, under its struct tag.
+func (e *astEngine) resolveNamedField(f *types.Var, m jsonshape.Member, tag string, pkg *packages.Package, allPkgs map[string]*packages.Package) fieldInfo {
+	quoted := m.QuotedOn(jsonshape.SideWrite)
+	fi := e.resolveFieldType(f.Type(), byValue)
+	if quoted != m.QuotedOn(jsonshape.SideRead) {
+		fi.InRefusals = append(fi.InRefusals, "has a marshaler or an unmarshaler without the other, so encoding/json applies its ,string option on one side only")
+	}
+	fi.WireName = m.Name
 	if b := libraryBounds(f, fi.WireName); b != nil && fi.Bounds == nil {
 		fi.Bounds = b
 	}
@@ -1080,21 +1098,20 @@ func (e *astEngine) resolveNamedField(f *types.Var, tag jsonTag, depth int, pkg 
 		fi.quote()
 	}
 	fi.refuseWide()
-	fi.Tagged = tag.name != ""
 	fi.GoName = f.Name()
 	fi.Doc = findFieldDoc(f, pkg, allPkgs)
-	fi.Omittable = tag.omitZero || (tag.omitEmpty && omitemptyApplies(f.Type()))
-	if tag.badName != "" {
-		fi.Refusals = append(fi.Refusals, fmt.Sprintf("json tag name %q has a character outside letters, digits and !#$%%&()*+-./:;<=>?@[]^_{|}~ and space, which encoding/json versions read differently", tag.badName))
+	fi.Omittable = m.Omittable
+	if m.BadName {
+		fi.Refusals = append(fi.Refusals, fmt.Sprintf("json tag name %q has a character outside letters, digits and !#$%%&()*+-./:;<=>?@[]^_{|}~ and space, which encoding/json versions read differently", m.Name))
 	}
-	if tag.quoted && !quoted {
+	if m.StringOption && !quoted {
 		fi.Refusals = append(fi.Refusals, "the ,string option applies only to a boolean, number or string with no marshaler, under at most one pointer; encoding/json ignores it here")
 	}
-	if !fi.Tagged && e.gen.o.requireJSONTags {
+	if !m.Tagged && e.gen.o.requireJSONTags {
 		fi.Refusals = append(fi.Refusals, "no json tag names it")
 	}
-	if tag.hasWiregen {
-		e.applyConst(tag.wiregen, &fi)
+	if wg, ok := reflect.StructTag(tag).Lookup("wiregen"); ok {
+		e.applyConst(wg, &fi)
 	}
 	return fi
 }
@@ -1178,90 +1195,26 @@ var quotedPatterns = map[wireKind]string{
 	kindBool:   httpwire.PatternJSONBool,
 }
 
-// quotable reports whether encoding/json applies the ,string option to a
-// field of type t: a boolean, number or string under at most one unnamed
-// pointer, encoded without a marshaler.
-func quotable(t types.Type) bool {
-	t = types.Unalias(t)
-	if p, ok := t.(*types.Pointer); ok {
-		t = types.Unalias(p.Elem())
-	}
-	b, ok := t.Underlying().(*types.Basic)
-	return ok && b.Info()&(types.IsBoolean|types.IsInteger|types.IsFloat|types.IsString) != 0 &&
-		b.Info()&types.IsUntyped == 0 && marshalCodec(t) == codecPlain
-}
-
-// omitemptyApplies reports whether encoding/json's omitempty can ever find a
-// value of type t empty: never a struct, and an array only of length 0.
-func omitemptyApplies(t types.Type) bool {
-	switch u := t.Underlying().(type) {
-	case *types.Struct:
-		return false
-	case *types.Array:
-		return u.Len() == 0
-	}
-	return true
-}
-
-// dedupJSONFields applies encoding/json's field-selection semantics to the raw
-// promoted fields: for each wire name the shallowest depth wins, and a wire
-// name tied at its shallowest depth by more than one field is dropped
-// (ambiguous promotion). Declaration order is preserved.
-func dedupJSONFields(raw []fieldInfo) []fieldInfo {
-	type entry struct {
-		field fieldInfo
-		count int
-	}
-	best := make(map[string]*entry, len(raw))
-	for i := range raw {
-		fi := raw[i]
-		ent, ok := best[fi.WireName]
-		if !ok {
-			best[fi.WireName] = &entry{field: fi, count: 1}
-			continue
-		}
-		if fi.Depth < ent.field.Depth {
-			ent.field = fi
-			ent.count = 1
-		} else if fi.Depth == ent.field.Depth {
-			ent.field, ent.count = equalDepthWinner(&ent.field, ent.count, &fi)
-		}
-	}
-
-	seen := make(map[string]bool, len(best))
-	var result []fieldInfo
-	for i := range raw {
-		wireName := raw[i].WireName
-		if seen[wireName] {
-			continue
-		}
-		seen[wireName] = true
-		if best[wireName].count == 1 {
-			result = append(result, best[wireName].field)
-		}
-	}
-	return result
-}
-
-// equalDepthWinner applies encoding/json's equal-depth promotion
-// tiebreak: a tagged field dominates an untagged one; two fields that
-// are both tagged or both untagged at the same depth are an ambiguous
-// promotion (count is bumped so the caller drops the wire name).
-// Returns the winning field and its updated tie count.
-func equalDepthWinner(cur *fieldInfo, curCount int, cand *fieldInfo) (winner fieldInfo, count int) {
-	switch {
-	case cand.Tagged && !cur.Tagged:
-		return *cand, 1 // tagged field dominates at equal depth
-	case !cand.Tagged && cur.Tagged:
-		return *cur, curCount // keep the tagged winner; not a real collision
-	default:
-		return *cur, curCount + 1
+// refuseOnce adds refusal r, unless an earlier struct read already has.
+func (e *astEngine) refuseOnce(r string) {
+	if !slices.Contains(e.refusals, r) {
+		e.refusals = append(e.refusals, r)
 	}
 }
 
-func (e *astEngine) resolveFieldType(t types.Type, depth int) fieldInfo {
-	fi := fieldInfo{Depth: depth}
-	e.resolveInto(t, &fi)
+// place is where encoding/json meets a value it writes: addressed behind a
+// pointer or as a slice item, or by value as a struct member, a map value or
+// a Null's V, where the binder refuses a writer that needs an address.
+type place uint8
+
+const (
+	byValue place = iota
+	addressed
+)
+
+func (e *astEngine) resolveFieldType(t types.Type, at place) fieldInfo {
+	var fi fieldInfo
+	e.resolveInto(t, &fi, at)
 	return fi
 }
 
@@ -1279,7 +1232,7 @@ func (e *astEngine) resolveBasic(ut *types.Basic, fi *fieldInfo) {
 	}
 }
 
-func (e *astEngine) resolveInto(t types.Type, fi *fieldInfo) {
+func (e *astEngine) resolveInto(t types.Type, fi *fieldInfo, at place) {
 	if isNamed(types.Unalias(t), "time", "Duration") {
 		fi.refuse("a time.Duration encodes as integer nanoseconds; send int64 milliseconds")
 		return
@@ -1290,12 +1243,12 @@ func (e *astEngine) resolveInto(t types.Type, fi *fieldInfo) {
 	}
 	switch ut := t.(type) {
 	case *types.Alias:
-		e.resolveInto(types.Unalias(ut), fi)
+		e.resolveInto(types.Unalias(ut), fi, at)
 	case *types.Pointer:
 		fi.Ptrs++
-		e.resolveInto(ut.Elem(), fi)
+		e.resolveInto(ut.Elem(), fi, addressed)
 	case *types.Named:
-		e.resolveNamedType(ut, fi)
+		e.resolveNamedType(ut, fi, at)
 	case *types.Basic:
 		e.resolveBasic(ut, fi)
 	case *types.Slice:
@@ -1313,11 +1266,11 @@ func (e *astEngine) resolveInto(t types.Type, fi *fieldInfo) {
 	}
 }
 
-// resolveNamedType resolves a named type in encoding/json's order: the
-// standard-library special cases, a registered enum (whose codec
-// discoverEnums checked), a marshaler, a registered struct, otherwise its
-// underlying type.
-func (e *astEngine) resolveNamedType(ut *types.Named, fi *fieldInfo) {
+// resolveNamedType resolves a named type at place at in encoding/json's
+// order: the standard-library special cases, a registered enum (whose codec
+// discoverEnums checked), a registered struct or map, a writer, otherwise
+// its underlying type.
+func (e *astEngine) resolveNamedType(ut *types.Named, fi *fieldInfo, at place) {
 	name := ut.Obj().Name()
 	pkgPath := ""
 	if ut.Obj().Pkg() != nil {
@@ -1332,9 +1285,15 @@ func (e *astEngine) resolveNamedType(ut *types.Named, fi *fieldInfo) {
 	if stdlibWireType(pkgPath, name, fi) {
 		return
 	}
+	// A registered type's own resolution refuses it once (resolveType).
+	if why := e.closedSetRefusal(ut, ref); why != "" && !registered {
+		fi.refuse(fullName + " " + why)
+		return
+	}
+	c := jsonCodecs(ut)
 	if _, ok := e.gen.enums[ref]; ok {
 		fi.Kind, fi.TSType, fi.Ref, fi.RefName = kindEnum, key, ref, key
-		fi.needDecoder(ut)
+		fi.needDecoder(ut, c)
 		return
 	}
 	// An interface's dynamic value picks its own encoding, MarshalText or not.
@@ -1342,8 +1301,7 @@ func (e *astEngine) resolveNamedType(ut *types.Named, fi *fieldInfo) {
 		fi.refuse("interface " + fullName + " has no checked shape; use json.RawMessage")
 		return
 	}
-	codec := marshalCodec(ut)
-	if !registered && codec == codecPlain && structOrMap(ut) {
+	if !registered && c.Write == jsonshape.CodecKind && structOrMap(ut) {
 		if why := e.registerReached(ut); why != "" {
 			fi.refuse(why)
 			return
@@ -1351,32 +1309,102 @@ func (e *astEngine) resolveNamedType(ut *types.Named, fi *fieldInfo) {
 		ref, key, fullName, registered = e.gen.namedRef(ut)
 	}
 	if registered {
-		referenceRegistered(ut, ref, key, fullName, codec, fi)
+		referenceRegistered(ut, ref, key, fullName, c.Write, fi)
 		return
 	}
-	switch codec {
-	case codecText:
+	e.resolveByWriter(ut, fi, c, fullName, at)
+}
+
+// resolveByWriter plans unregistered named type ut, whose codecs are c, at
+// place at by its preferred writer: a text writer's string, or its
+// underlying type when its kind writes it, then its bounds.
+func (e *astEngine) resolveByWriter(ut *types.Named, fi *fieldInfo, c jsonshape.Codecs, fullName string, at place) {
+	if why := writerRefusal(ut, c, at); why != "" {
+		fi.refuse(fullName + " " + why)
+		return
+	}
+	if c.Write == jsonshape.CodecText {
 		fi.Kind, fi.TSType = kindString, tsString
-		fi.needDecoder(ut)
-	case codecPlain:
-		if !e.resolveInline(ut, fullName, fi) {
-			return
-		}
-		fi.needDecoder(ut)
-	default:
-		fi.refuse(fullName + " " + codec.why())
+	} else if !e.resolveInline(ut, fullName, fi, at) {
 		return
 	}
+	fi.needDecoder(ut, c)
 	e.applyBounds(ut, fullName, fi)
 }
 
+// writerRefusal says why the generator refuses a value of t at place at for
+// its preferred writer, read after t's name, or "": a JSON writer's output
+// has no checked shape, a writer that needs an address is skipped where
+// encoding/json does not address the value, and one promoted through an
+// embedded pointer or interface may run on nil.
+func writerRefusal(t *types.Named, c jsonshape.Codecs, at place) string {
+	m := preferredMethod(t, jsonshape.SideWrite)
+	switch {
+	case c.Write == jsonshape.CodecJSON:
+		return codecWhy(c.Write)
+	case c.WriteNeedsAddress && at == byValue:
+		return "is held by value, where encoding/json may not address it, and its preferred writer " + string(m) + " needs an address; hold a pointer, or move the method to a value receiver"
+	}
+	return embeddedMethodRefusal(t, m)
+}
+
 var httpwirePath = reflect.TypeFor[httpwire.Envelope]().PkgPath()
+
+// closedSetRefusal says why the generator refuses t, registered as ref,
+// read after its name: t declares a closed set httpwire's binder holds its
+// values to (closedSets) and is not registered as that enum or union, so
+// the client would carry it as a plain value; "" otherwise.
+func (e *astEngine) closedSetRefusal(t types.Type, ref Type) string {
+	values, cases := closedSets(t)
+	if _, ok := e.gen.enums[ref]; values && !ok {
+		return "declares Values() []string, the members httpwire's binder holds it to, but is no registered enum; register it with StringEnum or TextEnum, or drop Values"
+	}
+	if cases && !e.isUnion(ref) {
+		return "declares Cases() (string, map[string]reflect.Type), the cases httpwire's binder holds it to, but is no registered union; register its Union, or drop Cases"
+	}
+	return ""
+}
+
+// isUnion reports whether ref is a registered Union's type.
+func (e *astEngine) isUnion(ref Type) bool {
+	return slices.ContainsFunc(e.gen.Unions, func(u Union) bool { return u.Type.named() == ref })
+}
+
+// closedSets reports whether t's value or pointer, or an interface t
+// itself, has each closed-set method, its own or promoted, with the
+// signature the binder reads: Values() []string and Cases() (string,
+// map[string]reflect.Type).
+func closedSets(t types.Type) (values, cases bool) {
+	ms := types.NewMethodSet(types.NewPointer(t))
+	if types.IsInterface(t) {
+		ms = types.NewMethodSet(t)
+	}
+	results := func(name string) *types.Tuple {
+		sel := ms.Lookup(nil, name)
+		if sel == nil {
+			return nil
+		}
+		sig, ok := sel.Type().(*types.Signature)
+		if !ok || sig.TypeParams().Len() != 0 || sig.Params().Len() != 0 {
+			return nil
+		}
+		return sig.Results()
+	}
+	if r := results("Values"); r.Len() == 1 && types.Identical(r.At(0).Type(), types.NewSlice(types.Typ[types.String])) {
+		values = true
+	}
+	if r := results("Cases"); r.Len() == 2 && types.Identical(r.At(0).Type(), types.Typ[types.String]) {
+		m, ok := types.Unalias(r.At(1).Type()).(*types.Map)
+		cases = ok && types.Identical(m.Key(), types.Typ[types.String]) && isNamed(types.Unalias(m.Elem()), "reflect", "Type")
+	}
+	return values, cases
+}
 
 // resolveNull plans httpwire.Null[T] as T that may also be null, refusing a
 // T that can itself encode as null, which would decode as Valid false.
 func (e *astEngine) resolveNull(ut *types.Named, fi *fieldInfo) {
 	ptrs := fi.Ptrs
-	e.resolveInto(ut.TypeArgs().At(0), fi)
+	e.resolveInto(ut.TypeArgs().At(0), fi, byValue)
 	if fi.Kind != kindRefused && (fi.Null || fi.Ptrs > ptrs || fi.Kind == kindRaw || fi.nilValue()) {
 		fi.refuse(types.TypeString(ut, nil) + " holds a value encoding/json can write as null, which would read back as Valid false; use a type that is never null")
 	}
@@ -1416,14 +1444,14 @@ func (e *astEngine) registerReached(ut *types.Named) string {
 // type into fi, refusing a slice that reaches itself, which would expand
 // without end. The key is the instance, so GL[GL[int]] is two types, not a
 // cycle. It reports whether fi was planned.
-func (e *astEngine) resolveInline(ut *types.Named, fullName string, fi *fieldInfo) bool {
+func (e *astEngine) resolveInline(ut *types.Named, fullName string, fi *fieldInfo, at place) bool {
 	key := types.TypeString(ut, nil)
 	if e.expanding[key] {
 		fi.refuse(fullName + " reaches itself, which no inline shape can hold; route the cycle through a struct or named map")
 		return false
 	}
 	e.expanding[key] = true
-	e.resolveInto(ut.Underlying(), fi)
+	e.resolveInto(ut.Underlying(), fi, at)
 	delete(e.expanding, key)
 	return true
 }
@@ -1432,10 +1460,10 @@ func (e *astEngine) resolveInline(ut *types.Named, fullName string, fi *fieldInf
 // A registered named map is referenced by name, as a registered struct is,
 // and keeps a map's null rules: Elem stays nil and the value's plan lives on
 // the registered type.
-func referenceRegistered(ut *types.Named, ref Type, name, fullName string, codec codec, fi *fieldInfo) {
+func referenceRegistered(ut *types.Named, ref Type, name, fullName string, write jsonshape.Codec, fi *fieldInfo) {
 	switch _, isMap := ut.Underlying().(*types.Map); {
-	case codec != codecPlain:
-		fi.refuse(fullName + " is registered, but " + codec.why())
+	case write != jsonshape.CodecKind:
+		fi.refuse(fullName + " is registered, but " + codecWhy(write))
 	case isMap:
 		fi.Kind, fi.TSType, fi.Ref, fi.RefName = kindMap, name, ref, name
 	default:
@@ -1446,61 +1474,57 @@ func referenceRegistered(ut *types.Named, ref Type, name, fullName string, codec
 // applyBounds gives fi the bounds named type t declares, refusing any it
 // cannot read or that does not fit fi's shape.
 func (e *astEngine) applyBounds(t *types.Named, fullName string, fi *fieldInfo) {
-	b, refusals := e.namedBounds(t)
-	for _, why := range refusals {
-		fi.refuse(fullName + " " + why)
+	b, why := e.namedBounds(t)
+	if b != nil {
+		why = append(why, b.misfits(t, fi)...)
+		fi.Bounds = b
 	}
-	if b == nil {
-		return
-	}
-	if why := b.misfit(fi); why != "" {
-		fi.refuse(fullName + " " + why)
-	} else if why := setMembersRefusal(t); b.unique && why != "" {
-		fi.refuse(fullName + " " + why)
-	}
-	fi.Bounds = b
-	// A Range on a non-integer leaves IntRange nil; misfit refused it above.
-	if c := fi.checkedBounds(); fi.IntRange != nil && c.hasRange && c.min > c.max {
-		fi.refuse(fmt.Sprintf("%s Range %d to %d lies outside %d to %d, its kind's range", fullName, b.min, b.max, fi.IntRange[0], fi.IntRange[1]))
+	// Refused only after every check: a refusal makes fi refused, whose kind
+	// the checks would read.
+	for _, w := range why {
+		fi.refuse(fullName + " " + w)
 	}
 }
 
-// needDecoder records an InRefusal when encoding/json cannot decode what
-// it encodes for t: a marshaler's output needs the matching unmarshaler on
-// *t (json.Unmarshaler, or encoding.TextUnmarshaler for text), and a plain
-// shape needs a decoder that is not text-only (textOnlyDecoder).
-func (fi *fieldInfo) needDecoder(t types.Type) {
-	ptr := types.NewPointer(t)
-	switch marshalCodec(t) {
-	case codecJSON:
-		if !types.Implements(ptr, jsonUnmarshaler) {
-			fi.InRefusals = append(fi.InRefusals, t.String()+" implements json.Marshaler but not json.Unmarshaler, so encoding/json cannot decode it")
+// needDecoder records an InRefusal when encoding/json may read t, whose
+// codecs are c, in another form than the one it writes, which the client
+// plans and sends: a text writer's output needs UnmarshalText on *t, and a
+// kind's shape needs a read by its kind or, for a string type alone,
+// UnmarshalText (plainReadRefusal).
+func (fi *fieldInfo) needDecoder(t types.Type, c jsonshape.Codecs) {
+	switch c.Write {
+	case jsonshape.CodecText:
+		switch c.Read {
+		case jsonshape.CodecKind:
+			fi.InRefusals = append(fi.InRefusals, t.String()+" implements encoding.TextMarshaler or encoding.TextAppender but no unmarshaler, so encoding/json cannot decode it")
+		case jsonshape.CodecJSON:
+			fi.InRefusals = append(fi.InRefusals, t.String()+" writes its text through encoding.TextMarshaler or encoding.TextAppender but reads through json.Unmarshaler or json/v2's UnmarshalerFrom, which need not read that text")
+		case jsonshape.CodecText:
 		}
-	case codecText:
-		if !types.Implements(ptr, jsonUnmarshaler) && !types.Implements(ptr, textUnmarshaler) {
-			fi.InRefusals = append(fi.InRefusals, t.String()+" implements encoding.TextMarshaler but not encoding.TextUnmarshaler, so encoding/json cannot decode it")
-		}
-	case codecPlain:
-		if why := textOnlyDecoder(t); why != "" {
+	case jsonshape.CodecKind:
+		if why := plainReadRefusal(t, c.Read); why != "" {
 			fi.InRefusals = append(fi.InRefusals, why)
 		}
-	case codecPtrText:
-		// A pointer-receiver MarshalText is refused before a decoder is needed.
+	case jsonshape.CodecJSON:
+		// writerRefusal refuses a JSON writer before a decoder is needed.
 	}
 }
 
-// textOnlyDecoder explains why encoding/json cannot read back a type it
-// writes in its plain shape, or returns "": a pointer UnmarshalText with no
-// UnmarshalJSON is called only for a JSON string, and for a type that is not
-// a string that string, if any, holds base64 or decimal text the method need
-// not read.
-func textOnlyDecoder(t types.Type) string {
-	ptr := types.NewPointer(t)
+// plainReadRefusal explains why the generator refuses, in a request, a type
+// encoding/json writes by its kind and reads through read, or returns "": a
+// JSON reader need not read that shape, and a pointer UnmarshalText with no
+// JSON reader is called only for a JSON string, which for a type that is not
+// a string holds base64 or decimal text the method need not read, if the
+// type writes one at all.
+func plainReadRefusal(t types.Type, read jsonshape.Codec) string {
 	b, basic := t.Underlying().(*types.Basic)
-	if !types.Implements(ptr, textUnmarshaler) || types.Implements(ptr, jsonUnmarshaler) || (basic && b.Info()&types.IsString != 0) {
+	switch {
+	case read == jsonshape.CodecJSON:
+		return t.String() + " writes its plain shape but reads through json.Unmarshaler or json/v2's UnmarshalerFrom, which need not read that shape"
+	case read == jsonshape.CodecKind || basic && b.Info()&types.IsString != 0:
 		return ""
 	}
-	return t.String() + " has a pointer UnmarshalText and no UnmarshalJSON, so encoding/json reads it only from a JSON string, through a method that need not read the form it writes"
+	return t.String() + " reads through UnmarshalText alone, so encoding/json reads it only from a JSON string, through a method that need not read the form it writes"
 }
 
 // stdlibWireType resolves the standard-library types encoding/json encodes
@@ -1530,27 +1554,16 @@ func isNamed(t types.Type, pkgPath, name string) bool {
 	return ok && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == pkgPath && n.Obj().Name() == name
 }
 
-// codec is how encoding/json encodes a type: through its fields or value, or
-// through a marshaler method.
-type codec uint8
-
-const (
-	codecPlain   codec = iota
-	codecText          // a value-receiver MarshalText: a JSON string
-	codecJSON          // MarshalJSON on either receiver: any shape
-	codecPtrText       // MarshalText on the pointer receiver only
-)
-
-func (c codec) why() string {
+// codecWhy says how encoding/json writes a type whose preferred writer gives
+// codec c, read after the type's name; "" for a type written by its kind.
+func codecWhy(c jsonshape.Codec) string {
 	switch c {
-	case codecText:
-		return "implements encoding.TextMarshaler, so encoding/json writes it as a string, not its fields"
-	case codecJSON:
-		return "implements json.Marshaler, so encoding/json writes its MarshalJSON output, whose shape is unchecked"
-	case codecPtrText:
-		return "has a pointer-receiver MarshalText, which encoding/json calls only for addressable values, so one field encodes two ways"
-	case codecPlain:
-		return ""
+	case jsonshape.CodecText:
+		return "implements encoding.TextMarshaler or encoding.TextAppender, so encoding/json writes it as a string, not its fields"
+	case jsonshape.CodecJSON:
+		return "implements json.Marshaler or json/v2's MarshalerTo, so encoding/json writes that method's output, whose shape is unchecked"
+	case jsonshape.CodecKind:
+		// No method writes it.
 	}
 	return ""
 }
@@ -1567,6 +1580,16 @@ func marshalerIface(name string) *types.Interface {
 	return types.NewInterfaceType([]*types.Func{types.NewFunc(token.NoPos, nil, name, sig)}, nil).Complete()
 }
 
+// appenderIface is encoding.TextAppender's interface, one
+// `AppendText([]byte) ([]byte, error)` method.
+func appenderIface() *types.Interface {
+	bytes := types.NewSlice(types.Typ[types.Byte])
+	params := types.NewTuple(types.NewVar(token.NoPos, nil, "", bytes))
+	results := types.NewTuple(types.NewVar(token.NoPos, nil, "", bytes), types.NewVar(token.NoPos, nil, "", types.Universe.Lookup("error").Type()))
+	sig := types.NewSignatureType(nil, nil, nil, params, results, false)
+	return types.NewInterfaceType([]*types.Func{types.NewFunc(token.NoPos, nil, "AppendText", sig)}, nil).Complete()
+}
+
 // unmarshalerIface is the interface of one `name([]byte) error` method,
 // which json.Unmarshaler and encoding.TextUnmarshaler each are.
 func unmarshalerIface(name string) *types.Interface {
@@ -1579,35 +1602,143 @@ func unmarshalerIface(name string) *types.Interface {
 var (
 	jsonMarshaler   = marshalerIface("MarshalJSON")
 	textMarshaler   = marshalerIface("MarshalText")
+	textAppender    = appenderIface()
 	jsonUnmarshaler = unmarshalerIface("UnmarshalJSON")
 	textUnmarshaler = unmarshalerIface("UnmarshalText")
 )
 
-// marshalCodec classifies t by encoding/json's marshaler precedence
-// (newTypeEncoder): json.Marshaler on the value or pointer receiver first,
-// then encoding.TextMarshaler. Promoted methods count, as they do there.
-func marshalCodec(t types.Type) codec {
-	ptr := types.NewPointer(t)
-	switch {
-	case types.Implements(t, jsonMarshaler) || types.Implements(ptr, jsonMarshaler):
-		return codecJSON
-	case types.Implements(t, textMarshaler):
-		return codecText
-	case types.Implements(ptr, textMarshaler):
-		return codecPtrText
+// jsonCodecs is jsonshape.Classify's answer for t, read from t's and
+// *t's method sets with each method's standard signature; promoted methods
+// count, as they do for encoding/json.
+func jsonCodecs(t types.Type) jsonshape.Codecs {
+	t = types.Unalias(t)
+	var pkgPath, name string
+	if n, ok := t.(*types.Named); ok && n.Obj().Pkg() != nil {
+		pkgPath, name = n.Obj().Pkg().Path(), n.Obj().Name()
 	}
-	return codecPlain
+	return jsonshape.Classify(pkgPath, name, methodsOf(t))
 }
 
-// A slice of a uint8 kind without a marshaler is base64 text, as in
-// encoding/json's newSliceEncoder.
+// methodsOf reports whether t's value, and a pointer to it, has a method
+// with its standard signature.
+func methodsOf(t types.Type) func(m jsonshape.Method) (onValue, onPointer bool) {
+	ptr := types.NewPointer(t)
+	return func(m jsonshape.Method) (onValue, onPointer bool) {
+		if iface, ok := jsonMethodIfaces[m]; ok {
+			return types.Implements(t, iface), types.Implements(ptr, iface)
+		}
+		param := jsontextParams[m]
+		return hasStreamMethod(t, string(m), param), hasStreamMethod(ptr, string(m), param)
+	}
+}
+
+// jsonMethodIfaces is the interface of each byte-slice method; the stream
+// methods name jsontext's types, matched by hasStreamMethod.
+var jsonMethodIfaces = map[jsonshape.Method]*types.Interface{
+	jsonshape.MethodMarshalJSON:   jsonMarshaler,
+	jsonshape.MethodAppendText:    textAppender,
+	jsonshape.MethodMarshalText:   textMarshaler,
+	jsonshape.MethodUnmarshalJSON: jsonUnmarshaler,
+	jsonshape.MethodUnmarshalText: textUnmarshaler,
+}
+
+// preferredMethod is the method encoding/json prefers to write (SideWrite)
+// or read (SideRead) an addressable t through: the first of jsonOrder's that
+// t or *t has, as jsonshape.PreferredMethod picks it over reflect
+// (TestPreferredMethodMatchesJSONShape holds the two alike); "" for none.
+func preferredMethod(t types.Type, side jsonshape.Side) jsonshape.Method {
+	has := methodsOf(t)
+	for _, m := range jsonOrder[side] {
+		if v, p := has(m); v || p {
+			return m
+		}
+	}
+	return ""
+}
+
+// jsonOrder is each side's methods in the order the default Go 1.27
+// encoding/json tries them.
+var jsonOrder = map[jsonshape.Side][]jsonshape.Method{
+	jsonshape.SideWrite: {jsonshape.MethodMarshalJSONTo, jsonshape.MethodMarshalJSON, jsonshape.MethodAppendText, jsonshape.MethodMarshalText},
+	jsonshape.SideRead:  {jsonshape.MethodUnmarshalJSONFrom, jsonshape.MethodUnmarshalJSON, jsonshape.MethodUnmarshalText},
+}
+
+// embeddedMethodRefusal says why encoding/json may call t's method m on a
+// nil receiver, read after t's name: a step of its promotion is an embedded
+// pointer or interface, as httpwire's binder refuses it; "" when m is "",
+// t's own, or promoted through embedded values alone.
+func embeddedMethodRefusal(t types.Type, m jsonshape.Method) string {
+	if m == "" {
+		return ""
+	}
+	sel := types.NewMethodSet(types.NewPointer(t)).Lookup(nil, string(m))
+	if sel == nil {
+		return ""
+	}
+	path, cur := sel.Index(), t
+	for _, i := range path[:len(path)-1] {
+		st, ok := cur.Underlying().(*types.Struct)
+		if !ok {
+			return ""
+		}
+		f := st.Field(i)
+		if _, ptr := types.Unalias(f.Type()).(*types.Pointer); ptr || types.IsInterface(f.Type()) {
+			owner := f.Type()
+			if sig, ok := sel.Obj().Type().(*types.Signature); ok && sig.Recv() != nil {
+				owner = sig.Recv().Type()
+			}
+			if p, ok := types.Unalias(owner).(*types.Pointer); ok {
+				owner = p.Elem()
+			}
+			o, q := types.TypeString(owner, pkgName), types.TypeString(t, pkgName)
+			return fmt.Sprintf("has %s's %s through an embedded pointer or interface, which may be nil when encoding/json calls it; hold %s as a named member, embed a concrete type by value, or declare %s on %s", o, m, o, m, q)
+		}
+		cur = f.Type()
+	}
+	return ""
+}
+
+// pkgName qualifies a type by its package's name.
+func pkgName(p *types.Package) string { return p.Name() }
+
+// jsontextParams is the jsontext type each stream method takes a pointer
+// to.
+var jsontextParams = map[jsonshape.Method]string{
+	jsonshape.MethodMarshalJSONTo:     "Encoder",
+	jsonshape.MethodUnmarshalJSONFrom: "Decoder",
+}
+
+// hasStreamMethod reports whether t's method set has the method name of
+// signature func(*jsontext.<param>) error; a method with type parameters
+// satisfies no interface, so encoding/json never calls it.
+func hasStreamMethod(t types.Type, name, param string) bool {
+	sel := types.NewMethodSet(t).Lookup(nil, name)
+	if sel == nil {
+		return false
+	}
+	sig, _ := sel.Type().(*types.Signature)
+	if sig == nil || sig.TypeParams().Len() != 0 || sig.Params().Len() != 1 || sig.Results().Len() != 1 || !types.Identical(types.Unalias(sig.Results().At(0).Type()), types.Universe.Lookup("error").Type()) {
+		return false
+	}
+	p, ok := types.Unalias(sig.Params().At(0).Type()).(*types.Pointer)
+	if !ok {
+		return false
+	}
+	n, ok := types.Unalias(p.Elem()).(*types.Named)
+	return ok && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == "encoding/json/jsontext" && n.Obj().Name() == param
+}
+
+// A slice of a uint8 kind whose element has no writer is base64 text, as in
+// encoding/json's newSliceEncoder, unless the element declares a closed set,
+// which its own resolution refuses; any other slice's items are addressed.
 func (e *astEngine) resolveSliceType(ut *types.Slice, fi *fieldInfo) {
 	elem := ut.Elem()
-	if b, ok := elem.Underlying().(*types.Basic); ok && b.Kind() == types.Uint8 && marshalCodec(elem) == codecPlain {
+	values, cases := closedSets(elem)
+	if b, ok := elem.Underlying().(*types.Basic); ok && b.Kind() == types.Uint8 && jsonCodecs(elem).Write == jsonshape.CodecKind && !values && !cases {
 		fi.Kind, fi.TSType = kindBytes, tsString
 		return
 	}
-	elemFI := e.resolveFieldType(elem, 0)
+	elemFI := e.resolveFieldType(elem, addressed)
 	elemFI.refuseWide()
 	ts := elemFI.memberTS()
 	if elemFI.nullable() {
@@ -1618,46 +1749,81 @@ func (e *astEngine) resolveSliceType(ut *types.Slice, fi *fieldInfo) {
 }
 
 func (e *astEngine) resolveMapType(ut *types.Map, fi *fieldInfo) {
-	valFI := e.resolveFieldType(ut.Elem(), 0)
+	valFI := e.resolveFieldType(ut.Elem(), byValue)
 	valFI.refuseWide()
 	fi.Kind, fi.TSType, fi.Elem = kindMap, "{ [key: string]: "+valFI.memberTS()+" }", &valFI
 	fi.inheritRefusals("map value", &valFI)
 	e.planMapKey(ut.Key(), fi)
 }
 
-// planMapKey applies encoding/json's map key rules to fi: a string key is used
-// as is, then MarshalText, then an integer's decimal text, and a key is read
-// back through UnmarshalText when it has one, else by the same rules.
+// planMapKey plans fi's key by jsonshape.PlanKey, the plan the binder
+// holds each name to, refusing a key whose written name's method is
+// promoted through an embedded pointer or interface. The generator's
+// policy: a key refused on SideWrite refuses the map wherever it crosses,
+// one refused on SideRead alone only in a type a request carries, and a
+// decimal key's names are checked against its kind's range. A key named by
+// its string or text is typed string, with no pattern.
 func (e *astEngine) planMapKey(key types.Type, fi *fieldInfo) {
-	b, basic := key.Underlying().(*types.Basic)
-	isString := basic && b.Info()&types.IsString != 0
-	isInt := basic && b.Info()&types.IsInteger != 0
-	marshals := types.Implements(key, textMarshaler)
-	unmarshals := types.Implements(types.NewPointer(key), textUnmarshaler)
-	switch {
-	case isString && unmarshals && types.Implements(types.NewPointer(key), textMarshaler):
-		// encoding/json writes a string key as is, but reads it back through
-		// UnmarshalText, which reads MarshalText's form. A key with only
-		// UnmarshalText is read as a string field of its type is.
-		fi.InRefusals = append(fi.InRefusals, "map key "+key.String()+" is written as its string but read through UnmarshalText, which reads MarshalText's form")
-	case isString:
-	case isInt && !marshals:
-		// A map key is not addressable, so a pointer receiver's MarshalText
-		// is never called, but its UnmarshalText reads the key back, and need
-		// not accept the decimal written.
-		fi.KeyRange = decimalText(e.integerRange(b.Kind()), b.Info()&types.IsUnsigned != 0)
-		if unmarshals {
-			fi.InRefusals = append(fi.InRefusals, "map key "+key.String()+" is written as a decimal integer but read through UnmarshalText, which need not accept it")
-		}
-	case !marshals:
-		fi.Refusals = append(fi.Refusals, "map key "+key.String()+" is not a string, an integer or an encoding.TextMarshaler")
-	case unmarshals:
-	case isInt:
-		// With no UnmarshalText, encoding/json reads it back as a decimal.
-		fi.InRefusals = append(fi.InRefusals, "map key "+key.String()+" writes through MarshalText but has no UnmarshalText, so encoding/json reads it back as a decimal integer, which MarshalText need not write")
-	default:
-		fi.InRefusals = append(fi.InRefusals, "map key "+key.String()+" implements encoding.TextMarshaler but not encoding.TextUnmarshaler, so encoding/json cannot decode it")
+	kind, iface, has := reflectKind(key), holdsInterface(key), methodsOf(key)
+	plan, why := jsonshape.PlanKey(kind, iface, jsonshape.SideWrite, has)
+	if why == "" {
+		why = embeddedMethodRefusal(key, plan.Method)
 	}
+	if why != "" {
+		fi.Refusals = append(fi.Refusals, "map key "+key.String()+" "+why)
+		return
+	}
+	if _, why := jsonshape.PlanKey(kind, iface, jsonshape.SideRead, has); why != "" {
+		fi.InRefusals = append(fi.InRefusals, "map key "+key.String()+" "+why)
+	}
+	if plan.Form == jsonshape.KeyDecimal {
+		e.planDecimalKey(key, fi)
+	}
+}
+
+// planDecimalKey gives map fi its decimal key's checked range, the key
+// kind's narrowed by a Range the key type declares, which the bound rules
+// hold to the kind as they hold a field's (applyBounds), and its pattern.
+func (e *astEngine) planDecimalKey(key types.Type, fi *fieldInfo) {
+	b, _ := key.Underlying().(*types.Basic)
+	k := fieldInfo{IntRange: e.integerRange(b.Kind())}
+	k.Kind, k.TSType = basicKind(b)
+	if n, ok := types.Unalias(key).(*types.Named); ok {
+		e.applyBounds(n, key.String(), &k)
+	}
+	for _, why := range k.Refusals {
+		fi.Refusals = append(fi.Refusals, "map key "+why)
+	}
+	if len(k.Refusals) > 0 {
+		return
+	}
+	c := k.checkedBounds()
+	unsigned := b.Info()&types.IsUnsigned != 0
+	fi.KeyRange, fi.KeyPattern = decimalText(&[2]int64{c.min, c.max}, unsigned), httpwire.PatternJSONInt
+	if unsigned {
+		fi.KeyPattern = httpwire.PatternJSONUint
+	}
+}
+
+// holdsInterface reports whether t's equality reaches an interface: t is
+// one, or holds one in a struct field or an array item, not behind a
+// pointer, whose equality is its address.
+func holdsInterface(t types.Type) bool {
+	switch u := t.Underlying().(type) {
+	case *types.Interface:
+		return true
+	case *types.Array:
+		return holdsInterface(u.Elem())
+	case *types.Struct:
+		for f := range u.Fields() {
+			if holdsInterface(f.Type()) {
+				return true
+			}
+		}
+	default:
+		// Any other type compares as itself.
+	}
+	return false
 }
 
 // integerRange is kindRange for the target's width of a machine-sized kind.

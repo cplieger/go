@@ -124,20 +124,6 @@ func refName(schema map[string]any) string {
 	return name
 }
 
-// primaryStatus is the row's primary status by httpwire.Endpoint.Status's
-// documented rule.
-func primaryStatus(ep *httpwire.Endpoint) int {
-	switch {
-	case ep.Status != 0:
-		return ep.Status
-	case ep.Kind == httpwire.Redirect:
-		return http.StatusFound
-	case ep.Kind == httpwire.JSON && ep.Response == nil:
-		return http.StatusNoContent
-	}
-	return http.StatusOK
-}
-
 type wantParam struct {
 	name     string
 	required bool
@@ -202,18 +188,21 @@ func camel(name string) string {
 }
 
 func TestTableRowsOneToOne(t *testing.T) {
-	d := derivedTable(t)
+	d := derivedTable(t, withRowsNamed("document.api_catalog"))
 	doc := tableDoc(t, d)
+	if path, op := operationAt(doc, &httpwire.Endpoint{Name: "document.api_catalog", Method: http.MethodGet}); op == nil || path != "/.well-known/api-catalog" {
+		t.Errorf("the catalog row is listed at %q, want /.well-known/api-catalog, outside the Prefix %s", path, d.Prefix)
+	}
 	for _, ep := range tableRows(d) {
 		t.Run(ep.Name, func(t *testing.T) {
 			path, op := operationAt(doc, &ep)
 			if op == nil {
 				t.Fatalf("no %s operation %s", ep.Method, ep.Name)
 			}
-			// A row's Path is relative to the table's Prefix, which New
-			// prepends.
-			if path != d.Prefix+ep.Path {
-				t.Errorf("the operation's path = %s, want %s", path, d.Prefix+ep.Path)
+			// The document lists a row at the path the router serves it
+			// at, which Table.Path answers.
+			if path != d.Path(&ep) {
+				t.Errorf("the operation's path = %s, want %s", path, d.Path(&ep))
 			}
 			if op["operationId"] != ep.Name || op["summary"] != ep.Summary || op["description"] != ep.Description {
 				t.Errorf("operationId, summary, description = %v, %v, %v; want %s, %s, %s", op["operationId"], op["summary"], op["description"], ep.Name, ep.Summary, ep.Description)
@@ -238,7 +227,7 @@ func TestTableRowsOneToOne(t *testing.T) {
 			case ep.Request != nil && (refName(body) != ep.Request.Name() || obj(op["requestBody"])["required"] != true):
 				t.Errorf("requestBody = %v, want a required %s", op["requestBody"], ep.Request.Name())
 			}
-			want := map[int]reflect.Type{primaryStatus(&ep): ep.Response}
+			want := map[int]reflect.Type{ep.Status: ep.Response}
 			for _, s := range ep.Successes {
 				want[s.Status] = s.Response
 			}
@@ -270,11 +259,11 @@ func checkSuccessBody(t *testing.T, doc map[string]any, ep *httpwire.Endpoint, s
 	t.Helper()
 	content := obj(resp["content"])
 	switch {
-	case ep.Kind == httpwire.Raw && status == primaryStatus(ep):
+	case ep.Kind == httpwire.Raw && status == ep.Status:
 		if got := slices.Sorted(maps.Keys(content)); !slices.Equal(got, slices.Sorted(slices.Values(ep.ContentTypes))) {
 			t.Errorf("%d content = %v, want one entry per ContentTypes value %v", status, got, ep.ContentTypes)
 		}
-	case ep.Kind == httpwire.Stream && status == primaryStatus(ep):
+	case ep.Kind == httpwire.Stream && status == ep.Status:
 		if _, ok := content["text/event-stream"]; !ok {
 			t.Errorf("%d content = %v, want text/event-stream", status, content)
 		}
@@ -303,7 +292,7 @@ func checkSuccessBody(t *testing.T, doc map[string]any, ep *httpwire.Endpoint, s
 func TestTableUnionIsDerives(t *testing.T) {
 	d := derivedTable(t, func(tbl *httpwire.Table) {
 		tbl.Endpoints = append(tbl.Endpoints, httpwire.Endpoint{
-			Name: "session.sign_in", Method: http.MethodGet, Path: "/session", Summary: "Read the session", Description: "Reads the session.",
+			Name: "session.get", Method: http.MethodGet, Path: "/session", Summary: "Read the session", Description: "Reads the session.",
 			Response: reflect.TypeFor[table.Note](), Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{table.SchemeSession}},
 		})
 	})
@@ -478,13 +467,11 @@ func TestTableEnvelopeSchema(t *testing.T) {
 		t.Errorf("Envelope upstream = %v, want an Upstream reference", obj(env["properties"])["upstream"])
 	}
 	up := obj(schemas["Upstream"])
-	if got, want := required(up), []string{"message", "service"}; !slices.Equal(got, want) {
+	if got, want := required(up), []string{"service"}; !slices.Equal(got, want) {
 		t.Errorf("Upstream required = %v, want %v", got, want)
 	}
-	for _, p := range []string{"service", "status", "message"} {
-		if obj(up["properties"])[p] == nil {
-			t.Errorf("Upstream has no %s", p)
-		}
+	if got := slices.Sorted(maps.Keys(obj(up["properties"]))); !slices.Equal(got, []string{"service", "status"}) {
+		t.Errorf("Upstream members = %v, want service and status", got)
 	}
 	// fields[].range is httpwire.EnvelopeRange: of always, one of
 	// errcode's RangeUnit values, min and max optional within Bounds.
@@ -661,9 +648,9 @@ func TestTableRefusals(t *testing.T) {
 // one header parameter per field, by its canonical name (the fixture's
 // lower-case fixture-trace tag is written Fixture-Trace), required unless
 // the field is a pointer, omitempty or omitzero, with the schema of the
-// value the binder parses. A name the transport sets, in a row's Headers or
-// as the ClientHeader, a field naming no header, and a name that spells no
-// TS argument or one another argument takes are refused.
+// value the binder parses. A name the transport sets in a row's Headers, a
+// field naming no header, and a name that spells no TS argument or one
+// another argument takes are refused.
 func TestRowHeaders(t *testing.T) {
 	audit := withRowsNamed("notes.audit")
 	t.Run("parameters", func(t *testing.T) {
@@ -695,13 +682,10 @@ func TestRowHeaders(t *testing.T) {
 	}
 	var cases []refusal
 	for _, name := range []string{"Accept", "Content-Type", "If-None-Match", "Idempotency-Key", "Wire-Version", "Account-Expect", "Authorization", "Proxy-Authorization", "Cookie"} {
-		cases = append(cases,
-			refusal{name: "row header " + name, want: name, edit: headers(`header:"` + strings.ToLower(name) + `"`)},
-			refusal{name: "ClientHeader " + name, want: "ClientHeader", edit: func(tbl *httpwire.Table) { tbl.ClientHeader = name }})
+		cases = append(cases, refusal{name: "row header " + name, want: name, edit: headers(`header:"` + strings.ToLower(name) + `"`)})
 	}
 	cases = append(cases,
 		refusal{name: "Accept as a transport header", want: `"Accept" names a header the transport sets`, edit: headers(`header:"Accept"`)},
-		refusal{name: "ClientHeader Accept as a transport header", want: `ClientHeader "Accept" is a header the transport sets`, edit: func(tbl *httpwire.Table) { tbl.ClientHeader = "Accept" }},
 		refusal{name: "no header tag", want: "Headers field V names no header", edit: headers(`json:"v"`)},
 		refusal{name: "no TS argument", want: `Headers field "2fa" spells no TS argument`, edit: headers(`header:"2fa"`)},
 		refusal{name: "an argument twice", want: "argument id from both Params and Headers", edit: headers(`header:"Id"`)},
@@ -918,10 +902,12 @@ func TestHTTPWireTypesTakeBareNames(t *testing.T) {
 
 // TestGolden_Table pins every file one Generate writes for the fixture table
 // in one directory, so the golden client imports the decoders, validators
-// and types generated beside it and the set type-checks as a module.
+// and types generated beside it and the set type-checks as a module. The
+// table gains the API catalog row, which the document and client name at
+// the path served, outside the Prefix.
 func TestGolden_Table(t *testing.T) {
 	pinGoldenTarget(t)
-	r := tableRegistry(t, derivedTable(t))
+	r := tableRegistry(t, derivedTable(t, withRowsNamed("document.api_catalog")))
 	out := t.TempDir()
 	// The document is the one this Generate wrote, so a written file that
 	// differs from a fresh render shows here.
@@ -975,10 +961,10 @@ func TestGolden_Prose(t *testing.T) {
 			case "jobs":
 				tbl.Areas[i].Description = "Background jobs.\n\n# Examples\n\nStart one with [the start row](#opJobsStart)."
 			case "notes":
-				tbl.Areas[i].Description = "Notes, each read by its id.\n\n# Examples\n\nRead one with [the read row](#opNotesRead)."
+				tbl.Areas[i].Description = "Notes, each read by its id.\n\n# Examples\n\nRead one with [the read row](#opNotesGet)."
 			}
 		}
-		i := slices.IndexFunc(tbl.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Name == "notes.read" })
+		i := slices.IndexFunc(tbl.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Name == "notes.get" })
 		tbl.Endpoints[i].Description = "Reads one note, keyed by its `id`.\n\n" +
 			"- by its id, as **JSON**\n- with its _cover_,\n  when it has one\n\n" +
 			"```json\n{\"id\": \"n1\"}\n```\n\n" +

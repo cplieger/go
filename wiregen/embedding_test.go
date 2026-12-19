@@ -181,23 +181,24 @@ func TestEmbeddedFieldWithDashTag(t *testing.T) {
 	}
 }
 
-// TestPromotion_TaggedDominatesUntaggedAtEqualDepth pins the cycle-1
-// equalDepthWinner tiebreak: when two fields are promoted at the same depth
-// with the same wire name, a tagged field dominates an untagged one (it is
-// NOT dropped as ambiguous), regardless of embed declaration order.
+// TestPromotion_TaggedDominatesUntaggedAtEqualDepth pins encoding/json's
+// equal-depth tiebreak, which jsonshape.Select applies: when two fields
+// are promoted at the same depth with the same wire name, a tagged field
+// dominates an untagged one (it is NOT dropped as ambiguous), regardless of
+// embed declaration order.
 func TestPromotion_TaggedDominatesUntaggedAtEqualDepth(t *testing.T) {
 	for _, name := range []string{"TaggedDominatesA", "TaggedDominatesB"} {
 		r := edgesReg(wiregen.Type{PkgPath: "github.com/cplieger/go/wiregen/v3/testdata/edges", Name: name})
 		body := ifaceBody(mustGen(t, r.typesFile), name)
-		if got := strings.Count(body, "Name:"); got != 1 {
-			t.Errorf("%s: tagged field should win at equal depth (exactly 1 Name), got %d:\n%s", name, got, body)
+		if got := strings.Count(body, "Name:"); got != 1 || !strings.Contains(body, "Name: number;") {
+			t.Errorf("%s: the tagged int32 should win at equal depth (exactly 1 Name, a number), got %d:\n%s", name, got, body)
 		}
 	}
 }
 
-// TestTaggedEmbedBecomesNamedField pins the cycle-1 resolveEmbeddedField
-// branch where an embed carrying an explicit json name is a NAMED nested
-// field (encoding/json does not flatten a tagged embed).
+// TestTaggedEmbedBecomesNamedField pins that an embed carrying an explicit
+// json name is a NAMED nested field (encoding/json does not flatten a tagged
+// embed).
 func TestTaggedEmbedBecomesNamedField(t *testing.T) {
 	r := edgesReg(wiregen.TypeRef[edges.TaggedEmbed](), wiregen.TypeRef[edges.Inner]())
 	out := mustGen(t, r.typesFile)
@@ -206,8 +207,8 @@ func TestTaggedEmbedBecomesNamedField(t *testing.T) {
 	}
 }
 
-// TestDashEmbedSkipped pins the cycle-1 resolveEmbeddedField branch where an
-// embed tagged json:"-" is dropped entirely (not flattened).
+// TestDashEmbedSkipped pins that an embed tagged json:"-" is dropped
+// entirely (not flattened).
 func TestDashEmbedSkipped(t *testing.T) {
 	r := edgesReg(wiregen.TypeRef[edges.DashEmbed]())
 	out := mustGen(t, r.typesFile)

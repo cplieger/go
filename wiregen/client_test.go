@@ -66,15 +66,15 @@ func runClient(t *testing.T, r *testRegistry, main string) []string {
 // transport reports as a decode failure.
 func TestDescriptorDecodeTakesStatus(t *testing.T) {
 	r := newEndpointRegistry(t,
-		httpwire.Endpoint{Name: "read.note", Method: "GET", Path: "/api/notes/{id}", Params: typ[client.ItemParams](), Response: typ[client.Item]()},
+		httpwire.Endpoint{Name: "notes.get", Method: "GET", Path: "/api/notes/{id}", Params: typ[client.ItemParams](), Response: typ[client.Item]()},
 		httpwire.Endpoint{Name: "notes.delete", Method: "DELETE", Path: "/api/notes"},
 		httpwire.Endpoint{Name: "note.feed", Method: "GET", Path: "/api/feed", Kind: httpwire.Stream},
 		httpwire.Endpoint{Name: "note.image", Method: "GET", Path: "/api/image", Kind: httpwire.Raw, ContentTypes: []string{"image/png"}},
 	)
-	main := `import { notesDeleteEndpoint, noteFeedEndpoint, noteImageEndpoint, readNoteEndpoint } from "./client.gen.ts";
+	main := `import { notesDeleteEndpoint, noteFeedEndpoint, noteImageEndpoint, notesGetEndpoint } from "./client.gen.ts";
 const tries: [string, (v: unknown, status: number) => unknown, unknown, number][] = [
-  ["read 200", readNoteEndpoint.decode, { id: "1", name: "n" }, 200],
-  ["read 201", readNoteEndpoint.decode, { id: "1", name: "n" }, 201],
+  ["read 200", notesGetEndpoint.decode, { id: "1", name: "n" }, 200],
+  ["read 201", notesGetEndpoint.decode, { id: "1", name: "n" }, 201],
   ["drop 204", notesDeleteEndpoint.decode, undefined, 204],
   ["drop 200", notesDeleteEndpoint.decode, undefined, 200],
   ["feed 200", noteFeedEndpoint.decode, undefined, 200],
@@ -127,11 +127,11 @@ func TestEndpointsExport(t *testing.T) {
 	job := typ[client.Job]()
 	r := newEndpointRegistry(t,
 		httpwire.Endpoint{
-			Name: "notes.read", Method: "GET", Path: "/api/notes/{id}", Params: typ[client.ItemParams](), Response: typ[client.Item](),
+			Name: "notes.get", Method: "GET", Path: "/api/notes/{id}", Params: typ[client.ItemParams](), Response: typ[client.Item](),
 			Codes: []errcode.Code{"item_unknown"},
 		},
 		httpwire.Endpoint{
-			Name: "users.register", Method: "POST", Path: "/api/users", Request: typ[client.StartRequest](),
+			Name: "users.register", Method: "POST", Path: "/api/users/register", Request: typ[client.StartRequest](),
 			Status: 201, Response: job, Successes: []httpwire.Success{{Status: 200, Response: job}},
 			Codes: []errcode.Code{"job_capacity"},
 		},
@@ -155,20 +155,20 @@ for (const ep of Object.values(ENDPOINTS)) {
 		return jsonOf(t, r.Table.Endpoints[i].Errors)
 	}
 	want := []string{
-		`["events.stream","events.wait","notes.read","users.register"]`,
+		`["events.stream","events.wait","notes.get","users.register"]`,
 		`{"name":"events.stream","method":"GET","path":"/api/events","codes":` + codes("events.stream") + `,"statuses":[200],"decode":"function"}`,
 		`{"name":"events.wait","method":"GET","path":"/api/events/wait","codes":` + codes("events.wait") + `,"statuses":[200,204],"decode":"function"}`,
-		`{"name":"notes.read","method":"GET","path":"/api/notes/{id}","codes":` + codes("notes.read") + `,"statuses":[200],"decode":"function"}`,
-		`{"name":"users.register","method":"POST","path":"/api/users","codes":` + codes("users.register") + `,"statuses":[201,200],"decode":"function"}`,
+		`{"name":"notes.get","method":"GET","path":"/api/notes/{id}","codes":` + codes("notes.get") + `,"statuses":[200],"decode":"function"}`,
+		`{"name":"users.register","method":"POST","path":"/api/users/register","codes":` + codes("users.register") + `,"statuses":[201,200],"decode":"function"}`,
 	}
-	if !strings.HasPrefix(codes("notes.read"), `["item_unknown",`) || !strings.HasPrefix(codes("users.register"), `["job_capacity",`) {
-		t.Errorf("a row's union does not lead with its own code: %s, %s", codes("notes.read"), codes("users.register"))
+	if !strings.HasPrefix(codes("notes.get"), `["item_unknown",`) || !strings.HasPrefix(codes("users.register"), `["job_capacity",`) {
+		t.Errorf("a row's union does not lead with its own code: %s, %s", codes("notes.get"), codes("users.register"))
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("ENDPOINTS:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 	t.Run("a type named ENDPOINTS refused", func(t *testing.T) {
-		r := newEndpointRegistry(t, get("get.item", "/api/item"))
+		r := newEndpointRegistry(t, get("items.get", "/api/item"))
 		r.Types = append(r.Types, wiregen.TypeRef[clash.ENDPOINTS]())
 		requireGenerateError(t, r, "the client module and type "+clashPkg+".ENDPOINTS both emit the TS identifier ENDPOINTS")
 	})
@@ -178,13 +178,13 @@ for (const ep of Object.values(ENDPOINTS)) {
 // and its TS names come from the camel join of its dot-separated parts.
 func TestRowNameIsOperationID(t *testing.T) {
 	read := httpwire.Endpoint{
-		Name: "notes.read", Method: "GET", Path: "/api/notes/{id}", Params: typ[client.ItemParams](), Response: typ[client.Item](),
+		Name: "notes.get", Method: "GET", Path: "/api/notes/{id}", Params: typ[client.ItemParams](), Response: typ[client.Item](),
 	}
 	r := newEndpointRegistry(t, read, httpwire.Endpoint{Name: "notes.delete", Method: "DELETE", Path: "/api/notes"})
 	t.Run("operationId", func(t *testing.T) {
 		doc := mustGen(t, r.openapiFile)
-		if got := operation(t, doc, "get", "/api/notes/{id}")["operationId"]; got != "notes.read" {
-			t.Errorf("operationId = %v, want notes.read", got)
+		if got := operation(t, doc, "get", "/api/notes/{id}")["operationId"]; got != "notes.get" {
+			t.Errorf("operationId = %v, want notes.get", got)
 		}
 		if got := operation(t, doc, "delete", "/api/notes")["operationId"]; got != "notes.delete" {
 			t.Errorf("operationId = %v, want notes.delete", got)
@@ -193,11 +193,11 @@ func TestRowNameIsOperationID(t *testing.T) {
 	t.Run("TS names", func(t *testing.T) {
 		out := mustGen(t, r.clientFile)
 		for _, want := range []string{
-			"export interface NotesReadArgs {",
-			"const notesReadCodes = [\"invalid_path\", ",
-			"export type NotesReadError = (typeof notesReadCodes)[number];",
-			"export const notesReadEndpoint = {\n  name: \"notes.read\",\n",
-			"export function notesRead(args: NotesReadArgs, opts?: ClientOpts)",
+			"export interface NotesGetArgs {",
+			"const notesGetCodes = [\"invalid_path\", ",
+			"export type NotesGetError = (typeof notesGetCodes)[number];",
+			"export const notesGetEndpoint = {\n  name: \"notes.get\",\n",
+			"export function notesGet(args: NotesGetArgs, opts?: ClientOpts)",
 			"export function notesDelete(opts?: ClientOpts)",
 		} {
 			if !strings.Contains(out, want) {

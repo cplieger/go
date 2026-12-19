@@ -71,8 +71,9 @@ func pairStrings(pairs []manifestPair) []string {
 func TestManifest(t *testing.T) {
 	const pkg = "github.com/cplieger/go/wiregen/v3/testdata/manifestwire"
 	r := &wiregen.Registry{
-		Enums: []wiregen.EnumRef{wiregen.StringEnum[wire.Status](), wiregen.StringEnum[wire.Priority]()},
-		Types: []wiregen.Type{wiregen.TypeRef[wire.User](), wiregen.TypeRef[wire.Event](), wiregen.TypeRef[wire.Other]()},
+		Enums:  []wiregen.EnumRef{wiregen.StringEnum[wire.Status](), wiregen.StringEnum[wire.Priority]()},
+		Types:  []wiregen.Type{wiregen.TypeRef[wire.User](), wiregen.TypeRef[wire.Event](), wiregen.TypeRef[wire.Other]()},
+		Unions: []wiregen.Union{{Type: wiregen.TypeRef[wire.Event](), Tag: "kind", Cases: map[string][]string{"a": {"only", "both"}, "b": {"both", "other"}}}},
 	}
 	dir := t.TempDir()
 	if err := r.Generate(t.Context(), wiregen.WithTSDir(dir), wiregen.WithArbitraries(true)); err != nil {
@@ -174,7 +175,7 @@ func TestManifest_Table(t *testing.T) {
 		}
 	}
 	for _, p := range pairs {
-		if p.TS.Export == "notesReadEndpoint" || p.TS.Export == "jobsStartEndpoint" || p.TS.Export == "ENUM_VALUES" {
+		if p.TS.Export == "notesGetEndpoint" || p.TS.Export == "jobsStartEndpoint" || p.TS.Export == "ENUM_VALUES" {
 			t.Errorf("%s pairs an aggregate of several declarations", p)
 		}
 	}

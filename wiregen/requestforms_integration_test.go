@@ -17,9 +17,9 @@ import (
 // keep what encoding/json writes.
 func TestRequestForms(t *testing.T) {
 	bodies := []struct{ row, method, path, ts, json string }{
-		{"itemsPutEndpoint", http.MethodPost, "/api/items", `{ name: "a", tags: null }`, `{"name":"a","tags":null}`},
-		{"ordersPlaceEndpoint", http.MethodPost, "/api/orders", `{ note: "n", tag: { label: "x" } }`, `{"note":"n","tag":{"label":"x"}}`},
-		{"slotsPutEndpoint", http.MethodPost, "/api/slots", `null`, `null`},
+		{"itemsPutEndpoint", http.MethodPost, "/api/items/put", `{ name: "a", tags: null }`, `{"name":"a","tags":null}`},
+		{"ordersPlaceEndpoint", http.MethodPost, "/api/orders/place", `{ note: "n", tag: { label: "x" } }`, `{"note":"n","tag":{"label":"x"}}`},
+		{"slotsPutEndpoint", http.MethodPost, "/api/slots/put", `null`, `null`},
 	}
 	r := wideRegistry(t)
 	doc := mustGen(t, r.openapiFile)
@@ -45,7 +45,7 @@ func TestRequestForms(t *testing.T) {
 		})
 	}
 	t.Run("a pointer member is never null", func(t *testing.T) {
-		if w := send(t, api, http.MethodPost, "/api/orders", `{"ref":null,"note":"n","tag":{"label":"x"}}`); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"invalid_body"`) {
+		if w := send(t, api, http.MethodPost, "/api/orders/place", `{"ref":null,"note":"n","tag":{"label":"x"}}`); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"invalid_body"`) {
 			t.Errorf("the binder answered %d %s, want 400 invalid_body", w.Code, w.Body)
 		}
 		main := "import { ordersPlaceEndpoint } from \"./client.gen.js\";\nordersPlaceEndpoint.request({ body: { ref: null, note: \"n\", tag: { label: \"x\" } } });\n"

@@ -12,7 +12,6 @@ import (
 	"github.com/cplieger/go/wiregen/v3"
 	"github.com/cplieger/go/wiregen/v3/testdata/clash/protoenum"
 	"github.com/cplieger/go/wiregen/v3/testdata/client"
-	"github.com/cplieger/go/wiregen/v3/testdata/enums"
 	"github.com/cplieger/go/wiregen/v3/testdata/unions"
 )
 
@@ -24,7 +23,7 @@ var protoEnum = wiregen.EnumRef{Type: wiregen.TypeOf(protoenum.Type)}
 // every generated record keeps a key of that name as an own property.
 func TestProtoKeys(t *testing.T) {
 	t.Run("ENUM_VALUES", func(t *testing.T) {
-		r := enumsReg([]wiregen.EnumRef{protoEnum}, wiregen.TypeRef[enums.Job]())
+		r := enumsReg([]wiregen.EnumRef{protoEnum})
 		out := runTS(t, r, map[string]string{"main.ts": `import { ENUM_VALUES } from "./types.gen.js";
 console.log(JSON.stringify([Object.hasOwn(ENUM_VALUES, "__proto__"), Object.keys(ENUM_VALUES), ENUM_VALUES]));
 `})
@@ -67,12 +66,12 @@ for (const body of ['{"__proto__":"a","n":1}', '{"__proto__":"b"}']) {
 	t.Run("optional query", func(t *testing.T) {
 		// A member access on args reads an inherited __proto__ or
 		// constructor when the caller omits it; JSON.parse makes both own.
-		r := newEndpointRegistry(t, httpwire.Endpoint{Name: "proto.query", Method: "GET", Path: "/p", Query: typ[client.ProtoQuery](), Response: typ[client.Item]()})
+		r := newEndpointRegistry(t, httpwire.Endpoint{Name: "proto.get", Method: "GET", Path: "/p", Query: typ[client.ProtoQuery](), Response: typ[client.Item]()})
 		_, out := recordedClient(t, r, `import { json, marked, recorded, respondWith } from "./api-client.ts";
-import { protoQuery, type ProtoQueryArgs } from "./client.gen.ts";
+import { protoGet, type ProtoGetArgs } from "./client.gen.ts";
 respondWith(() => marked(json({ status: 200, body: { id: "i", name: "n" } })));
-const omitted = await protoQuery({});
-const given = await protoQuery(JSON.parse('{"__proto__":"x","constructor":"c"}') as ProtoQueryArgs);
+const omitted = await protoGet({});
+const given = await protoGet(JSON.parse('{"__proto__":"x","constructor":"c"}') as ProtoGetArgs);
 console.log(JSON.stringify([omitted.ok, given.ok, recorded.map((s) => s.path)]));
 `)
 		if want := `[true,true,["/p","/p?__proto__=x&constructor=c"]]` + "\n"; out != want {

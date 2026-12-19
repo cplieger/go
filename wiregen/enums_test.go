@@ -10,6 +10,7 @@ import (
 	"github.com/cplieger/go/wiregen/v3/testdata/enums/a"
 	"github.com/cplieger/go/wiregen/v3/testdata/enums/b"
 	"github.com/cplieger/go/wiregen/v3/testdata/enums/owner"
+	peer "github.com/cplieger/go/wiregen/v3/testdata/enums/peer.v1"
 )
 
 const enumsPkg = "github.com/cplieger/go/wiregen/v3/testdata/enums"
@@ -45,6 +46,44 @@ func TestRequiredEnumWithUnnamedZero(t *testing.T) {
 	}
 }
 
+// An instantiation of a generic enum resolves through its origin, as the
+// binder reads its Values.
+func TestAGenericEnumGenerates(t *testing.T) {
+	r := enumsReg([]wiregen.EnumRef{wiregen.StringEnum[enums.Code[int]]()}, wiregen.TypeRef[enums.Coded]())
+	types := mustGen(t, r.typesFile)
+	for _, want := range []string{`export type Code_int = "a" | "b";`, "c: Code_int;"} {
+		if !strings.Contains(types, want) {
+			t.Errorf("types missing %q:\n%s", want, types)
+		}
+	}
+	dec := mustGen(t, r.decodersFile)
+	if want := `const CODE_INTS = ["a", "b"] as const;`; !strings.Contains(dec, want) {
+		t.Errorf("decoders missing %q:\n%s", want, dec)
+	}
+}
+
+// A generic enum's type argument may come from a package only the enum
+// names, which is loaded for it, and from an import path whose last
+// element has a dot, which reflect spells %2e: the enum is keyed as the
+// fields that name it are.
+func TestAGenericEnumOfAnotherPackagesArgument(t *testing.T) {
+	ref := wiregen.StringEnum[enums.Code[peer.Peer]]()
+	t.Run("loaded through the enum alone", func(t *testing.T) {
+		types := mustGen(t, enumsReg([]wiregen.EnumRef{ref, wiregen.StringEnum[enums.Code[int]]()}, wiregen.TypeRef[enums.Coded]()).typesFile)
+		if want := `export type Code_Peer = "a" | "b";`; !strings.Contains(types, want) {
+			t.Errorf("types missing %q:\n%s", want, types)
+		}
+	})
+	t.Run("named by a field", func(t *testing.T) {
+		types := mustGen(t, enumsReg([]wiregen.EnumRef{ref}, wiregen.TypeRef[peer.Holder]()).typesFile)
+		for _, want := range []string{`export type Code_Peer = "a" | "b";`, "c: Code_Peer;"} {
+			if !strings.Contains(types, want) {
+				t.Errorf("types missing %q:\n%s", want, types)
+			}
+		}
+	})
+}
+
 func TestEnumsByType(t *testing.T) {
 	t.Run("two packages' same-named enums with no TSNames entry are refused", func(t *testing.T) {
 		r := enumsReg([]wiregen.EnumRef{wiregen.StringEnum[a.Outcome](), wiregen.StringEnum[b.Outcome]()})
@@ -63,25 +102,24 @@ func TestEnumsByType(t *testing.T) {
 			}
 		}
 	})
-	t.Run("an unregistered enum type is not an enum", func(t *testing.T) {
-		out := mustGen(t, enumsReg(nil, wiregen.TypeRef[enums.Job]()).typesFile)
-		if !strings.Contains(out, "level: string;") || strings.Contains(out, "export type Level") {
-			t.Errorf("an unregistered TextMarshaler should be a plain string:\n%s", out)
+	t.Run("an unregistered enum type is refused", func(t *testing.T) {
+		err := generateErr(t, enumsReg(nil, wiregen.TypeRef[enums.Job]()))
+		if want := enumsPkg + ".Job.Level: " + enumsPkg + ".Level declares Values() []string"; err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("err = %v, want it to contain %q", err, want)
 		}
 	})
 	t.Run("a same-named type from another package is not the registered one", func(t *testing.T) {
-		r := enumsReg([]wiregen.EnumRef{wiregen.StringEnum[a.Outcome]()}, wiregen.TypeRef[a.Thing](), wiregen.TypeRef[b.Report]())
+		r := enumsReg([]wiregen.EnumRef{wiregen.StringEnum[a.Outcome](), wiregen.StringEnum[b.Outcome]()}, wiregen.TypeRef[a.Thing](), wiregen.TypeRef[b.Report]())
+		r.TSNames = map[wiregen.Type]string{wiregen.TypeRef[b.Outcome](): "ReportOutcome"}
 		err := generateErr(t, r)
 		want := "type " + enumsPkg + "/a.Thing and type " + enumsPkg + "/b.Thing both emit the TS identifier Thing; rename one of the Go types, or give one a TSNames entry"
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("err = %v, want it to contain %q", err, want)
 		}
-		if err != nil && strings.Contains(err.Error(), "Report.Outcome") {
-			t.Errorf("b.Outcome refused instead of resolving to a string: %v", err)
-		}
-		ok := enumsReg([]wiregen.EnumRef{wiregen.StringEnum[a.Outcome]()}, wiregen.TypeRef[b.Thing](), wiregen.TypeRef[b.Report]())
-		if out := mustGen(t, ok.typesFile); !strings.Contains(out, "outcome: string;") {
-			t.Errorf("b.Report.Outcome took a.Outcome's enum:\n%s", out)
+		one := enumsReg([]wiregen.EnumRef{wiregen.StringEnum[a.Outcome]()}, wiregen.TypeRef[b.Thing](), wiregen.TypeRef[b.Report]())
+		want = enumsPkg + "/b.Report.Outcome: " + enumsPkg + "/b.Outcome declares Values() []string, the members httpwire's binder holds it to, but is no registered enum"
+		if err := generateErr(t, one); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("b.Report.Outcome took a.Outcome's enum: err = %v, want it to contain %q", err, want)
 		}
 	})
 	t.Run("an enum and a type sharing a name are refused", func(t *testing.T) {
@@ -102,9 +140,9 @@ func TestEnumRefusals(t *testing.T) {
 		{"Values listing nothing", wiregen.StringEnum[enums.Empty](), "enums.Empty: has Values listing no member"},
 		{"no Values", wiregen.StringEnum[enums.Unlisted](), "enums.Unlisted: has no Values() []string on the value receiver"},
 		{"Values on the pointer receiver", wiregen.StringEnum[enums.OnPointer](), "enums.OnPointer: has no Values() []string on the value receiver"},
-		{"Values listing a member twice", wiregen.StringEnum[enums.Twice](), `enums.Twice: has Values listing "a" twice`},
+		{"Values listing a member twice", wiregen.StringEnum[enums.Twice](), `enums.Twice: has Values listing one member at positions 0 and 1`},
 		{"a hand-written Type", wiregen.EnumRef{Type: wiregen.Type{PkgPath: enumsPkg, Name: "Twice"}}, "enums.Twice: its Type names no Go type to call Values on"},
-		{"two constants encoding alike", wiregen.TextEnum[enums.Clash](), `constants ClashOne and ClashTwo both encode as "same"`},
+		{"two constants encoding alike", wiregen.TextEnum[enums.Clash](), `constants ClashOne and ClashTwo encode alike`},
 		{"an integer enum without Wire", wiregen.EnumRef{Type: wiregen.TypeRef[enums.Level]()}, "needs Wire"},
 		{"a string enum with Wire", wiregen.EnumRef{Type: wiregen.TypeRef[owner.Role](), Wire: func(uint64) (string, error) { return "x", nil }}, "Wire is for an integer enum"},
 		{"a struct as an enum", wiregen.EnumRef{Type: wiregen.TypeRef[enums.Job]()}, "must be a string or an integer"},
@@ -157,12 +195,12 @@ func TestEnumValuesExport(t *testing.T) {
 		t.Errorf("types missing\n%s\ngot:\n%s", want, out)
 	}
 	t.Run("no enum, no listing", func(t *testing.T) {
-		if out := mustGen(t, enumsReg(nil, wiregen.TypeRef[enums.Job]()).typesFile); strings.Contains(out, "ENUM_VALUES") {
+		if out := mustGen(t, enumsReg(nil, wiregen.TypeRef[a.Thing]()).typesFile); strings.Contains(out, "ENUM_VALUES") {
 			t.Errorf("types without enums export ENUM_VALUES:\n%s", out)
 		}
 	})
 	t.Run("an app type of that name is refused", func(t *testing.T) {
-		bad := enumsReg(nil, wiregen.TypeRef[enums.Job](), wiregen.TypeRef[clash.ENUM_VALUES]())
+		bad := enumsReg(nil, wiregen.TypeRef[a.Thing](), wiregen.TypeRef[clash.ENUM_VALUES]())
 		if err := generateErr(t, bad); err == nil || !strings.Contains(err.Error(), "TS identifier ENUM_VALUES") {
 			t.Errorf("err = %v, want ENUM_VALUES refused as a type name", err)
 		}

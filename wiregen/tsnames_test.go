@@ -50,12 +50,12 @@ func TestTSNamesEnums(t *testing.T) {
 // entry renames one, a reached one included: the component, the decoder and
 // its error paths, the arbitrary and the manifest follow the TS name.
 func TestTSNamesStructs(t *testing.T) {
-	r := enumsReg(nil, wiregen.TypeRef[a.Thing](), wiregen.TypeRef[b.Report]())
+	r := enumsReg([]wiregen.EnumRef{wiregen.StringEnum[b.Outcome]()}, wiregen.TypeRef[a.Thing](), wiregen.TypeRef[b.Report]())
 	r.TSNames = map[wiregen.Type]string{wiregen.TypeRef[b.Thing](): "ReportThing"}
 	requireContains(t, "types", mustGen(t, r.typesFile),
 		"export interface Thing {\n  x: number;\n}",
 		"export interface ReportThing {\n  y: number;\n}",
-		"outcome: string;")
+		"outcome: Outcome;")
 	requireContains(t, "decoders", mustGen(t, r.decodersFile),
 		"export const decodeThing: Decoder<Thing>",
 		`reqNum(o, "x", "$.thing")`,
@@ -210,7 +210,7 @@ func TestTSNamesRefusals(t *testing.T) {
 // A reached type renamed onto a registered type's name in its own package
 // is its own type, refused for sharing that TS name.
 func TestTSNamesReachedOntoRegistered(t *testing.T) {
-	r := enumsReg(nil, wiregen.TypeRef[b.Report]())
+	r := enumsReg([]wiregen.EnumRef{wiregen.StringEnum[b.Outcome]()}, wiregen.TypeRef[b.Report]())
 	r.TSNames = map[wiregen.Type]string{wiregen.TypeRef[b.Thing](): "Report"}
 	want := "type " + enumsPkg + "/b.Report and type " + enumsPkg + "/b.Thing both emit the TS identifier Report"
 	if err := generateErr(t, r); err == nil || !strings.Contains(err.Error(), want) {
@@ -290,6 +290,7 @@ func TestTSNamesCollisionOrder(t *testing.T) {
 func TestTSNamesCollisionWithoutTS(t *testing.T) {
 	r := tableRegistry(t, derivedTable(t, withRowsNamed("notes.list")))
 	r.Types = []wiregen.Type{wiregen.TypeRef[a.Thing](), wiregen.TypeRef[b.Report]()}
+	r.Enums = []wiregen.EnumRef{wiregen.StringEnum[b.Outcome]()}
 	want := "type " + enumsPkg + "/a.Thing and type " + enumsPkg + "/b.Thing both emit the TS identifier Thing"
 	if err := r.Generate(t.Context(), r.opts...); err == nil || !strings.Contains(err.Error(), want) {
 		t.Errorf("err = %v, want it to contain %q", err, want)
