@@ -351,18 +351,52 @@ func hasOption(opts, want string) bool {
 	return false
 }
 
-// refusalProblems names each type reachable from t whose Refusal is not a
-// field code the envelope can carry, or sits on the pointer receiver, where
-// the decode never finds it.
+// refusalProblem says why t's Refusal is not a field code the envelope can
+// carry, or why the decode never finds it (unreadableProblem).
 func refusalProblem(t reflect.Type) string {
 	if r, ok := methodOf[refuser](t); ok {
 		if code := r.Refusal(); !isCode(code) {
 			return fmt.Sprintf("type %s answers Refusal %q, which is not in the code grammar", t, code)
 		}
-	} else if reflect.PointerTo(t).Implements(reflect.TypeFor[refuser]()) {
-		return fmt.Sprintf("type %s has Refusal only through a pointer; declare it on the value", t)
+		return ""
 	}
-	return ""
+	return unreadableProblem[refuser](t, "Refusal")
+}
+
+// unreadableProblem refuses a method of interface I, named name, that t
+// declares with I's exact signature where the binder never reads it: on
+// the pointer receiver, or promoted through an embedded pointer or
+// interface (methodOf). The binder reads a value's rules, which a zero
+// value of t answers, so such a declaration checks nothing. A method with
+// another signature is no rule.
+func unreadableProblem[I any](t reflect.Type, name string) string {
+	iface := reflect.TypeFor[I]()
+	switch {
+	case hasMethod[I](t) || !reflect.PointerTo(t).Implements(iface):
+		return ""
+	case t.Implements(iface):
+		return fmt.Sprintf("type %s has %s through an embedded pointer or interface, which the binder never reads, since a zero %s holds it nil; declare %s on %s", t, name, t, name, t)
+	}
+	if owner, _ := declarer(t, name); owner != nil && owner != t {
+		// A pointer method of a type t embeds by value, which t's value
+		// does not have.
+		return fmt.Sprintf("type %s has %s's %s on %s's pointer receiver, which the binder never reads; declare it on %s's value receiver, or on %s", t, owner, name, owner, owner, t)
+	}
+	return fmt.Sprintf("type %s has %s on its pointer receiver, which the binder never reads; declare it on the value receiver", t, name)
+}
+
+// unreadableRuleProblems is unreadableProblem for each rule t may declare:
+// the rules the binder reads on both sides, wherever t sits.
+func unreadableRuleProblems(t reflect.Type) []string {
+	out := []string{
+		unreadableProblem[enumerated](t, ruleValues),
+		unreadableProblem[unioned](t, ruleCases),
+		unreadableProblem[ranged](t, ruleRange),
+		unreadableProblem[byteBound](t, ruleBytes),
+		unreadableProblem[counted](t, ruleCount),
+		unreadableProblem[setMarked](t, ruleSet),
+	}
+	return slices.DeleteFunc(out, func(p string) bool { return p == "" })
 }
 
 // typeRangeProblem says why integer type t's Range cannot be what it holds:
@@ -429,7 +463,7 @@ func (f crossing) String() string {
 // jsonCrossing is the form a JSON value of t crosses in on side: its own for
 // a type with a JSON method there, text for a text method or a string
 // kind, a number for json.Number and a number kind, a list for a slice
-// but a byte slice, which encoding/json writes as base64.
+// but a byte slice on side (isBytes), which crosses there as base64 text.
 func jsonCrossing(t reflect.Type, side jsonshape.Side) crossing {
 	switch jsonshape.CodecsOf(t).On(side) {
 	case jsonshape.CodecJSON:
@@ -443,12 +477,19 @@ func jsonCrossing(t reflect.Type, side jsonshape.Side) crossing {
 		return crossNumber
 	case k == reflect.String:
 		return crossText
-	case k == reflect.Slice && t.Elem().Kind() != reflect.Uint8:
+	case k == reflect.Slice && !isBytes(t, side):
 		return crossList
 	case isNumberKind(k):
 		return crossNumber
 	}
 	return crossOther
+}
+
+// isBytes reports whether t, a type with no codec of its own on side, is a
+// slice crossing there as base64 text: its element is of a uint8 kind with
+// no codec of its own on side, as encoding/json carries it.
+func isBytes(t reflect.Type, side jsonshape.Side) bool {
+	return t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.Uint8 && jsonshape.CodecsOf(t.Elem()).On(side) == jsonshape.CodecKind
 }
 
 // textCrossing is the form a path, query or header value of t crosses in,
@@ -561,16 +602,13 @@ func valuesListProblem(t reflect.Type, takes func(v string) bool) string {
 }
 
 // keyProblem says why map t's key cannot cross side, or declares a rule
-// its form does not take. A key is a terminal position: its plan
-// (jsonshape.PlanKeyOf) decides its form, and its own rules hold the name it
-// crosses as: a Range a decimal, Bytes and Values a string's or text
-// name, read through the type's reader where the plan reads; no key
-// takes Count, Set or Cases. A map with its own form on side carries no
-// key of its own.
+// its form does not take, for a map with no form of its own on side, which
+// keyProblems checks first and which adds the rules the binder never reads.
+// A key is a terminal position: its plan (jsonshape.PlanKeyOf) decides its
+// form, and its own rules hold the name it crosses as: a Range a decimal,
+// Bytes and Values a string's or text name, read through the type's reader
+// where the plan reads; no key takes Count, Set or Cases.
 func keyProblem(t reflect.Type, side jsonshape.Side) string {
-	if t.Kind() != reflect.Map || jsonshape.CodecsOf(t).On(side) != jsonshape.CodecKind {
-		return ""
-	}
 	k := t.Key()
 	plan, why := jsonshape.PlanKeyOf(k, side)
 	if why != "" {
@@ -610,6 +648,22 @@ func keyProblem(t reflect.Type, side jsonshape.Side) string {
 		}
 		return textProblem(k, v) == nil
 	})
+}
+
+// keyProblems is keyProblem's reason with each rule map t's key declares
+// where the binder never reads it, which no key plan hides.
+func keyProblems(t reflect.Type, side jsonshape.Side) []string {
+	if t.Kind() != reflect.Map || jsonshape.CodecsOf(t).On(side) != jsonshape.CodecKind {
+		return nil
+	}
+	var out []string
+	for _, p := range unreadableRuleProblems(t.Key()) {
+		out = append(out, fmt.Sprintf("type %s has map key %s: %s", t, t.Key(), p))
+	}
+	if p := keyProblem(t, side); p != "" {
+		out = append(out, p)
+	}
+	return out
 }
 
 // keyFormName is what a key of form f is named by.
@@ -805,7 +859,8 @@ func embeddedMethodProblem(t reflect.Type, m jsonshape.Method) string {
 
 // textPartProblems is every rule the type of a path, query or header field
 // of fields, or a list field's item type, declares that does not fit the
-// text it crosses in, and every Refusal off the code grammar: the binder
+// text it crosses in or where the binder never reads it, and every Refusal
+// off the code grammar: the binder
 // reads those fields from text alone, whatever JSON method their types or
 // their struct have, and seen holds the types checked so.
 func textPartProblems(fields []textField, seen map[reflect.Type]bool) []string {
@@ -815,8 +870,10 @@ func textPartProblems(fields []textField, seen map[reflect.Type]bool) []string {
 			continue
 		}
 		seen[t] = true
+		out = append(out, unreadableRuleProblems(t)...)
 		if isTextType(t) {
 			if p := embeddedMethodProblem(t, jsonshape.MethodUnmarshalText); p != "" {
+				// The Values check below reads a text through this method.
 				out = append(out, p)
 				continue
 			}
@@ -843,28 +900,30 @@ func textFieldTypes(fields []textField) []reflect.Type {
 }
 
 // refusalProblems is every rule a request body's type t reaches declares
-// that its JSON form cannot hold or the decode does not check one way.
+// that its JSON form cannot hold, the decode does not check one way, or the
+// binder never reads.
 func refusalProblems(t reflect.Type, seen map[reflect.Type]bool) []string {
 	return typeProblems(t, jsonshape.SideRead, seen, func(t reflect.Type) []string {
+		out := unreadableRuleProblems(t)
 		if p := embeddedMethodProblem(t, jsonshape.PreferredMethod(t, jsonshape.SideRead)); p != "" {
-			// First: the Values check below reads a text through this method.
-			return []string{p}
+			// The Values check below reads a text through this method.
+			return append(out, p)
 		}
-		var out []string
 		for _, p := range []string{
-			cycleProblem(t, jsonshape.SideRead), refusalProblem(t), ambiguousProblem(t), decodeProblem(t, jsonshape.SideRead), unionProblem(t, jsonshape.SideRead), ownJSONProblem(t, jsonshape.SideRead), keyProblem(t, jsonshape.SideRead),
+			cycleProblem(t, jsonshape.SideRead), refusalProblem(t), ambiguousProblem(t), decodeProblem(t, jsonshape.SideRead), unionProblem(t, jsonshape.SideRead), ownJSONProblem(t, jsonshape.SideRead),
 		} {
 			if p != "" {
 				out = append(out, p)
 			}
 		}
+		out = append(out, keyProblems(t, jsonshape.SideRead)...)
 		return append(out, boundProblems(t, jsonCrossing(t, jsonshape.SideRead), jsonshape.CodecsOf(t).Read == jsonshape.CodecText)...)
 	})
 }
 
 // answerProblems is every rule an answer type t reaches that its type
-// cannot hold or encoding/json does not write one way, which a generator
-// would publish.
+// cannot hold, encoding/json does not write one way, or the binder never
+// reads, which a generator would publish.
 func answerProblems(t reflect.Type, seen map[reflect.Type]bool) []string {
 	var out []string
 	if t.Kind() != reflect.Pointer && jsonshape.CodecsOf(t).WriteNeedsAddress {
@@ -877,12 +936,14 @@ func answerProblems(t reflect.Type, seen map[reflect.Type]bool) []string {
 		// address at the root and in the stored slots addressProblem covers,
 		// so the embedding check judges the selected writer alone.
 		for _, p := range []string{
-			cycleProblem(t, jsonshape.SideWrite), embeddedMethodProblem(t, jsonshape.PreferredMethod(t, jsonshape.SideWrite)), decodeProblem(t, jsonshape.SideWrite), unionProblem(t, jsonshape.SideWrite), ownJSONProblem(t, jsonshape.SideWrite), addressProblem(t), keyProblem(t, jsonshape.SideWrite),
+			cycleProblem(t, jsonshape.SideWrite), embeddedMethodProblem(t, jsonshape.PreferredMethod(t, jsonshape.SideWrite)), decodeProblem(t, jsonshape.SideWrite), unionProblem(t, jsonshape.SideWrite), ownJSONProblem(t, jsonshape.SideWrite), addressProblem(t),
 		} {
 			if p != "" {
 				out = append(out, p)
 			}
 		}
+		out = append(out, keyProblems(t, jsonshape.SideWrite)...)
+		out = append(out, unreadableRuleProblems(t)...)
 		return append(out, boundProblems(t, jsonCrossing(t, jsonshape.SideWrite), false)...)
 	})...)
 }

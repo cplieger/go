@@ -2,6 +2,18 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## Derive refuses a rule the binder never reads, and holds event data as an answer
+
+### Source
+
+1. `Derive` and `NewCatalog` refuse a rule method with the rule's exact signature (`Range`, `Bytes`, `Count`, `Set`, `Values` or `Cases`) declared on the pointer receiver, or promoted through an embedded pointer or interface, on every type a row reaches: request and answer types, `Params`, `Query` and `Headers` fields and a query list's items, map keys, union case members, event data and a detail type. The binder never read such a method, so the rule checked nothing. Move a rule on the pointer receiver to the value receiver, and declare a promoted one on the outer type. A method with a rule's exact signature that means something else gets another name, or its type leaves the wire types. A pointer member, such as `*Token`, is judged at the type it points to, so a value rule there stays, and a method of another signature, such as `flag.Value`'s `Set(string) error`, is no rule and stays.
+2. `Derive` holds each event's `Data` type on a `Stream` row, an adapter's events included, to every rule it holds an answer's type to, the rule methods of step 1 among them. Fix a refused event type as you would an answer type: for example, move a marshal method on the pointer receiver alone to the value receiver, and give a union's case a member type the union carries.
+3. `Derive` refuses a request type with a member promoted through an embedded pointer under an unexported name, an unexported struct or an exported type under an unexported alias, which `encoding/json` cannot allocate to decode into. Embed it under an exported type name, or by value. An answer type keeps it.
+
+### Wire
+
+1. A slice of a `uint8` kind whose element has a reader of its own, such as `[]Octet` where `*Octet` has `UnmarshalText`, is read as a JSON array of the forms that reader takes: send a value of it as an array, each item read through the element's reader, and never as base64 text, which the binder now refuses for it. On a `Keyed` row, a request the binder refused for base64 text had no effect, so send the array under a new `Idempotency-Key`; a resend of a write the previous release already took keeps its bytes and its key, and gets that write's answer. An answer of such a slice whose element has a writer is held to the array `encoding/json` writes, which the binder refused before, and `Derive` takes a `Count` on such a slice. A slice of a `uint8` kind whose element has no codec of its own on a side stays base64 text there.
+
 ## A Keyed resend replays only its own request's record
 
 ### Wire

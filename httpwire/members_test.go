@@ -242,10 +242,34 @@ type (
 	hiddenInner struct {
 		A int `json:"a"`
 	}
-	// taggedPrivatePointer is a member encoding/json writes but panics
+	// taggedPrivatePointer is a member encoding/json writes but fails
 	// decoding, since it cannot allocate the unexported pointer.
 	taggedPrivatePointer struct {
 		*hiddenInner `json:"inner"`
+	}
+	// promotedPrivatePointer promotes a through the same embed, which
+	// encoding/json cannot allocate either.
+	promotedPrivatePointer struct {
+		*hiddenInner
+		K int `json:"k"`
+	}
+	// privateName is an exported type under an unexported name, so its
+	// embedded pointer is an unexported field too.
+	privateName         = PromotedBase
+	aliasPrivatePointer struct {
+		*privateName
+	}
+	// ExportedHolder is exported and holds the tagged unexported embed one
+	// level down.
+	ExportedHolder struct {
+		*hiddenInner `json:"inner"`
+	}
+	deepPrivatePointer struct{ ExportedHolder }
+	// shadowsPrivatePointer's own a shadows the one hiddenInner promotes,
+	// so no member reaches through the unexported embed.
+	shadowsPrivatePointer struct {
+		*hiddenInner
+		A int `json:"a"`
 	}
 	// embedFallback is a map the embed option marks, which the default Go
 	// 1.27 build reads as the struct's unknown members and classic
@@ -278,8 +302,9 @@ func (s *selfDecoded) UnmarshalJSON(b []byte) error {
 
 // Derive refuses a request type with a member encoding/json cannot read
 // back as it writes it, and an answer type with a field encoding/json
-// writes two ways; a request's tagged unexported pointer embed, which
-// decoding cannot allocate, is no answer's problem.
+// writes two ways; a request's unexported pointer embed, tagged or
+// promoting members, which decoding cannot allocate, is no answer's
+// problem.
 func TestDeriveRefusesAMemberEncodingJSONCannotReadBack(t *testing.T) {
 	for name, tc := range map[string]struct {
 		typ  reflect.Type
@@ -289,9 +314,12 @@ func TestDeriveRefusesAMemberEncodingJSONCannotReadBack(t *testing.T) {
 		// cannot allocate is taken there.
 		inAnswer bool
 	}{
-		"a tagged unexported pointer embed": {reflect.TypeFor[taggedPrivatePointer](), `member "inner"`, false},
-		"a map under the embed option":      {reflect.TypeFor[embedFallback](), "field Rest", true},
-		"a map the winning member hides":    {reflect.TypeFor[hiddenFallback](), "field Rest", true},
+		"a tagged unexported pointer embed":  {reflect.TypeFor[taggedPrivatePointer](), `member "inner", which is the embedded pointer hiddenInner to httpwire_test.hiddenInner under an unexported name`, false},
+		"a member promoted through one":      {reflect.TypeFor[promotedPrivatePointer](), `member "a", which is promoted through the embedded pointer hiddenInner to httpwire_test.hiddenInner under an unexported name`, false},
+		"an exported type under an alias":    {reflect.TypeFor[aliasPrivatePointer](), `member "id", which is promoted through the embedded pointer privateName to httpwire_test.PromotedBase under an unexported name`, false},
+		"a tagged one below an exported one": {reflect.TypeFor[deepPrivatePointer](), `member "inner", which is the embedded pointer hiddenInner to httpwire_test.hiddenInner under an unexported name`, false},
+		"a map under the embed option":       {reflect.TypeFor[embedFallback](), "field Rest", true},
+		"a map the winning member hides":     {reflect.TypeFor[hiddenFallback](), "field Rest", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tb := fixtureTable(t)
@@ -306,6 +334,16 @@ func TestDeriveRefusesAMemberEncodingJSONCannotReadBack(t *testing.T) {
 				t.Errorf("Derive = %v, want %s refused in an answer: %v", err, tc.want, tc.inAnswer)
 			}
 		})
+	}
+}
+
+// A member that shadows the one an unexported embedded pointer promotes
+// reaches nothing through that embed, so Derive takes the request.
+func TestDeriveTakesAMemberShadowingAnUnexportedEmbed(t *testing.T) {
+	tb := fixtureTable(t)
+	row(tb, "settings.save").Request = reflect.TypeFor[shadowsPrivatePointer]()
+	if _, err := httpwire.Derive(described(tb), guardCodes); err != nil {
+		t.Errorf("Derive = %v, want the request taken", err)
 	}
 }
 
