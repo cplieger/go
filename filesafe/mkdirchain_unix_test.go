@@ -213,25 +213,22 @@ func TestMkdirMode_LeavesAPreExistingDirectoryAlone(t *testing.T) {
 }
 
 // A non-directory occupying a level of the chain reports ENOTDIR, the error
-// os.MkdirAll gives for the same shape. Called directly because the write
-// entry points Lstat the target first and fail there with the same ENOTDIR
-// (TestMkdirMode_BlockedByFile); this arm serves the race where the blocker
-// appears between the two.
-func TestMkdirAllInRoot_NonDirectoryInChain(t *testing.T) {
+// os.MkdirAll gives for the same shape.
+func TestOpenWriteDir_NonDirectoryInChain(t *testing.T) {
 	t.Parallel()
 	root, dir := openTestRoot(t)
 	if err := os.WriteFile(filepath.Join(dir, "a"), []byte("i am a file"), 0o600); err != nil {
 		t.Fatalf("WriteFile() = %v", err)
 	}
-	made, durable, err := mkdirAllInRoot(root, "", filepath.Join("a", "b"), 0o755, true, buildWriteCfg(nil))
+	made, _, durable, err := openWriteDir(root, filepath.Join("a", "b"), buildWriteCfg([]WriteOption{WithMkdirMode(0o755)}))
 	if made != nil {
 		made.Close()
 	}
 	if err == nil {
-		t.Fatal("mkdirAllInRoot(file in the chain) = nil, want an error")
+		t.Fatal("openWriteDir(file in the chain) = nil, want an error")
 	}
 	if durable {
-		t.Error("durable = true on a failed chain, want false")
+		t.Error("dirSyncFailed = true on a failed chain, want false")
 	}
 	if !errors.Is(err, syscall.ENOTDIR) {
 		t.Errorf("error = %v, want errors.Is syscall.ENOTDIR", err)
@@ -249,8 +246,8 @@ func TestMkdirAllInRoot_RefusesAnEscapingSymlinkInTheChain(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(dir, "a")); err != nil {
 		t.Skipf("symlink unsupported: %v", err)
 	}
-	if _, _, err := mkdirAllInRoot(root, "", filepath.Join("a", "b"), 0o755, true, buildWriteCfg(nil)); err == nil {
-		t.Fatal("mkdirAllInRoot(through an escaping symlink) = nil, want a refusal")
+	if _, _, _, err := openWriteDir(root, filepath.Join("a", "b"), buildWriteCfg([]WriteOption{WithMkdirMode(0o755)})); err == nil {
+		t.Fatal("openWriteDir(through an escaping symlink) = nil, want a refusal")
 	}
 	if _, statErr := os.Stat(filepath.Join(outside, "b")); statErr == nil {
 		t.Error("the chain was created outside the root")
@@ -259,8 +256,8 @@ func TestMkdirAllInRoot_RefusesAnEscapingSymlinkInTheChain(t *testing.T) {
 	}
 }
 
-// The absolute-path family reaches the same chain through deepestExistingDir, so
-// the same shape one level higher must report the same way.
+// The absolute-path family reaches the same chain through openDir, so the
+// same shape one level higher must report the same way.
 func TestMkdirAllAbs_NonDirectoryInChain(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "a"), []byte("i am a file"), 0o600); err != nil {
@@ -275,33 +272,35 @@ func TestMkdirAllAbs_NonDirectoryInChain(t *testing.T) {
 	}
 }
 
-func TestDeepestExistingDir(t *testing.T) {
+// openDir opens the deepest level that exists and makes every level below it,
+// returning a handle on dir itself; a file on the way up is ENOTDIR.
+func TestOpenDir_OpensTheDeepestLevelAndMakesTheRest(t *testing.T) {
 	t.Parallel()
 	base := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(base, "x", "y"), 0o755); err != nil {
 		t.Fatalf("MkdirAll() = %v", err)
 	}
-
-	tests := map[string]struct {
-		dir      string
-		wantBase string
-		wantRel  string
-	}{
-		"itself_exists":  {dir: filepath.Join(base, "x", "y"), wantBase: filepath.Join(base, "x", "y"), wantRel: "."},
-		"one_missing":    {dir: filepath.Join(base, "x", "y", "z"), wantBase: filepath.Join(base, "x", "y"), wantRel: "z"},
-		"three_missing":  {dir: filepath.Join(base, "x", "p", "q", "r"), wantBase: filepath.Join(base, "x"), wantRel: filepath.Join("p", "q", "r")},
-		"root_is_enough": {dir: base, wantBase: base, wantRel: "."},
-	}
-	for name, tc := range tests {
+	c := buildWriteCfg([]WriteOption{WithMkdirAll(true)})
+	for name, dir := range map[string]string{
+		"itself_exists":  filepath.Join(base, "x", "y"),
+		"one_missing":    filepath.Join(base, "x", "y", "z"),
+		"three_missing":  filepath.Join(base, "x", "p", "q", "r"),
+		"root_is_enough": base,
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			gotBase, gotRel, err := deepestExistingDir(tc.dir, os.Stat)
+			d, _, err := openDir(openAbsDir, dir, c)
 			if err != nil {
-				t.Fatalf("deepestExistingDir(%q) = error %v", tc.dir, err)
+				t.Fatalf("openDir(%q) = error %v", dir, err)
 			}
-			if gotBase != tc.wantBase || gotRel != tc.wantRel {
-				t.Errorf("deepestExistingDir(%q) = (%q, %q), want (%q, %q)",
-					tc.dir, gotBase, gotRel, tc.wantBase, tc.wantRel)
+			defer d.Close()
+			got, err := d.Stat(".")
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, err := os.Lstat(dir)
+			if err != nil || !os.SameFile(got, want) {
+				t.Errorf("openDir(%q) opened another directory than the one now at the name (%v)", dir, err)
 			}
 		})
 	}
@@ -312,9 +311,9 @@ func TestDeepestExistingDir(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(d, "f"), nil, 0o600); err != nil {
 			t.Fatalf("WriteFile() = %v", err)
 		}
-		_, _, err := deepestExistingDir(filepath.Join(d, "f", "g"), os.Stat)
+		_, _, err := openDir(openAbsDir, filepath.Join(d, "f", "g"), c)
 		if !errors.Is(err, syscall.ENOTDIR) {
-			t.Errorf("deepestExistingDir(under a file) = %v, want errors.Is syscall.ENOTDIR", err)
+			t.Errorf("openDir(under a file) = %v, want errors.Is syscall.ENOTDIR", err)
 		}
 	})
 }

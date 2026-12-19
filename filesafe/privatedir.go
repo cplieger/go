@@ -100,15 +100,12 @@ func octalMode(m os.FileMode) string {
 
 // EnsurePrivateDir creates the one absolute directory level dir if absent,
 // owner-only (0700, inherited access-control entries dropped where the
-// filesystem allows), proves it is a directory, not a symlink, owned by the
-// effective uid, fsyncs its parent, and reports its reach as CheckDataDir
-// does, logging one path-free warning when it is not nil. The parent is
-// opened once and every step, a refused create's removal included, goes
-// through it, as in EnsurePrivateDirInRoot. A found directory is judged, not
-// changed, unless WithRepairOwnedDir narrows its mode. Refusals are
-// CheckDataDir's, ErrInvalidArgument for WithOwner, fs.ErrPermission for an
-// unreadable parent, before anything is created, and ErrParentNotSynced, the
-// one worth a retry.
+// filesystem allows), through its parent opened once; proves it is a
+// directory the effective uid owns, fsyncs the parent and reports its reach
+// as CheckDataDir does, logging one path-free warning when it is not nil. A
+// found directory is judged, not changed, unless WithRepairOwnedDir narrows
+// it. Refusals: CheckDataDir's, ErrInvalidArgument for WithOwner,
+// fs.ErrPermission for an unreadable parent, and ErrParentNotSynced (retry).
 func EnsurePrivateDir(dir string, opts ...PrivateDirOption) (PrivateDirResult, error) {
 	c := buildPrivateDirCfg(opts)
 	clean, err := validateAbsClean(dir)

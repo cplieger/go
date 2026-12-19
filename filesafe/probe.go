@@ -98,9 +98,10 @@ type ProbeResult struct {
 	// real write would publish. It is nil without either, and when the probe
 	// failed before ProbePhaseChmod finished.
 	Reach *Reach
-	// Dir is the directory that was probed: the cleaned argument for
-	// ProbeWritable, or root.Name() joined with the cleaned relative name for
-	// ProbeWritableInRoot (the Result.Path convention).
+	// Dir is the directory that was probed, as the caller spelled it: the
+	// cleaned argument for ProbeWritable, or root.Name() joined with the
+	// cleaned relative name for ProbeWritableInRoot (the Result.Path
+	// convention, which says how it reads after the directory moved).
 	Dir string
 	// Name is the probe file's base name once it was created, and "" when the
 	// probe never got that far or, at ProbePhaseCreate, when nothing was left.
@@ -154,19 +155,13 @@ func ProbeWritable(ctx context.Context, dir string, opts ...WriteOption) (ProbeR
 		return ProbeResult{}, fmt.Errorf("filesafe: %w", ctxErr)
 	}
 	clean := filepath.Clean(dir)
-	var root *os.Root
-	if mode, enforce, create := c.parentDirs(); create {
-		made, _, mkErr := mkdirAllAbs(clean, mode, enforce, c)
-		if mkErr != nil {
-			return ProbeResult{Dir: clean, Phase: ProbePhaseMkdir, Err: probeErr(clean, ProbePhaseMkdir, mkErr)}, nil
+	root, _, err := openDir(openAbsDir, clean, c)
+	if err != nil {
+		phase := ProbePhaseCreate
+		if _, _, create := c.parentDirs(); create {
+			phase = ProbePhaseMkdir
 		}
-		root = made
-	}
-	if root == nil {
-		var err error
-		if root, err = os.OpenRoot(dirOpenName(clean)); err != nil {
-			return ProbeResult{Dir: clean, Phase: ProbePhaseCreate, Err: probeErr(clean, ProbePhaseCreate, callerPath(clean, err))}, nil
-		}
+		return ProbeResult{Dir: clean, Phase: phase, Err: probeErr(clean, phase, callerPath(clean, err))}, nil
 	}
 	defer root.Close()
 	res := probeInRoot(root, ".", c)
@@ -260,29 +255,18 @@ func (r *ProbeResult) probeData(f *os.File, c *cfg) {
 	}
 }
 
-// openProbeDir opens dir inside root once for the probe: through the mkdir
-// chain when the options ask for one and it creates a level
-// (mkdirAllInRoot), as root itself for ".", or else by name. own reports
-// that the caller closes parent. A chain failure is ProbePhaseMkdir's; an
-// existing dir that does not open is ProbePhaseCreate's, with the error the
-// temp's create would give.
+// openProbeDir is openWriteDir for the probed dir: a failure is
+// ProbePhaseMkdir's under a mkdir option, else ProbePhaseCreate's with the
+// error the temp's create would give.
 func openProbeDir(root *os.Root, dir string, c *cfg) (parent *os.Root, own bool, phase ProbePhase, err error) {
-	if mode, enforce, create := c.parentDirs(); create {
-		made, _, mkErr := mkdirAllInRoot(root, "", dir, mode, enforce, c)
-		if mkErr != nil {
-			return nil, false, ProbePhaseMkdir, mkErr
-		}
-		if made != nil {
-			return made, true, 0, nil
-		}
+	parent, own, _, err = openWriteDir(root, dir, c)
+	switch _, _, create := c.parentDirs(); {
+	case err == nil:
+		return parent, own, 0, nil
+	case create:
+		return nil, false, ProbePhaseMkdir, ReduceOSError(err)
 	}
-	if dir == "." {
-		return root, false, 0, nil
-	}
-	if parent, err = root.OpenRoot(childDirOpenName(dir)); err != nil {
-		return nil, false, ProbePhaseCreate, tempErr(PhaseTempCreate, destName(root, dir), err)
-	}
-	return parent, true, 0, nil
+	return nil, false, ProbePhaseCreate, tempErr(PhaseTempCreate, destName(root, dir), err)
 }
 
 // tearDown closes and unlinks the probe file through parent, its directory:

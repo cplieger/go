@@ -51,6 +51,18 @@ func commitTempInRoot(_ context.Context, parent *os.Root, _ *os.File, tmpName, n
 // whatever its permission bits.
 func refuseReadOnlyTarget(string, fs.FileMode) error { return nil }
 
+// fsyncRootDir fsyncs a directory inside root, the write's own calls passing
+// the directory's root and ".", so a prior rename survives a crash. It is a
+// package var so tests can inject a failure; the flush is syncDirFile's.
+var fsyncRootDir = func(root *os.Root, dir string) error {
+	d, err := openDirInRoot(root, dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return syncDirFile(d)
+}
+
 // syncCreatedDirParent fsyncs dir inside root, so a directory created in it
 // survives a crash with its entry.
 func syncCreatedDirParent(root *os.Root, dir string) error { return fsyncRootDir(root, dir) }

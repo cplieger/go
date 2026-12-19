@@ -110,28 +110,23 @@ func TestMkdirMode_ProbesProveTheModeOnEachCreatedLevel(t *testing.T) {
 	})
 }
 
-// A level a racing writer created between mkdirAllAbs's scan and its mkdir
-// is synced into its parent too, so a write that lost the race reports
-// Durable only once that entry is flushed; the same chain serves the InRoot
-// forms.
+// A level a racing writer created between openDir's walk and its mkdir is
+// synced into its parent too, so a write that lost the race reports Durable
+// only once that entry is flushed.
 //
 // Serial (no t.Parallel): the fsyncRootDir seam is package state.
-func TestMkdirAllAbs_SyncsALevelARacingWriterCreated(t *testing.T) {
+func TestMkdirBelow_SyncsALevelARacingWriterCreated(t *testing.T) {
 	dir := t.TempDir()
 	recorded := recordFsyncRootDir(t, dir)
-	base, rel, err := deepestExistingDir(filepath.Join(dir, "a", "b"), os.Stat)
-	if err != nil || base != dir || rel != filepath.Join("a", "b") {
-		t.Fatalf("deepestExistingDir() = %q, %q, %v", base, rel, err)
-	}
-	// The racing writer's level appears between the scan and the mkdir.
-	if err := os.Mkdir(filepath.Join(dir, "a"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	cur, err := os.OpenRoot(dirOpenName(base))
+	cur, err := openAbsDir(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	made, durable, err := mkdirBelow(cur, base, rel, 0o777, false, buildWriteCfg(nil))
+	// The racing writer's level appears after the walk opened dir.
+	if err := os.Mkdir(filepath.Join(dir, "a"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	made, durable, err := mkdirBelow(cur, dir, filepath.Join("a", "b"), 0o777, false, buildWriteCfg(nil))
 	if err != nil || !durable {
 		t.Fatalf("mkdirBelow() = %v, %v; want true, nil", durable, err)
 	}

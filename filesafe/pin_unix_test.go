@@ -122,14 +122,16 @@ func TestProbeWritableInRoot_AnAncestorRedirectedDuringTheChainMovesNoStep(t *te
 
 // A nested rooted write whose parent is redirected after its rename syncs the
 // directory it renamed into, not the one the redirect leads to, so Durable
-// speaks for the published file. Serial: fsyncRootDir is package state.
+// speaks for the published file: both the directory the write hands its
+// fsync and the descriptor that fsync flushes are the renamed-into one.
+// Serial: fsyncRootDir and syncDirFile are package state.
 func TestWriteFileInRoot_ARedirectedParentSyncsTheDirectoryRenamedInto(t *testing.T) {
 	root, dir := openTestRoot(t)
 	sub := filepath.Join(dir, "sub")
 	mkdirStat(t, sub)
 	mkdirStat(t, filepath.Join(dir, "other"))
 	redirect := redirectOnce(t, sub, "other")
-	var synced os.FileInfo
+	var handed, flushed os.FileInfo
 	orig := fsyncRootDir
 	t.Cleanup(func() { fsyncRootDir = orig })
 	fsyncRootDir = func(r *os.Root, d string) error {
@@ -138,8 +140,18 @@ func TestWriteFileInRoot_ARedirectedParentSyncsTheDirectoryRenamedInto(t *testin
 		if err != nil {
 			t.Fatalf("stat the synced directory: %v", err)
 		}
-		synced = fi
+		handed = fi
 		return orig(r, d)
+	}
+	origSync := syncDirFile
+	t.Cleanup(func() { syncDirFile = origSync })
+	syncDirFile = func(f *os.File) error {
+		fi, err := f.Stat()
+		if err != nil {
+			t.Fatalf("stat the flushed descriptor: %v", err)
+		}
+		flushed = fi
+		return origSync(f)
 	}
 	res, err := WriteFileInRoot(t.Context(), root, "sub/f.txt", []byte("mine"))
 	if err != nil || !res.Durable {
@@ -149,8 +161,11 @@ func TestWriteFileInRoot_ARedirectedParentSyncsTheDirectoryRenamedInto(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	if synced == nil || !os.SameFile(synced, moved) {
-		t.Errorf("the synced directory is not the one renamed into")
+	if handed == nil || !os.SameFile(handed, moved) {
+		t.Errorf("the directory handed to the fsync is not the one renamed into")
+	}
+	if flushed == nil || !os.SameFile(flushed, moved) {
+		t.Errorf("the descriptor flushed is not the one renamed into")
 	}
 	assertContent(t, filepath.Join(sub+".moved", "f.txt"), "mine")
 }
@@ -254,6 +269,28 @@ func TestMkdirMode_ANonDirectoryAtTheMadeLevelIsRaced(t *testing.T) {
 	}
 }
 
+// A level another writer removes right after this call's Mkdir made it is
+// ErrRaced, and nothing is made in its place. Serial: levelMadeHook is
+// package state.
+func TestMkdirMode_AMadeLevelGoneBeforeItsLstatIsRaced(t *testing.T) {
+	dir := t.TempDir()
+	level := filepath.Join(dir, "a")
+	orig := levelMadeHook
+	t.Cleanup(func() { levelMadeHook = orig })
+	levelMadeHook = func() {
+		if err := os.Remove(level); err != nil {
+			t.Fatalf("remove the made level: %v", err)
+		}
+	}
+	_, err := WriteFile(t.Context(), filepath.Join(level, "f.txt"), []byte("x"), WithMkdirMode(0o750))
+	if !errors.Is(err, ErrRaced) {
+		t.Fatalf("WriteFile() = %v, want ErrRaced", err)
+	}
+	if _, err := os.Lstat(level); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("lstat(level) = %v, want nothing made in its place", err)
+	}
+}
+
 // lstatOf is the mode occupy gives an entry, read on a scratch name.
 func lstatOf(t *testing.T, level string, occupy func(*testing.T, string)) os.FileMode {
 	t.Helper()
@@ -299,5 +336,191 @@ func TestMkdirMode_ALevelWhoseOpenIsRefusedIsRemoved(t *testing.T) {
 				assertDirMode(t, filepath.Join(dir, tc.kept), 0o750)
 			}
 		})
+	}
+}
+
+// swapInTheirs moves the entry at name aside, keeping its inode, and renames
+// theirs, a non-empty directory with mode 0755, into its place, as a writer
+// of name's parent can.
+func swapInTheirs(t *testing.T, name, theirs string) {
+	t.Helper()
+	if err := os.Rename(name, name+".aside"); err != nil {
+		t.Fatalf("move %s aside: %v", name, err)
+	}
+	if err := os.Rename(theirs, name); err != nil {
+		t.Fatalf("swap in %s: %v", theirs, err)
+	}
+}
+
+// makeTheirs makes a non-empty directory at path with mode 0755.
+func makeTheirs(t *testing.T, path string) {
+	t.Helper()
+	mkdirExact(t, path, 0o755)
+	if err := os.WriteFile(filepath.Join(path, "f.txt"), []byte("theirs"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A non-empty directory a writer of the parent swaps in right after this
+// call's Mkdir is ErrRaced, and no mode, list or owner change lands on it: a
+// directory this call just made holds no entry. Serial: levelMadeHook and
+// privateDirCreatedHook are package state.
+func TestCreate_ANonEmptyDirectorySwappedInIsRaced(t *testing.T) {
+	forms := []struct {
+		name string
+		hook func(t *testing.T, act func())
+		call func(t *testing.T, dir string) error
+	}{
+		{"WriteFile WithMkdirMode", func(t *testing.T, act func()) {
+			orig := levelMadeHook
+			t.Cleanup(func() { levelMadeHook = orig })
+			levelMadeHook = act
+		}, func(t *testing.T, dir string) error {
+			_, err := WriteFile(t.Context(), filepath.Join(dir, "a", "f.txt"), []byte("mine"), WithMkdirMode(0o700))
+			return err
+		}},
+		{"EnsurePrivateDir", func(t *testing.T, act func()) {
+			orig := privateDirCreatedHook
+			t.Cleanup(func() { privateDirCreatedHook = orig })
+			privateDirCreatedHook = func(string) { act() }
+		}, func(_ *testing.T, dir string) error {
+			_, err := EnsurePrivateDir(filepath.Join(dir, "a"))
+			return err
+		}},
+		{"EnsurePrivateDirInRoot", func(t *testing.T, act func()) {
+			orig := privateDirCreatedHook
+			t.Cleanup(func() { privateDirCreatedHook = orig })
+			privateDirCreatedHook = func(string) { act() }
+		}, func(t *testing.T, dir string) error {
+			root, err := os.OpenRoot(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			_, err = EnsurePrivateDirInRoot(root, "a")
+			return err
+		}},
+	}
+	for _, form := range forms {
+		t.Run(form.name, func(t *testing.T) {
+			dir := t.TempDir()
+			level, theirs := filepath.Join(dir, "a"), filepath.Join(dir, "theirs")
+			makeTheirs(t, theirs)
+			form.hook(t, func() { swapInTheirs(t, level, theirs) })
+			if err := form.call(t, dir); !errors.Is(err, ErrRaced) {
+				t.Fatalf("%s() = %v, want ErrRaced", form.name, err)
+			}
+			if got := permOf(t, level); got != 0o755 {
+				t.Errorf("the swapped-in directory's mode = %#o, want 0755 unchanged", got)
+			}
+			assertContent(t, filepath.Join(level, "f.txt"), "theirs")
+		})
+	}
+}
+
+// A level removed, or turned into a file, after its Lstat and before its open
+// is ErrRaced holding the open's errno, for a write and a probe, whose phase
+// is ProbePhaseMkdir. Serial: levelCreatedHook is package state.
+func TestMkdirMode_ALevelChangedBeforeItsOpenIsRaced(t *testing.T) {
+	for name, change := range map[string]func(t *testing.T, level string){
+		"gone": func(t *testing.T, level string) {
+			if err := os.Remove(level); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"a file": func(t *testing.T, level string) {
+			if err := os.Remove(level); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(level, []byte("theirs"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root, dir := openTestRoot(t)
+			level := filepath.Join(dir, "a")
+			orig := levelCreatedHook
+			t.Cleanup(func() { levelCreatedHook = orig })
+			levelCreatedHook = func() { change(t, level) }
+			_, err := WriteFileInRoot(t.Context(), root, "a/f.txt", []byte("x"), WithMkdirMode(0o750))
+			if !errors.Is(err, ErrRaced) {
+				t.Fatalf("WriteFileInRoot() = %v, want ErrRaced", err)
+			}
+			_ = os.Remove(level)
+			res, err := ProbeWritableInRoot(t.Context(), root, "a", WithMkdirMode(0o750))
+			if err != nil || res.Phase != ProbePhaseMkdir || !errors.Is(res.Err, ErrRaced) {
+				t.Fatalf("ProbeWritableInRoot() = %+v, %v; want ProbePhaseMkdir with ErrRaced", res, err)
+			}
+			if name, ok := FailedName(res.Err); !ok || name != level {
+				t.Errorf("FailedName = %q, %v; want %s", name, ok, level)
+			}
+		})
+	}
+}
+
+// A regular file where a rooted write needs its parent directory fails at the
+// stage that reaches the parent: PhaseTempCreate naming the destination
+// without a mkdir option, the parent-directory NameError naming that parent
+// with one; both match ENOTDIR.
+func TestWriteFileInRoot_AFileInTheParentsPlace(t *testing.T) {
+	t.Parallel()
+	root, dir := openTestRoot(t)
+	if err := os.WriteFile(filepath.Join(dir, "file"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := WriteFileInRoot(t.Context(), root, "file/f.txt", []byte("x"))
+	we, ok := errors.AsType[*WriteError](err)
+	if !ok || we.Phase != PhaseTempCreate || !errors.Is(err, syscall.ENOTDIR) {
+		t.Fatalf("WriteFileInRoot() = %v, want a PhaseTempCreate WriteError matching ENOTDIR", err)
+	}
+	if name, ok := FailedName(err); !ok || name != filepath.Join(dir, "file", "f.txt") {
+		t.Errorf("FailedName = %q, %v; want the destination", name, ok)
+	}
+	_, err = WriteFileInRoot(t.Context(), root, "file/f.txt", []byte("x"), WithMkdirMode(0o750))
+	if _, isWrite := errors.AsType[*WriteError](err); isWrite || !errors.Is(err, syscall.ENOTDIR) {
+		t.Fatalf("WriteFileInRoot(WithMkdirMode) = %v, want the parent-directory error matching ENOTDIR", err)
+	}
+	if name, ok := FailedName(err); !ok || name != "file" {
+		t.Errorf("FailedName = %q, %v; want file", name, ok)
+	}
+}
+
+// A nested rooted PendingFile whose Cleanup failed retries in the directory it
+// staged in, though its parent was moved and redirected in between, and leaves
+// the caller's root open. Needs a uid a 0500 directory refuses.
+func TestPendingFileInRoot_ACleanupRetryStaysInTheStagingDirectory(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root removes entries of a 0500 directory")
+	}
+	root, dir := openTestRoot(t)
+	sub := filepath.Join(dir, "sub")
+	mkdirExact(t, sub, 0o700)
+	mkdirStat(t, filepath.Join(dir, "other"))
+	pf, err := NewPendingFileInRoot(t.Context(), root, "sub/f.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(sub, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	if err := pf.Cleanup(); err == nil {
+		t.Fatal("Cleanup() in a 0500 directory = nil, want its refusal")
+	}
+	redirectOnce(t, sub, "other")()
+	if err := os.Chmod(sub+".moved", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := pf.Cleanup(); err != nil {
+		t.Fatalf("retried Cleanup() = %v, want nil", err)
+	}
+	for _, d := range []string{sub + ".moved", filepath.Join(dir, "other")} {
+		if entries, err := os.ReadDir(d); err != nil || len(entries) != 0 {
+			t.Errorf("ReadDir(%s) = %v, %v; want it empty", d, entries, err)
+		}
+	}
+	if _, err := root.Stat("."); err != nil {
+		t.Errorf("the caller's root after Cleanup: %v, want it open", err)
 	}
 }

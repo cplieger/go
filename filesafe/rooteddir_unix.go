@@ -10,17 +10,18 @@ import (
 )
 
 // rootedDir is the directory a rooted directory form judges: the leaf, open
-// read-only, the lstat it matched, and the pin on its parent that an ensure's
-// create, sync and rollback go through and the final lookup compares. For
-// "." the leaf is root's own directory and there is no pin. rel is the leaf's
-// name inside root and clean the name errors give, the same name but for
-// EnsurePrivateDir, whose root is the leaf's parent and whose errors name the
-// caller's absolute path. owner is the uid a found leaf must be owned by.
+// read-only, the lstat it matched, the identity a create made (made), and the
+// pin on its parent that an ensure's create, sync and rollback go through and
+// the final lookup compares. For "." the leaf is root's own directory and
+// there is no pin. rel is the leaf's name inside root and clean the name
+// errors give: EnsurePrivateDir's root is the leaf's parent and its errors
+// name the caller's absolute path. owner is the uid a found leaf must have.
 type rootedDir struct {
 	root    *os.Root
 	pin     *dirPin
 	f       *os.File
 	leaf    os.FileInfo
+	made    os.FileInfo
 	rel     string
 	clean   string
 	owner   int64
@@ -46,21 +47,24 @@ const (
 // judgeRootedDir runs verdict on the directory that rel, validated by
 // validateRootDirName, names inside root, which an ensure first creates at
 // 0700 when it is absent, then syncs an ensure's parent and confirms the
-// name; errors name clean (rootedDir). It is the rooted forms' one path, so a
-// verdict's failure leaves by verdictErr, reduced before ensureRollback joins
-// a failed removal's cause. owner is the uid a found directory must be owned
-// by.
+// name; errors name clean (rootedDir). It is the rooted forms' one path: a
+// verdict's failure leaves by verdictErr, and under ensureRollback a leaf
+// this call made whose open or verdict then failed is removed (removeCreated).
+// owner is the uid a found directory must be owned by.
 func judgeRootedDir(root *os.Root, rel, clean string, create leafCreate, owner int64, verdict func(f *os.File, created bool) error) error {
 	ensure := create != checkOnly
 	d, err := openRootedDir(root, rel, clean, ensure, owner)
-	if err != nil {
-		return err
+	if d != nil {
+		defer d.close()
 	}
-	defer d.close()
-	if err := verdict(d.f, d.created); err != nil {
-		err = d.verdictErr(err)
-		if create == ensureRollback && d.created && !errors.Is(err, ErrRaced) {
-			err = d.pin.removeCreated(filepath.Base(d.rel), d.clean, d.leaf, err)
+	if err == nil {
+		if err = verdict(d.f, d.created); err != nil {
+			err = d.verdictErr(err)
+		}
+	}
+	if err != nil {
+		if create == ensureRollback && d != nil && d.made != nil && !errors.Is(err, ErrRaced) {
+			err = d.pin.removeCreated(filepath.Base(d.rel), d.made, err)
 		}
 		return err
 	}
@@ -75,7 +79,8 @@ func judgeRootedDir(root *os.Root, rel, clean string, create leafCreate, owner i
 // openRootedDir opens rel inside root, creating the leaf at 0700 through the
 // pin when ensure is set and it is absent. Any name but "." pins its resolved
 // parent once, so the create, the leaf's lstat and open, the sync and a
-// rollback address one directory.
+// rollback address one directory. After a pin it returns d, for the caller to
+// close, with its error too, so a leaf it made can be rolled back.
 func openRootedDir(root *os.Root, rel, clean string, ensure bool, owner int64) (*rootedDir, error) {
 	if rel == "." {
 		return openRootDot(root, clean, owner)
@@ -85,11 +90,7 @@ func openRootedDir(root *os.Root, rel, clean string, ensure bool, owner int64) (
 		return nil, err
 	}
 	d := &rootedDir{root: root, rel: rel, clean: clean, pin: pin, owner: owner}
-	if err := d.openLeaf(ensure); err != nil {
-		d.close()
-		return nil, err
-	}
-	return d, nil
+	return d, d.openLeaf(ensure)
 }
 
 // openRootDot opens root's own directory. A refused open is classified by a
@@ -131,6 +132,8 @@ func (d *rootedDir) openLeaf(ensure bool) error {
 		err = derivedErr(d.clean, "stat the opened directory", err)
 	case !os.SameFile(before, fi):
 		err = d.raced(nil)
+	case d.created:
+		err = madeEmpty(f, d.clean)
 	}
 	if err != nil {
 		_ = f.Close()
@@ -141,10 +144,11 @@ func (d *rootedDir) openLeaf(ensure bool) error {
 }
 
 // holdSeenLeaf creates the leaf at 0700 when ensure is set and it is absent,
-// then lstats it through the pin, holding the lstat's handle on Linux. A
-// failed lstat of a leaf the mkdir found or made goes to changedSince, and a
-// leaf it made that the lstat finds no directory was replaced: ErrRaced,
-// holding the type class.
+// reading the identity it made through the pin's root with no new descriptor
+// (made), then lstats it through the pin, holding the lstat's handle on
+// Linux. A failed lstat of a leaf the mkdir found or made goes to
+// changedSince, and a leaf it made that the lstat finds no directory was
+// replaced: ErrRaced, holding the type class.
 func (d *rootedDir) holdSeenLeaf(base string, ensure bool) (fi os.FileInfo, release func(), err error) {
 	if ensure {
 		var created bool
@@ -154,6 +158,11 @@ func (d *rootedDir) holdSeenLeaf(base string, ensure bool) (fi os.FileInfo, rele
 		d.created = created
 		if created && privateDirCreatedHook != nil {
 			privateDirCreatedHook(d.clean)
+		}
+		if created {
+			if d.made, err = d.pin.entry(base, d.clean); err != nil {
+				return nil, nil, d.racedIf(err, nil, leafLookup(d.pin, base, d.clean))
+			}
 		}
 	}
 	if fi, release, err = d.pin.holdLeaf(base, d.clean); err != nil {

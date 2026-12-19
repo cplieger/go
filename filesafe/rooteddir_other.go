@@ -89,10 +89,13 @@ func (p *dirPin) mkdir(base, clean string) (bool, error) {
 
 func (p *dirPin) sync() error { return syncDirFile(p.parent) }
 
+// entry is lstat: os.Root's Lstat of a direct child takes no new descriptor.
+func (p *dirPin) entry(base, clean string) (os.FileInfo, error) { return p.lstat(base, clean) }
+
 // removeCreated removes base, the leaf this call created as want saw it,
 // through the pin's root (removeCreated); os.Root's Remove there is not
 // directory-only (removeHold).
-func (p *dirPin) removeCreated(base, clean string, want os.FileInfo, refused error) error {
-	return removeCreated(func() (os.FileInfo, error) { return p.lstat(base, clean) },
+func (p *dirPin) removeCreated(base string, want os.FileInfo, refused error) error {
+	return removeCreated(func() (os.FileInfo, error) { return p.root.Lstat(base) },
 		func() error { return p.root.Remove(base) }, want, refused)
 }

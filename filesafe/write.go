@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"syscall"
 
 	"github.com/cplieger/go/filesafe/internal/osreason"
 )
@@ -20,9 +19,11 @@ type Result struct {
 	// or WithDataMode, where nil means the owner alone can reach the file;
 	// without either it is always nil.
 	Reach *Reach
-	// Path is the cleaned final path the data was written to. It is
-	// absolute for the package-level write functions; for the *InRoot
-	// functions it is root.Name() joined with the cleaned relative name.
+	// Path is the cleaned final path the data was written to, as the caller
+	// spelled it: absolute for the package-level write functions, and for
+	// the *InRoot functions root.Name() joined with the cleaned relative
+	// name. The write ran in the directory it opened at its start, so after
+	// another process moved that directory, the data is where it went.
 	Path string
 	// Durable reports whether the write is guaranteed to survive a crash:
 	// true only when the file, its directory, and every directory this
@@ -35,11 +36,12 @@ type Result struct {
 }
 
 // openParentRoot validates and cleans path, refuses unsupported mode
-// options, honors ctx, optionally creates the parent directory chain, and
-// opens the parent as an *os.Root the caller must close. An OpenRoot failure
-// is a PhaseTempCreate WriteError whose cause is reduced: the parent is a
-// name this package derived from path. dirSyncFailed reports that a created
-// directory could not be fsynced into its parent (see mkdirAllInRoot).
+// options, honors ctx, and opens path's parent once as an *os.Root the
+// caller must close, making it first when the options ask (openDir). A
+// failure is a mkdir NameError under a mkdir option, else a PhaseTempCreate
+// WriteError; each cause is reduced, the parent being a name this package
+// derived from path. dirSyncFailed reports that a created directory could not
+// be fsynced into its parent.
 func openParentRoot(ctx context.Context, path string, c *cfg) (root *os.Root, base string, dirSyncFailed bool, err error) {
 	cleanPath, err := validateAbsClean(path)
 	if err != nil {
@@ -52,75 +54,19 @@ func openParentRoot(ctx context.Context, path string, c *cfg) (root *os.Root, ba
 		return nil, "", false, fmt.Errorf("filesafe: %w", ctxErr)
 	}
 	dir := filepath.Dir(cleanPath)
-	if mode, enforce, create := c.parentDirs(); create {
-		made, failed, mkErr := mkdirAllAbs(dir, mode, enforce, c)
-		if mkErr != nil {
-			return nil, "", false, &NameError{name: new(dir), Detail: "create parent directory", cause: holdCause(mkErr)}
+	if root, dirSyncFailed, err = openDir(openAbsDir, dir, c); err != nil {
+		if _, _, create := c.parentDirs(); create {
+			return nil, "", false, &NameError{name: new(dir), Detail: "create parent directory", cause: holdCause(ReduceOSError(err))}
 		}
-		root, dirSyncFailed = made, failed
-	}
-	if root == nil {
-		if root, err = os.OpenRoot(dirOpenName(dir)); err != nil {
-			return nil, "", false, tempErr(PhaseTempCreate, cleanPath, err)
-		}
+		return nil, "", false, tempErr(PhaseTempCreate, cleanPath, err)
 	}
 	return root, filepath.Base(cleanPath), dirSyncFailed, nil
 }
 
-// mkdirAllAbs creates the directory dir and every missing ancestor at mode
-// (proved on each when enforce) below the deepest existing ancestor, opened
-// once as a root, so a missing level a racing writer plants as an escaping
-// symlink is refused rather than followed, and returns dir opened as a root,
-// or nil when dir already existed (mkdirAllInRoot). dirSyncFailed is
-// mkdirBelow's durable, inverted. Every level is a name this package derived,
-// so every failure's cause is reduced.
-func mkdirAllAbs(dir string, mode os.FileMode, enforce bool, c *cfg) (made *os.Root, dirSyncFailed bool, err error) {
-	base, rel, err := deepestExistingDir(dir, os.Stat)
-	if err != nil {
-		return nil, false, ReduceOSError(err)
-	}
-	if rel == "." {
-		return nil, false, nil
-	}
-	cur, err := os.OpenRoot(dirOpenName(base))
-	if err != nil {
-		return nil, false, ReduceOSError(err)
-	}
-	made, durable, err := mkdirBelow(cur, base, rel, mode, enforce, c)
-	return made, !durable, err
-}
-
-// deepestExistingDir splits the cleaned dir into the deepest ancestor that
-// stat finds and the relative remainder still to be created (rel is "." when
-// dir exists). A non-directory on the way up is ENOTDIR, as os.MkdirAll
-// gives. stat is os.Stat for an absolute dir, the family's one ambient
-// resolution, or a root's Stat for a name inside it, which ends at "."; it is
-// read-only, and everything after it runs through a root.
-func deepestExistingDir(dir string, stat func(string) (fs.FileInfo, error)) (base, rel string, err error) {
-	rel = "."
-	for cur := dir; ; {
-		fi, statErr := stat(cur)
-		if statErr == nil {
-			if !fi.IsDir() {
-				return "", "", syscall.ENOTDIR
-			}
-			return cur, rel, nil
-		}
-		if !errors.Is(statErr, fs.ErrNotExist) {
-			return "", "", statErr
-		}
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			return "", "", statErr
-		}
-		if rel == "." {
-			rel = filepath.Base(cur)
-		} else {
-			rel = filepath.Join(filepath.Base(cur), rel)
-		}
-		cur = parent
-	}
-}
+// openAbsDir opens the absolute directory dir as a root, the absolute-path
+// family's one ambient resolution (openDir); a missing level that a racing
+// writer plants as an escaping symlink below it is refused, not followed.
+func openAbsDir(dir string) (*os.Root, error) { return os.OpenRoot(dirOpenName(dir)) }
 
 // finalizeTempFile runs the temp-side barrier on a staged temp: check a
 // WithMaxBytes cap against the fstat size (so bytes staged outside the
@@ -494,11 +440,11 @@ func (p *PendingFile) Truncate(size int64) error {
 // Commit, which verifies the staged file's actual size.
 func (p *PendingFile) BytesWritten() int64 { return p.written }
 
-// Name reports the temp file's path, cleaned, so a root opened through
-// OpenParentInRoot, whose own Name keeps a "/." the open added, does not
-// carry it into the temp's path. The path is cleaned lexically
-// (filepath.Clean), as Result.Path is joined, so a root opened through a
-// symlink followed by ".." is named as written, not as resolved.
+// Name reports the temp file's path, cleaned lexically (filepath.Clean), as
+// Result.Path is joined: a "/." a root's open added is dropped, and a root
+// opened through a symlink followed by ".." is named as written, not as
+// resolved. It is a spelling, not a pin: the temp lives in the directory
+// NewPendingFile opened, wherever another process moves it.
 func (p *PendingFile) Name() string { return filepath.Clean(p.File.Name()) }
 
 // closeOwnedRoot closes the parent-directory root when this package opened

@@ -10,32 +10,54 @@ import (
 
 // dirPin is a rooted directory form's descriptor on its name's resolved
 // parent: O_PATH for a check, which then needs only search there, as the
-// absolute forms do, and read-only for an ensure, which fsyncs it, so an
-// unreadable parent is refused before any create.
+// absolute forms do, and for an ensure, which fsyncs it, read-only and opened
+// through root, that parent opened as a root, so an unreadable parent is
+// refused before any create and a created leaf's identity is read with no new
+// descriptor (entry).
 type dirPin struct {
-	f  *os.File
-	fi os.FileInfo
+	f    *os.File
+	fi   os.FileInfo
+	root *os.Root
 }
 
 // pinLeafParent pins rel's resolved parent inside root; errors name clean.
 func pinLeafParent(root *os.Root, rel, clean string, readable bool) (*dirPin, error) {
-	open := openDirPathInRoot
-	if readable {
-		open = openDirInRoot
+	p := &dirPin{}
+	var err error
+	if !readable {
+		p.f, err = openDirPathInRoot(root, filepath.Dir(rel))
+	} else if p.root, err = root.OpenRoot(childDirOpenName(filepath.Dir(rel))); err == nil {
+		p.f, err = openDirInRoot(p.root, ".")
 	}
-	f, err := open(root, filepath.Dir(rel))
+	if err != nil {
+		p.close()
+		return nil, leafPathErr(err, clean)
+	}
+	if p.fi, err = p.f.Stat(); err != nil {
+		p.close()
+		return nil, derivedErr(clean, "stat the parent", err)
+	}
+	return p, nil
+}
+
+func (p *dirPin) close() {
+	if p.f != nil {
+		_ = p.f.Close()
+	}
+	if p.root != nil {
+		_ = p.root.Close()
+	}
+}
+
+// entry reads base inside an ensure's pin without following a link, through
+// its root, which takes no new descriptor.
+func (p *dirPin) entry(base, clean string) (os.FileInfo, error) {
+	fi, err := p.root.Lstat(base)
 	if err != nil {
 		return nil, leafPathErr(err, clean)
 	}
-	fi, err := f.Stat()
-	if err != nil {
-		_ = f.Close()
-		return nil, derivedErr(clean, "stat the parent", err)
-	}
-	return &dirPin{f: f, fi: fi}, nil
+	return fi, nil
 }
-
-func (p *dirPin) close() { _ = p.f.Close() }
 
 func (p *dirPin) lstat(base, clean string) (os.FileInfo, error) {
 	fi, release, err := lstatLeafAt(p.f, base, clean)
@@ -81,11 +103,10 @@ func (p *dirPin) mkdir(base, clean string) (bool, error) {
 func (p *dirPin) sync() error { return syncDirFile(p.f) }
 
 // removeCreated removes base, the leaf this call created as want saw it,
-// through the pin (removeCreated), directory-only on the pin's own
-// descriptor. The compare's lookup opens one O_PATH descriptor, so at the
-// descriptor limit the leaf stays, and a retry finds it and reports its reach.
-func (p *dirPin) removeCreated(base, clean string, want os.FileInfo, refused error) error {
-	return removeCreated(func() (os.FileInfo, error) { return p.lstat(base, clean) },
+// through an ensure's pin (removeCreated): compared through its root and
+// removed directory-only on its descriptor, neither taking a new descriptor.
+func (p *dirPin) removeCreated(base string, want os.FileInfo, refused error) error {
+	return removeCreated(func() (os.FileInfo, error) { return p.root.Lstat(base) },
 		func() error { return unlinkDirAt(p.f, base) }, want, refused)
 }
 
