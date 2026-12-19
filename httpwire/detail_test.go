@@ -172,9 +172,9 @@ func TestWriteErrorDetail(t *testing.T) {
 }
 
 // TestDetailCleaned holds a written detail's strings, member names
-// included, to one line of at most 512 bytes, as upstream.message is: each
-// unsafe rune becomes a space and an over-long string ends in "…" within
-// the 512 (textsafe.SanitizeSingleLineCapped).
+// included, to one line of at most 512 bytes: each unsafe rune becomes a
+// space and an over-long string ends in "…" within the 512
+// (textsafe.SanitizeSingleLineCapped).
 func TestDetailCleaned(t *testing.T) {
 	c := detailCatalog(t)
 	for _, tc := range []struct{ name, raw, want string }{

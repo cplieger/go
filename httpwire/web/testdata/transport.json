@@ -3201,8 +3201,7 @@
             "retryAfterMs": 2500,
             "upstream": {
               "service": "notes_store",
-              "status": 404,
-              "message": "no note n1"
+              "status": 404
             },
             "detail": {
               "id": "n1"
@@ -3220,8 +3219,7 @@
         "retryAfterMs": 2500,
         "upstream": {
           "service": "notes_store",
-          "status": 404,
-          "message": "no note n1"
+          "status": 404
         },
         "detail": {
           "id": "n1"

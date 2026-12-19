@@ -49,9 +49,11 @@ type OwnerCode struct {
 }
 
 // Error is a handler's own refusal. Its Code must be in the row's error
-// union; the catalog supplies the status and the remediation.
+// union; the catalog supplies the status and the remediation. No member
+// carries another service's text: a handler words what it checked itself.
 type Error struct {
-	// Upstream is what another service said; the writer cleans and caps it.
+	// Upstream names the other service behind a failure; the writer checks
+	// it.
 	Upstream *Upstream
 	Code     errcode.Code
 	Message  string
@@ -85,19 +87,14 @@ func (e *Error) Error() string {
 	return string(e.Code) + ": " + e.Message
 }
 
-// Upstream is another service's answer when the app's call to it failed. It
-// is untrusted text: no code or remediation depends on it.
-//
-//nolint:govet // fieldalignment: the declaration order is the wire's member order.
+// Upstream names the other service behind a failure of the app's call to
+// it and the HTTP status it answered, never that service's text.
 type Upstream struct {
 	// Service names the other service in the code grammar ("sonarr").
 	Service string `json:"service"`
 	// Status is the service's HTTP status; 0, or a value outside 100 to 599,
 	// is not written.
 	Status int `json:"status,omitempty"`
-	// Message is the service's own text, written as one line of at most 512
-	// bytes.
-	Message string `json:"message"`
 }
 
 // ActionUnresolved is action_unresolved's detail: a press refused because

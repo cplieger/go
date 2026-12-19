@@ -72,7 +72,7 @@ A fixed prefix keeps every link and stored URL valid across a major change, for 
 
 A handler MUST decode the request, call one domain owner and encode the answer. A handler MUST NOT open a store transaction or call an upstream service. It passes the owner the decoded command and, on a `Keyed` row, the slot and the fingerprint (2.2).
 
-A domain owner MUST translate an adapter's failure, such as a store driver's or an upstream client's error, into one of its own sentinels or a declared `*httpwire.Error` before it returns it, and its own log lines follow [security standard rule 10.2][std]. httpwire logs only an unmatched handler error's Go type, never its text, so an untranslated adapter error leaves no cause in the log. The translation rule stays.
+A domain owner MUST translate an adapter's failure, such as a store driver's or an upstream client's error, into one of its own sentinels or a declared `*httpwire.Error` before it returns it, and its own log lines follow [security standard rule 10.2][std]. No member of that refusal carries text the upstream sent: `Upstream` names the service and its status, and the owner words any reason itself from facts it checked. httpwire logs only an unmatched handler error's Go type, never its text, so an untranslated adapter error leaves no cause in the log. The translation rule stays.
 
 The domain owner is the one package that owns the effect, so the effect and everything recorded with it commit together, and the handler stays a thin adapter that tests can ignore. No published API guideline sets this split. It is a design choice.
 

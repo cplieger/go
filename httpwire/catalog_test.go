@@ -535,7 +535,7 @@ func TestWriteErrorWiringBugsLogToDefault(t *testing.T) {
 				t.Errorf("retry_after_ms = %d; want store_unavailable's 5000", env.RetryAfterMS)
 			}
 		}},
-		{"bad_upstream_service", &httpwire.Error{Code: "stale_version", Message: "x", Upstream: &httpwire.Upstream{Service: "Sonarr", Status: 401, Message: "no"}}, "stale_version", "service_bytes=6", func(t *testing.T, env httpwire.Envelope) {
+		{"bad_upstream_service", &httpwire.Error{Code: "stale_version", Message: "x", Upstream: &httpwire.Upstream{Service: "Sonarr", Status: 401}}, "stale_version", "service_bytes=6", func(t *testing.T, env httpwire.Envelope) {
 			if env.Upstream != nil {
 				t.Errorf("upstream = %+v; want it dropped", env.Upstream)
 			}

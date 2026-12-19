@@ -1,4 +1,4 @@
-import { decodeEnvelope, singleLine, type EnvelopeField, type ErrorEnvelope } from "../envelope.js";
+import { decodeEnvelope, type EnvelopeField, type ErrorEnvelope } from "../envelope.js";
 import { REQUEST_ID_HEADER, WIRE_VERSION_HEADER } from "../headers.js";
 
 /** One row of a generated client's `ENDPOINTS`. */
@@ -702,7 +702,6 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
           : {
               service: r.upstream.service,
               ...(r.upstream.status === undefined ? {} : { status: r.upstream.status }),
-              message: singleLine(r.upstream.message, 512),
             };
       // A snapshot, so the caller's later edits never reach an answer.
       const extra = structuredClone({

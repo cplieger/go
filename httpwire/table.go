@@ -128,8 +128,8 @@ type Endpoint struct {
 }
 
 // ReasonSet is the reasons one code may carry on a row. Open marks a set the
-// row cannot close (a field name or an upstream code rides in the reason):
-// Listed holds the known ones, and a client must accept any other.
+// row cannot close (a field name rides in the reason): Listed holds the
+// known ones, and a client must accept any other.
 type ReasonSet struct {
 	Listed []string
 	Open   bool

@@ -688,14 +688,14 @@ func envelopeRange(r *errcode.Range) *EnvelopeRange {
 func upstreamOf(r *http.Request, e *Error) *Upstream {
 	out, ok := boundUpstream(e.Upstream)
 	if !ok {
-		logError(r, "httpwire: upstream service outside the code grammar, left out", "code", e.Code, "service_bytes", len(e.Upstream.Service))
+		logError(r, "httpwire: upstream service outside the code grammar or over 4096 bytes, left out", "code", e.Code, "service_bytes", len(e.Upstream.Service))
 	}
 	return out
 }
 
 // boundUpstream holds u to the envelope's rules: a status outside 100 to
-// 599 left out, the message one line of at most 512 bytes. ok is false,
-// and out nil, for a service outside the code grammar.
+// 599 left out. ok is false, and out nil, for a service outside the code
+// grammar or over 4096 bytes.
 func boundUpstream(u *Upstream) (out *Upstream, ok bool) {
 	if u == nil {
 		return nil, true
@@ -707,7 +707,6 @@ func boundUpstream(u *Upstream) (out *Upstream, ok bool) {
 	if u.Status >= 100 && u.Status <= 599 {
 		out.Status = u.Status
 	}
-	out.Message, _ = textsafe.SanitizeSingleLineCapped(u.Message, maxUpstreamMessage, "…")
 	return out, true
 }
 

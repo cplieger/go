@@ -2,6 +2,14 @@
 
 Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state. An additive release lists what it lets you do. To see the steps between two pins, run `git diff wiregen/v3.0.0-dev.<old>..wiregen/v3.0.0-dev.<new> -- wiregen/docs/migrating.md`.
 
+## Upstream carries no message
+
+Take httpwire's own steps for this change, "Upstream carries no message" in its `docs/migrating.md`, first.
+
+### Client
+
+1. Regenerate your document, client and reference. The `Upstream` type holds `service` and `status`, with no `message`, and `WIRE_VERSION` moves. Drop a read of `upstream.message`, and ship the regenerated client with the server: a client on an older `@cplieger/httpwire` refuses an `upstream` member with no `message`.
+
 ## A scheme for an admission the request does not carry
 
 Additive. httpwire's steps for this change are "A scheme for an admission the request does not carry" in its `docs/migrating.md`.

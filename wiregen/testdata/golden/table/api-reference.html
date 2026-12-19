@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="wire-version" content="0224ab3f3302dfe5">
+<meta name="wire-version" content="ce24e48343520b7e">
 <meta name="generator" content="wiregen">
 <title>Fixture 1.0.0</title>
 <!-- [html-validate-disable-next no-style-tag] -->
@@ -61,7 +61,7 @@ footer { margin-top: 3rem; color: var(--muted); }
 <h1>Fixture 1.0.0</h1>
 <dl>
 <dt>Wire version</dt>
-<dd><code>0224ab3f3302dfe5</code></dd>
+<dd><code>ce24e48343520b7e</code></dd>
 <dt>Client version header</dt>
 <dd><code>Fixture-Version</code></dd>
 </dl>
@@ -155,10 +155,10 @@ footer { margin-top: 3rem; color: var(--muted); }
 <li><code>reason</code>: optional, the same grammar as <code>code</code>, at most 64 bytes.</li>
 <li><code>fields</code>: optional, at most 100 entries of <code>path</code>, <code>code</code>, <code>message</code> and, only on code <code>range</code>, <code>range</code>: <code>of</code> (<code>value</code>, <code>characters</code>, <code>bytes</code> or <code>items</code>) with optional <code>min</code> and <code>max</code>, integers within ±(2^53 - 1) and <code>min</code> at most <code>max</code>. The writer writes a <code>path</code> in errcode&#39;s grammar (dotted members, each an ASCII letter then letters, digits and <code>_</code> in the case the row declares, each with optional <code>[...]</code> elements of 1 to 128 bytes), a <code>code</code> that is one of errcode&#39;s eight field codes or a code of the row&#39;s union, and the <code>message</code> itself: one fixed sentence per field code, or the row code&#39;s remediation.</li>
 <li><code>retry_after_ms</code>: optional, an integer from 0 to 2^53 - 1; <code>idempotency_in_flight</code> always carries it.</li>
-<li><code>upstream</code>: optional, <code>service</code> in the same grammar, <code>status</code> from 100 to 599, <code>message</code> at most 512 bytes.</li>
+<li><code>upstream</code>: optional, the other service behind a failure: <code>service</code>, required, in the same grammar, and <code>status</code>, optional, from 100 to 599.</li>
 <li><code>detail</code>: optional, the code&#39;s typed detail: a JSON object with at most 100 members per object and 100 items per array, nested at most 8 deep (the detail itself is 1), at most 4 KiB as RFC 8785 encodes it, and every string, member names included, one line of at most 512 bytes.</li>
 </ul>
-<p>A member present as <code>null</code> breaks its rule, and an unknown member is ignored. <code>internal_error</code> carries the message <code>internal error</code> and no optional member. A fault before a row&#39;s handler was called (a store lookup that panicked, a wiring bug, a reader&#39;s panic) answers <code>internal_not_run</code> (500, <code>no_effect</code>) instead, so <code>internal_error</code> always means the request may have run. <code>upstream.message</code> is another service&#39;s text: no code or remediation depends on it.</p>
+<p>A member present as <code>null</code> breaks its rule, and an unknown member is ignored. <code>internal_error</code> carries the message <code>internal error</code> and no optional member. A fault before a row&#39;s handler was called (a store lookup that panicked, a wiring bug, a reader&#39;s panic) answers <code>internal_not_run</code> (500, <code>no_effect</code>) instead, so <code>internal_error</code> always means the request may have run. No member carries another service&#39;s text: a handler words a reason itself, in <code>message</code>, a <code>reason</code> or a typed <code>detail</code>, from facts it checked.</p>
 <p>A refusal sent as written before the binder reads a <code>Keyed</code> row&#39;s idempotency slot carries <code>pre_lookup</code> in the document&#39;s <code>x-error-codes</code>: it reports nothing about the key, so a resend under the same key may run. Whether the request had an effect is <code>no_effect</code>&#39;s alone, which a <code>pre_lookup</code> code may lack, such as a guard&#39;s throttle that still counts the request. A <code>Keyed</code> row&#39;s own code is never <code>pre_lookup</code>.</p>
 <p>Before the handler runs, a refusal the binder cannot send as written, one without <code>pre_lookup</code> before the slot or one it cannot write, answers <code>internal_not_run</code>. When the refusal&#39;s code is in the catalog without <code>no_effect</code>, it may have acted, so it answers <code>internal_error</code> instead.</p>
 <p><code>outcome_unknown</code> (502) answers a write whose effect is not known: it may have run, so the person reads its result before sending it again. A row&#39;s union holds it exactly when the row can answer it. On a <code>Keyed</code> row the binder answers it to a run whose outcome the store does not establish, and a resend under the key replays the record that run committed or runs once more; it is httpwire&#39;s own code, never kept from a handler. Whether a <code>Keyed</code> client resends under the same <code>Idempotency-Key</code> is the client&#39;s choice. Any other write answers it through an <code>Owners</code> mapping that sends a store&#39;s unknown-commit error to it. A row that records an outside write&#39;s state answers a success naming that state, never <code>outcome_unknown</code>.</p>
@@ -827,7 +827,6 @@ footer { margin-top: 3rem; color: var(--muted); }
 <tr><th scope="col">Member</th><th scope="col">Type</th><th scope="col">Required</th><th scope="col">Constraints</th></tr>
 </thead>
 <tbody>
-<tr><td><code>message</code></td><td>string</td><td>yes</td><td></td></tr>
 <tr><td><code>service</code></td><td>string</td><td>yes</td><td></td></tr>
 <tr><td><code>status</code></td><td>integer</td><td>no</td><td><code>100</code> to <code>599</code></td></tr>
 </tbody>
@@ -847,7 +846,7 @@ footer { margin-top: 3rem; color: var(--muted); }
 </section>
 </main>
 <footer>
-<p>Generated by wiregen from the OpenAPI document; wire version <code>0224ab3f3302dfe5</code>.</p>
+<p>Generated by wiregen from the OpenAPI document; wire version <code>ce24e48343520b7e</code>.</p>
 </footer>
 </body>
 </html>

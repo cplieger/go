@@ -262,14 +262,17 @@ describe("refuse", () => {
       reason: "deleted",
       fields: [{ path: "id", code: "unknown", message: "No such job." }],
       retryAfterMs: 1500,
-      upstream: { service: "tracker", status: 404, message: "no such job" },
+      upstream: { service: "tracker", status: 404 },
       detail: { job: "a", attempts: [1, 2] },
     });
     const r = await f.fetch("https://x.invalid/api/jobs/a");
     expect(r.status).toBe(404);
     expect(r.headers.get("Content-Type")).toBe("application/json");
     expect(r.headers.get("Wire-Version")).toBe(WIRE);
-    const env = decodeEnvelope(await r.arrayBuffer());
+    const bytes = await r.arrayBuffer();
+    const raw = JSON.parse(new TextDecoder().decode(bytes)) as { upstream: object };
+    expect(Object.keys(raw.upstream)).toEqual(["service", "status"]);
+    const env = decodeEnvelope(bytes);
     expect(env).toEqual({
       code: "job_missing",
       message: "job_missing",
@@ -278,7 +281,7 @@ describe("refuse", () => {
       reason: "deleted",
       fields: [{ path: "id", code: "unknown", message: "No such job." }],
       retry_after_ms: 1500,
-      upstream: { service: "tracker", status: 404, message: "no such job" },
+      upstream: { service: "tracker", status: 404 },
       detail: { job: "a", attempts: [1, 2] },
     });
   });
@@ -427,11 +430,11 @@ describe("refuse", () => {
     },
     {
       name: "an upstream service outside the code grammar",
-      o: { upstream: { service: "Up Stream", message: "" } },
+      o: { upstream: { service: "Up Stream" } },
     },
     {
       name: "an upstream status outside 100 to 599",
-      o: { upstream: { service: "tracker", status: 99, message: "" } },
+      o: { upstream: { service: "tracker", status: 99 } },
     },
     { name: "a detail string holding a line break", o: { detail: { note: "a\nb" } } },
     {
@@ -445,24 +448,7 @@ describe("refuse", () => {
     }).toThrow(/not a valid envelope/);
   });
 
-  // httpwire's Catalog.WriteError: upstream.message is cleaned to one line of at most 512 bytes,
-  // and internal_error carries its fixed message and nothing else.
-  it("writes upstream.message as the Go writer cleans it", async () => {
-    const f = fake();
-    f.refuse(jobsGet, "job_missing", {
-      params: { id: "a" },
-      upstream: { service: "tracker", message: "two\nlines" },
-    });
-    f.refuse(jobsGet, "job_missing", {
-      params: { id: "b" },
-      upstream: { service: "tracker", message: "x".repeat(513) },
-    });
-    const a = decodeEnvelope(await (await f.fetch("https://x.invalid/api/jobs/a")).arrayBuffer());
-    expect(a?.upstream?.message).toBe("two lines");
-    const b = decodeEnvelope(await (await f.fetch("https://x.invalid/api/jobs/b")).arrayBuffer());
-    expect(b?.upstream?.message).toBe("x".repeat(509) + "…");
-  });
-
+  // httpwire's Catalog.WriteError: internal_error carries its fixed message and nothing else.
   it("writes internal_error with its fixed message and refuses any other member", async () => {
     const failing = row("jobs.get", "GET", "/api/jobs/{id}", decodeJob, [200], ["internal_error"]);
     const f = createFakeServer({ endpoints: { "jobs.get": failing }, wireVersion: WIRE });

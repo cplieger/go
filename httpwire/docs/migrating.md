@@ -2,6 +2,22 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## Upstream carries no message
+
+### Source
+
+1. Remove `Message` from each `httpwire.Upstream` literal: an `Upstream` names the other service and the status it answered, never its text. Where a person should see why that service failed, word it in `Error.Message`, a `Reason` or a typed `Detail` from facts the handler checked, never from the service's own text.
+2. A test that read `Envelope.Upstream.Message` drops that check.
+
+### Wire
+
+1. The envelope's `upstream` member is `service` and `status` alone. A decoder ignores a `message` an older server still sends there, but an older decoder refuses an `upstream` that carries none: ship each client built on this `@cplieger/httpwire` together with the server that sends the new member.
+2. Regenerate the document, the reference and the clients: Wire-Version moves.
+
+### Testing
+
+1. `ErrorEnvelope.upstream` has no `message`: drop it from `createFakeServer`'s `refuse` options and from the envelopes a test expects.
+
 ## A handler may answer a guard's code on a write, only a guard answers a 401, and every 429 carries a wait
 
 ### Source

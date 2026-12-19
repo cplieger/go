@@ -16,10 +16,9 @@ import (
 // The envelope's bounds, shared by the writer and both decoders: string
 // lengths are UTF-8 bytes.
 const (
-	maxEnvelopeString  = 4096
-	maxReason          = 64
-	maxFields          = 100
-	maxUpstreamMessage = 512
+	maxEnvelopeString = 4096
+	maxReason         = 64
+	maxFields         = 100
 )
 
 // MaxEnvelopeBytes is the most bytes an error body takes, the TypeScript
@@ -255,9 +254,6 @@ func decodeUpstream(raw json.RawMessage) (*Upstream, error) {
 	var errs []error
 	if u.Service, err = codeMember(obj, "service", maxEnvelopeString); err != nil {
 		errs = append(errs, fmt.Errorf("service: %w", err))
-	}
-	if u.Message, err = stringMember(obj, "message", maxUpstreamMessage); err != nil {
-		errs = append(errs, fmt.Errorf("message: %w", err))
 	}
 	if s, ok := obj["status"]; ok {
 		status, err := decodeInteger(s, 100, 599)

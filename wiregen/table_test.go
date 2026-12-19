@@ -467,13 +467,11 @@ func TestTableEnvelopeSchema(t *testing.T) {
 		t.Errorf("Envelope upstream = %v, want an Upstream reference", obj(env["properties"])["upstream"])
 	}
 	up := obj(schemas["Upstream"])
-	if got, want := required(up), []string{"message", "service"}; !slices.Equal(got, want) {
+	if got, want := required(up), []string{"service"}; !slices.Equal(got, want) {
 		t.Errorf("Upstream required = %v, want %v", got, want)
 	}
-	for _, p := range []string{"service", "status", "message"} {
-		if obj(up["properties"])[p] == nil {
-			t.Errorf("Upstream has no %s", p)
-		}
+	if got := slices.Sorted(maps.Keys(obj(up["properties"]))); !slices.Equal(got, []string{"service", "status"}) {
+		t.Errorf("Upstream members = %v, want service and status", got)
 	}
 	// fields[].range is httpwire.EnvelopeRange: of always, one of
 	// errcode's RangeUnit values, min and max optional within Bounds.
