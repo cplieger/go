@@ -1,5 +1,5 @@
-github.com/cplieger/go/httpserver/v2 v2.0.3 h1:1J1H45xg9fq+Ih8u1nOKSEJehhdw0MplnC3CcxmbQN4=
-github.com/cplieger/go/httpserver/v2 v2.0.3/go.mod h1:9o3kqfVpPepMCyLmK/Ga4Fkdvx7sm0Koosmqe95EUBI=
+github.com/cplieger/go/httpserver/v2 v2.0.4 h1:JH6PYLOnAXzgS/RkfJNbaUY7FY/vdDn0K9mucC96AT0=
+github.com/cplieger/go/httpserver/v2 v2.0.4/go.mod h1:M4kfbs8cKvSaAMVtho3uxE6yk6eXqzx6aTsuIZHEcf0=
 github.com/cplieger/go/ssrf v1.1.2 h1:LzFp4Nh9Gf1DD1W5ChvVwRfxZTI52MXuTPjlkF0MuWc=
 github.com/cplieger/go/ssrf v1.1.2/go.mod h1:cHaoxCdE3Nhc9pzALZDy9mWl8Id7Ly6iKhkQ9/NmSAs=
 github.com/cplieger/go/textsafe v1.1.1 h1:dSR1D6YniUGjzSHoJuny+NN5ws5WrOHhDz2vEZk0EcA=
