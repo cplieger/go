@@ -225,7 +225,7 @@ func parseHeader(b []byte, size int64) (header, int, error) {
 
 // load rebuilds the index from the files a previous Cache left in the root.
 func (c *Cache) load() error {
-	res, err := filesafe.CleanupStaleTempsInRoot(context.Background(), c.root, time.Minute)
+	res, err := filesafe.CleanupStaleTempsInRoot(context.Background(), c.root, time.Minute, filesafe.WithLogger(c.log()))
 	if err != nil {
 		return fmt.Errorf("imagecache: sweep temps: %w", err)
 	}
@@ -344,7 +344,7 @@ func (c *Cache) store(fl *flight, img Image, at time.Time) {
 	if skip {
 		return
 	}
-	if _, err := filesafe.WriteFileInRoot(context.Background(), c.root, fl.name, file); err != nil {
+	if _, err := filesafe.WriteFileInRoot(context.Background(), c.root, fl.name, file, filesafe.WithLogger(c.log())); err != nil {
 		c.log().Warn("imagecache: write failed",
 			"space", forLog(fl.key.Space), "file", forLog(fl.key.File), "reason", logReason(err))
 		return

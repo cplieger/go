@@ -2,6 +2,18 @@
 
 This page lists, newest first, what each breaking change of httpserver changed and the edits a consumer makes for it. To find the steps between your pin and the new one, run `git diff httpserver/<your version>..httpserver/<new version> -- httpserver/docs/migrating.md` in a clone of cplieger/go, such as `git diff httpserver/v3.0.0-dev.39..httpserver/v3.0.0-dev.42 -- httpserver/docs/migrating.md`, and do the edits it adds oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
+## Key files report who else can reach them
+
+A key file's mode no longer refuses it in `OpenCerts`, `StageRoot` and `ActivateRoot`; it only counts in the file's reach. The exact-0600 gate is gone: a key file the process owns and can read is used at any mode, such as 0640 or 0400. One that others can reach, by its mode or an access-control entry, is logged at each read as a Warn `httpserver.file.reachable` with `file` and `reach`; the read-back after a write that reported an error logs none.
+
+A key file another uid owns still fails. Its owner is checked after the file is opened and read whole, at most 64 KiB, so a failed open or read, or a larger file, fails first with its own error. When the process can read it, the failure underneath is filesafe's `*filesafe.NotOwnedError` instead of httpserver's own error. Its text names the owner's uid and the uid it wanted but no file, or says the owner could not be determined. Its `Owner`, `ExpectedUID` and `EUID` fields hold the file's owner, the uid checked and the process's own, and its `Name` method gives the file's path. When the process cannot read it, the failure is the open's, matching `fs.ErrPermission`. A key file that does not decode as a certificate and its key now has httpserver's own fixed error underneath instead of the `crypto/tls` one, which could quote the file's PEM labels.
+
+Every line of the filesafe calls the store makes, such as the warning for a `CertConfig.Dir` others can reach, goes to `CertConfig.Logger`, and imagecache's to its `Options.Logger`, where they went to `slog.Default`. The directory is judged on the handle the store opens. Each trust bundle write asks for 0644 without dropping the access-control entries its directory passes on, the bundle is not written again for its mode, and its reach is not logged. If your app relied on the old behaviour:
+
+1. If an alert or a test of yours keys on a start refused for a key file's mode, key it on `httpserver.file.reachable` instead, or drop it.
+2. If you read an ownership refusal with `errors.As` into a type, read `*filesafe.NotOwnedError`. `errors.Is(err, filesafe.ErrNotOwned)` still matches.
+3. On macOS and the BSDs, expect one `httpserver.file.reachable` line per key file read, the read-back excepted, and a filesafe warning per key file write: filesafe reads no access-control list there, so every reach is unproven.
+
 ## DecodeJSONInto names each refusal with DecodeRefusalError
 
 `DecodeJSONInto` returns every refusal of a body that arrived whole as a `*DecodeRefusalError`, with a `Reason()` and a byte `Offset()`, instead of a mix of httpserver's and jsonx's errors. `ErrTrailingData` and `ErrUnknownField` are gone, and apart from an error the type's own decode method returned, no jsonx value matches the error any more. httpserver now decodes with `jsonx/v2`, and the refusal reads the same whichever jsonx major your own code pins. `*http.MaxBytesError`, `io.EOF` and a read error of the body are unchanged. If your code reads these errors:

@@ -28,14 +28,15 @@ var errClosed = errors.New("httpserver: Close has been called")
 // CertConfig is where OpenCerts keeps the local root and the serving
 // certificate, and the name every serving certificate carries.
 type CertConfig struct {
-	// Logger receives the store's log lines; nil means slog.Default.
+	// Logger receives the store's log lines and those of the filesafe calls
+	// it makes; nil means slog.Default.
 	Logger *slog.Logger
 	// Dir is the private directory holding the key files, an absolute path
 	// created at 0700 when absent.
 	Dir string
-	// TrustBundleFile is where the public trust bundle is written, as PEM at
-	// 0644. Its directory is created at 0755 when absent, but never that
-	// directory's parent. It never names a key file in Dir.
+	// TrustBundleFile is where the public trust bundle is written, as PEM
+	// asked for at 0644. Its directory is created at 0755 when absent, but
+	// never that directory's parent. It never names a key file in Dir.
 	TrustBundleFile string
 	// FixedName is the DNS name every serving certificate carries, at most
 	// 64 bytes; docs/listener.md gives its grammar.
@@ -167,18 +168,16 @@ func openCerts(ctx context.Context, cfg CertConfig, a *Authorities, o certOption
 	case cfg.TrustBundleFile == "":
 		return nil, errors.New("httpserver: CertConfig.TrustBundleFile is empty")
 	}
-	if _, err := filesafe.EnsurePrivateDir(cfg.Dir); err != nil {
-		return nil, err
-	}
-	bundle, err := resolveBundle(cfg.Dir, cfg.TrustBundleFile)
-	if err != nil {
-		return nil, err
-	}
-	root, err := os.OpenRoot(cfg.Dir)
-	if err != nil {
-		return nil, fsError("httpserver: CertConfig.Dir does not open", err)
-	}
 	logger := orDefault(cfg.Logger)
+	root, err := openKeyRoot(cfg.Dir, logger)
+	if err != nil {
+		return nil, err
+	}
+	bundle, err := resolveBundle(root, cfg.TrustBundleFile)
+	if err != nil {
+		_ = root.Close()
+		return nil, err
+	}
 	c := &Certs{
 		clock: o.clock, rand: cryptorand.Reader, logger: logger, bundle: bundle, fixedName: cfg.FixedName,
 		dir: &keyDir{root: root, logger: logger}, done: make(chan struct{}), rearm: make(chan struct{}, 1),
@@ -191,6 +190,28 @@ func openCerts(ctx context.Context, cfg CertConfig, a *Authorities, o certOption
 	c.cancel = cancel
 	go c.run(loopCtx)
 	return c, nil
+}
+
+// ensureKeyDir creates CertConfig.Dir; tests swap it to replace the directory
+// between its create and the open.
+var ensureKeyDir = filesafe.EnsurePrivateDir
+
+// openKeyRoot creates dir owner-only when absent and opens it, then judges the
+// opened handle, so a directory put at dir after the create is refused for
+// its owner and the reach logged is the one the store uses.
+func openKeyRoot(dir string, logger *slog.Logger) (*os.Root, error) {
+	if _, err := ensureKeyDir(dir, filesafe.WithLogger(slog.New(slog.DiscardHandler))); err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, fsError("httpserver: CertConfig.Dir does not open", err)
+	}
+	if _, err := filesafe.EnsurePrivateDirInRoot(root, ".", filesafe.WithLogger(logger)); err != nil {
+		_ = root.Close()
+		return nil, err
+	}
+	return root, nil
 }
 
 // start builds the first generation from the key files: the creation when

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -22,12 +23,12 @@ const (
 )
 
 // resolveBundle creates the bundle's directory (makeBundleDir), resolves the
-// bundle path and refuses one naming a key file in dir, or a name a refused
-// key file is moved to, through any spelling, letter case, symlinked parent
-// or second mount of dir. The bundle's own name is not resolved: the write
-// refuses a symlink there.
-func resolveBundle(dir, bundle string) (string, error) {
-	dirInfo, err := os.Stat(dir)
+// bundle path and refuses one naming a key file in the directory root holds,
+// or a name a refused key file is moved to, through any spelling, letter
+// case, symlinked parent or second mount of it. The bundle's own name is not
+// resolved: the write refuses a symlink there.
+func resolveBundle(root *os.Root, bundle string) (string, error) {
+	dirInfo, err := root.Stat(".")
 	if err != nil {
 		return "", fsError("httpserver: CertConfig.Dir cannot be resolved", err)
 	}
@@ -103,25 +104,26 @@ func (c *Certs) projectBundle(ctx context.Context, st *rootState) error {
 	for _, p := range want {
 		b = append(b, pem.EncodeToMemory(&pem.Block{Type: pemCertificate, Bytes: p.cert.Raw})...)
 	}
-	return writeBundle(ctx, c.bundle, b)
+	return writeBundle(ctx, c.bundle, b, c.logger)
 }
 
-// writeBundle is every trust-bundle write; tests swap it to fail one.
-var writeBundle = func(ctx context.Context, path string, b []byte) error {
-	_, err := filesafe.WriteFile(ctx, path, b, filesafe.WithMode(bundleFileMode))
+// writeBundle is every trust-bundle write; tests swap it to fail one. The
+// bundle is public, so its reach is not logged.
+var writeBundle = func(ctx context.Context, path string, b []byte, log *slog.Logger) error {
+	_, err := filesafe.WriteFile(ctx, path, b, filesafe.WithDataMode(bundleFileMode), filesafe.WithLogger(log))
 	return err
 }
 
-// bundleHolds reports whether the bundle is a regular file at 0644 holding
-// exactly want's certificates, in order, and nothing else.
+// bundleHolds reports whether the bundle is a regular file holding exactly
+// want's certificates, in order, and nothing else.
 func (c *Certs) bundleHolds(ctx context.Context, want []*certPair) bool {
-	f, fi, err := filesafe.OpenRegularNoFollow(c.bundle)
+	f, _, err := filesafe.OpenRegularNoFollow(c.bundle)
 	if err != nil {
 		return false
 	}
 	defer func() { _ = f.Close() }()
 	b, err := filesafe.ReadBoundedFile(ctx, f, maxBundleBytes)
-	if err != nil || fi.Mode().Perm() != bundleFileMode {
+	if err != nil {
 		return false
 	}
 	var got [][]byte
