@@ -492,9 +492,16 @@ func headers(t reflect.Type) func(*httpwire.Table) {
 func TestDeriveRefusesHeaders(t *testing.T) {
 	text := reflect.TypeFor[sessionToken]()
 	cases := map[string]refusal{
-		"the table's ClientHeader": {
-			headers(oneHeader(text, `header:"fixture-version"`)),
-			[]string{`row "jobs.list": Headers field "Fixture-Version" names the table's ClientHeader`},
+		"Client-Version": {
+			headers(oneHeader(text, `header:"client-version"`)),
+			[]string{`row "jobs.list": Headers field "Client-Version" names a header httpwire or the platform owns`},
+		},
+		"Client-Version on a table with no floor": {
+			func(tb *httpwire.Table) {
+				tb.ClientVersion = false
+				headers(oneHeader(text, `header:"client-version"`))(tb)
+			},
+			[]string{`row "jobs.list": Headers field "Client-Version" names a header httpwire or the platform owns`},
 		},
 		"a field with no header tag": {
 			headers(reflect.TypeFor[struct{ V sessionToken }]()),
@@ -605,7 +612,7 @@ func TestCheckHeaders(t *testing.T) {
 		"None":                         reflect.TypeFor[httpwire.None](),
 	} {
 		t.Run("accepts "+name, func(t *testing.T) {
-			if err := httpwire.CheckHeaders(h, "Fixture-Version"); err != nil {
+			if err := httpwire.CheckHeaders(h); err != nil {
 				t.Errorf("CheckHeaders = %v, want nil", err)
 			}
 		})
@@ -615,7 +622,7 @@ func TestCheckHeaders(t *testing.T) {
 		want []string
 	}{
 		"an owned header in any case": {oneHeader(text, `header:"cookie"`), []string{`Headers field "Cookie" names a header httpwire or the platform owns`}},
-		"the client header":           {oneHeader(text, `header:"fixture-version"`), []string{`Headers field "Fixture-Version" names the table's ClientHeader`}},
+		"Client-Version":              {oneHeader(text, `header:"client-version"`), []string{`Headers field "Client-Version" names a header httpwire or the platform owns`}},
 		"a value type no header parses into": {
 			oneHeader(reflect.TypeFor[float64](), `header:"X-Thing"`),
 			[]string{`Headers field "X-Thing" is float64, outside the types a header value parses into`},
@@ -645,7 +652,7 @@ func TestCheckHeaders(t *testing.T) {
 		}](), []string{`Headers field "Host" names a header httpwire or the platform owns`, `Headers field "X-B" is float64`}},
 	} {
 		t.Run("refuses "+name, func(t *testing.T) {
-			err := httpwire.CheckHeaders(tc.h, "Fixture-Version")
+			err := httpwire.CheckHeaders(tc.h)
 			var errs []error
 			if j, ok := err.(interface{ Unwrap() []error }); ok {
 				errs = j.Unwrap()
@@ -672,13 +679,13 @@ func TestCheckHeaders(t *testing.T) {
 			"Connection", "Content-Length", "Cookie", "Cookie2", "Date", "DNT", "Expect", "Host", "Keep-Alive",
 			"Origin", "Referer", "Set-Cookie", "TE", "Trailer", "Transfer-Encoding", "Upgrade", "Via",
 		} {
-			if err := httpwire.CheckHeaders(oneHeader(text, `header:"`+name+`"`), ""); err == nil {
+			if err := httpwire.CheckHeaders(oneHeader(text, `header:"`+name+`"`)); err == nil {
 				t.Errorf("CheckHeaders accepts %s", name)
 			}
 		}
 	})
 	t.Run("refuses a nil type", func(t *testing.T) {
-		if err := httpwire.CheckHeaders(nil, ""); err == nil {
+		if err := httpwire.CheckHeaders(nil); err == nil {
 			t.Error("CheckHeaders(nil) = nil, want an error")
 		}
 	})
@@ -688,7 +695,7 @@ func TestCheckHeaders(t *testing.T) {
 // from the value type's own bound methods, a text value held to
 // PatternHeader (RFC 9110 section 5.5), and CheckHeaders's refusals.
 func TestHeaderFields(t *testing.T) {
-	got, err := httpwire.HeaderFields(reflect.TypeFor[agentHeaders](), "Fixture-Version")
+	got, err := httpwire.HeaderFields(reflect.TypeFor[agentHeaders]())
 	if err != nil {
 		t.Fatalf("HeaderFields: %v", err)
 	}
@@ -724,21 +731,21 @@ func TestHeaderFields(t *testing.T) {
 
 	type refused struct {
 		Key     sessionToken `header:"Idempotency-Key"`
-		Floor   sessionToken `header:"fixture-version"`
+		Floor   sessionToken `header:"client-version"`
 		Session sessionToken `header:"Grelot-Session"`
 	}
 	typ := reflect.TypeFor[refused]()
-	fields, err := httpwire.HeaderFields(typ, "Fixture-Version")
-	check := httpwire.CheckHeaders(typ, "Fixture-Version")
+	fields, err := httpwire.HeaderFields(typ)
+	check := httpwire.CheckHeaders(typ)
 	switch {
 	case err == nil || check == nil || err.Error() != check.Error():
 		t.Fatalf("HeaderFields error = %v, want CheckHeaders's %v", err, check)
 	case fields != nil:
 		t.Errorf("HeaderFields answered %+v beside its error", fields)
-	case !strings.Contains(err.Error(), `"Idempotency-Key"`) || !strings.Contains(err.Error(), `"Fixture-Version"`):
+	case !strings.Contains(err.Error(), `"Idempotency-Key"`) || !strings.Contains(err.Error(), `"Client-Version"`):
 		t.Errorf("HeaderFields error %q does not name both refused headers", err)
 	}
-	if _, err := httpwire.HeaderFields(nil, ""); err == nil {
+	if _, err := httpwire.HeaderFields(nil); err == nil {
 		t.Error("HeaderFields of a nil type answered no error")
 	}
 }

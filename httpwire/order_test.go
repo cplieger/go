@@ -168,7 +168,7 @@ func TestClientFloorRequired(t *testing.T) {
 	t.Run("a required header below the floor", func(t *testing.T) {
 		o := newOrderCase(t)
 		o.opts["floor"] = requiredFloor()
-		rec := answer(o.mustBuild(t), request(http.MethodGet, "/api/jobs", "", "Require", "yes", "Fixture-Version", "1"))
+		rec := answer(o.mustBuild(t), request(http.MethodGet, "/api/jobs", "", "Require", "yes", "Client-Version", "1"))
 		if env := envelopeOf(t, rec); env.Code != "upgrade_required" || env.Message != "This server needs client 2 or later; you run 1." {
 			t.Errorf("answer %d %s %q", rec.Code, env.Code, env.Message)
 		}
@@ -177,7 +177,7 @@ func TestClientFloorRequired(t *testing.T) {
 		floor  httpwire.Option
 		header []string
 	}{
-		"a required header at the floor": {requiredFloor(), []string{"Require", "yes", "Fixture-Version", "2"}},
+		"a required header at the floor": {requiredFloor(), []string{"Require", "yes", "Client-Version", "2"}},
 		"a header not required, missing": {requiredFloor(), nil},
 		"a nil Required, header missing": {floorOption(), []string{"Require", "yes"}},
 	} {
@@ -201,11 +201,11 @@ func TestClientFloorUnmatched(t *testing.T) {
 		header []string
 		want   errcode.Code
 	}{
-		"a path no row has, below the floor":     {floorOption(), http.MethodGet, "/api/gone", []string{"Fixture-Version", "1"}, "upgrade_required"},
-		"a path no row has, at the floor":        {floorOption(), http.MethodGet, "/api/gone", []string{"Fixture-Version", "2"}, "not_found"},
-		"a path outside the prefix, below":       {floorOption(), http.MethodGet, "/other", []string{"Fixture-Version", "1"}, "upgrade_required"},
-		"a method no row has, below the floor":   {floorOption(), http.MethodDelete, "/api/jobs", []string{"Fixture-Version", "1"}, "upgrade_required"},
-		"a method no row has, at the floor":      {floorOption(), http.MethodDelete, "/api/jobs", []string{"Fixture-Version", "2"}, "method_not_allowed"},
+		"a path no row has, below the floor":     {floorOption(), http.MethodGet, "/api/gone", []string{"Client-Version", "1"}, "upgrade_required"},
+		"a path no row has, at the floor":        {floorOption(), http.MethodGet, "/api/gone", []string{"Client-Version", "2"}, "not_found"},
+		"a path outside the prefix, below":       {floorOption(), http.MethodGet, "/other", []string{"Client-Version", "1"}, "upgrade_required"},
+		"a method no row has, below the floor":   {floorOption(), http.MethodDelete, "/api/jobs", []string{"Client-Version", "1"}, "upgrade_required"},
+		"a method no row has, at the floor":      {floorOption(), http.MethodDelete, "/api/jobs", []string{"Client-Version", "2"}, "method_not_allowed"},
 		"a required header missing, no row":      {requiredFloor(), http.MethodGet, "/api/gone", []string{"Require", "yes"}, "upgrade_required"},
 		"a header not required, missing, no row": {requiredFloor(), http.MethodGet, "/api/gone", nil, "not_found"},
 	} {
@@ -221,7 +221,7 @@ func TestClientFloorUnmatched(t *testing.T) {
 	t.Run("the message is the floor's", func(t *testing.T) {
 		c := newCase(t)
 		c.opts["floor"] = floorOption()
-		rec := answer(c.mustBuild(t), request(http.MethodGet, "/api/gone", "", "Fixture-Version", "1"))
+		rec := answer(c.mustBuild(t), request(http.MethodGet, "/api/gone", "", "Client-Version", "1"))
 		if env := envelopeOf(t, rec); rec.Code != http.StatusBadRequest || env.Message != "This server needs client 2 or later; you run 1." {
 			t.Errorf("answer %d %q, want 400 with Message(\"1\")", rec.Code, env.Message)
 		}
@@ -231,9 +231,9 @@ func TestClientFloorUnmatched(t *testing.T) {
 	})
 	t.Run("without WithClientFloor", func(t *testing.T) {
 		c := newCase(t)
-		c.tb.ClientHeader = ""
+		c.tb.ClientVersion = false
 		delete(c.opts, "floor")
-		rec := answer(c.mustBuild(t), request(http.MethodGet, "/api/gone", "", "Fixture-Version", "1"))
+		rec := answer(c.mustBuild(t), request(http.MethodGet, "/api/gone", "", "Client-Version", "1"))
 		if env := envelopeOf(t, rec); env.Code != "not_found" {
 			t.Errorf("answer %d %s, want not_found", rec.Code, env.Code)
 		}
@@ -244,7 +244,7 @@ func TestClientFloorRefusesBeforeTheGuard(t *testing.T) {
 	t.Run("a client below the floor", func(t *testing.T) {
 		o := newOrderCase(t)
 		o.opts["floor"] = floorOption()
-		rec := answer(o.mustBuild(t), request(http.MethodGet, "/api/jobs", "", "Fixture-Version", "1.4", "Refuse", "yes"))
+		rec := answer(o.mustBuild(t), request(http.MethodGet, "/api/jobs", "", "Client-Version", "1.4", "Refuse", "yes"))
 		env := envelopeOf(t, rec)
 		if rec.Code != http.StatusBadRequest || env.Code != "upgrade_required" || env.Message != "This server needs client 2 or later; you run 1.4." {
 			t.Errorf("answer %d %s %q", rec.Code, env.Code, env.Message)
@@ -259,14 +259,15 @@ func TestClientFloorRefusesBeforeTheGuard(t *testing.T) {
 	t.Run("any value below the floor refuses", func(t *testing.T) {
 		o := newOrderCase(t)
 		o.opts["floor"] = floorOption()
-		rec := answer(o.mustBuild(t), request(http.MethodGet, "/api/jobs", "", "Fixture-Version", "3", "Fixture-Version", "1"))
+		rec := answer(o.mustBuild(t), request(http.MethodGet, "/api/jobs", "", "Client-Version", "3", "Client-Version", "1"))
 		if env := envelopeOf(t, rec); env.Code != "upgrade_required" {
 			t.Errorf("answer %d %s", rec.Code, env.Code)
 		}
 	})
 	for name, header := range map[string][]string{
-		"a client at the floor": {"Fixture-Version", "2"},
-		"no client header":      nil,
+		"a client at the floor": {"Client-Version", "2"},
+		"no Client-Version":     nil,
+		"only an old header":    {"Fixture-Version", "1"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			o := newOrderCase(t)
@@ -279,7 +280,7 @@ func TestClientFloorRefusesBeforeTheGuard(t *testing.T) {
 	t.Run("the floor comes before the cross-origin check", func(t *testing.T) {
 		o := newOrderCase(t)
 		o.opts["floor"] = floorOption()
-		rec := answer(o.mustBuild(t), request(http.MethodPut, "/api/settings", `{"name":"x"}`, "Cookie", "sid=s1", "Sec-Fetch-Site", "cross-site", "Fixture-Version", "1"))
+		rec := answer(o.mustBuild(t), request(http.MethodPut, "/api/settings", `{"name":"x"}`, "Cookie", "sid=s1", "Sec-Fetch-Site", "cross-site", "Client-Version", "1"))
 		if env := envelopeOf(t, rec); env.Code != "upgrade_required" {
 			t.Errorf("answer %d %s, want upgrade_required", rec.Code, env.Code)
 		}

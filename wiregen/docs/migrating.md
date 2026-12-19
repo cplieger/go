@@ -2,6 +2,15 @@
 
 Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state. An additive release lists what it lets you do. To see the steps between two pins, run `git diff wiregen/v3.0.0-dev.<old>..wiregen/v3.0.0-dev.<new> -- wiregen/docs/migrating.md`.
 
+## One Client-Version header
+
+Take httpwire's own steps for this change, "One Client-Version header" in its `docs/migrating.md`, first.
+
+### Client
+
+1. Regenerate your document, client and reference. On a table whose `ClientVersion` is set, `x-client-floor` and every row's header parameter name `Client-Version`, and `WIRE_VERSION` moves.
+2. Have each client you ship send its version in the `Client-Version` request header where it sent the table's old one.
+
 ## Upstream carries no message
 
 Take httpwire's own steps for this change, "Upstream carries no message" in its `docs/migrating.md`, first.

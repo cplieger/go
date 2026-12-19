@@ -81,15 +81,16 @@ func WithHold(fn func(r *http.Request) (release func(), refusal *Error)) Option 
 	return func(o *options) { o.hold = fn }
 }
 
-// ClientFloor refuses an installed client below this server's floor, read
-// from the table's ClientHeader.
+// ClientFloor compares the version an installed client sends in
+// Client-Version (HeaderClientVersion) with this server's floor, and
+// refuses one below it.
 type ClientFloor struct {
 	// Below reports whether a client version is under the floor.
 	Below func(version string) bool
 	// Message is the one line naming this server's version and the client
 	// release to install.
 	Message func(version string) string
-	// Required reports whether r must carry the client header; a request
+	// Required reports whether r must carry Client-Version; a request
 	// it answers true for without one is refused with Message(""). Nil
 	// requires it on no request. A present header is always checked.
 	Required func(r *http.Request) bool
@@ -97,7 +98,7 @@ type ClientFloor struct {
 
 // WithClientFloor turns on the client version floor, which ServeHTTP
 // checks on every request before routing. New requires it exactly when
-// the table names a ClientHeader, with Below and Message set.
+// the table's ClientVersion is set, with Below and Message set.
 func WithClientFloor(f ClientFloor) Option {
 	return func(o *options) { o.floor = &f }
 }

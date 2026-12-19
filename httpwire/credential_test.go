@@ -126,7 +126,7 @@ func TestAHandlerSeesNoCredentialInAnyCase(t *testing.T) {
 func TestAGuardlessPublicRowSeesNoCredential(t *testing.T) {
 	c := newCase(t)
 	c.tb.Endpoints = []httpwire.Endpoint{*row(c.tb, "auth.sso")}
-	c.tb.ClientHeader = ""
+	c.tb.ClientVersion = false
 	c.tb.Schemes = nil
 	var seen []string
 	c.binds = map[string]httpwire.Binding{"auth.sso": bindHandler("auth.sso", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

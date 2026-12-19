@@ -385,7 +385,7 @@ func driveEveryRow(d *drove, ep httpwire.Endpoint) {
 	write := tg.method != http.MethodGet
 	d.send(ep.Name, "method_not_allowed", func(tg *rowTarget) { tg.method = http.MethodDelete })
 	d.send(ep.Name, "not_found", func(tg *rowTarget) { tg.path += "/x/y" })
-	d.send(ep.Name, "upgrade_required", header("Fixture-Version", "0"))
+	d.send(ep.Name, "upgrade_required", header("Client-Version", "0"))
 	if write {
 		d.send(ep.Name, "wire_mismatch", header("Wire-Version", "other"))
 	}

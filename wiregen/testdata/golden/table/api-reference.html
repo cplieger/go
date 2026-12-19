@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="wire-version" content="ce24e48343520b7e">
+<meta name="wire-version" content="8069c75218788b0c">
 <meta name="generator" content="wiregen">
 <title>Fixture 1.0.0</title>
 <!-- [html-validate-disable-next no-style-tag] -->
@@ -61,9 +61,9 @@ footer { margin-top: 3rem; color: var(--muted); }
 <h1>Fixture 1.0.0</h1>
 <dl>
 <dt>Wire version</dt>
-<dd><code>ce24e48343520b7e</code></dd>
+<dd><code>8069c75218788b0c</code></dd>
 <dt>Client version header</dt>
-<dd><code>Fixture-Version</code></dd>
+<dd><code>Client-Version</code></dd>
 </dl>
 </header>
 <nav aria-label="Contents">
@@ -186,7 +186,7 @@ footer { margin-top: 3rem; color: var(--muted); }
 <h3 id="conceptTransport">Caching, waits and HTTP versions</h3>
 <p>Every answer carries <code>Cache-Control: no-store</code>, refusals, replays and bodiless answers included, whatever a handler set; a stream its producer writes carries <code>Cache-Control: no-store, no-transform</code>, so no compliant proxy transforms its events; one may still buffer them.</p>
 <p>A refusal that carries a wait carries <code>Retry-After</code> in whole seconds, rounded up; the envelope&#39;s <code>retry_after_ms</code> gives the wait in milliseconds, rounded up. A code whose catalog entry has a default wait carries the writer&#39;s own positive wait, else that default: 5 seconds for <code>store_unavailable</code>, <code>accounts_unavailable</code> and <code>sealing_key_unavailable</code>, 60 for <code>idempotency_store_full</code> and <code>too_many_auth_failures</code>, 1 for <code>held_limit</code> and <code>rate_limited</code>. Every 429 has one.</p>
-<p>A row may also take request headers of its own, each an <code>in: header</code> parameter of its operation. A header name matches in any case. Each takes one value, and a required one missing, one sent twice, or a value outside its schema answers <code>bad_header</code> (400) with no <code>fields</code>, since a header name is never a field path. No row takes <code>Wire-Version</code>, <code>Wire-Passive</code>, <code>Account-Expect</code>, <code>X-Request-Id</code>, <code>Idempotency-Key</code>, <code>If-Match</code>, <code>If-None-Match</code>, a credential, body framing or connection header, or the client version header as its own.</p>
+<p>A row may also take request headers of its own, each an <code>in: header</code> parameter of its operation. A header name matches in any case. Each takes one value, and a required one missing, one sent twice, or a value outside its schema answers <code>bad_header</code> (400) with no <code>fields</code>, since a header name is never a field path. No row takes <code>Wire-Version</code>, <code>Wire-Passive</code>, <code>Account-Expect</code>, <code>X-Request-Id</code>, <code>Idempotency-Key</code>, <code>If-Match</code>, <code>If-None-Match</code>, a credential, body framing or connection header, or <code>Client-Version</code> as its own.</p>
 <p>A client sends <code>Wire-Passive: ?1</code> on a read it starts on its own, such as the change feed&#39;s re-read after a <code>changed</code> frame or its catch-up, so the server counts the read as a poll, not as the person&#39;s activity. The first read when a view opens and a read the person asks for carry none. Only <code>?1</code> marks a read passive; the app&#39;s guard decides what counts as activity. Every row accepts it, and it changes nothing in the answer.</p>
 <p>A <code>Raw</code> row answers over HTTP/1.1 or HTTP/2 only: an HTTP/1.0 request to one answers <code>http11_required</code> (426, <code>no_effect</code> and <code>pre_lookup</code>) with <code>Upgrade: HTTP/1.1</code> and <code>Connection: Upgrade, close</code>, since HTTP/1.0 reads a closed connection as the answer&#39;s end and a cut download would read as whole. Every other row serves HTTP/1.0.</p>
 <h3 id="conceptClientAnswers">How the TypeScript client reads an answer</h3>
@@ -228,7 +228,7 @@ footer { margin-top: 3rem; color: var(--muted); }
 <tr><th scope="col">Name</th><th scope="col">In</th><th scope="col">Required</th><th scope="col">Type</th><th scope="col">Constraints</th><th scope="col">Description</th></tr>
 </thead>
 <tbody>
-<tr><td><code>Fixture-Version</code></td><td>header</td><td>no</td><td>string</td><td>pattern <code>&#34;^[\\x20-\\x7E]*$&#34;</code></td><td></td></tr>
+<tr><td><code>Client-Version</code></td><td>header</td><td>no</td><td>string</td><td>pattern <code>&#34;^[\\x20-\\x7E]*$&#34;</code></td><td></td></tr>
 </tbody>
 </table>
 <table>
@@ -279,7 +279,7 @@ footer { margin-top: 3rem; color: var(--muted); }
 <tbody>
 <tr><td><code>id</code></td><td>path</td><td>yes</td><td>string</td><td>at most <code>64</code> bytes</td><td></td></tr>
 <tr><td><code>If-None-Match</code></td><td>header</td><td>no</td><td>string</td><td>pattern <code>&#34;^[\\x20-\\x7E]*$&#34;</code></td><td></td></tr>
-<tr><td><code>Fixture-Version</code></td><td>header</td><td>no</td><td>string</td><td>pattern <code>&#34;^[\\x20-\\x7E]*$&#34;</code></td><td></td></tr>
+<tr><td><code>Client-Version</code></td><td>header</td><td>no</td><td>string</td><td>pattern <code>&#34;^[\\x20-\\x7E]*$&#34;</code></td><td></td></tr>
 </tbody>
 </table>
 <table>
@@ -331,7 +331,7 @@ footer { margin-top: 3rem; color: var(--muted); }
 <tr><th scope="col">Name</th><th scope="col">In</th><th scope="col">Required</th><th scope="col">Type</th><th scope="col">Constraints</th><th scope="col">Description</th></tr>
 </thead>
 <tbody>
-<tr><td><code>Fixture-Version</code></td><td>header</td><td>no</td><td>string</td><td>pattern <code>&#34;^[\\x20-\\x7E]*$&#34;</code></td><td></td></tr>
+<tr><td><code>Client-Version</code></td><td>header</td><td>no</td><td>string</td><td>pattern <code>&#34;^[\\x20-\\x7E]*$&#34;</code></td><td></td></tr>
 </tbody>
 </table>
 <table>
@@ -385,7 +385,7 @@ footer { margin-top: 3rem; color: var(--muted); }
 <tr><th scope="col">Name</th><th scope="col">In</th><th scope="col">Required</th><th scope="col">Type</th><th scope="col">Constraints</th><th scope="col">Description</th></tr>
 </thead>
 <tbody>
-<tr><td><code>Fixture-Version</code></td><td>header</td><td>no</td><td>string</td><td>pattern <code>&#34;^[\\x20-\\x7E]*$&#34;</code></td><td></td></tr>
+<tr><td><code>Client-Version</code></td><td>header</td><td>no</td><td>string</td><td>pattern <code>&#34;^[\\x20-\\x7E]*$&#34;</code></td><td></td></tr>
 </tbody>
 </table>
 <table>
@@ -450,7 +450,7 @@ footer { margin-top: 3rem; color: var(--muted); }
 </thead>
 <tbody>
 <tr><td><code>name</code></td><td>path</td><td>yes</td><td>string</td><td>at most <code>255</code> bytes</td><td></td></tr>
-<tr><td><code>Fixture-Version</code></td><td>header</td><td>no</td><td>string</td><td>pattern <code>&#34;^[\\x20-\\x7E]*$&#34;</code></td><td></td></tr>
+<tr><td><code>Client-Version</code></td><td>header</td><td>no</td><td>string</td><td>pattern <code>&#34;^[\\x20-\\x7E]*$&#34;</code></td><td></td></tr>
 </tbody>
 </table>
 <table>
@@ -514,7 +514,7 @@ footer { margin-top: 3rem; color: var(--muted); }
 <tr><td><code>Idempotency-Key</code></td><td>header</td><td>yes</td><td>string</td><td><code>24</code> to <code>257</code> characters; pattern <code>&#34;^[\\x20-\\x7E]*$&#34;</code></td><td></td></tr>
 <tr><td><code>Wire-Version</code></td><td>header</td><td>yes</td><td>string</td><td>exactly <code>16</code> characters; pattern <code>&#34;^[\\x20-\\x7E]*$&#34;</code></td><td></td></tr>
 <tr><td><code>Account-Expect</code></td><td>header</td><td>no</td><td>string</td><td>at least <code>2</code> characters; pattern <code>&#34;^[\\x20-\\x7E]*$&#34;</code></td><td>The account the request was built for, as an RFC 9651 String: the Account-Hint of the answer the screen was built from, &#34;&#34; signed out. Required on a write by a signed-in session; a write with no principal may omit it. A request authenticated by anything but a session must omit it. A malformed value, or one naming another account, is refused account_mismatch.</td></tr>
-<tr><td><code>Fixture-Version</code></td><td>header</td><td>no</td><td>string</td><td>pattern <code>&#34;^[\\x20-\\x7E]*$&#34;</code></td><td></td></tr>
+<tr><td><code>Client-Version</code></td><td>header</td><td>no</td><td>string</td><td>pattern <code>&#34;^[\\x20-\\x7E]*$&#34;</code></td><td></td></tr>
 </tbody>
 </table>
 <table>
@@ -584,7 +584,7 @@ footer { margin-top: 3rem; color: var(--muted); }
 </thead>
 <tbody>
 <tr><td><code>id</code></td><td>path</td><td>yes</td><td>string</td><td>at most <code>64</code> bytes</td><td></td></tr>
-<tr><td><code>Fixture-Version</code></td><td>header</td><td>no</td><td>string</td><td>pattern <code>&#34;^[\\x20-\\x7E]*$&#34;</code></td><td></td></tr>
+<tr><td><code>Client-Version</code></td><td>header</td><td>no</td><td>string</td><td>pattern <code>&#34;^[\\x20-\\x7E]*$&#34;</code></td><td></td></tr>
 </tbody>
 </table>
 <table>
@@ -641,7 +641,7 @@ footer { margin-top: 3rem; color: var(--muted); }
 <tbody>
 <tr><td><code>Wire-Version</code></td><td>header</td><td>no</td><td>string</td><td>exactly <code>16</code> characters; pattern <code>&#34;^[\\x20-\\x7E]*$&#34;</code></td><td></td></tr>
 <tr><td><code>Account-Expect</code></td><td>header</td><td>no</td><td>string</td><td>at least <code>2</code> characters; pattern <code>&#34;^[\\x20-\\x7E]*$&#34;</code></td><td>The account the request was built for, as an RFC 9651 String: the Account-Hint of the answer the screen was built from, &#34;&#34; signed out. Required on a write by a signed-in session; a write with no principal may omit it. A request authenticated by anything but a session must omit it. A malformed value, or one naming another account, is refused account_mismatch.</td></tr>
-<tr><td><code>Fixture-Version</code></td><td>header</td><td>no</td><td>string</td><td>pattern <code>&#34;^[\\x20-\\x7E]*$&#34;</code></td><td></td></tr>
+<tr><td><code>Client-Version</code></td><td>header</td><td>no</td><td>string</td><td>pattern <code>&#34;^[\\x20-\\x7E]*$&#34;</code></td><td></td></tr>
 </tbody>
 </table>
 <table>
@@ -846,7 +846,7 @@ footer { margin-top: 3rem; color: var(--muted); }
 </section>
 </main>
 <footer>
-<p>Generated by wiregen from the OpenAPI document; wire version <code>ce24e48343520b7e</code>.</p>
+<p>Generated by wiregen from the OpenAPI document; wire version <code>8069c75218788b0c</code>.</p>
 </footer>
 </body>
 </html>

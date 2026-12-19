@@ -55,7 +55,7 @@ func TestTableAnswersACopy(t *testing.T) {
 func TestNewPublicTableNeedsNoPrincipalOptions(t *testing.T) {
 	c := newCase(t)
 	c.tb.Endpoints = []httpwire.Endpoint{*row(c.tb, "auth.sso")}
-	c.tb.ClientHeader = ""
+	c.tb.ClientVersion = false
 	c.tb.Schemes = nil
 	c.binds = map[string]httpwire.Binding{"auth.sso": c.binds["auth.sso"]}
 	c.opts = map[string]httpwire.Option{"schema": httpwire.WithSchema(publicDoc(t))}
@@ -222,10 +222,10 @@ func TestNewRefusesMissingOptions(t *testing.T) {
 			c.opts["keyRate"] = httpwire.WithKeyRate((*httpserver.KeyedRateLimiter)(nil))
 		}, []string{"WithKeyRate needs a limiter"}},
 		"no client floor": {func(_ *testing.T, c *apiCase) { delete(c.opts, "floor") }, []string{
-			`ClientHeader "Fixture-Version" needs WithClientFloor`,
+			"the table's ClientVersion needs WithClientFloor",
 		}},
-		"a client floor with no header": {func(_ *testing.T, c *apiCase) { c.tb.ClientHeader = "" }, []string{
-			"WithClientFloor is set, but the table has no ClientHeader",
+		"a client floor with no ClientVersion": {func(_ *testing.T, c *apiCase) { c.tb.ClientVersion = false }, []string{
+			"WithClientFloor is set, but the table's ClientVersion is false",
 		}},
 		"a client floor with no Below": {func(_ *testing.T, c *apiCase) {
 			c.opts["floor"] = httpwire.WithClientFloor(httpwire.ClientFloor{Message: func(string) string { return "x" }})

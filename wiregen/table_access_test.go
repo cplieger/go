@@ -338,56 +338,31 @@ func TestReasonsExtension(t *testing.T) {
 
 func TestClientFloorHeader(t *testing.T) {
 	headerSchema := map[string]any{"type": "string", "pattern": httpwire.PatternHeader}
-	t.Run("with a ClientHeader", func(t *testing.T) {
+	t.Run("with ClientVersion", func(t *testing.T) {
 		d := derivedTable(t)
 		doc := tableDoc(t, d)
-		if doc["x-client-floor"] != "Fixture-Version" {
-			t.Errorf("x-client-floor = %v, want Fixture-Version", doc["x-client-floor"])
+		if doc["x-client-floor"] != "Client-Version" {
+			t.Errorf("x-client-floor = %v, want Client-Version", doc["x-client-floor"])
 		}
 		for _, ep := range tableRows(d) {
-			p := headerParam(operationOf(doc, &ep), "Fixture-Version")
+			p := headerParam(operationOf(doc, &ep), "Client-Version")
 			if p == nil || p["required"] != false || jsonOf(t, p["schema"]) != jsonOf(t, headerSchema) {
-				t.Errorf("%s Fixture-Version parameter = %v, want an optional printable string", ep.Name, p)
+				t.Errorf("%s Client-Version parameter = %v, want an optional printable string", ep.Name, p)
 			}
 		}
 	})
-	t.Run("without one", func(t *testing.T) {
-		d := derivedTable(t, func(tbl *httpwire.Table) { tbl.ClientHeader = "" })
+	t.Run("without it", func(t *testing.T) {
+		d := derivedTable(t, func(tbl *httpwire.Table) { tbl.ClientVersion = false })
 		doc := tableDoc(t, d)
 		if v, ok := doc["x-client-floor"]; ok {
 			t.Errorf("x-client-floor = %v, want absent", v)
 		}
 		for _, ep := range tableRows(d) {
-			if p := headerParam(operationOf(doc, &ep), "Fixture-Version"); p != nil {
+			if p := headerParam(operationOf(doc, &ep), "Client-Version"); p != nil {
 				t.Errorf("%s has a floor header %v", ep.Name, p)
 			}
 		}
 	})
-	// Derive refuses a ClientHeader httpwire owns (its docs/binder.md), so
-	// the client never sends one.
-	for _, h := range []string{"wire-version", "Idempotency-Key", "IF-MATCH", "if-none-match"} {
-		t.Run("a ClientHeader of "+h, func(t *testing.T) {
-			tbl := table.Table()
-			tbl.ClientHeader = h
-			_, err := httpwire.Derive(tbl, table.GuardCodes)
-			if want := `ClientHeader "` + h + `" names a header httpwire or the platform owns`; err == nil || !strings.Contains(err.Error(), want) {
-				t.Errorf("Derive = %v, want a refusal %q", err, want)
-			}
-		})
-	}
-	// Derive refuses a ClientHeader on the Fetch standard's forbidden list
-	// (https://fetch.spec.whatwg.org/#forbidden-request-header), which a
-	// browser never sends, so no such table reaches Generate.
-	for _, h := range []string{"Origin", "Sec-Fetch-Site", "Accept-Encoding", "Proxy-Foo"} {
-		t.Run("a forbidden ClientHeader of "+h, func(t *testing.T) {
-			tbl := table.Table()
-			tbl.ClientHeader = h
-			_, err := httpwire.Derive(tbl, table.GuardCodes)
-			if want := `ClientHeader "` + h + `" is a header a browser's fetch cannot set`; err == nil || !strings.Contains(err.Error(), want) {
-				t.Errorf("Derive = %v, want a refusal %q", err, want)
-			}
-		})
-	}
 }
 
 func TestWireVersionHeaderOnWrites(t *testing.T) {

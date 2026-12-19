@@ -172,10 +172,9 @@ func GuardCodes(a httpwire.Access) []errcode.Code {
 // Table answers a fresh, underived fixture table.
 func Table() *httpwire.Table {
 	return &httpwire.Table{
-		Catalog: Catalog(),
-		Prefix:  "/api",
-		// ClientHeader names a client version floor's header.
-		ClientHeader: "Fixture-Version",
+		Catalog:       Catalog(),
+		Prefix:        "/api",
+		ClientVersion: true,
 		Schemes: []httpwire.Scheme{
 			{Name: SchemeSession, Kind: httpwire.SchemeAPIKeyCookie, Param: "fixture_session"},
 			{Name: SchemeKey, Kind: httpwire.SchemeBearer},

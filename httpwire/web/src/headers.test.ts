@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 import tagsFile from "../testdata/tags.json?raw";
 import {
+  CLIENT_VERSION_HEADER,
   IDEMPOTENCY_HEADER,
   ifMatchHeader,
   PASSIVE_HEADER,
   REQUEST_ID_HEADER,
   WIRE_VERSION_HEADER,
 } from "./headers.js";
+import { CLIENT_VERSION_HEADER as ROOT_CLIENT_VERSION_HEADER } from "./index.js";
 
 // Go's httpwire test reads this file through its own If-Match parse, so an accepted tag here
 // is one the server accepts.
@@ -18,6 +20,8 @@ describe("the header names", () => {
     expect(IDEMPOTENCY_HEADER).toBe("Idempotency-Key");
     expect(REQUEST_ID_HEADER).toBe("X-Request-Id");
     expect(PASSIVE_HEADER).toBe("Wire-Passive");
+    expect(CLIENT_VERSION_HEADER).toBe("Client-Version");
+    expect(ROOT_CLIENT_VERSION_HEADER).toBe(CLIENT_VERSION_HEADER);
   });
 });
 

@@ -43,11 +43,4 @@ func TestReadsHTTPWireFacts(t *testing.T) {
 			}
 		}
 	})
-	t.Run("a ClientHeader httpwire does not own", func(t *testing.T) {
-		r := tableRegistry(t, derivedTable(t))
-		r.Table.ClientHeader = "Fixture-Floor"
-		if _, err := r.openapiFile(t.Context()); err != nil {
-			t.Errorf("Generate = %v, want the document", err)
-		}
-	})
 }

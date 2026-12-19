@@ -452,11 +452,11 @@ func send(client *http.Client, req *http.Request, token string) (*http.Response,
 
 An editable browser view MUST be bound to the account that supplied its data. A browser client MUST send `Account-Expect` on every write, naming the account the view was bound to as the last answer's `Account-Hint` gave it. httpwire compares it with the principal before any effect, and answers `account_mismatch` (409) to a missing, malformed or unequal value on a session's write. On a mismatch the page drops the view and its pending writes and reloads who is signed in and its data. A row never declares `Account-Expect` among its own headers. A client with no session sends `Account-Expect: ""` on a row that sets a credential, which carries no account to bind, and a key client never sends the header at all.
 
-A CLI or other client the app ships is held to the server's client floor instead: it sends its version in the table's client header, and a version below the floor answers `upgrade_required`. A client someone else builds from the published document sends no client header, so an app that has such clients MUST NOT make the header required.
+A CLI or other client the app ships is held to the server's client floor instead: it sends its version in `Client-Version`, and a version below the floor answers `upgrade_required`. A client someone else builds from the published document may send no `Client-Version`, so an app that has such clients MUST NOT make the header required.
 
 A form left open while another person signs in on that browser would otherwise send its edit under the new account.
 
-- API: httpwire's binder makes the account check from v1.0.0-dev.17: `Account-Expect`, `Account-Hint` and `account_mismatch` ([wire.md](wire.md)). [`Table.ClientHeader`][Table], [`httpwire.ClientFloor`][ClientFloor] and [`httpwire.WithClientFloor`][WithClientFloor]. A present client header is always checked. `ClientFloor.Required` names the requests that must carry it, and a request it marks that omits the header answers `upgrade_required`.
+- API: httpwire's binder makes the account check from v1.0.0-dev.17: `Account-Expect`, `Account-Hint` and `account_mismatch` ([wire.md](wire.md)). [`Table.ClientVersion`][Table], [`httpwire.HeaderClientVersion`][HeaderClientVersion], [`httpwire.ClientFloor`][ClientFloor] and [`httpwire.WithClientFloor`][WithClientFloor]. On a table whose `ClientVersion` is set, a present `Client-Version` is always checked. `ClientFloor.Required` names the requests that must carry it, and a request it marks that omits the header answers `upgrade_required`.
 
 ## 11. A second API
 
@@ -542,7 +542,7 @@ An unkeyed write whose store commit is unknown answers `outcome_unknown` through
 - Wire types are in `internal/wire`, owners and rows are assembled in `internal/wirespec`, a second table's types are in its own package, and every JSON member and query parameter is snake_case (9).
 - The CLI is hand-written and decodes errors with `DecodeEnvelope` (10.1).
 - A Go client of keyed writes follows the nine steps of 10.2, sends `Wire-Version`, checks the HTTPS destination before attaching a credential, and retries at most once before any answer.
-- An editable browser view is bound to its account and sends `Account-Expect` on every write, a no-session client sends `Account-Expect: ""` on a credential-setting row and a key client sends none, the CLI and other clients the app ships send their version in the client header, and an app with clients it does not ship never requires that header (10.3).
+- An editable browser view is bound to its account and sends `Account-Expect` on every write, a no-session client sends `Account-Expect: ""` on a credential-setting row and a key client sends none, the CLI and other clients the app ships send their version in `Client-Version`, and an app with clients it does not ship never requires that header (10.3).
 - A second API is a second table with its own document, its `Prefix` names what it serves (`/host`, `/admin`) or is empty when its listener serves it alone, its version is never a path segment, a fixed `/v1` included, and an upgrade is a row whose handler owns its handshake, `426` and shutdown (11).
 - An app with `Held` rows caps them per credential and in total through `WithHold`, and an app with `Stream` rows caps open streams per credential and in total, in its guard (12).
 - The coverage table covers every feature, screen, CLI command and endpoint by table and row, with every allowed principal exercised (13.1).
@@ -644,6 +644,7 @@ An unkeyed write whose store commit is unknown answers `outcome_unknown` through
 [PrincipalOf]: https://pkg.go.dev/github.com/cplieger/go/httpwire#PrincipalOf
 [RequirePerson]: https://pkg.go.dev/github.com/cplieger/go/httpwire#RequirePerson
 [ClientFloor]: https://pkg.go.dev/github.com/cplieger/go/httpwire#ClientFloor
+[HeaderClientVersion]: https://pkg.go.dev/github.com/cplieger/go/httpwire#HeaderClientVersion
 [WithClientFloor]: https://pkg.go.dev/github.com/cplieger/go/httpwire#WithClientFloor
 [WithHold]: https://pkg.go.dev/github.com/cplieger/go/httpwire#WithHold
 [Contract]: https://pkg.go.dev/github.com/cplieger/go/httpwire/httpwiretest#Contract

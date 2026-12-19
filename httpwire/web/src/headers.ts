@@ -6,6 +6,11 @@ export const WIRE_VERSION_HEADER = "Wire-Version";
  * value counts as activity. No row lists it: it is the wire's own, like `Wire-Version`.
  */
 export const PASSIVE_HEADER = "Wire-Passive";
+/**
+ * The header a client the app ships sends its version in, which the server's client version floor
+ * reads. No row declares it as a header of its own: it is the wire's own, like `Wire-Version`.
+ */
+export const CLIENT_VERSION_HEADER = "Client-Version";
 /** The header a keyed write sends its key in, as an RFC 9651 String. */
 export const IDEMPOTENCY_HEADER = "Idempotency-Key";
 /**

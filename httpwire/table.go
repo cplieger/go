@@ -222,11 +222,8 @@ type Table struct {
 	// segments are literal ones a Path may hold, the first never ".well-known"
 	// however spelled: a row sits under /.well-known/ only through its own
 	// Path.
-	Prefix string
-	// ClientHeader is the header a client version floor reads, never one
-	// httpwire or the platform owns (docs/binder.md); "" is no floor.
-	ClientHeader string
-	Endpoints    []Endpoint
+	Prefix    string
+	Endpoints []Endpoint
 	// Areas describe every area the table's own rows are in, each once,
 	// and no area no row is in. Derive adds each adapter's Areas a mounted
 	// row is in, and refuses an area a row is in that neither describes.
@@ -253,6 +250,10 @@ type Table struct {
 	// OnePerson says only one person can sign in, so a Personal read may
 	// name kinds.
 	OnePerson bool
+	// ClientVersion says the clients the app ships send their version in
+	// Client-Version (HeaderClientVersion), which the client version floor
+	// reads (WithClientFloor); false is no floor.
+	ClientVersion bool
 }
 
 // Area describes one row-name area, the first segment of each of its rows'

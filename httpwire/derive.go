@@ -7,7 +7,6 @@ import (
 	"maps"
 	"mime"
 	"net/http"
-	"net/textproto"
 	"net/url"
 	"reflect"
 	"slices"
@@ -171,7 +170,7 @@ func unionOf(t *Table, ep *Endpoint, guardCodes func(Access) []errcode.Code) []e
 	}
 	u.addIf(admitsKey(ep.Access.Class), CodeRateLimited)
 	u.addIf(ep.Held, CodeHeldLimit)
-	u.addIf(t.ClientHeader != "", CodeUpgradeRequired)
+	u.addIf(t.ClientVersion, CodeUpgradeRequired)
 	if guardCodes != nil {
 		u.add(guardCodes(cloneAccess(ep.Access))...)
 	}
@@ -294,14 +293,6 @@ func (c *tableChecker) table() {
 	}
 	if t.Window != 0 && (t.Window < minWindow || t.Window > maxWindow) {
 		c.fail("the table's Window %v is outside 1 minute to 7 days", t.Window)
-	}
-	switch {
-	case t.ClientHeader != "" && !isToken(t.ClientHeader):
-		c.fail("ClientHeader %q is not a header name", t.ClientHeader)
-	case slices.Contains(ownedHeaders, textproto.CanonicalMIMEHeaderKey(t.ClientHeader)):
-		c.fail("ClientHeader %q names a header httpwire or the platform owns", t.ClientHeader)
-	case t.ClientHeader != "" && fetchForbids(textproto.CanonicalMIMEHeaderKey(t.ClientHeader)):
-		c.fail("ClientHeader %q is a header a browser's fetch cannot set, so a generated client never sends it", t.ClientHeader)
 	}
 }
 
@@ -588,7 +579,7 @@ func (c *tableChecker) textParts(ep *Endpoint, at string) {
 		c.failEach(at+": ", textPartProblems(fields, text))
 	}
 	if ep.Headers != nil && ep.Headers != noneType {
-		c.failEach(at+": ", headerProblems(ep.Headers, c.t.ClientHeader, text))
+		c.failEach(at+": ", headerProblems(ep.Headers, text))
 		c.schemeFields(ep, at)
 	}
 	if ep.Query != nil && ep.Query != noneType {

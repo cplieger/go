@@ -174,7 +174,7 @@ func TestRoutingSetsTheRowPatternOnTheCallersRequest(t *testing.T) {
 					}
 				}()
 				if name == "a client below the floor" {
-					r.Header.Set("Fixture-Version", "1")
+					r.Header.Set("Client-Version", "1")
 					floored.ServeHTTP(w, r)
 					return
 				}

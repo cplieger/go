@@ -150,13 +150,13 @@ var keyScheme = httpwire.Scheme{Name: "key", Kind: httpwire.SchemeBearer}
 func fixtureTable(t *testing.T) *httpwire.Table {
 	t.Helper()
 	return &httpwire.Table{
-		Schemes:      fixtureSchemes(),
-		Prefix:       "/api",
-		Catalog:      fixtureCatalog(t),
-		ClientHeader: "Fixture-Version",
-		Areas:        fixtureAreas(),
-		Sources:      []httpwire.FeedSource{{Name: "store", Log: true}, {Name: "accounts", Log: true}, {Name: "live"}},
-		Kinds:        []httpwire.FeedKind{{Name: "jobs", Source: "store"}, {Name: "keys", Source: "accounts"}, {Name: "status", Source: "live"}},
+		Schemes:       fixtureSchemes(),
+		Prefix:        "/api",
+		Catalog:       fixtureCatalog(t),
+		ClientVersion: true,
+		Areas:         fixtureAreas(),
+		Sources:       []httpwire.FeedSource{{Name: "store", Log: true}, {Name: "accounts", Log: true}, {Name: "live"}},
+		Kinds:         []httpwire.FeedKind{{Name: "jobs", Source: "store"}, {Name: "keys", Source: "accounts"}, {Name: "status", Source: "live"}},
 		Endpoints: []httpwire.Endpoint{
 			{
 				Name: "jobs.list", Method: http.MethodGet, Path: "/jobs", Summary: "List jobs", Description: "Lists the jobs.", List: true,
@@ -370,9 +370,9 @@ func TestUnionHoldsAStoreCodeOnlyFromItsSource(t *testing.T) {
 	}
 }
 
-func TestUnionWithoutClientHeaderOrGuard(t *testing.T) {
+func TestUnionWithoutClientVersionOrGuard(t *testing.T) {
 	tb := fixtureTable(t)
-	tb.ClientHeader = ""
+	tb.ClientVersion = false
 	want := join([]errcode.Code{"bad_query", "cursor_invalid", "sealing_key_unavailable", "idempotency_key_unsupported"}, everyRow)
 	if e := httpwire.Union(tb, row(tb, "jobs.list"), nil); !slices.Equal(e, want) {
 		t.Errorf("Errors = %v, want %v", e, want)
@@ -652,19 +652,7 @@ func TestDeriveRefusesTableShape(t *testing.T) {
 		"negative MaxBody":           {func(tb *httpwire.Table) { tb.MaxBody = -1 }, []string{"MaxBody"}},
 		"window under minute":        {func(tb *httpwire.Table) { tb.Window = 59 * time.Second }, []string{"the table's Window"}},
 		"window over 7 days":         {func(tb *httpwire.Table) { tb.Window = 7*24*time.Hour + time.Second }, []string{"the table's Window"}},
-		"client header token":        {func(tb *httpwire.Table) { tb.ClientHeader = "Fixture Version" }, []string{"ClientHeader"}},
-		// A generated client can never send a header a browser's fetch
-		// forbids (https://fetch.spec.whatwg.org/#forbidden-request-header).
-		"client header Origin": {func(tb *httpwire.Table) { tb.ClientHeader = "origin" }, []string{
-			`ClientHeader "origin" is a header a browser's fetch cannot set`,
-		}},
-		"client header Sec-": {func(tb *httpwire.Table) { tb.ClientHeader = "Sec-Client-Version" }, []string{
-			`ClientHeader "Sec-Client-Version" is a header a browser's fetch cannot set`,
-		}},
-		"client header Referer": {func(tb *httpwire.Table) { tb.ClientHeader = "Referer" }, []string{
-			`ClientHeader "Referer" is a header a browser's fetch cannot set`,
-		}},
-		"source name uppercase": {func(tb *httpwire.Table) { tb.Sources[0].Name = "Store" }, []string{`source "Store"`}},
+		"source name uppercase":      {func(tb *httpwire.Table) { tb.Sources[0].Name = "Store" }, []string{`source "Store"`}},
 		"source name too long": {func(tb *httpwire.Table) {
 			tb.Sources = append(tb.Sources, httpwire.FeedSource{Name: strings.Repeat("s", 33)})
 		}, []string{"source"}},
@@ -679,7 +667,7 @@ func TestDeriveRefusesTableShape(t *testing.T) {
 }
 
 // A header scheme's field is the credential's alone: no row's Headers
-// field, ClientHeader or header the binder reads may share its name.
+// field or header the binder reads may share its name.
 func TestDeriveRefusesASchemeHeaderSharedWithAnotherUse(t *testing.T) {
 	scheme := func(param string) func(*httpwire.Table) {
 		return func(tb *httpwire.Table) {
@@ -692,11 +680,11 @@ func TestDeriveRefusesASchemeHeaderSharedWithAnotherUse(t *testing.T) {
 			scheme("x-env")(tb)
 			row(tb, "jobs.list").Headers = reflect.TypeFor[agentHeaders]()
 		}, []string{`row "jobs.list"`, `"X-Env"`, `scheme "agent"`}},
-		"the ClientHeader": {func(tb *httpwire.Table) { scheme(tb.ClientHeader)(tb) }, []string{`scheme "agent"`, "ClientHeader"}},
-		"X-Request-Id":     {scheme("X-Request-Id"), []string{`scheme "agent"`, "X-Request-Id"}},
-		"Account-Expect":   {scheme("account-expect"), []string{`scheme "agent"`, "Account-Expect"}},
-		"Idempotency-Key":  {scheme("Idempotency-Key"), []string{`scheme "agent"`, "Idempotency-Key"}},
-		"Cookie":           {scheme("Cookie"), []string{`scheme "agent"`, "Cookie"}},
+		"Client-Version":  {scheme("client-version"), []string{`scheme "agent"`, `Param "Client-Version" is a header httpwire or the platform owns`}},
+		"X-Request-Id":    {scheme("X-Request-Id"), []string{`scheme "agent"`, "X-Request-Id"}},
+		"Account-Expect":  {scheme("account-expect"), []string{`scheme "agent"`, "Account-Expect"}},
+		"Idempotency-Key": {scheme("Idempotency-Key"), []string{`scheme "agent"`, "Idempotency-Key"}},
+		"Cookie":          {scheme("Cookie"), []string{`scheme "agent"`, "Cookie"}},
 	})
 }
 
@@ -1463,16 +1451,6 @@ func TestDeriveRefusesNoneAsADeclaredType(t *testing.T) {
 			e.Successes = []httpwire.Success{{Status: http.StatusCreated, Response: none}}
 		}), []string{`row "events.wait": extra success 201 sets Response to httpwire.None`}},
 		"an event's Data": {edit("live.stream", func(e *httpwire.Endpoint) { e.Events[0].Data = none }), []string{`row "live.stream"`, `event "changed"`, "Data"}},
-	})
-}
-
-// TestFloorHeaderCollision holds the floor's header apart from the headers
-// the binder and the platform own (docs/binder.md "Headers"), on a table
-// none of whose rows declares Headers.
-func TestFloorHeaderCollision(t *testing.T) {
-	runRefusals(t, map[string]refusal{
-		"the wire version":    {func(tb *httpwire.Table) { tb.ClientHeader = "wire-version" }, []string{`ClientHeader "wire-version"`, "owns"}},
-		"a hop-by-hop header": {func(tb *httpwire.Table) { tb.ClientHeader = "Connection" }, []string{`ClientHeader "Connection"`, "owns"}},
 	})
 }
 

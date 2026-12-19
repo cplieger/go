@@ -645,12 +645,12 @@ func (a *API) typed(r *http.Request, ep *Endpoint, d *decoded) *Error {
 	return nil
 }
 
-// belowFloor refuses, and reports true for, a request whose client header
+// belowFloor refuses, and reports true for, a request whose Client-Version
 // names a version below the floor, or that lacks the header where the
 // floor requires it.
 func (a *API) belowFloor(w http.ResponseWriter, r *http.Request) bool {
 	f := a.o.floor
-	values := field.Values(r.Header, a.table.ClientHeader)
+	values := field.Values(r.Header, HeaderClientVersion)
 	if len(values) == 0 && f.Required != nil && f.Required(r) {
 		a.table.Catalog.WriteError(w, r, &Error{Code: CodeUpgradeRequired, Message: f.Message("")})
 		return true
@@ -977,12 +977,12 @@ func (c *newChecker) rowOptions(ep *Endpoint) {
 }
 
 func (c *newChecker) floor() {
-	f, header := c.o.floor, c.t.ClientHeader
+	f, on := c.o.floor, c.t.ClientVersion
 	switch {
-	case f == nil && header != "":
-		c.fail("ClientHeader %q needs WithClientFloor", header)
-	case f != nil && header == "":
-		c.fail("WithClientFloor is set, but the table has no ClientHeader")
+	case f == nil && on:
+		c.fail("the table's ClientVersion needs WithClientFloor")
+	case f != nil && !on:
+		c.fail("WithClientFloor is set, but the table's ClientVersion is false")
 	case f != nil && (f.Below == nil || f.Message == nil):
 		c.fail("WithClientFloor needs both Below and Message")
 	}

@@ -1,8 +1,8 @@
 # Fixture 1.0.0
 
-Wire version\: `d0a3746c0de9b1c6`
+Wire version\: `d561908b3e1ec28f`
 
-Client version header\: `Fixture-Version`
+Client version header\: `Client-Version`
 
 - [Overview](#overview)
 - [Shared concepts](#shared-concepts)
@@ -137,7 +137,7 @@ Every answer carries `Cache-Control: no-store`, refusals, replays and bodiless a
 
 A refusal that carries a wait carries `Retry-After` in whole seconds, rounded up; the envelope's `retry_after_ms` gives the wait in milliseconds, rounded up. A code whose catalog entry has a default wait carries the writer's own positive wait, else that default\: 5 seconds for `store_unavailable`, `accounts_unavailable` and `sealing_key_unavailable`, 60 for `idempotency_store_full` and `too_many_auth_failures`, 1 for `held_limit` and `rate_limited`. Every 429 has one.
 
-A row may also take request headers of its own, each an `in: header` parameter of its operation. A header name matches in any case. Each takes one value, and a required one missing, one sent twice, or a value outside its schema answers `bad_header` (400) with no `fields`, since a header name is never a field path. No row takes `Wire-Version`, `Wire-Passive`, `Account-Expect`, `X-Request-Id`, `Idempotency-Key`, `If-Match`, `If-None-Match`, a credential, body framing or connection header, or the client version header as its own.
+A row may also take request headers of its own, each an `in: header` parameter of its operation. A header name matches in any case. Each takes one value, and a required one missing, one sent twice, or a value outside its schema answers `bad_header` (400) with no `fields`, since a header name is never a field path. No row takes `Wire-Version`, `Wire-Passive`, `Account-Expect`, `X-Request-Id`, `Idempotency-Key`, `If-Match`, `If-None-Match`, a credential, body framing or connection header, or `Client-Version` as its own.
 
 A client sends `Wire-Passive: ?1` on a read it starts on its own, such as the change feed's re-read after a `changed` frame or its catch-up, so the server counts the read as a poll, not as the person's activity. The first read when a view opens and a read the person asks for carry none. Only `?1` marks a read passive; the app's guard decides what counts as activity. Every row accepts it, and it changes nothing in the answer.
 
@@ -203,7 +203,7 @@ Parameters of auth.sso
 
 | Name | In | Required | Type | Constraints | Description |
 | --- | --- | --- | --- | --- | --- |
-| `Fixture-Version` | header | no | string | pattern `"^[\\x20-\\x7E]*$"` | |
+| `Client-Version` | header | no | string | pattern `"^[\\x20-\\x7E]*$"` | |
 
 Answers of auth.sso
 
@@ -246,7 +246,7 @@ Parameters of covers.get
 | --- | --- | --- | --- | --- | --- |
 | `id` | path | yes | string | at most `64` bytes | |
 | `If-None-Match` | header | no | string | pattern `"^[\\x20-\\x7E]*$"` | |
-| `Fixture-Version` | header | no | string | pattern `"^[\\x20-\\x7E]*$"` | |
+| `Client-Version` | header | no | string | pattern `"^[\\x20-\\x7E]*$"` | |
 
 Answers of covers.get
 
@@ -294,7 +294,7 @@ Parameters of events.stream
 
 | Name | In | Required | Type | Constraints | Description |
 | --- | --- | --- | --- | --- | --- |
-| `Fixture-Version` | header | no | string | pattern `"^[\\x20-\\x7E]*$"` | |
+| `Client-Version` | header | no | string | pattern `"^[\\x20-\\x7E]*$"` | |
 
 Answers of events.stream
 
@@ -348,7 +348,7 @@ Parameters of files.get
 | Name | In | Required | Type | Constraints | Description |
 | --- | --- | --- | --- | --- | --- |
 | `name` | path | yes | string | at most `255` bytes | |
-| `Fixture-Version` | header | no | string | pattern `"^[\\x20-\\x7E]*$"` | |
+| `Client-Version` | header | no | string | pattern `"^[\\x20-\\x7E]*$"` | |
 
 Answers of files.get
 
@@ -408,7 +408,7 @@ Parameters of jobs.start
 | `Idempotency-Key` | header | yes | string | `24` to `257` characters; pattern `"^[\\x20-\\x7E]*$"` | |
 | `Wire-Version` | header | yes | string | exactly `16` characters; pattern `"^[\\x20-\\x7E]*$"` | |
 | `Account-Expect` | header | no | string | at least `2` characters; pattern `"^[\\x20-\\x7E]*$"` | The account the request was built for, as an RFC 9651 String\: the Account-Hint of the answer the screen was built from, "" signed out. Required on a write by a signed-in session; a write with no principal may omit it. A request authenticated by anything but a session must omit it. A malformed value, or one naming another account, is refused account\_mismatch. |
-| `Fixture-Version` | header | no | string | pattern `"^[\\x20-\\x7E]*$"` | |
+| `Client-Version` | header | no | string | pattern `"^[\\x20-\\x7E]*$"` | |
 
 Answers of jobs.start
 
@@ -484,7 +484,7 @@ Parameters of notes.get
 | Name | In | Required | Type | Constraints | Description |
 | --- | --- | --- | --- | --- | --- |
 | `id` | path | yes | string | at most `64` bytes | |
-| `Fixture-Version` | header | no | string | pattern `"^[\\x20-\\x7E]*$"` | |
+| `Client-Version` | header | no | string | pattern `"^[\\x20-\\x7E]*$"` | |
 
 Answers of notes.get
 
@@ -533,7 +533,7 @@ Parameters of users.register
 | --- | --- | --- | --- | --- | --- |
 | `Wire-Version` | header | no | string | exactly `16` characters; pattern `"^[\\x20-\\x7E]*$"` | |
 | `Account-Expect` | header | no | string | at least `2` characters; pattern `"^[\\x20-\\x7E]*$"` | The account the request was built for, as an RFC 9651 String\: the Account-Hint of the answer the screen was built from, "" signed out. Required on a write by a signed-in session; a write with no principal may omit it. A request authenticated by anything but a session must omit it. A malformed value, or one naming another account, is refused account\_mismatch. |
-| `Fixture-Version` | header | no | string | pattern `"^[\\x20-\\x7E]*$"` | |
+| `Client-Version` | header | no | string | pattern `"^[\\x20-\\x7E]*$"` | |
 
 Answers of users.register
 
@@ -717,4 +717,4 @@ Members of User
 | `id` | string | yes | |
 | `name` | string | yes | |
 
-Generated by wiregen from the OpenAPI document; wire version `d0a3746c0de9b1c6`.
+Generated by wiregen from the OpenAPI document; wire version `d561908b3e1ec28f`.

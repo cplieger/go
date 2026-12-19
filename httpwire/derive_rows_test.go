@@ -86,10 +86,9 @@ type tinyHeaders struct {
 	Count tinyCount `header:"X-Count"`
 }
 
-// Derive refuses a Range its Go type cannot hold, which would publish
-// values the binder refuses.
-func TestDeriveRefusesARangePastItsType(t *testing.T) {
-	if err := httpwire.CheckHeaders(reflect.TypeFor[tinyHeaders](), ""); err == nil || !strings.Contains(err.Error(), "Range") {
+// A Range its Go type cannot hold would publish values the binder refuses.
+func TestCheckHeadersRefusesARangePastItsType(t *testing.T) {
+	if err := httpwire.CheckHeaders(reflect.TypeFor[tinyHeaders]()); err == nil || !strings.Contains(err.Error(), "Range") {
 		t.Errorf("CheckHeaders = %v, want the Range past int8 refused", err)
 	}
 }

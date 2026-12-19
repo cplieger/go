@@ -175,8 +175,8 @@ func tableMembers(doc map[string]any, t *httpwire.Table) error {
 	if doc["x-concepts"], err = tableConcepts(t); err != nil {
 		return err
 	}
-	if t.ClientHeader != "" {
-		doc["x-client-floor"] = t.ClientHeader
+	if t.ClientVersion {
+		doc["x-client-floor"] = httpwire.HeaderClientVersion
 	}
 	if topics := tableTopics(t); len(topics) > 0 {
 		doc["x-topics"] = topics

@@ -648,9 +648,9 @@ func TestTableRefusals(t *testing.T) {
 // one header parameter per field, by its canonical name (the fixture's
 // lower-case fixture-trace tag is written Fixture-Trace), required unless
 // the field is a pointer, omitempty or omitzero, with the schema of the
-// value the binder parses. A name the transport sets, in a row's Headers or
-// as the ClientHeader, a field naming no header, and a name that spells no
-// TS argument or one another argument takes are refused.
+// value the binder parses. A name the transport sets in a row's Headers, a
+// field naming no header, and a name that spells no TS argument or one
+// another argument takes are refused.
 func TestRowHeaders(t *testing.T) {
 	audit := withRowsNamed("notes.audit")
 	t.Run("parameters", func(t *testing.T) {
@@ -682,13 +682,10 @@ func TestRowHeaders(t *testing.T) {
 	}
 	var cases []refusal
 	for _, name := range []string{"Accept", "Content-Type", "If-None-Match", "Idempotency-Key", "Wire-Version", "Account-Expect", "Authorization", "Proxy-Authorization", "Cookie"} {
-		cases = append(cases,
-			refusal{name: "row header " + name, want: name, edit: headers(`header:"` + strings.ToLower(name) + `"`)},
-			refusal{name: "ClientHeader " + name, want: "ClientHeader", edit: func(tbl *httpwire.Table) { tbl.ClientHeader = name }})
+		cases = append(cases, refusal{name: "row header " + name, want: name, edit: headers(`header:"` + strings.ToLower(name) + `"`)})
 	}
 	cases = append(cases,
 		refusal{name: "Accept as a transport header", want: `"Accept" names a header the transport sets`, edit: headers(`header:"Accept"`)},
-		refusal{name: "ClientHeader Accept as a transport header", want: `ClientHeader "Accept" is a header the transport sets`, edit: func(tbl *httpwire.Table) { tbl.ClientHeader = "Accept" }},
 		refusal{name: "no header tag", want: "Headers field V names no header", edit: headers(`json:"v"`)},
 		refusal{name: "no TS argument", want: `Headers field "2fa" spells no TS argument`, edit: headers(`header:"2fa"`)},
 		refusal{name: "an argument twice", want: "argument id from both Params and Headers", edit: headers(`header:"Id"`)},

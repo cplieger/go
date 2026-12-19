@@ -96,7 +96,7 @@ func TestDeriveRefusesOverlapThroughEscapes(t *testing.T) {
 	}
 }
 
-// The binder reads the client header, Account-Expect and Wire-Version
+// The binder reads Client-Version, Account-Expect and Wire-Version
 // in any ASCII case, so a map key a middleware set in lower case is held to
 // the same rules as the wire's; a key folding to one only outside ASCII
 // names no field, as net/http reads none, and is not read.
@@ -106,10 +106,10 @@ func TestPolicyHeadersMatchInAnyCase(t *testing.T) {
 		header                         []string
 		code                           errcode.Code // "" for no refusal
 	}{
-		"a client header below the floor": {http.MethodGet, "/api/jobs", "", "fixture-version", "0", nil, "upgrade_required"},
-		"another account expected":        {http.MethodGet, "/api/jobs", "", "account-expect", `"NISyzff3B19vcZpParKaUw"`, []string{hNoExp, "1"}, "account_mismatch"},
-		"another wire version":            {http.MethodPut, "/api/settings", `{"name":"x"}`, "wire-version", otherVersion, []string{"If-Match", fixtureIfMatch}, "wire_mismatch"},
-		"a Wire-Version lookalike key":    {http.MethodPut, "/api/settings", `{"name":"x"}`, "Wire-Verſion", otherVersion, []string{"If-Match", fixtureIfMatch}, ""},
+		"a client version below the floor": {http.MethodGet, "/api/jobs", "", "client-version", "0", nil, "upgrade_required"},
+		"another account expected":         {http.MethodGet, "/api/jobs", "", "account-expect", `"NISyzff3B19vcZpParKaUw"`, []string{hNoExp, "1"}, "account_mismatch"},
+		"another wire version":             {http.MethodPut, "/api/settings", `{"name":"x"}`, "wire-version", otherVersion, []string{"If-Match", fixtureIfMatch}, "wire_mismatch"},
+		"a Wire-Version lookalike key":     {http.MethodPut, "/api/settings", `{"name":"x"}`, "Wire-Verſion", otherVersion, []string{"If-Match", fixtureIfMatch}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newDrive(t)
@@ -130,7 +130,7 @@ func TestNewRefusesAPublicSetsCredentialRowWithNoGuard(t *testing.T) {
 	delete(c.opts, "guard")
 	delete(c.opts, "floor")
 	c.tb.Endpoints = []httpwire.Endpoint{*row(c.tb, "auth.sso")}
-	c.tb.ClientHeader = ""
+	c.tb.ClientVersion = false
 	c.tb.Schemes = nil
 	c.binds = map[string]httpwire.Binding{"auth.sso": c.binds["auth.sso"]}
 	c.opts["schema"] = httpwire.WithSchema(publicDoc(t))

@@ -425,7 +425,7 @@ func TestAdmitIsCalledOncePerRequestReachingIt(t *testing.T) {
 		}, 1},
 		"below the client floor": {func() *http.Request {
 			r := gatedRequest(http.MethodGet, "/api/jobs", nil)
-			r.Header.Set("Fixture-Version", "0")
+			r.Header.Set("Client-Version", "0")
 			return r
 		}, 0},
 		"an ungated write": {func() *http.Request {
@@ -825,7 +825,7 @@ func TestASealedHandleFollowsTheCredential(t *testing.T) {
 
 // Wire-Passive is the wire's own header: the binder neither reads nor strips
 // it, so the Guard reads it as sent, and the request is answered as one
-// without it. A header scheme or a ClientHeader naming it is refused.
+// without it. A header scheme naming it is refused.
 func TestWirePassiveReachesTheGuardAsSent(t *testing.T) {
 	var seen atomic.Pointer[[]string]
 	g := funcGuard{admit: func(r *http.Request, _ string, _ httpwire.Access, _ bool) httpwire.Admission {
@@ -857,6 +857,5 @@ func TestWirePassiveReachesTheGuardAsSent(t *testing.T) {
 			tb.Schemes = append(tb.Schemes, httpwire.Scheme{Name: "agent", Kind: httpwire.SchemeAPIKeyHeader, Param: "wire-passive"})
 			row(tb, "job.get").Access.Schemes = append(row(tb, "job.get").Access.Schemes, "agent")
 		}, []string{`scheme "agent"`, `Param "Wire-Passive" is a header httpwire or the platform owns`}},
-		"the ClientHeader": {func(tb *httpwire.Table) { tb.ClientHeader = httpwire.HeaderPassive }, []string{`ClientHeader "Wire-Passive" names a header httpwire or the platform owns`}},
 	})
 }

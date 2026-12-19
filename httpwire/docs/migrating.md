@@ -2,6 +2,20 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## One Client-Version header
+
+### Source
+
+1. Replace `ClientHeader: "<name>"` in a `Table` with `ClientVersion: true`, and keep `WithClientFloor`.
+2. Have every client the app ships send its version in the `Client-Version` request header (`httpwire.HeaderClientVersion`, `CLIENT_VERSION_HEADER` in `@cplieger/httpwire`) where it sent the table's own name, such as grelot v2's `Grelot-Version`. A response header the server sets under that old name, such as its own version, is another header and stays as it is.
+3. Drop the second argument of each `CheckHeaders` and `HeaderFields` call.
+4. Rename a row `Headers` field or a header scheme's `Param` named `Client-Version`, and the client that sends it: `Derive` refuses either, as it refuses `Wire-Version`, whether or not the table's `ClientVersion` is set.
+
+### Wire
+
+1. The floor reads only `Client-Version`. A client that still sends the old request header sends no version to the new floor, so `ClientFloor.Required` decides whether it gets `upgrade_required` or its request goes on.
+2. `x-client-floor` and each row's header parameter name `Client-Version`. Regenerate the document, the reference and the clients: Wire-Version moves.
+
 ## Upstream carries no message
 
 ### Source

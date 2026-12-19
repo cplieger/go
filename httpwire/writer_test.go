@@ -120,7 +120,7 @@ func TestTheHintFollowsThePrincipal(t *testing.T) {
 		"a replay":               {start.method, start.path, start.body, start.header, driveHint},
 		"a public redirect":      {http.MethodGet, "/api/sso", "", nil, "-"},
 		"the guard's refusal":    {http.MethodGet, "/api/jobs", "", []string{hGuard, "auth_required"}, ""},
-		"the floor's refusal":    {http.MethodGet, "/api/jobs", "", []string{"Fixture-Version", "0"}, "-"},
+		"the floor's refusal":    {http.MethodGet, "/api/jobs", "", []string{"Client-Version", "0"}, "-"},
 		"the router's not_found": {http.MethodGet, "/api/nope", "", nil, "-"},
 		"the router's 405":       {http.MethodDelete, "/api/jobs", "", nil, "-"},
 		"the hold's refusal":     {http.MethodGet, "/api/events/wait", "", []string{hHold, "held_limit"}, driveHint},

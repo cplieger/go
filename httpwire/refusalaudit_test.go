@@ -583,7 +583,7 @@ func TestAGuardlessAPIRefusesA401(t *testing.T) {
 	delete(c.opts, "floor")
 	c.tb.Catalog = fixtureCatalog(t, map[errcode.Code]httpwire.Spec{codeSignedOut: {Status: http.StatusUnauthorized, Remediation: "Sign in again."}})
 	c.tb.Endpoints = []httpwire.Endpoint{*row(c.tb, "auth.sso")}
-	c.tb.ClientHeader = ""
+	c.tb.ClientVersion = false
 	c.tb.Schemes = nil
 	catalog := c.tb.Catalog
 	c.binds = map[string]httpwire.Binding{"auth.sso": httpwire.BindProducer("auth.sso", func(w http.ResponseWriter, r *http.Request) error {
