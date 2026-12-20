@@ -180,6 +180,20 @@ func httpwireProject(t *testing.T, r *testRegistry, files map[string]string) str
 	return dir
 }
 
+// linkFastCheck links the installed fast-check into dir's node_modules, so
+// the generated arbitraries are type-checked and run against the package
+// itself.
+func linkFastCheck(t *testing.T, dir string) {
+	t.Helper()
+	modules := filepath.Join(dir, "node_modules")
+	if err := os.MkdirAll(modules, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(packages(t), "fast-check"), filepath.Join(modules, "fast-check")); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // runHTTPWireTS type-checks r's files beside files (main.ts among them)
 // against the installed packages and runs main.ts under node, returning its
 // output.

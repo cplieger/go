@@ -3,8 +3,6 @@
 package wiregen_test
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -71,9 +69,9 @@ for (const body of ['{}', '{"x":1}', '[]']) {
 	}
 }
 
-// The arbitraries of named maps type-check under the strict harness: a
-// registry whose maps reference nothing names no tie parameter, and recursive
-// maps tie to themselves.
+// The arbitraries of named maps type-check against fast-check under the
+// strict harness: a registry whose maps reference nothing names no tie
+// parameter, and recursive maps tie to themselves.
 func TestMapType_ArbitrariesTypeCheck(t *testing.T) {
 	plain := newTestRegistry(wiregen.WithArbitraries(true))
 	plain.Types = []wiregen.Type{wiregen.TypeRef[maps.Settings](), wiregen.TypeRef[maps.Lists](), wiregen.TypeRef[maps.Ranked]()}
@@ -85,18 +83,7 @@ func TestMapType_ArbitrariesTypeCheck(t *testing.T) {
 	for name, r := range map[string]*testRegistry{"no references": plain, "recursive": recursive} {
 		t.Run(name, func(t *testing.T) {
 			dir := tsProject(t, r, map[string]string{})
-			stub := filepath.Join(dir, "node_modules", "fast-check")
-			if err := os.MkdirAll(stub, 0o755); err != nil {
-				t.Fatal(err)
-			}
-			for file, body := range map[string]string{
-				"package.json": `{"name": "fast-check", "type": "module", "types": "index.d.ts"}`,
-				"index.d.ts":   fastCheckStub,
-			} {
-				if err := os.WriteFile(filepath.Join(stub, file), []byte(body), 0o644); err != nil {
-					t.Fatal(err)
-				}
-			}
+			linkFastCheck(t, dir)
 			if out, err := tsc(t, dir, "-p", "tsconfig.json", "--noEmit"); err != nil {
 				t.Fatalf("tsc: %v\n%s", err, out)
 			}

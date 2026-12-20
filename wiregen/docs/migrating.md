@@ -2,6 +2,18 @@
 
 Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state. An additive release lists what it lets you do. To see the steps between two pins, run `git diff wiregen/v3.0.0-dev.<old>..wiregen/v3.0.0-dev.<new> -- wiregen/docs/migrating.md`.
 
+## The arbitraries draw each type's declared form
+
+### Source
+
+1. `Generate` refuses a type with no finite value in a form it is written in ([What Generate refuses](type-mapping.md#what-generate-refuses)), which it generated before. Break the cycle in the form it names: lower a `Count`'s least items to zero, or let that form leave a field of the cycle out or send it as `null`.
+
+### Client
+
+1. Install fast-check 4 or 5 beside `arbitraries.gen.ts`, which imports `import * as fc from "fast-check"`; it imported fast-check's default export, which fast-check 5 lacks.
+2. `arb<Type>` of a type only a request carries draws its request form ([Property-test arbitraries](arbitraries.md#the-module)). It drew the answer form, which the strict tsconfig refused where an answer value does not fit the request type, such as a pointer member the answer may send as `null`. A `time.Time` draws RFC 3339 text, where it drew any string, and the capped draw of a list whose `Count` needs items holds that many, where it held none. A property test that sends drawn request values to the server needs no filter for these.
+3. Regenerate the client.
+
 ## A request byte slice's element reads and writes alike
 
 ### Source
