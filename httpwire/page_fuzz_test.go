@@ -6,9 +6,10 @@ import (
 )
 
 // FuzzCursor_onlyASealedCursorOpens: whatever text a client sends as the
-// cursor, only the one the API sealed opens; every other answers
-// cursor_invalid and runs no handler. Each fuzz process draws its own key,
-// so a seed sealed in another process is one more text that must not open.
+// cursor, only the one the API sealed opens and the empty one reads the first
+// page; every other answers cursor_invalid, from the handler's OpenCursor, or
+// before the handler for one over 1,416 bytes. Each fuzz process draws its own key, so a seed
+// sealed in another process is one more text that must not open.
 func FuzzCursor_onlyASealedCursorOpens(f *testing.F) {
 	s := newPageStore(f, 10)
 	s.api = s.build(f)
@@ -30,8 +31,12 @@ func FuzzCursor_onlyASealedCursorOpens(f *testing.F) {
 				t.Fatalf("a cursor the API sealed answered %d %q", rec.Code, rec.Body.String())
 			}
 		default:
-			if env := envelopeOf(t, rec); rec.Code != http.StatusBadRequest || env.Code != "cursor_invalid" || s.ran() != n {
-				t.Fatalf("cursor %q answered %d %q", cursor, rec.Code, env.Code)
+			runs := 1
+			if len(cursor) > 1416 {
+				runs = 0
+			}
+			if env := envelopeOf(t, rec); rec.Code != http.StatusBadRequest || env.Code != "cursor_invalid" || s.ran() != n+runs {
+				t.Fatalf("cursor %q answered %d %q after %d runs, want cursor_invalid after %d", cursor, rec.Code, env.Code, s.ran()-n, runs)
 			}
 		}
 	})

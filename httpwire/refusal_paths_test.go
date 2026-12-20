@@ -134,7 +134,10 @@ func newDriveWith(t *testing.T, edit func(tb *httpwire.Table)) *driveFixture {
 	f.catalog = c.tb.Catalog
 	archivePublic := row(c.tb, "archive.export").Access.Class == httpwire.Public
 	big := strings.Repeat("x", 2<<10)
-	c.binds["jobs.list"] = httpwire.Bind("jobs.list", func(ctx context.Context, _ httpwire.Call[noP, jobsQuery, noB, noH]) (httpwire.List[job], error) {
+	c.binds["jobs.list"] = httpwire.Bind("jobs.list", func(ctx context.Context, call httpwire.Call[noP, jobsQuery, noB, noH]) (httpwire.List[job], error) {
+		if _, _, err := call.OpenCursor(nil); err != nil {
+			return httpwire.List[job]{}, err
+		}
 		return httpwire.List[job]{}, f.handlerError(answerOf(ctx))
 	})
 	c.binds["job.get"] = httpwire.Bind("job.get", func(ctx context.Context, _ httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
@@ -266,7 +269,7 @@ var notDriven = map[string]map[errcode.Code]string{
 		"internal_error": "a Public Redirect row's handler writes its own answer and no credential is read; the code is every row's",
 	},
 	"jobs.list": {
-		"sealing_key_unavailable": "a List read answers it only under a keyless sealer, which the drive's API does not use; TestAKeylessSealerAnswersSealingKeyUnavailable draws it",
+		"sealing_key_unavailable": "a List read answers it only when its sealer holds no key, which the drive's API's always holds; TestAKeylessSealerAnswersSealingKeyUnavailable and TestAKeyLostBeforeOpenCursorAnswersSealingKeyUnavailable draw it",
 	},
 }
 

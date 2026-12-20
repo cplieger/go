@@ -388,8 +388,9 @@ func TestUnionListRowCarriesItsCursorCodes(t *testing.T) {
 	}
 }
 
-// Only the List check before entry answers sealing_key_unavailable, so
-// every List row's union holds it, a Public one included, and no other row's.
+// Only a List row answers sealing_key_unavailable, from its check before
+// entry or its handler's OpenCursor when the key is lost meanwhile, so every
+// List row's union holds it, a Public one included, and no other row's.
 func TestUnionHoldsSealingKeyUnavailableOnListRowsOnly(t *testing.T) {
 	for name, tc := range map[string]struct {
 		row  string

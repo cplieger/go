@@ -196,7 +196,7 @@ func KeepAnswer(ctx context.Context, resp any, err error) (ans KeptAnswer, kept 
 	b := newAnswerBuffer(context.WithoutCancel(ctx), kr)
 	r := kr.r.WithContext(ctx)
 	if err != nil {
-		kr.a.writeError(b, r, kr.ep, err)
+		kr.a.writeError(b, r, kr.ep, err, cursorEnd{})
 	} else {
 		rep := reply{body: resp}
 		if s, isAnswer := resp.(statusAnswer); isAnswer {

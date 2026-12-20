@@ -493,15 +493,23 @@ func answerOverCap(aw *wireWriter) bool {
 func (a *API) runJSON(aw *wireWriter, r *http.Request, b *Binding, d *decoded) {
 	ep := aw.ep
 	run := func(w http.ResponseWriter, r *http.Request) {
-		rep, err := b.run(r.Context(), d)
+		var end cursorEnd
+		rep, err := func() (reply, error) {
+			defer func() { end = d.list.close() }()
+			return b.run(r.Context(), d)
+		}()
 		if answerOverCap(aw) {
 			return
 		}
-		if err != nil {
-			a.writeError(w, r, ep, err)
-			return
+		switch {
+		case err != nil:
+			a.writeError(w, r, ep, err, end)
+		case d.list != nil && d.list.sent != "" && !end.opened:
+			a.log().ErrorContext(r.Context(), "httpwire: a List row's handler answered without opening the cursor its request sent", "row", ep.Name)
+			a.table.Catalog.WriteError(w, r, &Error{Code: CodeInternalError})
+		default:
+			a.writeAnswer(w, r, ep, d, rep)
 		}
-		a.writeAnswer(w, r, ep, d, rep)
 	}
 	if ep.Keyed {
 		a.keyed(aw, r, ep, d, run)
@@ -610,7 +618,7 @@ func (a *API) wireBody(r *http.Request, ep *Endpoint, d *decoded) ([]byte, *Erro
 
 // typed reads d's parts into the row's types, refusing what they or the
 // row's schema do not hold: the path, the query, the headers, the body,
-// then the cursor. On a Keyed row it runs after the lookup, so a body a
+// then a List row's sealer key and cursor length (openPage). On a Keyed row it runs after the lookup, so a body a
 // later release refuses still replays its record.
 func (a *API) typed(r *http.Request, ep *Endpoint, d *decoded) *Error {
 	if ep.Params != nil {
