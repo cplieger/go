@@ -50,7 +50,7 @@ api, err := httpwire.New(table, []httpwire.Binding{httpwire.Bind("items.get", ge
 	httpwire.WithSchema(openapiJSON))
 ```
 
-`ExampleNew` in `example_test.go` runs this with its document, and `go test` keeps it true. The document is the one [wiregen](https://github.com/cplieger/go/tree/main/wiregen) writes from the same table, committed beside it. A row that is not `Public` also needs `WithGuard`, a two-method `Guard` (`Admit` and `Codes`) whose `Admit` returns an `Admission` the binder writes, and `WithCursorOwner`, and `New` names each missing option. Pass `WithSealer(keyFile.Sealer())`, a [go/sealed](https://github.com/cplieger/go/tree/main/sealed) v2 key file's sealer, so list cursors outlive a restart; httpwire seals under its own key derived from it, so the key file's `WithLongestTTL` needs no entry for httpwire; until its key loads, a list read answers `sealing_key_unavailable` (503) and the client retries.
+`ExampleNew` in `example_test.go` runs this with its document, and `go test` keeps it true. The document is the one [wiregen](https://github.com/cplieger/go/tree/main/wiregen) writes from the same table, committed beside it. A row that is not `Public` also needs `WithGuard`, a two-method `Guard` (`Admit` and `Codes`) whose `Admit` returns an `Admission` the binder writes, and `WithCursorOwner`, and `New` names each missing option. Pass `WithSealer(keyFile.Sealer())`, a [go/sealed](https://github.com/cplieger/go/tree/main/sealed) v2 key file's sealer, so list cursors outlive a restart; httpwire seals under its own key derived from it, so the key file's `WithLongestTTL` needs no entry for httpwire; [Pages](docs/concepts/paging.md) says what a list read answers until its key loads.
 
 ## API
 

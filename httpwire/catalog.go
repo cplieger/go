@@ -246,9 +246,7 @@ var serverPreLookup = map[errcode.Code]bool{
 // app's state and the caller's retry eligibility unchanged; it is set on
 // its own, a PreLookup code's too. Detail, when set, is the struct type an
 // Error answering the code may carry as its Detail. RetryAfter is the
-// code's default wait, which every 429 has and a NoEffect 503 may have: an
-// answer carries the Error's own positive wait, else this one, as
-// Retry-After and retry_after_ms.
+// code's default wait (docs/binder.md "Answers and errors").
 type Spec struct {
 	Detail      reflect.Type
 	Remediation string
@@ -446,13 +444,11 @@ func checkLine(what, s string) error {
 const msgLateRefusal = "httpwire: a handler wrote a refusal into an answer it is not the whole of"
 
 // WriteError answers e as the error envelope at its code's status, taking
-// w's header over and setting the fields docs/binder.md "Answers and
-// errors" lists, with no trailer; an e that breaks the wire rules answers
-// a failure, logged. r may be nil. Inside an API, pass the API's writer or
-// one that unwraps to it, else the row's request as r. That section also
-// holds which codes a handler may answer after it ran and how the writer
-// judges a refusal written through a wrapper, and "Refusals the guard did
-// not decide" which the RefusalAuditor is handed.
+// w's header over, with no trailer, by the writer's rules (docs/binder.md
+// "Answers and errors"). r may be nil. Inside an API, pass the API's writer
+// or one that unwraps to it, else the row's request as r: e is resolved
+// against that request's issued refusals, so for a refusal the binder
+// issued the writer works from the binder's copy.
 func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 	e, _, _ = markFor(w, r).resolve(e)
 	var refused errcode.Code

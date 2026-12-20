@@ -95,17 +95,35 @@ func derive(t *Table, guardCodes func(Access) []errcode.Code) (*Table, []error) 
 	return d, distinct(c.errs)
 }
 
-// distinct is errs without a refusal whose text an earlier one already
-// holds: two checks, two fields or two walks that find one problem in one
-// place report it once.
+// distinct is errs with each text once, in the order texts first appear:
+// two checks, two fields or two walks that find one problem in one place
+// report it once, and every error behind that line stays reachable by
+// errors.Is and errors.As.
 func distinct(errs []error) []error {
-	seen := map[string]bool{}
-	return slices.DeleteFunc(errs, func(err error) bool {
-		dup := seen[err.Error()]
-		seen[err.Error()] = true
-		return dup
-	})
+	at := map[string]int{}
+	var out []error
+	for _, err := range errs {
+		i, seen := at[err.Error()]
+		if !seen {
+			at[err.Error()] = len(out)
+			out = append(out, err)
+			continue
+		}
+		g, ok := out[i].(*sameTextError)
+		if !ok {
+			g = &sameTextError{errs: []error{out[i]}}
+			out[i] = g
+		}
+		g.errs = append(g.errs, err)
+	}
+	return out
 }
+
+// sameTextError is one diagnostic line several errors gave.
+type sameTextError struct{ errs []error }
+
+func (e *sameTextError) Error() string   { return e.errs[0].Error() }
+func (e *sameTextError) Unwrap() []error { return e.errs }
 
 // Union is a row's error union, deduplicated in a fixed order: the row's own
 // codes and its owners', the codes its features bring, the guard's codes for
@@ -640,8 +658,7 @@ func (c *tableChecker) refusalCodes(ep *Endpoint, at string) {
 		return []string{fmt.Sprintf("type %s answers Refusal %q, which is neither a field code nor in the row's union", t, code)}
 	}
 	// The Request walk keeps a visited set of its own, since a text part's
-	// type is checked without its JSON members; a type both reach is
-	// reported once (distinct).
+	// type is checked without its JSON members.
 	for _, part := range []reflect.Type{ep.Params, ep.Query} {
 		if part == nil || part == noneType {
 			continue

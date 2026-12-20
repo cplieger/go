@@ -22,8 +22,9 @@ const (
 )
 
 // MaxEnvelopeBytes is the most bytes an error body takes, the TypeScript
-// MAX_ENVELOPE_BYTES: WriteError cuts an envelope's fields to fit it, and
-// DecodeEnvelope refuses a longer body before parsing it.
+// MAX_ENVELOPE_BYTES: the writer fits each envelope to it (docs/binder.md
+// "Answers and errors"), and DecodeEnvelope refuses a longer body before
+// parsing it.
 const MaxEnvelopeBytes = 64 << 10
 
 // Envelope is the decoded error body every listener of an app answers.

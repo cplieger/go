@@ -1410,6 +1410,35 @@ func unlistedNamed(t *testing.T, err, secret error) {
 	}
 }
 
+func TestOneDiagnosticLineKeepsEveryCause(t *testing.T) {
+	first, second := errors.New("first"), errors.New("second")
+	twoOwners := func(tb *httpwire.Table) {
+		a, b := jobOwner(), jobOwner()
+		a.Codes = append(a.Codes, httpwire.OwnerCode{Err: first, Code: "job_missing"})
+		b.Codes = append(b.Codes, httpwire.OwnerCode{Err: second, Code: "job_missing"})
+		row(tb, "job.get").Owners = []*httpwire.Owner{a, b}
+	}
+	want := fmt.Sprintf(`httpwire: owner "jobs": Codes[2] maps an error of type %T, which is not one of its Sentinels`, first)
+	check := func(t *testing.T, err error) {
+		t.Helper()
+		if err == nil || err.Error() != want || !errors.Is(err, first) || !errors.Is(err, second) {
+			t.Errorf("error %v (errors.Is first %t, second %t), want exactly %q with both errors behind it", err, errors.Is(err, first), errors.Is(err, second), want)
+		}
+	}
+	t.Run("Derive", func(t *testing.T) {
+		tb := fixtureTable(t)
+		twoOwners(tb)
+		_, err := httpwire.Derive(described(tb), guardCodes)
+		check(t, err)
+	})
+	t.Run("New", func(t *testing.T) {
+		c := newCase(t)
+		twoOwners(c.tb)
+		_, err := c.build()
+		check(t, err)
+	})
+}
+
 func TestUnionOfARawRead(t *testing.T) {
 	tb := fixtureTable(t)
 	addRow(httpwire.Endpoint{Name: "files.get", Method: http.MethodGet, Path: "/file", Kind: httpwire.Raw, ContentTypes: []string{"text/csv"}})(tb)

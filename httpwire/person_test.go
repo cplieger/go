@@ -27,7 +27,10 @@ var personName64 = strings.Repeat("p", 64)
 // refused on a PersonOnly row with person_required, and any other as a
 // session carrying the header in its own value, for Person: a fresh
 // session and the socket are persons, a stale session needs a step-up.
-type personGuard struct{ fixtureGuard }
+type personGuard struct {
+	fixtureGuard
+	inner **httpwire.Error // when set, receives the refusal a delegating Person got
+}
 
 func (personGuard) Admit(r *http.Request, _ string, a httpwire.Access, _ bool) httpwire.Admission {
 	p := r.Header.Get("Principal")
@@ -40,7 +43,7 @@ func (personGuard) Admit(r *http.Request, _ string, a httpwire.Access, _ bool) h
 	return httpwire.Admitted(r.Context(), httpwire.SessionPrincipal("s:x", hintA, p), "session")
 }
 
-func (personGuard) Person(ctx context.Context, action string) error {
+func (g personGuard) Person(ctx context.Context, action string) error {
 	switch p, _ := httpwire.PrincipalOf(ctx).Ext().(string); p {
 	case "fresh session", "socket":
 		return nil
@@ -72,6 +75,7 @@ func (personGuard) Person(ctx context.Context, action string) error {
 		}
 		err := httpwire.RequirePerson(ctx, "person_setting")
 		if e, ok := errors.AsType[*httpwire.Error](err); ok && e != nil {
+			g.keep(e)
 			e.Code, e.Message = "job_running", "edited"
 		}
 		return err
@@ -81,9 +85,19 @@ func (personGuard) Person(ctx context.Context, action string) error {
 		if action != "secret_retarget" {
 			return &httpwire.Error{Code: "person_required", Message: "a person must do this"}
 		}
-		return httpwire.RequirePerson(ctx, "person_setting")
+		err := httpwire.RequirePerson(ctx, "person_setting")
+		if e, ok := errors.AsType[*httpwire.Error](err); ok {
+			g.keep(e)
+		}
+		return err
 	}
 	return errors.New("the guard could not read the principal")
+}
+
+func (g personGuard) keep(e *httpwire.Error) {
+	if g.inner != nil {
+		*g.inner = e
+	}
 }
 
 // personTable holds a Raw row and a JSON row whose handlers decide a
@@ -356,15 +370,16 @@ func TestEveryRefusalARequestIssuedAnswersAsIssued(t *testing.T) {
 // Each internal_error RequirePerson answers in a request answers as it
 // issued it, as its refusals do.
 func TestRequirePersonsInternalErrorAnswersAsIssued(t *testing.T) {
-	for name, tc := range map[string]struct{ principal, action string }{
-		"an action the row lacks":              {"fresh session", "admin_account"},
-		"a guard error":                        {"nobody", "secret_retarget"},
-		"a guard error with a typed nil first": {"typed nil", "secret_retarget"},
-		"a guard code off the union":           {"stray code", "secret_retarget"},
-		"a guard code only the binder answers": {"binder code", "secret_retarget"},
+	for name, tc := range map[string]struct{ principal, action, log string }{
+		"an action the row lacks":              {"fresh session", "admin_account", "does not list in PersonActions"},
+		"a guard error":                        {"nobody", "secret_retarget", "with no non-nil first *Error"},
+		"a guard error with a typed nil first": {"typed nil", "secret_retarget", "with no non-nil first *Error"},
+		"a guard code off the union":           {"stray code", "secret_retarget", "outside its row's union"},
+		"a guard code only the binder answers": {"binder code", "secret_retarget", "only the binder answers"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			pc := newPersonCase(t, httpwire.WithLogger(slog.New(&logSink{})))
+			sink := &logSink{}
+			pc := newPersonCase(t, httpwire.WithLogger(slog.New(sink)))
 			pc.action = tc.action
 			pc.rewrite = func(err error) error {
 				e, ok := errors.AsType[*httpwire.Error](err)
@@ -379,13 +394,11 @@ func TestRequirePersonsInternalErrorAnswersAsIssued(t *testing.T) {
 			if env := envelopeOf(t, rec); rec.Code != http.StatusInternalServerError || env.Code != "internal_error" {
 				t.Errorf("answered %d %s, want 500 internal_error as RequirePerson issued it", rec.Code, rec.Body)
 			}
+			wantLogged(t, sink, tc.log)
 		})
 	}
 }
 
-// A Person answer that is a refusal the binder issued for the request is
-// sent as that refusal, whatever the guard set on it, with the reason of
-// the action it was issued for.
 func TestAPersonAnswerTheBinderIssuedIsSentAsIssued(t *testing.T) {
 	for name, tc := range map[string]struct {
 		principal       string
@@ -398,11 +411,18 @@ func TestAPersonAnswerTheBinderIssuedIsSentAsIssued(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			sink := &logSink{}
-			pc := newPersonCase(t, httpwire.WithLogger(slog.New(sink)))
+			var inner *httpwire.Error
+			pc := newPersonCase(t, httpwire.WithLogger(slog.New(sink)), httpwire.WithGuard(personGuard{inner: &inner}))
 			pc.action = "secret_retarget"
 			rec := answer(pc.api, request(http.MethodPost, "/api/settings/change", "", "Principal", tc.principal))
 			if env := envelopeOf(t, rec); rec.Code != tc.status || env.Code != tc.code || env.Reason != tc.reason || env.Message != tc.message {
 				t.Errorf("answered %d %s, want %d %s reason %q message %q", rec.Code, rec.Body, tc.status, tc.code, tc.reason, tc.message)
+			}
+			if len(pc.got) != 1 {
+				t.Fatalf("RequirePerson ran %d times, want once", len(pc.got))
+			}
+			if e, ok := errors.AsType[*httpwire.Error](pc.got[0]); !ok || e == inner || e.Code != tc.code || e.Reason != tc.reason || e.Message != tc.message {
+				t.Errorf("RequirePerson handed %#v, want a copy of its own with %s reason %q message %q, not the guard's %p", pc.got[0], tc.code, tc.reason, tc.message, inner)
 			}
 			if sink.has("ERROR") {
 				t.Errorf("logged %q, want no ERROR line", sink.all())
@@ -411,8 +431,6 @@ func TestAPersonAnswerTheBinderIssuedIsSentAsIssued(t *testing.T) {
 	}
 }
 
-// A PersonOnly row's Person refusal, written before the row's decode, may
-// hold a field whose code is in the row's union.
 func TestAPersonOnlyRefusalTakesTheRowsFieldCodes(t *testing.T) {
 	pc := newPersonCase(t, httpwire.WithLogger(slog.New(&logSink{})))
 	rec := answer(pc.api, request(http.MethodPost, "/api/keys/rotate", "", "Principal", "field stale"))
@@ -431,11 +449,6 @@ type HeldRefusal struct{ Refusal error }
 
 func (*HeldRefusal) Error() string { return "the person check refused" }
 
-// An owner's Answer returning RequirePerson's refusal is judged by the
-// answer the binder issued: with the entry's code it answers the binder's
-// copy, whatever the Answer set on it, its Code included, and with another
-// code it answers internal_error, logged, though the Answer recoded it to
-// the entry's.
 func TestAnOwnersAnswerOfAnIssuedRefusalIsJudgedAsIssued(t *testing.T) {
 	const code = "auth_recent_auth_required"
 	for name, tc := range map[string]struct {
@@ -446,9 +459,9 @@ func TestAnOwnersAnswerOfAnIssuedRefusalIsJudgedAsIssued(t *testing.T) {
 		message   string
 		log       bool
 	}{
-		"an issued code of the entry":           {"stale session", code, http.StatusForbidden, code, "sign in again", false},
-		"an issued code of the entry, recoded":  {"stale session", "job_running", http.StatusForbidden, code, "sign in again", false},
-		"an issued code another than the entry": {"key", code, http.StatusInternalServerError, "internal_error", "", true},
+		"an issued code of the entry (a control)": {"stale session", code, http.StatusForbidden, code, "sign in again", false},
+		"an issued code of the entry, recoded":    {"stale session", "job_running", http.StatusForbidden, code, "sign in again", false},
+		"an issued code another than the entry":   {"key", code, http.StatusInternalServerError, "internal_error", "", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			owner := typedOwner([]httpwire.OwnerCode{{Type: reflect.TypeFor[*HeldRefusal](), Code: code, Answer: func(err error, _ time.Time) *httpwire.Error {
@@ -549,7 +562,70 @@ func btoi(b bool) int {
 	return 0
 }
 
-// wantLogged checks sink holds an ERROR line holding want, or none for "".
+// innerAdmitGuard is personGuard reading, in Admit, the principal and a
+// person decision of the request's context.
+type innerAdmitGuard struct {
+	personGuard
+	principal *httpwire.Principal
+	decided   *error
+}
+
+func (g innerAdmitGuard) Admit(r *http.Request, row string, a httpwire.Access, holds bool) httpwire.Admission {
+	*g.principal = httpwire.PrincipalOf(r.Context())
+	*g.decided = httpwire.RequirePerson(r.Context(), "secret_retarget")
+	return g.personGuard.Admit(r, row, a, holds)
+}
+
+func TestANestedAPIStartsWithoutTheOuterScope(t *testing.T) {
+	var principal httpwire.Principal
+	var ran any
+	var decided error
+	inner := newPersonCase(t, httpwire.WithGuard(innerAdmitGuard{principal: &principal, decided: &decided}))
+	inner.with = func(ctx context.Context) error {
+		ran = httpwire.PrincipalOf(ctx).Ext()
+		return nil
+	}
+	outer := newPersonCase(t)
+	outer.with = func(ctx context.Context) error {
+		r := request(http.MethodPost, "/api/settings/change", "", "Principal", "socket")
+		if rec := answer(inner.api, r.WithContext(ctx)); rec.Code != http.StatusNoContent {
+			t.Errorf("the inner API answered %d %s, want 204", rec.Code, rec.Body)
+		}
+		return nil
+	}
+	if rec := answer(outer.api, request(http.MethodPost, "/api/settings/change", "", "Principal", "fresh session")); rec.Code != http.StatusNoContent {
+		t.Fatalf("the outer API answered %d %s, want 204", rec.Code, rec.Body)
+	}
+	if e, ok := errors.AsType[*httpwire.Error](decided); principal != (httpwire.Principal{}) || !ok || e.Code != httpwire.CodeInternalError {
+		t.Errorf("the inner Admit read the principal %v and RequirePerson %v, want none and internal_error", principal, decided)
+	}
+	if ran != "socket" {
+		t.Errorf("the inner row ran as %v, want its own socket principal", ran)
+	}
+}
+
+func TestANestedAPIStartsOutsideTheOuterKeyedRun(t *testing.T) {
+	var outer, inner bool
+	nested := newPersonCase(t)
+	nested.with = func(ctx context.Context) error {
+		_, inner = httpwire.Idempotency(ctx)
+		return nil
+	}
+	kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
+	kf.quick = func(ctx context.Context, _ httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
+		_, outer = httpwire.Idempotency(ctx)
+		r := request(http.MethodPost, "/api/settings/change", "", "Principal", "socket")
+		if rec := answer(nested.api, r.WithContext(ctx)); rec.Code != http.StatusNoContent {
+			t.Errorf("the inner API answered %d %s, want 204", rec.Code, rec.Body)
+		}
+		return jobAnswer{ID: "j"}, nil
+	}
+	answer(kf.api, kf.request(http.MethodPost, "/api/jobs/quick", `{"kind":"a","size":1}`, testKey("nested")))
+	if !outer || inner {
+		t.Errorf("Idempotency answered ok %t in the Keyed handler and %t in the API it dispatched to, want true and false", outer, inner)
+	}
+}
+
 func wantLogged(t *testing.T, sink *logSink, want string) {
 	t.Helper()
 	if want == "" && sink.has("ERROR") || want != "" && !sink.has("ERROR", want) {

@@ -40,13 +40,9 @@ type OwnerCode struct {
 	Err  error
 	Type reflect.Type
 	// Answer, when set, builds the answer from the matched error and the
-	// time of the answer; its Code must be the entry's, and for a refusal
-	// the binder issued, such as RequirePerson's, the code the binder
-	// issued must be, and the row then sends the binder's copy. Nil
-	// answers the code with the
-	// sentinel's own text as its message for an Err entry, and with no
-	// message but the fields of an errcode.FieldErrors the matched value is
-	// or wraps for a Type entry.
+	// time of the answer; docs/binder.md "Answers and errors" says how its
+	// code is checked, what reaches the writer and what a nil Answer
+	// answers.
 	Answer func(err error, now time.Time) *Error
 	Code   errcode.Code
 }
@@ -61,10 +57,8 @@ type Error struct {
 	Code     errcode.Code
 	Message  string
 	// Detail is nil or Code's typed detail, a value of exactly the type
-	// Code's Spec.Detail names. It is written with every string, member
-	// names included, cleaned to one line of at most 512 bytes; one over 100
-	// members per object or items per array, depth 8 (the detail is 1) or
-	// 4 KiB as RFC 8785 encodes it answers a failure, logged (WriteError).
+	// Code's Spec.Detail names, held to the writer's rules (docs/binder.md
+	// "Answers and errors").
 	Detail any
 	// Reason is optional machine detail: the code grammar, at most 64 bytes.
 	Reason string
@@ -72,15 +66,10 @@ type Error struct {
 	// it for one row.
 	remediation string
 	// Fields names the refused parts of the request, each a fact the writer
-	// holds to errcode's rules and words itself: a field errcode.Field.Valid
-	// refuses, or whose code is neither one of FieldCodes nor a code of the
-	// row's union, answers a failure, logged (WriteError). At most 100 are
-	// written.
+	// checks and words itself (docs/binder.md "Answers and errors").
 	Fields []errcode.Field
-	// RetryAfter is the wait before a retry, written as Retry-After and
-	// retry_after_ms; with none, or a negative one, which is logged, the
-	// answer carries its code's default wait (Spec.RetryAfter). An
-	// internal_error answer carries no wait and never reads it.
+	// RetryAfter is the wait before a retry; docs/binder.md "Answers and
+	// errors" says when the writer sends it and what stands in for it.
 	RetryAfter time.Duration
 }
 

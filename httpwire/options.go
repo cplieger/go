@@ -68,19 +68,15 @@ func WithKeyRate(l KeyLimiter) Option {
 }
 
 // WithHold sets the hold a Held row runs under, called once for each request
-// that reaches it, after admission, Account-Expect and the key rate, with a
-// bodiless copy of the request. Its refusal must leave the app's state and
-// the caller's retry eligibility unchanged, and is never a 401, which needs
-// Admit's challenge. The refusal's code, for one RequirePerson issued the
-// code the binder issued, is checked first: when the row's union holds it,
-// the catalog flags it PreLookup and NoEffect and it is held_limit or not
-// one of httpwire's own codes, the refusal is written, for an issued one
-// the binder's copy, through the writer's checks (docs/binder.md "Answers
-// and errors"); any other answers internal_not_run, logged. When it
-// returns no refusal, the
-// binder calls a non-nil release once, when it finishes the request.
-// docs/binder.md "The order on every row" places the hold in the chain.
-// httpwire counts no held requests. New requires it for a Held row.
+// that reaches it, after admission, Account-Expect and the key rate and
+// before the wire version check, with a bodiless copy of the request. A
+// refusal must leave the app's state and the caller's retry eligibility
+// unchanged: one whose code (for a refusal the binder issued, the issued
+// one) is in the row's union, PreLookup, NoEffect, no 401, and held_limit or
+// none of httpwire's own codes goes to the writer, the binder's copy for
+// an issued one; any other answers internal_not_run, logged. With no
+// refusal, the binder calls a non-nil release once, when it finishes the
+// request. New requires it for a Held row.
 func WithHold(fn func(r *http.Request) (release func(), refusal *Error)) Option {
 	return func(o *options) { o.hold = fn }
 }

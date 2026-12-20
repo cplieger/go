@@ -116,9 +116,9 @@ func rowWriter(w http.ResponseWriter) *wireWriter {
 	return ww
 }
 
-// route ties w to ep's request r as the row's decode starts, after its
-// admission, hold and wire check. The row starts from a header with no
-// mark, which replace restores: a mark on it is no refusal of the row's.
+// route ties w to ep's request r (ServeHTTP says when). The row starts
+// from a header with no mark, which replace restores: a mark on it is no
+// refusal of the row's.
 func (w *wireWriter) route(a *API, r *http.Request, ep *Endpoint) {
 	w.a, w.r, w.ep = a, r, ep
 	w.mark.routed(r, ep)

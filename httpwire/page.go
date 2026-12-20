@@ -218,9 +218,7 @@ func Open(ctx context.Context, purpose, value string) ([]byte, error) {
 // outlive a restart but not a key rotation; s's WithLongestTTL needs no
 // entry for them. Without it, New derives from sealed.NewEphemeral. A
 // Sealer holding no key, such as a nil KeyFile's or one not yet created, is
-// taken too: until it holds one, a List row's request that reaches the key
-// check answers sealing_key_unavailable before its handler runs, as after
-// its close (docs/binder.md "The order on every row" places the check).
+// taken too: docs/concepts/paging.md says what a List row then answers.
 func WithSealer(s *sealed.Sealer) Option {
 	return func(o *options) { o.sealer, o.sealerSet = s, true }
 }
@@ -287,14 +285,13 @@ func (l *listCursor) seal(dir direction, pos []byte) (string, error) {
 // request, in the read that supplies the page and before it answers: any
 // later call answers an error, whatever the first answered. A nonempty
 // sent cursor sealed under another bind, or that does not open for the
-// request (Cursor), answers an *Error with cursor_invalid, and one met after the
-// Sealer lost its key since the binder's check an *Error with
-// sealing_key_unavailable. The handler returns it, wrapped or not, and while
-// it is the first *Error errors.AsType finds in the handler's error the
-// row's writer answers the binder's copy of it in its place, whatever the
-// handler changed in it (docs/binder.md "Answers and errors"). A handler
-// that answers a success without an OpenCursor that opened the nonempty
-// cursor its request sent answers internal_error. On a row that is not a
+// request (Cursor), answers an *Error with cursor_invalid, and one met after
+// the Sealer lost its key since the binder's check (docs/concepts/paging.md)
+// an *Error with sealing_key_unavailable. The handler returns it as
+// docs/binder.md "Answers and errors" says for a refusal the binder
+// issued. When a handler answers a success without an OpenCursor that
+// opened the nonempty cursor its request sent, the binder answers
+// internal_error. On a row that is not a
 // List row, and once the handler returned, it answers an error, mapped as
 // any error the handler returns.
 func (c Call[P, Q, B, H]) OpenCursor(bind []byte) (pos []byte, backward bool, err error) {

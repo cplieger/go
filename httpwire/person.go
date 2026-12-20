@@ -10,27 +10,19 @@ import (
 )
 
 // RequirePerson answers nil when the request ctx belongs to may take
-// action, one its row lists in PersonActions: a session the Guard's
-// PersonGuard passes for it. Else it answers the *Error to return:
-// person_required, the action its Reason, for any principal but a
-// session, or the guard's step-up refusal. An unlisted action, a guard
-// error with no non-nil first *Error, and a guard refusal off the row's
-// union or with a code only the binder answers other than internal_error
-// are an internal_error refusal, logged. A handler calls it before the
-// effect it guards, with its request's ctx or one derived from it, and the
-// binder issues the refusal: a JSON handler that returns an error whose
-// first *Error (errors.AsType) is that refusal, or a Raw one that passes
-// that very pointer to Catalog.WriteError, has the row write the copy the
-// binder took now in its place (docs/binder.md "Answers and errors"); its
-// Detail is the guard's own value, so read it, never change it. A ctx
-// outside a request the binder serves answers an internal_error refusal,
-// logged, and a ctx that reaches no row's mark, as the RefusalAuditor's
-// does not, answers its refusal as it decides it: neither is issued. A
-// PersonOnly row's actions need no call.
+// action, one its row lists in PersonActions, else the *Error to return,
+// by the rules of docs/binder.md "Person-only actions". It decides from
+// the row's scope in ctx and issues its refusal on the request's mark
+// there, as a row's handler's ctx holds both: without the scope, as in
+// Admit, it answers internal_error, logged; without the mark, as in the
+// RefusalAuditor's ctx, its refusal is not issued. A handler calls it before the
+// effect it guards, and returns or writes the refusal it issued as
+// docs/binder.md "Answers and errors" says. A PersonOnly row's actions
+// need no call.
 func RequirePerson(ctx context.Context, action string) error {
 	s := scopeOf(ctx)
 	if s == nil {
-		slog.Default().ErrorContext(ctx, "httpwire: RequirePerson called outside a request the binder serves", "action_bytes", len(action))
+		slog.Default().ErrorContext(ctx, "httpwire: RequirePerson called with a context that holds no row's scope", "action_bytes", len(action))
 		return &Error{Code: CodeInternalError}
 	}
 	if e, _ := s.person(ctx, action); e != nil {
@@ -73,9 +65,8 @@ func (s *scope) decide(ctx context.Context, action string) (e *Error, refused er
 	}
 	e, ok := errors.AsType[*Error](err)
 	if answer, issued, decided := markIn(ctx).resolve(e); issued {
-		// A Person that returns a refusal the binder issued, such as one
-		// RequirePerson answered for another action, answers it as issued:
-		// a copy of the binder's, which person issues again for its caller.
+		// A fresh copy, which person issues again: the caller may edit it,
+		// and the saved answer keeps its provenance.
 		return errorCopy(answer), answer.Code, decided
 	}
 	switch {

@@ -42,11 +42,8 @@ type ShapeGuard interface {
 // lists an action; the binder asks it before a PersonOnly row's handler.
 type PersonGuard interface {
 	// Person answers nil when the session in ctx may take action now, else
-	// an *Error whose code is in the row's union and not one only the
-	// binder answers, such as a step-up refusal from Codes, and PreLookup
-	// on a PersonOnly row, which decides it before the handler. A 401 is
-	// Admit's alone: the writer refuses one Person returns. RequirePerson
-	// answers internal_error for any other error.
+	// the refusal, such as a step-up refusal from Codes; docs/binder.md
+	// "Person-only actions" says which answers the binder takes.
 	Person(ctx context.Context, action string) error
 }
 

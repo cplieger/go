@@ -605,8 +605,6 @@ func TestAWalkReportsAProblemOnce(t *testing.T) {
 	}
 }
 
-// A map key's rule problem is its own line beside the row, named on the
-// key's type without the map, whichever map reaches the key.
 func TestAMapKeysRuleIsNamedOnTheKey(t *testing.T) {
 	for name, tc := range map[string]struct {
 		row, line string
@@ -632,8 +630,8 @@ func TestAMapKeysRuleIsNamedOnTheKey(t *testing.T) {
 				t.Fatal("Derive accepted the table")
 			}
 			want := `httpwire: row "` + tc.row + `": ` + tc.line
-			if !slices.Contains(strings.Split(err.Error(), "\n"), want) {
-				t.Errorf("Derive = %v, want the line %q", err, want)
+			if got := linesHolding(err, tc.line); len(got) != 1 || got[0] != want {
+				t.Errorf("Derive = %v, want one line holding the rule, %q", err, want)
 			}
 			if tc.also != "" && !strings.Contains(err.Error(), tc.also) {
 				t.Errorf("Derive = %v, want a line holding %q", err, tc.also)
@@ -642,17 +640,14 @@ func TestAMapKeysRuleIsNamedOnTheKey(t *testing.T) {
 	}
 }
 
-// Derive reports each refusal once, whatever checks find it: three fields
-// of one query name or header, a stray List in the primary answer and a
-// success of the same type, and an undeclared Refusal code a query field
-// and a request member share.
 func TestDeriveReportsEachRefusalOnce(t *testing.T) {
 	stray := reflect.TypeFor[struct {
 		L httpwire.List[job] `json:"l"`
 	}]()
 	for name, tc := range map[string]struct {
-		mutate func(*httpwire.Table)
-		want   string
+		mutate   func(*httpwire.Table)
+		want     string // the line after "httpwire: ", or its start beside fragment
+		fragment string
 	}{
 		// Built with StructOf, since vet refuses a repeated json tag in a
 		// struct literal.
@@ -660,30 +655,36 @@ func TestDeriveReportsEachRefusalOnce(t *testing.T) {
 			{Name: "A", Type: reflect.TypeFor[string](), Tag: `json:"q,omitempty"`},
 			{Name: "B", Type: reflect.TypeFor[string](), Tag: `json:"q,omitempty"`},
 			{Name: "C", Type: reflect.TypeFor[string](), Tag: `json:"q,omitempty"`},
-		})), `row "job.get": Query field "q" is declared twice`},
+		})), `row "job.get": Query field "q" is declared twice`, ""},
 		"three headers of one name": {headers(reflect.TypeFor[struct {
 			A string `header:"X-Mode"`
 			B string `header:"X-Mode"`
 			C string `header:"X-Mode"`
-		}]()), `row "jobs.list": Headers field "X-Mode" is declared twice`},
+		}]()), `row "jobs.list": Headers field "X-Mode" is declared twice`, ""},
 		"a stray List in the answer and a success": {edit("job.get", func(ep *httpwire.Endpoint) {
 			ep.Response, ep.Successes = stray, []httpwire.Success{{Status: http.StatusAccepted, Response: stray}}
-		}), "carries a List its page rules do not read"},
-		"a Refusal code a query field and a request member share": {edit("jobs.start", func(ep *httpwire.Endpoint) {
+		}), `row "job.get": answer type `, "carries a List its page rules do not read"},
+		"a Refusal code a query field and a request member share (a control)": {edit("jobs.start", func(ep *httpwire.Endpoint) {
 			ep.Query = reflect.TypeFor[struct {
 				C codeRefusal `json:"c"`
 			}]()
 			ep.Request = reflect.TypeFor[struct {
 				C codeRefusal `json:"c"`
 			}]()
-		}), `row "jobs.start": type httpwire_test.codeRefusal answers Refusal "some_code", which is neither a field code nor in the row's union`},
+		}), `row "jobs.start": type httpwire_test.codeRefusal answers Refusal "some_code", which is neither a field code nor in the row's union`, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tb := fixtureTable(t)
 			tc.mutate(tb)
 			_, err := httpwire.Derive(described(tb), guardCodes)
-			if err == nil || strings.Count(err.Error(), tc.want) != 1 {
-				t.Errorf("Derive = %v, want %q once", err, tc.want)
+			want := "httpwire: " + tc.want
+			key := tc.want
+			if tc.fragment != "" {
+				key = tc.fragment
+			}
+			got := linesHolding(err, key)
+			if len(got) != 1 || tc.fragment == "" && got[0] != want || !strings.HasPrefix(got[0], want) {
+				t.Errorf("Derive = %v, want one line %q", err, want)
 			}
 		})
 	}
@@ -692,8 +693,8 @@ func TestDeriveReportsEachRefusalOnce(t *testing.T) {
 		B string `header:"X-Mode"`
 		C string `header:"X-Mode"`
 	}]())
-	if want := `Headers field "X-Mode" is declared twice`; err == nil || strings.Count(err.Error(), want) != 1 {
-		t.Errorf("CheckHeaders = %v, want %q once", err, want)
+	if want := `Headers field "X-Mode" is declared twice`; !slices.Equal(linesHolding(err, want), []string{want}) {
+		t.Errorf("CheckHeaders = %v, want the line %q once", err, want)
 	}
 	// Two fields naming one header httpwire owns, or one Fetch forbids, are
 	// two places to fix.
@@ -702,12 +703,19 @@ func TestDeriveReportsEachRefusalOnce(t *testing.T) {
 			{Name: "A", Type: reflect.TypeFor[string](), Tag: reflect.StructTag(`header:"` + header + `"`)},
 			{Name: "B", Type: reflect.TypeFor[string](), Tag: reflect.StructTag(`header:"` + header + `"`)},
 		}))
-		for _, field := range []string{"A", "B"} {
-			if want := `Headers field "` + header + `" names a header ` + rule + ` (Go field ` + field + `)`; err == nil || !slices.Contains(strings.Split(err.Error(), "\n"), want) {
-				t.Errorf("CheckHeaders = %v, want the line %q", err, want)
-			}
+		stem := `Headers field "` + header + `" names a header `
+		want := []string{stem + rule + ` (Go field A)`, stem + rule + ` (Go field B)`}
+		if got := linesHolding(err, stem); !slices.Equal(got, want) {
+			t.Errorf("CheckHeaders = %v, want exactly the lines %q", err, want)
 		}
 	}
+}
+
+func linesHolding(err error, fragment string) []string {
+	if err == nil {
+		return nil
+	}
+	return slices.DeleteFunc(strings.Split(err.Error(), "\n"), func(l string) bool { return !strings.Contains(l, fragment) })
 }
 
 func TestAPartTypeIsCheckedOnceAsAPartAndOnceAsAField(t *testing.T) {

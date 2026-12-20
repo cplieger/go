@@ -2,15 +2,28 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## Diagnostics keep every cause, and a nested API starts with no row scope
+
+### Source
+
+1. A `Derive`, `New` or `CheckHeaders` diagnostic line that several errors gave kept only the first of them in the error's tree, so `errors.Is` missed the others. Every error behind a line now stays in the tree: `errors.Is` finds each, and `errors.As` the first that matches its target ([Building the API](binder.md#building-the-api)). Update any test that expects such a match to fail.
+2. An API that a row's handler dispatches to inherited that row's scope until its own admission, so its guard's `Admit` read the outer principal through `PrincipalOf`, and `RequirePerson` there decided for the outer row. It now starts with no row scope and outside any outer `Keyed` run. In its `Admit`, `PrincipalOf` answers the zero `Principal` and `RequirePerson` answers `internal_error`, logged ([`RequirePerson`](https://pkg.go.dev/github.com/cplieger/go/httpwire#RequirePerson)). In its handlers, `Idempotency` answers false and `KeepAnswer` answers `kept` false, unless the inner row is `Keyed` itself. Its row's handler runs as its own principal, as before.
+3. `RequirePerson` with a context that holds no row's scope logged `RequirePerson called outside a request the binder serves`. It now logs `RequirePerson called with a context that holds no row's scope`.
+4. The error envelope, paging and transport pages a document carries changed. Regenerate the API document, its reference and its clients together: the regenerated document has a new `Wire-Version` ([the wire version](concepts/wire-version.md)), so a client's write under the old one answers `wire_mismatch` once it reaches the version check, and `New` refuses a reference rendered from another document. An app that keeps its committed document keeps its version.
+
 ## A refusal before the handler takes its row's field codes, and an edited issued refusal is judged as issued
+
+### Source
+
+1. `Derive` and `CheckHeaders` could give one diagnostic more than once, and a reserved-header diagnostic named only the header. They now give each diagnostic text once per call, and a reserved-header diagnostic also names its Go field ([Building the API](binder.md#building-the-api), [Request headers](binder.md#request-headers)).
 
 ### Wire
 
-1. A refusal the guard's `Admit`, a `PersonOnly` row's `PersonGuard.Person` or the app's hold returns, and the writer otherwise sends, may hold a field whose code is in the row's union and not one of errcode's field codes: it is sent with that field, within the writer's field and envelope limits. It answered 500 `internal_not_run`, or `internal_error` for a code the catalog holds without `NoEffect`, logged.
-2. An `OwnerCode.Answer` that returns a refusal the binder issued for the request, such as `RequirePerson`'s, is judged by the code the binder issued. When that code is the entry's, the row sends the binder's copy, even when the `Answer` set another `Code` on it, which answered `internal_error`. When it is another, the row answers `internal_error`, logged, even when the `Answer` set the entry's code on it, which sent the binder's copy under its own code.
-3. A `PersonGuard.Person` that returns a refusal the binder issued for the request, such as one `RequirePerson` answered for another action, is sent as that refusal, its reason included, whatever the guard set on it. It was judged by the guard's edits: recoded off the row's union, or to a code only the binder answers, it answered `internal_error`; edited otherwise it was sent with the edits; and a `person_required` took the action asked last as its reason, edited or not, where it now keeps the action it was issued for.
+1. Take a refusal that the guard's `Admit`, a `PersonOnly` row's `PersonGuard.Person` or the app's hold returns, that would otherwise be sent, and that holds a field whose code is in the row's union and not one of errcode's field codes. It answered 500 `internal_not_run`, or `internal_error` for a code the catalog holds without `NoEffect`, logged. It now goes to the writer with that field, which sends it by its rules ([Answers and errors](binder.md#answers-and-errors)); a hold refusal `WithHold` does not take still answers `internal_not_run`. The log line of any field the writer refuses in a refusal before the handler now names the row, and a hold's 403 sent this way can be handed to the guard's `RefusalAuditor` ([Refusals the guard did not decide](binder.md#refusals-the-guard-did-not-decide)).
+2. An `OwnerCode.Answer` that returned a refusal the binder issued for the request, such as `RequirePerson`'s, was judged by the code the `Answer` set on it, so an edit could send it under another code or answer `internal_error`. It is now judged by the code the binder issued: when that is the entry's, the binder's copy goes to the writer, and when it is another, the row answers `internal_error`, logged, which a `Keyed` run settles as any answer it cannot keep ([Answers and errors](binder.md#answers-and-errors)).
+3. A `PersonGuard.Person` that returned a refusal the binder issued for the request, such as one `RequirePerson` answered for another action, was judged by the guard's edits. Recoded off the row's union or to a code only the binder answers, such as `wire_mismatch`, it answered `internal_error` inside a handler, and before a `PersonOnly` row's handler the writer's failure for the recoded code, `internal_not_run` for `wire_mismatch`. Edited otherwise, it was sent with the edits, subject to the writer's checks, and a `person_required` took the action asked last as its reason. It is now taken by its issued code and reason and by whether the guard made the decision, and the caller gets a fresh copy, which goes to the writer by its rules when the caller returns or writes it ([Person-only actions](binder.md#person-only-actions)).
 
-A client changes nothing, and neither does an app that never edits a refusal the binder issued.
+Keep your app and client code. Update any assertions that expect the earlier answers or diagnostics above.
 
 ## A refusal the binder issued answers as it issued it, and Derive refuses a pointer rule on a part struct
 

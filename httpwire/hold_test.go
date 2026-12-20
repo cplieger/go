@@ -161,12 +161,6 @@ type personAs struct {
 
 func (g personAs) Person(context.Context, string) error { return g.refusal }
 
-// A hold returning RequirePerson's refusal is judged by the code the binder
-// issued, whatever the hold set on it, and one it may answer is written
-// from the binder's copy: app_counting, PreLookup without NoEffect,
-// answers internal_not_run though the hold recoded it held_limit, and
-// app_busy answers as the guard gave it though the hold recoded it
-// app_counting.
 func TestTheHoldJudgesAnIssuedRefusalByItsIssuedCode(t *testing.T) {
 	for name, tc := range map[string]struct {
 		guard   *httpwire.Error
@@ -228,9 +222,6 @@ func (g fieldGuard) Admit(*http.Request, string, httpwire.Access, bool) httpwire
 	return httpwire.Refuse(httpwire.SessionPrincipal("s:x", hintA, nil), g.refusal, "")
 }
 
-// A refusal written before the row's decode, the guard's or the hold's, is
-// judged against its row: a field whose code is in the row's union is sent
-// with the refusal, and one whose code is not answers a failure, logged.
 func TestARefusalBeforeTheDecodeTakesTheRowsFieldCodes(t *testing.T) {
 	ofRow := []errcode.Field{{Path: "name", Code: "job_running"}}
 	offRow := []errcode.Field{{Path: "name", Code: "app_other"}}
