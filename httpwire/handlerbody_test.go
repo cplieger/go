@@ -11,11 +11,6 @@ import (
 	"github.com/cplieger/go/httpwire"
 )
 
-// TestHandlerInvalidBody: a row that lists
-// invalid_body in its own Codes answers it from its handler with field
-// errors, a fixed field code or one of the row's own codes; a row that does
-// not list it answers internal_error, logged, since the code is otherwise
-// the binder's typed-stage refusal.
 func TestHandlerInvalidBody(t *testing.T) {
 	refused := &httpwire.Error{Code: "invalid_body", Fields: []errcode.Field{
 		{Path: "name", Code: errcode.FieldRequired},
@@ -56,11 +51,7 @@ func TestHandlerInvalidBody(t *testing.T) {
 	}
 }
 
-// TestRemediationsHoldForEveryRow: a library code's remediation says nothing that is false for a row answering
-// it. invalid_body and bad_query reach unkeyed and GET rows, so neither names
-// a key; a header refusal carries no field, so
-// bad_header's names none.
-func TestRemediationsHoldForEveryRow(t *testing.T) {
+func TestTheDefaultCatalogsInvalidBodyAndBadHeaderRemediations(t *testing.T) {
 	for code, want := range map[errcode.Code]string{
 		"invalid_body": "Fix the fields the error names, then send the request again.",
 		"bad_header":   "Fix the request headers, then send the request again.",

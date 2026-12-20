@@ -690,8 +690,6 @@ func TestOnlyTheBinderAnswersItsCodes(t *testing.T) {
 	}
 }
 
-// A List GET row's handler answering a cursor_invalid it made answers
-// internal_error: only the refusal OpenCursor answered is the row's.
 func TestAListHandlerNeverAnswersItsOwnCursorInvalid(t *testing.T) {
 	c := newCase(t)
 	c.binds["jobs.list"] = httpwire.Bind("jobs.list", func(context.Context, httpwire.Call[noP, jobsQuery, noB, noH]) (httpwire.List[job], error) {

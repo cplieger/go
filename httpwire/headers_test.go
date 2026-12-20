@@ -608,8 +608,9 @@ func TestNewHoldsHeadersToTheBinding(t *testing.T) {
 func TestCheckHeaders(t *testing.T) {
 	text := reflect.TypeFor[sessionToken]()
 	for name, h := range map[string]reflect.Type{
-		"a struct of every value type": reflect.TypeFor[agentHeaders](),
-		"None":                         reflect.TypeFor[httpwire.None](),
+		"a struct of every value type":        reflect.TypeFor[agentHeaders](),
+		"None":                                reflect.TypeFor[httpwire.None](),
+		"a value-receiver rule on the struct": reflect.TypeFor[valueRuleHeaders](),
 	} {
 		t.Run("accepts "+name, func(t *testing.T) {
 			if err := httpwire.CheckHeaders(h); err != nil {
@@ -633,6 +634,7 @@ func TestCheckHeaders(t *testing.T) {
 		"a list":                             {oneHeader(reflect.TypeFor[heldPaths](), `header:"X-Thing"`), []string{`Headers field "X-Thing" is a list; a header takes one value`}},
 		"a Refusal outside the code grammar": {oneHeader(reflect.TypeFor[badRefusal](), `header:"X-Thing"`), []string{`Refusal "Not-A-Code"`}},
 		"not a struct":                       {reflect.TypeFor[string](), []string{`Headers string is not a struct`}},
+		"a rule on the struct's pointer receiver": {reflect.TypeFor[ruleHeaders](), []string{onPart("ruleHeaders", "Values")}},
 		// https://fetch.spec.whatwg.org/#forbidden-request-header
 		"a name Fetch forbids, in any case": {
 			oneHeader(text, `header:"accept-encoding"`),
@@ -747,6 +749,21 @@ func TestHeaderFields(t *testing.T) {
 	}
 	if _, err := httpwire.HeaderFields(nil); err == nil {
 		t.Error("HeaderFields of a nil type answered no error")
+	}
+	vf, err := httpwire.HeaderFields(reflect.TypeFor[valueRuleHeaders]())
+	twin, terr := httpwire.HeaderFields(reflect.TypeFor[struct {
+		Mode jobState `header:"X-Mode"`
+	}]())
+	if err != nil || terr != nil || len(vf) != 1 || !reflect.DeepEqual(vf, twin) {
+		t.Fatalf("HeaderFields(valueRuleHeaders) = %+v, %v, want its rule-free twin's %+v, %v", vf, err, twin, terr)
+	}
+	if s := vf[0].Schema; vf[0].Name != "X-Mode" || !vf[0].Required || s["type"] != "string" || s["x-max-bytes"] != 16 {
+		t.Errorf("HeaderFields(valueRuleHeaders) = %+v, want X-Mode required, a string of at most 16 bytes", vf[0])
+	}
+	rh := reflect.TypeFor[ruleHeaders]()
+	rcheck := httpwire.CheckHeaders(rh)
+	if _, err := httpwire.HeaderFields(rh); err == nil || rcheck == nil || err.Error() != rcheck.Error() || !strings.Contains(err.Error(), onPart("ruleHeaders", "Values")) {
+		t.Errorf("HeaderFields(ruleHeaders) error = %v, want CheckHeaders's %v naming the part rule", err, rcheck)
 	}
 }
 

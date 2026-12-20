@@ -176,19 +176,21 @@ func TestAnEarlierTagsCursorDoesNotOpen(t *testing.T) {
 	}
 }
 
-// TestAnOpenRunningAtReturnCountsAsNone claims an open, returns from the
-// handler, then settles it: close answers no open, the open answers an
-// error and records no purpose, so a seal stays refused.
 func TestAnOpenRunningAtReturnCountsAsNone(t *testing.T) {
-	l := &listCursor{sealer: sealed.New([32]byte{7}), at: cursorBindings{row: "items.list"}}
+	m := &handlerMark{}
+	l := &listCursor{sealer: sealed.New([32]byte{7}), mark: m, at: cursorBindings{row: "items.list"}}
 	if err := l.claim(); err != nil {
 		t.Fatal(err)
 	}
-	if end := l.close(); end.opened || end.refused != nil {
-		t.Errorf("close answered %+v, want no open and no refusal", end)
+	if l.close() {
+		t.Error("close answered an open")
 	}
-	if _, _, err := l.settle(l.at.purpose(nil), nil, false, nil); !errors.Is(err, errOpenReturned) {
+	refusal := &Error{Code: CodeCursorInvalid}
+	if _, _, err := l.settle(l.at.purpose(nil), nil, false, refusal); !errors.Is(err, errOpenReturned) {
 		t.Errorf("the settled open answered %v, want errOpenReturned", err)
+	}
+	if _, issued, _ := m.resolve(refusal); issued {
+		t.Error("a refusal settled after the return was issued")
 	}
 	if _, err := l.seal(forward, []byte("p")); !errors.Is(err, errSealUnopened) {
 		t.Errorf("a seal after it answered %v, want errSealUnopened", err)

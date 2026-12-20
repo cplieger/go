@@ -612,8 +612,6 @@ func described(tb *httpwire.Table) *httpwire.Table {
 
 var areaName = regexp.MustCompile(`^[a-z](?:[a-z0-9]|_[a-z0-9])*$`)
 
-// TestFixturePagesBothWays follows the fixture's jobs.list forward to its
-// second page and back by that page's prev_cursor to the first.
 func TestFixturePagesBothWays(t *testing.T) {
 	f := newFixture(t, true)
 	type page struct {

@@ -217,19 +217,32 @@ func TestTheAuditorReadsOnlyTheProjectedRequest(t *testing.T) {
 	}
 }
 
-// Only a 403 the guard did not decide reaches the auditor: its own Admit
-// and Person refusals, any other status and a refusal the writer turns
-// into internal_error do not, a 401 written after admission among them;
-// the binder's person_required for a key and a binding's own refusal with
-// the code a Person refusal used earlier do.
 func TestOnlyTheGuardsUndecidedRefusalsReachTheAuditor(t *testing.T) {
 	mixed := httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "read"}
 	requirePerson := func(ctx context.Context) error { return httpwire.RequirePerson(ctx, "accounts_archive") }
+	rewritten := func(rewrite func(*httpwire.Error) error) func(context.Context) error {
+		return func(ctx context.Context) error {
+			e, ok := errors.AsType[*httpwire.Error](requirePerson(ctx))
+			if !ok {
+				return errors.New("Person passed")
+			}
+			return rewrite(e)
+		}
+	}
+	recode := rewritten(func(e *httpwire.Error) error {
+		e.Code, e.Message = codeNotOwned, "recoded by the handler"
+		return e
+	})
+	copied := rewritten(func(e *httpwire.Error) error { return new(*e) })
+	stepUp := func() *httpwire.Error {
+		return &httpwire.Error{Code: "auth_recent_auth_required", Message: "sign in again"}
+	}
 	for name, tc := range map[string]struct {
 		do     func(context.Context) error
 		person *httpwire.Error
 		header []string
 		status int
+		code   errcode.Code
 		want   []refusalCall
 	}{
 		"Admit's 401": {do: notOwned, header: []string{"Refuse", "1"}, status: http.StatusUnauthorized},
@@ -257,6 +270,17 @@ func TestOnlyTheGuardsUndecidedRefusalsReachTheAuditor(t *testing.T) {
 			do: requirePerson, header: []string{"Scheme", "key"}, status: http.StatusForbidden,
 			want: []refusalCall{{row: "archive.export", code: httpwire.CodePersonRequired, kind: httpwire.ShapeKey}},
 		},
+		"Person's refusal its handler recodes": {
+			do: recode, person: stepUp(), status: http.StatusForbidden, code: "auth_recent_auth_required",
+		},
+		"person_required for a key its handler recodes": {
+			do: recode, header: []string{"Scheme", "key"}, status: http.StatusForbidden, code: httpwire.CodePersonRequired,
+			want: []refusalCall{{row: "archive.export", code: httpwire.CodePersonRequired, message: "this action needs a signed-in session", kind: httpwire.ShapeKey}},
+		},
+		"a copy of Person's refusal": {do: copied, person: stepUp(), status: http.StatusInternalServerError},
+		"a copy of person_required for a key": {
+			do: copied, header: []string{"Scheme", "key"}, status: http.StatusInternalServerError,
+		},
 		"a binding's 401, which only the guard answers": {
 			do:     func(context.Context) error { return &httpwire.Error{Code: codeSignedOut, Message: "the session ended"} },
 			status: http.StatusInternalServerError,
@@ -283,8 +307,8 @@ func TestOnlyTheGuardsUndecidedRefusalsReachTheAuditor(t *testing.T) {
 			row(c.tb, "archive.export").Codes = []errcode.Code{codeNotOwned, "job_missing"}
 			c.opts["guard"] = httpwire.WithGuard(auditingGuard{calls: calls, rec: rec, person: tc.person})
 			c.mustBuild(t).ServeHTTP(rec, request(http.MethodPost, "/api/archive/export", "", tc.header...))
-			if rec.Code != tc.status || !slices.EqualFunc(*calls, tc.want, equalCall) {
-				t.Errorf("answered %d %s; Refused saw %+v, want %+v", rec.Code, rec.Body, *calls, tc.want)
+			if rec.Code != tc.status || !slices.EqualFunc(*calls, tc.want, equalCall) || tc.code != "" && envelopeOf(t, rec.ResponseRecorder).Code != tc.code {
+				t.Errorf("answered %d %s; Refused saw %+v, want %d %q and %+v", rec.Code, rec.Body, *calls, tc.status, tc.code, tc.want)
 			}
 		})
 	}

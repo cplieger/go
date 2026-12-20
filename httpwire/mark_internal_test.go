@@ -9,15 +9,13 @@ import (
 	"github.com/cplieger/go/errcode"
 )
 
-// The auditor's copy owns every part it may edit: its Fields, each Range
-// and both bounds, and its Upstream.
-func TestAuditCopyOwnsItsParts(t *testing.T) {
+func TestErrorCopyOwnsItsFieldsRangesAndUpstream(t *testing.T) {
 	lo, hi := int64(1), int64(9)
 	orig := &Error{
 		Code: "fixture_not_owned", Message: "not yours", Upstream: &Upstream{Service: "sonarr", Status: 403},
 		Fields: []errcode.Field{{Path: "size", Code: errcode.FieldRange, Range: &errcode.Range{Min: &lo, Max: &hi, Of: errcode.RangeValue}}},
 	}
-	c := auditCopy(orig)
+	c := errorCopy(orig)
 	*c.Fields[0].Range.Min, *c.Fields[0].Range.Max = 0, 0
 	c.Fields[0].Range.Of = errcode.RangeBytes
 	c.Fields[0].Path = "edited"

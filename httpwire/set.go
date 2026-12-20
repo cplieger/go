@@ -15,12 +15,9 @@ import (
 	"github.com/cplieger/go/httpwire/jsonshape"
 )
 
-// setMarked is a list type whose order and repeats carry no meaning: the
-// binder sorts its members by their wire text and drops repeats before
-// Count and the handler, so a cursor or a query's fingerprint binds the
-// set, and an answer writes it the same way, so it holds the uniqueItems
-// its document publishes. An event's data is its publisher's to write
-// sorted without repeats, since httpwire writes no event.
+// setMarked is a list type whose order and repeats carry no meaning: Count
+// counts its distinct members, and the value a handler gets, or an answer
+// writes, is sorted by wire text with repeats dropped.
 type setMarked interface{ Set() bool }
 
 // isSet reports whether t is a slice type declaring Set true.
@@ -29,9 +26,8 @@ func isSet(t reflect.Type) bool {
 	return ok && t.Kind() == reflect.Slice && s.Set()
 }
 
-// setProblem says why slice t's Set cannot make it a set: answering
-// false, or over members with no wire text of their own. Its form, a list,
-// makes t a slice (boundProblems).
+// setProblem says why t's Set cannot make it a set: answering false, or,
+// for a slice, over members with no wire text of their own.
 func setProblem(t reflect.Type) string {
 	s, ok := methodOf[setMarked](t)
 	switch {
@@ -39,7 +35,7 @@ func setProblem(t reflect.Type) string {
 		return ""
 	case !s.Set():
 		return fmt.Sprintf("type %s has Set answering false; an ordered list declares no Set", t)
-	case !isSetMember(t.Elem()):
+	case t.Kind() == reflect.Slice && !isSetMember(t.Elem()):
 		return fmt.Sprintf("type %s has Set over %s; a set's members are strings, integers or bools, sorted by their wire text", t, t.Elem())
 	}
 	return ""

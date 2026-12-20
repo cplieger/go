@@ -76,19 +76,15 @@ func CheckHeaders(t reflect.Type) error {
 		return errors.New("httpwire: CheckHeaders of a nil type")
 	}
 	var errs []error
-	for _, p := range headerProblems(t, map[reflect.Type]bool{}) {
+	for _, p := range headerProblems(t, map[reflect.Type]bool{}, map[reflect.Type]bool{}) {
 		errs = append(errs, errors.New(p))
 	}
 	return errors.Join(errs...)
 }
 
-// headerProblems is every reason t cannot be a row's Headers: its names,
-// its value types, their Refusals and the rules the text they cross in
-// takes, seen shared with the row's other text parts so a type is named
-// once.
-func headerProblems(t reflect.Type, seen map[reflect.Type]bool) []string {
+func headerProblems(t reflect.Type, parts, seen map[reflect.Type]bool) []string {
 	fields, problems := headerFields(t)
-	return append(problems, textPartProblems(fields, seen)...)
+	return append(problems, textPartProblems(t, fields, parts, seen)...)
 }
 
 // headerFields lists struct t's fields, each named by its header tag in

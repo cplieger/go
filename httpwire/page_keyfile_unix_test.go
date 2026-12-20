@@ -35,10 +35,10 @@ func TestAClosedKeyFileAnswersSealingKeyUnavailable(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Run("a cursor", func(t *testing.T) {
-		n := s.ran()
+		n := s.runs()
 		rec := s.get(withCursor("/api/items", c, "limit", "3"), sessionA)
 		wantKeyless(t, rec)
-		if s.ran() != n {
+		if s.runs() != n {
 			t.Error("the handler ran")
 		}
 		if !sink.has("ERROR", "row=items.list") {
@@ -75,9 +75,6 @@ func keyFileStore(t *testing.T, opts ...httpwire.Option) (*pageStore, *sealed.Ke
 	return newPageStore(t, 10, append([]httpwire.Option{httpwire.WithSealer(kf.Sealer())}, opts...)...), kf
 }
 
-// TestABoundCursorOpensAfterARestart seals a page under a bind, closes the
-// key file, opens it again under a new API, as a restart does, and reads the
-// next page under the same bind.
 func TestABoundCursorOpensAfterARestart(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "keys")
 	if err := os.Mkdir(dir, 0o700); err != nil {
@@ -126,18 +123,11 @@ func TestAKeyLostInsideAListHandlerIsAHandlerFailure(t *testing.T) {
 	if env := envelopeOf(t, rec); rec.Code != http.StatusInternalServerError || env.Code != "internal_error" {
 		t.Errorf("answered %d %q, want 500 internal_error", rec.Code, env.Code)
 	}
-	if s.ran() != 1 {
-		t.Errorf("the handler ran %d times, want once", s.ran())
+	if s.runs() != 1 {
+		t.Errorf("the handler ran %d times, want once", s.runs())
 	}
 }
 
-// TestAKeyLostBeforeOpenCursorAnswersSealingKeyUnavailable closes the key
-// file after the binder's check and before the handler opens the cursor its
-// request sent: OpenCursor answers sealing_key_unavailable, which the
-// handler returns and the row answers with its wait, as the binder set it
-// even when the handler edits that *Error, and no cursor_invalid tells the
-// client to drop its cursor. One the handler makes after a successful open
-// answers internal_error.
 func TestAKeyLostBeforeOpenCursorAnswersSealingKeyUnavailable(t *testing.T) {
 	s, kf := keyFileStore(t)
 	cursor := pageOf(t, s.get("/api/items?limit=3", sessionA)).NextCursor
@@ -158,6 +148,30 @@ func TestAKeyLostBeforeOpenCursorAnswersSealingKeyUnavailable(t *testing.T) {
 	wantKeyless(t, rec)
 	if env := envelopeOf(t, rec); env.Message != "the server's sealing key is not loaded" {
 		t.Errorf("message %q, want the binder's own", env.Message)
+	}
+	for name, rewrite := range map[string]func(*httpwire.Error) error{
+		"a copy of it": func(e *httpwire.Error) error { return new(*e) },
+		"one made":     func(*httpwire.Error) error { return &httpwire.Error{Code: "sealing_key_unavailable"} },
+	} {
+		t.Run(name+" after the refusal", func(t *testing.T) {
+			s, kf := keyFileStore(t)
+			cursor := pageOf(t, s.get("/api/items?limit=3", sessionA)).NextCursor
+			s.answer = func(c listCall) (httpwire.List[entry], error) {
+				if err := kf.Close(); err != nil {
+					t.Error(err)
+				}
+				_, _, err := c.OpenCursor(nil)
+				e, ok := errors.AsType[*httpwire.Error](err)
+				if !ok || e == nil || e.Code != "sealing_key_unavailable" {
+					t.Fatalf("OpenCursor answered %v, want an *Error with sealing_key_unavailable", err)
+				}
+				return httpwire.List[entry]{}, rewrite(e)
+			}
+			rec := s.get(withCursor("/api/items", cursor, "limit", "3"), sessionA)
+			if env := envelopeOf(t, rec); rec.Code != http.StatusInternalServerError || env.Code != "internal_error" {
+				t.Errorf("answered %d %q, want 500 internal_error", rec.Code, env.Code)
+			}
+		})
 	}
 	t.Run("one the handler made after a successful open", func(t *testing.T) {
 		s := newPageStore(t, 10)

@@ -75,7 +75,7 @@ A handler's error answers through the row's union: an `*Error` whose code the un
 
 ## The wire both halves agree on
 
-Every answer the API writes carries `Wire-Version`, the first 16 hex characters of the SHA-256 of the committed document's bytes, and the request's `X-Request-Id`. Refusals are one envelope (`code`, `message`, `remediation`, `request_id`, optional `reason`, `fields`, `retry_after_ms`, `upstream` and `detail`), decoded by the same rules in Go and TypeScript. A List row's page carries `offset`, `total` and cursors sealed by [go/sealed](https://github.com/cplieger/go/tree/main/sealed) under `WithSealer`'s sealer, that open for 24 hours, bound as [Pages](docs/concepts/paging.md) gives. [The wire](docs/wire.md) and its [concepts](docs/concepts) give the headers, the envelope bounds, the page rules and the tag form.
+Every answer the API writes carries `Wire-Version`, the first 16 hex characters of the SHA-256 of the committed document's bytes, and the request's `X-Request-Id`. Refusals are one envelope (`code`, `message`, `remediation`, `request_id`, optional `reason`, `fields`, `retry_after_ms`, `upstream` and `detail`), decoded by the same rules in Go and TypeScript. A List row's page carries `offset`, `total` and cursors sealed by [go/sealed](https://github.com/cplieger/go/tree/main/sealed) under a key derived from `WithSealer`'s sealer, or from an ephemeral one without it, which expire after 24 hours, or sooner at a key rotation or, under the ephemeral sealer, a restart, bound as [Pages](docs/concepts/paging.md) gives. [The wire](docs/wire.md) and its [concepts](docs/concepts) give the headers, the envelope bounds, the page rules and the tag form.
 
 ## Documentation
 

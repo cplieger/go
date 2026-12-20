@@ -493,9 +493,9 @@ func answerOverCap(aw *wireWriter) bool {
 func (a *API) runJSON(aw *wireWriter, r *http.Request, b *Binding, d *decoded) {
 	ep := aw.ep
 	run := func(w http.ResponseWriter, r *http.Request) {
-		var end cursorEnd
+		var opened bool
 		rep, err := func() (reply, error) {
-			defer func() { end = d.list.close() }()
+			defer func() { opened = d.list.close() }()
 			return b.run(r.Context(), d)
 		}()
 		if answerOverCap(aw) {
@@ -503,8 +503,8 @@ func (a *API) runJSON(aw *wireWriter, r *http.Request, b *Binding, d *decoded) {
 		}
 		switch {
 		case err != nil:
-			a.writeError(w, r, ep, err, end)
-		case d.list != nil && d.list.sent != "" && !end.opened:
+			a.writeError(w, r, ep, err)
+		case d.list != nil && d.list.sent != "" && !opened:
 			a.log().ErrorContext(r.Context(), "httpwire: a List row's handler answered without opening the cursor its request sent", "row", ep.Name)
 			a.table.Catalog.WriteError(w, r, &Error{Code: CodeInternalError})
 		default:
@@ -616,10 +616,8 @@ func (a *API) wireBody(r *http.Request, ep *Endpoint, d *decoded) ([]byte, *Erro
 	return b, nil
 }
 
-// typed reads d's parts into the row's types, refusing what they or the
-// row's schema do not hold: the path, the query, the headers, the body,
-// then a List row's sealer key and cursor length (openPage). On a Keyed row it runs after the lookup, so a body a
-// later release refuses still replays its record.
+// typed runs after a Keyed row's lookup, so a matching kept record replays
+// whatever this release's decode would refuse.
 func (a *API) typed(r *http.Request, ep *Endpoint, d *decoded) *Error {
 	if ep.Params != nil {
 		v, ok := decodePath(r, ep)
@@ -679,7 +677,7 @@ func (a *API) hold(ep *Endpoint, next http.Handler) http.Handler {
 				a.log().ErrorContext(r.Context(), "httpwire: the hold refused with a code the row may not answer from it, answered internal_not_run", append([]any{attrRow, ep.Name}, a.table.Catalog.codeAttr(e.Code)...)...)
 				e = &Error{Code: CodeInternalNotRun}
 			}
-			a.table.Catalog.WriteError(w, r, e)
+			a.table.Catalog.writeError(w, r, e, e.Code)
 			return
 		}
 		if release != nil {

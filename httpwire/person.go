@@ -13,10 +13,14 @@ import (
 // action, one its row lists in PersonActions: a session the Guard's
 // PersonGuard passes for it. Else it answers the *Error to return:
 // person_required, the action its Reason, for any principal but a
-// session, or the guard's step-up refusal. An unlisted action, a guard
-// answer off the row's union or only the binder's, or a ctx outside a
-// request the binder serves is internal_error, logged, and the writer
-// answers a guard's 401 as one. A PersonOnly row's actions need no call.
+// session, or the guard's step-up refusal. A JSON handler that returns an
+// error whose first *Error (errors.AsType) is that refusal, or a Raw one
+// that passes that very pointer to Catalog.WriteError, answers the copy the
+// binder took now (docs/binder.md). An unlisted action, a guard answer off
+// the row's union or one only the binder answers other than internal_error,
+// or a ctx outside a request the binder serves is internal_error, logged,
+// and the writer answers a guard's 401 as one. A PersonOnly row's actions
+// need no call.
 func RequirePerson(ctx context.Context, action string) error {
 	s := scopeOf(ctx)
 	if s == nil {
@@ -62,11 +66,13 @@ func (s *scope) person(ctx context.Context, action string) (*Error, errcode.Code
 	case e.Code != CodeInternalError && binderOnly(e.Code):
 		a.log().ErrorContext(ctx, "httpwire: the guard's PersonGuard answered a code only the binder answers", attrRow, ep.Name, attrCode, e.Code)
 		return &Error{Code: CodeInternalError}, e.Code
-	case e.Code == CodePersonRequired:
-		refusal := *e
-		refusal.Reason = action
-		e = &refusal
 	}
-	personRefused(ctx, e, byGuard)
+	// A guard may reuse its *Error: copy it before setting Reason or
+	// issuing it.
+	e = errorCopy(e)
+	if e.Code == CodePersonRequired {
+		e.Reason = action
+	}
+	markIn(ctx).issue(e, byGuard)
 	return e, e.Code
 }
