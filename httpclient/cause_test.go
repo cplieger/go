@@ -280,6 +280,7 @@ func TestTimeoutAsksEachNodeOnce(t *testing.T) {
 	if !ok {
 		t.Fatal("ProxyConnectErrorOf found no proxy failure")
 	}
+	asked = 0
 	err := httpclient.Permanent(httpclient.MarkTransient(&url.Error{Op: "Get", URL: "http://feed.example/", Err: pce}))
 	if got := httpclient.CauseOf(err); got != httpclient.CauseUnknown || asked != 1 {
 		t.Errorf("CauseOf = %v with the leaf asked %d times, want unknown after 1", got, asked)

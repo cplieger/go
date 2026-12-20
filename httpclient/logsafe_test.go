@@ -67,33 +67,33 @@ func TestLogSafeError_KeepsMarksAndJoinBranchesDropsOtherWrappers(t *testing.T) 
 			}
 		}},
 		{"retry step over a foreign error with no cause", newStageError("rewind request body", emptyJoinURL{}), func(t *testing.T, got error) {
-			if got.Error() != "httpclient: rewind request body" || errors.Unwrap(got).Error() != classTransport || !errors.Is(got, emptyJoinURL{}) {
-				t.Errorf("got %q, want the step over the opaque class, matching the cause", got)
+			if got.Error() != "httpclient: rewind request body" || errors.Unwrap(got).Error() != errRequestFailed.Error() || !errors.Is(got, emptyJoinURL{}) {
+				t.Errorf("got %q, want the step over the empty join's placeholder, matching the cause", got)
 			}
 		}},
 		{"a join branch with no cause", errors.Join(sibling, emptyJoinURL{}), func(t *testing.T, got error) {
-			if got.Error() != "transport failure\ntransport failure" {
+			if got.Error() != "transport failure\nrequest failed" {
 				t.Errorf("got %q, want each branch's class", got)
 			}
 		}},
 		{"a join of nil branches", nilBranchesURL{}, func(t *testing.T, got error) {
-			if got.Error() != classTransport {
-				t.Errorf("got %q, want the opaque class", got)
+			if got.Error() != errRequestFailed.Error() {
+				t.Errorf("got %q, want the empty join's placeholder", got)
 			}
 		}},
 		{"a foreign error with no cause", emptyJoinURL{}, func(t *testing.T, got error) {
-			if got.Error() != classTransport {
-				t.Errorf("got %q, want the opaque class", got)
+			if got.Error() != errRequestFailed.Error() {
+				t.Errorf("got %q, want the empty join's placeholder", got)
 			}
 		}},
 		{"Permanent over a foreign error with no cause", Permanent(emptyJoinURL{}), func(t *testing.T, got error) {
-			if got.Error() != classTransport || !IsPermanent(got) {
-				t.Errorf("got %q, want the mark over the opaque class", got)
+			if got.Error() != errRequestFailed.Error() || !IsPermanent(got) {
+				t.Errorf("got %q, want the mark over the empty join's placeholder", got)
 			}
 		}},
 		{"MarkTransient over a foreign error with no cause", MarkTransient(emptyJoinURL{}), func(t *testing.T, got error) {
-			if got.Error() != classTransport || !IsTransient(got) {
-				t.Errorf("got %q, want the mark over the opaque class", got)
+			if got.Error() != errRequestFailed.Error() || !IsTransient(got) {
+				t.Errorf("got %q, want the mark over the empty join's placeholder", got)
 			}
 		}},
 	}

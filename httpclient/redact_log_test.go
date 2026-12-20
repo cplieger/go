@@ -125,8 +125,10 @@ func checkFailureLine(t *testing.T, line logLine, msg string, keys []string, cau
 	}
 }
 
-// A logger that drops the failure lines' level leaves the failed attempt's
-// error unasked: no class is built for a line nobody writes.
+// The failure lines ask the failed attempt's error nothing of their own: each
+// attempt is read by one walk, which the retry verdict, the record and the
+// line share, so a logger that writes the lines asks no more than one that
+// drops them.
 func TestDoAsksNothingOfAnErrorItDoesNotLog(t *testing.T) {
 	t.Parallel()
 	probe := &countingTimeout{}
@@ -139,8 +141,8 @@ func TestDoAsksNothingOfAnErrorItDoesNotLog(t *testing.T) {
 		return struct{}{}, httpclient.MarkTransient(probe)
 	}, httpclient.WithMaxAttempts(2), httpclient.WithBaseDelay(time.Microsecond),
 		httpclient.WithLogger(slog.New(slog.NewJSONHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelDebug}))))
-	if before != 0 || probe.n == 0 {
-		t.Errorf("Timeout asked %d times with the lines dropped and %d with them written, want 0 and more", before, probe.n-before)
+	if written := probe.n - before; before != 2 || written != before {
+		t.Errorf("Timeout asked %d times with the lines dropped and %d with them written, want once per attempt in both", before, written)
 	}
 }
 

@@ -26,7 +26,7 @@ A context deadline spans every attempt and every backoff sleep, because `SleepCt
 
 ### One attempt on the client or transport
 
-net/http reports `Client.Timeout` and `ResponseHeaderTimeout` through its own timeout error. That error claims to match `context.DeadlineExceeded` without carrying it, so both count as per-attempt and are retried, including by the transport's default policy. Return `Permanent(err)` from a `TransportConfig.CheckRetry` if you want one of them to stop the loop instead.
+net/http reports `Client.Timeout` and `ResponseHeaderTimeout` through its own timeout error. Over HTTP/1.1 that error claims to match `context.DeadlineExceeded` without carrying it, and over HTTP/2 the header timeout matches nothing, so both count as per-attempt and are retried, including by the transport's default policy. While the call's context is live, the retry round tripper and `GetBytes` mark that error of one round trip with `AttemptTimeout`, so `IsAttemptTimeout` reports true over both protocols. Return `Permanent(err)` from a `TransportConfig.CheckRetry` if you want one of them to stop the loop instead.
 
 ### Bounds httpclient cannot recognize
 

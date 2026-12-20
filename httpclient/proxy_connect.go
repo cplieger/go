@@ -3,7 +3,6 @@ package httpclient
 import (
 	"context"
 	"errors"
-	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -108,11 +107,7 @@ func ProxyConnectErrorOf(err error) (*ProxyConnectError, bool) {
 	if !ok {
 		return nil, false
 	}
-	reason, ok := proxyReason(op.Op, op.Err, op.Err)
-	if !ok {
-		return nil, false
-	}
-	return &ProxyConnectError{cause: boxValue[error](op), reason: reason}, true
+	return tunnelError(op)
 }
 
 // opProxyConnect and opSocksConnect are the Op of net/http's *net.OpError
@@ -122,21 +117,21 @@ const (
 	opSocksConnect = "socks connect"
 )
 
-// proxyReason names a failed tunnel's reason from a *net.OpError's Op and
-// cause, and reports false for an Op no tunnel uses. raw is the cause as
-// net/http returned it, read only for a SOCKS5 reply's words (socksText).
-func proxyReason(op string, cause, raw error) (ProxyConnectReason, bool) {
+// tunnelReason names a failed tunnel's reason from a *net.OpError's Op and
+// its cause's facts, and reports false for an Op no tunnel uses. words is a
+// SOCKS5 reply's text (socksText).
+func tunnelReason(op string, cause facts, words string) (ProxyConnectReason, bool) {
 	switch op {
 	case opProxyConnect:
 		switch {
-		case isDNSFailure(cause):
+		case cause.found&foundDNS != 0:
 			return ProxyLookupFailed, true
-		case isTLSFailure(cause):
+		case cause.found&foundTLS != 0, cause.has(tlsBits):
 			return ProxyTLSFailed, true
 		}
 		return ProxyDialFailed, true
 	case opSocksConnect:
-		return socksReason(cause, socksText(raw)), true
+		return socksReason(cause, words), true
 	}
 	return 0, false
 }
@@ -163,8 +158,8 @@ var socksReasons = map[string]ProxyConnectReason{
 // CauseOf names is ProxyDialFailed, a known reply text its reason, and
 // anything else ProxyRefused, so a text a Go release changes never reads
 // transient.
-func socksReason(cause error, text string) ProxyConnectReason {
-	if errors.Is(cause, io.EOF) || CauseOf(cause) != CauseUnknown {
+func socksReason(cause facts, text string) ProxyConnectReason {
+	if cause.has(eofBit) || cause.cause() != CauseUnknown {
 		return ProxyDialFailed
 	}
 	if reason, ok := socksReasons[text]; ok {
@@ -175,13 +170,15 @@ func socksReason(cause error, text string) ProxyConnectReason {
 
 // socksText is a SOCKS5 reply's words, which net/http's client writes with
 // errors.New: the one foreign rendering this package reads, and only into a
-// reason. Any other cause has none.
+// reason. Any other cause, a nil one included, has none.
 func socksText(cause error) string {
-	if reflect.TypeOf(cause) == errorStringType {
+	if reflect.TypeOf(cause) == errorStringType && !reflect.ValueOf(cause).IsNil() {
 		return cause.Error()
 	}
 	return ""
 }
+
+var errorStringType = reflect.TypeOf(errors.New(""))
 
 // proxyConnectResponse answers every built transport's OnProxyConnectResponse.
 // net/http opens a tunnel on 200 alone (transport.go, dialConn), so any other
@@ -199,20 +196,37 @@ func proxyConnectResponse(_ context.Context, _ *url.URL, _ *http.Request, resp *
 	return &ProxyConnectError{reason: ProxyRefused}
 }
 
-// withProxyConnectError returns err with a *net.OpError [ProxyConnectErrorOf]
-// types at its top, or directly under a *url.Error, replaced by its
-// *ProxyConnectError, and reports whether it replaced one. A *url.Error is rebuilt, never
-// changed, since err is the caller's.
-func withProxyConnectError(err error) (bool, error) {
+// withProxyConnectError returns err with a tunnel's *net.OpError at its top,
+// or directly under a *url.Error, replaced by its *ProxyConnectError. A
+// *url.Error is rebuilt, never changed, since err is the caller's.
+func withProxyConnectError(err error) error {
 	switch e := err.(type) {
 	case *net.OpError:
-		if pce, ok := ProxyConnectErrorOf(e); ok {
-			return true, pce
+		if pce, ok := tunnelError(e); ok {
+			return pce
 		}
 	case *url.Error:
-		if changed, inner := withProxyConnectError(e.Err); changed {
-			return true, &url.Error{Op: e.Op, URL: e.URL, Err: inner}
+		if e == nil {
+			break
+		}
+		if op, ok := e.Err.(*net.OpError); ok {
+			if pce, ok := tunnelError(op); ok {
+				return &url.Error{Op: e.Op, URL: e.URL, Err: pce}
+			}
 		}
 	}
-	return false, err
+	return err
+}
+
+// tunnelError is op's *ProxyConnectError when op is a tunnel's.
+func tunnelError(op *net.OpError) (*ProxyConnectError, bool) {
+	if op == nil || op.Op != opProxyConnect && op.Op != opSocksConnect {
+		return nil, false
+	}
+	s := walker{left: scanBudget}
+	reason, _ := s.op(op)
+	if !reason.ok {
+		return nil, false
+	}
+	return &ProxyConnectError{cause: boxValue[error](op), reason: reason.v}, true
 }
