@@ -84,7 +84,7 @@ A 5xx code no RFC registers is retried like a 500, as RFC 9110 section 15 asks. 
 | 501, 505, 506, 508, 510, 511, and 600 or more | no | no | no |
 | Other 4xx | no | no | no |
 
-`Do` sees only the error your function returns, and `IsTransient` decides whether it is worth another attempt. When your function returns the error from `CheckStatus`, its `*StatusError` reports itself transient exactly when `IsRetryableStatus` accepts its code, except a 429, which only a rate-limit option retries. A transient error is a network timeout, a connection reset, refused or broken pipe, a server that closed the connection before it answered, an unexpected end of body or a DNS failure. A proxy's 5xx answer to `CONNECT`, a SOCKS5 proxy's reply 01, 03, 04, 05 or 06 for a failure on its side, and an error whose `IsTransient()` method says so are transient too. `IsTransient` never accepts an error marked by `Permanent`, a `*StatusError` for 401, 403 or 429, or an expired or canceled caller context. Nor does it accept a proxy's `CONNECT` answer other than a 5xx, or a SOCKS5 proxy's refused login or refused target. Each of these is read over the whole error, so one in any branch of a join refuses the retry, whichever branch comes first, and an error too large to read whole, more than 128 errors in its tree, is not retried either.
+`Do` sees only the error your function returns, and `IsTransient` decides whether it is worth another attempt. When your function returns the error from `CheckStatus`, its `*StatusError` reports itself transient exactly when `IsRetryableStatus` accepts its code, except a 429, which only a rate-limit option retries. A transient error is a network timeout, a connection reset, refused or broken pipe, a server that closed the connection before it answered, an unexpected end of body or a DNS failure. A proxy's 5xx answer to `CONNECT`, a SOCKS5 proxy's reply 01, 03, 04, 05 or 06 for a failure on its side, and an error whose `IsTransient()` method says so are transient too. `IsTransient` never accepts an error marked by `Permanent`, a `*StatusError` whose code `IsRetryableStatus` rejects or a 429, or an expired or canceled caller context. Nor does it accept a proxy's `CONNECT` answer other than a 5xx, or a SOCKS5 proxy's refused login or refused target. Each of these is read over the whole error, so one in any branch of a join refuses the retry, whichever branch comes first, and an error too large to read whole, more than 128 errors in its tree, is not retried either. A `Transient` verdict stands over the error it wraps, and beside another one in a join a false verdict wins over a true one.
 
 The transport's default policy retries an error `IsTransient` accepts and a status `IsRetryableStatus` accepts. `GetBytes` judges each attempt the same way. Set `TransportConfig.CheckRetry` to retry a different set.
 
@@ -96,7 +96,7 @@ The wait before the next attempt is a random time between half and all of the cu
 
 `GetBytes` and the transport replace that wait with the response's `Retry-After` header when it has one, capped at 60 seconds. The transport honors it on any response it retries.
 
-In `Do`, a transient error that implements `RetryAfterHint` with a positive duration replaces the wait instead; a 429 under a rate-limit option waits as [Rate limits](#rate-limits) describes. httpclient does not cap that value, so the type that returns it must. The doubling delay keeps advancing underneath either override.
+In `Do`, a transient error that implements `RetryAfterHint` with a positive duration replaces the wait instead, the longest one when the error holds several; a 429 under a rate-limit option waits as [Rate limits](#rate-limits) describes. httpclient does not cap that value, so the type that returns it must. The doubling delay keeps advancing underneath either override.
 
 `ParseRetryAfter` reads a header value in seconds or as an HTTP date and caps it at `RetryAfterCap`, 60 seconds. `ParseRetryAfterResponse` reads it from a response and does not cap it. A missing, malformed or past value is zero.
 
@@ -104,7 +104,7 @@ In `Do`, a transient error that implements `RetryAfterHint` with a positive dura
 
 `Do` does not retry a 429 `*StatusError` by default, so a generic operation never re-fires a rate-limited call on its own.
 
-- `WithRateLimitRetry(maxWait)` adds rate limits to the retryable set. Before a rate-limit retry, `Do` waits the error's `Retry-After` when it has one, but never longer than `maxWait`. Without a hint it waits `maxWait`.
+- `WithRateLimitRetry(maxWait)` adds rate limits to the retryable set. Before a rate-limit retry, `Do` waits the error's `Retry-After` when it has one, the longest of its 429s', but never longer than `maxWait`. Without a hint it waits `maxWait`.
 - `WithRateLimitOnly(maxWait)` retries rate limits with the same waits and returns every other error at once, transient ones included. Its final log line reads "httpclient: rate limit retries exhausted". The error of the last attempt is returned even when the context was already canceled.
 
 A `maxWait` of zero or less becomes 60 seconds, so the wait between attempts is never zero.
@@ -112,7 +112,7 @@ A `maxWait` of zero or less becomes 60 seconds, so the wait between attempts is 
 ## Marking errors
 
 - `Permanent(err)` makes `IsTransient` reject `err`, so `Do` and the default transport policy never retry it. It also stops a 429 under either rate-limit option. It is the same idea as cenkalti/backoff. `IsPermanent` tests for it, and `errors.Is` and `errors.As` reach the error it wraps.
-- `MarkTransient(err)` tells `Do` to retry an error the shared rules would not, such as a server fault inside a 200 envelope. It overrides a non-transient verdict already on the error. It cannot override `Permanent`, a `*StatusError` for 401, 403 or 429, a proxy's refusal, or a caller context error. For a rate limit, name a wait budget with `WithRateLimitRetry` instead.
+- `MarkTransient(err)` tells `Do` to retry an error the shared rules would not, such as a server fault inside a 200 envelope. It overrides a non-transient verdict already on the error. It cannot override `Permanent`, a `*StatusError` whose code `IsRetryableStatus` rejects or a 429, a proxy's refusal, or a caller context error. For a rate limit, name a wait budget with `WithRateLimitRetry` instead.
 - `AttemptTimeout(err)` marks a timeout as the end of one attempt, so it is retried. `IsAttemptTimeout` tests for it. [Timeouts and deadlines](timeouts.md) explains when to use it.
 - Your own error type can implement `Transient`, an `error` with `IsTransient() bool`, or `RetryAfterHint`, an `error` with `RetryAfterHint() time.Duration`. Both embed `error`, so `errors.AsType[httpclient.Transient](err)` compiles.
 
@@ -165,8 +165,8 @@ An `Observer` receives one `Attempt` per try and then one `Outcome` per call, fr
 | `Number` | 1 for the first try |
 | `Start`, `Duration` | When the try began, and the time from then to its answer or error. `Do` starts at your function's call. `GetBytes` and the transport start at the send, so `GetBytes`'s `WithHeaders` and the transport's body rewind and `PrepareRetry` do not count, and a try that failed before its send starts when it began. `GetBytes` includes the body read; the transport stops at the response headers |
 | `Err` | The try's error as `LogSafeError` renders it, nil when the try succeeded: your function's error for `Do` (with the `AttemptTimeout` mark when `WithAttemptTimeout`'s bound expired), the request or read error for `GetBytes`, whose `*StatusError` reads `HTTP <code>` with the request's origin behind `RequestOrigin()`, the base round trip's error for the transport. For the transport, a response of any status is a success |
-| `Status` | The HTTP status, 0 when no response arrived. A redirect the client refused still arrived, so it keeps its 3xx. `Do` reads it from your function's error before the redaction, from a `*StatusError` |
-| `RetryAfter` | The response's `Retry-After`, capped at 60 seconds, 0 when none. `Do` reads it from your function's error before the redaction: a `RetryAfterHint`, else the `*StatusError`'s |
+| `Status` | The HTTP status, 0 when no response arrived. A redirect the client refused still arrived, so it keeps its 3xx. `Do` reads it from your function's error before the redaction: of its `*StatusError`s, the one that decides the retry (a status the client would not retry alone, then a 429, then the rest; the lowest code among equals, the longer `Retry-After` for one code) |
+| `RetryAfter` | The response's `Retry-After`, capped at 60 seconds, 0 when none. `Do` reads it from your function's error before the redaction: the longest `RetryAfterHint` when it is positive, else the `Retry-After` of the `*StatusError` `Status` names |
 | `Wait` | The sleep the door starts before the next try (the backoff, a `Retry-After` or a rate-limit wait), 0 when the call ends after this try. A context that ends during the sleep stops the call, so that try keeps its `Wait` with no try after it |
 | `Cause` | `CauseOf(Err)` |
 

@@ -24,7 +24,8 @@ type Attempt struct {
 	Duration time.Duration
 	// RetryAfter is the response's Retry-After, capped at RetryAfterCap, zero
 	// when there is none. Do reads it from the function's error before the
-	// redaction: a RetryAfterHint, else a *StatusError's RetryAfter.
+	// redaction: its longest RetryAfterHint when positive, else the
+	// RetryAfter of the *StatusError Status names.
 	RetryAfter time.Duration
 	// Wait is the sleep the door starts before the next try: the backoff, a
 	// Retry-After or a rate-limit wait. It is zero when the call ends after
@@ -35,7 +36,9 @@ type Attempt struct {
 	// Number is the try's place in the call, 1 for the first.
 	Number int
 	// Status is the HTTP status, zero when no response arrived. Do reads it
-	// from the function's error before the redaction, from a *StatusError.
+	// from the function's error before the redaction: of its *StatusErrors,
+	// the one that decides the retry, a status the client would not retry
+	// alone before a 429 before the rest, the lowest code among equals.
 	Status int
 	// Cause is CauseOf(Err).
 	Cause Cause
@@ -178,9 +181,9 @@ func (o *observation) finishAs(ret, rec error) error {
 	return ret
 }
 
-// errStatus reads the status and Retry-After a Do error carries: a
-// *StatusError's code, and a RetryAfterHint or the *StatusError's
-// Retry-After, capped at RetryAfterCap.
+// errStatus reads the status and Retry-After a Do error carries: the code of
+// the *StatusError that decides its retry, and the longest RetryAfterHint or
+// else that status's Retry-After, capped at RetryAfterCap.
 func errStatus(f facts) (status int, retryAfter time.Duration) {
 	retryAfter = f.hint.v
 	if f.status.ok {

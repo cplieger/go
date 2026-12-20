@@ -392,9 +392,9 @@ func markAttemptTimeout(ctx, attemptCtx context.Context, err error) error {
 
 // classify reports whether an error with the facts f is retryable under the
 // configured mode, and the explicit wait to honor (zero means jittered
-// backoff, as for a non-positive RetryAfterHint). A Permanent mark, a 401 or
-// 403 and a proxy's refusal anywhere refuse before the rate-limit modes read a
-// 429.
+// backoff, as for a non-positive RetryAfterHint). A Permanent mark, a status
+// the client would not retry alone and a proxy's refusal anywhere refuse
+// before the rate-limit modes read a 429, which waits its longest Retry-After.
 func (c *loopConfig) classify(f facts) (retryable bool, explicitWait time.Duration) {
 	if f.found&(foundPermanent|foundRefusal|foundCut) != 0 {
 		return false, 0

@@ -244,9 +244,9 @@ func (*transientError) IsTransient() bool { return true }
 // MarkTransient wraps err so [IsTransient] reports true, overriding a
 // non-transient verdict already on it, for a failure your operation knows
 // self-heals where the status rule cannot see it (a server fault inside a 200
-// envelope). [Permanent], a *[StatusError] for 401, 403 or 429, a caller
-// context error and a proxy's CONNECT refusal still win; for a per-attempt
-// deadline use [AttemptTimeout].
+// envelope). [Permanent], a *[StatusError] whose code [IsRetryableStatus]
+// rejects or a 429, a caller context error and a proxy's CONNECT refusal
+// still win; for a per-attempt deadline use [AttemptTimeout].
 // Returns nil for nil input.
 func MarkTransient(err error) error {
 	if err == nil {
@@ -280,8 +280,8 @@ func (*attemptTimeoutError) IsTransient() bool { return true }
 
 // AttemptTimeout wraps err to declare that the timeout it reports bounded ONE
 // attempt rather than the caller's total budget, so the retry doors retry it:
-// [IsTransient] reports true for it after [Permanent], a *[StatusError] for
-// 401, 403 or 429 and a proxy's refusal, ahead of the caller-context rule,
+// [IsTransient] reports true for it after [Permanent], a *[StatusError] that
+// refuses the retry and a proxy's refusal, ahead of the caller-context rule,
 // and [CauseOf] reads CauseTimeout where no earlier cause names it. Mark only
 // a bound you installed over one attempt; [WithAttemptTimeout] does it for
 // you, and docs/timeouts.md says when. Returns nil for nil input. It is the
@@ -608,14 +608,14 @@ func ContextWithDefaultTimeout(ctx context.Context, def time.Duration) (context.
 
 // --- Transient classification ---
 
-// IsTransient reports whether err is worth another attempt, by one rule list
-// over its whole tree, the first that applies deciding: a [Permanent] mark, a
-// *[StatusError] for 401, 403 or 429, or a proxy's refusal
-// ([ProxyAuthRequired], [ProxyRefused]) anywhere in the tree, never; an
-// [AttemptTimeout] mark, always; the caller's own expired or canceled
-// context, never; a proxy failing on its side ([ProxyUnavailable]), always; a
-// [Transient], its own verdict; else true when [CauseOf] is DNS, refused,
-// reset or timeout. A tree too large to read whole is never retried.
+// IsTransient reports whether err is worth another attempt, by rules read over
+// its whole tree in any join order, the first that applies deciding: never for
+// a [Permanent] mark, a *[StatusError] [IsRetryableStatus] rejects, a 429 or a
+// proxy's refusal anywhere; always for an [AttemptTimeout] mark; never for the
+// caller's ended context; always for a proxy failing on its side; else a
+// [Transient]'s verdict, the outermost on a path, a false one beside winning;
+// else true when [CauseOf] is DNS, refused, reset or timeout. A tree too large
+// to read whole is never retried.
 func IsTransient(err error) bool { return scanOf(err).transient() }
 
 // --- Body helpers ---

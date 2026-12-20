@@ -632,17 +632,16 @@ func TestMarkTransient(t *testing.T) {
 	t.Run("overrides a non-transient verdict on the wrapped error", func(t *testing.T) {
 		t.Parallel()
 		// The mark is the outermost verdict, so the caller's knowledge that
-		// this upstream's 409 self-heals wins over the status rule.
-		plain409 := &StatusError{Code: 409}
-		if IsTransient(plain409) {
-			t.Fatal("setup: IsTransient(HTTP 409) = true, want false")
+		// this failure self-heals wins over the wrapped error's own.
+		if IsTransient(says{}) {
+			t.Fatal("setup: IsTransient(a verdict that says no) = true, want false")
 		}
-		if !IsTransient(MarkTransient(plain409)) {
-			t.Error("IsTransient(MarkTransient(HTTP 409)) = false, want true")
+		if !IsTransient(MarkTransient(says{})) {
+			t.Error("IsTransient(MarkTransient(a verdict that says no)) = false, want true")
 		}
-		var hse *StatusError
-		if !errors.As(MarkTransient(plain409), &hse) || hse.Code != 409 {
-			t.Error("errors.As(*StatusError) through the mark failed, want the wrapped status error")
+		var got says
+		if !errors.As(MarkTransient(says{wait: time.Second}), &got) || got.wait != time.Second {
+			t.Error("errors.As through the mark failed, want the wrapped error")
 		}
 	})
 
@@ -656,6 +655,8 @@ func TestMarkTransient(t *testing.T) {
 			{"401 stays terminal", MarkTransient(&StatusError{Code: http.StatusUnauthorized})},
 			{"403 stays terminal", MarkTransient(&StatusError{Code: http.StatusForbidden})},
 			{"429 stays terminal", MarkTransient(&StatusError{Code: http.StatusTooManyRequests})},
+			{"409 stays terminal", MarkTransient(&StatusError{Code: http.StatusConflict})},
+			{"501 stays terminal", MarkTransient(&StatusError{Code: http.StatusNotImplemented})},
 			{"caller deadline stays terminal", MarkTransient(context.DeadlineExceeded)},
 			{"caller cancellation stays terminal", MarkTransient(context.Canceled)},
 		}
@@ -675,7 +676,7 @@ func TestMarkTransient(t *testing.T) {
 		_, err := Do(t.Context(), func(_ context.Context) (string, error) {
 			calls++
 			if calls == 1 {
-				return "", MarkTransient(&StatusError{Code: 409})
+				return "", MarkTransient(says{})
 			}
 			return "ok", nil
 		}, WithMaxAttempts(3), WithBaseDelay(time.Millisecond), WithLabel("test"))
