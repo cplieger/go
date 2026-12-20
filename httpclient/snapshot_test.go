@@ -112,8 +112,8 @@ func TestAnErrorReadInPartIsNeverRetried(t *testing.T) {
 		"over the bound": errors.Join(resets(128)...),
 		"a cycle":        cyc,
 	} {
-		if IsTransient(err) || IsTransient(LogSafeError(err)) {
-			t.Errorf("%s: IsTransient raw %v, reduced %v, want false", name, IsTransient(err), IsTransient(LogSafeError(err)))
+		if raw, reduced := IsTransient(err), IsTransient(LogSafeError(err)); raw || reduced {
+			t.Errorf("%s: IsTransient raw %v, reduced %v, want false", name, raw, reduced)
 		}
 		if n, _, _ := runDo(func(context.Context) error { return err }, false); n != 1 {
 			t.Errorf("%s: Do ran %d attempts, want 1", name, n)
@@ -159,6 +159,42 @@ func TestARepeatedValueSpendsItsSlotsAtEachPlace(t *testing.T) {
 	}
 }
 
+// opOnly hands out its *net.OpError through As, to that type alone.
+type opOnly struct{ op *net.OpError }
+
+func (*opOnly) Error() string { return canaryText }
+func (o *opOnly) As(target any) bool {
+	p, ok := target.(**net.OpError)
+	if ok {
+		*p = o.op
+	}
+	return ok
+}
+
+// An As answer spends its target's slots at each place its owner appears,
+// whatever the order of the branches: adapters handing out operations of two
+// and four slots, one of them twice, fit at 128 slots in either order and are
+// cut at 129 in either order.
+func TestAnAsAnswerSpendsItsSlotsInEitherOrder(t *testing.T) {
+	two := &opOnly{&net.OpError{Op: "read", Net: "tcp", Err: syscall.ECONNRESET}}
+	four := &opOnly{&net.OpError{Op: "read", Net: "tcp", Err: &os.SyscallError{Syscall: "read", Err: errors.Join(syscall.ECONNRESET)}}}
+	adapters := []error{two, four, two} // with the join: 1 + (1+2) + (1+4) + (1+2) = 12 slots
+	for _, tc := range []struct {
+		padding   int
+		transient bool
+	}{{116, true}, {117, false}} {
+		for name, branches := range map[string][]error{
+			"adapters first": append(slices.Clone(adapters), resets(tc.padding)...),
+			"adapters last":  append(resets(tc.padding), adapters...),
+		} {
+			err := errors.Join(branches...)
+			if raw, reduced := IsTransient(err), IsTransient(LogSafeError(err)); raw != tc.transient || reduced != tc.transient {
+				t.Errorf("%d slots, %s: IsTransient raw %v, reduced %v, want %v", 12+tc.padding, name, raw, reduced, tc.transient)
+			}
+		}
+	}
+}
+
 // An As-only *net.OpError holding the deadline cannot make a sibling's
 // deadline match the caller's own expiry; on a real child edge it does.
 func TestAnAsOnlyOpErrorCannotSupplyTheCallersDeadline(t *testing.T) {
@@ -168,8 +204,8 @@ func TestAnAsOnlyOpErrorCannotSupplyTheCallersDeadline(t *testing.T) {
 		"alias last":  errors.Join(bodyTimeout{}, aliased),
 	} {
 		for form, e := range map[string]error{"raw": err, "reduced": LogSafeError(err)} {
-			if !IsTransient(e) || CauseOf(e) != CauseTimeout {
-				t.Errorf("%s, %s: IsTransient %v, CauseOf %v, want a retried timeout", name, form, IsTransient(e), CauseOf(e))
+			if transient, cause := IsTransient(e), CauseOf(e); !transient || cause != CauseTimeout {
+				t.Errorf("%s, %s: IsTransient %v, CauseOf %v, want a retried timeout", name, form, transient, cause)
 			}
 		}
 	}
@@ -186,28 +222,50 @@ type deadlineIs struct{}
 func (deadlineIs) Error() string        { return canaryText }
 func (deadlineIs) Is(target error) bool { return target == context.DeadlineExceeded }
 
+func overURL(err error) error { return &url.Error{Op: "Get", URL: "http://example.invalid/", Err: err} }
+
 // WithAttemptTimeout marks an expired attempt only when the function's
 // error is the deadline, answers it by its own Is, or is one *url.Error over
-// such a value.
+// such a value; the mark is on the error Do returns and on each Attempt.Err.
 func TestTheAttemptTimeoutMarkReadsTheTopOfTheError(t *testing.T) {
+	readTimeout := &net.OpError{Op: "read", Net: "tcp", Err: os.ErrDeadlineExceeded}
 	for _, tc := range []struct {
 		name     string
 		build    func(deadline error) error
+		marked   bool
 		attempts int
 	}{
-		{"the deadline itself", func(d error) error { return d }, 3},
-		{"its own Is", func(error) error { return deadlineIs{} }, 3},
-		{"one *url.Error over it", func(d error) error { return &url.Error{Op: "Get", URL: "http://example.invalid/", Err: d} }, 3},
-		{"deeper under a wrapper", func(d error) error { return fmt.Errorf("fetch: %w", d) }, 1},
-		{"a Transient wrapper over it", func(d error) error { return refuses{d} }, 1},
-		{"one branch of a join", func(d error) error { return errors.Join(d, errors.New(canaryText)) }, 1},
+		{"the deadline itself", func(d error) error { return d }, true, 3},
+		{"its own Is", func(error) error { return deadlineIs{} }, true, 3},
+		{"one *url.Error over it", overURL, true, 3},
+		{"one *url.Error over its own Is", func(error) error { return overURL(deadlineIs{}) }, true, 3},
+		{"two *url.Error envelopes over it", func(d error) error { return overURL(overURL(d)) }, false, 1},
+		{"deeper under a wrapper", func(d error) error { return fmt.Errorf("fetch: %w", d) }, false, 1},
+		{"a Transient wrapper over it", func(d error) error { return refuses{d} }, false, 1},
+		{"one branch of a join", func(d error) error { return errors.Join(d, errors.New(canaryText)) }, false, 1},
+		{"a retryable timeout of its own, deeper", func(error) error { return fmt.Errorf("fetch: %w", readTimeout) }, false, 3},
 	} {
-		n, _, _ := runDo(func(ctx context.Context) error {
+		ran := 0
+		var attempts []Attempt
+		_, err := Do(context.Background(), func(ctx context.Context) (struct{}, error) {
+			ran++
 			<-ctx.Done()
-			return tc.build(ctx.Err())
-		}, false, WithAttemptTimeout(time.Millisecond))
-		if n != tc.attempts {
-			t.Errorf("%s: Do ran %d attempts, want %d", tc.name, n, tc.attempts)
+			return struct{}{}, tc.build(ctx.Err())
+		}, WithMaxAttempts(3), WithBaseDelay(time.Microsecond), WithAttemptTimeout(time.Millisecond),
+			WithObserver(Observer{Attempt: func(a Attempt) { attempts = append(attempts, a) }}))
+		if ran != tc.attempts {
+			t.Errorf("%s: Do ran %d attempts, want %d", tc.name, ran, tc.attempts)
+		}
+		if got := IsAttemptTimeout(err); got != tc.marked {
+			t.Errorf("%s: IsAttemptTimeout of Do's error = %v, want %v", tc.name, got, tc.marked)
+		}
+		if len(attempts) != ran {
+			t.Fatalf("%s: the observer saw %d attempts of %d", tc.name, len(attempts), ran)
+		}
+		for i, a := range attempts {
+			if got := IsAttemptTimeout(a.Err); got != tc.marked {
+				t.Errorf("%s: IsAttemptTimeout of attempt %d's Err = %v, want %v", tc.name, i+1, got, tc.marked)
+			}
 		}
 	}
 }
@@ -384,7 +442,7 @@ func TestEachMethodIsAskedOncePerQuestion(t *testing.T) {
 		t.Errorf("a Timeout handed out by As was asked %d times, want 1", n)
 	}
 	n = 0
-	_ = IsTransient(errors.Join(append(resets(127), asOnly{countedPanicTimeout{&n}})...))
+	_ = IsTransient(errors.Join(append(resets(126), asOnly{countedPanicTimeout{&n}})...)) // the join and 126 resets: the owner is slot 128
 	if n != 0 {
 		t.Errorf("a Timeout past the bound was asked %d times, want 0", n)
 	}
@@ -586,59 +644,135 @@ func TestProxyConnectErrorOfReadsTheWholeRecordOfAReducedError(t *testing.T) {
 	}
 }
 
-// A reduced SOCKS5 failure keeps its recorded reason when a wrapper's As
-// forwards to it, so beside a retryable dial failure the verdict and the
-// rate-limit waits are the same in either order.
+// failing is a transport whose every round trip fails with err, counting them.
+func failing(err error, sent *int) http.RoundTripper {
+	return roundTripperFunc(func(*http.Request) (*http.Response, error) { *sent++; return nil, err })
+}
+
+// A reduced SOCKS5 failure, from LogSafeError or GetBytes, keeps its recorded
+// reason when a wrapper's As forwards to it, so beside a retryable dial
+// failure, raw or itself reduced and forwarded, the verdict, the retries of
+// every door and the rate-limit waits and statuses are the same in either
+// order.
 func TestAReducedSocksFailureKeepsItsReasonInEitherOrder(t *testing.T) {
-	socks := LogSafeError(&net.OpError{Op: opSocksConnect, Net: "tcp", Err: errors.New("unknown error host unreachable")})
+	socksOp := &net.OpError{Op: opSocksConnect, Net: "tcp", Err: errors.New("unknown error host unreachable")}
+	var once int
+	_, fromGet := GetBytes(context.Background(), &http.Client{Transport: failing(socksOp, &once)}, "http://example.invalid/", WithMaxAttempts(1))
+	if fromGet == nil {
+		t.Fatal("GetBytes returned no error for a failed SOCKS5 connect")
+	}
 	dial := &net.OpError{Op: "dial", Net: "tcp", Err: &os.SyscallError{Syscall: "connect", Err: syscall.ECONNREFUSED}}
 	limited := NewStatusError(http.StatusTooManyRequests, 2*time.Second)
-	for name, branches := range map[string][]error{
-		"socks first": {asAndUnwrap{socks}, dial},
-		"dial first":  {dial, asAndUnwrap{socks}},
-	} {
-		err := errors.Join(branches...)
-		if !IsTransient(err) || !IsTransient(LogSafeError(err)) {
-			t.Errorf("%s: IsTransient raw %v, reduced %v, want true", name, IsTransient(err), IsTransient(LogSafeError(err)))
-		}
-		if n, _, _ := runDo(func(context.Context) error { return err }, false); n != 3 {
-			t.Errorf("%s: Do ran %d attempts, want 3", name, n)
-		}
-		if pce, ok := ProxyConnectErrorOf(err); !ok || pce.ProxyConnectReason() != ProxyUnavailable {
-			t.Errorf("%s: ProxyConnectErrorOf = %v, %v; want %v", name, pce, ok, ProxyUnavailable)
-		}
-		with429 := errors.Join(append(slices.Clone(branches), limited)...)
-		for mode, opt := range map[string]DoOption{"retry": WithRateLimitRetry(10 * time.Second), "only": WithRateLimitOnly(10 * time.Second)} {
-			if a, _ := firstAttempt(func(context.Context) error { return with429 }, opt); a.Wait != 2*time.Second {
-				t.Errorf("%s, rate limit %s: Wait %v, want 2s", name, mode, a.Wait)
+	for source, socks := range map[string]error{"LogSafeError": LogSafeError(socksOp), "GetBytes": fromGet} {
+		for dialForm, d := range map[string]error{"raw dial": dial, "reduced dial, forwarded": asAndUnwrap{LogSafeError(dial)}} {
+			for order, branches := range map[string][]error{
+				"socks first": {asAndUnwrap{socks}, d},
+				"dial first":  {d, asAndUnwrap{socks}},
+			} {
+				name := source + ", " + dialForm + ", " + order
+				err := errors.Join(branches...)
+				if raw, reduced := IsTransient(err), IsTransient(LogSafeError(err)); !raw || !reduced {
+					t.Errorf("%s: IsTransient raw %v, reduced %v, want true", name, raw, reduced)
+				}
+				if n, _, _ := runDo(func(context.Context) error { return err }, false); n != 3 {
+					t.Errorf("%s: Do ran %d attempts, want 3", name, n)
+				}
+				var sent int
+				_, _ = GetBytes(context.Background(), &http.Client{Transport: failing(err, &sent)}, "http://example.invalid/", WithMaxAttempts(3), WithBaseDelay(time.Microsecond))
+				if sent != 3 {
+					t.Errorf("%s: GetBytes sent %d requests, want 3", name, sent)
+				}
+				sent = 0
+				rt := NewRetryRoundTripper(failing(err, &sent), TransportConfig{MaxAttempts: 3, BaseDelay: time.Microsecond})
+				req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://example.invalid/", http.NoBody)
+				_, _ = rt.RoundTrip(req) //nolint:bodyclose // no response: every round trip fails
+				if sent != 3 {
+					t.Errorf("%s: the retry round tripper sent %d requests, want 3", name, sent)
+				}
+				if pce, ok := ProxyConnectErrorOf(err); !ok || pce.ProxyConnectReason() != ProxyUnavailable {
+					t.Errorf("%s: ProxyConnectErrorOf = %v, %v; want %v", name, pce, ok, ProxyUnavailable)
+				}
+				with429 := errors.Join(append(slices.Clone(branches), limited)...)
+				for mode, opt := range map[string]DoOption{"retry": WithRateLimitRetry(10 * time.Second), "only": WithRateLimitOnly(10 * time.Second)} {
+					if a, _ := firstAttempt(func(context.Context) error { return with429 }, opt); a.Wait != 2*time.Second || a.Status != http.StatusTooManyRequests {
+						t.Errorf("%s, rate limit %s: Wait %v, Status %d; want 2s, 429", name, mode, a.Wait, a.Status)
+					}
+				}
 			}
 		}
 	}
 }
 
-// A *ProxyConnectError that ProxyConnectErrorOf builds, or Do's tunnel
-// rewrite returns, holds copies: its *net.OpError keeps Op and Net and drops
-// its addresses, and no query asks the foreign value under it again.
-func TestABuiltProxyConnectErrorHoldsCopies(t *testing.T) {
-	addr := &net.TCPAddr{IP: net.IPv4(192, 0, 2, 1), Port: 3128}
-	var c calls
-	op := &net.OpError{Op: opProxyConnect, Net: "tcp", Source: addr, Addr: addr, Err: &loud{c: &c}}
-	pce, ok := ProxyConnectErrorOf(op)
+// builtFrom returns the *ProxyConnectError that ProxyConnectErrorOf builds
+// from err and the one Do's tunnel rewrite returns for it, each as an error.
+func builtFrom(t *testing.T, err error) map[string]error {
+	t.Helper()
+	pce, ok := ProxyConnectErrorOf(err)
 	if !ok {
-		t.Fatal("no *ProxyConnectError for a failed tunnel")
+		t.Fatal("ProxyConnectErrorOf found no *ProxyConnectError for a failed tunnel")
 	}
-	_, rewritten := Do(context.Background(), func(context.Context) (struct{}, error) { return struct{}{}, op }, WithMaxAttempts(1))
-	for name, e := range map[string]error{"ProxyConnectErrorOf": pce, "Do": rewritten} {
-		got, ok := errors.AsType[*net.OpError](e)
-		if !ok || got == op || got.Op != op.Op || got.Net != op.Net || got.Addr != nil || got.Source != nil {
-			t.Errorf("%s: errors.As gave %+v, want a copy with Op and Net and no address", name, got)
+	_, rewritten := Do(context.Background(), func(context.Context) (struct{}, error) { return struct{}{}, err }, WithMaxAttempts(1))
+	if _, ok := errors.AsType[*ProxyConnectError](rewritten); !ok {
+		t.Fatalf("Do's error %v holds no *ProxyConnectError", rewritten)
+	}
+	return map[string]error{"ProxyConnectErrorOf": pce, "Do": rewritten}
+}
+
+// A *ProxyConnectError that ProxyConnectErrorOf builds, or Do's tunnel
+// rewrite returns, for a tunnel at the top of the error or under one
+// *url.Error, reaches only its bounded safe cause: network copies without
+// addresses or free text, the sentinels and errnos within the inspection
+// cutoff and none past it, the recorded Timeout, and no method of a foreign
+// value once it is returned.
+func TestABuiltProxyConnectErrorReachesOnlyItsSafeCause(t *testing.T) {
+	addr := &net.TCPAddr{IP: net.IPv4(192, 0, 2, 1), Port: 3128}
+	for _, top := range []bool{true, false} {
+		var c calls
+		dns := &net.DNSError{Err: canaryText, Name: "proxy.example.invalid", Server: "192.0.2.53:53", IsNotFound: true, UnwrapErr: &loud{c: &c}}
+		// The refusal and the DNS error sit inside the 32-slot cutoff; EPIPE
+		// follows 40 resets, past it.
+		cause := errors.Join(append([]error{syscall.ECONNREFUSED, dns}, append(resets(40), syscall.EPIPE)...)...)
+		op := &net.OpError{Op: opProxyConnect, Net: "tcp", Source: addr, Addr: addr, Err: cause}
+		var err error = op
+		where := "at the top"
+		if !top {
+			err, where = overURL(op), "under a *url.Error"
+		}
+		for name, e := range builtFrom(t, err) {
+			got, ok := errors.AsType[*net.OpError](e)
+			if !ok || got == op || got.Op != op.Op || got.Net != op.Net || got.Addr != nil || got.Source != nil {
+				t.Errorf("%s, %s: errors.As to *net.OpError gave %+v, want a copy with Op and Net and no address", where, name, got)
+			}
+			gotDNS, ok := errors.AsType[*net.DNSError](e)
+			if !ok || gotDNS == dns || gotDNS.Name != "" || gotDNS.Server != "" || gotDNS.Err != "" || !gotDNS.IsNotFound {
+				t.Errorf("%s, %s: errors.As to *net.DNSError gave %+v, want a copy with no name, server or text", where, name, gotDNS)
+			}
+			if refused, reset, pipe := errors.Is(e, syscall.ECONNREFUSED), errors.Is(e, syscall.ECONNRESET), errors.Is(e, syscall.EPIPE); !refused || !reset || pipe {
+				t.Errorf("%s, %s: errors.Is ECONNREFUSED %v, ECONNRESET %v, EPIPE %v; want true, true, false", where, name, refused, reset, pipe)
+			}
+			before := c
+			_ = errors.Is(e, io.EOF)
+			_ = errors.Is(e, context.DeadlineExceeded)
+			_, _ = errors.AsType[net.Error](e)
+			_, _ = errors.AsType[*os.SyscallError](e)
+			if c != before {
+				t.Errorf("%s, %s: a query after the return asked the foreign value: %+v, want %+v", where, name, c, before)
+			}
 		}
 	}
-	before := c
-	_ = errors.Is(pce, io.EOF)
-	_ = pce.Timeout()
-	if c != before {
-		t.Errorf("a query asked the foreign cause again: %+v, want %+v", c, before)
+	for _, timeout := range []bool{false, true} {
+		var c calls
+		op := &net.OpError{Op: opProxyConnect, Net: "tcp", Err: &loud{c: &c, timeout: timeout}}
+		for name, e := range builtFrom(t, op) {
+			pce, _ := errors.AsType[*ProxyConnectError](e)
+			before := c
+			if got := pce.Timeout(); got != timeout {
+				t.Errorf("%s: Timeout() = %v, want the recorded %v", name, got, timeout)
+			}
+			if c != before {
+				t.Errorf("%s: Timeout() asked the foreign value: %+v, want %+v", name, c, before)
+			}
+		}
 	}
 }
 
@@ -672,8 +806,8 @@ func TestACycleRefusesRetryInEitherOrder(t *testing.T) {
 		"mark last":  errors.Join(a, MarkTransient(b)),
 	} {
 		n = 0
-		if IsTransient(err) || n != 1 {
-			t.Errorf("%s: IsTransient %v after %d Unwrap calls, want false after 1", name, IsTransient(err), n)
+		if transient, calls := IsTransient(err), n; transient || calls != 1 {
+			t.Errorf("%s: IsTransient %v after %d Unwrap calls, want false after 1", name, transient, calls)
 		}
 		if ran, _, _ := runDo(func(context.Context) error { return err }, false); ran != 1 {
 			t.Errorf("%s: Do ran %d attempts, want 1", name, ran)
