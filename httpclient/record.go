@@ -1,0 +1,1316 @@
+package httpclient
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"io"
+	"io/fs"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"reflect"
+	"slices"
+	"syscall"
+	"time"
+)
+
+// One read of an error tree answers every question httpclient asks of it:
+// the retry verdict, [IsTransient], [CauseOf], [LogSafeError],
+// [ProxyConnectErrorOf], the observer and the log line. The read samples each
+// value once (a pointer once per read, any other value at each place it
+// appears), asks each of its methods once per question under recover, and
+// folds what it found up the tree. A door that needs more than the facts keeps
+// the read as a record, and every view of the error is built from it.
+
+// kind is how the read treats a value.
+type kind uint8
+
+const (
+	kForeign   kind = iota // a value httpclient asks: from outside, or a standard sentinel
+	kNil                   // a nil pointer of a type below
+	kURL                   // *url.Error
+	kOp                    // *net.OpError
+	kDNS                   // *net.DNSError
+	kErrno                 // syscall.Errno
+	kTLS                   // a certificate or TLS record failure
+	kMaxBytes              // *http.MaxBytesError
+	kSyscall               // *os.SyscallError
+	kPath                  // *fs.PathError
+	kView                  // *diagError, read from its record and never sampled
+	kStatus                // *StatusError
+	kPCE                   // *ProxyConnectError
+	kTooLarge              // *ResponseTooLargeError
+	kPermanent             // Permanent's mark
+	kMark                  // MarkTransient's mark
+	kAttempt               // AttemptTimeout's mark
+	kExhausted             // GetBytes's error once its retries ran out
+	kStage                 // *stageError
+	kElapsed               // *elapsedError
+	kRedirect              // *RedirectRefusedError
+	kProxy                 // *ProxyError
+	kCAFile                // *caFileError
+)
+
+// kinds are the types the read knows; every other value is foreign.
+var kinds = map[reflect.Type]kind{
+	reflect.TypeFor[*url.Error]():                        kURL,
+	reflect.TypeFor[*net.OpError]():                      kOp,
+	reflect.TypeFor[*net.DNSError]():                     kDNS,
+	reflect.TypeFor[syscall.Errno]():                     kErrno,
+	reflect.TypeFor[*tls.CertificateVerificationError](): kTLS,
+	reflect.TypeFor[x509.UnknownAuthorityError]():        kTLS,
+	reflect.TypeFor[x509.HostnameError]():                kTLS,
+	reflect.TypeFor[x509.CertificateInvalidError]():      kTLS,
+	reflect.TypeFor[tls.RecordHeaderError]():             kTLS,
+	reflect.TypeFor[*http.MaxBytesError]():               kMaxBytes,
+	reflect.TypeFor[*os.SyscallError]():                  kSyscall,
+	reflect.TypeFor[*fs.PathError]():                     kPath,
+	reflect.TypeFor[*diagError]():                        kView,
+	reflect.TypeFor[*StatusError]():                      kStatus,
+	reflect.TypeFor[*ProxyConnectError]():                kPCE,
+	reflect.TypeFor[*ResponseTooLargeError]():            kTooLarge,
+	reflect.TypeFor[*permanentError]():                   kPermanent,
+	reflect.TypeFor[*transientError]():                   kMark,
+	reflect.TypeFor[*attemptTimeoutError]():              kAttempt,
+	reflect.TypeFor[*exhaustedError]():                   kExhausted,
+	reflect.TypeFor[*stageError]():                       kStage,
+	reflect.TypeFor[*elapsedError]():                     kElapsed,
+	reflect.TypeFor[*RedirectRefusedError]():             kRedirect,
+	reflect.TypeFor[*ProxyError]():                       kProxy,
+	reflect.TypeFor[*caFileError]():                      kCAFile,
+}
+
+func kindOf(err error) kind {
+	t := reflect.TypeOf(err)
+	k, ok := kinds[t]
+	switch {
+	case !ok:
+		return kForeign
+	case t.Kind() == reflect.Pointer && reflect.ValueOf(err).IsNil():
+		return kNil
+	}
+	return k
+}
+
+// target is a type an As method is asked for.
+type target uint8
+
+const (
+	tTooLarge target = iota
+	tMaxBytes
+	tCertificate
+	tAuthority
+	tHostname
+	tInvalid
+	tRecordHeader
+	tPermanent
+	tAttempt
+	tDNS
+	tOp
+	tURL
+	tStatus
+	tPCE
+	tTransient
+	tHint
+	tNetError
+	nTargets
+)
+
+// asFor asks a's As for each target once, under recover; nil is no answer.
+var asFor = [nTargets]func(asser) error{
+	tTooLarge:     asError[*ResponseTooLargeError],
+	tMaxBytes:     asError[*http.MaxBytesError],
+	tCertificate:  asError[*tls.CertificateVerificationError],
+	tAuthority:    asError[x509.UnknownAuthorityError],
+	tHostname:     asError[x509.HostnameError],
+	tInvalid:      asError[x509.CertificateInvalidError],
+	tRecordHeader: asError[tls.RecordHeaderError],
+	tPermanent:    asError[*permanentError],
+	tAttempt:      asError[*attemptTimeoutError],
+	tDNS:          asError[*net.DNSError],
+	tOp:           asError[*net.OpError],
+	tURL:          asError[*url.Error],
+	tStatus:       asError[*StatusError],
+	tPCE:          asError[*ProxyConnectError],
+	tTransient:    asError[Transient],
+	tHint:         asError[RetryAfterHint],
+	tNetError:     asError[net.Error],
+}
+
+// targetFinding is what an As answer for a concrete target the read only
+// names adds by itself.
+var targetFinding = [nTargets]finding{
+	tTooLarge:     foundTooLarge,
+	tMaxBytes:     foundTooLarge,
+	tCertificate:  foundTLS,
+	tAuthority:    foundTLS,
+	tHostname:     foundTLS,
+	tInvalid:      foundTLS,
+	tRecordHeader: foundTLS,
+	tPermanent:    foundPermanent,
+	tAttempt:      foundAttempt | foundTimeout,
+	tDNS:          foundDNS,
+}
+
+func asError[T error](a asser) error {
+	if v, ok := aliasValue[T](a); ok {
+		return v
+	}
+	return nil
+}
+
+// sample is what the read asked of one value.
+type sample struct {
+	v      error
+	kid    error                      // its one child: Unwrap() error, or a proxy error's cause
+	kids   []error                    // Unwrap() []error, nil slots included, held only while reading
+	local  facts                      // its own facts, without its children's
+	reason answer[ProxyConnectReason] // a tunnel operation's, read at its first place
+	hands  span                       // its As answers in the read's hand list
+	tmo    answer[bool]
+	kind   kind
+	multi  bool // kids is Unwrap() []error
+	ptr    bool // merged by pointer identity
+	isNet  bool // a net.Error itself
+	read   bool // reason has been read
+	whole  bool // reason was read from a whole cause
+	active bool // its tree is being read: an edge back to it is a cycle
+}
+
+// span is a range of a list.
+type span struct{ first, n int }
+
+// hand is one As answer: the target asked and the value it gave.
+type hand struct {
+	v error
+	t target
+}
+
+// store is a list whose first entries live inline, so the read of a small
+// tree allocates nothing.
+type store[T any] struct {
+	inline [16]T
+	more   []T
+	n      int
+}
+
+func (s *store[T]) at(i int) *T {
+	if i < len(s.inline) {
+		return &s.inline[i]
+	}
+	return &s.more[i-len(s.inline)]
+}
+
+func (s *store[T]) add(t T) int {
+	if s.n < len(s.inline) {
+		s.inline[s.n] = t
+	} else {
+		s.more = append(s.more, t)
+	}
+	s.n++
+	return s.n - 1
+}
+
+// place is one occurrence of a value in a kept read, in preorder: its As
+// answers' places, then its children's.
+type place struct {
+	kids   []int // its children's places; noPlace for a nil slot
+	hands  []handAt
+	f      facts
+	s      int          // its sample, or noPlace where the read was cut
+	tmo    answer[bool] // its Timeout, as a wrapper above it reads it
+	ntmo   answer[bool] // the net.Error answer errors.As finds on it
+	hidden bool         // an earlier view did not show it
+}
+
+type handAt struct {
+	at int
+	t  target
+}
+
+const noPlace = -1
+
+// record is a kept read: every place and the sample each one read.
+type record struct {
+	samples []sample
+	places  []place
+}
+
+// result is what reading one place found.
+type result struct {
+	f      facts
+	base   facts // an operation's facts before its tunnel reason, a proxy error's cause's
+	reason answer[ProxyConnectReason]
+	at     int
+	tmo    answer[bool]
+}
+
+// capture reads one error tree. A kept capture also writes the places a
+// record keeps; top names the root's sample and place and, under a *url.Error
+// at the root, its child's, which the doors' marks and the tunnel rewrite
+// read.
+type capture struct {
+	places  []place
+	samples store[sample]
+	hands   store[hand]
+	left    int
+	depth   int
+	top     [2]int
+	topAt   [2]int
+	keep    bool
+}
+
+func newCapture(keep bool) capture {
+	return capture{left: scanBudget, keep: keep, top: [2]int{noPlace, noPlace}, topAt: [2]int{noPlace, noPlace}}
+}
+
+// factsOf is the facts one read of err finds.
+func factsOf(err error) facts {
+	if err == nil {
+		return facts{}
+	}
+	c := newCapture(false)
+	return c.read(err).f
+}
+
+// read reads err at a new place, charging one slot; a nil err is no place.
+func (c *capture) read(err error) result {
+	if err == nil {
+		return result{at: noPlace}
+	}
+	if c.left == 0 {
+		return c.cut()
+	}
+	c.left--
+	if d, ok := err.(*diagError); ok && d != nil {
+		return c.replay(d.rec, d.at, d.shown)
+	}
+	i, back := c.sampleOf(err)
+	if back {
+		return c.cut()
+	}
+	return c.visit(i)
+}
+
+// cut is the place where the read stops: its budget ran out, or an edge led
+// back to a value still being read. Either way the tree was not read whole.
+func (c *capture) cut() result {
+	r := result{f: facts{found: foundCut}, at: noPlace}
+	if c.keep {
+		r.at = len(c.places)
+		c.places = append(c.places, place{s: noPlace, f: r.f})
+	}
+	return r
+}
+
+// sampleOf returns err's sample, reading it now unless err is a pointer
+// already read; back reports an edge to a pointer whose tree is being read.
+func (c *capture) sampleOf(err error) (i int, back bool) {
+	ptr := reflect.TypeOf(err).Kind() == reflect.Pointer
+	if ptr {
+		for j := range c.samples.n {
+			if s := c.samples.at(j); s.ptr && s.v == err {
+				return j, s.active
+			}
+		}
+	}
+	s := sample{v: err, kind: kindOf(err), ptr: ptr}
+	c.sample(&s)
+	return c.samples.add(s), false
+}
+
+// sample asks s's value what each question needs, once.
+func (c *capture) sample(s *sample) {
+	_, s.isNet = s.v.(net.Error)
+	s.local.is = identityBits(s.v)
+	if s.v == context.DeadlineExceeded { //nolint:errorlint // identity is the whole point
+		s.local.found |= foundDeadline
+	}
+	switch s.kind {
+	case kNil, kErrno, kStatus, kTooLarge:
+		ownFacts(s)
+		return
+	case kPCE:
+		pce, _ := s.v.(*ProxyConnectError)
+		s.kid = unbox(pce.cause)
+		return
+	case kForeign:
+		c.ask(s)
+	default:
+		ownFacts(s)
+	}
+	s.kids, s.kid = unwrapped(s.v)
+	s.multi = s.kids != nil
+}
+
+// ownFacts are the facts a value of a type the read knows states about
+// itself.
+func ownFacts(s *sample) {
+	if s.kind == kNil {
+		return
+	}
+	switch e := s.v.(type) {
+	case *url.Error:
+		if e.Err == io.EOF { //nolint:errorlint // only the unwrapped value is net/http's hang-up
+			s.local.found |= foundReset
+		}
+	case *net.DNSError:
+		s.local.found |= foundDNS
+		s.tmo = answer[bool]{v: e.IsTimeout, ok: true}
+	case syscall.Errno:
+		s.tmo = answer[bool]{v: e.Timeout(), ok: true}
+	case *StatusError:
+		s.local = s.local.join(statusFacts(e))
+	case *exhaustedError:
+		if h := unbox(e.hint); h > 0 {
+			s.local.hint = answer[time.Duration]{v: h, ok: true}
+		}
+	}
+	if s.tmo.v {
+		s.local.found |= foundTimeout
+	}
+	switch s.kind {
+	case kTLS:
+		s.local.found |= foundTLS
+	case kMaxBytes, kTooLarge:
+		s.local.found |= foundTooLarge
+	case kPermanent:
+		s.local.found |= foundPermanent
+	case kMark:
+		s.local.verdict = answer[bool]{v: true, ok: true}
+	case kAttempt:
+		s.local.found |= foundAttempt | foundTimeout
+		s.local.verdict = answer[bool]{v: true, ok: true}
+	}
+}
+
+// ask asks a value from outside this package each question once, under
+// recover: Timeout (a net.Error's, or any Timeout method), IsTransient,
+// RetryAfterHint, Is for each probe sentinel, and As for each target.
+func (c *capture) ask(s *sample) {
+	if t, ok := s.v.(interface{ Timeout() bool }); ok {
+		v, answered := asked(t.Timeout)
+		s.tmo = answer[bool]{v: v, ok: answered}
+		if v {
+			s.local.found |= foundTimeout
+		}
+	}
+	if t, ok := s.v.(Transient); ok {
+		v, answered := asked(t.IsTransient)
+		s.local.verdict = answer[bool]{v: v, ok: answered}
+	}
+	if h, ok := s.v.(RetryAfterHint); ok {
+		var wait time.Duration
+		_, answered := asked(func() bool { wait = h.RetryAfterHint(); return true })
+		s.local.hint = answer[time.Duration]{v: wait, ok: answered}
+	}
+	if i, ok := s.v.(interface{ Is(target error) bool }); ok {
+		for b, sentinel := range probeSentinels {
+			if v, _ := asked(func() bool { return i.Is(sentinel) }); v {
+				s.local.is |= 1 << b
+			}
+		}
+	}
+	if a, ok := s.v.(asser); ok {
+		c.askAs(s, a)
+	}
+}
+
+// askAs asks a's As for each target the value does not implement itself,
+// which errors.As finds before asking As, and keeps each answer.
+func (c *capture) askAs(s *sample, a asser) {
+	_, transient := s.v.(Transient)
+	_, hinted := s.v.(RetryAfterHint)
+	first := c.hands.n
+	for t := range nTargets {
+		if t == tTransient && transient || t == tHint && hinted || t == tNetError && s.isNet {
+			continue
+		}
+		if v := asFor[t](a); v != nil {
+			c.hands.add(hand{v: v, t: t})
+		}
+	}
+	s.hands = span{first: first, n: c.hands.n - first}
+}
+
+// open starts the place sample i is read at, and names the root and the
+// child of a *url.Error at the root.
+func (c *capture) open(i int) int {
+	at := noPlace
+	if c.keep {
+		at = len(c.places)
+		c.places = append(c.places, place{s: i})
+	}
+	switch {
+	case c.depth == 0:
+		c.top[0], c.topAt[0] = i, at
+	case c.depth == 1 && c.top[1] == noPlace && c.samples.at(c.top[0]).kind == kURL:
+		c.top[1], c.topAt[1] = i, at
+	}
+	return at
+}
+
+func (c *capture) kidAt(at, kid int) {
+	if at != noPlace {
+		c.places[at].kids = append(c.places[at].kids, kid)
+	}
+}
+
+func (c *capture) handAt(at int, t target, h int) {
+	if at != noPlace {
+		c.places[at].hands = append(c.places[at].hands, handAt{at: h, t: t})
+	}
+}
+
+// close records what place at found.
+func (c *capture) close(at int, s *sample, r *result, handNet answer[bool]) result {
+	r.at = at
+	if at != noPlace {
+		p := &c.places[at]
+		p.f, p.tmo, p.ntmo = r.f, r.tmo, handNet
+		if s.isNet {
+			p.ntmo = r.tmo
+		}
+	}
+	return *r
+}
+
+// below is what a place's As answers and children found.
+type below struct {
+	child   result // its one child, when it has one
+	f       facts  // every child's
+	handed  facts  // its As answers' contributions
+	handNet answer[bool]
+}
+
+func (b *below) hand(t target, v error, r *result) {
+	b.handed = b.handed.join(contribution(t, v, r))
+	if t == tNetError {
+		b.handNet = r.tmo
+	}
+}
+
+// visit reads sample i's tree at a new place: its As answers, then its
+// children, as errors.As orders them.
+func (c *capture) visit(i int) result {
+	s := c.samples.at(i)
+	s.active = s.ptr
+	at := c.open(i)
+	c.depth++
+	var b below
+	hs := s.hands
+	for j := range hs.n {
+		h := *c.hands.at(hs.first + j)
+		r := c.read(h.v)
+		b.hand(h.t, h.v, &r)
+		c.handAt(at, h.t, r.at)
+	}
+	words := c.socksWords(c.samples.at(i))
+	if s = c.samples.at(i); s.multi {
+		c.readKids(at, s.kids, &b)
+	} else if s.kid != nil {
+		b.child = c.read(s.kid)
+		b.f = b.child.f
+		c.kidAt(at, b.child.at)
+	}
+	c.depth--
+	s = c.samples.at(i)
+	s.active = false
+	if op, ok := s.v.(*net.OpError); ok && s.kind == kOp && !s.read {
+		reason, tunnel := tunnelReason(op.Op, b.child.f, words)
+		s.reason = answer[ProxyConnectReason]{v: reason, ok: tunnel}
+		s.whole, s.read = b.child.f.whole(), true
+	}
+	r := fold(s, &b)
+	return c.close(at, s, &r, b.handNet)
+}
+
+// socksWords is a SOCKS5 reply's text under an operation the read meets
+// first, and only while a slot is left to read it.
+func (c *capture) socksWords(s *sample) string {
+	if op, ok := s.v.(*net.OpError); ok && s.kind == kOp && !s.read && op.Op == opSocksConnect && c.left > 0 {
+		return socksText(s.kid)
+	}
+	return ""
+}
+
+// readKids reads the slots of an Unwrap() []error, a nil one charged; once
+// the budget runs out, one cut takes the rest.
+func (c *capture) readKids(at int, kids []error, b *below) {
+	for _, k := range kids {
+		switch {
+		case c.left == 0:
+			r := c.cut()
+			b.f.found |= foundCut
+			c.kidAt(at, r.at)
+			return
+		case k == nil:
+			c.left--
+			c.kidAt(at, noPlace)
+			continue
+		}
+		r := c.read(k)
+		b.f = b.f.join(r.f)
+		c.kidAt(at, r.at)
+	}
+}
+
+// replay reads place p of an earlier record at a new place, already charged:
+// no method is called again, a cut stays a cut, and a place an earlier view
+// did not show stays hidden.
+func (c *capture) replay(rec *record, p int, shown []bool) result {
+	old := &rec.places[p]
+	if old.s == noPlace {
+		return c.cut()
+	}
+	s := rec.samples[old.s]
+	s.ptr, s.active, s.hands = false, false, span{}
+	i := c.samples.add(s)
+	at := c.open(i)
+	if at != noPlace {
+		c.places[at].hidden = old.hidden || p < len(shown) && !shown[p]
+	}
+	c.depth++
+	var b below
+	for _, h := range old.hands {
+		r := c.replayAt(rec, h.at, shown)
+		b.hand(h.t, rec.valueAt(h.at), &r)
+		c.handAt(at, h.t, r.at)
+	}
+	if s.multi {
+		c.replayKids(rec, old.kids, shown, at, &b)
+	} else if len(old.kids) == 1 {
+		b.child = c.replayAt(rec, old.kids[0], shown)
+		b.f = b.child.f
+		c.kidAt(at, b.child.at)
+	}
+	c.depth--
+	r := fold(c.samples.at(i), &b)
+	return c.close(at, c.samples.at(i), &r, b.handNet)
+}
+
+func (c *capture) replayKids(rec *record, kids []int, shown []bool, at int, b *below) {
+	for _, k := range kids {
+		switch {
+		case c.left == 0:
+			r := c.cut()
+			b.f.found |= foundCut
+			c.kidAt(at, r.at)
+			return
+		case k == noPlace:
+			c.left--
+			c.kidAt(at, noPlace)
+			continue
+		}
+		r := c.replayAt(rec, k, shown)
+		b.f = b.f.join(r.f)
+		c.kidAt(at, r.at)
+	}
+}
+
+func (c *capture) replayAt(rec *record, p int, shown []bool) result {
+	if c.left == 0 {
+		return c.cut()
+	}
+	c.left--
+	return c.replay(rec, p, shown)
+}
+
+// over adds the AttemptTimeout mark a door applies as an uncharged place over
+// root, the place it marks.
+func (c *capture) over(root *result, mark error) result {
+	i := c.samples.add(sample{v: mark, kind: kAttempt, local: facts{
+		found:   foundAttempt | foundTimeout,
+		verdict: answer[bool]{v: true, ok: true},
+	}})
+	at := noPlace
+	if c.keep {
+		at = len(c.places)
+		c.places = append(c.places, place{s: i, kids: []int{root.at}})
+	}
+	r := fold(c.samples.at(i), &below{child: *root, f: root.f})
+	return c.close(at, c.samples.at(i), &r, answer[bool]{})
+}
+
+// record keeps a kept capture's read. It holds no caller's Unwrap slice.
+func (c *capture) record() *record {
+	r := &record{samples: make([]sample, c.samples.n), places: c.places}
+	for i := range c.samples.n {
+		s := *c.samples.at(i)
+		s.kid, s.kids = nil, nil
+		r.samples[i] = s
+	}
+	return r
+}
+
+// fold is one place's facts from its sample and what lies below it.
+func fold(s *sample, b *below) result {
+	f := s.local
+	var r result
+	switch s.kind {
+	case kForeign:
+		// Only the value's own IsTransient stands over its tree: a verdict As
+		// hands out can come from a descendant, and over its children it would
+		// erase a sibling's refusal.
+		own := facts{verdict: f.verdict}
+		f.verdict = answer[bool]{}
+		r.f, r.tmo = own.then(f.then(b.f).join(b.handed)), s.tmo
+	case kURL, kSyscall, kPath:
+		r.f, r.tmo = f.then(b.f), answer[bool]{v: b.child.tmo.v, ok: true}
+	case kOp:
+		op, _ := s.v.(*net.OpError)
+		base := f.then(opFacts(op, b.f)).then(b.f)
+		r.f, r.base, r.reason = base, base, s.reason
+		if s.reason.ok {
+			r.f = base.then(reasonFacts(s.reason.v, base))
+		}
+		r.tmo = answer[bool]{v: b.child.tmo.v, ok: true}
+	case kDNS:
+		f.found |= deadlineOf(b.f)
+		r.f, r.tmo = f.then(b.f), s.tmo
+	case kPCE:
+		// The stored reason owns a tunnel: of its operation, only what lies
+		// below the reason counts.
+		pce, _ := s.v.(*ProxyConnectError)
+		cause := b.child.f
+		if b.child.reason.ok {
+			cause = b.child.base
+		}
+		r.f = f.then(reasonFacts(pce.reason, cause)).then(cause)
+		r.base, r.tmo = cause, answer[bool]{v: b.child.f.timedOut(), ok: true}
+	case kAttempt:
+		r.f, r.tmo = f.then(b.f), answer[bool]{v: true, ok: true}
+	case kPermanent, kMark, kStage, kElapsed:
+		r.f, r.tmo = f.then(b.f), answer[bool]{v: b.f.timedOut(), ok: true}
+	case kErrno:
+		r.f, r.tmo = f, s.tmo
+	default:
+		r.f = f.then(b.f)
+	}
+	return r
+}
+
+// contribution is what an As answer for t adds to its owner's facts, judged
+// for t's question alone; r is its place, which may have been cut.
+func contribution(t target, v error, r *result) facts {
+	c := facts{found: r.f.found&foundCut | targetFinding[t]}
+	switch t {
+	case tOp:
+		// An operation an As hands out gives its TLS alert and its tunnel's
+		// reason, never the caller's deadline: that needs the operation on a
+		// real edge above its cause.
+		if op, ok := v.(*net.OpError); ok && op.Op == "remote error" {
+			c.found |= foundTLS
+		}
+		if r.reason.ok {
+			c = c.then(reasonFacts(r.reason.v, r.base))
+		}
+	case tURL:
+		if u, ok := v.(*url.Error); ok && u.Err == io.EOF { //nolint:errorlint // only the unwrapped value is net/http's hang-up
+			c.found |= foundReset
+		}
+	case tStatus:
+		g := r.f
+		g.verdict = answer[bool]{}
+		c = c.then(g)
+	case tPCE:
+		if pce, ok := v.(*ProxyConnectError); ok {
+			c = c.then(reasonFacts(pce.reason, r.base))
+		}
+	case tTransient:
+		c.verdict = r.f.verdict
+	case tHint:
+		c.hint = r.f.hint
+	case tNetError:
+		if r.tmo.v {
+			c.found |= foundTimeout
+		}
+	}
+	return c
+}
+
+// valueAt is the value place at read, nil for a cut or a nil slot.
+func (r *record) valueAt(at int) error {
+	if s := r.placed(at); s != nil {
+		return s.v
+	}
+	return nil
+}
+
+// placed is the sample place at read, nil for a cut or a nil slot.
+func (r *record) placed(at int) *sample {
+	if at == noPlace || r.places[at].s == noPlace {
+		return nil
+	}
+	return &r.samples[r.places[at].s]
+}
+
+// viewer renders a record's places as a reduced error, at most projectBudget
+// of them: a nil slot, a stripped *url.Error and each occurrence of a shared
+// value spend one each.
+type viewer struct {
+	rec   *record
+	shown []bool
+	left  int
+}
+
+func newViewer(rec *record) viewer {
+	return viewer{rec: rec, shown: make([]bool, len(rec.places)), left: projectBudget}
+}
+
+// view is place at of r as a reduced error.
+func (r *record) view(at int) error {
+	v := newViewer(r)
+	return v.of(at, false)
+}
+
+// of renders place at; inPCE renders a tunnel operation as itself, for the
+// *ProxyConnectError whose cause it is.
+func (v *viewer) of(at int, inPCE bool) error {
+	if v.left == 0 {
+		return v.opaque(at)
+	}
+	v.left--
+	pl := &v.rec.places[at]
+	if pl.s == noPlace || pl.hidden {
+		return v.opaque(at)
+	}
+	v.shown[at] = true
+	s := &v.rec.samples[pl.s]
+	switch s.kind {
+	case kForeign:
+		if kept(s.v) {
+			return s.v
+		}
+		return v.foreign(at, pl, s)
+	case kErrno, kTooLarge, kCAFile:
+		return s.v
+	case kNil:
+		return v.nilValue(at, s)
+	case kURL:
+		return v.url(pl)
+	case kOp, kDNS, kSyscall:
+		return v.network(at, pl, s, inPCE)
+	case kStatus, kRedirect, kProxy:
+		d := v.diag(at, pl)
+		d.own, d.snap, d.class = boxValue(s.v), fresh(s.v), s.v.Error()
+		return d
+	case kPCE:
+		pce, _ := s.v.(*ProxyConnectError)
+		out := &ProxyConnectError{reason: pce.reason}
+		if k := onlyKid(pl); k != noPlace {
+			out.cause = boxValue(v.of(k, true))
+		}
+		return out
+	case kPermanent, kMark, kAttempt, kStage, kElapsed, kExhausted:
+		return v.mark(pl, s)
+	}
+	return v.foreign(at, pl, s)
+}
+
+// nilValue renders a nil pointer of a type the read knows: request failed
+// for a *url.Error or one of this package's, an opaque stand-in for the rest.
+func (v *viewer) nilValue(at int, s *sample) error {
+	switch s.v.(type) {
+	case *net.OpError, *net.DNSError, *os.SyscallError, *fs.PathError, *tls.CertificateVerificationError, *http.MaxBytesError:
+		return v.opaque(at)
+	}
+	return errRequestFailed
+}
+
+// url renders a *url.Error as its cause, net/http's bare hang-up named.
+func (v *viewer) url(pl *place) error {
+	k := onlyKid(pl)
+	if k == noPlace {
+		return errRequestFailed
+	}
+	if s := v.rec.placed(k); s != nil && s.v == io.EOF && v.left > 0 { //nolint:errorlint // only the unwrapped value is net/http's hang-up
+		v.left--
+		v.shown[k] = true
+		return errServerClosed
+	}
+	return v.of(k, false)
+}
+
+// network renders a standard network error as a copy that holds no address,
+// name or free text, a tunnel operation as its *ProxyConnectError.
+func (v *viewer) network(at int, pl *place, s *sample, inPCE bool) error {
+	switch e := s.v.(type) {
+	case *net.OpError:
+		d := v.op(at, pl, e)
+		if s.reason.ok && !inPCE {
+			return &ProxyConnectError{cause: boxValue[error](d), reason: s.reason.v}
+		}
+		return d
+	case *net.DNSError:
+		cp := &net.DNSError{IsTimeout: e.IsTimeout, IsTemporary: e.IsTemporary, IsNotFound: e.IsNotFound}
+		if k := onlyKid(pl); k != noPlace {
+			cp.UnwrapErr = v.of(k, false)
+		}
+		return v.copied(at, pl, cp, cp.UnwrapErr)
+	case *os.SyscallError:
+		cp := &os.SyscallError{Syscall: e.Syscall, Err: v.under(onlyKid(pl))}
+		return v.copied(at, pl, cp, cp.Err)
+	}
+	return v.opaque(at)
+}
+
+// op renders a *net.OpError as a copy that keeps its Op and Net and drops its
+// addresses.
+func (v *viewer) op(at int, pl *place, e *net.OpError) *diagError {
+	cp := &net.OpError{Op: e.Op, Net: e.Net, Err: v.under(onlyKid(pl))}
+	return v.copied(at, pl, cp, cp.Err)
+}
+
+// copied stands for a standard error this package rebuilt from safe fields.
+func (v *viewer) copied(at int, pl *place, cp, cause error) *diagError {
+	d := v.diag(at, pl)
+	d.copy = cp
+	if cause != nil {
+		d.children = []error{cause}
+	}
+	d.class = d.render("")
+	return d
+}
+
+// mark rebuilds one of this package's marks and wrappers over its reduced
+// cause, so it keeps its type, its words and its Unwrap.
+func (v *viewer) mark(pl *place, s *sample) error {
+	if _, ok := s.v.(*elapsedError); ok {
+		kids := v.kids(pl)
+		cause := errRequestFailed
+		if len(kids) > 1 {
+			cause = kids[len(kids)-1]
+		}
+		return newElapsedError(cause)
+	}
+	cause := v.under(onlyKid(pl))
+	switch e := s.v.(type) {
+	case *permanentError:
+		return &permanentError{Err: cause}
+	case *transientError:
+		return &transientError{Err: cause}
+	case *attemptTimeoutError:
+		return &attemptTimeoutError{Err: cause}
+	case *stageError:
+		return newStageError(e.stage, cause)
+	case *exhaustedError:
+		return &exhaustedError{err: boxValue(cause), hint: e.hint, elapsed: e.elapsed}
+	}
+	return cause
+}
+
+// foreign stands for an error from outside this package: its value behind a
+// box, the answers the read recorded of it, and its reduced children.
+func (v *viewer) foreign(at int, pl *place, s *sample) *diagError {
+	d := v.diag(at, pl)
+	if _, path := s.v.(*fs.PathError); !path {
+		d.own = boxValue(s.v)
+	}
+	d.is = s.local.is
+	d.children = v.kids(pl)
+	label := labelOf(s.v)
+	if _, join := s.v.(interface{ Unwrap() []error }); join && label == "" && len(d.children) == 0 {
+		label = errRequestFailed.Error()
+	}
+	d.class = d.render(label)
+	return d
+}
+
+// kids renders a place's children; once the budget runs out, one opaque
+// stand-in takes the rest.
+func (v *viewer) kids(pl *place) []error {
+	var out []error
+	for _, k := range pl.kids {
+		if v.left == 0 {
+			if k != noPlace {
+				out = append(out, v.opaque(k))
+			}
+			break
+		}
+		if k == noPlace {
+			v.left--
+			continue
+		}
+		out = append(out, v.of(k, false))
+	}
+	return out
+}
+
+// under renders a mark's or a copy's cause, which is never nil.
+func (v *viewer) under(k int) error {
+	if k == noPlace {
+		return errRequestFailed
+	}
+	return v.of(k, false)
+}
+
+func (v *viewer) diag(at int, pl *place) *diagError {
+	d := &diagError{rec: v.rec, at: at, shown: v.shown, tmo: pl.ntmo, timedOut: pl.f.timedOut()}
+	if pl.f.whole() {
+		d.verdict, d.hint = pl.f.verdict, pl.f.hint
+	}
+	return d
+}
+
+// opaque stands for a place the view does not show: its words are
+// classTransport, and it exposes no value.
+func (v *viewer) opaque(at int) *diagError {
+	return &diagError{rec: v.rec, at: at, shown: v.shown, class: classTransport, timedOut: v.rec.places[at].f.timedOut()}
+}
+
+func onlyKid(pl *place) int {
+	if len(pl.kids) == 1 {
+		return pl.kids[0]
+	}
+	return noPlace
+}
+
+// fresh is a copy of one of the errors a view hands out a copy of, so an edit
+// of what errors.As gave a caller cannot reach the reduction.
+func fresh(v error) error {
+	switch c := v.(type) {
+	case *net.OpError:
+		d := *c
+		return &d
+	case *net.DNSError:
+		d := *c
+		return &d
+	case *os.SyscallError:
+		d := *c
+		return &d
+	case *StatusError:
+		d := *c
+		return &d
+	case *RedirectRefusedError:
+		d := *c
+		return &d
+	case *ProxyError:
+		d := *c
+		return &d
+	}
+	return v
+}
+
+// diagError stands for an error the reduction does not keep: it renders a
+// fixed class over its reduced children. errors.Is reaches the value it
+// stands for by identity and the probe sentinels by that value's own Is
+// answers; errors.As reaches the value by its concrete type, a copy this
+// package built or one of its own errors as a fresh copy, and an interface
+// target the answer recorded; the classifiers read its record. No query calls
+// a method of the value again, and the value is boxed, so no %#v renders it.
+type diagError struct {
+	own      *valueBox[error]
+	copy     error // a network error rebuilt from safe fields
+	snap     error // a copy of one of this package's errors with settable fields
+	rec      *record
+	class    string
+	shown    []bool
+	children []error
+	hint     answer[time.Duration]
+	is       uint64 // the value's own Is answers, by probeSentinels index
+	at       int
+	tmo      answer[bool]
+	verdict  answer[bool]
+	timedOut bool
+}
+
+func (e *diagError) Error() string { return e.class }
+
+// Unwrap returns a copy, so a caller cannot change the children the next
+// errors.Is reads.
+func (e *diagError) Unwrap() []error { return slices.Clone(e.children) }
+
+func (e *diagError) Timeout() bool { return e.timedOut }
+
+func (e *diagError) Is(target error) bool {
+	if i := slices.Index(probeSentinels, target); i >= 0 && e.is&(1<<i) != 0 {
+		return true
+	}
+	if se, ok := e.snap.(*StatusError); ok && se.Is(target) {
+		return true
+	}
+	return sameValue(unbox(e.own), target)
+}
+
+// As gives a net.Error, [Transient] or [RetryAfterHint] target the answer
+// recorded, the last two only where the tree was read whole; a copy this
+// package built to any target it fits, fresh each call; and the value itself
+// to a concrete target it fits.
+func (e *diagError) As(target any) bool {
+	dst := reflect.ValueOf(target).Elem()
+	var v any
+	switch t := dst.Type(); {
+	case t == netErrorType && e.tmo.ok:
+		v = timeoutAnswerError{class: e.class, timeout: e.tmo.v}
+	case t == transientType && e.verdict.ok:
+		v = transientAnswerError{class: e.class, transient: e.verdict.v}
+	case t == hintType && e.hint.ok:
+		v = hintAnswerError{class: e.class, wait: e.hint.v}
+	default:
+		v = e.concrete(t)
+	}
+	if v == nil {
+		return false
+	}
+	dst.Set(reflect.ValueOf(v))
+	return true
+}
+
+// concrete is what a target of type t gets other than a recorded answer: a
+// fresh copy, or the value itself for a concrete type; nil for none.
+func (e *diagError) concrete(t reflect.Type) any {
+	own := unbox(e.own)
+	switch {
+	case e.copy != nil && reflect.TypeOf(e.copy).AssignableTo(t):
+		return fresh(e.copy)
+	case t.Kind() == reflect.Interface:
+		return nil
+	case e.snap != nil:
+		if reflect.TypeOf(e.snap).AssignableTo(t) {
+			return fresh(e.snap)
+		}
+	case own != nil && reflect.TypeOf(own).AssignableTo(t):
+		return own
+	}
+	return nil
+}
+
+func (e *diagError) render(label string) string {
+	switch {
+	case label != "":
+		return label
+	case len(e.children) == 0:
+		return classTransport
+	case len(e.children) == 1:
+		return e.children[0].Error()
+	}
+	return errors.Join(e.children...).Error()
+}
+
+var (
+	netErrorType  = reflect.TypeFor[net.Error]()
+	transientType = reflect.TypeFor[Transient]()
+	hintType      = reflect.TypeFor[RetryAfterHint]()
+)
+
+// timeoutAnswerError, transientAnswerError and hintAnswerError give
+// errors.As an interface target the answer a view recorded, so the value's
+// own method does not run again. Temporary is always false.
+type timeoutAnswerError struct {
+	class   string
+	timeout bool
+}
+
+func (a timeoutAnswerError) Error() string { return a.class }
+func (a timeoutAnswerError) Timeout() bool { return a.timeout }
+func (timeoutAnswerError) Temporary() bool { return false }
+
+type transientAnswerError struct {
+	class     string
+	transient bool
+}
+
+func (a transientAnswerError) Error() string     { return a.class }
+func (a transientAnswerError) IsTransient() bool { return a.transient }
+
+type hintAnswerError struct {
+	class string
+	wait  time.Duration
+}
+
+func (a hintAnswerError) Error() string                 { return a.class }
+func (a hintAnswerError) RetryAfterHint() time.Duration { return a.wait }
+
+// LogSafeError returns err rebuilt so that its text comes from types alone,
+// which httpclient applies to the errors [GetBytes] returns and every
+// observer receives. This package's errors and marks keep their words over a
+// reduced cause, a *url.Error becomes its cause, a failed tunnel its
+// *[ProxyConnectError], and the standard sentinels and an errno stay. Any
+// other error renders a class its type names, its reduced causes, "transport
+// failure", or for an empty join "request failed". errors.Is, errors.As,
+// [IsTransient] and [CauseOf] answer on the result (docs/security-model.md).
+// A reduced error comes back as the same value.
+func LogSafeError(err error) error {
+	if err == nil || reduced(err) {
+		return err
+	}
+	if r := keptUnderURL(err); r != nil {
+		return r
+	}
+	c := newCapture(true)
+	root := c.read(err)
+	return c.record().view(root.at)
+}
+
+// reduced reports an error LogSafeError returns as it is: a kept value, a
+// view, and this package's errors and marks over reduced causes, at most
+// projectBudget of them deep.
+func reduced(err error) bool {
+	for range projectBudget {
+		switch e := err.(type) {
+		case *diagError, *ProxyConnectError, *ResponseTooLargeError, *caFileError, *exhaustedError:
+			return !reflect.ValueOf(e).IsNil()
+		}
+		mark, cause := markCause(err)
+		if !mark {
+			return err != nil && kept(err)
+		}
+		if cause == nil {
+			return false
+		}
+		err = cause
+	}
+	return false
+}
+
+// markCause reports whether err is one of this package's marks and wrappers,
+// and the cause it holds; a nil mark holds none.
+func markCause(err error) (mark bool, cause error) {
+	switch e := err.(type) {
+	case *permanentError:
+		if e != nil {
+			cause = e.Err
+		}
+	case *transientError:
+		if e != nil {
+			cause = e.Err
+		}
+	case *attemptTimeoutError:
+		if e != nil {
+			cause = e.Err
+		}
+	case *stageError:
+		if e != nil {
+			cause = e.Unwrap()
+		}
+	case *elapsedError:
+		if e != nil {
+			cause = e.cause()
+		}
+	default:
+		return false, nil
+	}
+	return true, cause
+}
+
+// keptUnderURL is the kept value a chain of *url.Error envelopes holds, at
+// most projectBudget of them, nil for none, so reducing net/http's
+// commonest failures allocates nothing.
+func keptUnderURL(err error) error {
+	for range projectBudget {
+		u, ok := err.(*url.Error)
+		switch {
+		case !ok:
+			return nil
+		case u == nil || u.Err == nil:
+			return errRequestFailed
+		}
+		if err = nameHangUp(u.Err); kept(err) {
+			return err
+		}
+	}
+	return nil
+}
+
+// ProxyConnectErrorOf returns the first non-nil *ProxyConnectError one read
+// of err reaches in errors.As's order, one an As method hands out included,
+// else one built from the first tunnel operation it reached whose reason it
+// read whole: a *net.OpError with Op "proxyconnect" (the proxy not reached, or
+// a built transport failing before its CONNECT answer) or "socks connect" (a
+// failed SOCKS5 handshake), whose copy stays reachable through [errors.As]; an
+// unknown SOCKS5 failure text reads [ProxyRefused]. Anything else answers
+// (nil, false). The read is the classifiers' own, under their 128 slots; on a
+// reduced error it is the original error's record, past its text's cutoff
+// too.
+func ProxyConnectErrorOf(err error) (*ProxyConnectError, bool) {
+	if err == nil {
+		return nil, false
+	}
+	c := newCapture(true)
+	c.read(err)
+	rec := c.record()
+	tunnel := noPlace
+	for at := range rec.places {
+		s := rec.placed(at)
+		switch {
+		case s == nil:
+		case s.kind == kPCE:
+			pce, _ := s.v.(*ProxyConnectError)
+			return pce, true
+		case s.kind == kOp && tunnel == noPlace && s.reason.ok && s.whole:
+			tunnel = at
+		}
+	}
+	if tunnel == noPlace {
+		return nil, false
+	}
+	return rec.tunnelError(tunnel), true
+}
+
+// tunnelError is the *ProxyConnectError of the tunnel operation at place at:
+// its recorded reason over a copy of the operation.
+func (r *record) tunnelError(at int) *ProxyConnectError {
+	v := newViewer(r)
+	v.left--
+	v.shown[at] = true
+	pl := &r.places[at]
+	s := &r.samples[pl.s]
+	op, _ := s.v.(*net.OpError)
+	return &ProxyConnectError{cause: boxValue[error](v.op(at, pl, op)), reason: s.reason.v}
+}
+
+// topSample is the sample at the top of the read a door's rule looks at: the
+// root, or the child of a *url.Error at the root, and its place.
+func (c *capture) topSample() (s *sample, at int, underURL bool) {
+	if c.top[0] == noPlace {
+		return nil, noPlace, false
+	}
+	if root := c.samples.at(c.top[0]); root.kind != kURL {
+		return root, c.topAt[0], false
+	}
+	if c.top[1] == noPlace {
+		return nil, noPlace, true
+	}
+	return c.samples.at(c.top[1]), c.topAt[1], true
+}
+
+// deadlineAtTop reports context.DeadlineExceeded itself at the top, or a
+// value there that answered it by its own Is.
+func (c *capture) deadlineAtTop() bool {
+	s, _, _ := c.topSample()
+	return s != nil && s.kind == kForeign && s.local.is&deadlineBit != 0
+}
+
+// tunnelAtTop is the place of a tunnel operation at the top whose reason the
+// read recorded, and whether a *url.Error holds it.
+func (c *capture) tunnelAtTop() (at int, underURL bool) {
+	s, at, underURL := c.topSample()
+	if s == nil || s.kind != kOp || !s.reason.ok {
+		return noPlace, false
+	}
+	return at, underURL
+}
+
+// roundTripTimeoutAtTop reports net/http's timeoutError, or HTTP/2's
+// httpError whose Timeout answered true, at the top.
+func (c *capture) roundTripTimeoutAtTop() bool {
+	s, _, _ := c.topSample()
+	if s == nil || s.kind != kForeign {
+		return false
+	}
+	t := reflect.TypeOf(s.v)
+	if t.Kind() != reflect.Pointer || reflect.ValueOf(s.v).IsNil() {
+		return false
+	}
+	switch t = t.Elem(); {
+	case t.PkgPath() == "net/http" && t.Name() == "timeoutError":
+		return true
+	case t.PkgPath() == http2Pkg && t.Name() == "httpError":
+		return s.tmo.v
+	}
+	return false
+}

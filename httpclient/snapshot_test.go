@@ -623,8 +623,9 @@ func TestLogSafeErrorHandsOutCopiesOfMutableErrors(t *testing.T) {
 func TestAReducedNetworkErrorIsNeverTemporary(t *testing.T) {
 	r := LogSafeError(&net.OpError{Op: "accept", Net: "tcp", Err: syscall.EMFILE})
 	ne, ok := errors.AsType[net.Error](r)
-	if !ok || ne.Temporary() || ne.Timeout() {
-		t.Errorf("errors.As to net.Error: %v, Temporary %v, Timeout %v; want a non-temporary answer", ok, ok && ne.Temporary(), ok && ne.Timeout())
+	temporary, _ := ne.(interface{ Temporary() bool }) // the method net.Error still declares, deprecated
+	if !ok || temporary.Temporary() || ne.Timeout() {
+		t.Errorf("errors.As to net.Error: %v, Temporary %v, Timeout %v; want a non-temporary answer", ok, ok && temporary.Temporary(), ok && ne.Timeout())
 	}
 }
 

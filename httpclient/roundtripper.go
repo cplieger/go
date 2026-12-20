@@ -35,6 +35,9 @@ type TransportConfig struct {
 	Observer Observer
 	// CheckRetry overrides the retry policy. nil means the default policy:
 	// an error [IsTransient] accepts, or a status [IsRetryableStatus] accepts.
+	// It gets the round trip's error reduced, as [LogSafeError] renders it;
+	// an error the transport cannot read whole is not retried, whatever it
+	// says.
 	CheckRetry CheckRetry
 	// OnRetry is a hook called before each retry attempt, with the request
 	// and the failed attempt's response or error. The request carries the
@@ -134,29 +137,6 @@ func (rt *RetryRoundTripper) canRetry(req *http.Request) bool {
 	return req.Body == nil || req.Body == http.NoBody || req.GetBody != nil
 }
 
-func defaultCheckRetry(_ context.Context, resp *http.Response, err error) (bool, error) {
-	return retryableRoundTrip(resp, err), nil
-}
-
-// retryableRoundTrip is the default verdict on one round trip, GetBytes's and
-// the transport's: a transport error [IsTransient] accepts, or a status
-// [IsRetryableStatus] accepts.
-func retryableRoundTrip(resp *http.Response, err error) bool {
-	if err != nil {
-		return IsTransient(err)
-	}
-	return resp != nil && IsRetryableStatus(resp.StatusCode)
-}
-
-// retryAfterOf returns resp's Retry-After, capped at RetryAfterCap by
-// ParseRetryAfter so a hostile header cannot force an unbounded wait, or zero.
-func retryAfterOf(resp *http.Response) time.Duration {
-	if resp == nil {
-		return 0
-	}
-	return ParseRetryAfter(resp.Header.Get("Retry-After"))
-}
-
 // schedule returns the transport's budget: a zero MaxAttempts takes
 // defaultMaxAttempts and a negative one means one attempt.
 func (rt *RetryRoundTripper) schedule() schedule {
@@ -180,90 +160,121 @@ func (rt *RetryRoundTripper) transport() http.RoundTripper {
 	return sharedDirect
 }
 
-func (rt *RetryRoundTripper) getCheckRetry() CheckRetry {
-	if rt.checkRetry != nil {
-		return rt.checkRetry
-	}
-	return defaultCheckRetry
-}
-
 // RoundTrip implements http.RoundTripper: it retries an eligible request on a
 // failure its policy accepts, honoring Retry-After on every retried status
 // (RFC 9110 defines it for 503 and 3xx, RFC 6585 for 429), and never mutates req.
 //
 // When retries run out the last response comes back with a nil error, even a
 // retryable 503: the caller must close its body and check resp.StatusCode.
+// An error the transport cannot read whole is never retried, whatever a
+// CheckRetry of yours says.
 func (rt *RetryRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	obs := newObservation(rt.observer)
 	if !rt.canRetry(req) {
 		if !obs.on {
-			return rt.roundTripOnce(req)
+			t := rt.roundTripOnce(req)
+			return t.resp, t.err
 		}
 		obs.begin(0)
-		resp, err := rt.observedTrip(&obs, req)
+		t := rt.observedTrip(&obs, req)
 		obs.settle(0)
-		return resp, obs.finish(err)
+		return t.resp, obs.finish(t.err, t.err)
 	}
 	ctx := req.Context()
-	check := rt.getCheckRetry()
-	var resp *http.Response
-	var err error
+	var t trip
 	_, stopErr := rt.schedule().run(ctx, func(n int) (bool, time.Duration) {
 		obs.begin(n)
 		tryReq, buildErr := rt.buildAttemptRequest(ctx, req, n)
 		if buildErr != nil {
-			resp, err = nil, buildErr
-			obs.endResponse(nil, err)
+			a := readOnce(buildErr)
+			t = trip{err: a.err, f: a.f}
+			obs.end(t.err, 0, 0, t.f.cause())
 			return true, 0
 		}
-		resp, err = rt.observedTrip(&obs, tryReq) //nolint:bodyclose // the body goes back to the caller, or drainResp closes it in pause or on a stop
-		retry, checkErr := check(ctx, resp, err)
+		t = rt.observedTrip(&obs, tryReq)
+		retry, checkErr := rt.retry(ctx, &t)
 		switch {
 		case checkErr != nil:
-			drainResp(resp)
-			resp, err = nil, newStageError("check retry", project(checkErr))
+			drainResp(t.resp)
+			t = trip{err: LogSafeError(newStageError("check retry", checkErr))}
 			return true, 0
-		case !retry:
+		case !retry, t.err != nil && !t.f.whole():
 			return true, 0
 		case ctx.Err() != nil:
-			drainResp(resp)
-			resp, err = nil, ctx.Err()
+			drainResp(t.resp)
+			t = trip{err: ctx.Err()}
 			return true, 0
 		}
-		return false, retryAfterOf(resp)
+		return false, t.wait
 	}, func(retry int, _ time.Duration) {
 		if rt.onRetry != nil {
-			rt.onRetry(retry, req, resp, err)
+			rt.onRetry(retry, req, t.resp, t.err)
 		}
-		drainResp(resp)
+		drainResp(t.resp)
 	}, obs.settle)
 	switch {
-	case errors.Is(stopErr, ErrMaxElapsed) && err != nil:
-		return nil, obs.finish(newElapsedError(err))
+	case errors.Is(stopErr, ErrMaxElapsed) && t.err != nil:
+		return nil, obs.finish(newElapsedError(t.err), nil)
 	case errors.Is(stopErr, ErrMaxElapsed):
-		return nil, obs.finish(ErrMaxElapsed)
+		return nil, obs.finish(ErrMaxElapsed, nil)
 	case stopErr != nil:
-		return nil, obs.finish(stopErr)
+		return nil, obs.finish(stopErr, nil)
 	}
-	return resp, obs.finish(err)
+	return t.resp, obs.finish(t.err, t.err)
+}
+
+// retry is the policy's verdict on one round trip: a CheckRetry of yours, or
+// the default, a transport error [IsTransient] accepts or a status
+// [IsRetryableStatus] accepts, read from the round trip's one read.
+func (rt *RetryRoundTripper) retry(ctx context.Context, t *trip) (bool, error) {
+	if rt.checkRetry != nil {
+		return rt.checkRetry(ctx, t.resp, t.err)
+	}
+	if t.err != nil {
+		return t.f.transient(), nil
+	}
+	return t.resp != nil && IsRetryableStatus(t.resp.StatusCode), nil
+}
+
+// trip is one round trip as the transport read it: the response, or the
+// error reduced and its facts, and the response's capped Retry-After, read
+// once when it arrived.
+type trip struct {
+	resp *http.Response
+	err  error
+	f    facts
+	wait time.Duration
 }
 
 // observedTrip sends one attempt, timed from its send, and closes the
 // observation's open attempt with its result.
-func (rt *RetryRoundTripper) observedTrip(obs *observation, req *http.Request) (*http.Response, error) {
+func (rt *RetryRoundTripper) observedTrip(obs *observation, req *http.Request) trip {
 	obs.sending()
-	resp, err := rt.roundTripOnce(req)
-	obs.endResponse(resp, err)
-	return resp, err
+	t := rt.roundTripOnce(req)
+	status := 0
+	if t.resp != nil {
+		status = t.resp.StatusCode
+	}
+	obs.end(t.err, status, t.wait, t.f.cause())
+	return t
 }
 
 // roundTripOnce sends one attempt through the base transport, naming its bare
 // io.EOF hang-up so CheckRetry, OnRetry and the caller all see a reset, and
-// classifying what the transport returned: it is the boundary this package's
-// diagnostics enter from outside, so no text it cannot vouch for leaves here.
-func (rt *RetryRoundTripper) roundTripOnce(req *http.Request) (*http.Response, error) {
-	resp, err := rt.transport().RoundTrip(req)
-	return resp, project(markRoundTripTimeout(req.Context(), nameHangUp(err)))
+// reading what the transport returned once: it is the boundary this
+// package's diagnostics enter from outside, so no text it cannot vouch for
+// leaves here.
+func (rt *RetryRoundTripper) roundTripOnce(req *http.Request) trip {
+	resp, err := rt.transport().RoundTrip(req) //nolint:bodyclose // the body goes back to the caller in the trip, or drainResp closes it in pause or on a stop
+	t := trip{resp: resp}
+	if resp != nil {
+		t.wait = ParseRetryAfter(resp.Header.Get("Retry-After"))
+	}
+	if err != nil {
+		a := readTrip(req.Context(), nameHangUp(err), resp != nil)
+		t.err, t.f = a.err, a.f
+	}
+	return t
 }
 
 // buildAttemptRequest clones req for a single attempt. The caller's request is
@@ -277,13 +288,13 @@ func (rt *RetryRoundTripper) buildAttemptRequest(ctx context.Context, req *http.
 	if req.GetBody != nil {
 		body, bodyErr := req.GetBody()
 		if bodyErr != nil {
-			return nil, newStageError("rewind request body", project(bodyErr))
+			return nil, newStageError("rewind request body", bodyErr)
 		}
 		tryReq.Body = body
 	}
 	if rt.prepareRetry != nil {
 		if prepErr := rt.prepareRetry(tryReq); prepErr != nil {
-			return nil, newStageError("prepare retry", project(prepErr))
+			return nil, newStageError("prepare retry", prepErr)
 		}
 	}
 	return tryReq, nil

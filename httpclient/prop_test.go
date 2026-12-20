@@ -308,8 +308,8 @@ func TestIsRetryableStatus_cross_classifier_invariants_property(t *testing.T) {
 		if got, want := (&StatusError{Code: code}).IsTransient(), retryable && code != http.StatusTooManyRequests; got != want {
 			t.Fatalf("StatusError{%d}.IsTransient() = %v, want %v (IsRetryableStatus = %v)", code, got, want, retryable)
 		}
-		if got, _ := defaultCheckRetry(t.Context(), &http.Response{StatusCode: code}, nil); got != retryable {
-			t.Fatalf("defaultCheckRetry(HTTP %d) = %v, IsRetryableStatus = %v", code, got, retryable)
+		if got, _ := (&RetryRoundTripper{}).retry(t.Context(), &trip{resp: &http.Response{StatusCode: code}}); got != retryable {
+			t.Fatalf("the transport's default policy on HTTP %d = %v, IsRetryableStatus = %v", code, got, retryable)
 		}
 		if retryable && code != http.StatusRequestTimeout && code != http.StatusTooManyRequests &&
 			!errors.Is(&StatusError{Code: code}, ErrServerError) {

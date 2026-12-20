@@ -2,6 +2,40 @@
 
 This page lists, newest first, each change of httpclient that asks you to edit your code, and the edits. To find the steps between your pin and the new one, run `git diff httpclient/<your version>..httpclient/<new version> -- httpclient/docs/migrating.md` in a clone of cplieger/go, such as `git diff httpclient/v2.0.0-dev.12..httpclient/v2.0.0-dev.14 -- httpclient/docs/migrating.md`, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## Each failed attempt is read once, and every answer comes from that read
+
+The retry verdict, `IsTransient`, `CauseOf`, `LogSafeError`, `ProxyConnectErrorOf`, the observer and the log lines now read one record of each error, so they agree on what they saw.
+
+Verdicts and marks:
+
+1. An observer never changes how many attempts `Do` runs: the decision reads the same record with and without one.
+2. An error httpclient cannot read whole, more than 128 slots or one that holds a cycle, is never retried: not by default, not under a rate-limit option, and not by the retry round tripper when a `TransportConfig.CheckRetry` of yours asks to retry it. A cycle used to read as nothing and could be retried.
+3. A value met again in the same tree (the same pointer) spends a slot at each place it appears, and so does every value under it, so a tree that reuses a subtree reaches the 128-slot bound sooner. Values are merged by pointer identity only, never by `==`. Each `As` answer spends the slots its value's reading needs at each place its owner appears.
+4. An error whose `As` hands out a `*net.OpError` holding `context.DeadlineExceeded`, beside a timeout that only matches the deadline, is retried as a timeout; it used to read as your own context's expiry.
+5. `WithAttemptTimeout` marks an expired attempt only when your function's error is `context.DeadlineExceeded` itself, answers `Is(context.DeadlineExceeded)` by its own `Is` method, or is one `*url.Error` over such a value. A deadline found only deeper, under a `fmt.Errorf` `%w` wrapper or a `Transient` wrapper of yours, or in one branch of a join, no longer marks the error: return the deadline itself, give your error type an `Is` method, or mark a bound you own with `AttemptTimeout`. In a join, a branch whose `IsTransient()` reports false now wins in either order over an `AttemptTimeout` mark or a proxy failing on its side (`ProxyUnavailable`), as it does over a true verdict; a mark still stands over the error it wraps, that error's verdict included. The rate-limit options keep their order.
+6. `GetBytes` no longer marks the error a redirect hook returned with `AttemptTimeout`.
+7. `CauseOf` on an error too large to read whole can name a different cause.
+
+Status, waits and your methods:
+
+8. An error not read whole gives no status and no wait: `Attempt.Status`, `Attempt.RetryAfter` and the logged `status` are zero where they come from the error, and its reduction answers no `Transient` or `RetryAfterHint` for the whole. A response's own status code and `Retry-After` still count.
+9. A response's `Retry-After` is read once, when the response arrives and before any hook runs, against one clock reading: `StatusError.RetryAfter()` has it raw, and the observer, the wait and `GetBytes`'s exhaustion hint have it capped at `RetryAfterCap`. A hook that edits the header no longer changes the wait.
+10. Each method of your error types (`Timeout`, `IsTransient`, `RetryAfterHint`, `Is`, `As`, `Unwrap`) runs once per question per pointer in one read, and once per place for a value with no pointer identity. A method that panics answers nothing for its question, and no `As` answer stands in for it: an interface your type implements is never asked for through its `As`. A `*url.Error`'s or a `*net.OpError`'s `Timeout` is read from its cause's recorded answer.
+11. `ProxyConnectErrorOf` asks your errors the classifiers' questions under their budget, so the methods it calls change.
+
+Text and inspection of a reduced error:
+
+12. `LogSafeError`'s text still stops at 32 errors, a stripped `*url.Error` counted, and now also counts a nil branch of a join and each place a shared value appears. `LogSafeError` of a reduced error returns the same value, marks, wrappers and a `*ProxyConnectError` included, where some came back as a new value with the same text. `GetBytes`'s error once its retries run out is one of httpclient's own errors, so `LogSafeError` and the observer's `Outcome.Err` keep its `retries exhausted after` text.
+13. A reduced error placed inside a new error is read again from its saved record, without calling your methods again, and keeps its own 32-error cutoff: `errors.Is` against that earlier reduced value no longer matches the new reduction.
+14. `LogSafeError` of a `*StatusError` or a `*ProxyError` no longer returns that type itself, and neither does `GetBytes` for a status: replace a direct type assertion such as `err.(*httpclient.StatusError)` with `errors.As`. `errors.As` to `*StatusError`, `*RedirectRefusedError` or `*ProxyError` on a reduced error returns a fresh copy on each call, whose fields and methods answer as the original's did: a pointer comparison sees another value, and an edit of the copy or of the original reaches neither the other nor the reduction. `errors.Is` against your original value still matches. `*ResponseTooLargeError` is kept as it is. Reducing a `*StatusError`, or a `*url.Error` over anything but a sentinel or an errno, allocates.
+15. `errors.As` to `net.Error` on a reduced error answers the recorded `Timeout()` and `Temporary()` false, for a network error copy too.
+
+Proxy failures:
+
+16. `ProxyConnectErrorOf` reads the error once, under the classifiers' 128 slots, where each of its two searches had 128 of its own. It returns the first non-nil `*ProxyConnectError` the read reaches in `errors.As`'s order, one an `As` method hands out included, else one built from the first tunnel operation whose cause it read whole, else `(nil, false)`. A tunnel whose operation sits in the last slot, its cause past it, no longer answers. On an error not read whole the answer names what was read, and no retry reads it.
+17. On a reduced error `ProxyConnectErrorOf` reads the original's record, a tunnel past the 32-error text cutoff included. A tunnel's reason is recorded once, so a reduced SOCKS5 failure read again through a wrapper whose `As` forwards to it keeps its reason: beside a retryable dial failure it is retried in either order by `IsTransient`, `Do`, `GetBytes` and the retry round tripper, and with a 429 beside it both rate-limit modes take that 429's wait in either order.
+18. The `*ProxyConnectError` that `ProxyConnectErrorOf` builds, and the one `Do` returns for a tunnel at the top of your function's error or under one `*url.Error`, reach a reduced copy of their cause: `errors.As` to `*net.OpError` gives a copy with `Op` and `Net` and no `Source` or `Addr`, a `*net.DNSError` under it is reached within the 32-error cutoff, no method of your error runs again, and `Timeout()` is the recorded answer. Read the operation's fields from that copy, not from the original.
+
 ## Every status the client would not retry alone refuses the retry, in any branch
 
 1. `IsTransient`, `Do`, `GetBytes` and the retry round tripper refuse the retry for a `*StatusError` whose code `IsRetryableStatus` rejects, such as a 404, a 410 or a 501, wherever it sits in the error and under `MarkTransient` too, as they did for a 401 or a 403. A join of a 503 and a 404 was retried with the 503 first; it is retried in neither order. If your application retries one of those statuses on purpose, retry it in a bounded loop of your own and return the last attempt's error, as it came, when that loop gives up.

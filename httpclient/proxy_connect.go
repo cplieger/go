@@ -3,7 +3,6 @@ package httpclient
 import (
 	"context"
 	"errors"
-	"net"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -58,12 +57,14 @@ func (r ProxyConnectReason) String() string {
 // ProxyConnectError is a failed tunnel through a [WithProxy] proxy: a CONNECT
 // answer other than 200, a failed SOCKS5 handshake, or a proxy not reached or
 // gone before its answer. Its text is a fixed reason, never the proxy's
-// address, login or answer. It keeps net/http's *net.OpError, and any
-// *net.DNSError under it, for [errors.As], [errors.Is] and Timeout;
-// [errors.Unwrap] returns nil, so no chain walk renders them. Built transports
-// type a CONNECT answer, and [Do], [GetBytes] and the [RetryRoundTripper]
-// every failure; [ProxyConnectErrorOf] reads the raw OpError [New]'s client
-// returns.
+// address, login or answer. [errors.As] and [errors.Is] reach a bounded,
+// reduced copy of its cause: the *net.OpError with its Op and Net and no
+// address, and a *net.DNSError or another cause under it within the
+// reduction's cutoff; Timeout is the answer recorded when the failure was
+// read. [errors.Unwrap] returns nil, so no chain walk renders them. Built
+// transports type a CONNECT answer, and [Do], [GetBytes] and the
+// [RetryRoundTripper] every failure; [ProxyConnectErrorOf] reads the raw
+// OpError [New]'s client returns.
 type ProxyConnectError struct {
 	cause  *valueBox[error]
 	reason ProxyConnectReason
@@ -89,80 +90,6 @@ func (e *ProxyConnectError) Is(target error) bool { return errors.Is(unbox(e.cau
 func (e *ProxyConnectError) As(target any) bool {
 	cause := unbox(e.cause)
 	return cause != nil && errors.As(cause, target)
-}
-
-// ProxyConnectErrorOf returns the first non-nil *ProxyConnectError in err's
-// tree, in errors.As's order, else one built from the first *net.OpError with
-// Op "proxyconnect" (the proxy not reached, or a built transport failing before
-// its CONNECT answer) or "socks connect" (a failed SOCKS5 handshake), which
-// stays reachable through [errors.As]; an unknown SOCKS5 failure text reads
-// [ProxyRefused]. Anything else answers (nil, false): an https proxy's TLS
-// close_notify before its answer, a malformed CONNECT answer, and one past the
-// 128 slots, nil ones included, that each of its two searches reads itself.
-func ProxyConnectErrorOf(err error) (*ProxyConnectError, bool) {
-	if pce, ok := firstOf(err, func(e *ProxyConnectError) bool { return e != nil }); ok {
-		return pce, true
-	}
-	op, ok := firstOf(err, func(e *net.OpError) bool { return e != nil && (e.Op == opProxyConnect || e.Op == opSocksConnect) })
-	if !ok {
-		return nil, false
-	}
-	return tunnelError(op)
-}
-
-// firstOf returns the first T in err's tree that keep accepts, a value of
-// type T or one its As hands out, in errors.As's pre-order, reading at most
-// scanBudget slots itself; a match keep rejects, such as a nil pointer or a
-// *net.OpError of no tunnel, is passed over.
-func firstOf[T error](err error, keep func(T) bool) (T, bool) {
-	f := finder[T]{keep: keep, left: scanBudget}
-	return f.find(err)
-}
-
-type finder[T error] struct {
-	keep func(T) bool
-	left int
-}
-
-// find charges every slot it reads, a nil one included, as the walker does.
-func (f *finder[T]) find(e error) (T, bool) {
-	var zero T
-	if f.left == 0 {
-		return zero, false
-	}
-	f.left--
-	if e == nil {
-		return zero, false
-	}
-	if t, ok := f.match(e); ok || f.left == 0 {
-		return t, ok
-	}
-	many, one := unwrapped(e)
-	if one != nil {
-		many = []error{one}
-	}
-	for _, k := range many {
-		if f.left == 0 {
-			break
-		}
-		if t, ok := f.find(k); ok {
-			return t, true
-		}
-	}
-	return zero, false
-}
-
-func (f *finder[T]) match(e error) (T, bool) {
-	if t, ok := e.(T); ok && f.keep(t) {
-		return t, true
-	}
-	if a, ok := e.(asser); ok {
-		if t, ok := aliasValue[T](a); ok && f.keep(t) {
-			return t, true
-		}
-	}
-	var zero T
-	return zero, false
 }
 
 // opProxyConnect and opSocksConnect are the Op of net/http's *net.OpError
@@ -225,8 +152,12 @@ func socksReason(cause facts, text string) ProxyConnectReason {
 
 // socksText is a SOCKS5 reply's words, which net/http's client writes with
 // errors.New: the one foreign rendering this package reads, and only into a
-// reason. Any other cause, a nil one included, has none.
+// reason. A reduced reply is read from the value its view stands for. Any
+// other cause, a nil one included, has none.
 func socksText(cause error) string {
+	if d, ok := cause.(*diagError); ok && d != nil {
+		cause = unbox(d.own)
+	}
 	if reflect.TypeOf(cause) == errorStringType && !reflect.ValueOf(cause).IsNil() {
 		return cause.Error()
 	}
@@ -249,39 +180,4 @@ func proxyConnectResponse(_ context.Context, _ *url.URL, _ *http.Request, resp *
 		return &ProxyConnectError{reason: ProxyUnavailable}
 	}
 	return &ProxyConnectError{reason: ProxyRefused}
-}
-
-// withProxyConnectError returns err with a tunnel's *net.OpError at its top,
-// or directly under a *url.Error, replaced by its *ProxyConnectError. A
-// *url.Error is rebuilt, never changed, since err is the caller's.
-func withProxyConnectError(err error) error {
-	switch e := err.(type) {
-	case *net.OpError:
-		if pce, ok := tunnelError(e); ok {
-			return pce
-		}
-	case *url.Error:
-		if e == nil {
-			break
-		}
-		if op, ok := e.Err.(*net.OpError); ok {
-			if pce, ok := tunnelError(op); ok {
-				return &url.Error{Op: e.Op, URL: e.URL, Err: pce}
-			}
-		}
-	}
-	return err
-}
-
-// tunnelError is op's *ProxyConnectError when op is a tunnel's.
-func tunnelError(op *net.OpError) (*ProxyConnectError, bool) {
-	if op == nil || op.Op != opProxyConnect && op.Op != opSocksConnect {
-		return nil, false
-	}
-	s := walker{left: scanBudget}
-	reason, _ := s.op(op)
-	if !reason.ok {
-		return nil, false
-	}
-	return &ProxyConnectError{cause: boxValue[error](op), reason: reason.v}, true
 }

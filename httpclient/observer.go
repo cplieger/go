@@ -1,9 +1,6 @@
 package httpclient
 
-import (
-	"net/http"
-	"time"
-)
+import "time"
 
 // Attempt is one try a door made: one call of Do's function, one GetBytes
 // request, or one RetryRoundTripper round trip.
@@ -23,9 +20,11 @@ type Attempt struct {
 	// the body read; the transport stops at the response headers.
 	Duration time.Duration
 	// RetryAfter is the response's Retry-After, capped at RetryAfterCap, zero
-	// when there is none. Do reads it from the function's error before the
-	// redaction: its longest RetryAfterHint when positive, else the
-	// RetryAfter of the *StatusError Status names.
+	// when there is none; it is read once, when the response arrives. Do reads
+	// it from the function's error, in the one read that decides the retry:
+	// its longest RetryAfterHint when positive, else the RetryAfter of the
+	// *StatusError Status names, and zero for an error that read cannot
+	// finish.
 	RetryAfter time.Duration
 	// Wait is the sleep the door starts before the next try: the backoff, a
 	// Retry-After or a rate-limit wait. It is zero when the call ends after
@@ -36,9 +35,10 @@ type Attempt struct {
 	// Number is the try's place in the call, 1 for the first.
 	Number int
 	// Status is the HTTP status, zero when no response arrived. Do reads it
-	// from the function's error before the redaction: of its *StatusErrors,
-	// the one that decides the retry, a status the client would not retry
-	// alone before a 429 before the rest, the lowest code among equals.
+	// from the function's error, in the one read that decides the retry: of
+	// its *StatusErrors, the one that decides, a status the client would not
+	// retry alone before a 429 before the rest, the lowest code among equals,
+	// and zero for an error that read cannot finish.
 	Status int
 	// Cause is CauseOf(Err).
 	Cause Cause
@@ -117,46 +117,15 @@ func (o *observation) sending() {
 	}
 }
 
-// end closes the open attempt with its error, redacted, its status and its
-// Retry-After. Its callers check on first, so they skip their own parsing.
-func (o *observation) end(err error, status int, retryAfter time.Duration) {
-	a := &o.attempt
-	a.Duration = time.Since(a.Start)
-	a.Err = LogSafeError(err)
-	a.Status, a.RetryAfter, a.Cause = status, retryAfter, CauseOf(a.Err)
-}
-
-// endErr closes the open attempt from its error alone, as Do sees a try,
-// and returns the facts the error's one walk found. With an observer the
-// walk is the reduction's, so the record and the verdict read one answer.
-func (o *observation) endErr(err error) facts {
+// end closes the open attempt with what its door read once: the reduced
+// error, the status, the capped Retry-After and the cause.
+func (o *observation) end(diag error, status int, retryAfter time.Duration, cause Cause) {
 	if !o.on {
-		return scanOf(err)
-	}
-	reduced := LogSafeError(err)
-	f := scanOf(reduced)
-	status, retryAfter := errStatus(f)
-	o.end(reduced, status, retryAfter)
-	return f
-}
-
-// endResponse closes the open attempt from a round trip's result: resp's
-// status and capped Retry-After when one arrived, with or without err.
-func (o *observation) endResponse(resp *http.Response, err error) {
-	if resp == nil {
-		o.endHeader(err, 0, nil)
 		return
 	}
-	o.endHeader(err, resp.StatusCode, resp.Header)
-}
-
-// endHeader closes the open attempt from a status and the header it came
-// with, zero and nil when no response arrived, reading the header's
-// Retry-After capped.
-func (o *observation) endHeader(err error, status int, header http.Header) {
-	if o.on {
-		o.end(err, status, ParseRetryAfter(header.Get("Retry-After")))
-	}
+	a := &o.attempt
+	a.Duration = time.Since(a.Start)
+	a.Err, a.Status, a.RetryAfter, a.Cause = diag, status, retryAfter, cause
 }
 
 // settle reports the open attempt with the wait that follows it; schedule.run
@@ -168,21 +137,27 @@ func (o *observation) settle(wait time.Duration) {
 	}
 }
 
-// finish reports the call's outcome with err redacted and returns err
-// unchanged, so a door can end with return o.finish(err).
-func (o *observation) finish(err error) error { return o.finishAs(err, err) }
-
-// finishAs reports rec, redacted, as the outcome and returns ret: a door whose
-// returned error wraps a cause reduces the cause first and reports that.
-func (o *observation) finishAs(ret, rec error) error {
+// finish reports the call's outcome and returns ret, so a door can end with
+// return o.finish(ret, diag): diag is ret as the door's read reduced it, nil
+// for an error the door did not read, such as a context's, which is reduced
+// here.
+func (o *observation) finish(ret, diag error) error {
 	if o.on && o.obs.Outcome != nil {
-		o.obs.Outcome(Outcome{Err: LogSafeError(rec), Duration: time.Since(o.start), Attempts: o.attempt.Number})
+		if diag == nil {
+			diag = LogSafeError(ret)
+		}
+		o.obs.Outcome(Outcome{Err: diag, Duration: time.Since(o.start), Attempts: o.attempt.Number})
 	}
 	return ret
 }
 
-// errStatus reads a Do error's [Attempt.Status] and [Attempt.RetryAfter].
+// errStatus reads a Do error's [Attempt.Status] and [Attempt.RetryAfter]:
+// none for an error not read whole, whose deciding status and wait may lie
+// past the read.
 func errStatus(f facts) (status int, retryAfter time.Duration) {
+	if !f.whole() {
+		return 0, 0
+	}
 	retryAfter = f.hint.v
 	if f.status.ok {
 		status = f.status.v.code
