@@ -8,14 +8,14 @@ This page is for a developer handling what comes back from a call. It covers how
 
 | Status | `errors.Is` matches | `IsTransient` |
 | --- | --- | --- |
-| 1xx, 3xx | no sentinel | false |
+| 1xx, 3xx | no sentinel | false, even under `MarkTransient` |
 | 401 | `ErrUnauthorized` | false, even under `MarkTransient` |
 | 403 | `ErrForbidden` | false, even under `MarkTransient` |
 | 408 | no sentinel | true |
 | 429 | `ErrRateLimited` | false, even under `MarkTransient`; `Do` retries it only with a rate-limit option |
-| other 4xx | no sentinel | false |
-| 500 to 599 | `ErrServerError` | true when `IsRetryableStatus` accepts the code |
-| 600 or more | `ErrServerError` | false |
+| other 4xx | no sentinel | false, even under `MarkTransient` |
+| 500 to 599 | `ErrServerError` | true when `IsRetryableStatus` accepts the code, else false even under `MarkTransient` |
+| 600 or more | `ErrServerError` | false, even under `MarkTransient` |
 
 A 3xx reaches your code only when the client does not follow redirects. That happens under `RefuseAllRedirects`, or any `CheckRedirect` returning `http.ErrUseLastResponse`, and net/http then returns the 3xx response itself with a nil error. A followed redirect never surfaces a 3xx, so a client on `DefaultRedirectPolicy` or an allowlist sees no difference.
 

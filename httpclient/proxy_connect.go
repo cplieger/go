@@ -91,23 +91,77 @@ func (e *ProxyConnectError) As(target any) bool {
 	return cause != nil && errors.As(cause, target)
 }
 
-// ProxyConnectErrorOf returns the *ProxyConnectError in err's chain, or one
-// built from its first *net.OpError when that has Op "proxyconnect" (the proxy
-// was not reached, or on a built transport failed before its CONNECT answer)
-// or "socks connect" (a SOCKS5 handshake failed), keeping that *net.OpError
-// reachable through [errors.As]. An unknown SOCKS5 failure text reads
-// [ProxyRefused]. Any other err answers (nil, false), such as an https proxy's
-// TLS close_notify before its answer (io.ErrUnexpectedEOF, CauseReset) and a
-// malformed CONNECT answer (net/http's parse error).
+// ProxyConnectErrorOf returns the first non-nil *ProxyConnectError in err's
+// tree, in errors.As's order, else one built from the first *net.OpError with
+// Op "proxyconnect" (the proxy not reached, or a built transport failing before
+// its CONNECT answer) or "socks connect" (a failed SOCKS5 handshake), which
+// stays reachable through [errors.As]; an unknown SOCKS5 failure text reads
+// [ProxyRefused]. Anything else answers (nil, false), such as an https proxy's
+// TLS close_notify before its answer and a malformed CONNECT answer, as does
+// one each search reaches past its 128 slots, nil ones included.
 func ProxyConnectErrorOf(err error) (*ProxyConnectError, bool) {
-	if pce, ok := errors.AsType[*ProxyConnectError](err); ok {
+	if pce, ok := firstOf(err, func(e *ProxyConnectError) bool { return e != nil }); ok {
 		return pce, true
 	}
-	op, ok := errors.AsType[*net.OpError](err)
+	op, ok := firstOf(err, func(e *net.OpError) bool { return e != nil && (e.Op == opProxyConnect || e.Op == opSocksConnect) })
 	if !ok {
 		return nil, false
 	}
 	return tunnelError(op)
+}
+
+// firstOf returns the first T in err's tree that keep accepts, a value of
+// type T or one its As hands out, in errors.As's pre-order, read to
+// scanBudget values; a rejected match, a nil pointer, is passed over.
+func firstOf[T error](err error, keep func(T) bool) (T, bool) {
+	f := finder[T]{keep: keep, left: scanBudget}
+	return f.find(err)
+}
+
+type finder[T error] struct {
+	keep func(T) bool
+	left int
+}
+
+// find charges every slot it reads, a nil one included, as the walker does.
+func (f *finder[T]) find(e error) (T, bool) {
+	var zero T
+	if f.left == 0 {
+		return zero, false
+	}
+	f.left--
+	if e == nil {
+		return zero, false
+	}
+	if t, ok := f.match(e); ok || f.left == 0 {
+		return t, ok
+	}
+	many, one := unwrapped(e)
+	if one != nil {
+		many = []error{one}
+	}
+	for _, k := range many {
+		if f.left == 0 {
+			break
+		}
+		if t, ok := f.find(k); ok {
+			return t, true
+		}
+	}
+	return zero, false
+}
+
+func (f *finder[T]) match(e error) (T, bool) {
+	if t, ok := e.(T); ok && f.keep(t) {
+		return t, true
+	}
+	if a, ok := e.(asser); ok {
+		if t, ok := aliasValue[T](a); ok && f.keep(t) {
+			return t, true
+		}
+	}
+	var zero T
+	return zero, false
 }
 
 // opProxyConnect and opSocksConnect are the Op of net/http's *net.OpError

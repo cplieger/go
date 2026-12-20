@@ -85,12 +85,12 @@ func CauseOf(err error) Cause { return scanOf(err).cause() }
 // isTimeout reports whether an error in err's tree timed out.
 func isTimeout(err error) bool { return scanOf(err).timedOut() }
 
-// facts is what one walk of an error tree finds. Each answer field holds the
-// first answer met in pre-order, which is the one errors.As would return.
+// facts is what one walk of an error tree finds, whatever the order of its
+// branches (join).
 type facts struct {
-	hint    answer[time.Duration] // a RetryAfterHint's wait
-	status  answer[statusFact]    // the first *StatusError
-	limit   answer[time.Duration] // the first 429's Retry-After
+	hint    answer[time.Duration] // the longest RetryAfterHint wait
+	status  answer[statusFact]    // the deciding status (decides)
+	limit   answer[time.Duration] // the longest 429 Retry-After
 	is      uint64                // bit i: probeSentinels[i] matches, as errors.Is would report
 	found   finding
 	verdict answer[bool] // a Transient's IsTransient
@@ -115,7 +115,7 @@ const (
 	foundNetDeadline // a *net.OpError or *net.DNSError that matches the deadline
 	foundPermanent
 	foundAttempt
-	foundRefusal // a 401 or 403, or a proxy's refusal
+	foundRefusal // a status the client would not retry alone, or a proxy's refusal
 	foundProxyUp // a proxy failing on its side
 	foundCut     // the walk's budget ended before the tree did
 )
@@ -133,20 +133,70 @@ func (a answer[T]) or(b answer[T]) answer[T] {
 	return b
 }
 
-// then is f followed in pre-order by g.
+// then is f, a value's own facts, over g, what lies below it: a verdict f
+// answered stands over g's, as [MarkTransient] overrides the error it wraps.
 func (f facts) then(g facts) facts {
+	v := f.verdict.or(g.verdict)
+	f = f.join(g)
+	f.verdict = v
+	return f
+}
+
+// join is f beside g, so the order of a join's branches decides nothing: a
+// finding or a sentinel of either, a false verdict over a true one, the
+// longer of two waits, and the status that decides.
+func (f facts) join(g facts) facts {
 	f.is |= g.is
 	f.found |= g.found
-	f.verdict = f.verdict.or(g.verdict)
-	f.hint = f.hint.or(g.hint)
-	f.status = f.status.or(g.status)
-	f.limit = f.limit.or(g.limit)
+	switch {
+	case !f.verdict.ok:
+		f.verdict = g.verdict
+	case g.verdict.ok:
+		f.verdict.v = f.verdict.v && g.verdict.v
+	}
+	f.hint = longest(f.hint, g.hint)
+	f.limit = longest(f.limit, g.limit)
+	f.status = decides(f.status, g.status)
 	return f
+}
+
+func longest(a, b answer[time.Duration]) answer[time.Duration] {
+	if !a.ok || b.ok && b.v > a.v {
+		return b
+	}
+	return a
+}
+
+// decides is the status of a and b that decides a retry: one the client would
+// not retry alone, then a 429, then the rest; the lower code among equals, then
+// the longer Retry-After.
+func decides(a, b answer[statusFact]) answer[statusFact] {
+	switch {
+	case !a.ok:
+		return b
+	case !b.ok:
+		return a
+	}
+	ra, rb := statusRank(a.v.code), statusRank(b.v.code)
+	if rb > ra || rb == ra && (b.v.code < a.v.code || b.v.code == a.v.code && b.v.wait > a.v.wait) {
+		return b
+	}
+	return a
+}
+
+func statusRank(code int) int {
+	switch {
+	case code == http.StatusTooManyRequests:
+		return 1
+	case !IsRetryableStatus(code):
+		return 2
+	}
+	return 0
 }
 
 func (f facts) has(bits uint64) bool { return f.is&bits != 0 }
 
-// statusCode is the first *StatusError's code, 0 for none.
+// statusCode is the deciding *StatusError's code, 0 for none.
 func (f facts) statusCode() int {
 	return f.status.v.code
 }
@@ -457,25 +507,26 @@ func (s *walker) ours(err error, f facts) (node, bool) {
 	return s.children(err, f), true
 }
 
-// children reads err's children after f, charging every slot, a nil one
+// children reads err's children below f, charging every slot, a nil one
 // included, and keeps the ones it read.
 func (s *walker) children(err error, f facts) node {
 	many, one := unwrapped(err)
 	if one != nil {
 		return node{f: f.then(s.visit(one)), one: one}
 	}
+	var below facts
 	for i, k := range many {
 		if s.left == 0 {
-			f.found |= foundCut
-			return node{f: f, many: many[:i]}
+			below.found |= foundCut
+			return node{f: f.then(below), many: many[:i]}
 		}
 		if k == nil {
 			s.left--
 			continue
 		}
-		f = f.then(s.visit(k))
+		below = below.join(s.visit(k))
 	}
-	return node{f: f, many: many}
+	return node{f: f.then(below), many: many}
 }
 
 // unwrapped is err's children, nil ones included, and none when Unwrap
@@ -548,11 +599,11 @@ func statusFacts(e *StatusError) facts {
 		status:  answer[statusFact]{v: statusFact{code: e.Code, wait: e.RetryAfter()}, ok: true},
 		verdict: answer[bool]{v: e.IsTransient(), ok: true},
 	}
-	switch e.Code {
-	case http.StatusUnauthorized, http.StatusForbidden:
-		f.found |= foundRefusal
-	case http.StatusTooManyRequests:
+	switch {
+	case e.Code == http.StatusTooManyRequests:
 		f.limit = answer[time.Duration]{v: e.RetryAfter(), ok: true}
+	case !IsRetryableStatus(e.Code):
+		f.found |= foundRefusal
 	}
 	return f
 }
@@ -616,7 +667,7 @@ func (s *walker) foreign(err error, f facts) node {
 	}
 	if a, ok := err.(asser); ok {
 		var g facts
-		g, n.net = s.aliases(a, n.net)
+		g, n.net = s.aliases(a, n.net, f.hint.ok)
 		f = f.then(g)
 	}
 	kids := s.children(err, f)
@@ -625,9 +676,10 @@ func (s *walker) foreign(err error, f facts) node {
 }
 
 // aliases asks a's As for each type a classifier names, judging each answer
-// only for that type's question. own is the value's own net.Error answer,
-// which an As answer does not replace.
-func (s *walker) aliases(a asser, own answer[bool]) (facts, answer[bool]) {
+// only for that type's question. own is the value's own net.Error answer and
+// ownHint whether its own RetryAfterHint answered: errors.As finds the value
+// itself first, so an As answer replaces neither.
+func (s *walker) aliases(a asser, own answer[bool], ownHint bool) (facts, answer[bool]) {
 	f := s.typeAliases(a)
 	// The value an interface target gets is read as an edge of the walk, so a
 	// value its Unwrap also reaches is asked once and the budget bounds a chain
@@ -635,8 +687,10 @@ func (s *walker) aliases(a asser, own answer[bool]) (facts, answer[bool]) {
 	if t, ok := aliasValue[Transient](a); ok {
 		f.verdict = s.read(t).f.verdict
 	}
-	if h, ok := aliasValue[RetryAfterHint](a); ok {
-		f.hint = s.read(h).f.hint
+	if !ownHint {
+		if h, ok := aliasValue[RetryAfterHint](a); ok {
+			f.hint = s.read(h).f.hint
+		}
 	}
 	if ne, ok := aliasValue[net.Error](a); ok && !own.ok {
 		t := s.read(ne).net
