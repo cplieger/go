@@ -74,7 +74,8 @@ func WithKeyRate(l KeyLimiter) Option {
 // Admit's challenge. It is written as returned when the row's union holds
 // its code, the catalog flags it PreLookup and NoEffect, it is held_limit
 // or not one of httpwire's own codes and its envelope passes the writer's
-// checks, else as internal_not_run, logged. When it returns no refusal, the
+// checks, else as internal_not_run, logged; a refusal RequirePerson issued
+// is judged as the binder issued it. When it returns no refusal, the
 // binder calls a non-nil release once, when it finishes the request.
 // docs/binder.md "The order on every row" places the hold in the chain.
 // httpwire counts no held requests. New requires it for a Held row.

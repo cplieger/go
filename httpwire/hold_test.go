@@ -2,6 +2,7 @@ package httpwire_test
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"reflect"
@@ -149,6 +150,49 @@ func TestHoldRefusalMembership(t *testing.T) {
 				t.Errorf("logged the hold's refusal %v, want %v: %q", logged, c.want == "internal_not_run", f.log.all())
 			}
 		})
+	}
+}
+
+// countingPerson is busyGuard deciding every person-only action with
+// app_counting, a PreLookup code without NoEffect.
+type countingPerson struct{ busyGuard }
+
+func (countingPerson) Person(context.Context, string) error {
+	return &httpwire.Error{Code: "app_counting", Message: "counted"}
+}
+
+// A hold returning RequirePerson's refusal is judged by the code the binder
+// issued, whatever the hold set: a PreLookup code without NoEffect answers
+// internal_not_run though the hold recoded it held_limit.
+func TestTheHoldJudgesAnIssuedRefusalByItsIssuedCode(t *testing.T) {
+	f := &holdFixture{log: &logSink{}}
+	c := newCase(t)
+	c.tb.Catalog = fixtureCatalog(t, map[errcode.Code]httpwire.Spec{
+		"app_busy":     {Status: http.StatusServiceUnavailable, Remediation: "Wait.", NoEffect: true, PreLookup: true, RetryAfter: 10 * time.Second},
+		"app_counting": {Status: http.StatusTooManyRequests, Remediation: "Wait.", PreLookup: true, RetryAfter: time.Second},
+	})
+	ep := heldWrite()
+	ep.PersonActions = []string{"events_nudge"}
+	c.tb.Endpoints = append(c.tb.Endpoints, ep)
+	c.binds["events.nudge"] = httpwire.Bind("events.nudge", func(context.Context, httpwire.Call[noP, noQ, otherBody, noH]) (nudge, error) {
+		f.runs++
+		return nudge{At: 1}, nil
+	})
+	c.opts["guard"] = httpwire.WithGuard(countingPerson{})
+	c.opts["hold"] = httpwire.WithHold(func(r *http.Request) (func(), *httpwire.Error) {
+		e, _ := errors.AsType[*httpwire.Error](httpwire.RequirePerson(r.Context(), "events_nudge"))
+		if e != nil {
+			e.Code, e.Message = "held_limit", "edited"
+		}
+		return func() { f.releases++ }, e
+	})
+	c.opts["logger"] = httpwire.WithLogger(slog.New(f.log))
+	rec := answer(c.mustBuild(t), nudgeRequest(`{"name":"x"}`))
+	if env := envelopeOf(t, rec); rec.Code != http.StatusInternalServerError || env.Code != "internal_not_run" {
+		t.Errorf("answered %d %s, want 500 internal_not_run for the issued app_counting", rec.Code, rec.Body)
+	}
+	if f.runs != 0 || f.releases != 0 || !f.log.has("ERROR", "hold") {
+		t.Errorf("%d handler entries and %d releases, log %q; want none, none and the hold's ERROR line", f.runs, f.releases, f.log.all())
 	}
 }
 

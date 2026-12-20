@@ -7,8 +7,8 @@ This page lists, newest first, the steps each change to httpwire asks of you. To
 ### Source
 
 1. `Derive`, and `CheckHeaders` and `HeaderFields` for a `Headers` type, refuse a rule method with a rule's exact signature (`Range`, `Bytes`, `Count`, `Set`, `Values` or `Cases`) on a row's `Params`, `Query` or `Headers` struct itself when it is declared on the pointer receiver or promoted through an embedded pointer or interface. The binder reads those structs field by field, so such a method checked nothing. Put the rule on the field's type, check a rule across fields in the handler, or delete it; give a method that means something else another name.
-2. In a JSON handler, return `RequirePerson`'s refusal as it is, wrapped or joined, so that it is the first `*Error` `errors.AsType` finds in the handler's error. The row answers the copy the binder took when it issued the refusal, through the writer's usual envelope checks, as it already did for `OpenCursor`'s, so a `Code`, `Message`, `Reason` or `RetryAfter` the handler sets on it is not sent. When another `*Error` comes first, the row maps the handler's error as any other.
-3. In a `Raw` handler, pass that very `*Error` to `Catalog.WriteError` and return nil: the row writes the binder's copy through the same checks.
+2. In a JSON handler, return `RequirePerson`'s refusal as it is, wrapped or joined, so that it is the first `*Error` `errors.AsType` finds in the handler's error. The row's writer answers the copy the binder took when it issued the refusal in its place, by the binder guide's rules ("Answers and errors"), as it already did for `OpenCursor`'s, so a `Code`, `Message`, `Reason` or `RetryAfter` the handler sets on it is not sent. When another `*Error` comes first, the row maps the handler's error as any other.
+3. In a `Raw` handler, pass that very `*Error` to `Catalog.WriteError` and return nil: the row's writer answers the binder's copy in its place by the same rules.
 4. To answer something else, return an `*Error` of your own whose code the row lists in its own `Codes` or its owners' codes; a `Raw` handler writes it with `Catalog.WriteError` and returns nil.
 5. For a table with List rows, regenerate the API document, its reference and its clients: the paging page such a document carries changed.
 
@@ -16,7 +16,7 @@ A copy of `RequirePerson`'s refusal, or a code a handler makes itself after `Req
 
 ### Wire
 
-A JSON request whose handler returned `RequirePerson`'s refusal as its first `*Error`, or a `Raw` request whose handler wrote that very pointer, gets the binder's copy of the refusal, through the writer's usual checks, whatever the handler edited in it; one whose handler returned a copy of it is answered as the handler's own error. A client changes nothing.
+A JSON request whose handler returned `RequirePerson`'s refusal as its first `*Error`, or a `Raw` request whose handler wrote that very pointer, is answered from the binder's copy of the refusal, by the binder guide's rules, whatever field of it the handler set; one whose handler returned a copy of it is answered as the handler's own error. A client changes nothing.
 
 ## A List handler opens its cursor under a bind
 
@@ -45,7 +45,7 @@ A cursor's purpose now binds the row's name and the route the API registers it a
 
 ### Wire
 
-1. A slice of a `uint8` kind whose element has a reader of its own, such as `[]Octet` where `*Octet` has `UnmarshalText`, is read as a JSON array of the forms that reader takes: send a value of it as an array, each item read through the element's reader, and never as base64 text, which the binder now refuses for it. On a `Keyed` row, a request the binder refused for base64 text had no effect, so send the array under a new `Idempotency-Key`; a resend of a write the previous release already took, sent with the same bytes, key and credential under the current `Wire-Version` so that it passes the binder's earlier checks and its fingerprint matches, gets that write's answer while its record is kept. An answer of such a slice whose element has a writer is held to the array `encoding/json` writes, which the binder refused before, and `Derive` takes a `Count` on such a slice. A slice of a `uint8` kind whose element has no codec of its own on a side stays base64 text there.
+1. A slice of a `uint8` kind with no reader of its own whose element has a reader of its own, such as `[]Octet` where `*Octet` has `UnmarshalText`, is read as a JSON array of the forms that reader takes: send a value of it as an array, each item read through the element's reader, and never as base64 text, which the binder now refuses for it. On a `Keyed` row, a request the binder refused for base64 text had no effect, so send the array under a new `Idempotency-Key`; a resend of a write the previous release already took, sent with the same bytes, key and credential under the current `Wire-Version` so that it passes the binder's earlier checks and its fingerprint matches, gets that write's answer while its record is kept. An answer of a slice of a `uint8` kind with no writer of its own whose element has a writer is held to the array `encoding/json` writes, which the binder refused before, and `Derive` takes a `Count` on such a slice. A slice of a `uint8` kind with no codec of its own on a side whose element has none there either stays base64 text there.
 
 ## A Keyed resend replays only its own request's record
 

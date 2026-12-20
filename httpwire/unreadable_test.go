@@ -43,6 +43,10 @@ type (
 		rangeBase
 		State jobState `json:"state,omitempty"`
 	}
+	ptrEmbedRuleQuery struct {
+		*rangeBase `json:"-"`
+		State      jobState `json:"state,omitempty"`
+	}
 	shadowRuleQuery struct {
 		Ranger `json:"-"`
 		State  jobState `json:"state,omitempty"`
@@ -201,9 +205,10 @@ func TestDeriveRefusesARuleTheBinderNeverReads(t *testing.T) {
 		"Range on the Query struct":                           {query(reflect.TypeFor[ruleQuery]()), []string{`row "job.get": ` + onPart("ruleQuery", "Range")}},
 		"Values on the Headers struct":                        {headers(reflect.TypeFor[ruleHeaders]()), []string{`row "jobs.list": ` + onPart("ruleHeaders", "Values")}},
 		"Range through the Query struct's embedded interface": {query(reflect.TypeFor[ifaceRuleQuery]()), []string{`row "job.get": ` + onPart("ifaceRuleQuery", "Range")}},
+		"Range through the Query struct's embedded pointer":   {query(reflect.TypeFor[ptrEmbedRuleQuery]()), []string{`row "job.get": ` + onPart("ptrEmbedRuleQuery", "Range")}},
 		"Bytes on a map key": {answer(reflect.TypeFor[struct {
 			M map[ptrBytesKey]int `json:"m"`
-		}]()), []string{"has map key httpwire_test.ptrBytesKey: " + onPointer("ptrBytesKey", "Bytes")}},
+		}]()), []string{onPointer("ptrBytesKey", "Bytes")}},
 		"Bytes through an embedded pointer": {answer(reflect.TypeFor[struct {
 			L promotedLimit `json:"l"`
 		}]()), []string{promoted("promotedLimit", "Bytes")}},
@@ -215,7 +220,7 @@ func TestDeriveRefusesARuleTheBinderNeverReads(t *testing.T) {
 		}]()), []string{onEmbeddedPointer("shadowsBytes", "innerBytes", "Bytes")}},
 		"Bytes on a map key no plan takes": {answer(reflect.TypeFor[struct {
 			M map[ifaceKey]int `json:"m"`
-		}]()), []string{"has map key httpwire_test.ifaceKey: " + promoted("ifaceKey", "Bytes"), "has map key httpwire_test.ifaceKey, which"}},
+		}]()), []string{promoted("ifaceKey", "Bytes"), "has map key httpwire_test.ifaceKey, which"}},
 		// The field's reader is promoted through the embedded pointer too,
 		// which the text check refuses on its own; both are named.
 		"Bytes beside a promoted reader in a text field": {query(reflect.TypeFor[struct {
@@ -226,7 +231,7 @@ func TestDeriveRefusesARuleTheBinderNeverReads(t *testing.T) {
 		}]()), []string{promoted("promotedReader", "Bytes"), "UnmarshalText through an embedded pointer or interface"}},
 		"Bytes on a request map's key": {request(reflect.TypeFor[struct {
 			M map[ptrBytesKey]int `json:"m"`
-		}]()), []string{"has map key httpwire_test.ptrBytesKey: " + onPointer("ptrBytesKey", "Bytes")}},
+		}]()), []string{onPointer("ptrBytesKey", "Bytes")}},
 		"Count through an embedded interface": {request(reflect.TypeFor[struct {
 			C ifaceCounted `json:"c"`
 		}]()), []string{promoted("ifaceCounted", "Count")}},
@@ -485,6 +490,8 @@ type (
 	badCaseOctet  uint8
 	octetRange    uint8
 	octetRanges   []octetRange
+	otherOctets   []octetRange
+	ptrBytesKeys  map[ptrBytesKey]int
 	setOctet      uint8
 	rawOctetUnion struct {
 		Kind string          `json:"kind"`
@@ -563,6 +570,46 @@ func TestDeriveChecksABase64ElementsDeclaration(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), bad) {
 		t.Errorf("NewCatalog answered %v, want an error holding %q", err, bad)
+	}
+}
+
+// A walk reports a problem once however many of its positions reach it:
+// an element two byte-slice types share, also reached as itself, in either
+// order, and a key two map types share.
+func TestAWalkReportsAProblemOnce(t *testing.T) {
+	const bad = "type httpwire_test.octetRange has a Range, which only a signed integer type takes"
+	for name, tc := range map[string]struct {
+		typ  reflect.Type
+		want string
+	}{
+		"two byte slices, then their element": {reflect.TypeFor[struct {
+			A octetRanges `json:"a"`
+			B otherOctets `json:"b"`
+			E octetRange  `json:"e"`
+		}](), bad},
+		"the element, then two byte slices": {reflect.TypeFor[struct {
+			E octetRange  `json:"e"`
+			A octetRanges `json:"a"`
+			B otherOctets `json:"b"`
+		}](), bad},
+		"two maps sharing a key": {reflect.TypeFor[struct {
+			M map[ptrBytesKey]int `json:"m"`
+			N ptrBytesKeys        `json:"n"`
+		}](), onPointer("ptrBytesKey", "Bytes")},
+	} {
+		for side, mutate := range map[string]func(*httpwire.Endpoint){
+			"jobs.start": func(ep *httpwire.Endpoint) { ep.Request = tc.typ },
+			"job.get":    func(ep *httpwire.Endpoint) { ep.Response = tc.typ },
+		} {
+			t.Run(name+", "+side, func(t *testing.T) {
+				tb := fixtureTable(t)
+				mutate(row(tb, side))
+				_, err := httpwire.Derive(described(tb), guardCodes)
+				if want := `row "` + side + `": ` + tc.want; err == nil || strings.Count(err.Error(), want) != 1 {
+					t.Errorf("Derive = %v, want %q once", err, want)
+				}
+			})
+		}
 	}
 }
 
