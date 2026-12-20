@@ -79,7 +79,7 @@ func CheckHeaders(t reflect.Type) error {
 	for _, p := range headerProblems(t, map[reflect.Type]bool{}, map[reflect.Type]bool{}) {
 		errs = append(errs, errors.New(p))
 	}
-	return errors.Join(errs...)
+	return errors.Join(distinct(errs)...)
 }
 
 func headerProblems(t reflect.Type, parts, seen map[reflect.Type]bool) []string {
@@ -125,9 +125,9 @@ func headerFieldOf(f *reflect.StructField) (tf *textField, problem string) {
 	case !isToken(name):
 		return nil, fmt.Sprintf("Headers field %s names %q, which is not a header name", f.Name, name)
 	case slices.Contains(ownedHeaders, canonical):
-		return nil, fmt.Sprintf("Headers field %q names a header httpwire or the platform owns", canonical)
+		return nil, fmt.Sprintf("Headers field %q names a header httpwire or the platform owns (Go field %s)", canonical, f.Name)
 	case fetchForbids(canonical):
-		return nil, fmt.Sprintf("Headers field %q names a header a browser's Fetch forbids a script to set", canonical)
+		return nil, fmt.Sprintf("Headers field %q names a header a browser's Fetch forbids a script to set (Go field %s)", canonical, f.Name)
 	}
 	tf = &textField{name: canonical, index: f.Index, typ: f.Type}
 	if tf.typ.Kind() == reflect.Pointer {

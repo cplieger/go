@@ -40,7 +40,7 @@ func (personGuard) Admit(r *http.Request, _ string, a httpwire.Access, _ bool) h
 	return httpwire.Admitted(r.Context(), httpwire.SessionPrincipal("s:x", hintA, p), "session")
 }
 
-func (personGuard) Person(ctx context.Context, _ string) error {
+func (personGuard) Person(ctx context.Context, action string) error {
 	switch p, _ := httpwire.PrincipalOf(ctx).Ext().(string); p {
 	case "fresh session", "socket":
 		return nil
@@ -60,6 +60,28 @@ func (personGuard) Person(ctx context.Context, _ string) error {
 		return &httpwire.Error{Code: "not_found", Message: "no"}
 	case "binder code":
 		return &httpwire.Error{Code: "wire_mismatch", Message: "reload"}
+	case "typed nil":
+		return errors.Join((*httpwire.Error)(nil), &httpwire.Error{Code: "auth_recent_auth_required", Message: "sign in again"})
+	case "field stale":
+		return &httpwire.Error{Code: "auth_recent_auth_required", Message: "sign in again", Fields: []errcode.Field{{Path: "key", Code: "not_found"}}}
+	case "delegating":
+		// Person asks RequirePerson for another action, then recodes the
+		// refusal the binder issued for it and returns that.
+		if action != "secret_retarget" {
+			return &httpwire.Error{Code: "auth_recent_auth_required", Message: "sign in again"}
+		}
+		err := httpwire.RequirePerson(ctx, "person_setting")
+		if e, ok := errors.AsType[*httpwire.Error](err); ok && e != nil {
+			e.Code, e.Message = "job_running", "edited"
+		}
+		return err
+	case "delegating person":
+		// Person answers person_required for person_setting and, for
+		// secret_retarget, the refusal RequirePerson issued for that.
+		if action != "secret_retarget" {
+			return &httpwire.Error{Code: "person_required", Message: "a person must do this"}
+		}
+		return httpwire.RequirePerson(ctx, "person_setting")
 	}
 	return errors.New("the guard could not read the principal")
 }
@@ -113,12 +135,22 @@ func (pc *personCase) decide(ctx context.Context) error {
 
 func newPersonCase(t *testing.T, opts ...httpwire.Option) *personCase {
 	t.Helper()
+	return newPersonCaseOf(t, nil, opts...)
+}
+
+// newPersonCaseOf is newPersonCase on personTable after edit, which may
+// change only what the API document does not hold.
+func newPersonCaseOf(t *testing.T, edit func(*httpwire.Table), opts ...httpwire.Option) *personCase {
+	t.Helper()
 	doc, err := os.ReadFile("testdata/openapi/person.json")
 	if err != nil {
 		t.Fatal(err)
 	}
 	pc := &personCase{}
 	tb := personTable(t)
+	if edit != nil {
+		edit(tb)
+	}
 	inRow := func(ctx context.Context, _ httpwire.Call[noP, noQ, noB, noH]) (httpwire.None, error) {
 		return httpwire.None{}, pc.decide(ctx)
 	}
@@ -167,7 +199,7 @@ func TestRequirePersonRefusals(t *testing.T) {
 		"PersonOnly row, recent":                         {"fresh session", "/api/keys/rotate", "key_rotate", 204, "", "", ""},
 		"PersonOnly row, past window":                    {"stale session", "/api/keys/rotate", "key_rotate", 403, "auth_recent_auth_required", "", ""},
 		"PersonOnly row, a key":                          {"key", "/api/keys/rotate", "key_rotate", 403, "person_required", "", ""},
-		"a guard error":                                  {"nobody", "/api/settings/change", "secret_retarget", 500, "internal_error", "", "is no *Error"},
+		"a guard error":                                  {"nobody", "/api/settings/change", "secret_retarget", 500, "internal_error", "", "with no non-nil first *Error"},
 		"a guard code off the union":                     {"stray code", "/api/settings/change", "secret_retarget", 500, "internal_error", "", "outside its row's union"},
 		"a guard code only the binder answers":           {"binder code", "/api/settings/change", "secret_retarget", 500, "internal_error", "", "only the binder answers"},
 		"PersonOnly row, a code only the binder answers": {"binder code", "/api/keys/rotate", "key_rotate", 500, "internal_not_run", "", "only the binder answers"},
@@ -301,7 +333,8 @@ func TestEveryRefusalARequestIssuedAnswersAsIssued(t *testing.T) {
 	}{
 		"the first of two, JSON":  {"/api/settings/change", "secret_retarget", "person_setting", func(f, _ error) error { return f }, 403, "person_required", "secret_retarget"},
 		"the second of two, JSON": {"/api/settings/change", "secret_retarget", "person_setting", func(_, s error) error { return s }, 403, "person_required", "person_setting"},
-		"the first of two, Raw":   {"/api/archive/export", "accounts_archive", "accounts_archive", func(f, _ error) error { return f }, 403, "person_required", "accounts_archive"},
+		"the first of two, Raw":   {"/api/archive/export", "accounts_archive", "admin_account", func(f, _ error) error { return f }, 403, "person_required", "accounts_archive"},
+		"the second of two, Raw":  {"/api/archive/export", "accounts_archive", "admin_account", func(_, s error) error { return s }, 500, "internal_error", ""},
 		"behind another *Error, JSON": {"/api/settings/change", "secret_retarget", "person_setting", func(f, _ error) error {
 			return errors.Join(&httpwire.Error{Code: "not_found", Message: "no such setting"}, f)
 		}, 404, "not_found", ""},
@@ -326,6 +359,7 @@ func TestRequirePersonsInternalErrorAnswersAsIssued(t *testing.T) {
 	for name, tc := range map[string]struct{ principal, action string }{
 		"an action the row lacks":              {"fresh session", "admin_account"},
 		"a guard error":                        {"nobody", "secret_retarget"},
+		"a guard error with a typed nil first": {"typed nil", "secret_retarget"},
 		"a guard code off the union":           {"stray code", "secret_retarget"},
 		"a guard code only the binder answers": {"binder code", "secret_retarget"},
 	} {
@@ -333,14 +367,108 @@ func TestRequirePersonsInternalErrorAnswersAsIssued(t *testing.T) {
 			pc := newPersonCase(t, httpwire.WithLogger(slog.New(&logSink{})))
 			pc.action = tc.action
 			pc.rewrite = func(err error) error {
-				if e, ok := errors.AsType[*httpwire.Error](err); ok {
-					e.Code = "not_found"
+				e, ok := errors.AsType[*httpwire.Error](err)
+				if !ok || e == nil || e.Code != "internal_error" {
+					t.Errorf("RequirePerson answered %#v, want an internal_error *Error", err)
+					return err
 				}
+				e.Code = "not_found"
 				return err
 			}
 			rec := answer(pc.api, request(http.MethodPost, "/api/settings/change", "", "Principal", tc.principal))
 			if env := envelopeOf(t, rec); rec.Code != http.StatusInternalServerError || env.Code != "internal_error" {
 				t.Errorf("answered %d %s, want 500 internal_error as RequirePerson issued it", rec.Code, rec.Body)
+			}
+		})
+	}
+}
+
+// A Person answer that is a refusal the binder issued for the request is
+// sent as that refusal, whatever the guard set on it, with the reason of
+// the action it was issued for.
+func TestAPersonAnswerTheBinderIssuedIsSentAsIssued(t *testing.T) {
+	for name, tc := range map[string]struct {
+		principal       string
+		status          int
+		code            errcode.Code
+		reason, message string
+	}{
+		"recoded by the guard":            {"delegating", http.StatusForbidden, "auth_recent_auth_required", "", "sign in again"},
+		"issued for another action as is": {"delegating person", http.StatusForbidden, "person_required", "person_setting", "a person must do this"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sink := &logSink{}
+			pc := newPersonCase(t, httpwire.WithLogger(slog.New(sink)))
+			pc.action = "secret_retarget"
+			rec := answer(pc.api, request(http.MethodPost, "/api/settings/change", "", "Principal", tc.principal))
+			if env := envelopeOf(t, rec); rec.Code != tc.status || env.Code != tc.code || env.Reason != tc.reason || env.Message != tc.message {
+				t.Errorf("answered %d %s, want %d %s reason %q message %q", rec.Code, rec.Body, tc.status, tc.code, tc.reason, tc.message)
+			}
+			if sink.has("ERROR") {
+				t.Errorf("logged %q, want no ERROR line", sink.all())
+			}
+		})
+	}
+}
+
+// A PersonOnly row's Person refusal, written before the row's decode, may
+// hold a field whose code is in the row's union.
+func TestAPersonOnlyRefusalTakesTheRowsFieldCodes(t *testing.T) {
+	pc := newPersonCase(t, httpwire.WithLogger(slog.New(&logSink{})))
+	rec := answer(pc.api, request(http.MethodPost, "/api/keys/rotate", "", "Principal", "field stale"))
+	env := envelopeOf(t, rec)
+	if rec.Code != http.StatusForbidden || env.Code != "auth_recent_auth_required" || len(env.Fields) != 1 || env.Fields[0].Path != "key" || env.Fields[0].Code != "not_found" {
+		t.Errorf("answered %d %s, want 403 auth_recent_auth_required with the key field coded not_found", rec.Code, rec.Body)
+	}
+	if pc.entries != 0 {
+		t.Errorf("%d handler entries, want none", pc.entries)
+	}
+}
+
+// HeldRefusal is a domain error holding RequirePerson's refusal without
+// wrapping it, so the row maps it through its owner.
+type HeldRefusal struct{ Refusal error }
+
+func (*HeldRefusal) Error() string { return "the person check refused" }
+
+// An owner's Answer returning RequirePerson's refusal is judged by the
+// answer the binder issued: with the entry's code it answers the binder's
+// copy, whatever the Answer set on it, its Code included, and with another
+// code it answers internal_error, logged, though the Answer recoded it to
+// the entry's.
+func TestAnOwnersAnswerOfAnIssuedRefusalIsJudgedAsIssued(t *testing.T) {
+	const code = "auth_recent_auth_required"
+	for name, tc := range map[string]struct {
+		principal string
+		recode    errcode.Code // the code the Answer sets on the refusal
+		status    int
+		code      errcode.Code
+		message   string
+		log       bool
+	}{
+		"an issued code of the entry":           {"stale session", code, http.StatusForbidden, code, "sign in again", false},
+		"an issued code of the entry, recoded":  {"stale session", "job_running", http.StatusForbidden, code, "sign in again", false},
+		"an issued code another than the entry": {"key", code, http.StatusInternalServerError, "internal_error", "", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			owner := typedOwner([]httpwire.OwnerCode{{Type: reflect.TypeFor[*HeldRefusal](), Code: code, Answer: func(err error, _ time.Time) *httpwire.Error {
+				e, _ := errors.AsType[*httpwire.Error](err.(*HeldRefusal).Refusal)
+				if e != nil {
+					e.Code, e.Message = tc.recode, "edited"
+				}
+				return e
+			}}})
+			log := &logSink{}
+			pc := newPersonCaseOf(t, func(tb *httpwire.Table) { tb.Owners = []*httpwire.Owner{owner} }, httpwire.WithLogger(slog.New(log)))
+			pc.with = func(ctx context.Context) error {
+				return &HeldRefusal{Refusal: httpwire.RequirePerson(ctx, "secret_retarget")}
+			}
+			rec := answer(pc.api, request(http.MethodPost, "/api/settings/change", "", "Principal", tc.principal))
+			if env := envelopeOf(t, rec); rec.Code != tc.status || env.Code != tc.code || tc.message != "" && env.Message != tc.message {
+				t.Errorf("answered %d %s, want %d %s %q", rec.Code, rec.Body, tc.status, tc.code, tc.message)
+			}
+			if logged := log.has("ERROR", "returned another code", "person_required"); logged != tc.log {
+				t.Errorf("logged the other code %v, want %v: %q", logged, tc.log, log.all())
 			}
 		})
 	}

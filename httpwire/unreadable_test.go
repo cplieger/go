@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -206,9 +207,6 @@ func TestDeriveRefusesARuleTheBinderNeverReads(t *testing.T) {
 		"Values on the Headers struct":                        {headers(reflect.TypeFor[ruleHeaders]()), []string{`row "jobs.list": ` + onPart("ruleHeaders", "Values")}},
 		"Range through the Query struct's embedded interface": {query(reflect.TypeFor[ifaceRuleQuery]()), []string{`row "job.get": ` + onPart("ifaceRuleQuery", "Range")}},
 		"Range through the Query struct's embedded pointer":   {query(reflect.TypeFor[ptrEmbedRuleQuery]()), []string{`row "job.get": ` + onPart("ptrEmbedRuleQuery", "Range")}},
-		"Bytes on a map key": {answer(reflect.TypeFor[struct {
-			M map[ptrBytesKey]int `json:"m"`
-		}]()), []string{onPointer("ptrBytesKey", "Bytes")}},
 		"Bytes through an embedded pointer": {answer(reflect.TypeFor[struct {
 			L promotedLimit `json:"l"`
 		}]()), []string{promoted("promotedLimit", "Bytes")}},
@@ -218,9 +216,6 @@ func TestDeriveRefusesARuleTheBinderNeverReads(t *testing.T) {
 		"a pointer-receiver Bytes shadowing a deeper value one": {answer(reflect.TypeFor[struct {
 			B shadowsBytes `json:"b"`
 		}]()), []string{onEmbeddedPointer("shadowsBytes", "innerBytes", "Bytes")}},
-		"Bytes on a map key no plan takes": {answer(reflect.TypeFor[struct {
-			M map[ifaceKey]int `json:"m"`
-		}]()), []string{promoted("ifaceKey", "Bytes"), "has map key httpwire_test.ifaceKey, which"}},
 		// The field's reader is promoted through the embedded pointer too,
 		// which the text check refuses on its own; both are named.
 		"Bytes beside a promoted reader in a text field": {query(reflect.TypeFor[struct {
@@ -229,9 +224,6 @@ func TestDeriveRefusesARuleTheBinderNeverReads(t *testing.T) {
 		"Bytes beside a promoted reader in a request member": {request(reflect.TypeFor[struct {
 			L promotedReader `json:"l"`
 		}]()), []string{promoted("promotedReader", "Bytes"), "UnmarshalText through an embedded pointer or interface"}},
-		"Bytes on a request map's key": {request(reflect.TypeFor[struct {
-			M map[ptrBytesKey]int `json:"m"`
-		}]()), []string{onPointer("ptrBytesKey", "Bytes")}},
 		"Count through an embedded interface": {request(reflect.TypeFor[struct {
 			C ifaceCounted `json:"c"`
 		}]()), []string{promoted("ifaceCounted", "Count")}},
@@ -553,7 +545,7 @@ func TestDeriveChecksABase64ElementsDeclaration(t *testing.T) {
 	})
 	twice := reflect.TypeFor[struct {
 		V octetRanges `json:"v"`
-		W octetRanges `json:"w"`
+		W otherOctets `json:"w"`
 	}]()
 	tb := fixtureTable(t)
 	ep := row(tb, "live.stream")
@@ -609,6 +601,111 @@ func TestAWalkReportsAProblemOnce(t *testing.T) {
 					t.Errorf("Derive = %v, want %q once", err, want)
 				}
 			})
+		}
+	}
+}
+
+// A map key's rule problem is its own line beside the row, named on the
+// key's type without the map, whichever map reaches the key.
+func TestAMapKeysRuleIsNamedOnTheKey(t *testing.T) {
+	for name, tc := range map[string]struct {
+		row, line string
+		set       func(*httpwire.Endpoint, reflect.Type)
+		typ       reflect.Type
+		also      string // a fragment another line holds, "" for none
+	}{
+		"Bytes on an answer map's key": {"job.get", onPointer("ptrBytesKey", "Bytes"), func(ep *httpwire.Endpoint, t reflect.Type) { ep.Response = t }, reflect.TypeFor[struct {
+			M map[ptrBytesKey]int `json:"m"`
+		}](), ""},
+		"Bytes on a map key no plan takes": {"job.get", promoted("ifaceKey", "Bytes"), func(ep *httpwire.Endpoint, t reflect.Type) { ep.Response = t }, reflect.TypeFor[struct {
+			M map[ifaceKey]int `json:"m"`
+		}](), "has map key httpwire_test.ifaceKey, which"},
+		"Bytes on a request map's key": {"jobs.start", onPointer("ptrBytesKey", "Bytes"), func(ep *httpwire.Endpoint, t reflect.Type) { ep.Request = t }, reflect.TypeFor[struct {
+			M map[ptrBytesKey]int `json:"m"`
+		}](), ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tb := fixtureTable(t)
+			tc.set(row(tb, tc.row), tc.typ)
+			_, err := httpwire.Derive(described(tb), guardCodes)
+			if err == nil {
+				t.Fatal("Derive accepted the table")
+			}
+			want := `httpwire: row "` + tc.row + `": ` + tc.line
+			if !slices.Contains(strings.Split(err.Error(), "\n"), want) {
+				t.Errorf("Derive = %v, want the line %q", err, want)
+			}
+			if tc.also != "" && !strings.Contains(err.Error(), tc.also) {
+				t.Errorf("Derive = %v, want a line holding %q", err, tc.also)
+			}
+		})
+	}
+}
+
+// Derive reports each refusal once, whatever checks find it: three fields
+// of one query name or header, a stray List in the primary answer and a
+// success of the same type, and an undeclared Refusal code a query field
+// and a request member share.
+func TestDeriveReportsEachRefusalOnce(t *testing.T) {
+	stray := reflect.TypeFor[struct {
+		L httpwire.List[job] `json:"l"`
+	}]()
+	for name, tc := range map[string]struct {
+		mutate func(*httpwire.Table)
+		want   string
+	}{
+		// Built with StructOf, since vet refuses a repeated json tag in a
+		// struct literal.
+		"three query fields of one name": {query(reflect.StructOf([]reflect.StructField{
+			{Name: "A", Type: reflect.TypeFor[string](), Tag: `json:"q,omitempty"`},
+			{Name: "B", Type: reflect.TypeFor[string](), Tag: `json:"q,omitempty"`},
+			{Name: "C", Type: reflect.TypeFor[string](), Tag: `json:"q,omitempty"`},
+		})), `row "job.get": Query field "q" is declared twice`},
+		"three headers of one name": {headers(reflect.TypeFor[struct {
+			A string `header:"X-Mode"`
+			B string `header:"X-Mode"`
+			C string `header:"X-Mode"`
+		}]()), `row "jobs.list": Headers field "X-Mode" is declared twice`},
+		"a stray List in the answer and a success": {edit("job.get", func(ep *httpwire.Endpoint) {
+			ep.Response, ep.Successes = stray, []httpwire.Success{{Status: http.StatusAccepted, Response: stray}}
+		}), "carries a List its page rules do not read"},
+		"a Refusal code a query field and a request member share": {edit("jobs.start", func(ep *httpwire.Endpoint) {
+			ep.Query = reflect.TypeFor[struct {
+				C codeRefusal `json:"c"`
+			}]()
+			ep.Request = reflect.TypeFor[struct {
+				C codeRefusal `json:"c"`
+			}]()
+		}), `row "jobs.start": type httpwire_test.codeRefusal answers Refusal "some_code", which is neither a field code nor in the row's union`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tb := fixtureTable(t)
+			tc.mutate(tb)
+			_, err := httpwire.Derive(described(tb), guardCodes)
+			if err == nil || strings.Count(err.Error(), tc.want) != 1 {
+				t.Errorf("Derive = %v, want %q once", err, tc.want)
+			}
+		})
+	}
+	err := httpwire.CheckHeaders(reflect.TypeFor[struct {
+		A string `header:"X-Mode"`
+		B string `header:"X-Mode"`
+		C string `header:"X-Mode"`
+	}]())
+	if want := `Headers field "X-Mode" is declared twice`; err == nil || strings.Count(err.Error(), want) != 1 {
+		t.Errorf("CheckHeaders = %v, want %q once", err, want)
+	}
+	// Two fields naming one header httpwire owns, or one Fetch forbids, are
+	// two places to fix.
+	for header, rule := range map[string]string{"Host": "httpwire or the platform owns", "Sec-Fetch-Mode": "a browser's Fetch forbids a script to set"} {
+		err := httpwire.CheckHeaders(reflect.StructOf([]reflect.StructField{
+			{Name: "A", Type: reflect.TypeFor[string](), Tag: reflect.StructTag(`header:"` + header + `"`)},
+			{Name: "B", Type: reflect.TypeFor[string](), Tag: reflect.StructTag(`header:"` + header + `"`)},
+		}))
+		for _, field := range []string{"A", "B"} {
+			if want := `Headers field "` + header + `" names a header ` + rule + ` (Go field ` + field + `)`; err == nil || !slices.Contains(strings.Split(err.Error(), "\n"), want) {
+				t.Errorf("CheckHeaders = %v, want the line %q", err, want)
+			}
 		}
 	}
 }

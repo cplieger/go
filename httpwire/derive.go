@@ -92,7 +92,19 @@ func derive(t *Table, guardCodes func(Access) []errcode.Code) (*Table, []error) 
 			ep.Window = d.Window
 		}
 	}
-	return d, c.errs
+	return d, distinct(c.errs)
+}
+
+// distinct is errs without a refusal whose text an earlier one already
+// holds: two checks, two fields or two walks that find one problem in one
+// place report it once.
+func distinct(errs []error) []error {
+	seen := map[string]bool{}
+	return slices.DeleteFunc(errs, func(err error) bool {
+		dup := seen[err.Error()]
+		seen[err.Error()] = true
+		return dup
+	})
 }
 
 // Union is a row's error union, deduplicated in a fixed order: the row's own
@@ -627,28 +639,20 @@ func (c *tableChecker) refusalCodes(ep *Endpoint, at string) {
 		}
 		return []string{fmt.Sprintf("type %s answers Refusal %q, which is neither a field code nor in the row's union", t, code)}
 	}
-	// checked holds each type's check to one run; the Request walk keeps a
-	// visited set of its own, since a text part's type is checked without
-	// its JSON members.
-	checked := map[reflect.Type]bool{}
-	once := func(t reflect.Type) []string {
-		if checked[t] {
-			return nil
-		}
-		checked[t] = true
-		return check(t)
-	}
+	// The Request walk keeps a visited set of its own, since a text part's
+	// type is checked without its JSON members; a type both reach is
+	// reported once (distinct).
 	for _, part := range []reflect.Type{ep.Params, ep.Query} {
 		if part == nil || part == noneType {
 			continue
 		}
 		fields, _ := textFields(part)
 		for _, t := range textFieldTypes(fields) {
-			c.failEach(at+": ", once(t))
+			c.failEach(at+": ", check(t))
 		}
 	}
 	if ep.Request != nil {
-		c.failEach(at+": ", typeProblems(ep.Request, jsonshape.SideRead, newVisits(), once))
+		c.failEach(at+": ", typeProblems(ep.Request, jsonshape.SideRead, newVisits(), check))
 	}
 }
 

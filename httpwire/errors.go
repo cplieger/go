@@ -40,10 +40,13 @@ type OwnerCode struct {
 	Err  error
 	Type reflect.Type
 	// Answer, when set, builds the answer from the matched error and the
-	// time of the answer; its Code must be the entry's. Nil answers the code
-	// with the sentinel's own text as its message for an Err entry, and with
-	// no message but the fields of an errcode.FieldErrors the matched value
-	// is or wraps for a Type entry.
+	// time of the answer; its Code must be the entry's, and for a refusal
+	// the binder issued, such as RequirePerson's, the code the binder
+	// issued must be, and the row then sends the binder's copy. Nil
+	// answers the code with the
+	// sentinel's own text as its message for an Err entry, and with no
+	// message but the fields of an errcode.FieldErrors the matched value is
+	// or wraps for a Type entry.
 	Answer func(err error, now time.Time) *Error
 	Code   errcode.Code
 }
@@ -76,7 +79,8 @@ type Error struct {
 	Fields []errcode.Field
 	// RetryAfter is the wait before a retry, written as Retry-After and
 	// retry_after_ms; with none, or a negative one, which is logged, the
-	// answer carries its code's default wait (Spec.RetryAfter).
+	// answer carries its code's default wait (Spec.RetryAfter). An
+	// internal_error answer carries no wait and never reads it.
 	RetryAfter time.Duration
 }
 
