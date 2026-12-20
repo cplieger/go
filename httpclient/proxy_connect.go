@@ -96,9 +96,9 @@ func (e *ProxyConnectError) As(target any) bool {
 // Op "proxyconnect" (the proxy not reached, or a built transport failing before
 // its CONNECT answer) or "socks connect" (a failed SOCKS5 handshake), which
 // stays reachable through [errors.As]; an unknown SOCKS5 failure text reads
-// [ProxyRefused]. Anything else answers (nil, false), such as an https proxy's
-// TLS close_notify before its answer and a malformed CONNECT answer, as does
-// one each search reaches past its 128 slots, nil ones included.
+// [ProxyRefused]. Anything else answers (nil, false): an https proxy's TLS
+// close_notify before its answer, a malformed CONNECT answer, and one past the
+// 128 slots, nil ones included, that each of its two searches reads itself.
 func ProxyConnectErrorOf(err error) (*ProxyConnectError, bool) {
 	if pce, ok := firstOf(err, func(e *ProxyConnectError) bool { return e != nil }); ok {
 		return pce, true
@@ -111,8 +111,9 @@ func ProxyConnectErrorOf(err error) (*ProxyConnectError, bool) {
 }
 
 // firstOf returns the first T in err's tree that keep accepts, a value of
-// type T or one its As hands out, in errors.As's pre-order, read to
-// scanBudget values; a rejected match, a nil pointer, is passed over.
+// type T or one its As hands out, in errors.As's pre-order, reading at most
+// scanBudget slots itself; a match keep rejects, such as a nil pointer or a
+// *net.OpError of no tunnel, is passed over.
 func firstOf[T error](err error, keep func(T) bool) (T, bool) {
 	f := finder[T]{keep: keep, left: scanBudget}
 	return f.find(err)

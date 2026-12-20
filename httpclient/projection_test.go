@@ -308,11 +308,19 @@ func (panicky) As(any) bool                   { panic(canaryText) }
 func (panicky) Unwrap() error                 { panic(canaryText) }
 func (panicky) RetryAfterHint() time.Duration { panic(canaryText) }
 
-// selfWrap is its own cause.
+// selfWrap is its own cause. It panics past a count no bounded walk reaches,
+// so a walk that lost its cycle bound fails at once rather than hanging.
 type selfWrap struct{ n *int }
 
-func (selfWrap) Error() string   { return canaryText }
-func (e selfWrap) Unwrap() error { *e.n++; return e }
+func (selfWrap) Error() string { return canaryText }
+
+func (e selfWrap) Unwrap() error {
+	*e.n++
+	if *e.n > 1<<16 {
+		panic("httpclient: a cycle was never ended")
+	}
+	return e
+}
 
 // branches is a foreign join returning a fixed set of branches.
 type branches []error

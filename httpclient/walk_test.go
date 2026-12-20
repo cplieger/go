@@ -98,9 +98,11 @@ func refusedDial() error {
 	return &net.OpError{Op: "proxyconnect", Net: "tcp", Err: &os.SyscallError{Syscall: "connect", Err: syscall.ECONNREFUSED}}
 }
 
-// inForms is err raw, under a caller's wrapper, and reduced.
 func inForms(err error) map[string]error {
-	return map[string]error{"raw": err, "wrapped": &words{text: canaryText, err: err}, "reduced": LogSafeError(err)}
+	return map[string]error{
+		"raw": err, "wrapped": &words{text: canaryText, err: err}, "forwarded": asAndUnwrap{err},
+		"reduced": LogSafeError(err), "forwarded, reduced": LogSafeError(asAndUnwrap{err}),
+	}
 }
 
 // A status the client would not retry alone, a proxy's refusal or a verdict
@@ -160,7 +162,7 @@ func TestRetryRoundTripperDoesNotRetryAProxyRefusalAfterADialFailure(t *testing.
 }
 
 // A mark stands over the verdict of the error it wraps, never over a status
-// the client would not retry alone.
+// the client would not retry alone, and a verdict over a mark stands over it.
 func TestMarkTransientStandsOverTheVerdictBelowIt(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -169,6 +171,7 @@ func TestMarkTransientStandsOverTheVerdictBelowIt(t *testing.T) {
 		transient bool
 	}{
 		{"a verdict that says no", MarkTransient(says{}), true},
+		{"a mark under a verdict that says no", refuses{MarkTransient(errors.New(canaryText))}, false},
 		{"a 503", MarkTransient(NewStatusError(http.StatusServiceUnavailable, 0)), true},
 		{"a 404", MarkTransient(NewStatusError(http.StatusNotFound, 0)), false},
 		{"a 501", MarkTransient(NewStatusError(http.StatusNotImplemented, 0)), false},
@@ -182,40 +185,47 @@ func TestMarkTransientStandsOverTheVerdictBelowIt(t *testing.T) {
 }
 
 // Do, GetBytes and the retry round tripper each refuse the retry of a join
-// holding a status the client would not retry alone, in either order.
-func TestEveryDoorRefusesAStatusItWouldNotRetryInAnyBranch(t *testing.T) {
+// holding a status the client would not retry alone or a verdict that says
+// no, in either order and under an adapter whose As forwards to the join.
+func TestEveryDoorRefusesWhenAnyBranchRefuses(t *testing.T) {
 	t.Parallel()
-	for order, mk := range map[string]func() error{
-		"in order": func() error {
-			return errors.Join(NewStatusError(http.StatusServiceUnavailable, 0), NewStatusError(http.StatusNotFound, 0))
-		},
-		"reversed": func() error {
-			return errors.Join(NewStatusError(http.StatusNotFound, 0), NewStatusError(http.StatusServiceUnavailable, 0))
-		},
+	unavailable := func() error { return NewStatusError(http.StatusServiceUnavailable, 0) }
+	for name, pair := range map[string][2]func() error{
+		"a 503 and a 404":                  {unavailable, func() error { return NewStatusError(http.StatusNotFound, 0) }},
+		"a 503 and a verdict that says no": {unavailable, func() error { return &says{} }},
 	} {
-		t.Run(order, func(t *testing.T) {
-			t.Parallel()
-			quiet := WithLogger(slog.New(slog.DiscardHandler))
-			calls := 0
-			_, _ = Do(t.Context(), func(context.Context) (int, error) { calls++; return 0, mk() },
-				WithMaxAttempts(3), WithBaseDelay(time.Millisecond), quiet)
-			if calls != 1 {
-				t.Errorf("Do: %d attempts, want 1", calls)
-			}
-			trips := 0
-			failing := roundTripperFunc(func(*http.Request) (*http.Response, error) { trips++; return nil, mk() })
-			_, _ = GetBytes(t.Context(), &http.Client{Transport: failing}, "http://feed.example/",
-				WithMaxAttempts(3), WithBaseDelay(time.Millisecond), quiet)
-			if trips != 1 {
-				t.Errorf("GetBytes: %d round trips, want 1", trips)
-			}
-			trips = 0
-			req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://feed.example/", http.NoBody)
-			_, _ = NewRetryRoundTripper(failing, TransportConfig{MaxAttempts: 3, BaseDelay: time.Millisecond}).RoundTrip(req) //nolint:bodyclose // error path, no body
-			if trips != 1 {
-				t.Errorf("RetryRoundTripper: %d round trips, want 1", trips)
-			}
-		})
+		for order, join := range map[string]func(retryable, refusal error) error{
+			"in order":            func(a, b error) error { return errors.Join(a, b) },
+			"reversed":            func(a, b error) error { return errors.Join(b, a) },
+			"forwarded, in order": func(a, b error) error { return asAndUnwrap{errors.Join(a, b)} },
+			"forwarded, reversed": func(a, b error) error { return asAndUnwrap{errors.Join(b, a)} },
+		} {
+			t.Run(name+", "+order, func(t *testing.T) {
+				t.Parallel()
+				var refusal error
+				mk := func() error { refusal = pair[1](); return join(pair[0](), refusal) }
+				quiet := WithLogger(slog.New(slog.DiscardHandler))
+				calls := 0
+				_, err := Do(t.Context(), func(context.Context) (int, error) { calls++; return 0, mk() },
+					WithMaxAttempts(3), WithBaseDelay(time.Millisecond), quiet)
+				if calls != 1 || !errors.Is(err, refusal) || IsTransient(err) {
+					t.Errorf("Do: %d attempts, err %v; want 1 and the refusal", calls, err)
+				}
+				trips := 0
+				failing := roundTripperFunc(func(*http.Request) (*http.Response, error) { trips++; return nil, mk() })
+				_, err = GetBytes(t.Context(), &http.Client{Transport: failing}, "http://feed.example/",
+					WithMaxAttempts(3), WithBaseDelay(time.Millisecond), quiet)
+				if trips != 1 || !errors.Is(err, refusal) || IsTransient(err) {
+					t.Errorf("GetBytes: %d round trips, err %v; want 1 and the refusal", trips, err)
+				}
+				trips = 0
+				req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://feed.example/", http.NoBody)
+				_, err = NewRetryRoundTripper(failing, TransportConfig{MaxAttempts: 3, BaseDelay: time.Millisecond}).RoundTrip(req) //nolint:bodyclose // error path, no body
+				if trips != 1 || !errors.Is(err, refusal) || IsTransient(err) {
+					t.Errorf("RetryRoundTripper: %d round trips, err %v; want 1 and the refusal", trips, err)
+				}
+			})
+		}
 	}
 }
 
@@ -619,8 +629,9 @@ func TestHeaderTimeoutIsAnAttemptTimeoutOnEveryProtocol(t *testing.T) {
 				}
 			}
 			_, err = GetBytes(t.Context(), &http.Client{Transport: tr}, srv.URL, WithMaxAttempts(1), WithLogger(slog.New(slog.DiscardHandler)))
-			if IsAttemptTimeout(err) != tc.marked {
-				t.Errorf("GetBytes err %v: IsAttemptTimeout %v, want %v", err, IsAttemptTimeout(err), tc.marked)
+			if CauseOf(err) != CauseTimeout || IsTransient(err) != tc.transient || IsAttemptTimeout(err) != tc.marked {
+				t.Errorf("GetBytes err %v: CauseOf %s, IsTransient %v, IsAttemptTimeout %v, want timeout, %v and %v",
+					err, CauseOf(err), IsTransient(err), IsAttemptTimeout(err), tc.transient, tc.marked)
 			}
 		})
 	}

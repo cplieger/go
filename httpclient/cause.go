@@ -633,7 +633,9 @@ func reasonFacts(r ProxyConnectReason, cause facts) facts {
 // once per question, under recover: Timeout as a net.Error (a Timeout method
 // that reports true counts too), IsTransient, RetryAfterHint, Is for each
 // probe sentinel, and As for each type a classifier names, whose answer is
-// judged only for that type's question. Then its children.
+// judged only for that type's question. Then its children. Only the value's
+// own IsTransient stands over its tree: a verdict As hands out can come from a
+// descendant, and over its children it would erase a sibling's refusal.
 func (s *walker) foreign(err error, f facts) node {
 	var n node
 	switch t := err.(type) {
@@ -665,13 +667,14 @@ func (s *walker) foreign(err error, f facts) node {
 		}
 		f.is |= n.is
 	}
+	own := facts{verdict: f.verdict}
+	f.verdict = answer[bool]{}
+	var handed facts
 	if a, ok := err.(asser); ok {
-		var g facts
-		g, n.net = s.aliases(a, n.net, f.hint.ok)
-		f = f.then(g)
+		handed, n.net = s.aliases(a, n.net, f.hint.ok)
 	}
 	kids := s.children(err, f)
-	n.f, n.one, n.many = kids.f, kids.one, kids.many
+	n.f, n.one, n.many = own.then(kids.f.join(handed)), kids.one, kids.many
 	return n
 }
 

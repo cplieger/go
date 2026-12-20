@@ -181,9 +181,7 @@ func (o *observation) finishAs(ret, rec error) error {
 	return ret
 }
 
-// errStatus reads the status and Retry-After a Do error carries: the code of
-// the *StatusError that decides its retry, and the longest RetryAfterHint or
-// else that status's Retry-After, capped at RetryAfterCap.
+// errStatus reads a Do error's [Attempt.Status] and [Attempt.RetryAfter].
 func errStatus(f facts) (status int, retryAfter time.Duration) {
 	retryAfter = f.hint.v
 	if f.status.ok {
