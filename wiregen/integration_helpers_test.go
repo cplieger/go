@@ -50,7 +50,7 @@ func tsProject(t *testing.T, r *testRegistry, files map[string]string) string {
 }
 
 // tool runs name from PATH in dir, failing the test when it is not on PATH;
-// tsc runs from testdata/ts's install instead.
+// tsc runs from _ts's install instead.
 func tool(t *testing.T, dir, name string, args ...string) (string, error) {
 	t.Helper()
 	bin, err := exec.LookPath(name)
@@ -79,13 +79,13 @@ func runTS(t *testing.T, r *testRegistry, files map[string]string) string {
 	return out
 }
 
-// packagesDir is where installed puts testdata/ts's packages, removed by
+// packagesDir is where installed puts _ts's packages, removed by
 // TestMain once every test has run.
 var packagesDir string
 
-// installed runs npm ci of testdata/ts's lockfile once per test binary and
-// answers the node_modules it wrote: tsc and @cplieger/httpwire at the
-// versions the lockfile pins.
+// installed runs npm ci of _ts's lockfile once per test binary and
+// answers the node_modules it wrote: the integration tests' packages at
+// the versions the lockfile pins.
 var installed = sync.OnceValues(func() (string, error) {
 	dir, err := os.MkdirTemp("", "wiregen-packages-")
 	if err != nil {
@@ -93,7 +93,7 @@ var installed = sync.OnceValues(func() (string, error) {
 	}
 	packagesDir = dir
 	for _, name := range []string{"package.json", "package-lock.json"} {
-		b, err := os.ReadFile(filepath.Join("testdata", "ts", name))
+		b, err := os.ReadFile(filepath.Join("_ts", name))
 		if err != nil {
 			return "", err
 		}
@@ -105,7 +105,7 @@ var installed = sync.OnceValues(func() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("npm is not on PATH: %w", err)
 	}
-	cmd := exec.Command(npm, "ci", "--ignore-scripts", "--no-audit", "--no-fund")
+	cmd := exec.Command(npm, "ci", "--include=dev", "--ignore-scripts", "--no-audit", "--no-fund")
 	cmd.Dir = dir
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("npm ci: %w\n%s", err, out)
@@ -150,7 +150,7 @@ func packages(t *testing.T) string {
 	t.Helper()
 	dir, err := installed()
 	if err != nil {
-		t.Fatalf("installing testdata/ts's packages: %v", err)
+		t.Fatalf("installing _ts's packages: %v", err)
 	}
 	return dir
 }
