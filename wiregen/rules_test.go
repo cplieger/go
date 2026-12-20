@@ -68,8 +68,8 @@ const (
 )
 
 // ruleCases are the rule harness's declarations. A case whose root Derive
-// accepts and wiregen refuses is wiregen's policy, such as a rule method
-// with the rule's signature that the binder does not read.
+// accepts and wiregen refuses is wiregen's policy, such as a request byte
+// slice whose element reads and writes in different forms.
 var ruleCases = []ruleCase{
 	{
 		name: "own Bytes is published", root: typ[rules.CaseOwnBytes](),
@@ -101,13 +101,13 @@ var ruleCases = []ruleCase{
 		name: "a value promotion is read", root: typ[rules.CaseValuePromoted](),
 		schema: map[string]string{"v": `{"maxLength":2,"type":"string","x-max-bytes":2,"x-min-bytes":1}`},
 	},
-	{name: "a pointer receiver is refused", root: typ[rules.CasePointerReceiver](), reasons: []string{
+	{name: "a pointer receiver is refused", root: typ[rules.CasePointerReceiver](), derive: "has Bytes on its pointer receiver, which the binder never reads", reasons: []string{
 		"rules.CasePointerReceiver.V: rules.PtrName declares Bytes on the pointer receiver, which httpwire's binder does not read; declare it on the value",
 	}},
-	{name: "a pointer promotion is refused", root: typ[rules.CasePointerPromoted](), reasons: []string{
+	{name: "a pointer promotion is refused", root: typ[rules.CasePointerPromoted](), derive: "type rules.PtrToken has Bytes through an embedded pointer or interface, which the binder never reads", reasons: []string{
 		"rules.CasePointerPromoted.V: rules.PtrToken has rules.Limit's Bytes through an embedded pointer or interface, which httpwire's binder does not read; declare Bytes on rules.PtrToken",
 	}},
-	{name: "an interface promotion is refused", root: typ[rules.CaseInterfacePromoted](), reasons: []string{
+	{name: "an interface promotion is refused", root: typ[rules.CaseInterfacePromoted](), derive: "type rules.IfaceToken has Bytes through an embedded pointer or interface, which the binder never reads", reasons: []string{
 		"rules.CaseInterfacePromoted.V: rules.IfaceToken has rules.Bounder's Bytes through an embedded pointer or interface, which httpwire's binder does not read; declare Bytes on rules.IfaceToken",
 	}},
 	{name: "each rule takes one form", root: typ[rules.CaseWrongForm](), derive: "which only a value crossing as", reasons: []string{
@@ -181,6 +181,12 @@ var ruleCases = []ruleCase{
 	{name: "a base64 element's rules are read", root: typ[rules.CaseBase64Element](), derive: "Range", reasons: []string{
 		"rules.CaseBase64Element.V: element: rules.Octet declares Range, which only a signed integer type takes",
 	}},
+	// A slice of a uint8 kind crosses, on each side, as base64 where its
+	// element has no codec of its own and as an array of it elsewhere.
+	{name: "an element that only reads text is written as base64", root: typ[rules.CaseReadOctets](), schema: map[string]string{"v": `{"contentEncoding":"base64","type":["string","null"]}`}},
+	{name: "an element that only reads JSON is written as base64", root: typ[rules.CaseJSONReadOctets](), schema: map[string]string{"v": `{"contentEncoding":"base64","type":["string","null"]}`}},
+	{name: "an element that only writes text is written as an array", root: typ[rules.CaseWriteOctets](), schema: map[string]string{"v": `{"items":{"type":"string"},"type":["array","null"]}`}},
+	{name: "an element with both text forms is an array its Count bounds", root: typ[rules.CaseTextOctets](), schema: map[string]string{"v": textOctetsSchema}},
 	{name: "an enum member fits its Bytes", root: typ[rules.CaseEnumBytes](), enums: []wiregen.EnumRef{wiregen.StringEnum[rules.Token]()}, derive: "rules.Token has Values listing", reasons: []string{
 		"wiregen: enum rules.Token: has Values listing a member at position 0 of 1 bytes, outside its Bytes 2 to 3",
 	}},
@@ -302,23 +308,36 @@ var ruleCases = []ruleCase{
 	{name: "a text key a request cannot read back", root: typ[maps.Keyed](), at: atRequest, derive: "has no UnmarshalText to read the name back"},
 	{name: "an appended key a request cannot read back", root: typ[maps.ByAppended](), at: atRequest, derive: "has no UnmarshalText to read the name back"},
 	{name: "a decimal key read as text", root: typ[maps.ByPtrID](), at: atRequest, derive: "written as its decimal but read through UnmarshalText"},
-	{name: "an embedded pointer to an unexported struct", root: typ[edges.TaggedPrivatePtr](), at: atRequest, derive: "cannot allocate to decode into"},
+	{name: "a tagged embedded pointer to an unexported struct", root: typ[edges.TaggedPrivatePtr](), at: atRequest, derive: "cannot allocate to decode into"},
+	{name: "a member an embedded pointer to an unexported struct promotes", root: typ[rules.PromotedPrivatePtr](), at: atRequest, derive: "is promoted through the embedded pointer promotedPrivate"},
 	{name: "a union member quoted apart from its case when read", root: typ[rules.One[unions.ReadQuoted]](), at: atRequest, derive: "whose ,string option differs from its own"},
 	{name: "a key's Values its reader refuses", root: typ[rules.CasePickyKey](), at: atRequest, derive: "has Values listing \"b\", which its type refuses"},
-	// What Derive accepts in a request and the URL, wiregen generates with
-	// the limits the binder holds.
 	{
 		name: "a bounded request body", root: typ[rules.CaseOwnBytes](), at: atRequest,
 		schema: map[string]string{"v": nameSchema},
 	},
+	{name: "a request byte slice whose element only reads text", root: typ[rules.CaseReadOctets](), at: atRequest, reasons: []string{
+		"rules.CaseReadOctets.V: has element rules.ReadOctet with a reader or a writer of its own but not both, so httpwire's binder reads the slice in another form than encoding/json writes it, and a request carries it",
+	}},
+	{name: "a request byte slice whose element only writes text", root: typ[rules.CaseWriteOctets](), at: atRequest, reasons: []string{
+		"rules.CaseWriteOctets.V: element: rules.WriteOctet implements encoding.TextMarshaler or encoding.TextAppender but no unmarshaler, so encoding/json cannot decode it, and a request carries it",
+		"rules.CaseWriteOctets.V: has element rules.WriteOctet with a reader or a writer of its own but not both, so httpwire's binder reads the slice in another form than encoding/json writes it, and a request carries it",
+	}},
+	{name: "a request byte slice whose element has both text forms", root: typ[rules.CaseTextOctets](), at: atRequest, schema: map[string]string{"v": textOctetsSchema}},
+	{name: "a request byte slice whose element only reads JSON", root: typ[rules.CaseJSONReadOctets](), at: atRequest, reasons: []string{
+		"rules.CaseJSONReadOctets.V: has element rules.JSONReadOctetAlias with a reader or a writer of its own but not both, so httpwire's binder reads the slice in another form than encoding/json writes it, and a request carries it",
+	}},
+	{name: "a request type with a reader of its own is refused for it alone", root: typ[rules.CaseOwnJSONParts](), at: atRequest, reasons: []string{
+		"rules.CaseOwnJSONParts.S: rules.OwnJSONOctets writes its plain shape but reads through json.Unmarshaler or json/v2's UnmarshalerFrom, which need not read that shape, and a request carries it",
+		"rules.OwnJSONStruct: rules.OwnJSONStruct writes its plain shape but reads through json.Unmarshaler or json/v2's UnmarshalerFrom, which need not read that shape, and a request carries it",
+	}},
+	{name: "a request byte slice with a reader of its own", root: typ[rules.CaseOwnReadOctets](), at: atRequest, reasons: []string{
+		"rules.CaseOwnReadOctets.V: rules.OwnReadOctets reads through UnmarshalText alone, so encoding/json reads it only from a JSON string, through a method that need not read the form it writes, and a request carries it",
+	}},
 	{name: "a bounded path parameter", root: typ[rules.ParamsName](), at: atParams, params: map[string]string{"path v": nameSchema}},
 	{name: "a URL wrapper's own rules are no field's", root: typ[rules.RangedParams](), at: atParams, params: map[string]string{"path v": nameSchema}},
 	{name: "a Query wrapper's own Cases is no field's", root: typ[rules.CasesQuery](), at: atQuery},
-	{name: "a Params wrapper streamed as event data is judged once at its path", root: typ[rules.RangedParams](), at: atParamsAndEvent, reasons: []string{
-		"rules.RangedParams: declares Range, which only a signed integer type takes",
-		"rules.RangedParams: declares Range, which only a value crossing as a number takes; it crosses as another form here",
-		"rules.RangedParams: declares Values() []string, the members httpwire's binder holds it to, but is no registered enum; register it with StringEnum or TextEnum, or drop Values",
-	}},
+	{name: "a Params wrapper streamed as event data has its rules judged as JSON", root: typ[rules.RangedParams](), at: atParamsAndEvent, derive: `event "ranged": type rules.RangedParams has Values`},
 	{
 		name: "a counted set in a query", root: typ[rules.QueryTags](), at: atQuery,
 		params: map[string]string{"query t": `{"items":` + nameSchema + `,"maxItems":3,"minItems":1,"type":"array","uniqueItems":true}`},
@@ -332,6 +351,10 @@ var ruleCases = []ruleCase{
 
 // nameSchema is rules.Name's published schema: Bytes 1 to 8.
 const nameSchema = `{"maxLength":8,"type":"string","x-max-bytes":8,"x-min-bytes":1}`
+
+// textOctetsSchema is rules.TextOctets' published schema, an array its Count
+// bounds, the same in a request and an answer.
+const textOctetsSchema = `{"items":{"type":"string"},"maxItems":3,"minItems":1,"type":"array"}`
 
 // binderRules isolate each binder rule and key-table cell in its own row,
 // so dropping any one rule from httpwire turns its case red.
@@ -370,6 +393,10 @@ var binderRules = []struct {
 	{"a raw member's struct is walked", typ[rules.One[rules.RawStruct]](), "type rules.Narrow has Range 1 to 1000"},
 	{"a raw member's list is walked", typ[rules.One[rules.RawList]](), "type rules.Narrow has Range 1 to 1000"},
 	{"a raw member's Null is walked", typ[rules.One[rules.RawNull]](), "type rules.Narrow has Range 1 to 1000"},
+	{"a pointer receiver's rule is never read", typ[rules.One[rules.PtrName]](), "type rules.PtrName has Bytes on its pointer receiver, which the binder never reads"},
+	{"a rule an embedded pointer promotes is never read", typ[rules.One[rules.PtrToken]](), "type rules.PtrToken has Bytes through an embedded pointer or interface, which the binder never reads"},
+	{"a rule an embedded interface promotes is never read", typ[rules.One[rules.IfaceToken]](), "type rules.IfaceToken has Bytes through an embedded pointer or interface, which the binder never reads"},
+	{"a raw member's unread rule is refused", typ[rules.One[rules.RawUnread]](), "type rules.PtrName has Bytes on its pointer receiver, which the binder never reads"},
 }
 
 // TestEachBinderRuleAlone holds each binder rule the harness relies on to

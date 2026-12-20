@@ -298,6 +298,95 @@ type CaseBase64Element struct {
 	V Octets `json:"v"`
 }
 
+// Byte elements with a codec of their own on one side only, and one with
+// both: the binder holds a slice of them to base64 on a side where the
+// element has none and to an array of it elsewhere.
+type ReadOctet uint8
+
+func (o *ReadOctet) UnmarshalText(b []byte) error { *o = ReadOctet(len(b)); return nil }
+
+type ReadOctets []ReadOctet
+
+type CaseReadOctets struct {
+	V ReadOctets `json:"v"`
+}
+
+// JSONReadOctet reads its own JSON and writes as a byte, through an alias
+// in an unnamed slice.
+type JSONReadOctet uint8
+
+func (o *JSONReadOctet) UnmarshalJSON(b []byte) error { *o = JSONReadOctet(len(b)); return nil }
+
+type JSONReadOctetAlias = JSONReadOctet
+
+type CaseJSONReadOctets struct {
+	V []JSONReadOctetAlias `json:"v"`
+}
+
+// OwnReadOctets reads its own text, so the binder reads a request's value
+// through it, whatever its element's form.
+type OwnReadOctets []ReadOctet
+
+func (o *OwnReadOctets) UnmarshalText(b []byte) error { *o = make(OwnReadOctets, len(b)); return nil }
+
+type CaseOwnReadOctets struct {
+	V OwnReadOctets `json:"v"`
+}
+
+// A slice and a struct that read their own JSON hold parts a request could
+// not carry alone (WriteOctet has no reader); the binder reads each whole
+// through its own reader.
+type OwnJSONOctets []WriteOctet
+
+func (o *OwnJSONOctets) UnmarshalJSON(b []byte) error { *o = make(OwnJSONOctets, len(b)); return nil }
+
+type OwnJSONStruct struct {
+	W WriteOctet `json:"w"`
+}
+
+func (o *OwnJSONStruct) UnmarshalJSON(b []byte) error { o.W = WriteOctet(len(b)); return nil }
+
+type CaseOwnJSONParts struct {
+	S OwnJSONOctets `json:"s"`
+	T OwnJSONStruct `json:"t"`
+}
+
+type WriteOctet uint8
+
+func (WriteOctet) MarshalText() ([]byte, error) { return []byte("w"), nil }
+
+type WriteOctets []WriteOctet
+
+type CaseWriteOctets struct {
+	V WriteOctets `json:"v"`
+}
+
+type TextOctet uint8
+
+func (TextOctet) MarshalText() ([]byte, error) { return []byte("t"), nil }
+
+func (o *TextOctet) UnmarshalText(b []byte) error { *o = TextOctet(len(b)); return nil }
+
+// TextOctets crosses as an array, so its Count bounds the items.
+type TextOctets []TextOctet
+
+func (TextOctets) Count() (lo, hi int) { return 1, 3 }
+
+type CaseTextOctets struct {
+	V TextOctets `json:"v"`
+}
+
+// PromotedPrivatePtr promotes a member through an embedded pointer to an
+// unexported struct, which encoding/json cannot allocate to decode into.
+type PromotedPrivatePtr struct {
+	*promotedPrivate
+	K int8 `json:"k"`
+}
+
+type promotedPrivate struct {
+	N int8 `json:"n"`
+}
+
 // Token is a string enum whose Bytes refuses its member "a".
 type Token string
 
@@ -753,6 +842,21 @@ type rawStructN struct {
 
 func (RawStruct) Cases() (tag string, cases map[string]reflect.Type) {
 	return "kind", map[string]reflect.Type{"s": reflect.TypeFor[rawStructN]()}
+}
+
+// RawUnread's raw member is typed by its case as PtrName, whose Bytes the
+// binder never reads.
+type RawUnread struct {
+	Kind string          `json:"kind"`
+	N    json.RawMessage `json:"n"`
+}
+
+type rawUnreadN struct {
+	N PtrName `json:"n"`
+}
+
+func (RawUnread) Cases() (tag string, cases map[string]reflect.Type) {
+	return "kind", map[string]reflect.Type{"p": reflect.TypeFor[rawUnreadN]()}
 }
 
 type RawList struct {
