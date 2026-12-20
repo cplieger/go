@@ -102,6 +102,14 @@ func fixtures() []fixture {
 			class: classTransport, transient: true,
 		},
 		{
+			name: "a loud leaf with a retry wait", build: func(c *calls) error { return &loud{c: c, hint: 3 * time.Second} },
+			class: classTransport,
+			reach: func(e error) bool {
+				h, ok := errors.AsType[RetryAfterHint](e)
+				return ok && h.RetryAfterHint() == 3*time.Second
+			},
+		},
+		{
 			name: "a loud timeout that says not transient", build: func(c *calls) error { return &loud{c: c, timeout: true} },
 			class: classTransport, cause: CauseTimeout, timeout: true,
 		},
@@ -112,7 +120,7 @@ func fixtures() []fixture {
 		{
 			name: "a loud error matching the deadline", build: func(c *calls) error { return &loud{c: c, deadline: true, timeout: true} },
 			class: classTransport, cause: CauseTimeout, timeout: true,
-			reach: func(e error) bool { return errors.Is(e, context.DeadlineExceeded) && !isCallerContextError(e) },
+			reach: func(e error) bool { return errors.Is(e, context.DeadlineExceeded) && !scanOf(e).callerContext() },
 		},
 		{
 			name: "net/http's body timeout", build: func(*calls) error { return bodyTimeout{} }, class: classTransport,
@@ -198,60 +206,88 @@ type words struct {
 func (w *words) Error() string { return w.text + ": " + w.err.Error() }
 func (w *words) Unwrap() error { return w.err }
 
+// asTargets is how many types an error's As is asked about.
+const asTargets = 17
+
 // Every fixture, in every place, renders a class of its type and none of the
 // foreign words, answers what it answered before the reduction, and asks each
-// foreign method at most once, then never again however the result is read.
+// foreign method once per question (Is once per probe sentinel, As once per
+// type a classifier reads), then never again however the result is read.
 func TestLogSafeErrorProjectsEveryPlacement(t *testing.T) {
 	t.Parallel()
 	for _, fx := range fixtures() {
-		for _, pl := range placements {
-			t.Run(fx.name+"/"+pl.name, func(t *testing.T) {
-				t.Parallel()
-				c := &calls{}
-				in := pl.put(fx.build(c))
-				rawCause := CauseOf(in)
-				*c = calls{}
-				got := LogSafeError(in)
-				after := *c
-				if c.render != 0 || c.timeout > 1 || c.transient > 1 || c.hint > 1 || c.is > 2 || c.as > 1 || c.unwrap > 1 {
-					t.Errorf("the reduction asked %+v, want no rendering and each method once", *c)
-				}
-				if pl.shows != strings.Contains(got.Error(), fx.class) {
-					t.Errorf("LogSafeError = %q, want the class %q in it: %v", got, fx.class, pl.shows)
-				}
-				if all := rendered(t, got); strings.Contains(all, canaryText) {
-					t.Errorf("a rendering of the result carries the canary: %s", all)
-				}
-				wantCause := fx.cause
-				if pl.timedOut && wantCause == CauseUnknown {
-					wantCause = CauseTimeout
-				}
-				if CauseOf(got) != wantCause || CauseOf(got) != rawCause {
-					t.Errorf("CauseOf = %s, want %s, as on the input (%s)", CauseOf(got), wantCause, rawCause)
-				}
-				if fx.reach != nil && !fx.reach(got) {
-					t.Errorf("LogSafeError = %q no longer answers what its input answered", got)
-				}
-				switch pl.name {
-				case "directly", "under a *url.Error", "under a caller's words":
-					if IsTransient(got) != fx.transient {
-						t.Errorf("IsTransient = %v, want %v", IsTransient(got), fx.transient)
-					}
-				}
-				if wantTimeout := fx.timeout || pl.timedOut; timedOutAny(got) != wantTimeout {
-					t.Errorf("Timeout = %v, want %v", timedOutAny(got), wantTimeout)
-				}
-				if again := LogSafeError(got); again.Error() != got.Error() || CauseOf(again) != wantCause {
-					t.Errorf("LogSafeError(LogSafeError) = %q, want %q unchanged", again, got)
-				}
-				_, _ = errors.AsType[RetryAfterHint](got)
-				_, _ = errors.AsType[net.Error](got)
-				_ = errors.Is(got, context.Canceled)
-				if *c != after {
-					t.Errorf("reading the result asked %+v after the reduction's %+v", *c, after)
-				}
-			})
+		t.Run(fx.name, func(t *testing.T) {
+			t.Parallel()
+			for _, pl := range placements {
+				t.Run(pl.name, func(t *testing.T) {
+					t.Parallel()
+					projectsIn(t, fx, pl)
+				})
+			}
+		})
+	}
+}
+
+func projectsIn(t *testing.T, fx fixture, pl placement) {
+	t.Helper()
+	c := &calls{}
+	in := pl.put(fx.build(c))
+	rawCause := CauseOf(in)
+	_, fxNet := errors.AsType[net.Error](fx.build(&calls{}))
+	rawNet, rawNetOK := errors.AsType[net.Error](in)
+	rawHint, rawHintOK := errors.AsType[RetryAfterHint](in)
+	rawTimeout, rawWait := rawNetOK && rawNet.Timeout(), time.Duration(0)
+	if rawHintOK {
+		rawWait = rawHint.RetryAfterHint()
+	}
+	*c = calls{}
+	got := LogSafeError(in)
+	after := *c
+	if c.render != 0 || c.timeout > 1 || c.transient > 1 || c.hint > 1 || c.is > len(probeSentinels) || c.as > asTargets || c.unwrap > 1 {
+		t.Errorf("the reduction asked %+v, want no rendering and each method once per question", *c)
+	}
+	if pl.shows != strings.Contains(got.Error(), fx.class) {
+		t.Errorf("LogSafeError = %q, want the class %q in it: %v", got, fx.class, pl.shows)
+	}
+	if all := rendered(t, got); strings.Contains(all, canaryText) {
+		t.Errorf("a rendering of the result carries the canary: %s", all)
+	}
+	wantCause := fx.cause
+	if pl.timedOut && wantCause == CauseUnknown {
+		wantCause = CauseTimeout
+	}
+	if CauseOf(got) != wantCause || CauseOf(got) != rawCause {
+		t.Errorf("CauseOf = %s, want %s, as on the input (%s)", CauseOf(got), wantCause, rawCause)
+	}
+	if fx.reach != nil && !fx.reach(got) {
+		t.Errorf("LogSafeError = %q no longer answers what its input answered", got)
+	}
+	switch pl.name {
+	case "directly", "under a *url.Error", "under a caller's words":
+		if IsTransient(got) != fx.transient {
+			t.Errorf("IsTransient = %v, want %v", IsTransient(got), fx.transient)
 		}
+	}
+	wantTimeout := fx.timeout || pl.timedOut
+	if timedOutAny(got) != wantTimeout {
+		t.Errorf("Timeout = %v, want %v", timedOutAny(got), wantTimeout)
+	}
+	ne, gotNet := errors.AsType[net.Error](got)
+	if fxNet && !gotNet {
+		t.Errorf("errors.As net.Error found nothing, want the fixture's answer")
+	}
+	if gotNet && rawNetOK && ne.Timeout() != rawTimeout {
+		t.Errorf("errors.As net.Error: Timeout = %v, want %v as on the input", ne.Timeout(), rawTimeout)
+	}
+	if h, ok := errors.AsType[RetryAfterHint](got); ok != rawHintOK || ok && h.RetryAfterHint() != rawWait {
+		t.Errorf("errors.As RetryAfterHint: found %v, want %v with the wait %s", ok, rawHintOK, rawWait)
+	}
+	if again := LogSafeError(got); again.Error() != got.Error() || CauseOf(again) != wantCause {
+		t.Errorf("LogSafeError(LogSafeError) = %q, want %q unchanged", again, got)
+	}
+	_ = errors.Is(got, context.Canceled)
+	if *c != after {
+		t.Errorf("reading the result asked %+v after the reduction's %+v", *c, after)
 	}
 }
 
@@ -308,8 +344,8 @@ func TestLogSafeErrorSurvivesHostileErrors(t *testing.T) {
 		{"a typed nil *StatusError", (*StatusError)(nil), "request failed"},
 		{"a typed nil *net.OpError", (*net.OpError)(nil), classTransport},
 		{"a nil child", &loud{c: &calls{}}, classTransport},
-		{"no branches", branches{}, classTransport},
-		{"nil branches", branches{nil, nil}, classTransport},
+		{"no branches", branches{}, "request failed"},
+		{"nil branches", branches{nil, nil}, "request failed"},
 		{"a cycle", selfWrap{n: &n}, classTransport},
 		{"a shared node", errors.Join(shared, shared), classTransport + "\n" + classTransport},
 		{"inside the budget", deep(projectBudget-2, io.EOF), "EOF"},

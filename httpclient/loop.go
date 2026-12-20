@@ -349,16 +349,6 @@ func (c *loopConfig) logRetrySuccess(attempt int) {
 	}
 }
 
-// retryAfterHintWait returns the Retry-After hint err carries through
-// RetryAfterHint (capped by the implementer, see the interface doc), or zero;
-// resolveWait ignores a non-positive one.
-func retryAfterHintWait(err error) time.Duration {
-	if h, ok := errors.AsType[RetryAfterHint](err); ok {
-		return h.RetryAfterHint()
-	}
-	return 0
-}
-
 // resolveWait returns the wait before the next retry: a positive explicit
 // wait (a capped Retry-After or a rate-limit wait) takes precedence over the
 // jittered exponential backoff.
@@ -387,39 +377,32 @@ func (c *loopConfig) runAttempt[T any](ctx context.Context, fn func(ctx context.
 	return result, markAttemptTimeout(ctx, attemptCtx, err)
 }
 
-// markAttemptTimeout marks err retryable when THIS attempt's bound is what
-// expired. The three guards are what make the mark safe:
-//
-//   - ctx.Err() == nil: the caller still has budget. If the caller's context is
-//     the one that ended, the deadline is the caller's and stays terminal —
-//     which also covers the case where the caller's deadline is the earlier of
-//     the two and therefore the one the attempt context inherited.
-//   - attemptCtx.Err() != nil: the bound this loop installed actually expired,
-//     rather than some deadline fn holds internally.
-//   - the error reports a deadline: fn may translate its own failure, and the
-//     mark must not claim a deadline for an error that is not one. A timeout
-//     that does NOT match context.DeadlineExceeded (a net.Error i/o timeout,
-//     say) is already transient without any mark.
-//
-// Every ambiguous case therefore resolves to "leave it alone": the mark is
-// applied only when the attempt's own bound is provably the failing one.
+// markAttemptTimeout marks err retryable only when THIS attempt's bound is
+// provably what expired: the caller's ctx is still live (a caller deadline,
+// the earlier one included, stays terminal), the attemptCtx this loop
+// installed has expired, and err matches context.DeadlineExceeded (fn may
+// translate its own failure; a timeout that matches nothing is transient
+// without a mark). Every ambiguous case leaves err alone.
 func markAttemptTimeout(ctx, attemptCtx context.Context, err error) error {
-	if ctx.Err() != nil || attemptCtx.Err() == nil || !errors.Is(err, context.DeadlineExceeded) {
+	if ctx.Err() != nil || attemptCtx.Err() == nil || !scanOf(err).has(deadlineBit) {
 		return err
 	}
 	return AttemptTimeout(err)
 }
 
-// classify reports whether err is retryable under the configured mode and the
-// explicit wait to honor (zero means jittered backoff).
-func (c *loopConfig) classify(err error) (retryable bool, explicitWait time.Duration) {
-	if IsPermanent(err) {
+// classify reports whether an error with the facts f is retryable under the
+// configured mode, and the explicit wait to honor (zero means jittered
+// backoff, as for a non-positive RetryAfterHint). A Permanent mark, a 401 or
+// 403 and a proxy's refusal anywhere refuse before the rate-limit modes read a
+// 429.
+func (c *loopConfig) classify(f facts) (retryable bool, explicitWait time.Duration) {
+	if f.found&(foundPermanent|foundRefusal|foundCut) != 0 {
 		return false, 0
 	}
 	if c.rlMode != rlNone {
-		if rl, ok := errors.AsType[*StatusError](err); ok && rl.Code == http.StatusTooManyRequests {
+		if f.limit.ok {
 			wait := c.rlMaxWait
-			if hint := rl.RetryAfter(); hint > 0 {
+			if hint := f.limit.v; hint > 0 {
 				wait = min(hint, c.rlMaxWait)
 			}
 			return true, wait
@@ -428,10 +411,10 @@ func (c *loopConfig) classify(err error) (retryable bool, explicitWait time.Dura
 			return false, 0
 		}
 	}
-	if !IsTransient(err) {
+	if !f.transient() {
 		return false, 0
 	}
-	return true, retryAfterHintWait(err)
+	return true, f.hint.v
 }
 
 // exhaustedMsg is the terminal message for the configured mode.
@@ -442,16 +425,16 @@ func (c *loopConfig) exhaustedMsg() string {
 	return "httpclient: retries exhausted"
 }
 
-// logFailure writes the line msg for a failed attempt, naming it by the
-// [CauseOf] class of err and the code of a *[StatusError] in it, 0 for none,
-// and asks err nothing when the logger drops level. The error's text stays
-// out, because a Do callback's error and a peer's answer can carry text this
-// package cannot vouch for.
-func (c *loopConfig) logFailure(ctx context.Context, level slog.Level, msg string, err error, attrs []any) {
+// logFailure writes the line msg for a failed attempt with the facts f its
+// error's walk found, naming it by its [CauseOf] class and the code of a
+// *[StatusError] in it, 0 for none. The error's text stays out, because a Do
+// callback's error and a peer's answer can carry text this package cannot
+// vouch for.
+func (c *loopConfig) logFailure(ctx context.Context, level slog.Level, msg string, f facts, attrs []any) {
 	if !c.logger.Enabled(ctx, level) {
 		return
 	}
-	c.logger.Log(ctx, level, msg, append(attrs, "cause", CauseOf(err).String(), "status", statusOf(err))...)
+	c.logger.Log(ctx, level, msg, append(attrs, "cause", f.cause().String(), "status", f.statusCode())...)
 }
 
 // withOperation prepends WithLabel's label to a log line's attributes as
@@ -492,25 +475,25 @@ func (c *loopConfig) exhaustedLevel() slog.Level {
 // --- Door 1: Do ---
 
 // Do calls fn up to WithMaxAttempts times in total with jittered exponential
-// backoff and returns the first success; a non-retryable error returns at once.
-// By default only IsTransient errors retry (a 429 is not transient) and a
-// positive RetryAfterHint replaces the backoff wait. After a failed attempt a
-// canceled context returns ctx.Err(), but the final attempt's error under
-// WithRateLimitOnly. fn's proxyconnect or socks connect failure comes back as
-// a *ProxyConnectError, or as a *url.Error whose Err is one;
-// ProxyConnectErrorOf reads a deeper wrap. WithLogger logs retries;
-// WithObserver reports attempts.
+// backoff and returns the first success; a non-retryable error returns at
+// once. By default only IsTransient errors retry and a positive
+// RetryAfterHint replaces the backoff wait. After a failed attempt a canceled
+// context returns ctx.Err(), but the final attempt's error under
+// WithRateLimitOnly. fn's tunnel failure comes back as a *ProxyConnectError,
+// at the top or under one *url.Error. WithLogger logs retries; WithObserver
+// reports attempts.
 func Do[T any](ctx context.Context, fn func(ctx context.Context) (T, error), opts ...DoOption) (T, error) {
 	var zero T
 	cfg := newLoopConfig(opts)
 	obs := newObservation(cfg.observer)
 	var result T
 	var err error
+	var f facts
 	exhausted, stopErr := cfg.schedule().run(ctx, func(n int) (bool, time.Duration) {
 		obs.begin(n)
 		result, err = cfg.runAttempt(ctx, fn)
-		_, err = withProxyConnectError(err)
-		obs.endErr(err)
+		err = withProxyConnectError(err)
+		f = obs.endErr(err)
 		if err == nil {
 			cfg.logRetrySuccess(n)
 			return true, 0
@@ -519,11 +502,11 @@ func Do[T any](ctx context.Context, fn func(ctx context.Context) (T, error), opt
 			err = ctx.Err()
 			return true, 0
 		}
-		retryable, wait := cfg.classify(err)
+		retryable, wait := cfg.classify(f)
 		return !retryable, wait
 	}, func(retry int, _ time.Duration) {
 		attrs := cfg.withOperation("attempt", retry, "max", cfg.maxAttempts)
-		cfg.logFailure(ctx, slog.LevelDebug, "httpclient: request failed, retrying", err, attrs)
+		cfg.logFailure(ctx, slog.LevelDebug, "httpclient: request failed, retrying", f, attrs)
 	}, obs.settle)
 	switch {
 	case stopErr != nil:
@@ -532,7 +515,7 @@ func Do[T any](ctx context.Context, fn func(ctx context.Context) (T, error), opt
 		return result, obs.finish(nil)
 	case exhausted:
 		attrs := cfg.withOperation("attempts", cfg.maxAttempts)
-		cfg.logFailure(ctx, cfg.exhaustedLevel(), cfg.exhaustedMsg(), err, attrs)
+		cfg.logFailure(ctx, cfg.exhaustedLevel(), cfg.exhaustedMsg(), f, attrs)
 	}
 	return zero, obs.finish(err)
 }
@@ -555,11 +538,13 @@ func GetBytes(ctx context.Context, client *http.Client, reqURL string, opts ...G
 	start := time.Now()
 	var body []byte
 	var err error
+	var f facts
 	var retryAfter time.Duration
 	exhausted, stopErr := cfg.schedule().run(ctx, func(n int) (bool, time.Duration) {
 		obs.begin(n)
 		r := getAttempt(ctx, client, reqURL, &cfg, &obs)
 		body, err, retryAfter = r.body, r.err, r.wait
+		f = scanOf(err)
 		obs.endHeader(err, r.status, r.header)
 		if err == nil {
 			cfg.logSlowUpstream(reqURL, r.sent)
@@ -567,7 +552,7 @@ func GetBytes(ctx context.Context, client *http.Client, reqURL string, opts ...G
 		return !r.retry, retryAfter
 	}, func(retry int, _ time.Duration) {
 		attrs := cfg.withOperation("url", redactOrigin(reqURL), "attempt", retry, "max", cfg.maxAttempts)
-		cfg.logFailure(ctx, slog.LevelDebug, "http request failed, will retry", err, attrs)
+		cfg.logFailure(ctx, slog.LevelDebug, "http request failed, will retry", f, attrs)
 	}, obs.settle)
 	switch {
 	case stopErr != nil:
@@ -579,7 +564,7 @@ func GetBytes(ctx context.Context, client *http.Client, reqURL string, opts ...G
 	}
 	elapsed := time.Since(start).Round(time.Millisecond)
 	attrs := cfg.withOperation("url", redactOrigin(reqURL), "attempts", cfg.maxAttempts, "elapsed", elapsed)
-	cfg.logFailure(ctx, cfg.exhaustedLevel(), "http retries exhausted", err, attrs)
+	cfg.logFailure(ctx, cfg.exhaustedLevel(), "http retries exhausted", f, attrs)
 	exhaustedErr := fmt.Errorf("retries exhausted after %s: %w", elapsed, LogSafeError(err))
 	// The last attempt's Retry-After rides out on the error, so a caller running
 	// this door as one attempt (WithMaxAttempts(1)) inside its own loop can
@@ -641,6 +626,9 @@ func getAttempt(ctx context.Context, client *http.Client, reqURL string, cfg *ge
 	obs.sending()
 	sent := time.Now()
 	resp, err := client.Do(req) //nolint:bodyclose // resp.Body is closed on every path: drainClose (429/5xx, non-2xx), ReadLimitedBody's deferred close (2xx), or Client.Do itself when it returns a response with an error (a CheckRedirect refusal); bodyclose can't trace the close through the helpers.
+	// The error is reduced where it enters, so one walk reads it and every
+	// later verdict, record and log line reads what that walk recorded.
+	err = project(markRoundTripTimeout(ctx, err))
 	r := getResult{sent: sent, retry: retryableRoundTrip(resp, err)}
 	if resp != nil {
 		// Client.Do returns a response WITH an error when CheckRedirect refuses a
@@ -670,10 +658,6 @@ func getAttempt(ctx context.Context, client *http.Client, reqURL string, cfg *ge
 	// the cap+1 probe, its int64-overflow guard, and closing the body.
 	r.body, err = ReadLimitedBody(resp.Body, cfg.maxBodyBytes)
 	if err != nil {
-		if _, ok := errors.AsType[*ResponseTooLargeError](err); ok {
-			r.err = err
-			return r
-		}
 		// The reader is the peer's and the caller's, never this package's:
 		// its text is classified here, where it enters.
 		r.err = project(err)

@@ -263,7 +263,7 @@ func (rt *RetryRoundTripper) observedTrip(obs *observation, req *http.Request) (
 // diagnostics enter from outside, so no text it cannot vouch for leaves here.
 func (rt *RetryRoundTripper) roundTripOnce(req *http.Request) (*http.Response, error) {
 	resp, err := rt.transport().RoundTrip(req)
-	return resp, project(nameHangUp(err))
+	return resp, project(markRoundTripTimeout(req.Context(), nameHangUp(err)))
 }
 
 // buildAttemptRequest clones req for a single attempt. The caller's request is

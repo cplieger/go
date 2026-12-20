@@ -2,6 +2,22 @@
 
 This page lists, newest first, each change of httpclient that asks you to edit your code, and the edits. To find the steps between your pin and the new one, run `git diff httpclient/<your version>..httpclient/<new version> -- httpclient/docs/migrating.md` in a clone of cplieger/go, such as `git diff httpclient/v2.0.0-dev.12..httpclient/v2.0.0-dev.14 -- httpclient/docs/migrating.md`, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## A refusal in any branch refuses the retry
+
+1. `IsTransient`, `Do`, `GetBytes` and the retry round tripper judge the whole error: a `*StatusError` for 401, 403 or 429, or a proxy's refusal (`ProxyAuthRequired`, `ProxyRefused`), in any branch of a join refuses the retry, whichever branch comes first, and a proxy's refusal outranks an `AttemptTimeout` mark as a refusing status does. A join with a 503 or a failed proxy dial ahead of a 401 or a `CONNECT` 407 was retried; it is not. If your code retried such a failure on purpose, return `MarkTransient` only for the branch you mean, outside the join.
+2. Under `WithRateLimitRetry` and `WithRateLimitOnly`, a 429 in any branch is retried after its `Retry-After`, unless a 401, a 403 or a proxy's refusal sits in another branch; without either option a 429 in any branch ends the loop.
+3. An error too large to read whole, more than 128 errors in its tree, is not retried.
+
+## A round trip's own header timeout carries the AttemptTimeout mark
+
+1. While the call's context is live, an error the retry round tripper or `GetBytes` gets from one round trip that net/http's own bound ended (`ResponseHeaderTimeout` over HTTP/1.1 or HTTP/2, or the `Client.Timeout` of the client `GetBytes` was given) carries the `AttemptTimeout` mark: `IsAttemptTimeout` reports true over both protocols, and the error's text starts with `attempt timeout:`. Both were already retried. An alert or a test that matched the text without the prefix matches `IsAttemptTimeout` or `CauseOf` instead. Each keeps its own `errors.Is` answer for `context.DeadlineExceeded`: true over HTTP/1.1, false over HTTP/2.
+
+## A reduced error keeps every kept sentinel and hands out fresh copies
+
+1. `errors.Is` on a reduced error matches each sentinel the reduction keeps (`io.EOF`, `io.ErrUnexpectedEOF`, the context errors and the others docs/security-model.md lists) when a foreign error's own `Is` matched it; before, only the context errors were kept that way. A check you added after the reduction to recover such a match can go.
+2. `errors.As` on a reduced error hands out a fresh copy of a `*net.OpError`, `*net.DNSError` or `*os.SyscallError` each time, so an edit of the copy's own fields no longer reaches the reduction or a later `errors.As`. The cause the copy holds is shared: an error of yours under it, such as a `*StatusError`, is still your value. Keep the copy you edit.
+3. A join, or another error with an `Unwrap() []error`, left with no branch renders `request failed`, where it rendered `transport failure`. Match `request failed` for it.
+
 ## LogSafeError builds its text from types alone
 
 1. An error from outside httpclient no longer renders its own words in `LogSafeError`'s result, in the error `GetBytes` or the retry round tripper returns, or in an observer's record. It renders the class its type names, its reduced causes, or `transport failure`. The classes `bad redirect location`, `unsupported protocol scheme`, `bad outgoing header`, `malformed HTTP response` and `tls: certificate is not parseable` are gone, `bad request url` now names only `net/url`'s escape and host errors (a URL net/http or `net/url` refuses in plain text reads `transport failure`), and so are the words of net/http's own plain-text errors, such as `net/http: request canceled` and the `Client.Timeout` combinations: each reads `transport failure`. An alert, a query or a test that matched one of those texts matches `transport failure`, or reads `CauseOf`.
@@ -9,6 +25,7 @@ This page lists, newest first, each change of httpclient that asks you to edit y
 3. A foreign error's own `Is` alias or `As` answer is no longer asked on the result. `errors.Is` against an error value of yours still matches it by identity, and against a mark you built (a `MarkTransient(err)` kept as a variable) only through its cause: match the cause.
 4. The retry round tripper's `RoundTrip` returns the reduced error, so a `*url.Error` that your base `RoundTripper`, `PrepareRetry` or `GetBody` returned is reduced too. A wrapper of your own keeps its type and its `IsTransient` and `RetryAfterHint` answers in the record and in what `GetBytes` returns.
 5. `RedactTransportError` and `RedactSecret` keep the chain: they return the reduced error, behind the prefix with the secret redacted from it, never a new error with no chain. Classify their result directly.
+6. The `net.Error` a reduced error hands out for a foreign `net.Error` reports `Temporary()` false. Read `IsTransient` instead. (Added later: this note was missing from v2.0.0-dev.20's list.)
 
 ## A wrapped timeout reads CauseTimeout, and log lines name a failure by its class
 

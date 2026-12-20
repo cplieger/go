@@ -221,10 +221,7 @@ func Permanent(err error) error {
 
 // IsPermanent reports whether err, or an error it wraps, was marked by
 // [Permanent].
-func IsPermanent(err error) bool {
-	_, ok := errors.AsType[*permanentError](err)
-	return ok
-}
+func IsPermanent(err error) bool { return scanOf(err).found&foundPermanent != 0 }
 
 // --- Transient marking ---
 
@@ -283,12 +280,12 @@ func (*attemptTimeoutError) IsTransient() bool { return true }
 
 // AttemptTimeout wraps err to declare that the timeout it reports bounded ONE
 // attempt rather than the caller's total budget, so the retry doors retry it:
-// [IsTransient] reports true for it after [Permanent] and a *[StatusError] for
-// 401, 403 or 429 and ahead of the caller-context rejection, and [CauseOf]
-// reads CauseTimeout where no earlier cause names it. Mark only a bound you
-// installed over one attempt; [WithAttemptTimeout] does it for you, and
-// docs/timeouts.md says when to reach for it. Returns nil for nil input. It is
-// the mirror of [Permanent], which forces the opposite verdict.
+// [IsTransient] reports true for it after [Permanent], a *[StatusError] for
+// 401, 403 or 429 and a proxy's refusal, ahead of the caller-context rule,
+// and [CauseOf] reads CauseTimeout where no earlier cause names it. Mark only
+// a bound you installed over one attempt; [WithAttemptTimeout] does it for
+// you, and docs/timeouts.md says when. Returns nil for nil input. It is the
+// mirror of [Permanent], which forces the opposite verdict.
 func AttemptTimeout(err error) error {
 	if err == nil {
 		return nil
@@ -298,9 +295,35 @@ func AttemptTimeout(err error) error {
 
 // IsAttemptTimeout reports whether err (or any wrapped error) was marked by
 // [AttemptTimeout] as a per-attempt timeout.
-func IsAttemptTimeout(err error) bool {
-	_, ok := errors.AsType[*attemptTimeoutError](err)
-	return ok
+func IsAttemptTimeout(err error) bool { return scanOf(err).found&foundAttempt != 0 }
+
+// markRoundTripTimeout marks err, the error of one round trip httpclient
+// sent, with AttemptTimeout when net/http's own bound on that round trip
+// ended it while ctx, the call's context, is still live: its timeoutError (a
+// ResponseHeaderTimeout over HTTP/1, an http.Client.Timeout) and HTTP/2's
+// httpError that reports a timeout, at the top or under a *url.Error.
+func markRoundTripTimeout(ctx context.Context, err error) error {
+	if err == nil || ctx.Err() != nil {
+		return err
+	}
+	inner := err
+	if u, ok := err.(*url.Error); ok && u != nil {
+		inner = u.Err
+	}
+	t := reflect.TypeOf(inner)
+	if t == nil || t.Kind() != reflect.Pointer || reflect.ValueOf(inner).IsNil() {
+		return err
+	}
+	switch t = t.Elem(); {
+	case t.PkgPath() == "net/http" && t.Name() == "timeoutError":
+	case t.PkgPath() == http2Pkg && t.Name() == "httpError":
+		if ne, ok := inner.(net.Error); !ok || !ne.Timeout() {
+			return err
+		}
+	default:
+		return err
+	}
+	return AttemptTimeout(err)
 }
 
 // --- Constants ---
@@ -585,130 +608,15 @@ func ContextWithDefaultTimeout(ctx context.Context, def time.Duration) (context.
 
 // --- Transient classification ---
 
-// IsTransient reports whether err is worth another attempt. The first rule
-// that applies decides: a [Permanent] mark, then a *[StatusError] for 401, 403
-// or 429, never; an [AttemptTimeout] mark, always; the caller's own expired or
-// canceled context, never; a proxy failure, always for [ProxyUnavailable] and
-// never for [ProxyAuthRequired] or [ProxyRefused]; a [Transient], its own
-// verdict; else true when [CauseOf] is DNS, refused, reset or timeout. The
-// caller's deadline is the sentinel itself in the chain, so an
-// [http.Client.Timeout] or a ResponseHeaderTimeout is retried.
-func IsTransient(err error) bool {
-	if err == nil {
-		return false
-	}
-	if IsPermanent(err) {
-		return false
-	}
-	// Checked by code rather than through Transient so a MarkTransient wrapper
-	// cannot make a credential or rate-limit answer retryable.
-	if se, ok := errors.AsType[*StatusError](err); ok {
-		switch se.Code {
-		case http.StatusUnauthorized, http.StatusForbidden, http.StatusTooManyRequests:
-			return false
-		}
-	}
-	// Ordered ahead of the context-error rejection on purpose: the mark exists
-	// on errors that DO carry context.DeadlineExceeded (the wrapper keeps the
-	// deadline visible to a caller's errors.Is), so the rejection below would
-	// otherwise decide first and no mark could ever be seen. Permanent still
-	// outranks it above — Permanent(AttemptTimeout(err)) is not retried.
-	if IsAttemptTimeout(err) {
-		return true
-	}
-	// A context error means the CALLER's budget is gone: terminal. Only code
-	// holding both contexts can tell a caller's deadline from a per-attempt
-	// one, which is why nothing here tries to infer it — AttemptTimeout above
-	// is how the code that installed the bound says so.
-	if isCallerContextError(err) {
-		return false
-	}
-	// A proxy's refusal has no cause to judge, and like a status it outranks a
-	// MarkTransient wrapper.
-	if pce, ok := ProxyConnectErrorOf(err); ok {
-		switch pce.reason {
-		case ProxyUnavailable:
-			return true
-		case ProxyAuthRequired, ProxyRefused:
-			return false
-		case ProxyDialFailed, ProxyLookupFailed, ProxyTLSFailed:
-			// A proxy not reached falls through to the checks below.
-		}
-	}
-	if t, ok := errors.AsType[Transient](err); ok {
-		return t.IsTransient()
-	}
-	// The transient causes are failures of this connection or this attempt; a
-	// TLS refusal and an oversized body repeat identically.
-	switch CauseOf(err) {
-	case CauseDNS, CauseRefused, CauseReset, CauseTimeout:
-		return true
-	case CauseUnknown, CauseTLS, CauseTooLarge:
-	}
-	return false
-}
-
-// isCallerContextError reports whether err says the caller's own context
-// ended, which is terminal. A cancellation counts by errors.Is. A deadline
-// counts only as the sentinel value itself, found by identity, or as a
-// network error that itself reports one, since net/http's own timeouts and a
-// Dialer.Timeout match context.DeadlineExceeded without being the caller's
-// (docs/timeouts.md, "How httpclient tells them apart").
-func isCallerContextError(err error) bool {
-	if errors.Is(err, context.Canceled) {
-		return true
-	}
-	if !errors.Is(err, context.DeadlineExceeded) {
-		return false
-	}
-	if inTree(err, func(e error) bool { return e == context.DeadlineExceeded }) { //nolint:errorlint // identity is the whole point: errors.Is would consult Is methods.
-		return true
-	}
-	return inTree(err, netDeadline)
-}
-
-// netDeadline reports a *net.OpError or *net.DNSError that itself reports a
-// deadline, so a deadline one join branch matches and a network error in
-// another are not read as one caller's deadline.
-func netDeadline(err error) bool {
-	switch e := err.(type) {
-	case *net.OpError:
-		return e != nil && errors.Is(e, context.DeadlineExceeded)
-	case *net.DNSError:
-		return e != nil && errors.Is(e, context.DeadlineExceeded)
-	}
-	return false
-}
-
-// inTree reports whether match holds for err or any error in its tree,
-// consulting no Is or As method: the "is this actually there" walk [errors.Is]
-// and [errors.As] cannot express once an error in the chain answers for a value
-// it does not hold (see isCallerContextError). It follows Unwrap() error and
-// Unwrap() []error, the boxed cause of a *[ProxyConnectError], which keeps
-// it out of the printable chain, and a reduced error's copy and children.
-func inTree(err error, match func(error) bool) bool {
-	for err != nil {
-		if match(err) {
-			return true
-		}
-		switch x := err.(type) {
-		case *diagError:
-			if x.trusted && match(unbox(x.own)) {
-				return true
-			}
-			return slices.ContainsFunc(x.children, func(e error) bool { return inTree(e, match) })
-		case *ProxyConnectError:
-			err = unbox(x.cause)
-		case interface{ Unwrap() error }:
-			err = x.Unwrap()
-		case interface{ Unwrap() []error }:
-			return slices.ContainsFunc(x.Unwrap(), func(e error) bool { return inTree(e, match) })
-		default:
-			return false
-		}
-	}
-	return false
-}
+// IsTransient reports whether err is worth another attempt, by one rule list
+// over its whole tree, the first that applies deciding: a [Permanent] mark, a
+// *[StatusError] for 401, 403 or 429, or a proxy's refusal
+// ([ProxyAuthRequired], [ProxyRefused]) anywhere in the tree, never; an
+// [AttemptTimeout] mark, always; the caller's own expired or canceled
+// context, never; a proxy failing on its side ([ProxyUnavailable]), always; a
+// [Transient], its own verdict; else true when [CauseOf] is DNS, refused,
+// reset or timeout. A tree too large to read whole is never retried.
+func IsTransient(err error) bool { return scanOf(err).transient() }
 
 // --- Body helpers ---
 
@@ -1472,23 +1380,34 @@ func RedactSecretString(s string, secret Secret) string {
 // which httpclient applies to the errors [GetBytes] returns and every
 // observer receives. This package's errors and marks keep their words over a
 // reduced cause, a *url.Error becomes its cause, a failed tunnel its
-// *[ProxyConnectError], and the standard sentinels and an errno stay as they
-// are. Any other error renders a class its type names, its reduced causes,
-// or "transport failure". errors.Is, errors.As, [IsTransient] and [CauseOf]
-// answer on the result (docs/security-model.md says what each reaches).
+// *[ProxyConnectError], and the standard sentinels and an errno stay. Any
+// other error renders a class its type names, its reduced causes, "transport
+// failure", or for an empty join "request failed". errors.Is, errors.As,
+// [IsTransient] and [CauseOf] answer on the result (docs/security-model.md).
 func LogSafeError(err error) error { return project(err) }
 
 // projectBudget bounds one reduction: the errors it visits, each *url.Error
-// included. A cycle, a deep chain or a wide join ends in one classTransport
-// node where the budget runs out.
+// and each edge to a value already reduced included. A deep chain or a wide
+// join ends in one classTransport node where the budget runs out.
 const projectBudget = 32
 
 func project(err error) error {
-	p := projector{left: projectBudget}
+	if err == nil {
+		return nil
+	}
+	p := projector{left: projectBudget, scan: walker{left: scanBudget}}
 	return p.node(err)
 }
 
-type projector struct{ left int }
+// projector reduces one error. Its walker reads each value once, for the
+// facts the reduced nodes record; done holds the values already reduced, so
+// a value met again, in two join branches or through a cycle, is reduced and
+// asked once.
+type projector struct {
+	done seen[error]
+	scan walker
+	left int
+}
 
 // errRequestFailed is the placeholder for a reduction with nothing left to
 // report: a *url.Error or a mark with no cause, or one of this package's
@@ -1500,22 +1419,19 @@ var errRequestFailed = errors.New("request failed")
 const classTransport = "transport failure"
 
 // diagError stands for an error the reduction does not keep. It renders a
-// fixed class, and errors.Is, errors.As and [CauseOf] reach the value it
-// stands for, its recorded answers and its reduced children, without calling
-// a method of that value again. The value is boxed, so no %#v renders it.
+// fixed class. errors.Is reaches the value it stands for by identity and the
+// probe sentinels by that value's own Is answers; errors.As reaches the value
+// by its concrete type, a network copy as a fresh copy; the classifiers read
+// the facts recorded of the value's tree. No query calls a method of the
+// value again, and the value is boxed, so no %#v renders it.
 type diagError struct {
-	own          *valueBox[error]
-	hint         *valueBox[time.Duration]
-	class        string
-	children     []error
-	trusted      bool // own's methods read only reduced values
-	netErr       bool // own answered as a net.Error, directly or through its As
-	netTimeout   bool
-	timedOut     bool // isTimeout's verdict for this node alone
-	hasTransient bool
-	transient    bool
-	deadline     bool // own's Is matched context.DeadlineExceeded
-	canceled     bool
+	own      *valueBox[error]
+	class    string
+	children []error
+	facts    facts
+	is       uint64       // the value's own Is answers, by probeSentinels index
+	net      answer[bool] // the value's own Timeout as a net.Error, or its As's
+	trusted  bool         // own is a copy this package built
 }
 
 func (p *projector) node(err error) error {
@@ -1523,12 +1439,34 @@ func (p *projector) node(err error) error {
 		return nil
 	}
 	if p.left == 0 {
-		return &diagError{class: classTransport}
+		return p.cut(err)
 	}
 	p.left--
 	if kept(err) {
 		return err
 	}
+	if !reflect.TypeOf(err).Comparable() {
+		return p.reduce(err)
+	}
+	if i := p.done.find(err); i >= 0 {
+		if out := p.done.at(i).t; out != nil {
+			return out
+		}
+		return &diagError{class: classTransport}
+	}
+	i := p.done.add(err)
+	out := p.reduce(err)
+	p.done.at(i).t = out
+	return out
+}
+
+// cut stands for err where the budget ran out: no text of its own, the facts
+// of its tree as the walker read them.
+func (p *projector) cut(err error) *diagError {
+	return &diagError{class: classTransport, facts: p.scan.visit(err)}
+}
+
+func (p *projector) reduce(err error) error {
 	if ok, reduced := p.owned(err); ok {
 		return reduced
 	}
@@ -1570,23 +1508,28 @@ func (p *projector) network(err error) (bool, error) {
 		if e == nil {
 			return true, &diagError{class: classTransport}
 		}
+		n := p.scan.recall(e)
 		op := p.opCopy(e)
-		if reason, ok := proxyReason(op.Op, op.Err, e.Err); ok {
-			return true, &ProxyConnectError{cause: boxValue[error](op), reason: reason}
+		if n.reason.ok {
+			return true, &ProxyConnectError{cause: boxValue[error](copied(op, op.Err, n.f)), reason: n.reason.v}
 		}
-		return true, copied(op, op.Err, false)
+		return true, copied(op, op.Err, n.facts())
 	case *net.DNSError:
 		if e == nil {
 			return true, &diagError{class: classTransport}
 		}
+		n := p.scan.recall(e)
+		f := n.facts()
 		dns := &net.DNSError{IsTimeout: e.IsTimeout, IsTemporary: e.IsTemporary, IsNotFound: e.IsNotFound, UnwrapErr: p.node(e.UnwrapErr)}
-		return true, copied(dns, dns.UnwrapErr, dns.IsTimeout)
+		return true, copied(dns, dns.UnwrapErr, f)
 	case *os.SyscallError:
 		if e == nil {
 			return true, &diagError{class: classTransport}
 		}
+		n := p.scan.recall(e)
+		f := n.facts()
 		sys := &os.SyscallError{Syscall: e.Syscall, Err: p.under(e.Err)}
-		return true, copied(sys, sys.Err, false)
+		return true, copied(sys, sys.Err, f)
 	}
 	return false, nil
 }
@@ -1607,11 +1550,14 @@ func (p *projector) owned(err error) (bool, error) {
 	switch e := err.(type) {
 	case *RedirectRefusedError:
 		// Origin is the peer's Location, so the value stays behind a box.
-		return true, &diagError{class: e.Error(), own: boxValue[error](e)}
+		n := p.scan.recall(e)
+		return true, &diagError{class: e.Error(), own: boxValue[error](e), facts: n.facts()}
 	case *ProxyConnectError:
 		cause := unbox(e.cause)
 		if op, ok := cause.(*net.OpError); ok && op != nil {
-			cause = p.opCopy(op)
+			f := p.scan.recall(op).f
+			c := p.opCopy(op)
+			cause = copied(c, c.Err, f)
 		} else {
 			cause = p.node(cause)
 		}
@@ -1646,11 +1592,10 @@ func (p *projector) opCopy(op *net.OpError) *net.OpError {
 	return &net.OpError{Op: op.Op, Net: op.Net, Err: p.under(op.Err)}
 }
 
-// copied stands for a standard error rebuilt from safe fields: errors.As
-// reaches the copy, whose own methods read only reduced values. timedOut
-// is its own verdict; the forwarding ones leave it to the cause.
-func copied(v, cause error, timedOut bool) *diagError {
-	d := &diagError{own: boxValue(v), trusted: true, timedOut: timedOut}
+// copied stands for a standard error rebuilt from safe fields, recording f,
+// the facts of the original's tree.
+func copied(v, cause error, f facts) *diagError {
+	d := &diagError{own: boxValue(v), trusted: true, facts: f}
 	if cause != nil {
 		d.children = []error{cause}
 	}
@@ -1659,45 +1604,35 @@ func copied(v, cause error, timedOut bool) *diagError {
 }
 
 // foreign stands for an error from outside this package: its value behind a
-// box for errors.Is by identity and errors.As by concrete type, the answers
-// its methods gave once, and its reduced children.
+// box, the answers the walker read of it, and its reduced children.
 func (p *projector) foreign(err error) *diagError {
-	d := &diagError{own: boxValue(err)}
+	n := p.scan.recall(err)
+	d := &diagError{own: boxValue(err), facts: n.facts(), is: n.is, net: n.net}
 	if _, path := err.(*fs.PathError); path {
 		d.own = nil
 	}
-	d.probe(err)
-	for _, child := range unwrapOnce(err) {
+	kids := n.many
+	if n.one != nil {
+		kids = []error{n.one}
+	}
+	// The walker read at most scanBudget slots of kids, so skipping a nil one
+	// here costs nothing the walk did not charge.
+	for _, child := range kids {
 		if child == nil {
 			continue
 		}
 		if p.left == 0 {
-			d.children = append(d.children, &diagError{class: classTransport})
+			d.children = append(d.children, p.cut(child))
 			break
 		}
 		d.children = append(d.children, p.node(child))
 	}
-	d.class = d.render(labelOf(err))
-	return d
-}
-
-// unwrapOnce returns err's children, nil ones included, and none when Unwrap
-// panics.
-func unwrapOnce(err error) (children []error) {
-	defer func() {
-		if recover() != nil {
-			children = nil
-		}
-	}()
-	switch u := err.(type) {
-	case interface{ Unwrap() error }:
-		if c := u.Unwrap(); c != nil {
-			return []error{c}
-		}
-	case interface{ Unwrap() []error }:
-		return u.Unwrap()
+	label := labelOf(err)
+	if _, join := err.(interface{ Unwrap() []error }); join && label == "" && len(d.children) == 0 {
+		label = errRequestFailed.Error()
 	}
-	return nil
+	d.class = d.render(label)
+	return d
 }
 
 // asked runs one method of a foreign error once; ok is false when it
@@ -1711,58 +1646,17 @@ func asked(method func() bool) (answer, ok bool) {
 	return method(), true
 }
 
-// probe records what err's methods answer, as isTimeout's per-node rule,
-// [IsTransient], the retry wait and isCallerContextError ask them.
-func (e *diagError) probe(err error) {
-	switch v := err.(type) {
-	case *fs.PathError:
-	case net.Error:
-		e.netTimeout, e.netErr = asked(v.Timeout)
-		e.timedOut = e.netTimeout
-	default:
-		if t, ok := err.(interface{ Timeout() bool }); ok {
-			e.timedOut, _ = asked(t.Timeout)
-		}
-		if a, ok := err.(interface{ As(target any) bool }); ok && !e.timedOut {
-			var behind net.Error
-			if found, _ := asked(func() bool { return a.As(&behind) }); found && behind != nil {
-				e.netTimeout, e.netErr = asked(behind.Timeout)
-				e.timedOut = e.netTimeout
-			}
-		}
-	}
-	if t, ok := err.(Transient); ok {
-		e.transient, e.hasTransient = asked(t.IsTransient)
-	}
-	if h, ok := err.(RetryAfterHint); ok {
-		var wait time.Duration
-		if _, ok := asked(func() bool { wait = h.RetryAfterHint(); return true }); ok {
-			e.hint = boxValue(wait)
-		}
-	}
-	if i, ok := err.(interface{ Is(target error) bool }); ok {
-		e.deadline, _ = asked(func() bool { return i.Is(context.DeadlineExceeded) })
-		e.canceled, _ = asked(func() bool { return i.Is(context.Canceled) })
-	}
-}
-
 func (e *diagError) Error() string { return e.class }
 
 // Unwrap returns a copy, so a caller cannot change the children the next
-// errors.Is or [CauseOf] reads.
+// errors.Is reads.
 func (e *diagError) Unwrap() []error { return slices.Clone(e.children) }
 
-// Timeout reports whether this error or a reduced child timed out.
-func (e *diagError) Timeout() bool { return isTimeout(e) }
+func (e *diagError) Timeout() bool { return e.facts.timedOut() }
 
-// Is matches the value it stands for by identity, and the context errors
-// by the answer that value's own Is gave.
 func (e *diagError) Is(target error) bool {
-	switch target {
-	case context.DeadlineExceeded:
-		return e.deadline
-	case context.Canceled:
-		return e.canceled
+	if i := slices.Index(probeSentinels, target); i >= 0 && e.is&(1<<i) != 0 {
+		return true
 	}
 	return sameValue(unbox(e.own), target)
 }
@@ -1779,8 +1673,8 @@ func sameValue(own, target error) (same bool) {
 }
 
 // As assigns the value it stands for to a concrete target it fits, and to an
-// interface target only when that value is a safe copy. net.Error,
-// [Transient] and [RetryAfterHint] targets get the recorded answer.
+// interface target only when that value is a copy. net.Error, [Transient]
+// and [RetryAfterHint] targets get the recorded answer.
 func (e *diagError) As(target any) bool {
 	dst := reflect.ValueOf(target).Elem()
 	t := dst.Type()
@@ -1788,12 +1682,12 @@ func (e *diagError) As(target any) bool {
 	own := unbox(e.own)
 	switch {
 	case own != nil && (e.trusted || t.Kind() != reflect.Interface) && reflect.TypeOf(own).AssignableTo(t):
-		v = own
-	case t == netErrorType && e.netErr:
+		v = e.detached(own)
+	case t == netErrorType && e.net.ok:
 		v = timeoutAnswerError{e}
-	case t == transientType && e.hasTransient:
+	case t == transientType && e.facts.verdict.ok:
 		v = transientAnswerError{e}
-	case t == hintType && e.hint != nil:
+	case t == hintType && e.facts.hint.ok:
 		v = hintAnswerError{e}
 	default:
 		return false
@@ -1802,14 +1696,32 @@ func (e *diagError) As(target any) bool {
 	return true
 }
 
+// detached is own, as a fresh copy when it is one this package built, so an
+// edit of what errors.As gave a caller cannot reach the reduction.
+func (e *diagError) detached(own error) error {
+	if !e.trusted {
+		return own
+	}
+	switch c := own.(type) {
+	case *net.OpError:
+		d := *c
+		return &d
+	case *net.DNSError:
+		d := *c
+		return &d
+	case *os.SyscallError:
+		d := *c
+		return &d
+	}
+	return own
+}
+
 var (
 	netErrorType  = reflect.TypeFor[net.Error]()
 	transientType = reflect.TypeFor[Transient]()
 	hintType      = reflect.TypeFor[RetryAfterHint]()
 )
 
-// render is the class: the label of the error's type, else its reduced
-// children's words, else classTransport.
 func (e *diagError) render(label string) string {
 	switch {
 	case label != "":
@@ -1824,25 +1736,25 @@ func (e *diagError) render(label string) string {
 
 // timeoutAnswerError, transientAnswerError and hintAnswerError give
 // errors.As an interface target the answer a diagError recorded, so the
-// value's own method does not run again.
+// value's own method does not run again. Temporary is always false.
 type timeoutAnswerError struct{ d *diagError }
 
 func (a timeoutAnswerError) Error() string { return a.d.class }
-func (a timeoutAnswerError) Timeout() bool { return a.d.netTimeout }
+func (a timeoutAnswerError) Timeout() bool { return a.d.net.v }
 func (timeoutAnswerError) Temporary() bool { return false }
 
 type transientAnswerError struct{ d *diagError }
 
 func (a transientAnswerError) Error() string     { return a.d.class }
-func (a transientAnswerError) IsTransient() bool { return a.d.transient }
+func (a transientAnswerError) IsTransient() bool { return a.d.facts.verdict.v }
 
 type hintAnswerError struct{ d *diagError }
 
 func (a hintAnswerError) Error() string                 { return a.d.class }
-func (a hintAnswerError) RetryAfterHint() time.Duration { return unbox(a.d.hint) }
+func (a hintAnswerError) RetryAfterHint() time.Duration { return a.d.facts.hint.v }
 
-// labelOf names the class of an error whose own rendering carries an
-// operand, by its type alone, and is "" for any other type.
+// labelOf names, by its type alone, the class of an error whose own
+// rendering carries an operand.
 func labelOf(err error) string {
 	switch err.(type) {
 	case textproto.ProtocolError:
@@ -1885,6 +1797,3 @@ const http2Pkg = "net/http/internal/http2"
 // http2HeaderErrors are the HTTP/2 error types that quote a header field the
 // peer sent (net/http/internal/http2, errors.go).
 var http2HeaderErrors = []string{"pseudoHeaderError", "duplicatePseudoHeaderError", "headerFieldNameError", "headerFieldValueError"}
-
-// errorStringType is the type of errors.New's result.
-var errorStringType = reflect.TypeOf(errors.New(""))

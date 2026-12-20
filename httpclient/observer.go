@@ -1,7 +1,6 @@
 package httpclient
 
 import (
-	"errors"
 	"net/http"
 	"time"
 )
@@ -124,12 +123,18 @@ func (o *observation) end(err error, status int, retryAfter time.Duration) {
 	a.Status, a.RetryAfter, a.Cause = status, retryAfter, CauseOf(a.Err)
 }
 
-// endErr closes the open attempt from its error alone, as Do sees a try.
-func (o *observation) endErr(err error) {
-	if o.on {
-		status, retryAfter := errStatus(err)
-		o.end(err, status, retryAfter)
+// endErr closes the open attempt from its error alone, as Do sees a try,
+// and returns the facts the error's one walk found. With an observer the
+// walk is the reduction's, so the record and the verdict read one answer.
+func (o *observation) endErr(err error) facts {
+	if !o.on {
+		return scanOf(err)
 	}
+	reduced := LogSafeError(err)
+	f := scanOf(reduced)
+	status, retryAfter := errStatus(f)
+	o.end(reduced, status, retryAfter)
+	return f
 }
 
 // endResponse closes the open attempt from a round trip's result: resp's
@@ -176,21 +181,13 @@ func (o *observation) finishAs(ret, rec error) error {
 // errStatus reads the status and Retry-After a Do error carries: a
 // *StatusError's code, and a RetryAfterHint or the *StatusError's
 // Retry-After, capped at RetryAfterCap.
-func errStatus(err error) (status int, retryAfter time.Duration) {
-	retryAfter = retryAfterHintWait(err)
-	if se, ok := errors.AsType[*StatusError](err); ok {
-		status = se.Code
+func errStatus(f facts) (status int, retryAfter time.Duration) {
+	retryAfter = f.hint.v
+	if f.status.ok {
+		status = f.status.v.code
 		if retryAfter <= 0 {
-			retryAfter = se.RetryAfter()
+			retryAfter = f.status.v.wait
 		}
 	}
 	return status, min(max(retryAfter, 0), RetryAfterCap)
-}
-
-// statusOf returns the code of the *[StatusError] in err's chain, 0 for none.
-func statusOf(err error) int {
-	if se, ok := errors.AsType[*StatusError](err); ok {
-		return se.Code
-	}
-	return 0
 }
