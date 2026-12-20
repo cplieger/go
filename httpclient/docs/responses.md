@@ -21,7 +21,7 @@ A 3xx reaches your code only when the client does not follow redirects. That hap
 
 Treating that 3xx as an error matters for a client that carries a token and refuses redirects on purpose. Otherwise the unfollowed redirect would pass as a completed request. If one call site must accept a 3xx, check `resp.StatusCode` there.
 
-A 3xx is an ordinary `*StatusError`, so the rest of the package handles it unchanged. `IsTransient` reports false, it matches no sentinel, and `LogSafeError` and the redaction helpers pass it through because it carries no URL. `CheckStatus` is the only status classifier in the package.
+A 3xx is an ordinary `*StatusError`, so the rest of the package handles it unchanged. `IsTransient` reports false, it matches no sentinel, and `LogSafeError` and the redaction helpers keep it as it is, because its text is fixed. `CheckStatus` is the only status classifier in the package.
 
 ## Error types
 
@@ -59,6 +59,8 @@ A 3xx is an ordinary `*StatusError`, so the rest of the package handles it uncha
 
 `GetBytes` reads with the same cap-plus-one check as `ReadLimitedBody`, 10 MB unless you set another limit.
 
-`Drain` still matters on Go 1.27, where an HTTP/1 response body drains itself on `Close`. The standard library does not do this for HTTP/2, which every transport httpclient builds attempts, and `Drain` also works on a body that is not an `*http.Response` body.
+`Drain` still matters on Go 1.27, where an HTTP/1 response body drains itself on `Close`. The standard library does not do this for HTTP/2, which every transport httpclient builds attempts, and `Drain` also works on a body that is not an `*http.Response` body. Where both run they do not collide: `Drain` reads first, and a body that ends inside its 64 KB leaves nothing for the standard library to read.
 
-A failed drain only costs connection reuse. `Drain` logs one Debug line, `failed to drain response body`, with no attributes, on `slog.Default()`; the bodies `GetBytes` drains log it on its `WithLogger`. It never logs the read error, because the far end writes that text and it can echo a credential from the request URL. [Redirects, TLS and redaction](security-model.md) explains the case.
+The standard library's own drain on an HTTP/1 `Close` has its own budget: up to 256 KiB within 50 ms, only while unread content remains and only when the response's `ContentLength` is at most 256 KiB, an unknown length (-1) included. So a body `ReadLimitedBody` refused as over its limit costs no extra read when the response's `ContentLength` is more than 256 KiB. A chunked body, and one net/http decompressed for you, has an unknown length and passes that check, so after the cap it can cost up to 256 KiB more. `Close` returns before that drain, which runs on net/http's own read loop, so neither case adds latency to your call.
+
+A failed drain only costs connection reuse. `Drain` logs one Debug line, `failed to drain response body`, with no attributes, not even a `WithLabel` `operation`, on `slog.Default()`; the bodies `GetBytes` drains log it on its `WithLogger`. It never logs the read error, because the far end writes that text and it can echo a credential from the request URL. [Redirects, TLS and redaction](security-model.md) explains the case.

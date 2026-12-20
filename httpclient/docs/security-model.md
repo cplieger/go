@@ -112,7 +112,7 @@ Credentials in logs are [CWE-532](https://cwe.mitre.org/data/definitions/532.htm
 
 - Every `url` attribute in a `GetBytes` log line is `<scheme>://<host>`. The userinfo, the path, the query and the fragment are dropped. A URL that does not parse is logged as a fixed placeholder.
 - `StatusError.Error()` shows `HTTP <code>` and no host at all. The origin of the URL the call was given is behind `StatusError.RequestOrigin()`, in that same `<scheme>://<host>` form, so no `fmt` verb, `encoding/json`, slog handler or copy of the value reaches it unless you read it.
-- A transport `*url.Error` embeds the full URL, so it is reduced to its cause before it is logged or returned. The reduction repeats until no `*url.Error` is left in the chain, so a `*url.Error` a RoundTripper or redirect policy returned under net/http's own is reduced too. A chain nested more than eight deep becomes the fixed text `request failed`.
+- A transport `*url.Error` embeds the full URL, so it is reduced to its cause before it is logged or returned, at any depth, a `*url.Error` a RoundTripper or redirect policy returned under net/http's own included.
 - `WithLabel` names a `Do` or `GetBytes` call on its log lines, so name the call there rather than reading it from the URL.
 
 ### Values an error keeps in public
@@ -122,36 +122,37 @@ Every operand an error of this package holds is behind an accessor, so no `fmt` 
 - `StatusError.Code`. The status is peer-selected, and a caller branches on it, logs it and serializes it; an error record with no status identifies nothing. Its vocabulary is three digits of RFC 9110 section 15, so it can carry no tenant, path or credential.
 - `RedirectRefusedError.Origin`. It is the one fact about a refusal a caller cannot obtain any other way, and consumers read it for control flow and render it. It holds an authority the peer named and nothing else, which is why the inherited case leaves it empty.
 
-`LogSafeError(err)` is the reduction httpclient applies to every transport error it logs. Use it when you wrap transport errors into your own messages: reduce first, then wrap. It replaces each `*url.Error` with its cause and keeps this package's marks (`Permanent`, `MarkTransient`, `AttemptTimeout`), the transport's "rewind request body" and "prepare retry" steps and its `ErrMaxElapsed` stop, and every branch of an `errors.Join` or a multi-`%w` `fmt.Errorf` (rejoined with `errors.Join`, which drops the wrapper's own text), so `errors.Is` and `errors.As` still find the cause and the marks. Any other wrapper above a `*url.Error` is dropped, because its text was rendered with the URL. It returns an error with no `*url.Error` unchanged and never turns a non-nil error into nil. It equals `RedactTransportError(err, "", "")`.
+`LogSafeError(err)` is the reduction httpclient applies to every transport error it logs, to the errors `GetBytes` and the retry round tripper return, and to what an observer receives. Use it when you wrap transport errors into your own messages: reduce first, then wrap. It rebuilds the error so that its text comes from types alone, and it never turns a non-nil error into nil. It equals `RedactTransportError(err, "", "")`. Each error in the tree is rebuilt by what it is:
 
-The reduction also covers the text inside the error a round trip returns, whoever wrote it. An error whose own rendering carries an operand comes back as a fixed class:
+- This package's own errors keep their fixed text: a `*StatusError`, a `*ResponseTooLargeError`, a `*ProxyConnectError`, a `*ProxyError`, `ReadCAFile`'s errors and the package's sentinels. A `*RedirectRefusedError` renders its reason, and its value stays behind a box, so no `%#v` prints its `Origin`. The marks (`Permanent`, `MarkTransient`, `AttemptTimeout`), the transport's steps and the `ErrMaxElapsed` stop are rebuilt over the reduced cause.
+- A `*url.Error` becomes its cause. One with no cause, and a nil pointer of one of this package's types, becomes `request failed`.
+- The standard sentinels stay as they are, by identity: `io.EOF`, `io.ErrUnexpectedEOF`, `io.ErrClosedPipe`, `io.ErrNoProgress`, `http.ErrSchemeMismatch`, `http.ErrBodyReadAfterClose`, `context.Canceled`, `context.DeadlineExceeded`, `os.ErrDeadlineExceeded` and `net.ErrClosed`. So does an errno (`syscall.Errno`), whose text is the system's.
+- A `*net.OpError`, a `*net.DNSError` and an `*os.SyscallError` become copies that hold no address, name or free text: the copy of a `*net.OpError` keeps `Op` and `Net`, that of a `*net.DNSError` its `IsTimeout`, `IsTemporary` and `IsNotFound`, and that of an `*os.SyscallError` its `Syscall`, each over its reduced cause. A failed tunnel, a `*net.OpError` with `Op` `"proxyconnect"` or `"socks connect"`, becomes its `*ProxyConnectError` over the copy.
+- Any other error, whatever its type, renders the class its type names, else its reduced causes (a join's branches one per line), else `transport failure`. Its own words are never read. The one exception is a SOCKS5 proxy's reply text, which net/http writes as plain text and which is read once into a `ProxyConnectReason`.
 
-| Class | What it renders over |
+The classes a type names:
+
+| Class | The type, and what its own text would have rendered |
 | --- | --- |
-| `bad request url` | `net/url`'s escape, host and control-character refusals, each of which quotes the URL it refused |
-| `bad redirect location` | net/http's `Location` parse failure, which quotes the header the peer sent |
-| `unsupported protocol scheme` | the scheme a redirect asked for |
-| `bad outgoing header` | the header or trailer field name net/http refused, which you set |
-| `malformed HTTP response` | a malformed status line, header or `Content-Length` |
+| `bad request url` | `net/url`'s escape and host errors, each of which quotes the URL it refused |
 | `malformed response header` | `net/textproto`'s refusal, which quotes the bytes the peer sent |
-| `tls: certificate is not valid for the host`, `tls: certificate signed by unknown authority`, `tls: certificate is not valid`, `tls: certificate is not parseable` | a certificate's names, and the names in one that does not parse |
-| `http2: stream error`, `http2: malformed response header`, `http2: server sent GOAWAY and closed the connection` | a header field the peer sent, and a GOAWAY's debug data |
-| `file operation failed` | the path an `*fs.PathError` reports, from a body reader or a retried callback |
-| `transport failure` | any other text a round trip built: a proxy's reason phrase for a refused `CONNECT` through a transport you built yourself, a TLS parser's quote of a malformed name in a certificate, a `CheckRedirect` refusal you wrote with the request's path in it, and the error of any type a `RoundTripper`, `CheckRedirect`, `GetBody` or `PrepareRetry` of yours returned |
+| `tls: certificate is not valid for the host`, `tls: certificate signed by unknown authority`, `tls: certificate is not valid` | `crypto/x509`'s errors, which carry a certificate's names |
+| `http2: stream error`, `http2: malformed response header`, `http2: server sent GOAWAY and closed the connection` | net/http's HTTP/2 errors, which carry a header field the peer sent or a GOAWAY's debug data |
+| `unsupported transfer encoding` | net/http's refusal of a `Transfer-Encoding` the peer sent |
+| `file operation failed` | an `*fs.PathError`, which reports the path a body reader or a retried callback was reading |
+| `transport failure` | an error of any other type with no cause: a parse error net/http writes as plain text (a bad `Location`, a malformed status line or `Content-Length`, an invalid outgoing header), a proxy's reason phrase, a certificate that does not parse, a `CheckRedirect` refusal you wrote, and an error a `RoundTripper`, `CheckRedirect`, `GetBody` or `PrepareRetry` of yours returned |
 
-The last row is the rule the others are exceptions to: text this package did not write is text it cannot vouch for, so what it recognises is named and everything else is opaque. An error's type does not exempt it. A third party's own error type, such as `golang.org/x/oauth2`'s `*RetrieveError` that renders the token endpoint's response body, reads `transport failure` like any other unrecognised text. Read its fields with `errors.As`.
+The last row is the rule: text this package did not write is text it cannot vouch for, so a type it recognises is named and everything else is opaque. A third party's own error type, such as `golang.org/x/oauth2`'s `*RetrieveError`, which renders the token endpoint's response body, reads `transport failure` like any other.
 
-Two sets are kept as they are. The first is this package's own errors, whose text is fixed where it is built: a `*RedirectRefusedError`'s reason, a `*StatusError`, a `*ResponseTooLargeError`, a `*ProxyConnectError`, the call's steps and the `ErrMaxElapsed` stop. A failure to reach a proxy and a SOCKS5 proxy's failure after the connection, net/http's `*net.OpError` with `Op` `"proxyconnect"` or `"socks connect"`, come back as their `*ProxyConnectError`. It renders its reason alone and keeps the `*net.OpError` reachable through `errors.As`. A mark (`Permanent`, `MarkTransient`, `AttemptTimeout`) is not one of them: it renders whatever it wraps, so the reduction descends it and classifies what is under it, then puts the mark back.
+The result answers inspection without rendering what it reduced. `errors.Is` matches a value in the tree by identity, and the context errors by what that value's own `Is` answered. `errors.As` reaches each value by its concrete type, and a `net.Error`, `Transient` or `RetryAfterHint` target gets the answer that value gave, so `CauseOf`, `IsTransient` and the retry wait read what they read before. The reduction asks each method of a foreign error at most once (`Unwrap`, `Timeout`, `IsTransient`, `RetryAfterHint`, `Is` for each context error, and `As` for a `net.Error` when `Timeout` does not say yes), never its `Error`, `Format`, `GoString`, `LogValue` or a marshaler, and reading the result calls none of them again. A method that panics counts as no answer. What does not survive: a foreign error's own `Is` alias or `As` answer, `errors.As` to a `*url.Error` or an `*fs.PathError` (the errno under a path error stays), the original `*net.OpError`, `*net.DNSError` and `*os.SyscallError` with their addresses and names, and the identity of a mark you built, which matches only through its cause. A tree of more than 32 errors, or one with a cycle, reads `transport failure` past that point.
 
-The second is the renderings net/http returns with no operand in them, and only from a value that can render nothing else: `errors.New`'s and `fmt.Errorf`'s results, whose whole state is the text and the error they wrap, and `context.DeadlineExceeded`. A foreign type whose `Error` returns one of these words while its `Format`, `GoString`, `LogValue` or marshal method, or an exported field under `%#v`, says more keeps the words in an error of this package's own instead, so what it adds reaches nothing. `EOF`, `unexpected EOF`, `http: server gave HTTP response to HTTPS client`, `http: server closed idle connection`, `net/http: timeout awaiting response headers`, `net/http: request canceled`, `context deadline exceeded` and `context canceled` all still read as themselves. So do the last two under `Client.Timeout`'s two suffixes. That suffix over any other cause renders that cause too, so only the combinations over a context's own error are kept.
-
-A classified error keeps the identity of the cause it renders over, and keeps it out of the printable chain: `errors.Is`, `errors.As` and `CauseOf` answer exactly what they answered before, while no `fmt` verb, `encoding/json` or slog handler reaches the cause's text. Inspect the cause deliberately with `errors.As` when you need the operand, because nothing renders it for you.
+Inspect a value deliberately with `errors.As` when you need its fields, because nothing renders it for you.
 
 ### What the reduction cannot cover
 
 `New` and `NewRetry` return a native `*http.Client`. The reduction runs inside `Do`, `GetBytes` and `RetryRoundTripper`, so a call you make yourself on that client, such as `client.Do(req)`, hands you net/http's own error with the request URL in its `*url.Error` envelope. Pass it through `LogSafeError` before you log it. net/http also writes one line of its own on `log.Default()`, for an unsolicited response on an idle connection, and no option of this package reaches it.
 
-The errors the transport builds itself render fixed text: `max elapsed time exceeded`, `httpclient: rewind request body`, `httpclient: prepare retry` and `httpclient: check retry`. None names the `MaxElapsedTime` you configured. None renders its cause, so a URL or a file path in the error your `GetBody` or `PrepareRetry` returned, or in the last attempt's error, never reaches the message. Each wraps that cause unchanged, so `errors.Is` and `errors.As` reach it, a `*url.Error` with its URL included. Reduce the error with `LogSafeError` before you log its chain.
+The errors the transport builds itself render fixed text: `max elapsed time exceeded`, `httpclient: rewind request body`, `httpclient: prepare retry` and `httpclient: check retry`. None names the `MaxElapsedTime` you configured. None renders its cause, so a URL or a file path in the error your `GetBody` or `PrepareRetry` returned, or in the last attempt's error, never reaches the message. Each wraps that cause as `LogSafeError` reduces it, so `errors.Is` and `errors.As` reach it, and no URL or path is in the chain.
 
 `Do` and `GetBytes` write their own fixed messages too. A `WithLabel` value goes to each line as its `operation` attribute, never into the message, so do not put a secret in a label. A failed attempt is named by its `cause` and `status` alone, never by the error's text, the `Retry-After` wait or anything else the far end sent.
 
@@ -164,8 +165,8 @@ The URL reduction strips an envelope httpclient added, so it cannot clean text t
 ## Redacting a secret you hold
 
 - `RedactSecretString(s, secret)` replaces every copy of `secret` in `s` with `REDACTED`.
-- `RedactSecret(err, secret)` does the same to an error's message.
-- `RedactTransportError(err, prefix, secret)` reduces a `*url.Error` to its cause, adds the prefix, then redacts.
+- `RedactSecret(err, secret)` returns `LogSafeError(err)`: the reduced text holds no words an error's own type wrote, so nothing is left for the secret to be in.
+- `RedactTransportError(err, prefix, secret)` reduces err, puts the prefix in front with the secret redacted from it, and keeps the chain.
 
 `RedactSecretString` and `RedactTransportError` take the secret as the `Secret` type, so the secret and the text to scan cannot be swapped. A swapped call would return the secret untouched, and it does not compile. An untyped string constant converts by itself, so only a `string` variable needs `httpclient.Secret(token)`. `RedactSecret` takes a plain string, because its two parameters already differ in type.
 

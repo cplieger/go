@@ -1357,8 +1357,8 @@ func TestBadRedirectLocationRendersNoPeerText(t *testing.T) {
 	_, getErr := httpclient.GetBytes(t.Context(), client, srv.URL+"/hooks/"+canary,
 		httpclient.WithMaxAttempts(1), httpclient.WithLogger(slog.New(slog.DiscardHandler)))
 	for name, err := range map[string]error{"LogSafeError": httpclient.LogSafeError(rawErr), "GetBytes": getErr} {
-		if err == nil || err.Error() != "bad redirect location" {
-			t.Errorf("%s err = %v, want the fixed class", name, err)
+		if err == nil || err.Error() != "transport failure" {
+			t.Errorf("%s err = %v, want the opaque class", name, err)
 		}
 		for _, text := range chainTexts(err) {
 			if strings.Contains(text, canary) {

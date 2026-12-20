@@ -100,7 +100,7 @@ func refusingProxy(t *testing.T) net.Listener {
 
 // A certificate whose URI SAN does not parse makes crypto/tls quote the whole
 // malformed URI (crypto/tls handshake_client.go, verifyServerCertificate; the
-// quote is crypto/x509 parser.go's), so the reduction renders the parse class.
+// quote is crypto/x509 parser.go's), so the reduction renders the opaque class.
 func TestLogSafeError_certificate_with_a_malformed_uri_san(t *testing.T) {
 	t.Parallel()
 	addr := badSANServer(t)
@@ -110,8 +110,8 @@ func TestLogSafeError_certificate_with_a_malformed_uri_san(t *testing.T) {
 		TLSClientConfig: &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12},
 	}}
 	got := reduceGet(t, client, "https://"+addr+"/x")
-	if got.Error() != "tls: certificate is not parseable" {
-		t.Errorf("LogSafeError(bad SAN) = %q, want %q", got, "tls: certificate is not parseable")
+	if got.Error() != classTransport {
+		t.Errorf("LogSafeError(bad SAN) = %q, want %q", got, classTransport)
 	}
 	if strings.Contains(got.Error(), operand) {
 		t.Errorf("LogSafeError(bad SAN) = %q, renders the certificate's malformed URI", got)
@@ -332,7 +332,7 @@ func TestLogSafeError_boundary_reasons(t *testing.T) {
 		{
 			// net/url quotes the escape it refused (net/url url.go,
 			// EscapeError).
-			"an invalid percent escape in the request URL", classBadRequestURL,
+			"an invalid percent escape in the request URL", "bad request url",
 			func(t *testing.T) error {
 				return reduceGet(t, http.DefaultClient, "https://host.example/"+operand+"/%zz")
 			},
@@ -340,7 +340,7 @@ func TestLogSafeError_boundary_reasons(t *testing.T) {
 		{
 			// net/http quotes the field name it refused (net/http
 			// transport.go, validateHeaders).
-			"an invalid outgoing header name", "bad outgoing header",
+			"an invalid outgoing header name", classTransport,
 			func(t *testing.T) error {
 				srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 				t.Cleanup(srv.Close)
@@ -452,9 +452,8 @@ func TestDiagError_keeps_identity_without_rendering(t *testing.T) {
 	if !errors.Is(reduced, context.DeadlineExceeded) {
 		t.Error("errors.Is no longer reaches the cause's sentinel")
 	}
-	var pathErr *fs.PathError
-	if !errors.As(reduced, &pathErr) || pathErr != cause {
-		t.Errorf("errors.As reached %v, want the original cause", pathErr)
+	if pathErr, ok := errors.AsType[*fs.PathError](reduced); ok {
+		t.Errorf("errors.As reached %v, want the path-bearing error out of reach", pathErr)
 	}
 	if got := CauseOf(reduced); got != CauseTimeout {
 		t.Errorf("CauseOf(reduced) = %v, want %v", got, CauseTimeout)
@@ -498,17 +497,16 @@ func (e eofRenderer) LogValue() slog.Value { return slog.StringValue(e.body) }
 
 func (e eofRenderer) GoString() string { return "eofRenderer{" + e.body + "}" }
 
-// An allowlisted rendering is kept only from a value that can render nothing
-// else: a foreign type whose Error says EOF while its Format, LogValue or
-// GoString says more keeps the words in a value of this package's own.
-func TestLogSafeError_a_foreign_renderer_with_allowlisted_text(t *testing.T) {
+// A foreign type's words are never kept, even when its Error says EOF and only
+// its Format, LogValue or GoString says more.
+func TestLogSafeError_a_foreign_renderer_with_fixed_looking_text(t *testing.T) {
 	t.Parallel()
 	client := &http.Client{Transport: roundTripperFunc(func(*http.Request) (*http.Response, error) {
 		return nil, eofRenderer{body: operand}
 	})}
 	got := reduceGet(t, client, "https://host.example/x")
-	if got.Error() != io.EOF.Error() {
-		t.Errorf("reduced error = %q, want the allowlisted words %q", got, io.EOF.Error())
+	if got.Error() != classTransport {
+		t.Errorf("reduced error = %q, want the opaque class %q", got, classTransport)
 	}
 	rendered := fmt.Sprintf("%v|%+v|%#v|%s", got, got, got, slogRender(t, got))
 	if strings.Contains(rendered, operand) {
@@ -567,14 +565,14 @@ func TestLogSafeError_an_uncomparable_error_is_reduced(t *testing.T) {
 	}
 }
 
-// A join under a wrapper renders its branches through that wrapper, so a
-// branch carrying an operand is found and the whole rendering is replaced.
+// A join under a wrapper renders its branches, each by its class, and the
+// wrapper's own words are dropped.
 func TestLogSafeError_a_wrapper_over_a_join(t *testing.T) {
 	t.Parallel()
 	joined := errors.Join(io.EOF, textproto.ProtocolError(operand))
 	got := LogSafeError(fmt.Errorf("read: %w", joined))
-	if got.Error() != "malformed response header" {
-		t.Errorf("reduced error = %q, want the fixed reason over the join", got)
+	if got.Error() != "EOF\nmalformed response header" {
+		t.Errorf("reduced error = %q, want each branch by class without the wrapper's words", got)
 	}
 	if strings.Contains(got.Error(), operand) {
 		t.Errorf("reduced error = %q, renders the branch's operand", got)

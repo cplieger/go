@@ -997,7 +997,7 @@ func TestClosingARetryClientsIdleConnectionsReachesItsBase(t *testing.T) {
 
 // A credential in the request URL must not reach the error RoundTrip returns
 // when it stops at MaxElapsedTime: the error renders ErrMaxElapsed and the
-// ceiling only, and the last attempt's own *url.Error stays reachable.
+// ceiling only, and the last attempt's cause stays reachable.
 func TestRetryRoundTripper_maxElapsedCauseRendersNoURL(t *testing.T) {
 	const secret = "s3cr3t"
 	cause := &url.Error{
@@ -1017,14 +1017,14 @@ func TestRetryRoundTripper_maxElapsedCauseRendersNoURL(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = rt.RoundTrip(req) //nolint:bodyclose // error path, no body
-	if !errors.Is(err, httpclient.ErrMaxElapsed) || !errors.Is(err, cause) {
+	if !errors.Is(err, httpclient.ErrMaxElapsed) || !errors.Is(err, syscall.ECONNREFUSED) {
 		t.Fatalf("RoundTrip err = %v, want ErrMaxElapsed over the last attempt's error", err)
 	}
 	if got := err.Error(); got != "max elapsed time exceeded" {
 		t.Errorf("RoundTrip err = %q, want the sentinel alone", got)
 	}
-	if urlErr, ok := errors.AsType[*url.Error](err); !ok || urlErr != cause {
-		t.Errorf("errors.As(RoundTrip err, *url.Error) = %v, %v, want the last attempt's own error", urlErr, ok)
+	if op, ok := errors.AsType[*net.OpError](err); !ok || op == cause.Err || op.Op != "dial" {
+		t.Errorf("errors.As(RoundTrip err, *net.OpError) = %v, %v, want a copy of the last attempt's dial error", op, ok)
 	}
 	safe := httpclient.LogSafeError(err)
 	if _, ok := errors.AsType[*url.Error](safe); ok || safe.Error() != err.Error() || !errors.Is(safe, httpclient.ErrMaxElapsed) || !errors.Is(safe, syscall.ECONNREFUSED) {
@@ -1058,7 +1058,7 @@ func TestRetryRoundTripper_rewindPathErrorRendersNoPath(t *testing.T) {
 	if !errors.Is(err, fs.ErrPermission) {
 		t.Errorf("errors.Is(%v, fs.ErrPermission) = false", err)
 	}
-	if got, ok := errors.AsType[*fs.PathError](err); !ok || got != pathErr {
-		t.Errorf("errors.As(RoundTrip err, *fs.PathError) = %v, %v, want GetBody's own error", got, ok)
+	if _, ok := errors.AsType[*fs.PathError](err); ok {
+		t.Error("errors.As(RoundTrip err, *fs.PathError) holds, want the path-bearing error out of reach")
 	}
 }
