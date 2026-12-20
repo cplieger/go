@@ -117,20 +117,21 @@ func declaredStatus(ep *Endpoint, code int) (declared, body bool) {
 // *Error is a refusal the binder issued (resolve), else mapError's. One
 // lookup serves both, since an As method may answer differently each call.
 func (a *API) writeError(w http.ResponseWriter, r *http.Request, ep *Endpoint, err error) {
+	m := markFor(w, r)
 	e, isErr := errors.AsType[*Error](err)
-	if answer, issued, _ := markFor(w, r).resolve(e); issued {
+	if answer, issued, _ := m.resolve(e); issued {
 		a.table.Catalog.WriteError(w, r, answer)
 		return
 	}
-	a.table.Catalog.WriteError(w, r, a.mapError(r, ep, err, e, isErr))
+	a.table.Catalog.WriteError(w, r, a.mapError(r, m, ep, err, e, isErr))
 }
 
-func (a *API) mapError(r *http.Request, ep *Endpoint, err error, e *Error, isErr bool) *Error {
+func (a *API) mapError(r *http.Request, m *handlerMark, ep *Endpoint, err error, e *Error, isErr bool) *Error {
 	ctx := r.Context()
 	if isErr && e != nil && slices.Contains(ep.Errors, e.Code) {
 		return e
 	}
-	owned, tableCode := a.ownerError(ctx, ep, err)
+	owned, tableCode := a.ownerError(ctx, m, ep, err)
 	if owned != nil {
 		return owned
 	}
@@ -156,7 +157,7 @@ func (a *API) mapError(r *http.Request, ep *Endpoint, err error, e *Error, isErr
 // ownerError answers the first entry err matches of ep's owners, then of
 // the table's, a table-level one only for a code in ep's union; else nil,
 // with the code of a table-level entry it matched outside the union.
-func (a *API) ownerError(ctx context.Context, ep *Endpoint, err error) (*Error, errcode.Code) {
+func (a *API) ownerError(ctx context.Context, m *handlerMark, ep *Endpoint, err error) (*Error, errcode.Code) {
 	var outside errcode.Code
 	for _, set := range []struct {
 		owners []*Owner
@@ -170,7 +171,7 @@ func (a *API) ownerError(ctx context.Context, ep *Endpoint, err error) (*Error, 
 				case set.table && !slices.Contains(ep.Errors, oc.Code):
 					outside = cmp.Or(outside, oc.Code)
 				default:
-					return a.ownerAnswer(ctx, ep, o, oc, matched), ""
+					return a.ownerAnswer(ctx, m, ep, o, oc, matched), ""
 				}
 			}
 		}
@@ -199,12 +200,14 @@ func (oc OwnerCode) match(err error) error {
 // ownerAnswer is oc's answer to matched. With no Answer, an Err entry
 // answers with the sentinel's own text, since the wrapped text may name
 // paths, and a Type entry with none, since its text may too, but with the
-// fields of an errcode.FieldErrors matched holds.
-func (a *API) ownerAnswer(ctx context.Context, ep *Endpoint, o *Owner, oc OwnerCode, matched error) *Error {
+// fields of an errcode.FieldErrors matched holds. An Answer that returns a
+// refusal the binder issued is judged by the answer m holds for it
+// (resolve), the one the writer sends.
+func (a *API) ownerAnswer(ctx context.Context, m *handlerMark, ep *Endpoint, o *Owner, oc OwnerCode, matched error) *Error {
 	var e *Error
 	switch {
 	case oc.Answer != nil:
-		e = oc.Answer(matched, time.Now())
+		e, _, _ = m.resolve(oc.Answer(matched, time.Now()))
 	case oc.Type != nil:
 		e = &Error{Code: oc.Code}
 		if fields, ok := errors.AsType[errcode.FieldErrors](matched); ok {

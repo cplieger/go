@@ -218,8 +218,9 @@ func Open(ctx context.Context, purpose, value string) ([]byte, error) {
 // outlive a restart but not a key rotation; s's WithLongestTTL needs no
 // entry for them. Without it, New derives from sealed.NewEphemeral. A
 // Sealer holding no key, such as a nil KeyFile's or one not yet created, is
-// taken too: until it holds one, every List row answers
-// sealing_key_unavailable before its handler runs, as after its close.
+// taken too: until it holds one, a List row's request that reaches the key
+// check answers sealing_key_unavailable before its handler runs, as after
+// its close (docs/binder.md "The order on every row" places the check).
 func WithSealer(s *sealed.Sealer) Option {
 	return func(o *options) { o.sealer, o.sealerSet = s, true }
 }
@@ -284,9 +285,9 @@ func (l *listCursor) seal(dir direction, pos []byte) (string, error) {
 // position and direction: nil and false on the first page, else a slice of
 // its own, empty for a zero-byte position. A List handler calls it once per
 // request, in the read that supplies the page and before it answers: any
-// later call answers an error, whatever the first answered. A sent cursor
-// sealed under another bind, or that does not open for the request
-// (Cursor), answers an *Error with cursor_invalid, and one met after the
+// later call answers an error, whatever the first answered. A nonempty
+// sent cursor sealed under another bind, or that does not open for the
+// request (Cursor), answers an *Error with cursor_invalid, and one met after the
 // Sealer lost its key since the binder's check an *Error with
 // sealing_key_unavailable. The handler returns it, wrapped or not, and while
 // it is the first *Error errors.AsType finds in the handler's error the

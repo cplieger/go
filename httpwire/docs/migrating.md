@@ -2,12 +2,22 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## A refusal before the handler takes its row's field codes, and an edited issued refusal is judged as issued
+
+### Wire
+
+1. A refusal the guard's `Admit`, a `PersonOnly` row's `PersonGuard.Person` or the app's hold returns, and the writer otherwise sends, may hold a field whose code is in the row's union and not one of errcode's field codes: it is sent with that field, within the writer's field and envelope limits. It answered 500 `internal_not_run`, or `internal_error` for a code the catalog holds without `NoEffect`, logged.
+2. An `OwnerCode.Answer` that returns a refusal the binder issued for the request, such as `RequirePerson`'s, is judged by the code the binder issued. When that code is the entry's, the row sends the binder's copy, even when the `Answer` set another `Code` on it, which answered `internal_error`. When it is another, the row answers `internal_error`, logged, even when the `Answer` set the entry's code on it, which sent the binder's copy under its own code.
+3. A `PersonGuard.Person` that returns a refusal the binder issued for the request, such as one `RequirePerson` answered for another action, is sent as that refusal, its reason included, whatever the guard set on it. It was judged by the guard's edits: recoded off the row's union, or to a code only the binder answers, it answered `internal_error`; edited otherwise it was sent with the edits; and a `person_required` took the action asked last as its reason, edited or not, where it now keeps the action it was issued for.
+
+A client changes nothing, and neither does an app that never edits a refusal the binder issued.
+
 ## A refusal the binder issued answers as it issued it, and Derive refuses a pointer rule on a part struct
 
 ### Source
 
 1. `Derive`, and `CheckHeaders` and `HeaderFields` for a `Headers` type, refuse a rule method with a rule's exact signature (`Range`, `Bytes`, `Count`, `Set`, `Values` or `Cases`) on a row's `Params`, `Query` or `Headers` struct itself when it is declared on the pointer receiver or promoted through an embedded pointer or interface. The binder reads those structs field by field, so such a method checked nothing. Put the rule on the field's type, check a rule across fields in the handler, or delete it; give a method that means something else another name.
-2. In a JSON handler, return `RequirePerson`'s refusal as it is, wrapped or joined, so that it is the first `*Error` `errors.AsType` finds in the handler's error. The row's writer answers the copy the binder took when it issued the refusal in its place, by the binder guide's rules ("Answers and errors"), as it already did for `OpenCursor`'s, so a `Code`, `Message`, `Reason` or `RetryAfter` the handler sets on it is not sent. When another `*Error` comes first, the row maps the handler's error as any other.
+2. In a JSON handler, return `RequirePerson`'s refusal, from a call with the request's context or one derived from it (its doc comment names the calls whose refusal is not issued), as it is, wrapped or joined, so that it is the first `*Error` `errors.AsType` finds in the handler's error. The row's writer answers the copy the binder took when it issued the refusal in its place, by the binder guide's rules ("Answers and errors"), as it already did for `OpenCursor`'s, so a `Code`, `Message`, `Reason` or `RetryAfter` the handler sets on it is not sent. When another `*Error` comes first, the row maps the handler's error as any other.
 3. In a `Raw` handler, pass that very `*Error` to `Catalog.WriteError` and return nil: the row's writer answers the binder's copy in its place by the same rules.
 4. To answer something else, return an `*Error` of your own whose code the row lists in its own `Codes` or its owners' codes; a `Raw` handler writes it with `Catalog.WriteError` and returns nil.
 5. For a table with List rows, regenerate the API document, its reference and its clients: the paging page such a document carries changed.
@@ -16,7 +26,7 @@ A copy of `RequirePerson`'s refusal, or a code a handler makes itself after `Req
 
 ### Wire
 
-A JSON request whose handler returned `RequirePerson`'s refusal as its first `*Error`, or a `Raw` request whose handler wrote that very pointer, is answered from the binder's copy of the refusal, by the binder guide's rules, whatever field of it the handler set; one whose handler returned a copy of it is answered as the handler's own error. A client changes nothing.
+A JSON request whose handler returned the refusal `RequirePerson` issued for that request as its first `*Error`, or a `Raw` request whose handler wrote that very pointer, is answered from the binder's copy of the refusal, by the binder guide's rules, whatever field of it the handler set; one whose handler returned a copy of it is answered as the handler's own error. A client changes nothing.
 
 ## A List handler opens its cursor under a bind
 

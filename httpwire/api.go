@@ -133,7 +133,12 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		m := markOf(r)
 		m.set(stageWire)
-		m.unkeyed, m.own = !rt.ep.Keyed, rt.own
+		// The row's endpoint is set now, so a refusal written before its
+		// decode, such as the guard's or the hold's, is judged against it:
+		// its field codes may be the row's own. The routed request is set
+		// at the decode, so such a refusal keeps the request it was written
+		// for as the source of its envelope's request id.
+		m.unkeyed, m.own, m.ep = !rt.ep.Keyed, rt.own, rt.ep
 		if s := a.scripts[rt.ep.Name]; s != nil {
 			markRan(r)
 			s.ServeHTTP(w, r)

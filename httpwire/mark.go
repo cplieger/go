@@ -29,8 +29,8 @@ const (
 // no writer: a refusal reaches the writer that answers only on the header
 // it is written with (markedRefusal).
 type handlerMark struct {
-	// row and ep are the routed request and its row, set once before the
-	// row's handler runs.
+	// row and ep are the routed request and its row: ep set as ServeHTTP
+	// routes the request, row as the row's decode starts.
 	row *http.Request
 	ep  *Endpoint
 	// admitted is the scope the request runs under once admitted, for the
@@ -64,15 +64,16 @@ func markIn(ctx context.Context) *handlerMark {
 	return m
 }
 
-// routed records r, the request routed to ep, before the row's handler
-// runs.
+// routed records r, the request routed to ep, as the row's decode starts,
+// before the row's handler runs.
 func (m *handlerMark) routed(r *http.Request, ep *Endpoint) {
 	m.mu.Lock()
 	m.row, m.ep = r, ep
 	m.mu.Unlock()
 }
 
-// route is the routed request and its row, nil for both before routing.
+// route is the routed request and its row: nil for both before routing,
+// and a nil request before the row's decode.
 func (m *handlerMark) route() (*http.Request, *Endpoint) {
 	if m == nil {
 		return nil, nil
