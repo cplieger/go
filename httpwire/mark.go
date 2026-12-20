@@ -42,6 +42,9 @@ type handlerMark struct {
 	// person is the code RequirePerson refused with, which the row's
 	// handler answers before any effect.
 	person errcode.Code
+	// cursor is the binder's copy of the refusal OpenCursor answered, which
+	// the row answers once its handler returned that refusal.
+	cursor *Error
 	// decided are the refusals the guard's PersonGuard returned, each the
 	// *Error RequirePerson answered, so the auditor is handed none of them.
 	decided []*Error
@@ -136,11 +139,11 @@ func (a *API) strip(r *http.Request) *http.Request {
 // may declare bad_query and bad_header for a check of its own.
 var typedStageCodes = []errcode.Code{CodeInvalidBody, CodeInvalidPath, CodeBadQuery, CodeBadHeader}
 
-// mayHaveRun reports whether code, answered once an unkeyed row's handler
-// ran, is one the row answers only before it: internal_not_run or a
-// PreLookup code but RequirePerson's refusal, or a typed-stage code, the
-// row's own codes aside.
-func (m *handlerMark) mayHaveRun(c *Catalog, code errcode.Code) bool {
+// mayHaveRun reports whether code, answering e once an unkeyed row's
+// handler ran, is one the row answers only before it: internal_not_run or a
+// PreLookup code but RequirePerson's refusal and the binder's copy of
+// OpenCursor's, or a typed-stage code, the row's own codes aside.
+func (m *handlerMark) mayHaveRun(c *Catalog, e *Error, code errcode.Code) bool {
 	if m == nil {
 		return false
 	}
@@ -150,9 +153,20 @@ func (m *handlerMark) mayHaveRun(c *Catalog, code errcode.Code) bool {
 	case !m.unkeyed || m.stage != stageRan:
 		return false
 	case code == CodeInternalNotRun || c.PreLookup(code):
-		return code != m.person && !slices.Contains(m.own, code)
+		return code != m.person && (e == nil || e != m.cursor) && !slices.Contains(m.own, code)
 	}
 	return slices.Contains(typedStageCodes, code) && !slices.Contains(m.own, code)
+}
+
+// cursorRefused records e, the binder's copy of the refusal OpenCursor
+// answered and the row's handler returned, as the row's answer.
+func (m *handlerMark) cursorRefused(e *Error) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.cursor = e
+	m.mu.Unlock()
 }
 
 // unchallenged reports whether status is a 401 written after admission:

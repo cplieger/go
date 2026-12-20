@@ -115,16 +115,27 @@ func declaredStatus(ep *Endpoint, code int) (declared, body bool) {
 	return false, false
 }
 
-func (a *API) writeError(w http.ResponseWriter, r *http.Request, ep *Endpoint, err error) {
-	a.table.Catalog.WriteError(w, r, a.mapError(r, ep, err))
+// writeError answers a handler's error. When the first *Error it holds, as
+// errors.As finds it, is the very one a List request's OpenCursor refused
+// with (cursor), the row answers the binder's own copy of that refusal; any
+// other error goes through mapError. errors.Is is not used, since an Is
+// method could claim the refusal for an error the handler made.
+func (a *API) writeError(w http.ResponseWriter, r *http.Request, ep *Endpoint, err error, cursor cursorEnd) {
+	e, isErr := errors.AsType[*Error](err)
+	if isErr && e != nil && e == cursor.refused {
+		markFor(w, r).cursorRefused(cursor.answer)
+		a.table.Catalog.WriteError(w, r, cursor.answer)
+		return
+	}
+	a.table.Catalog.WriteError(w, r, a.mapError(r, ep, err, e, isErr))
 }
 
-// mapError answers a handler's error: its *Error when the row's union holds
-// the code, else the answer of the first owner entry it matches. Anything
-// else is a bug, answered internal_error.
-func (a *API) mapError(r *http.Request, ep *Endpoint, err error) *Error {
+// mapError answers a handler's error err, whose first *Error is e (isErr
+// when it holds one): e when the row's union holds its code, else
+// ownerError's answer for err. Anything else is a bug, answered
+// internal_error.
+func (a *API) mapError(r *http.Request, ep *Endpoint, err error, e *Error, isErr bool) *Error {
 	ctx := r.Context()
-	e, isErr := errors.AsType[*Error](err)
 	if isErr && e != nil && slices.Contains(ep.Errors, e.Code) {
 		return e
 	}

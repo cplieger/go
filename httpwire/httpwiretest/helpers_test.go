@@ -11,6 +11,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"regexp"
 	"runtime"
@@ -364,18 +365,27 @@ func (f *fixture) mine(ctx context.Context, _ jobsCall) (jobsAnswer, error) {
 	return out, nil
 }
 
-// all pages every job forward, the same for every caller.
+// all pages every job both ways, the same for every caller: forward after
+// the cursor's job, backward the Limit jobs before it, or the first page
+// when fewer precede it.
 func (f *fixture) all(ctx context.Context, c pageCall) (httpwire.List[job], error) {
 	f.mu.Lock()
 	f.seen[httpwire.PrincipalOf(ctx).Credential()]++
 	f.mu.Unlock()
+	pos, back, err := c.OpenCursor(nil)
+	if err != nil {
+		return httpwire.List[job]{}, err
+	}
 	start := 0
-	if c.Position != nil {
-		start = slices.IndexFunc(f.jobs, func(j job) bool { return j.ID == string(c.Position) }) + 1
+	if pos != nil {
+		at := slices.IndexFunc(f.jobs, func(j job) bool { return j.ID == string(pos) })
+		start = at + 1
+		if back {
+			start = max(at-c.Limit, 0)
+		}
 	}
 	end := min(start+c.Limit, len(f.jobs))
 	l := httpwire.List[job]{Items: f.jobs[start:end], Offset: int64(start), Total: int64(len(f.jobs))}
-	var err error
 	if end < len(f.jobs) {
 		l.NextCursor, err = c.SealNext([]byte(f.jobs[end-1].ID))
 	}
@@ -601,3 +611,34 @@ func described(tb *httpwire.Table) *httpwire.Table {
 }
 
 var areaName = regexp.MustCompile(`^[a-z](?:[a-z0-9]|_[a-z0-9])*$`)
+
+// TestFixturePagesBothWays follows the fixture's jobs.list forward to its
+// second page and back by that page's prev_cursor to the first.
+func TestFixturePagesBothWays(t *testing.T) {
+	f := newFixture(t, true)
+	type page struct {
+		Items  []job  `json:"items"`
+		Next   string `json:"next_cursor"`
+		Prev   string `json:"prev_cursor"`
+		Offset int64  `json:"offset"`
+	}
+	get := func(query string) page {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		f.api.ServeHTTP(rec, request(t, http.MethodGet, "/api/jobs?"+query, "session alice"))
+		var p page
+		if err := json.Unmarshal(rec.Body.Bytes(), &p); rec.Code != http.StatusOK || err != nil {
+			t.Fatalf("jobs.list?%s answered %d %q (%v)", query, rec.Code, rec.Body, err)
+		}
+		return p
+	}
+	first := get("limit=2")
+	second := get("limit=2&cursor=" + url.QueryEscape(first.Next))
+	if second.Prev == "" || second.Offset != 2 {
+		t.Fatalf("the second page is %+v, want offset 2 with a prev_cursor", second)
+	}
+	back := get("limit=2&cursor=" + url.QueryEscape(second.Prev))
+	if back.Offset != 0 || !slices.Equal(back.Items, first.Items) {
+		t.Errorf("the prev_cursor answered %+v, want the first page %+v", back, first)
+	}
+}

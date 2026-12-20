@@ -243,7 +243,7 @@ type textField struct {
 	index    []int
 	pointer  bool
 	optional bool // a pointer, omitempty or omitzero: a query may leave it out
-	cursor   bool // a Page's Cursor, which only opening it checks
+	cursor   bool // a Page's Cursor, whose length openPage checks and OpenCursor opens
 	list     bool // a query value repeated, one element per occurrence
 }
 

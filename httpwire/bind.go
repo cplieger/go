@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"reflect"
-	"slices"
 )
 
 // Call is what a bound handler receives: the request's decoded parts.
@@ -25,15 +24,9 @@ type Call[P, Q, B, H any] struct {
 	// handler answers stale_version unless it equals the store's current
 	// tag byte for byte. Empty on any other row.
 	IfMatch string
-	// Position is the position a List row's cursor sealed; nil on the first
-	// page. OpenCursor(nil) answers it with Backward. See SealNext and
-	// SealPrev.
-	Position []byte
-	// Limit is a List row's page size.
+	// Limit is a List row's page size; OpenCursor answers where the page
+	// starts.
 	Limit int
-	// Backward marks a List row's prev_cursor: answer the Limit rows ending
-	// just before Position, in list order.
-	Backward bool
 }
 
 // Handler is a JSON row's handler. Its error is answered through the row's
@@ -187,9 +180,6 @@ func Bind[P, Q, B, H, R any](name string, h Handler[P, Q, B, H, R]) Binding {
 		c.IfMatch = d.ifMatch
 		c.Upload, c.UploadType = d.upload, d.uploadType
 		c.Limit, c.list = d.limit, d.list
-		if d.list != nil {
-			c.Position, c.Backward = slices.Clone(d.list.position), d.list.backward
-		}
 		r, err := h(ctx, c)
 		if s, ok := any(r).(statusAnswer); ok && isStatus {
 			return s.answer(), err

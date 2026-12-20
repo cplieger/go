@@ -2,6 +2,23 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## A List handler opens its cursor under a bind
+
+### Source
+
+1. `Call.Position` and `Call.Backward` are removed. In each List handler, in the read that supplies the page, derive the bind of what the handler walks, such as the generation of the table or index it pages, or nil when there is none (nil and empty are one bind).
+2. Call `Call.OpenCursor(bind)` once, before any early answer such as an empty page, and return its error as it is or wrapped.
+3. Walk from the position and direction it answers, and seal the page's cursors with `SealNext` and `SealPrev` in the same read.
+4. Regenerate the API document, its reference and its clients: the paging page every document carries changed.
+
+`OpenCursor` now opens the cursor the request sent: a cursor sealed under another bind answers `cursor_invalid`, and a key lost after the binder's check `sealing_key_unavailable`, each with its status, envelope and retry fields when the handler returns that error. A `cursor_invalid` or `sealing_key_unavailable` a handler makes itself answers `internal_error`. A cursor that does not open reaches the handler; only one over 1,416 bytes, or any cursor under a keyless sealer, is refused before it. A position is nil only on the first page; a sealed zero-byte position opens as an empty slice. A request that sent a cursor answers `internal_error`, with an ERROR line naming the row, when its handler answers a success without an `OpenCursor` that opened that cursor, whether it never called it or ignored its error. `SealNext` and `SealPrev` answer an error, which the handler returns as `internal_error`, unless an `OpenCursor` of the request succeeded, the first page's included.
+
+### Wire
+
+1. A cursor sealed before this change answers `cursor_invalid` once: read the list again from its first page, as on any `cursor_invalid`. Cursors live 24 hours.
+
+A cursor's purpose now binds the row's name and the route the API registers it at (its method and full path, including any prefix the row is served under), so a cursor also answers `cursor_invalid` once either changes, and on another API that serves the row at another route with the same sealer.
+
 ## Derive refuses a rule the binder never reads, and holds event data as an answer
 
 ### Source
