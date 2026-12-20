@@ -4,7 +4,7 @@ The [shared rules](https://github.com/cplieger/.github/blob/main/CONTRIBUTING.md
 
 ## Checks
 
-`go test ./...` runs generated decoders, so it needs Node.js 22.6 or later on `PATH`, which runs TypeScript by stripping its types. `go test -tags integration ./...` also type-checks the generated files and runs them against `@cplieger/httpwire`. It needs `npm` on `PATH` as well: the test binary installs `testdata/ts/package-lock.json` once with `npm ci` into a temporary directory, and type-checks with the `tsc` that lockfile pins. `.go-test-tags` names the `integration` tag, so CI runs this build too.
+`go test ./...` runs generated decoders, so it needs Node.js 22.6 or later on `PATH`, which runs TypeScript by stripping its types. `go test -tags integration ./...` also type-checks the generated files and runs them against `@cplieger/httpwire`. It needs `npm` on `PATH` as well: the test binary runs `npm ci --include=dev` once in a temporary directory to install the packages `_ts/package-lock.json` pins, and type-checks with the `tsc` that lockfile pins. `_ts` sits outside `testdata/` so that Renovate keeps those packages current, and Go's `./...` patterns skip a folder whose name starts with `_`. `.go-test-tags` names the `integration` tag, so CI runs this build too.
 
 After a change that alters the generated TypeScript on purpose, regenerate the golden files in `testdata/golden/` instead of editing them by hand:
 
