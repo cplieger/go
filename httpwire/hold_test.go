@@ -103,10 +103,6 @@ func TestHoldReturnsAValue(t *testing.T) {
 	})
 }
 
-// WithHold's rule: a hold's refusal is
-// written as returned only when its code is in the row's union, flagged
-// NoEffect and PreLookup, not a 401, and held_limit or a code not
-// httpwire's own; else it answers internal_not_run, logged.
 func TestHoldRefusalMembership(t *testing.T) {
 	for name, c := range map[string]struct {
 		req    func() *http.Request
@@ -156,8 +152,6 @@ func TestHoldRefusalMembership(t *testing.T) {
 	}
 }
 
-// An admitted request's release
-// runs once whatever ends it; the hold's own refusal releases nothing.
 func TestHoldReleasesOnce(t *testing.T) {
 	for name, c := range map[string]struct {
 		answer   func(cancel context.CancelFunc) func(context.Context) error
@@ -175,9 +169,9 @@ func TestHoldReleasesOnce(t *testing.T) {
 		"a client cancellation": {answer: func(cancel context.CancelFunc) func(context.Context) error {
 			return func(ctx context.Context) error { cancel(); return ctx.Err() }
 		}, body: `{"name":"x"}`, runs: 1, releases: 1},
-		"a stale Wire-Version": {body: `{"name":"x"}`, header: []string{"Wire-Version", "0000000000000000"}, releases: 1},
-		"a malformed body":     {body: `{`, releases: 1},
-		"the hold's refusal":   {refusal: &httpwire.Error{Code: "held_limit"}, body: `{"name":"x"}`},
+		"a stale Wire-Version":                       {body: `{"name":"x"}`, header: []string{"Wire-Version", "0000000000000000"}, releases: 1},
+		"a malformed body":                           {body: `{`, releases: 1},
+		"the hold's refusal returned with a release": {refusal: &httpwire.Error{Code: "held_limit"}, body: `{"name":"x"}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newHoldFixture(t)
@@ -201,8 +195,6 @@ func returns(err error) func(context.CancelFunc) func(context.Context) error {
 	}
 }
 
-// held_limit enters only a Held
-// row's union, never a Stream's or a Keyed row's that is not Held.
 func TestHeldLimitOnlyOnHeldRows(t *testing.T) {
 	tb := fixtureTable(t)
 	tb.Endpoints = append(tb.Endpoints, heldWrite())

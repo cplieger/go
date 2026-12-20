@@ -210,10 +210,8 @@ func unknownOutcome() *Error {
 	return &Error{Code: CodeOutcomeUnknown, Message: "the server cannot tell whether the request with this Idempotency-Key ran"}
 }
 
-// runClaim runs the typed stage, then the handler, for kr's claim until
-// end, into a buffer, settles every exit but a typed stage's
-// internal_error by one Confirm, releases the claim, then answers. The
-// claim is released on every exit, a panic past the handler included.
+// runClaim's release of kr's claim is deferred, so a panic past runBuffered
+// releases it too.
 func (a *API) runClaim(w http.ResponseWriter, r *http.Request, kr *keyedRun, end time.Time, run http.HandlerFunc) {
 	ep, d := kr.ep, kr.d
 	ctx, cancel := context.WithDeadline(r.Context(), end)

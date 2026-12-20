@@ -66,8 +66,6 @@ func (a *API) writeAnswer(w http.ResponseWriter, r *http.Request, ep *Endpoint, 
 	_, _ = w.Write(buf.Bytes())
 }
 
-// encodeAnswer encodes a JSON row's answer body as encoding/json does, each
-// set sorted (answerOptions).
 func encodeAnswer(body any) (*bytes.Buffer, error) {
 	var buf bytes.Buffer
 	err := jsonv2.MarshalWrite(&buf, body, answerOptions)
@@ -115,25 +113,18 @@ func declaredStatus(ep *Endpoint, code int) (declared, body bool) {
 	return false, false
 }
 
-// writeError answers a handler's error. When the first *Error it holds, as
-// errors.As finds it, is the very one a List request's OpenCursor refused
-// with (cursor), the row answers the binder's own copy of that refusal; any
-// other error goes through mapError. errors.Is is not used, since an Is
-// method could claim the refusal for an error the handler made.
-func (a *API) writeError(w http.ResponseWriter, r *http.Request, ep *Endpoint, err error, cursor cursorEnd) {
+// writeError answers a handler's error: the binder's answer when its first
+// *Error is a refusal the binder issued (resolve), else mapError's. One
+// lookup serves both, since an As method may answer differently each call.
+func (a *API) writeError(w http.ResponseWriter, r *http.Request, ep *Endpoint, err error) {
 	e, isErr := errors.AsType[*Error](err)
-	if isErr && e != nil && e == cursor.refused {
-		markFor(w, r).cursorRefused(cursor.answer)
-		a.table.Catalog.WriteError(w, r, cursor.answer)
+	if answer, issued, _ := markFor(w, r).resolve(e); issued {
+		a.table.Catalog.WriteError(w, r, answer)
 		return
 	}
 	a.table.Catalog.WriteError(w, r, a.mapError(r, ep, err, e, isErr))
 }
 
-// mapError answers a handler's error err, whose first *Error is e (isErr
-// when it holds one): e when the row's union holds its code, else
-// ownerError's answer for err. Anything else is a bug, answered
-// internal_error.
 func (a *API) mapError(r *http.Request, ep *Endpoint, err error, e *Error, isErr bool) *Error {
 	ctx := r.Context()
 	if isErr && e != nil && slices.Contains(ep.Errors, e.Code) {

@@ -224,16 +224,10 @@ func WithSealer(s *sealed.Sealer) Option {
 	return func(o *options) { o.sealer, o.sealerSet = s, true }
 }
 
-// listCursor is a List request's cursor: the one the request sent, which the
-// binder checks only for its length, until the handler's OpenCursor opens it
-// under a bind, then the purpose its pages' cursors are sealed under.
 type listCursor struct {
-	sealer *sealed.Sealer
-	// refused is the *Error a failed open answered, and answer the binder's
-	// own copy, which the row answers when its handler returns refused.
-	refused, answer *Error
-	sent            string // the cursor as sent, "" on the first page
-	// purpose is the one a successful open recorded.
+	sealer  *sealed.Sealer
+	mark    *handlerMark
+	sent    string // the cursor as sent, "" on the first page
 	purpose sealed.Purpose
 	at      cursorBindings
 	mu      sync.Mutex
@@ -247,26 +241,19 @@ type openState uint8
 
 const (
 	openNone openState = iota
-	openRunning
+	openClaimed
 	openDone
-	openRefused
 )
 
-// cursorBindings are a List request's purpose fields but the bind's hash:
-// the row's name and declared route (its method and full path pattern, as
-// the API registers it), its query's and declared headers' hashes, its
-// cursor owner and its path values.
 type cursorBindings struct {
 	row, route, query, headers, owner string
 	path                              []string
 }
 
-// purpose binds a cursor to b and to bind's SHA-256, a fixed-position field
-// before the path values; nil and empty are one bind. Both purposes are
-// named under httpwire/, as sealed names a purpose by its owning module, so
-// an app that names its own purposes under its module never meets one, and
-// they differ from their first distinct byte, so a list cursor never opens
-// as a handle.
+// purpose is b's purpose for bind. Both purposes are named under httpwire/,
+// as sealed names a purpose by its owning module, so an app's own purposes
+// never meet them, and the two differ, so a list cursor never opens as a
+// handle.
 func (b *cursorBindings) purpose(bind []byte) sealed.Purpose {
 	h := sha256.Sum256(bind)
 	return sealed.Purpose("httpwire/bound-cursor:" + lengthPrefixed(append([]string{b.row, b.route, b.query, b.headers, b.owner, string(h[:])}, b.path...)...))
@@ -301,13 +288,13 @@ func (l *listCursor) seal(dir direction, pos []byte) (string, error) {
 // sealed under another bind, or that does not open for the request
 // (Cursor), answers an *Error with cursor_invalid, and one met after the
 // Sealer lost its key since the binder's check an *Error with
-// sealing_key_unavailable; the handler returns it, and the row answers it
-// while it is the first *Error errors.As finds in the handler's error,
-// wrapped, joined or handed over by an As method: an earlier *Error in a join
-// is mapped as any handler error is. A handler that answers a success without an
-// OpenCursor that opened the cursor its request sent answers internal_error.
-// On a row that is not a List row it answers an error, which the handler
-// returns as internal_error, and once the handler returned, an error.
+// sealing_key_unavailable. The handler returns it, wrapped or not, and while
+// it is the first *Error errors.AsType finds in the handler's error the row
+// answers the binder's copy of it, whatever the handler changed in it. A
+// handler that answers a success without an OpenCursor that opened the
+// cursor its request sent answers internal_error. On a row that is not a
+// List row, and once the handler returned, it answers an error, mapped as
+// any error the handler returns.
 func (c Call[P, Q, B, H]) OpenCursor(bind []byte) (pos []byte, backward bool, err error) {
 	return c.list.open(bind)
 }
@@ -345,12 +332,10 @@ func (l *listCursor) claim() error {
 	case l.state != openNone:
 		return errOpenTwice
 	}
-	l.state = openRunning
+	l.state = openClaimed
 	return nil
 }
 
-// settle records a claimed open's result under purpose p, or refused e,
-// unless the handler returned meanwhile: then it records nothing.
 func (l *listCursor) settle(p sealed.Purpose, pos []byte, back bool, e *Error) (opened []byte, openedBack bool, err error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -358,41 +343,31 @@ func (l *listCursor) settle(p sealed.Purpose, pos []byte, back bool, e *Error) (
 	case l.returned:
 		return nil, false, errOpenReturned
 	case e != nil:
-		l.state, l.refused, l.answer = openRefused, e, new(*e)
+		l.mark.issue(e, false)
 		return nil, false, e
 	}
 	l.state, l.purpose = openDone, p
 	return pos, back, nil
 }
 
-// cursorEnd is what a request's open had established when its handler
-// returned: whether it opened, and the *Error it refused with beside the
-// binder's own copy (writeError).
-type cursorEnd struct {
-	refused, answer *Error
-	opened          bool
-}
-
 // close records that the handler returned, deferred so a panic records it
-// too, and answers what its open had established. The handler's error is
-// read after, outside the lock, since its Unwrap may call back into the
-// cursor.
-func (l *listCursor) close() cursorEnd {
+// too, and answers whether its open opened. The handler's error is read
+// after, outside the lock, since its Unwrap may call back into the cursor.
+func (l *listCursor) close() (opened bool) {
 	if l == nil {
-		return cursorEnd{}
+		return false
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.returned = true
-	return cursorEnd{opened: l.state == openDone, refused: l.refused, answer: l.answer}
+	return l.state == openDone
 }
 
 // SealNext answers the next_cursor resuming after pos, the page's last
 // item: a request with it opens at pos, forward (OpenCursor). It seals under
 // the bindings a successful OpenCursor recorded, the bind included, the
-// first page's open too, and answers an error without one, and
-// ErrPositionTooLong for a pos over 1,024 bytes; the handler returns either
-// as internal_error.
+// first page's open too. Without one it answers an error, and after one
+// ErrPositionTooLong for a pos over 1,024 bytes.
 func (c Call[P, Q, B, H]) SealNext(pos []byte) (string, error) { return c.list.seal(forward, pos) }
 
 // SealPrev answers the prev_cursor ending before pos, the page's first
@@ -543,9 +518,6 @@ func pageProblem(r *http.Request, body []byte) string {
 	return f.problem()
 }
 
-// openPage reads a List request's Page from d's query and holds its cursor,
-// unopened, under cursorBindings' fields for the handler's OpenCursor. It
-// checks only the sealer's key and the cursor's length.
 func (a *API) openPage(r *http.Request, ep *Endpoint, d *decoded) *Error {
 	idx, _ := pageIndex(ep.Query)
 	p, _ := reflect.TypeAssert[Page](reflect.ValueOf(d.query).FieldByIndex(idx))
@@ -563,7 +535,7 @@ func (a *API) openPage(r *http.Request, ep *Endpoint, d *decoded) *Error {
 	for _, name := range pageNames {
 		delete(query, name)
 	}
-	d.list = &listCursor{sealer: a.sealer, sent: string(p.Cursor), at: cursorBindings{
+	d.list = &listCursor{sealer: a.sealer, mark: markOf(r), sent: string(p.Cursor), at: cursorBindings{
 		row: ep.Name, route: pattern(a.table, ep), query: formHash(query), headers: formHash(d.sent.headers),
 		owner: PrincipalOf(r.Context()).owner, path: d.sent.path,
 	}}

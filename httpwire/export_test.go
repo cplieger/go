@@ -58,12 +58,6 @@ func CheckBodyAs(t reflect.Type, body []byte) []errcode.Field {
 // to the form encoding/json writes for type t.
 func CheckAnswerAs(t reflect.Type, body []byte) []errcode.Field { return answerRefusals(t, body) }
 
-// EncodeAnswer encodes v as the API writes a JSON row's answer.
-func EncodeAnswer(v any) ([]byte, error) {
-	buf, err := encodeAnswer(v)
-	return buf.Bytes(), err
-}
-
 // RequestTypeProblems answers every reason Derive refuses t as a request
 // part's type.
 func RequestTypeProblems(t reflect.Type) []string { return refusalProblems(t, map[reflect.Type]bool{}) }

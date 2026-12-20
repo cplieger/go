@@ -39,19 +39,11 @@ type handlerMark struct {
 	// refusals are the refusals WriteError wrote for the request, each
 	// named on its answer's header by its position plus one.
 	refusals []markedRefusal
-	// person is the code RequirePerson refused with, which the row's
-	// handler answers before any effect.
-	person errcode.Code
-	// cursor is the binder's copy of the refusal OpenCursor answered, which
-	// the row answers once its handler returned that refusal.
-	cursor *Error
-	// decided are the refusals the guard's PersonGuard returned, each the
-	// *Error RequirePerson answered, so the auditor is handed none of them.
-	decided []*Error
-	own     []errcode.Code // the routed row's handler and owner codes
-	mu      sync.Mutex
-	stage   markStage
-	unkeyed bool // the routed row is one the binder does not key
+	issued   []issuedRefusal
+	own      []errcode.Code
+	mu       sync.Mutex
+	stage    markStage
+	unkeyed  bool
 }
 
 type markKey struct{}
@@ -139,11 +131,11 @@ func (a *API) strip(r *http.Request) *http.Request {
 // may declare bad_query and bad_header for a check of its own.
 var typedStageCodes = []errcode.Code{CodeInvalidBody, CodeInvalidPath, CodeBadQuery, CodeBadHeader}
 
-// mayHaveRun reports whether code, answering e once an unkeyed row's
-// handler ran, is one the row answers only before it: internal_not_run or a
-// PreLookup code but RequirePerson's refusal and the binder's copy of
-// OpenCursor's, or a typed-stage code, the row's own codes aside.
-func (m *handlerMark) mayHaveRun(c *Catalog, e *Error, code errcode.Code) bool {
+// mayHaveRun reports whether code, answering a refusal once an unkeyed
+// row's handler ran, is one the row answers only before it: internal_not_run
+// or a PreLookup code but a refusal the binder issued under it (issued,
+// resolve), or a typed-stage code, the row's own codes aside.
+func (m *handlerMark) mayHaveRun(c *Catalog, code errcode.Code, issued bool) bool {
 	if m == nil {
 		return false
 	}
@@ -153,20 +145,45 @@ func (m *handlerMark) mayHaveRun(c *Catalog, e *Error, code errcode.Code) bool {
 	case !m.unkeyed || m.stage != stageRan:
 		return false
 	case code == CodeInternalNotRun || c.PreLookup(code):
-		return code != m.person && (e == nil || e != m.cursor) && !slices.Contains(m.own, code)
+		return !issued && !slices.Contains(m.own, code)
 	}
 	return slices.Contains(typedStageCodes, code) && !slices.Contains(m.own, code)
 }
 
-// cursorRefused records e, the binder's copy of the refusal OpenCursor
-// answered and the row's handler returned, as the row's answer.
-func (m *handlerMark) cursorRefused(e *Error) {
+type issuedRefusal struct {
+	handed, answer *Error
+	decided        bool
+}
+
+// issue records e, a refusal the binder issued for the request, with the
+// answer the row writes for it copied now; decided says the guard's
+// PersonGuard decided it (owed).
+func (m *handlerMark) issue(e *Error, decided bool) {
 	if m == nil {
 		return
 	}
 	m.mu.Lock()
-	m.cursor = e
+	m.issued = append(m.issued, issuedRefusal{handed: e, answer: errorCopy(e), decided: decided})
 	m.mu.Unlock()
+}
+
+// resolve answers the refusal to write for e: when e is an *Error issue
+// recorded, or the answer copied from it, that answer and whether the guard
+// decided it, else e. It matches by pointer and reads no field of e, which
+// its holder may have edited; only the pointer identifies an issued
+// refusal, so an Is method cannot claim one.
+func (m *handlerMark) resolve(e *Error) (answer *Error, issued, decided bool) {
+	if m == nil || e == nil {
+		return e, false, false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, ir := range m.issued {
+		if ir.handed == e || ir.answer == e {
+			return ir.answer, true, ir.decided
+		}
+	}
+	return e, false, false
 }
 
 // unchallenged reports whether status is a 401 written after admission:
@@ -179,19 +196,6 @@ func (m *handlerMark) unchallenged(status int) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.admitted != nil
-}
-
-// personRefused records e, the refusal RequirePerson answers ctx's request
-// with, byGuard when the guard's PersonGuard decided it.
-func personRefused(ctx context.Context, e *Error, byGuard bool) {
-	if m := markIn(ctx); m != nil {
-		m.mu.Lock()
-		m.person = e.Code
-		if byGuard {
-			m.decided = append(m.decided, e)
-		}
-		m.mu.Unlock()
-	}
 }
 
 // admit records the scope r's request runs under from admission on.
@@ -216,24 +220,23 @@ type owedRefusal struct {
 }
 
 // owed is the refusal the auditor is owed for e, about to answer r with
-// status and code: a 403 after admission whose code is e's own, that the
-// guard's PersonGuard did not return; a 401 after admission is refused
-// (unchallenged). Else it is nil.
-func (m *handlerMark) owed(r *http.Request, status int, code errcode.Code, e *Error) *owedRefusal {
-	if m == nil || e == nil || code != e.Code || status != http.StatusForbidden {
+// status and code: a 403 after admission whose code is e's own, unless the
+// guard's PersonGuard decided it. Else it is nil.
+func (m *handlerMark) owed(r *http.Request, status int, code errcode.Code, e *Error, decided bool) *owedRefusal {
+	if m == nil || e == nil || decided || code != e.Code || status != http.StatusForbidden {
 		return nil
 	}
 	m.mu.Lock()
-	s, decided := m.admitted, slices.Contains(m.decided, e)
+	s := m.admitted
 	m.mu.Unlock()
-	if s == nil || decided {
+	if s == nil {
 		return nil
 	}
 	ra, ok := s.api.o.guard.(RefusalAuditor)
 	if !ok {
 		return nil
 	}
-	return &owedRefusal{auditor: ra, api: s.api, r: auditRequest(s, r), e: auditCopy(e), row: s.ep.Name}
+	return &owedRefusal{auditor: ra, api: s.api, r: auditRequest(s, r), e: errorCopy(e), row: s.ep.Name}
 }
 
 // auditRequest is the request the auditor reads, built from three of r's
@@ -251,9 +254,9 @@ func auditRequest(s *scope, r *http.Request) *http.Request {
 	return c.WithContext(ctx)
 }
 
-// auditCopy is a copy of e the auditor may edit: its Fields, their Range
-// bounds and its Upstream are its own. Detail is shared and read only.
-func auditCopy(e *Error) *Error {
+// errorCopy is a copy of e its holder may edit: its Fields, their Range
+// bounds and its Upstream are its own. Detail is shared with e.
+func errorCopy(e *Error) *Error {
 	c := *e
 	c.Fields = slices.Clone(e.Fields)
 	for i := range c.Fields {

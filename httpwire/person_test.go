@@ -3,16 +3,22 @@ package httpwire_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 )
+
+var sharedStepUp = &httpwire.Error{Code: "auth_recent_auth_required", Message: "sign in again"}
 
 // personName64 is a name at the 64-byte bound of the reason that carries it.
 var personName64 = strings.Repeat("p", 64)
@@ -40,6 +46,10 @@ func (personGuard) Person(ctx context.Context, _ string) error {
 		return nil
 	case "stale session":
 		return &httpwire.Error{Code: "auth_recent_auth_required", Message: "sign in again"}
+	case "shared stale":
+		return sharedStepUp
+	case "waiting session":
+		return &httpwire.Error{Code: "auth_recent_auth_required", Message: "sign in again", RetryAfter: 2 * time.Second}
 	case "stray code":
 		return &httpwire.Error{Code: "job_running", Message: "busy"}
 	case "stray quiet code":
@@ -83,7 +93,17 @@ type personCase struct {
 	api     *httpwire.API
 	action  string
 	got     []error
+	rewrite func(error) error
 	entries int // keys.rotate's, whose handler decides nothing
+}
+
+func (pc *personCase) decide(ctx context.Context) error {
+	err := httpwire.RequirePerson(ctx, pc.action)
+	pc.got = append(pc.got, err)
+	if pc.rewrite != nil {
+		return pc.rewrite(err)
+	}
+	return err
 }
 
 func newPersonCase(t *testing.T, opts ...httpwire.Option) *personCase {
@@ -95,15 +115,11 @@ func newPersonCase(t *testing.T, opts ...httpwire.Option) *personCase {
 	pc := &personCase{}
 	tb := personTable(t)
 	inRow := func(ctx context.Context, _ httpwire.Call[noP, noQ, noB, noH]) (httpwire.None, error) {
-		err := httpwire.RequirePerson(ctx, pc.action)
-		pc.got = append(pc.got, err)
-		return httpwire.None{}, err
+		return httpwire.None{}, pc.decide(ctx)
 	}
 	pc.api, err = httpwire.New(described(tb), []httpwire.Binding{
 		bindHandler("archive.export", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			err := httpwire.RequirePerson(r.Context(), pc.action)
-			pc.got = append(pc.got, err)
-			if e, ok := errors.AsType[*httpwire.Error](err); ok {
+			if e, ok := errors.AsType[*httpwire.Error](pc.decide(r.Context())); ok {
 				tb.Catalog.WriteError(w, r, e)
 				return
 			}
@@ -188,6 +204,113 @@ func TestRequirePersonRefusals(t *testing.T) {
 			}
 			wantLogged(t, sink, tc.log)
 		})
+	}
+}
+
+func TestARequirePersonRefusalAnswersAsTheBinderGaveIt(t *testing.T) {
+	edit := func(err error) error {
+		if e, ok := errors.AsType[*httpwire.Error](err); ok {
+			e.Message, e.Reason, e.RetryAfter = "edited", "edited", time.Minute
+		}
+		return err
+	}
+	copyOf := func(err error) error {
+		if e, ok := errors.AsType[*httpwire.Error](err); ok {
+			return new(*e)
+		}
+		return err
+	}
+	recode := func(err error) error {
+		if e, ok := errors.AsType[*httpwire.Error](err); ok {
+			e.Code = "job_running"
+		}
+		return err
+	}
+	made := func(code errcode.Code) func(error) error {
+		return func(error) error { return &httpwire.Error{Code: code, Message: "made by the handler"} }
+	}
+	for name, tc := range map[string]struct {
+		principal string
+		rewrite   func(error) error
+		status    int
+		code      errcode.Code
+		reason    string
+	}{
+		"a key's refusal, edited":                  {"key", edit, 403, "person_required", "secret_retarget"},
+		"a key's refusal, recoded off the union":   {"key", recode, 403, "person_required", "secret_retarget"},
+		"a step-up refusal, recoded off the union": {"stale session", recode, 403, "auth_recent_auth_required", ""},
+		"a step-up refusal, edited":                {"stale session", edit, 403, "auth_recent_auth_required", ""},
+		"a step-up refusal with a wait, edited":    {"waiting session", edit, 403, "auth_recent_auth_required", ""},
+		"a key's refusal, wrapped":                 {"key", func(err error) error { return fmt.Errorf("deciding: %w", edit(err)) }, 403, "person_required", "secret_retarget"},
+		"a key's refusal, joined":                  {"key", func(err error) error { return errors.Join(errors.New("other"), edit(err)) }, 403, "person_required", "secret_retarget"},
+		"a key's refusal, copied":                  {"key", copyOf, 500, "internal_error", ""},
+		"a step-up refusal, copied":                {"stale session", copyOf, 500, "internal_error", ""},
+		"a key's code, made after a refusal":       {"key", made("person_required"), 500, "internal_error", ""},
+		"a step-up code, made after one":           {"stale session", made("auth_recent_auth_required"), 500, "internal_error", ""},
+		"a key's code, made with none":             {"fresh session", made("person_required"), 500, "internal_error", ""},
+	} {
+		for kind, path := range map[string]string{"JSON": "/api/settings/change", "Raw": "/api/archive/export"} {
+			t.Run(name+", "+kind, func(t *testing.T) {
+				pc := newPersonCase(t, httpwire.WithLogger(slog.New(&logSink{})))
+				pc.action, pc.rewrite = "secret_retarget", tc.rewrite
+				if path == "/api/archive/export" {
+					pc.action = "accounts_archive"
+				}
+				rec := answer(pc.api, request(http.MethodPost, path, "", "Principal", tc.principal))
+				env := envelopeOf(t, rec)
+				reason, message, wait, ms := tc.reason, "sign in again", []string(nil), 0
+				switch {
+				case reason != "":
+					reason, message = pc.action, "this action needs a signed-in session"
+				case tc.principal == "waiting session":
+					wait, ms = []string{"2"}, 2000
+				}
+				if tc.status != http.StatusForbidden {
+					message, wait, ms = env.Message, nil, 0
+				}
+				retry := rec.Header().Values("Retry-After")
+				if rec.Code != tc.status || env.Code != tc.code || env.Reason != reason || env.Message != message || !slices.Equal(retry, wait) || int(env.RetryAfterMS) != ms {
+					t.Errorf("answered %d %s (Retry-After %q), want %d %q reason %q message %q wait %q (%d ms) as the binder gave it", rec.Code, rec.Body, retry, tc.status, tc.code, reason, message, wait, ms)
+				}
+			})
+		}
+	}
+}
+
+func TestAGuardsSharedRefusalIsCopiedForEachRequest(t *testing.T) {
+	pc := newPersonCase(t, httpwire.WithLogger(slog.New(&logSink{})))
+	pc.action = "secret_retarget"
+	pc.rewrite = func(err error) error {
+		if e, ok := errors.AsType[*httpwire.Error](err); ok {
+			e.Message = "edited"
+		}
+		return err
+	}
+	for i := range 2 {
+		rec := answer(pc.api, request(http.MethodPost, "/api/settings/change", "", "Principal", "shared stale"))
+		if env := envelopeOf(t, rec); rec.Code != http.StatusForbidden || env.Code != "auth_recent_auth_required" || env.Message != "sign in again" {
+			t.Errorf("request %d answered %d %s, want the guard's refusal as it gave it", i+1, rec.Code, rec.Body)
+		}
+	}
+	if sharedStepUp.Message != "sign in again" {
+		t.Errorf("the guard's own refusal reads %q, edited through a call", sharedStepUp.Message)
+	}
+}
+
+func TestAnIssuedRefusalsCodeEditedWhileARawRowWritesItIsNoRace(t *testing.T) {
+	pc := newPersonCase(t, httpwire.WithLogger(slog.New(&logSink{})))
+	pc.action = "accounts_archive"
+	var wg sync.WaitGroup
+	pc.rewrite = func(err error) error {
+		if e, ok := errors.AsType[*httpwire.Error](err); ok {
+			wg.Go(func() { e.Code = "job_running" })
+		}
+		return err
+	}
+	rec := answer(pc.api, request(http.MethodPost, "/api/archive/export", "", "Principal", "key"))
+	wg.Wait()
+	if env := envelopeOf(t, rec); rec.Code != http.StatusForbidden || env.Code != "person_required" || env.Message != "this action needs a signed-in session" {
+		t.Errorf("answered %d %s, want the binder's person_required", rec.Code, rec.Body)
 	}
 }
 

@@ -169,10 +169,6 @@ func TestPrincipalAccessors(t *testing.T) {
 	}
 }
 
-// The account arms of a Public row: a Public row
-// reads no account, so a signed-in client's read naming its account is
-// delivered with no Account-Hint, and its sign-out succeeds naming ""; a
-// Scoped row still refuses a mismatched Account-Expect.
 func TestPublicRowsReadNoAccount(t *testing.T) {
 	g := admitting(httpwire.SessionPrincipal("s:1", hintA, nil), "session")
 	signOut := func(c *apiCase) {
@@ -193,7 +189,7 @@ func TestPublicRowsReadNoAccount(t *testing.T) {
 		hint         string // the Account-Hint, "-" for none
 	}{
 		"a Public read naming the client's account": {nil, http.MethodGet, "/api/sso", http.StatusFound, "", "-"},
-		"a sign-out by a client expecting A":        {signOut, http.MethodPost, "/api/sso", http.StatusOK, "", `""`},
+		"a sign-out sending Account-Expect A":       {signOut, http.MethodPost, "/api/sso", http.StatusOK, "", `""`},
 		"a Scoped row naming another account":       {nil, http.MethodGet, "/api/jobs/x", http.StatusConflict, "account_mismatch", `"` + hintA + `"`},
 	} {
 		t.Run(name, func(t *testing.T) {

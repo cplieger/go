@@ -1,6 +1,7 @@
 package httpwire_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -14,6 +15,41 @@ import (
 )
 
 type (
+	ruleParams struct {
+		ID jobID `json:"id"`
+	}
+	ruleQuery struct {
+		State jobState `json:"state,omitempty"`
+	}
+	ruleHeaders struct {
+		Mode jobState `header:"X-Mode"`
+	}
+	valueRuleParams struct {
+		ID jobID `json:"id"`
+	}
+	valueRuleQuery struct {
+		State jobState `json:"state,omitempty"`
+	}
+	valueRuleHeaders struct {
+		Mode jobState `header:"X-Mode"`
+	}
+	Ranger         interface{ Range() (lo, hi int64) }
+	ifaceRuleQuery struct {
+		Ranger `json:"-"`
+		State  jobState `json:"state,omitempty"`
+	}
+	rangeBase      struct{}
+	embedRuleQuery struct {
+		rangeBase
+		State jobState `json:"state,omitempty"`
+	}
+	shadowRuleQuery struct {
+		Ranger `json:"-"`
+		State  jobState `json:"state,omitempty"`
+	}
+	sharedPart struct {
+		ID jobID `json:"id"`
+	}
 	ptrRange      int8
 	valueRange    int8
 	ptrValuesText string
@@ -27,9 +63,8 @@ type (
 	// promotedReader reaches readsLimit's reader and Bytes through an
 	// embedded pointer.
 	promotedReader struct{ *readsLimit }
-	// Counter is an interface whose Count a struct may embed.
-	Counter      interface{ Count() (lo, hi int) }
-	ifaceCounted struct {
+	Counter        interface{ Count() (lo, hi int) }
+	ifaceCounted   struct {
 		Counter `json:"-"`
 		Items   []string `json:"items"`
 	}
@@ -79,8 +114,19 @@ type (
 	ifaceKey struct{ byteBounder }
 )
 
-func (*ptrRange) Range() (lo, hi int64)  { return 1, 9 }
-func (valueRange) Range() (lo, hi int64) { return 1, 9 }
+func (*ruleParams) Count() (lo, hi int)        { return 0, 4 }
+func (*ruleQuery) Range() (lo, hi int64)       { return 1, 9 }
+func (*ruleHeaders) Values() []string          { return []string{"on"} }
+func (valueRuleParams) Count() (lo, hi int)    { return 0, 4 }
+func (valueRuleQuery) Range() (lo, hi int64)   { return 1, 9 }
+func (valueRuleHeaders) Values() []string      { return []string{"on"} }
+func (rangeBase) Range() (lo, hi int64)        { return 1, 9 }
+func (shadowRuleQuery) Range() string          { return "" }
+func (*sharedPart) Range() (lo, hi int64)      { return 1, 9 }
+func (sharedPart) Refusal() string             { return "Not-A-Code" }
+func (*sharedPart) UnmarshalText([]byte) error { return nil }
+func (*ptrRange) Range() (lo, hi int64)        { return 1, 9 }
+func (valueRange) Range() (lo, hi int64)       { return 1, 9 }
 func (p *ptrValuesText) UnmarshalText(b []byte) error {
 	*p = ptrValuesText(b)
 	return nil
@@ -111,8 +157,10 @@ func (rawBoundUnion) Cases() (string, map[string]reflect.Type) {
 func (*addressedWriter) MarshalJSON() ([]byte, error) { return []byte(`{}`), nil }
 func (*innerBytes) Bytes() (lo, hi int)               { return 1, 2 }
 
-// onPointer and promoted are the refusals of a rule the binder never
-// reads, by where it is declared.
+func onPart(typ, rule string) string {
+	return "type httpwire_test." + typ + " has " + rule + " on its pointer receiver or through an embedded pointer or interface, which the binder never reads; on a Params, Query or Headers struct, put the rule on the field's type or delete it"
+}
+
 func onPointer(typ, rule string) string {
 	return "type httpwire_test." + typ + " has " + rule + " on its pointer receiver, which the binder never reads; declare it on the value receiver"
 }
@@ -121,18 +169,11 @@ func promoted(typ, rule string) string {
 	return "type httpwire_test." + typ + " has " + rule + " through an embedded pointer or interface, which the binder never reads, since a zero httpwire_test." + typ + " holds it nil; declare " + rule + " on httpwire_test." + typ
 }
 
-// onEmbeddedPointer is the refusal of a pointer-receiver rule of a type
-// outer embeds by value.
 func onEmbeddedPointer(outer, inner, rule string) string {
 	o, i := "httpwire_test."+outer, "httpwire_test."+inner
 	return "type " + o + " has " + i + "'s " + rule + " on " + i + "'s pointer receiver, which the binder never reads; declare it on " + i + "'s value receiver, or on " + o
 }
 
-// Derive refuses a rule method with the rule's exact signature that the
-// binder never reads, on every type a row reaches: both sides, Params,
-// Query and Headers fields and list items, map keys, union case members
-// behind a raw slot, an event's data, an adapter's included, and an
-// adapter's detail type.
 func TestDeriveRefusesARuleTheBinderNeverReads(t *testing.T) {
 	answer := func(typ reflect.Type) func(*httpwire.Table) {
 		return edit("job.get", func(ep *httpwire.Endpoint) { ep.Response = typ })
@@ -155,7 +196,11 @@ func TestDeriveRefusesARuleTheBinderNeverReads(t *testing.T) {
 		"Values on a Query list's items": {query(reflect.TypeFor[struct {
 			On ptrValuesList `json:"on,omitempty"`
 		}]()), []string{`row "job.get": ` + onPointer("ptrValuesText", "Values")}},
-		"Values on a Headers field": {headers(oneHeader(reflect.TypeFor[ptrValuesText](), `header:"X-Mode"`)), []string{`row "jobs.list": ` + onPointer("ptrValuesText", "Values")}},
+		"Values on a Headers field":                           {headers(oneHeader(reflect.TypeFor[ptrValuesText](), `header:"X-Mode"`)), []string{`row "jobs.list": ` + onPointer("ptrValuesText", "Values")}},
+		"Count on the Params struct":                          {params(reflect.TypeFor[ruleParams]()), []string{`row "job.get": ` + onPart("ruleParams", "Count")}},
+		"Range on the Query struct":                           {query(reflect.TypeFor[ruleQuery]()), []string{`row "job.get": ` + onPart("ruleQuery", "Range")}},
+		"Values on the Headers struct":                        {headers(reflect.TypeFor[ruleHeaders]()), []string{`row "jobs.list": ` + onPart("ruleHeaders", "Values")}},
+		"Range through the Query struct's embedded interface": {query(reflect.TypeFor[ifaceRuleQuery]()), []string{`row "job.get": ` + onPart("ifaceRuleQuery", "Range")}},
 		"Bytes on a map key": {answer(reflect.TypeFor[struct {
 			M map[ptrBytesKey]int `json:"m"`
 		}]()), []string{"has map key httpwire_test.ptrBytesKey: " + onPointer("ptrBytesKey", "Bytes")}},
@@ -176,6 +221,12 @@ func TestDeriveRefusesARuleTheBinderNeverReads(t *testing.T) {
 		"Bytes beside a promoted reader in a text field": {query(reflect.TypeFor[struct {
 			L promotedReader `json:"l"`
 		}]()), []string{promoted("promotedReader", "Bytes"), "UnmarshalText through an embedded pointer or interface"}},
+		"Bytes beside a promoted reader in a request member": {request(reflect.TypeFor[struct {
+			L promotedReader `json:"l"`
+		}]()), []string{promoted("promotedReader", "Bytes"), "UnmarshalText through an embedded pointer or interface"}},
+		"Bytes on a request map's key": {request(reflect.TypeFor[struct {
+			M map[ptrBytesKey]int `json:"m"`
+		}]()), []string{"has map key httpwire_test.ptrBytesKey: " + onPointer("ptrBytesKey", "Bytes")}},
 		"Count through an embedded interface": {request(reflect.TypeFor[struct {
 			C ifaceCounted `json:"c"`
 		}]()), []string{promoted("ifaceCounted", "Count")}},
@@ -195,6 +246,17 @@ func TestDeriveRefusesARuleTheBinderNeverReads(t *testing.T) {
 			U rawSlotUnion `json:"u"`
 		}]()), []string{`row "jobs.start": ` + onPointer("ptrRange", "Range")}},
 		"an event's data": {event(nRange), []string{`row "live.stream": event "changed": ` + onPointer("ptrRange", "Range")}},
+		"one data type an event and an adapter's share": {func(tb *httpwire.Table) {
+			row(tb, "live.stream").Events[0].Data = nRange
+			a := toastAdapter()
+			a.Events[0].Data = nRange
+			mountToasts(tb, a)
+		}, []string{`row "live.stream": event "changed": ` + onPointer("ptrRange", "Range"), `row "live.stream": event "toast" (adapter "toasthttp"): ` + onPointer("ptrRange", "Range")}},
+		"one data type two events share": {func(tb *httpwire.Table) {
+			ep := row(tb, "live.stream")
+			ep.Events[0].Data = nRange
+			ep.Events = append(ep.Events, httpwire.Event{Name: "moved", Data: nRange})
+		}, []string{`row "live.stream": event "changed": ` + onPointer("ptrRange", "Range"), `row "live.stream": event "moved": ` + onPointer("ptrRange", "Range")}},
 		// The full answer walk runs on event data: a union streamed only as
 		// event data has its raw member's case type checked, and a root
 		// writer that needs an address is refused.
@@ -238,10 +300,6 @@ func TestNewCatalogRefusesADetailRuleTheBinderNeverReads(t *testing.T) {
 	}
 }
 
-// A pointer member is judged at the type it points to, whose value rules
-// the binder reads, a method named as a rule with another signature is no
-// rule, and an event with no members is data like any other: Derive takes
-// each.
 func TestDeriveTakesPointerMembersAndOtherSignatures(t *testing.T) {
 	for name, mutate := range map[string]func(*httpwire.Table){
 		"a pointer member in a request": edit("jobs.start", func(ep *httpwire.Endpoint) {
@@ -265,6 +323,17 @@ func TestDeriveTakesPointerMembersAndOtherSignatures(t *testing.T) {
 		"an empty event": edit("live.stream", func(ep *httpwire.Endpoint) {
 			ep.Events[0].Data = reflect.TypeFor[struct{}]()
 		}),
+		"a value-receiver rule on the Params struct":  params(reflect.TypeFor[valueRuleParams]()),
+		"a value-receiver rule on the Query struct":   query(reflect.TypeFor[valueRuleQuery]()),
+		"a value-receiver rule on the Headers struct": headers(reflect.TypeFor[valueRuleHeaders]()),
+		"a rule the Query struct embeds by value":     query(reflect.TypeFor[embedRuleQuery]()),
+		"a Set on a base64 slice's element": edit("job.get", func(ep *httpwire.Endpoint) {
+			ep.Response = holderOf(reflect.TypeFor[[]setOctet]())
+		}),
+		"a base64 slice's element whose case holds an unreadable rule": edit("job.get", func(ep *httpwire.Endpoint) {
+			ep.Response = holderOf(reflect.TypeFor[[]badCaseOctet]())
+		}),
+		"a Query struct's own Range of another signature shadowing a promoted one": query(reflect.TypeFor[shadowRuleQuery]()),
 	} {
 		t.Run(name, func(t *testing.T) {
 			tb := fixtureTable(t)
@@ -338,7 +407,6 @@ func (writeBytes) Count() (lo, hi int)    { return 1, 3 }
 func (ptrWriteBytes) Count() (lo, hi int) { return 1, 3 }
 func (plainBytes) Count() (lo, hi int)    { return 1, 3 }
 
-// holderOf is a struct with one member v of type elem.
 func holderOf(elem reflect.Type) reflect.Type {
 	return reflect.StructOf([]reflect.StructField{{Name: "V", Type: elem, Tag: `json:"v"`}})
 }
@@ -373,27 +441,199 @@ func TestDeriveReadsAByteSliceByItsElementsForm(t *testing.T) {
 	}
 }
 
-// The answer check takes what the API's writer writes for a slice of each
-// uint8 kind.
+type valuesWriteByte uint8
+
+func (o valuesWriteByte) MarshalText() ([]byte, error) { return octetText(uint8(o)), nil }
+func (valuesWriteByte) Values() []string               { return []string{"o1", "o2"} }
+
+func TestAByteSliceSkipsItsElementsCrossingChecksOnTheBase64Side(t *testing.T) {
+	typ := holderOf(reflect.TypeFor[[]valuesWriteByte]())
+	tb := fixtureTable(t)
+	row(tb, "jobs.start").Request = typ
+	row(tb, "job.get").Response = typ
+	if _, err := httpwire.Derive(described(tb), guardCodes); err != nil {
+		t.Fatalf("Derive = %v, want the request and the answer taken", err)
+	}
+	if got := httpwire.CheckBodyAs(typ, []byte(`{"v":"AQI="}`)); len(got) != 0 {
+		t.Errorf("the request check refuses base64 text: %+v", got)
+	}
+	if got := httpwire.CheckAnswerAs(typ, []byte(`{"v":["o1","o2"]}`)); len(got) != 0 {
+		t.Errorf("the answer check refuses the element's values: %+v", got)
+	}
+	if got := httpwire.CheckAnswerAs(typ, []byte(`{"v":["o1","o3"]}`)); len(got) != 1 || got[0].Path != "v[1]" || got[0].Code != errcode.FieldEnum {
+		t.Errorf("the answer check refused %+v, want one enum refusal at v[1]", got)
+	}
+	tb = fixtureTable(t)
+	row(tb, "jobs.start").Request = reflect.TypeFor[struct {
+		V []valuesWriteByte `json:"v"`
+		S valuesWriteByte   `json:"s"`
+	}]()
+	_, err := httpwire.Derive(described(tb), guardCodes)
+	if want := "type httpwire_test.valuesWriteByte has Values, which only a value crossing as text takes; it crosses as a number here"; err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("Derive = %v, want it to hold %q", err, want)
+	}
+}
+
+type (
+	ptrRangeOctet uint8
+	boundsOctet   uint8
+	countOctet    uint8
+	setFalseOctet uint8
+	noValuesOctet uint8
+	twiceOctet    uint8
+	refusalOctet  uint8
+	badCaseOctet  uint8
+	octetRange    uint8
+	octetRanges   []octetRange
+	setOctet      uint8
+	rawOctetUnion struct {
+		Kind string          `json:"kind"`
+		N    json.RawMessage `json:"n,omitempty"`
+	}
+	rawOctetCase struct {
+		N octetRanges `json:"n"`
+	}
+)
+
+func (*ptrRangeOctet) Range() (lo, hi int64) { return 0, 9 }
+func (boundsOctet) Bytes() (lo, hi int)      { return 3, 1 }
+func (countOctet) Count() (lo, hi int)       { return 0, 0 }
+func (setFalseOctet) Set() bool              { return false }
+func (noValuesOctet) Values() []string       { return nil }
+func (twiceOctet) Values() []string          { return []string{"a", "a"} }
+func (refusalOctet) Refusal() string         { return "Not-A-Code" }
+func (badCaseOctet) Cases() (string, map[string]reflect.Type) {
+	return "kind", map[string]reflect.Type{"a": reflect.TypeFor[rawSlotCase]()}
+}
+func (octetRange) Range() (lo, hi int64) { return 0, 9 }
+func (setOctet) Set() bool               { return true }
+func (rawOctetUnion) Cases() (string, map[string]reflect.Type) {
+	return "kind", map[string]reflect.Type{"a": reflect.TypeFor[rawOctetCase]()}
+}
+
+func TestDeriveChecksABase64ElementsDeclaration(t *testing.T) {
+	const bad = "type httpwire_test.octetRange has a Range, which only a signed integer type takes"
+	held := holderOf(reflect.TypeFor[octetRanges]())
+	answer := func(typ reflect.Type) func(*httpwire.Table) {
+		return edit("job.get", func(ep *httpwire.Endpoint) { ep.Response = typ })
+	}
+	runRefusals(t, map[string]refusal{
+		"in a request":   {edit("jobs.start", func(ep *httpwire.Endpoint) { ep.Request = held }), []string{`row "jobs.start": ` + bad}},
+		"in an answer":   {answer(held), []string{`row "job.get": ` + bad}},
+		"behind a Null":  {answer(holderOf(reflect.TypeFor[httpwire.Null[octetRanges]]())), []string{`row "job.get": ` + bad}},
+		"as a map value": {answer(holderOf(reflect.TypeFor[map[string]octetRanges]())), []string{`row "job.get": ` + bad}},
+		"in a Successes answer": {edit("job.get", func(ep *httpwire.Endpoint) {
+			ep.Status, ep.Response = http.StatusNoContent, nil
+			ep.Successes = []httpwire.Success{{Status: http.StatusOK, Response: held}}
+		}), []string{`row "job.get": ` + bad}},
+		"in a case member behind a raw slot": {edit("jobs.start", func(ep *httpwire.Endpoint) {
+			ep.Request = holderOf(reflect.TypeFor[rawOctetUnion]())
+		}), []string{`row "jobs.start": ` + bad}},
+		"in an adapter's event data": {func(tb *httpwire.Table) {
+			a := toastAdapter()
+			a.Events[0].Data = held
+			mountToasts(tb, a)
+		}, []string{`row "live.stream": event "toast" (adapter "toasthttp"): ` + bad}},
+		"a pointer-receiver Range": {answer(holderOf(reflect.TypeFor[[]ptrRangeOctet]())), []string{onPointer("ptrRangeOctet", "Range")}},
+		"crossed Bytes ends":       {answer(holderOf(reflect.TypeFor[[]boundsOctet]())), []string{"type httpwire_test.boundsOctet has Bytes 3 to 1; a bound takes"}},
+		"an empty Count":           {answer(holderOf(reflect.TypeFor[[]countOctet]())), []string{"type httpwire_test.countOctet has Count 0 to 0; a bound takes"}},
+		"a Set answering false":    {answer(holderOf(reflect.TypeFor[[]setFalseOctet]())), []string{"type httpwire_test.setFalseOctet has Set answering false"}},
+		"an empty Values":          {answer(holderOf(reflect.TypeFor[[]noValuesOctet]())), []string{"type httpwire_test.noValuesOctet has Values listing no value"}},
+		"a Values listed twice":    {answer(holderOf(reflect.TypeFor[[]twiceOctet]())), []string{`type httpwire_test.twiceOctet has Values listing "a" twice`}},
+		"a request's Refusal off the grammar": {edit("jobs.start", func(ep *httpwire.Endpoint) {
+			ep.Request = holderOf(reflect.TypeFor[[]refusalOctet]())
+		}), []string{`type httpwire_test.refusalOctet answers Refusal "Not-A-Code", which is not in the code grammar`}},
+	})
+	twice := reflect.TypeFor[struct {
+		V octetRanges `json:"v"`
+		W octetRanges `json:"w"`
+	}]()
+	tb := fixtureTable(t)
+	ep := row(tb, "live.stream")
+	ep.Events[0].Data = twice
+	ep.Events = append(ep.Events, httpwire.Event{Name: "moved", Data: twice})
+	_, err := httpwire.Derive(described(tb), guardCodes)
+	for _, ev := range []string{"changed", "moved"} {
+		if want := `row "live.stream": event "` + ev + `": ` + bad; err == nil || strings.Count(err.Error(), want) != 1 {
+			t.Errorf("Derive = %v, want %q once", err, want)
+		}
+	}
+	_, err = httpwire.NewCatalog(map[errcode.Code]httpwire.Spec{
+		"job_odd": {Status: http.StatusConflict, Remediation: "Read the job again.", Detail: held},
+	})
+	if err == nil || !strings.Contains(err.Error(), bad) {
+		t.Errorf("NewCatalog answered %v, want an error holding %q", err, bad)
+	}
+}
+
+func TestAPartTypeIsCheckedOnceAsAPartAndOnceAsAField(t *testing.T) {
+	tb := fixtureTable(t)
+	ep := row(tb, "job.get")
+	ep.Params, ep.Query = reflect.TypeFor[sharedPart](), reflect.TypeFor[sharedPart]()
+	ep.Headers = reflect.TypeFor[struct {
+		A sharedPart `header:"X-Shared-A"`
+		B sharedPart `header:"X-Shared-B"`
+	}]()
+	_, err := httpwire.Derive(described(tb), guardCodes)
+	if err == nil {
+		t.Fatal("Derive accepted the table")
+	}
+	for _, want := range []string{onPart("sharedPart", "Range"), onPointer("sharedPart", "Range"), `type httpwire_test.sharedPart answers Refusal "Not-A-Code", which is not in the code grammar`} {
+		if n := strings.Count(err.Error(), want); n != 1 {
+			t.Errorf("Derive names %q %d times, want once: %v", want, n, err)
+		}
+	}
+}
+
+func servedAnswer[R any](v R) func(*testing.T) (reflect.Type, string) {
+	return func(t *testing.T) (reflect.Type, string) {
+		t.Helper()
+		c := newCase(t)
+		ep := row(c.tb, "events.wait")
+		ep.Response, ep.Successes = reflect.TypeFor[R](), nil
+		c.binds["events.wait"] = httpwire.Bind("events.wait", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) (R, error) { return v, nil })
+		rec := serve(c.mustBuild(t), http.MethodGet, "/api/events/wait", "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("answered %d %s", rec.Code, rec.Body)
+		}
+		return reflect.TypeFor[R](), strings.TrimSuffix(rec.Body.String(), "\n")
+	}
+}
+
+type listCaseByte uint8
+
+func (listCaseByte) Cases() (string, map[string]reflect.Type) {
+	return "kind", map[string]reflect.Type{"paged": reflect.TypeFor[struct {
+		Page httpwire.List[string] `json:"page"`
+	}]()}
+}
+
+func TestABase64ByteSliceCarriesNoStrayList(t *testing.T) {
+	tb := fixtureTable(t)
+	row(tb, "job.get").Response = holderOf(reflect.TypeFor[[]listCaseByte]())
+	if _, err := httpwire.Derive(described(tb), guardCodes); err != nil {
+		t.Errorf("Derive = %v, want the answer taken", err)
+	}
+}
+
 func TestTheAnswerCheckTakesWhatTheWriterWritesForAByteSlice(t *testing.T) {
 	for _, tc := range []struct {
-		value any
+		serve func(*testing.T) (reflect.Type, string)
 		want  string
 	}{
-		{struct{ V []textByte }{[]textByte{1, 2}}, `["o1","o2"]`},
-		{struct{ V []writeByte }{[]writeByte{1, 2}}, `["o1","o2"]`},
-		{struct{ V []ptrWriteByte }{[]ptrWriteByte{1, 2}}, `["o1","o2"]`},
-		{struct{ V []readByte }{[]readByte{1, 2}}, `"AQI="`},
-		{struct{ V []plainByte }{[]plainByte{1, 2}}, `"AQI="`},
+		{servedAnswer(struct{ V []textByte }{[]textByte{1, 2}}), `["o1","o2"]`},
+		{servedAnswer(struct{ V []writeByte }{[]writeByte{1, 2}}), `["o1","o2"]`},
+		{servedAnswer(struct{ V []ptrWriteByte }{[]ptrWriteByte{1, 2}}), `["o1","o2"]`},
+		{servedAnswer(struct{ V []readByte }{[]readByte{1, 2}}), `"AQI="`},
+		{servedAnswer(struct{ V []plainByte }{[]plainByte{1, 2}}), `"AQI="`},
 	} {
-		typ := reflect.TypeOf(tc.value)
-		b, err := httpwire.EncodeAnswer(tc.value)
-		if err != nil || string(b) != `{"V":`+tc.want+`}` {
-			t.Errorf("%v: the writer writes %s %v, want {\"V\":%s}", typ, b, err, tc.want)
+		typ, b := tc.serve(t)
+		if b != `{"V":`+tc.want+`}` {
+			t.Errorf("%v: the row writes %s, want {\"V\":%s}", typ, b, tc.want)
 			continue
 		}
-		if got := httpwire.CheckAnswerAs(typ, b); len(got) != 0 {
-			t.Errorf("%v: the answer check refuses what the writer writes: %+v", typ, got)
+		if got := httpwire.CheckAnswerAs(typ, []byte(b)); len(got) != 0 {
+			t.Errorf("%v: the answer check refuses what the row writes: %+v", typ, got)
 		}
 	}
 }

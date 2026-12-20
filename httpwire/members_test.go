@@ -203,12 +203,6 @@ func TestTheBinderReadsEveryQuotedKind(t *testing.T) {
 	}
 }
 
-// A json.Number crosses as a JSON number and, under ",string", as a quoted
-// one; a ",string" text-coded
-// boolean crosses as its own text, and a string as a quoted JSON string
-// literal,
-// so a quoted null, which encoding/json reads as the empty string or a nil
-// pointer, is refused.
 func TestTheBinderReadsOtherQuotedMembers(t *testing.T) {
 	for name, tc := range map[string]struct {
 		body string
@@ -259,8 +253,6 @@ type (
 	aliasPrivatePointer struct {
 		*privateName
 	}
-	// ExportedHolder is exported and holds the tagged unexported embed one
-	// level down.
 	ExportedHolder struct {
 		*hiddenInner `json:"inner"`
 	}
@@ -330,20 +322,25 @@ func TestDeriveRefusesAMemberEncodingJSONCannotReadBack(t *testing.T) {
 			tb = fixtureTable(t)
 			row(tb, "job.get").Response = tc.typ
 			_, err := httpwire.Derive(described(tb), guardCodes)
-			if refused := err != nil && strings.Contains(err.Error(), tc.want); refused != tc.inAnswer {
-				t.Errorf("Derive = %v, want %s refused in an answer: %v", err, tc.want, tc.inAnswer)
+			if refused := err != nil && strings.Contains(err.Error(), tc.want); refused != tc.inAnswer || !tc.inAnswer && err != nil {
+				t.Errorf("Derive = %v, want %s refused in an answer: %v, else no refusal", err, tc.want, tc.inAnswer)
 			}
 		})
 	}
 }
 
-// A member that shadows the one an unexported embedded pointer promotes
-// reaches nothing through that embed, so Derive takes the request.
-func TestDeriveTakesAMemberShadowingAnUnexportedEmbed(t *testing.T) {
-	tb := fixtureTable(t)
-	row(tb, "settings.save").Request = reflect.TypeFor[shadowsPrivatePointer]()
-	if _, err := httpwire.Derive(described(tb), guardCodes); err != nil {
-		t.Errorf("Derive = %v, want the request taken", err)
+func TestDeriveTakesARequestDecodingCanAllocate(t *testing.T) {
+	for name, typ := range map[string]reflect.Type{
+		"members promoted through an exported embedded pointer":     reflect.TypeFor[viaPointer](),
+		"a member shadowing the one an unexported pointer promotes": reflect.TypeFor[shadowsPrivatePointer](),
+	} {
+		t.Run(name, func(t *testing.T) {
+			tb := fixtureTable(t)
+			row(tb, "settings.save").Request = typ
+			if _, err := httpwire.Derive(described(tb), guardCodes); err != nil {
+				t.Errorf("Derive = %v, want the request taken", err)
+			}
+		})
 	}
 }
 

@@ -159,19 +159,16 @@ const (
 // a key file's Sealer outlives a restart.
 var pageSealer = sealed.New([32]byte{1, 2, 3})
 
-// pageStore is a set of keys listed in ascending order, its List handlers
-// paging it both ways with the reference keyset scan. items.list and its
-// siblings open each request's cursor under bind and record what OpenCursor
-// answered in opens.
 type pageStore struct {
-	api    *httpwire.API
-	keys   map[uint64]bool
-	answer func(listCall) (httpwire.List[entry], error)
-	handle func(context.Context, handleCall) (sealedHandle, error)
-	bind   []byte
-	calls  []listCall
-	opens  []opening
-	mu     sync.Mutex
+	api      *httpwire.API
+	keys     map[uint64]bool
+	answer   func(listCall) (httpwire.List[entry], error)
+	handle   func(context.Context, handleCall) (sealedHandle, error)
+	bind     []byte
+	ran      int
+	lastCall listCall
+	lastOpen opening
+	mu       sync.Mutex
 }
 
 // opening is what one OpenCursor call answered.
@@ -240,12 +237,12 @@ func (s *pageStore) bindingsByRow() map[string]httpwire.Binding {
 func (s *pageStore) list(_ context.Context, c listCall) (httpwire.List[entry], error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.calls = append(s.calls, c)
+	s.ran, s.lastCall = s.ran+1, c
 	if s.answer != nil {
 		return s.answer(c)
 	}
 	pos, back, err := c.OpenCursor(s.bind)
-	s.opens = append(s.opens, opening{pos, back, err})
+	s.lastOpen = opening{pos, back, err}
 	if err != nil {
 		return httpwire.List[entry]{}, err
 	}
@@ -286,16 +283,16 @@ func (s *pageStore) set(present bool, keys ...uint64) {
 	}
 }
 
-func (s *pageStore) ran() int {
+func (s *pageStore) runs() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return len(s.calls)
+	return s.ran
 }
 
 func (s *pageStore) last() listCall {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.calls[len(s.calls)-1]
+	return s.lastCall
 }
 
 func (s *pageStore) setBind(b []byte) {
@@ -304,10 +301,10 @@ func (s *pageStore) setBind(b []byte) {
 	s.bind = b
 }
 
-func (s *pageStore) lastOpen() opening {
+func (s *pageStore) opened() opening {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.opens[len(s.opens)-1]
+	return s.lastOpen
 }
 
 func position(k uint64) []byte { return binary.BigEndian.AppendUint64(nil, k) }
@@ -414,17 +411,14 @@ func wantCursorInvalid(t *testing.T, rec *httptest.ResponseRecorder) {
 	}
 }
 
-// wantOpenRefused holds rec to OpenCursor's refusal in items.list's
-// handler, which ran once since ranBefore and returned it: 400
-// cursor_invalid.
 func wantOpenRefused(t *testing.T, s *pageStore, rec *httptest.ResponseRecorder, ranBefore int) {
 	t.Helper()
 	wantCursorInvalid(t, rec)
-	if n := s.ran(); n != ranBefore+1 {
+	if n := s.runs(); n != ranBefore+1 {
 		t.Fatalf("the handler ran %d times, want once", n-ranBefore)
 	}
-	if e, ok := errors.AsType[*httpwire.Error](s.lastOpen().err); !ok || e.Code != "cursor_invalid" {
-		t.Errorf("OpenCursor answered %v, want an *Error with cursor_invalid", s.lastOpen().err)
+	if e, ok := errors.AsType[*httpwire.Error](s.opened().err); !ok || e.Code != "cursor_invalid" {
+		t.Errorf("OpenCursor answered %v, want an *Error with cursor_invalid", s.opened().err)
 	}
 }
 
@@ -439,7 +433,7 @@ func TestFirstPageHasNoPrevCursor(t *testing.T) {
 	if l.NextCursor == "" {
 		t.Error("the first page of three has no next_cursor")
 	}
-	if o, c := s.lastOpen(), s.last(); o.pos != nil || o.back || c.Limit != 3 {
+	if o, c := s.opened(), s.last(); o.pos != nil || o.back || c.Limit != 3 {
 		t.Errorf("handler opened at %v backward %v with Limit %d, want nil, false, 3", o.pos, o.back, c.Limit)
 	}
 	t.Run("absent limit is 50", func(t *testing.T) {
@@ -470,12 +464,12 @@ func TestPrevCursorFromPastedLink(t *testing.T) {
 	// A fresh client: another session of the account, holding only the link.
 	third := pageOf(t, s.get(withCursor("/api/items", second.NextCursor, "limit", "5"), sessionB))
 	wantPage(t, third, span(11, 15), 10, 20)
-	if o := s.lastOpen(); !slices.Equal(o.pos, position(10)) || o.back {
+	if o := s.opened(); !slices.Equal(o.pos, position(10)) || o.back {
 		t.Errorf("handler opened at %v backward %v, want key 10 forward", o.pos, o.back)
 	}
 	back := pageOf(t, s.get(withCursor("/api/items", third.PrevCursor, "limit", "5"), sessionB))
 	wantPage(t, back, span(6, 10), 5, 20)
-	if o := s.lastOpen(); !slices.Equal(o.pos, position(11)) || !o.back {
+	if o := s.opened(); !slices.Equal(o.pos, position(11)) || !o.back {
 		t.Errorf("handler opened at %v backward %v, want key 11 backward", o.pos, o.back)
 	}
 	if back.PrevCursor == "" || back.NextCursor == "" {
@@ -731,7 +725,7 @@ func TestCursorRefusesAnotherOwner(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := cursorOf(tc.from)
-			n := s.ran()
+			n := s.runs()
 			wantOpenRefused(t, s, s.get(withCursor("/api/items", c, "limit", "4"), tc.to), n)
 		})
 	}
@@ -905,21 +899,21 @@ func TestCursorRefusals(t *testing.T) {
 		"not UTF-8":        "/api/items?limit=3&cursor=%FF%FE",
 	} {
 		t.Run(name, func(t *testing.T) {
-			n := s.ran()
+			n := s.runs()
 			wantOpenRefused(t, s, s.get(target, sessionA), n)
 		})
 	}
 	t.Run("over 1,416 bytes, refused before the handler", func(t *testing.T) {
-		n := s.ran()
+		n := s.runs()
 		wantCursorInvalid(t, s.get(withCursor("/api/items", strings.Repeat("A", 1417), "limit", "3"), sessionA))
-		if s.ran() != n {
+		if s.runs() != n {
 			t.Error("the handler ran")
 		}
 		wantOpenRefused(t, s, s.get(withCursor("/api/items", strings.Repeat("A", 1416), "limit", "3"), sessionA), n)
 	})
 	t.Run("another sealer", func(t *testing.T) {
 		s.api = s.build(t, httpwire.WithSealer(sealed.New([32]byte{9})))
-		n := s.ran()
+		n := s.runs()
 		wantOpenRefused(t, s, s.get(withCursor("/api/items", good, "limit", "3"), sessionA), n)
 	})
 	t.Run("a key drawn at each start", func(t *testing.T) {
@@ -927,7 +921,7 @@ func TestCursorRefusals(t *testing.T) {
 		c := pageOf(t, s.get("/api/items?limit=3", sessionA)).NextCursor
 		wantPage(t, pageOf(t, s.get(withCursor("/api/items", c, "limit", "3"), sessionA)), span(4, 6), 3, 10)
 		s.api = s.build(t)
-		n := s.ran()
+		n := s.runs()
 		wantOpenRefused(t, s, s.get(withCursor("/api/items", c, "limit", "3"), sessionA), n)
 	})
 	t.Run("the same sealer after a restart, a changed limit", func(t *testing.T) {
@@ -943,7 +937,7 @@ func TestCursorRefusedPastADay(t *testing.T) {
 		time.Sleep(24*time.Hour - time.Second)
 		wantPage(t, pageOf(t, s.get(withCursor("/api/items", c, "limit", "3"), sessionA)), span(4, 6), 3, 10)
 		time.Sleep(time.Second)
-		n := s.ran()
+		n := s.runs()
 		wantOpenRefused(t, s, s.get(withCursor("/api/items", c, "limit", "3"), sessionA), n)
 	})
 }
@@ -1011,9 +1005,6 @@ func TestCursorSealBounds(t *testing.T) {
 	})
 }
 
-// OpenCursor answers the cursor the request sent: nil and forward on the
-// first page, the sealed position forward on a next_cursor and backward on
-// a prev_cursor. A nil and an empty bind are one bind.
 func TestOpenCursorAnswersTheSentCursor(t *testing.T) {
 	for name, binds := range map[string][2][]byte{
 		"sealed under nil, opened under empty": {nil, {}},
@@ -1024,17 +1015,17 @@ func TestOpenCursorAnswersTheSentCursor(t *testing.T) {
 			s := newPageStore(t, 20)
 			s.setBind(binds[0])
 			first := pageOf(t, s.get("/api/items?limit=5", sessionA))
-			if o := s.lastOpen(); o.pos != nil || o.back {
+			if o := s.opened(); o.pos != nil || o.back {
 				t.Errorf("the first page opened at %v backward %v, want nil forward", o.pos, o.back)
 			}
 			s.setBind(binds[1])
 			second := pageOf(t, s.get(withCursor("/api/items", first.NextCursor, "limit", "5"), sessionA))
 			wantPage(t, second, span(6, 10), 5, 20)
-			if o := s.lastOpen(); !slices.Equal(o.pos, position(5)) || o.back {
+			if o := s.opened(); !slices.Equal(o.pos, position(5)) || o.back {
 				t.Errorf("a next_cursor opened at %v backward %v, want key 5 forward", o.pos, o.back)
 			}
 			wantPage(t, pageOf(t, s.get(withCursor("/api/items", second.PrevCursor, "limit", "5"), sessionA)), span(1, 5), 0, 20)
-			if o := s.lastOpen(); !slices.Equal(o.pos, position(6)) || !o.back {
+			if o := s.opened(); !slices.Equal(o.pos, position(6)) || !o.back {
 				t.Errorf("a prev_cursor opened at %v backward %v, want key 6 backward", o.pos, o.back)
 			}
 		})
@@ -1054,7 +1045,7 @@ func TestOpenCursorRefusesAnotherBind(t *testing.T) {
 	for name, bind := range map[string][]byte{"another bind": []byte("generation 2"), "the nil bind": nil} {
 		t.Run(name, func(t *testing.T) {
 			s.setBind(bind)
-			n := s.ran()
+			n := s.runs()
 			wantOpenRefused(t, s, s.get(withCursor("/api/items", cursor, "limit", "3"), sessionA), n)
 		})
 	}
@@ -1099,9 +1090,6 @@ func TestOpenCursorAnswersAZeroBytePosition(t *testing.T) {
 	}
 }
 
-// OpenCursor answers an error, which the handler returns as internal_error,
-// for a second call in one request, on a row that is not a List row and
-// once the handler returned.
 func TestOpenCursorRefusesARepeatAndAnotherRow(t *testing.T) {
 	s := newPageStore(t, 10)
 	t.Run("a second call", func(t *testing.T) {
@@ -1200,10 +1188,6 @@ func TestOpenCursorRefusesARepeatAndAnotherRow(t *testing.T) {
 	})
 }
 
-// SealNext and SealPrev answer an error before OpenCursor and after an
-// OpenCursor that answered an error, which the handler returns as
-// internal_error: a cursor is sealed only under the bind its request
-// opened.
 func TestSealsNeedAnOpenedCursor(t *testing.T) {
 	s := newPageStore(t, 10)
 	good := pageOf(t, s.get("/api/items?limit=3", sessionA)).NextCursor
@@ -1235,11 +1219,6 @@ func TestSealsNeedAnOpenedCursor(t *testing.T) {
 	}
 }
 
-// A request that sent a cursor answers internal_error, with an ERROR line
-// naming the row and nothing of the page, when its handler answers a
-// success without an OpenCursor that opened that cursor: it never called
-// OpenCursor, or ignored its refusal. A handler error is answered as
-// returned, and a first page needs no open.
 func TestUnopenedSentCursorAnswersInternalError(t *testing.T) {
 	good := withCursor("/api/items", pageOf(t, newPageStore(t, 10).get("/api/items?limit=3", sessionA)).NextCursor, "limit", "3")
 	valid := httpwire.List[entry]{Items: []entry{{Key: 1}}, Total: 1}
@@ -1326,28 +1305,22 @@ func (a asOnly) As(target any) bool {
 	return ok
 }
 
-// reentrant calls OpenCursor on its saved Call before it unwraps to err.
 type reentrant struct {
-	c   listCall
-	err error
+	c      listCall
+	err    error
+	opened *error
 }
 
 func (reentrant) Error() string { return "reentrant" }
 
 func (r reentrant) Unwrap() error {
-	_, _, _ = r.c.OpenCursor(nil)
+	_, _, err := r.c.OpenCursor(nil)
+	if r.opened != nil {
+		*r.opened = err
+	}
 	return r.err
 }
 
-// The *Error OpenCursor refused with answers as the binder's own when it is
-// the first *Error errors.As finds in the handler's error (returned as it is,
-// wrapped, joined after a plain error, or handed over by an As method): 400
-// cursor_invalid with the message OpenCursor set, even when the handler
-// edited that *Error. Any other cursor_invalid a handler returns answers
-// internal_error: one it made, a copy, one after its open succeeded, another
-// request's refusal, or an error whose Is method claims the refusal. An
-// earlier *Error in a join is mapped as any handler error is, from the one
-// lookup the binder makes.
 func TestOpenCursorRefusalAnswersAsTheBinders(t *testing.T) {
 	s := newPageStore(t, 10)
 	refused := withCursor("/api/items", pageOf(t, s.get("/api/items?limit=3", sessionA)).NextCursor, "limit", "3")
@@ -1386,6 +1359,13 @@ func TestOpenCursorRefusalAnswersAsTheBinders(t *testing.T) {
 			}
 			return err
 		}, http.StatusBadRequest, "cursor_invalid"},
+		"recoded off the union": {refused, func(_ *testing.T, c listCall) error {
+			err := refuse(c)
+			if e, ok := errors.AsType[*httpwire.Error](err); ok {
+				e.Code = "job_running"
+			}
+			return err
+		}, http.StatusBadRequest, "cursor_invalid"},
 		"one the handler made": {refused, func(_ *testing.T, c listCall) error {
 			_ = refuse(c)
 			return &httpwire.Error{Code: "cursor_invalid", Message: "made"}
@@ -1418,7 +1398,7 @@ func TestOpenCursorRefusalAnswersAsTheBinders(t *testing.T) {
 			return asOnce{&httpwire.Error{Code: "not_found", Message: "no such list"}, new(false)}
 		}, http.StatusNotFound, "not_found"},
 		"an Unwrap that calls OpenCursor again": {refused, func(_ *testing.T, c listCall) error {
-			return reentrant{c, refuse(c)}
+			return reentrant{c, refuse(c), nil}
 		}, http.StatusBadRequest, "cursor_invalid"},
 		"joined after another *Error": {refused, func(_ *testing.T, c listCall) error {
 			return errors.Join(&httpwire.Error{Code: "not_found", Message: "no such list"}, refuse(c))
@@ -1438,9 +1418,19 @@ func TestOpenCursorRefusalAnswersAsTheBinders(t *testing.T) {
 	}
 }
 
-// A List row that declares a bodiless 204 among its Successes answers
-// internal_error to a request that sent a cursor its handler never opened,
-// and the 204 once the handler opened it.
+func TestAnOpenWhileTheErrorIsMappedIsRefused(t *testing.T) {
+	s := newPageStore(t, 10)
+	target := withCursor("/api/items", pageOf(t, s.get("/api/items?limit=3", sessionA)).NextCursor, "limit", "3")
+	var opened error
+	s.answer = func(c listCall) (httpwire.List[entry], error) {
+		return httpwire.List[entry]{}, reentrant{c, &httpwire.Error{Code: "not_found", Message: "no such list"}, &opened}
+	}
+	rec := s.get(target, sessionA)
+	if env := envelopeOf(t, rec); rec.Code != http.StatusNotFound || env.Code != "not_found" || opened == nil {
+		t.Errorf("answered %d %q, the late open answering %v; want 404 not_found and the open refused", rec.Code, env.Code, opened)
+	}
+}
+
 func TestUnopenedSentCursorAnswersInternalErrorOnABodilessSuccess(t *testing.T) {
 	cursor := pageOf(t, newPageStore(t, 10).get("/api/items?limit=3", sessionA)).NextCursor
 	tb := pageTable(t)
@@ -1475,8 +1465,6 @@ func TestUnopenedSentCursorAnswersInternalErrorOnABodilessSuccess(t *testing.T) 
 	}
 }
 
-// A HEAD request opens a cursor its GET read: both are served under one
-// registered route.
 func TestHeadOpensAGetCursor(t *testing.T) {
 	s := newPageStore(t, 10)
 	c := pageOf(t, s.get("/api/items?limit=3", sessionA)).NextCursor
@@ -1485,7 +1473,7 @@ func TestHeadOpensAGetCursor(t *testing.T) {
 	if rec := answer(s.api, r); rec.Code != http.StatusOK {
 		t.Fatalf("HEAD answered %d %q, want 200", rec.Code, rec.Body)
 	}
-	if o := s.lastOpen(); o.err != nil || !slices.Equal(o.pos, position(3)) {
+	if o := s.opened(); o.err != nil || !slices.Equal(o.pos, position(3)) {
 		t.Errorf("HEAD opened %v, %v, want key 3", o.pos, o.err)
 	}
 }
@@ -1504,7 +1492,7 @@ func TestCursorRefusesAnotherRoute(t *testing.T) {
 	}
 	r := gatedRequest(http.MethodGet, withCursor("/v2/items", c, "limit", "3"), nil)
 	r.Header.Set("Principal", sessionA)
-	n := s.ran()
+	n := s.runs()
 	wantOpenRefused(t, s, answer(other, r), n)
 }
 
@@ -1514,14 +1502,14 @@ func TestPublicListPagesWithoutAnOwner(t *testing.T) {
 	for _, p := range []string{"", otherAcc, keyOne} {
 		t.Run("page two as "+cmpOr(p, "anonymous"), func(t *testing.T) {
 			wantPage(t, pageOf(t, s.get(withCursor("/api/items/public", c, "limit", "3"), p)), span(4, 6), 3, 10)
-			if got := s.lastOpen(); got.pos == nil {
+			if got := s.opened(); got.pos == nil {
 				t.Error("the handler opened no position")
 			}
 		})
 	}
 	t.Run("an authenticated row's cursor", func(t *testing.T) {
 		auth := pageOf(t, s.get("/api/items?limit=3", sessionA)).NextCursor
-		n := s.ran()
+		n := s.runs()
 		wantOpenRefused(t, s, s.get(withCursor("/api/items/public", auth, "limit", "3"), sessionA), n)
 	})
 }
@@ -1670,9 +1658,9 @@ func TestAKeylessSealerAnswersSealingKeyUnavailable(t *testing.T) {
 				"a Public first page": "/api/items/public?limit=3",
 			} {
 				t.Run(name, func(t *testing.T) {
-					n := s.ran()
+					n := s.runs()
 					wantKeyless(t, s.get(path, sessionA))
-					if s.ran() != n {
+					if s.runs() != n {
 						t.Error("the handler ran")
 					}
 				})

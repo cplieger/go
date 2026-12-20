@@ -454,6 +454,7 @@ const msgLateRefusal = "httpwire: a handler wrote a refusal into an answer it is
 // judges a refusal written through a wrapper, and "Refusals the guard did
 // not decide" which the RefusalAuditor is handed.
 func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
+	e, _, _ = markFor(w, r).resolve(e)
 	var refused errcode.Code
 	if e != nil {
 		refused = e.Code
@@ -464,6 +465,7 @@ func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 // writeError is WriteError for a refusal with code refused (failBefore).
 func (c *Catalog) writeError(w http.ResponseWriter, r *http.Request, e *Error, refused errcode.Code) {
 	m := markFor(w, r)
+	e, issued, decided := m.resolve(e)
 	// The row's request holds the id; the caller's r, which may carry the
 	// Guard's admitted values, keeps the log lines.
 	row, ep := m.route()
@@ -476,7 +478,7 @@ func (c *Catalog) writeError(w http.ResponseWriter, r *http.Request, e *Error, r
 		logError(r, "httpwire: a 401 was written after admission, which only the guard's Admit answers, so it is refused", "code", env.Code)
 		env, status = c.envelope(r, nil, &Error{Code: CodeInternalError})
 	}
-	if m.mayHaveRun(c, e, env.Code) {
+	if m.mayHaveRun(c, env.Code, issued && env.Code == e.Code) {
 		logError(r, "httpwire: a handler answered a code its row answers only before the handler", "code", env.Code)
 		env, status = c.envelope(r, nil, &Error{Code: CodeInternalError})
 	}
@@ -490,7 +492,7 @@ func (c *Catalog) writeError(w http.ResponseWriter, r *http.Request, e *Error, r
 		env, status = c.envelope(r, nil, f)
 		env.RequestID = id
 	}
-	m.mark(h, markedRefusal{owed: m.owed(r, status, env.Code, e), code: env.Code, status: status})
+	m.mark(h, markedRefusal{owed: m.owed(r, status, env.Code, e, decided), code: env.Code, status: status})
 	// Inside an API its writer names the refusal it sends, read from this
 	// mark, on the access line (send); outside one it is named here.
 	if m == nil {

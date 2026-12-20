@@ -50,12 +50,7 @@ func checkListenerAnswer(t *testing.T, c *httpwire.Catalog, rec *httptest.Respon
 	}
 }
 
-// Every refusal of a path the API claims that a writer in front of it
-// writes through api.Responder() carries the API's Wire-Version, as its
-// rows' answers do, and every code
-// those writers answer before routing is in every row's union, so a
-// generated client's switch over a row's codes reads it as the code.
-func TestTheListenerWritersAnswerWithTheAPIsWireVersion(t *testing.T) {
+func TestTheListenerWritersCarryTheWireVersionAndEveryUnionHoldsPreRouteCodes(t *testing.T) {
 	api := newCase(t).mustBuild(t)
 	c := api.Table().Catalog
 	version := versionOf(t, api, "/api")

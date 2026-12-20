@@ -24,8 +24,7 @@ type Call[P, Q, B, H any] struct {
 	// handler answers stale_version unless it equals the store's current
 	// tag byte for byte. Empty on any other row.
 	IfMatch string
-	// Limit is a List row's page size; OpenCursor answers where the page
-	// starts.
+	// Limit is the most items a List row's page holds.
 	Limit int
 }
 
@@ -204,7 +203,11 @@ func stubBinding(ep *Endpoint) Binding {
 // BindProducer binds a Raw or Redirect row to a producer that writes its
 // answer and returns the error it failed with: before anything of the
 // answer went out the row answers internal_error, after it the connection
-// aborts, so a client never reads a failed producer's answer as whole.
+// aborts, so a client never reads a failed producer's answer as whole. A
+// body read past the row's upload cap takes priority over the producer's
+// error, answered upload_over_cap the same way: before anything went out,
+// else an abort. An answer the binder already wrote in the producer's place
+// stands.
 func BindProducer(name string, p func(w http.ResponseWriter, r *http.Request) error) Binding {
 	return Binding{name: name, kind: bindRaw, produce: p, nilHandler: p == nil}
 }
