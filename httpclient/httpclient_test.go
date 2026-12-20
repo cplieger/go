@@ -1084,28 +1084,26 @@ func TestDoRateLimitOnly_retry_debug_log_reports_one_indexed_attempt(t *testing.
 // TestDoRateLimitOnly_zero_max_wait_still_honors_hint pins that the maxWait
 // clamp keeps hint capping intact: with maxWait=0 (clamped to RetryAfterCap) a
 // 5ms RetryAfter hint is honored as min(hint, cap) = 5ms. Without the clamp
-// the same call computed min(5ms, 0) = 0 and logged delay=0s. Swaps
-// slog.Default, so it must not run in parallel.
+// the same call computed min(5ms, 0) = 0 and waited 0s.
 func TestDoRateLimitOnly_zero_max_wait_still_honors_hint(t *testing.T) {
-	var buf bytes.Buffer
-	swapDefaultLogger(t, bufLogger(&buf))
-
+	t.Parallel()
+	var waits []time.Duration
 	calls := 0
-	err := doRateLimited(t.Context(), 2, 0, func(_ context.Context) error {
+	_, err := Do(t.Context(), func(context.Context) (struct{}, error) {
 		calls++
 		if calls == 1 {
-			return NewStatusError(http.StatusTooManyRequests, 5*time.Millisecond)
+			return struct{}{}, NewStatusError(http.StatusTooManyRequests, 5*time.Millisecond)
 		}
-		return nil
-	})
+		return struct{}{}, nil
+	}, WithRateLimitOnly(0), WithMaxAttempts(2), WithObserver(Observer{Attempt: func(a Attempt) { waits = append(waits, a.Wait) }}))
 	if err != nil {
 		t.Fatalf("Do(rate-limit-only) = %v, want nil", err)
 	}
 	if calls != 2 {
 		t.Fatalf("fn calls = %d, want 2", calls)
 	}
-	if !strings.Contains(buf.String(), "delay=5ms") {
-		t.Errorf("retry debug log = %q, want delay=5ms (hint honored under the clamped cap)", buf.String())
+	if len(waits) != 2 || waits[0] != 5*time.Millisecond {
+		t.Errorf("attempt waits = %v, want 5ms first (hint honored under the clamped cap)", waits)
 	}
 }
 

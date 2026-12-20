@@ -2,6 +2,12 @@
 
 This page lists, newest first, each change of httpclient that asks you to edit your code, and the edits. To find the steps between your pin and the new one, run `git diff httpclient/<your version>..httpclient/<new version> -- httpclient/docs/migrating.md` in a clone of cplieger/go, such as `git diff httpclient/v2.0.0-dev.12..httpclient/v2.0.0-dev.14 -- httpclient/docs/migrating.md`, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## A wrapped timeout reads CauseTimeout, and log lines name a failure by its class
+
+1. `CauseOf` reads a timeout anywhere in the error's chain. A timeout that a `RoundTripper` of yours wraps with `%w`, under net/http's `*url.Error`, now reads `CauseTimeout` where it read `CauseUnknown`, so `IsTransient` accepts it and the retry doors retry it. An error marked with `AttemptTimeout` reads `CauseTimeout` where no earlier cause matches it, and its `Timeout()` reports true. Code that passed an error through `LogSafeError` before `CauseOf` or `IsTransient` to reach such a timeout can drop that step.
+2. `Do`'s and `GetBytes`'s lines about a failed attempt carry `cause`, the `CauseOf` name, and `status`, the HTTP status or 0, where they carried `error`. `Do`'s retry line no longer carries `delay`. An alert, a query or a test that read `error` or `delay` reads `cause` and `status` instead. The error still reaches your code, and an observer's `Attempt` still carries it with its `Wait`.
+3. The bodies `GetBytes` drains report `failed to drain response body` on its `WithLogger`, where they used `slog.Default()`.
+
 ## A CONNECT 5xx that a retry cannot change is refused
 
 1. A proxy's `CONNECT` answer of 501, 505, 506, 508, 510 or 511 is now `proxy_refused`, and `IsTransient` returns false for it, where it was `proxy_unavailable` and `IsTransient` returned true. These are the 5xx codes `IsRetryableStatus` refuses: their answer repeats, so a retry cannot change it. Every other 5xx stays `proxy_unavailable`, and `IsTransient` returns true for it. ssrf's `ProxyRefused` already answers the same six, so the two libraries agree. Code that branches on `ProxyUnavailable` handles these six in its `ProxyRefused` branch.

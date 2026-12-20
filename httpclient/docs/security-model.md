@@ -153,13 +153,13 @@ A classified error keeps the identity of the cause it renders over, and keeps it
 
 The errors the transport builds itself render fixed text: `max elapsed time exceeded`, `httpclient: rewind request body`, `httpclient: prepare retry` and `httpclient: check retry`. None names the `MaxElapsedTime` you configured. None renders its cause, so a URL or a file path in the error your `GetBody` or `PrepareRetry` returned, or in the last attempt's error, never reaches the message. Each wraps that cause unchanged, so `errors.Is` and `errors.As` reach it, a `*url.Error` with its URL included. Reduce the error with `LogSafeError` before you log its chain.
 
-`Do` and `GetBytes` write their own fixed messages too. A `WithLabel` value goes to each line as its `operation` attribute, never into the message, so do not put a secret in a label.
+`Do` and `GetBytes` write their own fixed messages too. A `WithLabel` value goes to each line as its `operation` attribute, never into the message, so do not put a secret in a label. A failed attempt is named by its `cause` and `status` alone, never by the error's text, the `Retry-After` wait or anything else the far end sent.
 
 ### Why drain errors are not logged
 
 The URL reduction strips an envelope httpclient added, so it cannot clean text the far end wrote. net/http reports a malformed chunked trailer as `malformed MIME header: missing colon: "<remote bytes>"`. For a URL that carries its credential in the path, such as a webhook token, a server that echoes the request URI puts the credential in those bytes.
 
-`Drain` and `DrainClose` log on `slog.Default()`, which no option can reroute, so they drop the read error instead of logging it. Nothing you can act on is lost, because a drain runs only where the body is already being thrown away and the outcome is reported by the code that threw it away.
+`Drain` and `DrainClose` log on `slog.Default()`, which no option can reroute (only the bodies `GetBytes` drains log on its `WithLogger`), so they drop the read error instead of logging it. Nothing you can act on is lost, because a drain runs only where the body is already being thrown away and the outcome is reported by the code that threw it away.
 
 ## Redacting a secret you hold
 

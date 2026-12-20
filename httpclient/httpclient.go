@@ -245,8 +245,9 @@ func (*transientError) IsTransient() bool { return true }
 // MarkTransient wraps err so [IsTransient] reports true, overriding a
 // non-transient verdict already on it, for a failure your operation knows
 // self-heals where the status rule cannot see it (a server fault inside a 200
-// envelope). [Permanent], a *[StatusError] for 401, 403 or 429 and a caller
-// context error still win; for a per-attempt deadline use [AttemptTimeout].
+// envelope). [Permanent], a *[StatusError] for 401, 403 or 429, a caller
+// context error and a proxy's CONNECT refusal still win; for a per-attempt
+// deadline use [AttemptTimeout].
 // Returns nil for nil input.
 func MarkTransient(err error) error {
 	if err == nil {
@@ -269,52 +270,23 @@ type attemptTimeoutError struct{ Err error }
 
 func (e *attemptTimeoutError) Error() string { return "attempt timeout: " + e.Err.Error() }
 func (e *attemptTimeoutError) Unwrap() error { return e.Err }
-func (e *attemptTimeoutError) Timeout() bool { return isTimeout(e.Err) }
+
+// Timeout reports true: the mark declares that the attempt's bound expired,
+// whatever the error under it says.
+func (*attemptTimeoutError) Timeout() bool { return true }
 
 // IsTransient implements Transient: a bound that governed a single attempt
 // expired, which is a retryable failure by construction.
 func (*attemptTimeoutError) IsTransient() bool { return true }
 
 // AttemptTimeout wraps err to declare that the timeout it reports bounded ONE
-// ATTEMPT rather than the caller's total budget, making it retryable:
-// [IsTransient] reports true for it (checked ahead of the context-error
-// rejection), and the retry doors retry it. Returns nil for nil input. It is
+// attempt rather than the caller's total budget, so the retry doors retry it:
+// [IsTransient] reports true for it after [Permanent] and a *[StatusError] for
+// 401, 403 or 429 and ahead of the caller-context rejection, and [CauseOf]
+// reads CauseTimeout where no earlier cause names it. Mark only a bound you
+// installed over one attempt; [WithAttemptTimeout] does it for you, and
+// docs/timeouts.md says when to reach for it. Returns nil for nil input. It is
 // the mirror of [Permanent], which forces the opposite verdict.
-//
-// It exists because a context deadline alone cannot express the difference. A
-// caller's expired deadline means "the budget is gone, stop"; the expiry of a
-// per-attempt bound means "this attempt failed, try another" — opposite
-// instructions from the same [context.DeadlineExceeded]. Only the code that
-// installed the bound knows which one it is, so httpclient cannot infer it and
-// defaults to the safe reading (terminal). This mark is how the installer says
-// otherwise, and the wrapper deliberately keeps the deadline visible to
-// errors.Is instead of hiding it, which was the only way to opt in before.
-//
-// Reach for it when the per-attempt bound is NOT the retry door's own and
-// httpclient cannot see whose bound it was:
-//
-//   - a [context.WithTimeout] a caller derives itself inside a [Do] callback.
-//     Its expiry carries the deadline sentinel, indistinguishable from the
-//     caller's own. [WithAttemptTimeout] does this for you, mark included;
-//     hand-roll it only when the bound must cover something other than one
-//     whole attempt.
-//   - a net-level bound such as a [net.Dialer] Timeout. The net package maps
-//     every expired context onto one shared "i/o timeout" value, so a
-//     *net.OpError or *net.DNSError reporting a deadline cannot say whose it
-//     was and stays terminal (see IsTransient).
-//
-// An [http.Client.Timeout] and a [net/http.Transport] ResponseHeaderTimeout do
-// NOT need the mark: net/http reports those through its own timeout error,
-// which never carries the sentinel, so [IsTransient] already reads them as
-// per-attempt and retries them — including under the [RetryRoundTripper]'s
-// default policy. Use [Permanent] (or a [TransportConfig].CheckRetry) if you
-// want one of them to stop the loop instead.
-//
-// The caller owns the judgment: mark ONLY a bound you installed over a single
-// attempt. Marking a deadline that came from your own caller makes an
-// exhausted budget look retryable, which is the failure mode the default
-// classification prevents. [WithAttemptTimeout] avoids the judgment entirely by
-// deciding from the two contexts it owns.
 func AttemptTimeout(err error) error {
 	if err == nil {
 		return nil
@@ -510,9 +482,9 @@ func ParseRetryAfterResponse(resp *http.Response) time.Duration {
 
 // --- Status checking ---
 
-// CheckStatus returns nil for a 2xx and otherwise a *[StatusError] carrying no
-// URL, so its text carries no URL into a log. A 3xx reaches it only from
-// a client that does not follow redirects (see [RefuseAllRedirects]) and is
+// CheckStatus returns nil for a 2xx and a *[StatusError] carrying no URL for
+// every other status, so its text carries no URL into a log. A 3xx, such as a
+// 304 or a redirect the client did not follow (see [RefuseAllRedirects]), is
 // reported as a failure, not a completed request.
 func CheckStatus(resp *http.Response) error {
 	if succeeded(resp.StatusCode) {
@@ -611,15 +583,14 @@ func ContextWithDefaultTimeout(ctx context.Context, def time.Duration) (context.
 
 // --- Transient classification ---
 
-// IsTransient reports whether err is worth another attempt: a [Transient]
-// that says so, an [AttemptTimeout] mark, a proxy's 5xx CONNECT answer, a
-// SOCKS5 proxy's reply 01 or 03 to 06, or an error whose [CauseOf] is DNS,
-// refused, reset or timeout. A [Permanent] mark, a *[StatusError] for 401, 403
-// or 429, any other CONNECT answer, a refused SOCKS5 login or target and the
-// caller's own expired or canceled context are never transient. The caller's
-// deadline is the sentinel itself in the chain, so an [http.Client.Timeout] or
-// a ResponseHeaderTimeout, which only match it, are per-attempt bounds and
-// retried (see isCallerContextError).
+// IsTransient reports whether err is worth another attempt. The first rule
+// that applies decides: a [Permanent] mark, then a *[StatusError] for 401, 403
+// or 429, never; an [AttemptTimeout] mark, always; the caller's own expired or
+// canceled context, never; a proxy failure, always for [ProxyUnavailable] and
+// never for [ProxyAuthRequired] or [ProxyRefused]; a [Transient], its own
+// verdict; else true when [CauseOf] is DNS, refused, reset or timeout. The
+// caller's deadline is the sentinel itself in the chain, so an
+// [http.Client.Timeout] or a ResponseHeaderTimeout is retried.
 func IsTransient(err error) bool {
 	if err == nil {
 		return false
@@ -720,7 +691,7 @@ func isCallerContextError(err error) bool {
 	if !errors.Is(err, context.DeadlineExceeded) {
 		return false
 	}
-	if unwrapsTo(err, context.DeadlineExceeded) {
+	if inTree(err, func(e error) bool { return e == context.DeadlineExceeded }) { //nolint:errorlint // identity is the whole point: errors.Is would consult Is methods.
 		return true
 	}
 	var opErr *net.OpError
@@ -728,24 +699,26 @@ func isCallerContextError(err error) bool {
 	return errors.As(err, &opErr) || errors.As(err, &dnsErr)
 }
 
-// unwrapsTo reports whether target appears in err's unwrap tree BY IDENTITY,
-// consulting no Is method. It is the "is this actually that value" test
-// [errors.Is] cannot express once any error in the chain answers Is for a
-// value it does not hold (see isCallerContextError).
-func unwrapsTo(err, target error) bool {
+// inTree reports whether match holds for err or any error in its tree,
+// consulting no Is or As method: the "is this actually there" walk [errors.Is]
+// and [errors.As] cannot express once an error in the chain answers for a value
+// it does not hold (see isCallerContextError). It follows Unwrap() error and
+// Unwrap() []error, and the boxed cause of a *diagError and a
+// *[ProxyConnectError], which keep it out of the printable chain.
+func inTree(err error, match func(error) bool) bool {
 	for err != nil {
-		if err == target { //nolint:errorlint // identity is the whole point: errors.Is would consult Is methods.
+		if match(err) {
 			return true
 		}
 		switch x := err.(type) {
 		case *diagError:
-			// A class of this package's own keeps its cause out of the
-			// printable chain, so the identity walk reads the box.
+			err = unbox(x.cause)
+		case *ProxyConnectError:
 			err = unbox(x.cause)
 		case interface{ Unwrap() error }:
 			err = x.Unwrap()
 		case interface{ Unwrap() []error }:
-			return slices.ContainsFunc(x.Unwrap(), func(e error) bool { return unwrapsTo(e, target) })
+			return slices.ContainsFunc(x.Unwrap(), func(e error) bool { return inTree(e, match) })
 		default:
 			return false
 		}
@@ -755,75 +728,27 @@ func unwrapsTo(err, target error) bool {
 
 // --- Body helpers ---
 
-// Drain reads and discards up to 64 KB of a response body to enable
-// HTTP connection reuse. A failed drain forfeits only that reuse, and is
-// reported as a bare Debug line on slog.Default(). The read error itself is
-// deliberately NOT logged.
-//
-// Go 1.27 made HTTP/1 Response.Body drain itself on Close, which raises the
-// question of whether this still earns its place. It does, on two measured
-// grounds. The stdlib drain is HTTP/1 only — net/http/internal/http2 has no
-// equivalent — so on an HTTP/2 response, which every transport this package
-// builds negotiates (baseTransport sets ForceAttemptHTTP2), this is the only
-// drain there is. And Drain takes an io.ReadCloser, not an *http.Response,
-// so it also covers a body the stdlib never wraps. Where both apply they
-// compose rather than collide: this drain runs first and, for a body inside the
-// 64 KB budget, reaches EOF, which short-circuits the stdlib's drain entirely.
-//
-// The two limits differ deliberately and do not need reconciling. 64 KB is how
-// much effort this function spends; net/http's own budget is 256 KiB with a
-// 50 ms deadline, and it applies only when unread content remains AND
-// resp.ContentLength <= 256 KiB. That gate is why an over-limit body refused by
-// [ReadLimitedBody] reads nothing extra: a response declaring more than 256 KiB
-// is excluded outright. Measured on go1.27.0 against go1.26.7, a declared 10 MB
-// body read to a 1 MB cap pulls an identical 1,114,112 bytes on both. A CHUNKED
-// over-limit body has ContentLength == -1, which passes the gate, so its worst
-// case is the cap plus at most 256 KiB more. Either way the caller pays no
-// latency for it: the drain runs on net/http's read-loop goroutine, and
-// Close() measured 24-44 microseconds against a deliberately stalled chunked
-// body that provably passes the gate.
-//
-// That omission is a CWE-532 fix, not an oversight. A body-read error's text is
-// written by the FAR END: net/http renders a malformed chunked trailer as
-//
-//	malformed MIME header: missing colon: "<remote bytes>"
-//
-// and for a consumer whose request URL carries its credential in the PATH (a
-// webhook token is the canonical shape) an edge that echoes the request URI
-// puts that credential in those bytes. Logging it needs only the consumer to be
-// running at Debug — the level an operator raises precisely while diagnosing
-// failing deliveries. Three properties make the site uncloseable from anywhere
-// else, which is why the value is dropped HERE rather than by the caller:
-//
-//   - Nobody can route it. Drain takes no logger (it is called from defer at
-//     consumer call sites and from four sites inside this package, one of them
-//     a RoundTripper that has no logger at all), and the retry doors'
-//     [WithLogger] governs their own loop lines, not slog.Default().
-//   - [LogSafeError] does not reduce it. That boundary is TYPE-based: it strips
-//     the *url.Error envelope this package's own machinery adds. A body-read
-//     error is not a *url.Error — a malformed trailer surfaces as
-//     textproto.ProtocolError, whose entire value IS the message — so the
-//     reduction returns it byte-identically.
-//   - Redaction needs a secret to redact, and Drain is handed none.
-//
-// No diagnosis a caller can act on is lost. Drain runs only where the body is
-// being thrown away, so the response's own outcome is already reported by the
-// path that discarded it (CheckStatus's error, the retry lines,
-// ReadLimitedBody's error); a drain error is never the only signal of a
-// failure, and no caller can repair a drain. This is the same call the package
-// makes in urlErrorCause, which substitutes a contentless stand-in rather than
-// log the one field it holds.
-func Drain(body io.ReadCloser) {
+// Drain reads and discards up to 64 KB of a response body so its connection
+// can be reused, on HTTP/2 too, where net/http does not drain on Close. A
+// failed drain forfeits only that reuse: it logs one bare Debug line on
+// slog.Default(), or on [GetBytes]'s [WithLogger] for the bodies it drains,
+// and never the read error, whose text the far end writes
+// (docs/security-model.md, "Why drain errors are not logged").
+func Drain(body io.ReadCloser) { drain(body, slog.Default()) }
+
+func drain(body io.ReadCloser, log *slog.Logger) {
 	if _, err := io.CopyN(io.Discard, body, drainLimit); err != nil && !errors.Is(err, io.EOF) {
-		slog.Debug("failed to drain response body")
+		log.Debug("failed to drain response body")
 	}
 }
 
 // DrainClose reads remaining bytes (up to drainLimit) from rc before closing it.
 // It inherits [Drain]'s logging contract: a failed drain logs a bare Debug line
 // carrying no remote-authored text.
-func DrainClose(rc io.ReadCloser) {
-	Drain(rc)
+func DrainClose(rc io.ReadCloser) { drainClose(rc, slog.Default()) }
+
+func drainClose(rc io.ReadCloser, log *slog.Logger) {
+	drain(rc, log)
 	rc.Close()
 }
 
@@ -1578,13 +1503,13 @@ func RedactSecretString(s string, secret Secret) string {
 }
 
 // LogSafeError is RedactTransportError(err, "", ""), which httpclient applies
-// before it logs: each *url.Error, which renders the raw request URL, becomes
-// its cause. It keeps [Permanent], [MarkTransient], [AttemptTimeout], the retry
-// steps, [ErrMaxElapsed] and each join branch (rejoined with errors.Join), and
-// drops any other wrapper above a *url.Error: reduce before you wrap. An error
-// quoting the remote end becomes a fixed class that still unwraps to it, a
-// failed proxy tunnel its *[ProxyConnectError], and any other error, nil too,
-// stays as is; a chain over eight *url.Error deep becomes "request failed".
+// to the errors [GetBytes] returns and every observer receives: each *url.Error
+// becomes its cause, any other wrapper above one is dropped (reduce before you
+// wrap) except [Permanent], [MarkTransient], [AttemptTimeout], the retry steps,
+// [ErrMaxElapsed] and join branches (rejoined), and text quoting the remote end
+// becomes a fixed class that errors.Is, errors.As and [CauseOf] see through,
+// with no Unwrap. A failed tunnel becomes its *[ProxyConnectError], a chain
+// over eight *url.Error deep "request failed"; any other error stays as is.
 func LogSafeError(err error) error {
 	if err == nil {
 		return nil
@@ -1682,7 +1607,7 @@ func rewrap(inner error, mark func(error) error) error {
 var errRequestFailed = errors.New("request failed")
 
 // urlErrorCause returns the cause a *url.Error reduces to: urlErr.Err through
-// nameHangUp. A nil *url.Error or a nil Err reduces to errRequestFailed,
+// nameHangUp, then classified as foreign text. A nil *url.Error or a nil Err reduces to errRequestFailed,
 // because nil would report the failure as a success and the *url.Error itself
 // renders the raw URL (CWE-532).
 func urlErrorCause(urlErr *url.Error) error {

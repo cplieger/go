@@ -2,6 +2,8 @@ package httpclient_test
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -69,6 +71,100 @@ func TestGetBytes_doesNotLeakSecretInLogsOrError(t *testing.T) {
 	if !strings.Contains(logged, "retries exhausted") {
 		t.Errorf("expected retry diagnostics in logs, got:\n%s", logged)
 	}
+}
+
+// jsonLines decodes each JSON log record in buf.
+func jsonLines(t *testing.T, buf *bytes.Buffer) []map[string]any {
+	t.Helper()
+	var out []map[string]any
+	for line := range strings.Lines(buf.String()) {
+		rec := map[string]any{}
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("log line %q: %v", line, err)
+		}
+		out = append(out, rec)
+	}
+	return out
+}
+
+// checkFailureLine asserts that rec is the line msg with exactly the
+// attributes keys beside time, level and msg, and the cause and status given.
+func checkFailureLine(t *testing.T, rec map[string]any, msg string, keys []string, cause string, status float64) {
+	t.Helper()
+	if rec["msg"] != msg {
+		t.Errorf("msg = %v, want %q", rec["msg"], msg)
+	}
+	want := append([]string{"time", "level", "msg"}, keys...)
+	if len(rec) != len(want) {
+		t.Errorf("%q has attributes %v, want exactly %v", msg, rec, want)
+	}
+	for _, k := range want {
+		if _, ok := rec[k]; !ok {
+			t.Errorf("%q has no %q: %v", msg, k, rec)
+		}
+	}
+	if rec["cause"] != cause || rec["status"] != status {
+		t.Errorf("%q cause, status = %v, %v, want %s, %v", msg, rec["cause"], rec["status"], cause, status)
+	}
+}
+
+// Do's lines name a failed attempt by its cause and status, never by the
+// error's text or the wait a peer's Retry-After asked for.
+func TestDoLogsTheFailureClassNotItsText(t *testing.T) {
+	t.Parallel()
+	const canary = "tok3n-abc123"
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	calls := 0
+	_, err := httpclient.Do(t.Context(), func(context.Context) (struct{}, error) {
+		calls++
+		if calls == 1 {
+			return struct{}{}, shortHint{httpclient.NewStatusError(http.StatusServiceUnavailable, 0)}
+		}
+		return struct{}{}, httpclient.MarkTransient(fmt.Errorf("upstream said %s: %w", canary, errTimeout{}))
+	}, httpclient.WithMaxAttempts(2), httpclient.WithBaseDelay(time.Microsecond), httpclient.WithLogger(logger))
+	if err == nil {
+		t.Fatal("Do = nil, want the last attempt's error")
+	}
+	if strings.Contains(buf.String(), canary) {
+		t.Errorf("Do's lines render the error's text:\n%s", buf.String())
+	}
+	recs := jsonLines(t, &buf)
+	if len(recs) != 2 {
+		t.Fatalf("Do logged %d lines, want 2:\n%s", len(recs), buf.String())
+	}
+	checkFailureLine(t, recs[0], "httpclient: request failed, retrying", []string{"attempt", "max", "cause", "status"}, "unknown", 503)
+	checkFailureLine(t, recs[1], "httpclient: retries exhausted", []string{"attempts", "cause", "status"}, "timeout", 0)
+}
+
+// shortHint wraps a status error and asks for a wait through RetryAfterHint,
+// as a peer's Retry-After would.
+type shortHint struct{ err error }
+
+func (e shortHint) Error() string               { return e.err.Error() }
+func (e shortHint) Unwrap() error               { return e.err }
+func (shortHint) RetryAfterHint() time.Duration { return time.Millisecond }
+
+// GetBytes's lines name a failed attempt by its cause and status beside the
+// URL's origin.
+func TestGetBytesLogsTheFailureClass(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	if _, err := httpclient.GetBytes(t.Context(), srv.Client(), srv.URL, httpclient.WithMaxAttempts(2),
+		httpclient.WithBaseDelay(time.Microsecond), httpclient.WithLogger(logger)); err == nil {
+		t.Fatal("GetBytes = nil error, want the exhausted 503")
+	}
+	recs := jsonLines(t, &buf)
+	if len(recs) != 2 {
+		t.Fatalf("GetBytes logged %d lines, want 2:\n%s", len(recs), buf.String())
+	}
+	checkFailureLine(t, recs[0], "http request failed, will retry", []string{"url", "attempt", "max", "cause", "status"}, "unknown", 503)
+	checkFailureLine(t, recs[1], "http retries exhausted", []string{"url", "attempts", "elapsed", "cause", "status"}, "unknown", 503)
 }
 
 // normalizeForTest reproduces the one behavior the ordering contract needs from
