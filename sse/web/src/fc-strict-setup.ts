@@ -8,7 +8,7 @@
 // endOnFailure false: a failure is shrunk, as far as its arbitraries'
 // shrinkers reach, before it is reported.
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 
 fc.configureGlobal({
   numRuns: 1000,

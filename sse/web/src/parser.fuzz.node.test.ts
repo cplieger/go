@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createParser as createOracle } from "eventsource-parser";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { createParser, type ParsedEvent } from "./parser.js";
 import { MAX_FRAME_BYTES } from "./timing.js";
