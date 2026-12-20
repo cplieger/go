@@ -68,6 +68,9 @@ func (r ProxyConnectReason) String() string {
 type ProxyConnectError struct {
 	cause  *valueBox[error]
 	reason ProxyConnectReason
+	// fromOp marks one this package built from a tunnel operation's record:
+	// a read replays that operation's place in its stead.
+	fromOp bool
 }
 
 // Error renders the reason alone.

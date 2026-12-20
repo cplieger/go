@@ -308,8 +308,9 @@ func (rt *RetryRoundTripper) buildAttemptRequest(ctx context.Context, req *http.
 // reduced cause, so an observed error still says which step failed rather
 // than reading as the upstream's.
 type stageError struct {
-	err   *valueBox[error]
-	stage string
+	err     *valueBox[error]
+	stage   string
+	rebuilt bool // LogSafeError rebuilt it over a reduced cause
 }
 
 func newStageError(stage string, cause error) *stageError {
@@ -320,6 +321,8 @@ func (e *stageError) Error() string { return "httpclient: " + e.stage }
 
 func (e *stageError) Unwrap() error { return unbox(e.err) }
 
+func (e *stageError) markCause() (rebuilt bool, cause error) { return e.rebuilt, e.Unwrap() }
+
 func (e *stageError) Timeout() bool { return isTimeout(e.Unwrap()) }
 
 // elapsedError is the MaxElapsedTime stop that follows a failed attempt. It
@@ -327,7 +330,8 @@ func (e *stageError) Timeout() bool { return isTimeout(e.Unwrap()) }
 // caller's own configuration, and matches both ErrMaxElapsed and the last
 // attempt's error unchanged; LogSafeError keeps it around the reduced cause.
 type elapsedError struct {
-	err *valueBox[error]
+	err     *valueBox[error]
+	rebuilt bool // LogSafeError rebuilt it over a reduced cause
 }
 
 func newElapsedError(cause error) *elapsedError {
@@ -337,6 +341,8 @@ func newElapsedError(cause error) *elapsedError {
 func (*elapsedError) Error() string { return ErrMaxElapsed.Error() }
 
 func (e *elapsedError) cause() error { return unbox(e.err) }
+
+func (e *elapsedError) markCause() (rebuilt bool, cause error) { return e.rebuilt, e.cause() }
 
 func (e *elapsedError) Unwrap() []error { return []error{ErrMaxElapsed, e.cause()} }
 
