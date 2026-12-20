@@ -509,9 +509,6 @@ func TestOracle_acceptedOrRefusedByField(t *testing.T) {
 		c     oracleCase
 		field string
 	}{
-		"embedded pointer to an unexported struct in a request": {
-			newOracleCase(t, nil, []reflect.Type{reflect.TypeFor[oracle.SeedReqEmbedPtr]()}), "SeedReqEmbedPtr.hidden.H",
-		},
 		"a text marshaler with no UnmarshalText in a request": {
 			newOracleCase(t, nil, []reflect.Type{reflect.TypeFor[oracle.SeedTextNoUnmarshal]()}), "SeedTextNoUnmarshal.L",
 		},

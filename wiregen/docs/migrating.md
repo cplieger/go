@@ -2,6 +2,17 @@
 
 Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state. An additive release lists what it lets you do. To see the steps between two pins, run `git diff wiregen/v3.0.0-dev.<old>..wiregen/v3.0.0-dev.<new> -- wiregen/docs/migrating.md`.
 
+## A request byte slice's element reads and writes alike
+
+### Source
+
+1. Take httpwire's steps up to `v1.0.0-dev.78` first: `git diff httpwire/v1.0.0-dev.77..httpwire/v1.0.0-dev.78 -- httpwire/docs/migrating.md` lists them. wiregen requires that version.
+2. For a request slice that [Byte slices](type-mapping.md#byte-slices) refuses because its element has a reader and no writer, which the client sent as base64: remove the element's read methods to keep base64, or, to send an array of strings, give the element `MarshalText` and `UnmarshalText` and remove any `UnmarshalJSON` or `UnmarshalJSONFrom`.
+
+### Client
+
+1. A request slice that moves from base64 to an array of text crosses in that new form: regenerate the client and deploy it with the server.
+
 ## wiregen reads the JSON rules from httpwire's jsonshape
 
 Take httpwire's own steps up to `v1.0.0-dev.77` first: `git diff httpwire/v1.0.0-dev.76..httpwire/v1.0.0-dev.77 -- httpwire/docs/migrating.md` lists them.

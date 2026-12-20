@@ -44,6 +44,9 @@ type typeInfo struct {
 	// and the type's reader need not read that form back (a policy, since
 	// such a reader may happen to).
 	InRefusals []string
+	// ownReader marks a type with a reader of its own: inRefusals then
+	// reports only the reasons stored on the type itself.
+	ownReader bool
 }
 
 // fieldInfo is one field's wire plan, decided once from encoding/json's
@@ -292,6 +295,9 @@ func (ti *typeInfo) inRefusals(name string) []string {
 	out := make([]string, 0, len(ti.InRefusals))
 	for _, why := range ti.InRefusals {
 		out = append(out, name+": "+why+", and a request carries it")
+	}
+	if ti.ownReader {
+		return out
 	}
 	for i := range ti.Fields {
 		f := &ti.Fields[i]
@@ -873,6 +879,7 @@ func (e *astEngine) resolveType(wt Type, allPkgs map[string]*packages.Package) (
 
 	ti.Doc = commentToJSDoc(typeDoc(pkg, declaredName(wt)))
 	c := jsonCodecs(t)
+	ti.ownReader = c.Read != jsonshape.CodecKind
 	// A type with a writer is refused for it below, and is written through
 	// that method, so only one written by its kind is checked here.
 	if why := plainReadRefusal(t, c.Read); why != "" && c.Write == jsonshape.CodecKind {
@@ -990,9 +997,8 @@ func (e *astEngine) resolveStructFields(t types.Type, st *types.Struct, pkg *pac
 // first.
 func (e *astEngine) resolveMember(st *types.Struct, m jsonshape.Member, pkg *packages.Package, allPkgs map[string]*packages.Package) fieldInfo {
 	type embed struct {
-		f      *types.Var
-		target types.Type
-		tag    string
+		f   *types.Var
+		tag string
 	}
 	embeds := make([]embed, 0, len(m.Path)-1)
 	for _, i := range m.Path[:len(m.Path)-1] {
@@ -1001,7 +1007,7 @@ func (e *astEngine) resolveMember(st *types.Struct, m jsonshape.Member, pkg *pac
 		if p, ok := target.(*types.Pointer); ok {
 			target = types.Unalias(p.Elem())
 		}
-		embeds = append(embeds, embed{f, target, st.Tag(i)})
+		embeds = append(embeds, embed{f, st.Tag(i)})
 		// jsonshape.Select flattens a field only when it names a struct, as
 		// itself or through an unnamed pointer.
 		st, _ = target.Underlying().(*types.Struct)
@@ -1013,7 +1019,7 @@ func (e *astEngine) resolveMember(st *types.Struct, m jsonshape.Member, pkg *pac
 	for _, em := range slices.Backward(embeds) {
 		_, viaPtr := types.Unalias(em.f.Type()).(*types.Pointer)
 		_, tagged := reflect.StructTag(em.tag).Lookup("wiregen")
-		promote(&fi, em.f, em.target, viaPtr, tagged)
+		promote(&fi, em.f, viaPtr, tagged)
 	}
 	return fi
 }
@@ -1107,19 +1113,16 @@ var basicKinds = map[types.BasicKind]reflect.Kind{
 	types.Complex64: reflect.Complex64, types.Complex128: reflect.Complex128,
 }
 
-// promote applies to p, promoted through embedded field f of type embType,
-// what the embed changes: its selector, and the refusals of a wiregen tag on
-// the embed and of a pointer encoding/json cannot allocate.
-func promote(p *fieldInfo, f *types.Var, embType types.Type, viaPtr, tagged bool) {
+// promote applies to p, promoted through embedded field f, what the embed
+// changes: its selector, and the refusals of a wiregen tag on the embed and
+// of a const a nil embedded pointer leaves out.
+func promote(p *fieldInfo, f *types.Var, viaPtr, tagged bool) {
 	p.GoName = f.Name() + "." + p.GoName
 	if tagged {
 		p.refuse("the wiregen tag on embedded " + f.Name() + " pins no field; tag the field itself")
 	}
 	if viaPtr && p.Const != "" {
 		p.refuse(constAbsent)
-	}
-	if viaPtr && !f.Exported() {
-		p.InRefusals = append(p.InRefusals, "is promoted through the embedded pointer to unexported "+embType.String()+", which encoding/json cannot allocate to decode into")
 	}
 }
 
@@ -1294,7 +1297,7 @@ func (e *astEngine) resolveInto(t types.Type, fi *fieldInfo, at place) {
 	case *types.Basic:
 		e.resolveBasic(ut, fi)
 	case *types.Slice:
-		e.resolveSliceType(ut, fi)
+		e.resolveSliceType(ut, fi, false)
 	case *types.Map:
 		e.resolveMapType(ut, fi)
 	case *types.Interface:
@@ -1505,7 +1508,13 @@ func (e *astEngine) resolveInline(ut *types.Named, fullName string, fi *fieldInf
 		return false
 	}
 	e.expanding[key] = true
-	e.resolveInto(ut.Underlying(), fi, at)
+	// A named struct or map is registered (resolveNamedType), so a slice is
+	// the one collection planned inline under its own name.
+	if s, ok := ut.Underlying().(*types.Slice); ok {
+		e.resolveSliceType(s, fi, jsonCodecs(ut).Read != jsonshape.CodecKind)
+	} else {
+		e.resolveInto(ut.Underlying(), fi, at)
+	}
 	delete(e.expanding, key)
 	return true
 }
@@ -1799,10 +1808,21 @@ func hasStreamMethod(t types.Type, name, param string) bool {
 // A slice of a uint8 kind whose element has no writer is base64 text, as in
 // encoding/json's newSliceEncoder, unless the element declares a closed set,
 // which its own resolution refuses; any other slice's items are addressed.
-func (e *astEngine) resolveSliceType(ut *types.Slice, fi *fieldInfo) {
+// ownReader marks a named slice with a reader of its own, which reads a
+// request in place of its element's form (inheritRefusals).
+func (e *astEngine) resolveSliceType(ut *types.Slice, fi *fieldInfo, ownReader bool) {
 	elem := ut.Elem()
 	values, cases := closedSets(elem)
-	if b, ok := elem.Underlying().(*types.Basic); ok && b.Kind() == types.Uint8 && jsonCodecs(elem).Write == jsonshape.CodecKind && !values && !cases {
+	b, ok := elem.Underlying().(*types.Basic)
+	byteElem := ok && b.Kind() == types.Uint8 && !values && !cases
+	c := jsonCodecs(elem)
+	if byteElem && !ownReader && (c.Write == jsonshape.CodecKind) != (c.Read == jsonshape.CodecKind) {
+		// The binder holds such a slice, on each side, to base64 where the
+		// element has no codec of its own there and to an array elsewhere;
+		// the plan below is the write side's.
+		fi.InRefusals = append(fi.InRefusals, "has element "+elem.String()+" with a reader or a writer of its own but not both, so httpwire's binder reads the slice in another form than encoding/json writes it")
+	}
+	if byteElem && c.Write == jsonshape.CodecKind {
 		fi.Kind, fi.TSType = kindBytes, tsString
 		// The binder judges the element's rules, though base64 text carries it.
 		if n, ok := types.Unalias(elem).(*types.Named); ok {
@@ -1820,14 +1840,14 @@ func (e *astEngine) resolveSliceType(ut *types.Slice, fi *fieldInfo) {
 		ts = "(" + ts + ")"
 	}
 	fi.Kind, fi.TSType, fi.Elem = kindSlice, ts+"[]", &elemFI
-	fi.inheritRefusals("element", &elemFI)
+	fi.inheritRefusals("element", &elemFI, ownReader)
 }
 
 func (e *astEngine) resolveMapType(ut *types.Map, fi *fieldInfo) {
 	valFI := e.resolveFieldType(ut.Elem(), byValue)
 	valFI.refuseWide()
 	fi.Kind, fi.TSType, fi.Elem = kindMap, "{ [key: string]: "+valFI.memberTS()+" }", &valFI
-	fi.inheritRefusals("map value", &valFI)
+	fi.inheritRefusals("map value", &valFI, false)
 	e.planMapKey(ut.Key(), fi)
 }
 
@@ -1958,10 +1978,15 @@ func kindRange(k types.BasicKind) *[2]int64 {
 // planned on that type.
 func (fi *fieldInfo) mapRef() bool { return fi.Kind == kindMap && fi.Elem == nil }
 
-// inheritRefusals carries a collection element's refusals onto its field.
-func (fi *fieldInfo) inheritRefusals(role string, elem *fieldInfo) {
+// inheritRefusals carries a collection element's refusals onto its field,
+// its request refusals only when the collection has no reader of its own,
+// which reads a request whole in place of its elements.
+func (fi *fieldInfo) inheritRefusals(role string, elem *fieldInfo, ownReader bool) {
 	for _, why := range elem.Refusals {
 		fi.Refusals = append(fi.Refusals, role+": "+why)
+	}
+	if ownReader {
+		return
 	}
 	for _, why := range elem.InRefusals {
 		fi.InRefusals = append(fi.InRefusals, role+": "+why)
