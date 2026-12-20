@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { encodeChanged, encodeListening, formatPosition } from "./test-helpers/wire-encode.js";
 import {
