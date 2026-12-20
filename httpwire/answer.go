@@ -202,7 +202,7 @@ func (oc OwnerCode) match(err error) error {
 // paths, and a Type entry with none, since its text may too, but with the
 // fields of an errcode.FieldErrors matched holds. An Answer that returns a
 // refusal the binder issued is judged by the answer m holds for it
-// (resolve), the one the writer sends.
+// (resolve), which is the one that goes to the writer.
 func (a *API) ownerAnswer(ctx context.Context, m *handlerMark, ep *Endpoint, o *Owner, oc OwnerCode, matched error) *Error {
 	var e *Error
 	switch {

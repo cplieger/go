@@ -10,8 +10,8 @@ import (
 
 // admit runs ep's admission and hands next the request under the admitted
 // principal's scope, or writes the answer: the guard's refusal, else a
-// failure, logged. A PersonOnly row's listed actions are decided here,
-// before entry, so its handler never runs on a refusal.
+// failure, logged. A PersonOnly row's listed actions are decided here
+// (wholeRow).
 // A Public row reads no account, so its answers name no Account-Hint but
 // the one a SetsCredential handler sets.
 func (a *API) admit(ep *Endpoint, next http.Handler) http.Handler {

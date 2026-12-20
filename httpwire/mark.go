@@ -29,8 +29,7 @@ const (
 // no writer: a refusal reaches the writer that answers only on the header
 // it is written with (markedRefusal).
 type handlerMark struct {
-	// row and ep are the routed request and its row: ep set as ServeHTTP
-	// routes the request, row as the row's decode starts.
+	// row and ep are the routed request and its row (route).
 	row *http.Request
 	ep  *Endpoint
 	// admitted is the scope the request runs under once admitted, for the
@@ -48,8 +47,14 @@ type handlerMark struct {
 
 type markKey struct{}
 
+// withMark gives r's request a fresh mark and clears the row scope and the
+// Keyed run r inherits, such as an outer API's whose handler dispatched
+// it: RequirePerson, Idempotency and KeepAnswer each read their own
+// request's.
 func withMark(r *http.Request) *http.Request {
-	return r.WithContext(context.WithValue(r.Context(), markKey{}, &handlerMark{}))
+	ctx := context.WithValue(r.Context(), markKey{}, &handlerMark{})
+	ctx = context.WithValue(ctx, scopeKey{}, (*scope)(nil))
+	return r.WithContext(context.WithValue(ctx, idemCallKey{}, (*keyedRun)(nil)))
 }
 
 func markOf(r *http.Request) *handlerMark {
@@ -64,8 +69,6 @@ func markIn(ctx context.Context) *handlerMark {
 	return m
 }
 
-// routed records r, the request routed to ep, as the row's decode starts,
-// before the row's handler runs.
 func (m *handlerMark) routed(r *http.Request, ep *Endpoint) {
 	m.mu.Lock()
 	m.row, m.ep = r, ep

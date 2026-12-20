@@ -976,8 +976,8 @@ func answerProblems(t reflect.Type, v visits) []string {
 		var out []string
 		// The root check after the walk and addressProblem refuse a writer
 		// that needs an address at the root and in the stored slots
-		// addressProblem covers,
-		// so the embedding check judges the selected writer alone.
+		// addressProblem covers, so the embedding check judges the selected
+		// writer alone.
 		for _, p := range []string{
 			cycleProblem(t, jsonshape.SideWrite), embeddedMethodProblem(t, jsonshape.PreferredMethod(t, jsonshape.SideWrite)), decodeProblem(t, jsonshape.SideWrite), unionProblem(t, jsonshape.SideWrite), ownJSONProblem(t, jsonshape.SideWrite), addressProblem(t),
 		} {
@@ -997,10 +997,7 @@ func answerProblems(t reflect.Type, v visits) []string {
 	return out
 }
 
-// visits is one walk's record of the types it checked, so a type two
-// paths reach, or one that reaches itself, is checked once. A problem two
-// checks find, such as the declaration of an element two byte slices share,
-// is reported once by Derive (distinct).
+// visits is one walk's record of the types it checked (typeProblems).
 type visits map[reflect.Type]bool
 
 func newVisits() visits { return visits{} }
