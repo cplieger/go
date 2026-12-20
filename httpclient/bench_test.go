@@ -319,10 +319,6 @@ const maxParseAllocs = 32
 // copying what the upstream sent.
 const maxParseBytes = 4096
 
-// maxRedactAllocs is the same kind of ceiling for the error-shaped redaction
-// helpers, whose prefixed form measures 5.
-const maxRedactAllocs = 16
-
 // wrapChain returns err wrapped depth times with fmt.Errorf("%w"), the shape a
 // consumer's own error handling hands to IsTransient after a few layers of
 // context. Depth matters to this contract because every classification step is
@@ -994,169 +990,30 @@ func TestRedactSecretStringAllocations(t *testing.T) {
 	})
 }
 
-// TestRedactTransportErrorAllocations pins the error-shaped helpers the retry
-// doors actually call.
-//
-// The split mirrors the string helper, with one qualification the measurement
-// forced: an error whose message does not contain the secret is returned
-// untouched and for free ONLY when rendering that message is itself free. The
-// helper cannot know whether the secret is present without calling Error(), so
-// an error type that builds its message pays for the build either way — see the
-// *StatusError subtest. When the secret IS present the cost is a small constant
-// that does not track how many times it appears.
-func TestRedactTransportErrorAllocations(t *testing.T) {
-	absentPlain := errors.New("dial tcp 10.0.0.1:443: connect: connection refused")
-	absentURL := &url.Error{
-		Op:  "Get",
-		URL: "https://api.example/v1/items",
-		Err: io.ErrUnexpectedEOF,
-	}
-	presentPlain := errors.New("upstream rejected token=" + redactSecret)
-	presentURL := &url.Error{
-		Op:  "Get",
-		URL: "https://api.example/v1/items?apikey=" + redactSecret,
-		Err: errors.New("dial tcp: bad token " + redactSecret),
-	}
-
-	t.Run("absent_secret_is_free", func(t *testing.T) {
-		// Every fixture here renders its message from a stored string, so
-		// materializing it to search for the secret costs nothing. That is the
-		// precondition the free path depends on, and the subtest below is the
-		// case where it does not hold.
-		cases := map[string]error{
-			"plain_error":       absentPlain,
-			"url_error":         absentURL,
-			"nil_error":         nil,
-			"wrapped_at_depth8": wrapChain(absentPlain, 8),
-		}
-		for name, err := range cases {
-			t.Run(name, func(t *testing.T) {
-				if got := testing.AllocsPerRun(200, func() {
-					errSink = RedactTransportError(err, "", redactSecret)
-				}); got != 0 {
-					t.Errorf("RedactTransportError(%s, \"\", secret) allocated %v "+
-						"times per run, want 0: an error that does not carry the "+
-						"secret is the usual case on a logged path and must pass "+
-						"through untouched", name, got)
-				}
-			})
-		}
-	})
-
-	// RedactTransportError must render Error() to search it for the secret, so an
-	// error whose Error() builds its message, as *StatusError's fmt.Sprintf does,
-	// pays for that rendering even when nothing is replaced. The direction is
-	// asserted so a change that makes this free names itself.
-	t.Run("rendering_error_is_not_free_when_the_secret_is_absent", func(t *testing.T) {
-		statusErr := NewStatusErrorForURL("https://api.example/v1/items?cmd=list", 429)
-		got := testing.AllocsPerRun(200, func() {
-			errSink = RedactTransportError(statusErr, "", redactSecret)
-		})
-		if got == 0 {
-			t.Errorf("RedactTransportError(*StatusError, \"\", secret) allocated %v "+
-				"times per run, want more than 0: if rendering a StatusError's "+
-				"message is now free, the free-when-absent contract covers every "+
-				"error type and this test should be replaced by a zero assertion "+
-				"in the table above", got)
-		}
-		if got > maxRedactAllocs {
-			t.Errorf("RedactTransportError(*StatusError, \"\", secret) allocated %v "+
-				"times per run, want at most %d: the no-op path may cost the "+
-				"error's own rendering, but that rendering must stay a small "+
-				"constant", got, maxRedactAllocs)
-		}
-	})
-
-	t.Run("empty_secret_is_free", func(t *testing.T) {
-		if got := testing.AllocsPerRun(200, func() {
-			errSink = RedactTransportError(presentPlain, "", "")
-		}); got != 0 {
-			t.Errorf("RedactTransportError(secret-bearing error, \"\", \"\") "+
-				"allocated %v times per run, want 0: an empty secret disables "+
-				"redaction and must not rebuild the error to do nothing", got)
-		}
-	})
-
-	t.Run("present_secret_costs_a_bounded_constant", func(t *testing.T) {
-		cases := map[string]struct {
-			err    error
-			prefix string
-		}{
-			"plain_error":        {presentPlain, ""},
-			"plain_with_prefix":  {presentPlain, "fetch items"},
-			"url_error":          {presentURL, ""},
-			"url_error_with_pfx": {presentURL, "fetch items"},
-		}
-		for name, tc := range cases {
-			t.Run(name, func(t *testing.T) {
-				out := RedactTransportError(tc.err, tc.prefix, redactSecret)
-				if strings.Contains(out.Error(), redactSecret) {
-					t.Errorf("RedactTransportError(%s) returned %q, which still "+
-						"contains the secret: the helper's whole job is that it "+
-						"does not", name, out)
-				}
-				if got := testing.AllocsPerRun(200, func() {
-					errSink = RedactTransportError(tc.err, tc.prefix, redactSecret)
-				}); got > maxRedactAllocs {
-					t.Errorf("RedactTransportError(%s) allocated %v times per run, "+
-						"want at most %d: rebuilding one redacted error must be a "+
-						"small constant, not a function of the message", name, got,
-						maxRedactAllocs)
-				}
-			})
-		}
-	})
-
-	t.Run("cost_does_not_scale_with_occurrence_count", func(t *testing.T) {
-		counts := []int{1, 16, 256}
-		var baseline float64
-		for i, n := range counts {
-			err := errors.New(strings.Repeat(redactSecret+"|", n))
-			got := testing.AllocsPerRun(100, func() {
-				errSink = RedactSecret(err, redactSecret)
-			})
-			if i == 0 {
-				baseline = got
-				continue
-			}
-			if got != baseline {
-				t.Errorf("RedactSecret(error with %d occurrences, secret) allocated "+
-					"%v times per run but %v at %d occurrence, want equal: an error "+
-					"text that repeats the credential must not cost per copy",
-					n, got, baseline, counts[0])
-			}
-		}
-	})
-}
-
-// TestLogSafeErrorAllocations pins the reduction httpclient applies to EVERY
-// transport error it logs or wraps, and which callers apply to their own.
-//
-// It is a type test and a field read, so zero is the whole implementation: an
-// *url.Error is reduced to its cause, everything else is returned as it came.
-// A rewrite that rebuilt the error to strip the URL — the obvious alternative
-// implementation — would allocate here, and would also break the errors.Is/As
-// chains the current one preserves.
+// TestLogSafeErrorAllocations pins the reduction httpclient applies to every
+// transport error it logs: a chain of standard sentinels, errnos and this
+// package's own values reduces without allocating. A foreign error is
+// rebuilt, which allocates its stand-in once per failed attempt.
 func TestLogSafeErrorAllocations(t *testing.T) {
-	cause := io.ErrUnexpectedEOF
 	cases := map[string]error{
 		"nil":                nil,
-		"plain_error":        errors.New("connection refused"),
-		"url_error":          &url.Error{Op: "Get", URL: "https://u:p@api.example/x?k=v", Err: cause},
+		"url_error":          &url.Error{Op: "Get", URL: "https://u:p@api.example/x?k=v", Err: io.ErrUnexpectedEOF},
 		"url_error_no_cause": &url.Error{Op: "Get", URL: "https://api.example/x"},
 		"status_error":       NewStatusErrorForURL("https://api.example/x?apikey=secret", 503),
-		"wrapped_url_error":  fmt.Errorf("fetch: %w", &url.Error{Op: "Get", URL: "https://api.example/x", Err: cause}),
+		"errno":              syscall.ECONNRESET,
 	}
-	for name, err := range cases {
-		t.Run(name, func(t *testing.T) {
-			if got := testing.AllocsPerRun(200, func() {
-				errSink = LogSafeError(err)
-			}); got != 0 {
-				t.Errorf("LogSafeError(%s) allocated %v times per run, want 0: this "+
-					"reduction runs on every transport error the package logs, so "+
-					"it is paid once per failed attempt", name, got)
-			}
-		})
+	reductions := map[string]func(error) error{
+		"LogSafeError":         LogSafeError,
+		"RedactTransportError": func(err error) error { return RedactTransportError(err, "", "s3cret") },
+	}
+	for rname, reduce := range reductions {
+		for name, err := range cases {
+			t.Run(rname+"/"+name, func(t *testing.T) {
+				if got := testing.AllocsPerRun(200, func() { errSink = reduce(err) }); got != 0 {
+					t.Errorf("%s(%s) allocated %v times per run, want 0", rname, name, got)
+				}
+			})
+		}
 	}
 }
 

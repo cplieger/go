@@ -30,7 +30,7 @@ net/http reports `Client.Timeout` and `ResponseHeaderTimeout` through its own ti
 
 ### Bounds httpclient cannot recognize
 
-A `context.WithTimeout` you derive inside your function carries the real deadline value, so it looks like the caller's own. A `net.Dialer` timeout looks the same as a caller deadline after the `net` package reports it. Both stay final until you wrap the error in `AttemptTimeout`, which is what `WithAttemptTimeout` does for you.
+A `context.WithTimeout` you derive inside your function carries the real deadline value, so it looks like the caller's own. A `net.Dialer` timeout looks the same as a caller deadline after the `net` package reports it. Both stay final until you wrap the error in `AttemptTimeout`, which is what `WithAttemptTimeout` does for you. Mark the error yourself when you own a bound httpclient cannot see: one that covers part of an attempt, such as one step inside your function, or a whole-attempt timer you set without `WithAttemptTimeout`.
 
 ### GetBytes
 
@@ -40,7 +40,7 @@ A `context.WithTimeout` you derive inside your function carries the real deadlin
 
 httpclient checks whether the `context.DeadlineExceeded` value itself is in the error's unwrap chain. It does not use `errors.Is`, because net/http's timeout error answers `errors.Is(err, context.DeadlineExceeded)` with true without carrying that value. `errors.Is` would therefore mix up the bounds net/http installs with the caller's own.
 
-Some cases cannot be told apart. The `net` package maps every expired context onto one shared `i/o timeout` value, so a `*net.OpError` or `*net.DNSError` reporting a deadline could be the caller's or a dialer's. Those stay final, and `AttemptTimeout(err)` is how the code that set the bound opts back in. `AttemptTimeout` keeps the deadline visible, so `errors.Is(err, context.DeadlineExceeded)` still reports true for your own callers.
+Some cases cannot be told apart. The `net` package maps every expired context onto one shared `i/o timeout` value, so a `*net.OpError` or `*net.DNSError` that itself reports a deadline could be the caller's or a dialer's. Those stay final, and `AttemptTimeout(err)` is how the code that set the bound opts back in. The network error must report the deadline itself: in a join where one branch matches the deadline and another holds an unrelated network error, such as a reset, the failure is judged by its causes and stays retryable. `AttemptTimeout` keeps the deadline visible, so `errors.Is(err, context.DeadlineExceeded)` still reports true for your own callers.
 
 ## Timeouts under the retrying transport
 

@@ -221,7 +221,7 @@ func (rt *RetryRoundTripper) RoundTrip(req *http.Request) (*http.Response, error
 		switch {
 		case checkErr != nil:
 			drainResp(resp)
-			resp, err = nil, newStageError("check retry", transportCause(checkErr))
+			resp, err = nil, newStageError("check retry", project(checkErr))
 			return true, 0
 		case !retry:
 			return true, 0
@@ -263,7 +263,7 @@ func (rt *RetryRoundTripper) observedTrip(obs *observation, req *http.Request) (
 // diagnostics enter from outside, so no text it cannot vouch for leaves here.
 func (rt *RetryRoundTripper) roundTripOnce(req *http.Request) (*http.Response, error) {
 	resp, err := rt.transport().RoundTrip(req)
-	return resp, transportCause(nameHangUp(err))
+	return resp, project(nameHangUp(err))
 }
 
 // buildAttemptRequest clones req for a single attempt. The caller's request is
@@ -277,13 +277,13 @@ func (rt *RetryRoundTripper) buildAttemptRequest(ctx context.Context, req *http.
 	if req.GetBody != nil {
 		body, bodyErr := req.GetBody()
 		if bodyErr != nil {
-			return nil, newStageError("rewind request body", transportCause(bodyErr))
+			return nil, newStageError("rewind request body", project(bodyErr))
 		}
 		tryReq.Body = body
 	}
 	if rt.prepareRetry != nil {
 		if prepErr := rt.prepareRetry(tryReq); prepErr != nil {
-			return nil, newStageError("prepare retry", transportCause(prepErr))
+			return nil, newStageError("prepare retry", project(prepErr))
 		}
 	}
 	return tryReq, nil

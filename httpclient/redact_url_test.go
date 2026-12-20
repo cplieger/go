@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -155,8 +156,8 @@ func TestRedactSecret_replaces_secret_occurrences(t *testing.T) {
 	if strings.Contains(msg, "supersecret123") {
 		t.Errorf("RedactSecret = %q, must not contain the secret", msg)
 	}
-	if !strings.Contains(msg, "REDACTED") {
-		t.Errorf("RedactSecret = %q, want REDACTED in place of secret", msg)
+	if msg != classTransport {
+		t.Errorf("RedactSecret = %q, want the opaque class: a foreign error's words are never kept", msg)
 	}
 }
 
@@ -186,11 +187,14 @@ func TestRedactSecretString(t *testing.T) {
 }
 
 // TestRedactTransportError_prefix_controls_wrapping pins the prefix branch: an
-// empty prefix returns the cause verbatim, while a non-empty prefix renders
-// "prefix: cause". No *url.Error and no secret are involved, isolating the
-// prefix decision from the unwrap and redact steps.
+// empty prefix returns the reduced cause, a non-empty one renders
+// "prefix: cause" with the secret redacted from the prefix, and the chain is
+// kept either way.
 func TestRedactTransportError_prefix_controls_wrapping(t *testing.T) {
-	base := errors.New("connection refused")
+	base := error(syscall.ECONNREFUSED)
+	if got := RedactTransportError(base, "fetch k3y", "k3y"); got.Error() != "fetch REDACTED: connection refused" || !errors.Is(got, base) {
+		t.Errorf(`RedactTransportError(err, "fetch k3y", "k3y") = %q, want the redacted prefix over the kept cause`, got.Error())
+	}
 	if got := RedactTransportError(base, "", ""); got.Error() != "connection refused" {
 		t.Errorf(`RedactTransportError(err, "", "") = %q, want %q`, got.Error(), "connection refused")
 	}

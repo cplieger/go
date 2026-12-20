@@ -6,11 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -74,39 +77,78 @@ func TestGetBytes_doesNotLeakSecretInLogsOrError(t *testing.T) {
 }
 
 // jsonLines decodes each JSON log record in buf.
-func jsonLines(t *testing.T, buf *bytes.Buffer) []map[string]any {
+func jsonLines(t *testing.T, buf *bytes.Buffer) []logLine {
 	t.Helper()
-	var out []map[string]any
+	var out []logLine
 	for line := range strings.Lines(buf.String()) {
-		rec := map[string]any{}
-		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+		rec := logLine{fields: map[string]any{}}
+		if err := json.Unmarshal([]byte(line), &rec.fields); err != nil {
 			t.Fatalf("log line %q: %v", line, err)
+		}
+		dec := json.NewDecoder(strings.NewReader(line))
+		if _, err := dec.Token(); err != nil {
+			t.Fatalf("log line %q: %v", line, err)
+		}
+		for dec.More() {
+			key, err := dec.Token()
+			var value json.RawMessage
+			if err != nil || dec.Decode(&value) != nil {
+				t.Fatalf("log line %q: %v", line, err)
+			}
+			rec.keys = append(rec.keys, key.(string))
 		}
 		out = append(out, rec)
 	}
 	return out
 }
 
+// logLine is one JSON log line: its fields, and its keys in order with any
+// duplicate a decode into the map merged.
+type logLine struct {
+	fields map[string]any
+	keys   []string
+}
+
 // checkFailureLine asserts that rec is the line msg with exactly the
 // attributes keys beside time, level and msg, and the cause and status given.
-func checkFailureLine(t *testing.T, rec map[string]any, msg string, keys []string, cause string, status float64) {
+func checkFailureLine(t *testing.T, line logLine, msg string, keys []string, cause string, status float64) {
 	t.Helper()
+	rec := line.fields
 	if rec["msg"] != msg {
 		t.Errorf("msg = %v, want %q", rec["msg"], msg)
 	}
-	want := append([]string{"time", "level", "msg"}, keys...)
-	if len(rec) != len(want) {
-		t.Errorf("%q has attributes %v, want exactly %v", msg, rec, want)
-	}
-	for _, k := range want {
-		if _, ok := rec[k]; !ok {
-			t.Errorf("%q has no %q: %v", msg, k, rec)
-		}
+	if want := append([]string{"time", "level", "msg"}, keys...); !slices.Equal(line.keys, want) {
+		t.Errorf("%q has the keys %v, want exactly %v", msg, line.keys, want)
 	}
 	if rec["cause"] != cause || rec["status"] != status {
 		t.Errorf("%q cause, status = %v, %v, want %s, %v", msg, rec["cause"], rec["status"], cause, status)
 	}
 }
+
+// A logger that drops the failure lines' level leaves the failed attempt's
+// error unasked: no class is built for a line nobody writes.
+func TestDoAsksNothingOfAnErrorItDoesNotLog(t *testing.T) {
+	t.Parallel()
+	probe := &countingTimeout{}
+	logger := slog.New(slog.NewJSONHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelError + 1}))
+	_, _ = httpclient.Do(t.Context(), func(context.Context) (struct{}, error) {
+		return struct{}{}, httpclient.MarkTransient(probe)
+	}, httpclient.WithMaxAttempts(2), httpclient.WithBaseDelay(time.Microsecond), httpclient.WithLogger(logger))
+	before := probe.n
+	_, _ = httpclient.Do(t.Context(), func(context.Context) (struct{}, error) {
+		return struct{}{}, httpclient.MarkTransient(probe)
+	}, httpclient.WithMaxAttempts(2), httpclient.WithBaseDelay(time.Microsecond),
+		httpclient.WithLogger(slog.New(slog.NewJSONHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelDebug}))))
+	if before != 0 || probe.n == 0 {
+		t.Errorf("Timeout asked %d times with the lines dropped and %d with them written, want 0 and more", before, probe.n-before)
+	}
+}
+
+// countingTimeout counts the calls to its Timeout.
+type countingTimeout struct{ n int }
+
+func (*countingTimeout) Error() string   { return "slow" }
+func (c *countingTimeout) Timeout() bool { c.n++; return false }
 
 // Do's lines name a failed attempt by its cause and status, never by the
 // error's text or the wait a peer's Retry-After asked for.
@@ -356,9 +398,9 @@ func TestLogSafeErrorFixpoint(t *testing.T) {
 		})
 		t.Run(name+"_past_the_bound", func(t *testing.T) {
 			t.Parallel()
-			got := reduce(nestURLErrors(errors.New("connection refused"), 9, secret))
-			if got == nil || got.Error() != "request failed" {
-				t.Errorf("%s(nine nested *url.Error) = %v, want the contentless %q", name, got, "request failed")
+			got := reduce(nestURLErrors(syscall.ECONNREFUSED, 40, secret))
+			if got == nil || got.Error() != "transport failure" {
+				t.Errorf("%s(nested *url.Error past the budget) = %v, want the opaque class", name, got)
 			}
 		})
 		t.Run(name+"_self_referencing", func(t *testing.T) {
@@ -372,8 +414,8 @@ func TestLogSafeErrorFixpoint(t *testing.T) {
 				if _, ok := errors.AsType[*url.Error](got); ok {
 					t.Fatalf("%s(self-referencing *url.Error) returned a *url.Error, whose text recurses forever", name)
 				}
-				if got == nil || got.Error() != "request failed" {
-					t.Errorf("%s(self-referencing *url.Error) = %v, want the contentless %q", name, got, "request failed")
+				if got == nil || got.Error() != "transport failure" {
+					t.Errorf("%s(self-referencing *url.Error) = %v, want the opaque class", name, got)
 				}
 			case <-time.After(5 * time.Second):
 				t.Fatalf("%s(self-referencing *url.Error) did not return", name)
@@ -381,3 +423,27 @@ func TestLogSafeErrorFixpoint(t *testing.T) {
 		})
 	}
 }
+
+// The cause attribute is a string value, so a handler that reads string
+// attributes finds it.
+func TestFailureLineCauseIsAString(t *testing.T) {
+	t.Parallel()
+	h := &kindRecorder{kinds: map[string]slog.Kind{}}
+	_, _ = httpclient.Do(t.Context(), func(context.Context) (struct{}, error) {
+		return struct{}{}, httpclient.MarkTransient(errTimeout{})
+	}, httpclient.WithMaxAttempts(2), httpclient.WithBaseDelay(time.Microsecond), httpclient.WithLogger(slog.New(h)))
+	if got := h.kinds["cause"]; got != slog.KindString {
+		t.Errorf("cause attribute kind = %s, want %s", got, slog.KindString)
+	}
+}
+
+// kindRecorder records the kind of each attribute the lines carry.
+type kindRecorder struct{ kinds map[string]slog.Kind }
+
+func (*kindRecorder) Enabled(context.Context, slog.Level) bool { return true }
+func (h *kindRecorder) Handle(_ context.Context, r slog.Record) error {
+	r.Attrs(func(a slog.Attr) bool { h.kinds[a.Key] = a.Value.Kind(); return true })
+	return nil
+}
+func (h *kindRecorder) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h *kindRecorder) WithGroup(string) slog.Handler      { return h }

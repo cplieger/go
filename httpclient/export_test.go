@@ -32,6 +32,10 @@ func SOCKSTextKnown(err error) bool {
 	if !ok || op.Op != "socks connect" || op.Err == nil {
 		return false
 	}
-	_, ok = socksReasons[op.Err.Error()]
+	cause := op.Err
+	if d, reduced := cause.(*diagError); reduced {
+		cause = unbox(d.own)
+	}
+	_, ok = socksReasons[socksText(cause)]
 	return ok
 }

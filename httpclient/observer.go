@@ -56,18 +56,13 @@ type Outcome struct {
 }
 
 // Observer receives each Attempt of a call and then its Outcome, on the
-// calling goroutine and outside any lock. Concurrent calls on one door, or on
-// one shared RetryRoundTripper, call the observer concurrently, so funcs that
-// share state must synchronize. A func must return quickly and must not call
-// back into the door. A nil func is skipped, so a caller that only counts
-// calls sets Outcome alone, and an Observer with neither func is the same as
-// none: the door records nothing.
-//
-// The records carry no URL or host field, and their errors pass through
-// LogSafeError: one observer per client names the upstream. An error's text
-// can still name the address a dial or a DNS lookup failed on. The records
-// carry no failure class either; derive one from Err with IsTransient,
-// IsPermanent, a *StatusError's Code or Cause.
+// calling goroutine and outside any lock; concurrent calls on one door call
+// it concurrently, so funcs that share state synchronize. A func returns
+// quickly and never calls back into the door, and a nil func is skipped. The
+// records hold no URL or host, and their errors pass through LogSafeError, so
+// one observer per client names the upstream; derive a failure class from Err
+// with IsTransient, IsPermanent, a *StatusError's Code or CauseOf
+// (docs/retries.md, "Observing calls").
 type Observer struct {
 	Attempt func(Attempt)
 	Outcome func(Outcome)

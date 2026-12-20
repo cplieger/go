@@ -123,23 +123,57 @@ func isTLSFailure(err error) bool {
 	if errors.Is(err, http.ErrSchemeMismatch) {
 		return true
 	}
+	if inTree(err, remoteAlert) {
+		return true
+	}
 	op, ok := errors.AsType[*net.OpError](err)
 	return ok && op.Op == "remote error"
 }
 
-// isProxyTLSFailure reports an https proxy's TLS refusal, whose alert the
-// proxyconnect *net.OpError above it hides from isTLSFailure's match.
+// remoteAlert reports the *net.OpError crypto/tls returns for an alert the
+// peer sent, wherever it sits in the tree.
+func remoteAlert(err error) bool {
+	op, ok := err.(*net.OpError)
+	return ok && op != nil && op.Op == "remote error"
+}
+
+// isProxyTLSFailure reports an https proxy's TLS refusal: a
+// *ProxyConnectError whose reason says so anywhere in the tree, or the one
+// ProxyConnectErrorOf builds. A raw proxyconnect error's TLS cause under it is
+// isTLSFailure's to find.
 func isProxyTLSFailure(err error) bool {
+	if inTree(err, func(e error) bool {
+		pce, ok := e.(*ProxyConnectError)
+		return ok && pce != nil && pce.reason == ProxyTLSFailed
+	}) {
+		return true
+	}
 	pce, ok := ProxyConnectErrorOf(err)
 	return ok && pce.reason == ProxyTLSFailed
 }
 
 // isProxyHangUp reports a proxy that closed the connection before the tunnel
 // was up, whose bare io.EOF under the *net.OpError reads as an empty body
-// elsewhere.
+// elsewhere: a tunnel failure anywhere in the tree over io.EOF, or the one
+// ProxyConnectErrorOf builds.
 func isProxyHangUp(err error) bool {
+	if inTree(err, tunnelHangUp) {
+		return true
+	}
 	pce, ok := ProxyConnectErrorOf(err)
 	return ok && pce.reason == ProxyDialFailed && errors.Is(unbox(pce.cause), io.EOF)
+}
+
+// tunnelHangUp reads err itself as a tunnel that ended on io.EOF. It asks no
+// cause of a SOCKS5 reply, so nested tunnels cost one walk each.
+func tunnelHangUp(err error) bool {
+	switch e := err.(type) {
+	case *ProxyConnectError:
+		return e != nil && e.reason == ProxyDialFailed && errors.Is(unbox(e.cause), io.EOF)
+	case *net.OpError:
+		return e != nil && (e.Op == opProxyConnect || e.Op == opSocksConnect) && errors.Is(e.Err, io.EOF)
+	}
+	return false
 }
 
 func isDNSFailure(err error) bool {
@@ -149,11 +183,7 @@ func isDNSFailure(err error) bool {
 
 // isReset reports a connection the peer is no longer on.
 func isReset(err error) bool {
-	if urlErr, ok := errors.AsType[*url.Error](err); ok && urlErr != nil &&
-		errors.Is(nameHangUp(urlErr.Err), errServerClosed) {
-		return true
-	}
-	return errors.Is(err, errServerClosed) ||
+	return inTree(err, hangUp) || errors.Is(err, errServerClosed) ||
 		isErrno(err, resetErrnos) ||
 		errors.Is(err, io.ErrUnexpectedEOF)
 }
@@ -170,6 +200,13 @@ func isErrno(err error, errnos []error) bool {
 // io.EOF alone cannot tell from an empty body.
 var errServerClosed = fmt.Errorf("server closed the connection before responding: %w", io.EOF)
 
+// hangUp reports net/http's hang-up: the bare io.EOF directly under a
+// *url.Error, at any depth of the tree.
+func hangUp(err error) bool {
+	u, ok := err.(*url.Error)
+	return ok && u != nil && u.Err == io.EOF //nolint:errorlint // only the unwrapped value is net/http's hang-up
+}
+
 // nameHangUp returns errServerClosed for err, a round trip's error, when it is
 // the bare io.EOF, and err otherwise.
 func nameHangUp(err error) error {
@@ -179,26 +216,25 @@ func nameHangUp(err error) error {
 	return err
 }
 
-// isTimeout asks every error in err's tree, not the first net.Error: on a
-// round trip's error that is the *url.Error, whose Timeout reads only its
-// direct cause, so a timeout a RoundTripper wrapped with %w was missed. A
-// context deadline counts too: context.DeadlineExceeded is a net.Error whose
-// Timeout reports true.
+// isTimeout reports whether an error in err's tree timed out by its own
+// verdict (timedOut), or carries a timeout errno. A context deadline counts:
+// context.DeadlineExceeded is a net.Error whose Timeout reports true.
 func isTimeout(err error) bool {
 	return inTree(err, timedOut) || isErrno(err, timeoutErrnos)
 }
 
-// timedOut is one node's verdict: the mark says yes; a wrapper whose Timeout
-// forwards to the cause the walk visits next says no; a net.Error answers by
-// its own Timeout, as errors.As found it before the walk; any other node says
-// yes by a Timeout method that reports true, as (*url.Error).Timeout asks a
-// child, and otherwise is asked through its As for a net.Error.
+// timedOut is one node's verdict. A wrapper whose Timeout forwards to the
+// child the walk visits next answers no; a net.Error answers by its Timeout;
+// any other error yes when a Timeout method reports true, else by the
+// net.Error its As gives. A reduced error answers what it recorded.
 func timedOut(err error) bool {
 	switch e := err.(type) {
 	case *attemptTimeoutError:
 		return true
+	case *diagError:
+		return e.timedOut
 	case *url.Error, *net.OpError, *os.SyscallError, *fs.PathError,
-		*permanentError, *transientError, *diagError, *ProxyConnectError, *stageError, *elapsedError:
+		*permanentError, *transientError, *ProxyConnectError, *stageError, *elapsedError:
 		return false
 	case net.Error:
 		return e.Timeout()

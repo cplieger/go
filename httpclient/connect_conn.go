@@ -149,7 +149,7 @@ func (c *connectConn) mark(err error) error {
 	if err == nil || !c.connecting.Load() {
 		return err
 	}
-	return &net.OpError{Op: "proxyconnect", Net: "tcp", Err: err}
+	return &net.OpError{Op: opProxyConnect, Net: "tcp", Err: err}
 }
 
 // Close drops the connection once, however often net/http closes it.

@@ -57,8 +57,8 @@ func TestLogSafeError_KeepsMarksAndJoinBranchesDropsOtherWrappers(t *testing.T) 
 			if !errors.Is(got, sibling) || !errors.Is(got, io.ErrUnexpectedEOF) {
 				t.Errorf("got %v, want both wrapped errors kept", got)
 			}
-			if got.Error() != "independent failure\nunexpected EOF" {
-				t.Errorf("got %q, want the branches rejoined without the wrapper's text", got)
+			if got.Error() != "transport failure\nunexpected EOF" {
+				t.Errorf("got %q, want the branches by class without the wrapper's text", got)
 			}
 		}},
 		{"retry step", newStageError("prepare retry", urlErr()), func(t *testing.T, got error) {
@@ -66,34 +66,34 @@ func TestLogSafeError_KeepsMarksAndJoinBranchesDropsOtherWrappers(t *testing.T) 
 				t.Errorf("got %q, want the step kept over the cause", got)
 			}
 		}},
-		{"retry step over a cause that reduces to nothing", newStageError("rewind request body", emptyJoinURL{}), func(t *testing.T, got error) {
-			if got.Error() != "httpclient: rewind request body" || !errors.Is(got, errRequestFailed) {
-				t.Errorf("got %q, want the step over the placeholder", got)
+		{"retry step over a foreign error with no cause", newStageError("rewind request body", emptyJoinURL{}), func(t *testing.T, got error) {
+			if got.Error() != "httpclient: rewind request body" || errors.Unwrap(got).Error() != classTransport || !errors.Is(got, emptyJoinURL{}) {
+				t.Errorf("got %q, want the step over the opaque class, matching the cause", got)
 			}
 		}},
-		{"a join branch that reduces to nothing", errors.Join(sibling, emptyJoinURL{}), func(t *testing.T, got error) {
-			if got.Error() != "independent failure\nrequest failed" {
-				t.Errorf("got %q, want the sibling and the placeholder", got)
+		{"a join branch with no cause", errors.Join(sibling, emptyJoinURL{}), func(t *testing.T, got error) {
+			if got.Error() != "transport failure\ntransport failure" {
+				t.Errorf("got %q, want each branch's class", got)
 			}
 		}},
 		{"a join of nil branches", nilBranchesURL{}, func(t *testing.T, got error) {
-			if got.Error() != "request failed" {
-				t.Errorf("got %q, want the placeholder", got)
+			if got.Error() != classTransport {
+				t.Errorf("got %q, want the opaque class", got)
 			}
 		}},
-		{"a cause that reduces to nothing", emptyJoinURL{}, func(t *testing.T, got error) {
-			if got.Error() != "request failed" {
-				t.Errorf("got %q, want the placeholder", got)
+		{"a foreign error with no cause", emptyJoinURL{}, func(t *testing.T, got error) {
+			if got.Error() != classTransport {
+				t.Errorf("got %q, want the opaque class", got)
 			}
 		}},
-		{"Permanent over a cause that reduces to nothing", Permanent(emptyJoinURL{}), func(t *testing.T, got error) {
-			if got.Error() != "request failed" || !IsPermanent(got) {
-				t.Errorf("got %q, want the mark over the placeholder", got)
+		{"Permanent over a foreign error with no cause", Permanent(emptyJoinURL{}), func(t *testing.T, got error) {
+			if got.Error() != classTransport || !IsPermanent(got) {
+				t.Errorf("got %q, want the mark over the opaque class", got)
 			}
 		}},
-		{"MarkTransient over a cause that reduces to nothing", MarkTransient(emptyJoinURL{}), func(t *testing.T, got error) {
-			if got.Error() != "request failed" || !IsTransient(got) {
-				t.Errorf("got %q, want the mark over the placeholder", got)
+		{"MarkTransient over a foreign error with no cause", MarkTransient(emptyJoinURL{}), func(t *testing.T, got error) {
+			if got.Error() != classTransport || !IsTransient(got) {
+				t.Errorf("got %q, want the mark over the opaque class", got)
 			}
 		}},
 	}
@@ -240,14 +240,17 @@ func TestLogSafeError_peer_text_renders_its_class(t *testing.T) {
 		},
 		{
 			"proxy reason phrase", &url.Error{Op: "Get", URL: "https://api.example/x", Err: proxyErr}, "httpclient: proxy connect failed: proxy_dial_failed",
-			func(e error) bool { got, ok := errors.AsType[*net.OpError](e); return ok && got == proxyErr },
+			func(e error) bool {
+				got, ok := errors.AsType[*net.OpError](e)
+				return ok && got != proxyErr && got.Op == proxyErr.Op && got.Addr == nil
+			},
 		},
 		{
-			"bad Location", &url.Error{Op: "Get", URL: "/hooks/" + canary, Err: locErr}, "bad redirect location",
+			"bad Location", &url.Error{Op: "Get", URL: "/hooks/" + canary, Err: locErr}, classTransport,
 			func(e error) bool { return errors.Is(e, locErr) },
 		},
 		{
-			"malformed status line", statusErr, "malformed HTTP response",
+			"malformed status line", statusErr, classTransport,
 			func(e error) bool { return errors.Is(e, statusErr) },
 		},
 	}

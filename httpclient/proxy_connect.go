@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"reflect"
 	"strconv"
 )
 
@@ -107,22 +108,37 @@ func ProxyConnectErrorOf(err error) (*ProxyConnectError, bool) {
 	if !ok {
 		return nil, false
 	}
-	var reason ProxyConnectReason
-	switch op.Op {
-	case "proxyconnect":
-		reason = ProxyDialFailed
-		switch {
-		case isDNSFailure(op.Err):
-			reason = ProxyLookupFailed
-		case isTLSFailure(op.Err):
-			reason = ProxyTLSFailed
-		}
-	case "socks connect":
-		reason = socksReason(op.Err)
-	default:
+	reason, ok := proxyReason(op.Op, op.Err, op.Err)
+	if !ok {
 		return nil, false
 	}
 	return &ProxyConnectError{cause: boxValue[error](op), reason: reason}, true
+}
+
+// opProxyConnect and opSocksConnect are the Op of net/http's *net.OpError
+// for a failure to reach a proxy and for a SOCKS5 handshake failure.
+const (
+	opProxyConnect = "proxyconnect"
+	opSocksConnect = "socks connect"
+)
+
+// proxyReason names a failed tunnel's reason from a *net.OpError's Op and
+// cause, and reports false for an Op no tunnel uses. raw is the cause as
+// net/http returned it, read only for a SOCKS5 reply's words (socksText).
+func proxyReason(op string, cause, raw error) (ProxyConnectReason, bool) {
+	switch op {
+	case opProxyConnect:
+		switch {
+		case isDNSFailure(cause):
+			return ProxyLookupFailed, true
+		case isTLSFailure(cause):
+			return ProxyTLSFailed, true
+		}
+		return ProxyDialFailed, true
+	case opSocksConnect:
+		return socksReason(cause, socksText(raw)), true
+	}
+	return 0, false
 }
 
 // socksReasons are the texts net/http gives a SOCKS5 login or CONNECT refusal
@@ -144,19 +160,27 @@ var socksReasons = map[string]ProxyConnectReason{
 }
 
 // socksReason reads a SOCKS5 handshake failure: a close or a connection fault
-// CauseOf names is ProxyDialFailed, a known refusal text its reason, and
+// CauseOf names is ProxyDialFailed, a known reply text its reason, and
 // anything else ProxyRefused, so a text a Go release changes never reads
 // transient.
-func socksReason(cause error) ProxyConnectReason {
+func socksReason(cause error, text string) ProxyConnectReason {
 	if errors.Is(cause, io.EOF) || CauseOf(cause) != CauseUnknown {
 		return ProxyDialFailed
 	}
-	if cause != nil {
-		if reason, ok := socksReasons[cause.Error()]; ok {
-			return reason
-		}
+	if reason, ok := socksReasons[text]; ok {
+		return reason
 	}
 	return ProxyRefused
+}
+
+// socksText is a SOCKS5 reply's words, which net/http's client writes with
+// errors.New: the one foreign rendering this package reads, and only into a
+// reason. Any other cause has none.
+func socksText(cause error) string {
+	if reflect.TypeOf(cause) == errorStringType {
+		return cause.Error()
+	}
+	return ""
 }
 
 // proxyConnectResponse answers every built transport's OnProxyConnectResponse.

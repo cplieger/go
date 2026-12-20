@@ -780,7 +780,7 @@ func TestGetBytes_retries_on_transient_transport_error(t *testing.T) {
 
 func TestGetBytes_create_request_error_fails_fast(t *testing.T) {
 	// DEL control character (0x7f) makes http.NewRequestWithContext fail, and
-	// net/url quotes the whole URL it refused, so the door reports the parse
+	// net/url quotes the whole URL it refused, so the door reports the opaque
 	// class instead.
 	_, err := httpclient.GetBytes(t.Context(), http.DefaultClient, "http://example.com/\x7f",
 		httpclient.WithBaseDelay(time.Millisecond))
@@ -790,8 +790,8 @@ func TestGetBytes_create_request_error_fails_fast(t *testing.T) {
 	if strings.Contains(err.Error(), "retries exhausted") {
 		t.Errorf("error = %v, want fast-fail (not retries-exhausted wrap)", err)
 	}
-	if err.Error() != "bad request url" {
-		t.Errorf("error = %q, want the fixed parse reason %q", err, "bad request url")
+	if err.Error() != "transport failure" {
+		t.Errorf("error = %q, want the opaque class %q", err, "transport failure")
 	}
 	if strings.Contains(err.Error(), "example.com") || strings.Contains(err.Error(), "\x7f") {
 		t.Errorf("error = %q, still renders the refused URL", err)
