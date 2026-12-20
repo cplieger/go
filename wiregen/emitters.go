@@ -487,12 +487,15 @@ const (
 	// The shared identifier only biases fast-check toward shallow values, so a
 	// recursive type terminates with high probability rather than always, and a
 	// deep draw overflows the stack. At this depth on the shared counter a
-	// recursive type's oneof is forced to its non-recursive first branch.
+	// recursive type's oneof is forced to its first branch, a leaf that ends.
 	arbRecursionCap = `{ maxDepth: 5, depthIdentifier: "` + arbDepthIdentifier + `" }`
 	arbJSON         = "fc.jsonValue()"
 	arbString       = "fc.string()"
 	arbBool         = "fc.boolean()"
 	arbBase64       = "fc.base64String()"
+	// A time.Time crosses as RFC 3339 text, which toISOString writes for a
+	// date within the four-digit years.
+	arbTime         = `fc.date({ min: new globalThis.Date("0000-01-01T00:00:00.000Z"), max: new globalThis.Date("9999-12-31T23:59:59.999Z"), noInvalidDate: true }).map((d) => d.toISOString())`
 	arbFiniteNumber = "fc.double({ noNaN: true, noDefaultInfinity: true })"
 )
 
@@ -501,8 +504,7 @@ func arbName(tsName string) string { return "arb" + tsName }
 
 // generateArbitraries writes the arbitraries file: one fast-check arbitrary per
 // registered enum and per registered type, plus the ARBITRARY_BY_TYPE lookup
-// table a consumer's property test iterates. Callers have already rejected a
-// missing ArbitrariesImport by defaulting it in initDefaults.
+// table a consumer's property test iterates.
 func (g *generator) generateArbitraries(w *strings.Builder, engine *astEngine) {
 	var body strings.Builder
 	g.emitEnumArbitraries(&body)
@@ -510,17 +512,17 @@ func (g *generator) generateArbitraries(w *strings.Builder, engine *astEngine) {
 	g.emitArbitraryTable(&body, engine)
 
 	w.WriteString(headerComment)
-	w.WriteString("import fc from \"" + fastCheckModule + "\";\n")
+	w.WriteString("import * as fc from \"" + fastCheckModule + "\";\n")
 	g.emitArbTypeImports(w, engine)
 	w.WriteString(body.String())
 }
 
-// emitArbTypeImports writes the `import type { … }` line naming every type and
-// enum the emitted arbitraries annotate, sorted.
+// emitArbTypeImports writes the `import type { … }` line naming every type
+// form and enum the emitted arbitraries annotate, sorted.
 func (g *generator) emitArbTypeImports(w *strings.Builder, engine *astEngine) {
 	names := map[string]bool{}
-	for _, ti := range engine.types {
-		names[ti.Name] = true
+	for _, m := range engine.allForms() {
+		names[m.name] = true
 	}
 	for wt := range g.enums {
 		names[g.names[wt]] = true
@@ -555,10 +557,14 @@ func (g *generator) emitEnumArbitraries(w *strings.Builder) {
 	}
 }
 
-// emitTypeArbitraries writes the struct and union arbitraries inside one
-// fc.letrec, then one exported const per type.
+// emitTypeArbitraries writes the arbitraries of every declared form inside
+// one fc.letrec, then one exported const per registered type: its own name's
+// form, so a type only a request carries draws its request form. A renamed
+// type's request form (<Name>Input) is a model entry the request forms tie
+// to, exported nowhere.
 func (g *generator) emitTypeArbitraries(w *strings.Builder, engine *astEngine) {
-	if len(engine.types) == 0 {
+	model := engine.allForms()
+	if len(model) == 0 {
 		return
 	}
 	// fc.letrec ties every reference by name and resolves it when a value is
@@ -567,17 +573,19 @@ func (g *generator) emitTypeArbitraries(w *strings.Builder, engine *astEngine) {
 	// would be a temporal-dead-zone ReferenceError at module evaluation, which
 	// no consumer's typecheck reports.
 	w.WriteString("const arbModel = fc.letrec<{\n")
-	for _, ti := range engine.types {
-		tn := ti.Name
-		w.WriteString("  " + tn + ": " + tn + ";\n")
+	for _, m := range model {
+		w.WriteString("  " + m.name + ": " + m.name + ";\n")
 	}
-	edges := g.arbEdges(engine)
-	reaches := arbReachability(engine, edges)
-	var model strings.Builder
+	edges := arbEdges(model)
+	reaches := make(map[string]map[string]bool, len(model))
+	for _, m := range model {
+		reaches[m.name] = reachableFrom(edges[m.name], edges)
+	}
+	var body strings.Builder
 	tied := false
-	for _, ti := range engine.types {
-		model.WriteString("  " + tsLiteralKey(ti.Name) + ": " + g.arbForType(ti, reaches) + ",\n")
-		tied = tied || len(edges[ti.Type]) > 0
+	for _, m := range model {
+		body.WriteString("  " + tsLiteralKey(m.name) + ": " + g.arbForType(m, reaches, engine.ends[m.name]) + ",\n")
+		tied = tied || len(edges[m.name]) > 0
 	}
 	// The callback names tie only when an arbitrary calls it, so a consumer's
 	// noUnusedParameters accepts a registry with no reference between types.
@@ -586,7 +594,7 @@ func (g *generator) emitTypeArbitraries(w *strings.Builder, engine *astEngine) {
 	} else {
 		w.WriteString("}>(() => ({\n")
 	}
-	w.WriteString(model.String())
+	w.WriteString(body.String())
 	w.WriteString("}));\n\n")
 	for _, ti := range engine.types {
 		tn := ti.Name
@@ -595,15 +603,17 @@ func (g *generator) emitTypeArbitraries(w *strings.Builder, engine *astEngine) {
 	w.WriteString("\n")
 }
 
-// arbForType renders one registered type's arbitrary: a oneof over the cases
-// for a union, otherwise a record over the fields. A type that can reach
-// itself is a depth-capped oneof of its leaf records and its full ones.
-func (g *generator) arbForType(ti *typeInfo, reaches map[Type]map[Type]bool) string {
+// arbForType renders one form's arbitrary: a oneof over the cases for a
+// union, otherwise a record over the fields. A form that can reach itself is
+// a depth-capped oneof of its leaf records and its full ones; end is a
+// union's end case (rankEnds).
+func (g *generator) arbForType(m form, reaches map[string]map[string]bool, end int) string {
+	ti, in := m.ti, m.in
 	var recursive func(*fieldInfo) bool
-	if reaches[ti.Type][ti.Type] {
+	if reaches[m.name][m.name] {
 		recursive = func(f *fieldInfo) bool {
-			for _, ref := range g.arbRefs(f) {
-				if ref == ti.Type || reaches[ref][ti.Type] {
+			for _, ref := range arbRefs(f, in) {
+				if ref == m.name || reaches[ref][m.name] {
 					return true
 				}
 			}
@@ -611,10 +621,10 @@ func (g *generator) arbForType(ti *typeInfo, reaches map[Type]map[Type]bool) str
 		}
 	}
 	if ti.Union != nil {
-		return g.arbForUnion(ti, recursive)
+		return g.arbForUnion(ti, in, recursive, end)
 	}
 	if ti.Map != nil {
-		return g.arbForMap(ti, recursive != nil)
+		return g.arbForMap(ti, in, recursive != nil)
 	}
 	if len(ti.Fields) == 0 {
 		return "fc.record({})"
@@ -624,36 +634,38 @@ func (g *generator) arbForType(ti *typeInfo, reaches map[Type]map[Type]bool) str
 		fields = append(fields, &ti.Fields[i])
 	}
 	if recursive == nil {
-		return g.arbRecord(fields, "  ", nil, nil)
+		return g.arbRecord(fields, in, "  ", nil, nil)
 	}
 	return "fc.oneof(\n    " + arbRecursionCap + ",\n    " +
-		g.arbRecord(fields, "    ", recursive, nil) + ",\n    " +
-		g.arbRecord(fields, "    ", nil, nil) + ",\n  )"
+		g.arbRecord(fields, in, "    ", recursive, nil) + ",\n    " +
+		g.arbRecord(fields, in, "    ", nil, nil) + ",\n  )"
 }
 
-// arbRecord renders an fc.record over fields at the given closing indent,
-// fixed giving a field's arbitrary by wire name. With a non-nil recursive
-// predicate it renders the LEAF record a depth cap forces: a recursive
-// optional field is absent, a recursive nullable one null and a recursive
-// collection empty, while a recursive required struct field keeps its tie,
-// because that type is capped too and rankEnds proves its capped draw ends.
-func (g *generator) arbRecord(fields []*fieldInfo, indent string, recursive func(*fieldInfo) bool, fixed map[string]string) string {
+// arbRecord renders an fc.record over fields in the form in names, at the
+// given closing indent, fixed giving a field's arbitrary by wire name. With a
+// non-nil recursive predicate it renders the LEAF record a depth cap forces:
+// a recursive field the form may omit is absent, and any other ends by
+// arbLeafEnd, while a recursive struct field that must be present and not
+// null keeps its tie, because that type is capped too and rankEnds proves
+// its capped draw ends.
+func (g *generator) arbRecord(fields []*fieldInfo, in *inputs, indent string, recursive func(*fieldInfo) bool, fixed map[string]string) string {
 	var b strings.Builder
 	var required []string
 	b.WriteString("fc.record(\n" + indent + "  {\n")
 	for _, f := range fields {
 		leaf := recursive != nil && recursive(f)
-		if leaf && f.optional() {
+		omit := f.mayOmit(in)
+		if leaf && omit {
 			continue
 		}
-		if !f.optional() {
+		if !omit {
 			required = append(required, "\""+tsStringLiteral(f.WireName)+"\"")
 		}
-		expr := g.arbFieldExpr(f)
+		expr := g.arbFieldExpr(f, in)
 		if fx, ok := fixed[f.WireName]; ok {
 			expr = fx
 		}
-		if end := arbLeafEnd(f); leaf && end != "" {
+		if end := g.arbLeafEnd(f, in, false); leaf && end != "" {
 			expr = end
 		}
 		b.WriteString(indent + "    " + tsLiteralKey(f.WireName) + ": " + expr + ",\n")
@@ -666,67 +678,72 @@ func (g *generator) arbRecord(fields []*fieldInfo, indent string, recursive func
 	return b.String()
 }
 
-// arbLeafEnd is the value that ends a recursive required field in a leaf
-// record, or "" for a struct tie, which ends through its own cap.
-func arbLeafEnd(f *fieldInfo) string {
-	switch {
-	case f.nullable():
+// arbLeafEnd is the value that ends a recursive f in a leaf record, in the
+// form in names, as a member or, with elem, a collection element: null where
+// the form allows it, an empty collection where its Count allows one, else
+// a collection of the Count's least length whose items end the same way, a
+// tie among them. It is "" for a struct tie, which ends through its own cap.
+func (g *generator) arbLeafEnd(f *fieldInfo, in *inputs, elem bool) string {
+	if f.mayBeNull(in, elem) {
 		return "fc.constant(null)"
-	case f.Kind == kindSlice:
-		return "fc.constant<" + f.TSType + ">([])"
-	case f.Kind == kindMap:
-		return "fc.constant<" + f.TSType + ">({})"
+	}
+	switch f.Kind {
+	case kindSlice:
+		n := f.leastItems()
+		if n == 0 {
+			return "fc.constant<" + tsIn(f, in) + ">([])"
+		}
+		item := g.arbLeafEnd(f.Elem, in, true)
+		if item == "" {
+			item = g.arbElemValue(f.Elem, in)
+		}
+		return fmt.Sprintf("fc.array(%s, { minLength: %d, maxLength: %d, depthIdentifier: %q })", item, n, n, arbDepthIdentifier)
+	case kindMap:
+		return "fc.constant<" + tsIn(f, in) + ">({})"
 	}
 	return ""
 }
 
-// arbRefs lists the registered types a field's arbitrary ties to.
-func (g *generator) arbRefs(f *fieldInfo) []Type {
+// arbRefs lists the model entries a field's arbitrary ties to in the form
+// in names.
+func arbRefs(f *fieldInfo, in *inputs) []string {
 	switch {
 	case f == nil:
 		return nil
 	case f.Kind == kindStruct || f.mapRef():
-		return []Type{f.Ref}
+		return []string{refName(f, in)}
 	case f.Kind == kindSlice || f.Kind == kindMap:
-		return g.arbRefs(f.Elem)
+		return arbRefs(f.Elem, in)
 	}
 	return nil
 }
 
-// arbForMap is a named map's arbitrary: a dictionary of its value, capped
-// with the empty map, which ends it, when the map reaches itself.
-func (g *generator) arbForMap(ti *typeInfo, recursive bool) string {
-	dict := g.arbElemValue(ti.Map)
+// arbForMap is a named map's arbitrary in the form in names: a dictionary of
+// its value, capped with the empty map, which ends it, when the map reaches
+// itself. The null a request body of the map may hold is the body's
+// (bodyType), not the map's.
+func (g *generator) arbForMap(ti *typeInfo, in *inputs, recursive bool) string {
+	dict := g.arbElemValue(ti.Map, in)
 	if !recursive {
 		return dict
 	}
 	return "fc.oneof(\n    " + arbRecursionCap + ",\n    fc.constant({}),\n    " + dict + ",\n  )"
 }
 
-// arbReachability answers, for every registered type, which registered types
-// its arbitrary can reach through ties, unions included.
-func arbReachability(engine *astEngine, edges map[Type][]Type) map[Type]map[Type]bool {
-	reaches := make(map[Type]map[Type]bool, len(edges))
-	for _, ti := range engine.types {
-		reaches[ti.Type] = reachableFrom(edges[ti.Type], edges)
-	}
-	return reaches
-}
-
-// arbEdges maps each registered type to the types its arbitrary ties to.
-func (g *generator) arbEdges(engine *astEngine) map[Type][]Type {
-	edges := make(map[Type][]Type, len(engine.types))
-	for _, ti := range engine.types {
-		for _, f := range ti.graphFields() {
-			edges[ti.Type] = append(edges[ti.Type], g.arbRefs(f)...)
+// arbEdges maps each model entry to the entries its arbitrary ties to.
+func arbEdges(model []form) map[string][]string {
+	edges := make(map[string][]string, len(model))
+	for _, m := range model {
+		for _, f := range m.ti.graphFields() {
+			edges[m.name] = append(edges[m.name], arbRefs(f, m.in)...)
 		}
 	}
 	return edges
 }
 
 // reachableFrom is the set of nodes reachable from start over edges.
-func reachableFrom(start []Type, edges map[Type][]Type) map[Type]bool {
-	seen := map[Type]bool{}
+func reachableFrom[N comparable](start []N, edges map[N][]N) map[N]bool {
+	seen := map[N]bool{}
 	stack := slices.Clone(start)
 	for len(stack) > 0 {
 		n := stack[len(stack)-1]
@@ -740,11 +757,11 @@ func reachableFrom(start []Type, edges map[Type][]Type) map[Type]bool {
 	return seen
 }
 
-// arbFieldExpr returns the arbitrary expression for one struct field. Each
-// draw satisfies the validator the field's decoder emits.
-func (g *generator) arbFieldExpr(f *fieldInfo) string {
-	expr := g.arbElemValue(f)
-	if f.nullable() && !f.optional() {
+// arbFieldExpr returns the arbitrary expression for one struct field in the
+// form in names: its value, or null where the form allows it.
+func (g *generator) arbFieldExpr(f *fieldInfo, in *inputs) string {
+	expr := g.arbElemValue(f, in)
+	if f.mayBeNull(in, false) {
 		expr = "fc.option(" + expr + ", { nil: null })"
 	}
 	return expr
@@ -752,15 +769,16 @@ func (g *generator) arbFieldExpr(f *fieldInfo) string {
 
 // arbElemExpr returns the arbitrary for a slice element or map value,
 // recursing through nested collections the way elemDecoderExpr does.
-func (g *generator) arbElemExpr(elem *fieldInfo) string {
-	if elem.nullable() {
-		return "fc.option(" + g.arbElemValue(elem) + ", { nil: null })"
+func (g *generator) arbElemExpr(elem *fieldInfo, in *inputs) string {
+	if elem.mayBeNull(in, true) {
+		return "fc.option(" + g.arbElemValue(elem, in) + ", { nil: null })"
 	}
-	return g.arbElemValue(elem)
+	return g.arbElemValue(elem, in)
 }
 
-// arbElemValue is the arbitrary of f's non-null values.
-func (g *generator) arbElemValue(f *fieldInfo) string {
+// arbElemValue is the arbitrary of f's values in the form in names, without
+// the null its member or element may hold (raw JSON draws null as data).
+func (g *generator) arbElemValue(f *fieldInfo, in *inputs) string {
 	if f.Const != "" {
 		return "fc.constant(" + f.TSType + " as const)"
 	}
@@ -770,26 +788,28 @@ func (g *generator) arbElemValue(f *fieldInfo) string {
 		if f.Bounds != nil && f.Bounds.unique {
 			arb = "fc.uniqueArray("
 		}
-		return arb + g.arbElemExpr(f.Elem) + ", " + arbArrayConstraintsFor(f.Bounds) + ")"
+		return arb + g.arbElemExpr(f.Elem, in) + ", " + arbArrayConstraintsFor(f.Bounds) + ")"
 	case kindMap:
 		if f.mapRef() {
-			return "tie(\"" + f.RefName + "\")"
+			return "tie(\"" + refName(f, in) + "\")"
 		}
 		keys := "fc.string()"
 		if r := f.KeyRange; r != nil {
 			// encoding/json writes an integer key as its decimal text.
 			keys = "fc.bigInt({ min: globalThis.BigInt(\"" + r[0] + "\"), max: globalThis.BigInt(\"" + r[1] + "\") }).map(globalThis.String)"
 		}
-		return "fc.dictionary(" + keys + ", " + g.arbElemExpr(f.Elem) + ", " + arbRecordConstraints + ")"
+		return "fc.dictionary(" + keys + ", " + g.arbElemExpr(f.Elem, in) + ", " + arbRecordConstraints + ")"
 	case kindStruct:
-		return "tie(\"" + f.RefName + "\")"
+		return "tie(\"" + refName(f, in) + "\")"
 	case kindEnum:
 		return arbName(f.RefName)
 	case kindBytes:
 		return arbBase64
 	case kindRaw:
 		return arbJSON
-	case kindString, kindNumber, kindInt, kindUint, kindBool, kindQuoted, kindTime:
+	case kindTime:
+		return arbTime
+	case kindString, kindNumber, kindInt, kindUint, kindBool, kindQuoted:
 		// A primitive's arbitrary is built below.
 	}
 	if b := f.checkedBounds(); b != nil {
@@ -855,8 +875,7 @@ func arbPrim(tsType string) string {
 
 // emitArbitraryTable writes the ARBITRARY_BY_TYPE lookup table, keyed by TS
 // name and total over the registry: every registered type and enum has a row,
-// and a row exists for nothing else. A consumer asserts that set against its
-// exported decoders, which is what makes an orphaned arbitrary impossible.
+// and a row exists for nothing else.
 func (g *generator) emitArbitraryTable(w *strings.Builder, engine *astEngine) {
 	rows := map[string]bool{}
 	for _, ti := range engine.types {

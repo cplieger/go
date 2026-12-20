@@ -144,6 +144,8 @@ type astEngine struct {
 	keys  []types.Type
 	gen   *generator
 	forms *inputs // requestForms' answer, once types are planned
+	// ends maps each union form's TS name to its end case (rankEnds).
+	ends map[string]int
 	// sizes is the target's, from the loaded packages: int, uint and
 	// uintptr are 32 or 64 bits by GOARCH.
 	sizes types.Sizes

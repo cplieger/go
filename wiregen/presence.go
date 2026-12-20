@@ -24,6 +24,39 @@ func (f *fieldInfo) optionalIn() bool {
 	return !f.CaseRequired && httpwire.RequestMemberOptional(f.member())
 }
 
+// mayOmit reports whether the form in names may leave f's key out: a
+// request's rule (optionalIn) when in is set, else an answer's (optional).
+func (f *fieldInfo) mayOmit(in *inputs) bool {
+	if in != nil {
+		return f.optionalIn()
+	}
+	return f.optional()
+}
+
+// mayBeNull reports whether f may be null in the form in names, as a member
+// or, with elem, as a collection element: in a request by nullIn or nullElem
+// unless f refuses null, in an answer when f is nullable and, as a member,
+// required.
+func (f *fieldInfo) mayBeNull(in *inputs, elem bool) bool {
+	switch {
+	case in != nil && elem:
+		return f.nullElem() && !f.refusesNull()
+	case in != nil:
+		return f.nullIn() && !f.refusesNull()
+	case elem:
+		return f.nullable()
+	}
+	return f.nullable() && !f.optional()
+}
+
+// leastItems is the least number of items f's Count allows, 0 with none.
+func (f *fieldInfo) leastItems() int {
+	if f.Bounds == nil || !f.Bounds.hasCount {
+		return 0
+	}
+	return f.Bounds.minItems
+}
+
 // member is f's presence as jsonshape reads a JSON member.
 func (f *fieldInfo) member() jsonshape.Member {
 	return jsonshape.Member{Omittable: f.Omittable, Pointer: f.Ptrs > 0, ViaPointer: f.ViaEmbedPtr}

@@ -118,19 +118,58 @@ func (in *inputs) decl(ti *typeInfo, request bool) string {
 	return w.String()
 }
 
-// emitForms writes ti's declarations: its response form, then its request
-// form as <Name>Input when that differs; a type only a request carries is
+// form is one declaration of a registered type: the TS name it is written
+// under, and the request form's names, nil for the response form.
+type form struct {
+	ti   *typeInfo
+	in   *inputs
+	name string
+}
+
+// forms lists ti's declarations: its response form, then its request form
+// as <Name>Input when that differs; a type only a request carries is
 // written in its request form alone.
-func (in *inputs) emitForms(w *strings.Builder, ti *typeInfo) {
+func (in *inputs) forms(ti *typeInfo) []form {
 	switch {
 	case in.renamed(ti.Type):
-		emitDecl(w, ti, ti.Name, nil)
-		emitDecl(w, ti, inputName(ti.Name), in)
+		return []form{{ti: ti, name: ti.Name}, {ti: ti, in: in, name: inputName(ti.Name)}}
 	case in.differs[ti.Type]:
-		emitDecl(w, ti, ti.Name, in)
-	default:
-		emitDecl(w, ti, ti.Name, nil)
+		return []form{{ti: ti, in: in, name: ti.Name}}
 	}
+	return []form{{ti: ti, name: ti.Name}}
+}
+
+// allForms lists every planned type's declarations (forms), in type order.
+func (e *astEngine) allForms() []form {
+	out := make([]form, 0, len(e.types))
+	for _, ti := range e.types {
+		out = append(out, e.requestForms().forms(ti)...)
+	}
+	return out
+}
+
+// emitForms writes ti's declarations (forms).
+func (in *inputs) emitForms(w *strings.Builder, ti *typeInfo) {
+	for _, f := range in.forms(ti) {
+		emitDecl(w, ti, f.name, f.in)
+	}
+}
+
+// refName is the TS name of the struct or named map f names, in the form in
+// names: the request form's when in is set.
+func refName(f *fieldInfo, in *inputs) string {
+	if in == nil {
+		return f.RefName
+	}
+	return in.name(f.Ref)
+}
+
+// tsIn is f's TS type without its own null, in the form in names.
+func tsIn(f *fieldInfo, in *inputs) string {
+	if in == nil {
+		return f.TSType
+	}
+	return in.tsType(f)
 }
 
 // emitDecl writes ti's declaration under name in the form in names: the

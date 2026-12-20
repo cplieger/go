@@ -50,9 +50,6 @@ type unionInfo struct {
 	tag     string
 	payload string // "" when the union types no payload
 	cases   []unionCase
-	// end indexes the case a depth-capped arbitrary draws first, one whose
-	// required fields reach no type that cannot end (rankEnds).
-	end int
 }
 
 // unionCase is one tag value and the non-tag fields it allows, in field
@@ -257,69 +254,112 @@ func (ui *unionInfo) requiredInEveryCase(ti *typeInfo, name string) bool {
 	return true
 }
 
-// rankEnds checks every union has a finite value and sets its end case. A
-// value ends when each required struct field's type does: a type ends in
-// round n when every tie its value must hold ended in an earlier round, a
-// union through its first case that does. Collections can be empty and
-// optional fields absent, so only required struct ties count, and only a
-// Required entry can close a cycle of them, since Go refuses a struct that
-// holds itself by value.
+// rankEnds checks that every declared form of every type has a finite
+// value and records in e.ends each union form's end case, the case its
+// depth-capped arbitrary draws first. A form ends in round n when every
+// value it must hold (needsEnded) names a form that ended in an earlier
+// round; a union's end case is its first case, in case order, that ends in
+// the first round any does. Go refuses a struct that holds itself by value,
+// so only a Required entry, a Count's least items or, in a request, a member
+// promoted through an embedded pointer can close a cycle of such values.
 func (e *astEngine) rankEnds() error {
 	ranked := map[Type]bool{}
 	for _, u := range e.unions {
 		ranked[u.Type.named()] = true
 	}
-	ended := map[Type]bool{}
-	for {
-		var next []Type
-		for _, ti := range e.types {
-			if !ended[ti.Type] && e.endsWith(ti, ended, ranked[ti.Type]) {
-				next = append(next, ti.Type)
-			}
-		}
-		if len(next) == 0 {
-			break
-		}
-		for _, wt := range next {
-			ended[wt] = true
-		}
-	}
+	model := e.allForms()
+	ended := e.rankRounds(model, ranked)
 	var errs []error
-	for _, u := range e.unions {
-		if !ended[u.Type.named()] {
-			errs = append(errs, fmt.Errorf("wiregen: union %s: every case requires a field no finite value fills", goName(u.Type)))
+	for _, m := range model {
+		if !ended[m.name] {
+			errs = append(errs, unended(m, ranked[m.ti.Type]))
 		}
 	}
 	return errors.Join(errs...)
 }
 
-// endsWith reports whether ti's value can end given the types in ended,
-// setting a ranked union's end to its first case that can; a union the
-// quoting check dropped is ranked as the struct it is.
-func (*astEngine) endsWith(ti *typeInfo, ended map[Type]bool, ranked bool) bool {
-	if ti.Union == nil || !ranked {
-		fields := make([]*fieldInfo, 0, len(ti.Fields))
-		for i := range ti.Fields {
-			fields = append(fields, &ti.Fields[i])
+// rankRounds ranks model's forms round by round (rankEnds), recording each
+// ranked union's end case in e.ends, and answers the forms that end.
+func (e *astEngine) rankRounds(model []form, ranked map[Type]bool) map[string]bool {
+	e.ends = map[string]int{}
+	ended := map[string]bool{}
+	for {
+		next := map[string]bool{}
+		for _, m := range model {
+			if ended[m.name] {
+				continue
+			}
+			if end, ok := m.endsWith(ended, ranked[m.ti.Type]); ok {
+				next[m.name] = true
+				if ranked[m.ti.Type] {
+					e.ends[m.name] = end
+				}
+			}
 		}
-		return tiesEnded(fields, ended)
-	}
-	for i := range ti.Union.cases {
-		if tiesEnded(ti.caseFields(&ti.Union.cases[i]), ended) {
-			ti.Union.end = i
-			return true
+		if len(next) == 0 {
+			return ended
 		}
+		maps.Copy(ended, next)
 	}
-	return false
 }
 
-// tiesEnded reports whether every required struct field of fields that
-// cannot be null names a type in ended.
-func tiesEnded(fields []*fieldInfo, ended map[Type]bool) bool {
+// unended is the refusal of form m, which has no finite value.
+func unended(m form, ranked bool) error {
+	form := ""
+	if m.in != nil {
+		form = " in its request form"
+	}
+	if ranked {
+		return fmt.Errorf("wiregen: union %s%s: every case requires a field no finite value fills", goName(m.ti.Type), form)
+	}
+	return fmt.Errorf("wiregen: %s%s: a field it requires holds no finite value", typeLabel(m.ti.Type), form)
+}
+
+// endsWith reports whether m's value can end given the forms in ended and,
+// for a ranked union, its first case that can; a union the quoting check
+// dropped is ranked as the struct it is.
+func (m form) endsWith(ended map[string]bool, ranked bool) (end int, ok bool) {
+	ti := m.ti
+	if ti.Union == nil || !ranked {
+		for i := range ti.Fields {
+			if !needsEnded(&ti.Fields[i], m.in, false, ended) {
+				return 0, false
+			}
+		}
+		return 0, true
+	}
+	for i := range ti.Union.cases {
+		if allEnded(ti.caseFields(&ti.Union.cases[i]), m.in, ended) {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
+// allEnded reports whether every field of fields has ended (needsEnded).
+func allEnded(fields []*fieldInfo, in *inputs, ended map[string]bool) bool {
 	for _, f := range fields {
-		if f.Kind == kindStruct && !f.optional() && !f.nullable() && !ended[f.Ref] {
+		if !needsEnded(f, in, false, ended) {
 			return false
 		}
+	}
+	return true
+}
+
+// needsEnded reports whether every value f must hold in the form in names,
+// as a member or, with elem, a collection element, names a form in ended:
+// none when the form may leave f out or null; a struct's own form; and for
+// a collection whose Count needs items, what its items must hold. A map can
+// be empty, so it needs nothing.
+func needsEnded(f *fieldInfo, in *inputs, elem bool, ended map[string]bool) bool {
+	if (!elem && f.mayOmit(in)) || f.mayBeNull(in, elem) {
+		return true
+	}
+	switch f.Kind {
+	case kindStruct:
+		return ended[refName(f, in)]
+	case kindSlice:
+		return f.leastItems() == 0 || needsEnded(f.Elem, in, true, ended)
 	}
 	return true
 }
@@ -593,18 +633,18 @@ func (g *generator) emitUnionDecoder(w *strings.Builder, ti *typeInfo, used *use
 	w.WriteString("};\n\n")
 }
 
-// arbForUnion renders a union's arbitrary: a draw from any case, the tag
-// fixed to the case's value. A union that can reach itself is depth-capped
-// like a recursive struct, its end case's leaf first, since fast-check's
-// oneof draws only its first arbitrary at maxDepth
+// arbForUnion renders a union's arbitrary in the form in names: a draw from
+// any case, the tag fixed to the case's value. A union that can reach itself
+// is depth-capped like a recursive struct, its end case's leaf first, since
+// fast-check's oneof draws only its first arbitrary at maxDepth
 // (https://fast-check.dev/docs/core-blocks/arbitraries/combiners/any/#oneof).
-func (g *generator) arbForUnion(ti *typeInfo, recursive func(*fieldInfo) bool) string {
+func (g *generator) arbForUnion(ti *typeInfo, in *inputs, recursive func(*fieldInfo) bool, end int) string {
 	render := func(indent string, rec func(*fieldInfo) bool) []string {
 		out := make([]string, 0, len(ti.Union.cases))
 		for i := range ti.Union.cases {
 			uc := &ti.Union.cases[i]
 			fixed := map[string]string{ti.Union.tag: "fc.constant(\"" + tsStringLiteral(uc.value) + "\" as const)"}
-			out = append(out, g.arbRecord(ti.caseFields(uc), indent, rec, fixed))
+			out = append(out, g.arbRecord(ti.caseFields(uc), in, indent, rec, fixed))
 		}
 		return out
 	}
@@ -612,7 +652,6 @@ func (g *generator) arbForUnion(ti *typeInfo, recursive func(*fieldInfo) bool) s
 		return "fc.oneof(\n    " + strings.Join(render("    ", nil), ",\n    ") + ",\n  )"
 	}
 	leaves := render("    ", recursive)
-	end := ti.Union.end
 	leaves = append(append([]string{leaves[end]}, leaves[:end]...), leaves[end+1:]...)
 	full := render("    ", nil)
 	return "fc.oneof(\n    " + arbRecursionCap + ",\n    " + strings.Join(append(leaves, full...), ",\n    ") + ",\n  )"
