@@ -94,10 +94,15 @@ type personCase struct {
 	action  string
 	got     []error
 	rewrite func(error) error
+	// with, when set, is the deciding handlers' whole error.
+	with    func(ctx context.Context) error
 	entries int // keys.rotate's, whose handler decides nothing
 }
 
 func (pc *personCase) decide(ctx context.Context) error {
+	if pc.with != nil {
+		return pc.with(ctx)
+	}
 	err := httpwire.RequirePerson(ctx, pc.action)
 	pc.got = append(pc.got, err)
 	if pc.rewrite != nil {
@@ -274,6 +279,70 @@ func TestARequirePersonRefusalAnswersAsTheBinderGaveIt(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// Each refusal RequirePerson issues in a request answers as issued, the
+// first as well as the last, and one behind another *Error is the
+// handler's error, mapped by that first *Error.
+func TestEveryRefusalARequestIssuedAnswersAsIssued(t *testing.T) {
+	edited := func(err error) error {
+		if e, ok := errors.AsType[*httpwire.Error](err); ok {
+			e.Code, e.Reason = "job_running", "edited"
+		}
+		return err
+	}
+	for name, tc := range map[string]struct {
+		path, first, second string
+		pick                func(first, second error) error
+		status              int
+		code                errcode.Code
+		reason              string
+	}{
+		"the first of two, JSON":  {"/api/settings/change", "secret_retarget", "person_setting", func(f, _ error) error { return f }, 403, "person_required", "secret_retarget"},
+		"the second of two, JSON": {"/api/settings/change", "secret_retarget", "person_setting", func(_, s error) error { return s }, 403, "person_required", "person_setting"},
+		"the first of two, Raw":   {"/api/archive/export", "accounts_archive", "accounts_archive", func(f, _ error) error { return f }, 403, "person_required", "accounts_archive"},
+		"behind another *Error, JSON": {"/api/settings/change", "secret_retarget", "person_setting", func(f, _ error) error {
+			return errors.Join(&httpwire.Error{Code: "not_found", Message: "no such setting"}, f)
+		}, 404, "not_found", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pc := newPersonCase(t, httpwire.WithLogger(slog.New(&logSink{})))
+			pc.with = func(ctx context.Context) error {
+				first := edited(httpwire.RequirePerson(ctx, tc.first))
+				return tc.pick(first, edited(httpwire.RequirePerson(ctx, tc.second)))
+			}
+			rec := answer(pc.api, request(http.MethodPost, tc.path, "", "Principal", "key"))
+			if env := envelopeOf(t, rec); rec.Code != tc.status || env.Code != tc.code || env.Reason != tc.reason {
+				t.Errorf("answered %d %s, want %d %q reason %q", rec.Code, rec.Body, tc.status, tc.code, tc.reason)
+			}
+		})
+	}
+}
+
+// Each internal_error RequirePerson answers in a request answers as it
+// issued it, as its refusals do.
+func TestRequirePersonsInternalErrorAnswersAsIssued(t *testing.T) {
+	for name, tc := range map[string]struct{ principal, action string }{
+		"an action the row lacks":              {"fresh session", "admin_account"},
+		"a guard error":                        {"nobody", "secret_retarget"},
+		"a guard code off the union":           {"stray code", "secret_retarget"},
+		"a guard code only the binder answers": {"binder code", "secret_retarget"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pc := newPersonCase(t, httpwire.WithLogger(slog.New(&logSink{})))
+			pc.action = tc.action
+			pc.rewrite = func(err error) error {
+				if e, ok := errors.AsType[*httpwire.Error](err); ok {
+					e.Code = "not_found"
+				}
+				return err
+			}
+			rec := answer(pc.api, request(http.MethodPost, "/api/settings/change", "", "Principal", tc.principal))
+			if env := envelopeOf(t, rec); rec.Code != http.StatusInternalServerError || env.Code != "internal_error" {
+				t.Errorf("answered %d %s, want 500 internal_error as RequirePerson issued it", rec.Code, rec.Body)
+			}
+		})
 	}
 }
 

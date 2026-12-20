@@ -600,9 +600,9 @@ func (c *tableChecker) textParts(ep *Endpoint, at string) {
 		c.failEach(at+": ", textPartProblems(ep.Query, fields, parts, text))
 	}
 	if ep.Request != nil {
-		c.failEach(at+": ", refusalProblems(ep.Request, map[reflect.Type]bool{}))
+		c.failEach(at+": ", refusalProblems(ep.Request, newVisits()))
 	}
-	answers := map[reflect.Type]bool{}
+	answers := newVisits()
 	for _, t := range append([]reflect.Type{ep.Response}, successTypes(ep)...) {
 		if t != nil {
 			c.failEach(at+": ", answerProblems(t, answers))
@@ -648,7 +648,7 @@ func (c *tableChecker) refusalCodes(ep *Endpoint, at string) {
 		}
 	}
 	if ep.Request != nil {
-		c.failEach(at+": ", typeProblems(ep.Request, jsonshape.SideRead, map[reflect.Type]bool{}, once))
+		c.failEach(at+": ", typeProblems(ep.Request, jsonshape.SideRead, newVisits(), once))
 	}
 }
 
@@ -1154,7 +1154,7 @@ func (c *tableChecker) event(e *Event, ev string) {
 	if e.Data == nil || e.Data == noneType {
 		c.fail("%s: no Data type", ev)
 	} else {
-		c.failEach(ev+": ", answerProblems(e.Data, map[reflect.Type]bool{}))
+		c.failEach(ev+": ", answerProblems(e.Data, newVisits()))
 	}
 	if len(e.Readers.Schemes) > 0 {
 		c.fail("%s: Readers: Schemes are set only on a row's Access, which admits the stream", ev)

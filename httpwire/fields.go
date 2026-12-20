@@ -707,10 +707,7 @@ func keyProblems(t reflect.Type, side jsonshape.Side) []string {
 	if t.Kind() != reflect.Map || jsonshape.CodecsOf(t).On(side) != jsonshape.CodecKind {
 		return nil
 	}
-	var out []string
-	for _, p := range unreadableRuleProblems(t.Key()) {
-		out = append(out, fmt.Sprintf("type %s has map key %s: %s", t, t.Key(), p))
-	}
+	out := unreadableRuleProblems(t.Key())
 	if p := keyProblem(t, side); p != "" {
 		out = append(out, p)
 	}
@@ -951,8 +948,8 @@ func textFieldTypes(fields []textField) []reflect.Type {
 // refusalProblems is every rule a request body's type t reaches declares
 // that its JSON form cannot hold, the decode does not check one way, or the
 // binder never reads.
-func refusalProblems(t reflect.Type, seen map[reflect.Type]bool) []string {
-	return typeProblems(t, jsonshape.SideRead, seen, func(t reflect.Type) []string {
+func refusalProblems(t reflect.Type, v *visits) []string {
+	return typeProblems(t, jsonshape.SideRead, v, func(t reflect.Type) []string {
 		out := unreadableRuleProblems(t)
 		if p := embeddedMethodProblem(t, jsonshape.PreferredMethod(t, jsonshape.SideRead)); p != "" {
 			// The Values check below reads a text through this method.
@@ -974,13 +971,13 @@ func refusalProblems(t reflect.Type, seen map[reflect.Type]bool) []string {
 // answerProblems is every rule an answer type t reaches that its type
 // cannot hold, encoding/json does not write one way, or the binder never
 // reads, which a generator would publish.
-func answerProblems(t reflect.Type, seen map[reflect.Type]bool) []string {
+func answerProblems(t reflect.Type, v *visits) []string {
 	var out []string
 	if t.Kind() != reflect.Pointer && jsonshape.CodecsOf(t).WriteNeedsAddress {
 		m := jsonshape.PreferredMethod(t, jsonshape.SideWrite)
-		out = append(out, fmt.Sprintf("type %s is written by value, which encoding/json does not address, and its preferred writer %s needs an address; move the method to a value receiver", t, m))
+		out = v.fresh([]string{fmt.Sprintf("type %s is written by value, which encoding/json does not address, and its preferred writer %s needs an address; move the method to a value receiver", t, m)})
 	}
-	return append(out, typeProblems(t, jsonshape.SideWrite, seen, func(t reflect.Type) []string {
+	return append(out, typeProblems(t, jsonshape.SideWrite, v, func(t reflect.Type) []string {
 		var out []string
 		// The check above and addressProblem refuse a writer that needs an
 		// address at the root and in the stored slots addressProblem covers,
@@ -999,19 +996,44 @@ func answerProblems(t reflect.Type, seen map[reflect.Type]bool) []string {
 	})...)
 }
 
+// visits is one walk's record of the types it checked and the problems it
+// reported: a problem two checks find, such as the declaration of an
+// element two byte slices share, is reported once. A problem is its text,
+// which names its type as reflect renders it.
+type visits struct {
+	types    map[reflect.Type]bool
+	problems map[string]bool
+}
+
+func newVisits() *visits {
+	return &visits{types: map[reflect.Type]bool{}, problems: map[string]bool{}}
+}
+
+// fresh is the problems of ps the walk has not reported, now recorded.
+func (v *visits) fresh(ps []string) []string {
+	var out []string
+	for _, p := range ps {
+		if !v.problems[p] {
+			v.problems[p] = true
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 // typeProblems is check's problems of every type t reaches on side, each
-// type once.
-func typeProblems(t reflect.Type, side jsonshape.Side, seen map[reflect.Type]bool, check func(reflect.Type) []string) []string {
+// type checked once.
+func typeProblems(t reflect.Type, side jsonshape.Side, v *visits, check func(reflect.Type) []string) []string {
 	if t == nil {
 		return nil
 	}
-	if t = deref(t); seen[t] {
+	if t = deref(t); v.types[t] {
 		return nil
 	}
-	seen[t] = true
-	out := check(t)
+	v.types[t] = true
+	out := v.fresh(check(t))
 	for _, next := range reached(t, side) {
-		out = append(out, typeProblems(next, side, seen, check)...)
+		out = append(out, typeProblems(next, side, v, check)...)
 	}
 	return out
 }

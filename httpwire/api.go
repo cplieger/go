@@ -673,6 +673,7 @@ func (a *API) hold(ep *Endpoint, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		release, e := a.o.hold(bodiless(r))
 		if e != nil {
+			e, _, _ = markFor(w, r).resolve(e)
 			if !a.holdMayAnswer(ep, e.Code) {
 				a.log().ErrorContext(r.Context(), "httpwire: the hold refused with a code the row may not answer from it, answered internal_not_run", append([]any{attrRow, ep.Name}, a.table.Catalog.codeAttr(e.Code)...)...)
 				e = &Error{Code: CodeInternalNotRun}
@@ -687,11 +688,11 @@ func (a *API) hold(ep *Endpoint, next http.Handler) http.Handler {
 	})
 }
 
-// holdMayAnswer reports whether a hold's refusal with code is written as
-// returned: a code of the row's union that is PreLookup and NoEffect, since
-// a hold answers before the slot and the row's handler; each of
-// httpwire's fixed codes but held_limit keeps the one meaning clients act
-// on; a 401 needs a challenge a hold cannot give (RFC 9110 section 15.5.2).
+// holdMayAnswer reports whether a hold may refuse with code: a code of the
+// row's union that is PreLookup and NoEffect, since a hold answers before
+// the slot and the row's handler; each of httpwire's fixed codes but
+// held_limit keeps the one meaning clients act on; a 401 needs a challenge
+// a hold cannot give (RFC 9110 section 15.5.2).
 func (a *API) holdMayAnswer(ep *Endpoint, code errcode.Code) bool {
 	spec, _ := a.table.Catalog.Lookup(code)
 	return slices.Contains(ep.Errors, code) && a.table.Catalog.PreLookup(code) && spec.NoEffect &&

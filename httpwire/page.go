@@ -289,9 +289,10 @@ func (l *listCursor) seal(dir direction, pos []byte) (string, error) {
 // (Cursor), answers an *Error with cursor_invalid, and one met after the
 // Sealer lost its key since the binder's check an *Error with
 // sealing_key_unavailable. The handler returns it, wrapped or not, and while
-// it is the first *Error errors.AsType finds in the handler's error the row
-// answers the binder's copy of it, whatever the handler changed in it. A
-// handler that answers a success without an OpenCursor that opened the
+// it is the first *Error errors.AsType finds in the handler's error the
+// row's writer answers the binder's copy of it in its place, whatever the
+// handler changed in it (docs/binder.md "Answers and errors"). A handler
+// that answers a success without an OpenCursor that opened the nonempty
 // cursor its request sent answers internal_error. On a row that is not a
 // List row, and once the handler returned, it answers an error, mapped as
 // any error the handler returns.

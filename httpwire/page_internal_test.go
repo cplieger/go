@@ -177,23 +177,29 @@ func TestAnEarlierTagsCursorDoesNotOpen(t *testing.T) {
 }
 
 func TestAnOpenRunningAtReturnCountsAsNone(t *testing.T) {
-	m := &handlerMark{}
-	l := &listCursor{sealer: sealed.New([32]byte{7}), mark: m, at: cursorBindings{row: "items.list"}}
-	if err := l.claim(); err != nil {
-		t.Fatal(err)
-	}
-	if l.close() {
-		t.Error("close answered an open")
-	}
-	refusal := &Error{Code: CodeCursorInvalid}
-	if _, _, err := l.settle(l.at.purpose(nil), nil, false, refusal); !errors.Is(err, errOpenReturned) {
-		t.Errorf("the settled open answered %v, want errOpenReturned", err)
-	}
-	if _, issued, _ := m.resolve(refusal); issued {
-		t.Error("a refusal settled after the return was issued")
-	}
-	if _, err := l.seal(forward, []byte("p")); !errors.Is(err, errSealUnopened) {
-		t.Errorf("a seal after it answered %v, want errSealUnopened", err)
+	for name, refusal := range map[string]*Error{"an open that succeeds": nil, "a refusal": {Code: CodeCursorInvalid}} {
+		t.Run(name, func(t *testing.T) {
+			m := &handlerMark{}
+			l := &listCursor{sealer: sealed.New([32]byte{7}), mark: m, at: cursorBindings{row: "items.list"}}
+			if err := l.claim(); err != nil {
+				t.Fatal(err)
+			}
+			if l.close() {
+				t.Error("close answered an open")
+			}
+			if _, _, err := l.settle(l.at.purpose(nil), []byte("p"), false, refusal); !errors.Is(err, errOpenReturned) {
+				t.Errorf("the settled open answered %v, want errOpenReturned", err)
+			}
+			if _, issued, _ := m.resolve(refusal); refusal != nil && issued {
+				t.Error("a refusal settled after the return was issued")
+			}
+			if _, err := l.seal(forward, []byte("p")); !errors.Is(err, errSealUnopened) {
+				t.Errorf("SealNext after it answered %v, want errSealUnopened", err)
+			}
+			if _, err := l.seal(backward, []byte("p")); !errors.Is(err, errSealUnopened) {
+				t.Errorf("SealPrev after it answered %v, want errSealUnopened", err)
+			}
+		})
 	}
 }
 

@@ -1,9 +1,11 @@
 package httpwire_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"maps"
+	"net/http"
 	"reflect"
 	"slices"
 	"strconv"
@@ -341,6 +343,22 @@ func TestDeriveTakesARequestDecodingCanAllocate(t *testing.T) {
 				t.Errorf("Derive = %v, want the request taken", err)
 			}
 		})
+	}
+}
+
+// The binder allocates an exported embedded pointer as it decodes a
+// request, so the handler reads the members it promotes.
+func TestARequestDecodesMembersAnExportedEmbeddedPointerPromotes(t *testing.T) {
+	c := newCase(t)
+	row(c.tb, "settings.save").Request = reflect.TypeFor[viaPointer]()
+	var got viaPointer
+	c.binds["settings.save"] = httpwire.Bind("settings.save", func(_ context.Context, call httpwire.Call[noP, noQ, viaPointer, noH]) (httpwire.None, error) {
+		got = call.Body
+		return httpwire.None{}, nil
+	})
+	rec := answer(c.mustBuild(t), request(http.MethodPut, "/api/settings", `{"id":7,"name":"b"}`, "If-Match", fixtureIfMatch))
+	if rec.Code != http.StatusNoContent || got.PromotedBase == nil || got.ID != 7 || got.Name != "b" {
+		t.Errorf("answered %d %s, the handler read %+v; want 204 and id 7, name b", rec.Code, rec.Body, got)
 	}
 }
 

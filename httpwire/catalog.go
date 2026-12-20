@@ -405,7 +405,7 @@ func checkSpec(code errcode.Code, s Spec) error {
 		return fmt.Errorf("httpwire: code %q: %w", code, err)
 	}
 	if s.Detail != nil {
-		if ps := answerProblems(s.Detail, map[reflect.Type]bool{}); len(ps) > 0 {
+		if ps := answerProblems(s.Detail, newVisits()); len(ps) > 0 {
 			return fmt.Errorf("httpwire: code %q: detail: %s", code, ps[0])
 		}
 	}
