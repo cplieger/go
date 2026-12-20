@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"slices"
 	"strconv"
 )
@@ -69,8 +71,10 @@ var ErrUnknownCause = errors.New("httpclient: unknown cause")
 
 // CauseOf names the first cause it recognizes in err's chain, trying too large,
 // TLS, DNS, refused, reset, then timeout, so a DNS lookup that timed out reads
-// CauseDNS. It sees through [Permanent], [MarkTransient] and [AttemptTimeout],
-// and answers CauseUnknown for nil, a canceled context and a status error.
+// CauseDNS. A timeout is any error in the tree that reports one, a *url.Error
+// over a wrapped timeout included, or an [AttemptTimeout] mark. It sees
+// through [Permanent] and [MarkTransient], and answers CauseUnknown for nil, a
+// canceled context and a status error.
 func CauseOf(err error) Cause {
 	switch {
 	case isTooLarge(err):
@@ -175,9 +179,37 @@ func nameHangUp(err error) error {
 	return err
 }
 
-// isTimeout covers a context deadline too: context.DeadlineExceeded is a
-// net.Error whose Timeout reports true.
+// isTimeout asks every error in err's tree, not the first net.Error: on a
+// round trip's error that is the *url.Error, whose Timeout reads only its
+// direct cause, so a timeout a RoundTripper wrapped with %w was missed. A
+// context deadline counts too: context.DeadlineExceeded is a net.Error whose
+// Timeout reports true.
 func isTimeout(err error) bool {
-	netErr, ok := errors.AsType[net.Error](err)
-	return ok && netErr.Timeout() || isErrno(err, timeoutErrnos)
+	return inTree(err, timedOut) || isErrno(err, timeoutErrnos)
+}
+
+// timedOut is one node's verdict: the mark says yes; a wrapper whose Timeout
+// forwards to the cause the walk visits next says no; a net.Error answers by
+// its own Timeout, as errors.As found it before the walk; any other node says
+// yes by a Timeout method that reports true, as (*url.Error).Timeout asks a
+// child, and otherwise is asked through its As for a net.Error.
+func timedOut(err error) bool {
+	switch e := err.(type) {
+	case *attemptTimeoutError:
+		return true
+	case *url.Error, *net.OpError, *os.SyscallError, *fs.PathError,
+		*permanentError, *transientError, *diagError, *ProxyConnectError, *stageError, *elapsedError:
+		return false
+	case net.Error:
+		return e.Timeout()
+	}
+	if t, ok := err.(interface{ Timeout() bool }); ok && t.Timeout() {
+		return true
+	}
+	a, ok := err.(interface{ As(target any) bool })
+	if !ok {
+		return false
+	}
+	var behind net.Error
+	return a.As(&behind) && behind.Timeout()
 }

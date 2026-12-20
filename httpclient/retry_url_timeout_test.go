@@ -116,7 +116,7 @@ func urlTimeoutCases() map[string]urlTimeoutCase {
 			client: base(httpclient.AttemptTimeout(timedOut)), target: origin, cause: "timeout", timeout: true, transient: true,
 		},
 		"base returning AttemptTimeout over another failure": {
-			client: base(httpclient.AttemptTimeout(notTimedOut)), target: origin, cause: "unknown", transient: true,
+			client: base(httpclient.AttemptTimeout(notTimedOut)), target: origin, cause: "timeout", timeout: true, transient: true,
 		},
 	}
 }

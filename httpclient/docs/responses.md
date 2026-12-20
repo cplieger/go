@@ -47,7 +47,7 @@ A 3xx is an ordinary `*StatusError`, so the rest of the package handles it uncha
 | `CauseTimeout` | `timeout` | A deadline or timeout expired, the caller's or one attempt's |
 | `CauseUnknown` | `unknown` | A nil error, a canceled context, a status answer, or anything else |
 
-`CauseOf` tries the causes in the table's order and the first match wins, so a DNS lookup that timed out reads `dns`. A TLS handshake that stalled reads `timeout`, because net/http reports it as a timeout that carries no TLS error. `CauseOf` sees through `Permanent`, `MarkTransient` and `AttemptTimeout`. `IsTransient` accepts the DNS, refused, reset and timeout causes unless the caller's own context ended, and never a TLS failure or an oversized body. A proxy's answer to `CONNECT` has no cause: `IsTransient` accepts a 5xx answer and refuses every other one.
+`CauseOf` tries the causes in the table's order and the first match wins, so a DNS lookup that timed out reads `dns`. A TLS handshake that stalled reads `timeout`, because net/http reports it as a timeout that carries no TLS error. A timeout is any error in the chain that reports one, so a `RoundTripper` of yours that wraps a timeout with `%w` reads `timeout` under net/http's `*url.Error`, whose own `Timeout()` reads only the error it holds. An `AttemptTimeout` mark reads `timeout` where no earlier cause matches, whatever error it wraps. `CauseOf` sees through `Permanent` and `MarkTransient`. `IsTransient` accepts the DNS, refused, reset and timeout causes and never a TLS failure or an oversized body, unless one of its earlier rules decides first: a mark, a status, the caller's own context or a proxy's answer, in the order its doc lists. A proxy's answer to `CONNECT` has no cause: `IsTransient` accepts a 5xx answer a retry can change and refuses every other one.
 
 ## Body helpers
 
@@ -61,4 +61,4 @@ A 3xx is an ordinary `*StatusError`, so the rest of the package handles it uncha
 
 `Drain` still matters on Go 1.27, where an HTTP/1 response body drains itself on `Close`. The standard library does not do this for HTTP/2, which every transport httpclient builds attempts, and `Drain` also works on a body that is not an `*http.Response` body.
 
-A failed drain only costs connection reuse. `Drain` logs one Debug line, `failed to drain response body`, with no attributes, on `slog.Default()`. It never logs the read error, because the far end writes that text and it can echo a credential from the request URL. [Redirects, TLS and redaction](security-model.md) explains the case.
+A failed drain only costs connection reuse. `Drain` logs one Debug line, `failed to drain response body`, with no attributes, on `slog.Default()`; the bodies `GetBytes` drains log it on its `WithLogger`. It never logs the read error, because the far end writes that text and it can echo a credential from the request URL. [Redirects, TLS and redaction](security-model.md) explains the case.

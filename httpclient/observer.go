@@ -191,3 +191,11 @@ func errStatus(err error) (status int, retryAfter time.Duration) {
 	}
 	return status, min(max(retryAfter, 0), RetryAfterCap)
 }
+
+// statusOf returns the code of the *[StatusError] in err's chain, 0 for none.
+func statusOf(err error) int {
+	if se, ok := errors.AsType[*StatusError](err); ok {
+		return se.Code
+	}
+	return 0
+}

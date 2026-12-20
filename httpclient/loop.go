@@ -442,6 +442,14 @@ func (c *loopConfig) exhaustedMsg() string {
 	return "httpclient: retries exhausted"
 }
 
+// failure names a failed attempt in a log line by the [CauseOf] class of its
+// error and the code of a *[StatusError] in it, 0 for none. The error's text
+// stays out, because a Do callback's error and a peer's answer can carry text
+// this package cannot vouch for.
+func failure(err error) []any {
+	return []any{"cause", CauseOf(err), "status", statusOf(err)}
+}
+
 // withOperation prepends WithLabel's label to a log line's attributes as
 // "operation", and adds nothing when no label was set.
 func (c *loopConfig) withOperation(args ...any) []any {
@@ -509,10 +517,9 @@ func Do[T any](ctx context.Context, fn func(ctx context.Context) (T, error), opt
 		}
 		retryable, wait := cfg.classify(err)
 		return !retryable, wait
-	}, func(retry int, wait time.Duration) {
-		attrs := cfg.withOperation("attempt", retry, "max", cfg.maxAttempts,
-			"delay", wait.String(), "error", LogSafeError(err))
-		cfg.logger.Debug("httpclient: request failed, retrying", attrs...)
+	}, func(retry int, _ time.Duration) {
+		attrs := cfg.withOperation("attempt", retry, "max", cfg.maxAttempts)
+		cfg.logger.Debug("httpclient: request failed, retrying", append(attrs, failure(err)...)...)
 	}, obs.settle)
 	switch {
 	case stopErr != nil:
@@ -520,8 +527,8 @@ func Do[T any](ctx context.Context, fn func(ctx context.Context) (T, error), opt
 	case err == nil:
 		return result, obs.finish(nil)
 	case exhausted:
-		attrs := cfg.withOperation("attempts", cfg.maxAttempts, "error", LogSafeError(err))
-		cfg.logger.Log(ctx, cfg.exhaustedLevel(), cfg.exhaustedMsg(), attrs...)
+		attrs := cfg.withOperation("attempts", cfg.maxAttempts)
+		cfg.logger.Log(ctx, cfg.exhaustedLevel(), cfg.exhaustedMsg(), append(attrs, failure(err)...)...)
 	}
 	return zero, obs.finish(err)
 }
@@ -555,9 +562,8 @@ func GetBytes(ctx context.Context, client *http.Client, reqURL string, opts ...G
 		}
 		return !r.retry, retryAfter
 	}, func(retry int, _ time.Duration) {
-		attrs := cfg.withOperation("url", redactOrigin(reqURL), "attempt", retry,
-			"max", cfg.maxAttempts, "error", LogSafeError(err))
-		cfg.logger.Debug("http request failed, will retry", attrs...)
+		attrs := cfg.withOperation("url", redactOrigin(reqURL), "attempt", retry, "max", cfg.maxAttempts)
+		cfg.logger.Debug("http request failed, will retry", append(attrs, failure(err)...)...)
 	}, obs.settle)
 	switch {
 	case stopErr != nil:
@@ -568,15 +574,14 @@ func GetBytes(ctx context.Context, client *http.Client, reqURL string, opts ...G
 		return nil, obs.finish(LogSafeError(err))
 	}
 	elapsed := time.Since(start).Round(time.Millisecond)
-	attrs := cfg.withOperation("url", redactOrigin(reqURL), "attempts", cfg.maxAttempts,
-		"elapsed", elapsed, "error", LogSafeError(err))
-	cfg.logger.Log(ctx, cfg.exhaustedLevel(), "http retries exhausted", attrs...)
+	attrs := cfg.withOperation("url", redactOrigin(reqURL), "attempts", cfg.maxAttempts, "elapsed", elapsed)
+	cfg.logger.Log(ctx, cfg.exhaustedLevel(), "http retries exhausted", append(attrs, failure(err)...)...)
 	exhaustedErr := fmt.Errorf("retries exhausted after %s: %w", elapsed, LogSafeError(err))
 	// The last attempt's Retry-After rides out on the error, so a caller running
 	// this door as one attempt (WithMaxAttempts(1)) inside its own loop can
 	// still honor it; ParseRetryAfter capped it, as RetryAfterHint requires.
 	if retryAfter > 0 {
-		return nil, obs.finish(&retryAfterError{err: exhaustedErr, hint: retryAfter})
+		return nil, obs.finish(&retryAfterError{err: exhaustedErr, hint: boxValue(retryAfter)})
 	}
 	return nil, obs.finish(exhaustedErr)
 }
@@ -587,14 +592,14 @@ func GetBytes(ctx context.Context, client *http.Client, reqURL string, opts ...G
 // or the transport error's cause.
 type retryAfterError struct {
 	err  error
-	hint time.Duration
+	hint *valueBox[time.Duration]
 }
 
 func (e *retryAfterError) Error() string { return e.err.Error() }
 
 func (e *retryAfterError) Unwrap() error { return e.err }
 
-func (e *retryAfterError) RetryAfterHint() time.Duration { return e.hint }
+func (e *retryAfterError) RetryAfterHint() time.Duration { return unbox(e.hint) }
 
 // logSlowUpstream warns when a successful attempt took longer than 10s from
 // its send, so backoff sleeps and WithHeaders are not mislabeled as upstream
@@ -631,7 +636,7 @@ func getAttempt(ctx context.Context, client *http.Client, reqURL string, cfg *ge
 	}
 	obs.sending()
 	sent := time.Now()
-	resp, err := client.Do(req) //nolint:bodyclose // resp.Body is closed on every path: DrainClose (429/5xx, non-2xx), ReadLimitedBody's deferred close (2xx), or Client.Do itself when it returns a response with an error (a CheckRedirect refusal); bodyclose can't trace the close through the helpers.
+	resp, err := client.Do(req) //nolint:bodyclose // resp.Body is closed on every path: drainClose (429/5xx, non-2xx), ReadLimitedBody's deferred close (2xx), or Client.Do itself when it returns a response with an error (a CheckRedirect refusal); bodyclose can't trace the close through the helpers.
 	r := getResult{sent: sent, retry: retryableRoundTrip(resp, err)}
 	if resp != nil {
 		// Client.Do returns a response WITH an error when CheckRedirect refuses a
@@ -643,7 +648,7 @@ func getAttempt(ctx context.Context, client *http.Client, reqURL string, cfg *ge
 		return r
 	}
 	if r.retry {
-		DrainClose(resp.Body)
+		drainClose(resp.Body, cfg.logger)
 		r.wait, r.err = retryAfterOf(resp), newStatusError(resp, reqURL)
 		return r
 	}
@@ -651,7 +656,7 @@ func getAttempt(ctx context.Context, client *http.Client, reqURL string, cfg *ge
 	// page is not the requested resource. succeeded owns the success band,
 	// which CheckStatus shares; this door's error adds the request URL.
 	if !succeeded(resp.StatusCode) {
-		DrainClose(resp.Body)
+		drainClose(resp.Body, cfg.logger)
 		r.err = newStatusError(resp, reqURL)
 		return r
 	}

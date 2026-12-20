@@ -3,7 +3,9 @@ package httpclient_test
 import (
 	"bufio"
 	"bytes"
+	"encoding/json"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"strings"
@@ -59,6 +61,89 @@ func malformedTrailerServer(t *testing.T) string {
 		}
 	}()
 	return "http://" + ln.Addr().String()
+}
+
+// cutBodyServer answers every request with status and a body cut short of its
+// Content-Length, so draining it fails.
+func cutBodyServer(t *testing.T, status string) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer func() { _ = conn.Close() }()
+				if _, err := http.ReadRequest(bufio.NewReader(conn)); err != nil {
+					return
+				}
+				_, _ = io.WriteString(conn, "HTTP/1.1 "+status+"\r\nContent-Length: 100\r\n\r\ncut short")
+			}()
+		}
+	}()
+	return "http://" + ln.Addr().String()
+}
+
+// TestGetBytes_drains_on_its_logger swaps slog.Default; not parallel. A body
+// GetBytes fails to drain, after a status it retries and after one it does
+// not, is reported as one bare Debug record on its WithLogger, and nothing
+// reaches slog.Default.
+func TestGetBytes_drains_on_its_logger(t *testing.T) {
+	var fallback bytes.Buffer
+	swapDefaultLogger(t, bufLogger(&fallback))
+	for _, status := range []string{"503 Service Unavailable", "404 Not Found"} {
+		var buf bytes.Buffer
+		logger := slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+		if _, err := httpclient.GetBytes(t.Context(), &http.Client{}, cutBodyServer(t, status)+"/",
+			httpclient.WithMaxAttempts(1), httpclient.WithLogger(logger)); err == nil {
+			t.Fatalf("%s: GetBytes = nil error, want the status", status)
+		}
+		var drains []string
+		for line := range strings.Lines(buf.String()) {
+			if strings.Contains(line, "failed to drain") {
+				drains = append(drains, line)
+			}
+		}
+		if len(drains) != 1 || !bareDebugLine(drains[0], "failed to drain response body") {
+			t.Errorf("%s: drain records %q, want one Debug record with no attributes", status, drains)
+		}
+	}
+	if fallback.Len() != 0 {
+		t.Errorf("slog.Default received records:\n%s", fallback.String())
+	}
+}
+
+// bareDebugLine reports whether line is one JSON record holding exactly the
+// keys time, level and msg, once each, at level DEBUG with message msg.
+func bareDebugLine(line, msg string) bool {
+	dec := json.NewDecoder(strings.NewReader(line))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return false
+	}
+	seen := map[string]string{}
+	for dec.More() {
+		tok, err := dec.Token()
+		key, isKey := tok.(string)
+		if err != nil || !isKey {
+			return false
+		}
+		var value string
+		if err := dec.Decode(&value); err != nil {
+			return false
+		}
+		if _, dup := seen[key]; dup {
+			return false
+		}
+		seen[key] = value
+	}
+	_, timed := seen["time"]
+	return len(seen) == 3 && timed && seen["level"] == "DEBUG" && seen["msg"] == msg
 }
 
 // TestDrain_does_not_log_remote_authored_body_error swaps slog.Default; not parallel.
