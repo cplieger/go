@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 )
 
@@ -214,7 +215,7 @@ func (rt *RetryRoundTripper) RoundTrip(req *http.Request) (*http.Response, error
 	}, obs.settle)
 	switch {
 	case errors.Is(stopErr, ErrMaxElapsed) && t.err != nil:
-		e := &elapsedError{err: boxValue(t.err), rebuilt: true} // over the attempt's reduced error
+		e := LogSafeError(newElapsedError(t.err))
 		return nil, obs.finish(e, e)
 	case errors.Is(stopErr, ErrMaxElapsed):
 		return nil, obs.finish(ErrMaxElapsed, nil)
@@ -309,9 +310,9 @@ func (rt *RetryRoundTripper) buildAttemptRequest(ctx context.Context, req *http.
 // reduced cause, so an observed error still says which step failed rather
 // than reading as the upstream's.
 type stageError struct {
-	err     *valueBox[error]
-	stage   string
-	rebuilt bool // a view rebuilt it over a reduced cause
+	err   *valueBox[error]
+	src   *source // the place a view rebuilt it for
+	stage string
 }
 
 func newStageError(stage string, cause error) *stageError {
@@ -322,7 +323,7 @@ func (e *stageError) Error() string { return "httpclient: " + e.stage }
 
 func (e *stageError) Unwrap() error { return unbox(e.err) }
 
-func (e *stageError) markCause() (rebuilt bool, cause error) { return e.rebuilt, e.Unwrap() }
+func (e *stageError) placeOf() *source { return e.src }
 
 func (e *stageError) Timeout() bool { return isTimeout(e.Unwrap()) }
 
@@ -331,8 +332,9 @@ func (e *stageError) Timeout() bool { return isTimeout(e.Unwrap()) }
 // caller's own configuration, and matches both ErrMaxElapsed and the last
 // attempt's error unchanged; LogSafeError keeps it around the reduced cause.
 type elapsedError struct {
-	err     *valueBox[error]
-	rebuilt bool // a view rebuilt it over a reduced cause
+	err  *valueBox[error]
+	src  *source // the place a view rebuilt it for
+	kids []error // what that view shows of ErrMaxElapsed and the cause
 }
 
 func newElapsedError(cause error) *elapsedError {
@@ -343,11 +345,16 @@ func (*elapsedError) Error() string { return ErrMaxElapsed.Error() }
 
 func (e *elapsedError) cause() error { return unbox(e.err) }
 
-func (e *elapsedError) markCause() (rebuilt bool, cause error) { return e.rebuilt, e.cause() }
+func (e *elapsedError) placeOf() *source { return e.src }
 
-func (e *elapsedError) Unwrap() []error { return []error{ErrMaxElapsed, e.cause()} }
+func (e *elapsedError) Unwrap() []error {
+	if e.src != nil {
+		return slices.Clone(e.kids)
+	}
+	return []error{ErrMaxElapsed, e.cause()}
+}
 
-func (e *elapsedError) Timeout() bool { return isTimeout(e.cause()) }
+func (e *elapsedError) Timeout() bool { return isTimeout(e) }
 
 // CloseIdleConnections closes the base transport's idle connections where it
 // can, so [http.Client.CloseIdleConnections] reaches them.

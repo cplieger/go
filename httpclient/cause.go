@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"reflect"
 	"slices"
@@ -321,9 +320,9 @@ func unwrapped(err error) (many []error, one error) {
 // opFacts are a *net.OpError's own facts: a TLS alert the peer sent, the Op
 // "remote error" because crypto/tls keeps its alert type unexported, and a
 // deadline its cause matches.
-func opFacts(e *net.OpError, cause facts) facts {
+func opFacts(op string, cause facts) facts {
 	var f facts
-	if e.Op == "remote error" {
+	if op == "remote error" {
 		f.found |= foundTLS
 	}
 	f.found |= deadlineOf(cause)

@@ -407,27 +407,29 @@ func readCall(err error, expired, observed bool) failure {
 	if err == nil {
 		return failure{}
 	}
-	c := newCapture(observed || tunnelShape(err))
+	tunnel := tunnelShape(err)
+	c := newCapture(observed || tunnel || expired)
 	root := c.read(err)
 	out := failure{err: err, f: root.f}
-	if expired && c.deadlineAtTop() {
-		out.err = AttemptTimeout(err)
-		root = c.over(&root, out.err)
+	marked := expired && c.deadlineAtTop()
+	if marked {
+		root = c.over(&root, AttemptTimeout(err))
 		out.f = root.f
 	}
 	if !c.keep {
 		return out
 	}
 	rec := c.record()
-	if at, under := c.tunnelAtTop(); at != noPlace {
-		pce := rec.tunnelError(at)
-		out.err, out.view = pce, pce
-		if u, ok := err.(*url.Error); ok && under {
-			out.err = &url.Error{Op: u.Op, URL: u.URL, Err: pce}
-		}
-		return out
-	}
 	out.view = rec.view(root.at)
+	switch at, under := c.tunnelAtTop(); {
+	case marked:
+		out.err = &attemptTimeoutError{Err: err, src: &source{rec: rec, at: root.at, raw: true}}
+	case tunnel && under:
+		u, _ := err.(*url.Error)
+		out.err = &url.Error{Op: u.Op, URL: u.URL, Err: rec.tunnelError(at)}
+	case tunnel && at != noPlace:
+		out.err = out.view
+	}
 	return out
 }
 
@@ -501,11 +503,9 @@ func (c *loopConfig) exhaustedMsg() string {
 }
 
 // logFailure writes the line msg for a failed attempt, naming it by its
-// [CauseOf] class and its status: a response's, else the code of the
-// *[StatusError] that decides, 0 for none and, from an error, for one not
-// read whole.
-// The error's text stays out, because a Do callback's error and a peer's
-// answer can carry text this package cannot vouch for.
+// [CauseOf] class and the status its caller read. The error's text stays out,
+// because a Do callback's error and a peer's answer can carry text this
+// package cannot vouch for.
 func (c *loopConfig) logFailure(ctx context.Context, level slog.Level, msg string, cause Cause, status int, attrs []any) {
 	if !c.logger.Enabled(ctx, level) {
 		return
@@ -641,12 +641,12 @@ func GetBytes(ctx context.Context, client *http.Client, reqURL string, opts ...G
 	// this door as one attempt (WithMaxAttempts(1)) inside its own loop can
 	// still honor it; it was capped when the response arrived, as
 	// RetryAfterHint requires.
-	out := exhaustedError{err: boxValue(r.err), elapsed: elapsed}
+	var out error = &exhaustedError{err: boxValue(r.err), elapsed: elapsed}
 	if r.wait > 0 {
-		e := &hintedExhaustedError{exhaustedError: out, hint: boxValue(r.wait)}
-		return nil, obs.finish(e, e)
+		out = &hintedExhaustedError{err: boxValue(r.err), elapsed: elapsed, hint: boxValue(r.wait)}
 	}
-	return nil, obs.finish(&out, &out)
+	out = LogSafeError(out)
+	return nil, obs.finish(out, out)
 }
 
 // exhaustedError is GetBytes's error once its retries ran out: the time they
@@ -654,12 +654,15 @@ func GetBytes(ctx context.Context, client *http.Client, reqURL string, opts ...G
 // so [IsTransient] reads the last attempt's.
 type exhaustedError struct {
 	err     *valueBox[error]
+	src     *source // the place a view rebuilt it for
 	elapsed time.Duration
 }
 
 func (e *exhaustedError) Error() string { return exhaustedText(e.elapsed, unbox(e.err).Error()) }
 
 func (e *exhaustedError) Unwrap() error { return unbox(e.err) }
+
+func (e *exhaustedError) placeOf() *source { return e.src }
 
 // hintedExhaustedError is the exhaustion after an attempt whose response
 // asked for a wait: it is a [RetryAfterHint] of that capped Retry-After.

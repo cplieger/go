@@ -67,16 +67,16 @@ func (r ProxyConnectReason) String() string {
 // OpError [New]'s client returns.
 type ProxyConnectError struct {
 	cause  *valueBox[error]
+	src    *source // the place a view built it for
 	reason ProxyConnectReason
-	// fromOp marks one this package built from a tunnel operation's record:
-	// a read replays that operation's place in its stead.
-	fromOp bool
 }
 
 // Error renders the reason alone.
 func (e *ProxyConnectError) Error() string {
 	return "httpclient: proxy connect failed: " + e.reason.String()
 }
+
+func (e *ProxyConnectError) placeOf() *source { return e.src }
 
 // ProxyConnectReason returns how the tunnel failed, one of the six constants.
 func (e *ProxyConnectError) ProxyConnectReason() ProxyConnectReason { return e.reason }
@@ -155,11 +155,11 @@ func socksReason(cause facts, text string) ProxyConnectReason {
 
 // socksText is a SOCKS5 reply's words, which net/http's client writes with
 // errors.New: the one foreign rendering this package reads, and only into a
-// reason. A reduced reply is read from the value its view stands for. Any
-// other cause, a nil one included, has none.
+// reason. A reduced cause is read from the value of the place it stands for.
+// Any other cause, a nil one included, has none.
 func socksText(cause error) string {
-	if d, ok := cause.(*diagError); ok && d != nil {
-		cause = unbox(d.own)
+	if src := sourceOf(cause); src != nil {
+		cause = src.rec.valueAt(src.at)
 	}
 	if reflect.TypeOf(cause) == errorStringType && !reflect.ValueOf(cause).IsNil() {
 		return cause.Error()

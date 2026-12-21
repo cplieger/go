@@ -1114,17 +1114,27 @@ func TestEveryDoorsOutcomeReusesTheLastAttemptsDiagnostic(t *testing.T) {
 		attempts int
 		is       func(error) bool
 	}{
-		"GetBytes's exhaustion": {func() ([]Attempt, Outcome) { return get(t.Context(), http.StatusServiceUnavailable, func() {}) }, 2,
-			func(err error) bool { return strings.HasPrefix(err.Error(), "retries exhausted after ") }},
-		"a context stop": {func() ([]Attempt, Outcome) { return get(ctx, http.StatusServiceUnavailable, cancel) }, 1,
-			func(err error) bool { return errors.Is(err, context.Canceled) }},
-		"a retry hook's failure": {func() ([]Attempt, Outcome) {
-			check := func(context.Context, *http.Response, error) (bool, error) {
-				checks++
-				return false, errors.New(canaryText)
-			}
-			return trip(TransportConfig{CheckRetry: check}, refused)
-		}, 1, func(err error) bool { return err.Error() == "httpclient: check retry" && checks == 1 }},
+		"GetBytes's exhaustion": {
+			run:      func() ([]Attempt, Outcome) { return get(t.Context(), http.StatusServiceUnavailable, func() {}) },
+			attempts: 2,
+			is:       func(err error) bool { return strings.HasPrefix(err.Error(), "retries exhausted after ") },
+		},
+		"a context stop": {
+			run:      func() ([]Attempt, Outcome) { return get(ctx, http.StatusServiceUnavailable, cancel) },
+			attempts: 1,
+			is:       func(err error) bool { return errors.Is(err, context.Canceled) },
+		},
+		"a retry hook's failure": {
+			run: func() ([]Attempt, Outcome) {
+				check := func(context.Context, *http.Response, error) (bool, error) {
+					checks++
+					return false, errors.New(canaryText)
+				}
+				return trip(TransportConfig{CheckRetry: check}, refused)
+			},
+			attempts: 1,
+			is:       func(err error) bool { return err.Error() == "httpclient: check retry" && checks == 1 },
+		},
 	}
 	for name, tc := range own {
 		attempts, out := tc.run()

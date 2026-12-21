@@ -114,7 +114,7 @@ func extract[T error](_ *testing.T, raw error) error { return copyOf[T](LogSafeE
 
 func TestTheTextStopsAtSlot32ThroughURLEnvelopes(t *testing.T) {
 	for _, envelopes := range []int{31, 32} {
-		var err error = io.ErrUnexpectedEOF
+		err := io.ErrUnexpectedEOF
 		for range envelopes {
 			err = overURL(err)
 		}
@@ -195,7 +195,7 @@ func TestAReducedTypedConnectRefusalKeepsItsWinner(t *testing.T) {
 }
 
 func TestElapsedAndExhaustionStopsHaveTheirOwnBoundedViews(t *testing.T) {
-	stop := func(t *testing.T, err error) (error, Outcome) {
+	stop := func(t *testing.T, err error) (Outcome, error) {
 		var out Outcome
 		rt := NewRetryRoundTripper(roundTripperFunc(func(*http.Request) (*http.Response, error) { return nil, err }),
 			TransportConfig{MaxAttempts: 3, BaseDelay: time.Hour, MaxElapsedTime: time.Minute, Observer: Observer{Outcome: func(o Outcome) { out = o }}})
@@ -204,20 +204,20 @@ func TestElapsedAndExhaustionStopsHaveTheirOwnBoundedViews(t *testing.T) {
 		if !errors.Is(got, ErrMaxElapsed) {
 			t.Fatalf("RoundTrip = %v, want the elapsed stop", got)
 		}
-		return got, out
+		return out, got
 	}
 	t.Run("an elapsed stop over 32 marks", func(t *testing.T) {
-		var marks error = errors.New(canaryText)
+		marks := errors.New(canaryText)
 		for range projectBudget {
 			marks = MarkTransient(marks)
 		}
-		got, out := stop(t, marks)
+		out, got := stop(t, marks)
 		if again := LogSafeError(got); again != got || out.Err != got {
 			t.Errorf("LogSafeError gave %p, the outcome %p, for %p; want the same value", again, out.Err, got)
 		}
 	})
 	t.Run("an elapsed stop at slot 32", func(t *testing.T) {
-		got, _ := stop(t, syscall.ECONNRESET)
+		_, got := stop(t, syscall.ECONNRESET)
 		for _, depth := range []int{projectBudget - 2, projectBudget - 1} {
 			visible := depth == projectBudget-2
 			r := LogSafeError(deep(depth, got))

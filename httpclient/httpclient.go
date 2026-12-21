@@ -210,14 +210,14 @@ func (e *ResponseTooLargeError) Limit() int64 { return unbox(e.limit) }
 // is read through [IsPermanent] and [IsTransient] rather than by type; errors.Is
 // and errors.As still reach the wrapped error through Unwrap.
 type permanentError struct {
-	Err     error
-	rebuilt bool // a view rebuilt it over a reduced cause
+	Err error
+	src *source // the place a view rebuilt it for
 }
 
-func (e *permanentError) Error() string                          { return e.Err.Error() }
-func (e *permanentError) markCause() (rebuilt bool, cause error) { return e.rebuilt, e.Err }
-func (e *permanentError) Unwrap() error                          { return e.Err }
-func (e *permanentError) Timeout() bool                          { return isTimeout(e.Err) }
+func (e *permanentError) Error() string    { return e.Err.Error() }
+func (e *permanentError) placeOf() *source { return e.src }
+func (e *permanentError) Unwrap() error    { return e.Err }
+func (e *permanentError) Timeout() bool    { return isTimeout(e.Err) }
 
 // Permanent wraps err so that no retry door repeats it, whatever else it
 // carries: [IsTransient] reports false for it, and the rate-limit options do
@@ -242,16 +242,16 @@ func IsPermanent(err error) bool { return factsOf(err).found&foundPermanent != 0
 // must get the same answer for a marked error and for its own Transient
 // implementation.
 type transientError struct {
-	Err     error
-	rebuilt bool // a view rebuilt it over a reduced cause
+	Err error
+	src *source // the place a view rebuilt it for
 }
 
 var _ Transient = (*transientError)(nil)
 
-func (e *transientError) Error() string                          { return e.Err.Error() }
-func (e *transientError) markCause() (rebuilt bool, cause error) { return e.rebuilt, e.Err }
-func (e *transientError) Unwrap() error                          { return e.Err }
-func (e *transientError) Timeout() bool                          { return isTimeout(e.Err) }
+func (e *transientError) Error() string    { return e.Err.Error() }
+func (e *transientError) placeOf() *source { return e.src }
+func (e *transientError) Unwrap() error    { return e.Err }
+func (e *transientError) Timeout() bool    { return isTimeout(e.Err) }
 
 // IsTransient implements Transient: the caller marked this error retryable.
 func (*transientError) IsTransient() bool { return true }
@@ -281,14 +281,15 @@ func MarkTransient(err error) error {
 // its caller-context rejection — the marked cause typically CARRIES the
 // sentinel, which the rejection reads as terminal.
 type attemptTimeoutError struct {
-	Err     error
-	rebuilt bool // a view rebuilt it over a reduced cause
+	Err error
+	src *source // the place a view rebuilt it for, or a door's read it marks
 }
 
 func (e *attemptTimeoutError) Error() string { return "attempt timeout: " + e.Err.Error() }
 
-func (e *attemptTimeoutError) markCause() (rebuilt bool, cause error) { return e.rebuilt, e.Err }
-func (e *attemptTimeoutError) Unwrap() error                          { return e.Err }
+func (e *attemptTimeoutError) Unwrap() error { return e.Err }
+
+func (e *attemptTimeoutError) placeOf() *source { return e.src }
 
 // Timeout reports true: the mark declares that the attempt's bound expired,
 // whatever the error under it says.
@@ -1378,6 +1379,10 @@ const projectBudget = 32
 // report: a *url.Error or a mark with no cause, or one of this package's
 // errors as a nil pointer. It is deliberately contentless.
 var errRequestFailed = errors.New("request failed")
+
+// errNoCause is the cause of a network copy whose original had none, so the
+// copy renders; a read of the copy takes it for no cause.
+var errNoCause = errors.New("request failed")
 
 // classTransport is the class of an error whose type names none and that
 // has no cause to report.
