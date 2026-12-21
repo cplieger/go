@@ -17,7 +17,9 @@ type Reach struct {
 	Kind ReachKind
 	// Principals is every class of principal that can reach it; under
 	// ReachUnproven, the classes observed, which need not all grant.
-	Principals PrincipalClass
+	Principals      PrincipalClass
+	FileInheritance PrincipalClass
+	DirInheritance  PrincipalClass
 }
 
 func sameReach(a, b *Reach) bool {

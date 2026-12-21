@@ -61,6 +61,7 @@ const (
 	// CustodyExamine is a component, link or the working directory that could
 	// not be examined. It wraps the operating system's errno.
 	CustodyExamine
+	CustodyInheritedWriter
 )
 
 // String names the kind in words.
