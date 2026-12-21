@@ -18,7 +18,7 @@ This page is for a developer deciding where to put a timeout on a call that http
 
 ### Total budget
 
-A context deadline spans every attempt and every backoff sleep: a sleep stops when it expires, and the context is read again after every wait, so no retry starts once it has expired. When it expires, the call ends and is not retried.
+A context deadline spans every attempt and every backoff sleep: a sleep stops when it expires, and the context is read again after every wait, a zero wait included, so a retry starts only after a check that finds it live. When it expires, the call ends and is not retried.
 
 ### One attempt under `Do`
 

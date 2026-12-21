@@ -564,13 +564,12 @@ func SafeDouble(d time.Duration) time.Duration {
 	return doubled
 }
 
-// SleepCtx returns nil at once for a d of zero or less, without reading ctx.
-// Otherwise it sleeps for d, or less when ctx ends first, and returns
-// ctx.Err(): a context that has ended by then is reported, even one that
-// ended before the call or as the timer fired.
+// SleepCtx sleeps for d, or less when ctx ends first, and returns ctx.Err():
+// a context that has ended by then is reported, even one that ended before
+// the call or as the timer fired. A d of zero or less is not slept.
 func SleepCtx(ctx context.Context, d time.Duration) error {
 	if d <= 0 {
-		return nil
+		return ctx.Err()
 	}
 	t := time.NewTimer(d)
 	// select picks at random between ready cases, so the answer is read after.
