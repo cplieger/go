@@ -123,10 +123,10 @@ func (s *keyedRuns) unclaim(hs [32]byte) {
 	s.mu.Unlock()
 }
 
-// keyed runs a Keyed row's request at most once per (row, key). The
-// request is counted until its answer's write returns; one claim per
-// (row, key) spans the lookup and the run, and an arrival meeting it
-// answers idempotency_in_flight.
+// keyed runs a Keyed row's request under one claim per (row, key), which
+// spans the lookup and the run; an arrival meeting it answers
+// idempotency_in_flight. The request is counted until its answer's write
+// returns.
 func (a *API) keyed(w http.ResponseWriter, r *http.Request, ep *Endpoint, d *decoded, run http.HandlerFunc) {
 	fp := fingerprint(ep.Name, d)
 	if r.Context().Err() != nil {
@@ -265,11 +265,11 @@ func (a *API) runBuffered(buf *answerBuffer, r *http.Request, run http.HandlerFu
 // settle reads the run's outcome from one Confirm, inserting a kept
 // typed-stage or NoEffect refusal, and answers the record found when its
 // credential and fingerprint are the run's, as Load requires of a replay,
-// internal_not_run when none was written after KeepAnswer refused an
-// answer past MaxAnswer, a handler's store_unavailable as written when
-// none was found, or outcome_unknown for anything else the store does not
-// establish, another request's record included, since the handler may have
-// acted.
+// internal_not_run when Confirm succeeds with no record after KeepAnswer
+// refused an answer past MaxAnswer, a handler's store_unavailable as written
+// when no record was found (a failed Confirm included), or outcome_unknown
+// for anything else the store does not establish, another request's record
+// included, since the handler may have acted.
 func (a *API) settle(kr *keyedRun, buf *answerBuffer) settled {
 	s, ep, r := a.idem, kr.ep, kr.r
 	ans, captured := buf.answer()

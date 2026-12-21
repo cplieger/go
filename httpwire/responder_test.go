@@ -2,6 +2,7 @@ package httpwire_test
 
 import (
 	"cmp"
+	"context"
 	"io"
 	"log/slog"
 	"maps"
@@ -281,6 +282,43 @@ func TestAListenerResponderWritesThroughTheClaimingAPIsCatalog(t *testing.T) {
 	}
 }
 
+func TestAListenerResponderLogsToTheClaimingAPIsLogger(t *testing.T) {
+	for name, tc := range map[string]struct {
+		target            string
+		withLogger, inner bool
+	}{
+		"a claimed path, the API with WithLogger":    {"/b/jobs", true, true},
+		"a claimed path, the API without WithLogger": {"/b/jobs", false, false},
+		"a path no API claims":                       {"/elsewhere", true, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			outerSink, innerSink, defaultSink := &logSink{}, &logSink{}, &logSink{}
+			old := slog.Default()
+			slog.SetDefault(slog.New(defaultSink))
+			t.Cleanup(func() { slog.SetDefault(old) })
+			opts := []httpwire.Option{httpwire.WithSchema(documentDoc("/b"))}
+			if tc.withLogger {
+				opts = append(opts, httpwire.WithLogger(slog.New(innerSink)))
+			}
+			b, err := httpwire.New(described(documentTable("/b")), documentBindings(), opts...)
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			respond := httpwire.ListenerResponder(newCatalog(t), b)
+			outer := newPersonCase(t, httpwire.WithLogger(slog.New(outerSink)))
+			outer.with = func(ctx context.Context) error {
+				respond(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, http.MethodGet, tc.target, nil), http.StatusTeapot, "b_only", "busy")
+				return nil
+			}
+			answer(outer.api, request(http.MethodPost, "/api/settings/change", "", "Principal", "fresh session"))
+			line := "error code with no catalog row"
+			if outerSink.has("ERROR", line) || innerSink.has("ERROR", line) != tc.inner || defaultSink.has("ERROR", line) == tc.inner {
+				t.Errorf("outer %q, claiming API %q, default %q: want the line only in the claiming API's logger, else slog.Default()", outerSink.all(), innerSink.all(), defaultSink.all())
+			}
+		})
+	}
+}
+
 // An empty Prefix serves its listener alone and claims every rooted path;
 // a request with no rooted path, an authority-form CONNECT or an
 // asterisk-form OPTIONS, is no API's.
@@ -309,6 +347,9 @@ func TestAListenerResponderForNoAPI(t *testing.T) {
 	c := newCatalog(t)
 	rec := httptest.NewRecorder()
 	httpwire.ListenerResponder(c)(rec, requestWithID(t, "req-1"), http.StatusTeapot, httpwire.CodeLoopbackOnly, "loopback only")
+	checkListenerAnswer(t, c, rec, httpwire.CodeLoopbackOnly, "")
+	rec = httptest.NewRecorder()
+	httpwire.ListenerResponder(c, documentAPI(t, "/b", documentDoc("/b")))(rec, nil, http.StatusTeapot, httpwire.CodeLoopbackOnly, "loopback only")
 	checkListenerAnswer(t, c, rec, httpwire.CodeLoopbackOnly, "")
 	for name, build := range map[string]func(){
 		"nil catalog": func() { httpwire.ListenerResponder(nil) },

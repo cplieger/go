@@ -27,15 +27,9 @@ func keysNaming(h http.Header, name string) []string {
 	return keys
 }
 
-// The binder reads a field under every key naming it, as net/http reads a
-// name in any ASCII case, so a lowercase map key a middleware set counts:
-// the inbound X-Request-Id, a JSON body's and an upload's Content-Type
-// (two spellings are two fields), If-Match, Idempotency-Key (present when
-// empty, as under the canonical key), a typed Headers field, in a Keyed
-// row's fingerprint too, a Conditional row's If-None-Match and ETag, and a
-// Raw producer's Content-Length, which goes out as the one length the
-// writer holds the producer to, or not at all when it is not digits alone
-// within 63 bits.
+// The cases write lowercase keys into the header map directly, as a
+// middleware may: net/http canonicalizes names it reads off the wire, and
+// Header.Get looks up the canonical key alone, so only a map write makes one.
 func TestTheBinderReadsAFieldUnderAnySpelling(t *testing.T) {
 	alias := func(r *http.Request, field string, vs ...string) *http.Request {
 		r.Header.Del(field)

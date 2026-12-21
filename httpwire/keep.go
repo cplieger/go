@@ -29,8 +29,7 @@ type keyedRun struct {
 	call       IdempotencyCall
 	cred       [32]byte // credentialSum of the admitted principal
 	kept       atomic.Bool
-	// tooLarge latches KeepAnswer's ErrAnswerTooLarge, so the run settles
-	// as internal_not_run whatever its handler returns.
+	// tooLarge latches KeepAnswer's ErrAnswerTooLarge for settle.
 	tooLarge atomic.Bool
 }
 
@@ -185,8 +184,8 @@ func (kr *keyedRun) keepOnce() {
 // uncommitted answers outcome_unknown. kept is false for an answer the
 // kept rule does not keep and outside a Keyed handler. An answer past the row's
 // MaxAnswer answers tooLarge, wrapping ErrAnswerTooLarge: the handler
-// rolls back and returns it, and the run answers internal_not_run
-// whatever the handler returns. A second KeepAnswer in one run panics.
+// rolls back and returns it, and settle says what the run then answers. A
+// second KeepAnswer in one run panics.
 func KeepAnswer(ctx context.Context, resp any, err error) (ans KeptAnswer, kept bool, tooLarge error) {
 	kr, ok := runOf(ctx)
 	if !ok {

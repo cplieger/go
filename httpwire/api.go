@@ -43,9 +43,8 @@ type API struct {
 	o    options
 }
 
-// New checks t against its bindings and options and builds its API. Its
-// error lists every refusal at once, Derive's among them, so an app fails
-// at start and never at a request.
+// New checks t against its bindings and options and builds its API; its
+// error joins the diagnostics its checks produce, Derive's among them.
 func New(t *Table, bs []Binding, opts ...Option) (*API, error) {
 	if t == nil {
 		return nil, errors.New("httpwire: New of a nil table")
@@ -119,9 +118,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// A request dispatched from inside another API's producer run must not
 	// inherit that run's report, which would let it set the credential.
 	r = r.WithContext(context.WithValue(r.Context(), reportKey{}, (*hintReport)(nil)))
-	if a.logger != nil {
-		r = r.WithContext(context.WithValue(r.Context(), loggerKey{}, a.logger))
-	}
+	r = withLogger(r, a.logger)
 	if a.o.floor != nil && a.belowFloor(w, r) {
 		return
 	}
@@ -301,7 +298,7 @@ func (a *API) rowHandler(ep *Endpoint, b *Binding) http.Handler {
 	return h
 }
 
-// http11 refuses an HTTP/1.0 request to a Raw row before anything else:
+// http11 refuses an HTTP/1.0 request to a Raw row before its admission:
 // HTTP/1.0 has no chunking and reads a closed connection as the answer's
 // end. RFC 9110 section 15.5.22 requires the Upgrade field and section 7.8
 // its connection option; net/http drops a closing HTTP/1.0 reply's

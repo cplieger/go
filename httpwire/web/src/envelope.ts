@@ -201,12 +201,9 @@ function detailString(s: string): boolean {
 }
 
 /**
- * Answers v when it holds the detail bounds the Go writer cleans to: one object, every
- * string and member name well-formed UTF-16 and one line of at most 512 UTF-8 bytes, every number
- * finite, at most 100 members per object and
- * 100 items per array, nesting at most 8 deep, and JSON.stringify(v) at most MAX_DETAIL_BYTES
- * UTF-8 bytes; else undefined. It walks with its own stack, as wellFormed does. A member or item
- * holding an integer whose token was rounded is answered as NaN, a value no typed decoder takes.
+ * Answers v when it holds the detail bounds of docs/concepts/envelope.md, else undefined, walking
+ * with its own stack as wellFormed does. A member or item holding an integer whose token was
+ * rounded is answered as NaN, a value no typed decoder takes.
  */
 function boundDetail(v: unknown, rounded: Rounded): Members | undefined {
   if (!isObject(v)) {
@@ -270,9 +267,8 @@ function decodeUpstream(v: unknown, rounded: Rounded): ErrorEnvelope["upstream"]
 }
 
 /**
- * Reports whether every string and member name under v is well-formed UTF-16, as Go's
- * decoders require of a body's bytes (RFC 8259 section 8.2). It walks with its own stack, since
- * JSON.parse admits nesting deep enough to overflow a recursive walk.
+ * Reports whether every string and member name under v is well-formed UTF-16 (RFC 8259 section
+ * 8.2), walking with its own stack: JSON.parse admits nesting deep enough to overflow recursion.
  */
 function wellFormed(v: unknown): boolean {
   const stack: unknown[] = [v];
@@ -299,10 +295,9 @@ function wellFormed(v: unknown): boolean {
 }
 
 /**
- * Decodes an error body's bytes by the Go DecodeEnvelope's rules: at most MAX_ENVELOPE_BYTES of
- * one JSON object of UTF-8 text, each member named once per object, every member within the
- * bounds above and written as its type. A null member breaks its rule and an unknown one is
- * dropped; anything else answers undefined.
+ * Decodes an error body's bytes by the reader rules of docs/concepts/envelope.md, answering
+ * detail as an object measured through JSON.stringify, an integral value its token rounded read
+ * as NaN; a body that breaks a rule answers undefined.
  */
 export function decodeEnvelope(body: BufferSource): ErrorEnvelope | undefined {
   if (body.byteLength > MAX_ENVELOPE_BYTES) {

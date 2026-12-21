@@ -548,15 +548,13 @@ func isNumberKind(k reflect.Kind) bool {
 	}
 }
 
-// boundProblems says why a rule t declares cannot hold a value crossing
-// in f, t's form at its position: Bytes and Values take a text, Count and
-// Set a list and Range a number; a rule whose ends a value can never meet,
-// a Values list t refuses and a Set over members with no text of their
-// own fail too. reads says the value's text is read through parseText, as
-// the binder reads a path, query or header value and a request's JSON text
-// of a type that reads its own text; else, an answer's text among them, a
-// listed value is held to textProblem alone. A type with its own form is
-// ownJSONProblem's.
+// boundProblems says why a rule t declares cannot hold a value crossing in
+// f, t's form at its position: a rule on another form than its own, ends a
+// value can never meet, a Values list t refuses or a Set over members with
+// no text of their own. reads says a listed Values entry is checked through
+// parseText, as the binder reads a request's text part or a request's JSON
+// value of a type with its own text codec; else it is held to textProblem
+// alone. A type with its own form is ownJSONProblem's.
 func boundProblems(t reflect.Type, f crossing, reads bool) []string {
 	if f == crossOwn {
 		return nil

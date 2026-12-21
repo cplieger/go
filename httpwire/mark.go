@@ -95,24 +95,21 @@ func (m *handlerMark) set(s markStage) {
 	m.mu.Unlock()
 }
 
-// markSlot is called once the binder answers from a slot's state or the
-// typed stage runs: an answer from then on may report what was read.
+// markSlot moves r's mark to stageSlot, before an unkeyed row's decode and
+// a Keyed row's claim: from then on failBefore holds no refusal to PreLookup.
 func markSlot(r *http.Request) { markOf(r).set(stageSlot) }
 
 // markRan is called immediately before a row's handler, and nowhere a
 // lookup may still run.
 func markRan(r *http.Request) { markOf(r).set(stageRan) }
 
-// strip answers a copy of r whose header and trailers hold every field
-// under its canonical key alone (package field), so the binder and the
-// handler read one field the same way, with these fields cleared from both:
-// every Cookie line, Authorization, Proxy-Authorization and each table
-// header scheme's header. The copy also drops a form or a replayable body
-// a middleware left, so the handler reads identity from PrincipalOf. Every
-// cookie goes, not only the schemes': apps on one host share cookies across
-// ports (RFC 6265 section 8.5). The rest stays, the connection's TLS state
-// included. The guard admitted r as it reached the API, after any
-// middleware in front, in the spelling the gate in front checked.
+// strip answers a copy of r whose header and trailers hold each field under
+// its canonical key alone, with every Cookie line, Authorization,
+// Proxy-Authorization and each table header scheme's header cleared, and no
+// form or replayable body a middleware left, so the handler reads identity
+// from PrincipalOf; the rest, Body and TLS state included, stays. Every
+// cookie goes: apps on one host share cookies across ports (RFC 6265 section
+// 8.5). A guard admitted r before this, in the spelling a gate in front checked.
 func (a *API) strip(r *http.Request) *http.Request {
 	r = r.Clone(r.Context())
 	field.Canonicalize(r.Header)
@@ -400,8 +397,8 @@ func (f *owedRefusal) hand() {
 
 // failBefore is the failure env takes when written for r through c in a
 // routed stage before the row's handler ran, for a refusal with code
-// refused, or "" to keep it: an internal_error, and before any slot is read
-// a code c does not flag PreLookup (logged), say nothing ran,
+// refused, or "" to keep it: an internal_error, and before stageSlot a
+// code c does not flag PreLookup (logged), say nothing ran,
 // internal_not_run, unless c holds refused without NoEffect, whose answer
 // path may have acted: then internal_error. A nil or uncatalogued refusal,
 // and an internal_error of the binder's or the guard's own, say nothing ran.

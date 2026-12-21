@@ -197,12 +197,12 @@ func (oc OwnerCode) match(err error) error {
 	return matched
 }
 
-// ownerAnswer is oc's answer to matched. With no Answer, an Err entry
+// ownerAnswer resolves an Answer's result first, so a refusal the binder
+// issued is judged as issued; a nil one, or one with another code than
+// oc's, gives the writer internal_error. With no Answer, an Err entry
 // answers with the sentinel's own text, since the wrapped text may name
 // paths, and a Type entry with none, since its text may too, but with the
-// fields of an errcode.FieldErrors matched holds. An Answer that returns a
-// refusal the binder issued is judged by the answer m holds for it
-// (resolve), which is the one that goes to the writer.
+// fields of an errcode.FieldErrors matched holds.
 func (a *API) ownerAnswer(ctx context.Context, m *handlerMark, ep *Endpoint, o *Owner, oc OwnerCode, matched error) *Error {
 	var e *Error
 	switch {

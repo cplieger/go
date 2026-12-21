@@ -75,8 +75,10 @@ func (s *scope) wholeRow(ctx context.Context) (*Error, errcode.Code) {
 	return nil, ""
 }
 
-// refuse writes adm's refusal with its challenge and, on a row that is not
-// Public, its principal's Account-Hint; Unknown's names none.
+// refuse writes adm's refusal: a code outside codes, or a 401 with no
+// challenge, gives the writer internal_error; once both checks pass a
+// nonempty challenge goes to WWW-Authenticate. On a row that is not Public
+// it names the principal's Account-Hint; Unknown's names none.
 func (a *API) refuse(w http.ResponseWriter, r *http.Request, ep *Endpoint, codes []errcode.Code, adm *Admission) {
 	e, refused := adm.refusal, adm.refusal.Code
 	spec, _ := a.table.Catalog.Lookup(e.Code)
@@ -98,7 +100,9 @@ func (a *API) refuse(w http.ResponseWriter, r *http.Request, ep *Endpoint, codes
 }
 
 // eligible reports whether p is of a's class and, on a row that is not
-// Public, admitted by one of a's schemes.
+// Public, admitted by one of a's schemes. A PersonOnly row is a Session row:
+// its guard refuses a key with person_required, and a key it admits there
+// answers internal_not_run.
 func eligible(a Access, p Principal, scheme string) bool {
 	switch {
 	case a.Class == Public:

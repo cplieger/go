@@ -97,8 +97,8 @@ func derive(t *Table, guardCodes func(Access) []errcode.Code) (*Table, []error) 
 
 // distinct is errs with each text once, in the order texts first appear:
 // two checks, two fields or two walks that find one problem in one place
-// report it once, and every error behind that line stays reachable by
-// errors.Is and errors.As.
+// report it once, and every error behind that line stays in the tree that
+// errors.Is and errors.As walk.
 func distinct(errs []error) []error {
 	at := map[string]int{}
 	var out []error

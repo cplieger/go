@@ -14,9 +14,10 @@ const mediaHTML = "text/html"
 
 // WithReference hands New the committed reference page wiregen rendered
 // from the WithSchema document. New requires it exactly when the table
-// mounts ReferenceRow, and refuses a page rendered from another
-// document or one that does not hold exactly one <style> element, whose
-// bytes the row's Content-Security-Policy admits by hash.
+// mounts ReferenceRow, and refuses a page that is not UTF-8, lacks that
+// document's wire version marker in its first 4 KiB, or does not hold
+// exactly one bare <style> element, whose bytes the row's
+// Content-Security-Policy admits by hash.
 func WithReference(page []byte) Option {
 	return func(o *options) { o.reference, o.referenceSet = page, true }
 }

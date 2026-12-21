@@ -27,18 +27,13 @@ type Endpoint struct {
 	Name string
 	// Method is GET, POST, PUT or DELETE; a GET row also answers HEAD.
 	Method string
-	// Path is relative to the table's Prefix, which New prepends: "/" then
-	// literal segments and whole-segment {name} wildcards, with no literal
-	// segment httpserver's CanonicalPaths refuses (one that is or decodes to
-	// "." or "..", or holds a "\" or a percent-encoded "/" or "\"), since the
-	// listener refuses every request spelling it so. A Path under
-	// /.well-known/, its first segment written so and never percent-encoded,
-	// is absolute (RFC 8615): one literal suffix segment, on a Public row, each
-	// suffix declared once in the table. Table.Path answers the path the row
-	// is served at. Under no Prefix, a Path's first segment is a wildcard
-	// only when it is the Path's one segment. Derive's refusals name the row,
-	// the field and, for one segment's fault, the segment's number, never the
-	// path's text.
+	// Path is relative to the table's Prefix: "/" then literal segments and
+	// whole-segment {name} wildcards, with no literal segment the listener's
+	// CanonicalPaths refuses, so the row stays reachable, and under no Prefix
+	// a leading wildcard only as the one segment (scanRoute's rules). A Path
+	// under a literal /.well-known/ is absolute (RFC 8615): one literal
+	// suffix, on a Public row, declared once in the table. Table.Path answers
+	// where it is served.
 	Path string
 	// Summary is one line of at most 200 bytes, required: the row's entry in
 	// the reference and in every OpenAPI viewer. Description is wiregen's

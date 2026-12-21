@@ -2,6 +2,7 @@ package httpwire
 
 import (
 	"cmp"
+	"log/slog"
 	"math"
 	"net/http"
 	"net/url"
@@ -26,33 +27,14 @@ func (a *API) Responder() httpserver.ErrorResponder {
 	return ListenerResponder(a.table.Catalog, a)
 }
 
-// ListenerResponder adapts WriteError to httpserver's ErrorResponder for
-// the writers in front of every API a listener serves, apis, each built by
-// New: the catalog's status replaces the one the caller passes, a code
-// missing from the catalog answers internal_error, and a Retry-After in
-// delay-seconds the writer set before is the refusal's own wait. A refusal of a path one
-// of apis claims is written through that API's catalog and carries its
-// Wire-Version, X-Request-Id and Cache-Control: no-store, as its rows'
-// answers do; any other is c's, with no Wire-Version. Either way it merges
-// every spelling of each field a writer set before, drops a Content-Length
-// or Transfer-Encoding set before, sets Wire-Version, X-Request-Id
-// (keeping the request's id) and no Account-Hint, and then WriteError's
-// fields, and sends no trailer, as WriteError sends none; a field set
-// after the refusal returns is beyond it.
-//
-// An API claims its Prefix and every path under it at a "/" (every path,
-// for an empty Prefix), and its /.well-known/ rows' exact paths, each
-// decoded once. A refusal belongs to the API claiming the request's decoded
-// path (r.URL.Path) as httpserver.CanonicalRequestPath cleans it, else as
-// sent, so a CanonicalPaths refusal of a path that cleans into a Prefix
-// carries that API's version. A request whose path is not rooted, such as
-// an authority-form CONNECT, belongs to no API. The claims say which API a
-// refusal names, not where the router sends a request: mount each API at
-// what it claims. A listener that serves no API passes c alone. It panics
-// on a nil c or API, and on two APIs whose claims meet, naming a path both
-// claim and the fix: a Prefix at or under the other's, an empty Prefix
-// beside another API (an empty Prefix serves its listener alone), or one
-// /.well-known/ path.
+// ListenerResponder adapts Catalog.WriteError to httpserver's ErrorResponder
+// for the writers in front of every API a listener serves, apis, each built
+// by New: the catalog's status, inheritedWait's wait, no Account-Hint. A
+// refusal of a path one of apis claims (its Prefix and every path under it,
+// any rooted path for an empty Prefix, its exact /.well-known/ rows; as the
+// decoded path cleans, else as sent) goes through that API's catalog,
+// Wire-Version and logger; any other through c, with no Wire-Version. It
+// panics on a nil c or API, and on two APIs whose claims meet.
 func ListenerResponder(c *Catalog, apis ...*API) httpserver.ErrorResponder {
 	if c == nil {
 		panic("httpwire: ListenerResponder of a nil catalog")
@@ -71,11 +53,14 @@ func ListenerResponder(c *Catalog, apis ...*API) httpserver.ErrorResponder {
 		served = append(served, s)
 	}
 	return func(w http.ResponseWriter, r *http.Request, _ int, code errcode.Code, msg string) {
-		cat, version := c, ""
+		cat, version, l := c, "", (*slog.Logger)(nil)
 		h := w.Header()
 		takeOver(h)
 		if s := owner(served, r); s != nil {
-			cat, version = s.api.table.Catalog, s.api.version
+			cat, version, l = s.api.table.Catalog, s.api.version, s.api.logger
+		}
+		if r != nil {
+			r = withLogger(r, l)
 		}
 		put(h, fieldValue{httpserver.HeaderRequestID, requestID(r, h)}, fieldValue{headerWireVersion, version}, fieldValue{headerAccountHint, ""})
 		cat.WriteError(w, r, &Error{Code: code, Message: msg, RetryAfter: inheritedWait(h)})
