@@ -224,8 +224,7 @@ func (t *Table) CredentialNames() httpserver.CredentialNames {
 }
 
 // gateChecksWrites reports whether t needs the gate to check its writes for
-// cross-origin, and so whether the binder refuses a write no covering gate
-// checked.
+// cross-origin.
 func gateChecksWrites(t *Table) bool {
 	n := t.CredentialNames()
 	return len(n.Cookies) > 0 || n.EveryWrite
@@ -710,11 +709,9 @@ func (a *API) expected(ep *Endpoint, next http.Handler) http.Handler {
 }
 
 // accountExpected reports whether the request's Account-Expect passes for
-// its admitted session or key, answering account_mismatch when it does
-// not: a malformed or repeated field, one naming another account, any
-// present field for a key, and none on a write by a session or to a
-// SetsCredential row. So a screen built for one account never acts as
-// another. A Public row reads no account, so it checks nothing there.
+// its admitted principal by docs/concepts/accounts.md, answering
+// account_mismatch when it does not, so a screen built for one account
+// never acts as another.
 func (a *API) accountExpected(w http.ResponseWriter, r *http.Request, ep *Endpoint) bool {
 	if ep.Access.Class == Public {
 		return true

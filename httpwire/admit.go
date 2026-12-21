@@ -113,8 +113,7 @@ func eligible(a Access, p Principal, scheme string) bool {
 	return slices.Contains(a.Schemes, scheme)
 }
 
-// rowHolds reports whether ep holds its connection past an ordinary answer,
-// and so runs only under a non-nil admission context.
+// rowHolds reports whether ep holds its connection past an ordinary answer.
 func rowHolds(ep *Endpoint) bool { return ep.Held || ep.Kind == Stream }
 
 // schemeAttr names scheme in a log line when the table declares it, else
