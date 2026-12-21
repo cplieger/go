@@ -4,7 +4,7 @@
 
 httpwire declares your Go app's JSON API once, as a table of rows, and binds typed handlers to it, with a matching TypeScript package that decodes the same wire in the browser.
 
-The Go module depends on this repository's [httpserver](https://github.com/cplieger/go/tree/main/httpserver), [sealed](https://github.com/cplieger/go/tree/main/sealed), [slogx](https://github.com/cplieger/go/tree/main/slogx) and [textsafe](https://github.com/cplieger/go/tree/main/textsafe) modules, and on their own dependencies as `go.mod` lists them. Both halves are licensed under Apache-2.0.
+The Go module depends on this repository's [httpserver](https://github.com/cplieger/go/tree/dev/httpserver), [sealed](https://github.com/cplieger/go/tree/dev/sealed), [slogx](https://github.com/cplieger/go/tree/dev/slogx) and [textsafe](https://github.com/cplieger/go/tree/dev/textsafe) modules, and on their own dependencies as `go.mod` lists them. Both halves are licensed under Apache-2.0.
 
 ## Why use it
 
@@ -50,7 +50,7 @@ api, err := httpwire.New(table, []httpwire.Binding{httpwire.Bind("items.get", ge
 	httpwire.WithSchema(openapiJSON))
 ```
 
-`ExampleNew` in `example_test.go` runs this with its document, and `go test` keeps it true. The document is the one [wiregen](https://github.com/cplieger/go/tree/main/wiregen) writes from the same table, committed beside it. A row that is not `Public` also needs `WithGuard`, a two-method `Guard` (`Admit` and `Codes`) whose `Admit` returns an `Admission` the binder writes, and `WithCursorOwner`, and `New` refuses the table without them. Pass `WithSealer(keyFile.Sealer())`, a [go/sealed](https://github.com/cplieger/go/tree/main/sealed) v2 key file's sealer, so list cursors outlive a restart. [`WithSealer`](https://pkg.go.dev/github.com/cplieger/go/httpwire#WithSealer) gives the key httpwire derives from it, and [Pages](docs/concepts/paging.md) says what a list read answers until its key loads.
+`ExampleNew` in `example_test.go` runs this with its document, and `go test` keeps it true. The document is the one [wiregen](https://github.com/cplieger/go/tree/dev/wiregen) writes from the same table, committed beside it. A row that is not `Public` also needs `WithGuard`, a two-method `Guard` (`Admit` and `Codes`) whose `Admit` returns an `Admission` the binder writes, and `WithCursorOwner`, and `New` refuses the table without them. Pass `WithSealer(keyFile.Sealer())`, a [go/sealed](https://github.com/cplieger/go/tree/dev/sealed) v2 key file's sealer, so list cursors outlive a restart. [`WithSealer`](https://pkg.go.dev/github.com/cplieger/go/httpwire#WithSealer) gives the key httpwire derives from it, and [Pages](docs/concepts/paging.md) says what a list read answers until its key loads.
 
 ## API
 

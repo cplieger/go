@@ -279,7 +279,7 @@ func (l *listCursor) seal(dir direction, pos []byte) (string, error) {
 // as is: cursor_invalid for a cursor sealed under another bind or that does
 // not open, sealing_key_unavailable once the Sealer lost its key. A second
 // call, one on a row that is no List row and one after the handler returned
-// answer an error. See runJSON for the check before a List success.
+// answer an error. docs/concepts/paging.md says what a List row answers.
 func (c Call[P, Q, B, H]) OpenCursor(bind []byte) (pos []byte, backward bool, err error) {
 	return c.list.open(bind)
 }

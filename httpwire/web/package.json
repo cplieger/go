@@ -13,7 +13,7 @@
     "url": "git+https://github.com/cplieger/go.git",
     "directory": "httpwire/web"
   },
-  "homepage": "https://github.com/cplieger/go/tree/main/httpwire",
+  "homepage": "https://github.com/cplieger/go/tree/dev/httpwire",
   "bugs": {
     "url": "https://github.com/cplieger/go/issues"
   },

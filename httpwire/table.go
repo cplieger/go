@@ -141,7 +141,10 @@ type Success struct {
 
 // Event is one event a Stream row sends.
 type Event struct {
-	Data reflect.Type // the JSON data type
+	// Data is the JSON data type, held to an answer type's rules. httpwire
+	// writes no event, so the publisher keeps each event's data within the
+	// type's bounds and writes its sets sorted with repeats dropped.
+	Data reflect.Type
 	// Name is the SSE event name, in the code grammar.
 	Name string
 	// Readers, on an app event the feed publishes, says who receives it;
