@@ -3,7 +3,6 @@ package filesafe
 import (
 	"errors"
 	"os"
-	"strings"
 	"syscall"
 	"testing"
 )
@@ -56,6 +55,16 @@ func TestCustodyError_Renders(t *testing.T) {
 			name: "inherited_writer_named_group",
 			err:  &CustodyError{Kind: CustodyInheritedWriter, Depth: 2, Principal: PrincipalNamedGroup, ID: 4343, Mode: os.ModeDir | 0o750},
 			want: prefix + "the directory at depth 2, mode 0750, lets gid 4343 modify what is created in it through an inheritable access-control entry",
+		},
+		{
+			name: "inherited_writer_named_group_id_minus_one",
+			err:  &CustodyError{Kind: CustodyInheritedWriter, Depth: 1, Principal: PrincipalNamedGroup, ID: -1, Mode: os.ModeDir | 0o750},
+			want: prefix + "the directory at depth 1, mode 0750, lets gid -1 modify what is created in it through an inheritable access-control entry",
+		},
+		{
+			name: "inherited_writer_named_group_sign_extended_id",
+			err:  &CustodyError{Kind: CustodyInheritedWriter, Depth: 1, Principal: PrincipalNamedGroup, ID: -294967296, Mode: os.ModeDir | 0o750},
+			want: prefix + "the directory at depth 1, mode 0750, lets gid -294967296 modify what is created in it through an inheritable access-control entry",
 		},
 		{
 			name: "link_owner",
@@ -122,17 +131,5 @@ func TestErrCustodyUnsupported_WrapsErrUnsupported(t *testing.T) {
 	t.Parallel()
 	if !errors.Is(ErrCustodyUnsupported, errors.ErrUnsupported) {
 		t.Error("ErrCustodyUnsupported does not wrap errors.ErrUnsupported")
-	}
-}
-
-// The owning group is named by its class: a named group whose ID reads
-// negative is still a gid.
-func TestCustodyError_NamesANamedGroupByItsID(t *testing.T) {
-	t.Parallel()
-	for _, id := range []int64{-1, -294967296} {
-		err := &CustodyError{Kind: CustodyInheritedWriter, Depth: 1, Principal: PrincipalNamedGroup, ID: id, Mode: os.ModeDir | 0o750}
-		if got := err.Error(); strings.Contains(got, "the owning group") || !strings.Contains(got, "gid ") {
-			t.Errorf("Error() of a named group with ID %d = %q, want it named by gid, not as the owning group", id, got)
-		}
 	}
 }

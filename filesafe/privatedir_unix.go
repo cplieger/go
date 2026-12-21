@@ -99,6 +99,10 @@ func privateDirVerdict(f *os.File, name string, created bool, c *cfg) (PrivateDi
 	return foundPrivateDir(f, fi, name, c.repairOwnedDir && name != ".")
 }
 
+// chownedHook, when set by a test, runs in createdPrivateDir right after
+// WithOwner's chown.
+var chownedHook func()
+
 func createdPrivateDir(f *os.File, fi os.FileInfo, name string, c *cfg) (PrivateDirResult, error) {
 	stored, dropped, err := enforcePrivateCreate(f, name, privateDirMode, true)
 	if err != nil {
