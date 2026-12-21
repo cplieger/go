@@ -495,7 +495,6 @@ func TestWalkIsBoundedAndGuarded(t *testing.T) {
 	}
 }
 
-// selfPtr is a pointer that unwraps to itself, counting each call.
 type selfPtr struct{ n *int }
 
 func (*selfPtr) Error() string { return canaryText }

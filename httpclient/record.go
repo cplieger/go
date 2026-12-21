@@ -223,20 +223,23 @@ func (s *store[T]) add(t T) int {
 // place is one occurrence of a value in a kept read, in preorder: its As
 // answers' places, then its children's.
 type place struct {
-	alias       error // the value an As answer gave for this place, which ProxyConnectErrorOf returns
-	kids        []int // its children's places; noPlace for a nil slot
-	hands       []handAt
-	aliasReason answer[ProxyConnectReason] // that value's reason, when it is a *ProxyConnectError
-	f           facts
-	s           int          // its sample, or noPlace where the read was cut
-	tmo         answer[bool] // its Timeout, as a wrapper above it reads it
-	ntmo        answer[bool] // the net.Error answer errors.As finds on it
-	via         target       // the target an As answer gave it for, structural for a child
-	inHand      bool         // it lies under an As answer, which errors.As never enters
-	hidden      bool         // an earlier view did not show it
-	free        bool         // a door's mark, which no read charges
-	unpaid      bool         // a cut where the budget ran out, which charged nothing
+	alias  error // the value an As answer gave for this place: for tPCE, the one ProxyConnectErrorOf returns
+	kids   []int // its children's places; noPlace for a nil slot
+	hands  []handAt
+	f      facts
+	s      int          // its sample, or noPlace where the read was cut
+	tmo    answer[bool] // its Timeout, as a wrapper above it reads it
+	ntmo   answer[bool] // the net.Error answer errors.As finds on it
+	via    target       // the target an As answer gave it for, structural for a child
+	inHand bool         // it lies under an As answer, which errors.As never enters
+	hidden bool         // an earlier view did not show it
+	free   bool         // a door's mark, which no read charges
+	unpaid bool         // a cut where the budget ran out, which charged nothing
 }
+
+// uncharged reports a place no read charges: a door's mark, or a cut where
+// the budget ran out.
+func (p *place) uncharged() bool { return p.free || p.s == noPlace && p.unpaid }
 
 // structural is the via of a place that is no As answer.
 const structural = nTargets
@@ -584,8 +587,8 @@ type below struct {
 	handNet answer[bool]
 }
 
-func (b *below) hand(t target, pceReason answer[ProxyConnectReason], r *result) {
-	b.handed = b.handed.join(contribution(t, pceReason, r))
+func (b *below) hand(t target, r *result) {
+	b.handed = b.handed.join(contribution(t, r))
 	if t == tNetError {
 		b.handNet = r.tmo
 	}
@@ -604,9 +607,8 @@ func (c *capture) visit(i int) result {
 		h := *c.hands.at(hs.first + j)
 		c.via = h.t
 		r := c.read(h.v)
-		reason := reasonOf(h.v)
-		c.aliasAt(r.at, h.v, reason)
-		b.hand(h.t, reason, &r)
+		c.aliasAt(r.at, h.v)
+		b.hand(h.t, &r)
 		c.handAt(at, h.t, r.at)
 	}
 	words := c.socksWords(c.samples.at(i))
@@ -645,18 +647,10 @@ func recordedReason(s *sample) answer[ProxyConnectReason] {
 	return answer[ProxyConnectReason]{}
 }
 
-func (c *capture) aliasAt(at int, v error, reason answer[ProxyConnectReason]) {
+func (c *capture) aliasAt(at int, v error) {
 	if at != noPlace {
-		c.places[at].alias, c.places[at].aliasReason = v, reason
+		c.places[at].alias = v
 	}
-}
-
-// reasonOf is v's reason when it is a *ProxyConnectError, read once.
-func reasonOf(v error) answer[ProxyConnectReason] {
-	if pce, ok := v.(*ProxyConnectError); ok && pce != nil {
-		return answer[ProxyConnectReason]{v: pce.reason, ok: true}
-	}
-	return answer[ProxyConnectReason]{}
 }
 
 // socksWords is a SOCKS5 reply's text under an operation the read meets
@@ -673,7 +667,7 @@ func (c *capture) socksWords(s *sample) string {
 func (c *capture) readKids(at int, kids []error, b *below) {
 	for _, k := range kids {
 		switch {
-		case c.left == 0 && !free(k):
+		case c.left == 0 && !uncharged(k):
 			r := c.cut(false)
 			b.f.found |= foundCut
 			c.kidAt(at, r.at)
@@ -707,9 +701,8 @@ func (c *capture) replay(rec *record, p int, shown []bool) result {
 	for _, h := range old.hands {
 		c.via = h.t
 		r := c.replayAt(rec, h.at, shown)
-		hp := &rec.places[h.at]
-		c.aliasAt(r.at, hp.alias, hp.aliasReason)
-		b.hand(h.t, hp.aliasReason, &r)
+		c.aliasAt(r.at, rec.places[h.at].alias)
+		b.hand(h.t, &r)
 		c.handAt(at, h.t, r.at)
 	}
 	if s.multi {
@@ -727,7 +720,7 @@ func (c *capture) replay(rec *record, p int, shown []bool) result {
 func (c *capture) replayKids(rec *record, kids []int, shown []bool, at int, b *below) {
 	for _, k := range kids {
 		switch {
-		case c.left == 0 && (k == noPlace || !rec.places[k].free):
+		case c.left == 0 && (k == noPlace || !rec.places[k].uncharged()):
 			r := c.cut(false)
 			b.f.found |= foundCut
 			c.kidAt(at, r.at)
@@ -743,10 +736,10 @@ func (c *capture) replayKids(rec *record, kids []int, shown []bool, at int, b *b
 	}
 }
 
-// free reports a value that stands for a door's mark, which no read charges.
-func free(err error) bool {
+// uncharged reports a value that stands for a place no read charges.
+func uncharged(err error) bool {
 	src := sourceOf(err)
-	return src != nil && src.rec.places[src.at].free
+	return src != nil && src.rec.places[src.at].uncharged()
 }
 
 // replayAt reads place p of an earlier record at a new place, charging what
@@ -755,9 +748,9 @@ func free(err error) bool {
 func (c *capture) replayAt(rec *record, p int, shown []bool) result {
 	old := &rec.places[p]
 	switch {
-	case old.s == noPlace && old.unpaid:
+	case old.uncharged() && old.s == noPlace:
 		return c.cut(false)
-	case old.free:
+	case old.uncharged():
 		return c.replay(rec, p, shown)
 	case c.left == 0:
 		return c.cut(false)
@@ -832,6 +825,7 @@ func fold(s *sample, b *below) result {
 			cause = b.child.base
 		}
 		r.f = f.then(reasonFacts(s.reason.v, cause)).then(cause)
+		r.reason = s.reason
 		r.base, r.tmo = cause, answer[bool]{v: b.child.f.timedOut(), ok: true}
 	case kAttempt:
 		r.f, r.tmo = f.then(b.f), answer[bool]{v: true, ok: true}
@@ -850,7 +844,7 @@ func fold(s *sample, b *below) result {
 
 // contribution is what an As answer for t adds to its owner's facts, judged
 // for t's question alone; r is its place, which may have been cut.
-func contribution(t target, pceReason answer[ProxyConnectReason], r *result) facts {
+func contribution(t target, r *result) facts {
 	if r.cut {
 		return facts{found: foundCut}
 	}
@@ -868,8 +862,8 @@ func contribution(t target, pceReason answer[ProxyConnectReason], r *result) fac
 		g.verdict = answer[bool]{}
 		c = c.then(g)
 	case tPCE:
-		if pceReason.ok {
-			c = c.then(reasonFacts(pceReason.v, r.base))
+		if r.reason.ok {
+			c = c.then(reasonFacts(r.reason.v, r.base))
 		}
 	case tTransient:
 		c.verdict = r.f.verdict
@@ -964,7 +958,7 @@ func (v *viewer) of(at, root int, inPCE bool) error {
 	case kNil:
 		return v.nilValue(root, s)
 	case kURL:
-		return v.url(root, pl)
+		return v.url(root, pl, inPCE)
 	case kOp, kDNS, kSyscall:
 		return v.network(at, root, pl, s, inPCE)
 	case kStatus, kRedirect, kProxy:
@@ -988,7 +982,7 @@ func (v *viewer) of(at, root int, inPCE bool) error {
 // held by a carrier where it stands for another. What it unwraps to spends the
 // slots of its own; with none left, it matches only itself.
 func (v *viewer) carried(at, root int, pl *place, value error) error {
-	if len(pl.kids) > v.left {
+	if len(pl.kids) > v.left || slices.ContainsFunc(pl.kids, v.hides) {
 		d := v.diag(root)
 		d.own, d.class = boxValue(value), value.Error()
 		return d
@@ -1003,6 +997,12 @@ func (v *viewer) carried(at, root int, pl *place, value error) error {
 		return value
 	}
 	return v.carrier(root, value)
+}
+
+// hides reports a child place the view cannot show: cut, or hidden by an
+// earlier view.
+func (v *viewer) hides(k int) bool {
+	return k != noPlace && (v.rec.places[k].s == noPlace || v.rec.places[k].hidden)
 }
 
 // carrier stands for place root and renders value, which errors.Is and
@@ -1025,7 +1025,7 @@ func (v *viewer) nilValue(root int, s *sample) error {
 
 // url renders a *url.Error as its cause, net/http's bare hang-up named, each
 // standing for root; the hang-up's io.EOF spends a slot of its own.
-func (v *viewer) url(root int, pl *place) error {
+func (v *viewer) url(root int, pl *place, inPCE bool) error {
 	k := onlyKid(pl)
 	if k == noPlace {
 		return v.carrier(root, errRequestFailed)
@@ -1037,7 +1037,7 @@ func (v *viewer) url(root int, pl *place) error {
 		d.own, d.class = boxValue(errServerClosed), errServerClosed.Error()
 		return d
 	}
-	return v.of(k, root, false)
+	return v.of(k, root, inPCE)
 }
 
 // network renders a standard network error as a copy that holds no address,
@@ -1078,7 +1078,10 @@ func (v *viewer) copyCause(at, k int) error {
 	}
 	cause := v.of(k, k, true)
 	if d, ok := cause.(*diagError); ok {
-		d.timedOut, d.src.parent = v.rec.places[d.src.at].tmo.v, at
+		d.timedOut = v.rec.places[d.src.at].tmo.v
+	}
+	if src := sourceOf(cause); src != nil {
+		src.parent = at
 	}
 	return cause
 }

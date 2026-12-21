@@ -329,8 +329,8 @@ func (e *stageError) Timeout() bool { return isTimeout(e.Unwrap()) }
 
 // elapsedError is the MaxElapsedTime stop that follows a failed attempt. It
 // renders the sentinel alone, since the ceiling that produced it is the
-// caller's own configuration, and matches ErrMaxElapsed and what its view
-// admits of the last attempt's reduced error.
+// caller's own configuration, and matches what its view admits of
+// ErrMaxElapsed and of the last attempt's reduced error.
 type elapsedError struct {
 	err  *valueBox[error]
 	src  *source // the place a view rebuilt it for

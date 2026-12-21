@@ -386,8 +386,6 @@ func TestANewSocksOperationReadsItsDirectChild(t *testing.T) {
 	}
 }
 
-// embedsPCE and embedsPCEPtr are errors of yours that embed a reduced
-// *ProxyConnectError beside words of their own.
 type embedsPCE struct {
 	*ProxyConnectError
 	detail string
@@ -416,9 +414,14 @@ func TestAnErrorThatEmbedsAReducedOneIsReducedAsItself(t *testing.T) {
 }
 
 func TestACopyOverANestedTunnelAnswersItsDirectTimeout(t *testing.T) {
-	outer := &net.OpError{Op: "read", Net: "tcp", Err: &net.OpError{Op: opProxyConnect, Net: "tcp", Err: errors.Join(os.ErrDeadlineExceeded, io.EOF)}}
-	if cp, ok := errors.AsType[*net.OpError](LogSafeError(outer)); !ok || cp.Timeout() != outer.Timeout() {
-		t.Errorf("the outer copy: %v, Timeout %v; want %v as the original", ok, ok && cp.Timeout(), outer.Timeout())
+	inner := &net.OpError{Op: opProxyConnect, Net: "tcp", Err: errors.Join(os.ErrDeadlineExceeded, io.EOF)}
+	for name, outer := range map[string]*net.OpError{
+		"directly":      {Op: "read", Net: "tcp", Err: inner},
+		"through a URL": {Op: "read", Net: "tcp", Err: overURL(inner)},
+	} {
+		if cp, ok := errors.AsType[*net.OpError](LogSafeError(outer)); !ok || cp.Timeout() != outer.Timeout() {
+			t.Errorf("%s: the outer copy: %v, Timeout %v; want %v as the original", name, ok, ok && cp.Timeout(), outer.Timeout())
+		}
 	}
 }
 
@@ -455,6 +458,12 @@ func TestAJoinReadsADoorsMarkPastItsPaidSlots(t *testing.T) {
 		if join := errors.Join(append(neutral(scanBudget-1), marked)...); !IsAttemptTimeout(join) {
 			t.Error("a join whose paid slots run out before the door's mark: IsAttemptTimeout false, want true")
 		}
+		// root, opOnly and its 126-slot answer fill the read; the last branch is a cut.
+		big := &net.OpError{Op: "read", Net: "tcp", Err: errors.Join(neutral(scanBudget - 4)...)}
+		cut := LogSafeError(branches{&opOnly{big}, errors.New(canaryText)}).(interface{ Unwrap() []error }).Unwrap()[1]
+		if join := errors.Join(slices.Concat(neutral(scanBudget-1), []error{cut, marked})...); !IsAttemptTimeout(join) {
+			t.Error("a join that reaches an earlier cut and then the door's mark past its paid slots: IsAttemptTimeout false, want true")
+		}
 	})
 }
 
@@ -472,6 +481,17 @@ func TestAKeptValueSpendsTheSlotsOfWhatItUnwrapsTo(t *testing.T) {
 	}
 }
 
+func TestAHiddenChildStaysHiddenUnderAKeptValue(t *testing.T) {
+	e := LogSafeError(deep(projectBudget-1, errServerClosed)) // the hang-up at slot 32, its io.EOF hidden
+	for range projectBudget - 1 {
+		e = e.(interface{ Unwrap() []error }).Unwrap()[0]
+	}
+	r := LogSafeError(&words{text: canaryText, err: e})
+	if !errors.Is(r, errServerClosed) || errors.Is(r, io.EOF) {
+		t.Errorf("the hang-up reduced again: matches it %v, io.EOF %v; want true, false", errors.Is(r, errServerClosed), errors.Is(r, io.EOF))
+	}
+}
+
 func TestAnIntactCopyKeepsItsRecordedTunnelReason(t *testing.T) {
 	socks := socksReply("unknown error host unreachable") // two slots
 	filler := &net.OpError{Op: "read", Net: "tcp", Err: errors.Join(neutral(120)...)}
@@ -485,6 +505,18 @@ func TestAnIntactCopyKeepsItsRecordedTunnelReason(t *testing.T) {
 	cp := copyOf[*net.OpError](rendered)
 	if again, ok := LogSafeError(cp).(*ProxyConnectError); !ok || again.ProxyConnectReason() != ProxyUnavailable {
 		t.Errorf("the copy's reduction is %v, want the recorded proxy_unavailable", again)
+	}
+	// A tunnel over a mark over a DNS failure, three slots: its second place is
+	// slot 127, so the mark is read and the DNS failure is not.
+	lookup := &net.OpError{Op: opProxyConnect, Net: "tcp", Err: MarkTransient(&net.DNSError{Err: canaryText, Name: "host.invalid"})}
+	filler = &net.OpError{Op: "read", Net: "tcp", Err: errors.Join(neutral(scanBudget - 10)...)}
+	r = LogSafeError(branches{netOnly{lookup}, &opOnly{filler}, lookup})
+	rendered, ok = r.(interface{ Unwrap() []error }).Unwrap()[2].(*ProxyConnectError)
+	if !ok || rendered.ProxyConnectReason() != ProxyLookupFailed {
+		t.Fatalf("the rendered lookup tunnel is %v, want proxy_lookup_failed", rendered)
+	}
+	if again, ok := LogSafeError(copyOf[*net.OpError](rendered)).(*ProxyConnectError); !ok || again.ProxyConnectReason() != ProxyLookupFailed {
+		t.Errorf("the copy over a mark: its reduction is %v, want the recorded proxy_lookup_failed", again)
 	}
 }
 
