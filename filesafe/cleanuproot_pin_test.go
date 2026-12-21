@@ -26,9 +26,10 @@ func writeAgedTemp(t *testing.T, dir, name string) string {
 
 // An *os.Root follows an in-tree symlink component, so a reap that looked up and then
 // removed a multi-component name could be redirected at another temp-shaped file in the
-// tree by an ancestor swapped for a symlink between the two lookups. The swap is staged
-// where the race puts it: after the walk lists old/<temp> as a regular file, before the
-// reap; the pinned parent must refuse it and leave live/<temp>.
+// tree by an ancestor swapped for a symlink between the two lookups. The test hands the
+// reap old/<temp> as a candidate a walk already listed, with old already swapped for a
+// link to live, where the race puts it; the pinned parent must refuse the swap and leave
+// live/<temp>.
 func TestReapStaleTempInRoot_refuses_an_ancestor_swapped_for_a_symlink(t *testing.T) {
 	t.Parallel()
 	root, dir := openTestRoot(t)

@@ -10,11 +10,11 @@ import (
 	"time"
 )
 
-// ValidatePath consults nothing on disk: each path below is one an implementation
-// that stat-ed, opened or staged a file could not accept (a missing name, a name
-// under a regular file or a missing directory, a directory, a FIFO, an existing
-// file a probe would truncate), and the directory and the seeded file are compared
-// around the batch, so a staged temp or a touched file shows even with nil verdicts.
+// ValidatePath consults nothing on disk. The batch holds a missing name, a name
+// under a regular file or a missing directory, a directory, an existing file a
+// probe would truncate and a FIFO; the directory's entries and the seeded file
+// are compared around it, so a temp left behind or a touched file shows even
+// when every verdict is nil.
 func TestValidatePathPerformsNoFilesystemIO(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

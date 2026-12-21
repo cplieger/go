@@ -9,14 +9,14 @@ import (
 	"syscall"
 )
 
-// CheckCustody refuses unless dir (relative ones from the working directory)
-// and every directory the kernel passes through to reach it, symlink targets
-// included and ".." taken from the directory reached, belong to root, the
-// effective uid or t.UIDs and no other principal can modify them by mode or
-// list; a sticky one strangers can write needs only a readable list no
-// stranger may take or rewrite, a link in it a trusted owner. leafIsRoot
-// judges where the path ends without that exemption, its inheritable grants
-// too. The first refusal wraps ErrNoCustody: a *CustodyError, or ErrEmptyPath.
+// CheckCustody judges dir and every directory the kernel passes to reach it,
+// through symlinks and "..". A relative dir starts in the working directory.
+// Each must belong to root, the effective uid or t.UIDs and deny strangers
+// modification; a sticky one may allow them entry writes while its readable
+// list lets none take ownership or rewrite the list, and a link in it needs a
+// trusted owner. With leafIsRoot the destination has no sticky exemption, and
+// its own and inheritable write and control grants share each list's read.
+// Refusals match ErrNoCustody: a *CustodyError, or ErrEmptyPath for "".
 func (t Trust) CheckCustody(dir string, leafIsRoot bool) error {
 	if dir == "" {
 		return errEmptyCustody
@@ -87,8 +87,8 @@ func (t Trust) checkCustodyEntry(path string, euid int) error {
 // errEmptyCustody refuses "", which is not the working directory.
 var errEmptyCustody = fmt.Errorf("%w: %w", ErrNoCustody, ErrEmptyPath)
 
-// walk is CheckCustody's position: at is the physical directory reached, every
-// directory passed on the way judged.
+// walk is CheckCustody's position. at is the physical path reached, with no
+// symlink name in it, so ".." and refusal depths follow the resolved location.
 type walk struct {
 	at    string
 	trust Trust
@@ -96,9 +96,10 @@ type walk struct {
 	hops  int
 }
 
-// step moves through one component, returning the components a symlink's
-// target puts in front of the rest of the path. A directory the last name
-// reaches is left to CheckCustody, which judges where the walk ends once.
+// step moves through one component and returns the names a symlink's target
+// puts ahead of the rest of the path. It leaves a final plain name to
+// CheckCustody, so that visit gets the destination policy at its first
+// judgement.
 func (w *walk) step(name string, last bool) ([]string, error) {
 	if name == ".." {
 		w.at = filepath.Dir(w.at)

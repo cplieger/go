@@ -8,11 +8,11 @@ import (
 )
 
 // ReadBoundedInRoot is ReadBounded confined to root's tree (*os.Root): a
-// symlink or ".." in name never leads outside it. It is OpenRegularInRoot then
-// ReadBoundedFile; take the two apart to keep the descriptor or its FileInfo.
-// Only a regular file is read, opened non-blocking so a FIFO with no writer
-// cannot stall it. The caller owns root, which is not closed; a nil root is
-// ErrUnsafePath, and maxBytes follows ReadBounded's rule.
+// symlink or ".." in name never leads outside it. A caller that needs the
+// descriptor or its FileInfo uses OpenRegularInRoot. Only a regular file is
+// read, opened non-blocking so a FIFO with no writer cannot stall it. The
+// caller owns root, which is not closed; a nil root is ErrUnsafePath, and
+// maxBytes follows ReadBounded's rule.
 func ReadBoundedInRoot(ctx context.Context, root *os.Root, name string, maxBytes int64) ([]byte, error) {
 	if root == nil {
 		return nil, fmt.Errorf("%w: nil root", ErrUnsafePath)

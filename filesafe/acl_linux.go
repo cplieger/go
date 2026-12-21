@@ -449,9 +449,9 @@ func listReach(read xattrRead, stat *syscall.Stat_t, owner int, dir bool) (aclRe
 			r.own, r.decoded = reachClasses(ps, owner), true
 		}
 	}
-	// An NFSv4 list that fails to decode ends the read: its inheritable
-	// entries are in it. A failed read or an undecodable dialect leaves no
-	// dialect, so the POSIX.1e default list is still read on its own.
+	// An OpenZFS XDR list read whole but not parsed ends the read: its
+	// inheritable entries are in it. A failed read or an undecodable dialect
+	// leaves no dialect, so the POSIX.1e default list is still read on its own.
 	if !dir || err != nil && dialect != nil && dialect.inherits {
 		return r, err
 	}

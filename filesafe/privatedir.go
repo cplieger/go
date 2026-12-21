@@ -102,10 +102,10 @@ func octalMode(m os.FileMode) string {
 // owner-only (0700, inherited access-control entries dropped where the
 // filesystem allows), through its parent opened once; proves it is a
 // directory the effective uid owns, fsyncs the parent and reports its reach
-// as CheckDataDir does. A found one is judged, not changed, unless
-// WithRepairOwnedDir narrows it. Refusals: CheckDataDir's, ErrRaced for a
-// created one an entry appeared in (left for a retry), ErrInvalidArgument for
-// WithOwner, fs.ErrPermission for an unreadable parent, ErrParentNotSynced.
+// as CheckDataDir does, logging one path-free warning when it is not nil. A
+// found one is judged, not changed, unless WithRepairOwnedDir narrows it.
+// Refusals: CheckDataDir's, WithOwner's ErrInvalidArgument, fs.ErrPermission
+// for an unreadable parent; a retry cures ErrRaced and ErrParentNotSynced.
 func EnsurePrivateDir(dir string, opts ...PrivateDirOption) (PrivateDirResult, error) {
 	c := buildPrivateDirCfg(opts)
 	clean, err := validateAbsClean(dir)
@@ -198,10 +198,10 @@ func CheckDataDir(dir string) (*Reach, error) {
 // EnsureDataDir creates the one absolute directory level dir at 0700 if
 // absent, through its parent opened once; proves it is a directory the
 // effective uid owns, fsyncs the parent and reports its reach as CheckDataDir
-// does. A created one keeps its inherited access-control entries, unproven if
-// its 0700 was not stored; a found one is never changed. Refusals:
-// CheckDataDir's, ErrRaced for a created one an entry appeared in (left for a
-// retry), fs.ErrPermission for an unreadable parent before any create and
+// does. A created one keeps its inherited entries, unproven if its 0700 was
+// not stored; a found one is never changed. Refusals: CheckDataDir's, ErrRaced
+// for a created one either listing finds an entry in (left for a retry),
+// fs.ErrPermission for an unreadable parent before any create, and
 // ErrParentNotSynced (retry). On Windows a valid dir is ErrModeUnsupported.
 func EnsureDataDir(dir string) (*Reach, error) {
 	clean, err := validateAbsClean(dir)

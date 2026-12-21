@@ -99,7 +99,8 @@ func privateDirVerdict(f *os.File, name string, created bool, c *cfg) (PrivateDi
 	return foundPrivateDir(f, fi, name, c.repairOwnedDir && name != ".")
 }
 
-// chownDir is replaced in tests, which plant an entry right after the chown.
+// chownDir is a seam: a test wraps the real chown to place an entry between a
+// chown that succeeded and the listing after it, which must find the entry.
 var chownDir = (*os.File).Chown
 
 func createdPrivateDir(f *os.File, fi os.FileInfo, name string, c *cfg) (PrivateDirResult, error) {
