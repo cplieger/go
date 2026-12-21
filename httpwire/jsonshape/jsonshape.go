@@ -316,13 +316,12 @@ func Members(t reflect.Type) map[string]Member {
 }
 
 // Select answers struct root's JSON members in field order, and the names
-// it drops as ambiguous, as Go 1.27's encoding/json selects them: an embedded
-// struct with no json name flattens one depth deeper, as does a field tagged
-// with no name and the embed option; an unexported field is skipped unless it
-// embeds a struct. The shallowest field of a name wins, a tagged one over
-// untagged ones; two left drop it. A struct reached twice at its first depth
-// counts twice, and is skipped deeper. fields answers a struct's direct
-// fields in declaration order, whose indices make Member.Path.
+// it drops as ambiguous, as Go 1.27's encoding/json selects them (selectable
+// and flattens say which fields count and which flatten one depth deeper).
+// The shallowest field of a name wins, a tagged one over untagged ones; two
+// left drop it. A struct reached twice at its first depth counts twice, and
+// is skipped deeper. fields answers a struct's direct fields in declaration
+// order, whose indices make Member.Path.
 func Select[S comparable](root S, fields func(S) []Field[S]) (members []Member, ambiguous []string) {
 	var s selection[S]
 	visited := map[S]bool{}

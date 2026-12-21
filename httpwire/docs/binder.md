@@ -96,6 +96,8 @@ Every answer goes through one writer the API owns, which owns four headers. As a
 
 Inside an API, `Catalog.WriteError` names the refusal it writes on the header of the writer it is given, and the row's writer judges that name. A refusal written straight to the row's writer is judged as it is written. One written through a wrapper reaches the row's writer only as the wrapper forwards it, whatever goroutine the wrapper runs the producer on. A writer of the handler's own that never leads to the API's keeps the name.
 
+A refusal `ListenerResponder` writes from a handler, a guard's `Admit` or a hold is the row's to judge only when its writer is the row's writer or reaches it within 64 `Unwrap` calls. Any other is the listener's own answer: no row judges it, and it carries no name, even if that writer later forwards it.
+
 The row's writer judges a refusal at the first explicit final status, body write or flush that carries its header. An informational status before it changes nothing. The refusal is the answer when it arrives with its own status as the answer's first final status, also when the wrapper forwards it again with the body. Any other arrival answers `internal_error` while nothing went out, and aborts the answer once something did.
 
 Those other arrivals are a refusal after the answer's final status, one with another status (behind a success the wrapper buffered first, say), and one in an answer that holds another refusal. A `Keyed` row's answer waits for settlement, so its flush judges nothing, and such a refusal fails the capture. Settlement then decides the answer.

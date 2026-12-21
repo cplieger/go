@@ -100,9 +100,9 @@ func (a *API) refuse(w http.ResponseWriter, r *http.Request, ep *Endpoint, codes
 }
 
 // eligible reports whether p is of a's class and, on a row that is not
-// Public, admitted by one of a's schemes. A PersonOnly row is a Session row:
-// its guard refuses a key with person_required, and a key it admits there
-// answers internal_not_run.
+// Public, admitted by one of a's schemes. A PersonOnly row is a Session row,
+// so only a session is eligible there (docs/binder.md "The order on every
+// row", step 2, says what Admit owes such a row).
 func eligible(a Access, p Principal, scheme string) bool {
 	switch {
 	case a.Class == Public:
