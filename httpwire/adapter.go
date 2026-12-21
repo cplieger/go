@@ -165,7 +165,6 @@ func foldCatalog(base *Catalog, uses []AdapterUse) (*Catalog, []error) {
 	return c, errs
 }
 
-// adapterChecker checks a table's adapter listings and folds them onto t.
 type adapterChecker struct {
 	*tableChecker
 	// mounted holds each mounted row as its adapter's name and the row's,

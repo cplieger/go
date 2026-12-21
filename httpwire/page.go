@@ -149,8 +149,6 @@ func openCursor(s *sealed.Sealer, p sealed.Purpose, value string) (direction, []
 	return direction(b[0]), b[1:], nil
 }
 
-// scope is what the binder knows of a request's principal, carried in its
-// context for PrincipalOf, Seal, Open and RequirePerson.
 type scope struct {
 	api    *API
 	ep     *Endpoint
@@ -378,8 +376,6 @@ var (
 	}()
 )
 
-// pageIndex answers the index of the Page whose members struct t's query
-// carries as its own, through the embeddings textFields walks.
 func pageIndex(t reflect.Type) ([]int, bool) {
 	if t == nil || t.Kind() != reflect.Struct {
 		return nil, false
@@ -424,8 +420,6 @@ func listIndex(t reflect.Type) ([]int, bool) {
 	return nil, false
 }
 
-// membersFrom reports whether each JSON member of list, a struct at index
-// at, is among members with its path through at.
 func membersFrom(members map[string]jsonshape.Member, at []int, list reflect.Type) bool {
 	for name, m := range jsonshape.Members(list) {
 		if got, ok := members[name]; !ok || !slices.Equal(got.Path, append(slices.Clip(at), m.Path...)) {
@@ -441,7 +435,6 @@ type listFacts struct {
 	next, prev    bool
 }
 
-// problem names the first page rule f breaks, or "".
 func (f listFacts) problem() string {
 	switch {
 	case f.total < 0 || f.total > maxTotal:

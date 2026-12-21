@@ -23,8 +23,7 @@ import (
 	"github.com/cplieger/go/textsafe"
 )
 
-// httpwire's codes. NewCatalog holds each with the entry libraryCodes gives
-// it.
+// httpwire's codes.
 const (
 	// CodeBadBody answers a body the wire stage cannot read as JSON of its
 	// row's shape, or an empty one.
@@ -216,7 +215,6 @@ var libraryDelays = map[errcode.Code]time.Duration{
 	CodeHeldLimit: time.Second, CodeRateLimited: time.Second, CodeTooManyAuthFailures: time.Minute,
 }
 
-// libraryDetails are the detail types of httpwire's codes that carry one.
 var libraryDetails = map[errcode.Code]reflect.Type{CodeActionUnresolved: reflect.TypeFor[ActionUnresolved]()}
 
 // preRouteCodes are httpserver's list of the codes its whole-listener gates
@@ -323,8 +321,6 @@ func PlainSpecs(set map[errcode.Code]errcode.Spec) map[errcode.Code]Spec {
 	return out
 }
 
-// builtinPreLookup reports whether code is a built-in code flagged
-// PreLookup.
 func builtinPreLookup(code errcode.Code) bool {
 	return serverPreLookup[code] || slices.Contains(preRouteCodes, code) || slices.Contains(preLookupCodes, code)
 }

@@ -156,13 +156,11 @@ func (g markGuard) Admit(r *http.Request, row string, a httpwire.Access, holds b
 	return adm
 }
 
-// personMarkGuard is markGuard over a guard that is a PersonGuard too.
 type personMarkGuard struct {
 	httpwire.PersonGuard
 	markGuard
 }
 
-// Person records a refusal, the guard's own answer after Admit.
 func (g personMarkGuard) Person(ctx context.Context, action string) error {
 	err := g.PersonGuard.Person(ctx, action)
 	if err != nil {
@@ -171,14 +169,11 @@ func (g personMarkGuard) Person(ctx context.Context, action string) error {
 	return err
 }
 
-// auditMarkGuard is markGuard over a guard that is a RefusalAuditor too.
 type auditMarkGuard struct {
 	httpwire.RefusalAuditor
 	markGuard
 }
 
-// personAuditMarkGuard is personMarkGuard over a guard that is a
-// RefusalAuditor too.
 type personAuditMarkGuard struct {
 	httpwire.RefusalAuditor
 	personMarkGuard
@@ -208,7 +203,6 @@ func isShapeGuard(g httpwire.Guard) bool {
 
 var wildcard = regexp.MustCompile(`\{[^}]*\}`)
 
-// cell serves ep once as c and checks the answer.
 func (m *matrix) cell(ep *httpwire.Endpoint, c Credential) {
 	m.t.Helper()
 	r := m.request(ep, c)
@@ -279,7 +273,6 @@ func (m *matrix) accountExpect(ep *httpwire.Endpoint, c Credential, r *http.Requ
 	}
 }
 
-// ranAs checks a cell whose credential expect admits.
 func (m *matrix) ranAs(at string, ep *httpwire.Endpoint, c Credential, rec *httptest.ResponseRecorder) {
 	m.t.Helper()
 	switch {

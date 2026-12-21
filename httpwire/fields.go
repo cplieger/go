@@ -147,14 +147,11 @@ func declarer(t reflect.Type, name string) (owner reflect.Type, value bool) {
 	return nil, false
 }
 
-// embedding is a type declarer reaches from the type it walks.
 type embedding struct {
 	t     reflect.Type
 	value bool // every embedding from the walked type down to t is a value
 }
 
-// embedded answers the types struct e.t embeds, one depth down, each under
-// its pointer.
 func (e embedding) embedded() []embedding {
 	var out []embedding
 	for f := range e.t.Fields() {
@@ -235,8 +232,8 @@ func unsafeRangeProblem(field string, t reflect.Type) string {
 	return ""
 }
 
-// textField is one path or query field: its wire name (the JSON name, as
-// wiregen writes the parameter) and where it sits in its struct.
+// textField is one path or query field; name is its JSON name, as wiregen
+// writes the parameter.
 type textField struct {
 	typ      reflect.Type // the value type, under the one pointer a query field may have
 	name     string
@@ -536,7 +533,6 @@ func textCrossing(t reflect.Type) crossing {
 	return crossOther
 }
 
-// isNumberKind reports whether k is an integer or a float kind.
 func isNumberKind(k reflect.Kind) bool {
 	switch k {
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
@@ -712,7 +708,6 @@ func keyProblems(t reflect.Type, side jsonshape.Side) []string {
 	return out
 }
 
-// keyFormName is what a key of form f is named by.
 func keyFormName(f jsonshape.KeyForm) string {
 	switch f {
 	case jsonshape.KeyLiteral:
@@ -829,9 +824,8 @@ func unionProblem(t reflect.Type, side jsonshape.Side) string {
 	return ""
 }
 
-// deref is t with its pointers removed, or a pointer type of the cycle
-// when they lead back to a type met on the way (type P *P), which Derive
-// refuses (cycleProblem).
+// deref is t with its pointers removed; on a pointer cycle (type P *P) it
+// answers a pointer type of the cycle.
 func deref(t reflect.Type) reflect.Type {
 	t, _ = endOf(t, func(t reflect.Type) (reflect.Type, bool) {
 		if t.Kind() != reflect.Pointer {
@@ -930,8 +924,6 @@ func textPartProblems(part reflect.Type, fields []textField, parts, seen map[ref
 	return out
 }
 
-// textFieldTypes is the type of each of fields, and of a list field's
-// items, in order.
 func textFieldTypes(fields []textField) []reflect.Type {
 	var out []reflect.Type
 	for _, f := range fields {
@@ -995,7 +987,6 @@ func answerProblems(t reflect.Type, v visits) []string {
 	return out
 }
 
-// visits is one walk's record of the types it checked (typeProblems).
 type visits map[reflect.Type]bool
 
 func newVisits() visits { return visits{} }

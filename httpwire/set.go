@@ -20,7 +20,6 @@ import (
 // writes, is sorted by wire text with repeats dropped.
 type setMarked interface{ Set() bool }
 
-// isSet reports whether t is a slice type declaring Set true.
 func isSet(t reflect.Type) bool {
 	s, ok := methodOf[setMarked](t)
 	return ok && t.Kind() == reflect.Slice && s.Set()
@@ -113,8 +112,6 @@ func sortSet(list reflect.Value) reflect.Value {
 	return out
 }
 
-// isCanonicalSet reports whether list's members are sorted by their wire
-// text with no repeat, the form sortSet answers.
 func isCanonicalSet(list reflect.Value) bool {
 	for i := 1; i < list.Len(); i++ {
 		if memberText(list.Index(i-1)) >= memberText(list.Index(i)) {
@@ -162,10 +159,8 @@ func writeNull(enc *jsontext.Encoder, n nullBox) error {
 	return jsonv2.MarshalEncode(enc, v)
 }
 
-// setHolders holds holdsSet's answer for each type it has searched.
 var setHolders sync.Map
 
-// setHolder is a type and the side holdsSet searched it on.
 type setHolder struct {
 	t    reflect.Type
 	side jsonshape.Side
@@ -219,7 +214,6 @@ func sortSets(v reflect.Value) {
 	case reflect.Slice, reflect.Array, reflect.Map:
 		sortSetItems(v)
 	default:
-		// A scalar holds nothing to sort.
 	}
 }
 

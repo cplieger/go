@@ -86,7 +86,6 @@ func declared(t testing.TB) (sentinels, types []string) {
 	return sentinels, types
 }
 
-// sentinelsOf is file's package-level Err* vars.
 func sentinelsOf(file *ast.File) []string {
 	var names []string
 	for _, decl := range file.Decls {
@@ -113,8 +112,6 @@ func errNames(spec ast.Spec) []string {
 	return names
 }
 
-// typesOf adds file's exported package-level types to exported, and each
-// type it declares an Error() string method on to withError.
 func typesOf(file *ast.File, exported, withError map[string]bool) {
 	for _, decl := range file.Decls {
 		switch d := decl.(type) {
@@ -132,7 +129,6 @@ func typesOf(file *ast.File, exported, withError map[string]bool) {
 	}
 }
 
-// errorReceiver is the receiver type's name when d is Error() string.
 func errorReceiver(d *ast.FuncDecl) string {
 	if d.Recv == nil || len(d.Recv.List) != 1 || d.Name.Name != "Error" || d.Type.Params.NumFields() != 0 || d.Type.Results.NumFields() != 1 {
 		return ""

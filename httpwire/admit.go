@@ -8,11 +8,8 @@ import (
 	"github.com/cplieger/go/errcode"
 )
 
-// admit runs ep's admission and hands next the request under the admitted
-// principal's scope, or writes the answer: the guard's refusal, else a
-// failure, logged. A PersonOnly row's listed actions are decided here
-// (wholeRow).
-// A Public row reads no account, so its answers name no Account-Hint but
+// admit hands next the request under the admitted principal's scope, or
+// writes the guard's refusal or a failure, logged. A Public row reads no account, so its answers name no Account-Hint but
 // the one a SetsCredential handler sets.
 func (a *API) admit(ep *Endpoint, next http.Handler) http.Handler {
 	g := a.o.guard
@@ -139,8 +136,6 @@ func bodiless(r *http.Request) *http.Request {
 	return c
 }
 
-// anonymous runs a Public row of a table with no guard as Anonymous,
-// admitted.
 func (a *API) anonymous(ep *Endpoint, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s := &scope{api: a, ep: ep, p: Anonymous(), public: true}

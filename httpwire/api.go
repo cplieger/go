@@ -85,8 +85,7 @@ func New(t *Table, bs []Binding, opts ...Option) (*API, error) {
 // Table answers a copy of the checked table, each row's Errors filled.
 func (a *API) Table() *Table { return cloneTable(a.table) }
 
-// route marks a handler the API registered, so ServeHTTP can tell a row
-// from the mux's own not-found, redirect and 405 answers.
+// route marks a row's handler, so ServeHTTP tells it from the mux's own answers.
 type route struct {
 	http.Handler
 	ep  *Endpoint
@@ -323,7 +322,7 @@ func (a *API) decoded(ep *Endpoint, b *Binding) http.Handler {
 	upload := len(ep.RequestTypes) > 0
 	limit := cmp.Or(ep.MaxBody, a.table.MaxBody)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		aw := rowWriter(w) // every row runs under ServeHTTP's writer
+		aw := rowWriter(w)
 		aw.route(a, r, ep)
 		defer a.recoverRow(aw)
 		if !ep.Keyed {
@@ -390,7 +389,6 @@ func handBody(aw *wireWriter, w http.ResponseWriter, r *http.Request, d *decoded
 	}
 }
 
-// run runs b's handler on ep's decoded parts.
 func (a *API) run(aw *wireWriter, r *http.Request, b *Binding, d *decoded) {
 	if b.kind == bindJSON {
 		a.runJSON(aw, r, b, d)
@@ -434,8 +432,6 @@ func (a *API) failRow(aw *wireWriter, msg string, args ...any) {
 	}
 }
 
-// runOwn runs a Raw, Redirect or Stream producer, whose upload cap answers
-// before what it returned (answerOverCap).
 func (a *API) runOwn(aw *wireWriter, r *http.Request, b *Binding) {
 	aw.produce(r)
 	if aw.ep.SetsCredential {
@@ -770,7 +766,6 @@ func errType(v any) string {
 	return fmt.Sprintf("%T", v)
 }
 
-// logArgs answers kv followed by attrs, as one slog call's arguments.
 func logArgs(attrs []slog.Attr, kv ...any) []any {
 	for _, a := range attrs {
 		kv = append(kv, a)

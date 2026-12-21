@@ -132,7 +132,6 @@ func writable(fields []errcode.Field) []errcode.Field {
 	return out
 }
 
-// rangeOf is the Range a signed integer type declares, else its own.
 func rangeOf(t reflect.Type) (lo, hi int64) {
 	if r, ok := methodOf[ranged](t); ok {
 		return r.Range()
@@ -492,7 +491,6 @@ func strictFault(b []byte) (*jsontext.Decoder, *jsontext.SyntacticError) {
 	return dec, se
 }
 
-// readTokens reads dec to its first error, io.EOF after the last value.
 func readTokens(dec *jsontext.Decoder) error {
 	for {
 		if _, err := dec.ReadToken(); err != nil {
@@ -578,8 +576,6 @@ func kindOf(t reflect.Type) reflect.Kind {
 	return t.Kind()
 }
 
-// hasMembers reports whether a value of t holds members or items a path can
-// name below it.
 func hasMembers(t reflect.Type) bool {
 	switch deref(t).Kind() {
 	case reflect.Struct, reflect.Map, reflect.Slice, reflect.Array, reflect.Interface:
@@ -589,7 +585,6 @@ func hasMembers(t reflect.Type) bool {
 	}
 }
 
-// memberType is struct t's member name's type, nil where t names none.
 func memberType(t reflect.Type, name string) reflect.Type {
 	if t == nil || t.Kind() != reflect.Struct {
 		return nil
@@ -678,7 +673,6 @@ func (w *boundWalk) peek() jsontext.Kind {
 	return kind
 }
 
-// more reports whether the open object or array holds another member.
 func (w *boundWalk) more() bool {
 	kind := w.peek()
 	return kind != 0 && kind != '}' && kind != ']'
@@ -896,8 +890,6 @@ func (w *boundWalk) text(t reflect.Type, kind jsontext.Kind, path string) {
 	}
 }
 
-// textRuled reports whether t declares Bytes or Values, the rules a text
-// of t is held to.
 func textRuled(t reflect.Type) bool {
 	return hasMethod[byteBound](t) || hasMethod[enumerated](t)
 }
@@ -985,7 +977,6 @@ func (w *boundWalk) integerText(t reflect.Type, num, path string) {
 	w.addRange(path, r)
 }
 
-// kindBounds is the least and greatest value integer kind t holds.
 func kindBounds(t reflect.Type) (lo, hi *big.Int) {
 	if t.Kind() >= reflect.Uint && t.Kind() <= reflect.Uintptr {
 		return big.NewInt(0), new(big.Int).SetUint64(math.MaxUint64 >> (64 - t.Bits()))
@@ -1077,7 +1068,6 @@ func (w *boundWalk) object(t reflect.Type, path string) {
 	w.inOrder(start, base)
 }
 
-// stashed is one member of an object read whole: its name and its text.
 type stashed struct {
 	name string
 	text []byte
@@ -1133,8 +1123,6 @@ func (w *boundWalk) union(u unioned, members map[string]jsonMember, path string)
 	w.own = outer
 }
 
-// tagValue is the string stash's tag member holds, or "" where it holds
-// none, which names no case.
 func tagValue(stash []stashed, tag string) string {
 	i, found := slices.BinarySearchFunc(stash, tag, func(m stashed, n string) int { return cmp.Compare(m.name, n) })
 	if !found || len(stash[i].text) == 0 || stash[i].text[0] != '"' {
@@ -1221,7 +1209,6 @@ func (w *boundWalk) quoted(f jsonMember, at string) {
 	w.within(text, func() { w.value(f.t, at) })
 }
 
-// isNull reports whether a request reads t as a Null.
 func isNull(t reflect.Type) bool {
 	_, ok := nullElem(t, jsonshape.SideRead)
 	return ok
@@ -1238,7 +1225,6 @@ func nilable(t reflect.Type) bool {
 	}
 }
 
-// jsonMember is a JSON member the walk reads, with its field's type.
 type jsonMember struct {
 	t reflect.Type
 	jsonshape.Member
@@ -1265,7 +1251,7 @@ func (w *boundWalk) mapMembers(t reflect.Type, path string) {
 	plan, _ := jsonshape.PlanKeyOf(t.Key(), w.side)
 	mapCode, mapRefuses := w.refusals[path]
 	var same map[any][]string
-	var failed []string // the paths a key failed at
+	var failed []string
 	for w.more() {
 		k := w.read().String()
 		at, s := elementPath(path, k), len(w.fields)
@@ -1357,15 +1343,12 @@ func jsonMembers(t reflect.Type) map[string]jsonMember {
 	return out
 }
 
-// memberSets holds jsonMembers' answer for each type it has read.
 var memberSets sync.Map
 
 // jsonNumberType is json.Number, a string type encoding/json writes as a
 // JSON number, and under ",string" as a quoted one.
 var jsonNumberType = reflect.TypeFor[json.Number]()
 
-// number walks a json.Number's value, which encoding/json writes as a JSON
-// number.
 func (w *boundWalk) number(kind jsontext.Kind, path string) {
 	if kind != '0' {
 		w.add(path, errcode.FieldMalformed)

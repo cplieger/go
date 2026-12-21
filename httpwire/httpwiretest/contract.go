@@ -188,7 +188,6 @@ func pattern(table *httpwire.Table, ep *httpwire.Endpoint) string {
 	return ep.Method + " " + table.Path(ep)
 }
 
-// withBody is a copy of r reading body.
 func withBody(r *http.Request, body []byte) *http.Request {
 	c := r.Clone(r.Context())
 	if r.Body != nil {
@@ -198,7 +197,6 @@ func withBody(r *http.Request, body []byte) *http.Request {
 	return c
 }
 
-// answer is one served answer and the failure reporter naming it.
 type answer struct {
 	rec  *httptest.ResponseRecorder
 	fail func(format string, args ...any)
@@ -370,8 +368,6 @@ func isEntityTag(s string) bool {
 	return true
 }
 
-// successes are ep's success statuses, each to its Response type (nil for
-// none).
 func successes(ep *httpwire.Endpoint) map[int]reflect.Type {
 	out := map[int]reflect.Type{ep.Status: ep.Response}
 	for _, s := range ep.Successes {
@@ -419,7 +415,6 @@ func redirect(a answer) {
 
 const mediaJSON = "application/json"
 
-// mediaIn fails an answer whose media type is none of types.
 func mediaIn(a answer, types []string) {
 	ct, ok := oneContentType(a)
 	if !ok {
@@ -435,8 +430,6 @@ func mediaIn(a answer, types []string) {
 	a.fail("Content-Type %q; the row declares %s", ct, strings.Join(types, ", "))
 }
 
-// mediaIs reports whether the answer's media type is want, failing it when
-// not.
 func mediaIs(a answer, want, whose string) bool {
 	ct, ok := oneContentType(a)
 	if !ok {

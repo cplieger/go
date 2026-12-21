@@ -41,8 +41,6 @@ type keyedRuns struct {
 	mu      sync.Mutex
 }
 
-// settled is a run's outcome: the record that answers it, or the refusal
-// that does.
 type settled struct {
 	rec *KeptAnswer
 	err *Error
@@ -82,7 +80,6 @@ func newKeyedRuns(o IdempotencyOptions, l idemLimits) *keyedRuns {
 	}
 }
 
-// admit counts a request under cred, reporting false over either cap.
 func (s *keyedRuns) admit(cred [32]byte) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -94,7 +91,6 @@ func (s *keyedRuns) admit(cred [32]byte) bool {
 	return true
 }
 
-// release returns the count admit took.
 func (s *keyedRuns) release(cred [32]byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -186,8 +182,6 @@ func (a *API) lookup(r *http.Request, ep *Endpoint, k IdempotencyKey) (out looku
 	return lookupResult{at: at, rec: rec, admit: !found}
 }
 
-// fromLookup answers the request of credential digest cred and fingerprint
-// fp from a lookup ev that admitted no run.
 func (a *API) fromLookup(w http.ResponseWriter, r *http.Request, cred, fp [32]byte, ev *lookupResult) {
 	switch {
 	case ev.broke:
@@ -331,8 +325,6 @@ func confirm(ctx context.Context, st IdempotencyStore, k IdempotencyKey, ans *Ke
 	return st.Confirm(ctx, k, *ans, insert)
 }
 
-// logUnsettled logs why a run settled with no record: Confirm's error, or
-// owed, the log line for a record the handler should have committed.
 func (a *API) logUnsettled(kr *keyedRun, owed string, err error) {
 	ctx, row := kr.r.Context(), kr.ep.Name
 	switch {
@@ -376,7 +368,6 @@ func (a *API) markKept(w http.ResponseWriter, r *http.Request, rec *KeptAnswer, 
 	}
 }
 
-// noEffect reports whether the catalog flags code NoEffect.
 func (a *API) noEffect(code errcode.Code) bool {
 	spec, ok := a.table.Catalog.Lookup(code)
 	return ok && spec.NoEffect

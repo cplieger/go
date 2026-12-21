@@ -208,7 +208,6 @@ func (m *handlerMark) unchallenged(status int) bool {
 	return m.admitted != nil
 }
 
-// admit records the scope r's request runs under from admission on.
 func (m *handlerMark) admit(s *scope) {
 	if m == nil {
 		return
@@ -348,8 +347,6 @@ func (m *handlerMark) mark(h http.Header, f markedRefusal) {
 	h[refusalMark] = []string{strconv.Itoa(f.token)}
 }
 
-// unmark takes the mark off h, the header a status or a body write arrives
-// with, answering the refusal it names.
 func (m *handlerMark) unmark(h http.Header) (markedRefusal, bool) {
 	held := takeMark(h)
 	if m == nil || len(held) == 0 {
@@ -389,8 +386,6 @@ func takeMark(h http.Header) []string {
 	return held
 }
 
-// marked reports whether h holds a value under any key naming the mark's
-// field, leaving h as it is.
 func marked(h http.Header) bool { return len(field.Values(h, refusalMark)) > 0 }
 
 // hand gives f to the auditor, just before its answer is sent. A panic

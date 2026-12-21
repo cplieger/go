@@ -16,15 +16,12 @@ import (
 	"github.com/cplieger/go/httpserver/v3"
 )
 
-// keyedRun is one admitted Keyed run, which KeepAnswer reads from the
-// handler's context.
 type keyedRun struct {
 	a  *API
 	ep *Endpoint
 	r  *http.Request
 	d  *decoded
-	// keptAnswer is the buffer of the answer KeepAnswer kept, which
-	// settlement may send in place of the one the handler returned.
+	// keptAnswer may replace the handler's answer at settlement.
 	keptAnswer atomic.Pointer[answerBuffer]
 	call       IdempotencyCall
 	cred       [32]byte // credentialSum of the admitted principal
@@ -53,7 +50,7 @@ type answerBuffer struct {
 	refusal *owedRefusal // the RefusalAuditor's record of the refusal the answer is
 	body    bytes.Buffer
 	status  int
-	// answered is the token of the refusal the answer is, 0 for none.
+	// answered is the answer's refusal token, 0 for none.
 	answered int
 	limit    int
 	over     bool
@@ -108,8 +105,7 @@ func (b *answerBuffer) Write(p []byte) (int, error) {
 // answer leaves only after settlement, and the buffer's header never does.
 func (*answerBuffer) Flush() {}
 
-// answer is what b holds as a kept answer, with its fingerprint, Expires,
-// run id and credential digest; ok is false for a failed capture.
+// answer is b's kept answer; ok is false for a failed capture.
 func (b *answerBuffer) answer() (ans KeptAnswer, ok bool) {
 	if b.failed {
 		return KeptAnswer{}, false
@@ -165,8 +161,8 @@ func isLibraryCode(code errcode.Code) bool {
 	return (lib || srv) && !slices.Contains(handlerLibraryCodes, code)
 }
 
-// runOf is the Keyed run ctx's handler serves; a RefusalAuditor's context
-// holds a nil one.
+// runOf answers ctx's Keyed run; a RefusalAuditor's context holds a nil
+// one.
 func runOf(ctx context.Context) (*keyedRun, bool) {
 	kr, _ := ctx.Value(idemCallKey{}).(*keyedRun)
 	return kr, kr != nil
