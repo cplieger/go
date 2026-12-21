@@ -211,7 +211,7 @@ func (e *ResponseTooLargeError) Limit() int64 { return unbox(e.limit) }
 // and errors.As still reach the wrapped error through Unwrap.
 type permanentError struct {
 	Err     error
-	rebuilt bool // LogSafeError rebuilt it over a reduced cause
+	rebuilt bool // a view rebuilt it over a reduced cause
 }
 
 func (e *permanentError) Error() string                          { return e.Err.Error() }
@@ -243,7 +243,7 @@ func IsPermanent(err error) bool { return factsOf(err).found&foundPermanent != 0
 // implementation.
 type transientError struct {
 	Err     error
-	rebuilt bool // LogSafeError rebuilt it over a reduced cause
+	rebuilt bool // a view rebuilt it over a reduced cause
 }
 
 var _ Transient = (*transientError)(nil)
@@ -282,7 +282,7 @@ func MarkTransient(err error) error {
 // sentinel, which the rejection reads as terminal.
 type attemptTimeoutError struct {
 	Err     error
-	rebuilt bool // LogSafeError rebuilt it over a reduced cause
+	rebuilt bool // a view rebuilt it over a reduced cause
 }
 
 func (e *attemptTimeoutError) Error() string { return "attempt timeout: " + e.Err.Error() }

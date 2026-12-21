@@ -214,7 +214,8 @@ func (rt *RetryRoundTripper) RoundTrip(req *http.Request) (*http.Response, error
 	}, obs.settle)
 	switch {
 	case errors.Is(stopErr, ErrMaxElapsed) && t.err != nil:
-		return nil, obs.finish(newElapsedError(t.err), nil)
+		e := &elapsedError{err: boxValue(t.err), rebuilt: true} // over the attempt's reduced error
+		return nil, obs.finish(e, e)
 	case errors.Is(stopErr, ErrMaxElapsed):
 		return nil, obs.finish(ErrMaxElapsed, nil)
 	case stopErr != nil:
@@ -310,7 +311,7 @@ func (rt *RetryRoundTripper) buildAttemptRequest(ctx context.Context, req *http.
 type stageError struct {
 	err     *valueBox[error]
 	stage   string
-	rebuilt bool // LogSafeError rebuilt it over a reduced cause
+	rebuilt bool // a view rebuilt it over a reduced cause
 }
 
 func newStageError(stage string, cause error) *stageError {
@@ -331,7 +332,7 @@ func (e *stageError) Timeout() bool { return isTimeout(e.Unwrap()) }
 // attempt's error unchanged; LogSafeError keeps it around the reduced cause.
 type elapsedError struct {
 	err     *valueBox[error]
-	rebuilt bool // LogSafeError rebuilt it over a reduced cause
+	rebuilt bool // a view rebuilt it over a reduced cause
 }
 
 func newElapsedError(cause error) *elapsedError {

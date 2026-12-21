@@ -502,7 +502,8 @@ func (c *loopConfig) exhaustedMsg() string {
 
 // logFailure writes the line msg for a failed attempt, naming it by its
 // [CauseOf] class and its status: a response's, else the code of the
-// *[StatusError] that decides, 0 for none and for an error not read whole.
+// *[StatusError] that decides, 0 for none and, from an error, for one not
+// read whole.
 // The error's text stays out, because a Do callback's error and a peer's
 // answer can carry text this package cannot vouch for.
 func (c *loopConfig) logFailure(ctx context.Context, level slog.Level, msg string, cause Cause, status int, attrs []any) {

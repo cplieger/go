@@ -495,7 +495,7 @@ func (a opAlias) As(target any) bool {
 func TestASelfCyclicOpErrorHandedOutByAsEnds(t *testing.T) {
 	const child = "httpclient-self-cyclic-op-child"
 	if slices.Contains(flag.Args(), child) {
-		debug.SetMaxStack(32 << 20) // a read that recurses overflows here at once
+		debug.SetMaxStack(32 << 20) // a read that recurses fails the child, not the suite
 		op := &net.OpError{Op: "read", Net: "tcp"}
 		op.Err = op
 		if IsTransient(opAlias{op}) {

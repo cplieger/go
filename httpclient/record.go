@@ -680,7 +680,7 @@ func (c *capture) over(root *result, mark error) result {
 	at := noPlace
 	if c.keep {
 		at = len(c.places)
-		c.places = append(c.places, place{s: i, kids: []int{root.at}})
+		c.places = append(c.places, place{s: i, kids: []int{root.at}, via: structural})
 	}
 	r := fold(c.samples.at(i), &below{child: *root, f: root.f})
 	return c.close(at, c.samples.at(i), &r, answer[bool]{})
@@ -781,7 +781,7 @@ func contribution(t target, v error, r *result) facts {
 func aliasFinding(t target, v error, r *result) finding {
 	switch t {
 	case tDNS:
-		return r.f.found & foundNetDeadline
+		return deadlineOf(r.f)
 	case tOp:
 		if op, ok := v.(*net.OpError); ok && op.Op == "remote error" {
 			return foundTLS
@@ -1210,9 +1210,9 @@ func (a hintAnswerError) RetryAfterHint() time.Duration { return a.wait }
 // this package's errors and marks keep their words over reduced causes, a
 // *url.Error becomes its cause, a failed tunnel its *[ProxyConnectError], the
 // standard sentinels and an errno stay, and any other error renders a class
-// its type names or "transport failure". errors.Is, errors.As, [IsTransient]
-// and [CauseOf] answer on the result, and a reduced error comes back as the
-// same value (docs/security-model.md).
+// its type names, its reduced causes, "transport failure" or "request failed"
+// (docs/security-model.md). errors.Is, errors.As, [IsTransient] and [CauseOf]
+// answer on the result, and a reduced error comes back as the same value.
 func LogSafeError(err error) error {
 	if err == nil || reduced(err) {
 		return err
