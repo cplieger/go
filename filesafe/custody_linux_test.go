@@ -399,18 +399,37 @@ func TestCheckCustody_AcceptsAPOSIXACLThatGrantsNothing(t *testing.T) {
 	}
 }
 
-// The two cheap structural refusals, the ones a typo hits.
+// The two cheap structural refusals, the ones a typo hits. A file names no
+// principal, unless its owner is a stranger, which is judged first.
 func TestCheckCustody_RefusesANonDirectoryAndAMissingPath(t *testing.T) {
 	base := t.TempDir()
 	file := filepath.Join(base, "not-a-dir")
 	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
 		t.Fatalf("WriteFile: %v", err)
 	}
-	t.Run("a file in the chain", func(t *testing.T) {
-		wantCustody(t, (Trust{}).CheckCustody(filepath.Join(file, "versions"), true), CustodyNotDirectory, file)
-	})
-	t.Run("the root itself is a file", func(t *testing.T) {
-		wantCustody(t, (Trust{}).CheckCustody(file, true), CustodyNotDirectory, file)
+	for name, path := range map[string]string{"a file in the chain": filepath.Join(file, "versions"), "the root itself is a file": file} {
+		for _, leafIsRoot := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, %t", name, leafIsRoot), func(t *testing.T) {
+				ce := wantCustody(t, (Trust{}).CheckCustody(path, leafIsRoot), CustodyNotDirectory, file)
+				wantPrincipal(t, ce, 0, -1)
+			})
+		}
+	}
+	t.Run("a stranger's file", func(t *testing.T) {
+		if os.Geteuid() != 0 {
+			t.Skip("only root can give a file to another uid")
+		}
+		foreign := filepath.Join(base, "foreign")
+		if err := os.WriteFile(foreign, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chown(foreign, int(strangerUID), -1); err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range []string{filepath.Join(foreign, "versions"), foreign} {
+			ce := wantCustody(t, (Trust{}).CheckCustody(path, true), CustodyOwner, foreign)
+			wantPrincipal(t, ce, PrincipalNamedUser, int64(strangerUID))
+		}
 	})
 	t.Run("a path that does not exist", func(t *testing.T) {
 		err := (Trust{}).CheckCustody(filepath.Join(base, "absent", "versions"), true)
@@ -1003,6 +1022,23 @@ type statAs struct {
 
 func (o statAs) Sys() any { return &o.st }
 
+// reportLinkOwner makes lstatFn report the link at path as uid's until the
+// test ends: no unprivileged test can own a symlink as another user.
+func reportLinkOwner(t *testing.T, path string, uid uint32) {
+	t.Helper()
+	real := lstatFn
+	t.Cleanup(func() { lstatFn = real })
+	lstatFn = func(p string) (os.FileInfo, error) {
+		fi, err := real(p)
+		if err != nil || p != path {
+			return fi, err
+		}
+		st := *fi.Sys().(*syscall.Stat_t)
+		st.Uid = uid
+		return statAs{FileInfo: fi, st: st}, nil
+	}
+}
+
 // The unprivileged witness that the walk judges a link's owner where sticky
 // lets that owner replace it: lstatFn reports the link as a stranger's.
 func TestCheckCustody_JudgesTheOwnerOfALinkInASharedDirectory(t *testing.T) {
@@ -1025,17 +1061,7 @@ func TestCheckCustody_JudgesTheOwnerOfALinkInASharedDirectory(t *testing.T) {
 	if err := (Trust{}).CheckCustody(link, true); err != nil {
 		t.Fatalf("INVALID: CheckCustody through our own link = %v, want nil", err)
 	}
-	old := lstatFn
-	defer func() { lstatFn = old }()
-	lstatFn = func(path string) (os.FileInfo, error) {
-		fi, err := old(path)
-		if err != nil || path != link {
-			return fi, err
-		}
-		st := *fi.Sys().(*syscall.Stat_t)
-		st.Uid = stranger
-		return statAs{FileInfo: fi, st: st}, nil
-	}
+	reportLinkOwner(t, link, stranger)
 	// Through "sub/..", the walk must judge shared again, not keep sub's answer.
 	for _, path := range []string{link, shared + "/sub/../link"} {
 		ce := wantCustody(t, (Trust{}).CheckCustody(path, true), CustodyLinkOwner, "")

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -494,7 +495,7 @@ func TestCheckCustody_JudgesTheRootsInheritableEntries(t *testing.T) {
 			err := tc.trust.CheckCustody(root, true)
 			switch {
 			case tc.kind != 0:
-				wantCustody(t, err, tc.kind, root)
+				wantPrincipal(t, wantCustody(t, err, tc.kind, root), 0, -1)
 			case tc.want == nil && err != nil:
 				t.Fatalf("CheckCustody(root, true) = %v, want nil", err)
 			case tc.want != nil:
@@ -539,19 +540,6 @@ func TestCheckCustody_JudgesTheRootsInheritableEntries(t *testing.T) {
 		ce := wantCustody(t, (Trust{}).CheckCustody(link, true), CustodyInheritedWriter, target)
 		wantPrincipal(t, ce, PrincipalNamedUser, int64(strangerUID))
 	})
-	t.Run("a path that ends back on a directory it passed judges it as the root", func(t *testing.T) {
-		root := filepath.Join(t.TempDir(), "tools")
-		mkdirExact(t, root, 0o750)
-		mkdirExact(t, filepath.Join(root, "sub"), 0o750)
-		if err := os.Symlink(".", filepath.Join(root, "here")); err != nil {
-			t.Fatal(err)
-		}
-		servePathLists(t, root, nfs4([5]uint32{nfs4TypeAllow, nfs4FlagFileInherit | nfs4FlagInheritOnly, 0, nfs4WriteData, strangerUID}), nil)
-		for _, dir := range []string{root + "/sub/..", root + "/here", root + "/here/"} {
-			ce := wantCustody(t, (Trust{}).CheckCustody(dir, true), CustodyInheritedWriter, root)
-			wantPrincipal(t, ce, PrincipalNamedUser, int64(strangerUID))
-		}
-	})
 	t.Run("the kind", func(t *testing.T) {
 		if CustodyInheritedWriter != CustodyExamine+1 {
 			t.Errorf("CustodyInheritedWriter = %d, want %d, after the existing kinds", CustodyInheritedWriter, CustodyExamine+1)
@@ -562,115 +550,162 @@ func TestCheckCustody_JudgesTheRootsInheritableEntries(t *testing.T) {
 	})
 }
 
-// Under leafIsRoot the root is judged once, as the root, from one read of its
-// list: a sticky root has no exemption, so a stranger who may rewrite its list
-// is a writer of it, not a sticky ancestor's controller.
-func TestCheckCustody_JudgesTheRootOnce(t *testing.T) {
-	stranger := [5]uint32{nfs4TypeAllow, 0, 0, nfs4WriteACL, strangerUID}
-	for name, tc := range map[string]struct {
-		mode   os.FileMode
-		grant  bool
-		refuse CustodyKind
-	}{
-		"a plain root":                         {mode: 0o750},
-		"a sticky root":                        {mode: os.ModeSticky | 0o750},
-		"a sticky root a stranger may rewrite": {mode: os.ModeSticky | 0o750, grant: true, refuse: CustodyWriter},
-	} {
-		t.Run(name, func(t *testing.T) {
-			root := filepath.Join(t.TempDir(), "tools")
-			mkdirExact(t, root, 0o750)
-			if err := os.Chmod(root, tc.mode); err != nil {
-				t.Fatal(err)
-			}
-			entries := [][5]uint32{zfsOwnerFull}
-			if tc.grant {
-				entries = append(entries, stranger)
-			}
-			entries = append(entries, zfsGroupTrivial, zfsEveryoneTrivial)
-			servePathLists(t, root, map[string][]byte{xattrNFS4XDR: buildNFS4List(entries...)}, nil)
-			resolved, served := mustEval(t, root), getxattrFn
-			reads := 0
-			getxattrFn = func(path, attr string, dest []byte) (int, error) {
-				if path == resolved && attr == xattrNFS4XDR {
-					reads++
-				}
-				return served(path, attr, dest)
-			}
-			err := (Trust{}).CheckCustody(root, true)
-			if tc.refuse == 0 && err != nil {
-				t.Fatalf("CheckCustody(root, true) = %v, want nil", err)
-			}
-			if tc.refuse != 0 {
-				ce := wantCustody(t, err, tc.refuse, root)
-				wantPrincipal(t, ce, PrincipalNamedUser, int64(strangerUID))
-			}
-			if reads != 1 {
-				t.Errorf("the root's list was read %d times, want once", reads)
-			}
-		})
+// Each row walks one path under both values of leafIsRoot and counts each
+// folder's list reads: one per check, as a folder passed, as the holder of a
+// link followed, and as the destination. A missing read is a role left
+// unjudged, an extra one a role judged twice or a sample no check needs. A
+// refusal comes from the first visit that refuses, judged by its role.
+func TestCheckCustody_JudgesEachVisitByItsRole(t *testing.T) {
+	inheritOnly := [5]uint32{nfs4TypeAllow, nfs4FlagFileInherit | nfs4FlagInheritOnly, 0, nfs4WriteData, strangerUID}
+	entryWrite := [5]uint32{nfs4TypeAllow, 0, 0, nfs4WriteData, strangerUID}
+	control := [5]uint32{nfs4TypeAllow, 0, 0, nfs4WriteACL, strangerUID}
+	type verdict struct {
+		kind CustodyKind
+		at   string // the refused folder or link
 	}
-	t.Run("the filesystem root", func(t *testing.T) {
-		top := filepath.Join(t.TempDir(), "top")
-		if err := os.Symlink("/", top); err != nil {
-			t.Fatal(err)
-		}
-		servePathLists(t, "/", map[string][]byte{xattrNFS4XDR: buildNFS4List(zfsOwnerFull,
-			[5]uint32{nfs4TypeAllow, nfs4FlagFileInherit | nfs4FlagInheritOnly, 0, nfs4WriteData, strangerUID},
-			zfsGroupTrivial, zfsEveryoneTrivial)}, nil)
-		served := getxattrFn
-		// A walk through a link to / judges / once on the way and once at its end.
-		for dir, want := range map[string]int{"/": 1, top: 2} {
-			reads := 0
-			getxattrFn = func(path, attr string, dest []byte) (int, error) {
-				if path == "/" && attr == xattrNFS4XDR {
-					reads++
-				}
-				return served(path, attr, dest)
-			}
-			ce := wantCustody(t, (Trust{}).CheckCustody(dir, true), CustodyInheritedWriter, "/")
-			wantPrincipal(t, ce, PrincipalNamedUser, int64(strangerUID))
-			if reads != want {
-				t.Errorf("CheckCustody(%q): the list of / was read %d times, want %d", dir, reads, want)
-			}
-		}
-	})
-}
-
-// The folder a path ends on is judged once, after the walk, and a sticky
-// folder's sharing is read only where a link in it is checked: each row counts
-// the reads of the sticky folder's list.
-func TestCheckCustody_ReadsAStickyListOnlyForAQuestion(t *testing.T) {
+	var none verdict
+	inherited := func(at string) verdict { return verdict{CustodyInheritedWriter, at} }
+	// Keys are folders under the fixture base, P/D/sub/leaf, or "/".
 	for name, tc := range map[string]struct {
-		sub        string // appended to the sticky folder's path
-		leafIsRoot bool
-		reads      int
+		path    string // under the base, unless absolute or cwd is set
+		cwd     string
+		sticky  []string
+		grants  map[string][5]uint32 // one entry added to a folder's list
+		fail    string               // its second list read fails
+		foreign string               // a link reported as the stranger's
+		reads   map[string]int
+		want    [2]verdict // under false, then true
 	}{
-		"the sticky folder":                      {reads: 1},
-		"the sticky folder as the root":          {leafIsRoot: true, reads: 1},
-		"a return to it through ..":              {sub: "/sub/..", reads: 2},
-		"a return to it through .., as the root": {sub: "/sub/..", leafIsRoot: true, reads: 2},
+		"the filesystem root":                  {path: "/", grants: map[string][5]uint32{"/": inheritOnly}, reads: map[string]int{"/": 1}, want: [2]verdict{none, inherited("/")}},
+		"the filesystem root with two slashes": {path: "//", grants: map[string][5]uint32{"/": inheritOnly}, reads: map[string]int{"/": 1}, want: [2]verdict{none, inherited("/")}},
+		"the filesystem root with a dot":       {path: "/.", grants: map[string][5]uint32{"/": inheritOnly}, reads: map[string]int{"/": 1}, want: [2]verdict{none, inherited("/")}},
+		"a dot from the filesystem root":       {path: ".", cwd: "/", grants: map[string][5]uint32{"/": inheritOnly}, reads: map[string]int{"/": 1}, want: [2]verdict{none, inherited("/")}},
+		"the parent of the filesystem root":    {path: "/..", grants: map[string][5]uint32{"/": inheritOnly}, reads: map[string]int{"/": 2}, want: [2]verdict{none, inherited("/")}},
+		"a final link to the filesystem root":  {path: "P/D/top", grants: map[string][5]uint32{"/": inheritOnly}, reads: map[string]int{"/": 2}, want: [2]verdict{none, inherited("/")}},
+		"a destination":                        {path: "P/D", reads: map[string]int{"P/D": 1}},
+		"a sticky destination":                 {path: "P/D", sticky: []string{"P/D"}, reads: map[string]int{"P/D": 1}},
+		"a sticky destination a stranger may write entries in": {
+			path: "P/D", sticky: []string{"P/D"}, grants: map[string][5]uint32{"P/D": entryWrite},
+			reads: map[string]int{"P/D": 1}, want: [2]verdict{none, {CustodyWriter, "P/D"}},
+		},
+		"a sticky destination a stranger may control": {
+			path: "P/D", sticky: []string{"P/D"}, grants: map[string][5]uint32{"P/D": control},
+			reads: map[string]int{"P/D": 1}, want: [2]verdict{{CustodyStickyControl, "P/D"}, {CustodyWriter, "P/D"}},
+		},
+		"a return through ..": {
+			path: "P/D/sub/..", grants: map[string][5]uint32{"P/D": inheritOnly},
+			reads: map[string]int{"P/D": 2}, want: [2]verdict{none, inherited("P/D")},
+		},
+		"a return through .. to a sticky folder": {path: "P/D/sub/..", sticky: []string{"P/D"}, reads: map[string]int{"P/D": 2}},
+		"a return to a sticky folder a stranger may control": {
+			path: "P/D/sub/..", sticky: []string{"P/D"}, grants: map[string][5]uint32{"P/D": control},
+			reads: map[string]int{"P/D": 1}, want: [2]verdict{{CustodyStickyControl, "P/D"}, {CustodyStickyControl, "P/D"}},
+		},
+		"a return whose second read fails": {
+			path: "P/D/sub/..", fail: "P/D",
+			reads: map[string]int{"P/D": 2}, want: [2]verdict{{CustodyUnreadable, "P/D"}, {CustodyUnreadable, "P/D"}},
+		},
+		"a sticky folder passed and named again": {
+			path: "P/D/../D", sticky: []string{"P", "P/D"}, grants: map[string][5]uint32{"P/D": inheritOnly},
+			reads: map[string]int{"P": 1, "P/D": 2}, want: [2]verdict{none, inherited("P/D")},
+		},
+		"a final link to its own folder": {
+			path: "P/D/here", grants: map[string][5]uint32{"P/D": inheritOnly},
+			reads: map[string]int{"P/D": 2}, want: [2]verdict{none, inherited("P/D")},
+		},
+		"a final link to its own folder and a trailing slash": {
+			path: "P/D/here/", grants: map[string][5]uint32{"P/D": inheritOnly},
+			reads: map[string]int{"P/D": 2}, want: [2]verdict{none, inherited("P/D")},
+		},
+		"a final link through a sticky subfolder and back": {
+			path: "P/D/up", sticky: []string{"P/D/sub"}, grants: map[string][5]uint32{"P/D": inheritOnly},
+			reads: map[string]int{"P/D": 2, "P/D/sub": 1}, want: [2]verdict{none, inherited("P/D")},
+		},
+		"a middle link to a subfolder": {
+			path: "P/D/link/leaf", grants: map[string][5]uint32{"P/D/sub/leaf": inheritOnly},
+			reads: map[string]int{"P/D/sub": 1, "P/D/sub/leaf": 1}, want: [2]verdict{none, inherited("P/D/sub/leaf")},
+		},
+		"two links in one shared sticky folder": {
+			path: "P/D/a", sticky: []string{"P/D"}, grants: map[string][5]uint32{"P/D": entryWrite},
+			reads: map[string]int{"P/D": 3},
+		},
+		"a stranger's second link in one shared sticky folder": {
+			path: "P/D/a", sticky: []string{"P/D"}, grants: map[string][5]uint32{"P/D": entryWrite}, foreign: "P/D/b",
+			reads: map[string]int{"P/D": 3}, want: [2]verdict{{CustodyLinkOwner, "P/D/b"}, {CustodyLinkOwner, "P/D/b"}},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			shared := filepath.Join(t.TempDir(), "shared")
-			mkdirExact(t, shared, 0o750)
-			mkdirExact(t, filepath.Join(shared, "sub"), 0o750)
-			if err := os.Chmod(shared, os.ModeSticky|0o750); err != nil {
-				t.Fatal(err)
-			}
-			servePathLists(t, shared, map[string][]byte{xattrNFS4XDR: buildNFS4List(zfsOwnerFull, zfsGroupTrivial, zfsEveryoneTrivial)}, nil)
-			resolved, served := mustEval(t, shared), getxattrFn
-			reads := 0
-			getxattrFn = func(path, attr string, dest []byte) (int, error) {
-				if path == resolved && attr == xattrNFS4XDR {
-					reads++
+			base := mustEval(t, t.TempDir())
+			abs := func(key string) string {
+				if key == "/" {
+					return key
 				}
-				return served(path, attr, dest)
+				return base + "/" + key
 			}
-			if err := (Trust{}).CheckCustody(shared+tc.sub, tc.leafIsRoot); err != nil {
-				t.Fatalf("CheckCustody(shared%s, %t) = %v, want nil", tc.sub, tc.leafIsRoot, err)
+			for _, dir := range []string{"P", "P/D", "P/D/sub", "P/D/sub/leaf"} {
+				mode := os.FileMode(0o750)
+				if slices.Contains(tc.sticky, dir) {
+					mode |= os.ModeSticky
+				}
+				mkdirExact(t, abs(dir), mode)
 			}
-			if reads != tc.reads {
-				t.Errorf("the sticky folder's list was read %d times, want %d", reads, tc.reads)
+			for link, target := range map[string]string{"here": ".", "up": "sub/..", "link": "sub", "top": "/", "a": "b", "b": "sub"} {
+				if err := os.Symlink(target, abs("P/D/"+link)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.foreign != "" {
+				reportLinkOwner(t, abs(tc.foreign), strangerUID)
+			}
+			dir := tc.path
+			if dir[0] != '/' && tc.cwd == "" {
+				dir = base + "/" + dir // not Join, which cleans ".."
+			}
+			for i, leafIsRoot := range []bool{false, true} {
+				t.Run(strconv.FormatBool(leafIsRoot), func(t *testing.T) {
+					if tc.cwd != "" {
+						t.Chdir(tc.cwd)
+					}
+					reads := map[string]int{}
+					old := getxattrFn
+					t.Cleanup(func() { getxattrFn = old })
+					getxattrFn = func(path, attr string, dest []byte) (int, error) {
+						if attr != xattrNFS4XDR {
+							return 0, syscall.ENODATA
+						}
+						reads[path]++
+						if tc.fail != "" && path == abs(tc.fail) && reads[path] == 2 {
+							return 0, syscall.EIO
+						}
+						for key, grant := range tc.grants {
+							if path == abs(key) {
+								return serveOne(attr, buildNFS4List(zfsOwnerFull, grant, zfsGroupTrivial, zfsEveryoneTrivial))(path, attr, dest)
+							}
+						}
+						return 0, syscall.ENODATA
+					}
+					err := (Trust{}).CheckCustody(dir, leafIsRoot)
+					if want := tc.want[i]; want == none {
+						if err != nil {
+							t.Errorf("CheckCustody(%s, %t) = %v, want nil", tc.path, leafIsRoot, err)
+						}
+					} else {
+						ce := wantCustody(t, err, want.kind, "")
+						if d := depthOf(abs(want.at)); ce.Depth != d {
+							t.Errorf("Depth = %d, want %d, the depth of %s", ce.Depth, d, want.at)
+						}
+						if want.kind == CustodyUnreadable {
+							wantPrincipal(t, ce, 0, -1)
+						} else {
+							wantPrincipal(t, ce, PrincipalNamedUser, int64(strangerUID))
+						}
+					}
+					for key, n := range tc.reads {
+						if got := reads[abs(key)]; got != n {
+							t.Errorf("CheckCustody(%s, %t) read the list of %s %d times, want %d", tc.path, leafIsRoot, key, got, n)
+						}
+					}
+				})
 			}
 		})
 	}
@@ -799,14 +834,14 @@ func TestEnsure_RefusesAnEntryAddedBeforeTheTightening(t *testing.T) {
 		})
 	}
 	for name, tc := range map[string]struct {
-		owner DirOwner
-		root  bool // a chown to another uid needs root
+		owner    DirOwner
+		rootOnly bool
 	}{
 		"EnsurePrivateDirInRoot WithOwner the effective ids, after the chown": {owner: DirOwner{UID: os.Geteuid(), GID: os.Getegid()}},
-		"EnsurePrivateDirInRoot WithOwner another uid, after the chown":       {owner: DirOwner{UID: int(strangerUID), GID: int(strangerUID)}, root: true},
+		"EnsurePrivateDirInRoot WithOwner another uid, after the chown":       {owner: DirOwner{UID: int(strangerUID), GID: int(strangerUID)}, rootOnly: true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if tc.root && os.Geteuid() != 0 {
+			if tc.rootOnly && os.Geteuid() != 0 {
 				t.Skip("a chown to another uid needs root")
 			}
 			withoutLists(t)
