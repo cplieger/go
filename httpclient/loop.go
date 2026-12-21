@@ -3,9 +3,10 @@ package httpclient
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/url"
 	"time"
 )
 
@@ -158,8 +159,13 @@ func (o attemptTimeoutOption) applyDo(c *loopConfig) { c.attemptTimeout = time.D
 // still live, so retrying a caller that is out of budget stays impossible: an
 // expired or canceled caller context is never marked, [Do] returns ctx.Err()
 // before it classifies anything, and [SleepCtx] refuses to wait on a dead
-// context. The decision is made from the two contexts rather than from the
-// error, because a [context.DeadlineExceeded] value is identical either way.
+// context. Which bound expired is read from the two contexts, because a
+// [context.DeadlineExceeded] value is identical either way. The error must show
+// the deadline at its top: fn's error is context.DeadlineExceeded itself,
+// answers it by its own Is method, or is one *url.Error over such a value. A
+// deadline only deeper, under a wrapper of yours, or in one branch of a join,
+// is not marked: return the deadline itself, give your error type an Is
+// method, or mark a bound you own with [AttemptTimeout].
 //
 // The attempt context is canceled as soon as fn returns, so fn must not return
 // a value that still depends on it — read, decode, or drain a response body
@@ -361,33 +367,104 @@ func resolveWait(explicit, backoff time.Duration) time.Duration {
 
 // runAttempt runs one attempt of fn under the configured per-attempt bound
 // (WithAttemptTimeout). With no bound configured fn sees the caller's context
-// unchanged, so the option-absent path is exactly a direct call.
+// unchanged, so the option-absent path is exactly a direct call. fn's error
+// is read as fn returns, before the bound's context is released, and is
+// marked as the attempt's own timeout only when THIS attempt's bound ended
+// while the caller's ctx is still live.
 //
 // It is a generic METHOD (Go 1.27). Before 1.27 a method could not declare its
 // own type parameter, so this operation had to be a package-level function
 // taking its receiver as an argument — the one member of loopConfig's six that
 // was not a method, for a reason that no longer exists.
-func (c *loopConfig) runAttempt[T any](ctx context.Context, fn func(ctx context.Context) (T, error)) (T, error) {
+func (c *loopConfig) runAttempt[T any](ctx context.Context, fn func(ctx context.Context) (T, error), observed bool) (T, failure) {
 	if c.attemptTimeout <= 0 {
-		return fn(ctx)
+		result, err := fn(ctx)
+		return result, readCall(err, false, observed)
 	}
 	attemptCtx, cancel := context.WithTimeout(ctx, c.attemptTimeout)
 	defer cancel()
 	result, err := fn(attemptCtx)
-	return result, markAttemptTimeout(ctx, attemptCtx, err)
+	return result, readCall(err, ctx.Err() == nil && attemptCtx.Err() != nil, observed)
 }
 
-// markAttemptTimeout marks err retryable only when THIS attempt's bound is
-// provably what expired: the caller's ctx is still live (a caller deadline,
-// the earlier one included, stays terminal), the attemptCtx this loop
-// installed has expired, and err matches context.DeadlineExceeded (fn may
-// translate its own failure; a timeout that matches nothing is transient
-// without a mark). Every ambiguous case leaves err alone.
-func markAttemptTimeout(ctx, attemptCtx context.Context, err error) error {
-	if ctx.Err() != nil || attemptCtx.Err() == nil || !scanOf(err).has(deadlineBit) {
-		return err
+// failure is one read of a failed attempt: the facts that decide it, the
+// error the door returns, and that error reduced, for the observer, the hooks
+// and a reduced return, built from the same read when the door keeps it.
+type failure struct {
+	err  error
+	view error
+	f    facts
+}
+
+// readCall reads fn's error once. When expired (runAttempt), the error is
+// marked as the attempt's own timeout if it is context.DeadlineExceeded
+// itself, answers it by its own Is method, or is one *url.Error over such a
+// value: a deadline only deeper, or in one branch of a join, is not the
+// attempt's provably. A tunnel's *net.OpError at the top, or under one
+// *url.Error, comes back as its *ProxyConnectError. observed keeps the read,
+// for the reduced error the observer gets.
+func readCall(err error, expired, observed bool) failure {
+	if err == nil {
+		return failure{}
 	}
-	return AttemptTimeout(err)
+	tunnel := tunnelShape(err)
+	c := newCapture(observed || tunnel || expired)
+	root := c.read(err)
+	out := failure{err: err, f: root.f}
+	marked := expired && c.deadlineAtTop()
+	if marked {
+		root = c.over(&root, AttemptTimeout(err))
+		out.f = root.f
+	}
+	if !c.keep {
+		return out
+	}
+	rec := c.record()
+	out.view = rec.view(root.at)
+	switch at, under := c.tunnelAtTop(); {
+	case marked:
+		out.err = &attemptTimeoutError{Err: err, src: &source{rec: rec, at: root.at, parent: noPlace, raw: true}}
+	case tunnel && under:
+		u, _ := err.(*url.Error)
+		out.err = &url.Error{Op: u.Op, URL: u.URL, Err: rec.tunnelError(at)}
+	case tunnel && at != noPlace:
+		out.err = out.view
+	}
+	return out
+}
+
+// tunnelShape reports a tunnel's *net.OpError at the top of err, or under one
+// *url.Error, by type alone.
+func tunnelShape(err error) bool {
+	if u, ok := err.(*url.Error); ok && u != nil {
+		err = u.Err
+	}
+	op, ok := err.(*net.OpError)
+	return ok && op != nil && (op.Op == opProxyConnect || op.Op == opSocksConnect)
+}
+
+// readTrip reads a round trip's error once and reduces it. net/http's own
+// bound on the round trip marks it as the attempt's timeout while ctx lives:
+// its timeoutError (a ResponseHeaderTimeout over HTTP/1, an
+// http.Client.Timeout) or HTTP/2's httpError that answered a timeout, at the
+// top or under one *url.Error, and never an error that came with a response,
+// which a redirect hook returned.
+func readTrip(ctx context.Context, err error, responded bool) failure {
+	c := newCapture(true)
+	root := c.read(err)
+	if !responded && ctx.Err() == nil && c.roundTripTimeoutAtTop() {
+		root = c.over(&root, AttemptTimeout(err))
+	}
+	view := c.record().view(root.at)
+	return failure{err: view, view: view, f: root.f}
+}
+
+// readOnce reads err once and reduces it.
+func readOnce(err error) failure {
+	c := newCapture(true)
+	root := c.read(err)
+	view := c.record().view(root.at)
+	return failure{err: view, view: view, f: root.f}
 }
 
 // classify reports whether an error with the facts f is retryable under the
@@ -425,16 +502,15 @@ func (c *loopConfig) exhaustedMsg() string {
 	return "httpclient: retries exhausted"
 }
 
-// logFailure writes the line msg for a failed attempt with the facts f its
-// error's walk found, naming it by its [CauseOf] class and the code of a
-// *[StatusError] in it, 0 for none. The error's text stays out, because a Do
-// callback's error and a peer's answer can carry text this package cannot
-// vouch for.
-func (c *loopConfig) logFailure(ctx context.Context, level slog.Level, msg string, f facts, attrs []any) {
+// logFailure writes the line msg for a failed attempt, naming it by its
+// [CauseOf] class and the status its caller read. The error's text stays out,
+// because a Do callback's error and a peer's answer can carry text this
+// package cannot vouch for.
+func (c *loopConfig) logFailure(ctx context.Context, level slog.Level, msg string, cause Cause, status int, attrs []any) {
 	if !c.logger.Enabled(ctx, level) {
 		return
 	}
-	c.logger.Log(ctx, level, msg, append(attrs, "cause", f.cause().String(), "status", f.statusCode())...)
+	c.logger.Log(ctx, level, msg, append(attrs, "cause", cause.String(), "status", status)...)
 }
 
 // withOperation prepends WithLabel's label to a log line's attributes as
@@ -488,36 +564,37 @@ func Do[T any](ctx context.Context, fn func(ctx context.Context) (T, error), opt
 	obs := newObservation(cfg.observer)
 	var result T
 	var err error
-	var f facts
+	var last failure
 	exhausted, stopErr := cfg.schedule().run(ctx, func(n int) (bool, time.Duration) {
 		obs.begin(n)
-		result, err = cfg.runAttempt(ctx, fn)
-		err = withProxyConnectError(err)
-		f = obs.endErr(err)
-		if err == nil {
+		result, last = cfg.runAttempt(ctx, fn, obs.on)
+		if err = last.err; err == nil {
+			obs.end(nil, 0, 0, CauseUnknown)
 			cfg.logRetrySuccess(n)
 			return true, 0
 		}
+		status, retryAfter := errStatus(last.f)
+		obs.end(last.view, status, retryAfter, last.f.cause())
 		if cfg.rlMode != rlOnly && ctx.Err() != nil {
-			err = ctx.Err()
+			err, last.view = ctx.Err(), nil
 			return true, 0
 		}
-		retryable, wait := cfg.classify(f)
+		retryable, wait := cfg.classify(last.f)
 		return !retryable, wait
 	}, func(retry int, _ time.Duration) {
 		attrs := cfg.withOperation("attempt", retry, "max", cfg.maxAttempts)
-		cfg.logFailure(ctx, slog.LevelDebug, "httpclient: request failed, retrying", f, attrs)
+		cfg.logFailure(ctx, slog.LevelDebug, "httpclient: request failed, retrying", last.f.cause(), last.f.statusCode(), attrs)
 	}, obs.settle)
 	switch {
 	case stopErr != nil:
-		return zero, obs.finish(stopErr)
+		return zero, obs.finish(stopErr, nil)
 	case err == nil:
-		return result, obs.finish(nil)
+		return result, obs.finish(nil, nil)
 	case exhausted:
 		attrs := cfg.withOperation("attempts", cfg.maxAttempts)
-		cfg.logFailure(ctx, cfg.exhaustedLevel(), cfg.exhaustedMsg(), f, attrs)
+		cfg.logFailure(ctx, cfg.exhaustedLevel(), cfg.exhaustedMsg(), last.f.cause(), last.f.statusCode(), attrs)
 	}
-	return zero, obs.finish(err)
+	return zero, obs.finish(err, last.view)
 }
 
 // --- Door 2: GetBytes ---
@@ -536,59 +613,69 @@ func GetBytes(ctx context.Context, client *http.Client, reqURL string, opts ...G
 	cfg := newGetConfig(opts)
 	obs := newObservation(cfg.observer)
 	start := time.Now()
-	var body []byte
-	var err error
-	var f facts
-	var retryAfter time.Duration
+	var r getResult
 	exhausted, stopErr := cfg.schedule().run(ctx, func(n int) (bool, time.Duration) {
 		obs.begin(n)
-		r := getAttempt(ctx, client, reqURL, &cfg, &obs)
-		body, err, retryAfter = r.body, r.err, r.wait
-		f = scanOf(err)
-		obs.endHeader(err, r.status, r.header)
-		if err == nil {
+		r = getAttempt(ctx, client, reqURL, &cfg, &obs)
+		obs.end(r.err, r.status, r.retryAfter, r.f.cause())
+		if r.err == nil {
 			cfg.logSlowUpstream(reqURL, r.sent)
 		}
-		return !r.retry, retryAfter
+		return !r.retry, r.wait
 	}, func(retry int, _ time.Duration) {
 		attrs := cfg.withOperation("url", redactOrigin(reqURL), "attempt", retry, "max", cfg.maxAttempts)
-		cfg.logFailure(ctx, slog.LevelDebug, "http request failed, will retry", f, attrs)
+		cfg.logFailure(ctx, slog.LevelDebug, "http request failed, will retry", r.f.cause(), r.logStatus(), attrs)
 	}, obs.settle)
 	switch {
 	case stopErr != nil:
-		return nil, obs.finish(stopErr)
-	case err == nil:
-		return body, obs.finish(nil)
+		return nil, obs.finish(stopErr, nil)
+	case r.err == nil:
+		return r.body, obs.finish(nil, nil)
 	case !exhausted:
-		return nil, obs.finish(LogSafeError(err))
+		return nil, obs.finish(r.err, r.err)
 	}
 	elapsed := time.Since(start).Round(time.Millisecond)
 	attrs := cfg.withOperation("url", redactOrigin(reqURL), "attempts", cfg.maxAttempts, "elapsed", elapsed)
-	cfg.logFailure(ctx, cfg.exhaustedLevel(), "http retries exhausted", f, attrs)
-	exhaustedErr := fmt.Errorf("retries exhausted after %s: %w", elapsed, LogSafeError(err))
+	cfg.logFailure(ctx, cfg.exhaustedLevel(), "http retries exhausted", r.f.cause(), r.logStatus(), attrs)
 	// The last attempt's Retry-After rides out on the error, so a caller running
 	// this door as one attempt (WithMaxAttempts(1)) inside its own loop can
-	// still honor it; ParseRetryAfter capped it, as RetryAfterHint requires.
-	if retryAfter > 0 {
-		return nil, obs.finish(&retryAfterError{err: exhaustedErr, hint: boxValue(retryAfter)})
+	// still honor it; it was capped when the response arrived, as
+	// RetryAfterHint requires.
+	var out error = &exhaustedError{err: boxValue(r.err), elapsed: elapsed}
+	if r.wait > 0 {
+		out = &hintedExhaustedError{err: boxValue(r.err), elapsed: elapsed, hint: boxValue(r.wait)}
 	}
-	return nil, obs.finish(exhaustedErr)
+	out = LogSafeError(out)
+	return nil, obs.finish(out, out)
 }
 
-// retryAfterError carries a capped Retry-After hint on GetBytes's exhaustion
-// error so an enclosing retry loop can honor it. It does not implement
-// Transient, so IsTransient reads the wrapped failure: the *StatusError's code
-// or the transport error's cause.
-type retryAfterError struct {
-	err  error
+// exhaustedError is GetBytes's error once its retries ran out: the time they
+// took over the last attempt's reduced error. It has no verdict of its own,
+// so [IsTransient] reads the last attempt's.
+type exhaustedError struct {
+	err     *valueBox[error]
+	src     *source // the place a view rebuilt it for
+	elapsed time.Duration
+}
+
+func (e *exhaustedError) Error() string { return exhaustedText(e.elapsed, unbox(e.err).Error()) }
+
+func (e *exhaustedError) Unwrap() error { return unbox(e.err) }
+
+func (e *exhaustedError) placeOf() *source { return e.src }
+
+// hintedExhaustedError is the exhaustion after an attempt whose response
+// asked for a wait: it is a [RetryAfterHint] of that capped Retry-After.
+type hintedExhaustedError struct {
 	hint *valueBox[time.Duration]
+	exhaustedError
 }
 
-func (e *retryAfterError) Error() string { return e.err.Error() }
+func (e *hintedExhaustedError) RetryAfterHint() time.Duration { return unbox(e.hint) }
 
-func (e *retryAfterError) Unwrap() error { return e.err }
-
-func (e *retryAfterError) RetryAfterHint() time.Duration { return unbox(e.hint) }
+func exhaustedText(elapsed time.Duration, cause string) string {
+	return "retries exhausted after " + elapsed.String() + ": " + cause
+}
 
 // logSlowUpstream warns when a successful attempt took longer than 10s from
 // its send, so backoff sleeps and WithHeaders are not mislabeled as upstream
@@ -601,24 +688,37 @@ func (c *loopConfig) logSlowUpstream(reqURL string, sent time.Time) {
 }
 
 // getResult is one GetBytes attempt: the body on success, else the failure
-// and whether to retry it, with the explicit wait a retried status asks for.
-// A response that arrived, with or without an error, also gives its status
-// and header.
+// reduced, its facts and whether to retry it, with the explicit wait a
+// retried status asks for. A response that arrived, with or without an error,
+// also gives its status and its capped Retry-After, read once on arrival.
 type getResult struct {
-	sent   time.Time // when the request went out; zero if it was never built
-	err    error
-	header http.Header
-	body   []byte
-	status int
-	wait   time.Duration
-	retry  bool
+	sent       time.Time // when the request went out; zero if it was never built
+	err        error
+	body       []byte
+	f          facts
+	status     int
+	retryAfter time.Duration
+	wait       time.Duration
+	retry      bool
+}
+
+// logStatus is the status the attempt's log line names: the response's,
+// else the error's.
+func (r *getResult) logStatus() int {
+	if r.status != 0 {
+		return r.status
+	}
+	return r.f.statusCode()
 }
 
 // getAttempt performs a single HTTP GET attempt, telling obs when it sends.
+// Every failure is read once where it enters, so its verdict, its record and
+// its log line read one answer.
 func getAttempt(ctx context.Context, client *http.Client, reqURL string, cfg *getConfig, obs *observation) getResult {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, http.NoBody)
 	if err != nil {
-		return getResult{err: err}
+		a := readOnce(err)
+		return getResult{err: a.err, f: a.f}
 	}
 	if cfg.setHeaders != nil {
 		cfg.setHeaders(req)
@@ -626,22 +726,23 @@ func getAttempt(ctx context.Context, client *http.Client, reqURL string, cfg *ge
 	obs.sending()
 	sent := time.Now()
 	resp, err := client.Do(req) //nolint:bodyclose // resp.Body is closed on every path: drainClose (429/5xx, non-2xx), ReadLimitedBody's deferred close (2xx), or Client.Do itself when it returns a response with an error (a CheckRedirect refusal); bodyclose can't trace the close through the helpers.
-	// The error is reduced where it enters, so one walk reads it and every
-	// later verdict, record and log line reads what that walk recorded.
-	err = project(markRoundTripTimeout(ctx, err))
-	r := getResult{sent: sent, retry: retryableRoundTrip(resp, err)}
+	r := getResult{sent: sent}
+	var raw time.Duration
 	if resp != nil {
 		// Client.Do returns a response WITH an error when CheckRedirect refuses a
 		// hop, having closed its body: the status still arrived.
-		r.status, r.header = resp.StatusCode, resp.Header
+		raw = parseRetryAfterValue(resp.Header.Get("Retry-After"))
+		r.status, r.retryAfter = resp.StatusCode, min(raw, RetryAfterCap)
 	}
 	if err != nil {
-		r.err = err
+		a := readTrip(ctx, err, resp != nil)
+		r.err, r.f, r.retry = a.err, a.f, a.f.transient()
 		return r
 	}
-	if r.retry {
+	if IsRetryableStatus(resp.StatusCode) {
 		drainClose(resp.Body, cfg.logger)
-		r.wait, r.err = retryAfterOf(resp), newStatusError(resp, reqURL)
+		a := readOnce(statusErrorFor(resp.StatusCode, raw, reqURL))
+		r.err, r.f, r.retry, r.wait = a.err, a.f, true, r.retryAfter
 		return r
 	}
 	// Any other non-2xx is permanent for this door: a redirect stub or an error
@@ -649,18 +750,19 @@ func getAttempt(ctx context.Context, client *http.Client, reqURL string, cfg *ge
 	// which CheckStatus shares; this door's error adds the request URL.
 	if !succeeded(resp.StatusCode) {
 		drainClose(resp.Body, cfg.logger)
-		r.err = newStatusError(resp, reqURL)
+		a := readOnce(statusErrorFor(resp.StatusCode, raw, reqURL))
+		r.err, r.f = a.err, a.f
 		return r
 	}
 	// Read the body with overflow detection: an over-limit body fails loud with
 	// *ResponseTooLargeError rather than being silently truncated (a truncated
 	// payload that looks complete is a corruption hazard). ReadLimitedBody owns
-	// the cap+1 probe, its int64-overflow guard, and closing the body.
-	r.body, err = ReadLimitedBody(resp.Body, cfg.maxBodyBytes)
-	if err != nil {
-		// The reader is the peer's and the caller's, never this package's:
-		// its text is classified here, where it enters.
-		r.err = project(err)
+	// the cap+1 probe, its int64-overflow guard, and closing the body. The
+	// reader is the peer's and the caller's, never this package's: its error is
+	// read here, where it enters.
+	if r.body, err = ReadLimitedBody(resp.Body, cfg.maxBodyBytes); err != nil {
+		a := readOnce(err)
+		r.err, r.f = a.err, a.f
 	}
 	return r
 }

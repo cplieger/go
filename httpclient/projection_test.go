@@ -120,7 +120,7 @@ func fixtures() []fixture {
 		{
 			name: "a loud error matching the deadline", build: func(c *calls) error { return &loud{c: c, deadline: true, timeout: true} },
 			class: classTransport, cause: CauseTimeout, timeout: true,
-			reach: func(e error) bool { return errors.Is(e, context.DeadlineExceeded) && !scanOf(e).callerContext() },
+			reach: func(e error) bool { return errors.Is(e, context.DeadlineExceeded) && !factsOf(e).callerContext() },
 		},
 		{
 			name: "net/http's body timeout", build: func(*calls) error { return bodyTimeout{} }, class: classTransport,
@@ -373,8 +373,8 @@ func TestLogSafeErrorSurvivesHostileErrors(t *testing.T) {
 			}
 		})
 	}
-	if n > projectBudget {
-		t.Errorf("the cycle was unwrapped %d times, past the budget of %d", n, projectBudget)
+	if n > scanBudget {
+		t.Errorf("the cycle was unwrapped %d times, past the read's budget of %d", n, scanBudget)
 	}
 }
 

@@ -2,20 +2,13 @@ package httpclient
 
 import (
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
-	"net"
 	"net/http"
-	"net/url"
-	"os"
 	"reflect"
 	"slices"
 	"strconv"
-	"syscall"
 	"time"
 )
 
@@ -80,10 +73,10 @@ var ErrUnknownCause = errors.New("httpclient: unknown cause")
 // and [MarkTransient], reads an error's As and Is answers for the types and
 // values it names, and answers CauseUnknown for nil, a canceled context and a
 // status error.
-func CauseOf(err error) Cause { return scanOf(err).cause() }
+func CauseOf(err error) Cause { return factsOf(err).cause() }
 
 // isTimeout reports whether an error in err's tree timed out.
-func isTimeout(err error) bool { return scanOf(err).timedOut() }
+func isTimeout(err error) bool { return factsOf(err).timedOut() }
 
 // facts is what one walk of an error tree finds, whatever the order of its
 // branches (join).
@@ -196,10 +189,17 @@ func statusRank(code int) int {
 
 func (f facts) has(bits uint64) bool { return f.is&bits != 0 }
 
-// statusCode is the deciding *StatusError's code, 0 for none.
+// statusCode is the deciding *StatusError's code, 0 for none and for a tree
+// not read whole, whose deciding status may lie past the read.
 func (f facts) statusCode() int {
+	if !f.whole() {
+		return 0
+	}
 	return f.status.v.code
 }
+
+// whole reports a tree read to its end: no budget cut, no cycle.
+func (f facts) whole() bool { return f.found&foundCut == 0 }
 
 func (f facts) cause() Cause {
 	switch {
@@ -230,10 +230,15 @@ func (f facts) callerContext() bool {
 	return f.has(canceledBit) || f.has(deadlineBit) && f.found&(foundDeadline|foundNetDeadline) != 0
 }
 
-// transient is [IsTransient]'s verdict.
+// transient is [IsTransient]'s verdict. A verdict a branch declares false
+// wins over a mark or a proxy failing on its side beside it; a mark's own
+// verdict stands over the error it wraps, so a declared false under it is no
+// longer one.
 func (f facts) transient() bool {
 	switch {
 	case f.found&(foundPermanent|foundRefusal|foundCut) != 0, f.limit.ok:
+		return false
+	case f.verdict.ok && !f.verdict.v:
 		return false
 	case f.found&foundAttempt != 0:
 		return true
@@ -289,245 +294,11 @@ func identityBits(err error) uint64 {
 	return bits
 }
 
-// scanBudget bounds one walk: the edges it reads, an edge to a value already
-// read included. A reduction reads its input with one walk, so a reduced
-// error's facts cover four times the nodes its text renders.
+// scanBudget bounds one read: the slots it charges, one for each place a
+// value appears, an As answer's and a nil slot of a join included. A
+// reduction reads its input once, so a reduced error's facts cover four times
+// the places its text renders.
 const scanBudget = 4 * projectBudget
-
-// walker walks an error tree once. It reads each comparable value once,
-// remembering what it found for every later edge to the same value, and asks
-// each method of a value it does not know under recover.
-type walker struct {
-	memo seen[node]
-	left int
-}
-
-// seen is a table of values by identity, its first memoInline entries kept
-// inline, so a walk of a small tree allocates nothing.
-type seen[T any] struct {
-	inline [memoInline]seenEntry[T]
-	more   []seenEntry[T]
-	n      int
-}
-
-type seenEntry[T any] struct {
-	v error
-	t T
-}
-
-func (s *seen[T]) at(i int) *seenEntry[T] {
-	if i < memoInline {
-		return &s.inline[i]
-	}
-	return &s.more[i-memoInline]
-}
-
-// find returns the index of err, -1 when absent.
-func (s *seen[T]) find(err error) int {
-	for i := range s.n {
-		if sameValue(s.at(i).v, err) {
-			return i
-		}
-	}
-	return -1
-}
-
-func (s *seen[T]) add(err error) int {
-	if s.n < memoInline {
-		s.inline[s.n] = seenEntry[T]{v: err}
-	} else {
-		s.more = append(s.more, seenEntry[T]{v: err})
-	}
-	s.n++
-	return s.n - 1
-}
-
-// node is what the walk read of one value: the facts of its tree; for a
-// tunnel failure's *net.OpError, its reason apart from those facts; and for
-// a value from outside this package, its own net.Error and Is answers and its
-// children, which a reduction keeps.
-type node struct {
-	one    error
-	many   []error
-	f      facts
-	net    answer[bool]
-	reason answer[ProxyConnectReason]
-	is     uint64
-}
-
-// facts are the node's facts with its tunnel reason applied.
-func (n *node) facts() facts {
-	if !n.reason.ok {
-		return n.f
-	}
-	return n.f.then(reasonFacts(n.reason.v, n.f))
-}
-
-func scanOf(err error) facts {
-	if err == nil {
-		return facts{}
-	}
-	s := walker{left: scanBudget}
-	return s.visit(err)
-}
-
-// memoInline is how many values a walk remembers before its table moves to
-// the heap; most error trees are smaller, so a walk allocates nothing.
-const memoInline = 16
-
-func (s *walker) visit(err error) facts {
-	n := s.read(err)
-	return n.facts()
-}
-
-// read reads err as one edge of the walk.
-func (s *walker) read(err error) node {
-	if err == nil {
-		return node{}
-	}
-	if s.left == 0 {
-		return node{f: facts{found: foundCut}}
-	}
-	s.left--
-	return s.lookup(err)
-}
-
-// recall is what the walk read of err, read now as a charged edge if it has
-// not been: the reduction asks it for each value it rebuilds.
-func (s *walker) recall(err error) node {
-	if reflect.TypeOf(err).Comparable() {
-		if i := s.memo.find(err); i >= 0 {
-			return s.memo.at(i).t
-		}
-	}
-	return s.read(err)
-}
-
-// lookup returns what the walk read of err, reading it now if it has not.
-// An edge back to a value still being read, a cycle, reads nothing.
-func (s *walker) lookup(err error) node {
-	if !reflect.TypeOf(err).Comparable() {
-		return s.classify(err)
-	}
-	if i := s.memo.find(err); i >= 0 {
-		return s.memo.at(i).t
-	}
-	i := s.memo.add(err)
-	n := s.classify(err)
-	s.memo.at(i).t = n
-	return n
-}
-
-// classify reads one value: by its type when this package knows it, else by
-// asking it (foreign).
-func (s *walker) classify(err error) node {
-	f := facts{is: identityBits(err)}
-	if err == context.DeadlineExceeded { //nolint:errorlint // identity is the whole point
-		f.found |= foundDeadline
-	}
-	switch err.(type) {
-	case *diagError, *url.Error, *net.OpError, *net.DNSError, *os.SyscallError, *fs.PathError,
-		*tls.CertificateVerificationError, *http.MaxBytesError, *ResponseTooLargeError, *StatusError,
-		*ProxyConnectError, *permanentError, *transientError, *attemptTimeoutError, *stageError,
-		*elapsedError, *retryAfterError, *ProxyError, *caFileError, *RedirectRefusedError:
-		if reflect.ValueOf(err).IsNil() {
-			return node{f: f}
-		}
-	}
-	if n, ok := s.standard(err, f); ok {
-		return n
-	}
-	if n, ok := s.ours(err, f); ok {
-		return n
-	}
-	return s.foreign(err, f)
-}
-
-// standard reads the standard library's errors a classifier names.
-func (s *walker) standard(err error, f facts) (node, bool) {
-	switch e := err.(type) {
-	case *url.Error:
-		if e.Err == io.EOF { //nolint:errorlint // only the unwrapped value is net/http's hang-up
-			f.found |= foundReset
-		}
-		return node{f: f.then(s.visit(e.Err))}, true
-	case *net.OpError:
-		reason, cause := s.op(e)
-		return node{f: f.then(opFacts(e, cause)).then(cause), reason: reason}, true
-	case *net.DNSError:
-		f.found |= foundDNS
-		if e.IsTimeout {
-			f.found |= foundTimeout
-		}
-		cause := s.visit(e.UnwrapErr)
-		f.found |= deadlineOf(cause)
-		return node{f: f.then(cause)}, true
-	case syscall.Errno:
-		if e.Timeout() {
-			f.found |= foundTimeout
-		}
-		return node{f: f}, true
-	case *tls.CertificateVerificationError, x509.UnknownAuthorityError, x509.HostnameError,
-		x509.CertificateInvalidError, tls.RecordHeaderError:
-		f.found |= foundTLS
-	case *http.MaxBytesError:
-		f.found |= foundTooLarge
-	case *os.SyscallError, *fs.PathError:
-	default:
-		return node{}, false
-	}
-	return s.children(err, f), true
-}
-
-// ours reads this package's errors and marks.
-func (s *walker) ours(err error, f facts) (node, bool) {
-	switch e := err.(type) {
-	case *diagError:
-		return node{f: e.facts}, true
-	case *StatusError:
-		return node{f: f.then(statusFacts(e))}, true
-	case *ProxyConnectError:
-		cause := s.proxyCause(e)
-		return node{f: f.then(reasonFacts(e.reason, cause)).then(cause)}, true
-	case *ResponseTooLargeError:
-		f.found |= foundTooLarge
-	case *permanentError:
-		f.found |= foundPermanent
-	case *transientError:
-		f.verdict = answer[bool]{v: true, ok: true}
-	case *attemptTimeoutError:
-		f.found |= foundAttempt | foundTimeout
-		f.verdict = answer[bool]{v: true, ok: true}
-	case *retryAfterError:
-		f.hint = answer[time.Duration]{v: e.RetryAfterHint(), ok: true}
-	case *stageError, *elapsedError, *ProxyError, *caFileError, *RedirectRefusedError:
-	default:
-		return node{}, false
-	}
-	return s.children(err, f), true
-}
-
-// children reads err's children below f, charging every slot, a nil one
-// included, and keeps the ones it read.
-func (s *walker) children(err error, f facts) node {
-	many, one := unwrapped(err)
-	if one != nil {
-		return node{f: f.then(s.visit(one)), one: one}
-	}
-	var below facts
-	for i, k := range many {
-		if s.left == 0 {
-			below.found |= foundCut
-			return node{f: f.then(below), many: many[:i]}
-		}
-		if k == nil {
-			s.left--
-			continue
-		}
-		below = below.join(s.visit(k))
-	}
-	return node{f: f.then(below), many: many}
-}
 
 // unwrapped is err's children, nil ones included, and none when Unwrap
 // panics: the slice of Unwrap() []error, or the one Unwrap() error returns.
@@ -546,43 +317,16 @@ func unwrapped(err error) (many []error, one error) {
 	return nil, nil
 }
 
-// op reads a *net.OpError's cause and, for a tunnel's, its reason from the
-// cause's facts; a SOCKS5 reply's words only when the walk reaches them.
-func (s *walker) op(e *net.OpError) (answer[ProxyConnectReason], facts) {
-	words := ""
-	if e.Op == opSocksConnect && s.left > 0 {
-		words = socksText(e.Err)
-	}
-	cause := s.visit(e.Err)
-	reason, ok := tunnelReason(e.Op, cause, words)
-	return answer[ProxyConnectReason]{v: reason, ok: ok}, cause
-}
-
 // opFacts are a *net.OpError's own facts: a TLS alert the peer sent, the Op
 // "remote error" because crypto/tls keeps its alert type unexported, and a
 // deadline its cause matches.
-func opFacts(e *net.OpError, cause facts) facts {
+func opFacts(op string, cause facts) facts {
 	var f facts
-	if e.Op == "remote error" {
+	if op == "remote error" {
 		f.found |= foundTLS
 	}
 	f.found |= deadlineOf(cause)
 	return f
-}
-
-// proxyCause reads a *ProxyConnectError's cause: of a tunnel's own
-// *net.OpError, only what its cause says, since the stored reason owns the
-// tunnel.
-func (s *walker) proxyCause(e *ProxyConnectError) facts {
-	cause := unbox(e.cause)
-	if op, ok := cause.(*net.OpError); ok && op != nil && (op.Op == opProxyConnect || op.Op == opSocksConnect) {
-		if s.left == 0 {
-			return facts{found: foundCut}
-		}
-		s.left--
-		return s.lookup(op).f
-	}
-	return s.visit(cause)
 }
 
 // deadlineOf is a network error's finding when its cause matches the
@@ -629,137 +373,8 @@ func reasonFacts(r ProxyConnectReason, cause facts) facts {
 	return f
 }
 
-// foreign asks a value from outside this package what each classifier reads,
-// once per question, under recover: Timeout as a net.Error (a Timeout method
-// that reports true counts too), IsTransient, RetryAfterHint, Is for each
-// probe sentinel, and As for each type a classifier names, whose answer is
-// judged only for that type's question. Then its children. Only the value's
-// own IsTransient stands over its tree: a verdict As hands out can come from a
-// descendant, and over its children it would erase a sibling's refusal.
-func (s *walker) foreign(err error, f facts) node {
-	var n node
-	switch t := err.(type) {
-	case net.Error:
-		v, answered := asked(t.Timeout)
-		n.net = answer[bool]{v: v, ok: answered}
-		if v {
-			f.found |= foundTimeout
-		}
-	case interface{ Timeout() bool }:
-		if v, _ := asked(t.Timeout); v {
-			f.found |= foundTimeout
-		}
-	}
-	if t, ok := err.(Transient); ok {
-		v, answered := asked(t.IsTransient)
-		f.verdict = answer[bool]{v: v, ok: answered}
-	}
-	if h, ok := err.(RetryAfterHint); ok {
-		var wait time.Duration
-		_, answered := asked(func() bool { wait = h.RetryAfterHint(); return true })
-		f.hint = answer[time.Duration]{v: wait, ok: answered}
-	}
-	if i, ok := err.(interface{ Is(target error) bool }); ok {
-		for b, target := range probeSentinels {
-			if v, _ := asked(func() bool { return i.Is(target) }); v {
-				n.is |= 1 << b
-			}
-		}
-		f.is |= n.is
-	}
-	own := facts{verdict: f.verdict}
-	f.verdict = answer[bool]{}
-	var handed facts
-	if a, ok := err.(asser); ok {
-		handed, n.net = s.aliases(a, n.net, f.hint.ok)
-	}
-	kids := s.children(err, f)
-	n.f, n.one, n.many = own.then(kids.f.join(handed)), kids.one, kids.many
-	return n
-}
-
-// aliases asks a's As for each type a classifier names, judging each answer
-// only for that type's question. own is the value's own net.Error answer and
-// ownHint whether its own RetryAfterHint answered: errors.As finds the value
-// itself first, so an As answer replaces neither.
-func (s *walker) aliases(a asser, own answer[bool], ownHint bool) (facts, answer[bool]) {
-	f := s.typeAliases(a)
-	// The value an interface target gets is read as an edge of the walk, so a
-	// value its Unwrap also reaches is asked once and the budget bounds a chain
-	// of them.
-	if t, ok := aliasValue[Transient](a); ok {
-		f.verdict = s.read(t).f.verdict
-	}
-	if !ownHint {
-		if h, ok := aliasValue[RetryAfterHint](a); ok {
-			f.hint = s.read(h).f.hint
-		}
-	}
-	if ne, ok := aliasValue[net.Error](a); ok && !own.ok {
-		t := s.read(ne).net
-		if !t.ok {
-			// A value this package reads by type answers by its own method.
-			t.v, t.ok = asked(ne.Timeout)
-		}
-		if t.v {
-			f.found |= foundTimeout
-		}
-		own = t
-	}
-	return f, own
-}
-
 // asser is an error's As method.
 type asser = interface{ As(target any) bool }
-
-// aliasFindings are the concrete types whose As answer is a finding by
-// itself; a finding already made is not asked again.
-var aliasFindings = []struct {
-	probe func(asser) bool
-	found finding
-}{
-	{alias[*ResponseTooLargeError], foundTooLarge},
-	{alias[*http.MaxBytesError], foundTooLarge},
-	{alias[*tls.CertificateVerificationError], foundTLS},
-	{alias[x509.UnknownAuthorityError], foundTLS},
-	{alias[x509.HostnameError], foundTLS},
-	{alias[x509.CertificateInvalidError], foundTLS},
-	{alias[tls.RecordHeaderError], foundTLS},
-	{alias[*permanentError], foundPermanent},
-	{alias[*attemptTimeoutError], foundAttempt | foundTimeout},
-}
-
-// typeAliases asks a's As for each concrete type a classifier names.
-func (s *walker) typeAliases(a asser) facts {
-	var f facts
-	for _, p := range aliasFindings {
-		if f.found&p.found != p.found && p.probe(a) {
-			f.found |= p.found
-		}
-	}
-	if op, ok := aliasValue[*net.OpError](a); ok {
-		reason, cause := s.op(op)
-		f = f.then(opFacts(op, cause))
-		if reason.ok {
-			f = f.then(reasonFacts(reason.v, cause))
-		}
-	}
-	if dns, ok := aliasValue[*net.DNSError](a); ok {
-		f.found |= foundDNS | deadlineOf(s.visit(dns.UnwrapErr))
-	}
-	if u, ok := aliasValue[*url.Error](a); ok && u.Err == io.EOF { //nolint:errorlint // only the unwrapped value is net/http's hang-up
-		f.found |= foundReset
-	}
-	if se, ok := aliasValue[*StatusError](a); ok {
-		g := statusFacts(se)
-		g.verdict = answer[bool]{}
-		f = f.then(g)
-	}
-	if pce, ok := aliasValue[*ProxyConnectError](a); ok {
-		f = f.then(reasonFacts(pce.reason, s.proxyCause(pce)))
-	}
-	return f
-}
 
 // aliasValue asks a's As for a T once, under recover. A panic, a no, or a yes
 // that left a pointer or interface target nil is no answer.
@@ -774,11 +389,6 @@ func aliasValue[T any](a asser) (T, bool) {
 		return v, !rv.IsNil()
 	}
 	return v, true
-}
-
-func alias[T any](a asser) bool {
-	_, ok := aliasValue[T](a)
-	return ok
 }
 
 // errServerClosed names the bare io.EOF a round trip returns when the server

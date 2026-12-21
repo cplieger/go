@@ -990,17 +990,13 @@ func TestRedactSecretStringAllocations(t *testing.T) {
 	})
 }
 
-// TestLogSafeErrorAllocations pins the reduction httpclient applies to every
-// transport error it logs: a chain of standard sentinels, errnos and this
-// package's own values reduces without allocating. A foreign error is
-// rebuilt, which allocates its stand-in once per failed attempt.
+// TestLogSafeErrorAllocations pins nil, a standard sentinel and an errno,
+// which LogSafeError returns as themselves without allocating.
 func TestLogSafeErrorAllocations(t *testing.T) {
 	cases := map[string]error{
-		"nil":                nil,
-		"url_error":          &url.Error{Op: "Get", URL: "https://u:p@api.example/x?k=v", Err: io.ErrUnexpectedEOF},
-		"url_error_no_cause": &url.Error{Op: "Get", URL: "https://api.example/x"},
-		"status_error":       NewStatusErrorForURL("https://api.example/x?apikey=secret", 503),
-		"errno":              syscall.ECONNRESET,
+		"nil":      nil,
+		"sentinel": io.ErrUnexpectedEOF,
+		"errno":    syscall.ECONNRESET,
 	}
 	reductions := map[string]func(error) error{
 		"LogSafeError":         LogSafeError,

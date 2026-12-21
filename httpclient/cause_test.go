@@ -268,9 +268,11 @@ func (c countingAs) As(target any) bool {
 	return false
 }
 
-// The walk asks each node once: the wrappers that forward Timeout to their
-// cause, the standard ones and this package's, are skipped, since the walk
-// visits that cause itself, and a node that is no net.Error gets one As probe.
+// The read asks each node once: the wrappers that forward Timeout to their
+// cause, the standard ones and this package's, are skipped, since the read
+// visits that cause itself, a *ProxyConnectError that ProxyConnectErrorOf
+// built answers from its record without asking its cause again, and a node
+// that is no net.Error gets one As probe.
 func TestTimeoutAsksEachNodeOnce(t *testing.T) {
 	t.Parallel()
 	asked := 0
@@ -280,10 +282,13 @@ func TestTimeoutAsksEachNodeOnce(t *testing.T) {
 	if !ok {
 		t.Fatal("ProxyConnectErrorOf found no proxy failure")
 	}
+	if asked != 1 {
+		t.Errorf("ProxyConnectErrorOf asked the leaf %d times, want 1", asked)
+	}
 	asked = 0
 	err := httpclient.Permanent(httpclient.MarkTransient(&url.Error{Op: "Get", URL: "http://feed.example/", Err: pce}))
-	if got := httpclient.CauseOf(err); got != httpclient.CauseUnknown || asked != 1 {
-		t.Errorf("CauseOf = %v with the leaf asked %d times, want unknown after 1", got, asked)
+	if got := httpclient.CauseOf(err); got != httpclient.CauseUnknown || asked != 0 {
+		t.Errorf("CauseOf = %v with the leaf asked %d times, want unknown after 0", got, asked)
 	}
 	probes := 0
 	var probed error = countingAs{&probes}

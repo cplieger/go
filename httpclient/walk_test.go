@@ -495,17 +495,31 @@ func TestWalkIsBoundedAndGuarded(t *testing.T) {
 	}
 }
 
+type selfPtr struct{ n *int }
+
+func (*selfPtr) Error() string { return canaryText }
+func (e *selfPtr) Unwrap() error {
+	*e.n++
+	return e
+}
+
 // A cyclic error ends every classifier and Do: an Unwrap that returns its own
 // error, and a *url.Error that holds itself.
 func TestRawCyclesEnd(t *testing.T) {
 	t.Parallel()
 	n := 0
 	self := selfWrap{n: &n}
-	if CauseOf(self) != CauseUnknown || n != 1 {
-		t.Errorf("CauseOf over a cycle = %s after %d unwraps, want unknown after one", CauseOf(self), n)
+	// A value with no pointer identity is read again at each place it
+	// appears, so the read unwraps it once per slot until its budget ends.
+	if got := CauseOf(self); got != CauseUnknown || n != scanBudget {
+		t.Errorf("CauseOf over a cycle = %s after %d unwraps, want unknown after %d", got, n, scanBudget)
 	}
 	if IsTransient(self) || IsPermanent(self) || IsAttemptTimeout(self) || LogSafeError(self).Error() != classTransport {
 		t.Errorf("a cycle read as retryable or a mark")
+	}
+	m := 0
+	if got := CauseOf(&selfPtr{n: &m}); got != CauseUnknown || m != 1 {
+		t.Errorf("CauseOf over a pointer that holds itself = %s after %d unwraps, want unknown after 1", got, m)
 	}
 	u := &url.Error{Op: "Get", URL: "http://feed.example/"}
 	u.Err = u
@@ -669,22 +683,24 @@ func TestProxyConnectErrorOfPassesOverWhatIsNoTunnel(t *testing.T) {
 		}
 	}
 	const slots = 128 // ProxyConnectErrorOf reads at most 128 slots
-	// The root and slots-2 nil slots leave the last slot for the tunnel.
-	last := branches(append(make([]error, slots-2), refusedDial()))
+	// The root and slots-4 nil slots leave the last three slots for the
+	// tunnel's operation and its cause, so its reason is read whole.
+	last := branches(append(make([]error, slots-4), refusedDial()))
 	if pce, ok := ProxyConnectErrorOf(last); !ok || pce == nil || pce.ProxyConnectReason() != ProxyDialFailed {
-		t.Errorf("a tunnel in the last slot: ProxyConnectErrorOf = %v, %v, want proxy_dial_failed", pce, ok)
+		t.Errorf("a tunnel whose cause fills the last slots: ProxyConnectErrorOf = %v, %v, want proxy_dial_failed", pce, ok)
 	}
 	n := 0
 	for name, in := range map[string]error{
-		"a nil one beside a direct dial failure": errors.Join((*ProxyConnectError)(nil), direct),
-		"a tunnel one slot past the budget":      branches(append(make([]error, slots-1), refusedDial())),
-		"a cycle":                                selfWrap{n: &n},
+		"a nil one beside a direct dial failure":               errors.Join((*ProxyConnectError)(nil), direct),
+		"a tunnel in the last slot, its cause past the budget": branches(append(make([]error, slots-2), refusedDial())),
+		"a tunnel one slot past the budget":                    branches(append(make([]error, slots-1), refusedDial())),
+		"a cycle":                                              selfWrap{n: &n},
 	} {
 		if pce, ok := ProxyConnectErrorOf(in); ok || pce != nil {
 			t.Errorf("%s: ProxyConnectErrorOf = %v, %v, want nil, false", name, pce, ok)
 		}
 	}
-	if most := 2 * (slots - 1); n == 0 || n > most {
-		t.Errorf("the cycle was unwrapped %d times, want at most %d over the two searches", n, most)
+	if n == 0 || n > slots {
+		t.Errorf("the cycle was unwrapped %d times, want at most %d in the one read", n, slots)
 	}
 }

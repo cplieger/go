@@ -186,8 +186,10 @@ func TestCheckStatus_3xx_classification(t *testing.T) {
 		if errors.Is(err, httpclient.ErrServerError) {
 			t.Errorf("errors.Is(HTTP %d, ErrServerError) = true, want false", code)
 		}
-		if got := httpclient.LogSafeError(err); got != err {
-			t.Errorf("LogSafeError(HTTP %d) = %v, want the error unchanged", code, got)
+		if got := httpclient.LogSafeError(err); got.Error() != err.Error() {
+			t.Errorf("LogSafeError(HTTP %d) = %v, want the status's own text", code, got)
+		} else if se, ok := errors.AsType[*httpclient.StatusError](got); !ok || se.Code != code {
+			t.Errorf("errors.As on LogSafeError(HTTP %d) = %v, %v, want a copy of the status", code, se, ok)
 		}
 		if got, want := err.Error(), fmt.Sprintf("HTTP %d", code); got != want {
 			t.Errorf("Error() = %q, want %q", got, want)

@@ -22,7 +22,7 @@ A context deadline spans every attempt and every backoff sleep, because `SleepCt
 
 ### One attempt under `Do`
 
-`WithAttemptTimeout(d)` runs each attempt under a context bounded by `d` and retries that bound's expiry, the per-try timeout model gRPC uses. A caller deadline nearer than `d` still wins, because a context keeps the earlier deadline. So `d` caps one attempt and never extends the total. The expiry counts as the attempt's own only while the caller's context is still live, so a caller out of budget stays final. The attempt context is canceled when your function returns, so read or drain the body inside the function.
+`WithAttemptTimeout(d)` runs each attempt under a context bounded by `d` and retries that bound's expiry, the per-try timeout model gRPC uses. A caller deadline nearer than `d` still wins, because a context keeps the earlier deadline. So `d` caps one attempt and never extends the total. The expiry counts as the attempt's own only while the caller's context is still live, so a caller out of budget stays final, and only when your function's error shows the deadline at its top: it is `context.DeadlineExceeded` itself, answers `Is(context.DeadlineExceeded)` by its own `Is` method, or is one `*url.Error` over such a value, as net/http returns it. A deadline found only deeper, under a `%w` wrapper or a `Transient` wrapper of yours, or in one branch of a join, is not marked: return the deadline itself, give your error type an `Is` method, or mark the bound with `AttemptTimeout`. The attempt context is canceled when your function returns, so read or drain the body inside the function.
 
 ### One attempt on the client or transport
 
