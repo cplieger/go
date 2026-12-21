@@ -2,21 +2,9 @@
 
 This guide is for the developer of an app that serves its HTTP API with httpwire and renders its clients with wiregen. It settles how that API layer is laid out. It covers where routes are declared, what a handler does and how error codes are declared. It also covers which writes need an idempotency key, how the HTTPS and HTTP ports treat a request, how host-only acts are served, which clients an app ships, how a second API is added and how the API is tested.
 
-It covers the mechanics only. Every security rule is a rule of the [security standard for apps built on access][std], cited here by its number, and this guide does not restate it. Rule numbers are those of access commit `446302f`. The binder's own contract is in [binder.md](binder.md), the wire's in [wire.md](wire.md) and the test helpers' in [testing.md](testing.md).
+It describes the current httpwire API, and its mechanics only. Every security rule is a rule of the [security standard for apps built on access][std], cited here by its number, and this guide does not restate it. Rule numbers are those of access commit `446302f`. The binder's own contract is in [binder.md](binder.md), the wire's in [wire.md](wire.md) and the test helpers' in [testing.md](testing.md).
 
 The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are to be read as described in [BCP 14][rfc8174] when they appear in capitals. Each rule gives the instruction, its reason, the published practice it rests on, and the API that implements it. A rule that names no API is one the app carries out in its own code.
-
-## Which tag carries what
-
-httpwire is in its v1.0.0 dev series, and several rules here depend on a tag that has not shipped yet. "This release" means the Keyed tag, the next after `httpwire/v1.0.0-dev.55`, which an app adopts with the wiregen release that pins it. This guide names each unshipped tag by what it ships, not by a version it does not yet have, and each name gives way to its version once that tag ships. The tags this guide names are these:
-
-- **v1.0.0-dev.17**, the server half: strict request reading, each row's security schemes, and the expected-account check (`Account-Expect`, `Account-Hint`, `account_mismatch`). From it, `New` refuses every `Keyed` row. v1.0.0-dev.18 pins httpserver back to its v2.0.0-dev.16, and v1.0.0-dev.19 pins sealed v1.0.0-dev.6, whose commit names key-file durability, so an app adopts dev.20, which keeps both pins, rather than dev.17. `go list -m github.com/cplieger/go/sealed` must report that version or a later dev release that carries it, such as v1.1.0-dev.1, which httpwire v1.0.0-dev.22 pins, since sealed v1.0.0 sorts above v1.0.0-dev.6 and lacks the fix.
-- **v1.0.0-dev.29**, the response-ownership tag: the guard and the hold as values, the catalog built in one call from each library's code set and the app's, with each retryable code's delay, no outage gate, no per-row `HTTPS` flag, each row's own person-action names, `outcome_unknown` on any write that may have run, the If-Match tag as the store's opaque string, enum and union types that state their members in Go, a bodiless 202 on a JSON row, and one binder-owned writer.
-- **The Keyed tag**, this release: `Keyed` rows start again, under the replay-record design 2.2 and 2.4 describe, and the code `action_unresolved` (4.7) joins the built-in catalog.
-- **The person-actions-and-resend tag**: a write's resend class, and the wrapping binding.
-- **The upgrade tag**, an additive tag after the person-actions-and-resend tag: upgrade rows (section 11).
-
-A rule that a later tag brings names that tag and names no API that is not yet on httpwire's default branch.
 
 ## 1. One table per contract
 
@@ -50,7 +38,7 @@ One declaration gives the router, the access checks, the document and the genera
 
 ### 1.2 Generate from the derived table, commit the document and let CI diff it
 
-wiregen MUST render the TypeScript client and the contract's OpenAPI document from the table as `httpwire.Derive` returns it. The product table's document is `docs/openapi.json`, with its human reference, `docs/api-reference.html` and `docs/api-reference.md`, rendered by wiregen from it, and each other table's document and reference, such as the admin socket's or a second API's, sit beside them in `docs/` under their own names. The TypeScript client goes in `web/src/api/`. The app MUST commit all of them, and its CI MUST regenerate them and fail on any difference. The app MUST pass each table's own committed document to its `httpwire.New` through `httpwire.WithSchema`, never another table's document. A row MUST NOT declare custom request headers through `Endpoint.Headers` while wiregen cannot generate them: this wiregen release refuses such a row.
+wiregen MUST render the TypeScript client and the contract's OpenAPI document from the table as `httpwire.Derive` returns it. The product table's document is `docs/openapi.json`, with its human reference, `docs/api-reference.html` and `docs/api-reference.md`, rendered by wiregen from it, and each other table's document and reference, such as the admin socket's or a second API's, sit beside them in `docs/` under their own names. The TypeScript client goes in `web/src/api/`. The app MUST commit all of them, and its CI MUST regenerate them and fail on any difference. The app MUST pass each table's own committed document to its `httpwire.New` through `httpwire.WithSchema`, never another table's document.
 
 The document is rendered from the same Go types the handlers use, so a diff is the only way the two can drift, and CI catches it before release. wiregen refuses a table that has not been through `Derive`, since only the derived table carries the catalog and each row's error union.
 
@@ -114,7 +102,7 @@ A `Keyed` row's kept answer MUST be a receipt or a kept refusal ([security stand
 A record keyed by the row and key alone would hand one caller's result to another caller, or one request's result to a different request. A kept answer holding object data could show a caller data their current rights no longer allow. A receipt shows that credential nothing beyond what it already received for that request.
 
 - Rests on: the [Idempotency-Key draft][idem], sections 2.3 (expiry), 2.4 (fingerprint), 2.6 (a concurrent duplicate is a conflict), 2.7 (a reused key with another payload answers 422) and 5 (a lookup key that combines the client's key with attributes of the client known only to the server).
-- API: every behaviour on this line is the Keyed tag's. httpwire keeps one record per row and key; the credential it binds is that id with the principal's kind, never a secret, and the record is keyed by a digest of the row and the key, and carries the digest of the kind and the credential, so an arrival under another credential meets the record and answers `idempotency_credential_changed` (409). The guard's admitted principal carries that credential, `SessionPrincipal` or `KeyPrincipal`'s first argument. access's [`account.Service.RotateAPIKey`][RotateAPIKey] gives a key a new secret and keeps its id. The fingerprint covers the row, the query, the declared headers, `If-Match` and the path values as sent, and the body bytes as received, so a resend sends the same bytes. A `Keyed` row is always a JSON row. A key reused with another fingerprint answers `idempotency_key_reused` (422). The row's guard, its class and scope check and the expected-account check run on every arrival, a replayed resend included, against the row's current `Access`. A duplicate whose first run is still in flight answers `idempotency_in_flight` (409) at once, with `Retry-After` and `retry_after_ms` carrying the run's remaining time, and never waits. httpwire caps keyed requests itself, per credential and in total, and answers `idempotency_store_full` (503) over the cap. `httpwire.Derive` refuses a row that is both [`ShownOnce`][Endpoint.ShownOnce] and `Keyed`. [`Endpoint.Window`][Endpoint.Window] and [`Table.Window`][Table.Window] set how long an answer is kept, and the document publishes each row's window. From the Keyed tag `httpwiretest.Contract` checks the receipt rule as the row author's duty.
+- API: httpwire keeps one record per row and key; the credential it binds is that id with the principal's kind, never a secret, and the record is keyed by a digest of the row and the key, and carries the digest of the kind and the credential, so an arrival under another credential meets the record and answers `idempotency_credential_changed` (409). The guard's admitted principal carries that credential, `SessionPrincipal` or `KeyPrincipal`'s first argument. access's [`account.Service.RotateAPIKey`][RotateAPIKey] gives a key a new secret and keeps its id. The fingerprint covers the row, the query, the declared headers, `If-Match` and the path values as sent, and the body bytes as received, so a resend sends the same bytes. A `Keyed` row is always a JSON row. A key reused with another fingerprint answers `idempotency_key_reused` (422). The row's guard, its class and scope check and the expected-account check run on every arrival, a replayed resend included, against the row's current `Access`. A duplicate whose first run is still in flight answers `idempotency_in_flight` (409) at once, with `Retry-After` and `retry_after_ms` carrying the run's remaining time, and never waits. httpwire caps keyed requests itself, per credential and in total, and answers `idempotency_store_full` (503) over the cap. `httpwire.Derive` refuses a row that is both [`ShownOnce`][Endpoint.ShownOnce] and `Keyed`. [`Endpoint.Window`][Endpoint.Window] and [`Table.Window`][Table.Window] set how long an answer is kept, and the document publishes each row's window. No httpwiretest helper checks the receipt rule, which stays the row author's duty.
 
 ## 3. Error codes
 
@@ -190,7 +178,7 @@ Each write row MUST state what a repeat of it can change after the first request
 A write that claims the next free task, for example, gets a different task on each repeat, so a stable path alone does not make it safe.
 
 - Rests on: [RFC 9110 section 9.2.2][rfc9110-idem], idempotent methods.
-- API: none in this release.
+- API: none.
 
 ### 4.2 Make a write safe to repeat by its shape first
 
@@ -217,7 +205,7 @@ A row MUST be `Keyed`, taking an `Idempotency-Key`, when a repeat would create a
 A server-assigned create whose duplicate the owner can see and remove, that expires unused, or that voids the one before it (a new token replacing the last) SHOULD NOT be keyed. After a lost answer on such a create, the client reads the outcome before it offers the create again. Every other write SHOULD NOT be keyed. A client-supplied id with `PUT` is preferred to a key wherever the client can name the new item.
 
 - Rests on: [Zalando rules 230][z230] and [231][z231], the [Idempotency-Key draft][idem], [AIP-155][aip155], and [Stripe's idempotent requests][stripe] for the server-assigned id case.
-- API: [`Endpoint.Keyed`][Endpoint.Keyed], [`httpwire.PolicyOf`][PolicyOf]. A keyed request with no key answers `idempotency_key_required` (400). Every keyed behaviour in 2.2, 2.4, 10.2 and 12 is the Keyed tag's; before it `New` refused every `Keyed` row.
+- API: [`Endpoint.Keyed`][Endpoint.Keyed], [`httpwire.PolicyOf`][PolicyOf]. A keyed request with no key answers `idempotency_key_required` (400).
 
 ### 4.4 Never resend a write automatically
 
@@ -242,7 +230,7 @@ Each of access's account rows has one of five resend classes: `replaces_secret`,
 
 A resend of a single-use answer or of a session rotation would hand out one-time material twice.
 
-- API: none in this release. From the person-actions-and-resend tag a row declares its resend class, and the document publishes it.
+- API: none. httpwire declares no resend class on a row, and the document publishes none.
 
 ### 4.7 Refuse a further press while an outside act is unresolved
 
@@ -456,18 +444,18 @@ On a table whose `ClientVersion` is set, a CLI or other client the app ships is 
 
 A form left open while another person signs in on that browser would otherwise send its edit under the new account.
 
-- API: httpwire's binder makes the account check from v1.0.0-dev.17: `Account-Expect`, `Account-Hint` and `account_mismatch` ([wire.md](wire.md)). [`Table.ClientVersion`][Table], [`httpwire.HeaderClientVersion`][HeaderClientVersion], [`httpwire.ClientFloor`][ClientFloor] and [`httpwire.WithClientFloor`][WithClientFloor]. On a table whose `ClientVersion` is set, a present `Client-Version` is always checked. `ClientFloor.Required` names the requests that must carry it, and a request it marks that omits the header answers `upgrade_required`. `ClientFloor.Message` is the install line every floor refusal carries, and `New` refuses an empty one.
+- API: httpwire's binder makes the account check by the rules of [Account-Expect and Account-Hint](concepts/accounts.md). [`Table.ClientVersion`][Table], [`httpwire.HeaderClientVersion`][HeaderClientVersion], [`httpwire.ClientFloor`][ClientFloor] and [`httpwire.WithClientFloor`][WithClientFloor]. On a table whose `ClientVersion` is set, a present `Client-Version` is always checked. `ClientFloor.Required` names the requests that must carry it, and a request it marks that omits the header answers `upgrade_required`. `ClientFloor.Message` is the install line every floor refusal carries, and `New` refuses an empty one.
 
 ## 11. A second API
 
 A second API MUST be a second `httpwire.Table` with its own `Prefix` and its own committed document (1.2), built with its own `httpwire.New` and sharing the app's one catalog (3.3 above). A port that serves both APIs mounts each at what it claims, its `Prefix` with the paths under it and its `/.well-known/` rows' paths, and builds its writers' responder with `httpwire.ListenerResponder(catalog, product, second)`. That responder answers each refusal under the `Wire-Version` of the API claiming the request's decoded path once cleaned, else as sent, and a refusal no API claims through `catalog` with no `Wire-Version`. It panics when it is built if two APIs' claims meet, naming the path and the fix: one `Prefix` at or under the other's, an empty `Prefix` beside another API (an empty `Prefix` serves its listener alone), or one `/.well-known/` path. Its wire types live in that contract's own package (section 9). Its version token's major number is the app's own. The token travels in the handshake or in a header the table reads, and MUST NOT be a segment of the URL path. A second table's `Prefix` names what it serves (`/host`, `/admin`), or is empty when its listener serves that API alone. It never holds a version segment such as `/v1`, for the reason 1.3 gives. A second API MAY be served by another role of the same binary, over a connection that role dialled.
 
-The upgrade to that connection is a row of the table, bound through httpwire's upgrade binding from the upgrade tag. httpwire admits the upgrade request through the client floor, the cross-origin check (which runs on the upgrade `GET` as on a write), the guard, `Account-Expect` and the key rate, and hands the handler the principal. The handler's WebSocket library owns the handshake, the `426` answer with the `Upgrade` header the answer requires, negotiation and the connection's end, shutdown included, since `http.Server.Shutdown` does not close upgraded connections. Until the upgrade tag the app serves no upgrade on a table.
+httpwire has no upgrade binding, so no table serves an upgrade.
 
 A path segment would put two versions of one resource at two URLs, which breaks every link and stored URL at each major change.
 
-- Rests on: [Zalando rules 113][z113] and [115][z115], no URL versioning. Google's [AIP-185][aip185] puts the major version in the path; this guide does not, because a second table's version travels in its handshake or header. [RFC 9110 section 15.5.22][rfc9110-426] for `426` and `Upgrade`. Go's [`Server.Shutdown`][ServerShutdown] and `RegisterOnShutdown` for upgraded connections.
-- API: [`httpwire.Table`][Table] `Prefix`, [`httpwire.New`][New], [`httpwire.WithSchema`][WithSchema]. The upgrade binding has no API on this release.
+- Rests on: [Zalando rules 113][z113] and [115][z115], no URL versioning. Google's [AIP-185][aip185] puts the major version in the path; this guide does not, because a second table's version travels in its handshake or header.
+- API: [`httpwire.Table`][Table] `Prefix`, [`httpwire.New`][New], [`httpwire.WithSchema`][WithSchema].
 
 ## 12. Held requests
 
@@ -485,7 +473,7 @@ Every feature or screen, and every CLI command of an app that ships a CLI, MUST 
 
 A table kept as data lets a test fail when a feature has no case, which a list in prose cannot do.
 
-- API: none for the check in this release. [`Table.Endpoints`][Table] holds the rows the check reads.
+- API: none for the check. [`Table.Endpoints`][Table] holds the rows the check reads.
 
 ### 13.2 Drive the built binary from outside, and assert each answer
 
@@ -500,7 +488,7 @@ The app's `TestMain` builds the binary and mints the credentials. An app with a 
 A test from outside meets the same router, checks and listener a client meets.
 
 - Rests on: the [OpenAPI Responses Object][oasResponses], which declares each status's answer, and the forms Go's `encoding/json` writes and reads ([`json.Unmarshal`][jsonUnmarshal]) for what strict decoding does not check.
-- API: none for the run against the built binary in this release. [`httpwiretest.Contract`][Contract] checks an in-process API's answers against its rows (13.3).
+- API: none for the run against the built binary. [`httpwiretest.Contract`][Contract] checks an in-process API's answers against its rows (13.3).
 
 ### 13.3 Run httpwire's checks on the app's table
 
@@ -516,7 +504,7 @@ An unkeyed write whose store commit is unknown answers `outcome_unknown` through
 
 - Every route is a row of its contract's table, the product table in `internal/wirespec`, and no `GET` row changes state (1.1).
 - Each row is named area, further segments, then verb, in lowercase snake case, a reserved verb has its shape, any other verb is a `GET` or `POST` custom method, and a custom method's path ends in its verb with `-` for `_` (1.1).
-- wiregen generates from `httpwire.Derive`'s table, the product document is `docs/openapi.json` with its reference pages and each other table's document and reference beside it under their own names, the TypeScript client is in `web/src/api/`, CI regenerates the client and each document and fails on a difference, each `New` gets its own table's document through `WithSchema`, and no row declares `Headers` (1.2).
+- wiregen generates from `httpwire.Derive`'s table, the product document is `docs/openapi.json` with its reference pages and each other table's document and reference beside it under their own names, the TypeScript client is in `web/src/api/`, CI regenerates the client and each document and fails on a difference, each `New` gets its own table's document through `WithSchema` (1.2).
 - The product table's prefix is `/api`, the version travels only in `Wire-Version`, a cacheable answer outside the tables that depends on it carries `Vary: Wire-Version`, the proxy passes the header through unchanged, `/healthz`, `/readyz` and `/metrics` stay outside the prefix on the ops listener, and remediation text names a path through the table's one `Prefix` constant, never as a literal (1.3).
 - No handler opens a transaction or calls an upstream, and every adapter error is translated before it leaves the owner (2.1).
 - A keyed write's replay record commits in the effect's transaction through `KeepAnswer` and is kept for the row's window across a restart, unless each row's own state refuses a resend after one, and the app passes its own store (2.2).
@@ -543,7 +531,7 @@ An unkeyed write whose store commit is unknown answers `outcome_unknown` through
 - The CLI is hand-written and decodes errors with `DecodeEnvelope` (10.1).
 - A Go client of keyed writes follows the nine steps of 10.2, sends `Wire-Version`, checks the HTTPS destination before attaching a credential, and retries at most once before any answer.
 - An editable browser view is bound to its account and sends `Account-Expect` on every write, a no-session client sends `Account-Expect: ""` on a credential-setting row and a key client sends none, on a table whose `ClientVersion` is set the CLI and other clients the app ships send their version in `Client-Version`, and an app with clients it does not ship never requires that header (10.3).
-- A second API is a second table with its own document, its `Prefix` names what it serves (`/host`, `/admin`) or is empty when its listener serves it alone, its version is never a path segment, a fixed `/v1` included, and an upgrade is a row whose handler owns its handshake, `426` and shutdown (11).
+- A second API is a second table with its own document, its `Prefix` names what it serves (`/host`, `/admin`) or is empty when its listener serves it alone, its version is never a path segment, a fixed `/v1` included, and no table serves an upgrade (11).
 - An app with `Held` rows caps them per credential and in total through `WithHold`, and an app with `Stream` rows caps open streams per credential and in total, in its guard (12).
 - The coverage table covers every feature, screen, CLI command and endpoint by table and row, with every allowed principal exercised (13.1).
 - The tests drive the built binary with each entry's principal and transport and assert each answer's status, media type, headers and body rule, and offline commands run with the app stopped (13.2).
@@ -562,7 +550,6 @@ An unkeyed write whose store commit is unknown answers `outcome_unknown` through
 [rfc9110-ra]: https://www.rfc-editor.org/rfc/rfc9110#section-10.2.3
 [rfc9110-409]: https://www.rfc-editor.org/rfc/rfc9110#section-15.5.10
 [rfc9110-412]: https://www.rfc-editor.org/rfc/rfc9110#section-15.5.13
-[rfc9110-426]: https://www.rfc-editor.org/rfc/rfc9110#section-15.5.22
 [rfc9110-vary]: https://www.rfc-editor.org/rfc/rfc9110#section-12.5.5
 [rfc9110-host]: https://www.rfc-editor.org/rfc/rfc9110#section-7.2
 [rfc7239]: https://www.rfc-editor.org/rfc/rfc7239#section-8.1
@@ -596,7 +583,6 @@ An unkeyed write whose store commit is unknown answers `outcome_unknown` through
 [ErrUseLastResponse]: https://pkg.go.dev/net/http#ErrUseLastResponse
 [Client]: https://pkg.go.dev/net/http#Client
 [Transport]: https://pkg.go.dev/net/http#Transport
-[ServerShutdown]: https://pkg.go.dev/net/http#Server.Shutdown
 [Table]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Table
 [Table.Window]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Table.Window
 [Endpoint]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Endpoint
