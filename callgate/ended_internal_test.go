@@ -328,3 +328,28 @@ func endedTestGate(t *testing.T) *Gate {
 	}
 	return g
 }
+
+// TestTeach_anEndedContextAppliesNothing: a lesson whose call's context ended
+// while it waited for the gate's lock applies nothing: no cooldown and no
+// credential wait.
+func TestTeach_anEndedContextAppliesNothing(t *testing.T) {
+	dests, _ := ParseDestinations([]string{"http://svc.test/"})
+	g, err := New(Config{Service: "svc", Destinations: dests, Classify: func(error) Answer { return Answer{Kind: OK} }, Disables: &noRecords{}})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	b := g.Bind(t.Context(), masked.NewSecret("key-a"))
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	for range coolThreshold {
+		if g.teach(ended, b, Answer{Kind: Transient}) {
+			t.Fatal("teach applied a Transient answer on an ended context")
+		}
+	}
+	if g.teach(ended, b, Answer{Kind: Refused}) {
+		t.Fatal("teach applied a Refused answer on an ended context")
+	}
+	if s := b.State(); s.Health != HealthOK {
+		t.Errorf("State after lessons on an ended context = %+v, want ok", s)
+	}
+}

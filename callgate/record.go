@@ -305,16 +305,19 @@ func (g *Gate) clearRecord(ctx context.Context, cfg *Config, credential masked.S
 // record included; a delete that completed is applied and answers nil.
 func (g *Gate) Forget(ctx context.Context, credential masked.Secret) error {
 	if credential.IsZero() {
-		return nil
+		return ctx.Err()
 	}
 	if err := g.lockRecords(ctx); err != nil {
 		return err
 	}
 	defer g.unlockRecords()
 	g.mu.Lock()
-	left, st := g.left(), liveRecords{g.cfg.Disables, g.cfg.Disables}
+	left, st, cerr := g.left(), liveRecords{g.cfg.Disables, g.cfg.Disables}, ctx.Err()
 	g.mu.Unlock()
-	if left != nil {
+	switch {
+	case cerr != nil:
+		return cerr
+	case left != nil:
 		return left
 	}
 	deleted, err := g.deleteNaming(ctx, st, credential)
@@ -358,13 +361,12 @@ func (g *Gate) deleteNaming(ctx context.Context, st liveRecords, credential mask
 	return deleteStored(ctx, st, g.storeName, credential)
 }
 
-// ForgetRecord deletes credential's stored disable records under the store
-// name of key's gate in a Set of service, Service "/" key, with no gate: for
-// a key the Set no longer holds, or one no Set of this process has added,
-// such as an account removed before a restart. hasher is the store's Hasher,
-// which matches each record's fingerprint to credential. service is in the
-// code grammar and key in the Set key grammar; a credential with no record
-// is a nil no-op, and a ctx that ends first answers its error as Forget's
+// ForgetRecord deletes credential's stored disable records under Service
+// "/" key, the store name of key's gate in a Set of service, with no gate:
+// for a key the Set no longer holds or no Set of this process added. hasher,
+// the store's Hasher, matches each record's fingerprint to credential.
+// service is in the code grammar and key in the Set key grammar; a
+// credential with no record is nil, and an ended ctx answers as Forget's
 // does. A key a Set holds is forgotten with Set.Forget, which also clears
 // what its live gate remembers.
 func ForgetRecord(ctx context.Context, store DisableStore, hasher Hasher, service, key string, credential masked.Secret) error {

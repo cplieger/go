@@ -2,6 +2,7 @@ package callgate
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/cplieger/go/masked"
@@ -37,30 +38,27 @@ func (g *Gate) Probe(ctx context.Context, credential masked.Secret, fn func(cont
 	took = time.Since(start)
 	if err == nil {
 		cleared, err = g.clearRecord(ctx, &cfg, credential)
-		switch {
+		switch cerr := ctx.Err(); {
 		case err == nil:
 			result = resultOK
-		case ctx.Err() != nil:
+		case cerr != nil && errors.Is(err, cerr):
 			result = resultCanceled
 		}
 		return cleared, err
 	}
 	tr := seen.trail()
-	re, refused := refusalIn(err)
-	var a Answer
-	if !refused && !tr.unsent(err) {
-		a = cfg.answer(err)
-	}
+	a, _ := cfg.lesson(err, &tr.last)
 	if a.Kind == Limited {
 		g.limit(a, &tr.last)
 	}
+	re, refused := refusalIn(err)
 	switch {
 	case ctx.Err() != nil:
 		result = resultCanceled
 		return false, ctx.Err()
 	case refused:
 		result = string(re.Code)
-	case tr.unsent(err):
+	case isStop(err):
 		result = resultCanceled
 	default:
 		result = kindResult(a.Kind)

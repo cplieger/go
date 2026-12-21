@@ -38,11 +38,10 @@ func (t *gateTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	a, err := g.admitRequest(r, &cfg, seen, rewritten)
 	if err != nil {
-		seen.stopIf(r.Context(), err)
 		if r.Body != nil {
 			_ = r.Body.Close()
 		}
-		return nil, err
+		return nil, stopOf(r.Context(), err)
 	}
 	resp, err := t.next.RoundTrip(r)
 	// A Classify that panics in answered leaves resp to no caller.

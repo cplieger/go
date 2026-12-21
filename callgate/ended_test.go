@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/callgate"
+	"github.com/cplieger/go/masked"
 )
 
 // endedContext is a context that has already ended.
@@ -333,38 +334,41 @@ func TestCall_aCallEndedInTheRecordCheckAnswersItsContext(t *testing.T) {
 func TestAct_anAttemptStoppedUnsentTeachesNothing(t *testing.T) {
 	for _, tc := range []struct {
 		name string
+		want error
 		end  func(context.Context) (context.Context, context.CancelFunc)
 	}{
-		{"canceled", func(ctx context.Context) (context.Context, context.CancelFunc) {
+		{"canceled", context.Canceled, func(ctx context.Context) (context.Context, context.CancelFunc) {
 			actx, cancel := context.WithCancel(ctx)
 			cancel()
 			return actx, cancel
 		}},
-		{"past_its_deadline", func(ctx context.Context) (context.Context, context.CancelFunc) {
+		{"past_its_deadline", context.DeadlineExceeded, func(ctx context.Context) (context.Context, context.CancelFunc) {
 			return context.WithDeadline(ctx, time.Now().Add(-time.Second))
 		}},
-		{"the_call_past_its_deadline", func(ctx context.Context) (context.Context, context.CancelFunc) {
+		{"the_call_past_its_deadline", context.DeadlineExceeded, func(ctx context.Context) (context.Context, context.CancelFunc) {
 			time.Sleep(2 * time.Minute)
 			return ctx, func() {}
 		}},
 	} {
 		inBubble(t, tc.name, func(t *testing.T) {
 			var heard atomic.Value
+			var classified atomic.Int32
 			g := newGate(t, newStore(), hookFed, func(c *callgate.Config) {
 				c.Observer.Call = func(_ string, _ callgate.Class, result string, _ time.Duration) { heard.Store(result) }
+				c.Classify = func(err error) callgate.Answer { classified.Add(1); return classify(err) }
 			})
 			b := g.Bind(t.Context(), secret("key-a"))
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
-			for range 3 {
+			for range 5 { // the gate cools after 5 Transient answers in its window
 				r := b.Act(ctx, callgate.Person, func(ctx context.Context) error {
 					actx, cancel := tc.end(ctx)
 					defer cancel()
 					_, err := g.Admit(actx, callgate.Attempt{Write: true, Known: true})
 					return err
 				})
-				if r.Outcome != callgate.OutcomeRefused || r.Answer != (callgate.Answer{}) || r.Err == nil {
-					t.Fatalf("Act whose only attempt the gate stopped unsent = %+v, want OutcomeRefused, a zero Answer and the context's error", r)
+				if r.Outcome != callgate.OutcomeRefused || r.Answer != (callgate.Answer{}) || !errors.Is(r.Err, tc.want) {
+					t.Fatalf("Act whose only attempt the gate stopped unsent = %+v, want OutcomeRefused, a zero Answer and %v", r, tc.want)
 				}
 				if got, _ := heard.Load().(string); got != "canceled" {
 					t.Errorf("Observer.Call heard the stopped attempt as %q, want canceled", got)
@@ -376,6 +380,9 @@ func TestAct_anAttemptStoppedUnsentTeachesNothing(t *testing.T) {
 			if s := g.State(); s.Health != callgate.HealthOK {
 				t.Errorf("State after attempts stopped unsent = %+v, want ok", s)
 			}
+			if n := classified.Load(); n != 0 {
+				t.Errorf("Classify read %d stopped attempts' errors, want none", n)
+			}
 		})
 	}
 }
@@ -384,8 +391,10 @@ func TestAct_anAttemptStoppedUnsentTeachesNothing(t *testing.T) {
 // the gate stopped unsent is heard as canceled, never classified.
 func TestProbe_anAttemptStoppedUnsentIsHeardCanceled(t *testing.T) {
 	var heard atomic.Value
+	var classified atomic.Int32
 	g := newGate(t, newStore(), hookFed, func(c *callgate.Config) {
 		c.Observer.Call = func(_ string, _ callgate.Class, result string, _ time.Duration) { heard.Store(result) }
+		c.Classify = func(err error) callgate.Answer { classified.Add(1); return classify(err) }
 	})
 	_, err := g.Probe(t.Context(), secret("key-a"), func(ctx context.Context) error {
 		actx, cancel := context.WithCancel(ctx)
@@ -398,6 +407,9 @@ func TestProbe_anAttemptStoppedUnsentIsHeardCanceled(t *testing.T) {
 	}
 	if got, _ := heard.Load().(string); got != "canceled" {
 		t.Errorf("Observer.Call heard the probe as %q, want canceled", got)
+	}
+	if n := classified.Load(); n != 0 {
+		t.Errorf("Classify read the stopped attempt's error %d times, want never", n)
 	}
 }
 
@@ -485,5 +497,68 @@ func TestCall_aCallEndedInBudgetAnswersItsContext(t *testing.T) {
 	var re *callgate.RefusedError
 	if !errors.Is(err, context.Canceled) || errors.As(err, &re) {
 		t.Errorf("Call ended in Budget = %v, want context.Canceled and no refusal", err)
+	}
+}
+
+// TestAct_aStopBesideAGrantedWriteIsUnknown: a call that returns a parallel
+// read's stop while its granted write has not answered yet may have run that
+// write: Act never answers OutcomeRefused for it.
+func TestAct_aStopBesideAGrantedWriteIsUnknown(t *testing.T) {
+	g := newGate(t, newStore(), hookFed)
+	r := g.Bind(t.Context(), secret("key-a")).Act(t.Context(), callgate.Person, func(ctx context.Context) error {
+		if _, err := g.Admit(ctx, callgate.Attempt{Write: true, Known: true}); err != nil {
+			return err
+		}
+		actx, cancel := context.WithCancel(ctx)
+		cancel()
+		_, err := g.Admit(actx, callgate.Attempt{Known: true})
+		return err
+	})
+	if r.Outcome != callgate.OutcomeUnknown || !errors.Is(r.Err, context.Canceled) {
+		t.Errorf("Act returning a read's stop beside a granted write = %+v, want OutcomeUnknown with context.Canceled", r)
+	}
+}
+
+// TestCall_aLimitJoinedWithAStopIsLearned: an error that joins the gate's
+// stop of one attempt with another attempt's limit is classified, so the
+// limit holds.
+func TestCall_aLimitJoinedWithAStopIsLearned(t *testing.T) {
+	g := newGate(t, newStore(), hookFed)
+	b := g.Bind(t.Context(), secret("key-a"))
+	_ = b.Call(t.Context(), callgate.Person, func(ctx context.Context) error {
+		actx, cancel := context.WithCancel(ctx)
+		cancel()
+		_, err := g.Admit(actx, callgate.Attempt{Known: true})
+		return errors.Join(err, limited(callgate.Answer{RetryAfter: time.Minute}))
+	})
+	if called, err := ran(t, b, callgate.Person); called || err == nil {
+		t.Errorf("a call after a joined limit: ran %v, err %v; want it held", called, err)
+	} else {
+		refusal(t, err, "upstream_held")
+	}
+}
+
+// TestForget_anEndedContextAnswersItsErrorAtEveryExit: Forget of the zero
+// credential, Set.Forget of a key the set does not hold and ForgetRecord's
+// scan that matches nothing answer an ended context's error, not nil or a
+// refusal.
+func TestForget_anEndedContextAnswersItsErrorAtEveryExit(t *testing.T) {
+	g := newGate(t, newStore())
+	if err := g.Forget(endedContext(t), masked.Secret{}); !errors.Is(err, context.Canceled) {
+		t.Errorf("Forget of the zero credential on an ended context = %v, want context.Canceled", err)
+	}
+	var s callgate.Set
+	if err := s.Forget(endedContext(t), "user:9", secret("key-a")); !errors.Is(err, context.Canceled) {
+		t.Errorf("Set.Forget of an unknown key on an ended context = %v, want context.Canceled", err)
+	}
+	rs := &endingRecords{store: newStore()}
+	other := callgate.Record{At: time.Now(), Fingerprint: "fp:key-b", Reason: callgate.DisableRefused}
+	if err := rs.store.PutDisable(t.Context(), service+"/user:1", other); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	rs.arm(cancel)
+	if err := callgate.ForgetRecord(ctx, rs, rs, service, "user:1", secret("key-a")); !errors.Is(err, context.Canceled) {
+		t.Errorf("ForgetRecord whose no-match scan ended = %v, want context.Canceled", err)
 	}
 }

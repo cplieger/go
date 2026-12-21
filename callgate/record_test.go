@@ -615,8 +615,9 @@ func (s *hookedRecords) Disables(ctx context.Context, gate string) ([]callgate.R
 }
 
 // TestCall_aRecordCheckKeepsTheCredentialsRefusalWait: a credential evicted
-// during a call, then recreated with a refusal wait, is refreshed by its next
-// record check, so one Bind during that check cannot drop the wait.
+// during a call, then recreated with a refusal wait, is refreshed again once
+// its record check holds the records lock, so the Binds made while it waited
+// for that lock and one Bind during the check cannot drop the wait.
 func TestCall_aRecordCheckKeepsTheCredentialsRefusalWait(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		rs := &hookedRecords{store: newStore()}
@@ -637,16 +638,41 @@ func TestCall_aRecordCheckKeepsTheCredentialsRefusalWait(t *testing.T) {
 		if err := <-done; err == nil {
 			t.Fatal("an unattributed refusal returned nil")
 		}
-		bind("key-c", "key-d", "key-e") // key-a, recreated with its wait, is the least recently used
-		hook := func() {
+		// Another Forget holds the records lock while key-a's call waits for
+		// it; the Binds made meanwhile leave key-a least recently used.
+		held, unhold := make(chan struct{}), make(chan struct{})
+		hold := func() {
+			close(held)
+			<-unhold
+		}
+		rs.hook.Store(&hold)
+		forgot := make(chan error, 1)
+		go func() { forgot <- g.Forget(t.Context(), secret("key-z")) }()
+		<-held
+		type call struct {
+			ran bool
+			err error
+		}
+		res := make(chan call, 1)
+		go func() {
+			called, err := ran(t, a, callgate.Person)
+			res <- call{called, err}
+		}()
+		synctest.Wait()
+		bind("key-c", "key-d", "key-e")
+		evict := func() {
 			go bind("key-f")
 			synctest.Wait()
 		}
-		rs.hook.Store(&hook)
-		called, err := ran(t, a, callgate.Person)
-		if called {
-			t.Error("a credential in its refusal wait was sent after one Bind during its record check")
+		rs.hook.Store(&evict)
+		close(unhold)
+		if err := <-forgot; err != nil {
+			t.Fatalf("Forget of an unknown key = %v", err)
 		}
-		refusal(t, err, "upstream_credential_wait")
+		got := <-res
+		if got.ran {
+			t.Error("a credential in its refusal wait was sent after Binds during its record check")
+		}
+		refusal(t, got.err, "upstream_credential_wait")
 	})
 }

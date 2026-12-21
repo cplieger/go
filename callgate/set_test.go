@@ -619,6 +619,8 @@ func TestRemove(t *testing.T) {
 			heard int
 		)
 		entered, release, nested := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+		var released sync.Once
+		t.Cleanup(func() { released.Do(func() { close(release) }) })
 		st := newStore()
 		_, b = add(t, &s, st, "user:1", []func(*callgate.Config){func(c *callgate.Config) {
 			c.Observer.Call = func(string, callgate.Class, string, time.Duration) {
@@ -650,7 +652,7 @@ func TestRemove(t *testing.T) {
 			t.Fatal("Remove returned while an observer call was running")
 		default:
 		}
-		close(release)
+		released.Do(func() { close(release) })
 		<-removed
 		<-nested
 		<-limiting
@@ -658,6 +660,50 @@ func TestRemove(t *testing.T) {
 		defer mu.Unlock()
 		if heard != 0 {
 			t.Errorf("Observer.Call heard %d calls made after Remove began, want none", heard)
+		}
+	})
+	inBubble(t, "observer_waiting_on_a_slot_while_removed", func(t *testing.T) {
+		// A Call observer whose own call waits for a slot while Remove waits
+		// for the observer: Remove wakes the waiter first, so both return.
+		var (
+			s    callgate.Set
+			b    *callgate.Binding
+			once sync.Once
+		)
+		entered, release, nested := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+		var released sync.Once
+		t.Cleanup(func() { released.Do(func() { close(release) }) })
+		st := newStore()
+		_, b = add(t, &s, st, "user:1", []func(*callgate.Config){func(c *callgate.Config) {
+			c.Observer.Call = func(string, callgate.Class, string, time.Duration) {
+				once.Do(func() {
+					close(entered)
+					<-release
+					nested <- b.Call(t.Context(), callgate.Person, returns(nil))
+				})
+			}
+		}})
+		first := make(chan error, 1)
+		go func() { first <- b.Call(t.Context(), callgate.Person, returns(nil)) }()
+		<-entered
+		hold := make(chan struct{})
+		running := []<-chan error{blocked(t, b, callgate.Person, hold, nil), blocked(t, b, callgate.Person, hold, nil)}
+		synctest.Wait()
+		removed := make(chan struct{})
+		go func() {
+			s.Remove("user:1")
+			close(removed)
+		}()
+		synctest.Wait()
+		released.Do(func() { close(release) })
+		if err := <-nested; !errors.Is(err, callgate.ErrRemoved) {
+			t.Errorf("the observer's call waiting for a slot answered %v, want ErrRemoved", err)
+		}
+		<-removed
+		<-first
+		close(hold)
+		for _, ch := range running {
+			<-ch
 		}
 	})
 	inBubble(t, "running_refusal_writes_no_record", func(t *testing.T) {

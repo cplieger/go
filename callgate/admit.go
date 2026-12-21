@@ -44,8 +44,7 @@ func (g *Gate) Admit(ctx context.Context, a Attempt) (*Admitted, error) {
 		seen.arrive(false)
 	}
 	admitted, err := g.admit(ctx, &cfg, seen, a, a.Write || !a.Known, "")
-	seen.stopIf(ctx, err)
-	return admitted, err
+	return admitted, stopOf(ctx, err)
 }
 
 // Headers reports the attempt's answer once its status and headers arrive,
@@ -169,6 +168,7 @@ func (g *Gate) admit(ctx context.Context, cfg *Config, seen *attempts, a Attempt
 	if err := g.grant(ctx, seen, a.Pool); err != nil {
 		return nil, err
 	}
+	seen.admitted()
 	classify := cfg.Classify
 	if seen != nil {
 		classify = seen.classify

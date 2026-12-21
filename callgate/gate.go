@@ -543,12 +543,10 @@ func (g *Gate) drain() {
 		pending, name, observe, budget := g.pending, g.name, g.cfg.Observer.State, g.cfg.Budget
 		g.pending = nil
 		g.mu.Unlock()
-		if observe != nil {
-			g.observe(func() {
-				for i := range pending {
-					observe(name, pending[i].withBudget(budgetOf(budget)))
-				}
-			})
+		for i := range pending {
+			if observe != nil {
+				g.observe(func() { observe(name, pending[i].withBudget(budgetOf(budget))) })
+			}
 		}
 		g.mu.Lock()
 	}
@@ -556,9 +554,9 @@ func (g *Gate) drain() {
 	g.mu.Unlock()
 }
 
-// observe runs fn, an observer call, unless the gate left its Set, counted
-// so that leave waits for it. No lock is held across fn, so an observer that
-// calls the gate never waits for a gate that is leaving.
+// observe runs fn, one observer call, unless the gate left its Set, counted
+// so that joinObservers waits for it. No gate lock is held across fn, so an
+// observer may call the gate.
 func (g *Gate) observe(fn func()) {
 	g.obsMu.Lock()
 	if g.silent {
