@@ -463,7 +463,7 @@ An app with `Held` rows, such as long polls, MUST pass `httpwire.WithHold` a hol
 
 Each held request and each open stream keeps a connection and a goroutine open, so one credential with no cap could take them all.
 
-- API: [`Endpoint.Held`][Endpoint.Held] and [`httpwire.WithHold`][WithHold]. The hold is a function of the request that returns a release function or a refusal and never writes; `WithHold` says which refusals reach the writer and when the release runs. It counts per credential from `PrincipalOf(r.Context()).Credential()`.
+- API: [`Endpoint.Held`][Endpoint.Held] and [`httpwire.WithHold`][WithHold]. The hold is a function of the request that returns a release function or a refusal and never writes; Step 5 of [the order on every row](binder.md#the-order-on-every-row) says which refusals reach the writer and when the release runs. It counts per credential from `PrincipalOf(r.Context()).Credential()`.
 
 ## 13. Testing
 
