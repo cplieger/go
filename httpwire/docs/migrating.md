@@ -7,7 +7,7 @@ This page lists, newest first, the steps each change to httpwire asks of you. To
 ### Wire
 
 1. The accounts, error envelope, idempotency keys, pages, streams, transport and wire version pages a document carries changed. No answer the server writes changed.
-2. Regenerate the document, the reference and the clients together: the document's text changed, so Wire-Version moves.
+2. Regenerate the document, the reference and the clients together with the new httpwire. The document's text changed, so its `Wire-Version` moves, and a write from an open client built from the old document answers `wire_mismatch` until that client reloads.
 
 ## A listener refusal written to a writer of its own inside an API's row is the listener's answer
 

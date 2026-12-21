@@ -143,7 +143,7 @@ type Success struct {
 type Event struct {
 	// Data is the JSON data type, held to an answer type's rules. httpwire
 	// writes no event, so the publisher keeps each event's data within the
-	// type's bounds and writes its sets sorted with repeats dropped.
+	// type's bounds and writes its sets sorted by wire text, repeats dropped.
 	Data reflect.Type
 	// Name is the SSE event name, in the code grammar.
 	Name string

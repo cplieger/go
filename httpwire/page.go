@@ -210,9 +210,11 @@ func Open(ctx context.Context, purpose, value string) ([]byte, error) {
 // WithSealer sets s, such as a sealed.KeyFile's Sealer, whose
 // Derive("httpwire/v1") seals list cursors and Seal's handles, so they
 // outlive a restart that loads the same key; s's WithLongestTTL needs no
-// entry for them. Without it, New derives from sealed.NewEphemeral. A
-// Sealer holding no key, such as a nil KeyFile's or one not yet created, is
-// taken too: docs/concepts/paging.md says what a List row then answers.
+// entry for them. Without it, New derives from sealed.NewEphemeral. The
+// derived sealer holds no previous key, so a cursor or handle sealed before
+// a key rotation no longer opens. A Sealer holding no key, such as a nil
+// KeyFile's or one not yet created, is taken too: docs/concepts/paging.md
+// says what a List row then answers.
 func WithSealer(s *sealed.Sealer) Option {
 	return func(o *options) { o.sealer, o.sealerSet = s, true }
 }
@@ -275,11 +277,11 @@ func (l *listCursor) seal(dir direction, pos []byte) (string, error) {
 // OpenCursor opens the cursor the request sent under bind (nil and empty are
 // one bind) and answers its position, a slice of its own (empty for a
 // zero-byte one), and direction: nil and false on the first page. A List
-// handler calls it once, before it answers, and returns the *Error it issues
-// as is: cursor_invalid for a cursor sealed under another bind or that does
-// not open, sealing_key_unavailable once the Sealer lost its key. A second
-// call, one on a row that is no List row and one after the handler returned
-// answer an error. docs/concepts/paging.md says what a List row answers.
+// handler calls it once, before it answers, in the page's read (docs/binder.md
+// "List handlers"), and returns the *Error it issues for a sent cursor as is:
+// cursor_invalid when it does not open under bind, sealing_key_unavailable
+// once the Sealer lost its key. A second call, one on a non-List row and one
+// after the handler returned answer an error.
 func (c Call[P, Q, B, H]) OpenCursor(bind []byte) (pos []byte, backward bool, err error) {
 	return c.list.open(bind)
 }

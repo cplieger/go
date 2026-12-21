@@ -1,6 +1,6 @@
 # httpwire
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/httpwire.svg)](https://pkg.go.dev/github.com/cplieger/go/httpwire) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=httpwire%2Fgo.mod)](https://github.com/cplieger/go/blob/main/httpwire/go.mod) [![npm](https://img.shields.io/npm/v/@cplieger/httpwire)](https://www.npmjs.com/package/@cplieger/httpwire) [![JSR](https://jsr.io/badges/@cplieger/httpwire)](https://jsr.io/@cplieger/httpwire)
+[![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/httpwire.svg)](https://pkg.go.dev/github.com/cplieger/go/httpwire) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=httpwire%2Fgo.mod)](https://github.com/cplieger/go/blob/dev/httpwire/go.mod) [![npm](https://img.shields.io/npm/v/@cplieger/httpwire)](https://www.npmjs.com/package/@cplieger/httpwire) [![JSR](https://jsr.io/badges/@cplieger/httpwire)](https://jsr.io/@cplieger/httpwire)
 
 httpwire declares your Go app's JSON API once, as a table of rows, and binds typed handlers to it, with a matching TypeScript package that decodes the same wire in the browser.
 
