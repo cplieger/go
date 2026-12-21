@@ -375,23 +375,33 @@ func TestProbe_theObserverHearsAFailedCleanupAsAnError(t *testing.T) {
 // cleanup that fails in the store while the probe's context ends answers the
 // store's error and is heard as error.
 func TestProbe_aStoreFailureAsTheProbeEndsIsHeardAsAnError(t *testing.T) {
-	st := newStore()
-	rs := &hookedRecords{store: st}
-	var heard atomic.Value
-	g := newGate(t, st, func(c *callgate.Config) {
-		c.Disables = rs
-		c.Observer.Call = func(_ string, _ callgate.Class, result string, _ time.Duration) { heard.Store(result) }
-	})
 	errDown := errors.New("store down")
-	st.fault(&st.readErr, errDown)
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	hook := func() { cancel() }
-	rs.hook.Store(&hook)
-	if _, err := g.Probe(ctx, secret("key-a"), returns(nil)); !errors.Is(err, errDown) {
-		t.Fatalf("Probe whose cleanup read failed as it ended = %v, want the store's error", err)
-	}
-	if got, _ := heard.Load().(string); got != "error" {
-		t.Errorf("Observer.Call heard the failed cleanup as %q, want error", got)
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{"store_error", errDown},
+		{"store_error_joined_with_the_cancel", errors.Join(errDown, context.Canceled)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newStore()
+			rs := &hookedRecords{store: st}
+			var heard atomic.Value
+			g := newGate(t, st, func(c *callgate.Config) {
+				c.Disables = rs
+				c.Observer.Call = func(_ string, _ callgate.Class, result string, _ time.Duration) { heard.Store(result) }
+			})
+			st.fault(&st.readErr, tc.err)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			hook := func() { cancel() }
+			rs.hook.Store(&hook)
+			if _, err := g.Probe(ctx, secret("key-a"), returns(nil)); !errors.Is(err, errDown) {
+				t.Fatalf("Probe whose cleanup read failed as it ended = %v, want the store's error", err)
+			}
+			if got, _ := heard.Load().(string); got != "error" {
+				t.Errorf("Observer.Call heard the failed cleanup as %q, want error", got)
+			}
+		})
 	}
 }

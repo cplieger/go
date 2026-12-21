@@ -127,10 +127,10 @@ func (s *Set) Get(key string) (*Gate, bool) {
 // spacing or a trial answers a gate_removed refusal wrapping ErrRemoved, as
 // does every later call and attempt; its group's hold stays on the rest of
 // the group. Its disable records stay, so the key added again still refuses
-// them until ForgetRecord. Calls already running finish, and a refusal they
-// meet writes no record. Once Remove returns, the gate's Observer is never
-// called again; Remove waits for an observer call in progress, so an
-// Observer must not call it.
+// them; ForgetRecord deletes them while no gate holds the key. Calls already
+// running finish, and a refusal they meet writes no record. Once Remove
+// returns, the gate's Observer is never called again; Remove waits for an
+// observer call in progress, so an Observer must not call it.
 func (s *Set) Remove(key string) {
 	s.mu.Lock()
 	g := s.gates[key]

@@ -156,8 +156,7 @@ func (b *Binding) Call(ctx context.Context, c Class, fn func(context.Context) er
 	return err
 }
 
-// callEnd is how one call ended: its Observer result, fn's time, the answer
-// learned from fn's error, whether fn ran and what the gate saw of it.
+// callEnd is how one call ended.
 type callEnd struct {
 	result string
 	answer Answer
@@ -341,7 +340,7 @@ func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error, la
 	}
 	switch {
 	case ctx.Err() != nil:
-		return canceledEnd(ctx)
+		return canceledEnd(ctx, a)
 	case !learns:
 		return refusalResult(err), Answer{}, err
 	}
@@ -349,12 +348,12 @@ func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error, la
 	case Deferred:
 		until := reserveEnd(cfg, a.Pool)
 		if ctx.Err() != nil {
-			return canceledEnd(ctx)
+			return canceledEnd(ctx, a)
 		}
 		return "deferred", a, &RefusedError{Code: CodeReserve, Service: cfg.Service, Until: until, Err: cause(err)}
 	case Refused, Transient:
 		if !g.teach(ctx, b, a) {
-			return canceledEnd(ctx)
+			return canceledEnd(ctx, a)
 		}
 	case OK, Limited:
 		// OK changes no state, and g.limit above learned Limited.
@@ -362,11 +361,11 @@ func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error, la
 	return kindResult(a.Kind), a, err
 }
 
-// canceledEnd is the end of a call whose ctx ended before its lesson
+// canceledEnd is the end of a call whose ctx ended before a, its lesson,
 // applied: ctx's error, with a Transient answer since what it sent may have
-// run.
-func canceledEnd(ctx context.Context) (string, Answer, error) {
-	return resultCanceled, Answer{Kind: Transient, Cause: httpclient.CauseOf(ctx.Err())}, ctx.Err()
+// run, unsure when a was.
+func canceledEnd(ctx context.Context, a Answer) (string, Answer, error) {
+	return resultCanceled, Answer{Kind: Transient, Cause: httpclient.CauseOf(ctx.Err()), Unsure: a.Unsure}, ctx.Err()
 }
 
 // teach applies a, a Refused or Transient answer, for a live b, then writes
@@ -394,8 +393,8 @@ func (g *Gate) teach(ctx context.Context, b *Binding, a Answer) bool {
 }
 
 // lesson is the answer a call learns from fn's error, false for nothing. A
-// refusal from the gate teaches nothing itself, and the attempt sent before it,
-// which fn never saw, is learned from what it met; no answer may have run.
+// refusal from the gate teaches nothing itself: the call learns what the
+// latest recorded attempt met, and one with no answer may have run.
 func (c *Config) lesson(err error, last *sent) (Answer, bool) {
 	if _, ok := refusalIn(err); !ok {
 		return c.answer(err), true

@@ -250,3 +250,31 @@ func TestProbe_aLimitBeforeARefusedAttemptIsLearned(t *testing.T) {
 		})
 	}
 }
+
+// TestProbe_aLimitAnchorsToHeadersRecordedWhileItIsClassified: a probe's
+// limit meets the 429 headers another attempt recorded while Classify read
+// fn's error, so the hold counts from those headers, not Classify's return.
+func TestProbe_aLimitAnchorsToHeadersRecordedWhileItIsClassified(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var pending atomic.Pointer[callgate.Admitted]
+		g := newGate(t, newStore(), hookFed, func(c *callgate.Config) {
+			c.Classify = func(err error) callgate.Answer {
+				if adm := pending.Swap(nil); adm != nil {
+					adm.Headers(http.StatusTooManyRequests, retryAfter60())
+					time.Sleep(10 * time.Second)
+				}
+				return classify(err)
+			}
+		})
+		core := callgate.Attempt{Pool: "core", Known: true}
+		start := time.Now()
+		_, _ = g.Probe(t.Context(), secret("key-a"), func(ctx context.Context) error {
+			admitted(t, ctx, g, callgate.Attempt{Pool: "search", Known: true}).Done(true, http.StatusOK)
+			pending.Store(admitted(t, ctx, g, core))
+			return limited(callgate.Answer{Pool: "core", RetryAfter: time.Minute})
+		})
+		if re := refusedAdmit(t, t.Context(), g, core, "upstream_held"); !re.Until.Equal(start.Add(time.Minute)) {
+			t.Errorf("Until = %v, want a minute from the headers, %v", re.Until, start.Add(time.Minute))
+		}
+	})
+}

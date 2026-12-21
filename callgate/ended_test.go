@@ -437,4 +437,27 @@ func TestForget_anEndedContextAnswersItsErrorAtEveryExit(t *testing.T) {
 	if err := callgate.ForgetRecord(ctx, rs, rs, service, "user:1", secret("key-a")); !errors.Is(err, context.Canceled) {
 		t.Errorf("ForgetRecord whose no-match scan ended = %v, want context.Canceled", err)
 	}
+	if err := callgate.ForgetRecord(endedContext(t), rs, rs, "Bad Service", "user:1", secret("key-a")); !errors.Is(err, context.Canceled) {
+		t.Errorf("ForgetRecord of a bad service on an ended context = %v, want context.Canceled", err)
+	}
+}
+
+// TestAct_anUnsureAnswerHoldsWhenTheContextEnds: a write met a refusing
+// status, a read followed, and fn's error reads unsure; the deadline passes
+// before the lesson applies, and Act still answers OutcomeUnknown.
+func TestAct_anUnsureAnswerHoldsWhenTheContextEnds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := newGate(t, newStore(), hookFed)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		r := g.Bind(t.Context(), secret("key-a")).Act(ctx, callgate.Person, func(ctx context.Context) error {
+			admitted(t, ctx, g, callgate.Attempt{Write: true, Known: true}).Done(true, http.StatusBadRequest)
+			admitted(t, ctx, g, callgate.Attempt{Known: true}).Done(true, http.StatusOK)
+			time.Sleep(2 * time.Minute)
+			return answer(callgate.Answer{Kind: callgate.Refused, Unsure: true})
+		})
+		if r.Outcome != callgate.OutcomeUnknown || !r.Answer.Unsure || !errors.Is(r.Err, context.DeadlineExceeded) {
+			t.Errorf("Act whose unsure error came after its deadline = %+v, want OutcomeUnknown, an unsure Answer and context.DeadlineExceeded", r)
+		}
+	})
 }

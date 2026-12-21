@@ -45,12 +45,16 @@ func (g *Gate) Probe(ctx context.Context, credential masked.Secret, fn func(cont
 		}
 		return cleared, err
 	}
+	re, refused := refusalIn(err)
 	tr := seen.trail()
 	a, _ := cfg.lesson(err, &tr.last)
 	if a.Kind == Limited {
+		if !refused {
+			// Headers recorded while Classify ran anchor its limit.
+			tr = seen.trail()
+		}
 		g.limit(a, &tr.last)
 	}
-	re, refused := refusalIn(err)
 	switch {
 	case ctx.Err() != nil:
 		result = resultCanceled

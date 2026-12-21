@@ -370,6 +370,9 @@ func (g *Gate) deleteNaming(ctx context.Context, st liveRecords, credential mask
 // does. A key a Set holds is forgotten with Set.Forget, which also clears
 // what its live gate remembers.
 func ForgetRecord(ctx context.Context, store DisableStore, hasher Hasher, service, key string, credential masked.Secret) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if !isCode(service) {
 		return fmt.Errorf("callgate: ForgetRecord service %q is not one or more lowercase letters, digits and underscores", service)
 	}
