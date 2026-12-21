@@ -112,6 +112,9 @@ func createdPrivateDir(f *os.File, fi os.FileInfo, name string, c *cfg) (Private
 		if cerr := f.Chown(c.owner.UID, c.owner.GID); cerr != nil {
 			return PrivateDirResult{}, cerr
 		}
+		if chownedHook != nil {
+			chownedHook()
+		}
 	}
 	now, err := f.Stat()
 	if err != nil {

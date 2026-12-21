@@ -20,7 +20,6 @@ const (
 	xattrNFS4XDR         = "system.nfs4_acl_xdr" // OpenZFS on Linux
 )
 
-// aclWant is the access a question asks about, in each dialect's own bits.
 type aclWant struct {
 	nfs4 uint32
 	// inherit is 0 to ask about the object itself, else the NFSv4 inheritance
@@ -450,8 +449,9 @@ func listReach(read xattrRead, stat *syscall.Stat_t, owner int, dir bool) (aclRe
 			r.own, r.decoded = reachClasses(ps, owner), true
 		}
 	}
-	// An NFSv4 list holds the inheritable entries itself, so one that failed
-	// has nothing more to show; a POSIX.1e default list is read on its own.
+	// An NFSv4 list that fails to decode ends the read: its inheritable
+	// entries are in it. A failed read or an undecodable dialect leaves no
+	// dialect, so the POSIX.1e default list is still read on its own.
 	if !dir || err != nil && dialect != nil && dialect.inherits {
 		return r, err
 	}

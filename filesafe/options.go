@@ -165,16 +165,14 @@ func WithDataMode(mode os.FileMode) WriteOption {
 	})
 }
 
-// WithMkdirMode creates missing parent directories at mode before writing;
-// without it a missing parent is an error. The mode is enforced on each
-// created directory (a pre-existing one is never chmod'ed), or the write
-// fails with ErrModeNotStored. It governs directories only; the file's mode
-// is WithMode's. Result.Durable is false if a created directory's parent
-// fsync failed. A zero mode returns ErrInvalidArgument before creating
-// anything, on every platform; WithMkdirAll(false) is the way to create no
-// directories. On Windows a write or probe given a nonzero mode returns
-// ErrModeUnsupported before creating anything; use WithMkdirAll there. It
-// and WithMkdirAll replace each other; the last call wins.
+// WithMkdirMode creates missing parent directories at mode, proved on each
+// created one (a found one is never chmod'ed) or ErrModeNotStored; without it
+// a missing parent is an error. An entry that appears in a created one before
+// or after its mode is set is ErrRaced, the directory left for a retry. The
+// file's mode is WithMode's; Result.Durable is false if a created directory's
+// parent fsync failed. A zero mode is ErrInvalidArgument, and on Windows any
+// other mode ErrModeUnsupported (use WithMkdirAll), before anything is made.
+// It and WithMkdirAll replace each other; the last call wins.
 func WithMkdirMode(mode os.FileMode) WriteOption {
 	return writeOption(func(c *cfg) { c.mkdirMode, c.mkdirModeSet, c.mkdirAll = mode, true, false })
 }

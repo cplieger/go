@@ -102,10 +102,10 @@ func octalMode(m os.FileMode) string {
 // owner-only (0700, inherited access-control entries dropped where the
 // filesystem allows), through its parent opened once; proves it is a
 // directory the effective uid owns, fsyncs the parent and reports its reach
-// as CheckDataDir does, logging one path-free warning when it is not nil. A
-// found directory is judged, not changed, unless WithRepairOwnedDir narrows
-// it. Refusals: CheckDataDir's, ErrInvalidArgument for WithOwner,
-// fs.ErrPermission for an unreadable parent, and ErrParentNotSynced (retry).
+// as CheckDataDir does. A found one is judged, not changed, unless
+// WithRepairOwnedDir narrows it. Refusals: CheckDataDir's, ErrRaced for a
+// created one an entry appeared in (left for a retry), ErrInvalidArgument for
+// WithOwner, fs.ErrPermission for an unreadable parent, ErrParentNotSynced.
 func EnsurePrivateDir(dir string, opts ...PrivateDirOption) (PrivateDirResult, error) {
 	c := buildPrivateDirCfg(opts)
 	clean, err := validateAbsClean(dir)
@@ -198,11 +198,11 @@ func CheckDataDir(dir string) (*Reach, error) {
 // EnsureDataDir creates the one absolute directory level dir at 0700 if
 // absent, through its parent opened once; proves it is a directory the
 // effective uid owns, fsyncs the parent and reports its reach as CheckDataDir
-// does. It keeps the access-control entries a created directory inherits and
-// never changes one it found; a created one whose 0700 was not stored reports
-// ReachUnproven. Refusals: CheckDataDir's, fs.ErrPermission for an unreadable
-// parent before any create, and ErrParentNotSynced (retry). On Windows a valid
-// dir returns ErrModeUnsupported.
+// does. A created one keeps its inherited access-control entries, unproven if
+// its 0700 was not stored; a found one is never changed. Refusals:
+// CheckDataDir's, ErrRaced for a created one an entry appeared in (left for a
+// retry), fs.ErrPermission for an unreadable parent before any create and
+// ErrParentNotSynced (retry). On Windows a valid dir is ErrModeUnsupported.
 func EnsureDataDir(dir string) (*Reach, error) {
 	clean, err := validateAbsClean(dir)
 	if err != nil {

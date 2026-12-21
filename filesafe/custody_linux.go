@@ -9,14 +9,14 @@ import (
 	"syscall"
 )
 
-// CheckCustody refuses unless dir (from the working directory when relative)
+// CheckCustody refuses unless dir (a relative one from the working directory)
 // and every directory the kernel passes through to reach it, symlink targets
 // included and ".." taken from the directory reached, belong to root, the
 // effective uid or t.UIDs and no other principal can modify them by mode or
-// list. A sticky ancestor is exempt unless its list lets another principal
-// take it; a symlink in one others can write must be trusted-owned. leafIsRoot
-// judges dir with no exemption, its inheritable entries too. Every refusal
-// wraps ErrNoCustody, as a *CustodyError but for an empty dir (ErrEmptyPath).
+// list. A sticky ancestor is exempt unless its list lets a stranger take it
+// or rewrite that list; a symlink in one strangers can write needs a trusted
+// owner. leafIsRoot judges dir unexempted, its inheritable write and control
+// grants too. Refusals wrap ErrNoCustody: *CustodyError, ErrEmptyPath for "".
 func (t Trust) CheckCustody(dir string, leafIsRoot bool) error {
 	if dir == "" {
 		return errEmptyCustody
@@ -29,11 +29,14 @@ func (t Trust) CheckCustody(dir string, leafIsRoot bool) error {
 		dir = wd + "/" + dir // not Join: Join cleans ".." lexically
 	}
 	w := &walk{trust: t, euid: os.Geteuid(), at: "/"}
+	pending := components(dir)
+	if len(pending) == 0 {
+		return checkComponent(w.at, w.euid, leafIsRoot, t)
+	}
 	if err := checkComponent(w.at, w.euid, false, t); err != nil {
 		return err
 	}
 	w.shared = sharedSticky(w.at, w.euid, t)
-	pending := components(dir)
 	for len(pending) > 0 {
 		next, err := w.step(pending[0], leafIsRoot && len(pending) == 1)
 		if err != nil {
@@ -42,6 +45,9 @@ func (t Trust) CheckCustody(dir string, leafIsRoot bool) error {
 		pending = append(next, pending[1:]...)
 	}
 	if leafIsRoot && !w.rootJudged {
+		// The path ended by "..", or by a link to "." or "/", on a directory
+		// already judged as an ancestor, whose sticky exemption may have
+		// answered first: it is judged as the root now.
 		return checkComponent(w.at, w.euid, true, t)
 	}
 	return nil
@@ -107,7 +113,9 @@ func (w *walk) step(name string, last bool) ([]string, error) {
 	w.rootJudged = false
 	if name == ".." {
 		w.at = filepath.Dir(w.at)
-		w.shared = sharedSticky(w.at, w.euid, w.trust)
+		if !last {
+			w.shared = sharedSticky(w.at, w.euid, w.trust)
+		}
 		return nil, nil
 	}
 	next := filepath.Join(w.at, name) // one name, no "..": nothing to clean
