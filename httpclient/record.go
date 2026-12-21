@@ -223,7 +223,7 @@ func (s *store[T]) add(t T) int {
 // place is one occurrence of a value in a kept read, in preorder: its As
 // answers' places, then its children's.
 type place struct {
-	alias  error // the value an As answer gave for this place: for tPCE, the one ProxyConnectErrorOf returns
+	alias  error // the value an As answer gave for this place, which ProxyConnectErrorOf's lookup reads for tPCE
 	kids   []int // its children's places; noPlace for a nil slot
 	hands  []handAt
 	f      facts
@@ -662,8 +662,9 @@ func (c *capture) socksWords(s *sample) string {
 	return ""
 }
 
-// readKids reads the slots of an Unwrap() []error, a nil one charged; once
-// the budget runs out, one cut takes the rest.
+// readKids reads the slots of an Unwrap() []error, a nil one charged; the
+// first slot the budget cannot pay for cuts the rest, and a place no read
+// charges is read past it.
 func (c *capture) readKids(at int, kids []error, b *below) {
 	for _, k := range kids {
 		switch {

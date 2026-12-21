@@ -444,6 +444,25 @@ func TestATypedProxyAnswerKeepsItsCauseAndItsRecordedReason(t *testing.T) {
 	if !IsTransient(r) {
 		t.Error("IsTransient of a reduced alias after the handed-out value was cleared: false, want the recorded proxy_unavailable's true")
 	}
+	flipped := func() error {
+		p := &ProxyConnectError{reason: ProxyUnavailable}
+		return branches{p, flipAs{p}}
+	}
+	if raw, reduced := IsTransient(flipped()), IsTransient(LogSafeError(flipped())); !raw || !reduced {
+		t.Errorf("an alias that changes the pointer its read already froze: IsTransient raw %v, reduced %v; want the frozen proxy_unavailable's true", raw, reduced)
+	}
+}
+
+// flipAs changes its proxy failure's reason, then hands it out to As.
+type flipAs struct{ p *ProxyConnectError }
+
+func (flipAs) Error() string { return canaryText }
+func (a flipAs) As(target any) bool {
+	t, ok := target.(**ProxyConnectError)
+	if ok {
+		a.p.reason, *t = ProxyRefused, a.p
+	}
+	return ok
 }
 
 func TestAJoinReadsADoorsMarkPastItsPaidSlots(t *testing.T) {
@@ -461,8 +480,9 @@ func TestAJoinReadsADoorsMarkPastItsPaidSlots(t *testing.T) {
 		// root, opOnly and its 126-slot answer fill the read; the last branch is a cut.
 		big := &net.OpError{Op: "read", Net: "tcp", Err: errors.Join(neutral(scanBudget - 4)...)}
 		cut := LogSafeError(branches{&opOnly{big}, errors.New(canaryText)}).(interface{ Unwrap() []error }).Unwrap()[1]
-		if join := errors.Join(slices.Concat(neutral(scanBudget-1), []error{cut, marked})...); !IsAttemptTimeout(join) {
-			t.Error("a join that reaches an earlier cut and then the door's mark past its paid slots: IsAttemptTimeout false, want true")
+		join := errors.Join(slices.Concat(neutral(scanBudget-1), []error{cut, marked})...)
+		if raw, reduced := IsAttemptTimeout(join), IsAttemptTimeout(LogSafeError(join)); !raw || !reduced {
+			t.Errorf("a join that reaches an earlier cut and then the door's mark past its paid slots: IsAttemptTimeout raw %v, reduced %v; want true", raw, reduced)
 		}
 	})
 }
