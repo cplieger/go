@@ -144,38 +144,13 @@ type attemptTimeoutOption time.Duration
 
 func (o attemptTimeoutOption) applyDo(c *loopConfig) { c.attemptTimeout = time.Duration(o) }
 
-// WithAttemptTimeout bounds EACH attempt by d and makes that bound's expiry
-// RETRYABLE: the per-attempt (per-try) timeout, as distinct from the caller's
-// total budget. It is the piece that joins a per-attempt deadline to the retry
-// loop; without it a deadline inside fn is classified terminal (see
-// [AttemptTimeout] for why an error alone cannot say otherwise). A
-// non-positive d means no per-attempt bound, which is the option's absence.
-//
-// fn receives a context derived from the caller's with d applied. Context
-// keeps the EARLIER deadline, so a caller deadline nearer than d still governs
-// and the total budget is never extended — d caps one attempt, never the call.
-//
-// The expiry is marked as the attempt's ONLY when the caller's own context is
-// still live, so retrying a caller that is out of budget stays impossible: an
-// expired or canceled caller context is never marked, [Do] returns ctx.Err()
-// before it classifies anything, and every retry reads the context after its
-// wait first. Which bound expired is read from the two contexts, because a
-// [context.DeadlineExceeded] value is identical either way. The error must show
-// the deadline at its top: fn's error is context.DeadlineExceeded itself,
-// answers it by its own Is method, or is one *url.Error over such a value. A
-// deadline only deeper, under a wrapper of yours, or in one branch of a join,
-// is not marked: return the deadline itself, give your error type an Is
-// method, or mark a bound you own with [AttemptTimeout].
-//
-// The attempt context is canceled as soon as fn returns, so fn must not return
-// a value that still depends on it — read, decode, or drain a response body
-// inside fn (the same rule a caller-derived per-attempt context already
-// imposes).
-//
-// It is a DoOption: [GetBytes] owns its own request and has no callback to
-// bound. Bound that door by running it as one attempt inside Do —
-// GetBytes(ctx, ...) with WithMaxAttempts(1) inside a Do callback carrying this
-// option — the same composition that avoids multiplying two attempt budgets.
+// WithAttemptTimeout runs each attempt under the caller's context with a
+// deadline d away: a nearer caller deadline still governs, and d never extends
+// the call. The bound's expiry is marked for Do's retry policy only while the
+// caller's context is live and fn's error shows the deadline at its top. A d
+// of zero or less sets no bound. fn must not return a value that depends on its
+// context, which is canceled once fn has returned. docs/timeouts.md has the
+// rules, and how to bound GetBytes.
 func WithAttemptTimeout(d time.Duration) DoOption { return attemptTimeoutOption(d) }
 
 // rateLimitOption implements DoOption for WithRateLimitRetry and
@@ -235,8 +210,8 @@ func WithMaxBodyBytes(n int64) GetOption { return maxBodyBytesOption(n) }
 
 // normalize applies defaults and clamps. maxAttempts < 1 means one attempt
 // (options can express absence, unlike TransportConfig fields). A non-positive
-// rate-limit maxWait takes RetryAfterCap: a zero ceiling would zero every wait
-// and the loop would hot-spin with no cancellation check.
+// rate-limit maxWait takes RetryAfterCap, so a 429 with no Retry-After is never
+// retried at once.
 func (c *loopConfig) normalize() {
 	if c.maxAttempts < 1 {
 		c.maxAttempts = 1
@@ -325,9 +300,8 @@ func (s schedule) run(ctx context.Context, attempt func(n int) (done bool, wait 
 			return false, ErrMaxElapsed
 		}
 		settle(wait)
-		// SleepCtx does not read ctx for a zero wait, so the retry reads it here.
-		if SleepCtx(ctx, wait) != nil || ctx.Err() != nil {
-			return false, ctx.Err()
+		if err := SleepCtx(ctx, wait); err != nil {
+			return false, err
 		}
 		backoff = SafeDouble(backoff)
 	}
