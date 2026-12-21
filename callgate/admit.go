@@ -32,8 +32,8 @@ type Admitted struct {
 var errNoAnswer = errors.New("callgate: the attempt met no answer")
 
 // Admit admits one attempt a client library's hook is about to send, for a
-// client the gate's Wrap cannot carry. It refuses with a *RefusedError, and
-// the attempt must then not be sent: on a left gate or a released binding,
+// client the gate's Wrap cannot carry. It answers ctx's error once ctx has
+// ended, and refuses with a *RefusedError; the attempt must then not be sent: on a left gate or a released binding,
 // inside Act one of unknown write fact, one on a held pool or, for a
 // Background call, past its pool's time cap, and a write the WriteCap
 // refuses, by Attempt's fact, never WriteCap.Mutates. A counted write is
@@ -152,6 +152,10 @@ func (g *Gate) attemptsOf(ctx context.Context) *attempts {
 // attempt runs under, counts whether the write cap counts it and method its
 // method for the log, "" for none.
 func (g *Gate) admit(ctx context.Context, cfg *Config, seen *attempts, a Attempt, counts bool, method string) (*Admitted, error) {
+	// Before the write cap's commit, so an ended attempt counts no write.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err := g.leftRefusal(cfg.Service, seen.released()); err != nil {
 		return nil, err
 	}
@@ -178,11 +182,16 @@ func (g *Gate) admit(ctx context.Context, cfg *Config, seen *attempts, a Attempt
 
 // grant is an attempt's last check, after the write cap's commit: it waits
 // out the header classifications already running, then refuses the attempt
-// on a hold any of them set. A send granted is not recalled, so a limit read
-// after the grant reaches only later attempts.
+// on a hold any of them set, or on ctx's end, read after every wait. A send
+// granted is not recalled, so a limit read after the grant reaches only later
+// attempts.
 func (g *Gate) grant(ctx context.Context, pool string) error {
 	for {
 		g.mu.Lock()
+		if err := ctx.Err(); err != nil {
+			g.mu.Unlock()
+			return err
+		}
 		if g.classifying == 0 {
 			until, held := g.heldFor(pool, time.Now())
 			var err error
@@ -197,7 +206,6 @@ func (g *Gate) grant(ctx context.Context, pool string) error {
 		select {
 		case <-wait:
 		case <-ctx.Done():
-			return ctx.Err()
 		}
 	}
 }

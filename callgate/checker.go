@@ -50,7 +50,8 @@ func NewChecker[K comparable, R any](check func(ctx context.Context, key K) (R, 
 // Check joins a running check of key or starts one, and answers its result.
 // The check runs on ctx's values with no cancel or deadline of the starter's,
 // and it ends only when every caller waiting on it has left, a later call
-// then starting afresh. A caller whose ctx ends first gets ctx's error. A
+// then starting afresh. A caller whose ctx ends first gets ctx's error, and
+// one whose ctx has already ended starts no check. A
 // panic in the check re-panics in every caller still waiting, and with none
 // left it is logged.
 func (c *Checker[K, R]) Check(ctx context.Context, key K) (R, error) {

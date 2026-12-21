@@ -32,13 +32,14 @@ var recheck = func() chan struct{} { c := make(chan struct{}); close(c); return 
 // lockRecords takes the records lock, which serializes every store call:
 // g.mu is never held across one, and is taken after this lock, never before.
 func (g *Gate) lockRecords(ctx context.Context) error {
-	// A select with both cases ready picks at random, so an ended ctx would
-	// sometimes still reach the store.
-	if err := ctx.Err(); err != nil {
-		return err
-	}
 	select {
 	case g.records <- struct{}{}:
+		// A select with both cases ready picks at random, so an ended ctx
+		// gives the lock back rather than reach the store.
+		if err := ctx.Err(); err != nil {
+			g.unlockRecords()
+			return err
+		}
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()

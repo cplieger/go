@@ -76,7 +76,8 @@ func New[K comparable, V any](orphan func(ctx context.Context, key K, p *PanicEr
 // on ctx's values with no cancel or deadline of the starter's, and its
 // context ends at Close or when every caller waiting on it has left, a
 // later call then starting afresh. A caller whose ctx ends first gets ctx's
-// error while the others keep waiting. Nothing is kept once the run ends. A
+// error while the others keep waiting, and one whose ctx has already ended
+// joins and starts nothing. Nothing is kept once the run ends. A
 // panic in fn re-panics in every caller still waiting, with a *PanicError,
 // and a Goexit answers ErrExited. After Close it answers ErrClosed.
 func (g *Group[K, V]) Do(ctx context.Context, key K, fn func(context.Context) (V, error)) (V, error) {
@@ -102,6 +103,9 @@ func (g *Group[K, V]) join(ctx context.Context, key K, fn func(context.Context) 
 	defer g.mu.Unlock()
 	if g.closed {
 		return nil, ErrClosed
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	r, ok := g.runs[key]
 	if !ok {

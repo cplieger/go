@@ -7,7 +7,7 @@ This page describes `Cache`, which keeps fetched values for a fixed time, shares
 `Cache` and `Checker` share one rule for concurrent callers of a key:
 
 - Callers of one key share one run, which runs on the first caller's context values without its cancellation or deadline.
-- A caller whose context ends first gets its context's error while the others keep waiting.
+- A caller whose context ends first gets its context's error while the others keep waiting. A caller whose context has already ended joins and starts no run.
 - The run's context ends when every caller waiting on it has left, and a later call starts afresh.
 - A panic in the run reaches every caller still waiting, which re-panics with an error carrying the panic value and its stack. The stack names each frame's function and its file's base name and line, never a build path or the frame's argument words. A panic no caller was left to see is logged at ERROR on the owner's logger with the panic value's type and that stack, never the value.
 - A run that exits through `runtime.Goexit` answers every waiter an error.

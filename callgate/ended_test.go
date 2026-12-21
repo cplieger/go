@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/cplieger/go/callgate"
 )
@@ -46,6 +47,27 @@ func TestAttempt_anEndedContextIsAdmittedNowhere(t *testing.T) {
 		adm, err := g.Admit(endedContext(t), read)
 		if adm != nil || !errors.Is(err, context.Canceled) {
 			t.Errorf("Admit on an ended context = (%v, %v), want (nil, context.Canceled)", adm, err)
+		}
+	})
+	t.Run("write_cap", func(t *testing.T) {
+		ws := &writeStore{}
+		_, rt, u := capped(t, ws, callgate.WriteWindow{Limit: 2, Window: time.Hour})
+		req, err := http.NewRequestWithContext(endedContext(t), http.MethodPost, "http://upstream.test/x", http.NoBody)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := rt.RoundTrip(req)
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("RoundTrip of a write on an ended context = %v, want context.Canceled", err)
+		}
+		if n := len(ws.writes()); n != 0 {
+			t.Errorf("writes counted for an ended attempt = %d, want 0", n)
+		}
+		if n := len(u.sends()); n != 0 {
+			t.Errorf("upstream sends = %d, want 0", n)
 		}
 	})
 	t.Run("wrap", func(t *testing.T) {

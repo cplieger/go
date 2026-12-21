@@ -72,12 +72,5 @@ func (g *Gate) oweAfterGroup(h groupHold) {
 // waitTrial waits for another call's trial to end; the gate leaving its Set
 // ends the wait too.
 func (g *Gate) waitTrial(ctx context.Context, wait <-chan struct{}) error {
-	select {
-	case <-wait:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-g.stop:
-		return errLeft
-	}
+	return waitFor(ctx, wait, g.stop)
 }

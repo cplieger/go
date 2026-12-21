@@ -29,6 +29,8 @@ Two gates can share a credential. Each keeps its own state and its own disable r
 7. After a hold with no stated end, the first call runs alone as a trial and the rest wait for its answer (below).
 8. Two slots per service hold the calls in flight. The oldest `Person` waiter goes first, then `Background` calls. `Background` calls start one at a time, `WithPriority` ones first, each in arrival order. The next `Background` start is `Spacing` after the last real start, under the `Spacing` current at that start. A `Background` call reserves nothing while it waits: its start is the moment its `fn` runs, after its slot and any trial wait, so two calls queued behind busy slots start `Spacing` apart, and one that waited past its paced time spaces the next from when it really started. A call that leaves the queue before it starts (refused, or its caller gone) lets the next one start, and an `Act` whose caller left before the send gives its start back.
 
+A call or attempt whose context has ended is admitted nowhere: `Call`, `Act`, `Wrap` and `Admit` answer the context's error and send nothing, also when the context ends during a wait for a trial, a start, a slot or a header classification.
+
 Every refusal is a `*RefusedError` naming its `Code` and, where the cause ends, its `Until`. The refused call or attempt sent nothing; an attempt `Wrap` or `Admit` refuses may follow one the call already sent, so `Act`'s `Result.Outcome` tells whether a write ran.
 
 ## Learning

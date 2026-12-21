@@ -26,6 +26,9 @@ type slots struct {
 var errLeft = errors.New("callgate: the gate left its set")
 
 func (s *slots) acquire(ctx context.Context, first bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	if s.free > 0 && len(s.first) == 0 && (first || len(s.rest) == 0) {
 		s.free--
@@ -39,14 +42,9 @@ func (s *slots) acquire(ctx context.Context, first bool) error {
 	}
 	*queue = append(*queue, ready)
 	s.mu.Unlock()
-	var err error
-	select {
-	case <-ready:
+	err := waitFor(ctx, ready, s.stop)
+	if err == nil {
 		return nil
-	case <-ctx.Done():
-		err = ctx.Err()
-	case <-s.stop:
-		err = errLeft
 	}
 	s.mu.Lock()
 	i := slices.Index(*queue, ready)
@@ -59,6 +57,26 @@ func (s *slots) acquire(ctx context.Context, first bool) error {
 		s.release()
 	}
 	return err
+}
+
+// waitFor waits for ready, ctx's end or stop. A select with several cases
+// ready picks one at random, so the answer is read after it: an ended ctx
+// wins over ready, and so does stop, as errLeft.
+func waitFor(ctx context.Context, ready, stop <-chan struct{}) error {
+	select {
+	case <-ready:
+	case <-ctx.Done():
+	case <-stop:
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case <-stop:
+		return errLeft
+	default:
+		return nil
+	}
 }
 
 func (s *slots) release() {

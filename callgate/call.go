@@ -143,7 +143,8 @@ func classOf(ctx context.Context) Class {
 }
 
 // Call admits a call of class c, runs fn and learns from its error. A
-// refusal, with fn never run, is a *RefusedError. When ctx ended and fn
+// refusal, with fn never run, is a *RefusedError, and a ctx that ended
+// before fn ran answers its own error. When ctx ended and fn
 // failed, Call returns ctx's error and learns only a limit. A Deferred
 // answer is an upstream_reserve *RefusedError wrapping fn's error; any other
 // error is fn's own. After a hold with no stated end the first call is a
@@ -248,12 +249,11 @@ func (b *Binding) admit(ctx context.Context, c Class, take bool, paced *starter)
 		case err != nil:
 			return Config{}, false, err
 		}
-		if paced != nil {
-			// A start taken for a caller already gone would space the next
-			// call from a send that never happens.
-			if err := ctx.Err(); err != nil {
-				return Config{}, false, err
-			}
+		// Read after every wait: a call for a caller already gone runs nothing,
+		// and a start taken for it would space the next call from a send that
+		// never happens.
+		if err := ctx.Err(); err != nil {
+			return Config{}, false, err
 		}
 		cfg, wait, run, err := b.admitOnce(c, take, paced)
 		if err != nil || wait == nil {
