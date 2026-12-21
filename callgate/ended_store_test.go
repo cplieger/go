@@ -1,0 +1,218 @@
+package callgate_test
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/cplieger/go/callgate"
+	"github.com/cplieger/go/masked"
+)
+
+// endingWrites ends the attempt's context inside its first store call of
+// kind on, which still succeeds as a store that ignores its context does,
+// and counts the store calls started after that.
+type endingWrites struct {
+	*writeStore
+	cancel context.CancelFunc
+	on     string
+	ended  atomic.Bool
+	after  atomic.Int32
+}
+
+func (s *endingWrites) step(kind string) {
+	switch {
+	case s.ended.Load():
+		s.after.Add(1)
+	case kind == s.on:
+		s.cancel()
+		s.ended.Store(true)
+	}
+}
+
+func (s *endingWrites) CountSince(ctx context.Context, since time.Time) (int, time.Time, error) {
+	s.step("count")
+	return s.writeStore.CountSince(ctx, since)
+}
+
+func (s *endingWrites) AddWrite(ctx context.Context, at time.Time) error {
+	s.step("add")
+	return s.writeStore.AddWrite(ctx, at)
+}
+
+func (s *endingWrites) PruneBefore(ctx context.Context, before time.Time) error {
+	s.step("prune")
+	return s.writeStore.PruneBefore(ctx, before)
+}
+
+func TestWriteCap_noStoreCallStartsOnceTheAttemptEnded(t *testing.T) {
+	for _, on := range []string{"prune", "count"} {
+		t.Run(on, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			ws := &endingWrites{writeStore: &writeStore{}, cancel: cancel, on: on}
+			// One write in a window of one, so the count searches on for Until.
+			if err := ws.writeStore.AddWrite(t.Context(), time.Now().Add(-time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+			g := newGate(t, newStore(), hookFed, func(c *callgate.Config) {
+				c.WriteCap = &callgate.WriteCap{Store: ws, Windows: []callgate.WriteWindow{{Limit: 1, Window: time.Hour}}}
+			})
+			_, err := g.Admit(ctx, knownWrite)
+			var re *callgate.RefusedError
+			if !errors.Is(err, context.Canceled) || errors.As(err, &re) {
+				t.Errorf("Admit ended in the write cap's %s = %v, want context.Canceled and no refusal", on, err)
+			}
+			if n := ws.after.Load(); n != 0 {
+				t.Errorf("store calls started after the attempt ended = %d, want 0", n)
+			}
+		})
+	}
+}
+
+// endingRecords is a record store whose Hash returns only once its context
+// ends, still answering a fingerprint, and whose Verify ends the context
+// armed in cancel; it counts the store calls started after either.
+type endingRecords struct {
+	*store
+	cancel  atomic.Pointer[context.CancelFunc]
+	ended   atomic.Bool
+	after   atomic.Int32
+	reads   atomic.Int32
+	deletes atomic.Int32
+}
+
+func (s *endingRecords) started() {
+	if s.ended.Load() {
+		s.after.Add(1)
+	}
+}
+
+func (s *endingRecords) Hash(ctx context.Context, c masked.Secret) (string, error) {
+	s.started()
+	<-ctx.Done()
+	s.ended.Store(true)
+	return s.store.Hash(context.WithoutCancel(ctx), c)
+}
+
+func (s *endingRecords) Verify(ctx context.Context, fp string, c masked.Secret) (bool, error) {
+	s.started()
+	match, err := s.store.Verify(ctx, fp, c)
+	if cancel := s.cancel.Swap(nil); cancel != nil {
+		(*cancel)()
+		s.ended.Store(true)
+	}
+	return match, err
+}
+
+func (s *endingRecords) Disables(ctx context.Context, gate string) ([]callgate.Record, error) {
+	s.started()
+	s.reads.Add(1)
+	return s.store.Disables(ctx, gate)
+}
+
+func (s *endingRecords) PutDisable(ctx context.Context, gate string, r callgate.Record) error {
+	s.started()
+	return s.store.PutDisable(ctx, gate, r)
+}
+
+func (s *endingRecords) DeleteDisable(ctx context.Context, gate, fingerprint string) error {
+	s.started()
+	s.deletes.Add(1)
+	return s.store.DeleteDisable(ctx, gate, fingerprint)
+}
+
+// arm makes the next Verify end ctx's cancel.
+func (s *endingRecords) arm(cancel context.CancelFunc) { s.cancel.Store(&cancel) }
+
+func TestDisableSave_noStoreCallStartsOnceItsTimeoutEnded(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rs := &endingRecords{store: newStore()}
+		b := newGate(t, rs.store, func(c *callgate.Config) { c.Disables = rs }).Bind(t.Context(), secret("key-a"))
+		if err := b.Call(t.Context(), callgate.Person, returns(attributedRefused())); err == nil {
+			t.Fatal("an attributed refusal returned nil")
+		}
+		if n := rs.after.Load(); n != 0 {
+			t.Errorf("store calls started after the save's timeout ended = %d, want 0", n)
+		}
+		if s := b.State(); s.Code != callgate.StateCredentialDisabled || !strings.Contains(s.Reason, "(not stored)") {
+			t.Errorf("State after a save that timed out = %+v, want credential_disabled, not stored", s)
+		}
+	})
+}
+
+func TestForget_deletesNothingOnceItsContextEnded(t *testing.T) {
+	rs := &endingRecords{store: newStore()}
+	rec := callgate.Record{At: time.Now(), Fingerprint: "fp:key-a", Reason: callgate.DisableRefused}
+	if err := rs.store.PutDisable(t.Context(), service, rec); err != nil {
+		t.Fatal(err)
+	}
+	g := newGate(t, rs.store, func(c *callgate.Config) { c.Disables = rs })
+	ctx, cancel := context.WithCancel(t.Context())
+	rs.arm(cancel)
+	if err := g.Forget(ctx, secret("key-a")); !errors.Is(err, context.Canceled) {
+		t.Errorf("Forget ended in its last Verify = %v, want context.Canceled", err)
+	}
+	if n := rs.deletes.Load(); n != 0 {
+		t.Errorf("records deleted after Forget's context ended = %d, want 0", n)
+	}
+}
+
+func TestRecordCheck_anEndedCheckLeavesTheCredentialUnchecked(t *testing.T) {
+	rs := &endingRecords{store: newStore()}
+	other := callgate.Record{At: time.Now(), Fingerprint: "fp:key-b", Reason: callgate.DisableRefused}
+	if err := rs.store.PutDisable(t.Context(), service, other); err != nil {
+		t.Fatal(err)
+	}
+	g := newGate(t, rs.store, func(c *callgate.Config) { c.Disables = rs })
+	ctx, cancel := context.WithCancel(t.Context())
+	rs.arm(cancel)
+	b := g.Bind(ctx, secret("key-a"))
+	if err := b.Call(t.Context(), callgate.Person, returns(nil)); err != nil {
+		t.Fatalf("Call after Bind's ended check = %v, want nil", err)
+	}
+	if n := rs.reads.Load(); n != 2 {
+		t.Errorf("record reads = %d, want 2 (Bind's check ended, so the call checks again)", n)
+	}
+}
+
+// cancelOnLog ends cancel at the first record logged while armed.
+type cancelOnLog struct {
+	cancel context.CancelFunc
+	armed  *atomic.Bool
+}
+
+func (h cancelOnLog) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h cancelOnLog) Handle(context.Context, slog.Record) error {
+	if h.armed.CompareAndSwap(true, false) {
+		h.cancel()
+	}
+	return nil
+}
+
+func (h cancelOnLog) WithAttrs([]slog.Attr) slog.Handler { return h }
+
+func (h cancelOnLog) WithGroup(string) slog.Handler { return h }
+
+func TestCall_aCallEndedAsItsRecordCheckFailsAnswersItsContext(t *testing.T) {
+	st := newStore()
+	st.fault(&st.readErr, errors.New("store down"))
+	ctx, cancel := context.WithCancel(t.Context())
+	armed := &atomic.Bool{}
+	b := newGate(t, st, func(c *callgate.Config) { c.Logger = slog.New(cancelOnLog{cancel: cancel, armed: armed}) }).Bind(t.Context(), secret("key-a"))
+	armed.Store(true)
+	called := false
+	err := b.Call(ctx, callgate.Person, func(context.Context) error { called = true; return nil })
+	var re *callgate.RefusedError
+	if !errors.Is(err, context.Canceled) || errors.As(err, &re) {
+		t.Errorf("Call ended as its record check's failure was logged = %v, want context.Canceled and no refusal", err)
+	}
+	if called {
+		t.Error("fn ran for a call whose context ended in its record check")
+	}
+}
