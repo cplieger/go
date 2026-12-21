@@ -144,13 +144,12 @@ type attemptTimeoutOption time.Duration
 
 func (o attemptTimeoutOption) applyDo(c *loopConfig) { c.attemptTimeout = time.Duration(o) }
 
-// WithAttemptTimeout bounds each attempt by d and retries that bound's expiry:
-// fn gets the caller's context with d applied, so a nearer caller deadline
-// still governs and d never extends the call. The expiry is the attempt's only
-// while the caller's context is live and fn's error shows the deadline at its
-// top, and each retry starts only after a check that finds that context live.
-// A d of zero or less sets no bound. fn must not return a value that depends
-// on its context, which is canceled when fn returns. docs/timeouts.md has the
+// WithAttemptTimeout runs each attempt under the caller's context with a
+// deadline d away: a nearer caller deadline still governs, and d never extends
+// the call. The bound's expiry is marked for Do's retry policy only while the
+// caller's context is live and fn's error shows the deadline at its top. A d
+// of zero or less sets no bound. fn must not return a value that depends on its
+// context, which is canceled once fn has returned. docs/timeouts.md has the
 // rules, and how to bound GetBytes.
 func WithAttemptTimeout(d time.Duration) DoOption { return attemptTimeoutOption(d) }
 
@@ -211,8 +210,8 @@ func WithMaxBodyBytes(n int64) GetOption { return maxBodyBytesOption(n) }
 
 // normalize applies defaults and clamps. maxAttempts < 1 means one attempt
 // (options can express absence, unlike TransportConfig fields). A non-positive
-// rate-limit maxWait takes RetryAfterCap: a zero ceiling would zero every wait
-// and the loop would hot-spin with no cancellation check.
+// rate-limit maxWait takes RetryAfterCap, so a 429 with no Retry-After is never
+// retried at once.
 func (c *loopConfig) normalize() {
 	if c.maxAttempts < 1 {
 		c.maxAttempts = 1

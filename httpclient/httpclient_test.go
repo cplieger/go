@@ -772,18 +772,23 @@ func TestJitteredBackoff_zero_and_negative_passthrough(t *testing.T) {
 	}
 }
 
-// A wait of zero or less is not slept, yet an ended context is reported, so a
-// caller that sleeps a computed time.Until starts no more work after its end.
 func TestSleepCtx_AZeroOrNegativeWaitReportsAnEndedContext(t *testing.T) {
 	t.Parallel()
 	if err := SleepCtx(t.Context(), 0); err != nil {
 		t.Errorf("SleepCtx(live ctx, 0) = %v, want nil", err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
-	for _, d := range []time.Duration{0, -time.Second} {
-		if err := SleepCtx(ctx, d); !errors.Is(err, context.Canceled) {
-			t.Errorf("SleepCtx(ended ctx, %v) = %v, want context.Canceled", d, err)
+	expired, cancelExpired := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancelExpired()
+	for _, ended := range []struct {
+		ctx  context.Context
+		want error
+	}{{canceled, context.Canceled}, {expired, context.DeadlineExceeded}} {
+		for _, d := range []time.Duration{0, -time.Second} {
+			if err := SleepCtx(ended.ctx, d); !errors.Is(err, ended.want) {
+				t.Errorf("SleepCtx(ended ctx, %v) = %v, want %v", d, err, ended.want)
+			}
 		}
 	}
 }
@@ -940,25 +945,20 @@ func TestDoRateLimitOnly_positive_retry_after_caps_below_max_wait(t *testing.T) 
 	}
 }
 
-// TestDoRateLimitOnly_non_positive_max_wait_clamps_to_cap pins the maxWait<=0
-// fallback to RetryAfterCap: the inter-attempt wait must stay positive (here
-// the clamped 60s against an expiring context), so the loop parks in SleepCtx
-// until the context expires and surfaces its error, rather than running every
-// attempt at once and returning the rate-limit error.
 func TestDoRateLimitOnly_non_positive_max_wait_clamps_to_cap(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Millisecond)
-	defer cancel()
-	calls := 0
-	err := doRateLimited(ctx, 3, 0, func(_ context.Context) error {
-		calls++
-		return &StatusError{Code: http.StatusTooManyRequests}
-	})
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("Do(rate-limit-only, maxWait=0) = %v, want context.DeadlineExceeded (clamped wait parked in SleepCtx)", err)
-	}
-	if calls != 1 {
-		t.Errorf("fn calls = %d, want 1 (no hot-spin through attempts)", calls)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, maxWait := range []time.Duration{0, -time.Second} {
+		var waits []time.Duration
+		calls := 0
+		_, err := Do(ctx, func(context.Context) (struct{}, error) {
+			calls++
+			return struct{}{}, &StatusError{Code: http.StatusTooManyRequests}
+		}, WithRateLimitOnly(maxWait), WithMaxAttempts(3), WithObserver(Observer{Attempt: func(a Attempt) { waits = append(waits, a.Wait) }}))
+		if !errors.Is(err, context.Canceled) || calls != 1 || len(waits) != 1 || waits[0] != RetryAfterCap {
+			t.Errorf("Do(rate-limit-only, maxWait=%v) = %v after %d calls, waits %v; want context.Canceled after 1 call and a wait of RetryAfterCap", maxWait, err, calls, waits)
+		}
 	}
 }
 
