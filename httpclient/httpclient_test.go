@@ -814,6 +814,65 @@ func TestSleepCtx_cancelled_context_no_goroutine_leak(t *testing.T) {
 	}
 }
 
+// select picks at random between ready cases, and a nanosecond timer may
+// already be due when SleepCtx waits on it, so the answer must come from ctx.
+func TestSleepCtx_AnEndedContextWinsOverAFiredTimer(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for i := range 64 {
+		if err := SleepCtx(ctx, time.Nanosecond); !errors.Is(err, context.Canceled) {
+			t.Fatalf("call %d: SleepCtx(ended ctx, 1ns) = %v, want context.Canceled", i+1, err)
+		}
+	}
+}
+
+// A nanosecond base delay jitters to a zero wait, which SleepCtx answers
+// without reading ctx, so each door must read it before the next send.
+func TestRetryDoors_AnEndedContextStopsBeforeTheNextSend(t *testing.T) {
+	t.Parallel()
+	unavailable := func(send func()) http.RoundTripper {
+		return roundTripperFunc(func(*http.Request) (*http.Response, error) {
+			send()
+			return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: http.Header{}, Body: http.NoBody}, nil
+		})
+	}
+	for name, door := range map[string]func(ctx context.Context, send func(), obs Observer) error{
+		"GetBytes": func(ctx context.Context, send func(), obs Observer) error {
+			_, err := GetBytes(ctx, &http.Client{Transport: unavailable(send)}, "http://example.invalid/", WithMaxAttempts(2), WithBaseDelay(time.Nanosecond), WithObserver(obs))
+			return err
+		},
+		"Do": func(ctx context.Context, send func(), obs Observer) error {
+			_, err := Do(ctx, func(context.Context) (struct{}, error) {
+				send()
+				return struct{}{}, NewStatusError(http.StatusServiceUnavailable, 0)
+			}, WithMaxAttempts(2), WithBaseDelay(time.Nanosecond), WithObserver(obs))
+			return err
+		},
+		"the retry round tripper": func(ctx context.Context, send func(), obs Observer) error {
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://example.invalid/", http.NoBody)
+			if err != nil {
+				return err
+			}
+			resp, err := NewRetryRoundTripper(unavailable(send), TransportConfig{MaxAttempts: 2, BaseDelay: time.Nanosecond, Observer: obs}).RoundTrip(req)
+			if resp != nil {
+				_ = resp.Body.Close()
+			}
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			sends := 0
+			err := door(ctx, func() { sends++ }, Observer{Attempt: func(Attempt) { cancel() }})
+			if sends != 1 || !errors.Is(err, context.Canceled) {
+				t.Errorf("%d sends, error %v; want 1 send and context.Canceled", sends, err)
+			}
+		})
+	}
+}
+
 // --- Do rate-limit-only mode: attempt clamp and Retry-After vs maxWait boundary ---
 
 func TestDoRateLimitOnly_zero_attempts_clamps_to_one(t *testing.T) {
@@ -853,13 +912,14 @@ func TestDoRateLimitOnly_zero_retry_after_uses_max_wait(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	// RetryAfter==0 must NOT override the (large) max wait, so SleepCtx waits an
-	// hour against the cancelled context and returns its error.
-	err := doRateLimited(ctx, 2, time.Hour, func(_ context.Context) error {
-		return NewStatusError(http.StatusTooManyRequests, 0)
-	})
-	if !errors.Is(err, context.Canceled) {
-		t.Errorf("Do(rate-limit-only, RetryAfter=0) = %v, want context.Canceled (max wait honored)", err)
+	// RetryAfter==0 must NOT override the (large) max wait: the wait is an hour,
+	// and the cancelled context returns its error at once.
+	var waits []time.Duration
+	_, err := Do(ctx, func(context.Context) (struct{}, error) {
+		return struct{}{}, NewStatusError(http.StatusTooManyRequests, 0)
+	}, WithRateLimitOnly(time.Hour), WithMaxAttempts(2), WithObserver(Observer{Attempt: func(a Attempt) { waits = append(waits, a.Wait) }}))
+	if !errors.Is(err, context.Canceled) || len(waits) != 1 || waits[0] != time.Hour {
+		t.Errorf("Do(rate-limit-only, RetryAfter=0) = %v with waits %v, want context.Canceled after one wait of 1h", err, waits)
 	}
 }
 

@@ -158,8 +158,8 @@ func (o attemptTimeoutOption) applyDo(c *loopConfig) { c.attemptTimeout = time.D
 // The expiry is marked as the attempt's ONLY when the caller's own context is
 // still live, so retrying a caller that is out of budget stays impossible: an
 // expired or canceled caller context is never marked, [Do] returns ctx.Err()
-// before it classifies anything, and [SleepCtx] refuses to wait on a dead
-// context. Which bound expired is read from the two contexts, because a
+// before it classifies anything, and every retry reads the context after its
+// wait first. Which bound expired is read from the two contexts, because a
 // [context.DeadlineExceeded] value is identical either way. The error must show
 // the deadline at its top: fn's error is context.DeadlineExceeded itself,
 // answers it by its own Is method, or is one *url.Error over such a value. A
@@ -299,13 +299,12 @@ var ErrMaxElapsed = errors.New("max elapsed time exceeded")
 
 // run calls attempt with its 0-based index until attempt reports done or the
 // budget is spent, and reports which through exhausted. Between attempts it
-// resolves the wait (attempt's explicit wait, else the jittered backoff),
-// calls pause with the 1-based retry number and that wait, then sleeps. It
-// stops early with ErrMaxElapsed, or with the sleep's error once ctx ends.
-// pause runs before either early stop, so a door's pause hook can release the
-// failed attempt's resources however the loop ends. settle runs once per
-// attempt, after pause and before the sleep, with the wait that follows the
-// attempt: zero when the loop ends there.
+// resolves the wait (attempt's explicit wait, else the jittered backoff), calls
+// pause with the 1-based retry number and that wait, sleeps, and stops early
+// with ErrMaxElapsed, or with ctx.Err() when ctx has ended after the wait.
+// pause runs before either stop so a door can release the failed attempt's
+// resources; settle runs once per attempt, after pause and before the sleep,
+// with the wait that follows the attempt: zero when the loop ends there.
 func (s schedule) run(ctx context.Context, attempt func(n int) (done bool, wait time.Duration), pause func(retry int, wait time.Duration), settle func(wait time.Duration)) (exhausted bool, err error) {
 	start := time.Now()
 	backoff := s.baseDelay
@@ -326,8 +325,9 @@ func (s schedule) run(ctx context.Context, attempt func(n int) (done bool, wait 
 			return false, ErrMaxElapsed
 		}
 		settle(wait)
-		if err := SleepCtx(ctx, wait); err != nil {
-			return false, err
+		// SleepCtx does not read ctx for a zero wait, so the retry reads it here.
+		if SleepCtx(ctx, wait) != nil || ctx.Err() != nil {
+			return false, ctx.Err()
 		}
 		backoff = SafeDouble(backoff)
 	}
