@@ -814,8 +814,8 @@ func TestSleepCtx_cancelled_context_no_goroutine_leak(t *testing.T) {
 	}
 }
 
-// select picks at random between ready cases, and a nanosecond timer has fired
-// by the time SleepCtx waits on it, so only a check of ctx first answers alike.
+// select picks at random between ready cases, and a nanosecond timer may
+// already be due when SleepCtx waits on it, so the answer must come from ctx.
 func TestSleepCtx_AnEndedContextWinsOverAFiredTimer(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -827,22 +827,49 @@ func TestSleepCtx_AnEndedContextWinsOverAFiredTimer(t *testing.T) {
 	}
 }
 
-// A context the caller ends after an attempt stops GetBytes before another
-// attempt, though the microsecond backoff's timer has fired by then.
-func TestGetBytes_AnEndedContextMakesNoFurtherAttempt(t *testing.T) {
+// A nanosecond base delay jitters to a zero wait, which SleepCtx answers
+// without reading ctx, so each door must read it before the next send.
+func TestRetryDoors_AnEndedContextStopsBeforeTheNextSend(t *testing.T) {
 	t.Parallel()
-	unavailable := roundTripperFunc(func(*http.Request) (*http.Response, error) {
-		return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: http.Header{}, Body: http.NoBody}, nil
-	})
-	for i := range 32 {
-		ctx, cancel := context.WithCancel(t.Context())
-		attempts := 0
-		_, err := GetBytes(ctx, &http.Client{Transport: unavailable}, "http://example.invalid/", WithMaxAttempts(2), WithBaseDelay(time.Microsecond),
-			WithObserver(Observer{Attempt: func(Attempt) { attempts++; cancel() }}))
-		cancel()
-		if attempts != 1 || !errors.Is(err, context.Canceled) {
-			t.Fatalf("run %d: %d attempts, error %v; want 1 attempt and context.Canceled", i+1, attempts, err)
-		}
+	unavailable := func(send func()) http.RoundTripper {
+		return roundTripperFunc(func(*http.Request) (*http.Response, error) {
+			send()
+			return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: http.Header{}, Body: http.NoBody}, nil
+		})
+	}
+	for name, door := range map[string]func(ctx context.Context, send func(), obs Observer) error{
+		"GetBytes": func(ctx context.Context, send func(), obs Observer) error {
+			_, err := GetBytes(ctx, &http.Client{Transport: unavailable(send)}, "http://example.invalid/", WithMaxAttempts(2), WithBaseDelay(time.Nanosecond), WithObserver(obs))
+			return err
+		},
+		"Do": func(ctx context.Context, send func(), obs Observer) error {
+			_, err := Do(ctx, func(context.Context) (struct{}, error) {
+				send()
+				return struct{}{}, NewStatusError(http.StatusServiceUnavailable, 0)
+			}, WithMaxAttempts(2), WithBaseDelay(time.Nanosecond), WithObserver(obs))
+			return err
+		},
+		"the retry round tripper": func(ctx context.Context, send func(), obs Observer) error {
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://example.invalid/", http.NoBody)
+			if err != nil {
+				return err
+			}
+			resp, err := NewRetryRoundTripper(unavailable(send), TransportConfig{MaxAttempts: 2, BaseDelay: time.Nanosecond, Observer: obs}).RoundTrip(req)
+			if resp != nil {
+				_ = resp.Body.Close()
+			}
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			sends := 0
+			err := door(ctx, func() { sends++ }, Observer{Attempt: func(Attempt) { cancel() }})
+			if sends != 1 || !errors.Is(err, context.Canceled) {
+				t.Errorf("%d sends, error %v; want 1 send and context.Canceled", sends, err)
+			}
+		})
 	}
 }
 
@@ -885,8 +912,8 @@ func TestDoRateLimitOnly_zero_retry_after_uses_max_wait(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	// RetryAfter==0 must NOT override the (large) max wait, so SleepCtx waits an
-	// hour against the cancelled context and returns its error.
+	// RetryAfter==0 must NOT override the (large) max wait: the wait is an hour,
+	// and the cancelled context returns its error at once.
 	err := doRateLimited(ctx, 2, time.Hour, func(_ context.Context) error {
 		return NewStatusError(http.StatusTooManyRequests, 0)
 	})
