@@ -165,8 +165,9 @@ func Refuse(p Principal, e *Error, challenge string) Admission {
 	return Admission{p: p, refusal: &refusal, challenge: challenge}
 }
 
-// Unknown answers accounts_unavailable, with the catalog's Retry-After and
-// no Account-Hint: the principal could not be looked up.
+// Unknown refuses with accounts_unavailable, with the catalog's Retry-After
+// and no Account-Hint: the principal could not be looked up. As for any
+// refusal, Guard.Codes must list the code for the row's Access.
 func Unknown() Admission {
 	return Admission{refusal: &Error{Code: CodeAccountsUnavailable, Message: "the account store is unavailable"}, unknown: true}
 }

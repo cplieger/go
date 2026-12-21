@@ -39,10 +39,11 @@ type Owner struct {
 type OwnerCode struct {
 	Err  error
 	Type reflect.Type
-	// Answer, when set, builds the answer from the matched error and the
-	// time of the answer; docs/binder.md "Answers and errors" says how its
-	// code is checked, what reaches the writer and what a nil Answer
-	// answers.
+	// Answer, when set, builds the answer from the handler's error as
+	// returned for an Err entry, or the value errors.As found for a Type
+	// entry, and the time of the answer. docs/binder.md "Answers and errors"
+	// says how its code is checked, what reaches the writer and what an entry
+	// with no Answer answers.
 	Answer func(err error, now time.Time) *Error
 	Code   errcode.Code
 }
