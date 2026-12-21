@@ -158,7 +158,7 @@ func (o attemptTimeoutOption) applyDo(c *loopConfig) { c.attemptTimeout = time.D
 // The expiry is marked as the attempt's ONLY when the caller's own context is
 // still live, so retrying a caller that is out of budget stays impossible: an
 // expired or canceled caller context is never marked, [Do] returns ctx.Err()
-// before it classifies anything, and [SleepCtx] refuses to wait on a dead
+// before it classifies anything, and no retry starts on a dead
 // context. Which bound expired is read from the two contexts, because a
 // [context.DeadlineExceeded] value is identical either way. The error must show
 // the deadline at its top: fn's error is context.DeadlineExceeded itself,
@@ -301,7 +301,7 @@ var ErrMaxElapsed = errors.New("max elapsed time exceeded")
 // budget is spent, and reports which through exhausted. Between attempts it
 // resolves the wait (attempt's explicit wait, else the jittered backoff),
 // calls pause with the 1-based retry number and that wait, then sleeps. It
-// stops early with ErrMaxElapsed, or with the sleep's error once ctx ends.
+// stops early with ErrMaxElapsed, or with ctx.Err() once ctx has ended.
 // pause runs before either early stop, so a door's pause hook can release the
 // failed attempt's resources however the loop ends. settle runs once per
 // attempt, after pause and before the sleep, with the wait that follows the
@@ -326,8 +326,9 @@ func (s schedule) run(ctx context.Context, attempt func(n int) (done bool, wait 
 			return false, ErrMaxElapsed
 		}
 		settle(wait)
-		if err := SleepCtx(ctx, wait); err != nil {
-			return false, err
+		// SleepCtx does not read ctx for a zero wait, so the retry reads it here.
+		if SleepCtx(ctx, wait) != nil || ctx.Err() != nil {
+			return false, ctx.Err()
 		}
 		backoff = SafeDouble(backoff)
 	}

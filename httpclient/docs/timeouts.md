@@ -18,7 +18,7 @@ This page is for a developer deciding where to put a timeout on a call that http
 
 ### Total budget
 
-A context deadline spans every attempt and every backoff sleep, because `SleepCtx` stops when it expires. When it expires, the call ends and is not retried.
+A context deadline spans every attempt and every backoff sleep: a sleep stops when it expires, and no retry starts once it has. When it expires, the call ends and is not retried.
 
 ### One attempt under `Do`
 
