@@ -10,7 +10,7 @@ This page covers the `httpwiretest` package and the TypeScript fixtures, for any
 - a body that is not one strict JSON value (UTF-8 text with no unpaired surrogate escape, naming no member twice), is not the form `encoding/json` writes for the status's `Response` type (a required member missing, `null` where Go holds no nil, a value of another JSON type), or breaks its bound, `Values` or `Cases` methods; a member the type lacks passes, since an answer is open, and no reading method of the type runs: a form a type's own JSON method writes is held to the JSON grammar, and a text form to a JSON string within its bounds and `Values` ([binder.md](binder.md));
 - a `Raw` answer of a media type outside the row's `ContentTypes`, read from the header its status went out with, so a producer whose type only `net/http`'s sniffing of the body would give fails: set the type before the status;
 - a `Redirect` answer whose `Location` is not one nonempty value, under any spelling;
-- on a `List` row, a page that breaks a rule of [the wire's pages](wire.md#pages), holds more items than the request's `limit` (50 when absent), or names a `next_cursor` with no items;
+- on a `List` row, a page that breaks a rule of [Pages](concepts/paging.md);
 - on a `Conditional` row, a 200 with no `ETag`, more than one value, or one that is no entity-tag, a 200 to a case whose own `If-None-Match` matches that `ETag`, and a resend of the case naming that `ETag` in `If-None-Match` that does not answer 304, and a 304 whose request's `If-None-Match` does not match, by weak comparison, the `ETag` the request answers without it, and a 304 missing or changing the `ETag`, `Cache-Control`, `Vary` or `Expires` that 200 sends; on any row, a 304 with a body, a 304 to a request with no `If-None-Match`, and a 304 on a row that is not `Conditional`;
 - an error that is not an envelope of a code in the row's union, at the catalog's status, or whose detail does not decode strictly into its code's `Detail` type or breaks its bounds;
 - a refusal whose `request_id` is missing or not a valid request id;
@@ -27,16 +27,16 @@ Each case's request carries its own principal, built by the test. On a table who
 
 `expect` is an `httpwiretest.Expect`, `func(row *httpwire.Endpoint, c Credential) errcode.Code`: the code the guard refuses `c` with on `row`, the derived row with its `Access` and `PersonActions`, or `""` where it admits `c`. The guard's owner writes it from the guard's own policy and ships it beside the guard, so the matrix copies no guard's codes. It refuses `None` and `KeyInvalid` on every row that is not `Public`, since the matrix has no principal to hold such an admission to. The matrix fails the test, naming the row and the credential:
 
-- where `expect` gives a code and the answer is not that code at the catalog's status, whether the guard refused it in `Admit` or in its `PersonGuard`'s `Person`, as a step-up is. An answer the binder or the row gives after the guard admitted it fails. The binder answers a 401 without `WWW-Authenticate`, and a 401 `Person` returns, as a failure: a 401 is `Admit`'s alone, with its challenge. Such a cell fails here, since its answer is not the code `expect` gives;
+- where `expect` gives a code and the answer is not that code at the catalog's status, whether the guard refused it in `Admit` or in its `PersonGuard`'s `Person`, as a step-up is. An answer the binder or the row gives after the guard admitted it fails. So does a 401 with no challenge, or one `Person` returns, since only `Admit` answers a 401 ([Answers and errors](binder.md#answers-and-errors));
 - where `expect` admits `None` or `KeyInvalid` on a row that is not `Public`;
-- where `expect` gives a code only the binder answers, the list `New` refuses a guard declaring: `internal_error` and each of httpwire's own codes but `person_required` and `accounts_unavailable`, such as `internal_not_run`, `bad_body` or `account_mismatch` (its `Account-Expect` check after admission);
+- where `expect` gives a code only the binder answers, one `New` refuses a guard declaring ([The order on every row](binder.md#the-order-on-every-row), step 2), such as `internal_not_run`, `bad_body` or `account_mismatch`, the binder's `Account-Expect` check after admission;
 - where `expect` admits the credential and the guard does not admit it as the credential's principal (anonymous on a `Public` row, else a session or a key holding exactly its scopes, with a `Shape` that names the admitted principal's own kind), or the binder then refuses that principal with `internal_not_run` or `account_mismatch`, or the guard's `Person` refuses it. A refusal of the bodiless request itself passes.
 
 The guard must implement `httpwire.ShapeGuard`, whose `Shape` names each admitted principal. A table `New` refuses, or a nil `expect`, fails at once.
 
 ## Sentinels
 
-`httpwiretest.Sentinels(t, owner)` runs in the owner package's own test. It fails unless the exported `Err*` variables the package declares, in its non-test files for this build, are exactly the keys of `owner.Sentinels`, and unless the owner passes every owner check `New` makes but the catalog's. So a new sentinel with no code, or one named in `Outside` without a reason, fails where it is added.
+`httpwiretest.Sentinels(t, owner)` runs in the owner package's own test. It fails unless the exported `Err*` variables and error types the package declares, in its non-test files for this build, are exactly the keys of `owner.Sentinels` and `owner.Types`, and unless the owner passes every owner check `Derive` makes but the catalog's. So a new sentinel or error type with no code, or one named in `Outside` or `Through` without a reason, fails where it is added.
 
 ## The TypeScript fixtures
 
