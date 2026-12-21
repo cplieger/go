@@ -379,10 +379,10 @@ Wire types, the request and response types of the rows, MUST live in a leaf pack
 
 wiregen reads registered types from source and cannot load `package main`, so the types must sit in an importable package, and `internal/` keeps them private to the module. One case for every member lets each client read every answer the same way.
 
-An enum type MUST list its members in `Values() []string`, and a tagged union's struct MUST name its tag and each case's type in `Cases()`. The binder checks a value against them, answering the field codes `enum` (in a path, `invalid_path`) and `union`, and `Derive` refuses a `Values` or `Cases` its type cannot decode. The Go type and its methods are the only request check, and the document's `enum` and `oneOf` come from them.
+An enum type MUST list its members in `Values() []string`, and a tagged union's struct MUST name its tag and each case's type in `Cases()`. [Building the API](binder.md#building-the-api) gives the rules those methods follow and the checks made with them. The Go type and its methods are the only request check, and the document's `enum` and `oneOf` come from them.
 
 - Rests on: [Organizing a Go module][golayout] for `internal/`. [Zalando rules 118][z118] and [130][z130] for snake_case members and query parameters, and [132][z132] for header names.
-- API: [`wiregen.Registry`][Registry]. A `,string` integer member or an integer map key that is not one decimal spelling answers the field code `malformed`.
+- API: [`wiregen.Registry`][Registry].
 
 ## 10. Clients outside the browser
 
@@ -434,17 +434,17 @@ func send(client *http.Client, req *http.Request, token string) (*http.Response,
 `appRoot` is a pool holding only the app's local root. A transport with its own TLS configuration and `ForceAttemptHTTP2` unset speaks HTTP/1.1 only, and `DisableKeepAlives` gives each attempt its own connection. `Client.Timeout` also covers reading the body, so a timeout after `Do` returned a response is an answer cut short, never "no answer".
 
 - Rests on: the [Idempotency-Key draft][idem], sections 2.1 (a Structured Fields string) and 2.2 (a unique key), [RFC 9110 section 9.2.2][rfc9110-idem], and Go's [`crypto/rand.Text`][randText], [`http.ErrUseLastResponse`][ErrUseLastResponse], [`Client.Timeout`][Client] and [`Transport`][Transport] `DisableKeepAlives` and `ForceAttemptHTTP2`.
-- API: Go's standard library and [`httpwire.DecodeEnvelope`][DecodeEnvelope]. httpwire ships no Go client. httpwire refuses a key whose quoted string is not 22 to 255 base64url characters ([RFC 4648 section 5][rfc4648]; a UUID and `crypto/rand.Text` pass) with `idempotency_key_invalid` (400), and a key on a row that is not `Keyed` with `idempotency_key_unsupported` (400). [`httpwire.WireVersion`][WireVersion] is the `Wire-Version` value the client sends: the first 16 hex characters of the SHA-256 of the committed document's bytes. httpwire answers every write with `Wire-Version`, and refuses a write naming another one, or a keyed write naming none, with `wire_mismatch` (409).
+- API: Go's standard library and [`httpwire.DecodeEnvelope`][DecodeEnvelope]. httpwire ships no Go client. [Idempotency keys](concepts/idempotency.md) gives the key's grammar, which `crypto/rand.Text` meets. [`httpwire.WireVersion`][WireVersion] is the `Wire-Version` value the client sends, by the rules of [Wire version](concepts/wire-version.md).
 
 ### 10.3 Check the account and the client version
 
-An editable browser view MUST be bound to the account that supplied its data. A browser client MUST send `Account-Expect` on every write, naming the account the view was bound to as the last answer's `Account-Hint` gave it. httpwire compares it with the principal before any effect, and answers `account_mismatch` (409) to a missing, malformed or unequal value on a session's write. On a mismatch the page drops the view and its pending writes and reloads who is signed in and its data. A row never declares `Account-Expect` among its own headers. A client with no session sends `Account-Expect: ""` on a row that sets a credential, which carries no account to bind, and a key client never sends the header at all.
+An editable browser view MUST be bound to the account that supplied its data. A browser client MUST send `Account-Expect` on every write, naming the account the view was bound to as the last answer's `Account-Hint` gave it. httpwire compares it with the principal before any effect and refuses a mismatch with `account_mismatch` (409). On a mismatch the page drops the view and its pending writes and reloads who is signed in and its data. A row never declares `Account-Expect` among its own headers. A client with no session sends `Account-Expect: ""` on a row that sets a credential, which carries no account to bind, and a key client never sends the header at all.
 
 On a table whose `ClientVersion` is set, a CLI or other client the app ships is held to the server's client floor instead: it sends its version in `Client-Version`, and a version below the floor answers `upgrade_required` with the one install line the server sets. A client someone else builds from the published document may send no `Client-Version`, so an app that has such clients MUST NOT make the header required.
 
 A form left open while another person signs in on that browser would otherwise send its edit under the new account.
 
-- API: httpwire's binder makes the account check by the rules of [Account-Expect and Account-Hint](concepts/accounts.md). [`Table.ClientVersion`][Table], [`httpwire.HeaderClientVersion`][HeaderClientVersion], [`httpwire.ClientFloor`][ClientFloor] and [`httpwire.WithClientFloor`][WithClientFloor]. On a table whose `ClientVersion` is set, a present `Client-Version` is always checked. `ClientFloor.Required` names the requests that must carry it, and a request it marks that omits the header answers `upgrade_required`. `ClientFloor.Message` is the install line every floor refusal carries, and `New` refuses an empty one.
+- API: httpwire's binder makes the account check by the rules of [Account-Expect and Account-Hint](concepts/accounts.md). [`Table.ClientVersion`][Table], [`httpwire.HeaderClientVersion`][HeaderClientVersion], [`httpwire.ClientFloor`][ClientFloor] and [`httpwire.WithClientFloor`][WithClientFloor]. [The order on every row](binder.md#the-order-on-every-row) says how the floor checks a request.
 
 ## 11. A second API
 
@@ -459,11 +459,11 @@ A path segment would put two versions of one resource at two URLs, which breaks 
 
 ## 12. Held requests
 
-An app with `Held` rows, such as long polls, MUST pass `httpwire.WithHold` a hold that caps held requests per credential and in total, and refuses over the cap with `held_limit` (429). `httpwire.New` refuses such a table without one. An app with `Stream` rows MUST cap open streams per credential and in total. The guard counts open streams and refuses past the cap with an app code of its own, flagged `PreLookup` and `NoEffect` and listed in its `Codes`. `held_limit` is httpwire's, and `New` refuses it in a guard's `Codes`. httpwire counts no held requests and no streams itself. How held requests and upgraded connections end at shutdown is the app's composition root's, outside this guide.
+An app with `Held` rows, such as long polls, MUST pass `httpwire.WithHold` a hold that caps held requests per credential and in total, and refuses over the cap with `held_limit` (429). An app with `Stream` rows MUST cap open streams per credential and in total. The guard counts open streams and refuses past the cap with an app code of its own, flagged `PreLookup` and `NoEffect` and listed in its `Codes`. httpwire counts no held requests and no streams itself. How held requests and upgraded connections end at shutdown is the app's composition root's, outside this guide.
 
 Each held request and each open stream keeps a connection and a goroutine open, so one credential with no cap could take them all.
 
-- API: [`Endpoint.Held`][Endpoint.Held] and [`httpwire.WithHold`][WithHold]. The hold is a function of the request that returns a release function or a refusal and never writes; `WithHold` says which refusals reach the writer and when the release runs. It counts per credential from `PrincipalOf(r.Context()).Credential()`. Only a `Held` row publishes `held_limit`.
+- API: [`Endpoint.Held`][Endpoint.Held] and [`httpwire.WithHold`][WithHold]. The hold is a function of the request that returns a release function or a refusal and never writes; `WithHold` says which refusals reach the writer and when the release runs. It counts per credential from `PrincipalOf(r.Context()).Credential()`.
 
 ## 13. Testing
 
@@ -541,7 +541,6 @@ An unkeyed write whose store commit is unknown answers `outcome_unknown` through
 [jobs]: https://github.com/cplieger/go/blob/dev/scheduler/docs/app-jobs.md
 [store]: https://github.com/cplieger/bolttable/blob/dev/docs/app-store.md
 [upstreams]: https://github.com/cplieger/go/blob/dev/callgate/docs/app-upstreams.md
-[rfc4648]: https://www.rfc-editor.org/rfc/rfc4648#section-5
 [torznab]: https://torznab.github.io/spec-1.3-draft/torznab/Specification-v1.3.html
 [newznab]: https://torznab.github.io/spec-1.3-draft/external/newznab/api.html
 [rfc8174]: https://www.rfc-editor.org/rfc/rfc8174
