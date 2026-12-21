@@ -75,11 +75,11 @@ func New[K comparable, V any](orphan func(ctx context.Context, key K, p *PanicEr
 // Do joins key's running fn or starts one, and answers its result. fn runs
 // on ctx's values with no cancel or deadline of the starter's, and its
 // context ends at Close or when every caller waiting on it has left, a
-// later call then starting afresh. A caller whose ctx ends gets ctx's error
-// unless the run ended before the caller left it (callgate's shared-run
-// rule), and one whose ctx has already ended starts no run. Nothing is kept once the run ends. A panic in fn re-panics
-// in every caller still waiting, with a *PanicError, and a Goexit answers
-// ErrExited. After Close it answers ErrClosed.
+// later call then starting afresh. A caller's ctx ending is answered by the
+// shared-run rule of callgate's docs/cache-and-open-checks.md#shared-runs.
+// Nothing is kept once the run ends. A panic in fn re-panics in every caller
+// still waiting, with a *PanicError, and a Goexit answers ErrExited. After
+// Close it answers ErrClosed.
 func (g *Group[K, V]) Do(ctx context.Context, key K, fn func(context.Context) (V, error)) (V, error) {
 	r, err := g.join(ctx, key, fn)
 	if err != nil {

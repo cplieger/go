@@ -268,16 +268,18 @@ func TestAttempt_anUnclassifiedWriteEndedAsItIsLoggedAnswersItsContext(t *testin
 }
 
 func TestSettle_anEndedContextRunsNoReread(t *testing.T) {
+	errAction := errors.New("the write's answer was lost")
+	unknown := callgate.Result{Outcome: callgate.OutcomeUnknown, Err: errAction, Answer: callgate.Answer{Kind: callgate.Transient}}
 	called := false
-	r := callgate.Settle(endedContext(t), callgate.Result{Outcome: callgate.OutcomeUnknown}, func(context.Context) (bool, error) {
+	r := callgate.Settle(endedContext(t), unknown, func(context.Context) (bool, error) {
 		called = true
 		return true, nil
 	})
 	if called {
 		t.Error("Settle ran the re-read on an ended context")
 	}
-	if r.Outcome != callgate.OutcomeUnknown || !errors.Is(r.Err, context.Canceled) {
-		t.Errorf("Settle on an ended context = %+v, want OutcomeUnknown with context.Canceled", r)
+	if r.Outcome != callgate.OutcomeUnknown || !errors.Is(r.Err, errAction) || !errors.Is(r.Err, context.Canceled) || r.Answer.Kind != callgate.Transient {
+		t.Errorf("Settle on an ended context = %+v, want the unknown result kept with context.Canceled joined", r)
 	}
 }
 

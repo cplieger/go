@@ -54,8 +54,8 @@ type Config struct {
 	// Logger receives the gate's own failures, such as a disable record it
 	// could not write, a store's named by its error's class (context
 	// canceled, deadline exceeded or store error) and never its text; nil is
-	// slog.Default(). An attempt logs on the Logger of the Config it was
-	// admitted under.
+	// slog.Default(). An attempt logs on the Logger of the Config that Wrap
+	// or Admit read at the attempt's start.
 	Logger *slog.Logger
 	// Observer receives one call per call and one per state change.
 	Observer Observer

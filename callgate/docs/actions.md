@@ -85,9 +85,9 @@ An answer of no `Kind` is `OutcomeUnknown`. `OutcomeOf` needs no `Binding`, so a
 - `done` true answers `OutcomeOK`.
 - `done` false keeps `OutcomeUnknown`, because an accepted write can still land later.
 - An error keeps `OutcomeUnknown`, with the re-read's error joined to the action's.
-- A context that has already ended runs no re-read and keeps `OutcomeUnknown`, with the context's error joined to the action's.
+- With a re-read given, a context that has already ended runs none and keeps `OutcomeUnknown`, with the context's error joined to the action's.
 
-`Settle` never answers `OutcomeRefused`: only an answer can show a write did not run. An upstream re-read runs through the same binding at the action's class, and a local re-read, such as reading a file back, passes no gate. `Settle` needs no `Binding` either.
+`Settle` never turns an unknown outcome into `OutcomeRefused`, and any other outcome comes back as it is: only an answer can show a write did not run. An upstream re-read runs through the same binding at the action's class, and a local re-read, such as reading a file back, passes no gate. `Settle` needs no `Binding` either.
 
 The app may map one of its own refusals to `OutcomeUnknown` before `Settle` when the refusal can be the action's own earlier effect. A resent file write that answers `stale_version` may have found the file changed by its own first attempt, so the re-read compares the file with what the write meant to leave.
 
