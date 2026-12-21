@@ -10,13 +10,13 @@ import (
 )
 
 // CheckCustody judges dir and every directory the kernel passes to reach it,
-// through symlinks and "..". A relative dir starts in the working directory.
+// through symlinks and "..", from the working directory when dir is relative.
 // Each must belong to root, the effective uid or t.UIDs and deny strangers
-// modification; a sticky one may allow them entry writes while its readable
-// list lets none take ownership or rewrite the list, and a link in it needs a
-// trusted owner. With leafIsRoot the destination has no sticky exemption, and
-// its own and inheritable write and control grants share each list's read.
-// Refusals match ErrNoCustody: a *CustodyError, or ErrEmptyPath for "".
+// modification; a sticky one may let them write entries, and a link followed
+// from a sticky one strangers share, or whose sharing could not be read,
+// needs a trusted owner. With leafIsRoot the destination has no sticky
+// exemption and its inheritable grants are judged (docs/file-modes.md).
+// Refusals match ErrNoCustody: "" with ErrEmptyPath, any other a *CustodyError.
 func (t Trust) CheckCustody(dir string, leafIsRoot bool) error {
 	if dir == "" {
 		return errEmptyCustody
@@ -87,8 +87,8 @@ func (t Trust) checkCustodyEntry(path string, euid int) error {
 // errEmptyCustody refuses "", which is not the working directory.
 var errEmptyCustody = fmt.Errorf("%w: %w", ErrNoCustody, ErrEmptyPath)
 
-// walk is CheckCustody's position. at is the physical path reached, with no
-// symlink name in it, so ".." and refusal depths follow the resolved location.
+// walk keeps symlink names out of at, so ".." and refusal depths follow the
+// resolved location.
 type walk struct {
 	at    string
 	trust Trust
@@ -96,10 +96,8 @@ type walk struct {
 	hops  int
 }
 
-// step moves through one component and returns the names a symlink's target
-// puts ahead of the rest of the path. It leaves a final plain name to
-// CheckCustody, so that visit gets the destination policy at its first
-// judgement.
+// step leaves a final plain name to CheckCustody, so that visit gets the
+// destination policy at its first judgement.
 func (w *walk) step(name string, last bool) ([]string, error) {
 	if name == ".." {
 		w.at = filepath.Dir(w.at)
@@ -136,8 +134,8 @@ func (w *walk) step(name string, last bool) ([]string, error) {
 	return components(target), nil
 }
 
-// lstatFn is replaced in tests: no unprivileged test can own a symlink as
-// another user.
+// lstatFn is replaced in tests: no unprivileged test can give a symlink or a
+// file to another user.
 var lstatFn = os.Lstat
 
 // components splits path into its names, dropping empty ones and ".", and
@@ -178,15 +176,12 @@ func sharedSticky(path string, euid int, trust Trust) bool {
 	return shared
 }
 
-// checkComponent judges one directory. Its owner must be trusted because the
-// owner can widen its mode at any time. A sticky ancestor is exempt from the
-// write question, since sticky stops a stranger renaming our entries; the
-// protected directory itself is not, since sticky does not stop a stranger
-// creating entries in it, and its inheritable entries are judged too, from
-// the same read of its lists.
+// checkComponent judges one directory; leafIsRoot denies it the sticky
+// exemption and adds its inheritable grants. Its owner must be trusted
+// because the owner can widen its mode at any time.
 func checkComponent(path string, euid int, leafIsRoot bool, trust Trust) error {
 	depth := depthOf(path)
-	fi, err := os.Lstat(path)
+	fi, err := lstatFn(path)
 	if err != nil {
 		return &CustodyError{Kind: CustodyExamine, Depth: depth, ID: -1, subject: subjectComponent, cause: ReduceOSError(err)}
 	}

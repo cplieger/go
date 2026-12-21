@@ -106,11 +106,9 @@ func stagedReach(f *os.File, stored bool) (*Reach, error) {
 // dataReach reports who besides the object's owner, the uid fi names, can
 // reach the object f is open on, as kind, and what a directory's inheritable
 // entries hand what is created in it, or ReachUnproven when shown is false,
-// the platform reads no list, or a list or the filesystem cannot show it. The
-// mode classes stand only where no access list was decoded: under POSIX.1e
-// the mode's group field is the list's mask, and OpenZFS's mode is its
-// projection of the NFSv4 list; a default list never hides them. It never
-// refuses: data reach is the operator's call.
+// the platform reads no list, or a list or the filesystem cannot show it, by
+// docs/file-modes.md's What counts as access. It never refuses: data reach is
+// the operator's call.
 func dataReach(f *os.File, fi os.FileInfo, kind ReachKind, shown bool) *Reach {
 	acl, err := fileACLReach(f, fi, ownerUID(fi))
 	r := Reach{Kind: kind, Principals: acl.own, FileInheritance: acl.files, DirInheritance: acl.dirs}

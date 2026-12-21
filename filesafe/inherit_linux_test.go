@@ -550,11 +550,9 @@ func TestCheckCustody_JudgesTheRootsInheritableEntries(t *testing.T) {
 	})
 }
 
-// Each row walks one path under both values of leafIsRoot and counts each
-// folder's list reads: one per check, as a folder passed, as the holder of a
-// link followed, and as the destination. A missing read is a role left
-// unjudged, an extra one a role judged twice or a sample no check needs. A
-// refusal comes from the first visit that refuses, judged by its role.
+// Each row pins the verdict under both values of leafIsRoot and counts XDR
+// attribute lookups at selected paths: repeated directory visits and
+// sticky-link sharing checks need fresh list samples.
 func TestCheckCustody_JudgesEachVisitByItsRole(t *testing.T) {
 	inheritOnly := [5]uint32{nfs4TypeAllow, nfs4FlagFileInherit | nfs4FlagInheritOnly, 0, nfs4WriteData, strangerUID}
 	entryWrite := [5]uint32{nfs4TypeAllow, 0, 0, nfs4WriteData, strangerUID}
@@ -655,7 +653,7 @@ func TestCheckCustody_JudgesEachVisitByItsRole(t *testing.T) {
 				}
 			}
 			if tc.foreign != "" {
-				reportLinkOwner(t, abs(tc.foreign), strangerUID)
+				reportOwner(t, abs(tc.foreign), strangerUID)
 			}
 			dir := tc.path
 			if dir[0] != '/' && tc.cwd == "" {

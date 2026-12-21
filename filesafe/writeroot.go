@@ -282,14 +282,9 @@ var openLevel = func(parent *os.Root, base string) (*os.Root, error) {
 	return parent.OpenRoot(childDirOpenName(base))
 }
 
-// mkdirLevel makes base inside parent at mode and returns it opened as its
-// own root; a level a racing writer made first is opened as found. The level
-// this call made is identified by an Lstat through parent right after the
-// Mkdir. A change there (gone, another object at its open, a non-directory,
-// or under enforce entries in it before or after its mode is proved) is
-// ErrRaced. A failed open or proof tries to remove the level through parent
-// only when a fresh Lstat still finds the one this call made; a raced proof
-// leaves it for a retry.
+// mkdirLevel keeps the first post-Mkdir identity for the open check and the
+// rollback. A proof that returns ErrRaced leaves the level in place for the
+// caller to check again.
 func mkdirLevel(parent *os.Root, base, name string, mode os.FileMode, enforce bool) (*os.Root, error) {
 	hold, err := holdForRemove(parent)
 	if err != nil {

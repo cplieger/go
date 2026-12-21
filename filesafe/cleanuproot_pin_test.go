@@ -26,26 +26,20 @@ func writeAgedTemp(t *testing.T, dir, name string) string {
 
 // An *os.Root follows an in-tree symlink component, so a reap that looked up and then
 // removed a multi-component name could be redirected at another temp-shaped file in the
-// tree by an ancestor swapped for a symlink between the two lookups. The test hands the
-// reap old/<temp> as a candidate a walk already listed, with old already swapped for a
-// link to live, where the race puts it; the pinned parent must refuse the swap and leave
-// live/<temp>.
+// tree by an ancestor swapped for a symlink between the two lookups. The reap must refuse
+// a supplied stale candidate, old/<temp>, whose ancestor old is now a link to live, since
+// the file behind that link was never the candidate, and leave live/<temp>.
 func TestReapStaleTempInRoot_refuses_an_ancestor_swapped_for_a_symlink(t *testing.T) {
 	t.Parallel()
 	root, dir := openTestRoot(t)
 	const temp = ".atomicfile-1234512345.tmp"
 
-	// live/ is a directory the sweep never enumerated, holding a file that
-	// happens to wear a temp name.
 	live := filepath.Join(dir, "live")
 	if err := os.Mkdir(live, 0o750); err != nil {
 		t.Fatalf("setup: Mkdir(live): %v", err)
 	}
 	victim := writeAgedTemp(t, live, temp)
 
-	// old/ is the directory the walk enumerated the candidate in; it and its
-	// temp are replaced by a symlink to live/, the state a co-mounting writer
-	// can stage between the readdir and this reap.
 	old := filepath.Join(dir, "old")
 	if err := os.Mkdir(old, 0o750); err != nil {
 		t.Fatalf("setup: Mkdir(old): %v", err)

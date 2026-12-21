@@ -416,19 +416,16 @@ func TestCheckCustody_RefusesANonDirectoryAndAMissingPath(t *testing.T) {
 		}
 	}
 	t.Run("a stranger's file", func(t *testing.T) {
-		if os.Geteuid() != 0 {
-			t.Skip("only root can give a file to another uid")
-		}
-		foreign := filepath.Join(base, "foreign")
+		foreign := filepath.Join(mustEval(t, base), "foreign")
 		if err := os.WriteFile(foreign, []byte("x"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Chown(foreign, int(strangerUID), -1); err != nil {
-			t.Fatal(err)
-		}
+		reportOwner(t, foreign, strangerUID)
 		for _, path := range []string{filepath.Join(foreign, "versions"), foreign} {
-			ce := wantCustody(t, (Trust{}).CheckCustody(path, true), CustodyOwner, foreign)
-			wantPrincipal(t, ce, PrincipalNamedUser, int64(strangerUID))
+			for _, leafIsRoot := range []bool{false, true} {
+				ce := wantCustody(t, (Trust{}).CheckCustody(path, leafIsRoot), CustodyOwner, foreign)
+				wantPrincipal(t, ce, PrincipalNamedUser, int64(strangerUID))
+			}
 		}
 	})
 	t.Run("a path that does not exist", func(t *testing.T) {
@@ -1022,9 +1019,9 @@ type statAs struct {
 
 func (o statAs) Sys() any { return &o.st }
 
-// reportLinkOwner makes lstatFn report the link at path as uid's until the
-// test ends: no unprivileged test can own a symlink as another user.
-func reportLinkOwner(t *testing.T, path string, uid uint32) {
+// reportOwner makes lstatFn report the entry at path as uid's until the test
+// ends. Call it from serial tests only: lstatFn is package-wide.
+func reportOwner(t *testing.T, path string, uid uint32) {
 	t.Helper()
 	real := lstatFn
 	t.Cleanup(func() { lstatFn = real })
@@ -1061,7 +1058,7 @@ func TestCheckCustody_JudgesTheOwnerOfALinkInASharedDirectory(t *testing.T) {
 	if err := (Trust{}).CheckCustody(link, true); err != nil {
 		t.Fatalf("INVALID: CheckCustody through our own link = %v, want nil", err)
 	}
-	reportLinkOwner(t, link, stranger)
+	reportOwner(t, link, stranger)
 	// Through "sub/..", the walk must judge shared again, not keep sub's answer.
 	for _, path := range []string{link, shared + "/sub/../link"} {
 		ce := wantCustody(t, (Trust{}).CheckCustody(path, true), CustodyLinkOwner, "")

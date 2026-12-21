@@ -39,12 +39,15 @@ const (
 	// CustodyWriter is a directory or entry another principal can modify,
 	// by mode or access-control list.
 	CustodyWriter
-	// CustodyStickyControl is a sticky ancestor whose access-control list
-	// lets another principal take its ownership or rewrite that list, either
-	// of which removes the protection the sticky bit gives.
+	// CustodyStickyControl is a sticky directory judged with the sticky
+	// exemption (one the walk passes, or the destination without leafIsRoot)
+	// whose access-control list lets an untrusted principal take its ownership
+	// or rewrite that list, either of which removes the sticky bit's protection.
 	CustodyStickyControl
-	// CustodyLinkOwner is a symlink on the path owned by an untrusted uid
-	// inside a sticky directory others can write, so its owner can repoint it.
+	// CustodyLinkOwner is a symlink on the path whose owner is untrusted while
+	// its directory is a sticky one others can write or one whose sharing could
+	// not be read, so its owner can repoint it; or a symlink whose owner could
+	// not be read (ID -1).
 	CustodyLinkOwner
 	// CustodyNotDirectory is a component of the path that is not a directory.
 	CustodyNotDirectory

@@ -109,11 +109,10 @@ const (
 	PrincipalOwningGroup
 	// PrincipalEveryone is NFSv4 everyone@, or the POSIX.1e other:: entry.
 	PrincipalEveryone
-	// PrincipalGroupBits is the mode's group permission bits, set only where no
-	// access-control list was decoded: a decoded list's entries are the whole
-	// answer (docs/file-modes.md).
+	// PrincipalGroupBits is the mode's group permission bits, where the mode
+	// counts (docs/file-modes.md, What counts as access).
 	PrincipalGroupBits
-	// PrincipalOtherBits is the mode's other permission bits, by the same rule.
+	// PrincipalOtherBits is the mode's other permission bits, likewise.
 	PrincipalOtherBits
 )
 

@@ -34,14 +34,10 @@ var (
 	// the private and data directory forms and the lease functions refuse, and
 	// by OpenParentInRoot (so RemoveFileInRoot) for a symlinked ancestor.
 	ErrSymlinkTarget = errors.New("filesafe: target is a symlink")
-	// ErrRaced is returned when a name changed between a check and the act
-	// after it: by OpenRegularInRootNoFollow, the directory ensures and rooted
-	// checks, SyncDirInRoot, the lease functions (also for a lock file no
-	// longer at the name, instead of ErrLeaseHeld for one), OpenParentInRoot
-	// (so RemoveFileInRoot), and a write or probe whose mkdir-made level was
-	// then gone, not a directory, another one or, under WithMkdirMode, not
-	// empty. A retry is the sane response, unlike ErrSymlinkTarget, a permanent
-	// verdict about what is at the name. Match with errors.Is.
+	// ErrRaced reports a change observed during a filesystem operation, or an
+	// entry found in a new directory by an emptiness check (docs/durability.md,
+	// Errors). A retry can succeed once the path is stable. Match with
+	// errors.Is.
 	ErrRaced = errors.New("filesafe: path changed between the check and the open")
 	// ErrNotRegular is returned when a name resolves to something other than a
 	// regular file, which ReadBounded, ReadBoundedInRoot, the OpenRegular
@@ -78,12 +74,8 @@ var (
 	// error: by EnforceMode and by a write or probe under WithMkdirMode. Match
 	// with errors.Is; for both modes, errors.As a *ModeNotStoredError.
 	ErrModeNotStored = errors.New("filesafe: filesystem did not store the requested mode")
-	// ErrParentNotSynced is returned by EnsurePrivateDir and EnsureDataDir
-	// when dir's parent could not be opened for its sync, an unreadable
-	// parent aside, or fsynced, and by EnsurePrivateDirInRoot and
-	// EnsureDataDirInRoot when the parent they hold could not be fsynced;
-	// unlike their other errors, a retry is safe (PrivateDirResult). Match
-	// with errors.Is.
+	// ErrParentNotSynced means a directory ensure could not sync its opened
+	// parent. A retry is safe. Match with errors.Is.
 	ErrParentNotSynced = errors.New("filesafe: parent directory not synced")
 	// ErrAborted is returned by PendingFile.Commit when the pending file was
 	// already aborted by a prior Cleanup or Close.

@@ -10,10 +10,8 @@ import (
 	"time"
 )
 
-// tempPrefix and tempSuffix bound the single temp-name shape used for every
-// temp file this package creates: tempPrefix + <decimal digits> + tempSuffix
-// (the digits come from randomTempName's crypto/rand draw). CleanupStaleTemps
-// reclaims exactly that shape and nothing else.
+// Keep tempPrefix so the sweeps and name-based monitors still recognize
+// existing temp names.
 const (
 	tempPrefix = ".atomicfile-"
 	tempSuffix = ".tmp"

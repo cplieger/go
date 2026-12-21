@@ -11,10 +11,11 @@ import (
 )
 
 // ValidatePath consults nothing on disk. The batch holds a missing name, a name
-// under a regular file or a missing directory, a directory, an existing file a
-// probe would truncate and a FIFO; the directory's entries and the seeded file
-// are compared around it, so a temp left behind or a touched file shows even
-// when every verdict is nil.
+// under a regular file or a missing directory, a directory, an existing file
+// and, where mkfifo works, a FIFO. The snapshots around it catch a lasting
+// change to the entry names or to the seeded file's content, modification time
+// or identity; where a FIFO is available, the timeout catches a blocking open
+// the snapshots cannot detect.
 func TestValidatePathPerformsNoFilesystemIO(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

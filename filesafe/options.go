@@ -166,25 +166,24 @@ func WithDataMode(mode os.FileMode) WriteOption {
 }
 
 // WithMkdirMode creates missing parent directories at mode, proved on each
-// created one (a found one is never chmod'ed) or ErrModeNotStored; with
-// neither it nor WithMkdirAll(true) a missing parent is an error. An entry
-// seen in a created one, right after its creation or after its mode is set,
-// is ErrRaced, the directory left for a retry. The file's mode is WithMode's;
-// Result.Durable is false if a parent fsync failed. Before anything is made,
-// a zero mode is ErrInvalidArgument and on Windows any other mode is
-// ErrModeUnsupported (use WithMkdirAll). The last of it and WithMkdirAll wins.
+// created one (a found one is never chmod'ed; a mode mismatch is
+// ErrModeNotStored), and synced as WithMkdirAll's are; without it or
+// WithMkdirAll(true) a missing parent is an error. An entry seen when a
+// created level is opened and checked, or listed again after its mode is
+// proved, is ErrRaced, the level left in place. The file's mode is configured
+// apart. A zero mode is ErrInvalidArgument, and on Windows any other is
+// ErrModeUnsupported, before anything is made. The last of the two given wins.
 func WithMkdirMode(mode os.FileMode) WriteOption {
 	return writeOption(func(c *cfg) { c.mkdirMode, c.mkdirModeSet, c.mkdirAll = mode, true, false })
 }
 
 // WithMkdirAll with create true makes a write or probe create missing parent
 // directories first, as os.MkdirAll does: 0777 through the umask and any
-// inherited ACL, no mode chmod'ed or checked, on every platform. Each one's
-// sync into its parent is tried where the platform syncs directories, and
-// Result.Durable is false if one fails; on Windows the published file's flush
-// persists them on local NTFS, and Durable is false on other volumes. For
-// restricted readers use WithMkdirMode. False turns parent creation off; it
-// and WithMkdirMode replace each other, the last winning.
+// inherited ACL, no mode chmod'ed or checked, on every platform. A sync of
+// each level into its parent is attempted where the platform syncs
+// directories: a write reports the outcome in Result.Durable, and a probe
+// logs a failure. For restricted readers use WithMkdirMode. False disables
+// parent creation. [WithMkdirMode] says which of the two wins.
 func WithMkdirAll(create bool) WriteOption {
 	return writeOption(func(c *cfg) { c.mkdirMode, c.mkdirModeSet, c.mkdirAll = 0, false, create })
 }
