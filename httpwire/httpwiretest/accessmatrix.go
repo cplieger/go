@@ -50,16 +50,12 @@ type Credential struct {
 type Expect func(row *httpwire.Endpoint, c Credential) errcode.Code
 
 // AccessMatrix builds an API of table with guard, which must be a
-// ShapeGuard, and opts, each row bound to a stub (an adapter's rows
-// included, on copies of its adapters), and serves each row once
-// per credential over HTTPS. It fails t, naming the row and the credential,
-// wherever the answer is not the code expect gives for the row,
-// or the guard does not admit the credential's principal where expect
-// admits it, or the binder then refuses that principal. Each request is
-// marked as passed by httpserver's gate checking the table's credential
-// names (httpserver.WithTestAuthorityCovering), so a write of a table whose
-// CredentialNames name a credential reaches the guard. A table New refuses
-// fails t at once.
+// ShapeGuard, and opts, each row bound to a stub (an adapter's rows on
+// copies of its adapters), and serves each row once per credential over
+// HTTPS, as passed by a gate covering the table's credential names. It fails
+// t, naming the row and the credential, wherever the answer is not expect's
+// code, the guard does not admit a principal expect admits, or the binder
+// then refuses it; a table New refuses fails t at once.
 func AccessMatrix(t testing.TB, table *httpwire.Table, guard httpwire.Guard, creds []Credential, expect Expect, opts ...httpwire.Option) {
 	t.Helper()
 	switch {

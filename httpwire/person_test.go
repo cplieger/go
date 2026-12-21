@@ -414,8 +414,6 @@ func TestAPersonAnswerTheBinderIssuedIsSentAsIssued(t *testing.T) {
 			var inner *httpwire.Error
 			pc := newPersonCase(t, httpwire.WithLogger(slog.New(sink)), httpwire.WithGuard(personGuard{inner: &inner}))
 			pc.action = "secret_retarget"
-			// The handler edits what it was handed: the wire still carries
-			// the answer as issued.
 			var handed httpwire.Error
 			pc.rewrite = func(err error) error {
 				if e, ok := errors.AsType[*httpwire.Error](err); ok && e != nil {
@@ -624,9 +622,8 @@ func TestANestedAPILogsToItsOwnLogger(t *testing.T) {
 			var principal httpwire.Principal
 			var decided error
 			opts := []httpwire.Option{httpwire.WithGuard(innerAdmitGuard{principal: &principal, decided: &decided})}
-			want := defaultSink
 			if withLogger {
-				opts, want = append(opts, httpwire.WithLogger(slog.New(innerSink))), innerSink
+				opts = append(opts, httpwire.WithLogger(slog.New(innerSink)))
 			}
 			inner := newPersonCase(t, opts...)
 			inner.with = func(context.Context) error { return nil }
@@ -638,7 +635,7 @@ func TestANestedAPILogsToItsOwnLogger(t *testing.T) {
 			}
 			answer(outer.api, request(http.MethodPost, "/api/settings/change", "", "Principal", "fresh session"))
 			line := "RequirePerson called with a context that holds no row's scope"
-			for sink, holds := range map[*logSink]bool{want: true, outerSink: false, innerSink: withLogger, defaultSink: !withLogger} {
+			for sink, holds := range map[*logSink]bool{outerSink: false, innerSink: withLogger, defaultSink: !withLogger} {
 				if sink.has("ERROR", line) != holds {
 					t.Errorf("outer %q, inner %q, default %q: want the inner Admit's missing-scope line only in the inner API's logger, slog.Default() without one", outerSink.all(), innerSink.all(), defaultSink.all())
 					break

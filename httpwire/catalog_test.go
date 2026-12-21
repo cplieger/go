@@ -650,16 +650,8 @@ func TestInternalErrorDoesNotAskForARetry(t *testing.T) {
 	}
 }
 
-// WriteError outside a table merges every spelling of each field into its
-// canonical key, so each field it writes goes out once, and it sends no
-// trailer: the Trailer declaration under every spelling and every key
-// under http.TrailerPrefix go, whatever they name. X-Content-Type-Options
-// is nosniff alone (a stale value is TestEveryWritePathOwnsItsFields'
-// case). An inherited Retry-After stays when WriteError gives no delay, as
-// httpserver's rate limiter sets one first. The id is the one valid id
-// under any spelling, else a fresh one, as it is for two valid ids that
-// differ. A key folding to a field only outside ASCII names no field and
-// stays as set.
+// An inherited Retry-After is kept when WriteError gives no delay, since
+// httpserver's rate limiter sets one before the refusal is written.
 func TestWriteErrorSendsEachFieldOnce(t *testing.T) {
 	c := newCatalog(t)
 	const canon = "X-Request-Id"

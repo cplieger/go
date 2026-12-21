@@ -184,28 +184,14 @@ const (
 	keyNoForm         = "is no string or integer and has no AppendText or MarshalText on its value, so encoding/json writes it in no form; key the map by a string or declare the text methods"
 )
 
-// PlanKey answers how a map key crosses side, from its kind, whether
-// its equality reaches an interface (holdsInterface: the key is one or
-// holds one in a struct field or array item, not behind a pointer), and
-// has as for Classify; or KeyRefused and a reason that reads after
-// "map key <type> ". It follows the default Go 1.27 build, and refuses a
-// key two names may read as one Go key by more than the type's own
-// reader, or that the classic build carries another way:
-//   - a pointer, interface, float or bool key, by its kind whatever its
-//     methods: a pointer key is a new address for each name, an
-//     interface key's dynamic type is not carried, a float has many names
-//     for one value, and httpwire refuses a bool key, which classic
-//     encoding/json carries only through its text methods;
-//   - a key holding an interface, whose value Go may not compare;
-//   - a string kind's key is its string on both sides, read on SideRead
-//     through UnmarshalText when the type has one;
-//   - a key whose value has AppendText or MarshalText is that text, read
-//     on SideRead through UnmarshalText, which that side requires;
-//   - an integer kind's key with no such writer is its decimal, refused on
-//     SideRead when UnmarshalText would read it instead;
-//   - any other key is refused: encoding/json writes it in no form.
-//
-// The JSON methods never carry a key.
+// PlanKey answers how a map key crosses side as Go 1.27's encoding/json
+// carries it, from its kind, holdsInterface (it is or holds an interface by
+// value) and has as for Classify; JSON methods never carry a key. A string
+// kind is its string, else a value with AppendText or MarshalText is that
+// text, else an integer kind is its decimal; on SideRead UnmarshalText reads
+// the first two (text needs it) and refuses the decimal. Any other key, and a
+// pointer, interface, float, bool or interface-holding key whatever its
+// methods, is KeyRefused, its reason reading after "map key <type> ".
 func PlanKey(kind reflect.Kind, holdsInterface bool, side Side, has func(m Method) (onValue, onPointer bool)) (plan KeyPlan, why string) {
 	if why = refusedKeyKind(kind, holdsInterface); why != "" {
 		return KeyPlan{}, why
@@ -330,16 +316,13 @@ func Members(t reflect.Type) map[string]Member {
 }
 
 // Select answers struct root's JSON members in field order, and the names
-// it drops as ambiguous, as the default Go 1.27 encoding/json selects them.
-// It reads the structs one depth at a time, each once: a field of root is
-// at depth 0, and the fields of a struct an unnamed field flattens one
-// deeper. An embedded struct with no json name flattens, and so does a
-// struct field whose tag has no json name and the embed option; an
-// unexported field is skipped unless it embeds a struct. The shallowest field of a name is the
-// member, a tagged one over untagged ones at its depth; two at that depth,
-// both tagged or both not, drop the name. A struct reached twice at one
-// depth gives each of its fields twice there, as two candidates. fields
-// lists a struct's fields.
+// it drops as ambiguous, as Go 1.27's encoding/json selects them: an embedded
+// struct with no json name flattens one depth deeper, as does a field tagged
+// with no name and the embed option; an unexported field is skipped unless it
+// embeds a struct. The shallowest field of a name wins, a tagged one over
+// untagged ones; two left drop it. A struct reached twice at its first depth
+// counts twice, and is skipped deeper. fields answers a struct's direct
+// fields in declaration order, whose indices make Member.Path.
 func Select[S comparable](root S, fields func(S) []Field[S]) (members []Member, ambiguous []string) {
 	var s selection[S]
 	visited := map[S]bool{}

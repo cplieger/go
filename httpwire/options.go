@@ -69,14 +69,10 @@ func WithKeyRate(l KeyLimiter) Option {
 
 // WithHold sets the hold a Held row runs under, called once for each request
 // that reaches it, after admission, Account-Expect and the key rate and
-// before the wire version check, with a bodiless copy of the request. A
+// before the wire version check, with a bodiless copy of the request. Its
 // refusal must leave the app's state and the caller's retry eligibility
-// unchanged: one whose code (for a refusal the binder issued, the issued
-// one) is in the row's union, PreLookup, NoEffect, no 401, and held_limit or
-// none of httpwire's own codes goes to the writer, the binder's copy for
-// an issued one; any other answers internal_not_run, logged. With no
-// refusal, the binder calls a non-nil release once, when it finishes the
-// request. New requires it for a Held row.
+// unchanged: hold and holdMayAnswer in api.go say which codes it may use and
+// when a non-nil release runs. New requires it for a Held row.
 func WithHold(fn func(r *http.Request) (release func(), refusal *Error)) Option {
 	return func(o *options) { o.hold = fn }
 }
@@ -114,8 +110,9 @@ func WithFeed(f interface {
 }
 
 // WithLogger names where the binder's lines go, Catalog.WriteError's for a
-// request this API serves included. Without it, each line goes to
-// slog.Default() as it is when the line is written.
+// request this API serves, or a ListenerResponder refusal of a path it
+// claims, included. Without it, each line goes to slog.Default() as it is
+// when the line is written.
 func WithLogger(l *slog.Logger) Option {
 	return func(o *options) { o.logger = l }
 }

@@ -197,16 +197,12 @@ func (w *wireWriter) take(code int) {
 	}
 }
 
-// oneLength is the length a held answer's producer declares, read from h,
-// canonical (RFC 9110 section 8.6): the first Content-Length value alone,
-// trimmed by textproto.TrimString, as digits within 63 bits. takeOver
-// cleared any length set in front of the API, so the length is the
-// producer's. It leaves that length as the one Content-Length, and clears
-// any other value, so the answer carries no length the writer does not
-// hold the producer to, and never two, which net/http's client refuses
-// when they differ. A HEAD keeps its length unheld; a whole answer or
-// net/http itself may set the length that goes out, and a 204 sends none
-// (send).
+// oneLength is the length a held answer's producer declares (takeOver
+// cleared any set in front of the API): the first Content-Length value
+// alone, trimmed by textproto.TrimString, as digits within 63 bits (RFC 9110
+// section 8.6). It leaves that length as the one Content-Length and clears
+// any other, so no two go out, which net/http's client refuses when they
+// differ.
 func oneLength(h http.Header) (int64, bool) {
 	vs := h[headerContentLength]
 	if len(vs) == 0 {

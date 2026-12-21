@@ -100,13 +100,10 @@ func fixedMessage(code errcode.Code) (string, bool) {
 	return "", false
 }
 
-// DecodeEnvelope decodes an error body by the TypeScript decodeEnvelope's
-// rules: at most MaxEnvelopeBytes of one JSON object of UTF-8 text, its
-// four strings present, each member within the bounds above and written as
-// its type (docs/wire.md, "The error envelope"), detail kept undecoded. A
-// null member breaks its rule, an unknown one is ignored, a repeat refused.
-// An error names the member or byte offset and the rule it breaks, never
-// the text refused.
+// DecodeEnvelope decodes an error body by the reader rules of
+// docs/concepts/envelope.md, answering detail as its validated raw bytes,
+// measured in their canonical encoding. An error names the member or byte
+// offset and the rule it breaks, never the text refused.
 func DecodeEnvelope(body []byte) (Envelope, error) {
 	if len(body) > MaxEnvelopeBytes {
 		return Envelope{}, fmt.Errorf("httpwire: error envelope: %d bytes, over %d", len(body), MaxEnvelopeBytes)

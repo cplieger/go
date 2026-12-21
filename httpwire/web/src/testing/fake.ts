@@ -51,7 +51,7 @@ export interface FakeServerOptions {
   readonly wireVersion: string;
   /** Each code's status and remediation; `refuse` of a code missing here needs its own status. */
   readonly errorCodes?: Readonly<Record<string, ErrorCodeSpec>>;
-  /** The signed-in session's account hint, printable ASCII; absent or `""` when signed out. */
+  /** The account hint: absent or `""` when signed out, else a canonical 128-bit base64url hint. */
   readonly account?: string;
   /** The rows that set or clear the session, as a `SetsCredential` row does. */
   readonly setsCredential?: readonly string[];
@@ -131,8 +131,9 @@ export interface FakeServer {
   readonly fetch: typeof fetch;
   /**
    * Registers `data` as `ep`'s answer, throwing when the row declares no such status or its decoder
-   * refuses the data. A `Blob` is answered as its bytes and media type (`application/octet-stream`
-   * when it has none), and the decoder gets the `Blob` itself.
+   * refuses what the client will read: the JSON value the fake sends, the `Blob` itself, or
+   * `undefined` for a bodiless status. A `Blob` is answered as its bytes, its media type the
+   * default `Content-Type` (`application/octet-stream` when it has none).
    */
   answer<T>(ep: GeneratedEndpoint<T>, data: T, o?: AnswerOptions): void;
   /** Registers a refusal of `ep` with `code`, throwing when the code is outside the row's union or its status is off the catalog. */
@@ -465,8 +466,8 @@ function readBody(text: string): unknown {
 /**
  * A `fetch` that answers only what the given rows can answer: `answer` runs the row's decoder on
  * the data at the answer's status, `refuse` writes an envelope `decodeEnvelope` accepts for a code
- * of the row's union, and a request to a row with no answer, or to no row, rejects and is reported
- * through `reportError`, so a caller that swallows the rejection still fails the test.
+ * of the row's union, and a request to a row with no answer, or to no row, rejects, and is
+ * reported through `reportError` where the runtime has one.
  */
 export function createFakeServer(o: FakeServerOptions): FakeServer {
   const routes: Route[] = Object.values(o.endpoints)
@@ -498,7 +499,7 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
   const register = (name: string, r: Registered): void => {
     registered.set(name, [r, ...(registered.get(name) ?? [])]);
   };
-  // httpwire's wireWriter: the hint once the principal is resolved, and no-store on every answer.
+  // Every answer's default fields, which a test's extra headers override.
   const headers = (
     requestId: string,
     hint: string | undefined,
@@ -543,8 +544,6 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
           r.match(pathname) !== undefined,
       ),
     ).join(", ");
-  // httpwire's API.expected: a malformed or unequal Account-Expect, or none on a write by a
-  // session or to a credential-setting row, is account_mismatch; a Public row checks none.
   const expected = (req: Request, name: string): boolean => {
     if (publicRows.has(name)) {
       return true;

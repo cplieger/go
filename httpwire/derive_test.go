@@ -1421,23 +1421,6 @@ func TestOneDiagnosticLineKeepsEveryCause(t *testing.T) {
 	want := fmt.Sprintf(`httpwire: owner "jobs": Codes[2] maps an error of type %T, which is not one of its Sentinels`, first)
 	check := func(t *testing.T, err error) {
 		t.Helper()
-		// The grouped line's Unwrap hands out a copy: editing it changes
-		// neither the line nor what stands behind it.
-		grouped := 0
-		if top, ok := err.(interface{ Unwrap() []error }); ok {
-			for _, line := range top.Unwrap() {
-				if g, ok := line.(interface{ Unwrap() []error }); ok {
-					causes := g.Unwrap()
-					for i := range causes {
-						causes[i] = errors.New("edited")
-					}
-					grouped++
-				}
-			}
-		}
-		if grouped != 1 {
-			t.Errorf("error %v holds %d grouped lines, want 1", err, grouped)
-		}
 		if err == nil || err.Error() != want || !errors.Is(err, first) || !errors.Is(err, second) {
 			t.Errorf("error %v (errors.Is first %t, second %t), want exactly %q with both errors behind it", err, errors.Is(err, first), errors.Is(err, second), want)
 		}

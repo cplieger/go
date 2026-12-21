@@ -217,10 +217,10 @@ function opaqueRedirect(): Response {
 
 /**
  * A `fetch` that answers one case of `TRANSPORT_FIXTURE`, the case's exchanges in order, and
- * records what the transport sent. A request the next exchange does not name, one past the last,
- * or one not sent with the contract's `mode`, `cache`, `redirect` and `credentials` rejects and
- * is reported through `reportError`, as the fake server does. Each exchange is answered by a fake
- * signed in as its `account`.
+ * records what the transport sent. A request off the next exchange's sequence, method or path, or
+ * not sent with the contract's `mode`, `cache`, `redirect` and `credentials`, rejects, and is
+ * reported through `reportError` where the runtime has one. An exchange a fake server answers is
+ * answered signed in as its `account`.
  */
 export function serveTransportCase(c: TransportCase): ServedCase {
   const fixture = TRANSPORT_FIXTURE;

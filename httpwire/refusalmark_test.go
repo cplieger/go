@@ -502,16 +502,11 @@ func TestWriteErrorEndsAnUnwrapThatLoops(t *testing.T) {
 	}
 }
 
-// WriteError reaches no writer of the API's but through the request's
-// mark: it, and every function of the package it or they call by name,
-// names neither the row's writer type nor a lookup of it, but markFor,
-// which reads the writer's mark alone through rowWriter, which reads
-// nothing of the writer, and no field of the mark, or of a type of the
-// package one names, is a writer. So no refusal a handler writes from a
-// goroutine of its own reads or writes the row's writer through those
-// calls, which -race could only see in the instant two goroutines meet.
-// Neither walk follows a function value, and the type walk stops at
-// function and interface types.
+// No function WriteError calls by name, or they call, names the row's writer
+// type or a lookup of it but markFor, which reads the mark alone through
+// rowWriter, and no field type reachable from the mark is a writer. A call
+// through the ResponseWriter it is handed is outside this check, as are
+// function values and the types behind an interface.
 func TestARefusalReachesNoWriterButThroughTheMark(t *testing.T) {
 	fset := token.NewFileSet()
 	names, err := filepath.Glob("*.go")

@@ -9,15 +9,12 @@ import (
 )
 
 // RequirePerson answers nil when the request ctx belongs to may take
-// action, one its row lists in PersonActions, else the *Error to return,
-// by the rules of docs/binder.md "Person-only actions". It decides from
-// the row's scope in ctx and issues its refusal on the request's mark
-// there, as a row's handler's ctx holds both: without the scope, as in
-// Admit, it answers internal_error, logged; without the mark, as in the
-// RefusalAuditor's ctx, its refusal is not issued. A handler calls it before the
-// effect it guards, and returns or writes the refusal it issued as
-// docs/binder.md "Answers and errors" says. A PersonOnly row's actions
-// need no call.
+// action, one its row lists in PersonActions, else the *Error it issued, to
+// return or write as is (docs/binder.md "Person-only actions" and "Answers
+// and errors"). A mixed row's handler calls it before the effect it guards;
+// a PersonOnly row's actions need none. It reads the row's scope and mark
+// from ctx: without the scope, as in Admit, it answers internal_error,
+// logged; without the mark, as in the RefusalAuditor's, nothing is issued.
 func RequirePerson(ctx context.Context, action string) error {
 	s := scopeOf(ctx)
 	if s == nil {
@@ -44,7 +41,8 @@ func (s *scope) person(ctx context.Context, action string) (*Error, errcode.Code
 // internal_error for an action the row does not list, a guard error with
 // no non-nil first *Error, or a guard refusal off the row's union or only
 // the binder's other than internal_error, standing for that refusal's
-// code. A guard answer the binder issued is judged as issued (resolve).
+// code. A guard answer the binder issued keeps its issued code, reason and
+// provenance, in a fresh copy that shares Detail.
 func (s *scope) decide(ctx context.Context, action string) (e *Error, refused errcode.Code, byGuard bool) {
 	a, ep := s.api, s.ep
 	if !slices.Contains(ep.PersonActions, action) {

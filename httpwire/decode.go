@@ -600,15 +600,10 @@ func memberType(t reflect.Type, name string) reflect.Type {
 	return m.t
 }
 
-// boundWalk reads a body's JSON tokens against the Go types of its side: on
-// jsonshape.SideRead the types it decodes into, through the methods that read
-// them, and on jsonshape.SideWrite the form encoding/json writes for them,
-// through the methods that write them. It holds each member a struct declares,
-// by its exact name, present unless optional and null only where Go holds nil
-// off a request's pointer member, each union's case, each own decoder's
-// verdict on jsonshape.SideRead, and the bound and Values methods. It notes
-// the Refusal code each path's type names. It reads the JSON text, so a text
-// type's bound is held on its text, and it holds no decoded copy of the body.
+// boundWalk reads a body's JSON tokens against the Go types of its side,
+// noting the Refusal code each named struct member's type names. It reads
+// the JSON text itself, so a text type's bound is held on its text and no
+// decoded copy of the body is kept.
 type boundWalk struct {
 	err      error
 	refusals map[string]errcode.Code
@@ -619,9 +614,8 @@ type boundWalk struct {
 	fields []errcode.Field
 	out    []errcode.Field
 	segs   []segment
-	// side is the side b crosses: jsonshape.SideRead holds a request to the
-	// methods that read each type, jsonshape.SideWrite an answer to those that
-	// write it.
+	// side is jsonshape.SideRead for a request's types and the methods that
+	// read them, jsonshape.SideWrite for the form encoding/json writes.
 	side jsonshape.Side
 	// own runs a type's own JSON reader where the request's decode did not
 	// run it to an answer the walk can use: after the decode failed, since

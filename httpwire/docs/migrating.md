@@ -2,6 +2,14 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## A nested API and a listener refusal log to the API they belong to
+
+### Source
+
+1. An API that a row's handler dispatches to, built without `WithLogger`, wrote its diagnostic lines to the outer API's logger. It now writes them to `slog.Default()`, as the [`WithLogger`](https://pkg.go.dev/github.com/cplieger/go/httpwire#WithLogger) godoc says.
+2. `RequirePerson` wrote its missing-scope line to `slog.Default()` even inside an API built with `WithLogger`. It now writes it to the logger of the API serving the request.
+3. A refusal that `ListenerResponder` or `Responder` writes wrote its diagnostic lines to `slog.Default()`, or to the outer API's logger when an API's handler dispatched to the listener. For a path an API claims they now go to that API's `WithLogger` logger, else to `slog.Default()`; for a path no API claims, to `slog.Default()`.
+
 ## Diagnostics keep every cause, and a nested API starts with no row scope
 
 ### Source

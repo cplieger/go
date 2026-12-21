@@ -224,17 +224,10 @@ var libraryDetails = map[errcode.Code]reflect.Type{CodeActionUnresolved: reflect
 // every row's union.
 var preRouteCodes = httpserver.PreRouteCodes()
 
-// serverPreLookup classifies every code of httpserver.CodeSpecs but
-// preRouteCodes, the codes no default gate writes, by where it is
-// answered: true for a code an optional writer in front of the handler
-// answers before it runs (a rate limit's); false for a code a handler or a
-// writer after it answers (recovery's internal_error, RouteTimeout's
-// timeout, DecodeBody's bad_request, the SPA handler's own codes), for
-// not_found, a chain code a handler also answers, and for
-// method_not_allowed, which httpserver publishes without NoEffect: a
-// built-in keeps the flags it was published with. everyRowUnion holds internal_error, not_found and
-// method_not_allowed; a row that meets another, such as a listener-wide
-// rate limit's rate_limited, lists it in its Codes.
+// serverPreLookup is httpwire's stage for every code of
+// httpserver.CodeSpecs but preRouteCodes: true for a code a writer in front
+// of the handler answers before it runs; false for one a handler or a writer
+// after it answers, and for not_found, which a handler also answers.
 var serverPreLookup = map[errcode.Code]bool{
 	CodeMethodNotAllowed: false, CodeNotFound: false, CodeRateLimited: true, CodeTooManyAuthFailures: true,
 	CodeBadRequest: false, CodeInternalError: false, CodePreconditionFailed: false, CodeTimeout: false, CodeUIUnbuilt: false,
@@ -443,12 +436,12 @@ func checkLine(what, s string) error {
 // in one answer with another refusal.
 const msgLateRefusal = "httpwire: a handler wrote a refusal into an answer it is not the whole of"
 
-// WriteError answers e as the error envelope at its code's status, taking
-// w's header over, with no trailer, by the writer's rules (docs/binder.md
-// "Answers and errors"). r may be nil. Inside an API, pass the API's writer
-// or one that unwraps to it, else the row's request as r: e is resolved
-// against that request's issued refusals, so for a refusal the binder
-// issued the writer works from the binder's copy.
+// WriteError answers e as the error envelope, taking w's header over, with
+// no trailer: an accepted refusal at its code's status (docs/binder.md
+// "Answers and errors" says what the writer accepts and what replaces the
+// rest). r may be nil. Inside an API, pass the API's writer or one that
+// unwraps to it, else the row's request as r: a refusal the binder issued
+// is written from the binder's copy.
 func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 	e, _, _ = markFor(w, r).resolve(e)
 	var refused errcode.Code
@@ -756,6 +749,12 @@ func ceilDiv(d, unit time.Duration) int64 {
 }
 
 type loggerKey struct{}
+
+// withLogger sets l as r's logger; a nil l still shadows one an outer API
+// set, so logErrorContext falls back to slog.Default().
+func withLogger(r *http.Request, l *slog.Logger) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), loggerKey{}, l))
+}
 
 // logError writes a wiring bug's line to the WithLogger logger of the API
 // serving r, else to slog's default logger as it is when the line is
