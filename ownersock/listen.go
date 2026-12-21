@@ -41,19 +41,20 @@ const probeTimeout = 2 * time.Second
 const warnEvery = time.Minute
 
 // warnUIDs is how many refused uids keep a window of their own. Only the
-// server's uid and root reach a socket in a 0700 directory, so a host refuses
+// server's uid and root can connect to the 0600 socket, so a host refuses
 // one or two; the cap bounds the map against a root peer that connects under
 // uid after uid, whose refusals then share one overflow line.
 const warnUIDs = 16
 
 // Config describes the admin socket [Listen] binds.
 type Config struct {
-	// Logger receives the refusal warnings; nil is slog.Default().
+	// Logger receives the refusal warnings and the socket directory's reach
+	// warning; nil is slog.Default().
 	Logger *slog.Logger
 	// Path is the socket's absolute, clean path, at most 107 bytes, in a
-	// directory of its own that filesafe.EnsurePrivateDir accepts. A missing
-	// directory is created at 0700, so its parent must be writable by the
-	// server's user.
+	// directory of its own that only root and the server's user can modify.
+	// A missing directory is created at 0700, so its parent must be writable
+	// by the server's user.
 	Path string
 }
 
@@ -68,14 +69,20 @@ var (
 )
 
 // Listen has filesafe.EnsurePrivateDir create c.Path's directory at 0700 or
-// judge an existing one, binds the socket, sets its mode to 0600 and returns a
-// listener whose Accept peer-checks every connection; Close removes the socket.
-// A path over 107 bytes, or not absolute and clean, is refused before the
-// directory is touched. A live socket refuses start, a dead one is replaced
+// judge an existing one, and filesafe.Trust{}.CheckCustody refuse it unless
+// only root and the server's user can modify it or any directory on the way
+// to it. It binds the socket, sets its mode to 0600 and returns a listener
+// whose Accept peer-checks every connection; Close removes the socket. Off
+// Linux, and for a path over 107 bytes or not absolute and clean, it fails
+// before the directory is touched; the platform refusal matches
+// errors.ErrUnsupported. A live socket refuses start, a dead one is replaced
 // and any other file is refused untouched. Starts on one path wait their turn
 // on a filesafe lease on c.Path+".lock", a file that stays after Close.
 // Directory and lock file refusals match filesafe's sentinels with errors.Is.
 func Listen(c Config) (net.Listener, error) {
+	if err := platformErr(); err != nil {
+		return nil, err
+	}
 	path := c.Path
 	if err := checkPathLen(path); err != nil {
 		return nil, err
@@ -84,7 +91,17 @@ func Listen(c Config) (net.Listener, error) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path || dir == path {
 		return nil, errBadPath
 	}
-	if _, err := filesafe.EnsurePrivateDir(dir); err != nil {
+	logger := c.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	if _, err := filesafe.EnsurePrivateDir(dir, filesafe.WithLogger(logger)); err != nil {
+		return nil, newFileError("socket directory", err)
+	}
+	// A principal that can modify the directory can unlink the socket and bind
+	// its own, or hold the lock file's lease so no start succeeds; one that
+	// can only read it gains nothing, which EnsurePrivateDir's warning reports.
+	if err := (filesafe.Trust{}).CheckCustody(dir, true); err != nil {
 		return nil, newFileError("socket directory", err)
 	}
 	// The chmod below goes through this root, opened before the lease and the
@@ -113,10 +130,6 @@ func Listen(c Config) (net.Listener, error) {
 		// A listener bound a line earlier has nothing to report on Close.
 		_ = ul.Close()
 		return nil, newOpError("setting the socket's mode", err)
-	}
-	logger := c.Logger
-	if logger == nil {
-		logger = slog.Default()
 	}
 	warns := slogx.NewLimited(warnEvery, warnUIDs)
 	warns.Now = now

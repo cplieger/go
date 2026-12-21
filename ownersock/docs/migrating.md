@@ -2,6 +2,14 @@
 
 This page lists, newest first, each change of ownersock that asks you to make an edit, and the edit. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff ownersock/<old tag>..ownersock/<new tag> -- ownersock/docs/migrating.md` in a clone of cplieger/go; a change not listed asks nothing of you.
 
+## Listen refuses a socket directory others can modify, and fails off Linux
+
+`Listen` now judges the socket's directory by who can modify it, with `filesafe.Trust{}.CheckCustody`, and no longer by who can read it. Off Linux it fails at start. Make these edits:
+
+1. Give the socket a directory that only root and the server's user can modify, by mode and by access-control list, inside directories others cannot modify unless they are sticky, such as `/tmp`. `Listen` refuses a directory of mode 0707 or 0770, one whose access-control list lets another user or a group write it, and one inside a directory that is not sticky and that others can write. Such a user could unlink the socket and bind their own, or hold the lock file's lease so the app never starts. The refusal matches `filesafe.ErrNoCustody` with `errors.Is`, and `errors.As` gives a `*filesafe.CustodyError` whose `Kind` is `filesafe.CustodyWriter` for a writer. Replace a match on `filesafe.ErrModeTooOpen` for the socket directory with one on `filesafe.ErrNoCustody`.
+2. A directory others can only read and search, such as one of mode 0750 or 0755, is served. `Listen` logs one warning for it, `filesafe: private directory is not shown owner-only`, on `Config.Logger` instead of `slog.Default()`, and the warning names no path. Update a test that expects such a directory refused: one that makes `Listen` fail on purpose, for example to show that the app starts without its admin socket, uses a directory others can write, such as one of mode 0770.
+3. Off Linux, `Listen` fails before it touches the path, with an error that matches `errors.ErrUnsupported`. On macOS and the BSDs it used to bind a socket whose `Accept` refused every connection. An app that goes on without its admin socket when `Listen` fails now starts that way there, and one that stops on the error no longer starts off Linux.
+
 ## The client checks the server's user
 
 `Client` now reads the server's uid with `SO_PEERCRED` on every connection, before it writes a byte. It refuses a server that runs as another user than the caller, or whose uid it cannot read, with `admin_peer_refused` and a hint of its own. The code is unchanged, so a switch over `Code` needs no edit. Make this edit:

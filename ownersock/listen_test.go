@@ -5,6 +5,7 @@ package ownersock
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"net"
@@ -172,7 +173,7 @@ func TestListen_custody(t *testing.T) {
 		}
 	})
 	for _, mode := range []os.FileMode{0o707, 0o770} {
-		t.Run("a "+mode.String()+" directory others can write is refused unchanged", func(t *testing.T) {
+		t.Run(fmt.Sprintf("a %#o directory others can write is refused unchanged", mode), func(t *testing.T) {
 			dir, path := sockPaths(t)
 			modeDir(t, dir, mode)
 			refusedWriter(t, path)

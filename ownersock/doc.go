@@ -2,31 +2,33 @@
 // a unix socket that only processes of the server's own user can reach.
 //
 // [Listen] binds the socket in a directory checked with
-// filesafe.EnsurePrivateDir and sets its mode to 0600 right after the bind. A
-// missing directory is created at 0700, an existing one is never chmodded, and
-// one that is a symlink or that another user owns is refused. Give the socket
-// a directory of its own (/data/admin/admin.sock,
+// filesafe.EnsurePrivateDir and filesafe.Trust{}.CheckCustody, and sets its
+// mode to 0600 right after the bind. A missing directory is created at 0700 and
+// an existing one is never chmodded. One that is a symlink, that another user
+// owns, or that anyone but root and the server's user can modify, itself or
+// through a directory on the way to it that is not sticky, is refused; one
+// others can only read is served with a warning on Config.Logger. Give the
+// socket a directory of its own (/data/admin/admin.sock,
 // /run/myapp-admin/admin.sock), never the app's data directory or a shared one
 // such as /tmp. A missing directory's parent must be writable by the server's
 // user; only root can write /run, so a server running as another user has its
 // image create that directory. A live socket at the path refuses start, a
-// socket nothing answers is replaced, and any other file at the path is
-// refused and left alone. Starts on one path take turns through a filesafe
-// lease on the lock file <path>.lock, which Listen creates at 0600 beside the
-// socket and never removes. A path longer than 107 bytes, the most Linux's
-// 108-byte sun_path holds before its NUL (unix(7)), is refused before the
-// directory is touched.
+// socket nothing answers is replaced, and any other file at the path is refused
+// and left alone. Starts on one path take turns through a filesafe lease on the
+// lock file <path>.lock, which Listen creates at 0600 beside the socket and
+// never removes. A path longer than 107 bytes, the most Linux's 108-byte
+// sun_path holds before its NUL (unix(7)), is refused before the directory is
+// touched.
 //
-// Every connection the listener accepts is peer-checked: on Linux the peer's
-// uid, read with SO_PEERCRED, must equal the server's effective uid, and on
-// every other OS every connection is refused. A refused connection is closed
-// inside Accept before any byte is read or written, and Accept goes on to the
-// next one, so no request from another user reaches an HTTP handler. The
-// listener logs one WARN per refused uid a minute through slogx.Limited: the
-// next line for that uid carries suppressed=<n>, and past 16 uids in a minute
-// the others share one line, the next of which carries suppressed=<n>
-// overflow=true. Listen itself fails on Windows, which lacks the private
-// directory check, and on AIX and Solaris, which lack the lease.
+// Every connection the listener accepts is peer-checked: the peer's uid, read
+// with SO_PEERCRED, must equal the server's effective uid. A refused connection
+// is closed inside Accept before any byte is read or written, and Accept goes
+// on to the next one, so no request from another user reaches an HTTP handler.
+// The listener logs one WARN per refused uid a minute through slogx.Limited:
+// the next line for that uid carries suppressed=<n>, and past 16 uids in a
+// minute the others share one line, the next of which carries suppressed=<n>
+// overflow=true. Off Linux, Listen fails before it touches the path, with an
+// error that matches errors.ErrUnsupported.
 //
 // Set [ConnContext] as the http.Server's ConnContext, and [Peer] reports
 // whether a request arrived on a connection this package's listener accepted
