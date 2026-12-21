@@ -152,7 +152,6 @@ func (e *CustodyError) Error() string {
 	return msg
 }
 
-// kindText is what Error says the subject is or allows.
 func (e *CustodyError) kindText() string {
 	switch e.Kind {
 	case CustodyOwner:
@@ -209,10 +208,12 @@ func (e *CustodyError) principalText() string {
 	switch e.Principal {
 	case PrincipalNamedUser:
 		return fmt.Sprintf("uid %d", e.ID)
-	case PrincipalNamedGroup, PrincipalOwningGroup:
+	case PrincipalOwningGroup:
 		if e.ID < 0 {
 			return "the owning group"
 		}
+		return fmt.Sprintf("gid %d", e.ID)
+	case PrincipalNamedGroup:
 		return fmt.Sprintf("gid %d", e.ID)
 	default:
 		return PrincipalEveryone.String()

@@ -1,6 +1,7 @@
 package filesafe
 
 import (
+	"cmp"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -19,18 +20,16 @@ const (
 	xattrNFS4XDR         = "system.nfs4_acl_xdr" // OpenZFS on Linux
 )
 
-// aclWant is the access a question asks about, in each dialect's own bits,
-// and where: on the object itself when inherit is 0, else on what a
-// directory's entries carrying the NFSv4 inheritance flag inherit hand a new
-// child (a POSIX.1e default list hands both kinds the same).
+// aclWant is the access a question asks about, in each dialect's own bits.
 type aclWant struct {
-	nfs4    uint32
+	nfs4 uint32
+	// inherit is 0 to ask about the object itself, else the NFSv4 inheritance
+	// flag of the new child asked about; a POSIX.1e default list answers for
+	// both kinds of child.
 	inherit uint32
 	posix   uint16
 }
 
-// inheriting is w asked of what a directory hands a new child of the kind
-// flag names.
 func (w aclWant) inheriting(flag uint32) aclWant {
 	w.inherit = flag
 	return w
@@ -423,8 +422,8 @@ const readsLists = true
 // a named user equal to owner: on the object, with whether it decoded a list
 // there, and, for a directory, on what is created in it (heirsOf). It reads
 // no mode bits. A list it cannot read or decode is an error wrapping
-// errACLUnreadable, beside what the lists read before it showed. f must not
-// be an O_PATH descriptor, which fgetxattr refuses with EBADF.
+// errACLUnreadable, beside what the lists it could read showed. f must not be
+// an O_PATH descriptor, which fgetxattr refuses with EBADF.
 func fileACLReach(f *os.File, fi os.FileInfo, owner int) (r aclReach, err error) {
 	stat, ok := fi.Sys().(*syscall.Stat_t)
 	if !ok {
@@ -442,29 +441,25 @@ func fileACLReach(f *os.File, fi os.FileInfo, owner int) (r aclReach, err error)
 	return r, err
 }
 
-// listReach is fileACLReach on the lists read reads.
 func listReach(read xattrRead, stat *syscall.Stat_t, owner int, dir bool) (aclReach, error) {
 	var r aclReach
 	dialect, blob, err := readACL(read)
-	if err != nil {
-		return r, err
-	}
-	if dialect != nil {
-		ps, parseErr := parseDialect(dialect, blob, stat, wantReach)
-		if parseErr != nil {
-			return r, parseErr
+	if err == nil && dialect != nil {
+		var ps []principal
+		if ps, err = parseDialect(dialect, blob, stat, wantReach); err == nil {
+			r.own, r.decoded = reachClasses(ps, owner), true
 		}
-		r.own, r.decoded = reachClasses(ps, owner), true
 	}
-	if !dir {
-		return r, nil
-	}
-	files, dirs, err := heirsOf(dialect, blob, read, stat, wantReach)
-	if err != nil {
+	// An NFSv4 list holds the inheritable entries itself, so one that failed
+	// has nothing more to show; a POSIX.1e default list is read on its own.
+	if !dir || err != nil && dialect != nil && dialect.inherits {
 		return r, err
 	}
-	r.files, r.dirs = reachClasses(files, owner), reachClasses(dirs, owner)
-	return r, nil
+	files, dirs, heirErr := heirsOf(dialect, blob, read, stat, wantReach)
+	if heirErr == nil {
+		r.files, r.dirs = reachClasses(files, owner), reachClasses(dirs, owner)
+	}
+	return r, cmp.Or(err, heirErr)
 }
 
 // reachClasses folds ps into a PrincipalClass, leaving out a named user equal
@@ -638,12 +633,11 @@ func decodeNFS4ACL(blob []byte) ([]nfs4Entry, error) {
 
 // parseNFS4ACL returns the principals an ALLOW entry grants any bit of
 // want.nfs4 to, other than owner@. DENY can only subtract and AUDIT and ALARM
-// grant nothing, so a count of what a child inherits stays conservative; an
-// unknown type or discriminator is refused, since skipping it could drop a
-// principal. An INHERIT_ONLY entry does not apply to the object itself; with
-// want.inherit set, only an entry carrying that flag counts, inherit-only or
-// not, and NO_PROPAGATE_INHERIT does not stop its grant to the immediate
-// child.
+// grant nothing, so the count stays conservative. An unknown entry type, or an
+// unknown principal on an ALLOW entry that applies and grants a wanted bit, is
+// refused, since skipping it could drop a principal. With want.inherit 0 an
+// entry applies unless it is INHERIT_ONLY; otherwise when it carries that
+// flag, inherit-only or not, NO_PROPAGATE_INHERIT included.
 func parseNFS4ACL(blob []byte, stat *syscall.Stat_t, want aclWant) ([]principal, error) {
 	entries, err := decodeNFS4ACL(blob)
 	if err != nil {

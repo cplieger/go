@@ -20,10 +20,12 @@ type Reach struct {
 	// under ReachUnproven, the classes observed, which need not all grant.
 	Principals PrincipalClass
 	// FileInheritance is every class a directory's inheritable entries grant
-	// on a regular file created in it, and DirInheritance on a directory
-	// created in it; both are 0 on a file and off Linux (docs/file-modes.md).
+	// on a regular file created in it; 0 on a file and off Linux
+	// (docs/file-modes.md).
 	FileInheritance PrincipalClass
-	DirInheritance  PrincipalClass
+	// DirInheritance is every class they grant on a directory created in it,
+	// by the same rules.
+	DirInheritance PrincipalClass
 }
 
 // aclReach is what an object's decoded lists grant beyond its owner: own on
