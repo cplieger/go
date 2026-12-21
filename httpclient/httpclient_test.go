@@ -772,20 +772,19 @@ func TestJitteredBackoff_zero_and_negative_passthrough(t *testing.T) {
 	}
 }
 
-// TestSleepCtx_nonpositive_returns_nil_without_consulting_context pins that a
-// non-positive duration short-circuits to nil immediately, never consulting the
-// context: the assertion holds even with an already-cancelled context.
-func TestSleepCtx_nonpositive_returns_nil_without_consulting_context(t *testing.T) {
+// A wait of zero or less is not slept, yet an ended context is reported, so a
+// caller that sleeps a computed time.Until starts no more work after its end.
+func TestSleepCtx_AZeroOrNegativeWaitReportsAnEndedContext(t *testing.T) {
 	t.Parallel()
+	if err := SleepCtx(t.Context(), 0); err != nil {
+		t.Errorf("SleepCtx(live ctx, 0) = %v, want nil", err)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	for range 200 {
-		if got := SleepCtx(ctx, 0); got != nil {
-			t.Fatalf("SleepCtx(cancelled ctx, 0) = %v, want nil", got)
+	for _, d := range []time.Duration{0, -time.Second} {
+		if err := SleepCtx(ctx, d); !errors.Is(err, context.Canceled) {
+			t.Errorf("SleepCtx(ended ctx, %v) = %v, want context.Canceled", d, err)
 		}
-	}
-	if got := SleepCtx(ctx, -time.Second); got != nil {
-		t.Fatalf("SleepCtx(cancelled ctx, -1s) = %v, want nil", got)
 	}
 }
 
@@ -827,8 +826,8 @@ func TestSleepCtx_AnEndedContextWinsOverAFiredTimer(t *testing.T) {
 	}
 }
 
-// A nanosecond base delay jitters to a zero wait, which SleepCtx answers
-// without reading ctx, so each door must read it before the next send.
+// A nanosecond base delay jitters to a zero wait, which is not slept: each door
+// must still stop on the ended context before the next send.
 func TestRetryDoors_AnEndedContextStopsBeforeTheNextSend(t *testing.T) {
 	t.Parallel()
 	unavailable := func(send func()) http.RoundTripper {
@@ -944,9 +943,8 @@ func TestDoRateLimitOnly_positive_retry_after_caps_below_max_wait(t *testing.T) 
 // TestDoRateLimitOnly_non_positive_max_wait_clamps_to_cap pins the maxWait<=0
 // fallback to RetryAfterCap: the inter-attempt wait must stay positive (here
 // the clamped 60s against an expiring context), so the loop parks in SleepCtx
-// and surfaces the context error. Before the clamp existed, maxWait=0 zeroed
-// the wait, SleepCtx returned nil without checking ctx, and the loop hot-spun
-// through every attempt in microseconds returning the rate-limit error instead.
+// until the context expires and surfaces its error, rather than running every
+// attempt at once and returning the rate-limit error.
 func TestDoRateLimitOnly_non_positive_max_wait_clamps_to_cap(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Millisecond)
