@@ -119,9 +119,9 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// A request dispatched from inside another API's producer run must not
 	// inherit that run's report, which would let it set the credential.
 	r = r.WithContext(context.WithValue(r.Context(), reportKey{}, (*hintReport)(nil)))
-	if a.logger != nil {
-		r = r.WithContext(context.WithValue(r.Context(), loggerKey{}, a.logger))
-	}
+	// Set even when nil, so a nested API without WithLogger never logs to
+	// the outer API's logger.
+	r = r.WithContext(context.WithValue(r.Context(), loggerKey{}, a.logger))
 	if a.o.floor != nil && a.belowFloor(w, r) {
 		return
 	}

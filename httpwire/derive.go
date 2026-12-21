@@ -123,7 +123,7 @@ func distinct(errs []error) []error {
 type sameTextError struct{ errs []error }
 
 func (e *sameTextError) Error() string   { return e.errs[0].Error() }
-func (e *sameTextError) Unwrap() []error { return e.errs }
+func (e *sameTextError) Unwrap() []error { return slices.Clone(e.errs) }
 
 // Union is a row's error union, deduplicated in a fixed order: the row's own
 // codes and its owners', the codes its features bring, the guard's codes for

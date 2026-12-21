@@ -414,6 +414,16 @@ func TestAPersonAnswerTheBinderIssuedIsSentAsIssued(t *testing.T) {
 			var inner *httpwire.Error
 			pc := newPersonCase(t, httpwire.WithLogger(slog.New(sink)), httpwire.WithGuard(personGuard{inner: &inner}))
 			pc.action = "secret_retarget"
+			// The handler edits what it was handed: the wire still carries
+			// the answer as issued.
+			var handed httpwire.Error
+			pc.rewrite = func(err error) error {
+				if e, ok := errors.AsType[*httpwire.Error](err); ok && e != nil {
+					handed = *e
+					e.Code, e.Reason, e.Message = "not_found", "", "edited"
+				}
+				return err
+			}
 			rec := answer(pc.api, request(http.MethodPost, "/api/settings/change", "", "Principal", tc.principal))
 			if env := envelopeOf(t, rec); rec.Code != tc.status || env.Code != tc.code || env.Reason != tc.reason || env.Message != tc.message {
 				t.Errorf("answered %d %s, want %d %s reason %q message %q", rec.Code, rec.Body, tc.status, tc.code, tc.reason, tc.message)
@@ -421,8 +431,8 @@ func TestAPersonAnswerTheBinderIssuedIsSentAsIssued(t *testing.T) {
 			if len(pc.got) != 1 {
 				t.Fatalf("RequirePerson ran %d times, want once", len(pc.got))
 			}
-			if e, ok := errors.AsType[*httpwire.Error](pc.got[0]); !ok || e == inner || e.Code != tc.code || e.Reason != tc.reason || e.Message != tc.message {
-				t.Errorf("RequirePerson handed %#v, want a copy of its own with %s reason %q message %q, not the guard's %p", pc.got[0], tc.code, tc.reason, tc.message, inner)
+			if e, ok := errors.AsType[*httpwire.Error](pc.got[0]); !ok || e == inner || handed.Code != tc.code || handed.Reason != tc.reason || handed.Message != tc.message {
+				t.Errorf("RequirePerson handed %#v, want a copy of its own with %s reason %q message %q, not the guard's %p", handed, tc.code, tc.reason, tc.message, inner)
 			}
 			if sink.has("ERROR") {
 				t.Errorf("logged %q, want no ERROR line", sink.all())
@@ -533,8 +543,8 @@ func TestRequirePersonOutsideARequestIsInternalError(t *testing.T) {
 	if e, ok := errors.AsType[*httpwire.Error](err); !ok || e.Code != "internal_error" {
 		t.Errorf("RequirePerson = %v, want internal_error", err)
 	}
-	if !sink.has("ERROR", "RequirePerson") {
-		t.Errorf("no ERROR line: %q", sink.all())
+	if !sink.has("ERROR", "RequirePerson called with a context that holds no row's scope") {
+		t.Errorf("no missing-scope ERROR line: %q", sink.all())
 	}
 }
 
@@ -601,6 +611,40 @@ func TestANestedAPIStartsWithoutTheOuterScope(t *testing.T) {
 	}
 	if ran != "socket" {
 		t.Errorf("the inner row ran as %v, want its own socket principal", ran)
+	}
+}
+
+func TestANestedAPILogsToItsOwnLogger(t *testing.T) {
+	for name, withLogger := range map[string]bool{"with WithLogger": true, "without WithLogger": false} {
+		t.Run(name, func(t *testing.T) {
+			outerSink, innerSink, defaultSink := &logSink{}, &logSink{}, &logSink{}
+			old := slog.Default()
+			slog.SetDefault(slog.New(defaultSink))
+			t.Cleanup(func() { slog.SetDefault(old) })
+			var principal httpwire.Principal
+			var decided error
+			opts := []httpwire.Option{httpwire.WithGuard(innerAdmitGuard{principal: &principal, decided: &decided})}
+			want := defaultSink
+			if withLogger {
+				opts, want = append(opts, httpwire.WithLogger(slog.New(innerSink))), innerSink
+			}
+			inner := newPersonCase(t, opts...)
+			inner.with = func(context.Context) error { return nil }
+			outer := newPersonCase(t, httpwire.WithLogger(slog.New(outerSink)))
+			outer.with = func(ctx context.Context) error {
+				r := request(http.MethodPost, "/api/settings/change", "", "Principal", "socket")
+				answer(inner.api, r.WithContext(ctx))
+				return nil
+			}
+			answer(outer.api, request(http.MethodPost, "/api/settings/change", "", "Principal", "fresh session"))
+			line := "RequirePerson called with a context that holds no row's scope"
+			for sink, holds := range map[*logSink]bool{want: true, outerSink: false, innerSink: withLogger, defaultSink: !withLogger} {
+				if sink.has("ERROR", line) != holds {
+					t.Errorf("outer %q, inner %q, default %q: want the inner Admit's missing-scope line only in the inner API's logger, slog.Default() without one", outerSink.all(), innerSink.all(), defaultSink.all())
+					break
+				}
+			}
+		})
 	}
 }
 

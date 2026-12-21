@@ -3,7 +3,6 @@ package httpwire
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"slices"
 
 	"github.com/cplieger/go/errcode"
@@ -22,7 +21,7 @@ import (
 func RequirePerson(ctx context.Context, action string) error {
 	s := scopeOf(ctx)
 	if s == nil {
-		slog.Default().ErrorContext(ctx, "httpwire: RequirePerson called with a context that holds no row's scope", "action_bytes", len(action))
+		logErrorContext(ctx, "httpwire: RequirePerson called with a context that holds no row's scope", "action_bytes", len(action))
 		return &Error{Code: CodeInternalError}
 	}
 	if e, _ := s.person(ctx, action); e != nil {
