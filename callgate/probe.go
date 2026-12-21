@@ -2,7 +2,6 @@ package callgate
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/cplieger/go/masked"
@@ -41,7 +40,7 @@ func (g *Gate) Probe(ctx context.Context, credential masked.Secret, fn func(cont
 		switch cerr := ctx.Err(); {
 		case err == nil:
 			result = resultOK
-		case cerr != nil && errors.Is(err, cerr):
+		case cerr != nil && err == cerr: //nolint:errorlint // identity: clearRecord's own exits return ctx.Err() itself
 			result = resultCanceled
 		}
 		return cleared, err
@@ -58,8 +57,6 @@ func (g *Gate) Probe(ctx context.Context, credential masked.Secret, fn func(cont
 		return false, ctx.Err()
 	case refused:
 		result = string(re.Code)
-	case isStop(err):
-		result = resultCanceled
 	default:
 		result = kindResult(a.Kind)
 	}

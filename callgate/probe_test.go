@@ -3,6 +3,7 @@ package callgate_test
 import (
 	"context"
 	"errors"
+	"net/http"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -214,4 +215,38 @@ func TestProbeWaitsForSlot(t *testing.T) {
 		free2()
 		wg.Wait()
 	})
+}
+
+// TestProbe_aLimitBeforeARefusedAttemptIsLearned: a 429 with no stated end
+// on a named pool, then an attempt the gate refuses, teaches a probe the
+// limit as it teaches a call: the whole service holds on the curve.
+func TestProbe_aLimitBeforeARefusedAttemptIsLearned(t *testing.T) {
+	core := callgate.Attempt{Pool: "core", Known: true}
+	for _, tc := range []struct {
+		name string
+		run  func(t *testing.T, g *callgate.Gate, fn func(context.Context) error)
+	}{
+		{"call", func(t *testing.T, g *callgate.Gate, fn func(context.Context) error) {
+			_ = g.Bind(t.Context(), secret("key-a")).Call(t.Context(), callgate.Person, fn)
+		}},
+		{"probe", func(t *testing.T, g *callgate.Gate, fn func(context.Context) error) {
+			_, _ = g.Probe(t.Context(), secret("key-a"), fn)
+		}},
+	} {
+		inBubble(t, tc.name, func(t *testing.T) {
+			g := newGate(t, newStore(), hookFed)
+			var refused error
+			tc.run(t, g, func(ctx context.Context) error {
+				admitted(t, ctx, g, core).Done(true, http.StatusTooManyRequests)
+				_, refused = g.Admit(ctx, core)
+				return refused
+			})
+			refusal(t, refused, callgate.CodeHeld)
+			if called, err := ran(t, g.Bind(t.Context(), secret("key-a")), callgate.Person); called {
+				t.Errorf("a call after the learned limit ran, want it held")
+			} else {
+				refusal(t, err, callgate.CodeHeld)
+			}
+		})
+	}
 }

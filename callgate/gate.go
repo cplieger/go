@@ -38,8 +38,8 @@ type Gate struct {
 	// stop closes when the gate leaves its Set, after stopErr is set.
 	stop    chan struct{}
 	records chan struct{} // the records lock: see lockRecords
-	// obsIdle, made by leave while observer calls run, closes when the last
-	// of them ends.
+	// obsIdle, made by joinObservers while observer calls run, closes when
+	// the last of them ends.
 	obsIdle chan struct{}
 	// unstored is each refusal kept off in memory while its record is
 	// written, and after a failed write until Probe or Forget clears it.

@@ -19,14 +19,14 @@ import (
 
 // Config is one service's gate.
 type Config struct {
-	// Classify reads each error a call function returns, except nil, one
-	// holding a refusal of the gate's own, and the context error the gate
-	// answered an attempt with before its send; and each attempt's non-2xx
-	// status as an *httpclient.StatusError at its headers. Read a status in
-	// the function's error with errors.As: a reduced error holds a copy.
-	// Only a Limited answer at headers acts at once. A 429 it answers
-	// otherwise holds the attempt's pool for its Retry-After, or the curve's
-	// step; with no pool, the whole service. Required.
+	// Classify reads every error a call function returns, never nil, but
+	// one that holds a refusal of the gate's own, and each attempt's non-2xx
+	// status as an *httpclient.StatusError once its headers arrive. Read a
+	// status in the function's error with errors.As: a reduced error holds
+	// only a copy. Only a Limited answer at headers is acted on, at once. A
+	// 429 it answers otherwise holds the attempt's pool for its Retry-After,
+	// or with none for the curve's current step; with no pool it holds the
+	// whole service. Required.
 	Classify func(err error) Answer
 	// Disables holds the refused-credential record across restarts.
 	// Required. Reconfigure tells it from another store with ==, so it is a

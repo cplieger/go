@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -663,8 +664,9 @@ func TestRemove(t *testing.T) {
 		}
 	})
 	inBubble(t, "observer_waiting_on_a_slot_while_removed", func(t *testing.T) {
-		// A Call observer whose own call waits for a slot while Remove waits
-		// for the observer: Remove wakes the waiter first, so both return.
+		// A Call observer whose own call waits for a slot when Remove starts:
+		// Remove wakes the waiter before it waits for the observer, so both
+		// return while the slots are still held.
 		var (
 			s    callgate.Set
 			b    *callgate.Binding
@@ -689,21 +691,91 @@ func TestRemove(t *testing.T) {
 		hold := make(chan struct{})
 		running := []<-chan error{blocked(t, b, callgate.Person, hold, nil), blocked(t, b, callgate.Person, hold, nil)}
 		synctest.Wait()
+		released.Do(func() { close(release) })
+		synctest.Wait() // the observer's call now waits for a slot
+		select {
+		case err := <-nested:
+			t.Fatalf("the observer's call answered %v before Remove, want it waiting for a slot", err)
+		default:
+		}
 		removed := make(chan struct{})
 		go func() {
 			s.Remove("user:1")
 			close(removed)
 		}()
 		synctest.Wait()
-		released.Do(func() { close(release) })
-		if err := <-nested; !errors.Is(err, callgate.ErrRemoved) {
-			t.Errorf("the observer's call waiting for a slot answered %v, want ErrRemoved", err)
+		select {
+		case err := <-nested:
+			if !errors.Is(err, callgate.ErrRemoved) {
+				t.Errorf("the observer's call waiting for a slot answered %v, want ErrRemoved", err)
+			}
+		default:
+			t.Fatal("Remove left the observer's call waiting for a slot")
 		}
 		<-removed
 		<-first
 		close(hold)
 		for _, ch := range running {
 			<-ch
+		}
+	})
+	inBubble(t, "dequeued_state_deliveries_after_removal", func(t *testing.T) {
+		// Two State deliveries dequeued together, the first running when
+		// Remove starts: the second is never made.
+		var (
+			s     callgate.Set
+			mu    sync.Mutex
+			heard int
+			armed atomic.Bool
+		)
+		entered := make(chan struct{}, 2)
+		release := [2]chan struct{}{make(chan struct{}), make(chan struct{})}
+		var released [2]sync.Once
+		free := func(i int) { released[i].Do(func() { close(release[i]) }) }
+		t.Cleanup(func() { free(0); free(1) })
+		st := newStore()
+		_, b := add(t, &s, st, "user:1", []func(*callgate.Config){func(c *callgate.Config) {
+			c.Observer.State = func(string, callgate.State) {
+				if !armed.Load() {
+					return
+				}
+				mu.Lock()
+				n := heard
+				heard++
+				mu.Unlock()
+				if n < len(release) {
+					entered <- struct{}{}
+					<-release[n]
+				}
+			}
+		}})
+		armed.Store(true)
+		limit := func(pool string, d time.Duration) <-chan error {
+			got := make(chan error, 1)
+			go func() {
+				got <- b.Call(t.Context(), callgate.Person, returns(limited(callgate.Answer{Pool: pool, RetryAfter: d})))
+			}()
+			return got
+		}
+		first := limit("a", time.Minute)
+		<-entered
+		<-limit("b", 2*time.Minute)
+		<-limit("c", 3*time.Minute)
+		free(0)
+		<-entered // the second delivery, dequeued with the third
+		removed := make(chan struct{})
+		go func() {
+			s.Remove("user:1")
+			close(removed)
+		}()
+		synctest.Wait()
+		free(1)
+		<-removed
+		<-first
+		mu.Lock()
+		defer mu.Unlock()
+		if heard != 2 {
+			t.Errorf("Observer.State heard %d deliveries, want 2: the one dequeued with the running delivery is never made", heard)
 		}
 	})
 	inBubble(t, "running_refusal_writes_no_record", func(t *testing.T) {
@@ -767,6 +839,60 @@ func TestClose(t *testing.T) {
 		}
 		if g, ok := s.Get("user:1"); ok || g != nil {
 			t.Errorf("Get after Close = %v, %v; want none", g, ok)
+		}
+	})
+}
+
+// TestClose_stopsEveryGateBeforeItWaitsForObservers: Close stops both gates
+// before it waits for their observer calls in progress, and returns once
+// both end.
+func TestClose_stopsEveryGateBeforeItWaitsForObservers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var s callgate.Set
+		st := newStore()
+		entered, release := make(chan struct{}, 2), make(chan struct{})
+		var released sync.Once
+		t.Cleanup(func() { released.Do(func() { close(release) }) })
+		observer := func(c *callgate.Config) {
+			var once sync.Once
+			c.Observer.Call = func(string, callgate.Class, string, time.Duration) {
+				once.Do(func() {
+					entered <- struct{}{}
+					<-release
+				})
+			}
+		}
+		_, b1 := add(t, &s, st, "user:1", []func(*callgate.Config){observer})
+		_, b2 := add(t, &s, st, "user:2", []func(*callgate.Config){observer})
+		bindings := []*callgate.Binding{b1, b2}
+		var calls []<-chan error
+		for _, b := range bindings {
+			got := make(chan error, 1)
+			go func() { got <- b.Call(t.Context(), callgate.Person, returns(nil)) }()
+			calls = append(calls, got)
+		}
+		<-entered
+		<-entered
+		closed := make(chan struct{})
+		go func() {
+			s.Close()
+			close(closed)
+		}()
+		synctest.Wait()
+		select {
+		case <-closed:
+			t.Fatal("Close returned while observer calls were running")
+		default:
+		}
+		for i, b := range bindings {
+			if called, err := ran(t, b, callgate.Person); called || !errors.Is(err, callgate.ErrClosed) {
+				t.Errorf("gate %d while Close waits for observers: ran %v, err %v; want ErrClosed", i+1, called, err)
+			}
+		}
+		released.Do(func() { close(release) })
+		<-closed
+		for _, got := range calls {
+			<-got
 		}
 	})
 }

@@ -112,6 +112,7 @@ type endingRecords struct {
 	*store
 	hashWaits bool
 	cancel    atomic.Pointer[context.CancelFunc]
+	deleted   atomic.Pointer[context.CancelFunc] // ended after the next delete
 	ended     atomic.Bool
 	after     atomic.Int32
 	reads     atomic.Int32
@@ -157,7 +158,11 @@ func (s *endingRecords) PutDisable(ctx context.Context, gate string, r callgate.
 func (s *endingRecords) DeleteDisable(ctx context.Context, gate, fingerprint string) error {
 	s.started()
 	s.deletes.Add(1)
-	return s.store.DeleteDisable(ctx, gate, fingerprint)
+	err := s.store.DeleteDisable(ctx, gate, fingerprint)
+	if cancel := s.deleted.Swap(nil); cancel != nil {
+		(*cancel)()
+	}
+	return err
 }
 
 // arm makes the next Verify end ctx's cancel.
@@ -193,6 +198,30 @@ func TestForget_deletesNothingOnceItsContextEnded(t *testing.T) {
 	}
 	if n := rs.deletes.Load(); n != 0 {
 		t.Errorf("records deleted after Forget's context ended = %d, want 0", n)
+	}
+}
+
+// TestForget_aDeleteCompletedAsItsContextEndsIsApplied: a Forget whose
+// context ends just after its one delete completed answers nil and clears
+// the credential, so the next call runs.
+func TestForget_aDeleteCompletedAsItsContextEndsIsApplied(t *testing.T) {
+	rs := &endingRecords{store: newStore()}
+	g := newGate(t, rs.store, func(c *callgate.Config) { c.Disables = rs })
+	b := g.Bind(t.Context(), secret("key-a"))
+	if err := b.Call(t.Context(), callgate.Person, returns(attributedRefused())); err == nil {
+		t.Fatal("an attributed refusal returned nil")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	rs.deleted.Store(&cancel)
+	if err := g.Forget(ctx, secret("key-a")); err != nil {
+		t.Errorf("Forget ended just after its delete completed = %v, want nil", err)
+	}
+	if n := rs.deletes.Load(); n != 1 {
+		t.Errorf("records deleted = %d, want 1", n)
+	}
+	if called, err := ran(t, b, callgate.Person); !called || err != nil {
+		t.Errorf("a call after the forget: ran %v, err %v; want it run", called, err)
 	}
 }
 
@@ -254,7 +283,7 @@ func TestAttempt_anUnclassifiedWriteEndedAsItIsLoggedAnswersItsContext(t *testin
 	armed := &atomic.Pointer[context.CancelFunc]{}
 	g := newGate(t, newStore(), hookFed, func(c *callgate.Config) { c.Logger = slog.New(cancelOnLog{cancel: armed}) })
 	var err error
-	r := g.Bind(t.Context(), secret("key-a")).Act(t.Context(), callgate.Person, func(ctx context.Context) error {
+	g.Bind(t.Context(), secret("key-a")).Act(t.Context(), callgate.Person, func(ctx context.Context) error {
 		actx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		armed.Store(&cancel)
@@ -264,9 +293,6 @@ func TestAttempt_anUnclassifiedWriteEndedAsItIsLoggedAnswersItsContext(t *testin
 	var re *callgate.RefusedError
 	if !errors.Is(err, context.Canceled) || errors.As(err, &re) {
 		t.Errorf("Admit of an unclassified write ended as it was logged = %v, want context.Canceled and no refusal", err)
-	}
-	if r.Outcome != callgate.OutcomeRefused || r.Answer != (callgate.Answer{}) || !errors.Is(r.Err, context.Canceled) {
-		t.Errorf("Act whose only attempt the gate stopped unsent = %+v, want OutcomeRefused, a zero Answer and context.Canceled", r)
 	}
 }
 
