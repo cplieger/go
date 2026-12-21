@@ -2,6 +2,13 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## The concept pages match the server's account, envelope and cursor rules
+
+### Wire
+
+1. The accounts, error envelope, idempotency keys, pages, streams, transport and wire version pages a document carries changed. No answer the server writes changed.
+2. Regenerate the document, the reference and the clients together: the document's text changed, so Wire-Version moves.
+
 ## A listener refusal written to a writer of its own inside an API's row is the listener's answer
 
 ### Source
