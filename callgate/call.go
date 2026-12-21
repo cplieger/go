@@ -52,12 +52,15 @@ func (n *attempts) released() bool {
 }
 
 // trail is the attempts of a call: the last one sent, the last write sent,
-// whether another attempt came to g after that write, and the least sure
-// outcome of the writes another attempt followed.
+// whether another attempt came to g after that write, the least sure
+// outcome of the writes another attempt followed, and whether the gate
+// stopped the last attempt to arrive unsent because its own context ended,
+// with nothing sent since.
 type trail struct {
 	last, write sent
 	followed    Outcome
 	afterWrite  bool
+	stopped     bool
 }
 
 // sent is one attempt the gate sent: as a write, whether it ran; answered tells
@@ -89,6 +92,24 @@ func (n *attempts) arrive(rewritten bool) {
 		n.tr.followed = lessSure(n.tr.followed, n.tr.write.outcome)
 	}
 	n.tr.afterWrite = n.tr.write.ok
+	n.tr.stopped = false
+}
+
+// stopIf marks the attempt that just arrived stopped unsent when err, the
+// gate's answer to it, is its own context's end; n may be nil.
+func (n *attempts) stopIf(ctx context.Context, err error) {
+	if n == nil || err == nil || !errors.Is(err, ctx.Err()) {
+		return
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.tr.stopped = true
+}
+
+// unsent reports err a context's end that follows the gate stopping the
+// call's last attempt unsent, so it shows nothing of the upstream.
+func (t *trail) unsent(err error) bool {
+	return t.stopped && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded))
 }
 
 // met is what an attempt sent on pool met, and its status error for a
@@ -124,7 +145,7 @@ func met(pool string, resp *http.Response, err error) (sent, *httpclient.StatusE
 func (n *attempts) add(write bool, a *sent) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	n.tr.last = *a
+	n.tr.last, n.tr.stopped = *a, false
 	if write {
 		n.tr.write, n.tr.afterWrite = *a, false
 	}
@@ -207,7 +228,7 @@ func (b *Binding) run(ctx context.Context, c Class, act bool, fn func(context.Co
 	start := time.Now()
 	err = fn(context.WithValue(context.WithValue(ctx, classKey, c), sentKey, seen))
 	end = callEnd{took: time.Since(start), ran: true, trail: seen.trail()}
-	end.result, end.answer, err = b.g.learn(ctx, b, &cfg, err, &end.trail.last)
+	end.result, end.answer, err = b.g.learn(ctx, b, &cfg, err, &end.trail)
 	return end, err
 }
 
@@ -322,9 +343,11 @@ func (g *Gate) refuse(code errcode.Code, until time.Time) error {
 
 // learn turns fn's error into the call's result, its answer and at most one
 // transition. A fn cut by ctx's end teaches only a limit, and its answer is a
-// Transient one, since what it sent may have run. last is the attempt the
-// gate sent last in the call.
-func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error, last *sent) (string, Answer, error) {
+// Transient one, since what it sent may have run, unless the gate stopped its
+// last attempt unsent: then the attempts sent before decide it. ctx is read
+// again after Budget and the lock wait, before a lesson applies. tr is what
+// the gate saw of the call's attempts.
+func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error, tr *trail) (string, Answer, error) {
 	if err == nil {
 		if b.live() {
 			g.mu.Lock()
@@ -333,34 +356,28 @@ func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error, la
 		}
 		return resultOK, Answer{}, nil
 	}
-	a, learns := cfg.lesson(err, last)
+	a, learns := cfg.lesson(err, tr)
 	if a.Kind == Limited {
 		// The upstream's limit is the service's, so a released binding's
 		// or a cancelled caller's answer still holds it.
-		g.limit(a, last)
+		g.limit(a, &tr.last)
 	}
 	switch {
 	case ctx.Err() != nil:
-		return resultCanceled, Answer{Kind: Transient, Cause: httpclient.CauseOf(ctx.Err())}, ctx.Err()
+		return canceledEnd(ctx, tr, err, a)
 	case !learns:
 		return refusalResult(err), Answer{}, err
 	}
 	switch a.Kind {
 	case Deferred:
-		return "deferred", a, &RefusedError{Code: CodeReserve, Service: cfg.Service, Until: reserveEnd(cfg, a.Pool), Err: cause(err)}
-	case Refused, Transient:
-		var s *disableSave
-		g.mu.Lock()
-		if b.live() {
-			if a.Kind == Transient {
-				g.transient(a)
-			} else if !b.credential.IsZero() {
-				s = g.refused(b, a)
-			}
+		until := reserveEnd(cfg, a.Pool)
+		if ctx.Err() != nil {
+			return canceledEnd(ctx, tr, err, a)
 		}
-		g.unlock()
-		if s != nil {
-			g.save(ctx, s)
+		return "deferred", a, &RefusedError{Code: CodeReserve, Service: cfg.Service, Until: until, Err: cause(err)}
+	case Refused, Transient:
+		if !g.teach(ctx, b, a) {
+			return canceledEnd(ctx, tr, err, a)
 		}
 	case OK, Limited:
 		// OK changes no state, and g.limit above learned Limited.
@@ -368,13 +385,50 @@ func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error, la
 	return kindResult(a.Kind), a, err
 }
 
+// canceledEnd is the end of a call whose ctx ended before its lesson
+// applied: ctx's error, with a Transient answer since what it sent may have
+// run, unless the gate stopped its last attempt unsent, when a, learned from
+// the attempts sent before it, stands.
+func canceledEnd(ctx context.Context, tr *trail, err error, a Answer) (string, Answer, error) {
+	if !tr.unsent(err) {
+		a = Answer{Kind: Transient, Cause: httpclient.CauseOf(ctx.Err())}
+	}
+	return resultCanceled, a, ctx.Err()
+}
+
+// teach applies a, a Refused or Transient answer, for a live b, then writes
+// the disable record it needs; false when ctx ended while it waited for
+// g.mu, which applies nothing.
+func (g *Gate) teach(ctx context.Context, b *Binding, a Answer) bool {
+	var s *disableSave
+	g.mu.Lock()
+	if ctx.Err() != nil {
+		g.mu.Unlock()
+		return false
+	}
+	if b.live() {
+		if a.Kind == Transient {
+			g.transient(a)
+		} else if !b.credential.IsZero() {
+			s = g.refused(b, a)
+		}
+	}
+	g.unlock()
+	if s != nil {
+		g.save(ctx, s)
+	}
+	return true
+}
+
 // lesson is the answer a call learns from fn's error, false for nothing. A
-// refusal from the gate teaches nothing itself, and the attempt sent before it,
-// which fn never saw, is learned from what it met; no answer may have run.
-func (c *Config) lesson(err error, last *sent) (Answer, bool) {
-	if _, ok := refusalIn(err); !ok {
+// refusal from the gate, or the end of an attempt it stopped unsent, teaches
+// nothing itself, and the attempt sent before it, which fn never saw, is
+// learned from what it met; no answer may have run.
+func (c *Config) lesson(err error, tr *trail) (Answer, bool) {
+	if _, ok := refusalIn(err); !ok && !tr.unsent(err) {
 		return c.answer(err), true
 	}
+	last := &tr.last
 	switch {
 	case !last.ok:
 		return Answer{}, false
@@ -436,13 +490,8 @@ func (g *Gate) observeCall(c Class, result string, took time.Duration) {
 	g.mu.Lock()
 	observe := g.cfg.Observer.Call
 	g.mu.Unlock()
-	if observe == nil {
-		return
-	}
-	g.obs.RLock()
-	defer g.obs.RUnlock()
-	if !g.silent {
-		observe(g.name, c, result, took)
+	if observe != nil {
+		g.observe(func() { observe(g.name, c, result, took) })
 	}
 }
 

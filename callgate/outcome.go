@@ -117,6 +117,9 @@ func (b *Binding) Act(ctx context.Context, c Class, fn func(context.Context) err
 		return Result{Outcome: OutcomeOK}
 	case !end.ran:
 		return Result{Outcome: OutcomeRefused, Err: err}
+	case !tr.last.ok && tr.unsent(err):
+		// Nothing was sent, and the gate stopped the last attempt unsent.
+		return Result{Outcome: OutcomeRefused, Answer: end.answer, Err: err}
 	case tr.write.ok:
 		o = tr.followed
 		w := tr.write

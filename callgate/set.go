@@ -177,11 +177,20 @@ func (s *Set) Close() {
 }
 
 // leave stops g with err: its observer silenced first, so a waiter woken
-// below reports nothing, then its waiters and its end timer.
+// below reports nothing, and the observer calls running waited for, then its
+// waiters and its end timer.
 func (g *Gate) leave(err error) {
-	g.obs.Lock()
+	g.obsMu.Lock()
 	g.silent = true
-	g.obs.Unlock()
+	var idle chan struct{}
+	if g.observing > 0 {
+		idle = make(chan struct{})
+		g.obsIdle = idle
+	}
+	g.obsMu.Unlock()
+	if idle != nil {
+		<-idle
+	}
 	g.mu.Lock()
 	g.stopErr = err
 	close(g.stop)

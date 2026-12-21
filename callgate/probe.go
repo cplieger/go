@@ -36,16 +36,22 @@ func (g *Gate) Probe(ctx context.Context, credential masked.Secret, fn func(cont
 	err = fn(context.WithValue(context.WithValue(ctx, classKey, Person), sentKey, seen))
 	took = time.Since(start)
 	if err == nil {
-		result = resultOK
-		return g.clearRecord(ctx, &cfg, credential)
+		cleared, err = g.clearRecord(ctx, &cfg, credential)
+		switch {
+		case err == nil:
+			result = resultOK
+		case ctx.Err() != nil:
+			result = resultCanceled
+		}
+		return cleared, err
 	}
+	tr := seen.trail()
 	re, refused := refusalIn(err)
 	var a Answer
-	if !refused {
+	if !refused && !tr.unsent(err) {
 		a = cfg.answer(err)
 	}
 	if a.Kind == Limited {
-		tr := seen.trail()
 		g.limit(a, &tr.last)
 	}
 	switch {
@@ -54,9 +60,11 @@ func (g *Gate) Probe(ctx context.Context, credential masked.Secret, fn func(cont
 		return false, ctx.Err()
 	case refused:
 		result = string(re.Code)
-		return false, err
+	case tr.unsent(err):
+		result = resultCanceled
+	default:
+		result = kindResult(a.Kind)
 	}
-	result = kindResult(a.Kind)
 	return false, err
 }
 

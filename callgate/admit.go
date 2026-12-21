@@ -43,7 +43,9 @@ func (g *Gate) Admit(ctx context.Context, a Attempt) (*Admitted, error) {
 	if seen != nil {
 		seen.arrive(false)
 	}
-	return g.admit(ctx, &cfg, seen, a, a.Write || !a.Known, "")
+	admitted, err := g.admit(ctx, &cfg, seen, a, a.Write || !a.Known, "")
+	seen.stopIf(ctx, err)
+	return admitted, err
 }
 
 // Headers reports the attempt's answer once its status and headers arrive,
