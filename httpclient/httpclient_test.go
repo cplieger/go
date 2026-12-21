@@ -914,11 +914,12 @@ func TestDoRateLimitOnly_zero_retry_after_uses_max_wait(t *testing.T) {
 	cancel()
 	// RetryAfter==0 must NOT override the (large) max wait: the wait is an hour,
 	// and the cancelled context returns its error at once.
-	err := doRateLimited(ctx, 2, time.Hour, func(_ context.Context) error {
-		return NewStatusError(http.StatusTooManyRequests, 0)
-	})
-	if !errors.Is(err, context.Canceled) {
-		t.Errorf("Do(rate-limit-only, RetryAfter=0) = %v, want context.Canceled (max wait honored)", err)
+	var waits []time.Duration
+	_, err := Do(ctx, func(context.Context) (struct{}, error) {
+		return struct{}{}, NewStatusError(http.StatusTooManyRequests, 0)
+	}, WithRateLimitOnly(time.Hour), WithMaxAttempts(2), WithObserver(Observer{Attempt: func(a Attempt) { waits = append(waits, a.Wait) }}))
+	if !errors.Is(err, context.Canceled) || len(waits) != 1 || waits[0] != time.Hour {
+		t.Errorf("Do(rate-limit-only, RetryAfter=0) = %v with waits %v, want context.Canceled after one wait of 1h", err, waits)
 	}
 }
 
