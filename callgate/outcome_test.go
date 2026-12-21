@@ -484,7 +484,7 @@ func TestResultError(t *testing.T) {
 		{name: "write_redirect_reread_refused", r: redirectReread, redirect: redirect, absent: []error{callgate.ErrOutcomeUnknown, callgate.ErrCooldownActive}},
 		{name: "unknown_write_redirect_reduced", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: reduced(redirect)}, redirect: redirect, absent: []error{callgate.ErrOutcomeUnknown}},
 		{name: "unknown_write_redirect_boxed_with_children", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: boxed{redirect, []error{errBusy}}}, redirect: redirect, absent: []error{callgate.ErrOutcomeUnknown}},
-		{name: "unknown_write_redirect_after_a_refusal_reduced", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: reduced(fmt.Errorf("forge: %w", errors.Join(held, redirect)))}, redirect: bareRedirect, absent: []error{callgate.ErrOutcomeUnknown, callgate.ErrHeld}},
+		{name: "unknown_write_redirect_after_a_refusal_reduced", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: reduced(fmt.Errorf("forge: %w", errors.Join(held, redirect)))}, redirect: redirect, absent: []error{callgate.ErrOutcomeUnknown, callgate.ErrHeld}},
 		{name: "unknown_write_redirect_sentinel_alone", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: fmt.Errorf("forge: %w", callgate.ErrWriteRedirect)}, redirect: bareRedirect, absent: []error{callgate.ErrOutcomeUnknown}},
 		{name: "unknown_write_redirect_drops_its_cause", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: leaky}, redirect: leakyRebuilt, absent: []error{callgate.ErrOutcomeUnknown, canary}},
 		{name: "unknown_write_redirect_reduced_drops_its_cause", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: reduced(leaky)}, redirect: leakyRebuilt, absent: []error{callgate.ErrOutcomeUnknown, canary}},
