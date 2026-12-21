@@ -33,16 +33,8 @@ func isAllDigits(s string) bool {
 	return true
 }
 
-// isStaleTempName reports whether name is one this package created:
-// ".atomicfile-<digits>.tmp", with a non-empty all-digit middle. The digit
-// requirement mirrors randomTempName's decimal middle exactly, so a
-// caller-owned file that merely shares the prefix and suffix (e.g.
-// ".atomicfile-notes.tmp") is never matched and never deleted.
-//
-// CutPrefix and CutSuffix rather than HasPrefix/HasSuffix plus a hand-computed
-// slice: the arithmetic form was correct, but only because the prefix and suffix
-// cannot overlap, so a reader had to prove that before believing the bounds.
-// Cutting removes the argument along with the arithmetic.
+// isStaleTempName is IsPackageTemp; its all-digit middle is randomTempName's
+// decimal one.
 func isStaleTempName(name string) bool {
 	middle, ok := strings.CutPrefix(name, tempPrefix)
 	if !ok {

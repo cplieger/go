@@ -6,21 +6,13 @@ import (
 	"strings"
 )
 
-// ValidatePath checks path against the rule this package's absolute-path
-// entry points apply (WriteFile, WriteReader, NewPendingFile, ReadBounded),
-// returning nil when acceptable and otherwise ErrEmptyPath or ErrUnsafePath.
-// It runs the same check those entry points run, so acceptance here and a
-// later write's rejection cannot drift apart.
-//
-// Unlike filepath.IsAbs, this also rejects an embedded NUL byte, matching
-// what every write here refuses. Nothing on the filesystem is consulted: nil
-// means the path is well formed, not that a write there will succeed
-// (ProbeWritable answers that by actually writing).
-//
-// Being absolute is not containment: filepath.Clean normalizes ".." in an
-// absolute path, so nil says nothing about which subtree the path lands in.
-// A caller confining writes to a directory tree uses the *os.Root-backed
-// APIs (WriteFileInRoot / WriteReaderInRoot).
+// ValidatePath runs the check the absolute-path entry points run (WriteFile,
+// WriteReader, NewPendingFile, ReadBounded), so the two cannot drift: nil,
+// ErrEmptyPath or ErrUnsafePath. Unlike filepath.IsAbs it also refuses an
+// embedded NUL byte. It consults nothing on the filesystem, so nil is no
+// promise a write succeeds (ProbeWritable answers that), and absolute is not
+// confinement: Clean resolves ".." lexically, so confine writes to a tree
+// with WriteFileInRoot or WriteReaderInRoot.
 func ValidatePath(path string) error {
 	_, err := validateAbsClean(path)
 	return err

@@ -177,15 +177,14 @@ func WithMkdirMode(mode os.FileMode) WriteOption {
 	return writeOption(func(c *cfg) { c.mkdirMode, c.mkdirModeSet, c.mkdirAll = mode, true, false })
 }
 
-// WithMkdirAll with create true makes a write or probe create missing
-// parent directories first, as os.MkdirAll does: 0777 through the umask and
-// any inherited ACL, with no mode chmod'ed or checked, on every platform.
-// Each created directory is synced into its parent where the platform syncs
-// directories; on Windows the write's flush of the published file persists
-// them on local NTFS, and Result.Durable is false on other volumes. Use
-// WithMkdirMode instead for a directory whose readers must be restricted.
-// WithMkdirAll(false) creates nothing. Either way it and WithMkdirMode
-// replace each other; the last call wins.
+// WithMkdirAll with create true makes a write or probe create missing parent
+// directories first, as os.MkdirAll does: 0777 through the umask and any
+// inherited ACL, no mode chmod'ed or checked, on every platform. Each is
+// synced into its parent where the platform syncs directories; on Windows the
+// write's flush of the published file persists them on local NTFS, and
+// Result.Durable is false on other volumes. For restricted readers use
+// WithMkdirMode. False creates nothing; it and WithMkdirMode replace each
+// other, the last winning.
 func WithMkdirAll(create bool) WriteOption {
 	return writeOption(func(c *cfg) { c.mkdirMode, c.mkdirModeSet, c.mkdirAll = 0, false, create })
 }

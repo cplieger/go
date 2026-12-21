@@ -10,16 +10,11 @@ import (
 	"time"
 )
 
-// TestValidatePathPerformsNoFilesystemIO pins the property that separates
-// ValidatePath from ProbeWritable: the gate inspects the string and consults
-// nothing on disk. Every path below is one an implementation that stat-ed,
-// opened, or staged a file could not accept — a name that does not exist, a
-// name whose parent is a regular file (any open of it is ENOTDIR), a name under
-// a directory that does not exist, a directory, a FIFO (a blocking open never
-// returns), and an existing file a create-and-remove probe would have
-// truncated. The directory is snapshotted around the batch, and the seeded
-// file's content and identity re-checked, so a staged temp or a touched file
-// would surface even if the verdicts stayed nil.
+// ValidatePath consults nothing on disk: each path below is one an implementation
+// that stat-ed, opened or staged a file could not accept (a missing name, a name
+// under a regular file or a missing directory, a directory, a FIFO, an existing
+// file a probe would truncate), and the directory and the seeded file are compared
+// around the batch, so a staged temp or a touched file shows even with nil verdicts.
 func TestValidatePathPerformsNoFilesystemIO(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

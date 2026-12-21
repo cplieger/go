@@ -18,18 +18,14 @@ func saturateAdd(a, b int64) int64 {
 	return sum
 }
 
-// ReadBounded opens path and reads at most maxBytes from it, returning
-// ErrFileTooLarge if the file exceeds maxBytes, including if it grows past
-// the limit during the read. ctx is checked before the open and before the
-// read. Only regular files are read: a directory, named pipe, device node or
-// socket is refused with ErrNotRegular, and the open is non-blocking so a
-// FIFO with no writer cannot stall the caller. It follows symlinks, unlike
-// the write primitives: a caller reading from a directory a less-trusted
-// principal can write uses ReadBoundedInRoot. On Windows its open handle
-// does not block a filesafe write of the file.
-//
-// maxBytes 0 admits only an empty file, and a negative maxBytes returns
-// ErrInvalidArgument: a read bound is never "no cap", unlike WithMaxBytes.
+// ReadBounded reads at most maxBytes from path, or ErrFileTooLarge, also for
+// a file that grows past it during the read; ctx is checked before the open
+// and before the read. Only a regular file is read (else ErrNotRegular),
+// opened non-blocking so a FIFO with no writer cannot stall it. Unlike the
+// writes it follows symlinks: read where a less-trusted principal can write
+// with ReadBoundedInRoot. On Windows its handle does not block a filesafe
+// write. maxBytes 0 admits only an empty file; a negative one is
+// ErrInvalidArgument: a read bound is never "no cap", as WithMaxBytes can be.
 func ReadBounded(ctx context.Context, path string, maxBytes int64) ([]byte, error) {
 	cleanPath, err := validateAbsClean(path)
 	if err != nil {
