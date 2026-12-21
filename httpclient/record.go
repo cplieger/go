@@ -169,9 +169,9 @@ type sample struct {
 	v       error
 	snap    error                      // a kept read's copy of one of this package's errors with settable fields
 	kid     error                      // its one child: Unwrap() error, or a proxy error's cause
-	kids    []error                    // Unwrap() []error, nil slots included, held only while reading
 	label   string                     // an operation's Op, a syscall error's Syscall, a stage's step
 	network string                     // an operation's Net
+	kids    []error                    // Unwrap() []error, nil slots included, held only while reading
 	local   facts                      // its own facts, without its children's
 	reason  answer[ProxyConnectReason] // a tunnel operation's, read at its first place; a proxy error's own
 	hands   span                       // its As answers in the read's hand list
@@ -223,18 +223,19 @@ func (s *store[T]) add(t T) int {
 // place is one occurrence of a value in a kept read, in preorder: its As
 // answers' places, then its children's.
 type place struct {
-	alias  error // the value an As answer gave for this place
-	kids   []int // its children's places; noPlace for a nil slot
-	hands  []handAt
-	f      facts
-	s      int          // its sample, or noPlace where the read was cut
-	tmo    answer[bool] // its Timeout, as a wrapper above it reads it
-	ntmo   answer[bool] // the net.Error answer errors.As finds on it
-	via    target       // the target an As answer gave it for, structural for a child
-	inHand bool         // it lies under an As answer, which errors.As never enters
-	hidden bool         // an earlier view did not show it
-	free   bool         // a door's mark, which no read charges
-	unpaid bool         // a cut where the budget ran out, which charged nothing
+	alias       error // the value an As answer gave for this place, which ProxyConnectErrorOf returns
+	kids        []int // its children's places; noPlace for a nil slot
+	hands       []handAt
+	aliasReason answer[ProxyConnectReason] // that value's reason, when it is a *ProxyConnectError
+	f           facts
+	s           int          // its sample, or noPlace where the read was cut
+	tmo         answer[bool] // its Timeout, as a wrapper above it reads it
+	ntmo        answer[bool] // the net.Error answer errors.As finds on it
+	via         target       // the target an As answer gave it for, structural for a child
+	inHand      bool         // it lies under an As answer, which errors.As never enters
+	hidden      bool         // an earlier view did not show it
+	free        bool         // a door's mark, which no read charges
+	unpaid      bool         // a cut where the budget ran out, which charged nothing
 }
 
 // structural is the via of a place that is no As answer.
@@ -257,20 +258,30 @@ type record struct {
 // that view's visibility; a read of the value replays the place. raw marks a
 // door's raw return, which a read replays and LogSafeError still reduces.
 type source struct {
-	rec   *record
-	shown []bool
-	at    int
-	raw   bool
+	rec    *record
+	shown  []bool
+	at     int
+	parent int // for a network copy's cause, the copy's place; else noPlace
+	raw    bool
 }
 
-// sourceOf is the place err stands for, nil when it stands for none.
+// sourceOf is the place err stands for, nil when it stands for none. Only the
+// exact types a view emits count: a type of yours that embeds one of them
+// stands for no place, so it is read and reduced as itself.
 func sourceOf(err error) *source {
-	p, ok := err.(placed)
-	if !ok || reflect.ValueOf(err).IsNil() {
+	switch err.(type) {
+	case *diagError, *permanentError, *transientError, *attemptTimeoutError, *stageError,
+		*elapsedError, *exhaustedError, *hintedExhaustedError, *ProxyConnectError:
+	default:
 		return nil
 	}
-	if src := p.placeOf(); src != nil && src.rec != nil {
-		return src
+	if reflect.ValueOf(err).IsNil() {
+		return nil
+	}
+	if p, ok := err.(placed); ok {
+		if src := p.placeOf(); src != nil && src.rec != nil {
+			return src
+		}
 	}
 	return nil
 }
@@ -573,8 +584,8 @@ type below struct {
 	handNet answer[bool]
 }
 
-func (b *below) hand(t target, v error, r *result) {
-	b.handed = b.handed.join(contribution(t, v, r))
+func (b *below) hand(t target, pceReason answer[ProxyConnectReason], r *result) {
+	b.handed = b.handed.join(contribution(t, pceReason, r))
 	if t == tNetError {
 		b.handNet = r.tmo
 	}
@@ -593,8 +604,9 @@ func (c *capture) visit(i int) result {
 		h := *c.hands.at(hs.first + j)
 		c.via = h.t
 		r := c.read(h.v)
-		c.aliasAt(r.at, h.v)
-		b.hand(h.t, h.v, &r)
+		reason := reasonOf(h.v)
+		c.aliasAt(r.at, h.v, reason)
+		b.hand(h.t, reason, &r)
 		c.handAt(at, h.t, r.at)
 	}
 	words := c.socksWords(c.samples.at(i))
@@ -609,18 +621,42 @@ func (c *capture) visit(i int) result {
 	s = c.samples.at(i)
 	s.active = false
 	if s.kind == kOp && !s.read {
-		reason, tunnel := tunnelReason(s.label, b.child.f, words)
-		s.reason, s.read = answer[ProxyConnectReason]{v: reason, ok: tunnel}, true
+		s.reason, s.read = recordedReason(s), true
+		if !s.reason.ok {
+			reason, tunnel := tunnelReason(s.label, b.child.f, words)
+			s.reason = answer[ProxyConnectReason]{v: reason, ok: tunnel}
+		}
 	}
 	r := fold(s, &b)
 	return c.close(at, s, &r, b.handNet)
 }
 
-// aliasAt records at place at the value an As answer gave for it.
-func (c *capture) aliasAt(at int, v error) {
-	if at != noPlace {
-		c.places[at].alias = v
+// recordedReason is the tunnel reason an earlier read recorded for the
+// operation s copies unedited, which the copy's cause names; a reason is read
+// once, where the tunnel is read.
+func recordedReason(s *sample) answer[ProxyConnectReason] {
+	src := sourceOf(s.kid)
+	if src == nil || src.parent == noPlace {
+		return answer[ProxyConnectReason]{}
 	}
+	if p := src.rec.placed(src.parent); p != nil && p.kind == kOp && p.read && p.label == s.label && p.network == s.network {
+		return p.reason
+	}
+	return answer[ProxyConnectReason]{}
+}
+
+func (c *capture) aliasAt(at int, v error, reason answer[ProxyConnectReason]) {
+	if at != noPlace {
+		c.places[at].alias, c.places[at].aliasReason = v, reason
+	}
+}
+
+// reasonOf is v's reason when it is a *ProxyConnectError, read once.
+func reasonOf(v error) answer[ProxyConnectReason] {
+	if pce, ok := v.(*ProxyConnectError); ok && pce != nil {
+		return answer[ProxyConnectReason]{v: pce.reason, ok: true}
+	}
+	return answer[ProxyConnectReason]{}
 }
 
 // socksWords is a SOCKS5 reply's text under an operation the read meets
@@ -637,7 +673,7 @@ func (c *capture) socksWords(s *sample) string {
 func (c *capture) readKids(at int, kids []error, b *below) {
 	for _, k := range kids {
 		switch {
-		case c.left == 0:
+		case c.left == 0 && !free(k):
 			r := c.cut(false)
 			b.f.found |= foundCut
 			c.kidAt(at, r.at)
@@ -671,9 +707,9 @@ func (c *capture) replay(rec *record, p int, shown []bool) result {
 	for _, h := range old.hands {
 		c.via = h.t
 		r := c.replayAt(rec, h.at, shown)
-		alias := rec.places[h.at].alias
-		c.aliasAt(r.at, alias)
-		b.hand(h.t, alias, &r)
+		hp := &rec.places[h.at]
+		c.aliasAt(r.at, hp.alias, hp.aliasReason)
+		b.hand(h.t, hp.aliasReason, &r)
 		c.handAt(at, h.t, r.at)
 	}
 	if s.multi {
@@ -691,7 +727,7 @@ func (c *capture) replay(rec *record, p int, shown []bool) result {
 func (c *capture) replayKids(rec *record, kids []int, shown []bool, at int, b *below) {
 	for _, k := range kids {
 		switch {
-		case c.left == 0:
+		case c.left == 0 && (k == noPlace || !rec.places[k].free):
 			r := c.cut(false)
 			b.f.found |= foundCut
 			c.kidAt(at, r.at)
@@ -705,6 +741,12 @@ func (c *capture) replayKids(rec *record, kids []int, shown []bool, at int, b *b
 		b.f = b.f.join(r.f)
 		c.kidAt(at, r.at)
 	}
+}
+
+// free reports a value that stands for a door's mark, which no read charges.
+func free(err error) bool {
+	src := sourceOf(err)
+	return src != nil && src.rec.places[src.at].free
 }
 
 // replayAt reads place p of an earlier record at a new place, charging what
@@ -766,7 +808,11 @@ func fold(s *sample, b *below) result {
 		own := facts{verdict: f.verdict}
 		f.verdict = answer[bool]{}
 		r.f, r.tmo = own.then(f.then(b.f).join(b.handed)), s.tmo
-	case kURL, kSyscall, kPath:
+	case kURL:
+		// A *url.Error over a tunnel stands for it: an As answer reads its reason.
+		r.f, r.tmo = f.then(b.f), answer[bool]{v: b.child.tmo.v, ok: true}
+		r.base, r.reason, r.alias = b.child.base, b.child.reason, s.local.found&foundReset
+	case kSyscall, kPath:
 		r.f, r.tmo = f.then(b.f), answer[bool]{v: b.child.tmo.v, ok: true}
 	case kOp:
 		base := f.then(opFacts(s.label, b.f)).then(b.f)
@@ -796,18 +842,15 @@ func fold(s *sample, b *below) result {
 	default:
 		r.f = f.then(b.f)
 	}
-	switch {
-	case s.kind == kOp && s.label == "remote error":
+	if s.kind == kOp && s.label == "remote error" {
 		r.alias = foundTLS
-	case s.kind == kURL:
-		r.alias = s.local.found & foundReset
 	}
 	return r
 }
 
 // contribution is what an As answer for t adds to its owner's facts, judged
 // for t's question alone; r is its place, which may have been cut.
-func contribution(t target, v error, r *result) facts {
+func contribution(t target, pceReason answer[ProxyConnectReason], r *result) facts {
 	if r.cut {
 		return facts{found: foundCut}
 	}
@@ -825,8 +868,8 @@ func contribution(t target, v error, r *result) facts {
 		g.verdict = answer[bool]{}
 		c = c.then(g)
 	case tPCE:
-		if pce, ok := v.(*ProxyConnectError); ok {
-			c = c.then(reasonFacts(pce.reason, r.base))
+		if pceReason.ok {
+			c = c.then(reasonFacts(pceReason.v, r.base))
 		}
 	case tTransient:
 		c.verdict = r.f.verdict
@@ -892,7 +935,9 @@ func (r *record) view(at int) error {
 }
 
 // source is the place root of this view, which a value it emits stands for.
-func (v *viewer) source(root int) source { return source{rec: v.rec, shown: v.shown, at: root} }
+func (v *viewer) source(root int) source {
+	return source{rec: v.rec, shown: v.shown, at: root, parent: noPlace}
+}
 
 // of renders place at as the value that stands for place root: at itself, or
 // the outermost stripped *url.Error above it. inPCE renders a tunnel operation
@@ -911,11 +956,11 @@ func (v *viewer) of(at, root int, inPCE bool) error {
 	switch s.kind {
 	case kForeign:
 		if kept(s.v) {
-			return v.carried(at, root, s.v)
+			return v.carried(at, root, pl, s.v)
 		}
 		return v.foreign(root, pl, s)
 	case kErrno, kTooLarge, kCAFile:
-		return v.carried(at, root, s.v)
+		return v.carried(at, root, pl, s.v)
 	case kNil:
 		return v.nilValue(root, s)
 	case kURL:
@@ -940,15 +985,21 @@ func (v *viewer) of(at, root int, inPCE bool) error {
 }
 
 // carried is a value that stands for itself where it is its own place, and is
-// held by a carrier where it stands for another; a named hang-up with no slot
-// left for its io.EOF matches the hang-up alone.
-func (v *viewer) carried(at, root int, value error) error {
-	switch {
-	case value == errServerClosed && v.left == 0: //nolint:errorlint // identity: the hang-up this package names
+// held by a carrier where it stands for another. What it unwraps to spends the
+// slots of its own; with none left, it matches only itself.
+func (v *viewer) carried(at, root int, pl *place, value error) error {
+	if len(pl.kids) > v.left {
 		d := v.diag(root)
 		d.own, d.class = boxValue(value), value.Error()
 		return d
-	case at == root:
+	}
+	for _, k := range pl.kids {
+		v.left--
+		if k != noPlace {
+			v.shown[k] = true
+		}
+	}
+	if at == root {
 		return value
 	}
 	return v.carrier(root, value)
@@ -982,7 +1033,9 @@ func (v *viewer) url(root int, pl *place) error {
 	if s := v.rec.placed(k); s != nil && s.v == io.EOF && v.left > 0 && !v.rec.places[k].hidden { //nolint:errorlint // only the unwrapped value is net/http's hang-up
 		v.left--
 		v.shown[k] = true
-		return v.carrier(root, errServerClosed)
+		d := v.carrier(root, io.EOF)
+		d.own, d.class = boxValue(errServerClosed), errServerClosed.Error()
+		return d
 	}
 	return v.of(k, root, false)
 }
@@ -994,37 +1047,38 @@ func (v *viewer) network(at, root int, pl *place, s *sample, inPCE bool) error {
 	case kOp:
 		if s.reason.ok && !inPCE {
 			src := v.source(root)
-			return &ProxyConnectError{cause: boxValue[error](v.op(at, pl, s)), reason: s.reason.v, src: &src}
+			return &ProxyConnectError{cause: boxValue[error](v.op(at, at, pl, s)), reason: s.reason.v, src: &src}
 		}
-		return v.op(root, pl, s)
+		return v.op(at, root, pl, s)
 	case kDNS:
 		cp := &net.DNSError{IsTimeout: s.dns[0], IsTemporary: s.dns[1], IsNotFound: s.dns[2]}
 		if k := onlyKid(pl); k != noPlace {
-			cp.UnwrapErr = v.copyCause(k)
+			cp.UnwrapErr = v.copyCause(at, k)
 		}
 		return v.copied(root, cp, cp.UnwrapErr)
 	}
-	cp := &os.SyscallError{Syscall: s.label, Err: v.copyCause(onlyKid(pl))}
+	cp := &os.SyscallError{Syscall: s.label, Err: v.copyCause(at, onlyKid(pl))}
 	return v.copied(root, cp, cp.Err)
 }
 
-// op renders a *net.OpError as a copy that keeps its Op and Net and drops its
-// addresses, standing for place root.
-func (v *viewer) op(root int, pl *place, s *sample) *diagError {
-	cp := &net.OpError{Op: s.label, Net: s.network, Err: v.copyCause(onlyKid(pl))}
+// op renders the *net.OpError at place at as a copy that keeps its Op and Net
+// and drops its addresses, standing for place root.
+func (v *viewer) op(at, root int, pl *place, s *sample) *diagError {
+	cp := &net.OpError{Op: s.label, Net: s.network, Err: v.copyCause(at, onlyKid(pl))}
 	return v.copied(root, cp, cp.Err)
 }
 
-// copyCause renders a network copy's cause, which answers its place's own
-// Timeout, as the original wrapper reads it; errNoCause stands in for none, and
-// a read takes it for no cause.
-func (v *viewer) copyCause(k int) error {
+// copyCause renders the cause k of the network copy at place at as the copy's
+// wrapper reads it: an operation as itself, with its place's own Timeout, and
+// naming the copy's place, whose recorded tunnel reason an unedited copy
+// keeps; errNoCause stands in for none, and a read takes it for no cause.
+func (v *viewer) copyCause(at, k int) error {
 	if k == noPlace {
 		return errNoCause
 	}
-	cause := v.of(k, k, false)
+	cause := v.of(k, k, true)
 	if d, ok := cause.(*diagError); ok {
-		d.timedOut = v.rec.places[d.src.at].tmo.v
+		d.timedOut, d.src.parent = v.rec.places[d.src.at].tmo.v, at
 	}
 	return cause
 }
@@ -1347,19 +1401,19 @@ func ProxyConnectErrorOf(err error) (*ProxyConnectError, bool) {
 
 // proxyCandidate is the first non-nil *ProxyConnectError the read reached in
 // errors.As's order, else nil and the first tunnel operation's place.
-func (r *record) proxyCandidate() (*ProxyConnectError, int) {
-	tunnel := noPlace
+func (r *record) proxyCandidate() (pce *ProxyConnectError, tunnel int) {
+	tunnel = noPlace
 	for at := range r.places {
 		pl, s := &r.places[at], r.placed(at)
 		switch {
 		case s == nil || pl.inHand:
 		case pl.via == tPCE:
-			if pce, ok := pl.alias.(*ProxyConnectError); ok && pce != nil {
-				return pce, noPlace
+			if p, ok := pl.alias.(*ProxyConnectError); ok && p != nil {
+				return p, noPlace
 			}
 		case s.kind == kPCE && pl.via == structural:
-			pce, _ := s.v.(*ProxyConnectError)
-			return pce, noPlace
+			p, _ := s.v.(*ProxyConnectError)
+			return p, noPlace
 		case s.kind == kOp && tunnel == noPlace && s.reason.ok && (pl.via == structural || pl.via == tOp):
 			tunnel = at
 		}
@@ -1376,7 +1430,7 @@ func (r *record) tunnelError(at int) *ProxyConnectError {
 	pl := &r.places[at]
 	s := &r.samples[pl.s]
 	src := v.source(at)
-	return &ProxyConnectError{cause: boxValue[error](v.op(at, pl, s)), reason: s.reason.v, src: &src}
+	return &ProxyConnectError{cause: boxValue[error](v.op(at, at, pl, s)), reason: s.reason.v, src: &src}
 }
 
 // topSample is the sample at the top of the read a door's rule looks at: the

@@ -423,7 +423,7 @@ func readCall(err error, expired, observed bool) failure {
 	out.view = rec.view(root.at)
 	switch at, under := c.tunnelAtTop(); {
 	case marked:
-		out.err = &attemptTimeoutError{Err: err, src: &source{rec: rec, at: root.at, raw: true}}
+		out.err = &attemptTimeoutError{Err: err, src: &source{rec: rec, at: root.at, parent: noPlace, raw: true}}
 	case tunnel && under:
 		u, _ := err.(*url.Error)
 		out.err = &url.Error{Op: u.Op, URL: u.URL, Err: rec.tunnelError(at)}

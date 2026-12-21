@@ -495,6 +495,15 @@ func TestWalkIsBoundedAndGuarded(t *testing.T) {
 	}
 }
 
+// selfPtr is a pointer that unwraps to itself, counting each call.
+type selfPtr struct{ n *int }
+
+func (*selfPtr) Error() string { return canaryText }
+func (e *selfPtr) Unwrap() error {
+	*e.n++
+	return e
+}
+
 // A cyclic error ends every classifier and Do: an Unwrap that returns its own
 // error, and a *url.Error that holds itself.
 func TestRawCyclesEnd(t *testing.T) {
@@ -508,6 +517,10 @@ func TestRawCyclesEnd(t *testing.T) {
 	}
 	if IsTransient(self) || IsPermanent(self) || IsAttemptTimeout(self) || LogSafeError(self).Error() != classTransport {
 		t.Errorf("a cycle read as retryable or a mark")
+	}
+	m := 0
+	if got := CauseOf(&selfPtr{n: &m}); got != CauseUnknown || m != 1 {
+		t.Errorf("CauseOf over a pointer that holds itself = %s after %d unwraps, want unknown after 1", got, m)
 	}
 	u := &url.Error{Op: "Get", URL: "http://feed.example/"}
 	u.Err = u

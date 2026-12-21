@@ -1402,7 +1402,7 @@ var keptErrors = []error{
 	http.ErrSchemeMismatch, http.ErrBodyReadAfterClose, context.Canceled, context.DeadlineExceeded,
 	os.ErrDeadlineExceeded, net.ErrClosed,
 	ErrUnauthorized, ErrForbidden, ErrRateLimited, ErrServerError, ErrMaxElapsed,
-	ErrUnknownCause, ErrNoCertsInPEM, errRequestFailed, errServerClosed,
+	ErrUnknownCause, ErrNoCertsInPEM, errRequestFailed, errServerClosed, errNoCause,
 }
 
 // asked runs one method of a foreign error once; ok is false when it

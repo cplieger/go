@@ -990,10 +990,8 @@ func TestRedactSecretStringAllocations(t *testing.T) {
 	})
 }
 
-// TestLogSafeErrorAllocations pins the reduction of a standard sentinel or an
-// errno given alone, which comes back as itself without allocating. Any other
-// error, a *url.Error over one included, is read into a record its reduction
-// is built from, which allocates once per failed attempt.
+// TestLogSafeErrorAllocations pins nil, a standard sentinel and an errno,
+// which LogSafeError returns as themselves without allocating.
 func TestLogSafeErrorAllocations(t *testing.T) {
 	cases := map[string]error{
 		"nil":      nil,

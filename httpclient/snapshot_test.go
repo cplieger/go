@@ -24,9 +24,7 @@ import (
 	"time"
 )
 
-// runDo runs Do over fn with three attempts and a microsecond backoff,
-// observed or not, and returns how often fn ran and what the observer saw.
-func runDo(fn func(ctx context.Context) error, observed bool, opts ...DoOption) (ran int, attempts []Attempt, out Outcome) {
+func runDo(t *testing.T, fn func(ctx context.Context) error, observed bool, opts ...DoOption) (ran int, attempts []Attempt, out Outcome) {
 	all := append([]DoOption{WithMaxAttempts(3), WithBaseDelay(time.Microsecond)}, opts...)
 	if observed {
 		all = append(all, WithObserver(Observer{
@@ -34,17 +32,16 @@ func runDo(fn func(ctx context.Context) error, observed bool, opts ...DoOption) 
 			Outcome: func(o Outcome) { out = o },
 		}))
 	}
-	_, _ = Do(context.Background(), func(ctx context.Context) (struct{}, error) {
+	_, _ = Do(t.Context(), func(ctx context.Context) (struct{}, error) {
 		ran++
 		return struct{}{}, fn(ctx)
 	}, all...)
 	return ran, attempts, out
 }
 
-// firstAttempt runs fn once under Do with opts and returns the first Attempt,
-// ending the call from the observer so no wait is slept.
-func firstAttempt(fn func(ctx context.Context) error, opts ...DoOption) (Attempt, int) {
-	ctx, cancel := context.WithCancel(context.Background())
+// firstAttempt ends the call from the observer, so no wait is slept.
+func firstAttempt(t *testing.T, fn func(ctx context.Context) error, opts ...DoOption) (Attempt, int) {
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	var got []Attempt
 	all := append([]DoOption{WithMaxAttempts(2), WithBaseDelay(time.Microsecond)}, opts...)
@@ -73,7 +70,7 @@ func attemptsFor(transient bool) int {
 
 // An observer reads the record the retry decision reads, so it never
 // changes how many attempts run; a *url.Error spends a slot of the read, so
-// an error over the bound is refused raw, reduced and through every door.
+// an error over the bound is refused raw, reduced and by Do and GetBytes.
 func TestAnObserverNeverChangesTheAttemptCount(t *testing.T) {
 	for _, tc := range []struct {
 		leaves    int
@@ -84,7 +81,7 @@ func TestAnObserverNeverChangesTheAttemptCount(t *testing.T) {
 			t.Errorf("%d leaves: IsTransient raw %v, reduced %v, want %v", tc.leaves, raw, reduced, tc.transient)
 		}
 		for _, observed := range []bool{false, true} {
-			if n, _, _ := runDo(func(context.Context) error { return err }, observed); n != attemptsFor(tc.transient) {
+			if n, _, _ := runDo(t, func(context.Context) error { return err }, observed); n != attemptsFor(tc.transient) {
 				t.Errorf("%d leaves, observed %v: Do ran %d attempts, want %d", tc.leaves, observed, n, attemptsFor(tc.transient))
 			}
 		}
@@ -100,7 +97,6 @@ func TestAnObserverNeverChangesTheAttemptCount(t *testing.T) {
 	}
 }
 
-// cycleJoin is a join that can hold itself.
 type cycleJoin struct{ kids []error }
 
 func (*cycleJoin) Error() string     { return canaryText }
@@ -119,10 +115,10 @@ func TestAnErrorReadInPartIsNeverRetried(t *testing.T) {
 		if raw, reduced := IsTransient(err), IsTransient(LogSafeError(err)); raw || reduced {
 			t.Errorf("%s: IsTransient raw %v, reduced %v, want false", name, raw, reduced)
 		}
-		if n, _, _ := runDo(func(context.Context) error { return err }, false); n != 1 {
+		if n, _, _ := runDo(t, func(context.Context) error { return err }, false); n != 1 {
 			t.Errorf("%s: Do ran %d attempts, want 1", name, n)
 		}
-		if n, _, _ := runDo(func(context.Context) error { return err }, false, WithRateLimitRetry(time.Millisecond)); n != 1 {
+		if n, _, _ := runDo(t, func(context.Context) error { return err }, false, WithRateLimitRetry(time.Millisecond)); n != 1 {
 			t.Errorf("%s: Do with a rate-limit option ran %d attempts, want 1", name, n)
 		}
 		var sent int
@@ -297,7 +293,7 @@ func TestADeclaredFalseVerdictWinsBesideAMark(t *testing.T) {
 			if raw, reduced := IsTransient(err), IsTransient(LogSafeError(err)); raw != tc.transient || reduced != tc.transient {
 				t.Errorf("%s, %s: IsTransient raw %v, reduced %v, want %v", tc.name, order, raw, reduced, tc.transient)
 			}
-			if n, _, _ := runDo(func(context.Context) error { return err }, false); n != attemptsFor(tc.transient) {
+			if n, _, _ := runDo(t, func(context.Context) error { return err }, false); n != attemptsFor(tc.transient) {
 				t.Errorf("%s, %s: Do ran %d attempts, want %d", tc.name, order, n, attemptsFor(tc.transient))
 			}
 		}
@@ -355,6 +351,8 @@ func TestAnErrorReadInPartGivesNoStatusOrWait(t *testing.T) {
 		return errors.Join(append(append([]error{first}, resets(fill)...), last)...)
 	}
 	hinted := asOnly{hintChainOf(200)}
+	cyc := &cycleJoin{}
+	cyc.kids = []error{retryable, says{transient: true, wait: time.Second}, cyc}
 	for _, tc := range []struct {
 		name   string
 		err    error
@@ -364,10 +362,11 @@ func TestAnErrorReadInPartGivesNoStatusOrWait(t *testing.T) {
 		{"503 first, past the bound", wide(126, retryable, refused), 0},
 		{"a hint handed out over a chain past the bound, first", errors.Join(hinted, syscall.ECONNRESET), 0},
 		{"a hint handed out over a chain past the bound, last", errors.Join(syscall.ECONNRESET, hinted), 0},
+		{"a 503 and a hint ahead of a cycle", cyc, 0},
 		{"404 first, within the bound", wide(125, refused, retryable), http.StatusNotFound},
 		{"503 first, within the bound", wide(125, retryable, refused), http.StatusNotFound},
 	} {
-		a, n := firstAttempt(func(context.Context) error { return tc.err })
+		a, n := firstAttempt(t, func(context.Context) error { return tc.err })
 		if n != 1 || a.Status != tc.status || a.RetryAfter != 0 || a.Wait != 0 {
 			t.Errorf("%s: %d attempts, Status %d, RetryAfter %v, Wait %v; want 1, %d, 0, 0", tc.name, n, a.Status, a.RetryAfter, a.Wait, tc.status)
 		}
@@ -380,6 +379,29 @@ func TestAnErrorReadInPartGivesNoStatusOrWait(t *testing.T) {
 		if errors.As(r, &tr) || errors.As(r, &hint) {
 			t.Errorf("%s: errors.As on the reduced error finds a Transient or RetryAfterHint answer", tc.name)
 		}
+	}
+}
+
+func TestAResponsesOwnStatusOutlivesAnErrorReadInPart(t *testing.T) {
+	redirect := roundTripperFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusFound, Header: http.Header{"Location": {"http://example.invalid/next"}, "Retry-After": {"7"}}, Body: http.NoBody}, nil
+	})
+	refuse := func(*http.Request, []*http.Request) error {
+		return errors.Join(append([]error{NewStatusError(http.StatusServiceUnavailable, 5*time.Second)}, resets(200)...)...)
+	}
+	var attempts []Attempt
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	_, err := GetBytes(t.Context(), &http.Client{Transport: redirect, CheckRedirect: refuse}, "http://example.invalid/",
+		WithMaxAttempts(3), WithBaseDelay(time.Microsecond), WithLogger(logger), WithObserver(Observer{Attempt: func(a Attempt) { attempts = append(attempts, a) }}))
+	if err == nil || len(attempts) != 1 {
+		t.Fatalf("GetBytes = %v after %d attempts, want one failed attempt", err, len(attempts))
+	}
+	if a := attempts[0]; a.Status != http.StatusFound || a.RetryAfter != 7*time.Second {
+		t.Errorf("Attempt.Status %d, RetryAfter %v; want the response's 302 and 7s", a.Status, a.RetryAfter)
+	}
+	if strings.Contains(buf.String(), "status=503") {
+		t.Errorf("a log record names the status of the error read in part: %s", buf.String())
 	}
 }
 
@@ -554,7 +576,7 @@ func TestEachMethodIsAskedOncePerQuestion(t *testing.T) {
 	}
 }
 
-// Do, its tunnel rewrite, its observer and its log line read one record of
+// Do, its tunnel rewrite and its observer read one record of
 // each attempt, so they ask an error's methods no more often than one
 // standalone read does.
 func TestAnAttemptsConsumersShareOneRead(t *testing.T) {
@@ -564,7 +586,7 @@ func TestAnAttemptsConsumersShareOneRead(t *testing.T) {
 	one := c
 	for _, observed := range []bool{false, true} {
 		c = calls{}
-		_, _, _ = runDo(func(context.Context) error { return op }, observed, WithMaxAttempts(1))
+		_, _, _ = runDo(t, func(context.Context) error { return op }, observed, WithMaxAttempts(1))
 		if c != one {
 			t.Errorf("observed %v: Do asked %+v, want one read's %+v", observed, c, one)
 		}
@@ -642,11 +664,14 @@ func TestLogSafeErrorOfAReducedErrorIsTheSameValue(t *testing.T) {
 			t.Errorf("%s: LogSafeError of its reduction returned another value", name)
 		}
 	}
+}
+
+func TestGetBytesKeepsItsExhaustionText(t *testing.T) {
 	var out Outcome
 	client := &http.Client{Transport: roundTripperFunc(func(*http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: http.Header{}, Body: http.NoBody}, nil
 	})}
-	_, err := GetBytes(context.Background(), client, "http://example.invalid/", WithMaxAttempts(2), WithBaseDelay(time.Microsecond),
+	_, err := GetBytes(t.Context(), client, "http://example.invalid/", WithMaxAttempts(2), WithBaseDelay(time.Microsecond),
 		WithObserver(Observer{Outcome: func(o Outcome) { out = o }}))
 	const prefix = "retries exhausted after"
 	for name, e := range map[string]error{"returned": err, "reduced": LogSafeError(err), "observed": out.Err} {
@@ -780,7 +805,7 @@ func TestAReducedSocksFailureKeepsItsReasonInEitherOrder(t *testing.T) {
 				if raw, reduced := IsTransient(err), IsTransient(LogSafeError(err)); !raw || !reduced {
 					t.Errorf("%s: IsTransient raw %v, reduced %v, want true", name, raw, reduced)
 				}
-				if n, _, _ := runDo(func(context.Context) error { return err }, false); n != 3 {
+				if n, _, _ := runDo(t, func(context.Context) error { return err }, false); n != 3 {
 					t.Errorf("%s: Do ran %d attempts, want 3", name, n)
 				}
 				var sent int
@@ -800,7 +825,7 @@ func TestAReducedSocksFailureKeepsItsReasonInEitherOrder(t *testing.T) {
 				}
 				with429 := errors.Join(append(slices.Clone(branches), limited)...)
 				for mode, opt := range map[string]DoOption{"retry": WithRateLimitRetry(10 * time.Second), "only": WithRateLimitOnly(10 * time.Second)} {
-					if a, _ := firstAttempt(func(context.Context) error { return with429 }, opt); a.Wait != 2*time.Second || a.Status != http.StatusTooManyRequests {
+					if a, _ := firstAttempt(t, func(context.Context) error { return with429 }, opt); a.Wait != 2*time.Second || a.Status != http.StatusTooManyRequests {
 						t.Errorf("%s, rate limit %s: Wait %v, Status %d; want 2s, 429", name, mode, a.Wait, a.Status)
 					}
 				}
@@ -885,7 +910,7 @@ func TestABuiltProxyConnectErrorReachesOnlyItsSafeCause(t *testing.T) {
 // The outcome of a call that ended on its last attempt's failure carries that
 // attempt's diagnostic.
 func TestTheOutcomeReusesTheLastAttemptsDiagnostic(t *testing.T) {
-	_, attempts, out := runDo(func(context.Context) error { return Permanent(io.EOF) }, true)
+	_, attempts, out := runDo(t, func(context.Context) error { return Permanent(io.EOF) }, true)
 	if len(attempts) != 1 || attempts[0].Err == nil || attempts[0].Err != out.Err {
 		t.Errorf("attempts %+v, outcome %+v: want one attempt whose Err is the outcome's", attempts, out)
 	}
@@ -915,7 +940,7 @@ func TestACycleRefusesRetryInEitherOrder(t *testing.T) {
 		if transient, calls := IsTransient(err), n; transient || calls != 1 {
 			t.Errorf("%s: IsTransient %v after %d Unwrap calls, want false after 1", name, transient, calls)
 		}
-		if ran, _, _ := runDo(func(context.Context) error { return err }, false); ran != 1 {
+		if ran, _, _ := runDo(t, func(context.Context) error { return err }, false); ran != 1 {
 			t.Errorf("%s: Do ran %d attempts, want 1", name, ran)
 		}
 		if lines := strings.Count(LogSafeError(err).Error(), "\n") + 1; lines > projectBudget {
@@ -966,8 +991,8 @@ func TestTheReadMergesValuesByPointerIdentityAlone(t *testing.T) {
 		t.Errorf("CauseOf = %v after %d Unwrap calls, want %v after 16", got, n, CauseReset)
 	}
 	n = 0
-	if r := LogSafeError(e); !errors.Is(r, syscall.ECONNRESET) || n != 16 {
-		t.Errorf("the reduction matches the errno %v after %d Unwrap calls, want true after 16", errors.Is(r, syscall.ECONNRESET), n)
+	if matched := errors.Is(LogSafeError(e), syscall.ECONNRESET); !matched || n != 16 {
+		t.Errorf("the reduction matches the errno %v after %d Unwrap calls, want true after 16", matched, n)
 	}
 }
 
@@ -1152,7 +1177,7 @@ func TestTheRetryLineNamesTheDecidingStatus(t *testing.T) {
 		for mode, opt := range map[string]DoOption{"retry": WithRateLimitRetry(10 * time.Second), "only": WithRateLimitOnly(10 * time.Second)} {
 			var buf bytes.Buffer
 			logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
-			if a, _ := firstAttempt(func(context.Context) error { return err }, opt, WithLogger(logger)); a.Status != http.StatusTooManyRequests {
+			if a, _ := firstAttempt(t, func(context.Context) error { return err }, opt, WithLogger(logger)); a.Status != http.StatusTooManyRequests {
 				t.Errorf("%s, rate limit %s: Attempt.Status %d, want 429", order, mode, a.Status)
 			}
 			retry := ""
@@ -1186,7 +1211,7 @@ func TestAnErrorReadInPartRefusesTheRateLimitRetry(t *testing.T) {
 	} {
 		for mode, opt := range map[string]DoOption{"retry": WithRateLimitRetry(time.Millisecond), "only": WithRateLimitOnly(time.Millisecond)} {
 			for _, observed := range []bool{false, true} {
-				n, attempts, _ := runDo(func(context.Context) error { return tc.err }, observed, opt)
+				n, attempts, _ := runDo(t, func(context.Context) error { return tc.err }, observed, opt)
 				if n != tc.attempts {
 					t.Errorf("%s, rate limit %s, observed %v: Do ran %d attempts, want %d", tc.name, mode, observed, n, tc.attempts)
 				}

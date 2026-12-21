@@ -385,3 +385,112 @@ func TestANewSocksOperationReadsItsDirectChild(t *testing.T) {
 		}
 	}
 }
+
+// embedsPCE and embedsPCEPtr are errors of yours that embed a reduced
+// *ProxyConnectError beside words of their own.
+type embedsPCE struct {
+	*ProxyConnectError
+	detail string
+}
+
+func (e embedsPCE) Error() string { return canaryText + e.detail }
+
+type embedsPCEPtr struct {
+	*ProxyConnectError
+	detail string
+}
+
+func (e *embedsPCEPtr) Error() string { return canaryText + e.detail }
+
+func TestAnErrorThatEmbedsAReducedOneIsReducedAsItself(t *testing.T) {
+	built, ok := LogSafeError(refusedDial()).(*ProxyConnectError)
+	if !ok {
+		t.Fatal("the reduced tunnel is no *ProxyConnectError")
+	}
+	for name, err := range map[string]error{"by value": embedsPCE{built, "x"}, "by pointer": &embedsPCEPtr{built, "x"}} {
+		r := LogSafeError(err)
+		if r == err || strings.Contains(r.Error(), canaryText) {
+			t.Errorf("%s: LogSafeError = %q, the same value %v; want a reduction without the caller's words", name, r.Error(), r == err)
+		}
+	}
+}
+
+func TestACopyOverANestedTunnelAnswersItsDirectTimeout(t *testing.T) {
+	outer := &net.OpError{Op: "read", Net: "tcp", Err: &net.OpError{Op: opProxyConnect, Net: "tcp", Err: errors.Join(os.ErrDeadlineExceeded, io.EOF)}}
+	if cp, ok := errors.AsType[*net.OpError](LogSafeError(outer)); !ok || cp.Timeout() != outer.Timeout() {
+		t.Errorf("the outer copy: %v, Timeout %v; want %v as the original", ok, ok && cp.Timeout(), outer.Timeout())
+	}
+}
+
+func TestATypedProxyAnswerKeepsItsCauseAndItsRecordedReason(t *testing.T) {
+	hangUp := &net.OpError{Op: opProxyConnect, Net: "tcp", Err: io.EOF}
+	wantTransient, wantCause := IsTransient(hangUp), CauseOf(hangUp)
+	for name, raw := range map[string]error{"rooted at the operation": hangUp, "rooted at a URL": overURL(hangUp)} {
+		built, ok := LogSafeError(raw).(*ProxyConnectError)
+		if !ok {
+			t.Fatalf("%s: the reduction is no *ProxyConnectError", name)
+		}
+		alias := pceOnly{built}
+		if transient, cause := IsTransient(alias), CauseOf(alias); transient != wantTransient || cause != wantCause {
+			t.Errorf("%s: an alias handing it out reads %v, %v; the operation %v, %v", name, transient, cause, wantTransient, wantCause)
+		}
+	}
+	p := &ProxyConnectError{reason: ProxyUnavailable}
+	r := LogSafeError(pceOnly{p})
+	*p = ProxyConnectError{}
+	if !IsTransient(r) {
+		t.Error("IsTransient of a reduced alias after the handed-out value was cleared: false, want the recorded proxy_unavailable's true")
+	}
+}
+
+func TestAJoinReadsADoorsMarkPastItsPaidSlots(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		_, marked := Do(t.Context(), func(ctx context.Context) (struct{}, error) {
+			<-ctx.Done()
+			return struct{}{}, context.DeadlineExceeded
+		}, WithMaxAttempts(1), WithAttemptTimeout(time.Second))
+		if !IsAttemptTimeout(marked) {
+			t.Fatalf("Do = %v, want the attempt's mark", marked)
+		}
+		if join := errors.Join(append(neutral(scanBudget-1), marked)...); !IsAttemptTimeout(join) {
+			t.Error("a join whose paid slots run out before the door's mark: IsAttemptTimeout false, want true")
+		}
+	})
+}
+
+func TestAKeptValueSpendsTheSlotsOfWhatItUnwrapsTo(t *testing.T) {
+	caFile := &caFileError{cause: ErrNoCertsInPEM, setting: canaryText, reason: canaryText}
+	for name, tc := range map[string]struct{ kept, under error }{
+		"the named hang-up": {errServerClosed, io.EOF},
+		"a CA file error":   {caFile, ErrNoCertsInPEM},
+	} {
+		// 29 wrappers, the join, the kept value at slot 31 and its cause at 32.
+		r := LogSafeError(deep(projectBudget-3, errors.Join(tc.kept, io.ErrUnexpectedEOF)))
+		if !errors.Is(r, tc.under) || errors.Is(r, io.ErrUnexpectedEOF) {
+			t.Errorf("%s: matches its cause %v, the sentinel at slot 33 %v; want true, false", name, errors.Is(r, tc.under), errors.Is(r, io.ErrUnexpectedEOF))
+		}
+	}
+}
+
+func TestAnIntactCopyKeepsItsRecordedTunnelReason(t *testing.T) {
+	socks := socksReply("unknown error host unreachable") // two slots
+	filler := &net.OpError{Op: "read", Net: "tcp", Err: errors.Join(neutral(120)...)}
+	// root, netOnly and its two-slot answer, opOnly and its 122-slot answer:
+	// the operation's second place is slot 128, its reply past the read.
+	r := LogSafeError(branches{netOnly{socks}, &opOnly{filler}, socks})
+	rendered, ok := r.(interface{ Unwrap() []error }).Unwrap()[2].(*ProxyConnectError)
+	if !ok || rendered.ProxyConnectReason() != ProxyUnavailable {
+		t.Fatalf("the rendered tunnel is %v, want proxy_unavailable", rendered)
+	}
+	cp := copyOf[*net.OpError](rendered)
+	if again, ok := LogSafeError(cp).(*ProxyConnectError); !ok || again.ProxyConnectReason() != ProxyUnavailable {
+		t.Errorf("the copy's reduction is %v, want the recorded proxy_unavailable", again)
+	}
+}
+
+func TestACopysPlaceholderCauseReducesToItself(t *testing.T) {
+	cp, ok := errors.AsType[*net.OpError](LogSafeError(&net.OpError{Op: "read", Net: "tcp"}))
+	if !ok || cp.Err == nil || LogSafeError(cp.Err) != cp.Err {
+		t.Errorf("a copy of an operation with no cause: %v, cause %v; want a placeholder that reduces to itself", ok, cp)
+	}
+}

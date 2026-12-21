@@ -58,13 +58,9 @@ func (r ProxyConnectReason) String() string {
 // answer other than 200, a failed SOCKS5 handshake, or a proxy not reached or
 // gone before its answer. Its text is a fixed reason, never the proxy's
 // address, login or answer. [errors.As] and [errors.Is] reach a bounded,
-// reduced copy of its cause: the *net.OpError with its Op and Net and no
-// address, and a *net.DNSError or another cause under it within the
-// reduction's cutoff; Timeout is the answer recorded when the failure was
-// read. [errors.Unwrap] returns nil, so no chain walk renders them. Built
-// transports type a CONNECT answer, and [Do], [GetBytes] and the
-// [RetryRoundTripper] every failure; [ProxyConnectErrorOf] reads the raw
-// OpError [New]'s client returns.
+// reduced copy of its cause (the *net.OpError with its Op and Net and no
+// address), [errors.Unwrap] returns nil, and Timeout is the answer recorded
+// when the failure was read. [ProxyConnectErrorOf] finds one in any error.
 type ProxyConnectError struct {
 	cause  *valueBox[error]
 	src    *source // the place a view built it for
