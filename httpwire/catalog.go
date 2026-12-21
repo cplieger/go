@@ -161,8 +161,7 @@ const (
 )
 
 // libraryCodes are the codes httpwire's own layers answer, each with its
-// default remediation. NoEffect says no answer path of the code had an
-// effect; it describes the attempt, never the key's slot.
+// default remediation.
 var libraryCodes = map[errcode.Code]errcode.Spec{
 	CodeBadBody:                      {Status: http.StatusBadRequest, Remediation: "Fix the request body as the fields describe, then resend it.", NoEffect: true},
 	CodeBadQuery:                     {Status: http.StatusBadRequest, Remediation: "Fix the query parameters as the fields describe, then resend the request.", NoEffect: true},

@@ -68,7 +68,8 @@ type Endpoint struct {
 	// field errors; it is flagged NoEffect, so the handler answers it only
 	// before it acts.
 	Codes []errcode.Code
-	// Owners are the owner code sets mapError tries, in order.
+	// Owners are the owner code sets a JSON handler's error is matched
+	// against, in order, before the table's Owners.
 	Owners []*Owner
 	// Changes names the feed kinds this read serves; empty on a write.
 	Changes []string
