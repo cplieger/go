@@ -617,7 +617,7 @@ export function createStream(opts: StreamOptions): Stream {
   }
 
   function dropConnection(generation: number, reason: string): void {
-    if (connection !== null && connection.generation === generation) {
+    if (connection?.generation === generation) {
       connection.conn.abort(reason);
       connection = null;
       // A dead connection's conn takes no POST, and nothing is assured until the next hello.
@@ -1072,7 +1072,7 @@ export function createStream(opts: StreamOptions): Stream {
   function offsetFor(scope: ScopeValue, at: Cursor): Cursor {
     let best = at.offset;
     const consider = (rec: Cursor | null): void => {
-      if (rec !== null && rec.epoch === at.epoch && compareOffset(rec.offset, best) > 0) {
+      if (rec?.epoch === at.epoch && compareOffset(rec.offset, best) > 0) {
         best = rec.offset;
       }
     };

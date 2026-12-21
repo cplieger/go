@@ -376,10 +376,7 @@ export function createWorkerHost(opts: WorkerHostOptions): WorkerHost {
 
   function updateUnion(): void {
     const next = computeUnion();
-    if (
-      next === union ||
-      (next !== null && union !== null && next.join("\n") === union.join("\n"))
-    ) {
+    if (next === union || (next !== null && next.join("\n") === union?.join("\n"))) {
       return;
     }
     union = next;
