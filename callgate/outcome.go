@@ -99,8 +99,8 @@ func unsent(c httpclient.Cause) bool {
 
 // Act runs fn, one write, once as a call of class c (Person for a press,
 // Background for the app's own loop) and answers whether it ran (docs/actions.md);
-// Call's admission, slots and learning apply. A ctx cancelled before the send
-// sends nothing; fn then runs on ctx's values and deadline without its cancel.
+// Call's admission, slots and learning apply. A ctx that ends before fn is
+// called runs nothing; fn runs on ctx's values and deadline without its cancel.
 // Act sees only the attempts fn sends through this gate's Wrap or Admit, and
 // tells a write by Config.WriteOf or the Attempt's fact, which must be known
 // for every attempt that may write. Like Call's, fn must not call its own

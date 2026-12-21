@@ -108,11 +108,15 @@ type starter struct {
 }
 
 // queueStart puts a Background call in the start queue, behind every call
-// with priority and, without first, behind every call.
-func (g *Gate) queueStart(first bool) *starter {
+// with priority and, without first, behind every call; an ended ctx joins
+// no queue.
+func (g *Gate) queueStart(ctx context.Context, first bool) (*starter, error) {
 	s := &starter{first: first}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	i := len(g.starts)
 	if first {
 		i = slices.IndexFunc(g.starts, func(o *starter) bool { return !o.first })
@@ -124,7 +128,7 @@ func (g *Gate) queueStart(first bool) *starter {
 	if i == 0 {
 		g.repace()
 	}
-	return s
+	return s, nil
 }
 
 // leaveStart takes s out of the start queue when it is still there.
@@ -167,12 +171,15 @@ func (g *Gate) takeSlot(ctx context.Context, c Class, s *starter) error {
 
 // pace waits until s is first in the start queue and Spacing has passed
 // since the last Background start, reading all three again when its timer
-// fires or repace runs.
+// fires or repace runs, and ctx and the gate's stop after each reading.
 func (g *Gate) pace(ctx context.Context, s *starter) error {
 	for {
 		g.mu.Lock()
 		d, first, respaced := g.untilStart(), len(g.starts) > 0 && g.starts[0] == s, g.respaced
 		g.mu.Unlock()
+		if err := waitEnd(ctx, g.stop); err != nil {
+			return err
+		}
 		if first && d <= 0 {
 			return nil
 		}
@@ -190,9 +197,6 @@ func (g *Gate) pace(ctx context.Context, s *starter) error {
 		}
 		if t != nil {
 			t.Stop()
-		}
-		if err := waitEnd(ctx, g.stop); err != nil {
-			return err
 		}
 	}
 }

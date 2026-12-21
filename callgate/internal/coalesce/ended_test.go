@@ -3,6 +3,7 @@ package coalesce
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -46,4 +47,46 @@ func TestRun_anEndedRunContextRunsNothing(t *testing.T) {
 	if !errors.Is(r.err, context.Canceled) {
 		t.Errorf("the run's error = %v, want context.Canceled", r.err)
 	}
+}
+
+func TestClose_anEndedContextAnswersItsError(t *testing.T) {
+	for range 64 {
+		synctest.Test(t, func(t *testing.T) {
+			g := newGroup(nil)
+			started := make(chan struct{})
+			go func() {
+				_, _ = g.Do(t.Context(), "k", func(ctx context.Context) (int, error) {
+					close(started)
+					<-ctx.Done()
+					return 0, ctx.Err()
+				})
+			}()
+			<-started
+			ctx, cancel := context.WithCancel(t.Context())
+			b := &barrierContext{Context: ctx, entered: make(chan struct{}), pass: make(chan struct{})}
+			res := make(chan error, 1)
+			go func() { res <- g.Close(b) }()
+			<-b.entered
+			synctest.Wait()
+			cancel()
+			close(b.pass)
+			if err := <-res; !errors.Is(err, context.Canceled) {
+				t.Fatalf("Close ended as its last run finished = %v, want context.Canceled", err)
+			}
+		})
+	}
+}
+
+// barrierContext pauses its first Done call until pass closes, so the test
+// can let the run finish and end the context before Close's select reads
+// either case.
+type barrierContext struct {
+	context.Context
+	entered, pass chan struct{}
+	once          sync.Once
+}
+
+func (c *barrierContext) Done() <-chan struct{} {
+	c.once.Do(func() { close(c.entered); <-c.pass })
+	return c.Context.Done()
 }

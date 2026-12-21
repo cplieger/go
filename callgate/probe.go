@@ -18,22 +18,19 @@ import (
 func (g *Gate) Probe(ctx context.Context, credential masked.Secret, fn func(context.Context) error) (cleared bool, err error) {
 	result, took := resultError, time.Duration(0)
 	defer func() { g.observeCall(Person, result, took) }()
-	err = g.admitProbe(ctx)
+	cfg, err := g.admitProbe(ctx)
 	if err == nil {
-		err = g.slots.acquire(ctx, true)
-		if err != nil {
+		if err = g.slots.acquire(ctx, true); err == nil {
+			defer g.slots.release()
+			cfg, err = g.admitProbe(ctx)
+		} else {
 			err = g.stopped(err)
-			result = refusalResult(err)
-			return false, err
 		}
-		defer g.slots.release()
-		err = g.admitProbe(ctx)
 	}
 	if err != nil {
 		result = refusalResult(err)
 		return false, err
 	}
-	cfg := g.config()
 	seen := callOf(g, nil, &cfg, false)
 	start := time.Now()
 	err = fn(context.WithValue(context.WithValue(ctx, classKey, Person), sentKey, seen))
@@ -63,19 +60,18 @@ func (g *Gate) Probe(ctx context.Context, credential masked.Secret, fn func(cont
 	return false, err
 }
 
-// admitProbe is Probe's admission, ctx's end first, under g.mu.
-func (g *Gate) admitProbe(ctx context.Context) error {
+// admitProbe is Probe's admission under g.mu, ctx's end first after the
+// group lookup, and the Config fn runs under.
+func (g *Gate) admitProbe(ctx context.Context) (Config, error) {
 	g.mu.Lock()
-	defer g.unlock()
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if err := g.leftRefusal(g.cfg.Service, false); err != nil {
-		return err
-	}
+	defer g.mu.Unlock()
 	now := time.Now()
-	if until := g.wholeHold(now); until.After(now) {
-		return g.refuse(CodeHeld, until)
+	whole := g.wholeHold(now)
+	if err := g.ended(ctx, false); err != nil {
+		return Config{}, err
 	}
-	return nil
+	if whole.After(now) {
+		return Config{}, g.refuse(CodeHeld, whole)
+	}
+	return g.cfg, nil
 }

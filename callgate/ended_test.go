@@ -245,6 +245,23 @@ func TestProbe_anEndedContextRunsNothing(t *testing.T) {
 	}
 }
 
+func TestProbe_anEndedContextOnAHeldGateAnswersItsContext(t *testing.T) {
+	g := newGate(t, newStore())
+	if err := g.Bind(t.Context(), secret("key-a")).Call(t.Context(), callgate.Person, returns(limited(callgate.Answer{RetryAfter: time.Hour}))); err == nil {
+		t.Fatal("a Limited answer returned nil")
+	}
+	called := false
+	fn := func(context.Context) error { called = true; return nil }
+	_, err := g.Probe(t.Context(), secret("key-a"), fn)
+	refusal(t, err, callgate.CodeHeld)
+	if _, err := g.Probe(endedContext(t), secret("key-a"), fn); !errors.Is(err, context.Canceled) {
+		t.Errorf("Probe on an ended context on a held gate = %v, want context.Canceled", err)
+	}
+	if called {
+		t.Error("Probe ran fn on a held gate")
+	}
+}
+
 func TestWrap_anEndedRequestOutsideTheDestinationsAnswersItsContext(t *testing.T) {
 	pooled := false
 	rt := newGate(t, newStore(), func(c *callgate.Config) {

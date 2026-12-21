@@ -15,60 +15,90 @@ import (
 )
 
 // endingWrites ends the attempt's context inside its first store call of
-// kind on, which still succeeds as a store that ignores its context does,
-// and counts the store calls started after that.
+// kind on, which then answers the context's error with answer set, or
+// succeeds as a store that ignores its context does, and counts the store
+// calls started after that.
 type endingWrites struct {
 	*writeStore
 	cancel context.CancelFunc
 	on     string
+	answer bool
 	ended  atomic.Bool
 	after  atomic.Int32
 }
 
-func (s *endingWrites) step(kind string) {
+// step reports whether this call ended the context and answers its error.
+func (s *endingWrites) step(ctx context.Context, kind string) error {
 	switch {
 	case s.ended.Load():
 		s.after.Add(1)
 	case kind == s.on:
 		s.cancel()
 		s.ended.Store(true)
+		if s.answer {
+			return ctx.Err()
+		}
 	}
+	return nil
 }
 
 func (s *endingWrites) CountSince(ctx context.Context, since time.Time) (int, time.Time, error) {
-	s.step("count")
+	if err := s.step(ctx, "count"); err != nil {
+		return 0, time.Time{}, err
+	}
 	return s.writeStore.CountSince(ctx, since)
 }
 
 func (s *endingWrites) AddWrite(ctx context.Context, at time.Time) error {
-	s.step("add")
+	if err := s.step(ctx, "add"); err != nil {
+		return err
+	}
 	return s.writeStore.AddWrite(ctx, at)
 }
 
 func (s *endingWrites) PruneBefore(ctx context.Context, before time.Time) error {
-	s.step("prune")
+	if err := s.step(ctx, "prune"); err != nil {
+		return err
+	}
 	return s.writeStore.PruneBefore(ctx, before)
 }
 
 func TestWriteCap_noStoreCallStartsOnceTheAttemptEnded(t *testing.T) {
-	for _, on := range []string{"prune", "count"} {
-		t.Run(on, func(t *testing.T) {
+	for _, tc := range []struct {
+		name, on string
+		limit    int // with one write already in the window
+		answer   bool
+		counted  int // writes in the store after the attempt
+	}{
+		{"prune", "prune", 1, false, 1},
+		{"prune_answers_ctx", "prune", 1, true, 1},
+		{"count", "count", 1, false, 1},
+		// AddWrite started live: the write stays counted, and grant sends nothing.
+		{"add_ignores_ctx", "add", 2, false, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
-			ws := &endingWrites{writeStore: &writeStore{}, cancel: cancel, on: on}
-			// One write in a window of one, so the count searches on for Until.
+			ws := &endingWrites{writeStore: &writeStore{}, cancel: cancel, on: tc.on, answer: tc.answer}
 			if err := ws.writeStore.AddWrite(t.Context(), time.Now().Add(-time.Minute)); err != nil {
 				t.Fatal(err)
 			}
-			g := newGate(t, newStore(), hookFed, func(c *callgate.Config) {
-				c.WriteCap = &callgate.WriteCap{Store: ws, Windows: []callgate.WriteWindow{{Limit: 1, Window: time.Hour}}}
+			logs, buf := logTo()
+			g := newGate(t, newStore(), hookFed, logs, func(c *callgate.Config) {
+				c.WriteCap = &callgate.WriteCap{Store: ws, Windows: []callgate.WriteWindow{{Limit: tc.limit, Window: time.Hour}}}
 			})
 			_, err := g.Admit(ctx, knownWrite)
 			var re *callgate.RefusedError
 			if !errors.Is(err, context.Canceled) || errors.As(err, &re) {
-				t.Errorf("Admit ended in the write cap's %s = %v, want context.Canceled and no refusal", on, err)
+				t.Errorf("Admit ended in the write cap's %s = %v, want context.Canceled and no refusal", tc.on, err)
 			}
 			if n := ws.after.Load(); n != 0 {
 				t.Errorf("store calls started after the attempt ended = %d, want 0", n)
+			}
+			if n := len(ws.writes()); n != tc.counted {
+				t.Errorf("writes counted = %d, want %d", n, tc.counted)
+			}
+			if strings.Contains(buf.String(), "could not be pruned") {
+				t.Errorf("an ended attempt's prune was logged as a failure: %s", buf)
 			}
 		})
 	}
