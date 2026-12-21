@@ -4,11 +4,11 @@ go 1.27.5
 
 require (
 	github.com/cplieger/go/errcode v1.0.0-dev.9
-	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.58
-	github.com/cplieger/go/httpwire v1.0.0-dev.77
+	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.59
+	github.com/cplieger/go/httpwire v1.0.0-dev.78
 	github.com/cplieger/go/jsonx/v2 v2.0.0-dev.2
 	github.com/cplieger/go/scheduler/v3 v3.0.0-dev.25
-	github.com/cplieger/go/wiregen/v3 v3.0.0-dev.73
+	github.com/cplieger/go/wiregen/v3 v3.0.0-dev.75
 )
 
 require (
