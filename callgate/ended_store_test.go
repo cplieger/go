@@ -219,7 +219,7 @@ type cancelOnLog struct {
 	cancel *atomic.Pointer[context.CancelFunc]
 }
 
-func (h cancelOnLog) Enabled(context.Context, slog.Level) bool { return true }
+func (cancelOnLog) Enabled(context.Context, slog.Level) bool { return true }
 
 func (h cancelOnLog) Handle(context.Context, slog.Record) error {
 	if cancel := h.cancel.Swap(nil); cancel != nil {
