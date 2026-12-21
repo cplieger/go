@@ -15,8 +15,10 @@ import (
 // effective uid or t.UIDs and no other principal can modify them by mode or
 // access-control list. A sticky ancestor is exempt unless its list lets another
 // principal take it; a symlink in one others can write must be trusted-owned.
-// leafIsRoot denies dir its own exemption. Every refusal wraps ErrNoCustody: an
-// empty dir with ErrEmptyPath, the rest, an unreadable list too, as *CustodyError.
+// leafIsRoot denies dir its own exemption and refuses an inheritable entry of
+// dir's that hands another principal write or control on what is created in
+// it (CustodyInheritedWriter). Every refusal wraps ErrNoCustody: an empty dir
+// with ErrEmptyPath, the rest, an unreadable list too, as *CustodyError.
 func (t Trust) CheckCustody(dir string, leafIsRoot bool) error {
 	if dir == "" {
 		return errEmptyCustody
@@ -184,7 +186,8 @@ func sharedSticky(path string, euid int, trust Trust) bool {
 // owner can widen its mode at any time. A sticky ancestor is exempt from the
 // write question, since sticky stops a stranger renaming our entries; the
 // protected directory itself is not, since sticky does not stop a stranger
-// creating entries in it.
+// creating entries in it, and its inheritable entries are judged too, from
+// the same read of its lists.
 func checkComponent(path string, euid int, leafIsRoot bool, trust Trust) error {
 	depth := depthOf(path)
 	fi, err := os.Lstat(path)
@@ -212,12 +215,15 @@ func checkComponent(path string, euid int, leafIsRoot bool, trust Trust) error {
 		}
 		return nil
 	}
-	writers, err := writersOf(path, fi, stat)
+	writers, heirs, err := listWriters(path, fi, stat, leafIsRoot)
 	if err != nil {
 		return &CustodyError{Kind: CustodyUnreadable, Depth: depth, ID: -1, cause: err}
 	}
 	if stranger, found := trust.firstStranger(writers, euid); found {
 		return trust.writerErr(stranger, depth, mode, subjectDir, CustodyWriter)
+	}
+	if stranger, found := trust.firstStranger(heirs, euid); found {
+		return trust.writerErr(stranger, depth, mode, subjectDir, CustodyInheritedWriter)
 	}
 	return nil
 }
@@ -247,10 +253,11 @@ func (t Trust) ownerErr(owner, depth int, subject custodySubject, kind CustodyKi
 }
 
 // writerErr names p; only a user writer gets the Trust.UIDs hint, since no
-// declaration covers a group or everyone.
+// declaration covers a group or everyone. An inherited owning group is the
+// new entry's, not dir's, so it names no gid.
 func (t Trust) writerErr(p principal, depth int, mode os.FileMode, subject custodySubject, kind CustodyKind) error {
 	id := int64(p.id)
-	if p.kind == principalEveryone {
+	if p.kind == principalEveryone || kind == CustodyInheritedWriter && p.kind == principalOwningGroup {
 		id = -1
 	}
 	return &CustodyError{

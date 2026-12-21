@@ -285,10 +285,11 @@ var openLevel = func(parent *os.Root, base string) (*os.Root, error) {
 // mkdirLevel makes base inside parent at mode and returns it opened as its
 // own root; a level a racing writer made first is opened as found. The level
 // this call made is identified by an Lstat through parent right after the
-// Mkdir. A change there before its mode is proved (gone, another object at
-// its open, a non-directory, or under enforce entries in it) is ErrRaced and
-// changes nothing; a level whose open or proof failed is removed again through parent
-// (removeCreated). name is the level's name for errors; each cause is reduced.
+// Mkdir. A change there (gone, another object at its open, a non-directory,
+// or under enforce entries in it before or after its mode is proved) is
+// ErrRaced and leaves the level in place; a level whose open or proof failed
+// otherwise is removed again through parent (removeCreated). name is the
+// level's name for errors; each cause is reduced.
 func mkdirLevel(parent *os.Root, base, name string, mode os.FileMode, enforce bool) (*os.Root, error) {
 	hold, err := holdForRemove(parent)
 	if err != nil {
@@ -350,8 +351,8 @@ func openFoundLevel(parent *os.Root, base string, mkErr error) (*os.Root, error)
 }
 
 // proveLevel compares the opened level with the object its create made, then,
-// when enforce, finds it empty, as a level just made is, and proves the
-// filesystem stored mode on it.
+// when enforce, finds it empty, as a level just made is, proves the
+// filesystem stored mode on it and finds it empty again (relistEmpty).
 func proveLevel(level *os.Root, made os.FileInfo, name string, mode os.FileMode, enforce bool) error {
 	now, err := level.Stat(".")
 	switch {
@@ -370,8 +371,10 @@ func proveLevel(level *os.Root, made os.FileInfo, name string, mode os.FileMode,
 	if emptyErr := madeEmpty(d, name); emptyErr != nil {
 		return emptyErr
 	}
-	_, err = enforceMode(d, mode, name)
-	return err
+	if _, err = enforceMode(d, mode, name); err != nil {
+		return err
+	}
+	return relistEmpty(d, name)
 }
 
 // madeEmpty refuses, as ErrRaced, a directory this call just made that already
@@ -386,6 +389,17 @@ func madeEmpty(d *os.File, name string) error {
 		return &NameError{name: new(name), Class: ErrRaced, Detail: "the created directory holds entries"}
 	}
 	return nil
+}
+
+// relistEmpty lists d, a directory this call made and has just tightened,
+// again from its start, so an entry put there before the tightening, which
+// madeEmpty's look could not see, is ErrRaced too. The directory is left in
+// place for a retry to find as existing.
+func relistEmpty(d *os.File, name string) error {
+	if _, err := d.Seek(0, io.SeekStart); err != nil {
+		return derivedErr(name, "read the created directory", err)
+	}
+	return madeEmpty(d, name)
 }
 
 // sameEntry reports whether the entry lookup reads now is want, the directory

@@ -104,23 +104,27 @@ func stagedReach(f *os.File, stored bool) (*Reach, error) {
 }
 
 // dataReach reports who besides the object's owner, the uid fi names, can
-// reach the object f is open on, as kind, or as ReachUnproven when shown is
-// false, the platform reads no list, or the list or filesystem cannot show it.
-// The mode classes stand only where no list was decoded: under POSIX.1e the
-// mode's group field is the list's mask, and OpenZFS's mode is its projection
-// of the NFSv4 list. It never refuses: data reach is the operator's call.
+// reach the object f is open on, as kind, and what a directory's inheritable
+// entries hand what is created in it, or ReachUnproven when shown is false,
+// the platform reads no list, or a list or the filesystem cannot show it. The
+// mode classes stand only where no access list was decoded: under POSIX.1e
+// the mode's group field is the list's mask, and OpenZFS's mode is its
+// projection of the NFSv4 list; a default list never hides them. It never
+// refuses: data reach is the operator's call.
 func dataReach(f *os.File, fi os.FileInfo, kind ReachKind, shown bool) *Reach {
-	classes, decoded, err := fileACLReach(f, fi, ownerUID(fi))
-	if !decoded {
-		classes |= modeClasses(fi.Mode().Perm())
+	acl, err := fileACLReach(f, fi, ownerUID(fi))
+	r := Reach{Kind: kind, Principals: acl.own, FileInheritance: acl.files, DirInheritance: acl.dirs}
+	if !acl.decoded {
+		r.Principals |= modeClasses(fi.Mode().Perm())
 	}
 	if err != nil || !shown || !readsLists || !modesEnforced(f) {
-		return &Reach{Kind: ReachUnproven, Principals: classes}
+		r.Kind = ReachUnproven
+		return &r
 	}
-	if classes == 0 {
+	if r.Principals|r.FileInheritance|r.DirInheritance == 0 {
 		return nil
 	}
-	return &Reach{Kind: kind, Principals: classes}
+	return &r
 }
 
 // ownerUID is the uid fi names, or -1 when the filesystem reports none, which

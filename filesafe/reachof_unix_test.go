@@ -13,7 +13,7 @@ import (
 
 func TestReachOf_ReportsAFileOrDirectory(t *testing.T) {
 	withoutLists(t)
-	dir := filepath.Join(t.TempDir(), "export")
+	dir := filepath.Join(t.TempDir(), "data")
 	mkdirExact(t, dir, 0o750)
 	d, err := os.Open(dir)
 	if err != nil {

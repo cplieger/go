@@ -61,6 +61,10 @@ const (
 	// CustodyExamine is a component, link or the working directory that could
 	// not be examined. It wraps the operating system's errno.
 	CustodyExamine
+	// CustodyInheritedWriter is a directory judged as the root of what the
+	// caller creates (leafIsRoot) whose inheritable access-control entries
+	// hand another principal write or control on the files or directories
+	// created in it. ID is -1 for the owning group and everyone.
 	CustodyInheritedWriter
 )
 
@@ -85,6 +89,8 @@ func (k CustodyKind) String() string {
 		return "unreadable access-control list"
 	case CustodyExamine:
 		return "examine"
+	case CustodyInheritedWriter:
+		return "inherited writer"
 	default:
 		return fmt.Sprintf("CustodyKind(%d)", uint8(k))
 	}
@@ -113,11 +119,11 @@ type CustodyError struct {
 	// CheckCustodyEntry refusal and for the working directory.
 	Depth int
 	// ID is the uid or gid of the principal the refusal names; -1 for
-	// everyone, for no principal and for an owner the filesystem did not
-	// report.
+	// everyone, for no principal, for an owner the filesystem did not report
+	// and for an inherited owning group, which is the new entry's.
 	ID int64
-	// Mode is the refused directory's mode for CustodyWriter and
-	// CustodyStickyControl, 0 otherwise.
+	// Mode is the refused directory's mode for CustodyWriter,
+	// CustodyStickyControl and CustodyInheritedWriter, 0 otherwise.
 	Mode os.FileMode
 	// Kind is what was refused.
 	Kind CustodyKind
@@ -136,39 +142,7 @@ type CustodyError struct {
 // a program that offers Trust.UIDs under its own setting name can test the same
 // two conditions and name that setting.
 func (e *CustodyError) Error() string {
-	msg := ErrNoCustody.Error() + ": " + e.subjectText()
-	switch e.Kind {
-	case CustodyOwner:
-		if e.ID < 0 {
-			msg += " has no ownership information"
-		} else {
-			msg += fmt.Sprintf(" is owned by uid %d rather than the effective uid or root, so its permissions are that user's to change", e.ID)
-		}
-	case CustodyWriter:
-		if e.subject == subjectEntry {
-			msg += " is writable by " + e.principalText()
-		} else {
-			msg += fmt.Sprintf(", mode %#o, can be modified by %s", e.Mode.Perm(), e.principalText())
-			if e.Mode&os.ModeSticky != 0 {
-				msg += ", and the sticky bit stops another principal renaming the directory away but not creating entries inside it"
-			}
-		}
-	case CustodyStickyControl:
-		msg += fmt.Sprintf(", mode %#o, is sticky, but its access-control list lets %s take its ownership or rewrite that list, and either removes the protection the sticky bit was providing",
-			e.Mode.Perm(), e.principalText())
-	case CustodyLinkOwner:
-		msg += fmt.Sprintf(" is owned by uid %d inside a sticky directory others can write, so that user can repoint it at a tree of their choosing", e.ID)
-	case CustodyNotDirectory:
-		msg += " is not a directory"
-	case CustodySymlinkEntry:
-		msg += " is a symlink, which will not be executed"
-	case CustodyLoop:
-		msg += fmt.Sprintf(" has not resolved after %d symbolic links", maxSymlinkHops)
-	case CustodyUnreadable:
-		msg += " could not be judged"
-	case CustodyExamine:
-		msg += " could not be examined"
-	}
+	msg := ErrNoCustody.Error() + ": " + e.subjectText() + e.kindText()
 	if e.cause != nil {
 		msg += ": " + e.cause.Error()
 	}
@@ -176,6 +150,44 @@ func (e *CustodyError) Error() string {
 		msg += ". If that user is already privileged on this host, declare the user as trusted"
 	}
 	return msg
+}
+
+// kindText is what Error says the subject is or allows.
+func (e *CustodyError) kindText() string {
+	switch e.Kind {
+	case CustodyOwner:
+		if e.ID < 0 {
+			return " has no ownership information"
+		}
+		return fmt.Sprintf(" is owned by uid %d rather than the effective uid or root, so its permissions are that user's to change", e.ID)
+	case CustodyWriter:
+		if e.subject == subjectEntry {
+			return " is writable by " + e.principalText()
+		}
+		msg := fmt.Sprintf(", mode %#o, can be modified by %s", e.Mode.Perm(), e.principalText())
+		if e.Mode&os.ModeSticky != 0 {
+			msg += ", and the sticky bit stops another principal renaming the directory away but not creating entries inside it"
+		}
+		return msg
+	case CustodyInheritedWriter:
+		return fmt.Sprintf(", mode %#o, lets %s modify what is created in it through an inheritable access-control entry", e.Mode.Perm(), e.principalText())
+	case CustodyStickyControl:
+		return fmt.Sprintf(", mode %#o, is sticky, but its access-control list lets %s take its ownership or rewrite that list, and either removes the protection the sticky bit was providing",
+			e.Mode.Perm(), e.principalText())
+	case CustodyLinkOwner:
+		return fmt.Sprintf(" is owned by uid %d inside a sticky directory others can write, so that user can repoint it at a tree of their choosing", e.ID)
+	case CustodyNotDirectory:
+		return " is not a directory"
+	case CustodySymlinkEntry:
+		return " is a symlink, which will not be executed"
+	case CustodyLoop:
+		return fmt.Sprintf(" has not resolved after %d symbolic links", maxSymlinkHops)
+	case CustodyUnreadable:
+		return " could not be judged"
+	case CustodyExamine:
+		return " could not be examined"
+	}
+	return ""
 }
 
 func (e *CustodyError) subjectText() string {
@@ -198,6 +210,9 @@ func (e *CustodyError) principalText() string {
 	case PrincipalNamedUser:
 		return fmt.Sprintf("uid %d", e.ID)
 	case PrincipalNamedGroup, PrincipalOwningGroup:
+		if e.ID < 0 {
+			return "the owning group"
+		}
 		return fmt.Sprintf("gid %d", e.ID)
 	default:
 		return PrincipalEveryone.String()

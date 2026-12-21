@@ -265,13 +265,20 @@ func TestCheckCustody_EvaluatesAnNFSv4ACL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decoding the fixture: %v", err)
 	}
+	// The sample's group@ write grant is inheritable, so a creation root
+	// refuses it once its own writer is declared; as a component the
+	// declared writer passes.
 	tests := map[string]struct {
 		trust   Trust
-		wantErr bool
+		notRoot bool
+		kind    CustodyKind
+		class   PrincipalClass
+		id      int64
 	}{
-		"nothing declared":       {trust: Trust{}, wantErr: true},
-		"the wrong uid declared": {trust: Trust{UIDs: []int{4242}}, wantErr: true},
-		"the writer declared":    {trust: Trust{UIDs: []int{3000}}},
+		"nothing declared":                           {trust: Trust{}, kind: CustodyWriter, class: PrincipalNamedUser, id: 3000},
+		"the wrong uid declared":                     {trust: Trust{UIDs: []int{4242}}, kind: CustodyWriter, class: PrincipalNamedUser, id: 3000},
+		"the writer declared":                        {trust: Trust{UIDs: []int{3000}}, kind: CustodyInheritedWriter, class: PrincipalOwningGroup, id: -1},
+		"the writer declared, judged as a component": {trust: Trust{UIDs: []int{3000}}, notRoot: true},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -281,15 +288,15 @@ func TestCheckCustody_EvaluatesAnNFSv4ACL(t *testing.T) {
 			}
 			defer serveACL(t, root, xattrNFS4XDR, blob)()
 
-			err := tc.trust.CheckCustody(root, true)
-			if !tc.wantErr {
+			err := tc.trust.CheckCustody(root, !tc.notRoot)
+			if tc.kind == 0 {
 				if err != nil {
 					t.Fatalf("CheckCustody refused a tree whose only extra writer the caller declared: %v", err)
 				}
 				return
 			}
-			ce := wantCustody(t, err, CustodyWriter, root)
-			wantPrincipal(t, ce, PrincipalNamedUser, 3000)
+			ce := wantCustody(t, err, tc.kind, root)
+			wantPrincipal(t, ce, tc.class, tc.id)
 		})
 	}
 }

@@ -23,11 +23,14 @@ func TestDataForms_ReportTheAccessControlList(t *testing.T) {
 	tests := map[string]struct {
 		lists map[string][]byte
 		want  PrincipalClass
+		// heirs is what a directory's inheritable entries hand both kinds
+		// of child; a file inherits nothing.
+		heirs PrincipalClass
 	}{
 		"the trivial NFSv4 list":   {lists: nfs4(zfsOwnerFull, zfsGroupTrivial, zfsEveryoneTrivial)},
 		"an NFSv4 named group":     {lists: nfs4(zfsOwnerFull, strangerGroupRead, zfsGroupTrivial, zfsEveryoneTrivial), want: PrincipalNamedGroup},
 		"an NFSv4 named user":      {lists: nfs4(zfsOwnerFull, strangerRW, zfsGroupTrivial, everyoneRead), want: PrincipalNamedUser | PrincipalEveryone},
-		"an inherit-only entry":    {lists: nfs4(zfsOwnerFull, strangerInheritRWX, zfsGroupTrivial, zfsEveryoneTrivial)},
+		"an inherit-only entry":    {lists: nfs4(zfsOwnerFull, strangerInheritRWX, zfsGroupTrivial, zfsEveryoneTrivial), heirs: PrincipalNamedUser},
 		"an inherited named entry": {lists: nfs4(zfsOwnerFull, strangerInherited, zfsGroupTrivial, zfsEveryoneTrivial), want: PrincipalNamedUser},
 		"a POSIX.1e masked user":   {lists: map[string][]byte{xattrPOSIXACL: encodePOSIXACL(posixMasked)}},
 	}
@@ -40,7 +43,11 @@ func TestDataForms_ReportTheAccessControlList(t *testing.T) {
 			if err != nil {
 				t.Fatalf("CheckDataDir = %v, want nil", err)
 			}
-			assertReach(t, got, reachOf(ReachDir, tc.want))
+			want := reachOf(ReachDir, tc.want)
+			if tc.heirs != 0 {
+				want = &Reach{Kind: ReachDir, Principals: tc.want, FileInheritance: tc.heirs, DirInheritance: tc.heirs}
+			}
+			assertReach(t, got, want)
 		})
 		t.Run(name+" on a file", func(t *testing.T) {
 			f, _ := openFileAt(t, 0o600)

@@ -9,7 +9,7 @@ import "os"
 const readsLists = false
 
 // fileACLReach reads no list off Linux (readsLists).
-func fileACLReach(*os.File, os.FileInfo, int) (PrincipalClass, bool, error) { return 0, false, nil }
+func fileACLReach(*os.File, os.FileInfo, int) (aclReach, error) { return aclReach{}, nil }
 
 // dropInheritedACL has no list to drop off Linux.
 func dropInheritedACL(*os.File, bool) (bool, error) { return false, nil }

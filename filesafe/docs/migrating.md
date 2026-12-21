@@ -2,6 +2,15 @@
 
 This page lists, newest first, each change of filesafe that asks you to edit your code, and the edits. To find the steps between your pin and the new one, run `git diff filesafe/<your version>..filesafe/<new version> -- filesafe/docs/migrating.md` in a clone of cplieger/go, such as `git diff filesafe/v1.3.0-dev.1..filesafe/v1.3.0-dev.4 -- filesafe/docs/migrating.md`, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## A folder's reach and custody read what it hands to the files and folders created in it
+
+On Linux a folder's inheritable access-control entries are now read: an NFSv4 entry with `FILE_INHERIT` or `DIRECTORY_INHERIT`, and a POSIX.1e default list ([What counts as access](file-modes.md#what-counts-as-access)). Edit your code where these steps apply:
+
+1. Read `Reach.FileInheritance` and `Reach.DirInheritance` beside `Principals` wherever you map a reach to a grant or a message. `CheckDataDir`, `EnsureDataDir`, their `*InRoot` forms, `ReachOf` on a folder and `PrivateDirResult.Reach` return a non-nil reach for a folder whose inheritable entries reach beyond its owner, with `Principals` 0 when its own list reaches no one. For health's data_reach_wide grant, take the widest value over all three fields. `CheckPrivateDir`, `CheckPrivateDirInRoot` and the private-folder ensures log such a folder in their warning, whose text names each part, as in `directory reachable by owning group; new files reachable by named user`.
+2. Name the fields of a `Reach` composite literal: one without field names no longer compiles. A `Reach` stored as JSON gains the two fields.
+3. Expect `Trust.CheckCustody(dir, true)` to refuse a root whose inheritable entry hands another principal than root, the effective user and `Trust.UIDs` write or control on what is created in it: the error matches `ErrNoCustody` and is a `*CustodyError` of `Kind` `CustodyInheritedWriter`, its `ID` -1 for the owning group and everyone. Remove that entry from the folder's list. A default list that cannot be read is refused as `CustodyUnreadable`. `CheckCustody(dir, false)` and `CheckCustodyEntry` are unchanged.
+4. Expect `ErrRaced` from `EnsurePrivateDir`, `EnsurePrivateDirInRoot`, `EnsureDataDir`, `EnsureDataDirInRoot`, and from a write or probe under `WithMkdirMode`, when an entry appears in a folder the call created before its mode was set. The folder is left in place, so a retry finds it as existing.
+
 ## OpenRegularInRootNoFollow and the directory syncs open the parent once
 
 `OpenRegularInRootNoFollow`, `SyncDir` and `SyncDirInRoot` now open the name's parent once and run the check, the open and any refusal's second look in it, as the sweep and the leases do since the next section. A call that meets no other writer behaves as before, except for these errors:

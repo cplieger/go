@@ -158,7 +158,7 @@ func TestCheckPrivateDir_JudgesTheAccessControlList(t *testing.T) {
 			if err := check(t, dir); err != nil {
 				t.Errorf("an inherit-only grant: %v, want nil", err)
 			}
-			assertWarnedReach(t, logged, warnPrivateDir, nil)
+			assertWarnedReach(t, logged, warnPrivateDir, &Reach{Kind: ReachDir, FileInheritance: PrincipalNamedUser, DirInheritance: PrincipalNamedUser})
 			_ = os.Chmod(dir, 0o700)
 
 			_, removed := fakeXattrs(t, serveMany(named))
@@ -287,8 +287,7 @@ func TestDropInheritedACL_LeavesWhatTheReachReports(t *testing.T) {
 }
 
 // Every other failure is returned, beside whether the drop had already
-// changed a list. A directory's default list, which no reach reads, is never
-// left behind silently.
+// changed a list. A directory's default list is never left behind silently.
 func TestDropInheritedACL_ReturnsOtherFailures(t *testing.T) {
 	inherited := buildNFS4List(zfsOwnerFull, strangerInherited, zfsGroupTrivial, zfsEveryoneTrivial)
 	t.Run("a failed NFSv4 rewrite", func(t *testing.T) {

@@ -222,7 +222,8 @@ func TestFileACLReachReadsTheDescriptor(t *testing.T) {
 			fgetxattrFn = serveFile(tc.attr, tc.blob)
 			defer func() { fgetxattrFn = old }()
 
-			got, decoded, err := fileACLReach(f, fi, os.Geteuid())
+			r, err := fileACLReach(f, fi, os.Geteuid())
+			got, decoded := r.own, r.decoded
 			if tc.wantErr {
 				if !errors.Is(err, errACLUnreadable) {
 					t.Errorf("fileACLReach = %v, %v; want errACLUnreadable", got, err)
@@ -245,7 +246,7 @@ func TestFileACLReachRefusesAReadError(t *testing.T) {
 	fgetxattrFn = func(int, string, []byte) (int, error) { return 0, syscall.EIO }
 	defer func() { fgetxattrFn = old }()
 
-	_, _, err := fileACLReach(f, fi, os.Geteuid())
+	_, err := fileACLReach(f, fi, os.Geteuid())
 	if !errors.Is(err, errACLUnreadable) || !errors.Is(err, syscall.EIO) {
 		t.Errorf("fileACLReach error = %v, want errACLUnreadable wrapping EIO", err)
 	}
@@ -254,7 +255,7 @@ func TestFileACLReachRefusesAReadError(t *testing.T) {
 func TestFileACLReachRefusesAClosedFile(t *testing.T) {
 	f, fi := openReachTarget(t)
 	_ = f.Close()
-	if _, _, err := fileACLReach(f, fi, os.Geteuid()); !errors.Is(err, errACLUnreadable) {
+	if _, err := fileACLReach(f, fi, os.Geteuid()); !errors.Is(err, errACLUnreadable) {
 		t.Errorf("fileACLReach on a closed file = %v, want errACLUnreadable", err)
 	}
 }
@@ -298,8 +299,8 @@ func TestFgetxattrReadsTheKernelAttribute(t *testing.T) {
 func TestFileACLReachOnTheRealFilesystem(t *testing.T) {
 	f, fi := openReachTarget(t)
 	euid := os.Geteuid()
-	got, _, err := fileACLReach(f, fi, os.Geteuid())
-	if err != nil || got != 0 {
+	r, err := fileACLReach(f, fi, os.Geteuid())
+	if got := r.own; err != nil || got != 0 {
 		t.Fatalf("fileACLReach on a new 0600 file = %v, %v; want none", got, err)
 	}
 	if _, err := syscall.Getxattr(f.Name(), xattrNFS4XDR, make([]byte, 1024)); err != nil {
@@ -310,8 +311,8 @@ func TestFileACLReachOnTheRealFilesystem(t *testing.T) {
 	if err := syscall.Setxattr(f.Name(), xattrNFS4XDR, list, 0); err != nil {
 		t.Skipf("this filesystem refused an NFSv4 list: %v", err)
 	}
-	got, _, err = fileACLReach(f, fi, os.Geteuid())
-	if err != nil || got != PrincipalNamedUser {
+	r, err = fileACLReach(f, fi, os.Geteuid())
+	if got := r.own; err != nil || got != PrincipalNamedUser {
 		t.Errorf("fileACLReach after granting uid %d rw = %v, %v; want %v", stranger, got, err, PrincipalNamedUser)
 	}
 }

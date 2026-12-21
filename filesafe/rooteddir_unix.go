@@ -58,7 +58,10 @@ func judgeRootedDir(root *os.Root, rel, clean string, create leafCreate, owner i
 		defer d.close()
 	}
 	if err == nil {
-		if err = verdict(d.f, d.created); err != nil {
+		if err = verdict(d.f, d.created); err == nil && d.created {
+			err = relistEmpty(d.f, d.clean)
+		}
+		if err != nil {
 			err = d.verdictErr(err)
 		}
 	}

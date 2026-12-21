@@ -19,10 +19,21 @@ const (
 	xattrNFS4XDR         = "system.nfs4_acl_xdr" // OpenZFS on Linux
 )
 
-// aclWant is the access a question asks about, in each dialect's own bits.
+// aclWant is the access a question asks about, in each dialect's own bits,
+// and where: on the object itself when inherit is 0, else on what a
+// directory's entries carrying the NFSv4 inheritance flag inherit hand a new
+// child (a POSIX.1e default list hands both kinds the same).
 type aclWant struct {
-	nfs4  uint32
-	posix uint16
+	nfs4    uint32
+	inherit uint32
+	posix   uint16
+}
+
+// inheriting is w asked of what a directory hands a new child of the kind
+// flag names.
+func (w aclWant) inheriting(flag uint32) aclWant {
+	w.inherit = flag
+	return w
 }
 
 // The three questions the decoder answers. wantControl carries no POSIX bit:
@@ -51,6 +62,9 @@ type aclDialect struct {
 	// modeFloor says the mode's group and other write bits grant independently
 	// of the list. False for POSIX.1e, where the group bits are the list's mask.
 	modeFloor bool
+	// inherits says the list carries a directory's inheritable entries too;
+	// POSIX.1e keeps them in a default list of their own (posixDefaultList).
+	inherits bool
 }
 
 // aclDialects is every dialect recognised, in probe order. system.nfs4_acl is
@@ -71,7 +85,16 @@ var aclDialects = []aclDialect{{
 	parse:     parseNFS4ACL,
 	controls:  true,
 	modeFloor: true,
+	inherits:  true,
 }}
+
+// posixDefaultList is the POSIX.1e default list a directory hands what is
+// created in it: the access list's layout and rules in another attribute.
+var posixDefaultList = aclDialect{
+	xattr:   xattrPOSIXDefaultACL,
+	ceiling: posixACLHeaderSize + posixACLMaxEntries*posixACLEntrySize,
+	parse:   parsePOSIXACL,
+}
 
 func init() { validateACLDialects(aclDialects) }
 
@@ -255,32 +278,8 @@ func readACLPath(path string) (*aclDialect, []byte, error) {
 	})
 }
 
-// readACLFile reads the list of the object f is open on. f must not be an
-// O_PATH descriptor, which fgetxattr refuses with EBADF.
-func readACLFile(f *os.File) (*aclDialect, []byte, error) {
-	conn, err := f.SyscallConn()
-	if err != nil {
-		return nil, nil, fmt.Errorf("%w: %w", errACLUnreadable, err)
-	}
-	var (
-		dialect *aclDialect
-		blob    []byte
-		readErr error
-	)
-	ctlErr := conn.Control(func(fd uintptr) {
-		dialect, blob, readErr = readACL(func(attr string, dest []byte) (int, error) {
-			return fgetxattrFn(int(fd), attr, dest)
-		})
-	})
-	if ctlErr != nil {
-		return nil, nil, fmt.Errorf("%w: %w", errACLUnreadable, ctlErr)
-	}
-	return dialect, blob, readErr
-}
-
 // readACL returns the first list read finds, or a nil dialect when there is
-// none. Only ENODATA, ENOTSUP and EOPNOTSUPP mean no list: any other error,
-// ENOSYS from a seccomp filter included, says nothing about the object.
+// none (noList).
 func readACL(read xattrRead) (*aclDialect, []byte, error) {
 	for i := range aclDialects {
 		dialect := &aclDialects[i]
@@ -291,14 +290,43 @@ func readACL(read xattrRead) (*aclDialect, []byte, error) {
 				errACLDialectUnsupported, dialect.xattr, dialect.undecodable, xattrNFS4XDR)
 		case readErr == nil:
 			return dialect, found, nil
-		case errors.Is(readErr, syscall.ENODATA), errors.Is(readErr, syscall.ENOTSUP),
-			errors.Is(readErr, syscall.EOPNOTSUPP):
+		case noList(readErr):
 			continue
 		default:
 			return nil, nil, fmt.Errorf("%w: reading %s: %w", errACLUnreadable, dialect.xattr, readErr)
 		}
 	}
 	return nil, nil, nil
+}
+
+// noList reports a read that found no list: only ENODATA, ENOTSUP and
+// EOPNOTSUPP mean that, and any other error, ENOSYS from a seccomp filter
+// included, says nothing about the object.
+func noList(err error) bool {
+	return errors.Is(err, syscall.ENODATA) || errors.Is(err, syscall.ENOTSUP) || errors.Is(err, syscall.EOPNOTSUPP)
+}
+
+// heirsOf returns the principals a directory's inheritable entries grant any
+// bit of want to, on a new file and on a new directory, the owner entries
+// left out. An NFSv4 list carries them in the access list already read
+// (access, blob); otherwise read reads the POSIX.1e default list once.
+func heirsOf(access *aclDialect, blob []byte, read xattrRead, stat *syscall.Stat_t, want aclWant) (files, dirs []principal, err error) {
+	list := access
+	if access == nil || !access.inherits {
+		list = &posixDefaultList
+		blob, err = getxattrAll(read, list)
+		switch {
+		case noList(err):
+			return nil, nil, nil
+		case err != nil:
+			return nil, nil, fmt.Errorf("%w: reading %s: %w", errACLUnreadable, list.xattr, err)
+		}
+	}
+	if files, err = parseDialect(list, blob, stat, want.inheriting(nfs4FlagFileInherit)); err != nil {
+		return nil, nil, err
+	}
+	dirs, err = parseDialect(list, blob, stat, want.inheriting(nfs4FlagDirectoryInherit))
+	return files, dirs, err
 }
 
 // getxattrAll reads a list in one call, into a buffer the size of the largest
@@ -328,28 +356,44 @@ func getxattrAll(read xattrRead, dialect *aclDialect) ([]byte, error) {
 // Under POSIX.1e the list alone answers: the mode's group field is the list's
 // mask, not a grant, and reading it as one names a group the list denies.
 func writersOf(path string, fi os.FileInfo, stat *syscall.Stat_t) ([]principal, error) {
-	dialect, blob, err := readACLPath(path)
+	writers, _, err := listWriters(path, fi, stat, false)
+	return writers, err
+}
+
+// listWriters is writersOf and, when inherit is set, the principals path's
+// inheritable entries hand write or control to on what is created in it
+// (heirsOf, no mode floor: a new entry's mode is its creator's), both from
+// one read of each list.
+func listWriters(path string, fi os.FileInfo, stat *syscall.Stat_t, inherit bool) (writers, heirs []principal, err error) {
+	read := func(attr string, dest []byte) (int, error) { return getxattrFn(path, attr, dest) }
+	dialect, blob, err := readACL(read)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var out []principal
 	if dialect == nil || dialect.modeFloor {
 		perm := fi.Mode().Perm()
 		if perm&0o020 != 0 {
-			out = append(out, principal{kind: principalOwningGroup, id: int(stat.Gid)})
+			writers = append(writers, principal{kind: principalOwningGroup, id: int(stat.Gid)})
 		}
 		if perm&0o002 != 0 {
-			out = append(out, principal{kind: principalEveryone})
+			writers = append(writers, principal{kind: principalEveryone})
 		}
 	}
-	if dialect == nil {
-		return out, nil
+	if dialect != nil {
+		listed, parseErr := parseDialect(dialect, blob, stat, wantWrite)
+		if parseErr != nil {
+			return nil, nil, parseErr
+		}
+		writers = append(writers, listed...)
 	}
-	writers, err := parseDialect(dialect, blob, stat, wantWrite)
+	if !inherit {
+		return writers, nil, nil
+	}
+	files, dirs, err := heirsOf(dialect, blob, read, stat, wantWrite)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return append(out, writers...), nil
+	return writers, append(files, dirs...), nil
 }
 
 // parseDialect runs dialect's parser, naming the attribute a failure came
@@ -374,24 +418,53 @@ func controllersOf(path string, stat *syscall.Stat_t) ([]principal, error) {
 
 const readsLists = true
 
-// fileACLReach returns the classes of principal the list on f's object grants
-// more than the trivial metadata reads to, leaving out the owner entry and a
-// named user equal to owner, and whether it decoded a list. It reads no mode
-// bits; a list it cannot read or decode is an error wrapping errACLUnreadable.
-func fileACLReach(f *os.File, fi os.FileInfo, owner int) (PrincipalClass, bool, error) {
+// fileACLReach returns the classes of principal the lists of f's object grant
+// more than the trivial metadata reads to, leaving out the owner entries and
+// a named user equal to owner: on the object, with whether it decoded a list
+// there, and, for a directory, on what is created in it (heirsOf). It reads
+// no mode bits. A list it cannot read or decode is an error wrapping
+// errACLUnreadable, beside what the lists read before it showed. f must not
+// be an O_PATH descriptor, which fgetxattr refuses with EBADF.
+func fileACLReach(f *os.File, fi os.FileInfo, owner int) (r aclReach, err error) {
 	stat, ok := fi.Sys().(*syscall.Stat_t)
 	if !ok {
-		return 0, false, fmt.Errorf("%w: the filesystem reported no ownership information", errACLUnreadable)
+		return aclReach{}, fmt.Errorf("%w: the filesystem reported no ownership information", errACLUnreadable)
 	}
-	dialect, blob, err := readACLFile(f)
-	if err != nil || dialect == nil {
-		return 0, false, err
+	ctlErr := withFD(f, func(fd int) error {
+		r, err = listReach(func(attr string, dest []byte) (int, error) {
+			return fgetxattrFn(fd, attr, dest)
+		}, stat, owner, fi.IsDir())
+		return nil
+	})
+	if ctlErr != nil {
+		return aclReach{}, fmt.Errorf("%w: %w", errACLUnreadable, ctlErr)
 	}
-	ps, err := parseDialect(dialect, blob, stat, wantReach)
+	return r, err
+}
+
+// listReach is fileACLReach on the lists read reads.
+func listReach(read xattrRead, stat *syscall.Stat_t, owner int, dir bool) (aclReach, error) {
+	var r aclReach
+	dialect, blob, err := readACL(read)
 	if err != nil {
-		return 0, false, err
+		return r, err
 	}
-	return reachClasses(ps, owner), true, nil
+	if dialect != nil {
+		ps, parseErr := parseDialect(dialect, blob, stat, wantReach)
+		if parseErr != nil {
+			return r, parseErr
+		}
+		r.own, r.decoded = reachClasses(ps, owner), true
+	}
+	if !dir {
+		return r, nil
+	}
+	files, dirs, err := heirsOf(dialect, blob, read, stat, wantReach)
+	if err != nil {
+		return r, err
+	}
+	r.files, r.dirs = reachClasses(files, owner), reachClasses(dirs, owner)
+	return r, nil
 }
 
 // reachClasses folds ps into a PrincipalClass, leaving out a named user equal
@@ -565,9 +638,12 @@ func decodeNFS4ACL(blob []byte) ([]nfs4Entry, error) {
 
 // parseNFS4ACL returns the principals an ALLOW entry grants any bit of
 // want.nfs4 to, other than owner@. DENY can only subtract and AUDIT and ALARM
-// grant nothing; an unknown type or discriminator is refused, since skipping
-// it could drop a principal. An INHERIT_ONLY entry does not apply to the
-// object itself.
+// grant nothing, so a count of what a child inherits stays conservative; an
+// unknown type or discriminator is refused, since skipping it could drop a
+// principal. An INHERIT_ONLY entry does not apply to the object itself; with
+// want.inherit set, only an entry carrying that flag counts, inherit-only or
+// not, and NO_PROPAGATE_INHERIT does not stop its grant to the immediate
+// child.
 func parseNFS4ACL(blob []byte, stat *syscall.Stat_t, want aclWant) ([]principal, error) {
 	entries, err := decodeNFS4ACL(blob)
 	if err != nil {
@@ -582,7 +658,11 @@ func parseNFS4ACL(blob []byte, stat *syscall.Stat_t, want aclWant) ([]principal,
 		default:
 			return nil, fmt.Errorf("entry %d carries unknown type %d", i, e.aceType)
 		}
-		if e.flag&nfs4FlagInheritOnly != 0 || e.mask&want.nfs4 == 0 {
+		applies := e.flag&nfs4FlagInheritOnly == 0
+		if want.inherit != 0 {
+			applies = e.flag&want.inherit != 0
+		}
+		if !applies || e.mask&want.nfs4 == 0 {
 			continue
 		}
 		switch {
@@ -699,7 +779,7 @@ func resetAccessList(fd int, dialect *aclDialect, blob []byte) (bool, error) {
 func removeACLAttr(fd int, attr string) (bool, error) {
 	n, err := fgetxattrFn(fd, attr, nil)
 	switch {
-	case errors.Is(err, syscall.ENODATA), errors.Is(err, syscall.ENOTSUP), errors.Is(err, syscall.EOPNOTSUPP):
+	case noList(err):
 		return false, nil
 	case err != nil:
 		return false, err
