@@ -252,7 +252,7 @@ var validatorsExports = []string{
 const enumValuesIdent = "ENUM_VALUES"
 
 // arbitrariesIdents are the names the arbitraries module binds itself.
-var arbitrariesIdents = []string{"fc", "arbModel", "ARBITRARY_BY_TYPE"}
+var arbitrariesIdents = []string{"fc", "arbModel", "ARBITRARY_BY_TYPE", arbHelperScalar, arbHelperText, arbHelperDistinct, arbHelperUnrank, "utf8Counts"}
 
 // claimIdents claims every top-level identifier the generated modules bind
 // or import, but the types' and enums' (claimTypeIdents'), in one namespace,

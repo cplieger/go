@@ -468,7 +468,7 @@ func (b *docBuilder) typeSchemas(ti *typeInfo, d direction) map[string]any {
 	for i := range ti.Union.cases {
 		uc := &ti.Union.cases[i]
 		caseName := name + "." + uc.value
-		out[caseName] = b.objectSchema(ti.caseFields(uc), d, map[string]any{ti.Union.tag: map[string]any{kwConst: uc.value}})
+		out[caseName] = b.objectSchema(ti.caseFields(uc, d == dirRequest), d, map[string]any{ti.Union.tag: map[string]any{kwConst: uc.value}})
 		refs = append(refs, map[string]any{kwRef: componentsRef + caseName})
 		mapping[uc.value] = componentsRef + caseName
 	}

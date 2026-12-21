@@ -13,6 +13,7 @@ import (
 	"testing"
 )
 
+// tsconfig holds the strict flags an app compiles the generated files under.
 const tsconfig = `{
   "compilerOptions": {
     "target": "es2024",
@@ -21,6 +22,8 @@ const tsconfig = `{
     "moduleResolution": "nodenext",
     "strict": true,
     "exactOptionalPropertyTypes": true,
+    "noUncheckedIndexedAccess": true,
+    "noPropertyAccessFromIndexSignature": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "noEmitOnError": true,

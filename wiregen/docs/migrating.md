@@ -2,6 +2,24 @@
 
 Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state. An additive release lists what it lets you do. To see the steps between two pins, run `git diff wiregen/v3.0.0-dev.<old>..wiregen/v3.0.0-dev.<new> -- wiregen/docs/migrating.md`.
 
+## A request's union case sends its payload as the binder reads it, and request draws keep every value rule
+
+### Source
+
+1. `Generate` refuses a set whose `Count` needs more items than its element takes values, such as three distinct bools, wherever it is reached ([What Generate refuses](type-mapping.md#what-generate-refuses)), which it generated before. No value of the set exists: lower the `Count`.
+2. It refuses a request union whose every case requires a payload of its own type, or a member the union holds as raw JSON and the case types as the union itself, which it generated before. No finite request value exists: let a case leave the member out.
+3. With arbitraries on, it refuses a member a request draws that the union holds as raw JSON and a case types otherwise, where wiregen cannot plan the case's member: an anonymous case struct, a struct or map the registry does not list, a member it refuses, or a field the member reaches whose reader need not read what the client sends. The refusal names the union, the case and the member. List the type, declare the case struct at package scope, or change the member; or type the member `json.RawMessage` in its case struct, or generate without arbitraries.
+4. A refusal of a type with no finite value now names one chain of required fields that never ends, such as `(Dir.subs[] holds Dir)`, and says "in its request form" for a type that crosses only in requests. Update a test that matches the whole text.
+5. A union both directions carry whose case now requires its payload declares its request form as `<Name>Input`, so a registered type of that name is refused beside it ([Identifiers](type-mapping.md#identifiers)), with arbitraries on or off. Rename one with a `TSNames` entry.
+6. With arbitraries on, the arbitraries module reserves `utf8Scalar`, `utf8Text`, `distinctItems`, `utf8Counts` and `utf8Unrank`, whether or not it writes them, so a type or enum of one of those TypeScript names is refused. Rename it with a `TSNames` entry.
+
+### Client
+
+1. A request's union case types its payload as its case struct's member reads it ([Unions](type-mapping.md#unions)). Where that member has no pointer and no omit option, the request type declares `payload: T`, where it declared `payload?: T`, and the document's request component lists it in `required`; a struct payload is never `null` there. Code that built such a request without the payload now fails to compile, where the binder refused it at run time with `400 invalid_body`. Send the payload in that case.
+2. The document names a type's request component apart, `<Name>Input`, wherever its request schema differs from its answer schema, as before. A payload made required is such a difference, so the types declare the union again as `<Name>Input` where an answer also carries it, and the request types and components that hold it name `<Name>Input`.
+3. `arb<Type>` draws what the binder takes, by the rules [Property-test arbitraries](arbitraries.md#how-values-are-drawn) states: a text within its `Bytes` at either end, a set at its `Count` with distinct items, a union case's payload as its case struct reads it, and a raw member as its case types it. A string draws any Unicode scalar text, where it drew printable ASCII, so a property that assumed ASCII text now meets any scalar. Drop a filter that kept request draws within those rules; keep one for the limits that page lists, such as a row's `MaxBody`, which a text drawn at the top of a large `Bytes` can now pass. A type both directions carry keeps `arb<Type>` for its answer form.
+4. Regenerate the client and the document. The types and the document change where your registry has such a union, and the wire version moves with the document; `arbitraries.gen.ts` changes for every registry that writes it.
+
 ## The arbitraries draw each type's declared form
 
 ### Source
@@ -10,7 +28,7 @@ Each breaking release of wiregen v3 lists here what to change before upgrading t
 
 ### Client
 
-1. Install fast-check 4 or 5 beside `arbitraries.gen.ts`, which imports `import * as fc from "fast-check"`; it imported fast-check's default export, which fast-check 5 lacks.
+1. Install fast-check 5 beside `arbitraries.gen.ts`, which imports `import * as fc from "fast-check"`; it imported fast-check's default export, which fast-check 5 lacks.
 2. `arb<Type>` of a type only a request carries draws its request form ([Property-test arbitraries](arbitraries.md#the-module)). It drew the answer form, which the strict tsconfig refused where an answer value does not fit the request type, such as a pointer member the answer may send as `null`. A `time.Time` draws RFC 3339 text, where it drew any string, and the capped draw of a list whose `Count` needs items holds that many, where it held none. A property test that sends drawn request values to the server needs no filter for these.
 3. Regenerate the client.
 

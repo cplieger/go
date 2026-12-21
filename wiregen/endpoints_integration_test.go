@@ -55,7 +55,11 @@ interface GeneratedEndpoint<T> {
 const rows: Readonly<Record<string, GeneratedEndpoint<unknown>>> = ENDPOINTS;
 
 ` + specProjectionTS() + `const log = (label: string, v: unknown): void => console.log(label + " " + JSON.stringify(v));
-const last = () => recorded[recorded.length - 1];
+const last = () => {
+  const spec = recorded.at(-1);
+  if (spec === undefined) throw new Error("no request recorded");
+  return spec;
+};
 
 respondWith((spec) => marked(json(spec.path.startsWith("/api/items/") && spec.method === "GET"
   ? { status: 200, body: { id: "a?b", name: "n" } }

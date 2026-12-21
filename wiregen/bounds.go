@@ -33,7 +33,8 @@ type bounds struct {
 	hasCount bool
 	// unique marks a set: Set() true, whose order and repeats carry no
 	// meaning, so the binder sorts and deduplicates it.
-	unique bool
+	unique  bool
+	members int64
 }
 
 // crossing is the form a value crosses the wire in, which decides the rules

@@ -24,12 +24,12 @@ import (
 const detailMain = `import { useFetch } from "./fetch-client.js";
 import { ERROR_CODES, notesGet, usersRegister } from "./client.gen.js";
 declare const process: { readonly env: Readonly<Record<string, string | undefined>> };
-const answers: Record<string, { status: number; headers: Record<string, string>; body: string }> = JSON.parse(process.env.ANSWERS ?? "{}");
+const answers: Record<string, { status: number; headers: Record<string, string>; body: string }> = JSON.parse(process.env["ANSWERS"] ?? "{}");
 useFetch(async (url) => {
   const a = answers[new URL(String(url), "http://fixture.test").pathname]!;
   return new Response(a.body, { status: a.status, headers: a.headers });
 });
-for (const id of JSON.parse(process.env.IDS ?? "[]") as string[]) {
+for (const id of JSON.parse(process.env["IDS"] ?? "[]") as string[]) {
   const r = await notesGet({ id });
   if (r.ok) {
     console.log(id, "ok");

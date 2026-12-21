@@ -7,7 +7,8 @@ import "strings"
 // as null admits null (optionalIn, nullIn, nullElem), where the response
 // form follows what encoding/json writes. A type whose request form differs
 // is emitted again as <Name>Input when an answer also carries it, else in
-// its request form under its own name, as the OpenAPI components are named.
+// its request form under its own name. The OpenAPI components split by
+// their own schemas (differingTypes).
 type inputs struct {
 	engine  *astEngine
 	used    map[Type]map[direction]bool
@@ -118,12 +119,16 @@ func (in *inputs) decl(ti *typeInfo, request bool) string {
 	return w.String()
 }
 
-// form is one declaration of a registered type: the TS name it is written
-// under, and the request form's names, nil for the response form.
+// form is one declaration of a registered type, or one arbitrary model
+// entry (draws): the TS name it is written or annotated under, the entry,
+// the request form's names, nil for the response form, and for an entry
+// the fields its arbitrary draws (formFields).
 type form struct {
-	ti   *typeInfo
-	in   *inputs
-	name string
+	ti     *typeInfo
+	in     *inputs
+	name   string
+	entry  string
+	fields [][]*fieldInfo
 }
 
 // forms lists ti's declarations: its response form, then its request form
@@ -139,15 +144,6 @@ func (in *inputs) forms(ti *typeInfo) []form {
 	return []form{{ti: ti, name: ti.Name}}
 }
 
-// allForms lists every planned type's declarations (forms), in type order.
-func (e *astEngine) allForms() []form {
-	out := make([]form, 0, len(e.types))
-	for _, ti := range e.types {
-		out = append(out, e.requestForms().forms(ti)...)
-	}
-	return out
-}
-
 // emitForms writes ti's declarations (forms).
 func (in *inputs) emitForms(w *strings.Builder, ti *typeInfo) {
 	for _, f := range in.forms(ti) {
@@ -155,13 +151,16 @@ func (in *inputs) emitForms(w *strings.Builder, ti *typeInfo) {
 	}
 }
 
-// refName is the TS name of the struct or named map f names, in the form in
-// names: the request form's when in is set.
+// refName is the model entry of the struct or named map f names, in the
+// form in names: its request entry in a request form where it has one
+// (draws), else the entry under its TS name.
 func refName(f *fieldInfo, in *inputs) string {
-	if in == nil {
-		return f.RefName
+	if in != nil {
+		if k, ok := in.engine.draws.request[f.Ref]; ok {
+			return k
+		}
 	}
-	return in.name(f.Ref)
+	return f.RefName
 }
 
 // tsIn is f's TS type without its own null, in the form in names.

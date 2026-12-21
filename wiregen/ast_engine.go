@@ -10,6 +10,7 @@ import (
 	"go/token"
 	"go/types"
 	"math"
+	"math/big"
 	"os"
 	"reflect"
 	"regexp"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/httpwire/jsonshape"
+	"github.com/cplieger/go/jsonx/v2"
 	"golang.org/x/tools/go/gcexportdata"
 	"golang.org/x/tools/go/packages"
 )
@@ -61,6 +63,9 @@ type fieldInfo struct {
 	// key named by its string or its text.
 	KeyRange   *[2]string
 	KeyPattern string
+	// KeyText is a text key's domain as a string value (keyText), nil for a
+	// key with none.
+	KeyText *fieldInfo
 	// IntRange is an integer value's Go kind range, a uint64's top held at
 	// the int64 one; checkedBounds narrows it by a declared Range.
 	IntRange *[2]int64
@@ -104,6 +109,9 @@ type fieldInfo struct {
 	// Null: an httpwire.Null of the value, whose null is a value in both
 	// directions; presence.go derives its rules.
 	Null bool
+	// Float is a float's width in bits, which httpwire's binder parses it
+	// at; 0 for a json.Number, whose text it holds to the number grammar.
+	Float int
 }
 
 // wireKind is the one wire form encoding/json gives a value.
@@ -144,7 +152,8 @@ type astEngine struct {
 	keys  []types.Type
 	gen   *generator
 	forms *inputs // requestForms' answer, once types are planned
-	// ends maps each union form's TS name to its end case (rankEnds).
+	draws *draws  // the arbitrary model (planDraws)
+	// ends maps each union form's model entry to its end case (rankEnds).
 	ends map[string]int
 	// sizes is the target's, from the loaded packages: int, uint and
 	// uintptr are 32 or 64 bits by GOARCH.
@@ -154,6 +163,9 @@ type astEngine struct {
 	// unions are the registered unions resolveUnions installed, in order.
 	unions   []*Union
 	refusals []string
+	// drawing is set while a union case's member is planned for its draws
+	// alone (planCaseMember): a type that would join the registry is refused.
+	drawing bool
 }
 
 // requestForms answers the TS request forms of the planned types.
@@ -165,7 +177,7 @@ func (e *astEngine) requestForms() *inputs {
 }
 
 func newASTEngine(ctx context.Context, g *generator) (*astEngine, error) {
-	e := &astEngine{gen: g, byType: make(map[Type]*typeInfo), expanding: make(map[string]bool)}
+	e := &astEngine{gen: g, byType: make(map[Type]*typeInfo), expanding: make(map[string]bool), draws: &draws{}}
 
 	pkgPaths := g.rootPackages()
 	if len(pkgPaths) == 0 {
@@ -206,7 +218,7 @@ func newASTEngine(ctx context.Context, g *generator) (*astEngine, error) {
 	// installed ones.
 	unionsErr := e.resolveUnions()
 	used := e.usedDirections()
-	errs := []error{unionsErr, e.checkUnionQuoting(used), e.rankEnds(), e.checkURLArguments()}
+	errs := []error{unionsErr, e.checkUnionQuoting(used), e.planDraws(), e.rankEnds(), e.checkURLArguments()}
 	e.typeRules(used)
 	e.refuseUndecodable()
 	if len(e.refusals) > 0 {
@@ -1274,7 +1286,12 @@ func (e *astEngine) resolveBasic(ut *types.Basic, fi *fieldInfo) {
 		fi.refuse("a " + ut.Name() + " has no JSON encoding")
 	case kindInt, kindUint:
 		fi.IntRange = e.integerRange(ut.Kind())
-	case kindString, kindNumber, kindBool, kindQuoted, kindBytes, kindTime, kindRaw, kindEnum, kindStruct, kindSlice, kindMap:
+	case kindNumber:
+		fi.Float = 64
+		if ut.Kind() == types.Float32 {
+			fi.Float = 32
+		}
+	case kindString, kindBool, kindQuoted, kindBytes, kindTime, kindRaw, kindEnum, kindStruct, kindSlice, kindMap:
 		// basicKind's answer needs nothing more.
 	}
 }
@@ -1484,6 +1501,9 @@ func structOrMap(t *types.Named) bool {
 // Types listed it, so resolvePending resolves it; it returns why it cannot:
 // no TS name spells it, or TypeScript reserves its name.
 func (e *astEngine) registerReached(ut *types.Named) string {
+	if e.drawing {
+		return types.TypeString(ut, nil) + " is no type the registry lists or reaches; list it in Types"
+	}
 	g := e.gen
 	sp, ok := spellingOf(ut)
 	if !ok {
@@ -1548,9 +1568,70 @@ func (e *astEngine) applyBounds(t *types.Named, fullName string, fi *fieldInfo) 
 	if b != nil {
 		fi.Bounds = b
 	}
+	if b != nil && b.unique {
+		b.members = e.setMembers(fi.Elem)
+		if b.hasCount && b.members > 0 && int64(b.minItems) > b.members {
+			why = append(why, fmt.Sprintf("declares Count of at least %d items over a set whose members take %d values, so no value fills it", b.minItems, b.members))
+		}
+	}
 	for _, w := range why {
 		fi.refuse(fullName + " " + w)
 	}
+}
+
+// setMembers is the number of distinct values set member elem can take: a
+// bool's two, a registered enum's members, an integer's checked range, or
+// the texts within a string's Bytes counted to at most 2^53 - 1, which no
+// Count passes; 0 for a member no set takes (setMembersRefusal).
+func (e *astEngine) setMembers(elem *fieldInfo) int64 {
+	if elem == nil || elem.Ptrs > 0 || elem.Null {
+		return 0
+	}
+	switch elem.Kind {
+	case kindBool:
+		return 2
+	case kindEnum:
+		return int64(len(e.gen.enums[elem.Ref].values))
+	case kindInt, kindUint:
+		c := elem.checkedBounds()
+		if span := c.max - c.min; span >= 0 && span < math.MaxInt64 {
+			return span + 1
+		}
+	case kindString:
+		if b := elem.Bounds; b != nil && b.maxBytes > 0 {
+			return utf8Texts(b.minBytes, b.maxBytes)
+		}
+		return jsonx.MaxSafeInteger
+	}
+	return 0
+}
+
+// utf8Texts is the number of UTF-8 texts of lo to hi bytes, at most 2^53 - 1.
+// A text of n bytes ends in a sequence of 1 to 4 bytes, which encodes 128,
+// 1920, 61440 or 1048576 code points; a longer text has more texts, so the
+// count stops at the first length past the cap.
+func utf8Texts(lo, hi int) int64 {
+	limit := big.NewInt(jsonx.MaxSafeInteger)
+	texts := []*big.Int{big.NewInt(1)}
+	total := new(big.Int)
+	for n := 0; n <= hi; n++ {
+		if n > 0 {
+			c := new(big.Int)
+			for k, points := range [...]int64{128, 1920, 61440, 1048576} {
+				if n > k {
+					c.Add(c, new(big.Int).Mul(big.NewInt(points), texts[n-1-k]))
+				}
+			}
+			texts = append(texts, c)
+		}
+		if n >= lo {
+			total.Add(total, texts[n])
+		}
+		if texts[n].Cmp(limit) > 0 || total.Cmp(limit) > 0 {
+			return jsonx.MaxSafeInteger
+		}
+	}
+	return total.Int64()
 }
 
 // needDecoder records an InRefusal when encoding/json may read t, whose
@@ -1874,6 +1955,9 @@ func (e *astEngine) planMapKey(key types.Type, fi *fieldInfo) {
 	var b *bounds
 	if n, ok := types.Unalias(key).(*types.Named); ok {
 		b = e.keyRules(n, plan.Form, fi)
+		if plan.Form != jsonshape.KeyDecimal {
+			fi.KeyText = e.keyText(n, b)
+		}
 	}
 	if plan.Form != jsonshape.KeyDecimal {
 		return
@@ -1888,6 +1972,20 @@ func (e *astEngine) planMapKey(key types.Type, fi *fieldInfo) {
 	if unsigned {
 		fi.KeyPattern = httpwire.PatternJSONUint
 	}
+}
+
+// keyText plans text key type t, whose checked rules are b, as a string
+// value: a registered enum's members, or a string within its Bytes; nil
+// when t takes neither.
+func (e *astEngine) keyText(t *types.Named, b *bounds) *fieldInfo {
+	ref, name, _, _ := e.gen.namedRef(t)
+	if _, enum := e.gen.enums[ref]; enum {
+		return &fieldInfo{Kind: kindEnum, TSType: name, Ref: ref, RefName: name}
+	}
+	if b != nil && b.maxBytes > 0 {
+		return &fieldInfo{Kind: kindString, TSType: tsString, Bounds: b}
+	}
+	return nil
 }
 
 // keyRules refuses on map fi each rule key type t declares that a key of

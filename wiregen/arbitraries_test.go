@@ -6,10 +6,13 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3"
+	"github.com/cplieger/go/wiregen/v3/testdata/arbforms"
 	"github.com/cplieger/go/wiregen/v3/testdata/basic"
 	"github.com/cplieger/go/wiregen/v3/testdata/edges"
 	"github.com/cplieger/go/wiregen/v3/testdata/unions"
@@ -81,12 +84,35 @@ func arbitraryTableKeys(t *testing.T, out string) []string {
 	if head, _, ok := strings.Cut(body, "};"); ok {
 		body = head
 	}
-	keys := regexp.MustCompile(`(?m)^\s{2}(\w+):`).FindAllStringSubmatch(body, -1)
+	keys := regexp.MustCompile(`(?m)^\s{2}(\w+|"(?:[^"\\]|\\.)*"):`).FindAllStringSubmatch(body, -1)
 	out2 := make([]string, 0, len(keys))
 	for _, k := range keys {
-		out2 = append(out2, k[1])
+		key := k[1]
+		if unquoted, err := strconv.Unquote(key); err == nil {
+			key = unquoted
+		}
+		out2 = append(out2, key)
 	}
 	return out2
+}
+
+// TestGolden_RequestEntryArbitraries pins a model with a private request
+// entry: Box's, which a request reaches only through Parcel's raw contents,
+// is tied and typed but exported and listed nowhere.
+func TestGolden_RequestEntryArbitraries(t *testing.T) {
+	pinGoldenTarget(t)
+	r := newEndpointRegistry(t, httpwire.Endpoint{Name: "parcels.send", Method: "POST", Path: "/api/parcels/send", Request: typ[arbforms.Parcel](), Response: typ[arbforms.Box]()})
+	r.Types = nil
+	r.Unions = []wiregen.Union{{
+		Type: wiregen.TypeRef[arbforms.Parcel](), Tag: "kind",
+		Cases: map[string][]string{"box": {"contents"}, "boxes": {"contents"}, "count": {"contents"}, "flag": {"contents"}},
+	}}
+	r.opts = append(r.opts, wiregen.WithArbitraries(true))
+	got := mustGen(t, r.arbitrariesFile)
+	goldenCompare(t, "testdata/golden/request-entry.arbitraries.gen.ts", got)
+	if keys := arbitraryTableKeys(t, got); !slices.Contains(keys, "Box") || !slices.Contains(keys, "Parcel") || slices.Contains(keys, "Box.request") {
+		t.Errorf("ARBITRARY_BY_TYPE keys = %v, want Box and Parcel and no request entry", keys)
+	}
 }
 
 // TestGenerateArbitraries_TableIsTotalOverTheRegistry is the invariant the whole
@@ -163,7 +189,7 @@ func letrecEntry(t *testing.T, out, name string) string {
 	if !found {
 		t.Fatalf("no letrec entry for %s in output:\n%s", name, out)
 	}
-	end := regexp.MustCompile(`\n  \w+: |\n}\)\);`).FindStringIndex(body)
+	end := regexp.MustCompile(`\n  (\w+|"[^"]+"): |\n}\)\);`).FindStringIndex(body)
 	if end == nil {
 		t.Fatalf("letrec entry for %s has no end", name)
 	}
@@ -242,17 +268,17 @@ func TestGenerateArbitraries_NestedCollections(t *testing.T) {
 		{
 			name: "SliceOfSlice",
 			typ:  wiregen.TypeRef[edges.SliceOfSlice](),
-			want: "matrix: fc.array(fc.array(fc.string(), " + arr + "), " + arr + "),",
+			want: "matrix: fc.array(fc.array(fc.string({ unit: \"binary\" }), " + arr + "), " + arr + "),",
 		},
 		{
 			name: "SliceOfMap",
 			typ:  wiregen.TypeRef[edges.SliceOfMap](),
-			want: "items: fc.array(fc.dictionary(fc.string(), fc.string(), " + dict + "), " + arr + "),",
+			want: "items: fc.array(fc.dictionary(fc.string({ unit: \"binary\" }), fc.string({ unit: \"binary\" }), " + dict + "), " + arr + "),",
 		},
 		{
 			name: "MapOfMap",
 			typ:  wiregen.TypeRef[edges.MapOfMap](),
-			want: "nested: fc.dictionary(fc.string(), fc.dictionary(fc.string(), fc.integer({ min: " + itoa(lo) + ", max: " + itoa(hi) + " }), " + dict + "), " + dict + "),",
+			want: "nested: fc.dictionary(fc.string({ unit: \"binary\" }), fc.dictionary(fc.string({ unit: \"binary\" }), fc.integer({ min: " + itoa(lo) + ", max: " + itoa(hi) + " }), " + dict + "), " + dict + "),",
 		},
 	}
 	for _, tc := range cases {
