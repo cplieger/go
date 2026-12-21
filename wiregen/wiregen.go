@@ -212,6 +212,8 @@ type generator struct {
 	// wireVersion is the hash of the document this run writes, which the
 	// client holds; buildGenFiles sets it before rendering any file.
 	wireVersion string
+	// arbUsed names the helpers the arbitraries module's draws call.
+	arbUsed map[string]bool
 	Registry
 	o options
 }
@@ -237,16 +239,18 @@ func newGenerator(r *Registry, opts []Option) (*generator, error) {
 	g.Enums = slices.Clone(r.Enums)
 	g.Types = slices.Clone(r.Types)
 	g.Events = slices.Clone(r.Events)
+	g.Constants = slices.Clone(r.Constants)
 	if err := g.checkOutputs(); err != nil {
 		return nil, err
 	}
 	if err := g.fromTable(); err != nil {
 		return nil, err
 	}
-	// Every file lists endpoints and events by name, so reordering them in
-	// source changes no output and so no WIRE_VERSION.
+	// Every file lists endpoints, events and constants by name, so reordering
+	// them in source changes no output and so no WIRE_VERSION.
 	slices.SortStableFunc(g.endpoints, func(a, b endpoint) int { return strings.Compare(a.Name, b.Name) })
 	slices.SortStableFunc(g.Events, func(a, b Event) int { return strings.Compare(a.Name, b.Name) })
+	slices.SortStableFunc(g.Constants, func(a, b Const) int { return strings.Compare(sanitizeTSIdent(a.TSName), sanitizeTSIdent(b.TSName)) })
 	if err := g.validate(); err != nil {
 		return nil, err
 	}

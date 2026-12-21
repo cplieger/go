@@ -21,7 +21,7 @@ import {
 } from "./client.gen.js";
 
 const flag = (s: { readonly setsAccount?: true } | undefined): unknown => s !== undefined && Object.hasOwn(s, "setsAccount") ? s.setsAccount : "absent";
-const camel = (name: string): string => name.split(/[._]/).map((p, i) => i === 0 ? p : p[0].toUpperCase() + p.slice(1)).join("");
+const camel = (name: string): string => name.split(/[._]/).map((p, i) => i === 0 ? p : p.charAt(0).toUpperCase() + p.slice(1)).join("");
 const exports = gen as unknown as Record<string, unknown>;
 console.log(JSON.stringify({
   flags: {

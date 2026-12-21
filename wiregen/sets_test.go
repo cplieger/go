@@ -29,7 +29,7 @@ func TestSetList(t *testing.T) {
 	})
 	t.Run("arbitraries", func(t *testing.T) {
 		out := mustGen(t, r.arbitrariesFile)
-		for _, want := range []string{"tags: fc.uniqueArray(", "order: fc.array("} {
+		for _, want := range []string{"tags: fc.tuple(fc.integer(", "distinctItems(k, drawn, (r) => utf8Unrank(0, r))", "order: fc.array("} {
 			if !strings.Contains(out, want) {
 				t.Errorf("arbitraries missing %q:\n%s", want, out)
 			}

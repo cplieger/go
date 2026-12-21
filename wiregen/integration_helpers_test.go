@@ -13,6 +13,7 @@ import (
 	"testing"
 )
 
+// tsconfig holds the strict flags an app compiles the generated files under.
 const tsconfig = `{
   "compilerOptions": {
     "target": "es2024",
@@ -21,6 +22,8 @@ const tsconfig = `{
     "moduleResolution": "nodenext",
     "strict": true,
     "exactOptionalPropertyTypes": true,
+    "noUncheckedIndexedAccess": true,
+    "noPropertyAccessFromIndexSignature": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "noEmitOnError": true,
@@ -39,9 +42,7 @@ func tsProject(t *testing.T, r *testRegistry, files map[string]string) string {
 	if err := r.generate(t.Context(), dir); err != nil {
 		t.Fatalf("generate: %v", err)
 	}
-	if _, own := files["tsconfig.json"]; !own {
-		files["tsconfig.json"] = tsconfig
-	}
+	files["tsconfig.json"] = tsconfig
 	files["package.json"] = projectPackage(t, files)
 	for name, body := range files {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {

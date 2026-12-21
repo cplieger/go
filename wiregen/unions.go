@@ -91,19 +91,8 @@ func (e *astEngine) resolveUnions() error {
 			continue
 		}
 		ui, err := e.resolveUnion(u, ti)
-		var cases map[string]reflect.Type
 		if err == nil {
-			cases, err = checkCases(u)
-		}
-		if err == nil {
-			err = e.payloadSet(u)
-		}
-		if err == nil {
-			for i := range ui.cases {
-				ui.cases[i].ct = cases[ui.cases[i].value]
-			}
-			ui.planRequestPayloads(u)
-			e.planCaseRaws(u, ui, ti)
+			err = e.planUnion(u, ui, ti)
 		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("wiregen: union %s: %w", goName(u.Type), err))
@@ -113,6 +102,24 @@ func (e *astEngine) resolveUnions() error {
 		e.unions = append(e.unions, u)
 	}
 	return errors.Join(errs...)
+}
+
+// planUnion holds u to its Cases (checkCases) and its payload types' sets
+// (payloadSet), then plans each case's request members.
+func (e *astEngine) planUnion(u *Union, ui *unionInfo, ti *typeInfo) error {
+	cases, err := checkCases(u)
+	if err != nil {
+		return err
+	}
+	if err := e.payloadSet(u); err != nil {
+		return err
+	}
+	for i := range ui.cases {
+		ui.cases[i].ct = cases[ui.cases[i].value]
+	}
+	ui.planRequestPayloads(u)
+	e.planCaseRaws(u, ui, ti)
+	return nil
 }
 
 // payloadSet says why a payload type of u holds a set where u holds the
@@ -278,10 +285,10 @@ func (ui *unionInfo) requiredInEveryCase(ti *typeInfo, name string) bool {
 // value and records in e.ends each union form's end case, the case its
 // depth-capped arbitrary draws first. A form ends in round n when every
 // value it must hold (needsEnded) names a form that ended in an earlier
-// round; a union's end case is its first case, in case order, that ends in
-// the first round any does. Go refuses a struct that holds itself by value,
-// so only a Required entry, a Count's least items or, in a request, a member
-// promoted through an embedded pointer can close a cycle of such values.
+// round; a union's end case is its first case that ends in the first round
+// any does. Go refuses a struct holding itself directly by value, so only a
+// Required entry, a Count's least items or, in a request, a case member held
+// by value or one an embedded pointer promotes closes a cycle.
 func (e *astEngine) rankEnds() error {
 	ranked := map[Type]bool{}
 	for _, u := range e.unions {
@@ -317,11 +324,8 @@ func unendedPath(m form, model map[string]form, ended map[string]bool, ranked ma
 		for f.Kind == kindSlice {
 			step, f = step+"[]", f.Elem
 		}
-		next, ok := model[refName(f, m.in)]
-		if f.Kind != kindStruct || !ok {
-			steps = append(steps, step)
-			break
-		}
+		// No finite value fills f, so it is a struct a model entry draws.
+		next := model[refName(f, m.in)]
 		steps = append(steps, step+" holds "+next.ti.Name)
 		m = next
 	}
@@ -331,20 +335,26 @@ func unendedPath(m form, model map[string]form, ended map[string]bool, ranked ma
 // unendedField is the first field m requires that no finite value fills,
 // in its first case for a ranked union, or nil.
 func (m form) unendedField(ended map[string]bool, ranked bool) *fieldInfo {
-	fields := make([]*fieldInfo, 0, len(m.ti.Fields))
-	if u := m.ti.Union; ranked && len(u.cases) > 0 {
-		fields = caseDraws(m.ti, &u.cases[0], m.in)
-	} else {
-		for i := range m.ti.Fields {
-			fields = append(fields, &m.ti.Fields[i])
-		}
+	lists := m.rankFields(ranked)
+	if len(lists) == 0 {
+		return nil
 	}
-	for _, f := range fields {
+	for _, f := range lists[0] {
 		if !needsEnded(f, m.in, false, ended) {
 			return f
 		}
 	}
 	return nil
+}
+
+// rankFields are the fields m's rank reads: one list per case of a ranked
+// union, or one list of the struct's fields; a union the quoting check
+// dropped is ranked as the struct it is.
+func (m form) rankFields(ranked bool) [][]*fieldInfo {
+	if m.ti.Union != nil && !ranked {
+		return [][]*fieldInfo{structFields(m.ti)}
+	}
+	return m.fields
 }
 
 // rankRounds ranks model's forms round by round (rankEnds), recording each
@@ -384,20 +394,10 @@ func unended(m form, ranked bool, path string) error {
 }
 
 // endsWith reports whether m's value can end given the forms in ended and,
-// for a ranked union, its first case that can; a union the quoting check
-// dropped is ranked as the struct it is.
+// for a ranked union, its first case that can (rankFields).
 func (m form) endsWith(ended map[string]bool, ranked bool) (end int, ok bool) {
-	ti := m.ti
-	if ti.Union == nil || !ranked {
-		for i := range ti.Fields {
-			if !needsEnded(&ti.Fields[i], m.in, false, ended) {
-				return 0, false
-			}
-		}
-		return 0, true
-	}
-	for i := range ti.Union.cases {
-		if allEnded(caseDraws(ti, &ti.Union.cases[i], m.in), m.in, ended) {
+	for i, fields := range m.rankFields(ranked) {
+		if allEnded(fields, m.in, ended) {
 			return i, true
 		}
 	}
@@ -520,24 +520,29 @@ func (e *astEngine) planCaseRaws(u *Union, ui *unionInfo, ti *typeInfo) {
 				continue
 			}
 			plan, why := e.planCaseMember(uc.ct, m)
-			if why != "" {
-				if uc.undrawn == nil {
-					uc.undrawn = map[string]string{}
-				}
-				uc.undrawn[name] = why
-				continue
-			}
-			if uc.drawIn == nil {
-				uc.drawIn = map[string]*fieldInfo{}
-			}
-			uc.drawIn[name] = plan
+			uc.record(name, plan, why)
 		}
 	}
 }
 
+// record keeps member name's request plan, or why it has none.
+func (uc *unionCase) record(name string, plan *fieldInfo, why string) {
+	if why != "" {
+		if uc.undrawn == nil {
+			uc.undrawn = map[string]string{}
+		}
+		uc.undrawn[name] = why
+		return
+	}
+	if uc.drawIn == nil {
+		uc.drawIn = map[string]*fieldInfo{}
+	}
+	uc.drawIn[name] = plan
+}
+
 // planCaseMember plans member m of case struct ct as the planner plans any
 // member, with nothing registered (drawing), or says why it cannot.
-func (e *astEngine) planCaseMember(ct reflect.Type, m jsonshape.Member) (*fieldInfo, string) {
+func (e *astEngine) planCaseMember(ct reflect.Type, m jsonshape.Member) (plan *fieldInfo, why string) {
 	st, pkg, why := e.caseStruct(ct)
 	if why != "" {
 		return nil, why
@@ -546,15 +551,15 @@ func (e *astEngine) planCaseMember(ct reflect.Type, m jsonshape.Member) (*fieldI
 		return nil, fmt.Sprintf("%v is not the package-level type of its name, which wiregen reads; declare the case struct at package scope", ct)
 	}
 	e.drawing = true
-	plan := e.resolveMember(st, m, pkg, e.pkgs)
+	planned := e.resolveMember(st, m, pkg, e.pkgs)
 	e.drawing = false
 	switch {
-	case len(plan.Refusals) > 0:
-		return nil, strings.Join(plan.Refusals, "; ")
-	case len(plan.InRefusals) > 0:
-		return nil, strings.Join(plan.InRefusals, "; ")
+	case len(planned.Refusals) > 0:
+		return nil, strings.Join(planned.Refusals, "; ")
+	case len(planned.InRefusals) > 0:
+		return nil, strings.Join(planned.InRefusals, "; ")
 	}
-	return &plan, ""
+	return &planned, ""
 }
 
 // caseStruct is case struct ct as go/types reads it from the loaded
@@ -566,7 +571,7 @@ func (e *astEngine) caseStruct(ct reflect.Type) (*types.Struct, *packages.Packag
 	}
 	pkg := e.pkgs[wt.PkgPath]
 	if pkg == nil || pkg.Types == nil {
-		return nil, nil, "the package of its case struct " + ct.String() + " is not loaded"
+		return nil, nil, "the package of its case struct " + ct.String() + " is not loaded; list a type of that package in Types"
 	}
 	var t types.Type
 	sp, generic, err := parseInstance(wt)
@@ -574,10 +579,12 @@ func (e *astEngine) caseStruct(ct reflect.Type) (*types.Struct, *packages.Packag
 	case generic && err == nil:
 		t, err = e.instantiate(&sp)
 	case !generic:
-		t, err = lookupDeclared(pkg, wt, "case struct", true)
+		if t, err = lookupDeclared(pkg, wt, "case struct", true); err != nil {
+			return nil, nil, strings.TrimPrefix(err.Error(), "wiregen: ") + "; declare the case struct at package scope"
+		}
 	}
 	if err != nil {
-		return nil, nil, err.Error()
+		return nil, nil, strings.TrimPrefix(err.Error(), "wiregen: ")
 	}
 	st, _ := t.Underlying().(*types.Struct)
 	return st, pkg, ""
@@ -834,9 +841,8 @@ func (g *generator) arbForUnion(m form, recursive func(*fieldInfo) bool, end int
 	render := func(indent string, rec func(*fieldInfo) bool) []string {
 		out := make([]string, 0, len(ti.Union.cases))
 		for i := range ti.Union.cases {
-			uc := &ti.Union.cases[i]
-			fixed := map[string]string{ti.Union.tag: "fc.constant(\"" + tsStringLiteral(uc.value) + "\" as const)"}
-			out = append(out, g.arbRecord(caseDraws(ti, uc, m.in), m.in, indent, rec, fixed))
+			fixed := map[string]string{ti.Union.tag: "fc.constant(\"" + tsStringLiteral(ti.Union.cases[i].value) + "\" as const)"}
+			out = append(out, g.arbRecord(m.fields[i], m.in, indent, rec, fixed))
 		}
 		return out
 	}

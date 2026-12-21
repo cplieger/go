@@ -5,36 +5,37 @@ package wiregen_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"regexp"
 	"slices"
-	"strings"
+	"strconv"
 	"testing"
 
 	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/wiregen/v3"
 	"github.com/cplieger/go/wiregen/v3/testdata/arbforms"
 )
 
 // arbformsMain prints a seeded batch of each request arbitrary, of Shared's
-// answer arbitrary, and the number of answer draws (Shared, Node, Item,
+// answer arbitrary, the number of answer draws (Shared, Node, Item,
 // Chainlet) the generated decoders took, which throw on a value they
-// refuse. Its strict compile also refuses an order case with no payload.
+// refuse, and the milliseconds Tight's batch took. Its strict compile also
+// refuses an order case with no payload.
 const arbformsMain = `import * as fc from "fast-check";
-import { arbChain, arbChainlet, arbChainletBatch, arbChecked, arbCreate, arbEventBatch, arbForest, arbGrove, arbItem, arbNode, arbNoteBatch, arbOrder, arbParcel, arbReading, arbShared, arbTally } from "./arbitraries.gen.js";
+import { arbChain, arbChainlet, arbChainletBatch, arbChecked, arbCreate, arbEventBatch, arbForest, arbGrove, arbItem, arbNode, arbNoteBatch, arbOrder, arbParcel, arbReading, arbShared, arbTally, arbTight, arbBundle } from "./arbitraries.gen.js";
 import { decodeChainlet, decodeItem, decodeNode, decodeShared } from "./decoders.gen.js";
 import type { Order } from "./types.gen.js";
 // @ts-expect-error a request's order case sends its payload.
 export const missingPayload: Order = { kind: "order" };
 const draw = async <T>(arb: fc.Arbitrary<T>): Promise<T[]> => await fc.sample(arb, { numRuns: 80, seed: 7 });
 const shared = await draw(arbShared);
+const start = globalThis.performance.now();
+const tights = await draw(arbTight);
+const tightMs = globalThis.performance.now() - start;
 const decoded = [...shared.map(decodeShared), ...(await draw(arbNode)).map(decodeNode), ...(await draw(arbItem)).map(decodeItem), ...(await draw(arbChainlet)).map(decodeChainlet)].length;
-console.log(JSON.stringify({ create: await draw(arbCreate), chain: await draw(arbChain), checked: await draw(arbChecked), forest: await draw(arbForest), events: await draw(arbEventBatch), grove: await draw(arbGrove), order: await draw(arbOrder), notes: await draw(arbNoteBatch), readings: await draw(arbReading), tallies: await draw(arbTally), parcels: await draw(arbParcel), chainlets: await draw(arbChainletBatch), shared, decoded }));
+console.log(JSON.stringify({ create: await draw(arbCreate), chain: await draw(arbChain), checked: await draw(arbChecked), forest: await draw(arbForest), events: await draw(arbEventBatch), grove: await draw(arbGrove), order: await draw(arbOrder), notes: await draw(arbNoteBatch), readings: await draw(arbReading), tallies: await draw(arbTally), parcels: await draw(arbParcel), chainlets: await draw(arbChainletBatch), tights, tightMs, bundles: await draw(arbBundle), shared, decoded }));
 `
-
-// strictIndexTSConfig is tsconfig with the index flags the fleet's apps
-// compile the generated files under.
-var strictIndexTSConfig = strings.Replace(tsconfig, "\"exactOptionalPropertyTypes\": true,\n",
-	"\"exactOptionalPropertyTypes\": true,\n    \"noUncheckedIndexedAccess\": true,\n    \"noPropertyAccessFromIndexSignature\": true,\n", 1)
 
 // arbformsBindings binds each arbforms row: chains.send answers the chain's
 // head, events.send a note, the others a fixed value.
@@ -72,6 +73,12 @@ func arbformsBindings() []httpwire.Binding {
 		httpwire.Bind("tallies.send", func(context.Context, httpwire.Call[none, none, arbforms.Tally, none]) (arbforms.Item, error) {
 			return item, nil
 		}),
+		httpwire.Bind("tights.send", func(context.Context, httpwire.Call[none, none, arbforms.Tight, none]) (arbforms.Item, error) {
+			return item, nil
+		}),
+		httpwire.Bind("bundles.send", func(context.Context, httpwire.Call[none, none, arbforms.Bundle, none]) (arbforms.Item, error) {
+			return item, nil
+		}),
 		httpwire.Bind("parcels.send", func(context.Context, httpwire.Call[none, none, arbforms.Parcel, none]) (arbforms.Box, error) {
 			return arbforms.Box{}, nil
 		}),
@@ -91,8 +98,11 @@ var rfc3339 = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$`
 // drawn body as node printed it.
 func TestArbitrariesDrawWhatTheBinderTakes(t *testing.T) {
 	r := arbformsReg(t)
+	// A registered BoxInput beside Box's request entry: two model entries of
+	// one key would fail the strict compile.
+	r.Types = append(r.Types, wiregen.TypeRef[arbforms.BoxInput]())
 	api := startAPI(t, arbforms.Table(), arbformsBindings(), []byte(mustGen(t, r.openapiFile)))
-	dir := httpwireProject(t, r, map[string]string{"fetch-client.ts": fetchTS(t), "main.ts": arbformsMain, "tsconfig.json": strictIndexTSConfig})
+	dir := httpwireProject(t, r, map[string]string{"fetch-client.ts": fetchTS(t), "main.ts": arbformsMain})
 	linkFastCheck(t, dir)
 	if out, err := tsc(t, dir, "-p", "tsconfig.json", "--noEmit"); err != nil {
 		t.Fatalf("tsc: %v\n%s", err, out)
@@ -114,6 +124,9 @@ func TestArbitrariesDrawWhatTheBinderTakes(t *testing.T) {
 		Tallies   []json.RawMessage `json:"tallies"`
 		Parcels   []json.RawMessage `json:"parcels"`
 		Chainlets []json.RawMessage `json:"chainlets"`
+		Tights    []json.RawMessage `json:"tights"`
+		Bundles   []json.RawMessage `json:"bundles"`
+		TightMs   float64           `json:"tightMs"`
 		Shared    []json.RawMessage `json:"shared"`
 		Decoded   int               `json:"decoded"`
 	}
@@ -123,10 +136,13 @@ func TestArbitrariesDrawWhatTheBinderTakes(t *testing.T) {
 	if drawn.Decoded != 320 {
 		t.Errorf("the decoders took %d of 320 answer draws", drawn.Decoded)
 	}
+	if drawn.TightMs > 10000 {
+		t.Errorf("Tight's 80 draws took %.0f ms, want under 10 s", drawn.TightMs)
+	}
 	for _, batch := range []struct {
 		path  string
 		draws []json.RawMessage
-	}{{"/api/items/send", drawn.Create}, {"/api/chains/send", drawn.Chain}, {"/api/checks/send", drawn.Checked}, {"/api/forests/send", drawn.Forest}, {"/api/events/send", drawn.Events}, {"/api/groves/send", drawn.Grove}, {"/api/orders/send", drawn.Order}, {"/api/notes/send", drawn.Notes}, {"/api/readings/send", drawn.Readings}, {"/api/tallies/send", drawn.Tallies}, {"/api/parcels/send", drawn.Parcels}, {"/api/chainlets/send", drawn.Chainlets}} {
+	}{{"/api/items/send", drawn.Create}, {"/api/chains/send", drawn.Chain}, {"/api/checks/send", drawn.Checked}, {"/api/forests/send", drawn.Forest}, {"/api/events/send", drawn.Events}, {"/api/groves/send", drawn.Grove}, {"/api/orders/send", drawn.Order}, {"/api/notes/send", drawn.Notes}, {"/api/readings/send", drawn.Readings}, {"/api/tallies/send", drawn.Tallies}, {"/api/parcels/send", drawn.Parcels}, {"/api/chainlets/send", drawn.Chainlets}, {"/api/tights/send", drawn.Tights}, {"/api/bundles/send", drawn.Bundles}} {
 		if len(batch.draws) != 80 {
 			t.Fatalf("%s: %d draws, want 80", batch.path, len(batch.draws))
 		}
@@ -229,11 +245,38 @@ func TestArbitrariesDrawWhatTheBinderTakes(t *testing.T) {
 		case "flag":
 			seen["flag null"] = seen["flag null"] || c == nil
 			seen["flag bool"] = seen["flag bool"] || c != nil
+		case "boxes":
+			seen["boxes listed"] = seen["boxes listed"] || len(asSlice(c)) > 0
+		}
+	}
+	for _, v := range objects(t, drawn.Readings) {
+		big, _ := v["big"].(string)
+		if _, err := strconv.ParseFloat(big, 64); errors.Is(err, strconv.ErrRange) {
+			seen["big past doubles"] = true
+		}
+	}
+	for _, v := range objects(t, drawn.Bundles) {
+		deep, crate := v["deep"].(map[string]any), v["crate"].(map[string]any)
+		_, hasDeep := deep["payload"]
+		seen["deep payload absent"] = seen["deep payload absent"] || !hasDeep
+		seen["deep payload sent"] = seen["deep payload sent"] || hasDeep
+		if crate["kind"] == "stocked" {
+			seen["stocked payload null"] = seen["stocked payload null"] || crate["payload"] == nil
+			seen["stocked payload map"] = seen["stocked payload map"] || crate["payload"] != nil
 		}
 	}
 	for _, batch := range objects(t, drawn.Chainlets) {
 		for _, c := range asSlice(batch["chainlets"]) {
 			seen["chainlets three deep"] = seen["chainlets three deep"] || chainletDepth(c.(map[string]any)) >= 3
+		}
+	}
+	for _, v := range objects(t, drawn.Tights) {
+		span := v["span"].(string)
+		seen["span of 2 bytes"] = seen["span of 2 bytes"] || len(span) == 2
+		seen["span of 64 bytes"] = seen["span of 64 bytes"] || len(span) == 64
+		seen["span past ASCII"] = seen["span past ASCII"] || len(span) > len([]rune(span))
+		if n := len(asSlice(v["glyphs"])); n != 128 {
+			t.Errorf("a Tight draw holds %d glyphs, want 128", n)
 		}
 	}
 	for _, want := range []string{
@@ -243,6 +286,8 @@ func TestArbitrariesDrawWhatTheBinderTakes(t *testing.T) {
 		"note event", "hint event without its hint", "hint event with its hint", "groves three deep",
 		"none", "order", "meta null", "meta value", "extra absent", "extra sent",
 		"box", "count", "flag", "box label absent", "box label sent", "flag null", "flag bool", "chainlets three deep",
+		"span of 2 bytes", "span of 64 bytes", "span past ASCII", "boxes", "boxes listed", "big past doubles",
+		"deep payload absent", "deep payload sent", "stocked payload null", "stocked payload map",
 	} {
 		if !seen[want] {
 			t.Errorf("no draw reached %q", want)

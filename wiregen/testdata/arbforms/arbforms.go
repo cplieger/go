@@ -1,17 +1,12 @@
-// Package arbforms holds a table whose bodies draw their request forms: a
-// request-only body whose request form differs from its answer form and
-// holds a type both directions carry, a recursive type a request reaches
-// through a request-only wrapper, a request union, a request union one case
-// of which holds a counted list of itself, a union both directions carry
-// whose request form ties another type's request form, a struct whose
-// capped draw must hold a counted list, a request union whose case holds
-// its typed payload by value, a type both directions carry whose raw
-// pointer member only a request draws non-null, a body of binary32 and
-// ,string scalars, maps keyed by an enum and by bounded text beside
-// counted and one-value sets, a request union whose cases type its raw
-// member as a struct only that member reaches, a quoted int32 and a Null,
-// and a union both directions carry whose case types its raw member as the
-// union itself. The other types are declarations Generate refuses or reads
+// Package arbforms holds a table whose bodies draw their request forms:
+// request-only bodies whose request form differs from the answer form,
+// recursive and capped types a request reaches through a wrapper, request
+// unions and unions both directions carry, among them cases holding their
+// payload by value or behind two pointers, a named map payload, and raw
+// members a case types as a struct only that member reaches, a quoted
+// int32, a Null, a generic list or the union itself; binary32 and ,string
+// scalars; maps keyed by an enum and by bounded text; and texts and sets at
+// their bounds. The other types are declarations Generate refuses or reads
 // apart.
 package arbforms
 
@@ -250,6 +245,8 @@ type Reading struct {
 	Label string  `json:"label,string"`
 	Mode  Mode    `json:"mode,string"`
 	Count int64   `json:"count,string"`
+	// Big is number text a float64 need not hold.
+	Big json.Number `json:"big,string"`
 }
 
 // Flags is a set of one or two bools.
@@ -312,6 +309,69 @@ type Alphabet struct {
 	Letters Letters `json:"letters"`
 }
 
+// Word is eight bytes of text.
+type Word string
+
+func (Word) Bytes() (lo, hi int) { return 8, 8 }
+
+// Span is 2 to 64 bytes of text.
+type Span string
+
+func (Span) Bytes() (lo, hi int) { return 2, 64 }
+
+// Glyphs is a set of every Letter.
+type Glyphs []Letter
+
+func (Glyphs) Set() bool { return true }
+
+func (Glyphs) Count() (lo, hi int) { return 128, 128 }
+
+// Bits is a set of both bools.
+type Bits []bool
+
+func (Bits) Set() bool { return true }
+
+func (Bits) Count() (lo, hi int) { return 2, 2 }
+
+// Digit is a decimal digit.
+type Digit int8
+
+func (Digit) Range() (lo, hi int64) { return 0, 9 }
+
+// Digits is a set of every Digit.
+type Digits []Digit
+
+func (Digits) Set() bool { return true }
+
+func (Digits) Count() (lo, hi int) { return 10, 10 }
+
+// Modes is a set of every Mode.
+type Modes []Mode
+
+func (Modes) Set() bool { return true }
+
+func (Modes) Count() (lo, hi int) { return 2, 2 }
+
+// Names is a set of three Names.
+type Names []Name
+
+func (Names) Set() bool { return true }
+
+func (Names) Count() (lo, hi int) { return 3, 3 }
+
+// Tight is a request body only whose texts take exact or wide byte bounds
+// and whose sets need every member, or three of very many.
+type Tight struct {
+	Letter Letter `json:"letter"`
+	Word   Word   `json:"word"`
+	Span   Span   `json:"span"`
+	Glyphs Glyphs `json:"glyphs"`
+	Bits   Bits   `json:"bits"`
+	Digits Digits `json:"digits"`
+	Modes  Modes  `json:"modes"`
+	Names  Names  `json:"names"`
+}
+
 // Wide takes 2^20 + 1 values.
 type Wide int32
 
@@ -335,7 +395,8 @@ type Atlas struct {
 }
 
 // Parcel is a union whose raw contents each case types otherwise: a Box,
-// which no request otherwise carries, a quoted int32, or a Null bool.
+// which no request otherwise carries, a list of Boxes through a generic case
+// struct, a quoted int32, or a Null bool.
 type Parcel struct {
 	Kind     string          `json:"kind"`
 	Contents json.RawMessage `json:"contents"`
@@ -353,9 +414,14 @@ type parcelFlag struct {
 	Contents httpwire.Null[bool] `json:"contents"`
 }
 
+type parcelList[T any] struct {
+	Contents []T `json:"contents"`
+}
+
 func (Parcel) Cases() (string, map[string]reflect.Type) {
 	return "kind", map[string]reflect.Type{
 		"box":   reflect.TypeFor[parcelBox](),
+		"boxes": reflect.TypeFor[parcelList[Box]](),
 		"count": reflect.TypeFor[parcelCount](),
 		"flag":  reflect.TypeFor[parcelFlag](),
 	}
@@ -387,6 +453,84 @@ type chainletLeaf struct {
 
 func (Chainlet) Cases() (string, map[string]reflect.Type) {
 	return "kind", map[string]reflect.Type{"branch": reflect.TypeFor[chainletBranch](), "leaf": reflect.TypeFor[chainletLeaf]()}
+}
+
+// Linklet is Chainlet without a leaf's prev: an answer's branch ends at its
+// raw next, so only the request form reaches itself.
+type Linklet struct {
+	Kind string          `json:"kind"`
+	Next json.RawMessage `json:"next,omitempty"`
+}
+
+type linkletBranch struct {
+	Next Linklet `json:"next"`
+}
+
+func (Linklet) Cases() (string, map[string]reflect.Type) {
+	return "kind", map[string]reflect.Type{"branch": reflect.TypeFor[linkletBranch](), "leaf": reflect.TypeFor[struct{}]()}
+}
+
+// Shelf is a named map of Items.
+type Shelf map[string]Item
+
+// Crate's stocked case holds a Shelf payload by value, so a request's
+// stocked case sends it, a map or null.
+type Crate struct {
+	Kind    string          `json:"kind"`
+	Payload json.RawMessage `json:"payload,omitempty"`
+}
+
+type crateStocked struct {
+	Payload Shelf `json:"payload"`
+}
+
+func (Crate) Cases() (string, map[string]reflect.Type) {
+	return "kind", map[string]reflect.Type{"stocked": reflect.TypeFor[crateStocked](), "empty": reflect.TypeFor[struct{}]()}
+}
+
+// Bundle is a request body only of unions: Deep and Crate.
+type Bundle struct {
+	Deep  Deep  `json:"deep"`
+	Crate Crate `json:"crate"`
+}
+
+// Scores is a named map both directions carry, whose value draws alike in
+// each.
+type Scores map[string]int32
+
+// Labeled's tag is a Name, the one text with Bytes its draws hold, which
+// each case fixes.
+type Labeled struct {
+	Kind Name `json:"kind"`
+}
+
+func (Labeled) Cases() (string, map[string]reflect.Type) {
+	return "kind", map[string]reflect.Type{"a": reflect.TypeFor[struct{}](), "b": reflect.TypeFor[struct{}]()}
+}
+
+// Stamp writes text and reads none, so encoding/json cannot decode it.
+type Stamp struct{}
+
+func (Stamp) MarshalText() ([]byte, error) { return []byte("s"), nil }
+
+// Stamped holds a Stamp.
+type Stamped struct {
+	At Stamp `json:"at"`
+}
+
+// Sealed's one case types its raw body as a Stamped, which only that member
+// reaches.
+type Sealed struct {
+	Kind string          `json:"kind"`
+	Body json.RawMessage `json:"body"`
+}
+
+type sealedStamped struct {
+	Body Stamped `json:"body"`
+}
+
+func (Sealed) Cases() (string, map[string]reflect.Type) {
+	return "kind", map[string]reflect.Type{"stamped": reflect.TypeFor[sealedStamped]()}
 }
 
 // ChainletBatch is a request body only that holds Chainlets.
@@ -480,6 +624,8 @@ func Table() *httpwire.Table {
 			{Name: "parcels", Description: "Parcels of boxes and counts."},
 			{Name: "readings", Description: "Scalar readings."},
 			{Name: "tallies", Description: "Tallies by key."},
+			{Name: "tights", Description: "Texts and sets at their bounds."},
+			{Name: "bundles", Description: "Bundles of unions."},
 		},
 		Endpoints: []httpwire.Endpoint{
 			{
@@ -536,6 +682,16 @@ func Table() *httpwire.Table {
 				Name: "tallies.send", Method: http.MethodPost, Path: "/tallies/send", Access: public,
 				Summary: "Send a tally", Description: "Answers a fixed item.",
 				Request: reflect.TypeFor[Tally](), Response: item,
+			},
+			{
+				Name: "tights.send", Method: http.MethodPost, Path: "/tights/send", Access: public,
+				Summary: "Send a tight", Description: "Answers a fixed item.",
+				Request: reflect.TypeFor[Tight](), Response: item,
+			},
+			{
+				Name: "bundles.send", Method: http.MethodPost, Path: "/bundles/send", Access: public,
+				Summary: "Send a bundle", Description: "Answers a fixed item.",
+				Request: reflect.TypeFor[Bundle](), Response: item,
 			},
 			{
 				Name: "parcels.send", Method: http.MethodPost, Path: "/parcels/send", Access: public,

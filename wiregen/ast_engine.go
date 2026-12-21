@@ -21,6 +21,7 @@ import (
 
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/httpwire/jsonshape"
+	"github.com/cplieger/go/jsonx/v2"
 	"golang.org/x/tools/go/gcexportdata"
 	"golang.org/x/tools/go/packages"
 )
@@ -62,9 +63,8 @@ type fieldInfo struct {
 	// key named by its string or its text.
 	KeyRange   *[2]string
 	KeyPattern string
-	// KeyText is a key named by its string or text, planned as a string
-	// value: a registered enum's, or one within the key type's Bytes; nil
-	// for any other key.
+	// KeyText is a text key's domain as a string value (keyText), nil for a
+	// key with none.
 	KeyText *fieldInfo
 	// IntRange is an integer value's Go kind range, a uint64's top held at
 	// the int64 one; checkedBounds narrows it by a declared Range.
@@ -155,9 +155,6 @@ type astEngine struct {
 	draws *draws  // the arbitrary model (planDraws)
 	// ends maps each union form's model entry to its end case (rankEnds).
 	ends map[string]int
-	// drawing is set while a union case's member is planned for its draws
-	// alone (planCaseMember): a type that would join the registry is refused.
-	drawing bool
 	// sizes is the target's, from the loaded packages: int, uint and
 	// uintptr are 32 or 64 bits by GOARCH.
 	sizes types.Sizes
@@ -166,6 +163,9 @@ type astEngine struct {
 	// unions are the registered unions resolveUnions installed, in order.
 	unions   []*Union
 	refusals []string
+	// drawing is set while a union case's member is planned for its draws
+	// alone (planCaseMember): a type that would join the registry is refused.
+	drawing bool
 }
 
 // requestForms answers the TS request forms of the planned types.
@@ -1570,7 +1570,7 @@ func (e *astEngine) applyBounds(t *types.Named, fullName string, fi *fieldInfo) 
 	}
 	if b != nil && b.unique {
 		b.members = e.setMembers(fi.Elem)
-		if b.hasCount && b.members > 0 && b.minItems > b.members {
+		if b.hasCount && b.members > 0 && int64(b.minItems) > b.members {
 			why = append(why, fmt.Sprintf("declares Count of at least %d items over a set whose members take %d values, so no value fills it", b.minItems, b.members))
 		}
 	}
@@ -1579,11 +1579,11 @@ func (e *astEngine) applyBounds(t *types.Named, fullName string, fi *fieldInfo) 
 	}
 }
 
-// setMembers is the number of distinct values set member elem can take, 0
-// when no int holds it: a bool's two, a registered enum's members, an
-// integer's checked range, the texts a string's Bytes bounds; a pointer's
-// null is no member.
-func (e *astEngine) setMembers(elem *fieldInfo) int {
+// setMembers is the number of distinct values set member elem can take: a
+// bool's two, a registered enum's members, an integer's checked range, or
+// the texts within a string's Bytes counted to at most 2^53 - 1, which no
+// Count passes; 0 for a member no set takes (setMembersRefusal).
+func (e *astEngine) setMembers(elem *fieldInfo) int64 {
 	if elem == nil || elem.Ptrs > 0 || elem.Null {
 		return 0
 	}
@@ -1591,25 +1591,27 @@ func (e *astEngine) setMembers(elem *fieldInfo) int {
 	case kindBool:
 		return 2
 	case kindEnum:
-		return len(e.gen.enums[elem.Ref].values)
+		return int64(len(e.gen.enums[elem.Ref].values))
 	case kindInt, kindUint:
 		c := elem.checkedBounds()
-		if n := uint64(c.max) - uint64(c.min); n < math.MaxInt {
-			return int(n) + 1
+		if span := c.max - c.min; span >= 0 && span < math.MaxInt64 {
+			return span + 1
 		}
 	case kindString:
-		if b := elem.Bounds; b != nil && b.maxBytes > 0 && b.pattern == "" {
+		if b := elem.Bounds; b != nil && b.maxBytes > 0 {
 			return utf8Texts(b.minBytes, b.maxBytes)
 		}
+		return jsonx.MaxSafeInteger
 	}
 	return 0
 }
 
-// utf8Texts is the number of UTF-8 texts of lo to hi bytes, 0 when no int
-// holds it. A text of n bytes ends in a sequence of 1 to 4 bytes, which
-// encodes 128, 1920, 61440 or 1048576 code points.
-func utf8Texts(lo, hi int) int {
-	limit := big.NewInt(math.MaxInt)
+// utf8Texts is the number of UTF-8 texts of lo to hi bytes, at most 2^53 - 1.
+// A text of n bytes ends in a sequence of 1 to 4 bytes, which encodes 128,
+// 1920, 61440 or 1048576 code points; a longer text has more texts, so the
+// count stops at the first length past the cap.
+func utf8Texts(lo, hi int) int64 {
+	limit := big.NewInt(jsonx.MaxSafeInteger)
 	texts := []*big.Int{big.NewInt(1)}
 	total := new(big.Int)
 	for n := 0; n <= hi; n++ {
@@ -1622,17 +1624,14 @@ func utf8Texts(lo, hi int) int {
 			}
 			texts = append(texts, c)
 		}
-		if texts[n].Cmp(limit) > 0 {
-			return 0
-		}
 		if n >= lo {
 			total.Add(total, texts[n])
 		}
+		if texts[n].Cmp(limit) > 0 || total.Cmp(limit) > 0 {
+			return jsonx.MaxSafeInteger
+		}
 	}
-	if total.Cmp(limit) > 0 {
-		return 0
-	}
-	return int(total.Int64())
+	return total.Int64()
 }
 
 // needDecoder records an InRefusal when encoding/json may read t, whose

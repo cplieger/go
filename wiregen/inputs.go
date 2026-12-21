@@ -7,7 +7,8 @@ import "strings"
 // as null admits null (optionalIn, nullIn, nullElem), where the response
 // form follows what encoding/json writes. A type whose request form differs
 // is emitted again as <Name>Input when an answer also carries it, else in
-// its request form under its own name, as the OpenAPI components are named.
+// its request form under its own name. The OpenAPI components split by
+// their own schemas (differingTypes).
 type inputs struct {
 	engine  *astEngine
 	used    map[Type]map[direction]bool
@@ -120,12 +121,14 @@ func (in *inputs) decl(ti *typeInfo, request bool) string {
 
 // form is one declaration of a registered type, or one arbitrary model
 // entry (draws): the TS name it is written or annotated under, the entry,
-// and the request form's names, nil for the response form.
+// the request form's names, nil for the response form, and for an entry
+// the fields its arbitrary draws (formFields).
 type form struct {
-	ti    *typeInfo
-	in    *inputs
-	name  string
-	entry string
+	ti     *typeInfo
+	in     *inputs
+	name   string
+	entry  string
+	fields [][]*fieldInfo
 }
 
 // forms lists ti's declarations: its response form, then its request form
