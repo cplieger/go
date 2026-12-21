@@ -1,6 +1,7 @@
 package httpwire_test
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"io"
@@ -314,6 +315,149 @@ func TestAListenerResponderLogsToTheClaimingAPIsLogger(t *testing.T) {
 			line := "error code with no catalog row"
 			if outerSink.has("ERROR", line) || innerSink.has("ERROR", line) != tc.inner || defaultSink.has("ERROR", line) == tc.inner {
 				t.Errorf("outer %q, claiming API %q, default %q: want the line only in the claiming API's logger, else slog.Default()", outerSink.all(), innerSink.all(), defaultSink.all())
+			}
+		})
+	}
+}
+
+// spelledValues is every value h holds for name, under any ASCII spelling of
+// its key.
+func spelledValues(h http.Header, name string) (vs []string) {
+	for k, v := range h {
+		if strings.EqualFold(k, name) {
+			vs = append(vs, v...)
+		}
+	}
+	return vs
+}
+
+type admitHook struct {
+	auditingGuard
+	hook func(*http.Request)
+}
+
+func (g admitHook) Admit(r *http.Request, row string, a httpwire.Access, holds bool) httpwire.Admission {
+	g.hook(r)
+	return g.auditingGuard.Admit(r, row, a, holds)
+}
+
+// A listener refusal that a row's handler or its guard's Admit writes to a
+// writer of the listener's own is the listener's answer, which no row
+// judges: it keeps its status, code, wait, framing and request id, carries
+// no refusal name and names its code on its own access line; the row's
+// answer, access line and guard records are unchanged.
+func TestAListenerRefusalInsideARowIsTheListenersOwn(t *testing.T) {
+	tb := documentTable("/b")
+	tb.Catalog = newCatalog(t, map[errcode.Code]httpwire.Spec{httpwire.CodeHostNotAllowed: builtinSpec(httpwire.CodeHostNotAllowed, "Use a host the b area serves.", nil)})
+	inner, err := httpwire.New(described(tb), documentBindings(), httpwire.WithSchema(documentDoc("/b")))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	for name, tc := range map[string]struct {
+		code          errcode.Code
+		target, field string // the listener's request; a field a writer in front set, "Name: value"
+		proto         int
+		admit         bool // written from the guard's Admit, before the row's decode
+	}{
+		"a 429 with its wait":       {code: httpwire.CodeRateLimited, target: "/elsewhere", field: "Retry-After: 7", proto: 1},
+		"a 403 a nested API claims": {code: httpwire.CodeHostNotAllowed, target: "/b/healthz", proto: 1},
+		"a 403 the row owns":        {code: codeNotOwned, target: "/elsewhere", proto: 1},
+		"a typed-stage 400":         {code: httpwire.CodeBadQuery, target: "/elsewhere", proto: 1},
+		"a challenged 401":          {code: codeSignedOut, target: "/elsewhere", field: `Www-Authenticate: Cookie realm="fixture"`, proto: 1},
+		"a 413 over HTTP 1.1":       {code: httpwire.CodeBodyTooLarge, target: "/elsewhere", proto: 1},
+		"a 413 over HTTP 2":         {code: httpwire.CodeBodyTooLarge, target: "/elsewhere", proto: 2},
+		"a 404 from Admit":          {code: httpwire.CodeNotFound, target: "/elsewhere", proto: 1, admit: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var cat *httpwire.Catalog
+			var nested *httptest.ResponseRecorder
+			var innerLog bytes.Buffer
+			dispatch := func(ctx context.Context) {
+				r := httptest.NewRequestWithContext(ctx, http.MethodPost, tc.target, nil)
+				r.ProtoMajor, r.ProtoMinor = tc.proto, 2-tc.proto
+				r.Proto = "HTTP/" + strconv.Itoa(r.ProtoMajor) + "." + strconv.Itoa(r.ProtoMinor)
+				r.Header.Set(httpserver.HeaderRequestID, "inner-1")
+				nested = httptest.NewRecorder()
+				if k, v, ok := strings.Cut(tc.field, ": "); ok {
+					nested.Header().Set(k, v)
+				}
+				respond := httpwire.ListenerResponder(cat, inner)
+				logged := httpserver.Logging(httpserver.WithLogger(slog.New(slog.NewJSONHandler(&innerLog, nil))))
+				logged(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					respond(w, r, http.StatusTeapot, tc.code, "refused")
+				})).ServeHTTP(nested, r)
+			}
+			c, calls, rec := auditCase(t, session, func(ctx context.Context) error {
+				if !tc.admit {
+					dispatch(ctx)
+				}
+				return nil
+			})
+			cat = c.tb.Catalog
+			if tc.admit {
+				c.opts["guard"] = httpwire.WithGuard(admitHook{auditingGuard{calls: calls, rec: rec}, func(r *http.Request) { dispatch(r.Context()) }})
+			}
+			status, line := accessLine(t, c.mustBuild(t), request(http.MethodPost, "/api/archive/export", "", "Cookie", "sid=s1", httpserver.HeaderRequestID, "outer-1"))
+			if status != http.StatusOK || len(*calls) != 0 || line["code"] != nil {
+				t.Errorf("the row answered %d, its guard recorded %+v, its access line %v: want 200, nothing, no code", status, *calls, line)
+			}
+			if nested == nil {
+				t.Fatal("the listener wrote nothing")
+			}
+			checkCat, version := cat, ""
+			if strings.HasPrefix(tc.target, "/b/") {
+				checkCat, version = inner.Table().Catalog, versionOf(t, inner, "/b")
+			}
+			checkListenerAnswer(t, checkCat, nested, tc.code, version)
+			env, sent := envelopeOf(t, nested), nested.Result().Header
+			var connection []string
+			if tc.code == httpwire.CodeBodyTooLarge && tc.proto == 1 {
+				connection = []string{"close"}
+			}
+			if env.RequestID != "inner-1" || spelledValues(sent, "Httpwire-Refusal") != nil || !slices.Equal(spelledValues(sent, "Connection"), connection) {
+				t.Errorf("request_id %q, header %q: want inner-1, no refusal name, Connection %q", env.RequestID, sent, connection)
+			}
+			if spec, _ := checkCat.Lookup(tc.code); env.Remediation != spec.Remediation {
+				t.Errorf("remediation %q, want the answering catalog's %q", env.Remediation, spec.Remediation)
+			}
+			if k, v, ok := strings.Cut(tc.field, ": "); ok && !slices.Equal(spelledValues(sent, k), []string{v}) {
+				t.Errorf("%s %q, want only %q as the writer in front set it", k, spelledValues(sent, k), v)
+			}
+			if wait := env.RetryAfterMS; tc.code == httpwire.CodeRateLimited && wait != 7000 {
+				t.Errorf("retry_after_ms %d, want 7000", wait)
+			}
+			if got := oneAccessLine(t, &innerLog)["code"]; got != string(tc.code) {
+				t.Errorf("the listener's access line names code %v, want %s", got, tc.code)
+			}
+		})
+	}
+}
+
+// A listener refusal that a row's handler writes to the row's writer,
+// through a writer that unwraps to it, is the row's to judge: a code of the
+// row's own is its answer, which its guard records, and a code the row
+// answers only before its handler is internal_error.
+func TestAListenerRefusalOnTheRowsWriterIsTheRowsToJudge(t *testing.T) {
+	for name, tc := range map[string]struct {
+		code, want errcode.Code
+		status     int
+		calls      int
+	}{
+		"the row's own 403":       {codeNotOwned, codeNotOwned, http.StatusForbidden, 1},
+		"a 429 after the handler": {httpwire.CodeRateLimited, httpwire.CodeInternalError, http.StatusInternalServerError, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, calls, _ := auditCase(t, session, notOwned)
+			catalog := c.tb.Catalog
+			c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request) error {
+				httpwire.ListenerResponder(catalog)(unwrappingWriter{w}, r, http.StatusTeapot, tc.code, "refused")
+				return nil
+			})
+			var buf bytes.Buffer
+			rec := answer(httpserver.Logging(httpserver.WithLogger(slog.New(slog.NewJSONHandler(&buf, nil))))(c.mustBuild(t)), request(http.MethodPost, "/api/archive/export", "", "Cookie", "sid=s1"))
+			env, line := envelopeOf(t, rec), oneAccessLine(t, &buf)
+			if rec.Code != tc.status || env.Code != tc.want || line["code"] != string(tc.want) || len(*calls) != tc.calls {
+				t.Errorf("answered %d %s, access line %v, the guard recorded %+v; want %d %s on both and %d records", rec.Code, env.Code, line, *calls, tc.status, tc.want, tc.calls)
 			}
 		})
 	}

@@ -25,9 +25,10 @@ const (
 )
 
 // handlerMark is a request's stage, one cell per request that ServeHTTP
-// installs before any check, so every derived request shares it. It holds
-// no writer: a refusal reaches the writer that answers only on the header
-// it is written with (markedRefusal).
+// installs before any check, so every request derived for its row shares it
+// (withoutMark shadows it for a listener's refusal). It holds no writer: a
+// refusal reaches the writer that answers only on the header it is written
+// with (markedRefusal).
 type handlerMark struct {
 	// row and ep are the routed request and its row (route).
 	row *http.Request
@@ -55,6 +56,13 @@ func withMark(r *http.Request) *http.Request {
 	ctx := context.WithValue(r.Context(), markKey{}, &handlerMark{})
 	ctx = context.WithValue(ctx, scopeKey{}, (*scope)(nil))
 	return r.WithContext(context.WithValue(ctx, idemCallKey{}, (*keyedRun)(nil)))
+}
+
+// withoutMark shadows the mark of an outer API's row that r runs under, so a
+// refusal written for r is judged only by the mark of the writer it goes
+// through (markFor), never by a row whose writer does not send it.
+func withoutMark(r *http.Request) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), markKey{}, (*handlerMark)(nil)))
 }
 
 func markOf(r *http.Request) *handlerMark {
@@ -109,7 +117,8 @@ func markRan(r *http.Request) { markOf(r).set(stageRan) }
 // form or replayable body a middleware left, so the handler reads identity
 // from PrincipalOf; the rest, Body and TLS state included, stays. Every
 // cookie goes: apps on one host share cookies across ports (RFC 6265 section
-// 8.5). A guard admitted r before this, in the spelling a gate in front checked.
+// 8.5). Any guard admits r before this, on the header map as it reached the
+// API, so the merge never shows it a credential under a key it could not read.
 func (a *API) strip(r *http.Request) *http.Request {
 	r = r.Clone(r.Context())
 	field.Canonicalize(r.Header)

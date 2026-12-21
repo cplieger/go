@@ -28,13 +28,13 @@ func (a *API) Responder() httpserver.ErrorResponder {
 }
 
 // ListenerResponder adapts Catalog.WriteError to httpserver's ErrorResponder
-// for the writers in front of every API a listener serves, apis, each built
-// by New: the catalog's status, inheritedWait's wait, no Account-Hint. A
-// refusal of a path one of apis claims (its Prefix and every path under it,
-// any rooted path for an empty Prefix, its exact /.well-known/ rows; as the
-// decoded path cleans, else as sent) goes through that API's catalog,
-// Wire-Version and logger; any other through c, with no Wire-Version. It
-// panics on a nil c or API, and on two APIs whose claims meet.
+// for the writers in front of the APIs a listener serves, apis, each built by
+// New and mounted at what it claims (docs/app-api-layer.md "A second API").
+// Its own answer has the catalog's status and wait (inheritedWait's when set),
+// no Account-Hint, and for a path one of apis claims (owner) that API's
+// catalog, Wire-Version and logger, else c, slog.Default() and no Wire-Version.
+// A row's writer judges what reaches it (docs/binder.md "Answers and errors").
+// It panics on a nil c or API, or on two claims that meet.
 func ListenerResponder(c *Catalog, apis ...*API) httpserver.ErrorResponder {
 	if c == nil {
 		panic("httpwire: ListenerResponder of a nil catalog")
@@ -60,7 +60,7 @@ func ListenerResponder(c *Catalog, apis ...*API) httpserver.ErrorResponder {
 			cat, version, l = s.api.table.Catalog, s.api.version, s.api.logger
 		}
 		if r != nil {
-			r = withLogger(r, l)
+			r = withLogger(withoutMark(r), l)
 		}
 		put(h, fieldValue{httpserver.HeaderRequestID, requestID(r, h)}, fieldValue{headerWireVersion, version}, fieldValue{headerAccountHint, ""})
 		cat.WriteError(w, r, &Error{Code: code, Message: msg, RetryAfter: inheritedWait(h)})

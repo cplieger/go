@@ -224,10 +224,8 @@ var libraryDetails = map[errcode.Code]reflect.Type{CodeActionUnresolved: reflect
 // every row's union.
 var preRouteCodes = httpserver.PreRouteCodes()
 
-// serverPreLookup is httpwire's stage for every code of
-// httpserver.CodeSpecs but preRouteCodes: true for a code a writer in front
-// of the handler answers before it runs; false for one a handler or a writer
-// after it answers, and for not_found, which a handler also answers.
+// serverPreLookup is Spec.PreLookup for each code of httpserver.CodeSpecs
+// outside preRouteCodes.
 var serverPreLookup = map[errcode.Code]bool{
 	CodeMethodNotAllowed: false, CodeNotFound: false, CodeRateLimited: true, CodeTooManyAuthFailures: true,
 	CodeBadRequest: false, CodeInternalError: false, CodePreconditionFailed: false, CodeTimeout: false, CodeUIUnbuilt: false,

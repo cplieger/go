@@ -31,6 +31,13 @@ func accessLine(t *testing.T, api http.Handler, r *http.Request) (status int, at
 	var buf bytes.Buffer
 	logged := httpserver.Logging(httpserver.WithLogger(slog.New(slog.NewJSONHandler(&buf, nil))))(api)
 	status = answer(logged, r).Code
+	return status, oneAccessLine(t, &buf)
+}
+
+// oneAccessLine answers the attributes of the one access line in buf, the
+// JSON output of httpserver's Logging.
+func oneAccessLine(t *testing.T, buf *bytes.Buffer) map[string]any {
+	t.Helper()
 	var line map[string]any
 	for l := range bytes.Lines(buf.Bytes()) {
 		var m map[string]any
@@ -47,7 +54,7 @@ func accessLine(t *testing.T, api http.Handler, r *http.Request) (status int, at
 	if line == nil {
 		t.Fatalf("no access line in %q", buf.String())
 	}
-	return status, line
+	return line
 }
 
 // Every refusal httpwire writes puts its code, and only its code, on the
