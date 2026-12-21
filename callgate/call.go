@@ -265,8 +265,8 @@ func (b *Binding) admitOnce(ctx context.Context, c Class, take bool, paced *star
 	// Under g.mu, which decides the trial and the paced start: a call for a
 	// caller already gone runs nothing, and a start taken for it would space
 	// the next call from a send that never happens.
-	if err = ctx.Err(); err != nil {
-		return Config{}, nil, false, err
+	if ctx.Err() != nil {
+		return Config{}, nil, false, ctx.Err()
 	}
 	err = g.leftRefusal(g.cfg.Service, b.released.Load())
 	if err != nil {
