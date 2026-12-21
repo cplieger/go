@@ -10,11 +10,11 @@ The Go module depends on this repository's [httpserver](https://github.com/cplie
 
 httpwire is built for a Go server whose browser client is generated from the same table, where any disagreement between the two must fail in a test.
 
-- `New` checks the table against its handlers and options at start, listing every refusal at once.
-- Every refusal is one error envelope whose code is in the row's declared union, at the catalog's status.
+- `New` checks the table against its handlers and options at start, and joins the problems its checks find into one error.
+- Every refusal is one error envelope, at the catalog's status for its code.
 - A request is guarded before it is decoded, and decoded strictly: unknown fields, a body not sent as `application/json` and a value outside its schema are refused before the handler runs.
 - `If-Match` tags and sealed list cursors that page both ways are built in. A `Keyed` row replays the kept answer of a write resent with the same `Idempotency-Key`.
-- `httpwiretest.Contract` holds every answer to the document, and `httpwiretest.AccessMatrix` holds the guard to the `Expect` its owner writes, on every row.
+- `httpwiretest.Contract` checks the answers to a test's cases against their rows, and `httpwiretest.AccessMatrix` checks the guard against the `Expect` its owner writes, on every row.
 
 Consider [huma](https://github.com/danielgtaylor/huma) if you want the OpenAPI document generated from your handlers at run time across several routers.
 
@@ -50,7 +50,7 @@ api, err := httpwire.New(table, []httpwire.Binding{httpwire.Bind("items.get", ge
 	httpwire.WithSchema(openapiJSON))
 ```
 
-`ExampleNew` in `example_test.go` runs this with its document, and `go test` keeps it true. The document is the one [wiregen](https://github.com/cplieger/go/tree/main/wiregen) writes from the same table, committed beside it. A row that is not `Public` also needs `WithGuard`, a two-method `Guard` (`Admit` and `Codes`) whose `Admit` returns an `Admission` the binder writes, and `WithCursorOwner`, and `New` names each missing option. Pass `WithSealer(keyFile.Sealer())`, a [go/sealed](https://github.com/cplieger/go/tree/main/sealed) v2 key file's sealer, so list cursors outlive a restart; httpwire seals under its own key derived from it, so the key file's `WithLongestTTL` needs no entry for httpwire; [Pages](docs/concepts/paging.md) says what a list read answers until its key loads.
+`ExampleNew` in `example_test.go` runs this with its document, and `go test` keeps it true. The document is the one [wiregen](https://github.com/cplieger/go/tree/main/wiregen) writes from the same table, committed beside it. A row that is not `Public` also needs `WithGuard`, a two-method `Guard` (`Admit` and `Codes`) whose `Admit` returns an `Admission` the binder writes, and `WithCursorOwner`, and `New` refuses the table without them. Pass `WithSealer(keyFile.Sealer())`, a [go/sealed](https://github.com/cplieger/go/tree/main/sealed) v2 key file's sealer, so list cursors outlive a restart. [`WithSealer`](https://pkg.go.dev/github.com/cplieger/go/httpwire#WithSealer) gives the key httpwire derives from it, and [Pages](docs/concepts/paging.md) says what a list read answers until its key loads.
 
 ## API
 
