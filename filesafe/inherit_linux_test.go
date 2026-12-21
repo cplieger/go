@@ -2,7 +2,6 @@ package filesafe
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -12,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -609,23 +609,71 @@ func TestCheckCustody_JudgesTheRootOnce(t *testing.T) {
 			}
 		})
 	}
-	t.Run("a bare /", func(t *testing.T) {
+	t.Run("the filesystem root", func(t *testing.T) {
+		top := filepath.Join(t.TempDir(), "top")
+		if err := os.Symlink("/", top); err != nil {
+			t.Fatal(err)
+		}
 		servePathLists(t, "/", map[string][]byte{xattrNFS4XDR: buildNFS4List(zfsOwnerFull,
 			[5]uint32{nfs4TypeAllow, nfs4FlagFileInherit | nfs4FlagInheritOnly, 0, nfs4WriteData, strangerUID},
 			zfsGroupTrivial, zfsEveryoneTrivial)}, nil)
-		served, reads := getxattrFn, 0
-		getxattrFn = func(path, attr string, dest []byte) (int, error) {
-			if path == "/" && attr == xattrNFS4XDR {
-				reads++
+		served := getxattrFn
+		// A walk through a link to / judges / once on the way and once at its end.
+		for dir, want := range map[string]int{"/": 1, top: 2} {
+			reads := 0
+			getxattrFn = func(path, attr string, dest []byte) (int, error) {
+				if path == "/" && attr == xattrNFS4XDR {
+					reads++
+				}
+				return served(path, attr, dest)
 			}
-			return served(path, attr, dest)
-		}
-		ce := wantCustody(t, (Trust{}).CheckCustody("/", true), CustodyInheritedWriter, "/")
-		wantPrincipal(t, ce, PrincipalNamedUser, int64(strangerUID))
-		if reads != 1 {
-			t.Errorf("the list of / was read %d times, want once", reads)
+			ce := wantCustody(t, (Trust{}).CheckCustody(dir, true), CustodyInheritedWriter, "/")
+			wantPrincipal(t, ce, PrincipalNamedUser, int64(strangerUID))
+			if reads != want {
+				t.Errorf("CheckCustody(%q): the list of / was read %d times, want %d", dir, reads, want)
+			}
 		}
 	})
+}
+
+// The folder a path ends on is judged once, after the walk, and a sticky
+// folder's sharing is read only where a link in it is checked: each row counts
+// the reads of the sticky folder's list.
+func TestCheckCustody_ReadsAStickyListOnlyForAQuestion(t *testing.T) {
+	for name, tc := range map[string]struct {
+		sub        string // appended to the sticky folder's path
+		leafIsRoot bool
+		reads      int
+	}{
+		"the sticky folder":                      {reads: 1},
+		"the sticky folder as the root":          {leafIsRoot: true, reads: 1},
+		"a return to it through ..":              {sub: "/sub/..", reads: 2},
+		"a return to it through .., as the root": {sub: "/sub/..", leafIsRoot: true, reads: 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			shared := filepath.Join(t.TempDir(), "shared")
+			mkdirExact(t, shared, 0o750)
+			mkdirExact(t, filepath.Join(shared, "sub"), 0o750)
+			if err := os.Chmod(shared, os.ModeSticky|0o750); err != nil {
+				t.Fatal(err)
+			}
+			servePathLists(t, shared, map[string][]byte{xattrNFS4XDR: buildNFS4List(zfsOwnerFull, zfsGroupTrivial, zfsEveryoneTrivial)}, nil)
+			resolved, served := mustEval(t, shared), getxattrFn
+			reads := 0
+			getxattrFn = func(path, attr string, dest []byte) (int, error) {
+				if path == resolved && attr == xattrNFS4XDR {
+					reads++
+				}
+				return served(path, attr, dest)
+			}
+			if err := (Trust{}).CheckCustody(shared+tc.sub, tc.leafIsRoot); err != nil {
+				t.Fatalf("CheckCustody(shared%s, %t) = %v, want nil", tc.sub, tc.leafIsRoot, err)
+			}
+			if reads != tc.reads {
+				t.Errorf("the sticky folder's list was read %d times, want %d", reads, tc.reads)
+			}
+		})
+	}
 }
 
 // An ensure that created a directory lists it again after its mode and owner
@@ -719,10 +767,15 @@ func TestEnsure_RefusesAnEntryAddedBeforeTheTightening(t *testing.T) {
 			target: func(base string) string { return filepath.Join(base, "sub") },
 			run: func(ctx context.Context, base string) error {
 				res, err := ProbeWritable(ctx, filepath.Join(base, "sub"), WithMkdirMode(0o700))
-				if err == nil && res.Err != nil && res.Phase != ProbePhaseMkdir {
-					return fmt.Errorf("the probe failed at %v, want ProbePhaseMkdir: %v", res.Phase, res.Err)
+				switch {
+				case err != nil:
+					return fmt.Errorf("ProbeWritable's own error %q, want any failure in the result", err.Error())
+				case res.Err != nil && res.Phase != ProbePhaseMkdir:
+					return fmt.Errorf("the probe failed at %v, want ProbePhaseMkdir: %q", res.Phase, res.Err.Error())
+				case res.Err == nil && !res.OK():
+					return fmt.Errorf("the probe has no error but stopped at %v", res.Phase)
 				}
-				return cmp.Or(err, res.Err)
+				return res.Err
 			},
 		},
 	}
@@ -745,41 +798,52 @@ func TestEnsure_RefusesAnEntryAddedBeforeTheTightening(t *testing.T) {
 			}
 		})
 	}
-	for name, owner := range map[string]DirOwner{
-		"EnsurePrivateDirInRoot WithOwner the effective ids, after the chown": {UID: os.Geteuid(), GID: os.Getegid()},
-		"EnsurePrivateDirInRoot WithOwner another uid, after the chown":       {UID: 65534, GID: 65534},
+	for name, tc := range map[string]struct {
+		owner DirOwner
+		root  bool // a chown to another uid needs root
+	}{
+		"EnsurePrivateDirInRoot WithOwner the effective ids, after the chown": {owner: DirOwner{UID: os.Geteuid(), GID: os.Getegid()}},
+		"EnsurePrivateDirInRoot WithOwner another uid, after the chown":       {owner: DirOwner{UID: int(strangerUID), GID: int(strangerUID)}, root: true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if owner.UID != os.Geteuid() && os.Geteuid() != 0 {
+			if tc.root && os.Geteuid() != 0 {
 				t.Skip("a chown to another uid needs root")
 			}
 			withoutLists(t)
 			base := t.TempDir()
-			planted := false
-			chownedHook = func() {
-				planted = true
+			var chowned []int
+			chown := chownDir
+			t.Cleanup(func() { chownDir = chown })
+			chownDir = func(f *os.File, uid, gid int) error {
+				if err := chown(f, uid, gid); err != nil {
+					return err
+				}
+				chowned = []int{uid, gid}
 				if err := os.WriteFile(filepath.Join(base, "d", "planted"), nil, 0o600); err != nil {
 					t.Errorf("planting: %v", err)
 				}
+				return nil
 			}
-			t.Cleanup(func() { chownedHook = nil })
 			ensure := func() (PrivateDirResult, error) {
 				root, err := os.OpenRoot(base)
 				if err != nil {
 					return PrivateDirResult{}, err
 				}
 				defer func() { _ = root.Close() }()
-				return EnsurePrivateDirInRoot(root, "d", WithOwner(owner))
+				return EnsurePrivateDirInRoot(root, "d", WithOwner(tc.owner))
 			}
-			if _, err := ensure(); !planted || !errors.Is(err, ErrRaced) {
-				t.Fatalf("EnsurePrivateDirInRoot = %v (planted after the chown: %t), want ErrRaced", err, planted)
+			if _, err := ensure(); !errors.Is(err, ErrRaced) {
+				t.Fatalf("EnsurePrivateDirInRoot = %v, want ErrRaced: an entry was planted after the chown", err)
 			}
-			chownedHook = nil
-			if _, err := os.Lstat(filepath.Join(base, "d", "planted")); err != nil {
-				t.Errorf("the planted entry: %v, want it left in place", err)
+			if !slices.Equal(chowned, []int{tc.owner.UID, tc.owner.GID}) {
+				t.Errorf("the chown asked for %v, want [%d %d]", chowned, tc.owner.UID, tc.owner.GID)
 			}
+			chownDir = chown
 			if res, err := ensure(); err != nil || res.Created {
 				t.Errorf("a retry = %+v, %v; want the directory found as existing", res, err)
+			}
+			if _, err := os.Lstat(filepath.Join(base, "d", "planted")); err != nil {
+				t.Errorf("the planted entry after the retry: %v, want it left in place", err)
 			}
 		})
 	}
