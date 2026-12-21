@@ -485,7 +485,7 @@ func TestPrivateCreate_DropsAnInheritedPOSIXList(t *testing.T) {
 	mkdirExact(t, parent, 0o700)
 	inherit := []posixACLEntry{
 		{tag: posixTagUserObj, perm: 7, id: aclUndefinedID},
-		{tag: posixTagUser, perm: 7, id: 4242},
+		{tag: posixTagUser, perm: 7, id: strangerUID},
 		{tag: posixTagGroupObj, perm: 0, id: aclUndefinedID},
 		{tag: posixTagMask, perm: 7, id: aclUndefinedID},
 		{tag: posixTagOther, perm: 0, id: aclUndefinedID},
@@ -493,9 +493,13 @@ func TestPrivateCreate_DropsAnInheritedPOSIXList(t *testing.T) {
 	if err := syscall.Setxattr(parent, xattrPOSIXDefaultACL, encodePOSIXACL(inherit), 0); err != nil {
 		t.Skipf("this filesystem keeps no POSIX.1e default list: %v", err)
 	}
-	if reach, err := CheckDataDir(parent); err != nil || reach != nil {
-		t.Errorf("CheckDataDir(a parent with only a default list) = (%v, %v), want (nil, nil): a default list grants nothing on the folder itself", reach, err)
+	reach, err := CheckDataDir(parent)
+	if err != nil {
+		t.Fatalf("CheckDataDir(a parent with only a default list) = %v, want nil", err)
 	}
+	// A default list grants nothing on the folder itself, only on what is
+	// created in it.
+	assertInherit(t, reach, &Reach{Kind: ReachDir, FileInheritance: PrincipalNamedUser, DirInheritance: PrincipalNamedUser})
 
 	dir := filepath.Join(parent, "keys")
 	res, err := EnsurePrivateDir(dir)
@@ -533,10 +537,11 @@ func TestPrivateCreate_DropsAnInheritedNFS4Entry(t *testing.T) {
 	}
 
 	// As root the drop works. As a non-root owner OpenZFS refuses it with
-	// EPERM (measured), and the entry it leaves is reported, never refused.
+	// EPERM (measured), and the entry it leaves is reported, never refused: a
+	// folder child keeps the grant's FILE_INHERIT and DIRECTORY_INHERIT.
 	var wantDir, wantFile *Reach
 	if os.Geteuid() != 0 {
-		wantDir = &Reach{Kind: ReachDir, Principals: PrincipalNamedUser}
+		wantDir = &Reach{Kind: ReachDir, Principals: PrincipalNamedUser, FileInheritance: PrincipalNamedUser, DirInheritance: PrincipalNamedUser}
 		wantFile = &Reach{Kind: ReachFile, Principals: PrincipalNamedUser}
 	}
 	dir := filepath.Join(parent, "keys")

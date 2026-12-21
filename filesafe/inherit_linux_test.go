@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -97,6 +98,13 @@ func TestDirReach_ReportsInheritableGrants(t *testing.T) {
 		"a default named user the default mask hides": {
 			lists: def(userObj, posixACLEntry{tag: posixTagUser, perm: 7, id: stranger}, groupNone, mask(0), otherNone),
 		},
+		"a default named group within the default mask": {
+			lists: def(userObj, groupNone, posixACLEntry{tag: posixTagGroup, perm: 4, id: 4343}, mask(4), otherNone),
+			want:  &Reach{Kind: ReachDir, FileInheritance: PrincipalNamedGroup, DirInheritance: PrincipalNamedGroup},
+		},
+		"a default named group the default mask hides": {
+			lists: def(userObj, groupNone, posixACLEntry{tag: posixTagGroup, perm: 6, id: 4343}, mask(1), otherNone),
+		},
 		"a default other:: is not masked": {
 			lists: def(userObj, groupNone, mask(0), posixACLEntry{tag: posixTagOther, perm: 4, id: aclUndefinedID}),
 			want:  &Reach{Kind: ReachDir, FileInheritance: PrincipalEveryone, DirInheritance: PrincipalEveryone},
@@ -154,29 +162,60 @@ func assertInherit(t *testing.T, got, want *Reach) {
 	}
 }
 
-// A default list that cannot be read makes the reach unproven; the access
-// list that was decoded keeps what it observed.
-func TestDirReach_AnUnreadableDefaultListIsUnproven(t *testing.T) {
-	access := encodePOSIXACL([]posixACLEntry{
-		{tag: posixTagUserObj, perm: 7, id: aclUndefinedID},
-		{tag: posixTagUser, perm: 5, id: strangerUID},
-		{tag: posixTagGroupObj, perm: 0, id: aclUndefinedID},
-		{tag: posixTagMask, perm: 5, id: aclUndefinedID},
-		{tag: posixTagOther, perm: 0, id: aclUndefinedID},
-	})
-	dir := filepath.Join(t.TempDir(), "data")
-	mkdirExact(t, dir, 0o750)
-	fakeXattrs(t, func(fd int, name string, dest []byte) (int, error) {
-		if name == xattrPOSIXDefaultACL {
-			return 0, syscall.EIO
-		}
-		return serveMany(map[string][]byte{xattrPOSIXACL: access})(fd, name, dest)
-	})
-	got, err := CheckDataDir(dir)
-	if err != nil {
-		t.Fatalf("CheckDataDir = %v, want nil", err)
+// A POSIX.1e list that cannot be read or decoded makes the reach unproven;
+// the other list, read on its own, keeps what it observed.
+func TestDirReach_AListThatCannotBeReadIsUnproven(t *testing.T) {
+	list := func(user uint16) []byte {
+		return encodePOSIXACL([]posixACLEntry{
+			{tag: posixTagUserObj, perm: 7, id: aclUndefinedID},
+			{tag: posixTagUser, perm: user, id: strangerUID},
+			{tag: posixTagGroupObj, perm: 0, id: aclUndefinedID},
+			{tag: posixTagMask, perm: 7, id: aclUndefinedID},
+			{tag: posixTagOther, perm: 0, id: aclUndefinedID},
+		})
 	}
-	assertInherit(t, got, &Reach{Kind: ReachUnproven, Principals: PrincipalNamedUser})
+	malformed := []byte{2, 0, 0, 0, 1}
+	tests := map[string]struct {
+		lists map[string][]byte
+		errs  map[string]error
+		want  Reach
+	}{
+		"an unreadable default list beside a decoded access list": {
+			lists: map[string][]byte{xattrPOSIXACL: list(5)},
+			errs:  map[string]error{xattrPOSIXDefaultACL: syscall.EIO},
+			want:  Reach{Kind: ReachUnproven, Principals: PrincipalNamedUser},
+		},
+		"a malformed default list beside a decoded access list": {
+			lists: map[string][]byte{xattrPOSIXACL: list(5), xattrPOSIXDefaultACL: malformed},
+			want:  Reach{Kind: ReachUnproven, Principals: PrincipalNamedUser},
+		},
+		"an unreadable access list beside a decoded default list": {
+			lists: map[string][]byte{xattrPOSIXDefaultACL: list(4)},
+			errs:  map[string]error{xattrPOSIXACL: syscall.EIO},
+			want:  Reach{Kind: ReachUnproven, Principals: PrincipalGroupBits, FileInheritance: PrincipalNamedUser, DirInheritance: PrincipalNamedUser},
+		},
+		"a malformed access list beside a decoded default list": {
+			lists: map[string][]byte{xattrPOSIXACL: malformed, xattrPOSIXDefaultACL: list(4)},
+			want:  Reach{Kind: ReachUnproven, Principals: PrincipalGroupBits, FileInheritance: PrincipalNamedUser, DirInheritance: PrincipalNamedUser},
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "data")
+			mkdirExact(t, dir, 0o750)
+			fakeXattrs(t, func(fd int, attr string, dest []byte) (int, error) {
+				if err, ok := tc.errs[attr]; ok {
+					return 0, err
+				}
+				return serveMany(tc.lists)(fd, attr, dest)
+			})
+			got, err := CheckDataDir(dir)
+			if err != nil {
+				t.Fatalf("CheckDataDir = %v, want nil", err)
+			}
+			assertInherit(t, got, &tc.want)
+		})
+	}
 }
 
 // Every directory form reports inheritable grants, the private ones in their
@@ -289,7 +328,8 @@ func TestReachString_NamesTheInheritance(t *testing.T) {
 		})
 	}
 	t.Run("JSON carries both fields", func(t *testing.T) {
-		b, err := json.Marshal(Reach{Kind: ReachDir, FileInheritance: PrincipalNamedUser, DirInheritance: PrincipalEveryone})
+		want := Reach{Kind: ReachDir, Principals: PrincipalOwningGroup, FileInheritance: PrincipalNamedUser, DirInheritance: PrincipalEveryone}
+		b, err := json.Marshal(want)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -297,6 +337,10 @@ func TestReachString_NamesTheInheritance(t *testing.T) {
 			if !strings.Contains(string(b), field) {
 				t.Errorf("json = %s, want it to carry %s", b, field)
 			}
+		}
+		var got Reach
+		if err := json.Unmarshal(b, &got); err != nil || got != want {
+			t.Errorf("json.Unmarshal(%s) = %+v, %v; want %+v", b, got, err, want)
 		}
 	})
 }
@@ -374,6 +418,18 @@ func TestCheckCustody_JudgesTheRootsInheritableEntries(t *testing.T) {
 			lists: nfs4([5]uint32{nfs4TypeAllow, nfs4FlagFileInherit | nfs4FlagInheritOnly, 0, nfs4WriteACL, strangerUID}),
 			want:  &refusal{PrincipalNamedUser, int64(strangerUID)},
 		},
+		"an inheritable ownership grant": {
+			lists: nfs4([5]uint32{nfs4TypeAllow, nfs4FlagFileInherit | nfs4FlagInheritOnly, 0, nfs4WriteOwner, strangerUID}),
+			want:  &refusal{PrincipalNamedUser, int64(strangerUID)},
+		},
+		"an inheritable delete grant": {
+			lists: nfs4([5]uint32{nfs4TypeAllow, nfs4FlagFileInherit | nfs4FlagInheritOnly, 0, nfs4Delete, strangerUID}),
+			want:  &refusal{PrincipalNamedUser, int64(strangerUID)},
+		},
+		"an inheritable delete-child grant": {
+			lists: nfs4([5]uint32{nfs4TypeAllow, nfs4FlagDirectoryInherit | nfs4FlagInheritOnly, 0, nfs4DeleteChild, strangerUID}),
+			want:  &refusal{PrincipalNamedUser, int64(strangerUID)},
+		},
 		"an inheritable everyone@ writer": {
 			lists: nfs4([5]uint32{nfs4TypeAllow, nfs4FlagFileInherit | nfs4FlagInheritOnly, nfs4WhoIsSpecial, nfs4WriteData, nfs4WhoEveryone}),
 			want:  &refusal{PrincipalEveryone, -1},
@@ -396,6 +452,10 @@ func TestCheckCustody_JudgesTheRootsInheritableEntries(t *testing.T) {
 			lists: def(userObj, posixACLEntry{tag: posixTagGroupObj, perm: 6, id: aclUndefinedID}, mask(6), otherNone),
 			want:  &refusal{PrincipalOwningGroup, -1},
 		},
+		"a default named group writer": {
+			lists: def(userObj, groupNone, posixACLEntry{tag: posixTagGroup, perm: 2, id: 4343}, mask(2), otherNone),
+			want:  &refusal{PrincipalNamedGroup, 4343},
+		},
 		"a default other:: writer the mask does not cap": {
 			lists: def(userObj, groupNone, mask(0), posixACLEntry{tag: posixTagOther, perm: 2, id: aclUndefinedID}),
 			want:  &refusal{PrincipalEveryone, -1},
@@ -403,6 +463,10 @@ func TestCheckCustody_JudgesTheRootsInheritableEntries(t *testing.T) {
 		"an unreadable default list": {
 			errs: map[string]error{xattrPOSIXDefaultACL: syscall.EIO},
 			kind: CustodyUnreadable,
+		},
+		"a malformed default list": {
+			lists: map[string][]byte{xattrPOSIXDefaultACL: {2, 0, 0, 0, 1}},
+			kind:  CustodyUnreadable,
 		},
 	}
 	for name, tc := range tests {
@@ -446,6 +510,18 @@ func TestCheckCustody_JudgesTheRootsInheritableEntries(t *testing.T) {
 			t.Errorf("CheckCustodyEntry(leaf) = %v, want nil: an entry is judged as it exists", err)
 		}
 	})
+	t.Run("a root reached through a link is judged where the link leads", func(t *testing.T) {
+		base := t.TempDir()
+		target := filepath.Join(base, "real")
+		mkdirExact(t, target, 0o750)
+		link := filepath.Join(base, "tools")
+		if err := os.Symlink("real", link); err != nil {
+			t.Fatal(err)
+		}
+		servePathLists(t, target, nfs4([5]uint32{nfs4TypeAllow, nfs4FlagFileInherit | nfs4FlagInheritOnly, 0, nfs4WriteData, strangerUID}), nil)
+		ce := wantCustody(t, (Trust{}).CheckCustody(link, true), CustodyInheritedWriter, target)
+		wantPrincipal(t, ce, PrincipalNamedUser, int64(strangerUID))
+	})
 	t.Run("the kind", func(t *testing.T) {
 		if CustodyInheritedWriter != CustodyExamine+1 {
 			t.Errorf("CustodyInheritedWriter = %d, want %d, after the existing kinds", CustodyInheritedWriter, CustodyExamine+1)
@@ -456,9 +532,58 @@ func TestCheckCustody_JudgesTheRootsInheritableEntries(t *testing.T) {
 	})
 }
 
-// An ensure that created a directory lists it again after its mode is set:
-// an entry put there before the tightening is ErrRaced, and the directory is
-// left for a retry to find.
+// Under leafIsRoot the root is judged once, as the root, from one read of its
+// list: a sticky root has no exemption, so a stranger who may rewrite its list
+// is a writer of it, not a sticky ancestor's controller.
+func TestCheckCustody_JudgesTheRootOnce(t *testing.T) {
+	stranger := [5]uint32{nfs4TypeAllow, 0, 0, nfs4WriteACL, strangerUID}
+	for name, tc := range map[string]struct {
+		mode   os.FileMode
+		grant  bool
+		refuse CustodyKind
+	}{
+		"a plain root":                         {mode: 0o750},
+		"a sticky root":                        {mode: os.ModeSticky | 0o750},
+		"a sticky root a stranger may rewrite": {mode: os.ModeSticky | 0o750, grant: true, refuse: CustodyWriter},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := filepath.Join(t.TempDir(), "tools")
+			mkdirExact(t, root, 0o750)
+			if err := os.Chmod(root, tc.mode); err != nil {
+				t.Fatal(err)
+			}
+			entries := [][5]uint32{zfsOwnerFull}
+			if tc.grant {
+				entries = append(entries, stranger)
+			}
+			entries = append(entries, zfsGroupTrivial, zfsEveryoneTrivial)
+			servePathLists(t, root, map[string][]byte{xattrNFS4XDR: buildNFS4List(entries...)}, nil)
+			resolved, served := mustEval(t, root), getxattrFn
+			reads := 0
+			getxattrFn = func(path, attr string, dest []byte) (int, error) {
+				if path == resolved && attr == xattrNFS4XDR {
+					reads++
+				}
+				return served(path, attr, dest)
+			}
+			err := (Trust{}).CheckCustody(root, true)
+			if tc.refuse == 0 && err != nil {
+				t.Fatalf("CheckCustody(root, true) = %v, want nil", err)
+			}
+			if tc.refuse != 0 {
+				ce := wantCustody(t, err, tc.refuse, root)
+				wantPrincipal(t, ce, PrincipalNamedUser, int64(strangerUID))
+			}
+			if reads != 1 {
+				t.Errorf("the root's list was read %d times, want once", reads)
+			}
+		})
+	}
+}
+
+// An ensure that created a directory lists it again after its mode and owner
+// are set: an entry put there before is ErrRaced, and the directory is left
+// for a retry to find as existing.
 func TestEnsure_RefusesAnEntryAddedBeforeTheTightening(t *testing.T) {
 	plant := func(t *testing.T, dir string) {
 		t.Helper()
@@ -475,52 +600,61 @@ func TestEnsure_RefusesAnEntryAddedBeforeTheTightening(t *testing.T) {
 			return old(f, want, name)
 		}
 	}
+	inRoot := func(base string, ensure func(*os.Root) error) error {
+		root, err := os.OpenRoot(base)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = root.Close() }()
+		return ensure(root)
+	}
 	forms := map[string]struct {
 		target func(base string) string
-		run    func(base string) error
+		run    func(ctx context.Context, base string) error
 	}{
 		"EnsureDataDir": {
 			target: func(base string) string { return filepath.Join(base, "data") },
-			run: func(base string) error {
+			run: func(_ context.Context, base string) error {
 				_, err := EnsureDataDir(filepath.Join(base, "data"))
 				return err
 			},
 		},
 		"EnsurePrivateDir": {
 			target: func(base string) string { return filepath.Join(base, "data") },
-			run: func(base string) error {
+			run: func(_ context.Context, base string) error {
 				_, err := EnsurePrivateDir(filepath.Join(base, "data"))
 				return err
 			},
 		},
 		"EnsureDataDirInRoot": {
 			target: func(base string) string { return filepath.Join(base, "data") },
-			run: func(base string) error {
-				root, err := os.OpenRoot(base)
-				if err != nil {
+			run: func(_ context.Context, base string) error {
+				return inRoot(base, func(root *os.Root) error {
+					_, err := EnsureDataDirInRoot(root, "data")
 					return err
-				}
-				defer func() { _ = root.Close() }()
-				_, err = EnsureDataDirInRoot(root, "data")
-				return err
+				})
 			},
 		},
 		"EnsurePrivateDirInRoot": {
 			target: func(base string) string { return filepath.Join(base, "data") },
-			run: func(base string) error {
-				root, err := os.OpenRoot(base)
-				if err != nil {
+			run: func(_ context.Context, base string) error {
+				return inRoot(base, func(root *os.Root) error {
+					_, err := EnsurePrivateDirInRoot(root, "data")
 					return err
-				}
-				defer func() { _ = root.Close() }()
-				_, err = EnsurePrivateDirInRoot(root, "data")
-				return err
+				})
 			},
 		},
 		"a WithMkdirMode level": {
 			target: func(base string) string { return filepath.Join(base, "sub") },
-			run: func(base string) error {
-				_, err := WriteFile(context.Background(), filepath.Join(base, "sub", "f"), []byte("x"), WithMkdirMode(0o700))
+			run: func(ctx context.Context, base string) error {
+				_, err := WriteFile(ctx, filepath.Join(base, "sub", "f"), []byte("x"), WithMkdirMode(0o700))
+				return err
+			},
+		},
+		"the first of two WithMkdirMode levels": {
+			target: func(base string) string { return filepath.Join(base, "a") },
+			run: func(ctx context.Context, base string) error {
+				_, err := WriteFile(ctx, filepath.Join(base, "a", "b", "f"), []byte("x"), WithMkdirMode(0o700))
 				return err
 			},
 		},
@@ -530,12 +664,50 @@ func TestEnsure_RefusesAnEntryAddedBeforeTheTightening(t *testing.T) {
 			withoutLists(t)
 			base := t.TempDir()
 			plant(t, form.target(base))
-			if err := form.run(base); !errors.Is(err, ErrRaced) {
+			if err := form.run(t.Context(), base); !errors.Is(err, ErrRaced) {
 				t.Fatalf("%s = %v, want ErrRaced: an entry appeared before the tightening", name, err)
 			}
 			if _, err := os.Lstat(filepath.Join(form.target(base), "planted")); err != nil {
 				t.Errorf("the planted entry: %v, want it left in place", err)
 			}
+			if _, err := os.Lstat(filepath.Join(base, "a", "b")); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("a level below the raced one: %v, want none made", err)
+			}
+			if err := form.run(t.Context(), base); err != nil {
+				t.Errorf("a retry = %v, want nil: it finds the directory as existing", err)
+			}
 		})
 	}
+	t.Run("EnsurePrivateDirInRoot WithOwner, after the chown", func(t *testing.T) {
+		if os.Geteuid() != 0 {
+			t.Skip("a chown to another uid needs root")
+		}
+		const owner = 65534
+		base := t.TempDir()
+		planted := false
+		fakeXattrs(t, func(fd int, _ string, _ []byte) (int, error) {
+			var st syscall.Stat_t
+			if err := syscall.Fstat(fd, &st); err == nil && st.Uid == owner && !planted {
+				planted = true
+				if err := os.WriteFile(filepath.Join(base, "d", "planted"), nil, 0o600); err != nil {
+					t.Errorf("planting: %v", err)
+				}
+			}
+			return 0, syscall.ENODATA
+		})
+		ensure := func() (PrivateDirResult, error) {
+			root, err := os.OpenRoot(base)
+			if err != nil {
+				return PrivateDirResult{}, err
+			}
+			defer func() { _ = root.Close() }()
+			return EnsurePrivateDirInRoot(root, "d", WithOwner(DirOwner{UID: owner, GID: owner}))
+		}
+		if _, err := ensure(); !planted || !errors.Is(err, ErrRaced) {
+			t.Fatalf("EnsurePrivateDirInRoot = %v (planted after the chown: %t), want ErrRaced", err, planted)
+		}
+		if res, err := ensure(); err != nil || res.Created {
+			t.Errorf("a retry = %+v, %v; want the directory found as existing", res, err)
+		}
+	})
 }

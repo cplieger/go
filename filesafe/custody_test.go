@@ -3,6 +3,7 @@ package filesafe
 import (
 	"errors"
 	"os"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -45,6 +46,16 @@ func TestCustodyError_Renders(t *testing.T) {
 			name: "sticky_control",
 			err:  &CustodyError{Kind: CustodyStickyControl, Depth: 1, Principal: PrincipalNamedGroup, ID: 9, Mode: os.ModeDir | os.ModeSticky | 0o777},
 			want: prefix + "the directory at depth 1, mode 0777, is sticky, but its access-control list lets gid 9 take its ownership or rewrite that list, and either removes the protection the sticky bit was providing",
+		},
+		{
+			name: "inherited_writer_owning_group",
+			err:  &CustodyError{Kind: CustodyInheritedWriter, Depth: 2, Principal: PrincipalOwningGroup, ID: -1, Mode: os.ModeDir | 0o750},
+			want: prefix + "the directory at depth 2, mode 0750, lets the owning group modify what is created in it through an inheritable access-control entry",
+		},
+		{
+			name: "inherited_writer_named_group",
+			err:  &CustodyError{Kind: CustodyInheritedWriter, Depth: 2, Principal: PrincipalNamedGroup, ID: 4343, Mode: os.ModeDir | 0o750},
+			want: prefix + "the directory at depth 2, mode 0750, lets gid 4343 modify what is created in it through an inheritable access-control entry",
 		},
 		{
 			name: "link_owner",
@@ -111,5 +122,17 @@ func TestErrCustodyUnsupported_WrapsErrUnsupported(t *testing.T) {
 	t.Parallel()
 	if !errors.Is(ErrCustodyUnsupported, errors.ErrUnsupported) {
 		t.Error("ErrCustodyUnsupported does not wrap errors.ErrUnsupported")
+	}
+}
+
+// The owning group is named by its class: a named group whose ID reads
+// negative is still a gid.
+func TestCustodyError_NamesANamedGroupByItsID(t *testing.T) {
+	t.Parallel()
+	for _, id := range []int64{-1, -294967296} {
+		err := &CustodyError{Kind: CustodyInheritedWriter, Depth: 1, Principal: PrincipalNamedGroup, ID: id, Mode: os.ModeDir | 0o750}
+		if got := err.Error(); strings.Contains(got, "the owning group") || !strings.Contains(got, "gid ") {
+			t.Errorf("Error() of a named group with ID %d = %q, want it named by gid, not as the owning group", id, got)
+		}
 	}
 }
