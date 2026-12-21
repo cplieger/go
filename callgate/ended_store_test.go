@@ -285,13 +285,13 @@ func TestForget_anEndedForgetOrProbeLeavesMemoryAsItWas(t *testing.T) {
 	for _, op := range []string{"forget", "probe"} {
 		t.Run(op, func(t *testing.T) {
 			rs := &endingRecords{store: newStore()}
-			rs.store.fault(&rs.store.putErr, errors.New("store down"))
+			rs.fault(&rs.putErr, errors.New("store down"))
 			g := newGate(t, rs.store, func(c *callgate.Config) { c.Disables = rs })
 			b := g.Bind(t.Context(), secret("key-a"))
 			if err := b.Call(t.Context(), callgate.Person, returns(attributedRefused())); err == nil {
 				t.Fatal("an attributed refusal returned nil")
 			}
-			rs.store.fault(&rs.store.putErr, nil)
+			rs.fault(&rs.putErr, nil)
 			// Another credential's record, so the delete pass verifies once and finds no match.
 			other := callgate.Record{At: time.Now(), Fingerprint: "fp:key-b", Reason: callgate.DisableRefused}
 			if err := rs.store.PutDisable(t.Context(), service, other); err != nil {

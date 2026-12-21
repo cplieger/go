@@ -205,6 +205,7 @@ func (g *Gate) grant(ctx context.Context, seen *attempts, pool string) error {
 
 // admitState is the rules per attempt that read the service's state.
 func (g *Gate) admitState(ctx context.Context, pool string) error {
+	background := classOf(ctx) == Background
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	now := time.Now()
@@ -215,7 +216,7 @@ func (g *Gate) admitState(ctx context.Context, pool string) error {
 	if held {
 		return g.refuse(CodeHeld, until)
 	}
-	if classOf(ctx) == Background {
+	if background {
 		if until, capped := g.poolPaced(now, pool); capped {
 			return g.refuse(CodePaced, until)
 		}
@@ -224,12 +225,16 @@ func (g *Gate) admitState(ctx context.Context, pool string) error {
 }
 
 // writeUnclassified logs and refuses an attempt inside Act whose write fact is
-// unknown, admitted under cfg on the gate named gate.
+// unknown, admitted under cfg on the gate named gate; a ctx that ended while
+// it logged answers its own error.
 func writeUnclassified(ctx context.Context, cfg *Config, gate, method string) error {
 	attrs := []any{"gate", gate}
 	if method != "" {
 		attrs = append(attrs, "method", method)
 	}
 	cfg.Logger.ErrorContext(ctx, "callgate: an attempt inside Act was refused before it was sent: it may write, and whether it does is not known", attrs...)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	return &RefusedError{Code: CodeWriteUnclassified, Service: cfg.Service, Err: ErrWriteUnclassified}
 }

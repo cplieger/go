@@ -94,7 +94,15 @@ func (g *Gate) admitRequest(r *http.Request, cfg *Config, seen *attempts, rewrit
 		// goes along.
 		return nil, &RefusedError{Code: CodeDestinationRefused, Service: cfg.Service, Err: ErrDestinationRefused}
 	}
-	counts := cfg.WriteCap != nil && mutates(cfg.WriteCap, r, at.Write, at.Known)
+	counts := false
+	if cfg.WriteCap != nil {
+		// PoolOf and WriteOf are the app's code: Mutates is not called for a
+		// request that ended while they ran.
+		if err := r.Context().Err(); err != nil {
+			return nil, err
+		}
+		counts = mutates(cfg.WriteCap, r, at.Write, at.Known)
+	}
 	return g.admit(r.Context(), cfg, seen, at, counts, r.Method)
 }
 

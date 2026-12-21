@@ -171,7 +171,8 @@ func (g *Gate) takeSlot(ctx context.Context, c Class, s *starter) error {
 
 // pace waits until s is first in the start queue and Spacing has passed
 // since the last Background start, reading all three again when its timer
-// fires or repace runs, and ctx and the gate's stop after each reading.
+// fires or repace runs; ctx and the gate's stop are read after each wake
+// and after each reading.
 func (g *Gate) pace(ctx context.Context, s *starter) error {
 	for {
 		g.mu.Lock()
@@ -197,6 +198,9 @@ func (g *Gate) pace(ctx context.Context, s *starter) error {
 		}
 		if t != nil {
 			t.Stop()
+		}
+		if err := waitEnd(ctx, g.stop); err != nil {
+			return err
 		}
 	}
 }

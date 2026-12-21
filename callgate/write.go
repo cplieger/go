@@ -15,7 +15,7 @@ type writes struct {
 
 // commit counts one more write against every window of cfg's WriteCap
 // and adds it to the store before the attempt is sent, by rule 7 of
-// docs/write-cap.md; an ended ctx answers its own error.
+// docs/write-cap.md.
 func (g *Gate) commit(ctx context.Context, cfg *Config) error {
 	wc, store := cfg.WriteCap, liveWrites{cfg.WriteCap.Store}
 	w := &g.writes

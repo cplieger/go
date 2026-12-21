@@ -168,7 +168,7 @@ func (b *Binding) checkRecord(ctx context.Context) error {
 		return nil
 	}
 	g.mu.Lock()
-	done := g.credential(b.key).checked || b.released.Load() || g.left() != nil
+	done := g.checked(b.key) || b.released.Load() || g.left() != nil
 	g.mu.Unlock()
 	if done {
 		return nil
@@ -178,7 +178,7 @@ func (b *Binding) checkRecord(ctx context.Context) error {
 	}
 	defer g.unlockRecords()
 	g.mu.Lock()
-	done, st, logger := g.credential(b.key).checked || b.released.Load() || g.left() != nil, liveRecords{g.cfg.Disables, g.cfg.Disables}, g.cfg.Logger
+	done, st, logger := g.checked(b.key) || b.released.Load() || g.left() != nil, liveRecords{g.cfg.Disables, g.cfg.Disables}, g.cfg.Logger
 	g.mu.Unlock()
 	if done {
 		return nil
@@ -203,6 +203,13 @@ func (b *Binding) checkRecord(ctx context.Context) error {
 	c.checked = true
 	g.publish(time.Now())
 	return nil
+}
+
+// checked reports key's credential remembered as checked, without creating
+// or touching its memory; g.mu is held.
+func (g *Gate) checked(key [32]byte) bool {
+	c := g.lookup(key)
+	return c != nil && c.checked
 }
 
 // unchecked is a record check's store failure: ctx's error once ctx has
@@ -266,6 +273,9 @@ func (g *Gate) clearRecord(ctx context.Context, cfg *Config, credential masked.S
 	key := credential.Key()
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if err := endedUnless(ctx, deleted); err != nil {
+		return false, err
+	}
 	if !credential.IsZero() && g.clearMemory(key) {
 		deleted = true
 	}
@@ -280,7 +290,8 @@ func (g *Gate) clearRecord(ctx context.Context, cfg *Config, credential masked.S
 // a credential the app replaced or deleted is no longer refused and leaves
 // the store; one with no record is nil. A store error is returned with the
 // credential still refused in memory. A gate that left its Set answers
-// ErrRemoved or ErrClosed and forgets nothing.
+// ErrRemoved or ErrClosed and forgets nothing, and an ended ctx starts no
+// store call and, unless a delete completed, changes nothing.
 func (g *Gate) Forget(ctx context.Context, credential masked.Secret) error {
 	if credential.IsZero() {
 		return nil
@@ -295,14 +306,28 @@ func (g *Gate) Forget(ctx context.Context, credential masked.Secret) error {
 	if left != nil {
 		return left
 	}
-	if _, err := g.deleteNaming(ctx, st, credential); err != nil {
+	deleted, err := g.deleteNaming(ctx, st, credential)
+	if err != nil {
 		return fmt.Errorf("callgate: the credential's disable records could not be forgotten: %w", err)
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if err := endedUnless(ctx, deleted); err != nil {
+		return err
+	}
 	g.clearMemory(credential.Key())
 	g.publish(time.Now())
 	return nil
+}
+
+// endedUnless is ctx's error once ctx has ended, unless deleted: a delete
+// that completed is reconciled in memory, and with none an ended ctx changes
+// nothing.
+func endedUnless(ctx context.Context, deleted bool) error {
+	if deleted {
+		return nil
+	}
+	return ctx.Err()
 }
 
 // clearMemory drops key's unstored refusal and its mirror, reporting whether

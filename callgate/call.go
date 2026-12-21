@@ -166,10 +166,8 @@ type callEnd struct {
 	ran    bool
 }
 
-// run admits, waits and runs fn on ctx. With act, for Act, fn and its
-// learning run on ctx's values and deadline without its cancel, a ctx that
-// ends before fn is called runs nothing, and the gate refuses an attempt
-// whose write fact is unknown.
+// run admits, waits and runs fn on ctx, under Act's contract when act is
+// set.
 func (b *Binding) run(ctx context.Context, c Class, act bool, fn func(context.Context) error) (callEnd, error) {
 	if c < Person || c > Held {
 		return callEnd{result: resultError}, errClass
