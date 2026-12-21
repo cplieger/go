@@ -461,3 +461,25 @@ func TestAct_anUnsureAnswerHoldsWhenTheContextEnds(t *testing.T) {
 		}
 	})
 }
+
+// TestAct_aRefusalAfterTheContextEndsKeepsTheWritesOutcome: a write met a
+// refusing status, a read met no answer, and fn returns the gate's refusal
+// of a third attempt after the deadline: the read's doubt is not the
+// write's, so Act answers OutcomeRefused.
+func TestAct_aRefusalAfterTheContextEndsKeepsTheWritesOutcome(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := newGate(t, newStore(), hookFed)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		r := g.Bind(t.Context(), secret("key-a")).Act(ctx, callgate.Person, func(ctx context.Context) error {
+			admitted(t, ctx, g, callgate.Attempt{Write: true, Known: true}).Done(true, http.StatusBadRequest)
+			admitted(t, ctx, g, callgate.Attempt{Known: true}).Done(true, 0)
+			_, err := g.Admit(ctx, callgate.Attempt{})
+			time.Sleep(2 * time.Minute)
+			return err
+		})
+		if r.Outcome != callgate.OutcomeRefused || r.Answer.Unsure || !errors.Is(r.Err, context.DeadlineExceeded) {
+			t.Errorf("Act whose gate refusal came after its deadline = %+v, want OutcomeRefused, a sure Answer and context.DeadlineExceeded", r)
+		}
+	})
+}

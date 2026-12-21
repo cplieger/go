@@ -871,65 +871,72 @@ func TestClose(t *testing.T) {
 // before it waits for their observer calls in progress, waits while either
 // runs, and returns once both end.
 func TestClose_stopsEveryGateBeforeItWaitsForObservers(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		var s callgate.Set
-		st := newStore()
-		var (
-			gates    [2]*callgate.Gate
-			bindings [2]*callgate.Binding
-			entered  [2]chan struct{}
-			release  [2]chan struct{}
-			released [2]sync.Once
-		)
-		free := func(i int) { released[i].Do(func() { close(release[i]) }) }
-		t.Cleanup(func() { free(0); free(1) })
-		for i := range gates {
-			entered[i], release[i] = make(chan struct{}), make(chan struct{})
-			var once sync.Once
-			gates[i], bindings[i] = add(t, &s, st, fmt.Sprintf("user:%d", i+1), []func(*callgate.Config){func(c *callgate.Config) {
-				c.Observer.Call = func(string, callgate.Class, string, time.Duration) {
-					once.Do(func() {
-						close(entered[i])
-						<-release[i]
-					})
-				}
-			}})
-		}
-		var calls [2]chan error
-		for i, b := range bindings {
-			calls[i] = make(chan error, 1)
-			go func() { calls[i] <- b.Call(t.Context(), callgate.Person, returns(nil)) }()
-			<-entered[i]
-		}
-		closed := make(chan struct{})
-		go func() {
-			s.Close()
-			close(closed)
-		}()
-		synctest.Wait()
-		for i, g := range gates {
-			if adm, err := g.Admit(t.Context(), callgate.Attempt{Known: true}); adm != nil || !errors.Is(err, callgate.ErrClosed) {
-				t.Errorf("an attempt on gate %d while Close waits for observers = %v, %v; want ErrClosed", i+1, adm, err)
+	for _, order := range [][2]int{{0, 1}, {1, 0}} {
+		inBubble(t, fmt.Sprintf("gate_%d_first", order[0]+1), func(t *testing.T) { closeWaits(t, order) })
+	}
+}
+
+// closeWaits is TestClose_stopsEveryGateBeforeItWaitsForObservers with the
+// observers released in order.
+func closeWaits(t *testing.T, order [2]int) {
+	t.Helper()
+	var s callgate.Set
+	st := newStore()
+	var (
+		gates    [2]*callgate.Gate
+		bindings [2]*callgate.Binding
+		entered  [2]chan struct{}
+		release  [2]chan struct{}
+		released [2]sync.Once
+	)
+	free := func(i int) { released[i].Do(func() { close(release[i]) }) }
+	t.Cleanup(func() { free(0); free(1) })
+	for i := range gates {
+		entered[i], release[i] = make(chan struct{}), make(chan struct{})
+		var once sync.Once
+		gates[i], bindings[i] = add(t, &s, st, fmt.Sprintf("user:%d", i+1), []func(*callgate.Config){func(c *callgate.Config) {
+			c.Observer.Call = func(string, callgate.Class, string, time.Duration) {
+				once.Do(func() {
+					close(entered[i])
+					<-release[i]
+				})
 			}
+		}})
+	}
+	var calls [2]chan error
+	for i, b := range bindings {
+		calls[i] = make(chan error, 1)
+		go func() { calls[i] <- b.Call(t.Context(), callgate.Person, returns(nil)) }()
+		<-entered[i]
+	}
+	closed := make(chan struct{})
+	go func() {
+		s.Close()
+		close(closed)
+	}()
+	synctest.Wait()
+	for i, g := range gates {
+		if adm, err := g.Admit(t.Context(), callgate.Attempt{Known: true}); adm != nil || !errors.Is(err, callgate.ErrClosed) {
+			t.Errorf("an attempt on gate %d while Close waits for observers = %v, %v; want ErrClosed", i+1, adm, err)
 		}
-		for i := range gates {
-			select {
-			case <-closed:
-				t.Fatalf("Close returned while observer %d of 2 was still running", i+1)
-			default:
-			}
-			free(i)
-			synctest.Wait()
-		}
+	}
+	for _, i := range order {
 		select {
 		case <-closed:
+			t.Fatalf("Close returned while gate %d's observer was still running", i+1)
 		default:
-			t.Fatal("Close still waits after both observers ended")
 		}
-		for _, got := range calls {
-			<-got
-		}
-	})
+		free(i)
+		synctest.Wait()
+	}
+	select {
+	case <-closed:
+	default:
+		t.Fatal("Close still waits after both observers ended")
+	}
+	for _, got := range calls {
+		<-got
+	}
 }
 
 // secondary is a limit on the whole gate with no stated end, a secondary

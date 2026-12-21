@@ -156,7 +156,6 @@ func (b *Binding) Call(ctx context.Context, c Class, fn func(context.Context) er
 	return err
 }
 
-// callEnd is how one call ended.
 type callEnd struct {
 	result string
 	answer Answer
@@ -340,7 +339,7 @@ func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error, la
 	}
 	switch {
 	case ctx.Err() != nil:
-		return canceledEnd(ctx, a)
+		return canceledEnd(ctx, err, a)
 	case !learns:
 		return refusalResult(err), Answer{}, err
 	}
@@ -348,12 +347,12 @@ func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error, la
 	case Deferred:
 		until := reserveEnd(cfg, a.Pool)
 		if ctx.Err() != nil {
-			return canceledEnd(ctx, a)
+			return canceledEnd(ctx, err, a)
 		}
 		return "deferred", a, &RefusedError{Code: CodeReserve, Service: cfg.Service, Until: until, Err: cause(err)}
 	case Refused, Transient:
 		if !g.teach(ctx, b, a) {
-			return canceledEnd(ctx, a)
+			return canceledEnd(ctx, err, a)
 		}
 	case OK, Limited:
 		// OK changes no state, and g.limit above learned Limited.
@@ -361,11 +360,12 @@ func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error, la
 	return kindResult(a.Kind), a, err
 }
 
-// canceledEnd is the end of a call whose ctx ended before a, its lesson,
-// applied: ctx's error, with a Transient answer since what it sent may have
-// run, unsure when a was.
-func canceledEnd(ctx context.Context, a Answer) (string, Answer, error) {
-	return resultCanceled, Answer{Kind: Transient, Cause: httpclient.CauseOf(ctx.Err()), Unsure: a.Unsure}, ctx.Err()
+// canceledEnd is the answer of a call whose ctx ended: ctx's error, and a
+// Transient answer, since what it sent may have run, unsure when Classify
+// read err, fn's error, as unsure.
+func canceledEnd(ctx context.Context, err error, a Answer) (string, Answer, error) {
+	_, gated := refusalIn(err)
+	return resultCanceled, Answer{Kind: Transient, Cause: httpclient.CauseOf(ctx.Err()), Unsure: a.Unsure && !gated}, ctx.Err()
 }
 
 // teach applies a, a Refused or Transient answer, for a live b, then writes
