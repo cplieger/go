@@ -9,14 +9,14 @@ import (
 	"syscall"
 )
 
-// CheckCustody refuses unless dir (a relative one from the working directory)
+// CheckCustody refuses unless dir (relative ones from the working directory)
 // and every directory the kernel passes through to reach it, symlink targets
 // included and ".." taken from the directory reached, belong to root, the
 // effective uid or t.UIDs and no other principal can modify them by mode or
-// list. A sticky ancestor is exempt unless its list lets a stranger take it
-// or rewrite that list; a symlink in one strangers can write needs a trusted
-// owner. leafIsRoot judges dir unexempted, its inheritable write and control
-// grants too. Refusals wrap ErrNoCustody: *CustodyError, ErrEmptyPath for "".
+// list; a sticky one strangers can write needs only a readable list no
+// stranger may take or rewrite, a link in it a trusted owner. leafIsRoot
+// judges where the path ends without that exemption, its inheritable grants
+// too. The first refusal wraps ErrNoCustody: a *CustodyError, or ErrEmptyPath.
 func (t Trust) CheckCustody(dir string, leafIsRoot bool) error {
 	if dir == "" {
 		return errEmptyCustody
@@ -30,27 +30,19 @@ func (t Trust) CheckCustody(dir string, leafIsRoot bool) error {
 	}
 	w := &walk{trust: t, euid: os.Geteuid(), at: "/"}
 	pending := components(dir)
-	if len(pending) == 0 {
-		return checkComponent(w.at, w.euid, leafIsRoot, t)
+	if len(pending) > 0 {
+		if err := checkComponent(w.at, w.euid, false, t); err != nil {
+			return err
+		}
 	}
-	if err := checkComponent(w.at, w.euid, false, t); err != nil {
-		return err
-	}
-	w.shared = sharedSticky(w.at, w.euid, t)
 	for len(pending) > 0 {
-		next, err := w.step(pending[0], leafIsRoot && len(pending) == 1)
+		next, err := w.step(pending[0], len(pending) == 1)
 		if err != nil {
 			return err
 		}
 		pending = append(next, pending[1:]...)
 	}
-	if leafIsRoot && !w.rootJudged {
-		// The path ended by "..", or by a link to "." or "/", on a directory
-		// already judged as an ancestor, whose sticky exemption may have
-		// answered first: it is judged as the root now.
-		return checkComponent(w.at, w.euid, true, t)
-	}
-	return nil
+	return checkComponent(w.at, w.euid, leafIsRoot, t)
 }
 
 // CheckCustodyEntry refuses unless the file or directory at path can be
@@ -96,26 +88,20 @@ func (t Trust) checkCustodyEntry(path string, euid int) error {
 var errEmptyCustody = fmt.Errorf("%w: %w", ErrNoCustody, ErrEmptyPath)
 
 // walk is CheckCustody's position: at is the physical directory reached, every
-// directory above it judged on the way down.
+// directory passed on the way judged.
 type walk struct {
-	at         string
-	trust      Trust
-	euid       int
-	hops       int
-	shared     bool // at is a sticky directory a stranger can write
-	rootJudged bool // at was judged as the root, so it is not judged again
+	at    string
+	trust Trust
+	euid  int
+	hops  int
 }
 
 // step moves through one component, returning the components a symlink's
-// target puts in front of the rest of the path. A directory reached by the
-// last component is judged as the root when last is set.
+// target puts in front of the rest of the path. A directory the last name
+// reaches is left to CheckCustody, which judges where the walk ends once.
 func (w *walk) step(name string, last bool) ([]string, error) {
-	w.rootJudged = false
 	if name == ".." {
 		w.at = filepath.Dir(w.at)
-		if !last {
-			w.shared = sharedSticky(w.at, w.euid, w.trust)
-		}
 		return nil, nil
 	}
 	next := filepath.Join(w.at, name) // one name, no "..": nothing to clean
@@ -124,16 +110,15 @@ func (w *walk) step(name string, last bool) ([]string, error) {
 		return nil, &CustodyError{Kind: CustodyExamine, Depth: depthOf(next), ID: -1, subject: subjectComponent, cause: ReduceOSError(err)}
 	}
 	if fi.Mode()&os.ModeSymlink == 0 {
-		if cerr := checkComponent(next, w.euid, last, w.trust); cerr != nil {
-			return nil, cerr
-		}
-		w.at, w.rootJudged = next, last
 		if !last {
-			w.shared = sharedSticky(w.at, w.euid, w.trust)
+			if cerr := checkComponent(next, w.euid, false, w.trust); cerr != nil {
+				return nil, cerr
+			}
 		}
+		w.at = next
 		return nil, nil
 	}
-	if lerr := checkLink(next, fi, w.euid, w.shared, w.trust); lerr != nil {
+	if lerr := checkLink(next, fi, w.euid, sharedSticky(w.at, w.euid, w.trust), w.trust); lerr != nil {
 		return nil, lerr
 	}
 	w.hops++
@@ -146,7 +131,6 @@ func (w *walk) step(name string, last bool) ([]string, error) {
 	}
 	if filepath.IsAbs(target) {
 		w.at = "/"
-		w.shared = sharedSticky(w.at, w.euid, w.trust)
 	}
 	return components(target), nil
 }
