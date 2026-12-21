@@ -39,7 +39,9 @@ func tsProject(t *testing.T, r *testRegistry, files map[string]string) string {
 	if err := r.generate(t.Context(), dir); err != nil {
 		t.Fatalf("generate: %v", err)
 	}
-	files["tsconfig.json"] = tsconfig
+	if _, own := files["tsconfig.json"]; !own {
+		files["tsconfig.json"] = tsconfig
+	}
 	files["package.json"] = projectPackage(t, files)
 	for name, body := range files {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {

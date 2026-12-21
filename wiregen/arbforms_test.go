@@ -1,6 +1,7 @@
 package wiregen_test
 
 import (
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -11,7 +12,6 @@ import (
 	"github.com/cplieger/go/wiregen/v3/testdata/unions"
 )
 
-// arbformsUnions declares arbforms' unions.
 func arbformsUnions() []wiregen.Union {
 	return []wiregen.Union{
 		{
@@ -33,6 +33,15 @@ func arbformsUnions() []wiregen.Union {
 			Type: wiregen.TypeRef[arbforms.Order](), Tag: "kind", Payload: "payload",
 			Cases:        map[string][]string{"none": nil, "order": nil},
 			PayloadTypes: map[string]wiregen.Type{"none": {}, "order": wiregen.TypeRef[arbforms.Item]()},
+		},
+		{
+			Type: wiregen.TypeRef[arbforms.Parcel](), Tag: "kind",
+			Cases: map[string][]string{"box": {"contents"}, "count": {"contents"}, "flag": {"contents"}},
+		},
+		{
+			Type: wiregen.TypeRef[arbforms.Chainlet](), Tag: "kind",
+			Cases:    map[string][]string{"branch": {"next"}, "leaf": {"prev"}},
+			Required: map[string][]string{"branch": {"next"}},
 		},
 	}
 }
@@ -60,8 +69,8 @@ func TestGenerateArbitraries_RequestFormsAreDrawn(t *testing.T) {
 	for _, want := range []string{
 		`item: tie("Item"),`,
 		`labels: fc.option(fc.dictionary(`,
-		`tags: fc.option(fc.array(fc.string(), `,
-		`shared: tie("SharedInput"),`,
+		`tags: fc.option(fc.array(fc.string({ unit: "binary" }), `,
+		`shared: tie("Shared.request"),`,
 		`at: fc.date({ min: new globalThis.Date("0000-01-01T00:00:00.000Z"), max: new globalThis.Date("9999-12-31T23:59:59.999Z"), noInvalidDate: true }).map((d) => d.toISOString()),`,
 		`{ requiredKeys: ["labels", "files", "shared", "limit", "at"] }`,
 	} {
@@ -69,30 +78,30 @@ func TestGenerateArbitraries_RequestFormsAreDrawn(t *testing.T) {
 			t.Errorf("Create's arbitrary lacks %q:\n%s", want, create)
 		}
 	}
-	if shared := letrecEntry(t, out, "SharedInput"); !strings.Contains(shared, "{ requiredKeys: [] }") || strings.Contains(shared, "nil: null") {
-		t.Errorf("SharedInput's arbitrary does not leave hint out, never null:\n%s", shared)
+	if shared := letrecEntry(t, out, `"Shared.request"`); !strings.Contains(shared, "{ requiredKeys: [] }") || strings.Contains(shared, "nil: null") {
+		t.Errorf("Shared's request entry does not leave hint out, never null:\n%s", shared)
 	}
-	if shared := letrecEntry(t, out, "Shared"); !strings.Contains(shared, `hint: fc.option(fc.string(), { nil: null }),`) || !strings.Contains(shared, `{ requiredKeys: ["hint"] }`) {
+	if shared := letrecEntry(t, out, "Shared"); !strings.Contains(shared, `hint: fc.option(fc.string({ unit: "binary" }), { nil: null }),`) || !strings.Contains(shared, `{ requiredKeys: ["hint"] }`) {
 		t.Errorf("Shared's arbitrary does not draw its answer form:\n%s", shared)
 	}
-	if node := letrecEntry(t, out, "NodeInput"); !strings.Contains(node, `next: tie("NodeInput"),`) || strings.Contains(node, "nil: null") {
-		t.Errorf("NodeInput's arbitrary does not tie its own form, never null:\n%s", node)
+	if node := letrecEntry(t, out, `"Node.request"`); !strings.Contains(node, `next: tie("Node.request"),`) || strings.Contains(node, "nil: null") {
+		t.Errorf("Node's request entry does not tie itself, never null:\n%s", node)
 	}
-	if chain := letrecEntry(t, out, "Chain"); !strings.Contains(chain, `head: tie("NodeInput"),`) {
-		t.Errorf("Chain's arbitrary does not tie NodeInput:\n%s", chain)
+	if chain := letrecEntry(t, out, "Chain"); !strings.Contains(chain, `head: tie("Node.request"),`) {
+		t.Errorf("Chain's arbitrary does not tie Node's request entry:\n%s", chain)
 	}
-	if event := letrecEntry(t, out, "EventInput"); !strings.Contains(event, `shared: tie("SharedInput"),`) {
-		t.Errorf("EventInput's hint case does not tie SharedInput:\n%s", event)
+	if event := letrecEntry(t, out, `"Event.request"`); !strings.Contains(event, `shared: tie("Shared.request"),`) {
+		t.Errorf("Event's request entry's hint case does not tie Shared's:\n%s", event)
 	}
 	if event := letrecEntry(t, out, "Event"); !strings.Contains(event, `shared: tie("Shared"),`) {
 		t.Errorf("Event's hint case does not tie Shared:\n%s", event)
 	}
-	for _, input := range []string{"EventInput", "NodeInput", "SharedInput"} {
-		if !strings.Contains(out, "  "+input+": "+input+";\n") {
-			t.Errorf("the letrec model has no %s entry", input)
+	for _, name := range []string{"Event", "Node", "Shared"} {
+		if !strings.Contains(out, "  \""+name+".request\": "+name+"Input;\n") {
+			t.Errorf("the letrec model has no request entry of %s typed %sInput", name, name)
 		}
-		if strings.Contains(out, "export const arb"+input) {
-			t.Errorf("arb%s is exported", input)
+		if strings.Contains(out, "export const arb"+name+"Input") {
+			t.Errorf("arb%sInput is exported", name)
 		}
 	}
 	keys := arbitraryTableKeys(t, out)
@@ -129,9 +138,6 @@ func TestGenerateArbitraries_CappedCountHoldsItsLeastItems(t *testing.T) {
 	}
 }
 
-// A type every value of which holds a counted list of itself has no finite
-// value, so Generate refuses it, naming it, and its request form when only
-// that form has none.
 // A request's case sends its typed payload as its case struct's member
 // reads it: Order's order case holds it by value, so the request type, the
 // OpenAPI case and the draw require it with no Required entry, and Knot,
@@ -151,13 +157,6 @@ func TestGenerate_RequestCaseTakesItsPayloadAsItsStructReads(t *testing.T) {
 	if got := prop(t, component(t, doc, "Order.order"), "payload"); got != `{"$ref":"#/components/schemas/ItemInput"}` {
 		t.Errorf("Order.order's payload = %s, want Item's request $ref with no null", got)
 	}
-	r = newEndpointRegistry(t, httpwire.Endpoint{Name: "knots.send", Method: "POST", Path: "/api/knots/send", Request: typ[arbforms.Knot](), Response: typ[arbforms.Item]()})
-	r.Unions = []wiregen.Union{{
-		Type: wiregen.TypeRef[arbforms.Knot](), Tag: "kind", Payload: "payload",
-		Cases:        map[string][]string{"knot": nil},
-		PayloadTypes: map[string]wiregen.Type{"knot": wiregen.TypeRef[arbforms.Knot]()},
-	}}
-	requireGenerateError(t, r, "union github.com/cplieger/go/wiregen/v3/testdata/arbforms.Knot in its request form: every case requires a field no finite value fills (Knot.payload holds Knot)")
 }
 
 // A type whose request draws differ where its declaration does not gets a
@@ -166,17 +165,17 @@ func TestGenerate_RequestCaseTakesItsPayloadAsItsStructReads(t *testing.T) {
 func TestGenerateArbitraries_RequestDrawsApartFromOneDeclaration(t *testing.T) {
 	r := arbformsReg(t)
 	out := mustGen(t, r.arbitrariesFile)
-	if !strings.Contains(out, "  NoteInput: Note;\n") {
-		t.Errorf("the model has no NoteInput entry typed Note:\n%s", out)
+	if !strings.Contains(out, "  \"Note.request\": Note;\n") {
+		t.Errorf("the model has no request entry of Note typed Note:\n%s", out)
 	}
 	if note := letrecEntry(t, out, "Note"); !strings.Contains(note, "extra: fc.jsonValue(),") {
 		t.Errorf("Note's answer entry does not draw any JSON value:\n%s", note)
 	}
-	if note := letrecEntry(t, out, "NoteInput"); !strings.Contains(note, "extra: fc.jsonValue().filter((v) => v !== null),") {
-		t.Errorf("NoteInput's entry draws a null extra:\n%s", note)
+	if note := letrecEntry(t, out, `"Note.request"`); !strings.Contains(note, "extra: fc.jsonValue().filter((v) => v !== null),") {
+		t.Errorf("Note's request entry draws a null extra:\n%s", note)
 	}
-	if batch := letrecEntry(t, out, "NoteBatch"); !strings.Contains(batch, `tie("NoteInput")`) {
-		t.Errorf("NoteBatch does not tie NoteInput:\n%s", batch)
+	if batch := letrecEntry(t, out, "NoteBatch"); !strings.Contains(batch, `tie("Note.request")`) {
+		t.Errorf("NoteBatch does not tie Note's request entry:\n%s", batch)
 	}
 	if types := mustGen(t, r.typesFile); strings.Contains(types, "NoteInput") {
 		t.Errorf("the types declare NoteInput, though both forms of Note read alike:\n%s", types)
@@ -191,7 +190,7 @@ func TestGenerateArbitraries_ScalarsDrawTheirGoType(t *testing.T) {
 	for _, want := range []string{
 		`temp: fc.float({ noNaN: true, noDefaultInfinity: true }),`,
 		`exact: fc.double({ noNaN: true, noDefaultInfinity: true }).map((v) => globalThis.JSON.stringify(v)),`,
-		`label: fc.string().map((v) => globalThis.JSON.stringify(v)),`,
+		`label: fc.string({ unit: "binary" }).map((v) => globalThis.JSON.stringify(v)),`,
 		`mode: arbMode.map((v) => globalThis.JSON.stringify(v)),`,
 		`count: fc.bigInt({ min: globalThis.BigInt("-9223372036854775808"), max: globalThis.BigInt("9223372036854775807") }).map(globalThis.String),`,
 	} {
@@ -202,36 +201,20 @@ func TestGenerateArbitraries_ScalarsDrawTheirGoType(t *testing.T) {
 }
 
 // A text map key draws its domain, an enum's members or a string within
-// its Bytes, and a set's draw stays within its members; a set whose Count
-// exceeds its members is refused.
+// its Bytes, and a set's draw holds no more items than its members.
 func TestGenerateArbitraries_KeysAndSetsDrawTheirDomain(t *testing.T) {
 	tally := letrecEntry(t, mustGen(t, arbformsReg(t).arbitrariesFile), "Tally")
 	for _, want := range []string{
 		`votes: fc.option(fc.dictionary(arbMode, `,
-		`notes: fc.option(fc.dictionary(fc.string({ minLength: 1, maxLength: 16 }).filter((s) => { const n = new globalThis.TextEncoder().encode(s).length; return n >= 1 && n <= 16; }), `,
+		`notes: fc.option(fc.dictionary(fc.string({ unit: "binary", minLength: 1, maxLength: 16 }).filter((s) => { const n = new globalThis.TextEncoder().encode(s).length; return n >= 1 && n <= 16; }), `,
 		`flags: fc.uniqueArray(fc.boolean(), { minLength: 1, maxLength: 2, size: "small", depthIdentifier: "wiregen" }),`,
 	} {
 		if !strings.Contains(tally, want) {
 			t.Errorf("Tally's arbitrary lacks %q:\n%s", want, tally)
 		}
 	}
-	r := newTestRegistry()
-	r.Types = []wiregen.Type{wiregen.TypeRef[arbforms.Triple]()}
-	requireGenerateError(t, r, "testdata/arbforms.Bools3 declares Count of at least 3 items over a set whose members take 2 values, so no value fills it")
-}
-
-// A union case holds present a field promoted through the embedded pointer
-// a field it requires holds non-nil: Crate's packed case writes its items.
-func TestGenerate_RequiredFieldHoldsItsEmbedsFieldsPresent(t *testing.T) {
-	r := newTestRegistry()
-	r.Types = []wiregen.Type{wiregen.TypeRef[arbforms.Crate]()}
-	r.Unions = []wiregen.Union{{
-		Type: wiregen.TypeRef[arbforms.Crate](), Tag: "kind",
-		Cases:    map[string][]string{"packed": {"label", "items"}},
-		Required: map[string][]string{"packed": {"label"}},
-	}}
-	if types, want := mustGen(t, r.typesFile), "      label: string;\n      items: string[];\n"; !strings.Contains(types, want) {
-		t.Errorf("Crate's packed case does not send its items: want %q in\n%s", want, types)
+	if want := `ones: fc.option(fc.uniqueArray(fc.integer({ min: 5, max: 5 }), { minLength: 0, maxLength: 1, size: "small", depthIdentifier: "wiregen" }), { nil: null }),`; !strings.Contains(tally, want) {
+		t.Errorf("Tally's arbitrary lacks %q:\n%s", want, tally)
 	}
 }
 
@@ -251,13 +234,152 @@ func TestGenerateArbitraries_RawMemberDrawsItsCaseType(t *testing.T) {
 	}
 }
 
-func TestGenerate_RefusesATypeWithNoFiniteValue(t *testing.T) {
+// Generate refuses a declared form no value fills, arbitraries on or off,
+// wherever it is reached, naming one chain of required fields that never
+// ends: Loop's request form alone, since its answer form ends.
+func TestGenerate_RefusesADeclarationNoValueFills(t *testing.T) {
+	types := func(ts ...wiregen.Type) func(*testing.T) *testRegistry {
+		return func(*testing.T) *testRegistry {
+			r := newTestRegistry()
+			r.Types = ts
+			return r
+		}
+	}
+	rows := func(req, resp reflect.Type, u ...wiregen.Union) func(*testing.T) *testRegistry {
+		return func(t *testing.T) *testRegistry {
+			r := newEndpointRegistry(t, httpwire.Endpoint{Name: "rows.send", Method: "POST", Path: "/api/rows/send", Request: req, Response: resp})
+			r.Unions = u
+			return r
+		}
+	}
+	const pkg = "github.com/cplieger/go/wiregen/v3/testdata/arbforms."
+	for _, tc := range []struct {
+		name string
+		reg  func(*testing.T) *testRegistry
+		want string
+	}{
+		{"a counted list of itself", types(wiregen.TypeRef[arbforms.Dir]()), "testdata/arbforms.Dir: a field it requires holds no finite value (Dir.subs[] holds Dir)"},
+		{"behind an empty map", types(wiregen.TypeRef[arbforms.Atlas]()), "testdata/arbforms.Dir: a field it requires holds no finite value (Dir.subs[] holds Dir)"},
+		{"a request form alone", rows(typ[arbforms.Loop](), typ[arbforms.Loop]()), "testdata/arbforms.Loop in its request form: a field it requires holds no finite value (Loop.next holds Loop)"},
+		{"a payload of itself", rows(typ[arbforms.Knot](), typ[arbforms.Knot](), wiregen.Union{
+			Type: wiregen.TypeRef[arbforms.Knot](), Tag: "kind", Payload: "payload",
+			Cases:        map[string][]string{"knot": nil},
+			PayloadTypes: map[string]wiregen.Type{"knot": wiregen.TypeRef[arbforms.Knot]()},
+		}), "union " + pkg + "Knot in its request form: every case requires a field no finite value fills (Knot.payload holds Knot)"},
+		{"a raw member its case types as the union", rows(typ[arbforms.Spiral](), typ[arbforms.Spiral](), wiregen.Union{
+			Type: wiregen.TypeRef[arbforms.Spiral](), Tag: "kind", Cases: map[string][]string{"turn": {"next"}},
+		}), "union " + pkg + "Spiral in its request form: every case requires a field no finite value fills (Spiral.next holds Spiral)"},
+		{"more bools than exist", types(wiregen.TypeRef[arbforms.Triple]()), "testdata/arbforms.Bools3 declares Count of at least 3 items over a set whose members take 2 values, so no value fills it"},
+		{"an optional set no value fills", types(wiregen.TypeRef[arbforms.MaybeTriple]()), "testdata/arbforms.Bools3 declares Count of at least 3 items over a set whose members take 2 values, so no value fills it"},
+		{"more one-byte texts than exist", types(wiregen.TypeRef[arbforms.Alphabet]()), "testdata/arbforms.Letters declares Count of at least 129 items over a set whose members take 128 values, so no value fills it"},
+		{"more integers than a range holds", types(wiregen.TypeRef[arbforms.Spread]()), "testdata/arbforms.Spans declares Count of at least 1048578 items over a set whose members take 1048577 values, so no value fills it"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := tc.reg(t)
+			r.opts = append(r.opts, wiregen.WithArbitraries(false))
+			err := r.generate(t.Context(), t.TempDir())
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("Generate() error = %v, want %q", err, tc.want)
+			}
+			if tc.name == "a request form alone" && strings.Count(err.Error(), "arbforms.Loop") != 1 {
+				t.Errorf("Generate() error = %v, want Loop's request form refused alone", err)
+			}
+		})
+	}
+}
+
+// A raw member a case types as a registered struct draws, in a request,
+// that struct's request form, a model entry of its own where no request
+// publishes the struct: Box's label is never null there.
+func TestGenerateArbitraries_CaseMemberDrawsItsRequestForm(t *testing.T) {
+	r := arbformsReg(t)
+	out := mustGen(t, r.arbitrariesFile)
+	if !strings.Contains(out, "  \"Box.request\": unknown;\n") {
+		t.Errorf("the model has no request entry of Box typed unknown:\n%s", out)
+	}
+	if box := letrecEntry(t, out, `"Box.request"`); !strings.Contains(box, "{ requiredKeys: [] }") || strings.Contains(box, "nil: null") {
+		t.Errorf("Box's request entry may draw a null label:\n%s", box)
+	}
+	parcel := letrecEntry(t, out, "Parcel")
+	for _, want := range []string{
+		`contents: tie("Box.request"),`,
+		`contents: fc.bigInt({ min: globalThis.BigInt("-2147483648"), max: globalThis.BigInt("2147483647") }).map(globalThis.String),`,
+		`contents: fc.option(fc.boolean(), { nil: null }),`,
+	} {
+		if !strings.Contains(parcel, want) {
+			t.Errorf("Parcel's arbitrary lacks %q:\n%s", want, parcel)
+		}
+	}
+	if types := mustGen(t, r.typesFile); strings.Contains(types, "BoxInput") || !strings.Contains(types, "contents: unknown;") {
+		t.Errorf("Parcel's contents are no longer published as raw JSON:\n%s", types)
+	}
+}
+
+// A union both directions carry whose case types its raw member as the
+// union ends, in each form, at the case that form ends first: an answer's
+// branch at its raw next, a request's at its leaf.
+func TestGenerateArbitraries_EachFormEndsAtItsOwnCase(t *testing.T) {
+	out := mustGen(t, arbformsReg(t).arbitrariesFile)
+	for entry, first := range map[string]string{"Chainlet": "branch", `"Chainlet.request"`: "leaf"} {
+		arb := letrecEntry(t, out, entry)
+		_, capped, _ := strings.Cut(arb, "maxDepth: 5")
+		if i := strings.Index(capped, `kind: fc.constant("`); i < 0 || !strings.HasPrefix(capped[i:], `kind: fc.constant("`+first+`"`) {
+			t.Errorf("%s's capped draw does not start at its %s case:\n%s", entry, first, arb)
+		}
+	}
+	if branch := letrecEntry(t, out, `"Chainlet.request"`); !strings.Contains(branch, `next: tie("Chainlet.request"),`) {
+		t.Errorf("Chainlet's request branch does not tie its own request entry:\n%s", branch)
+	}
+}
+
+// A request entry's key is no identifier, so a registered BoxInput keeps
+// its own entry beside Box's request entry.
+func TestGenerateArbitraries_RequestEntryTakesNoRegisteredName(t *testing.T) {
+	r := arbformsReg(t)
+	r.Types = append(r.Types, wiregen.TypeRef[arbforms.BoxInput]())
+	out := mustGen(t, r.arbitrariesFile)
+	for _, want := range []string{"  \"Box.request\": unknown;\n", "  BoxInput: BoxInput;\n"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the model lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+// With arbitraries on, Generate refuses a raw member a request draws whose
+// case member wiregen cannot plan, naming the case, the member and why; with
+// them off, it refuses nothing.
+func TestGenerate_RefusesAnUndrawableCaseMember(t *testing.T) {
+	reg := func(arbs bool) *testRegistry {
+		r := newEndpointRegistry(t, httpwire.Endpoint{Name: "wraps.send", Method: "POST", Path: "/api/wraps/send", Request: typ[arbforms.Wrapped](), Response: typ[arbforms.Wrapped]()})
+		r.Unions = []wiregen.Union{{Type: wiregen.TypeRef[arbforms.Wrapped](), Tag: "kind", Cases: map[string][]string{"anon": {"v"}, "loose": {"v"}}}}
+		r.opts = append(r.opts, wiregen.WithArbitraries(arbs))
+		return r
+	}
+	err := reg(true).generate(t.Context(), t.TempDir())
+	for _, want := range []string{
+		`union github.com/cplieger/go/wiregen/v3/testdata/arbforms.Wrapped: case "anon" member "v" has no request draw: its case struct struct {`,
+		`is anonymous, which wiregen cannot read; declare a named case struct`,
+		`case "loose" member "v" has no request draw: github.com/cplieger/go/wiregen/v3/testdata/arbforms.Unlisted is no type the registry lists or reaches; list it in Types`,
+	} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("Generate() error = %v, want %q", err, want)
+		}
+	}
+	if err := reg(false).generate(t.Context(), t.TempDir()); err != nil {
+		t.Errorf("Generate() without arbitraries = %v, want nil", err)
+	}
+}
+
+// A case payload behind two pointers is the payload type, which a request
+// may leave out.
+func TestGenerate_DeepPayloadIsItsType(t *testing.T) {
 	r := newTestRegistry()
-	r.Types = []wiregen.Type{wiregen.TypeRef[arbforms.Dir]()}
-	requireGenerateError(t, r, "testdata/arbforms.Dir: a field it requires holds no finite value (Dir.subs[] holds Dir)")
-	r = newEndpointRegistry(t, httpwire.Endpoint{Name: "loops.send", Method: "POST", Path: "/api/loops/send", Request: typ[arbforms.Loop](), Response: typ[arbforms.Loop]()})
-	err := r.generate(t.Context(), t.TempDir())
-	if err == nil || !strings.Contains(err.Error(), "testdata/arbforms.Loop in its request form: a field it requires holds no finite value (Loop.next holds Loop)") || strings.Count(err.Error(), "arbforms.Loop") != 1 {
-		t.Errorf("Generate() error = %v, want Loop's request form refused alone", err)
+	r.Types = []wiregen.Type{wiregen.TypeRef[arbforms.Deep]()}
+	r.Unions = []wiregen.Union{{
+		Type: wiregen.TypeRef[arbforms.Deep](), Tag: "kind", Payload: "payload",
+		Cases: map[string][]string{"item": nil}, PayloadTypes: map[string]wiregen.Type{"item": wiregen.TypeRef[arbforms.Item]()},
+	}}
+	if types := mustGen(t, r.typesFile); !strings.Contains(types, "payload?: Item;") {
+		t.Errorf("Deep's item case does not carry its Item payload:\n%s", types)
 	}
 }

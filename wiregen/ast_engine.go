@@ -10,6 +10,7 @@ import (
 	"go/token"
 	"go/types"
 	"math"
+	"math/big"
 	"os"
 	"reflect"
 	"regexp"
@@ -63,7 +64,7 @@ type fieldInfo struct {
 	KeyPattern string
 	// KeyText is a key named by its string or text, planned as a string
 	// value: a registered enum's, or one within the key type's Bytes; nil
-	// for any other key. The draws read it; a decoder checks no key text.
+	// for any other key.
 	KeyText *fieldInfo
 	// IntRange is an integer value's Go kind range, a uint64's top held at
 	// the int64 one; checkedBounds narrows it by a declared Range.
@@ -97,10 +98,8 @@ type fieldInfo struct {
 	// (omitzero, or omitempty on a kind it can find empty).
 	Omittable bool
 	// ViaEmbedPtr: promoted through an embedded pointer, whose fields
-	// encoding/json skips when it is nil; EmbedPtrs names each such pointer
-	// by its index path, which the fields it promotes share.
+	// encoding/json skips when it is nil.
 	ViaEmbedPtr bool
-	EmbedPtrs   []string
 	// RawNull: raw JSON typed as another shape (a union payload), whose bytes
 	// can be JSON null, which no omit option drops.
 	RawNull bool
@@ -110,12 +109,9 @@ type fieldInfo struct {
 	// Null: an httpwire.Null of the value, whose null is a value in both
 	// directions; presence.go derives its rules.
 	Null bool
-	// Float32: a binary32 float, which httpwire's binder refuses past
-	// float32's range.
-	Float32 bool
-	// Draw is a raw member's plan as a request's union case types it, which
-	// its draws follow; nil: any JSON value.
-	Draw *fieldInfo
+	// Float is a float's width in bits, which httpwire's binder parses it
+	// at; 0 for a json.Number, whose text it holds to the number grammar.
+	Float int
 }
 
 // wireKind is the one wire form encoding/json gives a value.
@@ -156,8 +152,12 @@ type astEngine struct {
 	keys  []types.Type
 	gen   *generator
 	forms *inputs // requestForms' answer, once types are planned
-	// ends maps each union form's TS name to its end case (rankEnds).
+	draws *draws  // the arbitrary model (planDraws)
+	// ends maps each union form's model entry to its end case (rankEnds).
 	ends map[string]int
+	// drawing is set while a union case's member is planned for its draws
+	// alone (planCaseMember): a type that would join the registry is refused.
+	drawing bool
 	// sizes is the target's, from the loaded packages: int, uint and
 	// uintptr are 32 or 64 bits by GOARCH.
 	sizes types.Sizes
@@ -177,7 +177,7 @@ func (e *astEngine) requestForms() *inputs {
 }
 
 func newASTEngine(ctx context.Context, g *generator) (*astEngine, error) {
-	e := &astEngine{gen: g, byType: make(map[Type]*typeInfo), expanding: make(map[string]bool)}
+	e := &astEngine{gen: g, byType: make(map[Type]*typeInfo), expanding: make(map[string]bool), draws: &draws{}}
 
 	pkgPaths := g.rootPackages()
 	if len(pkgPaths) == 0 {
@@ -218,7 +218,7 @@ func newASTEngine(ctx context.Context, g *generator) (*astEngine, error) {
 	// installed ones.
 	unionsErr := e.resolveUnions()
 	used := e.usedDirections()
-	errs := []error{unionsErr, e.checkUnionQuoting(used), e.rankEnds(), e.checkURLArguments()}
+	errs := []error{unionsErr, e.checkUnionQuoting(used), e.planDraws(), e.rankEnds(), e.checkURLArguments()}
 	e.typeRules(used)
 	e.refuseUndecodable()
 	if len(e.refusals) > 0 {
@@ -1030,11 +1030,6 @@ func (e *astEngine) resolveMember(st *types.Struct, m jsonshape.Member, pkg *pac
 	f := st.Field(leaf)
 	fi := e.resolveNamedField(f, m, st.Tag(leaf), pkg, allPkgs)
 	fi.ViaEmbedPtr = m.ViaPointer
-	for i, em := range embeds {
-		if _, viaPtr := types.Unalias(em.f.Type()).(*types.Pointer); viaPtr {
-			fi.EmbedPtrs = append(fi.EmbedPtrs, fmt.Sprint(m.Path[:i+1]))
-		}
-	}
 	for _, em := range slices.Backward(embeds) {
 		_, viaPtr := types.Unalias(em.f.Type()).(*types.Pointer)
 		_, tagged := reflect.StructTag(em.tag).Lookup("wiregen")
@@ -1292,7 +1287,10 @@ func (e *astEngine) resolveBasic(ut *types.Basic, fi *fieldInfo) {
 	case kindInt, kindUint:
 		fi.IntRange = e.integerRange(ut.Kind())
 	case kindNumber:
-		fi.Float32 = ut.Kind() == types.Float32
+		fi.Float = 64
+		if ut.Kind() == types.Float32 {
+			fi.Float = 32
+		}
 	case kindString, kindBool, kindQuoted, kindBytes, kindTime, kindRaw, kindEnum, kindStruct, kindSlice, kindMap:
 		// basicKind's answer needs nothing more.
 	}
@@ -1503,6 +1501,9 @@ func structOrMap(t *types.Named) bool {
 // Types listed it, so resolvePending resolves it; it returns why it cannot:
 // no TS name spells it, or TypeScript reserves its name.
 func (e *astEngine) registerReached(ut *types.Named) string {
+	if e.drawing {
+		return types.TypeString(ut, nil) + " is no type the registry lists or reaches; list it in Types"
+	}
 	g := e.gen
 	sp, ok := spellingOf(ut)
 	if !ok {
@@ -1579,8 +1580,9 @@ func (e *astEngine) applyBounds(t *types.Named, fullName string, fi *fieldInfo) 
 }
 
 // setMembers is the number of distinct values set member elem can take, 0
-// for more than any Count reads: a bool's two, a registered enum's members,
-// an integer's checked range; a pointer's null is no member.
+// when no int holds it: a bool's two, a registered enum's members, an
+// integer's checked range, the texts a string's Bytes bounds; a pointer's
+// null is no member.
 func (e *astEngine) setMembers(elem *fieldInfo) int {
 	if elem == nil || elem.Ptrs > 0 || elem.Null {
 		return 0
@@ -1592,11 +1594,45 @@ func (e *astEngine) setMembers(elem *fieldInfo) int {
 		return len(e.gen.enums[elem.Ref].values)
 	case kindInt, kindUint:
 		c := elem.checkedBounds()
-		if n := uint64(c.max) - uint64(c.min); n < 1<<20 {
+		if n := uint64(c.max) - uint64(c.min); n < math.MaxInt {
 			return int(n) + 1
+		}
+	case kindString:
+		if b := elem.Bounds; b != nil && b.maxBytes > 0 && b.pattern == "" {
+			return utf8Texts(b.minBytes, b.maxBytes)
 		}
 	}
 	return 0
+}
+
+// utf8Texts is the number of UTF-8 texts of lo to hi bytes, 0 when no int
+// holds it. A text of n bytes ends in a sequence of 1 to 4 bytes, which
+// encodes 128, 1920, 61440 or 1048576 code points.
+func utf8Texts(lo, hi int) int {
+	limit := big.NewInt(math.MaxInt)
+	texts := []*big.Int{big.NewInt(1)}
+	total := new(big.Int)
+	for n := 0; n <= hi; n++ {
+		if n > 0 {
+			c := new(big.Int)
+			for k, points := range [...]int64{128, 1920, 61440, 1048576} {
+				if n > k {
+					c.Add(c, new(big.Int).Mul(big.NewInt(points), texts[n-1-k]))
+				}
+			}
+			texts = append(texts, c)
+		}
+		if texts[n].Cmp(limit) > 0 {
+			return 0
+		}
+		if n >= lo {
+			total.Add(total, texts[n])
+		}
+	}
+	if total.Cmp(limit) > 0 {
+		return 0
+	}
+	return int(total.Int64())
 }
 
 // needDecoder records an InRefusal when encoding/json may read t, whose

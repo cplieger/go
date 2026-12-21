@@ -12,6 +12,7 @@ import (
 
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/httpwire/jsonshape"
+	"golang.org/x/tools/go/packages"
 )
 
 // Union declares Type, a registered struct, a union tagged by its Tag field,
@@ -55,21 +56,23 @@ type unionInfo struct {
 	cases   []unionCase
 }
 
-// unionCase is one tag value and the non-tag fields it allows, in field
-// order. payload is the payload field as this case types it in an answer,
-// which writes the union's raw slot, and payloadIn as a request's case reads
-// it, by the case struct's member; both nil when the case carries none.
-// required holds the case's copies of the other fields Required lists for
-// it, and of those they hold present (holdPresent).
+// unionCase is one tag value, its case struct ct as Cases() names it, and
+// the non-tag fields it allows, in field order. payload is the payload field
+// as this case types it in an answer, which writes the union's raw slot, and
+// payloadIn as a request's case reads it, by the case struct's member; both
+// nil when the case carries none. required holds the case's copies of the
+// other fields Required lists for it. drawIn holds the plans of the case's
+// members a request draws in place of raw members, and undrawn why the
+// others could not be planned.
 type unionCase struct {
+	ct        reflect.Type
 	payload   *fieldInfo
 	payloadIn *fieldInfo
 	required  map[string]*fieldInfo
-	// rawIn holds a request's copies of the raw members the case types
-	// (planCaseRaws).
-	rawIn  map[string]*fieldInfo
-	value  string
-	fields []string
+	drawIn    map[string]*fieldInfo
+	undrawn   map[string]string
+	value     string
+	fields    []string
 }
 
 // resolveUnions attaches each registered Union to its type, recording it in
@@ -88,13 +91,17 @@ func (e *astEngine) resolveUnions() error {
 			continue
 		}
 		ui, err := e.resolveUnion(u, ti)
+		var cases map[string]reflect.Type
 		if err == nil {
-			err = checkCases(u)
+			cases, err = checkCases(u)
 		}
 		if err == nil {
 			err = e.payloadSet(u)
 		}
 		if err == nil {
+			for i := range ui.cases {
+				ui.cases[i].ct = cases[ui.cases[i].value]
+			}
 			ui.planRequestPayloads(u)
 			e.planCaseRaws(u, ui, ti)
 		}
@@ -189,33 +196,7 @@ func (e *astEngine) resolveUnion(u *Union, ti *typeInfo) (*unionInfo, error) {
 		return nil, err
 	}
 	ui.require(u, ti)
-	ui.holdPresent(ti)
 	return ui, nil
-}
-
-// holdPresent gives each case a copy, present in an answer, of every field
-// promoted through embedded pointers a field the case requires holds
-// non-nil: encoding/json writes such a field whenever its embeds are.
-func (ui *unionInfo) holdPresent(ti *typeInfo) {
-	for i := range ui.cases {
-		uc := &ui.cases[i]
-		held := map[string]bool{}
-		for _, f := range uc.required {
-			for _, p := range f.EmbedPtrs {
-				held[p] = true
-			}
-		}
-		for _, name := range uc.fields {
-			f := ti.field(name)
-			if len(held) == 0 || name == ui.payload || uc.required[name] != nil || !f.ViaEmbedPtr ||
-				slices.ContainsFunc(f.EmbedPtrs, func(p string) bool { return !held[p] }) {
-				continue
-			}
-			c := *f
-			c.ViaEmbedPtr = false
-			uc.required[name] = &c
-		}
-	}
 }
 
 // checkRequired checks u.Required against ui's cases before any is applied,
@@ -306,7 +287,7 @@ func (e *astEngine) rankEnds() error {
 	for _, u := range e.unions {
 		ranked[u.Type.named()] = true
 	}
-	model := e.allForms()
+	model := e.draws.model
 	ended := e.rankRounds(model, ranked)
 	byEntry := map[string]form{}
 	for _, m := range model {
@@ -352,7 +333,7 @@ func unendedPath(m form, model map[string]form, ended map[string]bool, ranked ma
 func (m form) unendedField(ended map[string]bool, ranked bool) *fieldInfo {
 	fields := make([]*fieldInfo, 0, len(m.ti.Fields))
 	if u := m.ti.Union; ranked && len(u.cases) > 0 {
-		fields = m.ti.caseFields(&u.cases[0], m.in != nil)
+		fields = caseDraws(m.ti, &u.cases[0], m.in)
 	} else {
 		for i := range m.ti.Fields {
 			fields = append(fields, &m.ti.Fields[i])
@@ -391,8 +372,6 @@ func (e *astEngine) rankRounds(model []form, ranked map[Type]bool) map[string]bo
 	}
 }
 
-// unended is the refusal of form m, which has no finite value, naming
-// path (unendedPath).
 func unended(m form, ranked bool, path string) error {
 	form := ""
 	if m.in != nil {
@@ -418,7 +397,7 @@ func (m form) endsWith(ended map[string]bool, ranked bool) (end int, ok bool) {
 		return 0, true
 	}
 	for i := range ti.Union.cases {
-		if allEnded(ti.caseFields(&ti.Union.cases[i], m.in != nil), m.in, ended) {
+		if allEnded(caseDraws(ti, &ti.Union.cases[i], m.in), m.in, ended) {
 			return i, true
 		}
 	}
@@ -510,73 +489,111 @@ func payloadField(u *Union, ti *typeInfo, values []string) (*fieldInfo, error) {
 // form: the answer form's shape with the case struct's pointers and omit
 // options, as httpwire's binder reads the member (checkCases held the type).
 func (ui *unionInfo) planRequestPayloads(u *Union) {
-	_, cases, _ := httpwire.UnionCases(u.Type.rt)
 	for i := range ui.cases {
 		uc := &ui.cases[i]
 		if uc.payload == nil {
 			continue
 		}
-		ct := cases[uc.value]
-		m := jsonshape.Members(ct)[u.Payload]
-		depth, _, _ := pointerDepth(memberType(ct, m))
+		m := jsonshape.Members(uc.ct)[u.Payload]
+		depth, _, _ := pointerDepth(memberType(uc.ct, m))
 		f := *uc.payload
 		f.Ptrs, f.Omittable, f.ViaEmbedPtr, f.RawNull = depth, m.Omittable, m.ViaPointer, false
 		uc.payloadIn = &f
 	}
 }
 
-// planCaseRaws gives each case a request copy of every member the union
-// holds as raw JSON and the case types otherwise, its Draw the case
-// struct's member as the member planner reads it, so its draws are what
-// httpwire's binder decodes. A member whose type reaches a struct or map
-// the registry lacks, or that cannot cross, keeps raw JSON's draw.
+// planCaseRaws plans each case's member of every member the union holds as
+// raw JSON and the case types otherwise (planCaseMember): a request draws
+// that plan in place of the raw member (caseDraws). A member it cannot plan
+// keeps the raw member, and why goes to undrawn, which planDraws refuses
+// with arbitraries on.
 func (e *astEngine) planCaseRaws(u *Union, ui *unionInfo, ti *typeInfo) {
-	_, cases, _ := httpwire.UnionCases(u.Type.rt)
 	for i := range ui.cases {
 		uc := &ui.cases[i]
-		pkg := e.pkgs[cases[uc.value].PkgPath()]
-		if pkg == nil || cases[uc.value].Name() == "" {
-			continue
-		}
-		obj := pkg.Types.Scope().Lookup(cases[uc.value].Name())
-		if obj == nil {
-			continue
-		}
-		st, _ := obj.Type().Underlying().(*types.Struct)
-		members, _ := jsonshape.Select(e.typeKey(obj.Type()), e.jsonFields)
-		for _, m := range members {
-			f := ti.field(m.Name)
-			if c := uc.required[m.Name]; c != nil {
-				f = c
-			}
-			leaf := memberStructField(st, m.Path)
-			if m.Name == u.Payload || f == nil || f.Kind != kindRaw || leaf == nil || e.reachesUnlisted(leaf.Type(), map[types.Type]bool{}) {
+		members := jsonshape.Members(uc.ct)
+		for _, name := range slices.Sorted(maps.Keys(members)) {
+			m := members[name]
+			if f := ti.field(name); name == u.Payload || f == nil || f.Kind != kindRaw {
 				continue
 			}
-			plan := e.resolveMember(st, m, pkg, e.pkgs)
-			if plan.Kind == kindRaw || len(plan.Refusals) > 0 || len(plan.InRefusals) > 0 {
+			if _, mt, _ := pointerDepth(memberType(uc.ct, m)); mt == rawMessage {
 				continue
 			}
-			c := *f
-			c.Draw = &plan
-			if uc.rawIn == nil {
-				uc.rawIn = map[string]*fieldInfo{}
+			plan, why := e.planCaseMember(uc.ct, m)
+			if why != "" {
+				if uc.undrawn == nil {
+					uc.undrawn = map[string]string{}
+				}
+				uc.undrawn[name] = why
+				continue
 			}
-			uc.rawIn[m.Name] = &c
+			if uc.drawIn == nil {
+				uc.drawIn = map[string]*fieldInfo{}
+			}
+			uc.drawIn[name] = plan
 		}
 	}
 }
 
-// memberStructField is the field at the end of index path p in struct st,
-// through embedded structs and pointers to them, or nil.
-func memberStructField(st *types.Struct, p []int) *types.Var {
+// planCaseMember plans member m of case struct ct as the planner plans any
+// member, with nothing registered (drawing), or says why it cannot.
+func (e *astEngine) planCaseMember(ct reflect.Type, m jsonshape.Member) (*fieldInfo, string) {
+	st, pkg, why := e.caseStruct(ct)
+	if why != "" {
+		return nil, why
+	}
+	if !sameFields(st, ct, m.Path) {
+		return nil, fmt.Sprintf("%v is not the package-level type of its name, which wiregen reads; declare the case struct at package scope", ct)
+	}
+	e.drawing = true
+	plan := e.resolveMember(st, m, pkg, e.pkgs)
+	e.drawing = false
+	switch {
+	case len(plan.Refusals) > 0:
+		return nil, strings.Join(plan.Refusals, "; ")
+	case len(plan.InRefusals) > 0:
+		return nil, strings.Join(plan.InRefusals, "; ")
+	}
+	return &plan, ""
+}
+
+// caseStruct is case struct ct as go/types reads it from the loaded
+// packages, a declared type or an instantiation, or why it cannot be read.
+func (e *astEngine) caseStruct(ct reflect.Type) (*types.Struct, *packages.Package, string) {
+	wt := TypeOf(ct)
+	if wt.rt == nil {
+		return nil, nil, "its case struct " + ct.String() + " is anonymous, which wiregen cannot read; declare a named case struct"
+	}
+	pkg := e.pkgs[wt.PkgPath]
+	if pkg == nil || pkg.Types == nil {
+		return nil, nil, "the package of its case struct " + ct.String() + " is not loaded"
+	}
+	var t types.Type
+	sp, generic, err := parseInstance(wt)
+	switch {
+	case generic && err == nil:
+		t, err = e.instantiate(&sp)
+	case !generic:
+		t, err = lookupDeclared(pkg, wt, "case struct", true)
+	}
+	if err != nil {
+		return nil, nil, err.Error()
+	}
+	st, _ := t.Underlying().(*types.Struct)
+	return st, pkg, ""
+}
+
+// sameFields reports whether each field on index path p in struct st, the
+// go/types reading of ct, is ct's field of that name and kind: a
+// function-local type can take a package-level type's name.
+func sameFields(st *types.Struct, ct reflect.Type, p []int) bool {
 	for i, n := range p {
 		if st == nil || n >= st.NumFields() {
-			return nil
+			return false
 		}
-		f := st.Field(n)
-		if i == len(p)-1 {
-			return f
+		f, rf := st.Field(n), ct.FieldByIndex(p[:i+1])
+		if f.Name() != rf.Name || reflectKind(f.Type()) != rf.Type.Kind() {
+			return false
 		}
 		t := types.Unalias(f.Type())
 		if ptr, ok := t.(*types.Pointer); ok {
@@ -584,44 +601,7 @@ func memberStructField(st *types.Struct, p []int) *types.Var {
 		}
 		st, _ = t.Underlying().(*types.Struct)
 	}
-	return nil
-}
-
-// reachesUnlisted reports whether a value of t holds a struct or map that
-// no registry type names and encoding/json writes by its kind, which
-// planning t would register as a type of the generated files.
-func (e *astEngine) reachesUnlisted(t types.Type, seen map[types.Type]bool) bool {
-	t = types.Unalias(t)
-	if seen[t] {
-		return false
-	}
-	seen[t] = true
-	switch u := t.(type) {
-	case *types.Pointer:
-		return e.reachesUnlisted(u.Elem(), seen)
-	case *types.Slice:
-		return e.reachesUnlisted(u.Elem(), seen)
-	case *types.Map:
-		return e.reachesUnlisted(u.Key(), seen) || e.reachesUnlisted(u.Elem(), seen)
-	case *types.Struct:
-		return true
-	case *types.Named:
-		if _, _, _, registered := e.gen.namedRef(u); registered {
-			return false
-		}
-		if structOrMap(u) && jsonCodecs(u).Write == jsonshape.CodecKind {
-			return true
-		}
-		if args := u.TypeArgs(); args != nil {
-			for a := range args.Types() {
-				if e.reachesUnlisted(a, seen) {
-					return true
-				}
-			}
-		}
-		return e.reachesUnlisted(u.Underlying(), seen)
-	}
-	return false
+	return true
 }
 
 // typedPayload is raw as a field of registered type pt: the same wire name
@@ -740,8 +720,6 @@ func (ti *typeInfo) caseFields(uc *unionCase, request bool) []*fieldInfo {
 		switch {
 		case name == ti.Union.payload && request:
 			out = append(out, uc.payloadIn)
-		case request && uc.rawIn[name] != nil:
-			out = append(out, uc.rawIn[name])
 		case name == ti.Union.payload:
 			out = append(out, uc.payload)
 		case uc.required[name] != nil:
@@ -754,8 +732,8 @@ func (ti *typeInfo) caseFields(uc *unionCase, request bool) []*fieldInfo {
 }
 
 // graphFields returns every field a walk of the type graph follows from ti:
-// its own, then each case's typed payloads and case-typed raw members, whose
-// types its raw fields hide.
+// its own, then each case's typed payloads, whose types its raw payload
+// field hides.
 func (ti *typeInfo) graphFields() []*fieldInfo {
 	out := make([]*fieldInfo, 0, len(ti.Fields)+1)
 	for i := range ti.Fields {
@@ -769,9 +747,6 @@ func (ti *typeInfo) graphFields() []*fieldInfo {
 			uc := &ti.Union.cases[i]
 			if uc.payload != nil {
 				out = append(out, uc.payload)
-			}
-			for _, name := range slices.Sorted(maps.Keys(uc.rawIn)) {
-				out = append(out, uc.rawIn[name])
 			}
 		}
 	}
@@ -854,13 +829,14 @@ func (g *generator) emitUnionDecoder(w *strings.Builder, ti *typeInfo, used *use
 // is depth-capped like a recursive struct, its end case's leaf first, since
 // fast-check's oneof draws only its first arbitrary at maxDepth
 // (https://fast-check.dev/docs/core-blocks/arbitraries/combiners/any/#oneof).
-func (g *generator) arbForUnion(ti *typeInfo, in *inputs, recursive func(*fieldInfo) bool, end int) string {
+func (g *generator) arbForUnion(m form, recursive func(*fieldInfo) bool, end int) string {
+	ti := m.ti
 	render := func(indent string, rec func(*fieldInfo) bool) []string {
 		out := make([]string, 0, len(ti.Union.cases))
 		for i := range ti.Union.cases {
 			uc := &ti.Union.cases[i]
 			fixed := map[string]string{ti.Union.tag: "fc.constant(\"" + tsStringLiteral(uc.value) + "\" as const)"}
-			out = append(out, g.arbRecord(ti.caseFields(uc, in != nil), in, indent, rec, fixed))
+			out = append(out, g.arbRecord(caseDraws(ti, uc, m.in), m.in, indent, rec, fixed))
 		}
 		return out
 	}
@@ -878,38 +854,38 @@ func (g *generator) arbForUnion(ti *typeInfo, in *inputs, recursive func(*fieldI
 // same tag, the same case values, each case's fields its struct's JSON
 // members besides the payload, and each payload type the type of that
 // struct's payload member.
-func checkCases(u *Union) error {
+func checkCases(u *Union) (map[string]reflect.Type, error) {
 	if u.Type.rt == nil {
-		return errors.New("its Type names no Go type to call Cases on; name it with TypeRef or TypeOf")
+		return nil, errors.New("its Type names no Go type to call Cases on; name it with TypeRef or TypeOf")
 	}
 	tag, cases, ok := httpwire.UnionCases(u.Type.rt)
 	if !ok {
-		return errors.New("has no Cases() (tag string, cases map[string]reflect.Type) on the value receiver, which httpwire's binder reads")
+		return nil, errors.New("has no Cases() (tag string, cases map[string]reflect.Type) on the value receiver, which httpwire's binder reads")
 	}
 	if tag != u.Tag {
-		return fmt.Errorf("its Tag is %q, but its Cases names another tag", u.Tag)
+		return nil, fmt.Errorf("its Tag is %q, but its Cases names another tag", u.Tag)
 	}
 	// The binder reads the tag member by its Go kind, whatever text it writes.
 	if !stringMember(u.Type.rt, tag) {
-		return fmt.Errorf("tag %q is no member of a Go string kind, which httpwire's binder reads a tag as", u.Tag)
+		return nil, fmt.Errorf("tag %q is no member of a Go string kind, which httpwire's binder reads a tag as", u.Tag)
 	}
 	want := slices.Sorted(maps.Keys(u.Cases))
 	missing := slices.DeleteFunc(slices.Clone(want), func(v string) bool { _, ok := cases[v]; return ok })
 	extra := len(cases) - len(want) + len(missing)
 	switch {
 	case len(missing) > 0 && extra > 0:
-		return fmt.Errorf("its Union lists the cases %v, which its Cases method does not name, and its Cases method names %d case(s) its Union does not list", missing, extra)
+		return nil, fmt.Errorf("its Union lists the cases %v, which its Cases method does not name, and its Cases method names %d case(s) its Union does not list", missing, extra)
 	case len(missing) > 0:
-		return fmt.Errorf("its Union lists the cases %v, which its Cases method does not name", missing)
+		return nil, fmt.Errorf("its Union lists the cases %v, which its Cases method does not name", missing)
 	case extra > 0:
-		return fmt.Errorf("its Cases method names %d case(s) its Union does not list", extra)
+		return nil, fmt.Errorf("its Cases method names %d case(s) its Union does not list", extra)
 	}
 	for _, v := range want {
 		if err := checkCase(u, v, cases[v]); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return nil
+	return cases, nil
 }
 
 // checkCase holds case v of u to ct, the struct its type's Cases names:
@@ -939,10 +915,19 @@ func checkCase(u *Union, v string, ct reflect.Type) error {
 		return fmt.Errorf("case %q has no PayloadTypes entry, but %v carries the payload %q", v, ct, u.Payload)
 	case pt != (Type{}) && !carries:
 		return fmt.Errorf("case %q has the payload type %s, but %v carries no %q", v, pt.Name, ct, u.Payload)
-	case pt != (Type{}) && !samePayload(TypeOf(memberType(ct, payload)), u.PayloadTypes[v]):
+	case pt != (Type{}) && !samePayload(payloadType(ct, payload), u.PayloadTypes[v]):
 		return fmt.Errorf("case %q has the payload type %s, but %v carries %q as %v", v, pt.Name, ct, u.Payload, memberType(ct, payload))
 	}
 	return nil
+}
+
+// payloadType is the type case struct ct's payload member m holds under all
+// its pointers, the depth planRequestPayloads reads; zero when they cycle.
+func payloadType(ct reflect.Type, m jsonshape.Member) Type {
+	if _, t, ends := pointerDepth(memberType(ct, m)); ends {
+		return TypeOf(t)
+	}
+	return Type{}
 }
 
 // checkPresence holds each of case v's members to the union type's member
@@ -1070,7 +1055,7 @@ func (e *astEngine) checkUnionQuoting(used map[Type]map[direction]bool) error {
 	kept := e.unions[:0]
 	for _, u := range e.unions {
 		if used[u.Type.named()][dirResponse] {
-			if err := unionQuoting(u); err != nil {
+			if err := unionQuoting(u, e.byType[u.Type.named()].Union); err != nil {
 				errs = append(errs, fmt.Errorf("wiregen: union %s: %w", goName(u.Type), err))
 				continue
 			}
@@ -1081,13 +1066,12 @@ func (e *astEngine) checkUnionQuoting(used map[Type]map[direction]bool) error {
 	return errors.Join(errs...)
 }
 
-// unionQuoting holds u's case members to its own on the write side;
-// checkCases has held u to its Cases.
-func unionQuoting(u *Union) error {
-	_, cases, _ := httpwire.UnionCases(u.Type.rt)
+// unionQuoting holds u's case members, the case structs of ui, to its own on
+// the write side; checkCases has held u to its Cases.
+func unionQuoting(u *Union, ui *unionInfo) error {
 	own := jsonshape.Members(u.Type.rt)
-	for _, v := range slices.Sorted(maps.Keys(u.Cases)) {
-		ct := cases[v]
+	for i := range ui.cases {
+		v, ct := ui.cases[i].value, ui.cases[i].ct
 		members := jsonshape.Members(ct)
 		for _, name := range slices.Sorted(maps.Keys(members)) {
 			m, o := members[name], own[name]

@@ -68,7 +68,7 @@ func TestBoundsByMethod(t *testing.T) {
 		if got, want := prop(t, component(t, doc, "Coded"), "code"), `{"maxLength":8,"type":"string","x-max-bytes":8,"x-min-bytes":2}`; got != want {
 			t.Errorf("code schema = %s, want %s", got, want)
 		}
-		if out, want := mustGen(t, r.arbitrariesFile), `code: fc.string({ minLength: 2, maxLength: 8 }).filter((s) => { const n = new globalThis.TextEncoder().encode(s).length; return n >= 2 && n <= 8; }),`; !strings.Contains(out, want) {
+		if out, want := mustGen(t, r.arbitrariesFile), `code: fc.string({ unit: "binary", minLength: 1, maxLength: 8 }).filter((s) => { const n = new globalThis.TextEncoder().encode(s).length; return n >= 2 && n <= 8; }),`; !strings.Contains(out, want) {
 			t.Errorf("arbitraries missing %q:\n%s", want, out)
 		}
 		got := decodeVerdicts(t, r, "decodeCoded", []string{`{"code":"a"}`, `{"code":"ab"}`, `{"code":"abcdefghi"}`})
@@ -82,7 +82,7 @@ func TestBoundsByMethod(t *testing.T) {
 		out := mustGen(t, r.arbitrariesFile)
 		for _, want := range []string{
 			`limit: fc.integer({ min: 1, max: 500 }),`,
-			`files: fc.array(fc.string({ maxLength: 510 }).filter((s) => new globalThis.TextEncoder().encode(s).length <= 510), { minLength: 1, maxLength: 2, size: "small", depthIdentifier: "wiregen" }),`,
+			`files: fc.array(fc.string({ unit: "binary", maxLength: 510 }).filter((s) => new globalThis.TextEncoder().encode(s).length <= 510), { minLength: 1, maxLength: 2, size: "small", depthIdentifier: "wiregen" }),`,
 		} {
 			if !strings.Contains(out, want) {
 				t.Errorf("arbitraries missing %q:\n%s", want, out)

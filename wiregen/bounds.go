@@ -34,8 +34,7 @@ type bounds struct {
 	// unique marks a set: Set() true, whose order and repeats carry no
 	// meaning, so the binder sorts and deduplicates it.
 	unique bool
-	// members is a set's distinct member count (setMembers), 0 for more
-	// than a Count reads.
+	// members is a set's member count as setMembers counts it.
 	members int
 }
 

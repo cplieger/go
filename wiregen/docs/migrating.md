@@ -6,15 +6,17 @@ Each breaking release of wiregen v3 lists here what to change before upgrading t
 
 ### Source
 
-1. `Generate` refuses a set whose `Count` needs more items than its members take, such as three distinct bools, and a request union whose every case requires a payload of its own type ([What Generate refuses](type-mapping.md#what-generate-refuses)), which it generated before. No value of either decodes: lower the `Count`, or let the case leave the payload out.
-2. A refusal of a type with no finite value now names one chain of required fields that never ends, such as `(Dir.subs[] holds Dir)`, and says "in its request form" for a type that crosses only in requests. Update a test that matches the whole text.
+1. `Generate` refuses a set whose `Count` needs more items than its element takes values, such as three distinct bools, wherever it is reached ([What Generate refuses](type-mapping.md#what-generate-refuses)), which it generated before. No value of the set exists: lower the `Count`.
+2. It refuses a request union whose every case requires a payload of its own type, or a member the union holds as raw JSON and the case types as the union itself, which it generated before. No finite request value exists: let a case leave the member out.
+3. With arbitraries on, it refuses a member a request draws that the union holds as raw JSON and a case types otherwise, where wiregen cannot plan the case's member: an anonymous case struct, a struct or map the registry does not list, or a member it refuses. List the type, name the case struct, or change the member.
+4. A refusal of a type with no finite value now names one chain of required fields that never ends, such as `(Dir.subs[] holds Dir)`, and says "in its request form" for a type that crosses only in requests. Update a test that matches the whole text.
 
 ### Client
 
-1. A request's union case types its payload as its case struct's member reads it ([Unions](type-mapping.md#unions)). Where that member has no pointer and no omit option, the request type declares `payload: T`, where it declared `payload?: T`, and the document's request component lists it in `required` with no `null`. Code that built such a request without the payload now fails to compile, where the binder refused it at run time with `400 invalid_body`. Send the payload in that case.
-2. Where the request form of such a union differs from its answer form and an answer also carries it, the types declare `<Name>Input` for the request, and a request type that holds the union names `<Name>Input`.
-3. `arb<Type>` draws what the binder takes, by the rules [Property-test arbitraries](arbitraries.md#how-values-are-drawn) states: a required case payload is always drawn; a request's raw pointer member is never `null`; a `float32` stays within its range; a `json:",string"` float, string or enum draws its value's JSON encoding; a map key draws its enum's values or its `Bytes`; a set draws no more items than its members take; a raw member a case types draws as that case decodes. A test that filtered such draws can drop the filter.
-4. Regenerate the client and the document: the generated files change where your registry has such a union, and the wire version moves with the document.
+1. A request's union case types its payload as its case struct's member reads it ([Unions](type-mapping.md#unions)). Where that member has no pointer and no omit option, the request type declares `payload: T`, where it declared `payload?: T`, and the document's request component lists it in `required`; a struct payload is never `null` there. Code that built such a request without the payload now fails to compile, where the binder refused it at run time with `400 invalid_body`. Send the payload in that case.
+2. The document names a type's request component apart, `<Name>Input`, wherever its request schema differs from its answer schema, as before. A payload made required is such a difference, so the types declare the union again as `<Name>Input` where an answer also carries it, and the request types and components that hold it name `<Name>Input`.
+3. `arb<Type>` draws what the binder takes, by the rules [Property-test arbitraries](arbitraries.md#how-values-are-drawn) states. A test that filtered its request draws can drop the filter.
+4. Regenerate the client and the document. The types and the document change where your registry has such a union, and the wire version moves with the document; `arbitraries.gen.ts` changes for every registry that writes it.
 
 ## The arbitraries draw each type's declared form
 

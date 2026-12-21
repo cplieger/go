@@ -118,7 +118,7 @@ func TestMapType_Arbitraries(t *testing.T) {
 		"  Labels: arbLabels,",
 		"  Settings: arbSettings,",
 		// It draws keys and values, not only the empty map.
-		`  Labels: fc.dictionary(fc.string(), tie("Item"), `,
+		`  Labels: fc.dictionary(fc.string({ unit: "binary" }), tie("Item"), `,
 		// A field of a registered map ties to the map's own arbitrary.
 		`labels: tie("Labels")`,
 	} {

@@ -1,66 +1,33 @@
 package wiregen
 
-import (
-	"slices"
-	"strings"
-)
+import "strings"
 
 // inputs are the TS request forms of the types a request reaches: a member
 // a request may leave out is optional, and a member or element it may send
 // as null admits null (optionalIn, nullIn, nullElem), where the response
-// form follows what encoding/json writes. A type whose request declaration
-// differs (differs) is emitted again as <Name>Input when an answer also
-// carries it, else in its request form under its own name. A type whose
-// request draws differ (draws: its declaration, or a rule the TS text does
-// not show) draws its request form from a model entry of its own (entries).
+// form follows what encoding/json writes. A type whose request form differs
+// is emitted again as <Name>Input when an answer also carries it, else in
+// its request form under its own name, as the OpenAPI components are named.
 type inputs struct {
 	engine  *astEngine
 	used    map[Type]map[direction]bool
 	differs map[Type]bool
-	draws   map[Type]bool
 }
 
 func newInputs(engine *astEngine) *inputs {
-	in := &inputs{engine: engine, used: engine.usedDirections(), differs: map[Type]bool{}, draws: map[Type]bool{}}
+	in := &inputs{engine: engine, used: engine.usedDirections(), differs: map[Type]bool{}}
 	for changed := true; changed; {
 		changed = false
 		for _, ti := range engine.types {
-			switch t := ti.Type; {
-			case in.differs[t] || !in.used[t][dirRequest]:
-			case in.decl(ti, true) != in.decl(ti, false):
-				in.differs[t], in.draws[t], changed = true, true, true
-			case !in.draws[t] && in.drawsApart(ti):
-				in.draws[t], changed = true, true
+			if in.differs[ti.Type] || !in.used[ti.Type][dirRequest] {
+				continue
+			}
+			if in.decl(ti, true) != in.decl(ti, false) {
+				in.differs[ti.Type], changed = true, true
 			}
 		}
 	}
 	return in
-}
-
-// drawsApart reports whether ti's request draws differ from its answer's
-// where their declarations agree: a raw pointer member, which a request
-// sends non-null (rawNull), a raw member a case types (planCaseRaws), or a
-// type it holds whose request draws differ.
-func (in *inputs) drawsApart(ti *typeInfo) bool {
-	if ti.Union != nil && slices.ContainsFunc(ti.Union.cases, func(uc unionCase) bool { return len(uc.rawIn) > 0 }) {
-		return true
-	}
-	for _, f := range ti.graphFields() {
-		if f.Kind == kindRaw && !f.rawNull(in, false) || refsAny(f, in.draws) {
-			return true
-		}
-	}
-	return false
-}
-
-// entry is the model entry a request draws registered type wt from:
-// <name>Input where its request draws differ and an answer also carries it.
-func (in *inputs) entry(wt Type) string {
-	name := in.engine.gen.names[wt]
-	if in.draws[wt] && in.used[wt][dirResponse] {
-		return inputName(name)
-	}
-	return name
 }
 
 // renamed reports whether type wt's request form is emitted as
@@ -151,9 +118,9 @@ func (in *inputs) decl(ti *typeInfo, request bool) string {
 	return w.String()
 }
 
-// form is one declaration of a registered type: the TS name it is written
-// under, the arbitrary model's entry it draws as, and the request form's
-// names, nil for the response form.
+// form is one declaration of a registered type, or one arbitrary model
+// entry (draws): the TS name it is written or annotated under, the entry,
+// and the request form's names, nil for the response form.
 type form struct {
 	ti    *typeInfo
 	in    *inputs
@@ -174,31 +141,6 @@ func (in *inputs) forms(ti *typeInfo) []form {
 	return []form{{ti: ti, name: ti.Name}}
 }
 
-// entries lists ti's arbitrary model entries: its response form, then its
-// request form as <Name>Input where its request draws differ (draws), each
-// under the TS name it draws; a type only a request carries draws and ranks
-// its request form under its own name.
-func (in *inputs) entries(ti *typeInfo) []form {
-	used := in.used[ti.Type]
-	switch {
-	case in.draws[ti.Type] && used[dirResponse]:
-		return []form{{ti: ti, name: ti.Name, entry: ti.Name}, {ti: ti, in: in, name: in.name(ti.Type), entry: inputName(ti.Name)}}
-	case used[dirRequest] && !used[dirResponse]:
-		return []form{{ti: ti, in: in, name: ti.Name, entry: ti.Name}}
-	}
-	return []form{{ti: ti, name: ti.Name, entry: ti.Name}}
-}
-
-// allForms lists every planned type's model entries (entries), in type
-// order.
-func (e *astEngine) allForms() []form {
-	out := make([]form, 0, len(e.types))
-	for _, ti := range e.types {
-		out = append(out, e.requestForms().entries(ti)...)
-	}
-	return out
-}
-
 // emitForms writes ti's declarations (forms).
 func (in *inputs) emitForms(w *strings.Builder, ti *typeInfo) {
 	for _, f := range in.forms(ti) {
@@ -207,12 +149,15 @@ func (in *inputs) emitForms(w *strings.Builder, ti *typeInfo) {
 }
 
 // refName is the model entry of the struct or named map f names, in the
-// form in names: the request form's when in is set (entry).
+// form in names: its request entry in a request form where it has one
+// (draws), else the entry under its TS name.
 func refName(f *fieldInfo, in *inputs) string {
-	if in == nil {
-		return f.RefName
+	if in != nil {
+		if k, ok := in.engine.draws.request[f.Ref]; ok {
+			return k
+		}
 	}
-	return in.entry(f.Ref)
+	return f.RefName
 }
 
 // tsIn is f's TS type without its own null, in the form in names.

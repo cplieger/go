@@ -163,7 +163,7 @@ func letrecEntry(t *testing.T, out, name string) string {
 	if !found {
 		t.Fatalf("no letrec entry for %s in output:\n%s", name, out)
 	}
-	end := regexp.MustCompile(`\n  \w+: |\n}\)\);`).FindStringIndex(body)
+	end := regexp.MustCompile(`\n  (\w+|"[^"]+"): |\n}\)\);`).FindStringIndex(body)
 	if end == nil {
 		t.Fatalf("letrec entry for %s has no end", name)
 	}
@@ -242,17 +242,17 @@ func TestGenerateArbitraries_NestedCollections(t *testing.T) {
 		{
 			name: "SliceOfSlice",
 			typ:  wiregen.TypeRef[edges.SliceOfSlice](),
-			want: "matrix: fc.array(fc.array(fc.string(), " + arr + "), " + arr + "),",
+			want: "matrix: fc.array(fc.array(fc.string({ unit: \"binary\" }), " + arr + "), " + arr + "),",
 		},
 		{
 			name: "SliceOfMap",
 			typ:  wiregen.TypeRef[edges.SliceOfMap](),
-			want: "items: fc.array(fc.dictionary(fc.string(), fc.string(), " + dict + "), " + arr + "),",
+			want: "items: fc.array(fc.dictionary(fc.string({ unit: \"binary\" }), fc.string({ unit: \"binary\" }), " + dict + "), " + arr + "),",
 		},
 		{
 			name: "MapOfMap",
 			typ:  wiregen.TypeRef[edges.MapOfMap](),
-			want: "nested: fc.dictionary(fc.string(), fc.dictionary(fc.string(), fc.integer({ min: " + itoa(lo) + ", max: " + itoa(hi) + " }), " + dict + "), " + dict + "),",
+			want: "nested: fc.dictionary(fc.string({ unit: \"binary\" }), fc.dictionary(fc.string({ unit: \"binary\" }), fc.integer({ min: " + itoa(lo) + ", max: " + itoa(hi) + " }), " + dict + "), " + dict + "),",
 		},
 	}
 	for _, tc := range cases {

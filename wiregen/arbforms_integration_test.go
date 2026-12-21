@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/cplieger/go/httpwire"
@@ -15,16 +16,25 @@ import (
 )
 
 // arbformsMain prints a seeded batch of each request arbitrary, of Shared's
-// answer arbitrary, and the number of answer draws (Shared, Node, Item) the
-// generated decoders took, which throw on a value they refuse.
+// answer arbitrary, and the number of answer draws (Shared, Node, Item,
+// Chainlet) the generated decoders took, which throw on a value they
+// refuse. Its strict compile also refuses an order case with no payload.
 const arbformsMain = `import * as fc from "fast-check";
-import { arbChain, arbChecked, arbCreate, arbEventBatch, arbForest, arbGrove, arbItem, arbNode, arbNoteBatch, arbOrder, arbReading, arbShared, arbTally } from "./arbitraries.gen.js";
-import { decodeItem, decodeNode, decodeShared } from "./decoders.gen.js";
+import { arbChain, arbChainlet, arbChainletBatch, arbChecked, arbCreate, arbEventBatch, arbForest, arbGrove, arbItem, arbNode, arbNoteBatch, arbOrder, arbParcel, arbReading, arbShared, arbTally } from "./arbitraries.gen.js";
+import { decodeChainlet, decodeItem, decodeNode, decodeShared } from "./decoders.gen.js";
+import type { Order } from "./types.gen.js";
+// @ts-expect-error a request's order case sends its payload.
+export const missingPayload: Order = { kind: "order" };
 const draw = async <T>(arb: fc.Arbitrary<T>): Promise<T[]> => await fc.sample(arb, { numRuns: 80, seed: 7 });
 const shared = await draw(arbShared);
-const decoded = [...shared.map(decodeShared), ...(await draw(arbNode)).map(decodeNode), ...(await draw(arbItem)).map(decodeItem)].length;
-console.log(JSON.stringify({ create: await draw(arbCreate), chain: await draw(arbChain), checked: await draw(arbChecked), forest: await draw(arbForest), events: await draw(arbEventBatch), grove: await draw(arbGrove), order: await draw(arbOrder), notes: await draw(arbNoteBatch), readings: await draw(arbReading), tallies: await draw(arbTally), shared, decoded }));
+const decoded = [...shared.map(decodeShared), ...(await draw(arbNode)).map(decodeNode), ...(await draw(arbItem)).map(decodeItem), ...(await draw(arbChainlet)).map(decodeChainlet)].length;
+console.log(JSON.stringify({ create: await draw(arbCreate), chain: await draw(arbChain), checked: await draw(arbChecked), forest: await draw(arbForest), events: await draw(arbEventBatch), grove: await draw(arbGrove), order: await draw(arbOrder), notes: await draw(arbNoteBatch), readings: await draw(arbReading), tallies: await draw(arbTally), parcels: await draw(arbParcel), chainlets: await draw(arbChainletBatch), shared, decoded }));
 `
+
+// strictIndexTSConfig is tsconfig with the index flags the fleet's apps
+// compile the generated files under.
+var strictIndexTSConfig = strings.Replace(tsconfig, "\"exactOptionalPropertyTypes\": true,\n",
+	"\"exactOptionalPropertyTypes\": true,\n    \"noUncheckedIndexedAccess\": true,\n    \"noPropertyAccessFromIndexSignature\": true,\n", 1)
 
 // arbformsBindings binds each arbforms row: chains.send answers the chain's
 // head, events.send a note, the others a fixed value.
@@ -62,28 +72,27 @@ func arbformsBindings() []httpwire.Binding {
 		httpwire.Bind("tallies.send", func(context.Context, httpwire.Call[none, none, arbforms.Tally, none]) (arbforms.Item, error) {
 			return item, nil
 		}),
+		httpwire.Bind("parcels.send", func(context.Context, httpwire.Call[none, none, arbforms.Parcel, none]) (arbforms.Box, error) {
+			return arbforms.Box{}, nil
+		}),
+		httpwire.Bind("chainlets.send", func(context.Context, httpwire.Call[none, none, arbforms.ChainletBatch, none]) (arbforms.Chainlet, error) {
+			return arbforms.Chainlet{Kind: "leaf"}, nil
+		}),
 	}
 }
 
 // rfc3339 is the text toISOString writes, which Go's time.Time reads.
 var rfc3339 = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$`)
 
-// TestArbitrariesDrawWhatTheBinderTakes: under the real fast-check, the
-// generated arbitraries type-check; an answer type's draws pass its
-// decoder; and each request type's draws reach the presence and null states
-// its request form allows, and httpwire's binder takes every one: a
-// request-only body holding a type both directions carry, a recursive
-// request form reached through a request-only wrapper, a request union, a
-// request union one case of which holds a counted list of itself, a union
-// both directions carry reached through a request-only wrapper, and a
-// struct whose capped draw holds a counted list. The binder holds every
-// drawn list to its Count at every depth a draw reaches;
-// TestGenerateArbitraries_CappedCountHoldsItsLeastItems pins the capped list
-// itself.
+// TestArbitrariesDrawWhatTheBinderTakes: under the real fast-check and a
+// strict tsconfig, the generated arbitraries type-check; an answer type's
+// draws pass its decoder; each request type's draws reach the presence and
+// null states its request form allows; and httpwire's binder takes every
+// drawn body as node printed it.
 func TestArbitrariesDrawWhatTheBinderTakes(t *testing.T) {
 	r := arbformsReg(t)
 	api := startAPI(t, arbforms.Table(), arbformsBindings(), []byte(mustGen(t, r.openapiFile)))
-	dir := httpwireProject(t, r, map[string]string{"fetch-client.ts": fetchTS(t), "main.ts": arbformsMain})
+	dir := httpwireProject(t, r, map[string]string{"fetch-client.ts": fetchTS(t), "main.ts": arbformsMain, "tsconfig.json": strictIndexTSConfig})
 	linkFastCheck(t, dir)
 	if out, err := tsc(t, dir, "-p", "tsconfig.json", "--noEmit"); err != nil {
 		t.Fatalf("tsc: %v\n%s", err, out)
@@ -93,44 +102,42 @@ func TestArbitrariesDrawWhatTheBinderTakes(t *testing.T) {
 		t.Fatalf("node: %v\n%s", err, out)
 	}
 	var drawn struct {
-		Create   []map[string]any `json:"create"`
-		Chain    []map[string]any `json:"chain"`
-		Checked  []map[string]any `json:"checked"`
-		Forest   []map[string]any `json:"forest"`
-		Events   []map[string]any `json:"events"`
-		Grove    []map[string]any `json:"grove"`
-		Order    []map[string]any `json:"order"`
-		Notes    []map[string]any `json:"notes"`
-		Readings []map[string]any `json:"readings"`
-		Tallies  []map[string]any `json:"tallies"`
-		Shared   []map[string]any `json:"shared"`
-		Decoded  int              `json:"decoded"`
+		Create    []json.RawMessage `json:"create"`
+		Chain     []json.RawMessage `json:"chain"`
+		Checked   []json.RawMessage `json:"checked"`
+		Forest    []json.RawMessage `json:"forest"`
+		Events    []json.RawMessage `json:"events"`
+		Grove     []json.RawMessage `json:"grove"`
+		Order     []json.RawMessage `json:"order"`
+		Notes     []json.RawMessage `json:"notes"`
+		Readings  []json.RawMessage `json:"readings"`
+		Tallies   []json.RawMessage `json:"tallies"`
+		Parcels   []json.RawMessage `json:"parcels"`
+		Chainlets []json.RawMessage `json:"chainlets"`
+		Shared    []json.RawMessage `json:"shared"`
+		Decoded   int               `json:"decoded"`
 	}
 	if err := json.Unmarshal([]byte(out), &drawn); err != nil {
 		t.Fatalf("node output: %v\n%s", err, out)
 	}
-	if drawn.Decoded != 240 {
-		t.Errorf("the decoders took %d of 240 answer draws", drawn.Decoded)
+	if drawn.Decoded != 320 {
+		t.Errorf("the decoders took %d of 320 answer draws", drawn.Decoded)
 	}
 	for _, batch := range []struct {
 		path  string
-		draws []map[string]any
-	}{{"/api/items/send", drawn.Create}, {"/api/chains/send", drawn.Chain}, {"/api/checks/send", drawn.Checked}, {"/api/forests/send", drawn.Forest}, {"/api/events/send", drawn.Events}, {"/api/groves/send", drawn.Grove}, {"/api/orders/send", drawn.Order}, {"/api/notes/send", drawn.Notes}, {"/api/readings/send", drawn.Readings}, {"/api/tallies/send", drawn.Tallies}} {
+		draws []json.RawMessage
+	}{{"/api/items/send", drawn.Create}, {"/api/chains/send", drawn.Chain}, {"/api/checks/send", drawn.Checked}, {"/api/forests/send", drawn.Forest}, {"/api/events/send", drawn.Events}, {"/api/groves/send", drawn.Grove}, {"/api/orders/send", drawn.Order}, {"/api/notes/send", drawn.Notes}, {"/api/readings/send", drawn.Readings}, {"/api/tallies/send", drawn.Tallies}, {"/api/parcels/send", drawn.Parcels}, {"/api/chainlets/send", drawn.Chainlets}} {
 		if len(batch.draws) != 80 {
 			t.Fatalf("%s: %d draws, want 80", batch.path, len(batch.draws))
 		}
-		for _, v := range batch.draws {
-			body, err := json.Marshal(v)
-			if err != nil {
-				t.Fatal(err)
-			}
+		for _, body := range batch.draws {
 			if w := send(t, api, http.MethodPost, batch.path, string(body)); w.Code != http.StatusOK {
 				t.Errorf("%s: the binder answered %d %s to the draw %s", batch.path, w.Code, w.Body, body)
 			}
 		}
 	}
 	seen := map[string]bool{}
-	for _, v := range drawn.Create {
+	for _, v := range objects(t, drawn.Create) {
 		item, hasItem := v["item"]
 		seen["item absent"] = seen["item absent"] || !hasItem
 		seen["item present"] = seen["item present"] || hasItem && item != nil
@@ -147,11 +154,11 @@ func TestArbitrariesDrawWhatTheBinderTakes(t *testing.T) {
 			t.Errorf("create's at = %q, want RFC 3339 text", v["at"])
 		}
 	}
-	for _, v := range drawn.Shared {
+	for _, v := range objects(t, drawn.Shared) {
 		seen["answer hint null"] = seen["answer hint null"] || v["hint"] == nil
 		seen["answer hint text"] = seen["answer hint text"] || v["hint"] != nil
 	}
-	for _, v := range drawn.Chain {
+	for _, v := range objects(t, drawn.Chain) {
 		depth := 0
 		for n, ok := v["head"].(map[string]any); ok; n, ok = n["next"].(map[string]any) {
 			depth++
@@ -159,18 +166,18 @@ func TestArbitrariesDrawWhatTheBinderTakes(t *testing.T) {
 		seen["one node"] = seen["one node"] || depth == 1
 		seen["a chain of three"] = seen["a chain of three"] || depth >= 3
 	}
-	for _, v := range drawn.Checked {
+	for _, v := range objects(t, drawn.Checked) {
 		stored, has := v["stored"]
 		seen[v["state"].(string)+" stored"] = seen[v["state"].(string)+" stored"] || has && stored != nil
 		seen[v["state"].(string)+" no stored"] = seen[v["state"].(string)+" no stored"] || !has
 	}
-	for _, v := range drawn.Forest {
+	for _, v := range objects(t, drawn.Forest) {
 		seen[v["kind"].(string)] = true
 		for _, tree := range asSlice(v["trees"]) {
 			seen["grove in grove"] = seen["grove in grove"] || tree.(map[string]any)["kind"] == "grove"
 		}
 	}
-	for _, batch := range drawn.Events {
+	for _, batch := range objects(t, drawn.Events) {
 		for _, e := range asSlice(batch["events"]) {
 			ev := e.(map[string]any)
 			if ev["kind"] != "hint" {
@@ -182,14 +189,60 @@ func TestArbitrariesDrawWhatTheBinderTakes(t *testing.T) {
 			seen["hint event with its hint"] = seen["hint event with its hint"] || hasHint
 		}
 	}
-	for _, v := range drawn.Grove {
+	for _, v := range objects(t, drawn.Grove) {
 		seen["groves three deep"] = seen["groves three deep"] || groveDepth(v) >= 3
+	}
+	for _, v := range objects(t, drawn.Order) {
+		payload, has := v["payload"]
+		seen[v["kind"].(string)] = true
+		if v["kind"] == "order" && (!has || payload == nil) {
+			t.Errorf("an order draw left out its payload: %v", v)
+		}
+	}
+	for _, batch := range objects(t, drawn.Notes) {
+		meta := batch["meta"]
+		seen["meta null"] = seen["meta null"] || meta == nil
+		seen["meta value"] = seen["meta value"] || meta != nil
+		for _, n := range asSlice(batch["notes"]) {
+			extra, has := n.(map[string]any)["extra"]
+			seen["extra absent"] = seen["extra absent"] || !has
+			seen["extra sent"] = seen["extra sent"] || has
+			if has && extra == nil {
+				t.Errorf("a note draw sent its extra as null: %v", batch)
+			}
+		}
+	}
+	for _, v := range objects(t, drawn.Parcels) {
+		seen[v["kind"].(string)] = true
+		switch c := v["contents"]; v["kind"] {
+		case "box":
+			label, has := c.(map[string]any)["label"]
+			seen["box label absent"] = seen["box label absent"] || !has
+			seen["box label sent"] = seen["box label sent"] || has
+			if has && label == nil {
+				t.Errorf("a box draw sent its label as null: %v", v)
+			}
+		case "count":
+			if _, text := c.(string); !text {
+				t.Errorf("a count draw is no quoted number: %v", v)
+			}
+		case "flag":
+			seen["flag null"] = seen["flag null"] || c == nil
+			seen["flag bool"] = seen["flag bool"] || c != nil
+		}
+	}
+	for _, batch := range objects(t, drawn.Chainlets) {
+		for _, c := range asSlice(batch["chainlets"]) {
+			seen["chainlets three deep"] = seen["chainlets three deep"] || chainletDepth(c.(map[string]any)) >= 3
+		}
 	}
 	for _, want := range []string{
 		"item absent", "item present", "labels null", "labels map", "tags absent", "tags null", "tags listed",
 		"shared hint absent", "shared hint sent", "answer hint null", "answer hint text", "one node", "a chain of three",
 		"gone stored", "unchanged stored", "unchanged no stored", "grove", "leaf", "grove in grove",
 		"note event", "hint event without its hint", "hint event with its hint", "groves three deep",
+		"none", "order", "meta null", "meta value", "extra absent", "extra sent",
+		"box", "count", "flag", "box label absent", "box label sent", "flag null", "flag bool", "chainlets three deep",
 	} {
 		if !seen[want] {
 			t.Errorf("no draw reached %q", want)
@@ -209,6 +262,26 @@ func groveDepth(v map[string]any) int {
 		}
 	}
 	return 1 + deepest
+}
+
+// chainletDepth is how many chainlets deep v, a drawn Chainlet, nests.
+func chainletDepth(v map[string]any) int {
+	if next, ok := v["next"].(map[string]any); ok {
+		return 1 + chainletDepth(next)
+	}
+	return 1
+}
+
+// objects decodes each drawn body as a JSON object.
+func objects(t *testing.T, bodies []json.RawMessage) []map[string]any {
+	t.Helper()
+	out := make([]map[string]any, len(bodies))
+	for i, b := range bodies {
+		if err := json.Unmarshal(b, &out[i]); err != nil {
+			t.Fatalf("draw %s: %v", b, err)
+		}
+	}
+	return out
 }
 
 // asSlice is v as a JSON array, nil when it is none.

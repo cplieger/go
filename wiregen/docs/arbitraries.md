@@ -14,7 +14,7 @@ export const ARBITRARY_BY_TYPE: globalThis.Record<string, fc.Arbitrary<unknown>>
 
 The module imports fast-check's named exports as the namespace `fc` from `"fast-check"`, since fast-check 5 has no default export. It is tested with fast-check 5 (`wiregen/_ts`'s lockfile pins the version).
 
-Each `arb<Type>` draws the form its type's TypeScript name declares ([Null and presence](type-mapping.md#null-and-presence)): a type an answer carries draws its answer form, and a type only a request carries draws its request form. A type that crosses both ways and draws apart in a request keeps `arb<Type>` for its answer form; the request forms that hold it draw a request entry inside the module, which exports no arbitrary for it. That entry has the TS type `<Type>Input` where the request form is declared apart, and `<Type>` where only its draws differ, such as a raw member a request never sends as `null`.
+Each `arb<Type>` draws the form its type's TypeScript name declares ([Null and presence](type-mapping.md#null-and-presence)): a type an answer carries draws its answer form, and a type only a request carries draws its request form. A type that crosses both ways and draws apart in a request keeps `arb<Type>` for its answer form; the request forms that hold it draw its request entry, `"<Type>.request"` inside the module, which exports no arbitrary for it. That entry is typed `<Type>Input` where the request form is declared apart, `<Type>` where only its draws differ, such as a raw member a request never sends as `null`, and `unknown` for a type a request reaches only through a raw member a union case types.
 
 A property test iterates the table instead of keeping one arbitrary per type by hand, a list that can fall behind the registry without anyone noticing. It can also assert that every exported decoder has a row. An enum's row and the row of a type only a request carries have no decoder.
 
@@ -25,20 +25,19 @@ This section is the one statement of the rules the draws keep and of their limit
 - An enum draws from its registered values, which is what `reqOneOf` accepts.
 - A field a `wiregen:"const=<value>"` tag pins draws that value alone.
 - A number is finite, because `reqNum` rejects `NaN` and `Infinity` and JSON cannot spell them: a `float32` within float32's range, a `float64` or `json.Number` any finite double.
-- An integer draws within its kind's range, narrowed by its `Range` when it declares one. A string draws within its `Bytes`.
+- An integer draws within its kind's range, narrowed by its `Range` when it declares one. A string is any Unicode scalar text, within its `Bytes` when it declares them.
 - A `[]byte` is a base64 string.
 - A `time.Time` is RFC 3339 text, as `toISOString` writes a date in the years 0000 to 9999, which Go's `time.Time` reads.
-- A `json:",string"` field draws its value as encoding/json writes it inside the string: an integer's decimal text within its kind's range and `Range`, and a float's, string's, enum member's or bool's JSON encoding.
+- A `json:",string"` field draws its value as encoding/json writes it inside the string: an integer's decimal text within its kind's range and `Range`, a `json.Number`'s number text by the JSON grammar, and a float's, string's, enum member's or bool's JSON encoding.
 - A `json.RawMessage` is any JSON value, except that a request never sends a pointer member's `null`, which the binder reads as absent and refuses.
-- A slice or a map is a small collection over its element's arbitrary. A slice draws within its `Count`. A set (`Set()`) draws distinct items, no more of them than its element has values: two for a bool, an enum's members, an integer's `Range`.
+- A slice or a map is a small collection over its element's arbitrary. A slice draws within its `Count`. A set (`Set()`) draws distinct items, no more of them than its element has values: two for a bool, an enum's members, an integer's `Range`, the UTF-8 texts a `Bytes` allows.
 - A map key is any string, unless its type names a domain: a registered enum's values, or text within its `Bytes`. An integer key with no `AppendText` or `MarshalText` is the decimal text of an integer within its kind and `Range`, drawn as a bigint, as encoding/json writes it.
-- A union draws from any of its cases, the tag fixed to the case's value. In a request, a case sends its typed payload as its case struct's member reads it, so a member with no pointer and no omit option is always sent. A member the union holds as raw JSON and a case types otherwise draws, in a request, as that case's member decodes, such as a quoted number.
+- A union draws from any of its cases, the tag fixed to the case's value. In a request, a case sends its typed payload as its case struct's member reads it, so a member with no pointer and no omit option is always sent. A member the union holds as raw JSON and a case types otherwise draws, in a request, as that case's member decodes, such as a quoted number or a struct's request form; where wiregen cannot plan that member, `Generate` refuses the registry with arbitraries on ([What Generate refuses](type-mapping.md#what-generate-refuses)).
 
 Limits: these draws can still be refused, and a property test filters or skips them.
 
 - A key or value type with its own `UnmarshalText` may refuse text within its declared domain, and two keys that decode to one value make a duplicate key.
-- A raw member a case types as a struct or map the registry does not list draws any JSON value. List that type in the registry to have the draws follow it.
-- The generated types and document state neither a key's domain nor a raw member's case type: such a key is a `string` and such a member `unknown` in TypeScript, and both are unconstrained in the document.
+- The generated types and document state neither a text key's domain nor a raw member's case type: such a key is a `string` and such a member `unknown` in TypeScript, and both are unconstrained in the document.
 
 ## Properties of the module
 
