@@ -64,12 +64,13 @@ type Endpoint struct {
 	// unless it is one of httpwire's own codes: the listing is the
 	// declaration, whatever the guard's Codes give for the row's Access. A
 	// Keyed row declares no PreLookup code, and no row a 401. A row may list
-	// invalid_body for a body rule its types cannot state, answered with
-	// field errors; it is flagged NoEffect, so the handler answers it only
-	// before it acts.
+	// invalid_body, with field errors, for a body rule its types cannot
+	// state; it is NoEffect, so the handler answers it only before it acts.
 	Codes []errcode.Code
-	// Owners are the owner code sets a JSON handler's error is matched
-	// against, in order, before the table's Owners.
+	// Owners are the owner code sets a JSON handler's error, returned or
+	// given to KeepAnswer, is matched against, in order and before the
+	// table's, unless its first *Error is a refusal the binder issued or has
+	// a code of the row's union.
 	Owners []*Owner
 	// Changes names the feed kinds this read serves; empty on a write.
 	Changes []string
