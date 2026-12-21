@@ -93,11 +93,10 @@ func NonEmpty[E any](s []E) bool { return len(s) > 0 }
 // GetOrFetch returns key's live value, else fn's, kept when fn succeeds
 // while a caller still waits on it, so a fetch every caller left never
 // overwrites a newer one's value. Concurrent calls for one key share one fn
-// on the first caller's context values; a caller whose ctx ends first gets
-// ctx's error, and fn's context ends at Close or once every caller left. A
-// caller missing the kept value as a fetch ends may start one more. After
-// Close it answers an error and starts nothing. A panic in fn re-panics in
-// every caller still waiting, with its value and stack, else it is logged.
+// under the shared-run rule of docs/cache-and-open-checks.md, and fn's
+// context also ends at Close. A caller missing the kept value as a fetch
+// ends may start one more. After Close it answers an error and starts
+// nothing.
 func (c *Cache[T]) GetOrFetch(ctx context.Context, key string, fn func(context.Context) (T, error)) (T, error) {
 	c.mu.Lock()
 	if c.closed {

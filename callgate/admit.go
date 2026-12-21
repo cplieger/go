@@ -32,13 +32,11 @@ type Admitted struct {
 var errNoAnswer = errors.New("callgate: the attempt met no answer")
 
 // Admit admits one attempt a client library's hook is about to send, for a
-// client the gate's Wrap cannot carry. It refuses with a *RefusedError, and
-// the attempt must then not be sent: on a left gate or a released binding,
-// inside Act one of unknown write fact, one on a held pool or, for a
-// Background call, past its pool's time cap, and a write the WriteCap
-// refuses, by Attempt's fact, never WriteCap.Mutates. A counted write is
-// committed before Admit answers. A call's class rides ctx. The client must
-// not retry: the gate's hold is the retry policy.
+// client the gate's Wrap cannot carry, by rules 3 to 8 of docs/write-cap.md
+// with the pool and write fact read from a, never WriteCap.Mutates. On an
+// error, ctx's own or a *RefusedError, the attempt must not be sent. A call's
+// class rides ctx. The client must not retry: the gate's hold is the retry
+// policy.
 func (g *Gate) Admit(ctx context.Context, a Attempt) (*Admitted, error) {
 	cfg := g.config()
 	seen := g.attemptsOf(ctx)
@@ -152,21 +150,21 @@ func (g *Gate) attemptsOf(ctx context.Context) *attempts {
 // attempt runs under, counts whether the write cap counts it and method its
 // method for the log, "" for none.
 func (g *Gate) admit(ctx context.Context, cfg *Config, seen *attempts, a Attempt, counts bool, method string) (*Admitted, error) {
-	if err := g.leftRefusal(cfg.Service, seen.released()); err != nil {
+	if err := g.ended(ctx, seen.released()); err != nil {
 		return nil, err
 	}
 	if seen != nil && seen.act && !a.Known {
-		return nil, g.writeUnclassified(ctx, method)
+		return nil, writeUnclassified(ctx, cfg, g.name, method)
 	}
 	if err := g.admitState(ctx, a.Pool); err != nil {
 		return nil, err
 	}
-	if wc := cfg.WriteCap; wc != nil && counts {
-		if err := g.commit(ctx, wc, cfg.Service); err != nil {
+	if cfg.WriteCap != nil && counts {
+		if err := g.commit(ctx, cfg); err != nil {
 			return nil, err
 		}
 	}
-	if err := g.grant(ctx, a.Pool); err != nil {
+	if err := g.grant(ctx, seen, a.Pool); err != nil {
 		return nil, err
 	}
 	classify := cfg.Classify
@@ -177,40 +175,48 @@ func (g *Gate) admit(ctx context.Context, cfg *Config, seen *attempts, a Attempt
 }
 
 // grant is an attempt's last check, after the write cap's commit: it waits
-// out the header classifications already running, then refuses the attempt
-// on a hold any of them set. A send granted is not recalled, so a limit read
-// after the grant reaches only later attempts.
-func (g *Gate) grant(ctx context.Context, pool string) error {
+// out the header classifications already running, then, under the g.mu hold
+// that grants the send, answers ctx's end, the gate's leaving or the
+// binding's release, then a hold any of them set. A send granted is not
+// recalled, so a limit read after the grant reaches only later attempts.
+func (g *Gate) grant(ctx context.Context, seen *attempts, pool string) error {
 	for {
 		g.mu.Lock()
 		if g.classifying == 0 {
 			until, held := g.heldFor(pool, time.Now())
-			var err error
-			if held {
+			err := g.ended(ctx, seen.released())
+			if err == nil && held {
 				err = g.refuse(CodeHeld, until)
 			}
-			g.unlock()
+			g.mu.Unlock()
 			return err
 		}
 		wait := g.classified
+		err := g.ended(ctx, seen.released())
 		g.mu.Unlock()
-		select {
-		case <-wait:
-		case <-ctx.Done():
-			return ctx.Err()
+		if err != nil {
+			return err
+		}
+		if err := waitFor(ctx, wait, g.stop); err != nil {
+			return g.stopped(err)
 		}
 	}
 }
 
 // admitState is the rules per attempt that read the service's state.
 func (g *Gate) admitState(ctx context.Context, pool string) error {
+	background := classOf(ctx) == Background
 	g.mu.Lock()
-	defer g.unlock()
+	defer g.mu.Unlock()
 	now := time.Now()
-	if until, held := g.heldFor(pool, now); held {
+	until, held := g.heldFor(pool, now)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if held {
 		return g.refuse(CodeHeld, until)
 	}
-	if classOf(ctx) == Background {
+	if background {
 		if until, capped := g.poolPaced(now, pool); capped {
 			return g.refuse(CodePaced, until)
 		}
@@ -219,15 +225,16 @@ func (g *Gate) admitState(ctx context.Context, pool string) error {
 }
 
 // writeUnclassified logs and refuses an attempt inside Act whose write fact is
-// unknown.
-func (g *Gate) writeUnclassified(ctx context.Context, method string) error {
-	g.mu.Lock()
-	svc, name, logger := g.cfg.Service, g.name, g.logger
-	g.mu.Unlock()
-	attrs := []any{"gate", name}
+// unknown, admitted under cfg on the gate named gate; a ctx that ended while
+// it logged answers its own error.
+func writeUnclassified(ctx context.Context, cfg *Config, gate, method string) error {
+	attrs := []any{"gate", gate}
 	if method != "" {
 		attrs = append(attrs, "method", method)
 	}
-	logger.ErrorContext(ctx, "callgate: an attempt inside Act was refused before it was sent: it may write, and whether it does is not known", attrs...)
-	return &RefusedError{Code: CodeWriteUnclassified, Service: svc, Err: ErrWriteUnclassified}
+	cfg.Logger.ErrorContext(ctx, "callgate: an attempt inside Act was refused before it was sent: it may write, and whether it does is not known", attrs...)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return &RefusedError{Code: CodeWriteUnclassified, Service: cfg.Service, Err: ErrWriteUnclassified}
 }

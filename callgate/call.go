@@ -142,14 +142,14 @@ func classOf(ctx context.Context) Class {
 	return c
 }
 
-// Call admits a call of class c, runs fn and learns from its error. A
-// refusal, with fn never run, is a *RefusedError. When ctx ended and fn
-// failed, Call returns ctx's error and learns only a limit. A Deferred
-// answer is an upstream_reserve *RefusedError wrapping fn's error; any other
-// error is fn's own. After a hold with no stated end the first call is a
-// trial (docs/admission-and-learning.md). fn must not call its own gate: a
-// nested Call takes a second slot, and its attempts are not the outer
-// call's.
+// Call admits a call of class c, runs fn and learns from its error, by the
+// rules of docs/admission-and-learning.md. A ctx that ended before fn ran
+// answers its own error, and a refusal, with fn never run, is a
+// *RefusedError. When ctx ended and fn failed, Call returns ctx's error and
+// learns only a limit. A Deferred answer is an upstream_reserve
+// *RefusedError wrapping fn's error; any other error is fn's own. fn must
+// not call its own gate: a nested Call takes a second slot, and its attempts
+// are not the outer call's.
 func (b *Binding) Call(ctx context.Context, c Class, fn func(context.Context) error) error {
 	end, err := b.run(ctx, c, false, fn)
 	b.g.observeCall(c, end.result, end.took)
@@ -166,10 +166,8 @@ type callEnd struct {
 	ran    bool
 }
 
-// run admits, waits and runs fn on ctx. With act, for Act, fn and its
-// learning run on ctx's values and deadline without its cancel, a ctx
-// cancelled before the send runs nothing, and the gate refuses an attempt whose
-// write fact is unknown.
+// run admits, waits and runs fn on ctx, under Act's contract when act is
+// set.
 func (b *Binding) run(ctx context.Context, c Class, act bool, fn func(context.Context) error) (callEnd, error) {
 	if c < Person || c > Held {
 		return callEnd{result: resultError}, errClass
@@ -179,7 +177,10 @@ func (b *Binding) run(ctx context.Context, c Class, act bool, fn func(context.Co
 	}
 	var paced *starter
 	if c == Background {
-		paced = b.g.queueStart(ctx.Value(priorityKey) != nil)
+		var err error
+		if paced, err = b.g.queueStart(ctx, ctx.Value(priorityKey) != nil); err != nil {
+			return callEnd{result: refusalResult(err)}, err
+		}
 		defer b.g.leaveStart(paced)
 	}
 	cfg, run, err := b.admitSlot(ctx, c, paced)
@@ -244,18 +245,11 @@ func (b *Binding) admit(ctx context.Context, c Class, take bool, paced *starter)
 	for {
 		switch err := b.checkRecord(ctx); {
 		case errors.Is(err, errUnchecked):
-			return Config{}, false, b.g.busy()
+			return Config{}, false, b.g.busy(ctx)
 		case err != nil:
 			return Config{}, false, err
 		}
-		if paced != nil {
-			// A start taken for a caller already gone would space the next
-			// call from a send that never happens.
-			if err := ctx.Err(); err != nil {
-				return Config{}, false, err
-			}
-		}
-		cfg, wait, run, err := b.admitOnce(c, take, paced)
+		cfg, wait, run, err := b.admitOnce(ctx, c, take, paced)
 		if err != nil || wait == nil {
 			return cfg, run, err
 		}
@@ -265,21 +259,24 @@ func (b *Binding) admit(ctx context.Context, c Class, take bool, paced *starter)
 	}
 }
 
-func (b *Binding) admitOnce(c Class, take bool, paced *starter) (cfg Config, wait <-chan struct{}, run bool, err error) {
+func (b *Binding) admitOnce(ctx context.Context, c Class, take bool, paced *starter) (cfg Config, wait <-chan struct{}, run bool, err error) {
 	g := b.g
 	g.mu.Lock()
-	defer g.unlock()
-	err = g.leftRefusal(g.cfg.Service, b.released.Load())
-	if err != nil {
-		return Config{}, nil, false, err
+	defer g.mu.Unlock()
+	now := time.Now()
+	// The group lookup comes first, so ctx is read under the g.mu hold that
+	// takes the trial and the paced start: a start taken for a caller already
+	// gone would space the next call from a send that never happens.
+	whole := g.wholeHold(now)
+	if refusal := g.ended(ctx, b.released.Load()); refusal != nil {
+		return Config{}, nil, false, refusal
 	}
 	cred := g.credential(b.key)
 	if wait, err = b.credentialAdmits(cred); wait != nil || err != nil {
 		return Config{}, wait, false, err
 	}
-	now := time.Now()
-	if until := g.wholeHold(now); until.After(now) {
-		return Config{}, nil, false, g.refuse(CodeHeld, until)
+	if whole.After(now) {
+		return Config{}, nil, false, g.refuse(CodeHeld, whole)
 	}
 	if cred.authUntil.After(now) {
 		return Config{}, nil, false, g.refuse(CodeCredentialWait, cred.authUntil)
@@ -318,9 +315,9 @@ func (b *Binding) credentialAdmits(cred *credState) (<-chan struct{}, error) {
 	return nil, nil
 }
 
-// refuse is the gate's refusal of code until until; g.mu is held.
+// refuse is the gate's refusal of code until until.
 func (g *Gate) refuse(code errcode.Code, until time.Time) error {
-	return &RefusedError{Code: code, Service: g.cfg.Service, Until: until}
+	return &RefusedError{Code: code, Service: g.service, Until: until}
 }
 
 // learn turns fn's error into the call's result, its answer and at most one
@@ -458,19 +455,28 @@ func (b *Binding) live() bool { return !b.released.Load() && b.g.left() == nil }
 // its Set during it.
 func (g *Gate) stopped(err error) error {
 	if errors.Is(err, errLeft) {
-		return g.leftRefusal(g.config().Service, false)
+		return g.leftRefusal(false)
 	}
 	return err
 }
 
+// ended is the answer every admission gives first: ctx's error once ctx has
+// ended, then the refusal of a released binding or a gate out of its Set.
+func (g *Gate) ended(ctx context.Context, released bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return g.leftRefusal(released)
+}
+
 // leftRefusal is the refusal of a call or attempt on a released binding or a
-// gate that left its Set, nil for neither; svc is the gate's Service.
-func (g *Gate) leftRefusal(svc string, released bool) error {
+// gate that left its Set, nil for neither.
+func (g *Gate) leftRefusal(released bool) error {
 	if released {
-		return &RefusedError{Code: CodeBindingReleased, Service: svc, Err: ErrReleased}
+		return &RefusedError{Code: CodeBindingReleased, Service: g.service, Err: ErrReleased}
 	}
 	if gone := g.left(); gone != nil {
-		return &RefusedError{Code: CodeGateRemoved, Service: svc, Err: gone}
+		return &RefusedError{Code: CodeGateRemoved, Service: g.service, Err: gone}
 	}
 	return nil
 }
