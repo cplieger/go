@@ -180,4 +180,4 @@ The observer runs on the calling goroutine, outside any lock, so concurrent call
 
 - `JitteredBackoff(d)` returns a random duration in `[d/2, d]`.
 - `SafeDouble(d)` doubles `d` and stops at the largest duration instead of overflowing.
-- `SleepCtx(ctx, d)` sleeps for `d` and returns early with `ctx.Err()` when the context ends.
+- `SleepCtx(ctx, d)` sleeps for `d` and returns early with `ctx.Err()` when the context ends. A context that has already ended returns `ctx.Err()` at once, and a `d` of zero or less returns nil without reading the context.
