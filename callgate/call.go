@@ -361,8 +361,9 @@ func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error, la
 }
 
 // canceledEnd is the answer of a call whose ctx ended: ctx's error, and a
-// Transient answer, since what it sent may have run, unsure when Classify
-// read err, fn's error, as unsure.
+// Transient answer, since what it sent may have run. It keeps a's Unsure
+// unless err, fn's error, is a gate refusal: Act reads that doubt from the
+// call's attempts.
 func canceledEnd(ctx context.Context, err error, a Answer) (string, Answer, error) {
 	_, gated := refusalIn(err)
 	return resultCanceled, Answer{Kind: Transient, Cause: httpclient.CauseOf(ctx.Err()), Unsure: a.Unsure && !gated}, ctx.Err()

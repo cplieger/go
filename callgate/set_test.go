@@ -876,8 +876,6 @@ func TestClose_stopsEveryGateBeforeItWaitsForObservers(t *testing.T) {
 	}
 }
 
-// closeWaits is TestClose_stopsEveryGateBeforeItWaitsForObservers with the
-// observers released in order.
 func closeWaits(t *testing.T, order [2]int) {
 	t.Helper()
 	var s callgate.Set
