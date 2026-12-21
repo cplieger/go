@@ -20,8 +20,8 @@ import (
 // errBadPath, errLiveServer and errLockReached are Listen's refusals that need
 // no detail; none names c.Path, which the caller passed.
 var (
-	errBadPath    = errors.New("ownersock: the socket path is not an absolute, clean file path")
-	errLiveServer = errors.New("ownersock: a server is already listening on the socket path")
+	errBadPath     = errors.New("ownersock: the socket path is not an absolute, clean file path")
+	errLiveServer  = errors.New("ownersock: a server is already listening on the socket path")
 	errLockReached = fmt.Errorf("the lock file can be opened by another user, who could hold it so no start succeeds: %w",
 		filesafe.ErrNoCustody)
 )
