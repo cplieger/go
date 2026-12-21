@@ -104,16 +104,18 @@ func TestWriteCap_noStoreCallStartsOnceTheAttemptEnded(t *testing.T) {
 	}
 }
 
-// endingRecords is a record store whose Hash returns only once its context
-// ends, still answering a fingerprint, and whose Verify ends the context
-// armed in cancel; it counts the store calls started after either.
+// endingRecords is a record store whose Hash, with hashWaits, returns only
+// once its context ends, still answering a fingerprint, and whose Verify ends
+// the context armed in cancel; it counts the store calls started after
+// either.
 type endingRecords struct {
 	*store
-	cancel  atomic.Pointer[context.CancelFunc]
-	ended   atomic.Bool
-	after   atomic.Int32
-	reads   atomic.Int32
-	deletes atomic.Int32
+	hashWaits bool
+	cancel    atomic.Pointer[context.CancelFunc]
+	ended     atomic.Bool
+	after     atomic.Int32
+	reads     atomic.Int32
+	deletes   atomic.Int32
 }
 
 func (s *endingRecords) started() {
@@ -124,8 +126,10 @@ func (s *endingRecords) started() {
 
 func (s *endingRecords) Hash(ctx context.Context, c masked.Secret) (string, error) {
 	s.started()
-	<-ctx.Done()
-	s.ended.Store(true)
+	if s.hashWaits {
+		<-ctx.Done()
+		s.ended.Store(true)
+	}
 	return s.store.Hash(context.WithoutCancel(ctx), c)
 }
 
@@ -161,7 +165,7 @@ func (s *endingRecords) arm(cancel context.CancelFunc) { s.cancel.Store(&cancel)
 
 func TestDisableSave_noStoreCallStartsOnceItsTimeoutEnded(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		rs := &endingRecords{store: newStore()}
+		rs := &endingRecords{store: newStore(), hashWaits: true}
 		b := newGate(t, rs.store, func(c *callgate.Config) { c.Disables = rs }).Bind(t.Context(), secret("key-a"))
 		if err := b.Call(t.Context(), callgate.Person, returns(attributedRefused())); err == nil {
 			t.Fatal("an attributed refusal returned nil")
@@ -210,17 +214,16 @@ func TestRecordCheck_anEndedCheckLeavesTheCredentialUnchecked(t *testing.T) {
 	}
 }
 
-// cancelOnLog ends cancel at the first record logged while armed.
+// cancelOnLog ends the cancel armed in it at the next record logged.
 type cancelOnLog struct {
-	cancel context.CancelFunc
-	armed  *atomic.Bool
+	cancel *atomic.Pointer[context.CancelFunc]
 }
 
 func (h cancelOnLog) Enabled(context.Context, slog.Level) bool { return true }
 
 func (h cancelOnLog) Handle(context.Context, slog.Record) error {
-	if h.armed.CompareAndSwap(true, false) {
-		h.cancel()
+	if cancel := h.cancel.Swap(nil); cancel != nil {
+		(*cancel)()
 	}
 	return nil
 }
@@ -233,9 +236,9 @@ func TestCall_aCallEndedAsItsRecordCheckFailsAnswersItsContext(t *testing.T) {
 	st := newStore()
 	st.fault(&st.readErr, errors.New("store down"))
 	ctx, cancel := context.WithCancel(t.Context())
-	armed := &atomic.Bool{}
-	b := newGate(t, st, func(c *callgate.Config) { c.Logger = slog.New(cancelOnLog{cancel: cancel, armed: armed}) }).Bind(t.Context(), secret("key-a"))
-	armed.Store(true)
+	armed := &atomic.Pointer[context.CancelFunc]{}
+	b := newGate(t, st, func(c *callgate.Config) { c.Logger = slog.New(cancelOnLog{cancel: armed}) }).Bind(t.Context(), secret("key-a"))
+	armed.Store(&cancel)
 	called := false
 	err := b.Call(ctx, callgate.Person, func(context.Context) error { called = true; return nil })
 	var re *callgate.RefusedError
@@ -244,5 +247,70 @@ func TestCall_aCallEndedAsItsRecordCheckFailsAnswersItsContext(t *testing.T) {
 	}
 	if called {
 		t.Error("fn ran for a call whose context ended in its record check")
+	}
+}
+
+func TestAttempt_anUnclassifiedWriteEndedAsItIsLoggedAnswersItsContext(t *testing.T) {
+	armed := &atomic.Pointer[context.CancelFunc]{}
+	g := newGate(t, newStore(), hookFed, func(c *callgate.Config) { c.Logger = slog.New(cancelOnLog{cancel: armed}) })
+	var err error
+	g.Bind(t.Context(), secret("key-a")).Act(t.Context(), callgate.Person, func(ctx context.Context) error {
+		actx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		armed.Store(&cancel)
+		_, err = g.Admit(actx, callgate.Attempt{Write: true})
+		return err
+	})
+	var re *callgate.RefusedError
+	if !errors.Is(err, context.Canceled) || errors.As(err, &re) {
+		t.Errorf("Admit of an unclassified write ended as it was logged = %v, want context.Canceled and no refusal", err)
+	}
+}
+
+func TestSettle_anEndedContextRunsNoReread(t *testing.T) {
+	called := false
+	r := callgate.Settle(endedContext(t), callgate.Result{Outcome: callgate.OutcomeUnknown}, func(context.Context) (bool, error) {
+		called = true
+		return true, nil
+	})
+	if called {
+		t.Error("Settle ran the re-read on an ended context")
+	}
+	if r.Outcome != callgate.OutcomeUnknown || !errors.Is(r.Err, context.Canceled) {
+		t.Errorf("Settle on an ended context = %+v, want OutcomeUnknown with context.Canceled", r)
+	}
+}
+
+func TestForget_anEndedForgetOrProbeLeavesMemoryAsItWas(t *testing.T) {
+	for _, op := range []string{"forget", "probe"} {
+		t.Run(op, func(t *testing.T) {
+			rs := &endingRecords{store: newStore()}
+			rs.store.fault(&rs.store.putErr, errors.New("store down"))
+			g := newGate(t, rs.store, func(c *callgate.Config) { c.Disables = rs })
+			b := g.Bind(t.Context(), secret("key-a"))
+			if err := b.Call(t.Context(), callgate.Person, returns(attributedRefused())); err == nil {
+				t.Fatal("an attributed refusal returned nil")
+			}
+			rs.store.fault(&rs.store.putErr, nil)
+			// Another credential's record, so the delete pass verifies once and finds no match.
+			other := callgate.Record{At: time.Now(), Fingerprint: "fp:key-b", Reason: callgate.DisableRefused}
+			if err := rs.store.PutDisable(t.Context(), service, other); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			rs.arm(cancel)
+			var err error
+			if op == "forget" {
+				err = g.Forget(ctx, secret("key-a"))
+			} else {
+				_, err = g.Probe(ctx, secret("key-a"), returns(nil))
+			}
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("%s ended in its delete pass = %v, want context.Canceled", op, err)
+			}
+			if s := b.State(); s.Code != callgate.StateCredentialDisabled {
+				t.Errorf("State after the ended %s = %+v, want credential_disabled still", op, s)
+			}
+		})
 	}
 }

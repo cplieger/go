@@ -185,6 +185,32 @@ func TestPace_theContextOutranksTheGateLeaving(t *testing.T) {
 	}
 }
 
+func TestPace_anEndedContextIsNotADueStart(t *testing.T) {
+	g := endedTestGate(t)
+	s, err := g.queueStart(t.Context(), false)
+	if err != nil {
+		t.Fatalf("queueStart: %v", err)
+	}
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := g.pace(ended, s); !errors.Is(err, context.Canceled) {
+		t.Errorf("pace of a due start on an ended context = %v, want context.Canceled", err)
+	}
+}
+
+func TestQueueStart_anEndedContextJoinsNoQueue(t *testing.T) {
+	g := endedTestGate(t)
+	respaced := g.respaced
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	if s, err := g.queueStart(ended, true); s != nil || !errors.Is(err, context.Canceled) {
+		t.Errorf("queueStart on an ended context = (%v, %v), want (nil, context.Canceled)", s, err)
+	}
+	if len(g.starts) != 0 || g.respaced != respaced {
+		t.Errorf("start queue %d long, respaced replaced %v; want an empty queue, no wake", len(g.starts), g.respaced != respaced)
+	}
+}
+
 func TestAct_aQueuedCallWhoseContextEndsIsRefusedUnsent(t *testing.T) {
 	for range 64 {
 		synctest.Test(t, func(t *testing.T) {
