@@ -814,6 +814,38 @@ func TestSleepCtx_cancelled_context_no_goroutine_leak(t *testing.T) {
 	}
 }
 
+// select picks at random between ready cases, and a nanosecond timer has fired
+// by the time SleepCtx waits on it, so only a check of ctx first answers alike.
+func TestSleepCtx_AnEndedContextWinsOverAFiredTimer(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for i := range 64 {
+		if err := SleepCtx(ctx, time.Nanosecond); !errors.Is(err, context.Canceled) {
+			t.Fatalf("call %d: SleepCtx(ended ctx, 1ns) = %v, want context.Canceled", i+1, err)
+		}
+	}
+}
+
+// A context the caller ends after an attempt stops GetBytes before another
+// attempt, though the microsecond backoff's timer has fired by then.
+func TestGetBytes_AnEndedContextMakesNoFurtherAttempt(t *testing.T) {
+	t.Parallel()
+	unavailable := roundTripperFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: http.Header{}, Body: http.NoBody}, nil
+	})
+	for i := range 32 {
+		ctx, cancel := context.WithCancel(t.Context())
+		attempts := 0
+		_, err := GetBytes(ctx, &http.Client{Transport: unavailable}, "http://example.invalid/", WithMaxAttempts(2), WithBaseDelay(time.Microsecond),
+			WithObserver(Observer{Attempt: func(Attempt) { attempts++; cancel() }}))
+		cancel()
+		if attempts != 1 || !errors.Is(err, context.Canceled) {
+			t.Fatalf("run %d: %d attempts, error %v; want 1 attempt and context.Canceled", i+1, attempts, err)
+		}
+	}
+}
+
 // --- Do rate-limit-only mode: attempt clamp and Retry-After vs maxWait boundary ---
 
 func TestDoRateLimitOnly_zero_attempts_clamps_to_one(t *testing.T) {
