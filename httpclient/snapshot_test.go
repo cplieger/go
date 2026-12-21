@@ -20,6 +20,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -414,6 +415,104 @@ func TestARetryAfterHeaderIsReadOnce(t *testing.T) {
 	check("the transport", got)
 }
 
+// editingBody is a retryable response's body whose drain takes time and
+// edits the response's Retry-After header.
+type editingBody struct {
+	header http.Header
+	takes  time.Duration
+}
+
+func (b editingBody) Read([]byte) (int, error) {
+	time.Sleep(b.takes)
+	b.header.Set("Retry-After", "1")
+	return 0, io.EOF
+}
+
+func (editingBody) Close() error { return nil }
+
+func TestARetryAfterIsReadOnArrival(t *testing.T) {
+	const hook, asked = 10 * time.Second, 30 * time.Second
+	// first answers 503 with header h once, then 200, recording each send.
+	first := func(sends *[]time.Time, h http.Header, body func(http.Header) io.ReadCloser) http.RoundTripper {
+		return roundTripperFunc(func(*http.Request) (*http.Response, error) {
+			*sends = append(*sends, time.Now())
+			if len(*sends) == 1 {
+				return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: h, Body: body(h)}, nil
+			}
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: http.NoBody}, nil
+		})
+	}
+	noBody := func(http.Header) io.ReadCloser { return http.NoBody }
+	record := func(got *[]Attempt) Observer { return Observer{Attempt: func(a Attempt) { *got = append(*got, a) }} }
+	want := func(t *testing.T, got []Attempt, sends []time.Time, wait, gap time.Duration) {
+		t.Helper()
+		if len(got) == 0 || len(sends) != 2 {
+			t.Fatalf("%d attempts, %d sends; want a retry", len(got), len(sends))
+		}
+		if a, sent := got[0], sends[1].Sub(sends[0]); a.RetryAfter != wait || a.Wait != wait || sent != gap {
+			t.Errorf("RetryAfter %v, Wait %v, next send after %v; want %v, %v, %v", a.RetryAfter, a.Wait, sent, wait, wait, gap)
+		}
+	}
+	roundTrip := func(t *testing.T, rt http.RoundTripper, cfg TransportConfig) {
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://example.invalid/", http.NoBody)
+		if resp, err := NewRetryRoundTripper(rt, cfg).RoundTrip(req); err == nil {
+			_ = resp.Body.Close()
+		}
+	}
+	t.Run("the transport, a CheckRetry that edits the header", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			var sends []time.Time
+			var got []Attempt
+			h := http.Header{"Retry-After": {time.Now().Add(asked).UTC().Format(http.TimeFormat)}}
+			check := func(_ context.Context, resp *http.Response, _ error) (bool, error) {
+				if resp.StatusCode != http.StatusServiceUnavailable {
+					return false, nil
+				}
+				resp.Header.Set("Retry-After", "1")
+				time.Sleep(hook)
+				return true, nil
+			}
+			roundTrip(t, first(&sends, h, noBody), TransportConfig{MaxAttempts: 2, CheckRetry: check, Observer: record(&got)})
+			want(t, got, sends, asked, hook+asked)
+		})
+	})
+	t.Run("GetBytes, a body drain that edits the header", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			var sends []time.Time
+			var got []Attempt
+			h := http.Header{"Retry-After": {time.Now().Add(asked).UTC().Format(http.TimeFormat)}}
+			drained := func(h http.Header) io.ReadCloser { return editingBody{header: h, takes: hook} }
+			_, _ = GetBytes(t.Context(), &http.Client{Transport: first(&sends, h, drained)}, "http://example.invalid/", WithMaxAttempts(2), WithObserver(record(&got)))
+			want(t, got, sends, asked, hook+asked)
+		})
+	})
+	t.Run("the transport, an over-cap value", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			var sends []time.Time
+			var got []Attempt
+			roundTrip(t, first(&sends, http.Header{"Retry-After": {"120"}}, noBody), TransportConfig{MaxAttempts: 2, Observer: record(&got)})
+			want(t, got, sends, RetryAfterCap, RetryAfterCap)
+		})
+	})
+	t.Run("GetBytes, an over-cap value", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			var sends []time.Time
+			var got []Attempt
+			always := roundTripperFunc(func(*http.Request) (*http.Response, error) {
+				sends = append(sends, time.Now())
+				return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: http.Header{"Retry-After": {"120"}}, Body: http.NoBody}, nil
+			})
+			_, err := GetBytes(t.Context(), &http.Client{Transport: always}, "http://example.invalid/", WithMaxAttempts(2), WithObserver(record(&got)))
+			want(t, got, sends, RetryAfterCap, RetryAfterCap)
+			hint, hinted := errors.AsType[RetryAfterHint](err)
+			status, ok := errors.AsType[*StatusError](err)
+			if !hinted || hint.RetryAfterHint() != RetryAfterCap || !ok || status.RetryAfter() != 120*time.Second {
+				t.Errorf("the exhaustion: hint %v (%v), status error %v (%v); want a %v hint over a raw 2m0s", hinted, err, ok, status, RetryAfterCap)
+			}
+		})
+	})
+}
+
 // countedPanicTimeout counts its Timeout calls, each of which panics.
 type countedPanicTimeout struct{ n *int }
 
@@ -495,7 +594,7 @@ func (a opAlias) As(target any) bool {
 func TestASelfCyclicOpErrorHandedOutByAsEnds(t *testing.T) {
 	const child = "httpclient-self-cyclic-op-child"
 	if slices.Contains(flag.Args(), child) {
-		debug.SetMaxStack(32 << 20) // a read that recurses fails the child, not the suite
+		debug.SetMaxStack(32 << 20)
 		op := &net.OpError{Op: "read", Net: "tcp"}
 		op.Err = op
 		if IsTransient(opAlias{op}) {
@@ -872,11 +971,8 @@ func TestTheReadMergesValuesByPointerIdentityAlone(t *testing.T) {
 	}
 }
 
-// CauseOf on an error read in part names the cause the read reached: a reset
-// at slot 128 rather than a DNS failure at 129, and the DNS failure when the
-// two swap.
 func TestCauseOfNamesWhatTheReadReached(t *testing.T) {
-	shared := errors.Join(resets(62)...)
+	shared := errors.Join(slices.Repeat([]error{errors.New(canaryText)}, 62)...)
 	dns := &net.DNSError{Err: canaryText, Name: "host.invalid"}
 	for _, tc := range []struct {
 		name string
@@ -886,7 +982,8 @@ func TestCauseOfNamesWhatTheReadReached(t *testing.T) {
 		{"a reset at slot 128", []error{syscall.ECONNRESET, dns}, CauseReset},
 		{"a DNS failure at slot 128", []error{dns, syscall.ECONNRESET}, CauseDNS},
 	} {
-		// The join and two 63-slot occurrences of shared fill 127 slots.
+		// The join and two 63-slot occurrences of shared fill 127 slots with
+		// leaves that name no cause, so only slot 128 decides.
 		err := errors.Join(append([]error{shared, shared}, tc.last...)...)
 		if raw, reduced := CauseOf(err), CauseOf(LogSafeError(err)); raw != tc.want || reduced != tc.want {
 			t.Errorf("%s: CauseOf raw %v, reduced %v, want %v", tc.name, raw, reduced, tc.want)
@@ -894,9 +991,6 @@ func TestCauseOfNamesWhatTheReadReached(t *testing.T) {
 	}
 }
 
-// ProxyConnectErrorOf answers what its read reached: a tunnel read whole ahead
-// of a suffix past the bound, a later *ProxyConnectError within the read over
-// that tunnel, never one past the read, and the first non-nil one itself.
 func TestProxyConnectErrorOfAnswersWhatItsReadReached(t *testing.T) {
 	refused := &ProxyConnectError{reason: ProxyRefused}
 	for _, tc := range []struct {
@@ -916,49 +1010,64 @@ func TestProxyConnectErrorOfAnswersWhatItsReadReached(t *testing.T) {
 	if pce, ok := ProxyConnectErrorOf(errors.Join(first, refused)); !ok || pce != first {
 		t.Errorf("ProxyConnectErrorOf = %p, %v; want the first one, %p", pce, ok, first)
 	}
+	handed := &ProxyConnectError{reason: ProxyUnavailable}
+	if pce, ok := ProxyConnectErrorOf(branches{refusedDial(), asOnly{handed}}); !ok || pce != handed {
+		t.Errorf("a typed failure an As answer hands out after a tunnel: ProxyConnectErrorOf = %p, %v; want %p", pce, ok, handed)
+	}
 }
 
-// errors.As on reduced errors with fields an app can set hands out a fresh
-// copy on each call, which no edit of the original or of an earlier copy
-// reaches; errors.Is still matches the original; a reduced network error that
-// timed out answers Timeout true.
 func TestReducedCopiesStayDetached(t *testing.T) {
-	redirect := &RedirectRefusedError{Origin: "https://example.invalid", Reason: RedirectNotAllowed}
-	r := LogSafeError(redirect)
-	a, okA := errors.AsType[*RedirectRefusedError](r)
-	b, okB := errors.AsType[*RedirectRefusedError](r)
-	if !okA || !okB || a == b || a == redirect {
-		t.Fatalf("errors.As gave %p and %p for %p, want two fresh copies", a, b, redirect)
-	}
-	a.Origin, redirect.Origin = "https://edited.invalid", "https://changed.invalid"
-	if c, _ := errors.AsType[*RedirectRefusedError](r); c.Origin != "https://example.invalid" || c.Error() != "redirects not allowed" {
-		t.Errorf("a copy after the edits: Origin %q, Error %q", c.Origin, c.Error())
-	}
-	if !errors.Is(r, redirect) {
-		t.Error("errors.Is no longer matches the original *RedirectRefusedError")
-	}
-	proxy := &ProxyError{Input: ProxyHTTP, Reason: ProxyNoScheme}
-	rp := LogSafeError(proxy)
-	if _, direct := rp.(*ProxyError); direct {
-		t.Error("a direct type assertion still finds the *ProxyError")
-	}
-	if !errors.Is(rp, proxy) {
-		t.Error("errors.Is no longer matches the original *ProxyError")
-	}
-	first, _ := errors.AsType[*ProxyError](rp)
-	first.Reason = 0
-	if again, _ := errors.AsType[*ProxyError](rp); again.Reason != ProxyNoScheme {
-		t.Errorf("an edit of a copy reached the reduction: Reason %v", again.Reason)
-	}
-	timedOut := LogSafeError(&net.OpError{Op: "read", Net: "tcp", Err: os.ErrDeadlineExceeded})
-	if ne, ok := errors.AsType[net.Error](timedOut); !ok || !ne.Timeout() {
-		t.Errorf("errors.As to net.Error on a reduced timeout: %v, %v; want Timeout true", ne, ok)
-	}
+	t.Run("a redirect refusal", func(t *testing.T) {
+		redirect := &RedirectRefusedError{Origin: "https://example.invalid", Reason: RedirectNotAllowed}
+		r := LogSafeError(redirect)
+		a, okA := errors.AsType[*RedirectRefusedError](r)
+		b, okB := errors.AsType[*RedirectRefusedError](r)
+		if !okA || !okB || a == b || a == redirect || b == redirect {
+			t.Fatalf("errors.As gave %p and %p for %p, want two fresh copies", a, b, redirect)
+		}
+		a.Origin, a.Reason = "https://edited.invalid", RedirectTooMany
+		redirect.Origin, redirect.Reason = "https://changed.invalid", RedirectDowngrade
+		c, _ := errors.AsType[*RedirectRefusedError](r)
+		if c == a || c == redirect || c.Origin != "https://example.invalid" || c.Reason != RedirectNotAllowed || c.Error() != "redirects not allowed" {
+			t.Errorf("a copy after both edits: %p (earlier %p, original %p), Origin %q, Reason %v, Error %q", c, a, redirect, c.Origin, c.Reason, c.Error())
+		}
+		if !errors.Is(r, redirect) {
+			t.Error("errors.Is no longer matches the original *RedirectRefusedError")
+		}
+	})
+	t.Run("a proxy setting refusal", func(t *testing.T) {
+		proxy := &ProxyError{Input: ProxyHTTP, Reason: ProxyNoScheme}
+		rp := LogSafeError(proxy)
+		if _, direct := rp.(*ProxyError); direct {
+			t.Error("a direct type assertion still finds the *ProxyError")
+		}
+		first, okFirst := errors.AsType[*ProxyError](rp)
+		second, okSecond := errors.AsType[*ProxyError](rp)
+		if !okFirst || !okSecond || first == second || first == proxy || second == proxy {
+			t.Fatalf("errors.As gave %p and %p for %p, want two fresh copies", first, second, proxy)
+		}
+		first.Input, first.Reason = ProxyHTTPS, ProxyBadPort
+		proxy.Input, proxy.Reason = ProxyHTTPS, ProxyNoHost
+		again, _ := errors.AsType[*ProxyError](rp)
+		if again == first || again == proxy || again.Input != ProxyHTTP || again.Reason != ProxyNoScheme || again.Error() != "invalid HTTP_PROXY: no_scheme" {
+			t.Errorf("a copy after both edits: %p (earlier %p, original %p), Input %v, Reason %v, Error %q", again, first, proxy, again.Input, again.Reason, again.Error())
+		}
+		if !errors.Is(rp, proxy) {
+			t.Error("errors.Is no longer matches the original *ProxyError")
+		}
+	})
+	t.Run("a network timeout", func(t *testing.T) {
+		// os.ErrDeadlineExceeded's own Temporary is true, so false tells the
+		// recorded answer from the native one.
+		timedOut := LogSafeError(&net.OpError{Op: "read", Net: "tcp", Err: os.ErrDeadlineExceeded})
+		ne, ok := errors.AsType[net.Error](timedOut)
+		temporary, _ := ne.(interface{ Temporary() bool })
+		if !ok || !ne.Timeout() || temporary.Temporary() {
+			t.Errorf("errors.As to net.Error on a reduced timeout: %v, %v; want Timeout true, Temporary false", ne, ok)
+		}
+	})
 }
 
-// The outcome of a GetBytes or transport call that ended on its last
-// attempt's failure carries that attempt's diagnostic; an exhaustion, a retry
-// hook's failure and a context stop carry their own.
 func TestEveryDoorsOutcomeReusesTheLastAttemptsDiagnostic(t *testing.T) {
 	answer := func(code int) http.RoundTripper {
 		return roundTripperFunc(func(*http.Request) (*http.Response, error) {
@@ -999,29 +1108,36 @@ func TestEveryDoorsOutcomeReusesTheLastAttemptsDiagnostic(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	own := map[string]func() ([]Attempt, Outcome){
-		"GetBytes's exhaustion": func() ([]Attempt, Outcome) { return get(t.Context(), http.StatusServiceUnavailable, func() {}) },
-		"a context stop":        func() ([]Attempt, Outcome) { return get(ctx, http.StatusServiceUnavailable, cancel) },
-		"a retry hook's failure": func() ([]Attempt, Outcome) {
-			check := func(context.Context, *http.Response, error) (bool, error) { return false, errors.New(canaryText) }
+	checks := 0
+	own := map[string]struct {
+		run      func() ([]Attempt, Outcome)
+		attempts int
+		is       func(error) bool
+	}{
+		"GetBytes's exhaustion": {func() ([]Attempt, Outcome) { return get(t.Context(), http.StatusServiceUnavailable, func() {}) }, 2,
+			func(err error) bool { return strings.HasPrefix(err.Error(), "retries exhausted after ") }},
+		"a context stop": {func() ([]Attempt, Outcome) { return get(ctx, http.StatusServiceUnavailable, cancel) }, 1,
+			func(err error) bool { return errors.Is(err, context.Canceled) }},
+		"a retry hook's failure": {func() ([]Attempt, Outcome) {
+			check := func(context.Context, *http.Response, error) (bool, error) {
+				checks++
+				return false, errors.New(canaryText)
+			}
 			return trip(TransportConfig{CheckRetry: check}, refused)
-		},
+		}, 1, func(err error) bool { return err.Error() == "httpclient: check retry" && checks == 1 }},
 	}
-	for name, run := range own {
-		attempts, out := run()
-		if out.Err == nil || out.Err == last(attempts) {
-			t.Errorf("%s: outcome %v, last attempt's %v: want an outcome error of its own", name, out.Err, last(attempts))
+	for name, tc := range own {
+		attempts, out := tc.run()
+		if len(attempts) != tc.attempts || out.Err == nil || out.Err == last(attempts) || !tc.is(out.Err) {
+			t.Errorf("%s: %d attempts, outcome %v, last attempt's %v: want %d attempts and an outcome error of its own", name, len(attempts), out.Err, last(attempts), tc.attempts)
 		}
 	}
 }
 
-// The retry line of a rate-limited attempt names the 429 that decides it,
-// beside a reduced SOCKS5 failure a wrapper forwards, in either order and
-// under both rate-limit modes.
 func TestTheRetryLineNamesTheDecidingStatus(t *testing.T) {
 	socksOp := &net.OpError{Op: opSocksConnect, Net: "tcp", Err: errors.New("unknown error host unreachable")}
-	limited := NewStatusError(http.StatusTooManyRequests, 2*time.Second)
 	forwarded := asAndUnwrap{LogSafeError(socksOp)}
+	limited := asAndUnwrap{LogSafeError(NewStatusError(http.StatusTooManyRequests, 2*time.Second))}
 	for order, err := range map[string]error{"socks first": errors.Join(forwarded, limited), "429 first": errors.Join(limited, forwarded)} {
 		for mode, opt := range map[string]DoOption{"retry": WithRateLimitRetry(10 * time.Second), "only": WithRateLimitOnly(10 * time.Second)} {
 			var buf bytes.Buffer
@@ -1029,18 +1145,19 @@ func TestTheRetryLineNamesTheDecidingStatus(t *testing.T) {
 			if a, _ := firstAttempt(func(context.Context) error { return err }, opt, WithLogger(logger)); a.Status != http.StatusTooManyRequests {
 				t.Errorf("%s, rate limit %s: Attempt.Status %d, want 429", order, mode, a.Status)
 			}
-			if line := buf.String(); !strings.Contains(line, "request failed, retrying") || !strings.Contains(line, "status=429") {
-				t.Errorf("%s, rate limit %s: the retry line %q names no 429", order, mode, line)
+			retry := ""
+			for line := range strings.Lines(buf.String()) {
+				if strings.Contains(line, "request failed, retrying") {
+					retry = line
+				}
+			}
+			if !strings.Contains(retry, " status=429 ") && !strings.HasSuffix(strings.TrimSpace(retry), " status=429") {
+				t.Errorf("%s, rate limit %s: the retry record %q names no status=429", order, mode, retry)
 			}
 		}
 	}
 }
 
-// A 429 in the part of an error that was read does not make the rest
-// retryable: an error read in part is refused under both rate-limit modes, as
-// is a mark beside a proxy's refusal or beside a part not read, while a whole
-// 429 beside a declared no is retried; GetBytes and the transport send an
-// error read in part once, observed or not.
 func TestAnErrorReadInPartRefusesTheRateLimitRetry(t *testing.T) {
 	limited := NewStatusError(http.StatusTooManyRequests, time.Millisecond)
 	cyc := &cycleJoin{}
@@ -1059,8 +1176,12 @@ func TestAnErrorReadInPartRefusesTheRateLimitRetry(t *testing.T) {
 	} {
 		for mode, opt := range map[string]DoOption{"retry": WithRateLimitRetry(time.Millisecond), "only": WithRateLimitOnly(time.Millisecond)} {
 			for _, observed := range []bool{false, true} {
-				if n, _, _ := runDo(func(context.Context) error { return tc.err }, observed, opt); n != tc.attempts {
+				n, attempts, _ := runDo(func(context.Context) error { return tc.err }, observed, opt)
+				if n != tc.attempts {
 					t.Errorf("%s, rate limit %s, observed %v: Do ran %d attempts, want %d", tc.name, mode, observed, n, tc.attempts)
+				}
+				if observed && tc.attempts == 1 && (len(attempts) != 1 || attempts[0].Wait != 0 || attempts[0].RetryAfter != 0) {
+					t.Errorf("%s, rate limit %s: attempts %+v, want one with no wait and no Retry-After", tc.name, mode, attempts)
 				}
 			}
 		}
