@@ -68,17 +68,14 @@ var (
 	chmod         = (*os.Root).Chmod
 )
 
-// Listen has filesafe.EnsurePrivateDir create c.Path's directory at 0700 or
-// judge an existing one, and filesafe.Trust{}.CheckCustody refuse it unless
-// only root and the server's user can modify it or any directory on the way
-// to it. It binds the socket, sets its mode to 0600 and returns a listener
-// whose Accept peer-checks every connection; Close removes the socket. Off
-// Linux, and for a path over 107 bytes or not absolute and clean, it fails
-// before the directory is touched; the platform refusal matches
-// errors.ErrUnsupported. A live socket refuses start, a dead one is replaced
-// and any other file is refused untouched. Starts on one path wait their turn
-// on a filesafe lease on c.Path+".lock", a file that stays after Close.
-// Directory and lock file refusals match filesafe's sentinels with errors.Is.
+// Listen binds c.Path's socket at 0600 behind a peer-checking Accept; Close
+// removes it. filesafe.EnsurePrivateDir creates the directory at 0700 or
+// judges it, and filesafe.Trust{}.CheckCustody refuses it if anyone but root
+// and the server's user can modify it or a directory above. Off Linux, as an
+// errors.ErrUnsupported, and on a path over 107 bytes, not absolute or not
+// clean, it fails before touching the directory. A live socket refuses start,
+// a dead one is replaced, any other file stays. Starts take turns on a lease
+// on c.Path+".lock"; directory and lock refusals match filesafe's sentinels.
 func Listen(c Config) (net.Listener, error) {
 	if err := platformErr(); err != nil {
 		return nil, err
