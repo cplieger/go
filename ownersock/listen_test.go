@@ -1,11 +1,13 @@
-//go:build darwin || dragonfly || freebsd || illumos || linux || netbsd || openbsd
+//go:build linux
 
 package ownersock
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
+	"log"
 	"log/slog"
 	"net"
 	"os"
@@ -40,10 +42,66 @@ func absent(t *testing.T, p string) {
 	}
 }
 
+// modeDir makes dir with mode, set by chmod so the umask cannot narrow it.
+func modeDir(t *testing.T, dir string, mode os.FileMode) {
+	t.Helper()
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func wantMode(t *testing.T, dir string, mode os.FileMode) {
+	t.Helper()
+	fi, err := os.Lstat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !fi.IsDir() || fi.Mode().Perm() != mode {
+		t.Errorf("the directory is %v, want a %#o directory, unchanged", fi.Mode(), mode)
+	}
+}
+
+func onDefaultLogger(t *testing.T) *syncBuffer {
+	t.Helper()
+	buf := &syncBuffer{}
+	old, w, flags := slog.Default(), log.Writer(), log.Flags()
+	slog.SetDefault(slog.New(slog.NewTextHandler(buf, nil)))
+	t.Cleanup(func() {
+		slog.SetDefault(old)
+		log.SetOutput(w)
+		log.SetFlags(flags)
+	})
+	return buf
+}
+
+// refusedWriter requires Listen's refusal of a socket directory another
+// principal can modify, before the lock file or the socket exists.
+func refusedWriter(t *testing.T, path string) {
+	t.Helper()
+	ln, err := Listen(Config{Path: path, Logger: slog.New(slog.DiscardHandler)})
+	if err == nil {
+		_ = ln.Close()
+		t.Fatal("Listen succeeded, want the directory refused")
+	}
+	if cerr, ok := errors.AsType[*filesafe.CustodyError](err); !ok || !errors.Is(err, filesafe.ErrNoCustody) || cerr.Kind != filesafe.CustodyWriter {
+		t.Errorf("Listen: %v, want filesafe's custody refusal of a writer", err)
+	}
+	noSecret(t, err, "ownersock: socket directory: ")
+	absent(t, path+".lock")
+	absent(t, path)
+}
+
 // unix(7): Linux's sun_path is 108 bytes and a pathname socket's path is
-// NUL-terminated inside it, so 107 bytes is the longest that binds; darwin's
-// is 104, so the 107-byte bind is listen_linux_test.go's.
+// NUL-terminated inside it, so 107 bytes is the longest that binds.
 func TestListen_pathBound(t *testing.T) {
+	t.Run("a 107-byte path binds", func(t *testing.T) {
+		_, path := pathOfLen(t, 107)
+		listens(t, path, nil)
+		dials(t, path)
+	})
 	t.Run("a 108-byte path is refused before the directory is made", func(t *testing.T) {
 		dir, path := pathOfLen(t, 108)
 		ln, err := Listen(Config{Path: path})
@@ -123,24 +181,79 @@ func TestListen_custody(t *testing.T) {
 		}
 		absent(t, dir)
 	})
-	for _, mode := range []os.FileMode{0o750, 0o770} {
-		t.Run("a "+mode.String()+" directory is refused unchanged", func(t *testing.T) {
-			dir, path := sockPaths(t)
-			if err := os.Mkdir(dir, 0o700); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Chmod(dir, mode); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := Listen(Config{Path: path}); !errors.Is(err, filesafe.ErrModeTooOpen) {
-				t.Errorf("Listen: %v, want ErrModeTooOpen", err)
-			}
-			if fi, err := os.Lstat(dir); err != nil || fi.Mode().Perm() != mode {
-				t.Errorf("the refused directory changed: %v %v", fi.Mode(), err)
-			}
-			absent(t, path)
+	t.Run("a directory others can only read is served with one warning on Config.Logger", func(t *testing.T) {
+		dir, path := secretSock(t)
+		modeDir(t, dir, 0o750)
+		defaults := onDefaultLogger(t)
+		logs := &syncBuffer{}
+		listens(t, path, slog.New(slog.NewTextHandler(logs, nil)))
+		dials(t, path)
+		out := logs.String()
+		if n := strings.Count(out, "level=WARN"); n != 1 || !strings.Contains(out, "filesafe: private directory") {
+			t.Errorf("logs %q, want one filesafe reach warning", out)
+		}
+		if strings.Contains(out, secretDir) {
+			t.Errorf("the warning %q names the directory", out)
+		}
+		if got := defaults.String(); got != "" {
+			t.Errorf("slog.Default got %q, want nothing beside Config.Logger", got)
+		}
+		wantMode(t, dir, 0o750)
+	})
+	for _, mode := range []os.FileMode{0o707, 0o770} {
+		t.Run(fmt.Sprintf("a %#o directory others can write is refused unchanged", mode), func(t *testing.T) {
+			dir, path := secretSock(t)
+			modeDir(t, dir, mode)
+			refusedWriter(t, path)
+			wantMode(t, dir, mode)
 		})
 	}
+	t.Run("a directory under a parent others can write, not sticky, is refused and not made", func(t *testing.T) {
+		parent := filepath.Join(shortRoot(t), secretDir)
+		modeDir(t, parent, 0o777)
+		dir := filepath.Join(parent, "d")
+		refusedWriter(t, filepath.Join(dir, "s.sock"))
+		absent(t, dir)
+	})
+	t.Run("a directory made under a sticky parent others can write is served", func(t *testing.T) {
+		parent := filepath.Join(shortRoot(t), "shared")
+		modeDir(t, parent, 0o777|os.ModeSticky)
+		path := filepath.Join(parent, "d", "s.sock")
+		listens(t, path, nil)
+		dials(t, path)
+	})
+	t.Run("a lock file others can open, in a directory they can reach, is refused", func(t *testing.T) {
+		dir, path := secretSock(t)
+		modeDir(t, dir, 0o750)
+		if err := os.WriteFile(path+".lock", nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(path+".lock", 0o644); err != nil {
+			t.Fatal(err)
+		}
+		ln, err := Listen(Config{Path: path, Logger: slog.New(slog.DiscardHandler)})
+		if err == nil {
+			_ = ln.Close()
+			t.Fatal("Listen succeeded, want the lock file refused")
+		}
+		if !errors.Is(err, filesafe.ErrNoCustody) {
+			t.Errorf("Listen: %v, want ErrNoCustody", err)
+		}
+		noSecret(t, err, "ownersock: socket lock: ")
+		absent(t, path)
+	})
+	t.Run("a lock file granting others read, in a directory only its user can search, is served", func(t *testing.T) {
+		dir, path := sockPaths(t)
+		modeDir(t, dir, 0o700)
+		if err := os.WriteFile(path+".lock", nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(path+".lock", 0o644); err != nil {
+			t.Fatal(err)
+		}
+		listens(t, path, nil)
+		dials(t, path)
+	})
 	t.Run("a symlinked directory is refused", func(t *testing.T) {
 		dir, path := sockPaths(t)
 		target := dir + "-target"

@@ -1,4 +1,4 @@
-//go:build darwin || dragonfly || freebsd || illumos || linux || netbsd || openbsd
+//go:build linux
 
 package ownersock
 
@@ -161,6 +161,31 @@ func TestListen_waitsWhileAnotherProcessHoldsTheSocketsLease(t *testing.T) {
 	}
 	waitFor(t, out, "bound\n")
 	dials(t, path)
+}
+
+func TestListen_aLeaseHeldPastLeaseWaitFailsTheStart(t *testing.T) {
+	_, path := privateDir(t)
+	lease, err := filesafe.TryLease(path + ".lock")
+	if err != nil {
+		t.Fatalf("TryLease: %v", err)
+	}
+	t.Cleanup(func() { _ = lease.Close() })
+	old := leaseWait
+	leaseWait = 100 * time.Millisecond
+	t.Cleanup(func() { leaseWait = old })
+	start := time.Now()
+	ln, err := Listen(Config{Path: path, Logger: slog.New(slog.DiscardHandler)})
+	if err == nil {
+		_ = ln.Close()
+		t.Fatal("Listen succeeded while another holder kept the lease")
+	}
+	if waited := time.Since(start); waited > 5*time.Second {
+		t.Errorf("Listen waited %v, want it bounded by leaseWait", waited)
+	}
+	if !errors.Is(err, filesafe.ErrLeaseHeld) {
+		t.Errorf("Listen: %v, want ErrLeaseHeld", err)
+	}
+	absent(t, path)
 }
 
 func TestListen_holdsTheSocketsLeaseAcrossTheBind(t *testing.T) {
