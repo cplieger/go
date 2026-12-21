@@ -7,7 +7,7 @@
 // int32, a Null, a generic list or the union itself; binary32 and ,string
 // scalars; maps keyed by an enum and by bounded text; and texts and sets at
 // their bounds. The other types are declarations Generate refuses or reads
-// apart.
+// apart, and texts and sets a test registers alone.
 package arbforms
 
 import (
@@ -387,6 +387,73 @@ func (Spans) Count() (lo, hi int) { return 1<<20 + 2, 1<<20 + 2 }
 // Spread holds Spans.
 type Spread struct {
 	Spans Spans `json:"spans"`
+}
+
+// Folio is 2^20 bytes of text.
+type Folio string
+
+func (Folio) Bytes() (lo, hi int) { return 1 << 20, 1 << 20 }
+
+// Scroll is at most 2^20 bytes of text.
+type Scroll string
+
+func (Scroll) Bytes() (lo, hi int) { return 0, 1 << 20 }
+
+// Leaf is 4096 bytes of text: long enough that a cost per byte shows, short
+// enough that one stays cheap.
+type Leaf string
+
+func (Leaf) Bytes() (lo, hi int) { return 4096, 4096 }
+
+// Leaves is a set of twelve Leaves, more than the ten items fast-check's
+// default size draws, so every draw takes members from the ranks.
+type Leaves []Leaf
+
+func (Leaves) Set() bool { return true }
+
+func (Leaves) Count() (lo, hi int) { return 12, 12 }
+
+// Volume holds texts and a set whose bytes pass fast-check's size.
+type Volume struct {
+	Folio  Folio  `json:"folio"`
+	Scroll Scroll `json:"scroll"`
+	Leaves Leaves `json:"leaves"`
+}
+
+// Initials is a set of one or two Letters.
+type Initials []Letter
+
+func (Initials) Set() bool { return true }
+
+func (Initials) Count() (lo, hi int) { return 1, 2 }
+
+// Phrases is a set of one to three Spans, which take more than 2^53 - 1
+// values.
+type Phrases []Span
+
+func (Phrases) Set() bool { return true }
+
+func (Phrases) Count() (lo, hi int) { return 1, 3 }
+
+// Picks holds a few items of a small and of a vast set.
+type Picks struct {
+	Initials Initials `json:"initials"`
+	Phrases  Phrases  `json:"phrases"`
+}
+
+// Spelled holds one bounded text and no set.
+type Spelled struct {
+	Word Word `json:"word"`
+}
+
+// Tagset is a set of any strings.
+type Tagset []string
+
+func (Tagset) Set() bool { return true }
+
+// Tagged holds a Tagset and no bounded text.
+type Tagged struct {
+	Tags Tagset `json:"tags"`
 }
 
 // Atlas holds Dirs only as map values, which an empty map leaves out.

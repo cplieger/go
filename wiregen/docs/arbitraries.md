@@ -38,6 +38,7 @@ Limits: these draws can still be refused, and a property test filters or skips t
 
 - A key or value type with its own `UnmarshalText` may refuse text within its declared domain, and two keys that decode to one value make a duplicate key.
 - A drawn body can pass a row's `MaxBody`, such as a text drawn at the top of a large `Bytes`, which the binder refuses with `413`. A `Bytes` end past 536,870,888 bytes, the longest string V8 holds, makes a draw at that end throw `RangeError`.
+- A slice or a set draws at least its `Count`'s least items, so a large least makes every draw that long, and one past what a JavaScript array or `Set` holds makes every draw fail.
 - The generated types and document state neither a text key's domain nor a raw member's case type: such a key is a `string` and such a member `unknown` in TypeScript, and both are unconstrained in the document.
 
 ## Properties of the module

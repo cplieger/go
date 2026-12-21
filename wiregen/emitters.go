@@ -595,7 +595,15 @@ const utf8Unrank = (lo: number, r: number): string => {
   for (; left >= count(n); n++) {
     left -= count(n);
   }
-  let text = "";
+  // Each scalar before the last m bytes is NUL, m the least length up to n
+  // with more texts than the rank left, so a long text costs one repeat, not
+  // a step per byte.
+  let m = 0;
+  while (m < n && count(m) <= left) {
+    m++;
+  }
+  let text = utf8Scalar(1, 0).repeat(n - m);
+  n = m;
   while (n > 0) {
     for (const [k, points] of widths.entries()) {
       const rest = count(n - 1 - k);

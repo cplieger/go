@@ -18,10 +18,9 @@ import (
 )
 
 // arbformsMain prints a seeded batch of each request arbitrary, of Shared's
-// answer arbitrary, the number of answer draws (Shared, Node, Item,
+// answer arbitrary, and the number of answer draws (Shared, Node, Item,
 // Chainlet) the generated decoders took, which throw on a value they
-// refuse, and the milliseconds Tight's batch took. Its strict compile also
-// refuses an order case with no payload.
+// refuse. Its strict compile also refuses an order case with no payload.
 const arbformsMain = `import * as fc from "fast-check";
 import { arbChain, arbChainlet, arbChainletBatch, arbChecked, arbCreate, arbEventBatch, arbForest, arbGrove, arbItem, arbNode, arbNoteBatch, arbOrder, arbParcel, arbReading, arbShared, arbTally, arbTight, arbBundle } from "./arbitraries.gen.js";
 import { decodeChainlet, decodeItem, decodeNode, decodeShared } from "./decoders.gen.js";
@@ -30,11 +29,8 @@ import type { Order } from "./types.gen.js";
 export const missingPayload: Order = { kind: "order" };
 const draw = async <T>(arb: fc.Arbitrary<T>): Promise<T[]> => await fc.sample(arb, { numRuns: 80, seed: 7 });
 const shared = await draw(arbShared);
-const start = globalThis.performance.now();
-const tights = await draw(arbTight);
-const tightMs = globalThis.performance.now() - start;
 const decoded = [...shared.map(decodeShared), ...(await draw(arbNode)).map(decodeNode), ...(await draw(arbItem)).map(decodeItem), ...(await draw(arbChainlet)).map(decodeChainlet)].length;
-console.log(JSON.stringify({ create: await draw(arbCreate), chain: await draw(arbChain), checked: await draw(arbChecked), forest: await draw(arbForest), events: await draw(arbEventBatch), grove: await draw(arbGrove), order: await draw(arbOrder), notes: await draw(arbNoteBatch), readings: await draw(arbReading), tallies: await draw(arbTally), parcels: await draw(arbParcel), chainlets: await draw(arbChainletBatch), tights, tightMs, bundles: await draw(arbBundle), shared, decoded }));
+console.log(JSON.stringify({ create: await draw(arbCreate), chain: await draw(arbChain), checked: await draw(arbChecked), forest: await draw(arbForest), events: await draw(arbEventBatch), grove: await draw(arbGrove), order: await draw(arbOrder), notes: await draw(arbNoteBatch), readings: await draw(arbReading), tallies: await draw(arbTally), parcels: await draw(arbParcel), chainlets: await draw(arbChainletBatch), tights: await draw(arbTight), bundles: await draw(arbBundle), shared, decoded }));
 `
 
 // arbformsBindings binds each arbforms row: chains.send answers the chain's
@@ -102,15 +98,7 @@ func TestArbitrariesDrawWhatTheBinderTakes(t *testing.T) {
 	// one key would fail the strict compile.
 	r.Types = append(r.Types, wiregen.TypeRef[arbforms.BoxInput]())
 	api := startAPI(t, arbforms.Table(), arbformsBindings(), []byte(mustGen(t, r.openapiFile)))
-	dir := httpwireProject(t, r, map[string]string{"fetch-client.ts": fetchTS(t), "main.ts": arbformsMain})
-	linkFastCheck(t, dir)
-	if out, err := tsc(t, dir, "-p", "tsconfig.json", "--noEmit"); err != nil {
-		t.Fatalf("tsc: %v\n%s", err, out)
-	}
-	out, err := tool(t, dir, "node", append(slices.Clone(nodeArgs), "main.ts")...)
-	if err != nil {
-		t.Fatalf("node: %v\n%s", err, out)
-	}
+	out := runFastCheck(t, r, map[string]string{"fetch-client.ts": fetchTS(t), "main.ts": arbformsMain})
 	var drawn struct {
 		Create    []json.RawMessage `json:"create"`
 		Chain     []json.RawMessage `json:"chain"`
@@ -126,7 +114,6 @@ func TestArbitrariesDrawWhatTheBinderTakes(t *testing.T) {
 		Chainlets []json.RawMessage `json:"chainlets"`
 		Tights    []json.RawMessage `json:"tights"`
 		Bundles   []json.RawMessage `json:"bundles"`
-		TightMs   float64           `json:"tightMs"`
 		Shared    []json.RawMessage `json:"shared"`
 		Decoded   int               `json:"decoded"`
 	}
@@ -135,9 +122,6 @@ func TestArbitrariesDrawWhatTheBinderTakes(t *testing.T) {
 	}
 	if drawn.Decoded != 320 {
 		t.Errorf("the decoders took %d of 320 answer draws", drawn.Decoded)
-	}
-	if drawn.TightMs > 10000 {
-		t.Errorf("Tight's 80 draws took %.0f ms, want under 10 s", drawn.TightMs)
 	}
 	for _, batch := range []struct {
 		path  string
@@ -315,6 +299,171 @@ func chainletDepth(v map[string]any) int {
 		return 1 + chainletDepth(next)
 	}
 	return 1
+}
+
+// volumeMain prints, for each of 20 seeded draws of Volume, the steps the
+// draw took (its calls of globalThis.String.fromCodePoint, which writes each
+// scalar, and of globalThis.BigInt, which counts and ranks texts) and the
+// UTF-8 bytes of its texts.
+const volumeMain = `import * as fc from "fast-check";
+import { arbVolume } from "./arbitraries.gen.js";
+const fromCodePoint = globalThis.String.fromCodePoint.bind(globalThis.String);
+const bigInt = globalThis.BigInt;
+let steps = 0;
+globalThis.String.fromCodePoint = (...points: number[]): string => {
+  steps++;
+  return fromCodePoint(...points);
+};
+globalThis.BigInt = ((v: bigint | boolean | number | string): bigint => {
+  steps++;
+  return bigInt(v);
+}) as unknown as BigIntConstructor;
+const bytes = (s: string): number => new globalThis.TextEncoder().encode(s).length;
+const draws: { steps: number; folio: number; scroll: number; leaves: number[]; distinct: number }[] = [];
+for (let seed = 1; seed <= 20; seed++) {
+  steps = 0;
+  for (const v of await fc.sample(arbVolume, { numRuns: 1, seed })) {
+    draws.push({ steps, folio: bytes(v.folio), scroll: bytes(v.scroll), leaves: v.leaves.map(bytes), distinct: new globalThis.Set(v.leaves).size });
+  }
+}
+console.log(JSON.stringify(draws));
+`
+
+// TestArbitrariesDrawLargeBoundsInFewSteps: a draw's cost does not grow with
+// its byte bounds. Each draw of Volume, whose texts take 2^20 bytes or up to
+// 2^20 and whose set takes twelve 4096-byte members, some from the ranks,
+// takes at most 1000 steps, far fewer than one per byte, and is in bounds.
+func TestArbitrariesDrawLargeBoundsInFewSteps(t *testing.T) {
+	r := newTestRegistry(wiregen.WithArbitraries(true))
+	r.Types = []wiregen.Type{wiregen.TypeRef[arbforms.Volume]()}
+	out := runFastCheck(t, r, map[string]string{"main.ts": volumeMain})
+	var draws []struct {
+		Steps    int   `json:"steps"`
+		Folio    int   `json:"folio"`
+		Scroll   int   `json:"scroll"`
+		Leaves   []int `json:"leaves"`
+		Distinct int   `json:"distinct"`
+	}
+	if err := json.Unmarshal([]byte(out), &draws); err != nil || len(draws) != 20 {
+		t.Fatalf("node output (%d draws): %v\n%.2000s", len(draws), err, out)
+	}
+	top := false
+	for i, d := range draws {
+		if d.Steps > 1000 {
+			t.Errorf("draw %d took %d steps, want at most 1000", i, d.Steps)
+		}
+		if d.Folio != 1<<20 || d.Scroll > 1<<20 {
+			t.Errorf("draw %d: a folio of %d bytes and a scroll of %d, want 2^20 and at most 2^20", i, d.Folio, d.Scroll)
+		}
+		if len(d.Leaves) != 12 || d.Distinct != 12 || slices.ContainsFunc(d.Leaves, func(n int) bool { return n != 4096 }) {
+			t.Errorf("draw %d: leaves of %v bytes, %d distinct, want twelve distinct of 4096", i, d.Leaves, d.Distinct)
+		}
+		top = top || d.Scroll == 1<<20
+	}
+	if !top {
+		t.Error("no draw put a scroll at its top, 2^20 bytes")
+	}
+}
+
+// picksMain prints 5000 seeded draws of Picks.
+const picksMain = `import * as fc from "fast-check";
+import { arbPicks } from "./arbitraries.gen.js";
+console.log(JSON.stringify(await fc.sample(arbPicks, { numRuns: 5000, seed: 7 })));
+`
+
+// TestArbitrariesSetsReachTheirWholeDomain: a set's draws are distinct,
+// within its Count and Bytes, and not held to the lowest values of its
+// element's order: Initials, one or two Letters, draws each of the 128
+// Letters alone, U+007F among them, and Phrases, Spans of 2 to 64 bytes,
+// draws a member past 8 bytes.
+func TestArbitrariesSetsReachTheirWholeDomain(t *testing.T) {
+	r := newTestRegistry(wiregen.WithArbitraries(true))
+	r.Types = []wiregen.Type{wiregen.TypeRef[arbforms.Picks]()}
+	out := runFastCheck(t, r, map[string]string{"main.ts": picksMain})
+	var draws []struct {
+		Initials []string `json:"initials"`
+		Phrases  []string `json:"phrases"`
+	}
+	if err := json.Unmarshal([]byte(out), &draws); err != nil || len(draws) != 5000 {
+		t.Fatalf("node output (%d draws): %v\n%.2000s", len(draws), err, out)
+	}
+	alone, long := map[string]bool{}, false
+	for _, d := range draws {
+		if !setWithin(d.Initials, 1, 2, 1, 1) || !setWithin(d.Phrases, 1, 3, 2, 64) {
+			t.Errorf("a draw is not distinct or passes its Count or Bytes: %+q", d)
+		}
+		if len(d.Initials) == 1 {
+			alone[d.Initials[0]] = true
+		}
+		long = long || slices.ContainsFunc(d.Phrases, func(s string) bool { return len(s) > 8 })
+	}
+	if len(alone) != 128 {
+		t.Errorf("Initials drew %d of the 128 Letters alone, want every one", len(alone))
+	}
+	if !long {
+		t.Error("no draw of Phrases holds a member past 8 bytes")
+	}
+}
+
+// setWithin reports whether items are distinct, lo to hi of them, each of
+// least to most UTF-8 bytes.
+func setWithin(items []string, lo, hi, least, most int) bool {
+	if len(items) < lo || len(items) > hi {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, s := range items {
+		if seen[s] || len(s) < least || len(s) > most {
+			return false
+		}
+		seen[s] = true
+	}
+	return true
+}
+
+// TestArbitrariesHelpersCompileAlone: under the strict tsconfig, the module
+// declares each helper its draws call and no other, for a registry drawing
+// only a bounded text, only a set of any strings, no helper, or a union whose
+// one bounded text is the tag each case fixes.
+func TestArbitrariesHelpersCompileAlone(t *testing.T) {
+	reg := func(typ wiregen.Type) *testRegistry {
+		r := newTestRegistry(wiregen.WithArbitraries(true))
+		r.Types = []wiregen.Type{typ}
+		return r
+	}
+	labeled := reg(wiregen.TypeRef[arbforms.Labeled]())
+	labeled.Unions = []wiregen.Union{{Type: wiregen.TypeRef[arbforms.Labeled](), Tag: "kind", Cases: map[string][]string{"a": nil, "b": nil}}}
+	for name, r := range map[string]*testRegistry{
+		"a bounded text":       reg(wiregen.TypeRef[arbforms.Spelled]()),
+		"a set of any strings": reg(wiregen.TypeRef[arbforms.Tagged]()),
+		"no helper":            reg(wiregen.TypeRef[arbforms.Box]()),
+		"a fixed tag":          labeled,
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := tsProject(t, r, map[string]string{})
+			linkFastCheck(t, dir)
+			if out, err := tsc(t, dir, "-p", "tsconfig.json", "--noEmit"); err != nil {
+				t.Fatalf("tsc: %v\n%s", err, out)
+			}
+		})
+	}
+}
+
+// runFastCheck type-checks r's generated files beside files (main.ts
+// among them) against the installed packages, fast-check among them, and
+// runs main.ts under node, returning its output.
+func runFastCheck(t *testing.T, r *testRegistry, files map[string]string) string {
+	t.Helper()
+	dir := httpwireProject(t, r, files)
+	linkFastCheck(t, dir)
+	if out, err := tsc(t, dir, "-p", "tsconfig.json", "--noEmit"); err != nil {
+		t.Fatalf("tsc: %v\n%s", err, out)
+	}
+	out, err := tool(t, dir, "node", append(slices.Clone(nodeArgs), "main.ts")...)
+	if err != nil {
+		t.Fatalf("node: %v\n%s", err, out)
+	}
+	return out
 }
 
 // objects decodes each drawn body as a JSON object.
