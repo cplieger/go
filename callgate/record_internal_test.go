@@ -34,3 +34,41 @@ func TestUncheckedCredentialNeverAdmitted(t *testing.T) {
 		t.Errorf("admitOnce of an unchecked credential = wait %v, err %v; want a wait to check its record", wait, err)
 	}
 }
+
+// TestCheckRecord_aLiveCheckRefreshesTheCredential: a call's record check
+// marks its remembered credential most recently used, so a Bind made before
+// the call's admission evicts another credential; an ended one changes no
+// memory.
+func TestCheckRecord_aLiveCheckRefreshesTheCredential(t *testing.T) {
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, tc := range []struct {
+		name string
+		ctx  context.Context
+		kept bool
+	}{
+		{"live", t.Context(), true},
+		{"ended", ended, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dests, _ := ParseDestinations([]string{"http://svc.test/"})
+			g, err := New(Config{Service: "svc", Destinations: dests, Classify: func(error) Answer { return Answer{Kind: OK} }, Disables: &noRecords{}})
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			a := g.Bind(t.Context(), masked.NewSecret("key-a"))
+			for _, k := range []string{"key-b", "key-c", "key-d"} {
+				g.Bind(t.Context(), masked.NewSecret(k))
+			}
+			if err := a.checkRecord(tc.ctx); err != nil {
+				t.Fatalf("checkRecord of a checked credential = %v, want nil", err)
+			}
+			g.Bind(t.Context(), masked.NewSecret("key-e"))
+			g.mu.Lock()
+			defer g.mu.Unlock()
+			if kept := g.lookup(a.key) != nil; kept != tc.kept {
+				t.Errorf("credential remembered after a fifth Bind = %v, want %v", kept, tc.kept)
+			}
+		})
+	}
+}

@@ -608,6 +608,58 @@ func TestRemove(t *testing.T) {
 			t.Errorf("the observer heard %v after Remove returned, want nothing", heard)
 		}
 	})
+	inBubble(t, "observer_calling_its_gate_while_removed", func(t *testing.T) {
+		// A State observer that calls its gate while Remove waits for it: the
+		// nested call is not heard, and neither waits for the other.
+		var (
+			s     callgate.Set
+			b     *callgate.Binding
+			once  sync.Once
+			mu    sync.Mutex
+			heard int
+		)
+		entered, release, nested := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+		st := newStore()
+		_, b = add(t, &s, st, "user:1", []func(*callgate.Config){func(c *callgate.Config) {
+			c.Observer.Call = func(string, callgate.Class, string, time.Duration) {
+				mu.Lock()
+				defer mu.Unlock()
+				heard++
+			}
+			c.Observer.State = func(string, callgate.State) {
+				once.Do(func() {
+					close(entered)
+					<-release
+					nested <- b.Call(t.Context(), callgate.Person, returns(nil))
+				})
+			}
+		}})
+		limiting := make(chan error, 1)
+		go func() {
+			limiting <- b.Call(t.Context(), callgate.Person, returns(limited(callgate.Answer{Pool: "core", RetryAfter: time.Minute})))
+		}()
+		<-entered
+		removed := make(chan struct{})
+		go func() {
+			s.Remove("user:1")
+			close(removed)
+		}()
+		synctest.Wait()
+		select {
+		case <-removed:
+			t.Fatal("Remove returned while an observer call was running")
+		default:
+		}
+		close(release)
+		<-removed
+		<-nested
+		<-limiting
+		mu.Lock()
+		defer mu.Unlock()
+		if heard != 0 {
+			t.Errorf("Observer.Call heard %d calls made after Remove began, want none", heard)
+		}
+	})
 	inBubble(t, "running_refusal_writes_no_record", func(t *testing.T) {
 		var s callgate.Set
 		st := newStore()

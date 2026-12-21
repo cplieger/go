@@ -600,3 +600,53 @@ func TestLateRefusalAfterRotation(t *testing.T) {
 		})
 	}
 }
+
+// hookedRecords runs its armed hook once, inside the next record read.
+type hookedRecords struct {
+	*store
+	hook atomic.Pointer[func()]
+}
+
+func (s *hookedRecords) Disables(ctx context.Context, gate string) ([]callgate.Record, error) {
+	if h := s.hook.Swap(nil); h != nil {
+		(*h)()
+	}
+	return s.store.Disables(ctx, gate)
+}
+
+// TestCall_aRecordCheckKeepsTheCredentialsRefusalWait: a credential evicted
+// during a call, then recreated with a refusal wait, is refreshed by its next
+// record check, so one Bind during that check cannot drop the wait.
+func TestCall_aRecordCheckKeepsTheCredentialsRefusalWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rs := &hookedRecords{store: newStore()}
+		g := newGate(t, rs.store, func(c *callgate.Config) { c.Disables = rs })
+		bind := func(keys ...string) {
+			for _, k := range keys {
+				g.Bind(t.Context(), secret(k))
+			}
+		}
+		a := g.Bind(t.Context(), secret("key-a"))
+		release, done := make(chan struct{}), make(chan error, 1)
+		go func() {
+			done <- a.Call(t.Context(), callgate.Person, func(context.Context) error { <-release; return refused() })
+		}()
+		synctest.Wait()
+		bind("key-b", "key-c", "key-d", "key-e") // key-a is evicted mid-call
+		close(release)
+		if err := <-done; err == nil {
+			t.Fatal("an unattributed refusal returned nil")
+		}
+		bind("key-c", "key-d", "key-e") // key-a, recreated with its wait, is the least recently used
+		hook := func() {
+			go bind("key-f")
+			synctest.Wait()
+		}
+		rs.hook.Store(&hook)
+		called, err := ran(t, a, callgate.Person)
+		if called {
+			t.Error("a credential in its refusal wait was sent after one Bind during its record check")
+		}
+		refusal(t, err, "upstream_credential_wait")
+	})
+}

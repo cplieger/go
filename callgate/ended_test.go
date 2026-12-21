@@ -325,3 +325,165 @@ func TestCall_aCallEndedInTheRecordCheckAnswersItsContext(t *testing.T) {
 		t.Error("fn ran for a call whose context ended in its record check")
 	}
 }
+
+// TestAct_anAttemptStoppedUnsentTeachesNothing: an attempt the gate stops
+// unsent because its own context ended teaches the call nothing: Act answers
+// OutcomeRefused with a zero Answer, the gate learns no cooldown, and the
+// observer hears canceled. So does a call whose own deadline passed first.
+func TestAct_anAttemptStoppedUnsentTeachesNothing(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		end  func(context.Context) (context.Context, context.CancelFunc)
+	}{
+		{"canceled", func(ctx context.Context) (context.Context, context.CancelFunc) {
+			actx, cancel := context.WithCancel(ctx)
+			cancel()
+			return actx, cancel
+		}},
+		{"past_its_deadline", func(ctx context.Context) (context.Context, context.CancelFunc) {
+			return context.WithDeadline(ctx, time.Now().Add(-time.Second))
+		}},
+		{"the_call_past_its_deadline", func(ctx context.Context) (context.Context, context.CancelFunc) {
+			time.Sleep(2 * time.Minute)
+			return ctx, func() {}
+		}},
+	} {
+		inBubble(t, tc.name, func(t *testing.T) {
+			var heard atomic.Value
+			g := newGate(t, newStore(), hookFed, func(c *callgate.Config) {
+				c.Observer.Call = func(_ string, _ callgate.Class, result string, _ time.Duration) { heard.Store(result) }
+			})
+			b := g.Bind(t.Context(), secret("key-a"))
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
+			for range 3 {
+				r := b.Act(ctx, callgate.Person, func(ctx context.Context) error {
+					actx, cancel := tc.end(ctx)
+					defer cancel()
+					_, err := g.Admit(actx, callgate.Attempt{Write: true, Known: true})
+					return err
+				})
+				if r.Outcome != callgate.OutcomeRefused || r.Answer != (callgate.Answer{}) || r.Err == nil {
+					t.Fatalf("Act whose only attempt the gate stopped unsent = %+v, want OutcomeRefused, a zero Answer and the context's error", r)
+				}
+				if got, _ := heard.Load().(string); got != "canceled" {
+					t.Errorf("Observer.Call heard the stopped attempt as %q, want canceled", got)
+				}
+				if tc.name == "the_call_past_its_deadline" {
+					break
+				}
+			}
+			if s := g.State(); s.Health != callgate.HealthOK {
+				t.Errorf("State after attempts stopped unsent = %+v, want ok", s)
+			}
+		})
+	}
+}
+
+// TestProbe_anAttemptStoppedUnsentIsHeardCanceled: Probe's fn whose attempt
+// the gate stopped unsent is heard as canceled, never classified.
+func TestProbe_anAttemptStoppedUnsentIsHeardCanceled(t *testing.T) {
+	var heard atomic.Value
+	g := newGate(t, newStore(), hookFed, func(c *callgate.Config) {
+		c.Observer.Call = func(_ string, _ callgate.Class, result string, _ time.Duration) { heard.Store(result) }
+	})
+	_, err := g.Probe(t.Context(), secret("key-a"), func(ctx context.Context) error {
+		actx, cancel := context.WithCancel(ctx)
+		cancel()
+		_, err := g.Admit(actx, callgate.Attempt{})
+		return err
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Probe whose attempt the gate stopped unsent = %v, want context.Canceled", err)
+	}
+	if got, _ := heard.Load().(string); got != "canceled" {
+		t.Errorf("Observer.Call heard the probe as %q, want canceled", got)
+	}
+}
+
+// TestWrap_aRequestEndedInAnAppCallbackAnswersItsContext: a request whose
+// context ends inside PoolOf or WriteOf, the app's code, calls no more of it
+// and answers its context's error before any refusal: destination_refused
+// for one outside the destinations, write_redirect for a GET following a
+// POST's 303.
+func TestWrap_aRequestEndedInAnAppCallbackAnswersItsContext(t *testing.T) {
+	for _, tc := range []struct {
+		name, in, method, url string
+		redirect              bool
+	}{
+		{"poolof", "poolof", http.MethodPost, "http://elsewhere.test/x", false},
+		{"writeof", "writeof", http.MethodPost, "http://elsewhere.test/x", false},
+		{"redirect_writeof", "writeof", http.MethodGet, "http://upstream.test/x", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var after []string
+			rt := newGate(t, newStore(), func(c *callgate.Config) {
+				c.PoolOf = func(*http.Request) string {
+					if tc.in == "poolof" {
+						cancel()
+					}
+					return ""
+				}
+				c.WriteOf = func(*http.Request) (bool, bool) {
+					if tc.in == "writeof" {
+						cancel()
+					} else {
+						after = append(after, "writeof")
+					}
+					return true, true
+				}
+			}).Wrap(roundTripFunc(func(*http.Request) (*http.Response, error) {
+				t.Error("Wrap sent a request that ended in an app callback")
+				return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+			}))
+			req, err := http.NewRequestWithContext(ctx, tc.method, tc.url, http.NoBody)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.redirect {
+				prev, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://upstream.test/x", http.NoBody)
+				if err != nil {
+					t.Fatal(err)
+				}
+				req.Response = &http.Response{StatusCode: http.StatusSeeOther, Request: prev}
+			}
+			resp, err := rt.RoundTrip(req)
+			if resp != nil {
+				_ = resp.Body.Close()
+			}
+			var re *callgate.RefusedError
+			if !errors.Is(err, context.Canceled) || errors.As(err, &re) {
+				t.Errorf("RoundTrip of a request ended in %s = %v, want context.Canceled and no refusal", tc.in, err)
+			}
+			if len(after) != 0 {
+				t.Errorf("app callbacks run after the request ended: %v", after)
+			}
+		})
+	}
+}
+
+// TestCall_aCallEndedInBudgetAnswersItsContext: a call whose context ends
+// while Budget runs for its upstream_reserve answers its context's error.
+func TestCall_aCallEndedInBudgetAnswersItsContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var armed atomic.Bool
+	b := newGate(t, newStore(), func(c *callgate.Config) {
+		c.Budget = func() []callgate.Pool {
+			if armed.Load() {
+				cancel()
+			}
+			return nil
+		}
+	}).Bind(t.Context(), secret("key-a"))
+	err := b.Call(ctx, callgate.Person, func(context.Context) error {
+		armed.Store(true)
+		return answer(callgate.Answer{Kind: callgate.Deferred, Pool: "core"})
+	})
+	var re *callgate.RefusedError
+	if !errors.Is(err, context.Canceled) || errors.As(err, &re) {
+		t.Errorf("Call ended in Budget = %v, want context.Canceled and no refusal", err)
+	}
+}
