@@ -59,9 +59,9 @@ func (s *slots) acquire(ctx context.Context, first bool) error {
 	return err
 }
 
-// waitFor waits for ready, ctx's end or stop. A select with several cases
-// ready picks one at random, so the answer is read after it: an ended ctx
-// wins over ready, and so does stop, as errLeft.
+// waitFor waits for ready, ctx's end or stop, which may be nil. A select
+// with several cases ready picks one at random, so the answer is read after
+// it: an ended ctx wins over ready, and so does stop, as errLeft.
 func waitFor(ctx context.Context, ready, stop <-chan struct{}) error {
 	select {
 	case <-ready:

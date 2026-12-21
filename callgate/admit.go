@@ -182,16 +182,12 @@ func (g *Gate) admit(ctx context.Context, cfg *Config, seen *attempts, a Attempt
 
 // grant is an attempt's last check, after the write cap's commit: it waits
 // out the header classifications already running, then refuses the attempt
-// on a hold any of them set, or on ctx's end, read after every wait. A send
+// on a hold any of them set; ctx's end is read after every wait. A send
 // granted is not recalled, so a limit read after the grant reaches only later
 // attempts.
 func (g *Gate) grant(ctx context.Context, pool string) error {
 	for {
 		g.mu.Lock()
-		if err := ctx.Err(); err != nil {
-			g.mu.Unlock()
-			return err
-		}
 		if g.classifying == 0 {
 			until, held := g.heldFor(pool, time.Now())
 			var err error
@@ -203,9 +199,8 @@ func (g *Gate) grant(ctx context.Context, pool string) error {
 		}
 		wait := g.classified
 		g.mu.Unlock()
-		select {
-		case <-wait:
-		case <-ctx.Done():
+		if err := waitFor(ctx, wait, nil); err != nil {
+			return err
 		}
 	}
 }
