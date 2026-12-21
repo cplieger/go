@@ -490,6 +490,7 @@ const (
 	// recursive type's oneof is forced to its first branch, a leaf that ends.
 	arbRecursionCap = `{ maxDepth: 5, depthIdentifier: "` + arbDepthIdentifier + `" }`
 	arbJSON         = "fc.jsonValue()"
+	arbJSONNotNull  = arbJSON + ".filter((v) => v !== null)"
 	arbString       = "fc.string()"
 	arbBool         = "fc.boolean()"
 	arbBase64       = "fc.base64String()"
@@ -497,6 +498,7 @@ const (
 	// date within the four-digit years.
 	arbTime         = `fc.date({ min: new globalThis.Date("0000-01-01T00:00:00.000Z"), max: new globalThis.Date("9999-12-31T23:59:59.999Z"), noInvalidDate: true }).map((d) => d.toISOString())`
 	arbFiniteNumber = "fc.double({ noNaN: true, noDefaultInfinity: true })"
+	arbFiniteFloat  = "fc.float({ noNaN: true, noDefaultInfinity: true })"
 )
 
 // arbName is the exported arbitrary's name for a TS type or enum name.
@@ -557,11 +559,11 @@ func (g *generator) emitEnumArbitraries(w *strings.Builder) {
 	}
 }
 
-// emitTypeArbitraries writes the arbitraries of every declared form inside
-// one fc.letrec, then one exported const per registered type: its own name's
-// form, so a type only a request carries draws its request form. A renamed
-// type's request form (<Name>Input) is a model entry the request forms tie
-// to, exported nowhere.
+// emitTypeArbitraries writes the arbitraries of every model entry (entries)
+// inside one fc.letrec, then one exported const per registered type: its own
+// name's entry, so a type only a request carries draws its request form. A
+// request form entry of a type an answer also carries (<Name>Input) is one
+// the request forms tie to, exported nowhere.
 func (g *generator) emitTypeArbitraries(w *strings.Builder, engine *astEngine) {
 	model := engine.allForms()
 	if len(model) == 0 {
@@ -574,18 +576,18 @@ func (g *generator) emitTypeArbitraries(w *strings.Builder, engine *astEngine) {
 	// no consumer's typecheck reports.
 	w.WriteString("const arbModel = fc.letrec<{\n")
 	for _, m := range model {
-		w.WriteString("  " + m.name + ": " + m.name + ";\n")
+		w.WriteString("  " + m.entry + ": " + m.name + ";\n")
 	}
 	edges := arbEdges(model)
 	reaches := make(map[string]map[string]bool, len(model))
 	for _, m := range model {
-		reaches[m.name] = reachableFrom(edges[m.name], edges)
+		reaches[m.entry] = reachableFrom(edges[m.entry], edges)
 	}
 	var body strings.Builder
 	tied := false
 	for _, m := range model {
-		body.WriteString("  " + tsLiteralKey(m.name) + ": " + g.arbForType(m, reaches, engine.ends[m.name]) + ",\n")
-		tied = tied || len(edges[m.name]) > 0
+		body.WriteString("  " + tsLiteralKey(m.entry) + ": " + g.arbForType(m, reaches, engine.ends[m.entry]) + ",\n")
+		tied = tied || len(edges[m.entry]) > 0
 	}
 	// The callback names tie only when an arbitrary calls it, so a consumer's
 	// noUnusedParameters accepts a registry with no reference between types.
@@ -610,10 +612,10 @@ func (g *generator) emitTypeArbitraries(w *strings.Builder, engine *astEngine) {
 func (g *generator) arbForType(m form, reaches map[string]map[string]bool, end int) string {
 	ti, in := m.ti, m.in
 	var recursive func(*fieldInfo) bool
-	if reaches[m.name][m.name] {
+	if reaches[m.entry][m.entry] {
 		recursive = func(f *fieldInfo) bool {
 			for _, ref := range arbRefs(f, in) {
-				if ref == m.name || reaches[ref][m.name] {
+				if ref == m.entry || reaches[ref][m.entry] {
 					return true
 				}
 			}
@@ -714,6 +716,8 @@ func arbRefs(f *fieldInfo, in *inputs) []string {
 		return []string{refName(f, in)}
 	case f.Kind == kindSlice || f.Kind == kindMap:
 		return arbRefs(f.Elem, in)
+	case f.Kind == kindRaw && in != nil:
+		return arbRefs(f.Draw, in)
 	}
 	return nil
 }
@@ -735,7 +739,7 @@ func arbEdges(model []form) map[string][]string {
 	edges := make(map[string][]string, len(model))
 	for _, m := range model {
 		for _, f := range m.ti.graphFields() {
-			edges[m.name] = append(edges[m.name], arbRefs(f, m.in)...)
+			edges[m.entry] = append(edges[m.entry], arbRefs(f, m.in)...)
 		}
 	}
 	return edges
@@ -760,11 +764,14 @@ func reachableFrom[N comparable](start []N, edges map[N][]N) map[N]bool {
 // arbFieldExpr returns the arbitrary expression for one struct field in the
 // form in names: its value, or null where the form allows it.
 func (g *generator) arbFieldExpr(f *fieldInfo, in *inputs) string {
-	expr := g.arbElemValue(f, in)
-	if f.mayBeNull(in, false) {
-		expr = "fc.option(" + expr + ", { nil: null })"
+	switch expr := g.arbElemValue(f, in); {
+	case f.mayBeNull(in, false):
+		return "fc.option(" + expr + ", { nil: null })"
+	case f.Kind == kindRaw && f.Draw == nil && !f.rawNull(in, false):
+		return arbJSONNotNull
+	default:
+		return expr
 	}
-	return expr
 }
 
 // arbElemExpr returns the arbitrary for a slice element or map value,
@@ -794,9 +801,12 @@ func (g *generator) arbElemValue(f *fieldInfo, in *inputs) string {
 			return "tie(\"" + refName(f, in) + "\")"
 		}
 		keys := "fc.string()"
-		if r := f.KeyRange; r != nil {
+		switch {
+		case f.KeyRange != nil:
 			// encoding/json writes an integer key as its decimal text.
-			keys = "fc.bigInt({ min: globalThis.BigInt(\"" + r[0] + "\"), max: globalThis.BigInt(\"" + r[1] + "\") }).map(globalThis.String)"
+			keys = arbDecimal(f.KeyRange)
+		case f.KeyText != nil:
+			keys = g.arbElemValue(f.KeyText, in)
 		}
 		return "fc.dictionary(" + keys + ", " + g.arbElemExpr(f.Elem, in) + ", " + arbRecordConstraints + ")"
 	case kindStruct:
@@ -806,16 +816,40 @@ func (g *generator) arbElemValue(f *fieldInfo, in *inputs) string {
 	case kindBytes:
 		return arbBase64
 	case kindRaw:
+		if in != nil && f.Draw != nil {
+			return g.arbFieldExpr(f.Draw, in)
+		}
 		return arbJSON
 	case kindTime:
 		return arbTime
-	case kindString, kindNumber, kindInt, kindUint, kindBool, kindQuoted:
+	case kindQuoted:
+		return g.arbQuoted(f, in)
+	case kindNumber:
+		if f.Float32 {
+			return arbFiniteFloat
+		}
+	case kindString, kindInt, kindUint, kindBool:
 		// A primitive's arbitrary is built below.
 	}
 	if b := f.checkedBounds(); b != nil {
 		return arbBoundedPrim(f.TSType, b)
 	}
 	return arbPrim(f.TSType)
+}
+
+// arbQuoted draws ,string field f's text: an integer's decimal text over its
+// checked range, else its scalar's draw in the JSON encoding encoding/json
+// writes inside the string, which httpwire's binder unquotes and checks.
+func (g *generator) arbQuoted(f *fieldInfo, in *inputs) string {
+	if d := f.Bounds.decimal; d != nil {
+		return arbDecimal(d)
+	}
+	return g.arbElemValue(f.Quoted, in) + ".map((v) => globalThis.JSON.stringify(v))"
+}
+
+// arbDecimal draws the decimal text of an integer within r.
+func arbDecimal(r *[2]string) string {
+	return "fc.bigInt({ min: globalThis.BigInt(\"" + r[0] + "\"), max: globalThis.BigInt(\"" + r[1] + "\") }).map(globalThis.String)"
 }
 
 // arbArrayConstraintsFor is an array's fc constraints, within b's Count when it
@@ -825,6 +859,9 @@ func arbArrayConstraintsFor(b *bounds) string {
 		return arbArrayConstraints
 	}
 	hi := min(b.maxItems, max(b.minItems, 2))
+	if b.members > 0 {
+		hi = min(hi, b.members)
+	}
 	return fmt.Sprintf(`{ minLength: %d, maxLength: %d, size: "small", depthIdentifier: %q }`, b.minItems, hi, arbDepthIdentifier)
 }
 
@@ -841,8 +878,6 @@ func arbBoundedPrim(tsType string, b *bounds) string {
 	}
 	expr := arbString
 	switch {
-	case b.decimal != nil:
-		return "fc.bigInt({ min: globalThis.BigInt(\"" + b.decimal[0] + "\"), max: globalThis.BigInt(\"" + b.decimal[1] + "\") }).map(globalThis.String)"
 	case b.pattern != "":
 		expr = "fc.stringMatching(new globalThis.RegExp(" + jsString(b.pattern) + ", \"u\"))"
 	case b.minBytes > 0:

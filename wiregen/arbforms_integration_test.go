@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/cplieger/go/httpwire"
-	"github.com/cplieger/go/wiregen/v3"
 	"github.com/cplieger/go/wiregen/v3/testdata/arbforms"
 )
 
@@ -19,12 +18,12 @@ import (
 // answer arbitrary, and the number of answer draws (Shared, Node, Item) the
 // generated decoders took, which throw on a value they refuse.
 const arbformsMain = `import * as fc from "fast-check";
-import { arbChain, arbChecked, arbCreate, arbEventBatch, arbForest, arbGrove, arbItem, arbNode, arbShared } from "./arbitraries.gen.js";
+import { arbChain, arbChecked, arbCreate, arbEventBatch, arbForest, arbGrove, arbItem, arbNode, arbNoteBatch, arbOrder, arbReading, arbShared, arbTally } from "./arbitraries.gen.js";
 import { decodeItem, decodeNode, decodeShared } from "./decoders.gen.js";
 const draw = async <T>(arb: fc.Arbitrary<T>): Promise<T[]> => await fc.sample(arb, { numRuns: 80, seed: 7 });
 const shared = await draw(arbShared);
 const decoded = [...shared.map(decodeShared), ...(await draw(arbNode)).map(decodeNode), ...(await draw(arbItem)).map(decodeItem)].length;
-console.log(JSON.stringify({ create: await draw(arbCreate), chain: await draw(arbChain), checked: await draw(arbChecked), forest: await draw(arbForest), events: await draw(arbEventBatch), grove: await draw(arbGrove), shared, decoded }));
+console.log(JSON.stringify({ create: await draw(arbCreate), chain: await draw(arbChain), checked: await draw(arbChecked), forest: await draw(arbForest), events: await draw(arbEventBatch), grove: await draw(arbGrove), order: await draw(arbOrder), notes: await draw(arbNoteBatch), readings: await draw(arbReading), tallies: await draw(arbTally), shared, decoded }));
 `
 
 // arbformsBindings binds each arbforms row: chains.send answers the chain's
@@ -51,6 +50,18 @@ func arbformsBindings() []httpwire.Binding {
 		httpwire.Bind("groves.send", func(context.Context, httpwire.Call[none, none, arbforms.Grove, none]) (arbforms.Item, error) {
 			return item, nil
 		}),
+		httpwire.Bind("orders.send", func(context.Context, httpwire.Call[none, none, arbforms.Order, none]) (arbforms.Item, error) {
+			return item, nil
+		}),
+		httpwire.Bind("notes.send", func(context.Context, httpwire.Call[none, none, arbforms.NoteBatch, none]) (arbforms.Note, error) {
+			return arbforms.Note{}, nil
+		}),
+		httpwire.Bind("readings.send", func(context.Context, httpwire.Call[none, none, arbforms.Reading, none]) (arbforms.Item, error) {
+			return item, nil
+		}),
+		httpwire.Bind("tallies.send", func(context.Context, httpwire.Call[none, none, arbforms.Tally, none]) (arbforms.Item, error) {
+			return item, nil
+		}),
 	}
 }
 
@@ -70,13 +81,7 @@ var rfc3339 = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$`
 // TestGenerateArbitraries_CappedCountHoldsItsLeastItems pins the capped list
 // itself.
 func TestArbitrariesDrawWhatTheBinderTakes(t *testing.T) {
-	d, err := httpwire.Derive(arbforms.Table(), nil)
-	if err != nil {
-		t.Fatalf("Derive: %v", err)
-	}
-	r := tableRegistry(t, d)
-	r.Unions = arbformsUnions()
-	r.opts = append(r.opts, wiregen.WithArbitraries(true))
+	r := arbformsReg(t)
 	api := startAPI(t, arbforms.Table(), arbformsBindings(), []byte(mustGen(t, r.openapiFile)))
 	dir := httpwireProject(t, r, map[string]string{"fetch-client.ts": fetchTS(t), "main.ts": arbformsMain})
 	linkFastCheck(t, dir)
@@ -88,14 +93,18 @@ func TestArbitrariesDrawWhatTheBinderTakes(t *testing.T) {
 		t.Fatalf("node: %v\n%s", err, out)
 	}
 	var drawn struct {
-		Create  []map[string]any `json:"create"`
-		Chain   []map[string]any `json:"chain"`
-		Checked []map[string]any `json:"checked"`
-		Forest  []map[string]any `json:"forest"`
-		Events  []map[string]any `json:"events"`
-		Grove   []map[string]any `json:"grove"`
-		Shared  []map[string]any `json:"shared"`
-		Decoded int              `json:"decoded"`
+		Create   []map[string]any `json:"create"`
+		Chain    []map[string]any `json:"chain"`
+		Checked  []map[string]any `json:"checked"`
+		Forest   []map[string]any `json:"forest"`
+		Events   []map[string]any `json:"events"`
+		Grove    []map[string]any `json:"grove"`
+		Order    []map[string]any `json:"order"`
+		Notes    []map[string]any `json:"notes"`
+		Readings []map[string]any `json:"readings"`
+		Tallies  []map[string]any `json:"tallies"`
+		Shared   []map[string]any `json:"shared"`
+		Decoded  int              `json:"decoded"`
 	}
 	if err := json.Unmarshal([]byte(out), &drawn); err != nil {
 		t.Fatalf("node output: %v\n%s", err, out)
@@ -106,7 +115,7 @@ func TestArbitrariesDrawWhatTheBinderTakes(t *testing.T) {
 	for _, batch := range []struct {
 		path  string
 		draws []map[string]any
-	}{{"/api/items/send", drawn.Create}, {"/api/chains/send", drawn.Chain}, {"/api/checks/send", drawn.Checked}, {"/api/forests/send", drawn.Forest}, {"/api/events/send", drawn.Events}, {"/api/groves/send", drawn.Grove}} {
+	}{{"/api/items/send", drawn.Create}, {"/api/chains/send", drawn.Chain}, {"/api/checks/send", drawn.Checked}, {"/api/forests/send", drawn.Forest}, {"/api/events/send", drawn.Events}, {"/api/groves/send", drawn.Grove}, {"/api/orders/send", drawn.Order}, {"/api/notes/send", drawn.Notes}, {"/api/readings/send", drawn.Readings}, {"/api/tallies/send", drawn.Tallies}} {
 		if len(batch.draws) != 80 {
 			t.Fatalf("%s: %d draws, want 80", batch.path, len(batch.draws))
 		}

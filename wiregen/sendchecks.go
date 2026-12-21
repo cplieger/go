@@ -108,7 +108,7 @@ func (c *sendChecks) unionCases(w *strings.Builder, ti *typeInfo, ts string, use
 	w.WriteString("  switch (v[\"" + tsStringLiteral(ti.Union.tag) + "\"]) {\n")
 	for i := range ti.Union.cases {
 		uc := &ti.Union.cases[i]
-		fields := ti.caseFields(uc)[1:]
+		fields := ti.caseFields(uc, true)[1:]
 		if !slices.ContainsFunc(fields, c.checked) {
 			continue
 		}

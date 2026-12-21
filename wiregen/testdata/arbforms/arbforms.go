@@ -3,11 +3,17 @@
 // holds a type both directions carry, a recursive type a request reaches
 // through a request-only wrapper, a request union, a request union one case
 // of which holds a counted list of itself, a union both directions carry
-// whose request form ties another type's request form, and a struct whose
-// capped draw must hold a counted list.
+// whose request form ties another type's request form, a struct whose
+// capped draw must hold a counted list, a request union whose case holds
+// its typed payload by value, a type both directions carry whose raw
+// pointer member only a request draws non-null, a body of binary32 and
+// ,string scalars, maps keyed by an enum and by bounded text beside a
+// counted set, and a union whose required field holds an embedded pointer's
+// other field present.
 package arbforms
 
 import (
+	"encoding/json"
 	"net/http"
 	"reflect"
 	"time"
@@ -175,6 +181,134 @@ type LoopBody struct {
 	Next Loop `json:"next"`
 }
 
+// Order is a union whose order case holds its typed payload by value, so a
+// request's order case must send it, while an answer's raw slot may leave
+// it out.
+type Order struct {
+	Kind    string          `json:"kind"`
+	Payload json.RawMessage `json:"payload,omitempty"`
+}
+
+type orderOrder struct {
+	Payload Item `json:"payload"`
+}
+
+// Cases names Order's cases.
+func (Order) Cases() (string, map[string]reflect.Type) {
+	return "kind", map[string]reflect.Type{"order": reflect.TypeFor[orderOrder](), "none": reflect.TypeFor[struct{}]()}
+}
+
+// Knot's one case holds a Knot as its payload by value, so no finite
+// value fills its request form.
+type Knot struct {
+	Kind    string          `json:"kind"`
+	Payload json.RawMessage `json:"payload,omitempty"`
+}
+
+type knotKnot struct {
+	Payload Knot `json:"payload"`
+}
+
+// Cases names Knot's one case.
+func (Knot) Cases() (string, map[string]reflect.Type) {
+	return "kind", map[string]reflect.Type{"knot": reflect.TypeFor[knotKnot]()}
+}
+
+// Note's extra is raw JSON behind a pointer: an answer may write it as
+// null, a request may leave it out but never send it null, so its two forms
+// share one declaration and draw apart.
+type Note struct {
+	Extra *json.RawMessage `json:"extra,omitempty"`
+}
+
+// NoteBatch is a request body only that holds Note's request form.
+type NoteBatch struct {
+	Notes []Note `json:"notes"`
+}
+
+// Mode is a closed set of strings.
+type Mode string
+
+// The Mode members.
+const (
+	ModeFast Mode = "fast"
+	ModeSlow Mode = "slow"
+)
+
+// Values lists Mode's members, which httpwire's binder holds a Mode to.
+func (Mode) Values() []string { return []string{string(ModeFast), string(ModeSlow)} }
+
+// Reading is a request body only of scalars the binder reads by their Go
+// type: a binary32 float, and a float, string, enum and integer each
+// written as text by ,string.
+type Reading struct {
+	Temp  float32 `json:"temp"`
+	Exact float64 `json:"exact,string"`
+	Label string  `json:"label,string"`
+	Mode  Mode    `json:"mode,string"`
+	Count int64   `json:"count,string"`
+}
+
+// Flags is a set of one or two bools.
+type Flags []bool
+
+// Set makes Flags a set.
+func (Flags) Set() bool { return true }
+
+// Count bounds Flags.
+func (Flags) Count() (lo, hi int) { return 1, 2 }
+
+// Tally is a request body only whose map keys take a domain: Mode's
+// members, and Name's bytes.
+type Tally struct {
+	Votes map[Mode]int32 `json:"votes"`
+	Notes map[Name]Name  `json:"notes"`
+	Flags Flags          `json:"flags"`
+}
+
+// Bools3 is a set of three bools, which no value fills.
+type Bools3 []bool
+
+// Set makes Bools3 a set.
+func (Bools3) Set() bool { return true }
+
+// Count bounds Bools3.
+func (Bools3) Count() (lo, hi int) { return 3, 3 }
+
+// Triple holds a Bools3.
+type Triple struct {
+	Bits Bools3 `json:"bits"`
+}
+
+// Crate's one case requires its label, promoted through the embedded
+// pointer that also promotes its items, so encoding/json writes the items
+// in every value of the case.
+type Crate struct {
+	Kind string `json:"kind"`
+	*CrateBody
+}
+
+// CrateBody is the struct Crate embeds.
+type CrateBody struct {
+	Label string   `json:"label,omitempty"`
+	Items []string `json:"items"`
+}
+
+// CrateItems holds a packed Crate's items.
+type CrateItems struct {
+	Items []string `json:"items"`
+}
+
+type cratePacked struct {
+	Label string `json:"label"`
+	*CrateItems
+}
+
+// Cases names Crate's one case.
+func (Crate) Cases() (string, map[string]reflect.Type) {
+	return "kind", map[string]reflect.Type{"packed": reflect.TypeFor[cratePacked]()}
+}
+
 // public admits every row.
 var public = httpwire.Access{Class: httpwire.Public}
 
@@ -195,6 +329,10 @@ func Table() *httpwire.Table {
 			{Name: "forests", Description: "Forests of groves and leaves."},
 			{Name: "groves", Description: "Groves of sprouts."},
 			{Name: "items", Description: "The items."},
+			{Name: "notes", Description: "Notes with raw extras."},
+			{Name: "orders", Description: "Orders of items."},
+			{Name: "readings", Description: "Scalar readings."},
+			{Name: "tallies", Description: "Tallies by key."},
 		},
 		Endpoints: []httpwire.Endpoint{
 			{
@@ -231,6 +369,26 @@ func Table() *httpwire.Table {
 				Name: "groves.send", Method: http.MethodPost, Path: "/groves/send", Access: public,
 				Summary: "Send a grove", Description: "Answers a fixed item.",
 				Request: reflect.TypeFor[Grove](), Response: item,
+			},
+			{
+				Name: "orders.send", Method: http.MethodPost, Path: "/orders/send", Access: public,
+				Summary: "Send an order", Description: "Answers a fixed item.",
+				Request: reflect.TypeFor[Order](), Response: item,
+			},
+			{
+				Name: "notes.send", Method: http.MethodPost, Path: "/notes/send", Access: public,
+				Summary: "Send notes", Description: "Answers an empty note.",
+				Request: reflect.TypeFor[NoteBatch](), Response: reflect.TypeFor[Note](),
+			},
+			{
+				Name: "readings.send", Method: http.MethodPost, Path: "/readings/send", Access: public,
+				Summary: "Send a reading", Description: "Answers a fixed item.",
+				Request: reflect.TypeFor[Reading](), Response: item,
+			},
+			{
+				Name: "tallies.send", Method: http.MethodPost, Path: "/tallies/send", Access: public,
+				Summary: "Send a tally", Description: "Answers a fixed item.",
+				Request: reflect.TypeFor[Tally](), Response: item,
 			},
 		},
 	}

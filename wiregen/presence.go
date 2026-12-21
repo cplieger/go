@@ -97,6 +97,12 @@ func (f *fieldInfo) nullElem() bool {
 	return f.Kind != kindRaw && (f.Ptrs > 0 || f.Null || f.nilValue())
 }
 
+// rawNull reports whether raw JSON f may hold null in the form in names, as
+// a member or, with elem, a collection element: everywhere but a request's
+// pointer member, whose null httpwire's binder refuses, as encoding/json
+// reads it as absent.
+func (f *fieldInfo) rawNull(in *inputs, elem bool) bool { return in == nil || elem || f.Ptrs == 0 }
+
 // nilValue reports whether the value under the pointers can be nil.
 func (f *fieldInfo) nilValue() bool {
 	return f.Kind == kindSlice || f.Kind == kindMap || f.Kind == kindBytes

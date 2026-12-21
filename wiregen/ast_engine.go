@@ -61,6 +61,10 @@ type fieldInfo struct {
 	// key named by its string or its text.
 	KeyRange   *[2]string
 	KeyPattern string
+	// KeyText is a key named by its string or text, planned as a string
+	// value: a registered enum's, or one within the key type's Bytes; nil
+	// for any other key. The draws read it; a decoder checks no key text.
+	KeyText *fieldInfo
 	// IntRange is an integer value's Go kind range, a uint64's top held at
 	// the int64 one; checkedBounds narrows it by a declared Range.
 	IntRange *[2]int64
@@ -93,8 +97,10 @@ type fieldInfo struct {
 	// (omitzero, or omitempty on a kind it can find empty).
 	Omittable bool
 	// ViaEmbedPtr: promoted through an embedded pointer, whose fields
-	// encoding/json skips when it is nil.
+	// encoding/json skips when it is nil; EmbedPtrs names each such pointer
+	// by its index path, which the fields it promotes share.
 	ViaEmbedPtr bool
+	EmbedPtrs   []string
 	// RawNull: raw JSON typed as another shape (a union payload), whose bytes
 	// can be JSON null, which no omit option drops.
 	RawNull bool
@@ -104,6 +110,12 @@ type fieldInfo struct {
 	// Null: an httpwire.Null of the value, whose null is a value in both
 	// directions; presence.go derives its rules.
 	Null bool
+	// Float32: a binary32 float, which httpwire's binder refuses past
+	// float32's range.
+	Float32 bool
+	// Draw is a raw member's plan as a request's union case types it, which
+	// its draws follow; nil: any JSON value.
+	Draw *fieldInfo
 }
 
 // wireKind is the one wire form encoding/json gives a value.
@@ -1018,6 +1030,11 @@ func (e *astEngine) resolveMember(st *types.Struct, m jsonshape.Member, pkg *pac
 	f := st.Field(leaf)
 	fi := e.resolveNamedField(f, m, st.Tag(leaf), pkg, allPkgs)
 	fi.ViaEmbedPtr = m.ViaPointer
+	for i, em := range embeds {
+		if _, viaPtr := types.Unalias(em.f.Type()).(*types.Pointer); viaPtr {
+			fi.EmbedPtrs = append(fi.EmbedPtrs, fmt.Sprint(m.Path[:i+1]))
+		}
+	}
 	for _, em := range slices.Backward(embeds) {
 		_, viaPtr := types.Unalias(em.f.Type()).(*types.Pointer)
 		_, tagged := reflect.StructTag(em.tag).Lookup("wiregen")
@@ -1274,7 +1291,9 @@ func (e *astEngine) resolveBasic(ut *types.Basic, fi *fieldInfo) {
 		fi.refuse("a " + ut.Name() + " has no JSON encoding")
 	case kindInt, kindUint:
 		fi.IntRange = e.integerRange(ut.Kind())
-	case kindString, kindNumber, kindBool, kindQuoted, kindBytes, kindTime, kindRaw, kindEnum, kindStruct, kindSlice, kindMap:
+	case kindNumber:
+		fi.Float32 = ut.Kind() == types.Float32
+	case kindString, kindBool, kindQuoted, kindBytes, kindTime, kindRaw, kindEnum, kindStruct, kindSlice, kindMap:
 		// basicKind's answer needs nothing more.
 	}
 }
@@ -1548,9 +1567,36 @@ func (e *astEngine) applyBounds(t *types.Named, fullName string, fi *fieldInfo) 
 	if b != nil {
 		fi.Bounds = b
 	}
+	if b != nil && b.unique {
+		b.members = e.setMembers(fi.Elem)
+		if b.hasCount && b.members > 0 && b.minItems > b.members {
+			why = append(why, fmt.Sprintf("declares Count of at least %d items over a set whose members take %d values, so no value fills it", b.minItems, b.members))
+		}
+	}
 	for _, w := range why {
 		fi.refuse(fullName + " " + w)
 	}
+}
+
+// setMembers is the number of distinct values set member elem can take, 0
+// for more than any Count reads: a bool's two, a registered enum's members,
+// an integer's checked range; a pointer's null is no member.
+func (e *astEngine) setMembers(elem *fieldInfo) int {
+	if elem == nil || elem.Ptrs > 0 || elem.Null {
+		return 0
+	}
+	switch elem.Kind {
+	case kindBool:
+		return 2
+	case kindEnum:
+		return len(e.gen.enums[elem.Ref].values)
+	case kindInt, kindUint:
+		c := elem.checkedBounds()
+		if n := uint64(c.max) - uint64(c.min); n < 1<<20 {
+			return int(n) + 1
+		}
+	}
+	return 0
 }
 
 // needDecoder records an InRefusal when encoding/json may read t, whose
@@ -1874,6 +1920,9 @@ func (e *astEngine) planMapKey(key types.Type, fi *fieldInfo) {
 	var b *bounds
 	if n, ok := types.Unalias(key).(*types.Named); ok {
 		b = e.keyRules(n, plan.Form, fi)
+		if plan.Form != jsonshape.KeyDecimal {
+			fi.KeyText = e.keyText(n, b)
+		}
 	}
 	if plan.Form != jsonshape.KeyDecimal {
 		return
@@ -1888,6 +1937,20 @@ func (e *astEngine) planMapKey(key types.Type, fi *fieldInfo) {
 	if unsigned {
 		fi.KeyPattern = httpwire.PatternJSONUint
 	}
+}
+
+// keyText plans text key type t, whose checked rules are b, as a string
+// value: a registered enum's members, or a string within its Bytes; nil
+// when t takes neither.
+func (e *astEngine) keyText(t *types.Named, b *bounds) *fieldInfo {
+	ref, name, _, _ := e.gen.namedRef(t)
+	if _, enum := e.gen.enums[ref]; enum {
+		return &fieldInfo{Kind: kindEnum, TSType: name, Ref: ref, RefName: name}
+	}
+	if b != nil && b.maxBytes > 0 {
+		return &fieldInfo{Kind: kindString, TSType: tsString, Bounds: b}
+	}
+	return nil
 }
 
 // keyRules refuses on map fi each rule key type t declares that a key of
