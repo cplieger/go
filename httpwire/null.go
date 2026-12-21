@@ -11,8 +11,9 @@ import (
 // Null is a T whose JSON null is a value, the shape of database/sql.Null:
 // null decodes as Valid false, and a T as V with Valid true; it encodes the
 // same way back. As a request member it is required and may be null; a
-// *Null member may also be left out, and its null means the same. The binder holds V to T's types, bounds
-// and Values when Valid, and wiregen publishes T's schema plus null.
+// *Null member may also be left out, and its null means the same. The binder
+// holds V to T's types, bounds and Values when Valid, and wiregen publishes
+// T's schema plus null.
 type Null[T any] struct {
 	V     T
 	Valid bool

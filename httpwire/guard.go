@@ -85,8 +85,8 @@ const (
 )
 
 // Principal is who a request runs as: anonymous, a session or a key, built
-// only by Anonymous, SessionPrincipal and KeyPrincipal. The zero Principal is none of them,
-// and no row admits it.
+// only by Anonymous, SessionPrincipal and KeyPrincipal. The zero Principal is
+// none of them, and no row admits it.
 type Principal struct {
 	ext                     any
 	credential, hint, owner string

@@ -85,7 +85,7 @@ func New(t *Table, bs []Binding, opts ...Option) (*API, error) {
 // Table answers a copy of the checked table, each row's Errors filled.
 func (a *API) Table() *Table { return cloneTable(a.table) }
 
-// route marks a row's handler, so ServeHTTP tells it from the mux's own answers.
+// route marks a row's handler, so ServeHTTP tells it from the mux's answers.
 type route struct {
 	http.Handler
 	ep  *Endpoint
