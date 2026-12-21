@@ -22,7 +22,7 @@ import (
 var (
 	errBadPath     = errors.New("ownersock: the socket path is not an absolute, clean file path")
 	errLiveServer  = errors.New("ownersock: a server is already listening on the socket path")
-	errLockReached = fmt.Errorf("the lock file can be opened by another user, who could hold it so no start succeeds: %w",
+	errLockReached = fmt.Errorf("the lock file grants another user access in a directory they can reach, so they could hold it and no start would succeed: %w",
 		filesafe.ErrNoCustody)
 )
 
@@ -69,7 +69,7 @@ var (
 	clientDial    = (&net.Dialer{}).DialUnix
 	chmod         = (*os.Root).Chmod
 	// leaseWait bounds the wait for the socket's lease, which a start holds
-	// only across the probe (probeTimeout at most) and the bind.
+	// only across its reach check, the probe (probeTimeout at most) and the bind.
 	leaseWait = 10 * time.Second
 )
 
@@ -108,7 +108,7 @@ func Listen(c Config) (net.Listener, error) {
 	}
 	// A principal that can modify the directory can unlink the socket and bind
 	// its own; one that can only read it cannot connect to the 0600 socket.
-	if err := (filesafe.Trust{}).CheckCustody(dir, true); err != nil {
+	if err = (filesafe.Trust{}).CheckCustody(dir, true); err != nil {
 		return nil, newFileError("socket directory", err)
 	}
 	// The chmod below goes through this root, opened before the lease and the

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"log/slog"
 	"net"
 	"os"
@@ -52,7 +53,6 @@ func modeDir(t *testing.T, dir string, mode os.FileMode) {
 	}
 }
 
-// wantMode requires dir to be a directory still holding mode.
 func wantMode(t *testing.T, dir string, mode os.FileMode) {
 	t.Helper()
 	fi, err := os.Lstat(dir)
@@ -64,13 +64,16 @@ func wantMode(t *testing.T, dir string, mode os.FileMode) {
 	}
 }
 
-// onDefaultLogger points slog.Default at a buffer for the test's length.
 func onDefaultLogger(t *testing.T) *syncBuffer {
 	t.Helper()
 	buf := &syncBuffer{}
-	old := slog.Default()
+	old, w, flags := slog.Default(), log.Writer(), log.Flags()
 	slog.SetDefault(slog.New(slog.NewTextHandler(buf, nil)))
-	t.Cleanup(func() { slog.SetDefault(old) })
+	t.Cleanup(func() {
+		slog.SetDefault(old)
+		log.SetOutput(w)
+		log.SetFlags(flags)
+	})
 	return buf
 }
 
@@ -206,9 +209,9 @@ func TestListen_custody(t *testing.T) {
 		})
 	}
 	t.Run("a directory under a parent others can write, not sticky, is refused and not made", func(t *testing.T) {
-		parent := filepath.Join(shortRoot(t), "open")
+		parent := filepath.Join(shortRoot(t), secretDir)
 		modeDir(t, parent, 0o777)
-		dir := filepath.Join(parent, secretDir)
+		dir := filepath.Join(parent, "d")
 		refusedWriter(t, filepath.Join(dir, "s.sock"))
 		absent(t, dir)
 	})
@@ -239,7 +242,7 @@ func TestListen_custody(t *testing.T) {
 		noSecret(t, err, "ownersock: socket lock: ")
 		absent(t, path)
 	})
-	t.Run("a lock file others can open, in a directory only its user reaches, is served", func(t *testing.T) {
+	t.Run("a lock file granting others read, in a directory only its user can search, is served", func(t *testing.T) {
 		dir, path := sockPaths(t)
 		modeDir(t, dir, 0o700)
 		if err := os.WriteFile(path+".lock", nil, 0o600); err != nil {
