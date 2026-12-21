@@ -94,17 +94,26 @@ func TestAttempt_anEndedContextIsAdmittedNowhere(t *testing.T) {
 
 // stallingWrites holds the write cap's first count until the test lets it
 // go, or, with answerCtx, until the attempt's context ends, whose error it
-// then answers.
+// then answers; with onAdd its AddWrite answers so instead.
 type stallingWrites struct {
 	*writeStore
 	entered, release chan struct{}
 	once             sync.Once
-	answerCtx        bool
+	answerCtx, onAdd bool
+}
+
+func (s *stallingWrites) AddWrite(ctx context.Context, at time.Time) error {
+	if s.onAdd {
+		close(s.entered)
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return s.writeStore.AddWrite(ctx, at)
 }
 
 func (s *stallingWrites) CountSince(ctx context.Context, since time.Time) (int, time.Time, error) {
 	first := false
-	s.once.Do(func() { first = true })
+	s.once.Do(func() { first = !s.onAdd })
 	if first {
 		close(s.entered)
 		if s.answerCtx {
@@ -118,11 +127,11 @@ func (s *stallingWrites) CountSince(ctx context.Context, since time.Time) (int, 
 
 func TestWriteCap_anAttemptEndedInTheStoreCountsNoWrite(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		answerCtx bool
-	}{{"store_ignores_ctx", false}, {"store_answers_ctx", true}} {
+		name             string
+		answerCtx, onAdd bool
+	}{{"store_ignores_ctx", false, false}, {"store_answers_ctx", true, false}, {"add_answers_ctx", false, true}} {
 		t.Run(tc.name, func(t *testing.T) {
-			ws := &stallingWrites{writeStore: &writeStore{}, entered: make(chan struct{}), release: make(chan struct{}), answerCtx: tc.answerCtx}
+			ws := &stallingWrites{writeStore: &writeStore{}, entered: make(chan struct{}), release: make(chan struct{}), answerCtx: tc.answerCtx, onAdd: tc.onAdd}
 			g := newGate(t, newStore(), hookFed, func(c *callgate.Config) {
 				c.WriteCap = &callgate.WriteCap{Store: ws, Windows: []callgate.WriteWindow{{Limit: 2, Window: time.Hour}}}
 			})
@@ -172,11 +181,54 @@ func TestGrant_aGateRemovedDuringAClassificationRefusesTheWaitingAttempt(t *test
 		synctest.Wait()
 		s.Remove("user:1")
 		synctest.Wait()
+		waited := false
+		select {
+		case err = <-res:
+		default:
+			waited = true
+		}
 		close(unblock)
-		err = <-res
+		if waited {
+			t.Error("Admit still waited on the classification after its gate left")
+			err = <-res
+		}
 		var re *callgate.RefusedError
 		if !errors.As(err, &re) || re.Code != callgate.CodeGateRemoved {
 			t.Errorf("Admit waiting on a classification as its gate left = %v, want gate_removed", err)
+		}
+	})
+}
+
+func TestGrant_aBindingReleasedDuringAClassificationRefusesTheWaitingAttempt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		entered, unblock := make(chan struct{}, 1), make(chan struct{})
+		g := newGate(t, newStore(), hookFed, func(c *callgate.Config) {
+			c.Classify = func(error) callgate.Answer {
+				entered <- struct{}{}
+				<-unblock
+				return callgate.Answer{Kind: callgate.OK}
+			}
+		})
+		b := g.Bind(t.Context(), secret("key-a"))
+		var err error
+		_ = b.Call(t.Context(), callgate.Person, func(ctx context.Context) error {
+			first := admitted(t, ctx, g, read)
+			go first.Headers(http.StatusServiceUnavailable, http.Header{})
+			<-entered
+			res := make(chan error, 1)
+			go func() {
+				_, err := g.Admit(ctx, read)
+				res <- err
+			}()
+			synctest.Wait()
+			b.Release()
+			close(unblock)
+			err = <-res
+			return nil
+		})
+		var re *callgate.RefusedError
+		if !errors.As(err, &re) || re.Code != callgate.CodeBindingReleased {
+			t.Errorf("Admit waiting on a classification as its binding was released = %v, want binding_released", err)
 		}
 	})
 }

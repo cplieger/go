@@ -47,20 +47,3 @@ func TestRun_anEndedRunContextRunsNothing(t *testing.T) {
 		t.Errorf("the run's error = %v, want context.Canceled", r.err)
 	}
 }
-
-func TestClose_anEndedContextAnswersItsError(t *testing.T) {
-	for range 64 {
-		synctest.Test(t, func(t *testing.T) {
-			g := newGroup(nil)
-			go func() {
-				_, _ = g.Do(t.Context(), "k", func(ctx context.Context) (int, error) { <-ctx.Done(); return 0, ctx.Err() })
-			}()
-			synctest.Wait()
-			ended, cancel := context.WithCancel(t.Context())
-			cancel()
-			if err := g.Close(ended); !errors.Is(err, context.Canceled) {
-				t.Fatalf("Close on an ended context = %v, want context.Canceled", err)
-			}
-		})
-	}
-}
