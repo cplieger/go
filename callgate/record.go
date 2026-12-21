@@ -161,8 +161,7 @@ var errUnchecked = errors.New("callgate: the credential's disable records could 
 // then on each call until one check succeeds. A nil error is a checked
 // credential, the zero one, a released binding or a gate out of its Set,
 // the last two left for admitOnce to refuse; errUnchecked is a store
-// failure, and any other error is ctx's, ended before the records lock was
-// taken.
+// failure under a live ctx, and any other error is ctx's.
 func (b *Binding) checkRecord(ctx context.Context) error {
 	g := b.g
 	if b.credential.IsZero() {
@@ -184,15 +183,16 @@ func (b *Binding) checkRecord(ctx context.Context) error {
 	if done {
 		return nil
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	recs, err := st.Disables(ctx, g.storeName)
 	if err != nil {
-		logger.ErrorContext(ctx, msgRecordsUnread, "gate", g.name, "err_class", storeErrClass(err))
-		return errUnchecked
+		return g.unchecked(ctx, logger, msgRecordsUnread, err)
 	}
 	found, err := naming(ctx, st, recs, b.credential)
 	if err != nil {
-		logger.ErrorContext(ctx, "callgate: the credential could not be checked against its disable records", "gate", g.name, "err_class", storeErrClass(err))
-		return errUnchecked
+		return g.unchecked(ctx, logger, "callgate: the credential could not be checked against its disable records", err)
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -205,10 +205,24 @@ func (b *Binding) checkRecord(ctx context.Context) error {
 	return nil
 }
 
-// naming returns the records of recs whose fingerprint is credential's.
+// unchecked is a record check's store failure: ctx's error once ctx has
+// ended, which Bind logs, else msg logged and errUnchecked.
+func (g *Gate) unchecked(ctx context.Context, logger *slog.Logger, msg string, err error) error {
+	if cerr := ctx.Err(); cerr != nil {
+		return cerr
+	}
+	logger.ErrorContext(ctx, msg, "gate", g.name, "err_class", storeErrClass(err))
+	return errUnchecked
+}
+
+// naming returns the records of recs whose fingerprint is credential's; an
+// ended ctx stops it before the next Verify.
 func naming(ctx context.Context, h Hasher, recs []Record, credential masked.Secret) ([]Record, error) {
 	var found []Record
 	for _, r := range recs {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		match, err := h.Verify(ctx, r.Fingerprint, credential)
 		if err != nil {
 			return nil, err

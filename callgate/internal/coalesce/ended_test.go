@@ -8,8 +8,6 @@ import (
 	"testing/synctest"
 )
 
-// TestDo_anEndedCallerStartsNoRun: a caller whose context has ended gets its
-// error and starts no run.
 func TestDo_anEndedCallerStartsNoRun(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := newGroup(nil)
@@ -27,8 +25,6 @@ func TestDo_anEndedCallerStartsNoRun(t *testing.T) {
 	})
 }
 
-// TestRun_anEndedRunContextRunsNothing: a run whose context ended before its
-// goroutine started never calls fn, and its callers get the context's error.
 func TestRun_anEndedRunContextRunsNothing(t *testing.T) {
 	g := newGroup(nil)
 	ended, cancel := context.WithCancel(t.Context())
@@ -52,8 +48,6 @@ func TestRun_anEndedRunContextRunsNothing(t *testing.T) {
 	}
 }
 
-// TestClose_anEndedContextAnswersItsError: a Close whose context has ended
-// answers its error even when the runs end at the same time.
 func TestClose_anEndedContextAnswersItsError(t *testing.T) {
 	for range 64 {
 		synctest.Test(t, func(t *testing.T) {

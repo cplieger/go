@@ -142,15 +142,14 @@ func classOf(ctx context.Context) Class {
 	return c
 }
 
-// Call admits a call of class c, runs fn and learns from its error. A
-// refusal, with fn never run, is a *RefusedError, and a ctx that ended
-// before fn ran answers its own error. When ctx ended and fn
-// failed, Call returns ctx's error and learns only a limit. A Deferred
-// answer is an upstream_reserve *RefusedError wrapping fn's error; any other
-// error is fn's own. After a hold with no stated end the first call is a
-// trial (docs/admission-and-learning.md). fn must not call its own gate: a
-// nested Call takes a second slot, and its attempts are not the outer
-// call's.
+// Call admits a call of class c, runs fn and learns from its error, by the
+// rules of docs/admission-and-learning.md. A ctx that ended before fn ran
+// answers its own error, and a refusal, with fn never run, is a
+// *RefusedError. When ctx ended and fn failed, Call returns ctx's error and
+// learns only a limit. A Deferred answer is an upstream_reserve
+// *RefusedError wrapping fn's error; any other error is fn's own. fn must
+// not call its own gate: a nested Call takes a second slot, and its attempts
+// are not the outer call's.
 func (b *Binding) Call(ctx context.Context, c Class, fn func(context.Context) error) error {
 	end, err := b.run(ctx, c, false, fn)
 	b.g.observeCall(c, end.result, end.took)
@@ -249,13 +248,7 @@ func (b *Binding) admit(ctx context.Context, c Class, take bool, paced *starter)
 		case err != nil:
 			return Config{}, false, err
 		}
-		// Read after every wait: a call for a caller already gone runs nothing,
-		// and a start taken for it would space the next call from a send that
-		// never happens.
-		if err := ctx.Err(); err != nil {
-			return Config{}, false, err
-		}
-		cfg, wait, run, err := b.admitOnce(c, take, paced)
+		cfg, wait, run, err := b.admitOnce(ctx, c, take, paced)
 		if err != nil || wait == nil {
 			return cfg, run, err
 		}
@@ -265,10 +258,16 @@ func (b *Binding) admit(ctx context.Context, c Class, take bool, paced *starter)
 	}
 }
 
-func (b *Binding) admitOnce(c Class, take bool, paced *starter) (cfg Config, wait <-chan struct{}, run bool, err error) {
+func (b *Binding) admitOnce(ctx context.Context, c Class, take bool, paced *starter) (cfg Config, wait <-chan struct{}, run bool, err error) {
 	g := b.g
 	g.mu.Lock()
 	defer g.unlock()
+	// Under g.mu, which decides the trial and the paced start: a call for a
+	// caller already gone runs nothing, and a start taken for it would space
+	// the next call from a send that never happens.
+	if err = ctx.Err(); err != nil {
+		return Config{}, nil, false, err
+	}
 	err = g.leftRefusal(g.cfg.Service, b.released.Load())
 	if err != nil {
 		return Config{}, nil, false, err

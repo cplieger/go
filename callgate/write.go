@@ -20,7 +20,8 @@ type writes struct {
 // cannot be read or written refuses with store_unavailable. The store cannot
 // take a write back, so a write grant then refuses stays counted until it
 // ages out of its windows: it only over-refuses, by one unit, and recovers
-// on its own.
+// on its own. An attempt whose ctx ends before its write is added counts
+// nothing and answers ctx's error, never store_unavailable.
 func (g *Gate) commit(ctx context.Context, wc *WriteCap, svc string) error {
 	g.mu.Lock()
 	name, logger := g.name, g.logger
@@ -28,6 +29,10 @@ func (g *Gate) commit(ctx context.Context, wc *WriteCap, svc string) error {
 	w := &g.writes
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	// The lock and each store call can outlast ctx.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	now := time.Now()
 	longest := time.Duration(0)
 	for _, win := range wc.Windows {
@@ -38,12 +43,17 @@ func (g *Gate) commit(ctx context.Context, wc *WriteCap, svc string) error {
 	}
 	until, fits, err := room(ctx, wc, now)
 	switch {
+	case ctx.Err() != nil:
+		return ctx.Err()
 	case err != nil:
 		return &RefusedError{Code: CodeStoreUnavailable, Service: svc, Err: cause(err)}
 	case !fits:
 		return &RefusedError{Code: CodeWriteCapReached, Service: svc, Until: until}
 	}
 	if err := wc.Store.AddWrite(ctx, now); err != nil {
+		if cerr := ctx.Err(); cerr != nil {
+			return cerr
+		}
 		return &RefusedError{Code: CodeStoreUnavailable, Service: svc, Err: cause(err)}
 	}
 	return nil

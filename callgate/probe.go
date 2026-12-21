@@ -18,7 +18,7 @@ import (
 func (g *Gate) Probe(ctx context.Context, credential masked.Secret, fn func(context.Context) error) (cleared bool, err error) {
 	result, took := resultError, time.Duration(0)
 	defer func() { g.observeCall(Person, result, took) }()
-	err = g.admitProbe()
+	err = g.admitProbe(ctx)
 	if err == nil {
 		err = g.slots.acquire(ctx, true)
 		if err != nil {
@@ -27,7 +27,7 @@ func (g *Gate) Probe(ctx context.Context, credential masked.Secret, fn func(cont
 			return false, err
 		}
 		defer g.slots.release()
-		err = g.admitProbe()
+		err = g.admitProbe(ctx)
 	}
 	if err != nil {
 		result = refusalResult(err)
@@ -63,9 +63,13 @@ func (g *Gate) Probe(ctx context.Context, credential masked.Secret, fn func(cont
 	return false, err
 }
 
-func (g *Gate) admitProbe() error {
+// admitProbe is Probe's admission, ctx's end first, under g.mu.
+func (g *Gate) admitProbe(ctx context.Context) error {
 	g.mu.Lock()
 	defer g.unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := g.leftRefusal(g.cfg.Service, false); err != nil {
 		return err
 	}

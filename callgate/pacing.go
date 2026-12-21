@@ -26,10 +26,13 @@ type slots struct {
 var errLeft = errors.New("callgate: the gate left its set")
 
 func (s *slots) acquire(ctx context.Context, first bool) error {
+	s.mu.Lock()
+	// Under s.mu, so a caller whose ctx ended while it waited for the lock
+	// takes no slot and joins no queue.
 	if err := ctx.Err(); err != nil {
+		s.mu.Unlock()
 		return err
 	}
-	s.mu.Lock()
 	if s.free > 0 && len(s.first) == 0 && (first || len(s.rest) == 0) {
 		s.free--
 		s.mu.Unlock()
@@ -59,15 +62,20 @@ func (s *slots) acquire(ctx context.Context, first bool) error {
 	return err
 }
 
-// waitFor waits for ready, ctx's end or stop, which may be nil. A select
-// with several cases ready picks one at random, so the answer is read after
-// it: an ended ctx wins over ready, and so does stop, as errLeft.
+// waitFor waits for ready, ctx's end or stop, which may be nil.
 func waitFor(ctx context.Context, ready, stop <-chan struct{}) error {
 	select {
 	case <-ready:
 	case <-ctx.Done():
 	case <-stop:
 	}
+	return waitEnd(ctx, stop)
+}
+
+// waitEnd is a wait's answer once its select returned. A select with several
+// cases ready picks one at random, so the answer is read after it: an ended
+// ctx first, then stop, as errLeft.
+func waitEnd(ctx context.Context, stop <-chan struct{}) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -174,19 +182,16 @@ func (g *Gate) pace(ctx context.Context, s *starter) error {
 			t = time.NewTimer(d)
 			fired = t.C
 		}
-		var err error
 		select {
 		case <-fired:
 		case <-respaced:
 		case <-ctx.Done():
-			err = ctx.Err()
 		case <-g.stop:
-			err = errLeft
 		}
 		if t != nil {
 			t.Stop()
 		}
-		if err != nil {
+		if err := waitEnd(ctx, g.stop); err != nil {
 			return err
 		}
 	}

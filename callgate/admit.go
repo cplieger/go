@@ -33,11 +33,12 @@ var errNoAnswer = errors.New("callgate: the attempt met no answer")
 
 // Admit admits one attempt a client library's hook is about to send, for a
 // client the gate's Wrap cannot carry. It answers ctx's error once ctx has
-// ended, and refuses with a *RefusedError; the attempt must then not be sent: on a left gate or a released binding,
-// inside Act one of unknown write fact, one on a held pool or, for a
-// Background call, past its pool's time cap, and a write the WriteCap
-// refuses, by Attempt's fact, never WriteCap.Mutates. A counted write is
-// committed before Admit answers. A call's class rides ctx. The client must
+// ended, before any refusal (docs/admission-and-learning.md). It refuses
+// with a *RefusedError on a left gate or a released binding, inside Act one
+// of unknown write fact, one on a held pool or, for a Background call, past
+// its pool's time cap, and a write the WriteCap refuses, by Attempt's fact,
+// never WriteCap.Mutates. On either error the attempt must not be sent. A
+// counted write is committed before Admit answers. A call's class rides ctx. The client must
 // not retry: the gate's hold is the retry policy.
 func (g *Gate) Admit(ctx context.Context, a Attempt) (*Admitted, error) {
 	cfg := g.config()
@@ -170,7 +171,7 @@ func (g *Gate) admit(ctx context.Context, cfg *Config, seen *attempts, a Attempt
 			return nil, err
 		}
 	}
-	if err := g.grant(ctx, a.Pool); err != nil {
+	if err := g.grant(ctx, cfg.Service, seen, a.Pool); err != nil {
 		return nil, err
 	}
 	classify := cfg.Classify
@@ -180,14 +181,23 @@ func (g *Gate) admit(ctx context.Context, cfg *Config, seen *attempts, a Attempt
 	return &Admitted{g: g, seen: seen, classify: classify, pool: a.Pool, write: a.Write, start: time.Now()}, nil
 }
 
-// grant is an attempt's last check, after the write cap's commit: it waits
-// out the header classifications already running, then refuses the attempt
-// on a hold any of them set; ctx's end is read after every wait. A send
-// granted is not recalled, so a limit read after the grant reaches only later
+// grant is an attempt's last check, after the write cap's commit: under
+// g.mu on every pass it answers ctx's end, then the gate's leaving or the
+// binding's release, then waits out the header classifications already
+// running and refuses the attempt on a hold any of them set. A send granted
+// is not recalled, so a limit read after the grant reaches only later
 // attempts.
-func (g *Gate) grant(ctx context.Context, pool string) error {
+func (g *Gate) grant(ctx context.Context, svc string, seen *attempts, pool string) error {
 	for {
 		g.mu.Lock()
+		err := ctx.Err()
+		if err == nil {
+			err = g.leftRefusal(svc, seen.released())
+		}
+		if err != nil {
+			g.mu.Unlock()
+			return err
+		}
 		if g.classifying == 0 {
 			until, held := g.heldFor(pool, time.Now())
 			var err error
@@ -199,8 +209,8 @@ func (g *Gate) grant(ctx context.Context, pool string) error {
 		}
 		wait := g.classified
 		g.mu.Unlock()
-		if err := waitFor(ctx, wait, nil); err != nil {
-			return err
+		if err := waitFor(ctx, wait, g.stop); err != nil {
+			return g.stopped(err)
 		}
 	}
 }

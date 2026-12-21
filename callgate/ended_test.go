@@ -21,8 +21,6 @@ func endedContext(t *testing.T) context.Context {
 	return ctx
 }
 
-// TestCall_anEndedContextRunsNothing: a call of any class whose context has
-// ended answers the context's error and never runs fn.
 func TestCall_anEndedContextRunsNothing(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -42,8 +40,6 @@ func TestCall_anEndedContextRunsNothing(t *testing.T) {
 	}
 }
 
-// TestAttempt_anEndedContextIsAdmittedNowhere: Admit and Wrap admit no
-// attempt whose context has ended, so nothing is sent.
 func TestAttempt_anEndedContextIsAdmittedNowhere(t *testing.T) {
 	t.Run("admit", func(t *testing.T) {
 		g := newGate(t, newStore(), hookFed)
@@ -120,9 +116,6 @@ func (s *stallingWrites) CountSince(ctx context.Context, since time.Time) (int, 
 	return s.writeStore.CountSince(ctx, since)
 }
 
-// TestWriteCap_anAttemptEndedInTheStoreCountsNoWrite: an attempt whose
-// context ends while the write cap reads its store answers the context's
-// error, never store_unavailable, and commits no write.
 func TestWriteCap_anAttemptEndedInTheStoreCountsNoWrite(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -154,10 +147,6 @@ func TestWriteCap_anAttemptEndedInTheStoreCountsNoWrite(t *testing.T) {
 	}
 }
 
-// TestGrant_aGateRemovedDuringAClassificationRefusesTheWaitingAttempt: an
-// attempt waiting out another attempt's classification answers gate_removed
-// once its gate leaves its Set, and is not granted when the classification
-// ends after.
 func TestGrant_aGateRemovedDuringAClassificationRefusesTheWaitingAttempt(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		entered, unblock := make(chan struct{}, 1), make(chan struct{})
@@ -192,8 +181,6 @@ func TestGrant_aGateRemovedDuringAClassificationRefusesTheWaitingAttempt(t *test
 	})
 }
 
-// TestProbe_anEndedContextRunsNothing: a Probe whose context has ended
-// answers the context's error and never runs fn.
 func TestProbe_anEndedContextRunsNothing(t *testing.T) {
 	g := newGate(t, newStore())
 	called := false
@@ -206,9 +193,6 @@ func TestProbe_anEndedContextRunsNothing(t *testing.T) {
 	}
 }
 
-// TestWrap_anEndedRequestOutsideTheDestinationsAnswersItsContext: an ended
-// request answers its context's error before any request rule, and reaches
-// no PoolOf.
 func TestWrap_anEndedRequestOutsideTheDestinationsAnswersItsContext(t *testing.T) {
 	pooled := false
 	rt := newGate(t, newStore(), func(c *callgate.Config) {
@@ -250,9 +234,6 @@ func (s *stallingRecords) Disables(ctx context.Context, gate string) ([]callgate
 	return s.store.Disables(ctx, gate)
 }
 
-// TestCall_aCallEndedInTheRecordCheckAnswersItsContext: a call whose context
-// ends while its credential's records are read answers the context's error,
-// never credential_wait, and runs nothing.
 func TestCall_aCallEndedInTheRecordCheckAnswersItsContext(t *testing.T) {
 	st := newStore()
 	st.fault(&st.readErr, errors.New("store down"))

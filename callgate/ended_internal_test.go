@@ -9,8 +9,6 @@ import (
 	"github.com/cplieger/go/masked"
 )
 
-// TestSlots_anEndedContextTakesNoFreeSlot: a free slot is never taken for a
-// caller whose context has ended.
 func TestSlots_anEndedContextTakesNoFreeSlot(t *testing.T) {
 	for _, first := range []bool{true, false} {
 		s := &slots{stop: make(chan struct{}), free: 1}
@@ -25,8 +23,6 @@ func TestSlots_anEndedContextTakesNoFreeSlot(t *testing.T) {
 	}
 }
 
-// TestWaitFor_anEndAlwaysWinsOverReady: with ready and an end both ready, a
-// bare select picks either at random; the end is the answer every time.
 func TestWaitFor_anEndAlwaysWinsOverReady(t *testing.T) {
 	ready := make(chan struct{})
 	close(ready)
@@ -47,9 +43,6 @@ func TestWaitFor_anEndAlwaysWinsOverReady(t *testing.T) {
 	}
 }
 
-// TestLockRecords_anEndedContextLeavesTheLockFree: with the lock free and the
-// context ended, both cases of the select are ready; the call answers the
-// context's error and leaves the lock free every time.
 func TestLockRecords_anEndedContextLeavesTheLockFree(t *testing.T) {
 	g := endedTestGate(t)
 	ended, cancel := context.WithCancel(t.Context())
@@ -64,8 +57,6 @@ func TestLockRecords_anEndedContextLeavesTheLockFree(t *testing.T) {
 	}
 }
 
-// TestWaitFor_theContextOutranksAStop: an ended ctx answers before a stop
-// and a ready both ready, and a nil stop never answers.
 func TestWaitFor_theContextOutranksAStop(t *testing.T) {
 	ready, stopped := make(chan struct{}), make(chan struct{})
 	close(ready)
@@ -82,8 +73,6 @@ func TestWaitFor_theContextOutranksAStop(t *testing.T) {
 	}
 }
 
-// TestSlots_anEndedWaiterPassesAHandedSlotOn: a queued waiter whose context
-// ends as the slot is handed to it passes the slot to the next waiter.
 func TestSlots_anEndedWaiterPassesAHandedSlotOn(t *testing.T) {
 	for range 64 {
 		synctest.Test(t, func(t *testing.T) {
@@ -109,9 +98,6 @@ func TestSlots_anEndedWaiterPassesAHandedSlotOn(t *testing.T) {
 	}
 }
 
-// TestLockRecords_aWaiterEndedAsTheLockFreesLeavesItFree: a waiter whose
-// context ends as the lock frees answers the context's error and holds
-// nothing.
 func TestLockRecords_aWaiterEndedAsTheLockFreesLeavesItFree(t *testing.T) {
 	for range 64 {
 		synctest.Test(t, func(t *testing.T) {
@@ -133,8 +119,6 @@ func TestLockRecords_aWaiterEndedAsTheLockFreesLeavesItFree(t *testing.T) {
 	}
 }
 
-// TestPace_theContextOutranksTheGateLeaving: a paced wait whose context has
-// ended answers its error, not the gate's leaving.
 func TestPace_theContextOutranksTheGateLeaving(t *testing.T) {
 	g := endedTestGate(t)
 	g.leave(ErrRemoved)
@@ -147,9 +131,6 @@ func TestPace_theContextOutranksTheGateLeaving(t *testing.T) {
 	}
 }
 
-// TestAct_aQueuedCallWhoseContextEndsIsRefusedUnsent: an Act queued for a
-// slot whose context ends there is refused with the context's error, and fn
-// never runs.
 func TestAct_aQueuedCallWhoseContextEndsIsRefusedUnsent(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		b := endedTestGate(t).Bind(t.Context(), masked.Secret{})

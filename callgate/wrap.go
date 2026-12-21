@@ -31,21 +31,12 @@ func (t *gateTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	g := t.g
 	cfg := g.config()
 	seen := g.attemptsOf(r.Context())
-	poolOf := cfg.PoolOf
-	if seen != nil {
-		poolOf = seen.poolOf
-	}
-	var at Attempt
-	if poolOf != nil {
-		at.Pool = poolOf(r)
-	}
-	at.Write, at.Known = cfg.writeOf(r)
 	// net/http sets r.Response only on a redirect it follows.
 	rewritten := r.Response != nil && r.Response.Request != nil && r.Method != r.Response.Request.Method
 	if seen != nil {
 		seen.arrive(rewritten)
 	}
-	a, err := g.admitRequest(r, &cfg, seen, at, rewritten)
+	a, err := g.admitRequest(r, &cfg, seen, rewritten)
 	if err != nil {
 		if r.Body != nil {
 			_ = r.Body.Close()
@@ -75,8 +66,21 @@ func (t *gateTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 // admitRequest is Wrap's rules that read the request, then Admit's, seen
-// being the call r runs under on this gate, nil for none.
-func (g *Gate) admitRequest(r *http.Request, cfg *Config, seen *attempts, at Attempt, rewritten bool) (*Admitted, error) {
+// being the call r runs under on this gate, nil for none. An ended request
+// answers its context's error before PoolOf, WriteOf or any rule.
+func (g *Gate) admitRequest(r *http.Request, cfg *Config, seen *attempts, rewritten bool) (*Admitted, error) {
+	if err := r.Context().Err(); err != nil {
+		return nil, err
+	}
+	poolOf := cfg.PoolOf
+	if seen != nil {
+		poolOf = seen.poolOf
+	}
+	var at Attempt
+	if poolOf != nil {
+		at.Pool = poolOf(r)
+	}
+	at.Write, at.Known = cfg.writeOf(r)
 	switch {
 	case rewritten && cfg.mayWrite(r.Response.Request):
 		// net/http sends a GET after a 301, 302 or 303 answers any method
