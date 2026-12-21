@@ -36,8 +36,7 @@ func withServerUID(t *testing.T, f func(*net.UnixConn) (int, error)) {
 }
 
 // trustServer makes the Clients the test makes take their server for the
-// caller's own user, on every OS, so a test of the server's refusal reaches
-// it off Linux too.
+// caller's own user, so a test reaches the server's own refusal.
 func trustServer(t *testing.T) {
 	t.Helper()
 	withServerUID(t, func(*net.UnixConn) (int, error) { return os.Geteuid(), nil })

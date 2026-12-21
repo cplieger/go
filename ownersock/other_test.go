@@ -16,13 +16,15 @@ import (
 
 func TestListen_refusesToStartOffLinux(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "d")
-	ln, err := Listen(Config{Path: filepath.Join(dir, "s.sock")})
-	if err == nil {
-		_ = ln.Close()
-		t.Fatal("Listen succeeded off Linux, want refused")
-	}
-	if !errors.Is(err, errors.ErrUnsupported) {
-		t.Errorf("Listen: %v, want it to match errors.ErrUnsupported", err)
+	for _, path := range []string{filepath.Join(dir, "s.sock"), "relative/s.sock"} {
+		ln, err := Listen(Config{Path: path})
+		if err == nil {
+			_ = ln.Close()
+			t.Fatalf("Listen(%q) succeeded off Linux, want refused", path)
+		}
+		if !errors.Is(err, errors.ErrUnsupported) {
+			t.Errorf("Listen(%q): %v, want it to match errors.ErrUnsupported", path, err)
+		}
 	}
 	if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("Lstat of the socket directory: %v, want it never made", err)
@@ -38,7 +40,7 @@ func TestClient_refusesEveryServerOffLinux(t *testing.T) {
 	path := filepath.Join(root, "s.sock")
 	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
-		t.Fatal(err)
+		t.Skipf("this host binds no unix socket: %v", err)
 	}
 	t.Cleanup(func() { _ = ln.Close() })
 	if err := ln.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {

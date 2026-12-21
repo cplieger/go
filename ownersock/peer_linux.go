@@ -9,8 +9,6 @@ import (
 	"syscall"
 )
 
-// platformErr is nil: Listen serves on Linux, where SO_PEERCRED and
-// filesafe's custody judge both work.
 func platformErr() error { return nil }
 
 // socketPeerUID reads the uid SO_PEERCRED (unix(7)) recorded for the peer

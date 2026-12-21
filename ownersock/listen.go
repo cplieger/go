@@ -17,11 +17,13 @@ import (
 	"github.com/cplieger/go/slogx"
 )
 
-// errBadPath and errLiveServer are Listen's refusals that need no detail;
-// neither names c.Path, which the caller passed.
+// errBadPath, errLiveServer and errLockReached are Listen's refusals that need
+// no detail; none names c.Path, which the caller passed.
 var (
 	errBadPath    = errors.New("ownersock: the socket path is not an absolute, clean file path")
 	errLiveServer = errors.New("ownersock: a server is already listening on the socket path")
+	errLockReached = fmt.Errorf("the lock file can be opened by another user, who could hold it so no start succeeds: %w",
+		filesafe.ErrNoCustody)
 )
 
 // errOverflowPeer refuses a peer whose uid is the kernel's overflow uid, the
@@ -66,6 +68,9 @@ var (
 	probeDial     = (&net.Dialer{}).DialContext
 	clientDial    = (&net.Dialer{}).DialUnix
 	chmod         = (*os.Root).Chmod
+	// leaseWait bounds the wait for the socket's lease, which a start holds
+	// only across the probe (probeTimeout at most) and the bind.
+	leaseWait = 10 * time.Second
 )
 
 // Listen binds c.Path's socket at 0600 behind a peer-checking Accept; Close
@@ -92,12 +97,17 @@ func Listen(c Config) (net.Listener, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	if _, err := filesafe.EnsurePrivateDir(dir, filesafe.WithLogger(logger)); err != nil {
+	// Judged before EnsurePrivateDir creates anything: whoever can modify the
+	// path above the directory could redirect where it is made.
+	if err := (filesafe.Trust{}).CheckCustody(filepath.Dir(dir), false); err != nil {
+		return nil, newFileError("socket directory", err)
+	}
+	pd, err := filesafe.EnsurePrivateDir(dir, filesafe.WithLogger(logger))
+	if err != nil {
 		return nil, newFileError("socket directory", err)
 	}
 	// A principal that can modify the directory can unlink the socket and bind
-	// its own, or hold the lock file's lease so no start succeeds; one that
-	// can only read it gains nothing, which EnsurePrivateDir's warning reports.
+	// its own; one that can only read it cannot connect to the 0600 socket.
 	if err := (filesafe.Trust{}).CheckCustody(dir, true); err != nil {
 		return nil, newFileError("socket directory", err)
 	}
@@ -108,9 +118,9 @@ func Listen(c Config) (net.Listener, error) {
 		return nil, newOpError("opening the socket's directory", err)
 	}
 	defer root.Close()
-	lease, err := filesafe.AcquireLease(context.Background(), path+".lock")
+	lease, err := lockSocket(root, filepath.Base(path)+".lock", pd.Reach != nil)
 	if err != nil {
-		return nil, newFileError("socket lock", err)
+		return nil, err
 	}
 	ul, err := bind(path)
 	// The lock file holds no data, and closing the descriptor drops the flock
@@ -137,6 +147,31 @@ func Listen(c Config) (net.Listener, error) {
 		log:     logger,
 		warns:   warns,
 	}, nil
+}
+
+// lockSocket takes the socket's lease within leaseWait, so a holder that never
+// lets go fails the start instead of hanging it. In a directory others can
+// reach, a lock file they can open is refused: flock(2) needs only a read
+// descriptor, so any of them could hold the lease and no start would succeed.
+func lockSocket(root *os.Root, name string, dirReached bool) (*filesafe.Lease, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), leaseWait)
+	defer cancel()
+	lease, err := filesafe.AcquireLeaseInRoot(ctx, root, name)
+	if err != nil {
+		return nil, newFileError("socket lock", err)
+	}
+	if !dirReached {
+		return lease, nil
+	}
+	reach, err := lease.Reach()
+	if err == nil && reach != nil {
+		err = errLockReached
+	}
+	if err != nil {
+		_ = lease.Close()
+		return nil, newFileError("socket lock", err)
+	}
+	return lease, nil
 }
 
 func checkPathLen(path string) error {
