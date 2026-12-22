@@ -2,7 +2,7 @@
 
 This page lists, newest first, each change of keylock that asks you to make an edit, and the edit. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff keylock/<old tag>..keylock/<new tag> -- keylock/docs/migrating.md` in a clone of cplieger/go; a change not listed asks nothing of you.
 
-## Contract panics render no key
+## Contract panic messages omit key details
 
 These changes ship first in `keylock/v1.2.0-dev.1`, the next dev tag above the highest stable tag, `keylock/v1.1.0`.
 

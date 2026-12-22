@@ -244,7 +244,7 @@ measure leaves these out on purpose. The [non-goals](docs/non-goals.md) page giv
 - Give every collect function an `error` result and end it with `return nil`.
 - Replace each `e.Keep(err)` with `return err`.
 
-[Upgrading](docs/migrating.md#the-v3-module-a-collect-function-returns-its-error) gives the details.
+[Upgrading](docs/migrating.md#collect-functions-return-an-error-in-measurev3) gives the details.
 
 ## Moving from v1
 
