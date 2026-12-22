@@ -512,7 +512,7 @@ func TestLokiQueryAnswers(t *testing.T) {
 		},
 		{"a parse error with no position", built(http.StatusBadRequest, "parse error : "+secret), "parse error"},
 		{
-			"a parse error with a position too long for an int",
+			"a parse error with a position over nine digits",
 			built(http.StatusBadRequest, "parse error at line 1234567890, col 1: syntax error"),
 			"parse error",
 		},

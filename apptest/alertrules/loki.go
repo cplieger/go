@@ -551,8 +551,8 @@ func metric(m map[string]*string) (map[string]string, bool) {
 var lokiErrorKinds = []string{"JSONParserErr", "LabelFilterErr", "LogfmtParserErr", "SampleExtractionErr", "TemplateFormatErr"}
 
 // parseErrorAt is the start of Loki's parse error: its line and column, of
-// at most nine digits each, so that both parse as ints.
-var parseErrorAt = regexp.MustCompile(`^parse error at line ([0-9]{1,9}), col ([0-9]{1,9}):`)
+// at most nine digits each, the only part of it a failure shows.
+var parseErrorAt = regexp.MustCompile(`^parse error at line (\d{1,9}), col (\d{1,9}):`)
 
 // refusal names a query's refusal by its class. It quotes no text Loki
 // took from the tenant's labels or lines, or from a read-back selector.
@@ -583,12 +583,7 @@ func lokiParseError(text string) error {
 	if m == nil {
 		return errors.New("parse error")
 	}
-	line, lerr := strconv.Atoi(m[1])
-	col, cerr := strconv.Atoi(m[2])
-	if lerr != nil || cerr != nil {
-		return errors.New("parse error")
-	}
-	return fmt.Errorf("parse error at line %d, col %d", line, col)
+	return fmt.Errorf("parse error at line %s, col %s", m[1], m[2])
 }
 
 // send makes one request, under the tenant when tenant is set, and returns
