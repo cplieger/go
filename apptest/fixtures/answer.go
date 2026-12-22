@@ -216,7 +216,7 @@ func syntaxError(b []byte, err error) error {
 	}
 	// The offset counts the bytes read, the failing one included. A file
 	// that ends early fails one byte later once a space is added.
-	if more, ok := errors.AsType[*json.SyntaxError](json.Unmarshal(append(b[:len(b):len(b)], ' '), &v)); ok && more.Offset > se.Offset {
+	if more, ok := errors.AsType[*json.SyntaxError](json.Unmarshal(append(slices.Clip(b), ' '), &v)); ok && more.Offset > se.Offset {
 		return errors.New("not JSON: the file ends early")
 	}
 	return fmt.Errorf("not JSON at byte %d", se.Offset-1)
