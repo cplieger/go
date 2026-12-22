@@ -45,9 +45,9 @@ func TestImportRules(t *testing.T) {
 A violation reads like this:
 
 ```text
-internal/server imports internal/healthmark (OnlyFrom .: only the root starts and stops the health owner)
-internal/store imports golang.org/x/sync/errgroup (OnlyImports)
-internal/align reaches internal/store through internal/view (NeverReach, production)
+importrules: internal/server imports internal/healthmark (rules[0] OnlyFrom: only the root starts and stops the health owner)
+importrules: internal/store imports a package outside the module (rules[1] OnlyImports)
+importrules: internal/align reaches internal/store through internal/view (rules[3] NeverReach, production)
 ```
 
 ### PromQL rules

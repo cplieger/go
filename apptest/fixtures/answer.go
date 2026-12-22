@@ -113,7 +113,7 @@ func strict(b []byte) error {
 	dec.UseNumber()
 	tok, err := dec.Token()
 	if err != nil {
-		return syntaxError(err)
+		return syntaxError(b, err)
 	}
 	if tok != json.Delim('{') {
 		return errors.New("not a JSON object")
@@ -123,7 +123,7 @@ func strict(b []byte) error {
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		if err != nil {
-			return syntaxError(err)
+			return syntaxError(b, err)
 		}
 		return errors.New("more than one JSON value")
 	}
@@ -140,14 +140,14 @@ func object(dec *json.Decoder, b []byte, top bool) error {
 		}
 	}
 	_, err := dec.Token()
-	return syntaxError(err)
+	return syntaxError(b, err)
 }
 
 func member(dec *json.Decoder, b []byte, seen map[string]bool, top bool) error {
 	at := next(b, dec.InputOffset(), ",")
 	tok, err := dec.Token()
 	if err != nil {
-		return syntaxError(err)
+		return syntaxError(b, err)
 	}
 	key, _ := tok.(string)
 	switch {
@@ -163,7 +163,7 @@ func member(dec *json.Decoder, b []byte, seen map[string]bool, top bool) error {
 func value(dec *json.Decoder, b []byte) error {
 	tok, err := dec.Token()
 	if err != nil {
-		return syntaxError(err)
+		return syntaxError(b, err)
 	}
 	switch tok {
 	case json.Delim('{'):
@@ -181,7 +181,7 @@ func array(dec *json.Decoder, b []byte) error {
 		}
 	}
 	_, err := dec.Token()
-	return syntaxError(err)
+	return syntaxError(b, err)
 }
 
 // next returns the offset of the first byte at or after off that is neither
@@ -205,16 +205,19 @@ func invalidUTF8(b []byte) int {
 }
 
 // syntaxError and typeError drop encoding/json's text, which quotes the
-// character or the member name it stopped at.
-func syntaxError(err error) error {
-	if se, ok := errors.AsType[*json.SyntaxError](err); ok {
-		return fmt.Errorf("not JSON at byte %d", se.Offset)
-	}
+// character or the member name it stopped at. syntaxError takes the offset
+// from a parse of the whole file b, since the token reader can report one
+// before punctuation it read apart.
+func syntaxError(b []byte, err error) error {
 	switch {
 	case err == nil:
 		return nil
 	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
 		return errors.New("not JSON: the file ends early")
+	}
+	var v any
+	if se, ok := errors.AsType[*json.SyntaxError](json.Unmarshal(b, &v)); ok {
+		return fmt.Errorf("not JSON at byte %d", se.Offset)
 	}
 	return errors.New("not JSON")
 }

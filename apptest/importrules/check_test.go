@@ -1,10 +1,17 @@
 package importrules
 
 import (
+	"errors"
 	"fmt"
+	"go/parser"
+	"go/token"
+	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -29,7 +36,7 @@ func plant(t *testing.T) string {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	if _, err := f.WriteString("\nreplace example.com/dep => " + filepath.Join(dir, "dep") + "\n"); err != nil {
+	if _, err := f.WriteString("\nreplace example.com/dep => " + strconv.Quote(filepath.Join(dir, "dep")) + "\n"); err != nil {
 		t.Fatal(err)
 	}
 	return root
@@ -54,126 +61,126 @@ func TestCheck(t *testing.T) {
 			"direct violation and an allowed importer",
 			[]Rule{OnlyFrom("./secret", "./allowed")},
 			linux,
-			[]string{"rogue imports secret (OnlyFrom ./allowed)"},
+			[]string{"rogue imports secret (rules[0] OnlyFrom)"},
 		},
 		{
 			"reason",
 			[]Rule{OnlyFrom("./secret", "./allowed").Because("only allowed holds the secret")},
 			linux,
-			[]string{"rogue imports secret (OnlyFrom ./allowed: only allowed holds the secret)"},
+			[]string{"rogue imports secret (rules[0] OnlyFrom: only allowed holds the secret)"},
 		},
 		{
 			"tree target, its own members exempt",
 			[]Rule{OnlyFrom("./tree/...", "./allowed")},
 			linux,
-			[]string{"treeuser imports tree/b (OnlyFrom ./allowed)"},
+			[]string{"treeuser imports tree/b (rules[0] OnlyFrom)"},
 		},
 		{
 			"test-only import",
 			[]Rule{OnlyFrom("./testtarget")},
 			linux,
-			[]string{"testonly imports testtarget (OnlyFrom)"},
+			[]string{"testonly imports testtarget (rules[0] OnlyFrom)"},
 		},
 		{"test-only import under Production", []Rule{OnlyFrom("./testtarget").Production()}, linux, nil},
 		{
 			"tagged and other-GOOS files caught by the walk",
 			[]Rule{OnlyFrom("./walktarget")},
 			linux,
-			[]string{"goos imports walktarget (OnlyFrom)", "tagged imports walktarget (OnlyFrom)"},
+			[]string{"goos imports walktarget (rules[0] OnlyFrom)", "tagged imports walktarget (rules[0] OnlyFrom)"},
 		},
 		{
 			"two-hop reach names its path",
 			[]Rule{NeverReach("./store", "./reach/a")},
 			linux,
-			[]string{"reach/a reaches store through reach/b (NeverReach)"},
+			[]string{"reach/a reaches store through reach/b (rules[0] NeverReach)"},
 		},
 		{"windows-only first edge unseen in the linux build", []Rule{NeverReach("./store", "./winreach/a")}, linux, nil},
 		{
 			"windows-only first edge in a windows build",
 			[]Rule{NeverReach("./store", "./winreach/a")},
 			windows,
-			[]string{"winreach/a reaches store through winreach/b (NeverReach)"},
+			[]string{"winreach/a reaches store through winreach/b (rules[0] NeverReach)"},
 		},
 		{
 			"tagged reach only in a tagged build",
 			[]Rule{NeverReach("./walktarget", "./goos", "./tagged")},
 			tagged,
-			[]string{"tagged reaches walktarget (NeverReach)"},
+			[]string{"tagged reaches walktarget (rules[0] NeverReach)"},
 		},
 		{
 			"module scope reports only the module's importer",
 			[]Rule{OnlyFrom(inner, "./allowed")},
 			linux,
-			[]string{"depuser imports example.com/dep/inner (OnlyFrom ./allowed)"},
+			[]string{"depuser imports a package outside the module (rules[0] OnlyFrom)"},
 		},
 		{
 			"in dependencies, a dependency as the importer",
 			[]Rule{OnlyFrom(inner, "example.com/dep/gate").InDependencies()},
 			linux,
 			[]string{
-				"depuser imports example.com/dep/inner (OnlyFrom example.com/dep/gate, in dependencies)",
-				"example.com/dep/rogue imports example.com/dep/inner (OnlyFrom example.com/dep/gate, in dependencies)",
+				"a package outside the module imports a package outside the module (rules[0] OnlyFrom, in dependencies)",
+				"depuser imports a package outside the module (rules[0] OnlyFrom, in dependencies)",
 			},
 		},
 		{
 			"not from",
 			[]Rule{NotFrom("./nftarget", "./banned/...")},
 			linux,
-			[]string{"banned/x imports nftarget (NotFrom ./banned/...)"},
+			[]string{"banned/x imports nftarget (rules[0] NotFrom)"},
 		},
 		{
 			"only imports, both sides",
 			[]Rule{OnlyImports("./closed/...", "./allowedlib")},
 			linux,
-			[]string{"closed/bad imports other (OnlyImports)", "closed/good imports other (OnlyImports)"},
+			[]string{"closed/bad imports other (rules[0] OnlyImports)", "closed/good imports other (rules[0] OnlyImports)"},
 		},
 		{
 			"only imports under Production",
 			[]Rule{OnlyImports("./closed/...", "./allowedlib").Production()},
 			linux,
-			[]string{"closed/bad imports other (OnlyImports, production)"},
+			[]string{"closed/bad imports other (rules[0] OnlyImports, production)"},
 		},
 		{"only imports, every import allowed", []Rule{OnlyImports("./closed/good", "./allowedlib", "./closed/bad").Production()}, linux, nil},
 		{
 			"external test package and a p_test directory",
 			[]Rule{OnlyFrom("./xtarget")},
 			linux,
-			[]string{"ptest/p_test imports xtarget (OnlyFrom)", "xtest imports xtarget (OnlyFrom)"},
+			[]string{"ptest/p_test imports xtarget (rules[0] OnlyFrom)", "xtest imports xtarget (rules[0] OnlyFrom)"},
 		},
 		{
 			"external test package under Production",
 			[]Rule{OnlyFrom("./xtarget").Production()},
 			linux,
-			[]string{"ptest/p_test imports xtarget (OnlyFrom, production)"},
+			[]string{"ptest/p_test imports xtarget (rules[0] OnlyFrom, production)"},
 		},
 		{
 			"stale importer",
 			[]Rule{OnlyFrom("./secret", "./allowed", "./gone")},
 			linux,
 			[]string{
-				"rogue imports secret (OnlyFrom ./allowed ./gone)",
-				"rules[0] (OnlyFrom ./allowed ./gone): pattern ./gone matches no package the rule checks",
+				"rogue imports secret (rules[0] OnlyFrom)",
+				"rules[0] OnlyFrom: importer pattern 2 matches no package the rule checks",
 			},
 		},
 		{
 			"stale only-imports package",
 			[]Rule{OnlyImports("./gone")},
 			linux,
-			[]string{"rules[0] (OnlyImports): pattern ./gone matches no package the rule checks"},
+			[]string{"rules[0] OnlyImports: the package pattern matches no package the rule checks"},
 		},
 		{
 			"stale from",
 			[]Rule{NeverReach("./store", "./gone/...")},
 			linux,
-			[]string{"rules[0] (NeverReach): pattern ./gone/... matches no package the rule checks"},
+			[]string{"rules[0] NeverReach: from pattern 1 matches no package the rule checks"},
 		},
 		{
 			"a dependency is no importer of a module rule",
 			[]Rule{OnlyFrom(inner, "example.com/dep/gate")},
 			linux,
 			[]string{
-				"depuser imports example.com/dep/inner (OnlyFrom example.com/dep/gate)",
-				"rules[0] (OnlyFrom example.com/dep/gate): pattern example.com/dep/gate matches no package the rule checks",
+				"depuser imports a package outside the module (rules[0] OnlyFrom)",
+				"rules[0] OnlyFrom: importer pattern 1 matches no package the rule checks",
 			},
 		},
 		{
@@ -181,15 +188,15 @@ func TestCheck(t *testing.T) {
 			[]Rule{OnlyFrom("example.com/dep/gate", "example.com/nodep").InDependencies()},
 			linux,
 			[]string{
-				"depuser imports example.com/dep/gate (OnlyFrom example.com/nodep, in dependencies)",
-				"rules[0] (OnlyFrom example.com/nodep, in dependencies): pattern example.com/nodep matches no package the rule checks",
+				"depuser imports a package outside the module (rules[0] OnlyFrom, in dependencies)",
+				"rules[0] OnlyFrom, in dependencies: importer pattern 1 matches no package the rule checks",
 			},
 		},
 		{
 			"an in-dependencies importer only the walk sees",
 			[]Rule{OnlyFrom("./walktarget", "./tagged").InDependencies()},
 			linux,
-			[]string{"goos imports walktarget (OnlyFrom ./tagged, in dependencies)"},
+			[]string{"goos imports walktarget (rules[0] OnlyFrom, in dependencies)"},
 		},
 		{"a target may match nothing", []Rule{NeverReach("example.com/retired", "./...")}, linux, nil},
 	}
@@ -237,23 +244,149 @@ func TestCheckFatal(t *testing.T) {
 		root := plant(t)
 		write(t, filepath.Join(root, "loadfail", "loadfail.go"), "package loadfail\n\nimport _ \"example.com/planted/missing\"\n")
 		_, err := check(t.Context(), root, rules, linux)
-		if err == nil || !strings.Contains(err.Error(), "package example.com/planted/missing") {
-			t.Errorf("err = %v, want a load error naming example.com/planted/missing", err)
+		if want := "go list in build 1: package missing does not load; run go list -deps -test ./... in the module, with that build's GOOS and tags and GOWORK=off, to see why"; err == nil || err.Error() != want {
+			t.Errorf("err = %v, want %q", err, want)
 		}
 	})
 	t.Run("a file the walk cannot parse", func(t *testing.T) {
 		root := plant(t)
 		write(t, filepath.Join(root, "tagged", "broken.go"), "//go:build planted\n\npackage tagged\n\nimport (\n")
 		_, err := check(t.Context(), root, rules, linux)
-		if err == nil || !strings.Contains(err.Error(), "broken.go") {
-			t.Errorf("err = %v, want a parse error naming broken.go", err)
+		if want := "tagged/broken.go:5:10: its imports do not parse"; err == nil || err.Error() != want {
+			t.Errorf("err = %v, want %q", err, want)
 		}
 	})
 	t.Run("no go.mod", func(t *testing.T) {
-		if _, err := check(t.Context(), t.TempDir(), rules, linux); err == nil {
-			t.Error("err = nil, want the missing go.mod")
+		_, err := check(t.Context(), t.TempDir(), rules, linux)
+		if want := "go.mod cannot be read: file does not exist"; err == nil || err.Error() != want || !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("err = %v, want %q that is fs.ErrNotExist", err, want)
 		}
 	})
+}
+
+// TestCheckFailuresQuoteNoOutsideText runs the public Check over a canary
+// planted in each outside text a failure could quote: the parser's, the go
+// command's stderr and stdout, a dependency's import path, a rule's
+// patterns and an option's GOOS and tags. Each raw text is first shown to
+// hold the canary, so the test fails if Check passed it on.
+func TestCheckFailuresQuoteNoOutsideText(t *testing.T) {
+	const canary = "canary7c41"
+	rules := []Rule{OnlyFrom("./secret", "./allowed")}
+	t.Run("a parse error quoting the source", func(t *testing.T) {
+		root := plant(t)
+		src := "//go:build planted\n\npackage tagged\n\nimport \"x\" " + canary + "\n"
+		write(t, filepath.Join(root, "tagged", "broken.go"), src)
+		if _, err := parser.ParseFile(token.NewFileSet(), "broken.go", src, parser.ImportsOnly); err == nil || !strings.Contains(err.Error(), canary) {
+			t.Fatalf("the parser's own error %v does not quote the canary", err)
+		}
+		t.Chdir(root)
+		r := runCheck(t, rules)
+		if want := "importrules: tagged/broken.go:5:12: its imports do not parse"; r.fatal != want {
+			t.Errorf("fatal = %q, want %q", r.fatal, want)
+		}
+	})
+	t.Run("a GOOS that go list refuses on its stderr", func(t *testing.T) {
+		root := plant(t)
+		assertRawQuotes(t, root, canary, []string{"GOOS=" + canary}, "list", "-e", "-deps", "-test", "-json", "./...")
+		t.Chdir(root)
+		r := runCheck(t, rules, WithGOOS(canary))
+		if want := "importrules: go list in build 2: exit status 2; run the command by hand in the module to see why"; r.fatal != want {
+			t.Errorf("fatal = %q, want %q", r.fatal, want)
+		}
+	})
+	t.Run("a go.mod that go refuses on its stderr", func(t *testing.T) {
+		root := plant(t)
+		write(t, filepath.Join(root, "go.mod"), "module example.com/planted\n\ngo "+canary+"\n")
+		assertRawQuotes(t, root, canary, nil, "mod", "edit", "-json")
+		t.Chdir(root)
+		r := runCheck(t, rules)
+		if !strings.HasPrefix(r.fatal, "importrules: go ") || strings.Contains(r.fatal, canary) {
+			t.Errorf("fatal = %q, want a go command failure that quotes no go.mod text", r.fatal)
+		}
+	})
+	t.Run("a dependency package that does not load", func(t *testing.T) {
+		root := plant(t)
+		write(t, filepath.Join(root, "depmiss", "depmiss.go"), "package depmiss\n\nimport _ \"example.com/dep/"+canary+"\"\n")
+		t.Chdir(root)
+		r := runCheck(t, rules)
+		want := "importrules: go list in build 1: a package outside the module does not load; " +
+			"run go list -deps -test ./... in the module, with that build's GOOS and tags and GOWORK=off, to see why"
+		if r.fatal != want {
+			t.Errorf("fatal = %q, want %q", r.fatal, want)
+		}
+	})
+	t.Run("go list output that is not JSON", func(t *testing.T) {
+		root := plant(t)
+		bin := t.TempDir()
+		write(t, filepath.Join(bin, "go"), "#!/bin/sh\ncase \"$1\" in\nenv) echo \"$(pwd)/go.mod\" ;;\nmod) echo '{}' ;;\n*) echo '"+canary+" {' ;;\nesac\n")
+		if err := os.Chmod(filepath.Join(bin, "go"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", bin)
+		t.Chdir(root)
+		r := runCheck(t, rules)
+		if want := "importrules: go list in build 1: its output is not JSON"; r.fatal != want {
+			t.Errorf("fatal = %q, want %q", r.fatal, want)
+		}
+	})
+	t.Run("patterns, tags and a reason", func(t *testing.T) {
+		t.Chdir(plant(t))
+		r := runCheck(t, []Rule{OnlyFrom("./secret", "./"+canary).Because("the reason is printed")}, WithTags(canary))
+		want := []string{
+			"importrules: allowed imports secret (rules[0] OnlyFrom: the reason is printed)",
+			"importrules: rogue imports secret (rules[0] OnlyFrom: the reason is printed)",
+			"importrules: rules[0] OnlyFrom: importer pattern 1 matches no package the rule checks",
+		}
+		if r.fatal != "" || !slices.Equal(r.errors, want) {
+			t.Errorf("fatal %q, errors:\n got %q\nwant %q", r.fatal, r.errors, want)
+		}
+	})
+}
+
+// assertRawQuotes fails t unless the go command, run with args in dir,
+// fails with a stderr that quotes canary.
+func assertRawQuotes(t *testing.T, dir, canary string, env []string, args ...string) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "go", args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), append([]string{"GOWORK=off"}, env...)...)
+	out, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(out), canary) {
+		t.Fatalf("go %s: %v, %q: want a failure quoting the canary", strings.Join(args, " "), err, out)
+	}
+}
+
+// tbRecorder is a testing.TB that keeps what Check reports. Fatalf ends the
+// goroutine runCheck starts, as testing.T's does.
+type tbRecorder struct {
+	testing.TB
+	fatal  string
+	errors []string
+}
+
+func (*tbRecorder) Helper() {}
+
+func (r *tbRecorder) Errorf(format string, args ...any) {
+	r.errors = append(r.errors, fmt.Sprintf(format, args...))
+}
+
+func (r *tbRecorder) Fatalf(format string, args ...any) {
+	r.fatal = fmt.Sprintf(format, args...)
+	runtime.Goexit()
+}
+
+// runCheck runs Check with a recorder and returns it once Check returns or
+// fails fatally.
+func runCheck(t *testing.T, rules []Rule, opts ...Option) *tbRecorder {
+	t.Helper()
+	r := &tbRecorder{TB: t}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		Check(r, rules, opts...)
+	}()
+	<-done
+	return r
 }
 
 // TestCheckWalkSkips plants an import of a missing package in each
@@ -291,11 +424,11 @@ func TestCheckWalkSkips(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{
-		". imports skiptarget (OnlyFrom)",
-		"aleaf imports skiptarget (OnlyFrom)",
-		"deep/vendor imports skiptarget (OnlyFrom)",
-		"leafy imports skiptarget (OnlyFrom)",
-		"sub/thirdparty imports skiptarget (OnlyFrom)",
+		". imports skiptarget (rules[0] OnlyFrom)",
+		"aleaf imports skiptarget (rules[0] OnlyFrom)",
+		"deep/vendor imports skiptarget (rules[0] OnlyFrom)",
+		"leafy imports skiptarget (rules[0] OnlyFrom)",
+		"sub/thirdparty imports skiptarget (rules[0] OnlyFrom)",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("findings:\n got %q\nwant %q", got, want)

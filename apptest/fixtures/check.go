@@ -17,6 +17,8 @@ import (
 	"testing"
 	"unicode/utf16"
 	"unicode/utf8"
+
+	"github.com/cplieger/go/apptest/internal/ioclass"
 )
 
 // Policy is one upstream's rules for its committed answers. It must name
@@ -49,7 +51,10 @@ func (f Finding) String() string { return f.File + ": " + f.Where + ": " + f.Rul
 
 // Scan decodes every file under fsys's root as an answer and returns each
 // finding of p, sorted by file and by place in the file. Its error reports
-// an invalid policy or a tree it cannot walk.
+// an invalid policy, naming a marker, shape or field by its number, or a
+// tree it cannot walk or read, naming a directory or a file by its number
+// in walk order, the root being directory 1, all counting from 1; an I/O
+// error keeps only its class for errors.Is.
 func Scan(fsys fs.FS, p Policy) ([]Finding, error) { //nolint:gocritic // hugeParam: a test builds its Policy inline at the call
 	findings, _, err := scan(fsys, &p)
 	return findings, err
@@ -76,11 +81,15 @@ func scan(fsys fs.FS, p *Policy) (findings []Finding, files int, err error) {
 	if err != nil {
 		return nil, 0, err
 	}
+	dirs := 0
 	err = fs.WalkDir(fsys, ".", func(name string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return fmt.Errorf("%s: %w", name, pathless(err))
-		}
-		if d.IsDir() {
+		switch {
+		case err != nil && d == nil:
+			return fmt.Errorf("the root cannot be read: %w", ioclass.Of(err))
+		case err != nil:
+			return fmt.Errorf("directory %d cannot be read: %w", dirs, ioclass.Of(err))
+		case d.IsDir():
+			dirs++
 			return nil
 		}
 		files++
@@ -90,7 +99,7 @@ func scan(fsys fs.FS, p *Policy) (findings []Finding, files int, err error) {
 		}
 		b, err := fs.ReadFile(fsys, name)
 		if err != nil {
-			return fmt.Errorf("%s: %w", name, pathless(err))
+			return fmt.Errorf("file %d cannot be read: %w", files, ioclass.Of(err))
 		}
 		findings = append(findings, r.check(name, b)...)
 		return nil
@@ -112,31 +121,24 @@ func compile(p *Policy) (*rules, error) {
 	if len(p.Markers) == 0 && len(p.Shapes) == 0 {
 		return nil, errors.New("the policy names no marker and no shape, so it refuses no credential")
 	}
-	r := &rules{p: *p}
-	for i, m := range p.Markers {
-		switch {
-		case m == "":
-			return nil, fmt.Errorf("marker %d is empty", i+1)
-		case !utf8.ValidString(m):
-			return nil, fmt.Errorf("marker %d is not UTF-8", i+1)
-		}
-		// QuoteMeta and (?i) keep offsets exact; strings.ToLower can change a
-		// text's byte length.
-		r.markers = append(r.markers, regexp.MustCompile("(?i)"+regexp.QuoteMeta(m)))
+	markers, err := compileMarkers(p.Markers)
+	if err != nil {
+		return nil, err
 	}
+	r := &rules{p: *p, markers: markers}
 	for i, s := range p.Shapes {
 		switch {
 		case s.Name == "":
 			return nil, fmt.Errorf("shape %d has no name", i+1)
 		case s.Pattern == nil:
-			return nil, fmt.Errorf("shape %s has no pattern", s.Name)
+			return nil, fmt.Errorf("shape %d has no pattern", i+1)
 		case s.Pattern.MatchString(""):
-			return nil, fmt.Errorf("shape %s matches the empty string", s.Name)
+			return nil, fmt.Errorf("shape %d matches the empty string", i+1)
 		}
 	}
-	for _, name := range slices.Sorted(maps.Keys(p.Fields)) {
+	for i, name := range slices.Sorted(maps.Keys(p.Fields)) {
 		if p.Fields[name] == nil {
-			return nil, fmt.Errorf("field %s has no placeholder form", name)
+			return nil, fmt.Errorf("field %d in name order has no placeholder form", i+1)
 		}
 	}
 	if p.Headers != nil {
@@ -146,6 +148,28 @@ func compile(p *Policy) (*rules, error) {
 		}
 	}
 	return r, nil
+}
+
+// compileMarkers returns a case-blind pattern for each marker, naming a
+// refused one by its number.
+func compileMarkers(markers []string) ([]*regexp.Regexp, error) {
+	out := make([]*regexp.Regexp, 0, len(markers))
+	for i, m := range markers {
+		switch {
+		case m == "":
+			return nil, fmt.Errorf("marker %d is empty", i+1)
+		case !utf8.ValidString(m):
+			return nil, fmt.Errorf("marker %d is not UTF-8", i+1)
+		}
+		// QuoteMeta and (?i) keep offsets exact; strings.ToLower can change a
+		// text's byte length.
+		re, err := regexp.Compile("(?i)" + regexp.QuoteMeta(m))
+		if err != nil {
+			return nil, fmt.Errorf("marker %d cannot be compiled", i+1)
+		}
+		out = append(out, re)
+	}
+	return out, nil
 }
 
 // whereFile is the place of a finding about the file as a whole.

@@ -143,6 +143,7 @@ var refusals = []struct {
 	{"not UTF-8", "{\"source\": \"synthetic-secret-value\xff\"}", "not UTF-8 at byte 34"},
 	{"two values", `{"source": "a", "read": "2026-12-08", "request": "b", "status": 200}{}`, "more than one JSON value"},
 	{"a syntax error at a planted character", `{"source": synthetic-secret-value}`, "not JSON at byte"},
+	{"a trailing comma in an array", `{"source": [1,]}`, "not JSON at byte 15"},
 	{"a file that ends early", `{"source": "synthetic-secret-value"`, "not JSON"},
 	{"a top-level array", `["synthetic-secret-value"]`, "not a JSON object"},
 	{"an unknown member", `{"synthetic-secret-value": 1}`, "an unknown member at byte 1"},
@@ -269,7 +270,7 @@ func TestLoadReturnsTheAnswer(t *testing.T) {
 	}
 }
 
-func TestLoadNamesTheFileRelativeToItsRoot(t *testing.T) {
+func TestLoadNamesTheReasonOnly(t *testing.T) {
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "sub"), 0o700); err != nil {
 		t.Fatal(err)
@@ -278,24 +279,21 @@ func TestLoadNamesTheFileRelativeToItsRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	tests := []struct{ name, want string }{
-		{"sub/a.json", "fixtures: sub/a.json: read is required"},
-		{"sub/gone.json", "fixtures: sub/gone.json: "},
+		{"sub/a.json", "fixtures: the file is not an answer: read is required"},
+		{"sub/gone.json", "fixtures: the file cannot be read: file does not exist"},
 	}
 	for _, tt := range tests {
 		t.Run(strings.ReplaceAll(tt.name, "/", "_"), func(t *testing.T) {
 			r := run(t, func(tb testing.TB) { fixtures.Load(tb, os.DirFS(root), tt.name) })
-			if !strings.HasPrefix(r.fatal, tt.want) {
-				t.Errorf("fatal = %q, want it to start %q", r.fatal, tt.want)
-			}
-			if strings.Contains(r.fatal, root) {
-				t.Errorf("fatal %q carries the root directory", r.fatal)
+			if r.fatal != tt.want {
+				t.Errorf("fatal = %q, want %q", r.fatal, tt.want)
 			}
 		})
 	}
 	t.Run("an fs.FS whose error names an absolute path", func(t *testing.T) {
 		fsys := absFS{MapFS: fstest.MapFS{"sub/a.json": {Data: answerFile(t, nil, nil)}}, fail: "sub/a.json"}
 		r := run(t, func(tb testing.TB) { fixtures.Load(tb, fsys, "sub/a.json") })
-		if want := "fixtures: sub/a.json: permission denied"; r.fatal != want {
+		if want := "fixtures: the file cannot be read: permission denied"; r.fatal != want {
 			t.Errorf("fatal = %q, want %q", r.fatal, want)
 		}
 	})

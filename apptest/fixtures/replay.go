@@ -23,8 +23,15 @@ type Replay struct {
 	all      *Answer
 	routes   map[string]Answer
 	requests []Request
-	misses   []Request
+	misses   []miss
 	mu       sync.Mutex
+}
+
+// miss is a request no route answered: its number in Requests, counting
+// from 1, and why.
+type miss struct {
+	why string
+	n   int
 }
 
 // Request is one request a Replay received.
@@ -42,17 +49,17 @@ func (r Request) Route() string { return r.Method + " " + r.URI }
 // RequestURI", is a key of routes with that answer; any other request is
 // answered 404 with no header and no body and kept as a miss. A malformed
 // key, or an answer Encode would refuse for its status, headers or body,
-// fails t.
+// fails t, naming the route by its number in key order, counting from 1.
 func NewReplay(t testing.TB, routes map[string]Answer) *Replay {
 	t.Helper()
 	p := &Replay{routes: make(map[string]Answer, len(routes))}
-	for _, route := range slices.Sorted(maps.Keys(routes)) {
+	for i, route := range slices.Sorted(maps.Keys(routes)) {
 		if err := checkRoute(route); err != nil {
-			t.Fatalf("fixtures: route %q: %v", route, err)
+			t.Fatalf("fixtures: route %d: %v", i+1, err)
 		}
 		a := routes[route]
 		if err := servable(&a); err != nil {
-			t.Fatalf("fixtures: route %q: %v", route, err)
+			t.Fatalf("fixtures: route %d: %v", i+1, err)
 		}
 		p.routes[route] = cloneAnswer(&a)
 	}
@@ -88,16 +95,17 @@ func (p *Replay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(io.LimitReader(r.Body, MaxRequestBody+1))
 	req := Request{Header: r.Header.Clone(), Method: r.Method, URI: r.URL.RequestURI(), Body: body}
 	a, ok := p.answer(req.Route())
+	var why string
 	switch {
-	case err != nil:
-		a, ok = Answer{Status: http.StatusBadRequest}, false
 	case len(body) > MaxRequestBody:
 		req.Body = body[:MaxRequestBody]
-		a, ok = Answer{Status: http.StatusRequestEntityTooLarge}, false
+		a, why = Answer{Status: http.StatusRequestEntityTooLarge}, "its body is longer than MaxRequestBody"
+	case err != nil:
+		a, why = Answer{Status: http.StatusBadRequest}, "its body could not be read"
 	case !ok:
-		a = Answer{Status: http.StatusNotFound}
+		a, why = Answer{Status: http.StatusNotFound}, "no route is its method and URI"
 	}
-	p.keep(req, ok)
+	p.keep(req, why)
 	write(w, &a)
 }
 
@@ -109,12 +117,13 @@ func (p *Replay) answer(route string) (Answer, bool) {
 	return a, ok
 }
 
-func (p *Replay) keep(req Request, answered bool) {
+// keep records req, and records it as a miss when why is set.
+func (p *Replay) keep(req Request, why string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.requests = append(p.requests, req)
-	if !answered {
-		p.misses = append(p.misses, req)
+	if why != "" {
+		p.misses = append(p.misses, miss{why: why, n: len(p.requests)})
 	}
 }
 
@@ -137,32 +146,40 @@ func write(w http.ResponseWriter, a *Answer) {
 }
 
 // Server serves p on an httptest server closed at t's cleanup, where each
-// miss fails t naming its route.
+// miss fails t naming the request by its number in Requests, counting from
+// 1, and why it was missed, never its method, URI, headers or body.
 func (p *Replay) Server(t testing.TB) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(p)
 	t.Cleanup(func() {
 		srv.Close()
-		for _, m := range p.Misses() {
-			t.Errorf("fixtures: no recorded answer for %s", m.Route())
+		p.mu.Lock()
+		misses := slices.Clone(p.misses)
+		p.mu.Unlock()
+		for _, m := range misses {
+			t.Errorf("fixtures: request %d has no recorded answer: %s", m.n, m.why)
 		}
 	})
 	return srv
 }
 
-// Requests returns every request served, answered or not, in arrival
-// order.
+// Requests returns every request served, answered or not, in the order
+// each finished sending its body.
 func (p *Replay) Requests() []Request {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return cloneRequests(p.requests)
 }
 
-// Misses returns the requests no route answered, in arrival order.
+// Misses returns the requests no route answered, in the order of Requests.
 func (p *Replay) Misses() []Request {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return cloneRequests(p.misses)
+	out := make([]Request, len(p.misses))
+	for i, m := range p.misses {
+		out[i] = p.requests[m.n-1]
+	}
+	return cloneRequests(out)
 }
 
 func cloneRequests(rs []Request) []Request {

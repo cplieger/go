@@ -3,6 +3,8 @@ package fixtures_test
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -345,13 +347,13 @@ func TestScanNamesPathsRelativeToTheRoot(t *testing.T) {
 		t.Errorf("findings = %v, want %v", got, want)
 	}
 	_, err = fixtures.Scan(os.DirFS(filepath.Join(root, "gone")), policy())
-	if err == nil || strings.Contains(err.Error(), root) {
-		t.Errorf("Scan of a missing root = %v, want an error without the root directory", err)
+	if want := "the root cannot be read: file does not exist"; err == nil || err.Error() != want || !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Scan of a missing root = %v, want %q that is fs.ErrNotExist", err, want)
 	}
 	fsys := absFS{MapFS: fstest.MapFS{"a/ok.json": {Data: answerFile(t, nil, nil)}, "a/broken.json": {}}, fail: "a/broken.json"}
 	_, err = fixtures.Scan(fsys, policy())
-	if want := "a/broken.json: permission denied"; err == nil || err.Error() != want {
-		t.Errorf("Scan of an unreadable file = %v, want %q", err, want)
+	if want := "file 1 cannot be read: permission denied"; err == nil || err.Error() != want || !errors.Is(err, fs.ErrPermission) {
+		t.Errorf("Scan of an unreadable file = %v, want %q that is fs.ErrPermission", err, want)
 	}
 }
 

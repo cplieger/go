@@ -35,7 +35,7 @@ Each recorded answer is one JSON file, UTF-8, holding one object:
 
 A body that is valid UTF-8, such as JSON, HTML or XML, is a JSON string, so it stays readable. Any other body, such as a gzip, zip or rar file, is `{"base64": "..."}` in standard padded base64.
 
-`Encode` writes this form with the members in the order above, two-space indentation and a trailing newline. `Decode` reads it back, and `Load` reads one file from an `fs.FS`, failing the test with the file's name and the reason.
+`Encode` writes this form with the members in the order above, two-space indentation and a trailing newline. `Decode` reads it back, and `Load` reads one file from an `fs.FS`, failing the test with the reason. That failure gives only the error's class, such as `file does not exist` or `permission denied`. It never names the file or quotes the file system's error, which can carry a path or a URL.
 
 ### What Decode refuses
 
@@ -60,6 +60,12 @@ Its error names the member, the header's number or the byte offset where it fail
 
 `NewReplay` takes a map from a route, `"METHOD URI"` such as `"GET /Items?limit=1"`, to the answer for it. A request matches on its method and its request URI, the path and query as it arrived. `ReplayAll` answers every request with one answer. `Server` starts an `httptest` server for the replay, closes it at the test's cleanup and fails the test for each request no route answered.
 
+That failure names the request by its number in `Requests`, counting from 1, and why it was missed. `Requests` keeps each request when its body has been read, so two concurrent uploads keep the order they finished in. It never quotes the request's method, URI, headers or body, because the code under test chose them and they can hold a credential:
+
+```text
+fixtures: request 2 has no recorded answer: no route is its method and URI
+```
+
 ```go
 func TestSystemInfo(t *testing.T) {
 	answers := os.DirFS("testdata/answers")
@@ -78,11 +84,11 @@ The server writes each answer exactly:
 - no `Date` header and no sniffed `Content-Type` unless the answer carries one, and never a `Content-Type` on a 304
 - the body bytes as they are, with no compression added or removed.
 
-The server adds only the framing headers, `Content-Length` or `Transfer-Encoding`. A request no route answers gets a 404 with no header and no body.
+The server adds only the framing headers, `Content-Length` or `Transfer-Encoding`. Go's server still trims spaces around a header value and sends no body to a `HEAD` request. A request no route answers gets a 404 with no header and no body.
 
-`Requests` returns every request in arrival order with its method, URI, headers and body, and `Misses` returns those no route answered. A replay keeps at most `MaxRequestBody` bytes (1 MiB) of a request body. A longer request gets a 413 and counts as a miss. A request whose body cannot be read gets a 400 and counts as a miss too.
+`Requests` returns every request, in the order each finished sending its body, with its method, URI, headers and body, and `Misses` returns those no route answered. A replay keeps at most `MaxRequestBody` bytes (1 MiB) of a request body. A longer request gets a 413 and counts as a miss. A request whose body cannot be read gets a 400 and counts as a miss too.
 
-An answer built in code needs only a status, because the provenance members are required in a file and not in a replay. `NewReplay` and `ReplayAll` fail the test on a malformed route or on an answer whose status, headers or body `Encode` would refuse.
+An answer built in code needs only a status, because the provenance members are required in a file and not in a replay. `NewReplay` fails the test on a malformed route, and both fail it on an answer whose status, headers or body `Encode` would refuse. `NewReplay` names the route by its number in key order, counting from 1, never the key itself.
 
 ## Checking committed answers
 
@@ -137,7 +143,7 @@ fixtures.Policy{
 
 ### What a finding looks like
 
-Each finding is one test error, sorted by file and by place in the file:
+Each finding is one test error, sorted by file in walk order (depth first, names sorted in each directory) and by place in the file:
 
 ```text
 fixtures: answers/items.json: header 2: a header outside the allowlist
@@ -151,7 +157,7 @@ The file is named relative to the checked root. The place is `file`, `source`, `
 
 A body offset counts bytes of the body itself, so it points into a base64 body's bytes too. In a JSON body it points at the first character of the match, or at the backslash of the escape that wrote it. A zero-width match at the end of the body, such as `\b` after a final `true`, points one past its last byte.
 
-A file that is not a regular file, such as a symlink, is a `file` finding. An empty tree, an invalid policy or a tree the walk cannot read stops the test with `t.Fatalf`, and those errors carry no absolute path.
+A file that is not a regular file, such as a symlink, is a `file` finding. An empty tree, an invalid policy or a tree the walk cannot read stops the test with `t.Fatalf`. Those errors name a marker or a shape by its number in the policy and a field by its number in name order, all counting from 1. They name a directory or a file by its number in walk order, depth first with names sorted in each directory, counting directories and files apart from 1, the root being directory 1. An I/O error keeps only its class, so `errors.Is(err, fs.ErrPermission)` still holds on what `Scan` returns.
 
 ## What it does not do
 

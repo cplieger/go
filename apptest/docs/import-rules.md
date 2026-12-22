@@ -33,7 +33,7 @@ Module scope is the default because most rules are about your own code: a depend
 
 `NeverReach` reads each listed build's closure and nothing else. A reach whose first edge sits in a file no listed build selects, such as a `_windows.go` file on the default build, is not seen. If you ship or test a build for another OS or tag, list it.
 
-`go test` caches a pass on the files and environment variables the test process reads. `Check` reads `go.mod`, `go.sum`, `GOFLAGS`, `GOARCH`, `CGO_ENABLED` and `GOEXPERIMENT` itself, so a requirement bump or a changed flag reruns the test, and its source walk makes a new file rerun it too.
+`go test` caches a pass on the files and environment variables the test process reads. `Check` reads `go.mod`, `go.sum`, `GOFLAGS`, `GOARCH`, `CGO_ENABLED` and `GOEXPERIMENT` itself, so a requirement bump or a changed flag reruns the test, and its source walk makes a new file rerun it too. A dependency that a `replace` directive points at a directory outside the module is not among those files, so after you change one, run the test with `-count=1`.
 
 ## Stale patterns
 
@@ -44,11 +44,13 @@ Each importer pattern of `OnlyFrom` and `NotFrom`, each `from` pattern of `Never
 Each violation is one test error, sorted:
 
 ```text
-internal/server imports internal/healthmark (OnlyFrom .: only the root starts and stops the health owner)
-internal/store imports golang.org/x/sync/errgroup (OnlyImports)
-internal/align reaches internal/store through internal/view (NeverReach, production)
-rules[2] (NeverReach): pattern ./internal/gone/... matches no package the rule checks
+importrules: internal/server imports internal/healthmark (rules[0] OnlyFrom: only the root starts and stops the health owner)
+importrules: internal/store imports a package outside the module (rules[1] OnlyImports)
+importrules: internal/align reaches internal/store through internal/view (rules[3] NeverReach, production)
+importrules: rules[2] NeverReach: from pattern 1 matches no package the rule checks
 ```
+
+A finding names a rule by its index in the slice you pass, and a pattern by its number among the rule's importer or `from` patterns, counting from 1. A package is named by its path, relative to your module, only when it is a package of your module or of the standard library. Any other package, such as a dependency, is written `a package outside the module`: its path, like a pattern's text, did not come from the library, so a failure does not print it. `go list -deps` on the named package shows which one it is. The reason `Because` gives is printed as you wrote it.
 
 A `NeverReach` violation names one shortest import path, so the edge to cut is findable.
 
@@ -58,5 +60,7 @@ These stop the test with `t.Fatalf`:
 - `go` missing from `PATH`, or a working directory in no module;
 - `go list` exiting non-zero, or a module package or a package the module reaches that fails to load;
 - a source file the walk cannot parse.
+
+Such a failure names the go command, the build by its number (the default Linux build is 1, then the builds of each option in order) and the exit status, or the file and the line and column where its imports stop parsing. It never prints the go command's output, a parser's message or a file system's error text, which can quote a path, a proxy URL or the source. To see why, run `go list -deps -test ./...` in your module with that build's `GOOS` and tags and `GOWORK=off`.
 
 A package only a `testdata` fixture reaches is never listed, because `./...` leaves `testdata` out.

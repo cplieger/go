@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"go/parser"
+	"go/scanner"
 	"go/token"
 	"io"
 	"io/fs"
@@ -18,6 +19,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/cplieger/go/apptest/internal/ioclass"
 )
 
 // Check runs every rule against the module that holds the calling test's
@@ -25,7 +28,11 @@ import (
 // option adds, and over every .go file `./...` covers whatever its build
 // constraints. It reports each violation and each pattern that matches no
 // package with t.Errorf, and a refused rule or a module that cannot be
-// listed with t.Fatalf.
+// listed with t.Fatalf. A failure names a rule by its index in rules, a
+// pattern by its number, a build by its number (the default build is 1, the
+// options' builds follow in order) and a package by its import path only
+// when it is in the module or the standard library; it never quotes the go
+// command's output or a parser's or the file system's text.
 func Check(t testing.TB, rules []Rule, opts ...Option) {
 	t.Helper()
 	root, err := moduleRoot(t.Context())
@@ -41,13 +48,13 @@ func Check(t testing.TB, rules []Rule, opts ...Option) {
 		t.Fatalf("importrules: %v", err)
 	}
 	for _, f := range findings {
-		t.Errorf("%s", f)
+		t.Errorf("importrules: %s", f)
 	}
 }
 
 // moduleRoot is the directory of the go.mod that holds the working directory.
 func moduleRoot(ctx context.Context) (string, error) {
-	out, err := runGo(ctx, "", nil, "env", "GOMOD")
+	out, err := runGo(ctx, "", nil, "go env GOMOD", "env", "GOMOD")
 	if err != nil {
 		return "", err
 	}
@@ -58,17 +65,43 @@ func moduleRoot(ctx context.Context) (string, error) {
 	return filepath.Dir(gomod), nil
 }
 
-func runGo(ctx context.Context, dir string, env []string, args ...string) ([]byte, error) {
+// runGo runs the go command with args and returns its output. Its error
+// names the command by label and its failure by class: the command's stderr
+// is discarded, since it can quote a path, a proxy URL or a module's text.
+func runGo(ctx context.Context, dir string, env []string, label string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "go", args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), env...)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
+	cmd.Stderr = io.Discard
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("go %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+		return nil, fmt.Errorf("%s: %w", label, goFailure(ctx, err))
 	}
 	return out, nil
+}
+
+// errGoFailed is a go command that could not run for a reason of no other
+// class.
+var errGoFailed = errors.New("the command could not run")
+
+// goFailure is err, a failed go command's, as its class: the end of ctx
+// (which a killed command's exit status would hide), its exit status with
+// the advice to run it by hand, a go command not found, or the I/O class of
+// a failed start.
+func goFailure(ctx context.Context, err error) error {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
+	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
+		return fmt.Errorf("exit status %d; run the command by hand in the module to see why", exit.ExitCode())
+	}
+	if errors.Is(err, exec.ErrNotFound) {
+		return exec.ErrNotFound
+	}
+	if class := ioclass.Of(err); class != ioclass.ErrOther {
+		return class
+	}
+	return errGoFailed
 }
 
 // listed is the part of one `go list -json` package Check reads.
@@ -76,9 +109,7 @@ type listed struct {
 	Module *struct {
 		Path string
 	}
-	Error *struct {
-		Err string
-	}
+	Error      *struct{}
 	ImportPath string
 	Imports    []string
 	Standard   bool
@@ -93,7 +124,9 @@ type checker struct {
 	// and in the builds or the source walk; nonStd is every listed
 	// non-standard package.
 	moduleListed, moduleAll, nonStd map[string]bool
-	found                           map[string]bool
+	// found holds each direct-import violation, rendered once the walk
+	// has named every package of the module.
+	found map[edge]bool
 	// reach holds, per NeverReach rule and importer-target pair, the
 	// shortest path found.
 	reach  map[reachKey][]string
@@ -101,8 +134,14 @@ type checker struct {
 	// ignore holds go.mod's ignore directives, as `go mod edit -json`
 	// reports them.
 	ignore []string
-	// rules are resolved; given are as the caller wrote them, for labels.
-	rules, given []Rule
+	// rules are the caller's, with their patterns resolved.
+	rules []Rule
+}
+
+// edge is one violation of rule by importer's import of imp.
+type edge struct {
+	importer, imp string
+	rule          int
 }
 
 type reachKey struct {
@@ -116,11 +155,12 @@ func check(ctx context.Context, dir string, rules []Rule, builds []build) ([]str
 	}
 	gomod, err := os.ReadFile(filepath.Join(dir, "go.mod"))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("go.mod cannot be read: %w", ioclass.Of(err))
 	}
 	// go test caches a pass on the files and variables the test process
-	// reads, not on what the go list child reads, so each input that
-	// changes the child's answer is read here.
+	// reads, not on what the go list child reads, so the module's own
+	// inputs that change the child's answer are read here. A dependency a
+	// replace directive points at outside the module is not among them.
 	_, _ = os.ReadFile(filepath.Join(dir, "go.sum"))
 	for _, name := range []string{"GOFLAGS", "GOARCH", "CGO_ENABLED", "GOEXPERIMENT"} {
 		_ = os.Getenv(name)
@@ -137,12 +177,11 @@ func check(ctx context.Context, dir string, rules []Rule, builds []build) ([]str
 		module:       module,
 		ignore:       ignore,
 		rules:        make([]Rule, len(rules)),
-		given:        rules,
 		std:          map[string]bool{},
 		moduleListed: map[string]bool{},
 		moduleAll:    map[string]bool{},
 		nonStd:       map[string]bool{},
-		found:        map[string]bool{},
+		found:        map[edge]bool{},
 		reach:        map[reachKey][]string{},
 	}
 	for i, r := range rules {
@@ -153,8 +192,8 @@ func check(ctx context.Context, dir string, rules []Rule, builds []build) ([]str
 		}
 		c.rules[i] = r
 	}
-	for _, b := range builds {
-		pkgs, err := list(ctx, dir, b)
+	for i, b := range builds {
+		pkgs, err := c.list(ctx, dir, b, i+1)
 		if err != nil {
 			return nil, err
 		}
@@ -164,8 +203,8 @@ func check(ctx context.Context, dir string, rules []Rule, builds []build) ([]str
 		return nil, err
 	}
 	findings := c.reachFindings()
-	for v := range c.found {
-		findings = append(findings, v)
+	for e := range c.found {
+		findings = append(findings, fmt.Sprintf("%s imports %s (%s)", c.name(e.importer), c.name(e.imp), c.rules[e.rule].label(e.rule)))
 	}
 	findings = append(findings, c.stale()...)
 	slices.Sort(findings)
@@ -208,14 +247,15 @@ func modulePath(gomod []byte) (string, error) {
 	return "", errors.New("go.mod: no module line")
 }
 
-// list runs go list for one build with GOWORK=off, so a go.work cannot
+// list runs go list for build n, b, with GOWORK=off, so a go.work cannot
 // hide a violation the module's consumers would see.
-func list(ctx context.Context, dir string, b build) ([]listed, error) {
+func (c *checker) list(ctx context.Context, dir string, b build, n int) ([]listed, error) {
 	args := []string{"list", "-e", "-deps", "-test", "-json"}
 	if len(b.tags) > 0 {
 		args = append(args, "-tags="+strings.Join(b.tags, ","))
 	}
-	out, err := runGo(ctx, dir, []string{"GOWORK=off", "GOOS=" + b.goos}, append(args, "./...")...)
+	label := fmt.Sprintf("go list in build %d", n)
+	out, err := runGo(ctx, dir, []string{"GOWORK=off", "GOOS=" + b.goos}, label, append(args, "./...")...)
 	if err != nil {
 		return nil, err
 	}
@@ -226,10 +266,14 @@ func list(ctx context.Context, dir string, b build) ([]listed, error) {
 		if err := dec.Decode(&p); errors.Is(err, io.EOF) {
 			break
 		} else if err != nil {
-			return nil, fmt.Errorf("go list (GOOS=%s): %w", b.goos, err)
+			return nil, fmt.Errorf("%s: its output is not JSON", label)
 		}
 		if p.Error != nil {
-			return nil, fmt.Errorf("go list (GOOS=%s, tags %q): package %s: %s", b.goos, b.tags, p.ImportPath, p.Error.Err)
+			who := outside
+			if base := basePackage(p.ImportPath); p.Standard || c.name(base) != outside {
+				who = "package " + c.name(base)
+			}
+			return nil, fmt.Errorf("%s: %s does not load; run go list -deps -test ./... in the module, with that build's GOOS and tags and GOWORK=off, to see why", label, who)
 		}
 		pkgs = append(pkgs, p)
 	}
@@ -299,7 +343,7 @@ func (c *checker) direct(importer string, inModule, test bool, imports []string)
 		}
 		for _, imp := range imports {
 			if c.refuses(r, importer, imp) {
-				c.found[fmt.Sprintf("%s imports %s (%s)", c.show(importer), c.show(imp), c.given[i].label())] = true
+				c.found[edge{importer: importer, imp: imp, rule: i}] = true
 			}
 		}
 	}
@@ -398,11 +442,11 @@ func (c *checker) reachFindings() []string {
 		if len(path) > 0 {
 			shown := make([]string, len(path))
 			for i, p := range path {
-				shown[i] = c.show(p)
+				shown[i] = c.name(p)
 			}
 			through = " through " + strings.Join(shown, ", ")
 		}
-		out = append(out, fmt.Sprintf("%s reaches %s%s (%s)", c.show(k.from), c.show(k.target), through, c.given[k.rule].label()))
+		out = append(out, fmt.Sprintf("%s reaches %s%s (%s)", c.name(k.from), c.name(k.target), through, c.rules[k.rule].label(k.rule)))
 	}
 	return out
 }
@@ -426,11 +470,11 @@ func (c *checker) stale() []string {
 		}
 		for j, p := range patterns {
 			if !matchAnyKey(pools[0], p) && !matchAnyKey(pools[1], p) {
-				shown := c.given[i].target
+				which := "the package pattern"
 				if r.kind != kindOnlyImports {
-					shown = c.given[i].patterns[j]
+					which = fmt.Sprintf("%s pattern %d", r.kind.patternRole(), j+1)
 				}
-				out = append(out, fmt.Sprintf("rules[%d] (%s): pattern %s matches no package the rule checks", i, c.given[i].label(), shown))
+				out = append(out, fmt.Sprintf("%s: %s matches no package the rule checks", r.head(i), which))
 			}
 		}
 	}
@@ -446,16 +490,29 @@ func matchAnyKey(pool map[string]bool, pattern string) bool {
 	return false
 }
 
-// show is path as a violation names it: relative to the module, "." for
-// its root, and whole outside it.
+// name is path as a violation names it: a path under the module's own, which
+// the module's source and go.mod spell, by show; a standard-library package
+// a build listed by its path; and any other package by its place alone,
+// since its path comes from outside the module.
+func (c *checker) name(path string) string {
+	switch {
+	case path == c.module || strings.HasPrefix(path, c.module+"/"):
+		return c.show(path)
+	case c.std[path]:
+		return path
+	}
+	return outside
+}
+
+// outside names a package whose path comes from outside the module.
+const outside = "a package outside the module"
+
+// show is path, a package of the module, relative to it: "." for its root.
 func (c *checker) show(path string) string {
 	if path == c.module {
 		return "."
 	}
-	if rel, ok := strings.CutPrefix(path, c.module+"/"); ok {
-		return rel
-	}
-	return path
+	return strings.TrimPrefix(path, c.module+"/")
 }
 
 // walk checks the direct-import rules on every .go file the `./...`
@@ -464,11 +521,11 @@ func (c *checker) show(path string) string {
 func (c *checker) walk(root string) error {
 	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
-			return err
+			return fmt.Errorf("the module tree cannot be walked: %w", ioclass.Of(err))
 		}
 		rel, err := filepath.Rel(root, path)
 		if err != nil {
-			return err
+			return fmt.Errorf("the module tree cannot be walked: %w", ioclass.Of(err))
 		}
 		rel = filepath.ToSlash(rel)
 		if d.IsDir() {
@@ -477,9 +534,9 @@ func (c *checker) walk(root string) error {
 		if !strings.HasSuffix(d.Name(), ".go") || ignoredName(d.Name()) {
 			return nil
 		}
-		imports, err := fileImports(path)
+		imports, err := fileImports(path, rel)
 		if err != nil {
-			return fmt.Errorf("%s: %w", rel, err)
+			return err
 		}
 		importer := c.module
 		if dir := filepath.ToSlash(filepath.Dir(rel)); dir != "." {
@@ -491,20 +548,39 @@ func (c *checker) walk(root string) error {
 	})
 }
 
-func fileImports(path string) ([]string, error) {
-	f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
+// fileImports returns the import paths of the Go file at path, rel to the
+// module's root. Its error names rel, the position of the failure and its
+// class, never the parser's text, which quotes the source.
+func fileImports(path, rel string) ([]string, error) {
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, path, nil, parser.ImportsOnly)
+	if list, ok := errors.AsType[scanner.ErrorList](err); ok && len(list) > 0 {
+		first := slices.MinFunc(list, func(a, b *scanner.Error) int { return a.Pos.Offset - b.Pos.Offset })
+		line, col := physical(fset, first.Pos.Offset)
+		return nil, fmt.Errorf("%s:%d:%d: its imports do not parse", rel, line, col)
+	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%s cannot be read: %w", rel, ioclass.Of(err))
 	}
 	imports := make([]string, 0, len(f.Imports))
 	for _, imp := range f.Imports {
 		ip, err := strconv.Unquote(imp.Path.Value)
 		if err != nil {
-			return nil, err
+			pos := fset.PositionFor(imp.Path.Pos(), false)
+			return nil, fmt.Errorf("%s:%d:%d: an import path is not a valid string", rel, pos.Line, pos.Column)
 		}
 		imports = append(imports, ip)
 	}
 	return imports, nil
+}
+
+// physical returns the line and column of offset in the one file fset
+// holds, ignoring //line directives, which can name another file.
+func physical(fset *token.FileSet, offset int) (line, col int) {
+	var file *token.File
+	fset.Iterate(func(f *token.File) bool { file = f; return false })
+	p := file.PositionFor(file.Pos(offset), false)
+	return p.Line, p.Column
 }
 
 // skipDir returns fs.SkipDir for a directory `./...` leaves out: testdata,
@@ -524,7 +600,7 @@ func (c *checker) skipDir(path, rel, name string) error {
 	if _, err := os.Stat(filepath.Join(path, "go.mod")); err == nil {
 		return fs.SkipDir
 	} else if !errors.Is(err, fs.ErrNotExist) {
-		return err
+		return fmt.Errorf("%s/go.mod cannot be read: %w", rel, ioclass.Of(err))
 	}
 	return nil
 }
@@ -560,13 +636,14 @@ func slashed(p string) string {
 
 // ignoreDirectives returns the paths of the ignore directives in dir's go.mod.
 func ignoreDirectives(ctx context.Context, dir string) ([]string, error) {
-	out, err := runGo(ctx, dir, nil, "mod", "edit", "-json")
+	const label = "go mod edit -json"
+	out, err := runGo(ctx, dir, nil, label, "mod", "edit", "-json")
 	if err != nil {
 		return nil, err
 	}
 	var mod struct{ Ignore []struct{ Path string } }
 	if err := json.Unmarshal(out, &mod); err != nil {
-		return nil, fmt.Errorf("go mod edit -json: %w", err)
+		return nil, fmt.Errorf("%s: its output is not JSON", label)
 	}
 	paths := make([]string, len(mod.Ignore))
 	for i, d := range mod.Ignore {
