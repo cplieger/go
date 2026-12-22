@@ -36,16 +36,23 @@ func (g *Gate) Probe(ctx context.Context, credential masked.Secret, fn func(cont
 	err = fn(context.WithValue(context.WithValue(ctx, classKey, Person), sentKey, seen))
 	took = time.Since(start)
 	if err == nil {
-		result = resultOK
-		return g.clearRecord(ctx, &cfg, credential)
+		cleared, err = g.clearRecord(ctx, &cfg, credential)
+		switch cerr := ctx.Err(); {
+		case err == nil:
+			result = resultOK
+		case cerr != nil && err == cerr: //nolint:errorlint // identity: clearRecord's own exits return ctx.Err() itself
+			result = resultCanceled
+		}
+		return cleared, err
 	}
 	re, refused := refusalIn(err)
-	var a Answer
-	if !refused {
-		a = cfg.answer(err)
-	}
+	tr := seen.trail()
+	a, _ := cfg.lesson(err, &tr.last)
 	if a.Kind == Limited {
-		tr := seen.trail()
+		if !refused {
+			// Headers recorded while Classify ran anchor its limit.
+			tr = seen.trail()
+		}
 		g.limit(a, &tr.last)
 	}
 	switch {
@@ -54,9 +61,9 @@ func (g *Gate) Probe(ctx context.Context, credential masked.Secret, fn func(cont
 		return false, ctx.Err()
 	case refused:
 		result = string(re.Code)
-		return false, err
+	default:
+		result = kindResult(a.Kind)
 	}
-	result = kindResult(a.Kind)
 	return false, err
 }
 

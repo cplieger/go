@@ -6,7 +6,7 @@ This page describes how an app sends a write through the gate, decides whether a
 
 `Binding.Act(ctx, class, fn)` runs `fn`, one write, as a call of that class, and answers a `Result` with its `Outcome`. Admission, the slots and learning are those of `Call`. The class is the caller's: `Person` for a person's press, `Background` for a write the app's own loop sends, which is spaced, stopped at the time cap and refused while the service cools down. `Held` is no action class: `Act` answers `OutcomeRefused` with `ErrActionClass` and runs nothing.
 
-Admission and its waits before `fn` is called (a trial read, the spacing, a slot) follow the caller's context, so a write queued from a tab the person closed is never sent: `Act` answers `OutcomeRefused` with the context's error. From the moment `fn` is called, it runs on the caller's context values without its cancellation, so a person who closes the tab then never turns a sent write into an unknown one. `fn`'s context keeps the caller's deadline, and a write cut there is `OutcomeUnknown`, as [the outcome](#the-outcome) gives.
+Admission and its waits before `fn` is called (a trial read, the spacing, a slot) follow the caller's context. A write queued from a tab the person closed is never sent: `Act` answers `OutcomeRefused` with the context's error. From the moment `fn` is called, it runs on the caller's context values without its cancellation, so a person who closes the tab then never turns a sent write into an unknown one. `fn`'s context keeps the caller's deadline, and a write cut there is `OutcomeUnknown`, as [the outcome](#the-outcome) gives.
 
 `fn` must send at most one write, because the gate cannot tell a retry of it from a second write. Reads may come before and after it.
 

@@ -67,9 +67,12 @@ func (t *gateTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 
 // admitRequest is Wrap's rules that read the request, then Admit's, seen
 // being the call r runs under on this gate, nil for none. An ended request
-// answers its context's error before PoolOf, WriteOf or any rule.
+// answers its context's error before PoolOf, WriteOf or any rule, and a
+// request that ends in one of them, the app's code, calls no more of it and
+// answers its context's error before any refusal.
 func (g *Gate) admitRequest(r *http.Request, cfg *Config, seen *attempts, rewritten bool) (*Admitted, error) {
-	if err := r.Context().Err(); err != nil {
+	ended := r.Context().Err
+	if err := ended(); err != nil {
 		return nil, err
 	}
 	poolOf := cfg.PoolOf
@@ -79,10 +82,23 @@ func (g *Gate) admitRequest(r *http.Request, cfg *Config, seen *attempts, rewrit
 	var at Attempt
 	if poolOf != nil {
 		at.Pool = poolOf(r)
+		if err := ended(); err != nil {
+			return nil, err
+		}
 	}
 	at.Write, at.Known = cfg.writeOf(r)
+	if err := ended(); err != nil {
+		return nil, err
+	}
+	redirected := false
+	if rewritten {
+		redirected = cfg.mayWrite(r.Response.Request)
+		if err := ended(); err != nil {
+			return nil, err
+		}
+	}
 	switch {
-	case rewritten && cfg.mayWrite(r.Response.Request):
+	case redirected:
 		// net/http sends a GET after a 301, 302 or 303 answers any method
 		// but GET or HEAD, which shows nothing of whether the write ran.
 		// Before the destination rule, so destination_refused always means
@@ -94,15 +110,7 @@ func (g *Gate) admitRequest(r *http.Request, cfg *Config, seen *attempts, rewrit
 		// goes along.
 		return nil, &RefusedError{Code: CodeDestinationRefused, Service: cfg.Service, Err: ErrDestinationRefused}
 	}
-	counts := false
-	if cfg.WriteCap != nil {
-		// PoolOf and WriteOf are the app's code: Mutates is not called for a
-		// request that ended while they ran.
-		if err := r.Context().Err(); err != nil {
-			return nil, err
-		}
-		counts = mutates(cfg.WriteCap, r, at.Write, at.Known)
-	}
+	counts := cfg.WriteCap != nil && mutates(cfg.WriteCap, r, at.Write, at.Known)
 	return g.admit(r.Context(), cfg, seen, at, counts, r.Method)
 }
 

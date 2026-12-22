@@ -112,6 +112,7 @@ type endingRecords struct {
 	*store
 	hashWaits bool
 	cancel    atomic.Pointer[context.CancelFunc]
+	deleted   atomic.Pointer[context.CancelFunc] // ended after the next delete
 	ended     atomic.Bool
 	after     atomic.Int32
 	reads     atomic.Int32
@@ -157,7 +158,11 @@ func (s *endingRecords) PutDisable(ctx context.Context, gate string, r callgate.
 func (s *endingRecords) DeleteDisable(ctx context.Context, gate, fingerprint string) error {
 	s.started()
 	s.deletes.Add(1)
-	return s.store.DeleteDisable(ctx, gate, fingerprint)
+	err := s.store.DeleteDisable(ctx, gate, fingerprint)
+	if cancel := s.deleted.Swap(nil); cancel != nil {
+		(*cancel)()
+	}
+	return err
 }
 
 // arm makes the next Verify end ctx's cancel.
@@ -193,6 +198,30 @@ func TestForget_deletesNothingOnceItsContextEnded(t *testing.T) {
 	}
 	if n := rs.deletes.Load(); n != 0 {
 		t.Errorf("records deleted after Forget's context ended = %d, want 0", n)
+	}
+}
+
+// TestForget_aDeleteCompletedAsItsContextEndsIsApplied: a Forget whose
+// context ends just after its one delete completed answers nil and clears
+// the credential, so the next call runs.
+func TestForget_aDeleteCompletedAsItsContextEndsIsApplied(t *testing.T) {
+	rs := &endingRecords{store: newStore()}
+	g := newGate(t, rs.store, func(c *callgate.Config) { c.Disables = rs })
+	b := g.Bind(t.Context(), secret("key-a"))
+	if err := b.Call(t.Context(), callgate.Person, returns(attributedRefused())); err == nil {
+		t.Fatal("an attributed refusal returned nil")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	rs.deleted.Store(&cancel)
+	if err := g.Forget(ctx, secret("key-a")); err != nil {
+		t.Errorf("Forget ended just after its delete completed = %v, want nil", err)
+	}
+	if n := rs.deletes.Load(); n != 1 {
+		t.Errorf("records deleted = %d, want 1", n)
+	}
+	if called, err := ran(t, b, callgate.Person); !called || err != nil {
+		t.Errorf("a call after the forget: ran %v, err %v; want it run", called, err)
 	}
 }
 
@@ -288,7 +317,11 @@ func TestForget_anEndedForgetOrProbeLeavesMemoryAsItWas(t *testing.T) {
 		t.Run(op, func(t *testing.T) {
 			rs := &endingRecords{store: newStore()}
 			rs.fault(&rs.putErr, errors.New("store down"))
-			g := newGate(t, rs.store, func(c *callgate.Config) { c.Disables = rs })
+			var heard atomic.Value
+			g := newGate(t, rs.store, func(c *callgate.Config) {
+				c.Disables = rs
+				c.Observer.Call = func(_ string, _ callgate.Class, result string, _ time.Duration) { heard.Store(result) }
+			})
 			b := g.Bind(t.Context(), secret("key-a"))
 			if err := b.Call(t.Context(), callgate.Person, returns(attributedRefused())); err == nil {
 				t.Fatal("an attributed refusal returned nil")
@@ -312,6 +345,62 @@ func TestForget_anEndedForgetOrProbeLeavesMemoryAsItWas(t *testing.T) {
 			}
 			if s := b.State(); s.Code != callgate.StateCredentialDisabled {
 				t.Errorf("State after the ended %s = %+v, want credential_disabled still", op, s)
+			}
+			if got, _ := heard.Load().(string); op == "probe" && got != "canceled" {
+				t.Errorf("Observer.Call heard the probe ended in its cleanup as %q, want canceled", got)
+			}
+		})
+	}
+}
+
+// TestProbe_theObserverHearsAFailedCleanupAsAnError: a passing Probe whose
+// record cleanup fails, here with the store's own deadline under a live
+// context, is heard as error, not ok and not canceled.
+func TestProbe_theObserverHearsAFailedCleanupAsAnError(t *testing.T) {
+	st := newStore()
+	var heard atomic.Value
+	g := newGate(t, st, func(c *callgate.Config) {
+		c.Observer.Call = func(_ string, _ callgate.Class, result string, _ time.Duration) { heard.Store(result) }
+	})
+	st.fault(&st.readErr, context.DeadlineExceeded)
+	if _, err := g.Probe(t.Context(), secret("key-a"), returns(nil)); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Probe whose cleanup read failed = %v, want the store's error", err)
+	}
+	if got, _ := heard.Load().(string); got != "error" {
+		t.Errorf("Observer.Call heard the failed cleanup as %q, want error", got)
+	}
+}
+
+// TestProbe_aStoreFailureAsTheProbeEndsIsHeardAsAnError: a passing Probe's
+// cleanup that fails in the store while the probe's context ends answers the
+// store's error and is heard as error.
+func TestProbe_aStoreFailureAsTheProbeEndsIsHeardAsAnError(t *testing.T) {
+	errDown := errors.New("store down")
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{"store_error", errDown},
+		{"store_error_joined_with_the_cancel", errors.Join(errDown, context.Canceled)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newStore()
+			rs := &hookedRecords{store: st}
+			var heard atomic.Value
+			g := newGate(t, st, func(c *callgate.Config) {
+				c.Disables = rs
+				c.Observer.Call = func(_ string, _ callgate.Class, result string, _ time.Duration) { heard.Store(result) }
+			})
+			st.fault(&st.readErr, tc.err)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			hook := func() { cancel() }
+			rs.hook.Store(&hook)
+			if _, err := g.Probe(ctx, secret("key-a"), returns(nil)); !errors.Is(err, errDown) {
+				t.Fatalf("Probe whose cleanup read failed as it ended = %v, want the store's error", err)
+			}
+			if got, _ := heard.Load().(string); got != "error" {
+				t.Errorf("Observer.Call heard the failed cleanup as %q, want error", got)
 			}
 		})
 	}

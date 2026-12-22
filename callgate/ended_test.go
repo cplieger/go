@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/callgate"
+	"github.com/cplieger/go/masked"
 )
 
 // endedContext is a context that has already ended.
@@ -324,4 +325,162 @@ func TestCall_aCallEndedInTheRecordCheckAnswersItsContext(t *testing.T) {
 	if called {
 		t.Error("fn ran for a call whose context ended in its record check")
 	}
+}
+
+// TestWrap_aRequestEndedInAnAppCallbackAnswersItsContext: a request whose
+// context ends inside PoolOf or WriteOf, the app's code, calls no more of it
+// and answers its context's error before any refusal: destination_refused
+// for one outside the destinations, write_redirect for a GET following a
+// POST's 303.
+func TestWrap_aRequestEndedInAnAppCallbackAnswersItsContext(t *testing.T) {
+	for _, tc := range []struct {
+		name, in, method, url string
+		redirect              bool
+	}{
+		{"poolof", "poolof", http.MethodPost, "http://elsewhere.test/x", false},
+		{"writeof", "writeof", http.MethodPost, "http://elsewhere.test/x", false},
+		{"redirect_writeof", "writeof", http.MethodGet, "http://upstream.test/x", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var after []string
+			rt := newGate(t, newStore(), func(c *callgate.Config) {
+				c.PoolOf = func(*http.Request) string {
+					if tc.in == "poolof" {
+						cancel()
+					}
+					return ""
+				}
+				c.WriteOf = func(*http.Request) (bool, bool) {
+					if tc.in == "writeof" {
+						cancel()
+					} else {
+						after = append(after, "writeof")
+					}
+					return true, true
+				}
+			}).Wrap(roundTripFunc(func(*http.Request) (*http.Response, error) {
+				t.Error("Wrap sent a request that ended in an app callback")
+				return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+			}))
+			req, err := http.NewRequestWithContext(ctx, tc.method, tc.url, http.NoBody)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.redirect {
+				prev, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://upstream.test/x", http.NoBody)
+				if err != nil {
+					t.Fatal(err)
+				}
+				req.Response = &http.Response{StatusCode: http.StatusSeeOther, Request: prev}
+			}
+			resp, err := rt.RoundTrip(req)
+			if resp != nil {
+				_ = resp.Body.Close()
+			}
+			var re *callgate.RefusedError
+			if !errors.Is(err, context.Canceled) || errors.As(err, &re) {
+				t.Errorf("RoundTrip of a request ended in %s = %v, want context.Canceled and no refusal", tc.in, err)
+			}
+			if len(after) != 0 {
+				t.Errorf("app callbacks run after the request ended: %v", after)
+			}
+		})
+	}
+}
+
+// TestCall_aCallEndedInBudgetAnswersItsContext: a call whose context ends
+// while Budget runs for its upstream_reserve answers its context's error.
+func TestCall_aCallEndedInBudgetAnswersItsContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var armed atomic.Bool
+	b := newGate(t, newStore(), func(c *callgate.Config) {
+		c.Budget = func() []callgate.Pool {
+			if armed.Load() {
+				cancel()
+			}
+			return nil
+		}
+	}).Bind(t.Context(), secret("key-a"))
+	err := b.Call(ctx, callgate.Person, func(context.Context) error {
+		armed.Store(true)
+		return answer(callgate.Answer{Kind: callgate.Deferred, Pool: "core"})
+	})
+	var re *callgate.RefusedError
+	if !errors.Is(err, context.Canceled) || errors.As(err, &re) {
+		t.Errorf("Call ended in Budget = %v, want context.Canceled and no refusal", err)
+	}
+}
+
+// TestForget_anEndedContextAnswersItsErrorAtEveryExit: Forget of the zero
+// credential, Set.Forget of a key the set does not hold and ForgetRecord's
+// scan that matches nothing answer an ended context's error, not nil or a
+// refusal.
+func TestForget_anEndedContextAnswersItsErrorAtEveryExit(t *testing.T) {
+	g := newGate(t, newStore())
+	if err := g.Forget(endedContext(t), masked.Secret{}); !errors.Is(err, context.Canceled) {
+		t.Errorf("Forget of the zero credential on an ended context = %v, want context.Canceled", err)
+	}
+	var s callgate.Set
+	if err := s.Forget(endedContext(t), "user:9", secret("key-a")); !errors.Is(err, context.Canceled) {
+		t.Errorf("Set.Forget of an unknown key on an ended context = %v, want context.Canceled", err)
+	}
+	rs := &endingRecords{store: newStore()}
+	other := callgate.Record{At: time.Now(), Fingerprint: "fp:key-b", Reason: callgate.DisableRefused}
+	if err := rs.store.PutDisable(t.Context(), service+"/user:1", other); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	rs.arm(cancel)
+	if err := callgate.ForgetRecord(ctx, rs, rs, service, "user:1", secret("key-a")); !errors.Is(err, context.Canceled) {
+		t.Errorf("ForgetRecord whose no-match scan ended = %v, want context.Canceled", err)
+	}
+	if err := callgate.ForgetRecord(endedContext(t), rs, rs, "Bad Service", "user:1", secret("key-a")); !errors.Is(err, context.Canceled) {
+		t.Errorf("ForgetRecord of a bad service on an ended context = %v, want context.Canceled", err)
+	}
+}
+
+// TestAct_anUnsureAnswerHoldsWhenTheContextEnds: a write met a refusing
+// status, a read followed, and fn's error reads unsure; the deadline passes
+// before the lesson applies, and Act still answers OutcomeUnknown.
+func TestAct_anUnsureAnswerHoldsWhenTheContextEnds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := newGate(t, newStore(), hookFed)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		r := g.Bind(t.Context(), secret("key-a")).Act(ctx, callgate.Person, func(ctx context.Context) error {
+			admitted(t, ctx, g, callgate.Attempt{Write: true, Known: true}).Done(true, http.StatusBadRequest)
+			admitted(t, ctx, g, callgate.Attempt{Known: true}).Done(true, http.StatusOK)
+			time.Sleep(2 * time.Minute)
+			return answer(callgate.Answer{Kind: callgate.Refused, Unsure: true})
+		})
+		if r.Outcome != callgate.OutcomeUnknown || !r.Answer.Unsure || !errors.Is(r.Err, context.DeadlineExceeded) {
+			t.Errorf("Act whose unsure error came after its deadline = %+v, want OutcomeUnknown, an unsure Answer and context.DeadlineExceeded", r)
+		}
+	})
+}
+
+// TestAct_aRefusalReturnedAfterTheDeadlineKeepsTheWritesOutcome: a write met
+// a refusing status, a read met no answer, the gate refused a third attempt,
+// and fn returns that refusal after the deadline: the read's doubt is not the
+// write's, so Act answers OutcomeRefused.
+func TestAct_aRefusalReturnedAfterTheDeadlineKeepsTheWritesOutcome(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := newGate(t, newStore(), hookFed)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		r := g.Bind(t.Context(), secret("key-a")).Act(ctx, callgate.Person, func(ctx context.Context) error {
+			admitted(t, ctx, g, callgate.Attempt{Write: true, Known: true}).Done(true, http.StatusBadRequest)
+			admitted(t, ctx, g, callgate.Attempt{Known: true}).Done(true, 0)
+			_, err := g.Admit(ctx, callgate.Attempt{})
+			refusal(t, err, callgate.CodeWriteUnclassified)
+			time.Sleep(2 * time.Minute)
+			return err
+		})
+		if r.Outcome != callgate.OutcomeRefused || r.Answer.Unsure || !errors.Is(r.Err, context.DeadlineExceeded) {
+			t.Errorf("Act whose fn returned a gate refusal after its deadline = %+v, want OutcomeRefused, a sure Answer and context.DeadlineExceeded", r)
+		}
+	})
 }

@@ -38,6 +38,9 @@ type Gate struct {
 	// stop closes when the gate leaves its Set, after stopErr is set.
 	stop    chan struct{}
 	records chan struct{} // the records lock: see lockRecords
+	// obsIdle, made by joinObservers while observer calls run, closes when
+	// the last of them ends.
+	obsIdle chan struct{}
 	// unstored is each refusal kept off in memory while its record is
 	// written, and after a failed write until Probe or Forget clears it.
 	unstored map[[32]byte]*disableSave
@@ -64,13 +67,14 @@ type Gate struct {
 	published   State
 	holdStep    int // the whole-service curve's step
 	classifying int
-	// obs is read-held while an observer runs, so leaving the Set waits
-	// for it and silent then holds every later call back.
-	obs    sync.RWMutex
-	mu     sync.Mutex
-	writes writes
-	latest [32]byte // the newest binding's credential key
-	silent bool
+	// obsMu guards observing, the observer calls running, silent, set when
+	// the gate leaves its Set, and obsIdle.
+	obsMu     sync.Mutex
+	observing int
+	mu        sync.Mutex
+	writes    writes
+	latest    [32]byte // the newest binding's credential key
+	silent    bool
 	// draining is set while one goroutine delivers pending: see drain.
 	draining bool
 }
@@ -320,18 +324,26 @@ func (s State) withBudget(budget []Pool) State { //nolint:gocritic // hugeParam:
 // credential returns key's state, creating it, and marks it most recently
 // used; g.mu is held.
 func (g *Gate) credential(key [32]byte) *credState {
-	i := slices.IndexFunc(g.creds, func(c *credState) bool { return c.key == key })
-	var c *credState
-	if i >= 0 {
-		c = g.creds[i]
-		g.creds = slices.Delete(g.creds, i, i+1)
-	} else {
-		c = &credState{key: key}
+	if c := g.touch(key); c != nil {
+		return c
 	}
+	c := &credState{key: key}
 	g.creds = slices.Insert(g.creds, 0, c)
 	if len(g.creds) > maxCredentials {
 		g.creds = g.creds[:maxCredentials]
 	}
+	return c
+}
+
+// touch marks key's remembered state most recently used and returns it, nil
+// when the gate does not remember key; g.mu is held.
+func (g *Gate) touch(key [32]byte) *credState {
+	i := slices.IndexFunc(g.creds, func(c *credState) bool { return c.key == key })
+	if i < 0 {
+		return nil
+	}
+	c := g.creds[i]
+	g.creds = slices.Insert(slices.Delete(g.creds, i, i+1), 0, c)
 	return c
 }
 
@@ -531,17 +543,37 @@ func (g *Gate) drain() {
 		pending, name, observe, budget := g.pending, g.name, g.cfg.Observer.State, g.cfg.Budget
 		g.pending = nil
 		g.mu.Unlock()
-		g.obs.RLock()
-		if observe != nil && !g.silent {
-			for i := range pending {
-				observe(name, pending[i].withBudget(budgetOf(budget)))
+		for i := range pending {
+			if observe != nil {
+				g.observe(func() { observe(name, pending[i].withBudget(budgetOf(budget))) })
 			}
 		}
-		g.obs.RUnlock()
 		g.mu.Lock()
 	}
 	g.draining = false
 	g.mu.Unlock()
+}
+
+// observe runs fn, one observer call, unless the gate left its Set, counted
+// so that joinObservers waits for it. No gate lock is held across fn, so an
+// observer may call the gate.
+func (g *Gate) observe(fn func()) {
+	g.obsMu.Lock()
+	if g.silent {
+		g.obsMu.Unlock()
+		return
+	}
+	g.observing++
+	g.obsMu.Unlock()
+	defer func() {
+		g.obsMu.Lock()
+		g.observing--
+		if g.observing == 0 && g.obsIdle != nil {
+			close(g.obsIdle)
+		}
+		g.obsMu.Unlock()
+	}()
+	fn()
 }
 
 // moveGroup marks this member's trial with h, the group hold its own

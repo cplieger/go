@@ -156,8 +156,6 @@ func (b *Binding) Call(ctx context.Context, c Class, fn func(context.Context) er
 	return err
 }
 
-// callEnd is how one call ended: its Observer result, fn's time, the answer
-// learned from fn's error, whether fn ran and what the gate saw of it.
 type callEnd struct {
 	result string
 	answer Answer
@@ -321,9 +319,9 @@ func (g *Gate) refuse(code errcode.Code, until time.Time) error {
 }
 
 // learn turns fn's error into the call's result, its answer and at most one
-// transition. A fn cut by ctx's end teaches only a limit, and its answer is a
-// Transient one, since what it sent may have run. last is the attempt the
-// gate sent last in the call.
+// transition. A fn cut by ctx's end teaches only a limit (canceledEnd), and
+// so does one whose ctx ends in Budget or while it waits to apply a lesson.
+// last is the attempt the gate sent last in the call.
 func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error, last *sent) (string, Answer, error) {
 	if err == nil {
 		if b.live() {
@@ -341,26 +339,20 @@ func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error, la
 	}
 	switch {
 	case ctx.Err() != nil:
-		return resultCanceled, Answer{Kind: Transient, Cause: httpclient.CauseOf(ctx.Err())}, ctx.Err()
+		return canceledEnd(ctx, err, a)
 	case !learns:
 		return refusalResult(err), Answer{}, err
 	}
 	switch a.Kind {
 	case Deferred:
-		return "deferred", a, &RefusedError{Code: CodeReserve, Service: cfg.Service, Until: reserveEnd(cfg, a.Pool), Err: cause(err)}
-	case Refused, Transient:
-		var s *disableSave
-		g.mu.Lock()
-		if b.live() {
-			if a.Kind == Transient {
-				g.transient(a)
-			} else if !b.credential.IsZero() {
-				s = g.refused(b, a)
-			}
+		until := reserveEnd(cfg, a.Pool)
+		if ctx.Err() != nil {
+			return canceledEnd(ctx, err, a)
 		}
-		g.unlock()
-		if s != nil {
-			g.save(ctx, s)
+		return "deferred", a, &RefusedError{Code: CodeReserve, Service: cfg.Service, Until: until, Err: cause(err)}
+	case Refused, Transient:
+		if !g.teach(ctx, b, a) {
+			return canceledEnd(ctx, err, a)
 		}
 	case OK, Limited:
 		// OK changes no state, and g.limit above learned Limited.
@@ -368,9 +360,42 @@ func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error, la
 	return kindResult(a.Kind), a, err
 }
 
+// canceledEnd is the answer of a call whose ctx ended: ctx's error, and a
+// Transient answer, since what it sent may have run. It keeps a's Unsure
+// unless err, fn's error, is a gate refusal: Act reads that doubt from the
+// call's attempts.
+func canceledEnd(ctx context.Context, err error, a Answer) (string, Answer, error) {
+	_, gated := refusalIn(err)
+	return resultCanceled, Answer{Kind: Transient, Cause: httpclient.CauseOf(ctx.Err()), Unsure: a.Unsure && !gated}, ctx.Err()
+}
+
+// teach applies a, a Refused or Transient answer, for a live b, then writes
+// the disable record it needs; false when ctx ended while it waited for
+// g.mu, which applies nothing.
+func (g *Gate) teach(ctx context.Context, b *Binding, a Answer) bool {
+	var s *disableSave
+	g.mu.Lock()
+	if ctx.Err() != nil {
+		g.mu.Unlock()
+		return false
+	}
+	if b.live() {
+		if a.Kind == Transient {
+			g.transient(a)
+		} else if !b.credential.IsZero() {
+			s = g.refused(b, a)
+		}
+	}
+	g.unlock()
+	if s != nil {
+		g.save(ctx, s)
+	}
+	return true
+}
+
 // lesson is the answer a call learns from fn's error, false for nothing. A
-// refusal from the gate teaches nothing itself, and the attempt sent before it,
-// which fn never saw, is learned from what it met; no answer may have run.
+// refusal from the gate teaches nothing itself: the call learns what the
+// latest recorded attempt met, and one with no answer may have run.
 func (c *Config) lesson(err error, last *sent) (Answer, bool) {
 	if _, ok := refusalIn(err); !ok {
 		return c.answer(err), true
@@ -436,13 +461,8 @@ func (g *Gate) observeCall(c Class, result string, took time.Duration) {
 	g.mu.Lock()
 	observe := g.cfg.Observer.Call
 	g.mu.Unlock()
-	if observe == nil {
-		return
-	}
-	g.obs.RLock()
-	defer g.obs.RUnlock()
-	if !g.silent {
-		observe(g.name, c, result, took)
+	if observe != nil {
+		g.observe(func() { observe(g.name, c, result, took) })
 	}
 }
 
