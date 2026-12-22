@@ -345,9 +345,6 @@ func TestFloatElements(t *testing.T) {
 // the GOARCH the packages load under; at 64 bits it passes JavaScript's safe
 // integers, and the field is refused.
 func TestMachineIntegerWidth(t *testing.T) {
-	// GOOS is pinned because darwin has no 386 port
-	// (https://go.dev/doc/install/source#environment).
-	t.Setenv("GOOS", "linux")
 	machine := func() *testRegistry {
 		r := newTestRegistry()
 		r.Types = []wiregen.Type{wiregen.TypeRef[integers.Machine]()}

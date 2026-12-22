@@ -2,6 +2,10 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## The Go module builds for Linux only
+
+The Go module supports Linux only. Build and deploy it for Linux; a program that must build for another system keeps its current pin. A Linux build and the TypeScript package need no change.
+
 ## The concept pages match the server's account, envelope and cursor rules
 
 ### Wire

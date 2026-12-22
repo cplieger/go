@@ -143,8 +143,7 @@ func TestRemovedFromOutput(t *testing.T) {
 }
 
 // Generate decides whether a zero value answers a method from its type
-// alone, so no function calls a method by reflection under a recover: a
-// recovered nil dereference is fatal on some Windows hosts.
+// alone, so no function calls a method by reflection under a recover.
 func TestNoRecoveredReflectiveCall(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil {

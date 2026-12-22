@@ -16,11 +16,10 @@ import (
 // The suite generates from the same fixture packages hundreds of times, and
 // a load runs the go command: reusing a load per root set and target keeps
 // the race run inside go test's default timeout. Only the last loadsKept
-// loads stay, because every kept load holds a type-checked package graph and
-// keeping all of them ran a Windows runner's race binary out of memory. An
-// unset GOOS or GOARCH is the test binary's own, so a test pinning that
-// target shares the default load. A cancelled context still loads, so the
-// cancellation tests see the real error.
+// loads stay, because every kept load holds a type-checked package graph in
+// memory. An unset GOARCH is the test binary's own, so a test pinning that
+// architecture shares the default load. A cancelled context still loads, so
+// the cancellation tests see the real error.
 const loadsKept = 8
 
 // loadUncached is the loader the cache wraps, for a test that must run a
@@ -40,7 +39,7 @@ func init() {
 		if ctx.Err() != nil {
 			return load(ctx, paths)
 		}
-		key := cmp.Or(os.Getenv("GOOS"), runtime.GOOS) + "/" + cmp.Or(os.Getenv("GOARCH"), runtime.GOARCH) + "\x00" + strings.Join(paths, "\x00")
+		key := cmp.Or(os.Getenv("GOARCH"), runtime.GOARCH) + "\x00" + strings.Join(paths, "\x00")
 		mu.Lock()
 		i := slices.IndexFunc(recent, func(k kept) bool { return k.key == key })
 		var k kept

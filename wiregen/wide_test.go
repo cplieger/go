@@ -81,7 +81,6 @@ func send(t *testing.T, h http.Handler, method, path, body string) *httptest.Res
 func TestWideIntegers(t *testing.T) {
 	t.Run("refused", func(t *testing.T) {
 		// int, uint and uintptr are 64 bits here (https://go.dev/ref/spec#Numeric_types).
-		t.Setenv("GOOS", "linux")
 		t.Setenv("GOARCH", "amd64")
 		r := newTestRegistry()
 		r.Types = []wiregen.Type{wiregen.TypeRef[wide.Unbounded]()}

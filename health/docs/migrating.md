@@ -37,7 +37,7 @@ A `Status` now releases its lock before it sends `health state changed` messages
 - `health: Add <id> after Run began` becomes `health: a loop registered after Run began`. It names no loop, because it refuses the whole batch.
 - `health: Add <id> twice` becomes `health: loop <id> registered twice`.
 
-## Upgrading to v2.1.0-dev.1
+## Marker and probe lines drop paths, and the probe refuses other origins, 1xx and bad URLs
 
 These changes ship first in `health/v2.1.0-dev.1`, the next dev tag above the highest stable tag, `health/v2.0.0`.
 
