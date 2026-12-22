@@ -155,6 +155,9 @@ type astEngine struct {
 	draws *draws  // the arbitrary model (planDraws)
 	// ends maps each union form's model entry to its end case (rankEnds).
 	ends map[string]int
+	// generic holds each method with type parameters refuseGeneric refused,
+	// so a declaration is refused once whatever reaches it.
+	generic map[*types.Func]bool
 	// sizes is the target's, from the loaded packages: int, uint and
 	// uintptr are 32 or 64 bits by GOARCH.
 	sizes types.Sizes
@@ -177,7 +180,7 @@ func (e *astEngine) requestForms() *inputs {
 }
 
 func newASTEngine(ctx context.Context, g *generator) (*astEngine, error) {
-	e := &astEngine{gen: g, byType: make(map[Type]*typeInfo), expanding: make(map[string]bool), draws: &draws{}}
+	e := &astEngine{gen: g, byType: make(map[Type]*typeInfo), expanding: make(map[string]bool), draws: &draws{}, generic: map[*types.Func]bool{}}
 
 	pkgPaths := g.rootPackages()
 	if len(pkgPaths) == 0 {
@@ -658,6 +661,13 @@ func (e *astEngine) enumMembers(ref EnumRef) (values, consts []string, err error
 	if kindErr := checkEnumKind(ref, t); kindErr != nil {
 		return nil, nil, kindErr
 	}
+	var generic []string
+	for _, d := range genericDeclarations(t, valueNames) {
+		generic = append(generic, d.why())
+	}
+	if len(generic) > 0 {
+		return nil, nil, errors.New(strings.Join(generic, "; "))
+	}
 	if _, cases := closedSets(t); cases != nil {
 		return nil, nil, errors.New("declares Cases() (string, map[string]reflect.Type), the cases httpwire's binder holds a union to, and wiregen refuses it on an enum; drop Cases, or declare the union on a struct type of its own")
 	}
@@ -892,6 +902,7 @@ func (e *astEngine) resolveType(wt Type, allPkgs map[string]*packages.Package) (
 	full := goName(wt)
 
 	ti.Doc = commentToJSDoc(typeDoc(pkg, declaredName(wt)))
+	e.refuseGeneric(t, valueNames)
 	c := jsonCodecs(t)
 	ti.ownReader = c.Read != jsonshape.CodecKind
 	// A type with a writer is refused for it below, and is written through
@@ -1357,11 +1368,12 @@ func (e *astEngine) resolveNamedType(ut *types.Named, fi *fieldInfo, at place) {
 		}
 		ref, key, fullName, registered = e.gen.namedRef(ut)
 	}
-	// A registered type is judged once, at its own path (typeRules).
+	// A registered type is judged at its own path (typeRules, resolveType).
 	if !registered {
 		for _, why := range e.closedSetRefusals(ut, ref) {
 			fi.refuse(fullName + " " + why)
 		}
+		e.refuseGeneric(ut, valueNames)
 	}
 	if unplanned {
 		return
@@ -1833,6 +1845,102 @@ func embeddedMethodRefusal(t types.Type, m jsonshape.Method) string {
 	return fmt.Sprintf("has %s's %s through an embedded pointer or interface, which may be nil when encoding/json calls it; hold %s as a named member, embed a concrete type by value, or declare %s on %s", o, m, o, m, q)
 }
 
+// valueNames and textNames are the method names wiregen reads from a
+// type's source as a JSON value and as a map key's text: the rules and
+// closed sets httpwire's binder reads, Pattern, and each codec
+// encoding/json may call in that role.
+var (
+	valueNames = readNames(jsonOrder[jsonshape.SideWrite], jsonOrder[jsonshape.SideRead])
+	textNames  = readNames([]jsonshape.Method{jsonshape.MethodAppendText, jsonshape.MethodMarshalText, jsonshape.MethodUnmarshalText})
+)
+
+func readNames(codecs ...[]jsonshape.Method) map[string]bool {
+	names := map[string]bool{methodValues: true, methodCases: true, "Pattern": true}
+	for _, m := range ruleMethods {
+		names[m.name] = true
+	}
+	for _, side := range codecs {
+		for _, m := range side {
+			names[string(m)] = true
+		}
+	}
+	return names
+}
+
+type genericDecl struct {
+	owner *types.TypeName
+	m     *types.Func
+}
+
+func (d genericDecl) why() string {
+	return "declares " + d.m.Name() + " with type parameters, which neither httpwire's binder nor encoding/json ever calls; rename the generic method"
+}
+
+// genericDeclarations are the methods with type parameters under names that
+// t or a type it embeds declares, through the embedded fields of any
+// struct, named or not. Neither httpwire's binder nor encoding/json ever
+// calls a generic method, yet one can hide an embedded method of its name
+// from go/types while the compiled program still promotes that one, so
+// wiregen and the binder could judge different methods.
+func genericDeclarations(t types.Type, names map[string]bool) []genericDecl {
+	w := genericWalk{names: names, seen: map[*types.Named]bool{}}
+	w.visit(t)
+	return w.found
+}
+
+// genericWalk gathers genericDeclarations, visiting each declared type once.
+type genericWalk struct {
+	names map[string]bool
+	seen  map[*types.Named]bool
+	found []genericDecl
+}
+
+func (w *genericWalk) visit(t types.Type) {
+	t = types.Unalias(t)
+	if p, ok := t.(*types.Pointer); ok {
+		t = types.Unalias(p.Elem())
+	}
+	if n, ok := t.(*types.Named); ok {
+		if w.seen[n.Origin()] {
+			return
+		}
+		w.seen[n.Origin()] = true
+		w.found = append(w.found, genericMethods(n.Origin(), w.names)...)
+	}
+	st, ok := t.Underlying().(*types.Struct)
+	if !ok {
+		return
+	}
+	for f := range st.Fields() {
+		if f.Embedded() {
+			w.visit(f.Type())
+		}
+	}
+}
+
+func genericMethods(n *types.Named, names map[string]bool) []genericDecl {
+	var found []genericDecl
+	for m := range n.Methods() {
+		if names[m.Name()] && m.Signature().TypeParams().Len() > 0 {
+			found = append(found, genericDecl{n.Obj(), m})
+		}
+	}
+	return found
+}
+
+// refuseGeneric refuses each of t's genericDeclarations under names once
+// in the run, under its owner's name, and reports whether t has one.
+func (e *astEngine) refuseGeneric(t types.Type, names map[string]bool) bool {
+	found := genericDeclarations(t, names)
+	for _, d := range found {
+		if !e.generic[d.m] {
+			e.generic[d.m] = true
+			e.refusals = append(e.refusals, d.owner.Pkg().Path()+"."+d.owner.Name()+": "+d.why())
+		}
+	}
+	return len(found) > 0
+}
+
 // indirectOwner answers the type declaring sel's method, a method of t's
 // pointer method set, when its promotion steps through an embedded pointer
 // or interface, which t's zero value holds nil; ok is false for t's own
@@ -1912,6 +2020,7 @@ func (e *astEngine) resolveSliceType(ut *types.Slice, fi *fieldInfo, ownReader b
 			for _, w := range e.base64ElemRefusals(n) {
 				fi.refuse("element: " + n.String() + " " + w)
 			}
+			e.refuseGeneric(n, valueNames)
 		}
 		return
 	}
@@ -1939,9 +2048,12 @@ func (e *astEngine) resolveMapType(ut *types.Map, fi *fieldInfo) {
 // through an embedded pointer or interface, and it declares only the rules
 // its form takes. A decimal key's names are checked against its kind's
 // range, narrowed by its Range; a key named by its string or text is typed
-// string, with no pattern. The read side is the binder's alone: a request
-// reaches the generator only through a table httpwire.Derive accepted.
+// string, with no pattern. The binder alone plans the read side (Derive),
+// and a key with a generic text codec is refused unplanned.
 func (e *astEngine) planMapKey(key types.Type, fi *fieldInfo) {
+	if e.refuseGeneric(key, textNames) {
+		return
+	}
 	kind, iface, has := reflectKind(key), holdsInterface(key), methodsOf(key)
 	plan, why := jsonshape.PlanKey(kind, iface, jsonshape.SideWrite, has)
 	if why == "" {

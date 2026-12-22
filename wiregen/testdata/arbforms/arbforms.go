@@ -645,6 +645,25 @@ func (Wrapped) Cases() (string, map[string]reflect.Type) {
 	}
 }
 
+// Gilded's one case types its raw v as a GenericStamp, whose Range has
+// type parameters.
+type Gilded struct {
+	Kind string          `json:"kind"`
+	V    json.RawMessage `json:"v"`
+}
+
+type gildedStamp struct {
+	V GenericStamp `json:"v"`
+}
+
+type GenericStamp int32
+
+func (GenericStamp) Range[T any]() (lo, hi int64) { return 0, 9 }
+
+func (Gilded) Cases() (string, map[string]reflect.Type) {
+	return "kind", map[string]reflect.Type{"stamp": reflect.TypeFor[gildedStamp]()}
+}
+
 // Deep's case holds its typed payload behind two pointers.
 type Deep struct {
 	Kind    string          `json:"kind"`
