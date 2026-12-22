@@ -1,5 +1,3 @@
-//go:build unix
-
 package httpwire_test
 
 import (

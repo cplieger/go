@@ -81,10 +81,9 @@ func mustGen(t testing.TB, fn func(context.Context) (string, error)) string {
 	return out
 }
 
-// pinGoldenTarget loads the fixtures for linux/amd64, so a golden holding a
-// machine-sized integer's bounds reads the same on every host.
+// pinGoldenTarget makes the test's later loads target amd64, so a golden
+// holding a machine-sized integer's bounds reads the same on every host.
 func pinGoldenTarget(t *testing.T) {
-	t.Setenv("GOOS", "linux")
 	t.Setenv("GOARCH", "amd64")
 }
 

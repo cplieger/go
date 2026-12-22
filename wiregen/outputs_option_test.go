@@ -24,7 +24,7 @@ func written(t *testing.T, root string) []string {
 	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 		if err == nil && !d.IsDir() {
 			rel, _ := filepath.Rel(root, path)
-			got = append(got, filepath.ToSlash(rel))
+			got = append(got, rel)
 		}
 		return err
 	})

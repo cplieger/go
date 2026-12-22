@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -169,10 +168,8 @@ func TestGenerateToDir(t *testing.T) {
 	}
 }
 
-// An output in a folder that does not exist yet is created with its folders,
-// a TS file in a TS directory that does not exist and an OpenAPI file
-// beside it alike, on every platform: Windows refuses filesafe's
-// mode-proving option, so the folders are created like os.MkdirAll.
+// An output in a folder that does not exist yet is created with its folders
+// on both write paths: a TS directory's and an OpenAPI file's.
 func TestGenerate_CreatesMissingOutputFolders(t *testing.T) {
 	r := fullReg(t)
 	dir := t.TempDir()
@@ -235,10 +232,9 @@ func TestGenerate_RelativeOpenAPIPathsAreTheWorkingDirectorys(t *testing.T) {
 
 // A relative OpenAPI path from a working directory reached through a symlink
 // resolves as the operating system resolves it, so the collision checks see
-// the same file the write lands in. Unix resolves ".." physically, from the
-// directory the link points to, not the one $PWD names. Windows keeps the
-// working directory as named and resolves ".." lexically, so there ..\ts is
-// the TS directory itself and Generate refuses the collision.
+// the same file the write lands in: ".." resolves physically, to the parent
+// of the directory the link points to, not to the parent of the link $PWD
+// names.
 //
 // Serial (no t.Parallel): t.Chdir and t.Setenv change process state.
 func TestGenerate_RelativeOpenAPIPathsResolveAsTheOSDoes(t *testing.T) {
@@ -258,12 +254,6 @@ func TestGenerate_RelativeOpenAPIPathsResolveAsTheOSDoes(t *testing.T) {
 	err := r.Generate(t.Context(), append(r.opts,
 		wiregen.WithTSDir(tsDir),
 		wiregen.WithOpenAPIFiles(filepath.Join("..", "ts", "types.gen.ts")))...)
-	if runtime.GOOS == "windows" {
-		if err == nil || !strings.Contains(err.Error(), "the types and openapi files") {
-			t.Fatalf("Generate = %v, want a refusal naming the types and openapi files", err)
-		}
-		return
-	}
 	if err != nil {
 		t.Fatalf("Generate = %v", err)
 	}

@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -208,9 +207,6 @@ var twoCookies = []httpwire.Scheme{
 // schemes runs only when the gate's CredentialNames name both: a gate naming
 // one answers internal_not_run before the handler runs.
 func TestWriteUnderTheHTTPSGate(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("OpenCerts needs a private directory, which filesafe refuses on Windows")
-	}
 	quiet := slog.New(slog.DiscardHandler)
 	dir := t.TempDir()
 	authorities, _ := httpserver.NewAuthorities([]string{"https://example.com"}, nil)

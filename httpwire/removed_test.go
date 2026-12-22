@@ -534,9 +534,7 @@ func TestNoKeyedServingHook(t *testing.T) {
 }
 
 // Derive decides whether a zero value answers a method from its type alone,
-// so no function calls a method by reflection under a recover (PLAN K10h,
-// go-runtime-owner 9568: a recovered nil dereference is fatal on some
-// Windows hosts).
+// so no function calls a method by reflection under a recover.
 func TestNoRecoveredReflectiveCall(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil {
