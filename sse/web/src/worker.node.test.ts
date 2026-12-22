@@ -318,11 +318,12 @@ describe("createWorkerHost: routing a run to the tabs", () => {
     await settle();
     expect(run.tabs.size()).toBe(0);
     let settled = false;
-    void run.tabs.run(run.ctx).then(() => {
+    const ran = run.tabs.run(run.ctx).then(() => {
       settled = true;
     });
     await settle();
     expect(settled).toBe(true);
+    await ran;
     expect(t.ofType("revalidate_run")).toEqual([]);
   });
 
@@ -335,7 +336,7 @@ describe("createWorkerHost: routing a run to the tabs", () => {
     await hello(h);
     const run = h.runs[0]!;
     let settled = false;
-    void run.tabs.run(run.ctx, { changed: [], removed: [] }).then(() => {
+    const ran = run.tabs.run(run.ctx, { changed: [], removed: [] }).then(() => {
       settled = true;
     });
     await settle();
@@ -349,6 +350,7 @@ describe("createWorkerHost: routing a run to the tabs", () => {
     b.send({ type: "revalidate_done", runId: routedB[0]!.runId });
     await settle();
     expect(settled).toBe(true);
+    await ran;
   });
 
   it("rejects the run with the cause the tab reported", async () => {

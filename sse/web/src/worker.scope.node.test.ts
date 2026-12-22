@@ -333,10 +333,15 @@ describe("worker host scope", () => {
     await settle();
     const run = h.runs.at(-1)!;
     expect(run.ctx.full).toBe(false);
-    void run.tabs.run(run.ctx);
+    const routed = a.ofType("revalidate_run").length;
+    const ran = run.tabs.run(run.ctx);
     await settle();
     expect(b.ofType("revalidate_run")).toHaveLength(0);
     expect(b.ofType("scope_set")).toHaveLength(0);
+    for (const m of a.ofType("revalidate_run").slice(routed)) {
+      a.send({ type: "revalidate_done", runId: m.runId });
+    }
+    await ran;
   });
 
   it("a scope call after a logout stopped the stream fails stopped at once", async () => {
@@ -461,12 +466,13 @@ describe("worker host scope", () => {
     await settle();
     expect(h.ofKind("port_repaired")).toHaveLength(1);
     const before = b.ofType("revalidate_run").length;
-    tab(h, "c").attach({ scope: ["run:a"] });
+    const c = tab(h, "c");
+    c.attach({ scope: ["run:a"] });
     await settle();
     await hello(h, { resumed: true });
-    for (const r of h.runs) {
-      void r.tabs.run(r.ctx);
-    }
+    const tabs = [a, b, c];
+    const routed = tabs.map((t) => t.ofType("revalidate_run").length);
+    const ran = h.runs.map((r) => r.tabs.run(r.ctx));
     await settle();
     expect(
       b
@@ -474,6 +480,12 @@ describe("worker host scope", () => {
         .slice(before)
         .map((m) => m.ctx.full),
     ).toContain(true);
+    tabs.forEach((t, i) => {
+      for (const m of t.ofType("revalidate_run").slice(routed[i])) {
+        t.send({ type: "revalidate_done", runId: m.runId });
+      }
+    });
+    await Promise.all(ran);
   });
 
   it("a call settles at the next hello's offset, never at a cursor from before a stop", async () => {

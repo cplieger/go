@@ -224,8 +224,8 @@ function connectOpen(now: number, keepaliveMs = 15_000): { state: ClientState; n
 }
 
 describe("reducer properties", () => {
-  it("every visible received while hidden yields exactly one revalidate", () => {
-    fc.assert(
+  it("every visible received while hidden yields exactly one revalidate", async () => {
+    await fc.assert(
       fc.property(arbSequence, (specs) => {
         for (const step of run(specs)) {
           if (step.event.type === "visible" && isHidden(step.before)) {
@@ -236,8 +236,8 @@ describe("reducer properties", () => {
     );
   });
 
-  it("no state arms two watchdogs", () => {
-    fc.assert(
+  it("no state arms two watchdogs", async () => {
+    await fc.assert(
       fc.property(arbSequence, (specs) => {
         for (const step of run(specs)) {
           const arms = count(step.effects, (e) => e.kind === "arm" && e.timer === "watchdog");
@@ -252,8 +252,8 @@ describe("reducer properties", () => {
   it(
     "stop aborts, disarms everything, and stopped absorbs all but start",
     { timeout: 10_000 },
-    () => {
-      fc.assert(
+    async () => {
+      await fc.assert(
         fc.property(arbSequence, (specs) => {
           for (const step of run(specs)) {
             if (step.after.kind === "stopped") {
@@ -280,8 +280,8 @@ describe("reducer properties", () => {
     },
   );
 
-  it("a stale-generation transport event changes nothing", () => {
-    fc.assert(
+  it("a stale-generation transport event changes nothing", async () => {
+    await fc.assert(
       fc.property(arbSequence, fc.constantFrom(-1, 1, 7), (specs, delta) => {
         for (const step of run(specs)) {
           const state = step.after;
@@ -298,8 +298,8 @@ describe("reducer properties", () => {
     );
   });
 
-  it("a transport event in a connection-less state changes nothing", () => {
-    fc.assert(
+  it("a transport event in a connection-less state changes nothing", async () => {
+    await fc.assert(
       fc.property(arbSequence, fc.constantFrom(-1, 0, 1), (specs, delta) => {
         for (const step of run(specs)) {
           const state = step.after;
@@ -320,8 +320,8 @@ describe("reducer properties", () => {
     expect(run(OPEN).at(-1)?.after.kind).toBe("open");
   });
 
-  it("connected and connect_failed in open change nothing", () => {
-    fc.assert(
+  it("connected and connect_failed in open change nothing", async () => {
+    await fc.assert(
       fc.property(arbSequence, (specs) => {
         for (const step of run(specs)) {
           const state = step.after;
@@ -348,8 +348,8 @@ describe("reducer properties", () => {
     );
   });
 
-  it("abort carries the pre-transition generation and connect the post-transition one", () => {
-    fc.assert(
+  it("abort carries the pre-transition generation and connect the post-transition one", async () => {
+    await fc.assert(
       fc.property(arbSequence, (specs) => {
         for (const step of run(specs)) {
           for (const effect of step.effects) {
@@ -366,8 +366,8 @@ describe("reducer properties", () => {
     );
   });
 
-  it("generation never decreases across stop then start", () => {
-    fc.assert(
+  it("generation never decreases across stop then start", async () => {
+    await fc.assert(
       fc.property(arbSequence, (specs) => {
         const steps = run(specs);
         for (const step of steps) {
@@ -386,8 +386,8 @@ describe("reducer properties", () => {
     );
   });
 
-  it("attempt is non-decreasing between stable_elapsed events", () => {
-    fc.assert(
+  it("attempt is non-decreasing between stable_elapsed events", async () => {
+    await fc.assert(
       fc.property(arbSequence, (specs) => {
         for (const step of run(specs)) {
           if (step.before.kind === "stopped" || step.after.kind === "stopped") {
@@ -402,8 +402,8 @@ describe("reducer properties", () => {
     );
   });
 
-  it("N short opens yield N arm backoff with ms >= retryMs", () => {
-    fc.assert(
+  it("N short opens yield N arm backoff with ms >= retryMs", async () => {
+    await fc.assert(
       fc.property(
         fc.integer({ min: 1, max: 8 }),
         fc.array(fc.double({ min: 0, max: 1, noNaN: true, maxExcluded: true }), {
@@ -459,8 +459,8 @@ describe("reducer properties", () => {
     );
   });
 
-  it("reset:shutdown after stableMs backs off, never connects at once", () => {
-    fc.assert(
+  it("reset:shutdown after stableMs backs off, never connects at once", async () => {
+    await fc.assert(
       fc.property(
         fc.double({ min: 0, max: 1, noNaN: true, maxExcluded: true }),
         fc.constantFrom(0, 1500, 3000),
@@ -488,8 +488,8 @@ describe("reducer properties", () => {
     );
   });
 
-  it("keepalive 9 s puts watchdog_fired in the short-open branch and stays total", () => {
-    fc.assert(
+  it("keepalive 9 s puts watchdog_fired in the short-open branch and stays total", async () => {
+    await fc.assert(
       fc.property(
         fc.double({ min: 0, max: 1, noNaN: true, maxExcluded: true }),
         fc.constantFrom(0, 1500, 3000),
@@ -516,8 +516,8 @@ describe("reducer properties", () => {
     );
   });
 
-  it("visible in open always disarms hidden", () => {
-    fc.assert(
+  it("visible in open always disarms hidden", async () => {
+    await fc.assert(
       fc.property(fc.nat(100_000), fc.nat(100_000), fc.constantFrom(9000, 15_000), (hid, dt, k) => {
         const opened = connectOpen(T0, k);
         const hidden = reduce(opened.state, { type: "hidden", now: opened.now + hid }, cfg).state;
@@ -533,8 +533,8 @@ describe("reducer properties", () => {
     );
   });
 
-  it("online in backoff connects", () => {
-    fc.assert(
+  it("online in backoff connects", async () => {
+    await fc.assert(
       fc.property(arbSequence, (specs) => {
         for (const step of run(specs)) {
           const state = step.after;
@@ -550,8 +550,8 @@ describe("reducer properties", () => {
     );
   });
 
-  it("hidden_closed + visible while offline yields offline{visible} with revalidate and no connect", () => {
-    fc.assert(
+  it("hidden_closed + visible while offline yields offline{visible} with revalidate and no connect", async () => {
+    await fc.assert(
       fc.property(fc.nat(10), fc.nat(1000), (attempt, generation) => {
         const state: ClientState = { kind: "hidden_closed", generation, attempt, online: false };
         const out = reduce(state, { type: "visible", now: T0, rand: 0.5, retryMs: 1500 }, cfg);
@@ -561,8 +561,8 @@ describe("reducer properties", () => {
     );
   });
 
-  it("hidden_closed + online records online with no effect", () => {
-    fc.assert(
+  it("hidden_closed + online records online with no effect", async () => {
+    await fc.assert(
       fc.property(fc.nat(10), fc.nat(1000), fc.boolean(), (attempt, generation, online) => {
         const state: ClientState = { kind: "hidden_closed", generation, attempt, online };
         const out = reduce(state, { type: "online", now: T0 }, cfg);
@@ -572,8 +572,8 @@ describe("reducer properties", () => {
     );
   });
 
-  it("hiddenAt and visible agree in every reachable open", () => {
-    fc.assert(
+  it("hiddenAt and visible agree in every reachable open", async () => {
+    await fc.assert(
       fc.property(arbSequence, (specs) => {
         for (const step of run(specs)) {
           if (step.after.kind === "open") {
@@ -584,8 +584,8 @@ describe("reducer properties", () => {
     );
   });
 
-  it("offline.visible is defined on every path into offline", () => {
-    fc.assert(
+  it("offline.visible is defined on every path into offline", async () => {
+    await fc.assert(
       fc.property(arbSequence, (specs) => {
         for (const step of run(specs)) {
           if (step.after.kind === "offline") {
