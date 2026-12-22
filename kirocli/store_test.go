@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/cplieger/go/kirocli"
@@ -116,4 +117,64 @@ func TestSessionDirs(t *testing.T) {
 			t.Errorf("error %q holds the path", err)
 		}
 	})
+}
+
+// The store and bucket fit Linux's 4096-byte PATH_MAX and the session path does not, so Lstat fails as root too.
+func TestSessionDirs_reportsLstatFailure(t *testing.T) {
+	const storeLen = 3860
+	store := t.TempDir()
+	for n := storeLen - len(store) - 1; n > 0; n = storeLen - len(store) - 1 {
+		store = filepath.Join(store, strings.Repeat("d", min(n, 200)))
+	}
+	mkdir(t, store, strings.Repeat("b", 200))
+	if err := requireDoubt(t, store, mustID(t, liveID)); !errors.Is(err, syscall.ENAMETOOLONG) {
+		t.Errorf("SessionDirs(long path) = %v, want ENAMETOOLONG", err)
+	}
+}
+
+func TestSessionDirs_reportsLinkedBucket(t *testing.T) {
+	store := t.TempDir()
+	elsewhere := mkdir(t, t.TempDir(), "bucket")
+	if err := os.Symlink(elsewhere, filepath.Join(store, "linked")); err != nil {
+		t.Fatal(err)
+	}
+	requireDoubt(t, store, mustID(t, liveID))
+}
+
+func TestSessionDirs_reportsLinkedSessionDir(t *testing.T) {
+	store := t.TempDir()
+	target := mkdir(t, t.TempDir(), liveID)
+	if err := os.Symlink(target, filepath.Join(mkdir(t, store, "bucket"), liveID)); err != nil {
+		t.Fatal(err)
+	}
+	if err := requireDoubt(t, store, mustID(t, liveID)); !strings.Contains(err.Error(), "link") {
+		t.Errorf("SessionDirs(linked session) = %v, want a link error", err)
+	}
+}
+
+func TestSessionDirs_reportsLinkLoop(t *testing.T) {
+	store := t.TempDir()
+	loop := filepath.Join(mkdir(t, store, "bucket"), liveID)
+	if err := os.Symlink(loop, loop); err != nil {
+		t.Fatal(err)
+	}
+	if err := requireDoubt(t, store, mustID(t, liveID)); !strings.Contains(err.Error(), "link") {
+		t.Errorf("SessionDirs(link loop) = %v, want a link error", err)
+	}
+}
+
+func TestSessionDirs_reportsUnreadableBucket(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a mode 000 directory")
+	}
+	store := t.TempDir()
+	bucket := mkdir(t, store, "bucket")
+	mkdir(t, bucket, liveID)
+	if err := os.Chmod(bucket, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(bucket, 0o755) })
+	if err := requireDoubt(t, store, mustID(t, liveID)); !errors.Is(err, fs.ErrPermission) {
+		t.Errorf("SessionDirs(unreadable) = %v, want fs.ErrPermission", err)
+	}
 }

@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"syscall"
 	"time"
 )
 
@@ -405,3 +406,12 @@ func nameHangUp(err error) error {
 	}
 	return err
 }
+
+// A peer RST gives ECONNRESET on the first write and EPIPE on every later one
+// (Go ignores SIGPIPE), so which errno surfaces is a timing accident and both
+// count as a reset. ETIMEDOUT needs no entry: its Errno.Timeout reports true.
+var (
+	refusedErrnos = []error{syscall.ECONNREFUSED}
+	resetErrnos   = []error{syscall.ECONNRESET, syscall.EPIPE}
+	timeoutErrnos []error
+)
