@@ -17,6 +17,7 @@ import (
 	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/httpwire/internal/field"
 )
 
 // versionOf is the Wire-Version api's own answers carry.
@@ -320,17 +321,6 @@ func TestAListenerResponderLogsToTheClaimingAPIsLogger(t *testing.T) {
 	}
 }
 
-// spelledValues is every value h holds for name, under any ASCII spelling of
-// its key.
-func spelledValues(h http.Header, name string) (vs []string) {
-	for k, v := range h {
-		if strings.EqualFold(k, name) {
-			vs = append(vs, v...)
-		}
-	}
-	return vs
-}
-
 type admitHook struct {
 	auditingGuard
 	hook func(*http.Request)
@@ -414,20 +404,63 @@ func TestAListenerRefusalInsideARowIsTheListenersOwn(t *testing.T) {
 			if tc.code == httpwire.CodeBodyTooLarge && tc.proto == 1 {
 				connection = []string{"close"}
 			}
-			if env.RequestID != "inner-1" || spelledValues(sent, "Httpwire-Refusal") != nil || !slices.Equal(spelledValues(sent, "Connection"), connection) {
+			if env.RequestID != "inner-1" || field.Values(sent, "Httpwire-Refusal") != nil || !slices.Equal(field.Values(sent, "Connection"), connection) {
 				t.Errorf("request_id %q, header %q: want inner-1, no refusal name, Connection %q", env.RequestID, sent, connection)
 			}
 			if spec, _ := checkCat.Lookup(tc.code); env.Remediation != spec.Remediation {
 				t.Errorf("remediation %q, want the answering catalog's %q", env.Remediation, spec.Remediation)
 			}
-			if k, v, ok := strings.Cut(tc.field, ": "); ok && !slices.Equal(spelledValues(sent, k), []string{v}) {
-				t.Errorf("%s %q, want only %q as the writer in front set it", k, spelledValues(sent, k), v)
+			if k, v, ok := strings.Cut(tc.field, ": "); ok && !slices.Equal(field.Values(sent, k), []string{v}) {
+				t.Errorf("%s %q, want only %q as the writer in front set it", k, field.Values(sent, k), v)
 			}
 			if wait := env.RetryAfterMS; tc.code == httpwire.CodeRateLimited && wait != 7000 {
 				t.Errorf("retry_after_ms %d, want 7000", wait)
 			}
 			if got := oneAccessLine(t, &innerLog)["code"]; got != string(tc.code) {
 				t.Errorf("the listener's access line names code %v, want %s", got, tc.code)
+			}
+		})
+	}
+}
+
+// A listener refusal a row's handler writes to a writer of the listener's
+// own, with no httpserver.Logging of its own, names its code on the
+// dispatching request's access line. Its id is its context's (outer-1, or
+// the dispatch's WithRequestID), never the nested X-Request-Id (inner-1).
+func TestAListenerRefusalInsideARowWithoutInnerLogging(t *testing.T) {
+	for name, tc := range map[string]struct {
+		ownID, want string // the id the dispatch sets in its context, if any; the id the answer carries
+	}{
+		"the dispatching request's id": {want: "outer-1"},
+		"an id the dispatch sets":      {ownID: "inner-2", want: "inner-2"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var cat *httpwire.Catalog
+			var nested *httptest.ResponseRecorder
+			c, calls, _ := auditCase(t, session, func(ctx context.Context) error {
+				if tc.ownID != "" {
+					ctx = httpserver.WithRequestID(ctx, tc.ownID)
+				}
+				r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/elsewhere", nil)
+				r.Header.Set(httpserver.HeaderRequestID, "inner-1")
+				nested = httptest.NewRecorder()
+				httpwire.ListenerResponder(cat)(nested, r, http.StatusTeapot, httpwire.CodeRateLimited, "refused")
+				return nil
+			})
+			cat = c.tb.Catalog
+			status, line := accessLine(t, c.mustBuild(t), request(http.MethodPost, "/api/archive/export", "", "Cookie", "sid=s1", httpserver.HeaderRequestID, "outer-1"))
+			if status != http.StatusOK || len(*calls) != 0 {
+				t.Errorf("the row answered %d, its guard recorded %+v: want 200, nothing", status, *calls)
+			}
+			if line["status"] != float64(http.StatusOK) || line["code"] != string(httpwire.CodeRateLimited) {
+				t.Errorf("the dispatching request's access line %v: want its own status 200 and the nested code %s", line, httpwire.CodeRateLimited)
+			}
+			if nested == nil {
+				t.Fatal("the listener wrote nothing")
+			}
+			checkListenerAnswer(t, cat, nested, httpwire.CodeRateLimited, "")
+			if env, sent := envelopeOf(t, nested), nested.Result().Header; env.RequestID != tc.want || !slices.Equal(field.Values(sent, httpserver.HeaderRequestID), []string{tc.want}) {
+				t.Errorf("request_id %q, X-Request-Id %q: want %s in both", env.RequestID, field.Values(sent, httpserver.HeaderRequestID), tc.want)
 			}
 		})
 	}

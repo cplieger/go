@@ -149,8 +149,6 @@ func openCursor(s *sealed.Sealer, p sealed.Purpose, value string) (direction, []
 	return direction(b[0]), b[1:], nil
 }
 
-// scope is what the binder knows of a request's principal, carried in its
-// context for PrincipalOf, Seal, Open and RequirePerson.
 type scope struct {
 	api    *API
 	ep     *Endpoint
@@ -166,11 +164,11 @@ func scopeOf(ctx context.Context) *scope {
 }
 
 // Seal seals payload, at most 1,024 bytes, under httpwire's key derived
-// from WithSealer's sealer until ttl from now, under a purpose naming purpose and the principal's
-// credential. Open rebuilds the purpose from its own caller's credential,
-// so another credential's Open fails sealed's purpose check. It refuses a
-// Public row, where a handle would come back from anyone, and wraps
-// sealed's refusals (sealed.ErrShortTTL, sealed.ErrNoKey).
+// from WithSealer's sealer until ttl from now, under a purpose naming purpose
+// and the principal's credential. Open rebuilds the purpose from its own
+// caller's credential, so another credential's Open fails sealed's purpose
+// check. It refuses a Public row, where a handle would come back from anyone,
+// and wraps sealed's refusals (sealed.ErrShortTTL, sealed.ErrNoKey).
 func Seal(ctx context.Context, purpose string, payload []byte, ttl time.Duration) (string, error) {
 	s := scopeOf(ctx)
 	switch {
@@ -212,9 +210,11 @@ func Open(ctx context.Context, purpose, value string) ([]byte, error) {
 // WithSealer sets s, such as a sealed.KeyFile's Sealer, whose
 // Derive("httpwire/v1") seals list cursors and Seal's handles, so they
 // outlive a restart that loads the same key; s's WithLongestTTL needs no
-// entry for them. Without it, New derives from sealed.NewEphemeral. A
-// Sealer holding no key, such as a nil KeyFile's or one not yet created, is
-// taken too: docs/concepts/paging.md says what a List row then answers.
+// entry for them. Without it, New derives from sealed.NewEphemeral. The
+// derived sealer holds no previous key, so a cursor or handle sealed before
+// a key rotation no longer opens. A Sealer holding no key, such as a nil
+// KeyFile's or one not yet created, is taken too: docs/concepts/paging.md
+// says what a List row then answers.
 func WithSealer(s *sealed.Sealer) Option {
 	return func(o *options) { o.sealer, o.sealerSet = s, true }
 }
@@ -277,11 +277,11 @@ func (l *listCursor) seal(dir direction, pos []byte) (string, error) {
 // OpenCursor opens the cursor the request sent under bind (nil and empty are
 // one bind) and answers its position, a slice of its own (empty for a
 // zero-byte one), and direction: nil and false on the first page. A List
-// handler calls it once, before it answers, and returns the *Error it issues
-// as is: cursor_invalid for a cursor sealed under another bind or that does
-// not open, sealing_key_unavailable once the Sealer lost its key. A second
-// call, one on a row that is no List row and one after the handler returned
-// answer an error. See runJSON for the check before a List success.
+// handler calls it once, before it answers, in the page's read (docs/binder.md
+// "List handlers"), and returns the *Error it issues for a sent cursor as is:
+// cursor_invalid when it does not open under bind, sealing_key_unavailable
+// once the Sealer lost its key. A second call, one on a non-List row and one
+// after the handler returned answer an error.
 func (c Call[P, Q, B, H]) OpenCursor(bind []byte) (pos []byte, backward bool, err error) {
 	return c.list.open(bind)
 }
@@ -378,8 +378,6 @@ var (
 	}()
 )
 
-// pageIndex answers the index of the Page whose members struct t's query
-// carries as its own, through the embeddings textFields walks.
 func pageIndex(t reflect.Type) ([]int, bool) {
 	if t == nil || t.Kind() != reflect.Struct {
 		return nil, false
@@ -424,8 +422,6 @@ func listIndex(t reflect.Type) ([]int, bool) {
 	return nil, false
 }
 
-// membersFrom reports whether each JSON member of list, a struct at index
-// at, is among members with its path through at.
 func membersFrom(members map[string]jsonshape.Member, at []int, list reflect.Type) bool {
 	for name, m := range jsonshape.Members(list) {
 		if got, ok := members[name]; !ok || !slices.Equal(got.Path, append(slices.Clip(at), m.Path...)) {
@@ -441,7 +437,6 @@ type listFacts struct {
 	next, prev    bool
 }
 
-// problem names the first page rule f breaks, or "".
 func (f listFacts) problem() string {
 	switch {
 	case f.total < 0 || f.total > maxTotal:

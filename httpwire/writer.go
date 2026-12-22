@@ -60,8 +60,7 @@ type wireWriter struct {
 	// refusal is the RefusalAuditor's record of the refusal the answer is,
 	// handed when the answer is sent.
 	refusal *owedRefusal
-	// code is the code of the refusal the answer is, "" for none, named on
-	// the access line when the answer is sent.
+	// code is the answer's refusal code, "" for none, for the access line.
 	code errcode.Code
 	// in is the request as it reached the API; its context holds the
 	// access line.
@@ -366,7 +365,6 @@ func (w *wireWriter) stamp(h http.Header) {
 	}
 }
 
-// stream reports whether a Stream row's producer writes the answer.
 func (w *wireWriter) stream() bool { return w.own && w.ep.Kind == Stream }
 
 // FlushError and Flush send what is written past what the answer holds;
@@ -445,8 +443,6 @@ func (w *wireWriter) end() {
 	dropTrailers(w.w.Header())
 }
 
-// feed reports whether the answer carries the row's Feed-Position: a
-// Changes row's success.
 func (w *wireWriter) feed() bool { return w.position != "" && w.status/100 == 2 }
 
 // replace answers e in place of the row's answer, from the header the row

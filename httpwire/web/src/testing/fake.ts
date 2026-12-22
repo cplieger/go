@@ -146,7 +146,6 @@ export interface FakeServer {
   account: string;
 }
 
-// The stream row changefeed's Endpoints names.
 const STREAM_ROW = "events.stream";
 const FEED_VERSION = 1;
 const MAX_REV = 999_999_999_999_999;
@@ -534,7 +533,6 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
     const h = headers(requestId, hint, { "Content-Type": "application/json", ...extra });
     return new Response(JSON.stringify(env), { status, headers: h });
   };
-  // The methods some row answers on the path, a HEAD to a credential-setting GET excluded.
   const allowed = (pathname: string): string =>
     ALLOW_METHODS.filter((m) =>
       routes.some(

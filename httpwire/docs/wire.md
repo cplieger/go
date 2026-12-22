@@ -8,7 +8,7 @@ Each header's rules are in the concept that owns it: [`Wire-Version`](concepts/w
 
 ## The error envelope
 
-[The error envelope](concepts/envelope.md) lists its members, their bounds and the codes every row may answer.
+[The error envelope](concepts/envelope.md) lists its members and their bounds.
 
 ## Request bodies
 
@@ -24,7 +24,7 @@ Each header's rules are in the concept that owns it: [`Wire-Version`](concepts/w
 
 ## The document
 
-wiregen writes the OpenAPI 3.1 document from the table and its Go types, and `New` serves its bytes and hashes them into the wire version without reading them. Its schema keywords are:
+wiregen writes the OpenAPI 3.1 document from the table and its Go types. The server serves its bytes as committed, and their hash gives [the wire version](concepts/wire-version.md). Its schema keywords are:
 
 - `type`, `properties`, `required`, `additionalProperties`, `propertyNames`, `items`, `enum`, `const`
 - `minimum`, `maximum`, `maxLength`, `x-min-bytes`, `x-max-bytes`, `pattern`, `minItems`, `maxItems`

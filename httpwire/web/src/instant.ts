@@ -32,8 +32,9 @@ const REFUSED = "parseInstant: not an RFC 3339 date-time";
  * Reads a wire instant, RFC 3339 `date-time` as a Go server writes it (uppercase `T`, 0 to 9
  * fraction digits, `Z` or a `±hh:mm` offset), as Unix milliseconds. Digits past the third are
  * truncated toward the earlier millisecond, so two instants within one millisecond compare equal.
- * Any other text throws a `SyntaxError` that names none of it, since it comes from a server. Compare instants through this, never as text;
- * a `<time datetime>` takes `new Date(parseInstant(text)).toISOString()`.
+ * Any other text throws a `SyntaxError` that names none of it, since it comes from a server.
+ * Compare instants through this, never as text; a `<time datetime>` takes
+ * `new Date(parseInstant(text)).toISOString()`.
  */
 export function parseInstant(text: string): number {
   const m = DATE_TIME.exec(text);

@@ -85,8 +85,7 @@ func New(t *Table, bs []Binding, opts ...Option) (*API, error) {
 // Table answers a copy of the checked table, each row's Errors filled.
 func (a *API) Table() *Table { return cloneTable(a.table) }
 
-// route marks a handler the API registered, so ServeHTTP can tell a row
-// from the mux's own not-found, redirect and 405 answers.
+// route marks a row's handler, so ServeHTTP tells it from the mux's answers.
 type route struct {
 	http.Handler
 	ep  *Endpoint
@@ -225,8 +224,7 @@ func (t *Table) CredentialNames() httpserver.CredentialNames {
 }
 
 // gateChecksWrites reports whether t needs the gate to check its writes for
-// cross-origin, and so whether the binder refuses a write no covering gate
-// checked.
+// cross-origin.
 func gateChecksWrites(t *Table) bool {
 	n := t.CredentialNames()
 	return len(n.Cookies) > 0 || n.EveryWrite
@@ -390,7 +388,6 @@ func handBody(aw *wireWriter, w http.ResponseWriter, r *http.Request, d *decoded
 	}
 }
 
-// run runs b's handler on ep's decoded parts.
 func (a *API) run(aw *wireWriter, r *http.Request, b *Binding, d *decoded) {
 	if b.kind == bindJSON {
 		a.runJSON(aw, r, b, d)
@@ -434,8 +431,6 @@ func (a *API) failRow(aw *wireWriter, msg string, args ...any) {
 	}
 }
 
-// runOwn runs a Raw, Redirect or Stream producer, whose upload cap answers
-// before what it returned (answerOverCap).
 func (a *API) runOwn(aw *wireWriter, r *http.Request, b *Binding) {
 	aw.produce(r)
 	if aw.ep.SetsCredential {
@@ -714,11 +709,9 @@ func (a *API) expected(ep *Endpoint, next http.Handler) http.Handler {
 }
 
 // accountExpected reports whether the request's Account-Expect passes for
-// its admitted session or key, answering account_mismatch when it does
-// not: a malformed or repeated field, one naming another account, any
-// present field for a key, and none on a write by a session or to a
-// SetsCredential row. So a screen built for one account never acts as
-// another. A Public row reads no account, so it checks nothing there.
+// its admitted principal by docs/concepts/accounts.md, answering
+// account_mismatch when it does not, so a screen built for one account
+// never acts as another.
 func (a *API) accountExpected(w http.ResponseWriter, r *http.Request, ep *Endpoint) bool {
 	if ep.Access.Class == Public {
 		return true
@@ -770,7 +763,6 @@ func errType(v any) string {
 	return fmt.Sprintf("%T", v)
 }
 
-// logArgs answers kv followed by attrs, as one slog call's arguments.
 func logArgs(attrs []slog.Attr, kv ...any) []any {
 	for _, a := range attrs {
 		kv = append(kv, a)

@@ -71,8 +71,9 @@ func WithKeyRate(l KeyLimiter) Option {
 // that reaches it, after admission, Account-Expect and the key rate and
 // before the wire version check, with a bodiless copy of the request. Its
 // refusal must leave the app's state and the caller's retry eligibility
-// unchanged: hold and holdMayAnswer in api.go say which codes it may use and
-// when a non-nil release runs. New requires it for a Held row.
+// unchanged. docs/binder.md "The order on every row" step 5 says which
+// codes it may use and when a non-nil release runs. New requires it for a
+// Held row.
 func WithHold(fn func(r *http.Request) (release func(), refusal *Error)) Option {
 	return func(o *options) { o.hold = fn }
 }

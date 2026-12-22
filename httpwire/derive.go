@@ -310,8 +310,7 @@ type tableChecker struct {
 	kinds  map[string]bool
 	// offered are the table's scheme names.
 	offered map[string]bool
-	// eventAdapters names the adapter each folded event came from
-	// (foldEvents).
+	// eventAdapters names each folded event's adapter.
 	eventAdapters map[eventAt]string
 	errs          []error
 }
@@ -413,7 +412,6 @@ func (c *tableChecker) feedRow(refs []*Endpoint) {
 	}
 }
 
-// rows answers a pointer to each of the table's rows.
 func (c *tableChecker) rows() []*Endpoint {
 	refs := make([]*Endpoint, len(c.t.Endpoints))
 	for i := range c.t.Endpoints {
@@ -501,7 +499,6 @@ var reservedVerbs = map[string]struct {
 // codeJobRunning is the app's code a start row answers while its job runs.
 const codeJobRunning errcode.Code = "job_running"
 
-// verbCreate is the verb whose row answers 201 with a Location.
 const verbCreate = "create"
 
 // answersArray reports whether an answer of type t can be a JSON array:
@@ -526,7 +523,6 @@ func answersArray(t reflect.Type) bool {
 	}
 }
 
-// verbOf is a row name's last segment.
 func verbOf(name string) string { return name[strings.LastIndexByte(name, '.')+1:] }
 
 // verb holds a reserved verb to its shape and any other verb, a custom
@@ -915,7 +911,6 @@ func (c *tableChecker) requestTypes(ep *Endpoint, at string) {
 	}
 }
 
-// mediaOf is a media type's type/subtype, lower case, without parameters.
 func mediaOf(t string) string {
 	base, _, _ := strings.Cut(t, ";")
 	return strings.ToLower(strings.TrimSpace(base))
@@ -1215,7 +1210,6 @@ func (c *tableChecker) rowOwners(ep *Endpoint, at string) {
 	}
 }
 
-// checkOwner checks o once however many rows and the table list it.
 func (c *tableChecker) checkOwner(o *Owner, at string) {
 	switch {
 	case o == nil:
@@ -1352,7 +1346,6 @@ func (c *tableChecker) reasonsFor(at, field string, reasons map[string]string, k
 	}
 }
 
-// errorTypeName is t's name, through one pointer.
 func errorTypeName(t reflect.Type) string {
 	if t.Kind() == reflect.Pointer {
 		t = t.Elem()
@@ -1518,7 +1511,6 @@ func register(mux *http.ServeMux, t *Table, ep *Endpoint) (ok bool) {
 	return true
 }
 
-// pattern is ep's ServeMux pattern: its method and its full path.
 func pattern(t *Table, ep *Endpoint) string { return ep.Method + " " + t.Path(ep) }
 
 func isRowMethod(m string) bool {

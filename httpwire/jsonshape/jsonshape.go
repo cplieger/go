@@ -103,7 +103,6 @@ const (
 	MethodUnmarshalText     Method = "UnmarshalText"
 )
 
-// jsonMethodCodec is a method and the codec it gives its side.
 type jsonMethodCodec struct {
 	m Method
 	c Codec
@@ -253,7 +252,6 @@ func refusedKeyKind(kind reflect.Kind, holdsInterface bool) string {
 	case reflect.Bool:
 		return keyBool
 	default:
-		// Every other kind is planned by its methods.
 	}
 	if holdsInterface {
 		return keyHoldsInterface
@@ -339,17 +337,12 @@ func Select[S comparable](root S, fields func(S) []Field[S]) (members []Member, 
 	return dominantMembers(s.found)
 }
 
-// jsonStruct is a struct Select reads: its handle, its path from the
-// root, and whether an embedded pointer is on that path.
 type jsonStruct[S comparable] struct {
 	t    S
 	path []int
 	via  bool
 }
 
-// selection is Select's state: the candidates found so far, and the
-// structs to read at the next depth, each once, with how often that depth
-// reaches it.
 type selection[S comparable] struct {
 	count map[S]int
 	found []Member
@@ -398,7 +391,6 @@ func (f Field[S]) flattens(opts string) bool {
 	return f.Struct != none && (f.Embedded || hasOption(opts, "embed"))
 }
 
-// memberOf is field f as a member under the json tag name and options.
 func memberOf[S comparable](f Field[S], name, opts string) Member {
 	kind := f.Kind
 	if kind == reflect.Pointer {
@@ -464,7 +456,6 @@ func Fields(t reflect.Type) []Field[reflect.Type] {
 	return out
 }
 
-// jsonMethodTypes is each Method's interface.
 var jsonMethodTypes = map[Method]reflect.Type{
 	MethodMarshalJSONTo:     reflect.TypeFor[jsonv2.MarshalerTo](),
 	MethodMarshalJSON:       reflect.TypeFor[json.Marshaler](),
@@ -475,7 +466,6 @@ var jsonMethodTypes = map[Method]reflect.Type{
 	MethodUnmarshalText:     reflect.TypeFor[encoding.TextUnmarshaler](),
 }
 
-// classified holds CodecsOf's answer for each type it has classified.
 var classified sync.Map
 
 // CodecsOf is how encoding/json writes and reads t: Classify's answer from
@@ -512,7 +502,6 @@ func holdsInterface(t reflect.Type) bool {
 			}
 		}
 	default:
-		// Any other kind compares as itself.
 	}
 	return false
 }

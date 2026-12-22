@@ -82,7 +82,6 @@ const CODE = /^[a-z0-9_]+$/;
 const utf8 = new TextEncoder();
 
 type Members = Readonly<Record<string, unknown>>;
-// The members whose number token parseJSON found inexact, by the object holding them.
 type Rounded = WeakMap<object, Set<string>>;
 
 function isObject(v: unknown): v is Members {

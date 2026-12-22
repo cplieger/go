@@ -106,14 +106,14 @@ type IdempotencyCall struct {
 	// Expires is the record's: Now plus the run's budget plus the row's
 	// Window.
 	Expires time.Time
-	// Now is the wall time at admission, a whole millisecond.
+	// Now is the wall time of the key's lookup, a whole millisecond.
 	Now         time.Time
 	Key         IdempotencyKey
 	Fingerprint [32]byte
 }
 
 // Idempotency answers, inside a Keyed row's handler, its key, fingerprint,
-// Expires and admission time; ok is false anywhere else.
+// Expires and lookup time; ok is false anywhere else.
 func Idempotency(ctx context.Context) (c IdempotencyCall, ok bool) {
 	kr, ok := runOf(ctx)
 	if !ok {

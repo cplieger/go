@@ -2,13 +2,21 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## The concept pages match the server's account, envelope and cursor rules
+
+### Wire
+
+1. The accounts, error envelope, idempotency keys, pages, request bodies, streams, transport and wire version pages a document carries changed. No status, code, header or body a row answers changed, but for the served document, its reference and `Wire-Version`, which move once the app regenerates them.
+2. Regenerate the document, the reference and the clients with the new httpwire, and commit and deploy them together. Rebuild any client that embeds the old wire version, generated or written by hand.
+3. Until an open client reloads, a write it sends under the old version answers `wire_mismatch` once it reaches the version check.
+
 ## A listener refusal written to a writer of its own inside an API's row is the listener's answer
 
 ### Source
 
 1. `ListenerResponder` and `Responder` can write from inside an API's row, its guard's `Admit` or its hold. A refusal they wrote there for a request carrying the row's context, to a writer the row does not judge ([Answers and errors](binder.md#answers-and-errors)), such as a recorder, was still judged by the row.
 2. The row's checks could turn a `429`, `403`, `400`, `413` or `401` into `internal_error`, and a code written before the row's decode, such as a `404`, into `internal_not_run`. Once the row's decode had begun, the answer took the row's request id. It carried a refusal name, and the responder added no code to an access line; a wrapper that forwarded the name to the row's writer could have the row log it.
-3. Such a refusal is now the listener's own answer, as on a listener with no API. It carries its code at the catalog's status with its wait, and the nested request's id. A `413` to an HTTP/1.x request carries `Connection: close`. It carries no refusal name.
+3. Such a refusal is now the listener's own answer, as on a listener with no API. It carries its code at the catalog's status with its wait, and the request id the nested request's context holds: the one its own `httpserver.Logging` or `httpserver.WithRequestID` set, else the dispatching request's. A `413` to an HTTP/1.x request carries `Connection: close`. It carries no refusal name.
 4. Its code goes on the access line the nested request's context carries, if any: the line of its own `httpserver.Logging`, else that of the request it was dispatched from.
 5. A refusal written to the row's writer, or to a writer that reaches it within 64 `Unwrap` calls, is judged by the row as before.
 

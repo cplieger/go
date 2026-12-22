@@ -72,8 +72,6 @@ func encodeAnswer(body any) (*bytes.Buffer, error) {
 	return &buf, err
 }
 
-// headerProblem says which of rep's Location and ETag breaks Status's
-// rule, or "".
 func (rep reply) headerProblem() string {
 	switch {
 	case rep.location != "" && !isOriginPath(rep.location):
@@ -99,8 +97,6 @@ func isOriginPath(loc string) bool {
 	return strings.HasPrefix(loc, "/") && !strings.HasPrefix(loc, "//") && !strings.HasPrefix(loc, `/\`)
 }
 
-// declaredStatus reports whether ep declares code and whether that status
-// carries a body.
 func declaredStatus(ep *Endpoint, code int) (declared, body bool) {
 	if code == ep.Status {
 		return true, ep.Response != nil

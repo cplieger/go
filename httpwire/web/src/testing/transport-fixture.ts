@@ -201,7 +201,6 @@ function withHeaders(
   return new Response(res.body, { status: res.status, headers: h });
 }
 
-// What the contract has every request go with.
 const INIT = {
   mode: "same-origin",
   cache: "no-store",

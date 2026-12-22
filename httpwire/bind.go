@@ -29,8 +29,7 @@ type Call[P, Q, B, H any] struct {
 }
 
 // Handler is a JSON row's handler. Its error is answered through the row's
-// union: an *Error whose code the union holds, else the first owner
-// sentinel it wraps, else internal_error.
+// union, as docs/binder.md "Answers and errors" says.
 type Handler[P, Q, B, H, R any] func(context.Context, Call[P, Q, B, H]) (R, error)
 
 // None is a row's type where it declares none: a P, Q, B or H the row has
@@ -108,11 +107,9 @@ var bindNames = map[bindKind]string{bindJSON: "Bind", bindRaw: "BindProducer", b
 // the row.
 type Binding struct {
 	params, query, body, headers, result reflect.Type
-	// produce writes a Raw, Redirect or Stream row's answer, answering
-	// the error it failed with.
+	// produce writes a Raw, Redirect or Stream row's answer.
 	produce func(http.ResponseWriter, *http.Request) error
-	// run answers the handler's status, zero for the row's primary one,
-	// its body and its error.
+	// run's status zero is the row's primary one.
 	run        func(context.Context, *decoded) (reply, error)
 	name       string
 	kind       bindKind
@@ -123,8 +120,8 @@ type Binding struct {
 	catalog    bool // New sets handler to the table's API catalog
 }
 
-// decoded is a request's decoded parts, each a value of the binding's type
-// or nil for its zero value, and sent, what the request carried for them.
+// decoded is a request's parts, a nil part standing for its type's zero
+// value; sent is what the request carried for them.
 type decoded struct {
 	params, query, body, headers any
 	list                         *listCursor
@@ -236,7 +233,6 @@ func kindBinding(k Kind) bindKind {
 	return bindJSON
 }
 
-// bodyOf is the one Go type a row's declared bodies share, nil with none.
 func bodyOf(ep *Endpoint) reflect.Type {
 	if ep.Response != nil {
 		return ep.Response

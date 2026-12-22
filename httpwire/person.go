@@ -27,8 +27,6 @@ func RequirePerson(ctx context.Context, action string) error {
 	return nil
 }
 
-// person decides action for s's principal and issues its refusal: nil when
-// it may act, else the refusal and the code it stands for.
 func (s *scope) person(ctx context.Context, action string) (*Error, errcode.Code) {
 	e, refused, byGuard := s.decide(ctx, action)
 	if e != nil {

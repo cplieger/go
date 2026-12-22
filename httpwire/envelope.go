@@ -90,7 +90,6 @@ func FieldCodes() []errcode.Code {
 	return out
 }
 
-// fixedMessage is the sentence written for one of FieldCodes.
 func fixedMessage(code errcode.Code) (string, bool) {
 	for _, f := range fixedFields {
 		if f.code == code {
@@ -181,7 +180,6 @@ func decodeFields(raw json.RawMessage) ([]EnvelopeField, error) {
 	return out, nil
 }
 
-// decodeField reads fields entry i.
 func decodeField(item json.RawMessage, i int) (EnvelopeField, error) {
 	obj, err := decodeObject(item)
 	if err != nil {
@@ -273,7 +271,6 @@ func decodeObject(raw json.RawMessage) (map[string]json.RawMessage, error) {
 	return obj, nil
 }
 
-// stringMember reads a required string member of at most limit bytes.
 func stringMember(obj map[string]json.RawMessage, name string, limit int) (string, error) {
 	raw, ok := obj[name]
 	if !ok {
