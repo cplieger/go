@@ -15,16 +15,14 @@ import (
 // White_Space or Default_Ignorable_Code_Point, such as a space, a byte-order
 // mark, a zero-width space, a variation selector or a Hangul filler. Any
 // other character, a NUL included, makes the value non-blank. A KEY set to
-// the empty string beside an unset KEY_FILE is blank too. Such a value is a
-// broken mount, an unset interpolation or a paste nobody can type, not a
-// secret. It is not a *MissingError, so a caller's default never hides a
-// variable the operator did set.
+// the empty string beside an unset KEY_FILE is blank too. It is not a
+// *MissingError, so a caller's default never hides a variable the operator did
+// set.
 var ErrBlankSecret = errors.New("envx: secret is blank")
 
-// invisible reports whether s is blank: every character is blank, the empty
-// string included. Other content is returned as set, padding included, so a
-// caller can still judge it.
-func invisible(s string) bool {
+// isBlank reports whether s is empty or made only of characters blank
+// reports.
+func isBlank(s string) bool {
 	for _, c := range s {
 		if !blank(c) {
 			return false
@@ -36,8 +34,8 @@ func invisible(s string) bool {
 // blank reports whether c is White_Space or Default_Ignorable_Code_Point. Go
 // has no table for the second, so blank derives it as Unicode's
 // DerivedCoreProperties.txt does: Other_Default_Ignorable_Code_Point, the
-// format characters (Cf) and the variation selectors, less the format
-// characters meant to be seen, which are Prepended_Concatenation_Mark, the
+// format characters (Cf) and the variation selectors, less White_Space, which
+// the union takes back, and less Prepended_Concatenation_Mark, the
 // interlinear annotation characters U+FFF9 to U+FFFB and the Egyptian
 // hieroglyph format characters U+13430 to U+1343F.
 func blank(c rune) bool {
@@ -168,8 +166,7 @@ func (s Source) readSecret(r secretRead, required bool) (value masked.Secret, so
 }
 
 // fromEnv answers r from KEY's value v, KEY being set and KEY_FILE absent. A
-// KEY with no visible character, the empty string included, is
-// ErrBlankSecret, never absence. The text depends on FileOnly alone, so
+// blank KEY, the empty string included, is ErrBlankSecret, never absence. The text depends on FileOnly alone, so
 // Secret, SecretWithSource and OptionalSecret answer the same error.
 func (r secretRead) fromEnv(v string) (masked.Secret, SecretSource, bool, error) {
 	switch {
@@ -177,7 +174,7 @@ func (r secretRead) fromEnv(v string) (masked.Secret, SecretSource, bool, error)
 		return masked.Secret{}, SecretSourceNone, false, r.fail(ErrBlankSecret,
 			r.key.name+" is set but empty, and this secret is read from "+r.fileKey().name+" only",
 			"unset "+r.key.name+" and use "+r.fileKey().name)
-	case invisible(v):
+	case isBlank(v):
 		return masked.Secret{}, SecretSourceEnv, false, r.failKey(ErrBlankSecret, "secret is blank (no visible character)",
 			"set "+r.key.name+" to the secret, or "+r.fileKey().name+" to its file's path")
 	}
@@ -194,7 +191,7 @@ func (s Source) fromFile(r secretRead, path string) (masked.Secret, error) {
 		return masked.Secret{}, err
 	}
 	content := string(data)
-	if invisible(content) {
+	if isBlank(content) {
 		return masked.Secret{}, r.fail(ErrBlankSecret, "secret file is blank (no visible character)", r.pointFile("a file holding the secret"))
 	}
 	return masked.NewSecret(trimTrailingLineEnding(content)), nil

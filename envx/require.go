@@ -189,9 +189,9 @@ func reasonsIn(err error) []error {
 // the secret is the file it names, capped at MaxSecretFileBytes, minus one
 // trailing line ending, and a KEY set beside it is ignored with a warning.
 // With KEY_FILE unset it is KEY as set, and an unset KEY is a *MissingError,
-// the only absence. A blank KEY_FILE is ErrBlankSecretFilePath, a value with
-// no visible character ErrBlankSecret. Errors return the zero Secret and end
-// with their fix, naming neither the path nor the content.
+// the only absence. A blank KEY_FILE is ErrBlankSecretFilePath, a blank value
+// ErrBlankSecret. Errors return the zero Secret and end with their fix,
+// naming neither the path nor the content.
 func Secret(key Key, opts ...SecretOption) (masked.Secret, error) {
 	return Source{}.Secret(key, opts...)
 }

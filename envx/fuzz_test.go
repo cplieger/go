@@ -1,8 +1,10 @@
 package envx
 
 import (
+	"encoding/hex"
 	"errors"
 	"io"
+	"io/fs"
 	"log/slog"
 	"regexp"
 	"slices"
@@ -155,19 +157,17 @@ var boolWords = func() map[string]bool {
 	return m
 }()
 
-// FuzzInt checks Int against strconv.Atoi on the trimmed input: the parsed
-// number when it parses, else the fallback.
+// FuzzInt checks Int, read through an injected Lookup so any byte reaches
+// it, against strconv.Atoi on the trimmed input: the parsed number when it
+// parses, else the fallback.
 func FuzzInt(f *testing.F) {
 	silenceWarns(f)
 	// The last seed parses to the first fallback, so the seeds run the swap to a second one.
-	for _, s := range []string{"", "0", "-1", "9999999999999999999999", "1.5", "1e3", " 7 ", "\xff", "42"} {
+	for _, s := range []string{"", "0", "-1", "9999999999999999999999", "1.5", "1e3", " 7 ", "\xff", "7\x00", "42"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, v string) {
-		if strings.ContainsRune(v, 0) {
-			t.Skip() // setenv rejects NUL
-		}
-		t.Setenv("ENVX_FUZZ_INT", v)
+		src := Source{Lookup: mapLookup(map[string]string{"ENVX_FUZZ_INT": v})}
 		// The fallback differs from a valid parse, so a call that falls back
 		// on a valid value fails.
 		fallback := 42
@@ -178,25 +178,23 @@ func FuzzInt(f *testing.F) {
 		case want == fallback:
 			fallback = 43
 		}
-		if got := Int(K("ENVX_FUZZ_INT"), fallback); got != want {
+		if got := src.Int(K("ENVX_FUZZ_INT"), fallback); got != want {
 			t.Errorf("Int(%q) = %d, want %d", v, got, want)
 		}
 	})
 }
 
-// FuzzDuration checks Duration against time.ParseDuration on the trimmed
-// input: the parsed duration when it parses, else the fallback.
+// FuzzDuration checks Duration, read through an injected Lookup, against
+// time.ParseDuration on the trimmed input: the parsed duration when it
+// parses, else the fallback.
 func FuzzDuration(f *testing.F) {
 	silenceWarns(f)
 	// The last seed parses to the first fallback, so the seeds run the swap to a second one.
-	for _, s := range []string{"", "30s", "-1h", "1h30m", "30", "s", "999999h", "\t5m\n", "+0", "-0", "1m"} {
+	for _, s := range []string{"", "30s", "-1h", "1h30m", "30", "s", "999999h", "\t5m\n", "+0", "-0", "1s\x00", "1m"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, v string) {
-		if strings.ContainsRune(v, 0) {
-			t.Skip() // setenv rejects NUL
-		}
-		t.Setenv("ENVX_FUZZ_DUR", v)
+		src := Source{Lookup: mapLookup(map[string]string{"ENVX_FUZZ_DUR": v})}
 		// The fallback differs from a valid parse, so a call that falls back
 		// on a valid value fails.
 		fallback := time.Minute
@@ -207,19 +205,20 @@ func FuzzDuration(f *testing.F) {
 		case want == fallback:
 			fallback = time.Hour
 		}
-		if got := Duration(K("ENVX_FUZZ_DUR"), fallback); got != want {
+		if got := src.Duration(K("ENVX_FUZZ_DUR"), fallback); got != want {
 			t.Errorf("Duration(%q) = %v, want %v", v, got, want)
 		}
 	})
 }
 
 // FuzzSecretPath drives KEY_FILE through an injected Source, so no fuzzed
-// path reaches the filesystem, and checks four invariants for any value: a
+// path reaches the filesystem, and checks five invariants for any value: a
 // blank KEY_FILE refuses with ErrBlankSecretFilePath and opens nothing; a
 // rejected path is never opened; the value behind "../" is rejected and
-// never opened; and no error carries KEY_FILE's value or an error of the
-// opener's. The last prefixes the fuzzed value with a marker no envx message
-// contains, as a name the path rule accepts on every platform.
+// never opened; no error carries KEY_FILE's value; and an opener error that
+// holds the value reaches the caller only as ErrSecretFileUnreadable and its
+// standard reason. The last two prefix the fuzzed value with a marker no envx
+// message contains.
 func FuzzSecretPath(f *testing.F) {
 	silenceWarns(f)
 	for _, s := range []string{"", "token", "dir", "/run/secrets/token", "../etc/passwd", "a/../../b", "//x", "x/", " ", "   ", "\t\n", "\u00a0"} {
@@ -229,14 +228,16 @@ func FuzzSecretPath(f *testing.F) {
 		"token": {Data: []byte("s3cret\n")},
 		"dir/x": {Data: []byte("x")},
 	}
-	resolve := func(path string) (SecretSource, []string, error) {
-		o := &fakeOpener{files: files}
+	resolveWith := func(o *fakeOpener, path string) (SecretSource, []string, error) {
 		env := map[string]string{"ENVX_FUZZ_SEC": "from-env", "ENVX_FUZZ_SEC_FILE": path}
 		_, src, err := Source{Lookup: mapLookup(env), Open: o.Open}.SecretWithSource(K("ENVX_FUZZ_SEC"))
 		return src, o.names, err
 	}
-	// The marker must name a file the path rule accepts on every platform, or the
-	// marked resolve below stops before the open and checks no opener error.
+	resolve := func(path string) (SecretSource, []string, error) {
+		return resolveWith(&fakeOpener{files: files}, path)
+	}
+	// The marker must keep a clean name clean on every platform, so a marked
+	// clean value reaches the opener.
 	const marker = "qzxv-"
 	if _, opened, _ := resolve(marker + "token"); !slices.Equal(opened, []string{marker + "token"}) {
 		f.Fatalf("the marked KEY_FILE opened %q, want %q: the path rule refused the marker", opened, marker+"token")
@@ -260,9 +261,22 @@ func FuzzSecretPath(f *testing.F) {
 			t.Errorf("KEY_FILE %q: err = %v, opened %q; want ErrSecretFilePathRejected and nothing opened", "../"+p, err, opened)
 		}
 
-		if _, _, err = resolve(marker + p); err != nil {
-			assertErrorOmits(t, err, "qzxv")
+		// No file is named marker+p, so the read always fails.
+		_, _, err = resolve(marker + p)
+		assertErrorOmits(t, err, "qzxv")
+
+		// A hex name is one clean component on every platform, so the read
+		// reaches the opener, which refuses it with an error holding the
+		// marked value.
+		name := "f" + hex.EncodeToString([]byte(p))
+		refusing := &fakeOpener{openErr: func(string) error {
+			return &fs.PathError{Op: "open", Path: marker + p, Err: fs.ErrPermission}
+		}}
+		_, opened, err = resolveWith(refusing, name)
+		if !slices.Equal(opened, []string{name}) || !errors.Is(err, ErrSecretFileUnreadable) || !errors.Is(err, fs.ErrPermission) {
+			t.Errorf("KEY_FILE %q with a refusing opener: err = %v, opened %q; want ErrSecretFileUnreadable with fs.ErrPermission after one open", name, err, opened)
 		}
+		assertErrorOmits(t, err, "qzxv")
 	})
 }
 
@@ -316,19 +330,17 @@ func FuzzIntStrict(f *testing.F) {
 }
 
 // FuzzDurationStrict checks DurationStrict, and Duration with a fallback,
-// against time.ParseDuration on the trimmed input.
+// read through an injected Lookup, against time.ParseDuration on the trimmed
+// input.
 func FuzzDurationStrict(f *testing.F) {
 	silenceWarns(f)
 	// The last seed parses to the first fallback, so the seeds run the swap to a second one.
-	for _, s := range []string{"", "30s", "-1h", "1h30m", "30", "s", "999999h", "\t5m\n", "+0", "-0", " \t ", "-987654321s"} {
+	for _, s := range []string{"", "30s", "-1h", "1h30m", "30", "s", "999999h", "\t5m\n", "+0", "-0", " \t ", "1s\x00", "-987654321s"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, v string) {
-		if strings.ContainsRune(v, 0) {
-			t.Skip() // setenv rejects NUL
-		}
-		t.Setenv("ENVX_FUZZ_DURSTRICT", v)
-		d, ok, err := DurationStrict(K("ENVX_FUZZ_DURSTRICT"))
+		src := Source{Lookup: mapLookup(map[string]string{"ENVX_FUZZ_DURSTRICT": v})}
+		d, ok, err := src.DurationStrict(K("ENVX_FUZZ_DURSTRICT"))
 		raw := strings.TrimSpace(v)
 		want, perr := time.ParseDuration(raw)
 		switch {
@@ -354,7 +366,7 @@ func FuzzDurationStrict(f *testing.F) {
 		if raw == "" || perr != nil {
 			wantTolerant = fallback
 		}
-		if tolerant := Duration(K("ENVX_FUZZ_DURSTRICT"), fallback); tolerant != wantTolerant {
+		if tolerant := src.Duration(K("ENVX_FUZZ_DURSTRICT"), fallback); tolerant != wantTolerant {
 			t.Errorf("Duration(%q) = %v, want %v", v, tolerant, wantTolerant)
 		}
 	})

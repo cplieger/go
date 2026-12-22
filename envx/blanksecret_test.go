@@ -6,11 +6,11 @@ import (
 	"testing/fstest"
 )
 
-// invisibleValues are values with no visible character, one per class the
-// refusal covers: White_Space, and each source of Default_Ignorable_Code_Point
+// blankValues are blank values from each class the refusal covers:
+// White_Space, and each source of Default_Ignorable_Code_Point
 // (Other_Default_Ignorable_Code_Point, the format characters and the variation
 // selectors), alone and mixed.
-var invisibleValues = map[string]string{
+var blankValues = map[string]string{
 	"a space":                       " ",
 	"a tab and a newline":           "\t\n",
 	"a no-break space":              "\u00a0",
@@ -34,12 +34,12 @@ var invisibleValues = map[string]string{
 	"a filler between spaces":       " \u3164\u00a0",
 }
 
-// TestSecret_invisible_value_is_refused_on_both_channels pins that a secret
-// with no visible character is ErrBlankSecret whether it arrives in KEY or in
-// the file KEY_FILE names, through Secret and OptionalSecret alike.
-func TestSecret_invisible_value_is_refused_on_both_channels(t *testing.T) {
+// TestSecret_blank_value_is_refused_on_both_channels pins that a blank secret
+// is ErrBlankSecret whether it arrives in KEY or in the file KEY_FILE names,
+// through Secret and OptionalSecret alike.
+func TestSecret_blank_value_is_refused_on_both_channels(t *testing.T) {
 	key := K("ENVX_BLANK")
-	for name, value := range invisibleValues {
+	for name, value := range blankValues {
 		channels := map[string]Source{
 			"KEY": {Lookup: mapLookup(map[string]string{"ENVX_BLANK": value})},
 			"KEY_FILE": {
@@ -64,16 +64,18 @@ func TestSecret_invisible_value_is_refused_on_both_channels(t *testing.T) {
 	}
 }
 
-// TestSecret_visible_value_is_returned_verbatim pins that a value with one
-// visible character keeps every byte on KEY, padding and invisible characters
-// included, and on the file channel loses only one trailing line ending. The
-// format characters Unicode shows count as visible: an Arabic number sign, the
-// first and last interlinear annotation characters, a Kaithi number sign and
-// the first and last Egyptian hieroglyph format characters.
-func TestSecret_visible_value_is_returned_verbatim(t *testing.T) {
+// TestSecret_nonblank_value_is_returned_verbatim pins that a value with one
+// non-blank character keeps every byte on KEY, blank characters included, and
+// that the file channel drops the one line ending each file here ends with.
+// Characters outside both properties are non-blank: a control character, and
+// the format characters Unicode leaves out of Default_Ignorable_Code_Point,
+// which are an Arabic number sign, the first and last interlinear annotation
+// characters, a Kaithi number sign and the first and last Egyptian hieroglyph
+// format characters.
+func TestSecret_nonblank_value_is_returned_verbatim(t *testing.T) {
 	key := K("ENVX_PAD")
 	values := []string{
-		" tok ", "\ttok\t", "\ufefftok", "tok\u200b", "\u00a0x\u00a0", "x\ufe0f", "  .  ", "\u3164x",
+		" tok ", "\ttok\t", "\ufefftok", "tok\u200b", "\u00a0x\u00a0", "x\ufe0f", "  .  ", "\u3164x", "\u0001",
 		"\u0600", "\ufff9", "\ufffb", "\U000110BD", "\U00013430", "\U0001343F",
 	}
 	for _, value := range values {
