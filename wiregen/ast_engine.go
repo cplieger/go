@@ -658,7 +658,7 @@ func (e *astEngine) enumMembers(ref EnumRef) (values, consts []string, err error
 	if kindErr := checkEnumKind(ref, t); kindErr != nil {
 		return nil, nil, kindErr
 	}
-	if _, cases := closedSets(t); cases {
+	if _, cases := closedSets(t); cases != nil {
 		return nil, nil, errors.New("declares Cases() (string, map[string]reflect.Type), the cases httpwire's binder holds a union to, and wiregen refuses it on an enum; drop Cases, or declare the union on a struct type of its own")
 	}
 	if values, err = enumValues(ref.Type); err != nil {
@@ -680,7 +680,7 @@ func (e *astEngine) enumRules(t types.Type, values []string) []string {
 	if !ok {
 		return nil
 	}
-	b, why := e.declaredBounds(n, crossText)
+	b, why := e.declaredBounds(n, crossText, false)
 	for i, v := range values {
 		switch {
 		case !utf8.ValidString(v):
@@ -933,7 +933,7 @@ func (e *astEngine) typeRules(used map[Type]map[direction]bool) {
 		}
 		why := e.closedSetRefusals(ti.decl, ti.Type.named())
 		if n, ok := ti.decl.(*types.Named); ok && jsonCodecs(n).Write == jsonshape.CodecKind {
-			_, w := e.declaredBounds(n, crossOther)
+			_, w := e.declaredBounds(n, crossOther, false)
 			why = append(why, w...)
 		}
 		for _, w := range why {
@@ -1429,10 +1429,10 @@ const valuesUnregistered = "declares Values() []string, the members httpwire's b
 func (e *astEngine) closedSetRefusals(t types.Type, ref Type) []string {
 	values, cases := closedSets(t)
 	var why []string
-	if _, ok := e.gen.enums[ref]; values && !ok {
+	if _, ok := e.gen.enums[ref]; values != nil && !ok {
 		why = append(why, valuesUnregistered)
 	}
-	if cases && !e.isUnion(ref) {
+	if cases != nil && !e.isUnion(ref) {
 		why = append(why, "declares Cases() (string, map[string]reflect.Type), the cases httpwire's binder holds it to, but is no registered union; register its Union, or drop Cases")
 	}
 	return why
@@ -1443,35 +1443,37 @@ func (e *astEngine) isUnion(ref Type) bool {
 	return slices.ContainsFunc(e.gen.Unions, func(u Union) bool { return u.Type.named() == ref })
 }
 
-// closedSets reports whether t's value or pointer, or an interface t
-// itself, has each closed-set method, its own or promoted, with the
-// signature the binder reads: Values() []string and Cases() (string,
-// map[string]reflect.Type). It counts a method the binder does not read, on
-// the pointer receiver or promoted through an embedded pointer or
+// closedSets returns t's closed-set methods, nil where it has none: the
+// Values() []string and Cases() (string, map[string]reflect.Type) of t's
+// value or pointer, or of an interface t itself, its own or promoted, with
+// the signature the binder reads. It counts a method the binder does not
+// read, on the pointer receiver or promoted through an embedded pointer or
 // interface: wiregen's policy refuses such a type rather than carry a
 // declared closed set as a plain value.
-func closedSets(t types.Type) (values, cases bool) {
+func closedSets(t types.Type) (values, cases *types.Func) {
 	ms := types.NewMethodSet(types.NewPointer(t))
 	if types.IsInterface(t) {
 		ms = types.NewMethodSet(t)
 	}
-	results := func(name string) *types.Tuple {
+	method := func(name string) (*types.Func, *types.Tuple) {
 		sel := ms.Lookup(nil, name)
 		if sel == nil {
-			return nil
+			return nil, nil
 		}
+		fn, isFunc := sel.Obj().(*types.Func)
 		sig, ok := sel.Type().(*types.Signature)
-		if !ok || sig.TypeParams().Len() != 0 || sig.Params().Len() != 0 {
-			return nil
+		if !isFunc || !ok || sig.TypeParams().Len() != 0 || sig.Params().Len() != 0 {
+			return nil, nil
 		}
-		return sig.Results()
+		return fn, sig.Results()
 	}
-	if r := results("Values"); r.Len() == 1 && types.Identical(r.At(0).Type(), types.NewSlice(types.Typ[types.String])) {
-		values = true
+	if fn, r := method(methodValues); r.Len() == 1 && types.Identical(r.At(0).Type(), types.NewSlice(types.Typ[types.String])) {
+		values = fn
 	}
-	if r := results("Cases"); r.Len() == 2 && types.Identical(r.At(0).Type(), types.Typ[types.String]) {
-		m, ok := types.Unalias(r.At(1).Type()).(*types.Map)
-		cases = ok && types.Identical(m.Key(), types.Typ[types.String]) && isNamed(types.Unalias(m.Elem()), "reflect", "Type")
+	if fn, r := method(methodCases); r.Len() == 2 && types.Identical(r.At(0).Type(), types.Typ[types.String]) {
+		if m, ok := types.Unalias(r.At(1).Type()).(*types.Map); ok && types.Identical(m.Key(), types.Typ[types.String]) && isNamed(types.Unalias(m.Elem()), "reflect", "Type") {
+			cases = fn
+		}
 	}
 	return values, cases
 }
@@ -1564,7 +1566,7 @@ func (e *astEngine) applyBounds(t *types.Named, fullName string, fi *fieldInfo) 
 	if !ok {
 		return
 	}
-	b, why := e.declaredBounds(t, form)
+	b, why := e.declaredBounds(t, form, true)
 	if b != nil {
 		fi.Bounds = b
 	}
@@ -1889,15 +1891,14 @@ func hasStreamMethod(t types.Type, name, param string) bool {
 }
 
 // A slice of a uint8 kind whose element has no writer is base64 text, as in
-// encoding/json's newSliceEncoder, unless the element declares a closed set,
-// which its own resolution refuses; any other slice's items are addressed.
-// ownReader marks a named slice with a reader of its own, which reads a
-// request in place of its element's form (inheritRefusals).
+// encoding/json's newSliceEncoder, whatever closed set the element declares;
+// any other slice's items are addressed. ownReader marks a named slice with
+// a reader of its own, which reads a request in place of its element's form
+// (inheritRefusals).
 func (e *astEngine) resolveSliceType(ut *types.Slice, fi *fieldInfo, ownReader bool) {
 	elem := ut.Elem()
-	values, cases := closedSets(elem)
 	b, ok := elem.Underlying().(*types.Basic)
-	byteElem := ok && b.Kind() == types.Uint8 && !values && !cases
+	byteElem := ok && b.Kind() == types.Uint8
 	c := jsonCodecs(elem)
 	if byteElem && !ownReader && (c.Write == jsonshape.CodecKind) != (c.Read == jsonshape.CodecKind) {
 		// The binder holds such a slice, on each side, to base64 where the
@@ -1907,10 +1908,8 @@ func (e *astEngine) resolveSliceType(ut *types.Slice, fi *fieldInfo, ownReader b
 	}
 	if byteElem && c.Write == jsonshape.CodecKind {
 		fi.Kind, fi.TSType = kindBytes, tsString
-		// The binder judges the element's rules, though base64 text carries it.
 		if n, ok := types.Unalias(elem).(*types.Named); ok {
-			_, why := e.declaredBounds(n, crossNumber)
-			for _, w := range why {
+			for _, w := range e.base64ElemRefusals(n) {
 				fi.refuse("element: " + n.String() + " " + w)
 			}
 		}
@@ -1998,16 +1997,17 @@ func (e *astEngine) keyRules(t *types.Named, form jsonshape.KeyForm, fi *fieldIn
 	if form == jsonshape.KeyDecimal {
 		c = crossNumber
 	}
-	b, why := e.declaredBounds(t, c)
+	ref, _, _, _ := e.gen.namedRef(t)
+	_, enum := e.gen.enums[ref]
+	b, why := e.declaredBounds(t, c, !enum)
 	values, cases := closedSets(t)
-	if cases {
+	if cases != nil {
 		why = append(why, "declares Cases, which no map key takes; drop Cases")
 	}
-	ref, _, _, _ := e.gen.namedRef(t)
-	switch _, enum := e.gen.enums[ref]; {
-	case values && form == jsonshape.KeyDecimal:
+	switch {
+	case values != nil && form == jsonshape.KeyDecimal:
 		why = append(why, "declares Values, which a key named by its decimal does not take; drop Values")
-	case values && !enum:
+	case values != nil && !enum:
 		why = append(why, valuesUnregistered)
 	}
 	for _, w := range why {

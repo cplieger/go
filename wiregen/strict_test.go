@@ -392,16 +392,17 @@ func TestStrictGenericStreamMethod(t *testing.T) {
 
 // A type that lists a closed set httpwire's binder holds its values to,
 // Values or Cases, is refused unless it is registered as that enum or
-// union, as a field, a collection's item and a registered type alike. By
+// union, as a field, a collection's item with a form of its own and a
+// registered type alike. By
 // wiregen's policy this counts a method the binder does not read, on the
 // pointer or promoted through an embedded pointer or interface.
 func TestStrictUnregisteredClosedSet(t *testing.T) {
 	err := generateErr(t, strictReg(nil, wiregen.TypeRef[strict.Closed]()))
 	// A struct a field reaches is registered and judged once, at its own path.
-	wantRefusals(t, err, "Closed.Text", "Closed.Number", "Closed.OnPtr", "ClosedPromoted", "Closed.Bytes", "ClosedUnion")
+	wantRefusals(t, err, "Closed.Text", "Closed.Number", "Closed.OnPtr", "ClosedPromoted", "Closed.Items", "ClosedUnion")
 	for _, want := range []string{
 		strictPkg + ".Closed.Text: " + strictPkg + ".ClosedText declares Values() []string, the members httpwire's binder holds it to, but is no registered enum; register it with StringEnum or TextEnum, or drop Values",
-		strictPkg + ".Closed.Bytes: element: " + strictPkg + ".ClosedByte declares Values() []string",
+		strictPkg + ".Closed.Items: element: " + strictPkg + ".ClosedText declares Values() []string",
 		strictPkg + ".ClosedUnion: declares Cases() (string, map[string]reflect.Type), the cases httpwire's binder holds it to, but is no registered union; register its Union, or drop Cases",
 	} {
 		if err != nil && !strings.Contains(err.Error(), want) {
