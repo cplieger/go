@@ -6,6 +6,7 @@ package rules
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"reflect"
 	"strconv"
 	"strings"
@@ -296,6 +297,124 @@ type Octets []Octet
 
 type CaseBase64Element struct {
 	V Octets `json:"v"`
+}
+
+// Base64 elements whose declarations the binder takes: the text carries no
+// element, so no rule meets a crossing check, a Values or Cases needs no
+// registration, and no bound is published, so one may end past 2^53 - 1.
+type (
+	BoundOctet uint8
+	SetOctet   uint8
+	ListOctet  uint8
+	LabelOctet uint8
+	CaseOctet  uint8
+	Labels     []string
+)
+
+func (BoundOctet) Bytes() (lo, hi int) { return 1, math.MaxInt }
+
+func (BoundOctet) Count() (lo, hi int) { return 0, 2 }
+
+func (SetOctet) Set() bool { return true }
+
+func (ListOctet) Values() []string { return []string{"a", string(TokenBCD)} }
+
+func (LabelOctet) Values() []string { return Labels{"a"} }
+
+func (CaseOctet) Cases() (string, map[string]reflect.Type) {
+	return "kind", map[string]reflect.Type{"a": reflect.TypeFor[struct{}]()}
+}
+
+type CaseBase64Taken struct {
+	B []BoundOctet `json:"b"`
+	S []SetOctet   `json:"s"`
+	V []ListOctet  `json:"v"`
+	L []LabelOctet `json:"l"`
+	C []CaseOctet  `json:"c"`
+}
+
+// Base64 elements whose declarations the binder refuses wherever the type
+// appears.
+type (
+	FalseSetOctet  uint8
+	BytesEndsOctet uint8
+	CountEndsOctet uint8
+	EmptyListOctet uint8
+	TwiceListOctet uint8
+	PtrListOctet   uint8
+	PtrCaseOctet   uint8
+)
+
+func (FalseSetOctet) Set() bool { return false }
+
+func (BytesEndsOctet) Bytes() (lo, hi int) { return 3, 1 }
+
+func (CountEndsOctet) Count() (lo, hi int) { return 0, 0 }
+
+func (EmptyListOctet) Values() []string { return nil }
+
+func (TwiceListOctet) Values() []string { return []string{"a", "a"} }
+
+func (*PtrListOctet) Values() []string { return []string{"a"} }
+
+func (*PtrCaseOctet) Cases() (string, map[string]reflect.Type) {
+	return "kind", map[string]reflect.Type{"a": reflect.TypeFor[struct{}]()}
+}
+
+type CaseBase64Bounds struct {
+	F []FalseSetOctet  `json:"f"`
+	B []BytesEndsOctet `json:"b"`
+	C []CountEndsOctet `json:"c"`
+}
+
+type CaseBase64Lists struct {
+	N []EmptyListOctet `json:"n"`
+	T []TwiceListOctet `json:"t"`
+	P []PtrListOctet   `json:"p"`
+	Q []PtrCaseOctet   `json:"q"`
+}
+
+// Values the binder takes that wiregen does not read from source: one not
+// returned as a literal, and a keyed literal.
+type (
+	ComputedListOctet uint8
+	KeyedListOctet    uint8
+)
+
+func (ComputedListOctet) Values() []string { v := []string{"a"}; return v }
+
+func (KeyedListOctet) Values() []string { return []string{0: "a"} }
+
+type CaseBase64Unread struct {
+	V []ComputedListOctet `json:"v"`
+	K []KeyedListOctet    `json:"k"`
+}
+
+// ReadListOctet reads its own text and lists valid Values: a request reads
+// a slice of it as an array, which the client does not send.
+type ReadListOctet uint8
+
+func (o *ReadListOctet) UnmarshalText(b []byte) error { *o = ReadListOctet(len(b)); return nil }
+
+func (ReadListOctet) Values() []string { return []string{"a"} }
+
+type CaseReadListOctets struct {
+	V []ReadListOctet `json:"v"`
+}
+
+// BigToken is a string enum whose Bytes ends past 2^53 - 1, which only
+// checks its members: an enum publishes no bound, as a field or a map key.
+type BigToken string
+
+const BigTokenA BigToken = "a"
+
+func (BigToken) Values() []string { return []string{string(BigTokenA)} }
+
+func (BigToken) Bytes() (lo, hi int) { return 1, math.MaxInt }
+
+type CaseEnumBigBytes struct {
+	V BigToken          `json:"v"`
+	M map[BigToken]bool `json:"m"`
 }
 
 // Byte elements with a codec of their own on one side only, and one with

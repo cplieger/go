@@ -453,12 +453,6 @@ type ClosedPromoted struct {
 	N int32 `json:"n"`
 }
 
-// ClosedByte is a uint8 that lists its members.
-type ClosedByte uint8
-
-// Values lists ClosedByte's members.
-func (ClosedByte) Values() []string { return []string{"b"} }
-
 // ClosedUnion names its cases.
 type ClosedUnion struct {
 	Kind string `json:"kind"`
@@ -475,7 +469,7 @@ type Closed struct {
 	Number   ClosedNumber   `json:"number"`
 	OnPtr    ClosedPointer  `json:"on_ptr"`
 	Promoted ClosedPromoted `json:"promoted"`
-	Bytes    []ClosedByte   `json:"bytes"`
+	Items    []ClosedText   `json:"items"`
 	Union    ClosedUnion    `json:"union"`
 }
 

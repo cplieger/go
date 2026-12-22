@@ -2,7 +2,9 @@ package wiregen_test
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
+	"math"
 	"reflect"
 	"slices"
 	"strconv"
@@ -181,15 +183,37 @@ var ruleCases = []ruleCase{
 	{name: "a base64 element's rules are read", root: typ[rules.CaseBase64Element](), derive: "Range", reasons: []string{
 		"rules.CaseBase64Element.V: element: rules.Octet declares Range, which only a signed integer type takes",
 	}},
+	// Base64 text carries no element, so the element's rules are judged as
+	// declarations alone, on both halves.
+	{name: "a base64 element's rules meet no crossing check", root: typ[rules.CaseBase64Taken](), schema: map[string]string{
+		"b": base64Schema, "s": base64Schema, "v": base64Schema, "l": base64Schema, "c": base64Schema,
+	}},
+	{name: "a base64 element's bounds are judged", root: typ[rules.CaseBase64Bounds](), derive: "has Set answering false", reasons: []string{
+		"rules.CaseBase64Bounds.B: element: rules.BytesEndsOctet Bytes 3 to 1 is not 0 <= lo <= hi with hi >= 1",
+		"rules.CaseBase64Bounds.C: element: rules.CountEndsOctet Count 0 to 0 is not 0 <= lo <= hi with hi >= 1",
+		"rules.CaseBase64Bounds.F: element: rules.FalseSetOctet Set answers false; an ordered list declares no Set",
+	}},
+	{name: "a base64 element's closed sets are judged", root: typ[rules.CaseBase64Lists](), derive: "has Values listing no value", reasons: []string{
+		"rules.CaseBase64Lists.N: element: rules.EmptyListOctet Values lists no value",
+		`rules.CaseBase64Lists.T: element: rules.TwiceListOctet Values lists "a" twice`,
+		"rules.CaseBase64Lists.P: element: rules.PtrListOctet declares Values on the pointer receiver, which httpwire's binder does not read; declare it on the value",
+		"rules.CaseBase64Lists.Q: element: rules.PtrCaseOctet declares Cases on the pointer receiver, which httpwire's binder does not read; declare it on the value",
+	}},
+	{name: "a base64 element's Values is read from source", root: typ[rules.CaseBase64Unread](), reasons: []string{
+		"rules.CaseBase64Unread.K: element: rules.KeyedListOctet Values must return nil or one unkeyed slice literal of constant strings",
+		"rules.CaseBase64Unread.V: element: rules.ComputedListOctet Values must return nil or one unkeyed slice literal of constant strings",
+	}},
+	{name: "an element that only reads text and lists Values is written as base64", root: typ[rules.CaseReadListOctets](), schema: map[string]string{"v": base64Schema}},
 	// A slice of a uint8 kind crosses, on each side, as base64 where its
 	// element has no codec of its own and as an array of it elsewhere.
-	{name: "an element that only reads text is written as base64", root: typ[rules.CaseReadOctets](), schema: map[string]string{"v": `{"contentEncoding":"base64","type":["string","null"]}`}},
-	{name: "an element that only reads JSON is written as base64", root: typ[rules.CaseJSONReadOctets](), schema: map[string]string{"v": `{"contentEncoding":"base64","type":["string","null"]}`}},
+	{name: "an element that only reads text is written as base64", root: typ[rules.CaseReadOctets](), schema: map[string]string{"v": base64Schema}},
+	{name: "an element that only reads JSON is written as base64", root: typ[rules.CaseJSONReadOctets](), schema: map[string]string{"v": base64Schema}},
 	{name: "an element that only writes text is written as an array", root: typ[rules.CaseWriteOctets](), schema: map[string]string{"v": `{"items":{"type":"string"},"type":["array","null"]}`}},
 	{name: "an element with both text forms is an array its Count bounds", root: typ[rules.CaseTextOctets](), schema: map[string]string{"v": textOctetsSchema}},
 	{name: "an enum member fits its Bytes", root: typ[rules.CaseEnumBytes](), enums: []wiregen.EnumRef{wiregen.StringEnum[rules.Token]()}, derive: "rules.Token has Values listing", reasons: []string{
 		"wiregen: enum rules.Token: has Values listing a member at position 0 of 1 bytes, outside its Bytes 2 to 3",
 	}},
+	{name: "an enum's Bytes is never published", root: typ[rules.CaseEnumBigBytes](), enums: []wiregen.EnumRef{wiregen.StringEnum[rules.BigToken]()}},
 	{name: "an enum takes no Range", root: typ[rules.CaseEnumRange](), enums: []wiregen.EnumRef{wiregen.StringEnum[rules.Grade]()}, derive: "rules.Grade has Range", reasons: []string{
 		"wiregen: enum rules.Grade: declares Range, which only a value crossing as a number takes; it crosses as text here; declares Range, which only a signed integer type takes",
 	}},
@@ -324,6 +348,12 @@ var ruleCases = []ruleCase{
 		"rules.CaseWriteOctets.V: has element rules.WriteOctet with a reader or a writer of its own but not both, so httpwire's binder reads the slice in another form than encoding/json writes it, and a request carries it",
 	}},
 	{name: "a request byte slice whose element has both text forms", root: typ[rules.CaseTextOctets](), at: atRequest, schema: map[string]string{"v": textOctetsSchema}},
+	{name: "a request base64 element's rules meet no crossing check", root: typ[rules.CaseBase64Taken](), at: atRequest, schema: map[string]string{
+		"b": base64Schema, "s": base64Schema, "v": base64Schema, "l": base64Schema, "c": base64Schema,
+	}},
+	{name: "a request byte slice whose element only reads text and lists Values", root: typ[rules.CaseReadListOctets](), at: atRequest, reasons: []string{
+		"rules.CaseReadListOctets.V: has element rules.ReadListOctet with a reader or a writer of its own but not both, so httpwire's binder reads the slice in another form than encoding/json writes it, and a request carries it",
+	}},
 	{name: "a request byte slice whose element only reads JSON", root: typ[rules.CaseJSONReadOctets](), at: atRequest, reasons: []string{
 		"rules.CaseJSONReadOctets.V: has element rules.JSONReadOctetAlias with a reader or a writer of its own but not both, so httpwire's binder reads the slice in another form than encoding/json writes it, and a request carries it",
 	}},
@@ -355,6 +385,8 @@ const nameSchema = `{"maxLength":8,"type":"string","x-max-bytes":8,"x-min-bytes"
 // textOctetsSchema is rules.TextOctets' published schema, an array its Count
 // bounds, the same in a request and an answer.
 const textOctetsSchema = `{"items":{"type":"string"},"maxItems":3,"minItems":1,"type":"array"}`
+
+const base64Schema = `{"contentEncoding":"base64","type":["string","null"]}`
 
 // binderRules isolate each binder rule and key-table cell in its own row,
 // so dropping any one rule from httpwire turns its case red.
@@ -397,6 +429,13 @@ var binderRules = []struct {
 	{"a rule an embedded pointer promotes is never read", typ[rules.One[rules.PtrToken]](), "type rules.PtrToken has Bytes through an embedded pointer or interface, which the binder never reads"},
 	{"a rule an embedded interface promotes is never read", typ[rules.One[rules.IfaceToken]](), "type rules.IfaceToken has Bytes through an embedded pointer or interface, which the binder never reads"},
 	{"a raw member's unread rule is refused", typ[rules.One[rules.RawUnread]](), "type rules.PtrName has Bytes on its pointer receiver, which the binder never reads"},
+	{"a base64 element's Set answers true", typ[rules.One[[]rules.FalseSetOctet]](), "type rules.FalseSetOctet has Set answering false"},
+	{"a base64 element's Bytes has ends a value meets", typ[rules.One[[]rules.BytesEndsOctet]](), "type rules.BytesEndsOctet has Bytes 3 to 1; a bound takes"},
+	{"a base64 element's Count has ends a value meets", typ[rules.One[[]rules.CountEndsOctet]](), "type rules.CountEndsOctet has Count 0 to 0; a bound takes"},
+	{"a base64 element's Values lists a value", typ[rules.One[[]rules.EmptyListOctet]](), "type rules.EmptyListOctet has Values listing no value"},
+	{"a base64 element's Values lists each once", typ[rules.One[[]rules.TwiceListOctet]](), "type rules.TwiceListOctet has Values listing \"a\" twice"},
+	{"a base64 element's pointer Values is never read", typ[rules.One[[]rules.PtrListOctet]](), "type rules.PtrListOctet has Values on its pointer receiver, which the binder never reads"},
+	{"a base64 element's pointer Cases is never read", typ[rules.One[[]rules.PtrCaseOctet]](), "type rules.PtrCaseOctet has Cases on its pointer receiver, which the binder never reads"},
 }
 
 // TestEachBinderRuleAlone holds each binder rule the harness relies on to
@@ -409,6 +448,30 @@ func TestEachBinderRuleAlone(t *testing.T) {
 				t.Errorf("Derive = %v, want a refusal naming %q", err, c.derive)
 			}
 		})
+	}
+}
+
+// TestAnUnpublishedBoundIsNeverWritten holds an enum's Bytes and a base64
+// element's bounds, which may end past 2^53 - 1, out of every output.
+func TestAnUnpublishedBoundIsNeverWritten(t *testing.T) {
+	end := strconv.Itoa(math.MaxInt)
+	for _, c := range []struct {
+		root  reflect.Type
+		enums []wiregen.EnumRef
+	}{
+		{typ[rules.CaseEnumBigBytes](), []wiregen.EnumRef{wiregen.StringEnum[rules.BigToken]()}},
+		{typ[rules.CaseBase64Taken](), nil},
+	} {
+		r := newTestRegistry()
+		r.Types, r.Enums = []wiregen.Type{wiregen.TypeOf(c.root)}, c.enums
+		r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "0"}
+		for role, gen := range map[string]func(context.Context) (string, error){
+			"document": r.openapiFile, "decoders": r.decodersFile, "validators": r.validatorsFile, "arbitraries": r.arbitrariesFile,
+		} {
+			if strings.Contains(mustGen(t, gen), end) {
+				t.Errorf("%s: the %s writes the end %s", c.root.Name(), role, end)
+			}
+		}
 	}
 }
 

@@ -2,6 +2,19 @@
 
 Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state. An additive release lists what it lets you do. To see the steps between two pins, run `git diff wiregen/v3.0.0-dev.<old>..wiregen/v3.0.0-dev.<new> -- wiregen/docs/migrating.md`.
 
+## A base64 slice's element is judged by its declarations alone
+
+### Source
+
+1. Where a slice of a `uint8` type crosses as base64, `Generate` takes its element's `Bytes`, `Count`, `Set`, `Values` and `Cases`, as httpwire's binder does. It refused the field before, for a rule on a form base64 text never takes or for a closed set no enum or union registered.
+2. The element's declarations are still judged ([Byte slices](type-mapping.md#byte-slices)). A `Values` there that lists no value or one twice, sits on the pointer receiver, or does not return `nil` or one unkeyed slice literal of constant strings is refused with that reason, so a test that matches the old refusal's text needs updating.
+3. An enum's `Bytes`, which only checks its members and is never published, may end past 2^53 - 1, as a field and as a map key.
+4. This release requires httpwire `v1.0.0-dev.87`, whose binder judges such an element the same way. Take httpwire's own steps in its `docs/migrating.md` up to that release first.
+
+### Client
+
+1. Regenerate your document, client and reference and deploy them with the server: httpwire's concepts in them change, so `WIRE_VERSION` moves. A field wiregen now takes is a base64 `string`, as `encoding/json` writes it; no other field's schema changes.
+
 ## wiregen runs on Linux only
 
 ### Source

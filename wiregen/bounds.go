@@ -40,7 +40,9 @@ type bounds struct {
 // crossing is the form a value crosses the wire in, which decides the rules
 // its type takes, as httpwire's binder reads them: Bytes a text, Count and
 // Set a list, Range a number; an object, a map, a bool, base64 bytes and raw
-// JSON take none.
+// JSON take none. crossNone is the element of a slice base64 text carries,
+// which crosses in no form of its own: its rules are judged as declarations
+// alone, and none is published.
 type crossing uint8
 
 const (
@@ -48,6 +50,7 @@ const (
 	crossText
 	crossList
 	crossNumber
+	crossNone
 )
 
 func (c crossing) String() string {
@@ -91,10 +94,12 @@ type ruleMethod struct {
 
 // The rule methods' names, as httpwire's binder reads them.
 const (
-	methodRange = "Range"
-	methodBytes = "Bytes"
-	methodCount = "Count"
-	methodSet   = "Set"
+	methodRange  = "Range"
+	methodBytes  = "Bytes"
+	methodCount  = "Count"
+	methodSet    = "Set"
+	methodValues = "Values"
+	methodCases  = "Cases"
 )
 
 var ruleMethods = []ruleMethod{
@@ -105,29 +110,28 @@ var ruleMethods = []ruleMethod{
 }
 
 // declaredBounds reads the rule methods t declares and judges each against
-// form, the form a value of t crosses in, returning every reason one fails
-// and the bounds fit to publish. A method of a rule's name with another
-// signature is no rule, as for the binder. Each one with the rule's
-// signature is judged twice, independently: whether the binder reads it and
-// form takes it, and whether its values can bound a value. A body that is
-// not one return of constants is refused, since wiregen reads the values
-// without running the code.
-func (e *astEngine) declaredBounds(t *types.Named, form crossing) (fit *bounds, why []string) {
+// form, the form a value of t crosses in: whether the binder reads it and
+// form takes it, and whether its values can bound a value, each alone. It
+// returns every reason one fails and the bounds that fit; published says
+// the caller writes them as TypeScript numbers. A method of a rule's name
+// with another signature is no rule, as for the binder, and a body that is
+// not one return of constants is refused: wiregen reads it without running it.
+func (e *astEngine) declaredBounds(t *types.Named, form crossing, published bool) (fit *bounds, why []string) {
 	var b bounds
 	for _, m := range ruleMethods {
-		published, w := e.judgeRule(t, m, form, &b)
+		kept, w := e.judgeRule(t, m, form, published, &b)
 		why = append(why, w...)
-		if published {
+		if kept {
 			fit = &b
 		}
 	}
 	return fit, why
 }
 
-// judgeRule reads rule method m of t into b when it is fit to publish, and
-// returns why it is not: the binder does not read it, else its placement on
-// form and its values, each judged alone.
-func (e *astEngine) judgeRule(t *types.Named, m ruleMethod, form crossing, b *bounds) (published bool, why []string) {
+// judgeRule reads rule method m of t into b and reports whether b keeps it,
+// with why not: the binder does not read it, else its placement on form and
+// its values, each judged alone.
+func (e *astEngine) judgeRule(t *types.Named, m ruleMethod, form crossing, published bool, b *bounds) (kept bool, why []string) {
 	fn, unread, ok := ruleMethodOf(t, m)
 	switch {
 	case !ok:
@@ -135,7 +139,7 @@ func (e *astEngine) judgeRule(t *types.Named, m ruleMethod, form crossing, b *bo
 	case unread != "":
 		return false, []string{unread}
 	}
-	fits := form == m.takes
+	fits := form == crossNone || form == m.takes
 	if !fits {
 		why = append(why, fmt.Sprintf("declares %s, which only a value crossing as %s takes; it crosses as %s here", m.name, m.takes, form))
 	}
@@ -143,7 +147,7 @@ func (e *astEngine) judgeRule(t *types.Named, m ruleMethod, form crossing, b *bo
 	if err != nil {
 		return false, append(why, m.name+" "+err.Error())
 	}
-	w := b.set(m.name, vals)
+	w := b.set(m.name, vals, published && fits)
 	if w == "" {
 		w = e.fitProblem(t, m.name, b)
 	}
@@ -190,10 +194,19 @@ func ruleMethodOf(t *types.Named, m ruleMethod) (fn *types.Func, unread string, 
 	if owner, ok := indirectOwner(t, sel); ok {
 		return fn, fmt.Sprintf("has %s's %s through an embedded pointer or interface, which httpwire's binder does not read; declare %s on %s", owner, m.name, m.name, t), true
 	}
-	if _, ptr := types.Unalias(fn.Signature().Recv().Type()).(*types.Pointer); ptr {
-		return fn, "declares " + m.name + " on the pointer receiver, which httpwire's binder does not read; declare it on the value", true
+	if isPointerMethod(fn) {
+		return fn, pointerMethodRefusal(m.name), true
 	}
 	return fn, "", true
+}
+
+func isPointerMethod(fn *types.Func) bool {
+	_, ptr := types.Unalias(fn.Signature().Recv().Type()).(*types.Pointer)
+	return ptr
+}
+
+func pointerMethodRefusal(name string) string {
+	return "declares " + name + " on the pointer receiver, which httpwire's binder does not read; declare it on the value"
 }
 
 // ruleSignature reports whether sig takes nothing and returns exactly the
@@ -229,27 +242,99 @@ func declaresPattern(t *types.Named) bool {
 // constReturns returns the constant values of fn's body, which must be one
 // return statement of constant expressions.
 func (e *astEngine) constReturns(fn *types.Func) ([]constant.Value, error) {
-	pkg := e.pkgs[fn.Pkg().Path()]
-	if pkg == nil || pkg.TypesInfo == nil {
-		return nil, fmt.Errorf("is declared in %s, which was not loaded from source", fn.Pkg().Path())
-	}
-	decl := funcDeclAt(pkg.Syntax, fn)
-	if decl == nil || decl.Body == nil || len(decl.Body.List) != 1 {
-		return nil, errNotConstReturn
-	}
-	ret, ok := decl.Body.List[0].(*ast.ReturnStmt)
-	if !ok || len(ret.Results) != fn.Signature().Results().Len() {
-		return nil, errNotConstReturn
+	ret, info, err := e.singleReturn(fn)
+	if err != nil {
+		return nil, err
 	}
 	vals := make([]constant.Value, 0, len(ret.Results))
 	for _, expr := range ret.Results {
-		tv, ok := pkg.TypesInfo.Types[expr]
+		tv, ok := info.Types[expr]
 		if !ok || tv.Value == nil {
 			return nil, errNotConstReturn
 		}
 		vals = append(vals, tv.Value)
 	}
 	return vals, nil
+}
+
+func (e *astEngine) singleReturn(fn *types.Func) (*ast.ReturnStmt, *types.Info, error) {
+	pkg := e.pkgs[fn.Pkg().Path()]
+	if pkg == nil || pkg.TypesInfo == nil {
+		return nil, nil, fmt.Errorf("is declared in %s, which was not loaded from source", fn.Pkg().Path())
+	}
+	decl := funcDeclAt(pkg.Syntax, fn)
+	if decl == nil || decl.Body == nil || len(decl.Body.List) != 1 {
+		return nil, nil, errNotConstReturn
+	}
+	ret, ok := decl.Body.List[0].(*ast.ReturnStmt)
+	if !ok || len(ret.Results) != fn.Signature().Results().Len() {
+		return nil, nil, errNotConstReturn
+	}
+	return ret, pkg.TypesInfo, nil
+}
+
+// base64ElemRefusals is why t, the element of a slice base64 text carries,
+// declares a rule httpwire's binder refuses there (its byteElemProblems)
+// or one wiregen cannot read from source. The text carries no element, so
+// bounds are judged on no form and never published, and a value receiver's
+// Cases is taken unread; a uint8 type embeds nothing, so only a pointer
+// receiver hides a closed-set method from the binder.
+func (e *astEngine) base64ElemRefusals(t *types.Named) []string {
+	_, why := e.declaredBounds(t, crossNone, false)
+	values, cases := closedSets(t)
+	switch {
+	case values == nil:
+	case isPointerMethod(values):
+		why = append(why, pointerMethodRefusal(methodValues))
+	default:
+		if w := e.valuesListRefusal(values); w != "" {
+			why = append(why, w)
+		}
+	}
+	if cases != nil && isPointerMethod(cases) {
+		why = append(why, pointerMethodRefusal(methodCases))
+	}
+	return why
+}
+
+// valuesListRefusal says why fn, a Values method, is no list httpwire's
+// binder takes (its valuesListProblem), none or one value twice, or why
+// wiregen cannot read it: its body must return nil or one unkeyed slice
+// literal of constant strings.
+func (e *astEngine) valuesListRefusal(fn *types.Func) string {
+	const unread = "Values must return nil or one unkeyed slice literal of constant strings"
+	ret, info, err := e.singleReturn(fn)
+	switch {
+	case errors.Is(err, errNotConstReturn):
+		return unread
+	case err != nil:
+		return methodValues + " " + err.Error()
+	}
+	var items []ast.Expr
+	switch r := ast.Unparen(ret.Results[0]).(type) {
+	case *ast.CompositeLit:
+		items = r.Elts
+	default:
+		if !info.Types[r].IsNil() {
+			return unread
+		}
+	}
+	if len(items) == 0 {
+		return "Values lists no value"
+	}
+	seen := map[string]bool{}
+	for _, item := range items {
+		tv := info.Types[item]
+		if tv.Value == nil || tv.Value.Kind() != constant.String {
+			return unread
+		}
+		v := constant.StringVal(tv.Value)
+		if seen[v] {
+			return fmt.Sprintf("Values lists %q twice", v)
+		}
+		seen[v] = true
+	}
+	return ""
 }
 
 var errNotConstReturn = errors.New("must be one return of constants")
@@ -267,7 +352,7 @@ func funcDeclAt(files []*ast.File, fn *types.Func) *ast.FuncDecl {
 }
 
 // set records method name's values, returning why they bound no value.
-func (b *bounds) set(name string, vals []constant.Value) string {
+func (b *bounds) set(name string, vals []constant.Value, published bool) string {
 	if name == methodSet {
 		if !constant.BoolVal(vals[0]) {
 			return "Set answers false; an ordered list declares no Set"
@@ -281,7 +366,7 @@ func (b *bounds) set(name string, vals []constant.Value) string {
 	case !loExact || !hiExact:
 		return name + " returns a constant outside int64"
 	case name != methodRange:
-		return b.setEnds(name, lo, hi)
+		return b.setEnds(name, lo, hi, published)
 	case lo > hi:
 		return fmt.Sprintf("Range %d to %d is empty", lo, hi)
 	}
@@ -291,14 +376,14 @@ func (b *bounds) set(name string, vals []constant.Value) string {
 
 // setEnds records Bytes or Count, named name, from lo to hi, returning why
 // it does not: the ends are not 0 <= lo <= hi with hi >= 1, which httpwire's
-// Derive refuses too (docs/binder.md), or hi passes 2^53 - 1, the maximum
-// safe integer, past which the TypeScript number literal an end is written
-// as does not hold every integer exactly.
-func (b *bounds) setEnds(name string, lo, hi int64) string {
+// Derive refuses too (docs/binder.md), or, published, hi passes 2^53 - 1,
+// the maximum safe integer, past which the TypeScript number literal an end
+// is written as does not hold every integer exactly.
+func (b *bounds) setEnds(name string, lo, hi int64, published bool) string {
 	switch {
 	case lo < 0 || lo > hi || hi < 1:
 		return fmt.Sprintf("%s %d to %d is not 0 <= lo <= hi with hi >= 1", name, lo, hi)
-	case hi > jsonx.MaxSafeInteger:
+	case published && hi > jsonx.MaxSafeInteger:
 		return fmt.Sprintf("%s ends at %d, past 2^53 - 1, the maximum safe integer of a TypeScript number", name, hi)
 	case name == methodBytes:
 		b.minBytes, b.maxBytes = int(lo), int(hi)
