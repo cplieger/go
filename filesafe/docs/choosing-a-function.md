@@ -12,6 +12,7 @@ This page maps each job to the filesafe call that does it and lists every option
 | Do any of the three inside one directory tree, so no name can leave it | `WriteFileInRoot`, `WriteReaderInRoot`, `NewPendingFileInRoot` |
 | Read a whole file under a size cap | `ReadBounded`, or `ReadBoundedInRoot` inside a tree |
 | Read a file you opened yourself, under a size cap | `ReadBoundedFile` |
+| Read a key or credential file | [Key material and data](file-modes.md#key-material-and-data) |
 | Open a regular file and keep its descriptor and `FileInfo` | `OpenRegularInRoot`, `OpenRegularInRootNoFollow` to refuse a symlink, `OpenRegularNoFollow` for a full path |
 | Walk a tree that other writers can modify | `WalkDirInRoot` |
 | Remove a file in such a tree | `RemoveFileInRoot` |
