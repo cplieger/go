@@ -7,8 +7,9 @@ import (
 )
 
 // invisibleValues are values with no visible character, one per class the
-// refusal covers: whitespace, format characters (Unicode Cf, a byte-order mark
-// among them) and variation selectors, alone and mixed.
+// refusal covers: White_Space, and each source of Default_Ignorable_Code_Point
+// (Other_Default_Ignorable_Code_Point, the format characters and the variation
+// selectors), alone and mixed.
 var invisibleValues = map[string]string{
 	"a space":                       " ",
 	"a tab and a newline":           "\t\n",
@@ -21,6 +22,16 @@ var invisibleValues = map[string]string{
 	"a variation selector":          "\ufe0f",
 	"a supplementary variation sel": "\U000E0100",
 	"a BOM, a selector and a space": "\ufeff\ufe0e ",
+	"a Hangul filler":               "\u3164",
+	"a Hangul choseong filler":      "\u115f",
+	"a halfwidth Hangul filler":     "\uffa0",
+	"a combining grapheme joiner":   "\u034f",
+	"a Khmer inherent vowel":        "\u17b4",
+	"a reserved ignorable":          "\u2065",
+	"a language tag":                "\U000E0001",
+	"an unassigned tag":             "\U000E0000",
+	"a Mongolian vowel separator":   "\u180e",
+	"a filler between spaces":       " \u3164\u00a0",
 }
 
 // TestSecret_invisible_value_is_refused_on_both_channels pins that a secret
@@ -55,10 +66,14 @@ func TestSecret_invisible_value_is_refused_on_both_channels(t *testing.T) {
 
 // TestSecret_visible_value_is_returned_verbatim pins that a value with one
 // visible character keeps every byte on KEY, padding and invisible characters
-// included, and on the file channel loses only one trailing line ending.
+// included, and on the file channel loses only one trailing line ending. The
+// format characters Unicode shows count as visible: an Arabic number sign, an
+// interlinear annotation anchor, a Kaithi number sign and an Egyptian joiner.
 func TestSecret_visible_value_is_returned_verbatim(t *testing.T) {
 	key := K("ENVX_PAD")
-	for _, value := range []string{" tok ", "\ttok\t", "\ufefftok", "tok\u200b", "\u00a0x\u00a0", "x\ufe0f", "  .  "} {
+	values := []string{" tok ", "\ttok\t", "\ufefftok", "tok\u200b", "\u00a0x\u00a0", "x\ufe0f", "  .  ", "\u3164x",
+		"\u0600", "\ufff9", "\U000110BD", "\U00013430"}
+	for _, value := range values {
 		t.Run("KEY: "+strconv.Quote(value), func(t *testing.T) {
 			v, err := Source{Lookup: mapLookup(map[string]string{"ENVX_PAD": value})}.Secret(key)
 			if err != nil || v.Reveal() != value {

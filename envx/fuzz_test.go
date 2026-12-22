@@ -78,12 +78,12 @@ func FuzzKeyValidation(f *testing.F) {
 	})
 }
 
-// FuzzBool asserts Bool never panics on arbitrary env values and always
-// returns one of {true, false, fallback-consistent}, i.e. a recognized
-// spelling decides, anything else yields the fallback.
+// FuzzBool checks Bool against boolWords, the documented spellings: a
+// trimmed value that is one of them decides, in any letter case, and any
+// other value gives the fallback.
 func FuzzBool(f *testing.F) {
 	silenceWarns(f)
-	for _, s := range []string{"", "true", "FALSE", " on ", "2", "ture", "🚀", "TRUE\n"} {
+	for _, s := range []string{"", "true", "FALSE", " on ", "2", "ture", "\U0001f680", "TRUE\n", "yEs", "\uff34\uff32\uff35\uff25"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, v string) {
@@ -91,26 +91,24 @@ func FuzzBool(f *testing.F) {
 			t.Skip() // setenv rejects NUL
 		}
 		t.Setenv("ENVX_FUZZ_BOOL", v)
-		gotTrue := Bool(K("ENVX_FUZZ_BOOL"), true)
-		gotFalse := Bool(K("ENVX_FUZZ_BOOL"), false)
-		// If the two fallbacks disagree, the value was unrecognized (or
-		// empty) and each call returned its own fallback. If they agree, the
-		// value decided the result deterministically.
-		if gotTrue != gotFalse {
-			if gotTrue != true || gotFalse != false {
-				t.Errorf("fallback passthrough broken: (%v,%v) for %q", gotTrue, gotFalse, v)
+		want, ok := boolWords[strings.TrimSpace(v)]
+		for _, fallback := range []bool{true, false} {
+			if !ok {
+				want = fallback
+			}
+			if got := Bool(K("ENVX_FUZZ_BOOL"), fallback); got != want {
+				t.Errorf("Bool(%q, %v) = %v, want %v", v, fallback, got, want)
 			}
 		}
 	})
 }
 
-// FuzzBoolStrict pins the strict/tolerant consistency contract for booleans,
-// which is the shared-parser guarantee stated as an invariant: whatever
-// BoolStrict accepts, Bool returns identically regardless of its fallback, and
-// whatever BoolStrict rejects, Bool falls back on.
+// FuzzBoolStrict checks BoolStrict against boolWords: blank is
+// (false, false, nil), a documented spelling (b, true, nil), and anything
+// else (false, false, err) with the fixed message.
 func FuzzBoolStrict(f *testing.F) {
 	silenceWarns(f)
-	for _, s := range []string{"", "true", "FALSE", " on ", "off", "2", "ture", "t", "🚀", "TRUE\n"} {
+	for _, s := range []string{"", "true", "FALSE", " on ", "off", "2", "ture", "t", "\U0001f680", "TRUE\n", "nO", " \t "} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, v string) {
@@ -119,26 +117,47 @@ func FuzzBoolStrict(f *testing.F) {
 		}
 		t.Setenv("ENVX_FUZZ_BOOLSTRICT", v)
 		b, ok, err := BoolStrict(K("ENVX_FUZZ_BOOLSTRICT"))
-		if ok && err != nil {
-			t.Fatalf("ok with non-nil err for %q", v)
-		}
-		if !ok && b {
-			t.Fatalf("!ok with true value for %q", v)
-		}
-		tolerantTrue := Bool(K("ENVX_FUZZ_BOOLSTRICT"), true)
-		tolerantFalse := Bool(K("ENVX_FUZZ_BOOLSTRICT"), false)
-		if ok { // strict parsed: the value decides, both fallbacks agree with it
-			if tolerantTrue != b || tolerantFalse != b {
-				t.Errorf("strict %v disagrees with tolerant (%v,%v) for %q", b, tolerantTrue, tolerantFalse, v)
+		raw := strings.TrimSpace(v)
+		want, known := boolWords[raw]
+		switch {
+		case raw == "":
+			if b || ok || err != nil {
+				t.Fatalf("BoolStrict(%q) = (%v, %v, %v), want (false, false, nil)", v, b, ok, err)
 			}
-			return
+		case !known:
+			if b || ok || err == nil {
+				t.Fatalf("BoolStrict(%q) = (%v, %v, %v), want (false, false, an error)", v, b, ok, err)
+			}
+		case b != want || !ok || err != nil:
+			t.Fatalf("BoolStrict(%q) = (%v, %v, %v), want (%v, true, nil)", v, b, ok, err, want)
 		}
-		// unset/empty or malformed: each tolerant call returned its fallback
-		if !tolerantTrue || tolerantFalse {
-			t.Errorf("tolerant did not fall back (%v,%v) while strict declined %q", tolerantTrue, tolerantFalse, v)
-		}
+		assertStrictErrorFixed(t, err, K("ENVX_FUZZ_BOOLSTRICT"), wantBool)
 	})
 }
+
+// boolWords maps each documented Bool spelling, in every ASCII letter case,
+// to its value. It is built from the words of docs/behavior.md, not from
+// parseBool, so the fuzz targets that read it are an independent oracle.
+var boolWords = func() map[string]bool {
+	m := map[string]bool{}
+	for word, b := range map[string]bool{"true": true, "1": true, "yes": true, "on": true, "false": false, "0": false, "no": false, "off": false} {
+		spellings := []string{""}
+		for i := range len(word) {
+			var next []string
+			for _, p := range spellings {
+				next = append(next, p+word[i:i+1])
+				if c := word[i]; 'a' <= c && c <= 'z' {
+					next = append(next, p+string(rune(c-'a'+'A')))
+				}
+			}
+			spellings = next
+		}
+		for _, sp := range spellings {
+			m[sp] = b
+		}
+	}
+	return m
+}()
 
 // FuzzInt checks Int against strconv.Atoi on the trimmed input: the parsed
 // number when it parses, else the fallback.
@@ -245,46 +264,53 @@ func FuzzSecretPath(f *testing.F) {
 	})
 }
 
-// FuzzIntStrict pins the strict/tolerant consistency contract: for any value,
-// IntStrict and Int agree on what parses: a valid strict result is exactly
-// the value Int returns, a strict error is exactly the case Int falls back
-// on, and the three-state return is internally consistent.
+// FuzzIntStrict checks IntStrict, and Int with a fallback, against
+// strconv.Atoi on the trimmed input: blank is (0, false, nil), a number
+// Atoi parses (n, true, nil), and anything else (0, false, err) whose fixed
+// reason says out of range exactly when Atoi does.
 func FuzzIntStrict(f *testing.F) {
 	silenceWarns(f)
-	// The last seed parses to the first sentinel, so the seeds run the swap to a second one.
-	for _, s := range []string{"", "0", "-1", "9999999999999999999999", "1.5", " 7 ", "seven", "\xff", "-987654321"} {
+	// The last seed parses to the first fallback, so the seeds run the swap to a second one.
+	for _, s := range []string{"", "0", "-1", "9999999999999999999999", "1.5", " 7 ", "seven", "\xff", "+5", "-987654321"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, v string) {
 		if strings.ContainsRune(v, 0) {
 			t.Skip() // setenv rejects NUL
 		}
-		t.Setenv("ENVX_FUZZ_INTSTRICT", v)
-		n, ok, err := IntStrict(K("ENVX_FUZZ_INTSTRICT"))
-		if ok && err != nil {
-			t.Fatalf("ok with non-nil err for %q", v)
-		}
-		if !ok && n != 0 {
-			t.Fatalf("!ok with non-zero value %d for %q", n, v)
-		}
-		assertStrictErrorFixed(t, err, K("ENVX_FUZZ_INTSTRICT"), wantInt, wantRange)
-		sentinel := -987654321
-		if ok && n == sentinel {
-			sentinel = 42 // differs from the parse, so a wrong fallback fails
-		}
-		tolerant := Int(K("ENVX_FUZZ_INTSTRICT"), sentinel)
+		key := K("ENVX_FUZZ_INTSTRICT")
+		t.Setenv(key.String(), v)
+		n, ok, err := IntStrict(key)
+		raw := strings.TrimSpace(v)
+		want, perr := strconv.Atoi(raw)
 		switch {
-		case ok: // strict parsed: tolerant must return the same value
-			if tolerant != n {
-				t.Errorf("strict %d disagrees with tolerant %d for %q", n, tolerant, v)
+		case raw == "":
+			if n != 0 || ok || err != nil {
+				t.Fatalf("IntStrict(%q) = (%d, %v, %v), want (0, false, nil)", v, n, ok, err)
 			}
-		default: // unset/empty or malformed: tolerant must have fallen back
-			if tolerant != sentinel && n == 0 && err == nil {
-				t.Errorf("strict says unset but tolerant parsed %d for %q", tolerant, v)
+		case perr != nil:
+			reason := wantInt
+			if errors.Is(perr, strconv.ErrRange) {
+				reason = wantRange
 			}
-			if err != nil && tolerant != sentinel {
-				t.Errorf("strict errored but tolerant parsed %d for %q", tolerant, v)
+			if n != 0 || ok || err == nil || err.Error() != malformedMessage(key, reason) {
+				t.Fatalf("IntStrict(%q) = (%d, %v, %v), want (0, false, %q)", v, n, ok, err, malformedMessage(key, reason))
 			}
+		case n != want || !ok || err != nil:
+			t.Fatalf("IntStrict(%q) = (%d, %v, %v), want (%d, true, nil)", v, n, ok, err, want)
+		}
+		// The fallback differs from the parse, so a tolerant call that falls
+		// back on a valid value fails.
+		fallback := -987654321
+		if perr == nil && want == fallback {
+			fallback = 42
+		}
+		wantTolerant := want
+		if raw == "" || perr != nil {
+			wantTolerant = fallback
+		}
+		if got := Int(key, fallback); got != wantTolerant {
+			t.Errorf("Int(%q, %d) = %d, want %d", v, fallback, got, wantTolerant)
 		}
 	})
 }

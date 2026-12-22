@@ -11,9 +11,10 @@ import (
 )
 
 // ErrBlankSecret is returned by the secret calls when KEY, or the file
-// KEY_FILE names, holds no visible character: only whitespace, format
-// characters such as a byte-order mark, and variation selectors, a KEY set to
-// the empty string beside an unset KEY_FILE included. Such a value is a broken
+// KEY_FILE names, holds no visible character: only characters Unicode marks
+// White_Space or Default_Ignorable_Code_Point, such as a byte-order mark, a
+// zero-width space, a variation selector or a Hangul filler, a KEY set to the
+// empty string beside an unset KEY_FILE included. Such a value is a broken
 // mount, an unset interpolation or a paste nobody can type, not a secret. It
 // is not a *MissingError, so a caller's default never hides a variable the
 // operator did set.
@@ -23,11 +24,28 @@ var ErrBlankSecret = errors.New("envx: secret is blank")
 // returned as set, padding included, so a caller can still judge it.
 func invisible(s string) bool {
 	for _, c := range s {
-		if !unicode.IsSpace(c) && !unicode.Is(unicode.Cf, c) && !unicode.Is(unicode.Variation_Selector, c) {
+		if !blank(c) {
 			return false
 		}
 	}
 	return true
+}
+
+// blank reports whether c is White_Space or Default_Ignorable_Code_Point. Go
+// has no table for the second, so blank derives it as Unicode's
+// DerivedCoreProperties.txt does: Other_Default_Ignorable_Code_Point, the
+// format characters (Cf) and the variation selectors, less the format
+// characters meant to be seen, which are Prepended_Concatenation_Mark, the
+// interlinear annotation characters U+FFF9 to U+FFFB and the Egyptian
+// hieroglyph format characters U+13430 to U+1343F.
+func blank(c rune) bool {
+	switch {
+	case unicode.In(c, unicode.White_Space, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector):
+		return true
+	case !unicode.Is(unicode.Cf, c), unicode.Is(unicode.Prepended_Concatenation_Mark, c):
+		return false
+	}
+	return (c < 0xFFF9 || c > 0xFFFB) && (c < 0x13430 || c > 0x1343F)
 }
 
 // SecretSource reports which channel a secret call read: the one its value
