@@ -71,10 +71,13 @@ filesafe judges every path by one rule: it refuses a wrong file and reports who 
 | Calls | Creates | Refuses | Reports |
 | --- | --- | --- | --- |
 | `EnsurePrivateDir`, `EnsurePrivateDirInRoot`, writes, pending files and probes under `WithMode` | owner-only where the filesystem allows | a symlink, the wrong type, a name outside the root, another owner | a `*Reach`, also logged as one warning |
-| `CheckDataDir`, `EnsureDataDir`, `CheckDataDirInRoot`, `EnsureDataDirInRoot`, writes under `WithDataMode`, the lease's lock file (`Lease.Reach`) | keeping what it inherits | the same | a `*Reach` |
+| `EnsureDataDir`, `EnsureDataDirInRoot`, writes under `WithDataMode`, the lease's lock file (`Lease.Reach`) | keeping what it inherits | the same | a `*Reach` |
+| `CheckDataDir`, `CheckDataDirInRoot` | nothing | the same | a `*Reach` |
 | `ReachOf` | nothing | a nil file, an object that is neither a regular file nor a directory, a failed stat | a `*Reach` |
 
-A key or credential file is read through one descriptor, by its name inside an `*os.Root` of a folder you trust. `OpenRegularInRootNoFollow` opens it and refuses a link at its last component, `CheckDataFile` refuses the wrong type or an owner other than the effective user on that descriptor, and `ReadBoundedFile` reads it under a cap. Stop at the first error. A non-nil reach from `CheckDataFile` is a warning to report, and the read goes on. To refuse a link at an ancestor too, pin the parent with `OpenParentInRoot` and open the base through the root it returns ([Pinning a name in a shared tree](confinement.md#pinning-a-name-in-a-shared-tree)). `ReadBounded` and `ReadBoundedInRoot` judge no owner.
+A key or credential file is read through one descriptor, by its name inside an `*os.Root` of a folder you trust. `OpenRegularInRootNoFollow` opens it and refuses a link at its last component, `CheckDataFile` refuses the wrong type or an owner other than the effective user on that descriptor, and `ReadBoundedFile` reads it under a cap. Stop at the first error. A non-nil reach from `CheckDataFile` is a warning to report, and the read goes on.
+
+Judge the folder itself with the directory calls above, `CheckDataDirInRoot` for a folder inside a root. To refuse a link at an ancestor too, pin the parent with `OpenParentInRoot` and open the base through the root it returns ([Pinning a name in a shared tree](confinement.md#pinning-a-name-in-a-shared-tree)). `ReadBounded` and `ReadBoundedInRoot` judge no owner.
 
 No call returns `ErrModeTooOpen`. It and `*ModeTooOpenError` stay declared, deprecated, until the next major version.
 
