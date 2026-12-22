@@ -515,7 +515,7 @@ func TestSecret_empty_KEY_is_blank(t *testing.T) {
 	}
 }
 
-// TestSecret_KEY_channel_keeps_every_byte pins that a visible KEY is the
+// TestSecret_KEY_channel_keeps_every_byte pins that a non-blank KEY is the
 // secret as set: nothing is trimmed, so a caller that refuses edge whitespace
 // sees the bytes it must judge.
 func TestSecret_KEY_channel_keeps_every_byte(t *testing.T) {

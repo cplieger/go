@@ -6,6 +6,12 @@ This page lists, newest first, each change of envx that asks you to make an edit
 
 envx supports Linux only: its code and tests for other systems are gone, and CI builds and tests it on Linux only. Build and deploy it for Linux; a program that must build for another system keeps its current pin. A Linux build needs no change.
 
+## Blank secrets use Unicode properties
+
+A secret is blank when it is empty or made only of characters Unicode marks `White_Space` or `Default_Ignorable_Code_Point`. That set now takes in the Hangul fillers, such as U+3164 HANGUL FILLER, and other characters a renderer may ignore, such as U+034F COMBINING GRAPHEME JOINER. So envx returns `ErrBlankSecret` for a secret made only of such characters, where it returned the secret. The format characters Unicode leaves out of `Default_Ignorable_Code_Point`, such as U+0600 ARABIC NUMBER SIGN, now make a secret non-blank. Make this edit:
+
+1. Check each deployment for a secret made only of such characters, such as a Hangul filler: your app now gets `ErrBlankSecret` for it and decides whether start fails. Set the real secret on the channel the app reads: the file `KEY_FILE` names when `KEY_FILE` is set, else `KEY`. To leave an optional secret out, unset both `KEY` and `KEY_FILE`, and read it with `OptionalSecret`.
+
 ## Keys come from code
 
 A `Key` is now made only by `envx.K` or `envx.KeyOf`. See [`Key`](https://pkg.go.dev/github.com/cplieger/go/envx/v3#Key) for what each takes and what your Go gate checks. No error, panic or log line carries a proxy parser's reason, a tolerant getter's default or a callback's panic any more. Make these edits in order:
@@ -22,7 +28,7 @@ A `Key` is now made only by `envx.K` or `envx.KeyOf`. See [`Key`](https://pkg.go
 
 ## Secrets fail closed on a set but empty variable
 
-The secret calls read a variable set to the empty string as an absent secret: `OptionalSecret` read an empty `KEY_FILE` beside an unset or empty `KEY`, and an empty `KEY` beside an unset `KEY_FILE`, as absent, and `Secret` and `SecretWithSource` answered a `*MissingError` for an empty `KEY` beside an unset `KEY_FILE`. So compose's `AUTH_PASSWORD_FILE: ${UNSET}` started an app with the secret's feature off. Only both variables unset are absent now, and a `*MissingError` from a secret call means exactly that. An empty `KEY_FILE` is `ErrBlankSecretFilePath`, and an empty `KEY` with `KEY_FILE` unset is `ErrBlankSecret`, with or without `FileOnly()`. Make these edits:
+The secret calls read a variable set to the empty string as an absent secret: `OptionalSecret` read an empty `KEY_FILE` beside an unset or empty `KEY`, and an empty `KEY` beside an unset `KEY_FILE`, as absent, and `Secret` and `SecretWithSource` answered a `*MissingError` for an empty `KEY` beside an unset `KEY_FILE`. So compose's `AUTH_PASSWORD_FILE: ${UNSET}` started an app with the secret's feature off. Only both variables unset are absent now, and a `*MissingError` from a secret call means exactly that. An empty `KEY_FILE` is `ErrBlankSecretFilePath`, and an empty `KEY` with `KEY_FILE` unset is `ErrBlankSecret`, with or without `FileOnly()`. Since a present variable decides, the warning `envx.secret.key_ignored` is now logged once whenever `KEY` and `KEY_FILE` are both present, empty values included, before `KEY_FILE` is checked, where it was logged only when both were non-empty. A `FileOnly()` read refuses a non-empty `KEY` first and logs nothing. Make these edits:
 
 1. Where a deployment sets a secret's `KEY` or `KEY_FILE` to empty to leave it out, unset the variable instead: delete its compose line, or leave it out of the env file.
 2. Where your app reads an optional secret through `Secret` and treats a `*MissingError` as "no secret", replace that helper with `OptionalSecret`, which answers `(zero, false, nil)` for both variables unset. Handle its error before its `ok`: `v, ok, err := envx.OptionalSecret(key); if err != nil { return err }; if !ok { /* the feature is off */ }`. Where you need the channel, keep `SecretWithSource` and its `*MissingError` check, which now means both variables unset. Where your app gives a blank secret a policy of its own, such as an opt-in empty password, match `ErrBlankSecret` for it: an empty `KEY` now reaches that branch, where it was a `*MissingError`.
@@ -30,11 +36,11 @@ The secret calls read a variable set to the empty string as an absent secret: `O
 
 ## Optional and file-only secrets, blank values refused
 
-envx now writes the warning that a set `KEY` was ignored for `KEY_FILE`, as the event `envx.secret.key_ignored`, and refuses a secret with no visible character from either channel. Each secret error now ends with its fix by variable name, such as `; set API_KEY or API_KEY_FILE`. New, with no edit needed: `OptionalSecret`, the `FileOnly()` option and `MaxSecretFileBytes`. Make these edits in order:
+envx now writes the warning that a set `KEY` was ignored for `KEY_FILE`, as the event `envx.secret.key_ignored`, and refuses a blank secret from either channel. Blank then meant empty or made only of whitespace, format characters and variation selectors. Each secret error now ends with its fix by variable name, such as `; set API_KEY or API_KEY_FILE`. New, with no edit needed: `OptionalSecret`, the `FileOnly()` option and `MaxSecretFileBytes`. Make these edits in order:
 
-1. Rename every `envx.ErrBlankSecretFile` to `envx.ErrBlankSecret`. It also matches a `KEY` with no visible character, and a file holding only whitespace, format characters such as a byte-order mark, or variation selectors.
+1. Rename every `envx.ErrBlankSecretFile` to `envx.ErrBlankSecret`. It also matches a blank `KEY`, and a file holding only whitespace, format characters such as a byte-order mark, or variation selectors.
 2. Take three values from `SecretWithSource`, where it returned four: drop `keySet`, and delete your own warning that `KEY` was ignored for `KEY_FILE`, since envx logs it.
-3. Check each deployment for a secret `KEY` set to only spaces, tabs or other invisible characters. Such a value now fails start with `ErrBlankSecret`, where it was returned as the secret. Set the real secret, or unset the variable where the secret is optional and read it with `OptionalSecret`.
+3. Check each deployment for a secret `KEY` set to only spaces, tabs or other characters of that blank set. Such a value now fails start with `ErrBlankSecret`, where it was returned as the secret. Set the real secret, or unset the variable where the secret is optional and read it with `OptionalSecret`.
 4. Where your app reads the secret through `Secret` or `OptionalSecret` and refuses an inline `KEY` itself, because the secret must not sit in the environment, delete that check and pass `envx.FileOnly()`. [`FileOnly`](https://pkg.go.dev/github.com/cplieger/go/envx/v3#FileOnly) gives the order of its checks. Keep your own check where your policy also refuses an empty `KEY`. An app that reads `KEY_FILE` itself through `SecretFilePath` keeps its own check.
 5. Change a test that matches a secret error's whole text to the new text, which ends with the fix.
 

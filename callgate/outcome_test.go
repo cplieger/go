@@ -189,16 +189,24 @@ func TestActCompletesAfterCallerCancel(t *testing.T) {
 
 func TestActKeepsCallerDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		b := newGate(t, newStore()).Bind(t.Context(), secret("key-a"))
+		g := newGate(t, newStore(), hookFed)
+		b := g.Bind(t.Context(), secret("key-a"))
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
-		start := time.Now()
-		r := b.Act(ctx, callgate.Person, func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() })
-		if took := time.Since(start); took != time.Second {
-			t.Errorf("the write ran %v, want the caller's 1s deadline", took)
+		want, _ := ctx.Deadline()
+		var sentUnder time.Time
+		r := b.Act(ctx, callgate.Person, func(ctx context.Context) error {
+			adm := admitted(t, ctx, g, knownWrite)
+			sentUnder, _ = ctx.Deadline()
+			<-ctx.Done()
+			adm.Done(true, 0)
+			return ctx.Err()
+		})
+		if !sentUnder.Equal(want) {
+			t.Errorf("the write was sent under deadline %v, want the caller's %v", sentUnder, want)
 		}
 		if r.Outcome != callgate.OutcomeUnknown || !errors.Is(r.Err, context.DeadlineExceeded) {
-			t.Errorf("a write cut by its deadline = %+v, want OutcomeUnknown with the deadline's error", r)
+			t.Errorf("a sent write cut by its deadline = %+v, want OutcomeUnknown with the deadline's error", r)
 		}
 	})
 }

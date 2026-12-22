@@ -78,8 +78,8 @@ func assertOneWarn(t *testing.T, rec *recorder, text, jsonLogs, event, key strin
 
 // TestNoInputReachesAnyDiagnostic is the class test for input in error
 // text: a canary in every input position (each variable's value, a
-// KEY_FILE path, a file's content, an opener's errors, a parser's error and
-// declared reason, a callback's panic, a getter's fallback, a KeyOf name)
+// KEY_FILE path, a file's content, an opener's errors, a parser's error, a
+// callback's panic, a getter's fallback, a KeyOf name)
 // never reaches an error, a panic or a log line of any exported call. Each
 // case states its outcome, so a branch that stops failing fails the test.
 func TestNoInputReachesAnyDiagnostic(t *testing.T) {
@@ -110,7 +110,7 @@ func TestNoInputReachesAnyDiagnostic(t *testing.T) {
 		"C_KEY": canary, "C_KEY_FILE": "big", "C_SMALL_FILE": "small",
 		"C_REJ_FILE": "../" + canary, "C_BLANKPATH_FILE": " ", "C_BLANK_FILE": "blank",
 		"C_DIR_FILE": filepath.Join(dir, canary), "C_GONE_FILE": filepath.Join(dir, canary, "gone"),
-		"C_INVISIBLE": "\u200b", "C_FO": canary,
+		"C_BLANKKEY": "\u200b", "C_FO": canary,
 		"https_proxy": "http://" + canary + "@proxy:3128",
 	}
 	mem := Source{Lookup: mapLookup(env), Open: (&fakeOpener{files: files}).Open}
@@ -160,7 +160,7 @@ func TestNoInputReachesAnyDiagnostic(t *testing.T) {
 		"a blank file":                        {call: secret(mem, "C_BLANK"), want: anError, is: ErrBlankSecret, errHas: "secret file is blank"},
 		"a directory":                         {call: secret(osFiles, "C_DIR"), want: anError, is: ErrSecretFileUnreadable, errHas: "not a regular file"},
 		"a missing file":                      {call: secret(osFiles, "C_GONE"), want: anError, is: ErrSecretFileUnreadable, reason: fs.ErrNotExist, errHas: ": open: "},
-		"an invisible KEY":                    {call: secret(mem, "C_INVISIBLE"), want: anError, is: ErrBlankSecret, errHas: "C_INVISIBLE: secret is blank"},
+		"a blank KEY":                         {call: secret(mem, "C_BLANKKEY"), want: anError, is: ErrBlankSecret, errHas: "C_BLANKKEY: secret is blank"},
 		"FileOnly with KEY set":               {call: secret(mem, "C_FO", FileOnly()), want: anError},
 		"FileOnly with KEY_FILE unset":        {call: secret(mem, "C_UNSET", FileOnly()), want: anError},
 		"an open error":                       {call: secret(failing(&fakeOpener{openErr: func(string) error { return pathErr }}), "C_KEY"), want: anError, is: ErrSecretFileUnreadable, errHas: ": open: "},
@@ -170,11 +170,11 @@ func TestNoInputReachesAnyDiagnostic(t *testing.T) {
 		}}), "C_SMALL"), want: anError, is: ErrSecretFileUnreadable, errHas: ": read: "},
 		"a close error":    {call: secret(failing(&fakeOpener{closeErr: pathErr}), "C_SMALL"), want: anError, is: ErrSecretFileUnreadable, errHas: ": close: "},
 		"OptionalSecret":   {call: func() error { _, _, err := mem.OptionalSecret(K("C_REJ")); return err }, want: anError},
-		"SecretWithSource": {call: func() error { _, _, err := mem.SecretWithSource(K("C_INVISIBLE")); return err }, want: anError},
+		"SecretWithSource": {call: func() error { _, _, err := mem.SecretWithSource(K("C_BLANKKEY")); return err }, want: anError},
 		"SecretFilePath":   {call: func() error { _, _, err := mem.SecretFilePath(K("C_REJ")); return err }, want: anError},
 		"Proxy": {call: func() error {
 			_, err := mem.Proxy(func(h, hs, n string) (int, error) {
-				return 0, &reasoned{reason: canary, text: canary + h + hs + n}
+				return 0, errors.New(canary + h + hs + n)
 			})
 			return err
 		}, want: anError, errHas: proxyReason},

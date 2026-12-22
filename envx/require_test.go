@@ -463,7 +463,8 @@ func TestSecret_relative_KEY_FILE_is_read_from_the_working_directory(t *testing.
 
 // TestSecret_file_content_is_returned_byte_for_byte pins that a binary secret,
 // such as a raw key, keeps every byte but one trailing line ending: NUL and
-// invalid UTF-8 are content, and NUL is not whitespace, so it is not blank.
+// invalid UTF-8 are content, and NUL is neither White_Space nor
+// Default_Ignorable_Code_Point, so it is not blank.
 func TestSecret_file_content_is_returned_byte_for_byte(t *testing.T) {
 	for name, tc := range map[string]struct{ content, want string }{
 		"NUL bytes":         {content: "\x00raw\x00key\n", want: "\x00raw\x00key"},

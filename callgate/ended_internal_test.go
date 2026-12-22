@@ -8,6 +8,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/masked"
 )
 
@@ -273,7 +274,7 @@ func TestLiveStores_anEndedContextStartsNoStoreCall(t *testing.T) {
 	ended, cancel := context.WithCancel(t.Context())
 	cancel()
 	st := &storeCalls{}
-	w, r := liveWrites{st}, liveRecords{st, st}
+	w, r := liveWrites{st}, liveRecords{s: st, h: st}
 	for name, call := range map[string]func() error{
 		"CountSince":    func() error { _, _, err := w.CountSince(ended, time.Time{}); return err },
 		"AddWrite":      func() error { return w.AddWrite(ended, time.Time{}) },
@@ -329,27 +330,162 @@ func endedTestGate(t *testing.T) *Gate {
 	return g
 }
 
-// TestTeach_anEndedContextAppliesNothing: a lesson whose call's context ended
-// while it waited for the gate's lock applies nothing: no cooldown and no
-// credential wait.
-func TestTeach_anEndedContextAppliesNothing(t *testing.T) {
-	dests, _ := ParseDestinations([]string{"http://svc.test/"})
-	g, err := New(Config{Service: "svc", Destinations: dests, Classify: func(error) Answer { return Answer{Kind: OK} }, Disables: &noRecords{}})
+// endsUnderLock is a context that is live until it is read while mu is held,
+// and canceled from then on: a read made before taking mu sees it live.
+type endsUnderLock struct {
+	context.Context
+	cancel context.CancelFunc
+	mu     *sync.Mutex
+}
+
+func newEndsUnderLock(t *testing.T, mu *sync.Mutex) *endsUnderLock {
+	ctx, cancel := context.WithCancel(t.Context())
+	return &endsUnderLock{Context: ctx, cancel: cancel, mu: mu}
+}
+
+func (c *endsUnderLock) Err() error {
+	if c.Context.Err() == nil {
+		if c.mu.TryLock() {
+			c.mu.Unlock()
+			return nil
+		}
+		c.cancel()
+	}
+	return c.Context.Err()
+}
+
+func TestTeach_aContextEndedUnderTheLockAppliesNothing(t *testing.T) {
+	g := endedTestGate(t)
+	b := g.Bind(t.Context(), masked.NewSecret("key-a"))
+	for _, a := range []Answer{{Kind: Transient}, {Kind: Transient}, {Kind: Transient}, {Kind: Transient}, {Kind: Transient}, {Kind: Refused}} {
+		ctx := newEndsUnderLock(t, &g.mu)
+		if g.teach(ctx, b, a) {
+			t.Fatalf("teach applied %+v on a context that ended under the lock", a)
+		}
+	}
+	if s := b.State(); s.Health != HealthOK {
+		t.Errorf("State after lessons on contexts that ended under the lock = %+v, want ok", s)
+	}
+}
+
+func TestLearn_aLessonWhoseContextEndsUnderTheLockKeepsFnsVerdict(t *testing.T) {
+	refusal := errors.New("401 Unauthorized")
+	cfg := Config{Service: "svc", Classify: func(error) Answer { return Answer{Kind: Refused, Attributed: true, Status: 401} }, Disables: &noRecords{}}
+	g, err := New(cfg)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
 	b := g.Bind(t.Context(), masked.NewSecret("key-a"))
-	ended, cancel := context.WithCancel(t.Context())
-	cancel()
-	for range coolThreshold {
-		if g.teach(ended, b, Answer{Kind: Transient}) {
-			t.Fatal("teach applied a Transient answer on an ended context")
-		}
+	v, own := g.learn(newEndsUnderLock(t, &g.mu), b, &cfg, refusal, &sent{})
+	if v.result != resultCanceled || !errors.Is(v.err, context.Canceled) || v.answer.Kind != Transient {
+		t.Errorf("learn's verdict for a context that ended under the lock = %+v, want canceled with context.Canceled and a Transient answer", v)
 	}
-	if g.teach(ended, b, Answer{Kind: Refused}) {
-		t.Fatal("teach applied a Refused answer on an ended context")
+	if !errors.Is(own.err, refusal) || own.answer.Kind != Refused {
+		t.Errorf("learn's own verdict = %+v, want fn's refusal and its Refused answer", own)
 	}
 	if s := b.State(); s.Health != HealthOK {
-		t.Errorf("State after lessons on an ended context = %+v, want ok", s)
+		t.Errorf("State after a lesson whose context ended under the lock = %+v, want ok", s)
+	}
+}
+
+// endsAfterTheLock is a context that ends once it has been read while mu was
+// held and is then read with mu free: the read after a locked step sees it
+// ended, every read before it live.
+type endsAfterTheLock struct {
+	context.Context
+	cancel context.CancelFunc
+	mu     *sync.Mutex
+	locked bool
+}
+
+func (c *endsAfterTheLock) Err() error {
+	if c.Context.Err() == nil {
+		if !c.mu.TryLock() {
+			c.locked = true
+			return nil
+		}
+		c.mu.Unlock()
+		if c.locked {
+			c.cancel()
+		}
+	}
+	return c.Context.Err()
+}
+
+func TestLearn_aLessonThatAppliesNothingAnswersTheEndedContext(t *testing.T) {
+	refusedAnswer := Answer{Kind: Refused, Attributed: true, Status: 401}
+	transient := Answer{Kind: Transient}
+	// An applied row names the result fn's verdict keeps and the state its
+	// lesson publishes, whose delivery ends ctx; every other row's ctx ends
+	// once it is read after the lesson's locked step.
+	for _, tc := range []struct {
+		name          string
+		a             Answer
+		credential    string
+		release, left bool
+		primed        int
+		result        string
+		code          StateCode
+	}{
+		{name: "no_credential", a: refusedAnswer},
+		{name: "released_refused", a: refusedAnswer, credential: "key-a", release: true},
+		{name: "released_transient", a: transient, credential: "key-a", release: true},
+		{name: "left_set", a: refusedAnswer, credential: "key-a", left: true},
+		{name: "applied", a: refusedAnswer, credential: "key-a", result: "refused", code: StateCredentialDisabled},
+		{name: "applied_transient_no_credential", a: transient, primed: 4, result: "transient", code: StateUnreachable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fnErr := errors.New("upstream failed")
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			cfg := Config{Service: "svc", Classify: func(error) Answer { return tc.a }, Disables: &noRecords{}}
+			applied := tc.result != ""
+			if applied {
+				cfg.Observer.State = func(_ string, s State) {
+					if s.Code == tc.code {
+						cancel()
+					}
+				}
+			}
+			var s Set
+			g, err := s.Add("user:1", cfg)
+			if err != nil {
+				t.Fatalf("Add: %v", err)
+			}
+			var credential masked.Secret
+			if tc.credential != "" {
+				credential = masked.NewSecret(tc.credential)
+			}
+			b := g.Bind(t.Context(), credential)
+			for i := range tc.primed {
+				if v, _ := g.learn(t.Context(), b, &cfg, fnErr, &sent{}); v.result != tc.result || ctx.Err() != nil {
+					t.Fatalf("priming lesson %d: verdict %+v, ctx %v; want %s and ctx live", i+1, v, ctx.Err(), tc.result)
+				}
+			}
+			if tc.release {
+				b.Release()
+			}
+			if tc.left {
+				s.Remove("user:1")
+			}
+			lctx := ctx
+			if !applied {
+				lctx = &endsAfterTheLock{Context: ctx, cancel: cancel, mu: &g.mu}
+			}
+			v, own := g.learn(lctx, b, &cfg, fnErr, &sent{})
+			wantAnswer := Answer{Kind: Transient, Cause: httpclient.CauseOf(context.Canceled)}
+			if !applied && (v.result != "canceled" || !errors.Is(v.err, context.Canceled) || v.answer != wantAnswer) {
+				t.Errorf("learn's verdict = %+v, want canceled with context.Canceled and %+v", v, wantAnswer)
+			}
+			if applied && (v.result != tc.result || !errors.Is(v.err, fnErr) || v.answer != tc.a) {
+				t.Errorf("learn's verdict = %+v, want %s with fn's %v and %+v", v, tc.result, fnErr, tc.a)
+			}
+			if !errors.Is(own.err, fnErr) || own.answer != tc.a {
+				t.Errorf("learn's own verdict = %+v, want fn's error and %+v", own, tc.a)
+			}
+			if applied && (ctx.Err() == nil || b.State().Code != tc.code) {
+				t.Errorf("after the applied lesson: ctx %v, State %+v; want ctx ended and state %s", ctx.Err(), b.State(), tc.code)
+			}
+		})
 	}
 }

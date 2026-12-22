@@ -1,0 +1,12 @@
+{
+  "source": "Loki 3.7.11 (grafana/loki@sha256:4c86f2ad5003), a throwaway single-binary run captured 2026-12-17T12:22:11Z",
+  "read": "2026-12-17",
+  "request": "GET /loki/api/v1/query, instant, query count_over_time({c=\"x\"} | logfmt | (a=\"1\" and n>1) or d=\"1\" [1m]) at T, under a test tenant whose one push sent {c=\"x\"} holding \"a=0 n=bad d=1\" at T-30s (T = 2026-12-17T12:12:00Z)",
+  "status": 400,
+  "headers": {
+    "Content-Type": [
+      "text/plain; charset=utf-8"
+    ]
+  },
+  "body": "pipeline error: 'LabelFilterErr' for series: '{__error__=\"LabelFilterErr\", __error_details__=\"strconv.ParseFloat: parsing \\\"bad\\\": invalid syntax\", a=\"0\", c=\"x\", d=\"1\", n=\"bad\", service_name=\"unknown_service\"}'.\nUse a label filter to intentionally skip this error. (e.g | __error__!=\"LabelFilterErr\").\nTo skip all potential errors you can match empty errors.(e.g __error__=\"\")\nThe label filter can also be specified after unwrap. (e.g | unwrap latency | __error__=\"\" )\n"
+}

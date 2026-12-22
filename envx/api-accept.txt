@@ -1,5 +1,5 @@
 # The secret layer's decided changes: ErrBlankSecretFile becomes
-# ErrBlankSecret, which also covers a KEY with no visible character;
+# ErrBlankSecret, which also covers a blank KEY;
 # SecretWithSource drops keySet, since envx logs the ignored-KEY warning
 # itself; Secret takes the FileOnly option. The steps are in
 # docs/migrating.md.

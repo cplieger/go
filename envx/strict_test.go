@@ -79,9 +79,9 @@ func TestBoolStrict(t *testing.T) {
 }
 
 // TestBoolStrictNeverLogs is the reason BoolStrict exists: the caller owns the
-// diagnostic because the value may be sensitive, so the malformed path (the
-// one path where the tolerant Bool logs, and logs the value) must emit
-// nothing at all through the default logger, at any level.
+// diagnostic, so the malformed path, the one path where the tolerant Bool
+// logs its key and a fixed reason, must emit nothing at all through the
+// default logger, at any level.
 func TestBoolStrictNeverLogs(t *testing.T) {
 	const secretish = "hunter2-not-a-boolean"
 	for _, value := range []string{secretish, "", "   ", "true", "off"} {

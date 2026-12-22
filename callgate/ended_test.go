@@ -3,6 +3,8 @@ package callgate_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -11,6 +13,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/callgate"
+	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/masked"
 )
 
@@ -390,8 +393,6 @@ func TestWrap_aRequestEndedInAnAppCallbackAnswersItsContext(t *testing.T) {
 	}
 }
 
-// TestCall_aCallEndedInBudgetAnswersItsContext: a call whose context ends
-// while Budget runs for its upstream_reserve answers its context's error.
 func TestCall_aCallEndedInBudgetAnswersItsContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -483,4 +484,189 @@ func TestAct_aRefusalReturnedAfterTheDeadlineKeepsTheWritesOutcome(t *testing.T)
 			t.Errorf("Act whose fn returned a gate refusal after its deadline = %+v, want OutcomeRefused, a sure Answer and context.DeadlineExceeded", r)
 		}
 	})
+}
+
+func TestAct_aDeferralWhoseDeadlineEndsInBudgetIsRefused(t *testing.T) {
+	for _, unsure := range []bool{false, true} {
+		inBubble(t, fmt.Sprintf("unsure_%v", unsure), func(t *testing.T) {
+			var armed atomic.Bool
+			b := newGate(t, newStore(), hookFed, func(c *callgate.Config) {
+				c.Budget = func() []callgate.Pool {
+					if armed.Load() {
+						time.Sleep(2 * time.Minute)
+					}
+					return nil
+				}
+			}).Bind(t.Context(), secret("key-a"))
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
+			r := b.Act(ctx, callgate.Person, func(context.Context) error {
+				armed.Store(true)
+				return answer(callgate.Answer{Kind: callgate.Deferred, Pool: "core", Unsure: unsure})
+			})
+			want := callgate.Answer{Kind: callgate.Transient, Cause: httpclient.CauseTimeout, Unsure: unsure}
+			if r.Outcome != callgate.OutcomeRefused || !errors.Is(r.Err, context.DeadlineExceeded) || r.Answer != want {
+				t.Errorf("Act of a deferred write whose deadline ended in Budget = %+v, want OutcomeRefused with context.DeadlineExceeded and %+v", r, want)
+			}
+		})
+	}
+}
+
+func TestAct_aDeferralAfterAnAnsweredWriteKeepsTheWritesOutcome(t *testing.T) {
+	for _, tc := range []struct {
+		name                    string
+		status                  int
+		late, unsure, readFirst bool
+		want                    callgate.Outcome
+	}{
+		{name: "201", status: http.StatusCreated, want: callgate.OutcomeUnknown},
+		{name: "201_deadline_in_budget", status: http.StatusCreated, late: true, want: callgate.OutcomeUnknown},
+		{name: "409", status: http.StatusConflict, want: callgate.OutcomeRefused},
+		{name: "409_deadline_in_budget", status: http.StatusConflict, late: true, want: callgate.OutcomeRefused},
+		{name: "409_unsure", status: http.StatusConflict, unsure: true, want: callgate.OutcomeRefused},
+		{name: "409_unsure_deadline_in_budget", status: http.StatusConflict, late: true, unsure: true, want: callgate.OutcomeRefused},
+		{name: "409_read_then_unsure", status: http.StatusConflict, unsure: true, readFirst: true, want: callgate.OutcomeRefused},
+		{name: "409_read_then_unsure_deadline_in_budget", status: http.StatusConflict, late: true, unsure: true, readFirst: true, want: callgate.OutcomeRefused},
+	} {
+		inBubble(t, tc.name, func(t *testing.T) {
+			var armed atomic.Bool
+			g := newGate(t, newStore(), hookFed, func(c *callgate.Config) {
+				c.Budget = func() []callgate.Pool {
+					if armed.Load() {
+						time.Sleep(2 * time.Minute)
+					}
+					return nil
+				}
+			})
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
+			r := g.Bind(t.Context(), secret("key-a")).Act(ctx, callgate.Person, func(ctx context.Context) error {
+				admitted(t, ctx, g, knownWrite).Done(true, tc.status)
+				if tc.readFirst {
+					admitted(t, ctx, g, read).Done(true, http.StatusOK)
+				}
+				armed.Store(tc.late)
+				return answer(callgate.Answer{Kind: callgate.Deferred, Pool: "core", Unsure: tc.unsure})
+			})
+			wantErr, wantKind := callgate.ErrReserve, callgate.Deferred
+			if tc.late {
+				wantErr, wantKind = context.DeadlineExceeded, callgate.Transient
+			}
+			if r.Outcome != tc.want || !errors.Is(r.Err, wantErr) || r.Answer.Kind != wantKind {
+				t.Errorf("Act whose read-back was deferred after a %d write = %+v, want outcome %d with %v and a %v answer", tc.status, r, tc.want, wantErr, wantKind)
+			}
+		})
+	}
+}
+
+func TestAct_aRefusalReadAfterTheDeadlineKeepsItsOutcome(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := newGate(t, newStore(), hookFed)
+		b := g.Bind(t.Context(), secret("key-a"))
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		r := b.Act(ctx, callgate.Person, func(ctx context.Context) error {
+			admitted(t, ctx, g, knownWrite).Done(true, http.StatusUnauthorized)
+			time.Sleep(2 * time.Minute)
+			return attributedRefused()
+		})
+		if r.Outcome != callgate.OutcomeRefused || !errors.Is(r.Err, context.DeadlineExceeded) {
+			t.Errorf("Act whose refused write was read after its deadline = %+v, want OutcomeRefused with context.DeadlineExceeded", r)
+		}
+		if s := b.State(); s.Health != callgate.HealthOK {
+			t.Errorf("State after a refusal read past the deadline = %+v, want ok", s)
+		}
+	})
+}
+
+type act func(t *testing.T, ctx context.Context, g *callgate.Gate) error
+
+func TestAct_aFailureReturnedAfterTheDeadlineKeepsTheLiveOutcome(t *testing.T) {
+	const refusedOut, unknown = callgate.OutcomeRefused, callgate.OutcomeUnknown
+	fails := func(err error) act { return func(*testing.T, context.Context, *callgate.Gate) error { return err } }
+	wrote := func(status int, err error) act {
+		return func(t *testing.T, ctx context.Context, g *callgate.Gate) error {
+			adm := admitted(t, ctx, g, knownWrite)
+			if status != 0 {
+				adm.Headers(status, http.Header{})
+			}
+			adm.Done(true, status)
+			return err
+		}
+	}
+	sendFailed := func(transport, err error) act {
+		return func(t *testing.T, ctx context.Context, g *callgate.Gate) error {
+			rt := g.Wrap(roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, transport }))
+			if sendErr := sendAs(ctx, rt, http.MethodPost, "", "write", nil); !errors.Is(sendErr, transport) {
+				t.Fatalf("the write's send = %v, want the transport's %v", sendErr, transport)
+			}
+			return err
+		}
+	}
+	unclassified := func(t *testing.T, ctx context.Context, g *callgate.Gate) error {
+		_, err := g.Admit(ctx, callgate.Attempt{})
+		refusal(t, err, callgate.CodeWriteUnclassified)
+		return err
+	}
+	attributed503 := answer(callgate.Answer{Kind: callgate.Transient, Status: http.StatusServiceUnavailable, Attributed: true})
+	unattributed502 := answer(callgate.Answer{Kind: callgate.Transient, Status: http.StatusBadGateway})
+	noHost := &net.DNSError{Err: "no such host", Name: "upstream.test", IsNotFound: true}
+	for _, tc := range []struct {
+		name   string
+		fn     act
+		want   callgate.Outcome
+		unsure bool
+	}{
+		{"ok_kind", fails(okErr(http.StatusBadRequest)), refusedOut, false},
+		{"refused", fails(refused()), refusedOut, false},
+		{"limited", fails(limited(callgate.Answer{Status: http.StatusTooManyRequests})), refusedOut, false},
+		{"attributed_status", fails(attributed503), refusedOut, false},
+		{"unattributed_status", fails(unattributed502), unknown, false},
+		{"unsent_cause", fails(transient(httpclient.CauseDNS)), refusedOut, false},
+		{"cause_after_send", fails(transient(httpclient.CauseReset)), unknown, false},
+		{"unsure", fails(answer(callgate.Answer{Kind: callgate.Refused, Unsure: true})), unknown, true},
+		{"deferred", fails(answer(callgate.Answer{Kind: callgate.Deferred, Pool: "core"})), refusedOut, false},
+		{"deferred_unsure", fails(answer(callgate.Answer{Kind: callgate.Deferred, Pool: "core", Unsure: true})), refusedOut, true},
+		{"gate_refusal_before_any_send", unclassified, refusedOut, false},
+		{"write_ok_kind", wrote(http.StatusBadRequest, okErr(http.StatusBadRequest)), refusedOut, false},
+		{"write_refused", wrote(http.StatusUnauthorized, refused()), refusedOut, false},
+		{"write_429_limited", wrote(http.StatusTooManyRequests, limited(callgate.Answer{Status: http.StatusTooManyRequests})), refusedOut, false},
+		{"write_attributed_status", wrote(http.StatusServiceUnavailable, attributed503), refusedOut, false},
+		{"write_unattributed_status", wrote(http.StatusBadGateway, unattributed502), unknown, false},
+		{"write_unsent_cause", sendFailed(noHost, transient(httpclient.CauseDNS)), refusedOut, false},
+		{"write_cause_after_send", sendFailed(errors.New("connection lost"), transient(httpclient.CauseReset)), unknown, false},
+		{"write_unsure", wrote(http.StatusBadRequest, answer(callgate.Answer{Kind: callgate.OK, Status: http.StatusBadRequest, Unsure: true})), unknown, true},
+		{"write_200_ok_kind", wrote(http.StatusOK, answer(callgate.Answer{Kind: callgate.OK})), refusedOut, false},
+		{"write_200_refused", wrote(http.StatusOK, answer(callgate.Answer{Kind: callgate.Refused})), refusedOut, false},
+		{"write_200_limited", wrote(http.StatusOK, limited(callgate.Answer{})), refusedOut, false},
+		{"write_unanswered_refused", wrote(0, refused()), unknown, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, late := range []bool{false, true} {
+				name := "live"
+				if late {
+					name = "ended"
+				}
+				inBubble(t, name, func(t *testing.T) {
+					g := newGate(t, newStore(), writesBy)
+					ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+					defer cancel()
+					r := g.Bind(t.Context(), secret("key-a")).Act(ctx, callgate.Person, func(ctx context.Context) error {
+						err := tc.fn(t, ctx, g)
+						if late {
+							time.Sleep(2 * time.Minute)
+						}
+						return err
+					})
+					if r.Outcome != tc.want {
+						t.Errorf("Outcome = %d, want %d (%+v)", r.Outcome, tc.want, r)
+					}
+					want := callgate.Answer{Kind: callgate.Transient, Cause: httpclient.CauseTimeout, Unsure: tc.unsure}
+					if late && (!errors.Is(r.Err, context.DeadlineExceeded) || r.Answer != want) {
+						t.Errorf("Act whose fn returned after its deadline = %+v, want context.DeadlineExceeded and %+v", r, want)
+					}
+				})
+			}
+		})
+	}
 }

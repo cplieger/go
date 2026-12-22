@@ -13,7 +13,7 @@ envx is built for Go services in containers, configured by compose or Kubernetes
 - `Bool`, `Int` and `Duration` return your default for an unset, empty or malformed value. A malformed one also logs a warning through `slog.Default()` naming the variable and the form it wants. It never names the value, which could be a secret set on the wrong variable.
 - A key is made by `envx.K("APP_LISTEN")`, or by `envx.KeyOf` from a constant prefix and a configuration name. See [`Key`](https://pkg.go.dev/github.com/cplieger/go/envx/v3#Key) for what your build checks and what an error or log line can then name. `K` panics on a name no variable can have, such as `APP LISTEN`, so a typo fails where the key is made instead of returning the default forever.
 - `Require` returns a typed error, so startup can report every missing variable at once.
-- `Secret` reads the secret from the file `KEY_FILE` names, or from `KEY`. [Secrets](docs/behavior.md#secrets) says which one a call reads. It fails on a blank `KEY_FILE` or a secret with no visible character, and caps the file at 1 MiB. It returns the value as a `masked.Secret`, which no error, log line, JSON body or debug dump shows. Each error names the variable and the fix, never the file path.
+- `Secret` reads the secret from the file `KEY_FILE` names, or from `KEY`. [Secrets](docs/behavior.md#secrets) says which one a call reads. It fails on a blank `KEY_FILE` or a [blank](docs/behavior.md#secrets) secret, and caps the file at 1 MiB. It returns the value as a `masked.Secret`, which no error, log line, JSON body or debug dump shows. Each error names the variable and the fix, never the file path.
 - `OptionalSecret` reads a secret a deployment may leave out, and `FileOnly()` reads one from `KEY_FILE` alone, refusing a non-empty `KEY`.
 
 Consider [caarlos0/env](https://github.com/caarlos0/env) if you want your whole config parsed into a tagged struct, with float, slice, map and custom-type parsers.
@@ -109,7 +109,7 @@ The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/
 - A value never causes a panic or an exit. Only a malformed name in `K` and the zero `Key` panic, and a `Lookup` that answers a value with `ok` false. A callback's panic is raised again as envx's own fixed text, never its payload.
 - A tolerant getter and its strict variant share one parser, so they accept exactly the same values.
 - `Bool`, `Int`, `Duration` and the strict getters trim surrounding whitespace. `String` returns the value as set.
-- `Secret` reads `KEY` and then `KEY_FILE`, once each, before it opens the file. It returns `KEY` as set, and a file's content with at most one trailing line ending removed. A secret with no visible character is refused from either channel.
+- `Secret` reads `KEY` and then `KEY_FILE`, once each, before it opens the file. It returns `KEY` as set, and a file's content with at most one trailing line ending removed. A blank secret, empty or made only of characters Unicode marks `White_Space` or `Default_Ignorable_Code_Point`, is refused from either channel.
 - No error or warning carries a value, a default or a proxy parser's text. A parse error or warning names the variable and the form it wants, and a secret error names the variable and its fix, never the file path.
 - envx keeps no state, starts no goroutines and reads the environment only when a getter is called.
 
