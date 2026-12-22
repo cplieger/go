@@ -375,17 +375,16 @@ func canceledEnd(err error, unsure bool) verdict {
 	return verdict{result: resultCanceled, answer: Answer{Kind: Transient, Cause: httpclient.CauseOf(err), Unsure: unsure}, err: err}
 }
 
-// doubted reports the classifier's Unsure for err. A gate refusal's answer
-// is an attempt's lesson, and Act reads that attempt's doubt from the trail.
+// doubted reports a's Unsure for err when err carries no gate refusal.
 func doubted(err error, a Answer) bool {
 	_, gated := refusalIn(err)
 	return a.Unsure && !gated
 }
 
 // teach applies a, a Refused or Transient answer, for a live b, then writes
-// the disable record it needs; false when ctx ended before g.mu was taken,
-// which applies nothing. ctx is read under g.mu, since the wait for it can
-// outlast ctx.
+// the disable record it needs, and reports whether it applied a: a released
+// b, a Refused for b's zero credential and a ctx found ended when read under
+// g.mu apply nothing. The wait for g.mu can outlast ctx.
 func (g *Gate) teach(ctx context.Context, b *Binding, a Answer) bool {
 	var s *disableSave
 	g.mu.Lock()
@@ -393,10 +392,11 @@ func (g *Gate) teach(ctx context.Context, b *Binding, a Answer) bool {
 		g.mu.Unlock()
 		return false
 	}
-	if b.live() {
+	applied := b.live() && (a.Kind == Transient || !b.credential.IsZero())
+	if applied {
 		if a.Kind == Transient {
 			g.transient(a)
-		} else if !b.credential.IsZero() {
+		} else {
 			s = g.refused(b, a)
 		}
 	}
@@ -404,7 +404,7 @@ func (g *Gate) teach(ctx context.Context, b *Binding, a Answer) bool {
 	if s != nil {
 		g.save(ctx, s)
 	}
-	return true
+	return applied
 }
 
 // lesson is the answer a call learns from fn's error, false for nothing. A

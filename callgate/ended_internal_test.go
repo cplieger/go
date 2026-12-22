@@ -386,3 +386,103 @@ func TestLearn_aLessonWhoseContextEndsUnderTheLockKeepsFnsVerdict(t *testing.T) 
 		t.Errorf("State after a lesson whose context ended under the lock = %+v, want ok", s)
 	}
 }
+
+// endsAfterTheLock is a context that ends once it has been read while mu was
+// held and is then read with mu free: the read after a locked step sees it
+// ended, every read before it live.
+type endsAfterTheLock struct {
+	context.Context
+	cancel context.CancelFunc
+	mu     *sync.Mutex
+	locked bool
+}
+
+func (c *endsAfterTheLock) Err() error {
+	if c.Context.Err() == nil {
+		if !c.mu.TryLock() {
+			c.locked = true
+			return nil
+		}
+		c.mu.Unlock()
+		if c.locked {
+			c.cancel()
+		}
+	}
+	return c.Context.Err()
+}
+
+// TestLearn_aLessonThatAppliesNothingAnswersTheEndedContext: a Refused or
+// Transient answer that teaches a released binding, or a Refused one a
+// binding with no credential, nothing, so a ctx that ends after the lesson's
+// lock answers canceled; an applied lesson keeps fn's verdict.
+func TestLearn_aLessonThatAppliesNothingAnswersTheEndedContext(t *testing.T) {
+	refusedAnswer := Answer{Kind: Refused, Attributed: true, Status: 401}
+	for _, tc := range []struct {
+		name              string
+		a                 Answer
+		credential        string
+		release, canceled bool
+	}{
+		{name: "no_credential", a: refusedAnswer, canceled: true},
+		{name: "released_refused", a: refusedAnswer, credential: "key-a", release: true, canceled: true},
+		{name: "released_transient", a: Answer{Kind: Transient}, credential: "key-a", release: true, canceled: true},
+		{name: "applied", a: refusedAnswer, credential: "key-a"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fnErr := errors.New("upstream failed")
+			cfg := Config{Service: "svc", Classify: func(error) Answer { return tc.a }, Disables: &noRecords{}}
+			g, err := New(cfg)
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			var credential masked.Secret
+			if tc.credential != "" {
+				credential = masked.NewSecret(tc.credential)
+			}
+			b := g.Bind(t.Context(), credential)
+			if tc.release {
+				b.Release()
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			v, own := g.learn(&endsAfterTheLock{Context: ctx, cancel: cancel, mu: &g.mu}, b, &cfg, fnErr, &sent{})
+			if tc.canceled && (v.result != resultCanceled || !errors.Is(v.err, context.Canceled)) {
+				t.Errorf("learn's verdict = %+v, want canceled with context.Canceled", v)
+			}
+			if !tc.canceled && (v.result != kindResult(tc.a.Kind) || !errors.Is(v.err, fnErr)) {
+				t.Errorf("learn's verdict = %+v, want fn's %v", v, fnErr)
+			}
+			if !errors.Is(own.err, fnErr) || own.answer != tc.a {
+				t.Errorf("learn's own verdict = %+v, want fn's error and %+v", own, tc.a)
+			}
+		})
+	}
+}
+
+// TestProbe_aCleanupEndedWaitingForTheRecordsLockIsHeardAsCanceled: a
+// passing Probe whose cleanup waits for the records lock until its context
+// ends answers the context's error and is heard as canceled.
+func TestProbe_aCleanupEndedWaitingForTheRecordsLockIsHeardAsCanceled(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var heard string
+		dests, _ := ParseDestinations([]string{"http://svc.test/"})
+		g, err := New(Config{
+			Service: "svc", Destinations: dests, Classify: func(error) Answer { return Answer{Kind: OK} }, Disables: &noRecords{},
+			Observer: Observer{Call: func(_ string, _ Class, result string, _ time.Duration) { heard = result }},
+		})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		g.records <- struct{}{}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		cleared, err := g.Probe(ctx, masked.NewSecret("key-a"), func(context.Context) error { return nil })
+		<-g.records
+		if cleared || !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("Probe whose cleanup waited out its deadline for the records lock = %v, %v; want false and context.DeadlineExceeded", cleared, err)
+		}
+		if heard != resultCanceled {
+			t.Errorf("Observer.Call heard the cleanup ended at the records lock as %q, want canceled", heard)
+		}
+	})
+}

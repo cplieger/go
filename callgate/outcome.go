@@ -128,15 +128,18 @@ func (b *Binding) Act(ctx context.Context, c Class, fn func(context.Context) err
 		w := tr.write
 		// fn's error is the last write's own answer, read with its
 		// attribution, unless another attempt followed the write or the
-		// client deferred one unsent after it.
-		answers := !tr.afterWrite && own.answer.Kind != Deferred
+		// client deferred one unsent after it. Then only the classifier's
+		// doubt of fn's error moves the write's outcome, and a deferral,
+		// which describes an attempt never sent, has none.
+		deferred := own.answer.Kind == Deferred
+		answers := !tr.afterWrite && !deferred
 		if !answers || !w.answered {
 			o = lessSure(o, w.outcome)
 		}
-		if answers {
+		switch {
+		case answers:
 			o = lessSure(o, OutcomeOf(own.err, own.answer))
-		}
-		if doubted(own.err, own.answer) {
+		case !deferred && doubted(own.err, own.answer):
 			o = OutcomeUnknown
 		}
 	case tr.last.ok:
