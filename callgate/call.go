@@ -329,9 +329,9 @@ func (g *Gate) refuse(code errcode.Code, until time.Time) error {
 }
 
 // learn turns fn's error into the call's verdict and at most one
-// transition. A call whose ctx ended before a lesson applied teaches only a
-// limit and answers canceledEnd. last is the attempt the gate sent last in
-// the call.
+// transition. A call whose ctx it sees ended teaches only a limit and
+// answers canceledEnd, unless a refusal or Transient lesson applied first.
+// last is the attempt the gate sent last in the call.
 func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error, last *sent) (v, own verdict) {
 	if err == nil {
 		if b.live() {

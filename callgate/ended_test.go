@@ -512,11 +512,21 @@ func TestAct_aDeferralWhoseDeadlineEndsInBudgetIsRefused(t *testing.T) {
 }
 
 // The client deferred fn's read-back on its reserve after the write was
-// answered 2xx: the deferral never reached the gate, and the write may have
-// run.
+// answered: the deferral never reached the gate, so the write's own answer
+// decides.
 func TestAct_aDeferralAfterAnAnsweredWriteKeepsTheWritesOutcome(t *testing.T) {
-	for _, late := range []bool{false, true} {
-		inBubble(t, fmt.Sprintf("deadline_in_budget_%v", late), func(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		late   bool
+		want   callgate.Outcome
+	}{
+		{"201", http.StatusCreated, false, callgate.OutcomeUnknown},
+		{"201_deadline_in_budget", http.StatusCreated, true, callgate.OutcomeUnknown},
+		{"409", http.StatusConflict, false, callgate.OutcomeRefused},
+		{"409_deadline_in_budget", http.StatusConflict, true, callgate.OutcomeRefused},
+	} {
+		inBubble(t, tc.name, func(t *testing.T) {
 			var armed atomic.Bool
 			g := newGate(t, newStore(), hookFed, func(c *callgate.Config) {
 				c.Budget = func() []callgate.Pool {
@@ -529,12 +539,16 @@ func TestAct_aDeferralAfterAnAnsweredWriteKeepsTheWritesOutcome(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
 			r := g.Bind(t.Context(), secret("key-a")).Act(ctx, callgate.Person, func(ctx context.Context) error {
-				admitted(t, ctx, g, knownWrite).Done(true, http.StatusCreated)
-				armed.Store(late)
+				admitted(t, ctx, g, knownWrite).Done(true, tc.status)
+				armed.Store(tc.late)
 				return answer(callgate.Answer{Kind: callgate.Deferred, Pool: "core"})
 			})
-			if r.Outcome != callgate.OutcomeUnknown {
-				t.Errorf("Act whose read-back was deferred after a 201 write = %+v, want OutcomeUnknown", r)
+			wantErr, wantKind := callgate.ErrReserve, callgate.Deferred
+			if tc.late {
+				wantErr, wantKind = context.DeadlineExceeded, callgate.Transient
+			}
+			if r.Outcome != tc.want || !errors.Is(r.Err, wantErr) || r.Answer.Kind != wantKind {
+				t.Errorf("Act whose read-back was deferred after a %d write = %+v, want outcome %d with %v and a %v answer", tc.status, r, tc.want, wantErr, wantKind)
 			}
 		})
 	}

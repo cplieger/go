@@ -83,7 +83,7 @@ Once a hold with no stated end has passed, the first call of any class runs alon
 
 ## The connection test
 
-`Probe(ctx, credential, fn)` runs `fn` as a `Person` call in the slots. A whole-service or group hold refuses it. A pool hold, a disable, a credential wait or a cooldown never refuses it at admission, though `Wrap` and `Admit` refuse its attempt on a held pool as they refuse any call's. Of its failures it learns only a `Limited` answer. A pass is a success: it resets the credential's count, ends its wait and a cooldown, and deletes the records naming the credential, answering `cleared` true. So the person's Test button is how a disabled key comes back.
+`Probe(ctx, credential, fn)` runs `fn` as a `Person` call in the slots. A whole-service or group hold refuses it. A pool hold, a disable, a credential wait or a cooldown never refuses it at admission, though `Wrap` and `Admit` refuse its attempt on a held pool as they refuse any call's. Of its failures it learns only a `Limited` answer. A pass, `fn`'s nil error and a cleanup that succeeded, resets the credential's count, ends its wait and a cooldown, and deletes the records naming the credential; `cleared` is true when a stored or remembered disable went. So the person's Test button is how a disabled key comes back.
 
 ## State and the observer
 

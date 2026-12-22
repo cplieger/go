@@ -24,10 +24,11 @@ type Result struct {
 	Err error
 	// Answer is what the call learned of fn's error: the classifier's
 	// reading, or for a gate refusal the lesson of the attempt before it,
-	// zero when that teaches nothing. When ctx ended after fn failed and
-	// before the lesson applied, Err is ctx's and Answer is Transient with
-	// its cause, keeping the classifier's Unsure. Zero for OutcomeOK and for
-	// an action refused before fn ran.
+	// zero when that teaches nothing. When the gate sees ctx ended after fn
+	// failed, unless a refusal or Transient lesson was already applied, Err
+	// is ctx's and Answer is Transient with its cause, keeping the
+	// classifier's Unsure. Zero for OutcomeOK and for an action refused
+	// before fn ran.
 	Answer  Answer
 	Outcome Outcome
 }
