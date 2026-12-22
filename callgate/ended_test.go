@@ -390,8 +390,6 @@ func TestWrap_aRequestEndedInAnAppCallbackAnswersItsContext(t *testing.T) {
 	}
 }
 
-// TestCall_aCallEndedInBudgetAnswersItsContext: a call whose context ends
-// while Budget runs for its upstream_reserve answers its context's error.
 func TestCall_aCallEndedInBudgetAnswersItsContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()

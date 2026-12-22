@@ -22,8 +22,10 @@ const (
 type Result struct {
 	// Err is the action's error, nil for OutcomeOK.
 	Err error
-	// Answer is the classifier's reading of Err, zero for OutcomeOK and
-	// for a refusal made before anything was sent.
+	// Answer is what the call learned of fn's error: the classifier's
+	// reading, the lesson of the attempt a gate refusal followed, or, once
+	// ctx's end replaced fn's error in Err, Transient with ctx's cause. It is
+	// zero for OutcomeOK and for an action refused before fn ran.
 	Answer  Answer
 	Outcome Outcome
 }
@@ -100,7 +102,8 @@ func unsent(c httpclient.Cause) bool {
 // Act runs fn, one write, once as a call of class c (Person for a press,
 // Background for the app's own loop) and answers whether it ran (docs/actions.md);
 // Call's admission, slots and learning apply. A ctx that ends before fn is
-// called runs nothing; fn runs on ctx's values and deadline without its cancel.
+// called runs nothing; fn runs on ctx's values and deadline without its cancel,
+// and a deadline that ends after fn returned leaves the outcome to fn's error.
 // Act sees only the attempts fn sends through this gate's Wrap or Admit, and
 // tells a write by Config.WriteOf or the Attempt's fact, which must be known
 // for every attempt that may write. Like Call's, fn must not call its own
@@ -112,6 +115,7 @@ func (b *Binding) Act(ctx context.Context, c Class, fn func(context.Context) err
 	end, err := b.run(ctx, c, true, fn)
 	b.g.observeCall(c, end.result, end.took)
 	var o Outcome
+	own := &end.own
 	switch tr := end.trail; {
 	case err == nil:
 		return Result{Outcome: OutcomeOK}
@@ -126,15 +130,15 @@ func (b *Binding) Act(ctx context.Context, c Class, fn func(context.Context) err
 		if !tr.afterWrite {
 			// fn's error is the last write's own answer, read with its
 			// attribution.
-			o = lessSure(o, OutcomeOf(err, end.answer))
+			o = lessSure(o, OutcomeOf(own.err, own.answer))
 		}
-		if _, gated := refusalIn(err); end.answer.Unsure && !gated {
+		if own.doubted() {
 			o = OutcomeUnknown
 		}
 	case tr.last.ok:
 		o = OutcomeRefused
 	default:
-		o = OutcomeOf(err, end.answer)
+		o = OutcomeOf(own.err, own.answer)
 	}
 	return Result{Outcome: o, Answer: end.answer, Err: err}
 }

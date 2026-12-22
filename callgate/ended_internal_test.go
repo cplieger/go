@@ -273,7 +273,7 @@ func TestLiveStores_anEndedContextStartsNoStoreCall(t *testing.T) {
 	ended, cancel := context.WithCancel(t.Context())
 	cancel()
 	st := &storeCalls{}
-	w, r := liveWrites{st}, liveRecords{st, st}
+	w, r := liveWrites{st}, liveRecords{s: st, h: st}
 	for name, call := range map[string]func() error{
 		"CountSince":    func() error { _, _, err := w.CountSince(ended, time.Time{}); return err },
 		"AddWrite":      func() error { return w.AddWrite(ended, time.Time{}) },

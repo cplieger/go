@@ -159,9 +159,19 @@ func (b *Binding) Call(ctx context.Context, c Class, fn func(context.Context) er
 type callEnd struct {
 	result string
 	answer Answer
-	trail  trail
-	took   time.Duration
-	ran    bool
+	// own is the verdict fn's error gave before ctx's end replaced it, the
+	// one Act decides the write from.
+	own   verdict
+	trail trail
+	took  time.Duration
+	ran   bool
+}
+
+// verdict is a call's Observer.Call result, its answer and its error.
+type verdict struct {
+	err    error
+	result string
+	answer Answer
 }
 
 // run admits, waits and runs fn on ctx, under Act's contract when act is
@@ -205,8 +215,9 @@ func (b *Binding) run(ctx context.Context, c Class, act bool, fn func(context.Co
 	start := time.Now()
 	err = fn(context.WithValue(context.WithValue(ctx, classKey, c), sentKey, seen))
 	end = callEnd{took: time.Since(start), ran: true, trail: seen.trail()}
-	end.result, end.answer, err = b.g.learn(ctx, b, &cfg, err, &end.trail.last)
-	return end, err
+	v, own := b.g.learn(ctx, b, &cfg, err, &end.trail.last)
+	end.result, end.answer, end.own = v.result, v.answer, own
+	return end, v.err
 }
 
 // errRepace is a final admission that found its Background start not due:
@@ -318,18 +329,18 @@ func (g *Gate) refuse(code errcode.Code, until time.Time) error {
 	return &RefusedError{Code: code, Service: g.service, Until: until}
 }
 
-// learn turns fn's error into the call's result, its answer and at most one
-// transition. A fn cut by ctx's end teaches only a limit (canceledEnd), and
-// so does one whose ctx ends in Budget or while it waits to apply a lesson.
-// last is the attempt the gate sent last in the call.
-func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error, last *sent) (string, Answer, error) {
+// learn turns fn's error into the call's verdict and at most one
+// transition. A call whose ctx ended teaches only a limit and answers
+// canceledEnd; own is the verdict fn's error gave either way. last is the
+// attempt the gate sent last in the call.
+func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error, last *sent) (v, own verdict) {
 	if err == nil {
 		if b.live() {
 			g.mu.Lock()
 			g.succeeded(b.key)
 			g.unlock()
 		}
-		return resultOK, Answer{}, nil
+		return verdict{result: resultOK}, verdict{result: resultOK}
 	}
 	a, learns := cfg.lesson(err, last)
 	if a.Kind == Limited {
@@ -337,41 +348,48 @@ func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error, la
 		// or a cancelled caller's answer still holds it.
 		g.limit(a, last)
 	}
+	own = verdict{result: kindResult(a.Kind), answer: a, err: err}
 	switch {
-	case ctx.Err() != nil:
-		return canceledEnd(ctx, err, a)
 	case !learns:
-		return refusalResult(err), Answer{}, err
-	}
-	switch a.Kind {
-	case Deferred:
-		until := reserveEnd(cfg, a.Pool)
-		if ctx.Err() != nil {
-			return canceledEnd(ctx, err, a)
+		own = verdict{result: refusalResult(err), err: err}
+	case a.Kind == Deferred:
+		re := &RefusedError{Code: CodeReserve, Service: cfg.Service, Err: cause(err)}
+		if ctx.Err() == nil {
+			re.Until = reserveEnd(cfg, a.Pool)
 		}
-		return "deferred", a, &RefusedError{Code: CodeReserve, Service: cfg.Service, Until: until, Err: cause(err)}
-	case Refused, Transient:
-		if !g.teach(ctx, b, a) {
-			return canceledEnd(ctx, err, a)
+		own.result, own.err = "deferred", re
+	case (a.Kind == Refused || a.Kind == Transient) && ctx.Err() == nil:
+		if g.teach(ctx, b, a) {
+			// A lesson applied stands, however ctx ends after it.
+			return own, own
 		}
-	case OK, Limited:
-		// OK changes no state, and g.limit above learned Limited.
 	}
-	return kindResult(a.Kind), a, err
+	if ctx.Err() != nil {
+		v = canceledEnd(ctx, &own)
+		return v, own
+	}
+	return own, own
 }
 
-// canceledEnd is the answer of a call whose ctx ended: ctx's error, and a
-// Transient answer, since what it sent may have run. It keeps a's Unsure
-// unless err, fn's error, is a gate refusal: Act reads that doubt from the
-// call's attempts.
-func canceledEnd(ctx context.Context, err error, a Answer) (string, Answer, error) {
-	_, gated := refusalIn(err)
-	return resultCanceled, Answer{Kind: Transient, Cause: httpclient.CauseOf(ctx.Err()), Unsure: a.Unsure && !gated}, ctx.Err()
+// canceledEnd is the verdict of a call whose ctx ended after fn ran: ctx's
+// error, and a Transient answer, since what it sent may have run, unsure
+// when the classifier doubted fn's error.
+func canceledEnd(ctx context.Context, own *verdict) verdict {
+	return verdict{result: resultCanceled, answer: Answer{Kind: Transient, Cause: httpclient.CauseOf(ctx.Err()), Unsure: own.doubted()}, err: ctx.Err()}
+}
+
+// doubted reports the classifier's doubt about fn's own error. A gate
+// refusal's answer is what an attempt met, and an attempt's doubt is read
+// from the call's attempts.
+func (v *verdict) doubted() bool {
+	_, gated := refusalIn(v.err)
+	return v.answer.Unsure && !gated
 }
 
 // teach applies a, a Refused or Transient answer, for a live b, then writes
-// the disable record it needs; false when ctx ended while it waited for
-// g.mu, which applies nothing.
+// the disable record it needs; false when ctx ended before g.mu was taken,
+// which applies nothing. ctx is read under g.mu, since the wait for it can
+// outlast ctx.
 func (g *Gate) teach(ctx context.Context, b *Binding, a Answer) bool {
 	var s *disableSave
 	g.mu.Lock()
@@ -446,7 +464,8 @@ func kindResult(k Kind) string {
 	return resultError
 }
 
-// refusalResult names a call that never ran.
+// refusalResult is the Observer.Call result of err, a gate refusal or ctx's
+// end: the refusal's code, canceled, else error.
 func refusalResult(err error) string {
 	if re, ok := refusalIn(err); ok {
 		return string(re.Code)

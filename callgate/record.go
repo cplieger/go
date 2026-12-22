@@ -99,7 +99,7 @@ func (g *Gate) save(ctx context.Context, s *disableSave) {
 	if !current {
 		return
 	}
-	err := g.put(ctx, liveRecords{st, st}, logger, s)
+	err := g.put(ctx, liveRecords{s: st, h: st}, logger, s)
 	g.mu.Lock()
 	g.saved(ctx, s, err)
 	g.mu.Unlock()
@@ -178,7 +178,7 @@ func (b *Binding) checkRecord(ctx context.Context) error {
 	}
 	defer g.unlockRecords()
 	g.mu.Lock()
-	done, st, logger := b.recall(ctx), liveRecords{g.cfg.Disables, g.cfg.Disables}, g.cfg.Logger
+	done, st, logger := b.recall(ctx), liveRecords{s: g.cfg.Disables, h: g.cfg.Disables}, g.cfg.Logger
 	g.mu.Unlock()
 	if done {
 		return nil
@@ -270,21 +270,24 @@ func (g *Gate) busy(ctx context.Context) error {
 
 // clearRecord is a passing Probe of credential: it forgets credential's
 // records, stored or not, reporting whether one went, then applies the
-// success.
-func (g *Gate) clearRecord(ctx context.Context, cfg *Config, credential masked.Secret) (bool, error) {
-	if err := g.lockRecords(ctx); err != nil {
-		return false, err
+// success. ended reports an exit on ctx's end, never on the store's own
+// error.
+func (g *Gate) clearRecord(ctx context.Context, cfg *Config, credential masked.Secret) (deleted, ended bool, err error) {
+	err = g.lockRecords(ctx)
+	if err != nil {
+		return false, true, err
 	}
 	defer g.unlockRecords()
-	deleted, err := g.deleteNaming(ctx, liveRecords{cfg.Disables, cfg.Disables}, credential)
+	deleted, err = g.deleteNaming(ctx, liveRecords{s: cfg.Disables, h: cfg.Disables, ended: &ended}, credential)
 	if err != nil {
-		return false, err
+		return false, ended, err
 	}
 	key := credential.Key()
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if err := endedUnless(ctx, deleted); err != nil {
-		return false, err
+	err = endedUnless(ctx, deleted)
+	if err != nil {
+		return false, true, err
 	}
 	if !credential.IsZero() && g.clearMemory(key) {
 		deleted = true
@@ -293,7 +296,7 @@ func (g *Gate) clearRecord(ctx context.Context, cfg *Config, credential masked.S
 		c.authUntil = time.Time{}
 	}
 	g.succeeded(key)
-	return deleted, nil
+	return deleted, false, nil
 }
 
 // Forget deletes credential's disable records, stored or not yet stored, so
@@ -312,7 +315,7 @@ func (g *Gate) Forget(ctx context.Context, credential masked.Secret) error {
 	}
 	defer g.unlockRecords()
 	g.mu.Lock()
-	left, st, cerr := g.left(), liveRecords{g.cfg.Disables, g.cfg.Disables}, ctx.Err()
+	left, st, cerr := g.left(), liveRecords{s: g.cfg.Disables, h: g.cfg.Disables}, ctx.Err()
 	g.mu.Unlock()
 	switch {
 	case cerr != nil:
@@ -379,7 +382,7 @@ func ForgetRecord(ctx context.Context, store DisableStore, hasher Hasher, servic
 	if !isSetKey(key) {
 		return fmt.Errorf("callgate: ForgetRecord key %q is not 1 to %d bytes of lowercase letters, digits, underscores, colons and slashes", key, maxKey)
 	}
-	deleted, err := deleteStored(ctx, liveRecords{store, hasher}, service+"/"+key, credential)
+	deleted, err := deleteStored(ctx, liveRecords{s: store, h: hasher}, service+"/"+key, credential)
 	if err != nil {
 		return fmt.Errorf("callgate: the credential's disable records could not be forgotten: %w", err)
 	}
@@ -410,42 +413,53 @@ func deleteStored(ctx context.Context, st liveRecords, name string, credential m
 
 // liveRecords is the gate's one way to its DisableStore and the Hasher that
 // matches its fingerprints: no call starts once ctx has ended, which answers
-// ctx's error instead.
+// ctx's error instead and sets *ended when ended is not nil, since a store's
+// own error can be a context error too.
 type liveRecords struct {
-	s DisableStore
-	h Hasher
+	s     DisableStore
+	h     Hasher
+	ended *bool
+}
+
+// live is ctx's error, nil while ctx has not ended.
+func (r liveRecords) live(ctx context.Context) error {
+	err := ctx.Err()
+	if err != nil && r.ended != nil {
+		*r.ended = true
+	}
+	return err
 }
 
 func (r liveRecords) Disables(ctx context.Context, gate string) ([]Record, error) {
-	if err := ctx.Err(); err != nil {
+	if err := r.live(ctx); err != nil {
 		return nil, err
 	}
 	return r.s.Disables(ctx, gate)
 }
 
 func (r liveRecords) PutDisable(ctx context.Context, gate string, rec Record) error {
-	if err := ctx.Err(); err != nil {
+	if err := r.live(ctx); err != nil {
 		return err
 	}
 	return r.s.PutDisable(ctx, gate, rec)
 }
 
 func (r liveRecords) DeleteDisable(ctx context.Context, gate, fingerprint string) error {
-	if err := ctx.Err(); err != nil {
+	if err := r.live(ctx); err != nil {
 		return err
 	}
 	return r.s.DeleteDisable(ctx, gate, fingerprint)
 }
 
 func (r liveRecords) Hash(ctx context.Context, credential masked.Secret) (string, error) {
-	if err := ctx.Err(); err != nil {
+	if err := r.live(ctx); err != nil {
 		return "", err
 	}
 	return r.h.Hash(ctx, credential)
 }
 
 func (r liveRecords) Verify(ctx context.Context, fingerprint string, credential masked.Secret) (bool, error) {
-	if err := ctx.Err(); err != nil {
+	if err := r.live(ctx); err != nil {
 		return false, err
 	}
 	return r.h.Verify(ctx, fingerprint, credential)

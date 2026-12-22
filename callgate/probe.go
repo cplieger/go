@@ -11,10 +11,11 @@ import (
 // slots, neither taking nor waiting for the trial. Only a whole-service or
 // group hold refuses it; the gate still refuses fn's attempt on a held pool, or
 // one naming no pool while a pool is held. Of its failures it learns only a
-// Limited answer. A pass ends the credential's wait and a cooldown, resets its
-// count and deletes the records naming it (cleared true). A failed fn, or a
-// record that cannot be read, checked or deleted, returns that error and
-// clears nothing.
+// Limited answer. A pass is fn's nil error and its cleanup: that ends the
+// credential's wait and a cooldown, resets its count and deletes the records
+// naming it (cleared true). A failed fn returns its error, or ctx's once ctx
+// has ended, and a record that cannot be read, checked or deleted returns that
+// error; either clears nothing.
 func (g *Gate) Probe(ctx context.Context, credential masked.Secret, fn func(context.Context) error) (cleared bool, err error) {
 	result, took := resultError, time.Duration(0)
 	defer func() { g.observeCall(Person, result, took) }()
@@ -36,11 +37,12 @@ func (g *Gate) Probe(ctx context.Context, credential masked.Secret, fn func(cont
 	err = fn(context.WithValue(context.WithValue(ctx, classKey, Person), sentKey, seen))
 	took = time.Since(start)
 	if err == nil {
-		cleared, err = g.clearRecord(ctx, &cfg, credential)
-		switch cerr := ctx.Err(); {
+		var ended bool
+		cleared, ended, err = g.clearRecord(ctx, &cfg, credential)
+		switch {
 		case err == nil:
 			result = resultOK
-		case cerr != nil && err == cerr: //nolint:errorlint // identity: clearRecord's own exits return ctx.Err() itself
+		case ended:
 			result = resultCanceled
 		}
 		return cleared, err
