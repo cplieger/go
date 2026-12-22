@@ -450,6 +450,22 @@ func TestGenerate_RefusesAnUndrawableCaseMember(t *testing.T) {
 	}
 }
 
+// A case member's generic declaration is refused once, with arbitraries on
+// and off, under the type declaring it: it is the declaration's refusal,
+// never a draw's.
+func TestGenerate_RefusesAGenericCaseMemberEitherWay(t *testing.T) {
+	want := "github.com/cplieger/go/wiregen/v3/testdata/arbforms.GenericStamp: declares Range with type parameters, which neither httpwire's binder nor encoding/json ever calls; rename the generic method"
+	for _, arbs := range []bool{true, false} {
+		r := newEndpointRegistry(t, httpwire.Endpoint{Name: "gilds.send", Method: "POST", Path: "/api/gilds/send", Request: typ[arbforms.Gilded](), Response: typ[arbforms.Gilded]()})
+		r.Unions = []wiregen.Union{{Type: wiregen.TypeRef[arbforms.Gilded](), Tag: "kind", Cases: map[string][]string{"stamp": {"v"}}}}
+		r.opts = append(r.opts, wiregen.WithArbitraries(arbs))
+		err := r.generate(t.Context(), t.TempDir())
+		if err == nil || !strings.Contains(err.Error(), want) || strings.Count(err.Error(), "with type parameters") != 1 {
+			t.Errorf("arbitraries %v: Generate() = %v, want %q alone", arbs, err, want)
+		}
+	}
+}
+
 // A union whose case types its raw member as the union reaches itself only
 // in a request: its answer draws the raw member as any JSON, uncapped, and
 // its request entry is capped and ties itself.

@@ -381,12 +381,13 @@ func TestStrictTextEnumWriter(t *testing.T) {
 	}
 }
 
-// A stream method with a type parameter satisfies no interface, so
-// encoding/json writes the type by its kind, and so does the generator.
+// A stream method with type parameters is refused, as every generic
+// method under a name wiregen reads is.
 func TestStrictGenericStreamMethod(t *testing.T) {
-	out := mustGen(t, strictReg(nil, wiregen.TypeRef[strict.HoldsGenericStreamed]()).typesFile)
-	if !strings.Contains(out, "generic: number;") {
-		t.Errorf("types do not plan a GenericStreamed by its kind:\n%s", out)
+	err := generateErr(t, strictReg(nil, wiregen.TypeRef[strict.HoldsGenericStreamed]()))
+	want := strictPkg + ".GenericStreamed: declares MarshalJSONTo with type parameters, which neither httpwire's binder nor encoding/json ever calls; rename the generic method"
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("Generate = %v, want %q", err, want)
 	}
 }
 

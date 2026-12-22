@@ -411,11 +411,10 @@ func (*PtrEnum) MarshalText() ([]byte, error) { return []byte("one"), nil }
 // Values lists PtrEnum's members.
 func (PtrEnum) Values() []string { return []string{"one"} }
 
-// GenericStreamed's MarshalJSONTo has a type parameter, so it satisfies no
-// interface and encoding/json writes the type by its kind.
+// GenericStreamed's MarshalJSONTo has a type parameter, so encoding/json
+// never calls it, and wiregen refuses it.
 type GenericStreamed int32
 
-// MarshalJSONTo is generic, so encoding/json never calls it.
 func (GenericStreamed) MarshalJSONTo[T any](e *jsontext.Encoder) error { return nil }
 
 // HoldsGenericStreamed holds a GenericStreamed.
