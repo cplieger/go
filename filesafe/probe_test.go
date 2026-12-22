@@ -21,9 +21,6 @@ const msgProbeTeardown = "filesafe: writability probe teardown failed"
 // permission bits being enforced against the running user.
 func skipIfRootCannotBeDenied(t *testing.T) {
 	t.Helper()
-	if isWindows() {
-		t.Skip("POSIX mode bits drive directory-write permission")
-	}
 	if u, err := user.Current(); err == nil && u.Uid == "0" {
 		t.Skip("root bypasses EACCES")
 	}
@@ -98,7 +95,6 @@ func TestProbeWritable(t *testing.T) {
 
 	t.Run("missing_dir_with_mkdir_mode_succeeds", func(t *testing.T) {
 		t.Parallel()
-		skipModeOptions(t)
 		created := filepath.Join(t.TempDir(), "sub", "deeper")
 
 		res, err := ProbeWritable(t.Context(), created, WithMkdirMode(0o750))
@@ -120,7 +116,6 @@ func TestProbeWritable(t *testing.T) {
 
 	t.Run("mkdir_failure_reports_the_mkdir_phase", func(t *testing.T) {
 		t.Parallel()
-		skipModeOptions(t)
 		// A regular file in the parent chain makes MkdirAll fail without
 		// permission trickery, so the phase is reachable as root too.
 		blocker := filepath.Join(t.TempDir(), "file")
@@ -266,7 +261,6 @@ func TestProbeWritableInRoot(t *testing.T) {
 
 	t.Run("missing_subdirectory_with_mkdir_mode_succeeds", func(t *testing.T) {
 		t.Parallel()
-		skipModeOptions(t)
 		root, dir := openTestRoot(t)
 
 		res, err := ProbeWritableInRoot(t.Context(), root, "made/here", WithMkdirMode(0o755))
@@ -304,7 +298,6 @@ func TestProbeWritableInRoot(t *testing.T) {
 		for name, tc := range cases {
 			t.Run(name, func(t *testing.T) {
 				if tc.opts != nil {
-					skipModeOptions(t)
 				}
 				res, probeErr := ProbeWritableInRoot(t.Context(), root, "../escaped", tc.opts...)
 				if probeErr != nil {

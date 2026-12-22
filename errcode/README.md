@@ -2,7 +2,7 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/errcode.svg)](https://pkg.go.dev/github.com/cplieger/go/errcode) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=errcode%2Fgo.mod)](https://github.com/cplieger/go/blob/main/errcode/go.mod)
 
-errcode gives your Go services one machine error-code vocabulary. It holds the grammar a code must match, what a code means to a client, and the facts of a refused field.
+errcode gives your Go services one machine error-code vocabulary. It holds the grammar a code must match, what a code means to a client, and the facts of a refused field. It supports Linux only.
 
 A machine error code is the short token in an error body's `code` field, such as `host_not_allowed`. A client branches on it and a log query keys on it. So every service that answers one has to agree on which tokens are legal. errcode holds that agreement in one place. It depends only on [`jsonx`](../jsonx), for the largest integer a JavaScript number holds exactly, imports only `slices`, `strconv` and `unicode/utf8` from the standard library, and is licensed under Apache-2.0.
 

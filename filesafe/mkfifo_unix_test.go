@@ -1,5 +1,3 @@
-//go:build !windows && !solaris && !aix
-
 package filesafe
 
 import "syscall"

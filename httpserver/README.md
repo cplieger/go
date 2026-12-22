@@ -2,7 +2,7 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/httpserver/v3.svg)](https://pkg.go.dev/github.com/cplieger/go/httpserver/v3) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=httpserver%2Fgo.mod)](https://github.com/cplieger/go/blob/main/httpserver/go.mod)
 
-httpserver hardens your Go `net/http` server with access logging, security headers, a client IP that cannot be spoofed and graceful shutdown, serves a single-page app under a strict Content-Security-Policy, and gives a self-hosted app an HTTPS port under its own local root beside a guarded plain HTTP port.
+httpserver hardens your Go `net/http` server with access logging, security headers, a client IP that cannot be spoofed and graceful shutdown, serves a single-page app under a strict Content-Security-Policy, and gives a self-hosted app an HTTPS port under its own local root beside a guarded plain HTTP port. It supports Linux only.
 
 Every piece is a plain `http.Handler` around `http.ServeMux`, so your app keeps its own routes and error codes. It ships no router, depends only on the standard library, `golang.org/x/net/html`, `go/errcode`, `go/filesafe`, `go/health`, `go/jsonx/v2`, `go/slogx`, `go/ssrf` and `go/textsafe`, plus `golang.org/x/sync` for `imagecache`, and is licensed under Apache-2.0.
 

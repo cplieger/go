@@ -1,5 +1,3 @@
-//go:build unix && !aix && !solaris
-
 package health
 
 import (

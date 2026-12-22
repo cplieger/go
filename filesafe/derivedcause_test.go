@@ -37,12 +37,6 @@ func TestDerivedCauses_ReachNoPath(t *testing.T) {
 		call func(*testing.T, *os.Root, string) error
 		want error
 	}
-	// Windows' rooted lookup of a name through a file can refuse it with its
-	// own errno before the chain's ENOTDIR.
-	chainThroughAFile := error(syscall.ENOTDIR)
-	if isWindows() {
-		chainThroughAFile = nil
-	}
 	notExist := func(call func(*testing.T, *os.Root, string) error) derivedCase {
 		return derivedCase{call, fs.ErrNotExist}
 	}
@@ -86,7 +80,7 @@ func TestDerivedCauses_ReachNoPath(t *testing.T) {
 			_, err := WriteFile(t.Context(), filepath.Join(dir, "file", "a", "state.json"), []byte("x"), WithMkdirAll(true))
 			return err
 		}},
-		"WriteFileInRoot's parent chain through a file": {want: chainThroughAFile, call: func(t *testing.T, root *os.Root, dir string) error {
+		"WriteFileInRoot's parent chain through a file": {want: syscall.ENOTDIR, call: func(t *testing.T, root *os.Root, dir string) error {
 			if err := os.WriteFile(filepath.Join(dir, "file"), nil, 0o600); err != nil {
 				t.Fatal(err)
 			}

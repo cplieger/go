@@ -2,6 +2,10 @@
 
 This page lists, newest first, each change of httpclient that asks you to edit your code, and the edits. To find the steps between your pin and the new one, run `git diff httpclient/<your version>..httpclient/<new version> -- httpclient/docs/migrating.md` in a clone of cplieger/go, such as `git diff httpclient/v2.0.0-dev.12..httpclient/v2.0.0-dev.14 -- httpclient/docs/migrating.md`, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## httpclient builds for Linux only
+
+httpclient supports Linux only: its code and tests for other systems are gone, and CI no longer runs it on Windows or macOS. Build and deploy it for Linux; a program that must build for another system keeps its current pin. A Linux build needs no change.
+
 ## Each failed attempt is read once, and every answer comes from that read
 
 The retry verdict, `IsTransient`, `CauseOf`, `LogSafeError`, `ProxyConnectErrorOf`, the observer and the log lines now read one record of each error, so they agree on what they saw.

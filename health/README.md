@@ -2,7 +2,7 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/health/v2.svg)](https://pkg.go.dev/github.com/cplieger/go/health/v2) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=health%2Fgo.mod)](https://github.com/cplieger/go/blob/main/health/go.mod)
 
-health gives a Go service one health verdict, kept in memory, served at `GET /healthz`, and checked by the same binary when Docker asks. It needs no shell, curl or wget in the image.
+health gives a Go service one health verdict, kept in memory, served at `GET /healthz`, and checked by the same binary when Docker asks. It needs no shell, curl or wget in the image. It supports Linux only.
 
 It replaces the `curl` call a `HEALTHCHECK` usually runs. For an image that wraps a server you did not write, its `probe` package ships a static binary that checks that server's HTTP endpoint instead. The module uses the standard library and this repository's slogx at run time, and its probe binary uses only the standard library. It is licensed under Apache-2.0.
 

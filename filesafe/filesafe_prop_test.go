@@ -18,7 +18,7 @@ func TestWriteFile_RapidRoundTrip(t *testing.T) {
 	var counter int
 	rapid.Check(t, func(t *rapid.T) {
 		data := rapid.SliceOf(rapid.Byte()).Draw(t, "data")
-		modeSet := rapid.Bool().Draw(t, "modeSet") && !isWindows()
+		modeSet := rapid.Bool().Draw(t, "modeSet")
 		mode := rapid.SampledFrom([]os.FileMode{0o600, 0o644, 0o755}).Draw(t, "mode")
 
 		counter++

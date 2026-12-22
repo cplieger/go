@@ -96,7 +96,6 @@ func TestPendingFile(t *testing.T) {
 
 	t.Run("mode_applied", func(t *testing.T) {
 		t.Parallel()
-		skipModeOptions(t)
 		dir := t.TempDir()
 		path := filepath.Join(dir, "mode.txt")
 		pf, err := NewPendingFile(t.Context(), path, WithMode(0o600))
@@ -126,7 +125,6 @@ func TestPendingFile(t *testing.T) {
 
 	t.Run("mkdir_mode", func(t *testing.T) {
 		t.Parallel()
-		skipModeOptions(t)
 		dir := t.TempDir()
 		path := filepath.Join(dir, "sub", "pending.txt")
 		pf, err := NewPendingFile(t.Context(), path, WithMkdirMode(0o755))

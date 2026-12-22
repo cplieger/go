@@ -1,5 +1,3 @@
-//go:build darwin || dragonfly || freebsd || illumos || linux || netbsd || openbsd
-
 package sealed
 
 import (
@@ -8,7 +6,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -269,33 +266,21 @@ func TestOpenLogsTheRewritesOwnReach(t *testing.T) {
 	}
 }
 
-// TestWithLoggerFilesafeLines checks that filesafe's own warnings from the
-// calls sealed makes reach the KeyFile's logger and never slog.Default, at a
+// TestWithLoggerFilesafeLines checks that the calls sealed makes leave
+// filesafe silent on the KeyFile's logger and on slog.Default, at a
 // first-start Create (the key directory it makes and the key file it
-// writes), RunRotateKey and RetireKey. Off Linux filesafe reports every new
-// object's reach as unproven, so there the passed logger must receive them;
-// on Linux the objects sealed makes are owner-only and filesafe stays
-// silent. Serial: it swaps slog.Default.
+// writes), RunRotateKey and RetireKey: the objects sealed makes are
+// owner-only. Serial: it swaps slog.Default.
 func TestWithLoggerFilesafeLines(t *testing.T) {
-	needLines := func(t *testing.T, rec, def *logRecorder, step string, dirs int) {
+	needLines := func(t *testing.T, rec, def *logRecorder, step string) {
 		t.Helper()
 		if got := def.got(); len(got) != 0 {
 			t.Errorf("%s: slog.Default received %q, want nothing", step, got)
 		}
-		if runtime.GOOS == "linux" {
-			return
-		}
-		var gotDirs, files int
 		for _, l := range rec.got() {
-			switch {
-			case strings.HasPrefix(l, "WARN filesafe: private directory "):
-				gotDirs++
-			case strings.HasPrefix(l, "WARN filesafe: private file "):
-				files++
+			if strings.HasPrefix(l, "WARN filesafe: ") {
+				t.Errorf("%s: the passed logger received %q, want no filesafe warning", step, l)
 			}
-		}
-		if files == 0 || gotDirs != dirs {
-			t.Errorf("%s: the passed logger received %d directory and %d file warnings from filesafe, want %d and at least one", step, gotDirs, files, dirs)
 		}
 	}
 	t.Run("Create and RunRotateKey", func(t *testing.T) {
@@ -306,14 +291,14 @@ func TestWithLoggerFilesafeLines(t *testing.T) {
 		if err := f.Create(t.Context()); err != nil {
 			t.Fatalf("Create: %v", err)
 		}
-		needLines(t, rec, def, "Create", 1)
+		needLines(t, rec, def, "Create")
 		rot, ropt := newRecorder()
 		f = reopen(t, f, path, ropt)
 		h := newAtRestHolder(t, f.Sealer(), "x")
 		if code, _, errOut := runRotate(t, f, map[string]ResealHook{"a": h.hook()}); code != 0 || errOut != "" {
 			t.Fatalf("RunRotateKey: exit %d, stderr %q; want 0 and nothing", code, errOut)
 		}
-		needLines(t, rot, def, "RunRotateKey", 1)
+		needLines(t, rot, def, "RunRotateKey")
 	})
 	t.Run("RetireKey", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
@@ -325,7 +310,7 @@ func TestWithLoggerFilesafeLines(t *testing.T) {
 			if _, err := RetireKey(t.Context(), fx.input()); err != nil {
 				t.Fatalf("RetireKey: %v", err)
 			}
-			needLines(t, rec, def, "RetireKey", 0)
+			needLines(t, rec, def, "RetireKey")
 		})
 	})
 }

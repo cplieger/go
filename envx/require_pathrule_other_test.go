@@ -1,5 +1,3 @@
-//go:build !windows
-
 // Windows strips a path's trailing periods (https://learn.microsoft.com/en-us/dotnet/standard/io/file-path-formats#trim-characters), so these names cannot exist there.
 
 package envx

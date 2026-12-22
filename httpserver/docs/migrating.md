@@ -2,6 +2,10 @@
 
 This page lists, newest first, what each breaking change of httpserver changed and the edits a consumer makes for it. To find the steps between your pin and the new one, run `git diff httpserver/<your version>..httpserver/<new version> -- httpserver/docs/migrating.md` in a clone of cplieger/go, such as `git diff httpserver/v3.0.0-dev.39..httpserver/v3.0.0-dev.42 -- httpserver/docs/migrating.md`, and do the edits it adds oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
+## httpserver builds for Linux only
+
+httpserver supports Linux only: its code and tests for other systems are gone, and CI no longer runs it on Windows or macOS. Build and deploy it for Linux; a program that must build for another system keeps its current pin. A Linux build needs no change.
+
 ## The trust bundle's directory is opened once, at the start
 
 `OpenCerts` opens the directory of `CertConfig.TrustBundleFile` once, and every bundle read and write of that store goes through it, where each write used to resolve the bundle's path. When the directory is absent, the start creates it through its parent, which it opens for reading. If your deployment does either of these:

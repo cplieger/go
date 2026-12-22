@@ -100,15 +100,6 @@ func expiredCtx(t *testing.T) context.Context {
 	return ctx
 }
 
-// setWinsock drives the Winsock platform gate, so both arms of the
-// WSAEADDRINUSE mapping run on one platform. These tests are not parallel.
-func setWinsock(t *testing.T, on bool) {
-	t.Helper()
-	was := winsockHost
-	winsockHost = on
-	t.Cleanup(func() { winsockHost = was })
-}
-
 func TestListenErrorNamesTheSettingAndAFixedReason(t *testing.T) {
 	for name, tc := range map[string]struct {
 		ctx    func(*testing.T) context.Context
@@ -171,66 +162,6 @@ func TestListenErrorKeepsItsCauseReachable(t *testing.T) {
 		}
 		if addrErr.Addr != credAddr {
 			t.Errorf("AddrError.Addr = %q, want the address the cause carried", addrErr.Addr)
-		}
-	})
-}
-
-// TestListenErrorMapsWinsockOnlyOnWindows pins the platform gate on
-// WSAEADDRINUSE: off Windows 10048 is not a held port, so a cause that happens
-// to carry that number must not alias onto this platform's EADDRINUSE.
-func TestListenErrorMapsWinsockOnlyOnWindows(t *testing.T) {
-	t.Run("a held port on Windows", func(t *testing.T) {
-		setWinsock(t, true)
-		err := listenError(t.Context(), credSetting, bindErr(errWSAAddrInUse))
-		if want := wantPrefix + "port already in use"; err.Error() != want {
-			t.Errorf("listenError() = %q, want %q", err, want)
-		}
-		if !errors.Is(err, syscall.EADDRINUSE) {
-			t.Errorf("errors.Is(%q, EADDRINUSE) = false, want the Winsock code mapped", err)
-		}
-		errno, ok := errors.AsType[syscall.Errno](err)
-		if !ok {
-			t.Fatalf("errors.AsType[syscall.Errno](%q) = false", err)
-		}
-		if errno != errWSAAddrInUse {
-			t.Errorf("Errno = %d, want the native %d", errno, errWSAAddrInUse)
-		}
-	})
-	t.Run("a Winsock code off Windows", func(t *testing.T) {
-		setWinsock(t, false)
-		err := listenError(t.Context(), credSetting, bindErr(errWSAAddrInUse))
-		if want := wantPrefix + "the address cannot be bound"; err.Error() != want {
-			t.Errorf("listenError() = %q, want %q", err, want)
-		}
-		if strings.Contains(err.Error(), "10048") {
-			t.Errorf("listenError() = %q carries the code, which for an unrecognised errno is the caller's own number", err)
-		}
-		errno, ok := errors.AsType[syscall.Errno](err)
-		if !ok {
-			t.Fatalf("errors.AsType[syscall.Errno](%q) = false", err)
-		}
-		if errno != errWSAAddrInUse {
-			t.Errorf("Errno = %d, want the native %d", errno, errWSAAddrInUse)
-		}
-		if errors.Is(err, syscall.EADDRINUSE) {
-			t.Errorf("errors.Is(%q, EADDRINUSE) = true, want no alias off Windows", err)
-		}
-	})
-	t.Run("the platform decides the default", func(t *testing.T) {
-		err := listenError(t.Context(), credSetting, bindErr(errWSAAddrInUse))
-		wantHeldPort := runtime.GOOS == "windows"
-		if got := errors.Is(err, syscall.EADDRINUSE); got != wantHeldPort {
-			t.Errorf("errors.Is(%q, EADDRINUSE) = %t on %s, want %t: only Windows answers 10048 for a held port",
-				err, got, runtime.GOOS, wantHeldPort)
-		}
-	})
-	t.Run("an interruption carrying the Winsock code", func(t *testing.T) {
-		setWinsock(t, true)
-		ctx, cancel := context.WithCancelCause(t.Context())
-		cancel(errWSAAddrInUse)
-		err := listenInterrupted(ctx, credSetting)
-		if errors.Is(err, syscall.EADDRINUSE) {
-			t.Errorf("errors.Is(%q, EADDRINUSE) = true, want no held port read from a cancellation cause", err)
 		}
 	})
 }
@@ -581,19 +512,11 @@ func walkedWithoutPanicking(t *testing.T, err error) (closed, opError bool) {
 // errno, where matching the cause alone hides the bind failure, and the
 // subtree rule that keeps one branch of a join from settling another's.
 func TestCausedByCancellationReadsTheRecordedOutcome(t *testing.T) {
-	for name, tc := range map[string]struct {
-		errno   syscall.Errno
-		winsock bool
-	}{
-		"a held port":         {errno: syscall.EADDRINUSE},
-		"a refused bind":      {errno: syscall.EACCES},
-		"a held port Winsock": {errno: errWSAAddrInUse, winsock: true},
-	} {
+	for name, errno := range map[string]syscall.Errno{"a held port": syscall.EADDRINUSE, "a refused bind": syscall.EACCES} {
 		t.Run(name+" beside a cancellation carrying it", func(t *testing.T) {
-			setWinsock(t, tc.winsock)
 			ctx, cancel := context.WithCancelCause(context.Background())
-			cancel(tc.errno)
-			err := listenError(t.Context(), credSetting, bindErr(tc.errno))
+			cancel(errno)
+			err := listenError(t.Context(), credSetting, bindErr(errno))
 			if CausedByCancellation(ctx, err) {
 				t.Errorf("CausedByCancellation(ctx, %q) = true, want the bind failure kept", err)
 			}
@@ -689,18 +612,6 @@ func TestCausedByCancellationReadsTheRecordedOutcome(t *testing.T) {
 					t.Errorf("CausedByCancellation(ctx, %q) = false, want the matching sibling read", err)
 				}
 			})
-		}
-	})
-	t.Run("a native Winsock bind failure beside a portable cancellation cause", func(t *testing.T) {
-		setWinsock(t, true)
-		ctx, cancel := context.WithCancelCause(context.Background())
-		cancel(syscall.EADDRINUSE)
-		err := listenError(t.Context(), credSetting, bindErr(errWSAAddrInUse))
-		if CausedByCancellation(ctx, err) {
-			t.Errorf("CausedByCancellation(ctx, %q) = true, want the bind failure kept", err)
-		}
-		if want := wantPrefix + "port already in use"; err.Error() != want {
-			t.Errorf("listenError() = %q, want %q", err, want)
 		}
 	})
 	t.Run("a typed-nil node beside a context whose own stop is a typed nil", func(t *testing.T) {

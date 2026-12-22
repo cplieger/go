@@ -84,7 +84,6 @@ func TestWriteFile(t *testing.T) {
 
 	t.Run("respects_file_permissions", func(t *testing.T) {
 		t.Parallel()
-		skipModeOptions(t)
 		dir := t.TempDir()
 		path := filepath.Join(dir, "perms.txt")
 		if _, err := WriteFile(t.Context(), path, []byte("x"), WithMode(0o600)); err != nil {
@@ -217,7 +216,6 @@ func TestWriteReader(t *testing.T) {
 
 	t.Run("respects_mode_via_WithMode", func(t *testing.T) {
 		t.Parallel()
-		skipModeOptions(t)
 		dir := t.TempDir()
 		path := filepath.Join(dir, "mode.txt")
 		r := strings.NewReader("x")
@@ -251,7 +249,6 @@ func TestWriteReader(t *testing.T) {
 
 	t.Run("mkdir_mode", func(t *testing.T) {
 		t.Parallel()
-		skipModeOptions(t)
 		dir := t.TempDir()
 		path := filepath.Join(dir, "sub", "deep", "file.txt")
 		if _, err := WriteReader(t.Context(), path, strings.NewReader("nested"), WithMkdirMode(0o755)); err != nil {

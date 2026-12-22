@@ -1,5 +1,3 @@
-//go:build !windows
-
 package filesafe
 
 import (
@@ -7,7 +5,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -15,17 +12,8 @@ import (
 )
 
 // assertReach fails unless got is want, nil standing for the owner alone.
-// Off Linux no list is read, so a proven want stands for ReachUnproven with
-// the same classes; Android builds Linux's files, so it reads lists too.
 func assertReach(t *testing.T, got, want *Reach) {
 	t.Helper()
-	if runtime.GOOS != "linux" && runtime.GOOS != "android" && (want == nil || want.Kind != ReachUnproven) {
-		unproven := Reach{Kind: ReachUnproven}
-		if want != nil {
-			unproven.Principals = want.Principals
-		}
-		want = &unproven
-	}
 	switch {
 	case want == nil && got != nil:
 		t.Errorf("reach = %v, want nil (owner only)", *got)

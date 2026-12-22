@@ -2,6 +2,10 @@
 
 This page lists, newest first, each change of ownersock that asks you to make an edit, and the edit. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff ownersock/<old tag>..ownersock/<new tag> -- ownersock/docs/migrating.md` in a clone of cplieger/go; a change not listed asks nothing of you.
 
+## ownersock builds for Linux only
+
+ownersock supports Linux only: its code and tests for other systems are gone, and CI no longer runs it on Windows or macOS. Build and deploy it for Linux; a program that must build for another system keeps its current pin. A Linux build needs no change.
+
 ## Listen refuses a socket directory others can modify, and fails off Linux
 
 `Listen` now judges the socket's directory by who can modify it, with `filesafe.Trust{}.CheckCustody`, and no longer by who can read it. Off Linux it fails at start. Make these edits:

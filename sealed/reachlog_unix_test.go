@@ -1,5 +1,3 @@
-//go:build darwin || dragonfly || freebsd || illumos || linux || netbsd || openbsd
-
 package sealed
 
 import (
@@ -8,7 +6,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -222,9 +219,6 @@ func TestReachableModesOpen(t *testing.T) {
 					dir := filepath.Join(privateDir(t), "keys")
 					if err := os.Mkdir(dir, 0o700); err != nil {
 						t.Fatal(err)
-					}
-					if tc.mode&os.ModeSticky != 0 && runtime.GOOS != "linux" && os.Geteuid() != 0 {
-						t.Skip("only Linux lets a user other than root set the sticky bit on a file (chmod(2): EFTYPE on macOS and the BSDs, cleared on illumos)")
 					}
 					path := writeKeyFile(t, dir, text, tc.mode)
 					fi, lerr := os.Lstat(path)

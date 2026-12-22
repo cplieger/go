@@ -148,7 +148,6 @@ func TestNewPendingFileInRoot(t *testing.T) {
 
 	t.Run("mkdir_mode_creates_parents_inside_root", func(t *testing.T) {
 		t.Parallel()
-		skipModeOptions(t)
 		root, dir := openTestRoot(t)
 		pf, err := NewPendingFileInRoot(t.Context(), root, "nested/deep/out.txt", WithMkdirMode(0o755))
 		if err != nil {

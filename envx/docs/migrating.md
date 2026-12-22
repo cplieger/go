@@ -2,6 +2,10 @@
 
 This page lists, newest first, each change of envx that asks you to make an edit, and the edit. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff envx/<old tag>..envx/<new tag> -- envx/docs/migrating.md` in a clone of cplieger/go; a change not listed asks nothing of you. Do the edits of every section between your version and the new one, oldest first.
 
+## envx builds for Linux only
+
+envx supports Linux only: its code and tests for other systems are gone, and CI no longer runs it on Windows or macOS. Build and deploy it for Linux; a program that must build for another system keeps its current pin. A Linux build needs no change.
+
 ## Keys come from code
 
 A `Key` is now made only by `envx.K` or `envx.KeyOf`. See [`Key`](https://pkg.go.dev/github.com/cplieger/go/envx/v3#Key) for what each takes and what your Go gate checks. No error, panic or log line carries a proxy parser's reason, a tolerant getter's default or a callback's panic any more. Make these edits in order:

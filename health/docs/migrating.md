@@ -2,6 +2,10 @@
 
 This page lists, newest first, each change of health that asks you to make an edit, and the edit. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff health/<old tag>..health/<new tag> -- health/docs/migrating.md` in a clone of cplieger/go; a change not listed asks nothing of you.
 
+## health builds for Linux only
+
+health supports Linux only: its code and tests for other systems are gone, and CI no longer runs it on Windows or macOS. Build and deploy it for Linux; a program that must build for another system keeps its current pin. A Linux build needs no change.
+
 ## Status lines of overlapping calls can arrive out of order
 
 A `Status` now releases its lock before it sends `health state changed` messages and marker diagnostics to the logger. The verdict is available before logging starts, and other calls can still update the verdict and the marker. Calls that share a log handler can wait for one another's writes. When two calls overlap, their lines can reach the log in either order. Where an alert or a script takes the newest `health state changed` line by arrival as the current verdict, make these edits:

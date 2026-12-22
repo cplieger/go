@@ -12,9 +12,6 @@ import (
 )
 
 func TestLinuxOnlyFamiliesAreServedOnLinux(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("measure serves these families on Linux only")
-	}
 	fams, err := measure.NewRegistry("x").Gather(t.Context())
 	if err != nil {
 		t.Fatal(err)

@@ -9,25 +9,11 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 )
-
-// isWindows reports whether the test is running on Windows, where POSIX file
-// mode bits are not meaningful.
-func isWindows() bool { return runtime.GOOS == "windows" }
-
-// skipModeOptions skips t on Windows, where WithMode and WithMkdirMode return
-// ErrModeUnsupported before anything is created.
-func skipModeOptions(t testing.TB) {
-	t.Helper()
-	if isWindows() {
-		t.Skip("WithMode and WithMkdirMode return ErrModeUnsupported on Windows")
-	}
-}
 
 // Log messages asserted by the best-effort logging tests; sharing the
 // literals keeps the tests in lockstep with the production strings they pin.

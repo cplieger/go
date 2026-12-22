@@ -2,7 +2,7 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/envx/v3.svg)](https://pkg.go.dev/github.com/cplieger/go/envx/v3) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=envx%2Fgo.mod)](https://github.com/cplieger/go/blob/main/envx/go.mod)
 
-envx configures your Go app from environment variables and Docker secrets. Its typed getters fall back to your defaults and log a typo instead of hiding it.
+envx configures your Go app from environment variables and Docker secrets. Its typed getters fall back to your defaults and log a typo instead of hiding it. It supports Linux only.
 
 It replaces the `os.Getenv`, `strconv` and `KEY_FILE` code a service otherwise writes at startup. envx depends only on [pathinside](https://github.com/cplieger/go/tree/main/pathinside) and [masked](https://github.com/cplieger/go/tree/main/masked). Both use only the standard library. It is licensed under Apache-2.0.
 

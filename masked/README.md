@@ -2,7 +2,7 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/masked.svg)](https://pkg.go.dev/github.com/cplieger/go/masked) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=masked%2Fgo.mod)](https://github.com/cplieger/go/blob/main/masked/go.mod)
 
-masked gives your Go app a `Secret` type for passwords, tokens and API keys. No log line, error message, JSON body or debug dump can show one.
+masked gives your Go app a `Secret` type for passwords, tokens and API keys. No log line, error message, JSON body or debug dump can show one. It supports Linux only.
 
 It replaces the `string` field you would otherwise have to remember never to print. It uses only the standard library and is licensed under Apache-2.0.
 

@@ -1,5 +1,3 @@
-//go:build !windows
-
 package filesafe
 
 import (
@@ -7,7 +5,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"syscall"
 	"testing"
 )
@@ -215,12 +212,8 @@ func TestSyncDir_NameRepointedWhileOpeningIsRefused(t *testing.T) {
 		if !errors.Is(err, ErrRaced) {
 			t.Errorf("SyncDir(name repointed while opening) = %v, want ErrRaced too", err)
 		}
-		// Only on Linux is the leaf open the kernel's own no-follow open, so
-		// only there is there a failed syscall to keep an errno from.
-		if runtime.GOOS == "linux" {
-			if _, ok := errors.AsType[syscall.Errno](err); !ok {
-				t.Errorf("SyncDir(name repointed while opening) = %v, lost the open's own errno", err)
-			}
+		if _, ok := errors.AsType[syscall.Errno](err); !ok {
+			t.Errorf("SyncDir(name repointed while opening) = %v, lost the open's own errno", err)
 		}
 		if len(synced()) != 0 {
 			t.Error("the call flushed a directory although it refused the name")
@@ -257,12 +250,8 @@ func TestSyncDir_NameRepointedWhileOpeningIsRefused(t *testing.T) {
 		if !errors.Is(err, ErrRaced) {
 			t.Errorf("SyncDirInRoot(name repointed while opening) = %v, want ErrRaced too", err)
 		}
-		// Only on Linux is the in-root leaf open the kernel's own no-follow
-		// open, so only there is there a failed syscall to keep an errno from.
-		if runtime.GOOS == "linux" {
-			if _, ok := errors.AsType[syscall.Errno](err); !ok {
-				t.Errorf("SyncDirInRoot(name repointed while opening) = %v, lost the open's own errno", err)
-			}
+		if _, ok := errors.AsType[syscall.Errno](err); !ok {
+			t.Errorf("SyncDirInRoot(name repointed while opening) = %v, lost the open's own errno", err)
 		}
 		if len(synced()) != 0 {
 			t.Error("the call flushed a directory although it refused the name")
@@ -301,10 +290,8 @@ func TestSyncDir_NonDirectoryPlantedWhileOpeningIsRefused(t *testing.T) {
 		if !errors.Is(err, ErrRaced) {
 			t.Errorf("SyncDir(a file planted at the name) = %v, want ErrRaced too", err)
 		}
-		if runtime.GOOS == "linux" {
-			if _, ok := errors.AsType[syscall.Errno](err); !ok {
-				t.Errorf("SyncDir(a file planted at the name) = %v, lost the open's own errno", err)
-			}
+		if _, ok := errors.AsType[syscall.Errno](err); !ok {
+			t.Errorf("SyncDir(a file planted at the name) = %v, lost the open's own errno", err)
 		}
 		if n := len(synced()); n != 0 {
 			t.Errorf("flushes = %d, want 0", n)
@@ -332,12 +319,8 @@ func TestSyncDir_NonDirectoryPlantedWhileOpeningIsRefused(t *testing.T) {
 		if !errors.Is(err, ErrRaced) {
 			t.Errorf("SyncDirInRoot(a file planted at the name) = %v, want ErrRaced too", err)
 		}
-		// Only on Linux is the in-root leaf open the kernel's own no-follow
-		// open, so only there is there a failed syscall to keep an errno from.
-		if runtime.GOOS == "linux" {
-			if _, ok := errors.AsType[syscall.Errno](err); !ok {
-				t.Errorf("SyncDirInRoot(a file planted at the name) = %v, lost the open's own errno", err)
-			}
+		if _, ok := errors.AsType[syscall.Errno](err); !ok {
+			t.Errorf("SyncDirInRoot(a file planted at the name) = %v, lost the open's own errno", err)
 		}
 		if n := len(synced()); n != 0 {
 			t.Errorf("flushes = %d, want 0", n)

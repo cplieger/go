@@ -1,5 +1,3 @@
-//go:build !windows
-
 package filesafe
 
 import (
@@ -182,7 +180,6 @@ func TestEnsurePrivateDir_AFailedParentSyncWarnsTheReach(t *testing.T) {
 // the rename's *os.LinkError, which names the temp, is not reachable.
 // Serial: rootRename is package state.
 func TestWriteFile_APublishedRenameErrorWarnsTheReach(t *testing.T) {
-	skipModeOptions(t)
 	ref, err := WriteFile(t.Context(), filepath.Join(t.TempDir(), "ref"), []byte("r"), WithMode(0o644))
 	if err != nil || ref.Reach == nil {
 		t.Fatalf("WriteFile(ref, WithMode 0644) = (%+v, %v), want a reach", ref, err)

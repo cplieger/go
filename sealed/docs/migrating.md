@@ -2,6 +2,10 @@
 
 This page lists, newest first, each change of sealed that asks you to make an edit, and the edit. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff sealed/<old tag>..sealed/<new tag> -- sealed/docs/migrating.md` in a clone of cplieger/go; a change not listed asks nothing of you. Every release reads the key files earlier releases wrote and opens the values they sealed, as [Versioning](format.md#versioning) promises, so no upgrade migrates a key or a value.
 
+## sealed builds for Linux only
+
+sealed supports Linux only: its code and tests for other systems are gone, and CI no longer runs it on Windows or macOS. Build and deploy it for Linux; a program that must build for another system keeps its current pin. A Linux build needs no change.
+
 ## Key files and directories report who else can reach them
 
 sealed now builds on filesafe v1.3.0-dev.16 and reports reach instead of refusing it. A key file, key directory, rotation directory, rotation record or copy that someone besides the app's user can read or enter no longer fails `OpenKeyFile`, `OpenKeyFileReadOnly`, `Create`, `rotate-key` or `RetireKey`. sealed logs each one an open or a rotation finds as a `sealed.file.reachable` warning, once per call. filesafe warns, as each happens, about a directory `Create` or `rotate-key` makes, or `Create` finds, and a file `Create`, `rotate-key` or `RetireKey` writes, that others can reach ([What it logs](key-file.md#what-it-logs)).
