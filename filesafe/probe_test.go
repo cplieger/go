@@ -297,8 +297,6 @@ func TestProbeWritableInRoot(t *testing.T) {
 		}
 		for name, tc := range cases {
 			t.Run(name, func(t *testing.T) {
-				if tc.opts != nil {
-				}
 				res, probeErr := ProbeWritableInRoot(t.Context(), root, "../escaped", tc.opts...)
 				if probeErr != nil {
 					t.Fatalf("ProbeWritableInRoot(escaping) = err %v, want nil (the root refuses it as a phase failure)", probeErr)
