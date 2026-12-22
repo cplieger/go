@@ -153,7 +153,7 @@ type fatalTB struct {
 	fatal string
 }
 
-func (f *fatalTB) Helper() {}
+func (*fatalTB) Helper() {}
 
 func (f *fatalTB) Fatalf(format string, args ...any) {
 	f.fatal = fmt.Sprintf(format, args...)
