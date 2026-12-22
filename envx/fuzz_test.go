@@ -38,10 +38,11 @@ func assertStrictErrorFixed(t *testing.T, err error, key Key, reasons ...string)
 	t.Fatalf("strict error for %s = %q, want one of the fixed messages for %v", key, err, reasons)
 }
 
-// FuzzKeyValidation checks Key's grammar against a regexp oracle: the check K
-// runs panics on exactly the strings [A-Za-z_][A-Za-z0-9_]* rejects, with the
-// message wantKeyPanic builds from the oracle, so no key ever reaches it. A
-// valid key then reads through String, which has no parse and no Warn.
+// FuzzKeyValidation checks Key's check, the one K runs, against a regexp
+// oracle on any string: it panics on exactly the strings
+// [A-Za-z_][A-Za-z0-9_]* rejects, with the message wantKeyPanic builds from
+// the oracle. A valid key then reads through String, which has no parse and
+// no Warn. TestKeyNameGrammar pins that K runs this check.
 func FuzzKeyValidation(f *testing.F) {
 	for _, s := range []string{
 		"", "A", "_", "APP_PORT", "127.0.0.1:7681", "1PORT", "APP-KEY",
@@ -61,19 +62,19 @@ func FuzzKeyValidation(f *testing.F) {
 			r := recover()
 			if oracle.MatchString(s) {
 				if r != nil {
-					t.Fatalf("String of a valid %d-byte name panicked (%T)", len(s), r)
+					t.Fatalf("the key check of a valid %d-byte name panicked (%T)", len(s), r)
 				}
 				return
 			}
 			if r == nil {
-				t.Fatalf("String of an invalid %d-byte key did not panic", len(s))
+				t.Fatalf("the key check of an invalid %d-byte name did not panic", len(s))
 			}
 			msg, ok := r.(string)
 			if !ok {
 				t.Fatalf("panic value is a %T, want a string message", r)
 			}
 			if want := wantKeyPanic(s); msg != want {
-				t.Fatalf("String of an invalid %d-byte key panicked with a %d-byte message, want %q", len(s), len(msg), want)
+				t.Fatalf("the key check of an invalid %d-byte name panicked with a %d-byte message, want %q", len(s), len(msg), want)
 			}
 		}()
 		_ = String(checkedKey(s))
