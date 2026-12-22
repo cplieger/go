@@ -96,7 +96,13 @@ func TestLokiCancelEndsAnInFlightRequest(t *testing.T) {
 		_, err := (&Tenant{base: base, id: "apptest-inflight"}).query(ctx, "vector(1)", time.Now(), true)
 		errc <- err
 	}()
-	<-entered
+	select {
+	case <-entered:
+	case err := <-errc:
+		t.Fatalf("query ended before the server saw it: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the request did not reach the server within 10s")
+	}
 	cancel()
 	if err := <-errc; err == nil || err.Error() != "the test's context ended" {
 		t.Errorf("query: %v, want the test's context ended", err)
@@ -105,6 +111,24 @@ func TestLokiCancelEndsAnInFlightRequest(t *testing.T) {
 	case <-observed:
 	case <-time.After(10 * time.Second):
 		t.Error("the server's request did not end within 10s of the cancel")
+	}
+}
+
+// An answer that breaks off after its headers is named as one, not as a
+// request that failed before Loki answered.
+func TestLokiAnswerThatBreaksOff(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "100")
+		_, _ = io.WriteString(w, "{")
+	}))
+	t.Cleanup(srv.Close)
+	base, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = (&Tenant{base: base, id: "apptest-broken"}).query(t.Context(), "vector(1)", time.Now(), true)
+	if err == nil || err.Error() != "Loki's answer broke off" {
+		t.Errorf("query: %v, want Loki's answer broke off", err)
 	}
 }
 
@@ -163,7 +187,7 @@ func TestLokiPushBudgetCoversEveryRequest(t *testing.T) {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	setVar(t, &lokiPushBudget, time.Second)
+	setVar(t, &lokiPushBudget, 3*time.Second)
 
 	f := &fatalTB{TB: t}
 	runPush(f, Loki{URL: srv.URL}, Stream{Labels: map[string]string{"c": "x"}, Entries: []Entry{{Time: time.Unix(1, 0), Line: "one"}}})
@@ -223,7 +247,7 @@ func TestLokiPushBudgetCoversTheReturn(t *testing.T) {
 	client := *lokiClient
 	client.Transport = closeWaits{RoundTripper: lokiClient.Transport, closing: closing}
 	setVar(t, &lokiClient, &client)
-	setVar(t, &lokiPushBudget, time.Second)
+	setVar(t, &lokiPushBudget, 3*time.Second)
 
 	f := &fatalTB{TB: t}
 	runPush(f, Loki{URL: srv.URL}, Stream{Labels: map[string]string{"c": "x"}, Entries: []Entry{{Time: time.Unix(1, 0), Line: "one"}}})

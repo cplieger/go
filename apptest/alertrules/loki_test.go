@@ -230,7 +230,7 @@ func TestLokiPushMergesAndChecksEachSelector(t *testing.T) {
 	}))
 	loki = alertrules.Loki{URL: p.Server(t).URL}
 	r = run(t, func(tb testing.TB) { loki.Push(tb, streams()...) })
-	if want := "alertrules: Loki push: stream 1 reads back 2 of the 1 entries pushed: " +
+	if want := "alertrules: Loki push: stream 1 reads back a different count from the 1 entries pushed: " +
 		"check reject_old_samples, query_ingesters_within and ingester.max_chunk_age (docs/alert-rules.md)"; r.fatal != want {
 		t.Errorf("fatal:\n got %q\nwant %q", r.fatal, want)
 	}
@@ -357,8 +357,8 @@ func TestLokiPushReadBackMismatch(t *testing.T) {
 		want   string
 	}{
 		{"an entry Loki refused or hides", answer(t, "count-none.json"), "stream 0 reads back none of the 1 entries pushed: " + hint},
-		{"a tenant another push wrote to", answer(t, "count-two.json"), "stream 0 reads back 2 of the 1 entries pushed: " + hint},
-		{"a count that is not whole", built(http.StatusOK, countBody("1.5")), "stream 0 reads back 1.5 of the 1 entries pushed: " + hint},
+		{"a tenant another push wrote to", answer(t, "count-two.json"), "stream 0 reads back a different count from the 1 entries pushed: " + hint},
+		{"a count that is not whole", built(http.StatusOK, countBody("1.5")), "stream 0 reads back a different count from the 1 entries pushed: " + hint},
 		{
 			"a count with labels",
 			built(http.StatusOK, `{"status":"success","data":{"resultType":"vector","result":[{"metric":{"c":"x"},"value":[1,"1"]}]}}`),

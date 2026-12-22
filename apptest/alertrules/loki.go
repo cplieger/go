@@ -78,7 +78,8 @@ var (
 // lokiClient sends straight to the URL: no proxy, no redirect followed, and
 // no connection kept idle, where Go's transport would log any bytes Loki
 // sent after its answer. So no request, tenant or line goes anywhere but
-// the Loki the test names, and no answer text reaches the test log.
+// the Loki the test names, and nothing Loki sends after an answer reaches
+// the test log.
 var lokiClient = &http.Client{
 	Transport: &http.Transport{
 		DialContext:            (&net.Dialer{Timeout: 30 * time.Second}).DialContext,
@@ -108,8 +109,8 @@ var (
 // refuse or change; docs/alert-rules.md lists each check. Each Push's
 // tenant is its own only if the URL reaches Loki with the X-Scope-OrgID
 // header intact. Streams with the same labels are one stream, sent in time
-// order; the caller's streams are left as they are. A failure names
-// streams and entries by their position in the arguments, never by a
+// order; the caller's streams are left as they are. A failure names a
+// stream or entry only by its position in the arguments, never by a
 // label, a line or Loki's text.
 func (l Loki) Push(t testing.TB, streams ...Stream) *Tenant {
 	t.Helper()
@@ -146,7 +147,7 @@ func (l Loki) Push(t testing.TB, streams ...Stream) *Tenant {
 // Query returns the instant vector expr gives at, in the order Loki
 // returns it: one evaluation as Loki's ruler makes it, with no for or
 // keep_firing_for applied. A failure quotes no label, line or Loki text;
-// a parse error shows its line and column only.
+// a parse error shows at most its line and column.
 func (tn *Tenant) Query(t testing.TB, expr string, at time.Time) []Sample {
 	t.Helper()
 	if tn == nil || tn.base == nil {
@@ -418,7 +419,7 @@ func (tn *Tenant) readBack(ctx context.Context, streams []pushed) error {
 		case len(v) > 1 || len(v[0].Labels) != 0:
 			return fmt.Errorf("stream %d read-back is not one count", s.arg)
 		case v[0].Value != float64(want):
-			return fmt.Errorf("stream %d reads back %v of the %d entries pushed: %s", s.arg, v[0].Value, want, readBackHint)
+			return fmt.Errorf("stream %d reads back a different count from the %d entries pushed: %s", s.arg, want, readBackHint)
 		}
 	}
 	return nil
@@ -610,12 +611,12 @@ func (tn *Tenant) send(ctx context.Context, method, path string, q url.Values, b
 	}
 	resp, err := lokiClient.Do(req)
 	if err != nil {
-		return 0, nil, requestError(ctx, err)
+		return 0, nil, requestError(ctx, err, "the request failed before Loki answered")
 	}
 	defer func() { _ = resp.Body.Close() }()
 	data, err = io.ReadAll(io.LimitReader(resp.Body, lokiAnswerCap+1))
 	if err != nil {
-		return 0, nil, requestError(ctx, err)
+		return 0, nil, requestError(ctx, err, "Loki's answer broke off")
 	}
 	if len(data) > lokiAnswerCap {
 		return 0, nil, errors.New("the answer is over the 16 MiB cap")
@@ -623,8 +624,9 @@ func (tn *Tenant) send(ctx context.Context, method, path string, q url.Values, b
 	return resp.StatusCode, data, nil
 }
 
-// requestError names a failed request by its class.
-func requestError(ctx context.Context, err error) error {
+// requestError names a failed request by its class, and by other when
+// it is neither a timeout nor a failed dial.
+func requestError(ctx context.Context, err error, other string) error {
 	if ctx.Err() != nil {
 		return causeError(ctx)
 	}
@@ -636,5 +638,5 @@ func requestError(ctx context.Context, err error) error {
 	case errors.As(err, &op) && op.Op == "dial":
 		return errors.New("cannot connect to Loki")
 	}
-	return errors.New("the request failed before Loki answered")
+	return errors.New(other)
 }

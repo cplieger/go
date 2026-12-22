@@ -20,10 +20,13 @@ A change to `Loki` or `Tenant`, or a new Loki version, runs `alertrules/loki_int
   id=$(docker run --rm -d -p 127.0.0.1:3100:3100 \
     -v "$PWD/alertrules/testdata/loki/config.yaml:/etc/loki/config.yaml:ro" \
     grafana/loki:3.7.11 -config.file=/etc/loki/config.yaml)
-  trap 'docker stop "$id" >/dev/null' EXIT
+  trap 'docker stop "$id" >/dev/null || echo "could not stop container $id" >&2' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
   ready=no
   for i in $(seq 60); do
-    if curl -sf --max-time 2 http://127.0.0.1:3100/ready >/dev/null; then ready=yes; break; fi
+    code=$(curl -s --noproxy '*' --max-time 2 -o /dev/null -w '%{http_code}' http://127.0.0.1:3100/ready || true)
+    if [ "$code" = 200 ]; then ready=yes; break; fi
     sleep 1
   done
   [ "$ready" = yes ] || { echo "Loki did not get ready in 60 tries" >&2; exit 1; }
@@ -31,7 +34,7 @@ A change to `Loki` or `Tenant`, or a new Loki version, runs `alertrules/loki_int
 )
 ```
 
-The subshell stops only the container it started, and its exit status is the test's. CI does not run it. To record an answer again, push the entries its file's `request` names to a new tenant of that Loki, send the request at the time it names, and keep the status, the `Content-Type` and the body.
+The subshell stops only the container it started, also on an interrupt, and its exit status is the test's: a failed stop is reported and leaves that status as it is. The readiness check goes past any proxy and takes only a 200. CI does not run it. To record an answer again, push the entries its file's `request` names to a new tenant of that Loki, send the request at the time it names, and keep the status, the `Content-Type` and the body.
 
 ## One module
 

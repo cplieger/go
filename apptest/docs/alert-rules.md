@@ -91,10 +91,10 @@ After the push, `Push` counts each stream's entries over one window that holds e
 
 ### Failures
 
-A failure names a stream or entry by its position in `Push`'s arguments. It never quotes a label, a line, the URL or Loki's text, because Loki's refusals quote the tenant's labels and lines.
+A failure about one stream or entry names it by its position in `Push`'s arguments. A failure never quotes a label, a line, the URL or Loki's text, because Loki's refusals quote the tenant's labels and lines.
 
-- A parse error shows its line and column only, since the rest of Loki's message can quote any word of the query.
+- A parse error shows at most its line and column, since the rest of Loki's message can quote any word of the query.
 - A pipeline error names its kind, such as `LabelFilterErr`, and only one of Loki's own kinds, since a line can set `__error__` to any text.
-- A failed request names its class, such as a timeout.
+- A failed request names its class, such as a timeout, or an answer that broke off.
 
 Requests go straight to the URL, past any proxy the environment names, and a redirect fails the request. The URL takes a path prefix and no user, query or fragment. Each request has a minute, a whole `Push` has two, and an answer over 16 MiB fails the test.
