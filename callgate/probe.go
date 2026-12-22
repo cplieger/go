@@ -11,11 +11,10 @@ import (
 // slots, neither taking nor waiting for the trial. Only a whole-service or
 // group hold refuses it; the gate still refuses fn's attempt on a held pool, or
 // one naming no pool while a pool is held. Of its failures it learns only a
-// Limited answer. A pass is fn's nil error and its cleanup: that ends the
+// Limited answer. A pass, fn's nil error and a cleanup that succeeded, ends the
 // credential's wait and a cooldown, resets its count and deletes the records
-// naming it (cleared true). A failed fn returns its error, or ctx's once ctx
-// has ended, and a record that cannot be read, checked or deleted returns that
-// error; either clears nothing.
+// naming it, cleared reporting a stored or remembered disable gone. A failed fn
+// returns its error, ctx's once ctx ended; a failed cleanup returns its own.
 func (g *Gate) Probe(ctx context.Context, credential masked.Secret, fn func(context.Context) error) (cleared bool, err error) {
 	result, took := resultError, time.Duration(0)
 	defer func() { g.observeCall(Person, result, took) }()

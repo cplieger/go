@@ -413,15 +413,15 @@ func deleteStored(ctx context.Context, st liveRecords, name string, credential m
 
 // liveRecords is the gate's one way to its DisableStore and the Hasher that
 // matches its fingerprints: no call starts once ctx has ended, which answers
-// ctx's error instead and sets *ended when ended is not nil, since a store's
-// own error can be a context error too.
+// ctx's error instead.
 type liveRecords struct {
-	s     DisableStore
-	h     Hasher
+	s DisableStore
+	h Hasher
+	// ended, when set, is told of an exit on ctx's end: a store's own error
+	// can be a context error too.
 	ended *bool
 }
 
-// live is ctx's error, nil while ctx has not ended.
 func (r liveRecords) live(ctx context.Context) error {
 	err := ctx.Err()
 	if err != nil && r.ended != nil {

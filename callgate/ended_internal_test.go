@@ -330,29 +330,34 @@ func endedTestGate(t *testing.T) *Gate {
 }
 
 // endsUnderLock is a context that is live until it is read while mu is held,
-// and ended from then on: a read made before taking mu sees it live.
+// and canceled from then on: a read made before taking mu sees it live.
 type endsUnderLock struct {
 	context.Context
-	mu    *sync.Mutex
-	ended bool
+	cancel context.CancelFunc
+	mu     *sync.Mutex
+}
+
+func newEndsUnderLock(t *testing.T, mu *sync.Mutex) *endsUnderLock {
+	ctx, cancel := context.WithCancel(t.Context())
+	return &endsUnderLock{Context: ctx, cancel: cancel, mu: mu}
 }
 
 func (c *endsUnderLock) Err() error {
-	if !c.ended && !c.mu.TryLock() {
-		c.ended = true
+	if c.Context.Err() == nil {
+		if c.mu.TryLock() {
+			c.mu.Unlock()
+			return nil
+		}
+		c.cancel()
 	}
-	if c.ended {
-		return context.Canceled
-	}
-	c.mu.Unlock()
-	return nil
+	return c.Context.Err()
 }
 
 func TestTeach_aContextEndedUnderTheLockAppliesNothing(t *testing.T) {
 	g := endedTestGate(t)
 	b := g.Bind(t.Context(), masked.NewSecret("key-a"))
 	for _, a := range []Answer{{Kind: Transient}, {Kind: Transient}, {Kind: Transient}, {Kind: Transient}, {Kind: Transient}, {Kind: Refused}} {
-		ctx := &endsUnderLock{Context: t.Context(), mu: &g.mu}
+		ctx := newEndsUnderLock(t, &g.mu)
 		if g.teach(ctx, b, a) {
 			t.Fatalf("teach applied %+v on a context that ended under the lock", a)
 		}
@@ -362,38 +367,22 @@ func TestTeach_aContextEndedUnderTheLockAppliesNothing(t *testing.T) {
 	}
 }
 
-func TestAct_aRefusalWhoseDeadlineEndsAtTheLessonKeepsItsOutcome(t *testing.T) {
+func TestLearn_aLessonWhoseContextEndsUnderTheLockKeepsFnsVerdict(t *testing.T) {
 	refusal := errors.New("401 Unauthorized")
-	g, err := New(Config{Service: "svc", Classify: func(err error) Answer {
-		if errors.Is(err, refusal) {
-			return Answer{Kind: Refused, Attributed: true, Status: 401}
-		}
-		return Answer{Kind: OK}
-	}, Disables: &noRecords{}})
+	cfg := Config{Service: "svc", Classify: func(error) Answer { return Answer{Kind: Refused, Attributed: true, Status: 401} }, Disables: &noRecords{}}
+	g, err := New(cfg)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
 	b := g.Bind(t.Context(), masked.NewSecret("key-a"))
-	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
-	defer cancel()
-	r := b.Act(ctx, Person, func(ctx context.Context) error {
-		adm, err := g.Admit(ctx, Attempt{Write: true, Known: true})
-		if err != nil {
-			return err
-		}
-		adm.Done(true, 401)
-		// The lesson waits for g.mu until the deadline has passed.
-		g.mu.Lock()
-		go func() {
-			<-ctx.Done()
-			g.mu.Unlock()
-		}()
-		return refusal
-	})
-	if r.Outcome != OutcomeRefused || !errors.Is(r.Err, context.DeadlineExceeded) {
-		t.Errorf("Act whose deadline ended as its refusal waited to be learned = %+v, want OutcomeRefused with context.DeadlineExceeded", r)
+	v, own := g.learn(newEndsUnderLock(t, &g.mu), b, &cfg, refusal, &sent{})
+	if v.result != resultCanceled || !errors.Is(v.err, context.Canceled) || v.answer.Kind != Transient {
+		t.Errorf("learn's verdict for a context that ended under the lock = %+v, want canceled with context.Canceled and a Transient answer", v)
+	}
+	if !errors.Is(own.err, refusal) || own.answer.Kind != Refused {
+		t.Errorf("learn's own verdict = %+v, want fn's refusal and its Refused answer", own)
 	}
 	if s := b.State(); s.Health != HealthOK {
-		t.Errorf("State after a lesson whose deadline ended at the lock = %+v, want ok", s)
+		t.Errorf("State after a lesson whose context ended under the lock = %+v, want ok", s)
 	}
 }

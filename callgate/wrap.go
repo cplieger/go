@@ -100,8 +100,8 @@ func (g *Gate) admitRequest(r *http.Request, cfg *Config, seen *attempts, rewrit
 	case redirected:
 		// net/http sends a GET after a 301, 302 or 303 answers any method
 		// but GET or HEAD, which shows nothing of whether the write ran.
-		// Before the destination rule, so a request refused
-		// destination_refused was never sent.
+		// Before the destination rule: when both match, the write before
+		// this redirect may have run, which only write_redirect says.
 		return nil, &RefusedError{Code: CodeWriteRedirect, Service: cfg.Service, Err: ErrWriteRedirect}
 	case !inside(destsOf(cfg, seen), r.URL):
 		// On a redirect net/http drops only its own credential headers, and

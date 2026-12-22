@@ -373,7 +373,8 @@ func TestProbe_theObserverHearsAFailedCleanupAsAnError(t *testing.T) {
 
 // TestProbe_aStoreFailureAsTheProbeEndsIsHeardAsAnError: a passing Probe's
 // cleanup that fails in the store while the probe's context ends answers the
-// store's error and is heard as error.
+// store's error and is heard as error, also when the store's error is the
+// context's own value.
 func TestProbe_aStoreFailureAsTheProbeEndsIsHeardAsAnError(t *testing.T) {
 	errDown := errors.New("store down")
 	for _, tc := range []struct {
@@ -382,6 +383,7 @@ func TestProbe_aStoreFailureAsTheProbeEndsIsHeardAsAnError(t *testing.T) {
 	}{
 		{"store_error", errDown},
 		{"store_error_joined_with_the_cancel", errors.Join(errDown, context.Canceled)},
+		{"the_stores_own_cancel_error", context.Canceled},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := newStore()
@@ -396,12 +398,37 @@ func TestProbe_aStoreFailureAsTheProbeEndsIsHeardAsAnError(t *testing.T) {
 			defer cancel()
 			hook := func() { cancel() }
 			rs.hook.Store(&hook)
-			if _, err := g.Probe(ctx, secret("key-a"), returns(nil)); !errors.Is(err, errDown) {
+			if _, err := g.Probe(ctx, secret("key-a"), returns(nil)); !errors.Is(err, tc.err) {
 				t.Fatalf("Probe whose cleanup read failed as it ended = %v, want the store's error", err)
 			}
 			if got, _ := heard.Load().(string); got != "error" {
 				t.Errorf("Observer.Call heard the failed cleanup as %q, want error", got)
 			}
 		})
+	}
+}
+
+func TestProbe_aCleanupEndedBeforeItsDeleteIsHeardAsCanceled(t *testing.T) {
+	rs := &endingRecords{store: newStore()}
+	var heard atomic.Value
+	g := newGate(t, rs.store, func(c *callgate.Config) {
+		c.Disables = rs
+		c.Observer.Call = func(_ string, _ callgate.Class, result string, _ time.Duration) { heard.Store(result) }
+	})
+	own := callgate.Record{At: time.Now(), Fingerprint: "fp:key-a", Reason: callgate.DisableRefused}
+	if err := rs.store.PutDisable(t.Context(), service, own); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	rs.arm(cancel)
+	cleared, err := g.Probe(ctx, secret("key-a"), returns(nil))
+	if cleared || !errors.Is(err, context.Canceled) {
+		t.Errorf("Probe whose context ended in its cleanup's match = %v, %v; want false and context.Canceled", cleared, err)
+	}
+	if n := rs.deletes.Load(); n != 0 {
+		t.Errorf("deletes after the context ended = %d, want 0", n)
+	}
+	if got, _ := heard.Load().(string); got != "canceled" {
+		t.Errorf("Observer.Call heard the ended cleanup as %q, want canceled", got)
 	}
 }

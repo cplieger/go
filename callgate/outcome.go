@@ -23,9 +23,11 @@ type Result struct {
 	// Err is the action's error, nil for OutcomeOK.
 	Err error
 	// Answer is what the call learned of fn's error: the classifier's
-	// reading, the lesson of the attempt a gate refusal followed, or, once
-	// ctx's end replaced fn's error in Err, Transient with ctx's cause. It is
-	// zero for OutcomeOK and for an action refused before fn ran.
+	// reading, or for a gate refusal the lesson of the attempt before it,
+	// zero when that teaches nothing. When ctx ended after fn failed and
+	// before the lesson applied, Err is ctx's and Answer is Transient with
+	// its cause, keeping the classifier's Unsure. Zero for OutcomeOK and for
+	// an action refused before fn ran.
 	Answer  Answer
 	Outcome Outcome
 }
@@ -102,8 +104,7 @@ func unsent(c httpclient.Cause) bool {
 // Act runs fn, one write, once as a call of class c (Person for a press,
 // Background for the app's own loop) and answers whether it ran (docs/actions.md);
 // Call's admission, slots and learning apply. A ctx that ends before fn is
-// called runs nothing; fn runs on ctx's values and deadline without its cancel,
-// and a deadline that ends after fn returned leaves the outcome to fn's error.
+// called runs nothing; fn runs on ctx's values and deadline without its cancel.
 // Act sees only the attempts fn sends through this gate's Wrap or Admit, and
 // tells a write by Config.WriteOf or the Attempt's fact, which must be known
 // for every attempt that may write. Like Call's, fn must not call its own
@@ -124,15 +125,17 @@ func (b *Binding) Act(ctx context.Context, c Class, fn func(context.Context) err
 	case tr.write.ok:
 		o = tr.followed
 		w := tr.write
-		if tr.afterWrite || !w.answered {
+		// fn's error is the last write's own answer, read with its
+		// attribution, unless another attempt followed the write or the
+		// client deferred one unsent after it.
+		answers := !tr.afterWrite && own.answer.Kind != Deferred
+		if !answers || !w.answered {
 			o = lessSure(o, w.outcome)
 		}
-		if !tr.afterWrite {
-			// fn's error is the last write's own answer, read with its
-			// attribution.
+		if answers {
 			o = lessSure(o, OutcomeOf(own.err, own.answer))
 		}
-		if own.doubted() {
+		if doubted(own.err, own.answer) {
 			o = OutcomeUnknown
 		}
 	case tr.last.ok:

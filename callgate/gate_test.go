@@ -394,11 +394,14 @@ func TestRecordWriteBounded(t *testing.T) {
 		b := g.Bind(t.Context(), secret("key-a"))
 		ctx, cancel := context.WithCancel(t.Context())
 		start := time.Now()
-		_ = b.Call(ctx, callgate.Background, func(context.Context) error {
+		err = b.Call(ctx, callgate.Background, func(context.Context) error {
 			time.AfterFunc(time.Second, cancel)
 			return attributedRefused()
 		})
 		cancel()
+		if e, ok := errors.AsType[*upErr](err); !ok || e.a.Kind != callgate.Refused {
+			t.Errorf("Call whose context ended during its record write = %v, want fn's refusal", err)
+		}
 		st.mu.Lock()
 		ended, why := st.ended, st.why
 		st.mu.Unlock()

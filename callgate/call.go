@@ -159,15 +159,14 @@ func (b *Binding) Call(ctx context.Context, c Class, fn func(context.Context) er
 type callEnd struct {
 	result string
 	answer Answer
-	// own is the verdict fn's error gave before ctx's end replaced it, the
-	// one Act decides the write from.
+	// own is the verdict fn's error gave before ctx's end replaced it; Act
+	// decides the write from it.
 	own   verdict
 	trail trail
 	took  time.Duration
 	ran   bool
 }
 
-// verdict is a call's Observer.Call result, its answer and its error.
 type verdict struct {
 	err    error
 	result string
@@ -330,9 +329,9 @@ func (g *Gate) refuse(code errcode.Code, until time.Time) error {
 }
 
 // learn turns fn's error into the call's verdict and at most one
-// transition. A call whose ctx ended teaches only a limit and answers
-// canceledEnd; own is the verdict fn's error gave either way. last is the
-// attempt the gate sent last in the call.
+// transition. A call whose ctx ended before a lesson applied teaches only a
+// limit and answers canceledEnd. last is the attempt the gate sent last in
+// the call.
 func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error, last *sent) (v, own verdict) {
 	if err == nil {
 		if b.live() {
@@ -357,33 +356,30 @@ func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error, la
 		if ctx.Err() == nil {
 			re.Until = reserveEnd(cfg, a.Pool)
 		}
-		own.result, own.err = "deferred", re
+		own.err = re
 	case (a.Kind == Refused || a.Kind == Transient) && ctx.Err() == nil:
 		if g.teach(ctx, b, a) {
 			// A lesson applied stands, however ctx ends after it.
 			return own, own
 		}
 	}
-	if ctx.Err() != nil {
-		v = canceledEnd(ctx, &own)
-		return v, own
+	if cerr := ctx.Err(); cerr != nil {
+		return canceledEnd(cerr, doubted(err, a)), own
 	}
 	return own, own
 }
 
-// canceledEnd is the verdict of a call whose ctx ended after fn ran: ctx's
-// error, and a Transient answer, since what it sent may have run, unsure
-// when the classifier doubted fn's error.
-func canceledEnd(ctx context.Context, own *verdict) verdict {
-	return verdict{result: resultCanceled, answer: Answer{Kind: Transient, Cause: httpclient.CauseOf(ctx.Err()), Unsure: own.doubted()}, err: ctx.Err()}
+// canceledEnd is the verdict of a call whose ctx ended with err after fn
+// ran: err, and a Transient answer, since what it sent may have run.
+func canceledEnd(err error, unsure bool) verdict {
+	return verdict{result: resultCanceled, answer: Answer{Kind: Transient, Cause: httpclient.CauseOf(err), Unsure: unsure}, err: err}
 }
 
-// doubted reports the classifier's doubt about fn's own error. A gate
-// refusal's answer is what an attempt met, and an attempt's doubt is read
-// from the call's attempts.
-func (v *verdict) doubted() bool {
-	_, gated := refusalIn(v.err)
-	return v.answer.Unsure && !gated
+// doubted reports the classifier's Unsure for err. A gate refusal's answer
+// is an attempt's lesson, and Act reads that attempt's doubt from the trail.
+func doubted(err error, a Answer) bool {
+	_, gated := refusalIn(err)
+	return a.Unsure && !gated
 }
 
 // teach applies a, a Refused or Transient answer, for a live b, then writes
@@ -464,8 +460,6 @@ func kindResult(k Kind) string {
 	return resultError
 }
 
-// refusalResult is the Observer.Call result of err, a gate refusal or ctx's
-// end: the refusal's code, canceled, else error.
 func refusalResult(err error) string {
 	if re, ok := refusalIn(err); ok {
 		return string(re.Code)
