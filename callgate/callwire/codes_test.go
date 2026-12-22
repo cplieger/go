@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cplieger/go/callgate/callwire"
 	"github.com/cplieger/go/errcode"
@@ -28,18 +29,19 @@ func TestCodeSpecs(t *testing.T) {
 	type spec struct {
 		status   int
 		noEffect bool
+		wait     time.Duration
 	}
 	want := map[errcode.Code]spec{
-		"upstream_held":                {http.StatusServiceUnavailable, true},
-		"upstream_cooling":             {http.StatusServiceUnavailable, true},
-		"upstream_credential_wait":     {http.StatusServiceUnavailable, true},
-		"upstream_credential_disabled": {http.StatusServiceUnavailable, true},
-		"upstream_reserve":             {http.StatusTooManyRequests, true},
-		"upstream_paced":               {http.StatusTooManyRequests, true},
-		"write_cap_reached":            {http.StatusTooManyRequests, true},
-		"cooldown_active":              {http.StatusTooManyRequests, true},
-		"write_redirect":               {http.StatusBadGateway, false},
-		"destination_refused":          {http.StatusBadGateway, true},
+		"upstream_held":                {http.StatusServiceUnavailable, true, 0},
+		"upstream_cooling":             {http.StatusServiceUnavailable, true, 0},
+		"upstream_credential_wait":     {http.StatusServiceUnavailable, true, 0},
+		"upstream_credential_disabled": {http.StatusServiceUnavailable, true, 0},
+		"upstream_reserve":             {http.StatusTooManyRequests, true, time.Second},
+		"upstream_paced":               {http.StatusTooManyRequests, true, time.Second},
+		"write_cap_reached":            {http.StatusTooManyRequests, true, time.Second},
+		"cooldown_active":              {http.StatusTooManyRequests, true, time.Second},
+		"write_redirect":               {http.StatusBadGateway, false, 0},
+		"destination_refused":          {http.StatusBadGateway, true, 0},
 	}
 	if len(specs) != len(want) {
 		t.Errorf("Specs holds %d codes, want %d: %v", len(specs), len(want), specs)
@@ -50,8 +52,8 @@ func TestCodeSpecs(t *testing.T) {
 			t.Errorf("Specs lacks %s", code)
 			continue
 		}
-		if s.Status != w.status || s.NoEffect != w.noEffect || s.PreLookup || s.Remediation == "" {
-			t.Errorf("%s = %+v, want status %d, NoEffect %t, not PreLookup, and a remediation", code, s, w.status, w.noEffect)
+		if s.Status != w.status || s.NoEffect != w.noEffect || s.RetryAfter != w.wait || s.PreLookup || s.Remediation == "" {
+			t.Errorf("%s = %+v, want status %d, NoEffect %t, RetryAfter %v, not PreLookup, and a remediation", code, s, w.status, w.noEffect, w.wait)
 		}
 	}
 	specs["upstream_held"] = httpwire.Spec{Status: 1}

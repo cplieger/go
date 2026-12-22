@@ -336,22 +336,30 @@ func written(t *testing.T, own map[errcode.Code]httpwire.Spec, w *httpwire.Error
 	return rec, env
 }
 
-// TestRefusalNoDeadline: a reserve refusal with no reset, and a write cap
-// whose window has no known end, answer 429 with no retry hint and a
-// remediation that holds without one.
 func TestRefusalNoDeadline(t *testing.T) {
+	now := time.Now()
 	b := bind(t)
 	reserve := b.Call(t.Context(), callgate.Person, returns(&upErr{callgate.Answer{Kind: callgate.Deferred, Pool: "core"}}))
 	refusal(t, reserve, callgate.CodeReserve)
-	capped := &callgate.RefusedError{Code: callgate.CodeWriteCapReached, Service: service}
-	for _, err := range []error{reserve, capped} {
-		rec, env := written(t, nil, answered(t, err, time.Now()))
-		if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") != "" || env.RetryAfterMS != 0 {
-			t.Errorf("%s = %d Retry-After %q retry_after_ms %d, want 429 with no retry hint", env.Code, rec.Code, rec.Header().Get("Retry-After"), env.RetryAfterMS)
-		}
-		if !strings.Contains(env.Remediation, "If Retry-After is present") {
-			t.Errorf("%s remediation = %q, want one that holds with no Retry-After", env.Code, env.Remediation)
-		}
+	cases := map[string]error{"reserve_with_no_reset": reserve}
+	for _, code := range []errcode.Code{callgate.CodeReserve, callgate.CodePaced, callgate.CodeWriteCapReached, callgate.CodeCooldownActive} {
+		cases[string(code)+"_no_until"] = &callgate.RefusedError{Code: code, Service: service}
+		cases[string(code)+"_until_passed"] = &callgate.RefusedError{Code: code, Service: service, Until: now.Add(-time.Second)}
+	}
+	for name, err := range cases {
+		t.Run(name, func(t *testing.T) {
+			w := answered(t, err, now)
+			if w.RetryAfter != 0 {
+				t.Errorf("Owner's answer RetryAfter = %v, want 0: the catalog's default answers", w.RetryAfter)
+			}
+			rec, env := written(t, nil, w)
+			if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") != "1" || env.RetryAfterMS != 1000 {
+				t.Errorf("%d %s Retry-After %q retry_after_ms %d, want 429 with Retry-After 1 and 1000", rec.Code, env.Code, rec.Header().Get("Retry-After"), env.RetryAfterMS)
+			}
+			if !strings.HasPrefix(env.Remediation, "Wait for the Retry-After delay") {
+				t.Errorf("remediation = %q, want one that says to wait for the Retry-After delay", env.Remediation)
+			}
+		})
 	}
 }
 
