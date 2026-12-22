@@ -36,7 +36,7 @@ The guard must implement `httpwire.ShapeGuard`, whose `Shape` names each admitte
 
 ## Sentinels
 
-`httpwiretest.Sentinels(t, owner)` runs in the owner package's own test. It fails unless the exported `Err*` variables and the exported types with an `Error() string` method of their own that the package declares, in its non-test files for this build, are exactly the keys of `owner.Sentinels` and `owner.Types`, and unless the owner passes every owner check `Derive` makes but the catalog's. So a new sentinel or error type with no code, or one named in `Outside` or `Through` without a reason, fails where it is added.
+`httpwiretest.Sentinels(t, owner)` runs in the owner package's own test. It fails unless the exported `Err*` variables and error types the package declares ([`Sentinels`](https://pkg.go.dev/github.com/cplieger/go/httpwire/httpwiretest#Sentinels) says which types count), in its non-test files for this build, are exactly the keys of `owner.Sentinels` and `owner.Types`, and unless the owner passes every owner check `Derive` makes but the catalog's. So a new sentinel or error type with no code, or one named in `Outside` or `Through` without a reason, fails where it is added.
 
 ## The TypeScript fixtures
 

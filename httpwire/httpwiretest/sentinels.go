@@ -22,7 +22,7 @@ import (
 // Derive makes but the catalog's, so a sentinel or error type with no code
 // fails the owner package's own test. An exported error type is an
 // exported package-level type whose Error() string method the files
-// declare, on a value or a pointer receiver.
+// declare, on a value or a pointer receiver of a non-generic type.
 func Sentinels(t testing.TB, owner *httpwire.Owner) {
 	t.Helper()
 	if owner == nil {

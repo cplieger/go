@@ -71,7 +71,7 @@ The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/
 
 The listener's gates answer first, in front of the API, and write through `api.Responder()`, so their refusals of a path the API claims carry its `Wire-Version`. A request that reaches the API meets the client version floor before routing, so an old client calling a path that is gone reads the install line. Then its row's checks run, the guard's among them, and only then is the request read, in a wire stage and a typed stage, with a `Keyed` row's idempotency lookup between the two. So a refused principal is never decoded, and an idempotency key is never looked up for a caller the guard has not admitted. [The order on every row](docs/binder.md#the-order-on-every-row) gives each step and its answers.
 
-A handler's error answers through the row's union, by the rules in [Answers and errors](docs/binder.md#answers-and-errors), and an error the union does not cover answers `internal_error`, logged. [The binder](docs/binder.md) covers the order, request headers, idempotency and person-only actions.
+A handler's error answers through the row's union, by the rules in [Answers and errors](docs/binder.md#answers-and-errors). [The binder](docs/binder.md) covers the order, request headers, idempotency and person-only actions.
 
 ## The wire both halves agree on
 
