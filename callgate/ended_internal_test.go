@@ -8,6 +8,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/masked"
 )
 
@@ -411,10 +412,6 @@ func (c *endsAfterTheLock) Err() error {
 	return c.Context.Err()
 }
 
-// TestLearn_aLessonThatAppliesNothingAnswersTheEndedContext: a Refused or
-// Transient answer that teaches a released binding, or a Refused one a
-// binding with no credential, nothing, so a ctx that ends after the lesson's
-// lock answers canceled; an applied lesson keeps fn's verdict.
 func TestLearn_aLessonThatAppliesNothingAnswersTheEndedContext(t *testing.T) {
 	refusedAnswer := Answer{Kind: Refused, Attributed: true, Status: 401}
 	for _, tc := range []struct {
@@ -430,7 +427,17 @@ func TestLearn_aLessonThatAppliesNothingAnswersTheEndedContext(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fnErr := errors.New("upstream failed")
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
 			cfg := Config{Service: "svc", Classify: func(error) Answer { return tc.a }, Disables: &noRecords{}}
+			if !tc.canceled {
+				// The applied lesson's own state delivery ends ctx.
+				cfg.Observer.State = func(_ string, s State) {
+					if s.Health == HealthDisabled {
+						cancel()
+					}
+				}
+			}
 			g, err := New(cfg)
 			if err != nil {
 				t.Fatalf("New: %v", err)
@@ -443,25 +450,28 @@ func TestLearn_aLessonThatAppliesNothingAnswersTheEndedContext(t *testing.T) {
 			if tc.release {
 				b.Release()
 			}
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			v, own := g.learn(&endsAfterTheLock{Context: ctx, cancel: cancel, mu: &g.mu}, b, &cfg, fnErr, &sent{})
-			if tc.canceled && (v.result != resultCanceled || !errors.Is(v.err, context.Canceled)) {
-				t.Errorf("learn's verdict = %+v, want canceled with context.Canceled", v)
+			lctx := context.Context(ctx)
+			if tc.canceled {
+				lctx = &endsAfterTheLock{Context: ctx, cancel: cancel, mu: &g.mu}
 			}
-			if !tc.canceled && (v.result != kindResult(tc.a.Kind) || !errors.Is(v.err, fnErr)) {
-				t.Errorf("learn's verdict = %+v, want fn's %v", v, fnErr)
+			v, own := g.learn(lctx, b, &cfg, fnErr, &sent{})
+			wantAnswer := Answer{Kind: Transient, Cause: httpclient.CauseOf(context.Canceled)}
+			if tc.canceled && (v.result != "canceled" || !errors.Is(v.err, context.Canceled) || v.answer != wantAnswer) {
+				t.Errorf("learn's verdict = %+v, want canceled with context.Canceled and %+v", v, wantAnswer)
+			}
+			if !tc.canceled && (v.result != "refused" || !errors.Is(v.err, fnErr) || v.answer != tc.a) {
+				t.Errorf("learn's verdict = %+v, want refused with fn's %v and %+v", v, fnErr, tc.a)
 			}
 			if !errors.Is(own.err, fnErr) || own.answer != tc.a {
 				t.Errorf("learn's own verdict = %+v, want fn's error and %+v", own, tc.a)
+			}
+			if !tc.canceled && (ctx.Err() == nil || b.State().Health != HealthDisabled) {
+				t.Errorf("after the applied lesson: ctx %v, State %+v; want ctx ended and the credential disabled", ctx.Err(), b.State())
 			}
 		})
 	}
 }
 
-// TestProbe_aCleanupEndedWaitingForTheRecordsLockIsHeardAsCanceled: a
-// passing Probe whose cleanup waits for the records lock until its context
-// ends answers the context's error and is heard as canceled.
 func TestProbe_aCleanupEndedWaitingForTheRecordsLockIsHeardAsCanceled(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var heard string
@@ -476,12 +486,19 @@ func TestProbe_aCleanupEndedWaitingForTheRecordsLockIsHeardAsCanceled(t *testing
 		g.records <- struct{}{}
 		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 		defer cancel()
-		cleared, err := g.Probe(ctx, masked.NewSecret("key-a"), func(context.Context) error { return nil })
+		var ranLive bool
+		cleared, err := g.Probe(ctx, masked.NewSecret("key-a"), func(ctx context.Context) error {
+			ranLive = ctx.Err() == nil
+			return nil
+		})
 		<-g.records
+		if !ranLive {
+			t.Error("fn ran on an ended context, want the deadline to pass in the cleanup")
+		}
 		if cleared || !errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("Probe whose cleanup waited out its deadline for the records lock = %v, %v; want false and context.DeadlineExceeded", cleared, err)
 		}
-		if heard != resultCanceled {
+		if heard != "canceled" {
 			t.Errorf("Observer.Call heard the cleanup ended at the records lock as %q, want canceled", heard)
 		}
 	})

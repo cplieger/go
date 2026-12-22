@@ -129,8 +129,8 @@ func (b *Binding) Act(ctx context.Context, c Class, fn func(context.Context) err
 		// fn's error is the last write's own answer, read with its
 		// attribution, unless another attempt followed the write or the
 		// client deferred one unsent after it. Then only the classifier's
-		// doubt of fn's error moves the write's outcome, and a deferral,
-		// which describes an attempt never sent, has none.
+		// doubt of fn's error moves the write's outcome; a deferred
+		// follow-up was never sent, so the write's trail decides.
 		deferred := own.answer.Kind == Deferred
 		answers := !tr.afterWrite && !deferred
 		if !answers || !w.answered {

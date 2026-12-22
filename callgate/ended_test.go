@@ -512,10 +512,6 @@ func TestAct_aDeferralWhoseDeadlineEndsInBudgetIsRefused(t *testing.T) {
 	}
 }
 
-// The client deferred fn's read-back on its reserve after the write was
-// answered: the deferral never reached the gate, so the write's own answer
-// decides, whatever the classifier's doubt of the deferral and also when a
-// read reached the gate before it.
 func TestAct_aDeferralAfterAnAnsweredWriteKeepsTheWritesOutcome(t *testing.T) {
 	for _, tc := range []struct {
 		name                    string
@@ -583,21 +579,17 @@ func TestAct_aRefusalReadAfterTheDeadlineKeepsItsOutcome(t *testing.T) {
 	})
 }
 
-// act is an Act's fn for the deadline table: what it sends through g, then
-// the error it returns.
 type act func(t *testing.T, ctx context.Context, g *callgate.Gate) error
 
-// TestAct_aDeadlineAfterFnKeepsTheLiveOutcome: fn fails, alone or after a
-// write, and returns after its deadline: Act answers the outcome the same
-// failure has with time left, with the deadline's error and a Transient
-// answer that keeps the classifier's Unsure.
-func TestAct_aDeadlineAfterFnKeepsTheLiveOutcome(t *testing.T) {
+func TestAct_aFailureReturnedAfterTheDeadlineKeepsTheLiveOutcome(t *testing.T) {
 	const refusedOut, unknown = callgate.OutcomeRefused, callgate.OutcomeUnknown
 	fails := func(err error) act { return func(*testing.T, context.Context, *callgate.Gate) error { return err } }
 	wrote := func(status int, err error) act {
 		return func(t *testing.T, ctx context.Context, g *callgate.Gate) error {
 			adm := admitted(t, ctx, g, knownWrite)
-			adm.Headers(status, http.Header{})
+			if status != 0 {
+				adm.Headers(status, http.Header{})
+			}
 			adm.Done(true, status)
 			return err
 		}
@@ -644,6 +636,10 @@ func TestAct_aDeadlineAfterFnKeepsTheLiveOutcome(t *testing.T) {
 		{"write_unsent_cause", sendFailed(noHost, transient(httpclient.CauseDNS)), refusedOut, false},
 		{"write_cause_after_send", sendFailed(errors.New("connection lost"), transient(httpclient.CauseReset)), unknown, false},
 		{"write_unsure", wrote(http.StatusBadRequest, answer(callgate.Answer{Kind: callgate.OK, Status: http.StatusBadRequest, Unsure: true})), unknown, true},
+		{"write_200_ok_kind", wrote(http.StatusOK, answer(callgate.Answer{Kind: callgate.OK})), refusedOut, false},
+		{"write_200_refused", wrote(http.StatusOK, answer(callgate.Answer{Kind: callgate.Refused})), refusedOut, false},
+		{"write_200_limited", wrote(http.StatusOK, limited(callgate.Answer{})), refusedOut, false},
+		{"write_unanswered_refused", wrote(0, refused()), unknown, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, late := range []bool{false, true} {
