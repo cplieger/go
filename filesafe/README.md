@@ -86,7 +86,7 @@ To stream content, use `WriteReader`. To write a file piece by piece, call `NewP
 ## API
 
 - Writes: `WriteFile`, `WriteReader`, `NewPendingFile` and their `*InRoot` forms.
-- Reads: `ReadBounded`, `ReadBoundedFile`, `ReadBoundedInRoot`, `OpenRegularNoFollow`, `OpenRegularInRoot`, `OpenRegularInRootNoFollow`.
+- Reads: `ReadBounded`, `ReadBoundedFile`, `ReadBoundedInRoot`, `OpenRegularNoFollow`, `OpenRegularInRoot`, `OpenRegularInRootNoFollow`. For keys and credentials, see [Key material and data](docs/file-modes.md#key-material-and-data).
 - Shared directory trees: `WalkDirInRoot`, `OpenParentInRoot`, `RemoveFileInRoot`.
 - Directory durability: `SyncDir`, `SyncDirInRoot`, for a name this package did not publish.
 - Modes: `EnforceMode`, `EnsurePrivateDir` and `EnsurePrivateDirInRoot`, with `DirOwner` for `WithOwner`.
