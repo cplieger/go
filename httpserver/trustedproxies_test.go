@@ -343,25 +343,6 @@ func TestTrustedProxiesReplaceKeepsTheRefusalStart(t *testing.T) {
 	}
 }
 
-func TestNewTrustedProxiesOffLinuxTrustsNoProxy(t *testing.T) {
-	if runtime.GOOS == "linux" {
-		t.Skip("the route watch is Linux's; routewatch_linux_test.go covers it")
-	}
-	tp, positions := NewTrustedProxies(t.Context(), []string{"10.0.0.5"}, nil)
-	if err := tp.Close(); err != nil {
-		t.Errorf("Close: %v", err)
-	}
-	if positions != nil {
-		t.Errorf("positions = %v, want none", positions)
-	}
-	if live := tp.Live(); len(live) != 0 {
-		t.Errorf("Live() = %v, want empty", live)
-	}
-	if r := tp.Refused(); !r.RoutesUnreadable {
-		t.Errorf("Refused() = %+v, want the routes unreadable", r)
-	}
-}
-
 // The five messages stand for one notification from each joined group; the
 // watch parses none, so any datagram is a change.
 var groupMessages = map[string][]byte{

@@ -5,7 +5,6 @@ import (
 	"crypto/x509"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/cplieger/go/httpserver/v3"
@@ -17,13 +16,9 @@ type testCerts struct {
 	Bundle string
 }
 
-// newTestCerts opens a store for publicURLs and closes it at cleanup. It
-// skips on Windows, where filesafe refuses the private directory.
+// newTestCerts opens a store for publicURLs and closes it at cleanup.
 func newTestCerts(t *testing.T, publicURLs ...string) *testCerts {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("OpenCerts needs a private directory, which filesafe refuses on Windows")
-	}
 	dir := t.TempDir()
 	a, _ := httpserver.NewAuthorities(publicURLs, nil)
 	cfg := httpserver.CertConfig{

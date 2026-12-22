@@ -11,7 +11,6 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"errors"
-	"fmt"
 	"io"
 	"log"
 	"math/big"
@@ -22,8 +21,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -78,7 +75,6 @@ func runMain(t *testing.T, args ...string) (int, string) {
 // stderr apart, so a test can tell which stream a line went to.
 func runMainStreams(t *testing.T, env []string, args ...string) (code int, stdout, stderr string) {
 	t.Helper()
-	requireChildProcess(t)
 	// Bounded: every case here asserts the child EXITS. A regression that made
 	// it wait instead would otherwise hold CombinedOutput open until the
 	// package-wide test timeout panics; the kill turns that into this failure.
@@ -95,95 +91,11 @@ func runMainStreams(t *testing.T, env []string, args ...string) (code int, stdou
 	switch {
 	case err == nil:
 	case errors.As(err, &exitErr):
-		code = exitCode(t, exitErr.ProcessState)
+		code = exitErr.ExitCode()
 	default:
 		t.Fatalf("re-exec %v: %v", args, err)
 	}
 	return code, out.String(), errOut.String()
-}
-
-// requireChildProcess skips a case whose subject is the command as a process
-// on a platform that starts none: syscall.StartProcess returns ENOSYS under
-// js/wasm and wasip1, so there TestRun_codesAndOutputInProcess is the whole
-// coverage of the argument handling.
-func requireChildProcess(t *testing.T) {
-	t.Helper()
-	if runtime.GOOS == "js" || runtime.GOOS == "wasip1" {
-		t.Skipf("%s starts no child process", runtime.GOOS)
-	}
-}
-
-// exitCode is the status the child passed to os.Exit.
-func exitCode(t *testing.T, state *os.ProcessState) int {
-	t.Helper()
-	if runtime.GOOS != "plan9" {
-		return state.ExitCode()
-	}
-	code, err := plan9ExitCode(state.Sys())
-	if err != nil {
-		t.Fatalf("the child's Plan 9 wait status: %v", err)
-	}
-	return code
-}
-
-// plan9ExitCode reads the exit status out of a Plan 9 wait message. Plan 9's
-// process status is the string os.Exit wrote and syscall.Waitmsg.ExitStatus
-// answers 1 for every nonempty one (syscall/syscall_plan9.go), which would
-// make the usage code, a verdict and the fixture's own return one value. The
-// field is reached by name because its type exists only on that platform.
-func plan9ExitCode(sys any) (int, error) {
-	v := reflect.Indirect(reflect.ValueOf(sys))
-	if v.Kind() != reflect.Struct {
-		return 0, fmt.Errorf("%T is no wait message", sys)
-	}
-	msg := v.FieldByName("Msg")
-	if !msg.IsValid() || msg.Kind() != reflect.String {
-		return 0, fmt.Errorf("%T carries no Msg string", sys)
-	}
-	if msg.String() == "" {
-		// Plan 9: a process that exited normally carries no message.
-		return 0, nil
-	}
-	code, err := strconv.Atoi(msg.String())
-	if err != nil {
-		return 0, fmt.Errorf("the wait message %q is not an exit status", msg.String())
-	}
-	return code, nil
-}
-
-// TestPlan9ExitCode pins the decode the Plan 9 oracle rests on, on any host:
-// the wait message is the string os.Exit wrote, so the usage code 2 is 2 and
-// not the 1 that syscall.Waitmsg.ExitStatus reports for every nonempty
-// message, which would read as a probe failure.
-func TestPlan9ExitCode(t *testing.T) {
-	type waitmsg struct {
-		Pid int
-		Msg string
-	}
-	tests := []struct {
-		name    string
-		sys     any
-		want    int
-		wantErr bool
-	}{
-		{"a normal exit", &waitmsg{}, 0, false},
-		{"a verdict", &waitmsg{Msg: "1"}, 1, false},
-		{"a usage status", &waitmsg{Msg: "2"}, 2, false},
-		{"the fixture's own return", &waitmsg{Msg: "4"}, 4, false},
-		{"a note", &waitmsg{Msg: "killed"}, 0, true},
-		{"another platform's status", 0, 0, true},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := plan9ExitCode(tc.sys)
-			if (err != nil) != tc.wantErr {
-				t.Fatalf("plan9ExitCode(%v) error = %v, wantErr %v", tc.sys, err, tc.wantErr)
-			}
-			if got != tc.want {
-				t.Errorf("plan9ExitCode(%v) = %d, want %d", tc.sys, got, tc.want)
-			}
-		})
-	}
 }
 
 // TestRun_codesAndOutputInProcess pins run's own return value and its whole
@@ -482,15 +394,8 @@ func TestMain_childWritesVerdictsOnly(t *testing.T) {
 	if len(lines) != 5 || !strings.HasSuffix(out, "\n") {
 		t.Fatalf("output = %q, want five verdict lines", out)
 	}
-	// A reset or a closed pipe reads as the operating system's message: Unix's
-	// text, or on Windows its system message for WSAECONNABORTED or
-	// WSAECONNRESET. Plan 9 carries no errno, so the generic reason.
+	// A reset or a closed pipe reads as the operating system's message.
 	allowed := map[string]bool{"the request failed": true, "connection reset by peer": true, "broken pipe": true}
-	if runtime.GOOS == "windows" {
-		for _, n := range []uintptr{10053, 10054} {
-			allowed[socketReason(syscall.Errno(n))] = true
-		}
-	}
 	for i, line := range lines {
 		prefix := "unhealthy: URL " + strconv.Itoa(i+1) + ": "
 		if reason, ok := strings.CutPrefix(line, prefix); !ok || !allowed[reason] {
@@ -583,9 +488,6 @@ func TestMain_noSourceReachesTheChildOutput(t *testing.T) {
 // verification fails on the name alone and the error names the certificate's
 // own, which a control client confirms before the child runs.
 func TestMain_certificateNameNeverReachesTheChildOutput(t *testing.T) {
-	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" || runtime.GOOS == "ios" || runtime.GOOS == "plan9" {
-		t.Skipf("%s verifies against a store SSL_CERT_FILE does not replace", runtime.GOOS)
-	}
 	ca := newTestCA(t)
 	srv := ca.mismatchedServer(t, markerCert+".invalid")
 	_, port, err := net.SplitHostPort(srv.Listener.Addr().String())

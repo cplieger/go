@@ -1,5 +1,3 @@
-//go:build unix
-
 package httpserver_test
 
 import (

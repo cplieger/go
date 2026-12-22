@@ -2,7 +2,7 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/textsafe.svg)](https://pkg.go.dev/github.com/cplieger/go/textsafe) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=textsafe%2Fgo.mod)](https://github.com/cplieger/go/blob/main/textsafe/go.mod)
 
-textsafe keeps untrusted text from forging your Go log lines, starting terminal escapes or reordering what a reader sees in a JSON document or report. It also reads the bearer credential of an untrusted HTTP request by the RFC 6750 grammar.
+textsafe keeps untrusted text from forging your Go log lines, starting terminal escapes or reordering what a reader sees in a JSON document or report. It also reads the bearer credential of an untrusted HTTP request by the RFC 6750 grammar. It supports Linux only.
 
 It replaces the `strings.Map` over control characters you would otherwise write at each log call, JSON writer and report renderer with one policy they all share. It uses only the standard library and is licensed under Apache-2.0.
 

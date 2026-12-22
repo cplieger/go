@@ -2,6 +2,10 @@
 
 This page lists, newest first, each change of ssrf that asks you to edit your code, and the edits. To find the steps between your pin and the new one, run `git diff ssrf/<your version>..ssrf/<new version> -- ssrf/docs/migrating.md` in a clone of cplieger/go, such as `git diff ssrf/v2.0.0-dev.9..ssrf/v2.0.0-dev.12 -- ssrf/docs/migrating.md`, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## ssrf builds for Linux only
+
+ssrf supports Linux only: CI now builds and tests it on Linux only. Build and deploy it for Linux; a program that must build for another system keeps its current pin. Nothing changes on Linux.
+
 ## SafeRoundTripper checks every request scheme
 
 1. To get an `*ssrf.Error` of `KindBadScheme` for every scheme your `WithURLPolicy` policy does not allow, such as `ftp://`, switch from `SafeTransport` to the new `SafeRoundTripper`. `SafeTransport` is unchanged and still leaves every scheme but `http` and `https` to net/http, so nothing changes until you switch. `SafeRoundTripper(opts...)` takes the `SafeTransport` options and returns an `http.RoundTripper` that checks every request's URL against the policy before net/http sees it. A round tripper that checked the scheme in front of `SafeTransport` goes. The edits, in order:

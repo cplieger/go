@@ -1,5 +1,3 @@
-//go:build unix
-
 package httpserver
 
 import (
@@ -12,7 +10,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -135,11 +132,9 @@ func TestKeyFileRefusesAnotherOwner(t *testing.T) {
 	})
 }
 
-// TestKeyFileWritesLogToTheKeyDirLogger checks that a key-file write sends
-// filesafe's lines to the store's logger and none to slog.Default. Off Linux
-// filesafe proves no reach, so the write warns there once; on Linux the
-// write logs nothing, so only the darwin leg can catch a lost logger.
-func TestKeyFileWritesLogToTheKeyDirLogger(t *testing.T) {
+// TestOwnerOnlyKeyFileWriteIsSilent checks that an owner-only key-file write
+// logs no filesafe line, on the store's logger or on slog.Default.
+func TestOwnerOnlyKeyFileWriteIsSilent(t *testing.T) {
 	def := &captureMessages{}
 	swapDefaultLogger(t, slog.New(def))
 	d, _, logs := testKeyDir(t)
@@ -150,15 +145,8 @@ func TestKeyFileWritesLogToTheKeyDirLogger(t *testing.T) {
 	if got := def.snapshot(); len(got) != 0 {
 		t.Errorf("slog.Default received %d lines, first %q; want none", len(got), got[0].Message)
 	}
-	if all := strings.Count(logs.String(), "filesafe: private file"); runtime.GOOS == "linux" && all != 0 {
-		t.Errorf("%d file lines for an owner-only write on Linux, want none:\n%s", all, logs)
-	}
-	if runtime.GOOS != "linux" {
-		all := strings.Count(logs.String(), "filesafe: private file")
-		warns := strings.Count(logs.String(), `level=WARN msg="filesafe: private file is not shown owner-only"`)
-		if all != 1 || warns != 1 {
-			t.Errorf("%d file lines, %d of them Warn, on the store's logger; want one Warn:\n%s", all, warns, logs)
-		}
+	if all := strings.Count(logs.String(), "filesafe: private file"); all != 0 {
+		t.Errorf("%d file lines for an owner-only write, want none:\n%s", all, logs)
 	}
 }
 

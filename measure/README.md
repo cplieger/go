@@ -2,7 +2,7 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/measure/v3.svg)](https://pkg.go.dev/github.com/cplieger/go/measure/v3) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=measure%2Fgo.mod)](https://github.com/cplieger/go/blob/main/measure/go.mod)
 
-measure gives your Go service a Prometheus `/metrics` endpoint with counters, gauges, histograms, state sets and process metrics. It declares each series once, with its unit and where it is served, so the same declaration feeds the page and your charts.
+measure gives your Go service a Prometheus `/metrics` endpoint with counters, gauges, histograms, state sets and process metrics. It declares each series once, with its unit and where it is served, so the same declaration feeds the page and your charts. It supports Linux only.
 
 It has no dependencies outside the standard library, because no warning it writes carries caller text to sanitize. It is licensed under Apache-2.0.
 
@@ -17,7 +17,7 @@ measure is built for Go services whose set of metrics is fixed when the program 
 - A counter, gauge, histogram or state set whose labels all declare their lists seeds every combination at 0. A state set's states count as its state label's list. Otherwise measure crosses the lists with the `WithSeed` sets of the other labels, and seeds nothing without them. An info series and a collector's families are never seeded.
 - A bad declaration never panics at construction. `Register` returns the error, and `MustRegister` panics at startup naming the metric.
 - The handler writes valid Prometheus text format 0.0.4, with invalid UTF-8 replaced by U+FFFD.
-- Every registry adds the Go and process metrics that client_golang's default collectors serve, under the same names, so stock Go dashboards work. On Linux and macOS, the process ones the OS gives a program without cgo appear when their reads succeed.
+- Every registry adds the Go and process metrics that client_golang's default collectors serve, under the same names, so stock Go dashboards work. The process ones Linux gives a program without cgo appear when their reads succeed.
 - A labeled metric logs one warning when it reaches 1,000 series, so a runaway label shows in your logs.
 - A collector serves values your code reads when Prometheus scrapes, from a store, a file or a device. It serves them as gauges, counters, histograms, state sets or info series with any number of labels. A collector whose own read fails serves its last successful samples again, so no alert resolves on a scrape that told it nothing.
 - A count read from somewhere else says how that read went. Its read has one of six states, and one rule folds the reads of a scope's parts. Each scope gets one series pair, its state and the time of its last whole read.
@@ -221,7 +221,7 @@ A metric that carries a construction error records nothing and never reaches the
 
 Every registry serves the families client_golang's default Go and process collectors serve, by the same names and types. They are the `go_memstats_*` families, `go_gc_duration_seconds` (a summary of recent GC pauses), the GOGC, GOMEMLIMIT and GOMAXPROCS settings, `go_goroutines`, `go_threads` and `go_info`.
 
-On Linux the registry adds CPU time, resident and virtual memory, file descriptors and network traffic from `/proc` when their reads succeed. On macOS it adds CPU time, open file descriptors and the file descriptor and address space limits, the set client_golang serves there without cgo. Two families are measure's own: `process_gc_pause_seconds_total` and `process_uptime_seconds`. [Process metrics](docs/how-it-works.md#process-metrics) lists them all.
+On Linux the registry adds CPU time, resident and virtual memory, file descriptors and network traffic from `/proc` when their reads succeed. Two families are measure's own: `process_gc_pause_seconds_total` and `process_uptime_seconds`. [Process metrics](docs/how-it-works.md#process-metrics) lists them all.
 
 ## Unsupported by design
 

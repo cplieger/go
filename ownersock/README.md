@@ -4,7 +4,7 @@
 
 ownersock gives your Go app an admin socket that only processes running as the app's own user can reach. It serves HTTP over a unix socket, checked by the kernel's peer credentials on every connection.
 
-It replaces the unix-socket listener, stale-socket cleanup and permission checks you would otherwise write for a local admin command such as `docker exec app app reset-password`. It runs on Linux, containers included. It uses the standard library plus this repository's `filesafe` and `slogx`, and is licensed under Apache-2.0.
+It replaces the unix-socket listener, stale-socket cleanup and permission checks you would otherwise write for a local admin command such as `docker exec app app reset-password`. It runs on Linux, containers included, and supports Linux only. It uses the standard library plus this repository's `filesafe` and `slogx`, and is licensed under Apache-2.0.
 
 ## Why use it
 
@@ -18,8 +18,6 @@ ownersock is built for Go servers that take admin commands from a command-line t
 - Linux's `sun_path` holds a path of at most 107 bytes, since its 108 bytes end in a NUL. A longer path is refused before the directory is touched, instead of failing at bind with a bare `invalid argument`. The error names the path's length and the limit.
 - `Client` reports a refused connection, a missing server, a permission error and any other failed dial as four stable codes. Each comes with a hint your command-line tool can print as it is.
 - `Peer` marks a request that arrived on a peer-checked connection. No header or cookie can set the mark, so a handler can tell a socket request from a TCP one.
-
-Off Linux, `Listen` fails before it touches the path, with an error that matches `errors.ErrUnsupported`, and `Client` refuses every server: the peer check reads Linux's `SO_PEERCRED`, and filesafe judges a directory's custody on Linux only.
 
 Consider a plain [`net.Listen("unix", path)`](https://pkg.go.dev/net#Listen) in a directory only your user can open if the directory's permissions are the only boundary you need.
 

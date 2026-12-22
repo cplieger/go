@@ -2,7 +2,7 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/httpclient/v2.svg)](https://pkg.go.dev/github.com/cplieger/go/httpclient/v2) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=httpclient%2Fgo.mod)](https://github.com/cplieger/go/blob/main/httpclient/go.mod)
 
-httpclient makes your Go HTTP calls survive flaky servers, with retries, backoff and Retry-After built in.
+httpclient makes your Go HTTP calls survive flaky servers, with retries, backoff and Retry-After built in. It supports Linux only.
 
 It replaces the retry loop, status check and redirect policy you would otherwise write around `net/http`, and it hands back a plain `*http.Client`. At run time it uses the standard library, `golang.org/x/net` and, through it, `golang.org/x/text`, and this repository's [filesafe](https://github.com/cplieger/go/tree/main/filesafe). It is licensed under Apache-2.0.
 

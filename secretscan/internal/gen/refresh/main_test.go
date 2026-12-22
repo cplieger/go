@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -265,9 +264,6 @@ func TestGoEnv(t *testing.T) {
 // TestGoCommand runs goCommand with a stand-in go that writes its
 // environment to a file in its working directory.
 func TestGoCommand(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the stand-in is a shell script")
-	}
 	bin := t.TempDir()
 	script := "#!/bin/sh\nenv > env.out\necho stdout\n"
 	if err := os.WriteFile(filepath.Join(bin, "go"), []byte(script), 0o700); err != nil {

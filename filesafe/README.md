@@ -4,7 +4,7 @@
 
 filesafe writes files from Go so that a crash or a power loss leaves the complete old content or the complete new content, never a partial file.
 
-It replaces the temp file, fsync and rename sequence you would otherwise write around `os.WriteFile`. It runs on Linux, containers included, and on Windows, with the limits listed under [Windows](#windows). It uses only the standard library at run time and is licensed under Apache-2.0. CI also runs its tests on macOS; the BSDs build but are untested.
+It replaces the temp file, fsync and rename sequence you would otherwise write around `os.WriteFile`. It runs on Linux, containers included, and supports Linux only. It uses only the standard library at run time and is licensed under Apache-2.0.
 
 ## Why use it
 
@@ -12,12 +12,12 @@ filesafe is built for Go services that keep state, configuration or credentials 
 
 - Every write syncs the file and, on Unix, the directory it publishes into, and `Result.Durable` reports whether every sync succeeded: a nil error with `Durable` false means the data is published but may not survive a power loss.
 - A nil error means the new data is at its name in the directory the write opened at its start, which is the path unless a directory on it moved during the call. An error before the rename means this write did not publish. An error from the rename itself leaves publication unknown, so a caller that must know reads the path back. A failure inside the write is a `*WriteError` naming the step, a cancelled copy and an over-cap streamed chunk included. A bad argument, a symlink at the target or over-cap data handed to `WriteFile` refuses before the temp file exists, as a `*NameError` or a plain error matching its sentinel. Two failures after staging carry no `*WriteError` either, a `PendingFile.Commit` whose context is already done and a file staged through the pending file's own descriptor that the `WithMaxBytes` check finds over cap.
-- `WithMode` stages a key owner-only where the filesystem allows, drops the access-control entries it inherited, and reports who else can reach the published file, by mode bits and by POSIX.1e or NFSv4 access-control list, as a `*Reach` it also logs as a warning. It is not available on Windows.
+- `WithMode` stages a key owner-only where the filesystem allows, drops the access-control entries it inherited, and reports who else can reach the published file, by mode bits and by POSIX.1e or NFSv4 access-control list, as a `*Reach` it also logs as a warning.
 - Every check refuses only a wrong file, such as a symlink or another user's folder, and reports who else can reach the right one as a `*Reach`. Who may reach a key or a data folder is the operator's call.
 - `Trust.CheckCustody` refuses a directory that another user could modify, or that any ancestor or symlink on the way to it lets another user redirect. It runs on Linux only.
 - The `*InRoot` functions run through an `*os.Root`, so a symlink or `..` in a name cannot leave the directory tree.
 - Writes refuse a symlink, FIFO, socket or device node at the target path.
-- A lease lets one process at a time update a file, on a local filesystem, NFS or SMB (see [Leases](docs/leases.md) for the mount options), and frees itself when its holder exits. It is not available on Windows, and the forms that take a lease inside an `*os.Root` run on Linux only.
+- A lease lets one process at a time update a file, on a local filesystem, NFS or SMB (see [Leases](docs/leases.md) for the mount options), and frees itself when its holder exits.
 
 Consider [google/renameio](https://github.com/google/renameio) if you also need to replace a symbolic link atomically.
 
@@ -91,7 +91,7 @@ To stream content, use `WriteReader`. To write a file piece by piece, call `NewP
 - Directory durability: `SyncDir`, `SyncDirInRoot`, for a name this package did not publish.
 - Modes: `EnforceMode`, `EnsurePrivateDir` and `EnsurePrivateDirInRoot`, with `DirOwner` for `WithOwner`.
 - Keys and data: `CheckDataDir`, `EnsureDataDir`, their `*InRoot` forms and `CheckDataFile`, and `ReachOf` for a file or folder another user may own, which return a `*Reach` with its `ReachKind` and `PrincipalClass`. `CheckPrivateDir`, `CheckPrivateDirInRoot` and `CheckPrivateFile` are deprecated: they log a reach and return nil for it.
-- Custody: `Trust` with `CheckCustody` and `CheckCustodyEntry`, refusing with a `*CustodyError` (its `CustodyKind`) that matches `ErrNoCustody`, and `ErrCustodyUnsupported` off Linux.
+- Custody: `Trust` with `CheckCustody` and `CheckCustodyEntry`, refusing with a `*CustodyError` (its `CustodyKind`) that matches `ErrNoCustody`.
 - Leases: `AcquireLease`, `TryLease`, `AcquireSharedLease`, `TrySharedLease`, their `*InRoot` forms for a directory you pinned yourself, and `Lease` with `Close`, `Covers` and `Reach`.
 - Temp files and checks: `CleanupStaleTemps`, `CleanupStaleTempsInRoot`, `TempName`, `IsPackageTemp`, `ProbeWritable`, `ProbeWritableInRoot`, `ValidatePath`, and `Identify` with `FileIdentity`.
 - Options: `WithMode`, `WithDataMode`, `WithMkdirMode`, `WithMkdirAll` and `WithMaxBytes` for writes and probes (`WriteOption`), `WithRecursive` for sweeps (`SweepOption`), `WithRepairOwnedDir` and `WithOwner` for `EnsurePrivateDir` and `EnsurePrivateDirInRoot` (`PrivateDirOption`), and `WithLogger`, which all of them take (`Option`). `SyncDir` and `SyncDirInRoot` take that same `Option` under the name `SyncDirOption`, so `WithLogger` is the only option they accept.
@@ -105,7 +105,7 @@ The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/
 
 ## What a nil error means
 
-Every write creates a temp file in the target's directory, writes and syncs it, renames it over the target, then syncs the directory. Windows has no directory sync, so there the write flushes the published file instead. After a crash the path holds the complete old content or the complete new content.
+Every write creates a temp file in the target's directory, writes and syncs it, renames it over the target, then syncs the directory. After a crash the path holds the complete old content or the complete new content.
 
 A nil error means the data reached its final path, in the directory the write opened at its start: a writer that renames a directory on the path while the write runs moves the file with it, as a rename right after the write would. `Result.Durable` then says whether that content will survive a power loss. It is false when the sync after the rename failed, for example with an `EIO` from a failing disk. A crash could then still bring back the old file. The package logs a warning in that case, and a caller that needs crash durability retries the write or raises an alert.
 
@@ -128,22 +128,6 @@ Pass `WithDataMode` for a data file whose mode you want set but whose reach is t
 On Linux the key and data checks read the access-control list from the open descriptor, POSIX.1e or NFSv4. An NFSv4 entry that grants only read-attributes, read-named-attributes, read-ACL and synchronize, the bits ZFS gives `group@` and `everyone@` on a file whose mode grants them nothing, counts as no access, and so does an inherit-only entry on the folder that carries it. Every check and create form refuses only a redirect, such as a symlink, the wrong type or another owner, and reports any other grant, a list it cannot read or decode included, as a `*Reach`, `ReachUnproven` when reach could not be shown.
 
 `WithMkdirMode` creates missing parent directories at a mode it also proves, and `WithMkdirAll(true)` creates them as `os.MkdirAll` does, proving nothing. `EnsurePrivateDir` sets up one directory level that the effective user owns, made owner-only where the filesystem allows and synced into its parent so it survives a power loss, and reports its reach. `EnsurePrivateDirInRoot` does the same inside an `*os.Root`, and with `WithOwner` for another user. `CheckDataDir` reports an existing one's reach without creating anything. [File modes and private directories](docs/file-modes.md) explains all of them and the custody check.
-
-## Windows
-
-The writes, the reads, the sweeps and the probes work on Windows (amd64 and arm64). filesafe never calls `os.Rename`, which on Windows gives no atomic-replace guarantee ([golang/go#22397](https://github.com/golang/go/issues/22397#issuecomment-498856679)). It renames through `*os.Root`, which issues one `FileRenameInformationEx` call with `FILE_RENAME_REPLACE_IF_EXISTS` and `FILE_RENAME_POSIX_SEMANTICS`. That call replaces the target in one step, even while other processes hold it open, as long as their handles allow deletion ([FILE_RENAME_INFORMATION](https://learn.microsoft.com/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_file_rename_information)).
-
-These limits apply on Windows:
-
-- A target another process holds open without delete sharing cannot be replaced while that handle stays open. `os.Open` and `os.ReadFile` in any Go program open files that way, and so do many editors, backup tools and virus scanners. The write retries 7 times over about 0.6 seconds, then fails with a `*WriteError` in `PhaseRename` matching `ErrFileBusy`. A cancelled context ends the retry early. `ReadBounded`, `ReadBoundedInRoot`, `OpenRegularNoFollow`, `OpenRegularInRoot` and `OpenRegularInRootNoFollow`, like any open through an `*os.Root`, allow deletion and never block a write.
-- `ErrFileBusy` also covers an access-denied refusal, because Windows reports a file held open and a refusing ACL with the same error. The wrapped `syscall.Errno` tells which.
-- Go renames without POSIX semantics when a filesystem refuses them. That rename is still atomic, but it is refused while any handle is open on the target, even one that allows deletion, so the write retries and fails with `ErrFileBusy` as above.
-- A target with the read-only attribute is refused before anything is written, with an error matching `fs.ErrPermission`.
-- `WithMode`, `WithDataMode` and `WithMkdirMode` with a nonzero mode, `EnforceMode`, `EnsurePrivateDir`, `EnsurePrivateDirInRoot`, `CheckPrivateDir`, `CheckPrivateDirInRoot`, `CheckPrivateFile`, `CheckDataDir`, `EnsureDataDir`, `CheckDataDirInRoot`, `EnsureDataDirInRoot`, `CheckDataFile` and `ReachOf` on a non-nil file return `ErrModeUnsupported` before anything is created. `Trust.CheckCustody` and `Trust.CheckCustodyEntry` return `ErrCustodyUnsupported` on every platform but Linux. The lease functions return an error matching both `ErrModeUnsupported` and `errors.ErrUnsupported`. A zero mode is `ErrInvalidArgument` there as everywhere. Go's chmod on Windows only sets the read-only attribute, and access is governed by the ACL the new file inherits from its directory. `WithMkdirAll(true)` creates a missing parent directory there.
-- There is no directory sync. On a local NTFS volume the write flushes the published file after the rename, which also persists the rename. On ReFS, FAT, exFAT and network shares nothing documents that, so `Result.Durable` is false there, and the package logs that at `Info` once per volume for the life of the process. A share or mapped drive counts as a network share even when its server's volume is NTFS. `SyncDir` and `SyncDirInRoot` validate the name, flush nothing and report `Durable == false` with a nil error.
-- A symlink at the target is refused with `ErrSymlinkTarget`, as on Linux. A junction or any other reparse point, such as a cloud-sync placeholder, is refused with `ErrNotRegular`.
-- An absolute path starts with a drive letter (`C:\`) or is a UNC path (`\\server\share\`). A rooted path such as `\data` and a drive-relative path such as `C:data` are refused with `ErrUnsafePath`, and so is either form as a root-relative name.
-- A stale temp file another process holds open without delete sharing cannot be removed. The sweep counts it in `Failed` and leaves it for a later sweep.
 
 ## Unsupported by design
 

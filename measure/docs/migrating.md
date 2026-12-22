@@ -2,6 +2,10 @@
 
 This page lists, newest first, each change of measure that asks you to make an edit, and the edit. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff measure/<old tag>..measure/<new tag> -- measure/docs/migrating.md` in a clone of cplieger/go; a change not listed asks nothing of you.
 
+## measure builds for Linux only
+
+measure supports Linux only: its code and tests for other systems are gone, and CI builds and tests it on Linux only. Build and deploy it for Linux; a program that must build for another system keeps its current pin. A Linux build needs no change.
+
 ## Log messages use event names, and fields and failure reporting change
 
 Every line measure logs has a new message, the event name listed in [Log events](how-it-works.md#log-events). Make these edits:

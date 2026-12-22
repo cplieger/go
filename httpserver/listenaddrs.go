@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/netip"
 	"os"
-	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -48,7 +47,7 @@ var listenTCP = func(ctx context.Context, addr string) (net.Listener, error) {
 }
 
 // Listen binds s.Addr, read through ListenAddr, over TCP. A blank Addr is an
-// error. A held port (EADDRINUSE, or WSAEADDRINUSE on Windows) is retried every
+// error. A held port (EADDRINUSE) is retried every
 // 250 ms for up to 5 s; another error, or ctx ending, fails at once. ctx is read
 // before every attempt and again before the listener is handed back, and if
 // that final check observes cancellation, Listen closes the listener and
@@ -94,27 +93,13 @@ var errNoAddr = errors.New("no address")
 // assigns without reading a cause.
 const interruptedReason = "interrupted before the listener was bound"
 
-// errWSAAddrInUse is Winsock's WSAEADDRINUSE. Windows' syscall.EADDRINUSE is an
-// invented constant (APPLICATION_ERROR+2, syscall/zerrors_windows.go:13-19) and
-// syscall.Errno.Is does not equate the two, so a held port there returns 10048
-// alone. No other platform's Errno carries that number, so the constant needs
-// no build tag.
-const errWSAAddrInUse = syscall.Errno(10048)
-
-// winsockHost gates the WSAEADDRINUSE mapping: off Windows that number is some
-// other platform's errno or a value a caller's cancellation cause invented, so
-// treating it as a held port would alias an unrelated error onto EADDRINUSE. It
-// is a var so both arms run on one platform.
-var winsockHost = runtime.GOOS == "windows"
-
-// addrInUse reports a bind the port's current owner refused, on either the
-// POSIX or the Winsock code.
+// addrInUse reports a bind the port's current owner refused.
 func addrInUse(err error) bool { return heldPort(classify(err)) }
 
 // heldPort reads a classified errno as the port's current owner refusing the
 // bind.
 func heldPort(f stdFailure) bool {
-	return f.hasErrno && (f.errno == syscall.EADDRINUSE || (winsockHost && f.errno == errWSAAddrInUse))
+	return f.hasErrno && f.errno == syscall.EADDRINUSE
 }
 
 // stdFailure is what classify read out of a failure: fields of the standard
@@ -388,7 +373,6 @@ func listenError(ctx context.Context, s ListenSetting, cause error) error {
 		cause:       func() error { return chain },
 		stop:        func() error { return stop },
 		interrupted: interrupted,
-		wsaInUse:    winsockHost && f.hasErrno && f.errno == errWSAAddrInUse,
 	}
 }
 
@@ -434,9 +418,6 @@ type bindError struct {
 	// would have been handed back, so CausedByCancellation reports that ordering
 	// instead of matching a cause a failed bind can carry too.
 	interrupted bool
-	// wsaInUse records a Windows held port at classification, so Is answers
-	// shallowly instead of searching an arbitrary cause tree a second time.
-	wsaInUse bool
 }
 
 func (e *bindError) Error() string { return e.msg }
@@ -455,8 +436,7 @@ func (e *bindError) stopErr() error {
 
 // bindNode reports this node as a bind error to CausedByCancellation, which
 // must answer every type embedding bindError by the recorded stop rather than by
-// Is and Unwrap: a concrete *bindError assertion would miss an embedder and
-// read the Winsock alias as a cancellation.
+// Unwrap: a concrete *bindError assertion would miss an embedder.
 func (e *bindError) bindNode() *bindError { return e }
 
 // Format re-emits the caller's whole format against the message alone, so hex,
@@ -464,13 +444,6 @@ func (e *bindError) bindNode() *bindError { return e }
 // address: a string operand has nothing else to render.
 func (e *bindError) Format(f fmt.State, verb rune) {
 	_, _ = fmt.Fprintf(f, fmt.FormatString(f, verb), e.msg)
-}
-
-// Is maps Winsock's WSAEADDRINUSE onto syscall.EADDRINUSE, which
-// syscall.Errno.Is does not, so errors.Is(err, syscall.EADDRINUSE) holds on
-// Windows too while errors.As still reaches the native code.
-func (e *bindError) Is(target error) bool {
-	return target == syscall.EADDRINUSE && e.wsaInUse
 }
 
 // bindReason names what refused the bind in words the address cannot reach, and

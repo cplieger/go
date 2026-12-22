@@ -22,7 +22,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -1381,16 +1380,10 @@ func TestANilNextDialsTheOriginDirectDespiteAProxyEnvironment(t *testing.T) {
 	plainURL := strings.Replace(serveOrigin(t, plain), "127.0.0.1", "localhost.", 1)
 	origins := map[string]*origin{plainURL: plain}
 	controls := []string{"GET " + plainURL + "/control"}
-	// crypto/x509 reads SSL_CERT_FILE only on the platforms whose roots it loads
-	// from files.
-	switch runtime.GOOS {
-	case "darwin", "ios", "windows", "plan9":
-	default:
-		secure := newOrigin(`{"login":"octo"}`, `"v1"`)
-		secureURL := serveLocalhostTLSOrigin(t, secure)
-		origins[secureURL] = secure
-		controls = append(controls, "CONNECT "+strings.TrimPrefix(secureURL, "https://"))
-	}
+	secure := newOrigin(`{"login":"octo"}`, `"v1"`)
+	secureURL := serveLocalhostTLSOrigin(t, secure)
+	origins[secureURL] = secure
+	controls = append(controls, "CONNECT "+strings.TrimPrefix(secureURL, "https://"))
 	t.Setenv(nilNextOriginsEnv, strings.Join(slices.Sorted(maps.Keys(origins)), " "))
 	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+t.Name()+"$", "-test.count=1") // #nosec G204 -- re-executes this test binary
 	if out, err := cmd.CombinedOutput(); err != nil {
