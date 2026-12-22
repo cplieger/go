@@ -375,17 +375,17 @@ func canceledEnd(err error, unsure bool) verdict {
 	return verdict{result: resultCanceled, answer: Answer{Kind: Transient, Cause: httpclient.CauseOf(err), Unsure: unsure}, err: err}
 }
 
-// doubted reports a's Unsure for err, never for a gate refusal: its answer is
-// the lesson of an earlier attempt, whose doubt the trail holds.
+// doubted reports a's Unsure for err, never for a gate refusal: doubt
+// learned from an earlier attempt belongs to that attempt.
 func doubted(err error, a Answer) bool {
 	_, gated := refusalIn(err)
 	return a.Unsure && !gated
 }
 
-// teach applies a, a Refused or Transient answer, and writes the disable
-// record it needs, reporting whether it applied a: nothing applies for a b
-// that is not live, a Refused for b's zero credential, or a ctx read ended
-// under g.mu, whose wait can outlast ctx.
+// teach applies a, a Refused or Transient answer, to b's gate, and reports
+// false when it applied nothing: for a b that is not live, a Refused for b's
+// zero credential, or a ctx read ended under g.mu, whose wait can outlast
+// ctx. A disable applies in memory before any record write.
 func (g *Gate) teach(ctx context.Context, b *Binding, a Answer) bool {
 	var s *disableSave
 	g.mu.Lock()

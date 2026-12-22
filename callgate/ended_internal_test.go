@@ -414,92 +414,78 @@ func (c *endsAfterTheLock) Err() error {
 
 func TestLearn_aLessonThatAppliesNothingAnswersTheEndedContext(t *testing.T) {
 	refusedAnswer := Answer{Kind: Refused, Attributed: true, Status: 401}
+	transient := Answer{Kind: Transient}
+	// An applied row names the result fn's verdict keeps and the state its
+	// lesson publishes, whose delivery ends ctx; every other row's ctx ends
+	// once it is read after the lesson's locked step.
 	for _, tc := range []struct {
-		name              string
-		a                 Answer
-		credential        string
-		release, canceled bool
+		name          string
+		a             Answer
+		credential    string
+		release, left bool
+		primed        int
+		result        string
+		code          StateCode
 	}{
-		{name: "no_credential", a: refusedAnswer, canceled: true},
-		{name: "released_refused", a: refusedAnswer, credential: "key-a", release: true, canceled: true},
-		{name: "released_transient", a: Answer{Kind: Transient}, credential: "key-a", release: true, canceled: true},
-		{name: "applied", a: refusedAnswer, credential: "key-a"},
+		{name: "no_credential", a: refusedAnswer},
+		{name: "released_refused", a: refusedAnswer, credential: "key-a", release: true},
+		{name: "released_transient", a: transient, credential: "key-a", release: true},
+		{name: "left_set", a: refusedAnswer, credential: "key-a", left: true},
+		{name: "applied", a: refusedAnswer, credential: "key-a", result: "refused", code: StateCredentialDisabled},
+		{name: "applied_transient_no_credential", a: transient, primed: 4, result: "transient", code: StateUnreachable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fnErr := errors.New("upstream failed")
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			cfg := Config{Service: "svc", Classify: func(error) Answer { return tc.a }, Disables: &noRecords{}}
-			if !tc.canceled {
-				// The applied lesson's own state delivery ends ctx.
+			applied := tc.result != ""
+			if applied {
 				cfg.Observer.State = func(_ string, s State) {
-					if s.Health == HealthDisabled {
+					if s.Code == tc.code {
 						cancel()
 					}
 				}
 			}
-			g, err := New(cfg)
+			var s Set
+			g, err := s.Add("user:1", cfg)
 			if err != nil {
-				t.Fatalf("New: %v", err)
+				t.Fatalf("Add: %v", err)
 			}
 			var credential masked.Secret
 			if tc.credential != "" {
 				credential = masked.NewSecret(tc.credential)
 			}
 			b := g.Bind(t.Context(), credential)
+			for i := range tc.primed {
+				if v, _ := g.learn(t.Context(), b, &cfg, fnErr, &sent{}); v.result != tc.result || ctx.Err() != nil {
+					t.Fatalf("priming lesson %d: verdict %+v, ctx %v; want %s and ctx live", i+1, v, ctx.Err(), tc.result)
+				}
+			}
 			if tc.release {
 				b.Release()
 			}
+			if tc.left {
+				s.Remove("user:1")
+			}
 			lctx := ctx
-			if tc.canceled {
+			if !applied {
 				lctx = &endsAfterTheLock{Context: ctx, cancel: cancel, mu: &g.mu}
 			}
 			v, own := g.learn(lctx, b, &cfg, fnErr, &sent{})
 			wantAnswer := Answer{Kind: Transient, Cause: httpclient.CauseOf(context.Canceled)}
-			if tc.canceled && (v.result != "canceled" || !errors.Is(v.err, context.Canceled) || v.answer != wantAnswer) {
+			if !applied && (v.result != "canceled" || !errors.Is(v.err, context.Canceled) || v.answer != wantAnswer) {
 				t.Errorf("learn's verdict = %+v, want canceled with context.Canceled and %+v", v, wantAnswer)
 			}
-			if !tc.canceled && (v.result != "refused" || !errors.Is(v.err, fnErr) || v.answer != tc.a) {
-				t.Errorf("learn's verdict = %+v, want refused with fn's %v and %+v", v, fnErr, tc.a)
+			if applied && (v.result != tc.result || !errors.Is(v.err, fnErr) || v.answer != tc.a) {
+				t.Errorf("learn's verdict = %+v, want %s with fn's %v and %+v", v, tc.result, fnErr, tc.a)
 			}
 			if !errors.Is(own.err, fnErr) || own.answer != tc.a {
 				t.Errorf("learn's own verdict = %+v, want fn's error and %+v", own, tc.a)
 			}
-			if !tc.canceled && (ctx.Err() == nil || b.State().Health != HealthDisabled) {
-				t.Errorf("after the applied lesson: ctx %v, State %+v; want ctx ended and the credential disabled", ctx.Err(), b.State())
+			if applied && (ctx.Err() == nil || b.State().Code != tc.code) {
+				t.Errorf("after the applied lesson: ctx %v, State %+v; want ctx ended and state %s", ctx.Err(), b.State(), tc.code)
 			}
 		})
 	}
-}
-
-func TestProbe_aCleanupEndedWaitingForTheRecordsLockIsHeardAsCanceled(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		var heard string
-		dests, _ := ParseDestinations([]string{"http://svc.test/"})
-		g, err := New(Config{
-			Service: "svc", Destinations: dests, Classify: func(error) Answer { return Answer{Kind: OK} }, Disables: &noRecords{},
-			Observer: Observer{Call: func(_ string, _ Class, result string, _ time.Duration) { heard = result }},
-		})
-		if err != nil {
-			t.Fatalf("New: %v", err)
-		}
-		g.records <- struct{}{}
-		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-		defer cancel()
-		var ranLive bool
-		cleared, err := g.Probe(ctx, masked.NewSecret("key-a"), func(ctx context.Context) error {
-			ranLive = ctx.Err() == nil
-			return nil
-		})
-		<-g.records
-		if !ranLive {
-			t.Error("fn ran on an ended context, want the deadline to pass in the cleanup")
-		}
-		if cleared || !errors.Is(err, context.DeadlineExceeded) {
-			t.Errorf("Probe whose cleanup waited out its deadline for the records lock = %v, %v; want false and context.DeadlineExceeded", cleared, err)
-		}
-		if heard != "canceled" {
-			t.Errorf("Observer.Call heard the cleanup ended at the records lock as %q, want canceled", heard)
-		}
-	})
 }

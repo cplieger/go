@@ -432,3 +432,42 @@ func TestProbe_aCleanupEndedBeforeItsDeleteIsHeardAsCanceled(t *testing.T) {
 		t.Errorf("Observer.Call heard the ended cleanup as %q, want canceled", got)
 	}
 }
+
+// TestProbe_aCleanupEndedWaitingForTheRecordsLockIsHeardAsCanceled: a
+// passing Probe whose cleanup waits out its deadline behind a Forget's store
+// read is heard as canceled, and fn ran while the deadline was still ahead.
+func TestProbe_aCleanupEndedWaitingForTheRecordsLockIsHeardAsCanceled(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st := newStore()
+		br := &blockingRead{store: st, entered: make(chan struct{}, 1), release: make(chan struct{})}
+		var heard atomic.Value
+		g := newGate(t, st, func(c *callgate.Config) {
+			c.Disables = br
+			c.Observer.Call = func(_ string, _ callgate.Class, result string, _ time.Duration) { heard.Store(result) }
+		})
+		br.block.Store(true)
+		forgot := make(chan error, 1)
+		go func() { forgot <- g.Forget(t.Context(), secret("key-b")) }()
+		<-br.entered
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		var ranLive bool
+		cleared, err := g.Probe(ctx, secret("key-a"), func(ctx context.Context) error {
+			ranLive = ctx.Err() == nil
+			return nil
+		})
+		close(br.release)
+		if err := <-forgot; err != nil {
+			t.Errorf("the Forget that held the records lock = %v, want nil", err)
+		}
+		if !ranLive {
+			t.Error("fn ran on an ended context, want the deadline to pass in the cleanup")
+		}
+		if cleared || !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("Probe whose cleanup waited out its deadline for the records lock = %v, %v; want false and context.DeadlineExceeded", cleared, err)
+		}
+		if got, _ := heard.Load().(string); got != "canceled" {
+			t.Errorf("Observer.Call heard the cleanup ended at the records lock as %q, want canceled", got)
+		}
+	})
+}
