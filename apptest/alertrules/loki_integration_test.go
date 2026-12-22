@@ -100,8 +100,9 @@ func TestLokiIntegration(t *testing.T) {
 	})
 
 	t.Run("a stream spanning hours and Loki's order", func(t *testing.T) {
-		// Past Loki's default ingester.max_chunk_age of 2h, the older entry
-		// would not read back; the committed config raises it.
+		// At Loki's default ingester.max_chunk_age of 2h, a stream spanning
+		// 2h59m50s read back only its newer entry; the committed config
+		// raises the setting to 8760h.
 		tn := loki.Push(t,
 			alertrules.Stream{Labels: map[string]string{"c": "span"}, Entries: []alertrules.Entry{
 				{Time: at(3 * time.Hour), Line: "old"}, {Time: at(10 * time.Second), Line: "new"},
@@ -159,7 +160,7 @@ func TestLokiIntegration(t *testing.T) {
 		}{
 			{
 				`count_over_time({c="x"} | bogus [1m])`,
-				"alertrules: Loki query: parse error at line 0, col 33: syntax error: unexpected RANGE",
+				"alertrules: Loki query: parse error at line 0, col 33",
 			},
 			{
 				`{c="x"}`,

@@ -15,7 +15,7 @@ It is built for Go apps that ship Prometheus and Loki alert rules or guard packa
 - `alertrules.CheckLogQL` runs each LogQL pipeline over the log lines your handler renders, so a renamed message, field or level fails the test.
 - `alertrules.Loki` pushes timed lines to a Loki tenant of their own and returns what a rule's expression gives at a given time, so a state rule is tested on Loki's own evaluation.
 - `fixtures` keeps each recorded answer in one file with its headers, source and date, whatever its body bytes. It replays answers exactly and refuses a committed credential your policy describes.
-- Each finding of the checks is one test error naming the rule, and every finding is reported, not only the first.
+- The import and alert rule checks report each finding as one test error naming the rule, every finding and not only the first. `Push` and `Query` stop the test at their first failure.
 
 ## Install
 
@@ -126,6 +126,8 @@ func TestOnBatteryRule(t *testing.T) {
 ```
 
 `Query` gives one evaluation of the expression. The rule's `for` is the ruler's: check it by querying the times its evaluation interval reaches.
+
+A failure of `Push` or `Query` never quotes a label, a line, the URL or Loki's text. Requests go straight to the URL, past any proxy, and an answer over 16 MiB fails the test.
 
 ### Recorded answers
 

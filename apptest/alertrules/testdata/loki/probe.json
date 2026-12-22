@@ -1,7 +1,7 @@
 {
   "source": "Loki 3.7.11 (grafana/loki@sha256:4c86f2ad5003), a throwaway single-binary run captured 2026-12-17T12:43:25Z",
   "read": "2026-12-17",
-  "request": "GET /loki/api/v1/query, instant, query vector(0), with no tenant",
+  "request": "GET /loki/api/v1/query, instant, query vector(0), with no time and no tenant",
   "status": 401,
   "headers": {
     "Content-Type": [

@@ -1,15 +1,15 @@
 # The Loki configuration the alertrules integration test runs against, with
 # the version production runs (CONTRIBUTING.md gives the command). The rest
 # is a single-process Loki on its own disk; these settings differ from a
-# long-running Loki so that a test can push entries of any age and read
-# them back at once:
+# long-running Loki so that a test can push old entries and read them back:
 #   auth_enabled           each Push writes to a tenant of its own
 #   reject_old_samples     an entry may be older than a week
-#   query_ingesters_within a query reads the ingester for any time, since a
-#                          short run never flushes to the store
-#   max_chunk_age          a stream's entries may span up to a year; at the
-#                          default 2h, Loki stores the older ones where a
-#                          query does not see them at once
+#   query_ingesters_within a query reads the ingester whatever time it asks
+#   max_chunk_age          at the default 2h, Loki 3.7.11 read back both
+#                          entries of a stream spanning 2h00m50s but only
+#                          the newer one of a stream spanning 2h59m50s; at
+#                          8760h, spans of 3h, 25h and 40 days read back
+#                          whole. Push refuses a span over a year.
 auth_enabled: true
 server:
   http_listen_port: 3100

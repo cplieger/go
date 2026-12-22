@@ -56,12 +56,12 @@ The stream selector; the line filters `|=`, `!=`, `|~` and `!~` with `or` altern
 
 Start the Loki version production runs with `alertrules/testdata/loki/config.yaml`, and give the test its URL, usually through an environment variable and a build tag that keeps the test out of plain `go test`. The URL must reach Loki itself, with the `X-Scope-OrgID` header intact, not a gateway that maps tenants.
 
-The config differs from a long-running Loki in four settings, so that a test can push entries of any age and read them back at once:
+The config differs from a long-running Loki in four settings, so that a test can push old entries and read them back:
 
 - `auth_enabled: true` gives each `Push` a tenant of its own. `Push` checks that a query with no tenant gets Loki's 401, which catches a Loki in single-tenant mode.
 - `reject_old_samples: false` lets an entry be older than a week.
-- `query_ingesters_within: 0` lets a query read the ingester for any time, since a short run never flushes to the store.
-- `ingester.max_chunk_age: 8760h` lets a stream's entries span up to a year. At the default of 2h, Loki stores the older entries where a query does not see them at once.
+- `query_ingesters_within: 0` lets a query read the ingester whatever time it asks for.
+- `ingester.max_chunk_age: 8760h` keeps a long stream readable. At the default of 2h, Loki 3.7.11 read back both entries of a stream spanning 2h00m50s, but only the newer one of a stream spanning 2h59m50s. At 8760h, streams spanning 3h, 25h and 40 days read back whole. `Push` refuses entries spanning more than a year, and its read-back count catches an entry a query does not see.
 
 Loki still refuses an entry more than 10 minutes after its own clock (`creation_grace_period`), and its usual line and rate limits apply.
 
@@ -93,7 +93,7 @@ After the push, `Push` counts each stream's entries over one window that holds e
 
 A failure names a stream or entry by its position in `Push`'s arguments. It never quotes a label, a line, the URL or Loki's text, because Loki's refusals quote the tenant's labels and lines.
 
-- A parse error shows its line and column, and the rest of Loki's message only when it holds token names and operators.
+- A parse error shows its line and column only, since the rest of Loki's message can quote any word of the query.
 - A pipeline error names its kind, such as `LabelFilterErr`, and only one of Loki's own kinds, since a line can set `__error__` to any text.
 - A failed request names its class, such as a timeout.
 

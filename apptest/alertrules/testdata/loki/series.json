@@ -1,7 +1,7 @@
 {
   "source": "Loki 3.7.11 (grafana/loki@sha256:4c86f2ad5003), a throwaway single-binary run captured 2026-12-17T12:22:11Z",
   "read": "2026-12-17",
-  "request": "GET /loki/api/v1/query, instant, query count_over_time({c=\"x\"} | logfmt [1m]), under a test tenant",
+  "request": "GET /loki/api/v1/query, instant, query count_over_time({c=\"x\"} | logfmt [1m]) at T, under a test tenant whose one push sent {c=\"x\"} holding \"a=1\" at T-30s and \"a=2\" at T-20s, and {c=\"y\"} holding \"a=3\" at T-25s (T = 2026-12-17T12:12:00Z)",
   "status": 200,
   "headers": {
     "Content-Type": [

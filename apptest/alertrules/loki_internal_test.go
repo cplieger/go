@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"net/url"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -73,6 +75,39 @@ func TestLokiTimeoutCoversTheBody(t *testing.T) {
 	}
 }
 
+// Cancelling the test's context ends a request Loki is still answering,
+// and the server sees it end.
+func TestLokiCancelEndsAnInFlightRequest(t *testing.T) {
+	entered, observed := make(chan struct{}), make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		close(entered)
+		<-r.Context().Done()
+		close(observed)
+	}))
+	t.Cleanup(srv.Close)
+	base, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	errc := make(chan error, 1)
+	go func() {
+		_, err := (&Tenant{base: base, id: "apptest-inflight"}).query(ctx, "vector(1)", time.Now(), true)
+		errc <- err
+	}()
+	<-entered
+	cancel()
+	if err := <-errc; err == nil || err.Error() != "the test's context ended" {
+		t.Errorf("query: %v, want the test's context ended", err)
+	}
+	select {
+	case <-observed:
+	case <-time.After(10 * time.Second):
+		t.Error("the server's request did not end within 10s of the cancel")
+	}
+}
+
 func TestLokiCancelledTestContext(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(srv.Close)
@@ -114,6 +149,8 @@ func runPush(tb testing.TB, l Loki, streams ...Stream) {
 // read-back, held open past the budget, fails on the budget, not on its
 // own timeout.
 func TestLokiPushBudgetCoversEveryRequest(t *testing.T) {
+	var once sync.Once
+	reached := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodPost:
@@ -121,16 +158,96 @@ func TestLokiPushBudgetCoversEveryRequest(t *testing.T) {
 		case r.Header.Get("X-Scope-OrgID") == "":
 			w.WriteHeader(http.StatusUnauthorized)
 		default:
+			once.Do(func() { close(reached) })
 			<-r.Context().Done()
 		}
 	}))
 	t.Cleanup(srv.Close)
-	setVar(t, &lokiPushBudget, 500*time.Millisecond)
+	setVar(t, &lokiPushBudget, time.Second)
 
 	f := &fatalTB{TB: t}
 	runPush(f, Loki{URL: srv.URL}, Stream{Labels: map[string]string{"c": "x"}, Entries: []Entry{{Time: time.Unix(1, 0), Line: "one"}}})
+	select {
+	case <-reached:
+	default:
+		t.Fatal("the read-back never reached the server: the budget ended an earlier step")
+	}
 	if want := "alertrules: Loki push: stream 0 read-back: the Push ran past its time budget"; f.fatal != want {
 		t.Errorf("fatal: got %q, want %q", f.fatal, want)
+	}
+}
+
+// closeWaits holds the Close of a read-back's answer until the request's
+// context ends, so that the Push budget runs out after the last answer
+// arrived whole.
+type closeWaits struct {
+	http.RoundTripper
+	closing chan struct{}
+}
+
+func (c closeWaits) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp, err := c.RoundTripper.RoundTrip(r)
+	if err == nil && r.Method == http.MethodGet && r.Header.Get("X-Scope-OrgID") != "" {
+		resp.Body = waitClose{ReadCloser: resp.Body, ctx: r.Context(), closing: c.closing}
+	}
+	return resp, err
+}
+
+type waitClose struct {
+	io.ReadCloser
+	ctx     context.Context
+	closing chan struct{}
+}
+
+func (w waitClose) Close() error {
+	close(w.closing)
+	<-w.ctx.Done()
+	return w.ReadCloser.Close()
+}
+
+// A Push whose budget runs out after its last answer fails on the budget
+// instead of returning the tenant.
+func TestLokiPushBudgetCoversTheReturn(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost:
+			w.WriteHeader(http.StatusNoContent)
+		case r.Header.Get("X-Scope-OrgID") == "":
+			w.WriteHeader(http.StatusUnauthorized)
+		default:
+			_, _ = io.WriteString(w, `{"status":"success","data":{"resultType":"vector","result":[{"metric":{},"value":[1,"1"]}]}}`)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	closing := make(chan struct{})
+	client := *lokiClient
+	client.Transport = closeWaits{RoundTripper: lokiClient.Transport, closing: closing}
+	setVar(t, &lokiClient, &client)
+	setVar(t, &lokiPushBudget, time.Second)
+
+	f := &fatalTB{TB: t}
+	runPush(f, Loki{URL: srv.URL}, Stream{Labels: map[string]string{"c": "x"}, Entries: []Entry{{Time: time.Unix(1, 0), Line: "one"}}})
+	select {
+	case <-closing:
+	default:
+		t.Fatal("the read-back answer never arrived: the budget ended an earlier step")
+	}
+	if want := "alertrules: Loki push: the Push ran past its time budget"; f.fatal != want {
+		t.Errorf("fatal: got %q, want %q", f.fatal, want)
+	}
+}
+
+// merge sends each entry at its wire time: the same Unix nanoseconds, in
+// UTC, with no monotonic reading.
+func TestLokiMergeKeepsTheWireTime(t *testing.T) {
+	now := time.Now()
+	out, err := merge([]Stream{{Labels: map[string]string{"c": "x"}, Entries: []Entry{{Time: now, Line: "a"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := out[0].entries[0].Time
+	if got.UnixNano() != now.UnixNano() || got.Location() != time.UTC || strings.Contains(got.String(), " m=") {
+		t.Errorf("merge sends %v for %v, want the same nanoseconds in UTC with no monotonic reading", got, now)
 	}
 }
 

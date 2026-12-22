@@ -49,7 +49,8 @@ type Sample struct {
 	Value  float64
 }
 
-// Tenant is the Loki tenant a [Loki.Push] wrote to.
+// Tenant is the Loki tenant a successful [Loki.Push] wrote to. Only a
+// Tenant a Push returned can query.
 type Tenant struct {
 	base *url.URL
 	id   string
@@ -60,8 +61,7 @@ const (
 	// answer fails the test.
 	lokiAnswerCap = 16 << 20
 	// lokiMaxSpan is the longest time a Push's entries may span: the
-	// ingester.max_chunk_age of testdata/loki/config.yaml, past which Loki
-	// stores the older entries where a query does not see them at once.
+	// ingester.max_chunk_age of testdata/loki/config.yaml.
 	lokiMaxSpan = 8760 * time.Hour
 )
 
@@ -98,15 +98,19 @@ var (
 	lokiLatest   = time.Unix(0, math.MaxInt64)
 )
 
-// Push sends the streams to a new tenant and returns it once Loki returns
-// every entry sent. A Push with no stream returns an empty tenant.
+// Push sends the streams to a new tenant and returns it once, for each
+// stream's labels, a count over one window holding every entry equals the
+// entries sent to the streams those labels select. A Push with no stream
+// returns an empty tenant.
 //
 // Before sending, it checks that a query with no tenant gets Loki's 401,
-// so that Loki runs with a tenant per Push, and refuses input Loki would
-// refuse or change; docs/alert-rules.md lists each check. Streams with the
-// same labels are one stream, sent in time order; the caller's streams are
-// left as they are. A failure names streams and entries by their position
-// in the arguments, never by a label, a line or Loki's text.
+// which Loki gives only with auth_enabled, and refuses input Loki would
+// refuse or change; docs/alert-rules.md lists each check. Each Push's
+// tenant is its own only if the URL reaches Loki with the X-Scope-OrgID
+// header intact. Streams with the same labels are one stream, sent in time
+// order; the caller's streams are left as they are. A failure names
+// streams and entries by their position in the arguments, never by a
+// label, a line or Loki's text.
 func (l Loki) Push(t testing.TB, streams ...Stream) *Tenant {
 	t.Helper()
 	ctx, cancel := context.WithTimeoutCause(t.Context(), lokiPushBudget, errPushBudget)
@@ -123,16 +127,17 @@ func (l Loki) Push(t testing.TB, streams ...Stream) *Tenant {
 		t.Fatalf("alertrules: Loki push: %v", err)
 	}
 	tn := &Tenant{base: base, id: "apptest-" + rand.Text()}
-	if err := tn.probe(ctx); err != nil {
-		t.Fatalf("alertrules: Loki push: %v", err)
+	err = tn.probe(ctx)
+	if err == nil && len(pushed) > 0 {
+		err = tn.push(ctx, pushed)
+		if err == nil {
+			err = tn.readBack(ctx, pushed)
+		}
 	}
-	if len(pushed) == 0 {
-		return tn
+	if err == nil {
+		err = ended(ctx)
 	}
-	if err := tn.push(ctx, pushed); err != nil {
-		t.Fatalf("alertrules: Loki push: %v", err)
-	}
-	if err := tn.readBack(ctx, pushed); err != nil {
+	if err != nil {
 		t.Fatalf("alertrules: Loki push: %v", err)
 	}
 	return tn
@@ -140,8 +145,8 @@ func (l Loki) Push(t testing.TB, streams ...Stream) *Tenant {
 
 // Query returns the instant vector expr gives at, in the order Loki
 // returns it: one evaluation as Loki's ruler makes it, with no for or
-// keep_firing_for applied. A failure quotes no label, line or Loki text
-// but the position and token names of a parse error.
+// keep_firing_for applied. A failure quotes no label, line or Loki text;
+// a parse error shows its line and column only.
 func (tn *Tenant) Query(t testing.TB, expr string, at time.Time) []Sample {
 	t.Helper()
 	if tn == nil || tn.base == nil {
@@ -253,7 +258,7 @@ func order(streams []pushed) error {
 		oldest, newest = minTime(oldest, es[0].Time), maxTime(newest, es[len(es)-1].Time)
 	}
 	if newest.Sub(oldest) > lokiMaxSpan {
-		return errors.New("the entries span more than a year, which the test Loki cannot read back at once")
+		return errors.New("the entries span more than a year, the most a Push takes")
 	}
 	return nil
 }
@@ -477,16 +482,17 @@ type lokiSeries struct {
 	Value  []json.RawMessage  `json:"value"`
 }
 
-// query runs expr as an instant query at at and returns its vector. quote
-// is set for a caller's expression, whose parse error may be quoted.
-func (tn *Tenant) query(ctx context.Context, expr string, at time.Time, quote bool) ([]Sample, error) {
+// query runs expr as an instant query at at and returns its vector. own is
+// set for the caller's expression, whose refusal is named by its class; a
+// read-back's refusal is named by its status alone.
+func (tn *Tenant) query(ctx context.Context, expr string, at time.Time, own bool) ([]Sample, error) {
 	q := url.Values{"query": {expr}, "time": {at.UTC().Format(time.RFC3339Nano)}}
 	status, body, err := tn.send(ctx, http.MethodGet, "/loki/api/v1/query", q, nil, true)
 	if err != nil {
 		return nil, err
 	}
 	if status != http.StatusOK {
-		return nil, refusal(status, body, quote)
+		return nil, refusal(status, body, own)
 	}
 	var a lokiAnswer
 	if !utf8.Valid(body) || json.Unmarshal(body, &a) != nil {
@@ -544,31 +550,19 @@ func metric(m map[string]*string) (map[string]string, bool) {
 // only these, since a line can set __error__ to any text.
 var lokiErrorKinds = []string{"JSONParserErr", "LabelFilterErr", "LogfmtParserErr", "SampleExtractionErr", "TemplateFormatErr"}
 
-var (
-	// parseErrorAt is the start of Loki's parse error.
-	parseErrorAt = regexp.MustCompile(`^parse error at line (\d+), col (\d+): (.*)$`)
-	// tokenText is a parse error's rest that holds only token names and
-	// operators, never quoted or literal text.
-	tokenText = regexp.MustCompile(`^[A-Za-z_$ ,|=!~<>:]*$`)
-)
+// parseErrorAt is the start of Loki's parse error: its line and column, of
+// at most nine digits each, so that both parse as ints.
+var parseErrorAt = regexp.MustCompile(`^parse error at line ([0-9]{1,9}), col ([0-9]{1,9}):`)
 
 // refusal names a query's refusal by its class. It quotes no text Loki
 // took from the tenant's labels or lines, or from a read-back selector.
-func refusal(status int, body []byte, quote bool) error {
+func refusal(status int, body []byte, own bool) error {
 	text := string(body)
 	const pipeline = "pipeline error: '"
 	switch {
-	case status != http.StatusBadRequest || !quote:
+	case status != http.StatusBadRequest || !own:
 	case strings.HasPrefix(text, "parse error"):
-		line, _, _ := strings.Cut(text, "\n")
-		m := parseErrorAt.FindStringSubmatch(line)
-		if m == nil {
-			return errors.New("parse error")
-		}
-		if !tokenText.MatchString(m[3]) {
-			return fmt.Errorf("parse error at line %s, col %s", m[1], m[2])
-		}
-		return fmt.Errorf("parse error at line %s, col %s: %s", m[1], m[2], m[3])
+		return lokiParseError(text)
 	case strings.HasPrefix(text, pipeline):
 		kind, _, _ := strings.Cut(text[len(pipeline):], "'")
 		if !slices.Contains(lokiErrorKinds, kind) {
@@ -580,6 +574,21 @@ func refusal(status int, body []byte, quote bool) error {
 		return errors.New("a log query, and Query takes a metric query, as a rule does")
 	}
 	return fmt.Errorf("the query answers status %d; Loki's text is not shown, as it can quote labels and lines", status)
+}
+
+// lokiParseError names Loki's parse error by its position alone: the rest
+// of its message can quote any word of the query.
+func lokiParseError(text string) error {
+	m := parseErrorAt.FindStringSubmatch(text)
+	if m == nil {
+		return errors.New("parse error")
+	}
+	line, lerr := strconv.Atoi(m[1])
+	col, cerr := strconv.Atoi(m[2])
+	if lerr != nil || cerr != nil {
+		return errors.New("parse error")
+	}
+	return fmt.Errorf("parse error at line %d, col %d", line, col)
 }
 
 // send makes one request, under the tenant when tenant is set, and returns

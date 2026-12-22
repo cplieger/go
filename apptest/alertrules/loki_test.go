@@ -29,6 +29,9 @@ const (
 	// secret stands for a credential in a line or label; no failure may
 	// quote it.
 	secret = "sentinel-4f1c"
+	// alphaSecret is a credential of letters only, as a bare word in a
+	// query or a Loki message can be.
+	alphaSecret = "SentinelWord"
 )
 
 var lokiBase = time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
@@ -328,7 +331,7 @@ func TestLokiPushRefusesBeforeSending(t *testing.T) {
 		streams: []alertrules.Stream{
 			stream(x, at), stream(map[string]string{"c": "y"}, entry(8761*time.Hour, "old")),
 		},
-		want: "the entries span more than a year, which the test Loki cannot read back at once",
+		want: "the entries span more than a year, the most a Push takes",
 	}}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -496,13 +499,23 @@ func TestLokiQueryAnswers(t *testing.T) {
 		answer fixtures.Answer
 		want   string
 	}{
-		{"a parse error", answer(t, "parse-error.json"), "parse error at line 0, col 33: syntax error: unexpected RANGE"},
+		{"a parse error", answer(t, "parse-error.json"), "parse error at line 0, col 33"},
 		{
 			"a parse error quoting literal text",
 			built(http.StatusBadRequest, `parse error at line 1, col 25: not a valid duration string: "`+secret+`"`),
 			"parse error at line 1, col 25",
 		},
+		{
+			"a parse error quoting a bare word",
+			built(http.StatusBadRequest, "parse error at line 1, col 7: syntax error: unexpected "+alphaSecret),
+			"parse error at line 1, col 7",
+		},
 		{"a parse error with no position", built(http.StatusBadRequest, "parse error : "+secret), "parse error"},
+		{
+			"a parse error with a position too long for an int",
+			built(http.StatusBadRequest, "parse error at line 1234567890, col 1: syntax error"),
+			"parse error",
+		},
 		{"a pipeline error", answer(t, "pipeline-error.json"), "pipeline error LabelFilterErr" + pipelineHint},
 		{"a pipeline error a line named", answer(t, "pipeline-error-line.json"), "pipeline error of another kind" + pipelineHint},
 		{"a log query", answer(t, "log-query.json"), "a log query, and Query takes a metric query, as a rule does"},
@@ -533,6 +546,9 @@ func TestLokiQueryAnswers(t *testing.T) {
 			r := run(t, func(tb testing.TB) { loki.Push(tb).Query(tb, expr, lokiBase) })
 			if want := "alertrules: Loki query: " + tt.want; r.fatal != want {
 				t.Errorf("fatal:\n got %q\nwant %q", r.fatal, want)
+			}
+			if strings.Contains(r.fatal, secret) || strings.Contains(r.fatal, alphaSecret) {
+				t.Errorf("fatal quotes a sentinel: %q", r.fatal)
 			}
 		})
 	}
