@@ -10,9 +10,9 @@ import (
 
 // processStartTime is captured at package init as the fallback anchor for
 // process_start_time_seconds (and, via it, process_uptime_seconds) when the
-// kernel-derived start time cannot be read. On Linux the start time comes from
-// /proc (see readKernelStartTime); on every other platform, and when that read
-// fails, this package-init instant stands in. Uptime is always reconciled as
+// kernel-derived start time cannot be read: the start time comes from /proc
+// (see readKernelStartTime), and when that read fails this package-init
+// instant stands in. Uptime is always reconciled as
 // now - start so the documented "start + uptime == now" invariant holds
 // regardless of which source wins.
 var processStartTime = time.Now()
@@ -48,7 +48,7 @@ type procState struct {
 }
 
 // processMetricsData holds one scrape's process readings and start time. A
-// failed or unsupported read leaves the sentinel its predicate rejects.
+// failed read leaves the sentinel its predicate rejects.
 type processMetricsData struct {
 	startTime  float64
 	uptime     float64
@@ -117,8 +117,8 @@ func (s *procState) transition(mask uint32, now time.Time) (changed bool, began 
 	return true, began
 }
 
-// collectProcessMetrics gathers the start time and the readings the platform
-// gives (readPlatformProcess); every other reading keeps its failure sentinel.
+// collectProcessMetrics gathers the start time and the /proc readings
+// (readPlatformProcess).
 func collectProcessMetrics(d *processMetricsData) {
 	start := resolvedProcStartTime()
 	if start < 0 {
@@ -135,9 +135,8 @@ func collectProcessMetrics(d *processMetricsData) {
 	}
 }
 
-// logProcTransition logs a new ok-mask: a Warn naming each expected family's
-// state, or one Info line carrying how long since began once every read has
-// recovered.
+// logProcTransition logs a new ok-mask: a Warn naming each family's state, or
+// one Info line carrying how long since began once every read has recovered.
 func logProcTransition(mask uint32, began time.Time) {
 	if mask == procOKAll {
 		slog.Info(eventProcessRecovered, "duration", since(began))
@@ -176,8 +175,7 @@ func unreadProcess(d *processMetricsData) {
 }
 
 // processFamilies renders processGather's families for the page: the Go
-// families on every platform, and the process families the platform gives
-// when their reads succeed.
+// families, and the process families whose reads succeed.
 func processFamilies() []metricFamily {
 	gathered := processGather()
 	fams := make([]metricFamily, 0, len(gathered))
@@ -209,7 +207,6 @@ func resolvedProcStartTime() float64 {
 
 // readOpenFDs counts the process's open file descriptors by listing dir
 // (fdDir), less the handles the listing itself holds (fdListingHandles).
-// Readdirnames calls no stat, which a kqueue descriptor fails on macOS.
 // Returns -1 on failure.
 func readOpenFDs(dir string, handles int) int {
 	f, err := os.Open(dir)

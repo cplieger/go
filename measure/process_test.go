@@ -261,7 +261,8 @@ func TestProcOKMask(t *testing.T) {
 		{"linux max vsize finite healthy", func(d *processMetricsData) { d.maxVsize = 1 << 30 }, procOKAll},
 		{"linux max vsize read failed", func(d *processMetricsData) { d.maxVsize = -1 }, procOKAll &^ procOKMaxVirtual},
 		{"linux network read failed", func(d *processMetricsData) { d.netRx, d.netTx = -1, -1 }, procOKAll &^ procOKNetwork},
-		{"linux network one side failed", func(d *processMetricsData) { d.netTx = -1 }, procOKAll &^ procOKNetwork},
+		{"linux network transmit failed", func(d *processMetricsData) { d.netTx = -1 }, procOKAll &^ procOKNetwork},
+		{"linux network receive failed", func(d *processMetricsData) { d.netRx = -1 }, procOKAll &^ procOKNetwork},
 		{"linux network zero healthy", func(d *processMetricsData) { d.netRx, d.netTx = 0, 0 }, procOKAll},
 		{"linux all failed", func(d *processMetricsData) { *d = failed }, 0},
 	}
@@ -286,18 +287,21 @@ func TestProcOKAttrs(t *testing.T) {
 	if got := procOKAttrs(procOKAll); !slices.Equal(got, all) {
 		t.Errorf("procOKAttrs(all) = %v, want %v", got, all)
 	}
-	// Each key reports its own family's bit: failing one family turns
-	// exactly that key's value false.
-	for key, bit := range map[string]uint32{
-		"cpu_ok": procOKCPU, "rss_ok": procOKRSS, "fds_ok": procOKOpenFDs, "max_fds_ok": procOKMaxFDs,
-		"vsize_ok": procOKVirtual, "max_vsize_ok": procOKMaxVirtual, "network_ok": procOKNetwork,
-	} {
-		got := procOKAttrs(procOKAll &^ bit)
-		for i := 0; i+1 < len(got); i += 2 {
-			if want := got[i] != key; got[i+1] != want {
-				t.Errorf("with %s failed, %v = %v, want %v", key, got[i], got[i+1], want)
-			}
+	// Each key reports its own family's bit, in the same order: failing one
+	// family turns exactly that key's value false.
+	for i, bit := range []uint32{procOKCPU, procOKRSS, procOKOpenFDs, procOKMaxFDs, procOKVirtual, procOKMaxVirtual, procOKNetwork} {
+		want := slices.Clone(all)
+		want[2*i+1] = false
+		if got := procOKAttrs(procOKAll &^ bit); !slices.Equal(got, want) {
+			t.Errorf("procOKAttrs(all but %#09b) = %v, want %v", bit, got, want)
 		}
+	}
+	none := []any{
+		"cpu_ok", false, "rss_ok", false, "fds_ok", false, "max_fds_ok", false,
+		"vsize_ok", false, "max_vsize_ok", false, "network_ok", false,
+	}
+	if got := procOKAttrs(0); !slices.Equal(got, none) {
+		t.Errorf("procOKAttrs(0) = %v, want %v", got, none)
 	}
 }
 
@@ -611,8 +615,8 @@ func TestWriteProcess(t *testing.T) {
 
 func TestWriteProcess_uptimeAndStartTimeReconcile(t *testing.T) {
 	// process_uptime_seconds is derived as now - process_start_time_seconds (the
-	// start time coming from the kernel on Linux, or the package-init fallback
-	// otherwise), so start + uptime must reconcile with now regardless of source.
+	// start time from /proc, or the package-init fallback when that read fails),
+	// so start + uptime must reconcile with now regardless of source.
 	var b strings.Builder
 	writeProcess(&b)
 	out := b.String()
@@ -913,27 +917,6 @@ func TestProcessFamiliesOnLinux(t *testing.T) {
 	}
 	if d.maxVsize < d.vsize {
 		t.Errorf("virtual memory limit %v is below the virtual memory in use %v", d.maxVsize, d.vsize)
-	}
-}
-
-// TestProcExpected_linux checks that every family Linux serves can degrade:
-// a failed read of any one of them changes the mask.
-func TestProcExpected_linux(t *testing.T) {
-	healthy := processMetricsData{cpuSeconds: 1, rss: 1, openFDs: 1, maxFDs: 1, vsize: 1, maxVsize: 1, netRx: 1, netTx: 1}
-	for name, fail := range map[string]func(*processMetricsData){
-		"cpu":       func(d *processMetricsData) { d.cpuSeconds = -1 },
-		"rss":       func(d *processMetricsData) { d.rss = 0 },
-		"open fds":  func(d *processMetricsData) { d.openFDs = -1 },
-		"max fds":   func(d *processMetricsData) { d.maxFDs = -1 },
-		"vsize":     func(d *processMetricsData) { d.vsize = -1 },
-		"max vsize": func(d *processMetricsData) { d.maxVsize = -1 },
-		"network":   func(d *processMetricsData) { d.netRx = -1 },
-	} {
-		d := healthy
-		fail(&d)
-		if procOKMask(&d) == procOKAll {
-			t.Errorf("a failed %s read leaves the Linux mask all-ok", name)
-		}
 	}
 }
 

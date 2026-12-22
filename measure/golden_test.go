@@ -139,8 +139,7 @@ func userFamilies(page string) string {
 
 // TestGolden_V1ExpositionIsByteIdentical is the release gate on every v2
 // tag: v1's fixture, ported to v2's declarations, serves v1's page byte for
-// byte. The fixture's instruments are checked on every platform; the whole
-// page, which holds every process family, where Linux serves them all.
+// byte.
 func TestGolden_V1ExpositionIsByteIdentical(t *testing.T) {
 	want := readV1Golden(t)
 	r := goldenFixtureRegistry()
