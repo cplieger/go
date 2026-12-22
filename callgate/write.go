@@ -13,18 +13,11 @@ type writes struct {
 	mu sync.Mutex
 }
 
-// commit checks every window of wc for one more write and commits it to
-// the store before the attempt is sent. A full window refuses with
-// write_cap_reached, Until the latest moment across the refusing windows at
-// which the write fits, zero when one has no known moment; a store that
-// cannot be read or written refuses with store_unavailable. The store cannot
-// take a write back, so a write grant then refuses stays counted until it
-// ages out of its windows: it only over-refuses, by one unit, and recovers
-// on its own.
-func (g *Gate) commit(ctx context.Context, wc *WriteCap, svc string) error {
-	g.mu.Lock()
-	name, logger := g.name, g.logger
-	g.mu.Unlock()
+// commit counts one more write against every window of cfg's WriteCap
+// and adds it to the store before the attempt is sent, by rule 7 of
+// docs/write-cap.md.
+func (g *Gate) commit(ctx context.Context, cfg *Config) error {
+	wc, store := cfg.WriteCap, liveWrites{cfg.WriteCap.Store}
 	w := &g.writes
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -33,29 +26,34 @@ func (g *Gate) commit(ctx context.Context, wc *WriteCap, svc string) error {
 	for _, win := range wc.Windows {
 		longest = max(longest, win.Window)
 	}
-	if err := wc.Store.PruneBefore(ctx, now.Add(-longest)); err != nil {
-		logger.ErrorContext(ctx, "callgate: the write cap's old writes could not be pruned", "gate", name, "err_class", storeErrClass(err))
+	if err := store.PruneBefore(ctx, now.Add(-longest)); err != nil && ctx.Err() == nil {
+		cfg.Logger.ErrorContext(ctx, "callgate: the write cap's old writes could not be pruned", "gate", g.name, "err_class", storeErrClass(err))
 	}
-	until, fits, err := room(ctx, wc, now)
+	until, fits, err := room(ctx, store, wc.Windows, now)
 	switch {
+	case ctx.Err() != nil:
+		return ctx.Err()
 	case err != nil:
-		return &RefusedError{Code: CodeStoreUnavailable, Service: svc, Err: cause(err)}
+		return &RefusedError{Code: CodeStoreUnavailable, Service: cfg.Service, Err: cause(err)}
 	case !fits:
-		return &RefusedError{Code: CodeWriteCapReached, Service: svc, Until: until}
+		return &RefusedError{Code: CodeWriteCapReached, Service: cfg.Service, Until: until}
 	}
-	if err := wc.Store.AddWrite(ctx, now); err != nil {
-		return &RefusedError{Code: CodeStoreUnavailable, Service: svc, Err: cause(err)}
+	if err := store.AddWrite(ctx, now); err != nil {
+		if cerr := ctx.Err(); cerr != nil {
+			return cerr
+		}
+		return &RefusedError{Code: CodeStoreUnavailable, Service: cfg.Service, Err: cause(err)}
 	}
 	return nil
 }
 
-// room reports whether one more write fits every window of wc, and when it
-// does not, the latest moment across the refusing windows it would: zero
-// when one refusing window has no known moment.
-func room(ctx context.Context, wc *WriteCap, now time.Time) (until time.Time, fits bool, err error) {
+// room reports whether one more write fits every window, and when it does
+// not, the latest moment across the refusing windows it would: zero when
+// one refusing window has no known moment.
+func room(ctx context.Context, store liveWrites, windows []WriteWindow, now time.Time) (until time.Time, fits bool, err error) {
 	fits, unknown := true, false
-	for _, win := range wc.Windows {
-		at, ok, err := fitAt(ctx, wc.Store, win, now)
+	for _, win := range windows {
+		at, ok, err := fitAt(ctx, store, win, now)
 		if err != nil {
 			return time.Time{}, false, err
 		}
@@ -78,7 +76,7 @@ func room(ctx context.Context, wc *WriteCap, now time.Time) (until time.Time, fi
 // moment it would; ok false with a zero time is no known moment, a store
 // that answers the same oldest write past it, which would otherwise loop
 // forever under the write lock.
-func fitAt(ctx context.Context, store WriteStore, win WriteWindow, now time.Time) (at time.Time, ok bool, err error) {
+func fitAt(ctx context.Context, store liveWrites, win WriteWindow, now time.Time) (at time.Time, ok bool, err error) {
 	// A write leaves its window Window after it was made, so one made
 	// exactly Window ago no longer counts.
 	counted, oldest, err := store.CountSince(ctx, now.Add(1-win.Window))
@@ -103,6 +101,31 @@ func fitAt(ctx context.Context, store WriteStore, win WriteWindow, now time.Time
 		counted, oldest = next, nextOldest
 	}
 	return at, false, nil
+}
+
+// liveWrites is the write cap's one way to its WriteStore: no call starts
+// once ctx has ended, which answers ctx's error instead.
+type liveWrites struct{ s WriteStore }
+
+func (w liveWrites) CountSince(ctx context.Context, since time.Time) (int, time.Time, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, time.Time{}, err
+	}
+	return w.s.CountSince(ctx, since)
+}
+
+func (w liveWrites) AddWrite(ctx context.Context, at time.Time) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return w.s.AddWrite(ctx, at)
+}
+
+func (w liveWrites) PruneBefore(ctx context.Context, before time.Time) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return w.s.PruneBefore(ctx, before)
 }
 
 // mutates reports whether r, with its write fact, counts toward wc:

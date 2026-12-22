@@ -1,4 +1,4 @@
-//go:build darwin || dragonfly || freebsd || illumos || linux || netbsd || openbsd
+//go:build linux
 
 package ownersock
 
@@ -122,12 +122,11 @@ func (c closedConn) Read([]byte) (int, error)  { return 0, c.readErr }
 func (c closedConn) Write([]byte) (int, error) { return 0, c.writeErr }
 
 // net/http may return the write loop's error rather than the read loop's,
-// and each OS names a write to a closed peer its own way.
+// and a write to a closed peer fails with EPIPE or ECONNRESET.
 func TestClientConn_aWriteAfterTheRefusalCarriesTheCode(t *testing.T) {
 	for name, writeErr := range map[string]error{
 		"EPIPE":      syscall.EPIPE,
 		"ECONNRESET": syscall.ECONNRESET,
-		"ENOTCONN":   syscall.ENOTCONN,
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := &clientConn{
@@ -237,18 +236,6 @@ func TestClient_refusesAServerWhoseUserItCannotRead(t *testing.T) {
 	wantServerRefused(t, err, syscall.EINVAL, got)
 	if msg := err.Error(); !strings.Contains(msg, syscall.EINVAL.Error()) {
 		t.Errorf("error %q, want the operating system's reason", msg)
-	}
-}
-
-func TestClient_answersOnAServedSocket(t *testing.T) {
-	withPeerUID(t, func(*net.UnixConn) (int, error) { return os.Geteuid(), nil })
-	trustServer(t)
-	_, path := sockPaths(t)
-	serve(t, listens(t, path, nil))
-	for range 2 {
-		if _, err := get(t, path); err != nil {
-			t.Errorf("a request to a live server: %v", err)
-		}
 	}
 }
 

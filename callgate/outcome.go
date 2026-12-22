@@ -99,8 +99,8 @@ func unsent(c httpclient.Cause) bool {
 
 // Act runs fn, one write, once as a call of class c (Person for a press,
 // Background for the app's own loop) and answers whether it ran (docs/actions.md);
-// Call's admission, slots and learning apply. A ctx cancelled before the send
-// sends nothing; fn then runs on ctx's values and deadline without its cancel.
+// Call's admission, slots and learning apply. A ctx that ends before fn is
+// called runs nothing; fn runs on ctx's values and deadline without its cancel.
 // Act sees only the attempts fn sends through this gate's Wrap or Admit, and
 // tells a write by Config.WriteOf or the Attempt's fact, which must be known
 // for every attempt that may write. Like Call's, fn must not call its own
@@ -160,13 +160,17 @@ func sendContext(ctx context.Context) (context.Context, context.CancelFunc) {
 // Settle runs reread when r is OutcomeUnknown and answers what it shows,
 // any other r coming back as it is: done is OutcomeOK, with no error and no
 // answer; not done keeps r, since an accepted write can still land later; a
-// failed reread keeps r with the reread's error joined to r.Err; a nil
-// reread, for an action with no re-read, keeps r. It never
-// turns an unknown outcome into OutcomeRefused: only an answer shows a write
-// did not run. It needs no Binding; an upstream reread passes its own gate
-// at the action's class.
+// failed reread keeps r with the reread's error joined to r.Err, and so
+// does a ctx already ended, which runs no reread; a nil reread keeps r. Only
+// an answer shows a write did not run, so Settle never turns an unknown
+// outcome into OutcomeRefused. It needs no Binding; an upstream reread
+// passes its own gate at the action's class.
 func Settle(ctx context.Context, r Result, reread func(context.Context) (done bool, err error)) Result { //nolint:gocritic // hugeParam: Settle answers a Result from the one Act returned, and a value leaves the caller's unchanged
 	if r.Outcome != OutcomeUnknown || reread == nil {
+		return r
+	}
+	if err := ctx.Err(); err != nil {
+		r.Err = errors.Join(r.Err, err)
 		return r
 	}
 	done, err := reread(ctx)

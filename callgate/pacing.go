@@ -27,6 +27,12 @@ var errLeft = errors.New("callgate: the gate left its set")
 
 func (s *slots) acquire(ctx context.Context, first bool) error {
 	s.mu.Lock()
+	// Under s.mu, so a caller whose ctx ended while it waited for the lock
+	// takes no slot and joins no queue.
+	if err := ctx.Err(); err != nil {
+		s.mu.Unlock()
+		return err
+	}
 	if s.free > 0 && len(s.first) == 0 && (first || len(s.rest) == 0) {
 		s.free--
 		s.mu.Unlock()
@@ -39,14 +45,9 @@ func (s *slots) acquire(ctx context.Context, first bool) error {
 	}
 	*queue = append(*queue, ready)
 	s.mu.Unlock()
-	var err error
-	select {
-	case <-ready:
+	err := waitFor(ctx, ready, s.stop)
+	if err == nil {
 		return nil
-	case <-ctx.Done():
-		err = ctx.Err()
-	case <-s.stop:
-		err = errLeft
 	}
 	s.mu.Lock()
 	i := slices.Index(*queue, ready)
@@ -59,6 +60,31 @@ func (s *slots) acquire(ctx context.Context, first bool) error {
 		s.release()
 	}
 	return err
+}
+
+// waitFor waits for ready, ctx's end or stop, which may be nil.
+func waitFor(ctx context.Context, ready, stop <-chan struct{}) error {
+	select {
+	case <-ready:
+	case <-ctx.Done():
+	case <-stop:
+	}
+	return waitEnd(ctx, stop)
+}
+
+// waitEnd is a wait's answer once its select returned. A select with several
+// cases ready picks one at random, so the answer is read after it: an ended
+// ctx first, then stop, as errLeft.
+func waitEnd(ctx context.Context, stop <-chan struct{}) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case <-stop:
+		return errLeft
+	default:
+		return nil
+	}
 }
 
 func (s *slots) release() {
@@ -82,11 +108,15 @@ type starter struct {
 }
 
 // queueStart puts a Background call in the start queue, behind every call
-// with priority and, without first, behind every call.
-func (g *Gate) queueStart(first bool) *starter {
+// with priority and, without first, behind every call; an ended ctx joins
+// no queue.
+func (g *Gate) queueStart(ctx context.Context, first bool) (*starter, error) {
 	s := &starter{first: first}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	i := len(g.starts)
 	if first {
 		i = slices.IndexFunc(g.starts, func(o *starter) bool { return !o.first })
@@ -98,7 +128,7 @@ func (g *Gate) queueStart(first bool) *starter {
 	if i == 0 {
 		g.repace()
 	}
-	return s
+	return s, nil
 }
 
 // leaveStart takes s out of the start queue when it is still there.
@@ -141,12 +171,16 @@ func (g *Gate) takeSlot(ctx context.Context, c Class, s *starter) error {
 
 // pace waits until s is first in the start queue and Spacing has passed
 // since the last Background start, reading all three again when its timer
-// fires or repace runs.
+// fires or repace runs; ctx and the gate's stop are read after each wake
+// and after each reading.
 func (g *Gate) pace(ctx context.Context, s *starter) error {
 	for {
 		g.mu.Lock()
 		d, first, respaced := g.untilStart(), len(g.starts) > 0 && g.starts[0] == s, g.respaced
 		g.mu.Unlock()
+		if err := waitEnd(ctx, g.stop); err != nil {
+			return err
+		}
 		if first && d <= 0 {
 			return nil
 		}
@@ -156,19 +190,16 @@ func (g *Gate) pace(ctx context.Context, s *starter) error {
 			t = time.NewTimer(d)
 			fired = t.C
 		}
-		var err error
 		select {
 		case <-fired:
 		case <-respaced:
 		case <-ctx.Done():
-			err = ctx.Err()
 		case <-g.stop:
-			err = errLeft
 		}
 		if t != nil {
 			t.Stop()
 		}
-		if err != nil {
+		if err := waitEnd(ctx, g.stop); err != nil {
 			return err
 		}
 	}
