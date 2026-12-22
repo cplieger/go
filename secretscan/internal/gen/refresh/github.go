@@ -118,11 +118,11 @@ func (g github) config(ctx context.Context, commit string) ([]byte, error) {
 // its archive against the release's published checksums.
 func (g github) install(ctx context.Context, tag, dir string) error {
 	arch, ok := map[string]string{"amd64": "x64", "arm64": "arm64", "386": "x32"}[runtime.GOARCH]
-	if !ok || (runtime.GOOS != "linux" && runtime.GOOS != "darwin") {
-		return fmt.Errorf("gitleaks publishes no tar.gz for %s/%s", runtime.GOOS, runtime.GOARCH)
+	if !ok {
+		return fmt.Errorf("gitleaks publishes no tar.gz for linux/%s", runtime.GOARCH)
 	}
 	version := strings.TrimPrefix(tag, "v")
-	name := fmt.Sprintf("gitleaks_%s_%s_%s.tar.gz", version, runtime.GOOS, arch)
+	name := fmt.Sprintf("gitleaks_%s_linux_%s.tar.gz", version, arch)
 	dl := g.web + "/" + upstream + "/releases/download/" + tag + "/"
 	sums, err := g.get(ctx, dl+"gitleaks_"+version+"_checksums.txt", "", 1<<16)
 	if err != nil {

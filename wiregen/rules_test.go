@@ -99,6 +99,36 @@ var ruleCases = []ruleCase{
 		name: "another signature is no rule", root: typ[rules.CaseOtherSignatures](),
 		schema: map[string]string{"d": `{"type":"string"}`, "f": `{"items":{"type":"string"},"type":["array","null"]}`},
 	},
+	{name: "a generic rule method is refused, even alone", root: typ[rules.CaseGenericRule](), reasons: []string{
+		"rules.GenericName: declares Bytes with type parameters, which neither httpwire's binder nor encoding/json ever calls; rename the generic method",
+		"rules.GenericName: declares Pattern with type parameters, which neither httpwire's binder nor encoding/json ever calls; rename the generic method",
+	}},
+	{name: "a generic method shadowing a promoted rule is refused", root: typ[rules.CaseGenericShadow](), reasons: []string{
+		"rules.GenericShadow: declares Bytes with type parameters, which neither httpwire's binder nor encoding/json ever calls; rename the generic method",
+	}},
+	{name: "a generic closed set, codec or rule is refused wherever wiregen reads it", root: typ[rules.CaseGenericReached](), reasons: []string{
+		"rules.GenericValues: declares Values with type parameters, which neither httpwire's binder nor encoding/json ever calls; rename the generic method",
+		"rules.GenericCases: declares Cases with type parameters, which neither httpwire's binder nor encoding/json ever calls; rename the generic method",
+		"rules.GenericText: declares MarshalText with type parameters, which neither httpwire's binder nor encoding/json ever calls; rename the generic method",
+		"rules.GenericOctet: declares Count with type parameters, which neither httpwire's binder nor encoding/json ever calls; rename the generic method",
+		"rules.GenericKey: declares MarshalText with type parameters, which neither httpwire's binder nor encoding/json ever calls; rename the generic method",
+		"rules.GenericBase: declares Set with type parameters, which neither httpwire's binder nor encoding/json ever calls; rename the generic method",
+	}},
+	{name: "a generic method behind an embedded alias of a struct literal is refused", root: typ[rules.CaseGenericLayer](), reasons: []string{
+		"rules.GenericText: declares MarshalText with type parameters, which neither httpwire's binder nor encoding/json ever calls; rename the generic method",
+	}},
+	{name: "a generic method a struct literal key embeds is refused", root: typ[rules.CaseGenericAnonKey](), reasons: []string{
+		"rules.GenericText: declares MarshalText with type parameters, which neither httpwire's binder nor encoding/json ever calls; rename the generic method",
+	}},
+	{name: "each generic declaration is refused once", root: typ[rules.CaseGenericOnce](), reasons: []string{
+		"rules.GenericBase: declares Set with type parameters, which neither httpwire's binder nor encoding/json ever calls; rename the generic method",
+		"rules.GenericName: declares Bytes with type parameters, which neither httpwire's binder nor encoding/json ever calls; rename the generic method",
+		"rules.GenericName: declares Pattern with type parameters, which neither httpwire's binder nor encoding/json ever calls; rename the generic method",
+	}},
+	{
+		name: "a key's generic MarshalJSON is no key codec", root: typ[rules.CaseJSONKey](),
+		schema: map[string]string{"m": `{"additionalProperties":{"type":"boolean"},"type":["object","null"]}`},
+	},
 	{
 		name: "a value promotion is read", root: typ[rules.CaseValuePromoted](),
 		schema: map[string]string{"v": `{"maxLength":2,"type":"string","x-max-bytes":2,"x-min-bytes":1}`},
@@ -409,6 +439,7 @@ var binderRules = []struct {
 	{"Set answers true", typ[rules.One[rules.FalseSet]](), "type rules.FalseSet has Set answering false"},
 	{"Set is over text members", typ[rules.One[rules.ItemSet]](), "type rules.ItemSet has Set over rules.Item"},
 	{"Values lists a value", typ[rules.One[rules.NoValues]](), "type rules.NoValues has Values listing no value"},
+	{"a generic method hides no promoted rule from the binder", typ[rules.One[rules.HidesInverted]](), "type rules.HidesInverted has Bytes 5 to 1; a bound takes"},
 	{"Values lists each once", typ[rules.One[rules.Twice]](), "type rules.Twice has Values listing \"a\" twice"},
 	{"Values lists what its type takes", typ[rules.One[rules.Raw8]](), "type rules.Raw8 has Values listing"},
 	{"an own JSON form takes no rule", typ[rules.One[rules.OwnRanged]](), "type rules.OwnRanged encodes its own JSON, so its Range is never checked"},
@@ -448,6 +479,17 @@ func TestEachBinderRuleAlone(t *testing.T) {
 				t.Errorf("Derive = %v, want a refusal naming %q", err, c.derive)
 			}
 		})
+	}
+}
+
+// TestAGenericMethodRefusesAnEnum: an enum's generic Bytes fails the enum
+// once, before reflection calls its Values, which panics.
+func TestAGenericMethodRefusesAnEnum(t *testing.T) {
+	r := newTestRegistry()
+	r.Types, r.Enums = []wiregen.Type{wiregen.TypeOf(typ[rules.One[rules.GenericEnum]]())}, []wiregen.EnumRef{wiregen.StringEnum[rules.GenericEnum]()}
+	want := "enum " + rulesPkg + ".GenericEnum: declares Bytes with type parameters, which neither httpwire's binder nor encoding/json ever calls; rename the generic method"
+	if err := generateErr(t, r); err == nil || !strings.Contains(err.Error(), want) || strings.Count(err.Error(), "with type parameters") != 1 {
+		t.Errorf("Generate = %v, want %q alone", err, want)
 	}
 }
 

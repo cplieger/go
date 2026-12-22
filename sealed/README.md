@@ -2,7 +2,7 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/sealed/v2.svg)](https://pkg.go.dev/github.com/cplieger/go/sealed/v2) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=sealed%2Fgo.mod)](https://github.com/cplieger/go/blob/main/sealed/go.mod)
 
-sealed keeps your Go app's key file and seals its cookies, cursors and stored secrets under it with AES-256-GCM. Its key rotation tells you which stored values to seal again.
+sealed keeps your Go app's key file and seals its cookies, cursors and stored secrets under it with AES-256-GCM. Its key rotation tells you which stored values to seal again. It supports Linux only.
 
 It replaces the key file and the AES-GCM code each app would otherwise write for itself. It uses the standard library and three modules of this repository, [filesafe](https://github.com/cplieger/go/tree/main/filesafe), [masked](https://github.com/cplieger/go/tree/main/masked) and [slogx](https://github.com/cplieger/go/tree/main/slogx), and is licensed under Apache-2.0.
 
@@ -93,7 +93,7 @@ A second process that only opens values uses `OpenKeyFileReadOnly`. It takes no 
 
 Copy the key file to a protected backup after `Create`. `rotate-key` and `RetireKey` keep their own checked copies in a rotation directory beside the key file. Keep an off-host copy of each while an archive needs its keys. Restore one only while the app is stopped, in the steps [Durability and backups](docs/durability.md) gives. Losing every copy of a key loses every value sealed under it, exports included.
 
-The key file needs a writable key directory on one host. Windows, AIX and Solaris refuse a key file, and `New` and `NewEphemeral` work there too. [The key file](docs/key-file.md) covers the lease, every error, durable writes, and the filesystems and systems that work.
+The key file needs a writable key directory on one host. [The key file](docs/key-file.md) covers the lease, every error, durable writes, and the filesystems and systems that work.
 
 ## Values
 
@@ -120,7 +120,6 @@ These are deliberate non-goals.
 - Several processes or hosts sealing under one key file. The lease admits one holder, so a new key has nothing to roll out to.
 - An open that creates the key file. A missing file is a state your app must see.
 - Importing a key. Restoring is copying the file back, so no call installs a wrong or stolen key unseen.
-- Key files on Windows. Its access rules are ACLs, which the standard library cannot check.
 - A choice of algorithm. Every value is AES-256-GCM with a random 96-bit nonce.
 - A key id in each value. It would link the values a client holds to a key.
 

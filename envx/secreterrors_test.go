@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -109,13 +108,8 @@ const (
 	errnoFixture2 = syscall.Errno(0x7e58)
 )
 
-// enoentKept is what envx keeps of syscall.ENOENT: the Errno, or on Plan 9,
-// where ENOENT is a syscall.ErrorString, the fs.ErrNotExist its Is method
-// matches (https://go.dev/src/syscall/syscall_plan9.go).
+// enoentKept is what envx keeps of syscall.ENOENT: the Errno.
 func enoentKept() []error {
-	if runtime.GOOS == "plan9" {
-		return []error{fs.ErrNotExist}
-	}
 	return []error{syscall.ENOENT}
 }
 

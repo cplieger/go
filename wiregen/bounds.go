@@ -210,9 +210,11 @@ func pointerMethodRefusal(name string) string {
 }
 
 // ruleSignature reports whether sig takes nothing and returns exactly the
-// basic kinds want; types.Identical sees through an alias of one.
+// basic kinds want; types.Identical sees through an alias of one. A method
+// with type parameters is none: the binder never calls it, and wiregen
+// refuses it (genericDeclarations).
 func ruleSignature(sig *types.Signature, want []types.BasicKind) bool {
-	if sig.Params().Len() != 0 || sig.Results().Len() != len(want) {
+	if sig.TypeParams().Len() != 0 || sig.Params().Len() != 0 || sig.Results().Len() != len(want) {
 		return false
 	}
 	for i, k := range want {

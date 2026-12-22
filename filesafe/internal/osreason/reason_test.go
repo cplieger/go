@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"net"
 	"os"
-	"runtime"
 	"syscall"
 	"testing"
 
@@ -32,13 +31,8 @@ func TestReason(t *testing.T) {
 		{name: "the first errno of a joined tree", err: errors.Join(errors.New(secretPath), syscall.EACCES, syscall.ENOENT), want: "permission denied"},
 		{name: "a bare errno", err: syscall.ENOSPC, want: syscall.ENOSPC.Error()},
 		{name: "a link error", err: &os.LinkError{Op: "rename", Old: secretPath, New: secretPath, Err: syscall.EXDEV}, want: syscall.EXDEV.Error()},
-	}
-	// On Windows both are system error codes, whose text Go asks FormatMessage for.
-	if runtime.GOOS != "windows" {
-		cases = append(cases, []testCase{
-			{name: "a path error", err: &fs.PathError{Op: "open", Path: secretPath, Err: syscall.ENOENT}, want: "no such file or directory"},
-			{name: "an errno Go has no name for", err: fmt.Errorf("ioctl: %w", syscall.Errno(4095)), want: "errno 4095"},
-		}...)
+		{name: "a path error", err: &fs.PathError{Op: "open", Path: secretPath, Err: syscall.ENOENT}, want: "no such file or directory"},
+		{name: "an errno Go has no name for", err: fmt.Errorf("ioctl: %w", syscall.Errno(4095)), want: "errno 4095"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

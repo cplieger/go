@@ -25,8 +25,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -2368,7 +2366,6 @@ func runProbeProcess(mode string) {
 // os.Stderr, can be read, and the port it probed.
 func runRun(t *testing.T, mode string) (code int, stdout, stderr, port string) {
 	t.Helper()
-	requireChildProcess(t)
 	// Bounded: every case asserts the child EXITS, so a regression that waited
 	// instead would otherwise hold CombinedOutput open until the package-wide
 	// timeout panics. Background rather than t.Context(), because cancel is
@@ -2385,7 +2382,7 @@ func runRun(t *testing.T, mode string) (code int, stdout, stderr, port string) {
 	switch {
 	case err == nil:
 	case errors.As(err, &exitErr):
-		code = exitCode(t, exitErr.ProcessState)
+		code = exitErr.ExitCode()
 	default:
 		t.Fatalf("re-exec as a probe process: %v", err)
 	}
@@ -2394,88 +2391,6 @@ func runRun(t *testing.T, mode string) (code int, stdout, stderr, port string) {
 		t.Fatalf("the child reported no port (%v); stderr: %s", err, errOut.String())
 	}
 	return code, out.String(), errOut.String(), string(b)
-}
-
-// requireChildProcess skips a case whose subject is the probe as a process on
-// a platform that starts none: syscall.StartProcess returns ENOSYS under
-// js/wasm and wasip1, so there the in-process tests are the whole coverage.
-func requireChildProcess(t *testing.T) {
-	t.Helper()
-	if runtime.GOOS == "js" || runtime.GOOS == "wasip1" {
-		t.Skipf("%s starts no child process", runtime.GOOS)
-	}
-}
-
-// exitCode is the status the child passed to os.Exit.
-func exitCode(t *testing.T, state *os.ProcessState) int {
-	t.Helper()
-	if runtime.GOOS != "plan9" {
-		return state.ExitCode()
-	}
-	code, err := plan9ExitCode(state.Sys())
-	if err != nil {
-		t.Fatalf("the child's Plan 9 wait status: %v", err)
-	}
-	return code
-}
-
-// plan9ExitCode reads the exit status out of a Plan 9 wait message. Plan 9's
-// process status is the string os.Exit wrote and syscall.Waitmsg.ExitStatus
-// answers 1 for every nonempty one (syscall/syscall_plan9.go), which would
-// make a usage error, a verdict and the fixture's own return one value. The
-// field is reached by name because its type exists only on that platform.
-func plan9ExitCode(sys any) (int, error) {
-	v := reflect.Indirect(reflect.ValueOf(sys))
-	if v.Kind() != reflect.Struct {
-		return 0, fmt.Errorf("%T is no wait message", sys)
-	}
-	msg := v.FieldByName("Msg")
-	if !msg.IsValid() || msg.Kind() != reflect.String {
-		return 0, fmt.Errorf("%T carries no Msg string", sys)
-	}
-	if msg.String() == "" {
-		// Plan 9: a process that exited normally carries no message.
-		return 0, nil
-	}
-	code, err := strconv.Atoi(msg.String())
-	if err != nil {
-		return 0, fmt.Errorf("the wait message %q is not an exit status", msg.String())
-	}
-	return code, nil
-}
-
-// TestPlan9ExitCode pins the decode the Plan 9 oracle rests on, on any host:
-// the wait message is the string os.Exit wrote, so "4" is 4 and not the 1
-// that syscall.Waitmsg.ExitStatus reports for every nonempty message.
-func TestPlan9ExitCode(t *testing.T) {
-	type waitmsg struct {
-		Pid int
-		Msg string
-	}
-	tests := []struct {
-		name    string
-		sys     any
-		want    int
-		wantErr bool
-	}{
-		{"a normal exit", &waitmsg{}, 0, false},
-		{"a verdict", &waitmsg{Msg: "1"}, 1, false},
-		{"a usage status", &waitmsg{Msg: "2"}, 2, false},
-		{"the fixture's own return", &waitmsg{Msg: strconv.Itoa(fixtureReturned)}, fixtureReturned, false},
-		{"a note", &waitmsg{Msg: "killed"}, 0, true},
-		{"another platform's status", 0, 0, true},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := plan9ExitCode(tc.sys)
-			if (err != nil) != tc.wantErr {
-				t.Fatalf("plan9ExitCode(%v) error = %v, wantErr %v", tc.sys, err, tc.wantErr)
-			}
-			if got != tc.want {
-				t.Errorf("plan9ExitCode(%v) = %d, want %d", tc.sys, got, tc.want)
-			}
-		})
-	}
 }
 
 // childGORACE is the GORACE entry for a re-executed test binary: the inherited

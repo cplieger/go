@@ -21,9 +21,6 @@ const msgProbeTeardown = "filesafe: writability probe teardown failed"
 // permission bits being enforced against the running user.
 func skipIfRootCannotBeDenied(t *testing.T) {
 	t.Helper()
-	if isWindows() {
-		t.Skip("POSIX mode bits drive directory-write permission")
-	}
 	if u, err := user.Current(); err == nil && u.Uid == "0" {
 		t.Skip("root bypasses EACCES")
 	}
@@ -98,7 +95,6 @@ func TestProbeWritable(t *testing.T) {
 
 	t.Run("missing_dir_with_mkdir_mode_succeeds", func(t *testing.T) {
 		t.Parallel()
-		skipModeOptions(t)
 		created := filepath.Join(t.TempDir(), "sub", "deeper")
 
 		res, err := ProbeWritable(t.Context(), created, WithMkdirMode(0o750))
@@ -120,7 +116,6 @@ func TestProbeWritable(t *testing.T) {
 
 	t.Run("mkdir_failure_reports_the_mkdir_phase", func(t *testing.T) {
 		t.Parallel()
-		skipModeOptions(t)
 		// A regular file in the parent chain makes MkdirAll fail without
 		// permission trickery, so the phase is reachable as root too.
 		blocker := filepath.Join(t.TempDir(), "file")
@@ -266,7 +261,6 @@ func TestProbeWritableInRoot(t *testing.T) {
 
 	t.Run("missing_subdirectory_with_mkdir_mode_succeeds", func(t *testing.T) {
 		t.Parallel()
-		skipModeOptions(t)
 		root, dir := openTestRoot(t)
 
 		res, err := ProbeWritableInRoot(t.Context(), root, "made/here", WithMkdirMode(0o755))
@@ -303,9 +297,6 @@ func TestProbeWritableInRoot(t *testing.T) {
 		}
 		for name, tc := range cases {
 			t.Run(name, func(t *testing.T) {
-				if tc.opts != nil {
-					skipModeOptions(t)
-				}
 				res, probeErr := ProbeWritableInRoot(t.Context(), root, "../escaped", tc.opts...)
 				if probeErr != nil {
 					t.Fatalf("ProbeWritableInRoot(escaping) = err %v, want nil (the root refuses it as a phase failure)", probeErr)
@@ -635,4 +626,27 @@ func seedLeakedProbe(t *testing.T, dir, name string) string {
 		t.Fatalf("Chtimes %q: %v", path, err)
 	}
 	return path
+}
+
+// TestProbeData_UnflushableHandleFailsAtSync uses a pipe's write end, which
+// accepts a write and fails Sync with EINVAL, standing in for a network
+// filesystem that defers its error to fsync. On Windows FlushFileBuffers on a
+// pipe waits for the reader to drain it instead of failing
+// (https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-flushfilebuffers).
+func TestProbeData_UnflushableHandleFailsAtSync(t *testing.T) {
+	t.Parallel()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("os.Pipe: %v", err)
+	}
+	t.Cleanup(func() { _ = r.Close(); _ = w.Close() })
+	var res ProbeResult
+	res.probeData(w, &cfg{})
+	phase, err := res.Phase, res.Err
+	if phase != ProbePhaseSync {
+		t.Errorf("phase = %v, want %v (err %v)", phase, ProbePhaseSync, err)
+	}
+	if err == nil {
+		t.Error("err = nil, want the Sync error")
+	}
 }

@@ -12,7 +12,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -349,9 +348,6 @@ func TestParityFailsClosed(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			if tc.script {
-				if runtime.GOOS == "windows" {
-					t.Skip("the stand-in is a shell script")
-				}
 				writeExecutable(t, filepath.Join(dir, "gitleaks"), []byte("#!/bin/sh\necho 8.0.0\n"))
 			}
 			cmd := exec.CommandContext(t.Context(), exe, "-test.run=^TestParity$", "-test.count=1")
@@ -468,9 +464,6 @@ func standIn() int {
 // TestSandbox runs the test binary as gitleaks through sandbox.command and
 // checks the environment, working directory and entries it reports.
 func TestSandbox(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("os/exec adds SYSTEMROOT to every child's environment on Windows")
-	}
 	t.Setenv("GITHUB_TOKEN", "sandbox-test-token")
 	exe, err := os.Executable()
 	if err != nil {

@@ -2,6 +2,10 @@
 
 This page lists, newest first, each change of filesafe that asks you to edit your code, and the edits. To find the steps between your pin and the new one, run `git diff filesafe/<your version>..filesafe/<new version> -- filesafe/docs/migrating.md` in a clone of cplieger/go, such as `git diff filesafe/v1.3.0-dev.1..filesafe/v1.3.0-dev.4 -- filesafe/docs/migrating.md`, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## filesafe builds for Linux only
+
+filesafe supports Linux only: its code and tests for other systems are gone, and CI builds and tests it on Linux only. Build and deploy it for Linux; a program that must build for another system keeps its current pin. A Linux build needs no change.
+
 ## OpenRegularInRootNoFollow and the directory syncs open the parent once
 
 `OpenRegularInRootNoFollow`, `SyncDir` and `SyncDirInRoot` now open the name's parent once and run the check, the open and any refusal's second look in it, as the sweep and the leases do since the next section. A call that meets no other writer behaves as before, except for these errors:

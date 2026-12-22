@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -475,11 +474,7 @@ func FuzzWriteFileInRoot(f *testing.F) {
 		}
 		defer root.Close()
 
-		withMode = withMode && !isWindows()
-		opts := fuzzModeOpts(withMode)
-		if !isWindows() {
-			opts = append(opts, WithMkdirMode(0o755))
-		}
+		opts := append(fuzzModeOpts(withMode), WithMkdirMode(0o755))
 		res, err := WriteFileInRoot(t.Context(), root, name, content, opts...)
 		if err != nil {
 			return
@@ -541,9 +536,7 @@ func FuzzProbeWritable(f *testing.F) {
 		}
 		dir := filepath.Join(baseDir, base)
 
-		// Windows refuses both mode options as an argument error (ErrModeUnsupported).
-		mkdir = mkdir && !isWindows()
-		opts := fuzzModeOpts(withMode && !isWindows())
+		opts := fuzzModeOpts(withMode)
 		if mkdir {
 			opts = append(opts, WithMkdirMode(0o750))
 		}
@@ -625,8 +618,8 @@ func FuzzSyncDir(f *testing.F) {
 			t.Fatalf("SyncDir(%q) = %v, want nil for a real directory", target, err)
 		case res.Path != target:
 			t.Fatalf("Result.Path = %q, want %q", res.Path, target)
-		case res.Durable == isWindows():
-			t.Fatalf("Durable = %v on %s", res.Durable, runtime.GOOS)
+		case !res.Durable:
+			t.Fatal("Durable = false, want true")
 		}
 		if after := fuzzTreeSnapshot(t, dir); !slices.Equal(before, after) {
 			t.Fatalf("SyncDir(%q) changed the tree: %q, was %q", target, after, before)
@@ -697,8 +690,8 @@ func FuzzSyncDirInRoot(f *testing.F) {
 		switch {
 		case res.Path != filepath.Join(root.Name(), clean):
 			t.Fatalf("Result.Path = %q, want %q", res.Path, filepath.Join(root.Name(), clean))
-		case res.Durable == isWindows():
-			t.Fatalf("Durable = %v on %s", res.Durable, runtime.GOOS)
+		case !res.Durable:
+			t.Fatal("Durable = false, want true")
 		}
 		if after := fuzzTreeSnapshot(t, dir); !slices.Equal(before, after) {
 			t.Fatalf("SyncDirInRoot(%q) changed the tree: %q, was %q", name, after, before)

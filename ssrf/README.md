@@ -2,7 +2,7 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/ssrf/v2.svg)](https://pkg.go.dev/github.com/cplieger/go/ssrf/v2) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=ssrf%2Fgo.mod)](https://github.com/cplieger/go/blob/main/ssrf/go.mod)
 
-ssrf keeps your Go service's outbound requests off private networks and cloud metadata endpoints, by checking URLs before you fetch and every address at connect time.
+ssrf keeps your Go service's outbound requests off private networks and cloud metadata endpoints, by checking URLs before you fetch and every address at connect time. It supports Linux only.
 
 It replaces the URL checks and custom dialer you would otherwise write around `net/http`, and it hands back a plain `*http.Transport` and `CheckRedirect` function. At run time it uses the standard library and two dependencies by the same author: [textsafe](https://github.com/cplieger/go/tree/main/textsafe), to clean untrusted text in its log lines, and [urlform](https://github.com/cplieger/go/tree/main/urlform), for its ASCII-only case folding of schemes and hosts. It is licensed under Apache-2.0.
 

@@ -2,6 +2,16 @@
 
 Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state. An additive release lists what it lets you do. To see the steps between two pins, run `git diff wiregen/v3.0.0-dev.<old>..wiregen/v3.0.0-dev.<new> -- wiregen/docs/migrating.md`.
 
+## A method with type parameters under a name wiregen reads is refused
+
+### Source
+
+1. `Generate` refuses a type that declares, or embeds a type that declares, a method with type parameters named `Range`, `Bytes`, `Count`, `Set`, `Values`, `Cases` or `Pattern`, or a writer or reader `encoding/json` calls in the type's role: `MarshalJSONTo`, `MarshalJSON`, `AppendText`, `MarshalText`, `UnmarshalJSONFrom`, `UnmarshalJSON` and `UnmarshalText` for a value, `AppendText`, `MarshalText` and `UnmarshalText` for a map key. It refuses one wherever it reads the type from source: a registered type, a registered enum, a field, a base64 slice's element, a member a named union case struct types and a map key, once for each declaration, under the type declaring it; a registered enum's is reported under each registration. Before, it read a generic `Range`, `Bytes`, `Count`, `Set` or `Pattern` as a rule the binder never checks, and planned a type with a generic stream method by its kind. Rename the generic method; where you meant a rule or a codec, give it its ordinary signature ([What Generate refuses](type-mapping.md#what-generate-refuses)). If a generic `Range` was all that held a field written as a JSON number within ±(2^53 - 1), as for an `int64`, give it an ordinary `Range` within that range, or the field's `,string` option ([Field rules](type-mapping.md#field-rules)).
+
+### Client
+
+1. Regenerate after the source fix: the ordinary methods then decide the document, client and reference, and `WIRE_VERSION` moves where the document changes.
+
 ## A base64 slice's element is judged by its declarations alone
 
 ### Source
@@ -113,7 +123,7 @@ Take httpwire's own steps up to `v1.0.0-dev.77` first: `git diff httpwire/v1.0.0
 1. A type whose preferred writer, `AppendText` or `MarshalText`, is on its pointer receiver alone is now a `string` behind a pointer and as a slice item, where it was refused. Held by value, as a struct member, a map value or an `httpwire.Null`'s value, it stays refused: hold a pointer, or move the method to a value receiver.
 2. A writer, or a map key's text method, that an embedded pointer or interface promotes is refused, since it may run on nil. Hold the embedded type as a named member, embed a concrete type by value, or declare the method on the type itself.
 3. A `TextEnum` whose value has an `AppendText` beside its `MarshalText`, or whose `MarshalText` is on the pointer alone, is refused, since `encoding/json` would not write the names `MarshalText` gives. Drop the other writer, or move `MarshalText` to a value receiver.
-4. A stream method with a type parameter, such as `MarshalJSONTo[T]`, is no writer, as for `encoding/json`: the type is planned by its kind.
+4. A stream method with a type parameter, such as `MarshalJSONTo[T]`, was then no writer, as for `encoding/json`, and the type was planned by its kind. A later release refuses it ([A method with type parameters under a name wiregen reads is refused](#a-method-with-type-parameters-under-a-name-wiregen-reads-is-refused)).
 
 ### Client
 

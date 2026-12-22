@@ -1,5 +1,3 @@
-//go:build unix || wasip1
-
 package health
 
 import "syscall"

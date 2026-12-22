@@ -403,10 +403,8 @@ func carriesStop(err, stop, cause error) bool {
 // one of the context's two observations, else the cancellation the bind
 // recorded. node is the error the descent reached, not the embedded record, so
 // a type embedding bindError is compared as the value a caller cancelled with.
-// bindError.Is is not consulted, since its WSAEADDRINUSE alias would read a
-// native Windows 10048 bind failure as a context cancelled with the portable
-// syscall.EADDRINUSE; and the recorded stop is compared, never invoked on,
-// because it is whatever value a caller context answered Err() with.
+// The recorded stop is compared, never invoked on, because it is whatever value
+// a caller context answered Err() with.
 func bindCarriesStop(node error, bind *bindError, stop, cause error) bool {
 	if sameError(node, stop) || sameError(node, cause) {
 		return true

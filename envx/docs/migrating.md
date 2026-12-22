@@ -2,6 +2,10 @@
 
 This page lists, newest first, each change of envx that asks you to make an edit, and the edit. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff envx/<old tag>..envx/<new tag> -- envx/docs/migrating.md` in a clone of cplieger/go; a change not listed asks nothing of you. Do the edits of every section between your version and the new one, oldest first.
 
+## envx builds for Linux only
+
+envx supports Linux only: its code and tests for other systems are gone, and CI builds and tests it on Linux only. Build and deploy it for Linux; a program that must build for another system keeps its current pin. A Linux build needs no change.
+
 ## Blank secrets use Unicode properties
 
 A secret is blank when it is empty or made only of characters Unicode marks `White_Space` or `Default_Ignorable_Code_Point`. That set now takes in the Hangul fillers, such as U+3164 HANGUL FILLER, and other characters a renderer may ignore, such as U+034F COMBINING GRAPHEME JOINER. So envx returns `ErrBlankSecret` for a secret made only of such characters, where it returned the secret. The format characters Unicode leaves out of `Default_Ignorable_Code_Point`, such as U+0600 ARABIC NUMBER SIGN, now make a secret non-blank. Make this edit:

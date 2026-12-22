@@ -44,7 +44,6 @@ func TestWriteFileInRoot(t *testing.T) {
 
 	t.Run("creates_parent_with_mkdir_mode", func(t *testing.T) {
 		t.Parallel()
-		skipModeOptions(t)
 		root, dir := openTestRoot(t)
 		_, err := WriteFileInRoot(t.Context(), root, "nested/deep/out.pfx",
 			[]byte("p"), WithMkdirMode(0o755))
@@ -65,7 +64,6 @@ func TestWriteFileInRoot(t *testing.T) {
 
 	t.Run("applies_with_mode", func(t *testing.T) {
 		t.Parallel()
-		skipModeOptions(t)
 		root, dir := openTestRoot(t)
 		if _, err := WriteFileInRoot(t.Context(), root, "secret",
 			[]byte("s"), WithMode(0o600)); err != nil {
@@ -168,7 +166,6 @@ func TestWriteInRoot_Confinement(t *testing.T) {
 
 	t.Run("rejects_write_through_symlink_escaping_root", func(t *testing.T) {
 		t.Parallel()
-		skipModeOptions(t)
 		outside := t.TempDir()
 		root, dir := openTestRoot(t)
 		if err := os.Symlink(outside, filepath.Join(dir, "evil")); err != nil {

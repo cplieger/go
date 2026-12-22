@@ -2,6 +2,7 @@ package measure
 
 import (
 	"log/slog"
+	"math/bits"
 	"os"
 	"sync"
 	"time"
@@ -9,9 +10,9 @@ import (
 
 // processStartTime is captured at package init as the fallback anchor for
 // process_start_time_seconds (and, via it, process_uptime_seconds) when the
-// kernel-derived start time cannot be read. On Linux the start time comes from
-// /proc (see readKernelStartTime); on every other platform, and when that read
-// fails, this package-init instant stands in. Uptime is always reconciled as
+// kernel-derived start time cannot be read: the start time comes from /proc
+// (see readKernelStartTime), and when that read fails this package-init
+// instant stands in. Uptime is always reconciled as
 // now - start so the documented "start + uptime == now" invariant holds
 // regardless of which source wins.
 var processStartTime = time.Now()
@@ -31,11 +32,6 @@ const (
 	// procOKAll is the all-ok mask: every read succeeded.
 	procOKAll = procOKCPU | procOKRSS | procOKOpenFDs | procOKMaxFDs |
 		procOKVirtual | procOKMaxVirtual | procOKNetwork
-
-	// procOKDarwin is the set macOS gives a program without cgo, as in
-	// client_golang: resident and virtual memory need task_info, and no
-	// per-process traffic counter exists.
-	procOKDarwin = procOKCPU | procOKOpenFDs | procOKMaxFDs | procOKMaxVirtual
 )
 
 // procDegraded is the process's ok-mask state. It starts all-ok so the first
@@ -52,7 +48,7 @@ type procState struct {
 }
 
 // processMetricsData holds one scrape's process readings and start time. A
-// failed or unsupported read leaves the sentinel its predicate rejects.
+// failed read leaves the sentinel its predicate rejects.
 type processMetricsData struct {
 	startTime  float64
 	uptime     float64
@@ -77,11 +73,9 @@ func (d *processMetricsData) hasMaxVirtual() bool { return d.maxVsize >= 0 }
 func (d *processMetricsData) hasNetwork() bool    { return d.netRx >= 0 && d.netTx >= 0 }
 
 // procOKMask computes the ok-mask for process metric collection from the
-// series-presence predicates. A bit outside expected, the set the platform
-// gives (procExpected), is always set, so a family the platform lacks is never
-// reported as degraded.
-func procOKMask(expected uint32, d *processMetricsData) uint32 {
-	mask := procOKAll &^ expected
+// series-presence predicates.
+func procOKMask(d *processMetricsData) uint32 {
+	var mask uint32
 	for _, c := range [...]struct {
 		bit uint32
 		ok  bool
@@ -123,8 +117,8 @@ func (s *procState) transition(mask uint32, now time.Time) (changed bool, began 
 	return true, began
 }
 
-// collectProcessMetrics gathers the start time and the readings the platform
-// gives (readPlatformProcess); every other reading keeps its failure sentinel.
+// collectProcessMetrics gathers the start time and the /proc readings
+// (readPlatformProcess).
 func collectProcessMetrics(d *processMetricsData) {
 	start := resolvedProcStartTime()
 	if start < 0 {
@@ -135,21 +129,20 @@ func collectProcessMetrics(d *processMetricsData) {
 	d.uptime = now - start
 	unreadProcess(d)
 	readPlatformProcess(d)
-	mask := procOKMask(procExpected, d)
+	mask := procOKMask(d)
 	if changed, began := procDegraded.transition(mask, time.Now()); changed {
 		logProcTransition(mask, began)
 	}
 }
 
-// logProcTransition logs a new ok-mask: a Warn naming each expected family's
-// state, or one Info line carrying how long since began once every read has
-// recovered.
+// logProcTransition logs a new ok-mask: a Warn naming each family's state, or
+// one Info line carrying how long since began once every read has recovered.
 func logProcTransition(mask uint32, began time.Time) {
 	if mask == procOKAll {
 		slog.Info(eventProcessRecovered, "duration", since(began))
 		return
 	}
-	slog.Warn(eventProcessDegraded, procOKAttrs(procExpected, mask)...)
+	slog.Warn(eventProcessDegraded, procOKAttrs(mask)...)
 }
 
 // procOKKeys names each ok-mask bit in the degradation Warn line.
@@ -166,14 +159,11 @@ var procOKKeys = [...]struct {
 	{"network_ok", procOKNetwork},
 }
 
-// procOKAttrs returns the Warn line's key-value pairs for the families in
-// expected only, so a family the platform never serves is not reported healthy.
-func procOKAttrs(expected, mask uint32) []any {
+// procOKAttrs returns the Warn line's key-value pairs, one per family.
+func procOKAttrs(mask uint32) []any {
 	attrs := make([]any, 0, 2*len(procOKKeys))
 	for _, k := range procOKKeys {
-		if k.bit&expected != 0 {
-			attrs = append(attrs, k.key, mask&k.bit != 0)
-		}
+		attrs = append(attrs, k.key, mask&k.bit != 0)
 	}
 	return attrs
 }
@@ -185,8 +175,7 @@ func unreadProcess(d *processMetricsData) {
 }
 
 // processFamilies renders processGather's families for the page: the Go
-// families on every platform, and the process families the platform gives
-// when their reads succeed.
+// families, and the process families whose reads succeed.
 func processFamilies() []metricFamily {
 	gathered := processGather()
 	fams := make([]metricFamily, 0, len(gathered))
@@ -218,7 +207,6 @@ func resolvedProcStartTime() float64 {
 
 // readOpenFDs counts the process's open file descriptors by listing dir
 // (fdDir), less the handles the listing itself holds (fdListingHandles).
-// Readdirnames calls no stat, which a kqueue descriptor fails on macOS.
 // Returns -1 on failure.
 func readOpenFDs(dir string, handles int) int {
 	f, err := os.Open(dir)
@@ -240,4 +228,81 @@ func readOpenFDs(dir string, handles int) int {
 // appear in it; the result is floored at 0.
 func openFDCount(names []string, handles int) int {
 	return max(len(names)-handles, 0)
+}
+
+// fdDir lists the open descriptors; reading it holds one, the directory's own.
+const (
+	fdDir            = "/proc/self/fd"
+	fdListingHandles = 1
+)
+
+// defaultUserHZ is the USER_HZ fallback used when the auxiliary vector cannot
+// be read: 100 is the fixed kernel-to-userspace ABI value on all modern Linux
+// architectures, independent of the kernel's internal CONFIG_HZ.
+const defaultUserHZ = 100.0
+
+// userHZ returns the kernel's USER_HZ — the clock-tick unit for utime/stime in
+// /proc/self/stat and starttime scaling — read once from the process's ELF
+// auxiliary vector (AT_CLKTCK in /proc/self/auxv, pure stdlib) and memoized.
+// When the auxiliary vector is absent or unreadable (a restricted /proc) it
+// falls back to defaultUserHZ, preserving the historical
+// assumption that is correct on every modern Linux architecture.
+var userHZ = sync.OnceValue(func() float64 {
+	if hz := auxvClkTck("/proc/self/auxv"); hz > 0 {
+		return float64(hz)
+	}
+	return defaultUserHZ
+})
+
+// auxvClkTck reads the AT_CLKTCK entry from the ELF auxiliary vector at path.
+// Returns -1 when the file is unreadable or carries no usable entry.
+func auxvClkTck(path string) int64 {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return -1
+	}
+	return parseAuxvClkTck(data, bits.UintSize/8)
+}
+
+// readPlatformProcess fills d from /proc: each scrape reads /proc/self/stat,
+// status, limits and net/netstat once and lists /proc/self/fd.
+func readPlatformProcess(d *processMetricsData) {
+	stat := readProcFile("/proc/self/stat")
+	d.cpuSeconds = parseProcStatCPU(stat, userHZ())
+	d.vsize = parseProcStatVsize(stat)
+	d.rss = parseProcStatusRSS(readProcFile("/proc/self/status"))
+	d.openFDs = readOpenFDs(fdDir, fdListingHandles)
+	limits := readProcFile("/proc/self/limits")
+	d.maxFDs = parseProcLimit(limits, "Max open files")
+	d.maxVsize = parseProcLimit(limits, "Max address space")
+	d.netRx, d.netTx = parseProcNetstatOctets(readProcFile("/proc/self/net/netstat"))
+}
+
+// readProcFile reads one /proc file, or returns nil. A failure is logged at
+// Debug.
+func readProcFile(path string) []byte {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		slog.Debug(eventProcessReadFailed, "path", path, "op", "read", "error_type", errorClass(err))
+		return nil
+	}
+	return data
+}
+
+// readKernelStartTime returns the true process start time in seconds since the
+// Unix epoch, derived from the kernel: the system boot time (btime, from
+// /proc/stat) plus the process starttime (field 22 of /proc/self/stat, in clock
+// ticks after boot) divided by USER_HZ. This matches how client_golang and
+// procfs compute process_start_time_seconds. Returns -1 on any read or parse
+// failure so the caller can fall back to the package-init anchor.
+func readKernelStartTime() float64 {
+	ticks := parseProcStatStartTime(readProcFile("/proc/self/stat"))
+	if ticks < 0 {
+		return -1
+	}
+	btime := parseProcStatBtime(readProcFile("/proc/stat"))
+	if btime < 0 {
+		return -1
+	}
+	return float64(btime) + float64(ticks)/userHZ()
 }

@@ -1121,3 +1121,129 @@ type CaseQuoteLoop struct {
 	U QuoteLoop `json:"u"`
 	N NeedsLoop `json:"n"`
 }
+
+// GenericName declares Bytes and Pattern with type parameters, which
+// neither the binder nor encoding/json ever calls.
+type GenericName string
+
+func (GenericName) Bytes[T any]() (lo, hi int) { return 1, 2 }
+
+func (GenericName) Pattern[T any]() string { return "x" }
+
+type CaseGenericRule struct {
+	G GenericName `json:"g"`
+}
+
+// GenericShadow's generic Bytes hides Limit's from go/types, while the
+// compiled program still promotes Limit's, which the binder reads.
+type GenericShadow struct{ Limit }
+
+func (GenericShadow) MarshalText() ([]byte, error) { return []byte("ab"), nil }
+
+func (GenericShadow) Bytes[T any]() (lo, hi int) { return 1, 8 }
+
+type CaseGenericShadow struct {
+	V GenericShadow `json:"v"`
+}
+
+// GenericValues, GenericCases, GenericText, GenericOctet and GenericKey
+// each declare a closed set, a codec or a rule with type parameters where
+// wiregen reads it: a field, a registered type, an element and a map key.
+type GenericValues string
+
+func (GenericValues) Values[T any]() []string { return []string{"a"} }
+
+type GenericCases struct {
+	Kind string `json:"kind"`
+}
+
+func (GenericCases) Cases[T any]() (string, map[string]reflect.Type) { return "kind", nil }
+
+// TextBase's MarshalText writes a type embedding it as text: a generic
+// MarshalText on that type hides it from go/types alone, and the compiled
+// program still promotes it.
+type TextBase struct{}
+
+func (TextBase) MarshalText() ([]byte, error) { return []byte("t"), nil }
+
+type GenericText struct{ TextBase }
+
+func (GenericText) MarshalText[T any]() ([]byte, error) { return []byte("g"), nil }
+
+type GenericOctet uint8
+
+func (GenericOctet) Count[T any]() (lo, hi int) { return 1, 2 }
+
+type GenericKey string
+
+func (GenericKey) MarshalText[T any]() ([]byte, error) { return []byte("k"), nil }
+
+// GenericBase's generic Set reaches every type that embeds it.
+type GenericBase struct{}
+
+func (GenericBase) Set[T any]() bool { return true }
+
+type EmbedsGeneric struct{ GenericBase }
+
+func (EmbedsGeneric) MarshalText() ([]byte, error) { return []byte("e"), nil }
+
+type CaseGenericReached struct {
+	V GenericValues       `json:"v"`
+	C GenericCases        `json:"c"`
+	T GenericText         `json:"t"`
+	B []GenericOctet      `json:"b"`
+	M map[GenericKey]bool `json:"m"`
+	E EmbedsGeneric       `json:"e"`
+}
+
+// GenericEnum is an enum whose Bytes has type parameters. Its Values
+// panics: Generate refuses the enum before reflection calls it.
+type GenericEnum string
+
+func (GenericEnum) Values() []string { panic("Values called on an enum Generate must refuse first") }
+
+func (GenericEnum) Bytes[T any]() (lo, hi int) { return 1, 2 }
+
+const GenericEnumA GenericEnum = "a"
+
+// InvertedLimit's Bytes has ends no value meets; HidesInverted's generic
+// Bytes hides it from go/types only, so the binder still refuses it.
+type InvertedLimit struct{}
+
+func (InvertedLimit) Bytes() (lo, hi int) { return 5, 1 }
+
+type HidesInverted struct{ InvertedLimit }
+
+func (HidesInverted) MarshalText() ([]byte, error) { return []byte("ab"), nil }
+
+func (HidesInverted) Bytes[T any]() (lo, hi int) { return 1, 2 }
+
+// Layer, an alias of a struct literal, embeds GenericText, so a type
+// embedding Layer is written as TextBase's text.
+type Layer = struct{ GenericText }
+
+type CaseGenericLayer struct{ Layer }
+
+// CaseGenericAnonKey's key, a struct literal embedding GenericText, is
+// written as TextBase's text.
+type CaseGenericAnonKey struct {
+	M map[struct{ GenericText }]bool `json:"m"`
+}
+
+// CaseGenericOnce reaches GenericBase's Set through a tagged embed, which
+// joins the registry, and GenericName's methods through two fields.
+type CaseGenericOnce struct {
+	GenericBase `json:"base"`
+	A           GenericName `json:"a"`
+	B           GenericName `json:"b"`
+}
+
+// JSONKey's generic MarshalJSON is no key codec: encoding/json names a key
+// by its text methods or its kind alone.
+type JSONKey string
+
+func (JSONKey) MarshalJSON[T any]() ([]byte, error) { return []byte(`"j"`), nil }
+
+type CaseJSONKey struct {
+	M map[JSONKey]bool `json:"m"`
+}

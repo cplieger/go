@@ -2,7 +2,7 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/masked.svg)](https://pkg.go.dev/github.com/cplieger/go/masked) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=masked%2Fgo.mod)](https://github.com/cplieger/go/blob/main/masked/go.mod)
 
-masked gives your Go app a `Secret` type for passwords, tokens and API keys. No log line, error message, JSON body or debug dump can show one.
+masked gives your Go app a `Secret` type for passwords, tokens and API keys. No log line, error message, JSON body or debug dump can show one. It supports Linux only.
 
 It replaces the `string` field you would otherwise have to remember never to print. It uses only the standard library and is licensed under Apache-2.0.
 
@@ -106,6 +106,10 @@ The package examples on pkg.go.dev show the common cases, and `go test` keeps th
   A quoted or bracketed form is also found without its quotes or brackets, inside a longer printed value. `Leak` checks these forms only. For any other encoding, call `Leak` with the encoded text, for example `Leak(out, base32.StdEncoding.EncodeToString([]byte(text)))`. The pad forms are what a printed `crypto/hmac` value shows. A key longer than the 64-byte SHA-256 block also gets the pads of its SHA-256 hash, which HMAC-SHA-256 uses in its place.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/masked).
+
+## Documentation
+
+- [Upgrading](docs/migrating.md) lists what each change asks you to edit.
 
 ## Contributing
 

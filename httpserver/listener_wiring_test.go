@@ -100,9 +100,6 @@ func heldAddr(t *testing.T) string {
 // files in a temporary directory.
 func testSettings(t *testing.T) appSettings {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("OpenCerts needs a private directory, which filesafe refuses on Windows")
-	}
 	dir := t.TempDir()
 	return appSettings{
 		Routes: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -294,9 +291,6 @@ func TestOneSaveMovesEveryReader(t *testing.T) {
 // list with nothing valid in it never stop a start: both ports serve, and
 // the refusals are there for the app's conditions.
 func TestStartServesWithEveryRefusedSetting(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("the default gateway is read only on Linux")
-	}
 	gws, err := httpserver.ReadDefaultGateways()
 	if err != nil || len(gws) == 0 {
 		t.Skipf("no default gateway to name: %v %v", gws, err)

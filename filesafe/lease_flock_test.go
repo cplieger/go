@@ -1,5 +1,3 @@
-//go:build darwin || dragonfly || freebsd || illumos || linux || netbsd || openbsd
-
 package filesafe
 
 import (
@@ -12,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -482,23 +479,15 @@ func TestAcquireLease_RefusesASymlink(t *testing.T) {
 					t.Errorf("FailedName = (%q, %v), want (%q, true)", name, ok, path)
 				}
 				pe, ok := errors.AsType[*fs.PathError](err)
-				if runtime.GOOS != "linux" {
-					// The attempt's look refuses the link before any open
-					// (docs/leases.md), so no open's error is in the chain.
-					if _, isErrno := errors.AsType[syscall.Errno](err); ok || isErrno {
-						t.Errorf("err = %v, want no *fs.PathError or errno: nothing was opened", err)
-					}
-				} else {
-					// The refusal is the kernel's, so the native chain a caller
-					// could already match stays reachable: the open's own
-					// *fs.PathError and the errno this kernel picks for a
-					// no-follow open, which is not ELOOP everywhere.
-					if want := noFollowErrno(t, path); !errors.Is(err, want) {
-						t.Errorf("err = %v, want it to match the no-follow open's %v", err, want)
-					}
-					if !ok || pe.Path != path {
-						t.Errorf("errors.As *fs.PathError = %v (ok %v), want one naming %s", pe, ok, path)
-					}
+				// The refusal is the kernel's, so the native chain a caller
+				// could already match stays reachable: the open's own
+				// *fs.PathError and the errno the kernel picks for a
+				// no-follow open.
+				if want := noFollowErrno(t, path); !errors.Is(err, want) {
+					t.Errorf("err = %v, want it to match the no-follow open's %v", err, want)
+				}
+				if !ok || pe.Path != path {
+					t.Errorf("errors.As *fs.PathError = %v (ok %v), want one naming %s", pe, ok, path)
 				}
 				free := mustTryLease(t, target)
 				_ = free.Close()
@@ -940,19 +929,15 @@ func TestOpenRefusal_ARefusalNoRegularFileGivesIsRaced(t *testing.T) {
 		symlink, raced bool
 	}
 	openErr := func(errno syscall.Errno) error { return &fs.PathError{Op: "openat", Path: "app.lock", Err: errno} }
-	dragonfly := runtime.GOOS == "dragonfly"
 	rows := []row{
 		{"a directory opened for writing", openErr(syscall.EISDIR), syscall.EISDIR, false, true},
 		{"a link through a non-directory", openErr(syscall.ENOTDIR), syscall.ENOTDIR, false, true},
 		{"a device with no driver", openErr(syscall.ENXIO), syscall.ENXIO, false, true},
 		{"a link's ELOOP", openErr(syscall.ELOOP), syscall.ELOOP, true, true},
 		{"a link's EMLINK", openErr(syscall.EMLINK), syscall.EMLINK, true, true},
-		{"EINVAL, DragonFly's errno for a link", openErr(syscall.EINVAL), syscall.EINVAL, dragonfly, dragonfly},
+		{"EINVAL", openErr(syscall.EINVAL), syscall.EINVAL, false, false},
 		{"os.Root's own refusal", escape, escapePE.Err, true, true},
 		{"an access refusal", openErr(syscall.EACCES), syscall.EACCES, false, false},
-	}
-	for _, errno := range extraLinkErrnos {
-		rows = append(rows, row{"this platform's link errno " + errno.Error(), openErr(errno), errno, true, true})
 	}
 	for _, tc := range rows {
 		t.Run(tc.name, func(t *testing.T) {

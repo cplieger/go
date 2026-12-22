@@ -1,5 +1,3 @@
-//go:build unix
-
 package httpserver
 
 import (
@@ -7,7 +5,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -65,7 +62,7 @@ func TestKeyFileReachIsLoggedNotRefused(t *testing.T) {
 			p, b := encodedRoot(t)
 			putFile(t, dir, rootFileName, b, mode)
 			want := wantReachable(rootFileName, keyFileReach(t, filepath.Join(dir, rootFileName)))
-			if runtime.GOOS == "linux" && (mode&0o077 != 0) != (want != nil) {
+			if (mode&0o077 != 0) != (want != nil) {
 				t.Fatalf("fixture: filesafe reports %q at %v", want, mode)
 			}
 			got, err := d.load(t.Context(), rootFileName)
@@ -137,7 +134,7 @@ func TestCertsFilesafeLinesGoToTheStoreLogger(t *testing.T) {
 	if n := f.logs.count("filesafe: private directory is not shown owner-only"); n != 1 || !strings.Contains(f.logs.String(), `level=WARN msg="filesafe: private directory`) {
 		t.Errorf("%d directory warnings on the store's logger, want 1:\n%s", n, f.logs)
 	}
-	if runtime.GOOS == "linux" && len(warns) != 1 {
+	if len(warns) != 1 {
 		t.Errorf("filesafe warnings %q, want only the key directory's", warns)
 	}
 }

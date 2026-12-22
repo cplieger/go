@@ -2,7 +2,7 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/yamlenv.svg)](https://pkg.go.dev/github.com/cplieger/go/yamlenv) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=yamlenv%2Fgo.mod)](https://github.com/cplieger/go/blob/main/yamlenv/go.mod)
 
-yamlenv loads a YAML config file and fills `${VAR}` references from the environment after parsing, so a value cannot change the file's structure. It is for an app that reads a YAML config file and keeps its secrets in the environment.
+yamlenv loads a YAML config file and fills `${VAR}` references from the environment after parsing, so a value cannot change the file's structure. It is for an app that reads a YAML config file and keeps its secrets in the environment. It supports Linux only.
 
 Its one dependency is [go-yaml](https://github.com/yaml/go-yaml) v4, and its API takes go-yaml v4 nodes and errors, so a new go-yaml major means a new yamlenv major. It is a module of its own, so a program that only needs envx links no YAML library. It is licensed under Apache-2.0.
 
@@ -102,6 +102,10 @@ Three of the steps `Load` runs stay exported for a pipeline with a different pol
 - `CheckSingleDocument(data)` rejects input with more than one YAML document. Its only error is the fixed `ErrMultipleDocuments`, which is safe to log as it is.
 
 Run the check on the raw bytes before expansion. Expansion changes string values only, so it cannot change how many documents there are, and the positions then match the file the operator wrote. The unknown-key check runs inside `Load` only, where its error is sanitized before you see it.
+
+## Documentation
+
+- [Upgrading](docs/migrating.md) lists what each change asks you to edit.
 
 ## Contributing
 
