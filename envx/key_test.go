@@ -15,12 +15,20 @@ var namePrefix = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*`)
 
 // wantKeyPanic is the exact message K emits for a malformed name, built
 // from the grammar's regexp rather than from K's own scan.
-func wantKeyPanic(name keyName) string {
+func wantKeyPanic(name string) string {
 	if name == "" {
 		return "envx: an empty Key is not an environment variable name"
 	}
 	return "envx: a Key of " + strconv.Itoa(len(name)) + " bytes is not an environment variable name: byte " +
-		strconv.Itoa(len(namePrefix.FindString(string(name)))+1) + " breaks [A-Za-z_][A-Za-z0-9_]*"
+		strconv.Itoa(len(namePrefix.FindString(name))+1) + " breaks [A-Za-z_][A-Za-z0-9_]*"
+}
+
+// checkedKey runs Key's check on a name known only at run time, such as a
+// fuzz input, since ci's key gate accepts K only with a constant name.
+func checkedKey(name string) Key {
+	k := Key{name: name}
+	k.check()
+	return k
 }
 
 // zeroKeyPanic is the message every getter gives the zero Key.
@@ -125,39 +133,52 @@ func TestZeroKeyPanicsInEveryGetter(t *testing.T) {
 
 // TestKeyNameGrammar pins the boundary of the name rule
 // ([A-Za-z_][A-Za-z0-9_]*) on the shapes a mistyped key actually takes
-// (addresses, paths, durations, flags) plus the grammar's own edges.
+// (addresses, paths, durations, flags) plus the grammar's own edges. Each
+// case calls K with its name as a literal, the only form ci's key gate
+// accepts, so K's own construction is what each case tests.
 func TestKeyNameGrammar(t *testing.T) {
-	invalid := map[string]keyName{
-		"empty":            "",
-		"a space":          " ",
-		"leading padding":  "  APP_KEY", // a name is never trimmed into validity
-		"trailing padding": "APP_KEY ",
-		"an address":       ":8080",
-		"a secret path":    "/run/secrets/token",
-		"a duration":       "6h",
-		"a leading digit":  "1PORT",
-		"a hyphen":         "APP-KEY",
-		"an inner space":   "APP KEY",
-		"a dot":            "APP.KEY",
-		"an interpolation": "${APP_KEY}",
-		"an assignment":    "APP=1",
-		"an emoji":         "🚀",
-		"a line break":     "APP\nKEY",
-		"a NUL":            "pas\x00nul",
-	}
-	for name, n := range invalid {
-		t.Run("invalid: "+name, func(t *testing.T) {
-			mustPanicWith(t, wantKeyPanic(n), func() { K(n) })
+	for _, tc := range []struct {
+		name, key string
+		k         func() Key
+	}{
+		{"empty", "", func() Key { return K("") }},
+		{"a space", " ", func() Key { return K(" ") }},
+		{"leading padding", "  APP_KEY", func() Key { return K("  APP_KEY") }}, // a name is never trimmed into validity
+		{"trailing padding", "APP_KEY ", func() Key { return K("APP_KEY ") }},
+		{"an address", ":8080", func() Key { return K(":8080") }},
+		{"a secret path", "/run/secrets/token", func() Key { return K("/run/secrets/token") }},
+		{"a duration", "6h", func() Key { return K("6h") }},
+		{"a leading digit", "1PORT", func() Key { return K("1PORT") }},
+		{"a hyphen", "APP-KEY", func() Key { return K("APP-KEY") }},
+		{"an inner space", "APP KEY", func() Key { return K("APP KEY") }},
+		{"a dot", "APP.KEY", func() Key { return K("APP.KEY") }},
+		{"an interpolation", "${APP_KEY}", func() Key { return K("${APP_KEY}") }},
+		{"an assignment", "APP=1", func() Key { return K("APP=1") }},
+		{"an emoji", "🚀", func() Key { return K("🚀") }},
+		{"a line break", "APP\nKEY", func() Key { return K("APP\nKEY") }},
+		{"a NUL", "pas\x00nul", func() Key { return K("pas\x00nul") }},
+	} {
+		t.Run("invalid: "+tc.name, func(t *testing.T) {
+			mustPanicWith(t, wantKeyPanic(tc.key), func() { tc.k() })
 		})
 	}
 
-	valid := []keyName{
-		"A", "a", "_", "_A", "_9", "lower_case", "APP_PORT_2", "ENVX_TEST_GRAMMAR_OK",
-		"AZaz_09", // every endpoint of the three character ranges
-	}
-	for _, n := range valid {
-		if k := K(n); k.String() != string(n) {
-			t.Errorf("K(%q).String() = %q, want the name", n, k.String())
+	for _, tc := range []struct {
+		key string
+		k   func() Key
+	}{
+		{"A", func() Key { return K("A") }},
+		{"a", func() Key { return K("a") }},
+		{"_", func() Key { return K("_") }},
+		{"_A", func() Key { return K("_A") }},
+		{"_9", func() Key { return K("_9") }},
+		{"lower_case", func() Key { return K("lower_case") }},
+		{"APP_PORT_2", func() Key { return K("APP_PORT_2") }},
+		{"ENVX_TEST_GRAMMAR_OK", func() Key { return K("ENVX_TEST_GRAMMAR_OK") }},
+		{"AZaz_09", func() Key { return K("AZaz_09") }}, // every endpoint of the three character ranges
+	} {
+		if got := tc.k().String(); got != tc.key {
+			t.Errorf("K(%q).String() = %q, want the name", tc.key, got)
 		}
 	}
 	// The zero Key is refused where it is rendered, as in every getter.
@@ -173,37 +194,46 @@ func TestKeyNameGrammar(t *testing.T) {
 // holds neither the prefix nor the name, since the name came from
 // configuration.
 func TestKeyOf(t *testing.T) {
+	// Each case calls KeyOf through a closure that passes a constant prefix,
+	// the only form ci's key gate accepts.
+	secretOf := func(name string) (Key, error) { return KeyOf("SECRET_", name) }
+	bareOf := func(name string) (Key, error) { return KeyOf("", name) }
 	for _, tc := range []struct {
-		prefix keyName
-		name   string
-		want   string
+		keyOf func(string) (Key, error)
+		name  string
+		want  string
 	}{
-		{"SECRET_", "GITHUB", "SECRET_GITHUB"},
-		{"SECRET_", "0", "SECRET_0"},
-		{"", "_9", "_9"},
-		{"S", strings.Repeat("a", 32), "S" + strings.Repeat("a", 32)},
+		{secretOf, "GITHUB", "SECRET_GITHUB"},
+		{secretOf, "0", "SECRET_0"},
+		{bareOf, "_9", "_9"},
+		{func(name string) (Key, error) { return KeyOf("S", name) }, strings.Repeat("a", 32), "S" + strings.Repeat("a", 32)},
 	} {
-		k, err := KeyOf(tc.prefix, tc.name)
-		if err != nil || k.String() != tc.want {
-			t.Errorf("KeyOf(%q, %q) = %q, %v, want %q", tc.prefix, tc.name, k.String(), err, tc.want)
-		}
+		t.Run(tc.want, func(t *testing.T) {
+			k, err := tc.keyOf(tc.name)
+			if err != nil || k == (Key{}) {
+				t.Fatalf("KeyOf(%q) = the zero Key or %v, want %q", tc.name, err, tc.want)
+			}
+			if got := k.String(); got != tc.want {
+				t.Errorf("KeyOf(%q).String() = %q, want %q", tc.name, got, tc.want)
+			}
+		})
 	}
 	const canary = "c4n4ry"
 	for name, tc := range map[string]struct {
-		prefix keyName
-		name   string
+		keyOf func(string) (Key, error)
+		name  string
 	}{
-		"an empty name":              {"SECRET_", ""},
-		"a name over 32 bytes":       {"SECRET_", canary + strings.Repeat("a", 27)},
-		"a name with a hyphen":       {"SECRET_", canary + "-x"},
-		"a name with a dot":          {"SECRET_", canary + ".x"},
-		"a name with a space":        {"SECRET_", canary + " x"},
-		"a name with a multi-byte":   {"SECRET_", canary + "é"},
-		"a leading digit, no prefix": {"", "9" + canary},
-		"a bad prefix":               {"c4n4ry-", "x"},
+		"an empty name":              {secretOf, ""},
+		"a name over 32 bytes":       {secretOf, canary + strings.Repeat("a", 27)},
+		"a name with a hyphen":       {secretOf, canary + "-x"},
+		"a name with a dot":          {secretOf, canary + ".x"},
+		"a name with a space":        {secretOf, canary + " x"},
+		"a name with a multi-byte":   {secretOf, canary + "é"},
+		"a leading digit, no prefix": {bareOf, "9" + canary},
+		"a bad prefix":               {func(name string) (Key, error) { return KeyOf("c4n4ry-", name) }, "x"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			k, err := KeyOf(tc.prefix, tc.name)
+			k, err := tc.keyOf(tc.name)
 			if !errors.Is(err, errKeyOfName) || k != (Key{}) {
 				t.Fatalf("KeyOf = %q, %v, want the zero Key and the refusal", k.name, err)
 			}
@@ -236,11 +266,15 @@ func FuzzKeyOf(f *testing.F) {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, name string) {
-		for _, prefix := range []keyName{"SECRET_", ""} {
-			k, err := KeyOf(prefix, name)
-			want := keyOfName.MatchString(name) && namePrefix.FindString(string(prefix)+name) == string(prefix)+name
+		// One direct call per constant prefix, as ci's key gate requires.
+		for prefix, keyOf := range map[string]func(string) (Key, error){
+			"SECRET_": func(name string) (Key, error) { return KeyOf("SECRET_", name) },
+			"":        func(name string) (Key, error) { return KeyOf("", name) },
+		} {
+			k, err := keyOf(name)
+			want := keyOfName.MatchString(name) && namePrefix.FindString(prefix+name) == prefix+name
 			switch {
-			case want && (err != nil || k.name != string(prefix)+name):
+			case want && (err != nil || k.name != prefix+name):
 				t.Fatalf("KeyOf(%q, %q) = %q, %v, want the joined key", prefix, name, k.name, err)
 			case !want && (!errors.Is(err, errKeyOfName) || k != (Key{})):
 				t.Fatalf("KeyOf(%q, %q) = %q, %v, want the refusal", prefix, name, k.name, err)

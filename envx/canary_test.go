@@ -119,8 +119,8 @@ func TestNoInputReachesAnyDiagnostic(t *testing.T) {
 		o.files = fstest.MapFS{"big": files["big"], "small": files["small"]}
 		return Source{Lookup: mapLookup(env), Open: o.Open}
 	}
-	secret := func(s Source, k string, opts ...SecretOption) func() error {
-		return func() error { _, err := s.Secret(K(keyName(k)), opts...); return err }
+	secret := func(s Source, k Key, opts ...SecretOption) func() error {
+		return func() error { _, err := s.Secret(k, opts...); return err }
 	}
 	type outcome int
 	const (
@@ -154,21 +154,21 @@ func TestNoInputReachesAnyDiagnostic(t *testing.T) {
 		"DurationStrict":                      {call: func() error { _, _, err := mem.DurationStrict(K("C_DUR")); return err }, want: anError},
 		"Require":                             {call: func() error { _, err := mem.Require(K("C_UNSET")); return err }, want: anError},
 		"MissingError":                        {call: func() error { return &MissingError{Key: K("C_UNSET")} }, want: anError},
-		"a too large file, KEY set beside it": {call: secret(mem, "C_KEY"), want: anError, is: ErrSecretFileTooLarge, event: "envx.secret.key_ignored", key: "C_KEY", omit: []string{strconv.Itoa(len(files["big"].Data))}},
-		"a rejected path":                     {call: secret(mem, "C_REJ"), want: anError, is: ErrSecretFilePathRejected},
-		"a blank path":                        {call: secret(mem, "C_BLANKPATH"), want: anError, is: ErrBlankSecretFilePath},
-		"a blank file":                        {call: secret(mem, "C_BLANK"), want: anError, is: ErrBlankSecret, errHas: "secret file is blank"},
-		"a directory":                         {call: secret(osFiles, "C_DIR"), want: anError, is: ErrSecretFileUnreadable, errHas: "not a regular file"},
-		"a missing file":                      {call: secret(osFiles, "C_GONE"), want: anError, is: ErrSecretFileUnreadable, reason: fs.ErrNotExist, errHas: ": open: "},
-		"a blank KEY":                         {call: secret(mem, "C_BLANKKEY"), want: anError, is: ErrBlankSecret, errHas: "C_BLANKKEY: secret is blank"},
-		"FileOnly with KEY set":               {call: secret(mem, "C_FO", FileOnly()), want: anError},
-		"FileOnly with KEY_FILE unset":        {call: secret(mem, "C_UNSET", FileOnly()), want: anError},
-		"an open error":                       {call: secret(failing(&fakeOpener{openErr: func(string) error { return pathErr }}), "C_KEY"), want: anError, is: ErrSecretFileUnreadable, errHas: ": open: "},
-		"a stat error":                        {call: secret(failing(&fakeOpener{statErr: func(string) error { return pathErr }}), "C_KEY"), want: anError, is: ErrSecretFileUnreadable, errHas: ": stat: "},
+		"a too large file, KEY set beside it": {call: secret(mem, K("C_KEY")), want: anError, is: ErrSecretFileTooLarge, event: "envx.secret.key_ignored", key: "C_KEY", omit: []string{strconv.Itoa(len(files["big"].Data))}},
+		"a rejected path":                     {call: secret(mem, K("C_REJ")), want: anError, is: ErrSecretFilePathRejected},
+		"a blank path":                        {call: secret(mem, K("C_BLANKPATH")), want: anError, is: ErrBlankSecretFilePath},
+		"a blank file":                        {call: secret(mem, K("C_BLANK")), want: anError, is: ErrBlankSecret, errHas: "secret file is blank"},
+		"a directory":                         {call: secret(osFiles, K("C_DIR")), want: anError, is: ErrSecretFileUnreadable, errHas: "not a regular file"},
+		"a missing file":                      {call: secret(osFiles, K("C_GONE")), want: anError, is: ErrSecretFileUnreadable, reason: fs.ErrNotExist, errHas: ": open: "},
+		"a blank KEY":                         {call: secret(mem, K("C_BLANKKEY")), want: anError, is: ErrBlankSecret, errHas: "C_BLANKKEY: secret is blank"},
+		"FileOnly with KEY set":               {call: secret(mem, K("C_FO"), FileOnly()), want: anError},
+		"FileOnly with KEY_FILE unset":        {call: secret(mem, K("C_UNSET"), FileOnly()), want: anError},
+		"an open error":                       {call: secret(failing(&fakeOpener{openErr: func(string) error { return pathErr }}), K("C_KEY")), want: anError, is: ErrSecretFileUnreadable, errHas: ": open: "},
+		"a stat error":                        {call: secret(failing(&fakeOpener{statErr: func(string) error { return pathErr }}), K("C_KEY")), want: anError, is: ErrSecretFileUnreadable, errHas: ": stat: "},
 		"a read error": {call: secret(failing(&fakeOpener{read: func(string, []byte) (int, error) {
 			return 0, fmt.Errorf("%s: %w", canary, pathErr)
-		}}), "C_SMALL"), want: anError, is: ErrSecretFileUnreadable, errHas: ": read: "},
-		"a close error":    {call: secret(failing(&fakeOpener{closeErr: pathErr}), "C_SMALL"), want: anError, is: ErrSecretFileUnreadable, errHas: ": close: "},
+		}}), K("C_SMALL")), want: anError, is: ErrSecretFileUnreadable, errHas: ": read: "},
+		"a close error":    {call: secret(failing(&fakeOpener{closeErr: pathErr}), K("C_SMALL")), want: anError, is: ErrSecretFileUnreadable, errHas: ": close: "},
 		"OptionalSecret":   {call: func() error { _, _, err := mem.OptionalSecret(K("C_REJ")); return err }, want: anError},
 		"SecretWithSource": {call: func() error { _, _, err := mem.SecretWithSource(K("C_BLANKKEY")); return err }, want: anError},
 		"SecretFilePath":   {call: func() error { _, _, err := mem.SecretFilePath(K("C_REJ")); return err }, want: anError},
