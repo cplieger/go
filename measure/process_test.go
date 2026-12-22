@@ -239,65 +239,52 @@ func TestProcOKMask(t *testing.T) {
 	healthy := processMetricsData{cpuSeconds: 1.5, rss: 4096, openFDs: 12, maxFDs: 1024, vsize: 8192, maxVsize: float64(math.MaxUint64), netRx: 10, netTx: 20}
 	failed := processMetricsData{cpuSeconds: -1, rss: 0, openFDs: -1, maxFDs: -1, vsize: -1, maxVsize: -1, netRx: -1, netTx: -1}
 	tests := []struct {
-		name     string
-		expected uint32
-		edit     func(*processMetricsData)
-		want     uint32
+		name string
+		edit func(*processMetricsData)
+		want uint32
 	}{
-		{"linux all healthy", procOKAll, func(*processMetricsData) {}, procOKAll},
-		{"linux cpu read failed", procOKAll, func(d *processMetricsData) { d.cpuSeconds = -1 }, procOKAll &^ procOKCPU},
+		{"linux all healthy", func(*processMetricsData) {}, procOKAll},
+		{"linux cpu read failed", func(d *processMetricsData) { d.cpuSeconds = -1 }, procOKAll &^ procOKCPU},
 		// cpuSeconds == 0, openFDs == 0, vsize == 0 and zero traffic are
 		// HEALTHY readings: the failure guards are strict (< 0), so a <= 0
 		// mutation would wrongly degrade them.
-		{"linux cpu zero healthy", procOKAll, func(d *processMetricsData) { d.cpuSeconds = 0 }, procOKAll},
-		{"linux rss zero", procOKAll, func(d *processMetricsData) { d.rss = 0 }, procOKAll &^ procOKRSS},
-		{"linux rss negative", procOKAll, func(d *processMetricsData) { d.rss = -1 }, procOKAll &^ procOKRSS},
-		{"linux fds read failed", procOKAll, func(d *processMetricsData) { d.openFDs = -1 }, procOKAll &^ procOKOpenFDs},
-		{"linux fds zero healthy", procOKAll, func(d *processMetricsData) { d.openFDs = 0 }, procOKAll},
+		{"linux cpu zero healthy", func(d *processMetricsData) { d.cpuSeconds = 0 }, procOKAll},
+		{"linux rss zero", func(d *processMetricsData) { d.rss = 0 }, procOKAll &^ procOKRSS},
+		{"linux rss negative", func(d *processMetricsData) { d.rss = -1 }, procOKAll &^ procOKRSS},
+		{"linux fds read failed", func(d *processMetricsData) { d.openFDs = -1 }, procOKAll &^ procOKOpenFDs},
+		{"linux fds zero healthy", func(d *processMetricsData) { d.openFDs = 0 }, procOKAll},
 		// A limit of zero is a reading; only -1 is a failed limits read.
-		{"linux max fds zero healthy", procOKAll, func(d *processMetricsData) { d.maxFDs = 0 }, procOKAll},
-		{"linux max fds read failed", procOKAll, func(d *processMetricsData) { d.maxFDs = -1 }, procOKAll &^ procOKMaxFDs},
-		{"linux vsize read failed", procOKAll, func(d *processMetricsData) { d.vsize = -1 }, procOKAll &^ procOKVirtual},
-		{"linux vsize zero healthy", procOKAll, func(d *processMetricsData) { d.vsize = 0 }, procOKAll},
-		{"linux max vsize finite healthy", procOKAll, func(d *processMetricsData) { d.maxVsize = 1 << 30 }, procOKAll},
-		{"linux max vsize read failed", procOKAll, func(d *processMetricsData) { d.maxVsize = -1 }, procOKAll &^ procOKMaxVirtual},
-		{"linux network read failed", procOKAll, func(d *processMetricsData) { d.netRx, d.netTx = -1, -1 }, procOKAll &^ procOKNetwork},
-		{"linux network one side failed", procOKAll, func(d *processMetricsData) { d.netTx = -1 }, procOKAll &^ procOKNetwork},
-		{"linux network zero healthy", procOKAll, func(d *processMetricsData) { d.netRx, d.netTx = 0, 0 }, procOKAll},
-		{"linux all failed", procOKAll, func(d *processMetricsData) { *d = failed }, 0},
-		// macOS: only its own four families can degrade.
-		{"darwin unread families stay quiet", procOKDarwin, func(d *processMetricsData) {
-			d.rss, d.vsize, d.netRx, d.netTx = 0, -1, -1, -1
-		}, procOKAll},
-		{"darwin cpu read failed", procOKDarwin, func(d *processMetricsData) { d.cpuSeconds = -1 }, procOKAll &^ procOKCPU},
-		{"darwin all failed", procOKDarwin, func(d *processMetricsData) { *d = failed }, procOKAll &^ procOKDarwin},
-		{"no expected family, all failed stays quiet", 0, func(d *processMetricsData) { *d = failed }, procOKAll},
-		{"no expected family, healthy", 0, func(*processMetricsData) {}, procOKAll},
+		{"linux max fds zero healthy", func(d *processMetricsData) { d.maxFDs = 0 }, procOKAll},
+		{"linux max fds read failed", func(d *processMetricsData) { d.maxFDs = -1 }, procOKAll &^ procOKMaxFDs},
+		{"linux vsize read failed", func(d *processMetricsData) { d.vsize = -1 }, procOKAll &^ procOKVirtual},
+		{"linux vsize zero healthy", func(d *processMetricsData) { d.vsize = 0 }, procOKAll},
+		{"linux max vsize finite healthy", func(d *processMetricsData) { d.maxVsize = 1 << 30 }, procOKAll},
+		{"linux max vsize read failed", func(d *processMetricsData) { d.maxVsize = -1 }, procOKAll &^ procOKMaxVirtual},
+		{"linux network read failed", func(d *processMetricsData) { d.netRx, d.netTx = -1, -1 }, procOKAll &^ procOKNetwork},
+		{"linux network one side failed", func(d *processMetricsData) { d.netTx = -1 }, procOKAll &^ procOKNetwork},
+		{"linux network zero healthy", func(d *processMetricsData) { d.netRx, d.netTx = 0, 0 }, procOKAll},
+		{"linux all failed", func(d *processMetricsData) { *d = failed }, 0},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			d := healthy
 			tc.edit(&d)
-			if got := procOKMask(tc.expected, &d); got != tc.want {
-				t.Errorf("procOKMask(%#09b, %+v) = %#09b, want %#09b", tc.expected, d, got, tc.want)
+			if got := procOKMask(&d); got != tc.want {
+				t.Errorf("procOKMask(%+v) = %#09b, want %#09b", d, got, tc.want)
 			}
 		})
 	}
 }
 
-// TestProcOKAttrs pins the Warn line's attributes: only the expected families,
-// in a fixed order, each reporting its own bit.
+// TestProcOKAttrs pins the Warn line's attributes: every family, in a fixed
+// order, each reporting its own bit.
 func TestProcOKAttrs(t *testing.T) {
 	all := []any{
 		"cpu_ok", true, "rss_ok", true, "fds_ok", true, "max_fds_ok", true,
 		"vsize_ok", true, "max_vsize_ok", true, "network_ok", true,
 	}
-	if got := procOKAttrs(procOKAll, procOKAll); !slices.Equal(got, all) {
-		t.Errorf("procOKAttrs(all, all) = %v, want %v", got, all)
-	}
-	darwinCPUFailed := []any{"cpu_ok", false, "fds_ok", true, "max_fds_ok", true, "max_vsize_ok", true}
-	if got := procOKAttrs(procOKDarwin, procOKAll&^procOKCPU); !slices.Equal(got, darwinCPUFailed) {
-		t.Errorf("procOKAttrs(darwin, cpu failed) = %v, want %v", got, darwinCPUFailed)
+	if got := procOKAttrs(procOKAll); !slices.Equal(got, all) {
+		t.Errorf("procOKAttrs(all) = %v, want %v", got, all)
 	}
 	// Each key reports its own family's bit: failing one family turns
 	// exactly that key's value false.
@@ -305,15 +292,12 @@ func TestProcOKAttrs(t *testing.T) {
 		"cpu_ok": procOKCPU, "rss_ok": procOKRSS, "fds_ok": procOKOpenFDs, "max_fds_ok": procOKMaxFDs,
 		"vsize_ok": procOKVirtual, "max_vsize_ok": procOKMaxVirtual, "network_ok": procOKNetwork,
 	} {
-		got := procOKAttrs(procOKAll, procOKAll&^bit)
+		got := procOKAttrs(procOKAll &^ bit)
 		for i := 0; i+1 < len(got); i += 2 {
 			if want := got[i] != key; got[i+1] != want {
 				t.Errorf("with %s failed, %v = %v, want %v", key, got[i], got[i+1], want)
 			}
 		}
-	}
-	if got := procOKAttrs(0, 0); len(got) != 0 {
-		t.Errorf("procOKAttrs(none) = %v, want no attributes", got)
 	}
 }
 
@@ -947,7 +931,7 @@ func TestProcExpected_linux(t *testing.T) {
 	} {
 		d := healthy
 		fail(&d)
-		if procOKMask(procExpected, &d) == procOKAll {
+		if procOKMask(&d) == procOKAll {
 			t.Errorf("a failed %s read leaves the Linux mask all-ok", name)
 		}
 	}

@@ -159,9 +159,6 @@ func TestGolden_V1ExpositionIsByteIdentical(t *testing.T) {
 		}
 	})
 	t.Run("wholePage", func(t *testing.T) {
-		if procExpected != procOKAll {
-			t.Skip("v1's page holds every process family, which this platform does not serve")
-		}
 		if got != want {
 			t.Errorf("the page differs from measure v1's page %s.\n--- want ---\n%s\n--- got ---\n%s", v1Golden, want, got)
 		}

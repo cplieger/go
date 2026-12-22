@@ -32,11 +32,6 @@ const (
 	// procOKAll is the all-ok mask: every read succeeded.
 	procOKAll = procOKCPU | procOKRSS | procOKOpenFDs | procOKMaxFDs |
 		procOKVirtual | procOKMaxVirtual | procOKNetwork
-
-	// procOKDarwin is the set macOS gives a program without cgo, as in
-	// client_golang: resident and virtual memory need task_info, and no
-	// per-process traffic counter exists.
-	procOKDarwin = procOKCPU | procOKOpenFDs | procOKMaxFDs | procOKMaxVirtual
 )
 
 // procDegraded is the process's ok-mask state. It starts all-ok so the first
@@ -78,11 +73,9 @@ func (d *processMetricsData) hasMaxVirtual() bool { return d.maxVsize >= 0 }
 func (d *processMetricsData) hasNetwork() bool    { return d.netRx >= 0 && d.netTx >= 0 }
 
 // procOKMask computes the ok-mask for process metric collection from the
-// series-presence predicates. A bit outside expected, the set the platform
-// gives (procExpected), is always set, so a family the platform lacks is never
-// reported as degraded.
-func procOKMask(expected uint32, d *processMetricsData) uint32 {
-	mask := procOKAll &^ expected
+// series-presence predicates.
+func procOKMask(d *processMetricsData) uint32 {
+	var mask uint32
 	for _, c := range [...]struct {
 		bit uint32
 		ok  bool
@@ -136,7 +129,7 @@ func collectProcessMetrics(d *processMetricsData) {
 	d.uptime = now - start
 	unreadProcess(d)
 	readPlatformProcess(d)
-	mask := procOKMask(procExpected, d)
+	mask := procOKMask(d)
 	if changed, began := procDegraded.transition(mask, time.Now()); changed {
 		logProcTransition(mask, began)
 	}
@@ -150,7 +143,7 @@ func logProcTransition(mask uint32, began time.Time) {
 		slog.Info(eventProcessRecovered, "duration", since(began))
 		return
 	}
-	slog.Warn(eventProcessDegraded, procOKAttrs(procExpected, mask)...)
+	slog.Warn(eventProcessDegraded, procOKAttrs(mask)...)
 }
 
 // procOKKeys names each ok-mask bit in the degradation Warn line.
@@ -167,14 +160,11 @@ var procOKKeys = [...]struct {
 	{"network_ok", procOKNetwork},
 }
 
-// procOKAttrs returns the Warn line's key-value pairs for the families in
-// expected only, so a family the platform never serves is not reported healthy.
-func procOKAttrs(expected, mask uint32) []any {
+// procOKAttrs returns the Warn line's key-value pairs, one per family.
+func procOKAttrs(mask uint32) []any {
 	attrs := make([]any, 0, 2*len(procOKKeys))
 	for _, k := range procOKKeys {
-		if k.bit&expected != 0 {
-			attrs = append(attrs, k.key, mask&k.bit != 0)
-		}
+		attrs = append(attrs, k.key, mask&k.bit != 0)
 	}
 	return attrs
 }
@@ -242,9 +232,6 @@ func readOpenFDs(dir string, handles int) int {
 func openFDCount(names []string, handles int) int {
 	return max(len(names)-handles, 0)
 }
-
-// procExpected is the set of process families Linux gives: all of them.
-const procExpected = procOKAll
 
 // fdDir lists the open descriptors; reading it holds one, the directory's own.
 const (
