@@ -2,7 +2,7 @@
 
 This page lists, newest first, each change of measure that asks you to make an edit, and the edit. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff measure/<old tag>..measure/<new tag> -- measure/docs/migrating.md` in a clone of cplieger/go; a change not listed asks nothing of you.
 
-## Upgrading to v3.0.0-dev.4
+## Every log line is named by its event
 
 Every line measure logs has a new message, the event name listed in [Log events](how-it-works.md#log-events). Make these edits:
 
@@ -26,7 +26,7 @@ Every line measure logs has a new message, the event name listed in [Log events]
 2. Update a query that reads a changed field. `measure.collector.read_failed` and `measure.collector.read_recovered` carry no `problem` or `family_index`, and `measure.collector.read_failed` carries the error's class as `error_type` in place of `cause`. The three recovery and cleared events add `duration`. Each `error_type` is `not_exist`, `permission`, `deadline`, `canceled` or `other`, so a collector failure that `cause` called `other` can now read any of the first three. The two Debug events carry `error_type` in place of `error`, and `measure.process.read_failed` carries the file as `path` and the step as `op`.
 3. Update a query or alert that counts `measure.collector.read_failed` lines as failures. A failure that stands logs the event again each time its error's class changes, such as from `deadline` to `other`.
 
-## Upgrading to v3.0.0-dev.1
+## The v3 module: a collect function returns its error
 
 These changes ship first in `measure/v3.0.0-dev.1`. A collect function now returns an error, and a failed read is said only by returning it. So a collector can no longer forget to keep its last good series. The registry also lists its declarations.
 
@@ -37,7 +37,7 @@ These changes ship first in `measure/v3.0.0-dev.1`. A collect function now retur
 5. The failed-read warning's `cause` attribute is `deadline`, `canceled` or `other`. The `none` class is gone, since a nil error is a successful run.
 6. New: `Registry.Declarations()` returns every registered declaration in registration order, each with its registered name and label names, whether or not it has a series yet. It needs no change on your side.
 
-## Upgrading to v2.2.0-dev.1
+## Refusals and warnings carry no declaration text
 
 These changes ship first in `measure/v2.2.0-dev.1`, the next dev tag above the highest stable tag, `measure/v2.1.0`.
 
