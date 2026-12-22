@@ -67,12 +67,13 @@ func TestSecret_invisible_value_is_refused_on_both_channels(t *testing.T) {
 // TestSecret_visible_value_is_returned_verbatim pins that a value with one
 // visible character keeps every byte on KEY, padding and invisible characters
 // included, and on the file channel loses only one trailing line ending. The
-// format characters Unicode shows count as visible: an Arabic number sign, an
-// interlinear annotation anchor, a Kaithi number sign and an Egyptian joiner.
+// format characters Unicode shows count as visible: an Arabic number sign, the
+// first and last interlinear annotation characters, a Kaithi number sign and
+// the first and last Egyptian hieroglyph format characters.
 func TestSecret_visible_value_is_returned_verbatim(t *testing.T) {
 	key := K("ENVX_PAD")
 	values := []string{" tok ", "\ttok\t", "\ufefftok", "tok\u200b", "\u00a0x\u00a0", "x\ufe0f", "  .  ", "\u3164x",
-		"\u0600", "\ufff9", "\U000110BD", "\U00013430"}
+		"\u0600", "\ufff9", "\ufffb", "\U000110BD", "\U00013430", "\U0001343F"}
 	for _, value := range values {
 		t.Run("KEY: "+strconv.Quote(value), func(t *testing.T) {
 			v, err := Source{Lookup: mapLookup(map[string]string{"ENVX_PAD": value})}.Secret(key)

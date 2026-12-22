@@ -11,17 +11,19 @@ import (
 )
 
 // ErrBlankSecret is returned by the secret calls when KEY, or the file
-// KEY_FILE names, holds no visible character: only characters Unicode marks
-// White_Space or Default_Ignorable_Code_Point, such as a byte-order mark, a
-// zero-width space, a variation selector or a Hangul filler, a KEY set to the
-// empty string beside an unset KEY_FILE included. Such a value is a broken
-// mount, an unset interpolation or a paste nobody can type, not a secret. It
-// is not a *MissingError, so a caller's default never hides a variable the
-// operator did set.
+// KEY_FILE names, is blank: empty, or made only of characters Unicode marks
+// White_Space or Default_Ignorable_Code_Point, such as a space, a byte-order
+// mark, a zero-width space, a variation selector or a Hangul filler. Any
+// other character, a NUL included, makes the value non-blank. A KEY set to
+// the empty string beside an unset KEY_FILE is blank too. Such a value is a
+// broken mount, an unset interpolation or a paste nobody can type, not a
+// secret. It is not a *MissingError, so a caller's default never hides a
+// variable the operator did set.
 var ErrBlankSecret = errors.New("envx: secret is blank")
 
-// invisible reports whether s holds no visible character. Visible content is
-// returned as set, padding included, so a caller can still judge it.
+// invisible reports whether s is blank: every character is blank, the empty
+// string included. Other content is returned as set, padding included, so a
+// caller can still judge it.
 func invisible(s string) bool {
 	for _, c := range s {
 		if !blank(c) {

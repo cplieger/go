@@ -78,45 +78,41 @@ func FuzzKeyValidation(f *testing.F) {
 	})
 }
 
-// FuzzBool checks Bool against boolWords, the documented spellings: a
-// trimmed value that is one of them decides, in any letter case, and any
-// other value gives the fallback.
+// FuzzBool checks Bool, read through an injected Lookup so any byte reaches
+// it, against boolWords, the documented spellings: a trimmed value that is
+// one of them decides, in any letter case, and any other value gives the
+// fallback.
 func FuzzBool(f *testing.F) {
 	silenceWarns(f)
-	for _, s := range []string{"", "true", "FALSE", " on ", "2", "ture", "\U0001f680", "TRUE\n", "yEs", "\uff34\uff32\uff35\uff25"} {
+	for _, s := range []string{"", "true", "FALSE", " on ", "2", "ture", "\U0001f680", "TRUE\n", "yEs", "\uff34\uff32\uff35\uff25", "on\x00"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, v string) {
-		if strings.ContainsRune(v, 0) {
-			t.Skip() // setenv rejects NUL
-		}
-		t.Setenv("ENVX_FUZZ_BOOL", v)
+		src := Source{Lookup: mapLookup(map[string]string{"ENVX_FUZZ_BOOL": v})}
 		want, ok := boolWords[strings.TrimSpace(v)]
 		for _, fallback := range []bool{true, false} {
 			if !ok {
 				want = fallback
 			}
-			if got := Bool(K("ENVX_FUZZ_BOOL"), fallback); got != want {
+			if got := src.Bool(K("ENVX_FUZZ_BOOL"), fallback); got != want {
 				t.Errorf("Bool(%q, %v) = %v, want %v", v, fallback, got, want)
 			}
 		}
 	})
 }
 
-// FuzzBoolStrict checks BoolStrict against boolWords: blank is
-// (false, false, nil), a documented spelling (b, true, nil), and anything
-// else (false, false, err) with the fixed message.
+// FuzzBoolStrict checks BoolStrict, read through an injected Lookup, against
+// boolWords: blank is (false, false, nil), a documented spelling
+// (b, true, nil), and anything else (false, false, err) with the fixed
+// message.
 func FuzzBoolStrict(f *testing.F) {
 	silenceWarns(f)
-	for _, s := range []string{"", "true", "FALSE", " on ", "off", "2", "ture", "t", "\U0001f680", "TRUE\n", "nO", " \t "} {
+	for _, s := range []string{"", "true", "FALSE", " on ", "off", "2", "ture", "t", "\U0001f680", "TRUE\n", "nO", " \t ", "\x00true"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, v string) {
-		if strings.ContainsRune(v, 0) {
-			t.Skip() // setenv rejects NUL
-		}
-		t.Setenv("ENVX_FUZZ_BOOLSTRICT", v)
-		b, ok, err := BoolStrict(K("ENVX_FUZZ_BOOLSTRICT"))
+		src := Source{Lookup: mapLookup(map[string]string{"ENVX_FUZZ_BOOLSTRICT": v})}
+		b, ok, err := src.BoolStrict(K("ENVX_FUZZ_BOOLSTRICT"))
 		raw := strings.TrimSpace(v)
 		want, known := boolWords[raw]
 		switch {
@@ -218,11 +214,12 @@ func FuzzDuration(f *testing.F) {
 }
 
 // FuzzSecretPath drives KEY_FILE through an injected Source, so no fuzzed
-// path reaches the filesystem, and checks three invariants for any value: a
+// path reaches the filesystem, and checks four invariants for any value: a
 // blank KEY_FILE refuses with ErrBlankSecretFilePath and opens nothing; a
-// rejected path is never opened; and no error carries KEY_FILE's value or an
-// error of the opener's. The last prefixes the fuzzed value with a marker no
-// envx message contains, as a name the path rule accepts on every platform.
+// rejected path is never opened; the value behind "../" is rejected and
+// never opened; and no error carries KEY_FILE's value or an error of the
+// opener's. The last prefixes the fuzzed value with a marker no envx message
+// contains, as a name the path rule accepts on every platform.
 func FuzzSecretPath(f *testing.F) {
 	silenceWarns(f)
 	for _, s := range []string{"", "token", "dir", "/run/secrets/token", "../etc/passwd", "a/../../b", "//x", "x/", " ", "   ", "\t\n", "\u00a0"} {
@@ -257,6 +254,11 @@ func FuzzSecretPath(f *testing.F) {
 		if errors.Is(err, ErrSecretFilePathRejected) && len(opened) != 0 {
 			t.Errorf("rejected KEY_FILE %q was opened as %q", p, opened)
 		}
+		// "../" + p holds a ".." component whatever p is, so the rule must
+		// refuse it before any open.
+		if _, opened, err := resolve("../" + p); !errors.Is(err, ErrSecretFilePathRejected) || len(opened) != 0 {
+			t.Errorf("KEY_FILE %q: err = %v, opened %q; want ErrSecretFilePathRejected and nothing opened", "../"+p, err, opened)
+		}
 
 		if _, _, err = resolve(marker + p); err != nil {
 			assertErrorOmits(t, err, "qzxv")
@@ -264,23 +266,21 @@ func FuzzSecretPath(f *testing.F) {
 	})
 }
 
-// FuzzIntStrict checks IntStrict, and Int with a fallback, against
-// strconv.Atoi on the trimmed input: blank is (0, false, nil), a number
-// Atoi parses (n, true, nil), and anything else (0, false, err) whose fixed
-// reason says out of range exactly when Atoi does.
+// FuzzIntStrict checks IntStrict, and Int with a fallback, read through an
+// injected Lookup, against strconv.Atoi on the trimmed input: blank is
+// (0, false, nil), a number Atoi parses (n, true, nil), and anything else
+// (0, false, err) whose fixed reason says out of range exactly when Atoi
+// does.
 func FuzzIntStrict(f *testing.F) {
 	silenceWarns(f)
 	// The last seed parses to the first fallback, so the seeds run the swap to a second one.
-	for _, s := range []string{"", "0", "-1", "9999999999999999999999", "1.5", " 7 ", "seven", "\xff", "+5", "-987654321"} {
+	for _, s := range []string{"", "0", "-1", "9999999999999999999999", "1.5", " 7 ", "seven", "\xff", "+5", "7\x00", "-987654321"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, v string) {
-		if strings.ContainsRune(v, 0) {
-			t.Skip() // setenv rejects NUL
-		}
 		key := K("ENVX_FUZZ_INTSTRICT")
-		t.Setenv(key.String(), v)
-		n, ok, err := IntStrict(key)
+		src := Source{Lookup: mapLookup(map[string]string{key.String(): v})}
+		n, ok, err := src.IntStrict(key)
 		raw := strings.TrimSpace(v)
 		want, perr := strconv.Atoi(raw)
 		switch {
@@ -309,7 +309,7 @@ func FuzzIntStrict(f *testing.F) {
 		if raw == "" || perr != nil {
 			wantTolerant = fallback
 		}
-		if got := Int(key, fallback); got != wantTolerant {
+		if got := src.Int(key, fallback); got != wantTolerant {
 			t.Errorf("Int(%q, %d) = %d, want %d", v, fallback, got, wantTolerant)
 		}
 	})
