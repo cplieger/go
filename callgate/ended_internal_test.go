@@ -450,7 +450,7 @@ func TestLearn_aLessonThatAppliesNothingAnswersTheEndedContext(t *testing.T) {
 			if tc.release {
 				b.Release()
 			}
-			lctx := context.Context(ctx)
+			lctx := ctx
 			if tc.canceled {
 				lctx = &endsAfterTheLock{Context: ctx, cancel: cancel, mu: &g.mu}
 			}
