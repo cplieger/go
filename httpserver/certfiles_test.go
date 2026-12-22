@@ -132,11 +132,9 @@ func TestKeyFileRefusesAnotherOwner(t *testing.T) {
 	})
 }
 
-// TestKeyFileWritesLogToTheKeyDirLogger checks that a key-file write sends
-// filesafe's lines to the store's logger and none to slog.Default. Off Linux
-// filesafe proves no reach, so the write warns there once; on Linux the
-// write logs nothing, so only the darwin leg can catch a lost logger.
-func TestKeyFileWritesLogToTheKeyDirLogger(t *testing.T) {
+// TestOwnerOnlyKeyFileWriteIsSilent checks that an owner-only key-file write
+// logs no filesafe line, on the store's logger or on slog.Default.
+func TestOwnerOnlyKeyFileWriteIsSilent(t *testing.T) {
 	def := &captureMessages{}
 	swapDefaultLogger(t, slog.New(def))
 	d, _, logs := testKeyDir(t)

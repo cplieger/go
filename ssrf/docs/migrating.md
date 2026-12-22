@@ -4,7 +4,7 @@ This page lists, newest first, each change of ssrf that asks you to edit your co
 
 ## ssrf builds for Linux only
 
-ssrf supports Linux only: CI no longer builds or tests it on Windows or macOS. Build and deploy it for Linux; a program that must build for another system keeps its current pin. Nothing changes on Linux.
+ssrf supports Linux only: CI now builds and tests it on Linux only. Build and deploy it for Linux; a program that must build for another system keeps its current pin. Nothing changes on Linux.
 
 ## SafeRoundTripper checks every request scheme
 

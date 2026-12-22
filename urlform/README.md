@@ -121,6 +121,7 @@ urlform parses with `net/url` and then applies the browser readings described ab
 ## Documentation
 
 - [How urlform reads a URL](docs/contract.md) gives each class, fact and helper in full, for code that relies on an edge case.
+- [Upgrading](docs/migrating.md) lists what each change asks you to edit.
 
 ## Contributing
 

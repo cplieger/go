@@ -154,6 +154,15 @@ func TestListenErrorKeepsItsCauseReachable(t *testing.T) {
 			t.Errorf("DNSError.Name = %q, want the address the cause carried", dns.Name)
 		}
 	})
+	t.Run("an unrecognized errno", func(t *testing.T) {
+		err := listenError(t.Context(), credSetting, bindErr(syscall.Errno(credPort)))
+		if errno, ok := errors.AsType[syscall.Errno](err); !ok || errno != syscall.Errno(credPort) {
+			t.Errorf("errors.AsType[syscall.Errno](%q) = (%d, %t), want (%d, true)", err, errno, ok, credPort)
+		}
+		if errors.Is(err, syscall.EADDRINUSE) {
+			t.Errorf("errors.Is(%q, EADDRINUSE) = true, want false", err)
+		}
+	})
 	t.Run("the address error with its addr", func(t *testing.T) {
 		err := listenError(t.Context(), credSetting, &net.AddrError{Err: "missing port in address", Addr: credAddr})
 		addrErr, ok := errors.AsType[*net.AddrError](err)

@@ -4,7 +4,7 @@ This page lists, newest first, the steps each change to textsafe asks of you. To
 
 ## textsafe builds for Linux only
 
-textsafe supports Linux only: CI no longer builds or tests it on Windows or macOS. Build and deploy it for Linux; a program that must build for another system keeps its current pin. Nothing changes on Linux.
+textsafe supports Linux only: CI now builds and tests it on Linux only. Build and deploy it for Linux; a program that must build for another system keeps its current pin. Nothing changes on Linux.
 
 ## BearerCredential and IsToken68 added
 

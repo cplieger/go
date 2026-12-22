@@ -107,6 +107,10 @@ The package examples on pkg.go.dev show the common cases, and `go test` keeps th
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/masked).
 
+## Documentation
+
+- [Upgrading](docs/migrating.md) lists what each change asks you to edit.
+
 ## Contributing
 
 Issues and pull requests are welcome. The [shared contributing rules](https://github.com/cplieger/.github/blob/main/CONTRIBUTING.md) apply.

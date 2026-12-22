@@ -4,7 +4,7 @@ This page lists, newest first, each change of filesafe that asks you to edit you
 
 ## filesafe builds for Linux only
 
-filesafe supports Linux only: its code and tests for other systems are gone, and CI no longer runs it on Windows or macOS. Build and deploy it for Linux; a program that must build for another system keeps its current pin. A Linux build needs no change.
+filesafe supports Linux only: its code and tests for other systems are gone, and CI builds and tests it on Linux only. Build and deploy it for Linux; a program that must build for another system keeps its current pin. A Linux build needs no change.
 
 ## OpenRegularInRootNoFollow and the directory syncs open the parent once
 

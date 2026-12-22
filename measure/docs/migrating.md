@@ -4,7 +4,7 @@ This page lists, newest first, each change of measure that asks you to make an e
 
 ## measure builds for Linux only
 
-measure supports Linux only: its code and tests for other systems are gone, and CI no longer runs it on Windows or macOS. Build and deploy it for Linux; a program that must build for another system keeps its current pin. A Linux build needs no change.
+measure supports Linux only: its code and tests for other systems are gone, and CI builds and tests it on Linux only. Build and deploy it for Linux; a program that must build for another system keeps its current pin. A Linux build needs no change.
 
 ## Upgrading to v3.0.0-dev.4
 

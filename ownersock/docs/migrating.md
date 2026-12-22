@@ -4,7 +4,7 @@ This page lists, newest first, each change of ownersock that asks you to make an
 
 ## ownersock builds for Linux only
 
-ownersock supports Linux only: its code and tests for other systems are gone, and CI no longer runs it on Windows or macOS. Build and deploy it for Linux; a program that must build for another system keeps its current pin. A Linux build needs no change.
+ownersock supports Linux only: its code and tests for other systems are gone, and CI builds and tests it on Linux only. Build and deploy it for Linux; a program that must build for another system keeps its current pin. A Linux build needs no change.
 
 ## Listen refuses a socket directory others can modify, and fails off Linux
 

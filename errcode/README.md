@@ -104,6 +104,10 @@ For the same reason errcode holds no catalog type. Which codes your service answ
 
 errcode has no `String` method, because `Code` is a string type already. It has no JSON methods, because a defined string type marshals as its string. It has no constructor that validates, because a code is a constant in almost every call site and `Valid` is one call. It has no sentinel code to substitute for a bad one, because what to write instead is each service's own policy.
 
+## Documentation
+
+- [Upgrading](docs/migrating.md) lists what each change asks you to edit.
+
 ## Contributing
 
 Issues and pull requests are welcome. The [shared contributing rules](https://github.com/cplieger/.github/blob/main/CONTRIBUTING.md) apply.

@@ -4,7 +4,7 @@ This page lists, newest first, what each breaking change of httpserver changed a
 
 ## httpserver builds for Linux only
 
-httpserver supports Linux only: its code and tests for other systems are gone, and CI no longer runs it on Windows or macOS. Build and deploy it for Linux; a program that must build for another system keeps its current pin. A Linux build needs no change.
+httpserver supports Linux only: its code and tests for other systems are gone, and CI builds and tests it on Linux only. Build and deploy it for Linux; a program that must build for another system keeps its current pin. A Linux build needs no change.
 
 ## The trust bundle's directory is opened once, at the start
 

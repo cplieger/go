@@ -4,7 +4,7 @@ This page lists, newest first, each change of sealed that asks you to make an ed
 
 ## sealed builds for Linux only
 
-sealed supports Linux only: its code and tests for other systems are gone, and CI no longer runs it on Windows or macOS. Build and deploy it for Linux; a program that must build for another system keeps its current pin. A Linux build needs no change.
+sealed supports Linux only: its code and tests for other systems are gone, and CI builds and tests it on Linux only. Build and deploy it for Linux; a program that must build for another system keeps its current pin. A Linux build needs no change.
 
 ## Key files and directories report who else can reach them
 

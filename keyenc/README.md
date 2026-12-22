@@ -2,7 +2,7 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/keyenc.svg)](https://pkg.go.dev/github.com/cplieger/go/keyenc) [![npm](https://img.shields.io/npm/v/@cplieger/keyenc)](https://www.npmjs.com/package/@cplieger/keyenc) [![JSR](https://jsr.io/badges/@cplieger/keyenc)](https://jsr.io/@cplieger/keyenc)
 
-keyenc joins untrusted strings into one cache, dedupe or map key with no separator collisions, and builds the same key byte for byte in Go and TypeScript. It supports Linux only.
+keyenc joins untrusted strings into one cache, dedupe or map key with no separator collisions, and builds the same key byte for byte in Go and TypeScript. The Go module supports Linux only.
 
 It replaces keys like `kind + ":" + host`, where `"a:b"` and `"c"` give the same key as `"a"` and `"b:c"`. The Go module uses only the standard library. The npm and JSR package has no runtime dependencies and ships its TypeScript source as an ES module, which your own build compiles. Both are licensed under Apache-2.0.
 
@@ -104,6 +104,7 @@ The reasons for each are in [How keyenc encodes a key](docs/how-it-works.md#non-
 ## Documentation
 
 - [How keyenc encodes a key](docs/how-it-works.md) gives the full format and the reasons behind each limit, for anyone reimplementing it or reading a key by hand.
+- [Upgrading](docs/migrating.md) lists what each change asks you to edit.
 
 ## Contributing
 

@@ -136,6 +136,7 @@ These are deliberate non-goals. The library does one job, installing the standar
 ## Documentation
 
 - [Testing log output with capture](docs/capture.md) is for a developer writing assertions on log output.
+- [Upgrading](docs/migrating.md) lists what each change asks you to edit.
 
 ## Contributing
 

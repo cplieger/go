@@ -103,6 +103,10 @@ Three of the steps `Load` runs stay exported for a pipeline with a different pol
 
 Run the check on the raw bytes before expansion. Expansion changes string values only, so it cannot change how many documents there are, and the positions then match the file the operator wrote. The unknown-key check runs inside `Load` only, where its error is sanitized before you see it.
 
+## Documentation
+
+- [Upgrading](docs/migrating.md) lists what each change asks you to edit.
+
 ## Contributing
 
 Issues and pull requests are welcome. The [shared contributing rules](https://github.com/cplieger/.github/blob/main/CONTRIBUTING.md) apply.
