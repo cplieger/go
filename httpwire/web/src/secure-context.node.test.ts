@@ -60,9 +60,9 @@ function publishedSources(root: string): string[] {
         p.endsWith(".ts") &&
         !p.endsWith(".test.ts") &&
         !p.endsWith("-setup.ts") &&
-        !p.split(/[\\/]/).includes("test-helpers"),
+        !p.split("/").includes("test-helpers"),
     )
-    .map((p) => relative(root, p).split("\\").join("/"))
+    .map((p) => relative(root, p))
     .sort();
 }
 

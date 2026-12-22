@@ -135,7 +135,7 @@ func TestGoldenDocumentsParse(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		docs[filepath.ToSlash(rel)] = b
+		docs[rel] = b
 	}
 	for name, r := range map[string]*testRegistry{"bounds": boundsReg(), "full": fullReg(t), "patterns": patternsReg(t)} {
 		docs[name] = []byte(mustGen(t, r.openapiFile))

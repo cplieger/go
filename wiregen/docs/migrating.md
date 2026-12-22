@@ -2,6 +2,16 @@
 
 Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state. An additive release lists what it lets you do. To see the steps between two pins, run `git diff wiregen/v3.0.0-dev.<old>..wiregen/v3.0.0-dev.<new> -- wiregen/docs/migrating.md`.
 
+## wiregen runs on Linux only
+
+### Source
+
+1. Run your generator program on Linux. wiregen's path rules for Windows (a drive letter, a rooted path, `..` resolved before the path is opened) are gone; a program that must run on another system keeps its current pin.
+
+### Wire
+
+Nothing changes: on Linux the same inputs generate the same files.
+
 ## A request's union case sends its payload as the binder reads it, and request draws keep every value rule
 
 ### Source
