@@ -181,9 +181,8 @@ func sentQuery(r *http.Request, t reflect.Type) (vals map[string][]string, unpar
 }
 
 // decodeQuery parses ep's Query from r's query string, or answers one
-// malformed entry with no path when the string does not parse, else one
-// entry per refused key: a key missing when required, given twice,
-// unknown, or whose value does not parse.
+// malformed entry with no path when the string does not parse, else the
+// entries of the keys that break ep's Query.
 func decodeQuery(r *http.Request, ep *Endpoint) (value any, refused []errcode.Field) {
 	vals, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {

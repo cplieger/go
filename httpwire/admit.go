@@ -8,10 +8,8 @@ import (
 	"github.com/cplieger/go/errcode"
 )
 
-// admit hands next the request under the admitted principal's scope, or
-// writes the guard's refusal or a failure, logged. A Public row reads no
-// account, so its answers name no Account-Hint but the one a SetsCredential
-// handler sets.
+// A Public row reads no account, so admit's answers on it name no
+// Account-Hint but the one a SetsCredential handler sets.
 func (a *API) admit(ep *Endpoint, next http.Handler) http.Handler {
 	g := a.o.guard
 	if g == nil {

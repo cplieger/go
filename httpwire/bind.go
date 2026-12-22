@@ -29,9 +29,7 @@ type Call[P, Q, B, H any] struct {
 }
 
 // Handler is a JSON row's handler. Its error is answered through the row's
-// union: the first *Error it wraps when the union holds its code, else the
-// first OwnerCode it matches, else internal_error (docs/binder.md "Answers
-// and errors").
+// union, as docs/binder.md "Answers and errors" says.
 type Handler[P, Q, B, H, R any] func(context.Context, Call[P, Q, B, H]) (R, error)
 
 // None is a row's type where it declares none: a P, Q, B or H the row has
@@ -122,8 +120,8 @@ type Binding struct {
 	catalog    bool // New sets handler to the table's API catalog
 }
 
-// decoded is a request's parts, each nil for its zero value; sent is what
-// the request carried for them.
+// decoded is a request's parts, a nil part standing for its type's zero
+// value; sent is what the request carried for them.
 type decoded struct {
 	params, query, body, headers any
 	list                         *listCursor

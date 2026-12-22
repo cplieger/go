@@ -21,7 +21,8 @@ type keyedRun struct {
 	ep *Endpoint
 	r  *http.Request
 	d  *decoded
-	// keptAnswer may replace the handler's answer at settlement.
+	// keptAnswer is the capture KeepAnswer kept: owedFor matches it against
+	// the record settlement sends, for the refusal auditor.
 	keptAnswer atomic.Pointer[answerBuffer]
 	call       IdempotencyCall
 	cred       [32]byte // credentialSum of the admitted principal

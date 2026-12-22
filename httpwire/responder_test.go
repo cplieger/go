@@ -423,13 +423,10 @@ func TestAListenerRefusalInsideARowIsTheListenersOwn(t *testing.T) {
 	}
 }
 
-// A listener refusal that a row's handler writes to a writer of the
-// listener's own, for a request whose chain has no httpserver.Logging of
-// its own, names its code on the access line its context carries, the
-// dispatching request's, which keeps its own status. It answers with the
-// request id that context holds: the dispatching request's, unless the
-// dispatch set one with httpserver.WithRequestID; an X-Request-Id on the
-// nested request alone is not read.
+// A listener refusal a row's handler writes to a writer of the listener's
+// own, with no httpserver.Logging of its own, names its code on the
+// dispatching request's access line. Its id is its context's (outer-1, or
+// the dispatch's WithRequestID), never the nested X-Request-Id (inner-1).
 func TestAListenerRefusalInsideARowWithoutInnerLogging(t *testing.T) {
 	for name, tc := range map[string]struct {
 		ownID, want string // the id the dispatch sets in its context, if any; the id the answer carries

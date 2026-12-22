@@ -321,7 +321,7 @@ func (a *API) decoded(ep *Endpoint, b *Binding) http.Handler {
 	upload := len(ep.RequestTypes) > 0
 	limit := cmp.Or(ep.MaxBody, a.table.MaxBody)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		aw := rowWriter(w)
+		aw := rowWriter(w) // every row runs under ServeHTTP's writer
 		aw.route(a, r, ep)
 		defer a.recoverRow(aw)
 		if !ep.Keyed {

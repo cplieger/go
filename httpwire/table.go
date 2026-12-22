@@ -54,9 +54,9 @@ type Endpoint struct {
 	Adapter string
 
 	// Successes are the success statuses the row answers besides Status. A
-	// JSON row's are a 2xx other than 205 with a Response, or a 204 or 202
-	// with none; a Raw or Stream row's only a 204 with none; a Redirect row's
-	// other redirect statuses with none.
+	// JSON row's are a 2xx other than 204 and 205 with a Response, or a 204
+	// or 202 with none; a Raw or Stream row's only a 204 with none; a
+	// Redirect row's other redirect statuses with none.
 	Successes []Success
 	// Codes are the codes the handler answers itself. A row that is not
 	// Keyed may list a catalog code flagged PreLookup, such as auth_forbidden
@@ -69,8 +69,8 @@ type Endpoint struct {
 	Codes []errcode.Code
 	// Owners are the owner code sets a JSON handler's error, returned or
 	// given to KeepAnswer, is matched against, in order and before the
-	// table's, unless its first *Error is a refusal the binder issued or has
-	// a code of the row's union.
+	// table's, unless its first *Error is a refusal the binder issued for
+	// this request or has a code of the row's union.
 	Owners []*Owner
 	// Changes names the feed kinds this read serves; empty on a write.
 	Changes []string
@@ -141,9 +141,8 @@ type Success struct {
 
 // Event is one event a Stream row sends.
 type Event struct {
-	// Data is the JSON data type, held to an answer type's rules. httpwire
-	// writes no event, so the publisher keeps each event's data within the
-	// type's bounds and writes its sets sorted by wire text, repeats dropped.
+	// Data is the JSON data type, held to an answer type's rules;
+	// docs/concepts/streams.md gives the publisher's duty for each event.
 	Data reflect.Type
 	// Name is the SSE event name, in the code grammar.
 	Name string

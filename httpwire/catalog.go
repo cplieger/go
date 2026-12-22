@@ -23,7 +23,6 @@ import (
 	"github.com/cplieger/go/textsafe"
 )
 
-// httpwire's codes.
 const (
 	// CodeBadBody answers a body the wire stage cannot read as JSON of its
 	// row's shape, or an empty one.
