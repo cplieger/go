@@ -105,7 +105,7 @@ Every condition id is 1 to 128 bytes of lowercase ASCII letters, digits, `.`, `_
 It has the subject `path` and the level `warning`. It is not urgent and keeps no `seen`. It never blocks a start or an open, because whether the reach is acceptable is the operator's call. Its two text facts have closed `Values`, and neither is a reading, so a change in reach is a new state of the condition:
 
 - `path_kind` is the kind of data path: `folder` (an app's data folder), `directory` (a store's private directory), `lock` (its lock file), `data` (its data file) or `export` (an export folder).
-- `grant` is the widest grant beyond the owner. It is `group` or `other` for mode bits, `acl_user`, `acl_group` or `acl_everyone` for an access-control entry, or `unproven` when the reach cannot be established, for any path kind. Within the mode family, other is wider than group. Within the ACL family, acl_everyone is wider than acl_group, which is wider than acl_user. Any ReachUnproven makes the grant unproven, the widest. The two families never meet in one answer; a mix reads as unproven.
+- `grant` is the widest grant beyond the owner. It is `group` or `other` for mode bits, `acl_user`, `acl_group` or `acl_everyone` for an access-control entry, or `unproven` when the reach cannot be established, for any path kind. Within the mode family, other is wider than group. Within the ACL family, acl_everyone is wider than acl_group, which is wider than acl_user. `unproven` is wider than every other grant. The two families never meet in one answer, so a mix reads as unproven. A filesafe `Reach` maps to these values as filesafe's [key material and data](../../filesafe/docs/file-modes.md#key-material-and-data) section states.
 
 Neither fact holds a path or a principal's name. The `id` tells one path from another, and it is a fixed name you choose, never a filesystem path. Like every condition id it passes `ValidID` (see [Condition ids](#condition-ids)), so `/` is refused. Use `data_dir:folder` for an app's data folder, or `store:<name>:<path_kind>` for each path of a named store:
 
@@ -192,7 +192,7 @@ A desc belongs to the one collector that adopts it, so call this once per regist
 
 ## Publishing the code list
 
-Serve your `Codes` value as it is, as the JSON answer of the row `status.codes.get` at `GET <prefix>/status/codes`. Put it beside the status read `status.get`, with the same access and no caching. A client built before a code existed then still learns, at run time, its level, urgency and facts.
+Serve your `Codes` value as it is, as the JSON answer of the custom method `status.codes.all` at `GET <prefix>/status/codes/all`, beside the status read `status.get`, with the same access and no caching. It is not a `get` row, because httpwire refuses a `get` whose answer is a list such as `Codes`, as its [migrating guide](../../httpwire/docs/migrating.md#a-get-answers-one-resource) states. A client built before a code existed then still learns, at run time, its level, urgency and facts.
 
 Register your code type with `wiregen.StringEnum[status.ConditionCode]()`. Its `Values` method returns `Codes.Names()`, so the generated client's union and `ENUM_VALUES.ConditionCode` hold exactly the list's names, in its order. Register the library's two wire enums the same way, `wiregen.StringEnum[health.Level]()` and `wiregen.StringEnum[health.FactKind]()`. Their `Values` methods list their constants, so the client types `level` and a fact's `kind` as unions instead of plain strings.
 
