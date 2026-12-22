@@ -51,6 +51,16 @@ func (c canaryFS) ReadDir(name string) ([]fs.DirEntry, error) {
 	return c.MapFS.ReadDir(name)
 }
 
+// rootListFS fails the listing of its root as canaryFS fails a name.
+type rootListFS struct{ canaryFS }
+
+func (r rootListFS) ReadDir(name string) ([]fs.DirEntry, error) {
+	if name == "." {
+		return nil, &fs.PathError{Op: "readdir", Path: "/" + canary, Err: canaryErr{}}
+	}
+	return r.canaryFS.ReadDir(name)
+}
+
 type failingBody struct{}
 
 func (failingBody) Read([]byte) (int, error) { return 0, errors.New(canary) }
@@ -154,14 +164,19 @@ func TestLoadAndScanFailuresQuoteNoNameOrCause(t *testing.T) {
 	assertNoCanary(t, r)
 
 	for name, tt := range map[string]struct {
-		fsys canaryFS
+		fsys fs.FS
 		want string
 	}{
 		"a file read": {fsys, "file 1 cannot be read: permission denied"},
+		"a file read after a symlink": {
+			canaryFS{fstest.MapFS{"a-link": {Data: []byte("ok.json"), Mode: fs.ModeSymlink}, canary + ".json": {}, "ok.json": {Data: answerFile(t, nil, nil)}}},
+			"file 2 cannot be read: permission denied",
+		},
 		"a directory listing": {
 			canaryFS{fstest.MapFS{"a/ok.json": {Data: answerFile(t, nil, nil)}, path.Join("b-"+canary, "x.json"): {Data: answerFile(t, nil, nil)}}},
 			"directory 3 cannot be read: permission denied",
 		},
+		"the root's listing": {rootListFS{fsys}, "directory 1 cannot be read: permission denied"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := fixtures.Scan(tt.fsys, policy())

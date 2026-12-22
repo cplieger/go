@@ -88,9 +88,11 @@ func checkRoute(route string) error {
 	return nil
 }
 
-// ServeHTTP writes the request's answer: its status, exactly its headers
-// and its body; the server adds only the framing headers. A request whose
-// body cannot be read is answered 400 and kept as a miss.
+// ServeHTTP writes the request's answer: its status, its headers under their
+// recorded names and its body; Go's server adds the framing headers and can
+// add Connection: close. A request whose body is longer than MaxRequestBody
+// is answered 413, even when the read also failed, and any other whose body
+// cannot be read 400; both are kept as misses.
 func (p *Replay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(io.LimitReader(r.Body, MaxRequestBody+1))
 	req := Request{Header: r.Header.Clone(), Method: r.Method, URI: r.URL.RequestURI(), Body: body}
@@ -163,8 +165,8 @@ func (p *Replay) Server(t testing.TB) *httptest.Server {
 	return srv
 }
 
-// Requests returns every request served, answered or not, in the order
-// each finished sending its body.
+// Requests returns every request served, answered or not, in the order they
+// were recorded, each once its body was read.
 func (p *Replay) Requests() []Request {
 	p.mu.Lock()
 	defer p.mu.Unlock()

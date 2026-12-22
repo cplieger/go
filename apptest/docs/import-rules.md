@@ -50,7 +50,7 @@ importrules: internal/align reaches internal/store through internal/view (rules[
 importrules: rules[2] NeverReach: from pattern 1 matches no package the rule checks
 ```
 
-A finding names a rule by its index in the slice you pass, and a pattern by its number among the rule's importer or `from` patterns, counting from 1. A package is named by its path, relative to your module, only when it is a package of your module or of the standard library. Any other package, such as a dependency, is written `a package outside the module`: its path, like a pattern's text, did not come from the library, so a failure does not print it. `go list -deps` on the named package shows which one it is. The reason `Because` gives is printed as you wrote it.
+A finding names a rule by its index in the slice you pass, and a pattern by its number among the rule's importer or `from` patterns, counting from 1. A package whose import path is under your module's path is named by that path relative to your module's path, and a standard-library package by its path. Any other package, such as a dependency, is written `a package outside the module`: its path, like a pattern's text, did not come from the library, so a failure does not print it. `go list -deps` on the named package shows which one it is. The reason `Because` gives is printed as you wrote it.
 
 A `NeverReach` violation names one shortest import path, so the edge to cut is findable.
 

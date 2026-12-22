@@ -46,7 +46,7 @@ func do(t *testing.T, method, url string, body io.Reader, header http.Header) re
 	return reply{header: resp.Header, body: b, status: resp.StatusCode}
 }
 
-func TestReplayServesEachAnswerExactly(t *testing.T) {
+func TestReplayServesEachAnswerAsRecorded(t *testing.T) {
 	routes := map[string]fixtures.Answer{
 		"GET /System/Info": {
 			Header: http.Header{"Content-Type": {"application/json; charset=utf-8"}, "Server": {"Example/1.0"}},

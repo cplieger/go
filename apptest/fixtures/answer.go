@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"net/http"
 	"slices"
@@ -43,8 +42,9 @@ var members = []string{"source", "read", "request", "status", "headers", "body"}
 
 var errBody = errors.New("body is neither a string nor a base64 object")
 
-// Decode returns the answer a file holds. Its error names the field or byte
-// offset that failed, never a value.
+// Decode returns the answer a file holds. Its error names the member that
+// failed or the offset of the byte where the file failed, counting from 0,
+// never a value.
 func Decode(b []byte) (Answer, error) {
 	if err := strict(b); err != nil {
 		return Answer{}, err
@@ -121,11 +121,8 @@ func strict(b []byte) error {
 	if err := object(dec, b, true); err != nil {
 		return err
 	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		if err != nil {
-			return syntaxError(b, err)
-		}
-		return errors.New("more than one JSON value")
+	if off := next(b, dec.InputOffset(), ""); off < int64(len(b)) {
+		return fmt.Errorf("text after the object at byte %d", off)
 	}
 	return nil
 }
@@ -209,25 +206,30 @@ func invalidUTF8(b []byte) int {
 // from a parse of the whole file b, since the token reader can report one
 // before punctuation it read apart.
 func syntaxError(b []byte, err error) error {
-	switch {
-	case err == nil:
+	if err == nil {
 		return nil
-	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
-		return errors.New("not JSON: the file ends early")
 	}
 	var v any
-	if se, ok := errors.AsType[*json.SyntaxError](json.Unmarshal(b, &v)); ok {
-		return fmt.Errorf("not JSON at byte %d", se.Offset)
+	se, ok := errors.AsType[*json.SyntaxError](json.Unmarshal(b, &v))
+	if !ok {
+		return errors.New("not JSON")
 	}
-	return errors.New("not JSON")
+	// The offset counts the bytes read, the failing one included. A file
+	// that ends early fails one byte later once a space is added.
+	if more, ok := errors.AsType[*json.SyntaxError](json.Unmarshal(append(b[:len(b):len(b)], ' '), &v)); ok && more.Offset > se.Offset {
+		return errors.New("not JSON: the file ends early")
+	}
+	return fmt.Errorf("not JSON at byte %d", se.Offset-1)
 }
 
+// typeError names the answer member holding the wrong type; encoding/json's
+// offset points at a value's end or inside it, depending on its kind.
 func typeError(err error) error {
 	if te, ok := errors.AsType[*json.UnmarshalTypeError](err); ok {
 		if field, _, _ := strings.Cut(te.Field, "."); slices.Contains(members, field) {
-			return fmt.Errorf("%s has the wrong type at byte %d", field, te.Offset)
+			return fmt.Errorf("%s has the wrong type", field)
 		}
-		return fmt.Errorf("a member has the wrong type at byte %d", te.Offset)
+		return errors.New("a member has the wrong type")
 	}
 	return errors.New("not an answer")
 }
@@ -282,7 +284,7 @@ func isDate(s string) bool {
 }
 
 // servable holds the parts of an answer a replay writes: a status a final
-// answer can carry, headers it can write exactly, and no body where HTTP
+// answer can carry, headers it can write as recorded, and no body where HTTP
 // sends none (RFC 9110 15.3.5, 15.4.5).
 func servable(a *Answer) error {
 	if a.Status < 200 || a.Status > 599 {

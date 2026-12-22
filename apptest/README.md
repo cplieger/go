@@ -14,7 +14,7 @@ It is built for Go apps that ship Prometheus and Loki alert rules or guard packa
 - `alertrules.CheckPromQL` builds your registry as your app does and checks the series, labels and declared label values a rule reads, `job` and `instance` aside, condition codes included.
 - `alertrules.CheckLogQL` runs each LogQL pipeline over the log lines your handler renders, so a renamed message, field or level fails the test.
 - `alertrules.Loki` pushes timed lines to a Loki tenant of their own and returns what a rule's expression gives at a given time, so a state rule is tested on Loki's own evaluation.
-- `fixtures` keeps each recorded answer in one file with its headers, source and date, whatever its body bytes. It replays answers exactly and refuses a committed credential your policy describes.
+- `fixtures` keeps each recorded answer in one file with its headers, source and date, whatever its body bytes. It replays answers as recorded and refuses a committed credential your policy describes.
 - The import and alert rule checks report each finding as one test error naming the rule, every finding and not only the first. `Push` and `Query` stop the test at their first failure.
 
 ## Install

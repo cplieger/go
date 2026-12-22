@@ -50,11 +50,12 @@ type Finding struct{ File, Where, Rule string }
 func (f Finding) String() string { return f.File + ": " + f.Where + ": " + f.Rule }
 
 // Scan decodes every file under fsys's root as an answer and returns each
-// finding of p, sorted by file and by place in the file. Its error reports
-// an invalid policy, naming a marker, shape or field by its number, or a
-// tree it cannot walk or read, naming a directory or a file by its number
-// in walk order, the root being directory 1, all counting from 1; an I/O
-// error keeps only its class for errors.Is.
+// finding of p, by file in walk order and by place in the file. Its error
+// reports an invalid policy, naming a marker, shape or field by its number,
+// or a tree it cannot walk or read, naming a directory or a file by its
+// number in walk order, all counting from 1. Every entry that is not a
+// directory counts as a file. The root is directory 1, named "the root" when
+// it cannot be opened. An I/O error keeps only its class for errors.Is.
 func Scan(fsys fs.FS, p Policy) ([]Finding, error) { //nolint:gocritic // hugeParam: a test builds its Policy inline at the call
 	findings, _, err := scan(fsys, &p)
 	return findings, err

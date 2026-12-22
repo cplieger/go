@@ -29,10 +29,12 @@ import (
 // constraints. It reports each violation and each pattern that matches no
 // package with t.Errorf, and a refused rule or a module that cannot be
 // listed with t.Fatalf. A failure names a rule by its index in rules, a
-// pattern by its number, a build by its number (the default build is 1, the
-// options' builds follow in order) and a package by its import path only
-// when it is in the module or the standard library; it never quotes the go
-// command's output or a parser's or the file system's text.
+// pattern by its number and a build by its number (the default build is 1,
+// the options' builds follow in order). It names a package whose import
+// path is under the module's path by that path relative to the module's, a
+// standard-library package by its path, and any other package as "a package
+// outside the module". It never quotes the go command's output or a
+// parser's or the file system's text.
 func Check(t testing.TB, rules []Rule, opts ...Option) {
 	t.Helper()
 	root, err := moduleRoot(t.Context())
@@ -124,8 +126,9 @@ type checker struct {
 	// and in the builds or the source walk; nonStd is every listed
 	// non-standard package.
 	moduleListed, moduleAll, nonStd map[string]bool
-	// found holds each direct-import violation, rendered once the walk
-	// has named every package of the module.
+	// found holds each direct-import violation by its edge, so two that
+	// render alike stay two findings. They are rendered once every build
+	// has listed its standard-library packages.
 	found map[edge]bool
 	// reach holds, per NeverReach rule and importer-target pair, the
 	// shortest path found.
@@ -269,8 +272,13 @@ func (c *checker) list(ctx context.Context, dir string, b build, n int) ([]liste
 			return nil, fmt.Errorf("%s: its output is not JSON", label)
 		}
 		if p.Error != nil {
+			// c.std gains this build's packages only after the listing,
+			// so a standard package is named by its own record.
 			who := outside
-			if base := basePackage(p.ImportPath); p.Standard || c.name(base) != outside {
+			switch base := basePackage(p.ImportPath); {
+			case p.Standard:
+				who = "package " + base
+			case c.name(base) != outside:
 				who = "package " + c.name(base)
 			}
 			return nil, fmt.Errorf("%s: %s does not load; run go list -deps -test ./... in the module, with that build's GOOS and tags and GOWORK=off, to see why", label, who)
@@ -490,10 +498,10 @@ func matchAnyKey(pool map[string]bool, pattern string) bool {
 	return false
 }
 
-// name is path as a violation names it: a path under the module's own, which
-// the module's source and go.mod spell, by show; a standard-library package
-// a build listed by its path; and any other package by its place alone,
-// since its path comes from outside the module.
+// name is path as a violation names it: a path under the module's own,
+// whichever package imports it, by show; a standard-library package a build
+// listed by its path; and any other package by its place alone, since its
+// path comes from outside the module.
 func (c *checker) name(path string) string {
 	switch {
 	case path == c.module || strings.HasPrefix(path, c.module+"/"):

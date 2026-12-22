@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"go/parser"
+	"go/scanner"
 	"go/token"
 	"io/fs"
 	"os"
@@ -16,11 +17,12 @@ import (
 	"testing"
 )
 
-// plant copies the planted modules into a fresh directory, gives each its
-// go.mod and points the first at the second, and returns the first's root.
+// plant copies the planted modules into a fresh directory whose name holds
+// a space, gives each its go.mod and points the first at the second, and
+// returns the first's root.
 func plant(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "a dir")
 	for _, name := range []string{"planted", "dep"} {
 		dst := filepath.Join(dir, name)
 		if err := os.CopyFS(dst, os.DirFS(filepath.Join("testdata", name))); err != nil {
@@ -119,8 +121,15 @@ func TestCheck(t *testing.T) {
 			linux,
 			[]string{
 				"a package outside the module imports a package outside the module (rules[0] OnlyFrom, in dependencies)",
+				"a package outside the module imports a package outside the module (rules[0] OnlyFrom, in dependencies)",
 				"depuser imports a package outside the module (rules[0] OnlyFrom, in dependencies)",
 			},
+		},
+		{
+			"a reach through two outside packages names each",
+			[]Rule{NeverReach(inner, "./reachdep")},
+			linux,
+			[]string{"reachdep reaches a package outside the module through a package outside the module, a package outside the module (rules[0] NeverReach)"},
 		},
 		{
 			"not from",
@@ -248,6 +257,14 @@ func TestCheckFatal(t *testing.T) {
 			t.Errorf("err = %v, want %q", err, want)
 		}
 	})
+	t.Run("a standard package no Linux build has", func(t *testing.T) {
+		root := plant(t)
+		write(t, filepath.Join(root, "loadstd", "loadstd.go"), "package loadstd\n\nimport _ \"syscall/js\"\n")
+		_, err := check(t.Context(), root, rules, linux)
+		if want := "go list in build 1: package syscall/js does not load; run go list -deps -test ./... in the module, with that build's GOOS and tags and GOWORK=off, to see why"; err == nil || err.Error() != want {
+			t.Errorf("err = %v, want %q", err, want)
+		}
+	})
 	t.Run("a file the walk cannot parse", func(t *testing.T) {
 		root := plant(t)
 		write(t, filepath.Join(root, "tagged", "broken.go"), "//go:build planted\n\npackage tagged\n\nimport (\n")
@@ -267,8 +284,9 @@ func TestCheckFatal(t *testing.T) {
 // TestCheckFailuresQuoteNoOutsideText runs the public Check over a canary
 // planted in each outside text a failure could quote: the parser's, the go
 // command's stderr and stdout, a dependency's import path, a rule's
-// patterns and an option's GOOS and tags. Each raw text is first shown to
-// hold the canary, so the test fails if Check passed it on.
+// patterns and an option's GOOS and tags. Where the canary reaches Check
+// through the parser's or the go command's stderr, that text is first shown
+// to hold it, so the test fails if Check passed it on.
 func TestCheckFailuresQuoteNoOutsideText(t *testing.T) {
 	const canary = "canary7c41"
 	rules := []Rule{OnlyFrom("./secret", "./allowed")}
@@ -282,6 +300,22 @@ func TestCheckFailuresQuoteNoOutsideText(t *testing.T) {
 		t.Chdir(root)
 		r := runCheck(t, rules)
 		if want := "importrules: tagged/broken.go:5:12: its imports do not parse"; r.fatal != want {
+			t.Errorf("fatal = %q, want %q", r.fatal, want)
+		}
+	})
+	t.Run("a parse error under line directives", func(t *testing.T) {
+		root := plant(t)
+		// The directives name the canary as a file and order the two errors
+		// the other way round from the file's own.
+		src := "//go:build planted\n\npackage tagged\n\n//line " + canary + ".go:100\nimport _ \"a\\q\"\n//line a.go:1\nimport _ \"b\\q\"\n"
+		write(t, filepath.Join(root, "tagged", "broken.go"), src)
+		_, err := parser.ParseFile(token.NewFileSet(), "broken.go", src, parser.ImportsOnly)
+		if list, _ := errors.AsType[scanner.ErrorList](err); len(list) != 2 || !strings.Contains(list[1].Error(), canary) {
+			t.Fatalf("the parser's errors %v are not two, the canary's last", list)
+		}
+		t.Chdir(root)
+		r := runCheck(t, rules)
+		if want := "importrules: tagged/broken.go:6:13: its imports do not parse"; r.fatal != want {
 			t.Errorf("fatal = %q, want %q", r.fatal, want)
 		}
 	})
@@ -316,31 +350,51 @@ func TestCheckFailuresQuoteNoOutsideText(t *testing.T) {
 		}
 	})
 	t.Run("go list output that is not JSON", func(t *testing.T) {
-		root := plant(t)
-		bin := t.TempDir()
-		write(t, filepath.Join(bin, "go"), "#!/bin/sh\ncase \"$1\" in\nenv) echo \"$(pwd)/go.mod\" ;;\nmod) echo '{}' ;;\n*) echo '"+canary+" {' ;;\nesac\n")
-		if err := os.Chmod(filepath.Join(bin, "go"), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		t.Setenv("PATH", bin)
-		t.Chdir(root)
+		t.Chdir(plant(t))
+		fakeGo(t, canary+" {")
 		r := runCheck(t, rules)
 		if want := "importrules: go list in build 1: its output is not JSON"; r.fatal != want {
 			t.Errorf("fatal = %q, want %q", r.fatal, want)
 		}
 	})
-	t.Run("patterns, tags and a reason", func(t *testing.T) {
+	t.Run("a standard package that does not load", func(t *testing.T) {
 		t.Chdir(plant(t))
-		r := runCheck(t, []Rule{OnlyFrom("./secret", "./"+canary).Because("the reason is printed")}, WithTags(canary))
+		fakeGo(t, `{"ImportPath": "syscall/js", "Standard": true, "Error": {"Err": "`+canary+`"}}`)
+		r := runCheck(t, rules)
+		want := "importrules: go list in build 1: package syscall/js does not load; " +
+			"run go list -deps -test ./... in the module, with that build's GOOS and tags and GOWORK=off, to see why"
+		if r.fatal != want {
+			t.Errorf("fatal = %q, want %q", r.fatal, want)
+		}
+	})
+	t.Run("patterns, tags and a reason", func(t *testing.T) {
+		root := plant(t)
+		// Only a build with the canary tag has this edge.
+		write(t, filepath.Join(root, "tagged", "canary.go"), "//go:build "+canary+"\n\npackage tagged\n\nimport _ \"example.com/planted/walktarget\"\n")
+		t.Chdir(root)
+		r := runCheck(t, []Rule{OnlyFrom("./secret", "./"+canary).Because("the reason is printed"), NeverReach("./walktarget", "./tagged")}, WithTags(canary))
 		want := []string{
 			"importrules: allowed imports secret (rules[0] OnlyFrom: the reason is printed)",
 			"importrules: rogue imports secret (rules[0] OnlyFrom: the reason is printed)",
 			"importrules: rules[0] OnlyFrom: importer pattern 1 matches no package the rule checks",
+			"importrules: tagged reaches walktarget (rules[1] NeverReach)",
 		}
 		if r.fatal != "" || !slices.Equal(r.errors, want) {
 			t.Errorf("fatal %q, errors:\n got %q\nwant %q", r.fatal, r.errors, want)
 		}
 	})
+}
+
+// fakeGo puts a go command first on PATH that reports the working
+// directory's go.mod, ignores no directive and prints list for go list.
+func fakeGo(t *testing.T, list string) {
+	t.Helper()
+	bin := t.TempDir()
+	write(t, filepath.Join(bin, "go"), "#!/bin/sh\ncase \"$1\" in\nenv) echo \"$(pwd)/go.mod\" ;;\nmod) echo '{}' ;;\n*) echo '"+list+"' ;;\nesac\n")
+	if err := os.Chmod(filepath.Join(bin, "go"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
 }
 
 // assertRawQuotes fails t unless the go command, run with args in dir,

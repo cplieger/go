@@ -52,7 +52,7 @@ A body that is valid UTF-8, such as JSON, HTML or XML, is a JSON string, so it s
 - holds `Content-Type`, in any case, with status 304, since Go's server drops it from a 304
 - holds a body that is neither a string nor an object whose only member is `base64`, or base64 that is not strict standard base64.
 
-Its error names the member, the header's number or the byte offset where it failed, never a value from the file, so a refused file that holds a credential does not print it.
+Its error names the member, the header's number or the offset of the byte where the file failed, counting from 0 at its first byte, never a value from the file, so a refused file that holds a credential does not print it. A member of the wrong type is named with no offset.
 
 `Encode` refuses the same answers, and also a source, request or header value that is not valid UTF-8, which the file cannot hold.
 
@@ -77,16 +77,16 @@ func TestSystemInfo(t *testing.T) {
 }
 ```
 
-The server writes each answer exactly:
+The server writes each answer as recorded:
 
 - its status
 - each header under the name as recorded, so a lowercase name goes out lowercase
 - no `Date` header and no sniffed `Content-Type` unless the answer carries one, and never a `Content-Type` on a 304
 - the body bytes as they are, with no compression added or removed.
 
-The server adds only the framing headers, `Content-Length` or `Transfer-Encoding`. Go's server still trims spaces around a header value and sends no body to a `HEAD` request. A request no route answers gets a 404 with no header and no body.
+Go's server adds the framing headers, `Content-Length` or `Transfer-Encoding`, and can add `Connection: close`. It also trims spaces around a header value and sends no body to a `HEAD` request. A request no route answers gets a 404 with no header and no body.
 
-`Requests` returns every request, in the order each finished sending its body, with its method, URI, headers and body, and `Misses` returns those no route answered. A replay keeps at most `MaxRequestBody` bytes (1 MiB) of a request body. A longer request gets a 413 and counts as a miss. A request whose body cannot be read gets a 400 and counts as a miss too.
+`Requests` returns every request in the order the replay recorded them, each once its body was read, so requests sent at the same time come in no set order. Each has its method, URI, headers and body, and `Misses` returns those no route answered. A replay keeps at most `MaxRequestBody` bytes (1 MiB) of a request body. A longer request gets a 413 and counts as a miss, even when the read of its body also failed. Any other request whose body cannot be read gets a 400 and counts as a miss too.
 
 An answer built in code needs only a status, because the provenance members are required in a file and not in a replay. `NewReplay` fails the test on a malformed route, and both fail it on an answer whose status, headers or body `Encode` would refuse. `NewReplay` names the route by its number in key order, counting from 1, never the key itself.
 
@@ -157,7 +157,7 @@ The file is named relative to the checked root. The place is `file`, `source`, `
 
 A body offset counts bytes of the body itself, so it points into a base64 body's bytes too. In a JSON body it points at the first character of the match, or at the backslash of the escape that wrote it. A zero-width match at the end of the body, such as `\b` after a final `true`, points one past its last byte.
 
-A file that is not a regular file, such as a symlink, is a `file` finding. An empty tree, an invalid policy or a tree the walk cannot read stops the test with `t.Fatalf`. Those errors name a marker or a shape by its number in the policy and a field by its number in name order, all counting from 1. They name a directory or a file by its number in walk order, depth first with names sorted in each directory, counting directories and files apart from 1, the root being directory 1. An I/O error keeps only its class, so `errors.Is(err, fs.ErrPermission)` still holds on what `Scan` returns.
+A file that is not a regular file, such as a symlink, is a `file` finding. An empty tree, an invalid policy or a tree the walk cannot read stops the test with `t.Fatalf`. Those errors name a marker or a shape by its number in the policy and a field by its number in name order, all counting from 1. They name a directory or a file by its number in walk order, depth first with names sorted in each directory, counting directories and files apart from 1. Every entry that is not a directory counts as a file, a symlink too. The root is directory 1: a root that cannot be opened is `the root`, and a root whose listing fails is `directory 1`. An I/O error keeps only its class, so `errors.Is(err, fs.ErrPermission)` still holds on what `Scan` returns.
 
 ## What it does not do
 

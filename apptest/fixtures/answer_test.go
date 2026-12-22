@@ -141,15 +141,16 @@ var refusals = []struct {
 	name, file, want string
 }{
 	{"not UTF-8", "{\"source\": \"synthetic-secret-value\xff\"}", "not UTF-8 at byte 34"},
-	{"two values", `{"source": "a", "read": "2026-12-08", "request": "b", "status": 200}{}`, "more than one JSON value"},
-	{"a syntax error at a planted character", `{"source": synthetic-secret-value}`, "not JSON at byte"},
-	{"a trailing comma in an array", `{"source": [1,]}`, "not JSON at byte 15"},
-	{"a file that ends early", `{"source": "synthetic-secret-value"`, "not JSON"},
+	{"two values", `{"source": "a", "read": "2026-12-08", "request": "b", "status": 200}{}`, "text after the object at byte 68"},
+	{"an object and a lone bracket", `{"source": "synthetic-secret-value"}[`, "text after the object at byte 36"},
+	{"a syntax error at a planted character", `{"source": synthetic-secret-value}`, "not JSON at byte 11"},
+	{"a trailing comma in an array", `{"source": [1,]}`, "not JSON at byte 14"},
+	{"a file that ends early", `{"source": "synthetic-secret-value"`, "not JSON: the file ends early"},
 	{"a top-level array", `["synthetic-secret-value"]`, "not a JSON object"},
 	{"an unknown member", `{"synthetic-secret-value": 1}`, "an unknown member at byte 1"},
 	{"a member in another case", `{"Source": "synthetic-secret-value"}`, "an unknown member at byte 1"},
 	{"a repeated member", `{"body": "synthetic-secret-value", "body": "ok"}`, "a member repeats at byte 35"},
-	{"a repeated header", `{"headers": {"synthetic-secret-value": ["a"], "synthetic-secret-value": ["b"]}}`, "a member repeats at byte"},
+	{"a repeated header", `{"headers": {"synthetic-secret-value": ["a"], "synthetic-secret-value": ["b"]}}`, "a member repeats at byte 46"},
 	{"a header of the wrong type", base(`"headers": {"synthetic-secret-value": "x"}`), "headers has the wrong type"},
 	{"status 199", withStatus("199", ""), "status is outside 200 to 599"},
 	{"status 600", withStatus("600", ""), "status is outside 200 to 599"},
@@ -193,8 +194,8 @@ func TestDecodeRefuses(t *testing.T) {
 			if err == nil {
 				t.Fatalf("Decode accepted %s", tt.name)
 			}
-			if !strings.Contains(err.Error(), tt.want) {
-				t.Errorf("error = %q, want it to hold %q", err, tt.want)
+			if err.Error() != tt.want {
+				t.Errorf("error = %q, want %q", err, tt.want)
 			}
 		})
 	}
