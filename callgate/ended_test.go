@@ -484,3 +484,89 @@ func TestAct_aRefusalReturnedAfterTheDeadlineKeepsTheWritesOutcome(t *testing.T)
 		}
 	})
 }
+
+func TestAct_aDeferralWhoseDeadlineEndsInBudgetIsRefused(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var armed atomic.Bool
+		b := newGate(t, newStore(), hookFed, func(c *callgate.Config) {
+			c.Budget = func() []callgate.Pool {
+				if armed.Load() {
+					time.Sleep(2 * time.Minute)
+				}
+				return nil
+			}
+		}).Bind(t.Context(), secret("key-a"))
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		r := b.Act(ctx, callgate.Person, func(context.Context) error {
+			armed.Store(true)
+			return answer(callgate.Answer{Kind: callgate.Deferred, Pool: "core"})
+		})
+		if r.Outcome != callgate.OutcomeRefused || !errors.Is(r.Err, context.DeadlineExceeded) {
+			t.Errorf("Act of a deferred write whose deadline ended in Budget = %+v, want OutcomeRefused with context.DeadlineExceeded", r)
+		}
+	})
+}
+
+func TestAct_aRefusalReadAfterTheDeadlineKeepsItsOutcome(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := newGate(t, newStore(), hookFed)
+		b := g.Bind(t.Context(), secret("key-a"))
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		r := b.Act(ctx, callgate.Person, func(ctx context.Context) error {
+			admitted(t, ctx, g, knownWrite).Done(true, http.StatusUnauthorized)
+			time.Sleep(2 * time.Minute)
+			return attributedRefused()
+		})
+		if r.Outcome != callgate.OutcomeRefused || !errors.Is(r.Err, context.DeadlineExceeded) {
+			t.Errorf("Act whose refused write was read after its deadline = %+v, want OutcomeRefused with context.DeadlineExceeded", r)
+		}
+		if s := b.State(); s.Health != callgate.HealthOK {
+			t.Errorf("State after a refusal read past the deadline = %+v, want ok", s)
+		}
+	})
+}
+
+// timingOutRecords answers the record read, while armed, with its own bare
+// context.DeadlineExceeded, the same value an ended deadline gives.
+type timingOutRecords struct {
+	*store
+	armed atomic.Bool
+}
+
+func (s *timingOutRecords) Disables(ctx context.Context, gate string) ([]callgate.Record, error) {
+	if s.armed.Load() {
+		time.Sleep(2 * time.Minute)
+		return nil, context.DeadlineExceeded
+	}
+	return s.store.Disables(ctx, gate)
+}
+
+func TestProbe_aStoresOwnTimeoutIsAnError(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rs := &timingOutRecords{store: newStore()}
+		var mu sync.Mutex
+		var results []string
+		g := newGate(t, rs.store, func(c *callgate.Config) {
+			c.Disables = rs
+			c.Observer.Call = func(_ string, _ callgate.Class, result string, _ time.Duration) {
+				mu.Lock()
+				results = append(results, result)
+				mu.Unlock()
+			}
+		})
+		rs.armed.Store(true)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		cleared, err := g.Probe(ctx, secret("key-a"), func(context.Context) error { return nil })
+		if cleared || !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("Probe whose cleanup met the store's timeout = %v, %v; want false and the store's context.DeadlineExceeded", cleared, err)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if len(results) != 1 || results[0] != "error" {
+			t.Errorf("Observer.Call results = %q, want [error]", results)
+		}
+	})
+}
