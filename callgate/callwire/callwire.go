@@ -111,7 +111,9 @@ func refused(code errcode.Code) func(error, time.Time) *httpwire.Error {
 // codeOutcomeUnknown is httpwire's own code for a write that may have run.
 const codeOutcomeUnknown errcode.Code = "outcome_unknown"
 
-// codeSpecs holds the codes the gate's refusals answer.
+// codeSpecs holds the codes the gate's refusals answer. A 429's RetryAfter
+// is the wait it answers when its refusal has no Until ahead: one second,
+// the shortest httpwire takes.
 // CodeStoreUnavailable is the server's own code, and Owner leaves
 // CodeWriteUnclassified, CodeBindingReleased and CodeGateRemoved to
 // internal_error, so none is declared here.
@@ -120,10 +122,10 @@ var codeSpecs = map[errcode.Code]httpwire.Spec{
 	callgate.CodeCooling:            {Status: http.StatusServiceUnavailable, NoEffect: true, Remediation: "Wait for the Retry-After delay: the upstream has been failing to answer."},
 	callgate.CodeCredentialWait:     {Status: http.StatusServiceUnavailable, NoEffect: true, Remediation: "Wait for the Retry-After delay, or fix the credential and test the connection."},
 	callgate.CodeCredentialDisabled: {Status: http.StatusServiceUnavailable, NoEffect: true, Remediation: "Test the connection, or enter a new credential."},
-	callgate.CodeReserve:            {Status: http.StatusTooManyRequests, NoEffect: true, Remediation: "Retry later: the upstream's request budget is at its reserve. If Retry-After is present, wait that long."},
-	callgate.CodePaced:              {Status: http.StatusTooManyRequests, NoEffect: true, Remediation: "Wait for the Retry-After delay: the upstream's response-time allowance is spent."},
-	callgate.CodeWriteCapReached:    {Status: http.StatusTooManyRequests, NoEffect: true, Remediation: "Retry later: the write cap is reached. If Retry-After is present, wait that long."},
-	callgate.CodeCooldownActive:     {Status: http.StatusTooManyRequests, NoEffect: true, Remediation: "Wait for the Retry-After delay before running this action on this item again."},
+	callgate.CodeReserve:            {Status: http.StatusTooManyRequests, NoEffect: true, RetryAfter: time.Second, Remediation: "Wait for the Retry-After delay: the upstream's request budget is at its reserve."},
+	callgate.CodePaced:              {Status: http.StatusTooManyRequests, NoEffect: true, RetryAfter: time.Second, Remediation: "Wait for the Retry-After delay: the upstream's response-time allowance is spent."},
+	callgate.CodeWriteCapReached:    {Status: http.StatusTooManyRequests, NoEffect: true, RetryAfter: time.Second, Remediation: "Wait for the Retry-After delay: the write cap is reached."},
+	callgate.CodeCooldownActive:     {Status: http.StatusTooManyRequests, NoEffect: true, RetryAfter: time.Second, Remediation: "Wait for the Retry-After delay before running this action on this item again."},
 	callgate.CodeWriteRedirect:      {Status: http.StatusBadGateway, Remediation: "Read the item back before you send the write again: it may have run, and its redirect with a method change is never followed."},
 	callgate.CodeDestinationRefused: {Status: http.StatusBadGateway, NoEffect: true, Remediation: "Fix the upstream's address or its approved destination: a request or redirect outside the destination is never sent."},
 }

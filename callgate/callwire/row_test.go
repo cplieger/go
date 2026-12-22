@@ -23,7 +23,7 @@ const itemsDoc = `{
   "info": {"title": "items", "version": "1"},
   "components": {"securitySchemes": {"session": {"type": "apiKey", "in": "cookie", "name": "session"}}},
   "paths": {
-    "/api/items": {
+    "/api/items/write": {
       "post": {
         "operationId": "items.write",
         "summary": "Write an item",
@@ -46,7 +46,7 @@ func (sessionGuard) Admit(r *http.Request, _ string, _ httpwire.Access, _ bool) 
 }
 func (sessionGuard) Codes(httpwire.Access) []errcode.Code { return nil }
 
-// itemsAPI serves POST /api/items from a table listing callwire's Adapter
+// itemsAPI serves POST /api/items/write from a table listing callwire's Adapter
 // over a catalog holding own, a session write row with callwire's Owner and
 // codes, whose handler answers act's error.
 func itemsAPI(t *testing.T, own map[errcode.Code]httpwire.Spec, codes []errcode.Code, act func(context.Context) error) *httpwire.API {
@@ -61,7 +61,7 @@ func itemsAPI(t *testing.T, own map[errcode.Code]httpwire.Spec, codes []errcode.
 		Areas:    []httpwire.Area{{Name: "items", Description: "Items."}},
 		Schemes:  []httpwire.Scheme{{Name: "session", Param: "session", Kind: httpwire.SchemeAPIKeyCookie}},
 		Endpoints: []httpwire.Endpoint{{
-			Name: "items.write", Method: http.MethodPost, Path: "/items",
+			Name: "items.write", Method: http.MethodPost, Path: "/items/write",
 			Summary: "Write an item", Description: "Writes an item.",
 			Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}},
 			Owners: []*httpwire.Owner{callwire.Owner()}, Codes: codes,
@@ -79,12 +79,13 @@ func itemsAPI(t *testing.T, own map[errcode.Code]httpwire.Spec, codes []errcode.
 	return api
 }
 
-// post sends POST /api/items to api, built for account as a session's
-// write must be, under a test authority: the table's cookie scheme makes
-// httpwire refuse a write no gate marked.
-func post(api http.Handler) *httptest.ResponseRecorder {
-	ctx := httpserver.WithTestAuthority(context.Background(), "example.com")
-	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/items", http.NoBody)
+// post sends POST /api/items/write to api, built for account as a session's
+// write must be, under a test authority covering the table's credential
+// names: the table's cookie scheme makes httpwire refuse a write no such
+// gate marked.
+func post(api *httpwire.API) *httptest.ResponseRecorder {
+	ctx := httpserver.WithTestAuthorityCovering(context.Background(), "example.com", api.Table().CredentialNames())
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/items/write", http.NoBody)
 	req.Header.Set("Account-Expect", `"`+account+`"`)
 	rec := httptest.NewRecorder()
 	api.ServeHTTP(rec, req)

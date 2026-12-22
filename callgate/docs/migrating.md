@@ -2,6 +2,12 @@
 
 This page lists, newest first, what each breaking change of callgate changed and the edits an app makes for it. To find the steps between your pin and the new one, run `git diff callgate/<your version>..callgate/<new version> -- callgate/docs/migrating.md` in a clone of cplieger/go, such as `git diff callgate/v1.0.0-dev.22..callgate/v1.0.0-dev.29 -- callgate/docs/migrating.md`, and do the edits it adds oldest first.
 
+## callgate requires a newer httpwire, and its 429 codes carry a default wait
+
+callgate's go.mod requires httpwire v1.0.0-dev.87, whose catalog refuses a 429 code with no default wait. callwire's `upstream_reserve`, `upstream_paced`, `write_cap_reached` and `cooldown_active` now declare one second, so a refusal of theirs with no `Until` ahead answers `Retry-After: 1` and `retry_after_ms` 1000, where it carried no wait, and the remediations of `upstream_reserve` and `write_cap_reached` say to wait for that delay. A client that honours `Retry-After` needs no change. Make this edit:
+
+1. An app on an httpwire older than v1.0.0-dev.87 moves to it with httpwire's own upgrade steps, `git diff httpwire/<your version>..httpwire/v1.0.0-dev.87 -- httpwire/docs/migrating.md`, which include regenerating its API document, reference and clients where its rows or codes changed.
+
 ## Upgrading to v1.0.0-dev.29
 
 A disable record says why the gate turned the credential off as a typed value: `Record.Reason` is a `DisableReason`, `DisableRefused` or `DisableRepeated`, in place of English text, and `Record.Status` is the HTTP status of the answer that turned it off, 0 when it had none. `State` carries both as `Disable` and `Status`, and `State.Status` also gives the refused answer's status during a `credential_wait`. Make these edits in order:
