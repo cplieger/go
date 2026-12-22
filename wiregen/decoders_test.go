@@ -300,9 +300,12 @@ func TestIntegerRangeOutsideKind(t *testing.T) {
 	}
 	for _, want := range []string{
 		integersPkg + ".Outside.U: can pass ±(2^53 - 1)",
-		integersPkg + ".Outside.N: " + integersPkg + ".Narrow Range 300 to 400 lies outside -128 to 127",
+		integersPkg + ".Outside.N: " + integersPkg + ".Narrow Range 300 to 400 is not within -128 to 127",
 		integersPkg + ".Outside.US: " + integersPkg + ".USafe declares Range, which only a signed integer type takes",
 		integersPkg + ".Outside.UN: " + integersPkg + ".UNegative declares Range, which only a signed integer type takes",
+		integersPkg + ".Outside.M: " + integersPkg + ".Misfit declares Bytes, which only a value crossing as text takes; it crosses as a number here",
+		integersPkg + ".Outside.M: " + integersPkg + ".Misfit declares Count, which only a value crossing as a list takes; it crosses as a number here",
+		integersPkg + ".Outside.M: " + integersPkg + ".Misfit Range 1 to 1000 is not within -128 to 127",
 	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error does not contain %q:\n%v", want, err)

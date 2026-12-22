@@ -4,8 +4,9 @@ import (
 	"cmp"
 	"errors"
 	"io/fs"
-	"maps"
 	"os"
+	"os/exec"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -42,13 +43,13 @@ func TestSourceAgreesWithPackageGetters(t *testing.T) {
 		"zero value":            {},
 		"explicit os.LookupEnv": {Lookup: os.LookupEnv},
 	}
-	const key = "ENVX_TEST_SOURCE_PARITY"
+	key := K("ENVX_TEST_SOURCE_PARITY")
 	for _, tc := range inputs {
 		for srcName, src := range sources {
 			t.Run(tc.name+": "+srcName, func(t *testing.T) {
 				captureWarns(t) // silence the tolerant family's malformed warns
 				if tc.set {
-					t.Setenv(key, tc.val)
+					t.Setenv(key.String(), tc.val)
 				}
 				if got, want := src.String(key), String(key); got != want {
 					t.Errorf("Source.String = %q, package String = %q", got, want)
@@ -76,7 +77,7 @@ func TestSourceAgreesWithPackageGetters(t *testing.T) {
 // package-level calls do, errors by text included, since a regular file or a
 // directory opens alike with or without the non-blocking flag.
 func TestSource_secret_calls_agree_with_the_package_level(t *testing.T) {
-	const key Key = "ENVX_PARITY"
+	key := K("ENVX_PARITY")
 	osOpen := func(name string) (fs.File, error) { return os.Open(name) }
 	sources := map[string]Source{
 		"zero value":                   {},
@@ -183,22 +184,22 @@ func TestSourceReadsThroughTheInjectedGetter(t *testing.T) {
 	t.Setenv("FAKE_STRING", "from-process-env")
 
 	rec := captureWarns(t)
-	if got := src.String("FAKE_STRING"); got != "value" {
+	if got := src.String(K("FAKE_STRING")); got != "value" {
 		t.Errorf("String = %q, want the injected source's %q", got, "value")
 	}
-	if got := cmp.Or(src.String("FAKE_UNSET"), "fb"); got != "fb" {
+	if got := cmp.Or(src.String(K("FAKE_UNSET")), "fb"); got != "fb" {
 		t.Errorf("cmp.Or(String(unset), \"fb\") = %q, want the fallback", got)
 	}
-	if got := cmp.Or(src.String("FAKE_EMPTY"), "fb"); got != "fb" {
+	if got := cmp.Or(src.String(K("FAKE_EMPTY")), "fb"); got != "fb" {
 		t.Errorf("cmp.Or(String(empty), \"fb\") = %q, want the fallback: empty equals unset through an injected source too", got)
 	}
-	if got := src.Bool("FAKE_BOOL", false); !got {
+	if got := src.Bool(K("FAKE_BOOL"), false); !got {
 		t.Error("Bool = false, want the injected ' On ' parsed true (trim + tolerant spellings apply)")
 	}
-	if got := src.Int("FAKE_INT", 42); got != 7 {
+	if got := src.Int(K("FAKE_INT"), 42); got != 7 {
 		t.Errorf("Int = %d, want the injected 7", got)
 	}
-	if got := src.Duration("FAKE_DUR", time.Second); got != 90*time.Minute {
+	if got := src.Duration(K("FAKE_DUR"), time.Second); got != 90*time.Minute {
 		t.Errorf("Duration = %v, want the injected 90m", got)
 	}
 	if len(rec.msgs) != 0 {
@@ -206,7 +207,7 @@ func TestSourceReadsThroughTheInjectedGetter(t *testing.T) {
 	}
 
 	// Tolerant family: one Warn per malformed read, naming the key.
-	if got := src.Int("FAKE_BAD_INT", 42); got != 42 {
+	if got := src.Int(K("FAKE_BAD_INT"), 42); got != 42 {
 		t.Errorf("Int(malformed) = %d, want the fallback", got)
 	}
 	if rec.count("envx.value.malformed") != 1 {
@@ -218,14 +219,14 @@ func TestSourceReadsThroughTheInjectedGetter(t *testing.T) {
 
 	// Strict family: silent, and the error names the key, never the value,
 	// the same contract as over the process environment.
-	_, ok, err := src.IntStrict("FAKE_BAD_INT")
+	_, ok, err := src.IntStrict(K("FAKE_BAD_INT"))
 	if ok || err == nil {
 		t.Fatalf("IntStrict = (_, %v, %v), want a strict error", ok, err)
 	}
-	if got, want := err.Error(), malformedMessage("FAKE_BAD_INT", wantInt); got != want {
+	if got, want := err.Error(), malformedMessage(K("FAKE_BAD_INT"), wantInt); got != want {
 		t.Errorf("IntStrict error = %q, want %q", got, want)
 	}
-	_, _, berr := src.BoolStrict("FAKE_BAD_BOOL")
+	_, _, berr := src.BoolStrict(K("FAKE_BAD_BOOL"))
 	if berr == nil {
 		t.Fatal("BoolStrict = nil error for a malformed value")
 	}
@@ -244,13 +245,13 @@ func TestSourceReadsThroughTheInjectedGetter(t *testing.T) {
 func TestSourceRequire(t *testing.T) {
 	env := map[string]string{"AUTH_TOKEN": "tok", "EMPTY": "", "SPACES": "  "}
 	src := Source{Lookup: mapLookup(env)}
-	for key, want := range map[Key]string{"AUTH_TOKEN": "tok", "SPACES": "  "} {
+	for key, want := range map[Key]string{K("AUTH_TOKEN"): "tok", K("SPACES"): "  "} {
 		got, err := src.Require(key)
 		if err != nil || got != want {
 			t.Errorf("Source.Require(%q) = (%q, %v), want (%q, nil)", key, got, err, want)
 		}
 	}
-	for _, key := range []Key{"ABSENT", "EMPTY"} {
+	for _, key := range []Key{K("ABSENT"), K("EMPTY")} {
 		_, err := src.Require(key)
 		miss, ok := errors.AsType[*MissingError](err)
 		if !ok || miss.Key != key {
@@ -280,7 +281,7 @@ type sourceAnswers struct {
 func readEverything(t *testing.T, src Source) sourceAnswers {
 	t.Helper()
 	var a sourceAnswers
-	a.str = src.String("ISO_STR")
+	a.str = src.String(K("ISO_STR"))
 	strict := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -288,29 +289,29 @@ func readEverything(t *testing.T, src Source) sourceAnswers {
 		}
 	}
 	var err error
-	a.boolean, a.boolOK, err = src.BoolStrict("ISO_BOOL")
+	a.boolean, a.boolOK, err = src.BoolStrict(K("ISO_BOOL"))
 	strict(err)
-	a.num, a.numOK, err = src.IntStrict("ISO_INT")
+	a.num, a.numOK, err = src.IntStrict(K("ISO_INT"))
 	strict(err)
-	a.dur, a.durOK, err = src.DurationStrict("ISO_DUR")
+	a.dur, a.durOK, err = src.DurationStrict(K("ISO_DUR"))
 	strict(err)
-	if got := src.Bool("ISO_BOOL", false); got != a.boolean {
+	if got := src.Bool(K("ISO_BOOL"), false); got != a.boolean {
 		t.Errorf("Bool = %v, BoolStrict = %v", got, a.boolean)
 	}
-	if got := src.Int("ISO_INT", 0); got != a.num {
+	if got := src.Int(K("ISO_INT"), 0); got != a.num {
 		t.Errorf("Int = %d, IntStrict = %d", got, a.num)
 	}
-	if got := src.Duration("ISO_DUR", 0); got != a.dur {
+	if got := src.Duration(K("ISO_DUR"), 0); got != a.dur {
 		t.Errorf("Duration = %v, DurationStrict = %v", got, a.dur)
 	}
-	_, err = src.Require("ISO_STR")
+	_, err = src.Require(K("ISO_STR"))
 	a.required = err == nil
-	v, source, err := src.SecretWithSource("ISO_SEC")
+	v, source, err := src.SecretWithSource(K("ISO_SEC"))
 	if _, missing := errors.AsType[*MissingError](err); err != nil && !missing {
 		t.Errorf("SecretWithSource err = %v, want nil or *MissingError", err)
 	}
 	a.secret, a.source = v.Reveal(), source
-	a.secretPath, a.pathOK, err = src.SecretFilePath("ISO_SEC")
+	a.secretPath, a.pathOK, err = src.SecretFilePath(K("ISO_SEC"))
 	if err != nil {
 		t.Errorf("SecretFilePath err = %v, want nil", err)
 	}
@@ -381,7 +382,7 @@ func TestSource_injected_environment_never_reads_the_process(t *testing.T) {
 	t.Run("an injected Open never falls back to the filesystem", func(t *testing.T) {
 		o := &fakeOpener{files: fstest.MapFS{}}
 		src := Source{Lookup: mapLookup(map[string]string{"ISO_SEC_FILE": procFile}), Open: o.Open}
-		v, err := src.Secret("ISO_SEC")
+		v, err := src.Secret(K("ISO_SEC"))
 		assertSecretErr(t, err, ErrSecretFileUnreadable)
 		if !errors.Is(err, fs.ErrNotExist) || !v.IsZero() {
 			t.Errorf("Secret = (%q, %v), want the injected opener's fs.ErrNotExist, not the real file", v.Reveal(), err)
@@ -394,7 +395,7 @@ func TestSource_injected_environment_never_reads_the_process(t *testing.T) {
 // both before it opens anything, and SecretFilePath reads KEY_FILE alone, so
 // a Lookup answering from one stable environment gives one consistent answer.
 func TestSource_secret_calls_read_each_variable_once(t *testing.T) {
-	const key Key = "ENVX_ONCE"
+	key := K("ENVX_ONCE")
 	states := map[string]map[string]string{
 		"neither set":      {},
 		"KEY set":          {"ENVX_ONCE": "from-env"},
@@ -428,21 +429,18 @@ func TestSource_secret_calls_read_each_variable_once(t *testing.T) {
 				}
 				c.call(Source{Lookup: lookup, Open: open})
 
-				want := map[string]int{"read ENVX_ONCE_FILE": 1}
+				// KEY, then KEY_FILE, then the open when a usable path is set;
+				// SecretFilePath reads KEY_FILE alone and opens nothing.
+				var want []string
 				if c.readsKey {
-					want["read ENVX_ONCE"] = 1
+					want = append(want, "read ENVX_ONCE")
 				}
-				got := map[string]int{}
-				for _, e := range events {
-					if e != "open" {
-						got[e]++
-					}
+				want = append(want, "read ENVX_ONCE_FILE")
+				if c.readsKey && (state == "a readable file" || state == "an absent file") {
+					want = append(want, "open")
 				}
-				if !maps.Equal(got, want) {
-					t.Errorf("reads = %v, want %v", got, want)
-				}
-				if i := slices.Index(events, "open"); i >= 0 && i < len(want) {
-					t.Errorf("events = %q, want every read before the open", events)
+				if !slices.Equal(events, want) {
+					t.Errorf("events = %q, want %q", events, want)
 				}
 			})
 		}
@@ -464,8 +462,8 @@ func TestSource_Lookup_breaking_the_LookupEnv_contract_panics(t *testing.T) {
 		}}
 	}
 	for name, read := range map[string]func(Source){
-		"Secret":         func(s Source) { _, _ = s.Secret("ENVX_LIE") },
-		"SecretFilePath": func(s Source) { _, _, _ = s.SecretFilePath("ENVX_LIE") },
+		"Secret":         func(s Source) { _, _ = s.Secret(K("ENVX_LIE")) },
+		"SecretFilePath": func(s Source) { _, _, _ = s.SecretFilePath(K("ENVX_LIE")) },
 	} {
 		t.Run(name+" on KEY_FILE", func(t *testing.T) {
 			mustPanicWith(t, "envx: Source.Lookup answered ENVX_LIE_FILE with a value and ok false; answer ok true for a present variable, as os.LookupEnv does",
@@ -473,9 +471,9 @@ func TestSource_Lookup_breaking_the_LookupEnv_contract_panics(t *testing.T) {
 		})
 	}
 	for name, read := range map[string]func(Source){
-		"SecretWithSource": func(s Source) { _, _, _ = s.SecretWithSource("ENVX_LIE") },
-		"String":           func(s Source) { _ = s.String("ENVX_LIE") },
-		"Require":          func(s Source) { _, _ = s.Require("ENVX_LIE") },
+		"SecretWithSource": func(s Source) { _, _, _ = s.SecretWithSource(K("ENVX_LIE")) },
+		"String":           func(s Source) { _ = s.String(K("ENVX_LIE")) },
+		"Require":          func(s Source) { _, _ = s.Require(K("ENVX_LIE")) },
 	} {
 		t.Run(name+" on KEY", func(t *testing.T) {
 			mustPanicWith(t, "envx: Source.Lookup answered ENVX_LIE with a value and ok false; answer ok true for a present variable, as os.LookupEnv does",
@@ -484,45 +482,229 @@ func TestSource_Lookup_breaking_the_LookupEnv_contract_panics(t *testing.T) {
 	}
 }
 
-// TestSource_callback_failures_propagate pins the callback contract Source
-// documents: envx recovers no panic from Lookup, Open or the file Open
-// returned. Each case panics explicitly: a case that panics by a nil
-// dereference raises a hardware exception, which Go 1.27.5 on some Windows
-// hosts turns into a fatal error on a small goroutine stack
-// (https://go.dev/issue/81238).
-func TestSource_callback_failures_propagate(t *testing.T) {
+// TestCallbackPanicsAreEnvxText pins the callback contract Source and
+// Proxy document: a panic in an app callback is raised again as envx's own
+// fixed text naming the callback, never the payload, which can hold a value.
+// Each case panics explicitly: a case that panics by a nil dereference raises
+// a hardware exception, which Go 1.27.5 on some Windows hosts turns into a
+// fatal error on a small goroutine stack (https://go.dev/issue/81238).
+func TestCallbackPanicsAreEnvxText(t *testing.T) {
+	const payload = "c4n4ry-payload"
 	env := mapLookup(map[string]string{"ENVX_CB_FILE": "token"})
 	files := fstest.MapFS{"token": {Data: []byte("s3cret\n")}}
+	opener := func(o *fakeOpener) func(string) (fs.File, error) { o.files = files; return o.Open }
+	secret := func(s Source) func() { return func() { _, _ = s.Secret(K("ENVX_CB")) } }
 	for name, tc := range map[string]struct {
-		src     Source
-		payload string
+		call func()
+		want string
 	}{
-		"a panicking Lookup": {
-			src:     Source{Lookup: func(string) (string, bool) { panic("lookup-payload") }},
-			payload: "lookup-payload",
+		"Lookup": {secret(Source{Lookup: func(string) (string, bool) { panic(payload) }}), "envx: Source.Lookup panicked"},
+		"Open":   {secret(Source{Lookup: env, Open: func(string) (fs.File, error) { panic(payload) }}), "envx: Source.Open panicked"},
+		"Stat": {
+			secret(Source{Lookup: env, Open: opener(&fakeOpener{statErr: func(string) error { panic(payload) }})}),
+			"envx: the secret file's Stat panicked",
 		},
-		"a panicking Open": {
-			src:     Source{Lookup: env, Open: func(string) (fs.File, error) { panic("open-payload") }},
-			payload: "open-payload",
+		"Read": {
+			secret(Source{Lookup: env, Open: opener(&fakeOpener{read: func(string, []byte) (int, error) { panic(payload) }})}),
+			"envx: the secret file's Read panicked",
 		},
-		"a panicking Read": {
-			src: Source{Lookup: env, Open: (&fakeOpener{files: files, read: func(string, []byte) (int, error) {
-				panic("read-payload")
-			}}).Open},
-			payload: "read-payload",
+		"Close": {secret(Source{Lookup: env, Open: func(name string) (fs.File, error) {
+			f, err := files.Open(name)
+			return panicCloseFile{f}, err
+		}}), "envx: the secret file's Close panicked"},
+		"Close's error": {
+			secret(Source{Lookup: env, Open: opener(&fakeOpener{closeErr: panicError{}})}),
+			"envx: an error's Is, As or Unwrap panicked",
 		},
+		"an error's Unwrap": {
+			secret(Source{Lookup: env, Open: func(string) (fs.File, error) { return nil, panicError{} }}),
+			"envx: an error's Is, As or Unwrap panicked",
+		},
+		"an error's As": {
+			secret(Source{Lookup: env, Open: func(string) (fs.File, error) { return nil, panicAsError{} }}),
+			"envx: an error's Is, As or Unwrap panicked",
+		},
+		"an error's Is": {
+			secret(Source{Lookup: env, Open: func(string) (fs.File, error) { return nil, panicIsError{} }}),
+			"envx: an error's Is, As or Unwrap panicked",
+		},
+		"Mode": {
+			secret(Source{Lookup: env, Open: infoOpener(files, panicInfo{panicMode: true})}),
+			"envx: the secret file's Mode panicked",
+		},
+		"Size": {
+			secret(Source{Lookup: env, Open: infoOpener(files, panicInfo{panicSize: true})}),
+			"envx: the secret file's Size panicked",
+		},
+		"panic(nil)": {
+			secret(Source{Lookup: func(string) (string, bool) { panic(nil) }}),
+			"envx: Source.Lookup panicked",
+		},
+		"Proxy's build": {func() {
+			_, _ = Source{Lookup: env}.Proxy(func(string, string, string) (int, error) { panic(payload) })
+		}, "envx: Proxy's build panicked"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			defer func() {
-				r := recover()
-				if r == nil {
-					t.Fatal("no panic, want the callback's failure to propagate")
-				}
-				if r != tc.payload {
-					t.Errorf("panic = %v, want %v", r, tc.payload)
-				}
-			}()
-			_, _ = tc.src.Secret("ENVX_CB")
+			mustPanicWith(t, tc.want, tc.call)
 		})
 	}
 }
+
+// TestNonRegularFileSizeIsNeverRead pins the order of the FileInfo calls: a
+// file that is not regular is refused before Size, so an app FileInfo whose
+// Size is broken for a directory still gets ErrSecretFileUnreadable.
+func TestNonRegularFileSizeIsNeverRead(t *testing.T) {
+	files := fstest.MapFS{"token": {Data: []byte("s3cret\n")}}
+	src := Source{
+		Lookup: mapLookup(map[string]string{"ENVX_DIR_FILE": "token"}),
+		Open:   infoOpener(files, panicInfo{mode: fs.ModeDir, panicSize: true}),
+	}
+	_, err := src.Secret(K("ENVX_DIR"))
+	if !errors.Is(err, ErrSecretFileUnreadable) || !strings.Contains(err.Error(), "not a regular file") {
+		t.Errorf("err = %v, want ErrSecretFileUnreadable for a file that is not regular", err)
+	}
+}
+
+// TestCallbackGoexitEndsOnlyItsGoroutine pins that a runtime.Goexit in a
+// callback ends the calling goroutine as Go does, with no envx panic and no
+// return to the getter.
+func TestCallbackGoexitEndsOnlyItsGoroutine(t *testing.T) {
+	done, returned := make(chan struct{}), false
+	go func() {
+		defer close(done)
+		Source{Lookup: func(string) (string, bool) { runtime.Goexit(); return "", false }}.String(K("ENVX_GOEXIT"))
+		returned = true
+	}()
+	<-done
+	if returned {
+		t.Error("the getter returned after its Lookup called runtime.Goexit")
+	}
+}
+
+// crashCase names the subprocess case of TestCrashOutputHoldsNoPayload.
+const crashCase = "ENVX_TEST_CRASH_CASE"
+
+// TestCrashOutputHoldsNoPayload runs callback panics nobody recovers in a
+// subprocess and reads its crash output, which an in-test recover cannot
+// see: the fixed envx texts appear, and no payload does, not even through a
+// "[recovered]" chain. A Read panic whose deferred Close also panics prints
+// both fixed texts; a panic(nil) under GODEBUG=panicnil=1 still counts as a
+// panic.
+func TestCrashOutputHoldsNoPayload(t *testing.T) {
+	files := fstest.MapFS{"token": {Data: []byte("s3cret\n")}}
+	cases := map[string]struct {
+		run     func()
+		godebug string
+		want    []string
+	}{
+		"read-and-close": {
+			run: func() {
+				_, _ = Source{
+					Lookup: mapLookup(map[string]string{"ENVX_CRASH_FILE": "token"}),
+					Open: func(name string) (fs.File, error) {
+						f, err := files.Open(name)
+						return panicReadCloseFile{f}, err
+					},
+				}.Secret(K("ENVX_CRASH"))
+			},
+			want: []string{"envx: the secret file's Read panicked", "envx: the secret file's Close panicked"},
+		},
+		"panicnil": {
+			run: func() {
+				Source{Lookup: func(string) (string, bool) { panic(nil) }}.String(K("ENVX_CRASH"))
+			},
+			godebug: "panicnil=1",
+			want:    []string{"envx: Source.Lookup panicked"},
+		},
+	}
+	if name := os.Getenv(crashCase); name != "" {
+		cases[name].run()
+		return
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			cmd := exec.Command(os.Args[0], "-test.run=^TestCrashOutputHoldsNoPayload$", "-test.count=1")
+			cmd.Env = append(os.Environ(), crashCase+"="+name, "GODEBUG="+tc.godebug)
+			out, err := cmd.CombinedOutput()
+			if err == nil {
+				t.Fatalf("the subprocess did not crash:\n%s", out)
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(string(out), w) {
+					t.Errorf("crash output lacks %q:\n%s", w, out)
+				}
+			}
+			if strings.Contains(string(out), "c4n4ry") {
+				t.Errorf("crash output carries a payload:\n%s", out)
+			}
+		})
+	}
+}
+
+// panicReadCloseFile is an app file whose Read and Close both panic, each
+// with its own payload.
+type panicReadCloseFile struct{ fs.File }
+
+func (panicReadCloseFile) Read([]byte) (int, error) { panic("c4n4ry-read") }
+func (panicReadCloseFile) Close() error             { panic("c4n4ry-close") }
+
+// panicInfo is an app FileInfo of mode whose Mode or Size can panic.
+type panicInfo struct {
+	fs.FileInfo
+	mode                 fs.FileMode
+	panicMode, panicSize bool
+}
+
+func (i panicInfo) Mode() fs.FileMode {
+	if i.panicMode {
+		panic("c4n4ry-payload")
+	}
+	return i.mode
+}
+
+func (i panicInfo) Size() int64 {
+	if i.panicSize {
+		panic("c4n4ry-payload")
+	}
+	return 1
+}
+
+// infoFile is an app file whose Stat answers info.
+type infoFile struct {
+	fs.File
+	info fs.FileInfo
+}
+
+func (f infoFile) Stat() (fs.FileInfo, error) { return f.info, nil }
+
+// infoOpener opens files' entries as infoFiles answering info.
+func infoOpener(files fs.FS, info fs.FileInfo) func(string) (fs.File, error) {
+	return func(name string) (fs.File, error) {
+		f, err := files.Open(name)
+		return infoFile{f, info}, err
+	}
+}
+
+// panicAsError is an app error whose As panics.
+type panicAsError struct{}
+
+func (panicAsError) Error() string { return "panic as error" }
+func (panicAsError) As(any) bool   { panic("c4n4ry-payload") }
+
+// panicIsError is an app error whose Is panics.
+type panicIsError struct{}
+
+func (panicIsError) Error() string { return "panic is error" }
+func (panicIsError) Is(error) bool { panic("c4n4ry-payload") }
+
+// panicCloseFile is an app file whose Close panics.
+type panicCloseFile struct{ fs.File }
+
+func (panicCloseFile) Close() error { panic("c4n4ry-payload") }
+
+// panicError is an app error whose Unwrap panics, as a nil *fs.PathError's
+// does.
+type panicError struct{}
+
+func (panicError) Error() string { return "panic error" }
+func (panicError) Unwrap() error { panic("c4n4ry-payload") }

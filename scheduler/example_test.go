@@ -32,10 +32,14 @@ func ExampleExclusive() {
 	defer func() { _ = os.RemoveAll(dir) }()
 
 	ex := scheduler.NewExclusive(dir, scheduler.WithLogger(slog.New(slog.DiscardHandler)))
-	outcome, _ := ex.Run(func() error {
+	outcome, err := ex.Run(func() error {
 		fmt.Println("cycle ran")
 		return nil
 	})
+	if err != nil {
+		fmt.Println("run failed:", err)
+		return
+	}
 	fmt.Println("outcome:", outcome)
 	// Output:
 	// cycle ran
@@ -43,16 +47,30 @@ func ExampleExclusive() {
 }
 
 func ExampleTryLock() {
-	path := filepath.Join(os.TempDir(), "scheduler_example.lock")
-	defer func() { _ = os.Remove(path) }()
+	dir, err := os.MkdirTemp("", "scheduler_example_trylock")
+	if err != nil {
+		return
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	path := filepath.Join(dir, "job.lock")
 
-	lock, ok, _ := scheduler.TryLock(path)
+	lock, ok, err := scheduler.TryLock(path)
+	if err != nil || !ok {
+		fmt.Println("first acquire failed:", ok, err)
+		return
+	}
+	defer lock.Unlock()
 	fmt.Println("first acquire:", ok)
 
-	_, contended, _ := scheduler.TryLock(path)
-	fmt.Println("second acquire while held:", contended)
-
-	lock.Unlock()
+	second, took, err := scheduler.TryLock(path)
+	if err != nil {
+		fmt.Println("lock failed:", err)
+		return
+	}
+	if took {
+		second.Unlock()
+	}
+	fmt.Println("second acquire while held:", took)
 	// Output:
 	// first acquire: true
 	// second acquire while held: false

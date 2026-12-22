@@ -72,11 +72,10 @@ func (c *Cache) refetchLocked(r *http.Request, k Key, name string) {
 	c.startLocked(ctx, cancel, k, name, true)
 }
 
-// join answers the flight a Serve with nothing kept waits on, starting one
-// when none is in flight, or false once the cache is shut down.
-func (c *Cache) join(r *http.Request, k Key, name string) (*flight, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+// joinLocked answers the flight a Serve with nothing kept waits on, starting
+// one when none is in flight, or false once the cache is shut down. The
+// caller holds mu.
+func (c *Cache) joinLocked(r *http.Request, k Key, name string) (*flight, bool) {
 	if c.closed {
 		return nil, false
 	}

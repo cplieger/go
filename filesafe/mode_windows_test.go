@@ -151,6 +151,21 @@ func TestModeOptionsRefuse(t *testing.T) {
 		}
 	})
 
+	t.Run("ReachOf", func(t *testing.T) {
+		t.Parallel()
+		if reach, err := ReachOf(nil); !errors.Is(err, ErrUnsafePath) || reach != nil {
+			t.Fatalf("ReachOf(nil) = (%v, %v), want (nil, ErrUnsafePath)", reach, err)
+		}
+		f, err := os.Create(filepath.Join(t.TempDir(), "data"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = f.Close()
+		if reach, err := ReachOf(f); !errors.Is(err, ErrModeUnsupported) || reach != nil {
+			t.Fatalf("ReachOf(closed) = (%v, %v), want (nil, ErrModeUnsupported)", reach, err)
+		}
+	})
+
 	t.Run("CheckPrivateDirInRoot", func(t *testing.T) {
 		t.Parallel()
 		root, err := os.OpenRoot(t.TempDir())
@@ -160,6 +175,39 @@ func TestModeOptionsRefuse(t *testing.T) {
 		defer root.Close()
 		if err := CheckPrivateDirInRoot(root, "."); !errors.Is(err, ErrModeUnsupported) {
 			t.Fatalf("CheckPrivateDirInRoot = %v, want ErrModeUnsupported", err)
+		}
+	})
+
+	t.Run("the rooted data forms", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer root.Close()
+		for name, call := range map[string]func(*os.Root, string) (*Reach, error){
+			"CheckDataDirInRoot":  CheckDataDirInRoot,
+			"EnsureDataDirInRoot": EnsureDataDirInRoot,
+		} {
+			if reach, err := call(root, "data"); !errors.Is(err, ErrModeUnsupported) || reach != nil {
+				t.Errorf("%s(data) = (%v, %v), want (nil, ErrModeUnsupported)", name, reach, err)
+			}
+			if reach, err := call(root, `..\x`); !errors.Is(err, ErrUnsafePath) || reach != nil {
+				t.Errorf("%s(..\\x) = (%v, %v), want (nil, ErrUnsafePath) before the platform refusal", name, reach, err)
+			}
+		}
+		if res, err := EnsurePrivateDirInRoot(root, "keys"); !errors.Is(err, ErrModeUnsupported) || res != (PrivateDirResult{}) {
+			t.Errorf("EnsurePrivateDirInRoot(keys) = (%+v, %v), want ErrModeUnsupported", res, err)
+		}
+		if _, err := os.Lstat(filepath.Join(dir, "keys")); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("Lstat(keys) = %v, want nothing created", err)
+		}
+		if err := CheckPrivateDirInRoot(root, ".."); !errors.Is(err, ErrUnsafePath) {
+			t.Errorf("CheckPrivateDirInRoot(..) = %v, want ErrUnsafePath before the platform refusal", err)
+		}
+		if _, err := os.Lstat(filepath.Join(dir, "data")); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("Lstat(data) = %v, want nothing created", err)
 		}
 	})
 }

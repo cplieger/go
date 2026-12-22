@@ -3,32 +3,19 @@ package unions
 
 import (
 	"encoding/json"
-	"errors"
 	"reflect"
 )
 
-// Kind names a Timing's shape.
-type Kind uint8
+// Kind names a Timing's shape: a string enum, since httpwire's binder reads
+// a union's tag by its Go string kind.
+type Kind string
 
-// The Timing kinds; the zero is no kind.
+// The Timing kinds.
 const (
-	KindIdentity Kind = iota + 1
-	KindShift
-	KindLinear
+	KindIdentity Kind = "identity"
+	KindShift    Kind = "shift"
+	KindLinear   Kind = "linear"
 )
-
-// MarshalText names a kind on the wire.
-func (k Kind) MarshalText() ([]byte, error) {
-	switch k {
-	case KindIdentity:
-		return []byte("identity"), nil
-	case KindShift:
-		return []byte("shift"), nil
-	case KindLinear:
-		return []byte("linear"), nil
-	}
-	return nil, errors.New("unknown kind")
-}
 
 // Timing is a union tagged by an enum.
 type Timing struct {
@@ -204,7 +191,9 @@ type Parcel struct {
 type Labels map[string]string
 
 // Values lists Kind's members.
-func (Kind) Values() []string { return []string{"identity", "shift", "linear"} }
+func (Kind) Values() []string {
+	return []string{string(KindIdentity), string(KindShift), string(KindLinear)}
+}
 
 // OmitEmptyPayload has a payload omitempty drops only when it is no bytes.
 type OmitEmptyPayload struct {
@@ -257,6 +246,25 @@ type Presence struct {
 	Kind string  `json:"kind"`
 	Name string  `json:"name,omitempty"`
 	Note *string `json:"note,omitempty"`
+}
+
+// PresenceStruct is a union whose struct member is optional by omitzero,
+// while its case says omitempty, which leaves no struct out.
+type PresenceStruct struct {
+	Kind string `json:"kind"`
+	When Stamp  `json:"when,omitzero"`
+}
+
+// Stamp is a struct member of PresenceStruct.
+type Stamp struct {
+	At int64 `json:"at"`
+}
+
+// PresenceQuoted is a union whose number travels inside a JSON string,
+// while its case sends it bare.
+type PresenceQuoted struct {
+	Kind string `json:"kind"`
+	N    int32  `json:"n,omitempty,string"`
 }
 
 // PresencePointer is Presence with a case whose note is no pointer.
@@ -331,4 +339,85 @@ type RequiredCommand struct {
 	ChatID string `json:"chat_id,omitempty"`
 	// Payload is the command's argument, typed by its case.
 	Payload json.RawMessage `json:"payload,omitempty"`
+}
+
+// PointerLoop is a union whose member is a pointer to itself.
+type PointerLoop struct {
+	Kind string      `json:"kind"`
+	Loop SelfPointer `json:"loop,omitempty"`
+}
+
+// SelfPointer is a pointer to itself.
+type SelfPointer *SelfPointer
+
+// Terminal is a union whose case carries a member as another type at the
+// same pointer depth.
+type Terminal struct {
+	Kind string `json:"kind"`
+	Name string `json:"name,omitempty"`
+}
+
+// Cases names Terminal's one case.
+func (Terminal) Cases() (string, map[string]reflect.Type) {
+	return "kind", map[string]reflect.Type{"a": reflect.TypeFor[terminalName]()}
+}
+
+type terminalName struct {
+	Name int32 `json:"name,omitempty"`
+}
+
+// TerminalRequired is a union whose case requires a member it carries as
+// another type.
+type TerminalRequired struct {
+	Kind  string `json:"kind"`
+	Count *int32 `json:"count,omitempty"`
+}
+
+// Cases names TerminalRequired's cases.
+func (TerminalRequired) Cases() (string, map[string]reflect.Type) {
+	return "kind", map[string]reflect.Type{"a": reflect.TypeFor[terminalRequiredCount](), "b": reflect.TypeFor[terminalRequiredNone]()}
+}
+
+type terminalRequiredCount struct {
+	Count string `json:"count"`
+}
+
+type terminalRequiredNone struct{}
+
+// TextInt writes its text through MarshalText and is read by its kind.
+type TextInt int32
+
+// MarshalText implements encoding.TextMarshaler.
+func (TextInt) MarshalText() ([]byte, error) { return []byte("7"), nil }
+
+// ReadQuoted is a union whose case quotes a member by ,string where it does
+// not; only a read sees the quotes, since MarshalText writes both.
+type ReadQuoted struct {
+	Kind string  `json:"kind"`
+	N    TextInt `json:"n"`
+}
+
+// Cases names ReadQuoted's one case.
+func (ReadQuoted) Cases() (string, map[string]reflect.Type) {
+	return "kind", map[string]reflect.Type{"a": reflect.TypeFor[readQuotedA]()}
+}
+
+type readQuotedA struct {
+	N TextInt `json:"n,string"`
+}
+
+// RawQuoted is a union that holds a member as raw JSON, which its case
+// describes as a quoted number.
+type RawQuoted struct {
+	Kind string          `json:"kind"`
+	N    json.RawMessage `json:"n,omitempty"`
+}
+
+// Cases names RawQuoted's one case.
+func (RawQuoted) Cases() (string, map[string]reflect.Type) {
+	return "kind", map[string]reflect.Type{"a": reflect.TypeFor[rawQuotedA]()}
+}
+
+type rawQuotedA struct {
+	N int32 `json:"n,omitempty,string"`
 }

@@ -8,20 +8,20 @@ This page is for a developer handling what comes back from a call. It covers how
 
 | Status | `errors.Is` matches | `IsTransient` |
 | --- | --- | --- |
-| 1xx, 3xx | no sentinel | false |
+| 1xx, 3xx | no sentinel | false, even under `MarkTransient` |
 | 401 | `ErrUnauthorized` | false, even under `MarkTransient` |
 | 403 | `ErrForbidden` | false, even under `MarkTransient` |
 | 408 | no sentinel | true |
 | 429 | `ErrRateLimited` | false, even under `MarkTransient`; `Do` retries it only with a rate-limit option |
-| other 4xx | no sentinel | false |
-| 500 to 599 | `ErrServerError` | true when `IsRetryableStatus` accepts the code |
-| 600 or more | `ErrServerError` | false |
+| other 4xx | no sentinel | false, even under `MarkTransient` |
+| 500 to 599 | `ErrServerError` | true when `IsRetryableStatus` accepts the code, else false even under `MarkTransient` |
+| 600 or more | `ErrServerError` | false, even under `MarkTransient` |
 
 A 3xx reaches your code only when the client does not follow redirects. That happens under `RefuseAllRedirects`, or any `CheckRedirect` returning `http.ErrUseLastResponse`, and net/http then returns the 3xx response itself with a nil error. A followed redirect never surfaces a 3xx, so a client on `DefaultRedirectPolicy` or an allowlist sees no difference.
 
 Treating that 3xx as an error matters for a client that carries a token and refuses redirects on purpose. Otherwise the unfollowed redirect would pass as a completed request. If one call site must accept a 3xx, check `resp.StatusCode` there.
 
-A 3xx is an ordinary `*StatusError`, so the rest of the package handles it unchanged. `IsTransient` reports false, it matches no sentinel, and `LogSafeError` and the redaction helpers pass it through because it carries no URL. `CheckStatus` is the only status classifier in the package.
+A 3xx is an ordinary `*StatusError`, so the rest of the package handles it unchanged. `IsTransient` reports false, it matches no sentinel, and `LogSafeError` and the redaction helpers keep it as it is, because its text is fixed. `CheckStatus` is the only status classifier in the package.
 
 ## Error types
 
@@ -47,7 +47,7 @@ A 3xx is an ordinary `*StatusError`, so the rest of the package handles it uncha
 | `CauseTimeout` | `timeout` | A deadline or timeout expired, the caller's or one attempt's |
 | `CauseUnknown` | `unknown` | A nil error, a canceled context, a status answer, or anything else |
 
-`CauseOf` tries the causes in the table's order and the first match wins, so a DNS lookup that timed out reads `dns`. A TLS handshake that stalled reads `timeout`, because net/http reports it as a timeout that carries no TLS error. `CauseOf` sees through `Permanent`, `MarkTransient` and `AttemptTimeout`. `IsTransient` accepts the DNS, refused, reset and timeout causes unless the caller's own context ended, and never a TLS failure or an oversized body. A proxy's answer to `CONNECT` has no cause: `IsTransient` accepts a 5xx answer and refuses every other one.
+`CauseOf` tries the causes in the table's order and the first match wins, so a DNS lookup that timed out reads `dns`. A TLS handshake that stalled reads `timeout`, because net/http reports it as a timeout that carries no TLS error. A timeout is any error in the chain that reports one, so a `RoundTripper` of yours that wraps a timeout with `%w` reads `timeout` under net/http's `*url.Error`, whose own `Timeout()` reads only the error it holds. An `AttemptTimeout` mark reads `timeout` where no earlier cause matches, whatever error it wraps. `CauseOf` sees through `Permanent` and `MarkTransient`. `IsTransient` accepts the DNS, refused, reset and timeout causes and never a TLS failure or an oversized body, unless one of its earlier rules decides first: a mark, a status, the caller's own context or a proxy's answer, in the order its doc lists. A proxy's answer to `CONNECT` has no cause: `IsTransient` accepts a 5xx answer a retry can change and refuses every other one.
 
 ## Body helpers
 
@@ -59,6 +59,8 @@ A 3xx is an ordinary `*StatusError`, so the rest of the package handles it uncha
 
 `GetBytes` reads with the same cap-plus-one check as `ReadLimitedBody`, 10 MB unless you set another limit.
 
-`Drain` still matters on Go 1.27, where an HTTP/1 response body drains itself on `Close`. The standard library does not do this for HTTP/2, which every transport httpclient builds attempts, and `Drain` also works on a body that is not an `*http.Response` body.
+`Drain` still matters on Go 1.27, where an HTTP/1 response body drains itself on `Close`. The standard library does not do this for HTTP/2, which every transport httpclient builds attempts, and `Drain` also works on a body that is not an `*http.Response` body. Where both run they do not collide: `Drain` reads first, and a body that ends inside its 64 KB leaves nothing for the standard library to read.
 
-A failed drain only costs connection reuse. `Drain` logs one Debug line, `failed to drain response body`, with no attributes, on `slog.Default()`. It never logs the read error, because the far end writes that text and it can echo a credential from the request URL. [Redirects, TLS and redaction](security-model.md) explains the case.
+The standard library's own drain on an HTTP/1 `Close` has its own budget: up to 256 KiB within 50 ms, only while unread content remains and only when the response's `ContentLength` is at most 256 KiB, an unknown length (-1) included. So a body `ReadLimitedBody` refused as over its limit costs no extra read when the response's `ContentLength` is more than 256 KiB. A chunked body, and one net/http decompressed for you, has an unknown length and passes that check, so after the cap it can cost up to 256 KiB more. `Close` returns before that drain, which runs on net/http's own read loop, so neither case adds latency to your call.
+
+A failed drain only costs connection reuse. `Drain` logs one Debug line, `failed to drain response body`, with no attributes, not even a `WithLabel` `operation`, on `slog.Default()`; the bodies `GetBytes` drains log it on its `WithLogger`. It never logs the read error, because the far end writes that text and it can echo a credential from the request URL. [Redirects, TLS and redaction](security-model.md) explains the case.

@@ -41,8 +41,6 @@ type keyedRuns struct {
 	mu      sync.Mutex
 }
 
-// settled is a run's outcome: the record that answers it, or the refusal
-// that does.
 type settled struct {
 	rec *KeptAnswer
 	err *Error
@@ -82,7 +80,6 @@ func newKeyedRuns(o IdempotencyOptions, l idemLimits) *keyedRuns {
 	}
 }
 
-// admit counts a request under cred, reporting false over either cap.
 func (s *keyedRuns) admit(cred [32]byte) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -94,7 +91,6 @@ func (s *keyedRuns) admit(cred [32]byte) bool {
 	return true
 }
 
-// release returns the count admit took.
 func (s *keyedRuns) release(cred [32]byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -123,10 +119,10 @@ func (s *keyedRuns) unclaim(hs [32]byte) {
 	s.mu.Unlock()
 }
 
-// keyed runs a Keyed row's request at most once per (row, key). The
-// request is counted until its answer's write returns; one claim per
-// (row, key) spans the lookup and the run, and an arrival meeting it
-// answers idempotency_in_flight.
+// keyed runs a Keyed row's request under one claim per (row, key), which
+// spans the lookup and the run; an arrival meeting it answers
+// idempotency_in_flight. The request is counted until its answer's write
+// returns.
 func (a *API) keyed(w http.ResponseWriter, r *http.Request, ep *Endpoint, d *decoded, run http.HandlerFunc) {
 	fp := fingerprint(ep.Name, d)
 	if r.Context().Err() != nil {
@@ -186,8 +182,6 @@ func (a *API) lookup(r *http.Request, ep *Endpoint, k IdempotencyKey) (out looku
 	return lookupResult{at: at, rec: rec, admit: !found}
 }
 
-// fromLookup answers the request of credential digest cred and fingerprint
-// fp from a lookup ev that admitted no run.
 func (a *API) fromLookup(w http.ResponseWriter, r *http.Request, cred, fp [32]byte, ev *lookupResult) {
 	switch {
 	case ev.broke:
@@ -210,10 +204,8 @@ func unknownOutcome() *Error {
 	return &Error{Code: CodeOutcomeUnknown, Message: "the server cannot tell whether the request with this Idempotency-Key ran"}
 }
 
-// runClaim runs the typed stage, then the handler, for kr's claim until
-// end, into a buffer, settles every exit by one Confirm, releases the
-// claim, then answers. The claim is released on every exit, a panic past
-// the handler included.
+// runClaim's release of kr's claim is deferred, so a panic past runBuffered
+// releases it too.
 func (a *API) runClaim(w http.ResponseWriter, r *http.Request, kr *keyedRun, end time.Time, run http.HandlerFunc) {
 	ep, d := kr.ep, kr.d
 	ctx, cancel := context.WithDeadline(r.Context(), end)
@@ -246,6 +238,7 @@ func (a *API) runClaim(w http.ResponseWriter, r *http.Request, kr *keyedRun, end
 		a.table.Catalog.WriteError(w, r, out.err)
 		return
 	}
+	a.markKept(w, r, out.rec, kr.owedFor(out.rec, buf))
 	writeKept(w, out.rec, out.rec.Body)
 }
 
@@ -264,11 +257,13 @@ func (a *API) runBuffered(buf *answerBuffer, r *http.Request, run http.HandlerFu
 }
 
 // settle reads the run's outcome from one Confirm, inserting a kept
-// typed-stage or NoEffect refusal, and answers the record found,
-// internal_not_run when none was written after KeepAnswer refused an
-// answer past MaxAnswer, a handler's store_unavailable as written when
-// none was found, or outcome_unknown for anything else the store does not
-// establish.
+// typed-stage or NoEffect refusal, and answers the record found when its
+// credential and fingerprint are the run's, as Load requires of a replay,
+// internal_not_run when Confirm succeeds with no record after KeepAnswer
+// refused an answer past MaxAnswer, a handler's store_unavailable as written
+// when no record was found (a failed Confirm included), or outcome_unknown
+// for anything else the store does not establish, another request's record
+// included, since the handler may have acted.
 func (a *API) settle(kr *keyedRun, buf *answerBuffer) settled {
 	s, ep, r := a.idem, kr.ep, kr.r
 	ans, captured := buf.answer()
@@ -288,6 +283,10 @@ func (a *API) settle(kr *keyedRun, buf *answerBuffer) settled {
 		return settled{rec: &ans}
 	default:
 		a.logUnsettled(kr, owed, err)
+		return settled{err: unknownOutcome()}
+	}
+	if got.Credential != kr.cred || got.Fingerprint != kr.call.Fingerprint {
+		a.log().ErrorContext(r.Context(), "httpwire: the record Confirm found holds another credential or request, so the run's outcome is unknown", "row", ep.Name)
 		return settled{err: unknownOutcome()}
 	}
 	if captured && (got.Status != buf.status && buf.status != 0 || !bytes.Equal(got.Body, buf.body.Bytes())) {
@@ -326,8 +325,6 @@ func confirm(ctx context.Context, st IdempotencyStore, k IdempotencyKey, ans *Ke
 	return st.Confirm(ctx, k, *ans, insert)
 }
 
-// logUnsettled logs why a run settled with no record: Confirm's error, or
-// owed, the log line for a record the handler should have committed.
 func (a *API) logUnsettled(kr *keyedRun, owed string, err error) {
 	ctx, row := kr.r.Context(), kr.ep.Name
 	switch {
@@ -358,15 +355,19 @@ func cmpStatus(s int) int {
 // replay answers a record with its status, kept headers and body; the
 // API's writer sets Wire-Version and X-Request-Id.
 func (a *API) replay(w http.ResponseWriter, r *http.Request, ans *KeptAnswer) {
-	// The first run's WriteError logged the kept refusal's code on its own
-	// access line; the replay writes it again, so it logs it again.
-	if _, ok := a.table.Catalog.Lookup(ans.Code); ok && ans.Status >= http.StatusBadRequest {
-		logCode(r, ans.Code)
-	}
+	a.markKept(w, r, ans, nil)
 	writeKept(w, ans, ans.Body)
 }
 
-// noEffect reports whether the catalog flags code NoEffect.
+// markKept marks rec, a kept answer about to be written to w, as a
+// refusal when it is one, so the API's writer names its code on the access
+// line and hands f, its auditor record (nil for none), as it sends it.
+func (a *API) markKept(w http.ResponseWriter, r *http.Request, rec *KeptAnswer, f *owedRefusal) {
+	if _, ok := a.table.Catalog.Lookup(rec.Code); f != nil || ok && rec.Status >= http.StatusBadRequest {
+		markOf(r).mark(w.Header(), markedRefusal{owed: f, code: rec.Code, status: rec.Status})
+	}
+}
+
 func (a *API) noEffect(code errcode.Code) bool {
 	spec, ok := a.table.Catalog.Lookup(code)
 	return ok && spec.NoEffect

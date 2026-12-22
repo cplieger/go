@@ -13,9 +13,13 @@ import (
 	"time"
 )
 
-// msgPrivateDirRepaired is the line EnsurePrivateDir logs after repairing a
-// created directory's mode.
-const msgPrivateDirRepaired = "filesafe: created directory did not keep the requested mode; repaired"
+// strangerUID is another user's uid, never the effective uid of the run.
+var strangerUID = func() uint32 {
+	if os.Geteuid() == 4242 {
+		return 4243
+	}
+	return 4242
+}()
 
 // stubFsyncRootDir replaces the package fsyncRootDir seam with one that
 // returns err, restoring the original on test end. Every write entry point
@@ -28,18 +32,23 @@ func stubFsyncRootDir(t *testing.T, err error) {
 }
 
 // recordFsyncRootDir replaces the package fsyncRootDir seam with one that
-// records every dir it is asked to sync and then runs the original,
-// restoring it on test end. Returns a function reporting the recorded dirs
-// in call order. Callers must not use t.Parallel: package state.
-func recordFsyncRootDir(t *testing.T) func() []string {
+// records every directory it is asked to sync, as a path relative to base,
+// and then runs the original, restoring it on test end. Returns a function
+// reporting the recorded directories in call order. Callers must not use
+// t.Parallel: package state.
+func recordFsyncRootDir(t *testing.T, base string) func() []string {
 	t.Helper()
 	orig := fsyncRootDir
 	t.Cleanup(func() { fsyncRootDir = orig })
 	var mu sync.Mutex
 	var seen []string
 	fsyncRootDir = func(root *os.Root, dir string) error {
+		rel, err := filepath.Rel(base, filepath.Join(root.Name(), dir))
+		if err != nil {
+			t.Errorf("fsync outside %s: %v", base, err)
+		}
 		mu.Lock()
-		seen = append(seen, dir)
+		seen = append(seen, rel)
 		mu.Unlock()
 		return orig(root, dir)
 	}
@@ -88,36 +97,23 @@ func stubSyncDirFile(t *testing.T, err error) func() []os.FileInfo {
 	}
 }
 
-// stubFsyncDir replaces the package fsyncDir seam with fn, restoring the
-// original on test end. Callers must not use t.Parallel: package state.
-func stubFsyncDir(t *testing.T, fn func(dir string) error) {
+// sameDirs reports whether got holds exactly the directories at paths, in
+// order.
+func sameDirs(t *testing.T, got []os.FileInfo, paths ...string) bool {
 	t.Helper()
-	orig := fsyncDir
-	t.Cleanup(func() { fsyncDir = orig })
-	fsyncDir = fn
-}
-
-// recordFsyncDir replaces the package fsyncDir seam with one that records
-// every dir it is asked to sync and then runs the original, restoring it on
-// test end. Returns a function reporting the recorded dirs in call order.
-// Callers must not use t.Parallel: package state.
-func recordFsyncDir(t *testing.T) func() []string {
-	t.Helper()
-	orig := fsyncDir
-	t.Cleanup(func() { fsyncDir = orig })
-	var mu sync.Mutex
-	var seen []string
-	fsyncDir = func(dir string) error {
-		mu.Lock()
-		seen = append(seen, dir)
-		mu.Unlock()
-		return orig(dir)
+	if len(got) != len(paths) {
+		return false
 	}
-	return func() []string {
-		mu.Lock()
-		defer mu.Unlock()
-		return slices.Clone(seen)
+	for i, p := range paths {
+		fi, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !os.SameFile(fi, got[i]) {
+			return false
+		}
 	}
+	return true
 }
 
 // withUmask sets the process umask for the test's duration and restores it
@@ -179,30 +175,6 @@ func lstatOccupants(t *testing.T) occupants {
 // found is a stat func that reports fi.
 func found(fi os.FileInfo) func() (os.FileInfo, error) {
 	return func() (os.FileInfo, error) { return fi, nil }
-}
-
-// assertModeTooOpen requires err to be a *ModeTooOpenError naming name with
-// mode want, then widens path to 0777 and requires the error to still report
-// want: the refusal describes what was checked, not what is there now.
-func assertModeTooOpen(t *testing.T, err error, path, name string, want os.FileMode) {
-	t.Helper()
-	if !errors.Is(err, ErrModeTooOpen) {
-		t.Errorf("err = %v, want it to match ErrModeTooOpen", err)
-	}
-	mt, ok := errors.AsType[*ModeTooOpenError](err)
-	if !ok {
-		t.Fatalf("err = %v, want a *ModeTooOpenError", err)
-	}
-	if mt.Name() != name || mt.Mode != want {
-		t.Errorf("ModeTooOpenError = {Name: %q, Mode: %#o}, want {Name: %q, Mode: %#o}", mt.Name(), uint32(mt.Mode), name, uint32(want))
-	}
-	msg := err.Error()
-	if err := os.Chmod(path, 0o777); err != nil {
-		t.Fatalf("chmod %s: %v", path, err)
-	}
-	if mt.Mode != want || err.Error() != msg {
-		t.Errorf("after chmod 0777: Mode %#o, message %q; want Mode %#o and message %q unchanged", uint32(mt.Mode), err.Error(), uint32(want), msg)
-	}
 }
 
 // noFollowErrno is the errno this kernel answers for a no-follow open of the

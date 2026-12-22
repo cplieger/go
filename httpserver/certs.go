@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -13,7 +14,9 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -28,14 +31,15 @@ var errClosed = errors.New("httpserver: Close has been called")
 // CertConfig is where OpenCerts keeps the local root and the serving
 // certificate, and the name every serving certificate carries.
 type CertConfig struct {
-	// Logger receives the store's log lines; nil means slog.Default.
+	// Logger receives the store's log lines and those of the filesafe calls
+	// it makes; nil means slog.Default.
 	Logger *slog.Logger
-	// Dir is the private directory holding the key files, an absolute path
-	// created at 0700 when absent.
+	// Dir is the private directory holding the key files, an absolute path,
+	// used cleaned, created at 0700 when absent.
 	Dir string
-	// TrustBundleFile is where the public trust bundle is written, as PEM at
-	// 0644. Its directory is created at 0755 when absent, but never that
-	// directory's parent. It never names a key file in Dir.
+	// TrustBundleFile is where the public trust bundle is written, as PEM
+	// asked for at 0644. Its directory is created at 0755 when absent, but
+	// never that directory's parent. It never names a key file in Dir.
 	TrustBundleFile string
 	// FixedName is the DNS name every serving certificate carries, at most
 	// 64 bytes; docs/listener.md gives its grammar.
@@ -133,7 +137,7 @@ type Certs struct {
 	cancel    context.CancelFunc
 	dir       *keyDir
 	rearm     chan struct{}
-	bundle    string
+	bundle    *bundleDir
 	fixedName string
 	builders  []gateBuilder
 	closeOnce sync.Once
@@ -167,30 +171,77 @@ func openCerts(ctx context.Context, cfg CertConfig, a *Authorities, o certOption
 	case cfg.TrustBundleFile == "":
 		return nil, errors.New("httpserver: CertConfig.TrustBundleFile is empty")
 	}
-	if _, err := filesafe.EnsurePrivateDir(cfg.Dir); err != nil {
-		return nil, err
-	}
-	bundle, err := resolveBundle(cfg.Dir, cfg.TrustBundleFile)
-	if err != nil {
-		return nil, err
-	}
-	root, err := os.OpenRoot(cfg.Dir)
-	if err != nil {
-		return nil, fsError("httpserver: CertConfig.Dir does not open", err)
-	}
 	logger := orDefault(cfg.Logger)
+	root, err := openKeyRoot(cfg.Dir, logger)
+	if err != nil {
+		return nil, err
+	}
+	bundle, err := openBundle(root, cfg.TrustBundleFile)
+	if err != nil {
+		_ = root.Close()
+		return nil, err
+	}
 	c := &Certs{
 		clock: o.clock, rand: cryptorand.Reader, logger: logger, bundle: bundle, fixedName: cfg.FixedName,
 		dir: &keyDir{root: root, logger: logger}, done: make(chan struct{}), rearm: make(chan struct{}, 1),
 	}
 	if err := c.start(ctx, a); err != nil {
 		_ = root.Close()
+		_ = bundle.root.Close()
 		return nil, err
 	}
 	loopCtx, cancel := context.WithCancel(ctx)
 	c.cancel = cancel
 	go c.run(loopCtx)
 	return c, nil
+}
+
+// ensureKeyDir creates CertConfig.Dir through its parent's handle; tests swap
+// it to put another object at the name between the create and the open.
+var ensureKeyDir = filesafe.EnsurePrivateDirInRoot
+
+// openKeyRoot answers the root the store uses for dir. A link or a FIFO put
+// at dir cannot become it, and the verdict and its one line describe that
+// handle, whatever directory it is.
+func openKeyRoot(dir string, logger *slog.Logger) (*os.Root, error) {
+	if err := filesafe.ValidatePath(dir); err != nil {
+		return nil, err
+	}
+	clean := filepath.Clean(dir)
+	parentDir, name := filepath.Dir(clean), filepath.Base(clean)
+	if parentDir == clean {
+		name = "."
+	}
+	parent, err := openDirRoot(parentDir)
+	if err != nil {
+		return nil, fsError("httpserver: the parent of CertConfig.Dir does not open", err)
+	}
+	defer func() { _ = parent.Close() }()
+	if _, err = ensureKeyDir(parent, name, filesafe.WithLogger(slog.New(slog.DiscardHandler))); err != nil {
+		return nil, err
+	}
+	// The pin opens the directory holding its name's last element, here
+	// dir itself; the file is never opened.
+	root, _, err := filesafe.OpenParentInRoot(parent, filepath.Join(name, rootFileName))
+	if err != nil {
+		return nil, fmt.Errorf("httpserver: CertConfig.Dir does not open: %w", err)
+	}
+	if _, err = filesafe.EnsurePrivateDirInRoot(root, ".", filesafe.WithLogger(logger)); err != nil {
+		_ = root.Close()
+		return nil, err
+	}
+	return root, nil
+}
+
+// openDirRoot opens dir through dir with a trailing separator, which the
+// kernel resolves only to a directory: a FIFO put at dir answers ENOTDIR at
+// once, where os.OpenRoot(dir), which opens with neither O_DIRECTORY nor
+// O_NONBLOCK, would wait for a writer.
+func openDirRoot(dir string) (*os.Root, error) {
+	if !strings.HasSuffix(dir, string(filepath.Separator)) {
+		dir += string(filepath.Separator)
+	}
+	return os.OpenRoot(dir)
 }
 
 // start builds the first generation from the key files: the creation when
@@ -345,7 +396,7 @@ func (c *Certs) Close() error {
 		c.mu.Unlock()
 		// Waited for outside the lock, which the loop takes on every wake-up.
 		<-c.done
-		c.closeErr = c.dir.root.Close()
+		c.closeErr = errors.Join(c.dir.root.Close(), c.bundle.root.Close())
 	})
 	if first {
 		return c.closeErr

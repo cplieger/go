@@ -211,7 +211,7 @@ const nfs4ControlMask = nfs4WriteACL | nfs4WriteOwner
 const nfs4TrivialMask = nfs4ReadNamedAttrs | nfs4ReadAttributes | nfs4ReadACL | nfs4Synchronize
 
 // errACLUnreadable reports a list that is present but could not be evaluated,
-// which the key and custody judges refuse.
+// which the custody judge refuses and a reach reports as unproven.
 var errACLUnreadable = errors.New("the access-control list could not be evaluated")
 
 // errACLDialectUnsupported reports a list in a dialect this package does not
@@ -322,10 +322,11 @@ func getxattrAll(read xattrRead, dialect *aclDialect) ([]byte, error) {
 	return buf[:n], nil
 }
 
-// writersOf returns every principal other than the owner that can modify
-// path. With no list, or under NFSv4, the mode's group and other write bits
-// grant too. Under POSIX.1e they are the list's mask, not a grant, so the list
-// alone answers: reading them as a grant names a group the list denies.
+// writersOf returns every principal but the owner entry (user::, owner@) that
+// can modify path; a named user is returned whatever uid it names. With no
+// list, or under NFSv4, the mode's group and other write bits grant too.
+// Under POSIX.1e the list alone answers: the mode's group field is the list's
+// mask, not a grant, and reading it as one names a group the list denies.
 func writersOf(path string, fi os.FileInfo, stat *syscall.Stat_t) ([]principal, error) {
 	dialect, blob, err := readACLPath(path)
 	if err != nil {
@@ -371,32 +372,34 @@ func controllersOf(path string, stat *syscall.Stat_t) ([]principal, error) {
 	return parseDialect(dialect, blob, stat, wantControl)
 }
 
+const readsLists = true
+
 // fileACLReach returns the classes of principal the list on f's object grants
-// more than the trivial metadata reads to, leaving out the owner and a named
-// user equal to euid. It reads no mode bits; a list it cannot read or decode
-// is an error wrapping errACLUnreadable.
-func fileACLReach(f *os.File, fi os.FileInfo, euid int) (PrincipalClass, error) {
+// more than the trivial metadata reads to, leaving out the owner entry and a
+// named user equal to owner, and whether it decoded a list. It reads no mode
+// bits; a list it cannot read or decode is an error wrapping errACLUnreadable.
+func fileACLReach(f *os.File, fi os.FileInfo, owner int) (PrincipalClass, bool, error) {
 	stat, ok := fi.Sys().(*syscall.Stat_t)
 	if !ok {
-		return 0, fmt.Errorf("%w: the filesystem reported no ownership information", errACLUnreadable)
+		return 0, false, fmt.Errorf("%w: the filesystem reported no ownership information", errACLUnreadable)
 	}
 	dialect, blob, err := readACLFile(f)
 	if err != nil || dialect == nil {
-		return 0, err
+		return 0, false, err
 	}
 	ps, err := parseDialect(dialect, blob, stat, wantReach)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
-	return reachClasses(ps, euid), nil
+	return reachClasses(ps, owner), true, nil
 }
 
 // reachClasses folds ps into a PrincipalClass, leaving out a named user equal
-// to euid, who is the owner by another name.
-func reachClasses(ps []principal, euid int) PrincipalClass {
+// to owner, who is the owner by another name.
+func reachClasses(ps []principal, owner int) PrincipalClass {
 	var c PrincipalClass
 	for _, p := range ps {
-		if p.kind == principalUser && p.id == euid {
+		if p.kind == principalUser && p.id == owner {
 			continue
 		}
 		c |= p.class()
@@ -404,9 +407,9 @@ func reachClasses(ps []principal, euid int) PrincipalClass {
 	return c
 }
 
-// parsePOSIXACL returns the principals other than the owner that a POSIX.1e
-// access list grants any bit of want.posix to. The mask caps named users and
-// groups and the owning group; it does not cap other.
+// parsePOSIXACL returns the principals but user:: that a POSIX.1e access list
+// grants any bit of want.posix to. The mask caps named users and groups and
+// the owning group; it does not cap other.
 func parsePOSIXACL(blob []byte, stat *syscall.Stat_t, want aclWant) ([]principal, error) {
 	entries, err := decodePOSIXACL(blob)
 	if err != nil {
@@ -642,19 +645,13 @@ func fremovexattr(fd int, attr string) error {
 }
 
 // dropInheritedACL leaves the object f is open on, which this package just
-// created, with no list beyond its mode, and reports whether it changed one.
-// A POSIX.1e access list, and on a directory a default list, is removed:
-// neither is stored unless it names more than the mode. An NFSv4 list with a
-// named principal or an inheritable or inherited entry becomes the trivial
-// owner@, group@ and everyone@ list, which the caller's next fchmod recomputes
-// from the mode (measured on OpenZFS with aclmode=passthrough). A list that
-// cannot be read or decoded is an error wrapping errACLUnreadable.
-func dropInheritedACL(f *os.File, dir bool) (bool, error) {
-	dialect, blob, err := readACLFile(f)
-	if err != nil {
-		return false, err
-	}
-	dropped := false
+// created, with no list beyond its mode, and reports whether it changed one:
+// a directory's POSIX.1e default list and a POSIX.1e access list are removed,
+// and an NFSv4 list holding more than the trivial list nfs4TrivialList builds
+// becomes that list, which the next fchmod recomputes (measured on OpenZFS,
+// aclmode=passthrough). An access list it cannot read or decode, or whose
+// change gets EPERM, is left for the reach; any other failure is returned.
+func dropInheritedACL(f *os.File, dir bool) (dropped bool, err error) {
 	err = withFD(f, func(fd int) error {
 		if dir {
 			removed, rerr := removeACLAttr(fd, xattrPOSIXDefaultACL)
@@ -663,25 +660,37 @@ func dropInheritedACL(f *os.File, dir bool) (bool, error) {
 			}
 			dropped = removed
 		}
-		switch {
-		case dialect == nil:
-			return nil
-		case dialect.xattr == xattrPOSIXACL:
-			removed, rerr := removeACLAttr(fd, xattrPOSIXACL)
-			dropped = dropped || removed
-			return rerr
-		}
-		trivial, reset, derr := nfs4TrivialList(blob)
-		if derr != nil {
-			return fmt.Errorf("%w: %s: %w", errACLUnreadable, dialect.xattr, derr)
-		}
-		if !reset {
+		dialect, blob, rerr := readACL(func(attr string, dest []byte) (int, error) {
+			return fgetxattrFn(fd, attr, dest)
+		})
+		if rerr != nil || dialect == nil {
 			return nil
 		}
-		dropped = true
-		return fsetxattrFn(fd, dialect.xattr, trivial)
+		changed, cerr := resetAccessList(fd, dialect, blob)
+		dropped = dropped || changed
+		if errors.Is(cerr, syscall.EPERM) {
+			return nil
+		}
+		return cerr
 	})
 	return dropped, err
+}
+
+// resetAccessList removes or rewrites the access list blob of dialect on fd
+// as dropInheritedACL describes, and reports whether it changed it. A list
+// it cannot decode is left as it is.
+func resetAccessList(fd int, dialect *aclDialect, blob []byte) (bool, error) {
+	if dialect.xattr == xattrPOSIXACL {
+		return removeACLAttr(fd, xattrPOSIXACL)
+	}
+	trivial, reset, err := nfs4TrivialList(blob)
+	if err != nil || !reset {
+		return false, nil
+	}
+	if err := fsetxattrFn(fd, dialect.xattr, trivial); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // removeACLAttr removes attr from fd and reports whether it was there. The
@@ -697,7 +706,10 @@ func removeACLAttr(fd int, attr string) (bool, error) {
 	case n <= 0:
 		return false, nil
 	}
-	if err := fremovexattrFn(fd, attr); err != nil && !errors.Is(err, syscall.ENODATA) {
+	switch err := fremovexattrFn(fd, attr); {
+	case errors.Is(err, syscall.ENODATA):
+		return false, nil
+	case err != nil:
 		return false, err
 	}
 	return true, nil

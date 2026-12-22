@@ -7,7 +7,7 @@ import (
 	"testing"
 	"testing/iotest"
 
-	"github.com/cplieger/go/jsonx"
+	"github.com/cplieger/go/jsonx/v2"
 )
 
 type nameField struct{ Name int }
@@ -67,7 +67,7 @@ func positionedCases() []positionedCase {
 		},
 		{
 			"a repeated struct field whose name starts at byte 10",
-			unmarshal(`{"Name":1,"name":2}`, new(nameField), jsonx.Limits{}),
+			unmarshal(`{"Name":1,"name":2}`, &nameField{Name: 0}, jsonx.Limits{}),
 			jsonx.ErrDuplicateKey, 10, "jsonx: duplicate object key: the member name starting at byte 10",
 		},
 		{
@@ -80,7 +80,7 @@ func positionedCases() []positionedCase {
 		},
 		{
 			"an unknown field whose name starts at byte 7",
-			unmarshal(`{"a":1,"zz":2}`, new(aField), jsonx.Limits{RefuseUnknownFields: true}),
+			unmarshal(`{"a":1,"zz":2}`, &aField{A: 0}, jsonx.Limits{RefuseUnknownFields: true}),
 			jsonx.ErrUnknownField, 7, "jsonx: object member names no struct field: the member name ending at byte 11",
 		},
 		{

@@ -36,7 +36,7 @@ export interface TransportSpec {
   readonly codes: readonly string[];
   /** The codes of `codes` the catalog flags `NoEffect`. */
   readonly noEffect: readonly string[];
-  /** The codes of `noEffect` the catalog flags `PreLookup`. */
+  /** The codes of `codes` the catalog flags `PreLookup`, set apart from `noEffect`. */
   readonly preLookup: readonly string[];
   /** A Keyed row's published x-idempotency. */
   readonly replay?: { readonly windowMs: number };

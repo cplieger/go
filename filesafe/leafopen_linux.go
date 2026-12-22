@@ -8,12 +8,15 @@ import (
 	"syscall"
 )
 
-// oPathDirectory names a directory for openat(2) alone, granting no access to
-// the directory itself, so a parent whose mode permits search but not read
-// still yields a usable descriptor. Package syscall does not export O_PATH on
+// oPath names an entry for fstat(2) and openat(2) alone, granting no access to
+// the entry itself, so a parent whose mode permits search but not read still
+// yields a usable descriptor. Package syscall does not export O_PATH on
 // linux/386, linux/amd64 or linux/arm (syscall/exec_linux_test.go names the
 // first two); the value is the same on every Linux architecture.
-const oPathDirectory = 0x200000 | syscall.O_DIRECTORY
+const (
+	oPath          = 0x200000
+	oPathDirectory = oPath | syscall.O_DIRECTORY
+)
 
 // openatLeaf is the openat(2) every leaf open goes through, a package var so a
 // test can drive openLeafAt's EINTR retry.
@@ -67,53 +70,70 @@ func openLeafAt(dir *os.File, base, display string, flag int) (*os.File, error) 
 	return os.NewFile(uintptr(fd), display), nil
 }
 
-// leafPathErr renames a leaf open's *fs.PathError from the base openat(2) saw
-// to the whole name the caller gave.
-func leafPathErr(err error, clean string) error {
-	if pErr, ok := errors.AsType[*fs.PathError](err); ok {
-		return &fs.PathError{Op: pErr.Op, Path: clean, Err: pErr.Err}
-	}
-	return err
-}
-
 // leafOpenInRootErr reports whether this platform can open a leaf inside a
 // root without following a link at it. Linux can.
 func leafOpenInRootErr() error { return nil }
 
-// openRegularLeafInRoot opens clean's final component read-only through root,
-// refusing a symlink at that component in the kernel. The ancestors resolve
-// through root, in-root links included, as OpenRegularInRootNoFollow
-// documents; only the leaf is opened on the resolved parent's descriptor.
-func openRegularLeafInRoot(root *os.Root, clean string) (*os.File, error) {
-	parent, err := openDirPathInRoot(root, filepath.Dir(clean))
+// leafParent is the directory holding a name's final element, opened once for
+// openat(2) alone, so a parent whose mode permits search but not read serves:
+// the element's lstat and open both run on this one descriptor.
+type leafParent struct{ f *os.File }
+
+// openLeafParentInRoot opens the parent of clean inside root, its ancestors
+// resolving through root, in-root links included, and returns clean's final
+// element. clean must not leave root (validateRootDirName): that element is
+// opened with a raw openat(2), which would follow "..".
+func openLeafParentInRoot(root *os.Root, clean string) (leafParent, string, error) {
+	f, err := openDirPathInRoot(root, filepath.Dir(clean))
 	if err != nil {
-		return nil, err
+		return leafParent{}, "", err
 	}
-	defer func() { _ = parent.Close() }()
-	f, err := openLeafAt(parent, filepath.Base(clean), filepath.Join(root.Name(), clean), os.O_RDONLY)
-	if err != nil {
-		return nil, leafPathErr(err, clean)
-	}
-	return f, nil
+	return leafParent{f}, filepath.Base(clean), nil
 }
 
-// openSyncDirLeafInRoot opens the directory at clean inside root for a flush,
-// refusing a symlink at its final component in the kernel. A name renamed
-// aside and replaced by a link back to its old place is therefore refused
-// outright, with no identity inference to draw.
-func openSyncDirLeafInRoot(root *os.Root, clean string) (*os.File, error) {
-	parent, err := openDirPathInRoot(root, filepath.Dir(clean))
+// openLeafParent is openLeafParentInRoot for the absolute clean, whose
+// ancestors resolve as any absolute path's do; "/" is "." in itself.
+func openLeafParent(clean string) (leafParent, string, error) {
+	dir, base := filepath.Dir(clean), filepath.Base(clean)
+	if base == string(filepath.Separator) {
+		dir, base = clean, "."
+	}
+	f, err := os.OpenFile(dir, oPathDirectory|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return leafParent{}, "", notDirectoryErr(err)
+	}
+	return leafParent{f}, base, nil
+}
+
+func (p leafParent) close() { _ = p.f.Close() }
+
+// lstat reads the entry at base itself, a link included. An O_PATH no-follow
+// open names the entry without opening it, so a device or FIFO there sees no
+// open.
+func (p leafParent) lstat(base string) (os.FileInfo, error) {
+	e, err := openLeafAt(p.f, base, base, oPath)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = parent.Close() }()
-	f, err := openLeafAt(parent, filepath.Base(clean), filepath.Join(root.Name(), clean),
-		os.O_RDONLY|syscall.O_DIRECTORY)
-	if err != nil {
-		return nil, leafPathErr(err, clean)
-	}
-	return f, nil
+	defer func() { _ = e.Close() }()
+	return e.Stat()
 }
+
+// open opens base with flag on the parent's descriptor, refusing a link at
+// base in the kernel; display becomes the handle's Name.
+func (p leafParent) open(base, display string, flag int) (*os.File, error) {
+	return openLeafAt(p.f, base, display, flag)
+}
+
+// openSyncDir opens the directory at base for a flush, refusing a link at base
+// in the kernel, so a name renamed aside and replaced by a link back to its
+// old place is refused outright, with no identity inference to draw.
+func (p leafParent) openSyncDir(base, display string) (*os.File, error) {
+	return p.open(base, display, os.O_RDONLY|syscall.O_DIRECTORY)
+}
+
+// followsLinks is false here: open refuses a link at the name in the kernel.
+func (leafParent) followsLinks() bool { return false }
 
 // openChildDirNoFollow opens name, one directory entry inside parent, without
 // following a symlink at it, so pinChildInRoot's refusal of a link planted
@@ -121,7 +141,7 @@ func openSyncDirLeafInRoot(root *os.Root, clean string) (*os.File, error) {
 func openChildDirNoFollow(parent *os.Root, name string) (*os.File, error) {
 	dir, err := openDirPathInRoot(parent, ".")
 	if err != nil {
-		return nil, err
+		return nil, ReduceOSError(err)
 	}
 	defer func() { _ = dir.Close() }()
 	f, err := openLeafAt(dir, name, name, os.O_RDONLY|syscall.O_DIRECTORY)
@@ -131,13 +151,15 @@ func openChildDirNoFollow(parent *os.Root, name string) (*os.File, error) {
 	return f, nil
 }
 
-// openLockLeafInRoot opens the lock file's base name on root's own
-// descriptor, so the kernel refuses a symlink at that name rather than
-// resolving it.
-func openLockLeafInRoot(root *os.Root, base string, flag int) (*os.File, error) {
+// lockLeafFollowsLinks is false here: openLockLeaf's kernel refuses a link.
+const lockLeafFollowsLinks = false
+
+// openLockLeaf opens the lock file's base name on root's own descriptor, so
+// the kernel refuses a symlink at that name rather than resolving it.
+func openLockLeaf(root *os.Root, base string, flag int) (*os.File, error) {
 	dir, err := openDirPathInRoot(root, ".")
 	if err != nil {
-		return nil, err
+		return nil, ReduceOSError(err)
 	}
 	defer func() { _ = dir.Close() }()
 	return openLeafAt(dir, base, base, flag)

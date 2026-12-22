@@ -1,16 +1,66 @@
 package wiregen
 
+import (
+	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/httpwire/jsonshape"
+)
+
 // These derive every null and absence rule from what encoding/json writes and
 // reads for a field, or from a union case's Required, which overrides both;
 // the TS types, decoders, arbitraries and OpenAPI schemas all read them.
 
-// optional reports whether encoding/json can leave the key out. The TS
-// member is `key?:`, and the decoder reads an absent key or null as absent.
-func (f *fieldInfo) optional() bool { return !f.CaseRequired && (f.Omittable || f.ViaEmbedPtr) }
+// optional reports whether an answer may leave the key out: encoding/json
+// can, as jsonshape's MayOmitOnWrite reads the member (an omit option, or a
+// nil embedded pointer promoting it), unless the union case's Required
+// makes it present (CaseRequired). The TS member is `key?:`;
+// emitOptionalField decides how its decoder reads it.
+func (f *fieldInfo) optional() bool { return !f.CaseRequired && f.member().MayOmitOnWrite() }
 
-// optionalIn reports whether a request may leave the key out: encoding/json
-// also leaves an absent pointer nil.
-func (f *fieldInfo) optionalIn() bool { return !f.CaseRequired && (f.Ptrs > 0 || f.optional()) }
+// optionalIn reports whether a request may leave the key out, as
+// httpwire.RequestMemberOptional reads the member: an omit option, or a
+// pointer encoding/json leaves nil. Promotion through an embedded pointer
+// adds no optionality, as the binder reads it.
+func (f *fieldInfo) optionalIn() bool {
+	return !f.CaseRequired && httpwire.RequestMemberOptional(f.member())
+}
+
+// mayOmit reports whether the form in names may leave f's key out: a
+// request's rule (optionalIn) when in is set, else an answer's (optional).
+func (f *fieldInfo) mayOmit(in *inputs) bool {
+	if in != nil {
+		return f.optionalIn()
+	}
+	return f.optional()
+}
+
+// mayBeNull reports whether f may be null in the form in names, as a member
+// or, with elem, as a collection element: in a request by nullIn or nullElem
+// unless f refuses null, in an answer when f is nullable and, as a member,
+// required.
+func (f *fieldInfo) mayBeNull(in *inputs, elem bool) bool {
+	switch {
+	case in != nil && elem:
+		return f.nullElem() && !f.refusesNull()
+	case in != nil:
+		return f.nullIn() && !f.refusesNull()
+	case elem:
+		return f.nullable()
+	}
+	return f.nullable() && !f.optional()
+}
+
+// leastItems is the least number of items f's Count allows, 0 with none.
+func (f *fieldInfo) leastItems() int {
+	if f.Bounds == nil || !f.Bounds.hasCount {
+		return 0
+	}
+	return f.Bounds.minItems
+}
+
+// member is f's presence as jsonshape reads a JSON member.
+func (f *fieldInfo) member() jsonshape.Member {
+	return jsonshape.Member{Omittable: f.Omittable, Pointer: f.Ptrs > 0, ViaPointer: f.ViaEmbedPtr}
+}
 
 // nullOut reports whether encoding/json can write null for the key: a nil
 // pointer or collection no omit option drops, anything nil under a non-nil
@@ -46,6 +96,11 @@ func (f *fieldInfo) nullIn() bool {
 func (f *fieldInfo) nullElem() bool {
 	return f.Kind != kindRaw && (f.Ptrs > 0 || f.Null || f.nilValue())
 }
+
+// rawNull reports whether raw JSON member f may hold null in the form in
+// names: everywhere but a request's pointer member, whose null httpwire's
+// binder refuses, as encoding/json reads it as absent.
+func (f *fieldInfo) rawNull(in *inputs) bool { return in == nil || f.Ptrs == 0 }
 
 // nilValue reports whether the value under the pointers can be nil.
 func (f *fieldInfo) nilValue() bool {

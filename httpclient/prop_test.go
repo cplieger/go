@@ -1,13 +1,18 @@
 package httpclient
 
 import (
+	"context"
 	"errors"
+	"fmt"
+	"io"
 	"math"
+	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -303,8 +308,8 @@ func TestIsRetryableStatus_cross_classifier_invariants_property(t *testing.T) {
 		if got, want := (&StatusError{Code: code}).IsTransient(), retryable && code != http.StatusTooManyRequests; got != want {
 			t.Fatalf("StatusError{%d}.IsTransient() = %v, want %v (IsRetryableStatus = %v)", code, got, want, retryable)
 		}
-		if got, _ := defaultCheckRetry(t.Context(), &http.Response{StatusCode: code}, nil); got != retryable {
-			t.Fatalf("defaultCheckRetry(HTTP %d) = %v, IsRetryableStatus = %v", code, got, retryable)
+		if got, _ := (&RetryRoundTripper{}).retry(t.Context(), &trip{resp: &http.Response{StatusCode: code}}); got != retryable {
+			t.Fatalf("the transport's default policy on HTTP %d = %v, IsRetryableStatus = %v", code, got, retryable)
 		}
 		if retryable && code != http.StatusRequestTimeout && code != http.StatusTooManyRequests &&
 			!errors.Is(&StatusError{Code: code}, ErrServerError) {
@@ -592,4 +597,57 @@ func flipASCIICase(s string) string {
 		}
 	}
 	return string(b)
+}
+
+// Any tree of this package's wrappers, joins, *url.Error envelopes, network
+// errors and a caller's words, over leaves with fixed answers, reduces to an
+// error that renders none of the foreign words, answers CauseOf, IsTransient
+// and the timeout verdict as the tree did, and reduces to itself again.
+func TestPropLogSafeErrorKeepsTheAnswers(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		in := drawErrorTree(t, 4)
+		got := LogSafeError(in)
+		if all := fmt.Sprintf("%v|%+v|%#v", got, got, got); strings.Contains(all, canaryText) {
+			t.Fatalf("LogSafeError renders a foreign word: %s", all)
+		}
+		if CauseOf(got) != CauseOf(in) || IsTransient(got) != IsTransient(in) || isTimeout(got) != isTimeout(in) {
+			t.Fatalf("answers changed: CauseOf %s -> %s, IsTransient %v -> %v, timeout %v -> %v",
+				CauseOf(in), CauseOf(got), IsTransient(in), IsTransient(got), isTimeout(in), isTimeout(got))
+		}
+		if again := LogSafeError(got); again.Error() != got.Error() {
+			t.Fatalf("LogSafeError(LogSafeError) = %q, want %q", again, got)
+		}
+	})
+}
+
+func drawErrorTree(t *rapid.T, depth int) error {
+	if depth == 0 || rapid.Bool().Draw(t, "leaf") {
+		leaves := []error{
+			io.EOF, io.ErrUnexpectedEOF, context.Canceled, context.DeadlineExceeded,
+			syscall.ECONNREFUSED, syscall.ECONNRESET, syscall.ETIMEDOUT,
+			bodyTimeout{},
+			NewStatusError(http.StatusServiceUnavailable, 0), NewStatusError(http.StatusTooManyRequests, 0),
+			&ResponseTooLargeError{}, &net.DNSError{Name: canaryText, IsNotFound: true},
+			&loud{c: &calls{}, timeout: true}, &loud{c: &calls{}, transient: true}, &loud{c: &calls{}},
+		}
+		return leaves[rapid.IntRange(0, len(leaves)-1).Draw(t, "which")]
+	}
+	child := drawErrorTree(t, depth-1)
+	switch rapid.IntRange(0, 7).Draw(t, "wrap") {
+	case 0:
+		return &url.Error{Op: "Get", URL: "https://" + canaryText + "/", Err: child}
+	case 1:
+		return fmt.Errorf("%s: %w", canaryText, child)
+	case 2:
+		return errors.Join(child, drawErrorTree(t, depth-1))
+	case 3:
+		return Permanent(child)
+	case 4:
+		return MarkTransient(child)
+	case 5:
+		return AttemptTimeout(child)
+	case 6:
+		return newStageError("prepare retry", child)
+	}
+	return &net.OpError{Op: "read", Net: "tcp", Err: child}
 }

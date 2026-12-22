@@ -57,27 +57,17 @@ export const ENVELOPE_FIXTURES: readonly {
   },
   {
     name: "catalog-upstream",
-    body: '{"code":"arr_refused","message":"Sonarr refused the search.","remediation":"Check the Sonarr connection in Settings.","upstream":{"service":"sonarr","status":401,"message":"Unauthorized"},"request_id":"req-1"}\n',
-    valid: true,
-  },
-  {
-    name: "catalog-upstream-message-control",
-    body: '{"code":"arr_refused","message":"Sonarr refused the search.","remediation":"Check the Sonarr connection in Settings.","upstream":{"service":"sonarr","status":400,"message":"Bad [31m key retry "},"request_id":"req-1"}\n',
-    valid: true,
-  },
-  {
-    name: "catalog-upstream-message-long",
-    body: '{"code":"arr_refused","message":"Sonarr refused the search.","remediation":"Check the Sonarr connection in Settings.","upstream":{"service":"sonarr","status":500,"message":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa…"},"request_id":"req-1"}\n',
+    body: '{"code":"arr_refused","message":"Sonarr refused the search.","remediation":"Check the Sonarr connection in Settings.","upstream":{"service":"sonarr","status":401},"request_id":"req-1"}\n',
     valid: true,
   },
   {
     name: "catalog-upstream-no-status",
-    body: '{"code":"arr_refused","message":"Sonarr did not answer.","remediation":"Check the Sonarr connection in Settings.","upstream":{"service":"sonarr","message":"connection refused"},"request_id":"req-1"}\n',
+    body: '{"code":"arr_refused","message":"Sonarr did not answer.","remediation":"Check the Sonarr connection in Settings.","upstream":{"service":"sonarr"},"request_id":"req-1"}\n',
     valid: true,
   },
   {
     name: "catalog-upstream-status-outside-range",
-    body: '{"code":"arr_refused","message":"Sonarr answered oddly.","remediation":"Check the Sonarr connection in Settings.","upstream":{"service":"sonarr","message":"odd"},"request_id":"req-1"}\n',
+    body: '{"code":"arr_refused","message":"Sonarr answered oddly.","remediation":"Check the Sonarr connection in Settings.","upstream":{"service":"sonarr"},"request_id":"req-1"}\n',
     valid: true,
   },
   {
@@ -391,18 +381,8 @@ export const ENVELOPE_FIXTURES: readonly {
     valid: false,
   },
   {
-    name: "refused-upstream-message-over-cap",
-    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","upstream":{"service":"sonarr","message":"ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééa"}}',
-    valid: false,
-  },
-  {
-    name: "refused-upstream-missing-message",
-    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","upstream":{"service":"sonarr","status":401}}',
-    valid: false,
-  },
-  {
     name: "refused-upstream-missing-service",
-    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","upstream":{"status":401,"message":"x"}}',
+    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","upstream":{"status":401}}',
     valid: false,
   },
   {
@@ -417,37 +397,37 @@ export const ENVELOPE_FIXTURES: readonly {
   },
   {
     name: "refused-upstream-service-grammar",
-    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","upstream":{"service":"Sonarr","status":401,"message":"x"}}',
+    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","upstream":{"service":"Sonarr","status":401}}',
     valid: false,
   },
   {
     name: "refused-upstream-status-above-range",
-    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","upstream":{"service":"sonarr","status":600,"message":"x"}}',
+    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","upstream":{"service":"sonarr","status":600}}',
     valid: false,
   },
   {
     name: "refused-upstream-status-below-range",
-    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","upstream":{"service":"sonarr","status":99,"message":"x"}}',
+    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","upstream":{"service":"sonarr","status":99}}',
     valid: false,
   },
   {
     name: "refused-upstream-status-fraction",
-    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","upstream":{"service":"sonarr","status":401.5,"message":"x"}}',
+    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","upstream":{"service":"sonarr","status":401.5}}',
     valid: false,
   },
   {
     name: "refused-upstream-status-null",
-    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","upstream":{"service":"sonarr","status":null,"message":"x"}}',
+    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","upstream":{"service":"sonarr","status":null}}',
     valid: false,
   },
   {
     name: "refused-upstream-status-string",
-    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","upstream":{"service":"sonarr","status":"401","message":"x"}}',
+    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","upstream":{"service":"sonarr","status":"401"}}',
     valid: false,
   },
   {
     name: "refused-upstream-status-zero",
-    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","upstream":{"service":"sonarr","status":0,"message":"x"}}',
+    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","upstream":{"service":"sonarr","status":0}}',
     valid: false,
   },
   {
@@ -591,23 +571,28 @@ export const ENVELOPE_FIXTURES: readonly {
     valid: true,
   },
   {
-    name: "valid-upstream-message-at-cap",
-    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","upstream":{"service":"github","message":"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"}}',
+    name: "valid-upstream-message-ignored",
+    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","upstream":{"service":"github","status":502,"message":"ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééa\\n"}}',
+    valid: true,
+  },
+  {
+    name: "valid-upstream-no-status",
+    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","upstream":{"service":"github"}}',
     valid: true,
   },
   {
     name: "valid-upstream-status-100",
-    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","upstream":{"service":"github","status":100,"message":"Continue"}}',
+    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","upstream":{"service":"github","status":100}}',
     valid: true,
   },
   {
     name: "valid-upstream-status-599",
-    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","upstream":{"service":"github","status":599,"message":"x"}}',
+    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","upstream":{"service":"github","status":599}}',
     valid: true,
   },
   {
     name: "valid-upstream-status-decimal",
-    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","upstream":{"service":"github","status":4.01e2,"message":"x"}}',
+    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","upstream":{"service":"github","status":4.01e2}}',
     valid: true,
   },
 ];

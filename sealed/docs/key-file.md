@@ -5,15 +5,15 @@ This page covers where to put the key file, how one process holds it and how its
 ## Where to put it
 
 - Pass an absolute path from your app's own setting. The module reads no environment variable.
-- Put the file in a directory only the app's user can enter, owned by that user, with no group or other access. `Create` makes a missing directory, one level, at 0700. It also syncs the directory's entry into its parent. So the app's user must be able to read the parent at the start that creates the file.
+- Put the file in a directory only the app's user can enter, owned by that user, with no group or other access. A key directory others can enter still works, with a warning ([What it logs](#what-it-logs)). `Create` makes a missing directory, one level, asking for 0700. It also syncs the directory's entry into its parent. So the app's user must be able to read the parent at the start that creates the file.
 - Pass the directory itself, not a symlink to it. A key directory that is a symlink is refused with `ErrUnsafeKeyFile`. A symlink higher up the path is followed when the `KeyFile` opens the directory.
-- The file is written at 0600, owned by the app's effective user. An open accepts a mode with no permission bit outside 0600, such as 0600 or 0400. It refuses any other bit, another user's file, a symlink and anything that is not a regular file. Any other bit means group or other access, owner execute, setuid, setgid or sticky.
+- The file is written asking for 0600, owned by the app's effective user. An open refuses another user's file, a symlink and anything that is not a regular file. It refuses no mode: a key file others can reach opens with a warning, and `OpenKeyFile` writes it again, asking for its permission bits.
 - The app's user must be able to write in the directory at every start, on a writable filesystem. The lock file, every open of an existing key file and every rotation write there. A read-only key directory refuses every `OpenKeyFile` of an existing key file, with no key.
-- Keep the directory for the key file alone. A `Create` checks that nothing is at the path just before it writes. Only another writer running as the app's user could put a file there in between.
+- Keep the directory for the key file alone. A `Create` checks that nothing is at the path just before it writes. Anyone who can write in the directory could put a file there in between: the lease keeps out only other sealed callers.
 
 ## Opening and creating
 
-`OpenKeyFile` never creates the key file or a directory. For an existing key file it creates the lock file beside it when that is missing, as [One process holds the file](#one-process-holds-the-file) describes. It writes an existing key file again, with the same bytes and the same mode. A file at 0000, which only a privileged user can read, is written at 0400 instead.
+`OpenKeyFile` never creates the key file or a directory. For an existing key file it creates the lock file beside it when that is missing, as [One process holds the file](#one-process-holds-the-file) describes. It writes an existing key file again, with the same bytes, asking filesafe for the same permission bits. A setuid, setgid or sticky bit is not kept, and for a file at 0000, which only a privileged user can read, it asks for 0400 instead.
 
 `OpenKeyFile` hands out its keys only once that write is durable, as [Writes that survive a power loss](durability.md#writes-that-survive-a-power-loss) describes. So change the key file only while every process that opens it is stopped. The next open can overwrite a file anything but sealed writes to the key path while the app runs, with the file that open read.
 
@@ -29,7 +29,7 @@ Call `Create` only at the app's first start, or when the app gives up what a los
 
 ## One process holds the file
 
-Beside the key file, the module keeps an empty lock file, the key file's name with `.lock` added. `Create`, or an `OpenKeyFile` of an existing key file, creates it at 0600 when it is missing, and nothing removes it. Leave it in place at that mode. A lock file that is a symlink, not a regular file, another user's or open to group or other is refused with `ErrUnsafeKeyFile`.
+Beside the key file, the module keeps an empty lock file, the key file's name with `.lock` added. `Create`, or an `OpenKeyFile` of an existing key file, creates it at 0600 when it is missing, and nothing removes it. Leave it in place at that mode. A lock file that is a symlink, not a regular file or another user's is refused with `ErrUnsafeKeyFile`. Its mode is not judged, as filesafe's lease does not judge it: keep the key directory one only the app's user can enter, as [Where to put it](#where-to-put-it) asks, and no other user reaches the lock file.
 
 A `KeyFile` that holds a key holds an exclusive lease on the lock file, from `OpenKeyFile` or `Create` until `Close`. While the key directory and its lock file stay in place, a second `KeyFile` on the same path waits for the lease. In the same process or another, it waits until its context ends, then answers `ErrKeyFileInUse`. So:
 
@@ -62,7 +62,7 @@ The key changes of `rotate-key` and `RetireKey` answer `ErrKeyFileChanged` in th
 
 - The file is missing, or is not a file this `KeyFile` installed or wrote, such as a copy of it. They tell a copy from the file by its inode number. A file system such as ext4 can give a freed number to the next file it makes. So a copy made after the file it copies was replaced or removed can get that file's number, and is then taken for it.
 - Its lock file was replaced.
-- The path names no directory, or another private directory than the one the `KeyFile` opened. A symlink higher up may now point elsewhere, or a file took the place of a directory above it. Or the key directory was moved or made again.
+- The path names no directory, or another directory of the app's user than the one the `KeyFile` opened. A symlink higher up may now point elsewhere, or a file took the place of a directory above it. Or the key directory was moved or made again.
 
 They check this first, so a changed file answers `ErrKeyFileChanged` even where the change would otherwise have had nothing to do.
 
@@ -70,7 +70,19 @@ A `Create` retried over its own file after `ErrNotDurable` answers it in the sam
 
 A person or another tool made the change, so once someone decides which file is right, restart the app. Or close the `KeyFile`, open the path again, and hand every holder of the old `Sealer` the new one.
 
-They check the key directory too, and answer for it before the file and before which directory it is. The key directory's path can name a directory open to group or other, another user's directory, a symlink or a file. While it does, they answer `ErrUnsafeKeyFile` and write nothing, keeping the lease and any file they wrote. That includes a directory another user took, which the app's user can no longer enter. Once it is private again, the call gives its own answer.
+They check the key directory too, and answer for it before the file and before which directory it is. The key directory's path can name another user's directory, a symlink or a file. While it does, they answer `ErrUnsafeKeyFile` and write nothing, keeping the lease and any file they wrote. That includes a directory another user took, which the app's user can no longer enter. Once it is the app's user's own directory again, the call gives its own answer.
+
+## What it logs
+
+sealed's own lines are warnings about who can reach the key file and the files beside it. Pass the app's logger with `WithLogger` to `OpenKeyFile` and to `OpenKeyFileReadOnly`. Without it, or with a nil logger, the lines go to `slog.Default()`, read at each line, so `slog.SetDefault` routes them. A `KeyFile` keeps its logger for `Create`, `rotate-key` and `RetireKey`.
+
+- One `sealed.file.reachable` warning for each key file, key directory, rotation directory, rotation record or copy sealed reads and filesafe does not show as the app's user's alone. Its `file` attribute is `key_file`, `key_dir`, `rotation_dir`, `rotation_record` or `rotation_copy`, and its `reach` attribute says who, in filesafe's words. It holds no path. One call logs each of them once, at the step that judges it. An open looks for the key file first, judges the key directory once it has opened it, and judges the key file when it reads it. So an open that finds no key file at its first look logs neither, and one that stops before the read, such as a lease wait that runs out or a key file gone in between, logs only the directory.
+- filesafe's own lines for what sealed makes or writes: a warning for a directory `Create` or `rotate-key` makes, or `Create` finds, that others can reach, judged on the directory sealed opened after making it; one for each file it writes that others can reach, except the open's write of the file it read; one for a write filesafe cannot report durable; and debug lines where a cleanup step fails.
+- On Linux the reach comes from the mode bits and the access-control list. On macOS and the BSDs filesafe reads no list, so every reach there is unproven and every one of these warnings appears.
+
+The open's write of the key file it read adds no filesafe line: its read logged that file, and a write it cannot report durable answers `ErrNotDurable`. If the new file's reach differs from the one read, the open logs a second `key_file` line for it. The lock file is never judged by its mode and logs nothing.
+
+On Linux a line clears once filesafe can show the object is the app's user's alone: mode 0600 for a file, 0700 for a directory, and no access-control entry that grants anyone else. On macOS and the BSDs the lines stay, since filesafe cannot show who else can reach a file there.
 
 ## What each error means
 
@@ -80,7 +92,7 @@ The errors `rotate-key` and `RetireKey` add are in [What it prints](rotation.md#
 | --- | --- | --- |
 | `ErrNoKey` | An otherwise valid call needs a key, and no key file exists yet or the `KeyFile` is closed. `OpenKeyFileReadOnly` found no key file | Call `Create` at a first start, or show the missing-key state |
 | `ErrLongTTL` | A `Seal` on the key file's `Sealer` with a ttl over the bound `WithLongestTTL` declared, or any `Seal` when none was | Raise the bound in the app's configuration to cover that ttl, or seal the value on a `Sealer` from `Derive` |
-| `ErrUnsafeKeyFile` | Another user could read or replace the key file, its directory or its lock file. One the app's user cannot open also matches `fs.ErrPermission` | Fix the owner and mode, or remove the symlink. After a change of the app's user id, give the files to the new user |
+| `ErrUnsafeKeyFile` | The key file, its directory or its lock file is a symlink, not a regular file or directory, or another user's. Another user's key file the app's user cannot open also matches `fs.ErrPermission` | Give the files to the app's user, or remove the symlink. After a change of the app's user id, give the files to the new user |
 | `ErrKeyFileFormat` | Not a key file this release reads, or over 512 bytes | Restore the key file from a backup, or run the release that wrote it |
 | `ErrKeyFileInUse` | Another `KeyFile` held the lease until the context ended | Stop the other holder, or wait longer |
 | `ErrKeyExists` | `Create` found a key in the `KeyFile`, or another file at the path than its own `ErrNotDurable` write, which on a retry also matches `ErrKeyFileChanged` | Open the existing file instead |
@@ -88,15 +100,14 @@ The errors `rotate-key` and `RetireKey` add are in [What it prints](rotation.md#
 | `ErrNotDurable` | filesafe could not report a write durable, a rename failed, or the write again of a file already at the path failed, as in the write `OpenKeyFile` makes of the file it found | Fix the disk. After `OpenKeyFile`, open again, and after `rotate-key`, run it again. After `Create` or `RetireKey`, retry it on the same `KeyFile` |
 | `io.ErrUnexpectedEOF` | The key file was shorter at the read than at its open | Open again, or retry. If it stays short, restore the key file |
 | `fs.ErrClosed` | A write on a `KeyFile` whose `Close` has begun | Nothing at shutdown, since nothing was written |
-| `fs.ErrPermission` | The app's user cannot read a directory on the path, such as the parent `Create` syncs | Make it readable by the app's user |
-| `filesafe.ErrModeNotStored` | The filesystem did not keep the 0600 of a new key file or lock file | Move the key file to a filesystem that keeps modes |
+| `fs.ErrPermission` | The app's user cannot read a directory on the path, such as the parent `Create` syncs, or cannot open its own key file | Make it readable by the app's user |
 | `filesafe.ErrEmptyPath`, `filesafe.ErrUnsafePath` | The path is empty, relative or holds a NUL byte | Pass an absolute path |
 
 Three failures around a write answer differently:
 
 - The lease failed: the lock file could not be created or opened, as on a read-only filesystem. The call answers the lease's error, never `ErrNotDurable`, and wrote no key file.
 - The write returned an error, before its rename, such as `ENOSPC` or `EACCES` while making the new file, or at the rename. The call answers `ErrNotDurable` wrapping that error. A `Create` or key change with no unproven write answers an error before the rename bare, since the key file is as it was.
-- filesafe could not report the write durable, because the directory sync after the rename failed. The call answers `ErrNotDurable` alone. The sync's own error, such as `EIO`, is not in it, and sealed writes no log line for it.
+- filesafe could not report the write durable, because the directory sync after the rename failed. The call answers `ErrNotDurable` alone. The sync's own error, such as `EIO`, is not in it. filesafe logs a warning for it on the `KeyFile`'s logger, except for the open's write of the key file it read, whose `ErrNotDurable` says it alone.
 
 An error from a done context wraps the context's error. Only a file operation's failure holds a `*sealed.Error`, whose `File` names the file it concerns: `key file`, `lock file`, `key directory` or `rotation directory`. No error shows or hands back a path sealed derived, a key or a line's text. `errors.Is` matches each class, sentinel and errno. `errors.As` reaches the operating system's error only where it names the key file's own path or its directory's, which the caller passed; the operating system's error at the lock file, the rotation directory and its files, a write's temporary file and rename, or the key directory's parent is reduced to its sentinels and errnos.
 

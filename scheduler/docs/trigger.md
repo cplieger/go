@@ -59,9 +59,9 @@ Bind the socket with [ownersock](https://github.com/cplieger/go/tree/main/owners
 Give the socket a private directory of its own, such as `/run/myapp` for `/run/myapp/trigger.sock`. A daemon that does not run as root needs a parent directory it can write, or its image creates the socket directory at build time, owned by the daemon's user at mode 0700. ownersock refuses a path that breaks these rules:
 
 - The path is absolute and clean, and at most 107 bytes, the length a Linux unix socket path holds.
-- Its directory is owned by the server's user and grants no group or other access. `ownersock.Listen` creates a missing directory at mode 0700. It refuses an existing directory that grants group or other access, is owned by another user or is a symlink, and never changes its mode.
+- Its directory is owned by the server's user, and no one but root and that user can modify it or a directory above it ([ownersock's directory rule](https://github.com/cplieger/go/tree/main/ownersock#why-use-it)). `ownersock.Listen` creates a missing directory at mode 0700 and never changes an existing one's mode. It refuses a directory others can modify, one owned by another user and a symlink. A directory others can only read is served, with a warning on the server's logger.
 - The directory is never `/tmp` itself, which every user can open.
-- Starts racing on one path take turns through the lock file `<socket path>.lock` beside the socket. `Listen` creates it at mode 0600 and never removes it. One that is a symlink, is not a regular file, is owned by another user or grants group or other access refuses start.
+- Starts racing on one path take turns through the lock file `<socket path>.lock` beside the socket. `Listen` creates it at mode 0600 and never removes it. One that is a symlink, is not a regular file or is owned by another user refuses start, and so does one others can open in a directory others can reach. A start that waits 10 seconds for the lock fails.
 
 ownersock runs on Linux. A trigger subcommand must run as the daemon's user: `docker exec` runs as the container's user (the image's `USER`, or the `--user` the container was started with) unless you pass `--user`.
 

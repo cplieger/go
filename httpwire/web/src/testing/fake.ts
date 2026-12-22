@@ -1,4 +1,4 @@
-import { decodeEnvelope, singleLine, type EnvelopeField, type ErrorEnvelope } from "../envelope.js";
+import { decodeEnvelope, type EnvelopeField, type ErrorEnvelope } from "../envelope.js";
 import { REQUEST_ID_HEADER, WIRE_VERSION_HEADER } from "../headers.js";
 
 /** One row of a generated client's `ENDPOINTS`. */
@@ -20,12 +20,15 @@ export interface GeneratedEndpoint<T> {
 /** A generated client's `ENDPOINTS`, keyed by row name. */
 export type GeneratedEndpoints = Readonly<Record<string, GeneratedEndpoint<unknown>>>;
 
-// The fixed waits of httpwire's own retryable 503s, catalog.go's libraryDelays.
-const FIXED_WAIT_MS: Readonly<Record<string, number>> = {
+// The default waits of httpwire's built-in retryable 503s and 429s, catalog.go's libraryDelays.
+const DEFAULT_WAIT_MS: Readonly<Record<string, number>> = {
   store_unavailable: 5000,
   accounts_unavailable: 5000,
   sealing_key_unavailable: 5000,
   idempotency_store_full: 60000,
+  held_limit: 1000,
+  rate_limited: 1000,
+  too_many_auth_failures: 60000,
 };
 
 /** A catalog row as the document's `x-error-codes` publishes it. */
@@ -36,7 +39,7 @@ export interface ErrorCodeSpec {
   readonly remediation: string;
   /** The code's `no_effect`: the refused request took no effect. */
   readonly noEffect: boolean;
-  /** The code's `pre_lookup`: answered before any idempotency slot was read; only with `noEffect`. */
+  /** The code's `pre_lookup`: answered before any idempotency slot was read, whatever its `noEffect`. */
   readonly preLookup: boolean;
 }
 
@@ -48,7 +51,7 @@ export interface FakeServerOptions {
   readonly wireVersion: string;
   /** Each code's status and remediation; `refuse` of a code missing here needs its own status. */
   readonly errorCodes?: Readonly<Record<string, ErrorCodeSpec>>;
-  /** The signed-in session's account hint, printable ASCII; absent or `""` when signed out. */
+  /** The account hint: absent or `""` when signed out, else a canonical 128-bit base64url hint. */
   readonly account?: string;
   /** The rows that set or clear the session, as a `SetsCredential` row does. */
   readonly setsCredential?: readonly string[];
@@ -109,7 +112,7 @@ export interface RefuseOptions {
   readonly reason?: string;
   /** The envelope's `fields`. */
   readonly fields?: readonly EnvelopeField[];
-  /** The envelope's `retry_after_ms`, also sent as `Retry-After` in whole seconds; 0 is none. */
+  /** The envelope's `retry_after_ms`, also sent as `Retry-After` in whole seconds; 0, a negative one or none takes the code's default. */
   readonly retryAfterMs?: number;
   /** The envelope's `upstream`. */
   readonly upstream?: ErrorEnvelope["upstream"];
@@ -128,8 +131,9 @@ export interface FakeServer {
   readonly fetch: typeof fetch;
   /**
    * Registers `data` as `ep`'s answer, throwing when the row declares no such status or its decoder
-   * refuses the data. A `Blob` is answered as its bytes and media type (`application/octet-stream`
-   * when it has none), and the decoder gets the `Blob` itself.
+   * refuses what the client will read: the JSON value the fake sends, the `Blob` itself, or
+   * `undefined` for a bodiless status. A `Blob` is answered as its bytes, its media type the
+   * default `Content-Type` (`application/octet-stream` when it has none).
    */
   answer<T>(ep: GeneratedEndpoint<T>, data: T, o?: AnswerOptions): void;
   /** Registers a refusal of `ep` with `code`, throwing when the code is outside the row's union or its status is off the catalog. */
@@ -142,7 +146,6 @@ export interface FakeServer {
   account: string;
 }
 
-// The stream row changefeed's Endpoints names.
 const STREAM_ROW = "events.stream";
 const FEED_VERSION = 1;
 const MAX_REV = 999_999_999_999_999;
@@ -462,8 +465,8 @@ function readBody(text: string): unknown {
 /**
  * A `fetch` that answers only what the given rows can answer: `answer` runs the row's decoder on
  * the data at the answer's status, `refuse` writes an envelope `decodeEnvelope` accepts for a code
- * of the row's union, and a request to a row with no answer, or to no row, rejects and is reported
- * through `reportError`, so a caller that swallows the rejection still fails the test.
+ * of the row's union, and a request to a row with no answer, or to no row, rejects, and is
+ * reported through `reportError` where the runtime has one.
  */
 export function createFakeServer(o: FakeServerOptions): FakeServer {
   const routes: Route[] = Object.values(o.endpoints)
@@ -495,7 +498,7 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
   const register = (name: string, r: Registered): void => {
     registered.set(name, [r, ...(registered.get(name) ?? [])]);
   };
-  // httpwire's wireWriter: the hint once the principal is resolved, and no-store on every answer.
+  // Every answer's default fields, which a test's extra headers override.
   const headers = (
     requestId: string,
     hint: string | undefined,
@@ -530,7 +533,6 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
     const h = headers(requestId, hint, { "Content-Type": "application/json", ...extra });
     return new Response(JSON.stringify(env), { status, headers: h });
   };
-  // The methods some row answers on the path, a HEAD to a credential-setting GET excluded.
   const allowed = (pathname: string): string =>
     ALLOW_METHODS.filter((m) =>
       routes.some(
@@ -540,8 +542,6 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
           r.match(pathname) !== undefined,
       ),
     ).join(", ");
-  // httpwire's API.expected: a malformed or unequal Account-Expect, or none on a write by a
-  // session or to a credential-setting row, is account_mismatch; a Public row checks none.
   const expected = (req: Request, name: string): boolean => {
     if (publicRows.has(name)) {
       return true;
@@ -669,7 +669,10 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
       if (!ep.codes.includes(code)) {
         throw new Error(`fake server: ${code} is not in ${ep.name}'s union`);
       }
-      const spec = o.errorCodes?.[code];
+      const spec =
+        o.errorCodes !== undefined && Object.hasOwn(o.errorCodes, code)
+          ? o.errorCodes[code]
+          : undefined;
       const status = r.status ?? spec?.status;
       if (status === undefined || status < 400 || status > 599) {
         throw new Error(`fake server: ${code} needs a status from 400 to 599`);
@@ -684,15 +687,18 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
         message: internal ? "internal error" : code,
         remediation: spec?.remediation ?? "",
       };
-      // httpwire's Catalog.WriteError writes a code's fixed wait over the caller's, and a zero wait as none.
-      const wait = FIXED_WAIT_MS[code] ?? (r.retryAfterMs === 0 ? undefined : r.retryAfterMs);
+      // httpwire's Catalog.WriteError writes the caller's positive wait, else the code's default.
+      const fallback = Object.hasOwn(DEFAULT_WAIT_MS, code) ? DEFAULT_WAIT_MS[code] : undefined;
+      const wait = r.retryAfterMs !== undefined && r.retryAfterMs > 0 ? r.retryAfterMs : fallback;
+      if (status === 429 && wait === undefined) {
+        throw new Error(`fake server: a 429 carries a wait: give ${code} a retryAfterMs`);
+      }
       const upstream =
         r.upstream === undefined
           ? undefined
           : {
               service: r.upstream.service,
               ...(r.upstream.status === undefined ? {} : { status: r.upstream.status }),
-              message: singleLine(r.upstream.message, 512),
             };
       // A snapshot, so the caller's later edits never reach an answer.
       const extra = structuredClone({

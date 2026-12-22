@@ -39,7 +39,8 @@ const (
 	// it aside, to the name [RootRefusalError.Sibling] gives.
 	RootKeyFileMovedAside
 	// RootKeyFileNotMoved: a commit found an unexpected key file and could not
-	// move it aside, so it is removed by hand before the next call or start.
+	// move it aside or confirm the move, so a file still at its name is
+	// removed by hand before the next call or start.
 	RootKeyFileNotMoved
 )
 
@@ -123,11 +124,12 @@ func (e *RootRefusalError) Error() string {
 func (e *RootRefusalError) File() string { return unboxName(e.file) }
 
 // Sibling is the name in CertConfig.Dir the found file was moved to, or ""
-// when no move took.
+// when no move took or none was confirmed.
 func (e *RootRefusalError) Sibling() string { return unboxName(e.sibling) }
 
-// Unwrap returns the failure underneath, such as a *filesafe.WriteError, or
-// both errors joined when a move aside did not take; nil for a state check.
+// Unwrap returns the failure underneath, nil for a state check. A commit
+// refusal carries the write's *filesafe.WriteError and whichever read-back,
+// move or sync errors occurred; errors.Is and errors.As reach each one.
 func (e *RootRefusalError) Unwrap() error { return e.cause.unwrap() }
 
 // Format writes Error at every verb, %#v included, so no key file name or
@@ -144,7 +146,10 @@ func unboxName(p *string) string {
 	return *p
 }
 
-type causeHolder struct{ err error }
+// causeHolder keeps its error behind a second pointer: a bad verb such as %s
+// makes fmt print the holder from depth 0, which would print an error held by
+// value field by field.
+type causeHolder struct{ err *error }
 
 // holdCause boxes err, and returns nil for a nil error so Unwrap keeps
 // answering nil.
@@ -152,7 +157,7 @@ func holdCause(err error) *causeHolder {
 	if err == nil {
 		return nil
 	}
-	return &causeHolder{err: err}
+	return &causeHolder{err: &err}
 }
 
 // unwrap returns the held error, and nil for no holder.
@@ -160,5 +165,5 @@ func (h *causeHolder) unwrap() error {
 	if h == nil {
 		return nil
 	}
-	return h.err
+	return *h.err
 }

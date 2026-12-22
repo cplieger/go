@@ -21,26 +21,22 @@ func (c *tableChecker) schemes() map[string]bool {
 		if p := schemeProblem(s); p != "" {
 			c.fail("%s: %s", at, p)
 		}
-		if p := c.schemeHeaderProblem(s); p != "" {
+		if p := schemeHeaderProblem(s); p != "" {
 			c.fail("%s: %s", at, p)
 		}
 	}
 	return offered
 }
 
-// schemeHeaderProblem refuses a header scheme whose field the binder or
-// the table uses for something else, since strip deletes the credential's
-// field before the handler: Authorization stays a credential's carrier.
-func (c *tableChecker) schemeHeaderProblem(s Scheme) string {
+// schemeHeaderProblem refuses a header scheme whose field the binder uses
+// for something else, since strip deletes the credential's field before
+// the handler: Authorization stays a credential's carrier.
+func schemeHeaderProblem(s Scheme) string {
 	if s.Kind != SchemeAPIKeyHeader {
 		return ""
 	}
-	canonical := textproto.CanonicalMIMEHeaderKey(s.Param)
-	switch {
-	case canonical != headerAuthorization && slices.Contains(ownedHeaders, canonical):
+	if canonical := textproto.CanonicalMIMEHeaderKey(s.Param); canonical != headerAuthorization && slices.Contains(ownedHeaders, canonical) {
 		return fmt.Sprintf("Param %q is a header httpwire or the platform owns", canonical)
-	case c.t.ClientHeader != "" && canonical == textproto.CanonicalMIMEHeaderKey(c.t.ClientHeader):
-		return fmt.Sprintf("Param %q is the table's ClientHeader", canonical)
 	}
 	return ""
 }
@@ -48,7 +44,7 @@ func (c *tableChecker) schemeHeaderProblem(s Scheme) string {
 // schemeFields refuses a Headers field of ep that is a header scheme's
 // credential field, which strip deletes before the handler.
 func (c *tableChecker) schemeFields(ep *Endpoint, at string) {
-	fields, _ := headerFields(ep.Headers, c.t.ClientHeader)
+	fields, _ := headerFields(ep.Headers)
 	for _, s := range c.t.Schemes {
 		if s.Kind != SchemeAPIKeyHeader {
 			continue
@@ -69,7 +65,7 @@ func schemeProblem(s Scheme) string {
 		if !isToken(s.Param) {
 			return fmt.Sprintf("Param %q is not the cookie or header name an API key travels in", s.Param)
 		}
-	case SchemeBearer, SchemeMutualTLS, SchemeNone:
+	case SchemeBearer, SchemeMutualTLS, SchemeNone, SchemeAmbient:
 		if s.Param != "" {
 			return "Param is set only on an API key scheme"
 		}
@@ -80,7 +76,8 @@ func schemeProblem(s Scheme) string {
 }
 
 // usedSchemes refuses a table scheme no row names in Access.Schemes, so
-// the document declares exactly the schemes rows accept.
+// the table lists only schemes rows accept and the document declares
+// exactly the typed ones among them.
 func (c *tableChecker) usedSchemes(refs []*Endpoint) {
 	used := map[string]bool{}
 	for _, ep := range refs {

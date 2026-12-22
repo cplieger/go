@@ -117,7 +117,7 @@ func TestTheFramingIsFixedAtTheFirstStatus(t *testing.T) {
 		wantErr error // what the producer's refused write answered
 	}{
 		"header edits after the status go nowhere": {
-			row: "archive.export", method: http.MethodPost, path: "/api/archive",
+			row: "archive.export", method: http.MethodPost, path: "/api/archive/export",
 			p: func(w http.ResponseWriter, _ *http.Request) error {
 				w.Header().Set("Content-Type", "application/zip")
 				w.Header().Set("X-Edit", "first")
@@ -132,7 +132,7 @@ func TestTheFramingIsFixedAtTheFirstStatus(t *testing.T) {
 			},
 		},
 		"Content-Length 0 refuses a body and the answer stays held": {
-			row: "archive.export", method: http.MethodPost, path: "/api/archive",
+			row: "archive.export", method: http.MethodPost, path: "/api/archive/export",
 			p: func(w http.ResponseWriter, _ *http.Request) error {
 				w.Header().Set("Content-Length", "0")
 				_, err := w.Write([]byte("PK"))
@@ -142,7 +142,7 @@ func TestTheFramingIsFixedAtTheFirstStatus(t *testing.T) {
 			check: fetched.refused, wantErr: http.ErrContentLength,
 		},
 		"a held write past Content-Length 0 is internal_error though the producer returns nil": {
-			row: "archive.export", method: http.MethodPost, path: "/api/archive",
+			row: "archive.export", method: http.MethodPost, path: "/api/archive/export",
 			p: func(w http.ResponseWriter, _ *http.Request) error {
 				w.Header().Set("Content-Length", "0")
 				_, err := w.Write([]byte("PK"))
@@ -152,7 +152,7 @@ func TestTheFramingIsFixedAtTheFirstStatus(t *testing.T) {
 			check: fetched.refused, wantErr: http.ErrContentLength,
 		},
 		"a started write past its length is aborted though the producer returns nil": {
-			row: "archive.export", method: http.MethodPost, path: "/api/archive",
+			row: "archive.export", method: http.MethodPost, path: "/api/archive/export",
 			p: func(w http.ResponseWriter, _ *http.Request) error {
 				w.Header().Set("Content-Type", "application/zip")
 				w.Header().Set("Content-Length", "2")
@@ -163,7 +163,7 @@ func TestTheFramingIsFixedAtTheFirstStatus(t *testing.T) {
 			check: func(f fetched) bool { return f.err != nil }, wantErr: http.ErrContentLength,
 		},
 		"an empty file is a whole empty answer": {
-			row: "archive.export", method: http.MethodPost, path: "/api/archive",
+			row: "archive.export", method: http.MethodPost, path: "/api/archive/export",
 			p: func(w http.ResponseWriter, _ *http.Request) error {
 				w.Header().Set("Content-Type", "application/zip")
 				w.Header().Set("Content-Length", "0")
@@ -173,7 +173,7 @@ func TestTheFramingIsFixedAtTheFirstStatus(t *testing.T) {
 			check: func(f fetched) bool { return f.whole(http.StatusOK) && f.body == "" },
 		},
 		"an empty write after an exact payload keeps it whole": {
-			row: "archive.export", method: http.MethodPost, path: "/api/archive",
+			row: "archive.export", method: http.MethodPost, path: "/api/archive/export",
 			p: func(w http.ResponseWriter, _ *http.Request) error {
 				w.Header().Set("Content-Type", "application/zip")
 				w.Header().Set("Content-Length", "2")
@@ -186,7 +186,7 @@ func TestTheFramingIsFixedAtTheFirstStatus(t *testing.T) {
 			check: func(f fetched) bool { return f.whole(http.StatusOK) && f.body == "PK" },
 		},
 		"a refusal after a planned length is whole": {
-			row: "archive.export", method: http.MethodPost, path: "/api/archive",
+			row: "archive.export", method: http.MethodPost, path: "/api/archive/export",
 			p: func(w http.ResponseWriter, r *http.Request) error {
 				w.Header().Set("Content-Type", "application/zip")
 				w.Header().Set("Content-Length", "4096")
@@ -196,7 +196,7 @@ func TestTheFramingIsFixedAtTheFirstStatus(t *testing.T) {
 			check: func(f fetched) bool { return f.whole(http.StatusNotFound) && strings.Contains(f.body, `"not_found"`) },
 		},
 		"a refusal through an opaque writer after a prefix is aborted": {
-			row: "archive.export", method: http.MethodPost, path: "/api/archive",
+			row: "archive.export", method: http.MethodPost, path: "/api/archive/export",
 			p: func(w http.ResponseWriter, r *http.Request) error {
 				w.Header().Set("Content-Type", "application/zip")
 				_, _ = w.Write([]byte("PK"))
@@ -238,7 +238,7 @@ func TestTheFramingIsFixedAtTheFirstStatus(t *testing.T) {
 			check: fetched.refused,
 		},
 		"a started short length is aborted": {
-			row: "archive.export", method: http.MethodPost, path: "/api/archive",
+			row: "archive.export", method: http.MethodPost, path: "/api/archive/export",
 			p: func(w http.ResponseWriter, _ *http.Request) error {
 				w.Header().Set("Content-Type", "application/zip")
 				w.Header().Set("Content-Length", "4")
@@ -248,7 +248,7 @@ func TestTheFramingIsFixedAtTheFirstStatus(t *testing.T) {
 			check: func(f fetched) bool { return f.err != nil },
 		},
 		"a started short length behind Gzip is aborted": {
-			row: "archive.export", method: http.MethodPost, path: "/api/archive",
+			row: "archive.export", method: http.MethodPost, path: "/api/archive/export",
 			wrap: httpserver.Gzip(httpserver.WithGzipTypes("application/zip"), httpserver.WithGzipMinBytes(1)),
 			p: func(w http.ResponseWriter, _ *http.Request) error {
 				w.Header().Set("Content-Type", "application/zip")
@@ -259,7 +259,7 @@ func TestTheFramingIsFixedAtTheFirstStatus(t *testing.T) {
 			check: func(f fetched) bool { return f.err != nil },
 		},
 		"a write error from below aborts a started answer": {
-			row: "archive.export", method: http.MethodPost, path: "/api/archive",
+			row: "archive.export", method: http.MethodPost, path: "/api/archive/export",
 			wrap: failSecondWrite,
 			p: func(w http.ResponseWriter, _ *http.Request) error {
 				w.Header().Set("Content-Type", "application/zip")
@@ -327,7 +327,7 @@ func TestNoAnswerLooksCompleteBeforeTheProducerSucceeds(t *testing.T) {
 		meth  string
 	}{
 		"an unknown length flushed, then failing": {
-			meth: http.MethodPost, path: "/api/archive",
+			meth: http.MethodPost, path: "/api/archive/export",
 			h: func(t *testing.T) http.Handler {
 				return producing(t, nil, "archive.export", func(w http.ResponseWriter, _ *http.Request) error {
 					w.Header().Set("Content-Type", "application/zip")
@@ -366,7 +366,7 @@ func TestNoAnswerLooksCompleteBeforeTheProducerSucceeds(t *testing.T) {
 		// Why no producer holds a recoverer: one inside it turns a panic
 		// after a prefix into a nil return, which completes the prefix.
 		"a recoverer inside the producer completes a prefix": {
-			meth: http.MethodPost, path: "/api/archive",
+			meth: http.MethodPost, path: "/api/archive/export",
 			h: func(t *testing.T) http.Handler {
 				inner := httpserver.Recoverer()(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 					w.Header().Set("Content-Type", "application/zip")
@@ -430,11 +430,11 @@ func TestARawRowRefusesHTTP10(t *testing.T) {
 		status int
 	}{
 		"a Raw row of no declared length": {
-			method: http.MethodPost, path: "/api/archive", header: []string{"Account-Expect", fixtureExpect}, status: http.StatusUpgradeRequired,
+			method: http.MethodPost, path: "/api/archive/export", header: []string{"Account-Expect", fixtureExpect}, status: http.StatusUpgradeRequired,
 			p: func(w http.ResponseWriter, _ *http.Request) error { _, err := w.Write([]byte("PK")); return err },
 		},
 		"a Raw row declaring its length": {
-			method: http.MethodPost, path: "/api/archive", header: []string{"Account-Expect", fixtureExpect}, status: http.StatusUpgradeRequired,
+			method: http.MethodPost, path: "/api/archive/export", header: []string{"Account-Expect", fixtureExpect}, status: http.StatusUpgradeRequired,
 			p: func(w http.ResponseWriter, _ *http.Request) error {
 				w.Header().Set("Content-Length", "2")
 				_, err := w.Write([]byte("PK"))
@@ -497,7 +497,7 @@ func TestAHeldAnswerIsReplacedNotAborted(t *testing.T) {
 		return errProducer
 	})
 	overEach(t, h, func(t *testing.T, srv *httptest.Server) {
-		if f := fetch(t, srv, http.MethodPost, "/api/archive"); !f.refused() {
+		if f := fetch(t, srv, http.MethodPost, "/api/archive/export"); !f.refused() {
 			t.Errorf("the client read %d %q (err %v), want internal_error", f.status, f.body, f.err)
 		}
 	})
@@ -510,26 +510,34 @@ func TestAStartedAnswerOverItsUploadCapIsAborted(t *testing.T) {
 	bytesExport(t, c)
 	rowOf(c.tb, "archive.export").MaxBody = 8
 	c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request) error {
+		// Full duplex keeps the upload readable on HTTP/1.1 once the
+		// answer started, so the read reaches the cap.
+		_ = http.NewResponseController(w).EnableFullDuplex()
 		w.Header().Set("Content-Type", "application/zip")
 		_, _ = w.Write([]byte("PK"))
 		_ = http.NewResponseController(w).Flush()
 		_, err := io.Copy(io.Discard, r.Body)
 		return err
 	})
-	c.opts["logger"] = httpwire.WithLogger(slog.New(&logSink{}))
+	log := &logSink{}
+	c.opts["logger"] = httpwire.WithLogger(slog.New(log))
 	srv, cl := serveOver(t, c.mustBuild(t))
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/api/archive", io.NopCloser(strings.NewReader("123456789")))
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/api/archive/export", io.NopCloser(strings.NewReader("123456789")))
 	if err != nil {
 		t.Fatal(err)
 	}
 	expectSession(req)
 	req.Header.Set("Content-Type", "application/octet-stream")
 	resp, err := cl.Do(req)
-	if err == nil {
-		defer resp.Body.Close()
-		if _, err = io.ReadAll(resp.Body); err == nil {
-			t.Errorf("the client read a whole %d after the upload passed its cap", resp.StatusCode)
-		}
+	if err != nil {
+		t.Fatalf("the client read no answer start: %v", err)
+	}
+	defer resp.Body.Close()
+	if body, err := io.ReadAll(resp.Body); err == nil || string(body) != "PK" {
+		t.Errorf("the client read %q (err %v), want PK and then a cut", body, err)
+	}
+	if !log.has("ERROR", "a row's producer read past its upload cap after its answer started", "aborted=true") {
+		t.Errorf("log %q, want the cut answer past the cap logged", log.all())
 	}
 }
 
@@ -544,7 +552,7 @@ func TestAReplacementStartsFromCleanHeaders(t *testing.T) {
 		_, _ = w.Write([]byte("PK"))
 	})
 	srv, cl := serveOver(t, api)
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/api/archive", io.NopCloser(strings.NewReader("123456789")))
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/api/archive/export", io.NopCloser(strings.NewReader("123456789")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -572,7 +580,7 @@ func TestAWholeHeldAnswerIsBounded(t *testing.T) {
 		method, path string
 	}{
 		"a SetsCredential answer": {
-			edit: setsCredential("archive.export"), row: "archive.export", method: http.MethodPost, path: "/api/archive",
+			edit: setsCredential("archive.export"), row: "archive.export", method: http.MethodPost, path: "/api/archive/export",
 			p: func(w http.ResponseWriter, r *http.Request) error {
 				httpwire.SetAccountHint(r.Context(), newHint)
 				w.Header().Set("Set-Cookie", "session=new; Path=/; HttpOnly")
@@ -639,21 +647,21 @@ func TestOnlyTheBinderAnswersItsCodes(t *testing.T) {
 	}
 	cases := map[string]tcase{
 		"bad_query declared by a GET row passes":   {edit: declares("auth.sso"), code: "bad_query", row: "auth.sso", method: http.MethodGet, path: "/api/sso", want: "bad_query"},
-		"bad_query declared by a write row passes": {edit: declares("archive.export"), code: "bad_query", row: "archive.export", method: http.MethodPost, path: "/api/archive", want: "bad_query"},
+		"bad_query declared by a write row passes": {edit: declares("archive.export"), code: "bad_query", row: "archive.export", method: http.MethodPost, path: "/api/archive/export", want: "bad_query"},
 		"invalid_body through an unwrapping wrapper": {
-			code: "invalid_body", row: "archive.export", method: http.MethodPost, path: "/api/archive", via: unwrapping, want: "internal_error",
+			code: "invalid_body", row: "archive.export", method: http.MethodPost, path: "/api/archive/export", via: unwrapping, want: "internal_error",
 		},
 		"invalid_body through an opaque wrapper by the request's mark": {
-			code: "invalid_body", row: "archive.export", method: http.MethodPost, path: "/api/archive", via: opaque, want: "internal_error",
+			code: "invalid_body", row: "archive.export", method: http.MethodPost, path: "/api/archive/export", via: opaque, want: "internal_error",
 		},
 	}
 	for _, code := range []errcode.Code{"invalid_body", "invalid_path", "internal_not_run", "accounts_unavailable"} {
-		cases[string(code)+" natively"] = tcase{code: code, row: "archive.export", method: http.MethodPost, path: "/api/archive", want: "internal_error"}
+		cases[string(code)+" natively"] = tcase{code: code, row: "archive.export", method: http.MethodPost, path: "/api/archive/export", want: "internal_error"}
 		cases[string(code)+" on a SetsCredential GET callback"] = tcase{edit: callback, code: code, row: "auth.sso", method: http.MethodGet, path: "/api/sso", want: "internal_error"}
 	}
 	for _, code := range []errcode.Code{"bad_query", "bad_header", "bad_body"} {
 		cases[string(code)+" undeclared on a GET row"] = tcase{code: code, row: "auth.sso", method: http.MethodGet, path: "/api/sso", want: "internal_error"}
-		cases[string(code)+" undeclared on a write row"] = tcase{code: code, row: "archive.export", method: http.MethodPost, path: "/api/archive", want: "internal_error"}
+		cases[string(code)+" undeclared on a write row"] = tcase{code: code, row: "archive.export", method: http.MethodPost, path: "/api/archive/export", want: "internal_error"}
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -682,12 +690,10 @@ func TestOnlyTheBinderAnswersItsCodes(t *testing.T) {
 	}
 }
 
-// A List GET row's handler answering cursor_invalid answers internal_error:
-// the cursor is the binder's alone.
-func TestAListHandlerNeverAnswersCursorInvalid(t *testing.T) {
+func TestAListHandlerNeverAnswersItsOwnCursorInvalid(t *testing.T) {
 	c := newCase(t)
-	c.binds["jobs.all"] = httpwire.Bind("jobs.all", func(context.Context, httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
-		return nil, &httpwire.Error{Code: "cursor_invalid", Message: "gone"}
+	c.binds["jobs.list"] = httpwire.Bind("jobs.list", func(context.Context, httpwire.Call[noP, jobsQuery, noB, noH]) (httpwire.List[job], error) {
+		return httpwire.List[job]{}, &httpwire.Error{Code: "cursor_invalid", Message: "gone"}
 	})
 	rec := answer(c.mustBuild(t), request(http.MethodGet, "/api/jobs", ""))
 	if got := codeOf(t, rec); got != "internal_error" {
@@ -715,7 +721,7 @@ func TestAWriteErrorWithNoRequestNamesTheRequestsID(t *testing.T) {
 		c.tb.Catalog.WriteError(w, nil, &httpwire.Error{Code: "not_found", Message: "gone"})
 		return nil
 	})
-	rec := answer(c.mustBuild(t), request(http.MethodPost, "/api/archive", ""))
+	rec := answer(c.mustBuild(t), request(http.MethodPost, "/api/archive/export", ""))
 	if env := envelopeOf(t, rec); rec.Code != http.StatusNotFound || env.RequestID != rec.Header().Get("X-Request-Id") {
 		t.Errorf("answered %d with body id %q and header id %q, want 404 and one id", rec.Code, env.RequestID, rec.Header().Get("X-Request-Id"))
 	}
@@ -729,7 +735,7 @@ func TestABodilessHeldAnswerHasNoLength(t *testing.T) {
 		return nil
 	})
 	overEach(t, h, func(t *testing.T, srv *httptest.Server) {
-		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/api/archive", http.NoBody)
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/api/archive/export", http.NoBody)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -775,7 +781,7 @@ func TestAWriteErrorLogsUnderTheCallersRequest(t *testing.T) {
 		c.tb.Catalog.WriteError(w, traced, &httpwire.Error{Code: "not_found", Reason: "Not A Code"})
 		return nil
 	})
-	rec := answer(c.mustBuild(t), request(http.MethodPost, "/api/archive", ""))
+	rec := answer(c.mustBuild(t), request(http.MethodPost, "/api/archive/export", ""))
 	if env := envelopeOf(t, rec); rec.Code != http.StatusNotFound || env.RequestID != rec.Header().Get("X-Request-Id") {
 		t.Errorf("answered %d with body id %q and header id %q, want 404 and one id", rec.Code, env.RequestID, rec.Header().Get("X-Request-Id"))
 	}

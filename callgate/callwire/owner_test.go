@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"github.com/cplieger/go/callgate"
 	"github.com/cplieger/go/callgate/callwire"
 	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/httpwire/httpwiretest"
 	"github.com/cplieger/go/masked"
@@ -98,9 +100,6 @@ func TestRefusalHidesCause(t *testing.T) {
 	})
 }
 
-// TestRefusalOutcome: a write that may have run answers outcome_unknown
-// whatever its error, except a write_redirect, and an error with no gate
-// refusal and a known outcome is the app's own, here internal_error.
 func TestRefusalOutcome(t *testing.T) {
 	held := &callgate.RefusedError{Code: callgate.CodeHeld, Service: service, Until: time.Now().Add(time.Minute)}
 	redirect := &callgate.RefusedError{Code: callgate.CodeWriteRedirect, Service: service, Err: callgate.ErrWriteRedirect}
@@ -118,6 +117,8 @@ func TestRefusalOutcome(t *testing.T) {
 		{name: "unknown_upstream_error", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: cut}, want: "outcome_unknown", status: http.StatusBadGateway},
 		{name: "unknown_redirect", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: redirect}, want: "write_redirect", status: http.StatusBadGateway},
 		{name: "unknown_redirect_reread_refused", r: redirectReread, want: "write_redirect", status: http.StatusBadGateway},
+		{name: "unknown_redirect_after_a_refusal_reduced", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: httpclient.LogSafeError(&url.Error{Op: "Post", URL: "https://api.example.test/items", Err: fmt.Errorf("forge: %w", errors.Join(held, redirect))})}, want: "write_redirect", status: http.StatusBadGateway},
+		{name: "unknown_redirect_sentinel_alone", r: callgate.Result{Outcome: callgate.OutcomeUnknown, Err: fmt.Errorf("forge: %w", callgate.ErrWriteRedirect)}, want: "write_redirect", status: http.StatusBadGateway},
 		{name: "refused_by_the_gate", r: callgate.Result{Outcome: callgate.OutcomeRefused, Err: held}, want: "upstream_held", status: http.StatusServiceUnavailable},
 		{name: "a_calls_refusal", r: callgate.Result{Err: held}, want: "upstream_held", status: http.StatusServiceUnavailable},
 		{name: "refused_upstream_error", r: callgate.Result{Outcome: callgate.OutcomeRefused, Err: cut}, want: "internal_error", status: http.StatusInternalServerError},
@@ -178,6 +179,40 @@ func TestRefusalJoined(t *testing.T) {
 	if w.Code != "upstream_held" || w.RetryAfter != 5*time.Minute || w.Upstream == nil || w.Upstream.Service != service {
 		t.Errorf("errors.Join(cooldown, held) = %+v, want upstream_held retrying after 5m for %q", w, service)
 	}
+}
+
+// TestRefusalReduced: a refusal that httpclient's LogSafeError reduced, as a
+// GetBytes call returns it, answers its code with its own wait and service.
+func TestRefusalReduced(t *testing.T) {
+	now := time.Now()
+	held := &callgate.RefusedError{Code: callgate.CodeHeld, Service: service, Until: now.Add(5 * time.Minute)}
+	err := httpclient.LogSafeError(&url.Error{Op: "Get", URL: "https://api.example.test/items?token=cred-marker", Err: held})
+	if w := answered(t, err, now); w.Code != "upstream_held" || w.RetryAfter != 5*time.Minute || w.Upstream == nil || w.Upstream.Service != service {
+		t.Errorf("a reduced upstream_held refusal = %+v, want upstream_held retrying after 5m for %q", w, service)
+	}
+}
+
+// TestRefusalAfterANilAnswer: an error whose As gives a nil *RefusedError
+// is skipped while the answer looks for the refusal's wait.
+func TestRefusalAfterANilAnswer(t *testing.T) {
+	now := time.Now()
+	held := &callgate.RefusedError{Code: callgate.CodeHeld, Service: service, Until: now.Add(time.Minute)}
+	if w := answered(t, errors.Join(nilAs{}, held), now); w.Code != "upstream_held" || w.RetryAfter != time.Minute {
+		t.Errorf("a held refusal after a nil As answer = %+v, want upstream_held retrying after 1m", w)
+	}
+}
+
+// nilAs answers As for a *RefusedError with a nil one.
+type nilAs struct{}
+
+func (nilAs) Error() string { return "nil as" }
+
+func (nilAs) As(target any) bool {
+	p, ok := target.(**callgate.RefusedError)
+	if ok {
+		*p = nil
+	}
+	return ok
 }
 
 // TestRefusalAnswersItsOwnCode: a refusal whose cause holds an earlier

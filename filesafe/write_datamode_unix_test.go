@@ -5,8 +5,11 @@ package filesafe
 import (
 	"errors"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -19,12 +22,13 @@ func TestWithDataMode_PublishesTheModeAndReportsItsReach(t *testing.T) {
 	}{
 		{"0600", 0o600, nil},
 		{"0400", 0o400, nil},
-		{"0644", 0o644, &Reach{Kind: ReachFile, Principals: PrincipalModeBits}},
-		{"0604", 0o604, &Reach{Kind: ReachFile, Principals: PrincipalModeBits}},
+		{"0644", 0o644, &Reach{Kind: ReachFile, Principals: PrincipalGroupBits | PrincipalOtherBits}},
+		{"0604", 0o604, &Reach{Kind: ReachFile, Principals: PrincipalOtherBits}},
 	} {
 		for _, form := range writeForms() {
 			t.Run(tc.name+" "+form.name, func(t *testing.T) {
 				withUmask(t, 0o077)
+				withoutLists(t)
 				root, dir := openTestRoot(t)
 				res, err := form.write(t.Context(), root, dir, "data.json", []byte("{}"), WithDataMode(tc.mode))
 				if err != nil {
@@ -44,48 +48,112 @@ func TestWithDataMode_PublishesTheModeAndReportsItsReach(t *testing.T) {
 	}
 }
 
-func TestResultReach_IsNilWithoutWithDataMode(t *testing.T) {
-	for name, opts := range map[string][]WriteOption{
-		"no mode option":             nil,
-		"WithMode(0o644)":            {WithMode(0o644)},
-		"WithDataMode then WithMode": {WithDataMode(0o644), WithMode(0o644)},
+// Result.Reach is set under either mode option, as CheckDataFile reads the
+// published file, and only WithMode warns about it. Serial: captureDefault.
+func TestResultReach_IsSetUnderAModeOption(t *testing.T) {
+	for name, tc := range map[string]struct {
+		opts       []WriteOption
+		set, warns bool
+	}{
+		"no mode option":             {},
+		"WithMode(0o644)":            {opts: []WriteOption{WithMode(0o644)}, set: true, warns: true},
+		"WithDataMode then WithMode": {opts: []WriteOption{WithDataMode(0o644), WithMode(0o644)}, set: true, warns: true},
+		"WithMode then WithDataMode": {opts: []WriteOption{WithMode(0o644), WithDataMode(0o644)}, set: true},
 	} {
 		for _, form := range writeForms() {
 			t.Run(name+" "+form.name, func(t *testing.T) {
 				root, dir := openTestRoot(t)
-				res, err := form.write(t.Context(), root, dir, "f", []byte("x"), opts...)
+				logged := captureDefault(t)
+				res, err := form.write(t.Context(), root, dir, "f", []byte("x"), tc.opts...)
 				if err != nil {
 					t.Fatalf("%s = %v, want nil", form.name, err)
 				}
-				if res.Reach != nil {
-					t.Errorf("Result.Reach = %v, want nil", *res.Reach)
+				var want *Reach
+				if tc.set {
+					want = fileReach(t, filepath.Join(dir, "f"))
+					if want == nil {
+						t.Fatal("CheckDataFile(0644) = nil, want group or other reach")
+					}
 				}
+				if !sameReach(res.Reach, want) {
+					t.Errorf("Result.Reach = %v, want %v", res.Reach, want)
+				}
+				if !tc.warns {
+					want = nil
+				}
+				// Off Linux the pending form's 0600 staging file is unproven too, so it
+				// warns at its staging and again at commit.
+				if want != nil && !readsLists && strings.HasPrefix(form.name, "PendingFile") {
+					if n := logged.CountLevelExact(slog.LevelWarn, warnPrivateFile); n != 2 {
+						t.Errorf("%d warnings, want 2: the staging reach, then the commit's", n)
+					}
+					return
+				}
+				assertWarnedReach(t, logged, warnPrivateFile, want)
 			})
 		}
 	}
 }
 
-// WithMode after WithDataMode proves its owner-only staging file again, so a
-// filesystem that does not store the mode fails the write; the reverse order
-// does not.
+// fileReach is CheckDataFile's reach of the file at path.
+func fileReach(t *testing.T, path string) *Reach {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	reach, err := CheckDataFile(f)
+	if err != nil {
+		t.Fatalf("CheckDataFile = %v", err)
+	}
+	return reach
+}
+
+// unprovenAt is the reach a write reports for path when the filesystem did
+// not store its mode: ReachUnproven over the classes the file shows.
+func unprovenAt(t *testing.T, path string) *Reach {
+	t.Helper()
+	r := &Reach{Kind: ReachUnproven}
+	if shown := fileReach(t, path); shown != nil {
+		r.Principals = shown.Principals
+	}
+	return r
+}
+
+// The mode options replace each other: on a filesystem that stores no mode
+// both publish with ReachUnproven, WithMode staging at 0600 and warning, and
+// WithDataMode staging at its own mode, silent. Serial: captureDefault.
 func TestWithDataMode_AndWithModeReplaceEachOther(t *testing.T) {
-	t.Run("WithMode last", func(t *testing.T) {
-		stubEnforceMode(t)
-		_, err := WriteFile(t.Context(), filepath.Join(t.TempDir(), "f"), []byte("x"), WithDataMode(0o644), WithMode(0o600))
-		if !errors.Is(err, ErrModeNotStored) {
-			t.Fatalf("WriteFile = %v, want ErrModeNotStored", err)
-		}
-	})
-	t.Run("WithDataMode last", func(t *testing.T) {
-		stubEnforceMode(t)
-		res, err := WriteFile(t.Context(), filepath.Join(t.TempDir(), "f"), []byte("x"), WithMode(0o600), WithDataMode(0o644))
-		if err != nil {
-			t.Fatalf("WriteFile = %v, want nil", err)
-		}
-		if res.Reach == nil || res.Reach.Kind != ReachUnproven {
-			t.Errorf("Result.Reach = %v, want Kind ReachUnproven", res.Reach)
-		}
-	})
+	for name, tc := range map[string]struct {
+		opts  []WriteOption
+		asked []os.FileMode
+		warns bool
+	}{
+		"WithMode last":     {opts: []WriteOption{WithDataMode(0o644), WithMode(0o600)}, asked: []os.FileMode{0o600, 0o600}, warns: true},
+		"WithDataMode last": {opts: []WriteOption{WithMode(0o600), WithDataMode(0o644)}, asked: []os.FileMode{0o644, 0o644}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			asked := stubEnforceMode(t)
+			logged := captureDefault(t)
+			path := filepath.Join(t.TempDir(), "f")
+			res, err := WriteFile(t.Context(), path, []byte("x"), tc.opts...)
+			if err != nil {
+				t.Fatalf("WriteFile = %v, want nil", err)
+			}
+			want := unprovenAt(t, path)
+			if !sameReach(res.Reach, want) {
+				t.Errorf("Result.Reach = %v, want %v", res.Reach, want)
+			}
+			if got := asked(); !slices.Equal(got, tc.asked) {
+				t.Errorf("asked enforceMode for %#o, want %#o", got, tc.asked)
+			}
+			if !tc.warns {
+				want = nil
+			}
+			assertWarnedReach(t, logged, warnPrivateFile, want)
+		})
+	}
 }
 
 // A mode the filesystem did not store publishes the data and reports a reach
@@ -114,12 +182,12 @@ func failChmodAt(t *testing.T, at int, errno syscall.Errno) {
 	orig := enforceMode
 	t.Cleanup(func() { enforceMode = orig })
 	calls := 0
-	enforceMode = func(f *os.File, want os.FileMode) (os.FileMode, error) {
+	enforceMode = func(f *os.File, want os.FileMode, name string) (os.FileMode, error) {
 		calls++
 		if calls == at {
 			return 0, &fs.PathError{Op: "chmod", Path: f.Name(), Err: errno}
 		}
-		return orig(f, want)
+		return orig(f, want, name)
 	}
 }
 
@@ -132,13 +200,14 @@ func TestWithDataMode_PublishesAChmodEPERM(t *testing.T) {
 		failAt int
 		want   *Reach
 	}{
-		{"at create", 1, &Reach{Kind: ReachFile, Principals: PrincipalModeBits}},
-		{"before the rename", 2, &Reach{Kind: ReachUnproven, Principals: PrincipalModeBits}},
+		{"at create", 1, &Reach{Kind: ReachFile, Principals: PrincipalGroupBits | PrincipalOtherBits}},
+		{"before the rename", 2, &Reach{Kind: ReachUnproven, Principals: PrincipalGroupBits | PrincipalOtherBits}},
 	} {
 		for _, form := range writeForms() {
 			t.Run(tc.name+" "+form.name, func(t *testing.T) {
 				withUmask(t, 0o022)
 				failChmodAt(t, tc.failAt, syscall.EPERM)
+				withoutLists(t)
 				root, dir := openTestRoot(t)
 				res, err := form.write(t.Context(), root, dir, "data", []byte("payload"), WithDataMode(0o644))
 				if err != nil {

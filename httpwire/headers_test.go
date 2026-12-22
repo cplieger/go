@@ -84,7 +84,7 @@ func headerTable(t *testing.T) *httpwire.Table {
 				Headers: h, Access: public,
 			},
 			{
-				Name: "agents.post", Method: http.MethodPost, Path: "/agents/{kind}", Summary: "Post to an agent",
+				Name: "agents.post", Method: http.MethodPost, Path: "/agents/{kind}/post", Summary: "Post to an agent",
 				Description: "Posts one message to an agent.", Params: reflect.TypeFor[agentParams](), Query: reflect.TypeFor[agentQuery](),
 				Request: reflect.TypeFor[agentBody](), Headers: h, Access: public,
 			},
@@ -331,12 +331,12 @@ func TestHeadersDecodeOrder(t *testing.T) {
 		status       int
 		code         errcode.Code
 	}{
-		"a path naming nothing first":             {"/api/agents/tape?limit=1", `{"name":"a"}`, nil, http.StatusNotFound, "invalid_path"},
-		"the query before the headers":            {"/api/agents/book?limit=0", `{"name":"a"}`, nil, http.StatusBadRequest, "bad_query"},
-		"the headers before the typed body":       {"/api/agents/book?limit=1", `{"name":1}`, nil, http.StatusBadRequest, "bad_header"},
-		"the typed body after the headers":        {"/api/agents/book?limit=1", `{"name":1}`, []string{"Grelot-Session", "abc"}, http.StatusBadRequest, "invalid_body"},
-		"a body that is not JSON before the path": {"/api/agents/tape?limit=1", `{`, nil, http.StatusBadRequest, "bad_body"},
-		"the media type before the headers":       {"/api/agents/book?limit=1", `{"name":"a"}`, []string{"Content-Type", "text/plain"}, http.StatusUnsupportedMediaType, "unsupported_media_type"},
+		"a path naming nothing first":             {"/api/agents/tape/post?limit=1", `{"name":"a"}`, nil, http.StatusNotFound, "invalid_path"},
+		"the query before the headers":            {"/api/agents/book/post?limit=0", `{"name":"a"}`, nil, http.StatusBadRequest, "bad_query"},
+		"the headers before the typed body":       {"/api/agents/book/post?limit=1", `{"name":1}`, nil, http.StatusBadRequest, "bad_header"},
+		"the typed body after the headers":        {"/api/agents/book/post?limit=1", `{"name":1}`, []string{"Grelot-Session", "abc"}, http.StatusBadRequest, "invalid_body"},
+		"a body that is not JSON before the path": {"/api/agents/tape/post?limit=1", `{`, nil, http.StatusBadRequest, "bad_body"},
+		"the media type before the headers":       {"/api/agents/book/post?limit=1", `{"name":"a"}`, []string{"Content-Type", "text/plain"}, http.StatusUnsupportedMediaType, "unsupported_media_type"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHeaderAPI(t)
@@ -348,7 +348,7 @@ func TestHeadersDecodeOrder(t *testing.T) {
 	}
 	t.Run("every part decodes", func(t *testing.T) {
 		h := newHeaderAPI(t)
-		rec := post(h, "/api/agents/book?limit=1", `{"name":"a"}`, "Grelot-Session", "abc")
+		rec := post(h, "/api/agents/book/post?limit=1", `{"name":"a"}`, "Grelot-Session", "abc")
 		if rec.Code != http.StatusNoContent || len(h.headers) != 1 || h.headers[0] != (agentHeaders{Session: "abc"}) {
 			t.Errorf("answer %d %s, Headers %+v", rec.Code, rec.Body, h.headers)
 		}
@@ -468,13 +468,13 @@ func TestFingerprintHoldsEachHeaderAsSent(t *testing.T) {
 func TestUnionOfARowWithHeaders(t *testing.T) {
 	t.Run("a table row", func(t *testing.T) {
 		tb := fixtureTable(t)
-		row(tb, "jobs.all").Headers = reflect.TypeFor[agentHeaders]()
+		row(tb, "jobs.list").Headers = reflect.TypeFor[agentHeaders]()
 		got, err := httpwire.Derive(described(tb), guardCodes)
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := join([]errcode.Code{"bad_query", "bad_header", "idempotency_key_unsupported", "upgrade_required", "auth_required"}, everyRow)
-		if e := row(got, "jobs.all").Errors; !slices.Equal(e, want) {
+		want := join([]errcode.Code{"bad_query", "bad_header", "cursor_invalid", "sealing_key_unavailable", "idempotency_key_unsupported", "upgrade_required", "auth_required"}, everyRow)
+		if e := row(got, "jobs.list").Errors; !slices.Equal(e, want) {
 			t.Errorf("Errors = %v, want %v", e, want)
 		}
 	})
@@ -486,64 +486,71 @@ func oneHeader(ft reflect.Type, tag string) reflect.Type {
 }
 
 func headers(t reflect.Type) func(*httpwire.Table) {
-	return edit("jobs.all", func(ep *httpwire.Endpoint) { ep.Headers = t })
+	return edit("jobs.list", func(ep *httpwire.Endpoint) { ep.Headers = t })
 }
 
 func TestDeriveRefusesHeaders(t *testing.T) {
 	text := reflect.TypeFor[sessionToken]()
 	cases := map[string]refusal{
-		"the table's ClientHeader": {
-			headers(oneHeader(text, `header:"fixture-version"`)),
-			[]string{`row "jobs.all": Headers field "Fixture-Version" names the table's ClientHeader`},
+		"Client-Version": {
+			headers(oneHeader(text, `header:"client-version"`)),
+			[]string{`row "jobs.list": Headers field "Client-Version" names a header httpwire or the platform owns`},
+		},
+		"Client-Version on a table with no floor": {
+			func(tb *httpwire.Table) {
+				tb.ClientVersion = false
+				headers(oneHeader(text, `header:"client-version"`))(tb)
+			},
+			[]string{`row "jobs.list": Headers field "Client-Version" names a header httpwire or the platform owns`},
 		},
 		"a field with no header tag": {
 			headers(reflect.TypeFor[struct{ V sessionToken }]()),
-			[]string{`row "jobs.all": Headers field V names no header`},
+			[]string{`row "jobs.list": Headers field V names no header`},
 		},
 		"a header tag with no name": {
 			headers(oneHeader(text, `header:",omitempty"`)),
-			[]string{`row "jobs.all": Headers field V names no header`},
+			[]string{`row "jobs.list": Headers field V names no header`},
 		},
 		"a name outside the token grammar": {
 			headers(oneHeader(text, `header:"Bad Header"`)),
-			[]string{`row "jobs.all": Headers field V names "Bad Header", which is not a header name`},
+			[]string{`row "jobs.list": Headers field V names "Bad Header", which is not a header name`},
 		},
 		"one header named twice": {headers(reflect.TypeFor[struct {
 			A sessionToken `header:"X-Thing"`
 			B sessionToken `header:"x-thing"`
-		}]()), []string{`row "jobs.all": Headers field "X-Thing" is declared twice`}},
+		}]()), []string{`row "jobs.list": Headers field "X-Thing" is declared twice`}},
 		"a field outside the binder set": {
 			headers(oneHeader(reflect.TypeFor[float64](), `header:"X-Thing"`)),
-			[]string{`row "jobs.all": Headers field "X-Thing" is float64, outside the types a header value parses into`},
+			[]string{`row "jobs.list": Headers field "X-Thing" is float64, outside the types a header value parses into`},
 		},
 		"a list": {
 			headers(oneHeader(reflect.TypeFor[heldPaths](), `header:"X-Thing"`)),
-			[]string{`row "jobs.all": Headers field "X-Thing" is a list; a header takes one value`},
+			[]string{`row "jobs.list": Headers field "X-Thing" is a list; a header takes one value`},
 		},
 		"a cursor": {
 			headers(oneHeader(reflect.TypeFor[httpwire.Cursor](), `header:"X-Thing"`)),
-			[]string{`row "jobs.all": Headers field "X-Thing" is an httpwire.Cursor`},
+			[]string{`row "jobs.list": Headers field "X-Thing" is an httpwire.Cursor`},
 		},
 		"a Refusal outside the code grammar": {
 			headers(oneHeader(reflect.TypeFor[badRefusal](), `header:"X-Thing"`)),
-			[]string{`row "jobs.all"`, `Refusal "Not-A-Code"`},
+			[]string{`row "jobs.list"`, `Refusal "Not-A-Code"`},
 		},
-		"Headers not a struct": {headers(reflect.TypeFor[string]()), []string{`row "jobs.all": Headers string is not a struct`}},
-		"Headers is None":      {headers(reflect.TypeFor[httpwire.None]()), []string{`row "jobs.all": Headers is httpwire.None`}},
+		"Headers not a struct": {headers(reflect.TypeFor[string]()), []string{`row "jobs.list": Headers string is not a struct`}},
+		"Headers is None":      {headers(reflect.TypeFor[httpwire.None]()), []string{`row "jobs.list": Headers is httpwire.None`}},
 	}
-	// RFC 9110 sections 7.6.1 and 8, httputil's hop-by-hop list, and the
-	// headers the binder reads itself.
+	// RFC 9110 sections 7.6.1 and 8, httputil's hop-by-hop list, the
+	// headers the binder reads itself, and Wire-Passive, the app's.
 	for tag, canonical := range map[string]string{
 		"Content-Type": "Content-Type", "content-length": "Content-Length", "Idempotency-Key": "Idempotency-Key", "If-Match": "If-Match",
 		"if-none-match": "If-None-Match",
 		"Authorization": "Authorization", "Cookie": "Cookie", "Host": "Host", "Connection": "Connection", "Keep-Alive": "Keep-Alive",
 		"Proxy-Connection": "Proxy-Connection", "Proxy-Authenticate": "Proxy-Authenticate", "Proxy-Authorization": "Proxy-Authorization",
 		"TE": "Te", "Trailer": "Trailer", "Transfer-Encoding": "Transfer-Encoding", "Upgrade": "Upgrade", "Wire-Version": "Wire-Version",
-		"X-Request-ID": "X-Request-Id",
+		"X-Request-ID": "X-Request-Id", "wire-passive": "Wire-Passive",
 	} {
 		cases["the owned header "+tag] = refusal{
 			headers(oneHeader(text, `header:"`+tag+`"`)),
-			[]string{`row "jobs.all": Headers field "` + canonical + `" names a header httpwire or the platform owns`},
+			[]string{`row "jobs.list": Headers field "` + canonical + `" names a header httpwire or the platform owns`},
 		}
 	}
 	runRefusals(t, cases)
@@ -601,11 +608,12 @@ func TestNewHoldsHeadersToTheBinding(t *testing.T) {
 func TestCheckHeaders(t *testing.T) {
 	text := reflect.TypeFor[sessionToken]()
 	for name, h := range map[string]reflect.Type{
-		"a struct of every value type": reflect.TypeFor[agentHeaders](),
-		"None":                         reflect.TypeFor[httpwire.None](),
+		"a struct of every value type":        reflect.TypeFor[agentHeaders](),
+		"None":                                reflect.TypeFor[httpwire.None](),
+		"a value-receiver rule on the struct": reflect.TypeFor[valueRuleHeaders](),
 	} {
 		t.Run("accepts "+name, func(t *testing.T) {
-			if err := httpwire.CheckHeaders(h, "Fixture-Version"); err != nil {
+			if err := httpwire.CheckHeaders(h); err != nil {
 				t.Errorf("CheckHeaders = %v, want nil", err)
 			}
 		})
@@ -615,7 +623,7 @@ func TestCheckHeaders(t *testing.T) {
 		want []string
 	}{
 		"an owned header in any case": {oneHeader(text, `header:"cookie"`), []string{`Headers field "Cookie" names a header httpwire or the platform owns`}},
-		"the client header":           {oneHeader(text, `header:"fixture-version"`), []string{`Headers field "Fixture-Version" names the table's ClientHeader`}},
+		"Client-Version":              {oneHeader(text, `header:"client-version"`), []string{`Headers field "Client-Version" names a header httpwire or the platform owns`}},
 		"a value type no header parses into": {
 			oneHeader(reflect.TypeFor[float64](), `header:"X-Thing"`),
 			[]string{`Headers field "X-Thing" is float64, outside the types a header value parses into`},
@@ -626,6 +634,7 @@ func TestCheckHeaders(t *testing.T) {
 		"a list":                             {oneHeader(reflect.TypeFor[heldPaths](), `header:"X-Thing"`), []string{`Headers field "X-Thing" is a list; a header takes one value`}},
 		"a Refusal outside the code grammar": {oneHeader(reflect.TypeFor[badRefusal](), `header:"X-Thing"`), []string{`Refusal "Not-A-Code"`}},
 		"not a struct":                       {reflect.TypeFor[string](), []string{`Headers string is not a struct`}},
+		"a rule on the struct's pointer receiver": {reflect.TypeFor[ruleHeaders](), []string{onPart("ruleHeaders", "Values")}},
 		// https://fetch.spec.whatwg.org/#forbidden-request-header
 		"a name Fetch forbids, in any case": {
 			oneHeader(text, `header:"accept-encoding"`),
@@ -645,7 +654,7 @@ func TestCheckHeaders(t *testing.T) {
 		}](), []string{`Headers field "Host" names a header httpwire or the platform owns`, `Headers field "X-B" is float64`}},
 	} {
 		t.Run("refuses "+name, func(t *testing.T) {
-			err := httpwire.CheckHeaders(tc.h, "Fixture-Version")
+			err := httpwire.CheckHeaders(tc.h)
 			var errs []error
 			if j, ok := err.(interface{ Unwrap() []error }); ok {
 				errs = j.Unwrap()
@@ -660,7 +669,7 @@ func TestCheckHeaders(t *testing.T) {
 				if !strings.Contains(errs[i].Error(), w) {
 					t.Errorf("error %d %q does not hold %q", i, errs[i], w)
 				}
-				if derr == nil || !strings.Contains(derr.Error(), `row "jobs.all": `+errs[i].Error()) {
+				if derr == nil || !strings.Contains(derr.Error(), `row "jobs.list": `+errs[i].Error()) {
 					t.Errorf("Derive = %v, which does not give %q", derr, errs[i])
 				}
 			}
@@ -672,13 +681,13 @@ func TestCheckHeaders(t *testing.T) {
 			"Connection", "Content-Length", "Cookie", "Cookie2", "Date", "DNT", "Expect", "Host", "Keep-Alive",
 			"Origin", "Referer", "Set-Cookie", "TE", "Trailer", "Transfer-Encoding", "Upgrade", "Via",
 		} {
-			if err := httpwire.CheckHeaders(oneHeader(text, `header:"`+name+`"`), ""); err == nil {
+			if err := httpwire.CheckHeaders(oneHeader(text, `header:"`+name+`"`)); err == nil {
 				t.Errorf("CheckHeaders accepts %s", name)
 			}
 		}
 	})
 	t.Run("refuses a nil type", func(t *testing.T) {
-		if err := httpwire.CheckHeaders(nil, ""); err == nil {
+		if err := httpwire.CheckHeaders(nil); err == nil {
 			t.Error("CheckHeaders(nil) = nil, want an error")
 		}
 	})
@@ -688,7 +697,7 @@ func TestCheckHeaders(t *testing.T) {
 // from the value type's own bound methods, a text value held to
 // PatternHeader (RFC 9110 section 5.5), and CheckHeaders's refusals.
 func TestHeaderFields(t *testing.T) {
-	got, err := httpwire.HeaderFields(reflect.TypeFor[agentHeaders](), "Fixture-Version")
+	got, err := httpwire.HeaderFields(reflect.TypeFor[agentHeaders]())
 	if err != nil {
 		t.Fatalf("HeaderFields: %v", err)
 	}
@@ -724,22 +733,37 @@ func TestHeaderFields(t *testing.T) {
 
 	type refused struct {
 		Key     sessionToken `header:"Idempotency-Key"`
-		Floor   sessionToken `header:"fixture-version"`
+		Floor   sessionToken `header:"client-version"`
 		Session sessionToken `header:"Grelot-Session"`
 	}
 	typ := reflect.TypeFor[refused]()
-	fields, err := httpwire.HeaderFields(typ, "Fixture-Version")
-	check := httpwire.CheckHeaders(typ, "Fixture-Version")
+	fields, err := httpwire.HeaderFields(typ)
+	check := httpwire.CheckHeaders(typ)
 	switch {
 	case err == nil || check == nil || err.Error() != check.Error():
 		t.Fatalf("HeaderFields error = %v, want CheckHeaders's %v", err, check)
 	case fields != nil:
 		t.Errorf("HeaderFields answered %+v beside its error", fields)
-	case !strings.Contains(err.Error(), `"Idempotency-Key"`) || !strings.Contains(err.Error(), `"Fixture-Version"`):
+	case !strings.Contains(err.Error(), `"Idempotency-Key"`) || !strings.Contains(err.Error(), `"Client-Version"`):
 		t.Errorf("HeaderFields error %q does not name both refused headers", err)
 	}
-	if _, err := httpwire.HeaderFields(nil, ""); err == nil {
+	if _, err := httpwire.HeaderFields(nil); err == nil {
 		t.Error("HeaderFields of a nil type answered no error")
+	}
+	vf, err := httpwire.HeaderFields(reflect.TypeFor[valueRuleHeaders]())
+	twin, terr := httpwire.HeaderFields(reflect.TypeFor[struct {
+		Mode jobState `header:"X-Mode"`
+	}]())
+	if err != nil || terr != nil || len(vf) != 1 || !reflect.DeepEqual(vf, twin) {
+		t.Fatalf("HeaderFields(valueRuleHeaders) = %+v, %v, want its rule-free twin's %+v, %v", vf, err, twin, terr)
+	}
+	if s := vf[0].Schema; vf[0].Name != "X-Mode" || !vf[0].Required || s["type"] != "string" || s["x-max-bytes"] != 16 {
+		t.Errorf("HeaderFields(valueRuleHeaders) = %+v, want X-Mode required, a string of at most 16 bytes", vf[0])
+	}
+	rh := reflect.TypeFor[ruleHeaders]()
+	rcheck := httpwire.CheckHeaders(rh)
+	if _, err := httpwire.HeaderFields(rh); err == nil || rcheck == nil || err.Error() != rcheck.Error() || !strings.Contains(err.Error(), onPart("ruleHeaders", "Values")) {
+		t.Errorf("HeaderFields(ruleHeaders) error = %v, want CheckHeaders's %v naming the part rule", err, rcheck)
 	}
 }
 

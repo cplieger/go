@@ -14,19 +14,15 @@ import (
 	"github.com/cplieger/go/httpwire"
 )
 
-// Each httpserver code is PreLookup exactly when httpserver flags it
-// NoEffect and every httpserver writer of it answers before a handler runs
-// (httpserver v2.0.0-dev.15): the router
-// (ops.go, outage.go), the chain's middleware (hostallowlist.go,
-// loopbackonly.go, ratelimit.go, keyedrate.go, crossorigin.go). A code a
-// handler or a writer after it answers is not: recovery's internal_error
-// (middleware.go:186), RouteTimeout's timeout (middleware.go:567),
-// DecodeBody's bad_request (prelude.go:232, called inside a handler) and the
-// SPA handler's own answers (spa.go:261, 321).
+// Each httpserver code httpserver.PreRouteCodes does not list is PreLookup
+// exactly when httpserver flags it NoEffect and every httpserver writer of
+// it answers before a handler runs: the key rates (ratelimit.go,
+// keyedrate.go). A code a handler or a writer after it answers is not:
+// recovery's internal_error, RouteTimeout's timeout, DecodeBody's
+// bad_request (called inside a handler) and the SPA handler's own answers
+// (spa.go). Nor is not_found, though NoEffect: a handler answers its own
+// lookup miss with it.
 var serverPreLookupWant = map[errcode.Code]bool{
-	"cross_origin_refused":   true,
-	"host_not_allowed":       false,
-	"loopback_only":          false,
 	"method_not_allowed":     false,
 	"not_found":              false,
 	"rate_limited":           true,
@@ -36,17 +32,12 @@ var serverPreLookupWant = map[errcode.Code]bool{
 	"precondition_failed":    false,
 	"timeout":                false,
 	"ui_unbuilt":             false,
-	// The listener's gates answer both before any route.
-	"auth_https_required":      true,
-	"forwarded_proto_required": true,
-	// CanonicalPaths answers it before any route (canonicalpaths.go, dev.33).
-	"non_canonical_path": true,
 }
 
-// PreLookup says nothing ran, so it implies NoEffect for every code a new
-// catalog holds, httpserver's included: a chain code httpserver does not
-// flag NoEffect is not PreLookup.
-func TestPreLookupImpliesNoEffect(t *testing.T) {
+// Every built-in PreLookup code is NoEffect too, httpserver's included:
+// the built-ins keep the flags they were published with, though an app's
+// PreLookup code may lack NoEffect.
+func TestBuiltinPreLookupCodesAreNoEffect(t *testing.T) {
 	c := newCatalog(t)
 	for _, code := range httpwire.CatalogCodes(c) {
 		if spec, _ := c.Lookup(code); c.PreLookup(code) && !spec.NoEffect {
@@ -55,11 +46,20 @@ func TestPreLookupImpliesNoEffect(t *testing.T) {
 	}
 }
 
+// Every httpserver code is either one PreRouteCodes lists, which the gates
+// answer before any route and so is PreLookup, or classified by httpwire.
 func TestEveryServerCodeIsClassified(t *testing.T) {
 	c := newCatalog(t)
+	preRoute := httpserver.PreRouteCodes()
 	for code := range httpserver.CodeSpecs() {
-		if _, ok := httpwire.ServerPreLookup[code]; !ok {
-			t.Errorf("httpserver's code %q has no PreLookup classification in httpwire", code)
+		_, classified := httpwire.ServerPreLookup[code]
+		if pre := slices.Contains(preRoute, code); classified == pre {
+			t.Errorf("httpserver's code %q: classified %v, in PreRouteCodes %v; want exactly one", code, classified, pre)
+		}
+	}
+	for _, code := range preRoute {
+		if _, ok := httpserver.CodeSpecs()[code]; !ok || !c.PreLookup(code) {
+			t.Errorf("pre-route code %q: in CodeSpecs %v, PreLookup %v; want both", code, ok, c.PreLookup(code))
 		}
 	}
 	for code, want := range httpwire.ServerPreLookup {
@@ -103,36 +103,23 @@ func TestLibraryCodesPreLookup(t *testing.T) {
 			t.Errorf("library code %q has no stated PreLookup", code)
 			continue
 		}
-		spec, _ := c.Lookup(code)
 		if got := c.PreLookup(code); got != w {
 			t.Errorf("PreLookup(%q) = %v, want %v", code, got, w)
-		}
-		if c.PreLookup(code) && !spec.NoEffect {
-			t.Errorf("%q is PreLookup without NoEffect; the flag implies NoEffect", code)
 		}
 	}
 }
 
-// At wire, before any slot is read, only a PreLookup code leaves: another,
-// here a hold answering an app code of a row's own, is a wiring bug
-// answered internal_not_run and logged.
-func TestTheWriterHoldsTheWireStageToPreLookupCodes(t *testing.T) {
+// Before the handler, a code its stage may answer leaves as written.
+func TestTheStagesBeforeTheHandlerAnswerTheirCodes(t *testing.T) {
 	f := newDrive(t)
-	rec := answer(f, request(http.MethodGet, "/api/events/wait", "", hHold, "job_running"))
-	if rec.Code != http.StatusInternalServerError || codeOf(t, rec) != "internal_not_run" {
-		t.Errorf("a hold's job_running answered %d %s, want 500 internal_not_run", rec.Code, rec.Body)
-	}
-	if !f.log.has("ERROR", "job_running") {
-		t.Errorf("the unflagged code at wire was not logged: %v", f.log.all())
-	}
-	rec = answer(f, request(http.MethodGet, "/api/events/wait", "", hHold, "held_limit"))
+	rec := answer(f, request(http.MethodGet, "/api/events/wait", "", hHold, "held_limit"))
 	if codeOf(t, rec) != "held_limit" {
 		t.Errorf("a hold's PreLookup held_limit answered %d %s, want it unchanged", rec.Code, rec.Body)
 	}
 	tb := f.api.Table()
-	jobs := tb.Endpoints[slices.IndexFunc(tb.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Name == "jobs.all" })]
+	jobs := tb.Endpoints[slices.IndexFunc(tb.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Name == "jobs.list" })]
 	if !slices.Contains(jobs.Errors, "bad_query") {
-		t.Fatal("jobs.all does not take a query")
+		t.Fatal("jobs.list does not take a query")
 	}
 	rec = answer(f, request(http.MethodGet, "/api/jobs?state="+strings.Repeat("s", 17), ""))
 	if codeOf(t, rec) != "bad_query" {
@@ -189,19 +176,60 @@ type codesGuard struct {
 
 func (g codesGuard) Codes(httpwire.Access) []errcode.Code { return g.codes }
 
-// Derive refuses a row of the binder's whose own codes hold a PreLookup
-// code, so a kept refusal never carries pre_lookup.
-func TestDeriveRefusesARowsOwnPreLookupCode(t *testing.T) {
-	tb := fixtureTable(t)
-	i := slices.IndexFunc(tb.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Name == "jobs.start" })
-	tb.Endpoints[i].Codes = append(tb.Endpoints[i].Codes, "auth_required")
-	_, err := httpwire.Derive(described(tb), guardCodes)
-	if err == nil || !strings.Contains(err.Error(), `"auth_required"`) {
-		t.Errorf("Derive = %v; want a refusal naming auth_required", err)
+// New checks the codes a guard declares for each RecentAuth form
+// PersonGuard.Person may ask on a row listing PersonActions as it checks
+// those for a row's own Access, since the row's union holds both.
+func TestNewChecksTheGuardCodesOfEachPersonForm(t *testing.T) {
+	for name, tc := range map[string]struct {
+		code errcode.Code
+		want string
+		form httpwire.Recency
+	}{
+		"a code only the binder answers, for a step-up": {"held_limit", "which is httpwire's own code that only the binder answers", httpwire.RecentStepUp},
+		"a code not PreLookup, for a full sign-in":      {"job_running", "which the catalog does not flag PreLookup", httpwire.RecentFullSignIn},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newCase(t)
+			c.opts["guard"] = httpwire.WithGuard(formGuard{code: tc.code, form: tc.form})
+			_, err := c.build()
+			if err == nil || !strings.Contains(err.Error(), `"`+string(tc.code)+`", `+tc.want) {
+				t.Errorf("New = %v; want a refusal naming %s", err, tc.code)
+			}
+		})
 	}
 }
 
-// outcome is what an answer says happened, stated apart from the catalog.
+// formGuard is the fixture guard that also declares code for the Access
+// a person action's form asks, which names no scheme, unlike every session
+// row's.
+type formGuard struct {
+	fixtureGuard
+	code errcode.Code
+	form httpwire.Recency
+}
+
+func (g formGuard) Codes(a httpwire.Access) []errcode.Code {
+	if a.Schemes == nil && a.Class == httpwire.Session && a.RecentAuth == g.form {
+		return slices.Concat(guardCodes(a), []errcode.Code{g.code})
+	}
+	return guardCodes(a)
+}
+
+// An owner's 401 is refused once, at the owner, on a Keyed row too, where
+// the row's PreLookup check would name the code again.
+func TestAnOwners401IsNamedOnce(t *testing.T) {
+	tb := fixtureTable(t)
+	o := jobOwner()
+	o.Codes[0].Code = "auth_required"
+	row(tb, "jobs.start").Owners = []*httpwire.Owner{o}
+	_, err := httpwire.Derive(described(tb), guardCodes)
+	if err == nil || strings.Count(err.Error(), `"auth_required"`) != 1 || !strings.Contains(err.Error(), `owner "jobs"`) {
+		t.Errorf("Derive = %v; want one refusal, by the owner, naming auth_required", err)
+	}
+}
+
+// outcome is what an answer says happened, stated apart from the catalog,
+// where it was answered and what its paths did each on its own (flags).
 type outcome uint8
 
 const (
@@ -210,13 +238,14 @@ const (
 	notBegun                          // the handler's store could not begin, nothing committed: NoEffect only
 	rowsOwn                           // the row's handler decided it: never PreLookup
 	mayHaveRun                        // the request may have run: neither flag
-	chainUnflagged                    // a chain code httpserver does not flag NoEffect: neither flag until it does
+	chainUnflagged                    // a code httpserver does not flag NoEffect: neither flag
+	handlerToo                        // a chain code a handler also answers: never PreLookup
 )
 
 // statedOutcome is each code the refusal drive draws from the binder's rows,
 // by replay-record "No effect".
 var statedOutcome = map[errcode.Code]outcome{
-	"method_not_allowed": chainUnflagged, "not_found": chainUnflagged, "upgrade_required": readNoSlot, "account_mismatch": readNoSlot,
+	"method_not_allowed": chainUnflagged, "not_found": handlerToo, "upgrade_required": readNoSlot, "account_mismatch": readNoSlot,
 	"accounts_unavailable": readNoSlot, "store_unavailable": notBegun,
 	"internal_not_run": readNoSlot, "wire_mismatch": readNoSlot, "rate_limited": readNoSlot,
 	"cross_origin_refused": readNoSlot, "auth_required": readNoSlot, "auth_forbidden": readNoSlot,
@@ -224,12 +253,28 @@ var statedOutcome = map[errcode.Code]outcome{
 	"idempotency_key_unsupported": readNoSlot, "unsupported_media_type": readNoSlot, "bad_body": readNoSlot,
 	"body_too_large": readNoSlot, "if_match_required": readNoSlot, "if_match_invalid": readNoSlot,
 	"held_limit": readNoSlot, "idempotency_key_required": readNoSlot, "idempotency_key_invalid": readNoSlot,
-	"idempotency_store_full": readNoSlot, "http11_required": readNoSlot,
+	"idempotency_store_full": readNoSlot, "http11_required": readNoSlot, "cursor_invalid": readNoSlot,
 	"bad_query": slotNoRun, "invalid_path": slotNoRun, "invalid_body": slotNoRun,
 	"idempotency_key_reused":         slotNoRun,
 	"idempotency_credential_changed": slotNoRun, "idempotency_in_flight": slotNoRun,
 	"job_missing": rowsOwn, "job_running": rowsOwn, "stale_version": rowsOwn, "auth_bad_request": rowsOwn,
 	"internal_error": mayHaveRun, "outcome_unknown": mayHaveRun, "upload_over_cap": mayHaveRun,
+}
+
+// flags are the catalog flags o states: PreLookup where it is answered
+// before any slot is read, NoEffect where none of its paths acts. judged is
+// false where o says nothing of NoEffect: a row's own code is the app's to
+// flag, and httpserver flags its chain codes.
+func (o outcome) flags() (pre, noEffect, judged bool) {
+	switch o {
+	case readNoSlot:
+		return true, true, true
+	case slotNoRun, notBegun:
+		return false, true, true
+	case mayHaveRun:
+		return false, false, true
+	}
+	return false, false, false
 }
 
 // flagProblems lists each drawn code whose catalog flags disagree with its
@@ -246,11 +291,12 @@ func flagProblems(c *httpwire.Catalog, drawn map[errcode.Code]bool) []string {
 		spec, _ := c.Lookup(code)
 		_, server := httpserver.CodeSpecs()[code]
 		pre, noEffect := c.PreLookup(code), spec.NoEffect
+		wantPre, wantNoEffect, judged := o.flags()
 		switch {
-		case pre != (o == readNoSlot):
+		case pre != wantPre:
 			out = append(out, string(code)+": PreLookup disagrees with its outcome")
-		case server || o == rowsOwn:
-		case noEffect != (o != mayHaveRun):
+		case server || !judged:
+		case noEffect != wantNoEffect:
 			out = append(out, string(code)+": NoEffect disagrees with its outcome")
 		}
 	}
@@ -286,17 +332,17 @@ func TestAWireCodeMutatedOutOfPreLookupAnswersInternalNotRun(t *testing.T) {
 	f := newDrive(t)
 	spec, _ := f.catalog.Lookup("wire_mismatch")
 	httpwire.SetFlags(f.catalog, "wire_mismatch", spec.NoEffect, false)
-	rec := answer(f, request(http.MethodPost, "/api/archive", "", "Wire-Version", "other"))
+	rec := answer(f, request(http.MethodPost, "/api/archive/export", "", "Wire-Version", "other"))
 	if codeOf(t, rec) != "internal_not_run" {
 		t.Errorf("an unflagged wire_mismatch at wire answered %d %s, want internal_not_run", rec.Code, rec.Body)
 	}
 }
 
-// The handler of a GET row that is not Keyed answers a guard code its row
-// lists in Codes as returned or written, with the catalog's status and
-// remediation, whatever the guard gives the row's Access; a write's handler
-// or a row that does not list it still answers internal_error, logged.
-func TestReadRowGuardCode(t *testing.T) {
+// The handler of a row that is not Keyed, a GET or a write, answers a
+// guard code its row lists in Codes as returned or written, with the
+// catalog's status and remediation, whatever the guard gives the row's
+// Access; a row that does not list it answers internal_error, logged.
+func TestAnUnkeyedRowsGuardCode(t *testing.T) {
 	forbidden := &httpwire.Error{Code: "auth_forbidden"}
 	for name, tc := range map[string]struct {
 		row, method, path, body string
@@ -305,10 +351,11 @@ func TestReadRowGuardCode(t *testing.T) {
 		status                  int
 		code                    errcode.Code
 	}{
-		"a listing GET row's handler returning it":  {"jobs.get", http.MethodGet, "/api/jobs/a", "", nil, true, false, http.StatusForbidden, "auth_forbidden"},
-		"a listing Stream row's handler writing it": {"live.stream", http.MethodGet, "/api/stream", "", nil, true, true, http.StatusForbidden, "auth_forbidden"},
-		"a GET row that does not list it":           {"jobs.all", http.MethodGet, "/api/jobs", "", nil, false, false, http.StatusInternalServerError, "internal_error"},
-		"a write row's handler returning it":        {"settings.save", http.MethodPut, "/api/settings", `{"name":"x"}`, []string{"If-Match", fixtureIfMatch}, false, false, http.StatusInternalServerError, "internal_error"},
+		"a listing GET row's handler returning it":   {"job.get", http.MethodGet, "/api/jobs/a", "", nil, true, false, http.StatusForbidden, "auth_forbidden"},
+		"a listing Stream row's handler writing it":  {"live.stream", http.MethodGet, "/api/stream", "", nil, true, true, http.StatusForbidden, "auth_forbidden"},
+		"a GET row that does not list it":            {"jobs.list", http.MethodGet, "/api/jobs", "", nil, false, false, http.StatusInternalServerError, "internal_error"},
+		"a write row that does not list it":          {"settings.save", http.MethodPut, "/api/settings", `{"name":"x"}`, []string{"If-Match", fixtureIfMatch}, false, false, http.StatusInternalServerError, "internal_error"},
+		"a listing write row's handler returning it": {"settings.save", http.MethodPut, "/api/settings", `{"name":"x"}`, []string{"If-Match", fixtureIfMatch}, true, false, http.StatusForbidden, "auth_forbidden"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := newCase(t)
@@ -322,10 +369,12 @@ func TestReadRowGuardCode(t *testing.T) {
 				c.binds[tc.row] = httpwire.BindStream(tc.row, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					c.tb.Catalog.WriteError(w, r, forbidden)
 				}))
-			case tc.row == "jobs.get":
+			case tc.row == "job.get":
 				c.binds[tc.row] = httpwire.Bind(tc.row, func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) { return job{}, forbidden })
-			case tc.row == "jobs.all":
-				c.binds[tc.row] = httpwire.Bind(tc.row, func(context.Context, httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) { return nil, forbidden })
+			case tc.row == "jobs.list":
+				c.binds[tc.row] = httpwire.Bind(tc.row, func(context.Context, httpwire.Call[noP, jobsQuery, noB, noH]) (httpwire.List[job], error) {
+					return httpwire.List[job]{}, forbidden
+				})
 			default:
 				c.binds[tc.row] = httpwire.Bind(tc.row, func(context.Context, httpwire.Call[noP, noQ, otherBody, noH]) (httpwire.None, error) {
 					return httpwire.None{}, forbidden
@@ -343,5 +392,18 @@ func TestReadRowGuardCode(t *testing.T) {
 				t.Errorf("an ERROR line logged = %v, want %v: %v", logged, !tc.listed, sink.all())
 			}
 		})
+	}
+}
+
+// not_found stays a code a handler answers for its own lookup miss: an
+// unkeyed write's handler answers 404 not_found, never internal_error.
+// TestAKeyedHandlersOwnCheckIsKept holds a Keyed row's.
+func TestAWritesHandlerAnswersNotFound(t *testing.T) {
+	kf := newKeyed(t, httpwire.IdempotencyOptions{}, func(tb *httpwire.Table) { row(tb, "jobs.quick").Keyed = false })
+	kf.quick = func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
+		return jobAnswer{}, &httpwire.Error{Code: httpwire.CodeNotFound, Message: "no such job"}
+	}
+	if rec := kf.quickJob(""); rec.Code != http.StatusNotFound || string(codeOf(t, rec)) != "not_found" || kf.runsOf("jobs.quick") != 1 {
+		t.Errorf("answered %d %s after %d runs, want 404 not_found after one", rec.Code, rec.Body, kf.runsOf("jobs.quick"))
 	}
 }

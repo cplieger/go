@@ -19,13 +19,14 @@ import (
 
 // Config is one service's gate.
 type Config struct {
-	// Classify reads every error a call function returns, never nil, and
-	// each attempt's non-2xx status as an *httpclient.StatusError once its
-	// headers arrive, so a type assertion in it must be checked. Only a
-	// Limited answer at headers is acted on, at once. A 429 it answers
-	// otherwise holds the attempt's pool for its Retry-After, or with none
-	// for the curve's current step; with no pool it holds the whole
-	// service. Required.
+	// Classify reads every error a call function returns, never nil, but
+	// one that holds a refusal of the gate's own, and each attempt's non-2xx
+	// status as an *httpclient.StatusError once its headers arrive. Read a
+	// status in the function's error with errors.As: a reduced error holds
+	// only a copy. Only a Limited answer at headers is acted on, at once. A
+	// 429 it answers otherwise holds the attempt's pool for its Retry-After,
+	// or with none for the curve's current step; with no pool it holds the
+	// whole service. Required.
 	Classify func(err error) Answer
 	// Disables holds the refused-credential record across restarts.
 	// Required. Reconfigure tells it from another store with ==, so it is a
@@ -53,7 +54,8 @@ type Config struct {
 	// Logger receives the gate's own failures, such as a disable record it
 	// could not write, a store's named by its error's class (context
 	// canceled, deadline exceeded or store error) and never its text; nil is
-	// slog.Default().
+	// slog.Default(). An attempt logs on the Logger of the Config that Wrap
+	// or Admit read at the attempt's start.
 	Logger *slog.Logger
 	// Observer receives one call per call and one per state change.
 	Observer Observer

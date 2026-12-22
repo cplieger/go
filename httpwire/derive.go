@@ -7,7 +7,6 @@ import (
 	"maps"
 	"mime"
 	"net/http"
-	"net/textproto"
 	"net/url"
 	"reflect"
 	"slices"
@@ -16,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpwire/jsonshape"
 	"github.com/cplieger/go/textsafe"
 )
 
@@ -35,15 +35,19 @@ var (
 		CodeIdempotencyKeyInvalid, CodeIdempotencyKeyRequired, CodeIdempotencyKeyReused, CodeIdempotencyInFlight,
 		CodeIdempotencyStoreFull, CodeIdempotencyCredentialChanged, CodeStoreUnavailable, CodeOutcomeUnknown,
 	}
-	ifMatchUnion  = []errcode.Code{CodeIfMatchRequired, CodeIfMatchInvalid, CodeStaleVersion}
-	everyRowUnion = []errcode.Code{CodeHostNotAllowed, CodeInternalError, CodeInternalNotRun, CodeNotFound, CodeMethodNotAllowed}
+	ifMatchUnion = []errcode.Code{CodeIfMatchRequired, CodeIfMatchInvalid, CodeStaleVersion}
+	// everyRowUnion is the part of every row's union no row feature adds:
+	// the codes the listener's gates answer before any route, each listed
+	// whatever the row's method (the gate answers cross_origin_refused only
+	// to a write), and httpwire's own.
+	everyRowUnion = append(slices.Clone(preRouteCodes), CodeInternalError, CodeInternalNotRun, CodeNotFound, CodeMethodNotAllowed)
 )
 
-// Derive runs every table check that needs no binding and returns a copy of
-// t with each listed adapter folded in, each row's Errors filled and
-// MaxBody defaulted. Its error lists every refusal at once, each naming its
-// row, owner, adapter, source or kind. guardCodes answers the guard's codes
-// for an Access; nil is no guard, which only a table of Public rows takes.
+// Derive checks t apart from the bindings and options New takes, and
+// returns a copy of t with each listed adapter folded in, each row's Errors
+// filled and its Status and MaxBody defaulted. Its error joins the
+// refusals it finds. guardCodes answers the guard's codes for an Access;
+// nil is no guard, which only a table of Public rows takes.
 func Derive(t *Table, guardCodes func(Access) []errcode.Code) (*Table, error) {
 	if t == nil {
 		return nil, errors.New("httpwire: Derive of a nil table")
@@ -63,7 +67,7 @@ func derive(t *Table, guardCodes func(Access) []errcode.Code) (*Table, []error) 
 	if d.MaxBody == 0 {
 		d.MaxBody = defaultMaxBody
 	}
-	c := &tableChecker{t: d, guard: guardCodes, owners: map[*Owner]bool{}}
+	c := &tableChecker{t: d, guard: guardCodes, owners: map[*Owner]bool{}, eventAdapters: map[eventAt]string{}}
 	c.table()
 	c.adapters()
 	c.needsGuard()
@@ -88,13 +92,44 @@ func derive(t *Table, guardCodes func(Access) []errcode.Code) (*Table, []error) 
 			ep.Window = d.Window
 		}
 	}
-	return d, c.errs
+	return d, distinct(c.errs)
 }
+
+// distinct is errs with each text once, in the order texts first appear:
+// two checks, two fields or two walks that find one problem in one place
+// report it once, and every error behind that line stays in the tree that
+// errors.Is and errors.As walk.
+func distinct(errs []error) []error {
+	at := map[string]int{}
+	var out []error
+	for _, err := range errs {
+		i, seen := at[err.Error()]
+		if !seen {
+			at[err.Error()] = len(out)
+			out = append(out, err)
+			continue
+		}
+		g, ok := out[i].(*sameTextError)
+		if !ok {
+			g = &sameTextError{errs: []error{out[i]}}
+			out[i] = g
+		}
+		g.errs = append(g.errs, err)
+	}
+	return out
+}
+
+// sameTextError is one diagnostic line several errors gave.
+type sameTextError struct{ errs []error }
+
+func (e *sameTextError) Error() string   { return e.errs[0].Error() }
+func (e *sameTextError) Unwrap() []error { return e.errs }
 
 // Union is a row's error union, deduplicated in a fixed order: the row's own
 // codes and its owners', the codes its features bring, the guard's codes for
-// its Access, and the codes every row may answer. Derive fills Errors with
-// it, so the binder and the client generator read one derivation.
+// its Access and, on a row listing PersonActions, for both RecentAuth forms,
+// and the codes every row may answer. Derive fills Errors with it, so the
+// binder and the client generator read one derivation.
 func Union(t *Table, ep *Endpoint, guardCodes func(Access) []errcode.Code) []errcode.Code {
 	return unionOf(t, ep, guardCodes)
 }
@@ -157,25 +192,29 @@ func unionOf(t *Table, ep *Endpoint, guardCodes func(Access) []errcode.Code) []e
 	u.addIf(ep.Keyed, keyedUnion...)
 	u.addIf(!ep.Keyed, CodeIdempotencyKeyUnsupported)
 	u.addIf(write, CodeWireMismatch)
-	u.addIf(write && gateChecksWrites(t), CodeCrossOriginRefused)
-	if len(ep.PersonActions) > 0 {
-		u.add(CodePersonRequired)
-		if guardCodes != nil {
-			// PersonGuard.Person may ask either form.
-			u.add(guardCodes(Access{Class: Session, RecentAuth: RecentStepUp})...)
-			u.add(guardCodes(Access{Class: Session, RecentAuth: RecentFullSignIn})...)
-		}
-	}
+	u.addIf(len(ep.PersonActions) > 0, CodePersonRequired)
 	u.addIf(admitsKey(ep.Access.Class), CodeRateLimited)
 	u.addIf(ep.Held, CodeHeldLimit)
-	u.addIf(t.ClientHeader != "", CodeUpgradeRequired)
+	u.addIf(t.ClientVersion, CodeUpgradeRequired)
 	if guardCodes != nil {
-		u.add(guardCodes(cloneAccess(ep.Access))...)
+		u.add(rowGuardCodes(ep, guardCodes)...)
 	}
 	u.add(everyRowUnion...)
 	// A Public row reads no account, so it never answers account_mismatch.
 	u.addIf(ep.Access.Class != Public, CodeAccountMismatch)
 	return u.list
+}
+
+// rowGuardCodes answers the guard's codes for each Access it is asked on
+// ep: the row's own and, on a row listing PersonActions, both RecentAuth
+// forms, since PersonGuard.Person may ask either.
+func rowGuardCodes(ep *Endpoint, guardCodes func(Access) []errcode.Code) []errcode.Code {
+	codes := slices.Clone(guardCodes(cloneAccess(ep.Access)))
+	if len(ep.PersonActions) > 0 {
+		codes = append(codes, guardCodes(Access{Class: Session, RecentAuth: RecentStepUp})...)
+		codes = append(codes, guardCodes(Access{Class: Session, RecentAuth: RecentFullSignIn})...)
+	}
+	return codes
 }
 
 func cloneTable(t *Table) *Table {
@@ -271,7 +310,16 @@ type tableChecker struct {
 	kinds  map[string]bool
 	// offered are the table's scheme names.
 	offered map[string]bool
-	errs    []error
+	// eventAdapters names each folded event's adapter.
+	eventAdapters map[eventAt]string
+	errs          []error
+}
+
+// eventAt keys an event by its row and position rather than its name, so
+// an event declared twice still names its adapter.
+type eventAt struct {
+	ep *Endpoint
+	i  int
 }
 
 func (c *tableChecker) fail(format string, args ...any) {
@@ -283,22 +331,14 @@ func (c *tableChecker) table() {
 	if t.Catalog == nil {
 		c.fail("the table has no Catalog")
 	}
-	if !validPrefix(t.Prefix) {
-		c.fail("Prefix %q is neither empty nor a path of literal segments with no trailing slash", t.Prefix)
+	if _, f := scanRoute(t.Prefix, true); f != nil {
+		c.fail("Prefix %s", f)
 	}
 	if t.MaxBody < 0 {
 		c.fail("the table's MaxBody is negative: %d", t.MaxBody)
 	}
 	if t.Window != 0 && (t.Window < minWindow || t.Window > maxWindow) {
 		c.fail("the table's Window %v is outside 1 minute to 7 days", t.Window)
-	}
-	switch {
-	case t.ClientHeader != "" && !isToken(t.ClientHeader):
-		c.fail("ClientHeader %q is not a header name", t.ClientHeader)
-	case slices.Contains(ownedHeaders, textproto.CanonicalMIMEHeaderKey(t.ClientHeader)):
-		c.fail("ClientHeader %q names a header httpwire or the platform owns", t.ClientHeader)
-	case t.ClientHeader != "" && fetchForbids(textproto.CanonicalMIMEHeaderKey(t.ClientHeader)):
-		c.fail("ClientHeader %q is a header a browser's fetch cannot set, so a generated client never sends it", t.ClientHeader)
 	}
 }
 
@@ -372,7 +412,6 @@ func (c *tableChecker) feedRow(refs []*Endpoint) {
 	}
 }
 
-// rows answers a pointer to each of the table's rows.
 func (c *tableChecker) rows() []*Endpoint {
 	refs := make([]*Endpoint, len(c.t.Endpoints))
 	for i := range c.t.Endpoints {
@@ -401,7 +440,8 @@ func (c *tableChecker) names(refs []*Endpoint) {
 
 func (c *tableChecker) row(ep *Endpoint) {
 	at := rowAt(ep)
-	c.shape(ep, at)
+	ep.Status = primaryStatus(ep)
+	scanned := c.shape(ep, at)
 	c.textParts(ep, at)
 	c.kindAndStatus(ep, at)
 	c.setsCredential(ep, at)
@@ -421,7 +461,7 @@ func (c *tableChecker) row(ep *Endpoint) {
 	}
 	c.rowOwners(ep, at)
 	ep.Errors = unionOf(c.t, ep, c.guard)
-	c.verb(ep, at)
+	c.verb(ep, at, scanned)
 	c.refusalCodes(ep, at)
 	c.codes(ep, at)
 	c.reasons(ep, at)
@@ -435,19 +475,21 @@ var reservedVerbs = map[string]struct {
 }{
 	"list": {func(ep *Endpoint, _ *Catalog) bool { return ep.Method == http.MethodGet && ep.List }, "a GET row with List set"},
 	"get": {func(ep *Endpoint, _ *Catalog) bool {
-		return ep.Method == http.MethodGet && !ep.List && (ep.Kind == JSON || ep.Kind == Raw)
-	}, "a JSON or Raw GET row that is not a List"},
+		return ep.Method == http.MethodGet && !ep.List && (ep.Kind == JSON || ep.Kind == Raw) && !answersArray(bodyOf(ep))
+	}, "a JSON or Raw GET row that answers one resource, neither a List nor a JSON array"},
 	verbCreate: {func(ep *Endpoint, _ *Catalog) bool {
-		return ep.Method == http.MethodPost && ep.Kind == JSON && primaryStatus(ep) == http.StatusCreated && len(ep.Successes) == 0
+		return ep.Method == http.MethodPost && ep.Kind == JSON && ep.Status == http.StatusCreated && len(ep.Successes) == 0
 	}, "a JSON POST row whose one success is 201 with a Location"},
-	"save":   {func(ep *Endpoint, _ *Catalog) bool { return ep.Method == http.MethodPut && ep.IfMatch }, "a PUT row under If-Match"},
-	"delete": {func(ep *Endpoint, _ *Catalog) bool { return ep.Method == http.MethodDelete }, "a DELETE row"},
+	"save": {func(ep *Endpoint, _ *Catalog) bool { return ep.Method == http.MethodPut && ep.IfMatch }, "a PUT row under If-Match"},
+	"delete": {func(ep *Endpoint, _ *Catalog) bool {
+		return ep.Method == http.MethodDelete && ep.Request == nil && len(ep.RequestTypes) == 0
+	}, "a DELETE row with no Request or RequestTypes"},
 	"start": {func(ep *Endpoint, cat *Catalog) bool {
 		if cat == nil {
 			return true
 		}
 		spec, ok := cat.Lookup(codeJobRunning)
-		return ep.Method == http.MethodPost && primaryStatus(ep) == http.StatusAccepted &&
+		return ep.Method == http.MethodPost && ep.Status == http.StatusAccepted &&
 			slices.Contains(ep.Errors, codeJobRunning) && ok && spec.Status == http.StatusConflict
 	}, "a POST row answering 202, with 409 job_running in its union"},
 	"cancel": {func(ep *Endpoint, _ *Catalog) bool { return ep.Method == http.MethodPost }, "a POST row"},
@@ -457,40 +499,89 @@ var reservedVerbs = map[string]struct {
 // codeJobRunning is the app's code a start row answers while its job runs.
 const codeJobRunning errcode.Code = "job_running"
 
-// verbCreate is the verb whose row answers 201 with a Location.
 const verbCreate = "create"
 
-// verbOf is a row name's last segment.
+// answersArray reports whether an answer of type t can be a JSON array:
+// through pointers and httpwire.Null, a slice or an array with no JSON or
+// text form of its own, other than a slice of a byte type with none either,
+// which encoding/json writes as a base64 string. A type whose pointers and
+// Nulls lead back to itself is none: Derive refuses it (cycleProblem).
+func answersArray(t reflect.Type) bool {
+	if t == nil {
+		return false
+	}
+	t, ends := through(t, jsonshape.SideWrite)
+	switch {
+	case !ends || jsonshape.CodecsOf(t).Write != jsonshape.CodecKind:
+		return false
+	case t.Kind() == reflect.Array:
+		return true
+	case t.Kind() == reflect.Slice:
+		return !isBytes(t, jsonshape.SideWrite)
+	default:
+		return false
+	}
+}
+
 func verbOf(name string) string { return name[strings.LastIndexByte(name, '.')+1:] }
 
 // verb holds a reserved verb to its shape and any other verb, a custom
-// method (AIP-136), to a GET or a POST. No shape takes PATCH, so
-// isRowMethod refuses it.
-func (c *tableChecker) verb(ep *Endpoint, at string) {
+// method (AIP-136), to a GET or a POST whose path ends in the verb with
+// each _ written - (app-api-layer.md 1.1), once the route scan passed its
+// path: a path the scan refused has that refusal alone. No shape takes
+// PATCH, so isRowMethod refuses it.
+func (c *tableChecker) verb(ep *Endpoint, at string, scanned bool) {
 	if !isRowName(ep.Name) {
 		return
 	}
 	verb := verbOf(ep.Name)
 	r, reserved := reservedVerbs[verb]
+	segment := strings.ReplaceAll(verb, "_", "-")
 	switch {
 	case reserved && !r.fits(ep, c.t.Catalog):
 		c.fail("%s: verb %q is reserved for %s", at, verb, r.shape)
-	case !reserved && (ep.Method == http.MethodPut || ep.Method == http.MethodDelete):
+	case reserved:
+	case ep.Method == http.MethodPut || ep.Method == http.MethodDelete:
 		c.fail("%s: verb %q is a custom method, a GET or a POST row, never %s", at, verb, ep.Method)
+	case scanned && lastSegment(ep.Path) != segment:
+		c.fail("%s: Path segment %d is not %q: a custom method's path ends in its verb with each _ written -", at, strings.Count(ep.Path, "/"), segment)
 	}
 }
 
-func (c *tableChecker) shape(ep *Endpoint, at string) {
+// lastSegment is path's last segment unescaped as the router matches it;
+// the route scan passed path, so its escapes are whole.
+func lastSegment(path string) string {
+	last, _ := url.PathUnescape(path[strings.LastIndexByte(path, '/')+1:])
+	return last
+}
+
+// path holds ep's Path to scanRoute, then a /.well-known/ row to wellKnown's
+// rules, and refuses, under no Prefix, a first wildcard segment that would
+// serve paths under /.well-known/. It reports whether the route scan
+// passed the path.
+func (c *tableChecker) path(ep *Endpoint, at string) bool {
+	wildcards, f := pathWildcards(ep.Path)
+	switch {
+	case f != nil:
+		c.fail("%s: Path %s", at, f)
+	case c.t.Prefix == "" && strings.HasPrefix(ep.Path, "/{") && strings.Count(ep.Path, "/") > 1:
+		c.fail("%s: Path segment 1 is a wildcard on a table with no Prefix, so the row would serve paths under %s", at, wellKnownRoot)
+	default:
+		c.wellKnown(ep, at)
+		if (len(wildcards) > 0) != (ep.Params != nil) {
+			c.fail("%s: Params is set exactly when the path has wildcards", at)
+		}
+	}
+	return f == nil
+}
+
+// shape checks a row's method, path, parts, texts and MaxBody, and reports
+// whether the route scan passed its path.
+func (c *tableChecker) shape(ep *Endpoint, at string) (scanned bool) {
 	if !isRowMethod(ep.Method) {
-		c.fail("%s: method %q is not GET, POST, PUT or DELETE", at, ep.Method)
+		c.fail("%s: the method is not GET, POST, PUT or DELETE", at)
 	}
-	wildcards, err := pathWildcards(ep.Path)
-	c.wellKnown(ep, at)
-	if err != nil {
-		c.fail("%s: %v", at, err)
-	} else if (len(wildcards) > 0) != (ep.Params != nil) {
-		c.fail("%s: Params is set exactly when the path has wildcards", at)
-	}
+	scanned = c.path(ep, at)
 	for _, f := range []struct {
 		t    reflect.Type
 		name string
@@ -515,68 +606,81 @@ func (c *tableChecker) shape(ep *Endpoint, at string) {
 	if ep.MaxBody < 0 {
 		c.fail("%s: MaxBody is negative: %d", at, ep.MaxBody)
 	}
+	return scanned
 }
 
-// textParts holds Params to the path's wildcards, every Headers field to a
-// header no other layer owns and every Params, Query and Headers field to
-// the types the binder parses from text.
 func (c *tableChecker) textParts(ep *Endpoint, at string) {
+	parts, text := map[reflect.Type]bool{}, map[reflect.Type]bool{}
 	if ep.Params != nil && ep.Params != noneType {
 		c.pathParams(ep, at)
+		fields, _ := textFields(ep.Params)
+		c.failEach(at+": ", textPartProblems(ep.Params, fields, parts, text))
 	}
-	seen := map[reflect.Type]bool{}
 	if ep.Headers != nil && ep.Headers != noneType {
-		c.failEach(at+": ", headerProblems(ep.Headers, c.t.ClientHeader, seen))
+		c.failEach(at+": ", headerProblems(ep.Headers, parts, text))
 		c.schemeFields(ep, at)
 	}
 	if ep.Query != nil && ep.Query != noneType {
-		_, problems := textFields(ep.Query)
+		fields, problems := textFields(ep.Query)
 		c.failEach(at+": Query ", problems)
+		c.failEach(at+": ", textPartProblems(ep.Query, fields, parts, text))
 	}
-	for _, t := range []reflect.Type{ep.Params, ep.Query, ep.Request} {
-		if t != nil {
-			c.failEach(at+": ", refusalProblems(t, seen))
-		}
+	if ep.Request != nil {
+		c.failEach(at+": ", refusalProblems(ep.Request, newVisits()))
 	}
-	answers := map[reflect.Type]bool{}
+	answers := newVisits()
 	for _, t := range append([]reflect.Type{ep.Response}, successTypes(ep)...) {
 		if t != nil {
-			c.failEach(at+": ", answerRangeProblems(t, answers))
+			c.failEach(at+": ", answerProblems(t, answers))
 		}
 	}
 }
 
-// refusalCodes refuses a type ep's Params, Query or Request reaches whose
-// Refusal code the writer would not write on ep: neither one of FieldCodes
-// nor in ep's union. A Headers refusal carries no field.
+// refusalCodes refuses a type whose Refusal code the writer would not
+// write on ep, neither one of FieldCodes nor in ep's union: the type of a
+// Params or Query field, or of a list field's items, and a type ep's
+// Request reaches. A Headers refusal carries no field.
 func (c *tableChecker) refusalCodes(ep *Endpoint, at string) {
-	seen := map[reflect.Type]bool{}
-	for _, t := range []reflect.Type{ep.Params, ep.Query, ep.Request} {
-		if t == nil {
+	check := func(t reflect.Type) []string {
+		r, ok := methodOf[refuser](t)
+		if !ok {
+			return nil
+		}
+		code := errcode.Code(r.Refusal())
+		// refusalProblem refuses a code outside the grammar.
+		if _, fixed := fixedMessage(code); fixed || !isCode(string(code)) || slices.Contains(ep.Errors, code) {
+			return nil
+		}
+		return []string{fmt.Sprintf("type %s answers Refusal %q, which is neither a field code nor in the row's union", t, code)}
+	}
+	// The Request walk keeps a visited set of its own, since a text part's
+	// type is checked without its JSON members.
+	for _, part := range []reflect.Type{ep.Params, ep.Query} {
+		if part == nil || part == noneType {
 			continue
 		}
-		c.failEach(at+": ", typeProblems(t, seen, func(t reflect.Type) []string {
-			r, ok := methodOf[refuser](t)
-			if !ok {
-				return nil
-			}
-			code := errcode.Code(r.Refusal())
-			// refusalProblem refuses a code outside the grammar.
-			if _, fixed := fixedMessage(code); fixed || !isCode(string(code)) || slices.Contains(ep.Errors, code) {
-				return nil
-			}
-			return []string{fmt.Sprintf("type %s answers Refusal %q, which is neither a field code nor in the row's union", t, code)}
-		}))
+		fields, _ := textFields(part)
+		for _, t := range textFieldTypes(fields) {
+			c.failEach(at+": ", check(t))
+		}
+	}
+	if ep.Request != nil {
+		c.failEach(at+": ", typeProblems(ep.Request, jsonshape.SideRead, newVisits(), check))
 	}
 }
 
-// pathParams holds ep's Params fields to its path's wildcards, one each.
+// pathParams holds ep's Params fields to its path's wildcards, one each. A
+// path pathWildcards refuses has no wildcards to hold them to; shape reports
+// it.
 func (c *tableChecker) pathParams(ep *Endpoint, at string) {
-	wildcards, _ := pathWildcards(ep.Path)
+	wildcards, f := pathWildcards(ep.Path)
+	if f != nil {
+		return
+	}
 	fields, problems := textFields(ep.Params)
 	for _, name := range wildcards {
 		if !slices.ContainsFunc(fields, func(f textField) bool { return f.name == name }) {
-			c.fail("%s: path wildcard {%s} has no Params field", at, name)
+			c.fail("%s: Path segment %d's wildcard has no Params field", at, wildcardSeg(ep.Path, name))
 		}
 	}
 	for _, f := range fields {
@@ -590,6 +694,13 @@ func (c *tableChecker) pathParams(ep *Endpoint, at string) {
 		}
 	}
 	c.failEach(at+": Params ", problems)
+}
+
+// wildcardSeg answers the number of the segment of path declaring the
+// wildcard name, counted as a routeFault counts.
+func wildcardSeg(path, name string) int {
+	segs := strings.Split(strings.TrimPrefix(path, "/"), "/")
+	return slices.Index(segs, "{"+name+"}") + 1
 }
 
 func (c *tableChecker) failEach(prefix string, problems []string) {
@@ -616,7 +727,7 @@ func (c *tableChecker) kindAndStatus(ep *Endpoint, at string) {
 	if ep.IfMatch && ep.Kind != JSON {
 		c.fail("%s: an IfMatch row is a JSON row, whose handler receives the tag in its Call", at)
 	}
-	primary := primaryStatus(ep)
+	primary := ep.Status
 	if p := statusProblem(ep, primary); p != "" {
 		c.fail("%s: status %d %s", at, primary, p)
 	}
@@ -636,8 +747,8 @@ func (c *tableChecker) kindAndStatus(ep *Endpoint, at string) {
 
 func (c *tableChecker) pointerAnswers(ep *Endpoint, at string) {
 	for _, t := range append([]reflect.Type{ep.Response}, successTypes(ep)...) {
-		if pointerAnswer(t) {
-			c.fail("%s: answer type %v reaches List through a pointer or embedded below another embedded struct, where its bounds do not read it; embed the value directly", at, t)
+		if strayList(t) {
+			c.fail("%s: answer type %v carries a List its page rules do not read: a second List, one embedded through a pointer, under a JSON name or below another embedded struct, one whose members the answer's own shadow, or one in a field, slice, array, map, Null or union case; %s", at, t, strayRepair(ep))
 		}
 	}
 }
@@ -650,30 +761,105 @@ func successTypes(ep *Endpoint) []reflect.Type {
 	return out
 }
 
-// pointerAnswer reports an answer reaching List where its bounds do not
-// read it: through a pointer, at any level, or embedded deeper than one
-// level.
-func pointerAnswer(t reflect.Type) bool {
-	return unboundAnswer(t, false, 0, map[reflect.Type]bool{})
+func strayRepair(ep *Endpoint) string {
+	const bound = "the List itself, or a struct written by its members that embeds it once by value, exported, under no JSON name, and names no member of its own items, next_cursor, prev_cursor, offset or total (rename one that does)"
+	if ep.List {
+		return "answer " + bound + ", and move every other List out"
+	}
+	return "remove the List, or make the row a List row answering " + bound
 }
 
-func unboundAnswer(t reflect.Type, viaPointer bool, depth int, seen map[reflect.Type]bool) bool {
-	for t != nil && t.Kind() == reflect.Pointer {
-		t, viaPointer = t.Elem(), true
-	}
-	if t == nil || t.Kind() != reflect.Struct || seen[t] {
+// strayList reports whether t, an answer type, carries in its JSON a List
+// its page rules do not read: any List but the one listIndex binds.
+func strayList(t reflect.Type) bool {
+	if t == nil {
 		return false
 	}
-	seen[t] = true
-	if _, list := listIndex(t); list && (viaPointer || depth > 1) {
+	bound, _ := listIndex(t)
+	return listWalk{}.parts(t, bound)
+}
+
+// listWalk is strayList's walk over what the JSON encoding writes: it
+// reads each type's parts once, so a recursive type ends it.
+type listWalk map[reflect.Type]bool
+
+// reaches reports a List at t, a place no page rule reads, or in t's parts.
+func (w listWalk) reaches(t reflect.Type) bool {
+	if _, list := listIndex(t); list {
 		return true
 	}
-	for f := range t.Fields() {
-		if f.Anonymous && unboundAnswer(f.Type, viaPointer, depth+1, seen) {
+	return w.parts(t, nil)
+}
+
+// parts reports a List no page rule reads in what encoding/json writes of
+// t, as reached walks it: a Null's T, a pointer's element, then, for a type
+// with no method of its own that writes it, its inner types and its union
+// cases' members. bound is the index of the List the rules read, if any, whose
+// members are its parts.
+func (w listWalk) parts(t reflect.Type, bound []int) bool {
+	if w[t] {
+		return false
+	}
+	w[t] = true
+	if elem, ok := nullElem(t, jsonshape.SideWrite); ok {
+		return w.reaches(elem)
+	}
+	switch {
+	case t.Kind() == reflect.Pointer:
+		return w.reaches(t.Elem())
+	case jsonshape.CodecsOf(t).Write != jsonshape.CodecKind:
+		return false
+	}
+	return w.inner(t, bound) || w.cases(t)
+}
+
+func (w listWalk) inner(t reflect.Type, bound []int) bool {
+	switch {
+	case isBytes(t, jsonshape.SideWrite):
+		// One base64 string carries no List.
+		return false
+	case t.Kind() == reflect.Slice, t.Kind() == reflect.Array, t.Kind() == reflect.Map:
+		return w.reaches(t.Elem())
+	case t.Kind() == reflect.Struct:
+		members, _ := jsonshape.Select(t, jsonshape.Fields)
+		return slices.ContainsFunc(members, func(m jsonshape.Member) bool { return w.member(t, m.Path, bound) })
+	default:
+		return false
+	}
+}
+
+// cases reports a List no page rule reads on the path to a member of a
+// case of union t, a path its case flattens included; the case's own
+// struct is a description of its members, never a value.
+func (w listWalk) cases(t reflect.Type) bool {
+	u, ok := methodOf[unioned](t)
+	if !ok {
+		return false
+	}
+	_, cases := u.Cases()
+	for _, ct := range cases {
+		if ct == nil || ct.Kind() != reflect.Struct {
+			continue
+		}
+		members, _ := jsonshape.Select(ct, jsonshape.Fields)
+		if slices.ContainsFunc(members, func(m jsonshape.Member) bool { return w.member(ct, m.Path, nil) }) {
 			return true
 		}
 	}
 	return false
+}
+
+// member reports a List no page rule reads on the path to struct t's
+// member at path: a List the path flattens on its way, but the bound one,
+// or one in the member's type.
+func (w listWalk) member(t reflect.Type, path, bound []int) bool {
+	for i := 1; i < len(path); i++ {
+		f := t.FieldByIndex(path[:i])
+		if isListAnswer(deref(f.Type)) && !slices.Equal(path[:i], bound) {
+			return true
+		}
+	}
+	return w.reaches(t.FieldByIndex(path).Type)
 }
 
 // rawFields holds ContentTypes and Conditional to a Raw row, refusing an
@@ -725,12 +911,13 @@ func (c *tableChecker) requestTypes(ep *Endpoint, at string) {
 	}
 }
 
-// mediaOf is a media type's type/subtype, lower case, without parameters.
 func mediaOf(t string) string {
 	base, _, _ := strings.Cut(t, ";")
 	return strings.ToLower(strings.TrimSpace(base))
 }
 
+// primaryStatus is ep's Status, else its kind's default; row writes it
+// into Status, so every later reader reads Status.
 func primaryStatus(ep *Endpoint) int {
 	switch {
 	case ep.Status != 0:
@@ -881,22 +1068,29 @@ func (c *tableChecker) setsCredential(ep *Endpoint, at string) {
 }
 
 // keyedScheme refuses a Keyed row accepting anything but one scheme that
-// carries its credential in a cookie or a header, so every resend under a
-// key names the same credential kind.
+// carries its credential in a cookie or a header, beside at most one
+// SchemeAmbient scheme, whose admission carries none. Whichever admits a
+// request, the key's record binds the admitted principal's kind and
+// credential id.
 func (c *tableChecker) keyedScheme(ep *Endpoint, at string) {
-	if len(ep.Access.Schemes) != 1 {
-		c.fail("%s: a Keyed row names exactly one scheme in Access.Schemes, not %d", at, len(ep.Access.Schemes))
-		return
-	}
-	for _, s := range c.t.Schemes {
-		if s.Name != ep.Access.Schemes[0] {
-			continue
+	carried, ambient := 0, 0
+	for _, name := range ep.Access.Schemes {
+		i := slices.IndexFunc(c.t.Schemes, func(s Scheme) bool { return s.Name == name })
+		if i < 0 {
+			return // rowSchemes names it
 		}
-		switch s.Kind {
+		switch s := c.t.Schemes[i]; s.Kind {
 		case SchemeAPIKeyCookie, SchemeAPIKeyHeader, SchemeBearer:
+			carried++
+		case SchemeAmbient:
+			ambient++
 		default:
 			c.fail("%s: a Keyed row's scheme %q carries its credential in a cookie or header only", at, s.Name)
+			return
 		}
+	}
+	if carried != 1 || ambient > 1 {
+		c.fail("%s: a Keyed row names exactly one cookie, header or bearer scheme in Access.Schemes, and at most one SchemeAmbient scheme beside it", at)
 	}
 }
 
@@ -943,13 +1137,22 @@ func (c *tableChecker) changes(ep *Endpoint, at string) {
 	}
 }
 
+// events holds a Stream row's events, the adapters' folded in before rows
+// are checked (foldEvents): each named once in the code grammar, with a
+// Data type held to answerProblems, as an answer's type is, since a client
+// reads it as it reads an answer, and Readers an Access would admit, with
+// no Schemes of their own.
 func (c *tableChecker) events(ep *Endpoint, at string) {
 	if len(ep.Events) > 0 && ep.Kind != Stream {
 		c.fail("%s: only a Stream row declares Events", at)
 	}
 	seen := map[string]bool{}
-	for _, e := range ep.Events {
+	for i := range ep.Events {
+		e := &ep.Events[i]
 		ev := fmt.Sprintf("%s: event %q", at, e.Name)
+		if a, ok := c.eventAdapters[eventAt{ep, i}]; ok {
+			ev += fmt.Sprintf(" (adapter %q)", a)
+		}
 		switch {
 		case !isCode(e.Name):
 			c.fail("%s: the name is not in the code grammar", ev)
@@ -957,16 +1160,24 @@ func (c *tableChecker) events(ep *Endpoint, at string) {
 			c.fail("%s: declared twice", ev)
 		}
 		seen[e.Name] = true
-		if e.Data == nil || e.Data == noneType {
-			c.fail("%s: no Data type", ev)
-		}
-		if len(e.Readers.Schemes) > 0 {
-			c.fail("%s: Readers: Schemes are set only on a row's Access, which admits the stream", ev)
-		}
-		if !reflect.ValueOf(e.Readers).IsZero() {
-			for _, p := range accessProblems(e.Readers) {
-				c.fail("%s: Readers: %s", ev, p)
-			}
+		c.event(e, ev)
+	}
+}
+
+// event's Data walk has a visited set of its own, so an invalid type two
+// events share is reported under each.
+func (c *tableChecker) event(e *Event, ev string) {
+	if e.Data == nil || e.Data == noneType {
+		c.fail("%s: no Data type", ev)
+	} else {
+		c.failEach(ev+": ", answerProblems(e.Data, newVisits()))
+	}
+	if len(e.Readers.Schemes) > 0 {
+		c.fail("%s: Readers: Schemes are set only on a row's Access, which admits the stream", ev)
+	}
+	if !reflect.ValueOf(e.Readers).IsZero() {
+		for _, p := range accessProblems(e.Readers) {
+			c.fail("%s: Readers: %s", ev, p)
 		}
 	}
 }
@@ -999,7 +1210,6 @@ func (c *tableChecker) rowOwners(ep *Endpoint, at string) {
 	}
 }
 
-// checkOwner checks o once however many rows and the table list it.
 func (c *tableChecker) checkOwner(o *Owner, at string) {
 	switch {
 	case o == nil:
@@ -1010,9 +1220,11 @@ func (c *tableChecker) checkOwner(o *Owner, at string) {
 	}
 }
 
+// sameErr reports whether a and b are one sentinel by ==; a comparison
+// panic means they cannot match.
 func sameErr(a, b error) bool {
-	ta := reflect.TypeOf(a)
-	return ta == reflect.TypeOf(b) && ta.Comparable() && a == b
+	defer func() { _ = recover() }()
+	return a == b
 }
 
 func sentinelName(o *Owner, err error) (string, bool) {
@@ -1046,11 +1258,20 @@ func (c *tableChecker) owner(o *Owner) {
 	c.types(o, at, typed)
 }
 
+// unlistedSentinelError renders only the diagnostic; the cause is behind Unwrap.
+type unlistedSentinelError struct {
+	err error
+	msg string
+}
+
+func (e *unlistedSentinelError) Error() string { return e.msg }
+func (e *unlistedSentinelError) Unwrap() error { return e.err }
+
 func (c *tableChecker) sentinelCode(o *Owner, at string, i int, oc OwnerCode, coded map[string]bool) {
 	name, ok := sentinelName(o, oc.Err)
 	switch {
 	case !ok:
-		c.fail("%s: Codes[%d] maps %q, which is not one of its Sentinels", at, i, oc.Err.Error())
+		c.errs = append(c.errs, &unlistedSentinelError{err: oc.Err, msg: fmt.Sprintf("httpwire: %s: Codes[%d] maps an error of type %T, which is not one of its Sentinels", at, i, oc.Err)})
 		return
 	case coded[name]:
 		c.fail("%s: sentinel %s is listed twice in Codes, so the second entry never answers", at, name)
@@ -1125,7 +1346,6 @@ func (c *tableChecker) reasonsFor(at, field string, reasons map[string]string, k
 	}
 }
 
-// errorTypeName is t's name, through one pointer.
 func errorTypeName(t reflect.Type) string {
 	if t.Kind() == reflect.Pointer {
 		t = t.Elem()
@@ -1138,10 +1358,15 @@ func (c *tableChecker) ownerCode(at, what string, code errcode.Code) {
 		c.fail("%s: %s maps to an empty code", at, what)
 		return
 	}
-	if c.t.Catalog != nil {
-		if _, ok := c.t.Catalog.Lookup(code); !ok {
-			c.fail("%s: code %q of %s is not in the catalog", at, code, what)
-		}
+	if c.t.Catalog == nil {
+		return
+	}
+	switch spec, ok := c.t.Catalog.Lookup(code); {
+	case !ok:
+		c.fail("%s: code %q of %s is not in the catalog", at, code, what)
+	case spec.Status == http.StatusUnauthorized:
+		// RFC 9110 section 15.5.2: a 401 carries the guard's challenge.
+		c.fail("%s: %s maps to %q, a 401, which only the guard answers, with its challenge", at, what, code)
 	}
 }
 
@@ -1157,36 +1382,33 @@ func (c *tableChecker) codes(ep *Endpoint, at string) {
 			c.fail("%s: code %q is not in the catalog", at, code)
 		}
 	}
-	for _, code := range ep.Codes {
-		if c.t.Catalog.PreLookup(code) {
-			c.readCode(ep, at, code)
-		}
-	}
-	for _, code := range ownerCodes(ep) {
-		if c.t.Catalog.PreLookup(code) {
-			c.fail("%s: the row's own code %q is PreLookup, which a handler's answer never is", at, code)
-		}
-	}
-	for _, code := range ownCodes(ep) {
-		if code == CodeInvalidPath {
+	for _, code := range slices.Compact(slices.Sorted(slices.Values(ownCodes(ep)))) {
+		spec, _ := c.t.Catalog.Lookup(code)
+		switch {
+		case spec.Status == http.StatusUnauthorized:
+			// RFC 9110 section 15.5.2: a 401 carries the guard's challenge.
+			// An owner's is refused at the owner (ownerCode).
+			if slices.Contains(ep.Codes, code) {
+				c.fail("%s: the row's own code %q is a 401, which only the guard answers, with its challenge", at, code)
+			}
+		case code == CodeInvalidPath:
 			c.fail("%s: the row's own code %q is the binder's typed-stage refusal, which a handler never answers", at, code)
+		case c.t.Catalog.PreLookup(code):
+			c.preLookupCode(ep, at, code)
 		}
 	}
 }
 
-// readCode refuses a PreLookup code ep lists unless ep is a GET row that is
-// not Keyed, since a write's handler may have acted; the listing is the
-// declaration, whatever the guard gives ep's Access.
-func (c *tableChecker) readCode(ep *Endpoint, at string, code errcode.Code) {
-	spec, _ := c.t.Catalog.Lookup(code)
+// preLookupCode refuses a PreLookup code ep lists or maps on a Keyed row,
+// whose handler runs after the binder claims the key's slot, and one of
+// httpwire's own, which only the binder answers. Any other row's handler
+// may answer a guard's code; keeping its NoEffect is the handler's.
+func (c *tableChecker) preLookupCode(ep *Endpoint, at string, code errcode.Code) {
 	switch {
-	case isWrite(ep.Method) || ep.Keyed:
-		c.fail("%s: the row's own code %q is PreLookup: only the handler of a GET row that is not Keyed may answer a guard's code", at, code)
+	case ep.Keyed:
+		c.fail("%s: the row's own code %q is PreLookup, which a Keyed row's handler never answers: it runs after the binder claims the key's slot", at, code)
 	case slices.Contains(preLookupCodes, code):
 		c.fail("%s: the row's own code %q is httpwire's, which only the binder answers", at, code)
-	case spec.Status == http.StatusUnauthorized:
-		// RFC 9110 section 15.5.2: a 401 carries the guard's challenge.
-		c.fail("%s: the row's own code %q is a 401, which needs the guard's challenge", at, code)
 	}
 }
 
@@ -1215,24 +1437,24 @@ func (c *tableChecker) reasons(ep *Endpoint, at string) {
 // patterns registers every row whose method and path passed on one
 // ServeMux, the router New builds, so two rows the mux would refuse
 // together (one method and pattern, or two patterns neither more specific)
-// are refused here, naming both.
+// are refused here, naming both rows and the method, never a path.
 func (c *tableChecker) patterns(refs []*Endpoint) {
-	if !validPrefix(c.t.Prefix) {
+	if _, f := scanRoute(c.t.Prefix, true); f != nil {
 		return
 	}
 	mux := http.NewServeMux()
 	var done []*Endpoint
 	for _, ep := range refs {
-		if _, err := pathWildcards(ep.Path); err != nil || !isRowMethod(ep.Method) {
+		if _, f := pathWildcards(ep.Path); f != nil || !isRowMethod(ep.Method) {
 			continue
 		}
-		if err := register(mux, c.t.Prefix, ep); err != nil {
-			c.overlap(done, ep, err)
+		if !register(mux, c.t, ep) {
+			c.overlap(done, ep)
 			continue
 		}
 		for _, other := range done {
-			if other.Method == ep.Method && pathsMeet(fullPath(c.t.Prefix, other), fullPath(c.t.Prefix, ep)) {
-				c.fail("rows %q and %q: %s and %s overlap, so a request built for one could reach the other", other.Name, ep.Name, pattern(c.t.Prefix, other), pattern(c.t.Prefix, ep))
+			if other.Method == ep.Method && pathsMeet(c.t.Path(other), c.t.Path(ep)) {
+				c.fail("%s and %s: their %s paths overlap, so a request built for one could reach the other", rowAt(other), rowAt(ep), ep.Method)
 			}
 		}
 		done = append(done, ep)
@@ -1261,34 +1483,35 @@ func pathsMeet(a, b string) bool {
 	return true
 }
 
-// overlap names each registered row ep's pattern conflicts with.
-func (c *tableChecker) overlap(done []*Endpoint, ep *Endpoint, err error) {
+// overlap names each registered row ep's pattern conflicts with. The mux's
+// own refusal quotes both patterns, so it is never passed on.
+func (c *tableChecker) overlap(done []*Endpoint, ep *Endpoint) {
 	found := false
 	for _, other := range done {
 		m := http.NewServeMux()
-		_ = register(m, c.t.Prefix, other)
-		if register(m, c.t.Prefix, ep) != nil {
+		_ = register(m, c.t, other)
+		if !register(m, c.t, ep) {
 			found = true
-			c.fail("rows %q and %q: %s and %s overlap, so one request would match both", other.Name, ep.Name, pattern(c.t.Prefix, other), pattern(c.t.Prefix, ep))
+			c.fail("%s and %s: their %s patterns overlap, so one request would match both", rowAt(other), rowAt(ep), ep.Method)
 		}
 	}
 	if !found {
-		c.fail("row %q: %v", ep.Name, err)
+		c.fail("%s: the router refuses its %s pattern", rowAt(ep), ep.Method)
 	}
 }
 
-func register(mux *http.ServeMux, prefix string, ep *Endpoint) (err error) {
+// register reports whether mux took ep's pattern.
+func register(mux *http.ServeMux, t *Table, ep *Endpoint) (ok bool) {
 	defer func() {
-		if p := recover(); p != nil {
-			err = fmt.Errorf("%v", p)
+		if recover() != nil {
+			ok = false
 		}
 	}()
-	mux.Handle(pattern(prefix, ep), http.NotFoundHandler())
-	return nil
+	mux.Handle(pattern(t, ep), http.NotFoundHandler())
+	return true
 }
 
-// pattern is ep's ServeMux pattern: its method and its full path.
-func pattern(prefix string, ep *Endpoint) string { return ep.Method + " " + fullPath(prefix, ep) }
+func pattern(t *Table, ep *Endpoint) string { return ep.Method + " " + t.Path(ep) }
 
 func isRowMethod(m string) bool {
 	switch m {
@@ -1345,28 +1568,10 @@ func isToken(s string) bool {
 	return s != ""
 }
 
-func validPrefix(p string) bool {
-	if p == "" {
-		return true
-	}
-	rest, ok := strings.CutPrefix(p, "/")
-	if !ok {
-		return false
-	}
-	for seg := range strings.SplitSeq(rest, "/") {
-		if !isLiteralSegment(seg) {
-			return false
-		}
-	}
-	return true
-}
-
-// isLiteralSegment reports whether seg is a non-empty run of RFC 3986 pchar:
-// unreserved, sub-delims, ":" and "@", or a complete percent-encoding.
+// isLiteralSegment reports whether seg, which segmentFault has found
+// non-empty, is a run of RFC 3986 pchar: unreserved, sub-delims, ":" and "@",
+// or a complete percent-encoding.
 func isLiteralSegment(seg string) bool {
-	if seg == "" {
-		return false
-	}
 	for i := 0; i < len(seg); i++ {
 		switch b := seg[i]; {
 		case b == '%':
@@ -1381,33 +1586,134 @@ func isLiteralSegment(seg string) bool {
 	return true
 }
 
+// gatesRule names the segments httpserver's CanonicalPaths refuses in front
+// of every route.
+const gatesRule = `httpserver's CanonicalPaths refuses (".", "..", either written or percent-encoded, a "\", or a percent-encoded "/" or "\")`
+
+// encodedDots are the segments that percent-decode to "." or "..", compared
+// without case, as httpserver's canonicalPath lists them.
+var encodedDots = [...]string{"%2e", "%2e%2e", ".%2e", "%2e."}
+
+// gatesRefuse reports whether the listener's gates refuse a request whose
+// path holds the segment seg, by httpserver's canonicalPath rule on its
+// escaped bytes, whatever else the segment holds: "." or "..", one of
+// encodedDots, or a segment holding "\" (EscapedPath writes it %5C) or %2F
+// or %5C in either case. In "%252F" the escape is %25 and "2F" is literal,
+// so it passes, as it does at the gates.
+func gatesRefuse(seg string) bool {
+	if seg == "." || seg == ".." || strings.Contains(seg, `\`) ||
+		slices.ContainsFunc(encodedDots[:], func(d string) bool { return strings.EqualFold(seg, d) }) {
+		return true
+	}
+	for i := 0; i+2 < len(seg); i++ {
+		if e := seg[i+1 : i+3]; seg[i] == '%' && (strings.EqualFold(e, "2f") || strings.EqualFold(e, "5c")) {
+			return true
+		}
+	}
+	return false
+}
+
 func isHex(b byte) bool { return b >= '0' && b <= '9' || b >= 'a' && b <= 'f' || b >= 'A' && b <= 'F' }
 
-// pathWildcards checks that path is "/" then one or more segments, each a
-// literal or a whole {name}, names unique, and answers the wildcard names in
-// path order.
-func pathWildcards(path string) ([]string, error) {
-	rest, ok := strings.CutPrefix(path, "/")
-	if !ok {
-		return nil, fmt.Errorf("path %q does not start with \"/\"", path)
+// A routeFault is why Derive refuses a Prefix or a row's Path: a fixed
+// reason and the segment it is about, counted from 1 after the leading "/",
+// or 0 for the text as a whole. It holds none of the text, so no diagnostic
+// built from it quotes a path, whatever the path breaks.
+type routeFault struct {
+	reason string
+	seg    int
+}
+
+// String renders the fault after the field's name: `segment 2 is empty`.
+func (f *routeFault) String() string {
+	if f.seg == 0 {
+		return f.reason
+	}
+	return fmt.Sprintf("segment %d %s", f.seg, f.reason)
+}
+
+// The reasons a routeFault gives.
+const (
+	faultRoot       = `does not start with "/"`
+	faultEmpty      = "is empty"
+	faultGates      = "is one " + gatesRule + ", so the listener refuses every request spelling it"
+	faultLiteral    = "is not a literal of URL path characters"
+	faultWildcard   = "is not a whole {name} wildcard used once"
+	faultSpelling   = `decodes to ".well-known"; a path under /.well-known/ spells it so`
+	faultPrefixRoot = `is ".well-known" once decoded; a table's rows sit under /.well-known/ only through their own Path`
+)
+
+// scanRoute checks p, a Prefix or a row's Path, and answers its wildcard
+// names in order, or its fault: the first segment the gates refuse, else the
+// first other fault. A Prefix is empty or "/" then literal segments; a Path
+// is "/" then one or more segments, each a literal or a whole {name} used
+// once.
+func scanRoute(p string, prefix bool) ([]string, *routeFault) {
+	if prefix && p == "" {
+		return nil, nil
+	}
+	segs := strings.Split(strings.TrimPrefix(p, "/"), "/")
+	if i := slices.IndexFunc(segs, gatesRefuse); i >= 0 {
+		return nil, &routeFault{reason: faultGates, seg: i + 1}
+	}
+	if !strings.HasPrefix(p, "/") {
+		return nil, &routeFault{reason: faultRoot}
 	}
 	var names []string
-	for seg := range strings.SplitSeq(rest, "/") {
-		name, wild := strings.CutPrefix(seg, "{")
-		if !wild {
-			if !isLiteralSegment(seg) {
-				return nil, fmt.Errorf("path %q has segment %q, which is empty or not a literal of URL path characters", path, seg)
-			}
-			continue
+	for i, seg := range segs {
+		n := i + 1
+		reason, name := segmentFault(seg, n == 1, prefix, names)
+		if reason != "" {
+			return nil, &routeFault{reason: reason, seg: n}
 		}
-		name, closed := strings.CutSuffix(name, "}")
-		if !closed || !isIdent(name) || slices.Contains(names, name) {
-			return nil, fmt.Errorf("path %q has segment %q, which is not a whole {name} wildcard used once", path, seg)
+		if name != "" {
+			names = append(names, name)
 		}
-		names = append(names, name)
 	}
 	return names, nil
 }
+
+// segmentFault answers why seg, which the gates pass, cannot be a segment of
+// a Prefix (prefix) or of a Path, or the name of the wildcard it declares: no
+// segment is empty, and only a Path's is a wildcard.
+func segmentFault(seg string, first, prefix bool, names []string) (reason, wildcard string) {
+	switch {
+	case seg == "":
+		return faultEmpty, ""
+	case strings.HasPrefix(seg, "{") && !prefix:
+		ident, closed := strings.CutSuffix(seg[1:], "}")
+		if !closed || !isIdent(ident) || slices.Contains(names, ident) {
+			return faultWildcard, ""
+		}
+		return "", ident
+	case !isLiteralSegment(seg):
+		return faultLiteral, ""
+	case first:
+		return rootFault(seg, prefix), ""
+	}
+	return "", ""
+}
+
+// rootFault refuses a first segment that spells /.well-known/ other than
+// as a row's own Path writes it: a Prefix's, however spelled, which would
+// serve the table's rows under /.well-known/ past wellKnown's checks, and a
+// Path's percent-encoded, which under no Prefix serves the row there and
+// under one reads as a /.well-known/ row it is not.
+func rootFault(seg string, prefix bool) string {
+	decoded, _ := url.PathUnescape(seg)
+	switch {
+	case decoded != wellKnownName:
+		return ""
+	case prefix:
+		return faultPrefixRoot
+	case seg != wellKnownName:
+		return faultSpelling
+	}
+	return ""
+}
+
+// pathWildcards checks a row's Path and answers its wildcard names in order.
+func pathWildcards(path string) ([]string, *routeFault) { return scanRoute(path, false) }
 
 func isIdent(s string) bool {
 	for i := range len(s) {

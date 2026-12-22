@@ -102,8 +102,9 @@ const (
 
 // CustodyError reports a custody refusal. It holds no path: Depth locates the
 // refused directory or link on the physical path the walk reached. It
-// unwraps to ErrNoCustody and to its cause, an errno or the reason an
-// access-control list could not be evaluated.
+// unwraps to ErrNoCustody and, when it has one, to its cause: an
+// operating-system error with its path taken out (ReduceOSError), or the
+// reason an access-control list could not be evaluated.
 type CustodyError struct {
 	cause error
 	// Depth is the number of physical components below "/" of the refused
@@ -128,8 +129,11 @@ type CustodyError struct {
 	hint      bool
 }
 
-// Error renders the refusal with the subject located by depth, and points at
-// Trust.UIDs while none is declared and a user is what refused.
+// Error renders the refusal with the subject located by depth. When the Trust
+// that made the check had no UIDs and Principal is PrincipalNamedUser, it ends
+// with a hint to declare that user as trusted, in words that name no Go field:
+// a program that offers Trust.UIDs under its own setting name can test the same
+// two conditions and name that setting.
 func (e *CustodyError) Error() string {
 	msg := ErrNoCustody.Error() + ": " + e.subjectText()
 	switch e.Kind {
@@ -168,7 +172,7 @@ func (e *CustodyError) Error() string {
 		msg += ": " + e.cause.Error()
 	}
 	if e.hint {
-		msg += ". If that user is already privileged on this host, declare it in Trust.UIDs"
+		msg += ". If that user is already privileged on this host, declare the user as trusted"
 	}
 	return msg
 }

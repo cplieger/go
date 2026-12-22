@@ -3,6 +3,7 @@ package jobhttp_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -290,9 +291,9 @@ func TestCancelAndDismissRows(t *testing.T) {
 	}
 }
 
-// TestCancelRepeatAfterEndAnswersNotStopping stays red until scheduler's
-// Executor.Cancel answers stopping false for an ended job: jobs.cancel
-// passes Cancel's stopping through as given.
+// TestCancelRepeatAfterEndAnswersNotStopping checks jobs.cancel passes
+// Executor.Cancel's stopping through: false for a job a first cancel
+// ended.
 func TestCancelRepeatAfterEndAnswersNotStopping(t *testing.T) {
 	r := newRig(t, newFaultStore())
 	running := r.start(t, `{"target":"a","mode":"block"}`)
@@ -829,19 +830,45 @@ func TestHistoryPagesAKindSet(t *testing.T) {
 	if rec := r.do(http.MethodGet, "/api/jobs?kind=batch&limit=1&cursor="+live.NextCursor, "", ""); rec.Code != http.StatusBadRequest || code(t, rec) != "cursor_invalid" {
 		t.Errorf("the list cursor under one kind = %d %s, want cursor_invalid", rec.Code, rec.Body)
 	}
+	// Page 2's prev_cursor opens backward, back to the first page.
+	second := decode[httpwire.List[jobhttp.Job]](t, r.do(http.MethodGet, "/api/jobs?kind=scan&kind=batch&limit=1&cursor="+live.NextCursor, "", ""))
+	if second.PrevCursor == "" {
+		t.Fatalf("jobs.list page 2 = %+v, want a prev cursor", second)
+	}
+	back := decode[httpwire.List[jobhttp.Job]](t, r.do(http.MethodGet, "/api/jobs?kind=scan&kind=batch&limit=1&cursor="+second.PrevCursor, "", ""))
+	if len(back.Items) != 1 || back.Items[0].ID != scan.ID || back.Total != 2 || back.Offset != 0 {
+		t.Errorf("jobs.list page 2's prev cursor = %+v, want the scan at offset 0 of 2", back)
+	}
+	// Followed at a limit larger than the jobs before it, it answers the first
+	// page at that limit, as its cursor promises.
+	wide := decode[httpwire.List[jobhttp.Job]](t, r.do(http.MethodGet, "/api/jobs?kind=scan&kind=batch&limit=2&cursor="+second.PrevCursor, "", ""))
+	if len(wide.Items) != 2 || wide.Offset != 0 || wide.PrevCursor != "" {
+		t.Errorf("jobs.list page 2's prev cursor at limit 2 = %+v, want the first page, both jobs", wide)
+	}
 }
 
 // TestHistoryOfNoReadableKind checks jobs.history with no kind named, for a
 // caller who may read none of the kinds jobhttp serves: an empty page, with
-// no store read, since an empty kind list reads every kind.
+// no store read, since an empty kind list reads every kind. A caller who
+// lost every kind between pages and replays a cursor it was sent gets that
+// empty page too, never internal_error: the row opens the cursor before it.
 func TestHistoryOfNoReadableKind(t *testing.T) {
 	store := newFaultStore()
 	r := newRig(t, store)
+	var hidden atomic.Bool
 	r.api = apiWith(t, r, isAdmin, func(ctx context.Context, kind string) bool {
-		return httpwire.PrincipalOf(ctx).Credential() != noReader && canRead(ctx, kind)
+		cred := httpwire.PrincipalOf(ctx).Credential()
+		return cred != noReader && (cred != scanReader || !hidden.Load()) && canRead(ctx, kind)
 	})
 	scan := r.start(t, `{"target":"a"}`)
-	eventually(t, "the scan ends", func() bool { return r.state(t, scan.ID) == scheduler.StateEnded })
+	again := r.start(t, `{"target":"b"}`)
+	eventually(t, "the scans end", func() bool {
+		return r.state(t, scan.ID) == scheduler.StateEnded && r.state(t, again.ID) == scheduler.StateEnded
+	})
+	first := decode[httpwire.List[jobhttp.Ended]](t, r.do(http.MethodGet, "/api/jobs/ended/history?limit=1", "", scanReader))
+	if first.NextCursor == "" {
+		t.Fatalf("jobs.history?limit=1 as the scan reader = %+v, want a next cursor", first)
+	}
 	store.Fail(opHistory, errDisk)
 	rec := r.do(http.MethodGet, "/api/jobs/ended/history", "", noReader)
 	if rec.Code != http.StatusOK {
@@ -850,6 +877,15 @@ func TestHistoryOfNoReadableKind(t *testing.T) {
 	if page := decode[httpwire.List[jobhttp.Ended]](t, rec); page.Items == nil || len(page.Items) != 0 || page.Total != 0 || page.NextCursor != "" || page.PrevCursor != "" {
 		t.Errorf("jobs.history as a reader of no kind = %+v, want an empty page", page)
 	}
+	hidden.Store(true)
+	rec = r.do(http.MethodGet, "/api/jobs/ended/history?limit=1&cursor="+first.NextCursor, "", scanReader)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("a cursor replayed by a reader who lost every kind = %d %s, want 200 with no store read", rec.Code, rec.Body)
+	}
+	if page := decode[httpwire.List[jobhttp.Ended]](t, rec); len(page.Items) != 0 || page.Total != 0 || page.NextCursor != "" || page.PrevCursor != "" {
+		t.Errorf("a cursor replayed by a reader who lost every kind = %+v, want an empty page", page)
+	}
+	hidden.Store(false)
 	if rec := r.do(http.MethodGet, "/api/jobs/ended/history", "", scanReader); rec.Code != http.StatusServiceUnavailable || code(t, rec) != "store_unavailable" {
 		t.Errorf("jobs.history as the scan reader with the store down = %d %s, want store_unavailable: its readable kinds are read", rec.Code, rec.Body)
 	}
@@ -921,5 +957,86 @@ func TestReadsByKind(t *testing.T) {
 				t.Errorf("%s = %v total %d, want %v", c.path, got, page.Total, c.want)
 			}
 		})
+	}
+}
+
+// TestAStoreWrappedAnswerNeverAnswersAWrite checks a store fault holding an
+// *httpwire.Error answers a start and a cancel as store_unavailable, never
+// as that error's code or text.
+func TestAStoreWrappedAnswerNeverAnswersAWrite(t *testing.T) {
+	store := newFaultStore()
+	r := newRig(t, store)
+	wrapped := fmt.Errorf("disk: %w", &httpwire.Error{Code: "job_running", Message: "storemarker"})
+	store.Fail(opInsert, wrapped)
+	rec := r.do(http.MethodPost, "/api/scans", `{"target":"w"}`, "")
+	if rec.Code != http.StatusServiceUnavailable || code(t, rec) != "store_unavailable" || strings.Contains(rec.Body.String(), "storemarker") {
+		t.Errorf("a start whose record write fails with a wrapped answer = %d %s, want store_unavailable", rec.Code, rec.Body)
+	}
+	store.Fail(opInsert, nil)
+	// A cancel of a job the executor no longer holds reads its record twice:
+	// the row's owner check, then the executor's own read, which fails here.
+	ended := seedEnded(t, store, "e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0", scheduler.ResultOK)
+	store.FailAfter(opGet, 1, fmt.Errorf("disk: %w", &httpwire.Error{Code: "job_unknown", Message: "storemarker"}))
+	rec = r.do(http.MethodPost, "/api/jobs/"+ended+"/cancel", "", "")
+	store.Fail(opGet, nil)
+	if rec.Code != http.StatusServiceUnavailable || code(t, rec) != "store_unavailable" || strings.Contains(rec.Body.String(), "storemarker") {
+		t.Errorf("a cancel whose record read fails with a wrapped answer = %d %s, want store_unavailable", rec.Code, rec.Body)
+	}
+}
+
+// seedEnded writes an ended scan of s:alice, the fixture's default caller,
+// straight into store, as an executor that no longer holds it left it, and
+// answers its id.
+func seedEnded(t *testing.T, store *faultStore, id string, result scheduler.Result, reasons ...scheduler.Reason) string {
+	t.Helper()
+	if _, _, err := store.Insert(t.Context(), scheduler.Record{ID: scheduler.ID(id), Kind: scanKind, Scope: "target:" + id[:4], Trigger: scheduler.TriggerAPI, Owner: "s:alice", State: scheduler.StateQueued, QueuedAt: time.Now()}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.End(t.Context(), scheduler.ID(id), scheduler.End{Result: result, Reasons: reasons}); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// TestCoveringJobIDOnlyForAReaderOfEveryKind checks get, list and history
+// answer a covered end's covering id only to a caller the read check lets
+// read every kind, leave covered_by and the reason's subject out for any
+// other, and ask the every-kind check once per request however many covered
+// ends it answers.
+func TestCoveringJobIDOnlyForAReaderOfEveryKind(t *testing.T) {
+	store := newFaultStore()
+	r := newRig(t, store)
+	var everyKind atomic.Int32
+	r.api = apiWith(t, r, isAdmin, func(ctx context.Context, kind string) bool {
+		if kind == "" {
+			everyKind.Add(1)
+		}
+		return canRead(ctx, kind)
+	})
+	const cover = "feedfacefeedfacefeedfacefeedface"
+	covered := []scheduler.Reason{{Code: scheduler.ReasonCovered, Subject: cover}}
+	one := seedEnded(t, store, "c0ffee00c0ffee00c0ffee00c0ffee00", scheduler.ResultSkipped, covered...)
+	seedEnded(t, store, "c1ffee00c0ffee00c0ffee00c0ffee00", scheduler.ResultSkipped, covered...)
+	for _, tc := range []struct {
+		cred string
+		show bool
+	}{{"", true}, {scanReader, false}} {
+		for _, target := range []string{"/api/jobs/" + one, "/api/jobs?kind=scan", "/api/jobs/ended/history?kind=scan"} {
+			everyKind.Store(0)
+			rec := r.do(http.MethodGet, target, "", tc.cred)
+			body := rec.Body.String()
+			if rec.Code != http.StatusOK || strings.Count(body, `"code":"covered"`) == 0 {
+				t.Fatalf("GET %s as %q = %d %s, want the covered scans", target, tc.cred, rec.Code, body)
+			}
+			if got := strings.Contains(body, `"covered_by":"`+cover+`"`) && strings.Contains(body, `"subject":"`+cover+`"`); got != tc.show {
+				t.Errorf("GET %s as %q shows the covering id: %v, want %v: %s", target, tc.cred, got, tc.show, body)
+			}
+			if !tc.show && (strings.Contains(body, `"covered_by"`) || strings.Contains(body, cover)) {
+				t.Errorf("GET %s as %q carries covered_by or the id: %s", target, tc.cred, body)
+			}
+			if n := everyKind.Load(); n != 1 {
+				t.Errorf("GET %s as %q asked the every-kind check %d times, want once", target, tc.cred, n)
+			}
+		}
 	}
 }

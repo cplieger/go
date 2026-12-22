@@ -247,3 +247,36 @@ describe("a reread leaving a catch-up", () => {
     });
   });
 });
+
+describe("passive reads", () => {
+  it("watch's first read and reread() are the view's, so they are not passive", async () => {
+    const h = harness();
+    h.feed.onFrame(store({ runs: 1 }));
+    const s = sink();
+    const sub = await watchAt(h.feed, "runs", s, position(["store", E1, 1]));
+    sub.reread();
+    expect(s.reads.map((r) => r.passive)).toEqual([false, false]);
+  });
+
+  it("a re-read a changed frame calls for is passive", async () => {
+    const h = harness();
+    h.feed.onFrame(live({ queue: 10 }));
+    const s = sink();
+    await watchAt(h.feed, "queue", s, position(["live", E1, 10]));
+    bumps(h, 11, 11);
+    await advance(COALESCE);
+    expect(s.reads.map((r) => r.passive)).toEqual([false, true]);
+  });
+
+  it("a retry after a failed first read is passive", async () => {
+    const h = harness({ random: () => 1 });
+    h.feed.onFrame(store({ runs: 1 }));
+    const s = sink();
+    h.feed.watch("runs", s);
+    lastRead(s).reject(new Error("read failed"));
+    await settle();
+    h.feed.onFrame(changed("store", E1, 2, ["runs"]));
+    await advance(500);
+    expect(s.reads.map((r) => r.passive)).toEqual([false, true]);
+  });
+});

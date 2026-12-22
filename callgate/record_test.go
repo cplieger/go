@@ -600,3 +600,79 @@ func TestLateRefusalAfterRotation(t *testing.T) {
 		})
 	}
 }
+
+// hookedRecords runs its armed hook once, inside the next record read.
+type hookedRecords struct {
+	*store
+	hook atomic.Pointer[func()]
+}
+
+func (s *hookedRecords) Disables(ctx context.Context, gate string) ([]callgate.Record, error) {
+	if h := s.hook.Swap(nil); h != nil {
+		(*h)()
+	}
+	return s.store.Disables(ctx, gate)
+}
+
+// TestCall_aRecordCheckKeepsTheCredentialsRefusalWait: a credential evicted
+// during a call, then recreated with a refusal wait, is refreshed again once
+// its record check holds the records lock, so the Binds made while it waited
+// for that lock and one Bind during the check cannot drop the wait.
+func TestCall_aRecordCheckKeepsTheCredentialsRefusalWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rs := &hookedRecords{store: newStore()}
+		g := newGate(t, rs.store, func(c *callgate.Config) { c.Disables = rs })
+		bind := func(keys ...string) {
+			for _, k := range keys {
+				g.Bind(t.Context(), secret(k))
+			}
+		}
+		a := g.Bind(t.Context(), secret("key-a"))
+		release, done := make(chan struct{}), make(chan error, 1)
+		go func() {
+			done <- a.Call(t.Context(), callgate.Person, func(context.Context) error { <-release; return refused() })
+		}()
+		synctest.Wait()
+		bind("key-b", "key-c", "key-d", "key-e") // key-a is evicted mid-call
+		close(release)
+		if err := <-done; err == nil {
+			t.Fatal("an unattributed refusal returned nil")
+		}
+		// Another Forget holds the records lock while key-a's call waits for
+		// it; the Binds made meanwhile leave key-a least recently used.
+		held, unhold := make(chan struct{}), make(chan struct{})
+		hold := func() {
+			close(held)
+			<-unhold
+		}
+		rs.hook.Store(&hold)
+		forgot := make(chan error, 1)
+		go func() { forgot <- g.Forget(t.Context(), secret("key-z")) }()
+		<-held
+		type call struct {
+			ran bool
+			err error
+		}
+		res := make(chan call, 1)
+		go func() {
+			called, err := ran(t, a, callgate.Person)
+			res <- call{called, err}
+		}()
+		synctest.Wait()
+		bind("key-c", "key-d", "key-e")
+		evict := func() {
+			go bind("key-f")
+			synctest.Wait()
+		}
+		rs.hook.Store(&evict)
+		close(unhold)
+		if err := <-forgot; err != nil {
+			t.Fatalf("Forget of an unknown key = %v", err)
+		}
+		got := <-res
+		if got.ran {
+			t.Error("a credential in its refusal wait was sent after Binds during its record check")
+		}
+		refusal(t, got.err, "upstream_credential_wait")
+	})
+}

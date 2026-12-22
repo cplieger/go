@@ -58,9 +58,9 @@ export interface ErrorEnvelope {
   fields?: readonly EnvelopeField[];
   /** How long to wait before a retry, in milliseconds. */
   retry_after_ms?: number;
-  /** What another service said. Untrusted: show it only as quoted text under the app's own sentence. */
-  upstream?: { service: string; status?: number; message: string };
-  /** The code's typed detail, one JSON object of the type the server declares for `code`, an integer whose token rounds held as NaN. Untrusted text, as upstream's is. */
+  /** The other service behind a failure and the HTTP status it answered, never its text. */
+  upstream?: { service: string; status?: number };
+  /** The code's typed detail, one JSON object of the type the server declares for `code`, an integer whose token rounds held as NaN. */
   detail?: Readonly<Record<string, unknown>>;
 }
 
@@ -68,7 +68,7 @@ export interface ErrorEnvelope {
 const MAX_STRING = 4096;
 const MAX_REASON = 64;
 const MAX_FIELDS = 100;
-const MAX_UPSTREAM_MESSAGE = 512;
+const MAX_DETAIL_STRING = 512;
 /**
  * The most bytes an error body may take, Go's MaxEnvelopeBytes: a reader stops at it and answers
  * the body unreadable, and decodeEnvelope refuses a longer one before parsing it.
@@ -82,7 +82,6 @@ const CODE = /^[a-z0-9_]+$/;
 const utf8 = new TextEncoder();
 
 type Members = Readonly<Record<string, unknown>>;
-// The members whose number token parseJSON found inexact, by the object holding them.
 type Rounded = WeakMap<object, Set<string>>;
 
 function isObject(v: unknown): v is Members {
@@ -188,30 +187,6 @@ function unsafeRune(c: number): boolean {
   );
 }
 
-/**
- * @internal s as the Go writer cleans an upstream message: each unsafeRune a space, and past cap
- * UTF-8 bytes cut on a code point boundary to end in "…" within the cap.
- */
-export function singleLine(s: string, cap: number): string {
-  let clean = "";
-  for (const ch of s) {
-    clean += unsafeRune(ch.codePointAt(0) ?? 0) ? " " : ch;
-  }
-  if (utf8.encode(clean).length <= cap) {
-    return clean;
-  }
-  let out = "";
-  let n = utf8.encode("…").length;
-  for (const ch of clean) {
-    n += utf8.encode(ch).length;
-    if (n > cap) {
-      break;
-    }
-    out += ch;
-  }
-  return out + "…";
-}
-
 function detailString(s: string): boolean {
   if (!s.isWellFormed()) {
     return false;
@@ -221,16 +196,13 @@ function detailString(s: string): boolean {
       return false;
     }
   }
-  return utf8.encode(s).length <= MAX_UPSTREAM_MESSAGE;
+  return utf8.encode(s).length <= MAX_DETAIL_STRING;
 }
 
 /**
- * Answers v when it holds the detail bounds the Go writer cleans to: one object, every
- * string and member name well-formed UTF-16 and one line of at most 512 UTF-8 bytes, every number
- * finite, at most 100 members per object and
- * 100 items per array, nesting at most 8 deep, and JSON.stringify(v) at most MAX_DETAIL_BYTES
- * UTF-8 bytes; else undefined. It walks with its own stack, as wellFormed does. A member or item
- * holding an integer whose token was rounded is answered as NaN, a value no typed decoder takes.
+ * Answers v when it holds the detail bounds of docs/concepts/envelope.md, else undefined, walking
+ * with its own stack as wellFormed does. A member or item holding an integer whose token was
+ * rounded is answered as NaN, a value no typed decoder takes.
  */
 function boundDetail(v: unknown, rounded: Rounded): Members | undefined {
   if (!isObject(v)) {
@@ -283,21 +255,19 @@ function decodeUpstream(v: unknown, rounded: Rounded): ErrorEnvelope["upstream"]
     return undefined;
   }
   const service = code(v, "service", MAX_STRING);
-  const message = str(v, "message", MAX_UPSTREAM_MESSAGE);
-  if (service === undefined || message === undefined) {
+  if (service === undefined) {
     return undefined;
   }
   if (!Object.hasOwn(v, "status")) {
-    return { service, message };
+    return { service };
   }
   const status = integer(v, "status", 100, 599, rounded);
-  return status === undefined ? undefined : { service, status, message };
+  return status === undefined ? undefined : { service, status };
 }
 
 /**
- * Reports whether every string and member name under v is well-formed UTF-16, as Go's
- * decoders require of a body's bytes (RFC 8259 section 8.2). It walks with its own stack, since
- * JSON.parse admits nesting deep enough to overflow a recursive walk.
+ * Reports whether every string and member name under v is well-formed UTF-16 (RFC 8259 section
+ * 8.2), walking with its own stack: JSON.parse admits nesting deep enough to overflow recursion.
  */
 function wellFormed(v: unknown): boolean {
   const stack: unknown[] = [v];
@@ -324,10 +294,9 @@ function wellFormed(v: unknown): boolean {
 }
 
 /**
- * Decodes an error body's bytes by the Go DecodeEnvelope's rules: at most MAX_ENVELOPE_BYTES of
- * one JSON object of UTF-8 text, each member named once per object, every member within the
- * bounds above and written as its type. A null member breaks its rule and an unknown one is
- * dropped; anything else answers undefined.
+ * Decodes an error body's bytes by the reader rules of docs/concepts/envelope.md, answering
+ * detail as an object measured through JSON.stringify, an integral value its token rounded read
+ * as NaN; a body that breaks a rule answers undefined.
  */
 export function decodeEnvelope(body: BufferSource): ErrorEnvelope | undefined {
   if (body.byteLength > MAX_ENVELOPE_BYTES) {

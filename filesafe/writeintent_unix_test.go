@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -24,7 +25,7 @@ func stubEnforceMode(t *testing.T) func() []os.FileMode {
 	orig := enforceMode
 	t.Cleanup(func() { enforceMode = orig })
 	var asked []os.FileMode
-	enforceMode = func(f *os.File, want os.FileMode) (os.FileMode, error) {
+	enforceMode = func(f *os.File, want os.FileMode, name string) (os.FileMode, error) {
 		asked = append(asked, want)
 		stored := want | 0o070
 		return stored, &ModeNotStoredError{name: new(f.Name()), Requested: want, Stored: stored}
@@ -37,7 +38,7 @@ func stubChmodErrno(t *testing.T, errno syscall.Errno) {
 	t.Helper()
 	orig := enforceMode
 	t.Cleanup(func() { enforceMode = orig })
-	enforceMode = func(f *os.File, _ os.FileMode) (os.FileMode, error) {
+	enforceMode = func(f *os.File, _ os.FileMode, _ string) (os.FileMode, error) {
 		return 0, &fs.PathError{Op: "chmod", Path: f.Name(), Err: errno}
 	}
 }
@@ -187,42 +188,45 @@ func TestWrite_WithoutWithMode_SucceedsOnAWideningFilesystem(t *testing.T) {
 	}
 }
 
-func TestWrite_WithMode_FailsOnAWideningFilesystem(t *testing.T) {
+// On a filesystem that stores no mode a WithMode write publishes, asking for
+// 0600 on the staging file and again as the final mode, and warns once with
+// the reach it could not show. Serial: captureDefault.
+func TestWrite_WithMode_PublishesOnAWideningFilesystem(t *testing.T) {
 	for _, ep := range writeEntryPoints() {
 		t.Run(ep.name, func(t *testing.T) {
 			asked := stubEnforceMode(t)
+			logged := captureDefault(t)
 			dir := t.TempDir()
 			path := seedTarget(t, dir)
-			err := ep.run(t.Context(), dir, WithMode(0o600))
-			if !errors.Is(err, ErrModeNotStored) {
-				t.Fatalf("%s(WithMode(0o600)) on a widening filesystem = %v, want errors.Is ErrModeNotStored", ep.name, err)
+			if err := ep.run(t.Context(), dir, WithMode(0o600)); err != nil {
+				t.Fatalf("%s(WithMode(0o600)) on a widening filesystem = %v, want nil", ep.name, err)
 			}
-			if we, ok := errors.AsType[*WriteError](err); !ok || we.Phase != PhaseTempCreate {
-				t.Errorf("%s(WithMode(0o600)) on a widening filesystem = %v, want a *WriteError at PhaseTempCreate (refused before any data is staged)", ep.name, err)
+			if got := asked(); !slices.Equal(got, []os.FileMode{0o600, 0o600}) {
+				t.Errorf("%s(WithMode(0o600)) asked enforceMode for %#o, want [0600 0600] (staging, then final)", ep.name, got)
 			}
-			if got := asked(); len(got) != 1 || got[0] != 0o600 {
-				t.Errorf("%s(WithMode(0o600)) asked enforceMode for %#o, want exactly [0600] (the staging file)", ep.name, got)
-			}
-			assertContent(t, path, "old")
+			assertContent(t, path, "new")
+			assertWarnedReach(t, logged, warnPrivateFile, unprovenAt(t, path))
 			assertNoTempLeak(t, dir)
 		})
 	}
 }
 
-func TestWriteFile_WithMode_RefusedFinalModeFailsAtPhaseTempChmod(t *testing.T) {
+// A final chmod that fails for a reason other than reach fails the write at
+// PhaseTempChmod and leaves the target as it was.
+func TestWriteFile_WithMode_FailedFinalChmodFailsAtPhaseTempChmod(t *testing.T) {
 	orig := enforceMode
 	t.Cleanup(func() { enforceMode = orig })
-	enforceMode = func(f *os.File, want os.FileMode) (os.FileMode, error) {
+	enforceMode = func(f *os.File, want os.FileMode, name string) (os.FileMode, error) {
 		if want == 0o600 {
-			return orig(f, want)
+			return orig(f, want, name)
 		}
-		return want | 0o070, &ModeNotStoredError{name: new(f.Name()), Requested: want, Stored: want | 0o070}
+		return 0, &fs.PathError{Op: "chmod", Path: f.Name(), Err: syscall.EIO}
 	}
 	dir := t.TempDir()
 	path := seedTarget(t, dir)
 	_, err := WriteFile(t.Context(), path, []byte("new"), WithMode(0o640))
-	if we, ok := errors.AsType[*WriteError](err); !ok || we.Phase != PhaseTempChmod || !errors.Is(err, ErrModeNotStored) {
-		t.Fatalf("WriteFile(WithMode(0o640)) with the final mode refused = %v, want a *WriteError at PhaseTempChmod matching ErrModeNotStored", err)
+	if we, ok := errors.AsType[*WriteError](err); !ok || we.Phase != PhaseTempChmod || !errors.Is(err, syscall.EIO) {
+		t.Fatalf("WriteFile(WithMode(0o640)) with the final chmod failing = %v, want a *WriteError at PhaseTempChmod matching EIO", err)
 	}
 	assertContent(t, path, "old")
 	assertNoTempLeak(t, dir)
@@ -233,8 +237,8 @@ func TestProbeWritable_FollowsTheWriteModeRule(t *testing.T) {
 		asked := stubEnforceMode(t)
 		dir := t.TempDir()
 		res, err := ProbeWritable(t.Context(), dir)
-		if err != nil || !res.OK() {
-			t.Fatalf("ProbeWritable(no WithMode) on a widening filesystem = %+v, %v; want OK", res, err)
+		if err != nil || !res.OK() || res.Reach != nil {
+			t.Fatalf("ProbeWritable(no WithMode) on a widening filesystem = %+v, %v; want OK with no reach", res, err)
 		}
 		if got := asked(); len(got) != 0 {
 			t.Errorf("ProbeWritable(no WithMode) asked enforceMode for %#o, want no mode enforced", got)
@@ -242,21 +246,72 @@ func TestProbeWritable_FollowsTheWriteModeRule(t *testing.T) {
 		assertNoTempLeak(t, dir)
 	})
 	t.Run("with_WithMode", func(t *testing.T) {
-		stubEnforceMode(t)
+		asked := stubEnforceMode(t)
+		logged := captureDefault(t)
 		dir := t.TempDir()
 		res, err := ProbeWritable(t.Context(), dir, WithMode(0o600))
-		if err != nil {
-			t.Fatalf("ProbeWritable(WithMode(0o600)) error = %v, want the outcome in ProbeResult", err)
+		if err != nil || !res.OK() || res.Reach == nil || res.Reach.Kind != ReachUnproven {
+			t.Fatalf("ProbeWritable(WithMode(0o600)) on a widening filesystem = %+v, %v; want OK with ReachUnproven", res, err)
 		}
-		if res.Phase != ProbePhaseCreate || !errors.Is(res.Err, ErrModeNotStored) {
-			t.Errorf("ProbeWritable(WithMode(0o600)) on a widening filesystem = Phase %v, Err %v; want ProbePhaseCreate matching ErrModeNotStored",
-				res.Phase, res.Err)
+		if got := asked(); !slices.Equal(got, []os.FileMode{0o600, 0o600}) {
+			t.Errorf("ProbeWritable(WithMode(0o600)) asked enforceMode for %#o, want [0600 0600] (staging, then final)", got)
+		}
+		assertWarnedReach(t, logged, warnPrivateFile, res.Reach)
+		assertNoTempLeak(t, dir)
+	})
+	t.Run("a failed final chmod", func(t *testing.T) {
+		orig := enforceMode
+		t.Cleanup(func() { enforceMode = orig })
+		enforceMode = func(f *os.File, want os.FileMode, name string) (os.FileMode, error) {
+			if want == 0o600 {
+				return orig(f, want, name)
+			}
+			return 0, &fs.PathError{Op: "chmod", Path: f.Name(), Err: syscall.EIO}
+		}
+		dir := t.TempDir()
+		res, err := ProbeWritable(t.Context(), dir, WithMode(0o640))
+		if err != nil || res.Phase != ProbePhaseChmod || !errors.Is(res.Err, syscall.EIO) || res.Reach != nil {
+			t.Errorf("ProbeWritable(WithMode(0o640)) with the final chmod failing = %+v, %v; want ProbePhaseChmod matching EIO, no reach", res, err)
 		}
 		if res.Leaked {
-			t.Error("ProbeWritable(WithMode(0o600)) reports a leaked probe file, want the refused temp removed")
+			t.Error("the probe file leaked, want it removed")
 		}
 		assertNoTempLeak(t, dir)
 	})
+}
+
+// The probe sets the final mode before its sync, so it reports the reach the
+// real write publishes (WithMode(0o644): group and other read), and WithMode
+// warns it while WithDataMode does not. Serial: captureDefault.
+func TestProbeWritable_ReportsTheReachTheWriteWould(t *testing.T) {
+	for name, tc := range map[string]struct {
+		opt   WriteOption
+		warns bool
+	}{
+		"WithMode":     {opt: WithMode(0o644), warns: true},
+		"WithDataMode": {opt: WithDataMode(0o644)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "f")
+			if _, err := WriteFile(t.Context(), path, []byte("x"), tc.opt); err != nil {
+				t.Fatal(err)
+			}
+			want := fileReach(t, path)
+			if want == nil {
+				t.Fatal("CheckDataFile(0644) = nil, want group or other reach")
+			}
+			logged := captureDefault(t)
+			res, err := ProbeWritable(t.Context(), dir, tc.opt)
+			if err != nil || !res.OK() || !sameReach(res.Reach, want) {
+				t.Errorf("ProbeWritable = %+v, %v; want OK with Reach %v", res, err, want)
+			}
+			if !tc.warns {
+				want = nil
+			}
+			assertWarnedReach(t, logged, warnPrivateFile, want)
+		})
+	}
 }
 
 func TestWrite_WithMkdirModeButNoWithMode_EnforcesTheDirectoryOnly(t *testing.T) {

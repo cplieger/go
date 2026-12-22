@@ -123,7 +123,11 @@ func statusServer(t *testing.T, header http.Header, codes ...int) *httptest.Serv
 	return srv
 }
 
-var errFlaky = httpclient.MarkTransient(errors.New("flaky"))
+// errFlakyCause is errFlaky's cause: an observed error is rebuilt over its
+// reduced cause, so it matches the cause, not the marked value.
+var errFlakyCause = errors.New("flaky")
+
+var errFlaky = httpclient.MarkTransient(errFlakyCause)
 
 func TestWithObserver_Do_reports_each_attempt_then_the_outcome(t *testing.T) {
 	var rec record
@@ -154,7 +158,7 @@ func TestWithObserver_Do_reports_each_attempt_then_the_outcome(t *testing.T) {
 		t.Errorf("Outcome.Duration = %v, shorter than the tries and waits %v", o.Duration, spent)
 	}
 	for i, a := range rec.attempts {
-		if wantErr := i < 2; (a.Err != nil) != wantErr || (wantErr && !errors.Is(a.Err, errFlaky)) {
+		if wantErr := i < 2; (a.Err != nil) != wantErr || (wantErr && (!errors.Is(a.Err, errFlakyCause) || !httpclient.IsTransient(a.Err))) {
 			t.Errorf("attempt %d Err = %v", a.Number, a.Err)
 		}
 		if a.Status != 0 || a.RetryAfter != 0 {
@@ -209,7 +213,7 @@ func TestWithObserver_Do_context_end_is_the_outcome(t *testing.T) {
 		t.Fatalf("Do err = %v, want context.Canceled", err)
 	}
 	o := rec.check(t, 1)
-	if !errors.Is(rec.attempts[0].Err, errFlaky) || !errors.Is(o.Err, context.Canceled) {
+	if !errors.Is(rec.attempts[0].Err, errFlakyCause) || !errors.Is(o.Err, context.Canceled) {
 		t.Errorf("attempt Err = %v, Outcome.Err = %v, want flaky and context.Canceled", rec.attempts[0].Err, o.Err)
 	}
 }
@@ -455,8 +459,8 @@ func (u urlErrorRT) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 // Every door hands the observer its errors through LogSafeError, so a URL's
-// userinfo and query never cross the hook, while the door still returns its
-// own error.
+// userinfo and query never cross the hook. Do returns the function's own
+// error; the transport returns the reduced one it classified.
 func TestObserver_errors_are_redacted_at_every_door(t *testing.T) {
 	const target = "http://user:s3cr3t@example.test/feed?token=s3cr3t"
 	leaf := errors.New("boom")
@@ -483,8 +487,8 @@ func TestObserver_errors_are_redacted_at_every_door(t *testing.T) {
 		t.Run(door.name, func(t *testing.T) {
 			var rec record
 			err := door.call(rec.observer())
-			if !strings.Contains(err.Error(), "s3cr3t") {
-				t.Errorf("the door returned %q, want its own unredacted error", err)
+			if own := door.name == "Do"; own != strings.Contains(err.Error(), "s3cr3t") {
+				t.Errorf("the door returned %q, want Do's own error and the transport's reduced one", err)
 			}
 			o := rec.mustOutcome(t)
 			for _, e := range append([]error{o.Err}, rec.errs()...) {
@@ -632,11 +636,11 @@ func TestTransportObserver_prepare_retry_failure_keeps_its_step(t *testing.T) {
 	})
 	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL, http.NoBody)
 	_, err := rt.RoundTrip(req) //nolint:bodyclose // error path, no body
-	if !errors.Is(err, refresh) || err.Error() != "httpclient: prepare retry" {
-		t.Fatalf("RoundTrip err = %v, want the prepare retry step over the refresh error", err)
+	if !errors.Is(err, refresh.Err) || err.Error() != "httpclient: prepare retry" {
+		t.Fatalf("RoundTrip err = %v, want the prepare retry step over the refresh error's cause", err)
 	}
-	if urlErr, ok := errors.AsType[*url.Error](err); !ok || urlErr != refresh {
-		t.Errorf("errors.As(RoundTrip err, *url.Error) = %v, %v, want the hook's own error", urlErr, ok)
+	if _, ok := errors.AsType[*url.Error](err); ok {
+		t.Error("errors.As(RoundTrip err, *url.Error) holds, want the *url.Error dropped")
 	}
 	o := rec.check(t, 2)
 	for _, e := range []error{rec.attempts[1].Err, o.Err} {
@@ -659,11 +663,11 @@ func TestTransportObserver_rewind_failure_keeps_its_step(t *testing.T) {
 	req.Header.Set("Idempotency-Key", "k")
 	req.GetBody = func() (io.ReadCloser, error) { return nil, refresh }
 	_, err := rt.RoundTrip(req) //nolint:bodyclose // error path, no body
-	if !errors.Is(err, refresh) || err.Error() != "httpclient: rewind request body" {
-		t.Fatalf("RoundTrip err = %v, want the rewind step over the body error", err)
+	if !errors.Is(err, refresh.Err) || err.Error() != "httpclient: rewind request body" {
+		t.Fatalf("RoundTrip err = %v, want the rewind step over the body error's cause", err)
 	}
-	if urlErr, ok := errors.AsType[*url.Error](err); !ok || urlErr != refresh {
-		t.Errorf("errors.As(RoundTrip err, *url.Error) = %v, %v, want GetBody's own error", urlErr, ok)
+	if _, ok := errors.AsType[*url.Error](err); ok {
+		t.Error("errors.As(RoundTrip err, *url.Error) holds, want the *url.Error dropped")
 	}
 	o := rec.check(t, 2)
 	for _, e := range []error{rec.attempts[1].Err, o.Err} {
@@ -738,10 +742,10 @@ func (c callerTransient) Unwrap() error               { return c.err }
 func (callerTransient) IsTransient() bool             { return true }
 func (callerTransient) RetryAfterHint() time.Duration { return 3 * time.Second }
 
-// A caller's own wrapper above a *url.Error is dropped from the record with
-// its URL, as LogSafeError documents, while Do acts on it and returns it, and
-// the record keeps the hint Do read before the redaction.
-func TestWithObserver_Do_caller_wrapper_is_dropped(t *testing.T) {
+// A caller's own wrapper above a *url.Error keeps its type and its verdict in
+// the record while its words and the URL go, as LogSafeError documents; Do
+// acts on it and returns it unchanged.
+func TestWithObserver_Do_caller_wrapper_keeps_its_verdict(t *testing.T) {
 	var rec record
 	cause := errors.New("boom")
 	wrapped := callerTransient{&url.Error{Op: "Get", URL: "http://example.test/feed?token=s3cr3t", Err: cause}}
@@ -753,8 +757,8 @@ func TestWithObserver_Do_caller_wrapper_is_dropped(t *testing.T) {
 	}
 	rec.check(t, 1)
 	a := rec.attempts[0]
-	if _, kept := errors.AsType[callerTransient](a.Err); kept || httpclient.IsTransient(a.Err) || a.Err.Error() != "transport failure" {
-		t.Errorf("attempt Err = %q, want the opaque class with the wrapper dropped", a.Err)
+	if _, kept := errors.AsType[callerTransient](a.Err); !kept || !httpclient.IsTransient(a.Err) || a.Err.Error() != "transport failure" {
+		t.Errorf("attempt Err = %q, want the opaque class with the wrapper's type and verdict kept", a.Err)
 	}
 	if !errors.Is(a.Err, cause) {
 		t.Errorf("attempt Err = %q no longer reaches the caller's cause", a.Err)

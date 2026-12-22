@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -82,7 +83,7 @@ func admitting(p httpwire.Principal, scheme string) funcGuard {
 	}}
 }
 
-// principalCase builds the fixture with g as its guard, jobs.get admitting
+// principalCase builds the fixture with g as its guard, job.get admitting
 // a key beside a session, and every row's handler recording the
 // principal it ran as.
 func principalCase(t *testing.T, g httpwire.Guard) (*apiCase, *atomic.Int64, *atomic.Pointer[httpwire.Principal]) {
@@ -103,13 +104,13 @@ func principalCase(t *testing.T, g httpwire.Guard) (*apiCase, *atomic.Int64, *at
 		p := httpwire.PrincipalOf(ctx)
 		ran.Store(&p)
 	}
-	c.binds["jobs.get"] = httpwire.Bind("jobs.get", func(ctx context.Context, _ httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
+	c.binds["job.get"] = httpwire.Bind("job.get", func(ctx context.Context, _ httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
 		record(ctx)
 		return job{ID: "one"}, nil
 	})
-	c.binds["jobs.all"] = httpwire.Bind("jobs.all", func(ctx context.Context, _ httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
+	c.binds["jobs.list"] = httpwire.Bind("jobs.list", func(ctx context.Context, _ httpwire.Call[noP, jobsQuery, noB, noH]) (httpwire.List[job], error) {
 		record(ctx)
-		return []job{}, nil
+		return httpwire.List[job]{}, nil
 	})
 	c.binds["auth.sso"] = bindHandler("auth.sso", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		record(r.Context())
@@ -168,10 +169,6 @@ func TestPrincipalAccessors(t *testing.T) {
 	}
 }
 
-// The account arms of a Public row: a Public row
-// reads no account, so a signed-in client's read naming its account is
-// delivered with no Account-Hint, and its sign-out succeeds naming ""; a
-// Scoped row still refuses a mismatched Account-Expect.
 func TestPublicRowsReadNoAccount(t *testing.T) {
 	g := admitting(httpwire.SessionPrincipal("s:1", hintA, nil), "session")
 	signOut := func(c *apiCase) {
@@ -192,7 +189,7 @@ func TestPublicRowsReadNoAccount(t *testing.T) {
 		hint         string // the Account-Hint, "-" for none
 	}{
 		"a Public read naming the client's account": {nil, http.MethodGet, "/api/sso", http.StatusFound, "", "-"},
-		"a sign-out by a client expecting A":        {signOut, http.MethodPost, "/api/sso", http.StatusOK, "", `""`},
+		"a sign-out sending Account-Expect A":       {signOut, http.MethodPost, "/api/sso", http.StatusOK, "", `""`},
 		"a Scoped row naming another account":       {nil, http.MethodGet, "/api/jobs/x", http.StatusConflict, "account_mismatch", `"` + hintA + `"`},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -228,10 +225,11 @@ func TestPublicRowsReadNoAccount(t *testing.T) {
 // The binder writes every admission's answer: an admitted principal of
 // the row's class by one of its schemes runs the row; a refusal is written
 // through the catalog with no-store, the principal's Account-Hint and the
-// challenge; a refusal off the row's Codes, a 401 with no challenge, a
-// principal of another class, a scheme the row does not accept and a zero
-// admission answer internal_not_run and run nothing; Unknown answers
-// accounts_unavailable with its fixed Retry-After and no Account-Hint.
+// challenge; a refusal off the row's Codes or a 401 with no challenge whose
+// code is NoEffect or no catalog code, a principal of another class, a
+// scheme the row does not accept and a zero admission answer
+// internal_not_run and run nothing; Unknown answers accounts_unavailable
+// with its fixed Retry-After and no Account-Hint.
 func TestTheBinderWritesEveryAdmission(t *testing.T) {
 	session := httpwire.SessionPrincipal("s:1", hintA, nil)
 	key := httpwire.KeyPrincipal("k:1", nil)
@@ -312,6 +310,76 @@ func TestTheBinderWritesEveryAdmission(t *testing.T) {
 	}
 }
 
+// A guard's refusal the binder cannot write as given answers
+// internal_not_run only for a NoEffect code; one without NoEffect may have
+// acted, such as a throttle that counts the request, so it answers
+// internal_error, logged.
+func TestAGuardsUnwritableRefusalKeepsItsEffect(t *testing.T) {
+	type undeclared struct{ N int }
+	// bulky's members, each at the 512-byte bound, escape six-fold in JSON:
+	// with the longest message and remediation the envelope cannot fit.
+	type bulky struct {
+		A string `json:"a"`
+		B string `json:"b"`
+		C string `json:"c"`
+		D string `json:"d"`
+		E string `json:"e"`
+		F string `json:"f"`
+		G string `json:"g"`
+	}
+	wide := strings.Repeat("<", 512)
+	big := bulky{wide, wide, wide, wide, wide, wide, wide}
+	long := strings.Repeat("<", 4096)
+	specs := map[errcode.Code]httpwire.Spec{
+		"app_bulky":           {Status: http.StatusForbidden, Remediation: long, NoEffect: true, PreLookup: true, Detail: reflect.TypeFor[bulky]()},
+		"app_bulky_counting":  {Status: http.StatusForbidden, Remediation: long, PreLookup: true, Detail: reflect.TypeFor[bulky]()},
+		"auth_scope_required": {Status: http.StatusForbidden, Remediation: "Use a key with the scope.", NoEffect: true, PreLookup: true},
+		"app_counting":        {Status: http.StatusTooManyRequests, Remediation: "Wait.", PreLookup: true, RetryAfter: time.Second},
+		"app_quiet":           {Status: http.StatusTooManyRequests, Remediation: "Wait.", NoEffect: true, PreLookup: true, RetryAfter: time.Second},
+		"auth_counted":        {Status: http.StatusUnauthorized, Remediation: "Sign in.", PreLookup: true},
+		"app_unlisted":        {Status: http.StatusForbidden, Remediation: "Ask the owner.", PreLookup: true},
+	}
+	for name, tc := range map[string]struct {
+		e    *httpwire.Error
+		code errcode.Code
+		log  string
+	}{
+		"an effectful code with a detail it does not declare": {&httpwire.Error{Code: "app_counting", Detail: undeclared{1}}, "internal_error", "detail"},
+		"a NoEffect code with a detail it does not declare":   {&httpwire.Error{Code: "app_quiet", Detail: undeclared{1}}, "internal_not_run", "detail"},
+		"an effectful code with a field it cannot carry":      {&httpwire.Error{Code: "app_counting", Fields: []errcode.Field{{Path: "n", Code: "app_unlisted"}}}, "internal_error", "field code is neither"},
+		"a NoEffect code with a field it cannot carry":        {&httpwire.Error{Code: "app_quiet", Fields: []errcode.Field{{Path: "n", Code: "app_unlisted"}}}, "internal_not_run", "field code is neither"},
+		"an effectful code over the envelope's size":          {&httpwire.Error{Code: "app_bulky_counting", Message: long, Detail: big}, "internal_error", "over MaxEnvelopeBytes"},
+		"a NoEffect code over the envelope's size":            {&httpwire.Error{Code: "app_bulky", Message: long, Detail: big}, "internal_not_run", "over MaxEnvelopeBytes"},
+		"an effectful code off the row's Codes":               {&httpwire.Error{Code: "app_unlisted"}, "internal_error", "outside Guard.Codes"},
+		"a NoEffect code off the row's Codes":                 {&httpwire.Error{Code: "auth_forbidden"}, "internal_not_run", "outside Guard.Codes"},
+		"an effectful 401 with no challenge":                  {&httpwire.Error{Code: "auth_counted"}, "internal_error", "a 401 and no challenge"},
+		"a NoEffect 401 with no challenge":                    {&httpwire.Error{Code: "auth_required"}, "internal_not_run", "a 401 and no challenge"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var admits atomic.Int64
+			g := funcGuard{admit: func(*http.Request, string, httpwire.Access, bool) httpwire.Admission {
+				admits.Add(1)
+				return httpwire.Refuse(httpwire.Anonymous(), tc.e, "")
+			}, more: []errcode.Code{"auth_scope_required", "app_counting", "app_quiet", "auth_counted", "app_bulky", "app_bulky_counting"}}
+			c, runs, _ := principalCase(t, g)
+			c.tb.Catalog = fixtureCatalog(t, specs)
+			sink := &logSink{}
+			c.opts["logger"] = httpwire.WithLogger(slog.New(sink))
+			rec := httptest.NewRecorder()
+			c.mustBuild(t).ServeHTTP(rec, gatedRequest(http.MethodGet, "/api/jobs", nil))
+			if env := envelopeOf(t, rec); rec.Code != http.StatusInternalServerError || env.Code != tc.code {
+				t.Errorf("answered %d %s, want 500 %s", rec.Code, env.Code, tc.code)
+			}
+			if admits.Load() != 1 || runs.Load() != 0 || rec.Header().Get("WWW-Authenticate") != "" {
+				t.Errorf("Admit ran %d times, the row %d, challenge %q; want one Admit, no run and no challenge", admits.Load(), runs.Load(), rec.Header().Get("WWW-Authenticate"))
+			}
+			if !sink.has("ERROR", tc.log) {
+				t.Errorf("logged %q, want a line holding %q", sink.all(), tc.log)
+			}
+		})
+	}
+}
+
 // A verified key refused on a PersonOnly row keeps the Guard's declared
 // person_required, and the row does not run.
 func TestAKeyRefusedOnAPersonOnlyRow(t *testing.T) {
@@ -353,7 +421,7 @@ func TestAdmitIsCalledOncePerRequestReachingIt(t *testing.T) {
 		}, 1},
 		"below the client floor": {func() *http.Request {
 			r := gatedRequest(http.MethodGet, "/api/jobs", nil)
-			r.Header.Set("Fixture-Version", "0")
+			r.Header.Set("Client-Version", "0")
 			return r
 		}, 0},
 		"an ungated write": {func() *http.Request {
@@ -379,7 +447,7 @@ func TestAdmitIsCalledOncePerRequestReachingIt(t *testing.T) {
 			c, _, _ := principalCase(t, g)
 			c.opts["floor"] = httpwire.WithClientFloor(httpwire.ClientFloor{
 				Below:   func(v string) bool { return v == "0" },
-				Message: func(string) string { return "install a newer client" },
+				Message: "install a newer client",
 			})
 			c.mustBuild(t).ServeHTTP(httptest.NewRecorder(), tc.build())
 			if got := calls.Load(); got != tc.calls {
@@ -409,7 +477,7 @@ func TestAdmitIsToldWhetherTheRowHolds(t *testing.T) {
 		r := gatedRequest(http.MethodGet, path, nil)
 		api.ServeHTTP(httptest.NewRecorder(), r)
 	}
-	want := map[string]bool{"jobs.all": false, "jobs.get": false, "auth.sso": false, "events.wait": true, "live.stream": true}
+	want := map[string]bool{"jobs.list": false, "job.get": false, "auth.sso": false, "events.wait": true, "live.stream": true}
 	for row, w := range want {
 		if got, ok := holds[row]; !ok || got != w {
 			t.Errorf("row %s: holds %v (called %v), want %v", row, got, ok, w)
@@ -440,7 +508,7 @@ func TestAdmitSeesACopy(t *testing.T) {
 	}))
 	api := c.mustBuild(t)
 	for range 2 {
-		r := gatedRequest(http.MethodPost, "/api/archive", strings.NewReader("x"))
+		r := gatedRequest(http.MethodPost, "/api/archive/export", strings.NewReader("x"))
 		r.Header.Set("Account-Expect", `"`+hintA+`"`)
 		rec := httptest.NewRecorder()
 		api.ServeHTTP(rec, r)
@@ -451,7 +519,7 @@ func TestAdmitSeesACopy(t *testing.T) {
 	if want := []bool{true, true}; !slices.Equal(bodies, want) {
 		t.Errorf("Admit saw a bodiless request %v, want %v", bodies, want)
 	}
-	if want := []string{"POST /api/archive ", "POST /api/archive "}; !slices.Equal(got, want) {
+	if want := []string{"POST /api/archive/export ", "POST /api/archive/export "}; !slices.Equal(got, want) {
 		t.Errorf("the handler saw %q, want %q", got, want)
 	}
 }
@@ -467,9 +535,9 @@ func TestTheRowRunsUnderTheAdmissionsContext(t *testing.T) {
 		}}
 		c, _, _ := principalCase(t, g)
 		var got any
-		c.binds["jobs.all"] = httpwire.Bind("jobs.all", func(ctx context.Context, _ httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
+		c.binds["jobs.list"] = httpwire.Bind("jobs.list", func(ctx context.Context, _ httpwire.Call[noP, jobsQuery, noB, noH]) (httpwire.List[job], error) {
 			got = ctx.Value(ctxKey{})
-			return []job{}, nil
+			return httpwire.List[job]{}, nil
 		})
 		c.mustBuild(t).ServeHTTP(httptest.NewRecorder(), gatedRequest(http.MethodGet, "/api/jobs", nil))
 		if got != "guard" {
@@ -527,7 +595,7 @@ func TestAHoldingRowRunsOnlyUnderItsHoldsContext(t *testing.T) {
 	}{
 		"a streaming row refuses":       {"/api/stream", "live.stream", http.StatusInternalServerError, false},
 		"a held row refuses":            {"/api/events/wait", "events.wait", http.StatusInternalServerError, false},
-		"a row that does not hold runs": {"/api/jobs", "jobs.all", http.StatusOK, true},
+		"a row that does not hold runs": {"/api/jobs", "jobs.list", http.StatusOK, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			g := funcGuard{admit: func(*http.Request, string, httpwire.Access, bool) httpwire.Admission {
@@ -537,9 +605,9 @@ func TestAHoldingRowRunsOnlyUnderItsHoldsContext(t *testing.T) {
 			sink := &logSink{}
 			c.opts["logger"] = httpwire.WithLogger(slog.New(sink))
 			var got []any
-			c.binds["jobs.all"] = httpwire.Bind("jobs.all", func(ctx context.Context, _ httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
+			c.binds["jobs.list"] = httpwire.Bind("jobs.list", func(ctx context.Context, _ httpwire.Call[noP, jobsQuery, noB, noH]) (httpwire.List[job], error) {
 				got = append(got, ctx.Value(ctxKey{}))
-				return []job{}, nil
+				return httpwire.List[job]{}, nil
 			})
 			c.binds["events.wait"] = httpwire.Bind("events.wait", func(ctx context.Context, _ httpwire.Call[noP, noQ, noB, noH]) (httpwire.Status[nudge], error) {
 				got = append(got, ctx.Value(ctxKey{}))
@@ -607,7 +675,7 @@ func TestPrincipalOf(t *testing.T) {
 			http.Redirect(w, r, "/signed-in", http.StatusFound)
 		}))
 		api, err := httpwire.New(described(tb), []httpwire.Binding{b}, httpwire.WithSchema([]byte(`{}`)), httpwire.WithClientFloor(httpwire.ClientFloor{
-			Below: func(string) bool { return false }, Message: func(string) string { return "" },
+			Below: func(string) bool { return false }, Message: "install a newer client",
 		}))
 		if err != nil {
 			t.Fatal(err)
@@ -658,11 +726,11 @@ func TestNewRefusesAMissingPrincipalOption(t *testing.T) {
 	}
 }
 
-// acceptKeyRow makes jobs.get a Scoped row accepting a key, for New's
+// acceptKeyRow makes job.get a Scoped row accepting a key, for New's
 // checks alone.
 func acceptKeyRow(c *apiCase) {
 	c.tb.Schemes = append(c.tb.Schemes, keyScheme)
-	row(c.tb, "jobs.get").Access = httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "read"}
+	row(c.tb, "job.get").Access = httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "read"}
 }
 
 // A standalone app's two-method Guard serves its table, and no row
@@ -727,18 +795,18 @@ func TestASealedHandleFollowsTheCredential(t *testing.T) {
 		return httpwire.Admitted(r.Context(), httpwire.SessionPrincipal(cred, hint, nil), "session")
 	}}
 	c, _, _ := principalCase(t, g)
-	c.binds["jobs.all"] = httpwire.Bind("jobs.all", func(ctx context.Context, _ httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
+	c.binds["jobs.list"] = httpwire.Bind("jobs.list", func(ctx context.Context, _ httpwire.Call[noP, jobsQuery, noB, noH]) (httpwire.List[job], error) {
 		if handle == "" {
 			h, err := httpwire.Seal(ctx, "test", []byte("v"), time.Minute)
 			if err != nil {
-				return nil, err
+				return httpwire.List[job]{}, err
 			}
 			handle = h
-			return []job{}, nil
+			return httpwire.List[job]{}, nil
 		}
 		_, err := httpwire.Open(ctx, "test", handle)
 		opened = append(opened, err == nil)
-		return []job{}, nil
+		return httpwire.List[job]{}, nil
 	})
 	api := c.mustBuild(t)
 	for _, as := range []string{"s:1 " + hintA, "s:1 " + hintB, "s:2 " + hintA} {
@@ -749,4 +817,41 @@ func TestASealedHandleFollowsTheCredential(t *testing.T) {
 	if want := []bool{true, false}; !slices.Equal(opened, want) {
 		t.Errorf("opened %v, want %v (the same credential under a new hint, then another credential)", opened, want)
 	}
+}
+
+// Wire-Passive is the wire's own header: the binder neither reads nor strips
+// it, so the Guard reads it as sent, and the request is answered as one
+// without it. A header scheme naming it is refused.
+func TestWirePassiveReachesTheGuardAsSent(t *testing.T) {
+	var seen atomic.Pointer[[]string]
+	g := funcGuard{admit: func(r *http.Request, _ string, _ httpwire.Access, _ bool) httpwire.Admission {
+		v := r.Header.Values(httpwire.HeaderPassive)
+		seen.Store(&v)
+		return httpwire.Admitted(r.Context(), httpwire.SessionPrincipal("s:1", hintA, nil), "session")
+	}}
+	c, runs, _ := principalCase(t, g)
+	api := c.mustBuild(t)
+	answer := func(passive string) (int, string) {
+		r := gatedRequest(http.MethodGet, "/api/jobs/one", nil)
+		if passive != "" {
+			r.Header.Set(httpwire.HeaderPassive, passive)
+		}
+		rec := httptest.NewRecorder()
+		api.ServeHTTP(rec, r)
+		return rec.Code, rec.Body.String()
+	}
+	plainCode, plainBody := answer("")
+	code, body := answer("?1")
+	if got := seen.Load(); got == nil || !slices.Equal(*got, []string{"?1"}) {
+		t.Errorf("the Guard read Wire-Passive as %v, want [?1]", got)
+	}
+	if code != plainCode || body != plainBody || runs.Load() != 2 {
+		t.Errorf("a passive read answered %d %s with %d runs, want %d %s as without the header, twice", code, body, runs.Load(), plainCode, plainBody)
+	}
+	runRefusals(t, map[string]refusal{
+		"a header scheme": {func(tb *httpwire.Table) {
+			tb.Schemes = append(tb.Schemes, httpwire.Scheme{Name: "agent", Kind: httpwire.SchemeAPIKeyHeader, Param: "wire-passive"})
+			row(tb, "job.get").Access.Schemes = append(row(tb, "job.get").Access.Schemes, "agent")
+		}, []string{`scheme "agent"`, `Param "Wire-Passive" is a header httpwire or the platform owns`}},
+	})
 }

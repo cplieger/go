@@ -1,10 +1,21 @@
 /** The header every answer carries the API's wire version in; a write naming another answers `wire_mismatch`. */
 export const WIRE_VERSION_HEADER = "Wire-Version";
+/**
+ * The header a client sends as `?1` on a read it starts on its own, such as the change feed's
+ * re-read or catch-up, so the server counts it as a poll, not the person's activity; any other
+ * value counts as activity. No row lists it: it is the wire's own, like `Wire-Version`.
+ */
+export const PASSIVE_HEADER = "Wire-Passive";
+/**
+ * The header a client the app ships sends its version in, which the server's client version floor
+ * reads. No row declares it as a header of its own: it is the wire's own, like `Wire-Version`.
+ */
+export const CLIENT_VERSION_HEADER = "Client-Version";
 /** The header a keyed write sends its key in, as an RFC 9651 String. */
 export const IDEMPOTENCY_HEADER = "Idempotency-Key";
 /**
- * The header every answer carries this request's id in. A refusal's `request_id` is the id of the request whose run wrote it:
- * this one's, or the first request's on a replayed answer.
+ * The header every answer carries this request's id in. A refusal's `request_id` is the id of the
+ * request whose run wrote it: this one's, or the first request's on a replayed answer.
  */
 export const REQUEST_ID_HEADER = "X-Request-Id";
 

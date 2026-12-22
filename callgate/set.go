@@ -125,13 +125,12 @@ func (s *Set) Get(key string) (*Gate, bool) {
 
 // Remove takes key's gate out of s: every call waiting for a slot, its
 // spacing or a trial answers a gate_removed refusal wrapping ErrRemoved, as
-// does every later call and attempt, and its group's
-// hold stays on the rest of the group. Its disable records stay, so the key
-// added again still refuses its refused credentials; an app forgets them one
-// by one with ForgetRecord. Calls already running finish, and a refusal
-// they meet writes no record. Once Remove returns, the gate's Observer is
-// never called again, so the app may delete the gate's series; Remove waits
-// for an observer call in progress, so an Observer must not call it.
+// does every later call and attempt; its group's hold stays on the rest of
+// the group. Its disable records stay, so the key added again still refuses
+// them; ForgetRecord deletes them while no gate holds the key. Calls already
+// running finish, and a refusal they meet writes no record. Once Remove
+// returns, the gate's Observer is never called again; Remove waits for an
+// observer call in progress, so an Observer must not call it.
 func (s *Set) Remove(key string) {
 	s.mu.Lock()
 	g := s.gates[key]
@@ -142,6 +141,7 @@ func (s *Set) Remove(key string) {
 	s.mu.Unlock()
 	if g != nil {
 		g.leave(ErrRemoved)
+		g.joinObservers()
 	}
 }
 
@@ -152,6 +152,9 @@ func (s *Set) Remove(key string) {
 func (s *Set) Forget(ctx context.Context, key string, credential masked.Secret) error {
 	g, ok := s.Get(key)
 	if !ok {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		return fmt.Errorf("callgate: Set holds no gate for %q; forget its records with ForgetRecord", key)
 	}
 	return g.Forget(ctx, credential)
@@ -174,20 +177,38 @@ func (s *Set) Close() {
 	for _, g := range gates {
 		g.leave(ErrClosed)
 	}
+	for _, g := range gates {
+		g.joinObservers()
+	}
 }
 
 // leave stops g with err: its observer silenced first, so a waiter woken
-// below reports nothing, then its waiters and its end timer.
+// below reports nothing, then its waiters, so an observer call waiting on
+// the gate returns, and its end timer.
 func (g *Gate) leave(err error) {
-	g.obs.Lock()
+	g.obsMu.Lock()
 	g.silent = true
-	g.obs.Unlock()
+	g.obsMu.Unlock()
 	g.mu.Lock()
 	g.stopErr = err
 	close(g.stop)
 	g.armEnd(0)
 	g.pending = nil
 	g.mu.Unlock()
+}
+
+// joinObservers waits for the observer calls running when g left its Set.
+func (g *Gate) joinObservers() {
+	g.obsMu.Lock()
+	var idle chan struct{}
+	if g.observing > 0 {
+		idle = make(chan struct{})
+		g.obsIdle = idle
+	}
+	g.obsMu.Unlock()
+	if idle != nil {
+		<-idle
+	}
 }
 
 // left is the error a gate out of its Set answers, nil while it is in one.

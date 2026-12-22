@@ -112,7 +112,6 @@ class Reader {
     }
   }
 
-  // name reads an object member's name and colon; it does nothing in an array.
   private name(open: Open): void {
     if (open.names === undefined) {
       return;

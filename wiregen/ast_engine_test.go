@@ -196,31 +196,6 @@ func TestNewASTEngine_emptyLoad(t *testing.T) {
 	}
 }
 
-// TestResolveNamedField_taggedFieldDominatesUntaggedAtEqualDepth pins that
-// resolveNamedField marks whether a field's wire name came from an explicit
-// json tag, and that encoding/json's equal-depth promotion tiebreak then keeps
-// the tagged field over an untagged one. Two fields are promoted at the same
-// depth under the same wire name "shared": a tagged string field and an
-// untagged number field. The tagged field must win, so the surviving field
-// carries the string type.
-func TestResolveNamedField_taggedFieldDominatesUntaggedAtEqualDepth(t *testing.T) {
-	e := &astEngine{gen: mustGenerator(t, &Registry{}), sizes: types.SizesFor("gc", "amd64")}
-	tagged := types.NewField(token.NoPos, nil, "Renamed", types.Typ[types.String], false)
-	untagged := types.NewField(token.NoPos, nil, "shared", types.Typ[types.Int], false)
-
-	tf := e.resolveNamedField(tagged, parseJSONTag(`json:"shared"`), 1, nil, nil)
-	uf := e.resolveNamedField(untagged, parseJSONTag(""), 1, nil, nil)
-
-	got := dedupJSONFields([]fieldInfo{tf, uf})
-	if len(got) != 1 {
-		t.Fatalf("dedupJSONFields kept %d fields, want 1: %+v", len(got), got)
-	}
-	if got[0].TSType != tsString {
-		t.Errorf("equal-depth survivor TSType = %q, want %q (the tagged field must dominate the untagged one)",
-			got[0].TSType, tsString)
-	}
-}
-
 // TestFindFieldDoc_resolvesFromDeclaringPackage pins that findFieldDoc reads a
 // field's JSDoc from the package where the field is DECLARED — looked up in
 // allPkgs by the field's own package path — not from the fallback package (the

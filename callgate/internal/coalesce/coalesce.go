@@ -75,10 +75,11 @@ func New[K comparable, V any](orphan func(ctx context.Context, key K, p *PanicEr
 // Do joins key's running fn or starts one, and answers its result. fn runs
 // on ctx's values with no cancel or deadline of the starter's, and its
 // context ends at Close or when every caller waiting on it has left, a
-// later call then starting afresh. A caller whose ctx ends first gets ctx's
-// error while the others keep waiting. Nothing is kept once the run ends. A
-// panic in fn re-panics in every caller still waiting, with a *PanicError,
-// and a Goexit answers ErrExited. After Close it answers ErrClosed.
+// later call then starting afresh. A caller's ctx ending is answered by the
+// shared-run rule of callgate's docs/cache-and-open-checks.md#shared-runs.
+// Nothing is kept once the run ends. A panic in fn re-panics in every caller
+// still waiting, with a *PanicError, and a Goexit answers ErrExited. After
+// Close it answers ErrClosed.
 func (g *Group[K, V]) Do(ctx context.Context, key K, fn func(context.Context) (V, error)) (V, error) {
 	r, err := g.join(ctx, key, fn)
 	if err != nil {
@@ -105,6 +106,9 @@ func (g *Group[K, V]) join(ctx context.Context, key K, fn func(context.Context) 
 	}
 	r, ok := g.runs[key]
 	if !ok {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		rctx, cancel := context.WithCancel(context.WithoutCancel(ctx)) //nolint:gosec // G118: the run's finish, the last leave and Close call r.cancel
 		r = &run[V]{done: make(chan struct{}), cancel: cancel}
 		g.runs[key] = r
@@ -143,7 +147,10 @@ func (g *Group[K, V]) run(ctx context.Context, key K, r *run[V], fn func(context
 		}
 		g.finish(ctx, key, r, v, err, p)
 	}()
-	v, err = fn(ctx)
+	// The last leave or Close can end ctx before this goroutine starts.
+	if err = ctx.Err(); err == nil {
+		v, err = fn(ctx)
+	}
 	returned = true
 }
 
@@ -238,8 +245,8 @@ func (g *Group[K, V]) Close(ctx context.Context) error {
 	g.mu.Unlock()
 	select {
 	case <-idle:
-		return nil
 	case <-ctx.Done():
-		return ctx.Err()
 	}
+	// Both can be ready at once, and a select picks at random.
+	return ctx.Err()
 }

@@ -3,7 +3,6 @@
 package wiregen_test
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -12,7 +11,6 @@ import (
 	"github.com/cplieger/go/wiregen/v3"
 	"github.com/cplieger/go/wiregen/v3/testdata/clash/protoenum"
 	"github.com/cplieger/go/wiregen/v3/testdata/client"
-	"github.com/cplieger/go/wiregen/v3/testdata/enums"
 	"github.com/cplieger/go/wiregen/v3/testdata/unions"
 )
 
@@ -24,7 +22,7 @@ var protoEnum = wiregen.EnumRef{Type: wiregen.TypeOf(protoenum.Type)}
 // every generated record keeps a key of that name as an own property.
 func TestProtoKeys(t *testing.T) {
 	t.Run("ENUM_VALUES", func(t *testing.T) {
-		r := enumsReg([]wiregen.EnumRef{protoEnum}, wiregen.TypeRef[enums.Job]())
+		r := enumsReg([]wiregen.EnumRef{protoEnum})
 		out := runTS(t, r, map[string]string{"main.ts": `import { ENUM_VALUES } from "./types.gen.js";
 console.log(JSON.stringify([Object.hasOwn(ENUM_VALUES, "__proto__"), Object.keys(ENUM_VALUES), ENUM_VALUES]));
 `})
@@ -67,12 +65,12 @@ for (const body of ['{"__proto__":"a","n":1}', '{"__proto__":"b"}']) {
 	t.Run("optional query", func(t *testing.T) {
 		// A member access on args reads an inherited __proto__ or
 		// constructor when the caller omits it; JSON.parse makes both own.
-		r := newEndpointRegistry(t, httpwire.Endpoint{Name: "proto.query", Method: "GET", Path: "/p", Query: typ[client.ProtoQuery](), Response: typ[client.Item]()})
+		r := newEndpointRegistry(t, httpwire.Endpoint{Name: "proto.get", Method: "GET", Path: "/p", Query: typ[client.ProtoQuery](), Response: typ[client.Item]()})
 		_, out := recordedClient(t, r, `import { json, marked, recorded, respondWith } from "./api-client.ts";
-import { protoQuery, type ProtoQueryArgs } from "./client.gen.ts";
+import { protoGet, type ProtoGetArgs } from "./client.gen.ts";
 respondWith(() => marked(json({ status: 200, body: { id: "i", name: "n" } })));
-const omitted = await protoQuery({});
-const given = await protoQuery(JSON.parse('{"__proto__":"x","constructor":"c"}') as ProtoQueryArgs);
+const omitted = await protoGet({});
+const given = await protoGet(JSON.parse('{"__proto__":"x","constructor":"c"}') as ProtoGetArgs);
 console.log(JSON.stringify([omitted.ok, given.ok, recorded.map((s) => s.path)]));
 `)
 		if want := `[true,true,["/p","/p?__proto__=x&constructor=c"]]` + "\n"; out != want {
@@ -82,14 +80,14 @@ console.log(JSON.stringify([omitted.ok, given.ok, recorded.map((s) => s.path)]))
 	t.Run("type arbitrary", func(t *testing.T) {
 		r := newTestRegistry(wiregen.WithArbitraries(true))
 		r.Types = []wiregen.Type{{PkgPath: clashPkg, Name: "__proto__"}}
-		if out, want := runArbitraries(t, r), `[true,["__proto__"],true,[["__proto__"]]]`+"\n"; out != want {
+		if out, want := runArbitraries(t, r), `[true,["__proto__"],true,3]`+"\n"; out != want {
 			t.Errorf("node output = %q, want %q", out, want)
 		}
 	})
 	t.Run("enum arbitrary", func(t *testing.T) {
 		r := enumsReg([]wiregen.EnumRef{protoEnum})
 		r.opts = append(r.opts, wiregen.WithArbitraries(true))
-		if out, want := runArbitraries(t, r), `[true,["__proto__"],true,[]]`+"\n"; out != want {
+		if out, want := runArbitraries(t, r), `[true,["__proto__"],true,3]`+"\n"; out != want {
 			t.Errorf("node output = %q, want %q", out, want)
 		}
 	})
@@ -104,43 +102,18 @@ console.log(JSON.stringify([omitted.ok, given.ok, recorded.map((s) => s.path)]))
 	})
 }
 
-// fastCheckRuntime stands in for fast-check at run time: every arbitrary is
-// an inert object, and letrec records the names it binds, which fast-check
-// 4 reads with Object.getOwnPropertyNames (src/arbitrary/letrec.ts), so a
-// model key that is no own property is never tied.
-const fastCheckRuntime = `export const letrecNames = [];
-const arb = (kind) => ({ kind, filter() { return this; }, map() { return this; } });
-export default new Proxy({
-  letrec(build) {
-    const model = build((key) => arb("tie:" + key));
-    letrecNames.push(Object.getOwnPropertyNames(model));
-    return model;
-  },
-}, { get: (fc, name) => fc[name] ?? (() => arb(String(name))) });
-`
-
-// runArbitraries generates r with a runtime fast-check stand-in and prints
+// runArbitraries generates r, compiles it against fast-check and prints
 // whether ARBITRARY_BY_TYPE holds __proto__ as an own key, its keys, whether
-// that entry is the exported arb__proto__, and the names each letrec bound.
+// that entry is the exported arb__proto__, and how many values fast-check
+// draws from it: a letrec model key that is no own property is never tied,
+// so its arbitrary is no arbitrary and drawing from it throws.
 func runArbitraries(t *testing.T, r *testRegistry) string {
 	t.Helper()
-	dir := tsProject(t, r, map[string]string{"main.ts": `import { ARBITRARY_BY_TYPE, arb__proto__ } from "./arbitraries.gen.js";
-import { letrecNames } from "fast-check";
-console.log(JSON.stringify([Object.hasOwn(ARBITRARY_BY_TYPE, "__proto__"), Object.keys(ARBITRARY_BY_TYPE), ARBITRARY_BY_TYPE["__proto__"] === arb__proto__, letrecNames]));
+	dir := tsProject(t, r, map[string]string{"main.ts": `import * as fc from "fast-check";
+import { ARBITRARY_BY_TYPE, arb__proto__ } from "./arbitraries.gen.js";
+console.log(JSON.stringify([Object.hasOwn(ARBITRARY_BY_TYPE, "__proto__"), Object.keys(ARBITRARY_BY_TYPE), ARBITRARY_BY_TYPE["__proto__"] === arb__proto__, (await fc.sample(arb__proto__, { numRuns: 3, seed: 1 })).length]));
 `})
-	stub := filepath.Join(dir, "node_modules", "fast-check")
-	if err := os.MkdirAll(stub, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for name, body := range map[string]string{
-		"package.json": `{"name": "fast-check", "type": "module", "exports": {".": {"types": "./index.d.ts", "default": "./index.js"}}}`,
-		"index.d.ts":   fastCheckStub + "export declare const letrecNames: string[][];\n",
-		"index.js":     fastCheckRuntime,
-	} {
-		if err := os.WriteFile(filepath.Join(stub, name), []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
+	linkFastCheck(t, dir)
 	if out, err := tsc(t, dir, "-p", "tsconfig.json"); err != nil {
 		t.Fatalf("tsc: %v\n%s", err, out)
 	}

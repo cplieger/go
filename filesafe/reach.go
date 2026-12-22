@@ -5,16 +5,26 @@ import (
 	"strings"
 )
 
-// Reach reports which principals besides the owner can reach a data
-// directory or data file, by mode bits or access-control list. A data form
-// returns a nil *Reach only when it showed that the owner alone can, and a
-// Reach of Kind ReachUnproven when it could not show who can. It never holds
+// Reach reports which principals besides the owner, the uid the object's stat
+// names, can reach a data directory or data file, by mode bits or
+// access-control list; a named-user entry for that uid is the owner's. A data
+// form returns a nil *Reach only when it showed that the owner alone can, and
+// a Reach of Kind ReachUnproven when it could not show who can. It never holds
 // a path.
 type Reach struct {
-	// Kind is the kind of object judged.
+	// Kind is the kind of object judged, or ReachUnproven when its reach could
+	// not be shown.
 	Kind ReachKind
-	// Principals is every class of principal that can reach it.
+	// Principals is every class of principal that can reach it; under
+	// ReachUnproven, the classes observed, which need not all grant.
 	Principals PrincipalClass
+}
+
+func sameReach(a, b *Reach) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 // String renders the kind and the classes in words, for a warning.
@@ -23,7 +33,7 @@ func (r Reach) String() string {
 		if r.Principals == 0 {
 			return "reach unproven"
 		}
-		return "reach unproven; reachable at least by " + r.Principals.String()
+		return "reach unproven; observed " + r.Principals.String()
 	}
 	return r.Kind.String() + " reachable by " + r.Principals.String()
 }
@@ -38,12 +48,10 @@ const (
 	ReachFile
 	// ReachUnproven is a directory or file whose reach could not be shown, so
 	// anyone may reach it: its access-control list could not be read or
-	// decoded (a string-principal NFSv4 list, or a read the kernel or a
-	// seccomp filter refused), its filesystem reports modes it does not
-	// enforce (FAT, exFAT, SMB), the 0700 set on a directory EnsureDataDir
-	// created or the mode a WithDataMode write set was not stored, or the
-	// filesystem query did not answer.
-	// Principals then holds the classes that could be shown.
+	// decoded, its filesystem reports modes it does not enforce (FAT, exFAT,
+	// SMB), a mode filesafe set was not stored, the filesystem query did not
+	// answer, or the platform reads no list (all but Linux). Principals then
+	// holds the classes observed (docs/file-modes.md).
 	ReachUnproven
 )
 
@@ -61,8 +69,8 @@ func (k ReachKind) String() string {
 	}
 }
 
-// PrincipalClass is a set of classes of principal other than the owner. A
-// named user equal to the effective uid is the owner and belongs to no class.
+// PrincipalClass is a set of classes of principal other than the owner, whom
+// Reach and ModeTooOpenError each define.
 type PrincipalClass uint8
 
 const (
@@ -75,8 +83,12 @@ const (
 	PrincipalOwningGroup
 	// PrincipalEveryone is NFSv4 everyone@, or the POSIX.1e other:: entry.
 	PrincipalEveryone
-	// PrincipalModeBits is the mode's group or other permission bits.
-	PrincipalModeBits
+	// PrincipalGroupBits is the mode's group permission bits, set only where no
+	// access-control list was decoded: a decoded list's entries are the whole
+	// answer (docs/file-modes.md).
+	PrincipalGroupBits
+	// PrincipalOtherBits is the mode's other permission bits, by the same rule.
+	PrincipalOtherBits
 )
 
 var principalClassNames = []struct {
@@ -87,7 +99,8 @@ var principalClassNames = []struct {
 	{"named group", PrincipalNamedGroup},
 	{"owning group", PrincipalOwningGroup},
 	{"everyone", PrincipalEveryone},
-	{"mode bits", PrincipalModeBits},
+	{"group bits", PrincipalGroupBits},
+	{"other bits", PrincipalOtherBits},
 }
 
 // String renders the classes in words, comma-separated, "none" for the empty

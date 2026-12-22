@@ -65,12 +65,26 @@ type Narrow int8
 // Range bounds a Narrow.
 func (Narrow) Range() (lo, hi int64) { return 300, 400 }
 
+// Misfit is an int8 declaring a Range past its kind's beside two bounds no
+// integer takes, each refused on its own.
+type Misfit int8
+
+// Range bounds a Misfit past int8's range.
+func (Misfit) Range() (lo, hi int64) { return 1, 1000 }
+
+// Bytes bounds a string, which a Misfit is not.
+func (Misfit) Bytes() (lo, hi int) { return 1, 8 }
+
+// Count bounds a slice, which a Misfit is not.
+func (Misfit) Count() (lo, hi int) { return 1, 2 }
+
 // Outside holds the integer types whose Range wiregen refuses.
 type Outside struct {
 	U  Unreachable `json:"u"`
 	N  Narrow      `json:"n"`
 	US USafe       `json:"us"`
 	UN UNegative   `json:"un"`
+	M  Misfit      `json:"m"`
 }
 
 // Machine holds the integer kinds whose width is the target's.

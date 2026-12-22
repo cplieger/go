@@ -40,28 +40,34 @@ func TestCheckPrivateFile_AcceptsOwnerOnlyModes(t *testing.T) {
 	}
 }
 
-func TestCheckPrivateFile_RefusesAnyBitBeyond0600(t *testing.T) {
+// A mode beyond 0600 is reported as CheckDataFile reports it, and only its
+// group and other bits are reach: an owner's execute bit or a setuid, setgid
+// or sticky bit reaches no one else. Off Linux every reach is unproven.
+// Serial: captureDefault.
+func TestCheckPrivateFile_WarnsTheDataReachOfAWideMode(t *testing.T) {
 	for _, tc := range []struct {
 		octal string
 		mode  os.FileMode
+		reach bool
 	}{
-		{"0640", 0o640},
-		{"0700", 0o700},
-		{"0601", 0o601},
-		{"04600", os.ModeSetuid | 0o600},
-		{"02600", os.ModeSetgid | 0o600},
-		{"01600", os.ModeSticky | 0o600},
+		{"0640", 0o640, true},
+		{"0601", 0o601, true},
+		{"0700", 0o700, false},
+		{"04600", os.ModeSetuid | 0o600, false},
+		{"02600", os.ModeSetgid | 0o600, false},
+		{"01600", os.ModeSticky | 0o600, false},
 	} {
 		t.Run(tc.octal, func(t *testing.T) {
-			f, path := openFileAt(t, tc.mode)
-			err := CheckPrivateFile(f)
-			if want := "(mode " + tc.octal + ")"; err == nil || !strings.Contains(err.Error(), want) {
-				t.Errorf("err = %v, want a message containing %q", err, want)
+			f, _ := openFileAt(t, tc.mode)
+			want, err := CheckDataFile(f)
+			if err != nil || (want != nil) != (tc.reach || !readsLists) {
+				t.Fatalf("CheckDataFile(%s) = (%v, %v), want a reach: %v", tc.octal, want, err, tc.reach)
 			}
-			assertModeTooOpen(t, err, path, path, tc.mode)
-			if mt, _ := errors.AsType[*ModeTooOpenError](err); mt != nil && mt.Principals != 0 {
-				t.Errorf("Principals = %v, want none: the mode decided", mt.Principals)
+			logged := captureDefault(t)
+			if err := CheckPrivateFile(f); err != nil {
+				t.Errorf("CheckPrivateFile(%s) = %v, want nil", tc.octal, err)
 			}
+			assertWarnedReach(t, logged, warnPrivateFile, want)
 		})
 	}
 }

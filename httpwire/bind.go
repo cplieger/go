@@ -24,19 +24,12 @@ type Call[P, Q, B, H any] struct {
 	// handler answers stale_version unless it equals the store's current
 	// tag byte for byte. Empty on any other row.
 	IfMatch string
-	// Position is the position a List row's cursor sealed; nil on the first
-	// page. See SealNext and SealPrev.
-	Position []byte
-	// Limit is a List row's page size.
+	// Limit is the most items a List row's page holds.
 	Limit int
-	// Backward marks a List row's prev_cursor: answer the Limit rows ending
-	// just before Position, in list order.
-	Backward bool
 }
 
 // Handler is a JSON row's handler. Its error is answered through the row's
-// union: an *Error whose code the union holds, else the first owner
-// sentinel it wraps, else internal_error.
+// union, as docs/binder.md "Answers and errors" says.
 type Handler[P, Q, B, H, R any] func(context.Context, Call[P, Q, B, H]) (R, error)
 
 // None is a row's type where it declares none: a P, Q, B or H the row has
@@ -93,10 +86,7 @@ var noneType = reflect.TypeFor[None]()
 // statusBody answers T when rt is exactly a Status[T]; a type embedding one
 // carries its methods but is not one.
 func statusBody(rt reflect.Type) (reflect.Type, bool) {
-	if rt.Kind() != reflect.Struct {
-		return nil, false
-	}
-	s, ok := reflect.TypeAssert[statusAnswer](reflect.Zero(rt))
+	s, ok := methodOf[statusAnswer](rt)
 	if !ok || s.statusType() != rt {
 		return nil, false
 	}
@@ -117,11 +107,9 @@ var bindNames = map[bindKind]string{bindJSON: "Bind", bindRaw: "BindProducer", b
 // the row.
 type Binding struct {
 	params, query, body, headers, result reflect.Type
-	// produce writes a Raw, Redirect or Stream row's answer, answering
-	// the error it failed with.
+	// produce writes a Raw, Redirect or Stream row's answer.
 	produce func(http.ResponseWriter, *http.Request) error
-	// run answers the handler's status, zero for the row's primary one,
-	// its body and its error.
+	// run's status zero is the row's primary one.
 	run        func(context.Context, *decoded) (reply, error)
 	name       string
 	kind       bindKind
@@ -132,8 +120,8 @@ type Binding struct {
 	catalog    bool // New sets handler to the table's API catalog
 }
 
-// decoded is a request's decoded parts, each a value of the binding's type
-// or nil for its zero value, and sent, what the request carried for them.
+// decoded is a request's parts, a nil part standing for its type's zero
+// value; sent is what the request carried for them.
 type decoded struct {
 	params, query, body, headers any
 	list                         *listCursor
@@ -142,10 +130,8 @@ type decoded struct {
 	uploadType                   string
 	ifMatch                      string
 	sent                         sent
-	position                     []byte
 	jsonBody                     []byte // the JSON body as received
 	limit                        int
-	backward                     bool
 }
 
 // sent is what a request carried for its declared text parts, as the
@@ -154,9 +140,11 @@ type decoded struct {
 // values in request order. The cursor purpose binds these, and the
 // fingerprint binds them beside the body as received, never the decoded query
 // or headers, whose json.Marshal can drop a field or miss what a type's
-// own decoder read.
+// own decoder read; for a query url.ParseQuery refuses, which leaves no
+// query map, the fingerprint binds rawQuery, the query as received.
 type sent struct {
 	query, headers map[string][]string
+	rawQuery       string
 	path           []string
 }
 
@@ -187,7 +175,7 @@ func Bind[P, Q, B, H, R any](name string, h Handler[P, Q, B, H, R]) Binding {
 		}
 		c.IfMatch = d.ifMatch
 		c.Upload, c.UploadType = d.upload, d.uploadType
-		c.Position, c.Backward, c.Limit, c.list = d.position, d.backward, d.limit, d.list
+		c.Limit, c.list = d.limit, d.list
 		r, err := h(ctx, c)
 		if s, ok := any(r).(statusAnswer); ok && isStatus {
 			return s.answer(), err
@@ -212,7 +200,11 @@ func stubBinding(ep *Endpoint) Binding {
 // BindProducer binds a Raw or Redirect row to a producer that writes its
 // answer and returns the error it failed with: before anything of the
 // answer went out the row answers internal_error, after it the connection
-// aborts, so a client never reads a failed producer's answer as whole.
+// aborts, so a client never reads a failed producer's answer as whole. A
+// body read past the row's upload cap takes priority over the producer's
+// error, answered upload_over_cap the same way: before anything went out,
+// else an abort. An answer the binder already wrote in the producer's place
+// stands.
 func BindProducer(name string, p func(w http.ResponseWriter, r *http.Request) error) Binding {
 	return Binding{name: name, kind: bindRaw, produce: p, nilHandler: p == nil}
 }
@@ -241,7 +233,6 @@ func kindBinding(k Kind) bindKind {
 	return bindJSON
 }
 
-// bodyOf is the one Go type a row's declared bodies share, nil with none.
 func bodyOf(ep *Endpoint) reflect.Type {
 	if ep.Response != nil {
 		return ep.Response
@@ -254,9 +245,8 @@ func bodyOf(ep *Endpoint) reflect.Type {
 	return nil
 }
 
-// descriptionProblem answers why b, bound with DocumentBinding,
-// ReferenceBinding or APICatalogBinding, cannot serve ep, "" when it can
-// or b is none of them.
+// descriptionProblem answers why b, one of DescriptionAdapter's bindings,
+// cannot serve ep, "" when it can or b is none of them.
 func descriptionProblem(ep *Endpoint, b *Binding) string {
 	switch {
 	case !b.document && !b.reference && !b.catalog:

@@ -17,18 +17,18 @@ import (
 // "." and "_".
 const setsAccountMain = `import * as gen from "./client.gen.js";
 import {
-  authSsoEndpoint, notesReadEndpoint, sessionCallbackEndpoint, sessionSignInEndpoint, sessionTicketEndpoint, usersRegisterEndpoint,
+  authSsoEndpoint, notesGetEndpoint, sessionCallbackEndpoint, sessionSignInEndpoint, sessionTicketEndpoint, usersRegisterEndpoint,
 } from "./client.gen.js";
 
 const flag = (s: { readonly setsAccount?: true } | undefined): unknown => s !== undefined && Object.hasOwn(s, "setsAccount") ? s.setsAccount : "absent";
-const camel = (name: string): string => name.split(/[._]/).map((p, i) => i === 0 ? p : p[0].toUpperCase() + p.slice(1)).join("");
+const camel = (name: string): string => name.split(/[._]/).map((p, i) => i === 0 ? p : p.charAt(0).toUpperCase() + p.slice(1)).join("");
 const exports = gen as unknown as Record<string, unknown>;
 console.log(JSON.stringify({
   flags: {
     "session.sign_in": flag(sessionSignInEndpoint.request({ body: { name: "n" } })),
     "session.callback": flag(sessionCallbackEndpoint.request()),
     "session.ticket": flag(sessionTicketEndpoint.request()),
-    "notes.read": flag(notesReadEndpoint.request({ id: "n1" })),
+    "notes.get": flag(notesGetEndpoint.request({ id: "n1" })),
     "users.register": flag(usersRegisterEndpoint.request({ body: { name: "n" } })),
     "auth.sso": flag(authSsoEndpoint.request()),
   },
@@ -53,7 +53,7 @@ func TestSetsAccount(t *testing.T) {
 	t.Run("the flag", func(t *testing.T) {
 		want := map[string]any{
 			"session.sign_in": true, "session.callback": true, "session.ticket": true,
-			"notes.read": "absent", "users.register": "absent", "auth.sso": "absent",
+			"notes.get": "absent", "users.register": "absent", "auth.sso": "absent",
 		}
 		if !maps.Equal(got.Flags, want) {
 			t.Errorf("setsAccount by row = %v, want %v", got.Flags, want)

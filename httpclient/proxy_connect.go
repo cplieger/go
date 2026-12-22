@@ -3,10 +3,9 @@ package httpclient
 import (
 	"context"
 	"errors"
-	"io"
-	"net"
 	"net/http"
 	"net/url"
+	"reflect"
 	"strconv"
 )
 
@@ -58,14 +57,14 @@ func (r ProxyConnectReason) String() string {
 // ProxyConnectError is a failed tunnel through a [WithProxy] proxy: a CONNECT
 // answer other than 200, a failed SOCKS5 handshake, or a proxy not reached or
 // gone before its answer. Its text is a fixed reason, never the proxy's
-// address, login or answer. It keeps net/http's *net.OpError, and any
-// *net.DNSError under it, for [errors.As], [errors.Is] and Timeout;
-// [errors.Unwrap] returns nil, so no chain walk renders them. Built transports
-// type a CONNECT answer, and [Do], [GetBytes] and the [RetryRoundTripper]
-// every failure; [ProxyConnectErrorOf] reads the raw OpError [New]'s client
-// returns.
+// address, login or answer. Where it has a cause, [errors.As] hands out a
+// fresh reduced copy of it (the *net.OpError with its Op and Net and no
+// address) and [errors.Is] matches what that bounded cause admits;
+// [errors.Unwrap] returns nil, and Timeout is the answer recorded when the
+// failure was read. Find one with [ProxyConnectErrorOf].
 type ProxyConnectError struct {
 	cause  *valueBox[error]
+	src    *source // the place a view built it for
 	reason ProxyConnectReason
 }
 
@@ -73,6 +72,8 @@ type ProxyConnectError struct {
 func (e *ProxyConnectError) Error() string {
 	return "httpclient: proxy connect failed: " + e.reason.String()
 }
+
+func (e *ProxyConnectError) placeOf() *source { return e.src }
 
 // ProxyConnectReason returns how the tunnel failed, one of the six constants.
 func (e *ProxyConnectError) ProxyConnectReason() ProxyConnectReason { return e.reason }
@@ -91,38 +92,30 @@ func (e *ProxyConnectError) As(target any) bool {
 	return cause != nil && errors.As(cause, target)
 }
 
-// ProxyConnectErrorOf returns the *ProxyConnectError in err's chain, or one
-// built from its first *net.OpError when that has Op "proxyconnect" (the proxy
-// was not reached, or on a built transport failed before its CONNECT answer)
-// or "socks connect" (a SOCKS5 handshake failed), keeping that *net.OpError
-// reachable through [errors.As]. An unknown SOCKS5 failure text reads
-// [ProxyRefused]. Any other err answers (nil, false), such as an https proxy's
-// TLS close_notify before its answer (io.ErrUnexpectedEOF, CauseReset) and a
-// malformed CONNECT answer (net/http's parse error).
-func ProxyConnectErrorOf(err error) (*ProxyConnectError, bool) {
-	if pce, ok := errors.AsType[*ProxyConnectError](err); ok {
-		return pce, true
-	}
-	op, ok := errors.AsType[*net.OpError](err)
-	if !ok {
-		return nil, false
-	}
-	var reason ProxyConnectReason
-	switch op.Op {
-	case "proxyconnect":
-		reason = ProxyDialFailed
+// opProxyConnect and opSocksConnect are the Op of net/http's *net.OpError
+// for a failure to reach a proxy and for a SOCKS5 handshake failure.
+const (
+	opProxyConnect = "proxyconnect"
+	opSocksConnect = "socks connect"
+)
+
+// tunnelReason names a failed tunnel's reason from a *net.OpError's Op and
+// its cause's facts, and reports false for an Op no tunnel uses. words is a
+// SOCKS5 reply's text (socksText).
+func tunnelReason(op string, cause facts, words string) (ProxyConnectReason, bool) {
+	switch op {
+	case opProxyConnect:
 		switch {
-		case isDNSFailure(op.Err):
-			reason = ProxyLookupFailed
-		case isTLSFailure(op.Err):
-			reason = ProxyTLSFailed
+		case cause.found&foundDNS != 0:
+			return ProxyLookupFailed, true
+		case cause.found&foundTLS != 0, cause.has(tlsBits):
+			return ProxyTLSFailed, true
 		}
-	case "socks connect":
-		reason = socksReason(op.Err)
-	default:
-		return nil, false
+		return ProxyDialFailed, true
+	case opSocksConnect:
+		return socksReason(cause, words), true
 	}
-	return &ProxyConnectError{cause: boxValue[error](op), reason: reason}, true
+	return 0, false
 }
 
 // socksReasons are the texts net/http gives a SOCKS5 login or CONNECT refusal
@@ -144,20 +137,34 @@ var socksReasons = map[string]ProxyConnectReason{
 }
 
 // socksReason reads a SOCKS5 handshake failure: a close or a connection fault
-// CauseOf names is ProxyDialFailed, a known refusal text its reason, and
+// CauseOf names is ProxyDialFailed, a known reply text its reason, and
 // anything else ProxyRefused, so a text a Go release changes never reads
 // transient.
-func socksReason(cause error) ProxyConnectReason {
-	if errors.Is(cause, io.EOF) || CauseOf(cause) != CauseUnknown {
+func socksReason(cause facts, text string) ProxyConnectReason {
+	if cause.has(eofBit) || cause.cause() != CauseUnknown {
 		return ProxyDialFailed
 	}
-	if cause != nil {
-		if reason, ok := socksReasons[cause.Error()]; ok {
-			return reason
-		}
+	if reason, ok := socksReasons[text]; ok {
+		return reason
 	}
 	return ProxyRefused
 }
+
+// socksText is a SOCKS5 reply's words, which net/http's client writes with
+// errors.New: the one foreign rendering this package reads, and only into a
+// reason. A reduced cause is read from the value of the place it stands for.
+// Any other cause, a nil one included, has none.
+func socksText(cause error) string {
+	if src := sourceOf(cause); src != nil {
+		cause = src.rec.valueAt(src.at)
+	}
+	if reflect.TypeOf(cause) == errorStringType && !reflect.ValueOf(cause).IsNil() {
+		return cause.Error()
+	}
+	return ""
+}
+
+var errorStringType = reflect.TypeOf(errors.New(""))
 
 // proxyConnectResponse answers every built transport's OnProxyConnectResponse.
 // net/http opens a tunnel on 200 alone (transport.go, dialConn), so any other
@@ -173,22 +180,4 @@ func proxyConnectResponse(_ context.Context, _ *url.URL, _ *http.Request, resp *
 		return &ProxyConnectError{reason: ProxyUnavailable}
 	}
 	return &ProxyConnectError{reason: ProxyRefused}
-}
-
-// withProxyConnectError returns err with a *net.OpError [ProxyConnectErrorOf]
-// types at its top, or directly under a *url.Error, replaced by its
-// *ProxyConnectError, and reports whether it replaced one. A *url.Error is rebuilt, never
-// changed, since err is the caller's.
-func withProxyConnectError(err error) (bool, error) {
-	switch e := err.(type) {
-	case *net.OpError:
-		if pce, ok := ProxyConnectErrorOf(e); ok {
-			return true, pce
-		}
-	case *url.Error:
-		if changed, inner := withProxyConnectError(e.Err); changed {
-			return true, &url.Error{Op: e.Op, URL: e.URL, Err: inner}
-		}
-	}
-	return false, err
 }

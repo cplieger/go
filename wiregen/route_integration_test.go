@@ -12,12 +12,14 @@ import (
 
 // routeMain prints every ENDPOINTS row's spec route, then sends each case
 // through clientRequest and prints whether it went out ("sent") or was
-// refused before sending ("invalid"), and last how many requests went out.
+// refused before sending ("invalid"), then how many requests went out, and
+// last the spec path of a literal "%2F" argument and the specs of a "/" and
+// a "\" one.
 // It follows a per-transport prelude defining sends().
-const routeMain = `import { ENDPOINTS, filesGetEndpoint, notesListEndpoint, notesReadEndpoint, sessionSignInEndpoint } from "./client.gen.ts";
+const routeMain = `import { ENDPOINTS, filesGetEndpoint, notesListEndpoint, notesGetEndpoint, sessionSignInEndpoint } from "./client.gen.ts";
 
 const args: Record<string, unknown> = {
-  "notes.read": { id: "n1" }, "notes.save": { id: "n1", body: { text: "t" }, ifMatch: "0123456789abcdef.1" }, "notes.delete": { id: "n1" },
+  "notes.get": { id: "n1" }, "notes.save": { id: "n1", body: { text: "t" }, ifMatch: "0123456789abcdef.1" }, "notes.delete": { id: "n1" },
   "notes.list": { limit: 2 }, "covers.get": { id: "c1" }, "files.get": { name: "a.txt" },
   "jobs.start": { body: { kind: "x" } }, "jobs.import": { body: { kind: "x" } }, "notes.import": { body: { text: "t" } },
   "users.register": { body: { name: "n" } }, "session.sign_in": { body: { name: "n" } },
@@ -26,15 +28,17 @@ type Requester = { request(a: unknown): { readonly route: string } | undefined }
 const endpoints = ENDPOINTS as unknown as Record<string, Requester>;
 console.log(JSON.stringify(Object.fromEntries(Object.keys(endpoints).map((n) => [n, endpoints[n]!.request(args[n] ?? {})?.route ?? null]))));
 
-const read = notesReadEndpoint.request({ id: "n1" })!;
+const read = notesGetEndpoint.request({ id: "n1" })!;
 const file = filesGetEndpoint.request({ name: "a.txt" })!;
 const signIn = sessionSignInEndpoint.request({ body: { name: "n" } })!;
 const cases: [string, Parameters<typeof clientRequest>[0]][] = [
   ["a read", read],
   ["a query", notesListEndpoint.request({ limit: 2 })!],
-  ["an encoded slash in an argument", notesReadEndpoint.request({ id: "a/b" })!],
+  ["a literal %2F in an argument", notesGetEndpoint.request({ id: "a%2Fb" })!],
   ["a write", signIn],
   ["the HEAD of a GET row", { ...read, method: "HEAD", answers: { 200: { body: "none" } } }],
+  ["a slash in an argument", notesGetEndpoint.request({ id: "a/b" })],
+  ["a backslash in an argument", notesGetEndpoint.request({ id: "a\\b" })],
   ["a dot-segment path", { ...read, path: "/api/notes/x/../../files/a.txt" }],
   ["an encoded dot-segment path", { ...read, path: "/api/notes/%2E%2e/files/a.txt" }],
   ["another row's route", { ...file, route: read.route }],
@@ -54,6 +58,11 @@ for (const [name, spec] of cases) {
   console.log(name, !r.ok && r.failure === "invalid" ? "invalid" : "sent");
 }
 console.log(sends() - before);
+console.log(JSON.stringify([
+  notesGetEndpoint.request({ id: "a%2Fb" })?.path ?? null,
+  notesGetEndpoint.request({ id: "a/b" }) ?? null,
+  notesGetEndpoint.request({ id: "a\\b" }) ?? null,
+]));
 `
 
 // routePreludes set up each testdata transport for routeMain, answering
@@ -81,10 +90,12 @@ const sends = (): number => sent;
 // sends a spec only when its method and the path as URL parsing resolves it,
 // dot segments included, match that route (a HEAD its GET row's), and
 // answers invalid with nothing sent otherwise (WHATWG URL's path parser
-// for the dot segments).
+// for the dot segments). A path argument holding "/" or "\" has no spec,
+// since the gates refuse its encoding, while the literal text "%2F" is
+// escaped to "%252F" and sent.
 func TestSpecRoute(t *testing.T) {
 	d := derivedTable(t, withRowsNamed("notes.list", "notes.save", "notes.delete", "notes.recent", "jobs.import", "notes.import",
-		"archive.export", "keys.rotate", "session.sign_in", "session.callback", "session.ticket"))
+		"archive.export", "keys.rotate", "session.sign_in", "session.callback", "session.ticket", "document.api_catalog"))
 	doc := tableDoc(t, d)
 	want := map[string]any{}
 	for _, ep := range tableRows(d) {
@@ -92,14 +103,14 @@ func TestSpecRoute(t *testing.T) {
 		if op == nil {
 			t.Fatalf("the document has no operation %s", ep.Name)
 		}
-		if path != d.Prefix+ep.Path {
-			t.Fatalf("the document lists %s under %q, want %q", ep.Name, path, d.Prefix+ep.Path)
+		if path != d.Path(&ep) {
+			t.Fatalf("the document lists %s under %q, want %q", ep.Name, path, d.Path(&ep))
 		}
 		want[ep.Name] = ep.Method + " " + path
 	}
-	sent := []string{"a read", "a query", "an encoded slash in an argument", "a write", "the HEAD of a GET row"}
+	sent := []string{"a read", "a query", "a literal %2F in an argument", "a write", "the HEAD of a GET row"}
 	invalid := []string{
-		"a dot-segment path", "an encoded dot-segment path", "another row's route", "another row's path",
+		"a slash in an argument", "a backslash in an argument", "a dot-segment path", "an encoded dot-segment path", "another row's route", "another row's path",
 		"a method its route does not name", "a HEAD on a write's route", "an empty argument segment", "an extra segment",
 		"a path off the origin", "a path with userinfo", "no route", "a route without a path",
 	}
@@ -110,7 +121,7 @@ func TestSpecRoute(t *testing.T) {
 	for _, c := range invalid {
 		lines = append(lines, c+" invalid")
 	}
-	lines = append(lines, "5")
+	lines = append(lines, "5", `["/api/notes/a%252Fb",null,null]`)
 	for _, transport := range transportFiles {
 		t.Run(transport, func(t *testing.T) {
 			_, out := transportClient(t, tableRegistry(t, d), transport, routePreludes[transport]+routeMain)

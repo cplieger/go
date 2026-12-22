@@ -17,22 +17,6 @@ import (
 	"github.com/cplieger/go/wiregen/v3/testdata/globals"
 )
 
-// fastCheckStub types the fast-check import loosely enough to compile the
-// arbitraries module, which is all this test needs of it.
-const fastCheckStub = `interface Arb<T = any> {
-  filter(keep: (v: T) => boolean): Arb<T>;
-  map<U>(f: (v: T) => U): Arb<U>;
-}
-declare namespace fc {
-  type Arbitrary<T> = Arb<T>;
-}
-declare const fc: {
-  letrec<T>(build: (tie: (key: string) => Arb) => { [K in keyof T]: Arb<T[K]> }): { [K in keyof T]: Arb<T[K]> };
-  [name: string]: <T = any>(...args: any[]) => Arb<T>;
-};
-export default fc;
-`
-
 // libDecl matches a top-level declaration in a TypeScript lib file.
 var libDecl = regexp.MustCompile(`(?m)^(?:declare )?(?:var|let|const|function|interface|type|class|abstract class|namespace|enum) ([A-Za-z_$][\w$]*)`)
 
@@ -49,18 +33,7 @@ func TestGenerated_namesGlobalsThroughGlobalThis(t *testing.T) {
 	r.Types = append(r.Types, wiregen.TypeRef[basic.HasMap](), wiregen.TypeRef[basic.HasRaw]())
 	r.opts = append(r.opts, wiregen.WithArbitraries(true))
 	dir := httpwireProject(t, r, map[string]string{"api-client.ts": transportTS(t)})
-	stub := filepath.Join(dir, "node_modules", "fast-check")
-	if err := os.MkdirAll(stub, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for name, body := range map[string]string{
-		"package.json": `{"name": "fast-check", "type": "module", "types": "index.d.ts"}`,
-		"index.d.ts":   fastCheckStub,
-	} {
-		if err := os.WriteFile(filepath.Join(stub, name), []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
+	linkFastCheck(t, dir)
 	if out, err := tsc(t, dir, "-p", "tsconfig.json", "--noEmit"); err != nil {
 		t.Fatalf("tsc refuses the generated modules before any shadow: %v\n%s", err, out)
 	}
@@ -155,21 +128,21 @@ func libGlobals(t *testing.T, dir string) []string {
 // Map and TypeError.
 func TestGenerated_typeNamedAfterAGlobal(t *testing.T) {
 	r := newEndpointRegistry(t,
-		httpwire.Endpoint{Name: "get.item", Method: "GET", Path: "/api/items/{id}", Params: typ[client.ItemParams](), Response: typ[globals.AbortSignal]()},
-		httpwire.Endpoint{Name: "start.job", Method: "POST", Path: "/api/jobs", Request: typ[globals.Promise](), Status: 202, Response: typ[globals.Map]()},
+		httpwire.Endpoint{Name: "items.get", Method: "GET", Path: "/api/items/{id}", Params: typ[client.ItemParams](), Response: typ[globals.AbortSignal]()},
+		httpwire.Endpoint{Name: "start.job", Method: "POST", Path: "/api/start/job", Request: typ[globals.Promise](), Status: 202, Response: typ[globals.Map]()},
 		httpwire.Endpoint{
 			Name: "events.stream", Method: "GET", Path: "/api/events", Kind: httpwire.Stream,
 			Events: []httpwire.Event{{Name: "tick", Data: typ[globals.TypeError]()}},
 		},
 	)
 	out := runHTTPWireTS(t, r, map[string]string{"api-client.ts": transportTS(t), "main.ts": `import { json, marked, respondWith } from "./api-client.js";
-import { getItem, startJob } from "./client.gen.js";
-respondWith((spec) => marked(json(spec.method === "GET" ? { status: 200, body: { id: "a/b", name: "n" } } : { status: 202, body: { id: "j" } })));
-console.log("getItem " + JSON.stringify(await getItem({ id: "a/b" })));
+import { itemsGet, startJob } from "./client.gen.js";
+respondWith((spec) => marked(json(spec.method === "GET" ? { status: 200, body: { id: "a?b", name: "n" } } : { status: 202, body: { id: "j" } })));
+console.log("itemsGet " + JSON.stringify(await itemsGet({ id: "a?b" })));
 console.log("startJob " + JSON.stringify(await startJob({ body: { item: "a" } })));
 `})
 	for _, want := range []string{
-		`getItem {"ok":true,"status":200,"data":{"id":"a/b","name":"n"},"headers":{}}`,
+		`itemsGet {"ok":true,"status":200,"data":{"id":"a?b","name":"n"},"headers":{}}`,
 		`startJob {"ok":true,"status":202,"data":{"id":"j"},"headers":{}}`,
 	} {
 		if !strings.Contains(out, want) {

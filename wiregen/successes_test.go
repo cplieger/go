@@ -89,7 +89,7 @@ func TestSuccessesFirstIsPrimary(t *testing.T) {
 		},
 		{
 			"a zero first status with a body is 200", "get", "/api/item",
-			httpwire.Endpoint{Name: "get.item", Method: "GET", Path: "/api/item", Response: item},
+			httpwire.Endpoint{Name: "items.get", Method: "GET", Path: "/api/item", Response: item},
 			[]string{"200"},
 		},
 		{
@@ -98,8 +98,8 @@ func TestSuccessesFirstIsPrimary(t *testing.T) {
 			[]string{"200", "204"},
 		},
 		{
-			"a zero first status on a redirect is 302", "get", "/api/cb",
-			httpwire.Endpoint{Name: "auth.callback", Method: "GET", Path: "/api/cb", Kind: httpwire.Redirect, Successes: []httpwire.Success{{Status: 303}}},
+			"a zero first status on a redirect is 302", "get", "/api/auth/callback",
+			httpwire.Endpoint{Name: "auth.callback", Method: "GET", Path: "/api/auth/callback", Kind: httpwire.Redirect, Successes: []httpwire.Success{{Status: 303}}},
 			[]string{"302", "303"},
 		},
 		{
@@ -121,20 +121,20 @@ func TestSuccessesFirstIsPrimary(t *testing.T) {
 // allows. The document's 202 has no content and the client reads it as a
 // none answer, as it reads a 204.
 func TestBodilessAccepted(t *testing.T) {
-	e := httpwire.Endpoint{Name: "exports.begin", Method: "POST", Path: "/api/exports", Status: 202}
-	if got := responseStatuses(t, e, "post", "/api/exports"); !slices.Equal(got, []string{"202"}) {
+	e := httpwire.Endpoint{Name: "exports.begin", Method: "POST", Path: "/api/exports/begin", Status: 202}
+	if got := responseStatuses(t, e, "post", "/api/exports/begin"); !slices.Equal(got, []string{"202"}) {
 		t.Fatalf("responses = %v, want [202]", got)
 	}
 	r := newEndpointRegistry(t, e)
-	resp := operation(t, mustGen(t, r.openapiFile), "post", "/api/exports")["responses"].(map[string]any)["202"].(map[string]any)
+	resp := operation(t, mustGen(t, r.openapiFile), "post", "/api/exports/begin")["responses"].(map[string]any)["202"].(map[string]any)
 	if _, has := resp["content"]; has {
 		t.Errorf("202 = %v, want no content", resp)
 	}
 	if client := mustGen(t, r.clientFile); !strings.Contains(client, `answers: { 202: { body: "none" } }`) {
 		t.Errorf("the client does not read the 202 as a none answer:\n%s", client)
 	}
-	later := httpwire.Endpoint{Name: "exports.run", Method: "POST", Path: "/api/runs", Response: typ[client.Item](), Successes: []httpwire.Success{{Status: 202}}}
-	if got := responseStatuses(t, later, "post", "/api/runs"); !slices.Equal(got, []string{"200", "202"}) {
+	later := httpwire.Endpoint{Name: "exports.run", Method: "POST", Path: "/api/exports/run", Response: typ[client.Item](), Successes: []httpwire.Success{{Status: 202}}}
+	if got := responseStatuses(t, later, "post", "/api/exports/run"); !slices.Equal(got, []string{"200", "202"}) {
 		t.Errorf("responses = %v, want [200 202]", got)
 	}
 }

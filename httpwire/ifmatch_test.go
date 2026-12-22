@@ -49,7 +49,7 @@ func ifMatchTable() *httpwire.Table {
 		Prefix: "/api", Catalog: builtins,
 		Endpoints: []httpwire.Endpoint{
 			{
-				Name: "notes.read", Method: http.MethodGet, Path: "/notes/{id}", Summary: "Read a note",
+				Name: "notes.get", Method: http.MethodGet, Path: "/notes/{id}", Summary: "Read a note",
 				Description: "Reads one note and its tag.", Params: reflect.TypeFor[noteParams](), Response: reflect.TypeFor[note](),
 				Access: public,
 			},
@@ -83,7 +83,7 @@ func newNoteStore(t *testing.T) *noteStore {
 	t.Helper()
 	s := &noteStore{}
 	api, err := httpwire.New(described(ifMatchTable()), []httpwire.Binding{
-		httpwire.Bind("notes.read", func(context.Context, httpwire.Call[noteParams, noQ, noB, noH]) (note, error) {
+		httpwire.Bind("notes.get", func(context.Context, httpwire.Call[noteParams, noQ, noB, noH]) (note, error) {
 			return note{Text: "hello", Tag: s.tag()}, nil
 		}),
 		httpwire.Bind("notes.save", func(_ context.Context, c httpwire.Call[noteParams, noQ, noteBody, noH]) (httpwire.None, error) {

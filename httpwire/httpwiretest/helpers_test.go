@@ -11,6 +11,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"regexp"
 	"runtime"
@@ -162,6 +163,7 @@ type (
 // script is the answer a probe row gives one request URI.
 type script struct {
 	header  map[string]string // set last, over the binder's headers
+	add     map[string]string // added after header, a second value
 	body    string
 	drop    []string     // headers removed
 	refuse  errcode.Code // a code the catalog writes as the answer
@@ -176,7 +178,7 @@ type fixture struct {
 	api     *httpwire.API
 	catalog *httpwire.Catalog
 	scripts map[string]script
-	seen    map[principal]int // jobs.all calls by credential
+	seen    map[principal]int // jobs.list calls by credential
 	jobs    []job
 	store   *memStore
 	mu      sync.Mutex
@@ -189,11 +191,11 @@ func fixtureScripts() map[string]script {
 		"GET /api/probe":              {body: goodProbe},
 		"GET /api/probe?escaped":      {body: `{"name":"<b>&</b>","state":"off","tags":["<",">"],"shape":{"kind":"square","side":2}}`},
 		"GET /api/probe?dated":        {body: strings.Replace(goodProbe, `"name"`, `"at":"2026-11-15T10:00:00.5+01:00","name"`, 1)},
-		"GET /api/probes/thing":       {body: goodProbe},
-		"GET /api/probes/a%2Fb":       {body: goodProbe},
+		"GET /api/probes/thing/item":  {body: goodProbe},
+		"GET /api/probes/a%2Fb/item":  {body: goodProbe},
 		"GET /api/probe?missing":      {refuse: "probe_missing"},
-		"POST /api/probe":             {status: http.StatusCreated, body: goodProbe, want: `{"any":"body"}`},
-		"POST /api/probe?again":       {status: http.StatusOK, body: goodProbe},
+		"POST /api/probe/make":        {status: http.StatusCreated, body: goodProbe, want: `{"any":"body"}`},
+		"POST /api/probe/make?again":  {status: http.StatusOK, body: goodProbe},
 		"DELETE /api/probe":           {status: http.StatusNoContent, noJSONC: true},
 		"POST /api/probe/queue":       {status: http.StatusAccepted, noJSONC: true},
 		"GET /api/probe/file":         {header: map[string]string{"Content-Type": "text/csv"}, body: "a,b\n", noJSONC: true},
@@ -242,7 +244,7 @@ func tableDoc(t testing.TB, tb *httpwire.Table) []byte {
 	t.Helper()
 	paths := map[string]map[string]any{}
 	for _, ep := range tb.Endpoints {
-		p := tb.Prefix + ep.Path
+		p := tb.Path(&ep)
 		if paths[p] == nil {
 			paths[p] = map[string]any{}
 		}
@@ -264,15 +266,15 @@ func (f *fixture) table(personal bool) *httpwire.Table {
 	row := func(name, method, path, summary string, a httpwire.Access) httpwire.Endpoint {
 		return httpwire.Endpoint{Name: name, Method: method, Path: path, Summary: summary, Description: summary + ".", Access: a}
 	}
-	mine := row("jobs.mine", http.MethodGet, "/my/jobs", "List my jobs", session)
+	mine := row("jobs.mine", http.MethodGet, "/my/jobs/mine", "List my jobs", session)
 	mine.Response, mine.Changes, mine.Personal = reflect.TypeFor[jobsAnswer](), []string{"jobs"}, personal
-	own := row("jobs.own", http.MethodGet, "/own/jobs", "List own jobs", session)
+	own := row("jobs.own", http.MethodGet, "/own/jobs/own", "List own jobs", session)
 	own.Response, own.Personal = reflect.TypeFor[jobsAnswer](), true
-	all := row("jobs.all", http.MethodGet, "/jobs", "List jobs", session)
+	all := row("jobs.list", http.MethodGet, "/jobs", "List jobs", session)
 	all.Query, all.Response, all.List, all.Changes = reflect.TypeFor[jobQuery](), reflect.TypeFor[httpwire.List[job]](), true, []string{"jobs"}
 	get := row("jobs.get", http.MethodGet, "/jobs/{id}", "Read a job", session)
 	get.Params, get.Response, get.Codes, get.Changes = reflect.TypeFor[jobParams](), reflect.TypeFor[job](), []errcode.Code{"job_missing"}, []string{"jobs"}
-	csv := row("jobs.csv", http.MethodGet, "/jobs.csv", "Export jobs", session)
+	csv := row("jobs.csv", http.MethodGet, "/jobs.csv/csv", "Export jobs", session)
 	csv.Kind, csv.ContentTypes, csv.Changes, csv.Personal = httpwire.Raw, []string{"text/csv"}, []string{"jobs"}, personal
 	csv.Successes = []httpwire.Success{{Status: http.StatusNoContent}}
 	stream := row("live.stream", http.MethodGet, "/stream", "Stream", session)
@@ -281,7 +283,7 @@ func (f *fixture) table(personal bool) *httpwire.Table {
 	run.Request, run.Response, run.Codes, run.Keyed = reflect.TypeFor[runBody](), reflect.TypeFor[job](), []errcode.Code{"job_missing"}, true
 	pget := row("probe.get", http.MethodGet, "/probe", "Read the probe", public)
 	pget.Response, pget.Codes = reflect.TypeFor[probe](), []errcode.Code{"probe_missing"}
-	pmake := row("probe.make", http.MethodPost, "/probe", "Make a probe", public)
+	pmake := row("probe.make", http.MethodPost, "/probe/make", "Make a probe", public)
 	pmake.Status, pmake.Response = http.StatusCreated, reflect.TypeFor[probe]()
 	pmake.Successes = []httpwire.Success{{Status: http.StatusOK, Response: reflect.TypeFor[probe]()}}
 	pdrop := row("probe.delete", http.MethodDelete, "/probe", "Drop the probe", public)
@@ -291,7 +293,7 @@ func (f *fixture) table(personal bool) *httpwire.Table {
 	pfile.Kind, pfile.ContentTypes = httpwire.Raw, []string{"text/csv"}
 	paway := row("probe.away", http.MethodGet, "/probe/away", "Leave the probe", public)
 	paway.Kind = httpwire.Redirect
-	pitem := row("probe.item", http.MethodGet, "/probes/{name}", "Read a named probe", public)
+	pitem := row("probe.item", http.MethodGet, "/probes/{name}/item", "Read a named probe", public)
 	pitem.Params, pitem.Response = reflect.TypeFor[probeParams](), reflect.TypeFor[probe]()
 	plist := row("probe.list", http.MethodGet, "/probe/list", "List the probe's jobs", public)
 	plist.Query, plist.Response, plist.List = reflect.TypeFor[jobQuery](), reflect.TypeFor[httpwire.List[job]](), true
@@ -323,7 +325,7 @@ func (f *fixture) bindings() []httpwire.Binding {
 	return append(scripted(f.table(false), probeRows...),
 		httpwire.Bind("jobs.mine", f.mine),
 		httpwire.Bind("jobs.own", f.mine),
-		httpwire.Bind("jobs.all", f.all),
+		httpwire.Bind("jobs.list", f.all),
 		httpwire.Bind("jobs.get", f.get),
 		bindHandler("jobs.csv", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if account(r.Context()) == "erin" {
@@ -363,18 +365,27 @@ func (f *fixture) mine(ctx context.Context, _ jobsCall) (jobsAnswer, error) {
 	return out, nil
 }
 
-// all pages every job forward, the same for every caller.
+// all pages every job both ways, the same for every caller: forward after
+// the cursor's job, backward the Limit jobs before it, or the first page
+// when fewer precede it.
 func (f *fixture) all(ctx context.Context, c pageCall) (httpwire.List[job], error) {
 	f.mu.Lock()
 	f.seen[httpwire.PrincipalOf(ctx).Credential()]++
 	f.mu.Unlock()
+	pos, back, err := c.OpenCursor(nil)
+	if err != nil {
+		return httpwire.List[job]{}, err
+	}
 	start := 0
-	if c.Position != nil {
-		start = slices.IndexFunc(f.jobs, func(j job) bool { return j.ID == string(c.Position) }) + 1
+	if pos != nil {
+		at := slices.IndexFunc(f.jobs, func(j job) bool { return j.ID == string(pos) })
+		start = at + 1
+		if back {
+			start = max(at-c.Limit, 0)
+		}
 	}
 	end := min(start+c.Limit, len(f.jobs))
 	l := httpwire.List[job]{Items: f.jobs[start:end], Offset: int64(start), Total: int64(len(f.jobs))}
-	var err error
 	if end < len(f.jobs) {
 		l.NextCursor, err = c.SealNext([]byte(f.jobs[end-1].ID))
 	}
@@ -428,6 +439,9 @@ func (f *fixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	for k, v := range s.header {
 		w.Header().Set(k, v)
+	}
+	for k, v := range s.add {
+		w.Header().Add(k, v)
 	}
 	w.WriteHeader(status)
 	_, _ = w.Write(body)
@@ -513,7 +527,7 @@ func (fixtureFeed) Position(*http.Request, []string) string { return `store=1;ep
 // request builds a request, with a Principal header unless p is "".
 func request(t testing.TB, method, target, p string) *http.Request {
 	t.Helper()
-	r := httptest.NewRequestWithContext(httpserver.WithTestAuthority(t.Context(), "example.com"), method, target, nil)
+	r := httptest.NewRequestWithContext(httpserver.WithTestAuthorityCovering(t.Context(), "example.com", httpserver.CredentialNames{EveryWrite: true}), method, target, nil)
 	if p != "" {
 		setPrincipal(r, p)
 	}
@@ -597,3 +611,32 @@ func described(tb *httpwire.Table) *httpwire.Table {
 }
 
 var areaName = regexp.MustCompile(`^[a-z](?:[a-z0-9]|_[a-z0-9])*$`)
+
+func TestFixturePagesBothWays(t *testing.T) {
+	f := newFixture(t, true)
+	type page struct {
+		Items  []job  `json:"items"`
+		Next   string `json:"next_cursor"`
+		Prev   string `json:"prev_cursor"`
+		Offset int64  `json:"offset"`
+	}
+	get := func(query string) page {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		f.api.ServeHTTP(rec, request(t, http.MethodGet, "/api/jobs?"+query, "session alice"))
+		var p page
+		if err := json.Unmarshal(rec.Body.Bytes(), &p); rec.Code != http.StatusOK || err != nil {
+			t.Fatalf("jobs.list?%s answered %d %q (%v)", query, rec.Code, rec.Body, err)
+		}
+		return p
+	}
+	first := get("limit=2")
+	second := get("limit=2&cursor=" + url.QueryEscape(first.Next))
+	if second.Prev == "" || second.Offset != 2 {
+		t.Fatalf("the second page is %+v, want offset 2 with a prev_cursor", second)
+	}
+	back := get("limit=2&cursor=" + url.QueryEscape(second.Prev))
+	if back.Offset != 0 || !slices.Equal(back.Items, first.Items) {
+		t.Errorf("the prev_cursor answered %+v, want the first page %+v", back, first)
+	}
+}

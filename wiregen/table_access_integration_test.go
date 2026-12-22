@@ -51,7 +51,7 @@ func transportClient(t *testing.T, r *testRegistry, transport, main string, opts
 // keyMain calls Keyed and unkeyed rows with and without a key, after a
 // prelude that defines sends() and lastHeaders() over one transport, and
 // prints each result and the headers that went out.
-const keyMain = `import { jobsStart, jobsStartEndpoint, notesRead, notesSave } from "./client.gen.ts";
+const keyMain = `import { jobsStart, jobsStartEndpoint, notesGet, notesSave } from "./client.gen.ts";
 const show = (r: { ok: boolean; status: number; failure?: string }): string => JSON.stringify({ ok: r.ok, status: r.status, failure: r.failure });
 const K = "00000000-0000-4000-8000-000000000000";
 const args = { body: { kind: "x" } };
@@ -62,7 +62,7 @@ await jobsStart(args, { key: K, expect: "" });
 console.log(lastHeaders()?.get("Account-Expect"));
 await jobsStart(args, { key: K });
 console.log(lastHeaders()?.get("Account-Expect"));
-await notesRead({ id: "n1" }, { expect: "acct" });
+await notesGet({ id: "n1" }, { expect: "acct" });
 console.log(lastHeaders()?.get("Account-Expect"), lastHeaders()?.get("Idempotency-Key"));
 const before = sends();
 const save = { id: "n1", body: { text: "t" }, ifMatch: "0123456789abcdef.1" };
@@ -73,7 +73,7 @@ const refused = [
   ["a 256-character key", () => jobsStart(args, { key: "k".repeat(256) })],
   ["a key outside base64url", () => jobsStart(args, { key: "AAAAAAAAAAAAAAAAAAAAA+" })],
   ["a key on an unkeyed write", () => notesSave(save, { key: K })],
-  ["a key on a read", () => notesRead({ id: "n1" }, { key: K })],
+  ["a key on a read", () => notesGet({ id: "n1" }, { key: K })],
   ["an expect no sf-string holds", () => jobsStart(args, { key: K, expect: "a\u0001" })],
   ["setsAccount with replay", () => clientRequest({ ...jobsStartEndpoint.request(args)!, setsAccount: true }, jobsStartEndpoint.decode, { key: K })],
   ["replay with a bytes body", () => clientRequest({ ...jobsStartEndpoint.request(args)!, body: { kind: "bytes", value: new Blob([]), type: "image/png" } }, jobsStartEndpoint.decode, { key: K })],

@@ -27,7 +27,7 @@ func TestRequestBodyKinds(t *testing.T) {
 		want map[string]any // nil: no requestBody
 	}{
 		{row: "notes.delete"},
-		{row: "notes.read"},
+		{row: "notes.get"},
 		{row: "notes.attach", want: bytesBody("image/png", "image/jpeg")},
 		{row: "covers.save", want: bytesBody("image/webp")},
 	} {

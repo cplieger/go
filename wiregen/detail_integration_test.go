@@ -15,22 +15,22 @@ import (
 	"github.com/cplieger/go/wiregen/v3/testdata/table"
 )
 
-// detailMain reads notes.read's answer for each path in ANSWERS through the
+// detailMain reads notes.get's answer for each path in ANSWERS through the
 // generated client and prints the result's failure, code and detail. Each
 // detailed branch reads detail as its code's type, which tsc accepts only
 // when the client types it by code, and the last line names each code's
 // detail decoder; users.register, whose codes declare no detail, reads its
 // answer once.
 const detailMain = `import { useFetch } from "./fetch-client.js";
-import { ERROR_CODES, notesRead, usersRegister } from "./client.gen.js";
+import { ERROR_CODES, notesGet, usersRegister } from "./client.gen.js";
 declare const process: { readonly env: Readonly<Record<string, string | undefined>> };
-const answers: Record<string, { status: number; headers: Record<string, string>; body: string }> = JSON.parse(process.env.ANSWERS ?? "{}");
+const answers: Record<string, { status: number; headers: Record<string, string>; body: string }> = JSON.parse(process.env["ANSWERS"] ?? "{}");
 useFetch(async (url) => {
   const a = answers[new URL(String(url), "http://fixture.test").pathname]!;
   return new Response(a.body, { status: a.status, headers: a.headers });
 });
-for (const id of JSON.parse(process.env.IDS ?? "[]") as string[]) {
-  const r = await notesRead({ id });
+for (const id of JSON.parse(process.env["IDS"] ?? "[]") as string[]) {
+  const r = await notesGet({ id });
   if (r.ok) {
     console.log(id, "ok");
   } else if (r.failure === "http" && (r.code === "arr_failure" || r.code === "arr_timeout")) {
@@ -58,7 +58,7 @@ console.log("ERROR_CODES detail", ERROR_CODES.arr_failure.detail.name, ERROR_COD
 func TestErrorDetailRoundTrip(t *testing.T) {
 	served := func() *httpwire.Table {
 		tbl := table.Table()
-		detailCodes(t, tbl, "notes.read")
+		detailCodes(t, tbl, "notes.get")
 		return tbl
 	}
 	failure := table.ArrFailure{App: "sonarr", Status: 503, Transient: true}
@@ -72,7 +72,7 @@ func TestErrorDetailRoundTrip(t *testing.T) {
 		"plain":   {Code: "arr_down"},
 		"wrong":   {Code: "arr_failure", Detail: lost},
 	}
-	read := httpwire.Bind("notes.read", func(_ context.Context, c httpwire.Call[table.NoteParams, none, none, none]) (table.Note, error) {
+	read := httpwire.Bind("notes.get", func(_ context.Context, c httpwire.Call[table.NoteParams, none, none, none]) (table.Note, error) {
 		return table.Note{}, raised[string(c.Params.ID)]
 	})
 	p := newProduct()
@@ -141,7 +141,7 @@ func TestErrorDetailRoundTrip(t *testing.T) {
 	forge("unsafe-fraction", "failure", `"status":503`, `"status":503.00000000000001`)
 	forge("register", "wrong", `"code":"internal_error"`, `"code":"internal_error","detail":{"app":"sonarr"}`)
 	ids := []string{"failure", "timeout", "lost", "bare", "plain", "wrong", "forged", "failure-as-lost", "lost-as-timeout", "unknown", "plain-detail", "unsafe", "unsafe-fraction"}
-	byPath := map[string]answer{"/api/users": answers["register"]}
+	byPath := map[string]answer{"/api/users/register": answers["register"]}
 	for _, id := range ids {
 		byPath["/api/notes/"+id] = answers[id]
 	}

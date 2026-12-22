@@ -28,7 +28,7 @@ func outcomeAPI(t *testing.T) *httpwire.API {
 	}
 	keyed := row("act.keyed", http.MethodPost, "/act/keyed", "Act keyed")
 	keyed.Keyed = true
-	unkeyed := row("act.unkeyed", http.MethodPost, "/act", "Act unkeyed")
+	unkeyed := row("act.unkeyed", http.MethodPost, "/act/unkeyed", "Act unkeyed")
 	unkeyed.Owners = []*httpwire.Owner{{Name: "queue", Sentinels: map[string]error{"ErrLost": errLost}, Codes: []httpwire.OwnerCode{{Err: errLost, Code: "outcome_unknown"}}}}
 	c := newCatalog(t, map[errcode.Code]httpwire.Spec{
 		"auth_required": {Status: http.StatusUnauthorized, Remediation: "Sign in.", NoEffect: true, PreLookup: true},
@@ -37,7 +37,7 @@ func outcomeAPI(t *testing.T) *httpwire.API {
 		unkeyed,
 		keyed,
 		row("act.plain", http.MethodPost, "/act/plain", "Act plainly"),
-		row("act.read", http.MethodGet, "/act", "Read the act"),
+		row("act.get", http.MethodGet, "/act", "Read the act"),
 	}}
 	none := func(context.Context, httpwire.Call[httpwire.None, httpwire.None, httpwire.None, httpwire.None]) (httpwire.None, error) {
 		return httpwire.None{}, nil
@@ -46,7 +46,7 @@ func outcomeAPI(t *testing.T) *httpwire.API {
 		httpwire.Bind("act.unkeyed", func(context.Context, httpwire.Call[httpwire.None, httpwire.None, httpwire.None, httpwire.None]) (httpwire.None, error) {
 			return httpwire.None{}, errLost
 		}), httpwire.Bind("act.keyed", none),
-		httpwire.Bind("act.plain", none), httpwire.Bind("act.read", none),
+		httpwire.Bind("act.plain", none), httpwire.Bind("act.get", none),
 	}, httpwire.WithSchema(doc), httpwire.WithGuard(fixtureGuard{c}),
 		httpwire.WithCursorOwner(fixtureOwner),
 		httpwire.WithHold(func(*http.Request) (func(), *httpwire.Error) { return nil, nil }),
@@ -86,7 +86,7 @@ func TestContractPassesUnkeyedOutcomeUnknown(t *testing.T) {
 // outcomeRequest is a signed-in POST to act.unkeyed.
 func outcomeRequest(t *testing.T) *http.Request {
 	t.Helper()
-	r := request(t, http.MethodPost, "/api/act", "session a")
+	r := request(t, http.MethodPost, "/api/act/unkeyed", "session a")
 	r.Header.Set("Wire-Version", httpwire.WireVersion(outcomeDoc(t)))
 	return r
 }

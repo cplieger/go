@@ -2,6 +2,14 @@
 
 This page lists, newest first, each change of scheduler that asks you to make an edit, and the edit. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff scheduler/<old tag>..scheduler/<new tag> -- scheduler/docs/migrating.md` in a clone of cplieger/go; a change not listed asks nothing of you.
 
+## An Exclusive gate is a channel
+
+`WithGate` now takes a channel, such as the shutdown context's `Done`, instead of a function. `WithGate` says what the channel must be, and [Counter file failures and panics](coordination.md#counter-file-failures-and-panics) says what a counter file failure does. A tick that waits for the counter file while the run in flight ends can now run instead of skipping. Make these edits:
+
+1. Replace `WithGate(func() bool { return ctx.Err() == nil })` with `WithGate(ctx.Done())`.
+2. If the old gate read other state, close a channel of your own when that state calls for a permanent stop. If the condition can reopen, check it before you call `Run` or `RunOrSkip`. To admit runs after a gate channel closed, build a new `Exclusive` with a new channel. A check inside the job comes after the start is decided, so a job that returns early still counts as a run.
+3. Update your result handling to follow `Outcome`, including any branch for `OutcomeSkipped` or `OutcomeGated`.
+
 ## A trigger request is one line holding one JSON value
 
 `trigger.Server` now reads the request line on its own and decodes exactly one JSON value from it. A line with more after the value, such as a second value or stray text, is refused as an undecodable request, where the server used to run the first value and ignore the rest. The 8 MiB cap now counts the whole line with its newline. A line with invalid UTF-8 is refused, where the server used to replace each bad byte. Make these edits:

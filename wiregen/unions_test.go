@@ -39,7 +39,7 @@ func shapeUnion() wiregen.Union {
 func unionReg() *testRegistry {
 	r := newTestRegistry()
 	r.Types = []wiregen.Type{wiregen.TypeRef[unions.Holder]()}
-	r.Enums = []wiregen.EnumRef{wiregen.TextEnum[unions.Kind]()}
+	r.Enums = []wiregen.EnumRef{wiregen.StringEnum[unions.Kind]()}
 	r.Unions = []wiregen.Union{timingUnion(), shapeUnion()}
 	return r
 }
@@ -313,7 +313,7 @@ func TestUnion_PayloadTypeReachedOnlyThroughPayload(t *testing.T) {
 	u.PayloadTypes["rename"] = wiregen.TypeRef[unions.Nested]()
 	r.Types = []wiregen.Type{wiregen.TypeRef[unions.Rename]()}
 	r.Unions = []wiregen.Union{u}
-	withRows(t, r, httpwire.Endpoint{Name: "commands.send", Method: "POST", Path: "/api/command", Request: typ[unions.NestedCommand]()})
+	withRows(t, r, httpwire.Endpoint{Name: "commands.send", Method: "POST", Path: "/api/command/send", Request: typ[unions.NestedCommand]()})
 	doc := mustGen(t, r.openapiFile)
 	// Nested is reached only through the rename payload of a request body, so
 	// its request form exists and the request case references it.
@@ -378,7 +378,7 @@ func TestUnion_PayloadTypeNotAStruct(t *testing.T) {
 		{"a non-struct also in Types", nil, []wiregen.Type{wiregen.TypeRef[unions.Kind]()}, false, role + " is not a struct or a map"},
 		{"a non-struct two roles name, under the first", nil, nil, true, role + " is not a struct or a map"},
 		{"a non-struct in Types two roles name, under the first", nil, []wiregen.Type{wiregen.TypeRef[unions.Kind]()}, true, role + " is not a struct or a map"},
-		{"a registered enum", []wiregen.EnumRef{wiregen.TextEnum[unions.Kind]()}, nil, false, role + " is an enum; it must be a struct or a map"},
+		{"a registered enum", []wiregen.EnumRef{wiregen.StringEnum[unions.Kind]()}, nil, false, role + " is an enum; it must be a struct or a map"},
 	} {
 		t.Run(tc.name+" is refused", func(t *testing.T) {
 			r := newTestRegistry()

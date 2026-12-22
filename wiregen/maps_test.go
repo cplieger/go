@@ -118,7 +118,7 @@ func TestMapType_Arbitraries(t *testing.T) {
 		"  Labels: arbLabels,",
 		"  Settings: arbSettings,",
 		// It draws keys and values, not only the empty map.
-		`  Labels: fc.dictionary(fc.string(), tie("Item"), `,
+		`  Labels: fc.dictionary(fc.string({ unit: "binary" }), tie("Item"), `,
 		// A field of a registered map ties to the map's own arbitrary.
 		`labels: tie("Labels")`,
 	} {
@@ -209,25 +209,31 @@ func TestMapType_Refusals(t *testing.T) {
 		}, "registered type " + pkg + ".ItemAlias is an alias; register the type it stands for"},
 		{"a Count bound on a map", func(r *testRegistry) {
 			r.Types = append(r.Types, wiregen.TypeRef[maps.Counted]())
-		}, pkg + ".Counted: declares Count, which bounds a slice type"},
-		{"a key a request cannot decode", func(r *testRegistry) {
-			r.Table.Endpoints[0].Request = typ[maps.Keyed]()
-		}, pkg + ".Keyed: map key " + pkg + ".Key writes through MarshalText but has no UnmarshalText, so encoding/json reads it back as a decimal integer, which MarshalText need not write, and a request carries it"},
-		{"a string key read through UnmarshalText", func(r *testRegistry) {
-			r.Table.Endpoints[0].Request = typ[maps.ByPrefixed]()
-		}, pkg + ".ByPrefixed: map key " + pkg + ".Prefixed is written as its string but read through UnmarshalText, which reads MarshalText's form, and a request carries it"},
+		}, pkg + ".Counted: declares Count, which only a value crossing as a list takes; it crosses as another form here"},
+		{"a pointer key", func(r *testRegistry) {
+			r.Table.Endpoints[0].Response = typ[maps.ByPointer]()
+		}, pkg + ".ByPointer: map key *" + pkg + ".Item is a pointer: encoding/json reads each name as a new address"},
+		{"an interface key", func(r *testRegistry) {
+			r.Table.Endpoints[0].Response = typ[maps.ByAny]()
+		}, " is an interface: encoding/json carries no key's dynamic type"},
+		{"a bool key with text methods", func(r *testRegistry) {
+			r.Table.Endpoints[0].Response = typ[maps.ByFlag]()
+		}, pkg + ".ByFlag: map key " + pkg + ".Flag is a bool"},
+		{"a key holding an interface", func(r *testRegistry) {
+			r.Table.Endpoints[0].Response = typ[maps.ByBoxed]()
+		}, pkg + ".ByBoxed: map key " + pkg + ".Boxed holds an interface"},
 		{"a field read only from a JSON string", func(r *testRegistry) {
 			r.Table.Endpoints[0].Request = typ[maps.HasLevel]()
-		}, pkg + ".HasLevel.Level: " + pkg + ".Level has a pointer UnmarshalText and no UnmarshalJSON, so encoding/json reads it only from a JSON string, through a method that need not read the form it writes, and a request carries it"},
+		}, pkg + ".HasLevel.Level: " + pkg + ".Level reads through UnmarshalText alone, so encoding/json reads it only from a JSON string, through a method that need not read the form it writes, and a request carries it"},
 		{"a base64 field read through UnmarshalText", func(r *testRegistry) {
 			r.Table.Endpoints[0].Request = typ[maps.HasBlob]()
-		}, pkg + ".HasBlob.Blob: " + pkg + ".Blob has a pointer UnmarshalText and no UnmarshalJSON"},
+		}, pkg + ".HasBlob.Blob: " + pkg + ".Blob reads through UnmarshalText alone"},
 		{"a map body read only from a JSON string", func(r *testRegistry) {
 			r.Table.Endpoints[0].Request = typ[maps.TextMap]()
-		}, pkg + ".TextMap: " + pkg + ".TextMap has a pointer UnmarshalText and no UnmarshalJSON, so encoding/json reads it only from a JSON string, through a method that need not read the form it writes, and a request carries it"},
-		{"a decimal key read through a pointer UnmarshalText", func(r *testRegistry) {
-			r.Table.Endpoints[0].Request = typ[maps.ByPtrID]()
-		}, pkg + ".ByPtrID: map key " + pkg + ".PtrID is written as a decimal integer but read through UnmarshalText, which need not accept it, and a request carries it"},
+		}, pkg + ".TextMap: " + pkg + ".TextMap reads through UnmarshalText alone, so encoding/json reads it only from a JSON string, through a method that need not read the form it writes, and a request carries it"},
+		{"a plain type read through UnmarshalJSON beside UnmarshalText", func(r *testRegistry) {
+			r.Table.Endpoints[0].Request = typ[maps.HasCoded]()
+		}, pkg + ".HasCoded.Coded: " + pkg + ".Coded writes its plain shape but reads through json.Unmarshaler or json/v2's UnmarshalerFrom, which need not read that shape, and a request carries it"},
 	} {
 		t.Run(tc.name+" is refused", func(t *testing.T) {
 			r := mapReg(t)
@@ -261,7 +267,7 @@ func TestMapType_BodyRoles(t *testing.T) {
 // A named map whose value reads differently by direction has a request form
 // whose values are the value type's request form.
 func TestMapType_RequestForm(t *testing.T) {
-	r := withRows(t, newTestRegistry(), httpwire.Endpoint{Name: "opts.put", Method: "POST", Path: "/api/opts", Request: typ[maps.Opts](), Response: typ[maps.Opts]()})
+	r := withRows(t, newTestRegistry(), httpwire.Endpoint{Name: "opts.put", Method: "POST", Path: "/api/opts/put", Request: typ[maps.Opts](), Response: typ[maps.Opts]()})
 	r.Types = []wiregen.Type{wiregen.TypeRef[maps.Opt]()}
 	doc := mustGen(t, r.openapiFile)
 	if got := mustJSON(t, component(t, doc, "OptsInput")); !strings.Contains(got, `"additionalProperties":{"$ref":"#/components/schemas/OptInput"}`) {
@@ -276,7 +282,7 @@ func TestMapType_IntegerKeys(t *testing.T) {
 	r := mapReg(t)
 	r.opts = append(r.opts, wiregen.WithArbitraries(true))
 	doc := mustGen(t, r.openapiFile)
-	if got := mustJSON(t, component(t, doc, "Ranked")); !strings.Contains(got, `"propertyNames":{"pattern":"^-?(?:0|[1-9][0-9]*)$"}`) {
+	if got := mustJSON(t, component(t, doc, "Ranked")); !strings.Contains(got, `"propertyNames":{"pattern":`+strconv.Quote(httpwire.PatternJSONInt)+`}`) {
 		t.Errorf("Ranked = %s, want decimal property names", got)
 	}
 	lo, hi := itoa(math.MinInt64), itoa(math.MaxInt64)
@@ -349,12 +355,12 @@ func TestMapType_BoundedValuePath(t *testing.T) {
 func TestMapType_NullByUse(t *testing.T) {
 	internal := []errcode.Code{"internal_error"}
 	r := mapReg(t, httpwire.Endpoint{
-		Name: "labels.all", Method: "GET", Path: "/api/labels", Response: typ[[]maps.Labels](), Errors: internal,
+		Name: "labels.all", Method: "GET", Path: "/api/labels/all", Response: typ[[]maps.Labels](), Errors: internal,
 	}, httpwire.Endpoint{
-		Name: "prefixed.read", Method: "GET", Path: "/api/prefixed", Response: typ[maps.ByPrefixed](), Errors: internal,
+		Name: "prefixed.get", Method: "GET", Path: "/api/prefixed", Response: typ[maps.ByPrefixed](), Errors: internal,
 	}, streamRow("labels.stream", "/api/stream", httpwire.Event{Name: "labels", Data: typ[maps.Labels]()}))
 	doc := mustGen(t, r.openapiFile)
-	if got := mustJSON(t, operation(t, doc, "get", "/api/labels")["responses"]); !strings.Contains(got, `"schema":{"items":{"anyOf":[{"$ref":"#/components/schemas/Labels"},{"type":"null"}]},"type":["array","null"]}`) {
+	if got := mustJSON(t, operation(t, doc, "get", "/api/labels/all")["responses"]); !strings.Contains(got, `"schema":{"items":{"anyOf":[{"$ref":"#/components/schemas/Labels"},{"type":"null"}]},"type":["array","null"]}`) {
 		t.Errorf("array response = %s, want a nullable array of nullable Labels items", got)
 	}
 	if got := mustJSON(t, operation(t, doc, "get", "/api/stream")["responses"]); !strings.Contains(got, `"labels":{"anyOf":[{"$ref":"#/components/schemas/Labels"},{"type":"null"}]}`) {
@@ -362,16 +368,31 @@ func TestMapType_NullByUse(t *testing.T) {
 	}
 }
 
-// A string type or key read through UnmarshalText, and a type with
-// UnmarshalJSON beside UnmarshalText, are decodable request shapes.
+// A string type or key read through UnmarshalText is a decodable request
+// shape, the key named by its string; a decimal key with JSON methods is
+// named by its decimal, which the answer's decoder checks on byRank itself.
 func TestMapType_TextDecodersAccepted(t *testing.T) {
 	r := mapReg(t)
 	r.Table.Endpoints[0].Request = typ[maps.Accepted]()
-	mustGen(t, r.decodersFile)
+	r.Table.Endpoints[0].Response = typ[maps.Accepted]()
+	want := `byRank: own(o, "byRank") === null ? {} : checkKeys(decodeRecord(own(o, "byRank"),`
+	if dec := mustGen(t, r.decodersFile); !strings.Contains(dec, want) || !strings.Contains(dec, `"$.accepted.byRank"), `+strconv.Quote(httpwire.PatternJSONInt)) {
+		t.Errorf("decoders do not check byRank's decimal names:\n%s", dec)
+	}
+}
+
+// A key written through AppendText alone is its text in an answer, so its
+// names carry no decimal pattern.
+func TestMapType_AppendTextKeyAnswer(t *testing.T) {
+	r := mapReg(t)
+	r.Types = append(r.Types, wiregen.TypeRef[maps.ByAppended]())
+	if got := mustJSON(t, component(t, mustGen(t, r.openapiFile), "ByAppended")); strings.Contains(got, "propertyNames") {
+		t.Errorf("ByAppended = %s, want names with no decimal pattern", got)
+	}
 }
 
 // The PtrID fixture reads back only its prefixed form, so encoding/json's
-// decimal key is the refusal TestMapType_Refusals pins.
+// decimal key is the request refusal TestRulesParity pins through Derive.
 func TestMapType_PtrIDFixture(t *testing.T) {
 	var got maps.ByPtrID
 	if err := json.Unmarshal([]byte(`{"1":"x"}`), &got); err == nil {
@@ -399,5 +420,30 @@ func TestMapType_RegisteredRefusalOnce(t *testing.T) {
 	r := mapReg(t)
 	r.Types = append(r.Types, wiregen.TypeRef[maps.TextMap]())
 	r.Table.Endpoints[0].Request = typ[maps.HasTextMap]()
-	requireGenerateError(t, r, "wiregen: 1 field(s)", "maps.TextMap: ")
+	requireGenerateError(t, r, "wiregen: 1 reason(s)", "maps.TextMap: ")
+}
+
+// A decimal key's declared Range narrows the names the generated checks
+// and draws admit, as the binder holds them: byRank's Rank takes 1 to 9,
+// with the pattern of a signed key.
+func TestMapType_DecimalKeyRange(t *testing.T) {
+	r := mapReg(t)
+	r.Table.Endpoints[0].Request = typ[maps.Accepted]()
+	r.Table.Endpoints[0].Response = typ[maps.Accepted]()
+	if dec := mustGen(t, r.decodersFile); !strings.Contains(dec, strconv.Quote(httpwire.PatternJSONInt)+`, "1", "9", `) {
+		t.Errorf("decoders do not hold byRank's names to 1 to 9:\n%s", dec)
+	}
+	if arbs := mustGen(t, r.arbitrariesFile); !strings.Contains(arbs, `fc.dictionary(fc.bigInt({ min: globalThis.BigInt("1"), max: globalThis.BigInt("9") })`) {
+		t.Errorf("arbitraries do not draw byRank's names from 1 to 9:\n%s", arbs)
+	}
+}
+
+// A key type's Range must lie within its kind's, as a field type's must.
+func TestMapType_KeyRangeOutsideItsKind(t *testing.T) {
+	r := newTestRegistry()
+	r.Types = []wiregen.Type{wiregen.TypeRef[maps.ByTiny]()}
+	want := "maps.ByTiny: map key github.com/cplieger/go/wiregen/v3/testdata/maps.Tiny Range 1 to 1000 is not within -128 to 127, its kind's range"
+	if err := generateErr(t, r); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("err = %v, want it to contain %q", err, want)
+	}
 }

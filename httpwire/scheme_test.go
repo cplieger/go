@@ -152,6 +152,10 @@ func TestDeriveRefusesSchemes(t *testing.T) {
 		"a certificate with a Param": {func(tb *httpwire.Table) {
 			tb.Schemes[1].Param = "X-Cert"
 		}, []string{`scheme "host_cert"`, "Param"}},
+		"an ambient scheme with a Param": {func(tb *httpwire.Table) {
+			tb.Schemes = append(tb.Schemes, httpwire.Scheme{Name: "bypass", Kind: httpwire.SchemeAmbient, Param: "X-Bypass"})
+			row(tb, "host.renew").Access.Schemes = []string{"host_cert", "bypass"}
+		}, []string{`scheme "bypass"`, "Param"}},
 		"an event's Readers naming a scheme": {func(tb *httpwire.Table) {
 			tb.Endpoints = append(tb.Endpoints, httpwire.Endpoint{
 				Name: "host.events", Method: http.MethodGet, Path: "/events", Summary: "Stream events", Description: "Stream events.",
@@ -176,12 +180,14 @@ func TestDeriveRefusesSchemes(t *testing.T) {
 	}
 }
 
-// Derive refuses a table scheme no row accepts, typed or SchemeNone, so
-// the document declares exactly the schemes rows use.
+// Derive refuses a table scheme no row accepts, typed, SchemeNone or
+// SchemeAmbient, so the document declares exactly the typed schemes rows
+// use.
 func TestDeriveRefusesASchemeNoRowAccepts(t *testing.T) {
 	for name, extra := range map[string]httpwire.Scheme{
-		"a typed scheme":   {Name: "spare_key", Kind: httpwire.SchemeAPIKeyHeader, Param: "X-Spare"},
-		"a SchemeNone one": {Name: "spare_peer", Kind: httpwire.SchemeNone},
+		"a typed scheme":      {Name: "spare_key", Kind: httpwire.SchemeAPIKeyHeader, Param: "X-Spare"},
+		"a SchemeNone one":    {Name: "spare_peer", Kind: httpwire.SchemeNone},
+		"a SchemeAmbient one": {Name: "spare_bypass", Kind: httpwire.SchemeAmbient},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tb := fixtureTable(t)

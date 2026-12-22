@@ -6,7 +6,7 @@ This page describes how an app sends a write through the gate, decides whether a
 
 `Binding.Act(ctx, class, fn)` runs `fn`, one write, as a call of that class, and answers a `Result` with its `Outcome`. Admission, the slots and learning are those of `Call`. The class is the caller's: `Person` for a person's press, `Background` for a write the app's own loop sends, which is spaced, stopped at the time cap and refused while the service cools down. `Held` is no action class: `Act` answers `OutcomeRefused` with `ErrActionClass` and runs nothing.
 
-Admission and the waits before the send (a trial read, the spacing, a slot) follow the caller's context, so a write queued from a tab the person closed is never sent: `Act` answers `OutcomeRefused` with the context's error. Once the send starts, `fn` runs on the caller's context values without its cancellation, so a person who closes the tab then never turns a sent write into an unknown one. When the caller's context has a deadline, `fn` still ends at it, and a write cut there is `OutcomeUnknown`.
+Admission and its waits before `fn` is called (a trial read, the spacing, a slot) follow the caller's context. A write queued from a tab the person closed is never sent: `Act` answers `OutcomeRefused` with the context's error. From the moment `fn` is called, it runs on the caller's context values without its cancellation, so a person who closes the tab then never turns a sent write into an unknown one. `fn`'s context keeps the caller's deadline, and a write cut there is `OutcomeUnknown`, as [the outcome](#the-outcome) gives.
 
 `fn` must send at most one write, because the gate cannot tell a retry of it from a second write. Reads may come before and after it.
 
@@ -85,8 +85,9 @@ An answer of no `Kind` is `OutcomeUnknown`. `OutcomeOf` needs no `Binding`, so a
 - `done` true answers `OutcomeOK`.
 - `done` false keeps `OutcomeUnknown`, because an accepted write can still land later.
 - An error keeps `OutcomeUnknown`, with the re-read's error joined to the action's.
+- With a re-read given, a context that has already ended runs none and keeps `OutcomeUnknown`, with the context's error joined to the action's.
 
-`Settle` never answers `OutcomeRefused`: only an answer can show a write did not run. An upstream re-read runs through the same binding at the action's class, and a local re-read, such as reading a file back, passes no gate. `Settle` needs no `Binding` either.
+`Settle` never turns an unknown outcome into `OutcomeRefused`, and any other outcome comes back as it is: only an answer can show a write did not run. An upstream re-read runs through the same binding at the action's class, and a local re-read, such as reading a file back, passes no gate. `Settle` needs no `Binding` either.
 
 The app may map one of its own refusals to `OutcomeUnknown` before `Settle` when the refusal can be the action's own earlier effect. A resent file write that answers `stale_version` may have found the file changed by its own first attempt, so the re-read compares the file with what the write meant to leave.
 

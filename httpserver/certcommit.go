@@ -27,15 +27,17 @@ var unreadableSuffix = func() string {
 
 // commit writes p at name as a commit point: the creation, the stage or the
 // activation. prev is the fingerprint name held before, nil when it held
-// nothing. nil means p is at name. An error means it is not, and a found
-// file that would otherwise be adopted has been moved aside. The caller holds
-// the save lock, so the read-back after a rename error is conclusive.
+// nothing. nil means p is at name. Any error means p is not known to be
+// there: a found file that would otherwise be adopted is moved aside, and
+// under RootKeyFileNotMoved or an error matching filesafe.ErrRaced what name
+// holds is unknown. The caller's save lock makes the read-back conclusive
+// against this store only, not another writer.
 func (d *keyDir) commit(ctx context.Context, name string, p *certPair, prev *[sha256.Size]byte) error {
 	b, err := p.encode()
 	if err != nil {
 		return err
 	}
-	werr := writeKeyFile(ctx, d.root, name, b)
+	werr := writeKeyFile(ctx, d.root, name, b, d.logger)
 	// Only the rename can fail after taking effect; every earlier phase left
 	// name untouched.
 	var we *filesafe.WriteError
@@ -47,16 +49,24 @@ func (d *keyDir) commit(ctx context.Context, name string, p *certPair, prev *[sh
 
 // readBack decides a rename error by what name holds: the intended pair
 // (committed), the previous one or nothing (not committed), or anything else,
-// which is moved aside.
+// which is moved aside. A read whose lookup raced decides nothing.
 func (d *keyDir) readBack(ctx context.Context, name string, intended [sha256.Size]byte, prev *[sha256.Size]byte, werr error) error {
-	b, fi, err := d.readRaw(ctx, name)
-	if errors.Is(err, fs.ErrNotExist) {
+	r, err := d.readRaw(ctx, name)
+	switch {
+	case errors.Is(err, errNoKeyFile):
 		return werr
+	case errors.Is(err, filesafe.ErrRaced):
+		return errors.Join(werr, err)
+	}
+	why := err
+	if why == nil {
+		why = r.refused
 	}
 	var found [sha256.Size]byte
 	loaded := false
-	if err == nil && checkKeyFile(name, fi, os.Geteuid()) == nil {
-		if pair, perr := decodePair(b); perr == nil {
+	if why == nil {
+		var pair *certPair
+		if pair, why = decodePair(r.b); why == nil {
 			found, loaded = fingerprint(pair.cert.Raw), true
 		}
 	}
@@ -68,7 +78,10 @@ func (d *keyDir) readBack(ctx context.Context, name string, intended [sha256.Siz
 	case loaded && prev != nil && found == *prev:
 		return werr
 	}
-	return d.moveAside(name, b, err == nil, intended, found, loaded, werr)
+	if why != nil {
+		werr = errors.Join(werr, why)
+	}
+	return d.moveAside(name, r.b, err == nil, intended, found, loaded, werr)
 }
 
 // moveAside renames a refused file to a sibling named for its certificate's
@@ -92,22 +105,57 @@ func (d *keyDir) moveAside(name string, b []byte, readable bool, intended, found
 		rr.sibling = &sibling
 	}
 	log := orDefault(d.logger)
+	moved := false
 	if mverr == nil {
-		mverr = renameAside(d.root, name, rr.Sibling())
-		// A rename error does not prove the move failed; the name decides.
-		if _, err := d.root.Lstat(name); errors.Is(err, fs.ErrNotExist) {
-			_, serr := filesafe.SyncDirInRoot(d.root, ".")
-			rr.cause = holdCause(errors.Join(werr, serr))
-			log.Warn("httpserver: a key file found after a commit write was moved aside",
-				"file", name, "sibling", rr.Sibling(), "intended", hex.EncodeToString(intended[:]), "found", foundValue(rr), "error", rr.Unwrap())
-			return rr
+		before, berr := d.root.Lstat(rr.Sibling())
+		if errors.Is(berr, fs.ErrNotExist) {
+			berr = nil
 		}
+		berr = filesafe.ReduceOSError(berr)
+		mverr = filesafe.ReduceOSError(renameAside(d.root, name, rr.Sibling()))
+		var lerr error
+		moved, lerr = d.movedAside(name, rr.Sibling(), mverr == nil, before, berr)
+		mverr = errors.Join(mverr, berr, lerr)
+	}
+	if moved {
+		_, serr := filesafe.SyncDirInRoot(d.root, ".", filesafe.WithLogger(d.logger))
+		rr.cause = holdCause(errors.Join(werr, mverr, serr))
+		log.Warn("httpserver: a key file found after a commit write was moved aside",
+			"file", name, "sibling", rr.Sibling(), "intended", hex.EncodeToString(intended[:]), "found", foundValue(rr), "error", rr.Unwrap())
+		return rr
 	}
 	rr.reason, rr.sibling = RootKeyFileNotMoved, nil
 	rr.cause = holdCause(errors.Join(werr, mverr))
-	log.Warn("httpserver: a key file found after a commit write could not be moved aside",
+	log.Warn("httpserver: a key file found after a commit write was not confirmed moved aside",
 		"file", name, "intended", hex.EncodeToString(intended[:]), "found", foundValue(rr), "error", rr.Unwrap())
 	return rr
+}
+
+// movedAside reports whether the rename of name to sibling took. name must be
+// gone, whatever the rename returned: renaming one of two links to a file
+// onto the other succeeds and moves nothing. After a rename error it also
+// needs a known baseline, before being sibling's earlier lookup (nil when
+// absent) and berr that lookup's failure, and a sibling present or replaced
+// since, as an earlier archive of the same content proves nothing. A lookup
+// that fails another way is returned, and the move is not confirmed.
+func (d *keyDir) movedAside(name, sibling string, renamed bool, before os.FileInfo, berr error) (bool, error) {
+	if _, err := d.root.Lstat(name); !errors.Is(err, fs.ErrNotExist) {
+		return false, filesafe.ReduceOSError(err)
+	}
+	if renamed {
+		return true, nil
+	}
+	if berr != nil {
+		return false, nil
+	}
+	after, err := d.root.Lstat(sibling)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return false, nil
+	case err != nil:
+		return false, filesafe.ReduceOSError(err)
+	}
+	return before == nil || !os.SameFile(before, after), nil
 }
 
 // freeSibling is prefix and a suffix no entry holds, drawn at most twice. A
@@ -121,7 +169,7 @@ func (d *keyDir) freeSibling(prefix string) (string, error) {
 			return s, nil
 		}
 		if err != nil {
-			return "", err
+			return "", filesafe.ReduceOSError(err)
 		}
 	}
 	return "", fmt.Errorf("httpserver: both drawn sibling names are taken: %w", fs.ErrExist)

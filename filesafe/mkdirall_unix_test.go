@@ -56,8 +56,9 @@ func TestMkdirAll_TheLastParentOptionDecides(t *testing.T) {
 // Serial (no t.Parallel): the fsyncRootDir seam is package state.
 func TestMkdirAll_FsyncsEveryCreatedDirectoryParent(t *testing.T) {
 	t.Run("WriteFile", func(t *testing.T) {
-		recorded := recordFsyncRootDir(t)
-		path := filepath.Join(t.TempDir(), "a", "b", "f.txt")
+		dir := t.TempDir()
+		recorded := recordFsyncRootDir(t, dir)
+		path := filepath.Join(dir, "a", "b", "f.txt")
 		res, err := WriteFile(t.Context(), path, []byte("payload"), WithMkdirAll(true))
 		if err != nil {
 			t.Fatalf("WriteFile(WithMkdirAll) = %v", err)
@@ -65,11 +66,11 @@ func TestMkdirAll_FsyncsEveryCreatedDirectoryParent(t *testing.T) {
 		if !res.Durable {
 			t.Errorf("Result.Durable = false, want true")
 		}
-		assertFsynced(t, recorded(), []string{".", "a", "."})
+		assertFsynced(t, recorded(), []string{".", "a", "a/b"})
 	})
 	t.Run("WriteFileInRoot", func(t *testing.T) {
-		recorded := recordFsyncRootDir(t)
-		root, _ := openTestRoot(t)
+		root, dir := openTestRoot(t)
+		recorded := recordFsyncRootDir(t, dir)
 		res, err := WriteFileInRoot(t.Context(), root, "a/b/f.txt", []byte("payload"), WithMkdirAll(true))
 		if err != nil {
 			t.Fatalf("WriteFileInRoot(WithMkdirAll) = %v", err)
@@ -109,26 +110,27 @@ func TestMkdirMode_ProbesProveTheModeOnEachCreatedLevel(t *testing.T) {
 	})
 }
 
-// A level a racing writer created between mkdirAllAbs's stat and its mkdir
-// is synced into its parent too, so an absolute-path write that lost the
-// race reports Durable only once that entry is flushed.
+// A level a racing writer created between openDir's walk and its mkdir is
+// synced into its parent too, so a write that lost the race reports Durable
+// only once that entry is flushed.
 //
 // Serial (no t.Parallel): the fsyncRootDir seam is package state.
-func TestMkdirAllAbs_SyncsALevelARacingWriterCreated(t *testing.T) {
-	recorded := recordFsyncRootDir(t)
+func TestMkdirBelow_SyncsALevelARacingWriterCreated(t *testing.T) {
 	dir := t.TempDir()
-	base, rel, err := deepestExistingDir(filepath.Join(dir, "a", "b"))
-	if err != nil || base != dir || rel != filepath.Join("a", "b") {
-		t.Fatalf("deepestExistingDir() = %q, %q, %v", base, rel, err)
+	recorded := recordFsyncRootDir(t, dir)
+	cur, err := openAbsDir(dir)
+	if err != nil {
+		t.Fatal(err)
 	}
-	// The racing writer's level appears between the stat and the mkdir.
+	// The racing writer's level appears after the walk opened dir.
 	if err := os.Mkdir(filepath.Join(dir, "a"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	dirSyncFailed, err := mkdirBelowExisting(base, rel, 0o777, false, buildWriteCfg(nil))
-	if err != nil || dirSyncFailed {
-		t.Fatalf("mkdirBelowExisting() = %v, %v; want false, nil", dirSyncFailed, err)
+	made, durable, err := mkdirBelow(cur, dir, filepath.Join("a", "b"), 0o777, false, buildWriteCfg(nil))
+	if err != nil || !durable {
+		t.Fatalf("mkdirBelow() = %v, %v; want true, nil", durable, err)
 	}
+	made.Close()
 	assertFsynced(t, recorded(), []string{".", "a"})
 }
 
@@ -166,7 +168,7 @@ func TestMkdirMode_ARefusedLevelIsRemoved(t *testing.T) {
 func TestMkdirMode_AFilledRefusedLevelStaysAndIsReported(t *testing.T) {
 	orig := enforceMode
 	t.Cleanup(func() { enforceMode = orig })
-	enforceMode = func(f *os.File, want os.FileMode) (os.FileMode, error) {
+	enforceMode = func(f *os.File, want os.FileMode, name string) (os.FileMode, error) {
 		// The racing writer's entry lands while the level is being proved.
 		if err := os.WriteFile(filepath.Join(f.Name(), "other"), []byte("theirs"), 0o600); err != nil {
 			t.Fatalf("plant the racing entry: %v", err)
@@ -190,11 +192,12 @@ func TestMkdirMode_AFilledRefusedLevelStaysAndIsReported(t *testing.T) {
 func TestMkdirMode_ASwappedRefusedLevelIsLeftAlone(t *testing.T) {
 	orig := enforceMode
 	t.Cleanup(func() { enforceMode = orig })
-	enforceMode = func(f *os.File, want os.FileMode) (os.FileMode, error) {
-		if err := os.Remove(f.Name()); err != nil {
+	enforceMode = func(f *os.File, want os.FileMode, name string) (os.FileMode, error) {
+		level := filepath.Clean(f.Name())
+		if err := os.Remove(level); err != nil {
 			t.Fatalf("remove the fresh level: %v", err)
 		}
-		if err := os.WriteFile(f.Name(), []byte("theirs"), 0o600); err != nil {
+		if err := os.WriteFile(level, []byte("theirs"), 0o600); err != nil {
 			t.Fatalf("plant a file at the level: %v", err)
 		}
 		return want | 0o070, &ModeNotStoredError{name: new(f.Name()), Requested: want, Stored: want | 0o070}

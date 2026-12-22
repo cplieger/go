@@ -70,6 +70,13 @@ func ReadBoundedFile(ctx context.Context, f *os.File, maxBytes int64) ([]byte, e
 	if f == nil {
 		return nil, fmt.Errorf("%w: nil file", ErrUnsafePath)
 	}
+	return readBoundedFile(ctx, f, maxBytes, filepath.Clean(f.Name()), nameOSErr)
+}
+
+// readBoundedFile is ReadBoundedFile's steps on f, naming a failure name: wrap
+// is nameOSErr for the caller's own file and derivedErr for one this package
+// opened, whose name it derived.
+func readBoundedFile(ctx context.Context, f *os.File, maxBytes int64, name string, wrap func(name, detail string, err error) error) ([]byte, error) {
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, fmt.Errorf("filesafe: %w", ctxErr)
 	}
@@ -78,7 +85,7 @@ func ReadBoundedFile(ctx context.Context, f *os.File, maxBytes int64) ([]byte, e
 	}
 	fi, err := f.Stat()
 	if err != nil {
-		return nil, nameOSErr(filepath.Clean(f.Name()), "stat the open file", err)
+		return nil, wrap(name, "stat the open file", err)
 	}
 	if fi.Size() > maxBytes {
 		return nil, &FileTooLargeError{Size: fi.Size(), Limit: maxBytes}
@@ -88,7 +95,7 @@ func ReadBoundedFile(ctx context.Context, f *os.File, maxBytes int64) ([]byte, e
 	}
 	data, err := io.ReadAll(io.LimitReader(f, saturateAdd(maxBytes, 1)))
 	if err != nil {
-		return nil, nameOSErr(filepath.Clean(f.Name()), "read the open file", err)
+		return nil, wrap(name, "read the open file", err)
 	}
 	if int64(len(data)) > maxBytes {
 		return nil, fmt.Errorf("%w; the file grew during the read", &FileTooLargeError{Size: int64(len(data)), Limit: maxBytes})

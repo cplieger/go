@@ -95,7 +95,6 @@ type entry struct {
 	fetched time.Time
 	elem    *list.Element
 	name    string
-	etag    string
 	key     Key
 	size    int64
 }
@@ -225,7 +224,7 @@ func parseHeader(b []byte, size int64) (header, int, error) {
 
 // load rebuilds the index from the files a previous Cache left in the root.
 func (c *Cache) load() error {
-	res, err := filesafe.CleanupStaleTempsInRoot(context.Background(), c.root, time.Minute)
+	res, err := filesafe.CleanupStaleTempsInRoot(context.Background(), c.root, time.Minute, filesafe.WithLogger(c.log()))
 	if err != nil {
 		return fmt.Errorf("imagecache: sweep temps: %w", err)
 	}
@@ -298,17 +297,14 @@ func isCacheName(name string) bool {
 
 // loadFile answers name's entry when the file holds an image Serve would
 // have kept under the current options, errNotKept when it fails a check,
-// and the I/O error when it cannot be read.
+// and the I/O error when it cannot be read; only the regular file found at
+// the name is read.
 func (c *Cache) loadFile(name string) (*entry, error) {
-	f, err := c.root.Open(name)
+	f, st, err := openCacheFile(c.root, name)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	st, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
 	buf := make([]byte, min(st.Size(), headerCap+sniffLen))
 	if _, err = io.ReadFull(f, buf); err != nil {
 		return nil, err
@@ -318,7 +314,7 @@ func (c *Cache) loadFile(name string) (*entry, error) {
 		http.DetectContentType(buf[hlen:]) != h.typ {
 		return nil, errNotKept
 	}
-	return &entry{key: h.key, name: name, etag: etagOf(h.sum), fetched: h.fetched, size: st.Size()}, nil
+	return &entry{key: h.key, name: name, fetched: h.fetched, size: st.Size()}, nil
 }
 
 // store writes a freshly fetched image and indexes it, unless the cache shut
@@ -344,12 +340,12 @@ func (c *Cache) store(fl *flight, img Image, at time.Time) {
 	if skip {
 		return
 	}
-	if _, err := filesafe.WriteFileInRoot(context.Background(), c.root, fl.name, file); err != nil {
+	if _, err := filesafe.WriteFileInRoot(context.Background(), c.root, fl.name, file, filesafe.WithLogger(c.log())); err != nil {
 		c.log().Warn("imagecache: write failed",
 			"space", forLog(fl.key.Space), "file", forLog(fl.key.File), "reason", logReason(err))
 		return
 	}
-	e := &entry{key: fl.key, name: fl.name, etag: etagOf(h.sum), fetched: at, size: size}
+	e := &entry{key: fl.key, name: fl.name, fetched: at, size: size}
 	c.mu.Lock()
 	victims := c.evictLocked(c.indexLocked(e))
 	c.mu.Unlock()

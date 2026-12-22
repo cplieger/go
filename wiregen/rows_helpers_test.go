@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
@@ -24,8 +25,8 @@ func rowsCatalog(t testing.TB) *httpwire.Catalog {
 		"gone":           {Status: http.StatusGone, Remediation: "Read the list again."},
 		"removed":        {Status: http.StatusNotFound, Remediation: "The item was removed; read the list again.", NoEffect: true},
 		"item_unknown":   {Status: http.StatusNotFound, Remediation: "Read the item list again."},
-		"job_capacity":   {Status: http.StatusTooManyRequests, Remediation: "Wait for a running job to end.", NoEffect: true},
-		"2fa_required":   {Status: http.StatusUnauthorized, Remediation: "Enter the code your authenticator shows."},
+		"job_capacity":   {Status: http.StatusTooManyRequests, Remediation: "Wait for a running job to end.", NoEffect: true, RetryAfter: time.Second},
+		"2fa_required":   {Status: http.StatusForbidden, Remediation: "Enter the code your authenticator shows."},
 		"auth_required":  {Status: http.StatusUnauthorized, Remediation: "Sign in, then retry.", NoEffect: true, PreLookup: true},
 		"auth_forbidden": {Status: http.StatusForbidden, Remediation: "Use a key with the scope this needs.", NoEffect: true, PreLookup: true},
 	})

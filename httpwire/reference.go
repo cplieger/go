@@ -12,41 +12,22 @@ import (
 
 const mediaHTML = "text/html"
 
-// ReferenceEndpoint is the row serving the API's human reference: a Public
-// Raw GET named name at ReferencePath, answering text/html. Bind it with
-// ReferenceBinding.
-func ReferenceEndpoint(name string) Endpoint {
-	return Endpoint{
-		Name: name, Method: http.MethodGet, Path: ReferencePath,
-		Summary:     "Read the API reference",
-		Description: "Answers the reference page rendered from this API's OpenAPI document.",
-		Kind:        Raw, ContentTypes: []string{mediaHTML}, Access: Access{Class: Public},
-	}
-}
-
-// ReferenceBinding binds the row named name, a ReferenceEndpoint, to a
-// handler New builds: it answers exactly the bytes WithReference was
-// given, under a policy that admits no script and admits the page's one
-// stylesheet by its SHA-256 hash.
-func ReferenceBinding(name string) Binding {
-	return Binding{name: name, kind: bindRaw, reference: true}
-}
-
 // WithReference hands New the committed reference page wiregen rendered
-// from the WithSchema document. New requires it exactly when a row is
-// bound with ReferenceBinding, and refuses a page rendered from another
-// document or one that does not hold exactly one <style> element, whose
-// bytes the row's Content-Security-Policy admits by hash.
+// from the WithSchema document. New requires it exactly when the table
+// mounts ReferenceRow, and refuses a page that is not UTF-8, lacks that
+// document's wire version marker in its first 4 KiB, or does not hold
+// exactly one bare <style> element, whose bytes the row's
+// Content-Security-Policy admits by hash.
 func WithReference(page []byte) Option {
 	return func(o *options) { o.reference, o.referenceSet = page, true }
 }
 
 func referenceProblem(ep *Endpoint) string {
-	if ep.Kind == Raw && ep.Method == http.MethodGet && !ep.Conditional && primaryStatus(ep) == http.StatusOK && len(ep.Successes) == 0 &&
+	if ep.Kind == Raw && ep.Method == http.MethodGet && ep.Path == ReferencePath && !ep.Conditional && ep.Status == http.StatusOK && len(ep.Successes) == 0 &&
 		len(ep.ContentTypes) == 1 && mediaOf(ep.ContentTypes[0]) == mediaHTML {
 		return ""
 	}
-	return fmt.Sprintf("row %q is bound with ReferenceBinding, which serves only a Raw GET row answering %s at 200 alone, not Conditional, as ReferenceEndpoint writes it", ep.Name, mediaHTML)
+	return fmt.Sprintf("row %q serves the API reference, which only a Raw GET row at %s answering %s at 200 alone, not Conditional, serves, as DescriptionAdapter writes it", ep.Name, ReferencePath, mediaHTML)
 }
 
 // pageStyle answers the bytes between the page's one <style> and its
@@ -84,8 +65,10 @@ func pageVersion(page []byte) (string, bool) {
 	return string(rest[:16]), true
 }
 
-// reference refuses a reference row with no page, a page with no row, and
-// a page wiregen did not write from WithSchema's document.
+// reference refuses a mounted reference row with no page, a page with no
+// such row, and a page that is not valid UTF-8, names no wire version in
+// its first 4 KiB, names another than WithSchema's document's, or holds
+// other than one bare <style> and </style> pair, matched without case.
 func (c *newChecker) reference(bound map[string]*Binding) {
 	row := ""
 	for i := range c.t.Endpoints {
@@ -99,7 +82,7 @@ func (c *newChecker) reference(bound map[string]*Binding) {
 		c.fail("New needs WithReference: the committed reference page row %q serves", row)
 		return
 	case row == "" && c.o.referenceSet:
-		c.fail("WithReference is set, but no row is bound with ReferenceBinding")
+		c.fail("WithReference is set, but the table mounts no %s", ReferenceRow)
 		return
 	case row == "":
 		return
@@ -119,8 +102,8 @@ func (c *newChecker) reference(bound map[string]*Binding) {
 }
 
 // referenceHandler answers page, copied so the caller's slice may change
-// after New returns, under a policy admitting only its stylesheet. Its
-// Set replaces a looser policy the gate's SecurityHeaders step set before it.
+// after New returns, under a policy admitting only its stylesheet, which
+// replaces any policy set before it, such as the gate's SecurityHeaders'.
 func referenceHandler(page []byte) http.Handler {
 	page = bytes.Clone(page)
 	style, _ := pageStyle(page)
@@ -129,11 +112,8 @@ func referenceHandler(page []byte) http.Handler {
 		"'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 	size := strconv.Itoa(len(page))
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		h := w.Header()
-		h.Set("Content-Type", mediaHTML+"; charset=utf-8")
-		h.Set("Content-Length", size)
-		h.Set("Content-Security-Policy", policy)
-		h.Set("X-Content-Type-Options", "nosniff")
+		put(w.Header(), fieldValue{headerContentType, mediaHTML + "; charset=utf-8"}, fieldValue{headerContentLength, size},
+			fieldValue{"Content-Security-Policy", policy}, fieldValue{headerContentTypeOptions, nosniff})
 		_, _ = w.Write(page)
 	})
 }

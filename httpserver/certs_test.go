@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/go/filesafe/filesafetest"
 )
 
 // fakeClock is a certClock whose time moves only by advance.
@@ -274,15 +275,15 @@ func replayWrite(t *testing.T, dir, target string, install func(data []byte) []b
 	prev := writeKeyFile
 	t.Cleanup(func() { writeKeyFile = prev })
 	fired := false
-	writeKeyFile = func(ctx context.Context, root *os.Root, name string, data []byte) error {
+	writeKeyFile = func(ctx context.Context, root *os.Root, name string, data []byte, log *slog.Logger) error {
 		if name != target || fired {
-			return prev(ctx, root, name, data)
+			return prev(ctx, root, name, data, log)
 		}
 		fired = true
 		if b := install(data); b != nil {
 			putFile(t, dir, name, b, 0o600)
 		}
-		return writeFailure(filesafe.PhaseRename, &os.LinkError{Op: "rename", Old: "tmp", New: name, Err: errno})
+		return filesafetest.WriteError(filesafe.PhaseRename, &os.LinkError{Op: "rename", Old: "tmp", New: name, Err: errno})
 	}
 }
 
@@ -387,33 +388,22 @@ func TestOpenCertsCreationWriteThatFoundAnotherRoot(t *testing.T) {
 	}
 }
 
-func TestOpenCertsRefusesAnUnusableRootFile(t *testing.T) {
-	_, good := encodedRoot(t)
-	for _, tc := range []struct {
-		name string
-		b    []byte
-		mode os.FileMode
-	}{
-		{name: "garbage", b: []byte("not a pair"), mode: 0o600},
-		{name: "group readable", b: good, mode: 0o640},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newCertsFixture(t)
-			if err := os.Mkdir(f.keys, 0o700); err != nil {
-				t.Fatal(err)
-			}
-			putFile(t, f.keys, rootFileName, tc.b, tc.mode)
-			_, err := f.open(t)
-			if rr := refusal(t, err, RootFileUnreadable); rr.File() != rootFileName {
-				t.Fatalf("OpenCerts: %v, want a refusal naming %s", err, rootFileName)
-			}
-			if !bytes.Equal(f.read(t, rootFileName), tc.b) {
-				t.Error("the root file changed")
-			}
-			if f.exists(leafFileName) {
-				t.Error("a leaf was written under an unusable root")
-			}
-		})
+func TestOpenCertsRefusesAnUnloadableRootFile(t *testing.T) {
+	f := newCertsFixture(t)
+	if err := os.Mkdir(f.keys, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	garbage := []byte("not a pair")
+	putFile(t, f.keys, rootFileName, garbage, 0o600)
+	_, err := f.open(t)
+	if rr := refusal(t, err, RootFileUnreadable); rr.File() != rootFileName {
+		t.Fatalf("OpenCerts: %v, want a refusal naming %s", err, rootFileName)
+	}
+	if !bytes.Equal(f.read(t, rootFileName), garbage) {
+		t.Error("the root file changed")
+	}
+	if f.exists(leafFileName) {
+		t.Error("a leaf was written under an unloadable root")
 	}
 }
 
@@ -674,10 +664,10 @@ func failLeafWrites(t *testing.T) {
 	t.Helper()
 	prev := writeKeyFile
 	t.Cleanup(func() { writeKeyFile = prev })
-	writeKeyFile = func(ctx context.Context, root *os.Root, name string, data []byte) error {
+	writeKeyFile = func(ctx context.Context, root *os.Root, name string, data []byte, log *slog.Logger) error {
 		if name == leafFileName {
-			return writeFailure(filesafe.PhaseTempSync, syscall.ENOSPC)
+			return filesafetest.WriteError(filesafe.PhaseTempSync, syscall.ENOSPC)
 		}
-		return prev(ctx, root, name, data)
+		return prev(ctx, root, name, data, log)
 	}
 }

@@ -2,7 +2,7 @@
 
 import type { PageFixture } from "./pages.js";
 
-/** Page tables with the answer `httpserver.PageMatcher` gives for each path. */
+/** Page tables with the answer a listener gives for each path. */
 export const PAGE_FIXTURES: readonly PageFixture[] = [
   {
     name: "catchall",
@@ -34,7 +34,7 @@ export const PAGE_FIXTURES: readonly PageFixture[] = [
       },
       {
         path: "/x/../about",
-        redirect: "/about",
+        refused: true,
         serverOnly: true,
       },
       {
@@ -111,10 +111,7 @@ export const PAGE_FIXTURES: readonly PageFixture[] = [
       },
       {
         path: "/library/a%2Fb",
-        name: "item",
-        params: {
-          id: "a/b",
-        },
+        refused: true,
       },
       {
         path: "/library/%C3%A9",
@@ -132,59 +129,50 @@ export const PAGE_FIXTURES: readonly PageFixture[] = [
       },
       {
         path: "/library/x/../a",
-        redirect: "/library/a",
+        refused: true,
         serverOnly: true,
       },
       {
         path: "/library/x/../a?q=1",
-        redirect: "/library/a?q=1",
+        refused: true,
         serverOnly: true,
       },
       {
         path: "/library/./a",
-        redirect: "/library/a",
+        refused: true,
         serverOnly: true,
       },
       {
         path: "/library/.",
-        redirect: "/library",
+        refused: true,
         serverOnly: true,
       },
       {
         path: "/library/%2e%2e",
-        name: "item",
-        params: {
-          id: "..",
-        },
+        refused: true,
         serverOnly: true,
       },
       {
         path: "/library/%2E%2e",
-        name: "item",
-        params: {
-          id: "..",
-        },
+        refused: true,
         serverOnly: true,
       },
       {
         path: "/library/.%2e",
-        name: "item",
-        params: {
-          id: "..",
-        },
+        refused: true,
         serverOnly: true,
       },
       {
         path: "//library",
-        redirect: "/library",
+        refused: true,
       },
       {
         path: "//library?q=1",
-        redirect: "/library?q=1",
+        refused: true,
       },
       {
         path: "/library//a",
-        redirect: "/library/a",
+        refused: true,
       },
       {
         path: "/docs",
@@ -228,18 +216,15 @@ export const PAGE_FIXTURES: readonly PageFixture[] = [
       },
       {
         path: "/settings/a%2Fb/c",
-        name: "settings",
-        params: {
-          part: "a/b/c",
-        },
+        refused: true,
       },
       {
         path: "/settings/a//b",
-        redirect: "/settings/a/b",
+        refused: true,
       },
       {
         path: "/settings/a/../b",
-        redirect: "/settings/b",
+        refused: true,
         serverOnly: true,
       },
       {
@@ -256,6 +241,7 @@ export const PAGE_FIXTURES: readonly PageFixture[] = [
       },
       {
         path: "/api/../library",
+        refused: true,
         serverOnly: true,
       },
       {
@@ -312,10 +298,7 @@ export const PAGE_FIXTURES: readonly PageFixture[] = [
       },
       {
         path: "/files/a%2Fb",
-        name: "file",
-        params: {
-          name: "a/b",
-        },
+        refused: true,
       },
       {
         path: "/files/new/x",
@@ -336,13 +319,11 @@ export const PAGE_FIXTURES: readonly PageFixture[] = [
       },
       {
         path: "/a/x%2Fy/b",
-        name: "pair",
-        params: {
-          x: "x/y",
-        },
+        refused: true,
       },
       {
         path: "/a//b",
+        refused: true,
       },
       {
         path: "/",

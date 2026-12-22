@@ -621,11 +621,11 @@ func TestKeyFileChanged(t *testing.T) {
 			path := filepath.Join(dir, "sealing.key")
 			a := createKeyFile(t, path)
 			ids := a.Sealer().KeyIDs()
-			stubCheckPrivateDir(t, func(d string) error {
+			stubCheckDataDir(t, func(d string) (*filesafe.Reach, error) {
 				if err := os.RemoveAll(d); err != nil {
 					t.Errorf("remove the key directory: %v", err)
 				}
-				return filesafe.CheckPrivateDir(d)
+				return filesafe.CheckDataDir(d)
 			})
 			write := map[string]func(context.Context) error{"rotate": a.rotate, "retire": a.retire}[name]
 			checkErr(t, write(t.Context()), dir, []error{ErrKeyFileChanged}, []error{ErrUnsafeKeyFile})
@@ -638,27 +638,18 @@ func TestKeyFileChanged(t *testing.T) {
 }
 
 // TestKeyDirWidened checks that rotate, retire and a Create retried over
-// its own write refuse a key directory that stopped being private (the
-// ErrUnsafeKeyFile godoc; filesafe's CheckPrivateDir: group or other access
-// is ErrModeTooOpen, a symlink ErrSymlinkTarget, another owner ErrNotOwned)
-// with ErrUnsafeKeyFile naming it, before errRotationPending or retire's
-// nil, writing nothing; once it is private again, each writes.
+// its own write refuse a key directory that became a symlink or another
+// user's (the ErrUnsafeKeyFile godoc; filesafe's CheckDataDir: a symlink is
+// ErrSymlinkTarget, another owner ErrNotOwned) with ErrUnsafeKeyFile naming
+// it, before errRotationPending or retire's nil, writing nothing; once it
+// is the app's own again, each writes. A directory others can enter is no
+// refusal: a Create retried there installs its write.
 func TestKeyDirWidened(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		widen func(t *testing.T, dir string) (restore func())
 		is    error
 	}{
-		{"mode 0750", func(t *testing.T, dir string) func() {
-			if err := os.Chmod(dir, 0o750); err != nil {
-				t.Fatal(err)
-			}
-			return func() {
-				if err := os.Chmod(dir, 0o700); err != nil {
-					t.Fatal(err)
-				}
-			}
-		}, filesafe.ErrModeTooOpen},
 		{"a symlink", func(t *testing.T, dir string) func() {
 			moved := dir + ".moved"
 			if err := os.Rename(dir, moved); err != nil {
@@ -678,11 +669,11 @@ func TestKeyDirWidened(t *testing.T) {
 		}, filesafe.ErrSymlinkTarget},
 		{"another owner", func(t *testing.T, dir string) func() {
 			foreign := true
-			stubCheckPrivateDir(t, func(d string) error {
+			stubCheckDataDir(t, func(d string) (*filesafe.Reach, error) {
 				if foreign && d == dir {
-					return fmt.Errorf("%w: owned by uid %d, want the effective uid %d", filesafe.ErrNotOwned, os.Geteuid()+1, os.Geteuid())
+					return nil, fmt.Errorf("%w: owned by uid %d, want the effective uid %d", filesafe.ErrNotOwned, os.Geteuid()+1, os.Geteuid())
 				}
-				return filesafe.CheckPrivateDir(d)
+				return filesafe.CheckDataDir(d)
 			})
 			return func() { foreign = false }
 		}, filesafe.ErrNotOwned},
@@ -731,16 +722,8 @@ func TestKeyDirWidened(t *testing.T) {
 		if err := os.Chmod(dir, 0o750); err != nil {
 			t.Fatal(err)
 		}
-		before := statePath(t, path)
-		checkErr(t, f.Create(t.Context()), dir, []error{ErrUnsafeKeyFile, filesafe.ErrModeTooOpen}, []error{ErrKeyExists, ErrKeyFileChanged, ErrNotDurable})
-		checkUnchanged(t, path, before)
-		checkNoKey(t, f.Sealer())
-		checkLeaseHeld(t, path)
-		if err := os.Chmod(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
 		if err := f.Create(t.Context()); err != nil {
-			t.Fatalf("Create with the directory private again = %v, want nil over its own write", err)
+			t.Fatalf("Create retried in a directory others can enter = %v, want nil over its own write", err)
 		}
 		checkSeals(t, f.Sealer(), lineIDs(readKeyLines(t, path)))
 	})
@@ -777,35 +760,37 @@ func TestKeyDirWidened(t *testing.T) {
 		}
 		checkSeals(t, f.Sealer(), written)
 	})
-	// A directory widened between the path's check and CheckPrivateDirInRoot
-	// of the pinned one is still refused before any write.
+	// A directory another user takes between the path's check and the
+	// check of the pinned one (checkPinned's CheckDataDirInRoot of ".") is
+	// still refused before any write.
 	for _, name := range []string{"rotate", "retire"} {
-		t.Run(name+" with the directory widened after its path check", func(t *testing.T) {
+		t.Run(name+" with the directory taken after its path check", func(t *testing.T) {
 			dir := filepath.Join(privateDir(t), "keys")
 			path := filepath.Join(dir, "sealing.key")
 			a := createKeyFile(t, path)
 			ids := a.Sealer().KeyIDs()
-			widen := true
-			stubCheckPrivateDir(t, func(d string) error {
-				err := filesafe.CheckPrivateDir(d)
-				if widen && d == dir {
-					if cerr := os.Chmod(d, 0o750); cerr != nil {
-						t.Errorf("chmod the key directory: %v", cerr)
-					}
+			take, taken := true, false
+			stubCheckDataDir(t, func(d string) (*filesafe.Reach, error) {
+				reach, err := filesafe.CheckDataDir(d)
+				if take && d == dir {
+					taken = true
 				}
-				return err
+				return reach, err
+			})
+			stubCheckDataDirInRoot(t, func(root *os.Root, name string) (*filesafe.Reach, error) {
+				if taken && name == "." {
+					return nil, fmt.Errorf("%w: owned by uid %d, want the effective uid %d", filesafe.ErrNotOwned, os.Geteuid()+1, os.Geteuid())
+				}
+				return filesafe.CheckDataDirInRoot(root, name)
 			})
 			before := statePath(t, path)
 			write := map[string]func(context.Context) error{"rotate": a.rotate, "retire": a.retire}[name]
-			checkErr(t, write(t.Context()), dir, []error{ErrUnsafeKeyFile, filesafe.ErrModeTooOpen}, []error{errRotationPending, ErrKeyFileChanged})
+			checkErr(t, write(t.Context()), dir, []error{ErrUnsafeKeyFile, filesafe.ErrNotOwned}, []error{errRotationPending, ErrKeyFileChanged})
 			checkUnchanged(t, path, before)
 			checkSeals(t, a.Sealer(), ids)
-			widen = false
-			if err := os.Chmod(dir, 0o700); err != nil {
-				t.Fatal(err)
-			}
+			take, taken = false, false
 			if err := a.rotate(t.Context()); err != nil {
-				t.Errorf("rotate with the directory private again = %v, want nil", err)
+				t.Errorf("rotate with the directory the app's own again = %v, want nil", err)
 			}
 		})
 	}
@@ -904,8 +889,8 @@ func TestKeyDirSwitched(t *testing.T) {
 
 // TestKeyDirWidenedInLeaseWait checks that OpenKeyFile and Create check the
 // key directory again once they hold the lease, since a lease wait has no
-// bound (filesafe's AcquireLease polls until ctx ends): a directory opened
-// to group is ErrUnsafeKeyFile, and one made again in its place
+// bound (filesafe's AcquireLease polls until ctx ends): a directory another
+// user took is ErrUnsafeKeyFile, and one made again in its place
 // (path_resolution(7): the path resolves again) is ErrKeyFileChanged, with
 // no key file read or written and no lease held. A directory gone or
 // replaced by a file during the directory's open, the wait or the checks
@@ -916,11 +901,14 @@ func TestKeyDirWidenedInLeaseWait(t *testing.T) {
 		change func(t *testing.T, dir string)
 		is     []error
 	}{
-		{"widened", func(t *testing.T, dir string) {
-			if err := os.Chmod(dir, 0o750); err != nil {
-				t.Errorf("chmod the key directory: %v", err)
-			}
-		}, []error{ErrUnsafeKeyFile, filesafe.ErrModeTooOpen}},
+		{"taken by another user", func(t *testing.T, dir string) {
+			stubCheckDataDir(t, func(d string) (*filesafe.Reach, error) {
+				if d == dir {
+					return nil, fmt.Errorf("%w: owned by uid %d, want the effective uid %d", filesafe.ErrNotOwned, os.Geteuid()+1, os.Geteuid())
+				}
+				return filesafe.CheckDataDir(d)
+			})
+		}, []error{ErrUnsafeKeyFile, filesafe.ErrNotOwned}},
 		{"made again", func(t *testing.T, dir string) {
 			if err := os.Rename(dir, dir+".old"); err != nil {
 				t.Errorf("move the key directory: %v", err)
@@ -1075,13 +1063,13 @@ func TestKeyDirWidenedInLeaseWait(t *testing.T) {
 			writeKeyFile(t, dir, keyFileText(t, "one key"), 0o600)
 			top := tc.top(dir)
 			moved := false
-			stubCheckPrivateDir(t, func(d string) error {
-				err := filesafe.CheckPrivateDir(d)
+			stubCheckDataDir(t, func(d string) (*filesafe.Reach, error) {
+				reach, err := filesafe.CheckDataDir(d)
 				if !moved {
 					moved = true
 					move(t, top)
 				}
-				return err
+				return reach, err
 			})
 			f, err := OpenKeyFile(t.Context(), path)
 			checkRefusal(t, f, err, dir, tc.is, []error{tc.isNot, ErrKeyFileInUse})
@@ -1218,7 +1206,6 @@ func TestKeyDirMoved(t *testing.T) {
 		gone    = []error{ErrKeyFileChanged, fs.ErrNotExist}
 		other   = []error{ErrKeyFileChanged}
 		refused = []error{ErrUnsafeKeyFile, filesafe.ErrNotDirectory}
-		open    = []error{ErrUnsafeKeyFile, filesafe.ErrModeTooOpen}
 		notDir  = []error{ErrKeyFileChanged, syscall.ENOTDIR}
 	)
 	// answers is is and the answers a call must not give beside it.
@@ -1280,7 +1267,7 @@ func TestKeyDirMoved(t *testing.T) {
 		{"no directory", moveAway, moveBack, self, gone},
 		{"an empty directory", emptyDir, emptyDirBack, self, other},
 		{"a directory holding a lock file", lockDir, lockDirBack, self, other},
-		{"a directory open to group", openDir, emptyDirBack, self, open},
+		{"a directory open to group", openDir, emptyDirBack, self, other},
 		{"a regular file", fileAt, fileAtBack, self, refused},
 		{"a regular file in its parent's place", fileAt, fileAtBack, filepath.Dir, notDir},
 	}
@@ -1381,7 +1368,7 @@ func TestKeyDirMoved(t *testing.T) {
 		{"a directory open to group", func(t *testing.T, dir string) func() {
 			openDir(t, dir)
 			return func() {}
-		}, emptyDirBack, self, open},
+		}, emptyDirBack, self, other},
 		{"a regular file", func(t *testing.T, dir string) func() {
 			fileAt(t, dir)
 			return func() {}
@@ -1713,9 +1700,9 @@ func TestNotDurable(t *testing.T) {
 		{"a file this release does not read", func(t *testing.T, path string) {
 			writeKeyFile(t, filepath.Dir(path), "", 0o600)
 		}, []error{ErrKeyFileFormat}},
-		{"a file open to group", func(t *testing.T, path string) {
+		{"another key file open to group", func(t *testing.T, path string) {
 			writeKeyFile(t, filepath.Dir(path), keyFileText(t, "one key"), 0o640)
-		}, []error{ErrUnsafeKeyFile}},
+		}, nil},
 		{"a symlink", func(t *testing.T, path string) {
 			target := filepath.Join(t.TempDir(), "elsewhere.key")
 			if err := os.WriteFile(target, []byte(keyFileText(t, "one key")), 0o600); err != nil {
@@ -1751,7 +1738,7 @@ func TestNotDurable(t *testing.T) {
 			if err := os.Rename(tmp, path); err != nil {
 				t.Fatal(err)
 			}
-		}, []error{ErrUnsafeKeyFile}},
+		}, nil},
 	} {
 		t.Run(tc.name+" over the uninstalled write", func(t *testing.T) {
 			path := filepath.Join(privateDir(t), "sealing.key")
@@ -1871,24 +1858,15 @@ func TestNotDurable(t *testing.T) {
 		})
 	}
 	// A retry that finds f's own file, the same inode with the same keys,
-	// refused for its mode or owner alone keeps the lease and its write:
-	// metadata is no evidence of another file, and a person can repair it.
-	// Its answer is the refusal, and once repaired a retry installs it.
+	// refused for its owner alone keeps the lease and its write: metadata is
+	// no evidence of another file, and a person can repair it. Its answer is
+	// the refusal, and once repaired a retry installs it. A widened mode is
+	// no refusal (TestWriteIdentity's "unknown, its mode widened").
 	for _, tc := range []struct {
 		name   string
 		change func(t *testing.T, path string) (repair func())
 		is     []error
 	}{
-		{"its mode widened", func(t *testing.T, path string) func() {
-			if err := os.Chmod(path, 0o700); err != nil {
-				t.Fatal(err)
-			}
-			return func() {
-				if err := os.Chmod(path, 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
-		}, []error{ErrUnsafeKeyFile}},
 		{"its owner another user, unreadable", func(t *testing.T, path string) func() {
 			foreign := true
 			oldEUID := geteuid
@@ -2073,25 +2051,25 @@ func TestNotDurable(t *testing.T) {
 		fail func(t *testing.T, path string) (ctx context.Context, named string, restore func())
 		is   []error
 	}{
-		{"the key directory open to group", func(t *testing.T, path string) (context.Context, string, func()) {
+		{"the key directory another user's", func(t *testing.T, path string) (context.Context, string, func()) {
 			dir := filepath.Dir(path)
-			if err := os.Chmod(dir, 0o750); err != nil {
-				t.Fatal(err)
-			}
-			return t.Context(), dir, func() {
-				if err := os.Chmod(dir, 0o700); err != nil {
-					t.Fatal(err)
+			foreign := true
+			stubCheckDataDir(t, func(d string) (*filesafe.Reach, error) {
+				if foreign && d == dir {
+					return nil, fmt.Errorf("%w: owned by uid %d, want the effective uid %d", filesafe.ErrNotOwned, os.Geteuid()+1, os.Geteuid())
 				}
-			}
-		}, []error{ErrUnsafeKeyFile, filesafe.ErrModeTooOpen}},
+				return filesafe.CheckDataDir(d)
+			})
+			return t.Context(), dir, func() { foreign = false }
+		}, []error{ErrUnsafeKeyFile, filesafe.ErrNotOwned}},
 		{"the directory check failing", func(t *testing.T, path string) (context.Context, string, func()) {
 			dir := filepath.Dir(path)
 			failing := true
-			stubCheckPrivateDir(t, func(d string) error {
+			stubCheckDataDir(t, func(d string) (*filesafe.Reach, error) {
 				if failing && d == dir {
-					return &fs.PathError{Op: "open", Path: d, Err: syscall.EIO}
+					return nil, &fs.PathError{Op: "open", Path: d, Err: syscall.EIO}
 				}
-				return filesafe.CheckPrivateDir(d)
+				return filesafe.CheckDataDir(d)
 			})
 			return t.Context(), dir, func() { failing = false }
 		}, []error{syscall.EIO}},
@@ -2117,12 +2095,12 @@ func TestNotDurable(t *testing.T) {
 				}
 				return l.Covers()
 			})
-			stubCheckPrivateDir(t, func(d string) error {
+			stubCheckDataDir(t, func(d string) (*filesafe.Reach, error) {
 				if foreign && d == dir {
-					return fmt.Errorf("%w: ownership could not be determined: %w", filesafe.ErrNotOwned,
+					return nil, fmt.Errorf("%w: ownership could not be determined: %w", filesafe.ErrNotOwned,
 						&fs.PathError{Op: "open", Path: d, Err: syscall.EACCES})
 				}
-				return filesafe.CheckPrivateDir(d)
+				return filesafe.CheckDataDir(d)
 			})
 			return t.Context(), dir, func() { foreign = false }
 		}, []error{ErrUnsafeKeyFile, filesafe.ErrNotOwned, fs.ErrPermission}},
@@ -2677,12 +2655,12 @@ func TestCreateDirNotDurable(t *testing.T) {
 			}
 			return l.Covers()
 		})
-		stubCheckPrivateDir(t, func(d string) error {
+		stubCheckDataDir(t, func(d string) (*filesafe.Reach, error) {
 			if foreign && d == dir {
-				return fmt.Errorf("%w: ownership could not be determined: %w", filesafe.ErrNotOwned,
+				return nil, fmt.Errorf("%w: ownership could not be determined: %w", filesafe.ErrNotOwned,
 					&fs.PathError{Op: "open", Path: d, Err: syscall.EACCES})
 			}
-			return filesafe.CheckPrivateDir(d)
+			return filesafe.CheckDataDir(d)
 		})
 		before := statePath(t, path)
 		checkErr(t, f.Create(t.Context()), dir, []error{ErrUnsafeKeyFile, filesafe.ErrNotOwned, fs.ErrPermission}, []error{ErrKeyExists, ErrKeyFileChanged})

@@ -3,6 +3,7 @@ package scheduler
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -374,20 +376,26 @@ func TestExclusiveZeroValueQueuesLikeConstructed(t *testing.T) {
 // composition root narrowing a wider default really gets the narrow queue.
 func TestExclusiveQueueCapacityIsLastWins(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	e := NewExclusive(dir, WithLogger(silentLogger()), WithQueueCapacity(3), WithQueueCapacity(1))
+	// A later value below 1 wins too, as the clamp to 1.
+	for _, last := range []int{1, 0} {
+		t.Run(strconv.Itoa(last), func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			e := NewExclusive(dir, WithLogger(silentLogger()), WithQueueCapacity(3), WithQueueCapacity(last))
 
-	holder, ok, err := TryLock(filepath.Join(dir, ExclusiveLockName))
-	if err != nil || !ok {
-		t.Fatalf("seed TryLock = (ok=%v, err=%v), want (true, nil)", ok, err)
-	}
-	defer holder.Unlock()
+			holder, ok, err := TryLock(filepath.Join(dir, ExclusiveLockName))
+			if err != nil || !ok {
+				t.Fatalf("seed TryLock = (ok=%v, err=%v), want (true, nil)", ok, err)
+			}
+			defer holder.Unlock()
 
-	if out, rerr := e.Run(failIfRun(t)); rerr != nil || out != OutcomeQueued {
-		t.Errorf("first busy Run = (%s, %v), want (queued, nil)", out, rerr)
-	}
-	if out, rerr := e.Run(failIfRun(t)); rerr != nil || out != OutcomeDiscarded {
-		t.Errorf("second busy Run = (%s, %v), want (discarded, nil) (the later capacity of 1 must win)", out, rerr)
+			if out, rerr := e.Run(failIfRun(t)); rerr != nil || out != OutcomeQueued {
+				t.Errorf("first busy Run = (%s, %v), want (queued, nil)", out, rerr)
+			}
+			if out, rerr := e.Run(failIfRun(t)); rerr != nil || out != OutcomeDiscarded {
+				t.Errorf("second busy Run = (%s, %v), want (discarded, nil) (the later capacity must win)", out, rerr)
+			}
+		})
 	}
 }
 
@@ -469,6 +477,13 @@ func TestExclusiveRunOrSkipDrainsQueue(t *testing.T) {
 	assertLogged(t, buf, "running queued cycle request")
 }
 
+// closedGate returns a gate channel that is already closed.
+func closedGate() <-chan struct{} {
+	c := make(chan struct{})
+	close(c)
+	return c
+}
+
 func TestExclusiveGateClosedSkipsRun(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -478,7 +493,7 @@ func TestExclusiveGateClosedSkipsRun(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, ExclusiveQueueName), []byte("1\n"), 0o644); err != nil {
 		t.Fatalf("seeding queue counter: %v", err)
 	}
-	e := NewExclusive(dir, WithLogger(logger), WithGate(func() bool { return false }))
+	e := NewExclusive(dir, WithLogger(logger), WithGate(closedGate()))
 
 	out, err := e.Run(failIfRun(t))
 	if err != nil {
@@ -509,9 +524,8 @@ func TestExclusiveGateClosureDefersQueuedDemand(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	logger, buf := captureLogger()
-	var gateOpen atomic.Bool
-	gateOpen.Store(true)
-	e := NewExclusive(dir, WithLogger(logger), WithGate(gateOpen.Load))
+	gate := make(chan struct{})
+	e := NewExclusive(dir, WithLogger(logger), WithGate(gate))
 	requester := NewExclusive(dir, WithLogger(silentLogger()))
 
 	runs := 0
@@ -520,7 +534,7 @@ func TestExclusiveGateClosureDefersQueuedDemand(t *testing.T) {
 		if qOut, qErr := requester.Run(failIfRun(t)); qErr != nil || qOut != OutcomeQueued {
 			t.Errorf("mid-run Run = (%s, %v), want (queued, nil)", qOut, qErr)
 		}
-		gateOpen.Store(false) // shutdown lands during the pass
+		close(gate) // shutdown lands during the pass
 		return nil
 	})
 	if err != nil {
@@ -592,20 +606,26 @@ func TestExclusiveRerunCapDefersDemand(t *testing.T) {
 
 func TestExclusiveGarbageCounterParsesAsZero(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	logger, buf := captureLogger()
-	if err := os.WriteFile(filepath.Join(dir, ExclusiveQueueName), []byte("banana\n"), 0o644); err != nil {
-		t.Fatalf("seeding garbage counter: %v", err)
-	}
+	// A count without its newline is a torn write, such as "1" left of "10\n".
+	for _, raw := range []string{"banana\n", "1"} {
+		t.Run(raw, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			logger, buf := captureLogger()
+			if err := os.WriteFile(filepath.Join(dir, ExclusiveQueueName), []byte(raw), 0o644); err != nil {
+				t.Fatalf("seeding garbage counter: %v", err)
+			}
 
-	e := NewExclusive(dir, WithLogger(logger))
-	runs := 0
-	out, err := e.Run(func() error { runs++; return nil })
-	if err != nil || out != OutcomeRan || runs != 1 {
-		t.Errorf("Run over garbage counter = (%s, %v) with %d runs, want (ran, nil) with 1", out, err, runs)
+			e := NewExclusive(dir, WithLogger(logger))
+			runs := 0
+			out, err := e.Run(func() error { runs++; return nil })
+			if err != nil || out != OutcomeRan || runs != 1 {
+				t.Errorf("Run over garbage counter = (%s, %v) with %d runs, want (ran, nil) with 1", out, err, runs)
+			}
+			// Garbage parses as zero pending, so no stale-marker warning fires.
+			assertNotLogged(t, buf, "stale queued-run marker cleared at startup")
+		})
 	}
-	// Garbage parses as zero pending, so no stale-marker warning fires.
-	assertNotLogged(t, buf, "stale queued-run marker cleared at startup")
 }
 
 func TestExclusiveJobErrorsJoinedAcrossReruns(t *testing.T) {
@@ -658,15 +678,12 @@ func TestExclusiveInfraError(t *testing.T) {
 }
 
 // TestExclusiveReportsAcquisitionQueueError pins the counter-failure half of
-// Run's error contract at the acquisition step: the lock was won, so the job
-// runs, and the queue infrastructure failure is reported alongside it instead
-// of being swallowed into a clean return.
-//
-// The fixture puts a directory where the counter file belongs, so every
-// counter transaction fails with EISDIR, and the job clears it again. The
-// acquisition step is then the only step that failed, which is what makes the
-// assertion falsifiable: a later failure would keep the error non-nil on its
-// own.
+// Run's error contract at the acquisition step: with the counter unusable the
+// decision rests on the lock alone, so the job runs and the counter failure
+// is reported beside it. A directory sits where the counter file belongs, so
+// every counter transaction fails with EISDIR until the job clears it; the
+// acquisition step is then the only step that failed, which makes the
+// assertion falsifiable.
 func TestExclusiveReportsAcquisitionQueueError(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -695,23 +712,19 @@ func TestExclusiveReportsAcquisitionQueueError(t *testing.T) {
 	}
 }
 
-// TestExclusiveReportsPostRunQueueError pins the same contract for the
-// post-release re-check: a counter failure discovered only after the job
-// finished still reaches the caller. The gate closes during the pass, so the
-// consume loop never touches the counter and the re-check is the only step
-// that reads it after the job blocked the path.
+// TestExclusiveReportsPostRunQueueError pins the same contract for the final
+// check after the job: a counter failure met there still reaches the caller,
+// and the call ends without another run. The job blocks the counter path, so
+// that check is the only step after the job that fails.
 func TestExclusiveReportsPostRunQueueError(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	counter := filepath.Join(dir, ExclusiveQueueName)
-	var gateOpen atomic.Bool
-	gateOpen.Store(true)
-	e := NewExclusive(dir, WithLogger(silentLogger()), WithGate(gateOpen.Load))
+	e := NewExclusive(dir, WithLogger(silentLogger()))
 
 	runs := 0
 	out, err := e.Run(func() error {
 		runs++
-		gateOpen.Store(false) // shutdown lands during the pass: no rerun probe
 		if rmErr := os.Remove(counter); rmErr != nil {
 			t.Errorf("removing the counter file: %v", rmErr)
 		}
@@ -721,14 +734,16 @@ func TestExclusiveReportsPostRunQueueError(t *testing.T) {
 		return nil
 	})
 	if err == nil {
-		t.Error("Run err = nil, want the post-release re-check's counter failure reported")
+		t.Error("Run err = nil, want the final check's counter failure reported")
 	}
-	if out != OutcomeRan {
-		t.Errorf("Run outcome = %s, want ran", out)
+	if out != OutcomeRan || runs != 1 {
+		t.Errorf("Run = (%s, %d runs), want (ran, 1 run)", out, runs)
 	}
-	if runs != 1 {
-		t.Errorf("job ran %d times, want 1 (the gate closed before any rerun)", runs)
+	l, ok, lerr := TryLock(filepath.Join(dir, ExclusiveLockName))
+	if lerr != nil || !ok {
+		t.Fatalf("TryLock after the failed check = (ok=%v, err=%v), want the lock released", ok, lerr)
 	}
+	l.Unlock()
 }
 
 // TestExclusiveNilLoggerUsesDefault pins the nil-logger fallback. It swaps
@@ -894,5 +909,239 @@ func TestOutcomeString(t *testing.T) {
 		if got := outcome.String(); got != want {
 			t.Errorf("Outcome(%d).String() = %q, want %q", int(outcome), got, want)
 		}
+	}
+}
+
+// recovered runs f and answers the value it panicked with, nil if none.
+func recovered(f func()) (v any) {
+	defer func() { v = recover() }()
+	f()
+	return nil
+}
+
+// onLog is a log handler that calls f with each record, from inside the
+// logging call.
+type onLog struct {
+	slog.Handler
+	f func(slog.Record)
+}
+
+func (h onLog) Handle(_ context.Context, r slog.Record) error {
+	h.f(r)
+	return nil
+}
+
+// wantFreeWith fails the test unless dir's counter holds pending requests
+// and the cycle lock is free: a fresh runner acquires it and runs once.
+func wantFreeWith(t *testing.T, dir string, pending int) {
+	t.Helper()
+	open := NewExclusive(dir, WithLogger(silentLogger()))
+	if got, err := open.Pending(); err != nil || got != pending {
+		t.Errorf("Pending after the panic = (%d, %v), want (%d, nil)", got, err, pending)
+	}
+	runs := 0
+	if out, err := open.Run(func() error { runs++; return nil }); err != nil || out != OutcomeRan || runs != 1 {
+		t.Errorf("Run after the panic = (%s, %v) with %d runs, want (ran, nil) with 1", out, err, runs)
+	}
+}
+
+func TestExclusivePanicReleasesLock(t *testing.T) {
+	t.Parallel()
+	queueOne := func(t *testing.T, dir string) {
+		t.Helper()
+		requester := NewExclusive(dir, WithLogger(silentLogger()))
+		if out, err := requester.Run(failIfRun(t)); err != nil || out != OutcomeQueued {
+			t.Errorf("mid-run request = (%s, %v), want (queued, nil)", out, err)
+		}
+	}
+	t.Run("job", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		e := NewExclusive(dir, WithLogger(silentLogger()))
+		v := recovered(func() {
+			_, _ = e.Run(func() error { queueOne(t, dir); panic("job") })
+		})
+		if v != "job" {
+			t.Errorf("recovered %v, want the job's panic", v)
+		}
+		wantFreeWith(t, dir, 1)
+	})
+	t.Run("job with nothing queued", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		e := NewExclusive(dir, WithLogger(silentLogger()))
+		if v := recovered(func() { _, _ = e.Run(func() error { panic("job") }) }); v != "job" {
+			t.Errorf("recovered %v, want the job's panic", v)
+		}
+		wantFreeWith(t, dir, 0)
+	})
+	t.Run("nil job", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, ExclusiveQueueName), []byte("2\n"), 0o600); err != nil {
+			t.Fatalf("seeding the counter: %v", err)
+		}
+		e := NewExclusive(dir, WithLogger(silentLogger()))
+		if v, _ := recovered(func() { _, _ = e.Run(nil) }).(string); !strings.Contains(v, "nil job") {
+			t.Errorf("recovered %q, want the nil-job panic", v)
+		}
+		wantFreeWith(t, dir, 2)
+	})
+	t.Run("log handler at the stale clear", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, ExclusiveQueueName), []byte("2\n"), 0o600); err != nil {
+			t.Fatalf("seeding the counter: %v", err)
+		}
+		panicOnWarn := onLog{silentLogger().Handler(), func(r slog.Record) {
+			if r.Level >= slog.LevelWarn {
+				panic("log")
+			}
+		}}
+		e := NewExclusive(dir, WithLogger(slog.New(panicOnWarn)))
+		if v := recovered(func() { _, _ = e.Run(failIfRun(t)) }); v != "log" {
+			t.Errorf("recovered %v, want the handler's panic", v)
+		}
+		wantFreeWith(t, dir, 1)
+	})
+	t.Run("log handler at the rerun line", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		panicOnRerun := onLog{silentLogger().Handler(), func(r slog.Record) {
+			if r.Message == "running queued cycle request" {
+				panic("log")
+			}
+		}}
+		e := NewExclusive(dir, WithLogger(slog.New(panicOnRerun)))
+		runs := 0
+		v := recovered(func() {
+			_, _ = e.Run(func() error {
+				runs++
+				if runs == 1 {
+					queueOne(t, dir)
+				}
+				return nil
+			})
+		})
+		if v != "log" || runs != 1 {
+			t.Errorf("recovered %v with %d runs, want the handler's panic with 1", v, runs)
+		}
+		wantFreeWith(t, dir, 1)
+	})
+}
+
+// TestExclusiveClosedGateStillQueuesBehindARun pins that the gate decides
+// what starts, not what queues: with the gate closed during a run, the same
+// instance queues a request, discards one past the capacity and skips a
+// tick, and the queued request outlives the holder.
+func TestExclusiveClosedGateStillQueuesBehindARun(t *testing.T) {
+	t.Parallel()
+	gate := make(chan struct{})
+	e := NewExclusive(t.TempDir(), WithLogger(silentLogger()), WithGate(gate))
+	out, err := e.Run(func() error {
+		close(gate)
+		if got, err := e.Run(failIfRun(t)); err != nil || got != OutcomeQueued {
+			t.Errorf("Run with the gate closed = (%s, %v), want (queued, nil)", got, err)
+		}
+		if got, err := e.Run(failIfRun(t)); err != nil || got != OutcomeDiscarded {
+			t.Errorf("Run past the capacity = (%s, %v), want (discarded, nil)", got, err)
+		}
+		if got, err := e.RunOrSkip(failIfRun(t)); err != nil || got != OutcomeSkipped {
+			t.Errorf("RunOrSkip with the gate closed = (%s, %v), want (skipped, nil)", got, err)
+		}
+		return nil
+	})
+	if err != nil || out != OutcomeRan {
+		t.Errorf("Run = (%s, %v), want (ran, nil)", out, err)
+	}
+	if pending, err := e.Pending(); err != nil || pending != 1 {
+		t.Errorf("Pending = (%d, %v), want (1, nil)", pending, err)
+	}
+}
+
+func TestExclusiveCounterFailureBesideSkipAndGate(t *testing.T) {
+	t.Parallel()
+	blocked := func(t *testing.T) string {
+		dir := t.TempDir()
+		if err := os.Mkdir(filepath.Join(dir, ExclusiveQueueName), 0o750); err != nil {
+			t.Fatalf("blocking the counter path: %v", err)
+		}
+		return dir
+	}
+	t.Run("busy skip", func(t *testing.T) {
+		t.Parallel()
+		dir := blocked(t)
+		holder, ok, err := TryLock(filepath.Join(dir, ExclusiveLockName))
+		if err != nil || !ok {
+			t.Fatalf("seed TryLock = (ok=%v, err=%v), want (true, nil)", ok, err)
+		}
+		defer holder.Unlock()
+		e := NewExclusive(dir, WithLogger(silentLogger()))
+		out, err := e.RunOrSkip(failIfRun(t))
+		if err == nil || out != OutcomeSkipped {
+			t.Errorf("RunOrSkip = (%s, %v), want skipped with the counter's error", out, err)
+		}
+		if _, bare := err.(*Error); err != nil && !bare {
+			t.Errorf("RunOrSkip error is a %T, want the counter's *Error itself", err)
+		}
+	})
+	t.Run("closed gate", func(t *testing.T) {
+		t.Parallel()
+		dir := blocked(t)
+		e := NewExclusive(dir, WithLogger(silentLogger()), WithGate(closedGate()))
+		if out, err := e.Run(failIfRun(t)); err == nil || out != OutcomeGated {
+			t.Errorf("Run = (%s, %v), want gated with the counter's error", out, err)
+		}
+		l, ok, err := TryLock(filepath.Join(dir, ExclusiveLockName))
+		if err != nil || !ok {
+			t.Fatalf("TryLock after the gated call = (ok=%v, err=%v), want the lock released", ok, err)
+		}
+		l.Unlock()
+	})
+}
+
+// TestExclusiveReleasesBeforeItsDeferralLine pins the release handshake: a
+// holder that defers queued demand at a closed gate has freed the cycle lock
+// before it logs the deferral, so a request sent from that line takes the
+// lock and runs instead of meeting a lock about to be released.
+func TestExclusiveReleasesBeforeItsDeferralLine(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	requester := NewExclusive(dir, WithLogger(silentLogger()))
+	sent := false
+	logger := slog.New(onLog{silentLogger().Handler(), func(r slog.Record) {
+		if sent || r.Message != "cycle gate closed; deferring queued demand" {
+			return
+		}
+		sent = true
+		type result struct {
+			err error
+			out Outcome
+		}
+		res := make(chan result, 1)
+		go func() {
+			out, err := requester.Run(func() error { return nil })
+			res <- result{err: err, out: out}
+		}()
+		select {
+		case r := <-res:
+			if r.err != nil || r.out != OutcomeRan {
+				t.Errorf("request from the deferral line = (%s, %v), want (ran, nil); the lock was still held", r.out, r.err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("request from the deferral line did not return: the line was logged under the counter lock")
+		}
+	}})
+	gate := make(chan struct{})
+	e := NewExclusive(dir, WithLogger(logger), WithGate(gate))
+	out, err := e.Run(func() error {
+		if qOut, qErr := requester.Run(failIfRun(t)); qErr != nil || qOut != OutcomeQueued {
+			t.Errorf("mid-run request = (%s, %v), want (queued, nil)", qOut, qErr)
+		}
+		close(gate)
+		return nil
+	})
+	if err != nil || out != OutcomeRan || !sent {
+		t.Errorf("Run = (%s, %v), deferral logged %v; want (ran, nil), true", out, err, sent)
 	}
 }

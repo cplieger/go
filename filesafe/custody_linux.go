@@ -1,7 +1,6 @@
 package filesafe
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -25,7 +24,7 @@ func (t Trust) CheckCustody(dir string, leafIsRoot bool) error {
 	if !filepath.IsAbs(dir) {
 		wd, err := os.Getwd()
 		if err != nil {
-			return &CustodyError{Kind: CustodyExamine, ID: -1, subject: subjectWorkdir, cause: errnoOf(err)}
+			return &CustodyError{Kind: CustodyExamine, ID: -1, subject: subjectWorkdir, cause: ReduceOSError(err)}
 		}
 		dir = wd + "/" + dir // not Join: Join cleans ".." lexically
 	}
@@ -65,7 +64,7 @@ func (t Trust) CheckCustodyEntry(path string) error {
 func (t Trust) checkCustodyEntry(path string, euid int) error {
 	fi, err := os.Lstat(path)
 	if err != nil {
-		return &CustodyError{Kind: CustodyExamine, ID: -1, subject: subjectEntry, cause: errnoOf(err)}
+		return &CustodyError{Kind: CustodyExamine, ID: -1, subject: subjectEntry, cause: ReduceOSError(err)}
 	}
 	if fi.Mode()&os.ModeSymlink != 0 {
 		return &CustodyError{Kind: CustodySymlinkEntry, ID: -1, subject: subjectEntry}
@@ -111,7 +110,7 @@ func (w *walk) step(name string) ([]string, error) {
 	next := filepath.Join(w.at, name) // one name, no "..": nothing to clean
 	fi, err := lstatFn(next)
 	if err != nil {
-		return nil, &CustodyError{Kind: CustodyExamine, Depth: depthOf(next), ID: -1, subject: subjectComponent, cause: errnoOf(err)}
+		return nil, &CustodyError{Kind: CustodyExamine, Depth: depthOf(next), ID: -1, subject: subjectComponent, cause: ReduceOSError(err)}
 	}
 	if fi.Mode()&os.ModeSymlink == 0 {
 		if cerr := checkComponent(next, w.euid, false, w.trust); cerr != nil {
@@ -130,7 +129,7 @@ func (w *walk) step(name string) ([]string, error) {
 	}
 	target, err := os.Readlink(next)
 	if err != nil {
-		return nil, &CustodyError{Kind: CustodyExamine, Depth: depthOf(next), ID: -1, subject: subjectLink, cause: errnoOf(err)}
+		return nil, &CustodyError{Kind: CustodyExamine, Depth: depthOf(next), ID: -1, subject: subjectLink, cause: ReduceOSError(err)}
 	}
 	if filepath.IsAbs(target) {
 		w.at = "/"
@@ -157,14 +156,6 @@ func components(path string) []string {
 
 // depthOf is a physical path's CustodyError.Depth.
 func depthOf(path string) int { return len(components(path)) }
-
-// errnoOf reduces err to its errno, whose text names no path, or to nil.
-func errnoOf(err error) error {
-	if errno, ok := errors.AsType[syscall.Errno](err); ok {
-		return errno
-	}
-	return nil
-}
 
 // sharedSticky reports whether the directory at path, a physical path, is
 // sticky and writable by a stranger by mode or list. An answer it cannot
@@ -198,7 +189,7 @@ func checkComponent(path string, euid int, leafIsRoot bool, trust Trust) error {
 	depth := depthOf(path)
 	fi, err := os.Lstat(path)
 	if err != nil {
-		return &CustodyError{Kind: CustodyExamine, Depth: depth, ID: -1, subject: subjectComponent, cause: errnoOf(err)}
+		return &CustodyError{Kind: CustodyExamine, Depth: depth, ID: -1, subject: subjectComponent, cause: ReduceOSError(err)}
 	}
 	stat, ok := fi.Sys().(*syscall.Stat_t)
 	if !ok {

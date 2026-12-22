@@ -50,7 +50,7 @@ A zero numeric field takes its default. Any other value outside its range makes 
 
 | Field | Range | Default | Meaning |
 | --- | --- | --- | --- |
-| `Root` | | required | The cache directory. The cache owns every file in it named by 64 lowercase hex digits. |
+| `Root` | | required | The cache directory, which the process can read, write and search for the cache's lifetime. The cache owns every file in it named by 64 lowercase hex digits. |
 | `Fetch` | | required | The app's upstream call. |
 | `MaxImage` | 64 KiB to 16 MiB | 2 MiB | The largest image kept. |
 | `MaxBytes` | 1 MiB to 4 GiB | 256 MiB | The total size of the cache's files on disk. |
@@ -103,13 +103,13 @@ The message is fixed, `image not found` or `image unavailable`, so no fetch erro
 
 ## Restart
 
-Each file carries its key, type, digest and the time it was fetched, so `New` rebuilds the cache from the directory with no index file. It keeps every file that still passes the checks under the current options. It removes a hex-named file that does not, such as one over a lowered `MaxImage`, and logs one Warn line with the count. A file it cannot read, for an I/O error, is left in place as an orphan with a Warn line naming it. It also removes temp files over a minute old that an interrupted write left. Every other name, directory or symlink is left alone.
+Each file carries its key, type, digest and the time it was fetched, so `New` rebuilds the cache from the directory with no index file. It keeps every file that still passes the checks under the current options. Once the scan ends, it tries to remove, by its name, each hex-named file that does not, such as one over a lowered `MaxImage`, each attempt targeting whatever is at that name when the removal runs, and logs one Warn line with the number of files it tried to remove. A file it cannot read, for an I/O error, is left in place as an orphan with a Warn line naming it. It also removes temp files over a minute old that an interrupted write left. Every other name, directory or symlink is left alone. A cache file is read only as the regular file found at its own name, so a link, a FIFO or a directory put there is not read and cannot stall a request. A request that finds one at a kept image's name fetches the image again and serves it, but keeps nothing until that object is removed, since the write does not replace it.
 
 The fetch time is the one recorded in the file, never its modification time, so a restart changes no image's age: a file older than `Refresh` is served on the first request after the restart and refetched in the background. If `MaxBytes` was lowered, the oldest are evicted until the total fits.
 
 ## Orphans
 
-An orphan is a cache file on disk that the cache does not vouch for: one `New` or `Serve` could not read, or one whose removal failed in eviction, `Forget` or `ForgetSpace`. `Serve` never answers an orphan; its key is a miss, and the fetch's write replaces the file. An orphan does not count toward `MaxBytes`. `Forget` of its key removes it, and so does any `ForgetSpace`, since its space is unknown until it is read; removing it costs one refetch.
+An orphan is a cache file on disk that the cache does not vouch for: one `New` or `Serve` could not read, or one whose removal failed in eviction, `Forget` or `ForgetSpace`. `Serve` never answers an orphan; its key is a miss, and the fetch's write replaces the file when the system lets it, as it does a regular file. A link, a FIFO or a directory at the name stays, as can a file the system refuses to replace, such as a read-only file on Windows, and the fetched image is answered but not kept (see [Restart](#restart)). An orphan does not count toward `MaxBytes`. `Forget` of its key removes it, and so does any `ForgetSpace`, since its space is unknown until it is read; removing it costs one refetch.
 
 The cache keeps no record of a forget across a restart, and `New` reads an orphan again like any other file. So a removal error from `Forget` or `ForgetSpace` means the forgotten image may still be on disk and may be served after a restart: retry the call. The error `ForgetSpace` returns for a space over 128 bytes comes after its removals and does not go away on retry.
 
@@ -129,7 +129,7 @@ A foreground fetch runs under the first request's deadline, or 30 seconds when t
 | --- | --- |
 | Warn | `image dropped`, with the reason, the declared and sniffed types and the size |
 | Warn | `key part over 128 bytes`, `image larger than MaxBytes not kept` |
-| Warn | `write failed`, `remove failed`, `open failed`, `stat failed`, `read failed`, `cache file unreadable`, `cache file not read` |
+| Warn | `write failed`, `remove failed`, `open failed`, `read failed`, `cache file unreadable`, `cache file not read` |
 | Warn | `cache files it cannot keep` and `stale temps not removed`, from `New` |
 | Debug | `fetch failed` and `fetch not started`, because the app's upstream client already logs its failures and a line per request would flood while the upstream is down |
 | Error | `Fetch panicked`, with the stack. The panic is recovered and answered as a failed fetch |

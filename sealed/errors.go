@@ -79,11 +79,11 @@ var ErrKeyFileInUse = errors.New("sealed: key file in use")
 // id that does not match its key, or over 512 bytes.
 var ErrKeyFileFormat = errors.New("sealed: not a key file this release reads")
 
-// ErrUnsafeKeyFile is the refusal of a key file another user could read or
-// replace: a symlink, not a regular file, another user's, a mode with a bit
-// outside 0600, at a key directory path that, once found, names a symlink,
-// a file or a directory that is not private, or beside a lock file that is
-// a symlink, not a regular file, another user's or open to group or other.
+// ErrUnsafeKeyFile is the refusal of a key file that is a symlink, not a
+// regular file or another user's, at a key directory path that, once found, names a
+// symlink, a file or another user's directory, or beside a lock file that
+// is a symlink, not a regular file or another user's. Who else can reach a
+// key file or directory is never refused: it is logged (WithLogger).
 // It wraps filesafe's error where filesafe checked, a refused open or lookup
 // it explains, and filesafe.ErrModeUnsupported on Windows, AIX and Solaris.
 // At OpenKeyFile's first look, a file on the way matches syscall.ENOTDIR.
@@ -268,7 +268,7 @@ var kept = []error{
 	filesafe.ErrEmptyPath, filesafe.ErrUnsafePath,
 	filesafe.ErrInvalidArgument, filesafe.ErrFileTooLarge, filesafe.ErrSymlinkTarget,
 	filesafe.ErrRaced, filesafe.ErrNotRegular, filesafe.ErrNotDirectory,
-	filesafe.ErrNotOwned, filesafe.ErrModeTooOpen, filesafe.ErrLeaseHeld,
+	filesafe.ErrNotOwned, filesafe.ErrLeaseHeld,
 	filesafe.ErrModeNotStored, filesafe.ErrParentNotSynced, filesafe.ErrAborted,
 	filesafe.ErrFileBusy, filesafe.ErrModeUnsupported,
 	fs.ErrNotExist, fs.ErrPermission, fs.ErrExist, fs.ErrClosed,
@@ -381,7 +381,6 @@ var reasons = []struct {
 	{filesafe.ErrNotRegular, "not a regular file"},
 	{filesafe.ErrNotDirectory, "not a directory"},
 	{filesafe.ErrNotOwned, "not owned by the effective uid"},
-	{filesafe.ErrModeTooOpen, "mode grants group or other access"},
 	{filesafe.ErrModeNotStored, "the filesystem did not store the mode"},
 	{filesafe.ErrModeUnsupported, "file modes are not supported on this platform"},
 	{filesafe.ErrLeaseHeld, "lease held by another holder"},

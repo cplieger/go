@@ -23,6 +23,10 @@ func openDirInRoot(root *os.Root, dir string) (*os.File, error) {
 	return f, nil
 }
 
+// rootOpenErr is err: a failed open of a directory as a root already says
+// ENOTDIR for a non-directory here.
+func rootOpenErr(err error, _ func() (os.FileInfo, error)) error { return err }
+
 // notDirectoryErr returns the error of a failed O_DIRECTORY open, with
 // EOPNOTSUPP reported as ENOTDIR. OpenBSD, NetBSD and DragonFly test for a
 // socket before O_DIRECTORY and answer EOPNOTSUPP (vn_open in vfs_vnops.c).

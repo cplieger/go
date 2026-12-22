@@ -2,6 +2,8 @@ package httpwire
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"errors"
 	"maps"
 	"strconv"
 	"strings"
@@ -15,7 +17,7 @@ import (
 // can refuse them.
 func TestOpenRefusesAPayloadOffTheLayout(t *testing.T) {
 	s := sealed.New([32]byte{7})
-	p := cursorPurpose("items.list", "hash", "", "u:acct1", nil)
+	p := (&cursorBindings{row: "items.list", route: "GET /api/items", query: "hash", owner: "u:acct1"}).purpose(nil)
 	for name, tc := range map[string]struct {
 		payload []byte
 		dir     direction
@@ -47,38 +49,58 @@ func TestOpenRefusesAPayloadOffTheLayout(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := openCursor(s, cursorPurpose("items.list", "hash", "", "u:acct2", nil), v); err == nil {
+		if _, _, err := openCursor(s, (&cursorBindings{row: "items.list", route: "GET /api/items", query: "hash", owner: "u:acct2"}).purpose(nil), v); err == nil {
 			t.Error("a cursor opened for another owner")
 		}
 	})
 }
 
 // TestCursorPurposesNeverCollide holds field lists whose plain joins are
-// equal, so only the length before each field keeps them apart.
+// equal, so only the length before each field keeps them apart, and binds
+// that differ.
 func TestCursorPurposesNeverCollide(t *testing.T) {
 	type parts struct {
-		row, hash, headers, owner string
-		path                      []string
+		at   *cursorBindings
+		bind string
+	}
+	b := func(row, route, query, headers, owner string, path ...string) *cursorBindings {
+		return &cursorBindings{row: row, route: route, query: query, headers: headers, owner: owner, path: path}
 	}
 	for name, pair := range map[string][2]parts{
-		"a colon moved across the row":     {{"a:b", "c", "", "d", nil}, {"a", "b:c", "", "d", nil}},
-		"a colon moved across the owner":   {{"a", "b", "", "c:d", nil}, {"a", "b:c", "", "d", nil}},
-		"a field moved into the row":       {{"ab", "", "", "", nil}, {"a", "b", "", "", nil}},
-		"a field moved into the owner":     {{"", "", "", "ab", nil}, {"", "a", "", "b", nil}},
-		"the query moved into the headers": {{"r", "", "h", "o", nil}, {"r", "h", "", "o", nil}},
-		"the headers moved into the owner": {{"r", "q", "h", "o", nil}, {"r", "q", "", "ho", nil}},
-		"two path values joined":           {{"r", "h", "", "o", []string{"a", "b"}}, {"r", "h", "", "o", []string{"ab"}}},
-		"an empty path value":              {{"r", "h", "", "o", []string{""}}, {"r", "h", "", "o", nil}},
-		"the owner moved into the path":    {{"r", "h", "", "ox", nil}, {"r", "h", "", "o", []string{"x"}}},
-		"a path value moved across a cut":  {{"r", "h", "", "o", []string{"a/", "b"}}, {"r", "h", "", "o", []string{"a", "/b"}}},
+		"another name, one route":          {{at: b("a", "GET /x", "", "", "")}, {at: b("b", "GET /x", "", "", "")}},
+		"a colon moved across the row":     {{at: b("a:b", "", "c", "", "d")}, {at: b("a", "", "b:c", "", "d")}},
+		"the row moved into the route":     {{at: b("ab", "", "", "", "")}, {at: b("a", "b", "", "", "")}},
+		"the route moved into the query":   {{at: b("r", "GET /x", "", "", "")}, {at: b("r", "GET /", "x", "", "")}},
+		"a colon moved across the owner":   {{at: b("a", "", "b", "", "c:d")}, {at: b("a", "", "b:c", "", "d")}},
+		"a field moved into the owner":     {{at: b("", "", "", "", "ab")}, {at: b("", "", "a", "", "b")}},
+		"the query moved into the headers": {{at: b("r", "", "", "h", "o")}, {at: b("r", "", "h", "", "o")}},
+		"the headers moved into the owner": {{at: b("r", "", "q", "h", "o")}, {at: b("r", "", "q", "", "ho")}},
+		"two path values joined":           {{at: b("r", "", "h", "", "o", "a", "b")}, {at: b("r", "", "h", "", "o", "ab")}},
+		"an empty path value":              {{at: b("r", "", "h", "", "o", "")}, {at: b("r", "", "h", "", "o")}},
+		"the owner moved into the path":    {{at: b("r", "", "h", "", "ox")}, {at: b("r", "", "h", "", "o", "x")}},
+		"a path value moved across a cut":  {{at: b("r", "", "h", "", "o", "a/", "b")}, {at: b("r", "", "h", "", "o", "a", "/b")}},
+		"another bind":                     {{at: b("r", "", "h", "", "o"), bind: "g1"}, {at: b("r", "", "h", "", "o"), bind: "g2"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			x, y := pair[0], pair[1]
-			if cursorPurpose(x.row, x.hash, x.headers, x.owner, x.path) == cursorPurpose(y.row, y.hash, y.headers, y.owner, y.path) {
-				t.Errorf("%q and %q give one purpose", x, y)
+			if x.at.purpose([]byte(x.bind)) == y.at.purpose([]byte(y.bind)) {
+				t.Errorf("%+v and %+v give one purpose", x, y)
 			}
 		})
 	}
+	t.Run("the layout", func(t *testing.T) {
+		digest := sha256.Sum256(nil)
+		want := "httpwire/bound-cursor:\x01r\x06GET /r\x01q\x01h\x01o\x20" + string(digest[:]) + "\x01p"
+		if got := b("r", "GET /r", "q", "h", "o", "p").purpose(nil); string(got) != want {
+			t.Errorf("purpose = %q, want %q", got, want)
+		}
+	})
+	t.Run("nil and empty are one bind", func(t *testing.T) {
+		at := b("r", "GET /r", "h", "", "o")
+		if at.purpose(nil) != at.purpose([]byte{}) {
+			t.Error("a nil and an empty bind give two purposes")
+		}
+	})
 }
 
 // TestFormsNeverCollide holds form to one string per map: a value moved
@@ -115,15 +137,15 @@ func TestFormsNeverCollide(t *testing.T) {
 	})
 }
 
-// TestOpenRefusesAValuePastTheBoundUnread measures allocations because a
-// longer value fails to open either way: refused unread, it costs no
-// decode buffer.
-func TestOpenRefusesAValuePastTheBoundUnread(t *testing.T) {
+// TestTheLongestCursorOpens holds maxSealed to the length of a sealed
+// longest position, the bound the binder checks a cursor against before the
+// handler.
+func TestTheLongestCursorOpens(t *testing.T) {
 	if want := sealed.ExpiringLen(1 + maxPosition); maxSealed != want || maxSealed != 1416 {
 		t.Fatalf("maxSealed = %d, want sealed.ExpiringLen(1 + %d) = %d, which the URI-length sentence of docs/wire.md reads as 1,416", maxSealed, maxPosition, want)
 	}
 	s := sealed.New([32]byte{7})
-	p := cursorPurpose("items.list", "", "", "", nil)
+	p := (&cursorBindings{row: "items.list"}).purpose(nil)
 	longest, err := s.Seal(p, append([]byte{0}, make([]byte, maxPosition)...), cursorAge)
 	if err != nil {
 		t.Fatal(err)
@@ -134,12 +156,50 @@ func TestOpenRefusesAValuePastTheBoundUnread(t *testing.T) {
 	if _, _, err := openCursor(s, p, longest); err != nil {
 		t.Error("the longest sealed value does not open")
 	}
-	over := longest + "A"
-	if _, _, err := openCursor(s, p, over); err == nil {
-		t.Error("a value a byte past the bound opens")
+}
+
+// TestAnEarlierTagsCursorDoesNotOpen seals a cursor under the purpose
+// httpwire v1.0.0-dev.78 sealed list cursors under, with the same key and
+// bindings: it answers cursor_invalid, so such a cursor fails once.
+func TestAnEarlierTagsCursorDoesNotOpen(t *testing.T) {
+	s := sealed.New([32]byte{7})
+	at := cursorBindings{row: "items.list", route: "GET /api/items", query: "q", headers: "h", owner: "u:acct1"}
+	earlier := sealed.Purpose("httpwire/cursor:" + lengthPrefixed(at.row, at.query, at.headers, at.owner))
+	v, err := s.Seal(earlier, []byte{0, 'p'}, cursorAge)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if n := testing.AllocsPerRun(10, func() { openCursor(s, p, over) }); n != 0 {
-		t.Errorf("opening a value a byte past the bound allocated %v times, want 0", n)
+	l := &listCursor{sealer: s, at: at, sent: v}
+	_, _, err = l.open(nil)
+	if e, ok := errors.AsType[*Error](err); !ok || e.Code != CodeCursorInvalid {
+		t.Errorf("an earlier tag's cursor answered %v, want cursor_invalid", err)
+	}
+}
+
+func TestAnOpenRunningAtReturnCountsAsNone(t *testing.T) {
+	for name, refusal := range map[string]*Error{"an open that succeeds": nil, "a refusal": {Code: CodeCursorInvalid}} {
+		t.Run(name, func(t *testing.T) {
+			m := &handlerMark{}
+			l := &listCursor{sealer: sealed.New([32]byte{7}), mark: m, at: cursorBindings{row: "items.list"}}
+			if err := l.claim(); err != nil {
+				t.Fatal(err)
+			}
+			if l.close() {
+				t.Error("close answered an open")
+			}
+			if _, _, err := l.settle(l.at.purpose(nil), []byte("p"), false, refusal); !errors.Is(err, errOpenReturned) {
+				t.Errorf("the settled open answered %v, want errOpenReturned", err)
+			}
+			if _, issued, _ := m.resolve(refusal); refusal != nil && issued {
+				t.Error("a refusal settled after the return was issued")
+			}
+			if _, err := l.seal(forward, []byte("p")); !errors.Is(err, errSealUnopened) {
+				t.Errorf("SealNext after it answered %v, want errSealUnopened", err)
+			}
+			if _, err := l.seal(backward, []byte("p")); !errors.Is(err, errSealUnopened) {
+				t.Errorf("SealPrev after it answered %v, want errSealUnopened", err)
+			}
+		})
 	}
 }
 
@@ -148,7 +208,7 @@ func TestOpenRefusesAValuePastTheBoundUnread(t *testing.T) {
 // shared Sealer named under its own module never equals one.
 func TestPurposesAreHttpwiresOwn(t *testing.T) {
 	for name, p := range map[string]sealed.Purpose{
-		"a cursor": cursorPurpose("items.list", "hash", "", "u:acct1", nil),
+		"a cursor": (&cursorBindings{row: "items.list", query: "hash", owner: "u:acct1"}).purpose(nil),
 		"a handle": handlePurpose("state", "s:a"),
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -157,7 +217,7 @@ func TestPurposesAreHttpwiresOwn(t *testing.T) {
 			}
 		})
 	}
-	if c, h := cursorPurpose("", "", "", "", nil), handlePurpose("", ""); strings.HasPrefix(string(h), string(c)) || strings.HasPrefix(string(c), string(h)) {
+	if c, h := (&cursorBindings{}).purpose(nil), handlePurpose("", ""); strings.HasPrefix(string(h), string(c)) || strings.HasPrefix(string(c), string(h)) {
 		t.Errorf("cursor purpose %q and handle purpose %q share a prefix", c, h)
 	}
 }

@@ -11,13 +11,15 @@ It replaces the unix-socket listener, stale-socket cleanup and permission checks
 ownersock is built for Go servers that take admin commands from a command-line tool on the same host or in the same container.
 
 - Every accepted connection's peer uid, read with `SO_PEERCRED`, must equal the server's effective uid. A connection from another user is closed inside `Accept` before any byte is read or written, so no request from it reaches your HTTP handlers.
-- A second start beside a live server at the same path is refused, and a socket left behind by a crashed process is replaced. A file at the path that is not a socket is refused and left alone. Starts racing on one path take turns through a lease on the lock file `<socket path>.lock`, so one of them wins. `Listen` creates that file at mode 0600 beside the socket and never removes it.
-- The socket's directory must be private. `Listen` creates a missing one at mode 0700. It refuses an existing one that grants group or other access, is owned by another user or is a symlink, and never changes its mode. The socket is bound at mode 0600.
+- A second start beside a live server at the same path is refused, and a socket left behind by a crashed process is replaced. A file at the path that is not a socket is refused and left alone. Starts racing on one path take turns through a lease on the lock file `<socket path>.lock`, so one of them wins; a start that waits 10 seconds for it fails with `filesafe.ErrLeaseHeld`. `Listen` creates that file at mode 0600 beside the socket and never removes it.
+- `Client` checks the server on every connection before it writes a byte: the uid that `SO_PEERCRED` recorded when the server called `listen` must equal the caller's effective uid. A socket another user bound at the path, in a directory that user can write, gets no request, and the call fails with `admin_peer_refused`.
+- Both sides refuse a peer whose uid reads as the kernel's overflow uid (65534 by default), which also stands for every uid with no mapping in the user namespace. So the app must not run as that uid.
+- `Listen` checks the socket's directory with `filesafe.EnsurePrivateDir` and `filesafe.Trust{}.CheckCustody`. It creates a missing one at mode 0700 and never changes an existing one's mode. The directory must be owned by the server's user, and only root and that user may modify it or a directory on the way to it, by mode or access-control list; a sticky ancestor such as `/tmp` may let others create entries when root or that user owns it. Anyone else who could modify the path could unlink the socket and bind their own, so `Listen` refuses it, and checks the path above a missing directory before it creates one. A directory others can only read is served, with one warning on `Config.Logger` that names no path. In such a directory a lock file that grants others access is refused, since any of them could hold its lock so no start succeeds. The socket's mode is set to 0600 right after the bind.
 - Linux's `sun_path` holds a path of at most 107 bytes, since its 108 bytes end in a NUL. A longer path is refused before the directory is touched, instead of failing at bind with a bare `invalid argument`. The error names the path's length and the limit.
 - `Client` reports a refused connection, a missing server, a permission error and any other failed dial as four stable codes. Each comes with a hint your command-line tool can print as it is.
 - `Peer` marks a request that arrived on a peer-checked connection. No header or cookie can set the mark, so a handler can tell a socket request from a TCP one.
 
-Every operating system other than Linux refuses every connection, because the peer check reads Linux's `SO_PEERCRED`. On Windows `Listen` fails, because the private directory check is not available there, and on AIX and Solaris it fails because the lease is not.
+Off Linux, `Listen` fails before it touches the path, with an error that matches `errors.ErrUnsupported`, and `Client` refuses every server: the peer check reads Linux's `SO_PEERCRED`, and filesafe judges a directory's custody on Linux only.
 
 Consider a plain [`net.Listen("unix", path)`](https://pkg.go.dev/net#Listen) in a directory only your user can open if the directory's permissions are the only boundary you need.
 
@@ -48,7 +50,7 @@ Only root can create a directory in `/run`. So a server that runs as any other u
 - It keeps its socket under a directory it owns, such as `/data/admin/admin.sock`.
 - Its image creates the socket's directory at build time, owned by the server's user at mode 0700.
 
-An existing directory that grants group or other access is refused with `filesafe.ErrModeTooOpen` and left unchanged: `Listen` never runs chmod on it.
+`Listen` never runs chmod on an existing directory.
 
 A handler checks the mark before it acts:
 
@@ -70,15 +72,15 @@ if errors.As(err, &oerr) {
 }
 ```
 
-`Client` reports a connection the server closes before any answer as `admin_peer_refused`, so serve handlers that always answer, a panic included.
+`Client` reports a connection the server closes before any answer as `admin_peer_refused`, so serve handlers that always answer, a panic included. It reports a server that runs as another user than the command, or whose user it cannot read, with the same code and a hint that says so.
 
 Closing the listener removes the socket file and leaves the lock file in place.
 
 ## API
 
-- `Listen` binds the socket described by a `Config`: the socket path and the `*slog.Logger` that receives the refusal warnings (`slog.Default()` when nil).
+- `Listen` binds the socket described by a `Config`: the socket path and the `*slog.Logger` that receives the refusal warnings and the directory's reach warning (`slog.Default()` when nil).
 - `ConnContext` is the `http.Server.ConnContext` that marks a peer-checked connection, and `Peer` reads the mark and the peer's uid.
-- `Client` returns an `*http.Client` that dials the socket. Its errors match `*Error`, whose `Code` is `CodePeerRefused` (`admin_peer_refused`), `CodeUnavailable` (`admin_unavailable`), `CodeDenied` (`admin_denied`) or `CodeDialFailed` (`admin_dial_failed`), and whose `Hint` says what to do. The four codes are stable strings, so a command-line tool may map them to its own sentences instead of printing the hint.
+- `Client` returns an `*http.Client` that dials the socket. Its errors match `*Error`, whose `Code` is `CodePeerRefused` (`admin_peer_refused`: the caller's uid is not the server's, whichever side found it), `CodeUnavailable` (`admin_unavailable`), `CodeDenied` (`admin_denied`) or `CodeDialFailed` (`admin_dial_failed`), and whose `Hint` says what to do. The four codes are stable strings, so a command-line tool may map them to its own sentences instead of printing the hint.
 - No error message or hint names the socket path, and `Error` holds no exported path or cause: the caller passed the path to `Client` or `Config.Path`.
 - A `*net.OpError` from the listener or a connection keeps its type, `Op` and cause for `net/http`, and drops every address. So does the dial's below an `Error`.
 

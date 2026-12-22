@@ -5,7 +5,6 @@ package filesafe
 import (
 	"errors"
 	"io/fs"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
@@ -143,9 +142,7 @@ func TestPathFree_LeaseLaterOperations(t *testing.T) {
 		}
 		err := l.Close()
 		assertNamedCause(t, "Lease.Close twice", err, path, fs.ErrClosed)
-		if _, ok := errors.AsType[*fs.PathError](err); !ok {
-			t.Errorf("Lease.Close twice = %v, want the *fs.PathError in the chain", err)
-		}
+		assertNoPathCause(t, "Lease.Close twice", err)
 	})
 	t.Run("Covers_after_Close", func(t *testing.T) {
 		t.Parallel()
@@ -257,7 +254,8 @@ func TestPathFree_PendingFileCleanupRefused(t *testing.T) {
 }
 
 // A walk that cannot open a directory hands the callback a named error, so
-// a callback returning it unchanged carries no path out of WalkDirInRoot.
+// a callback returning it unchanged carries no path out of WalkDirInRoot,
+// neither in its text nor through errors.As.
 func TestPathFree_WalkDirInRootUnopenableChild(t *testing.T) {
 	t.Parallel()
 	skipIfRoot(t)
@@ -284,9 +282,8 @@ func TestPathFree_WalkDirInRootUnopenableChild(t *testing.T) {
 	})
 	assertNamedCause(t, "the walk callback's error", seen, "tok3n-abc123", fs.ErrPermission)
 	assertNamedCause(t, "WalkDirInRoot", err, "tok3n-abc123", fs.ErrPermission)
-	if _, ok := errors.AsType[*fs.PathError](err); !ok {
-		t.Errorf("WalkDirInRoot = %v, want the *fs.PathError in the chain", err)
-	}
+	// The child is a name the walk found, so its cause is reduced.
+	assertNoPathCause(t, "WalkDirInRoot", err)
 }
 
 // A sweep whose own directory cannot be read returns a named error from both
@@ -336,14 +333,13 @@ func TestPathFree_CleanupUnreadableRoot(t *testing.T) {
 	}
 }
 
-// The sweeps' late exits, a failure after the directory opened, give the
-// *fs.PathError the caller's own directory rather than the walker's "." or
-// the open's appended separator. A closed handle is the failure here, since
-// a mode refusal stops the open before either exit runs.
-func TestPathFree_CleanupLateExitsNameTheCallersDirectory(t *testing.T) {
+// CleanupStaleTemps' late exit, a failure of the directory after it opened,
+// names the caller's own directory rather than the rooted sweep's ".", and
+// holds no path. A closed root is the failure here, since a mode refusal
+// stops the open before the sweep runs.
+func TestPathFree_CleanupLateExitNamesTheCallersDirectory(t *testing.T) {
 	t.Parallel()
-	t.Run("recursive", func(t *testing.T) {
-		t.Parallel()
+	for _, recursive := range []bool{false, true} {
 		dir := filepath.Join(t.TempDir(), "tok3n-abc123")
 		if err := os.Mkdir(dir, 0o700); err != nil {
 			t.Fatal(err)
@@ -353,33 +349,37 @@ func TestPathFree_CleanupLateExitsNameTheCallersDirectory(t *testing.T) {
 			t.Fatal(err)
 		}
 		_ = root.Close()
-		s := &ambientSweep{ctx: t.Context(), cutoff: time.Now(), logger: slog.New(slog.DiscardHandler)}
-		err = s.reapTree(root, dir)
-		if pe, ok := errors.AsType[*fs.PathError](err); !ok || pe.Path != dir {
-			t.Errorf("reapTree over a closed root = %v, want a *fs.PathError naming %s first", err, dir)
+		_, err = CleanupStaleTempsInRoot(t.Context(), root, time.Hour, WithRecursive(recursive))
+		err = sweepDirErr(dir, err)
+		if name, ok := FailedName(err); !ok || name != dir {
+			t.Errorf("recursive %t: FailedName = (%q, %v), want (%q, true)", recursive, name, ok, dir)
 		}
-		assertNamedCause(t, "the recursive sweep's late exit", nameOSErr(dir, sweepDetail, err), dir, fs.ErrClosed)
-	})
-	t.Run("flat", func(t *testing.T) {
-		t.Parallel()
+		assertNoPathCause(t, "the sweep's late exit", err)
+		assertNamedCause(t, "the sweep's late exit", err, dir, fs.ErrClosed)
+	}
+}
+
+// The same late exit through CleanupStaleTemps itself: the directory loses
+// its modes after the sweep opened it, so the walk's first look at "." is
+// refused, and the error names the caller's directory, not ".", with no path.
+func TestPathFree_CleanupStaleTempsLateExitNamesTheCallersDirectory(t *testing.T) {
+	t.Parallel()
+	skipIfRoot(t)
+	for _, recursive := range []bool{false, true} {
 		dir := filepath.Join(t.TempDir(), "tok3n-abc123")
 		if err := os.Mkdir(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		d, err := os.Open(dirOpenName(dir))
-		if err != nil {
-			t.Fatal(err)
-		}
-		_ = d.Close()
-		s := &ambientSweep{ctx: t.Context(), cutoff: time.Now(), logger: slog.New(slog.DiscardHandler)}
-		err = s.reapDir(d, dir)
-		if pe, ok := errors.AsType[*fs.PathError](err); !ok || pe.Path != dir {
-			t.Errorf("reapDir over a closed handle = %v, want a *fs.PathError naming %s first", err, dir)
-		}
-		// ReadDir's closed-handle cause is the poller's own error, not
-		// fs.ErrClosed, so the chain is checked for the error itself.
-		assertNamedCause(t, "the flat sweep's late exit", nameOSErr(dir, sweepDetail, err), dir, err)
-	})
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+		ctx := &redirectCtx{Context: t.Context(), act: func() {
+			if err := os.Chmod(dir, 0); err != nil {
+				t.Error(err)
+			}
+		}}
+		_, err := CleanupStaleTemps(ctx, dir, time.Hour, WithRecursive(recursive))
+		assertNamedCause(t, "CleanupStaleTemps' late exit", err, dir, fs.ErrPermission)
+		assertNoPathCause(t, "CleanupStaleTemps' late exit", err)
+	}
 }
 
 // A descriptor that is already closed reaches fs.ErrClosed here, because the

@@ -31,7 +31,7 @@ func TestTwoContentTypesAreRefused(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := newDecodeAPI(t, decodeDoc(t))
-			r := request(http.MethodPost, "/api/items", validItem, hNoExp, "1", "Content-Type", order[0])
+			r := request(http.MethodPost, "/api/items/put", validItem, hNoExp, "1", "Content-Type", order[0])
 			r.Header.Add("Content-Type", order[1])
 			rec := answer(d.api, r)
 			if rec.Code != http.StatusUnsupportedMediaType || d.body != nil {
@@ -41,7 +41,7 @@ func TestTwoContentTypesAreRefused(t *testing.T) {
 	}
 	t.Run("an upload", func(t *testing.T) {
 		f := newRequestKinds(t)
-		r := request(http.MethodPost, "/api/snapshot", "data", "Content-Type", "application/octet-stream", "Content-Type", "text/plain")
+		r := request(http.MethodPost, "/api/snapshot/import", "data", "Content-Type", "application/octet-stream", "Content-Type", "text/plain")
 		rec := answer(f.api, r)
 		if rec.Code != http.StatusUnsupportedMediaType || f.runs() != 0 {
 			t.Errorf("answered %d %s after %d runs, want 415 and no run", rec.Code, rec.Body, f.runs())

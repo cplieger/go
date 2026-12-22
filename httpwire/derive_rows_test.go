@@ -10,14 +10,21 @@ import (
 )
 
 // Derive refuses two rows of one method whose patterns can match one
-// request, in either order, since a call built for one
-// would reach the other's handler; rows of two methods pass.
+// request, in either order, since a call built for one would reach the
+// other's handler, and two patterns ServeMux refuses together, since
+// neither is more specific; rows of two methods pass. The error names both
+// rows, never a path.
 func TestDeriveRefusesOverlappingRoutes(t *testing.T) {
-	byID := httpwire.Endpoint{Name: "jobs.stop", Method: http.MethodPost, Path: "/jobs/{id}", Params: reflect.TypeFor[jobParams]()}
+	jobs := reflect.TypeFor[jobParams]()
+	byID := httpwire.Endpoint{Name: "jobs.cancel", Method: http.MethodPost, Path: "/jobs/{id}", Params: jobs}
 	current := httpwire.Endpoint{Name: "jobs.current", Method: http.MethodPost, Path: "/jobs/current"}
 	for name, rows := range map[string][]httpwire.Endpoint{
 		"a wildcard then a literal": {byID, current},
 		"a literal then a wildcard": {current, byID},
+		"neither more specific": {
+			{Name: "jobs.cancel", Method: http.MethodPost, Path: "/jobs/{id}/zq9canary", Params: jobs},
+			{Name: "job.cancel", Method: http.MethodPost, Path: "/jobs/zq9canary/{id}", Params: jobs},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tb := fixtureTable(t)
@@ -25,8 +32,11 @@ func TestDeriveRefusesOverlappingRoutes(t *testing.T) {
 				addRow(ep)(tb)
 			}
 			_, err := httpwire.Derive(described(tb), guardCodes)
-			if err == nil || !strings.Contains(err.Error(), `"jobs.stop"`) || !strings.Contains(err.Error(), `"jobs.current"`) || !strings.Contains(err.Error(), "overlap") {
+			if err == nil || !strings.Contains(err.Error(), `"`+rows[0].Name+`"`) || !strings.Contains(err.Error(), `"`+rows[1].Name+`"`) || !strings.Contains(err.Error(), "overlap") {
 				t.Errorf("Derive = %v, want the two rows refused as overlapping", err)
+			}
+			if err != nil && (strings.Contains(err.Error(), "zq9canary") || strings.Contains(err.Error(), "/jobs")) {
+				t.Errorf("error %q quotes a path", err)
 			}
 		})
 	}
@@ -56,33 +66,13 @@ func TestDeriveRefusesAPointerAnswer(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			tb := fixtureTable(t)
 			if typ != nil {
-				row(tb, "jobs.get").Response = typ
+				row(tb, "job.get").Response = typ
 			} else {
-				row(tb, "jobs.get").Response = reflect.TypeFor[*job]()
+				row(tb, "job.get").Response = reflect.TypeFor[*job]()
 			}
 			_, err := httpwire.Derive(described(tb), guardCodes)
 			if refused := err != nil && strings.Contains(err.Error(), "pointer"); refused != (typ != nil) {
 				t.Errorf("Derive = %v, want a pointer refusal %v", err, typ != nil)
-			}
-		})
-	}
-}
-
-// A DocumentBinding serves the document at 200 with no-store, so New
-// refuses it on a row declaring another status.
-func TestDocumentBindingRefusesAnotherStatus(t *testing.T) {
-	for name, edit := range map[string]func(*httpwire.Endpoint){
-		"a 201": func(ep *httpwire.Endpoint) { ep.Status = http.StatusCreated },
-	} {
-		t.Run(name, func(t *testing.T) {
-			tb := documentTable("")
-			for i := range tb.Endpoints {
-				if tb.Endpoints[i].Name == "meta.document" {
-					edit(&tb.Endpoints[i])
-				}
-			}
-			if _, err := httpwire.New(described(tb), documentBindings(), httpwire.WithSchema(documentDoc(""))); err == nil || !strings.Contains(err.Error(), "DocumentBinding") {
-				t.Errorf("New = %v, want the DocumentBinding refused", err)
 			}
 		})
 	}
@@ -96,10 +86,9 @@ type tinyHeaders struct {
 	Count tinyCount `header:"X-Count"`
 }
 
-// Derive refuses a Range its Go type cannot hold, which would publish
-// values the binder refuses.
-func TestDeriveRefusesARangePastItsType(t *testing.T) {
-	if err := httpwire.CheckHeaders(reflect.TypeFor[tinyHeaders](), ""); err == nil || !strings.Contains(err.Error(), "Range") {
+// A Range its Go type cannot hold would publish values the binder refuses.
+func TestCheckHeadersRefusesARangePastItsType(t *testing.T) {
+	if err := httpwire.CheckHeaders(reflect.TypeFor[tinyHeaders]()); err == nil || !strings.Contains(err.Error(), "Range") {
 		t.Errorf("CheckHeaders = %v, want the Range past int8 refused", err)
 	}
 }
@@ -111,7 +100,7 @@ func TestDeriveRefusesARangePastItsTypeInAnAnswer(t *testing.T) {
 		Count tinyCount `json:"count"`
 	}
 	tb := fixtureTable(t)
-	row(tb, "jobs.get").Response = reflect.TypeFor[answer]()
+	row(tb, "job.get").Response = reflect.TypeFor[answer]()
 	if _, err := httpwire.Derive(described(tb), guardCodes); err == nil || !strings.Contains(err.Error(), "Range") {
 		t.Errorf("Derive = %v, want the answer's Range past int8 refused", err)
 	}

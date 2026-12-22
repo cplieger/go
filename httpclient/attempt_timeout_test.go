@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -22,13 +23,13 @@ func discardLogger() *slog.Logger {
 }
 
 // blockUntilDone is the callback shape a real request has when its context
-// expires mid-flight: it returns an error WRAPPING the context error, the way
-// net/http wraps one in a *url.Error.
+// expires mid-flight: it returns the context error in the *url.Error net/http
+// wraps it in.
 func blockUntilDone(attempts *int) func(context.Context) (struct{}, error) {
 	return func(ctx context.Context) (struct{}, error) {
 		*attempts++
 		<-ctx.Done()
-		return struct{}{}, fmt.Errorf("upstream stalled: %w", ctx.Err())
+		return struct{}{}, &url.Error{Op: "Get", URL: "http://upstream.example/", Err: ctx.Err()}
 	}
 }
 

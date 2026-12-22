@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -98,41 +99,14 @@ func ExampleEnsurePrivateDir_refusals() {
 	_, err := filesafe.EnsurePrivateDir(link)
 	fmt.Println("symlink:", errors.Is(err, filesafe.ErrSymlinkTarget))
 
-	// A pre-existing directory somebody else could enter is refused, never
-	// repaired: chmod'ing another principal's directory would take over its name.
+	// A pre-existing directory others can enter is the operator's call: it is
+	// reported and warned about, never refused and never changed.
 	shared := filepath.Join(base, "shared")
 	_ = os.Mkdir(shared, 0o755)
 	_ = os.Chmod(shared, 0o755)
-	_, err = filesafe.EnsurePrivateDir(shared)
-	fmt.Println("group/other access:", errors.Is(err, filesafe.ErrModeTooOpen))
+	res, err := filesafe.EnsurePrivateDir(shared, filesafe.WithLogger(slog.New(slog.DiscardHandler)))
+	fmt.Println("group/other access:", err == nil && res.Reach != nil)
 	// Output:
 	// symlink: true
 	// group/other access: true
-}
-
-func ExampleCheckDataDir() {
-	base, _ := os.MkdirTemp("", "example")
-	defer os.RemoveAll(base)
-
-	// Reach on a data directory is a warning for the operator, never a refusal.
-	shared := filepath.Join(base, "media")
-	_ = os.Mkdir(shared, 0o755)
-	_ = os.Chmod(shared, 0o755)
-	reach, err := filesafe.CheckDataDir(shared)
-	if err != nil {
-		fmt.Println("refused:", err)
-		return
-	}
-	if reach != nil {
-		fmt.Println("warning:", reach)
-	}
-
-	// A symlink at the name is still a refusal.
-	link := filepath.Join(base, "link")
-	_ = os.Symlink(shared, link)
-	_, err = filesafe.CheckDataDir(link)
-	fmt.Println("symlink:", errors.Is(err, filesafe.ErrSymlinkTarget))
-	// Output:
-	// warning: directory reachable by mode bits
-	// symlink: true
 }

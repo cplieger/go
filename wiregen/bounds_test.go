@@ -9,8 +9,6 @@ import (
 	"github.com/cplieger/go/wiregen/v3/testdata/openapi"
 )
 
-const openapiPkg = "github.com/cplieger/go/wiregen/v3/testdata/openapi"
-
 // boundsReg registers Create, whose fields carry every bound method.
 func boundsReg() *testRegistry {
 	r := newTestRegistry()
@@ -70,7 +68,7 @@ func TestBoundsByMethod(t *testing.T) {
 		if got, want := prop(t, component(t, doc, "Coded"), "code"), `{"maxLength":8,"type":"string","x-max-bytes":8,"x-min-bytes":2}`; got != want {
 			t.Errorf("code schema = %s, want %s", got, want)
 		}
-		if out, want := mustGen(t, r.arbitrariesFile), `code: fc.string({ minLength: 2, maxLength: 8 }).filter((s) => { const n = new globalThis.TextEncoder().encode(s).length; return n >= 2 && n <= 8; }),`; !strings.Contains(out, want) {
+		if out, want := mustGen(t, r.arbitrariesFile), `code: utf8Text(2, 8),`; !strings.Contains(out, want) {
 			t.Errorf("arbitraries missing %q:\n%s", want, out)
 		}
 		got := decodeVerdicts(t, r, "decodeCoded", []string{`{"code":"a"}`, `{"code":"ab"}`, `{"code":"abcdefghi"}`})
@@ -84,7 +82,7 @@ func TestBoundsByMethod(t *testing.T) {
 		out := mustGen(t, r.arbitrariesFile)
 		for _, want := range []string{
 			`limit: fc.integer({ min: 1, max: 500 }),`,
-			`files: fc.array(fc.string({ maxLength: 510 }).filter((s) => new globalThis.TextEncoder().encode(s).length <= 510), { minLength: 1, maxLength: 2, size: "small", depthIdentifier: "wiregen" }),`,
+			`files: fc.array(utf8Text(0, 510), { minLength: 1, maxLength: 2, size: "small", depthIdentifier: "wiregen" }),`,
 		} {
 			if !strings.Contains(out, want) {
 				t.Errorf("arbitraries missing %q:\n%s", want, out)
@@ -125,7 +123,7 @@ func TestBoundsByMethod(t *testing.T) {
 	})
 }
 
-// A Bytes or Count end past 32 bits and within 2^53 - 1 is stated exactly.
+// A Bytes end past 32 bits and within 2^53 - 1 is stated exactly.
 func TestWideBoundsStatedExactly(t *testing.T) {
 	r := newTestRegistry()
 	r.Types = []wiregen.Type{wiregen.TypeRef[openapi.Wide]()}
@@ -133,32 +131,5 @@ func TestWideBoundsStatedExactly(t *testing.T) {
 	doc := mustGen(t, r.openapiFile)
 	if got := prop(t, component(t, doc, "Wide"), "w"); !strings.Contains(got, `"x-max-bytes":1099511627776`) || !strings.Contains(got, `"x-min-bytes":1`) {
 		t.Errorf("Wide.w = %s, want x-min-bytes 1 and x-max-bytes 2^40", got)
-	}
-}
-
-func TestBoundRefusals(t *testing.T) {
-	r := newTestRegistry()
-	r.Types = []wiregen.Type{wiregen.TypeRef[openapi.Misbound]()}
-	_, err := r.typesFile(t.Context())
-	if err == nil {
-		t.Fatal("Generate accepted unreadable or misplaced bounds")
-	}
-	for _, want := range []string{
-		openapiPkg + ".Misbound.A: " + openapiPkg + ".BadRange declares Range, which bounds an integer type",
-		openapiPkg + ".Misbound.B: " + openapiPkg + ".PtrBound has a pointer-receiver Bytes",
-		openapiPkg + ".Misbound.C: " + openapiPkg + ".Computed Bytes must be one return of constants",
-		openapiPkg + ".Misbound.D: " + openapiPkg + ".EmptyRange Range 5 to 1 is empty",
-		openapiPkg + ".Misbound.E: " + openapiPkg + ".TextRange declares Range, which bounds an integer type",
-		openapiPkg + ".Misbound.E: " + openapiPkg + ".TextRange Range 5 to 1 is empty",
-		openapiPkg + ".Misbound.F: " + openapiPkg + ".CrossedBytes Bytes 5 to 1 is not 0 <= lo <= hi with hi >= 1",
-		openapiPkg + ".Misbound.G: " + openapiPkg + ".HugeBytes Bytes ends at 1152921504606846976, past 2^53 - 1, the largest integer a TypeScript number holds exactly",
-		openapiPkg + ".Misbound.H: " + openapiPkg + ".SetScalar declares Set, which marks a slice type",
-		openapiPkg + ".Misbound.I: " + openapiPkg + ".FalseSet Set answers false; an ordered list declares no Set",
-		openapiPkg + ".Misbound.J: " + openapiPkg + ".LevelSet declares Set over members with no wire text of their own",
-		openapiPkg + ".Misbound.K: " + openapiPkg + ".CodedSet declares Set over members with no wire text of their own",
-	} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error does not contain %q:\n%v", want, err)
-		}
 	}
 }

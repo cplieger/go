@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -14,8 +15,17 @@ import (
 )
 
 // assertReach fails unless got is want, nil standing for the owner alone.
+// Off Linux no list is read, so a proven want stands for ReachUnproven with
+// the same classes; Android builds Linux's files, so it reads lists too.
 func assertReach(t *testing.T, got, want *Reach) {
 	t.Helper()
+	if runtime.GOOS != "linux" && runtime.GOOS != "android" && (want == nil || want.Kind != ReachUnproven) {
+		unproven := Reach{Kind: ReachUnproven}
+		if want != nil {
+			unproven.Principals = want.Principals
+		}
+		want = &unproven
+	}
 	switch {
 	case want == nil && got != nil:
 		t.Errorf("reach = %v, want nil (owner only)", *got)
@@ -33,11 +43,13 @@ func TestCheckDataDir_ReportsReachByModeBits(t *testing.T) {
 		want *Reach
 	}{
 		{"0700", 0o700, nil},
-		{"0750", 0o750, &Reach{Kind: ReachDir, Principals: PrincipalModeBits}},
-		{"0701", 0o701, &Reach{Kind: ReachDir, Principals: PrincipalModeBits}},
+		{"0750", 0o750, &Reach{Kind: ReachDir, Principals: PrincipalGroupBits}},
+		{"0701", 0o701, &Reach{Kind: ReachDir, Principals: PrincipalOtherBits}},
+		{"0755", 0o755, &Reach{Kind: ReachDir, Principals: PrincipalGroupBits | PrincipalOtherBits}},
 		{"setgid 0700", os.ModeSetgid | 0o700, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			withoutLists(t)
 			dir := filepath.Join(t.TempDir(), "data")
 			mkdirExact(t, dir, tc.mode)
 			got, err := CheckDataDir(dir)
@@ -101,7 +113,7 @@ func TestEnsureDataDir_CreatesAt0700AndSyncsTheParent(t *testing.T) {
 	withUmask(t, 0o022)
 	parent := t.TempDir()
 	dir := filepath.Join(parent, "data")
-	synced := recordFsyncDir(t)
+	synced := stubSyncDirFile(t, nil)
 
 	reach, err := EnsureDataDir(dir)
 	if err != nil {
@@ -109,8 +121,8 @@ func TestEnsureDataDir_CreatesAt0700AndSyncsTheParent(t *testing.T) {
 	}
 	assertReach(t, reach, nil)
 	assertDirMode(t, dir, 0o700)
-	if got, want := synced(), []string{parent}; !slices.Equal(got, want) {
-		t.Errorf("synced dirs = %q, want %q", got, want)
+	if !sameDirs(t, synced(), parent) {
+		t.Errorf("synced %d dirs, want %s alone", len(synced()), parent)
 	}
 }
 
@@ -118,16 +130,17 @@ func TestEnsureDataDir_ReportsAFoundDirectoryAsItIs(t *testing.T) {
 	parent := t.TempDir()
 	dir := filepath.Join(parent, "data")
 	mkdirExact(t, dir, 0o755)
-	synced := recordFsyncDir(t)
+	synced := stubSyncDirFile(t, nil)
+	withoutLists(t)
 
 	reach, err := EnsureDataDir(dir)
 	if err != nil {
 		t.Fatalf("EnsureDataDir = %v, want nil", err)
 	}
-	assertReach(t, reach, &Reach{Kind: ReachDir, Principals: PrincipalModeBits})
+	assertReach(t, reach, &Reach{Kind: ReachDir, Principals: PrincipalGroupBits | PrincipalOtherBits})
 	assertDirMode(t, dir, 0o755)
-	if got, want := synced(), []string{parent}; !slices.Equal(got, want) {
-		t.Errorf("synced dirs = %q, want %q", got, want)
+	if !sameDirs(t, synced(), parent) {
+		t.Errorf("synced %d dirs, want %s alone", len(synced()), parent)
 	}
 }
 
@@ -169,7 +182,7 @@ func TestEnsureDataDir_ReturnsAnotherChmodFailure(t *testing.T) {
 }
 
 func TestEnsureDataDir_ParentNotSyncedLeavesTheDirectory(t *testing.T) {
-	stubFsyncDir(t, func(string) error { return errInjectedSync })
+	stubSyncDirFile(t, errInjectedSync)
 	dir := filepath.Join(t.TempDir(), "data")
 
 	reach, err := EnsureDataDir(dir)
@@ -221,10 +234,12 @@ func TestCheckDataFile_ReportsReachByModeBits(t *testing.T) {
 	}{
 		{"0600", 0o600, nil},
 		{"0700", 0o700, nil},
-		{"0644", 0o644, &Reach{Kind: ReachFile, Principals: PrincipalModeBits}},
-		{"0604", 0o604, &Reach{Kind: ReachFile, Principals: PrincipalModeBits}},
+		{"0644", 0o644, &Reach{Kind: ReachFile, Principals: PrincipalGroupBits | PrincipalOtherBits}},
+		{"0640", 0o640, &Reach{Kind: ReachFile, Principals: PrincipalGroupBits}},
+		{"0604", 0o604, &Reach{Kind: ReachFile, Principals: PrincipalOtherBits}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			withoutLists(t)
 			f, _ := openFileAt(t, tc.mode)
 			got, err := CheckDataFile(f)
 			if err != nil {

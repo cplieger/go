@@ -35,8 +35,8 @@ func transportTS(t *testing.T) string {
 
 var clientMain = `import { json, marked, recorded, recordedOpts, respondWith, type StorableSpec } from "./api-client.js";
 import {
-  adminUsers, itemsDelete, ENDPOINTS, eventsStreamEndpoint, getItem, listHolders, listItems, oidcCallbackEndpoint, itemsPoster,
-  startJob, startJobEndpoint, itemsThumbnail, usersRegister, waitEvents,
+  adminUsers, itemsDelete, ENDPOINTS, eventsStreamEndpoint, itemsGet, listHolders, listItems, oidcCallbackEndpoint, itemsPoster,
+  startJob, startJobEndpoint, itemsThumbnail, usersRegister, eventsWait,
 } from "./client.gen.js";
 import type { StartJobError } from "./client.gen.js";
 import { decodeEventFrame } from "./events.gen.js";
@@ -55,16 +55,20 @@ interface GeneratedEndpoint<T> {
 const rows: Readonly<Record<string, GeneratedEndpoint<unknown>>> = ENDPOINTS;
 
 ` + specProjectionTS() + `const log = (label: string, v: unknown): void => console.log(label + " " + JSON.stringify(v));
-const last = () => recorded[recorded.length - 1];
+const last = () => {
+  const spec = recorded.at(-1);
+  if (spec === undefined) throw new Error("no request recorded");
+  return spec;
+};
 
 respondWith((spec) => marked(json(spec.path.startsWith("/api/items/") && spec.method === "GET"
-  ? { status: 200, body: { id: "a/b", name: "n" } }
+  ? { status: 200, body: { id: "a?b", name: "n" } }
   : { status: 200, body: [{ id: "1", name: "x" }] })));
-log("getItem", await getItem({ id: "a/b" }, { timeoutMs: 5000 }));
-log("getItem.spec", owned(last()));
-log("getItem.added", owned({ ...last(), later: 1 }));
-log("getItem.removed", owned({ ...last(), raw: true }));
-log("getItem.opts", recordedOpts[recordedOpts.length - 1]);
+log("itemsGet", await itemsGet({ id: "a?b" }, { timeoutMs: 5000 }));
+log("itemsGet.spec", owned(last()));
+log("itemsGet.added", owned({ ...last(), later: 1 }));
+log("itemsGet.removed", owned({ ...last(), raw: true }));
+log("itemsGet.opts", recordedOpts[recordedOpts.length - 1]);
 log("listItems", await listItems({ kind: "movie", limit: 5 }));
 log("listItems.spec", owned(last()));
 await listItems();
@@ -113,18 +117,18 @@ log("register.200", await usersRegister({ body: { item: "a" } }));
 respondWith(() => marked(json({ status: 202, body: { id: "j1" } })));
 log("register.202", await usersRegister({ body: { item: "a" } }));
 respondWith(() => marked(json({ status: 200, body: { rev: 4 } })));
-log("waitEvents.200", await waitEvents());
+log("eventsWait.200", await eventsWait());
 respondWith(() => marked({ status: 204 }));
-log("waitEvents.204", await waitEvents());
+log("eventsWait.204", await eventsWait());
 respondWith(() => marked(json({ status: 200, body: { rev: "x" } })));
-log("waitEvents.bad", await waitEvents());
+log("eventsWait.bad", await eventsWait());
 respondWith(() => marked({ status: 204 }));
 log("thumbnail.204", await itemsThumbnail({ id: "r1" }));
 respondWith(() => marked({ status: 200, body: "png", headers: [["Content-Type", "image/jpeg"]] }));
 const th = await itemsThumbnail({ id: "r1" });
 log("thumbnail.200", th.ok && th.data instanceof Blob ? await th.data.text() : th);
 respondWith(() => marked(json({ status: 201, body: { id: "1", name: "x" } })));
-log("getItem.201", await getItem({ id: "1" }));
+log("itemsGet.201", await itemsGet({ id: "1" }));
 
 log("events.spec", owned(eventsStreamEndpoint.request()));
 log("oidc.spec", owned(oidcCallbackEndpoint.request()));
@@ -149,22 +153,22 @@ func clientRegistry(t testing.TB) *testRegistry {
 	params := typ[client.ItemParams]()
 	r := newEndpointRegistry(t,
 		httpwire.Endpoint{
-			Name: "get.item", Method: "GET", Path: "/api/items/{id}", Params: params, Response: typ[client.Item](),
+			Name: "items.get", Method: "GET", Path: "/api/items/{id}", Params: params, Response: typ[client.Item](),
 			Codes: []errcode.Code{"item_unknown"},
 		},
 		httpwire.Endpoint{Name: "list.items", Method: "GET", Path: "/api/items", Query: typ[client.ListQuery](), Response: typ[[]client.Item]()},
 		httpwire.Endpoint{
-			Name: "start.job", Method: "POST", Path: "/api/jobs", Request: typ[client.StartRequest](), Status: 202, Response: typ[client.Job](),
+			Name: "start.job", Method: "POST", Path: "/api/start/job", Request: typ[client.StartRequest](), Status: 202, Response: typ[client.Job](),
 			Codes: []errcode.Code{"job_capacity"},
 		},
 		httpwire.Endpoint{Name: "items.delete", Method: "DELETE", Path: "/api/items/{id}", Params: params},
 		httpwire.Endpoint{Name: "admin.users", Method: "GET", Path: "/api/users", Query: typ[client.RequiredQuery](), Response: typ[[]client.Item]()},
 		httpwire.Endpoint{Name: "items.poster", Method: "GET", Path: "/api/items/{id}/poster", Kind: httpwire.Raw, Params: params, ContentTypes: []string{"image/jpeg"}},
 		httpwire.Endpoint{
-			Name: "users.register", Method: "POST", Path: "/api/users", Request: typ[client.StartRequest](), Status: 201, Response: typ[client.Job](),
+			Name: "users.register", Method: "POST", Path: "/api/users/register", Request: typ[client.StartRequest](), Status: 201, Response: typ[client.Job](),
 			Successes: []httpwire.Success{{Status: 200, Response: typ[client.Job]()}},
 		},
-		httpwire.Endpoint{Name: "wait.events", Method: "POST", Path: "/api/events/wait", Response: typ[client.Position](), Successes: []httpwire.Success{{Status: 204}}},
+		httpwire.Endpoint{Name: "events.wait", Method: "POST", Path: "/api/events/wait", Response: typ[client.Position](), Successes: []httpwire.Success{{Status: 204}}},
 		httpwire.Endpoint{
 			Name: "items.thumbnail", Method: "GET", Path: "/api/items/{id}/thumbnail", Kind: httpwire.Raw, Params: params, ContentTypes: []string{"image/jpeg"},
 			Successes: []httpwire.Success{{Status: 204}},
@@ -190,18 +194,18 @@ func TestClientAgainstTransport(t *testing.T) {
 	// the catalog's no_effect and pre_lookup codes in union order.
 	codes, flags := specCodes(t, r.Table)
 	want := strings.Join([]string{
-		`getItem {"ok":true,"status":200,"data":{"id":"a/b","name":"n"},"headers":{}}`,
-		`getItem.spec {"method":"GET","path":"/api/items/a%2Fb","operation":"get.item","route":"GET /api/items/{id}","answers":{"200":{"body":"json"}}` + flags("get.item") + `}`,
-		`getItem.added {"method":"GET","path":"/api/items/a%2Fb","operation":"get.item","route":"GET /api/items/{id}","answers":{"200":{"body":"json"}}` + flags("get.item") + `}`,
-		`getItem.removed {"method":"GET","path":"/api/items/a%2Fb","operation":"get.item","route":"GET /api/items/{id}","answers":{"200":{"body":"json"}}` + flags("get.item") + `,"raw":true}`,
-		`getItem.opts {"timeoutMs":5000}`,
+		`itemsGet {"ok":true,"status":200,"data":{"id":"a?b","name":"n"},"headers":{}}`,
+		`itemsGet.spec {"method":"GET","path":"/api/items/a%3Fb","operation":"items.get","route":"GET /api/items/{id}","answers":{"200":{"body":"json"}}` + flags("items.get") + `}`,
+		`itemsGet.added {"method":"GET","path":"/api/items/a%3Fb","operation":"items.get","route":"GET /api/items/{id}","answers":{"200":{"body":"json"}}` + flags("items.get") + `}`,
+		`itemsGet.removed {"method":"GET","path":"/api/items/a%3Fb","operation":"items.get","route":"GET /api/items/{id}","answers":{"200":{"body":"json"}}` + flags("items.get") + `,"raw":true}`,
+		`itemsGet.opts {"timeoutMs":5000}`,
 		`listItems {"ok":true,"status":200,"data":[{"id":"1","name":"x"}],"headers":{}}`,
 		`listItems.spec {"method":"GET","path":"/api/items?kind=movie&limit=5","operation":"list.items","route":"GET /api/items","answers":{"200":{"body":"json"}}` + flags("list.items") + `}`,
 		`listItems.bare "/api/items"`,
 		`listItems.null {"ok":true,"status":200,"data":[],"headers":{}}`,
 		`listHolders.spec "/api/holders?path=a%2Fb&path=c&kind=movie&kind=series"`,
 		`startJob {"ok":true,"status":202,"data":{"id":"job-1"},"headers":{}}`,
-		`startJob.spec {"method":"POST","path":"/api/jobs","operation":"start.job","route":"POST /api/jobs","body":{"kind":"json","value":{"item":"a"}},"answers":{"202":{"body":"json"}}` + flags("start.job") + `}`,
+		`startJob.spec {"method":"POST","path":"/api/start/job","operation":"start.job","route":"POST /api/start/job","body":{"kind":"json","value":{"item":"a"}},"answers":{"202":{"body":"json"}}` + flags("start.job") + `}`,
 		`startJob.codes ` + codes("start.job"),
 		`startJob.429 {"ok":false,"failure":"http","status":429,"code":"job_capacity","noEffect":true,"preLookup":false,"envelope":{"code":"job_capacity","message":"busy","remediation":"Wait for a job to finish.","request_id":"req-1"},"headers":{}}`,
 		`startJob.429.code "job_capacity"`,
@@ -216,16 +220,16 @@ func TestClientAgainstTransport(t *testing.T) {
 		`register.201 {"ok":true,"status":201,"data":{"id":"j1"},"headers":{}}`,
 		`register.200 {"ok":true,"status":200,"data":{"id":"j1"},"headers":{}}`,
 		`register.202 {"ok":false,"failure":"decode","status":202,"headers":{}}`,
-		`waitEvents.200 {"ok":true,"status":200,"data":{"rev":4},"headers":{}}`,
-		`waitEvents.204 {"ok":true,"status":204,"headers":{}}`,
-		`waitEvents.bad {"ok":false,"failure":"decode","status":200,"headers":{}}`,
+		`eventsWait.200 {"ok":true,"status":200,"data":{"rev":4},"headers":{}}`,
+		`eventsWait.204 {"ok":true,"status":204,"headers":{}}`,
+		`eventsWait.bad {"ok":false,"failure":"decode","status":200,"headers":{}}`,
 		`thumbnail.204 {"ok":true,"status":204,"headers":{}}`,
 		`thumbnail.200 "png"`,
-		`getItem.201 {"ok":false,"failure":"decode","status":201,"headers":{}}`,
+		`itemsGet.201 {"ok":false,"failure":"decode","status":201,"headers":{}}`,
 		`events.spec {"method":"GET","path":"/api/events","operation":"events.stream","route":"GET /api/events","answers":{"200":{"body":"bytes","types":["text/event-stream"]}}` + flags("events.stream") + `}`,
 		`oidc.spec {"method":"GET","path":"/api/oidc/callback","operation":"oidc.callback","route":"GET /api/oidc/callback","answers":{}` + flags("oidc.callback") + `}`,
-		`rows [["admin.users",[200]],["events.stream",[200]],["get.item",[200]],["items.delete",[204]],["items.poster",[200]],["items.thumbnail",[200,204]],` +
-			`["list.holders",[200]],["list.items",[200]],["oidc.callback",[302]],["start.job",[202]],["users.register",[201,200]],["wait.events",[200,204]]]`,
+		`rows [["admin.users",[200]],["events.stream",[200]],["events.wait",[200,204]],["items.delete",[204]],["items.get",[200]],["items.poster",[200]],` +
+			`["items.thumbnail",[200,204]],["list.holders",[200]],["list.items",[200]],["oidc.callback",[302]],["start.job",[202]],["users.register",[201,200]]]`,
 		`frame {"event":"position","data":{"rev":3}}`,
 		`frame.unknown "unknown event \"nope\""`,
 		`frame.bad "$.tick.at: expected number, got string"`,
@@ -267,9 +271,9 @@ func specCodes(t *testing.T, d *httpwire.Table) (codes, flags func(name string) 
 // fixture must fail tsc naming its cause.
 func TestClientRefusedByTypes(t *testing.T) {
 	importing := func(body string) string {
-		return `import { getItem, listItems, startJob } from "./client.gen.js";
+		return `import { itemsGet, listItems, startJob } from "./client.gen.js";
 import type { StartJobError } from "./client.gen.js";
-void getItem; void listItems; void startJob;
+void itemsGet; void listItems; void startJob;
 ` + body
 	}
 	cases := []struct {
@@ -286,7 +290,7 @@ void listHolders({ kind: ["film"] });
 `, `"film"`, nil},
 		{"function for an event stream", `import { eventsStream } from "./client.gen.js"; void eventsStream;`, "eventsStream", nil},
 		{"function for a redirect", `import { oidcCallback } from "./client.gen.js"; void oidcCallback;`, "oidcCallback", nil},
-		{"required param missing", importing(`void getItem({});`), "id", nil},
+		{"required param missing", importing(`void itemsGet({});`), "id", nil},
 		{"transport without codes", importing(""), "codes", func(ts string) string {
 			return strings.Replace(ts, "  readonly codes: readonly string[];\n", "", 1)
 		}},
@@ -312,9 +316,9 @@ if (!r.ok) {
 		{"ENDPOINTS keyed by the TS name", `import { ENDPOINTS } from "./client.gen.js";
 void ENDPOINTS.usersRegister;
 `, "usersRegister", nil},
-		{"bodiless status in the union", `import { waitEvents } from "./client.gen.js";
+		{"bodiless status in the union", `import { eventsWait } from "./client.gen.js";
 import type { Position } from "./types.gen.js";
-const r = await waitEvents();
+const r = await eventsWait();
 if (r.ok) {
   const p: Position = r.data;
   void p;
@@ -333,22 +337,22 @@ if (r.ok) {
 }
 
 const unsafePathMain = `import { recorded } from "./api-client.js";
-import { notesRead } from "./client.gen.js";
+import { notesGet } from "./client.gen.js";
 
 for (const id of ["..", ".", "", "\uD800", "a\uDC00"]) {
   const before = recorded.length;
-  const r = await notesRead({ id });
+  const r = await notesGet({ id });
   console.log(JSON.stringify([id, r, recorded.length - before]));
 }
 for (const id of ["a.b", "...", "%2E", "\uD83D\uDE00"]) {
-  await notesRead({ id });
+  await notesGet({ id });
   console.log(JSON.stringify([id, recorded[recorded.length - 1]?.path]));
 }
 for (const second of ["\uD800", ".."]) {
   let reads = 0;
   const args = { get id() { reads++; return reads === 1 ? "a" : second; } };
   const before = recorded.length;
-  await notesRead(args);
+  await notesGet(args);
   console.log(JSON.stringify(["getter", reads, recorded.length - before, recorded[recorded.length - 1]?.path]));
 }
 `
@@ -383,13 +387,13 @@ func TestUnsafePathArguments(t *testing.T) {
 
 const specShapeMain = `import {
   archiveExportEndpoint, authSsoEndpoint, coversGetEndpoint, eventsStreamEndpoint, filesGetEndpoint, jobsStartEndpoint,
-  keysRotateEndpoint, notesListEndpoint, notesReadEndpoint, notesRecentEndpoint, notesDeleteEndpoint, notesSaveEndpoint,
+  keysRotateEndpoint, notesListEndpoint, notesGetEndpoint, notesRecentEndpoint, notesDeleteEndpoint, notesSaveEndpoint,
   usersRegisterEndpoint,
 } from "./client.gen.js";
 
 console.log(JSON.stringify({
   "notes.list": notesListEndpoint.request({ limit: 2 }),
-  "notes.read": notesReadEndpoint.request({ id: "n/1" }),
+  "notes.get": notesGetEndpoint.request({ id: "n?1" }),
   "notes.save": notesSaveEndpoint.request({ id: "n1", body: { text: "t" }, ifMatch: "0000000000000000.1" }),
   "notes.delete": notesDeleteEndpoint.request({ id: "n1" }),
   "notes.recent": notesRecentEndpoint.request(),
@@ -408,7 +412,7 @@ console.log(JSON.stringify({
 
 // TestEndpointSpecShape holds each fixture row's request() to the transport
 // module's EndpointSpec, member by member: answers per 2xx status (none on
-// a redirect row), route as the row's method and prefixed path pattern,
+// a redirect row), route as the row's method and served path pattern,
 // ifNoneMatch only from the validator argument, noEffect and preLookup as
 // the catalog's flags in union order, replay as a Keyed row's PolicyOf
 // window in milliseconds, and no setsAccount, since no row here is
@@ -428,7 +432,7 @@ func TestEndpointSpecShape(t *testing.T) {
 	replay := map[string]any{}
 	route := map[string]any{}
 	for _, ep := range tableRows(d) {
-		route[ep.Name] = ep.Method + " " + d.Prefix + ep.Path
+		route[ep.Name] = ep.Method + " " + d.Path(&ep)
 		if p, ok := httpwire.PolicyOf(&ep); ok {
 			replay[ep.Name] = map[string]any{"windowMs": float64(p.WindowS * 1000)}
 		}
@@ -447,13 +451,13 @@ func TestEndpointSpecShape(t *testing.T) {
 	bytes200 := func(types string) string { return `{"200": {"body": "bytes", "types": ` + types + `}}` }
 	want := map[string]string{
 		"notes.list":     `{"method": "GET", "path": "/api/notes?limit=2", "answers": ` + json200 + `}`,
-		"notes.read":     `{"method": "GET", "path": "/api/notes/n%2F1", "answers": ` + json200 + `}`,
+		"notes.get":      `{"method": "GET", "path": "/api/notes/n%3F1", "answers": ` + json200 + `}`,
 		"notes.save":     `{"method": "PUT", "path": "/api/notes/n1", "headers": {"If-Match": "\"0000000000000000.1\""}, "body": {"kind": "json", "value": {"text": "t"}}, "answers": ` + json200 + `}`,
 		"notes.delete":   `{"method": "DELETE", "path": "/api/notes/n1", "answers": {"204": {"body": "none"}}}`,
 		"notes.recent":   `{"method": "GET", "path": "/api/recent", "answers": {"200": {"body": "json"}, "204": {"body": "none"}}}`,
 		"jobs.start":     `{"method": "POST", "path": "/api/jobs", "body": {"kind": "json", "value": {"kind": "x"}}, "answers": {"202": {"body": "json"}}}`,
-		"users.register": `{"method": "POST", "path": "/api/users", "body": {"kind": "json", "value": {"name": "n"}}, "answers": {"201": {"body": "json"}, "200": {"body": "json"}}}`,
-		"archive.export": `{"method": "GET", "path": "/api/archive", "answers": ` + bytes200(`["application/zip", "application/gzip"]`) + `}`,
+		"users.register": `{"method": "POST", "path": "/api/users/register", "body": {"kind": "json", "value": {"name": "n"}}, "answers": {"201": {"body": "json"}, "200": {"body": "json"}}}`,
+		"archive.export": `{"method": "GET", "path": "/api/archive/export", "answers": ` + bytes200(`["application/zip", "application/gzip"]`) + `}`,
 		"covers.get":     `{"method": "GET", "path": "/api/covers/c1", "answers": ` + bytes200(`["image/jpeg", "image/png"]`) + `, "ifNoneMatch": "\"v1\""}`,
 		"auth.sso":       `{"method": "GET", "path": "/api/auth/sso", "answers": {}}`,
 		"events.stream":  `{"method": "GET", "path": "/api/events", "answers": ` + bytes200(`["text/event-stream"]`) + `}`,
@@ -763,9 +767,11 @@ func conditionalShapes(t *testing.T) *testRegistry {
 	row := func(name, path string) httpwire.Endpoint {
 		return httpwire.Endpoint{Name: name, Method: http.MethodGet, Path: path, Kind: httpwire.Raw, ContentTypes: []string{"image/png"}, Conditional: true}
 	}
-	read, list := row("cover.read", "/api/cover/{id}"), row("cover.all", "/api/covers")
+	read, list := row("cover.get", "/api/cover/{id}"), row("covers.get", "/api/covers")
 	read.Params, list.Query = typ[client.ItemParams](), typ[client.ListQuery]()
-	return newEndpointRegistry(t, read, list, row("cover.latest", "/api/latest"))
+	r := newEndpointRegistry(t, read, list, row("cover.latest", "/api/latest"))
+	r.Enums = []wiregen.EnumRef{wiregen.StringEnum[client.Genre]()}
+	return r
 }
 
 // TestConditionalArgShapes: a conditional row keeps its arguments slot
@@ -777,20 +783,20 @@ func conditionalShapes(t *testing.T) *testRegistry {
 func TestConditionalArgShapes(t *testing.T) {
 	main := `import { recorded, respondWith, useWire } from "./api-client.js";
 import type { ConditionalSpec, EndpointSpec } from "./api-client.js";
-import { coverLatest, coverLatestEndpoint, coverAll, coverAllEndpoint, coverRead, coverReadEndpoint, WIRE_VERSION } from "./client.gen.js";
+import { coverLatest, coverLatestEndpoint, coversGet, coversGetEndpoint, coverGet, coverGetEndpoint, WIRE_VERSION } from "./client.gen.js";
 
 const etag = "\"v1\"";
 const maybe = (): string | undefined => etag;
 export const tagged: (ConditionalSpec<200> | undefined)[] = [
-  coverReadEndpoint.request({ id: "a" }, etag),
-  coverAllEndpoint.request(undefined, etag),
-  coverAllEndpoint.request({ limit: 1 }, etag),
+  coverGetEndpoint.request({ id: "a" }, etag),
+  coversGetEndpoint.request(undefined, etag),
+  coversGetEndpoint.request({ limit: 1 }, etag),
   coverLatestEndpoint.request(undefined, etag),
 ];
 export const plain: (EndpointSpec<200, "GET"> | undefined)[] = [
-  coverReadEndpoint.request({ id: "a" }),
-  coverAllEndpoint.request(),
-  coverAllEndpoint.request({ limit: 1 }),
+  coverGetEndpoint.request({ id: "a" }),
+  coversGetEndpoint.request(),
+  coversGetEndpoint.request({ limit: 1 }),
   coverLatestEndpoint.request(),
   coverLatestEndpoint.request(undefined, undefined),
 ];
@@ -798,12 +804,12 @@ export const plain: (EndpointSpec<200, "GET"> | undefined)[] = [
 useWire(WIRE_VERSION);
 respondWith(() => ({ status: 304, headers: [["Wire-Version", WIRE_VERSION]] }));
 const calls: [string, () => Promise<{ readonly ok: boolean; readonly status: number }>][] = [
-  ["read", () => coverRead({ id: "a" }, etag)],
-  ["read untagged", () => coverRead({ id: "a" })],
-  ["list", () => coverAll(undefined, etag)],
-  ["list untagged", () => coverAll()],
-  ["list args", () => coverAll({ limit: 2 }, maybe())],
-  ["list none", () => coverAll(undefined, undefined)],
+  ["read", () => coverGet({ id: "a" }, etag)],
+  ["read untagged", () => coverGet({ id: "a" })],
+  ["list", () => coversGet(undefined, etag)],
+  ["list untagged", () => coversGet()],
+  ["list args", () => coversGet({ limit: 2 }, maybe())],
+  ["list none", () => coversGet(undefined, undefined)],
   ["latest", () => coverLatest(undefined, etag)],
   ["latest untagged", () => coverLatest()],
   ["latest opts", () => coverLatest(undefined, maybe(), {})],
@@ -837,11 +843,11 @@ export const r = coverLatest("\"v1\"");
 		"a validator in an empty row's request slot": {`import { coverLatestEndpoint } from "./client.gen.js";
 export const s = coverLatestEndpoint.request("\"v1\"");
 `, "TS2769"},
-		"a validator in an all-optional row's slot": {`import { coverAll } from "./client.gen.js";
-export const r = coverAll("\"v1\"");
+		"a validator in an all-optional row's slot": {`import { coversGet } from "./client.gen.js";
+export const r = coversGet("\"v1\"");
 `, "TS2559"},
-		"no 304 on an untagged all-optional call": {`import { coverAll } from "./client.gen.js";
-const r = await coverAll();
+		"no 304 on an untagged all-optional call": {`import { coversGet } from "./client.gen.js";
+const r = await coversGet();
 export const held = r.ok && r.status === 304;
 `, "TS2367"},
 		"no 304 on an untagged empty call": {`import { coverLatest } from "./client.gen.js";
@@ -887,9 +893,13 @@ func TestQueryStringsThroughBinder(t *testing.T) {
 		position []byte
 	}
 	list := httpwire.Bind("notes.list", func(_ context.Context, c httpwire.Call[none, table.NotesQuery, none, none]) (httpwire.List[table.Note], error) {
-		got.labels, got.position = labelStrings(c.Query.Labels), c.Position
+		pos, _, err := c.OpenCursor(nil)
+		if err != nil {
+			return httpwire.List[table.Note]{}, err
+		}
+		got.labels, got.position = labelStrings(c.Query.Labels), pos
 		note := table.Note{ID: "n1", Text: "t"}
-		if c.Position != nil {
+		if pos != nil {
 			return httpwire.List[table.Note]{Items: []table.Note{note}, Total: 1}, nil
 		}
 		next, err := c.SealNext([]byte(positionOf(got.labels)))
@@ -996,9 +1006,9 @@ console.log(JSON.stringify(empty.ok && empty.data));
 // as null, so a []*Item success types, decodes and documents its elements
 // as Item or null, and a nil slice (null) still reads as [].
 func TestPointerElementSuccess(t *testing.T) {
-	r := newEndpointRegistry(t, httpwire.Endpoint{Name: "items.all", Method: http.MethodGet, Path: "/api/items", Response: typ[[]*client.Item]()})
+	r := newEndpointRegistry(t, httpwire.Endpoint{Name: "items.all", Method: http.MethodGet, Path: "/api/items/all", Response: typ[[]*client.Item]()})
 	t.Run("schema", func(t *testing.T) {
-		resp := operation(t, mustGen(t, r.openapiFile), "get", "/api/items")["responses"].(map[string]any)["200"].(map[string]any)
+		resp := operation(t, mustGen(t, r.openapiFile), "get", "/api/items/all")["responses"].(map[string]any)["200"].(map[string]any)
 		schema := resp["content"].(map[string]any)["application/json"].(map[string]any)["schema"].(map[string]any)
 		items, _ := json.Marshal(schema["items"])
 		if want := `{"anyOf":[{"$ref":"#/components/schemas/Item"},{"type":"null"}]}`; string(items) != want {

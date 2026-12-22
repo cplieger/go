@@ -67,34 +67,36 @@ func WithKeyRate(l KeyLimiter) Option {
 	return func(o *options) { o.keyRate, o.keyRateSet = l, true }
 }
 
-// WithHold sets the hold a Held row runs under, called once per request
-// after admission, Account-Expect and the key rate, with a bodiless copy
-// of it. A refusal is written as returned when the row's union holds its
-// code, the catalog flags it PreLookup and it is held_limit or not one of
-// httpwire's own codes, else as internal_not_run, logged. Otherwise the
-// binder calls a non-nil release once, when it finishes the request.
-// httpwire counts no held requests. New requires it for a Held row.
+// WithHold sets the hold a Held row runs under, called once for each request
+// that reaches it, after admission, Account-Expect and the key rate and
+// before the wire version check, with a bodiless copy of the request. Its
+// refusal must leave the app's state and the caller's retry eligibility
+// unchanged. docs/binder.md "The order on every row" step 5 says which
+// codes it may use and when a non-nil release runs. New requires it for a
+// Held row.
 func WithHold(fn func(r *http.Request) (release func(), refusal *Error)) Option {
 	return func(o *options) { o.hold = fn }
 }
 
-// ClientFloor refuses an installed client below this server's floor, read
-// from the table's ClientHeader.
+// ClientFloor compares the version an installed client sends in
+// Client-Version (HeaderClientVersion) with this server's floor, and
+// refuses one below it.
 type ClientFloor struct {
 	// Below reports whether a client version is under the floor.
 	Below func(version string) bool
-	// Message is the one line naming this server's version and the client
-	// release to install.
-	Message func(version string) string
-	// Required reports whether r must carry the client header; a request
-	// it answers true for without one is refused with Message(""). Nil
-	// requires it on no request. A present header is always checked.
+	// Required reports whether r must carry Client-Version; a request
+	// it answers true for without one is refused. Nil requires it on no
+	// request. A present header is always checked.
 	Required func(r *http.Request) bool
+	// Message is the one line naming this server's version and the client
+	// release to install, the message of every floor refusal.
+	Message string
 }
 
 // WithClientFloor turns on the client version floor, which ServeHTTP
 // checks on every request before routing. New requires it exactly when
-// the table names a ClientHeader, with Below and Message set.
+// the table's ClientVersion is set, with Below set and Message one line of
+// valid UTF-8, at most 4096 bytes.
 func WithClientFloor(f ClientFloor) Option {
 	return func(o *options) { o.floor = &f }
 }
@@ -109,8 +111,9 @@ func WithFeed(f interface {
 }
 
 // WithLogger names where the binder's lines go, Catalog.WriteError's for a
-// request this API serves included. Without it, each line goes to
-// slog.Default() as it is when the line is written.
+// request this API serves, or a ListenerResponder refusal of a path it
+// claims, included. Without it, each line goes to slog.Default() as it is
+// when the line is written.
 func WithLogger(l *slog.Logger) Option {
 	return func(o *options) { o.logger = l }
 }

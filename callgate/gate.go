@@ -38,16 +38,20 @@ type Gate struct {
 	// stop closes when the gate leaves its Set, after stopErr is set.
 	stop    chan struct{}
 	records chan struct{} // the records lock: see lockRecords
+	// obsIdle, made by joinObservers while observer calls run, closes when
+	// the last of them ends.
+	obsIdle chan struct{}
 	// unstored is each refusal kept off in memory while its record is
 	// written, and after a failed write until Probe or Forget clears it.
 	unstored map[[32]byte]*disableSave
-	logger   *slog.Logger
 	ends     *time.Timer          // fires at published.Until, which is a change too
 	group    *group               // nil outside a group
 	holds    map[string]time.Time // by pool; "" holds the whole service
 	// name keys the log lines and the observer's calls: Service, or the key
 	// for a gate of a Set.
 	name string
+	// service is Config.Service, which no Reconfigure changes.
+	service string
 	// storeName keys the disable records: Service, or Service "/" key in a
 	// Set. Service holds no "/", so a Set gate's never meets a New gate's or
 	// another Service's in a shared store.
@@ -63,13 +67,14 @@ type Gate struct {
 	published   State
 	holdStep    int // the whole-service curve's step
 	classifying int
-	// obs is read-held while an observer runs, so leaving the Set waits
-	// for it and silent then holds every later call back.
-	obs    sync.RWMutex
-	mu     sync.Mutex
-	writes writes
-	latest [32]byte // the newest binding's credential key
-	silent bool
+	// obsMu guards observing, the observer calls running, silent, set when
+	// the gate leaves its Set, and obsIdle.
+	obsMu     sync.Mutex
+	observing int
+	mu        sync.Mutex
+	writes    writes
+	latest    [32]byte // the newest binding's credential key
+	silent    bool
 	// draining is set while one goroutine delivers pending: see drain.
 	draining bool
 }
@@ -183,7 +188,7 @@ func New(cfg Config) (*Gate, error) { //nolint:gocritic // hugeParam: read once 
 // storeName, in grp when not nil.
 func build(cfg *Config, name, storeName string, grp *group) *Gate {
 	stop := make(chan struct{})
-	g := &Gate{holds: map[string]time.Time{}, slots: slots{free: maxInFlight, stop: stop}, name: name, storeName: storeName, group: grp, stop: stop, records: make(chan struct{}, 1), respaced: make(chan struct{}), classified: make(chan struct{}), unstored: map[[32]byte]*disableSave{}}
+	g := &Gate{holds: map[string]time.Time{}, slots: slots{free: maxInFlight, stop: stop}, name: name, service: cfg.Service, storeName: storeName, group: grp, stop: stop, records: make(chan struct{}, 1), respaced: make(chan struct{}), classified: make(chan struct{}), unstored: map[[32]byte]*disableSave{}}
 	g.set(cfg)
 	if cfg.WriteCap != nil {
 		g.writeStore = cfg.WriteCap.Store
@@ -192,11 +197,12 @@ func build(cfg *Config, name, storeName string, grp *group) *Gate {
 	return g
 }
 
+// set makes cfg the gate's, with slog.Default() for a nil Logger; g.mu is
+// held or the gate is not yet built.
 func (g *Gate) set(cfg *Config) {
 	g.cfg = cfg.owned()
-	g.logger = cfg.Logger
-	if g.logger == nil {
-		g.logger = slog.Default()
+	if g.cfg.Logger == nil {
+		g.cfg.Logger = slog.Default()
 	}
 }
 
@@ -241,7 +247,7 @@ func (g *Gate) Bind(ctx context.Context, credential masked.Secret) *Binding {
 	g.mu.Lock()
 	g.credential(key)
 	g.latest = key
-	logger := g.logger
+	logger := g.cfg.Logger
 	g.mu.Unlock()
 	b := &Binding{g: g, credential: credential, key: key}
 	if err := b.checkRecord(ctx); err != nil && !errors.Is(err, errUnchecked) {
@@ -318,18 +324,26 @@ func (s State) withBudget(budget []Pool) State { //nolint:gocritic // hugeParam:
 // credential returns key's state, creating it, and marks it most recently
 // used; g.mu is held.
 func (g *Gate) credential(key [32]byte) *credState {
-	i := slices.IndexFunc(g.creds, func(c *credState) bool { return c.key == key })
-	var c *credState
-	if i >= 0 {
-		c = g.creds[i]
-		g.creds = slices.Delete(g.creds, i, i+1)
-	} else {
-		c = &credState{key: key}
+	if c := g.touch(key); c != nil {
+		return c
 	}
+	c := &credState{key: key}
 	g.creds = slices.Insert(g.creds, 0, c)
 	if len(g.creds) > maxCredentials {
 		g.creds = g.creds[:maxCredentials]
 	}
+	return c
+}
+
+// touch marks key's remembered state most recently used and returns it, nil
+// when the gate does not remember key; g.mu is held.
+func (g *Gate) touch(key [32]byte) *credState {
+	i := slices.IndexFunc(g.creds, func(c *credState) bool { return c.key == key })
+	if i < 0 {
+		return nil
+	}
+	c := g.creds[i]
+	g.creds = slices.Insert(slices.Delete(g.creds, i, i+1), 0, c)
 	return c
 }
 
@@ -529,17 +543,37 @@ func (g *Gate) drain() {
 		pending, name, observe, budget := g.pending, g.name, g.cfg.Observer.State, g.cfg.Budget
 		g.pending = nil
 		g.mu.Unlock()
-		g.obs.RLock()
-		if observe != nil && !g.silent {
-			for i := range pending {
-				observe(name, pending[i].withBudget(budgetOf(budget)))
+		for i := range pending {
+			if observe != nil {
+				g.observe(func() { observe(name, pending[i].withBudget(budgetOf(budget))) })
 			}
 		}
-		g.obs.RUnlock()
 		g.mu.Lock()
 	}
 	g.draining = false
 	g.mu.Unlock()
+}
+
+// observe runs fn, one observer call, unless the gate left its Set, counted
+// so that joinObservers waits for it. No gate lock is held across fn, so an
+// observer may call the gate.
+func (g *Gate) observe(fn func()) {
+	g.obsMu.Lock()
+	if g.silent {
+		g.obsMu.Unlock()
+		return
+	}
+	g.observing++
+	g.obsMu.Unlock()
+	defer func() {
+		g.obsMu.Lock()
+		g.observing--
+		if g.observing == 0 && g.obsIdle != nil {
+			close(g.obsIdle)
+		}
+		g.obsMu.Unlock()
+	}()
+	fn()
 }
 
 // moveGroup marks this member's trial with h, the group hold its own

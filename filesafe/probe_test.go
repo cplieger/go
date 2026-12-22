@@ -379,7 +379,9 @@ func TestProbeData(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			phase, err := probeData(tc.open(t))
+			var r ProbeResult
+			r.probeData(tc.open(t), &cfg{})
+			phase, err := r.Phase, r.Err
 			if phase != tc.wantPhase {
 				t.Errorf("phase = %v, want %v (err %v)", phase, tc.wantPhase, err)
 			}
@@ -509,6 +511,7 @@ func TestProbePhaseString(t *testing.T) {
 		ProbePhaseMkdir:  "create directory",
 		ProbePhaseCreate: "create probe file",
 		ProbePhaseWrite:  "write probe file",
+		ProbePhaseChmod:  "set probe file mode",
 		ProbePhaseSync:   "sync probe file",
 		ProbePhaseClose:  "close probe file",
 		ProbePhaseRemove: "remove probe file",
@@ -530,6 +533,7 @@ func TestProbeResultWritable(t *testing.T) {
 		ProbePhaseMkdir:  false,
 		ProbePhaseCreate: false,
 		ProbePhaseWrite:  false,
+		ProbePhaseChmod:  false,
 		ProbePhaseSync:   false,
 		ProbePhaseClose:  true,
 		ProbePhaseRemove: true,

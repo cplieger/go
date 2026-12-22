@@ -134,10 +134,13 @@ func newDriveWith(t *testing.T, edit func(tb *httpwire.Table)) *driveFixture {
 	f.catalog = c.tb.Catalog
 	archivePublic := row(c.tb, "archive.export").Access.Class == httpwire.Public
 	big := strings.Repeat("x", 2<<10)
-	c.binds["jobs.all"] = httpwire.Bind("jobs.all", func(ctx context.Context, _ httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
-		return []job{}, f.handlerError(answerOf(ctx))
+	c.binds["jobs.list"] = httpwire.Bind("jobs.list", func(ctx context.Context, call httpwire.Call[noP, jobsQuery, noB, noH]) (httpwire.List[job], error) {
+		if _, _, err := call.OpenCursor(nil); err != nil {
+			return httpwire.List[job]{}, err
+		}
+		return httpwire.List[job]{}, f.handlerError(answerOf(ctx))
 	})
-	c.binds["jobs.get"] = httpwire.Bind("jobs.get", func(ctx context.Context, _ httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
+	c.binds["job.get"] = httpwire.Bind("job.get", func(ctx context.Context, _ httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
 		return job{ID: "one"}, f.handlerError(answerOf(ctx))
 	})
 	c.binds["jobs.start"] = httpwire.Bind("jobs.start", func(ctx context.Context, c httpwire.Call[noP, noQ, startRequest, noH]) (job, error) {
@@ -203,7 +206,7 @@ func newDriveWith(t *testing.T, edit func(tb *httpwire.Table)) *driveFixture {
 	})
 	c.opts["floor"] = httpwire.WithClientFloor(httpwire.ClientFloor{
 		Below:   func(v string) bool { return v == "0" },
-		Message: func(v string) string { return "install a client newer than " + v },
+		Message: "install a newer client",
 	})
 	f.store = newMemStore()
 	c.opts["idempotency"] = httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: f.store, MaxAnswer: 1 << 10})
@@ -238,28 +241,35 @@ type rowTarget struct {
 }
 
 var driveTargets = map[string]rowTarget{
-	"jobs.all":       {http.MethodGet, "/api/jobs", "", nil},
-	"jobs.get":       {http.MethodGet, "/api/jobs/a", "", nil},
+	"jobs.list":      {http.MethodGet, "/api/jobs", "", nil},
+	"job.get":        {http.MethodGet, "/api/jobs/a", "", nil},
 	"jobs.start":     {http.MethodPost, "/api/jobs", `{"kind":"a"}`, []string{"Idempotency-Key", testKey("k")}},
 	"settings.save":  {http.MethodPut, "/api/settings", `{"name":"x"}`, []string{"If-Match", fixtureIfMatch}},
-	"archive.export": {http.MethodPost, "/api/archive", "", nil},
+	"archive.export": {http.MethodPost, "/api/archive/export", "", nil},
 	"events.wait":    {http.MethodGet, "/api/events/wait", "", nil},
 	"live.stream":    {http.MethodGet, "/api/stream", "", nil},
 	"auth.sso":       {http.MethodGet, "/api/sso", "", nil},
 }
 
-// notDriven are the codes of a row's union no request to the binder can
-// draw, each with why the union still holds it.
+// notDriven are the codes of a row's union this drive cannot draw, each
+// with why the union still holds it.
 var notDriven = map[string]map[errcode.Code]string{
-	"*": {"host_not_allowed": "httpserver's host check answers it in front of the API"},
-	"jobs.start": {
-		"internal_error":       "a Keyed row settles every fault after its handler ran as outcome_unknown; the code is every row's",
-		"cross_origin_refused": gateAnswers,
+	"*": {
+		"host_not_allowed":         "httpserver's host check answers it in front of the API",
+		"loopback_only":            "httpserver's LoopbackOnly answers it in front of the API",
+		"non_canonical_path":       "httpserver's CanonicalPaths answers it in front of the API",
+		"auth_https_required":      gateAnswers,
+		"forwarded_proto_required": gateAnswers,
+		"cross_origin_refused":     gateAnswers,
 	},
-	"settings.save":  {"cross_origin_refused": gateAnswers},
-	"archive.export": {"cross_origin_refused": gateAnswers},
+	"jobs.start": {
+		"internal_error": "a Keyed row settles every fault after its handler ran as outcome_unknown; the code is every row's",
+	},
 	"auth.sso": {
 		"internal_error": "a Public Redirect row's handler writes its own answer and no credential is read; the code is every row's",
+	},
+	"jobs.list": {
+		"sealing_key_unavailable": "a List read answers it only when its sealer holds no key, which the drive's API's always holds; TestAKeylessSealerAnswersSealingKeyUnavailable and TestAKeyLostBeforeOpenCursorAnswersSealingKeyUnavailable draw it",
 	},
 }
 
@@ -370,15 +380,15 @@ func drawAll(t *testing.T) map[errcode.Code]bool {
 }
 
 // driveEveryRow draws the codes every row may answer, from the router, the
-// floor, the guard and the binder's write checks;
-// a fault before the handler answers internal_not_run, one after it
-// internal_error.
+// floor, the guard and the binder's write checks; the wiring faults it
+// plants before the handler (an ungated write, a guard code off its Codes)
+// answer internal_not_run.
 func driveEveryRow(d *drove, ep httpwire.Endpoint) {
 	tg := driveTargets[ep.Name]
 	write := tg.method != http.MethodGet
 	d.send(ep.Name, "method_not_allowed", func(tg *rowTarget) { tg.method = http.MethodDelete })
 	d.send(ep.Name, "not_found", func(tg *rowTarget) { tg.path += "/x/y" })
-	d.send(ep.Name, "upgrade_required", header("Fixture-Version", "0"))
+	d.send(ep.Name, "upgrade_required", header("Client-Version", "0"))
 	if write {
 		d.send(ep.Name, "wire_mismatch", header("Wire-Version", "other"))
 	}
@@ -402,17 +412,18 @@ func driveEveryRow(d *drove, ep httpwire.Endpoint) {
 
 // driveRowFeatures draws the codes each row's own features bring.
 func driveRowFeatures(d *drove) {
-	d.send("jobs.all", "internal_error", header(hHandler, "stray"))
+	d.send("jobs.list", "internal_error", header(hHandler, "stray"))
 	d.send("settings.save", "internal_error", header(hHandler, "stray"))
 	d.send("events.wait", "internal_error", header(hHandler, "stray"))
 	d.send("archive.export", "internal_error", header(hHandler, "panic"))
 	d.send("live.stream", "internal_error", header(hHandler, "panic"))
-	d.send("jobs.all", "bad_query", func(tg *rowTarget) { tg.path += "?state=" + strings.Repeat("s", 17) })
-	d.send("jobs.get", "invalid_path", func(tg *rowTarget) { tg.path = "/api/jobs/" + strings.Repeat("i", 65) })
-	d.send("jobs.get", "not_found", func(tg *rowTarget) { tg.path = "/api/jobs/%2E%2E" })
-	d.send("jobs.get", "job_missing", header(hHandler, "ErrJobMissing"))
-	d.send("jobs.get", "job_missing", header(hHandler, "ErrRunMissing"))
-	d.send("jobs.get", "internal_error", header(hHandler, "stray"))
+	d.send("jobs.list", "bad_query", func(tg *rowTarget) { tg.path += "?state=" + strings.Repeat("s", 17) })
+	d.send("jobs.list", "cursor_invalid", func(tg *rowTarget) { tg.path += "?cursor=AAAA" })
+	d.send("job.get", "invalid_path", func(tg *rowTarget) { tg.path = "/api/jobs/" + strings.Repeat("i", 65) })
+	d.send("job.get", "not_found", func(tg *rowTarget) { tg.path = "/api/jobs/%2E%2E" })
+	d.send("job.get", "job_missing", header(hHandler, "ErrJobMissing"))
+	d.send("job.get", "job_missing", header(hHandler, "ErrRunMissing"))
+	d.send("job.get", "internal_error", header(hHandler, "stray"))
 
 	d.send("settings.save", "unsupported_media_type", func(tg *rowTarget) { tg.header = append(tg.header, "Content-Type", "text/plain") })
 	d.send("settings.save", "bad_body", func(tg *rowTarget) { tg.body = `{` })

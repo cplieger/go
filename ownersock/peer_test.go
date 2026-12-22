@@ -1,4 +1,4 @@
-//go:build darwin || dragonfly || freebsd || illumos || linux || netbsd || openbsd
+//go:build linux
 
 package ownersock
 
@@ -24,6 +24,22 @@ func withPeerUID(t *testing.T, f func(*net.UnixConn) (int, error)) {
 	old := peerUID
 	peerUID = f
 	t.Cleanup(func() { peerUID = old })
+}
+
+// withServerUID makes the Clients the test makes read their server's uid
+// through f. It swaps a package var, so its tests run serially.
+func withServerUID(t *testing.T, f func(*net.UnixConn) (int, error)) {
+	t.Helper()
+	old := serverPeerUID
+	serverPeerUID = f
+	t.Cleanup(func() { serverPeerUID = old })
+}
+
+// trustServer makes the Clients the test makes take their server for the
+// caller's own user, so a test reaches the server's own refusal.
+func trustServer(t *testing.T) {
+	t.Helper()
+	withServerUID(t, func(*net.UnixConn) (int, error) { return os.Geteuid(), nil })
 }
 
 type fakeClock struct {
@@ -94,6 +110,7 @@ func TestAccept_refusesAnotherUser(t *testing.T) {
 		}
 		return os.Geteuid(), nil
 	})
+	trustServer(t)
 	logs := &syncBuffer{}
 	_, path := sockPaths(t)
 	s := serve(t, listens(t, path, slog.New(slog.NewTextHandler(logs, nil))))

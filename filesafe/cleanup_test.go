@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -125,15 +127,11 @@ func TestCleanupStaleTemps(t *testing.T) {
 	})
 }
 
-// TestCleanupStaleTemps_reaps_past_the_first_read_batch pins the property the batched
-// readdir exists for: the sweep drains a directory a batch at a time so a directory
-// holding thousands of orphans is never materialized whole, and that only helps if the
-// drain keeps going until the directory is exhausted.
-//
-// A drain that stopped after its first batch is the worst shape this function can take,
-// because nothing outside it can tell: the count it returns is the count it did, so a
-// caller watching SweepResult.Removed sees a healthy number every run while orphans
-// accumulate behind the batch boundary. Only a directory bigger than one batch shows it.
+// TestCleanupStaleTemps_reaps_past_the_first_read_batch pins the batched
+// readdir's purpose: the sweep drains a directory a batch at a time and keeps
+// going until it is exhausted. A drain that stopped after its first batch would
+// still report a healthy Removed count while orphans pile up behind the batch
+// boundary, so only a directory bigger than one batch shows it.
 func TestCleanupStaleTemps_reaps_past_the_first_read_batch(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -324,13 +322,13 @@ func TestCleanupStaleTemps_HonorsContext(t *testing.T) {
 	}
 }
 
-// TestReapStaleTemp_RevalidatesBeforeRemove pins the TOCTOU repair: the reap
-// decision must come from a fresh os.Lstat immediately before the unlink, not
-// from the readdir-cached DirEntry info. A temp-shaped name whose file was
+// TestReapStaleTempInRoot_RevalidatesBeforeRemove pins the TOCTOU repair: the
+// reap decision must come from a fresh Lstat through the pinned parent
+// immediately before the unlink, not from the readdir-cached DirEntry info. A temp-shaped name whose file was
 // replaced AFTER the directory scan — the cached entry says stale, the disk
 // says fresh — must be spared, because the fresh file is someone's in-flight
 // write, not the scanned orphan.
-func TestReapStaleTemp_RevalidatesBeforeRemove(t *testing.T) {
+func TestReapStaleTempInRoot_RevalidatesBeforeRemove(t *testing.T) {
 	t.Parallel()
 
 	t.Run("freshened_file_is_spared", func(t *testing.T) {
@@ -346,24 +344,16 @@ func TestReapStaleTemp_RevalidatesBeforeRemove(t *testing.T) {
 			t.Fatalf("Chtimes: %v", err)
 		}
 
-		// Scan while the file is stale: the DirEntry's cached info says old.
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			t.Fatalf("ReadDir: %v", err)
-		}
-		if len(entries) != 1 {
-			t.Fatalf("entries = %d, want 1", len(entries))
-		}
-		// Simulate the race: the name is replaced by a fresh in-flight temp
-		// between the scan and this entry's reap turn.
+		// The race: the name is freshened by an in-flight write between the
+		// scan that listed it stale and this entry's reap turn.
 		now := time.Now()
 		if err := os.Chtimes(p, now, now); err != nil {
 			t.Fatalf("Chtimes(fresh): %v", err)
 		}
 
-		didRemove, didFail := reapStaleTemp(dir, entries[0], time.Now().Add(-time.Hour), slog.Default())
+		didRemove, didFail := reapStaleTempInRoot(mustOpenRoot(t, dir), name, name, time.Now().Add(-time.Hour), slog.Default())
 		if didRemove || didFail {
-			t.Errorf("reapStaleTemp(freshened file) = (%v, %v), want (false, false)", didRemove, didFail)
+			t.Errorf("reapStaleTempInRoot(freshened file) = (%v, %v), want (false, false)", didRemove, didFail)
 		}
 		if _, statErr := os.Stat(p); statErr != nil {
 			t.Errorf("freshened file was removed: %v (the fresh Lstat gate must spare it)", statErr)
@@ -383,10 +373,6 @@ func TestReapStaleTemp_RevalidatesBeforeRemove(t *testing.T) {
 			t.Fatalf("Chtimes: %v", err)
 		}
 
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			t.Fatalf("ReadDir: %v", err)
-		}
 		// Replace the regular file with a directory of the same name after the
 		// scan; the fresh Lstat must see the non-regular entry and spare it.
 		if err := os.Remove(p); err != nil {
@@ -399,9 +385,9 @@ func TestReapStaleTemp_RevalidatesBeforeRemove(t *testing.T) {
 			t.Fatalf("Chtimes(dir): %v", err)
 		}
 
-		didRemove, didFail := reapStaleTemp(dir, entries[0], time.Now().Add(-time.Hour), slog.Default())
+		didRemove, didFail := reapStaleTempInRoot(mustOpenRoot(t, dir), name, name, time.Now().Add(-time.Hour), slog.Default())
 		if didRemove || didFail {
-			t.Errorf("reapStaleTemp(replaced by dir) = (%v, %v), want (false, false)", didRemove, didFail)
+			t.Errorf("reapStaleTempInRoot(replaced by dir) = (%v, %v), want (false, false)", didRemove, didFail)
 		}
 		if fi, statErr := os.Stat(p); statErr != nil || !fi.IsDir() {
 			t.Errorf("directory at temp-shaped name was altered (stat err=%v)", statErr)
@@ -416,17 +402,43 @@ func TestReapStaleTemp_RevalidatesBeforeRemove(t *testing.T) {
 		if err := os.WriteFile(p, []byte("orphan"), 0o644); err != nil {
 			t.Fatalf("seed: %v", err)
 		}
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			t.Fatalf("ReadDir: %v", err)
-		}
 		if err := os.Remove(p); err != nil {
 			t.Fatalf("remove: %v", err)
 		}
 
-		didRemove, didFail := reapStaleTemp(dir, entries[0], time.Now(), slog.Default())
+		didRemove, didFail := reapStaleTempInRoot(mustOpenRoot(t, dir), name, name, time.Now(), slog.Default())
 		if didRemove || didFail {
-			t.Errorf("reapStaleTemp(vanished file) = (%v, %v), want (false, false)", didRemove, didFail)
+			t.Errorf("reapStaleTempInRoot(vanished file) = (%v, %v), want (false, false)", didRemove, didFail)
 		}
 	})
+}
+
+// A sweep handed a stale temp-named FILE refuses it with ENOTDIR in both
+// modes, naming the caller's path, rather than reaping the path as its own
+// entry. Windows gives that error no errno at the open (rootOpenErr).
+func TestCleanupStaleTemps_FileIsNotADirectory(t *testing.T) {
+	t.Parallel()
+	file := filepath.Join(t.TempDir(), ".atomicfile-1.tmp")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(file, old, old); err != nil {
+		t.Fatal(err)
+	}
+	for _, recursive := range []bool{false, true} {
+		_, err := CleanupStaleTemps(t.Context(), file, time.Hour, WithRecursive(recursive))
+		if !errors.Is(err, syscall.ENOTDIR) {
+			t.Errorf("CleanupStaleTemps(file, recursive=%v) = %v, want ENOTDIR", recursive, err)
+		}
+		if name, ok := FailedName(err); !ok || name != file {
+			t.Errorf("recursive=%v: FailedName = (%q, %v), want (%q, true)", recursive, name, ok, file)
+		}
+		if pe, ok := errors.AsType[*fs.PathError](err); !ok || pe.Path != file {
+			t.Errorf("CleanupStaleTemps(file, recursive=%v) = %v, want a *fs.PathError naming %s", recursive, err, file)
+		}
+		if _, statErr := os.Lstat(file); statErr != nil {
+			t.Errorf("recursive=%v: Lstat(file) = %v, want the file kept", recursive, statErr)
+		}
+	}
 }

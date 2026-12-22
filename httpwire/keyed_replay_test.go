@@ -13,6 +13,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -110,7 +111,7 @@ func TestKeyedReplayRule(t *testing.T) {
 			replayed := map[string]bool{}
 			for _, send := range []func() *httptest.ResponseRecorder{
 				func() *httptest.ResponseRecorder {
-					return kf.do(http.MethodPost, "/api/users", `{"name":"ann"}`, testKey("d"))
+					return kf.do(http.MethodPost, "/api/users/register", `{"name":"ann"}`, testKey("d"))
 				},
 				func() *httptest.ResponseRecorder { return kf.quickJob(testKey("e")) },
 			} {
@@ -163,5 +164,36 @@ func TestKeyedReplayRule(t *testing.T) {
 		},
 	} {
 		t.Run(name, check)
+	}
+}
+
+// Every code a handler's refusal keeps is NoEffect and not PreLookup, and
+// a Keyed row's handler answering one keeps it: a resend under the key
+// replays it without a second run, never 502 outcome_unknown.
+func TestAKeyedHandlersOwnCheckIsKept(t *testing.T) {
+	c := newCatalog(t)
+	for _, code := range httpwire.HandlerLibraryCodes {
+		if spec, _ := c.Lookup(code); !spec.NoEffect || c.PreLookup(code) {
+			t.Errorf("%q is kept from a handler, but NoEffect %v PreLookup %v", code, spec.NoEffect, c.PreLookup(code))
+		}
+	}
+	declare := func(tb *httpwire.Table) {
+		row(tb, "jobs.quick").Codes = append(row(tb, "jobs.quick").Codes, httpwire.CodeBadQuery, httpwire.CodeBadHeader)
+	}
+	for _, code := range []errcode.Code{httpwire.CodeNotFound, httpwire.CodeInvalidBody, httpwire.CodeBadQuery, httpwire.CodeBadHeader} {
+		t.Run(string(code), func(t *testing.T) {
+			kf := newKeyed(t, httpwire.IdempotencyOptions{}, declare)
+			kf.quick = func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
+				return jobAnswer{}, &httpwire.Error{Code: code, Message: "the handler's own check"}
+			}
+			for range 2 {
+				if rec := kf.quickJob(testKey("own")); codeOf(t, rec) != code {
+					t.Errorf("answered %d %s, want %s", rec.Code, rec.Body, code)
+				}
+			}
+			if n := kf.runsOf("jobs.quick"); n != 1 {
+				t.Errorf("the handler ran %d times over two sends, want once", n)
+			}
+		})
 	}
 }

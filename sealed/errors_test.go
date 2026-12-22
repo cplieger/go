@@ -91,10 +91,10 @@ func TestErrorPathFree(t *testing.T) {
 		msg    string
 	}{
 		{
-			"the key directory open to group", pathErr(keyDirAt(dir), fmt.Errorf("%w: %s (mode 0770)", filesafe.ErrModeTooOpen, dir)),
-			[]error{ErrUnsafeKeyFile, filesafe.ErrModeTooOpen},
+			"the key directory another user's", pathErr(keyDirAt(dir), fmt.Errorf("%w: %s", filesafe.ErrNotOwned, dir)),
+			[]error{ErrUnsafeKeyFile, filesafe.ErrNotOwned},
 			"",
-			"sealed: key file not private: key directory: mode grants group or other access",
+			"sealed: key file not private: key directory: not owned by the effective uid",
 		},
 		{
 			"not a key file", formatErr(),
@@ -112,7 +112,7 @@ func TestErrorPathFree(t *testing.T) {
 			"the key directory gone", movedErr(path, pathErr(keyDirAt(dir), pathErrOf("lstat", dir, syscall.ENOENT))),
 			[]error{ErrKeyFileChanged, fs.ErrNotExist},
 			dir,
-			"sealed: key file changed: key directory: missing: no such file or directory",
+			"sealed: key file changed: key directory: missing: " + syscall.ENOENT.Error(),
 		},
 		{
 			"the key directory's parent not synced", dirErr(keyDirAt(dir), fmt.Errorf("%w: %w", filesafe.ErrParentNotSynced, pathErrOf("sync", "/run/secrets/tenant-7f3a", syscall.EIO))),
@@ -124,31 +124,31 @@ func TestErrorPathFree(t *testing.T) {
 			"the key directory's parent unreadable", dirErr(keyDirAt(dir), pathErrOf("open", "/run/secrets/tenant-7f3a", syscall.EACCES)),
 			[]error{fs.ErrPermission, syscall.EACCES},
 			"",
-			"sealed: key directory: permission denied",
+			"sealed: key directory: " + syscall.EACCES.Error(),
 		},
 		{
 			"a key directory cause that links another name", dirErr(keyDirAt(dir), &os.LinkError{Op: "rename", Old: dir + ".tmp", New: dir, Err: syscall.EXDEV}),
 			[]error{syscall.EXDEV},
 			"",
-			"sealed: key directory: invalid cross-device link",
+			"sealed: key directory: " + syscall.EXDEV.Error(),
 		},
 		{
 			"the key directory refused", dirErr(keyDirAt(dir), pathErrOf("mkdir", dir, syscall.EACCES)),
 			[]error{fs.ErrPermission, syscall.EACCES},
 			dir,
-			"sealed: key directory: permission denied",
+			"sealed: key directory: " + syscall.EACCES.Error(),
 		},
 		{
 			"the key file unreadable", pathErr(keyFileAt(path), pathErrOf("open", path, syscall.EACCES)),
 			[]error{fs.ErrPermission, syscall.EACCES},
 			path,
-			"sealed: key file: permission denied",
+			"sealed: key file: " + syscall.EACCES.Error(),
 		},
 		{
 			"a read-only filesystem", keyWriteAt(path).err(nil, "", filesafetest.WriteError(filesafe.PhaseTempCreate, pathErrOf("open", dir+"/.atomicfile-1.tmp", syscall.EROFS))),
 			[]error{syscall.EROFS},
 			"",
-			"sealed: key file: read-only file system",
+			"sealed: key file: " + syscall.EROFS.Error(),
 		},
 		{
 			"a mode the filesystem did not store", keyFileAt(path).err(nil, "", fmt.Errorf("%w: %s", filesafe.ErrModeNotStored, path)),
@@ -157,10 +157,10 @@ func TestErrorPathFree(t *testing.T) {
 			"sealed: key file: the filesystem did not store the mode",
 		},
 		{
-			"a key file at mode 0644", keyFileAt(path).err(ErrUnsafeKeyFile, "mode 0644, want 0600 or narrower", nil),
+			"another user's key file", keyFileAt(path).err(ErrUnsafeKeyFile, "owned by uid 1000, not the effective uid 0", nil),
 			[]error{ErrUnsafeKeyFile},
 			"",
-			"sealed: key file not private: mode 0644, want 0600 or narrower",
+			"sealed: key file not private: owned by uid 1000, not the effective uid 0",
 		},
 		{
 			"a copy that does not match", (&rotationDir{path: path + rotationSuffix}).at("after-1").err(ErrCopyMismatch, "missing", nil),
@@ -190,19 +190,19 @@ func TestErrorPathFree(t *testing.T) {
 			"the lock file refused for permission", pathErr(lockFileAt(lockPath), pathErrOf("open", lockPath, syscall.EACCES)),
 			[]error{fs.ErrPermission, syscall.EACCES},
 			"",
-			"sealed: lock file: permission denied",
+			"sealed: lock file: " + syscall.EACCES.Error(),
 		},
 		{
 			"a rotation record unreadable", (&rotationDir{path: path + rotationSuffix}).at(recordName).err(nil, "", pathErrOf("open", path+rotationSuffix+"/"+recordName, syscall.EIO)),
 			[]error{syscall.EIO},
 			"",
-			"sealed: rotation directory: record: input/output error",
+			"sealed: rotation directory: record: " + syscall.EIO.Error(),
 		},
 		{
 			"a rename that failed", keyWriteAt(path).err(ErrNotDurable, "", filesafetest.WriteError(filesafe.PhaseRename, &os.LinkError{Op: "rename", Old: dir + "/.atomicfile-2.tmp", New: path, Err: syscall.EIO})),
 			[]error{ErrNotDurable, syscall.EIO},
 			"",
-			"sealed: key file write not durable: input/output error",
+			"sealed: key file write not durable: " + syscall.EIO.Error(),
 		},
 		{
 			"a call Close overtook", (&KeyFile{path: path}).closedErr(),
@@ -260,7 +260,14 @@ func TestReduceKeepsEveryErrno(t *testing.T) {
 	if !errors.Is(err, syscall.EACCES) {
 		t.Errorf("%v no longer matches EACCES once its Unwrap list is cleared", err)
 	}
-	if got, want := err.Error(), "permission denied: not a directory: permission denied"; got != want {
+	// reduce keeps the sentinels of kept each errno matches, in kept's order,
+	// then the errnos: Windows' ENOTDIR (ERROR_PATH_NOT_FOUND) also matches
+	// fs.ErrNotExist.
+	want := fs.ErrPermission.Error() + ": " + syscall.ENOTDIR.Error() + ": " + syscall.EACCES.Error()
+	if errors.Is(syscall.ENOTDIR, fs.ErrNotExist) {
+		want = fs.ErrNotExist.Error() + ": " + want
+	}
+	if got := err.Error(); got != want {
 		t.Errorf("Error() = %q, want %q", got, want)
 	}
 }

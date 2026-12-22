@@ -18,20 +18,16 @@ const platformRefusal = ""
 // geteuid is a seam: an unprivileged test cannot make another user's file.
 var geteuid = os.Geteuid
 
-// ownerModeErr refuses a key file at p whose fstat, fi, shows another owner
-// than the effective uid, or a mode bit outside 0600: group or other
-// access, owner execute, setuid, setgid or sticky (inode(7)). The refusal
-// wraps cause, where not nil.
-func ownerModeErr(p place, fi fs.FileInfo, cause error) error {
+// ownerErr refuses a key file at p whose fstat, fi, shows another owner
+// than the effective uid, wrapping cause, where not nil. Its mode is never
+// refused: readBytes reports who else can reach it.
+func ownerErr(p place, fi fs.FileInfo, cause error) error {
 	st, ok := fi.Sys().(*syscall.Stat_t)
 	if !ok {
 		return p.err(ErrUnsafeKeyFile, "its owner could not be read", cause)
 	}
 	if detail := ownerDetail(st.Uid); detail != "" {
 		return p.err(ErrUnsafeKeyFile, detail, cause)
-	}
-	if perm := st.Mode & 0o7777; perm&^0o600 != 0 {
-		return p.err(ErrUnsafeKeyFile, fmt.Sprintf("mode %#o, want 0600 or narrower", perm), cause)
 	}
 	return nil
 }
@@ -50,12 +46,11 @@ func ownerDetail(uid uint32) string {
 
 // unreadableErr maps err, a refused open of the key file at p matching
 // fs.ErrPermission (open(2): EACCES), with fi its Lstat, or nil. A regular
-// file whose owner or mode the checks refuse is refused as a readable one
-// is, wrapping err too; the open's error of any other is mapped as any
-// other.
+// file another user owns is refused as a readable one is, wrapping err too;
+// the open's error of any other is mapped as any other.
 func unreadableErr(p place, fi fs.FileInfo, err error) error {
 	if fi != nil && fi.Mode().IsRegular() {
-		if oerr := ownerModeErr(p, fi, err); oerr != nil {
+		if oerr := ownerErr(p, fi, err); oerr != nil {
 			return oerr
 		}
 	}
@@ -64,8 +59,8 @@ func unreadableErr(p place, fi fs.FileInfo, err error) error {
 
 // lockFileRefusal is filesafe's refusal of the lock file whose Lstat is fi,
 // as AcquireLease gives it, nil where it gives none: a symlink, not a
-// regular file, another owner than the effective uid, or group or other
-// access.
+// regular file, or another owner than the effective uid. Like the lease, it
+// never judges the mode.
 func lockFileRefusal(fi fs.FileInfo) error {
 	switch {
 	case fi.Mode()&fs.ModeSymlink != 0:
@@ -75,9 +70,6 @@ func lockFileRefusal(fi fs.FileInfo) error {
 	}
 	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || ownerDetail(st.Uid) != "" {
 		return filesafe.ErrNotOwned
-	}
-	if fi.Mode().Perm()&0o077 != 0 {
-		return filesafe.ErrModeTooOpen
 	}
 	return nil
 }

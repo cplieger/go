@@ -270,7 +270,7 @@
     ]
   },
   "PatternJSONInt": {
-    "pattern": "^-?(?:0|[1-9][0-9]*)$",
+    "pattern": "^(?:0|-?[1-9][0-9]*)$",
     "cases": [
       {
         "input": "0",
@@ -278,7 +278,7 @@
       },
       {
         "input": "-0",
-        "match": true
+        "match": false
       },
       {
         "input": "5",

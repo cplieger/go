@@ -8,9 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"maps"
 	"net/http"
-	"net/textproto"
 	"reflect"
 	"slices"
 	"strings"
@@ -19,11 +17,14 @@ import (
 
 	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/go/httpwire/internal/field"
+	"github.com/cplieger/go/httpwire/jsonshape"
 	"github.com/cplieger/go/sealed/v2"
 	"github.com/cplieger/go/slogx"
 )
 
-// API serves one checked table under its Prefix. It is safe for concurrent
+// API serves one checked table, each row at its Table.Path: under the
+// Prefix, or at the root for a /.well-known/ row. It is safe for concurrent
 // use.
 type API struct {
 	table  *Table
@@ -42,9 +43,8 @@ type API struct {
 	o    options
 }
 
-// New checks t against its bindings and options and builds its API. Its
-// error lists every refusal at once, Derive's among them, so an app fails
-// at start and never at a request.
+// New checks t against its bindings and options and builds its API; its
+// error joins the diagnostics its checks produce, Derive's among them.
 func New(t *Table, bs []Binding, opts ...Option) (*API, error) {
 	if t == nil {
 		return nil, errors.New("httpwire: New of a nil table")
@@ -77,7 +77,7 @@ func New(t *Table, bs []Binding, opts ...Option) (*API, error) {
 	}
 	for i := range d.Endpoints {
 		ep := &d.Endpoints[i]
-		a.mux.Handle(pattern(d.Prefix, ep), &route{Handler: a.rowHandler(ep, bound[ep.Name]), ep: ep, own: ownCodes(ep)})
+		a.mux.Handle(pattern(d, ep), &route{Handler: a.rowHandler(ep, bound[ep.Name]), ep: ep, own: ownCodes(ep)})
 	}
 	return a, nil
 }
@@ -85,38 +85,39 @@ func New(t *Table, bs []Binding, opts ...Option) (*API, error) {
 // Table answers a copy of the checked table, each row's Errors filled.
 func (a *API) Table() *Table { return cloneTable(a.table) }
 
-// route marks a handler the API registered, so ServeHTTP can tell a row
-// from the mux's own not-found, redirect and 405 answers.
+// route marks a row's handler, so ServeHTTP tells it from the mux's answers.
 type route struct {
 	http.Handler
 	ep  *Endpoint
 	own []errcode.Code // the row's handler and owner codes
 }
 
-// ServeHTTP answers upgrade_required for a client below the floor, before
-// routing, then a row, or method_not_allowed with Allow when the path is a
+// ServeHTTP answers upgrade_required for a client below the floor, or one
+// without Client-Version where the floor requires it, before routing, then
+// a row, or method_not_allowed with Allow when the path is a
 // row's under another method or a HEAD would reach a SetsCredential row,
 // or not_found. Every answer goes through one wireWriter. It sets
 // r.Pattern to the row's pattern when a row answers, else to "", as
 // http.ServeMux does, so a logger or metric holding r records the route.
 func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	takeOver(w.Header())
+	takeMark(w.Header())
+	front := w
+	defer func() { takeMark(front.Header()) }()
 	// The copies below carry their own Pattern; a logger or metric outside
 	// the API reads the caller's, also when a row panics.
 	caller, pattern := r, ""
 	defer func() { caller.Pattern = pattern }()
 	r, id := requestIDOf(r)
 	r = withMark(r)
-	cw := &wireWriter{w: w, hint: &hintCell{}, version: a.version, link: a.link, id: id}
-	markOf(r).writer = cw
+	cw := &wireWriter{w: w, hint: &hintCell{}, mark: markOf(r), version: a.version, link: a.link, id: id, in: r}
 	cw.log = func(msg string) { a.log().ErrorContext(r.Context(), msg) }
 	w = cw
 	r = r.WithContext(context.WithValue(r.Context(), hintKey{}, cw.hint))
 	// A request dispatched from inside another API's producer run must not
 	// inherit that run's report, which would let it set the credential.
 	r = r.WithContext(context.WithValue(r.Context(), reportKey{}, (*hintReport)(nil)))
-	if a.logger != nil {
-		r = r.WithContext(context.WithValue(r.Context(), loggerKey{}, a.logger))
-	}
+	r = withLogger(r, a.logger)
 	if a.o.floor != nil && a.belowFloor(w, r) {
 		return
 	}
@@ -128,7 +129,12 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		m := markOf(r)
 		m.set(stageWire)
-		m.unkeyed, m.own = !rt.ep.Keyed, rt.own
+		// The row is set now, so a refusal written before its decode, such
+		// as the guard's or the hold's, is judged against it: its field
+		// codes may be the row's own. The routed request is set as the
+		// decode starts, so such a refusal keeps the request it was written
+		// for as the source of its envelope's request id.
+		m.unkeyed, m.own, m.ep = !rt.ep.Keyed, rt.own, rt.ep
 		if s := a.scripts[rt.ep.Name]; s != nil {
 			markRan(r)
 			s.ServeHTTP(w, r)
@@ -139,7 +145,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if allow := a.allowed(r); allow != "" {
-		w.Header().Set("Allow", allow)
+		put(w.Header(), fieldValue{"Allow", allow})
 		a.table.Catalog.WriteError(w, r, &Error{Code: CodeMethodNotAllowed, Message: "the path does not take this method"})
 		return
 	}
@@ -152,18 +158,23 @@ func requestIDOf(r *http.Request) (out *http.Request, id string) {
 	if id = httpserver.RequestIDFromContext(r.Context()); httpserver.ValidRequestID(id) {
 		return r, id
 	}
-	if id = r.Header.Get(httpserver.HeaderRequestID); !httpserver.ValidRequestID(id) {
+	// Before admission the request is read as sent, every spelling of the
+	// field counted: its first value.
+	if vs := field.Values(r.Header, httpserver.HeaderRequestID); len(vs) == 0 || !httpserver.ValidRequestID(vs[0]) {
 		id = httpserver.NewRequestID()
+	} else {
+		id = vs[0]
 	}
 	return r.WithContext(httpserver.WithRequestID(r.Context(), id)), id
 }
 
 // runID mints a Keyed request's own id before its claim, since a kept body
 // keeps its run's id and an inbound one is the caller's to choose; the
-// INFO line joins it to the inbound id an access log names.
+// INFO line joins it to the inbound id an access log names, which it
+// carries only as the attribute client_request_id, never in its message.
 func (a *API) runID(r *http.Request, ep *Endpoint, inbound string) (out *http.Request, id string) {
 	id = httpserver.NewRequestID()
-	a.log().InfoContext(r.Context(), "httpwire: a Keyed request runs under its own request id", "row", ep.Name, "request_id", id, "inbound_request_id", inbound)
+	a.log().InfoContext(r.Context(), "httpwire: a Keyed request runs under its own request id", "row", ep.Name, "request_id", id, "client_request_id", inbound)
 	return r.WithContext(httpserver.WithRequestID(r.Context(), id)), id
 }
 
@@ -191,22 +202,20 @@ func (a *API) allowed(r *http.Request) string {
 	return strings.Join(allow, ", ")
 }
 
-// CredentialNames names the credentials a browser attaches to the table's
-// requests by itself: every SchemeAPIKeyCookie scheme's cookie, in table
-// order, and EveryWrite when the table has a SchemeMutualTLS scheme. An app
-// merges it with its own names into httpserver's GateConfig.CredentialNames,
-// so the gate checks those writes for cross-origin.
-func (a *API) CredentialNames() httpserver.CredentialNames {
-	return credentialNames(a.table)
-}
-
-func credentialNames(t *Table) httpserver.CredentialNames {
+// CredentialNames names the credentials a browser attaches to t's requests
+// by itself: every SchemeAPIKeyCookie scheme's cookie, in table order, and
+// EveryWrite when t has a SchemeMutualTLS or SchemeAmbient scheme, whose
+// admission no cookie name can single out. It reads only t's Schemes,
+// so it answers the same before and after New. An app merges it with its own
+// names into httpserver's GateConfig.CredentialNames, so the gate checks
+// those writes for cross-origin.
+func (t *Table) CredentialNames() httpserver.CredentialNames {
 	var n httpserver.CredentialNames
 	for _, s := range t.Schemes {
 		switch s.Kind {
 		case SchemeAPIKeyCookie:
 			n.Cookies = append(n.Cookies, s.Param)
-		case SchemeMutualTLS:
+		case SchemeMutualTLS, SchemeAmbient:
 			n.EveryWrite = true
 		default:
 		}
@@ -214,28 +223,51 @@ func credentialNames(t *Table) httpserver.CredentialNames {
 	return n
 }
 
-// gateChecksWrites reports whether the gate checks t's writes for
-// cross-origin, and so whether a write row's union holds
-// cross_origin_refused and the binder refuses an ungated write.
+// gateChecksWrites reports whether t needs the gate to check its writes for
+// cross-origin.
 func gateChecksWrites(t *Table) bool {
-	n := credentialNames(t)
+	n := t.CredentialNames()
 	return len(n.Cookies) > 0 || n.EveryWrite
 }
 
-// gated answers internal_not_run, logged once for ep, to a write no gate
-// passed, since then nothing checked it for cross-origin.
+// gated answers internal_not_run to a write the gate did not check for
+// cross-origin over every credential the table names: one no gate passed,
+// or one whose gate's check does not cover the names (httpserver's
+// CrossOriginCovers: a gate whose names set EveryWrite covers every table).
+// Each case is logged once for ep, the second naming the first credential
+// the gate does not cover.
 func (a *API) gated(ep *Endpoint, next http.Handler) http.Handler {
-	var once sync.Once
+	names := a.table.CredentialNames()
+	var ungated, uncovered sync.Once
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if host, _ := httpserver.MatchedAuthority(r.Context()); host != "" {
+		if httpserver.CrossOriginCovers(r, names) {
 			next.ServeHTTP(w, r)
 			return
 		}
-		once.Do(func() {
-			a.log().ErrorContext(r.Context(), "httpwire: a write reached the API with no HTTPSGate or HTTPGate in front", attrRow, ep.Name, attrCode, CodeInternalNotRun)
-		})
+		if _, ok := httpserver.MatchedAuthority(r.Context()); !ok {
+			ungated.Do(func() {
+				a.log().ErrorContext(r.Context(), "httpwire: a write reached the API with no HTTPSGate or HTTPGate in front", attrRow, ep.Name, attrCode, CodeInternalNotRun)
+			})
+		} else {
+			uncovered.Do(func() {
+				a.log().ErrorContext(r.Context(), "httpwire: a write's gate does not check it for cross-origin over every credential the table names; build GateConfig.CredentialNames from Table.CredentialNames",
+					attrRow, ep.Name, attrCode, CodeInternalNotRun, "credential", uncoveredCredential(r, names))
+			})
+		}
 		a.table.Catalog.WriteError(w, r, &Error{Code: CodeInternalNotRun, Message: notRunMessage})
 	})
+}
+
+// uncoveredCredential names the first of names that the gate that matched r
+// does not cover: a cookie by its name, else every write, which names'
+// EveryWrite asks for.
+func uncoveredCredential(r *http.Request, names httpserver.CredentialNames) string {
+	for _, c := range names.Cookies {
+		if !httpserver.CrossOriginCovers(r, httpserver.CredentialNames{Cookies: []string{c}}) {
+			return "cookie " + c
+		}
+	}
+	return "every write"
 }
 
 // rowHandler is ep's handler under the binder's order: the gate check on a
@@ -264,7 +296,7 @@ func (a *API) rowHandler(ep *Endpoint, b *Binding) http.Handler {
 	return h
 }
 
-// http11 refuses an HTTP/1.0 request to a Raw row before anything else:
+// http11 refuses an HTTP/1.0 request to a Raw row before its admission:
 // HTTP/1.0 has no chunking and reads a closed connection as the answer's
 // end. RFC 9110 section 15.5.22 requires the Upgrade field and section 7.8
 // its connection option; net/http drops a closing HTTP/1.0 reply's
@@ -275,8 +307,7 @@ func (a *API) http11(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		w.Header().Set("Upgrade", "HTTP/1.1")
-		w.Header().Set("Connection", "Upgrade, close")
+		put(w.Header(), fieldValue{"Upgrade", "HTTP/1.1"}, fieldValue{headerConnection, "Upgrade, close"})
 		a.table.Catalog.WriteError(w, r, &Error{Code: CodeHTTP11Required, Message: "this answer needs HTTP/1.1 or HTTP/2"})
 	})
 }
@@ -343,20 +374,6 @@ type readCloser struct {
 	io.Closer
 }
 
-// headerValues is every value of the field name under any spelling of its
-// key, the canonical one first: net/http canonicalizes the wire's names,
-// but a middleware can set a map key in another case.
-func headerValues(h http.Header, name string) []string {
-	canon := textproto.CanonicalMIMEHeaderKey(name)
-	out := slices.Clone(h[canon])
-	for _, k := range slices.Sorted(maps.Keys(h)) {
-		if k != canon && strings.EqualFold(k, name) {
-			out = append(out, h[k]...)
-		}
-	}
-	return out
-}
-
 // handBody sets the body the handler reads: the JSON bytes the wire stage
 // read, an upload held to limit, or none.
 func handBody(aw *wireWriter, w http.ResponseWriter, r *http.Request, d *decoded, body []byte, upload bool, limit int) {
@@ -371,17 +388,17 @@ func handBody(aw *wireWriter, w http.ResponseWriter, r *http.Request, d *decoded
 	}
 }
 
-// run runs b's handler on ep's decoded parts.
 func (a *API) run(aw *wireWriter, r *http.Request, b *Binding, d *decoded) {
 	if b.kind == bindJSON {
-		a.runJSON(aw, r, aw.ep, b, d)
+		a.runJSON(aw, r, b, d)
 		return
 	}
 	a.runOwn(aw, r, b)
 }
 
-// recoverRow, deferred, answers a row's panic through failRow, passing
-// http.ErrAbortHandler untouched (net/http's silent abort).
+// recoverRow, deferred, answers a row's panic as its upload cap does
+// (answerOverCap), else through failRow, passing http.ErrAbortHandler
+// untouched (net/http's silent abort).
 func (a *API) recoverRow(aw *wireWriter) {
 	switch v := recover(); v {
 	case nil:
@@ -389,7 +406,7 @@ func (a *API) recoverRow(aw *wireWriter) {
 		panic(v)
 	default:
 		pa := slogx.PanicAttrs(v)
-		if aw.hold && answerOverCap(aw) {
+		if answerOverCap(aw) {
 			a.log().ErrorContext(aw.r.Context(), "httpwire: a row's handler panicked after reading past its upload cap", logArgs(pa, attrRow, aw.ep.Name, attrCode, CodeUploadOverCap)...)
 			return
 		}
@@ -403,7 +420,7 @@ func (a *API) recoverRow(aw *wireWriter) {
 func (a *API) failRow(aw *wireWriter, msg string, args ...any) {
 	ctx := aw.r.Context()
 	switch {
-	case aw.dropped:
+	case aw.replaced != "":
 		a.log().ErrorContext(ctx, msg, append([]any{attrRow, aw.ep.Name}, args...)...)
 	case aw.sent:
 		a.log().ErrorContext(ctx, msg, append([]any{attrRow, aw.ep.Name, "aborted", true}, args...)...)
@@ -414,9 +431,6 @@ func (a *API) failRow(aw *wireWriter, msg string, args ...any) {
 	}
 }
 
-// runOwn runs a Raw, Redirect or Stream producer. One that read past its
-// upload cap is answered upload_over_cap in place of whatever it started,
-// while nothing of it went out, else aborted.
 func (a *API) runOwn(aw *wireWriter, r *http.Request, b *Binding) {
 	aw.produce(r)
 	if aw.ep.SetsCredential {
@@ -439,53 +453,67 @@ func (a *API) runOwn(aw *wireWriter, r *http.Request, b *Binding) {
 	switch {
 	case answerOverCap(aw):
 		return
+	case aw.replaced == "" && aw.readOverCap():
+		a.failRow(aw, "httpwire: a row's producer read past its upload cap after its answer started")
+		return
 	case err != nil:
 		a.failRow(aw, "httpwire: a row's producer failed", "error_type", errType(err))
 		return
 	}
-	if aw.status == 0 {
-		aw.WriteHeader(http.StatusOK)
-	}
+	aw.returned()
 	if !aw.complete() {
 		a.failRow(aw, "httpwire: a row's producer wrote short of or past its Content-Length, or past the held-answer bound")
 	}
 }
 
-// answerOverCap answers upload_over_cap for a producer that read past its upload
-// cap, whatever it returned, while nothing of its answer went out, else
-// aborts; it reports false for one that did not.
+// answerOverCap answers upload_over_cap for a row whose handler read past
+// its upload cap, whatever it did next, while nothing of its answer went
+// out. It reports whether the cap answers: true also once a status or
+// write already replaced the answer with it (replace clears the body),
+// false for an answer another cause replaced or one that started, which
+// its caller hands to failRow.
 func answerOverCap(aw *wireWriter) bool {
-	if aw.body == nil || !aw.body.over || aw.dropped {
+	switch {
+	case aw.replaced == CodeUploadOverCap:
+		return true
+	case aw.replaced != "" || !aw.capped():
 		return false
-	}
-	if aw.sent {
-		panic(http.ErrAbortHandler)
 	}
 	aw.replace(overCap(aw.body.limit))
 	return true
 }
 
 // runJSON runs a JSON row's handler and writes its answer, once per
-// Idempotency-Key on a Keyed row.
-func (a *API) runJSON(w http.ResponseWriter, r *http.Request, ep *Endpoint, b *Binding, d *decoded) {
+// Idempotency-Key on a Keyed row. An upload read past its cap answers
+// before either return value is judged (answerOverCap); a Keyed row takes
+// no upload.
+func (a *API) runJSON(aw *wireWriter, r *http.Request, b *Binding, d *decoded) {
+	ep := aw.ep
 	run := func(w http.ResponseWriter, r *http.Request) {
-		rep, err := b.run(r.Context(), d)
-		if c, ok := d.upload.(*cappedBody); ok && c.over && err != nil {
-			a.table.Catalog.WriteError(w, r, overCap(c.limit))
+		var opened bool
+		rep, err := func() (reply, error) {
+			defer func() { opened = d.list.close() }()
+			return b.run(r.Context(), d)
+		}()
+		if answerOverCap(aw) {
 			return
 		}
-		if err != nil {
+		switch {
+		case err != nil:
 			a.writeError(w, r, ep, err)
-			return
+		case d.list != nil && d.list.sent != "" && !opened:
+			a.log().ErrorContext(r.Context(), "httpwire: a List row's handler answered without opening the cursor its request sent", "row", ep.Name)
+			a.table.Catalog.WriteError(w, r, &Error{Code: CodeInternalError})
+		default:
+			a.writeAnswer(w, r, ep, d, rep)
 		}
-		a.writeAnswer(w, r, ep, d, rep)
 	}
 	if ep.Keyed {
-		a.keyed(w, r, ep, d, run)
+		a.keyed(aw, r, ep, d, run)
 		return
 	}
 	markRan(r)
-	run(w, r)
+	run(aw, r)
 }
 
 // wireCheck refuses a write built for another wire version. A Keyed write
@@ -493,7 +521,7 @@ func (a *API) runJSON(w http.ResponseWriter, r *http.Request, ep *Endpoint, b *B
 // client was built from; another write naming none passes.
 func (a *API) wireCheck(keyed bool, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		vs := headerValues(r.Header, headerWireVersion)
+		vs := r.Header.Values(headerWireVersion)
 		if keyed && len(vs) == 0 {
 			a.table.Catalog.WriteError(w, r, &Error{Code: CodeWireMismatch, Message: "a keyed write must name the version of this API it was built for"})
 			return
@@ -513,7 +541,7 @@ func (a *API) wireCheck(keyed bool, next http.Handler) http.Handler {
 // type, the body to one strict JSON value, If-Match and the Idempotency-Key. It
 // answers the body bytes it read.
 func (a *API) wire(r *http.Request, ep *Endpoint) (*decoded, []byte, *Error) {
-	d, e := a.sentParts(r, ep)
+	d, e := sentParts(r, ep)
 	if e != nil {
 		return nil, nil, e
 	}
@@ -534,7 +562,7 @@ func (a *API) wire(r *http.Request, ep *Endpoint) (*decoded, []byte, *Error) {
 
 // sentParts reads the path values, the query and the declared headers as
 // sent.
-func (a *API) sentParts(r *http.Request, ep *Endpoint) (*decoded, *Error) {
+func sentParts(r *http.Request, ep *Endpoint) (*decoded, *Error) {
 	d := &decoded{}
 	wildcards, _ := pathWildcards(ep.Path)
 	for _, w := range wildcards {
@@ -548,10 +576,10 @@ func (a *API) sentParts(r *http.Request, ep *Endpoint) (*decoded, *Error) {
 		d.sent.path = append(d.sent.path, v)
 	}
 	if ep.Query != nil {
-		d.sent.query = sentQuery(r, ep.Query)
+		d.sent.query, d.sent.rawQuery = sentQuery(r, ep.Query)
 	}
 	if ep.Headers != nil {
-		d.sent.headers = a.sentHeaders(r, ep)
+		d.sent.headers = sentHeaders(r, ep)
 	}
 	return d, nil
 }
@@ -578,17 +606,15 @@ func (a *API) wireBody(r *http.Request, ep *Endpoint, d *decoded) ([]byte, *Erro
 	if len(b) == 0 {
 		return nil, &Error{Code: CodeBadBody, Message: msgEmptyBody}
 	}
-	if f := wireJSON(b, ep.Request); f != nil {
+	if f := wireJSON(b, ep.Request, jsonshape.SideRead); f != nil {
 		return nil, &Error{Code: CodeBadBody, Message: "the body does not match this request", Fields: writable([]errcode.Field{*f})}
 	}
 	d.jsonBody = b
 	return b, nil
 }
 
-// typed reads d's parts into the row's types, refusing what they or the
-// row's schema do not hold: the path, the query, the headers, the body,
-// then the cursor. On a Keyed row it runs after the lookup, so a body a
-// later release refuses still replays its record.
+// typed runs after a Keyed row's lookup, so a matching kept record replays
+// whatever this release's decode would refuse.
 func (a *API) typed(r *http.Request, ep *Endpoint, d *decoded) *Error {
 	if ep.Params != nil {
 		v, ok := decodePath(r, ep)
@@ -605,7 +631,7 @@ func (a *API) typed(r *http.Request, ep *Endpoint, d *decoded) *Error {
 		d.query = v
 	}
 	if ep.Headers != nil {
-		v, ok := a.decodeHeaders(r, ep)
+		v, ok := decodeHeaders(r, ep)
 		if !ok {
 			return &Error{Code: CodeBadHeader, Message: "the request headers do not match this request"}
 		}
@@ -624,36 +650,34 @@ func (a *API) typed(r *http.Request, ep *Endpoint, d *decoded) *Error {
 	return nil
 }
 
-// belowFloor refuses, and reports true for, a request whose client header
+// belowFloor refuses, and reports true for, a request whose Client-Version
 // names a version below the floor, or that lacks the header where the
 // floor requires it.
 func (a *API) belowFloor(w http.ResponseWriter, r *http.Request) bool {
 	f := a.o.floor
-	values := headerValues(r.Header, a.table.ClientHeader)
-	if len(values) == 0 && f.Required != nil && f.Required(r) {
-		a.table.Catalog.WriteError(w, r, &Error{Code: CodeUpgradeRequired, Message: f.Message("")})
-		return true
+	values := field.Values(r.Header, HeaderClientVersion)
+	missing := len(values) == 0 && f.Required != nil && f.Required(r)
+	if !missing && !slices.ContainsFunc(values, f.Below) {
+		return false
 	}
-	for _, v := range values {
-		if f.Below(v) {
-			a.table.Catalog.WriteError(w, r, &Error{Code: CodeUpgradeRequired, Message: f.Message(v)})
-			return true
-		}
-	}
-	return false
+	a.table.Catalog.WriteError(w, r, &Error{Code: CodeUpgradeRequired, Message: f.Message})
+	return true
 }
 
 // hold runs next under the app's hold, writing the hold's refusal, or
-// internal_not_run when the row may not answer it from the hold (WithHold).
+// internal_not_run when the row may not answer it from the hold. The
+// refusal resolves before its code is judged, so an issued one is judged
+// by its issued code.
 func (a *API) hold(ep *Endpoint, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		release, e := a.o.hold(bodiless(r))
 		if e != nil {
+			e, _, _ = markFor(w, r).resolve(e)
 			if !a.holdMayAnswer(ep, e.Code) {
-				a.log().ErrorContext(r.Context(), "httpwire: the hold refused with a code the row may not answer from it, answered internal_not_run", append([]any{"row", ep.Name}, a.table.Catalog.codeAttr(e.Code)...)...)
+				a.log().ErrorContext(r.Context(), "httpwire: the hold refused with a code the row may not answer from it, answered internal_not_run", append([]any{attrRow, ep.Name}, a.table.Catalog.codeAttr(e.Code)...)...)
 				e = &Error{Code: CodeInternalNotRun}
 			}
-			a.table.Catalog.WriteError(w, r, e)
+			a.table.Catalog.writeError(w, r, e, e.Code)
 			return
 		}
 		if release != nil {
@@ -663,13 +687,14 @@ func (a *API) hold(ep *Endpoint, next http.Handler) http.Handler {
 	})
 }
 
-// holdMayAnswer reports whether a hold's refusal with code is written as
-// returned. PreLookup implies NoEffect (NewCatalog); each of httpwire's
-// fixed codes but held_limit keeps the one meaning clients act on; a 401
-// needs a challenge a hold cannot give (RFC 9110 section 15.5.2).
+// holdMayAnswer reports whether a hold may refuse with code: a code of the
+// row's union that is PreLookup and NoEffect, since a hold answers before
+// the slot and the row's handler; each of httpwire's fixed codes but
+// held_limit keeps the one meaning clients act on; a 401 needs a challenge
+// a hold cannot give (RFC 9110 section 15.5.2).
 func (a *API) holdMayAnswer(ep *Endpoint, code errcode.Code) bool {
 	spec, _ := a.table.Catalog.Lookup(code)
-	return slices.Contains(ep.Errors, code) && a.table.Catalog.PreLookup(code) &&
+	return slices.Contains(ep.Errors, code) && a.table.Catalog.PreLookup(code) && spec.NoEffect &&
 		(code == CodeHeldLimit || !slices.Contains(preLookupCodes, code)) && spec.Status != http.StatusUnauthorized
 }
 
@@ -684,17 +709,15 @@ func (a *API) expected(ep *Endpoint, next http.Handler) http.Handler {
 }
 
 // accountExpected reports whether the request's Account-Expect passes for
-// its admitted session or key, answering account_mismatch when it does
-// not: a malformed or repeated field, one naming another account, any
-// present field for a key, and none on a write by a session or to a
-// SetsCredential row. So a screen built for one account never acts as
-// another. A Public row reads no account, so it checks nothing there.
+// its admitted principal by docs/concepts/accounts.md, answering
+// account_mismatch when it does not, so a screen built for one account
+// never acts as another.
 func (a *API) accountExpected(w http.ResponseWriter, r *http.Request, ep *Endpoint) bool {
 	if ep.Access.Class == Public {
 		return true
 	}
 	p := PrincipalOf(r.Context())
-	vs := headerValues(r.Header, headerAccountExpect)
+	vs := r.Header.Values(headerAccountExpect)
 	ok := len(vs) == 0 && (!isWrite(ep.Method) || p.kind != ShapeSession && !ep.SetsCredential)
 	if len(vs) == 1 {
 		got, parsed := parseSFString(strings.Trim(vs[0], " \t"))
@@ -740,7 +763,6 @@ func errType(v any) string {
 	return fmt.Sprintf("%T", v)
 }
 
-// logArgs answers kv followed by attrs, as one slog call's arguments.
 func logArgs(attrs []slog.Attr, kv ...any) []any {
 	for _, a := range attrs {
 		kv = append(kv, a)
@@ -890,16 +912,16 @@ func binderOnly(code errcode.Code) bool {
 	return code == CodeInternalError || own && !slices.Contains(guardOwnCodes, code)
 }
 
-// guardCodes names each code the guard declares for a row that only the
-// binder answers, or that the catalog does not flag PreLookup: the guard
-// answers before any slot is read.
+// guardCodes names each code the guard declares for a row (rowGuardCodes)
+// that only the binder answers, or that the catalog does not flag
+// PreLookup: the guard answers before any slot is read.
 func (c *newChecker) guardCodes() {
 	if c.o.guard == nil || c.t.Catalog == nil {
 		return
 	}
 	named := map[errcode.Code]bool{}
 	for i := range c.t.Endpoints {
-		for _, code := range c.o.guard.Codes(cloneAccess(c.t.Endpoints[i].Access)) {
+		for _, code := range rowGuardCodes(&c.t.Endpoints[i], c.o.guard.Codes) {
 			switch {
 			case named[code]:
 			case binderOnly(code):
@@ -955,14 +977,18 @@ func (c *newChecker) rowOptions(ep *Endpoint) {
 }
 
 func (c *newChecker) floor() {
-	f, header := c.o.floor, c.t.ClientHeader
+	f, on := c.o.floor, c.t.ClientVersion
 	switch {
-	case f == nil && header != "":
-		c.fail("ClientHeader %q needs WithClientFloor", header)
-	case f != nil && header == "":
-		c.fail("WithClientFloor is set, but the table has no ClientHeader")
-	case f != nil && (f.Below == nil || f.Message == nil):
+	case f == nil && on:
+		c.fail("the table's ClientVersion needs WithClientFloor")
+	case f != nil && !on:
+		c.fail("WithClientFloor is set, but the table's ClientVersion is false")
+	case f != nil && (f.Below == nil || f.Message == ""):
 		c.fail("WithClientFloor needs both Below and Message")
+	case f != nil:
+		if err := checkLine("Message", f.Message); err != nil {
+			c.fail("WithClientFloor: %v", err)
+		}
 	}
 }
 

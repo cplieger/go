@@ -1,7 +1,10 @@
 package jsonx_test
 
 import (
+	"encoding"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"maps"
@@ -13,7 +16,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/jsonx"
+	"github.com/cplieger/go/jsonx/v2"
 )
 
 // generous returns bounds no fixture in this file reaches except the one it is
@@ -333,6 +336,24 @@ type oddTagBeside struct {
 	Odd int `json:"a·b"`
 	Env map[string]string
 }
+
+// For deadset, as fault_provenance_test.go explains. deadset-go sees no
+// write through a promoted field, so these name the embedded one.
+//
+//nolint:modernize // embedlit: the named embedded field is the write deadset-go reads
+var (
+	_ = withEmbedded{embeddedBase: embeddedBase{ID: 0}, Env: nil}
+	_ = promotedEnv{envHolder: envHolder{Env: nil}}
+	_ = taggedEmbed{envHolder: envHolder{Env: nil}}
+)
+
+// For deadset, as fault_provenance_test.go explains.
+var (
+	_ = shallowEnv{deepEnv: deepEnv{Env: struct{ X int }{X: 0}}, Env: nil}
+	_ = twinEnv{envHolder: envHolder{Env: nil}, deepEnv: deepEnv{Env: struct{ X int }{X: 0}}}
+	_ = selfEmbedded{selfEmbedded: nil, Env: nil}
+	_ = oddTagBeside{Odd: 0, Env: nil}
+)
 
 // TestUnmarshalFollowsTheDestinationForRepeatedKeys pins which repeat each
 // destination refuses: names equal under strings.EqualFold where a struct
@@ -981,6 +1002,16 @@ type selfDecoding struct{ X int }
 
 func (*selfDecoding) UnmarshalJSON([]byte) error { return nil }
 
+// For deadset, as fault_provenance_test.go explains.
+var (
+	_ json.Unmarshaler = (*selfDecoding)(nil)
+
+	_ = tagWins{taggedX: taggedX{X: 0}, plainX: plainX{X: 0}}
+	_ = tagWinsStruct{taggedV: taggedV{V: struct{ B int }{B: 0}}, plainV: plainV{V: 0}}
+	_ = dashed{S: 0}
+	_ = selfDecoding{X: 0}
+)
+
 // stdlibRefusesUnknown reports whether encoding/json's DisallowUnknownFields
 // refuses body into a fresh value of dst's element type. That refusal is an
 // untyped error, so only its text tells it from a type error.
@@ -1115,5 +1146,117 @@ func TestAnUnknownFieldErrorCarriesNoDocumentBytes(t *testing.T) {
 		if text := fmt.Sprintf(format, err); strings.Contains(text, "MARKER") {
 			t.Errorf("Sprintf(%q, err) = %q, carries the member name", format, text)
 		}
+	}
+}
+
+// errOwnDecode is the error a destination's own decode method returns.
+var errOwnDecode = errors.New("own decode refused")
+
+// ownJSON and ownText are destinations whose own decode methods refuse.
+type (
+	ownJSON struct{}
+	ownText struct{}
+	ownFrom struct{}
+	// ownNested calls Unmarshal itself, so its refusal is jsonx's own type.
+	ownNested struct{}
+)
+
+func (*ownJSON) UnmarshalJSON([]byte) error { return errOwnDecode }
+func (*ownText) UnmarshalText([]byte) error { return errOwnDecode }
+
+func (*ownFrom) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	_ = dec.SkipValue()
+	return errOwnDecode
+}
+
+func (*ownNested) UnmarshalJSON([]byte) error {
+	var v pair
+	return jsonx.Unmarshal([]byte(`{"a":1,"a":2}`), &v, jsonx.Limits{})
+}
+
+var (
+	_ json.Unmarshaler         = (*ownJSON)(nil)
+	_ encoding.TextUnmarshaler = (*ownText)(nil)
+	_ jsonv2.UnmarshalerFrom   = (*ownFrom)(nil)
+	_ json.Unmarshaler         = (*ownNested)(nil)
+)
+
+// TestUnmarshalReturnsADecodeFailureAsAValueError pins the line between the
+// two kinds of refusal: every failure of the decode is a *jsonx.ValueError
+// around the decoder's or the method's own error, and every refusal of the
+// document by jsonx itself is not.
+func TestUnmarshalReturnsADecodeFailureAsAValueError(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		body string
+		dst  any
+		lim  jsonx.Limits
+		// inner reports whether the ValueError holds the expected error.
+		inner func(error) bool
+	}{
+		{"a JSON kind its Go type refuses", `{"a":"x"}`, new(pair), jsonx.Limits{}, isTypeError},
+		{"a number past its Go type's range", `300`, new(int8), jsonx.Limits{}, isTypeError},
+		{"an UnmarshalJSON error", `{}`, new(ownJSON), jsonx.Limits{}, isOwnDecode},
+		{"an UnmarshalText error", `"x"`, new(ownText), jsonx.Limits{}, isOwnDecode},
+		{"an UnmarshalJSONFrom error", `{}`, new(ownFrom), jsonx.Limits{}, isOwnDecode},
+		{"a method's own jsonx refusal", `{}`, new(ownNested), jsonx.Limits{}, isRepeatedKeyAt(7)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := jsonx.Unmarshal([]byte(tc.body), tc.dst, tc.lim)
+			ve, ok := errors.AsType[*jsonx.ValueError](err)
+			if !ok {
+				t.Fatalf("Unmarshal = %v (%T), want a *jsonx.ValueError", err, err)
+			}
+			if !tc.inner(ve.Unwrap()) {
+				t.Errorf("Unwrap() = %v (%T), want the decoder's or the method's own error", ve.Unwrap(), ve.Unwrap())
+			}
+			if ve.Error() != ve.Unwrap().Error() {
+				t.Errorf("Error() = %q, want the inner error's text %q", ve.Error(), ve.Unwrap().Error())
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name string
+		body string
+		dst  any
+		lim  jsonx.Limits
+		want error
+	}{
+		{"a repeated key", `{"a":1,"a":2}`, new(pair), jsonx.Limits{}, jsonx.ErrDuplicateKey},
+		{"text that is not UTF-8", "\"\xff\"", new(string), jsonx.Limits{}, jsonx.ErrInvalidUTF8},
+		{"a document that is not JSON", `{"a":`, new(pair), jsonx.Limits{}, jsonx.ErrMalformed},
+		{"data after the value", `1 2`, new(int), jsonx.Limits{}, jsonx.ErrTrailingData},
+		{"an unknown member", `{"c":1}`, new(pair), jsonx.Limits{RefuseUnknownFields: true}, jsonx.ErrUnknownField},
+		{"a bound", `[1,2]`, new([]int), jsonx.Limits{MaxElements: 1}, jsonx.ErrLimit},
+		{"no destination", `1`, nil, jsonx.Limits{}, jsonx.ErrNoDestination},
+		{"a negative bound", `1`, new(int), jsonx.Limits{MaxDepth: -1}, jsonx.ErrInvalidLimits},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := jsonx.Unmarshal([]byte(tc.body), tc.dst, tc.lim)
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("Unmarshal = %v, want %v", err, tc.want)
+			}
+			if _, ok := errors.AsType[*jsonx.ValueError](err); ok {
+				t.Errorf("Unmarshal = %v is a *jsonx.ValueError, want jsonx's own refusal of the document", err)
+			}
+		})
+	}
+}
+
+func isTypeError(err error) bool {
+	_, ok := errors.AsType[*json.UnmarshalTypeError](err)
+	return ok
+}
+
+func isOwnDecode(err error) bool { return errors.Is(err, errOwnDecode) }
+
+// isRepeatedKeyAt reports an *OffsetError for a repeated key at offset.
+func isRepeatedKeyAt(offset int) func(error) bool {
+	return func(err error) bool {
+		oe, ok := errors.AsType[*jsonx.OffsetError](err)
+		return ok && errors.Is(oe, jsonx.ErrDuplicateKey) && oe.Offset == offset
 	}
 }

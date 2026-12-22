@@ -6,6 +6,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"syscall"
 
 	"github.com/cplieger/go/filesafe/internal/osreason"
 )
@@ -19,8 +20,9 @@ var (
 	ErrUnsafePath = errors.New("filesafe: unsafe path")
 	// ErrInvalidArgument is returned for an argument no call could mean: a
 	// non-positive sweep maxAge, a negative read maxBytes, WithMode(0),
-	// WithDataMode(0) or WithMkdirMode(0), and a nil reader or walk function. Nothing is created
-	// or removed first. Match with errors.Is.
+	// WithDataMode(0) or WithMkdirMode(0), WithOwner where it cannot apply,
+	// and a nil reader or walk function. Nothing is created or removed first.
+	// Match with errors.Is.
 	ErrInvalidArgument = errors.New("filesafe: invalid argument")
 	// ErrFileTooLarge is returned when a file exceeds the ReadBounded /
 	// ReadBoundedFile size limit, or content exceeds a WithMaxBytes write cap
@@ -29,47 +31,43 @@ var (
 	ErrFileTooLarge = errors.New("filesafe: file too large")
 	// ErrSymlinkTarget is returned when the target path is a symlink, which
 	// every write entry point, OpenRegularNoFollow, OpenRegularInRootNoFollow,
-	// EnsurePrivateDir, the CheckPrivateDir pair, CheckDataDir, EnsureDataDir
-	// and the lease functions refuse, and by OpenParentInRoot (so
-	// RemoveFileInRoot) for a symlinked ancestor.
+	// the private and data directory forms and the lease functions refuse, and
+	// by OpenParentInRoot (so RemoveFileInRoot) for a symlinked ancestor.
 	ErrSymlinkTarget = errors.New("filesafe: target is a symlink")
-	// ErrRaced is returned when a name changed between a check and the open
-	// after it: by OpenRegularInRootNoFollow, CheckPrivateDirInRoot,
-	// SyncDirInRoot, the lease functions and OpenParentInRoot (so
-	// RemoveFileInRoot). A lease also returns it when the name no longer
-	// reaches the file it locked, and instead of ErrLeaseHeld when the busy
-	// file is no longer the one at the name. A retry is the sane response,
-	// unlike ErrSymlinkTarget, a permanent verdict about what is at the name.
-	// Match with errors.Is.
+	// ErrRaced is returned when a name changed between a check and the act
+	// after it: by OpenRegularInRootNoFollow, the directory ensures and rooted
+	// checks, SyncDirInRoot, the lease functions (also for a lock file no
+	// longer at the name, instead of ErrLeaseHeld for one), OpenParentInRoot
+	// (so RemoveFileInRoot), and a write or probe whose mkdir-made level was
+	// then gone, not a directory, another one or, under WithMkdirMode, not
+	// empty. A retry is the sane response, unlike ErrSymlinkTarget, a permanent
+	// verdict about what is at the name. Match with errors.Is.
 	ErrRaced = errors.New("filesafe: path changed between the check and the open")
 	// ErrNotRegular is returned when a name resolves to something other than a
 	// regular file, which ReadBounded, ReadBoundedInRoot, the OpenRegular
-	// functions, RemoveFileInRoot, every write entry point, CheckPrivateFile,
-	// CheckDataFile and the lease functions refuse. Match with errors.Is; for
-	// the mode, errors.As a *NotRegularError.
+	// functions, RemoveFileInRoot, every write entry point, CheckDataFile and
+	// the lease functions refuse. Match with errors.Is; for the mode,
+	// errors.As a *NotRegularError.
 	ErrNotRegular = errors.New("filesafe: not a regular file")
-	// ErrNotDirectory is returned by EnsurePrivateDir, the CheckPrivateDir
-	// pair, CheckDataDir and EnsureDataDir when the name is occupied by
-	// something other than a directory, and
-	// by OpenParentInRoot for an ancestor of the name that is neither a
-	// directory nor a symlink. Match with errors.Is; for the mode, errors.As
-	// a *NotDirectoryError.
+	// ErrNotDirectory is returned by the private and data directory forms when
+	// the name is occupied by something other than a directory, and by
+	// OpenParentInRoot for an ancestor of the name that is neither a directory
+	// nor a symlink. Match with errors.Is; for the mode, errors.As a
+	// *NotDirectoryError.
 	ErrNotDirectory = errors.New("filesafe: not a directory")
-	// ErrNotOwned is returned by EnsurePrivateDir, the CheckPrivateDir pair,
-	// CheckPrivateFile, the data forms (CheckDataDir, EnsureDataDir and
-	// CheckDataFile) and the lease functions when the object's owner is not the
-	// effective uid or could not be determined, wrapping the permission error
-	// when that owner's mode refused the lookup or open. Match with errors.Is;
-	// for the uids, errors.As a *NotOwnedError.
-	ErrNotOwned = errors.New("filesafe: not owned by the effective uid")
-	// ErrModeTooOpen is returned when a private directory or key file grants
-	// wider access than its owner's: a directory's group or other mode bits, a
-	// key file's bits beyond 0600, an access-control entry granting another
-	// principal more than the metadata reads, or a list that could not be read
-	// or decoded. EnsurePrivateDir returns it unless WithRepairOwnedDir repairs
-	// the mode; CheckPrivateFile, the CheckPrivateDir pair and a write under
-	// WithMode return it too. Match with errors.Is; for the mode and the
-	// principals, errors.As a *ModeTooOpenError.
+	// ErrNotOwned is returned by the private and data directory forms,
+	// CheckDataFile and the lease functions when the object's owner is not the
+	// expected one (the effective uid, or WithOwner's uid) or could not be
+	// determined, wrapping the permission error when that owner's mode refused
+	// the lookup or open. Match with errors.Is; for the uids, errors.As a
+	// *NotOwnedError.
+	ErrNotOwned = errors.New("filesafe: not owned by the expected uid")
+	// ErrModeTooOpen was the refusal of a private directory or key file whose
+	// mode or access-control list granted wider access than its owner's.
+	//
+	// Deprecated: no function returns it; reach is reported as a *Reach. The
+	// declaration stays for code that still names it and goes at the next
+	// major version.
 	ErrModeTooOpen = errors.New("filesafe: wider access than a private file or directory allows")
 	// ErrLeaseHeld is returned by TryLease and TrySharedLease while another
 	// holder has the lease, and by AcquireLease and AcquireSharedLease when ctx
@@ -77,13 +75,15 @@ var (
 	ErrLeaseHeld = errors.New("filesafe: lease held by another holder")
 	// ErrModeNotStored is returned when the mode read back after a chmod does
 	// not match what was requested, a mount property rather than a permission
-	// error: by EnforceMode, a write or probe under WithMode or WithMkdirMode,
-	// and EnsurePrivateDir. Match with errors.Is; for both modes, errors.As a
-	// *ModeNotStoredError.
+	// error: by EnforceMode and by a write or probe under WithMkdirMode. Match
+	// with errors.Is; for both modes, errors.As a *ModeNotStoredError.
 	ErrModeNotStored = errors.New("filesafe: filesystem did not store the requested mode")
 	// ErrParentNotSynced is returned by EnsurePrivateDir and EnsureDataDir
-	// when dir's parent could not be fsynced; unlike their other errors, a
-	// retry is safe (PrivateDirResult). Match with errors.Is.
+	// when dir's parent could not be opened for its sync, an unreadable
+	// parent aside, or fsynced, and by EnsurePrivateDirInRoot and
+	// EnsureDataDirInRoot when the parent they hold could not be fsynced;
+	// unlike their other errors, a retry is safe (PrivateDirResult). Match
+	// with errors.Is.
 	ErrParentNotSynced = errors.New("filesafe: parent directory not synced")
 	// ErrAborted is returned by PendingFile.Commit when the pending file was
 	// already aborted by a prior Cleanup or Close.
@@ -97,10 +97,9 @@ var (
 	// Windows reports the same way. Match with errors.Is.
 	ErrFileBusy = errors.New("filesafe: target in use or access denied")
 	// ErrModeUnsupported is returned on Windows, where Go's chmod only sets the
-	// read-only attribute, by EnforceMode, EnsurePrivateDir, the CheckPrivateDir
-	// pair, CheckPrivateFile, the data forms, the lease functions and any write
-	// or probe given a nonzero WithMode, WithDataMode or WithMkdirMode, before
-	// anything is created. The *InRoot lease forms return it on macOS and the
+	// read-only attribute, by EnforceMode, the private and data forms, the
+	// lease functions and any write or probe given a nonzero WithMode,
+	// WithDataMode or WithMkdirMode, before anything is created. The *InRoot lease forms return it on macOS and the
 	// BSDs too, where package syscall has no openat(2); it wraps
 	// errors.ErrUnsupported in both cases. Match with errors.Is.
 	ErrModeUnsupported = errors.New("filesafe: file modes are not supported on this platform")
@@ -120,28 +119,188 @@ func pathBearing(err error) bool {
 	return ok
 }
 
+// osFailure reports whether err is an operating-system failure a refusal
+// names: one of pathBearing's shapes, or a cause already reduced from one at
+// its source (a syscall.Errno, or the fixed text of a reducedError).
+func osFailure(err error) bool {
+	if pathBearing(err) {
+		return true
+	}
+	if _, ok := errors.AsType[syscall.Errno](err); ok {
+		return true
+	}
+	_, ok := errors.AsType[*reducedError](err)
+	return ok
+}
+
 // nameOSErr gives an operating-system failure this package hands back the
 // redacting wrapper, so no public refusal renders the path while errors.Is,
-// errors.As and FailedName still reach the cause. Only this package's own
-// named error passes through as the outermost value: a join or %w wrapper
-// around one can render a path on another branch, so it is wrapped whole.
+// errors.As and FailedName still reach the cause. It is for a cause whose path
+// errors name only the caller's own name, as passed and cleaned; a cause
+// naming anything this package derived goes through derivedErr. Only this
+// package's own named error passes through as the outermost value: a join or
+// %w wrapper around one can render a path on another branch, so it is wrapped
+// whole.
 func nameOSErr(name, detail string, err error) error {
-	if _, named := err.(namedError); named || !pathBearing(err) {
+	if _, named := err.(namedError); named || !osFailure(err) {
 		return err
 	}
 	return &NameError{name: new(name), Detail: detail, cause: holdCause(err)}
 }
 
-// callerPath puts a copy of err's first path error, carrying the name the
-// caller gave, ahead of err itself. The directory opens pass dirOpenName's
-// appended separator to the kernel, and errors.As must find the caller's
-// form first, while errors.Is still reaches every error in the original tree.
+// derivedErr is nameOSErr for a failure on a name this package derived: a
+// temp or probe file, a lock file's staging name, a computed parent, ancestor
+// or path component, a directory entry a walk found, or a descriptor this
+// package opened, whose name joins root.Name() or adds ".". The cause is
+// reduced (ReduceOSError), so errors.As reaches no path while errors.Is still
+// matches it, fs.ErrClosed included (security.md: a derived path is reduced
+// before it is wrapped).
+func derivedErr(name, detail string, err error) error {
+	if _, named := err.(namedError); named || !osFailure(err) {
+		return err
+	}
+	return &NameError{name: new(name), Detail: detail, cause: holdCause(ReduceOSError(err))}
+}
+
+// leafPathErr renames a leaf operation's *fs.PathError from the base the pin
+// saw to the whole name the caller gave.
+func leafPathErr(err error, clean string) error {
+	if pErr, ok := errors.AsType[*fs.PathError](err); ok {
+		return &fs.PathError{Op: pErr.Op, Path: clean, Err: pErr.Err}
+	}
+	return err
+}
+
+// callerPath replaces err, whose first path error names a spelling of the
+// caller's name this package made (dirOpenName's appended separator), by a
+// copy of that error carrying the name as the caller gave it, its cause
+// reduced, so errors.As reaches no other spelling. An err with no path error
+// comes back as it is.
 func callerPath(name string, err error) error {
 	pe, ok := errors.AsType[*fs.PathError](err)
 	if !ok {
 		return err
 	}
-	return errors.Join(&fs.PathError{Op: pe.Op, Path: name, Err: pe.Err}, err)
+	return &fs.PathError{Op: pe.Op, Path: name, Err: ReduceOSError(pe.Err)}
+}
+
+// ReduceOSError returns the syscall.Errno held by the first *fs.PathError,
+// *os.LinkError or *os.SyscallError that errors.As would find in err's tree.
+// When that type's cause holds no errno, it returns an error with fixed text
+// that errors.Is matches as the cause does, and through which neither
+// errors.As nor Unwrap reaches the cause. A nil one of those types, or one
+// with no cause, gives "filesafe: operating-system error" and matches no
+// error. err comes back unchanged when its tree holds none of these types,
+// and nil stays nil. It is for a path the caller derived, such as a lock file.
+func ReduceOSError(err error) error {
+	node := firstPathType(err)
+	if node == nil {
+		return err
+	}
+	cause := causeOf(node)
+	if errno, ok := errors.AsType[syscall.Errno](cause); ok {
+		return errno
+	}
+	return &reducedError{text: reducedText(cause), match: func(target error) bool { return errors.Is(cause, target) }}
+}
+
+// reducedError is a cause that holds no errno, reduced to fixed text. Only
+// its matcher holds the cause, so fmt, encoding and errors.As cannot reach it.
+type reducedError struct {
+	match func(error) bool
+	text  string
+}
+
+func (e *reducedError) Error() string { return e.text }
+
+func (e *reducedError) Is(target error) bool { return e.match(target) }
+
+// reducedTexts holds the texts a reduced cause renders: the first sentinel it
+// matches decides, and each text is that sentinel's own.
+var reducedTexts = []struct {
+	err  error
+	text string
+}{
+	{fs.ErrInvalid, "invalid argument"},
+	{fs.ErrPermission, "permission denied"},
+	{fs.ErrExist, "file already exists"},
+	{fs.ErrNotExist, "file does not exist"},
+	{fs.ErrClosed, "file already closed"},
+	{errors.ErrUnsupported, "unsupported operation"},
+	{os.ErrDeadlineExceeded, "i/o timeout"},
+}
+
+func reducedText(cause error) string {
+	for _, r := range reducedTexts {
+		if errors.Is(cause, r.err) {
+			return r.text
+		}
+	}
+	return "filesafe: operating-system error"
+}
+
+// firstPathType returns the first *fs.PathError, *os.LinkError or
+// *os.SyscallError in err's tree, in errors.As's order, As methods included,
+// and nil for none. A nil pointer of those types counts as found.
+func firstPathType(err error) error {
+	for err != nil {
+		switch err.(type) {
+		case *fs.PathError, *os.LinkError, *os.SyscallError:
+			return err
+		}
+		if node := asPathType(err); node != nil {
+			return node
+		}
+		switch u := err.(type) {
+		case interface{ Unwrap() error }:
+			err = u.Unwrap()
+		case interface{ Unwrap() []error }:
+			for _, e := range u.Unwrap() {
+				if node := firstPathType(e); node != nil {
+					return node
+				}
+			}
+			return nil
+		default:
+			return nil
+		}
+	}
+	return nil
+}
+
+func asPathType(err error) error {
+	as, ok := err.(interface{ As(any) bool })
+	if !ok {
+		return nil
+	}
+	if pe := new(*fs.PathError); as.As(pe) {
+		return *pe
+	}
+	if le := new(*os.LinkError); as.As(le) {
+		return *le
+	}
+	if se := new(*os.SyscallError); as.As(se) {
+		return *se
+	}
+	return nil
+}
+
+func causeOf(node error) error {
+	switch e := node.(type) {
+	case *fs.PathError:
+		if e != nil {
+			return e.Err
+		}
+	case *os.LinkError:
+		if e != nil {
+			return e.Err
+		}
+	case *os.SyscallError:
+		if e != nil {
+			return e.Err
+		}
+	}
+	return nil
 }
 
 // namedError is implemented by every error type here that refused a name.
@@ -160,8 +319,8 @@ func unboxName(p *string) string {
 
 // FailedName returns the path, root-relative name or path component the
 // refusal in err was about, and whether err holds one: it reaches
-// *NameError, *WriteError, *NotRegularError, *ModeTooOpenError,
-// *NotDirectoryError, *NotOwnedError and *ModeNotStoredError through
+// *NameError, *WriteError, *NotRegularError, *NotDirectoryError,
+// *NotOwnedError and *ModeNotStoredError through
 // errors.As, so one call covers every refusal this package reports about a
 // name. No rendering of the error holds the name (see NameError), so this and
 // each type's Name method are the way to it. *FileTooLargeError is about two
@@ -241,8 +400,8 @@ type WritePhase int
 const (
 	// PhaseTempCreate indicates failure opening the destination for writing:
 	// opening the target's parent directory (the absolute-path entry points
-	// open it as an *os.Root), creating the temp file inside it, or, under
-	// WithMode, proving the new temp owner-only before any data is written.
+	// open it as an *os.Root), creating the temp file inside it, or, under a
+	// mode option, setting the new temp's mode before any data is written.
 	PhaseTempCreate WritePhase = iota + 1
 	// PhaseTempWrite indicates failure writing to the temp file.
 	PhaseTempWrite
@@ -285,13 +444,11 @@ func (p WritePhase) String() string {
 
 // WriteError wraps a failure inside an atomic write, once its temp file is
 // being created, with the phase that failed. Every phase before PhaseRename
-// left the final path untouched by this write; PhaseRename's own doc owns
-// what it leaves unknown. A refusal before the temp file (a bad argument or
-// option, a done context, an over-cap size, a bad target, an uncreatable
-// parent directory) is a *NameError or a plain error matching its sentinel,
-// and so are the two barrier failures after staging: a done context and a
-// WithMaxBytes cap the staged size exceeds. Like NameError, no rendering of
-// it holds the name or the cause; errors.As reaches the cause.
+// left the final path untouched; PhaseRename's doc owns what it leaves
+// unknown. A refusal before the temp file, and the two barrier failures after
+// staging (a done context, a WithMaxBytes cap the staged size exceeds), are a
+// *NameError or a plain error matching its sentinel. No rendering of it holds
+// the name or the cause; errors.As reaches the cause.
 type WriteError struct {
 	cause *causeHolder
 	name  *string
@@ -301,19 +458,43 @@ type WriteError struct {
 
 // Error renders "filesafe: <phase>: <reason>", where reason is the text of the
 // first syscall.Errno in the cause's tree. It renders neither the name nor the
-// cause's own text, which in most phases is an *fs.PathError's or
-// *os.LinkError's and names the path. A zero WriteError renders "no cause" and
-// a cause carrying no errno "no operating system reason".
+// cause's own text. A cause with no errno that is a *NotOwnedError,
+// *NotRegularError, *NotDirectoryError, *ModeNotStoredError or
+// *ModeTooOpenError renders that refusal's fixed reason, such as "not owned
+// by the expected uid" for a staging temp another uid owns. A zero
+// WriteError renders "no cause", and any other cause with no errno "no
+// operating system reason".
 func (e *WriteError) Error() string {
 	msg := "filesafe: " + e.Phase.String()
 	cause := e.cause.unwrap()
-	switch {
-	case cause == nil:
-		return msg + ": no cause"
-	case osreason.Reason(cause) == "":
-		return msg + ": no operating system reason"
+	if reason := osreason.Reason(cause); reason != "" {
+		return msg + ": " + reason
 	}
-	return msg + ": " + osreason.Reason(cause)
+	if reason := ownReason(cause); reason != "" {
+		return msg + ": " + reason
+	}
+	if cause == nil {
+		return msg + ": no cause"
+	}
+	return msg + ": no operating system reason"
+}
+
+// ownReason is the fixed reason of a refusal type Error names, and "" for any
+// other error.
+func ownReason(err error) string {
+	switch err.(type) { //nolint:errorlint // the cause itself, never one it wraps, decides the rendered text
+	case *NotOwnedError:
+		return "not owned by the expected uid"
+	case *NotRegularError:
+		return "not a regular file"
+	case *NotDirectoryError:
+		return "not a directory"
+	case *ModeNotStoredError:
+		return "filesystem did not store the requested mode"
+	case *ModeTooOpenError:
+		return "wider access than a private file or directory allows"
+	}
+	return ""
 }
 
 // Format writes Error at every verb, for a copy too, as NameError's does.
@@ -389,17 +570,21 @@ func notRegular(name string, mode os.FileMode) error {
 	return &NotRegularError{name: new(name), Mode: mode}
 }
 
-// ModeTooOpenError reports that a private directory or key file grants wider
-// access than its owner's, and carries what decided it, so a caller
-// describing the refusal never stats the path again. It unwraps to
-// ErrModeTooOpen.
+// ModeTooOpenError was the refusal of a private directory or key file whose
+// mode or access-control list granted wider access than its owner's. It
+// unwraps to ErrModeTooOpen.
+//
+// Deprecated: no function returns it; reach is reported as a *Reach. The
+// declaration stays for code that still names it and goes at the next major
+// version.
 type ModeTooOpenError struct {
 	name *string
 	// Mode is what the check read from the open handle: the permission bits
 	// plus setuid, setgid and sticky.
 	Mode os.FileMode
-	// Principals is the classes of principal the object's access-control list
-	// grants access to, and zero when the mode decided.
+	// Principals is the classes of principal besides the effective uid that the
+	// object's access-control list grants access to, and zero when the mode
+	// decided.
 	Principals PrincipalClass
 }
 
@@ -419,8 +604,6 @@ func (*ModeTooOpenError) Unwrap() error { return ErrModeTooOpen }
 // Name returns the path or root-relative name as the caller supplied it,
 // cleaned.
 func (e *ModeTooOpenError) Name() string { return unboxName(e.name) }
-
-func (e *ModeTooOpenError) failedName() string { return e.Name() }
 
 // NotDirectoryError reports that a name resolved to something other than a
 // directory, and carries the mode that decided it. It unwraps to
@@ -457,32 +640,39 @@ func notDirectory(name string, mode os.FileMode) error {
 }
 
 // NotOwnedError reports that a directory, a key or data file, or a lock file
-// is not owned by the effective uid, and carries both uids the check
-// compared. It unwraps to ErrNotOwned.
+// is not owned by the uid the check expected, and carries the uids involved.
+// It unwraps to ErrNotOwned.
 type NotOwnedError struct {
 	name *string
 	// Owner is the uid that owns Name, or -1 when it could not be determined.
 	// A uid is never negative, on 32-bit platforms too.
 	Owner int64
-	// EUID is the effective uid Owner was compared with.
+	// EUID is the effective uid of the calling process.
 	EUID int64
+	// ExpectedUID is the uid Owner was compared with: EUID, or WithOwner's
+	// uid.
+	ExpectedUID int64
 }
 
-// Error renders the verdict and both uids.
+// Error renders the verdict, the owner and the expected uid, named the
+// effective uid when it is one.
 func (e *NotOwnedError) Error() string {
 	if e.Owner < 0 {
 		return ErrNotOwned.Error() + ": ownership could not be determined"
 	}
-	return fmt.Sprintf("%s: owned by uid %d, want the effective uid %d; its owner could replace the checked path",
-		ErrNotOwned.Error(), e.Owner, e.EUID)
+	want := "uid"
+	if e.ExpectedUID == e.EUID {
+		want = "the effective uid"
+	}
+	return fmt.Sprintf("%s: owned by uid %d, want %s %d; its owner could replace the checked path",
+		ErrNotOwned.Error(), e.Owner, want, e.ExpectedUID)
 }
 
 // Unwrap returns ErrNotOwned, so errors.Is matches the verdict.
 func (*NotOwnedError) Unwrap() error { return ErrNotOwned }
 
 // Name returns the path or root-relative name checked, cleaned, as the caller
-// supplied it. When a lookup of a root's own directory is refused, it is the
-// path the root was opened at, the path its owner was read from.
+// supplied it.
 func (e *NotOwnedError) Name() string { return unboxName(e.name) }
 
 func (e *NotOwnedError) failedName() string { return e.Name() }

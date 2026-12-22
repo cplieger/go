@@ -3,11 +3,16 @@ package ownersock
 import (
 	"fmt"
 	"net"
+	"os"
+	"strconv"
+	"strings"
 	"syscall"
 )
 
-// socketPeerUID reads the connecting process's effective uid, which
-// SO_PEERCRED (unix(7)) records when the peer called connect.
+func platformErr() error { return nil }
+
+// socketPeerUID reads the uid SO_PEERCRED (unix(7)) recorded for the peer
+// when it called connect(2) or listen(2).
 func socketPeerUID(c *net.UnixConn) (int, error) {
 	rc, err := c.SyscallConn()
 	if err != nil {
@@ -25,5 +30,23 @@ func socketPeerUID(c *net.UnixConn) (int, error) {
 	if credErr != nil {
 		return -1, fmt.Errorf("SO_PEERCRED: %w", credErr)
 	}
+	if int64(cred.Uid) == overflowUID() {
+		return -1, errOverflowPeer
+	}
 	return int(cred.Uid), nil
+}
+
+// overflowUID reads /proc/sys/kernel/overflowuid at each check, so a change
+// of the setting is followed, and falls back to the kernel's default 65534
+// where that file cannot be read.
+var overflowUID = func() int64 {
+	b, err := os.ReadFile("/proc/sys/kernel/overflowuid")
+	if err != nil {
+		return 65534
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
+	if err != nil {
+		return 65534
+	}
+	return n
 }

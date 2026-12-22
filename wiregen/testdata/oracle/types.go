@@ -153,13 +153,6 @@ type Req struct {
 	Fields
 }
 
-// SeedReqEmbedPtr is a request promoting a field through an embedded pointer
-// to an unexported struct.
-type SeedReqEmbedPtr struct {
-	*hidden
-	ID int32 `json:"id"`
-}
-
 // OutLevel has MarshalText but no UnmarshalText.
 type OutLevel uint8
 

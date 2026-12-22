@@ -6,7 +6,6 @@ const DATE_TIME =
 
 const MINUTE = 60_000;
 const DAY = 86_400_000;
-const NAMED_LENGTH = 64;
 
 function isLeap(y: number): boolean {
   return y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0);
@@ -27,25 +26,20 @@ function daysFromCivil(year: number, m: number, d: number): number {
   return era * 146_097 + yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy - 719_468;
 }
 
-function refuse(text: string): SyntaxError {
-  const named =
-    text.length > NAMED_LENGTH
-      ? `${JSON.stringify(text.slice(0, NAMED_LENGTH))}…`
-      : JSON.stringify(text);
-  return new SyntaxError(`parseInstant: not an RFC 3339 date-time: ${named}`);
-}
+const REFUSED = "parseInstant: not an RFC 3339 date-time";
 
 /**
  * Reads a wire instant, RFC 3339 `date-time` as a Go server writes it (uppercase `T`, 0 to 9
  * fraction digits, `Z` or a `±hh:mm` offset), as Unix milliseconds. Digits past the third are
  * truncated toward the earlier millisecond, so two instants within one millisecond compare equal.
- * Any other text throws a `SyntaxError` naming it. Compare instants through this, never as text;
- * a `<time datetime>` takes `new Date(parseInstant(text)).toISOString()`.
+ * Any other text throws a `SyntaxError` that names none of it, since it comes from a server.
+ * Compare instants through this, never as text; a `<time datetime>` takes
+ * `new Date(parseInstant(text)).toISOString()`.
  */
 export function parseInstant(text: string): number {
   const m = DATE_TIME.exec(text);
   if (m === null) {
-    throw refuse(text);
+    throw new SyntaxError(REFUSED);
   }
   const [year, month, day, hour, minute, second] = m.slice(1, 7).map(Number) as [
     number,
@@ -67,7 +61,7 @@ export function parseInstant(text: string): number {
     Number(offsetHour) > 23 ||
     Number(offsetMinute) > 59
   ) {
-    throw refuse(text);
+    throw new SyntaxError(REFUSED);
   }
   const offset =
     (sign === "-" ? -1 : 1) * (Number(offsetHour) * 60 + Number(offsetMinute)) * MINUTE;

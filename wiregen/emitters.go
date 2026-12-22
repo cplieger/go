@@ -5,6 +5,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+
+	"github.com/cplieger/go/jsonx/v2"
 )
 
 const (
@@ -342,7 +344,7 @@ func (g *generator) reqDecode(f *fieldInfo, path string, used *usedIdents) strin
 		return "reqOneOf(o, \"" + wn + "\", " + enumConstName(f.RefName) + at
 	case kindStruct:
 		return decoderName(f.RefName) + "(" + wholeRead(f, wn, path, used) + ")"
-	case kindRefused, kindString, kindNumber, kindInt, kindUint, kindBool, kindQuoted, kindTime:
+	case kindString, kindNumber, kindInt, kindUint, kindBool, kindQuoted, kindTime:
 		// A primitive reads through its helper below.
 	}
 	helper := primHelpers[f.Kind]
@@ -460,7 +462,7 @@ func (g *generator) elemDecode(elem *fieldInfo, wn, path string, used *usedIdent
 		return "(v) => { if (v === null) return \"\"; " + check
 	case kindRaw:
 		return tsIdentityCast
-	case kindRefused, kindString, kindNumber, kindInt, kindUint, kindBool, kindQuoted, kindTime:
+	case kindString, kindNumber, kindInt, kindUint, kindBool, kindQuoted, kindTime:
 		// A primitive element is checked by its TypeScript type below.
 	}
 	ts := elem.TSType
@@ -474,10 +476,11 @@ func (g *generator) elemDecode(elem *fieldInfo, wn, path string, used *usedIdent
 
 // --- arbitraries generation ---
 
-// The emitted collections all carry one shared depth identifier, so fast-check
-// counts nesting across the whole model instead of per arbitrary instance: a
-// self-referential slice inside a self-referential map is one recursion to the
-// generator, which is what keeps a cyclic schema's generated values small.
+// The emitted collections that can hold a model entry share one depth
+// identifier, so fast-check counts nesting across the whole model instead of
+// per arbitrary instance: a self-referential slice inside a self-referential
+// map is one recursion to the generator, which is what keeps a cyclic
+// schema's generated values small.
 const (
 	arbDepthIdentifier   = "wiregen"
 	arbArrayConstraints  = `{ maxLength: 2, size: "small", depthIdentifier: "` + arbDepthIdentifier + `" }`
@@ -485,40 +488,184 @@ const (
 	// The shared identifier only biases fast-check toward shallow values, so a
 	// recursive type terminates with high probability rather than always, and a
 	// deep draw overflows the stack. At this depth on the shared counter a
-	// recursive type's oneof is forced to its non-recursive first branch.
+	// recursive type's oneof is forced to its first branch, a leaf that ends.
 	arbRecursionCap = `{ maxDepth: 5, depthIdentifier: "` + arbDepthIdentifier + `" }`
 	arbJSON         = "fc.jsonValue()"
-	arbString       = "fc.string()"
+	arbJSONNotNull  = arbJSON + ".filter((v) => v !== null)"
+	arbString       = `fc.string({ unit: "binary" })`
 	arbBool         = "fc.boolean()"
 	arbBase64       = "fc.base64String()"
+	// A time.Time crosses as RFC 3339 text, which toISOString writes for a
+	// date within the four-digit years.
+	arbTime         = `fc.date({ min: new globalThis.Date("0000-01-01T00:00:00.000Z"), max: new globalThis.Date("9999-12-31T23:59:59.999Z"), noInvalidDate: true }).map((d) => d.toISOString())`
 	arbFiniteNumber = "fc.double({ noNaN: true, noDefaultInfinity: true })"
+	arbFiniteFloat  = "fc.float({ noNaN: true, noDefaultInfinity: true })"
 )
+
+// The arbitraries module's helpers, each written once a draw calls it.
+const (
+	arbHelperScalar   = "utf8Scalar"
+	arbHelperText     = "utf8Text"
+	arbHelperDistinct = "distinctItems"
+	arbHelperUnrank   = "utf8Unrank"
+)
+
+// arbHelpers are the helpers' declarations in the order the module writes
+// them, each after the ones it calls.
+var arbHelpers = []struct{ name, body string }{
+	{arbHelperScalar, `// utf8Scalar is the code point of index c among the scalars of UTF-8 width
+// w, the surrogates left out.
+const utf8Scalar = (w: number, c: number): string => {
+  switch (w) {
+    case 1:
+      return globalThis.String.fromCodePoint(c % 0x80);
+    case 2:
+      return globalThis.String.fromCodePoint(0x80 + (c % 0x780));
+    case 3: {
+      const p = 0x800 + (c % 0xf000);
+      return globalThis.String.fromCodePoint(p < 0xd800 ? p : p + 0x800);
+    }
+    default:
+      return globalThis.String.fromCodePoint(0x10000 + (c % 0x100000));
+  }
+};
+`},
+	{arbHelperText, `// utf8Text draws text of lo to hi UTF-8 bytes, every draw in bounds: lo
+// bytes, hi bytes, or what fast-check's size gives. Each drawn scalar takes
+// its drawn width within what the scalars left still need, and one drawn
+// ASCII scalar, repeated, fills what the draw's least still needs (hi for a
+// draw at the top).
+const utf8Text = (lo: number, hi: number): fc.Arbitrary<string> => {
+  const fill = (least: number, most: number): fc.Arbitrary<string> =>
+    fc.tuple(fc.array(fc.tuple(fc.nat(3), fc.nat()), { maxLength: most }), fc.nat(0x7f)).map(([picks, pad]) => {
+      let room = most;
+      let text = "";
+      for (const [i, [w, c]] of picks.entries()) {
+        const width = 1 + (w % globalThis.Math.min(4, room - (picks.length - i - 1)));
+        text += utf8Scalar(width, c);
+        room -= width;
+      }
+      return text + globalThis.String.fromCodePoint(pad).repeat(globalThis.Math.max(0, least - (most - room)));
+    });
+  return lo === hi ? fill(lo, hi) : fc.oneof(fill(lo, lo), fill(hi, hi), fill(lo, hi));
+};
+`},
+	{arbHelperDistinct, `// distinctItems is k distinct values: the drawn ones in order, then those of
+// the lowest ranks the draws missed.
+const distinctItems = <T>(k: number, drawn: readonly T[], rank: (r: number) => T): T[] => {
+  const out = new globalThis.Set<T>();
+  for (const v of drawn) {
+    if (out.size === k) {
+      break;
+    }
+    out.add(v);
+  }
+  for (let r = 0; out.size < k; r++) {
+    out.add(rank(r));
+  }
+  return [...out];
+};
+`},
+	{arbHelperUnrank, `// utf8Counts[n] is the number of UTF-8 texts of n bytes, up to the first
+// length with 2^53 - 1 or more; a longer text has more texts.
+const utf8Counts = [globalThis.BigInt(1)];
+
+// utf8Unrank is the text of rank r among the texts of at least lo UTF-8
+// bytes, shorter texts first, then by each scalar's width and code point. A
+// length past the table counts as 2^53 - 1, past every rank, which keeps
+// the exact order.
+const utf8Unrank = (lo: number, r: number): string => {
+  const cap = globalThis.BigInt(globalThis.Number.MAX_SAFE_INTEGER);
+  const widths = [0x80, 0x780, 0xf000, 0x100000];
+  const count = (n: number): bigint => {
+    if (n < 0) {
+      return globalThis.BigInt(0);
+    }
+    while (utf8Counts.length <= n && (utf8Counts[utf8Counts.length - 1] ?? cap) < cap) {
+      let c = globalThis.BigInt(0);
+      for (const [k, points] of widths.entries()) {
+        c += globalThis.BigInt(points) * (utf8Counts[utf8Counts.length - 1 - k] ?? globalThis.BigInt(0));
+      }
+      utf8Counts.push(c);
+    }
+    return utf8Counts[n] ?? cap;
+  };
+  let left = globalThis.BigInt(r);
+  let n = lo;
+  for (; left >= count(n); n++) {
+    left -= count(n);
+  }
+  // Each scalar before the last m bytes is NUL, m the least length up to n
+  // with more texts than the rank left, so a long text costs one repeat, not
+  // a step per byte.
+  let m = 0;
+  while (m < n && count(m) <= left) {
+    m++;
+  }
+  let text = utf8Scalar(1, 0).repeat(n - m);
+  n = m;
+  while (n > 0) {
+    for (const [k, points] of widths.entries()) {
+      const rest = count(n - 1 - k);
+      const block = globalThis.BigInt(points) * rest;
+      if (left < block) {
+        text += utf8Scalar(k + 1, globalThis.Number(left / rest));
+        left %= rest;
+        n -= k + 1;
+        break;
+      }
+      left -= block;
+    }
+  }
+  return text;
+};
+`},
+}
+
+// useArbHelper records that a draw calls helper name, and the helpers it
+// calls.
+func (g *generator) useArbHelper(name string) {
+	if g.arbUsed == nil {
+		g.arbUsed = map[string]bool{}
+	}
+	g.arbUsed[name] = true
+	if name == arbHelperText || name == arbHelperUnrank {
+		g.arbUsed[arbHelperScalar] = true
+	}
+}
 
 // arbName is the exported arbitrary's name for a TS type or enum name.
 func arbName(tsName string) string { return "arb" + tsName }
 
 // generateArbitraries writes the arbitraries file: one fast-check arbitrary per
 // registered enum and per registered type, plus the ARBITRARY_BY_TYPE lookup
-// table a consumer's property test iterates. Callers have already rejected a
-// missing ArbitrariesImport by defaulting it in initDefaults.
+// table a consumer's property test iterates.
 func (g *generator) generateArbitraries(w *strings.Builder, engine *astEngine) {
+	g.arbUsed = nil
 	var body strings.Builder
 	g.emitEnumArbitraries(&body)
 	g.emitTypeArbitraries(&body, engine)
 	g.emitArbitraryTable(&body, engine)
 
 	w.WriteString(headerComment)
-	w.WriteString("import fc from \"" + fastCheckModule + "\";\n")
+	w.WriteString("import * as fc from \"" + fastCheckModule + "\";\n")
 	g.emitArbTypeImports(w, engine)
+	for _, h := range arbHelpers {
+		if g.arbUsed[h.name] {
+			w.WriteString(h.body + "\n")
+		}
+	}
 	w.WriteString(body.String())
 }
 
-// emitArbTypeImports writes the `import type { … }` line naming every type and
-// enum the emitted arbitraries annotate, sorted.
+// emitArbTypeImports writes the `import type { … }` line naming every type
+// form and enum the emitted arbitraries annotate, sorted.
 func (g *generator) emitArbTypeImports(w *strings.Builder, engine *astEngine) {
 	names := map[string]bool{}
-	for _, ti := range engine.types {
-		names[ti.Name] = true
+	for _, m := range engine.draws.model {
+		if m.name != tsUnknown {
+			names[m.name] = true
+		}
 	}
 	for wt := range g.enums {
 		names[g.names[wt]] = true
@@ -553,10 +700,12 @@ func (g *generator) emitEnumArbitraries(w *strings.Builder) {
 	}
 }
 
-// emitTypeArbitraries writes the struct and union arbitraries inside one
-// fc.letrec, then one exported const per type.
+// emitTypeArbitraries writes every model entry inside one fc.letrec, then
+// one exported const per registered type, the entry under its name; a
+// request entry is exported nowhere.
 func (g *generator) emitTypeArbitraries(w *strings.Builder, engine *astEngine) {
-	if len(engine.types) == 0 {
+	model := engine.draws.model
+	if len(model) == 0 {
 		return
 	}
 	// fc.letrec ties every reference by name and resolves it when a value is
@@ -565,17 +714,19 @@ func (g *generator) emitTypeArbitraries(w *strings.Builder, engine *astEngine) {
 	// would be a temporal-dead-zone ReferenceError at module evaluation, which
 	// no consumer's typecheck reports.
 	w.WriteString("const arbModel = fc.letrec<{\n")
-	for _, ti := range engine.types {
-		tn := ti.Name
-		w.WriteString("  " + tn + ": " + tn + ";\n")
+	for _, m := range model {
+		w.WriteString("  " + tsPropName(m.entry) + ": " + m.name + ";\n")
 	}
-	edges := g.arbEdges(engine)
-	reaches := arbReachability(engine, edges)
-	var model strings.Builder
+	edges := arbEdges(model)
+	reaches := make(map[string]map[string]bool, len(model))
+	for _, m := range model {
+		reaches[m.entry] = reachableFrom(edges[m.entry], edges)
+	}
+	var body strings.Builder
 	tied := false
-	for _, ti := range engine.types {
-		model.WriteString("  " + tsLiteralKey(ti.Name) + ": " + g.arbForType(ti, reaches) + ",\n")
-		tied = tied || len(edges[ti.Type]) > 0
+	for _, m := range model {
+		body.WriteString("  " + tsLiteralKey(m.entry) + ": " + g.arbForType(m, reaches, engine.ends[m.entry]) + ",\n")
+		tied = tied || len(edges[m.entry]) > 0
 	}
 	// The callback names tie only when an arbitrary calls it, so a consumer's
 	// noUnusedParameters accepts a registry with no reference between types.
@@ -584,7 +735,7 @@ func (g *generator) emitTypeArbitraries(w *strings.Builder, engine *astEngine) {
 	} else {
 		w.WriteString("}>(() => ({\n")
 	}
-	w.WriteString(model.String())
+	w.WriteString(body.String())
 	w.WriteString("}));\n\n")
 	for _, ti := range engine.types {
 		tn := ti.Name
@@ -593,15 +744,17 @@ func (g *generator) emitTypeArbitraries(w *strings.Builder, engine *astEngine) {
 	w.WriteString("\n")
 }
 
-// arbForType renders one registered type's arbitrary: a oneof over the cases
-// for a union, otherwise a record over the fields. A type that can reach
-// itself is a depth-capped oneof of its leaf records and its full ones.
-func (g *generator) arbForType(ti *typeInfo, reaches map[Type]map[Type]bool) string {
+// arbForType renders one form's arbitrary: a oneof over the cases for a
+// union, a dictionary for a named map, otherwise a record over the fields. A
+// form that can reach itself is a depth-capped oneof of its leaf records and
+// its full ones; end is a union's end case (rankEnds).
+func (g *generator) arbForType(m form, reaches map[string]map[string]bool, end int) string {
+	ti, in := m.ti, m.in
 	var recursive func(*fieldInfo) bool
-	if reaches[ti.Type][ti.Type] {
+	if reaches[m.entry][m.entry] {
 		recursive = func(f *fieldInfo) bool {
-			for _, ref := range g.arbRefs(f) {
-				if ref == ti.Type || reaches[ref][ti.Type] {
+			for _, ref := range arbRefs(f, in) {
+				if ref == m.entry || reaches[ref][m.entry] {
 					return true
 				}
 			}
@@ -609,50 +762,54 @@ func (g *generator) arbForType(ti *typeInfo, reaches map[Type]map[Type]bool) str
 		}
 	}
 	if ti.Union != nil {
-		return g.arbForUnion(ti, recursive)
+		return g.arbForUnion(m, recursive, end)
 	}
 	if ti.Map != nil {
-		return g.arbForMap(ti, recursive != nil)
+		return g.arbForMap(ti, in, recursive != nil)
 	}
-	if len(ti.Fields) == 0 {
+	fields := m.fields[0]
+	if len(fields) == 0 {
 		return "fc.record({})"
 	}
-	fields := make([]*fieldInfo, 0, len(ti.Fields))
-	for i := range ti.Fields {
-		fields = append(fields, &ti.Fields[i])
-	}
 	if recursive == nil {
-		return g.arbRecord(fields, "  ", nil, nil)
+		return g.arbRecord(fields, in, "  ", nil, nil)
 	}
 	return "fc.oneof(\n    " + arbRecursionCap + ",\n    " +
-		g.arbRecord(fields, "    ", recursive, nil) + ",\n    " +
-		g.arbRecord(fields, "    ", nil, nil) + ",\n  )"
+		g.arbRecord(fields, in, "    ", recursive, nil) + ",\n    " +
+		g.arbRecord(fields, in, "    ", nil, nil) + ",\n  )"
 }
 
-// arbRecord renders an fc.record over fields at the given closing indent,
-// fixed giving a field's arbitrary by wire name. With a non-nil recursive
-// predicate it renders the LEAF record a depth cap forces: a recursive
-// optional field is absent, a recursive nullable one null and a recursive
-// collection empty, while a recursive required struct field keeps its tie,
-// because that type is capped too and rankEnds proves its capped draw ends.
-func (g *generator) arbRecord(fields []*fieldInfo, indent string, recursive func(*fieldInfo) bool, fixed map[string]string) string {
+// arbRecord renders an fc.record over fields in the form in names, at the
+// given closing indent, fixed giving a field's arbitrary by wire name. With a
+// non-nil recursive predicate it renders the LEAF record a depth cap forces:
+// a recursive field the form may omit is absent, and any other ends by
+// arbLeafEnd, while a recursive struct field that must be present and not
+// null keeps its tie, because that type is capped too and rankEnds proves
+// its capped draw ends.
+func (g *generator) arbRecord(fields []*fieldInfo, in *inputs, indent string, recursive func(*fieldInfo) bool, fixed map[string]string) string {
 	var b strings.Builder
 	var required []string
 	b.WriteString("fc.record(\n" + indent + "  {\n")
 	for _, f := range fields {
 		leaf := recursive != nil && recursive(f)
-		if leaf && f.optional() {
+		omit := f.mayOmit(in)
+		if leaf && omit {
 			continue
 		}
-		if !f.optional() {
+		if !omit {
 			required = append(required, "\""+tsStringLiteral(f.WireName)+"\"")
 		}
-		expr := g.arbFieldExpr(f)
-		if fx, ok := fixed[f.WireName]; ok {
+		// Only the expression written is rendered: rendering marks the helpers
+		// it calls, and a helper no draw calls fails noUnusedLocals.
+		var expr string
+		if leaf {
+			expr = g.arbLeafEnd(f, in, false)
+		}
+		if fx, ok := fixed[f.WireName]; ok && expr == "" {
 			expr = fx
 		}
-		if end := arbLeafEnd(f); leaf && end != "" {
-			expr = end
+		if expr == "" {
+			expr = g.arbFieldExpr(f, in)
 		}
 		b.WriteString(indent + "    " + tsLiteralKey(f.WireName) + ": " + expr + ",\n")
 	}
@@ -664,67 +821,71 @@ func (g *generator) arbRecord(fields []*fieldInfo, indent string, recursive func
 	return b.String()
 }
 
-// arbLeafEnd is the value that ends a recursive required field in a leaf
-// record, or "" for a struct tie, which ends through its own cap.
-func arbLeafEnd(f *fieldInfo) string {
-	switch {
-	case f.nullable():
+// arbLeafEnd is the value that ends a recursive f in a leaf record, in the
+// form in names, as a member or, with elem, a collection element: null where
+// the form allows it, an empty collection where its Count allows one, else
+// a collection of the Count's least length whose items end the same way, a
+// tie among them. It is "" for a struct tie, which ends through its own cap.
+func (g *generator) arbLeafEnd(f *fieldInfo, in *inputs, elem bool) string {
+	if f.mayBeNull(in, elem) {
 		return "fc.constant(null)"
-	case f.Kind == kindSlice:
-		return "fc.constant<" + f.TSType + ">([])"
-	case f.Kind == kindMap:
-		return "fc.constant<" + f.TSType + ">({})"
+	}
+	switch f.Kind {
+	case kindSlice:
+		n := f.leastItems()
+		if n == 0 {
+			return "fc.constant<" + tsIn(f, in) + ">([])"
+		}
+		item := g.arbLeafEnd(f.Elem, in, true)
+		if item == "" {
+			item = g.arbElemValue(f.Elem, in)
+		}
+		return fmt.Sprintf("fc.array(%s, { minLength: %d, maxLength: %d, depthIdentifier: %q })", item, n, n, arbDepthIdentifier)
+	case kindMap:
+		return "fc.constant<" + tsIn(f, in) + ">({})"
 	}
 	return ""
 }
 
-// arbRefs lists the registered types a field's arbitrary ties to.
-func (g *generator) arbRefs(f *fieldInfo) []Type {
-	switch {
-	case f == nil:
-		return nil
-	case f.Kind == kindStruct || f.mapRef():
-		return []Type{f.Ref}
-	case f.Kind == kindSlice || f.Kind == kindMap:
-		return g.arbRefs(f.Elem)
+// arbRefs lists the model entries a field's arbitrary ties to in the form
+// in names.
+func arbRefs(f *fieldInfo, in *inputs) []string {
+	refs := refFields(f)
+	out := make([]string, 0, len(refs))
+	for _, r := range refs {
+		out = append(out, refName(r, in))
 	}
-	return nil
+	return out
 }
 
-// arbForMap is a named map's arbitrary: a dictionary of its value, capped
-// with the empty map, which ends it, when the map reaches itself.
-func (g *generator) arbForMap(ti *typeInfo, recursive bool) string {
-	dict := g.arbElemValue(ti.Map)
+// arbForMap is a named map's arbitrary in the form in names: a dictionary of
+// its value, capped with the empty map, which ends it, when the map reaches
+// itself. The null a request body of the map may hold is the body's
+// (bodyType), not the map's.
+func (g *generator) arbForMap(ti *typeInfo, in *inputs, recursive bool) string {
+	dict := g.arbElemValue(ti.Map, in)
 	if !recursive {
 		return dict
 	}
 	return "fc.oneof(\n    " + arbRecursionCap + ",\n    fc.constant({}),\n    " + dict + ",\n  )"
 }
 
-// arbReachability answers, for every registered type, which registered types
-// its arbitrary can reach through ties, unions included.
-func arbReachability(engine *astEngine, edges map[Type][]Type) map[Type]map[Type]bool {
-	reaches := make(map[Type]map[Type]bool, len(edges))
-	for _, ti := range engine.types {
-		reaches[ti.Type] = reachableFrom(edges[ti.Type], edges)
-	}
-	return reaches
-}
-
-// arbEdges maps each registered type to the types its arbitrary ties to.
-func (g *generator) arbEdges(engine *astEngine) map[Type][]Type {
-	edges := make(map[Type][]Type, len(engine.types))
-	for _, ti := range engine.types {
-		for _, f := range ti.graphFields() {
-			edges[ti.Type] = append(edges[ti.Type], g.arbRefs(f)...)
+// arbEdges maps each model entry to the entries its arbitrary ties to.
+func arbEdges(model []form) map[string][]string {
+	edges := make(map[string][]string, len(model))
+	for _, m := range model {
+		for _, fields := range m.fields {
+			for _, f := range fields {
+				edges[m.entry] = append(edges[m.entry], arbRefs(f, m.in)...)
+			}
 		}
 	}
 	return edges
 }
 
 // reachableFrom is the set of nodes reachable from start over edges.
-func reachableFrom(start []Type, edges map[Type][]Type) map[Type]bool {
-	seen := map[Type]bool{}
+func reachableFrom[N comparable](start []N, edges map[N][]N) map[N]bool {
+	seen := map[N]bool{}
 	stack := slices.Clone(start)
 	for len(stack) > 0 {
 		n := stack[len(stack)-1]
@@ -738,98 +899,181 @@ func reachableFrom(start []Type, edges map[Type][]Type) map[Type]bool {
 	return seen
 }
 
-// arbFieldExpr returns the arbitrary expression for one struct field. Each
-// draw satisfies the validator the field's decoder emits.
-func (g *generator) arbFieldExpr(f *fieldInfo) string {
-	expr := g.arbElemValue(f)
-	if f.nullable() && !f.optional() {
-		expr = "fc.option(" + expr + ", { nil: null })"
+// arbFieldExpr returns the arbitrary expression for one struct field in the
+// form in names: its value, or null where the form allows it.
+func (g *generator) arbFieldExpr(f *fieldInfo, in *inputs) string {
+	switch {
+	case f.mayBeNull(in, false):
+		return "fc.option(" + g.arbElemValue(f, in) + ", { nil: null })"
+	case f.Kind == kindRaw && !f.rawNull(in):
+		return arbJSONNotNull
 	}
-	return expr
+	return g.arbElemValue(f, in)
 }
 
 // arbElemExpr returns the arbitrary for a slice element or map value,
 // recursing through nested collections the way elemDecoderExpr does.
-func (g *generator) arbElemExpr(elem *fieldInfo) string {
-	if elem.nullable() {
-		return "fc.option(" + g.arbElemValue(elem) + ", { nil: null })"
+func (g *generator) arbElemExpr(elem *fieldInfo, in *inputs) string {
+	if elem.mayBeNull(in, true) {
+		return "fc.option(" + g.arbElemValue(elem, in) + ", { nil: null })"
 	}
-	return g.arbElemValue(elem)
+	return g.arbElemValue(elem, in)
 }
 
-// arbElemValue is the arbitrary of f's non-null values.
-func (g *generator) arbElemValue(f *fieldInfo) string {
+// arbElemValue is the arbitrary of f's values in the form in names, without
+// the null its member or element may hold (raw JSON draws null as data).
+func (g *generator) arbElemValue(f *fieldInfo, in *inputs) string {
 	if f.Const != "" {
 		return "fc.constant(" + f.TSType + " as const)"
 	}
 	switch f.Kind {
 	case kindSlice:
-		arb := "fc.array("
-		if f.Bounds != nil && f.Bounds.unique {
-			arb = "fc.uniqueArray("
-		}
-		return arb + g.arbElemExpr(f.Elem) + ", " + arbArrayConstraintsFor(f.Bounds) + ")"
+		return g.arbSlice(f, in)
 	case kindMap:
-		if f.mapRef() {
-			return "tie(\"" + f.RefName + "\")"
-		}
-		keys := "fc.string()"
-		if r := f.KeyRange; r != nil {
-			// encoding/json writes an integer key as its decimal text.
-			keys = "fc.bigInt({ min: globalThis.BigInt(\"" + r[0] + "\"), max: globalThis.BigInt(\"" + r[1] + "\") }).map(globalThis.String)"
-		}
-		return "fc.dictionary(" + keys + ", " + g.arbElemExpr(f.Elem) + ", " + arbRecordConstraints + ")"
+		return g.arbMapValue(f, in)
 	case kindStruct:
-		return "tie(\"" + f.RefName + "\")"
+		return "tie(\"" + refName(f, in) + "\")"
 	case kindEnum:
 		return arbName(f.RefName)
 	case kindBytes:
 		return arbBase64
 	case kindRaw:
 		return arbJSON
-	case kindRefused, kindString, kindNumber, kindInt, kindUint, kindBool, kindQuoted, kindTime:
+	case kindTime:
+		return arbTime
+	case kindQuoted:
+		return g.arbQuoted(f, in)
+	case kindNumber:
+		if f.Float == 32 {
+			return arbFiniteFloat
+		}
+	case kindString, kindInt, kindUint, kindBool:
 		// A primitive's arbitrary is built below.
 	}
 	if b := f.checkedBounds(); b != nil {
-		return arbBoundedPrim(f.TSType, b)
+		return g.arbBoundedPrim(f.TSType, b)
 	}
 	return arbPrim(f.TSType)
 }
 
-// arbArrayConstraintsFor is an array's fc constraints, within b's Count when it
-// declares one.
-func arbArrayConstraintsFor(b *bounds) string {
-	if b == nil || !b.hasCount {
-		return arbArrayConstraints
+// arbSlice is slice field f's arbitrary in the form in names, a set's by
+// arbSet.
+func (g *generator) arbSlice(f *fieldInfo, in *inputs) string {
+	if f.Bounds != nil && f.Bounds.unique {
+		return g.arbSet(f, in)
 	}
-	hi := min(b.maxItems, max(b.minItems, 2))
-	return fmt.Sprintf(`{ minLength: %d, maxLength: %d, size: "small", depthIdentifier: %q }`, b.minItems, hi, arbDepthIdentifier)
+	return "fc.array(" + g.arbElemExpr(f.Elem, in) + ", " + arbArrayConstraintsFor(f.Bounds) + ")"
 }
 
-// maxSafeInteger is JavaScript's Number.MAX_SAFE_INTEGER, the widest bound
-// fc.integer takes.
-const maxSafeInteger = 1<<53 - 1
+// arbMapValue is map field f's arbitrary in the form in names: its named
+// map's tie, or a dictionary over its key's domain and its value.
+func (g *generator) arbMapValue(f *fieldInfo, in *inputs) string {
+	if f.mapRef() {
+		return "tie(\"" + refName(f, in) + "\")"
+	}
+	keys := arbString
+	switch {
+	case f.KeyRange != nil:
+		// encoding/json writes an integer key as its decimal text.
+		keys = arbDecimal(f.KeyRange)
+	case f.KeyText != nil:
+		keys = g.arbElemValue(f.KeyText, in)
+	}
+	return "fc.dictionary(" + keys + ", " + g.arbElemExpr(f.Elem, in) + ", " + arbRecordConstraints + ")"
+}
+
+// arbSet is set f's arbitrary in the form in names, its items distinct by
+// construction where fc.uniqueArray gives up after a run of repeated draws,
+// short of the Count: a bool's or an enum's values as a subarray, an
+// integer's or a text's own draws topped up to the drawn length with the
+// lowest ranks they missed (distinctItems).
+func (g *generator) arbSet(f *fieldInfo, in *inputs) string {
+	elem := f.Elem
+	lo, hi := arrayLengths(f.Bounds)
+	lengths := fmt.Sprintf("{ minLength: %d, maxLength: %d }", lo, hi)
+	var rank string
+	switch elem.Kind {
+	case kindBool:
+		return "fc.subarray([false, true], " + lengths + ")"
+	case kindEnum:
+		values := g.enums[elem.Ref].values
+		quoted := make([]string, len(values))
+		for i, v := range values {
+			quoted[i] = "\"" + tsStringLiteral(v) + "\""
+		}
+		return "fc.subarray<" + elem.RefName + ">([" + strings.Join(quoted, ", ") + "], " + lengths + ")"
+	case kindString:
+		g.useArbHelper(arbHelperUnrank)
+		least := 0
+		if elem.Bounds != nil {
+			least = elem.Bounds.minBytes
+		}
+		rank = fmt.Sprintf("(r) => utf8Unrank(%d, r)", least)
+	default:
+		rank = fmt.Sprintf("(r) => %d + r", elem.checkedBounds().min)
+	}
+	g.useArbHelper(arbHelperDistinct)
+	return fmt.Sprintf("fc.tuple(fc.integer({ min: %d, max: %d }), fc.array(%s, { maxLength: %d })).map(([k, drawn]) => distinctItems(k, drawn, %s))", lo, hi, g.arbElemExpr(elem, in), hi, rank)
+}
+
+// arbQuoted draws ,string field f's text: an integer's decimal text over its
+// checked range, else its scalar's draw in the JSON encoding encoding/json
+// writes inside the string, which httpwire's binder unquotes and checks.
+func (g *generator) arbQuoted(f *fieldInfo, in *inputs) string {
+	switch q := f.Quoted; {
+	case f.Bounds.decimal != nil:
+		return arbDecimal(f.Bounds.decimal)
+	case q.Kind == kindNumber && q.Float == 0:
+		return g.arbBoundedPrim(tsString, f.Bounds)
+	}
+	return g.arbElemValue(f.Quoted, in) + ".map((v) => globalThis.JSON.stringify(v))"
+}
+
+func arbDecimal(r *[2]string) string {
+	return "fc.bigInt({ min: globalThis.BigInt(\"" + r[0] + "\"), max: globalThis.BigInt(\"" + r[1] + "\") }).map(globalThis.String)"
+}
+
+func arbArrayConstraintsFor(b *bounds) string {
+	lo, hi := arrayLengths(b)
+	if (b == nil || !b.hasCount) && hi == 2 {
+		return arbArrayConstraints
+	}
+	return fmt.Sprintf(`{ minLength: %d, maxLength: %d, size: "small", depthIdentifier: %q }`, lo, hi, arbDepthIdentifier)
+}
+
+// arrayLengths are an array's least and most drawn items: within b's Count
+// when it declares one, at most two unless its least is more, and no more
+// than a set's members.
+func arrayLengths(b *bounds) (lo, hi int) {
+	lo, hi = 0, 2
+	if b != nil && b.hasCount {
+		lo, hi = b.minItems, min(b.maxItems, max(b.minItems, 2))
+	}
+	if b != nil && b.members > 0 && b.members < int64(hi) {
+		hi = int(b.members)
+	}
+	return lo, hi
+}
 
 // arbBoundedPrim is the arbitrary of a primitive within b, so a drawn value
-// passes the bound checks the decoder emits.
-func arbBoundedPrim(tsType string, b *bounds) string {
+// passes the bound checks the decoder emits. A pattern's text is filtered by
+// its bytes; any other bounded text is drawn within them (utf8Text).
+func (g *generator) arbBoundedPrim(tsType string, b *bounds) string {
 	if tsType != tsString {
 		if !b.hasRange {
 			return arbPrim(tsType)
 		}
-		lo, hi := max(b.min, -maxSafeInteger), min(b.max, maxSafeInteger)
+		// fc.integer takes no bound past Number.MAX_SAFE_INTEGER.
+		lo, hi := max(b.min, -jsonx.MaxSafeInteger), min(b.max, jsonx.MaxSafeInteger)
 		return fmt.Sprintf("fc.integer({ min: %d, max: %d })", lo, hi)
 	}
+	if b.pattern == "" && b.maxBytes > 0 {
+		g.useArbHelper(arbHelperText)
+		return fmt.Sprintf("utf8Text(%d, %d)", b.minBytes, b.maxBytes)
+	}
 	expr := arbString
-	switch {
-	case b.decimal != nil:
-		return "fc.bigInt({ min: globalThis.BigInt(\"" + b.decimal[0] + "\"), max: globalThis.BigInt(\"" + b.decimal[1] + "\") }).map(globalThis.String)"
-	case b.pattern != "":
+	if b.pattern != "" {
 		expr = "fc.stringMatching(new globalThis.RegExp(" + jsString(b.pattern) + ", \"u\"))"
-	case b.minBytes > 0:
-		expr = fmt.Sprintf("fc.string({ minLength: %d, maxLength: %d })", b.minBytes, b.maxBytes)
-	case b.maxBytes > 0:
-		expr = fmt.Sprintf("fc.string({ maxLength: %d })", b.maxBytes)
 	}
 	switch {
 	case b.minBytes > 0:
@@ -856,8 +1100,7 @@ func arbPrim(tsType string) string {
 
 // emitArbitraryTable writes the ARBITRARY_BY_TYPE lookup table, keyed by TS
 // name and total over the registry: every registered type and enum has a row,
-// and a row exists for nothing else. A consumer asserts that set against its
-// exported decoders, which is what makes an orphaned arbitrary impossible.
+// and a row exists for nothing else.
 func (g *generator) emitArbitraryTable(w *strings.Builder, engine *astEngine) {
 	rows := map[string]bool{}
 	for _, ti := range engine.types {
@@ -1153,6 +1396,9 @@ export function checkKeys<T extends object>(o: T, pattern: string, lo: string, h
   for (const k of globalThis.Object.keys(o)) {
     const at = ` + "`${path}.${k}`" + `;
     const n = globalThis.BigInt(checkDecimal(checkPattern(k, pattern, at), lo, hi, at));
+    // Generated decoders validate canonical decimal keys above, so distinct
+    // keys name distinct integers; a hand-written decoder may pass a looser
+    // pattern (wiregen docs/generated-files.md, Validators module).
     if (seen.has(n)) {
       fail(at, "names the same integer key as another member");
     }

@@ -1031,6 +1031,9 @@ type logValuerCause struct{}
 func (logValuerCause) Error() string        { return "upstream credential " + opsMarker }
 func (logValuerCause) LogValue() slog.Value { return slog.StringValue(opsMarker) }
 
+// slog reaches LogValue only through this interface.
+var _ slog.LogValuer = logValuerCause{}
+
 // listenStop is a listen context that is live while ListenOps binds and ends
 // with cause before RunWithOps claims the listener.
 type listenStop struct {

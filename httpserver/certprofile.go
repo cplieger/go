@@ -190,12 +190,16 @@ func (p *certPair) encode() ([]byte, error) {
 // package writes holds.
 var errNotECDSA = errors.New("httpserver: the key is not ECDSA")
 
+// errNotAPair is a key file that does not decode as a certificate and its
+// key. It stands for the tls error, which can quote the file's PEM labels.
+var errNotAPair = errors.New("httpserver: the key file does not hold a certificate and its key")
+
 // decodePair loads one key file as a pair, the key matching the certificate
 // as tls.X509KeyPair checks it.
 func decodePair(b []byte) (*certPair, error) {
 	kp, err := tls.X509KeyPair(b, b)
 	if err != nil {
-		return nil, err
+		return nil, errNotAPair
 	}
 	key, ok := kp.PrivateKey.(*ecdsa.PrivateKey)
 	if !ok {

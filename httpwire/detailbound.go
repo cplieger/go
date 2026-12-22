@@ -15,16 +15,16 @@ import (
 const (
 	// maxDetail bounds the detail's RFC 8785 encoding, whose length is
 	// JSON.stringify's for the value the TS reader decodes.
-	maxDetail      = maxEnvelopeString
-	maxDetailDepth = 8 // the detail object itself is depth 1
+	maxDetail       = maxEnvelopeString
+	maxDetailDepth  = 8   // the detail object itself is depth 1
+	maxDetailString = 512 // UTF-8 bytes of one string, a member name included
 )
 
 // boundDetail answers raw, one JSON object, re-encoded with every string,
-// member names included, cleaned to one line of at most 512 bytes as
-// upstream.message is; or the bound it breaks: 100 members per object, 100
-// items per array, depth 8, and maxDetail bytes. With strict, a string the
-// cleaning would change breaks it too, so a reader refuses what a writer
-// cleans.
+// member names included, cleaned to one line of at most maxDetailString
+// bytes; or the bound it breaks: 100 members per object, 100 items per
+// array, depth 8, and maxDetail bytes. With strict, a string the cleaning
+// would change breaks it too, so a reader refuses what a writer cleans.
 func boundDetail(raw []byte, strict bool) (out []byte, problem string) {
 	dec := jsontext.NewDecoder(bytes.NewReader(raw))
 	var buf bytes.Buffer
@@ -68,9 +68,9 @@ func detailToken(dec *jsontext.Decoder, tok jsontext.Token, strict bool) (out js
 		return tok, ""
 	}
 	s := tok.String()
-	clean, _ := textsafe.SanitizeSingleLineCapped(s, maxUpstreamMessage, "…")
+	clean, _ := textsafe.SanitizeSingleLineCapped(s, maxDetailString, "…")
 	if strict && clean != s {
-		return tok, fmt.Sprintf("a detail string is not one line of at most %d bytes", maxUpstreamMessage)
+		return tok, fmt.Sprintf("a detail string is not one line of at most %d bytes", maxDetailString)
 	}
 	return jsontext.String(clean), ""
 }

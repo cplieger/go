@@ -67,7 +67,7 @@ func Owner() *httpwire.Owner {
 		},
 		Types: map[string]reflect.Type{"RefusedError": reflect.TypeFor[*callgate.RefusedError]()},
 		Through: map[string]string{
-			"RefusedError": "its code is its Code's sentinel, which RefusedError.Is matches, so it answers through those Err entries",
+			"RefusedError": "its code is its Code's sentinel, which a RefusedError unwraps to, so it answers through those Err entries",
 		},
 		Outside: map[string]string{
 			"ErrReleased":          appFault,

@@ -348,9 +348,8 @@ func TestOpenParentInRoot_FIFOSwappedForAComponentIsRefused(t *testing.T) {
 				if name, ok := FailedName(err); !ok || name != "d" {
 					t.Errorf("FailedName(%v) = (%q, %v), want (\"d\", true)", err, name, ok)
 				}
-				if pe, ok := errors.AsType[*fs.PathError](err); !ok || pe.Path != "d" {
-					t.Errorf("OpenParentInRoot after a FIFO swap = %v, want a *fs.PathError naming \"d\"", err)
-				}
+				// "d" is a component this package split from "d/x".
+				assertNoPathCause(t, "OpenParentInRoot after a FIFO swap", err)
 			case <-time.After(10 * time.Second):
 				t.Fatal("OpenParentInRoot blocked on a FIFO swapped in for a directory")
 			}
@@ -368,11 +367,14 @@ func TestDirectoryEntryPoints_RefuseAFIFOWithoutBlocking(t *testing.T) {
 	if err := MkfifoForTest(fifo); err != nil {
 		t.Skipf("mkfifo unsupported: %v", err)
 	}
+	// WriteFile's parent is a name this package derived from its argument,
+	// so no path error reaches it; the others were given fifo itself.
+	_, err := WriteFile(t.Context(), filepath.Join(fifo, "f.txt"), []byte("x"))
+	if !errors.Is(err, syscall.ENOTDIR) || errors.Is(err, ErrRaced) {
+		t.Errorf("WriteFile into a FIFO = %v, want ENOTDIR and not ErrRaced", err)
+	}
+	assertNoPathCause(t, "WriteFile into a FIFO", err)
 	for name, call := range map[string]func() error{
-		"WriteFile": func() error {
-			_, err := WriteFile(t.Context(), filepath.Join(fifo, "f.txt"), []byte("x"))
-			return err
-		},
 		"ProbeWritable": func() error {
 			res, err := ProbeWritable(t.Context(), fifo)
 			if err != nil {

@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/jsonx/v2"
 )
 
 // Type names a registered Go type by package path and name. An
@@ -171,10 +172,11 @@ func WithOpenAPIFiles(paths ...string) Option {
 }
 
 // WithReferenceFiles makes Generate write the human reference of the
-// table's OpenAPI document: the HTML page an app serves through
-// httpwire.ReferenceBinding at htmlPath, and the Markdown page GitHub
-// renders at markdownPath, each relative to the working directory like
-// WithOpenAPIFiles' paths. A Registry with a Table requires it.
+// table's OpenAPI document: the HTML page to the file htmlPath, which
+// httpwire.DescriptionAdapter's reference row serves at {Prefix}/reference,
+// and the Markdown page GitHub renders to markdownPath, each relative to
+// the working directory like WithOpenAPIFiles' paths. A Registry with a
+// Table requires it.
 func WithReferenceFiles(htmlPath, markdownPath string) Option {
 	return func(o *options) { o.referenceFiles = []string{htmlPath, markdownPath} }
 }
@@ -210,6 +212,8 @@ type generator struct {
 	// wireVersion is the hash of the document this run writes, which the
 	// client holds; buildGenFiles sets it before rendering any file.
 	wireVersion string
+	// arbUsed names the helpers the arbitraries module's draws call.
+	arbUsed map[string]bool
 	Registry
 	o options
 }
@@ -235,16 +239,18 @@ func newGenerator(r *Registry, opts []Option) (*generator, error) {
 	g.Enums = slices.Clone(r.Enums)
 	g.Types = slices.Clone(r.Types)
 	g.Events = slices.Clone(r.Events)
+	g.Constants = slices.Clone(r.Constants)
 	if err := g.checkOutputs(); err != nil {
 		return nil, err
 	}
 	if err := g.fromTable(); err != nil {
 		return nil, err
 	}
-	// Every file lists endpoints and events by name, so reordering them in
-	// source changes no output and so no WIRE_VERSION.
+	// Every file lists endpoints, events and constants by name, so reordering
+	// them in source changes no output and so no WIRE_VERSION.
 	slices.SortStableFunc(g.endpoints, func(a, b endpoint) int { return strings.Compare(a.Name, b.Name) })
 	slices.SortStableFunc(g.Events, func(a, b Event) int { return strings.Compare(a.Name, b.Name) })
+	slices.SortStableFunc(g.Constants, func(a, b Const) int { return strings.Compare(sanitizeTSIdent(a.TSName), sanitizeTSIdent(b.TSName)) })
 	if err := g.validate(); err != nil {
 		return nil, err
 	}
@@ -362,7 +368,7 @@ func (g *generator) referencedTypes() []typeReference {
 		}{{roleParams, e.Params}, {roleQuery, e.Query}, {"Request", e.Request}} {
 			refs = append(refs, typeReference{role: "endpoint " + e.Name + " " + f.role + " type", wt: f.wt})
 		}
-		for _, s := range e.successes() {
+		for _, s := range e.Successes {
 			refs = append(refs, typeReference{role: fmt.Sprintf("endpoint %s success %d Response type", e.Name, s.Status), wt: s.Response})
 		}
 		for _, er := range e.Errors {
@@ -559,7 +565,7 @@ func (g *generator) validateConstants() error {
 			errs = append(errs, fmt.Errorf("wiregen: constant %q gives the TS name %q, which is reserved", c.TSName, id))
 		case taken:
 			errs = append(errs, fmt.Errorf("wiregen: constants %q and %q both give the TS name %q", prev, c.TSName, id))
-		case int64(c.Value) < -maxSafeInteger || int64(c.Value) > maxSafeInteger:
+		case int64(c.Value) < -jsonx.MaxSafeInteger || int64(c.Value) > jsonx.MaxSafeInteger:
 			errs = append(errs, fmt.Errorf("wiregen: constant %q with value %d is past ±(2^53 - 1), which a TS number literal cannot hold exactly", c.TSName, c.Value))
 		default:
 			claimed[id] = c.TSName

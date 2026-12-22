@@ -1,24 +1,57 @@
 // Package errtree finds an error in a wrapped error's tree.
 package errtree
 
-// Find returns the first error of type T in err's tree that match accepts,
-// walking Unwrap() error and Unwrap() []error depth first in errors.Is's
-// order; an error with neither method, such as a cause a refusal hides, ends
-// its branch.
-func Find[T error](err error, match func(T) bool) (T, bool) {
-	if t, ok := err.(T); ok && match(t) { //nolint:errorlint // Find walks the tree itself
-		return t, true
+// Walk calls visit on each error in err's tree in errors.As's order, each
+// error before its Unwrap() error or Unwrap() []error children, depth first,
+// and stops at the first visit that returns true, reporting whether one did.
+func Walk(err error, visit func(error) bool) bool {
+	if err == nil {
+		return false
 	}
-	switch u := err.(type) { //nolint:errorlint // Find walks the tree itself
+	if visit(err) {
+		return true
+	}
+	switch u := err.(type) { //nolint:errorlint // Walk walks the tree itself
 	case interface{ Unwrap() error }:
-		return Find(u.Unwrap(), match)
+		return Walk(u.Unwrap(), visit)
 	case interface{ Unwrap() []error }:
 		for _, e := range u.Unwrap() {
-			if t, ok := Find(e, match); ok {
-				return t, true
+			if Walk(e, visit) {
+				return true
 			}
 		}
 	}
-	var zero T
-	return zero, false
+	return false
+}
+
+// At returns the non-nil T that err itself shows and match accepts: err
+// as a T, else the T its own As method gives.
+func At[E any, T interface {
+	*E
+	error
+}](err error, match func(T) bool) (T, bool) {
+	if t, ok := err.(T); ok && t != nil && match(t) { //nolint:errorlint // At reads one node
+		return t, true
+	}
+	if a, ok := err.(interface{ As(any) bool }); ok { //nolint:errorlint // At reads one node
+		var t T
+		if a.As(&t) && t != nil && match(t) {
+			return t, true
+		}
+	}
+	return nil, false
+}
+
+// Find returns the first T in err's tree that At finds, in Walk's order.
+func Find[E any, T interface {
+	*E
+	error
+}](err error, match func(T) bool) (T, bool) {
+	var found T
+	ok := Walk(err, func(e error) bool {
+		t, hit := At(e, match)
+		found = t
+		return hit
+	})
+	return found, ok
 }

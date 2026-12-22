@@ -2,6 +2,8 @@ package envx
 
 import (
 	"errors"
+	"log/slog"
+	"maps"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -33,8 +35,9 @@ func fileOnlyCalls(src Source) map[string]func(Key) (masked.Secret, bool, error)
 }
 
 // TestFileOnly_refuses_a_set_KEY pins that a file-only read fails when KEY is
-// set, whatever KEY_FILE holds, with an error naming KEY and telling the
-// operator to use KEY_FILE, carrying no value and opening nothing.
+// set to a non-empty value, whatever KEY_FILE holds, with an error naming KEY
+// and telling the operator to use KEY_FILE, carrying no value and opening
+// nothing.
 func TestFileOnly_refuses_a_set_KEY(t *testing.T) {
 	const want = "secret from ENVX_FO_FILE: ENVX_FO is set, but this secret is read from ENVX_FO_FILE only; unset ENVX_FO and use ENVX_FO_FILE"
 	for name, env := range map[string]map[string]string{
@@ -48,7 +51,7 @@ func TestFileOnly_refuses_a_set_KEY(t *testing.T) {
 		for call, get := range fileOnlyCalls(Source{Lookup: mapLookup(env), Open: o.Open}) {
 			t.Run(name+": "+call, func(t *testing.T) {
 				rec := captureWarns(t)
-				v, ok, err := get("ENVX_FO")
+				v, ok, err := get(K("ENVX_FO"))
 				if err == nil || err.Error() != want {
 					t.Fatalf("err = %v, want %q", err, want)
 				}
@@ -80,7 +83,7 @@ func TestFileOnly_package_calls_refuse_a_set_KEY(t *testing.T) {
 	t.Setenv("ENVX_FOP_FILE", writeSecretFile(t, t.TempDir(), "secret", "s3cret\n"))
 	for call, get := range fileOnlyCalls(Source{}) {
 		t.Run(call, func(t *testing.T) {
-			v, ok, err := get("ENVX_FOP")
+			v, ok, err := get(K("ENVX_FOP"))
 			if err == nil || err.Error() != want {
 				t.Fatalf("err = %v, want %q", err, want)
 			}
@@ -93,18 +96,30 @@ func TestFileOnly_package_calls_refuse_a_set_KEY(t *testing.T) {
 
 // TestFileOnly_reads_KEY_FILE pins that a file-only read with KEY unset or
 // empty answers the file KEY_FILE names, through the package-level calls and
-// a Source.
+// a Source. An empty KEY beside it logs envx.secret.key_ignored once per
+// call, as without FileOnly.
 func TestFileOnly_reads_KEY_FILE(t *testing.T) {
 	p := writeSecretFile(t, t.TempDir(), "secret", "from-file\n")
-	for name, key := range map[string]envVar{"KEY unset": {}, "KEY empty": present("")} {
-		t.Run(name, func(t *testing.T) {
-			key.apply(t, "ENVX_FO")
+	for _, tc := range []struct {
+		name     string
+		key      envVar
+		wantWarn bool
+	}{
+		{name: "KEY unset"},
+		{name: "KEY empty", key: present(""), wantWarn: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.key.apply(t, K("ENVX_FO"))
 			t.Setenv("ENVX_FO_FILE", p)
 			for call, get := range fileOnlyCalls(Source{}) {
-				v, ok, err := get("ENVX_FO")
-				if err != nil || !ok || v.Reveal() != "from-file" {
-					t.Errorf("%s = (%q, %v, %v), want (%q, true, nil)", call, v.Reveal(), ok, err, "from-file")
-				}
+				t.Run(call, func(t *testing.T) {
+					rec := captureWarns(t)
+					v, ok, err := get(K("ENVX_FO"))
+					if err != nil || !ok || v.Reveal() != "from-file" {
+						t.Errorf("%s = (%q, %v, %v), want (%q, true, nil)", call, v.Reveal(), ok, err, "from-file")
+					}
+					wantKeyIgnored(t, call, rec, tc.wantWarn)
+				})
 			}
 		})
 	}
@@ -118,39 +133,70 @@ func TestFileOnly_reads_KEY_FILE(t *testing.T) {
 // refusal.
 func TestFileOnly_absent_KEY_FILE(t *testing.T) {
 	src := Source{Lookup: mapLookup(map[string]string{})}
-	_, err := src.Secret("ENVX_FO", FileOnly())
+	_, err := src.Secret(K("ENVX_FO"), FileOnly())
 	miss, ok := errors.AsType[*MissingError](err)
 	if !ok {
 		t.Fatalf("Secret err = %v, want *MissingError", err)
 	}
-	if miss.Key != "ENVX_FO_FILE" {
+	if miss.Key != K("ENVX_FO_FILE") {
 		t.Errorf("MissingError.Key = %q, want ENVX_FO_FILE", miss.Key)
 	}
 	if want := "required environment variable is missing: ENVX_FO_FILE; set ENVX_FO_FILE"; err.Error() != want {
 		t.Errorf("Error() = %q, want %q", err, want)
 	}
-	v, found, err := Source{Lookup: mapLookup(map[string]string{})}.OptionalSecret("ENVX_FO", FileOnly())
+	v, found, err := Source{Lookup: mapLookup(map[string]string{})}.OptionalSecret(K("ENVX_FO"), FileOnly())
 	if err != nil || found || !v.IsZero() {
 		t.Errorf("OptionalSecret with both unset = (%q, %v, %v), want (zero, false, nil)", v.Reveal(), found, err)
 	}
 	keyEmpty := Source{Lookup: mapLookup(map[string]string{"ENVX_FO": ""})}
 	const wantEmpty = "secret from ENVX_FO_FILE: ENVX_FO is set but empty, and this secret is read from ENVX_FO_FILE only; unset ENVX_FO and use ENVX_FO_FILE"
-	_, err = keyEmpty.Secret("ENVX_FO", FileOnly())
+	_, err = keyEmpty.Secret(K("ENVX_FO"), FileOnly())
 	assertSecretErr(t, err, ErrBlankSecret)
 	if err == nil || err.Error() != wantEmpty {
 		t.Errorf("Secret with KEY empty = %v, want %q", err, wantEmpty)
 	}
-	_, found, err = keyEmpty.OptionalSecret("ENVX_FO", FileOnly())
+	_, found, err = keyEmpty.OptionalSecret(K("ENVX_FO"), FileOnly())
 	assertSecretErr(t, err, ErrBlankSecret)
 	if err == nil || err.Error() != wantEmpty || found {
 		t.Errorf("OptionalSecret with KEY empty = (%v, %v), want %q", found, err, wantEmpty)
 	}
-	for name, env := range map[string]map[string]string{"empty": {"ENVX_FO_FILE": ""}, "empty, KEY empty": {"ENVX_FO": "", "ENVX_FO_FILE": ""}} {
-		v, found, err := Source{Lookup: mapLookup(env)}.OptionalSecret("ENVX_FO", FileOnly())
-		assertSecretErr(t, err, ErrBlankSecretFilePath)
-		if found || !v.IsZero() {
-			t.Errorf("OptionalSecret with KEY_FILE %s = (%q, %v), want (zero, false)", name, v.Reveal(), found)
+	for _, tc := range []struct {
+		name     string
+		env      map[string]string
+		wantWarn bool
+	}{
+		{name: "KEY_FILE empty", env: map[string]string{"ENVX_FO_FILE": ""}},
+		{name: "KEY_FILE empty, KEY empty", env: map[string]string{"ENVX_FO": "", "ENVX_FO_FILE": ""}, wantWarn: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := captureWarns(t)
+			v, found, err := Source{Lookup: mapLookup(tc.env)}.OptionalSecret(K("ENVX_FO"), FileOnly())
+			assertSecretErr(t, err, ErrBlankSecretFilePath)
+			if found || !v.IsZero() {
+				t.Errorf("OptionalSecret = (%q, %v), want (zero, false)", v.Reveal(), found)
+			}
+			wantKeyIgnored(t, "OptionalSecret", rec, tc.wantWarn)
+		})
+	}
+}
+
+// wantKeyIgnored checks that rec holds envx.secret.key_ignored once, at
+// WARN, naming ENVX_FO and ENVX_FO_FILE, when want is true, and no record
+// otherwise.
+func wantKeyIgnored(t *testing.T, call string, rec *recorder, want bool) {
+	t.Helper()
+	if !want {
+		if len(rec.msgs) != 0 {
+			t.Errorf("%s logged %q, want nothing logged", call, rec.msgs)
 		}
+		return
+	}
+	if len(rec.msgs) != 1 || rec.msgs[0] != "envx.secret.key_ignored" || rec.levels[0] != slog.LevelWarn {
+		t.Errorf("%s logged %q at %v, want envx.secret.key_ignored once at WARN", call, rec.msgs, rec.levels)
+		return
+	}
+	if attrs := map[string]string{"key": "ENVX_FO", "file_key": "ENVX_FO_FILE"}; !maps.Equal(rec.attrs[0], attrs) {
+		t.Errorf("%s attrs = %v, want %v", call, rec.attrs[0], attrs)
 	}
 }
 
@@ -164,18 +210,18 @@ func TestFileOnly_errors_name_KEY_FILE_alone(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			o := &fakeOpener{files: fixFiles(), read: tc.read}
-			_, err := Source{Lookup: mapLookup(tc.env), Open: o.Open}.Secret("ENVX_FIX", FileOnly())
+			_, err := Source{Lookup: mapLookup(tc.env), Open: o.Open}.Secret(K("ENVX_FIX"), FileOnly())
 			if err == nil {
 				t.Fatal("err = nil, want an error")
 			}
 			if !strings.Contains(err.Error(), "ENVX_FIX_FILE") {
 				t.Errorf("err = %q, want it to name ENVX_FIX_FILE", err)
 			}
-			assertNamesKEYFILEAlone(t, err.Error(), "ENVX_FIX")
+			assertNamesKEYFILEAlone(t, err.Error(), K("ENVX_FIX"))
 			assertErrorOmits(t, err, "canary-")
 		})
 	}
-	_, err := Source{Lookup: mapLookup(map[string]string{"ENVX_FIX_FILE": " "})}.Secret("ENVX_FIX", FileOnly())
+	_, err := Source{Lookup: mapLookup(map[string]string{"ENVX_FIX_FILE": " "})}.Secret(K("ENVX_FIX"), FileOnly())
 	if want := "secret from ENVX_FIX_FILE: secret file path is blank; set ENVX_FIX_FILE to the secret file's path"; err == nil || err.Error() != want {
 		t.Errorf("blank KEY_FILE err = %v, want %q", err, want)
 	}
@@ -185,7 +231,7 @@ func TestFileOnly_errors_name_KEY_FILE_alone(t *testing.T) {
 // read passed one answers as a read passed none, so KEY is still read.
 func TestSecretOption_zero_value_changes_nothing(t *testing.T) {
 	src := Source{Lookup: mapLookup(map[string]string{"ENVX_FO": "from-env"})}
-	v, err := src.Secret("ENVX_FO", SecretOption{})
+	v, err := src.Secret(K("ENVX_FO"), SecretOption{})
 	if err != nil || v.Reveal() != "from-env" {
 		t.Errorf("Secret(SecretOption{}) = (%q, %v), want (%q, nil)", v.Reveal(), err, "from-env")
 	}

@@ -13,7 +13,7 @@ scheduler is built for a long-running container with one job, such as a backup, 
 - `ParseInterval` reads a setting such as `JOB_INTERVAL` as a cadence, external-trigger mode or run-once mode.
 - `RunLoop` runs one job at a time on an interval or each day at a wall-clock time, at once when a run has come due since the last one, and waits for it on shutdown.
 - `Stamp` records the last run on a volume, so a recreated container keeps its schedule and runs at start only when due.
-- `TryLock` lets a `docker exec` trigger skip its run during a timer run, and `Exclusive` queues it instead.
+- `TryLock` and `Exclusive` keep two runs of one job from overlapping when it starts from more than one place, such as a timer and a `docker exec` trigger. [Overlap guard and run coalescing](docs/coordination.md) explains both.
 - `NewCommandRunner` stops a child's whole process group on cancel and after it exits, with SIGTERM, then SIGKILL after a default 5-second grace.
 - With the `trigger` package, one daemon runs every job and each trigger waits for its own run's result. The daemon binds its socket with [ownersock](https://github.com/cplieger/go/tree/main/ownersock) in a private directory of its own and passes the listener to `Server.Serve`.
 - `Executor` runs every job an app starts, whether its own timer, a person through the API or the CLI asked for it. It coalesces and covers requests, orders a slot's waiting jobs by class, cancels with a protected commit step, records batch lines and proposals, and turns a scheduled scope unhealthy once its deadline passes.
@@ -28,7 +28,7 @@ go get github.com/cplieger/go/scheduler/v3@latest
 
 ## Usage
 
-A typical `main` reads the interval setting, picks a mode, and runs each pass under the overlap lock:
+A typical `main` reads the interval setting, picks a mode, and runs each pass under the overlap lock. It keeps the lock file in `/config`, a directory the service owns:
 
 ```go
 package main
@@ -43,7 +43,7 @@ import (
 	"github.com/cplieger/go/scheduler/v3"
 )
 
-const lockPath = "/tmp/.myjob.lock"
+const lockPath = "/config/myjob.lock"
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -149,7 +149,7 @@ check := health.Check{Signal: ex.Fresh("refresh", ""), Reason: "the refresh has 
 - Run coalescing: `Exclusive` with `WithLogger`, `WithQueueCapacity` and `WithGate`, `Outcome`, and `SlotFile`.
 - Subprocesses: `CommandRunner`, `NewCommandRunner`, `Command`, `ErrGroupSurvived` and `DefaultGrace`.
 - Package `trigger`: `Queue`, `Job` with its `Result`, `Execute`, `Server` and its blocking `Serve`, `Submit`, `Event` with its `EventKind`, `Error`, `PanicError` and their error values.
-- Package `admit`: `Queue` with `New` and its `Config`, `Reserve`, `Publish`, `Release`, `Enqueue`, `Cancel`, `Wait` and `Take`, `View` with its `ID`, `State` and `Cause`, and the error values. The [admission queue guide](docs/admit.md) walks through it.
+- Package `admit`: `Queue` with `New` and its `Config`, `Reserve`, `Publish`, `Release`, `Enqueue`, `Cancel`, `Touch`, `Wait` and `Snapshot`. The queue runs its own jobs with `Run`, or the app runs them with `Take`. Each job has a `View` with its `ID`, `State` and `Cause`. The package also exports `PanicError` and the error values. The [admission queue guide](docs/admit.md) walks through it.
 - Executor: `NewExecutor`, `Config`, `KindSpec`, `Executor` with `Run`, `Start`, `Cancel`, `Kind`, `Kinds`, `Records`, `CredentialEnded`, `Schedule`, `Unschedule`, `Fresh`, `Deadline`, `Wake`, `Proposal`, `Hold` and `Live` with its `LiveJob`, the job handle `Run`, and `Observer` with its `Transition`.
 - Jobs and their records: `Job`, `Kind`, `Phase`, `Trigger`, `Class`, `End`, `Result`, `Reason`, `Line`, `LineState`, `ID`, `ProposalID`, `DigestScope`, the `Records` interface with `Record`, `PhaseAt`, `LastEnd`, `ScheduledScope` and `Key`, `CloseEnd` with its `Cut`, and the error values.
 - Cadence and deadlines: `Cadence` with `Scheduled`, `Daily`, `TriggerOnly`, `Retry`, `Every`, and `Next` and `Anchor` for a timer or deadline of your own, and `Watch` with `NewWatch`.

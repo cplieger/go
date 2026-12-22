@@ -128,7 +128,7 @@ func TestHostileText(t *testing.T) {
 		d := derivedTable(t, func(tbl *httpwire.Table) {
 			tbl.Catalog = table.Catalog(map[errcode.Code]httpwire.Spec{"hostile_refusal": {Status: http.StatusConflict, Remediation: hostileRemediation}})
 			for i := range tbl.Endpoints {
-				if ep := &tbl.Endpoints[i]; ep.Name == "notes.read" {
+				if ep := &tbl.Endpoints[i]; ep.Name == "notes.get" {
 					ep.Summary, ep.Description = hostileSummary, hostileDescription
 					ep.Codes = append(ep.Codes, "hostile_refusal")
 				}
@@ -141,9 +141,9 @@ func TestHostileText(t *testing.T) {
 		}
 		requireJSON(t, "ERROR_CODES.hostile_refusal.remediation", got["remediation"], hostileRemediation)
 		doc := mustGen(t, r.openapiFile)
-		op := operationOf(decodeDoc(t, doc), rowNamed(t, d, "notes.read"))
+		op := operationOf(decodeDoc(t, doc), rowNamed(t, d, "notes.get"))
 		if op["summary"] != hostileSummary || op["description"] != strings.ReplaceAll(hostileDescription, "\r\n", "\n") {
-			t.Errorf("notes.read reads back summary %q, description %q", op["summary"], op["description"])
+			t.Errorf("notes.get reads back summary %q, description %q", op["summary"], op["description"])
 		}
 	})
 	t.Run("types, enums and events", func(t *testing.T) {

@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -180,26 +179,6 @@ func TestCleanupStaleTemps_RecursiveSweepsThroughDirSymlink(t *testing.T) {
 	}
 }
 
-// A recursive sweep handed a stale temp-named FILE refuses it with ENOTDIR,
-// as the flat sweep does, rather than reaping the path as its own entry.
-func TestCleanupStaleTemps_FileIsNotADirectory(t *testing.T) {
-	t.Parallel()
-	file := filepath.Join(t.TempDir(), ".atomicfile-1.tmp")
-	writeStaleTemp(t, file)
-	for _, recursive := range []bool{false, true} {
-		_, err := CleanupStaleTemps(t.Context(), file, time.Hour, WithRecursive(recursive))
-		if !errors.Is(err, syscall.ENOTDIR) {
-			t.Errorf("CleanupStaleTemps(file, recursive=%v) = %v, want ENOTDIR", recursive, err)
-		}
-		if pe, ok := errors.AsType[*fs.PathError](err); !ok || pe.Path != file {
-			t.Errorf("CleanupStaleTemps(file, recursive=%v) = %v, want a *fs.PathError naming %s", recursive, err, file)
-		}
-		if _, statErr := os.Lstat(file); statErr != nil {
-			t.Errorf("recursive=%v: Lstat(file) = %v, want the file kept", recursive, statErr)
-		}
-	}
-}
-
 // A missing dir is a sweep with nothing to reclaim in both modes.
 func TestCleanupStaleTemps_MissingDirIsNotAnError(t *testing.T) {
 	t.Parallel()
@@ -211,16 +190,18 @@ func TestCleanupStaleTemps_MissingDirIsNotAnError(t *testing.T) {
 	}
 }
 
-// The directory opens append /. to the name, so each error that reaches a
-// caller is given the caller's own path back.
+// The directory opens append /. to the name, so an error about the
+// directory the caller gave is given the caller's own path back, and one
+// about a parent this package derived reaches no path error at all.
 func TestDirOpenErrors_NameTheCallersPath(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	missing := filepath.Join(dir, "missing")
 	_, err := WriteFile(t.Context(), filepath.Join(missing, "x"), []byte("x"))
-	if pe, ok := errors.AsType[*fs.PathError](err); !ok || pe.Path != missing {
-		t.Errorf("WriteFile(into a missing parent) = %v, want a *fs.PathError naming %s", err, missing)
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("WriteFile(into a missing parent) = %v, want fs.ErrNotExist", err)
 	}
+	assertNoPathCause(t, "WriteFile(into a missing parent)", err)
 	file := filepath.Join(dir, "file")
 	if writeErr := os.WriteFile(file, nil, 0o600); writeErr != nil {
 		t.Fatal(writeErr)

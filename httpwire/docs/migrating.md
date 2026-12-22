@@ -1,5 +1,420 @@
 # Migrating
 
+This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
+
+## The concept pages match the server's account, envelope and cursor rules
+
+### Wire
+
+1. The accounts, error envelope, idempotency keys, pages, request bodies, streams, transport and wire version pages a document carries changed. No status, code, header or body a row answers changed, but for the served document, its reference and `Wire-Version`, which move once the app regenerates them.
+2. Regenerate the document, the reference and the clients with the new httpwire, and commit and deploy them together. Rebuild any client that embeds the old wire version, generated or written by hand.
+3. Until an open client reloads, a write it sends under the old version answers `wire_mismatch` once it reaches the version check.
+
+## A listener refusal written to a writer of its own inside an API's row is the listener's answer
+
+### Source
+
+1. `ListenerResponder` and `Responder` can write from inside an API's row, its guard's `Admit` or its hold. A refusal they wrote there for a request carrying the row's context, to a writer the row does not judge ([Answers and errors](binder.md#answers-and-errors)), such as a recorder, was still judged by the row.
+2. The row's checks could turn a `429`, `403`, `400`, `413` or `401` into `internal_error`, and a code written before the row's decode, such as a `404`, into `internal_not_run`. Once the row's decode had begun, the answer took the row's request id. It carried a refusal name, and the responder added no code to an access line; a wrapper that forwarded the name to the row's writer could have the row log it.
+3. Such a refusal is now the listener's own answer, as on a listener with no API. It carries its code at the catalog's status with its wait, and the request id the nested request's context holds: the one its own `httpserver.Logging` or `httpserver.WithRequestID` set, else the dispatching request's. A `413` to an HTTP/1.x request carries `Connection: close`. It carries no refusal name.
+4. Its code goes on the access line the nested request's context carries, if any: the line of its own `httpserver.Logging`, else that of the request it was dispatched from.
+5. A refusal written to the row's writer, or to a writer that reaches it within 64 `Unwrap` calls, is judged by the row as before.
+
+## A nested API and a listener refusal log to the API they belong to
+
+### Source
+
+1. An API that a row's handler dispatches to, built without `WithLogger`, wrote its diagnostic lines to the outer API's logger. It now writes them to `slog.Default()`, as the [`WithLogger`](https://pkg.go.dev/github.com/cplieger/go/httpwire#WithLogger) godoc says.
+2. `RequirePerson` wrote its missing-scope line to `slog.Default()` even inside an API built with `WithLogger`. It now writes it to the logger of the API serving the request.
+3. A refusal that `ListenerResponder` or `Responder` writes wrote its diagnostic lines to `slog.Default()`, or to the outer API's logger when an API's handler dispatched to the listener. For a path an API claims they now go to that API's `WithLogger` logger, else to `slog.Default()`; for a path no API claims, to `slog.Default()`.
+
+## Diagnostics keep every cause, and a nested API starts with no row scope
+
+### Source
+
+1. A `Derive`, `New` or `CheckHeaders` diagnostic line that several errors gave kept only the first of them in the error's tree, so `errors.Is` missed the others. Every error behind a line now stays in the tree: `errors.Is` finds each, and `errors.As` the first that matches its target ([Building the API](binder.md#building-the-api)). Update any test that expects such a match to fail.
+2. An API that a row's handler dispatches to inherited that row's scope until its own admission, so its guard's `Admit` read the outer principal through `PrincipalOf`, and `RequirePerson` there decided for the outer row. It now starts with no row scope and outside any outer `Keyed` run. In its `Admit`, `PrincipalOf` answers the zero `Principal` and `RequirePerson` answers `internal_error`, logged ([`RequirePerson`](https://pkg.go.dev/github.com/cplieger/go/httpwire#RequirePerson)). In its handlers, `Idempotency` answers false and `KeepAnswer` answers `kept` false, unless the inner row is `Keyed` itself. Its row's handler runs as its own principal, as before.
+3. `RequirePerson` with a context that holds no row's scope logged `RequirePerson called outside a request the binder serves`. It now logs `RequirePerson called with a context that holds no row's scope`.
+4. The error envelope, paging and transport pages a document carries changed. Regenerate the API document, its reference and its clients together: the regenerated document has a new `Wire-Version` ([the wire version](concepts/wire-version.md)), so a client's write under the old one answers `wire_mismatch` once it reaches the version check, and `New` refuses a reference rendered from another document. An app that keeps its committed document keeps its version.
+
+## A refusal before the handler takes its row's field codes, and an edited issued refusal is judged as issued
+
+### Source
+
+1. `Derive` and `CheckHeaders` could give one diagnostic more than once, and a reserved-header diagnostic named only the header. They now give each diagnostic text once per call, and a reserved-header diagnostic also names its Go field ([Building the API](binder.md#building-the-api), [Request headers](binder.md#request-headers)).
+
+### Wire
+
+1. Take a refusal that the guard's `Admit`, a `PersonOnly` row's `PersonGuard.Person` or the app's hold returns, that would otherwise be sent, and that holds a field whose code is in the row's union and not one of errcode's field codes. It answered 500 `internal_not_run`, or `internal_error` for a code the catalog holds without `NoEffect`, logged. It now goes to the writer with that field, which sends it by its rules ([Answers and errors](binder.md#answers-and-errors)); a hold refusal `WithHold` does not take still answers `internal_not_run`. The log line of any field the writer refuses in a refusal before the handler now names the row, and a hold's 403 sent this way can be handed to the guard's `RefusalAuditor` ([Refusals the guard did not decide](binder.md#refusals-the-guard-did-not-decide)).
+2. An `OwnerCode.Answer` that returned a refusal the binder issued for the request, such as `RequirePerson`'s, was judged by the code the `Answer` set on it, so an edit could send it under another code or answer `internal_error`. It is now judged by the code the binder issued: when that is the entry's, the binder's copy goes to the writer, and when it is another, the row answers `internal_error`, logged, which a `Keyed` run settles as any answer it cannot keep ([Answers and errors](binder.md#answers-and-errors)).
+3. A `PersonGuard.Person` that returned a refusal the binder issued for the request, such as one `RequirePerson` answered for another action, was judged by the guard's edits. Recoded off the row's union or to a code only the binder answers, such as `wire_mismatch`, it answered `internal_error` inside a handler, and before a `PersonOnly` row's handler the writer's failure for the recoded code, `internal_not_run` for `wire_mismatch`. Edited otherwise, it was sent with the edits, subject to the writer's checks, and a `person_required` took the action asked last as its reason. It is now taken by its issued code and reason and by whether the guard made the decision, and the caller gets a fresh copy, which goes to the writer by its rules when the caller returns or writes it ([Person-only actions](binder.md#person-only-actions)).
+
+Keep your app and client code. Update any assertions that expect the earlier answers or diagnostics above.
+
+## A refusal the binder issued answers as it issued it, and Derive refuses a pointer rule on a part struct
+
+### Source
+
+1. `Derive`, and `CheckHeaders` and `HeaderFields` for a `Headers` type, refuse a rule method with a rule's exact signature (`Range`, `Bytes`, `Count`, `Set`, `Values` or `Cases`) on a row's `Params`, `Query` or `Headers` struct itself when it is declared on the pointer receiver or promoted through an embedded pointer or interface. The binder reads those structs field by field, so such a method checked nothing. Put the rule on the field's type, check a rule across fields in the handler, or delete it; give a method that means something else another name.
+2. In a JSON handler, return `RequirePerson`'s refusal, from a call with the request's context or one derived from it (its doc comment names the calls whose refusal is not issued), as it is, wrapped or joined, so that it is the first `*Error` `errors.AsType` finds in the handler's error. The row's writer answers the copy the binder took when it issued the refusal in its place, by the binder guide's rules ("Answers and errors"), as it already did for `OpenCursor`'s, so a `Code`, `Message`, `Reason` or `RetryAfter` the handler sets on it is not sent. When another `*Error` comes first, the row maps the handler's error as any other.
+3. In a `Raw` handler, pass that very `*Error` to `Catalog.WriteError` and return nil: the row's writer answers the binder's copy in its place by the same rules.
+4. To answer something else, return an `*Error` of your own whose code the row lists in its own `Codes` or its owners' codes; a `Raw` handler writes it with `Catalog.WriteError` and returns nil.
+5. For a table with List rows, regenerate the API document, its reference and its clients: the paging page such a document carries changed.
+
+A copy of `RequirePerson`'s refusal, or a code a handler makes itself after `RequirePerson` refused, is the handler's own error and answers as one (the binder guide, "Answers and errors"), so the row sends a `PreLookup` code it holds, such as `person_required` or a guard's step-up code, only if it lists the code in its own `Codes` or its owners' codes. Authorization is unchanged: the request is refused either way. The guard's `RefusalAuditor` gets its own copy of the refusal as the binder issued it, whatever the handler changed in it, when the row sends that refusal as a 403 with its code that the guard's `PersonGuard` did not decide. A rule on a `Params`, `Query` or `Headers` struct's value receiver, direct or promoted through value embeddings alone, is still taken and checks nothing either: step 1's remedies apply to it too. At a slice of a `uint8` kind that crosses as base64 text on a side, `Derive` no longer judges the element against a form it never takes there, so a valid `Values` on the element of a slice that crosses a request as base64 no longer fails for want of a form the element takes there; the element's declaration is still checked, so a `Range` on an unsigned element is refused as before.
+
+### Wire
+
+A JSON request whose handler returned the refusal `RequirePerson` issued for that request as its first `*Error`, or a `Raw` request whose handler wrote that very pointer, is answered from the binder's copy of the refusal, by the binder guide's rules, whatever field of it the handler set; one whose handler returned a copy of it is answered as the handler's own error. A client changes nothing.
+
+## A List handler opens its cursor under a bind
+
+### Source
+
+1. `Call.Position` and `Call.Backward` are removed. In each List handler, in the read that supplies the page, derive the bind of what the handler walks, such as the generation of the table or index it pages, or nil when there is none (nil and empty are one bind).
+2. Call `Call.OpenCursor(bind)` once, before any early answer such as an empty page, and return its error as it is or wrapped.
+3. Walk from the position and direction it answers, and seal the page's cursors with `SealNext` and `SealPrev` in the same read.
+4. For a table with List rows, regenerate the API document, its reference and its clients: the paging page such a document carries changed.
+
+`OpenCursor` now opens the cursor the request sent: a cursor sealed under another bind answers `cursor_invalid`, and, on a nonempty cursor, a key lost after the binder's check `sealing_key_unavailable`, each with its status, envelope and retry fields when the handler returns that error as the first `*Error` in its error. A `cursor_invalid` or `sealing_key_unavailable` a handler makes itself answers `internal_error`. A cursor that does not open reaches the handler once the request passed the binder's earlier checks: before it, only one over 1,416 bytes, checked after the path, query and headers decode and after the sealer's key, or any cursor under a keyless sealer, is refused. An open that succeeds answers a nil position only on the first page; a sealed zero-byte position opens as an empty slice. A request that sent a nonempty cursor answers `internal_error`, with an ERROR line naming the row, when its handler answers a success without an `OpenCursor` that opened that cursor, whether it never called it or ignored its error. `SealNext` and `SealPrev` answer an error, mapped as any error the handler returns, unless an `OpenCursor` of the request succeeded, the first page's included.
+
+### Wire
+
+1. A cursor sealed before this change answers `cursor_invalid`: drop it and read the list again from its first page, as on any `cursor_invalid`. Cursors live 24 hours.
+
+A cursor's purpose now binds the row's name and the route the API registers it at (its method and full path, including any prefix the row is served under), so a cursor also answers `cursor_invalid` once either changes, and on another API that serves the row at another route with the same sealer.
+
+## Derive refuses a rule the binder never reads, and holds event data as an answer
+
+### Source
+
+1. `Derive` and `NewCatalog` refuse a rule method with the rule's exact signature (`Range`, `Bytes`, `Count`, `Set`, `Values` or `Cases`) declared on the pointer receiver, or promoted through an embedded pointer or interface, on every type a row reaches: request and answer types, `Params`, `Query` and `Headers` fields and a query list's items, map keys, union case members, event data and a detail type. The binder never read such a method, so the rule checked nothing. Move a rule on the pointer receiver to the value receiver, and declare a promoted one on the outer type. A method with a rule's exact signature that means something else gets another name, or its type leaves the wire types. A pointer member, such as `*Token`, is judged at the type it points to, so a value rule there stays, and a method of another signature, such as `flag.Value`'s `Set(string) error`, is no rule and stays.
+2. `Derive` holds each event's `Data` type on a `Stream` row, an adapter's events included, to every rule it holds an answer's type to, the rule methods of step 1 among them. Fix a refused event type as you would an answer type: for example, move a marshal method on the pointer receiver alone to the value receiver, and give a union's case a member type the union carries.
+3. `Derive` refuses a request type with a member promoted through an embedded pointer under an unexported name, an unexported struct or an exported type under an unexported alias, which `encoding/json` cannot allocate to decode into. Embed it under an exported type name, or by value. An answer type keeps it.
+
+### Wire
+
+1. A slice of a `uint8` kind with no reader of its own whose element has a reader of its own, such as `[]Octet` where `*Octet` has `UnmarshalText`, is read as a JSON array of the forms that reader takes: send a value of it as an array, each item read through the element's reader, and never as base64 text, which the binder now refuses for it. On a `Keyed` row, a request the binder refused for base64 text had no effect, so send the array under a new `Idempotency-Key`; a resend of a write the previous release already took, sent with the same bytes, key and credential under the current `Wire-Version` so that it passes the binder's earlier checks and its fingerprint matches, gets that write's answer while its record is kept. An answer of a slice of a `uint8` kind with no writer of its own whose element has a writer is held to the array `encoding/json` writes, which the binder refused before, and `Derive` takes a `Count` on such a slice. A slice of a `uint8` kind with no codec of its own on a side whose element has none there either stays base64 text there.
+
+## A Keyed resend replays only its own request's record
+
+### Wire
+
+1. Settlement answers `outcome_unknown` where the record `Confirm` finds holds another `Credential` or `Fingerprint` than the run's, as a store keeping a record past its `Expires` may answer once its clock steps back; it answered that record. A record whose `RunID` or `Expires` differs is still the answer.
+2. A query `url.ParseQuery` refuses is fingerprinted by its raw bytes, so against a record written from this release on, a `Keyed` resend under the same `Idempotency-Key` that corrects such a query, or that sends one where a query that parses ran, answers `idempotency_key_reused`; it replayed the other request's answer. A query that parses keeps its fingerprint, so a record an older release kept for a malformed query still replays to its corrected resend until it expires: send the correction under a new key, since the `bad_query` it answered ran nothing.
+
+## httpwire builds on httpserver/v3 v3.0.0-dev.56 and jsonx/v2
+
+This change requires httpserver/v3 `v3.0.0-dev.56`, whose `DecodeJSONInto` names each refusal with `DecodeRefusalError`, and `github.com/cplieger/go/jsonx/v2`.
+
+### Source
+
+1. Where your code reads an error from `DecodeJSONInto`, take httpserver's steps in [DecodeJSONInto names each refusal with DecodeRefusalError](../../httpserver/docs/migrating.md#decodejsoninto-names-each-refusal-with-decoderefusalerror).
+
+### Wire
+
+1. A refusal the binder's own reading leaves to `encoding/json`, such as one under a member typed as a non-empty interface, falls back to `encoding/json`'s path, which jsonx/v2 does not place where the row's request type holds an interface or a type that decodes itself outside jsonx's standard-library set: it answers `invalid_body` with no field.
+
+## The client floor's message is one fixed line
+
+### Source
+
+1. Set `ClientFloor.Message` to the line your `Message` func returned, as a string: the one line naming this server's version and the client release to install. It is no longer given the client's version, so it names none. An app that also moves to `Client-Version` (next section), such as grelot v2, makes both edits at once.
+2. Give every `ClientFloor` a `Message` of one line, a test's included: `New` refuses an empty one, one holding a line break or a control character, and one over 4096 bytes.
+
+### Wire
+
+1. Every `upgrade_required` the floor writes carries that line, for a version below the floor and for a missing `Client-Version` where `Required` asks for one, and no text the request sent.
+
+## One Client-Version header
+
+### Source
+
+1. Replace `ClientHeader: "<name>"` in a `Table` with `ClientVersion: true`, and keep `WithClientFloor`.
+2. Have every client the app ships send its version in the `Client-Version` request header (`httpwire.HeaderClientVersion`, `CLIENT_VERSION_HEADER` in `@cplieger/httpwire`) where it sent the table's own name, such as grelot v2's `Grelot-Version`. A response header the server sets under that old name, such as its own version, is another header and stays as it is.
+3. Drop the second argument of each `CheckHeaders` and `HeaderFields` call.
+4. Rename a row `Headers` field or a header scheme's `Param` named `Client-Version`, and the client that sends it: `Derive` refuses either, as it refuses `Wire-Version`, whether or not the table's `ClientVersion` is set.
+
+### Wire
+
+1. The floor reads only `Client-Version`. A client that still sends the old request header sends no version to the new floor, so `ClientFloor.Required` decides whether it gets `upgrade_required` or its request goes on.
+2. On a table whose `ClientVersion` is set, `x-client-floor` and each row's header parameter name `Client-Version`. Regenerate the document, the reference and the clients: Wire-Version moves.
+
+## Upstream carries no message
+
+### Source
+
+1. Remove `Message` from each `httpwire.Upstream` literal: an `Upstream` names the other service and the status it answered, never its text. Where a person should see why that service failed, word it in `Error.Message`, a `Reason` or a typed `Detail` from facts the handler checked, never from the service's own text.
+2. A test that read `Envelope.Upstream.Message` drops that check.
+
+### Wire
+
+1. The envelope's `upstream` member is `service` and `status` alone. A decoder ignores a `message` an older server still sends there, but an older decoder, Go's `DecodeEnvelope` and `@cplieger/httpwire`'s `decodeEnvelope` alike, refuses an `upstream` that carries none: rebuild each Go or TypeScript client that decodes the envelope, such as grelot v2's CLI, on this release and ship it together with the server that sends the new member.
+2. Regenerate the document, the reference and the clients: Wire-Version moves.
+
+### Testing
+
+1. `ErrorEnvelope.upstream` has no `message`: drop it from `createFakeServer`'s `refuse` options and from the envelopes a test expects.
+
+## A handler may answer a guard's code on a write, only a guard answers a 401, and every 429 carries a wait
+
+### Source
+
+1. A row that is not `Keyed`, a write included, may list in its `Codes`, or map through its owners, a code the catalog flags `PreLookup`, such as `rate_limited` for a write's own throttle. Its handler answers the code only on paths that keep the code's `NoEffect`, when the code has it.
+2. `Derive` refuses a `PreLookup` code on a `Keyed` row, and every 401 a row lists or any owner maps, a table's and an adapter's owners included, `PreLookup` or not. Remove or remap each such entry: only the guard's `Admit` answers a 401. A 401 written through the catalog after admission is refused, a `PersonGuard`'s included. Where a handler refuses a proof the person typed or presented, such as a password, a code or a passkey assertion, answer a 403 code of your own instead.
+3. `NewCatalog` refuses an app's or library's own 429 with no `Spec.RetryAfter`. Give each one a default wait of at least a second.
+4. `NewCatalog` no longer refuses a `PreLookup` code without `NoEffect`. Flag a guard's code that way when its refusal still has an effect, such as a throttled request the guard still counts. Serve such a code to a `@cplieger/reactive` client only once its fetch decides a resend on `no_effect` alone. A `WithHold` refusal is written as returned only when its code is `PreLookup` and `NoEffect`.
+5. `RequirePerson`, and the binder on a `PersonOnly` row, refuse a `PersonGuard` answer holding a code reserved from guard answers, such as `wire_mismatch` or `internal_not_run`, as they refuse one off the row's union. Return a code of the row's union that is the guard's own, and `PreLookup` on a `PersonOnly` row.
+6. `New` checks the codes your guard's `Codes` answers for a `Session` `Access` of each `RecentAuth` form, which it is asked on a row listing `PersonActions`, as it checks those for each row's own `Access`: answer only `PreLookup` codes there, and none reserved from guard answers.
+
+### Wire
+
+1. An answer carries its `Error`'s own positive `RetryAfter`, else its code's default. A 503 whose handler sets a wait now carries that wait where it carried the catalog's, and `held_limit`, `rate_limited` and `too_many_auth_failures` carry 1, 1 and 60 seconds when the writer gives none.
+2. `pre_lookup` no longer implies `no_effect`, and `@cplieger/httpwire/testing`'s contract no longer says `preLookup` is a subset of `noEffect`: a client decides a resend on `no_effect` alone.
+3. A guard's refusal the binder cannot write as given answers `internal_error` in place of `internal_not_run` when the catalog holds its code without `NoEffect`, since the guard may have acted. Such a refusal holds a code outside `Codes` for the row's `Access`, is a 401 with no challenge, carries a `Detail` or a field its code cannot carry, or does not fit `MaxEnvelopeBytes` once its fields are cut. A `PersonOnly` row's `Person` answer off the row's union, not `PreLookup`, or holding a code reserved from guard answers, answers the same way, and a bare `internal_error` from the guard still answers `internal_not_run`. Inside a handler, `RequirePerson` answers a `Person` answer off the row's union, or holding a code reserved from guard answers, as `internal_error`. After `internal_error`, read the request's result before you send it again.
+4. Regenerate the document, the reference and the clients: the embedded concept docs changed, so Wire-Version moves.
+
+### Testing
+
+1. In a test that refuses an app's own 429 through `createFakeServer`'s `refuse`, give it a positive `retryAfterMs`, a safe integer of milliseconds: `refuse` throws for a 429 with no wait, and knows only the built-in 429 defaults of `held_limit`, `rate_limited` and `too_many_auth_failures`. A positive `retryAfterMs` now replaces a built-in default, as the server's writer does, so a test that gave its own wait expects that wait.
+
+## Derive refuses more type shapes, and the answer check runs no reader
+
+### Source
+
+1. `Derive` refuses a request or answer type whose pointers and `httpwire.Null`s enter a cycle with no JSON object or array between, such as `type P *P` or `type Link *httpwire.Null[Link]`, on the side the row reads or writes it, and `NewCatalog` refuses such a detail type. Hold the inner value in a struct member or a list, such as `type Link struct{ Next *Link }` with the member's JSON name and `omitempty`, so a request may leave the last one out.
+2. `Derive` refuses, on the side the row reads or writes it, a type whose JSON or text method is promoted through an embedded pointer or interface at any depth, such as `struct{ *httpwire.Null[T] }`, `struct{ *time.Time }`, `struct{ *net.IP }` or a struct embedding an interface. `Derive` refuses the same for the type of a path, query or header field read through `UnmarshalText` and for a map key's type whose name is read or written through a text method, and `NewCatalog` refuses such a detail type. Hold the value as a named member, embed a concrete type by value, or declare the method on the outer type.
+3. `Derive` and `NewCatalog` refuse a type whose preferred marshal method is on the pointer receiver alone even when its value has a marshal method too. An example is a pointer `MarshalJSONTo` beside a value `MarshalJSON`, declared on the type or promoted from an embedded `httpwire.Null`. `encoding/json` writes an addressable value of such a type through the first and any other value through the second. They refuse it where they already refused a type with a pointer-only marshal method. That is by value as a member, an array item, a map value or a Null's `V`, and as an answer or a catalog detail by value. Move the preferred method to a value receiver, or hold the type behind a pointer member. A row may also answer a pointer.
+4. On the side a row carries it, `Derive` refuses a union case that names a type holding a set (a slice type with `Set`) in a member the union holds as raw JSON. Raw JSON is a `json.RawMessage` or a pointer to one, and the binder neither sorts its bytes nor rids them of repeats. Hold that member as its type in the union.
+5. The answer check, which `httpwiretest.Contract` runs, runs no reading method of an answer's types. It holds a form a type's own JSON method writes to the JSON grammar. It holds a text form to a JSON string within its bounds and `Values`, and a map key's name to its key plan, whatever the type's reader would read. A test that relied on it to catch a writer whose output its own reader refuses checks that round trip in the codec's own test.
+
+### Wire
+
+1. A value moved into a member or a list changes the document, the reference and the generated clients. Regenerate them and update the client code that reads or sends the value.
+
+## A get answers one resource
+
+### Source
+
+1. `Derive` refuses a `get` row whose answer, its `Response` or an extra success's, is a JSON array: through pointers and `httpwire.Null`, a slice or an array with no JSON or text method of its own. A slice of a byte type that has no such method either, such as `[]byte`, is a base64 string and passes. So do a type with its own JSON or text method and an object that holds a list.
+2. Make each refused read a `list` row, a `GET` custom method `<noun>.all` at a path ending in `/all`, or a `get` whose answer is one object that holds the list, such as `{"codes": [...]}`, when that object is the resource the row reads. `Derive` refuses a custom method's path that one request could match together with a wildcard row's, such as `/jobs/all` beside `/jobs/{id}`: there, make the read the `list` row at `/jobs`. A list of condition codes read whole, such as `status.codes.get` at `/status/codes` answering health's `Codes`, becomes `status.codes.all` at `/status/codes/all`, answering `Codes` unchanged.
+3. For a `list` row, name it `<noun>.list`, set `List: true`, embed `httpwire.Page` in the row's `Query` and answer `httpwire.List[T]`. Its handler reads the request's cursor and limit and answers one page of items with its counts and cursors, as [Paging](concepts/paging.md) states.
+4. Give a renamed row's binding the new name: `New` refuses a binding that names no row.
+
+### Wire
+
+1. A changed row changes the document, the reference and the generated clients. Regenerate them and update the client calls. A renamed row renames its operation and its generated function, such as `statusCodesGet` to `statusCodesAll`. A `list` row's function takes the page's `cursor` and `limit` and answers one page, so the client reads the next page through `next_cursor`. An object answer moves the list into its member. Give the change in the app's release note where a client built on the old row has shipped.
+
+## A custom method's path ends in its verb, and a DELETE takes no body
+
+### Source
+
+1. `Derive` refuses a custom-method row, one whose verb is not reserved, when the last segment of its `Path`, unescaped as the router matches it, is not its verb with each `_` written as `-`: `runners.stop_now` is `POST /api/runners/{id}/stop-now`. The refusal names the row, the number of the `Path` segment and the segment it wants.
+2. Where the row has a reserved verb's shape (the table in the API layer guide's [section 1.1](app-api-layer.md#11-declare-every-route-as-one-row-of-its-contracts-table)) and that name is free in its table, rename the row to that verb and keep its path, such as `notes.read` to `notes.get`. Otherwise move its path to end in its verb. A read of a whole collection is never a `get`: follow [A get answers one resource](#a-get-answers-one-resource). Describe each area a rename brings in `Table.Areas`, or in `Adapter.Areas` for an adapter's rows.
+3. Give a renamed row's binding the new name, such as `httpwire.Bind("notes.get", ...)`: `New` refuses a binding that names no row.
+4. A row renamed to `create` returns `httpwire.Status[T]` and sets its `Location`: `New` refuses a binding that cannot set it, and a 201 answered with no `Location` answers `internal_error`.
+5. A `Keyed` row keeps each answer under its row name and the request's `Idempotency-Key`, so once the row is renamed, a write resent under the same key finds no kept answer and runs again, one that settled before the deploy included. Before the deploy, let the writes in flight settle; then have each client that never read a write's answer read that write's outcome before it resends the write to the renamed row.
+6. `Derive` refuses a `DELETE` row with a `Request` type or `RequestTypes`: a delete takes no request body. A delete that needs a proof or options is a `POST` custom method ending in its verb, such as `hosts.remove` at `POST /api/hosts/{id}/remove`. Move the row and its request type to that shape.
+
+### Wire
+
+1. A moved path or a renamed row changes the document, the reference and the generated clients. Regenerate them and update the client calls: a renamed row renames its operation and its generated function, such as `notesRead` to `notesGet`. Give each change in the app's release note where a client built on the old one has shipped.
+
+## The description rows come from one adapter
+
+### Source
+
+1. `DocumentEndpoint`, `ReferenceEndpoint`, `APICatalogEndpoint`, `DocumentBinding`, `ReferenceBinding` and `APICatalogBinding` are removed. Delete the rows they declared and their bindings.
+2. List `httpwire.DescriptionAdapter()` in `Table.Adapters`, `Mount` the description rows the table served before and `Skip` the others. A table that served only its document takes `d := httpwire.DescriptionAdapter()`, then `httpwire.AdapterUse{Adapter: &d, Mount: []string{httpwire.DocumentRow}, Skip: []string{httpwire.ReferenceRow, httpwire.APICatalogRow}}`.
+3. Build each table's `New` with `WithSchema` given its regenerated document, and with `WithReference` exactly when the table mounts `httpwire.ReferenceRow`: `New` refuses a mounted reference row without it, and `WithReference` without that row.
+4. Mount `httpwire.APICatalogRow` in at most one table per listener, and keep routing `httpwire.APICatalogPath` (`/.well-known/api-catalog`) once on the root mux, to that table's API.
+5. The adapter describes area `document`. Delete a `Table.Areas` entry for `document`, and each entry no row is in any more, such as an area only the old description rows were in (`meta` for rows named `meta.openapi`).
+
+### Wire
+
+1. Regenerate the document, the reference and the clients: the adapter's area description and row texts can change them even where the row names already match.
+2. Each mounted row is named `document.get`, `document.reference` or `document.api_catalog`, at the path it had. A table that named one otherwise, such as `document.catalog` for the catalog, renames its operation and its generated client's function once: update those client calls, and give the rename in the app's release note where a client built on the old name has shipped.
+
+## No answer carries a trailer
+
+### Wire
+
+1. No answer httpwire sends carries a trailer, on HTTP/1.1 or HTTP/2: as the final status goes out, the writer drops the `Trailer` declaration under every spelling and every key under `http.TrailerPrefix`, and it drops every such key again once the handler returns; `Catalog.WriteError` and the listener responders drop them too. A producer that declared or set a trailer, before or after its status, such as a checksum after an archive's body, now sends none. Send such a value in the body, or as a header set before the status, and have a client read it there. A trailer a middleware in front of the API sets on its own writer, outside the API's, is beyond httpwire.
+
+## A List handler opens its cursor with OpenCursor
+
+### Source
+
+1. httpwire adds `Call.OpenCursor(bind []byte) (pos []byte, backward bool, err error)`. A List handler calls it once per request, before it reads the page, and reads the cursor's position and direction from it in place of `Call.Position` and `Call.Backward`. Those fields still hold the same values in this tag, so a handler that reads them keeps working until it moves. Any second call in one request, and a call on a row that is not a List row, answers an error.
+2. This tag takes only a nil or empty bind; any other answers an error, which the handler returns as `internal_error`, and spends the request's one call. Pass `nil`. The binder still opens the cursor before the handler: a cursor that does not open answers `cursor_invalid`, and a `Sealer` holding no key answers `sealing_key_unavailable`, without reaching it.
+3. The change that seals a cursor under a bind removes `Position` and `Backward`, and then a sent cursor whose handler never calls `OpenCursor` answers `internal_error`. Move every List handler to `OpenCursor(nil)` now, before any early answer, such as an empty page, so it opens the cursor on every path.
+
+## A scheme for an admission the request does not carry
+
+### Source
+
+1. httpwire adds `SchemeAmbient` after `SchemeNone`, so no `SchemeKind` value moves. Declare it for an admission on nothing the request carries, on a listener a browser can reach, such as a development bypass that admits every request as one principal: list it in `Table.Schemes` with no `Param`, name it in `Access.Schemes` on each row such a request may reach, and have the guard admit that request under its name.
+2. `Table.CredentialNames()` answers `EveryWrite` for a table with a `SchemeAmbient` scheme, as for `SchemeMutualTLS`, so a write of that table that no gate covering the table's names checked answers `internal_not_run`: pass the table's names into `GateConfig.CredentialNames`, as for any table.
+3. A peer on a socket no browser can reach, such as a Unix socket or an admin link, stays `SchemeNone`, so its gate-less table answers no write `internal_not_run`.
+4. A `Keyed` row may name one `SchemeAmbient` scheme beside its one cookie, header or bearer scheme. `Derive` refuses any other count with "a Keyed row names exactly one cookie, header or bearer scheme in Access.Schemes, and at most one SchemeAmbient scheme beside it", in place of "a Keyed row names exactly one scheme in Access.Schemes, not N".
+
+### Wire
+
+1. The document leaves a `SchemeAmbient` scheme out of every row's `security` and out of `components.securitySchemes`, so no `Wire-Version` moves.
+2. On a table that declares it, the gate checks every write for cross-origin: a write passes only with `Sec-Fetch-Site: same-origin` or, when it sends no `Sec-Fetch-Site`, with one `Origin` the gate admits as the app's own, and any other, a browser's from another site or a script's, answers `cross_origin_refused` (403). A script that writes to such a listener sends no `Sec-Fetch-Site` and sends `Origin` with the app's own origin.
+
+## A listener's refusals carry the API's Wire-Version
+
+This change requires httpserver/v3 `v3.0.0-dev.52`, whose `PreRouteCodes` lists the codes the listener's gates answer before any route.
+
+### Source
+
+1. `(*Catalog).Responder()` is removed. Build the responder from the API after `httpwire.New`, in the listener's wiring rather than as a package variable: pass `api.Responder()` as `GateConfig.Errors`, to `CanonicalPaths`, `WithHostResponder`, `WithLoopbackResponder`, `WithRecoverResponder` and every other httpserver writer in front of that API. An API with an empty `Prefix` claims every rooted path, so it serves its listener alone. A port that serves two APIs gives each its own `Prefix`, mounts each at what it claims, its `Prefix` with the paths under it and its `/.well-known/` rows' paths, and passes `httpwire.ListenerResponder(catalog, apis...)`, which names the API claiming the request's decoded path once cleaned, else as sent, answers a refusal no API claims through `catalog` with no `Wire-Version`, and panics when two APIs' claims meet: one `Prefix` at or under the other's, an empty `Prefix` beside another API (an empty `Prefix` serves its listener alone), or one `/.well-known/` path. A listener that serves no API passes `httpwire.ListenerResponder(catalog)`. Never hand `api.Responder()` to a library handler mounted outside the API's table.
+
+### Wire
+
+1. Every refusal a listener writer writes for a path an API claims carries that API's `Wire-Version`, `X-Request-Id` and `Cache-Control: no-store`, as the API's own answers do. A generated client now reads `non_canonical_path`, `host_not_allowed`, `cross_origin_refused` and the other codes the gates answer as the code where the operation's union holds it, as every row's does under item 2, where it read `unexpected`.
+2. Every row's union, and so its `x-error-codes` and a generated client's codes, holds `httpserver.PreRouteCodes()` plus `internal_error`, `internal_not_run`, `not_found` and `method_not_allowed`. Every row gains `loopback_only`, `auth_https_required` and `forwarded_proto_required`, and `cross_origin_refused` where it lacked it: on a read, and on a write of a table whose `Table.CredentialNames` names no credential. Every document's `Wire-Version` moves: regenerate the document and the client.
+3. `Catalog.WriteError` sends each field it writes once, under its canonical key: it first merges every ASCII spelling of each field the response holds into the canonical key, the canonical key's values first, and drops any `Content-Length` and `Transfer-Encoding` set before it, then sets `Content-Type`, `X-Content-Type-Options`, `X-Request-Id`, `Cache-Control`, and `Retry-After` when its envelope gives a delay, each to its own value alone. An inherited `Retry-After`, such as the one httpserver's rate limiter sets, stays when it gives none. `X-Content-Type-Options` is `nosniff` alone, whatever values the response held under any spelling. With no valid id in the request's context, the refusal's `X-Request-Id` and `request_id` are the one valid id the response holds under any spelling of `X-Request-Id`, else a fresh id: two valid ids that differ, under one spelling or two, give a fresh id, since the request's id is then unknown. A map key folding to a field only outside ASCII, such as `X-Requeſt-Id`, names no field: neither httpwire nor `net/http` reads it as one.
+4. httpwire holds each field under one key (`docs/binder.md` states the rule). The guard admits the request as it reached the API, in the spelling it was sent. From admission on, the binder and the handler read one copy of the request with every ASCII spelling of each field merged into its canonical key, the canonical key's values first, and the writer merges the response's spellings the same way before the binder sets its fields and as the final status is sent; the caller's own request map is never changed. Two effects reach an app. (a) A handler reading `r.Header["x-name"]`, or any key that is not canonical, no longer finds a value a middleware set there: read `r.Header.Get` or the canonical key. (b) A field the app sets under two spellings on an answer goes out once under its canonical key, holding the values of both. A lowercase map key a middleware sets now counts as the field: an `Idempotency-Key` under it is the request's key on a `Keyed` row and answers `idempotency_key_unsupported` (400) on any other, and a field under two spellings gives two values, so a body sent with two `Content-Type` spellings answers `unsupported_media_type` (415). A field under one canonical key still goes out as one field line per value. A `Raw` producer's `Content-Length` goes out as the one length the writer holds it to, the first value of the merged field trimmed of leading and trailing ASCII whitespace, and as none when that is not digits alone within 63 bits; a `Content-Length` or `Transfer-Encoding` a middleware sets in front of the API is dropped, and so is a `Transfer-Encoding` the producer sets under any spelling, so no answer carries both. A `Headers` field a middleware sets under another spelling now enters the request's fingerprint, so after the upgrade a retry under an `Idempotency-Key` whose record was kept before it can answer `idempotency_key_reused` (reconcile the first write before sending it under a new key), and a `List` cursor issued before it can answer `cursor_invalid` (restart the list from its first page). A read-only census of the fleet's httpwire consumers on 17 December 2026 (twenty repositories) found no app code that indexes a request header map or sets an answer's field under a key that is not canonical, so neither effect needs a change in a known app; keys computed at run time were outside its reach. A stream bound with `BindStream` meets the same rule, its request merged and its answer's fields merged as its status is sent: an `SSE-Topics` or `Last-Event-ID` a middleware sets under another spelling now reaches sse, so it can change the topics the stream serves or the event it replays from. sse sets its own fields under their canonical keys.
+5. Each field a write path owns is the path's alone (`docs/binder.md` lists them): the binder sets it to its value alone, or deletes it where the path gives it none, whatever a middleware in front of the API, a wrapper or a handler left under any spelling. (a) A JSON answer drops an inherited `Content-Type`, `ETag` or `Location` it does not set, and a kept answer and its replay drop one of those or a `Retry-After` the record does not hold, so a replay no longer gains a delay or a validator its first answer never had. (b) Every answer httpwire types itself, a refusal, a JSON or typed kept answer, the document, the API catalog and the reference page, sends `X-Content-Type-Options: nosniff` alone. (c) A `Stream` row's answer its producer writes carries `Cache-Control: no-store, no-transform`, where it was `no-store`, which forbids a compliant intermediary to transform its events; one may still buffer them. The document's transport text says so, so its `Wire-Version` moves: regenerate the document and the client. (d) A producer reading `r.Trailer` no longer finds `Cookie`, `Authorization`, `Proxy-Authorization` or a header scheme's credential there, as in `r.Header`; a client's trailers reach the producer only once a middleware in front read the body to its end. A client that read one of these fields where it went out before reads it where it goes out now.
+
+### Testing
+
+1. `httpwiretest.Contract` fails a `Conditional` row's 200 with more than one `ETag` value, a 200 to a case whose own `If-None-Match` matches that `ETag`, which answers 304, a 304 whose comparison 200 carries no one entity-tag, and a `Redirect` answer, a HEAD's included, whose `Location` is not one value holding more than whitespace, two values under two spellings included.
+
+## An answer is checked as encoding/json writes it
+
+### Wire
+
+1. The binder reads a request member through the method that reads its type, and the answer check reads an answer member through the method that writes its type, in `encoding/json`'s order on each side: `UnmarshalJSONFrom`, `UnmarshalJSON`, then `UnmarshalText` to read; `MarshalJSONTo`, `MarshalJSON`, `AppendText`, then `MarshalText` to write. A `,string` option applies only on a side no method takes. A type with only `AppendText`, `MarshalJSONTo` or `UnmarshalJSONFrom` now crosses as that method writes or reads it.
+2. The answer check no longer decodes an answer into its Go type: it holds the answer to the form `encoding/json` writes, and decodes only a member whose type also reads its own form, through that reader. A type that writes its own JSON with no JSON reader is held to the JSON grammar alone, a type that writes text with no text reader to a JSON string within its bounds and `Values`, and one that writes and reads by the same kind of method to its reader (a `time.Time` to RFC 3339 text). A float is a JSON number within its size, an integer one decimal spelling, an array exactly its length, and a byte slice base64 text. A correct answer of a type that writes or reads only one side of its form, which the check refused, now passes.
+3. `Derive` and `NewCatalog` refuse an answer or error detail type that holds a type whose marshal method is on the pointer receiver alone as a member, an array item or a map value that is no pointer, and an answer of such a type by value: `encoding/json` calls that method only for an addressable value, so it writes the value two ways. Declare the method on the value receiver, or hold a pointer.
+4. `Derive` refuses a union whose case gives a member a `,string` option the union type does not, which reads or writes that member in another form. Give both the same option.
+5. `Derive` checks only the types `encoding/json` carries: the type of a `json:"-"` field, and the members of a type with its own form on that side, are no longer held to the row's rules.
+6. A map key crosses as one plan per key type and side, `jsonshape.PlanKey`. `Derive` refuses, in a request or an answer, a key that is a pointer, an interface, a float or a bool, whatever its methods, a key whose type holds an interface in a field or an array item, and any other key that is no string or integer and has no `AppendText` or `MarshalText` on its value. In a request it also refuses a key written through a text method with no `UnmarshalText`, and an integer key read through `UnmarshalText` with no text writer on its value. Key such a map by a string, or give the key type both text methods.
+7. A key is checked as a name, never as a value. A decimal key takes its type's `Range` and kind bounds whatever JSON methods the type has, and a string or text key its `Bytes` and `Values`; `Derive` refuses a `Range` on a string or text key, `Bytes` or `Values` on a decimal key, and `Count`, `Set` or `Cases` on any key. A key read through `UnmarshalText` is read through that method in a request, and in an answer check too when its type writes text. A key's failure answers its built-in code (`malformed`, `range` or `enum`), never the code the value type's `Refusal` names. Of two names a request's key reader reads as one key, the first in lexical order is kept and each later one answers `invalid_body` with `malformed` at its path. A request with a key that reader refuses, a key outside those bounds, or two names it reads alike, which the binder passed, is now refused.
+8. An integer has one decimal spelling on both sides, as a `,string` integer or an integer map key: `-0` is refused as `01` and `+1` are, in a request and in an answer check. `PatternJSONInt` is now `^(?:0|-?[1-9][0-9]*)$`; regenerate what wiregen writes from it.
+9. A `null` pointer item or map value is no longer held to the rules of the type it points to: a nil pointer to a list with a `Count` of at least one item passes, as `encoding/json` reads and writes it.
+10. The binder sorts a set held inside an `httpwire.Null[T]`'s `V`, as it sorts every other set it reads: a handler that read such a set in the order sent reads it sorted, with repeats dropped.
+
+## A Keyed run's log line names the client's id client_request_id
+
+### Operations
+
+1. The INFO line a `Keyed` request logs, "httpwire: a Keyed request runs under its own request id", names the inbound id the access log shows as `client_request_id`, in place of `inbound_request_id`. Update any log query that joins a `Keyed` write's access line to its run by that attribute.
+
+## The binder reads every member encoding/json writes
+
+### Wire
+
+1. A `,string` boolean, float or `json.Number` member is read inside its JSON string, as `encoding/json` writes it (`"true"`, `"1.25"`); the binder refused it before, and refuses its bare value now. A `json.Number` member with no option is read as a JSON number, which the binder refused before.
+2. A `,string` member whose type has a method that reads it is read as that type reads itself, and an answer member whose type has a method that writes it is checked as that type writes itself, since `encoding/json` ignores the option on the side a method takes. A bare value for a type with `UnmarshalText` is refused, as `encoding/json` reads that type from a JSON string alone. A `,string` string member refuses a quoted `null`, which `encoding/json` reads as the empty string or a nil pointer: send the string's own JSON string literal.
+3. A tagged unexported embedded struct is one member, a struct field whose json tag has no name and the `embed` option is flattened, as the default Go 1.27 build reads it, and a struct reached twice at one depth no longer drops the members of the structs it embeds, as `encoding/json` reads both; the binder answered `unknown` for them before. A request type whose members change this way now takes the members its Go clients send.
+4. An answer check takes an answer that leaves out the members a nil embedded pointer promotes, as `encoding/json` writes it. A request still sends them unless their own field is a pointer or under an omit option that applies (`omitempty` never omits a struct): promotion adds no optionality.
+5. The new package `github.com/cplieger/go/httpwire/jsonshape` holds this rule for any reader of a type: `Members` answers each member's path, presence and quoting on each side (`QuotedOn`), `Select` selects the members of a struct any reader describes by its fields, `Classify` answers a type's `Codec` on each side from the methods it has, and `PlanKey` a map key's plan. `httpwire.RequestMemberOptional` says whether a request may leave a member out.
+
+### Table
+
+1. `Derive` refuses a request type with a tagged embedded pointer to an unexported struct, which `encoding/json` cannot allocate and panics decoding, and a request or answer type with the `embed` option and no json name on a field that is no struct, which `encoding/json` versions carry differently. Export the type or embed it by value, and drop the option. A type with its own form on that side is left to its method.
+
+## Derive refuses Cases on a type that decodes its own JSON
+
+### Table
+
+1. `Derive` refuses a request type that declares `Cases` and decodes its own JSON with `UnmarshalJSON`, as it already refuses `Values`, `Range`, `Bytes` and `Count` there: the binder hands such a type to its decoder and never checks a case, so the generated client published cases the server did not hold it to. Check the cases in `UnmarshalJSON` and drop `Cases`, or drop `UnmarshalJSON` and let the binder check them.
+
+## A guard records the refusals it did not decide
+
+Decided by vote 13412, amended by vote 14367.
+
+### Source
+
+1. An app with its own guard adds `Refused(r *http.Request, row string, e *httpwire.Error)`, making it an `httpwire.RefusalAuditor`, and records each refusal there as it records its `Admit` and `Person` refusals. The binder hands it each 403 refusal the catalog writes after admission and the answer sends, that neither its `Admit` nor its `Person` returned (not a 403 a producer writes itself, nor a kept answer a resend replays), as [Refusals the guard did not decide](binder.md#refusals-the-guard-did-not-decide) lists, once, just before the answer is sent; `r` holds only the method, the socket peer's address (`RemoteAddr`) and the handler's context, with `PrincipalOf(r.Context())` the admitted principal. Record the code, the row and the principal, never the refusal's message, field paths or `Upstream` as written. An app on access/fleet's guard has nothing to wire once it takes the access release whose guard implements it.
+2. Drop any security-log call an app put in a binding or predicate for the same refusal, such as jobhttp's admin test, or the refusal is recorded twice.
+
+### Testing
+
+1. `httpwiretest.AccessMatrix` keeps the guard's `Refused`, so the binder hands it what it would in production. The matrix's stub rows refuse nothing after admission, so a guard sees a call only for a refusal an option passed to the matrix answers after admission, such as a hold's.
+
+## A write's gate must check the table's credential names
+
+Decided by vote 13227 (ruling 15144).
+
+### Source
+
+1. On a table whose `Table.CredentialNames` names a credential, a write passes only below a gate whose cross-origin check covers every name `Table.CredentialNames` answers (`httpserver.CrossOriginCovers`), not below any gate. The binder answers `internal_not_run` to a write below a gate whose check does not cover them (its `GateConfig.CredentialNames` miss a cookie of the table, or do not set `EveryWrite` where the table needs it; `EveryWrite` covers every table), as it does to one with no gate in front, and logs each case once per row, the short gate's line naming the uncovered credential: build each port's names from `table.CredentialNames()` of every table it serves, merged with your own.
+
+### Testing
+
+1. Mark a test's write as gated with `httpserver.WithTestAuthorityCovering(ctx, host, table.CredentialNames())`, in place of `httpserver.WithTestAuthority(ctx, host)`, which now answers `internal_not_run` on such a table. `httpwiretest.Contract` fails a write case not marked that way, and `httpwiretest.AccessMatrix` marks its requests that way itself.
+
+## Wire-Passive marks a read the client starts on its own
+
+Decided by vote R-1 (ruling 15305).
+
+### Table
+
+1. `Derive` refuses a row `Headers` field, a header scheme's `Param` and a `ClientHeader` naming `Wire-Passive` (`httpwire.HeaderPassive`): it is the wire's own header, like `Wire-Version`. Rename such a header.
+
+### Wire
+
+1. Every document's concepts name `Wire-Passive: ?1`, the mark a client sends on a read it starts on its own (the change feed's re-read or catch-up), so every document's `Wire-Version` moves: regenerate the document and the client. The binder neither reads nor strips the header; a guard that tracks a person's activity reads it, and counts any other value as activity.
+2. TypeScript: `PASSIVE_HEADER` from `@cplieger/httpwire` names the header.
+
+## Derive refuses a path segment the gates refuse
+
+### Table
+
+1. `Derive` refuses a `Prefix` or row `Path` with a literal segment that is, or percent-decodes to, `.` or `..`, or that holds a `\`, `%2F` or `%5C`: httpserver's `CanonicalPaths` answers every request that spells such a path as declared `400 non_canonical_path`. Rename the segment.
+2. `Derive` refuses three spellings that served a row under `/.well-known/` past the one-suffix and `Public` checks: a `Prefix` whose first segment is `.well-known`, written or percent-encoded; a row `Path` whose first segment percent-decodes to `.well-known` without being written so (`/%2Ewell-known/a`); and, on a table with no `Prefix`, a `Path` of two or more segments whose first is a wildcard (`/{group}/info`). A row meant for the root `/.well-known/` declares its own `Path` `/.well-known/<suffix>`, outside the `Prefix`. A row meant to stay below its `Prefix` renames the segment. A table under `/.well-known/` moves its `Prefix`. A table with no `Prefix` gives such a wildcard row a literal first segment.
+3. A `Derive` refusal of a `Prefix`, a row `Path` or two overlapping rows names the rows, the field and, for one segment's fault, the segment's number (`row "jobs.get": Path segment 2 is empty`), never the path's text. A segment the gates refuse is reported before any other fault of the same field. A test that matched a path in the error text matches the row name and the reason instead.
+
+## Every row lists non_canonical_path
+
+### Wire
+
+1. Every row's union, and so its `x-error-codes` and a generated client's codes, gains `non_canonical_path` (400, `NoEffect`, `PreLookup`), which httpserver's `CanonicalPaths` answers in front of every route. Every document's `Wire-Version` moves: regenerate the document and the client.
+
+## A table answers its credential names
+
+Decided by vote 15311 (A 13/13, closed 15 Dec).
+
+### Source
+
+1. Build `GateConfig.CredentialNames` from `table.CredentialNames()`, the `*Table` you pass to `New`, where you called `api.CredentialNames()`: `(*API).CredentialNames` is removed. It answers the same names and is callable before `New`, so a port's gate config no longer waits for the API. An app that kept its own copy of the rule deletes it and calls the method: grelot v2 deletes its `credentialNames` copy, subflux drops its test copy, and access edits `docs/fleet.md` and `fleet/README.md` to name `table.CredentialNames()`.
+
+## Derive writes each row's default status
+
+### Source
+
+1. `Derive`, `New` and `API.Table` answer every row with its `Status` set: the status the row names, else 200, 204 for a JSON row with no `Response`, or 302 for a `Redirect`. Code that reads a zero `Status` as the kind's default reads `Status` itself.
+
+## Page fixtures record the gates' path refusals
+
+### Testing
+
+1. A `PageCase` in `PAGE_FIXTURES` (`@cplieger/httpwire/testing`) may carry `refused: true`: the listener's gates answer 400 `non_canonical_path` before any page matches, so the case has no `name`, `params` or `redirect`. A router test built on the fixtures expects no page and no redirect for it. The cases that moved to `refused` are a path segment holding an encoded `/` (`/library/a%2Fb`, which matched `item` with `id` `a/b`), an encoded dot segment (`/library/%2e%2e`, which matched `item` with `id` `..`), and a path ServeMux would clean (`//library`, `/library//a`, `/library/x/../a`, which redirected).
+
+## A Keyed handler's lookup miss and own field checks are kept
+
+### Wire
+
+1. A `Keyed` row whose handler answers `not_found`, `invalid_body`, `bad_query` or `bad_header` now answers that code and replays it to a resend under the key, where it answered 502 `outcome_unknown`. The binder keeps each as it keeps `stale_version`, since each is `NoEffect`: the handler commits nothing for it.
+
+## NoEffect and PreLookup on httpserver's pre-handler refusals
+
+This change requires httpserver/v3 `v3.0.0-dev.43`, which flags `not_found`, `loopback_only` and `host_not_allowed` `NoEffect` and refuses an encoded `/` (`%2F`) in a path segment. Take httpserver's own steps first.
+
+### Source
+
+1. A guard may declare `host_not_allowed` and `loopback_only` in its `Codes`: the catalog now flags both `PreLookup`, since httpserver answers them before any handler runs. A handler that answers either on a row that is not `Keyed` answers `internal_error`, logged, unless the row lists the code in `Codes`, as for any `PreLookup` code.
+2. `not_found` is `NoEffect` and stays outside `PreLookup`, because a handler answers it for its own lookup miss: a handler's `not_found` answers 404 as before, on every row.
+
+### Wire
+
+1. `host_not_allowed` and `loopback_only` carry `no_effect` and `pre_lookup`, and `not_found` carries `no_effect`, in every row's `x-error-codes` and in the envelope's `no_effect`. A client that resends on `no_effect` now resends those three. Every document's `Wire-Version` moves with them: regenerate the document and the client.
+
 ## Upgrading to v1.0.0-dev.56
 
 This dev tag serves `Keyed` rows, which `New` refused before, lets a row ask a recent full sign-in where it asked a recent step-up of any form, cuts the idempotency store to two calls, holds one claim per row and key with no join or hold, answers a record as the store holds it, with no cross-check or permission check of its own, fingerprints a `Keyed` request's body by its bytes, drops the replay observer and the store registry, publishes only the window in `x-idempotency`, lets a `Keyed` row run without `WithHold`, refuses an in-row person action on a `Keyed` row, runs a `Keyed` request under a request id of its own, holds each reserved row verb to its shape, adds the built-in code `action_unresolved`, runs a held or streaming row only under its admission's own context, moves to sealed v2, sealing cursors and handles under its own derived key, hands a typed detail decoder an integer whose token rounds as `NaN`, refuses a guard declaring a code only the binder answers, leaves the cross-origin check to httpserver's gates, exports every built-in code as a constant, and drops `IdempotencyKey.Credential`.
@@ -22,7 +437,7 @@ This dev tag serves `Keyed` rows, which `New` refused before, lets a row ask a r
 14. Move to `github.com/cplieger/go/sealed/v2` in the same change, following sealed's own `docs/migrating.md` from v2.0.0-dev.1: httpwire requires it, and `WithSealer` takes a v2 `*sealed.Sealer`. Keep passing the key file's `Sealer()`: httpwire seals every cursor and handle under that sealer's `Derive("httpwire/v1")`, never the sealer itself, so leave httpwire's 24-hour cursors and your handles' ttls out of the key file's `WithLongestTTL` bound.
 15. Declare each bound method and `Refusal` on the wire type's value, or on a type it embeds by value: `Derive` decides from the type alone, never by calling it, so a method reached only through an embedded interface, or a pointer-receiver method reached through an embedded pointer, now counts as none. A `Refusal` reached that way is refused, naming the type, where an embedded interface's panicked inside `Derive` and an embedded pointer's pointer-receiver method was taken.
 16. Drop from your guard's `Codes` `internal_error` and every code of httpwire's own but `person_required` and `accounts_unavailable`, such as `internal_not_run` or `account_mismatch`: the binder answers those itself, and `New` now refuses a guard declaring one, naming the code, where it accepted any code the catalog flags `PreLookup`. `httpwiretest.AccessMatrix` fails an `Expect` giving one of the same codes, `bad_body` included, where it failed only `internal_not_run`, `internal_error` and `account_mismatch`.
-17. Take this tag in the same change that moves your product port onto httpserver's `HTTPSGate` and `HTTPGate`. `WithOrigins` is removed, and httpwire mounts no cross-origin check: build each port's `GateConfig.CredentialNames` from `api.CredentialNames()` of every table it serves, merged with your own names, and drop your `WithOrigins` option. A write row of a table with a cookie or mutual-TLS scheme reached with no gate in front answers `internal_not_run`, logged at Error once per row; a test of such a row marks its request gated with `httpserver.WithTestAuthority(ctx, host)`, and `httpwiretest.Contract` fails a write case of such a table whose request is not marked. `httpwiretest.AccessMatrix` marks each request it serves that way, where it sent `Sec-Fetch-Site: same-origin` with each write. httpwire requires httpserver/v3 v3.0.0-dev.33.
+17. Take this tag in the same change that moves your product port onto httpserver's `HTTPSGate` and `HTTPGate`. `WithOrigins` is removed, and httpwire mounts no cross-origin check: build each port's `GateConfig.CredentialNames` from the credential names of every table it serves, merged with your own names (`table.CredentialNames()`; at a pin before the change "A table answers its credential names", `api.CredentialNames()`), and drop your `WithOrigins` option. A write row of a table with a cookie or mutual-TLS scheme reached with no gate in front answers `internal_not_run`, logged at Error once per row; a test of such a row marks its request gated with `httpserver.WithTestAuthority(ctx, host)` (from the change "A write's gate must check the table's credential names" on, `httpserver.WithTestAuthorityCovering(ctx, host, table.CredentialNames())`), and `httpwiretest.Contract` fails a write case of such a table whose request is not marked. `httpwiretest.AccessMatrix` marks each request it serves that way, where it sent `Sec-Fetch-Site: same-origin` with each write. httpwire requires httpserver/v3 v3.0.0-dev.33.
 18. Name a built-in code by its exported `errcode.Code` constant where you wrote its string: `httpwire.CodeNotFound` for `"not_found"`, `httpwire.CodeBadQuery`, `httpwire.CodeActionUnresolved` and so on, one `Code` constant for each of httpwire's and httpserver's codes the catalog holds from its start, named after the code in Go case (`CodeHTTP11Required`, `CodeUIUnbuilt`). A misspelt name then fails the build where a misspelt string failed only `Derive`. The strings still answer the same, so this step is optional.
 19. `IdempotencyKey.Credential` is removed, since the binder never read it: drop `Credential:` from any `IdempotencyKey` literal. `IdempotencyKey` holds the row and key, and `Sum` is unchanged.
 
@@ -256,7 +671,7 @@ Make the source edits first, then regenerate the document and the generated clie
 
 None.
 
-## Upgrading to v1.0.0-dev.16
+## Strict request reading and per-row security schemes
 
 This dev tag reads requests more strictly, owns more of each answer and serves a smaller API than v1.0.0-dev.15 and earlier dev tags:
 

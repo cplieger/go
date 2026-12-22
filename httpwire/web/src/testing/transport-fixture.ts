@@ -73,11 +73,11 @@ function decodeFile(v: unknown): Blob {
 }
 
 const decoders: Readonly<Record<string, GeneratedEndpoint<unknown>["decode"]>> = {
-  "notes.read": decodeNote,
+  "notes.get": decodeNote,
   "notes.save": decodeNote,
   "users.register": decodeUser,
   "events.wait": decodeNudge,
-  "files.read": decodeFile,
+  "files.get": decodeFile,
   "session.change": decodeSession,
 };
 
@@ -201,7 +201,6 @@ function withHeaders(
   return new Response(res.body, { status: res.status, headers: h });
 }
 
-// What the contract has every request go with.
 const INIT = {
   mode: "same-origin",
   cache: "no-store",
@@ -217,10 +216,10 @@ function opaqueRedirect(): Response {
 
 /**
  * A `fetch` that answers one case of `TRANSPORT_FIXTURE`, the case's exchanges in order, and
- * records what the transport sent. A request the next exchange does not name, one past the last,
- * or one not sent with the contract's `mode`, `cache`, `redirect` and `credentials` rejects and
- * is reported through `reportError`, as the fake server does. Each exchange is answered by a fake
- * signed in as its `account`.
+ * records what the transport sent. A request off the next exchange's sequence, method or path, or
+ * not sent with the contract's `mode`, `cache`, `redirect` and `credentials`, rejects, and is
+ * reported through `reportError` where the runtime has one. An exchange a fake server answers
+ * starts with the session its `account` sets (`TransportExchange.account`).
  */
 export function serveTransportCase(c: TransportCase): ServedCase {
   const fixture = TRANSPORT_FIXTURE;

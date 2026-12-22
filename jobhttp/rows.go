@@ -44,10 +44,14 @@ type Access struct {
 // kind's jobs, and every kind's for "": a job it may not read is absent and
 // its id answers job_unknown. admin is asked once per write, only of a
 // caller the job's Owner does not let act; its false is job_not_owned. It
-// refuses a nil e, admin or canRead.
+// refuses a nil e, admin or canRead, and an e with no record store, nil or
+// a nil pointer, since every row reads it.
 func Adapter[P any](e *scheduler.Executor[P], access Access, admin func(ctx context.Context) bool, canRead func(ctx context.Context, kind string) bool) (*httpwire.Adapter, error) { //nolint:gocritic // hugeParam: read once at construction, and a value keeps the caller's access unshared
 	if e == nil || admin == nil || canRead == nil {
 		return nil, errors.New("jobhttp: Adapter needs an executor, an admin predicate and a read check")
+	}
+	if r := reflect.ValueOf(e.Records()); !r.IsValid() || r.Kind() == reflect.Pointer && r.IsNil() {
+		return nil, errors.New("jobhttp: Adapter needs an executor with a record store: every job row reads it")
 	}
 	return &httpwire.Adapter{
 		Name:      adapterName,
@@ -122,17 +126,25 @@ func bindings[P any](e *scheduler.Executor[P], admin func(ctx context.Context) b
 	r := e.Records()
 	return []httpwire.Binding{
 		httpwire.Bind(RowList, func(ctx context.Context, c httpwire.Call[httpwire.None, ListQuery, httpwire.None, httpwire.None]) (httpwire.List[Job], error) {
-			return list(ctx, e, read, &c)
+			pos, back, err := c.OpenCursor(nil)
+			if err != nil {
+				return httpwire.List[Job]{}, err
+			}
+			return list(ctx, e, read, &c, pos, back)
 		}),
 		httpwire.Bind(RowGet, func(ctx context.Context, c httpwire.Call[JobParams, httpwire.None, httpwire.None, httpwire.None]) (Detail, error) {
 			rec, err := find(ctx, r, read, scheduler.ID(c.Params.ID))
 			if err != nil {
 				return Detail{}, err
 			}
-			return detailOf(&rec, e.Live()), nil
+			return detailOf(&rec, e.Live(), func() bool { return read(ctx, "") }), nil
 		}),
 		httpwire.Bind(RowHistory, func(ctx context.Context, c httpwire.Call[httpwire.None, HistoryQuery, httpwire.None, httpwire.None]) (httpwire.List[Ended], error) {
-			return history(ctx, e, read, &c)
+			pos, back, err := c.OpenCursor(nil)
+			if err != nil {
+				return httpwire.List[Ended]{}, err
+			}
+			return history(ctx, e, read, &c, pos, back)
 		}),
 		httpwire.Bind(RowCancel, func(ctx context.Context, c httpwire.Call[JobParams, httpwire.None, httpwire.None, httpwire.None]) (Stopping, error) {
 			return cancel(ctx, e, &guard{r: r, admin: admin, read: read}, scheduler.ID(c.Params.ID))
@@ -147,8 +159,9 @@ func bindings[P any](e *scheduler.Executor[P], admin func(ctx context.Context) b
 }
 
 // list answers one jobs.list page of the live jobs read lets the caller
-// see, errKindHidden for a named set holding a kind read refuses.
-func list[P any](ctx context.Context, e *scheduler.Executor[P], read func(context.Context, string) bool, c *httpwire.Call[httpwire.None, ListQuery, httpwire.None, httpwire.None]) (httpwire.List[Job], error) {
+// see, at pos, the position c's cursor opened at, backward on a
+// prev_cursor; errKindHidden for a named set holding a kind read refuses.
+func list[P any](ctx context.Context, e *scheduler.Executor[P], read func(context.Context, string) bool, c *httpwire.Call[httpwire.None, ListQuery, httpwire.None, httpwire.None], pos []byte, back bool) (httpwire.List[Job], error) {
 	readable := readableKinds(ctx, read)
 	kinds, err := namedKinds(c.Query.Kind, readable)
 	if err != nil {
@@ -168,32 +181,36 @@ func list[P any](ctx context.Context, e *scheduler.Executor[P], read func(contex
 			kept = append(kept, recs[i])
 		}
 	}
-	return livePage(c, kept, e.Live())
+	return livePage(c, pos, back, kept, e.Live(), func() bool { return readable("") })
 }
 
-// livePage answers the page of recs c asks for. Records.Live answers the
-// whole live view, bounded by the store's newest ends and the queue, so
-// the page is cut from it in memory and its cursors seal an offset into it,
-// in QueuedAt then id order so two reads agree while no job moves.
-func livePage(c *httpwire.Call[httpwire.None, ListQuery, httpwire.None, httpwire.None], recs []scheduler.Record, live map[scheduler.ID]scheduler.LiveJob) (httpwire.List[Job], error) {
+// livePage answers the page of recs c asks for at pos and back, as list
+// takes them, and cover as coreOf takes it. Records.Live answers the whole
+// live view, bounded by the store's newest ends and the queue, so the page
+// is cut from it in memory and its cursors seal an offset into it, in
+// QueuedAt then id order: two reads of an unchanged view agree, and a job
+// that moves or a recent end that ages out shifts the offsets. A backward
+// page with fewer than Limit jobs before pos answers the first page, as
+// SealPrev's cursor promises.
+func livePage(c *httpwire.Call[httpwire.None, ListQuery, httpwire.None, httpwire.None], pos []byte, back bool, recs []scheduler.Record, live map[scheduler.ID]scheduler.LiveJob, cover func() bool) (httpwire.List[Job], error) {
 	slices.SortFunc(recs, func(a, b scheduler.Record) int {
 		return cmp.Or(a.QueuedAt.Compare(b.QueuedAt), cmp.Compare(a.ID, b.ID))
 	})
 	at := 0
-	if c.Position != nil {
-		n, err := strconv.Atoi(string(c.Position))
+	if pos != nil {
+		n, err := strconv.Atoi(string(pos))
 		if err != nil || n < 0 {
 			return httpwire.List[Job]{}, errUnnamed
 		}
 		at = min(n, len(recs))
 	}
-	start, end := at, min(at+c.Limit, len(recs))
-	if c.Backward {
-		start, end = max(at-c.Limit, 0), at
+	if back {
+		at = max(at-c.Limit, 0)
 	}
+	start, end := at, min(at+c.Limit, len(recs))
 	out := httpwire.List[Job]{Items: make([]Job, 0, end-start), Offset: int64(start), Total: int64(len(recs))}
 	for i := start; i < end; i++ {
-		out.Items = append(out.Items, jobOf(&recs[i], live))
+		out.Items = append(out.Items, jobOf(&recs[i], live, cover))
 	}
 	var err error
 	if end < len(recs) {
@@ -282,7 +299,8 @@ func (g *guard) owned(ctx context.Context, id scheduler.ID, adminOnly func(*sche
 }
 
 // cancel answers jobs.cancel for a caller owned lets act on the job, an
-// admin alone for a proposing kind's job, which holds its starter's proposal.
+// admin alone for any job of a proposing kind, whether or not it holds a
+// proposal.
 func cancel[P any](ctx context.Context, e *scheduler.Executor[P], g *guard, id scheduler.ID) (Stopping, error) {
 	proposing := func(rec *scheduler.Record) bool {
 		spec, ok := e.Kind(rec.Kind)
@@ -293,7 +311,7 @@ func cancel[P any](ctx context.Context, e *scheduler.Executor[P], g *guard, id s
 	}
 	stopping, err := e.Cancel(ctx, id)
 	if err != nil {
-		return Stopping{}, err
+		return Stopping{}, schedulerRefusal(err)
 	}
 	return Stopping{Stopping: stopping}, nil
 }
@@ -309,7 +327,7 @@ func wake[P any](ctx context.Context, e *scheduler.Executor[P], g *guard, id sch
 	if !e.Wake(id) {
 		return Job{}, &httpwire.Error{Code: codeNotYielded, Message: "the job is not yielded"}
 	}
-	return jobOf(&rec, e.Live()), nil
+	return jobOf(&rec, e.Live(), nil), nil
 }
 
 // dismiss answers jobs.dismiss for a caller owned lets act on the job.
@@ -329,14 +347,16 @@ var errKindHidden = &httpwire.Error{Code: codeForbidden, Message: "the caller ma
 
 // history answers one jobs.history page, errKindHidden for a named set
 // holding a kind read refuses. With no kind named, a caller read lets read
-// every kind ("") reads every kind, and any other the kinds e serves that
-// read lets it read. A caller who may read none of them, or an e serving no
+// every kind ("") reads every kind, and any other the kinds e is configured
+// with that read lets it read. A caller who may read none of them, or an e serving no
 // kind, is answered an empty page with no store read, since an empty kind
-// list reads every kind.
+// list reads every kind. pos and back are where c's cursor opened, which
+// its binding opens before history runs, so a sent cursor is opened on
+// every path, that empty page's included.
 // The store's cursor is the sealed position, so httpwire binds it to the
 // row, the query and the owner; a position the store no longer holds
 // answers job_cursor_stale.
-func history[P any](ctx context.Context, e *scheduler.Executor[P], read func(context.Context, string) bool, c *httpwire.Call[httpwire.None, HistoryQuery, httpwire.None, httpwire.None]) (httpwire.List[Ended], error) {
+func history[P any](ctx context.Context, e *scheduler.Executor[P], read func(context.Context, string) bool, c *httpwire.Call[httpwire.None, HistoryQuery, httpwire.None, httpwire.None], pos []byte, back bool) (httpwire.List[Ended], error) {
 	readable := readableKinds(ctx, read)
 	kinds, err := namedKinds(c.Query.Kind, readable)
 	if err != nil {
@@ -352,13 +372,14 @@ func history[P any](ctx context.Context, e *scheduler.Executor[P], read func(con
 			return httpwire.List[Ended]{Items: []Ended{}}, nil
 		}
 	}
-	l, err := e.Records().History(ctx, kinds, scheduler.Page{Cursor: string(c.Position), Limit: c.Limit, Backward: c.Backward})
+	l, err := e.Records().History(ctx, kinds, scheduler.Page{Cursor: string(pos), Limit: c.Limit, Backward: back})
 	if err != nil {
 		return httpwire.List[Ended]{}, storeRefusal(err)
 	}
 	out := httpwire.List[Ended]{Items: make([]Ended, 0, len(l.Items)), Offset: l.Offset, Total: l.Total}
+	cover := func() bool { return readable("") }
 	for i := range l.Items {
-		out.Items = append(out.Items, endedOf(&l.Items[i]))
+		out.Items = append(out.Items, endedOf(&l.Items[i], cover))
 	}
 	if l.NextCursor != "" {
 		if out.NextCursor, err = c.SealNext([]byte(l.NextCursor)); err != nil {

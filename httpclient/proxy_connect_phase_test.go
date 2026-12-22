@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"strings"
 	"testing"
 	"time"
 
@@ -105,8 +104,8 @@ func TestProxyConnectError_untyped_CONNECT_failures(t *testing.T) {
 				pc: proxyCase{proxy: &url.URL{Scheme: "http", Host: addr}}, cause: httpclient.CauseUnknown,
 				check: func(t *testing.T, err error) {
 					t.Helper()
-					if got := httpclient.LogSafeError(err).Error(); !strings.Contains(got, "malformed HTTP response") {
-						t.Errorf("LogSafeError = %q, want net/http's malformed HTTP response", got)
+					if got := httpclient.LogSafeError(err).Error(); got != "transport failure" {
+						t.Errorf("LogSafeError = %q, want the opaque class for net/http's parse text", got)
 					}
 				},
 			}

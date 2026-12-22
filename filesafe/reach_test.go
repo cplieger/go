@@ -10,19 +10,19 @@ func TestReachString(t *testing.T) {
 		got  fmt.Stringer
 		want string
 	}{
-		"a directory reached by mode bits": {
-			got:  Reach{Kind: ReachDir, Principals: PrincipalModeBits},
-			want: "directory reachable by mode bits",
+		"a directory reached by group bits": {
+			got:  Reach{Kind: ReachDir, Principals: PrincipalGroupBits},
+			want: "directory reachable by group bits",
 		},
 		"a file reached by every class": {
 			got: Reach{Kind: ReachFile, Principals: PrincipalNamedUser | PrincipalNamedGroup |
-				PrincipalOwningGroup | PrincipalEveryone | PrincipalModeBits},
-			want: "file reachable by named user, named group, owning group, everyone, mode bits",
+				PrincipalOwningGroup | PrincipalEveryone | PrincipalGroupBits | PrincipalOtherBits},
+			want: "file reachable by named user, named group, owning group, everyone, group bits, other bits",
 		},
 		"an unproven reach": {got: Reach{Kind: ReachUnproven}, want: "reach unproven"},
 		"an unproven reach with the mode bits shown": {
-			got:  Reach{Kind: ReachUnproven, Principals: PrincipalModeBits},
-			want: "reach unproven; reachable at least by mode bits",
+			got:  Reach{Kind: ReachUnproven, Principals: PrincipalGroupBits | PrincipalOtherBits},
+			want: "reach unproven; observed group bits, other bits",
 		},
 		"the unproven kind":    {got: ReachUnproven, want: "unproven"},
 		"no class":             {got: PrincipalClass(0), want: "none"},

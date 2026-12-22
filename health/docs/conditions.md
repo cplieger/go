@@ -96,7 +96,7 @@ A library that owns codes exports them as a `health.Codes` of its own, and your 
 
 Every condition id is 1 to 128 bytes of lowercase ASCII letters, digits, `.`, `_`, `:` and `-`, and the empty id is never one. `health.ValidID(id)` reports whether `id` is one. An id is a fixed name, such as `github` or `data_dir:folder`, never a path or a user's value. When a setting names the ids your conditions carry, check each one with `ValidID` where the setting is read, and refuse the setting with its fix named, so a bad id fails start instead of reaching a condition.
 
-`Series` emits an id outside the grammar that reaches it anyway as the id `invalid` and logs a WARN, as [The metric family](#the-metric-family) states. So never name an instance `invalid`: its series would be set by another instance's bad id.
+`Series` emits an id outside the grammar that reaches it anyway as the id `INVALID` and logs a WARN, as [The metric family](#the-metric-family) states. `INVALID` is outside the grammar itself, so every valid id keeps its own series, and the bad ids of one code share its one `INVALID` series.
 
 ## The shared data_reach_wide code
 
@@ -105,7 +105,7 @@ Every condition id is 1 to 128 bytes of lowercase ASCII letters, digits, `.`, `_
 It has the subject `path` and the level `warning`. It is not urgent and keeps no `seen`. It never blocks a start or an open, because whether the reach is acceptable is the operator's call. Its two text facts have closed `Values`, and neither is a reading, so a change in reach is a new state of the condition:
 
 - `path_kind` is the kind of data path: `folder` (an app's data folder), `directory` (a store's private directory), `lock` (its lock file), `data` (its data file) or `export` (an export folder).
-- `grant` is the widest grant beyond the owner. It is `group` or `other` for mode bits, `acl_user`, `acl_group` or `acl_everyone` for an access-control entry, or `unproven` when the reach cannot be established, for any path kind.
+- `grant` is the widest grant beyond the owner. It is `group` or `other` for mode bits, `acl_user`, `acl_group` or `acl_everyone` for an access-control entry, or `unproven` when the reach cannot be established, for any path kind. Within the mode family, other is wider than group. Within the ACL family, acl_everyone is wider than acl_group, which is wider than acl_user. Any ReachUnproven makes the grant unproven, the widest. The two families never meet in one answer; a mix reads as unproven.
 
 Neither fact holds a path or a principal's name. The `id` tells one path from another, and it is a fixed name you choose, never a filesystem path. Like every condition id it passes `ValidID` (see [Condition ids](#condition-ids)), so `/` is refused. Use `data_dir:folder` for an app's data folder, or `store:<name>:<path_kind>` for each path of a named store:
 
@@ -160,7 +160,7 @@ Its errors name the code and the fact, never an `id` or a fact's value. A produc
 - A code with a subject yields one series per id your read lists as configured for that subject. So a configured item's series sits at 0, and disappears when the item goes. With no configured id and no active condition, the code yields no series.
 - An active condition is emitted at 1, even when its id is not configured.
 - A condition whose code is not in the list is dropped.
-- On a code with a subject, an id that is not a `ValidID`, configured or active, is emitted as the id `invalid`, and the call logs `health.series.invalid_id` at WARN once for each code that had one, with the attribute `code` and never the id. `Check` in your tests catches such an id in a derived condition, and `ValidID` at your setting's read catches it in a configured one.
+- On a code with a subject, an id that is not a `ValidID`, configured or active, is emitted as the id `INVALID`, and the call logs `health.series.invalid_id` at WARN once for each code that had one, with the attribute `code` and never the id. `Check` in your tests catches such an id in a derived condition, and `ValidID` at your setting's read catches it in a configured one.
 
 The result is sorted by code, then id, with one entry per pair. Prometheus drops a label whose value is empty, so a code with no subject shows no `id` label on the page.
 

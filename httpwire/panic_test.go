@@ -33,8 +33,8 @@ func panicking(name string, v any) httpwire.Binding {
 
 func TestPanicAnswersInternalError(t *testing.T) {
 	for name, tc := range map[string]struct{ row, method, target string }{
-		"a JSON row":   {"jobs.get", http.MethodGet, "/api/jobs/abc"},
-		"a Raw write":  {"archive.export", http.MethodPost, "/api/archive"},
+		"a JSON row":   {"job.get", http.MethodGet, "/api/jobs/abc"},
+		"a Raw write":  {"archive.export", http.MethodPost, "/api/archive/export"},
 		"a Stream row": {"live.stream", http.MethodGet, "/api/stream"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -114,7 +114,7 @@ func TestPanicErrAbortHandlerPassesThrough(t *testing.T) {
 	var got any
 	func() {
 		defer func() { got = recover() }()
-		r := gatedRequest(http.MethodPost, "/api/archive", nil)
+		r := gatedRequest(http.MethodPost, "/api/archive/export", nil)
 		expectSession(r)
 		api.ServeHTTP(rec, r)
 	}()
@@ -138,8 +138,8 @@ func TestARefusalAfterEntryCannotSayNothingRan(t *testing.T) {
 		row, method, target string
 		started, nilRequest bool
 	}{
-		"a Raw write":                  {row: "archive.export", method: http.MethodPost, target: "/api/archive"},
-		"a Raw write, a nil request":   {row: "archive.export", method: http.MethodPost, target: "/api/archive", nilRequest: true},
+		"a Raw write":                  {row: "archive.export", method: http.MethodPost, target: "/api/archive/export"},
+		"a Raw write, a nil request":   {row: "archive.export", method: http.MethodPost, target: "/api/archive/export", nilRequest: true},
 		"a stream after an event":      {row: "live.stream", method: http.MethodGet, target: "/api/stream", started: true},
 		"a stream after an event, nil": {row: "live.stream", method: http.MethodGet, target: "/api/stream", started: true, nilRequest: true},
 	} {

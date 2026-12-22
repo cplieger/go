@@ -4,309 +4,217 @@ package filesafe
 
 import (
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"syscall"
 )
 
-// privateDirMode is the mode EnsurePrivateDir requests and enforces:
+// privateDirMode is the mode the private directory forms create with:
 // owner-only access.
 const privateDirMode os.FileMode = 0o700
 
-// privateDirCreatedHook, when set by a test, runs after ensurePrivateDir
-// created the directory and before it opens it, the point where a
+// privateDirCreatedHook, when set by a test, runs after a rooted ensure
+// created the leaf and before it reads what it made, the point where a
 // filesystem that ignores the requested mode has already stored its own.
 var privateDirCreatedHook func(dir string)
 
-// fsyncDir opens dir as a directory and fsyncs it. It is a package var so
-// tests can record the sync and inject a failure.
-var fsyncDir = func(dir string) error {
-	d, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NONBLOCK, 0)
+// ensurePrivateDir is EnsurePrivateDir after path validation: the rooted
+// engine (ensurePrivateDirInRoot) on clean's parent, opened once.
+func ensurePrivateDir(clean string, c *cfg) (PrivateDirResult, error) {
+	root, rel, err := openParentOf(clean)
 	if err != nil {
-		return err
+		return PrivateDirResult{}, err
 	}
-	defer func() { _ = d.Close() }()
-	return d.Sync()
+	defer root.Close()
+	return ensurePrivateDirInRoot(root, rel, clean, c)
 }
 
-// ensurePrivateDir is EnsurePrivateDir after path validation; the sequence
-// and every refusal are documented there.
-func ensurePrivateDir(clean string, c *cfg) (PrivateDirResult, error) {
-	created, err := mkdirPrivate(clean)
+// openParentOf opens clean's parent once as a root for an absolute ensure, so
+// the create, the verdict, a rollback and the sync go through that one handle
+// while errors name clean, and returns the leaf's name inside it: "." for "/",
+// which is judged as that root's own directory.
+func openParentOf(clean string) (*os.Root, string, error) {
+	parent, rel := filepath.Dir(clean), filepath.Base(clean)
+	if parent == clean {
+		rel = "."
+	}
+	root, err := os.OpenRoot(dirOpenName(parent))
 	if err != nil {
-		return PrivateDirResult{}, err
+		return nil, "", derivedErr(clean, "open the parent", err)
 	}
-	if created && privateDirCreatedHook != nil {
-		privateDirCreatedHook(clean)
-	}
-	f, err := openDirNoFollow(clean)
-	if err != nil {
-		return PrivateDirResult{}, err
-	}
-	defer func() { _ = f.Close() }()
+	return root, rel, nil
+}
 
-	fi, err := statOwnedDir(f, clean)
+// ensurePrivateDirInRoot is EnsurePrivateDirInRoot after argument validation,
+// for rel inside root with errors naming clean.
+func ensurePrivateDirInRoot(root *os.Root, rel, clean string, c *cfg) (PrivateDirResult, error) {
+	var (
+		res    PrivateDirResult
+		judged bool
+	)
+	err := judgeRootedDir(root, rel, clean, ensureRollback, c.foundOwner(), func(f *os.File, created bool) (err error) {
+		res, err = privateDirVerdict(f, clean, created, c)
+		judged = err == nil
+		return err
+	})
+	// The directory stays when its parent sync fails, so its reach is warned
+	// on that failing call too.
+	if err == nil || judged && errors.Is(err, ErrParentNotSynced) {
+		warnPrivate(c.logger, "directory", res.Reach)
+	}
 	if err != nil {
 		return PrivateDirResult{}, err
-	}
-	var res PrivateDirResult
-	if created {
-		res, err = enforceCreatedDir(f, fi, clean, c)
-	} else {
-		res, err = verifyFoundDir(f, fi, clean, c)
-	}
-	if err != nil {
-		return PrivateDirResult{}, err
-	}
-	if syncErr := syncParent(clean, created); syncErr != nil {
-		return PrivateDirResult{}, syncErr
 	}
 	return res, nil
 }
 
-// enforceCreatedDir sets 0700 on a directory this call created, repairing a
-// mode the filesystem widened and dropping the access-control entries it
-// inherited, then judges it as CheckPrivateDir would.
-func enforceCreatedDir(f *os.File, fi os.FileInfo, clean string, c *cfg) (PrivateDirResult, error) {
-	stored, dropped, err := enforcePrivateCreate(f, clean, privateDirMode, true)
+// foundOwner is the uid a directory the private forms find must be owned by:
+// WithOwner's, or else the effective uid.
+func (c *cfg) foundOwner() int64 {
+	if c.owner != nil {
+		return int64(c.owner.UID)
+	}
+	return uidOf(os.Geteuid())
+}
+
+// privateDirVerdict judges the directory f is open on, which this call
+// created or found. A created one is owned by the effective uid until
+// WithOwner's chown (racedIfCreated). A found one must be owned by
+// foundOwner. "." is root's own directory, which WithRepairOwnedDir never
+// changes. The caller tries to remove a created directory whose verdict
+// failed, but for ErrRaced, so a retry need not find it with lists unseen.
+func privateDirVerdict(f *os.File, name string, created bool, c *cfg) (PrivateDirResult, error) {
+	want := c.foundOwner()
+	if created {
+		want = uidOf(os.Geteuid())
+	}
+	fi, err := statOwnedDir(f, name, want)
+	if err != nil {
+		return PrivateDirResult{}, racedIfCreated(name, created, err)
+	}
+	if created {
+		return createdPrivateDir(f, fi, name, c)
+	}
+	return foundPrivateDir(f, fi, name, c.repairOwnedDir && name != ".")
+}
+
+func createdPrivateDir(f *os.File, fi os.FileInfo, name string, c *cfg) (PrivateDirResult, error) {
+	stored, dropped, err := enforcePrivateCreate(f, name, privateDirMode, true)
 	if err != nil {
 		return PrivateDirResult{}, err
 	}
-	found := chmodBits(fi.Mode())
-	widened := found != privateDirMode
-	if widened {
-		c.logger.Warn("filesafe: created directory did not keep the requested mode; repaired",
-			"requested", privateDirMode.String(), "stored", found.String())
-	}
-	if dropped {
-		c.logger.Warn("filesafe: created directory inherited access-control entries; dropped")
-	}
-	return PrivateDirResult{Mode: stored, Created: true, Repaired: widened || dropped}, nil
-}
-
-// enforcePrivateCreate makes the object f is open on, which this package just
-// created as key material, owner-only: the inherited access-control entries
-// are dropped, want is set, which recomputes an NFSv4 list from it, and the
-// object is judged. The drop comes first because OpenZFS aclmode=restricted
-// refuses a chmod while the list holds more than a mode (zfsprops(7)). It
-// reports the stored mode and whether entries were dropped.
-func enforcePrivateCreate(f *os.File, name string, want os.FileMode, dir bool) (stored os.FileMode, dropped bool, err error) {
-	dropped, err = dropInheritedACL(f, dir)
-	if err != nil {
-		return 0, false, aclRefusal(name, "the inherited access-control entries could not be dropped", err)
-	}
-	if stored, err = enforceMode(f, want); err != nil {
-		return 0, false, err
-	}
-	fi, err := f.Stat()
-	if err != nil {
-		return 0, false, err
-	}
-	if err := privateACLErr(f, fi, name); err != nil {
-		return 0, false, err
-	}
-	return stored, dropped, nil
-}
-
-// enforcePrivateTemp makes a new WithMode staging temp owner-only before any
-// data goes into it.
-func enforcePrivateTemp(f *os.File, dest string) error {
-	_, _, err := enforcePrivateCreate(f, dest, 0o600, false)
-	return err
-}
-
-// verifyFoundDir is the verdict on an owned directory this call did not
-// create: private as found, or its mode repaired under WithRepairOwnedDir. An
-// access-control grant is never removed, only refused.
-func verifyFoundDir(f *os.File, fi os.FileInfo, clean string, c *cfg) (PrivateDirResult, error) {
-	found := chmodBits(fi.Mode())
-	modeErr := privateModeErr(fi, clean, privateDirTooOpen)
-	if modeErr == nil {
-		if err := privateACLErr(f, fi, clean); err != nil {
-			return PrivateDirResult{}, err
+	if c.owner != nil {
+		if cerr := f.Chown(c.owner.UID, c.owner.GID); cerr != nil {
+			return PrivateDirResult{}, cerr
 		}
-		return PrivateDirResult{Mode: found}, nil
 	}
-	// statOwnedDir already proved this directory is ours, which is what makes
-	// narrowing it our call rather than an intrusion.
-	if !c.repairOwnedDir {
-		return PrivateDirResult{}, fmt.Errorf(
-			"%w; a pre-existing directory is never repaired without WithRepairOwnedDir(true)", modeErr,
-		)
-	}
-	stored, err := EnforceMode(f, privateDirMode)
-	if err != nil {
-		return PrivateDirResult{}, err
-	}
-	// Under NFSv4 the chmod recomputed group@ and everyone@, so the list is
-	// judged as it stands now.
 	now, err := f.Stat()
 	if err != nil {
 		return PrivateDirResult{}, err
 	}
-	if err := privateACLErr(f, now, clean); err != nil {
-		return PrivateDirResult{}, err
+	if c.owner != nil {
+		if oerr := c.owner.readBackErr(now, name); oerr != nil {
+			return PrivateDirResult{}, oerr
+		}
 	}
-	c.logger.Warn("filesafe: pre-existing directory was not private; repaired",
-		"requested", privateDirMode.String(), "found", found.String())
-	return PrivateDirResult{Mode: stored, Repaired: true}, nil
+	mode := chmodBits(now.Mode())
+	return PrivateDirResult{
+		Reach:    dataReach(f, now, ReachDir, stored),
+		Mode:     mode,
+		Created:  true,
+		Repaired: dropped || mode != chmodBits(fi.Mode()),
+	}, nil
 }
 
-// checkPrivateDir is CheckPrivateDir after path validation.
-func checkPrivateDir(clean string) error {
-	f, err := openDirNoFollow(clean)
-	if err != nil {
+// readBackErr refuses fi, read back after WithOwner's chown, unless it is
+// owned by o's uid and gid.
+func (o *DirOwner) readBackErr(fi os.FileInfo, name string) error {
+	if err := ownerErr(fi, name, int64(o.UID)); err != nil {
 		return err
 	}
-	defer func() { _ = f.Close() }()
-	_, err = checkPrivateDirHandle(f, clean)
-	return err
-}
-
-// checkPrivateDirInRoot is CheckPrivateDirInRoot after argument validation.
-// os.Root follows an in-root symlink at the final component, so the Lstat
-// before the open is the refusal, and SameFile proves the open reached the
-// directory the Lstat saw.
-func checkPrivateDirInRoot(root *os.Root, clean string) error {
-	before, err := root.Lstat(clean)
-	switch {
-	case err != nil:
-		return rootDirRefusal(root, clean, err)
-	case before.Mode()&os.ModeSymlink != 0:
-		return &NameError{name: new(clean), Class: ErrSymlinkTarget}
-	case !before.IsDir():
-		return notDirectory(clean, before.Mode())
-	}
-	if pinOpenHook != nil {
-		pinOpenHook(clean)
-	}
-	f, err := openDirInRoot(root, clean)
-	if err != nil {
-		if !errors.Is(err, fs.ErrPermission) {
-			return racedOpen(root, clean, before, err)
-		}
-		// One lookup after the refusal classifies it, so an owner change
-		// since the Lstat is seen and a swap is ErrRaced.
-		now, lerr := root.Lstat(clean)
-		switch {
-		case lerr != nil:
-			return rootDirRefusal(root, clean, err)
-		case !os.SameFile(before, now):
-			return &NameError{name: new(clean), Class: ErrRaced, cause: holdCause(err)}
-		}
-		return foreignDirErr(err, now, clean)
-	}
-	defer func() { _ = f.Close() }()
-	fi, err := checkPrivateDirHandle(f, clean)
-	if err != nil {
-		return err
-	}
-	if !os.SameFile(before, fi) {
-		return &NameError{name: new(clean), Class: ErrRaced}
+	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || int64(st.Gid) != int64(o.GID) {
+		return &NameError{name: new(name), Detail: "the group WithOwner set was not stored"}
 	}
 	return nil
 }
 
-// checkPrivateDirHandle is the private-directory verdict on an open
-// directory; ensurePrivateDir reaches the same one through its two halves.
-func checkPrivateDirHandle(f *os.File, dir string) (os.FileInfo, error) {
-	fi, err := statOwnedDir(f, dir)
+// enforcePrivateCreate makes the object f is open on, which this package just
+// created as key material, owner-only where the filesystem allows: the
+// inherited access-control entries are dropped, then want is set, which
+// recomputes an NFSv4 list (the drop comes first: OpenZFS aclmode=restricted
+// refuses a chmod over a list, zfsprops(7)). A list or mode the filesystem
+// kept is the reach's to report: stored is false for a mode not stored, and
+// dropped reports a changed list.
+func enforcePrivateCreate(f *os.File, name string, want os.FileMode, dir bool) (stored, dropped bool, err error) {
+	if dropped, err = dropInheritedACL(f, dir); err != nil {
+		return false, dropped, &NameError{name: new(name), Detail: "drop the inherited access-control entries", cause: holdCause(err)}
+	}
+	stored, err = setDataMode(f, want, name)
+	return stored, dropped, err
+}
+
+// enforcePrivateTemp refuses a new WithMode staging temp owned by another
+// uid, as a mount that maps its creator to a shared uid leaves it, then makes
+// it owner-only where the filesystem allows before any data goes into it, and
+// reports its reach then.
+func enforcePrivateTemp(f *os.File, dest string) (*Reach, error) {
+	fi, err := f.Stat()
 	if err != nil {
 		return nil, err
 	}
-	return fi, privateAccessErr(f, fi, dir, privateDirTooOpen)
+	if oerr := ownerErr(fi, dest, uidOf(os.Geteuid())); oerr != nil {
+		return nil, oerr
+	}
+	stored, _, err := enforcePrivateCreate(f, dest, 0o600, false)
+	if err != nil {
+		return nil, err
+	}
+	return stagedReach(f, stored)
 }
 
-// The mode bits a private directory and a private file refuse: a folder may
-// carry setgid or sticky, a key file nothing beyond its owner's read and
-// write.
-const (
-	privateDirTooOpen  os.FileMode = 0o077
-	privateFileTooOpen             = ^os.FileMode(0o600)
-)
-
-// privateAccessErr refuses fi's object unless neither its mode, by tooOpen,
-// nor its access-control list grants another principal access.
-func privateAccessErr(f *os.File, fi os.FileInfo, name string, tooOpen os.FileMode) error {
-	if err := privateModeErr(fi, name, tooOpen); err != nil {
-		return err
+// foundPrivateDir judges an owned directory this call did not create, as
+// found, or, when repair is set and it grants group or other access, after a
+// chmod to 0700 (which also recomputes an NFSv4 list's mode entries). No
+// other entry is touched by this package; what a chmod does to a list is the
+// filesystem's (OpenZFS's aclmode decides).
+func foundPrivateDir(f *os.File, fi os.FileInfo, name string, repair bool) (PrivateDirResult, error) {
+	found := chmodBits(fi.Mode())
+	if !repair || found&0o077 == 0 {
+		return PrivateDirResult{Reach: dataReach(f, fi, ReachDir, true), Mode: found}, nil
 	}
-	return privateACLErr(f, fi, name)
+	// statOwnedDir already proved this directory is ours, which is what makes
+	// narrowing it our call rather than an intrusion.
+	stored, err := setMode(f, privateDirMode, name)
+	if err != nil {
+		return PrivateDirResult{}, err
+	}
+	now, err := f.Stat()
+	if err != nil {
+		return PrivateDirResult{}, err
+	}
+	mode := chmodBits(now.Mode())
+	return PrivateDirResult{Reach: dataReach(f, now, ReachDir, stored), Mode: mode, Repaired: mode != found}, nil
 }
 
-// privateModeErr returns a *ModeTooOpenError when fi's mode carries a bit of
-// tooOpen.
-func privateModeErr(fi os.FileInfo, name string, tooOpen os.FileMode) error {
-	if m := chmodBits(fi.Mode()); m&tooOpen != 0 {
-		return &ModeTooOpenError{name: new(name), Mode: m}
-	}
-	return nil
-}
-
-// privateACLErr returns a *ModeTooOpenError when the list on f's object grants
-// a principal other than the owner more than the trivial metadata reads, and
-// refuses a list it cannot read or decode, since key material must be shown
-// owner-only.
-func privateACLErr(f *os.File, fi os.FileInfo, name string) error {
-	classes, err := fileACLReach(f, fi, os.Geteuid())
-	switch {
-	case err != nil:
-		return aclRefusal(name, "the access-control list could not be evaluated", err)
-	case classes != 0:
-		return &ModeTooOpenError{name: new(name), Mode: chmodBits(fi.Mode()), Principals: classes}
-	}
-	return nil
-}
-
-// aclRefusal is ErrModeTooOpen for a list that could not be read, decoded or
-// rewritten, holding the cause, whose rendering keeps only its errno.
-func aclRefusal(name, detail string, err error) error {
-	return &NameError{name: new(name), Class: ErrModeTooOpen, Detail: detail, cause: holdCause(err)}
-}
-
-// syncParent fsyncs dir's parent. A failure leaves dir in place, created or
-// found: another caller may already hold a nil verdict on it, and a retry
-// finds it and syncs again. A parent this uid cannot read fails every retry,
-// so that one is not ErrParentNotSynced.
-func syncParent(dir string, created bool) error {
-	parent := filepath.Dir(dir)
-	err := fsyncDir(parent)
-	if err == nil {
-		return nil
-	}
-	how := "found"
-	if created {
-		how = "created"
-	}
-	if errors.Is(err, fs.ErrPermission) {
-		return &NameError{
-			name:   new(parent),
-			Detail: "the parent is not readable by the effective uid, so it cannot be synced (" + how + "; left in place)",
-			cause:  holdCause(err),
-		}
-	}
+// notSyncedErr is ErrParentNotSynced for parent, a name this package derived,
+// so its cause is reduced. The directory stays in place, created or found:
+// another caller may already hold a nil verdict on it, and a retry finds it
+// and syncs again.
+func notSyncedErr(parent string, created bool, err error) error {
 	return &NameError{
 		name:   new(parent),
 		Class:  ErrParentNotSynced,
-		Detail: how + "; left in place",
-		cause:  holdCause(err),
+		Detail: foundOrCreated(created) + "; left in place",
+		cause:  holdCause(ReduceOSError(err)),
 	}
 }
 
-// mkdirPrivate creates dir at 0700 and reports whether THIS call created
-// it. fs.ErrExist means it did not, not a failure; every other error is the
-// filesystem's.
-func mkdirPrivate(dir string) (bool, error) {
-	err := os.Mkdir(dir, privateDirMode)
-	if err == nil {
-		return true, nil
+func foundOrCreated(created bool) string {
+	if created {
+		return "created"
 	}
-	if errors.Is(err, fs.ErrExist) {
-		return false, nil
-	}
-	return false, err
+	return "found"
 }
 
 // openDirNoFollow opens dir with O_DIRECTORY|O_NOFOLLOW, so the kernel
@@ -333,7 +241,7 @@ func occupantRefusal(err error, dir string, lstat func() (os.FileInfo, error)) e
 	case lerr != nil:
 		return err
 	case fi.IsDir():
-		return foreignDirErr(err, fi, dir)
+		return foreignDirErr(err, fi, dir, uidOf(os.Geteuid()))
 	case fi.Mode()&os.ModeSymlink != 0:
 		return &NameError{name: new(dir), Class: ErrSymlinkTarget, cause: holdCause(err)}
 	default:
@@ -341,42 +249,35 @@ func occupantRefusal(err error, dir string, lstat func() (os.FileInfo, error)) e
 	}
 }
 
+// racedIfCreated is ErrRaced holding err when err is ErrNotOwned about a
+// directory this call created, which mkdir gave the effective uid: another
+// owner there means the name, or the object behind it, changed since. Any
+// other err comes back as it is.
+func racedIfCreated(name string, created bool, err error) error {
+	if !created || !errors.Is(err, ErrNotOwned) {
+		return err
+	}
+	return &NameError{name: new(name), Class: ErrRaced, Detail: "the created directory has another owner", cause: holdCause(err)}
+}
+
 // foreignDirErr is ErrNotOwned wrapping err when err is a permission error
-// and fi, a directory found by a lookup that passed every parent, has
-// another owner: that directory's own mode is what refused.
-func foreignDirErr(err error, fi os.FileInfo, name string) error {
+// and fi, a directory found by a lookup that passed every parent, is not
+// owned by want: that directory's own mode is what refused.
+func foreignDirErr(err error, fi os.FileInfo, name string, want int64) error {
 	if !errors.Is(err, fs.ErrPermission) {
 		return err
 	}
-	if oerr := ownerErr(fi, name); oerr != nil {
+	if oerr := ownerErr(fi, name, want); oerr != nil {
 		return &NameError{name: new(name), Class: oerr, cause: holdCause(err)}
 	}
 	return err
 }
 
-// rootDirRefusal names a refusal on root's own directory. os.Root
-// exposes no descriptor to fstat, and every lookup through it, "." included,
-// needs search permission on that directory, so the owner is that of what
-// root.Name() names now, relative to the current directory. A directory moved
-// off that name answers err; a name that now names another directory is
-// labelled from it. Any other name comes back as err.
-func rootDirRefusal(root *os.Root, clean string, err error) error {
-	if clean != "." || !errors.Is(err, fs.ErrPermission) {
-		return err
-	}
-	dir := filepath.Clean(root.Name())
-	fi, serr := os.Stat(dir)
-	if serr != nil || !fi.IsDir() {
-		return err
-	}
-	return foreignDirErr(err, fi, dir)
-}
-
 // statOwnedDir stats the OPEN descriptor and refuses anything that is not
-// a directory owned by the effective uid — the handle, not the path, so no
-// later check depends on the name. The type check is not redundant with
-// O_DIRECTORY: it stays true even if the open flags ever change.
-func statOwnedDir(f *os.File, dir string) (os.FileInfo, error) {
+// a directory owned by want: the handle, not the path, so no later check
+// depends on the name. The type check is not redundant with O_DIRECTORY: it
+// stays true even if the open flags ever change.
+func statOwnedDir(f *os.File, dir string, want int64) (os.FileInfo, error) {
 	fi, err := f.Stat()
 	if err != nil {
 		return nil, err
@@ -384,22 +285,22 @@ func statOwnedDir(f *os.File, dir string) (os.FileInfo, error) {
 	if !fi.Mode().IsDir() {
 		return nil, notDirectory(dir, fi.Mode())
 	}
-	if err := ownerErr(fi, dir); err != nil {
+	if err := ownerErr(fi, dir, want); err != nil {
 		return nil, err
 	}
 	return fi, nil
 }
 
 // ownerErr is the one producer of *NotOwnedError, returned unless fi is
-// owned by the effective uid.
-func ownerErr(fi os.FileInfo, name string) error {
+// owned by want, the effective uid or WithOwner's uid.
+func ownerErr(fi os.FileInfo, name string, want int64) error {
 	euid := uidOf(os.Geteuid())
 	st, ok := fi.Sys().(*syscall.Stat_t)
 	if !ok {
-		return &NotOwnedError{name: new(name), Owner: -1, EUID: euid}
+		return &NotOwnedError{name: new(name), Owner: -1, EUID: euid, ExpectedUID: want}
 	}
-	if int64(st.Uid) != euid {
-		return &NotOwnedError{name: new(name), Owner: int64(st.Uid), EUID: euid}
+	if int64(st.Uid) != want {
+		return &NotOwnedError{name: new(name), Owner: int64(st.Uid), EUID: euid, ExpectedUID: want}
 	}
 	return nil
 }

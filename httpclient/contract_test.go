@@ -408,6 +408,9 @@ func TestGetBytesSurfacesRetryAfterHint(t *testing.T) {
 	if got := hint.RetryAfterHint(); got != 7*time.Second {
 		t.Errorf("httpclient.RetryAfterHint() = %v, want 7s", got)
 	}
+	if structural := fmt.Sprintf("%#v", err); strings.Contains(structural, "7000000000") || strings.Contains(structural, "7s") {
+		t.Errorf("%%#v of the error prints the wait: %s", structural)
+	}
 	var statusErr *httpclient.StatusError
 	if !errors.As(err, &statusErr) || statusErr.Code != http.StatusTooManyRequests {
 		t.Errorf("error = %v, want it to still unwrap to a 429 *httpclient.StatusError", err)

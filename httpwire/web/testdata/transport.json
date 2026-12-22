@@ -58,7 +58,7 @@
     "not_found": {
       "status": 404,
       "remediation": "Check the path; nothing is served at it.",
-      "noEffect": false,
+      "noEffect": true,
       "preLookup": false
     },
     "outcome_unknown": {
@@ -94,7 +94,7 @@
   },
   "rows": [
     {
-      "name": "notes.read",
+      "name": "notes.get",
       "method": "GET",
       "path": "/api/notes/{id}",
       "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
@@ -120,7 +120,7 @@
     {
       "name": "users.register",
       "method": "POST",
-      "path": "/api/users",
+      "path": "/api/users/register",
       "codes": [
         "account_mismatch",
         "bad_body",
@@ -141,7 +141,7 @@
       "statuses": [200, 204]
     },
     {
-      "name": "files.read",
+      "name": "files.get",
       "public": true,
       "method": "GET",
       "path": "/api/files/{id}",
@@ -152,7 +152,7 @@
       "name": "session.change",
       "public": true,
       "method": "POST",
-      "path": "/api/session",
+      "path": "/api/session/change",
       "codes": ["bad_body", "wire_mismatch"],
       "statuses": [200]
     }
@@ -163,7 +163,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -171,7 +171,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -241,6 +241,7 @@
           "bad_body",
           "if_match_invalid",
           "if_match_required",
+          "not_found",
           "stale_version",
           "store_unavailable",
           "wire_mismatch"
@@ -323,6 +324,7 @@
           "bad_body",
           "if_match_invalid",
           "if_match_required",
+          "not_found",
           "stale_version",
           "store_unavailable",
           "wire_mismatch"
@@ -367,7 +369,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -375,7 +377,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -441,6 +443,7 @@
           "bad_body",
           "if_match_invalid",
           "if_match_required",
+          "not_found",
           "stale_version",
           "store_unavailable",
           "wire_mismatch"
@@ -519,6 +522,7 @@
           "bad_body",
           "if_match_invalid",
           "if_match_required",
+          "not_found",
           "stale_version",
           "store_unavailable",
           "wire_mismatch"
@@ -562,9 +566,9 @@
       "name": "register first run answers 201",
       "spec": {
         "method": "POST",
-        "path": "/api/users",
+        "path": "/api/users/register",
         "operation": "users.register",
-        "route": "POST /api/users",
+        "route": "POST /api/users/register",
         "body": {
           "kind": "json",
           "value": {
@@ -615,7 +619,7 @@
         {
           "request": {
             "method": "POST",
-            "path": "/api/users",
+            "path": "/api/users/register",
             "headers": {
               "Accept": "application/json",
               "Content-Type": "application/json",
@@ -646,9 +650,9 @@
       "name": "a lost reply resent with the same key replays 201",
       "spec": {
         "method": "POST",
-        "path": "/api/users",
+        "path": "/api/users/register",
         "operation": "users.register",
-        "route": "POST /api/users",
+        "route": "POST /api/users/register",
         "body": {
           "kind": "json",
           "value": {
@@ -699,7 +703,7 @@
         {
           "request": {
             "method": "POST",
-            "path": "/api/users",
+            "path": "/api/users/register",
             "headers": {
               "Accept": "application/json",
               "Content-Type": "application/json",
@@ -731,9 +735,9 @@
       "name": "register first run answers 200",
       "spec": {
         "method": "POST",
-        "path": "/api/users",
+        "path": "/api/users/register",
         "operation": "users.register",
-        "route": "POST /api/users",
+        "route": "POST /api/users/register",
         "body": {
           "kind": "json",
           "value": {
@@ -784,7 +788,7 @@
         {
           "request": {
             "method": "POST",
-            "path": "/api/users",
+            "path": "/api/users/register",
             "headers": {
               "Accept": "application/json",
               "Content-Type": "application/json",
@@ -815,9 +819,9 @@
       "name": "a second request under a key in flight is idempotency_in_flight",
       "spec": {
         "method": "POST",
-        "path": "/api/users",
+        "path": "/api/users/register",
         "operation": "users.register",
-        "route": "POST /api/users",
+        "route": "POST /api/users/register",
         "body": {
           "kind": "json",
           "value": {
@@ -868,7 +872,7 @@
         {
           "request": {
             "method": "POST",
-            "path": "/api/users",
+            "path": "/api/users/register",
             "headers": {
               "Accept": "application/json",
               "Content-Type": "application/json",
@@ -897,9 +901,9 @@
       "name": "register refused with a code outside its union is refused",
       "spec": {
         "method": "POST",
-        "path": "/api/users",
+        "path": "/api/users/register",
         "operation": "users.register",
-        "route": "POST /api/users",
+        "route": "POST /api/users/register",
         "body": {
           "kind": "json",
           "value": {
@@ -950,7 +954,7 @@
         {
           "request": {
             "method": "POST",
-            "path": "/api/users",
+            "path": "/api/users/register",
             "headers": {
               "Accept": "application/json",
               "Content-Type": "application/json",
@@ -1112,7 +1116,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -1120,7 +1124,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -1154,9 +1158,9 @@
       "name": "register answering an undeclared 202 is decode",
       "spec": {
         "method": "POST",
-        "path": "/api/users",
+        "path": "/api/users/register",
         "operation": "users.register",
-        "route": "POST /api/users",
+        "route": "POST /api/users/register",
         "body": {
           "kind": "json",
           "value": {
@@ -1207,7 +1211,7 @@
         {
           "request": {
             "method": "POST",
-            "path": "/api/users",
+            "path": "/api/users/register",
             "headers": {
               "Accept": "application/json",
               "Content-Type": "application/json",
@@ -1238,7 +1242,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -1246,7 +1250,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -1281,7 +1285,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -1289,7 +1293,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -1318,7 +1322,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -1326,7 +1330,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -1354,7 +1358,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -1362,7 +1366,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -1398,7 +1402,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -1406,7 +1410,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "opts": {
@@ -1448,7 +1452,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -1456,7 +1460,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "opts": {
@@ -1475,7 +1479,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -1483,7 +1487,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "opts": {
@@ -1520,9 +1524,9 @@
       "name": "changed input under one key is idempotency_key_reused",
       "spec": {
         "method": "POST",
-        "path": "/api/users",
+        "path": "/api/users/register",
         "operation": "users.register",
-        "route": "POST /api/users",
+        "route": "POST /api/users/register",
         "body": {
           "kind": "json",
           "value": {
@@ -1573,7 +1577,7 @@
         {
           "request": {
             "method": "POST",
-            "path": "/api/users",
+            "path": "/api/users/register",
             "headers": {
               "Accept": "application/json",
               "Content-Type": "application/json",
@@ -1633,6 +1637,7 @@
           "bad_body",
           "if_match_invalid",
           "if_match_required",
+          "not_found",
           "stale_version",
           "store_unavailable",
           "wire_mismatch"
@@ -1715,6 +1720,7 @@
           "bad_body",
           "if_match_invalid",
           "if_match_required",
+          "not_found",
           "stale_version",
           "store_unavailable",
           "wire_mismatch"
@@ -1794,6 +1800,7 @@
           "bad_body",
           "if_match_invalid",
           "if_match_required",
+          "not_found",
           "stale_version",
           "store_unavailable",
           "wire_mismatch"
@@ -1875,6 +1882,7 @@
           "bad_body",
           "if_match_invalid",
           "if_match_required",
+          "not_found",
           "stale_version",
           "store_unavailable",
           "wire_mismatch"
@@ -1956,6 +1964,7 @@
           "bad_body",
           "if_match_invalid",
           "if_match_required",
+          "not_found",
           "stale_version",
           "store_unavailable",
           "wire_mismatch"
@@ -2038,6 +2047,7 @@
           "bad_body",
           "if_match_invalid",
           "if_match_required",
+          "not_found",
           "stale_version",
           "store_unavailable",
           "wire_mismatch"
@@ -2121,6 +2131,7 @@
           "bad_body",
           "if_match_invalid",
           "if_match_required",
+          "not_found",
           "stale_version",
           "store_unavailable",
           "wire_mismatch"
@@ -2170,7 +2181,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -2178,7 +2189,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -2272,6 +2283,7 @@
                 "bad_body",
                 "if_match_invalid",
                 "if_match_required",
+                "not_found",
                 "stale_version",
                 "store_unavailable",
                 "wire_mismatch"
@@ -2344,6 +2356,7 @@
                 "bad_body",
                 "if_match_invalid",
                 "if_match_required",
+                "not_found",
                 "stale_version",
                 "store_unavailable",
                 "wire_mismatch"
@@ -2468,6 +2481,7 @@
                 "bad_body",
                 "if_match_invalid",
                 "if_match_required",
+                "not_found",
                 "stale_version",
                 "store_unavailable",
                 "wire_mismatch"
@@ -2540,6 +2554,7 @@
                 "bad_body",
                 "if_match_invalid",
                 "if_match_required",
+                "not_found",
                 "stale_version",
                 "store_unavailable",
                 "wire_mismatch"
@@ -2664,6 +2679,7 @@
                 "bad_body",
                 "if_match_invalid",
                 "if_match_required",
+                "not_found",
                 "stale_version",
                 "store_unavailable",
                 "wire_mismatch"
@@ -2736,6 +2752,7 @@
                 "bad_body",
                 "if_match_invalid",
                 "if_match_required",
+                "not_found",
                 "stale_version",
                 "store_unavailable",
                 "wire_mismatch"
@@ -2839,7 +2856,7 @@
               "failure": "http",
               "status": 404,
               "code": "not_found",
-              "noEffect": false,
+              "noEffect": true,
               "preLookup": false
             },
             "calls": {
@@ -2879,6 +2896,7 @@
                 "bad_body",
                 "if_match_invalid",
                 "if_match_required",
+                "not_found",
                 "stale_version",
                 "store_unavailable",
                 "wire_mismatch"
@@ -2954,6 +2972,7 @@
                 "bad_body",
                 "if_match_invalid",
                 "if_match_required",
+                "not_found",
                 "stale_version",
                 "store_unavailable",
                 "wire_mismatch"
@@ -3034,6 +3053,7 @@
           "bad_body",
           "if_match_invalid",
           "if_match_required",
+          "not_found",
           "stale_version",
           "store_unavailable",
           "wire_mismatch"
@@ -3110,6 +3130,7 @@
           "bad_body",
           "if_match_invalid",
           "if_match_required",
+          "not_found",
           "stale_version",
           "store_unavailable",
           "wire_mismatch"
@@ -3136,15 +3157,15 @@
           },
           "answer": {
             "kind": "refuse",
-            "code": "not_found"
+            "code": "outcome_unknown"
           }
         }
       ],
       "want": {
         "ok": false,
         "failure": "http",
-        "status": 404,
-        "code": "not_found",
+        "status": 502,
+        "code": "outcome_unknown",
         "noEffect": false,
         "preLookup": false
       }
@@ -3154,7 +3175,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -3162,7 +3183,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -3180,8 +3201,7 @@
             "retryAfterMs": 2500,
             "upstream": {
               "service": "notes_store",
-              "status": 404,
-              "message": "no note n1"
+              "status": 404
             },
             "detail": {
               "id": "n1"
@@ -3194,13 +3214,12 @@
         "failure": "http",
         "status": 404,
         "code": "not_found",
-        "noEffect": false,
+        "noEffect": true,
         "preLookup": false,
         "retryAfterMs": 2500,
         "upstream": {
           "service": "notes_store",
-          "status": 404,
-          "message": "no note n1"
+          "status": 404
         },
         "detail": {
           "id": "n1"
@@ -3212,7 +3231,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -3220,7 +3239,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -3253,7 +3272,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -3261,7 +3280,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -3296,7 +3315,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -3304,7 +3323,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -3369,6 +3388,7 @@
           "bad_body",
           "if_match_invalid",
           "if_match_required",
+          "not_found",
           "stale_version",
           "store_unavailable",
           "wire_mismatch"
@@ -3414,7 +3434,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -3422,7 +3442,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -3456,7 +3476,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -3464,7 +3484,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -3499,7 +3519,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/files/f1",
-        "operation": "files.read",
+        "operation": "files.get",
         "route": "GET /api/files/{id}",
         "answers": {
           "200": {
@@ -3508,7 +3528,7 @@
           }
         },
         "codes": ["not_found"],
-        "noEffect": [],
+        "noEffect": ["not_found"],
         "preLookup": []
       },
       "exchanges": [
@@ -3542,7 +3562,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -3550,7 +3570,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -3583,7 +3603,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/files/f1",
-        "operation": "files.read",
+        "operation": "files.get",
         "route": "GET /api/files/{id}",
         "answers": {
           "200": {
@@ -3592,7 +3612,7 @@
           }
         },
         "codes": ["not_found"],
-        "noEffect": [],
+        "noEffect": ["not_found"],
         "preLookup": [],
         "ifNoneMatch": "\"v1\""
       },
@@ -3627,7 +3647,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -3635,7 +3655,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"],
         "ifNoneMatch": "\"0123456789abcdef.7\""
       },
@@ -3668,7 +3688,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/events/wait",
         "answers": {
           "200": {
@@ -3676,7 +3696,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [],
@@ -3691,7 +3711,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/../events/wait",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -3699,7 +3719,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [],
@@ -3714,7 +3734,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -3722,7 +3742,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"],
         "replay": {
           "windowMs": 90000
@@ -3742,9 +3762,9 @@
       "name": "a Raw descriptor with replay is invalid",
       "spec": {
         "method": "POST",
-        "path": "/api/users",
+        "path": "/api/users/register",
         "operation": "users.register",
-        "route": "POST /api/users",
+        "route": "POST /api/users/register",
         "body": {
           "kind": "json",
           "value": {
@@ -3804,9 +3824,9 @@
       "name": "replay beside ifNoneMatch is invalid",
       "spec": {
         "method": "POST",
-        "path": "/api/users",
+        "path": "/api/users/register",
         "operation": "users.register",
-        "route": "POST /api/users",
+        "route": "POST /api/users/register",
         "body": {
           "kind": "json",
           "value": {
@@ -3866,7 +3886,7 @@
       "spec": {
         "method": "HEAD",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -3874,7 +3894,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -3907,7 +3927,7 @@
       "spec": {
         "method": "GET",
         "path": "//other.invalid/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -3915,7 +3935,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [],
@@ -3930,7 +3950,7 @@
       "spec": {
         "method": "GET",
         "path": "https://user:pass@app.invalid/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -3938,7 +3958,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [],
@@ -3985,6 +4005,7 @@
           "bad_body",
           "if_match_invalid",
           "if_match_required",
+          "not_found",
           "stale_version",
           "store_unavailable",
           "wire_mismatch"
@@ -4143,6 +4164,7 @@
           "bad_body",
           "if_match_invalid",
           "if_match_required",
+          "not_found",
           "stale_version",
           "store_unavailable",
           "wire_mismatch"
@@ -4167,9 +4189,9 @@
       "name": "setsAccount with replay is invalid",
       "spec": {
         "method": "POST",
-        "path": "/api/users",
+        "path": "/api/users/register",
         "operation": "users.register",
-        "route": "POST /api/users",
+        "route": "POST /api/users/register",
         "body": {
           "kind": "json",
           "value": {
@@ -4229,7 +4251,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -4240,7 +4262,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [],
@@ -4254,9 +4276,9 @@
       "name": "replay with a bytes body is invalid",
       "spec": {
         "method": "POST",
-        "path": "/api/users",
+        "path": "/api/users/register",
         "operation": "users.register",
-        "route": "POST /api/users",
+        "route": "POST /api/users/register",
         "body": {
           "kind": "bytes",
           "value": "ada",
@@ -4346,6 +4368,7 @@
           "bad_body",
           "if_match_invalid",
           "if_match_required",
+          "not_found",
           "stale_version",
           "store_unavailable",
           "wire_mismatch"
@@ -4370,7 +4393,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -4378,7 +4401,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "opts": {
@@ -4395,9 +4418,9 @@
       "name": "a Keyed spec without a key is invalid",
       "spec": {
         "method": "POST",
-        "path": "/api/users",
+        "path": "/api/users/register",
         "operation": "users.register",
-        "route": "POST /api/users",
+        "route": "POST /api/users/register",
         "body": {
           "kind": "json",
           "value": {
@@ -4452,9 +4475,9 @@
       "name": "a Keyed key outside 22 to 255 base64url characters is invalid",
       "spec": {
         "method": "POST",
-        "path": "/api/users",
+        "path": "/api/users/register",
         "operation": "users.register",
-        "route": "POST /api/users",
+        "route": "POST /api/users/register",
         "body": {
           "kind": "json",
           "value": {
@@ -4544,7 +4567,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/files/f1",
-        "operation": "files.read",
+        "operation": "files.get",
         "route": "GET /api/files/{id}",
         "answers": {
           "200": {
@@ -4553,7 +4576,7 @@
           }
         },
         "codes": ["not_found"],
-        "noEffect": [],
+        "noEffect": ["not_found"],
         "preLookup": []
       },
       "exchanges": [
@@ -4576,7 +4599,7 @@
         "failure": "http",
         "status": 404,
         "code": "not_found",
-        "noEffect": false,
+        "noEffect": true,
         "preLookup": false
       }
     },
@@ -4585,7 +4608,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/files/f1",
-        "operation": "files.read",
+        "operation": "files.get",
         "route": "GET /api/files/{id}",
         "answers": {
           "200": {
@@ -4594,7 +4617,7 @@
           }
         },
         "codes": ["not_found"],
-        "noEffect": [],
+        "noEffect": ["not_found"],
         "preLookup": []
       },
       "exchanges": [
@@ -4629,7 +4652,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/files/f1",
-        "operation": "files.read",
+        "operation": "files.get",
         "route": "GET /api/files/{id}",
         "answers": {
           "200": {
@@ -4638,7 +4661,7 @@
           }
         },
         "codes": ["not_found"],
-        "noEffect": [],
+        "noEffect": ["not_found"],
         "preLookup": []
       },
       "exchanges": [
@@ -4672,7 +4695,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/files/f1",
-        "operation": "files.read",
+        "operation": "files.get",
         "route": "GET /api/files/{id}",
         "answers": {
           "200": {
@@ -4681,7 +4704,7 @@
           }
         },
         "codes": ["not_found"],
-        "noEffect": [],
+        "noEffect": ["not_found"],
         "preLookup": []
       },
       "exchanges": [
@@ -4715,7 +4738,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -4723,7 +4746,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "opts": {
@@ -4742,7 +4765,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -4750,7 +4773,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "opts": {
@@ -4802,6 +4825,7 @@
           "bad_body",
           "if_match_invalid",
           "if_match_required",
+          "not_found",
           "stale_version",
           "store_unavailable",
           "wire_mismatch"
@@ -4874,6 +4898,7 @@
           "bad_body",
           "if_match_invalid",
           "if_match_required",
+          "not_found",
           "stale_version",
           "store_unavailable",
           "wire_mismatch"
@@ -4915,7 +4940,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -4923,7 +4948,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "opts": {
@@ -4964,7 +4989,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -4972,7 +4997,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "opts": {
@@ -5011,7 +5036,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -5019,7 +5044,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -5055,7 +5080,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -5063,7 +5088,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -5099,7 +5124,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -5107,7 +5132,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -5142,7 +5167,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -5150,7 +5175,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -5185,7 +5210,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -5193,7 +5218,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -5228,7 +5253,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -5236,7 +5261,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -5271,7 +5296,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -5279,7 +5304,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -5318,7 +5343,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -5326,7 +5351,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -5361,7 +5386,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -5369,7 +5394,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "opts": {
@@ -5395,7 +5420,7 @@
         "failure": "http",
         "status": 404,
         "code": "not_found",
-        "noEffect": false,
+        "noEffect": true,
         "preLookup": false
       },
       "calls": {
@@ -5407,7 +5432,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -5415,7 +5440,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "opts": {
@@ -5457,7 +5482,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -5465,7 +5490,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "opts": {
@@ -5504,7 +5529,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -5512,7 +5537,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "opts": {
@@ -5556,7 +5581,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -5564,7 +5589,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "opts": {
@@ -5612,7 +5637,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -5620,7 +5645,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -5633,11 +5658,15 @@
             }
           },
           "answer": {
-            "kind": "refuse",
-            "code": "rate_limited",
+            "kind": "raw",
+            "status": 429,
             "headers": {
-              "Retry-After": "3"
-            }
+              "Content-Type": "application/json",
+              "Retry-After": "3",
+              "Wire-Version": "0123456789abcdef",
+              "X-Request-Id": "req-1"
+            },
+            "body": "{\"code\":\"rate_limited\",\"message\":\"rate limited\",\"remediation\":\"Wait for the Retry-After delay, then retry.\",\"request_id\":\"req-1\"}"
           }
         }
       ],
@@ -5656,7 +5685,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -5664,7 +5693,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -5677,11 +5706,15 @@
             }
           },
           "answer": {
-            "kind": "refuse",
-            "code": "rate_limited",
+            "kind": "raw",
+            "status": 429,
             "headers": {
-              "Retry-After": "Sun, 06 Nov 1994 08:49:37 GMT"
-            }
+              "Content-Type": "application/json",
+              "Retry-After": "Sun, 06 Nov 1994 08:49:37 GMT",
+              "Wire-Version": "0123456789abcdef",
+              "X-Request-Id": "req-1"
+            },
+            "body": "{\"code\":\"rate_limited\",\"message\":\"rate limited\",\"remediation\":\"Wait for the Retry-After delay, then retry.\",\"request_id\":\"req-1\"}"
           }
         }
       ],
@@ -5700,7 +5733,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -5708,7 +5741,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -5721,11 +5754,15 @@
             }
           },
           "answer": {
-            "kind": "refuse",
-            "code": "rate_limited",
+            "kind": "raw",
+            "status": 429,
             "headers": {
-              "Retry-After": "soon"
-            }
+              "Content-Type": "application/json",
+              "Retry-After": "soon",
+              "Wire-Version": "0123456789abcdef",
+              "X-Request-Id": "req-1"
+            },
+            "body": "{\"code\":\"rate_limited\",\"message\":\"rate limited\",\"remediation\":\"Wait for the Retry-After delay, then retry.\",\"request_id\":\"req-1\"}"
           }
         }
       ],
@@ -5743,7 +5780,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -5751,7 +5788,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -5788,7 +5825,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -5796,7 +5833,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -5835,7 +5872,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -5843,7 +5880,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -5915,6 +5952,7 @@
           "bad_body",
           "if_match_invalid",
           "if_match_required",
+          "not_found",
           "stale_version",
           "store_unavailable",
           "wire_mismatch"
@@ -5993,6 +6031,7 @@
           "bad_body",
           "if_match_invalid",
           "if_match_required",
+          "not_found",
           "stale_version",
           "store_unavailable",
           "wire_mismatch"
@@ -6050,9 +6089,9 @@
       "name": "a sign-in names the new account's hint",
       "spec": {
         "method": "POST",
-        "path": "/api/session",
+        "path": "/api/session/change",
         "operation": "session.change",
-        "route": "POST /api/session",
+        "route": "POST /api/session/change",
         "body": {
           "kind": "json",
           "value": {
@@ -6078,7 +6117,7 @@
         {
           "request": {
             "method": "POST",
-            "path": "/api/session",
+            "path": "/api/session/change",
             "headers": {
               "Accept": "application/json",
               "Content-Type": "application/json",
@@ -6110,7 +6149,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -6118,7 +6157,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "opts": {
@@ -6211,7 +6250,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -6219,7 +6258,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -6246,7 +6285,8 @@
         "status": 429,
         "code": "rate_limited",
         "noEffect": true,
-        "preLookup": true
+        "preLookup": true,
+        "retryAfterMs": 1000
       },
       "hint": null
     },
@@ -6254,9 +6294,9 @@
       "name": "a sign-out names the empty hint",
       "spec": {
         "method": "POST",
-        "path": "/api/session",
+        "path": "/api/session/change",
         "operation": "session.change",
-        "route": "POST /api/session",
+        "route": "POST /api/session/change",
         "body": {
           "kind": "json",
           "value": {
@@ -6282,7 +6322,7 @@
         {
           "request": {
             "method": "POST",
-            "path": "/api/session",
+            "path": "/api/session/change",
             "headers": {
               "Accept": "application/json",
               "Content-Type": "application/json",
@@ -6314,9 +6354,9 @@
       "name": "a sign-in whose body fails to decode still names its hint",
       "spec": {
         "method": "POST",
-        "path": "/api/session",
+        "path": "/api/session/change",
         "operation": "session.change",
-        "route": "POST /api/session",
+        "route": "POST /api/session/change",
         "body": {
           "kind": "json",
           "value": {
@@ -6342,7 +6382,7 @@
         {
           "request": {
             "method": "POST",
-            "path": "/api/session",
+            "path": "/api/session/change",
             "headers": {
               "Accept": "application/json",
               "Content-Type": "application/json",
@@ -6407,6 +6447,7 @@
           "bad_body",
           "if_match_invalid",
           "if_match_required",
+          "not_found",
           "stale_version",
           "store_unavailable",
           "wire_mismatch"
@@ -6459,7 +6500,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -6467,7 +6508,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "opts": {
@@ -6506,7 +6547,7 @@
       "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "operation": "notes.read",
+        "operation": "notes.get",
         "route": "GET /api/notes/{id}",
         "answers": {
           "200": {
@@ -6514,7 +6555,7 @@
           }
         },
         "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "opts": {

@@ -3,6 +3,7 @@
 package filesafe
 
 import (
+	"errors"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -10,11 +11,24 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/cplieger/go/filesafe/internal/osreason"
 )
 
 // canaryErr is the path-bearing shape an operating-system failure inside a
 // root takes, naming secretPath.
 var canaryErr = &fs.PathError{Op: "sync", Path: secretPath, Err: syscall.EIO}
+
+// removeReason is the reason a removal of path in a sealed directory fails
+// with here: EACCES on most filesystems, EPERM on OpenZFS with an NFSv4 list.
+func removeReason(t *testing.T, path string) string {
+	t.Helper()
+	err := os.Remove(path)
+	if err == nil {
+		t.Fatalf("Remove(%s) = nil, want the sealed directory to refuse it", path)
+	}
+	return osreason.Reason(err)
+}
 
 // commitPending commits p, failing t when it could not be created or
 // committed.
@@ -135,35 +149,6 @@ func TestLogPathFree_CreatedDirParentSyncWarn(t *testing.T) {
 	}
 }
 
-// EnsurePrivateDir takes only an absolute path, so its repair Warns carry no
-// path at all. Serial: privateDirCreatedHook is package state.
-func TestLogPathFree_PrivateDirRepairWarns(t *testing.T) {
-	t.Run("created", func(t *testing.T) {
-		privateDirCreatedHook = func(dir string) {
-			if err := os.Chmod(dir, 0o770); err != nil {
-				t.Errorf("widen %s: %v", dir, err)
-			}
-		}
-		t.Cleanup(func() { privateDirCreatedHook = nil })
-		h := &captureHandler{}
-		dir := filepath.Join(canaryDir(t), "priv")
-		if _, err := EnsurePrivateDir(dir, WithLogger(slog.New(h))); err != nil {
-			t.Fatalf("EnsurePrivateDir = %v, want nil", err)
-		}
-		assertLogLine(t, h, slog.LevelWarn, msgPrivateDirRepaired, "stored=-rwxrwx---")
-	})
-	t.Run("pre_existing", func(t *testing.T) {
-		h := &captureHandler{}
-		dir := filepath.Join(canaryDir(t), "priv")
-		mkdirExact(t, dir, 0o750)
-		if _, err := EnsurePrivateDir(dir, WithRepairOwnedDir(true), WithLogger(slog.New(h))); err != nil {
-			t.Fatalf("EnsurePrivateDir = %v, want nil", err)
-		}
-		assertLogLine(t, h, slog.LevelWarn, "filesafe: pre-existing directory was not private; repaired",
-			"found=-rwxr-x---")
-	})
-}
-
 // sealDir sets dir's mode for the test and restores 0700 at cleanup, so
 // t.TempDir can remove what it holds.
 func sealDir(t *testing.T, dir string, mode os.FileMode) {
@@ -200,27 +185,22 @@ func TestLogPathFree_SweepDebugLines(t *testing.T) {
 		}
 		return h
 	}
-	t.Run("CleanupStaleTemps_stat_failed", func(t *testing.T) {
-		dir := canaryDir(t)
-		writeAgedTemp(t, dir, temp)
-		sealDir(t, dir, 0o400)
-		h := sweep(t, false, dir)
-		assertLogLine(t, h, slog.LevelDebug, "filesafe.CleanupStaleTemps: stat failed", temp, `reason="permission denied"`)
-	})
+	// CleanupStaleTemps runs CleanupStaleTempsInRoot on the directory it
+	// opened, so both log that function's lines.
 	for _, form := range []struct {
 		name   string
-		prefix string
 		inRoot bool
 	}{
-		{name: "CleanupStaleTemps", prefix: "filesafe.CleanupStaleTemps: "},
-		{name: "CleanupStaleTempsInRoot", prefix: "filesafe.CleanupStaleTempsInRoot: ", inRoot: true},
+		{name: "CleanupStaleTemps"},
+		{name: "CleanupStaleTempsInRoot", inRoot: true},
 	} {
+		const prefix = "filesafe.CleanupStaleTempsInRoot: "
 		t.Run(form.name+"_remove_failed", func(t *testing.T) {
 			dir := canaryDir(t)
 			writeAgedTemp(t, dir, temp)
 			sealDir(t, dir, 0o500)
 			h := sweep(t, form.inRoot, dir)
-			assertLogLine(t, h, slog.LevelDebug, form.prefix+"remove failed", temp, `reason="permission denied"`)
+			assertLogLine(t, h, slog.LevelDebug, prefix+"remove failed", temp, `reason="`+removeReason(t, filepath.Join(dir, temp))+`"`)
 		})
 		t.Run(form.name+"_unreadable", func(t *testing.T) {
 			dir := canaryDir(t)
@@ -230,8 +210,27 @@ func TestLogPathFree_SweepDebugLines(t *testing.T) {
 			}
 			sealDir(t, sub, 0)
 			h := sweep(t, form.inRoot, dir, WithRecursive(true))
-			assertLogLine(t, h, slog.LevelDebug, form.prefix+"skipping unreadable path", "path=sub", `reason="permission denied"`)
+			assertLogLine(t, h, slog.LevelDebug, prefix+"skipping unreadable path", "path=sub", `reason="permission denied"`)
 		})
+	}
+}
+
+// A directory the process can list but not search fails CleanupStaleTemps
+// as it fails CleanupStaleTempsInRoot: the sweep's look at its own directory
+// is refused, so the error names the directory passed and matches
+// fs.ErrPermission, and nothing is counted. Unprivileged: root bypasses the
+// modes.
+func TestCleanupStaleTemps_AListOnlyDirectoryIsRefused(t *testing.T) {
+	skipIfRoot(t)
+	dir := canaryDir(t)
+	writeAgedTemp(t, dir, ".atomicfile-1234512345.tmp")
+	sealDir(t, dir, 0o400)
+	res, err := CleanupStaleTemps(t.Context(), dir, time.Hour)
+	if !errors.Is(err, fs.ErrPermission) || res != (SweepResult{}) {
+		t.Fatalf("CleanupStaleTemps() = (%+v, %v), want fs.ErrPermission and no count", res, err)
+	}
+	if name, ok := FailedName(err); !ok || name != dir {
+		t.Errorf("FailedName = (%q, %t), want (%q, true)", name, ok, dir)
 	}
 }
 

@@ -16,13 +16,13 @@ Name the lock file after what it guards, `<path>.lock`, in the same directory. T
 
 Exclusive creation requires the other writers in that directory to leave staging entries alone. The temporary name is created exclusively and carries a random suffix. Nothing stops a writer that can create entries in the same directory from replacing that entry before the link. The mode would then be set on this process's own file while the link publishes the replacement, and the cleanup would unlink it. The attempt names that staging entry twice more, to link it to the lock file's path and then to remove it, so the requirement covers the whole attempt and not only the moment of creation.
 
-So keep the lock file's directory writable only by the users of its lease, which is what makes the owner check meaningful too. A caller that must tolerate hostile writers in that directory stages its lock file in a directory it controls on the same filesystem, then links it from that directory's own descriptor. The absolute-path forms need more than a cooperative directory. They pin no ancestor and resolve the whole path again on each step, so every directory above the lock file has to be stable as well.
+So keep the lock file's directory writable only by the users of its lease, which is what makes the owner check meaningful too. A caller that must tolerate hostile writers in that directory stages its lock file in a directory it controls on the same filesystem, then links it from that directory's own descriptor. The absolute-path forms open the lock file's directory once by its path and run every step through that handle, then read the path again to confirm it still reaches the locked file, so an ancestor moved meanwhile is `ErrRaced`, never a lock on another file.
 
-The lock file is data, judged as `CheckDataFile` judges a file: its reach is never refused, and the lease discards it. Another user who can open the lock file can take a `flock` on it and hold the lease against you, and your own attempts then report `ErrLeaseHeld` for as long as that descriptor lives. Who may do that is the operator's call: keep the lock file and its directory closed to other users when nobody else should hold the lease, and check the lock file with `CheckDataFile` yourself to raise its reach as a warning. On a filesystem whose inherited ACL widens new files, a created lock file carries what it inherits.
+The lock file is data, judged as `CheckDataFile` judges a file: its reach is never refused. `Reach` reports it, read again at each call on the descriptor the lease holds, so a mode or list widened or narrowed after the take shows, and a file no longer owned by the current effective uid is `ErrNotOwned`. After `Close` it returns an error matching `fs.ErrClosed`, and a `Close` waits for a `Reach` in progress. It answers for the locked file, not its name, which `Covers` checks. Another user who can open the lock file can take a `flock` on it and hold the lease against you, and your own attempts then report `ErrLeaseHeld` for as long as that descriptor lives. Who may do that is the operator's call: keep the lock file and its directory closed to other users when nobody else should hold the lease, and raise a non-nil `Reach` as a warning. On a filesystem whose inherited ACL widens new files, a created lock file carries what it inherits. Use the `*Lease` a form returns, never a copy of the value: a copy has a lock of its own, so its `Reach` and `Close` stop waiting for each other (`go vet` reports such a copy).
 
 Never remove a lock file, even after `Close`. A holder that waited on the removed file would lock it while a newcomer locks the new one, and both would believe they hold the lease. `Covers` tells a holder whether the file it locked is still at its path.
 
-Before it locks, every form refuses, from the open descriptor:
+Before it locks, every form refuses, from its look at the name or from the open descriptor:
 
 - a symlink at the path, with `ErrSymlinkTarget`, without touching the file it points to;
 - a directory, FIFO, socket or device, with `ErrNotRegular` (a `*NotRegularError`);
@@ -32,11 +32,11 @@ A wider mode, an access-control grant, a list that cannot be read and a created 
 
 Each of those errors carries the lock file's path, or its root-relative name as you passed it, cleaned, on the error rather than in the message. Read it with `filesafe.FailedName(err)`, or with `errors.As` and the typed error's `Name()` method. [Durability and errors](durability.md#errors) explains why no message holds a name.
 
-Only the final component is checked, and the absolute-path forms pin no ancestor. They resolve the whole path again on each step, so an ancestor repointed between two steps carries the rest of the sequence with it. The directory requirements above are what keep those refusals meaningful.
+Only the final component is checked. The absolute-path forms open the lock file's directory once by its path and name only the lock file and its temp inside it, so an ancestor repointed after that open moves no step. On Linux the lock file is opened on that directory's descriptor with `openat(2)` and `O_NOFOLLOW`. On the other platforms it is opened through that directory with `os.Root`, which follows a link at the name inside it, so a link the directory's lstat sees is refused with `ErrSymlinkTarget` before any open. A link planted after that look is followed inside the directory only: the compare of the opened file with that look refuses another file as `ErrRaced`, and a link that still leads to the same file is refused by the final look at the name while it is still there. Before the lease is returned, the path is read again and must reach the locked file, or the answer is `ErrRaced`. A waiting form starts each attempt from the path again, so after a directory on the path is replaced it waits for, and takes, the lock file the path then reaches: the one every other process using that path locks. The directory requirements above are what keep those refusals meaningful.
 
-A lock file replaced between its open and its lock is `ErrRaced` from `TryLease` and `TrySharedLease`, and a retry from the waiting forms. A waiting form whose context ends while the file keeps being replaced returns `ErrRaced` wrapping the context's error, since nobody held the lease.
+A lock file replaced between its open and its lock is `ErrRaced` from `TryLease` and `TrySharedLease`, and a retry from the waiting forms. So is an open refused with an error no regular file there gives, such as `EISDIR` from a directory or the errno a no-follow open answers for a link, when the next look finds the lock file the attempt read back at the name: the open met another object for an instant. An access refusal of that same file, such as `EACCES`, is returned as it stands. A waiting form whose context ends while the file keeps being replaced returns `ErrRaced` wrapping the context's error, since nobody held the lease.
 
-A directory, FIFO, socket or device that is stable at the name is refused before anything is opened, and so is the target of a final symlink, because the kernel refuses the link itself. One case is not. A special file substituted at the name between that read and the open is opened, with `O_NONBLOCK` so a FIFO with no writer cannot stall the call, and then refused on the descriptor. The answer there is `ErrRaced`, because the identity check runs before the type check, or `ErrNotRegular` where the substitute holds the inode number the original released.
+A directory, FIFO, socket or device that is stable at the name is refused before anything is opened, and so is the target of a final symlink: on Linux the kernel refuses the link itself, and elsewhere the attempt refuses the link its look sees. One case is not. A special file substituted at the name between that read and the open is opened, with `O_NONBLOCK` so a FIFO with no writer cannot stall the call. Once that open succeeds, the substitute is refused on the descriptor with `ErrRaced`, because the identity check runs before the type check, or `ErrNotRegular` where it holds the inode number the original released. An open of it that fails is classed as above.
 
 Contention is reported as `ErrLeaseHeld` only while the file the attempt locked is still the one at the name. When the name has moved to another file, the answer is `ErrRaced`, because the holder of the file that was opened is not the holder of the lock file you named. A second name for one file, made with `link`, is the same lock, so that case is reported as contention.
 
@@ -57,7 +57,7 @@ One attempt runs these steps in order, and each one is its own moment.
 
 Steps 2 to 6 are separate observations rather than one instant, which is why a name that changes between any two of them is `ErrRaced` instead of a verdict about whatever is there now. Step 6 resolves your own name a second time on purpose. Reading it again is the only way to learn whether the parent the attempt pinned is still the directory that name reaches.
 
-The lock file itself is opened by its base name on that pinned directory's descriptor, with `openat(2)` and `O_NOFOLLOW`. The kernel refuses a symlink at the name rather than resolving it, as it does for the absolute forms. The shared forms never create the lock file, and they refuse a missing one without opening any leaf, so a link that appears at the name while they decide cannot be locked in its place. Resolving the parent does open directories, and no open there names the lock file.
+The lock file itself is opened by its base name on that pinned directory's descriptor, with `openat(2)` and `O_NOFOLLOW`. The kernel refuses a symlink at the name rather than resolving it, as it does for the absolute forms on Linux. The shared forms never create the lock file, and they refuse a missing one without opening any leaf, so a link that appears at the name while they decide cannot be locked in its place. Resolving the parent does open directories, and no open there names the lock file.
 
 Step 6 is what makes a nested name safe, and it answers `ErrRaced` when either lookup misses. A directory swapped above the lock file after the pin leaves the lock on a file your name no longer reaches, and another caller could lock a new lock file in the replacement directory. The confirmation establishes coverage at the instant of those two lookups and nothing beyond it. `Covers` answers the same question later.
 
@@ -68,14 +68,18 @@ Step 6 is what makes a nested name safe, and it answers `ErrRaced` when either l
 A lease protects the lock file. It does not pin the path resolution of your data file, and a lock taken through one directory says nothing about a write published into another. Run the whole sequence through one pinned parent:
 
 ```go
-parent, base, err := filesafe.OpenParentInRoot(root, "tenants/acme/key.json")
+parent, base, err := filesafe.OpenParentInRoot(root, "tenants/acme/state.json")
 if err != nil {
     return err
 }
 defer parent.Close()
 
-if err := filesafe.CheckPrivateDirInRoot(parent, "."); err != nil {
+reach, err := filesafe.CheckDataDirInRoot(parent, ".")
+if err != nil {
     return err
+}
+if reach != nil {
+    slog.Warn("lock folder is reachable by others", "reach", reach.String())
 }
 lease, err := filesafe.AcquireLeaseInRoot(ctx, parent, base+".lock")
 if err != nil {
@@ -114,7 +118,7 @@ A lease is meant for processes on one host. Across hosts it excludes only where 
 
 ## Platforms
 
-The absolute-path forms build for the seven platforms where Go's `syscall` package has `Flock`: Linux, macOS, FreeBSD, OpenBSD, NetBSD, DragonFly and illumos. They are tested on Linux. On Windows they return an error matching both `ErrModeUnsupported` and `errors.ErrUnsupported`, because Go has no `flock` there. On AIX and Solaris, where Go's `syscall` has no `Flock`, a stub returns an error matching `errors.ErrUnsupported` alone, without `ErrModeUnsupported`.
+The absolute-path forms build for the seven platforms where Go's `syscall` package has `Flock`: Linux, macOS, FreeBSD, OpenBSD, NetBSD, DragonFly and illumos. CI runs them on Linux and macOS. On Windows they return an error matching both `ErrModeUnsupported` and `errors.ErrUnsupported`, because Go has no `flock` there. On AIX and Solaris, where Go's `syscall` has no `Flock`, a stub returns an error matching `errors.ErrUnsupported` alone, without `ErrModeUnsupported`.
 
 The four `*InRoot` forms run on Linux only. They need `openat(2)` to refuse a symlink at the lock file's name, and of those seven platforms Go's `syscall` package provides that call on Linux alone. It provides it on AIX too, which has no `Flock`, so no lease builds there either. On macOS, FreeBSD, OpenBSD, NetBSD, DragonFly and illumos the four forms return the same pair of errors as on Windows, rather than take a lease whose exclusion is weaker than this page describes. That will be revisited when a caller needs macOS or a BSD.
 

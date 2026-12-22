@@ -65,7 +65,7 @@ func TestBinderFillsRange(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := newDecodeAPI(t, decodeDoc(t))
-			rec := serve(d.api, http.MethodPost, "/api/items", tc.body)
+			rec := serve(d.api, http.MethodPost, "/api/items/put", tc.body)
 			env := envelopeOf(t, rec)
 			for _, f := range env.Fields {
 				if f.Path == tc.path {
@@ -104,7 +104,7 @@ func TestBinderFillsRange(t *testing.T) {
 
 	t.Run("a refusal that is not range carries none", func(t *testing.T) {
 		d := newDecodeAPI(t, decodeDoc(t))
-		rec := serve(d.api, http.MethodGet, "/api/items?limit=05", "")
+		rec := serve(d.api, http.MethodGet, "/api/items/all?limit=05", "")
 		env := envelopeOf(t, rec)
 		if len(env.Fields) != 1 || env.Fields[0].Code != "malformed" || env.Fields[0].Range != nil {
 			t.Errorf("answered %d %s", rec.Code, rec.Body)

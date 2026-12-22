@@ -11,7 +11,7 @@ Options apply in the order you pass them, and a later option for the same settin
 | `WithTSDir(dir string)` | _(unset)_ | Writes the TypeScript files under `dir`, each by its fixed name, and `wiregen-manifest.json` pairing their exports with the Go symbols (see [Generated files](generated-files.md#what-generate-writes)); without it no TypeScript is written. `dir` holds one run's files, so a `.gen.ts` file the run does not write there, an earlier run's output included, is refused. The files are written through an `os.Root` there, so a symlink cannot redirect one outside. A run sets it, `WithOpenAPIFiles`, or both. |
 | `WithArbitraries(write bool)` | off | With `true`, writes the fast-check arbitraries module, `arbitraries.gen.ts`. See [Property-test arbitraries](arbitraries.md). |
 | `WithOpenAPIFiles(paths ...string)` | _(unset)_ | Writes the OpenAPI 3.1 document at each path, relative to the working directory and outside the TS directory's confinement, in the same pass as any TypeScript files. `Registry.OpenAPI` must name a title and a version. Required with a `Table`. |
-| `WithReferenceFiles(htmlPath, markdownPath string)` | _(unset)_ | Writes the human reference of the table's document: the HTML page an app serves through httpwire's `ReferenceBinding` at `htmlPath`, and the Markdown page GitHub renders at `markdownPath`, each relative to the working directory like the document's paths. Required with a `Table`, and refused without one. See [The API reference](reference.md). |
+| `WithReferenceFiles(htmlPath, markdownPath string)` | _(unset)_ | Writes the human reference of the table's document: the HTML page to the file `htmlPath`, which the `document.reference` row of httpwire's `DescriptionAdapter` serves at `{Prefix}/reference`, and the Markdown page GitHub renders to `markdownPath`, each relative to the working directory like the document's paths. Required with a `Table`, and refused without one. See [The API reference](reference.md). |
 | `WithRequireJSONTags(require bool)` | off | With `true`, makes an exported field without a `json` tag a generation error naming its path. Otherwise such a field takes its Go name, as `encoding/json` gives it. |
 
 The generated files import each other as `./<name>.js`, the name TypeScript resolves to the `.ts` file, and the client imports its transport as `@cplieger/reactive/fetch`. An OpenAPI document or a reference page at the path of another output, however spelled, through a symlink or differing only in case, is refused before anything is written.
@@ -25,7 +25,7 @@ The generated files import each other as `./<name>.js`, the name TypeScript reso
 | `Enums` | `[]EnumRef` | Enums, each registered with `StringEnum[T]()` or `TextEnum[T]()`. See [Type mapping](type-mapping.md#enums). |
 | `Unions` | `[]Union` | Registered structs tagged by one field. See [Type mapping](type-mapping.md#unions). |
 | `Events` | `[]Event` | The named frames of a registry with no `Table`. A non-empty list writes the events module. A `Table`'s stream rows give their own. |
-| `OpenAPI` | `OpenAPIInfo` | The document's title, version and description. Its security schemes are the `Table`'s `Schemes` that rows name, each row's requirements its `Access.Schemes`. |
+| `OpenAPI` | `OpenAPIInfo` | The document's title, version and description. Its security schemes are the `Table`'s typed `Schemes` that rows name, each row's requirements its `Access.Schemes`. |
 | `Constants` | `[]Const` | Integer constants to write into the constants file. |
 | `TSNames` | `map[Type]string` | TypeScript names for registered or reached types and enums, each keyed by its `TypeRef`, such as `TSNames[TypeRef[forges.Kind]()] = "ForgeKind"`. The name replaces the Go name everywhere the type generates: its TypeScript type, decoder, member list, arbitrary, OpenAPI component, decoder error path and manifest exports. A key that names no registered or reached type or enum is refused, as is a name no Go type could take (one that is no identifier, or `_`) and, when TS files are written, a name TypeScript reserves. |
 
@@ -76,10 +76,11 @@ type Event struct {
     Name string
 }
 
-// OpenAPIInfo is the document's info object; its security schemes are
-// the Table's Schemes its rows name.
+// OpenAPIInfo is the OpenAPI document's info object.
 type OpenAPIInfo struct {
-    Title, Version, Description string
+    Title       string
+    Version     string
+    Description string
 }
 
 type Const struct {

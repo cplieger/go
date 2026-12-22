@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"syscall"
 )
 
@@ -33,7 +34,8 @@ func OpenRegularInRoot(root *os.Root, name string) (*os.File, os.FileInfo, error
 	fi, err := statRegular(f, clean)
 	if err != nil {
 		_ = f.Close()
-		return nil, nil, nameOSErr(clean, "stat the open file", err)
+		// The descriptor's name joins root.Name() and clean.
+		return nil, nil, derivedErr(clean, "stat the open file", err)
 	}
 	return f, fi, nil
 }
@@ -98,22 +100,28 @@ func statRegular(f *os.File, name string) (os.FileInfo, error) {
 // final component with ErrSymlinkTarget instead of resolving it. A name whose
 // identity changes between the check and the open is ErrRaced. It is a
 // separate function so that no zero-value option selects the permissive
-// policy. Ancestor components are not pinned (see OpenParentInRoot). On Linux
-// the leaf is opened with openat(2) and O_NOFOLLOW on its parent's descriptor,
-// so a link planted after the check is ErrRaced; elsewhere os.Root follows
-// such a link where it reaches the file the check saw (docs/confinement.md).
+// policy. The ancestors resolve once, through root, in-root links included,
+// and the check, the open and a refusal's second look all run in the
+// directory that reached (docs/confinement.md has each platform's leaf open).
 func OpenRegularInRootNoFollow(root *os.Root, name string) (*os.File, os.FileInfo, error) {
 	if root == nil {
 		return nil, nil, fmt.Errorf("%w: nil root", ErrUnsafePath)
 	}
-	clean, err := validateRootName(name)
+	clean, err := validateRootDirName(name)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	// Root.Lstat refuses what is at the name now, and the descriptor's
-	// identity is checked against it below.
-	before, err := root.Lstat(clean)
+	parent, base, err := openLeafParentInRoot(root, clean)
+	if err != nil {
+		return nil, nil, derivedErr(clean, "stat the name", err)
+	}
+	defer parent.close()
+	lstat := func() (os.FileInfo, error) {
+		fi, lerr := parent.lstat(base)
+		return fi, leafPathErr(lerr, clean)
+	}
+	before, err := lstat()
 	if err != nil {
 		return nil, nil, nameOSErr(clean, "stat the name", err)
 	}
@@ -127,14 +135,15 @@ func OpenRegularInRootNoFollow(root *os.Root, name string) (*os.File, os.FileInf
 	if pinOpenHook != nil {
 		pinOpenHook(clean)
 	}
-	f, err := openRegularLeafInRoot(root, clean)
+	f, err := parent.open(base, filepath.Join(root.Name(), clean), os.O_RDONLY)
 	if err != nil {
-		return nil, nil, nameOSErr(clean, "open the file", racedOpen(root, clean, before, err))
+		return nil, nil, nameOSErr(clean, "open the file", racedLookup(lstat, clean, before, leafPathErr(err, clean)))
 	}
 	fi, err := f.Stat()
 	if err != nil {
 		_ = f.Close()
-		return nil, nil, nameOSErr(clean, "stat the open file", err)
+		// The descriptor's name joins root.Name() and clean.
+		return nil, nil, derivedErr(clean, "stat the open file", err)
 	}
 	if err := confirmRegularOpen(before, fi, clean); err != nil {
 		_ = f.Close()

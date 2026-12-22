@@ -74,16 +74,6 @@ func TestTypedErrors_RenderNoNameAndFailedNameGivesItBack(t *testing.T) {
 			want: "filesafe: not a regular file (type p---------)",
 		},
 		{
-			name: "ModeTooOpenError",
-			err:  &ModeTooOpenError{name: new(secretPath), Mode: 0o755},
-			want: "filesafe: wider access than a private file or directory allows (mode 0755)",
-		},
-		{
-			name: "ModeTooOpenError_acl",
-			err:  &ModeTooOpenError{name: new(secretPath), Mode: 0o700, Principals: PrincipalNamedUser | PrincipalEveryone},
-			want: "filesafe: wider access than a private file or directory allows (mode 0700; access-control list grants named user, everyone; remove the grant)",
-		},
-		{
 			name: "NotDirectoryError",
 			err:  &NotDirectoryError{name: new(secretPath), Mode: 0o600},
 			want: "filesafe: not a directory (type regular file)",
@@ -91,12 +81,12 @@ func TestTypedErrors_RenderNoNameAndFailedNameGivesItBack(t *testing.T) {
 		{
 			name: "NotOwnedError",
 			err:  &NotOwnedError{name: new(secretPath), Owner: 1000, EUID: 0},
-			want: "filesafe: not owned by the effective uid: owned by uid 1000, want the effective uid 0; its owner could replace the checked path",
+			want: "filesafe: not owned by the expected uid: owned by uid 1000, want the effective uid 0; its owner could replace the checked path",
 		},
 		{
 			name: "NotOwnedError_undetermined",
 			err:  &NotOwnedError{name: new(secretPath), Owner: -1, EUID: 0},
-			want: "filesafe: not owned by the effective uid: ownership could not be determined",
+			want: "filesafe: not owned by the expected uid: ownership could not be determined",
 		},
 		{
 			name: "ModeNotStoredError",
@@ -427,9 +417,7 @@ func TestWriteFile_MkdirAllRefusalNamesNoPath(t *testing.T) {
 	if !errors.Is(err, syscall.ENOTDIR) {
 		t.Errorf("errors.Is(err, ENOTDIR) = false, want true")
 	}
-	if pe, ok := errors.AsType[*fs.PathError](err); !ok || pe.Path != blocker {
-		t.Errorf("errors.As(err, &pathError) = %v, want one naming %s", pe, blocker)
-	}
+	assertNoPathCause(t, "WriteFile(WithMkdirAll, through a file)", err)
 }
 
 // lookupReason is the errno text an independent failed lookup of path gives,
@@ -486,9 +474,7 @@ func TestPathFree_PendingFileStagingMethods(t *testing.T) {
 			_ = p.File.Close()
 			err = call(p)
 			assertNamedCause(t, "PendingFile."+name+" after its descriptor closed", err, dest, fs.ErrClosed)
-			if _, ok := errors.AsType[*fs.PathError](err); !ok {
-				t.Errorf("PendingFile.%s = %v, want the *fs.PathError in the chain", name, err)
-			}
+			assertNoPathCause(t, "PendingFile."+name, err)
 		})
 	}
 }

@@ -2,7 +2,9 @@ package httpserver
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 
@@ -22,6 +24,8 @@ const (
 	maxKeyFileBytes             = 64 << 10
 )
 
+const msgFileReachable = "httpserver.file.reachable"
+
 // keyDir is CertConfig.Dir opened as a root, the one way the store reaches
 // its key files.
 type keyDir struct {
@@ -31,91 +35,70 @@ type keyDir struct {
 
 // writeKeyFile is every key-file write; tests swap it to replay a rename
 // that reports an error after taking effect.
-var writeKeyFile = func(ctx context.Context, root *os.Root, name string, data []byte) error {
-	_, err := filesafe.WriteFileInRoot(ctx, root, name, data, filesafe.WithMode(keyFileMode))
+var writeKeyFile = func(ctx context.Context, root *os.Root, name string, data []byte, log *slog.Logger) error {
+	_, err := filesafe.WriteFileInRoot(ctx, root, name, data, filesafe.WithMode(keyFileMode), filesafe.WithLogger(log))
 	return err
 }
 
-// keyModeError is a key file at any mode but 0600, a tighter one included.
-type keyModeError struct {
-	Name string
-	Mode os.FileMode
+// checkKeyFile is the key-file policy on a read descriptor; tests swap it to
+// stand in another owner, since they cannot chown.
+var checkKeyFile = filesafe.CheckDataFile
+
+// openKeyFile is every key-file open; tests swap it to replay a lookup that
+// raced.
+var openKeyFile = filesafe.OpenRegularInRootNoFollow
+
+// errNoKeyFile marks a key-file open that found nothing at the name, the one
+// absence the store acts on: a lookup that raced (filesafe.ErrRaced, whose
+// cause can be ENOENT) or a failed read of an opened file is not absence.
+var errNoKeyFile = errors.New("httpserver: no key file at the name")
+
+// keyRead keeps a refused file's bytes beside the policy's verdict, since a
+// commit's read-back names a refused file by its bytes when it moves it aside.
+type keyRead struct {
+	reach   *filesafe.Reach
+	refused error
+	b       []byte
 }
 
-func (e *keyModeError) Error() string {
-	return fmt.Sprintf("httpserver: key file %s has mode %#o, want %#o", e.Name, modeBits(e.Mode), modeBits(keyFileMode))
-}
-
-// keyOwnerError is a key file owned by another uid, or whose owner the
-// platform does not report.
-type keyOwnerError struct {
-	Name  string
-	Owner int64
-	EUID  int64
-}
-
-func (e *keyOwnerError) Error() string {
-	if e.Owner < 0 {
-		return fmt.Sprintf("httpserver: key file %s has an owner that could not be determined", e.Name)
-	}
-	return fmt.Sprintf("httpserver: key file %s is owned by uid %d, want the effective uid %d", e.Name, e.Owner, e.EUID)
-}
-
-func (*keyOwnerError) Unwrap() error { return filesafe.ErrNotOwned }
-
-// modeBits is m's permission, setuid, setgid and sticky bits in their
-// chmod(2) octal form.
-func modeBits(m os.FileMode) uint32 {
-	b := uint32(m.Perm())
-	if m&os.ModeSetuid != 0 {
-		b |= 0o4000
-	}
-	if m&os.ModeSetgid != 0 {
-		b |= 0o2000
-	}
-	if m&os.ModeSticky != 0 {
-		b |= 0o1000
-	}
-	return b
-}
-
-// checkKeyFile applies the key-file policy to the descriptor's FileInfo:
-// owned by euid and at exactly 0600.
-func checkKeyFile(name string, fi os.FileInfo, euid int) error {
-	if owner := fileOwner(fi); owner < 0 || owner != int64(euid) {
-		return &keyOwnerError{Name: name, Owner: owner, EUID: int64(euid)}
-	}
-	if modeBits(fi.Mode()) != modeBits(keyFileMode) {
-		return &keyModeError{Name: name, Mode: fi.Mode()}
-	}
-	return nil
-}
-
-// readRaw reads name through filesafe's checked open, a regular file and no
-// symlink at the name, and returns its FileInfo unchecked by the policy.
-func (d *keyDir) readRaw(ctx context.Context, name string) (b []byte, fi os.FileInfo, err error) {
-	f, fi, err := filesafe.OpenRegularInRootNoFollow(d.root, name)
+// readRaw judges the descriptor it read, so the verdict is about these bytes.
+// Only a failed open or read is err.
+func (d *keyDir) readRaw(ctx context.Context, name string) (keyRead, error) {
+	f, _, err := openKeyFile(d.root, name)
 	if err != nil {
-		return nil, nil, err
+		if errors.Is(err, fs.ErrNotExist) && !errors.Is(err, filesafe.ErrRaced) {
+			err = fmt.Errorf("%w: %w", errNoKeyFile, err)
+		}
+		return keyRead{}, err
 	}
 	defer func() { _ = f.Close() }()
-	b, err = filesafe.ReadBoundedFile(ctx, f, maxKeyFileBytes)
+	b, err := filesafe.ReadBoundedFile(ctx, f, maxKeyFileBytes)
 	if err != nil {
-		return nil, nil, err
+		// The descriptor's name is the derived path of the file in Dir.
+		return keyRead{}, filesafe.ReduceOSError(err)
 	}
-	return b, fi, nil
+	reach, refused := checkKeyFile(f)
+	if refused != nil && !errors.Is(refused, filesafe.ErrNotOwned) && !errors.Is(refused, filesafe.ErrNotRegular) {
+		// A failed descriptor stat names the file's derived path in Dir.
+		refused = filesafe.ReduceOSError(refused)
+	}
+	return keyRead{b: b, reach: reach, refused: refused}, nil
 }
 
-// read is readRaw with the key-file policy applied.
+// read is readRaw with the policy applied: a file another uid owns is
+// refused, and one that others can reach is read and logged.
 func (d *keyDir) read(ctx context.Context, name string) ([]byte, error) {
-	b, fi, err := d.readRaw(ctx, name)
+	r, err := d.readRaw(ctx, name)
 	if err != nil {
 		return nil, err
 	}
-	if err := checkKeyFile(name, fi, os.Geteuid()); err != nil {
-		return nil, err
+	if r.refused != nil {
+		return nil, r.refused
 	}
-	return b, nil
+	if r.reach != nil {
+		orDefault(d.logger).Warn(msgFileReachable, "file", name, "reach", r.reach.String())
+	}
+	return r.b, nil
 }
 
 // load reads name and decodes it as a pair.
@@ -134,5 +117,5 @@ func (d *keyDir) writeLeaf(ctx context.Context, p *certPair) error {
 	if err != nil {
 		return err
 	}
-	return writeKeyFile(ctx, d.root, leafFileName, b)
+	return writeKeyFile(ctx, d.root, leafFileName, b, d.logger)
 }

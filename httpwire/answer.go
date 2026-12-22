@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/cplieger/go/errcode"
-	"github.com/cplieger/go/httpserver/v3"
 )
 
 // writeAnswer writes a JSON row's success to the request d decodes. The
@@ -23,7 +22,7 @@ import (
 func (a *API) writeAnswer(w http.ResponseWriter, r *http.Request, ep *Endpoint, d *decoded, rep reply) {
 	code, body := rep.code, rep.body
 	if code == 0 {
-		code = primaryStatus(ep)
+		code = ep.Status
 	}
 	declared, hasBody := declaredStatus(ep, code)
 	if !declared {
@@ -42,7 +41,7 @@ func (a *API) writeAnswer(w http.ResponseWriter, r *http.Request, ep *Endpoint, 
 		return
 	}
 	if !hasBody {
-		rep.setHeaders(w.Header())
+		put(w.Header(), fieldValue{headerContentType, ""}, fieldValue{headerLocation, rep.location}, fieldValue{headerETag, rep.etag})
 		w.WriteHeader(code)
 		return
 	}
@@ -54,21 +53,25 @@ func (a *API) writeAnswer(w http.ResponseWriter, r *http.Request, ep *Endpoint, 
 			return
 		}
 	}
-	var buf bytes.Buffer
-	if err := jsonv2.MarshalWrite(&buf, body, answerOptions); err != nil {
+	buf, err := encodeAnswer(body)
+	if err != nil {
 		a.log().ErrorContext(r.Context(), "httpwire: a handler's answer does not encode as JSON", "row", ep.Name, "code", CodeInternalError, "error_type", errType(err))
 		a.table.Catalog.WriteError(w, r, &Error{Code: CodeInternalError})
 		return
 	}
 	buf.WriteByte('\n')
-	httpserver.JSONHeaders(w)
-	rep.setHeaders(w.Header())
+	put(w.Header(), fieldValue{headerContentType, mediaJSON}, fieldValue{headerContentTypeOptions, nosniff},
+		fieldValue{headerLocation, rep.location}, fieldValue{headerETag, rep.etag})
 	w.WriteHeader(code)
 	_, _ = w.Write(buf.Bytes())
 }
 
-// headerProblem says which of rep's Location and ETag breaks Status's
-// rule, or "".
+func encodeAnswer(body any) (*bytes.Buffer, error) {
+	var buf bytes.Buffer
+	err := jsonv2.MarshalWrite(&buf, body, answerOptions)
+	return &buf, err
+}
+
 func (rep reply) headerProblem() string {
 	switch {
 	case rep.location != "" && !isOriginPath(rep.location):
@@ -77,15 +80,6 @@ func (rep reply) headerProblem() string {
 		return "an ETag that is not an entity-tag"
 	}
 	return ""
-}
-
-func (rep reply) setHeaders(h http.Header) {
-	if rep.location != "" {
-		h.Set("Location", rep.location)
-	}
-	if rep.etag != "" {
-		h.Set("ETag", rep.etag)
-	}
 }
 
 // isOriginPath reports whether loc stays on this origin as a browser
@@ -103,10 +97,8 @@ func isOriginPath(loc string) bool {
 	return strings.HasPrefix(loc, "/") && !strings.HasPrefix(loc, "//") && !strings.HasPrefix(loc, `/\`)
 }
 
-// declaredStatus reports whether ep declares code and whether that status
-// carries a body.
 func declaredStatus(ep *Endpoint, code int) (declared, body bool) {
-	if code == primaryStatus(ep) {
+	if code == ep.Status {
 		return true, ep.Response != nil
 	}
 	for _, s := range ep.Successes {
@@ -117,20 +109,25 @@ func declaredStatus(ep *Endpoint, code int) (declared, body bool) {
 	return false, false
 }
 
+// writeError answers a handler's error: the binder's answer when its first
+// *Error is a refusal the binder issued (resolve), else mapError's. One
+// lookup serves both, since an As method may answer differently each call.
 func (a *API) writeError(w http.ResponseWriter, r *http.Request, ep *Endpoint, err error) {
-	a.table.Catalog.WriteError(w, r, a.mapError(r, ep, err))
+	m := markFor(w, r)
+	e, isErr := errors.AsType[*Error](err)
+	if answer, issued, _ := m.resolve(e); issued {
+		a.table.Catalog.WriteError(w, r, answer)
+		return
+	}
+	a.table.Catalog.WriteError(w, r, a.mapError(r, m, ep, err, e, isErr))
 }
 
-// mapError answers a handler's error: its *Error when the row's union holds
-// the code, else the answer of the first owner entry it matches. Anything
-// else is a bug, answered internal_error.
-func (a *API) mapError(r *http.Request, ep *Endpoint, err error) *Error {
+func (a *API) mapError(r *http.Request, m *handlerMark, ep *Endpoint, err error, e *Error, isErr bool) *Error {
 	ctx := r.Context()
-	e, isErr := errors.AsType[*Error](err)
 	if isErr && e != nil && slices.Contains(ep.Errors, e.Code) {
 		return e
 	}
-	owned, tableCode := a.ownerError(ctx, ep, err)
+	owned, tableCode := a.ownerError(ctx, m, ep, err)
 	if owned != nil {
 		return owned
 	}
@@ -156,7 +153,7 @@ func (a *API) mapError(r *http.Request, ep *Endpoint, err error) *Error {
 // ownerError answers the first entry err matches of ep's owners, then of
 // the table's, a table-level one only for a code in ep's union; else nil,
 // with the code of a table-level entry it matched outside the union.
-func (a *API) ownerError(ctx context.Context, ep *Endpoint, err error) (*Error, errcode.Code) {
+func (a *API) ownerError(ctx context.Context, m *handlerMark, ep *Endpoint, err error) (*Error, errcode.Code) {
 	var outside errcode.Code
 	for _, set := range []struct {
 		owners []*Owner
@@ -170,7 +167,7 @@ func (a *API) ownerError(ctx context.Context, ep *Endpoint, err error) (*Error, 
 				case set.table && !slices.Contains(ep.Errors, oc.Code):
 					outside = cmp.Or(outside, oc.Code)
 				default:
-					return a.ownerAnswer(ctx, ep, o, oc, matched), ""
+					return a.ownerAnswer(ctx, m, ep, o, oc, matched), ""
 				}
 			}
 		}
@@ -196,15 +193,17 @@ func (oc OwnerCode) match(err error) error {
 	return matched
 }
 
-// ownerAnswer is oc's answer to matched. With no Answer, an Err entry
+// ownerAnswer resolves an Answer's result first, so a refusal the binder
+// issued is judged as issued; a nil one, or one with another code than
+// oc's, gives the writer internal_error. With no Answer, an Err entry
 // answers with the sentinel's own text, since the wrapped text may name
 // paths, and a Type entry with none, since its text may too, but with the
 // fields of an errcode.FieldErrors matched holds.
-func (a *API) ownerAnswer(ctx context.Context, ep *Endpoint, o *Owner, oc OwnerCode, matched error) *Error {
+func (a *API) ownerAnswer(ctx context.Context, m *handlerMark, ep *Endpoint, o *Owner, oc OwnerCode, matched error) *Error {
 	var e *Error
 	switch {
 	case oc.Answer != nil:
-		e = oc.Answer(matched, time.Now())
+		e, _, _ = m.resolve(oc.Answer(matched, time.Now()))
 	case oc.Type != nil:
 		e = &Error{Code: oc.Code}
 		if fields, ok := errors.AsType[errcode.FieldErrors](matched); ok {

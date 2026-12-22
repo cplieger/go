@@ -75,23 +75,15 @@ func TestRotationDirSafety(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, filesafe.ErrNotDirectory},
-		"group open": {func(t *testing.T, rot string) {
-			if err := os.Mkdir(rot, 0o700); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Chmod(rot, 0o750); err != nil {
-				t.Fatal(err)
-			}
-		}, filesafe.ErrModeTooOpen},
 		"another user's": {func(t *testing.T, rot string) {
 			if err := os.Mkdir(rot, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			stubCheckPrivateDirInRoot(t, func(root *os.Root, name string) error {
+			stubCheckDataDirInRoot(t, func(root *os.Root, name string) (*filesafe.Reach, error) {
 				if name == filepath.Base(rot) {
-					return fmt.Errorf("%s: %w", name, filesafe.ErrNotOwned)
+					return nil, fmt.Errorf("%s: %w", name, filesafe.ErrNotOwned)
 				}
-				return filesafe.CheckPrivateDirInRoot(root, name)
+				return filesafe.CheckDataDirInRoot(root, name)
 			})
 		}, filesafe.ErrNotOwned},
 	}
@@ -154,8 +146,8 @@ func TestRotationDirSwapped(t *testing.T) {
 	if err := os.Mkdir(rot, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	stubCheckPrivateDirInRoot(t, func(root *os.Root, name string) error {
-		err := filesafe.CheckPrivateDirInRoot(root, name)
+	stubCheckDataDirInRoot(t, func(root *os.Root, name string) (*filesafe.Reach, error) {
+		reach, err := filesafe.CheckDataDirInRoot(root, name)
 		if name == filepath.Base(rot) {
 			if rerr := os.Remove(rot); rerr != nil {
 				t.Errorf("remove: %v", rerr)
@@ -164,7 +156,7 @@ func TestRotationDirSwapped(t *testing.T) {
 				t.Errorf("symlink: %v", serr)
 			}
 		}
-		return err
+		return reach, err
 	})
 	if _, err := f.openRotationDir(false); !errors.Is(err, filesafe.ErrRaced) {
 		t.Errorf("openRotationDir = %v, want filesafe.ErrRaced", err)
@@ -179,11 +171,11 @@ func TestRotationDirNotDurable(t *testing.T) {
 	path := filepath.Join(privateDir(t), "sealing.key")
 	f := createKeyFile(t, path)
 	rot := path + ".rotation"
-	stubEnsurePrivateDir(t, func(dir string, opts ...filesafe.PrivateDirOption) (filesafe.PrivateDirResult, error) {
-		if _, err := filesafe.EnsurePrivateDir(dir, opts...); err != nil {
+	stubEnsurePrivateDirInRoot(t, func(root *os.Root, name string, opts ...filesafe.PrivateDirOption) (filesafe.PrivateDirResult, error) {
+		if _, err := filesafe.EnsurePrivateDirInRoot(root, name, opts...); err != nil {
 			return filesafe.PrivateDirResult{}, err
 		}
-		return filesafe.PrivateDirResult{}, fmt.Errorf("%s: %w", filepath.Dir(dir), filesafe.ErrParentNotSynced)
+		return filesafe.PrivateDirResult{}, fmt.Errorf("%s: %w", name, filesafe.ErrParentNotSynced)
 	})
 	if _, err := f.openRotationDir(true); !errors.Is(err, ErrNotDurable) || !errors.Is(err, filesafe.ErrParentNotSynced) {
 		t.Errorf("openRotationDir = %v, want ErrNotDurable matching filesafe.ErrParentNotSynced", err)
@@ -278,15 +270,16 @@ func TestRotationCopy(t *testing.T) {
 		if err := os.Chmod(open, 0o640); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := d.openCopy(t.Context(), "before-open", ids); !errors.Is(err, ErrUnsafeKeyFile) {
-			t.Errorf("openCopy = %v, want ErrUnsafeKeyFile", err)
+		if _, err := d.openCopy(t.Context(), "before-open", ids); err != nil {
+			t.Errorf("openCopy = %v, want the copy opened: its reach is logged, never refused", err)
 		}
 	})
 }
 
 // TestRotationRecordFile checks the record as a file: absent, not found; a
-// written record reads back; one over the size bound and one another user
-// could replace are refused before they are parsed.
+// written record reads back; one over the size bound is refused before it
+// is parsed; one the group can write is read, its reach logged, never
+// refused.
 func TestRotationRecordFile(t *testing.T) {
 	path := filepath.Join(privateDir(t), "sealing.key")
 	f := createKeyFile(t, path)
@@ -322,8 +315,8 @@ func TestRotationRecordFile(t *testing.T) {
 		if err := os.Chmod(recPath, 0o620); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := d.readRecord(t.Context()); !errors.Is(err, ErrUnsafeKeyFile) {
-			t.Errorf("readRecord = %v, want ErrUnsafeKeyFile", err)
+		if got, found, err := d.readRecord(t.Context()); err != nil || !found || got.newID != newID {
+			t.Errorf("readRecord = %+v, %v, %v; want the record written", got, found, err)
 		}
 	})
 }
@@ -340,9 +333,49 @@ func openRotation(t *testing.T, f *KeyFile) *rotationDir {
 	return d
 }
 
-func stubCheckPrivateDirInRoot(t *testing.T, fn func(root *os.Root, name string) error) {
+func stubCheckDataDirInRoot(t *testing.T, fn func(root *os.Root, name string) (*filesafe.Reach, error)) {
 	t.Helper()
-	old := checkPrivateDirInRoot
-	checkPrivateDirInRoot = fn
-	t.Cleanup(func() { checkPrivateDirInRoot = old })
+	old := checkDataDirInRoot
+	checkDataDirInRoot = fn
+	t.Cleanup(func() { checkDataDirInRoot = old })
+}
+
+// TestRotationDirSwappedAfterItsCheck checks that openRotationDir judges the
+// rotation directory it opened on that handle: one replaced by another
+// user's directory between the check of its name and the open is refused
+// with ErrUnsafeKeyFile and filesafe.ErrNotOwned, before anything is read or
+// written in it. The replacement is this user's own; the check of the opened
+// handle answers as filesafe does for another owner.
+func TestRotationDirSwappedAfterItsCheck(t *testing.T) {
+	path := filepath.Join(privateDir(t), "sealing.key")
+	f := createKeyFile(t, path)
+	rot := path + rotationSuffix
+	if err := os.Mkdir(rot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	swapped := false
+	stubCheckDataDirInRoot(t, func(root *os.Root, name string) (*filesafe.Reach, error) {
+		reach, err := filesafe.CheckDataDirInRoot(root, name)
+		switch {
+		case name == filepath.Base(rot) && !swapped:
+			swapped = true
+			if rerr := os.Rename(rot, rot+".away"); rerr != nil {
+				t.Errorf("move the rotation directory: %v", rerr)
+			}
+			if merr := os.Mkdir(rot, 0o700); merr != nil {
+				t.Errorf("make another in its place: %v", merr)
+			}
+		case name == "." && swapped && strings.HasSuffix(filepath.Clean(root.Name()), rotationSuffix):
+			return nil, fmt.Errorf("%w: owned by uid %d, want the effective uid %d", filesafe.ErrNotOwned, os.Geteuid()+1, os.Geteuid())
+		}
+		return reach, err
+	})
+	d, err := f.openRotationDir(false)
+	if d != nil {
+		d.Close()
+	}
+	checkErr(t, err, rot, []error{ErrUnsafeKeyFile, filesafe.ErrNotOwned}, nil)
+	if !swapped {
+		t.Fatal("fixture invalid: the directory was never swapped")
+	}
 }

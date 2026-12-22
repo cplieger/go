@@ -39,7 +39,7 @@ func (d *keyDir) readState(ctx context.Context) rootState {
 	switch {
 	case s.rootErr == nil:
 		s.rootFP = fingerprint(s.root.cert.Raw)
-	case errors.Is(s.rootErr, fs.ErrNotExist):
+	case errors.Is(s.rootErr, errNoKeyFile):
 		s.rootAbsent, s.rootErr = true, nil
 	}
 	if _, err := d.root.Lstat(candidateFileName); errors.Is(err, fs.ErrNotExist) {

@@ -103,12 +103,13 @@ func (c *sendChecks) emit(w *strings.Builder, used *usedIdents) {
 
 // unionCases writes the check of union ti's value v, of TS type ts, per
 // case: a member only some cases carry is no property of the union type,
-// and a typed payload is a property only of its case's type.
+// and a typed payload is a property only of its case's type. A raw member
+// has no check: the request type publishes it as unknown.
 func (c *sendChecks) unionCases(w *strings.Builder, ti *typeInfo, ts string, used *usedIdents) {
 	w.WriteString("  switch (v[\"" + tsStringLiteral(ti.Union.tag) + "\"]) {\n")
 	for i := range ti.Union.cases {
 		uc := &ti.Union.cases[i]
-		fields := ti.caseFields(uc)[1:]
+		fields := ti.caseFields(uc, true)[1:]
 		if !slices.ContainsFunc(fields, c.checked) {
 			continue
 		}

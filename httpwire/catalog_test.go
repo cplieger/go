@@ -3,9 +3,11 @@ package httpwire_test
 import (
 	"bytes"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -181,7 +183,7 @@ func TestNewCatalogRefusals(t *testing.T) {
 		{"remediation_bidi_override", "arr_refused", with(func(s *httpwire.Spec) { s.Remediation = "Check\u202e it." })},
 		{"remediation_invalid_utf8", "arr_refused", with(func(s *httpwire.Spec) { s.Remediation = "Check \xffit." })},
 		{"remediation_over_cap", "arr_refused", with(func(s *httpwire.Spec) { s.Remediation = strings.Repeat("a", 4097) })},
-		{"pre_lookup_without_no_effect", "auth_required", with(func(s *httpwire.Spec) { s.Status, s.PreLookup = http.StatusUnauthorized, true })},
+		{"a_429_without_a_wait", "arr_busy", with(func(s *httpwire.Spec) { s.Status = http.StatusTooManyRequests })},
 		{"detail_not_a_struct", "arr_refused", with(func(s *httpwire.Spec) { s.Detail = reflect.TypeFor[string]() })},
 		{"detail_pointer_to_struct", "arr_refused", with(func(s *httpwire.Spec) { s.Detail = reflect.TypeFor[*queueDetail]() })},
 		{"detail_interface", "arr_refused", with(func(s *httpwire.Spec) { s.Detail = reflect.TypeFor[any]() })},
@@ -386,11 +388,11 @@ func TestWriteError(t *testing.T) {
 			}
 		})
 	}
-	t.Run("no_retry_after_when_unset_or_negative", func(t *testing.T) {
+	t.Run("an_unset_or_negative_wait_carries_the_codes_default", func(t *testing.T) {
 		for _, d := range []time.Duration{0, -time.Second} {
 			rec, env := writeOne(t, newCatalog(t), requestWithID(t, "req-1"), &httpwire.Error{Code: "rate_limited", Message: "Slow down.", RetryAfter: d})
-			if got, ok := rec.Header()["Retry-After"]; ok || env.RetryAfterMS != 0 {
-				t.Errorf("RetryAfter %v wrote Retry-After %q and retry_after_ms %d", d, got, env.RetryAfterMS)
+			if got := rec.Header()["Retry-After"]; !slices.Equal(got, []string{"1"}) || env.RetryAfterMS != 1000 {
+				t.Errorf("RetryAfter %v wrote Retry-After %q and retry_after_ms %d, want rate_limited's 1 s", d, got, env.RetryAfterMS)
 			}
 		}
 	})
@@ -438,12 +440,16 @@ func TestWriteError(t *testing.T) {
 		}
 	})
 	t.Run("request_id_from_response_header", func(t *testing.T) {
-		rec := httptest.NewRecorder()
-		rec.Header().Set(httpserver.HeaderRequestID, "set-upstream")
-		newCatalog(t).WriteError(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", http.NoBody), &httpwire.Error{Code: "not_found"})
-		env, err := httpwire.DecodeEnvelope(rec.Body.Bytes())
-		if err != nil || env.RequestID != "set-upstream" {
-			t.Errorf("request_id = %q, %v; want the response header's set-upstream", env.RequestID, err)
+		for spelling, key := range map[string]string{"canonical": httpserver.HeaderRequestID, "lowercase": strings.ToLower(httpserver.HeaderRequestID)} {
+			t.Run(spelling, func(t *testing.T) {
+				rec := httptest.NewRecorder()
+				rec.Header()[key] = []string{"set-upstream"}
+				newCatalog(t).WriteError(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", http.NoBody), &httpwire.Error{Code: "not_found"})
+				env, err := httpwire.DecodeEnvelope(rec.Body.Bytes())
+				if err != nil || env.RequestID != "set-upstream" || rec.Header().Get(httpserver.HeaderRequestID) != "set-upstream" {
+					t.Errorf("request_id = %q, %v, header %q; want the response header's set-upstream on both", env.RequestID, err, rec.Header().Get(httpserver.HeaderRequestID))
+				}
+			})
 		}
 	})
 	t.Run("request_id_context_wins_over_header", func(t *testing.T) {
@@ -524,7 +530,12 @@ func TestWriteErrorWiringBugsLogToDefault(t *testing.T) {
 				t.Errorf("reason = %q; want it dropped", env.Reason)
 			}
 		}},
-		{"bad_upstream_service", &httpwire.Error{Code: "stale_version", Message: "x", Upstream: &httpwire.Upstream{Service: "Sonarr", Status: 401, Message: "no"}}, "stale_version", "service_bytes=6", func(t *testing.T, env httpwire.Envelope) {
+		{"negative_retry_after", &httpwire.Error{Code: "store_unavailable", Message: "x", RetryAfter: -time.Second}, "store_unavailable", "RetryAfter is negative", func(t *testing.T, env httpwire.Envelope) {
+			if env.RetryAfterMS != 5000 {
+				t.Errorf("retry_after_ms = %d; want store_unavailable's 5000", env.RetryAfterMS)
+			}
+		}},
+		{"bad_upstream_service", &httpwire.Error{Code: "stale_version", Message: "x", Upstream: &httpwire.Upstream{Service: "Sonarr", Status: 401}}, "stale_version", "service_bytes=6", func(t *testing.T, env httpwire.Envelope) {
 			if env.Upstream != nil {
 				t.Errorf("upstream = %+v; want it dropped", env.Upstream)
 			}
@@ -546,12 +557,62 @@ func TestWriteErrorWiringBugsLogToDefault(t *testing.T) {
 	}
 }
 
-func TestResponder(t *testing.T) {
-	host := httpserver.CodeSpecs()["host_not_allowed"]
-	c := newCatalog(t, map[errcode.Code]httpwire.Spec{
-		"host_not_allowed": {Status: host.Status, Remediation: "Open the app at its configured address.", NoEffect: host.NoEffect},
+// A guard code may be PreLookup without NoEffect, such as a refusal that
+// still counts the request: PreLookup says where it is answered, NoEffect
+// what its paths did.
+func TestNewCatalogTakesAPreLookupCodeWithAnEffect(t *testing.T) {
+	c, err := httpwire.NewCatalog(map[errcode.Code]httpwire.Spec{
+		"ping_refused": {Status: http.StatusForbidden, Remediation: "Use a token this ping accepts.", PreLookup: true},
 	})
-	respond := c.Responder()
+	if err != nil {
+		t.Fatalf("NewCatalog = %v, want a PreLookup 403 without NoEffect taken", err)
+	}
+	spec, _ := c.Lookup("ping_refused")
+	if !c.PreLookup("ping_refused") || spec.NoEffect {
+		t.Errorf("PreLookup %v, NoEffect %v; want true and false", c.PreLookup("ping_refused"), spec.NoEffect)
+	}
+}
+
+// A listener writer's own Retry-After, a rate limiter's time to its next
+// token, is the refusal's wait; with none, or an HTTP-date, the code's
+// default goes out.
+func TestListenerResponderKeepsTheWritersWait(t *testing.T) {
+	respond := httpwire.ListenerResponder(newCatalog(t))
+	for name, tc := range map[string]struct {
+		set, header string
+		ms          int64
+	}{
+		"the limiter's 7 s":              {"7", "7", 7000},
+		"padded":                         {" 7\t", "7", 7000},
+		"none takes rate_limited's 1 s":  {"", "1", 1000},
+		"zero takes the default":         {"0", "1", 1000},
+		"two values take the default":    {"7|9", "1", 1000},
+		"an HTTP-date takes the default": {"Fri, 18 Dec 2026 22:00:00 GMT", "1", 1000},
+		"the largest whole-second wait":  {"9223372036", "9223372036", 9223372036000},
+		"one past time.Duration":         {"9223372037", "1", 1000},
+		"one that would wrap":            {"18446744075", "1", 1000},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			if tc.set != "" {
+				rec.Header()["Retry-After"] = strings.Split(tc.set, "|")
+			}
+			respond(rec, httptest.NewRequest(http.MethodGet, "/api/x", nil), http.StatusTooManyRequests, "rate_limited", "slow down")
+			env := envelopeOf(t, rec)
+			if got := rec.Header().Values("Retry-After"); !slices.Equal(got, []string{tc.header}) || env.RetryAfterMS != tc.ms {
+				t.Errorf("Retry-After %q, retry_after_ms %d; want %q and %d", got, env.RetryAfterMS, tc.header, tc.ms)
+			}
+		})
+	}
+}
+
+// A listener's responder answers the catalog's status and words for a
+// code, whatever status its caller passes.
+func TestListenerResponderAnswersTheCatalogs(t *testing.T) {
+	c := newCatalog(t, map[errcode.Code]httpwire.Spec{
+		"host_not_allowed": builtinSpec("host_not_allowed", "Open the app at its configured address.", nil),
+	})
+	respond := httpwire.ListenerResponder(c)
 	t.Run("catalog_status_and_words", func(t *testing.T) {
 		rec := httptest.NewRecorder()
 		respond(rec, requestWithID(t, "req-1"), http.StatusTeapot, "host_not_allowed", "This host is not served.")
@@ -586,5 +647,96 @@ func TestInternalErrorDoesNotAskForARetry(t *testing.T) {
 	}
 	if !strings.Contains(notRun.Remediation, "Retry") {
 		t.Errorf("internal_not_run's remediation %q, want a retry", notRun.Remediation)
+	}
+}
+
+// An inherited Retry-After is kept when WriteError gives no delay, since
+// httpserver's rate limiter sets one before the refusal is written.
+func TestWriteErrorSendsEachFieldOnce(t *testing.T) {
+	c := newCatalog(t)
+	const canon = "X-Request-Id"
+	type ids = map[string][]string
+	for _, tc := range []struct {
+		name   string
+		ids    ids
+		wantID string // "" for a fresh id
+	}{
+		{"no id", nil, ""},
+		{"a lowercase id", ids{"x-request-id": {"req-low"}}, "req-low"},
+		{"a repeated canonical id", ids{canon: {"req-set", "req-set"}}, "req-set"},
+		{"a canonical id beside an invalid spelling", ids{canon: {"req-set"}, "x-request-id": {"bad id!"}}, "req-set"},
+		{"a canonical id beside another valid spelling", ids{canon: {"req-set"}, "x-request-id": {"req-low"}}, ""},
+		{"an invalid canonical id beside a valid spelling", ids{canon: {"bad id!"}, "x-request-id": {"req-low"}}, "req-low"},
+		{"two canonical ids", ids{canon: {"req-one", "req-two"}}, ""},
+		{"two canonical ids beside a valid spelling", ids{canon: {"req-one", "req-two"}, "x-request-id": {"req-low"}}, ""},
+		{"two spellings that differ", ids{"x-request-id": {"req-one"}, "X-REQUEST-ID": {"req-two"}}, ""},
+		{"a key folding to the field only outside ASCII", ids{"X-Requeſt-Id": {"req-long-s"}}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			h := rec.Header()
+			h["content-type"] = []string{"text/plain"}
+			h["content-length"] = []string{"99"}
+			h["cache-control"] = []string{"public"}
+			h["x-content-type-options"] = []string{"nosniff"}
+			h.Set("Retry-After", "7")
+			h["Trailer"] = []string{"X-Request-Id, X-Other", "cache-control", "X-Keep\u00a0"}
+			h["trailer"] = []string{"x-request-id, Content-Type, X-Late"}
+			h[http.TrailerPrefix+canon] = []string{"late"}
+			h[http.TrailerPrefix+"x-request-id"] = []string{"late"}
+			h[http.TrailerPrefix+"Cache-Control"] = []string{"public"}
+			h[http.TrailerPrefix+"Content-Type"] = []string{"text/plain"}
+			h[http.TrailerPrefix+"content-length"] = []string{"9"}
+			h[http.TrailerPrefix+"X-Other"] = []string{"other"}
+			h.Set("X-App", "kept")
+			maps.Copy(h, tc.ids)
+			c.WriteError(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/probe", nil), &httpwire.Error{Code: httpwire.CodeLoopbackOnly, Message: "loopback only"})
+			env := envelopeOf(t, rec)
+			if tc.wantID != "" && env.RequestID != tc.wantID || tc.wantID == "" && slices.Contains(slices.Concat(slices.Collect(maps.Values(tc.ids))...), env.RequestID) {
+				t.Errorf("request_id %q, want %q (or a fresh one for \"\")", env.RequestID, tc.wantID)
+			}
+			want := http.Header{
+				"Content-Type":           {"application/json"},
+				"X-Content-Type-Options": {"nosniff"},
+				canon:                    {env.RequestID},
+				"Cache-Control":          {"no-store"},
+				"Retry-After":            {"7"},
+				"X-App":                  {"kept"},
+			}
+			for k, vs := range tc.ids {
+				if http.CanonicalHeaderKey(k) != canon {
+					want[k] = vs
+				}
+			}
+			res := rec.Result()
+			if !maps.EqualFunc(res.Header, want, slices.Equal) {
+				t.Errorf("sent the header %q, want %q", res.Header, want)
+			}
+			if len(res.Trailer) != 0 {
+				t.Errorf("trailers %q, want none", res.Trailer)
+			}
+		})
+	}
+}
+
+// A delay of WriteError's own replaces every key naming Retry-After, and
+// no trailer carries one.
+func TestWriteErrorOwnsRetryAfterWithADelay(t *testing.T) {
+	rec := httptest.NewRecorder()
+	h := rec.Header()
+	h.Set("Retry-After", "60")
+	h["retry-after"] = []string{"60"}
+	h["Trailer"] = []string{"Retry-After"}
+	h[http.TrailerPrefix+"retry-after"] = []string{"60"}
+	newCatalog(t).WriteError(rec, requestWithID(t, "req-1"), &httpwire.Error{Code: "rate_limited", Message: "Slow down.", RetryAfter: 2 * time.Second})
+	res := rec.Result()
+	var got []string
+	for k, vs := range res.Header {
+		if name, _ := strings.CutPrefix(k, http.TrailerPrefix); http.CanonicalHeaderKey(name) == "Retry-After" {
+			got = append(got, k+": "+strings.Join(vs, ", "))
+		}
+	}
+	if !slices.Equal(got, []string{"Retry-After: 2"}) || len(res.Header["Trailer"]) != 0 || len(res.Trailer) != 0 {
+		t.Errorf("sent %q, Trailer %q and trailers %q, want Retry-After: 2 alone", got, res.Header["Trailer"], res.Trailer)
 	}
 }

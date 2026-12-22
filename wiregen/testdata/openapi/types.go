@@ -170,93 +170,12 @@ type Stamped struct {
 	At int32 `json:"at"`
 }
 
-// BadRange declares Range on a string.
-type BadRange string
-
-// Range bounds nothing a string has.
-func (BadRange) Range() (lo, hi int64) { return 1, 2 }
-
-// PtrBound has a pointer-receiver bound method.
-type PtrBound string
-
-// Bytes has a pointer receiver.
-func (*PtrBound) Bytes() (lo, hi int) { return 0, 3 }
-
-// Computed returns a value computed at run time.
-type Computed string
-
-// Bytes is not one return of constants.
-func (Computed) Bytes() (lo, hi int) { n := 3; return 0, n }
-
-// CrossedBytes declares byte ends that cross.
-type CrossedBytes string
-
-// Bytes is empty.
-func (CrossedBytes) Bytes() (lo, hi int) { return 5, 1 }
-
-// HugeBytes declares an upper end past JavaScript's safe integers.
-type HugeBytes string
-
-// Bytes ends past 2^53 - 1.
-func (HugeBytes) Bytes() (lo, hi int) { return 0, 1 << 60 }
-
 // WideBytes declares an upper end past 32 bits and within JavaScript's
 // safe integers.
 type WideBytes string
 
 // Bytes ends at 2^40.
 func (WideBytes) Bytes() (lo, hi int) { return 1, 1 << 40 }
-
-// EmptyRange declares an empty range.
-type EmptyRange int
-
-// Range is empty.
-func (EmptyRange) Range() (lo, hi int64) { return 5, 1 }
-
-// TextRange is a string type declaring an empty Range.
-type TextRange string
-
-// Range is empty and bounds no integer.
-func (TextRange) Range() (lo, hi int64) { return 5, 1 }
-
-// SetScalar declares Set on a type that is no list.
-type SetScalar string
-
-// Set marks no list.
-func (SetScalar) Set() bool { return true }
-
-// FalseSet declares Set false.
-type FalseSet []Name
-
-// Set answers false, which makes no set.
-func (FalseSet) Set() bool { return false }
-
-// LevelSet is a set of a type that decodes from text itself.
-type LevelSet []Level
-
-// Set marks LevelSet a set.
-func (LevelSet) Set() bool { return true }
-
-// CodedSet is a set of structs.
-type CodedSet []Coded
-
-// Set marks CodedSet a set.
-func (CodedSet) Set() bool { return true }
-
-// Misbound gathers the refused bounds.
-type Misbound struct {
-	A BadRange     `json:"a"`
-	B PtrBound     `json:"b"`
-	C Computed     `json:"c"`
-	D EmptyRange   `json:"d"`
-	E TextRange    `json:"e"`
-	F CrossedBytes `json:"f"`
-	G HugeBytes    `json:"g"`
-	H SetScalar    `json:"h"`
-	I FalseSet     `json:"i"`
-	J LevelSet     `json:"j"`
-	K CodedSet     `json:"k"`
-}
 
 // Names is a set of one to three names.
 type Names []Name

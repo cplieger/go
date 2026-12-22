@@ -17,11 +17,12 @@ import (
 // Tests that generated output is deterministic: byte-identical run to run, and
 // independent of the (map- and slice-) ordering of registered types and enums.
 
-// TestGenerate_DeterministicAcrossRuns writes every output file twice (ten
-// times) for a rich registry and asserts byte identity, exercising the sorting
-// of types, enums, decoder imports, union variants, SSE events, and constants.
+// TestGenerate_DeterministicAcrossRuns writes every output file eleven times
+// for a rich registry and asserts byte identity, exercising the sorting of
+// types, enums, decoder imports, union variants, SSE events, and constants,
+// which every other run registers in reverse.
 func TestGenerate_DeterministicAcrossRuns(t *testing.T) {
-	makeReg := func() *testRegistry {
+	makeReg := func(reversed bool) *testRegistry {
 		r := newTestRegistry()
 		r.Types = []wiregen.Type{
 			wiregen.TypeRef[basic.User](),
@@ -46,7 +47,7 @@ func TestGenerate_DeterministicAcrossRuns(t *testing.T) {
 			wiregen.StringEnum[basic.Status](),
 			wiregen.StringEnum[basic.Priority](),
 			wiregen.StringEnum[edges.MyEnum](),
-			wiregen.TextEnum[unions.Kind](),
+			wiregen.StringEnum[unions.Kind](),
 		}
 		r.Unions = []wiregen.Union{timingUnion(), shapeUnion()}
 		r.Events = []wiregen.Event{
@@ -59,16 +60,19 @@ func TestGenerate_DeterministicAcrossRuns(t *testing.T) {
 			{TSName: "MSG_B", Value: 2},
 			{TSName: "MSG_C", Value: 3},
 		}
+		if reversed {
+			slices.Reverse(r.Constants)
+		}
 		return r
 	}
 
 	dir1 := t.TempDir()
-	if err := makeReg().generate(t.Context(), dir1); err != nil {
+	if err := makeReg(false).generate(t.Context(), dir1); err != nil {
 		t.Fatal(err)
 	}
 	for i := range 10 {
 		dir2 := t.TempDir()
-		if err := makeReg().generate(t.Context(), dir2); err != nil {
+		if err := makeReg(i%2 == 0).generate(t.Context(), dir2); err != nil {
 			t.Fatal(err)
 		}
 		for _, f := range []string{"types.gen.ts", "decoders.gen.ts", "events.gen.ts", "constants.gen.ts"} {

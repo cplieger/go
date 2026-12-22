@@ -4,10 +4,12 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 )
 
 type cfg struct {
 	logger         *slog.Logger
+	owner          *DirOwner
 	maxBytes       int64
 	mode           os.FileMode
 	mkdirMode      os.FileMode
@@ -34,8 +36,8 @@ type WriteOption interface{ applyWrite(*cfg) }
 // this package's options implement it.
 type SweepOption interface{ applySweep(*cfg) }
 
-// PrivateDirOption configures EnsurePrivateDir. Only this package's options
-// implement it.
+// PrivateDirOption configures EnsurePrivateDir and EnsurePrivateDirInRoot.
+// Only this package's options implement it.
 type PrivateDirOption interface{ applyPrivateDir(*cfg) }
 
 // Option is accepted by every operation that takes options: WithLogger is
@@ -79,14 +81,51 @@ func (o loggerOption) applyPrivateDir(c *cfg) { c.logger = o.l }
 // WithLogger at all, uses slog.Default().
 func WithLogger(l *slog.Logger) Option { return loggerOption{l: l} }
 
-// WithRepairOwnedDir makes EnsurePrivateDir chmod a pre-existing directory
-// to 0700 instead of refusing it with ErrModeTooOpen. The repair is sound
-// because ownership by the effective uid is proved first, and every other
-// refusal still fires. It is not the default because a wide mode on an owned
-// directory can be deliberate. PrivateDirResult.Repaired reports whether a
-// repair happened.
+// WithRepairOwnedDir makes EnsurePrivateDir and EnsurePrivateDirInRoot chmod
+// a pre-existing directory whose mode grants group or other access to 0700
+// (on an NFSv4 list the chmod also recomputes the mode entries), and report
+// the reach that remains; root's own "." is never changed. The repair is
+// sound because its ownership is proved first. It is not the default because
+// a wide mode on an owned directory can be deliberate.
+// PrivateDirResult.Repaired reports whether the mode changed.
 func WithRepairOwnedDir(repair bool) PrivateDirOption {
 	return privateDirOption(func(c *cfg) { c.repairOwnedDir = repair })
+}
+
+// DirOwner is the owner WithOwner gives a directory: a uid and a gid, each
+// from 0 to 4294967294, as far as int holds it on a 32-bit platform.
+type DirOwner struct {
+	UID int
+	GID int
+}
+
+// maxOwnerID is the largest id chown(2) takes: uid_t and gid_t are unsigned
+// 32-bit values, and their all-ones value means "leave unchanged".
+const maxOwnerID = 1<<32 - 2
+
+// WithOwner makes EnsurePrivateDirInRoot create its directory for owner:
+// made owner-only as the effective uid, fchowned to owner's uid and gid, and
+// its owner read back. A directory it finds must already be owned by owner's
+// uid and is never chowned. It needs a direct child of the root; on
+// EnsurePrivateDir, on any other name, or with an id out of range it is
+// ErrInvalidArgument before anything is created. A chown the process may not
+// make (Linux needs CAP_CHOWN) is an error, and the created directory is
+// removed.
+func WithOwner(owner DirOwner) PrivateDirOption {
+	return privateDirOption(func(c *cfg) { c.owner = &owner })
+}
+
+func (c *cfg) withOwnerErr(clean string) error {
+	if c.owner == nil {
+		return nil
+	}
+	if clean == "." || filepath.Base(clean) != clean {
+		return fmt.Errorf("%w: WithOwner needs a direct child of the root", ErrInvalidArgument)
+	}
+	if c.owner.UID < 0 || c.owner.GID < 0 || int64(c.owner.UID) > maxOwnerID || int64(c.owner.GID) > maxOwnerID {
+		return fmt.Errorf("%w: WithOwner id out of range", ErrInvalidArgument)
+	}
+	return nil
 }
 
 // WithRecursive makes CleanupStaleTemps and CleanupStaleTempsInRoot descend
@@ -98,14 +137,14 @@ func WithRecursive(recursive bool) SweepOption {
 	return sweepOption(func(c *cfg) { c.recursive = recursive })
 }
 
-// WithMode makes mode a guarantee for a key or other restricted file: the
-// staging file has its inherited access-control entries dropped and is proved
-// owner-only, as CheckPrivateFile judges, before any data is written (else
-// ErrModeTooOpen), and the final file is proved to hold mode (else
-// ErrModeNotStored). Without it a file is created like os.Create and never
-// chmod'ed. WithMode(0) returns ErrInvalidArgument before creating anything;
-// on Windows a nonzero mode returns ErrModeUnsupported. It and WithDataMode
-// replace each other; the last call wins.
+// WithMode writes a key or other restricted file owner-only where the
+// filesystem allows: the staging file is created at 0600 with its inherited
+// access-control entries dropped before any data lands, then set to mode. A
+// drop refused with EPERM, or a mode not stored, is no error: Result.Reach
+// reports the published file's reach, as CheckDataFile does, and one that is
+// not nil is logged as a path-free warning (WithLogger). WithMode(0) is
+// ErrInvalidArgument; on Windows a nonzero mode is ErrModeUnsupported. It and
+// WithDataMode replace each other; the last call wins.
 func WithMode(mode os.FileMode) WriteOption {
 	return writeOption(func(c *cfg) {
 		c.mode, c.modeSet, c.dataMode = mode, true, false

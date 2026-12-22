@@ -272,7 +272,7 @@ func TestTransportFixtureCodesAreTheCatalogs(t *testing.T) {
 		if !ok || got.Status != spec.Status || got.Remediation != spec.Remediation {
 			t.Errorf("errorCodes[%q] = %d %q, the catalog's is %d %q (%v)", code, spec.Status, spec.Remediation, got.Status, got.Remediation, ok)
 		}
-		pre := got.NoEffect && cat.PreLookup(errcode.Code(code))
+		pre := cat.PreLookup(errcode.Code(code))
 		if spec.NoEffect != got.NoEffect || spec.PreLookup != pre {
 			t.Errorf("errorCodes[%q] flags noEffect %v preLookup %v, the catalog's are %v %v", code, spec.NoEffect, spec.PreLookup, got.NoEffect, pre)
 		}
@@ -308,9 +308,9 @@ func TestTransportFixtureCodesAreTheCatalogs(t *testing.T) {
 			spec, _ := cat.Lookup(errcode.Code(code))
 			if spec.NoEffect {
 				noEffect = append(noEffect, code)
-				if cat.PreLookup(errcode.Code(code)) {
-					preLookup = append(preLookup, code)
-				}
+			}
+			if cat.PreLookup(errcode.Code(code)) {
+				preLookup = append(preLookup, code)
 			}
 		}
 		if !slices.Equal(c.Spec.NoEffect, noEffect) || !slices.Equal(c.Spec.PreLookup, preLookup) {
@@ -320,7 +320,7 @@ func TestTransportFixtureCodesAreTheCatalogs(t *testing.T) {
 			spec, ok := f.ErrorCodes[a.Code]
 			w := c.Want
 			flags, _ := cat.Lookup(errcode.Code(a.Code))
-			pre := flags.NoEffect && cat.PreLookup(errcode.Code(a.Code))
+			pre := cat.PreLookup(errcode.Code(a.Code))
 			switch {
 			case w.Failure == "cancelled" || w.Failure == "timeout":
 				// The read stopped in the body, so the code is never read.
@@ -377,7 +377,7 @@ func TestTransportFixtureOffUnionCodesAreOffTheDerivedUnion(t *testing.T) {
 	table := &httpwire.Table{Prefix: "/api", Catalog: newCatalog(t)}
 	derived := map[string]*httpwire.Endpoint{
 		"users.register": {
-			Name: "users.register", Method: http.MethodPost, Path: "/users", Summary: "Register a user", Description: "Register a user.",
+			Name: "users.register", Method: http.MethodPost, Path: "/users/register", Summary: "Register a user", Description: "Register a user.",
 			Request: reflect.TypeFor[regBody](), Response: reflect.TypeFor[account](), Status: http.StatusCreated,
 			Successes: []httpwire.Success{{Status: http.StatusOK, Response: reflect.TypeFor[account]()}},
 			Access:    session, Keyed: true,
@@ -459,7 +459,7 @@ var transportStore = &httpwire.Owner{
 }
 
 // transportTable is the Go table of the fixture's rows, as wiregen's
-// testdata/transport declares them, with files.read and session.change
+// testdata/transport declares them, with files.get and session.change
 // beside them and the notes rows reaching store_unavailable through their
 // store's owner; its catalog adds the guard's codes to NewCatalog's.
 // transportAccess admits a session or a key holding scope, so a case's
@@ -474,7 +474,7 @@ func transportTable(t *testing.T) *httpwire.Table {
 		Prefix: "/api", Catalog: fixtureCatalog(t), Schemes: append(fixtureSchemes(), keyScheme),
 		Endpoints: []httpwire.Endpoint{
 			{
-				Name: "notes.read", Method: http.MethodGet, Path: "/notes/{id}", Summary: "Read a note", Description: "Reads one note.",
+				Name: "notes.get", Method: http.MethodGet, Path: "/notes/{id}", Summary: "Read a note", Description: "Reads one note.",
 				Params: reflect.TypeFor[transportID](), Response: reflect.TypeFor[transportNote](), Access: transportAccess("read"),
 				Owners: []*httpwire.Owner{storeOwner()},
 			},
@@ -484,7 +484,7 @@ func transportTable(t *testing.T) *httpwire.Table {
 				Access: transportAccess("write"), IfMatch: true, Owners: []*httpwire.Owner{transportStore, storeOwner()},
 			},
 			{
-				Name: "users.register", Method: http.MethodPost, Path: "/users", Summary: "Register", Description: "Registers a user, or answers the one a resend registered.",
+				Name: "users.register", Method: http.MethodPost, Path: "/users/register", Summary: "Register", Description: "Registers a user, or answers the one a resend registered.",
 				Request: reflect.TypeFor[transportRegistration](), Response: reflect.TypeFor[transportUser](), Status: http.StatusCreated,
 				Successes: []httpwire.Success{{Status: http.StatusOK, Response: reflect.TypeFor[transportUser]()}},
 				Access:    httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"key"}, Scope: "write"}, Keyed: true,
@@ -494,11 +494,11 @@ func transportTable(t *testing.T) *httpwire.Table {
 				Response: reflect.TypeFor[transportNudge](), Successes: []httpwire.Success{{Status: http.StatusNoContent}}, Access: public, Held: true,
 			},
 			{
-				Name: "session.change", Method: http.MethodPost, Path: "/session", Summary: "Change the session", Description: "Signs in or out as the named account.",
+				Name: "session.change", Method: http.MethodPost, Path: "/session/change", Summary: "Change the session", Description: "Signs in or out as the named account.",
 				Request: reflect.TypeFor[transportHint](), Kind: httpwire.Raw, ContentTypes: []string{"application/json"}, Access: public, SetsCredential: true,
 			},
 			{
-				Name: "files.read", Method: http.MethodGet, Path: "/files/{id}", Summary: "Read a file", Description: "Reads a file.",
+				Name: "files.get", Method: http.MethodGet, Path: "/files/{id}", Summary: "Read a file", Description: "Reads a file.",
 				Params: reflect.TypeFor[transportID](), Kind: httpwire.Raw, ContentTypes: []string{"text/plain"}, Access: public, Conditional: true,
 			},
 		},
@@ -524,7 +524,7 @@ func (g transportGuard) Admit(r *http.Request, _ string, a httpwire.Access, _ bo
 	return httpwire.Admitted(r.Context(), httpwire.SessionPrincipal("s:transport", *g.account, nil), a.Schemes[0])
 }
 
-// transportFileTag is the ETag the Conditional files.read row answers.
+// transportFileTag is the ETag the Conditional files.get row answers.
 const transportFileTag = `"v1"`
 
 // binderCodes are the refusals the binder writes from the request alone;
@@ -580,7 +580,7 @@ func transportStatus[T any](s *transportServer) (httpwire.Status[T], error) {
 
 func (s *transportServer) bindings() []httpwire.Binding {
 	return []httpwire.Binding{
-		httpwire.Bind("notes.read", func(context.Context, httpwire.Call[transportID, noQ, noB, noH]) (transportNote, error) {
+		httpwire.Bind("notes.get", func(context.Context, httpwire.Call[transportID, noQ, noB, noH]) (transportNote, error) {
 			return transportData[transportNote](s)
 		}),
 		httpwire.Bind("notes.save", func(context.Context, httpwire.Call[transportID, noQ, transportNoteBody, noH]) (transportNote, error) {
@@ -613,7 +613,7 @@ func (s *transportServer) bindings() []httpwire.Binding {
 			w.Header().Set("Content-Type", "application/json")
 			return json.NewEncoder(w).Encode(v)
 		}),
-		httpwire.BindProducer("files.read", func(w http.ResponseWriter, r *http.Request) error {
+		httpwire.BindProducer("files.get", func(w http.ResponseWriter, r *http.Request) error {
 			if e := s.refusal(); e != nil {
 				s.cat.WriteError(w, r, e)
 				return nil
@@ -722,16 +722,12 @@ func serveTransport(t *testing.T, c *transportCase) (*httptest.ResponseRecorder,
 
 var wireVersionGrammar = regexp.MustCompile(`^[0-9a-f]{16}$`)
 
-// notServed are the fixture's refusals no Go server writes, each with why
-// the client still meets it: a handler that ran never answers a PreLookup
-// code, so only the binder's own check could, and it never writes these.
+// notServed are the fixture's refusals the binder this file runs never
+// writes, each with why; a client still meets each from another writer.
 var notServed = map[string]string{
-	"Retry-After in seconds":                                           "the binder's rate_limited always carries retry_after_ms",
-	"Retry-After as a past HTTP-date is 0":                             "the binder's rate_limited always carries retry_after_ms",
-	"an unreadable Retry-After is absent":                              "the binder's rate_limited always carries retry_after_ms",
-	"retry_after_ms wins over Retry-After":                             "the binder's rate_limited waits whole seconds",
+	"retry_after_ms wins over Retry-After":                             "the binder writes Retry-After as retry_after_ms rounded up, where the case overlays another",
 	"account_mismatch naming the request's own account is http":        "the binder answers an Account-Expect naming the request's own account",
-	"a refusal written before the principal is resolved names no hint": "the binder's rate_limited always carries retry_after_ms",
+	"a refusal written before the principal is resolved names no hint": "a listener writer's rate_limited comes before admission, and this file runs the binder alone",
 }
 
 // Every answer a server writes in the fixture is one the Go binder writes
@@ -827,7 +823,7 @@ func TestTransportFixtureAnswersAreTheBinders(t *testing.T) {
 					t.Errorf("detail %s, the fixture's answer names %s", env.Detail, a.Detail)
 				}
 				spec, _ := cat.Lookup(env.Code)
-				pre := spec.NoEffect && cat.PreLookup(env.Code)
+				pre := cat.PreLookup(env.Code)
 				if c.Want.Failure == "http" && (c.Want.NoEffect != spec.NoEffect || c.Want.PreLookup != pre) {
 					t.Errorf("wants noEffect %v preLookup %v, the catalog's are %v %v", c.Want.NoEffect, c.Want.PreLookup, spec.NoEffect, pre)
 				}

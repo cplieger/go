@@ -18,11 +18,10 @@ A `Status` now releases its lock before it sends `health state changed` messages
 
 ## Every condition id follows one grammar
 
-`Codes.Check` now refuses an id outside 1 to 128 bytes of `[a-z0-9._:-]` on every code with a subject. It used to hold only `data_reach_wide` to that grammar. `Codes.Series` emits such an id as `invalid` and logs `health.series.invalid_id` at WARN once per call for each code that has one. `health.ValidID` is new. Make these edits:
+`Codes.Check` now refuses an id outside 1 to 128 bytes of `[a-z0-9._:-]` on every code with a subject. It used to hold only `data_reach_wide` to that grammar. `Codes.Series` emits such an id as `INVALID` and logs `health.series.invalid_id` at WARN once per call for each code that has one. `health.ValidID` is new. Make these edits:
 
 1. Run your derive tests. Where `Check` now refuses an id, change the id your code derives to a fixed name in the grammar, such as a lowercase slug, and update any alert or dashboard that matches the old id.
 2. Where a setting names the ids your conditions carry, check each one with `health.ValidID` where the setting is read, and refuse the setting with its fix named. Your derive tests never see the ids an operator configures, so `Check` alone does not catch them.
-3. Rename any configured instance named `invalid`: `Series` now uses that id for ids outside the grammar.
 
 ## Loops.Add words its refusals anew, beside AddAll
 

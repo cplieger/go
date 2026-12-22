@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
@@ -211,18 +212,23 @@ func validHolderName(s string) bool {
 
 // rotationDir is a KeyFile's rotation directory, opened through its key
 // directory under its lease, which keeps every other KeyFile off the
-// directory's names.
+// directory's names, for one RunRotateKey or RetireKey call.
 type rotationDir struct {
 	root *os.Root
+	// log is the KeyFile's logger, nil for slog.Default() at each line.
+	log *slog.Logger
+	// told holds each name the call has judged a read of, logging its reach
+	// where it was not nil, or whose write filesafe has reported, so the call
+	// logs a finding once.
+	told map[string]bool
 	path string
 }
 
-// openRotationDir opens f's rotation directory, making it where it is
-// absent and create is set, through EnsurePrivateDir, which sets 0700 on a
-// directory the filesystem stored wider; absent and create not set, it
-// answers nil and nil. It refuses a symlink, a file, another user's
-// directory or one open to group or other (ErrUnsafeKeyFile), and needs f's
-// key and lease (ErrNoKey). The caller closes what it returns.
+// openRotationDir opens f's rotation directory, made through f's key
+// directory with EnsurePrivateDirInRoot where it is absent and create is
+// set; absent and create not set, it answers nil and nil. It refuses a
+// symlink, a file or another user's directory (ErrUnsafeKeyFile), and needs
+// f's key and lease (ErrNoKey). The caller closes what it returns.
 func (f *KeyFile) openRotationDir(create bool) (*rotationDir, error) {
 	if f.path == "" {
 		return nil, errNoPath
@@ -236,7 +242,7 @@ func (f *KeyFile) openRotationDir(create bool) (*rotationDir, error) {
 	if st.src.load() == nil || st.root == nil {
 		return nil, ErrNoKey
 	}
-	if err := checkPinned(st.root, filepath.Dir(f.path)); err != nil {
+	if _, err := checkPinned(st.root, filepath.Dir(f.path)); err != nil {
 		if merr := movedErr(f.path, err); merr != nil {
 			return nil, merr
 		}
@@ -245,54 +251,111 @@ func (f *KeyFile) openRotationDir(create bool) (*rotationDir, error) {
 	path := f.path + rotationSuffix
 	at := rotationAt(path, "")
 	name := filepath.Base(path)
-	err := checkPrivateDirInRoot(st.root, name)
-	if noDir(err) {
-		if !create {
-			return nil, nil
-		}
-		if _, merr := ensurePrivateDir(path, quietFS); merr != nil {
-			return nil, dirErr(at, merr)
-		}
-		err = checkPrivateDirInRoot(st.root, name)
+	absent, ensured, err := st.findRotationDir(name, at, create)
+	if err != nil || absent {
+		return nil, err
 	}
+	root, err := st.openRotationRoot(name, at, ensured)
 	if err != nil {
-		return nil, pathErr(at, err)
+		return nil, err
 	}
-	root, err := st.root.OpenRoot(name)
-	if err != nil {
-		return nil, pathErr(at, err)
-	}
-	if err := checkOpened(st.root, root, name); err != nil {
-		_ = root.Close() // a directory opened read-only: its close loses nothing
-		return nil, pathErr(at, err)
-	}
-	return &rotationDir{root: root, path: path}, nil
+	return &rotationDir{root: root, log: st.log, told: make(map[string]bool), path: path}, nil
 }
 
-// checkOpened answers nil when opened, the directory os.Root.OpenRoot
-// opened at name in keyDir, is what is at that name now: OpenRoot follows a
-// symlink that stays inside keyDir, which the check before it refused.
-func checkOpened(keyDir, opened *os.Root, name string) error {
+// openRotationRoot opens the rotation directory name in st's key directory,
+// at at. Where ensured says the quiet ensure ran, filesafe reports the
+// directory opened here, as in takeKeyDir. "/." makes name an inner
+// component, which os.Root opens with O_DIRECTORY, so a FIFO put there
+// after the check answers ENOTDIR instead of waiting.
+func (st *fileState) openRotationRoot(name string, at place, ensured bool) (_ *os.Root, err error) {
+	opened, err := st.root.OpenRoot(name + string(filepath.Separator) + ".")
+	if err != nil {
+		if _, derr := checkDataDirInRoot(st.root, name); refused(derr) {
+			err = derr
+		}
+		return nil, pathErr(at, err)
+	}
+	defer func() {
+		if ensured {
+			_, _ = ensurePrivateDirInRoot(opened, ".", filesafe.WithLogger(st.log))
+		}
+		if err != nil {
+			_ = opened.Close() // a directory opened read-only: its close loses nothing
+		}
+	}()
+	reach, err := checkOpened(st.root, opened, name)
+	if err != nil {
+		return nil, pathErr(at, err)
+	}
+	if !ensured {
+		logReach(st.log, reachRotationDir, reach)
+	}
+	return opened, nil
+}
+
+// findRotationDir checks the rotation directory name in st's key directory,
+// at at, and makes it where it is absent and create is set. absent reports
+// nothing there and nothing made; ensured, that EnsurePrivateDirInRoot ran,
+// quiet, since openRotationDir has filesafe judge the directory it opens.
+func (st *fileState) findRotationDir(name string, at place, create bool) (absent, ensured bool, err error) {
+	_, err = checkDataDirInRoot(st.root, name)
+	switch {
+	case !noDir(err) && err != nil:
+		return false, false, pathErr(at, err)
+	case !noDir(err):
+		return false, false, nil
+	case !create:
+		return true, false, nil
+	}
+	if _, err := ensurePrivateDirInRoot(st.root, name, discardFS); err != nil {
+		return false, false, dirErr(at, err)
+	}
+	if _, err := checkDataDirInRoot(st.root, name); err != nil {
+		return false, false, pathErr(at, err)
+	}
+	return false, true, nil
+}
+
+// checkOpened judges opened, the directory os.Root.OpenRoot opened at name
+// in keyDir, on its own handle and returns its reach, once it is what is at
+// that name now: the directory at name can change between the check before
+// the open and the open, and OpenRoot follows a symlink inside keyDir.
+func checkOpened(keyDir, opened *os.Root, name string) (*filesafe.Reach, error) {
 	at, err := keyDir.Lstat(name)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	got, err := opened.Stat(".")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !os.SameFile(at, got) {
-		return filesafe.ErrRaced
+		return nil, filesafe.ErrRaced
 	}
-	return nil
+	return checkDataDirInRoot(opened, ".")
 }
 
 func (d *rotationDir) Close() { _ = d.root.Close() } // opened read-only: its close loses nothing
+
+// tell logs the reach b read for the file at name in d, once per call: the
+// first read that judged the file settles its name.
+func (d *rotationDir) tell(name string, b *keyBytes) {
+	if !b.judged || d.told[name] {
+		return
+	}
+	d.told[name] = true
+	file := reachRotationCopy
+	if name == recordName {
+		file = reachRotationRecord
+	}
+	logReach(d.log, file, b.reach)
+}
 
 // readRecord returns d's record; found is false where none is. A record
 // this release does not read answers errRecordFormat.
 func (d *rotationDir) readRecord(ctx context.Context) (r record, found bool, err error) {
 	b := readBytes(ctx, d.root, d.at(recordName), int64(maxRecordLen))
+	d.tell(recordName, &b)
 	switch {
 	case b.absent():
 		return record{}, false, nil
@@ -313,13 +376,15 @@ func (d *rotationDir) writeRecord(ctx context.Context, r *record) error {
 }
 
 // write writes data at name in d, at 0600, and answers nil once filesafe
-// reports it durable.
+// reports it durable. filesafe reports the reach of a file it published, so
+// a later read in the call logs none.
 func (d *rotationDir) write(ctx context.Context, name string, data []byte) error {
-	res, err := writeFileInRoot(ctx, d.root, name, data, filesafe.WithMode(0o600), quietFS)
-	switch {
-	case err != nil:
+	res, err := writeFileInRoot(ctx, d.root, name, data, filesafe.WithMode(0o600), filesafe.WithLogger(d.log))
+	if err != nil {
 		return pathErr(d.at(name), err)
-	case !res.Durable:
+	}
+	d.told[name] = true
+	if !res.Durable {
 		return d.at(name).err(ErrNotDurable, "", nil)
 	}
 	return nil
@@ -389,11 +454,12 @@ type keyCopy struct {
 }
 
 // readCopy reads the copy at name; found is false where nothing is there.
-// A copy another user could read or replace is refused as a key file is
-// (ErrUnsafeKeyFile), and one that is not a key file this release reads is
-// ErrCopyMismatch.
+// A copy that is a symlink, not a regular file or another user's is refused
+// as a key file is (ErrUnsafeKeyFile), and one that is not a key file this
+// release reads is ErrCopyMismatch.
 func (d *rotationDir) readCopy(ctx context.Context, name string) (c keyCopy, found bool, err error) {
 	b := readKeyBytes(ctx, d.root, d.at(name))
+	d.tell(name, &b)
 	if b.absent() {
 		return keyCopy{}, false, nil
 	}

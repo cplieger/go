@@ -11,6 +11,7 @@ import (
 	"net/http/httptrace"
 	"net/textproto"
 	"os"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -73,7 +74,7 @@ func TestAProducerFailingAfterItsLastByteNeverCompletes(t *testing.T) {
 		panic("the export failed after its last byte")
 	})
 	srv, cl := serveOver(t, api)
-	status, body, err := post(t, cl, srv.URL+"/api/archive")
+	status, body, err := post(t, cl, srv.URL+"/api/archive/export")
 	if err == nil && status == http.StatusOK && string(body) == "PKPK" {
 		t.Errorf("the client read a whole 200 %q from a failed producer", body)
 	}
@@ -88,7 +89,7 @@ func TestABodilessAnswerWaitsForTheProducer(t *testing.T) {
 		panic("the producer failed after its 204")
 	})
 	srv, cl := serveOver(t, api)
-	status, body, err := post(t, cl, srv.URL+"/api/archive")
+	status, body, err := post(t, cl, srv.URL+"/api/archive/export")
 	if err != nil || status != http.StatusInternalServerError || !strings.Contains(string(body), `"internal_error"`) {
 		t.Errorf("answered %d %s %v, want 500 internal_error", status, body, err)
 	}
@@ -107,7 +108,7 @@ func TestASetsCredentialAnswerWaitsForTheProducer(t *testing.T) {
 		panic("the sign-in failed to commit")
 	})
 	srv, cl := serveOver(t, api)
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/api/archive", http.NoBody)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/api/archive/export", http.NoBody)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +137,7 @@ func TestNoProducerReachesTheConnection(t *testing.T) {
 		unwrap.Store(ok)
 		w.WriteHeader(http.StatusNoContent)
 	}
-	for name, path := range map[string]string{"a Raw handler": "/api/archive"} {
+	for name, path := range map[string]string{"a Raw handler": "/api/archive/export"} {
 		t.Run(name, func(t *testing.T) {
 			api, _ := producerAPI(t, nil, probe)
 			srv, cl := serveOver(t, api)
@@ -150,16 +151,17 @@ func TestNoProducerReachesTheConnection(t *testing.T) {
 	}
 }
 
-// The writer owns its headers whatever their case and refuses them as
-// trailers: a lowercase map key the app's middleware or a handler sets
-// never goes beside the stamped field, and no owned field is declared or
-// sent as a trailer.
+// The writer owns its headers in any ASCII case: a lowercase map key the
+// app's middleware or a handler sets never goes beside the stamped field,
+// and no field goes out as a trailer. A key folding to one only outside
+// ASCII names no field and stays as set.
 func TestOwnedHeadersMatchInAnyCase(t *testing.T) {
 	api, _ := producerAPI(t, nil, func(w http.ResponseWriter, _ *http.Request) {
 		h := w.Header()
 		h["wire-version"] = []string{"stale"}
 		h["account-hint"] = []string{`"GCeNNWzHjTlMS4OcIz2OHA"`}
 		h["x-request-id"] = []string{"stripped"}
+		h["Wire-Verſion"] = []string{"lookalike"}
 		h.Set("Trailer", "Wire-Version, X-Kept")
 		h.Set("Content-Type", "application/zip")
 		_, _ = w.Write([]byte("PK"))
@@ -171,15 +173,21 @@ func TestOwnedHeadersMatchInAnyCase(t *testing.T) {
 		w.Header()["cache-control"] = []string{"public, max-age=60"}
 		api.ServeHTTP(w, r)
 	})
-	rec := answer(mw, request(http.MethodPost, "/api/archive", ""))
-	for k := range rec.Header() {
-		if lk := strings.ToLower(k); k != http.CanonicalHeaderKey(k) && (lk == "wire-version" || lk == "account-hint" || lk == "x-request-id" || lk == "cache-control") {
+	rec := answer(mw, request(http.MethodPost, "/api/archive/export", "", "X-Request-Id", "req-p"))
+	res := rec.Result()
+	for k := range res.Header {
+		if canon := http.CanonicalHeaderKey(k); k != canon && slices.Contains([]string{"Wire-Version", "Account-Hint", "X-Request-Id", "Cache-Control"}, canon) {
 			t.Errorf("the answer carries %q beside the stamped field", k)
 		}
 	}
-	tr := rec.Result().Trailer
-	if tr.Get("Wire-Version") != "" || tr.Get("X-Request-Id") != "" || tr.Get("X-Kept") != "yes" {
-		t.Errorf("trailers %v, want X-Kept only", tr)
+	if got := res.Header.Get("Cache-Control"); got != "no-store" || res.Header.Get("Wire-Version") != httpwire.WireVersion(apiDoc(t)) || res.Header.Get("X-Request-Id") != "req-p" {
+		t.Errorf("sent Cache-Control %q, Wire-Version %q and X-Request-Id %q, want no-store, the document's version and the inbound req-p", got, res.Header.Get("Wire-Version"), res.Header.Get("X-Request-Id"))
+	}
+	if got := res.Header["Wire-Verſion"]; !slices.Equal(got, []string{"lookalike"}) {
+		t.Errorf("the lookalike key holds %q, want it as the handler set it", got)
+	}
+	if len(res.Trailer) != 0 {
+		t.Errorf("trailers %v, want none", res.Trailer)
 	}
 }
 
@@ -199,7 +207,7 @@ func TestInformationalAnswersAreNotSent(t *testing.T) {
 			var got1xx atomic.Int64
 			req, err := http.NewRequestWithContext(httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{
 				Got1xxResponse: func(int, textproto.MIMEHeader) error { got1xx.Add(1); return nil },
-			}), http.MethodPost, srv.URL+"/api/archive", http.NoBody)
+			}), http.MethodPost, srv.URL+"/api/archive/export", http.NoBody)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -232,7 +240,7 @@ func TestAWritePastTheDeclaredLengthIsRefused(t *testing.T) {
 		excess <- err
 	})
 	srv, cl := serveOver(t, api)
-	status, body, err := post(t, cl, srv.URL+"/api/archive")
+	status, body, err := post(t, cl, srv.URL+"/api/archive/export")
 	if err == nil {
 		t.Errorf("the client read %d %q whole, want the started answer aborted", status, body)
 	}
@@ -316,7 +324,7 @@ func TestAProducerErrorIsNeverASuccess(t *testing.T) {
 			})
 			c.opts["logger"] = httpwire.WithLogger(slog.New(&logSink{}))
 			srv, cl := serveOver(t, c.mustBuild(t))
-			status, body, err := post(t, cl, srv.URL+"/api/archive")
+			status, body, err := post(t, cl, srv.URL+"/api/archive/export")
 			switch {
 			case tc.prefix && err == nil:
 				t.Errorf("the client read a whole %d %q after the producer failed", status, body)
@@ -369,7 +377,7 @@ func TestAProducersParsedFormIsRemoved(t *testing.T) {
 		w.Header().Set("Content-Type", "application/zip")
 		_, _ = w.Write([]byte("PK"))
 	})
-	rec := answer(api, request(http.MethodPost, "/api/archive", body.String(), "Content-Type", mw.FormDataContentType()))
+	rec := answer(api, request(http.MethodPost, "/api/archive/export", body.String(), "Content-Type", mw.FormDataContentType()))
 	left, err := os.ReadDir(tmp)
 	if err != nil {
 		t.Fatal(err)

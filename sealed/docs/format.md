@@ -27,7 +27,7 @@ LF            = %x0A
 
 A reader enforces these rules, and refuses a file that breaks one with `ErrKeyFileFormat`, naming the line number and never the line's text:
 
-1. The file is opened without following a symlink, and its owner and mode are checked on the open descriptor. At most 512 bytes are read from that same descriptor. A larger file is refused before it is read.
+1. The file is opened without following a symlink, and its owner is checked and its reach read on the open descriptor. At most 512 bytes are read from that same descriptor. A larger file is refused before it is read.
 2. The bytes match the grammar exactly. Nothing comes before the first line or after the last LF, and there is no CR, no other whitespace and no uppercase hex.
 3. Each `id` equals the id derived from the `key` on its line.
 4. A `previous` line's id differs from the `current` line's.
@@ -35,7 +35,7 @@ A reader enforces these rules, and refuses a file that breaks one with `ErrKeyFi
 
 The reader also compares the bytes it read with the size the open descriptor reported. A file that was cut short or grew during the read is no ring and no proof of another file. So the read answers `io.ErrUnexpectedEOF`, or an error saying the file changed, instead of `ErrKeyFileFormat`.
 
-The file is written only as a whole, through filesafe's atomic write, so it is never partly written. Its mode is 0600, and an open also accepts any other mode with no bit outside 0600, such as 0400. Its owner is the app's effective user, and its directory admits no group or other access.
+The file is written only as a whole, through filesafe's atomic write, so it is never partly written. sealed asks for 0600 when it makes it, and an open accepts any mode, logging a warning when others can reach the file. Its owner is the app's effective user. Its directory should admit no group or other access, and one that does is logged the same way.
 
 Beside it, the lock file `<path>.lock` holds the lease. filesafe creates it at 0600 in the key file's directory, which must exist. It is empty, nothing reads or writes its content, and it is not part of the format. A backup copies the key file alone, and a restored key file without a lock file gets a new one at its first open.
 
@@ -43,7 +43,7 @@ Beside it, the lock file `<path>.lock` holds the lease. filesafe creates it at 0
 
 A rotation keeps its progress and its copies of the key file in the rotation directory. That is the key file's path with `.rotation` added. For `/data/keys/sealed.key`, it is `/data/keys/sealed.key.rotation/`.
 
-It is made at 0700 on first use. It is refused (`ErrUnsafeKeyFile`) when it is a symlink, not a directory, another user's or open to group or other. Every file in it is written whole through filesafe's atomic write at 0600, and a step goes on only once filesafe reports the write durable.
+It is made on first use, asking for 0700. It is refused (`ErrUnsafeKeyFile`) when it is a symlink, not a directory or another user's, and one that others can reach is logged as a warning. Every file in it is written whole through filesafe's atomic write, asking for 0600, and a step goes on only once filesafe reports the write durable.
 
 | Name | Holds |
 | --- | --- |

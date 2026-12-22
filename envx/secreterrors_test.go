@@ -22,7 +22,7 @@ import (
 // to the secret itself, and a log must not hold either (OWASP Logging Cheat
 // Sheet, "Data to exclude"; CWE-209). The error names KEY_FILE instead.
 func TestSecret_errors_never_carry_the_KEY_FILE_path(t *testing.T) {
-	const key Key = "ENVX_LEAK"
+	key := K("ENVX_LEAK")
 	dir := t.TempDir()
 	cases := map[string]struct {
 		path func(t *testing.T) string
@@ -63,8 +63,8 @@ func TestSecret_errors_never_carry_the_KEY_FILE_path(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			t.Setenv(string(key), "canary-env-value")
-			t.Setenv(string(secretFileKey(key)), tc.path(t))
+			t.Setenv(key.String(), "canary-env-value")
+			t.Setenv(key.file().String(), tc.path(t))
 
 			v, err := Secret(key)
 			assertSecretErr(t, err, tc.want)
@@ -91,7 +91,7 @@ func TestSecret_grown_file_error_carries_no_path(t *testing.T) {
 	t.Cleanup(func() { secretStatHook = nil })
 	t.Setenv("ENVX_LEAK_FILE", path)
 
-	_, err := Secret("ENVX_LEAK")
+	_, err := Secret(K("ENVX_LEAK"))
 	assertSecretErr(t, err, ErrSecretFileGrew)
 	assertErrorOmits(t, err, "canary-")
 }
@@ -130,7 +130,7 @@ func injectedSecret(o *fakeOpener) (masked.Secret, SecretSource, error) {
 		o.files = fstest.MapFS{canaryFile: {Data: []byte("s3cret\n")}}
 	}
 	env := map[string]string{"ENVX_OS": "canary-env-value", "ENVX_OS_FILE": canaryFile}
-	v, src, err := Source{Lookup: mapLookup(env), Open: o.Open}.SecretWithSource("ENVX_OS")
+	v, src, err := Source{Lookup: mapLookup(env), Open: o.Open}.SecretWithSource(K("ENVX_OS"))
 	return v, src, err
 }
 
@@ -294,7 +294,7 @@ func TestSecret_injected_failure_keeps_no_upstream_error(t *testing.T) {
 	}{
 		"a MissingError under the PathError": {
 			opener: fakeOpener{openErr: func(n string) error {
-				return &fs.PathError{Op: "open", Path: n, Err: &MissingError{Key: "ENVX_OS"}}
+				return &fs.PathError{Op: "open", Path: n, Err: &MissingError{Key: K("ENVX_OS")}}
 			}},
 			canary: "canary-",
 			never:  func(err error) bool { _, ok := errors.AsType[*MissingError](err); return ok },
@@ -396,7 +396,7 @@ func TestSecret_OS_refusal_from_the_real_filesystem(t *testing.T) {
 	t.Setenv("ENVX_OS", "from-env")
 	t.Setenv("ENVX_OS_FILE", p)
 
-	_, err := Secret("ENVX_OS")
+	_, err := Secret(K("ENVX_OS"))
 	assertSecretErr(t, err, ErrSecretFileUnreadable)
 	if !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("err = %v, want errors.Is fs.ErrNotExist", err)
@@ -427,7 +427,7 @@ func TestSecret_injected_Open_closes_every_file_it_opened(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			o := &fakeOpener{files: files}
 			src := Source{Lookup: mapLookup(map[string]string{"ENVX_CLOSE_FILE": name}), Open: o.Open}
-			v, err := src.Secret("ENVX_CLOSE")
+			v, err := src.Secret(K("ENVX_CLOSE"))
 			assertSecretErr(t, err, want)
 			if want == nil && v.Reveal() != "s3cret" {
 				t.Errorf("Secret = %q, want s3cret", v.Reveal())

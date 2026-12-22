@@ -10,21 +10,21 @@ import (
 	"strings"
 
 	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/jsonx/v2"
 )
 
 // The envelope's bounds, shared by the writer and both decoders: string
 // lengths are UTF-8 bytes.
 const (
-	maxEnvelopeString  = 4096
-	maxReason          = 64
-	maxFields          = 100
-	maxUpstreamMessage = 512
-	maxSafeInteger     = 1<<53 - 1 // the largest integer a JS number holds exactly
+	maxEnvelopeString = 4096
+	maxReason         = 64
+	maxFields         = 100
 )
 
 // MaxEnvelopeBytes is the most bytes an error body takes, the TypeScript
-// MAX_ENVELOPE_BYTES: WriteError cuts an envelope's fields to fit it, and
-// DecodeEnvelope refuses a longer body before parsing it.
+// MAX_ENVELOPE_BYTES: the writer fits each envelope to it (docs/binder.md
+// "Answers and errors"), and DecodeEnvelope refuses a longer body before
+// parsing it.
 const MaxEnvelopeBytes = 64 << 10
 
 // Envelope is the decoded error body every listener of an app answers.
@@ -90,7 +90,6 @@ func FieldCodes() []errcode.Code {
 	return out
 }
 
-// fixedMessage is the sentence written for one of FieldCodes.
 func fixedMessage(code errcode.Code) (string, bool) {
 	for _, f := range fixedFields {
 		if f.code == code {
@@ -100,23 +99,23 @@ func fixedMessage(code errcode.Code) (string, bool) {
 	return "", false
 }
 
-// DecodeEnvelope decodes an error body by the TypeScript decodeEnvelope's
-// rules: at most MaxEnvelopeBytes of one JSON object of UTF-8 text, its
-// four strings present, each member within the bounds above and written as
-// its type (docs/wire.md, "The error envelope"), detail kept undecoded. A
-// null member breaks its rule, an unknown one is ignored, a repeat refused.
+// DecodeEnvelope decodes an error body by the reader rules of
+// docs/concepts/envelope.md, answering detail as its validated raw bytes,
+// measured in their canonical encoding. An error names the member or byte
+// offset and the rule it breaks, never the text refused.
 func DecodeEnvelope(body []byte) (Envelope, error) {
 	if len(body) > MaxEnvelopeBytes {
 		return Envelope{}, fmt.Errorf("httpwire: error envelope: %d bytes, over %d", len(body), MaxEnvelopeBytes)
 	}
-	if f := strictJSON(body, nil); f != nil {
-		return Envelope{}, fmt.Errorf("httpwire: error envelope: a repeated member name or text that is not UTF-8 at %q", f.Path)
+	if _, se := strictFault(body); se != nil {
+		return Envelope{}, fmt.Errorf("httpwire: error envelope: a repeated member name, text that is not UTF-8 or an unpaired surrogate escape at byte %d", se.ByteOffset)
 	}
 	var top map[string]json.RawMessage
-	if err := json.Unmarshal(body, &top); err != nil {
-		return Envelope{}, fmt.Errorf("httpwire: error envelope: %w", err)
+	err := json.Unmarshal(body, &top)
+	if se, ok := errors.AsType[*json.SyntaxError](err); ok {
+		return Envelope{}, fmt.Errorf("httpwire: error envelope: not JSON at byte %d", se.Offset)
 	}
-	if top == nil {
+	if err != nil || top == nil {
 		return Envelope{}, errors.New("httpwire: error envelope: not an object")
 	}
 	var env Envelope
@@ -144,7 +143,7 @@ func DecodeEnvelope(body []byte) (Envelope, error) {
 		note("fields", err)
 	}
 	if raw, ok := top["retry_after_ms"]; ok {
-		env.RetryAfterMS, err = decodeInteger(raw, 0, maxSafeInteger)
+		env.RetryAfterMS, err = decodeInteger(raw, 0, jsonx.MaxSafeInteger)
 		note("retry_after_ms", err)
 	}
 	if raw, ok := top["upstream"]; ok {
@@ -164,13 +163,9 @@ func DecodeEnvelope(body []byte) (Envelope, error) {
 }
 
 func decodeFields(raw json.RawMessage) ([]EnvelopeField, error) {
-	raw = bytes.TrimSpace(raw)
-	if len(raw) == 0 || raw[0] != '[' {
-		return nil, errors.New("not an array")
-	}
 	var items []json.RawMessage
-	if err := json.Unmarshal(raw, &items); err != nil {
-		return nil, err
+	if raw = bytes.TrimSpace(raw); len(raw) == 0 || raw[0] != '[' || json.Unmarshal(raw, &items) != nil {
+		return nil, errors.New("not an array")
 	}
 	if len(items) > maxFields {
 		return nil, fmt.Errorf("%d entries, over %d", len(items), maxFields)
@@ -185,7 +180,6 @@ func decodeFields(raw json.RawMessage) ([]EnvelopeField, error) {
 	return out, nil
 }
 
-// decodeField reads fields entry i.
 func decodeField(item json.RawMessage, i int) (EnvelopeField, error) {
 	obj, err := decodeObject(item)
 	if err != nil {
@@ -231,7 +225,7 @@ func decodeRange(raw json.RawMessage, code errcode.Code) (*EnvelopeRange, error)
 		if !ok {
 			continue
 		}
-		n, err := decodeInteger(v, -maxSafeInteger, maxSafeInteger)
+		n, err := decodeInteger(v, -jsonx.MaxSafeInteger, jsonx.MaxSafeInteger)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", b.name, err)
 		}
@@ -256,9 +250,6 @@ func decodeUpstream(raw json.RawMessage) (*Upstream, error) {
 	if u.Service, err = codeMember(obj, "service", maxEnvelopeString); err != nil {
 		errs = append(errs, fmt.Errorf("service: %w", err))
 	}
-	if u.Message, err = stringMember(obj, "message", maxUpstreamMessage); err != nil {
-		errs = append(errs, fmt.Errorf("message: %w", err))
-	}
 	if s, ok := obj["status"]; ok {
 		status, err := decodeInteger(s, 100, 599)
 		if err != nil {
@@ -273,30 +264,21 @@ func decodeUpstream(raw json.RawMessage) (*Upstream, error) {
 }
 
 func decodeObject(raw json.RawMessage) (map[string]json.RawMessage, error) {
-	raw = bytes.TrimSpace(raw)
-	if len(raw) == 0 || raw[0] != '{' {
-		return nil, errors.New("not an object")
-	}
 	var obj map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &obj); err != nil {
-		return nil, err
+	if raw = bytes.TrimSpace(raw); len(raw) == 0 || raw[0] != '{' || json.Unmarshal(raw, &obj) != nil {
+		return nil, errors.New("not an object")
 	}
 	return obj, nil
 }
 
-// stringMember reads a required string member of at most limit bytes.
 func stringMember(obj map[string]json.RawMessage, name string, limit int) (string, error) {
 	raw, ok := obj[name]
 	if !ok {
 		return "", errors.New("missing")
 	}
-	raw = bytes.TrimSpace(raw)
-	if len(raw) == 0 || raw[0] != '"' {
-		return "", errors.New("not a string")
-	}
 	var s string
-	if err := json.Unmarshal(raw, &s); err != nil {
-		return "", err
+	if raw = bytes.TrimSpace(raw); len(raw) == 0 || raw[0] != '"' || json.Unmarshal(raw, &s) != nil {
+		return "", errors.New("not a string")
 	}
 	if len(s) > limit {
 		return "", fmt.Errorf("%d bytes, over %d", len(s), limit)
@@ -310,7 +292,7 @@ func codeMember(obj map[string]json.RawMessage, name string, limit int) (string,
 		return "", err
 	}
 	if !isCode(s) {
-		return "", fmt.Errorf("%q is not a code", s)
+		return "", errors.New("not a code: one or more of a-z, 0-9 and _")
 	}
 	return s, nil
 }
@@ -325,7 +307,7 @@ func decodeInteger(raw json.RawMessage, lo, hi float64) (int64, error) {
 	}
 	r, ok := exactDecimal(string(raw))
 	if !ok || !r.IsInt() || !r.Num().IsInt64() || r.Num().Int64() < int64(lo) || r.Num().Int64() > int64(hi) {
-		return 0, fmt.Errorf("%s is not an integer from %.0f to %.0f", raw, lo, hi)
+		return 0, fmt.Errorf("not an integer from %.0f to %.0f", lo, hi)
 	}
 	return r.Num().Int64(), nil
 }

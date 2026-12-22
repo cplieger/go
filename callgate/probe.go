@@ -2,7 +2,6 @@ package callgate
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/cplieger/go/masked"
@@ -19,37 +18,41 @@ import (
 func (g *Gate) Probe(ctx context.Context, credential masked.Secret, fn func(context.Context) error) (cleared bool, err error) {
 	result, took := resultError, time.Duration(0)
 	defer func() { g.observeCall(Person, result, took) }()
-	err = g.admitProbe()
+	cfg, err := g.admitProbe(ctx)
 	if err == nil {
-		err = g.slots.acquire(ctx, true)
-		if err != nil {
+		if err = g.slots.acquire(ctx, true); err == nil {
+			defer g.slots.release()
+			cfg, err = g.admitProbe(ctx)
+		} else {
 			err = g.stopped(err)
-			result = refusalResult(err)
-			return false, err
 		}
-		defer g.slots.release()
-		err = g.admitProbe()
 	}
 	if err != nil {
 		result = refusalResult(err)
 		return false, err
 	}
-	cfg := g.config()
 	seen := callOf(g, nil, &cfg, false)
 	start := time.Now()
 	err = fn(context.WithValue(context.WithValue(ctx, classKey, Person), sentKey, seen))
 	took = time.Since(start)
 	if err == nil {
-		result = resultOK
-		return g.clearRecord(ctx, &cfg, credential)
+		cleared, err = g.clearRecord(ctx, &cfg, credential)
+		switch cerr := ctx.Err(); {
+		case err == nil:
+			result = resultOK
+		case cerr != nil && err == cerr: //nolint:errorlint // identity: clearRecord's own exits return ctx.Err() itself
+			result = resultCanceled
+		}
+		return cleared, err
 	}
-	re, refused := errors.AsType[*RefusedError](err)
-	var a Answer
-	if !refused {
-		a = cfg.answer(err)
-	}
+	re, refused := refusalIn(err)
+	tr := seen.trail()
+	a, _ := cfg.lesson(err, &tr.last)
 	if a.Kind == Limited {
-		tr := seen.trail()
+		if !refused {
+			// Headers recorded while Classify ran anchor its limit.
+			tr = seen.trail()
+		}
 		g.limit(a, &tr.last)
 	}
 	switch {
@@ -58,21 +61,24 @@ func (g *Gate) Probe(ctx context.Context, credential masked.Secret, fn func(cont
 		return false, ctx.Err()
 	case refused:
 		result = string(re.Code)
-		return false, err
+	default:
+		result = kindResult(a.Kind)
 	}
-	result = kindResult(a.Kind)
 	return false, err
 }
 
-func (g *Gate) admitProbe() error {
+// admitProbe is Probe's admission under g.mu, ctx's end first after the
+// group lookup, and the Config fn runs under.
+func (g *Gate) admitProbe(ctx context.Context) (Config, error) {
 	g.mu.Lock()
-	defer g.unlock()
-	if err := g.leftRefusal(g.cfg.Service, false); err != nil {
-		return err
-	}
+	defer g.mu.Unlock()
 	now := time.Now()
-	if until := g.wholeHold(now); until.After(now) {
-		return g.refuse(CodeHeld, until)
+	whole := g.wholeHold(now)
+	if err := g.ended(ctx, false); err != nil {
+		return Config{}, err
 	}
-	return nil
+	if whole.After(now) {
+		return Config{}, g.refuse(CodeHeld, whole)
+	}
+	return g.cfg, nil
 }

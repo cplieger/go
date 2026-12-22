@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join as pathJoin } from "node:path";
 import { describe, expect, it } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import {
   ESCAPE,
   HashedKeyError,
@@ -288,9 +288,7 @@ describe("isHashed", () => {
 });
 
 describe("properties", () => {
-  // fast-check 4 replaced stringOf with string({ unit }); the unit generator
-  // is what keeps the alphabet dominated by the two reserved characters, so the
-  // budget is spent on inputs the escaping exists for.
+  // A small alphabet makes separator and escape cases common.
   const component = fc.string({
     unit: fc.constantFrom("a", "b", SEPARATOR, ESCAPE, "é", "🔑"),
     maxLength: 6,

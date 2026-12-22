@@ -11,10 +11,10 @@ It replaces the `os.Getenv`, `strconv` and `KEY_FILE` code a service otherwise w
 envx is built for Go services in containers, configured by compose or Kubernetes through variables and mounted secret files.
 
 - `Bool`, `Int` and `Duration` return your default for an unset, empty or malformed value. A malformed one also logs a warning through `slog.Default()` naming the variable and the form it wants. It never names the value, which could be a secret set on the wrong variable.
-- A key name no variable can have, such as `APP LISTEN`, panics on first read. Otherwise the getter would return its default forever.
+- A key is made by `envx.K("APP_LISTEN")`, or by `envx.KeyOf` from a constant prefix and a configuration name. See [`Key`](https://pkg.go.dev/github.com/cplieger/go/envx/v3#Key) for what your build checks and what an error or log line can then name. `K` panics on a name no variable can have, such as `APP LISTEN`, so a typo fails where the key is made instead of returning the default forever.
 - `Require` returns a typed error, so startup can report every missing variable at once.
-- `Secret` takes the file `KEY_FILE` names over `KEY` when both are set, and logs a warning that `KEY` was ignored. It refuses a blank `KEY_FILE` and a secret with no visible character, and caps the file at 1 MiB. It returns the value as a `masked.Secret`, which no error, log line, JSON body or debug dump shows. Each error names the variable and the fix, never the file path.
-- `OptionalSecret` reads a secret a deployment may leave out, and `FileOnly()` reads one from `KEY_FILE` alone, refusing a `KEY` set in the environment.
+- `Secret` reads the secret from the file `KEY_FILE` names, or from `KEY`. [Secrets](docs/behavior.md#secrets) says which one a call reads. It fails on a blank `KEY_FILE` or a secret with no visible character, and caps the file at 1 MiB. It returns the value as a `masked.Secret`, which no error, log line, JSON body or debug dump shows. Each error names the variable and the fix, never the file path.
+- `OptionalSecret` reads a secret a deployment may leave out, and `FileOnly()` reads one from `KEY_FILE` alone, refusing a non-empty `KEY`.
 
 Consider [caarlos0/env](https://github.com/caarlos0/env) if you want your whole config parsed into a tagged struct, with float, slice, map and custom-type parsers.
 
@@ -29,16 +29,23 @@ go get github.com/cplieger/go/envx/v3@latest
 Read each setting with its default:
 
 ```go
-addr := cmp.Or(envx.String("APP_LISTEN"), ":8080")
-debug := envx.Bool("APP_DEBUG", false)                 // true/1/yes/on · false/0/no/off
-retries := envx.Int("APP_RETRIES", 3)
-interval := envx.Duration("APP_INTERVAL", 6*time.Hour) // Go duration syntax
+var (
+	listenKey   = envx.K("APP_LISTEN")
+	debugKey    = envx.K("APP_DEBUG")
+	retriesKey  = envx.K("APP_RETRIES")
+	intervalKey = envx.K("APP_INTERVAL")
+)
+
+addr := cmp.Or(envx.String(listenKey), ":8080")
+debug := envx.Bool(debugKey, false)                 // true/1/yes/on · false/0/no/off
+retries := envx.Int(retriesKey, 3)
+interval := envx.Duration(intervalKey, 6*time.Hour) // Go duration syntax
 ```
 
 Fail at startup on a missing variable, and read a Docker secret from `APP_API_KEY_FILE` when it is present, else from `APP_API_KEY`:
 
 ```go
-token, err := envx.Require("APP_TOKEN") // *envx.MissingError when unset or empty
+token, err := envx.Require(envx.K("APP_TOKEN")) // *envx.MissingError when unset or empty
 if err != nil {
 	slog.Error("startup", "error", err)
 	os.Exit(1)
@@ -46,7 +53,7 @@ if err != nil {
 
 // A blank APP_API_KEY_FILE fails with envx.ErrBlankSecretFilePath rather
 // than fall back to APP_API_KEY.
-apiKey, err := envx.Secret("APP_API_KEY") // a masked.Secret
+apiKey, err := envx.Secret(envx.K("APP_API_KEY")) // a masked.Secret
 if err != nil {
 	slog.Error("startup", "error", err) // names APP_API_KEY_FILE and the fix, never its path
 	os.Exit(1)
@@ -57,13 +64,13 @@ req.Header.Set("X-Api-Key", apiKey.Reveal()) // reveal it only where it is sent
 Read a secret the deployment may omit, and one that must never sit in the environment:
 
 ```go
-webhook, ok, err := envx.OptionalSecret("APP_WEBHOOK") // ok false when both variables are unset
+webhook, ok, err := envx.OptionalSecret(envx.K("APP_WEBHOOK")) // ok false when both variables are unset
 if err != nil { // an unreadable APP_WEBHOOK_FILE is an error, never absence
 	slog.Error("startup", "error", err)
 	os.Exit(1)
 }
-// A set APP_SIGNING_KEY fails, telling the operator to use APP_SIGNING_KEY_FILE.
-signingKey, err := envx.Secret("APP_SIGNING_KEY", envx.FileOnly())
+// A non-empty APP_SIGNING_KEY fails, telling the operator to use APP_SIGNING_KEY_FILE.
+signingKey, err := envx.Secret(envx.K("APP_SIGNING_KEY"), envx.FileOnly())
 if err != nil {
 	slog.Error("startup", "error", err)
 	os.Exit(1)
@@ -77,8 +84,8 @@ func main() { os.Exit(run(os.Args, os.LookupEnv)) }
 
 func run(args []string, lookupenv func(string) (string, bool)) int {
 	env := envx.Source{Lookup: lookupenv}
-	timeout := env.Duration("DUMP_TIMEOUT", 5*time.Minute)
-	token, err := env.Secret("AUTH_TOKEN") // AUTH_TOKEN_FILE is read through the same lookup
+	timeout := env.Duration(envx.K("DUMP_TIMEOUT"), 5*time.Minute)
+	token, err := env.Secret(envx.K("AUTH_TOKEN")) // AUTH_TOKEN_FILE is read through the same lookup
 	// ...
 }
 ```
@@ -87,7 +94,8 @@ The runnable examples on pkg.go.dev show more cases, and `go test` keeps them tr
 
 ## API
 
-- Getters: `String`, `Bool`, `Int` and `Duration`, which take the variable name as a `Key`.
+- Keys: `Key`, made by `K` or `KeyOf`.
+- Getters: `String`, `Bool`, `Int` and `Duration`.
 - Strict getters that return a malformed value as an error and never log: `BoolStrict`, `IntStrict` and `DurationStrict`.
 - Required values and secrets: `Require`, which returns a `string`, and `Secret`, `OptionalSecret` and `SecretWithSource`, which return a `masked.Secret`. The `FileOnly()` option for a secret read from `KEY_FILE` alone. `SecretFilePath` for an app that reads the file itself. `MaxSecretFileBytes`, the file cap. `MissingError`, `ErrBlankSecret` and one error value for each way a secret file can fail.
 - The outbound proxy: `Proxy`, which reads `http_proxy`, `https_proxy` and `no_proxy`, each falling back to its uppercase form. It hands them to a parser such as `httpclient.ProxyFunc`.
@@ -98,11 +106,11 @@ The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/
 ## Behavior contract
 
 - Every getter treats an empty variable as unset. Use `os.LookupEnv` when the difference matters. The exceptions are the secret calls: a present but blank `KEY_FILE` fails rather than fall through to `KEY`, and an empty `KEY` with `KEY_FILE` unset is `ErrBlankSecret`, so `Secret`, `SecretWithSource` and `OptionalSecret` read only both variables unset as an absent secret.
-- A value never causes a panic or an exit. The one panic of its own is a malformed key name, which comes from the code. An injected `Source` adds one: a `Lookup` that answers a value with `ok` false panics, and envx recovers no panic from `Lookup` or `Open`.
+- A value never causes a panic or an exit. Only a malformed name in `K` and the zero `Key` panic, and a `Lookup` that answers a value with `ok` false. A callback's panic is raised again as envx's own fixed text, never its payload.
 - A tolerant getter and its strict variant share one parser, so they accept exactly the same values.
 - `Bool`, `Int`, `Duration` and the strict getters trim surrounding whitespace. `String` returns the value as set.
-- `Secret` reads `KEY` and then `KEY_FILE`, once each, before it opens the file, and a present `KEY_FILE` wins. It returns `KEY` as set, and a file's content with at most one trailing line ending removed. A secret with no visible character is refused from either channel.
-- No error or warning carries a value. A parse error or warning names the variable and the form it wants, and a secret error names the variable and its fix, never the file path.
+- `Secret` reads `KEY` and then `KEY_FILE`, once each, before it opens the file. It returns `KEY` as set, and a file's content with at most one trailing line ending removed. A secret with no visible character is refused from either channel.
+- No error or warning carries a value, a default or a proxy parser's text. A parse error or warning names the variable and the form it wants, and a secret error names the variable and its fix, never the file path.
 - envx keeps no state, starts no goroutines and reads the environment only when a getter is called.
 
 [Behavior contract](docs/behavior.md) has every rule, including the secret-file checks and the error values.
@@ -120,15 +128,12 @@ These are deliberate non-goals:
 
 [Non-goals](docs/non-goals.md) gives the reason for each.
 
-## Upgrading
-
-[Upgrading](docs/migrating.md) lists, newest first, each change that asks an app for an edit, and the edit, including the move from v1.
-
 ## Documentation
 
 - [Behavior contract](docs/behavior.md) explains how each getter treats unset, empty and malformed values, and how secrets are read.
 - For a YAML config file whose values refer to environment variables, see the separate [yamlenv](https://github.com/cplieger/go/tree/main/yamlenv) module.
 - [Non-goals](docs/non-goals.md) gives the reason each unsupported feature is left out.
+- [Upgrading](docs/migrating.md) lists each change that asks an app for an edit, and the edit.
 
 ## Contributing
 

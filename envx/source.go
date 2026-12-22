@@ -8,13 +8,13 @@ import (
 )
 
 // Source reads environment variables and secret files through an injected
-// environment, so a run(os.Args, os.LookupEnv) test seam keeps every getter
-// and the secret calls, as envx.Source{Lookup: lookupenv}. The zero Source
-// reads the process environment and the operating system's files, and every
-// package-level function is its method. A panic in Lookup, Open or the file
-// Open returns propagates, as does one in an Is or Unwrap method of their
-// errors, such as a nil *fs.PathError's; [ErrSecretFileUnreadable] says what
-// envx keeps of those errors.
+// environment, as envx.Source{Lookup: lookupenv} in a run(os.Args,
+// os.LookupEnv) test seam. The package-level getters and secret calls use the
+// zero Source: the process environment and the operating system's files. A
+// panic in Lookup, Open, a file or FileInfo method, or an error's Is, As or
+// Unwrap is raised again as fixed text naming the callback, such as "envx:
+// Source.Open panicked", never its payload, so the crash lacks the callback's
+// stack. [ErrSecretFileUnreadable] says what envx keeps of their errors.
 type Source struct {
 	// Lookup returns the named variable's value and whether it is present, as
 	// os.LookupEnv does; a value with ok false panics. nil means os.LookupEnv.
@@ -25,11 +25,10 @@ type Source struct {
 	Lookup func(string) (string, bool)
 	// Open opens the file KEY_FILE names, once the path has passed
 	// SecretFilePath's checks, and returns a file or an error, as fs.FS.Open
-	// does. nil opens it read-only without blocking on a FIFO. Of an error
-	// from Open or the file, envx keeps only what ErrSecretFileUnreadable
-	// lists, so no path or file byte in its text, fields or type reaches the
-	// caller. A syscall.Errno is kept as its value, so Open must return only
-	// genuine reason codes, never one derived from the path or the content.
+	// does. nil opens it read-only without blocking on a FIFO. See
+	// [ErrSecretFileUnreadable] for the reasons envx retains. Any
+	// syscall.Errno that Open or its file returns must come from the operating
+	// system, since envx shows it in the message.
 	Open func(string) (fs.File, error)
 }
 
@@ -37,16 +36,39 @@ type Source struct {
 // or the os.LookupEnv contract, whose ok false comes with an empty value
 // (https://pkg.go.dev/os#LookupEnv): a secret call would otherwise read a
 // KEY_FILE so reported as absent and fall through to KEY.
-func (s Source) lookup(key Key) (string, bool) {
+func (s Source) lookup(key Key) (v string, ok bool) {
 	key.validate()
 	if s.Lookup == nil {
-		return os.LookupEnv(string(key))
+		return os.LookupEnv(key.name)
 	}
-	v, ok := s.Lookup(string(key))
+	guard("Source.Lookup", func() { v, ok = s.Lookup(key.name) })
 	if !ok && v != "" {
-		panic("envx: Source.Lookup answered " + string(key) + " with a value and ok false; answer ok true for a present variable, as os.LookupEnv does")
+		panic("envx: Source.Lookup answered " + key.name + " with a value and ok false; answer ok true for a present variable, as os.LookupEnv does")
 	}
 	return v, ok
+}
+
+// guard runs call, an app callback, and turns its panic into envx's own
+// fixed one naming callback, raised once call's frame has unwound, so
+// neither the payload nor a "[recovered]" chain holding it is printed.
+func guard(callback string, call func()) {
+	if panicked(call) {
+		panic("envx: " + callback + " panicked")
+	}
+}
+
+// panicked runs call and reports whether it panicked. returned is set only
+// once call returns, so a panic(nil), which recover answers as nil under
+// GODEBUG=panicnil=1, still counts; a runtime.Goexit in call runs the
+// deferred recover and never returns here.
+func panicked(call func()) bool {
+	returned := false
+	func() {
+		defer func() { _ = recover() }()
+		call()
+		returned = true
+	}()
+	return !returned
 }
 
 // getenv is lookup without presence, for the getters where empty is unset.
@@ -73,7 +95,7 @@ func (s Source) Require(key Key) (string, error) {
 func (s Source) Bool(key Key, fallback bool) bool {
 	b, ok, err := s.parseEnv(key, parseBool)
 	if err != nil {
-		warnMalformed(key, boolForm, err, fallback)
+		warnMalformed(key, boolForm, err)
 		return fallback
 	}
 	if !ok {
@@ -86,7 +108,7 @@ func (s Source) Bool(key Key, fallback bool) bool {
 func (s Source) Int(key Key, fallback int) int {
 	n, ok, err := s.parseEnv(key, strconv.Atoi)
 	if err != nil {
-		warnMalformed(key, intForm, err, fallback)
+		warnMalformed(key, intForm, err)
 		return fallback
 	}
 	if !ok {
@@ -99,7 +121,7 @@ func (s Source) Int(key Key, fallback int) int {
 func (s Source) Duration(key Key, fallback time.Duration) time.Duration {
 	d, ok, err := s.parseEnv(key, time.ParseDuration)
 	if err != nil {
-		warnMalformed(key, durationForm, err, fallback)
+		warnMalformed(key, durationForm, err)
 		return fallback
 	}
 	if !ok {

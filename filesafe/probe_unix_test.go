@@ -19,7 +19,9 @@ func TestProbeData_UnflushableHandleFailsAtSync(t *testing.T) {
 		t.Fatalf("os.Pipe: %v", err)
 	}
 	t.Cleanup(func() { _ = r.Close(); _ = w.Close() })
-	phase, err := probeData(w)
+	var res ProbeResult
+	res.probeData(w, &cfg{})
+	phase, err := res.Phase, res.Err
 	if phase != ProbePhaseSync {
 		t.Errorf("phase = %v, want %v (err %v)", phase, ProbePhaseSync, err)
 	}

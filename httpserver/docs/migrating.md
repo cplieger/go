@@ -2,6 +2,43 @@
 
 This page lists, newest first, what each breaking change of httpserver changed and the edits a consumer makes for it. To find the steps between your pin and the new one, run `git diff httpserver/<your version>..httpserver/<new version> -- httpserver/docs/migrating.md` in a clone of cplieger/go, such as `git diff httpserver/v3.0.0-dev.39..httpserver/v3.0.0-dev.42 -- httpserver/docs/migrating.md`, and do the edits it adds oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
+## The trust bundle's directory is opened once, at the start
+
+`OpenCerts` opens the directory of `CertConfig.TrustBundleFile` once, and every bundle read and write of that store goes through it, where each write used to resolve the bundle's path. When the directory is absent, the start creates it through its parent, which it opens for reading. If your deployment does either of these:
+
+1. If it replaces the bundle's directory, or points a link at its path elsewhere, while the app runs, restart the app after the change: the running store keeps the directory it opened.
+2. If the bundle directory's parent gives the app write and search permission but not read, create the bundle's directory before the first start, owned by the app's user at 0755, or give the app read permission on the parent.
+
+## CertConfig.Dir is read as filepath.Clean leaves it
+
+`OpenCerts` now creates, opens and judges `CertConfig.Dir` as `filepath.Clean` leaves it. It used to create the cleaned path and open the path as given, and those two name different directories only when `Dir` holds `..` after a symbolic link: the store then used the directory the raw path reaches. A link, a FIFO or anything but a directory put at `Dir` while the store starts now fails the start. If your app set such a `Dir`:
+
+1. Before you upgrade, find the directory that holds the `root.pem` your clients trust, and set `CertConfig.Dir` to it, written with no `..`. The start uses whatever it finds at the cleaned path: a root there, a refusal, or a new root that every client must trust again.
+
+## Key files report who else can reach them
+
+A key file's mode no longer refuses it in `OpenCerts`, `StageRoot` and `ActivateRoot`; it only counts in the file's reach. The exact-0600 gate is gone: a key file the process owns and can read is used at any mode, such as 0640 or 0400. One that others can reach, by its mode or an access-control entry, is logged at each read as a Warn `httpserver.file.reachable` with `file` and `reach`; the read-back after a write that reported an error logs none.
+
+A key file another uid owns still fails. Its owner is checked after the file is opened and read whole, at most 64 KiB, so a failed open or read, or a larger file, fails first with its own error. When the process can read it, the failure underneath is filesafe's `*filesafe.NotOwnedError` instead of httpserver's own error. Its text names the owner's uid and the uid it wanted but no file, or says the owner could not be determined. Its `Owner`, `ExpectedUID` and `EUID` fields hold the file's owner, the uid checked and the process's own, and its `Name` method gives the file's path. When the process cannot read it, the failure is the open's, matching `fs.ErrPermission`. A key file that does not decode as a certificate and its key now has httpserver's own fixed error underneath instead of the `crypto/tls` one, which could quote the file's PEM labels.
+
+Every line of the filesafe calls the store makes, such as the warning for a `CertConfig.Dir` others can reach, goes to `CertConfig.Logger`, and imagecache's to its `Options.Logger`, where they went to `slog.Default`. The directory is judged on the handle the store opens. Each trust bundle write asks for 0644 without dropping the access-control entries its directory passes on, the bundle is not written again for its mode, and its reach is not logged. If your app relied on the old behaviour:
+
+1. If an alert or a test of yours keys on a start refused for a key file's mode, key it on `httpserver.file.reachable` instead, or drop it.
+2. If you read an ownership refusal with `errors.As` into a type, read `*filesafe.NotOwnedError`. `errors.Is(err, filesafe.ErrNotOwned)` still matches.
+3. On macOS and the BSDs, expect one `httpserver.file.reachable` line per key file read, the read-back excepted, and a filesafe warning per key file write: filesafe reads no access-control list there, so every reach is unproven.
+
+## DecodeJSONInto names each refusal with DecodeRefusalError
+
+`DecodeJSONInto` returns every refusal of a body that arrived whole as a `*DecodeRefusalError`, with a `Reason()` and a byte `Offset()`, instead of a mix of httpserver's and jsonx's errors. `ErrTrailingData` and `ErrUnknownField` are gone, and apart from an error the type's own decode method returned, no jsonx value matches the error any more. httpserver now decodes with `jsonx/v2`, and the refusal reads the same whichever jsonx major your own code pins. `*http.MaxBytesError`, `io.EOF` and a read error of the body are unchanged. If your code reads these errors:
+
+1. Read the refusal with `errors.AsType[*httpserver.DecodeRefusalError](err)` and switch on `Reason()`. Keep a `default` arm.
+2. Replace `errors.Is(err, httpserver.ErrTrailingData)` with `DecodeTrailingData`, and `errors.Is(err, httpserver.ErrUnknownField)` with `DecodeUnknownMember`.
+3. Replace a jsonx value checked on this error with its reason: `jsonx.ErrInvalidUTF8` with `DecodeInvalidText`, `jsonx.ErrDuplicateKey` with `DecodeRepeatedMember`, `jsonx.ErrLimit` with `DecodeOverLimit`, `jsonx.ErrMalformed` with `DecodeMalformed`, `jsonx.ErrUnknownField` with `DecodeUnknownMember`, and `jsonx.ErrNoDestination` with `DecodeNoDestination`. These checks still compile and no longer match a refused document. A `*jsonx.LimitError` read from this error is now `DecodeOverLimit` with its `Offset()`, and the refusal names no bound `Kind` or `Limit`.
+4. A value its Go type refuses is `DecodeValueRefused`. `errors.AsType[*json.UnmarshalTypeError](err)` and your own decode method's error still match through `Unwrap`. Its `Offset()` is the byte after the refused token where the decoder placed it, which for an object or an array is just after its opening bracket, and -1 otherwise.
+5. If an answer or a test used the error's text, such as `ErrTrailingData.Error()`, write your own text for the reason. The new text is httpserver's fixed text for the reason, followed by the byte offset where there is one.
+
+Because the two values are gone, a module that still names them no longer builds. A module whose dependency checks them, directly or through another module, takes this release with or after that dependency's own move, and the build holds it to that order.
+
 ## WithDirectHosts replaces WithIPLiteralHosts
 
 `WithDirectHosts(true)` admits a `Host` that is an IP address, as `WithIPLiteralHosts(true)` did, and also the name `localhost`. These are the names a client uses to reach a listener directly rather than by a configured name, and the product ports' policy from `NewAuthorities` already admitted both. `WithIPLiteralHosts` is gone, and a policy that turned it on now admits `localhost` too. One edit:

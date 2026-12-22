@@ -69,6 +69,21 @@ func (ptrRawUnion) Cases() (string, map[string]reflect.Type) {
 func (o *ownJSONKind) UnmarshalJSON(b []byte) error { return json.Unmarshal(b, (*string)(o)) }
 func (ownJSONKind) Values() []string                { return []string{"a"} }
 
+// ownJSONUnion declares Cases and decodes its own JSON, so the binder
+// would check no case.
+type ownJSONUnion struct {
+	Kind string `json:"kind"`
+}
+
+func (o *ownJSONUnion) UnmarshalJSON(b []byte) error {
+	type plain ownJSONUnion
+	return json.Unmarshal(b, (*plain)(o))
+}
+
+func (ownJSONUnion) Cases() (string, map[string]reflect.Type) {
+	return "kind", map[string]reflect.Type{"a": reflect.TypeFor[struct{}]()}
+}
+
 // The walk refuses what encoding/json lets through with no rule run: a
 // null where Go keeps a zero value (RFC 8259 null is no object or number)
 // or on a pointer member, which is omit-only, a union payload of another
@@ -133,9 +148,19 @@ func TestAnAnswersNullPointerMemberIsNil(t *testing.T) {
 // A type that decodes its own JSON is handed to its UnmarshalJSON whole,
 // so Derive refuses it a rule the walk would never check.
 func TestCheckTypeRefusesARuleBesideOwnJSON(t *testing.T) {
-	problems := httpwire.RequestTypeProblems(reflect.TypeFor[map[string]ownJSONKind]())
-	if !slices.ContainsFunc(problems, func(p string) bool { return strings.Contains(p, "decodes its own JSON") }) {
-		t.Errorf("problems %v, want one naming its own JSON", problems)
+	for name, tc := range map[string]struct {
+		t    reflect.Type
+		rule string
+	}{
+		"Values": {reflect.TypeFor[map[string]ownJSONKind](), "its Values"},
+		"Cases":  {reflect.TypeFor[ownJSONUnion](), "its Cases"},
+	} {
+		problems := httpwire.RequestTypeProblems(tc.t)
+		if !slices.ContainsFunc(problems, func(p string) bool {
+			return strings.Contains(p, "decodes its own JSON") && strings.Contains(p, tc.rule)
+		}) {
+			t.Errorf("%s: problems %v, want one naming its own JSON and %s", name, problems, tc.rule)
+		}
 	}
 }
 

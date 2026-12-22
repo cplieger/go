@@ -2,13 +2,18 @@ package httpclient_test
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -69,6 +74,141 @@ func TestGetBytes_doesNotLeakSecretInLogsOrError(t *testing.T) {
 	if !strings.Contains(logged, "retries exhausted") {
 		t.Errorf("expected retry diagnostics in logs, got:\n%s", logged)
 	}
+}
+
+// jsonLines decodes each JSON log record in buf.
+func jsonLines(t *testing.T, buf *bytes.Buffer) []logLine {
+	t.Helper()
+	var out []logLine
+	for line := range strings.Lines(buf.String()) {
+		rec := logLine{fields: map[string]any{}}
+		if err := json.Unmarshal([]byte(line), &rec.fields); err != nil {
+			t.Fatalf("log line %q: %v", line, err)
+		}
+		dec := json.NewDecoder(strings.NewReader(line))
+		if _, err := dec.Token(); err != nil {
+			t.Fatalf("log line %q: %v", line, err)
+		}
+		for dec.More() {
+			key, err := dec.Token()
+			var value json.RawMessage
+			if err != nil || dec.Decode(&value) != nil {
+				t.Fatalf("log line %q: %v", line, err)
+			}
+			rec.keys = append(rec.keys, key.(string))
+		}
+		out = append(out, rec)
+	}
+	return out
+}
+
+// logLine is one JSON log line: its fields, and its keys in order with any
+// duplicate a decode into the map merged.
+type logLine struct {
+	fields map[string]any
+	keys   []string
+}
+
+// checkFailureLine asserts that rec is the line msg with exactly the
+// attributes keys beside time, level and msg, and the cause and status given.
+func checkFailureLine(t *testing.T, line logLine, msg string, keys []string, cause string, status float64) {
+	t.Helper()
+	rec := line.fields
+	if rec["msg"] != msg {
+		t.Errorf("msg = %v, want %q", rec["msg"], msg)
+	}
+	if want := append([]string{"time", "level", "msg"}, keys...); !slices.Equal(line.keys, want) {
+		t.Errorf("%q has the keys %v, want exactly %v", msg, line.keys, want)
+	}
+	if rec["cause"] != cause || rec["status"] != status {
+		t.Errorf("%q cause, status = %v, %v, want %s, %v", msg, rec["cause"], rec["status"], cause, status)
+	}
+}
+
+// The failure lines ask the failed attempt's error nothing of their own: each
+// attempt is read by one walk, which the retry verdict, the record and the
+// line share, so a logger that writes the lines asks no more than one that
+// drops them.
+func TestDoAsksNothingOfAnErrorItDoesNotLog(t *testing.T) {
+	t.Parallel()
+	probe := &countingTimeout{}
+	logger := slog.New(slog.NewJSONHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelError + 1}))
+	_, _ = httpclient.Do(t.Context(), func(context.Context) (struct{}, error) {
+		return struct{}{}, httpclient.MarkTransient(probe)
+	}, httpclient.WithMaxAttempts(2), httpclient.WithBaseDelay(time.Microsecond), httpclient.WithLogger(logger))
+	before := probe.n
+	_, _ = httpclient.Do(t.Context(), func(context.Context) (struct{}, error) {
+		return struct{}{}, httpclient.MarkTransient(probe)
+	}, httpclient.WithMaxAttempts(2), httpclient.WithBaseDelay(time.Microsecond),
+		httpclient.WithLogger(slog.New(slog.NewJSONHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelDebug}))))
+	if written := probe.n - before; before != 2 || written != before {
+		t.Errorf("Timeout asked %d times with the lines dropped and %d with them written, want once per attempt in both", before, written)
+	}
+}
+
+// countingTimeout counts the calls to its Timeout.
+type countingTimeout struct{ n int }
+
+func (*countingTimeout) Error() string   { return "slow" }
+func (c *countingTimeout) Timeout() bool { c.n++; return false }
+
+// Do's lines name a failed attempt by its cause and status, never by the
+// error's text or the wait a peer's Retry-After asked for.
+func TestDoLogsTheFailureClassNotItsText(t *testing.T) {
+	t.Parallel()
+	const canary = "tok3n-abc123"
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	calls := 0
+	_, err := httpclient.Do(t.Context(), func(context.Context) (struct{}, error) {
+		calls++
+		if calls == 1 {
+			return struct{}{}, shortHint{httpclient.NewStatusError(http.StatusServiceUnavailable, 0)}
+		}
+		return struct{}{}, httpclient.MarkTransient(fmt.Errorf("upstream said %s: %w", canary, errTimeout{}))
+	}, httpclient.WithMaxAttempts(2), httpclient.WithBaseDelay(time.Microsecond), httpclient.WithLogger(logger))
+	if err == nil {
+		t.Fatal("Do = nil, want the last attempt's error")
+	}
+	if strings.Contains(buf.String(), canary) {
+		t.Errorf("Do's lines render the error's text:\n%s", buf.String())
+	}
+	recs := jsonLines(t, &buf)
+	if len(recs) != 2 {
+		t.Fatalf("Do logged %d lines, want 2:\n%s", len(recs), buf.String())
+	}
+	checkFailureLine(t, recs[0], "httpclient: request failed, retrying", []string{"attempt", "max", "cause", "status"}, "unknown", 503)
+	checkFailureLine(t, recs[1], "httpclient: retries exhausted", []string{"attempts", "cause", "status"}, "timeout", 0)
+}
+
+// shortHint wraps a status error and asks for a wait through RetryAfterHint,
+// as a peer's Retry-After would.
+type shortHint struct{ err error }
+
+func (e shortHint) Error() string               { return e.err.Error() }
+func (e shortHint) Unwrap() error               { return e.err }
+func (shortHint) RetryAfterHint() time.Duration { return time.Millisecond }
+
+// GetBytes's lines name a failed attempt by its cause and status beside the
+// URL's origin.
+func TestGetBytesLogsTheFailureClass(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	if _, err := httpclient.GetBytes(t.Context(), srv.Client(), srv.URL, httpclient.WithMaxAttempts(2),
+		httpclient.WithBaseDelay(time.Microsecond), httpclient.WithLogger(logger)); err == nil {
+		t.Fatal("GetBytes = nil error, want the exhausted 503")
+	}
+	recs := jsonLines(t, &buf)
+	if len(recs) != 2 {
+		t.Fatalf("GetBytes logged %d lines, want 2:\n%s", len(recs), buf.String())
+	}
+	checkFailureLine(t, recs[0], "http request failed, will retry", []string{"url", "attempt", "max", "cause", "status"}, "unknown", 503)
+	checkFailureLine(t, recs[1], "http retries exhausted", []string{"url", "attempts", "elapsed", "cause", "status"}, "unknown", 503)
 }
 
 // normalizeForTest reproduces the one behavior the ordering contract needs from
@@ -260,9 +400,9 @@ func TestLogSafeErrorFixpoint(t *testing.T) {
 		})
 		t.Run(name+"_past_the_bound", func(t *testing.T) {
 			t.Parallel()
-			got := reduce(nestURLErrors(errors.New("connection refused"), 9, secret))
-			if got == nil || got.Error() != "request failed" {
-				t.Errorf("%s(nine nested *url.Error) = %v, want the contentless %q", name, got, "request failed")
+			got := reduce(nestURLErrors(syscall.ECONNREFUSED, 40, secret))
+			if got == nil || got.Error() != "transport failure" {
+				t.Errorf("%s(nested *url.Error past the budget) = %v, want the opaque class", name, got)
 			}
 		})
 		t.Run(name+"_self_referencing", func(t *testing.T) {
@@ -276,8 +416,8 @@ func TestLogSafeErrorFixpoint(t *testing.T) {
 				if _, ok := errors.AsType[*url.Error](got); ok {
 					t.Fatalf("%s(self-referencing *url.Error) returned a *url.Error, whose text recurses forever", name)
 				}
-				if got == nil || got.Error() != "request failed" {
-					t.Errorf("%s(self-referencing *url.Error) = %v, want the contentless %q", name, got, "request failed")
+				if got == nil || got.Error() != "transport failure" {
+					t.Errorf("%s(self-referencing *url.Error) = %v, want the opaque class", name, got)
 				}
 			case <-time.After(5 * time.Second):
 				t.Fatalf("%s(self-referencing *url.Error) did not return", name)
@@ -285,3 +425,27 @@ func TestLogSafeErrorFixpoint(t *testing.T) {
 		})
 	}
 }
+
+// The cause attribute is a string value, so a handler that reads string
+// attributes finds it.
+func TestFailureLineCauseIsAString(t *testing.T) {
+	t.Parallel()
+	h := &kindRecorder{kinds: map[string]slog.Kind{}}
+	_, _ = httpclient.Do(t.Context(), func(context.Context) (struct{}, error) {
+		return struct{}{}, httpclient.MarkTransient(errTimeout{})
+	}, httpclient.WithMaxAttempts(2), httpclient.WithBaseDelay(time.Microsecond), httpclient.WithLogger(slog.New(h)))
+	if got := h.kinds["cause"]; got != slog.KindString {
+		t.Errorf("cause attribute kind = %s, want %s", got, slog.KindString)
+	}
+}
+
+// kindRecorder records the kind of each attribute the lines carry.
+type kindRecorder struct{ kinds map[string]slog.Kind }
+
+func (*kindRecorder) Enabled(context.Context, slog.Level) bool { return true }
+func (h *kindRecorder) Handle(_ context.Context, r slog.Record) error {
+	r.Attrs(func(a slog.Attr) bool { h.kinds[a.Key] = a.Value.Kind(); return true })
+	return nil
+}
+func (h *kindRecorder) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h *kindRecorder) WithGroup(string) slog.Handler      { return h }

@@ -632,17 +632,16 @@ func TestMarkTransient(t *testing.T) {
 	t.Run("overrides a non-transient verdict on the wrapped error", func(t *testing.T) {
 		t.Parallel()
 		// The mark is the outermost verdict, so the caller's knowledge that
-		// this upstream's 409 self-heals wins over the status rule.
-		plain409 := &StatusError{Code: 409}
-		if IsTransient(plain409) {
-			t.Fatal("setup: IsTransient(HTTP 409) = true, want false")
+		// this failure self-heals wins over the wrapped error's own.
+		if IsTransient(says{}) {
+			t.Fatal("setup: IsTransient(a verdict that says no) = true, want false")
 		}
-		if !IsTransient(MarkTransient(plain409)) {
-			t.Error("IsTransient(MarkTransient(HTTP 409)) = false, want true")
+		if !IsTransient(MarkTransient(says{})) {
+			t.Error("IsTransient(MarkTransient(a verdict that says no)) = false, want true")
 		}
-		var hse *StatusError
-		if !errors.As(MarkTransient(plain409), &hse) || hse.Code != 409 {
-			t.Error("errors.As(*StatusError) through the mark failed, want the wrapped status error")
+		var got says
+		if !errors.As(MarkTransient(says{wait: time.Second}), &got) || got.wait != time.Second {
+			t.Error("errors.As through the mark failed, want the wrapped error")
 		}
 	})
 
@@ -656,6 +655,8 @@ func TestMarkTransient(t *testing.T) {
 			{"401 stays terminal", MarkTransient(&StatusError{Code: http.StatusUnauthorized})},
 			{"403 stays terminal", MarkTransient(&StatusError{Code: http.StatusForbidden})},
 			{"429 stays terminal", MarkTransient(&StatusError{Code: http.StatusTooManyRequests})},
+			{"409 stays terminal", MarkTransient(&StatusError{Code: http.StatusConflict})},
+			{"501 stays terminal", MarkTransient(&StatusError{Code: http.StatusNotImplemented})},
 			{"caller deadline stays terminal", MarkTransient(context.DeadlineExceeded)},
 			{"caller cancellation stays terminal", MarkTransient(context.Canceled)},
 		}
@@ -675,7 +676,7 @@ func TestMarkTransient(t *testing.T) {
 		_, err := Do(t.Context(), func(_ context.Context) (string, error) {
 			calls++
 			if calls == 1 {
-				return "", MarkTransient(&StatusError{Code: 409})
+				return "", MarkTransient(says{})
 			}
 			return "ok", nil
 		}, WithMaxAttempts(3), WithBaseDelay(time.Millisecond), WithLabel("test"))
@@ -771,20 +772,24 @@ func TestJitteredBackoff_zero_and_negative_passthrough(t *testing.T) {
 	}
 }
 
-// TestSleepCtx_nonpositive_returns_nil_without_consulting_context pins that a
-// non-positive duration short-circuits to nil immediately, never consulting the
-// context: the assertion holds even with an already-cancelled context.
-func TestSleepCtx_nonpositive_returns_nil_without_consulting_context(t *testing.T) {
+func TestSleepCtx_AZeroOrNegativeWaitReportsAnEndedContext(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	for range 200 {
-		if got := SleepCtx(ctx, 0); got != nil {
-			t.Fatalf("SleepCtx(cancelled ctx, 0) = %v, want nil", got)
-		}
+	if err := SleepCtx(t.Context(), 0); err != nil {
+		t.Errorf("SleepCtx(live ctx, 0) = %v, want nil", err)
 	}
-	if got := SleepCtx(ctx, -time.Second); got != nil {
-		t.Fatalf("SleepCtx(cancelled ctx, -1s) = %v, want nil", got)
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	expired, cancelExpired := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancelExpired()
+	for _, ended := range []struct {
+		ctx  context.Context
+		want error
+	}{{canceled, context.Canceled}, {expired, context.DeadlineExceeded}} {
+		for _, d := range []time.Duration{0, -time.Second} {
+			if err := SleepCtx(ended.ctx, d); !errors.Is(err, ended.want) {
+				t.Errorf("SleepCtx(ended ctx, %v) = %v, want %v", d, err, ended.want)
+			}
+		}
 	}
 }
 
@@ -810,6 +815,65 @@ func TestSleepCtx_cancelled_context_no_goroutine_leak(t *testing.T) {
 	time.Sleep(10 * time.Millisecond)
 	if after := runtime.NumGoroutine(); after-before > 5 {
 		t.Errorf("goroutine leak: before=%d, after=%d", before, after)
+	}
+}
+
+// select picks at random between ready cases, and a nanosecond timer may
+// already be due when SleepCtx waits on it, so the answer must come from ctx.
+func TestSleepCtx_AnEndedContextWinsOverAFiredTimer(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for i := range 64 {
+		if err := SleepCtx(ctx, time.Nanosecond); !errors.Is(err, context.Canceled) {
+			t.Fatalf("call %d: SleepCtx(ended ctx, 1ns) = %v, want context.Canceled", i+1, err)
+		}
+	}
+}
+
+// A nanosecond base delay jitters to a zero wait, which is not slept: each door
+// must still stop on the ended context before the next send.
+func TestRetryDoors_AnEndedContextStopsBeforeTheNextSend(t *testing.T) {
+	t.Parallel()
+	unavailable := func(send func()) http.RoundTripper {
+		return roundTripperFunc(func(*http.Request) (*http.Response, error) {
+			send()
+			return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: http.Header{}, Body: http.NoBody}, nil
+		})
+	}
+	for name, door := range map[string]func(ctx context.Context, send func(), obs Observer) error{
+		"GetBytes": func(ctx context.Context, send func(), obs Observer) error {
+			_, err := GetBytes(ctx, &http.Client{Transport: unavailable(send)}, "http://example.invalid/", WithMaxAttempts(2), WithBaseDelay(time.Nanosecond), WithObserver(obs))
+			return err
+		},
+		"Do": func(ctx context.Context, send func(), obs Observer) error {
+			_, err := Do(ctx, func(context.Context) (struct{}, error) {
+				send()
+				return struct{}{}, NewStatusError(http.StatusServiceUnavailable, 0)
+			}, WithMaxAttempts(2), WithBaseDelay(time.Nanosecond), WithObserver(obs))
+			return err
+		},
+		"the retry round tripper": func(ctx context.Context, send func(), obs Observer) error {
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://example.invalid/", http.NoBody)
+			if err != nil {
+				return err
+			}
+			resp, err := NewRetryRoundTripper(unavailable(send), TransportConfig{MaxAttempts: 2, BaseDelay: time.Nanosecond, Observer: obs}).RoundTrip(req)
+			if resp != nil {
+				_ = resp.Body.Close()
+			}
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			sends := 0
+			err := door(ctx, func() { sends++ }, Observer{Attempt: func(Attempt) { cancel() }})
+			if sends != 1 || !errors.Is(err, context.Canceled) {
+				t.Errorf("%d sends, error %v; want 1 send and context.Canceled", sends, err)
+			}
+		})
 	}
 }
 
@@ -852,13 +916,14 @@ func TestDoRateLimitOnly_zero_retry_after_uses_max_wait(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	// RetryAfter==0 must NOT override the (large) max wait, so SleepCtx waits an
-	// hour against the cancelled context and returns its error.
-	err := doRateLimited(ctx, 2, time.Hour, func(_ context.Context) error {
-		return NewStatusError(http.StatusTooManyRequests, 0)
-	})
-	if !errors.Is(err, context.Canceled) {
-		t.Errorf("Do(rate-limit-only, RetryAfter=0) = %v, want context.Canceled (max wait honored)", err)
+	// RetryAfter==0 must NOT override the (large) max wait: the wait is an hour,
+	// and the cancelled context returns its error at once.
+	var waits []time.Duration
+	_, err := Do(ctx, func(context.Context) (struct{}, error) {
+		return struct{}{}, NewStatusError(http.StatusTooManyRequests, 0)
+	}, WithRateLimitOnly(time.Hour), WithMaxAttempts(2), WithObserver(Observer{Attempt: func(a Attempt) { waits = append(waits, a.Wait) }}))
+	if !errors.Is(err, context.Canceled) || len(waits) != 1 || waits[0] != time.Hour {
+		t.Errorf("Do(rate-limit-only, RetryAfter=0) = %v with waits %v, want context.Canceled after one wait of 1h", err, waits)
 	}
 }
 
@@ -880,26 +945,20 @@ func TestDoRateLimitOnly_positive_retry_after_caps_below_max_wait(t *testing.T) 
 	}
 }
 
-// TestDoRateLimitOnly_non_positive_max_wait_clamps_to_cap pins the maxWait<=0
-// fallback to RetryAfterCap: the inter-attempt wait must stay positive (here
-// the clamped 60s against an expiring context), so the loop parks in SleepCtx
-// and surfaces the context error. Before the clamp existed, maxWait=0 zeroed
-// the wait, SleepCtx returned nil without checking ctx, and the loop hot-spun
-// through every attempt in microseconds returning the rate-limit error instead.
 func TestDoRateLimitOnly_non_positive_max_wait_clamps_to_cap(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Millisecond)
-	defer cancel()
-	calls := 0
-	err := doRateLimited(ctx, 3, 0, func(_ context.Context) error {
-		calls++
-		return &StatusError{Code: http.StatusTooManyRequests}
-	})
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("Do(rate-limit-only, maxWait=0) = %v, want context.DeadlineExceeded (clamped wait parked in SleepCtx)", err)
-	}
-	if calls != 1 {
-		t.Errorf("fn calls = %d, want 1 (no hot-spin through attempts)", calls)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, maxWait := range []time.Duration{0, -time.Second} {
+		var waits []time.Duration
+		calls := 0
+		_, err := Do(ctx, func(context.Context) (struct{}, error) {
+			calls++
+			return struct{}{}, &StatusError{Code: http.StatusTooManyRequests}
+		}, WithRateLimitOnly(maxWait), WithMaxAttempts(3), WithObserver(Observer{Attempt: func(a Attempt) { waits = append(waits, a.Wait) }}))
+		if !errors.Is(err, context.Canceled) || calls != 1 || len(waits) != 1 || waits[0] != RetryAfterCap {
+			t.Errorf("Do(rate-limit-only, maxWait=%v) = %v after %d calls, waits %v; want context.Canceled after 1 call and a wait of RetryAfterCap", maxWait, err, calls, waits)
+		}
 	}
 }
 
@@ -1084,28 +1143,26 @@ func TestDoRateLimitOnly_retry_debug_log_reports_one_indexed_attempt(t *testing.
 // TestDoRateLimitOnly_zero_max_wait_still_honors_hint pins that the maxWait
 // clamp keeps hint capping intact: with maxWait=0 (clamped to RetryAfterCap) a
 // 5ms RetryAfter hint is honored as min(hint, cap) = 5ms. Without the clamp
-// the same call computed min(5ms, 0) = 0 and logged delay=0s. Swaps
-// slog.Default, so it must not run in parallel.
+// the same call computed min(5ms, 0) = 0 and waited 0s.
 func TestDoRateLimitOnly_zero_max_wait_still_honors_hint(t *testing.T) {
-	var buf bytes.Buffer
-	swapDefaultLogger(t, bufLogger(&buf))
-
+	t.Parallel()
+	var waits []time.Duration
 	calls := 0
-	err := doRateLimited(t.Context(), 2, 0, func(_ context.Context) error {
+	_, err := Do(t.Context(), func(context.Context) (struct{}, error) {
 		calls++
 		if calls == 1 {
-			return NewStatusError(http.StatusTooManyRequests, 5*time.Millisecond)
+			return struct{}{}, NewStatusError(http.StatusTooManyRequests, 5*time.Millisecond)
 		}
-		return nil
-	})
+		return struct{}{}, nil
+	}, WithRateLimitOnly(0), WithMaxAttempts(2), WithObserver(Observer{Attempt: func(a Attempt) { waits = append(waits, a.Wait) }}))
 	if err != nil {
 		t.Fatalf("Do(rate-limit-only) = %v, want nil", err)
 	}
 	if calls != 2 {
 		t.Fatalf("fn calls = %d, want 2", calls)
 	}
-	if !strings.Contains(buf.String(), "delay=5ms") {
-		t.Errorf("retry debug log = %q, want delay=5ms (hint honored under the clamped cap)", buf.String())
+	if len(waits) != 2 || waits[0] != 5*time.Millisecond {
+		t.Errorf("attempt waits = %v, want 5ms first (hint honored under the clamped cap)", waits)
 	}
 }
 

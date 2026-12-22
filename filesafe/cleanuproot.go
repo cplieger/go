@@ -29,50 +29,13 @@ type SweepResult struct {
 	Unreadable int
 }
 
-// CleanupStaleTempsInRoot removes temp files orphaned by an interrupted atomic
-// write, confined to root's tree.
-//
-// It sweeps ONE directory by default, exactly as CleanupStaleTemps does; pass
-// WithRecursive(true) to descend. The two functions have the same signature shape and
-// the same outcome model, and differ in exactly one property — confinement, named
-// below. Neither differs in how much of the filesystem it touches: that is the
-// caller's explicit choice for both, because the operation deletes files.
-//
-// Confinement. Every stat and unlink goes through the *os.Root, so a symlink planted
-// under the swept tree cannot redirect a removal outside it, and each candidate is
-// unlinked through a PINNED parent directory (OpenParentInRoot), so an ancestor
-// directory swapped for a symlink cannot redirect it at another file INSIDE the tree
-// either. The ambient variant builds paths with filepath.Join and calls
-// os.Lstat/os.Remove on them, which is safe for a directory the caller owns outright
-// and not safe for one a co-mounting writer can modify underneath — reconstructing an
-// ambient path and handing it to CleanupStaleTemps reintroduces exactly that TOCTOU
-// window.
-//
-// Memory. The tree is enumerated through WalkDirInRoot, which reads each directory in
-// fixed batches, so a directory holding a large or hostile inventory is not
-// materialized (and sorted) before the sweep looks at its first entry.
-//
-// Cancellation. The walk stops between entries once ctx is done, so a sweep of a
-// large tree cannot hold up shutdown, and an already-cancelled context does no work.
-// A cancelled sweep returns ctx.Err() alongside the counts accumulated so far.
-//
-// Both sweeps report counts instead of logging aggregates: the SweepResult carries
-// every number a caller needs to narrate the outcome itself, so a summary line here
-// would only duplicate that in a second voice. Per-entry diagnostics (which path,
-// which errno) still go to the configured logger at Debug, since those are details
-// the counts cannot carry.
-//
-// maxAge must be positive; a non-positive value returns ErrInvalidArgument and
-// sweeps nothing. It must also exceed the longest time any
-// CONCURRENT writer may hold a temp — a sweep cannot tell an orphan from a write
-// in progress, and the age gate is the temp's mtime, so what is at risk is a temp
-// nothing has written to for maxAge (a PendingFile staged and committed slowly is
-// the realistic case; see CleanupStaleTemps for the measurement). Only names
-// matching this package's own temp shape are candidates, so a caller-owned file is
-// never removed.
-//
-// The caller owns root; CleanupStaleTempsInRoot does not close it. A nil root
-// returns ErrUnsafePath.
+// CleanupStaleTempsInRoot removes the temps this package created
+// (".atomicfile-<digits>.tmp") older than maxAge inside root, one directory
+// deep unless WithRecursive, and reports the counts. Each stat and unlink goes
+// through the candidate's parent pinned by OpenParentInRoot; docs/confinement.md
+// has what that pin covers and what it does not. The walk stops once ctx is
+// done and returns ctx.Err() with the counts so far. A non-positive maxAge is
+// ErrInvalidArgument and a nil root ErrUnsafePath; the caller owns root.
 func CleanupStaleTempsInRoot(ctx context.Context, root *os.Root, maxAge time.Duration, opts ...SweepOption) (SweepResult, error) {
 	c := buildSweepCfg(opts)
 	if root == nil {
@@ -144,29 +107,12 @@ func (s *rootSweep) visit(rel string, d fs.DirEntry, walkErr error) error {
 	return nil
 }
 
-// reapStaleTempInRoot is reapStaleTemp with every filesystem touch routed through
-// root, and through a PINNED parent directory rather than through the multi-component
-// path the walk reported. rel is the root-relative path; base is its final element,
-// which is what the temp-name shape is matched against.
-//
-// Pinning the parent is what makes the promise below true of the whole path rather
-// than only of its last component. An *os.Root confines a path but deliberately
-// FOLLOWS a symlink component that stays inside it, so stat-ing rel and then unlinking
-// rel — two lookups of a multi-component name — can address two different files if an
-// ancestor DIRECTORY is swapped for a symlink in between: the confinement still holds,
-// and the unlink still lands on a name of this package's own temp shape, but on one the
-// sweep never inspected and whose age it never checked. OpenParentInRoot descends
-// component by component, refusing a symlink and confirming each directory's identity,
-// so only the BASENAME is ever looked up afterwards and no ancestor remains in the
-// unlink's path. A pin refused after the walk enumerated the entry is a candidate this
-// sweep cannot account for, so it counts as Failed like any other uninspectable
-// candidate; a component that has simply vanished is benign, as below.
-//
-// The re-stat before removal is not redundant. The walk's DirEntry came from a
-// readdir that may be several entries stale, so the name could since have become a
-// directory or a symlink; Lstat through the pinned parent re-establishes that this is
-// still a regular file immediately before unlinking it, and never follows a symlink
-// left under a temp's name.
+// reapStaleTempInRoot reaps rel, whose final element base matched the temp
+// shape, through its parent pinned by OpenParentInRoot, so the Lstat and the
+// unlink look up only base in one directory and no swapped ancestor can move
+// either. The Lstat right before the unlink spares an entry that became a
+// directory, a symlink or fresh since the walk's readdir. A pin refused after
+// the walk listed the entry counts as Failed; a vanished component is benign.
 func reapStaleTempInRoot(root *os.Root, rel, base string, cutoff time.Time, logger *slog.Logger) (didRemove, didFail bool) {
 	if !isStaleTempName(base) {
 		return false, false

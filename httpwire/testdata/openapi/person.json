@@ -14,7 +14,7 @@
   },
   "openapi": "3.1.0",
   "paths": {
-    "/api/archive": {
+    "/api/archive/export": {
       "post": {
         "description": "Export an archive.",
         "operationId": "archive.export",
@@ -53,7 +53,7 @@
         "summary": "Rotate a key"
       }
     },
-    "/api/settings": {
+    "/api/settings/change": {
       "post": {
         "description": "Save settings.",
         "operationId": "settings.change",

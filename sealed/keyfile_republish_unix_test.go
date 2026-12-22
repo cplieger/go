@@ -323,10 +323,10 @@ func TestKeyDirMovedInPublication(t *testing.T) {
 		checkSeals(t, f.Sealer(), written)
 	})
 	// A key directory replaced during the write by a symlink to where it
-	// moved, a regular file or a directory open to group is refused for
-	// what is at its path, as anywhere a key directory is checked (the
-	// ErrUnsafeKeyFile godoc), not taken for another directory; the call
-	// keeps its write and installs it once the directory is back.
+	// moved or a regular file is refused for what is at its path, as
+	// anywhere a key directory is checked (the ErrUnsafeKeyFile godoc), not
+	// taken for another directory; the call keeps its write and installs it
+	// once the directory is back.
 	for _, tc := range []struct {
 		name string
 		put  func(dir string) error
@@ -334,12 +334,6 @@ func TestKeyDirMovedInPublication(t *testing.T) {
 	}{
 		{"a symlink to it", func(dir string) error { return os.Symlink(dir+".away", dir) }, filesafe.ErrSymlinkTarget},
 		{"a regular file", func(dir string) error { return os.WriteFile(dir, nil, 0o600) }, filesafe.ErrNotDirectory},
-		{"a directory open to group", func(dir string) error {
-			if err := os.Mkdir(dir, 0o700); err != nil {
-				return err
-			}
-			return os.Chmod(dir, 0o750)
-		}, filesafe.ErrModeTooOpen},
 	} {
 		t.Run("rotate, the directory replaced by "+tc.name, func(t *testing.T) {
 			dir, path := keys(t)
@@ -838,21 +832,19 @@ func TestWriteIdentity(t *testing.T) {
 		}
 		checkSeals(t, f.Sealer(), written)
 	})
+	// Its own write widened to 0700 is still its write: its mode is no
+	// refusal, so the retry installs it, written again at that mode.
 	t.Run("unknown, its mode widened", func(t *testing.T) {
 		path := filepath.Join(privateDir(t), "sealing.key")
 		f, written := unknown(t, path)
 		if err := os.Chmod(path, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		checkErr(t, f.Create(t.Context()), path, []error{ErrUnsafeKeyFile}, []error{ErrKeyExists})
-		checkInUse(t, path)
-		if err := os.Chmod(path, 0o600); err != nil {
-			t.Fatal(err)
-		}
 		if err := f.Create(t.Context()); err != nil {
-			t.Fatalf("Create once repaired: %v", err)
+			t.Fatalf("Create over its own write at 0700: %v", err)
 		}
 		checkSeals(t, f.Sealer(), written)
+		checkMode(t, path, 0o700)
 	})
 	// copyOnto renames a copy of the file at path, at 0600, over it.
 	copyOnto := func(t *testing.T, path string) {

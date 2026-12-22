@@ -30,11 +30,6 @@ func invisible(s string) bool {
 	return true
 }
 
-// secretFileKey names key's companion path variable.
-func secretFileKey(key Key) Key {
-	return key + "_FILE"
-}
-
 // SecretSource reports which channel a secret call read: the one its value
 // came from, or on a failure the one that failed.
 type SecretSource string
@@ -70,11 +65,10 @@ func SecretFilePath(key Key) (path string, ok bool, err error) {
 // OptionalSecret is Secret for a secret a deployment may leave out: KEY and
 // KEY_FILE both unset is (zero, false, nil), where Secret answers a
 // *MissingError, and every other outcome is Secret's with ok true on success.
-// So a KEY_FILE naming a missing or unreadable file is still an error, and a
-// variable set but empty fails closed, with FileOnly too: an empty KEY_FILE
-// is ErrBlankSecretFilePath, and an empty KEY beside an unset KEY_FILE
-// ErrBlankSecret, so a compose ${UNSET} never turns the secret off. A set
-// KEY_FILE still wins over an empty KEY. It takes Secret's options.
+// So a KEY_FILE naming a missing or unreadable file is still an error, and so
+// are a blank KEY_FILE and an empty KEY with KEY_FILE unset, with FileOnly
+// too, so a compose ${UNSET} never turns the secret off. It takes Secret's
+// options.
 func OptionalSecret(key Key, opts ...SecretOption) (value masked.Secret, ok bool, err error) {
 	return Source{}.OptionalSecret(key, opts...)
 }
@@ -133,8 +127,8 @@ func (s Source) readSecret(r secretRead, required bool) (value masked.Secret, so
 	v, keySet := s.lookup(r.key)
 	path, pathSet := s.lookup(r.fileKey())
 	if r.fileOnly && v != "" {
-		return masked.Secret{}, SecretSourceNone, false, errors.New("secret from " + string(r.fileKey()) + ": " + string(r.key) +
-			" is set, but this secret is read from " + string(r.fileKey()) + " only; unset " + string(r.key) + " and use " + string(r.fileKey()))
+		return masked.Secret{}, SecretSourceNone, false, errors.New("secret from " + r.fileKey().name + ": " + r.key.name +
+			" is set, but this secret is read from " + r.fileKey().name + " only; unset " + r.key.name + " and use " + r.fileKey().name)
 	}
 	if keySet && pathSet {
 		warnKeyIgnored(r.key)
@@ -148,9 +142,9 @@ func (s Source) readSecret(r secretRead, required bool) (value masked.Secret, so
 	case !required:
 		return masked.Secret{}, SecretSourceNone, false, nil
 	case r.fileOnly:
-		return masked.Secret{}, SecretSourceNone, false, &MissingError{Key: r.fileKey(), fix: "set " + string(r.fileKey())}
+		return masked.Secret{}, SecretSourceNone, false, &MissingError{Key: r.fileKey(), fix: fixKey}
 	}
-	return masked.Secret{}, SecretSourceNone, false, &MissingError{Key: r.key, fix: "set " + string(r.key) + " or " + string(r.fileKey())}
+	return masked.Secret{}, SecretSourceNone, false, &MissingError{Key: r.key, fix: fixEither}
 }
 
 // fromEnv answers r from KEY's value v, KEY being set and KEY_FILE absent. A
@@ -161,11 +155,11 @@ func (r secretRead) fromEnv(v string) (masked.Secret, SecretSource, bool, error)
 	switch {
 	case r.fileOnly: // v is empty: readSecret refused any other KEY first
 		return masked.Secret{}, SecretSourceNone, false, r.fail(ErrBlankSecret,
-			string(r.key)+" is set but empty, and this secret is read from "+string(r.fileKey())+" only",
-			"unset "+string(r.key)+" and use "+string(r.fileKey()))
+			r.key.name+" is set but empty, and this secret is read from "+r.fileKey().name+" only",
+			"unset "+r.key.name+" and use "+r.fileKey().name)
 	case invisible(v):
 		return masked.Secret{}, SecretSourceEnv, false, r.failKey(ErrBlankSecret, "secret is blank (no visible character)",
-			"set "+string(r.key)+" to the secret, or "+string(r.fileKey())+" to its file's path")
+			"set "+r.key.name+" to the secret, or "+r.fileKey().name+" to its file's path")
 	}
 	return masked.NewSecret(v), SecretSourceEnv, true, nil
 }
@@ -189,13 +183,13 @@ func (s Source) fromFile(r secretRead, path string) (masked.Secret, error) {
 // warnKeyIgnored logs that a set KEY is ignored for the set KEY_FILE beside
 // it, naming both variables and never a value.
 func warnKeyIgnored(key Key) {
-	slog.Warn("envx.secret.key_ignored", "key", string(key), "file_key", string(secretFileKey(key)))
+	slog.Warn("envx.secret.key_ignored", "key", key.name, "file_key", key.file().name)
 }
 
 // SecretFilePath is the package-level [SecretFilePath] over s.
 func (s Source) SecretFilePath(key Key) (path string, ok bool, err error) {
 	key.validate() // before the lookup, which would judge KEY_FILE's name instead
-	path, ok = s.lookup(secretFileKey(key))
+	path, ok = s.lookup(key.file())
 	if !ok {
 		return "", false, nil
 	}
@@ -212,15 +206,15 @@ func (s Source) SecretFilePath(key Key) (path string, ok bool, err error) {
 func (r secretRead) checkPath(path string) error {
 	switch {
 	case strings.TrimSpace(path) == "":
-		fix := "set " + string(r.fileKey()) + " to the secret file's path"
+		fix := "set " + r.fileKey().name + " to the secret file's path"
 		if !r.fileOnly {
-			fix += ", or unset it to use " + string(r.key)
+			fix += ", or unset it to use " + r.key.name
 		}
 		return r.fail(ErrBlankSecretFilePath, "secret file path is blank", fix)
 	case !pathinside.IsCanonical(path) || pathinside.HasDotDot(path):
 		return r.fail(ErrSecretFilePathRejected,
 			`secret file path rejected (must be clean and contain no ".." path component)`,
-			"set "+string(r.fileKey())+" to a clean path")
+			"set "+r.fileKey().name+" to a clean path")
 	}
 	return nil
 }

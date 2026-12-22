@@ -9,22 +9,23 @@ import (
 )
 
 const documentDoc = `{"openapi": "3.1.0", "info": {"title": "document fixture", "version": "1"}, "paths": {
-  "/openapi.json": {"get": {"operationId": "meta.document", "summary": "Read the API document",
-    "description": "Answers the OpenAPI document this API checks its requests and answers against.",
+  "/openapi.json": {"get": {"operationId": "document.get", "summary": "Read the API document",
+    "description": "Answers this API's committed OpenAPI document.",
     "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {}}}}}}}}}`
 
 // The document row's answer, on a root table, is within its row's shapes.
 func TestContractCoversTheDocumentRow(t *testing.T) {
-	tb := &httpwire.Table{Catalog: newCatalog(t), Endpoints: []httpwire.Endpoint{
-		httpwire.DocumentEndpoint("meta.document"),
-	}}
-	api, err := httpwire.New(described(tb), []httpwire.Binding{httpwire.DocumentBinding("meta.document")}, httpwire.WithSchema([]byte(documentDoc)))
+	d := httpwire.DescriptionAdapter()
+	tb := &httpwire.Table{Catalog: newCatalog(t), Adapters: []httpwire.AdapterUse{{
+		Adapter: &d, Mount: []string{httpwire.DocumentRow}, Skip: []string{httpwire.ReferenceRow, httpwire.APICatalogRow},
+	}}}
+	api, err := httpwire.New(described(tb), nil, httpwire.WithSchema([]byte(documentDoc)))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
 	cases := []httpwiretest.Case{
-		{Row: "meta.document", Request: request(t, http.MethodGet, "/openapi.json", "")},
-		{Row: "meta.document", Request: request(t, http.MethodHead, "/openapi.json", "")},
+		{Row: "document.get", Request: request(t, http.MethodGet, "/openapi.json", "")},
+		{Row: "document.get", Request: request(t, http.MethodHead, "/openapi.json", "")},
 	}
 	r := record(t, func(tb testing.TB) { httpwiretest.Contract(tb, api, cases) })
 	for _, s := range r.failures {

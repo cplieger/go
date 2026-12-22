@@ -3,6 +3,7 @@ package callgate_test
 import (
 	"context"
 	"errors"
+	"net/http"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -213,5 +214,68 @@ func TestProbeWaitsForSlot(t *testing.T) {
 		}
 		free2()
 		wg.Wait()
+	})
+}
+
+// TestProbe_aLimitBeforeARefusedAttemptIsLearned: a 429 with no stated end
+// on a named pool, then an attempt the gate refuses, teaches a probe the
+// limit as it teaches a call: the whole service holds on the curve.
+func TestProbe_aLimitBeforeARefusedAttemptIsLearned(t *testing.T) {
+	core := callgate.Attempt{Pool: "core", Known: true}
+	for _, tc := range []struct {
+		name string
+		run  func(t *testing.T, g *callgate.Gate, fn func(context.Context) error)
+	}{
+		{"call", func(t *testing.T, g *callgate.Gate, fn func(context.Context) error) {
+			_ = g.Bind(t.Context(), secret("key-a")).Call(t.Context(), callgate.Person, fn)
+		}},
+		{"probe", func(t *testing.T, g *callgate.Gate, fn func(context.Context) error) {
+			_, _ = g.Probe(t.Context(), secret("key-a"), fn)
+		}},
+	} {
+		inBubble(t, tc.name, func(t *testing.T) {
+			g := newGate(t, newStore(), hookFed)
+			var refused error
+			tc.run(t, g, func(ctx context.Context) error {
+				admitted(t, ctx, g, core).Done(true, http.StatusTooManyRequests)
+				_, refused = g.Admit(ctx, core)
+				return refused
+			})
+			refusal(t, refused, callgate.CodeHeld)
+			if called, err := ran(t, g.Bind(t.Context(), secret("key-a")), callgate.Person); called {
+				t.Errorf("a call after the learned limit ran, want it held")
+			} else {
+				refusal(t, err, callgate.CodeHeld)
+			}
+		})
+	}
+}
+
+// TestProbe_aLimitAnchorsToHeadersRecordedWhileItIsClassified: a probe's
+// limit meets the 429 headers another attempt recorded while Classify read
+// fn's error, so its minute counts from those headers, not Classify's
+// return, and outlasts the headers' own 20 seconds.
+func TestProbe_aLimitAnchorsToHeadersRecordedWhileItIsClassified(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var pending atomic.Pointer[callgate.Admitted]
+		g := newGate(t, newStore(), hookFed, func(c *callgate.Config) {
+			c.Classify = func(err error) callgate.Answer {
+				if adm := pending.Swap(nil); adm != nil {
+					adm.Headers(http.StatusTooManyRequests, http.Header{"Retry-After": []string{"20"}})
+					time.Sleep(10 * time.Second)
+				}
+				return classify(err)
+			}
+		})
+		core := callgate.Attempt{Pool: "core", Known: true}
+		start := time.Now()
+		_, _ = g.Probe(t.Context(), secret("key-a"), func(ctx context.Context) error {
+			admitted(t, ctx, g, callgate.Attempt{Pool: "search", Known: true}).Done(true, http.StatusOK)
+			pending.Store(admitted(t, ctx, g, core))
+			return limited(callgate.Answer{Pool: "core", RetryAfter: time.Minute})
+		})
+		if re := refusedAdmit(t, t.Context(), g, core, "upstream_held"); !re.Until.Equal(start.Add(time.Minute)) {
+			t.Errorf("Until = %v, want a minute from the headers, %v", re.Until, start.Add(time.Minute))
+		}
 	})
 }

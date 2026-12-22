@@ -16,7 +16,9 @@ type Guard interface {
 	// context that ends with the credential.
 	Admit(r *http.Request, row string, a Access, holds bool) Admission
 	// Codes are the refusal codes Admit may answer for a row with this
-	// Access; each must be PreLookup in the catalog, and neither
+	// Access; on a row listing PersonActions it is also asked for a Session
+	// Access of each RecentAuth form, which PersonGuard.Person may ask.
+	// Each code must be PreLookup in the catalog, and neither
 	// internal_error nor one of httpwire's own but person_required and
 	// accounts_unavailable.
 	Codes(a Access) []errcode.Code
@@ -40,9 +42,28 @@ type ShapeGuard interface {
 // lists an action; the binder asks it before a PersonOnly row's handler.
 type PersonGuard interface {
 	// Person answers nil when the session in ctx may take action now, else
-	// an *Error whose code is in the row's union, such as a step-up refusal
-	// from Codes; RequirePerson answers internal_error for any other error.
+	// the refusal, such as a step-up refusal from Codes; docs/binder.md
+	// "Person-only actions" says which answers the binder takes.
 	Person(ctx context.Context, action string) error
+}
+
+// RefusalAuditor is the optional part of a Guard that records a 403 the
+// guard did not decide itself, the app's own answer about the caller. The
+// binder calls Refused once, synchronously, just before it sends each such
+// answer after admission that neither Admit nor PersonGuard.Person
+// returned: a binding's own, a hold's, and the binder's person_required
+// for a key. A 401 is Admit's alone, and another service's refusal is
+// answered with a code that is neither 401 nor 403. docs/binder.md
+// "Refusals the guard did not decide" holds which answers are handed.
+type RefusalAuditor interface {
+	// Refused records e, the refusal about to answer r on row: its code,
+	// the row and the principal alone, since e is the producer's data as
+	// given. r holds only the request's method, its socket peer's address
+	// and the handler's context, which holds the admitted principal, so no
+	// credential the request carried reaches the auditor through r's
+	// fields. e is a copy, its Detail shared and read only. A panic in
+	// Refused is logged by its type and the answer still goes out.
+	Refused(r *http.Request, row string, e *Error)
 }
 
 // Shape is a principal's kind and the scopes it holds: the unit every
@@ -64,8 +85,8 @@ const (
 )
 
 // Principal is who a request runs as: anonymous, a session or a key, built
-// only by Anonymous, SessionPrincipal and KeyPrincipal. The zero Principal is none of them,
-// and no row admits it.
+// only by Anonymous, SessionPrincipal and KeyPrincipal. The zero Principal is
+// none of them, and no row admits it.
 type Principal struct {
 	ext                     any
 	credential, hint, owner string
@@ -144,8 +165,9 @@ func Refuse(p Principal, e *Error, challenge string) Admission {
 	return Admission{p: p, refusal: &refusal, challenge: challenge}
 }
 
-// Unknown answers accounts_unavailable, with the catalog's Retry-After and
-// no Account-Hint: the principal could not be looked up.
+// Unknown refuses with accounts_unavailable, with the catalog's Retry-After
+// and no Account-Hint: the principal could not be looked up. As for any
+// refusal, Guard.Codes must list the code for the row's Access.
 func Unknown() Admission {
 	return Admission{refusal: &Error{Code: CodeAccountsUnavailable, Message: "the account store is unavailable"}, unknown: true}
 }

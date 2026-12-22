@@ -110,7 +110,7 @@
         "summary": "Delete a runner"
       }
     },
-    "/api/snapshot": {
+    "/api/snapshot/import": {
       "post": {
         "description": "Imports a snapshot.",
         "operationId": "snapshot.import",

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -37,6 +38,60 @@ const (
 	msgStaleRemoved     = "filesafe.CleanupStaleTemps: removed stale temps"
 	msgStaleRemoveFail  = "filesafe.CleanupStaleTemps: some stale temps could not be removed"
 )
+
+// assertOnlyPath fails t unless every *fs.PathError and *os.LinkError in
+// err's whole unwrap tree names name: the first one errors.As finds can carry
+// the caller's name while a later one keeps another spelling. An
+// *os.LinkError names two paths and no call takes both from the caller, so
+// any one fails. It is the oracle of security.md's rule: only a cause naming
+// the path the caller passed, cleaned, may stay whole.
+func assertOnlyPath(t *testing.T, call string, err error, name string) {
+	t.Helper()
+	var walk func(error)
+	walk = func(e error) {
+		switch v := e.(type) {
+		case *fs.PathError:
+			if v == nil {
+				return
+			}
+			if v.Path != name {
+				t.Errorf("%s = %v: a *fs.PathError in its tree names %q, want %q", call, err, v.Path, name)
+			}
+		case *os.LinkError:
+			if v == nil {
+				return
+			}
+			t.Errorf("%s = %v: an *os.LinkError in its tree names %q and %q", call, err, v.Old, v.New)
+		}
+		// A node's own As can hand errors.As a path error no Unwrap reaches.
+		if as, ok := e.(interface{ As(any) bool }); ok {
+			if pe := new(*fs.PathError); as.As(pe) && *pe != nil && (*pe).Path != name {
+				t.Errorf("%s = %v: a node's As answers a *fs.PathError naming %q, want %q", call, err, (*pe).Path, name)
+			}
+			if le := new(*os.LinkError); as.As(le) && *le != nil {
+				t.Errorf("%s = %v: a node's As answers an *os.LinkError naming %q and %q", call, err, (*le).Old, (*le).New)
+			}
+		}
+		switch u := e.(type) {
+		case interface{ Unwrap() []error }:
+			for _, c := range u.Unwrap() {
+				walk(c)
+			}
+		case interface{ Unwrap() error }:
+			if c := u.Unwrap(); c != nil {
+				walk(c)
+			}
+		}
+	}
+	walk(err)
+}
+
+// assertNoPathCause fails t when err's tree holds any *fs.PathError or
+// *os.LinkError: every path it could name is one this package derived.
+func assertNoPathCause(t *testing.T, call string, err error) {
+	t.Helper()
+	assertOnlyPath(t, call, err, "\x00no path")
+}
 
 // replaceWithNonEmptyDir deletes the file at path and puts a non-empty
 // directory in its place, forcing a later removal to fail with ENOTEMPTY
@@ -89,6 +144,17 @@ func openTestRoot(t *testing.T) (*os.Root, string) {
 	}
 	t.Cleanup(func() { _ = root.Close() })
 	return root, dir
+}
+
+// mustOpenRoot opens dir as a root closed at the test's end.
+func mustOpenRoot(t *testing.T, dir string) *os.Root {
+	t.Helper()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatalf("OpenRoot(%s): %v", dir, err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+	return root
 }
 
 // plainReader wraps an io.Reader so the wrapper does NOT satisfy io.WriterTo,
@@ -300,4 +366,65 @@ func writeAndCommit(ctx context.Context, pf *PendingFile, data []byte) (Result, 
 		return Result{}, err
 	}
 	return pf.Commit(ctx)
+}
+
+// captureDefault swaps slog.Default for a capturing logger until the test
+// ends. A test calling it must not be parallel: slog.Default is process
+// state.
+func captureDefault(t *testing.T) *captureHandler {
+	t.Helper()
+	h := &captureHandler{}
+	old := slog.Default()
+	slog.SetDefault(slog.New(h))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	return h
+}
+
+// Warning messages of the owner-only forms.
+const (
+	warnPrivateDir  = "filesafe: private directory is not shown owner-only"
+	warnPrivateFile = "filesafe: private file is not shown owner-only"
+)
+
+// assertOnlyReachWarn is assertWarnedReach for a call whose reach warning is
+// its only warning.
+func assertOnlyReachWarn(t *testing.T, h *captureHandler, msg string, want *Reach) {
+	t.Helper()
+	assertWarnedReach(t, h, msg, want)
+	n := 0
+	if want != nil {
+		n = 1
+	}
+	if got := h.CountLevel(slog.LevelWarn); got != n {
+		t.Errorf("%d warnings, want %d: the reach warning is the call's only one", got, n)
+	}
+}
+
+// assertWarnedReach requires h to hold exactly one Warn of message msg whose
+// only attribute is reach, rendering want, or none when want is nil.
+func assertWarnedReach(t *testing.T, h *captureHandler, msg string, want *Reach) {
+	t.Helper()
+	var got []slog.Record
+	for _, r := range h.Records() {
+		if r.Level == slog.LevelWarn && r.Message == msg {
+			got = append(got, r)
+		}
+	}
+	if want == nil {
+		if len(got) != 0 {
+			t.Errorf("%d warnings %q, want none", len(got), msg)
+		}
+		return
+	}
+	if len(got) != 1 {
+		t.Fatalf("%d warnings %q, want one", len(got), msg)
+	}
+	var attrs []string
+	got[0].Attrs(func(a slog.Attr) bool {
+		attrs = append(attrs, a.Key+"="+a.Value.String())
+		return true
+	})
+	if w := "reach=" + want.String(); len(attrs) != 1 || attrs[0] != w {
+		t.Errorf("warning attributes = %q, want [%q]", attrs, w)
+	}
 }

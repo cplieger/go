@@ -1,3 +1,5 @@
+//go:build linux
+
 package ownersock
 
 import (
@@ -295,7 +297,7 @@ func TestConnectionErrorsRenderNoPath(t *testing.T) {
 func TestListenChmodRefusal(t *testing.T) {
 	_, path := secretSock(t)
 	old := chmod
-	chmod = func(name string, _ os.FileMode) error {
+	chmod = func(_ *os.Root, name string, _ os.FileMode) error {
 		return &fs.PathError{Op: "chmod", Path: name, Err: syscall.EPERM}
 	}
 	t.Cleanup(func() { chmod = old })
