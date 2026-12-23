@@ -1,6 +1,6 @@
 // RFC 3339 section 5.6 date-time as Go's time.Time JSON writes it: uppercase
-// T, 0 to 9 fraction digits, Z or a ±hh:mm offset. Not Date.parse, which
-// ECMA-262 (21.4.1.32) specifies only for exactly three fraction digits.
+// T, 0 to 9 fraction digits, Z or a ±hh:mm offset. Not Date.parse: the date-time
+// format ECMA-262 (21.4.1.32) specifies has no fraction or exactly three digits.
 const DATE_TIME =
   /^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\.([0-9]{1,9}))?(?:Z|([+-])([0-9]{2}):([0-9]{2}))$/;
 
@@ -31,7 +31,7 @@ const REFUSED = "parseInstant: not an RFC 3339 date-time";
 /**
  * Reads a wire instant, RFC 3339 `date-time` as a Go server writes it (uppercase `T`, 0 to 9
  * fraction digits, `Z` or a `±hh:mm` offset), as Unix milliseconds. Digits past the third are
- * truncated toward the earlier millisecond, so two instants within one millisecond compare equal.
+ * truncated toward the earlier millisecond, so two instants in the same millisecond compare equal.
  * Any other text throws a `SyntaxError` that names none of it, since it comes from a server.
  * Compare instants through this, never as text; a `<time datetime>` takes
  * `new Date(parseInstant(text)).toISOString()`.
