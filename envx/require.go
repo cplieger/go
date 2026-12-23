@@ -243,40 +243,30 @@ func (r secretRead) notRegular() error {
 		r.pointFile("a readable regular file"))
 }
 
-// privacy is why the file f is open on is not private to the app's user, as
-// a fixed reason: filesafe's reach in words, "owned by another user", or
-// "reach unproven" for a file that is not an *os.File; "" for a private
-// file. Another CheckDataFile failure, such as a failed stat, is an
-// unreadable file.
-func (r secretRead) privacy(f fs.File) (string, error) {
-	file, ok := f.(*os.File)
-	if !ok {
-		return "reach unproven", nil
-	}
-	reach, err := filesafe.CheckDataFile(file)
-	switch {
-	case errors.Is(err, filesafe.ErrNotOwned):
-		return "owned by another user", nil
-	case err != nil:
-		return "", r.unreadable("stat", err)
-	case reach != nil:
-		return reach.String(), nil
-	}
-	return "", nil
-}
-
-// checkPrivate warns once when the file f is open on is not private, or with
-// ownerOnly refuses it, before any byte is read.
+// checkPrivate judges, before any byte is read, who can reach the file f is
+// open on: nobody but the app's user passes; otherwise one warning names a
+// fixed reason, filesafe's reach in words, "owned by another user", or
+// "reach unproven" for a file that is not an *os.File, and ownerOnly refuses
+// the file instead. Another CheckDataFile failure, such as a failed stat, is
+// an unreadable file.
 func (r secretRead) checkPrivate(f fs.File) error {
-	reason, err := r.privacy(f)
-	switch {
-	case err != nil:
-		return err
-	case reason == "":
-		return nil
-	case r.ownerOnly:
+	reason := "reach unproven"
+	if file, ok := f.(*os.File); ok {
+		reach, err := filesafe.CheckDataFile(file)
+		switch {
+		case errors.Is(err, filesafe.ErrNotOwned):
+			reason = "owned by another user"
+		case err != nil:
+			return r.unreadable("stat", err)
+		case reach == nil:
+			return nil
+		default:
+			reason = reach.String()
+		}
+	}
+	if r.ownerOnly {
 		return r.fail(ErrSecretFileNotPrivate, "secret file is not private ("+reason+")",
-			"make the file owned and readable by the app's user alone")
+			"make the file owned by the app's user and reachable by no one else")
 	}
 	slog.Warn("envx.secret.file_reachable", "key", r.key.name, "file_key", r.fileKey().name, "reason", reason)
 	return nil
@@ -286,8 +276,8 @@ func (r secretRead) checkPrivate(f fs.File) error {
 // through one handle, so the file whose type, size and privacy are checked is
 // the one read. The content is returned only once the file has closed
 // cleanly, since an opener may report a failed read only when it closes.
-// Every call into the file runs under guard, since an opener's file is the
-// app's code.
+// Every call into the fs.File runs under guard, since an opener's file is the
+// app's code; the *os.File checks call none of it.
 func (s Source) readSecretFile(r secretRead, path string) (data []byte, err error) {
 	f, err := s.openSecretFile(r, path)
 	if err != nil {

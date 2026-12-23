@@ -4,13 +4,13 @@ This page lists, newest first, each change of envx that asks you to make an edit
 
 ## Secret files open without following a final symlink
 
-envx opens the file `KEY_FILE` names without following a symbolic link at its final component, and refuses such a link with `ErrSecretFileUnreadable` (`a symbolic link`). It then checks who can reach the open file and, for a file that is not private, logs one `envx.secret.file_reachable` warning and reads it. Make these edits:
+With the default opener, envx opens the file `KEY_FILE` names without following a symbolic link at its final component, and refuses such a link with `ErrSecretFileUnreadable` (`a symbolic link`). An injected `Source.Open` keeps its own link handling. Before reading, envx then checks who can reach the open file and, for a file that is not private, logs one `envx.secret.file_reachable` warning and reads it. Make these edits:
 
 1. Point `KEY_FILE` at the file itself, not at a link to it.
 2. On Kubernetes, mount the Secret's key as a regular file: a `subPath` mount, or an init container that copies it into an `emptyDir`. After a rotation of the Secret, recreate the Pods; restarting the container is not enough.
-3. Expect `envx.secret.file_reachable` for a file other users can reach or another user owns, such as a default Docker secret (root-owned, 0444). Make the file 0600 and owned by the app's user, or accept the warning.
-4. In an app that runs code of other users, pass `envx.OwnerOnlyFile()` and `envx.FileOnly()` to the secret call, which then refuses such a file with `ErrSecretFileNotPrivate`, and keep the key's folder unwritable by those users.
-5. Update a test that injects `Source.Open` and counts warnings: a file that is not an `*os.File` now adds one `envx.secret.file_reachable` record with the reason `reach unproven`.
+3. Expect `envx.secret.file_reachable` for a file other users can reach or another user owns, such as a Swarm secret mounted root-owned and 0444. Make the file 0600 and owned by the app's user, or accept the warning. For a Compose secret whose source is a file, set the owner and mode on the host file.
+4. In an app that runs code of other users, pass `envx.OwnerOnlyFile()` and `envx.FileOnly()` to `Secret` or `OptionalSecret`, which then refuse such a file with `ErrSecretFileNotPrivate`, and keep the key's folder unwritable by those users. `SecretWithSource` takes no option.
+5. Update a test that injects `Source.Open` and counts warnings: without `OwnerOnlyFile()`, a file that is not an `*os.File` now adds one `envx.secret.file_reachable` record with the reason `reach unproven`.
 
 ## envx builds for Linux only
 

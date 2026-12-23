@@ -1,15 +1,18 @@
 package envx
 
 import (
+	"errors"
 	"io/fs"
 	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/fstest"
 
+	"github.com/cplieger/go/filesafe"
 	"github.com/cplieger/go/masked"
 )
 
@@ -25,10 +28,30 @@ func reachableFile(t *testing.T, perm fs.FileMode) string {
 	if err := os.Chmod(p, perm); err != nil {
 		t.Fatal(err)
 	}
-	if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != perm {
-		t.Fatalf("fixture mode = %v, %v; want %v", fi.Mode().Perm(), err, perm)
+	fi, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != perm {
+		t.Fatalf("fixture mode = %v, want %v", fi.Mode().Perm(), perm)
 	}
 	return p
+}
+
+// reachOf is filesafe's verdict on the file at p in words, which depends on
+// whether the filesystem keeps access-control lists; a private file fails t.
+func reachOf(t *testing.T, p string) string {
+	t.Helper()
+	f, err := os.Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	reach, err := filesafe.CheckDataFile(f)
+	if err != nil || reach == nil {
+		t.Fatalf("filesafe.CheckDataFile(fixture) = %v, %v; want a reach", reach, err)
+	}
+	return reach.String()
 }
 
 // foreignFile is a 0600 file owned by another uid, which only root can make
@@ -46,23 +69,45 @@ func foreignFile(t *testing.T) string {
 }
 
 // ownerOnlyCalls are the secret calls that take options, each with
-// FileOnly and OwnerOnlyFile, as a runner app reads its key.
-func ownerOnlyCalls(src Source) map[string]func(Key) (masked.Secret, error) {
-	calls := map[string]func(Key) (masked.Secret, error){
-		"Source.Secret": func(k Key) (masked.Secret, error) { return src.Secret(k, FileOnly(), OwnerOnlyFile()) },
-		"Source.OptionalSecret": func(k Key) (masked.Secret, error) {
-			v, _, err := src.OptionalSecret(k, FileOnly(), OwnerOnlyFile())
-			return v, err
-		},
-	}
-	if src.Open == nil {
-		calls["Secret"] = func(k Key) (masked.Secret, error) { return Secret(k, FileOnly(), OwnerOnlyFile()) }
-		calls["OptionalSecret"] = func(k Key) (masked.Secret, error) {
-			v, _, err := OptionalSecret(k, FileOnly(), OwnerOnlyFile())
-			return v, err
+// OwnerOnlyFile alone or with FileOnly too.
+func ownerOnlyCalls(src Source) map[string]func(Key) (masked.Secret, bool, error) {
+	calls := map[string]func(Key) (masked.Secret, bool, error){}
+	for name, opts := range map[string][]SecretOption{"": {OwnerOnlyFile()}, ", FileOnly": {FileOnly(), OwnerOnlyFile()}} {
+		calls["Source.Secret"+name] = func(k Key) (masked.Secret, bool, error) {
+			v, err := src.Secret(k, opts...)
+			return v, err == nil, err
+		}
+		calls["Source.OptionalSecret"+name] = func(k Key) (masked.Secret, bool, error) { return src.OptionalSecret(k, opts...) }
+		if src.Lookup == nil && src.Open == nil {
+			calls["Secret"+name] = func(k Key) (masked.Secret, bool, error) {
+				v, err := Secret(k, opts...)
+				return v, err == nil, err
+			}
+			calls["OptionalSecret"+name] = func(k Key) (masked.Secret, bool, error) { return OptionalSecret(k, opts...) }
 		}
 	}
 	return calls
+}
+
+// wantRefused checks that call refused the file as not private for reason,
+// with ok false and the zero Secret, naming no path, content or uid.
+func wantRefused(t *testing.T, call string, v masked.Secret, ok bool, err error, reason string, omit ...string) {
+	t.Helper()
+	assertSecretErr(t, err, ErrSecretFileNotPrivate)
+	subject := "secret ENVX_PF from ENVX_PF_FILE"
+	if strings.Contains(call, "FileOnly") {
+		subject = "secret from ENVX_PF_FILE"
+	}
+	if want := subject + ": secret file is not private (" + reason + "); make the file owned by the app's user and reachable by no one else"; err == nil || err.Error() != want {
+		t.Errorf("%s err = %v, want %q", call, err, want)
+	}
+	if ok || !v.IsZero() {
+		t.Errorf("%s = (%q, %v) with the error, want the zero Secret and false", call, v.Reveal(), ok)
+	}
+	assertPermittedErrorTree(t, err)
+	for _, s := range append(omit, privateCanary, "65534", "uid") {
+		assertErrorOmits(t, err, s)
+	}
 }
 
 // wantReachable checks that rec holds exactly one envx.secret.file_reachable
@@ -77,50 +122,10 @@ func wantReachable(t *testing.T, rec *recorder, reason string) {
 	}
 }
 
-// TestSecret_refuses_a_final_symlink pins the no-follow open: a symbolic link
-// at KEY_FILE's final component is ErrSecretFileUnreadable with a fixed
-// reason and the zero Secret, while a link in a folder above the file
-// resolves.
+// TestSecret_refuses_a_final_symlink uses the layout the kubelet's
+// AtomicWriter writes (https://github.com/kubernetes/kubernetes/blob/master/pkg/volume/util/atomic_writer.go),
+// where each key is a symlink through ..data to a timestamped directory.
 func TestSecret_refuses_a_final_symlink(t *testing.T) {
-	dir := t.TempDir()
-	target := writeSecretFile(t, dir, "target", privateCanary+"\n")
-	if err := os.Symlink(target, filepath.Join(dir, "link")); err != nil {
-		t.Fatal(err)
-	}
-	unsetEnv(t, "ENVX_PF")
-	t.Run("a link at the file", func(t *testing.T) {
-		t.Setenv("ENVX_PF_FILE", filepath.Join(dir, "link"))
-		rec := captureWarns(t)
-		v, err := Secret(K("ENVX_PF"))
-		assertSecretErr(t, err, ErrSecretFileUnreadable)
-		if want := "secret ENVX_PF from ENVX_PF_FILE: secret file could not be read: a symbolic link; point ENVX_PF_FILE at the file itself"; err == nil || err.Error() != want {
-			t.Errorf("err = %v, want %q", err, want)
-		}
-		if !v.IsZero() || len(rec.msgs) != 0 {
-			t.Errorf("Secret() = %q with records %q, want the zero Secret and no record", v.Reveal(), rec.msgs)
-		}
-		assertPermittedErrorTree(t, err)
-		assertErrorOmits(t, err, dir)
-		assertErrorOmits(t, err, privateCanary)
-	})
-	t.Run("a link above the file", func(t *testing.T) {
-		link := filepath.Join(t.TempDir(), "above")
-		if err := os.Symlink(dir, link); err != nil {
-			t.Fatal(err)
-		}
-		t.Setenv("ENVX_PF_FILE", filepath.Join(link, "target"))
-		if v, err := Secret(K("ENVX_PF")); err != nil || v.Reveal() != privateCanary {
-			t.Errorf("Secret() = (%q, %v), want (%q, nil)", v.Reveal(), err, privateCanary)
-		}
-	})
-}
-
-// TestSecret_refuses_a_Kubernetes_secret_volume_key shows the layout the
-// kubelet's AtomicWriter writes (https://github.com/kubernetes/kubernetes/blob/master/pkg/volume/util/atomic_writer.go):
-// each key is a symlink through ..data to a timestamped directory. The key is
-// refused, and the regular file a subPath mount or an init copy gives is
-// read.
-func TestSecret_refuses_a_Kubernetes_secret_volume_key(t *testing.T) {
 	dir := t.TempDir()
 	stamp := "..2026_12_01_10_00_00.000000001"
 	if err := os.Mkdir(filepath.Join(dir, stamp), 0o700); err != nil {
@@ -134,43 +139,56 @@ func TestSecret_refuses_a_Kubernetes_secret_volume_key(t *testing.T) {
 		t.Fatal(err)
 	}
 	unsetEnv(t, "ENVX_PF")
-	t.Setenv("ENVX_PF_FILE", filepath.Join(dir, "token"))
-	if _, err := Secret(K("ENVX_PF")); err == nil || !strings.HasSuffix(err.Error(), ": a symbolic link; point ENVX_PF_FILE at the file itself") {
-		t.Errorf("Secret() of the key's link: err = %v, want the symbolic link refusal", err)
-	}
-	t.Setenv("ENVX_PF_FILE", file)
-	if v, err := Secret(K("ENVX_PF")); err != nil || v.Reveal() != privateCanary {
-		t.Errorf("Secret() of the regular file = (%q, %v), want (%q, nil)", v.Reveal(), err, privateCanary)
+	t.Run("the key's link", func(t *testing.T) {
+		t.Setenv("ENVX_PF_FILE", filepath.Join(dir, "token"))
+		rec := captureWarns(t)
+		v, err := Secret(K("ENVX_PF"))
+		assertSecretErr(t, err, ErrSecretFileUnreadable)
+		if want := "secret ENVX_PF from ENVX_PF_FILE: secret file could not be read: a symbolic link; point ENVX_PF_FILE at the file itself"; err == nil || err.Error() != want {
+			t.Errorf("err = %v, want %q", err, want)
+		}
+		if !v.IsZero() || len(rec.msgs) != 0 {
+			t.Errorf("Secret() = %q with records %q, want the zero Secret and no record", v.Reveal(), rec.msgs)
+		}
+		assertPermittedErrorTree(t, err)
+		assertErrorOmits(t, err, dir)
+		assertErrorOmits(t, err, privateCanary)
+	})
+	for name, p := range map[string]string{"a link above the file": filepath.Join(dir, "..data", "token"), "the regular file": file} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("ENVX_PF_FILE", p)
+			if v, err := Secret(K("ENVX_PF")); err != nil || v.Reveal() != privateCanary {
+				t.Errorf("Secret() = (%q, %v), want (%q, nil)", v.Reveal(), err, privateCanary)
+			}
+		})
 	}
 }
 
-// TestSecret_warns_on_a_file_that_is_not_private pins the default: a file the
-// app's user owns at 0600 is read with no record, and one other users can
-// reach, or another user owns, is read with one envx.secret.file_reachable
-// warning whose reason is fixed text.
+// TestSecret_warns_on_a_file_that_is_not_private pins the default: the
+// reason is filesafe's verdict, and nothing is logged for a private file.
 func TestSecret_warns_on_a_file_that_is_not_private(t *testing.T) {
 	unsetEnv(t, "ENVX_PF")
 	for _, tc := range []struct {
 		name   string
 		file   func(*testing.T) string
-		reason string
+		reason func(*testing.T, string) string
 	}{
 		{name: "0600, the app's own", file: func(t *testing.T) string { return reachableFile(t, 0o600) }},
-		{name: "0644", file: func(t *testing.T) string { return reachableFile(t, 0o644) }, reason: "file reachable by owning group, everyone"},
-		{name: "0640", file: func(t *testing.T) string { return reachableFile(t, 0o640) }, reason: "file reachable by owning group"},
-		{name: "owned by another user", file: foreignFile, reason: "owned by another user"},
+		{name: "0644", file: func(t *testing.T) string { return reachableFile(t, 0o644) }, reason: reachOf},
+		{name: "0640", file: func(t *testing.T) string { return reachableFile(t, 0o640) }, reason: reachOf},
+		{name: "owned by another user", file: foreignFile, reason: func(*testing.T, string) string { return "owned by another user" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := tc.file(t)
 			t.Setenv("ENVX_PF_FILE", p)
 			rec := captureWarns(t)
 			v, err := Secret(K("ENVX_PF"))
-			if tc.reason == "" {
+			if tc.reason == nil {
 				if len(rec.msgs) != 0 {
 					t.Errorf("logged %q, want no record", rec.msgs)
 				}
 			} else {
-				wantReachable(t, rec, tc.reason)
+				wantReachable(t, rec, tc.reason(t, p))
 			}
 			if err != nil || v.Reveal() != privateCanary {
 				t.Errorf("Secret() = (%q, %v), want (%q, nil)", v.Reveal(), err, privateCanary)
@@ -187,18 +205,17 @@ func TestSecret_warns_on_a_file_that_is_not_private(t *testing.T) {
 }
 
 // TestOwnerOnlyFile_refuses_a_file_that_is_not_private pins the opt-in
-// refusal: ErrSecretFileNotPrivate with the reason and the zero Secret, with
-// no record, through every call that takes options; a private file passes.
+// refusal through every call that takes options, with and without FileOnly.
 func TestOwnerOnlyFile_refuses_a_file_that_is_not_private(t *testing.T) {
 	unsetEnv(t, "ENVX_PF")
 	for _, tc := range []struct {
 		name   string
 		file   func(*testing.T) string
-		reason string
+		reason func(*testing.T, string) string
 	}{
 		{name: "0600, the app's own", file: func(t *testing.T) string { return reachableFile(t, 0o600) }},
-		{name: "0644", file: func(t *testing.T) string { return reachableFile(t, 0o644) }, reason: "file reachable by owning group, everyone"},
-		{name: "owned by another user", file: foreignFile, reason: "owned by another user"},
+		{name: "0644", file: func(t *testing.T) string { return reachableFile(t, 0o644) }, reason: reachOf},
+		{name: "owned by another user", file: foreignFile, reason: func(*testing.T, string) string { return "owned by another user" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := tc.file(t)
@@ -206,38 +223,33 @@ func TestOwnerOnlyFile_refuses_a_file_that_is_not_private(t *testing.T) {
 			for call, get := range ownerOnlyCalls(Source{}) {
 				t.Run(call, func(t *testing.T) {
 					rec := captureWarns(t)
-					v, err := get(K("ENVX_PF"))
+					v, ok, err := get(K("ENVX_PF"))
 					if len(rec.msgs) != 0 {
 						t.Errorf("logged %q, want no record", rec.msgs)
 					}
-					if tc.reason == "" {
-						if err != nil || v.Reveal() != privateCanary {
-							t.Errorf("%s = (%q, %v), want (%q, nil)", call, v.Reveal(), err, privateCanary)
+					if tc.reason == nil {
+						if err != nil || !ok || v.Reveal() != privateCanary {
+							t.Errorf("%s = (%q, %v, %v), want (%q, true, nil)", call, v.Reveal(), ok, err, privateCanary)
 						}
 						return
 					}
-					assertSecretErr(t, err, ErrSecretFileNotPrivate)
-					want := "secret from ENVX_PF_FILE: secret file is not private (" + tc.reason + "); make the file owned and readable by the app's user alone"
-					if err == nil || err.Error() != want {
-						t.Errorf("%s err = %v, want %q", call, err, want)
-					}
-					if !v.IsZero() {
-						t.Errorf("%s returned %q with the error, want the zero Secret", call, v.Reveal())
-					}
-					assertPermittedErrorTree(t, err)
-					for _, s := range []string{p, privateCanary, "65534", "uid"} {
-						assertErrorOmits(t, err, s)
-					}
+					wantRefused(t, call, v, ok, err, tc.reason(t, p), p)
 				})
 			}
 		})
 	}
+	t.Run("an inline KEY", func(t *testing.T) {
+		t.Setenv("ENVX_PF", "inline")
+		unsetEnv(t, "ENVX_PF_FILE")
+		if v, err := Secret(K("ENVX_PF"), OwnerOnlyFile()); err != nil || v.Reveal() != "inline" {
+			t.Errorf("Secret(OwnerOnlyFile) = (%q, %v), want (inline, nil): the option judges only a file", v.Reveal(), err)
+		}
+	})
 }
 
 // TestSecret_an_injected_file_has_an_unproven_reach pins an injected opener's
-// fs.File that is not an *os.File: the default reads it with one "reach
-// unproven" warning, and OwnerOnlyFile refuses it before its Read runs. An
-// *os.File it returns gets the real check.
+// fs.File that is not an *os.File; an *os.File it returns gets the real
+// check.
 func TestSecret_an_injected_file_has_an_unproven_reach(t *testing.T) {
 	newOpener := func(t *testing.T, mayRead bool) *fakeOpener {
 		o := &fakeOpener{files: fstest.MapFS{"secret": {Data: []byte(privateCanary)}}}
@@ -258,7 +270,7 @@ func TestSecret_an_injected_file_has_an_unproven_reach(t *testing.T) {
 			t.Errorf("Secret() = (%q, %v), want (%q, nil)", v.Reveal(), err, privateCanary)
 		}
 	})
-	t.Run("an *os.File is checked as the default opener's", func(t *testing.T) {
+	t.Run("an *os.File", func(t *testing.T) {
 		p := reachableFile(t, 0o644)
 		open := func(name string) (fs.File, error) { return os.Open(name) }
 		rec := captureWarns(t)
@@ -266,22 +278,63 @@ func TestSecret_an_injected_file_has_an_unproven_reach(t *testing.T) {
 		if v, err := src.Secret(K("ENVX_PF")); err != nil || v.Reveal() != privateCanary {
 			t.Errorf("Secret() = (%q, %v), want (%q, nil)", v.Reveal(), err, privateCanary)
 		}
-		wantReachable(t, rec, "file reachable by owning group, everyone")
+		wantReachable(t, rec, reachOf(t, p))
 	})
 	t.Run("OwnerOnlyFile", func(t *testing.T) {
 		o := newOpener(t, false)
-		for call, get := range ownerOnlyCalls(Source{Lookup: env, Open: o.Open}) {
+		calls := ownerOnlyCalls(Source{Lookup: env, Open: o.Open})
+		for call, get := range calls {
 			t.Run(call, func(t *testing.T) {
-				_, err := get(K("ENVX_PF"))
-				assertSecretErr(t, err, ErrSecretFileNotPrivate)
-				if want := "secret from ENVX_PF_FILE: secret file is not private (reach unproven); make the file owned and readable by the app's user alone"; err == nil || err.Error() != want {
-					t.Errorf("%s err = %v, want %q", call, err, want)
-				}
+				v, ok, err := get(K("ENVX_PF"))
+				wantRefused(t, call, v, ok, err, "reach unproven")
 			})
 		}
-		if o.closes != len(o.names) {
-			t.Errorf("opened %d files and closed %d, want each closed", len(o.names), o.closes)
+		if len(o.names) != len(calls) || o.closes != len(calls) {
+			t.Errorf("opened %d and closed %d files, want %d each", len(o.names), o.closes, len(calls))
 		}
+	})
+}
+
+// TestSecret_judges_the_descriptor_it_reads pins lead 8664's rule: the
+// verdict comes from the open descriptor, so a file swapped in at the path
+// after the open is neither judged nor read, and a descriptor whose stat
+// fails is an unreadable file.
+func TestSecret_judges_the_descriptor_it_reads(t *testing.T) {
+	unsetEnv(t, "ENVX_PF")
+	t.Run("a file swapped in after the open", func(t *testing.T) {
+		p := reachableFile(t, 0o600)
+		other := filepath.Join(filepath.Dir(p), "other")
+		if err := os.WriteFile(other, []byte("swapped"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		secretStatHook = func() {
+			if err := os.Rename(other, p); err != nil {
+				t.Error(err)
+			}
+		}
+		t.Cleanup(func() { secretStatHook = nil })
+		t.Setenv("ENVX_PF_FILE", p)
+		rec := captureWarns(t)
+		if v, err := Secret(K("ENVX_PF")); err != nil || v.Reveal() != privateCanary || len(rec.msgs) != 0 {
+			t.Errorf("Secret() = (%q, %v) with records %q, want (%q, nil) and no record", v.Reveal(), err, rec.msgs, privateCanary)
+		}
+	})
+	t.Run("a descriptor whose stat fails", func(t *testing.T) {
+		p := reachableFile(t, 0o600)
+		var opened *os.File
+		open := func(name string) (fs.File, error) {
+			f, err := os.Open(name)
+			opened = f
+			return f, err
+		}
+		secretStatHook = func() { _ = opened.Close() }
+		t.Cleanup(func() { secretStatHook = nil })
+		_, err := Source{Lookup: mapLookup(map[string]string{"ENVX_PF_FILE": p}), Open: open}.Secret(K("ENVX_PF"))
+		assertSecretErr(t, err, ErrSecretFileUnreadable)
+		if err == nil || !errors.Is(err, fs.ErrClosed) || !strings.Contains(err.Error(), ": stat: ") {
+			t.Errorf("err = %v, want the stat step's fs.ErrClosed", err)
+		}
+		assertErrorOmits(t, err, p)
 	})
 }
 
@@ -297,5 +350,33 @@ func TestFileOnly_counts_its_two_warnings_apart(t *testing.T) {
 	}
 	if len(rec.msgs) != 2 || rec.count("envx.secret.key_ignored") != 1 || rec.count("envx.secret.file_reachable") != 1 {
 		t.Errorf("logged %q, want envx.secret.key_ignored and envx.secret.file_reachable once each", rec.msgs)
+	}
+}
+
+// TestSecret_a_root_owned_file_seen_by_another_user is the unprivileged
+// witness of the foreign-owner rows, which need root to make their file.
+func TestSecret_a_root_owned_file_seen_by_another_user(t *testing.T) {
+	const p = "/etc/passwd"
+	skip := "needs a non-root user and a root-owned, world-readable " + p
+	fi, err := os.Stat(p)
+	if os.Geteuid() == 0 || err != nil {
+		t.Skip(skip)
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || st.Uid != 0 || fi.Mode().Perm()&0o004 == 0 {
+		t.Skip(skip)
+	}
+	unsetEnv(t, "ENVX_PF")
+	t.Setenv("ENVX_PF_FILE", p)
+	rec := captureWarns(t)
+	if _, err := Secret(K("ENVX_PF")); err != nil {
+		t.Errorf("Secret() err = %v, want the file read", err)
+	}
+	wantReachable(t, rec, "owned by another user")
+	for call, get := range ownerOnlyCalls(Source{}) {
+		v, ok, err := get(K("ENVX_PF"))
+		assertSecretErr(t, err, ErrSecretFileNotPrivate)
+		if ok || !v.IsZero() || err == nil || !strings.Contains(err.Error(), "(owned by another user)") {
+			t.Errorf("%s = (%v, %v), want the owner refusal", call, ok, err)
+		}
 	}
 }
