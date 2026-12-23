@@ -33,7 +33,7 @@ func loadPromtool(path string) (map[string][]map[string]string, error) {
 	}
 	var f promtoolFile
 	if err := yaml.Unmarshal(data, &f); err != nil {
-		return nil, decodeError(promtoolRole, data, err)
+		return nil, decodeError(promtoolRole, err)
 	}
 	out := map[string][]map[string]string{}
 	for _, tc := range f.Tests {

@@ -42,15 +42,9 @@ type PromQL struct {
 }
 
 // CheckPromQL checks dir/promql.yaml and dir/promql_test.yaml against the
-// registry app.Build returns: each series and label a rule reads is on the
-// page, a matcher on a measure.WithValues label names declared values, by a
-// plain list for a pattern, any other selector matches a served series, both
-// skipping job and instance, condition selectors name listed, filtered codes,
-// every code is decided, the condition family serves app.Read at scrape time,
-// and each alert has a firing promtool case and a Released entry. Each finding
-// is one t.Errorf; an unreadable file or registry is t.Fatalf. A failure
-// names its subject by number and position and shows the registry's names,
-// never the rule file's text, a served label value or an app's error.
+// registry app.Build returns, as docs/alert-rules.md describes. Each finding
+// is one t.Errorf. A rule file, registry or condition read the check cannot
+// use is t.Fatalf. docs/alert-rule-failures.md says what a failure names.
 func CheckPromQL(t testing.TB, dir string, app PromQL) {
 	t.Helper()
 	rules, err := load(promqlRole, filepath.Join(dir, promqlRole.name))
@@ -124,9 +118,9 @@ func gather(t testing.TB, app *PromQL) ([]measure.Declaration, []measure.Family,
 	return reg.Declarations(), fams, a, readErr
 }
 
-// readRecorder wraps an app's read and keeps the last answer it gave
-// while a Gather ran, with the number of the call that gave it, counted as
-// the calls start.
+// readRecorder wraps an app's read and keeps the answer of the call that
+// finished last while a Gather ran, with that call's number, counted as the
+// calls start.
 type readRecorder struct {
 	read      ConditionRead
 	config    map[string][]string
@@ -162,7 +156,8 @@ func (r *readRecorder) start() {
 	r.gathering = true
 }
 
-// answer is what the read gave in its last call during the Gather.
+// answer is what the read gave in the call that finished last during the
+// Gather.
 type answer struct {
 	config map[string][]string
 	active []health.Condition
@@ -173,8 +168,10 @@ func (r *readRecorder) stop() (answer, error) {
 	defer r.mu.Unlock()
 	r.gathering = false
 	switch {
-	case r.last == 0:
+	case r.calls == 0:
 		return answer{}, errors.New("the condition read was not called during Gather, so the family is not read at scrape time")
+	case r.last == 0:
+		return answer{}, errors.New("no call of the condition read finished during Gather, so the family is not read at scrape time")
 	case r.err != nil:
 		return answer{}, fmt.Errorf("call %d of the condition read during Gather returned an error", r.last)
 	}
@@ -770,7 +767,7 @@ func (c *promChecker) condition(ri int, at site, path []step, groups [][]promMat
 	var out []string
 	var codes []string
 	for gi, group := range groups {
-		named, problems := c.groupCodes(at, gi, len(groups), group)
+		named, problems := c.groupCodes(at, orGroup{i: gi, of: len(groups)}, group)
 		out = append(out, problems...)
 		codes = append(codes, named...)
 	}
@@ -794,30 +791,43 @@ func (c *promChecker) condition(ri int, at site, path []step, groups [][]promMat
 	return out
 }
 
-// groupCodes reads matcher group gi of a selector's n groups: the codes it
-// names and its problems, an or-group named when n is more than 1.
-func (c *promChecker) groupCodes(at site, gi, n int, group []promMatcher) (named, problems []string) {
-	named, idN, problems := c.codeMatchers(at, group)
+// orGroup is matcher group i of a selector's groups, of in all.
+type orGroup struct {
+	i, of int
+}
+
+// groupCodes reads one matcher group g of the selector at: the codes it
+// names and its problems, the or-group named when there is more than one.
+func (c *promChecker) groupCodes(at site, g orGroup, group []promMatcher) (named, problems []string) {
+	named, ids, problems := c.codeMatchers(at, group)
 	if len(named) == 0 && len(problems) == 0 {
 		gat := at
-		if n > 1 {
-			gat = site(fmt.Sprintf("%s or-group %d", at, gi+1))
+		if g.of > 1 {
+			gat = site(fmt.Sprintf("%s or-group %d", at, g.i+1))
 		}
 		problems = append(problems, string(gat)+" has no code matcher, so it selects codes nobody decided on")
 	}
-	if idN > 0 {
-		problems = append(problems, c.subjectless(at, idN, named)...)
+	if len(ids) > 0 {
+		problems = append(problems, c.subjectless(at, ids, named)...)
 	}
 	return named, problems
 }
 
-// subjectless reports each code the id matcher numbered idN sits beside
-// that has no subject, so no instance of it has an id.
-func (c *promChecker) subjectless(at site, idN int, named []string) []string {
+// subjectless reports each code that the id matchers numbered ids sit
+// beside and that has no subject, so no instance of it has an id.
+func (c *promChecker) subjectless(at site, ids []int, named []string) []string {
+	which := fmt.Sprintf("matcher %d matches", ids[0])
+	if len(ids) > 1 {
+		nums := make([]string, len(ids))
+		for i, n := range ids {
+			nums[i] = strconv.Itoa(n)
+		}
+		which = "matchers " + strings.Join(nums, ", ") + " match"
+	}
 	var out []string
 	for _, code := range named {
 		if !slices.ContainsFunc(c.codes, func(cd health.Code) bool { return cd.Name == code && cd.Subject != "" }) {
-			out = append(out, fmt.Sprintf("%s matcher %d matches id on %s, which has no subject", at, idN, c.code(code)))
+			out = append(out, fmt.Sprintf("%s %s id on %s, which has no subject", at, which, c.code(code)))
 		}
 	}
 	return out
@@ -831,12 +841,13 @@ func (c *promChecker) code(name string) string {
 
 // codeMatchers reads one matcher group's code matchers: each = a literal
 // or =~ an alternation of literals, naming listed codes. It also gives the
-// number of the group's id matcher, or 0. at names the selector.
-func (c *promChecker) codeMatchers(at site, group []promMatcher) (named []string, idN int, problems []string) {
+// numbers of the group's id matchers, in the order written. at names the
+// selector.
+func (c *promChecker) codeMatchers(at site, group []promMatcher) (named []string, ids []int, problems []string) {
 	for _, m := range group {
 		switch {
 		case m.Label == "id":
-			idN = m.n
+			ids = append(ids, m.n)
 		case m.Label != codeLabel:
 		case m.IsNegative:
 			problems = append(problems, fmt.Sprintf("%s matcher %d matches code by != or !~, which selects codes nobody decided on", at, m.n))
@@ -854,7 +865,7 @@ func (c *promChecker) codeMatchers(at site, group []promMatcher) (named []string
 			}
 		}
 	}
-	return named, idN, problems
+	return named, ids, problems
 }
 
 // codeValues splits a positive code matcher into its values: the listed

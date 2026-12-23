@@ -669,6 +669,10 @@ func TestCheckPromQLConditionRules(t *testing.T) {
 			},
 		},
 		{
+			"two id matchers in one group beside a code with no subject", `app_condition{code="store_full",id="a",id!="b"} == 1`,
+			[]string{"alertrules: rule 7 (line 34) of promql.yaml: selector 1 matchers 2, 3 match id on PromQL.Codes[1], which has no subject"},
+		},
+		{
 			"two or-groups with no code matcher", `app_condition{id="a" or id="b"} == 1`,
 			[]string{
 				"alertrules: rule 7 (line 34) of promql.yaml: selector 1 or-group 1 has no code matcher, so it selects codes nobody decided on",
@@ -697,6 +701,15 @@ func TestCheckPromQLConditionRules(t *testing.T) {
 		{
 			"an upper-case function is named in lower case", `MAX by (code) (COUNT_OVER_TIME(app_condition{code="store_full"}[5m])) > 0`,
 			[]string{"alertrules: rule 7 (line 34) of promql.yaml: selector 1 reaches count_over_time before a comparison that drops 0 (== 1, > 0 or != 0)"},
+		},
+		{
+			"an upper-case aggregation is named in lower case", `SUM by (code) (app_condition{code="store_full"}) == 1`,
+			[]string{`alertrules: rule 7 (line 34) of promql.yaml: selector 1 reaches sum before a comparison that drops 0 (== 1, > 0 or != 0)`},
+		},
+		{
+			"an upper-case operator is named in lower case",
+			`app_condition{code="connection_stopped"} == 1 UNLESS on (job, instance) app_condition{code="store_full"}`,
+			[]string{unfiltered},
 		},
 		{
 			"code on the right of and", `app_build_info and on (job, instance) app_condition{code="store_full"} == 1`,
@@ -731,10 +744,11 @@ func TestCheckPromQLDecided(t *testing.T) {
 	t.Run("a code is named by its first index, a repeat counted", func(t *testing.T) {
 		app := goodApp(goodRules)
 		app.Codes = health.Codes{codes[0], codes[1], codes[1], codes[2]}
-		app.NoRule = map[string]string{"token_missing": "", "zz_gone": "x"}
+		app.NoRule = map[string]string{"store_full": "x", "token_missing": "", "zz_gone": "x"}
 		report(t, checkPromQL(t, goodRules, goodPromtool, app), []string{
+			"alertrules: PromQL.Codes[1] is selected by a rule and also a NoRule key",
 			"alertrules: NoRule gives PromQL.Codes[3] no reason",
-			"alertrules: NoRule key 2 (in name order) is not a code in PromQL.Codes",
+			"alertrules: NoRule key 3 (in name order) is not a code in PromQL.Codes",
 		})
 	})
 	t.Run("a code read only on the right of unless is decided", func(t *testing.T) {
@@ -952,7 +966,8 @@ func TestCheckPromQLReleased(t *testing.T) {
 
 // TestCheckPromQLNamesRulesByLine pins the line that names a rule: the
 // line its mapping starts on, the alias's line for a rule an alias brings
-// in, and line 1 for each rule of a file written in flow style.
+// in, itself or with its group, line 1 for each rule of a file written in
+// flow style, and no line under a merge key.
 func TestCheckPromQLNamesRulesByLine(t *testing.T) {
 	const up = `up{job="app"} == 0`
 	app := alertrules.PromQL{Build: build(nil), Released: map[string]string{}}
@@ -964,6 +979,26 @@ func TestCheckPromQLNamesRulesByLine(t *testing.T) {
 			"a rules sequence an alias reuses",
 			"groups:\n  - name: a\n    rules: &r\n      - {alert: AppDown, expr: '" + up + "'}\n  - name: b\n    rules: *r\n",
 			[]string{"rule 1 (line 4)", "rule 2 (line 6)"},
+		},
+		{
+			"a group an alias reuses",
+			"groups:\n  - &g {name: a, rules: [{alert: A, expr: '" + up + "'}]}\n  - *g\n",
+			[]string{"rule 1 (line 2)", "rule 2 (line 3)"},
+		},
+		{
+			"a merge key in a group",
+			"groups:\n  - name: a\n    <<: {interval: 1m}\n    rules:\n      - {alert: A, expr: '" + up + "'}\n",
+			[]string{"rule 1"},
+		},
+		{
+			"a merge key standing as a rule entry, which the decode skips",
+			"groups:\n  - name: a\n    rules:\n      - !!merge <<\n      - {alert: A, expr: '" + up + "'}\n",
+			[]string{"rule 1 (line 5)"},
+		},
+		{
+			"a key tagged as a merge key",
+			"groups:\n  - name: a\n    !!merge rules:\n      rules:\n        - {alert: A, expr: '" + up + "'}\n",
+			[]string{"rule 1"},
 		},
 		{"flow style", "groups: [{name: a, rules: [{alert: A, expr: '" + up + "'}, {alert: B, expr: '" + up + "'}]}]\n", []string{"rule 1 (line 1)", "rule 2 (line 1)"}},
 		{"a dash alone on its line", "groups:\n  - name: a\n    rules:\n      -\n        alert: A\n        expr: '" + up + "'\n", []string{"rule 1 (line 5)"}},
@@ -1027,6 +1062,8 @@ func TestCheckPromQLFatal(t *testing.T) {
 			return a
 		}, "alertrules: call 2 of the condition read during Gather returned an error"},
 		{"a read that fails on its first call and finishes last", nil, func() alertrules.PromQL {
+			// Call 1 waits until call 2 has returned through the recorder,
+			// so call 1 is the last to finish and its error is the answer.
 			a := good()
 			var calls atomic.Int32
 			entered, second := make(chan struct{}), make(chan struct{})
@@ -1036,7 +1073,6 @@ func TestCheckPromQLFatal(t *testing.T) {
 					<-second
 					return nil, nil, errors.New("store closed")
 				}
-				defer close(second)
 				return read(ctx)
 			}
 			a.Build = func(t testing.TB, read alertrules.ConditionRead) *measure.Registry {
@@ -1050,12 +1086,34 @@ func TestCheckPromQLFatal(t *testing.T) {
 					}()
 					<-entered
 					_, _, _ = read(ctx)
+					close(second)
 					return <-errs
 				}, d))
 				return r
 			}
 			return a
 		}, "alertrules: call 1 of the condition read during Gather returned an error"},
+		{"a read that starts during Gather and has not finished at its end", nil, func() alertrules.PromQL {
+			a := good()
+			entered, release := make(chan struct{}), make(chan struct{})
+			a.Read = func(ctx context.Context) ([]health.Condition, map[string][]string, error) {
+				close(entered)
+				<-release
+				return read(ctx)
+			}
+			a.Build = func(t testing.TB, read alertrules.ConditionRead) *measure.Registry {
+				r := build(nil)(t, read)
+				d := conditionDesc()
+				t.Cleanup(func() { close(release) })
+				r.MustRegister(measure.NewCollector(func(ctx context.Context, _ *measure.Emitter) error {
+					go func() { _, _, _ = read(ctx) }()
+					<-entered
+					return nil
+				}, d))
+				return r
+			}
+			return a
+		}, "alertrules: no call of the condition read finished during Gather, so the family is not read at scrape time"},
 		{"no build info", nil, func() alertrules.PromQL {
 			a := good()
 			a.Build = func(_ testing.TB, read alertrules.ConditionRead) *measure.Registry {

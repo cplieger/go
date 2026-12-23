@@ -1,13 +1,14 @@
 # Alert rule failures
 
-This page describes what an `alertrules` failure names and what it never shows, for a developer reading one. A failure holds fixed text, numbers and positions only. It never quotes a rule file, a path, a label value a series was served with, or an error the app's code returns. So it never shows an alert name, a selector, a matcher's value or an id.
+This page describes what an `alertrules` failure names and what it never shows, for a developer reading one. A failure holds fixed text, numbers, positions and the names the registry gives. It never quotes a rule file, a path, a label value a series was served with, or an error the app's code returns. So it never shows an alert name, a selector, a matcher's value or an id, apart from the LogQL findings named below.
 
 ## Files, groups and rules
 
 - A file is named by its role, such as `promql.yaml`, `logql.yaml` or `promql_test.yaml`. `Load` and `Matches` call theirs "the rule file". No failure names a path.
 - A rule is named as `rule 3 (line 42) of promql.yaml`. The number counts the file's rules in file order, recording rules included. An empty entry is skipped, as the ruler skips it.
-- The line is where the rule's entry starts. A rule that an alias brings in is named by the alias's line. A group is named the same way, as `group 2 (line 9) of promql.yaml`.
-- A file the decoder cannot read as YAML "is not YAML". A file that reads as YAML but holds an unknown key, a repeated key or a value of the wrong type "does not fit" the shape. Both give the line and column where the decoder stopped, when it reports one.
+- The line is where the rule's entry starts. A rule that an alias brings in, itself or with its group, is named by the alias's line. A group is named the same way, as `group 2 (line 9) of promql.yaml`. Under a mapping with a merge key (`<<`), a group or rule is named by its number alone.
+- A file the decoder cannot read as YAML "is not YAML". A rule file that reads as YAML but holds an unknown key, a repeated key or a value of the wrong type "does not fit" the ruler's file shape. `promql_test.yaml` is decoded only for the fields the check reads, so another key is not a failure there.
+- Either gives the line and column where the decoder stopped, or the class alone when the decoder gives no position. A byte that is not of the file's encoding is named by its offset, counting from 0 at the file's first byte, as in `promql.yaml is not YAML at byte 29`.
 - A read error gives only its class, such as `file does not exist`.
 
 ## PromQL findings
@@ -31,4 +32,4 @@ metricsql's parse error, health's `Validate` and `Check` errors and the read's e
 
 ## LogQL findings
 
-`CheckLogQL` names a rule, a file and a `Released` key as above. Its pipeline findings name the alert and the pipeline's position. `Matches` names a rule by its position. A LogQL parse failure gives the offset and the token the reader stopped at.
+`CheckLogQL` names a rule, a file and a `Released` key as above. Its pipeline findings name the alert and the pipeline's position. With `Alternative` or `Unpaired` set, the pairing findings name the alerts they compare and the `Unpaired` values. `Matches` names a rule by its position. A LogQL parse failure gives the offset and the token the reader stopped at.

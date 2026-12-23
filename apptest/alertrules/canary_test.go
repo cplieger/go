@@ -3,6 +3,7 @@ package alertrules_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -223,18 +224,47 @@ func TestCheckPromQLQuotesNoInput(t *testing.T) {
 }
 
 // canaryFiles are rule files that each fail the load, the canary next to
-// or in what fails, with the fixed text each failure holds.
+// or in what fails, with the whole fatal text, %s standing for the file's
+// role, so a failure that adds the decoder's text cannot pass.
 var canaryFiles = []struct{ name, body, want string }{
-	{"not YAML", "groups: [" + canary + "\n  - {\n", "is not YAML at line 2"},
-	{"an unknown anchor", "groups:\n  - name: *" + canaryName + "\n", "is not YAML at line 2, column 11"},
-	{"an invalid UTF-8 byte", "groups:\n  - name: " + canary + "\xff\n", "is not YAML at line 2, column 22"},
-	{"an unknown key", "groups:\n  - name: a\n    " + canaryName + ": []\n", "does not fit the ruler's file shape at line 3, column 5"},
-	{"an explicit tag that does not fit", "groups:\n  - name: a\n    limit: !!int " + canary + "\n", "does not fit the ruler's file shape"},
-	{"a repeated key", "groups:\n  - name: a\n    rules:\n      - {alert: " + canary + ", alert: " + canary + ", expr: up}\n", "does not fit the ruler's file shape at line 4"},
-	{"a value of a wrong type", "groups:\n  - name: {" + canaryName + ": " + canary + "}\n", "does not fit the ruler's file shape at line 2"},
-	{"a group with no name", "groups:\n  - rules:\n      - {alert: " + canary + ", expr: up}\n", "group 1 (line 2) of "},
-	{"a rule with no expr", "groups:\n  - name: " + canary + "\n    rules:\n      - {alert: " + canary + "}\n", "rule 1 (line 4) of "},
-	{"no alerting rule", "groups:\n  - name: " + canary + "\n    rules:\n      - {record: " + canaryName + ", expr: up}\n", "holds no alerting rule"},
+	{"not YAML", "groups: [" + canary + "\n  - {\n", "%s is not YAML at line 2, column 5"},
+	{"an unknown anchor", "groups:\n  - name: *" + canaryName + "\n", "%s is not YAML at line 2, column 11"},
+	{"an invalid UTF-8 byte", "groups:\n  - name: " + canary + "\xff\n", "%s is not YAML at byte 29"},
+	{"an unknown key", "groups:\n  - name: a\n    " + canaryName + ": []\n", "%s does not fit the ruler's file shape at line 3, column 5"},
+	{"an explicit tag that does not fit", "groups:\n  - name: a\n    limit: !!int " + canary + "\n", "%s does not fit the ruler's file shape"},
+	// The decoder quotes a repeated key and a scalar it cannot place.
+	{
+		"a repeated key", "groups:\n  - name: a\n    rules:\n      - {alert: A, expr: up, labels: {" + canaryName + ": a, " + canaryName + ": b}}\n",
+		"%s does not fit the ruler's file shape at line 4, column 55",
+	},
+	{"a value of a wrong type", "groups:\n  - name: a\n    limit: " + canary + "\n", "%s does not fit the ruler's file shape at line 3, column 12"},
+	{"a group with no name", "groups:\n  - rules:\n      - {alert: " + canary + ", expr: up}\n", "group 1 (line 2) of %s has no name"},
+	{"a rule with no expr", "groups:\n  - name: " + canary + "\n    rules:\n      - {alert: " + canary + "}\n", "rule 1 (line 4) of %s needs an expr and exactly one of alert and record"},
+	{"no alerting rule", "groups:\n  - name: " + canary + "\n    rules:\n      - {record: " + canaryName + ", expr: up}\n", "%s holds no alerting rule"},
+}
+
+// eachLoad runs every check that loads a rule file of dir: Load and
+// Matches on dir/promql.yaml, CheckPromQL and CheckLogQL, each with the
+// role its failures give the file. Each must fail with want, %s the role,
+// and quote no canary.
+func eachLoad(t *testing.T, dir, want string) {
+	t.Helper()
+	path := filepath.Join(dir, "promql.yaml")
+	for _, c := range []struct {
+		role  string
+		check func(testing.TB)
+	}{
+		{"the rule file", func(tb testing.TB) { alertrules.Load(tb, path) }},
+		{"promql.yaml", func(tb testing.TB) { alertrules.CheckPromQL(tb, dir, goodApp(goodRules)) }},
+		{"logql.yaml", func(tb testing.TB) { alertrules.CheckLogQL(tb, dir, alertrules.LogQL{Lines: []string{"x"}}) }},
+		{"the rule file", func(tb testing.TB) { alertrules.Matches(tb, path, canary, canary) }},
+	} {
+		r := run(t, c.check)
+		noCanary(t, r)
+		if w := "alertrules: " + fmt.Sprintf(want, c.role); r.fatal != w {
+			t.Errorf("fatal = %q, want %q", r.fatal, w)
+		}
+	}
 }
 
 func TestLoadQuotesNoInput(t *testing.T) {
@@ -242,11 +272,7 @@ func TestLoadQuotesNoInput(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := canaryDir(t)
 			writeIn(t, dir, map[string]string{"promql.yaml": tt.body, "logql.yaml": tt.body})
-			path := filepath.Join(dir, "promql.yaml")
-			noCanary(t, run(t, func(tb testing.TB) { alertrules.Load(tb, path) }), tt.want)
-			noCanary(t, run(t, func(tb testing.TB) { alertrules.CheckPromQL(tb, dir, goodApp(goodRules)) }), tt.want)
-			noCanary(t, run(t, func(tb testing.TB) { alertrules.CheckLogQL(tb, dir, alertrules.LogQL{Lines: []string{"x"}}) }), tt.want)
-			noCanary(t, run(t, func(tb testing.TB) { alertrules.Matches(tb, path, canary, canary) }), tt.want)
+			eachLoad(t, dir, tt.want)
 		})
 	}
 	t.Run("the alternative promql.yaml of CheckLogQL", func(t *testing.T) {
@@ -256,11 +282,15 @@ func TestLoadQuotesNoInput(t *testing.T) {
 			"promql.yaml": canaryFiles[0].body,
 		})
 		app := alertrules.LogQL{Lines: []string{"level=INFO msg=pass"}, Released: map[string]string{"AppA": ""}, Alternative: true}
-		noCanary(t, run(t, func(tb testing.TB) { alertrules.CheckLogQL(tb, dir, app) }), "promql.yaml is not YAML at line 2")
+		r := run(t, func(tb testing.TB) { alertrules.CheckLogQL(tb, dir, app) })
+		noCanary(t, r)
+		if want := "alertrules: promql.yaml is not YAML at line 2, column 5"; r.fatal != want {
+			t.Errorf("fatal = %q, want %q", r.fatal, want)
+		}
 	})
 	for _, tt := range []struct{ name, want string }{
-		{"a missing file", "cannot be read: file does not exist"},
-		{"a directory", "cannot be read: I/O error"},
+		{"a missing file", "%s cannot be read: file does not exist"},
+		{"a directory", "%s cannot be read: I/O error"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := canaryDir(t)
@@ -271,11 +301,7 @@ func TestLoadQuotesNoInput(t *testing.T) {
 					}
 				}
 			}
-			path := filepath.Join(dir, "promql.yaml")
-			noCanary(t, run(t, func(tb testing.TB) { alertrules.Load(tb, path) }), tt.want)
-			noCanary(t, run(t, func(tb testing.TB) { alertrules.CheckPromQL(tb, dir, goodApp(goodRules)) }), tt.want)
-			noCanary(t, run(t, func(tb testing.TB) { alertrules.CheckLogQL(tb, dir, alertrules.LogQL{Lines: []string{"x"}}) }), tt.want)
-			noCanary(t, run(t, func(tb testing.TB) { alertrules.Matches(tb, path, canary, canary) }), tt.want)
+			eachLoad(t, dir, tt.want)
 		})
 	}
 }

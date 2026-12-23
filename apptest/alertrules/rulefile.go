@@ -8,7 +8,6 @@ import (
 	"os"
 	"strings"
 	"testing"
-	"unicode/utf8"
 
 	"github.com/cplieger/go/apptest/internal/ioclass"
 	"go.yaml.in/yaml/v4"
@@ -97,11 +96,11 @@ func load(role fileRole, path string) ([]placedRule, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 	if err = dec.Decode(&f); err != nil && !errors.Is(err, io.EOF) {
-		return nil, decodeError(role, data, err)
+		return nil, decodeError(role, err)
 	}
 	var root yaml.Node
 	if err = yaml.Unmarshal(data, &root); err != nil {
-		return nil, decodeError(role, data, err)
+		return nil, decodeError(role, err)
 	}
 	out, err := alertingRules(role, &f, &root)
 	if err != nil {
@@ -140,8 +139,11 @@ func alertingRules(role fileRole, f *ruleFile, root *yaml.Node) ([]placedRule, e
 	return out, nil
 }
 
+// lineNo is a line of a file, counting from 1; 0 is a line not known.
+type lineNo int
+
 // entrySite names entry n of a file, with its line when the walk found one.
-func entrySite(what string, n, line int, role fileRole) site {
+func entrySite(what string, n int, line lineNo, role fileRole) site {
 	if line == 0 {
 		return site(fmt.Sprintf("%s %d of %s", what, n, role.name))
 	}
@@ -150,26 +152,31 @@ func entrySite(what string, n, line int, role fileRole) site {
 
 // entryLines returns the line of each group f holds and of each of its
 // rules, read from root, the same file composed as nodes. The walk keeps
-// the entries the typed decode keeps, skipping null ones. An entry brought
-// in by an alias is named by the alias's line. Where the walk and f do not
-// agree, as with a merge key, the line is 0.
-func entryLines(root *yaml.Node, f *ruleFile) (groups []int, rules [][]int) {
-	groups = make([]int, len(f.Groups))
-	rules = make([][]int, len(f.Groups))
+// the entries the typed decode keeps, skipping null ones. An entry an
+// alias brings in, itself or through an alias above it, is named by the
+// alias's line. Where the walk cannot match f, as under a merge key, the
+// line is 0.
+func entryLines(root *yaml.Node, f *ruleFile) (groups []lineNo, rules [][]lineNo) {
+	groups = make([]lineNo, len(f.Groups))
+	rules = make([][]lineNo, len(f.Groups))
 	for gi := range f.Groups {
-		rules[gi] = make([]int, len(f.Groups[gi].Rules))
+		rules[gi] = make([]lineNo, len(f.Groups[gi].Rules))
 	}
 	var doc *yaml.Node
 	if root.Kind == yaml.DocumentNode && len(root.Content) == 1 {
 		doc = root.Content[0]
 	}
-	gnodes, guse := entries(mapValue(doc, "groups"))
+	gseq := mapValue(doc, "groups")
+	guse := aliasLine(gseq, 0)
+	gnodes := entries(gseq)
 	if len(gnodes) != len(f.Groups) {
 		return groups, rules
 	}
 	for gi, g := range gnodes {
 		groups[gi] = lineOf(g, guse)
-		rnodes, ruse := entries(mapValue(g, "rules"))
+		rseq := mapValue(g, "rules")
+		ruse := aliasLine(rseq, aliasLine(g, guse))
+		rnodes := entries(rseq)
 		if len(rnodes) != len(rules[gi]) {
 			continue
 		}
@@ -188,53 +195,76 @@ func resolve(n *yaml.Node) *yaml.Node {
 	return n
 }
 
-// mapValue is the value of key in the mapping m, or nil.
+// mapValue is the value of key in the mapping m, or nil. A mapping that
+// holds a merge key gives nil for every key, since the decode may take the
+// value from the merge and the walk cannot tell which.
 func mapValue(m *yaml.Node, key string) *yaml.Node {
 	m = resolve(m)
 	if m == nil || m.Kind != yaml.MappingNode {
 		return nil
 	}
+	var v *yaml.Node
 	for i := 0; i+1 < len(m.Content); i += 2 {
-		if m.Content[i].Value == key {
-			return m.Content[i+1]
+		switch k := m.Content[i]; {
+		case isMerge(k):
+			return nil
+		case k.Value == key:
+			v = m.Content[i+1]
 		}
 	}
-	return nil
+	return v
 }
 
-// entries returns the non-null items of the sequence seq, and, when seq is
-// an alias, the alias's line, which names every item it brings in.
-func entries(seq *yaml.Node) (items []*yaml.Node, use int) {
-	if seq != nil && seq.Kind == yaml.AliasNode {
-		use = seq.Line
-	}
+// isMerge reports whether the mapping key k is a merge key, as yaml/v4's
+// decode reads one: tagged !!merge, or a plain untagged <<.
+func isMerge(k *yaml.Node) bool {
+	quoted := yaml.SingleQuotedStyle | yaml.DoubleQuotedStyle | yaml.LiteralStyle | yaml.FoldedStyle
+	return k.Kind == yaml.ScalarNode && (k.Tag == "!!merge" || k.Tag == "tag:yaml.org,2002:merge" ||
+		k.Tag == "" && k.Value == "<<" && k.Style&quoted == 0)
+}
+
+// entries returns the items of the sequence seq that the decode keeps:
+// all but the null ones and a merge key standing as an item.
+func entries(seq *yaml.Node) []*yaml.Node {
 	s := resolve(seq)
 	if s == nil || s.Kind != yaml.SequenceNode {
-		return nil, use
+		return nil
 	}
+	var items []*yaml.Node
 	for _, it := range s.Content {
-		if r := resolve(it); r != nil && (r.Kind != yaml.ScalarNode || r.Tag != "!!null") {
+		if r := resolve(it); r != nil && (r.Kind != yaml.ScalarNode || r.Tag != "!!null") && !isMerge(r) {
 			items = append(items, it)
 		}
 	}
-	return items, use
+	return items
 }
 
-// lineOf is the line that names the entry n: use when its sequence came
-// through an alias, else n's own line, an alias's where n is one.
-func lineOf(n *yaml.Node, use int) int {
+// aliasLine is the line that names what n brings in: use, the line of an
+// alias above n, when it is set, else n's own line if n is an alias, else 0.
+func aliasLine(n *yaml.Node, use lineNo) lineNo {
+	if use == 0 && n != nil && n.Kind == yaml.AliasNode {
+		return lineNo(n.Line)
+	}
+	return use
+}
+
+// lineOf is the line that names the entry n: use, the line of an alias
+// above it, when it is set, else n's own line, an alias's where n is one.
+func lineOf(n *yaml.Node, use lineNo) lineNo {
 	if use != 0 {
 		return use
 	}
-	return n.Line
+	return lineNo(n.Line)
 }
 
 // decodeError names a YAML decode failure of the file by its class and the
-// line and column the decoder gives, never by the decoder's text, which
-// quotes the file. A failure before the decoder builds a value is not YAML;
-// one while it builds a value does not fit the role's shape. A reader
-// failure gives only a byte index, from which data gives the position.
-func decodeError(role fileRole, data []byte, err error) error {
+// place the decoder gives, never by the decoder's text, which quotes the
+// file. A failure before the decoder builds a value is not YAML; one while
+// it builds a value does not fit the role's shape. A reader failure, such
+// as a byte that is not of the file's encoding, gives the byte offset,
+// counting from 0 at the file's first byte; a later one gives the line and
+// column, or the class alone when the decoder gives no position.
+func decodeError(role fileRole, err error) error {
 	var le *yaml.LoadError
 	if !errors.As(err, &le) {
 		return fmt.Errorf("%s cannot be decoded", role.name)
@@ -243,16 +273,13 @@ func decodeError(role fileRole, data []byte, err error) error {
 	if le.Stage == yaml.ResolverStage || le.Stage == yaml.ConstructorStage {
 		what = "does not fit " + role.shape
 	}
-	line, col := le.Mark.Line, le.Mark.Column
-	if line == 0 && le.Mark.Index > 0 && le.Mark.Index <= len(data) {
-		before := data[:le.Mark.Index]
-		start := bytes.LastIndexByte(before, '\n') + 1
-		line, col = bytes.Count(before, []byte{'\n'})+1, utf8.RuneCount(before[start:])+1
-	}
-	if line == 0 {
+	switch {
+	case le.Stage == yaml.ReaderStage:
+		return fmt.Errorf("%s %s at byte %d", role.name, what, le.Mark.Index)
+	case le.Mark.Line == 0:
 		return fmt.Errorf("%s %s", role.name, what)
 	}
-	return fmt.Errorf("%s %s at line %d, column %d", role.name, what, line, col)
+	return fmt.Errorf("%s %s at line %d, column %d", role.name, what, le.Mark.Line, le.Mark.Column)
 }
 
 // checkReleased holds the file's alerts to released: every alert in the
