@@ -84,8 +84,8 @@ const corpus = [
 ];
 
 describe("parser fuzz", () => {
-  it("random chunk boundaries equal the unchunked parse", () => {
-    fc.assert(
+  it("random chunk boundaries equal the unchunked parse", async () => {
+    await fc.assert(
       fc.property(stream, fc.array(fc.nat(), { maxLength: 16 }), (text, cuts) => {
         const bytes = encoder.encode(text);
         expect(parseAll(split(bytes, cuts))).toEqual(parseAll([bytes]));
@@ -93,11 +93,11 @@ describe("parser fuzz", () => {
     );
   });
 
-  it("differential against eventsource-parser over the corpus and fuzz inputs", () => {
+  it("differential against eventsource-parser over the corpus and fuzz inputs", async () => {
     for (const text of corpus) {
       expect(parseAll([encoder.encode(text)]), JSON.stringify(text)).toEqual(oracleAll(text));
     }
-    fc.assert(
+    await fc.assert(
       fc.property(stream, (text) => {
         expect(parseAll([encoder.encode(text)])).toEqual(oracleAll(text));
       }),

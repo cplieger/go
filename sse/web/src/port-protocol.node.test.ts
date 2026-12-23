@@ -712,7 +712,7 @@ describe("port protocol", () => {
     const b = rawTab(h, { tabId: "b" });
     await hello(h, { head: "0" });
     let settled = false;
-    void h.runs[0]!.tabs.run(h.runs[0]!.ctx).then(() => {
+    const ran = h.runs[0]!.tabs.run(h.runs[0]!.ctx).then(() => {
       settled = true;
     });
     await settle();
@@ -728,6 +728,7 @@ describe("port protocol", () => {
     await beats(1);
     expect(h.ofKind("port_expired")).toEqual([{ kind: "port_expired", sinceLastAckMs: 4 * HB }]);
     expect(settled).toBe(true);
+    await ran;
     expect(h.host.stream().state()).toMatchObject({ kind: "open", visible: false });
     a.send({ type: "revalidate_done", runId });
     await settle();

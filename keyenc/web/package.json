@@ -36,7 +36,7 @@
   ],
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
-    "typecheck:tests": "tsc -p tsconfig.tests.json",
+    "typecheck:tests": "tsc -p tsconfig.test.json",
     "lint:eslint": "eslint .",
     "lint:prettier": "prettier --check .",
     "lint:knip": "knip",

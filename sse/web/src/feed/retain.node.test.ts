@@ -232,9 +232,9 @@ describe("retainListening", () => {
     );
   });
 
-  it("never throws on any frame", () => {
+  it("never throws on any frame", async () => {
     const retained = fold(listening([{ source: "store", epoch: E1, floors: { runs: 5 } }], W1));
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.constantFrom("changed", "listening", "frame"),
         fc.oneof(fc.string(), fc.json()),
