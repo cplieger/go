@@ -31,7 +31,7 @@ const DEFAULT_WAIT_MS: Readonly<Record<string, number>> = {
   too_many_auth_failures: 60000,
 };
 
-/** A catalog row as the document's `x-error-codes` publishes it. */
+/** The fields the fake reads of a generated client's `ERROR_CODES` entry. */
 export interface ErrorCodeSpec {
   /** The status the catalog answers the code with. */
   readonly status: number;
