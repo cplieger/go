@@ -413,35 +413,40 @@ func secretStates(t *testing.T) map[string]func(t *testing.T, key Key) {
 	}
 }
 
-// TestSecret_calls_log_only_an_ignored_KEY pins the one event the secret
-// calls log: a set KEY beside a set KEY_FILE is ignored, so each call logs
-// envx.secret.key_ignored once at WARN, on success and on each file failure,
-// naming both variables and no value. Every other state logs nothing, and
+// secretCall is one secret call with no options; reads is false for the
+// SecretFilePath forms, which read neither KEY nor the file.
+type secretCall struct {
+	call  func(Key)
+	reads bool
+}
+
+var secretCalls = map[string]secretCall{
+	"Secret":                  {func(k Key) { _, _ = Secret(k) }, true},
+	"SecretWithSource":        {func(k Key) { _, _, _ = SecretWithSource(k) }, true},
+	"SecretFilePath":          {func(k Key) { _, _, _ = SecretFilePath(k) }, false},
+	"Source.Secret":           {func(k Key) { _, _ = Source{}.Secret(k) }, true},
+	"Source.SecretWithSource": {func(k Key) { _, _, _ = Source{}.SecretWithSource(k) }, true},
+	"Source.SecretFilePath":   {func(k Key) { _, _, _ = Source{}.SecretFilePath(k) }, false},
+	"OptionalSecret":          {func(k Key) { _, _, _ = OptionalSecret(k) }, true},
+	"Source.OptionalSecret":   {func(k Key) { _, _, _ = Source{}.OptionalSecret(k) }, true},
+}
+
+// TestSecret_calls_log_an_ignored_KEY_once pins envx.secret.key_ignored: a
+// set KEY beside a set KEY_FILE is ignored, so each call that reads KEY logs
+// it once at WARN, on success and on each file failure, naming both variables
+// and no value. Over these private files every other state logs nothing, and
 // SecretFilePath, which never reads KEY, never logs.
-func TestSecret_calls_log_only_an_ignored_KEY(t *testing.T) {
+func TestSecret_calls_log_an_ignored_KEY_once(t *testing.T) {
 	key := K("ENVX_IGNORED")
-	calls := map[string]struct {
-		call     func(Key)
-		readsKey bool
-	}{
-		"Secret":                  {func(k Key) { _, _ = Secret(k) }, true},
-		"SecretWithSource":        {func(k Key) { _, _, _ = SecretWithSource(k) }, true},
-		"SecretFilePath":          {func(k Key) { _, _, _ = SecretFilePath(k) }, false},
-		"Source.Secret":           {func(k Key) { _, _ = Source{}.Secret(k) }, true},
-		"Source.SecretWithSource": {func(k Key) { _, _, _ = Source{}.SecretWithSource(k) }, true},
-		"Source.SecretFilePath":   {func(k Key) { _, _, _ = Source{}.SecretFilePath(k) }, false},
-		"OptionalSecret":          {func(k Key) { _, _, _ = OptionalSecret(k) }, true},
-		"Source.OptionalSecret":   {func(k Key) { _, _, _ = Source{}.OptionalSecret(k) }, true},
-	}
 	for state, apply := range secretStates(t) {
-		for name, c := range calls {
+		for name, c := range secretCalls {
 			t.Run(state+": "+name, func(t *testing.T) {
 				apply(t, key)
 				_, keySet := os.LookupEnv(key.String())
 				_, fileSet := os.LookupEnv(key.String() + "_FILE")
 				rec := captureWarns(t)
 				c.call(key)
-				if !c.readsKey || !keySet || !fileSet {
+				if !c.reads || !keySet || !fileSet {
 					if len(rec.msgs) != 0 {
 						t.Errorf("%s logged %q, want nothing logged", name, rec.msgs)
 					}
@@ -459,6 +464,28 @@ func TestSecret_calls_log_only_an_ignored_KEY(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestSecret_calls_warn_on_a_reachable_file pins the reach warning on every
+// call that reads the file, and none from SecretFilePath, which opens nothing.
+func TestSecret_calls_warn_on_a_reachable_file(t *testing.T) {
+	unsetEnv(t, "ENVX_PF")
+	p := reachableFile(t, 0o644)
+	t.Setenv("ENVX_PF_FILE", p)
+	reason := reachOf(t, p)
+	for name, c := range secretCalls {
+		t.Run(name, func(t *testing.T) {
+			rec := captureWarns(t)
+			c.call(K("ENVX_PF"))
+			if !c.reads {
+				if len(rec.msgs) != 0 {
+					t.Errorf("%s logged %q, want nothing logged", name, rec.msgs)
+				}
+				return
+			}
+			wantReachable(t, rec, reason)
+		})
 	}
 }
 

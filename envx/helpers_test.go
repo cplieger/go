@@ -70,6 +70,7 @@ var secretClasses = []error{
 	ErrSecretFileTooLarge,
 	ErrSecretFileGrew,
 	ErrSecretFileUnreadable,
+	ErrSecretFileNotPrivate,
 	ErrBlankSecret,
 }
 
