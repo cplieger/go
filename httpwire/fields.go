@@ -32,7 +32,7 @@ type (
 	// unioned names a struct's tag member and, per tag value, the struct
 	// whose JSON members that case takes besides the tag; a member the
 	// union type holds as json.RawMessage, or a pointer to one, may take its
-	// own type there.
+	// own type there, as caseMemberProblem allows.
 	unioned interface {
 		Cases() (tag string, cases map[string]reflect.Type)
 	}

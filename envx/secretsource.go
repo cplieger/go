@@ -175,7 +175,7 @@ func (r secretRead) fromEnv(v string) (masked.Secret, SecretSource, bool, error)
 			r.key.name+" is set but empty, and this secret is read from "+r.fileKey().name+" only",
 			"unset "+r.key.name+" and use "+r.fileKey().name)
 	case isBlank(v):
-		return masked.Secret{}, SecretSourceEnv, false, r.failKey(ErrBlankSecret, "secret is blank (no visible character)",
+		return masked.Secret{}, SecretSourceEnv, false, r.failKey(ErrBlankSecret, "secret is blank (empty or only white space and default-ignorable characters)",
 			"set "+r.key.name+" to the secret, or "+r.fileKey().name+" to its file's path")
 	}
 	return masked.NewSecret(v), SecretSourceEnv, true, nil
@@ -192,7 +192,7 @@ func (s Source) fromFile(r secretRead, path string) (masked.Secret, error) {
 	}
 	content := string(data)
 	if isBlank(content) {
-		return masked.Secret{}, r.fail(ErrBlankSecret, "secret file is blank (no visible character)", r.pointFile("a file holding the secret"))
+		return masked.Secret{}, r.fail(ErrBlankSecret, "secret file is blank (empty or only white space and default-ignorable characters)", r.pointFile("a file holding the secret"))
 	}
 	return masked.NewSecret(trimTrailingLineEnding(content)), nil
 }

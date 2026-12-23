@@ -13,7 +13,7 @@ This guide is pre-release. It is written against four dev lines, none of which h
 - `jobhttp` v1.0.0-dev, its own module at `github.com/cplieger/go/jobhttp`, which supplies the job rows and the start rows over the executor. It is never a package of the scheduler module, because scheduler is a base-layer library and would then import the HTTP libraries.
 - scheduler v3.0.0-dev, the next major version of this module, which `jobhttp` builds on. The released version is `scheduler/v2`.
 - `health/v2` v2.1.0-dev. The released version is `health/v2` v2.0.1.
-- httpwire v1.0.0-dev, which serves `Keyed` rows from `httpwire/v1.0.0-dev.56`. `jobs.wake` and every keyed start row are `Keyed`, so an app mounts them only on that tag or a later one. Which httpwire tag carries what is in httpwire's [migrating guide](../../httpwire/docs/migrating.md).
+- httpwire v1.0.0-dev, which serves `Keyed` rows from `httpwire/v1.0.0-dev.56`. `jobs.wake` and every keyed start row are `Keyed`, so an app mounts them only on that tag or a later one. httpwire's [migrating guide](../../httpwire/docs/migrating.md) gives each change's steps, newest first, and those for `Keyed` rows under [Upgrading to v1.0.0-dev.56](../../httpwire/docs/migrating.md#upgrading-to-v100-dev56).
 
 One piece this guide builds on has no tag yet:
 

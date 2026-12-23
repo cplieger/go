@@ -120,8 +120,8 @@ function revalidates(seed: boolean, events: readonly FoldOutput[]): number {
 }
 
 describe("profile fold", () => {
-  it("never two consecutive hidden", () => {
-    fc.assert(
+  it("never two consecutive hidden", async () => {
+    await fc.assert(
       fc.property(sequenceArb, ([seed, inputs]) => {
         const vis = stream(run(seed, inputs)).filter((e) => VISIBILITY.has(e));
         for (let i = 1; i < vis.length; i++) {
@@ -134,8 +134,8 @@ describe("profile fold", () => {
     );
   });
 
-  it("never visible while already visible", () => {
-    fc.assert(
+  it("never visible while already visible", async () => {
+    await fc.assert(
       fc.property(sequenceArb, ([seed, inputs]) => {
         const steps = run(seed, inputs);
         for (const step of steps) {
@@ -151,21 +151,25 @@ describe("profile fold", () => {
 
   // The two longest properties take up to about 1.4 s on one loaded CPU, past a tenth of vitest's
   // 5 s default, so each sets its own timeout. The run count is the budget.
-  it("hidden exactly when the last visible tab leaves by any route", { timeout: 15_000 }, () => {
-    fc.assert(
-      fc.property(sequenceArb, ([seed, inputs]) => {
-        const steps = run(seed, inputs);
-        for (const step of steps) {
-          const left = anyVisible(step.before) && !anyVisible(step.after);
-          expect(step.events.filter((e) => e === "hidden")).toHaveLength(left ? 1 : 0);
-        }
-        expect(steps).toHaveLength(inputs.length);
-      }),
-    );
-  });
+  it(
+    "hidden exactly when the last visible tab leaves by any route",
+    { timeout: 15_000 },
+    async () => {
+      await fc.assert(
+        fc.property(sequenceArb, ([seed, inputs]) => {
+          const steps = run(seed, inputs);
+          for (const step of steps) {
+            const left = anyVisible(step.before) && !anyVisible(step.after);
+            expect(step.events.filter((e) => e === "hidden")).toHaveLength(left ? 1 : 0);
+          }
+          expect(steps).toHaveLength(inputs.length);
+        }),
+      );
+    },
+  );
 
-  it("pageshow at most once per hidden-to-visible transition", () => {
-    fc.assert(
+  it("pageshow at most once per hidden-to-visible transition", async () => {
+    await fc.assert(
       fc.property(sequenceArb, ([seed, inputs]) => {
         let sinceVisible = 0;
         for (const ev of stream(run(seed, inputs))) {
@@ -181,8 +185,8 @@ describe("profile fold", () => {
     );
   });
 
-  it("never emits pagehide", () => {
-    fc.assert(
+  it("never emits pagehide", async () => {
+    await fc.assert(
       fc.property(sequenceArb, ([seed, inputs]) => {
         const events: string[] = stream(run(seed, inputs));
         expect(events).not.toContain("pagehide");
@@ -190,8 +194,8 @@ describe("profile fold", () => {
     );
   });
 
-  it("never two consecutive online or offline", () => {
-    fc.assert(
+  it("never two consecutive online or offline", async () => {
+    await fc.assert(
       fc.property(sequenceArb, ([seed, inputs]) => {
         const net = stream(run(seed, inputs)).filter((e) => NETWORK.has(e));
         for (let i = 1; i < net.length; i++) {
@@ -205,8 +209,8 @@ describe("profile fold", () => {
   it(
     "online/offline exactly when the latest report flips the seeded value",
     { timeout: 15_000 },
-    () => {
-      fc.assert(
+    async () => {
+      await fc.assert(
         fc.property(sequenceArb, ([seed, inputs]) => {
           let latest = seed;
           const steps = run(seed, inputs);
@@ -229,8 +233,8 @@ describe("profile fold", () => {
     },
   );
 
-  it("the fold's output yields the same revalidate count as the equivalent single-tab sequence", () => {
-    fc.assert(
+  it("the fold's output yields the same revalidate count as the equivalent single-tab sequence", async () => {
+    await fc.assert(
       fc.property(sequenceArb, ([seed, inputs]) => {
         const steps = run(seed, inputs);
         const single: FoldOutput[] = [];

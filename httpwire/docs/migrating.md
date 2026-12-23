@@ -2,6 +2,14 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## The request id, envelope, idempotency and request body pages state their rules exactly
+
+### Wire
+
+1. The request id page says which id a refusal written in front of the APIs carries, the error envelope page which faults answer `internal_not_run`, the idempotency keys page both caps on keyed requests in flight and how the replay window rounds, and the request bodies page how many `fields` a `bad_query` names. No status, code, header or body a row answers changed, but for the served document, its reference and `Wire-Version`, which move once the app regenerates them.
+2. Regenerate the document, the reference and the clients with the new httpwire, and commit and deploy them together. Rebuild any client that embeds the old wire version, generated or written by hand.
+3. Until an open client reloads, a write it sends under the old version answers `wire_mismatch` once it reaches the version check.
+
 ## The Go module builds for Linux only
 
 The Go module supports Linux only. Build and deploy it for Linux; a program that must build for another system keeps its current pin. A Linux build and the TypeScript package need no change.

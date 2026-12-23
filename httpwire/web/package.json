@@ -47,7 +47,7 @@
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.loose-optional.json && tsc -p tsconfig.loose-index.json",
-    "typecheck:tests": "tsc -p tsconfig.tests.json",
+    "typecheck:tests": "tsc -p tsconfig.test.json",
     "test": "vitest --run",
     "lint:eslint": "eslint .",
     "lint:prettier": "prettier --check .",
@@ -65,7 +65,7 @@
     "@vitest/browser-playwright": "5.1.2",
     "@vitest/coverage-v8": "5.1.2",
     "eslint": "10.17.0",
-    "knip": "6.56.2",
+    "knip": "6.57.0",
     "playwright": "1.66.1",
     "prettier": "3.10.3",
     "typescript": "npm:@typescript/typescript6@6.0.2",
@@ -74,7 +74,7 @@
   },
   "overrides": {
     "qs": "^6.17.2",
-    "minimatch": "^11.0.18",
+    "minimatch": "^11.0.19",
     "@typescript-eslint/typescript-estree": {
       "@typescript/native": "$@typescript/native"
     }
