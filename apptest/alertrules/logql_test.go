@@ -321,11 +321,10 @@ func TestCheckLogQLNames(t *testing.T) {
 	}
 	t.Run("released", func(t *testing.T) {
 		app := alertrules.LogQL{Lines: lines, Released: map[string]string{"AppA": "", "AppGone": ""}}
-		r := checkLogQL(t, []alertRule{rule("AppA"), rule("AppB")}, app)
-		if len(r.errors) != 2 || !strings.HasSuffix(r.errors[0], "alert AppB is not in Released") ||
-			!strings.HasSuffix(r.errors[1], "Released lists AppGone as shipped but the file has no such alert") {
-			t.Errorf("findings = %q", r.errors)
-		}
+		report(t, checkLogQL(t, []alertRule{rule("AppA"), rule("AppB")}, app), []string{
+			"alertrules: rule 2 (line 9) of logql.yaml: its alert is not in Released",
+			`alertrules: logql.yaml: Released key 2 (in name order) maps to "", as shipped, but no alert in the file has its name`,
+		})
 	})
 	t.Run("alternative files", func(t *testing.T) {
 		dir := writeFiles(t, map[string]string{
@@ -384,14 +383,14 @@ func TestMatches(t *testing.T) {
 	})
 	t.Run("an alert the file does not hold", func(t *testing.T) {
 		r := run(t, func(tb testing.TB) { alertrules.Matches(tb, path, "Nope", lines[0]) })
-		if !strings.Contains(r.fatal, "holds no alert Nope") {
-			t.Errorf("fatal = %q", r.fatal)
+		if want := "alertrules: the rule file holds no alert of that name"; r.fatal != want {
+			t.Errorf("fatal = %q, want %q", r.fatal, want)
 		}
 	})
 	t.Run("an alert with no log pipeline", func(t *testing.T) {
 		r := run(t, func(tb testing.TB) { alertrules.Matches(tb, path, "Constant", lines[0]) })
-		if !strings.Contains(r.fatal, "Constant has no log pipeline") {
-			t.Errorf("fatal = %q", r.fatal)
+		if want := "alertrules: rule 2 (line 9) of the rule file: its expr has no log pipeline"; r.fatal != want {
+			t.Errorf("fatal = %q, want %q", r.fatal, want)
 		}
 	})
 }
@@ -423,16 +422,56 @@ func TestLoad(t *testing.T) {
 	if b.Group != "b" || b.Alert != "B1" {
 		t.Errorf("rule 1 = %+v", b)
 	}
-	for name, body := range map[string]string{
-		"a rule with alert and record": "groups:\n  - name: a\n    rules:\n      - {alert: A, record: r, expr: up}\n",
-		"a rule with no expr":          "groups:\n  - name: a\n    rules:\n      - {alert: A}\n",
-		"a group with no name":         "groups:\n  - rules:\n      - {alert: A, expr: up}\n",
+	const shape = "alertrules: the rule file does not fit the ruler's file shape at "
+	for _, tt := range []struct{ name, body, want string }{
+		{
+			"a rule with alert and record", "groups:\n  - name: a\n    rules:\n      - {alert: A, record: r, expr: up}\n",
+			"alertrules: rule 1 (line 4) of the rule file needs an expr and exactly one of alert and record",
+		},
+		{
+			"a rule with no expr, after a recording rule", "groups:\n  - name: a\n    rules:\n      - {record: r, expr: up}\n      - {alert: A}\n",
+			"alertrules: rule 2 (line 5) of the rule file needs an expr and exactly one of alert and record",
+		},
+		{
+			"a group with no name", "groups:\n  - name: a\n    rules: []\n  - rules:\n      - {alert: A, expr: up}\n",
+			"alertrules: group 2 (line 4) of the rule file has no name",
+		},
+		{
+			"a null rule entry is skipped, as the ruler skips it", "groups:\n  - name: a\n    rules:\n      -\n      - {alert: A}\n",
+			"alertrules: rule 1 (line 5) of the rule file needs an expr and exactly one of alert and record",
+		},
+		{
+			"a null group entry is skipped", "groups:\n  - ~\n  - rules: [{alert: A, expr: up}]\n",
+			"alertrules: group 1 (line 3) of the rule file has no name",
+		},
+		{
+			"a dash alone on its line names the line the rule starts on", "groups:\n  - name: a\n    rules:\n      -\n        alert: A\n",
+			"alertrules: rule 1 (line 5) of the rule file needs an expr and exactly one of alert and record",
+		},
+		{"a byte-order mark", "\xef\xbb\xbfgroups:\n  - name: [a]\n", shape + "line 2, column 11"},
+		{"an invalid first byte", "\xff", "alertrules: the rule file is not YAML at byte 0"},
+		{"an invalid byte after a byte-order mark", "\xef\xbb\xbfgroups: \xff\n", "alertrules: the rule file is not YAML at byte 11"},
+		{"a stray low surrogate in UTF-16", "\xff\xfea\x00\n\x00\x00\xdc", "alertrules: the rule file is not YAML at byte 6"},
+		{"an unknown key in the file", "groupz: []\n", shape + "line 1, column 1"},
+		{"an unknown key in a group", "groups:\n  - name: a\n    rulez: []\n", shape + "line 3, column 5"},
+		{"an unknown key in a rule", "groups:\n  - name: a\n    rules:\n      - {alert: A, exprr: up}\n", shape + "line 4, column 20"},
+		{"a repeated key", "groups:\n  - name: a\n    rules:\n      - alert: A\n        alert: B\n        expr: up\n", shape + "line 5, column 9"},
+		{"a value of the wrong type", "groups:\n  - name: [a]\n", shape + "line 2, column 11"},
+		{"not YAML", "groups: [\n", "alertrules: the rule file is not YAML at line 2, column 1"},
+		{"no alerting rule", "groups:\n  - name: a\n    rules:\n      - {record: r, expr: up}\n", "alertrules: the rule file holds no alerting rule"},
+		{"an empty file", "", "alertrules: the rule file holds no alerting rule"},
 	} {
-		t.Run(name, func(t *testing.T) {
-			p := filepath.Join(writeFiles(t, map[string]string{"r.yaml": body}), "r.yaml")
-			if r := run(t, func(tb testing.TB) { alertrules.Load(tb, p) }); r.fatal == "" {
-				t.Error("Load accepted the file")
+		t.Run(tt.name, func(t *testing.T) {
+			p := filepath.Join(writeFiles(t, map[string]string{"r.yaml": tt.body}), "r.yaml")
+			if r := run(t, func(tb testing.TB) { alertrules.Load(tb, p) }); r.fatal != tt.want {
+				t.Errorf("fatal = %q, want %q", r.fatal, tt.want)
 			}
 		})
 	}
+	t.Run("a missing file", func(t *testing.T) {
+		p := filepath.Join(t.TempDir(), "gone.yaml")
+		if r := run(t, func(tb testing.TB) { alertrules.Load(tb, p) }); r.fatal != "alertrules: the rule file cannot be read: file does not exist" {
+			t.Errorf("fatal = %q", r.fatal)
+		}
+	})
 }

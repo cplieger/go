@@ -179,6 +179,7 @@ apptest checks imports, not calls or syntax trees. It does not evaluate alert ru
 
 - [Import rules](docs/import-rules.md) describes each rule, the builds `Check` lists and what it reports.
 - [Alert rules](docs/alert-rules.md) describes every check `CheckPromQL` and `CheckLogQL` make, the LogQL the reader accepts, and running a rule on Loki.
+- [Alert rule failures](docs/alert-rule-failures.md) describes what an alert rule failure names and what it never shows.
 - [Recorded answers](docs/fixtures.md) describes the answer file format, the replay server and every rule a `Policy` holds an answer to.
 - [Non-goals](docs/non-goals.md) lists what apptest leaves out on purpose.
 

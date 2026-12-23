@@ -39,8 +39,7 @@ type LogQL struct {
 // pipeline's position, never a line's text.
 func CheckLogQL(t testing.TB, dir string, app LogQL) {
 	t.Helper()
-	path := filepath.Join(dir, "logql.yaml")
-	rules, err := load(path)
+	rules, err := load(logqlRole, filepath.Join(dir, logqlRole.name))
 	if err != nil {
 		t.Fatalf("alertrules: %v", err)
 	}
@@ -51,14 +50,14 @@ func CheckLogQL(t testing.TB, dir string, app LogQL) {
 	alerts := make([]string, 0, len(rules))
 	for i := range rules {
 		alerts = append(alerts, rules[i].Alert)
-		findings = append(findings, checkLogRule(&rules[i], &app)...)
+		findings = append(findings, checkLogRule(&rules[i].Rule, &app)...)
 	}
-	findings = append(findings, checkReleased(path, alerts, app.Released)...)
+	findings = append(findings, checkReleased(logqlRole, rules, app.Released)...)
 	if !app.Alternative && len(app.Unpaired) > 0 {
 		findings = append(findings, "LogQL.Unpaired is set while LogQL.Alternative is not")
 	}
 	if app.Alternative {
-		other, err := load(filepath.Join(dir, "promql.yaml"))
+		other, err := load(promqlRole, filepath.Join(dir, promqlRole.name))
 		if err != nil {
 			t.Fatalf("alertrules: %v", err)
 		}
@@ -73,21 +72,21 @@ func CheckLogQL(t testing.TB, dir string, app LogQL) {
 // file at path selects line, by the selection CheckLogQL applies.
 func Matches(t testing.TB, path, alert, line string) bool {
 	t.Helper()
-	rules, err := load(path)
+	rules, err := load(anyRuleRole, path)
 	if err != nil {
 		t.Fatalf("alertrules: %v", err)
 	}
-	i := slices.IndexFunc(rules, func(r Rule) bool { return r.Alert == alert })
+	i := slices.IndexFunc(rules, func(r placedRule) bool { return r.Alert == alert })
 	if i < 0 {
-		t.Fatalf("alertrules: %s holds no alert %s", path, alert)
+		t.Fatalf("alertrules: the rule file holds no alert of that name")
 	}
 	e, err := parseLogQL(rules[i].Expr)
 	if err != nil {
-		t.Fatalf("alertrules: %s: %v", alert, err)
+		t.Fatalf("alertrules: %s: %v", rules[i].at, err)
 	}
 	pipes := pipelinesOf(e)
 	if len(pipes) == 0 {
-		t.Fatalf("alertrules: %s has no log pipeline", alert)
+		t.Fatalf("alertrules: %s: its expr has no log pipeline", rules[i].at)
 	}
 	return slices.ContainsFunc(pipes, func(p placed) bool {
 		_, ok := p.pipe.selects(line)
@@ -336,10 +335,10 @@ func (s *sources) unwrap(field string, labels []map[string]string) []string {
 // checkPaired holds the LogQL file's alert names to promql.yaml's: each
 // alert on one side only is an Unpaired key whose value is an alert on the
 // other side.
-func checkPaired(logAlerts []string, promRules []Rule, unpaired map[string]string) []string {
+func checkPaired(logAlerts []string, promRules []placedRule, unpaired map[string]string) []string {
 	promAlerts := make([]string, 0, len(promRules))
-	for _, r := range promRules {
-		promAlerts = append(promAlerts, r.Alert)
+	for i := range promRules {
+		promAlerts = append(promAlerts, promRules[i].Alert)
 	}
 	var out []string
 	for _, a := range logAlerts {
