@@ -65,8 +65,6 @@ func ProxyFunc(httpProxy, httpsProxy, noProxy string) (func(*http.Request) (*url
 	return func(req *http.Request) (*url.URL, error) { return forURL(req.URL) }, nil
 }
 
-// checkProxySetting returns in's refusal when its non-empty value v breaks
-// the grammar, else nil.
 func checkProxySetting(in ProxyInput, v string) error {
 	if v == "" {
 		return nil
@@ -77,9 +75,8 @@ func checkProxySetting(in ProxyInput, v string) error {
 	return nil
 }
 
-// settingReason is the reason of a [proxyrule.ParseURL] refusal: the
-// *proxyrule.Error's own, or Unparsable for any other error, a typed nil
-// included.
+// settingReason never returns 0, so a refusal always names a rule: an error
+// that is not a *proxyrule.Error, a typed nil included, is Unparsable.
 func settingReason(err error) proxyrule.Reason {
 	if pe, ok := errors.AsType[*proxyrule.Error](err); ok && pe != nil {
 		return pe.Reason

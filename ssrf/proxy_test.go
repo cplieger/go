@@ -662,9 +662,7 @@ func TestWithProxy_refusesAnUnusableProxyURL(t *testing.T) {
 	})
 }
 
-// The table pins which failed CONNECT answers and SOCKS5 REP codes (RFC 1928
-// section 6) are the proxy failing on its side, logged at Debug, and which
-// are a refusal, logged at Warn. No rendering carries the status or the REP.
+// The SOCKS5 REP codes are RFC 1928 section 6's.
 func TestWithProxy_answerReasons(t *testing.T) {
 	t.Parallel()
 	type answer struct {

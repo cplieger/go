@@ -20,9 +20,7 @@ func SetConnectAnswerTimeout(t interface{ Cleanup(func()) }, d time.Duration) {
 	t.Cleanup(func() { connectAnswerTimeout.Store(old) })
 }
 
-// SettingReason is the reason ProxyFunc's refusal carries for err, an error
-// from proxyrule.ParseURL, so a test can feed it errors ParseURL does not
-// return today.
+// SettingReason exposes settingReason to external tests.
 func SettingReason(err error) proxyrule.Reason { return settingReason(err) }
 
 // NewStatusErrorForURL builds the *StatusError GetBytes returns for rawURL, so
