@@ -464,10 +464,8 @@ func TestProxyError_nil_receiver_renders_fixed_fallback(t *testing.T) {
 	}
 }
 
-// proxyrule.ParseURL returns only a bare *proxyrule.Error today, so these
-// rows feed the refusal's reason the errors it must still refuse if that
-// changes.
-func TestProxyFunc_refusal_reason_of_any_parse_error(t *testing.T) {
+// proxyrule.ParseURL returns only a bare, non-nil *proxyrule.Error today.
+func TestSettingReason(t *testing.T) {
 	var typedNil *proxyrule.Error
 	cases := map[string]struct {
 		err  error

@@ -75,8 +75,6 @@ func checkProxySetting(in ProxyInput, v string) error {
 	return nil
 }
 
-// settingReason never returns 0, so a refusal always names a rule: an error
-// that is not a *proxyrule.Error, a typed nil included, is Unparsable.
 func settingReason(err error) proxyrule.Reason {
 	if pe, ok := errors.AsType[*proxyrule.Error](err); ok && pe != nil {
 		return pe.Reason

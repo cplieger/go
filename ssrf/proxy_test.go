@@ -662,7 +662,6 @@ func TestWithProxy_refusesAnUnusableProxyURL(t *testing.T) {
 	})
 }
 
-// The SOCKS5 REP codes are RFC 1928 section 6's.
 func TestWithProxy_answerReasons(t *testing.T) {
 	t.Parallel()
 	type answer struct {
@@ -872,8 +871,7 @@ func TestCheckProxyURL_nil(t *testing.T) {
 	}
 }
 
-// proxyrule.CheckURL returns only a bare *proxyrule.Error today, so these
-// rows feed ruleReason the errors it must still refuse if that changes.
+// proxyrule.CheckURL returns only a bare, non-nil *proxyrule.Error today.
 func TestRuleReason(t *testing.T) {
 	t.Parallel()
 	var typedNil *proxyrule.Error
