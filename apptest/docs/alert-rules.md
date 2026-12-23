@@ -1,10 +1,12 @@
 # Alert rules
 
-This page describes every check `alertrules.CheckPromQL` and `alertrules.CheckLogQL` make, and running a LogQL rule on Loki, for a developer adopting them or reading a failure. Each finding is one test error naming the alert; a file or registry the checks cannot read stops the test.
+This page describes every check `alertrules.CheckPromQL` and `alertrules.CheckLogQL` make, and running a LogQL rule on Loki, for a developer adopting them or reading a failure. Each finding is one test error naming the rule; a file or registry the checks cannot read stops the test.
 
 ## The rule files
 
 Both checks read a rule file of the ruler's shape: `groups`, each with a `name` and `rules`, each rule with `alert` or `record`, `expr`, and optionally `for`, `keep_firing_for`, `labels` and `annotations`. An unknown key, a rule with no `expr` or with both `alert` and `record`, a group with no name, or a file with no alerting rule stops the test. `alertrules.Load` returns the alerting rules in file order, for an app's own rule tests.
+
+A failure names a rule as `rule 3 (line 42) of promql.yaml`: its number among the file's rules, recording rules included, and the line its entry starts on. A group is named the same way. A file is named by its role, such as `promql.yaml`, or as "the rule file" for `Load` and `Matches`, never by its path. A file that is not YAML, or not of the ruler's shape, is named with the line and column where the decoder stopped. A read error gives only its class, such as `file does not exist`.
 
 ## PromQL
 
@@ -31,6 +33,18 @@ Both checks read a rule file of the ruler's shape: `groups`, each with a `name` 
 7. **Every alert has a firing promtool case.** `promql_test.yaml` names each alert in an `alert_rule_test` with a non-empty `exp_alerts`. For a rule that selects condition codes outside the right of an `unless`, each such code is the `code` label of one of that alert's `exp_alerts`, and the rule must keep `code` in its result, or its alert cannot say which code fired. Only `exp_alerts` and `exp_labels` are read; `promtool test rules` runs the cases in CI.
 8. **Released names.** Every alert in the file maps to `""` in `Released`. Any other key maps to an alert in the file, its successor, or to `removed:` followed by a space and a reason.
 
+### What a PromQL failure shows
+
+A finding shows no text of the rule file, no label value a series was served with, and no error the app's code or health returns. So it never quotes an alert name, a selector, a matcher's value, a code a rule names or an id. Instead it counts:
+
+- a selector by its number in the expression, and a matcher by its number in the selector, in the order written, the metric name aside;
+- a code by its index in `Codes`, such as `PromQL.Codes[2]`;
+- a `NoRule` or `Released` key by its number in name order;
+- a series by its number in `Codes.Series` of the read, and a served sample by its number in its family, which Gather orders by label values;
+- a failing condition by its number in the read's answer, and a failing read by its call number during the Gather.
+
+It does show the family, label and declared value names the registry gives, since a finding about a family cannot be acted on without them. A pattern's finding writes the declared values it matches as the list to write. metricsql's parse error, health's `Validate` and `Check` errors and a Gather error are not shown; run the call in a test of your own to read them.
+
 ## LogQL
 
 `CheckLogQL(t, dir, app)` reads `dir/logql.yaml` and checks each pipeline of each rule against `app.Lines`. A pipeline is one log query: a stream selector, line filters, at most one parser stage, label filters, `label_format` and `unwrap`. Every pipeline is checked on its own, on either side of a binary operator, and nothing is evaluated.
@@ -41,6 +55,8 @@ Both checks read a rule file of the ruler's shape: `groups`, each with a `name` 
 - **Selection.** Every pipeline selects at least one line: the line passes each line filter, then, parsed by the parser stage, each label filter. `|=` and `!=` test for a substring, `|~` and `!~` for a match of Go's regular expressions, which Loki also uses. A filter with `or` alternatives passes a positive filter when one alternative matches and a negative filter when none does. In a label filter, a string comparison reads an absent label as `""`. A numeric comparison drops a line without the label and, as Loki does, keeps a line whose value is not a number and sets `__error__`, so a later `| __error__=""` drops it. A pipeline that selects no line means the code no longer writes the line, or the test did not run the path that writes it.
 - **Fields.** Every grouping label (inside or around the range aggregation), `label_format` template input and unwrapped field comes from the stream selector, a `label_format` stage before it, or the parser stage. With named keys a parser label must be one of them. A grouping label or template input from the parser or a `label_format` stage must be a key of at least one selected line, a template input or rename source as its stage begins; the unwrapped field must be a key of every selected line with a value that parses as a number, so a bool, or a duration rendered as text, is refused. A label filter's own field need not be a key, since it selects.
 - **Names.** `Released` as for PromQL. With `Alternative`, the alert names equal `promql.yaml`'s except the `Unpaired` keys, each mapped to the alert that covers it on the other side.
+
+A pipeline finding names the alert and the pipeline's position. A rule file or `Released` finding names the rule as for PromQL.
 
 `Matches(t, path, alert, line)` reports whether a pipeline of the alert selects the line, for a quantifier `CheckLogQL` does not state.
 
