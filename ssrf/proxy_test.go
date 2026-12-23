@@ -644,11 +644,11 @@ func TestWithProxy_refusesAnUnusableProxyURL(t *testing.T) {
 			}
 		})
 	}
-	t.Run("scheme case and a bare slash are accepted", func(t *testing.T) {
+	t.Run("a bare slash is accepted", func(t *testing.T) {
 		t.Parallel()
 		origin, _, _ := tlsOrigin(t)
 		p := newConnectProxy(t, false, func(p *connectProxy) { p.origin = origin.Listener.Addr().String() })
-		u := p.url("HTTP")
+		u := p.url("http")
 		u.Path = "/"
 		tr := SafeTransport(WithResolver(&mockResolver{ips: []netip.Addr{publicV4}}), WithProxy(proxyAt(u)))
 		conn, err := tr.DialContext(t.Context(), "tcp", "example.com:443")
@@ -773,7 +773,8 @@ func TestCheckProxyURL_matchesTheDial(t *testing.T) {
 		"socks5":                     {scheme: schemeSOCKS5},
 		"socks5 with userinfo":       {scheme: schemeSOCKS5, user: login},
 		"socks5 colon in username":   {scheme: schemeSOCKS5, user: url.UserPassword("a:"+proxyUser, proxyPassword)},
-		"scheme case and bare slash": {scheme: "http", user: login, edit: func(u *url.URL) { u.Scheme, u.Path = "HTTP", "/" }},
+		"bare slash":                 {scheme: "http", user: login, edit: func(u *url.URL) { u.Path = "/" }},
+		"hand-built uppercase scheme": {scheme: "http", user: login, edit: func(u *url.URL) { u.Scheme = "HTTP" }, want: ProxySchemeRefused},
 		"socks5h": {
 			scheme: schemeSOCKS5, user: login, want: ProxySchemeRefused, edit: func(u *url.URL) { u.Scheme = "socks5h" },
 		},

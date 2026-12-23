@@ -22,6 +22,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/cplieger/go/proxyrule"
 )
 
 func runDo(t *testing.T, fn func(ctx context.Context) error, observed bool, opts ...DoOption) (ran int, attempts []Attempt, out Outcome) {
@@ -728,7 +730,7 @@ func TestLogSafeErrorHandsOutCopiesOfMutableErrors(t *testing.T) {
 	if got, ok := errors.AsType[*RedirectRefusedError](LogSafeError(redirect)); !ok || got == redirect || got.Origin != redirect.Origin || got.Reason != redirect.Reason {
 		t.Errorf("errors.As gave %+v for %+v, want a fresh equal copy", got, redirect)
 	}
-	proxy := &ProxyError{Input: ProxyHTTP, Reason: ProxyNoScheme}
+	proxy := &ProxyError{Input: ProxyHTTP, Reason: proxyrule.NoScheme}
 	if got, ok := errors.AsType[*ProxyError](LogSafeError(proxy)); !ok || got == proxy || *got != *proxy {
 		t.Errorf("errors.As gave %+v for %+v, want a fresh equal copy", got, proxy)
 	}
@@ -1061,7 +1063,7 @@ func TestReducedCopiesStayDetached(t *testing.T) {
 		}
 	})
 	t.Run("a proxy setting refusal", func(t *testing.T) {
-		proxy := &ProxyError{Input: ProxyHTTP, Reason: ProxyNoScheme}
+		proxy := &ProxyError{Input: ProxyHTTP, Reason: proxyrule.NoScheme}
 		rp := LogSafeError(proxy)
 		if _, direct := rp.(*ProxyError); direct {
 			t.Error("a direct type assertion still finds the *ProxyError")
@@ -1071,10 +1073,10 @@ func TestReducedCopiesStayDetached(t *testing.T) {
 		if !okFirst || !okSecond || first == second || first == proxy || second == proxy {
 			t.Fatalf("errors.As gave %p and %p for %p, want two fresh copies", first, second, proxy)
 		}
-		first.Input, first.Reason = ProxyHTTPS, ProxyBadPort
-		proxy.Input, proxy.Reason = ProxyHTTPS, ProxyNoHost
+		first.Input, first.Reason = ProxyHTTPS, proxyrule.BadPort
+		proxy.Input, proxy.Reason = ProxyHTTPS, proxyrule.NoHost
 		again, _ := errors.AsType[*ProxyError](rp)
-		if again == first || again == proxy || again.Input != ProxyHTTP || again.Reason != ProxyNoScheme || again.Error() != "invalid HTTP_PROXY: no_scheme" {
+		if again == first || again == proxy || again.Input != ProxyHTTP || again.Reason != proxyrule.NoScheme || again.Error() != "invalid HTTP_PROXY: no_scheme" {
 			t.Errorf("a copy after both edits: %p (earlier %p, original %p), Input %v, Reason %v, Error %q", again, first, proxy, again.Input, again.Reason, again.Error())
 		}
 		if !errors.Is(rp, proxy) {

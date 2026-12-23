@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/httpclient/v2"
+	"github.com/cplieger/go/proxyrule"
 )
 
 // The proxy login, the reason phrase a test proxy answers with and the name
@@ -34,62 +35,51 @@ const (
 	unknownProxy  = "proxy-pc.invalid"
 )
 
-// proxyTable is testdata/ssrf_proxy_table.json, which ssrf's suite reads too.
+// proxyTable is testdata/proxy_table.json: the reason each proxy failure
+// gives, and ProxyFunc's verdict on each proxy URL.
 type proxyTable struct {
-	Reasons        []reasonRow        `json:"reasons"`
+	Reasons        []string           `json:"reasons"`
 	ConnectAnswers []connectAnswerRow `json:"connect_answers"`
-	Unretryable5xx []int              `json:"unretryable_5xx"`
 	DialFailures   []dialFailureRow   `json:"dial_failures"`
 	SOCKSReplies   []socksReplyRow    `json:"socks_replies"`
 	ProxyURLs      []proxyURLRow      `json:"proxy_urls"`
 }
 
-type reasonRow struct {
-	HTTPClient string `json:"httpclient"`
-	SSRF       string `json:"ssrf"`
-}
-
 type connectAnswerRow struct {
-	HTTPClient string `json:"httpclient"`
-	SSRF       string `json:"ssrf"`
-	Cause      string `json:"cause"`
-	Note       string `json:"note"`
-	Status     int    `json:"status"`
-	Transient  bool   `json:"transient"`
+	Reason    string `json:"reason"`
+	Cause     string `json:"cause"`
+	Note      string `json:"note"`
+	Status    int    `json:"status"`
+	Transient bool   `json:"transient"`
 }
 
 type dialFailureRow struct {
-	Fixture    string `json:"fixture"`
-	Scheme     string `json:"scheme"`
-	HTTPClient string `json:"httpclient"`
-	SSRF       string `json:"ssrf"`
-	Cause      string `json:"cause"`
-	Note       string `json:"note"`
-	Transient  bool   `json:"transient"`
+	Fixture   string `json:"fixture"`
+	Scheme    string `json:"scheme"`
+	Reason    string `json:"reason"`
+	Cause     string `json:"cause"`
+	Note      string `json:"note"`
+	Transient bool   `json:"transient"`
 }
 
 // socksReplyRow is a SOCKS5 CONNECT reply code (RFC 1928 section 6) and the
 // reason it gives.
 type socksReplyRow struct {
-	HTTPClient string `json:"httpclient"`
-	SSRF       string `json:"ssrf"`
-	Reply      int    `json:"reply"`
-	Transient  bool   `json:"transient"`
+	Reason    string `json:"reason"`
+	Reply     int    `json:"reply"`
+	Transient bool   `json:"transient"`
 }
 
-// proxyURLRow is one proxy URL with ProxyFunc's verdict (accept or a
-// ProxyReason name) and CheckProxyURL's (accept, a ProxyReason label, or
-// parse_error when url.Parse refuses it).
+// proxyURLRow is one proxy URL and ProxyFunc's verdict on it: accept or the
+// refusal's ProxyReason text.
 type proxyURLRow struct {
-	URL           string `json:"url"`
-	ProxyFunc     string `json:"proxy_func"`
-	CheckProxyURL string `json:"check_proxy_url"`
-	Relation      string `json:"relation"`
+	URL     string `json:"url"`
+	Verdict string `json:"verdict"`
 }
 
 func loadProxyTable(t *testing.T) proxyTable {
 	t.Helper()
-	b, err := os.ReadFile("testdata/ssrf_proxy_table.json")
+	b, err := os.ReadFile("testdata/proxy_table.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +87,7 @@ func loadProxyTable(t *testing.T) proxyTable {
 	dec.DisallowUnknownFields()
 	var tbl proxyTable
 	if err := dec.Decode(&tbl); err != nil {
-		t.Fatalf("testdata/ssrf_proxy_table.json: %v", err)
+		t.Fatalf("testdata/proxy_table.json: %v", err)
 	}
 	return tbl
 }
@@ -117,7 +107,7 @@ func TestProxyTable_reasons_are_the_constants(t *testing.T) {
 	}
 	labels := map[string]bool{}
 	for _, r := range loadProxyTable(t).Reasons {
-		labels[r.HTTPClient] = true
+		labels[r] = true
 	}
 	if len(labels) != len(constants) {
 		t.Errorf("the table lists %d reasons, the package %d", len(labels), len(constants))
@@ -134,29 +124,25 @@ func TestProxyTable_reasons_are_the_constants(t *testing.T) {
 	}
 }
 
-// Every reason is named once, as ssrf's label behind "proxy_", and is what at
-// least one fixture row produces.
-func TestProxyTable_reasons_are_ssrf_labels_and_all_exercised(t *testing.T) {
+// Every reason is listed once and is what at least one fixture row produces.
+func TestProxyTable_reasons_are_listed_once_and_all_exercised(t *testing.T) {
 	tbl := loadProxyTable(t)
 	declared := map[string]bool{}
 	for _, r := range tbl.Reasons {
-		if r.HTTPClient != "proxy_"+r.SSRF {
-			t.Errorf("reason %q pairs with ssrf %q, want proxy_<ssrf label>", r.HTTPClient, r.SSRF)
+		if declared[r] {
+			t.Errorf("reason %q listed twice", r)
 		}
-		if declared[r.HTTPClient] {
-			t.Errorf("reason %q listed twice", r.HTTPClient)
-		}
-		declared[r.HTTPClient] = true
+		declared[r] = true
 	}
 	used := map[string]bool{}
 	for _, r := range tbl.ConnectAnswers {
-		used[r.HTTPClient] = true
+		used[r.Reason] = true
 	}
 	for _, r := range tbl.DialFailures {
-		used[r.HTTPClient] = true
+		used[r.Reason] = true
 	}
 	for _, r := range tbl.SOCKSReplies {
-		used[r.HTTPClient] = true
+		used[r.Reason] = true
 	}
 	for name := range used {
 		if !declared[name] {
@@ -170,43 +156,28 @@ func TestProxyTable_reasons_are_ssrf_labels_and_all_exercised(t *testing.T) {
 	}
 }
 
-// unretryable_5xx, the CONNECT answers ssrf refuses, is exactly the 5xx codes
-// IsRetryableStatus never retries.
-func TestProxyTable_unretryable_5xx_is_IsRetryableStatus(t *testing.T) {
-	listed := map[int]bool{}
-	for _, status := range loadProxyTable(t).Unretryable5xx {
-		if listed[status] {
-			t.Errorf("unretryable_5xx lists %d twice", status)
-		}
-		listed[status] = true
-	}
-	for status := range listed {
-		if status < 500 || status > 599 {
-			t.Errorf("unretryable_5xx lists %d, outside 500-599", status)
-		}
-	}
-	for status := 500; status <= 599; status++ {
-		if got, want := httpclient.IsRetryableStatus(status), !listed[status]; got != want {
-			t.Errorf("IsRetryableStatus(%d) = %v, unretryable_5xx says %v", status, got, want)
+// IsRetryableStatus retries 408, 429 and what proxyrule's one status rule
+// retries, and nothing else.
+func TestIsRetryableStatus_is_408_429_and_the_proxyrule_rule(t *testing.T) {
+	for code := 0; code <= 999; code++ {
+		want := code == http.StatusRequestTimeout || code == http.StatusTooManyRequests || proxyrule.RetryableConnectStatus(code)
+		if got := httpclient.IsRetryableStatus(code); got != want {
+			t.Errorf("IsRetryableStatus(%d) = %v, want %v", code, got, want)
 		}
 	}
 }
 
-// Every 5xx CONNECT answer reaches New's client as proxy_refused, not
-// transient, exactly when unretryable_5xx lists it, and as proxy_unavailable,
-// transient, otherwise.
+// Every 5xx CONNECT answer reaches New's client as proxy_unavailable,
+// transient, exactly when proxyrule.RetryableConnectStatus accepts it, and as
+// proxy_refused, not transient, otherwise.
 func TestProxyConnectError_every_5xx_CONNECT_answer(t *testing.T) {
-	refused := map[int]bool{}
-	for _, status := range loadProxyTable(t).Unretryable5xx {
-		refused[status] = true
-	}
 	d := doors(t)["New client.Do"]
 	for status := 500; status <= 599; status++ {
 		t.Run(strconv.Itoa(status), func(t *testing.T) {
 			t.Parallel()
-			row := connectAnswerRow{Status: status, HTTPClient: "proxy_unavailable", Cause: "unknown", Transient: true}
-			if refused[status] {
-				row.HTTPClient, row.Transient = "proxy_refused", false
+			row := connectAnswerRow{Status: status, Reason: "proxy_unavailable", Cause: "unknown", Transient: true}
+			if !proxyrule.RetryableConnectStatus(status) {
+				row.Reason, row.Transient = "proxy_refused", false
 			}
 			pc := connectCase(t, row)
 			checkProxyFailure(t, d.run(t, pc, "https://"+proxyTarget+"/"), pc, true)
@@ -392,7 +363,7 @@ func connectCase(t *testing.T, r connectAnswerRow) proxyCase {
 	addr := connectAnswerProxy(t, r.Status)
 	return proxyCase{
 		proxy:  &url.URL{Scheme: "http", User: url.UserPassword(connectUser, connectPass), Host: addr},
-		reason: r.HTTPClient, cause: r.Cause, transient: r.Transient,
+		reason: r.Reason, cause: r.Cause, transient: r.Transient,
 		markers: markersFor(addr, connectPhrase, strconv.Itoa(r.Status)+" "+connectPhrase),
 	}
 }
@@ -425,7 +396,7 @@ func dialCase(t *testing.T, r dialFailureRow) proxyCase {
 	}
 	return proxyCase{
 		proxy:  &url.URL{Scheme: r.Scheme, User: url.UserPassword(connectUser, connectPass), Host: addr},
-		reason: r.HTTPClient, cause: r.Cause, transient: r.Transient, dial: true, op: op,
+		reason: r.Reason, cause: r.Cause, transient: r.Transient, dial: true, op: op,
 		markers: markersFor(addr), handshake: handshake, roots: roots,
 	}
 }

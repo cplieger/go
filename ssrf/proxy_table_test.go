@@ -9,64 +9,53 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/cplieger/go/proxyrule"
 )
 
-// sharedProxyTable is httpclient's testdata/ssrf_proxy_table.json, which
-// keeps httpclient's proxy reasons on ssrf's labels and splits. Only the
-// columns ssrf answers for are read.
-type sharedProxyTable struct {
-	Reasons []struct {
-		HTTPClient string `json:"httpclient"`
-		SSRF       string `json:"ssrf"`
-	} `json:"reasons"`
+// proxyTable is testdata/proxy_table.json: the reason each proxy failure
+// gives, and CheckProxyURL's verdict on each proxy URL.
+type proxyTable struct {
 	ConnectAnswers []struct {
-		SSRF   string `json:"ssrf"`
+		Reason string `json:"reason"`
+		Note   string `json:"note"`
 		Status int    `json:"status"`
 	} `json:"connect_answers"`
-	Unretryable5xx []int `json:"unretryable_5xx"`
-	DialFailures   []struct {
+	DialFailures []struct {
 		Fixture string `json:"fixture"`
 		Scheme  string `json:"scheme"`
-		SSRF    string `json:"ssrf"`
+		Reason  string `json:"reason"`
 	} `json:"dial_failures"`
 	SOCKSReplies []struct {
-		SSRF  string `json:"ssrf"`
-		Reply int    `json:"reply"`
+		Reason string `json:"reason"`
+		Reply  int    `json:"reply"`
 	} `json:"socks_replies"`
 	ProxyURLs []struct {
-		URL           string `json:"url"`
-		ProxyFunc     string `json:"proxy_func"`
-		CheckProxyURL string `json:"check_proxy_url"`
-		Relation      string `json:"relation"`
+		URL     string `json:"url"`
+		Verdict string `json:"verdict"`
 	} `json:"proxy_urls"`
 }
 
-// loadSharedProxyTable skips only outside the repository checkout, where the
-// sibling module is absent (a consumer's go test all from the module cache).
-func loadSharedProxyTable(t *testing.T) sharedProxyTable {
+func loadProxyTable(t *testing.T) proxyTable {
 	t.Helper()
-	b, err := os.ReadFile("../httpclient/testdata/ssrf_proxy_table.json")
-	if errors.Is(err, fs.ErrNotExist) {
-		if _, gitErr := os.Stat("../.git"); gitErr != nil {
-			t.Skip("not in the cplieger/go checkout: httpclient's proxy table is not beside this module")
-		}
-	}
+	b, err := os.ReadFile("testdata/proxy_table.json")
 	if err != nil {
 		t.Fatalf("Setup: %v", err)
 	}
-	var tbl sharedProxyTable
-	if err := json.NewDecoder(bytes.NewReader(b)).Decode(&tbl); err != nil {
-		t.Fatalf("Setup: ../httpclient/testdata/ssrf_proxy_table.json: %v", err)
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	var tbl proxyTable
+	if err := dec.Decode(&tbl); err != nil {
+		t.Fatalf("Setup: testdata/proxy_table.json: %v", err)
 	}
 	return tbl
 }
@@ -80,32 +69,19 @@ func proxyReasonByLabel(label string) (ProxyReason, bool) {
 	return 0, false
 }
 
-// Every httpclient proxy reason is an ssrf label behind "proxy_".
-func TestSharedProxyTable_reasonsAreSSRFLabels(t *testing.T) {
-	t.Parallel()
-	for _, r := range loadSharedProxyTable(t).Reasons {
-		if _, ok := proxyReasonByLabel(r.SSRF); !ok {
-			t.Errorf("ssrf label %q (httpclient %q) is no ProxyReason", r.SSRF, r.HTTPClient)
-		}
-		if r.HTTPClient != "proxy_"+r.SSRF {
-			t.Errorf("httpclient %q pairs with ssrf %q, want proxy_<label>", r.HTTPClient, r.SSRF)
-		}
-	}
-}
-
 // Each CONNECT status splits as the table says; an empty label means the
 // tunnel opens.
-func TestSharedProxyTable_connectAnswers(t *testing.T) {
+func TestProxyTable_connectAnswers(t *testing.T) {
 	t.Parallel()
-	for _, row := range loadSharedProxyTable(t).ConnectAnswers {
+	for _, row := range loadProxyTable(t).ConnectAnswers {
 		t.Run(strconv.Itoa(row.Status), func(t *testing.T) {
 			t.Parallel()
 			got := connectReplyTo(row.Status)
 			want := ProxyReason(0)
-			if row.SSRF != "" {
+			if row.Reason != "" {
 				var ok bool
-				if want, ok = proxyReasonByLabel(row.SSRF); !ok {
-					t.Fatalf("ssrf label %q is no ProxyReason", row.SSRF)
+				if want, ok = proxyReasonByLabel(row.Reason); !ok {
+					t.Fatalf("ssrf label %q is no ProxyReason", row.Reason)
 				}
 			}
 			if got != want {
@@ -127,21 +103,14 @@ func connectReplyTo(status int) ProxyReason {
 	return got
 }
 
-// A 5xx CONNECT answer is refused exactly when the table lists it as one
-// httpclient.IsRetryableStatus never retries, and unavailable otherwise.
-func TestSharedProxyTable_unretryable5xx(t *testing.T) {
+// A CONNECT answer of 500 or more is unavailable exactly when
+// proxyrule.RetryableConnectStatus accepts it, and refused otherwise.
+func TestProxyTable_connect5xxIsTheProxyruleRule(t *testing.T) {
 	t.Parallel()
-	refused := map[int]bool{}
-	for _, status := range loadSharedProxyTable(t).Unretryable5xx {
-		if status < 500 || status > 599 || refused[status] {
-			t.Fatalf("unretryable_5xx holds %d, want distinct codes in 500-599", status)
-		}
-		refused[status] = true
-	}
-	for status := 500; status <= 599; status++ {
-		want := ProxyUnavailable
-		if refused[status] {
-			want = ProxyRefused
+	for status := 500; status <= 999; status++ {
+		want := ProxyRefused
+		if proxyrule.RetryableConnectStatus(status) {
+			want = ProxyUnavailable
 		}
 		if got := connectReplyTo(status); got != want {
 			t.Errorf("CONNECT %d = %v, want %v", status, got, want)
@@ -150,14 +119,14 @@ func TestSharedProxyTable_unretryable5xx(t *testing.T) {
 }
 
 // Each SOCKS5 CONNECT reply code splits as the table says.
-func TestSharedProxyTable_socksReplies(t *testing.T) {
+func TestProxyTable_socksReplies(t *testing.T) {
 	t.Parallel()
-	for _, row := range loadSharedProxyTable(t).SOCKSReplies {
+	for _, row := range loadProxyTable(t).SOCKSReplies {
 		t.Run(strconv.Itoa(row.Reply), func(t *testing.T) {
 			t.Parallel()
-			want, ok := proxyReasonByLabel(row.SSRF)
+			want, ok := proxyReasonByLabel(row.Reason)
 			if !ok {
-				t.Fatalf("ssrf label %q is no ProxyReason", row.SSRF)
+				t.Fatalf("ssrf label %q is no ProxyReason", row.Reason)
 			}
 			client, server := net.Pipe()
 			defer client.Close()
@@ -175,14 +144,14 @@ func TestSharedProxyTable_socksReplies(t *testing.T) {
 // Each failure to reach the proxy, or of the proxy before the tunnel is up,
 // fails a dial through WithProxy with the table's label. The stalled
 // handshake and the unanswered CONNECT wait out the 10-second bound.
-func TestSharedProxyTable_dialFailures(t *testing.T) {
+func TestProxyTable_dialFailures(t *testing.T) {
 	t.Parallel()
-	for _, row := range loadSharedProxyTable(t).DialFailures {
+	for _, row := range loadProxyTable(t).DialFailures {
 		t.Run(row.Fixture+"_"+row.Scheme, func(t *testing.T) {
 			t.Parallel()
-			want, ok := proxyReasonByLabel(row.SSRF)
+			want, ok := proxyReasonByLabel(row.Reason)
 			if !ok {
-				t.Fatalf("ssrf label %q is no ProxyReason", row.SSRF)
+				t.Fatalf("ssrf label %q is no ProxyReason", row.Reason)
 			}
 			u := &url.URL{Scheme: row.Scheme, User: url.UserPassword(proxyUser, proxyPassword)}
 			opts := []TransportOption{WithResolver(nameResolver{"example.com": {publicV4}})}
@@ -217,55 +186,36 @@ func TestSharedProxyTable_dialFailures(t *testing.T) {
 	}
 }
 
-// CheckProxyURL gives each proxy URL the table's verdict, and the row's
-// relation to httpclient's ProxyFunc column holds: agree is the same accept
-// or refuse, socks5h is the scheme refused here, address is an IP literal
-// accepted by both, since the proxy's own address is judged at no start-time
-// check, and zone is a zoned IPv6 literal refused here alone.
-func TestSharedProxyTable_proxyURLs(t *testing.T) {
+// CheckProxyURL gives each proxy URL the table's verdict, and the rows reach
+// every rule of the one grammar CheckURL judges.
+func TestProxyTable_proxyURLs(t *testing.T) {
 	t.Parallel()
-	for i, row := range loadSharedProxyTable(t).ProxyURLs {
-		t.Run(strconv.Itoa(i), func(t *testing.T) {
-			t.Parallel()
-			got := "accept"
-			u, err := url.Parse(row.URL)
-			if err != nil {
-				got = "parse_error"
-			} else if err := CheckProxyURL(u); err != nil {
+	rules := map[proxyrule.Reason]bool{}
+	for i, row := range loadProxyTable(t).ProxyURLs {
+		got := "accept"
+		u, err := url.Parse(row.URL)
+		if err != nil {
+			got = "parse_error"
+		} else {
+			if pe, ok := errors.AsType[*proxyrule.Error](proxyrule.CheckURL(u)); ok {
+				rules[pe.Reason] = true
+			}
+			if err := CheckProxyURL(u); err != nil {
 				pe, ok := errors.AsType[*ProxyError](err)
 				if !ok {
 					t.Fatalf("CheckProxyURL(%q) = %v, want a *ProxyError", row.URL, err)
 				}
 				got = pe.Reason.String()
 			}
-			if got != row.CheckProxyURL {
-				t.Errorf("CheckProxyURL(%q) = %s, want %s", row.URL, got, row.CheckProxyURL)
-			}
-			switch row.Relation {
-			case "agree":
-				if (row.ProxyFunc == "accept") != (row.CheckProxyURL == "accept") {
-					t.Errorf("%q: ProxyFunc %s and CheckProxyURL %s disagree in an agree row", row.URL, row.ProxyFunc, row.CheckProxyURL)
-				}
-			case "socks5h":
-				if u == nil || u.Scheme != "socks5h" || row.CheckProxyURL != ProxySchemeRefused.String() {
-					t.Errorf("%q: a socks5h row needs a socks5h URL refused as scheme_refused, has %s", row.URL, row.CheckProxyURL)
-				}
-			case "address":
-				if u == nil || row.ProxyFunc != "accept" || row.CheckProxyURL != "accept" {
-					t.Errorf("%q: an address row needs both to accept, has %s and %s", row.URL, row.ProxyFunc, row.CheckProxyURL)
-				} else if _, err := netip.ParseAddr(u.Hostname()); err != nil {
-					t.Errorf("%q: an address row needs an IP literal host", row.URL)
-				}
-			case "zone":
-				if u == nil || row.ProxyFunc != "accept" || row.CheckProxyURL != ProxyInvalidURL.String() {
-					t.Errorf("%q: a zone row needs ProxyFunc to accept and invalid_url here, has %s and %s", row.URL, row.ProxyFunc, row.CheckProxyURL)
-				} else if a, err := netip.ParseAddr(u.Hostname()); err != nil || a.Zone() == "" {
-					t.Errorf("%q: a zone row needs a zoned IPv6 literal host", row.URL)
-				}
-			default:
-				t.Errorf("%q: unknown relation %q", row.URL, row.Relation)
-			}
-		})
+		}
+		if got != row.Verdict {
+			t.Errorf("row %d: CheckProxyURL(%q) = %s, want %s", i, row.URL, got, row.Verdict)
+		}
+	}
+	for r := proxyrule.UnsupportedScheme; !strings.HasPrefix(r.String(), "Reason("); r++ {
+		if !rules[r] {
+			t.Errorf("no proxy_urls row breaks the grammar as %s", r)
+		}
 	}
 }
 

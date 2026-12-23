@@ -48,8 +48,8 @@ Its message is `ssrf proxy <host>:<port>: <reason>` with the proxy's host and po
 | Reason | Label | Meaning |
 | --- | --- | --- |
 | `ProxyFuncFailed` | `func_failed` | The `WithProxy` function returned an error, which is dropped because its text can quote the proxy URL |
-| `ProxyInvalidURL` | `invalid_url` | The proxy URL has an unusable host or port, a path, query or fragment, or a username and password its protocol cannot carry |
-| `ProxySchemeRefused` | `scheme_refused` | The scheme is not `http`, `https` or `socks5`. Use `socks5://` in place of `socks5h://` |
+| `ProxyInvalidURL` | `invalid_url` | The proxy URL breaks a rule of [proxyrule](../../proxyrule)'s grammar other than the scheme's, such as an unusable host or port, a path, query or fragment, or a username and password its protocol cannot carry, or its host is a zoned IPv6 address |
+| `ProxySchemeRefused` | `scheme_refused` | The scheme is not `http`, `https` or `socks5` in lowercase. Use `socks5://` in place of `socks5h://` |
 | `ProxyLookupFailed` | `lookup_failed` | The proxy's host name did not resolve |
 | `ProxyDialFailed` | `dial_failed` | No address of the proxy accepted the connection |
 | `ProxyTLSFailed` | `tls_failed` | The TLS handshake with an `https://` proxy failed, an untrusted certificate included. Pass its CA with `WithProxyTLS` |

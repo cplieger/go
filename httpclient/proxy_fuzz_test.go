@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/go/httpclient/v2"
+	"github.com/cplieger/go/proxyrule"
 )
 
 // FuzzProxyFunc_fixed_refusal_or_kept_url pins both outcomes for any value: a
@@ -25,7 +26,7 @@ func FuzzProxyFunc_fixed_refusal_or_kept_url(f *testing.F) {
 	}
 	fixed := map[string]bool{}
 	for _, in := range []httpclient.ProxyInput{httpclient.ProxyHTTP, httpclient.ProxyHTTPS} {
-		for r := httpclient.ProxyNoScheme; !strings.HasPrefix(r.String(), "ProxyReason("); r++ {
+		for r := proxyrule.NoScheme; !strings.HasPrefix(r.String(), "Reason("); r++ {
 			fixed[(&httpclient.ProxyError{Input: in, Reason: r}).Error()] = true
 		}
 	}

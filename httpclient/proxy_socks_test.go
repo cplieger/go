@@ -357,7 +357,7 @@ func socksRefusals(t *testing.T) map[string]func(t *testing.T) socksRefusal {
 	for _, r := range loadProxyTable(t).SOCKSReplies {
 		cases[fmt.Sprintf("reply_%02d", r.Reply)] = func(t *testing.T) socksRefusal {
 			t.Helper()
-			return at(login, socksScriptProxy(t, 0, nil, byte(r.Reply)), r.HTTPClient, r.Transient, true)
+			return at(login, socksScriptProxy(t, 0, nil, byte(r.Reply)), r.Reason, r.Transient, true)
 		}
 	}
 	return cases

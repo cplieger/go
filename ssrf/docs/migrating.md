@@ -2,6 +2,13 @@
 
 This page lists, newest first, each change of ssrf that asks you to edit your code, and the edits. To find the steps between your pin and the new one, run `git diff ssrf/<your version>..ssrf/<new version> -- ssrf/docs/migrating.md` in a clone of cplieger/go, such as `git diff ssrf/v2.0.0-dev.9..ssrf/v2.0.0-dev.12 -- ssrf/docs/migrating.md`, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## CheckProxyURL applies proxyrule's proxy URL grammar
+
+`CheckProxyURL` and a `WithProxy` dial check the proxy URL with `proxyrule.CheckURL`, the grammar httpclient's `ProxyFunc` applies too, and a `CONNECT` answer's 5xx split uses `proxyrule.RetryableConnectStatus`. The reasons and their words do not change.
+
+1. A URL you build in code with a scheme in uppercase, such as `HTTP`, is refused as `scheme_refused`, since net/http matches the scheme in lowercase only. Write it in lowercase; a URL from `url.Parse` already is.
+2. An IPv6 host written without brackets, such as `socks5://::1:1080`, and an `http` or `https` user name or password that holds a control character, such as `%00`, are refused as `invalid_url`. Write `socks5://[::1]:1080`, and remove the control character from the login.
+
 ## ssrf builds for Linux only
 
 ssrf supports Linux only: CI now builds and tests it on Linux only. Build and deploy it for Linux; a program that must build for another system keeps its current pin. Nothing changes on Linux.

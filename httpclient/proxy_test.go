@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -20,6 +19,7 @@ import (
 	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/httpclient/v2/certtest"
 	"github.com/cplieger/go/httpclient/v2/internal/wrapglobal"
+	"github.com/cplieger/go/proxyrule"
 )
 
 // proxyTarget is a host no resolver answers (RFC 6761), so a direct dial
@@ -274,28 +274,28 @@ func TestProxyFunc_refuses_without_echoing_the_value(t *testing.T) {
 	cases := []struct {
 		name   string
 		value  string
-		reason httpclient.ProxyReason
+		reason proxyrule.Reason
 	}{
-		{"bare_host_port", cred + "Yj4Rt8.Lk2:3128", httpclient.ProxyNoScheme},
-		{"bare_host", "Yj4Rt8.Lk2", httpclient.ProxyNoScheme},
-		{"unparsable_port", "hTTp://" + cred + "Yj4Rt8.Lk2:31x8", httpclient.ProxyUnparsable},
-		{"ftp_scheme", "fTp://" + cred + "Yj4Rt8.Lk2:2121", httpclient.ProxyUnsupportedScheme},
-		{"socks4_scheme", "sOcKs4://" + cred + "Yj4Rt8.Lk2:1080", httpclient.ProxyUnsupportedScheme},
-		{"no_host", "hTTp://" + cred + ":3128", httpclient.ProxyNoHost},
-		{"port_out_of_range", "hTTpS://" + cred + "Yj4Rt8.Lk2:99999", httpclient.ProxyBadPort},
-		{"port_zero", "hTTp://" + cred + "Yj4Rt8.Lk2:0", httpclient.ProxyBadPort},
-		{"path", "hTTp://" + cred + "Yj4Rt8.Lk2:3128/Pq7Zt", httpclient.ProxyHasPath},
-		{"query", "hTTp://" + cred + "Yj4Rt8.Lk2:3128?Qz7k=Vb3n", httpclient.ProxyHasQuery},
-		{"empty_query", "hTTp://" + cred + "Yj4Rt8.Lk2:3128?", httpclient.ProxyHasQuery},
-		{"fragment", "hTTp://" + cred + "Yj4Rt8.Lk2:3128#Fr4gZ", httpclient.ProxyHasFragment},
-		{"hyphen_label", "hTTp://" + cred + "-Yj4Rt8.Lk2:3128", httpclient.ProxyBadHost},
-		{"numeric_last_label", "hTTp://" + cred + "Yj4Rt8.2130706433:3128", httpclient.ProxyBadHost},
-		{"colon_in_user", "hTTp://Zx9Q%3AWq7K:p3Vm@Yj4Rt8.Lk2:3128", httpclient.ProxyBadUserinfo},
-		{"socks5_empty_user", "sOcKs5://:Wq7Kp3Vm@Yj4Rt8.Lk2:1080", httpclient.ProxyBadUserinfo},
-		{"socks5h_empty_user", "sOcKs5h://:Wq7Kp3Vm@Yj4Rt8.Lk2:1080", httpclient.ProxyBadUserinfo},
-		{"socks5_path", "sOcKs5://" + cred + "Yj4Rt8.Lk2:1080/Pq7Zt", httpclient.ProxyHasPath},
-		{"socks5h_query", "sOcKs5h://" + cred + "Yj4Rt8.Lk2:1080?Qz7k=Vb3n", httpclient.ProxyHasQuery},
-		{"socks5h_fragment", "sOcKs5h://" + cred + "Yj4Rt8.Lk2:1080#Fr4gZ", httpclient.ProxyHasFragment},
+		{"bare_host_port", cred + "Yj4Rt8.Lk2:3128", proxyrule.NoScheme},
+		{"bare_host", "Yj4Rt8.Lk2", proxyrule.NoScheme},
+		{"unparsable_port", "hTTp://" + cred + "Yj4Rt8.Lk2:31x8", proxyrule.Unparsable},
+		{"ftp_scheme", "fTp://" + cred + "Yj4Rt8.Lk2:2121", proxyrule.UnsupportedScheme},
+		{"socks4_scheme", "sOcKs4://" + cred + "Yj4Rt8.Lk2:1080", proxyrule.UnsupportedScheme},
+		{"no_host", "hTTp://" + cred + ":3128", proxyrule.NoHost},
+		{"port_out_of_range", "hTTpS://" + cred + "Yj4Rt8.Lk2:99999", proxyrule.BadPort},
+		{"port_zero", "hTTp://" + cred + "Yj4Rt8.Lk2:0", proxyrule.BadPort},
+		{"path", "hTTp://" + cred + "Yj4Rt8.Lk2:3128/Pq7Zt", proxyrule.HasPath},
+		{"query", "hTTp://" + cred + "Yj4Rt8.Lk2:3128?Qz7k=Vb3n", proxyrule.HasQuery},
+		{"empty_query", "hTTp://" + cred + "Yj4Rt8.Lk2:3128?", proxyrule.HasQuery},
+		{"fragment", "hTTp://" + cred + "Yj4Rt8.Lk2:3128#Fr4gZ", proxyrule.HasFragment},
+		{"hyphen_label", "hTTp://" + cred + "-Yj4Rt8.Lk2:3128", proxyrule.BadHost},
+		{"numeric_last_label", "hTTp://" + cred + "Yj4Rt8.2130706433:3128", proxyrule.BadHost},
+		{"colon_in_user", "hTTp://Zx9Q%3AWq7K:p3Vm@Yj4Rt8.Lk2:3128", proxyrule.BadUserinfo},
+		{"socks5_empty_user", "sOcKs5://:Wq7Kp3Vm@Yj4Rt8.Lk2:1080", proxyrule.BadUserinfo},
+		{"socks5h_empty_user", "sOcKs5h://:Wq7Kp3Vm@Yj4Rt8.Lk2:1080", proxyrule.BadUserinfo},
+		{"socks5_path", "sOcKs5://" + cred + "Yj4Rt8.Lk2:1080/Pq7Zt", proxyrule.HasPath},
+		{"socks5h_query", "sOcKs5h://" + cred + "Yj4Rt8.Lk2:1080?Qz7k=Vb3n", proxyrule.HasQuery},
+		{"socks5h_fragment", "sOcKs5h://" + cred + "Yj4Rt8.Lk2:1080#Fr4gZ", proxyrule.HasFragment},
 	}
 	for _, tc := range cases {
 		for _, input := range []httpclient.ProxyInput{httpclient.ProxyHTTP, httpclient.ProxyHTTPS} {
@@ -389,7 +389,7 @@ func TestProxyFunc_unparsable_value_wraps_nothing(t *testing.T) {
 				if !ok {
 					t.Fatalf("err = %v, want a *ProxyError", err)
 				}
-				if pe.Input != input || pe.Reason != httpclient.ProxyUnparsable {
+				if pe.Input != input || pe.Reason != proxyrule.Unparsable {
 					t.Errorf("ProxyError = {%v %v}, want {%v unparsable}", pe.Input, pe.Reason, input)
 				}
 				if inner := errors.Unwrap(err); inner != nil {
@@ -417,19 +417,19 @@ func TestProxyFunc_unparsable_value_wraps_nothing(t *testing.T) {
 }
 
 func TestProxyError_ProxyReason_is_the_fixed_reason_text(t *testing.T) {
-	want := map[httpclient.ProxyReason]string{
-		httpclient.ProxyNoScheme:          "no_scheme",
-		httpclient.ProxyUnparsable:        "unparsable",
-		httpclient.ProxyUnsupportedScheme: "unsupported_scheme",
-		httpclient.ProxyNoHost:            "no_host",
-		httpclient.ProxyBadPort:           "bad_port",
-		httpclient.ProxyHasPath:           "has_path",
-		httpclient.ProxyHasQuery:          "has_query",
-		httpclient.ProxyHasFragment:       "has_fragment",
-		httpclient.ProxyBadHost:           "bad_host",
-		httpclient.ProxyBadUserinfo:       "bad_userinfo",
-		httpclient.ProxyReason(0):         "ProxyReason(0)",
-		httpclient.ProxyReason(99):        "ProxyReason(99)",
+	want := map[proxyrule.Reason]string{
+		proxyrule.NoScheme:          "no_scheme",
+		proxyrule.Unparsable:        "unparsable",
+		proxyrule.UnsupportedScheme: "unsupported_scheme",
+		proxyrule.NoHost:            "no_host",
+		proxyrule.BadPort:           "bad_port",
+		proxyrule.HasPath:           "has_path",
+		proxyrule.HasQuery:          "has_query",
+		proxyrule.HasFragment:       "has_fragment",
+		proxyrule.BadHost:           "bad_host",
+		proxyrule.BadUserinfo:       "bad_userinfo",
+		proxyrule.Reason(0):              "Reason(0)",
+		proxyrule.Reason(99):             "Reason(99)",
 	}
 	for reason, text := range want {
 		t.Run(text, func(t *testing.T) {
@@ -568,55 +568,20 @@ func proxyFuncVerdict(t *testing.T, v string) string {
 	return verdicts[httpclient.ProxyHTTP]
 }
 
-// ProxyFunc accepts and refuses each proxy URL as the shared table says, and
-// the table's relation to ssrf's CheckProxyURL holds: agree is the same
-// accept or refuse, socks5h is ssrf refusing the scheme while ProxyFunc
-// judges the URL as socks5, address is an IP literal both accept, since
-// neither judges the proxy's own address at start, and zone is a zoned IPv6
-// literal only ssrf, which judges addresses, refuses.
+// ProxyFunc accepts and refuses each proxy URL as the table says, and the
+// rows reach every rule of the one grammar.
 func TestProxyTable_ProxyFunc_verdict_per_url(t *testing.T) {
-	rows := loadProxyTable(t).ProxyURLs
 	seen := map[string]bool{}
-	for i, r := range rows {
+	for i, r := range loadProxyTable(t).ProxyURLs {
 		t.Run(strconv.Itoa(i), func(t *testing.T) {
 			got := proxyFuncVerdict(t, r.URL)
 			seen[got] = true
-			if got != r.ProxyFunc {
-				t.Errorf("ProxyFunc(%q) = %s, want %s", r.URL, got, r.ProxyFunc)
-			}
-			switch r.Relation {
-			case "agree":
-				if (r.ProxyFunc == "accept") != (r.CheckProxyURL == "accept") {
-					t.Errorf("%q: ProxyFunc %s and CheckProxyURL %s disagree in an agree row", r.URL, r.ProxyFunc, r.CheckProxyURL)
-				}
-			case "socks5h":
-				scheme, rest, _ := strings.Cut(r.URL, "://")
-				if !strings.EqualFold(scheme, "socks5h") || r.CheckProxyURL != "scheme_refused" {
-					t.Errorf("%q: a socks5h row needs a socks5h URL that CheckProxyURL refuses as scheme_refused, has %s", r.URL, r.CheckProxyURL)
-				}
-				if as5 := proxyFuncVerdict(t, "socks5://"+rest); as5 != got {
-					t.Errorf("ProxyFunc(%q) = %s, but %s as socks5", r.URL, got, as5)
-				}
-			case "address":
-				u, err := url.Parse(r.URL)
-				if err != nil || r.ProxyFunc != "accept" || r.CheckProxyURL != "accept" {
-					t.Errorf("%q: an address row needs both to accept, has %s and %s", r.URL, r.ProxyFunc, r.CheckProxyURL)
-				} else if _, err := netip.ParseAddr(u.Hostname()); err != nil {
-					t.Errorf("%q: an address row needs an IP literal host", r.URL)
-				}
-			case "zone":
-				u, err := url.Parse(r.URL)
-				if err != nil || r.ProxyFunc != "accept" || r.CheckProxyURL != "invalid_url" {
-					t.Errorf("%q: a zone row needs ProxyFunc to accept and CheckProxyURL to refuse as invalid_url, has %s and %s", r.URL, r.ProxyFunc, r.CheckProxyURL)
-				} else if a, err := netip.ParseAddr(u.Hostname()); err != nil || a.Zone() == "" {
-					t.Errorf("%q: a zone row needs a zoned IPv6 literal host", r.URL)
-				}
-			default:
-				t.Errorf("%q: unknown relation %q", r.URL, r.Relation)
+			if got != r.Verdict {
+				t.Errorf("ProxyFunc(%q) = %s, want %s", r.URL, got, r.Verdict)
 			}
 		})
 	}
-	for r := httpclient.ProxyNoScheme; !strings.HasPrefix(r.String(), "ProxyReason("); r++ {
+	for r := proxyrule.NoScheme; !strings.HasPrefix(r.String(), "Reason("); r++ {
 		if !seen[r.String()] {
 			t.Errorf("no proxy_urls row is refused as %s", r)
 		}

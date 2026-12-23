@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"reflect"
 	"strconv"
+
+	"github.com/cplieger/go/proxyrule"
 )
 
 // ProxyConnectReason names how a tunnel through a [WithProxy] proxy failed.
@@ -18,12 +20,13 @@ const (
 	// ProxyAuthRequired means a 407 answer, a refused SOCKS5 login or no
 	// SOCKS5 method the client offered.
 	ProxyAuthRequired ProxyConnectReason = iota + 1
-	// ProxyRefused means a CONNECT answer other than 200, 407 or a 5xx
-	// [IsRetryableStatus] accepts, a SOCKS5 reply 02, 07 or 08, or a SOCKS5
-	// failure of unknown text.
+	// ProxyRefused means a CONNECT answer other than 200, 407 or a status
+	// [proxyrule.RetryableConnectStatus] accepts, a SOCKS5 reply 02, 07 or 08,
+	// or a SOCKS5 failure of unknown text.
 	ProxyRefused
-	// ProxyUnavailable means a 5xx answer [IsRetryableStatus] accepts, or a
-	// SOCKS5 reply 01 or 03 to 06.
+	// ProxyUnavailable means a CONNECT answer
+	// [proxyrule.RetryableConnectStatus] accepts, or a SOCKS5 reply 01 or 03
+	// to 06.
 	ProxyUnavailable
 	// ProxyDialFailed means the proxy was not reached, or closed the
 	// connection or stalled before the tunnel was up.
@@ -34,8 +37,7 @@ const (
 	ProxyTLSFailed
 )
 
-// proxyConnectReasonNames are ssrf's ProxyReason labels behind "proxy_",
-// pinned by testdata/ssrf_proxy_table.json, which ssrf's suite reads too.
+// proxyConnectReasonNames are ssrf's ProxyReason labels behind "proxy_".
 var proxyConnectReasonNames = [...]string{
 	ProxyAuthRequired: "proxy_auth_required",
 	ProxyRefused:      "proxy_refused",
@@ -176,7 +178,7 @@ func proxyConnectResponse(_ context.Context, _ *url.URL, _ *http.Request, resp *
 		return nil
 	case resp.StatusCode == http.StatusProxyAuthRequired:
 		return &ProxyConnectError{reason: ProxyAuthRequired}
-	case resp.StatusCode/100 == 5 && IsRetryableStatus(resp.StatusCode):
+	case proxyrule.RetryableConnectStatus(resp.StatusCode):
 		return &ProxyConnectError{reason: ProxyUnavailable}
 	}
 	return &ProxyConnectError{reason: ProxyRefused}

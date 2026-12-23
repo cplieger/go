@@ -22,6 +22,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/cplieger/go/proxyrule"
 )
 
 // Transient is the interface an error implements to report whether it
@@ -514,24 +516,17 @@ func CheckStatus(resp *http.Response) error {
 func succeeded(code int) bool { return code >= 200 && code < 300 }
 
 // IsRetryableStatus is the one status rule every retry door applies: true for
-// 408, 429 and 500 to 599 less the codes whose answer repeats, false for every
-// other status. A code of 600 or more is a server error ([ErrServerError]) but
-// not a valid status, so it is not retried. [GetBytes] and the
-// [RetryRoundTripper]'s default policy call it on each response, and
-// [StatusError.IsTransient] reports it less 429.
+// 408, 429 and the 5xx codes [proxyrule.RetryableConnectStatus] accepts (500 to
+// 599 less the codes whose answer repeats), false for every other status. A
+// code of 600 or more is a server error ([ErrServerError]) but not a valid
+// status, so it is not retried. [GetBytes] and the [RetryRoundTripper]'s
+// default policy call it on each response, and [StatusError.IsTransient]
+// reports it less 429.
 func IsRetryableStatus(code int) bool {
-	switch code {
-	case http.StatusRequestTimeout, http.StatusTooManyRequests:
+	if code == http.StatusRequestTimeout || code == http.StatusTooManyRequests {
 		return true
-	// Each is settled by its definition: RFC 9110 sections 15.6.2 and 15.6.6,
-	// RFC 2295 section 8.1, RFC 5842 section 7.2, RFC 2774 section 7, RFC 6585
-	// section 6. An unregistered 5xx reads as 500 (RFC 9110 section 15).
-	case http.StatusNotImplemented, http.StatusHTTPVersionNotSupported,
-		http.StatusVariantAlsoNegotiates, http.StatusLoopDetected,
-		http.StatusNotExtended, http.StatusNetworkAuthenticationRequired:
-		return false
 	}
-	return code >= 500 && code <= 599
+	return proxyrule.RetryableConnectStatus(code)
 }
 
 // --- Backoff helpers ---
