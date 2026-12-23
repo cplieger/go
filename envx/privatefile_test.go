@@ -16,15 +16,23 @@ import (
 	"github.com/cplieger/go/masked"
 )
 
-// privateCanary is the content of every secret file in this file's tests,
-// which no error or record may carry.
+// privateCanary is the secret that reachableFile, the symlink layout and the
+// fake opener hold, which no error or record may carry.
 const privateCanary = "pf-canary-7c1e"
 
-// reachableFile writes privateCanary to a fresh file with mode perm, checked
-// after the write so a umask cannot weaken the fixture, and returns its path.
+// reachableFile writes privateCanary to a fresh file with mode perm and
+// returns its path.
 func reachableFile(t *testing.T, perm fs.FileMode) string {
 	t.Helper()
 	p := writeSecretFile(t, t.TempDir(), "secret", privateCanary+"\n")
+	setMode(t, p, perm)
+	return p
+}
+
+// setMode sets the file at p to perm and checks it, so a umask cannot weaken
+// the fixture.
+func setMode(t *testing.T, p string, perm fs.FileMode) {
+	t.Helper()
 	if err := os.Chmod(p, perm); err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +43,6 @@ func reachableFile(t *testing.T, perm fs.FileMode) string {
 	if fi.Mode().Perm() != perm {
 		t.Fatalf("fixture mode = %v, want %v", fi.Mode().Perm(), perm)
 	}
-	return p
 }
 
 // reachOf is filesafe's verdict on the file at p in words, which depends on
@@ -285,8 +292,12 @@ func TestSecret_an_injected_file_has_an_unproven_reach(t *testing.T) {
 		calls := ownerOnlyCalls(Source{Lookup: env, Open: o.Open})
 		for call, get := range calls {
 			t.Run(call, func(t *testing.T) {
+				rec := captureWarns(t)
 				v, ok, err := get(K("ENVX_PF"))
 				wantRefused(t, call, v, ok, err, "reach unproven")
+				if len(rec.msgs) != 0 {
+					t.Errorf("logged %q, want no record", rec.msgs)
+				}
 			})
 		}
 		if len(o.names) != len(calls) || o.closes != len(calls) {
@@ -295,30 +306,33 @@ func TestSecret_an_injected_file_has_an_unproven_reach(t *testing.T) {
 	})
 }
 
-// TestSecret_judges_the_descriptor_it_reads pins lead 8664's rule: the
-// verdict comes from the open descriptor, so a file swapped in at the path
-// after the open is neither judged nor read, and a descriptor whose stat
-// fails is an unreadable file.
+// TestSecret_judges_the_descriptor_it_reads pins that the verdict comes from
+// the open descriptor: a reachable file swapped in at the path after the open
+// is neither judged nor read, and a descriptor whose stat fails is an
+// unreadable file.
 func TestSecret_judges_the_descriptor_it_reads(t *testing.T) {
 	unsetEnv(t, "ENVX_PF")
-	t.Run("a file swapped in after the open", func(t *testing.T) {
-		p := reachableFile(t, 0o600)
-		other := filepath.Join(filepath.Dir(p), "other")
-		if err := os.WriteFile(other, []byte("swapped"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		secretStatHook = func() {
-			if err := os.Rename(other, p); err != nil {
-				t.Error(err)
+	for name, opts := range map[string][]SecretOption{"": nil, ", OwnerOnlyFile": {OwnerOnlyFile()}} {
+		t.Run("a file swapped in after the open"+name, func(t *testing.T) {
+			p := reachableFile(t, 0o600)
+			other := filepath.Join(filepath.Dir(p), "other")
+			if err := os.WriteFile(other, []byte("swapped"), 0o644); err != nil {
+				t.Fatal(err)
 			}
-		}
-		t.Cleanup(func() { secretStatHook = nil })
-		t.Setenv("ENVX_PF_FILE", p)
-		rec := captureWarns(t)
-		if v, err := Secret(K("ENVX_PF")); err != nil || v.Reveal() != privateCanary || len(rec.msgs) != 0 {
-			t.Errorf("Secret() = (%q, %v) with records %q, want (%q, nil) and no record", v.Reveal(), err, rec.msgs, privateCanary)
-		}
-	})
+			setMode(t, other, 0o644)
+			secretStatHook = func() {
+				if err := os.Rename(other, p); err != nil {
+					t.Error(err)
+				}
+			}
+			t.Cleanup(func() { secretStatHook = nil })
+			t.Setenv("ENVX_PF_FILE", p)
+			rec := captureWarns(t)
+			if v, err := Secret(K("ENVX_PF"), opts...); err != nil || v.Reveal() != privateCanary || len(rec.msgs) != 0 {
+				t.Errorf("Secret() = (%q, %v) with records %q, want (%q, nil) and no record", v.Reveal(), err, rec.msgs, privateCanary)
+			}
+		})
+	}
 	t.Run("a descriptor whose stat fails", func(t *testing.T) {
 		p := reachableFile(t, 0o600)
 		var opened *os.File
@@ -358,8 +372,8 @@ func TestFileOnly_counts_its_two_warnings_apart(t *testing.T) {
 func TestSecret_a_root_owned_file_seen_by_another_user(t *testing.T) {
 	const p = "/etc/passwd"
 	skip := "needs a non-root user and a root-owned, world-readable " + p
-	fi, err := os.Stat(p)
-	if os.Geteuid() == 0 || err != nil {
+	fi, err := os.Lstat(p)
+	if os.Geteuid() == 0 || err != nil || !fi.Mode().IsRegular() {
 		t.Skip(skip)
 	}
 	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || st.Uid != 0 || fi.Mode().Perm()&0o004 == 0 {
