@@ -8,7 +8,8 @@
 // on such a connection; no header or cookie can set that mark. [Client] dials
 // the socket, checks the server's uid before it writes a byte, and reports a
 // failure as an [*Error] with a stable code and a hint a command-line tool can
-// print. No message or hint names the socket path. Off Linux, Listen fails and
-// Client refuses every server. The README gives the directory, lock and
-// stale-socket rules.
+// print. [Dial] gives a client of any other protocol the same check: it
+// returns the connection only once the server runs as the uid the caller
+// names. No message or hint names the socket path. The module builds for
+// Linux only. The README gives the directory, lock and stale-socket rules.
 package ownersock
