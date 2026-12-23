@@ -242,10 +242,7 @@ func parseProxyURL(u *url.URL) (*proxyTarget, ProxyReason) {
 		pt.addr = net.JoinHostPort(pt.host, strconv.Itoa(int(pt.port)))
 	}
 	if ruleErr != nil {
-		if pe, ok := errors.AsType[*proxyrule.Error](ruleErr); ok && pe != nil && pe.Reason == proxyrule.UnsupportedScheme {
-			return pt, ProxySchemeRefused
-		}
-		return pt, ProxyInvalidURL
+		return pt, ruleReason(ruleErr)
 	}
 	switch {
 	case pt.scheme == "socks5h":
@@ -261,6 +258,16 @@ func parseProxyURL(u *url.URL) (*proxyTarget, ProxyReason) {
 		}
 	}
 	return pt, 0
+}
+
+// ruleReason is ssrf's reason for a refusal of [proxyrule.CheckURL]: an
+// unsupported scheme is ProxySchemeRefused, and any other error, a typed nil
+// included, ProxyInvalidURL.
+func ruleReason(err error) ProxyReason {
+	if pe, ok := errors.AsType[*proxyrule.Error](err); ok && pe != nil && pe.Reason == proxyrule.UnsupportedScheme {
+		return ProxySchemeRefused
+	}
+	return ProxyInvalidURL
 }
 
 // proxyDefaultPort is the port a proxy URL of scheme names when it gives
