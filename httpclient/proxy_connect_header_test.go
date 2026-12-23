@@ -127,7 +127,7 @@ type deadlineConn struct {
 	net.Conn
 	failSet, failClear bool
 	entered, release   chan struct{}
-	closes             atomic.Int32
+	closes, clears     atomic.Int32
 }
 
 func (c *deadlineConn) Close() error {
@@ -138,12 +138,14 @@ func (c *deadlineConn) Close() error {
 // Write after Close fails with the connection's own words.
 func (c *deadlineConn) Write(b []byte) (int, error) {
 	if c.closes.Load() > 0 {
-		return 0, errors.New(deadlineCanary)
+		return 0, errDeadline
 	}
 	return c.Conn.Write(b)
 }
 
 const deadlineCanary = "canary-deadline-zq7"
+
+var errDeadline = errors.New(deadlineCanary)
 
 func (c *deadlineConn) SetDeadline(d time.Time) error {
 	if c.entered != nil && !d.IsZero() {
@@ -151,8 +153,11 @@ func (c *deadlineConn) SetDeadline(d time.Time) error {
 		c.entered = nil
 		<-c.release
 	}
+	if d.IsZero() {
+		c.clears.Add(1)
+	}
 	if (d.IsZero() && c.failClear) || (!d.IsZero() && c.failSet) {
-		return errors.New(deadlineCanary)
+		return errDeadline
 	}
 	return c.Conn.SetDeadline(d)
 }
@@ -176,7 +181,11 @@ func TestProxyConnect_deadline_failure_closes_the_connection(t *testing.T) {
 	t.Parallel()
 	t.Run("set", func(t *testing.T) {
 		t.Parallel()
-		addr, _, got := connectRecorder(t, false)
+		peer := make(chan int, 1)
+		addr := rawProxy(t, func(c net.Conn) {
+			n, _ := c.Read(make([]byte, 1))
+			peer <- n
+		})
 		var conn atomic.Pointer[deadlineConn]
 		client := httpclient.New(5*time.Second,
 			httpclient.WithProxy(http.ProxyURL(&url.URL{Scheme: "http", Host: addr})),
@@ -187,37 +196,43 @@ func TestProxyConnect_deadline_failure_closes_the_connection(t *testing.T) {
 			})))
 		err := get(t, client, "https://"+proxyTarget+"/")
 		checkDeadlineFailure(t, err)
-		select {
-		case req := <-got:
-			t.Errorf("the proxy read %s %s, want no CONNECT", req.Method, req.Host)
-		default:
+		checkPeerReadNothing(t, peer)
+		d := conn.Load()
+		if d == nil {
+			t.Fatal("no connection was dialed")
 		}
-		if n := conn.Load().closes.Load(); n != 1 {
+		if n := d.closes.Load(); n != 1 {
 			t.Errorf("the connection was closed %d times, want once", n)
 		}
 	})
 	t.Run("clear_after_refusal", func(t *testing.T) {
 		t.Parallel()
 		addr, _, _ := connectRecorder(t, false)
+		var conn atomic.Pointer[deadlineConn]
 		client := httpclient.New(5*time.Second,
 			httpclient.WithProxy(http.ProxyURL(&url.URL{Scheme: "http", Host: addr})),
-			httpclient.WithDialContext(dialWith(func(c net.Conn) net.Conn { return &deadlineConn{Conn: c, failClear: true} })))
+			httpclient.WithDialContext(dialWith(func(c net.Conn) net.Conn {
+				d := &deadlineConn{Conn: c, failClear: true}
+				conn.Store(d)
+				return d
+			})))
 		err := get(t, client, "https://"+proxyTarget+"/")
+		if d := conn.Load(); d == nil || d.clears.Load() == 0 {
+			t.Fatal("the failing clear never ran")
+		}
 		if pce, ok := errors.AsType[*httpclient.ProxyConnectError](err); !ok || pce.ProxyConnectReason() != httpclient.ProxyRefused {
 			t.Errorf("err = %q, want the 403's proxy_refused", httpclient.LogSafeError(err))
 		}
 	})
 	t.Run("clear", func(t *testing.T) {
 		t.Parallel()
-		addr, _ := connectProxyThen(t, false, func(rw io.ReadWriter) {
-			_, _ = io.WriteString(rw, "HTTP/1.1 200 Connection established\r\n\r\n")
-			_, _ = rw.Read(make([]byte, 1))
-		})
+		addr, peer := answer200(t)
 		client := httpclient.New(5*time.Second,
 			httpclient.WithProxy(http.ProxyURL(&url.URL{Scheme: "http", Host: addr})),
 			httpclient.WithDialContext(dialWith(func(c net.Conn) net.Conn { return &deadlineConn{Conn: c, failClear: true} })))
 		err := get(t, client, "https://"+proxyTarget+"/")
 		checkDeadlineFailure(t, err)
+		checkPeerReadNothing(t, peer)
 	})
 }
 
@@ -226,14 +241,37 @@ func TestProxyConnect_deadline_failure_closes_the_connection(t *testing.T) {
 // proxy_dial_failed, never with the connection's own error.
 func TestProxyConnect_failed_clear_fails_the_first_tunnel_write(t *testing.T) {
 	t.Parallel()
-	addr, _ := connectProxyThen(t, false, func(rw io.ReadWriter) {
-		_, _ = io.WriteString(rw, "HTTP/1.1 200 Connection established\r\n\r\n")
-		_, _ = rw.Read(make([]byte, 1))
-	})
+	addr, peer := answer200(t)
 	tr := httpclient.Transport(httpclient.WithProxy(http.ProxyURL(&url.URL{Scheme: "http", Host: addr})),
 		httpclient.WithDialContext(dialWith(func(c net.Conn) net.Conn { return &deadlineConn{Conn: c, failClear: true} })))
 	tr.OnProxyConnectResponse = func(context.Context, *url.URL, *http.Request, *http.Response) error { return nil }
 	checkDeadlineFailure(t, get(t, &http.Client{Transport: tr, Timeout: 5 * time.Second}, "https://"+proxyTarget+"/"))
+	checkPeerReadNothing(t, peer)
+}
+
+// answer200 is a proxy that answers a CONNECT with 200 and reports how many
+// bytes the client then wrote before the connection closed.
+func answer200(t *testing.T) (string, <-chan int) {
+	t.Helper()
+	peer := make(chan int, 1)
+	addr, _ := connectProxyThen(t, false, func(rw io.ReadWriter) {
+		_, _ = io.WriteString(rw, "HTTP/1.1 200 Connection established\r\n\r\n")
+		n, _ := rw.Read(make([]byte, 1))
+		peer <- n
+	})
+	return addr, peer
+}
+
+func checkPeerReadNothing(t *testing.T, peer <-chan int) {
+	t.Helper()
+	select {
+	case n := <-peer:
+		if n != 0 {
+			t.Errorf("the proxy read %d byte(s), want the connection closed first", n)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the connection to the proxy was never closed")
+	}
 }
 
 func checkDeadlineFailure(t *testing.T, err error) {
@@ -243,6 +281,9 @@ func checkDeadlineFailure(t *testing.T, err error) {
 	}
 	if _, ok := errors.AsType[*net.OpError](err); ok {
 		t.Errorf("err = %q holds a *net.OpError, want no connection cause", httpclient.LogSafeError(err))
+	}
+	if errors.Is(err, errDeadline) {
+		t.Errorf("err = %q reaches the connection's own error", httpclient.LogSafeError(err))
 	}
 	for _, text := range []string{err.Error(), httpclient.LogSafeError(err).Error()} {
 		if strings.Contains(text, deadlineCanary) {

@@ -35,8 +35,8 @@ func CertPool(pem []byte) (*x509.CertPool, error) {
 // it and every Clone ignore ProxyConnectHeader: a CONNECT carries only
 // net/http's own headers and the chosen proxy URL's login. Its CONNECT typing
 // survives [WithDialContext] or a DialContext delegating to the returned one,
-// not a replaced DialContext or CONNECT hook. A request deadline under the
-// 59-second bound ends untyped: net/http dials apart from the request's context.
+// not a replaced DialContext or GetProxyConnectHeader. A request deadline
+// under the 59-second bound ends untyped: net/http dials apart from the request's context.
 func Transport(opts ...TransportOption) *http.Transport {
 	t := baseTransport()
 	for _, o := range opts {
