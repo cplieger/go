@@ -52,13 +52,15 @@ A body that is valid UTF-8, such as JSON, HTML or XML, is a JSON string, so it s
 - holds `Content-Type`, in any case, with status 304, since Go's server drops it from a 304
 - holds a body that is neither a string nor an object whose only member is `base64`, or base64 that is not strict standard base64.
 
-Its error never quotes the file, so a refused file that holds a credential does not print it. Where one applies, it names the member, the header by its number or a byte offset counting from 0 at the file's first byte. A JSON syntax error names the byte where Decode tried to read the next token, past white space and the comma or colon expected there: the fault is in the token that starts at that byte. When no byte is left there, the error says the file ends early. A member of the wrong type is named with no offset, and an empty object or a top-level array gets its reason alone.
+Its error never quotes the file, so a refused file that holds a credential does not print it. Where one applies, it names the member, the header by its number or a byte offset counting from 0 at the file's first byte.
+
+A JSON syntax error names the byte where Decode tried to read the next token, past white space and the comma or colon expected there. The fault is in the token that starts at that byte. When no byte is left there, the error says the file ends early. A member of the wrong type is named with no offset, and an empty object or a top-level array gets its reason alone.
 
 `Encode` refuses the same answers, and also a source, request or header value that is not valid UTF-8, which the file cannot hold.
 
 ## Replaying answers
 
-`NewReplay` takes a map from a route, `"METHOD URI"` such as `"GET /Items?limit=1"`, to the answer for it. A request matches on its method and its request URI, the path and query as it arrived. `ReplayAll` answers every request with one answer, unless the replay refuses the request's body (below). `Server` starts an `httptest` server for the replay, closes it at the test's cleanup and fails the test for each miss: a request no route answered or whose body the replay refused.
+`NewReplay` takes a map from a route, `"METHOD URI"` such as `"GET /Items?limit=1"`, to the answer for it. A request matches on its method and its request URI, the path and query as it arrived. `ReplayAll` answers every request with one answer, unless the replay refuses the request's body (below). `Server` starts an `httptest` server for the replay, closes it at the test's cleanup and fails the test for each request no route answered or whose body the replay refused.
 
 That failure names the request by its number in `Requests`, counting from 1, and why it was missed. `Requests` records each request once the read of its body ends, a failed or capped read included. It never quotes the request's method, URI, headers or body, because the code under test chose them and they can hold a credential:
 
@@ -84,7 +86,7 @@ The replay hands Go's server each answer's recorded status, headers and body:
 - no `Date` header and no sniffed `Content-Type` unless the answer carries one, and never a `Content-Type` on a 304
 - the body bytes as they are, with no compression added or removed.
 
-Go's server controls the framing and connection headers: it adds `Content-Length` or `Transfer-Encoding` where the status allows a body, and it can replace a recorded `Connection` header with `Connection: close`. It also trims spaces around a header value and sends no body to a `HEAD` request. A request no route answers gets a 404 with no recorded header and no body, unless its body is refused first, as the next paragraph says.
+Go's server controls the framing and connection headers. It adds `Content-Length` or `Transfer-Encoding` where the status allows a body, and it can replace a recorded `Connection` header with `Connection: close`. It also trims spaces around a header value and sends no body to a `HEAD` request. A request no route answers gets a 404 with no recorded header and no body, unless its body is refused first, as the next paragraph says.
 
 `Requests` returns every request in the order the replay recorded them, each once the read of its body ended, so requests sent at the same time come in no set order. Each has its method, URI, headers and body, and `Misses` returns those given no recorded answer. A replay keeps at most `MaxRequestBody` bytes (1 MiB) of a request body. A longer request gets a 413 and counts as a miss, even when the read of its body also failed. Any other request whose body cannot be read gets a 400 and counts as a miss too.
 
@@ -143,7 +145,7 @@ fixtures.Policy{
 
 ### What a finding looks like
 
-Each finding is one test error, sorted by file in walk order (depth first, names sorted in each directory) and by place in the file:
+Each finding is one test error, sorted by file in walk order, depth first with names sorted in each directory, and by place in the file:
 
 ```text
 fixtures: answers/items.json: header 2: a header outside the allowlist
@@ -157,7 +159,9 @@ The file is named relative to the checked root. The place is `file`, `source`, `
 
 A body offset counts bytes of the body itself, so it points into a base64 body's bytes too. In a JSON body it points at the first character of the match, or at the backslash of the escape that wrote it. A zero-width match at the end of the body, such as `\b` after a final `true`, points one past its last byte.
 
-A file that is not a regular file, such as a symlink, is a `file` finding. An empty tree, an invalid policy or a tree the walk cannot read stops the test with `t.Fatalf`. Those errors name a marker or a shape by its number in the policy and a field by its number in name order, all counting from 1. They name a directory or a file by its number in walk order, depth first with names sorted in each directory, counting directories and files apart from 1. Every entry that is not a directory counts as a file, a symlink too. The root is directory 1: a root whose stat fails is `the root`, and a root whose listing fails is `directory 1`. An I/O error keeps only its class, so `errors.Is(err, fs.ErrPermission)` still holds on what `Scan` returns.
+A file that is not a regular file, such as a symlink, is a `file` finding. An empty tree, an invalid policy or a tree the walk cannot read stops the test with `t.Fatalf`. Those errors name a marker or a shape by its number in the policy and a field by its number in name order, all counting from 1. They name a directory or a file by its number in walk order, depth first with names sorted in each directory, counting directories and files apart from 1. Every entry that is not a directory counts as a file, a symlink too.
+
+The root is directory 1. A root whose stat fails is `the root`, and a root whose listing fails is `directory 1`. An I/O error keeps only its class, so `errors.Is(err, fs.ErrPermission)` still holds on what `Scan` returns.
 
 ## What it does not do
 
