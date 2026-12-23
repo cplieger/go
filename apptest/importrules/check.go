@@ -23,14 +23,14 @@ import (
 	"github.com/cplieger/go/apptest/internal/ioclass"
 )
 
-// Check runs every rule against the calling test's module in the GOOS=linux
-// untagged build (build 1), in each build an option adds (in order, from 2)
-// and over every .go file `./...` covers whatever its build constraints.
-// Violations and patterns that match no package go to t.Errorf; a refused
-// rule or a module it cannot list goes to t.Fatalf. A failure names a rule
-// by its index, a pattern by its number, a package under the module by its
-// relative path, a standard one by its path and any other as "a package
-// outside the module"; it prints no tool's or file system's own text.
+// Check runs every rule on the calling test's module in the GOOS=linux
+// untagged build (build 1) and each build an option adds (from 2, in order),
+// and OnlyFrom, NotFrom and OnlyImports also on every .go file of `./...`,
+// whatever its build constraints. Violations and patterns matching no package
+// go to t.Errorf; a refused rule or a module it cannot list, to t.Fatalf. A
+// failure names a rule by its index, a pattern by its number, a package under
+// the module by its relative path, a standard one by its path and any other as
+// "a package outside the module", never a tool's or file system's own text.
 func Check(t testing.TB, rules []Rule, opts ...Option) {
 	t.Helper()
 	root, err := moduleRoot(t.Context())

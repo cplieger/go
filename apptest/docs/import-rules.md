@@ -50,7 +50,7 @@ importrules: internal/align reaches internal/store through internal/view (rules[
 importrules: rules[2] NeverReach: from pattern 1 matches no package the rule checks
 ```
 
-A finding names a rule by its index in the slice you pass, and a pattern by its number among the rule's importer or `from` patterns, counting from 1. A package whose import path is under your module's path is named by that path relative to your module's path, and a standard-library package by its path. Any other package, such as a dependency, is written `a package outside the module`: its path, like a pattern's text, did not come from the library, so a failure does not print it. To find it, list the same build's graph in your module with `go list -deps -test ./...`, with that build's GOOS and tags. The reason `Because` gives is printed as you wrote it.
+A finding names a rule by its index in the slice you pass, and a pattern by its number among the rule's importer or `from` patterns, counting from 1. A package whose import path is under your module's path is named by that path relative to your module's path, and a standard-library package by its path. Any other package, such as a dependency, is written `a package outside the module`: its path, like a pattern's text, did not come from the library, so a failure does not print it. To find it, run the command `Check` runs, `go list -e -deps -test -json ./...`, in your module with that build's `GOOS` and tags and `GOWORK=off`, and read the importing package's `Imports`. The reason `Because` gives is printed as you wrote it.
 
 A `NeverReach` violation names one shortest import path, so the edge to cut is findable.
 
@@ -61,6 +61,6 @@ These stop the test with `t.Fatalf`:
 - `go list` exiting non-zero, or a module package or a package the module reaches that fails to load;
 - a source file the walk cannot parse.
 
-Such a failure names the go command, the build by its number (the default Linux build is 1, then the builds of each option in order) and the exit status, or the file and the line and column where its imports stop parsing. It never prints the go command's error text, a parser's message or a file system's error text, which can quote a path, a proxy URL or the source. To see why, run `go list -deps -test ./...` in your module with that build's `GOOS` and tags and `GOWORK=off`.
+A go command's failure names the command, the build by its number (the default Linux build is 1, then the builds of each option in order) and its exit status, or a fixed reason when the command did not run to its end, such as the test's context ending. A walk's failure names the file and the line and column where its imports stop parsing. Neither prints the go command's error text, a parser's message or a file system's error text, which can quote a path, a proxy URL or the source. To see why, run `go list -deps -test ./...` in your module with that build's `GOOS` and tags and `GOWORK=off`.
 
 A package only a `testdata` fixture reaches is never listed, because `./...` leaves `testdata` out.

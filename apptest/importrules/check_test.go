@@ -560,16 +560,33 @@ func TestModuleRoot(t *testing.T) {
 	})
 	t.Run("a command the context's end kills", func(t *testing.T) {
 		bin := t.TempDir()
-		write(t, filepath.Join(bin, "go"), "#!/bin/sh\nwhile :; do :; done\n")
+		started := filepath.Join(bin, "started")
+		write(t, filepath.Join(bin, "go"), "#!/bin/sh\n: >\"${0%/*}/started\"\nwhile :; do :; done\n")
 		if err := os.Chmod(filepath.Join(bin, "go"), 0o700); err != nil {
 			t.Fatal(err)
 		}
 		t.Setenv("PATH", bin)
-		ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		_, err := moduleRoot(ctx)
-		if !errors.Is(err, context.DeadlineExceeded) || err.Error() != "go env GOMOD: context deadline exceeded" {
-			t.Errorf("err = %v, want go env GOMOD: context deadline exceeded", err)
+		done := make(chan error, 1)
+		go func() {
+			_, err := moduleRoot(ctx)
+			done <- err
+		}()
+		// A cancel before the command starts would take the case above.
+		for {
+			if _, err := os.Stat(started); err == nil {
+				break
+			}
+			select {
+			case err := <-done:
+				t.Fatalf("moduleRoot returned %v before the go command started", err)
+			case <-time.After(5 * time.Millisecond):
+			}
+		}
+		cancel()
+		if err := <-done; !errors.Is(err, context.Canceled) || err.Error() != "go env GOMOD: context canceled" {
+			t.Errorf("err = %v, want go env GOMOD: context canceled", err)
 		}
 	})
 }

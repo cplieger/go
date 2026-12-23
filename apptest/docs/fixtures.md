@@ -58,7 +58,7 @@ Its error never quotes the file, so a refused file that holds a credential does 
 
 ## Replaying answers
 
-`NewReplay` takes a map from a route, `"METHOD URI"` such as `"GET /Items?limit=1"`, to the answer for it. A request matches on its method and its request URI, the path and query as it arrived. `ReplayAll` answers every request with one answer. `Server` starts an `httptest` server for the replay, closes it at the test's cleanup and fails the test for each request no route answered.
+`NewReplay` takes a map from a route, `"METHOD URI"` such as `"GET /Items?limit=1"`, to the answer for it. A request matches on its method and its request URI, the path and query as it arrived. `ReplayAll` answers every request with one answer, unless the replay refuses the request's body (below). `Server` starts an `httptest` server for the replay, closes it at the test's cleanup and fails the test for each miss: a request no route answered or whose body the replay refused.
 
 That failure names the request by its number in `Requests`, counting from 1, and why it was missed. `Requests` records each request once the read of its body ends, a failed or capped read included. It never quotes the request's method, URI, headers or body, because the code under test chose them and they can hold a credential:
 
@@ -84,9 +84,9 @@ The replay hands Go's server each answer's recorded status, headers and body:
 - no `Date` header and no sniffed `Content-Type` unless the answer carries one, and never a `Content-Type` on a 304
 - the body bytes as they are, with no compression added or removed.
 
-Go's server controls the framing and connection headers: it adds `Content-Length` or `Transfer-Encoding`, and it can replace a recorded `Connection` header with `Connection: close`. It also trims spaces around a header value and sends no body to a `HEAD` request. A request no route answers gets a 404 with no recorded header and no body.
+Go's server controls the framing and connection headers: it adds `Content-Length` or `Transfer-Encoding` where the status allows a body, and it can replace a recorded `Connection` header with `Connection: close`. It also trims spaces around a header value and sends no body to a `HEAD` request. A request no route answers gets a 404 with no recorded header and no body, unless its body is refused first, as the next paragraph says.
 
-`Requests` returns every request in the order the replay recorded them, each once the read of its body ended, so requests sent at the same time come in no set order. Each has its method, URI, headers and body, and `Misses` returns those no route answered. A replay keeps at most `MaxRequestBody` bytes (1 MiB) of a request body. A longer request gets a 413 and counts as a miss, even when the read of its body also failed. Any other request whose body cannot be read gets a 400 and counts as a miss too.
+`Requests` returns every request in the order the replay recorded them, each once the read of its body ended, so requests sent at the same time come in no set order. Each has its method, URI, headers and body, and `Misses` returns those given no recorded answer. A replay keeps at most `MaxRequestBody` bytes (1 MiB) of a request body. A longer request gets a 413 and counts as a miss, even when the read of its body also failed. Any other request whose body cannot be read gets a 400 and counts as a miss too.
 
 An answer built in code needs only a status, because the provenance members are required in a file and not in a replay. `NewReplay` fails the test on a malformed route, and both fail it on an answer whose status, headers or body `Encode` would refuse. `NewReplay` names the route by its number in key order, counting from 1, never the key itself.
 

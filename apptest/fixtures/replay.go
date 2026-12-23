@@ -27,8 +27,8 @@ type Replay struct {
 	mu       sync.Mutex
 }
 
-// miss is a request no route answered: its number in Requests, counting
-// from 1, and why.
+// miss is a request given no recorded answer: its number in Requests,
+// counting from 1, and why.
 type miss struct {
 	why string
 	n   int
@@ -46,11 +46,11 @@ type Request struct {
 func (r Request) Route() string { return r.Method + " " + r.URI }
 
 // NewReplay returns a Replay answering a request whose route, "METHOD
-// RequestURI", is a key of routes with that answer; any other request is
-// answered 404 with no recorded header and no body and kept as a miss. A
-// malformed key, or an answer Encode would refuse for its status, headers
-// or body, fails t, naming the route by its number in key order, counting
-// from 1.
+// RequestURI", is a key of routes with that answer, and any other with 404,
+// no recorded header and no body, kept as a miss; a body ServeHTTP refuses
+// overrides both. A malformed key, or an answer Encode would refuse for its
+// status, headers or body, fails t, naming the route by its number in key
+// order, counting from 1.
 func NewReplay(t testing.TB, routes map[string]Answer) *Replay {
 	t.Helper()
 	p := &Replay{routes: make(map[string]Answer, len(routes))}
@@ -67,8 +67,9 @@ func NewReplay(t testing.TB, routes map[string]Answer) *Replay {
 	return p
 }
 
-// ReplayAll returns a Replay answering every request with a. An answer
-// Encode would refuse for its status, headers or body fails t.
+// ReplayAll returns a Replay answering every request with a, unless
+// ServeHTTP refuses its body. An answer Encode would refuse for its status,
+// headers or body fails t.
 func ReplayAll(t testing.TB, a Answer) *Replay { //nolint:gocritic // hugeParam: a test builds an Answer inline, and a value leaves the caller's unchanged
 	t.Helper()
 	if err := servable(&a); err != nil {
@@ -175,7 +176,8 @@ func (p *Replay) Requests() []Request {
 	return cloneRequests(p.requests)
 }
 
-// Misses returns the requests no route answered, in the order of Requests.
+// Misses returns the requests given no recorded answer, because no route
+// matched or ServeHTTP refused the body, in the order of Requests.
 func (p *Replay) Misses() []Request {
 	p.mu.Lock()
 	defer p.mu.Unlock()
