@@ -13,7 +13,7 @@
     {"status": 404, "reason": "proxy_refused", "cause": "unknown", "transient": false},
     {"status": 100, "reason": "proxy_refused", "cause": "unknown", "transient": false},
     {"status": 302, "reason": "proxy_refused", "cause": "unknown", "transient": false},
-    {"status": 204, "reason": "proxy_refused", "cause": "unknown", "transient": false, "note": "net/http opens a tunnel on 200 alone, ssrf on any 2xx"},
+    {"status": 204, "reason": "proxy_refused", "cause": "unknown", "transient": false},
     {"status": 500, "reason": "proxy_unavailable", "cause": "unknown", "transient": true},
     {"status": 502, "reason": "proxy_unavailable", "cause": "unknown", "transient": true},
     {"status": 503, "reason": "proxy_unavailable", "cause": "unknown", "transient": true},
@@ -33,10 +33,10 @@
     {"fixture": "unresolvable_name", "scheme": "http", "reason": "proxy_lookup_failed", "cause": "dns", "transient": true},
     {"fixture": "untrusted_certificate", "scheme": "https", "reason": "proxy_tls_failed", "cause": "tls", "transient": false},
     {"fixture": "tls_alert", "scheme": "https", "reason": "proxy_tls_failed", "cause": "tls", "transient": false},
-    {"fixture": "stalled_tls_handshake", "scheme": "https", "reason": "proxy_dial_failed", "cause": "timeout", "transient": true, "note": "ssrf names a handshake past its deadline timeout; httpclient reads it as proxy_dial_failed with CauseTimeout"},
+    {"fixture": "stalled_tls_handshake", "scheme": "https", "reason": "proxy_dial_failed", "cause": "timeout", "transient": true},
     {"fixture": "connect_hang_up", "scheme": "http", "reason": "proxy_dial_failed", "cause": "reset", "transient": true},
-    {"fixture": "connect_hang_up", "scheme": "https", "reason": "proxy_dial_failed", "cause": "reset", "transient": true, "note": "the proxy closes the TCP connection under TLS; a TLS close_notify instead stays untyped in httpclient"},
-    {"fixture": "connect_no_answer", "scheme": "http", "reason": "proxy_dial_failed", "cause": "timeout", "transient": true, "note": "httpclient bounds the answer at 59 seconds, under net/http's minute; ssrf at its 10-second handshake bound"},
+    {"fixture": "connect_hang_up", "scheme": "https", "reason": "proxy_dial_failed", "cause": "reset", "transient": true},
+    {"fixture": "connect_no_answer", "scheme": "http", "reason": "proxy_dial_failed", "cause": "timeout", "transient": true},
     {"fixture": "socks_hang_up", "scheme": "socks5", "reason": "proxy_dial_failed", "cause": "reset", "transient": true}
   ],
   "socks_replies": [

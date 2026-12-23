@@ -4,7 +4,7 @@
 
 httpclient makes your Go HTTP calls survive flaky servers, with retries, backoff and Retry-After built in. It supports Linux only.
 
-It replaces the retry loop, status check and redirect policy you would otherwise write around `net/http`, and it hands back a plain `*http.Client`. At run time it uses the standard library, `golang.org/x/net` and, through it, `golang.org/x/text`, and this repository's [filesafe](https://github.com/cplieger/go/tree/main/filesafe) and [proxyrule](https://github.com/cplieger/go/tree/main/proxyrule), which holds the proxy URL grammar and the retryable 5xx rule. It is licensed under Apache-2.0.
+It replaces the retry loop, status check and redirect policy you would otherwise write around `net/http`, and it hands back a plain `*http.Client`. At run time it uses the standard library, `golang.org/x/net` and, through it, `golang.org/x/text`, and this repository's [filesafe](https://github.com/cplieger/go/tree/main/filesafe) and [proxyrule](https://github.com/cplieger/go/tree/main/proxyrule). proxyrule holds the proxy URL grammar and the retryable 5xx rule. It is licensed under Apache-2.0.
 
 ## Why use it
 
@@ -78,7 +78,7 @@ if err := httpclient.CheckStatus(resp); err != nil {
 - Redirects: `DefaultRedirectPolicy`, `RefuseAllRedirects` and `RedirectPolicy` with its `RedirectOption` options, `WithSchemes` and `WithNext` among them, the `CheckRedirect` shape they share, and the `RedirectRefusedError` every hard refusal returns, whose `RedirectReason` names the rule.
 - Transports: `Transport` builds a transport with net/http's `DefaultTransport` settings for you to tune, and never reads `http.DefaultTransport`.
 - TLS: `CATransport` pins a private CA and returns `ErrNoCertsInPEM` for PEM data holding no certificate. `CertPool` builds the same roots for the `RootCAs` of a `tls.Config` of your own. `ReadCAFile` reads the CA file a setting names, with errors that never show its path. The `certtest` package makes CA certificates for tests.
-- Proxy and dialer: `WithProxy` and `WithDialContext`, the `TransportOption`s that `New`, `Transport` and `CATransport` take, and `ProxyFunc`, which builds its function and refuses a bad value with a `ProxyError` whose `ProxyInput` and `Reason`, a `proxyrule.Reason`, name the setting and the rule. A failed tunnel returns a `ProxyConnectError`, whose `ProxyConnectReason` names how, and `ProxyConnectErrorOf` reads it from net/http's own error.
+- Proxy and dialer: `WithProxy` and `WithDialContext`, the `TransportOption`s that `New`, `Transport` and `CATransport` take, and `ProxyFunc`, which builds its function and refuses a bad value with a `ProxyError`. Its `Input`, a `ProxyInput`, names the setting, and its `Reason`, a `proxyrule.Reason`, names the rule. A failed tunnel returns a `ProxyConnectError`, whose `ProxyConnectReason` names how, and `ProxyConnectErrorOf` reads it from net/http's own error.
 - Redaction: `LogSafeError`, `RedactSecret`, `RedactSecretString`, `RedactTransportError`.
 - Bodies: `ReadLimitedBody`, `Drain`, `DrainClose`.
 
@@ -122,7 +122,7 @@ client := httpclient.New(30*time.Second, httpclient.WithProxy(proxy))
 
 A refusal is a `*ProxyError`. Its `ProxyReason()` method returns the rule alone, a fixed word such as `has_path`, for a config layer that names the setting itself. envx's `Proxy` reads the three variables and calls `ProxyFunc` in one line.
 
-`ProxyFunc` matches hosts as net/http does for the same three variables: an `https` request takes the HTTPS proxy, an `http` request takes the HTTP proxy, a host `NO_PROXY` names dials direct, and `localhost` and loopback addresses are never proxied. Each value that is not empty is checked with `ParseURL` from [proxyrule](../proxyrule), the one proxy URL grammar httpclient and ssrf share: a full `http://`, `https://`, `socks5://` or `socks5h://` URL, the four schemes net/http's transport dials, with a valid host, an optional port, no path other than `/`, no query, no fragment and a login its scheme can carry. A bare `host:port` is refused as `no_scheme` rather than read as `http`. proxyrule's README lists each rule and its word.
+`ProxyFunc` matches hosts as net/http does for the same three variables: an `https` request takes the HTTPS proxy, an `http` request takes the HTTP proxy, a host `NO_PROXY` names dials direct, and `localhost` and loopback addresses are never proxied. Each value that is not empty is checked with `ParseURL` from [proxyrule](../proxyrule), the one proxy URL grammar httpclient and ssrf share. A value must be a full `http://`, `https://`, `socks5://` or `socks5h://` URL: the four schemes net/http's transport dials, in any case. It needs a valid host and may give a port. It has no path other than `/`, no query and no fragment, though an empty `#` is accepted. Its login must be one its scheme can carry. An IPv6 host goes in brackets, such as `socks5://[::1]:1080`. A bare `host:port` is refused as `no_scheme` rather than read as `http`. proxyrule's README lists each rule and its word.
 
 Credentials in the URL are sent to the proxy, as `Proxy-Authorization` or as a SOCKS5 username and password, and no error renders them. ssrf's `CheckProxyURL` applies the same grammar, and also refuses `socks5h://` and a zoned IPv6 address as part of its address checks. An empty value is unset, and three empty values give a function that never proxies.
 
@@ -133,8 +133,8 @@ A failed tunnel is a `*ProxyConnectError`. Its text is a fixed reason, never the
 | Reason | What failed | `IsTransient` |
 | --- | --- | --- |
 | `ProxyAuthRequired`, `proxy_auth_required` | the proxy answered `CONNECT` with 407, or a SOCKS5 proxy refused the login or accepted none of the client's methods | false |
-| `ProxyRefused`, `proxy_refused` | the proxy answered `CONNECT` with a status other than 200, 407 or a 5xx that `IsRetryableStatus` accepts (so 501, 505, 506, 508, 510 and 511 are refused), or a SOCKS5 proxy refused the target with reply 02, 07 or 08 or failed in a way httpclient does not recognise | false |
-| `ProxyUnavailable`, `proxy_unavailable` | the proxy answered `CONNECT` with a 5xx that `IsRetryableStatus` accepts, or a SOCKS5 proxy failed on its side with reply 01, 03, 04, 05 or 06 | true |
+| `ProxyRefused`, `proxy_refused` | the proxy answered `CONNECT` with a status other than 200, 407 or one that `proxyrule.RetryableConnectStatus` accepts (so 501, 505, 506, 508, 510 and 511 are refused), or a SOCKS5 proxy refused the target with reply 02, 07 or 08 or failed in a way httpclient does not recognise | false |
+| `ProxyUnavailable`, `proxy_unavailable` | the proxy answered `CONNECT` with a status that `proxyrule.RetryableConnectStatus` accepts, or a SOCKS5 proxy failed on its side with reply 01, 03, 04, 05 or 06 | true |
 | `ProxyDialFailed`, `proxy_dial_failed` | the connection to the proxy failed, or the proxy closed it, reset it or did not answer before the tunnel was up | by its cause, as for a direct dial: true for a close (`CauseReset`) and a timeout (`CauseTimeout`) |
 | `ProxyLookupFailed`, `proxy_lookup_failed` | the proxy's name did not resolve | true, as for any DNS failure |
 | `ProxyTLSFailed`, `proxy_tls_failed` | an `https://` proxy refused the TLS handshake, such as an untrusted certificate or an alert | false, as for any TLS failure |

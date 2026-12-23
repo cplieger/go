@@ -162,7 +162,7 @@ func (r ProxyReason) String() string {
 }
 
 // ProxyError is a failure at the proxy. It holds the proxy's host and port,
-// once [proxyrule.CheckURL] admits its URL and the host has no zone, and the
+// whenever [proxyrule.CheckURL] admits them and the host has no zone, and the
 // reason, never the URL or its userinfo. A refusal of the target is an *Error, as on a direct dial.
 type ProxyError struct {
 	cause  *causeHolder
@@ -216,13 +216,12 @@ func CheckProxyURL(u *url.URL) error {
 }
 
 // parseProxyURL validates u, returning its target and 0, or the target and
-// the reason u is unusable. socks5h is refused first, whatever else u holds:
-// its proxy would resolve the target unchecked. Then [proxyrule.CheckURL],
-// the one proxy URL grammar, judges u: an unsupported scheme is
-// ProxySchemeRefused and any other broken rule ProxyInvalidURL. Last, a zoned
-// IP literal is refused, since it names an interface of this host. The
-// target's addr is set whenever the grammar admits u's host and port and the
-// host has no zone, for the error to carry.
+// the reason u is unusable. [proxyrule.CheckURL], the one proxy URL grammar,
+// judges u first: an unsupported scheme is ProxySchemeRefused and any other
+// broken rule ProxyInvalidURL. Then socks5h is refused, since its proxy would
+// resolve the target unchecked, and a zoned IP literal, which names an
+// interface of this host. The target's addr is set whenever the grammar
+// admits u's host and port and the host has no zone, for the error to carry.
 func parseProxyURL(u *url.URL) (*proxyTarget, ProxyReason) {
 	pt := &proxyTarget{scheme: u.Scheme, host: u.Hostname(), port: proxyDefaultPort(u.Scheme)}
 	if p := u.Port(); p != "" {
@@ -236,27 +235,28 @@ func parseProxyURL(u *url.URL) (*proxyTarget, ProxyReason) {
 	if a, err := netip.ParseAddr(pt.host); err == nil {
 		zoned = a.Zone() != ""
 	}
-	if pt.port != 0 && !zoned && proxyrule.CheckURL(&url.URL{Scheme: "http", Host: u.Host}) == nil {
+	ruleErr := proxyrule.CheckURL(u)
+	// A refused URL still names a host and port the grammar admits alone.
+	if pt.port != 0 && !zoned && (ruleErr == nil || proxyrule.CheckURL(&url.URL{Scheme: "http", Host: u.Host}) == nil) {
 		pt.addr = net.JoinHostPort(pt.host, strconv.Itoa(int(pt.port)))
 	}
-	if u.Scheme == "socks5h" {
-		return pt, ProxySchemeRefused
-	}
-	if err := proxyrule.CheckURL(u); err != nil {
-		if pe, _ := err.(*proxyrule.Error); pe.Reason == proxyrule.UnsupportedScheme { //nolint:errorlint // CheckURL returns the bare *Error
+	if pe, ok := ruleErr.(*proxyrule.Error); ok { //nolint:errorlint // CheckURL returns the bare *Error
+		if pe.Reason == proxyrule.UnsupportedScheme {
 			return pt, ProxySchemeRefused
 		}
 		return pt, ProxyInvalidURL
 	}
-	if zoned {
+	switch {
+	case pt.scheme == "socks5h":
+		return pt, ProxySchemeRefused
+	case zoned:
 		return pt, ProxyInvalidURL
 	}
 	if u.User != nil {
 		pt.auth, pt.user = true, u.User.Username()
 		pt.pass, _ = u.User.Password()
 		if pt.scheme == schemeSOCKS5 {
-			// CheckURL held the login to RFC 1929's limits, so it encodes.
-			pt.socksAuth, _ = socks5AuthMessage(pt.user, pt.pass)
+			pt.socksAuth = socks5AuthMessage(pt.user, pt.pass)
 		}
 	}
 	return pt, 0

@@ -1,17 +1,17 @@
 package httpclient_test
 
 import (
+	"errors"
 	"net/http"
 	"net/url"
-	"strings"
 	"testing"
 
 	"github.com/cplieger/go/httpclient/v2"
-	"github.com/cplieger/go/proxyrule"
 )
 
 // FuzzProxyFunc_fixed_refusal_or_kept_url pins both outcomes for any value: a
-// refusal renders one of the fixed Input and Reason pairs, and an accepted
+// refusal is a *ProxyError for HTTPS_PROXY rendering one of the ten fixed
+// words, and an accepted
 // value comes back from the proxy function as url.Parse reads it, userinfo
 // included.
 func FuzzProxyFunc_fixed_refusal_or_kept_url(f *testing.F) {
@@ -25,10 +25,8 @@ func FuzzProxyFunc_fixed_refusal_or_kept_url(f *testing.F) {
 		f.Add(seed)
 	}
 	fixed := map[string]bool{}
-	for _, in := range []httpclient.ProxyInput{httpclient.ProxyHTTP, httpclient.ProxyHTTPS} {
-		for r := proxyrule.NoScheme; !strings.HasPrefix(r.String(), "Reason("); r++ {
-			fixed[(&httpclient.ProxyError{Input: in, Reason: r}).Error()] = true
-		}
+	for _, word := range []string{"no_scheme", "unparsable", "unsupported_scheme", "no_host", "bad_host", "bad_port", "has_path", "has_query", "has_fragment", "bad_userinfo"} {
+		fixed["invalid HTTPS_PROXY: "+word] = true
 	}
 	req, err := http.NewRequest(http.MethodGet, "https://api.example/", http.NoBody)
 	if err != nil {
@@ -37,8 +35,8 @@ func FuzzProxyFunc_fixed_refusal_or_kept_url(f *testing.F) {
 	f.Fuzz(func(t *testing.T, value string) {
 		fn, err := httpclient.ProxyFunc("", value, "")
 		if err != nil {
-			if !fixed[err.Error()] {
-				t.Fatalf("refusal renders %q, not a fixed text", err.Error())
+			if pe, ok := errors.AsType[*httpclient.ProxyError](err); !ok || pe.Input != httpclient.ProxyHTTPS || !fixed[err.Error()] {
+				t.Fatalf("refusal %#v renders %q, want a *ProxyError for HTTPS_PROXY with a fixed text", err, err.Error())
 			}
 			return
 		}

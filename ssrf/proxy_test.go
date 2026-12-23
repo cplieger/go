@@ -613,8 +613,9 @@ func TestWithProxy_refusesAnUnusableProxyURL(t *testing.T) {
 		"ftp":                     {edit: func(u *url.URL) { u.Scheme = "ftp" }, want: ProxySchemeRefused, named: true},
 		"no scheme":               {edit: func(u *url.URL) { u.Scheme = "" }, want: ProxySchemeRefused, named: true},
 		"socks5h on its default":  {edit: func(u *url.URL) { u.Scheme, u.Host = "socks5h", "proxy.lan" }, addr: "proxy.lan:1080", want: ProxySchemeRefused},
+		"hand-built uppercase":    {edit: func(u *url.URL) { u.Scheme = "HTTP" }, want: ProxySchemeRefused, named: true},
 		"unknown scheme, no port": {edit: func(u *url.URL) { u.Scheme, u.Host = "ftp", "proxy.lan" }, want: ProxySchemeRefused},
-		"socks5h with a path":     {edit: func(u *url.URL) { u.Scheme, u.Path = "socks5h", "/x" }, want: ProxySchemeRefused, named: true},
+		"socks5h with a path":     {edit: func(u *url.URL) { u.Scheme, u.Path = "socks5h", "/x" }, want: ProxyInvalidURL, named: true},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -659,8 +660,8 @@ func TestWithProxy_refusesAnUnusableProxyURL(t *testing.T) {
 	})
 }
 
-// A CONNECT answer of any 5xx is a failure on the proxy's side, and any other
-// status but 2xx and 407 a refusal. A SOCKS5 REP of 0x01 or 0x03 to 0x06 is
+// A CONNECT answer of a 5xx whose answer can change is a failure on the
+// proxy's side, and any other status but 2xx and 407 a refusal. A SOCKS5 REP of 0x01 or 0x03 to 0x06 is
 // the proxy failing on its side, and 0x02, 0x07, 0x08 or any other a refusal
 // (RFC 1928 section 6). Unavailable logs at Debug and refused at Warn. The
 // error holds the reason and the proxy's address only, so no rendering carries
@@ -766,14 +767,14 @@ func TestCheckProxyURL_matchesTheDial(t *testing.T) {
 		scheme string
 		want   ProxyReason
 	}{
-		"http":                       {scheme: "http"},
-		"http with userinfo":         {scheme: "http", user: login},
-		"https":                      {scheme: "https"},
-		"https with userinfo":        {scheme: "https", user: login},
-		"socks5":                     {scheme: schemeSOCKS5},
-		"socks5 with userinfo":       {scheme: schemeSOCKS5, user: login},
-		"socks5 colon in username":   {scheme: schemeSOCKS5, user: url.UserPassword("a:"+proxyUser, proxyPassword)},
-		"bare slash":                 {scheme: "http", user: login, edit: func(u *url.URL) { u.Path = "/" }},
+		"http":                        {scheme: "http"},
+		"http with userinfo":          {scheme: "http", user: login},
+		"https":                       {scheme: "https"},
+		"https with userinfo":         {scheme: "https", user: login},
+		"socks5":                      {scheme: schemeSOCKS5},
+		"socks5 with userinfo":        {scheme: schemeSOCKS5, user: login},
+		"socks5 colon in username":    {scheme: schemeSOCKS5, user: url.UserPassword("a:"+proxyUser, proxyPassword)},
+		"bare slash":                  {scheme: "http", user: login, edit: func(u *url.URL) { u.Path = "/" }},
 		"hand-built uppercase scheme": {scheme: "http", user: login, edit: func(u *url.URL) { u.Scheme = "HTTP" }, want: ProxySchemeRefused},
 		"socks5h": {
 			scheme: schemeSOCKS5, user: login, want: ProxySchemeRefused, edit: func(u *url.URL) { u.Scheme = "socks5h" },

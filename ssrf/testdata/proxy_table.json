@@ -5,7 +5,7 @@
     {"status": 404, "reason": "refused"},
     {"status": 100, "reason": "refused"},
     {"status": 302, "reason": "refused"},
-    {"status": 204, "reason": "", "note": "net/http opens a tunnel on 200 alone, ssrf on any 2xx"},
+    {"status": 204, "reason": ""},
     {"status": 500, "reason": "unavailable"},
     {"status": 502, "reason": "unavailable"},
     {"status": 503, "reason": "unavailable"},
@@ -152,10 +152,10 @@
     {"url": "http://proxy.0x1g:3128", "verdict": "accept"},
     {"url": "http://127.0.0.1:3128", "verdict": "accept"},
     {"url": "http://0.0.0.0:3128", "verdict": "accept"},
-    {"url": "socks5h://@proxy:1080", "verdict": "scheme_refused"},
+    {"url": "socks5h://@proxy:1080", "verdict": "invalid_url"},
     {"url": "socks5h://user:pass@proxy:1080", "verdict": "scheme_refused"},
-    {"url": "socks5h://-proxy:1080", "verdict": "scheme_refused"},
+    {"url": "socks5h://-proxy:1080", "verdict": "invalid_url"},
     {"url": "socks5://::1:1080", "verdict": "invalid_url"},
-    {"url": "socks5h://::1:1080", "verdict": "scheme_refused"}
+    {"url": "socks5h://::1:1080", "verdict": "invalid_url"}
   ]
 }

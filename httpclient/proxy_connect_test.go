@@ -23,7 +23,6 @@ import (
 	"time"
 
 	"github.com/cplieger/go/httpclient/v2"
-	"github.com/cplieger/go/proxyrule"
 )
 
 // The proxy login, the reason phrase a test proxy answers with and the name
@@ -48,7 +47,6 @@ type proxyTable struct {
 type connectAnswerRow struct {
 	Reason    string `json:"reason"`
 	Cause     string `json:"cause"`
-	Note      string `json:"note"`
 	Status    int    `json:"status"`
 	Transient bool   `json:"transient"`
 }
@@ -58,7 +56,6 @@ type dialFailureRow struct {
 	Scheme    string `json:"scheme"`
 	Reason    string `json:"reason"`
 	Cause     string `json:"cause"`
-	Note      string `json:"note"`
 	Transient bool   `json:"transient"`
 }
 
@@ -156,27 +153,30 @@ func TestProxyTable_reasons_are_listed_once_and_all_exercised(t *testing.T) {
 	}
 }
 
-// IsRetryableStatus retries 408, 429 and what proxyrule's one status rule
-// retries, and nothing else.
+// repeating5xx are the 5xx codes whose answer repeats, so no retry is sent.
+var repeating5xx = map[int]bool{501: true, 505: true, 506: true, 508: true, 510: true, 511: true}
+
+// IsRetryableStatus retries 408, 429 and 500 to 599 but for the six whose
+// answer repeats, and nothing else.
 func TestIsRetryableStatus_is_408_429_and_the_proxyrule_rule(t *testing.T) {
-	for code := 0; code <= 999; code++ {
-		want := code == http.StatusRequestTimeout || code == http.StatusTooManyRequests || proxyrule.RetryableConnectStatus(code)
+	for code := range 1000 {
+		want := code == http.StatusRequestTimeout || code == http.StatusTooManyRequests || (code >= 500 && code <= 599 && !repeating5xx[code])
 		if got := httpclient.IsRetryableStatus(code); got != want {
 			t.Errorf("IsRetryableStatus(%d) = %v, want %v", code, got, want)
 		}
 	}
 }
 
-// Every 5xx CONNECT answer reaches New's client as proxy_unavailable,
-// transient, exactly when proxyrule.RetryableConnectStatus accepts it, and as
-// proxy_refused, not transient, otherwise.
+// Every 5xx CONNECT answer reaches New's client as proxy_refused, not
+// transient, when its answer repeats, and as proxy_unavailable, transient,
+// otherwise.
 func TestProxyConnectError_every_5xx_CONNECT_answer(t *testing.T) {
 	d := doors(t)["New client.Do"]
 	for status := 500; status <= 599; status++ {
 		t.Run(strconv.Itoa(status), func(t *testing.T) {
 			t.Parallel()
 			row := connectAnswerRow{Status: status, Reason: "proxy_unavailable", Cause: "unknown", Transient: true}
-			if !proxyrule.RetryableConnectStatus(status) {
+			if repeating5xx[status] {
 				row.Reason, row.Transient = "proxy_refused", false
 			}
 			pc := connectCase(t, row)

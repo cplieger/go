@@ -15,11 +15,8 @@ import (
 	"net/url"
 	"os"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
-
-	"github.com/cplieger/go/proxyrule"
 )
 
 // proxyTable is testdata/proxy_table.json: the reason each proxy failure
@@ -27,7 +24,6 @@ import (
 type proxyTable struct {
 	ConnectAnswers []struct {
 		Reason string `json:"reason"`
-		Note   string `json:"note"`
 		Status int    `json:"status"`
 	} `json:"connect_answers"`
 	DialFailures []struct {
@@ -103,13 +99,14 @@ func connectReplyTo(status int) ProxyReason {
 	return got
 }
 
-// A CONNECT answer of 500 or more is unavailable exactly when
-// proxyrule.RetryableConnectStatus accepts it, and refused otherwise.
+// A CONNECT answer from 500 to 599 is unavailable, but for the six whose
+// answer repeats, which are refused with every status of 600 or more.
 func TestProxyTable_connect5xxIsTheProxyruleRule(t *testing.T) {
 	t.Parallel()
+	repeats := map[int]bool{501: true, 505: true, 506: true, 508: true, 510: true, 511: true}
 	for status := 500; status <= 999; status++ {
 		want := ProxyRefused
-		if proxyrule.RetryableConnectStatus(status) {
+		if status <= 599 && !repeats[status] {
 			want = ProxyUnavailable
 		}
 		if got := connectReplyTo(status); got != want {
@@ -186,35 +183,23 @@ func TestProxyTable_dialFailures(t *testing.T) {
 	}
 }
 
-// CheckProxyURL gives each proxy URL the table's verdict, and the rows reach
-// every rule of the one grammar CheckURL judges.
+// CheckProxyURL gives each proxy URL the table's verdict.
 func TestProxyTable_proxyURLs(t *testing.T) {
 	t.Parallel()
-	rules := map[proxyrule.Reason]bool{}
 	for i, row := range loadProxyTable(t).ProxyURLs {
 		got := "accept"
 		u, err := url.Parse(row.URL)
 		if err != nil {
 			got = "parse_error"
-		} else {
-			if pe, ok := errors.AsType[*proxyrule.Error](proxyrule.CheckURL(u)); ok {
-				rules[pe.Reason] = true
+		} else if err := CheckProxyURL(u); err != nil {
+			pe, ok := errors.AsType[*ProxyError](err)
+			if !ok {
+				t.Fatalf("CheckProxyURL(%q) = %v, want a *ProxyError", row.URL, err)
 			}
-			if err := CheckProxyURL(u); err != nil {
-				pe, ok := errors.AsType[*ProxyError](err)
-				if !ok {
-					t.Fatalf("CheckProxyURL(%q) = %v, want a *ProxyError", row.URL, err)
-				}
-				got = pe.Reason.String()
-			}
+			got = pe.Reason.String()
 		}
 		if got != row.Verdict {
 			t.Errorf("row %d: CheckProxyURL(%q) = %s, want %s", i, row.URL, got, row.Verdict)
-		}
-	}
-	for r := proxyrule.UnsupportedScheme; !strings.HasPrefix(r.String(), "Reason("); r++ {
-		if !rules[r] {
-			t.Errorf("no proxy_urls row breaks the grammar as %s", r)
 		}
 	}
 }

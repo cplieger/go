@@ -428,8 +428,8 @@ func TestProxyError_ProxyReason_is_the_fixed_reason_text(t *testing.T) {
 		proxyrule.HasFragment:       "has_fragment",
 		proxyrule.BadHost:           "bad_host",
 		proxyrule.BadUserinfo:       "bad_userinfo",
-		proxyrule.Reason(0):              "Reason(0)",
-		proxyrule.Reason(99):             "Reason(99)",
+		proxyrule.Reason(0):         "Reason(0)",
+		proxyrule.Reason(99):        "Reason(99)",
 	}
 	for reason, text := range want {
 		t.Run(text, func(t *testing.T) {

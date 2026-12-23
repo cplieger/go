@@ -7,7 +7,8 @@ This page lists, newest first, each change of ssrf that asks you to edit your co
 `CheckProxyURL` and a `WithProxy` dial check the proxy URL with `proxyrule.CheckURL`, the grammar httpclient's `ProxyFunc` applies too, and a `CONNECT` answer's 5xx split uses `proxyrule.RetryableConnectStatus`. The reasons and their words do not change.
 
 1. A URL you build in code with a scheme in uppercase, such as `HTTP`, is refused as `scheme_refused`, since net/http matches the scheme in lowercase only. Write it in lowercase; a URL from `url.Parse` already is.
-2. An IPv6 host written without brackets, such as `socks5://::1:1080`, and an `http` or `https` user name or password that holds a control character, such as `%00`, are refused as `invalid_url`. Write `socks5://[::1]:1080`, and remove the control character from the login.
+2. An IPv6 host written without brackets, such as `socks5://::1:1080`, and an `http` or `https` user name or password that holds a control character, such as `%00`, are refused as `invalid_url`. Write `socks5://[::1]:1080`, and remove the control character from the login. A host you build in code in brackets that is not an IPv6 address, such as `[proxy.lan]:3128`, is refused as `invalid_url` too.
+3. The grammar is checked before the `socks5h` refusal. A `socks5h://` URL that also breaks a rule, such as `socks5h://::1:1080` or `socks5h://-proxy:1080`, is now `invalid_url` where it was `scheme_refused`. A `socks5h://` URL that passes the grammar is still `scheme_refused`.
 
 ## ssrf builds for Linux only
 

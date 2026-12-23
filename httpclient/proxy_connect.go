@@ -37,7 +37,7 @@ const (
 	ProxyTLSFailed
 )
 
-// proxyConnectReasonNames are ssrf's ProxyReason labels behind "proxy_".
+// proxyConnectReasonNames are the reasons' snake_case labels.
 var proxyConnectReasonNames = [...]string{
 	ProxyAuthRequired: "proxy_auth_required",
 	ProxyRefused:      "proxy_refused",

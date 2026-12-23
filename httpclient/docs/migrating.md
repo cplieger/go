@@ -6,7 +6,7 @@ This page lists, newest first, each change of httpclient that asks you to edit y
 
 `ProxyFunc` checks each setting with `proxyrule.ParseURL`, and `IsRetryableStatus` and a proxy's `CONNECT` answer use `proxyrule.RetryableConnectStatus` for 5xx codes, so httpclient and ssrf apply one grammar and one status rule.
 
-1. `ProxyReason` and its ten constants are removed. `ProxyError.Reason` is a `proxyrule.Reason`: import `github.com/cplieger/go/proxyrule` and write `proxyrule.NoScheme` for `httpclient.ProxyNoScheme`, and the same for `ProxyUnparsable`, `ProxyUnsupportedScheme`, `ProxyNoHost`, `ProxyBadHost`, `ProxyBadPort`, `ProxyHasPath`, `ProxyHasQuery`, `ProxyHasFragment` and `ProxyBadUserinfo`. The error's text and `ProxyReason()` keep the same words.
+1. `ProxyReason` and its ten constants are removed, and `ProxyError.Reason` is a `proxyrule.Reason`. Import `github.com/cplieger/go/proxyrule` and drop `Proxy` from each constant's name: `httpclient.ProxyNoScheme` becomes `proxyrule.NoScheme`, `httpclient.ProxyBadUserinfo` becomes `proxyrule.BadUserinfo`, and so on for the other eight. Use the names, not numbers: the two types order the reasons differently. The error's text and `ProxyReason()` keep the same words.
 2. `ProxyFunc` now refuses an IPv6 address written without brackets, such as `socks5://::1:1080`, as `bad_host`, and an `http` or `https` user name or password that holds a control character, such as `%00`, as `bad_userinfo`. Write `socks5://[::1]:1080`, and remove the control character from the login.
 3. Which statuses are retried does not change.
 
