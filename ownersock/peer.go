@@ -9,8 +9,6 @@ import (
 	"syscall"
 )
 
-func platformErr() error { return nil }
-
 // socketPeerUID reads the uid SO_PEERCRED (unix(7)) recorded for the peer
 // when it called connect(2) or listen(2).
 func socketPeerUID(c *net.UnixConn) (int, error) {

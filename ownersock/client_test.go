@@ -72,7 +72,7 @@ func TestClient_reportsARefusedPeer(t *testing.T) {
 	if oerr.Code != CodePeerRefused {
 		t.Errorf("Code = %q, want %q", oerr.Code, CodePeerRefused)
 	}
-	denied := asError(t, dialError(os.NewSyscallError("connect", syscall.EACCES)))
+	denied := asError(t, clientHints.dialError(os.NewSyscallError("connect", syscall.EACCES)))
 	if oerr.Hint != denied.Hint || !strings.Contains(oerr.Hint, runAsTheServersUser) {
 		t.Errorf("hint %q, want admin_denied's %q", oerr.Hint, denied.Hint)
 	}
@@ -243,7 +243,7 @@ func TestDialError_classifies(t *testing.T) {
 		return &net.OpError{Op: "dial", Net: "unix", Err: os.NewSyscallError("connect", errno)}
 	}
 	t.Run("EACCES is admin_denied", func(t *testing.T) {
-		err := dialError(dial(syscall.EACCES))
+		err := clientHints.dialError(dial(syscall.EACCES))
 		oerr := asError(t, err)
 		if oerr.Code != CodeDenied {
 			t.Errorf("Code = %q, want %q", oerr.Code, CodeDenied)
@@ -259,13 +259,13 @@ func TestDialError_classifies(t *testing.T) {
 		}
 	})
 	t.Run("ENOENT is admin_unavailable", func(t *testing.T) {
-		wantUnavailable(t, dialError(dial(syscall.ENOENT)), path, syscall.ENOENT)
+		wantUnavailable(t, clientHints.dialError(dial(syscall.ENOENT)), path, syscall.ENOENT)
 	})
 	t.Run("ECONNREFUSED is admin_unavailable", func(t *testing.T) {
-		wantUnavailable(t, dialError(dial(syscall.ECONNREFUSED)), path, syscall.ECONNREFUSED)
+		wantUnavailable(t, clientHints.dialError(dial(syscall.ECONNREFUSED)), path, syscall.ECONNREFUSED)
 	})
 	t.Run("any other error is admin_dial_failed", func(t *testing.T) {
-		err := dialError(dial(syscall.EMFILE))
+		err := clientHints.dialError(dial(syscall.EMFILE))
 		oerr := asError(t, err)
 		if oerr.Code != CodeDialFailed {
 			t.Errorf("Code = %q, want %q", oerr.Code, CodeDialFailed)
@@ -321,7 +321,7 @@ func TestCredentialShapedPath(t *testing.T) {
 		{name: "dial failed", errno: syscall.EMFILE, code: CodeDialFailed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := dialError(dial(tc.errno))
+			err := clientHints.dialError(dial(tc.errno))
 			oerr := asError(t, err)
 			if oerr.Code != tc.code {
 				t.Errorf("Code = %q, want %q", oerr.Code, tc.code)

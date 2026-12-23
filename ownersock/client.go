@@ -14,13 +14,14 @@ import (
 	"github.com/cplieger/go/slogx"
 )
 
-// The codes an [*Error] from [Client] carries: stable strings a
-// command-line tool may match and map to its own sentences.
+// The codes an [*Error] from [Dial] or [Client] carries: stable strings a
+// program may match and map to its own sentences.
 const (
-	// CodePeerRefused: the caller's uid is not the server's. Either the
-	// server closed the connection before any answer, or the client found the
-	// socket served by another uid, or could not read the server's uid, and
-	// wrote nothing.
+	// CodePeerRefused: the server is not the caller's to talk to. The dial
+	// found the socket served by another uid than the one it wants, or could
+	// not read the server's uid, and wrote nothing; or, from [Client] only,
+	// the server closed the connection before any answer, as it does to a
+	// caller of another uid.
 	CodePeerRefused = "admin_peer_refused"
 	// CodeUnavailable: no server listens at the path (ENOENT, ECONNREFUSED).
 	CodeUnavailable = "admin_unavailable"
@@ -30,21 +31,37 @@ const (
 	CodeDialFailed = "admin_dial_failed"
 )
 
-// The hints an [*Error] carries, each a sentence a command-line tool prints
-// as it is. None names the socket path, which the caller passed to [Client].
-const (
-	deniedHint = "only the server's user can use the admin socket; " +
-		"run the command as that user (docker exec --user <PUID>:<PGID>)"
-	unavailableHint = "no server is listening on the admin socket; is the app running? " +
-		"A command runs in-process only when the app cannot start"
-	dialFailedHint = "the admin socket could not be dialled; check the path and whether the app is running"
-	serverHint     = "the admin socket's server could not be shown to run as this command's user; " +
-		"run the command as the app's user (docker exec --user <PUID>:<PGID>), " +
-		"and if it already does, the socket at the path is not the app's"
-)
+// hints holds the sentence an [*Error] carries for each failure. None names
+// the socket path, which the caller passed to [Dial] or [Client].
+type hints struct {
+	denied, unavailable, dialFailed, server string
+}
 
-// Error is a [Client] failure with a stable code and a hint a command-line
-// tool can print as it is. Its cause matches with errors.Is and errors.As.
+// clientHints are [Client]'s, each a sentence a command-line tool prints as
+// it is.
+var clientHints = hints{
+	denied: "only the server's user can use the admin socket; " +
+		"run the command as that user (docker exec --user <PUID>:<PGID>)",
+	unavailable: "no server is listening on the admin socket; is the app running? " +
+		"A command runs in-process only when the app cannot start",
+	dialFailed: "the admin socket could not be dialled; check the path and whether the app is running",
+	server: "the admin socket's server could not be shown to run as this command's user; " +
+		"run the command as the app's user (docker exec --user <PUID>:<PGID>), " +
+		"and if it already does, the socket at the path is not the app's",
+}
+
+// dialHints are [Dial]'s, which state the failure and give no advice: the
+// caller may be a daemon, and only it knows the user each side runs as.
+var dialHints = hints{
+	denied:      "permission to connect to the socket was denied",
+	unavailable: "no server is listening on the socket",
+	dialFailed:  "the socket could not be dialled",
+	server:      "the socket's server could not be shown to run as the user the caller named",
+}
+
+// Error is a [Dial] or [Client] failure with a stable code and a hint:
+// [Client]'s tells a command-line user what to do, [Dial]'s states the
+// failure. Its cause matches with errors.Is and errors.As.
 // It holds no exported path or cause, so encoding/json, fmt's verbs and
 // slog's handlers show no socket path the caller passed.
 type Error struct {
@@ -72,24 +89,16 @@ func (e *Error) Unwrap() error { return e.cause }
 // Client returns an *http.Client that dials the socket at path whatever a
 // request's host, with keep-alives off. Before a connection writes a byte,
 // the uid SO_PEERCRED recorded at the server's listen(2) must equal the
-// caller's effective uid; off Linux every dialled connection is refused.
-// Errors match [*Error]: [CodePeerRefused] when the caller's uid is not the
+// caller's effective uid, read after that credential. Errors match [*Error]: [CodePeerRefused] when the caller's uid is not the
 // server's, [CodeUnavailable] when no server listens, [CodeDenied] when the
 // caller may not reach the socket, [CodeDialFailed] for any other failure.
 // It sets no timeout: bound a call with its request's context or Timeout.
 func Client(path string) *http.Client {
-	dial, serverUID := clientDial, serverPeerUID
+	d := newDialer(clientHints)
 	return &http.Client{Transport: &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			if err := checkPathLen(path); err != nil {
-				return nil, err
-			}
-			c, err := dial(ctx, "unix", nil, &net.UnixAddr{Name: path, Net: "unix"})
+			c, err := d.dial(ctx, path, os.Geteuid)
 			if err != nil {
-				return nil, dialError(withoutAddr(err))
-			}
-			if err := checkServer(c, serverUID); err != nil {
-				_ = c.Close()
 				return nil, err
 			}
 			return &clientConn{Conn: c, decided: make(chan struct{})}, nil
@@ -98,27 +107,60 @@ func Client(path string) *http.Client {
 	}}
 }
 
-var errServerUID = errors.New("ownersock: the socket's server runs as another user")
-
-func checkServer(c *net.UnixConn, serverUID func(*net.UnixConn) (int, error)) error {
-	uid, err := serverUID(c)
-	if err != nil {
-		return &Error{Code: CodePeerRefused, Hint: serverHint, cause: err}
-	}
-	if uid != os.Geteuid() {
-		return &Error{Code: CodePeerRefused, Hint: serverHint, cause: errServerUID}
-	}
-	return nil
+// Dial connects to the socket at path, ctx bounding the dial, and returns the
+// connection, which names no address in its errors, only once the effective
+// uid SO_PEERCRED recorded at the server's listen(2), as this user namespace
+// reads it, is serverUID. Otherwise it closes having written nothing, with an
+// [*Error]: [CodePeerRefused] for another or unreadable uid, [CodeUnavailable],
+// [CodeDenied] or [CodeDialFailed] as for [Client]. A path over 107 bytes
+// fails before the dial with no code.
+func Dial(ctx context.Context, path string, serverUID int) (net.Conn, error) {
+	return newDialer(dialHints).dial(ctx, path, func() int { return serverUID })
 }
 
-func dialError(err error) error {
+// dialer is one caller's dial: the test seams read when it was made, and the
+// hints its errors carry.
+type dialer struct {
+	connect   func(context.Context, string, *net.UnixAddr, *net.UnixAddr) (*net.UnixConn, error)
+	serverUID func(*net.UnixConn) (int, error)
+	hints     hints
+}
+
+func newDialer(h hints) dialer {
+	return dialer{connect: clientDial, serverUID: serverPeerUID, hints: h}
+}
+
+// dial connects to path and closes the connection, having written nothing,
+// unless the server's uid reads as want(), called after that read.
+func (d dialer) dial(ctx context.Context, path string, want func() int) (net.Conn, error) {
+	if err := checkPathLen(path); err != nil {
+		return nil, err
+	}
+	c, err := d.connect(ctx, "unix", nil, &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		return nil, d.hints.dialError(withoutAddr(err))
+	}
+	uid, err := d.serverUID(c)
+	if err == nil && uid != want() {
+		err = errServerUID
+	}
+	if err != nil {
+		_ = c.Close()
+		return nil, &Error{Code: CodePeerRefused, Hint: d.hints.server, cause: err}
+	}
+	return unixConn{c: c}, nil
+}
+
+var errServerUID = errors.New("ownersock: the socket's server runs as another user")
+
+func (h hints) dialError(err error) error {
 	switch {
 	case errors.Is(err, syscall.EACCES):
-		return &Error{Code: CodeDenied, Hint: deniedHint, cause: err}
+		return &Error{Code: CodeDenied, Hint: h.denied, cause: err}
 	case errors.Is(err, syscall.ENOENT), errors.Is(err, syscall.ECONNREFUSED):
-		return &Error{Code: CodeUnavailable, Hint: unavailableHint, cause: err}
+		return &Error{Code: CodeUnavailable, Hint: h.unavailable, cause: err}
 	}
-	return &Error{Code: CodeDialFailed, Hint: dialFailedHint, cause: err}
+	return &Error{Code: CodeDialFailed, Hint: h.dialFailed, cause: err}
 }
 
 // verdictWait bounds how long a failed write waits for the first read's
@@ -144,7 +186,7 @@ func (c *clientConn) Read(p []byte) (int, error) {
 	if n > 0 || err != nil {
 		c.once.Do(func() {
 			if n == 0 && closedByPeer(err) {
-				c.refusal = &Error{Code: CodePeerRefused, Hint: deniedHint, cause: withoutAddr(err)}
+				c.refusal = &Error{Code: CodePeerRefused, Hint: clientHints.denied, cause: withoutAddr(err)}
 			}
 			close(c.decided)
 		})

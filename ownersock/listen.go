@@ -60,7 +60,7 @@ type Config struct {
 	Path string
 }
 
-// Test seams, read by each Listen or Client.
+// Test seams, read by each Listen, Dial or Client.
 var (
 	peerUID       = socketPeerUID
 	serverPeerUID = socketPeerUID
@@ -76,15 +76,12 @@ var (
 // Listen binds c.Path's socket at 0600 behind a peer-checking Accept; Close
 // removes it. filesafe.EnsurePrivateDir creates the directory at 0700 or
 // judges it, and filesafe.Trust{}.CheckCustody refuses it if anyone but root
-// and the server's user can modify it or a directory above. Off Linux, as an
-// errors.ErrUnsupported, and on a path over 107 bytes, not absolute or not
-// clean, it fails before touching the directory. A live socket refuses start,
+// and the server's user can modify it or a directory above. On a path over
+// 107 bytes, not absolute or not clean, it fails before touching the
+// directory. A live socket refuses start,
 // a dead one is replaced, any other file stays. Starts take turns on a lease
 // on c.Path+".lock"; directory and lock refusals match filesafe's sentinels.
 func Listen(c Config) (net.Listener, error) {
-	if err := platformErr(); err != nil {
-		return nil, err
-	}
 	path := c.Path
 	if err := checkPathLen(path); err != nil {
 		return nil, err
@@ -368,7 +365,7 @@ func (l *listener) Accept() (net.Conn, error) {
 		}
 		uid, err := l.peerUID(c)
 		if err == nil && uid == l.uid {
-			return &conn{c: c, uid: uid}, nil
+			return &conn{unixConn: unixConn{c: c}, uid: uid}, nil
 		}
 		if err != nil {
 			uid = -1
@@ -403,32 +400,36 @@ func (l *listener) warn(uid int, cause error) {
 		"ownersock: refused a connection from another user", args...)
 }
 
-// conn is a connection Accept peer-checked; ConnContext recognises it. It is
-// a net.Conn and the closeWriter net/http asserts, and no more: a
-// *net.UnixConn method it promoted would return an error naming the path.
-// Every method that returns an error drops its addresses.
-type conn struct {
-	c   *net.UnixConn
-	uid int
-}
+// unixConn is a *net.UnixConn as a net.Conn and the closeWriter net/http
+// asserts, and no more: a *net.UnixConn method it promoted would return an
+// error naming the path. Every method that returns an error drops its
+// addresses. [Dial] returns one.
+type unixConn struct{ c *net.UnixConn }
 
-func (c *conn) Read(p []byte) (int, error) {
+func (c unixConn) Read(p []byte) (int, error) {
 	n, err := c.c.Read(p)
 	return n, withoutAddr(err)
 }
 
-func (c *conn) Write(p []byte) (int, error) {
+func (c unixConn) Write(p []byte) (int, error) {
 	n, err := c.c.Write(p)
 	return n, withoutAddr(err)
 }
 
-func (c *conn) Close() error                       { return withoutAddr(c.c.Close()) }
-func (c *conn) CloseWrite() error                  { return withoutAddr(c.c.CloseWrite()) }
-func (c *conn) SetDeadline(t time.Time) error      { return withoutAddr(c.c.SetDeadline(t)) }
-func (c *conn) SetReadDeadline(t time.Time) error  { return withoutAddr(c.c.SetReadDeadline(t)) }
-func (c *conn) SetWriteDeadline(t time.Time) error { return withoutAddr(c.c.SetWriteDeadline(t)) }
-func (c *conn) LocalAddr() net.Addr                { return c.c.LocalAddr() }
-func (c *conn) RemoteAddr() net.Addr               { return c.c.RemoteAddr() }
+func (c unixConn) Close() error                       { return withoutAddr(c.c.Close()) }
+func (c unixConn) CloseWrite() error                  { return withoutAddr(c.c.CloseWrite()) }
+func (c unixConn) SetDeadline(t time.Time) error      { return withoutAddr(c.c.SetDeadline(t)) }
+func (c unixConn) SetReadDeadline(t time.Time) error  { return withoutAddr(c.c.SetReadDeadline(t)) }
+func (c unixConn) SetWriteDeadline(t time.Time) error { return withoutAddr(c.c.SetWriteDeadline(t)) }
+func (c unixConn) LocalAddr() net.Addr                { return c.c.LocalAddr() }
+func (c unixConn) RemoteAddr() net.Addr               { return c.c.RemoteAddr() }
+
+// conn is a connection Accept peer-checked, which ConnContext recognises; a
+// connection [Dial] returns is not one.
+type conn struct {
+	unixConn
+	uid int
+}
 
 type peerKey struct{}
 
