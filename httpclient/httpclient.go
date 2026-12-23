@@ -119,7 +119,7 @@ func NewStatusError(code int, retryAfter time.Duration) *StatusError {
 	return &StatusError{Code: code, retryAfter: boxValue(retryAfter)}
 }
 
-// Error renders the code, and a nil error the fixed text alone.
+// Error renders the code, and a nil receiver "httpclient: HTTP status error".
 func (e *StatusError) Error() string {
 	if e == nil {
 		return "httpclient: HTTP status error"
@@ -128,7 +128,7 @@ func (e *StatusError) Error() string {
 }
 
 // RetryAfter returns the response's Retry-After, raw and uncapped, zero when
-// absent or malformed and on a nil error. The server controls it (CWE-400):
+// absent or malformed and on a nil receiver. The server controls it (CWE-400):
 // bound it before sleeping on it, as Do's rate-limit options do. It is a
 // method because a field would put a peer-chosen number in a JSON log record
 // of the error.
@@ -141,9 +141,9 @@ func (e *StatusError) RetryAfter() time.Duration {
 
 // RequestOrigin returns the scheme and host of the URL [GetBytes] was given,
 // as [RedirectRefusedError].Origin is spelled, and empty for a [CheckStatus]
-// answer, an error built by [NewStatusError] or a nil error. It is a method
-// because a field would put the caller's own host in a JSON log record of the
-// error.
+// answer, an error built by [NewStatusError] or a nil receiver. It is a
+// method because a field would put the caller's own host in a JSON log
+// record of the error.
 func (e *StatusError) RequestOrigin() string {
 	if e == nil {
 		return ""
@@ -151,7 +151,7 @@ func (e *StatusError) RequestOrigin() string {
 	return unbox(e.origin)
 }
 
-// Is matches the sentinel for e's Code.
+// Is matches the sentinel for e's Code, and a nil receiver none.
 func (e *StatusError) Is(target error) bool {
 	if e == nil {
 		return false
@@ -170,7 +170,7 @@ func (e *StatusError) Is(target error) bool {
 }
 
 // IsTransient reports whether [Do] retries e by default: [IsRetryableStatus]
-// less 429, which only a rate-limit option retries.
+// less 429, which only a rate-limit option retries. A nil receiver is false.
 func (e *StatusError) IsTransient() bool {
 	return e != nil && e.Code != http.StatusTooManyRequests && IsRetryableStatus(e.Code)
 }
@@ -222,9 +222,9 @@ func NewResponseTooLargeError(limit int64) *ResponseTooLargeError {
 
 func (*ResponseTooLargeError) Error() string { return "response body exceeds its limit" }
 
-// Limit returns the cap that was exceeded, 0 on a nil error. It is a method
-// because a field would put the caller's configured limit in a JSON log
-// record of the error.
+// Limit returns the cap that was exceeded, 0 on a nil receiver. It is a
+// method because a field would put the caller's configured limit in a JSON
+// log record of the error.
 func (e *ResponseTooLargeError) Limit() int64 {
 	if e == nil {
 		return 0
@@ -876,7 +876,7 @@ type RedirectRefusedError struct {
 // the request this package was given when it did not. It is a method because
 // the inherited case is the caller's own authority, which a field would put
 // in a JSON log record of the error. An error built as a literal answers its
-// Origin, and a nil error empty.
+// Origin, and a nil receiver empty.
 func (e *RedirectRefusedError) ResolvedOrigin() string {
 	if e == nil {
 		return ""
@@ -887,8 +887,8 @@ func (e *RedirectRefusedError) ResolvedOrigin() string {
 	return unbox(e.resolved)
 }
 
-// Error renders the refusal from Reason alone, and a nil error the fixed text
-// alone.
+// Error renders the refusal from Reason alone, and a nil receiver
+// "httpclient: redirect refused".
 func (e *RedirectRefusedError) Error() string {
 	if e == nil {
 		return "httpclient: redirect refused"

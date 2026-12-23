@@ -69,7 +69,8 @@ type ProxyConnectError struct {
 	reason ProxyConnectReason
 }
 
-// Error renders the reason alone, and a nil error the fixed text alone.
+// Error renders the reason alone, and a nil receiver
+// "httpclient: proxy connect failed".
 func (e *ProxyConnectError) Error() string {
 	if e == nil {
 		return "httpclient: proxy connect failed"

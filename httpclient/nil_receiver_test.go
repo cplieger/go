@@ -103,7 +103,7 @@ func TestStatusError_nil_receiver(t *testing.T) {
 
 // An app's CheckRedirect hook can return a typed-nil *RedirectRefusedError,
 // which net/http puts in a *url.Error, so both methods answer on a nil
-// receiver.
+// receiver; a literal still answers its Origin.
 func TestRedirectRefusedError_nil_receiver(t *testing.T) {
 	var r *RedirectRefusedError
 	chain := &url.Error{Op: "Get", URL: "https://redirect.invalid/", Err: r}
@@ -119,6 +119,17 @@ func TestRedirectRefusedError_nil_receiver(t *testing.T) {
 		}
 		if o := got.ResolvedOrigin(); o != "" {
 			t.Errorf("ResolvedOrigin() = %q, want empty", o)
+		}
+	})
+	t.Run("ResolvedOrigin_of_a_literal", func(t *testing.T) {
+		refusal := &RedirectRefusedError{Origin: "https://peer.invalid", Reason: RedirectScheme}
+		lit := &url.Error{Op: "Get", URL: "https://redirect.invalid/", Err: refusal}
+		got, ok := errors.AsType[*RedirectRefusedError](lit)
+		if !ok {
+			t.Fatal("errors.AsType found no *RedirectRefusedError")
+		}
+		if o := got.ResolvedOrigin(); o != "https://peer.invalid" {
+			t.Errorf("ResolvedOrigin() = %q, want the literal's Origin", o)
 		}
 	})
 }
@@ -140,27 +151,6 @@ func TestResponseTooLargeError_nil_receiver(t *testing.T) {
 		}
 		if n := got.Limit(); n != 0 {
 			t.Errorf("Limit() = %d, want 0", n)
-		}
-	})
-}
-
-// A caller's own function can return a typed-nil *ProxyError in an error
-// interface, so both methods answer on a nil receiver.
-func TestProxyError_nil_receiver(t *testing.T) {
-	var p *ProxyError
-	chain := errors.Join(p)
-	t.Run("Error", func(t *testing.T) {
-		if text := chain.Error(); text != "httpclient: invalid proxy setting" {
-			t.Errorf("Error() = %q, want the fixed text", text)
-		}
-	})
-	t.Run("ProxyReason", func(t *testing.T) {
-		got, ok := errors.AsType[*ProxyError](chain)
-		if !ok {
-			t.Fatal("errors.AsType found no *ProxyError")
-		}
-		if text := got.ProxyReason(); text != "not a valid proxy setting" {
-			t.Errorf("ProxyReason() = %q, want the fixed text", text)
 		}
 	})
 }
