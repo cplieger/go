@@ -119,22 +119,43 @@ func NewStatusError(code int, retryAfter time.Duration) *StatusError {
 	return &StatusError{Code: code, retryAfter: boxValue(retryAfter)}
 }
 
-func (e *StatusError) Error() string { return "HTTP " + strconv.Itoa(e.Code) }
+// Error renders the code, and a nil error the fixed text alone.
+func (e *StatusError) Error() string {
+	if e == nil {
+		return "httpclient: HTTP status error"
+	}
+	return "HTTP " + strconv.Itoa(e.Code)
+}
 
 // RetryAfter returns the response's Retry-After, raw and uncapped, zero when
-// absent or malformed. The server controls it (CWE-400): bound it before
-// sleeping on it, as Do's rate-limit options do. It is a method because a
-// field would put a peer-chosen number in a JSON log record of the error.
-func (e *StatusError) RetryAfter() time.Duration { return unbox(e.retryAfter) }
+// absent or malformed and on a nil error. The server controls it (CWE-400):
+// bound it before sleeping on it, as Do's rate-limit options do. It is a
+// method because a field would put a peer-chosen number in a JSON log record
+// of the error.
+func (e *StatusError) RetryAfter() time.Duration {
+	if e == nil {
+		return 0
+	}
+	return unbox(e.retryAfter)
+}
 
 // RequestOrigin returns the scheme and host of the URL [GetBytes] was given,
 // as [RedirectRefusedError].Origin is spelled, and empty for a [CheckStatus]
-// answer or an error built by [NewStatusError]. It is a method because a
-// field would put the caller's own host in a JSON log record of the error.
-func (e *StatusError) RequestOrigin() string { return unbox(e.origin) }
+// answer, an error built by [NewStatusError] or a nil error. It is a method
+// because a field would put the caller's own host in a JSON log record of the
+// error.
+func (e *StatusError) RequestOrigin() string {
+	if e == nil {
+		return ""
+	}
+	return unbox(e.origin)
+}
 
 // Is matches the sentinel for e's Code.
 func (e *StatusError) Is(target error) bool {
+	if e == nil {
+		return false
+	}
 	switch target {
 	case ErrUnauthorized:
 		return e.Code == http.StatusUnauthorized
@@ -151,7 +172,7 @@ func (e *StatusError) Is(target error) bool {
 // IsTransient reports whether [Do] retries e by default: [IsRetryableStatus]
 // less 429, which only a rate-limit option retries.
 func (e *StatusError) IsTransient() bool {
-	return e.Code != http.StatusTooManyRequests && IsRetryableStatus(e.Code)
+	return e != nil && e.Code != http.StatusTooManyRequests && IsRetryableStatus(e.Code)
 }
 
 // newStatusError builds the *StatusError for resp, a non-2xx response to a
@@ -201,9 +222,15 @@ func NewResponseTooLargeError(limit int64) *ResponseTooLargeError {
 
 func (*ResponseTooLargeError) Error() string { return "response body exceeds its limit" }
 
-// Limit returns the cap that was exceeded. It is a method because a field
-// would put the caller's configured limit in a JSON log record of the error.
-func (e *ResponseTooLargeError) Limit() int64 { return unbox(e.limit) }
+// Limit returns the cap that was exceeded, 0 on a nil error. It is a method
+// because a field would put the caller's configured limit in a JSON log
+// record of the error.
+func (e *ResponseTooLargeError) Limit() int64 {
+	if e == nil {
+		return 0
+	}
+	return unbox(e.limit)
+}
 
 // --- Permanent marking ---
 
@@ -849,16 +876,23 @@ type RedirectRefusedError struct {
 // the request this package was given when it did not. It is a method because
 // the inherited case is the caller's own authority, which a field would put
 // in a JSON log record of the error. An error built as a literal answers its
-// Origin.
+// Origin, and a nil error empty.
 func (e *RedirectRefusedError) ResolvedOrigin() string {
+	if e == nil {
+		return ""
+	}
 	if e.resolved == nil {
 		return e.Origin
 	}
 	return unbox(e.resolved)
 }
 
-// Error renders the refusal from Reason alone.
+// Error renders the refusal from Reason alone, and a nil error the fixed text
+// alone.
 func (e *RedirectRefusedError) Error() string {
+	if e == nil {
+		return "httpclient: redirect refused"
+	}
 	switch e.Reason {
 	case RedirectNotAllowed:
 		return "redirects not allowed"
