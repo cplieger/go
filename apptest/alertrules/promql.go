@@ -49,14 +49,11 @@ type PromQL struct {
 // every code is decided, the condition family serves app.Read at scrape time,
 // and each alert has a firing promtool case and a Released entry. Each finding
 // is one t.Errorf; an unreadable file or registry is t.Fatalf. A failure
-// names a rule by its number in promql.yaml and the line its entry starts
-// on, a selector and a matcher by number, a code by its index in Codes, and
-// a NoRule or Released key by its number in name order. It shows the family,
-// label and declared value names the registry gives, and never the rule
-// file's text, a served label value or an error the app's code returns.
+// names its subject by number and position and shows the registry's names,
+// never the rule file's text, a served label value or an app's error.
 func CheckPromQL(t testing.TB, dir string, app PromQL) {
 	t.Helper()
-	rules, err := load(ruleFileName, filepath.Join(dir, ruleFileName))
+	rules, err := load(promqlRole, filepath.Join(dir, promqlRole.name))
 	if err != nil {
 		t.Fatalf("alertrules: %v", err)
 	}
@@ -79,12 +76,12 @@ func CheckPromQL(t testing.TB, dir string, app PromQL) {
 		cond:   prefix + "_condition",
 		codes:  app.Codes,
 		named:  map[string]bool{},
-		firing: map[string][]string{},
+		firing: map[int][]string{},
 	}
 	var findings []string
 	findings = append(findings, c.conditionFamily(decls)...)
 	for i := range rules {
-		findings = append(findings, c.rule(&rules[i])...)
+		findings = append(findings, c.rule(i, &rules[i])...)
 	}
 	findings = append(findings, c.decided(app.NoRule)...)
 	if app.Codes != nil {
@@ -93,23 +90,20 @@ func CheckPromQL(t testing.TB, dir string, app PromQL) {
 		}
 		findings = append(findings, c.scrape(a, fams)...)
 	}
-	promtoolFindings, err := c.promtoolFile(filepath.Join(dir, promtoolName), rules)
+	promtoolFindings, err := c.promtoolFile(filepath.Join(dir, promtoolRole.name), rules)
 	if err != nil {
 		t.Fatalf("alertrules: %v", err)
 	}
 	findings = append(findings, promtoolFindings...)
-	findings = append(findings, checkReleased(ruleFileName, rules, app.Released)...)
+	findings = append(findings, checkReleased(promqlRole, rules, app.Released)...)
 	for _, f := range findings {
 		t.Errorf("alertrules: %s", f)
 	}
 }
 
-// ruleFileName is the PromQL rule file's role, which names it in a failure.
-const ruleFileName = "promql.yaml"
-
 // gather builds the app's registry over a recording read and gathers it
-// once, returning what the read gave during the Gather. A Gather error is
-// one finding of fixed text, since it carries what a collector returned.
+// once, returning what the read gave during the Gather. A Gather error,
+// which reports dropped samples, is one finding of fixed text.
 func gather(t testing.TB, app *PromQL) ([]measure.Declaration, []measure.Family, answer, error) {
 	t.Helper()
 	rec := &readRecorder{read: app.Read}
@@ -125,29 +119,38 @@ func gather(t testing.TB, app *PromQL) ([]measure.Declaration, []measure.Family,
 	fams, err := reg.Gather(t.Context())
 	a, readErr := rec.stop()
 	if err != nil {
-		t.Errorf("alertrules: the registry's Gather returned an error: a collector failed or dropped samples")
+		t.Errorf("alertrules: the registry's Gather dropped samples")
 	}
 	return reg.Declarations(), fams, a, readErr
 }
 
 // readRecorder wraps an app's read and keeps the last answer it gave
-// while a Gather ran, and how many calls the Gather made.
+// while a Gather ran, with the number of the call that gave it, counted as
+// the calls start.
 type readRecorder struct {
 	read      ConditionRead
 	config    map[string][]string
 	err       error
 	active    []health.Condition
 	calls     int
+	last      int
 	mu        sync.Mutex
 	gathering bool
 }
 
 func (r *readRecorder) wrapped(ctx context.Context) ([]health.Condition, map[string][]string, error) {
+	r.mu.Lock()
+	n := 0
+	if r.gathering {
+		r.calls++
+		n = r.calls
+	}
+	r.mu.Unlock()
 	active, config, err := r.read(ctx)
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.gathering {
-		r.calls++
+	if n > 0 && r.gathering {
+		r.last = n
 		r.active, r.config, r.err = active, config, err
 	}
 	return active, config, err
@@ -170,10 +173,10 @@ func (r *readRecorder) stop() (answer, error) {
 	defer r.mu.Unlock()
 	r.gathering = false
 	switch {
-	case r.calls == 0:
+	case r.last == 0:
 		return answer{}, errors.New("the condition read was not called during Gather, so the family is not read at scrape time")
 	case r.err != nil:
-		return answer{}, fmt.Errorf("call %d of the condition read during Gather returned an error", r.calls)
+		return answer{}, fmt.Errorf("call %d of the condition read during Gather returned an error", r.last)
 	}
 	return answer{active: r.active, config: r.config}, nil
 }
@@ -283,9 +286,9 @@ type promChecker struct {
 	// le and quantile included; a family with no series has no entry.
 	series map[string][]map[string]string
 	// named records each code a rule selects, firing each positive code by
-	// alert.
+	// the rule's index in the file's alerting rules.
 	named  map[string]bool
-	firing map[string][]string
+	firing map[int][]string
 	cond   string
 	codes  health.Codes
 }
@@ -310,19 +313,19 @@ func (c *promChecker) conditionFamily(decls []measure.Declaration) []string {
 
 // rule checks one rule's selectors and grouping labels. metricsql's parse
 // error is not shown, since it quotes the expression.
-func (c *promChecker) rule(r *placedRule) []string {
+func (c *promChecker) rule(ri int, r *placedRule) []string {
 	e, err := metricsql.Parse(r.Expr)
 	if err != nil {
-		return []string{r.at + ": its expr does not parse as PromQL"}
+		return []string{string(r.at) + ": its expr does not parse as PromQL"}
 	}
 	var out []string
 	sels := selectorsOf(e)
 	if len(sels) == 0 {
-		return []string{r.at + ": its expr reads no series"}
+		return []string{string(r.at) + ": its expr reads no series"}
 	}
 	carried := slices.Clone(scrapeLabels)
 	for k, s := range sels {
-		f, problems := c.selector(r.Alert, fmt.Sprintf("%s: selector %d", r.at, k+1), s)
+		f, problems := c.selector(ri, site(fmt.Sprintf("%s: selector %d", r.at, k+1)), s)
 		out = append(out, problems...)
 		carried = append(carried, f.labels...)
 		if f.bucket {
@@ -342,7 +345,7 @@ func (c *promChecker) rule(r *placedRule) []string {
 	}
 	switch n := len(uncarried); {
 	case n == 1:
-		out = append(out, r.at+": its expr groups by a label no family the rule reads carries")
+		out = append(out, string(r.at)+": its expr groups by a label no family the rule reads carries")
 	case n > 1:
 		out = append(out, fmt.Sprintf("%s: its expr groups by %d labels no family the rule reads carries", r.at, n))
 	}
@@ -370,17 +373,17 @@ func numbered(m *metricsql.MetricExpr) [][]promMatcher {
 	return groups
 }
 
-// selector checks one selector's family and matchers, and a condition
-// selector's codes and filter. at names the selector in a finding. A name
-// the finding shows is the page's, never the selector's own text.
-func (c *promChecker) selector(alert, at string, s selector) (f family, out []string) {
+// selector checks one selector of rule ri: its family and matchers, and
+// a condition selector's codes and filter. at names the selector in a
+// finding. A name the finding shows is the page's, never the selector's.
+func (c *promChecker) selector(ri int, at site, s selector) (f family, out []string) {
 	name, ok := metricName(s.m)
 	if !ok {
-		return family{}, []string{at + " names no metric by =, so its family cannot be known"}
+		return family{}, []string{string(at) + " names no metric by =, so its family cannot be known"}
 	}
 	f, ok = c.page[name]
 	if !ok {
-		return family{}, []string{at + " reads a family the page does not serve"}
+		return family{}, []string{string(at) + " reads a family the page does not serve"}
 	}
 	allowed := append(slices.Clone(scrapeLabels), f.labels...)
 	if f.bucket {
@@ -398,7 +401,7 @@ func (c *promChecker) selector(alert, at string, s selector) (f family, out []st
 		}
 	}
 	if name == c.cond && c.codes != nil {
-		return f, append(out, c.condition(alert, at, s.path, groups)...)
+		return f, append(out, c.condition(ri, at, s.path, groups)...)
 	}
 	if len(out) == 0 {
 		out = append(out, c.values(at, name, groups)...)
@@ -412,7 +415,7 @@ func (c *promChecker) selector(alert, at string, s selector) (f family, out []st
 // the Gather served satisfies, on every matcher on a label that declares
 // no values, job and instance aside. A family with no series skips the
 // served check.
-func (c *promChecker) values(at, name string, groups [][]promMatcher) []string {
+func (c *promChecker) values(at site, name string, groups [][]promMatcher) []string {
 	f := c.page[name]
 	var out []string
 	open := make([][]metricsql.LabelFilter, 0, len(groups))
@@ -438,7 +441,7 @@ func (c *promChecker) values(at, name string, groups [][]promMatcher) []string {
 	served, ok := c.series[name]
 	matches := func(filters []metricsql.LabelFilter) bool { return slices.ContainsFunc(served, seriesMatcher(filters)) }
 	if ok && !slices.ContainsFunc(open, matches) {
-		out = append(out, at+" matches no series the page served")
+		out = append(out, string(at)+" matches no series the page served")
 	}
 	return out
 }
@@ -474,7 +477,7 @@ func admits(values map[string][]string, on map[string][]metricsql.LabelFilter) b
 // its label: an = or != value must be on it, and a =~ or !~ pattern must
 // be a plain list of literals, each on it. Its one finding counts the
 // values that are not, since a value the rule names is its own text.
-func declared(at, name string, m promMatcher, list []string) []string {
+func declared(at site, name string, m promMatcher, list []string) []string {
 	given := []string{m.Value}
 	if m.IsRegexp {
 		var ok bool
@@ -499,7 +502,7 @@ func declared(at, name string, m promMatcher, list []string) []string {
 
 // refused words the finding on a pattern that is not a plain list, with
 // the declared values the pattern matches as the list to write.
-func refused(at, name string, m promMatcher, list []string) string {
+func refused(at site, name string, m promMatcher, list []string) string {
 	var hit []string
 	if re, err := promRegexp(m.Value); err == nil {
 		for _, v := range list {
@@ -763,15 +766,12 @@ func promFloat(v float64) string {
 // condition checks a selector on the condition family: a code matcher of
 // listed codes, an id matcher only for codes with a subject, and a filter
 // that drops 0 before the value is used.
-func (c *promChecker) condition(alert, at string, path []step, groups [][]promMatcher) []string {
+func (c *promChecker) condition(ri int, at site, path []step, groups [][]promMatcher) []string {
 	var out []string
 	var codes []string
-	for _, group := range groups {
-		named, hasID, problems := c.codeMatchers(at, group)
+	for gi, group := range groups {
+		named, problems := c.groupCodes(at, gi, len(groups), group)
 		out = append(out, problems...)
-		if hasID {
-			out = append(out, c.subjectless(at, named)...)
-		}
 		codes = append(codes, named...)
 	}
 	for _, code := range codes {
@@ -784,23 +784,40 @@ func (c *promChecker) condition(alert, at string, path []step, groups [][]promMa
 		return out
 	}
 	if !keepsLabel(path, codeLabel) {
-		return append(out, at+" selects codes but the alert drops the code label, so it cannot say which code fired")
+		return append(out, string(at)+" selects codes but the alert drops the code label, so it cannot say which code fired")
 	}
 	for _, code := range codes {
-		if !slices.Contains(c.firing[alert], code) {
-			c.firing[alert] = append(c.firing[alert], code)
+		if !slices.Contains(c.firing[ri], code) {
+			c.firing[ri] = append(c.firing[ri], code)
 		}
 	}
 	return out
 }
 
-// subjectless reports each code an id matcher sits beside that has no
-// subject, so no instance of it has an id.
-func (c *promChecker) subjectless(at string, named []string) []string {
+// groupCodes reads matcher group gi of a selector's n groups: the codes it
+// names and its problems, an or-group named when n is more than 1.
+func (c *promChecker) groupCodes(at site, gi, n int, group []promMatcher) (named, problems []string) {
+	named, idN, problems := c.codeMatchers(at, group)
+	if len(named) == 0 && len(problems) == 0 {
+		gat := at
+		if n > 1 {
+			gat = site(fmt.Sprintf("%s or-group %d", at, gi+1))
+		}
+		problems = append(problems, string(gat)+" has no code matcher, so it selects codes nobody decided on")
+	}
+	if idN > 0 {
+		problems = append(problems, c.subjectless(at, idN, named)...)
+	}
+	return named, problems
+}
+
+// subjectless reports each code the id matcher numbered idN sits beside
+// that has no subject, so no instance of it has an id.
+func (c *promChecker) subjectless(at site, idN int, named []string) []string {
 	var out []string
 	for _, code := range named {
 		if !slices.ContainsFunc(c.codes, func(cd health.Code) bool { return cd.Name == code && cd.Subject != "" }) {
-			out = append(out, fmt.Sprintf("%s matches id on %s, which has no subject", at, c.code(code)))
+			out = append(out, fmt.Sprintf("%s matcher %d matches id on %s, which has no subject", at, idN, c.code(code)))
 		}
 	}
 	return out
@@ -813,13 +830,13 @@ func (c *promChecker) code(name string) string {
 }
 
 // codeMatchers reads one matcher group's code matchers: each = a literal
-// or =~ an alternation of literals, naming listed codes. at names the
-// selector in a finding.
-func (c *promChecker) codeMatchers(at string, group []promMatcher) (named []string, hasID bool, problems []string) {
+// or =~ an alternation of literals, naming listed codes. It also gives the
+// number of the group's id matcher, or 0. at names the selector.
+func (c *promChecker) codeMatchers(at site, group []promMatcher) (named []string, idN int, problems []string) {
 	for _, m := range group {
 		switch {
 		case m.Label == "id":
-			hasID = true
+			idN = m.n
 		case m.Label != codeLabel:
 		case m.IsNegative:
 			problems = append(problems, fmt.Sprintf("%s matcher %d matches code by != or !~, which selects codes nobody decided on", at, m.n))
@@ -837,10 +854,7 @@ func (c *promChecker) codeMatchers(at string, group []promMatcher) (named []stri
 			}
 		}
 	}
-	if len(named) == 0 && len(problems) == 0 {
-		problems = append(problems, at+" has no code matcher, so it selects codes nobody decided on")
-	}
-	return named, hasID, problems
+	return named, idN, problems
 }
 
 // codeValues splits a positive code matcher into its values: the listed
@@ -921,7 +935,7 @@ func (c *promChecker) scrape(a answer, fams []measure.Family) []string {
 		case !ok:
 			out = append(out, fmt.Sprintf("%s does not serve series %d of Codes.Series of the read (%s), which it gives at %v", c.cond, i+1, c.code(s.Code), v))
 		case g.value != v:
-			out = append(out, fmt.Sprintf("%s serves series %d of Codes.Series of the read (%s) at %v; Codes.Series gives %v", c.cond, i+1, c.code(s.Code), g.value, v))
+			out = append(out, fmt.Sprintf("%s serves series %d of Codes.Series of the read (%s) at a value other than %v, which Codes.Series gives", c.cond, i+1, c.code(s.Code), v))
 		}
 	}
 	var extra []int
@@ -971,7 +985,7 @@ func (c *promChecker) promtoolFile(path string, rules []placedRule) ([]string, e
 	cases, err := loadPromtool(path)
 	switch {
 	case isNotExist(err):
-		return []string{promtoolName + " is missing; every alert needs a firing promtool case"}, nil
+		return []string{promtoolRole.name + " is missing; every alert needs a firing promtool case"}, nil
 	case err != nil:
 		return nil, err
 	}
@@ -986,12 +1000,12 @@ func (c *promChecker) promtool(rules []placedRule, cases map[string][]map[string
 		r := &rules[i]
 		exp := cases[r.Alert]
 		if len(exp) == 0 {
-			out = append(out, fmt.Sprintf("%s: %s has no alert_rule_test with a non-empty exp_alerts for its alert", r.at, promtoolName))
+			out = append(out, fmt.Sprintf("%s: %s has no alert_rule_test with a non-empty exp_alerts for its alert", r.at, promtoolRole.name))
 			continue
 		}
-		for _, code := range c.firing[r.Alert] {
+		for _, code := range c.firing[i] {
 			if !slices.ContainsFunc(exp, func(labels map[string]string) bool { return labels[codeLabel] == code }) {
-				out = append(out, fmt.Sprintf("%s: %s has no exp_alerts entry whose code label is %s", r.at, promtoolName, c.code(code)))
+				out = append(out, fmt.Sprintf("%s: %s has no exp_alerts entry whose code label is %s", r.at, promtoolRole.name, c.code(code)))
 			}
 		}
 	}

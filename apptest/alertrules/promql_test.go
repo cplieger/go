@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -544,6 +546,17 @@ func TestCheckPromQLRuleFindings(t *testing.T) {
 			[]string{`alertrules: rule 7 (line 34) of promql.yaml: selector 1 matches no series the page served`},
 		},
 		{
+			"matchers are numbered in the order written, the name aside", `{result="lost",__name__="app_backups_total",db="main"} > 0`,
+			[]string{
+				`alertrules: rule 7 (line 34) of promql.yaml: selector 1 matcher 1 names a result value app_backups_total does not declare; ` + resultValues,
+				"alertrules: rule 7 (line 34) of promql.yaml: selector 1 matches no value app_backups_total declares",
+			},
+		},
+		{
+			"matchers are numbered across or-groups", `app_backups_total{db="main" or result="ok",zone="a"} > 0`,
+			[]string{"alertrules: rule 7 (line 34) of promql.yaml: selector 1 matcher 3 matches a label app_backups_total does not declare"},
+		},
+		{
 			"=~ a list with two undeclared values is one finding", `app_backups_total{result=~"ok|lost|gone"} > 0`,
 			[]string{`alertrules: rule 7 (line 34) of promql.yaml: selector 1 matcher 1 names 2 result values app_backups_total does not declare; ` + resultValues},
 		},
@@ -575,13 +588,8 @@ func TestCheckPromQLRuleFindings(t *testing.T) {
 			if r.fatal != "" {
 				t.Fatalf("fatal: %s", r.fatal)
 			}
-			if len(r.errors) != len(tt.want) {
-				t.Fatalf("findings:\n got %q\nwant %q", r.errors, tt.want)
-			}
-			for i := range tt.want {
-				if !strings.HasPrefix(r.errors[i], tt.want[i]) {
-					t.Errorf("finding %d = %q, want prefix %q", i, r.errors[i], tt.want[i])
-				}
+			if !slices.Equal(r.errors, tt.want) {
+				t.Errorf("findings:\n got %q\nwant %q", r.errors, tt.want)
 			}
 		})
 	}
@@ -651,7 +659,21 @@ func TestCheckPromQLConditionRules(t *testing.T) {
 		},
 		{
 			"id on a code with no subject", `app_condition{code="store_full", id="x"} == 1`,
-			[]string{"alertrules: rule 7 (line 34) of promql.yaml: selector 1 matches id on PromQL.Codes[1], which has no subject"},
+			[]string{"alertrules: rule 7 (line 34) of promql.yaml: selector 1 matcher 2 matches id on PromQL.Codes[1], which has no subject"},
+		},
+		{
+			"id in two or-groups beside a code with no subject", `app_condition{code="store_full",id="a" or code="store_full",id="b"} == 1`,
+			[]string{
+				"alertrules: rule 7 (line 34) of promql.yaml: selector 1 matcher 2 matches id on PromQL.Codes[1], which has no subject",
+				"alertrules: rule 7 (line 34) of promql.yaml: selector 1 matcher 4 matches id on PromQL.Codes[1], which has no subject",
+			},
+		},
+		{
+			"two or-groups with no code matcher", `app_condition{id="a" or id="b"} == 1`,
+			[]string{
+				"alertrules: rule 7 (line 34) of promql.yaml: selector 1 or-group 1 has no code matcher, so it selects codes nobody decided on",
+				"alertrules: rule 7 (line 34) of promql.yaml: selector 1 or-group 2 has no code matcher, so it selects codes nobody decided on",
+			},
 		},
 		{
 			"an aggregation that drops code", `max(app_condition{code="store_full"}) == 1`,
@@ -663,8 +685,14 @@ func TestCheckPromQLConditionRules(t *testing.T) {
 			[]string{"alertrules: rule 7 (line 34) of promql.yaml: selector 1 matcher 1 names 2 codes that are not in PromQL.Codes"},
 		},
 		{
-			"a pattern beside a listed code keeps the code selected", `app_condition{code=~"store_full|store_.*"} == 1`,
-			[]string{"alertrules: rule 7 (line 34) of promql.yaml: selector 1 matcher 1 matches code by a pattern, not a literal or an alternation of literals"},
+			// token_missing is a NoRule key and has no promtool case here, so
+			// the last two findings show the pattern left it selected.
+			"a pattern beside a listed code keeps the code selected", `max by (code, id) (app_condition{code=~"token_missing|store_.*|conn.*"}) == 1`,
+			[]string{
+				"alertrules: rule 7 (line 34) of promql.yaml: selector 1 matcher 1 matches code by a pattern, not a literal or an alternation of literals",
+				"alertrules: PromQL.Codes[2] is selected by a rule and also a NoRule key",
+				"alertrules: rule 7 (line 34) of promql.yaml: promql_test.yaml has no exp_alerts entry whose code label is PromQL.Codes[2]",
+			},
 		},
 		{
 			"an upper-case aggregation is named in lower case", `SUM by (code) (app_condition{code="store_full"}) == 1`,
@@ -698,6 +726,15 @@ func TestCheckPromQLDecided(t *testing.T) {
 			"alertrules: PromQL.Codes[1] is selected by a rule and also a NoRule key",
 			"alertrules: NoRule gives PromQL.Codes[2] no reason",
 			"alertrules: NoRule key 1 (in name order) is not a code in PromQL.Codes",
+		})
+	})
+	t.Run("a code is named by its first index, a repeat counted", func(t *testing.T) {
+		app := goodApp(goodRules)
+		app.Codes = health.Codes{codes[0], codes[1], codes[1], codes[2]}
+		app.NoRule = map[string]string{"token_missing": "", "zz_gone": "x"}
+		report(t, checkPromQL(t, goodRules, goodPromtool, app), []string{
+			"alertrules: NoRule gives PromQL.Codes[3] no reason",
+			"alertrules: NoRule key 2 (in name order) is not a code in PromQL.Codes",
 		})
 	})
 	t.Run("a code read only on the right of unless is decided", func(t *testing.T) {
@@ -748,23 +785,26 @@ func TestCheckPromQLScrape(t *testing.T) {
 			t.Errorf("findings = %q, want the Validate finding first", r.errors)
 		}
 	})
-	t.Run("a glue that serves a sample the read does not give, and every code active", func(t *testing.T) {
+	t.Run("a glue that serves a sample the read does not give, and every series at 0.5", func(t *testing.T) {
 		app := goodApp(goodRules)
 		app.Build = build(func(codes health.Codes, read alertrules.ConditionRead) *measure.Collector {
 			d := conditionDesc()
 			return measure.NewCollector(func(ctx context.Context, e *measure.Emitter) error {
 				active, configured, err := read(ctx)
 				for _, s := range codes.Series(active, configured) {
-					e.Emit(d, 1, s.Code, s.ID)
+					e.Emit(d, 0.5, s.Code, s.ID)
 				}
 				e.Emit(d, 1, "ghost", "")
 				return err
 			}, d)
 		})
+		// The findings give the value Codes.Series gives, never the one served.
 		report(t, checkPromQL(t, goodRules, goodPromtool, app), []string{
-			"alertrules: app_condition serves series 2 of Codes.Series of the read (PromQL.Codes[0]) at 1; Codes.Series gives 0",
-			"alertrules: app_condition serves series 4 of Codes.Series of the read (PromQL.Codes[2]) at 1; Codes.Series gives 0",
-			"alertrules: app_condition serves series 5 of Codes.Series of the read (PromQL.Codes[2]) at 1; Codes.Series gives 0",
+			"alertrules: app_condition serves series 1 of Codes.Series of the read (PromQL.Codes[0]) at a value other than 1, which Codes.Series gives",
+			"alertrules: app_condition serves series 2 of Codes.Series of the read (PromQL.Codes[0]) at a value other than 0, which Codes.Series gives",
+			"alertrules: app_condition serves series 3 of Codes.Series of the read (PromQL.Codes[1]) at a value other than 1, which Codes.Series gives",
+			"alertrules: app_condition serves series 4 of Codes.Series of the read (PromQL.Codes[2]) at a value other than 0, which Codes.Series gives",
+			"alertrules: app_condition serves series 5 of Codes.Series of the read (PromQL.Codes[2]) at a value other than 0, which Codes.Series gives",
 			// Gather orders the family's samples by label values, so ghost is
 			// third, after connection_stopped's two.
 			"alertrules: app_condition serves sample 3, which Codes.Series of the read does not give",
@@ -783,7 +823,7 @@ func TestCheckPromQLScrape(t *testing.T) {
 			return r
 		}
 		r := checkPromQL(t, goodRules, goodPromtool, app)
-		if len(r.errors) != 1 || r.errors[0] != "alertrules: the registry's Gather returned an error: a collector failed or dropped samples" {
+		if len(r.errors) != 1 || r.errors[0] != "alertrules: the registry's Gather dropped samples" {
 			t.Errorf("findings = %q, want one Gather finding", r.errors)
 		}
 	})
@@ -871,6 +911,14 @@ func TestCheckPromQLPromtool(t *testing.T) {
 		report(t, checkPromQL(t, rules, promtool, app),
 			[]string{"alertrules: rule 7 (line 34) of promql.yaml: promql_test.yaml has no exp_alerts entry whose code label is PromQL.Codes[2]"})
 	})
+	t.Run("two rules of one name are held to their own codes", func(t *testing.T) {
+		rules := append(append([]alertRule(nil), goodRules...),
+			alertRule{"AppDup", `app_condition{code="store_full"} == 1`},
+			alertRule{"AppDup", `max by (code, id) (app_condition{code="connection_stopped"}) == 1`})
+		promtool := goodPromtool + "      - {eval_time: 5m, alertname: AppDup, exp_alerts: [{exp_labels: {code: store_full}}]}\n"
+		report(t, checkPromQL(t, rules, promtool, goodApp(rules)),
+			[]string{"alertrules: rule 8 (line 39) of promql.yaml: promql_test.yaml has no exp_alerts entry whose code label is PromQL.Codes[0]"})
+	})
 	t.Run("no promtool file", func(t *testing.T) {
 		dir := writeFiles(t, map[string]string{"promql.yaml": ruleYAML(goodRules)})
 		r := run(t, func(tb testing.TB) { alertrules.CheckPromQL(tb, dir, goodApp(goodRules)) })
@@ -900,6 +948,35 @@ func TestCheckPromQLReleased(t *testing.T) {
 		"alertrules: promql.yaml: Released key 5 (in name order) names a successor that is not an alert in the file",
 		"alertrules: promql.yaml: Released key 6 (in name order) gives no removal reason",
 	})
+}
+
+// TestCheckPromQLNamesRulesByLine pins the line that names a rule: the
+// line its mapping starts on, the alias's line for a rule an alias brings
+// in, and line 1 for each rule of a file written in flow style.
+func TestCheckPromQLNamesRulesByLine(t *testing.T) {
+	const up = `up{job="app"} == 0`
+	app := alertrules.PromQL{Build: build(nil), Released: map[string]string{}}
+	for _, tt := range []struct {
+		name, file string
+		want       []string
+	}{
+		{
+			"a rules sequence an alias reuses",
+			"groups:\n  - name: a\n    rules: &r\n      - {alert: AppDown, expr: '" + up + "'}\n  - name: b\n    rules: *r\n",
+			[]string{"rule 1 (line 4)", "rule 2 (line 6)"},
+		},
+		{"flow style", "groups: [{name: a, rules: [{alert: A, expr: '" + up + "'}, {alert: B, expr: '" + up + "'}]}]\n", []string{"rule 1 (line 1)", "rule 2 (line 1)"}},
+		{"a dash alone on its line", "groups:\n  - name: a\n    rules:\n      -\n        alert: A\n        expr: '" + up + "'\n", []string{"rule 1 (line 5)"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := writeFiles(t, map[string]string{"promql.yaml": tt.file})
+			want := []string{"alertrules: promql_test.yaml is missing; every alert needs a firing promtool case"}
+			for _, at := range tt.want {
+				want = append(want, "alertrules: "+at+" of promql.yaml: its alert is not in Released")
+			}
+			report(t, run(t, func(tb testing.TB) { alertrules.CheckPromQL(tb, dir, app) }), want)
+		})
+	}
 }
 
 func TestCheckPromQLFatal(t *testing.T) {
@@ -949,6 +1026,36 @@ func TestCheckPromQLFatal(t *testing.T) {
 			}
 			return a
 		}, "alertrules: call 2 of the condition read during Gather returned an error"},
+		{"a read that fails on its first call and finishes last", nil, func() alertrules.PromQL {
+			a := good()
+			var calls atomic.Int32
+			entered, second := make(chan struct{}), make(chan struct{})
+			a.Read = func(ctx context.Context) ([]health.Condition, map[string][]string, error) {
+				if calls.Add(1) == 1 {
+					close(entered)
+					<-second
+					return nil, nil, errors.New("store closed")
+				}
+				defer close(second)
+				return read(ctx)
+			}
+			a.Build = func(t testing.TB, read alertrules.ConditionRead) *measure.Registry {
+				r := build(nil)(t, read)
+				d := conditionDesc()
+				r.MustRegister(measure.NewCollector(func(ctx context.Context, _ *measure.Emitter) error {
+					errs := make(chan error, 1)
+					go func() {
+						_, _, err := read(ctx)
+						errs <- err
+					}()
+					<-entered
+					_, _, _ = read(ctx)
+					return <-errs
+				}, d))
+				return r
+			}
+			return a
+		}, "alertrules: call 1 of the condition read during Gather returned an error"},
 		{"no build info", nil, func() alertrules.PromQL {
 			a := good()
 			a.Build = func(_ testing.TB, read alertrules.ConditionRead) *measure.Registry {

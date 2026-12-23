@@ -436,6 +436,19 @@ func TestLoad(t *testing.T) {
 			"a group with no name", "groups:\n  - name: a\n    rules: []\n  - rules:\n      - {alert: A, expr: up}\n",
 			"alertrules: group 2 (line 4) of the rule file has no name",
 		},
+		{
+			"a null rule entry is skipped, as the ruler skips it", "groups:\n  - name: a\n    rules:\n      -\n      - {alert: A}\n",
+			"alertrules: rule 1 (line 5) of the rule file needs an expr and exactly one of alert and record",
+		},
+		{
+			"a null group entry is skipped", "groups:\n  - ~\n  - rules: [{alert: A, expr: up}]\n",
+			"alertrules: group 1 (line 3) of the rule file has no name",
+		},
+		{
+			"a dash alone on its line names the line the rule starts on", "groups:\n  - name: a\n    rules:\n      -\n        alert: A\n",
+			"alertrules: rule 1 (line 5) of the rule file needs an expr and exactly one of alert and record",
+		},
+		{"a byte-order mark", "\xef\xbb\xbfgroups:\n  - name: [a]\n", shape + "line 2, column 11"},
 		{"an unknown key in the file", "groupz: []\n", shape + "line 1, column 1"},
 		{"an unknown key in a group", "groups:\n  - name: a\n    rulez: []\n", shape + "line 3, column 5"},
 		{"an unknown key in a rule", "groups:\n  - name: a\n    rules:\n      - {alert: A, exprr: up}\n", shape + "line 4, column 20"},

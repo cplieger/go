@@ -29,9 +29,6 @@ type LogQL struct {
 	Alternative bool
 }
 
-// logFileName is the LogQL rule file's role, which names it in a failure.
-const logFileName = "logql.yaml"
-
 // CheckLogQL reads dir/logql.yaml and checks each pipeline of each rule:
 // its parser stage fits the rule's shape, its level filters are upper case,
 // its code filters name listed codes, it selects one of app.Lines, and
@@ -42,7 +39,7 @@ const logFileName = "logql.yaml"
 // pipeline's position, never a line's text.
 func CheckLogQL(t testing.TB, dir string, app LogQL) {
 	t.Helper()
-	rules, err := load(logFileName, filepath.Join(dir, logFileName))
+	rules, err := load(logqlRole, filepath.Join(dir, logqlRole.name))
 	if err != nil {
 		t.Fatalf("alertrules: %v", err)
 	}
@@ -55,20 +52,16 @@ func CheckLogQL(t testing.TB, dir string, app LogQL) {
 		alerts = append(alerts, rules[i].Alert)
 		findings = append(findings, checkLogRule(&rules[i].Rule, &app)...)
 	}
-	findings = append(findings, checkReleased(logFileName, rules, app.Released)...)
+	findings = append(findings, checkReleased(logqlRole, rules, app.Released)...)
 	if !app.Alternative && len(app.Unpaired) > 0 {
 		findings = append(findings, "LogQL.Unpaired is set while LogQL.Alternative is not")
 	}
 	if app.Alternative {
-		other, err := load(ruleFileName, filepath.Join(dir, ruleFileName))
+		other, err := load(promqlRole, filepath.Join(dir, promqlRole.name))
 		if err != nil {
 			t.Fatalf("alertrules: %v", err)
 		}
-		promAlerts := make([]string, 0, len(other))
-		for i := range other {
-			promAlerts = append(promAlerts, other[i].Alert)
-		}
-		findings = append(findings, checkPaired(alerts, promAlerts, app.Unpaired)...)
+		findings = append(findings, checkPaired(alerts, other, app.Unpaired)...)
 	}
 	for _, f := range findings {
 		t.Errorf("alertrules: %s", f)
@@ -79,7 +72,7 @@ func CheckLogQL(t testing.TB, dir string, app LogQL) {
 // file at path selects line, by the selection CheckLogQL applies.
 func Matches(t testing.TB, path, alert, line string) bool {
 	t.Helper()
-	rules, err := load("the rule file", path)
+	rules, err := load(anyRuleRole, path)
 	if err != nil {
 		t.Fatalf("alertrules: %v", err)
 	}
@@ -342,7 +335,11 @@ func (s *sources) unwrap(field string, labels []map[string]string) []string {
 // checkPaired holds the LogQL file's alert names to promql.yaml's: each
 // alert on one side only is an Unpaired key whose value is an alert on the
 // other side.
-func checkPaired(logAlerts, promAlerts []string, unpaired map[string]string) []string {
+func checkPaired(logAlerts []string, promRules []placedRule, unpaired map[string]string) []string {
+	promAlerts := make([]string, 0, len(promRules))
+	for i := range promRules {
+		promAlerts = append(promAlerts, promRules[i].Alert)
+	}
 	var out []string
 	for _, a := range logAlerts {
 		if _, ok := unpaired[a]; ok && slices.Contains(promAlerts, a) {
