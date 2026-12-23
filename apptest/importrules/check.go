@@ -82,19 +82,20 @@ func runGo(ctx context.Context, dir string, env []string, label string, args ...
 // class.
 var errGoFailed = errors.New("the command could not run")
 
-// goFailure is err, a failed go command's, as its class: a go command not
-// found; the end of ctx, when os/exec returned it or the command exited
-// after it (a killed command's exit status would hide it); its exit status
-// with the advice to run it by hand; or the I/O class of a failed start.
+// goFailure is err, a failed go command's, as its class: the end of ctx
+// when the command exited after it (a killed command's exit status would
+// hide it), its exit status with the advice to run it by hand, a go command
+// not found, or the class of a failed start, which is the end of ctx when
+// os/exec did not start the command for it.
 func goFailure(ctx context.Context, err error) error {
 	exit, exited := errors.AsType[*exec.ExitError](err)
-	switch ctxErr := ctx.Err(); {
-	case errors.Is(err, exec.ErrNotFound):
-		return exec.ErrNotFound
-	case ctxErr != nil && (exited || errors.Is(err, ctxErr)):
-		return ctxErr
+	switch {
+	case exited && ctx.Err() != nil:
+		return ctx.Err()
 	case exited:
 		return fmt.Errorf("exit status %d; run the command by hand in the module to see why", exit.ExitCode())
+	case errors.Is(err, exec.ErrNotFound):
+		return exec.ErrNotFound
 	}
 	if class := ioclass.Of(err); class != ioclass.ErrOther {
 		return class

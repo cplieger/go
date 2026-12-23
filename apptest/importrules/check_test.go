@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // plant copies the planted modules into a fresh directory whose name holds
@@ -555,6 +556,20 @@ func TestModuleRoot(t *testing.T) {
 		_, err := moduleRoot(ended)
 		if !errors.Is(err, context.Canceled) || err.Error() != "go env GOMOD: context canceled" {
 			t.Errorf("err = %v, want go env GOMOD: context canceled", err)
+		}
+	})
+	t.Run("a command the context's end kills", func(t *testing.T) {
+		bin := t.TempDir()
+		write(t, filepath.Join(bin, "go"), "#!/bin/sh\nwhile :; do :; done\n")
+		if err := os.Chmod(filepath.Join(bin, "go"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", bin)
+		ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+		defer cancel()
+		_, err := moduleRoot(ctx)
+		if !errors.Is(err, context.DeadlineExceeded) || err.Error() != "go env GOMOD: context deadline exceeded" {
+			t.Errorf("err = %v, want go env GOMOD: context deadline exceeded", err)
 		}
 	})
 }
