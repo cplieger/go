@@ -63,13 +63,21 @@ A JSON body is one JSON value no larger than the row's `MaxBody` (the table's, 6
 
 ## Instants
 
-A `time.Time` crosses as one text wherever it crosses, in a request and in an answer: the form Go's writer gives (`time.RFC3339Nano`, for a year from 0 to 9999 and an offset in whole minutes) and the TypeScript `parseInstant` reads. It matches `PatternInstant`: a four-digit year, a two-digit month, day, hour, minute and second, uppercase `T` and `Z`, either no fraction or a point and 1 to 9 digits, and `Z` or a `±hh:mm` offset, so it is at most `MaxInstantBytes` (35) bytes, as in `2026-12-23T12:34:56.123456789+01:00`. Its day is one of its month and year, its hour at most 23, its minute and second at most 59, and its offset hour at most 23 and minute at most 59. Go's own reader takes more, any number of fraction digits (truncated past nine), a one-digit hour, a comma before the fraction and offsets up to `+24:60`, and none of it crosses.
+A `time.Time` crosses as one text wherever it crosses, in a request and in an answer. That text is the form Go's writer gives and the TypeScript `parseInstant` reads, as in `2026-12-23T12:34:56.123456789+01:00`. Go's writer (`time.RFC3339Nano`) gives that form for a year from 0 to 9999 and a whole-minute offset within ±23:59.
 
-The binder holds every `time.Time` a request carries to it: a path, query or header value, a query list's item, a body member at any depth, behind a pointer or in an `httpwire.Null`, a list's item, a map's value and a map key's name. A type whose JSON or text method is `time.Time`'s, promoted through embedded values, is held the same way. A body member's text is the one between its quotes, which `time.Time`'s reader takes unescaped, so an escape is another spelling.
+The text matches `PatternInstant`. It has a four-digit year and a two-digit month, day, hour, minute and second, with an uppercase `T` and `Z`. It has either no fraction or a point and 1 to 9 digits. It ends in `Z` or a `±hh:mm` offset, so it is at most `MaxInstantBytes` (35) bytes. Its day is one of its month and year, its hour at most 23, and its minute and second at most 59.
 
-A text over 35 bytes answers `range` (`of: bytes`, `max: 35`), any other spelling `pattern`, and one naming no instant (a 30th of February, an hour of 24) `malformed`, each at its path in `invalid_body` or `bad_query`; a body member that is no JSON string answers `malformed`. A path's refusal answers `invalid_path` and a header's `bad_header`, with no field. A JSON `null` for a `time.Time` that is no pointer is handed to its reader, which leaves the zero time.
+Its offset hour is at most 23 and its offset minute at most 59. Go's own reader takes more, and none of it crosses: any number of fraction digits, truncated past nine, a one-digit hour, a comma before the fraction and offsets up to `+24:60`.
 
-The answer check holds an answer's `time.Time` to the same text, as a member and as a map key's name, and refuses `null` for one that is no pointer, which Go's writer never writes. `HeaderFields` states a `time.Time` header as `{"type": "string", "format": "date-time", "maxLength": 35, "pattern": PatternInstant}`, the schema a document gives every other `time.Time`.
+The binder holds every `time.Time` a request carries to that text. That covers a path, query or header value and a query list's item. It also covers a body member at any depth, behind a pointer or in an `httpwire.Null`, a list's item, a map's value and a map key's name.
+
+Another type is held the same way wherever the method that carries it there is `time.Time`'s, promoted through embedded values. At a path, query or header value that method is the text reader. At a map key's name it is the key method, and at a body member the method `encoding/json` picks. Where such a type crosses as text, its own `Bytes` and `Values` then hold the text too. `Derive` refuses both on a type that crosses by its own JSON method.
+
+Where `time.Time`'s JSON reader reads a body member, the text is the one between its quotes, which that reader takes unescaped. So an escape there is another spelling. Where a text reader reads a body member, the text is the decoded string. A JSON `null` for a `time.Time` that is no pointer is handed to its reader, which leaves the zero time.
+
+A text over 35 bytes answers `range` (`of: bytes`, `max: 35`). Any other spelling answers `pattern`, and one naming no instant, such as a 30th of February or an hour of 24, answers `malformed`. Each answers at its path in `invalid_body` or `bad_query`, and a body member that is no JSON string answers `malformed`. A path's refusal answers `invalid_path` and a header's `bad_header`, with no field.
+
+The answer check holds an answer's `time.Time` to the same text, as a member and as a map key's name, through the writer each place runs. It refuses `null` for one that is no pointer, which Go's writer never writes. `HeaderFields` states a `time.Time` header as `{"type": "string", "format": "date-time", "maxLength": 35, "pattern": PatternInstant}`. That is the schema a document gives every other `time.Time`.
 
 ## Answers and errors
 

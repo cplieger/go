@@ -11,18 +11,17 @@ import (
 
 var instantType = reflect.TypeFor[time.Time]()
 
-// isInstant reports whether t crosses on side as a time.Time's text, which
-// the binder holds to instantProblem wherever a request or an answer
-// carries one: t is time.Time, or the codec encoding/json picks for t on
-// side is time.Time's, promoted through embedded values.
-func isInstant(t reflect.Type, side jsonshape.Side) bool {
-	if t == instantType {
-		return true
-	}
-	if t.Kind() != reflect.Struct {
+// isInstant reports whether m, the method a position reads or writes t's
+// text through, is time.Time's, reached through embedded values: the
+// binder holds that text to instantProblem.
+func isInstant(t reflect.Type, m jsonshape.Method) bool {
+	switch {
+	case t == instantType:
+		return m != ""
+	case m == "" || t.Kind() != reflect.Struct:
 		return false
 	}
-	owner, value := codecOwner(t, side)
+	owner, value := declarer(t, string(m))
 	return value && owner == instantType
 }
 

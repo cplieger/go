@@ -204,14 +204,14 @@ func HeaderFields(t reflect.Type) ([]HeaderField, error) {
 }
 
 // textSchema is the JSON Schema of a header value of t, one of
-// inBinderSet's types, holding the bounds the decoder checks: a
-// time.Time's is the date-time schema of its text anywhere else.
+// inBinderSet's types: the rules parseText checks that a schema can state,
+// which leaves out what a type's own UnmarshalText refuses.
 func textSchema(t reflect.Type) map[string]any {
 	s := map[string]any{}
 	switch {
 	case isTextType(t) || t.Kind() == reflect.String:
 		s["type"], s["pattern"] = "string", PatternHeader
-		if isInstant(t, jsonshape.SideRead) {
+		if isInstant(t, jsonshape.MethodUnmarshalText) {
 			s["format"], s["maxLength"], s["pattern"] = "date-time", MaxInstantBytes, PatternInstant
 		}
 	case t.Kind() == reflect.Bool:

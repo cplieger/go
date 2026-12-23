@@ -548,11 +548,11 @@ func isNumberKind(k reflect.Kind) bool {
 // boundProblems says why a rule t declares cannot hold a value crossing in
 // f, t's form at its position: a rule on another form than its own, ends a
 // value can never meet, a Values list t refuses or a Set over members with
-// no text of their own. reads says a listed Values entry is checked through
-// parseText, as the binder reads a request's text part or a request's JSON
-// value of a type with its own text codec; else it is held to textProblem
-// alone. A type with its own form is ownJSONProblem's.
-func boundProblems(t reflect.Type, f crossing, reads bool) []string {
+// no text of their own. A listed Values entry is held as the position holds
+// its text, through m: parseText where m is UnmarshalText, the binder's
+// reader of a text part and a JSON text value, else textProblem. A type
+// with its own form is ownJSONProblem's.
+func boundProblems(t reflect.Type, f crossing, m jsonshape.Method) []string {
 	if f == crossOwn {
 		return nil
 	}
@@ -576,10 +576,10 @@ func boundProblems(t reflect.Type, f crossing, reads bool) []string {
 		return out
 	}
 	return declProblems(t, func(v string) bool {
-		if reads {
+		if m == jsonshape.MethodUnmarshalText {
 			return parseText(reflect.New(t).Elem(), v) == nil
 		}
-		return textProblem(t, v) == nil
+		return textProblem(t, m, v) == nil
 	})
 }
 
@@ -692,7 +692,7 @@ func keyProblem(t reflect.Type, side jsonshape.Side) string {
 		if plan.Method == jsonshape.MethodUnmarshalText {
 			return parseText(reflect.New(k).Elem(), v) == nil
 		}
-		return textProblem(k, v) == nil
+		return textProblem(k, plan.Method, v) == nil
 	})
 }
 
@@ -920,7 +920,7 @@ func textPartProblems(part reflect.Type, fields []textField, parts, seen map[ref
 		if p := refusalProblem(t); p != "" {
 			out = append(out, p)
 		}
-		out = append(out, boundProblems(t, textCrossing(t), true)...)
+		out = append(out, boundProblems(t, textCrossing(t), jsonshape.MethodUnmarshalText)...)
 	}
 	return out
 }
@@ -955,7 +955,7 @@ func refusalProblems(t reflect.Type, v visits) []string {
 		}
 		out = append(out, keyProblems(t, jsonshape.SideRead)...)
 		out = append(out, byteElemProblems(t, jsonshape.SideRead)...)
-		return append(out, boundProblems(t, jsonCrossing(t, jsonshape.SideRead), jsonshape.CodecsOf(t).Read == jsonshape.CodecText)...)
+		return append(out, boundProblems(t, jsonCrossing(t, jsonshape.SideRead), jsonshape.PreferredMethod(t, jsonshape.SideRead))...)
 	})
 }
 
@@ -979,7 +979,7 @@ func answerProblems(t reflect.Type, v visits) []string {
 		out = append(out, keyProblems(t, jsonshape.SideWrite)...)
 		out = append(out, unreadableRuleProblems(t)...)
 		out = append(out, byteElemProblems(t, jsonshape.SideWrite)...)
-		return append(out, boundProblems(t, jsonCrossing(t, jsonshape.SideWrite), false)...)
+		return append(out, boundProblems(t, jsonCrossing(t, jsonshape.SideWrite), jsonshape.PreferredMethod(t, jsonshape.SideWrite))...)
 	})
 	if t.Kind() != reflect.Pointer && jsonshape.CodecsOf(t).WriteNeedsAddress {
 		m := jsonshape.PreferredMethod(t, jsonshape.SideWrite)
