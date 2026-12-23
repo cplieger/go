@@ -365,7 +365,7 @@ func (l *listener) Accept() (net.Conn, error) {
 		}
 		uid, err := l.peerUID(c)
 		if err == nil && uid == l.uid {
-			return &conn{unixConn: unixConn{c: c}, uid: uid}, nil
+			return &conn{c: c, uid: uid}, nil
 		}
 		if err != nil {
 			uid = -1
