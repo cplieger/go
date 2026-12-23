@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cplieger/go/proxyrule"
 	"github.com/cplieger/go/urlform"
 )
 
@@ -94,11 +95,13 @@ const (
 	// ProxyFuncFailed means the WithProxy function returned an error, which
 	// is dropped because it can quote the proxy URL.
 	ProxyFuncFailed ProxyReason = iota + 1
-	// ProxyInvalidURL means the proxy URL has an unusable host or port, a
-	// path, query or fragment, or userinfo its protocol cannot carry.
+	// ProxyInvalidURL means the proxy URL breaks a rule of
+	// [proxyrule.CheckURL] other than the scheme's, or names a zoned IP
+	// literal.
 	ProxyInvalidURL
-	// ProxySchemeRefused means the scheme is not http, https or socks5.
-	// socks5h is refused: the proxy would resolve the target unchecked.
+	// ProxySchemeRefused means the scheme is not http, https or socks5 in
+	// lowercase. socks5h is refused: the proxy would resolve the target
+	// unchecked.
 	ProxySchemeRefused
 	// ProxyLookupFailed means the proxy's host name did not resolve.
 	ProxyLookupFailed
@@ -159,8 +162,9 @@ func (r ProxyReason) String() string {
 }
 
 // ProxyError is a failure at the proxy. It holds the proxy's host and port,
-// whenever its URL names a valid pair, and the reason, never the URL or its
-// userinfo. A refusal of the target is an *Error, as on a direct dial.
+// whenever [proxyrule.CheckURL] admits them and the host has no zone, and the
+// reason, never the URL or its userinfo. A refusal of the target is an
+// *Error, as on a direct dial.
 type ProxyError struct {
 	cause  *causeHolder
 	addr   string
@@ -198,14 +202,6 @@ const (
 	networkTCP6 = "tcp6"
 )
 
-// proxySchemes are the schemes a proxy URL may name, each with its default
-// port. socks5h is listed, refused, so its refusal still names the proxy.
-var proxySchemes = []struct {
-	name    string
-	port    uint16
-	refused bool
-}{{"http", 80, false}, {"https", 443, false}, {schemeSOCKS5, 1080, false}, {"socks5h", 1080, true}}
-
 // CheckProxyURL reports whether u is a proxy URL [WithProxy] can use, with
 // no network call: it returns the *[ProxyError] a dial through u would fail
 // with before connecting, or nil. Userinfo is optional. A nil u is
@@ -221,85 +217,71 @@ func CheckProxyURL(u *url.URL) error {
 }
 
 // parseProxyURL validates u, returning its target and 0, or the target and
-// the reason u is unusable. The target's addr is set whenever u names a valid
-// host and port, for the error to carry.
+// the reason u is unusable. [proxyrule.CheckURL], the one proxy URL grammar,
+// judges u first, and ruleReason names its refusal. Then socks5h is refused,
+// since its proxy would resolve the target unchecked, and a zoned IP literal,
+// which names an interface of this host. The target's addr is set whenever
+// the grammar admits u's host and port and the host has no zone, for the
+// error to carry.
 func parseProxyURL(u *url.URL) (*proxyTarget, ProxyReason) {
-	pt := &proxyTarget{host: u.Hostname()}
-	refused := true
-	for _, s := range proxySchemes {
-		if urlform.EqualASCIIFold(u.Scheme, s.name) {
-			pt.scheme, pt.port, refused = s.name, s.port, s.refused
+	pt := &proxyTarget{scheme: u.Scheme, host: u.Hostname(), port: proxyDefaultPort(u.Scheme)}
+	if p := u.Port(); p != "" {
+		n, err := strconv.ParseUint(p, 10, 16)
+		if err != nil {
+			n = 0
 		}
+		pt.port = uint16(n)
 	}
-	pt.addr = proxyAddr(u, pt)
+	zoned := false
+	if a, err := netip.ParseAddr(pt.host); err == nil {
+		zoned = a.Zone() != ""
+	}
+	ruleErr := proxyrule.CheckURL(u)
+	// A refused URL still names a host and port the grammar admits alone.
+	if pt.port != 0 && !zoned && (ruleErr == nil || proxyrule.CheckURL(&url.URL{Scheme: "http", Host: u.Host}) == nil) {
+		pt.addr = net.JoinHostPort(pt.host, strconv.Itoa(int(pt.port)))
+	}
+	if ruleErr != nil {
+		return pt, ruleReason(ruleErr)
+	}
 	switch {
-	case refused:
+	case pt.scheme == "socks5h":
 		return pt, ProxySchemeRefused
-	case pt.addr == "" || !bareProxyURL(u):
+	case zoned:
 		return pt, ProxyInvalidURL
 	}
 	if u.User != nil {
 		pt.auth, pt.user = true, u.User.Username()
 		pt.pass, _ = u.User.Password()
-		if !carriesUserinfo(pt) {
-			return pt, ProxyInvalidURL
+		if pt.scheme == schemeSOCKS5 {
+			pt.socksAuth = socks5AuthMessage(pt.user, pt.pass)
 		}
 	}
 	return pt, 0
 }
 
-// proxyAddr sets pt.port from u's port, when it has one, and returns host and
-// port joined, or "" when either is invalid or the port is unknown.
-func proxyAddr(u *url.URL, pt *proxyTarget) string {
-	if p := u.Port(); p != "" {
-		n, err := strconv.ParseUint(p, 10, 16)
-		if err != nil || n == 0 {
-			return ""
-		}
-		pt.port = uint16(n)
+// ruleReason is ssrf's reason for a refusal of [proxyrule.CheckURL]: an
+// unsupported scheme is ProxySchemeRefused, and any other error, a typed nil
+// included, ProxyInvalidURL.
+func ruleReason(err error) ProxyReason {
+	if pe, ok := errors.AsType[*proxyrule.Error](err); ok && pe != nil && pe.Reason == proxyrule.UnsupportedScheme {
+		return ProxySchemeRefused
 	}
-	if pt.port == 0 || !validProxyHost(pt.host) {
-		return ""
-	}
-	return net.JoinHostPort(pt.host, strconv.Itoa(int(pt.port)))
+	return ProxyInvalidURL
 }
 
-// carriesUserinfo reports whether pt's protocol can send its username and
-// password, building the SOCKS5 request for it. A Basic user-id has no colon
-// (RFC 7617 section 2).
-func carriesUserinfo(pt *proxyTarget) bool {
-	if pt.scheme == schemeSOCKS5 {
-		var ok bool
-		pt.socksAuth, ok = socks5AuthMessage(pt.user, pt.pass)
-		return ok
+// proxyDefaultPort is the port a proxy URL of scheme names when it gives
+// none, or 0 for a scheme with no proxy port.
+func proxyDefaultPort(scheme string) uint16 {
+	switch scheme {
+	case "http":
+		return 80
+	case "https":
+		return 443
+	case schemeSOCKS5, "socks5h":
+		return 1080
 	}
-	return !strings.Contains(pt.user, ":")
-}
-
-// bareProxyURL reports whether u has no opaque part, path, query or fragment.
-func bareProxyURL(u *url.URL) bool {
-	return u.Opaque == "" && (u.Path == "" || u.Path == "/") &&
-		u.RawQuery == "" && !u.ForceQuery && u.Fragment == ""
-}
-
-// validProxyHost reports whether h is an IP literal without a zone or a name
-// whose labels the host grammar admits; unlike a target, a proxy may have a
-// single-label name.
-func validProxyHost(h string) bool {
-	if a, err := netip.ParseAddr(h); err == nil {
-		return a.Zone() == ""
-	}
-	name := strings.TrimSuffix(h, ".")
-	if name == "" || len(name) > maxDNSName {
-		return false
-	}
-	labels := strings.Split(name, ".")
-	for _, l := range labels {
-		if hostLabelError(name, l) != nil {
-			return false
-		}
-	}
-	return !endsInNumber(labels[len(labels)-1])
+	return 0
 }
 
 // proxyDialer holds SafeTransport's dials under WithProxy. direct is the
@@ -689,7 +671,7 @@ func httpConnectReply(conn net.Conn) (ProxyReason, error) {
 		return ProxyBadResponse, nil
 	case status == http.StatusProxyAuthRequired:
 		return ProxyAuthRequired, nil
-	case status/100 == 5 && !unretryable5xx(status):
+	case proxyrule.RetryableConnectStatus(status):
 		return ProxyUnavailable, nil
 	case status/100 != 2:
 		return ProxyRefused, nil
@@ -699,20 +681,6 @@ func httpConnectReply(conn net.Conn) (ProxyReason, error) {
 		return ProxyBadResponse, nil
 	}
 	return 0, nil
-}
-
-// unretryable5xx reports a 5xx whose definition settles it: RFC 9110
-// sections 15.6.2 and 15.6.6, RFC 2295 section 8.1, RFC 5842 section 7.2,
-// RFC 2774 section 7, RFC 6585 section 6. httpclient's testdata
-// ssrf_proxy_table.json pins it to httpclient.IsRetryableStatus.
-func unretryable5xx(status int) bool {
-	switch status {
-	case http.StatusNotImplemented, http.StatusHTTPVersionNotSupported,
-		http.StatusVariantAlsoNegotiates, http.StatusLoopDetected,
-		http.StatusNotExtended, http.StatusNetworkAuthenticationRequired:
-		return true
-	}
-	return false
 }
 
 // readReason classifies a failed read of the proxy's answer. A parse error is

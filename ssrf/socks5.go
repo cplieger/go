@@ -122,17 +122,13 @@ func socks5Request(target tunnelTarget, port uint16) []byte {
 	return binary.BigEndian.AppendUint16(req, port)
 }
 
-// socks5AuthMessage is the RFC 1929 username/password request, or false when
-// a field is out of the section 2 bounds: a username of 1 to 255 bytes and a
-// password of at most 255.
-func socks5AuthMessage(user, pass string) ([]byte, bool) {
-	ulen, plen := len(user), len(pass)
-	if ulen < 1 || ulen > 255 || plen > 255 {
-		return nil, false
-	}
-	msg := make([]byte, 0, 3+ulen+plen)
-	msg = append(msg, socksUserPassVer, byte(ulen))
+// socks5AuthMessage is the RFC 1929 username/password request for a login
+// proxyrule.CheckURL admitted, so within section 2's bounds: a username of 1
+// to 255 bytes and a password of at most 255.
+func socks5AuthMessage(user, pass string) []byte {
+	msg := make([]byte, 0, 3+len(user)+len(pass))
+	msg = append(msg, socksUserPassVer, byte(len(user))) //nolint:gosec // CheckURL holds it to 1-255
 	msg = append(msg, user...)
-	msg = append(msg, byte(plen))
-	return append(msg, pass...), true
+	msg = append(msg, byte(len(pass))) //nolint:gosec // CheckURL holds it to 255
+	return append(msg, pass...)
 }

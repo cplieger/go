@@ -5,6 +5,8 @@ import (
 	"net"
 	"net/http"
 	"time"
+
+	"github.com/cplieger/go/proxyrule"
 )
 
 // ConnectAnswerTimeout is the bound a built transport puts on a CONNECT
@@ -17,6 +19,9 @@ func SetConnectAnswerTimeout(t interface{ Cleanup(func()) }, d time.Duration) {
 	old := connectAnswerTimeout.Swap(int64(d))
 	t.Cleanup(func() { connectAnswerTimeout.Store(old) })
 }
+
+// SettingReason exposes settingReason to external tests.
+func SettingReason(err error) proxyrule.Reason { return settingReason(err) }
 
 // NewStatusErrorForURL builds the *StatusError GetBytes returns for rawURL, so
 // the external tests can pin how Error() renders a URL.

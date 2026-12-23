@@ -2,6 +2,14 @@
 
 This page lists, newest first, each change of httpclient that asks you to edit your code, and the edits. To find the steps between your pin and the new one, run `git diff httpclient/<your version>..httpclient/<new version> -- httpclient/docs/migrating.md` in a clone of cplieger/go, such as `git diff httpclient/v2.0.0-dev.12..httpclient/v2.0.0-dev.14 -- httpclient/docs/migrating.md`, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## The proxy URL grammar and the retryable status rule come from proxyrule
+
+`ProxyFunc` checks each setting with `proxyrule.ParseURL`, and `IsRetryableStatus` and a proxy's `CONNECT` answer use `proxyrule.RetryableConnectStatus` for 5xx codes, so httpclient and ssrf apply one grammar and one status rule.
+
+1. `ProxyReason` and its ten constants are removed, and `ProxyError.Reason` is a `proxyrule.Reason`. Import `github.com/cplieger/go/proxyrule` and drop `Proxy` from each constant's name: `httpclient.ProxyNoScheme` becomes `proxyrule.NoScheme`, `httpclient.ProxyBadUserinfo` becomes `proxyrule.BadUserinfo`, and so on for the other eight. Use the names, not numbers: the two types order the reasons differently. The error's text and `ProxyReason()` keep the same words.
+2. `ProxyFunc` now refuses an IPv6 address written without brackets, such as `socks5://::1:1080`, as `bad_host`, and an `http` or `https` user name or password that holds a control character, such as `%00`, as `bad_userinfo`. Write `socks5://[::1]:1080`, and remove the control character from the login.
+3. Which statuses are retried does not change.
+
 ## httpclient builds for Linux only
 
 httpclient supports Linux only: its code and tests for other systems are gone, and CI builds and tests it on Linux only. Build and deploy it for Linux; a program that must build for another system keeps its current pin. A Linux build needs no change.

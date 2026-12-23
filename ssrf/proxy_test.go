@@ -25,6 +25,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+
+	"github.com/cplieger/go/proxyrule"
 )
 
 // The proxy credentials are distinctive so a leak into any error or log text
@@ -591,7 +593,7 @@ func TestWithProxy_refusesAnUnusableProxyURL(t *testing.T) {
 		"query":                 {edit: func(u *url.URL) { u.RawQuery = "a=1" }, want: ProxyInvalidURL, named: true},
 		"empty query":           {edit: func(u *url.URL) { u.ForceQuery = true }, want: ProxyInvalidURL, named: true},
 		"fragment":              {edit: func(u *url.URL) { u.Fragment = "f" }, want: ProxyInvalidURL, named: true},
-		"opaque":                {edit: func(u *url.URL) { u.Opaque = "x"; u.Host = "" }, want: ProxyInvalidURL},
+		"opaque":                {edit: func(u *url.URL) { u.Opaque = "x" }, want: ProxyInvalidURL, named: true},
 		"no host":               {edit: func(u *url.URL) { u.Host = ":3128" }, want: ProxyInvalidURL},
 		"port 0":                {edit: func(u *url.URL) { u.Host = "127.0.0.1:0" }, want: ProxyInvalidURL},
 		"port over 65535":       {edit: func(u *url.URL) { u.Host = "127.0.0.1:65536" }, want: ProxyInvalidURL},
@@ -613,8 +615,9 @@ func TestWithProxy_refusesAnUnusableProxyURL(t *testing.T) {
 		"ftp":                     {edit: func(u *url.URL) { u.Scheme = "ftp" }, want: ProxySchemeRefused, named: true},
 		"no scheme":               {edit: func(u *url.URL) { u.Scheme = "" }, want: ProxySchemeRefused, named: true},
 		"socks5h on its default":  {edit: func(u *url.URL) { u.Scheme, u.Host = "socks5h", "proxy.lan" }, addr: "proxy.lan:1080", want: ProxySchemeRefused},
+		"hand-built uppercase":    {edit: func(u *url.URL) { u.Scheme = "HTTP" }, want: ProxySchemeRefused, named: true},
 		"unknown scheme, no port": {edit: func(u *url.URL) { u.Scheme, u.Host = "ftp", "proxy.lan" }, want: ProxySchemeRefused},
-		"socks5h with a path":     {edit: func(u *url.URL) { u.Scheme, u.Path = "socks5h", "/x" }, want: ProxySchemeRefused, named: true},
+		"socks5h with a path":     {edit: func(u *url.URL) { u.Scheme, u.Path = "socks5h", "/x" }, want: ProxyInvalidURL, named: true},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -644,11 +647,11 @@ func TestWithProxy_refusesAnUnusableProxyURL(t *testing.T) {
 			}
 		})
 	}
-	t.Run("scheme case and a bare slash are accepted", func(t *testing.T) {
+	t.Run("a bare slash is accepted", func(t *testing.T) {
 		t.Parallel()
 		origin, _, _ := tlsOrigin(t)
 		p := newConnectProxy(t, false, func(p *connectProxy) { p.origin = origin.Listener.Addr().String() })
-		u := p.url("HTTP")
+		u := p.url("http")
 		u.Path = "/"
 		tr := SafeTransport(WithResolver(&mockResolver{ips: []netip.Addr{publicV4}}), WithProxy(proxyAt(u)))
 		conn, err := tr.DialContext(t.Context(), "tcp", "example.com:443")
@@ -659,12 +662,6 @@ func TestWithProxy_refusesAnUnusableProxyURL(t *testing.T) {
 	})
 }
 
-// A CONNECT answer of any 5xx is a failure on the proxy's side, and any other
-// status but 2xx and 407 a refusal. A SOCKS5 REP of 0x01 or 0x03 to 0x06 is
-// the proxy failing on its side, and 0x02, 0x07, 0x08 or any other a refusal
-// (RFC 1928 section 6). Unavailable logs at Debug and refused at Warn. The
-// error holds the reason and the proxy's address only, so no rendering carries
-// the status or the REP.
 func TestWithProxy_answerReasons(t *testing.T) {
 	t.Parallel()
 	type answer struct {
@@ -766,14 +763,15 @@ func TestCheckProxyURL_matchesTheDial(t *testing.T) {
 		scheme string
 		want   ProxyReason
 	}{
-		"http":                       {scheme: "http"},
-		"http with userinfo":         {scheme: "http", user: login},
-		"https":                      {scheme: "https"},
-		"https with userinfo":        {scheme: "https", user: login},
-		"socks5":                     {scheme: schemeSOCKS5},
-		"socks5 with userinfo":       {scheme: schemeSOCKS5, user: login},
-		"socks5 colon in username":   {scheme: schemeSOCKS5, user: url.UserPassword("a:"+proxyUser, proxyPassword)},
-		"scheme case and bare slash": {scheme: "http", user: login, edit: func(u *url.URL) { u.Scheme, u.Path = "HTTP", "/" }},
+		"http":                        {scheme: "http"},
+		"http with userinfo":          {scheme: "http", user: login},
+		"https":                       {scheme: "https"},
+		"https with userinfo":         {scheme: "https", user: login},
+		"socks5":                      {scheme: schemeSOCKS5},
+		"socks5 with userinfo":        {scheme: schemeSOCKS5, user: login},
+		"socks5 colon in username":    {scheme: schemeSOCKS5, user: url.UserPassword("a:"+proxyUser, proxyPassword)},
+		"bare slash":                  {scheme: "http", user: login, edit: func(u *url.URL) { u.Path = "/" }},
+		"hand-built uppercase scheme": {scheme: "http", user: login, edit: func(u *url.URL) { u.Scheme = "HTTP" }, want: ProxySchemeRefused},
 		"socks5h": {
 			scheme: schemeSOCKS5, user: login, want: ProxySchemeRefused, edit: func(u *url.URL) { u.Scheme = "socks5h" },
 		},
@@ -782,7 +780,7 @@ func TestCheckProxyURL_matchesTheDial(t *testing.T) {
 		"query":    {scheme: "http", user: login, want: ProxyInvalidURL, edit: func(u *url.URL) { u.RawQuery = "k=" + proxyPassword }},
 		"fragment": {scheme: "http", user: login, want: ProxyInvalidURL, edit: func(u *url.URL) { u.Fragment = proxyPassword }},
 		"opaque": {
-			scheme: "http", user: login, want: ProxyInvalidURL, edit: func(u *url.URL) { u.Opaque, u.Host = proxyPassword, "" },
+			scheme: "http", user: login, want: ProxyInvalidURL, edit: func(u *url.URL) { u.Opaque = proxyPassword },
 		},
 		"numeric last label": {
 			scheme: "http", user: login, want: ProxyInvalidURL, edit: func(u *url.URL) { u.Host = "proxy.123:3128" },
@@ -870,6 +868,30 @@ func TestCheckProxyURL_nil(t *testing.T) {
 	pe, ok := CheckProxyURL(nil).(*ProxyError)
 	if !ok || pe.Reason != ProxyInvalidURL || pe.Error() != "ssrf proxy: invalid_url" {
 		t.Errorf("CheckProxyURL(nil) = %v, want ssrf proxy: invalid_url", pe)
+	}
+}
+
+// proxyrule.CheckURL returns only a bare, non-nil *proxyrule.Error today.
+func TestRuleReason(t *testing.T) {
+	t.Parallel()
+	var typedNil *proxyrule.Error
+	cases := map[string]struct {
+		err  error
+		want ProxyReason
+	}{
+		"unsupported scheme":         {&proxyrule.Error{Reason: proxyrule.UnsupportedScheme}, ProxySchemeRefused},
+		"wrapped unsupported scheme": {fmt.Errorf("check: %w", &proxyrule.Error{Reason: proxyrule.UnsupportedScheme}), ProxySchemeRefused},
+		"another rule":               {&proxyrule.Error{Reason: proxyrule.BadHost}, ProxyInvalidURL},
+		"typed nil":                  {typedNil, ProxyInvalidURL},
+		"unrelated error":            {errors.New("not a rule"), ProxyInvalidURL},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if got := ruleReason(tc.err); got != tc.want {
+				t.Errorf("ruleReason = %s, want %s", got, tc.want)
+			}
+		})
 	}
 }
 
