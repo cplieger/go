@@ -64,7 +64,7 @@ func TestSecret_blank_value_is_refused_on_both_channels(t *testing.T) {
 	}
 }
 
-// TestSecret_nonblank_value_is_returned_verbatim pins that a value with one
+// TestSecret_nonblank_value_keeps_its_bytes pins that a value with one
 // non-blank character keeps every byte on KEY, blank characters included, and
 // that the file channel drops the one line ending each file here ends with.
 // Characters outside both properties are non-blank: a control character, and
@@ -72,7 +72,7 @@ func TestSecret_blank_value_is_refused_on_both_channels(t *testing.T) {
 // which are an Arabic number sign, the first and last interlinear annotation
 // characters, a Kaithi number sign and the first and last Egyptian hieroglyph
 // format characters.
-func TestSecret_nonblank_value_is_returned_verbatim(t *testing.T) {
+func TestSecret_nonblank_value_keeps_its_bytes(t *testing.T) {
 	key := K("ENVX_PAD")
 	values := []string{
 		" tok ", "\ttok\t", "\ufefftok", "tok\u200b", "\u00a0x\u00a0", "x\ufe0f", "  .  ", "\u3164x", "\u0001",
@@ -99,7 +99,7 @@ func TestSecret_nonblank_value_is_returned_verbatim(t *testing.T) {
 // KEY and the fix by variable, never the value.
 func TestSecret_blank_KEY_error_names_its_fix(t *testing.T) {
 	_, err := Source{Lookup: mapLookup(map[string]string{"ENVX_BLANK": "\ufeff"})}.Secret(K("ENVX_BLANK"))
-	want := "secret ENVX_BLANK: secret is blank (no visible character); set ENVX_BLANK to the secret, or ENVX_BLANK_FILE to its file's path"
+	want := "secret ENVX_BLANK: secret is blank (empty or only white space and default-ignorable characters); set ENVX_BLANK to the secret, or ENVX_BLANK_FILE to its file's path"
 	if err == nil || err.Error() != want {
 		t.Errorf("err = %v, want %q", err, want)
 	}

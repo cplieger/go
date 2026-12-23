@@ -494,7 +494,7 @@ func TestSecret_empty_KEY_is_blank(t *testing.T) {
 	key := K("ENVX_EMPTY")
 	for _, mode := range secretModes {
 		t.Run(mode, func(t *testing.T) {
-			const want = "secret ENVX_EMPTY: secret is blank (no visible character); set ENVX_EMPTY to the secret, or ENVX_EMPTY_FILE to its file's path"
+			const want = "secret ENVX_EMPTY: secret is blank (empty or only white space and default-ignorable characters); set ENVX_EMPTY to the secret, or ENVX_EMPTY_FILE to its file's path"
 			got := resolveIn(t, mode, key, secretCase{key: present("")})
 			src := Source{Lookup: mapLookup(map[string]string{key.String(): ""})}
 			if mode == "process" {
