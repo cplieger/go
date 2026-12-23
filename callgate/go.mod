@@ -17,7 +17,7 @@ require (
 	github.com/cplieger/go/health/v2 v2.1.0-dev.15 // indirect
 	github.com/cplieger/go/jsonx/v2 v2.0.0-dev.2 // indirect
 	github.com/cplieger/go/sealed/v2 v2.0.0-dev.15 // indirect
-	github.com/cplieger/go/sse/v3 v3.0.0-dev.34 // indirect
+	github.com/cplieger/go/sse/v3 v3.0.0-dev.39 // indirect
 	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.16 // indirect
 	github.com/cplieger/go/textsafe v1.2.0-dev.3 // indirect
 	golang.org/x/net v0.65.0 // indirect
