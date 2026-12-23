@@ -57,11 +57,11 @@ A tolerant getter and its strict variant share one parser, so they accept exactl
 
 ## Required values
 
-`Require` returns the value, or a `*MissingError` carrying the `Key` when the variable is unset or empty. Detect it with `errors.As`. It never exits, so a caller can collect every missing variable and fail once.
+`Require` returns the value, or a `*MissingError` carrying the `Key` when the variable is unset or empty. Detect it with `errors.As`. It never exits, so a caller can collect every missing variable and fail once. Its message reads `required environment variable is missing: KEY`, with no fix. A secret call's `*MissingError` adds one, as [Secrets](secrets.md#errors) shows.
 
 ## Secrets
 
-`Secret`, `OptionalSecret`, `SecretWithSource` and `SecretFilePath` read a secret from the file `KEY_FILE` names, or from `KEY`. [Secrets](secrets.md) gives which one answers, the file checks, the options and every error.
+`Secret`, `OptionalSecret` and `SecretWithSource` read a secret from the file `KEY_FILE` names when it is set, else from `KEY`. `SecretFilePath` checks and returns the path `KEY_FILE` names, for an app that reads the file itself. [Secrets](secrets.md) gives which variable supplies the secret, the file checks, the options and every error.
 
 ## Outbound proxy
 
@@ -98,8 +98,8 @@ envx logs three events, through `slog.Default()`. Each message is the event name
 | Event | Level | Fields | When |
 | --- | --- | --- | --- |
 | `envx.value.malformed` | WARN | `key`, `reason` | `Bool`, `Int` or `Duration` read a malformed value and returned the default |
-| `envx.secret.key_ignored` | WARN | `key`, `file_key` | Once per call in which both are present, even empty, and `KEY_FILE` answers, before the path checks, so even if no file opens |
-| `envx.secret.file_reachable` | WARN | `key`, `file_key`, `reason` | Once per read of a file that is not private, after the type and size checks, with a [fixed `reason`](secrets.md#secret-files). `OwnerOnlyFile()` refuses the file instead |
+| `envx.secret.key_ignored` | WARN | `key`, `file_key` | Once per call in which both are present, even empty, before the path checks. `FileOnly()` refuses a non-empty `KEY` first, with no warning |
+| `envx.secret.file_reachable` | WARN | `key`, `file_key`, `reason` | Once per read of a file that is not private, before its first byte, with a [fixed `reason`](secrets.md#secret-files). `OwnerOnlyFile()` refuses it instead |
 
 ## State
 

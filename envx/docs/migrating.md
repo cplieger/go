@@ -1,6 +1,6 @@
 # Upgrading
 
-This page lists, newest first, each change of envx that asks you to make an edit, and the edit. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff envx/<old tag>..envx/<new tag> -- envx/docs/migrating.md` in a clone of cplieger/go. A change not listed asks nothing of you. Do the edits of every section between your version and the new one, oldest first.
+This page lists, newest first, each change of envx that asks you to make an edit, and the edit, for a developer moving an app to a newer envx. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff envx/<old tag>..envx/<new tag> -- envx/docs/migrating.md` in a clone of cplieger/go. A change not listed asks nothing of you. Do the edits of every section between your version and the new one, oldest first.
 
 ## Secret files open without following a final symlink
 
@@ -14,7 +14,7 @@ With the default opener, envx opens the file `KEY_FILE` names without following 
 
 ## envx builds for Linux only
 
-envx supports Linux only: its code and tests for other systems are gone, and CI builds and tests it on Linux only. Build and deploy it for Linux. A program that must build for another system keeps its current pin. A Linux build needs no change.
+envx supports Linux only. Its code and tests for other systems are gone, and CI builds and tests it on Linux only. Build and deploy it for Linux. A program that must build for another system keeps its current pin. A Linux build needs no change.
 
 ## Blank secrets use Unicode properties
 
@@ -38,9 +38,9 @@ A `Key` is now made only by `envx.K` or `envx.KeyOf`. See [`Key`](https://pkg.go
 
 ## Secrets fail closed on a set but empty variable
 
-The secret calls read a variable set to the empty string as an absent secret: `OptionalSecret` read an empty `KEY_FILE` beside an unset or empty `KEY`, and an empty `KEY` beside an unset `KEY_FILE`, as absent, and `Secret` and `SecretWithSource` answered a `*MissingError` for an empty `KEY` beside an unset `KEY_FILE`. So compose's `AUTH_PASSWORD_FILE: ${UNSET}` started an app with the secret's feature off. Only both variables unset are absent now, and a `*MissingError` from a secret call means exactly that.
+Previously, the secret calls read a variable set to the empty string as an absent secret. `OptionalSecret` read an empty `KEY_FILE` beside an unset or empty `KEY`, and an empty `KEY` beside an unset `KEY_FILE`, as absent. `Secret` and `SecretWithSource` answered a `*MissingError` for an empty `KEY` beside an unset `KEY_FILE`. So compose's `AUTH_PASSWORD_FILE: ${UNSET}` started an app with the secret's feature off. Only both variables unset are absent now, and a `*MissingError` from a secret call means exactly that.
 
-An empty `KEY_FILE` is `ErrBlankSecretFilePath`, and an empty `KEY` with `KEY_FILE` unset is `ErrBlankSecret`, with or without `FileOnly()`. Since a present variable decides, the warning `envx.secret.key_ignored` is now logged once whenever `KEY` and `KEY_FILE` are both present, empty values included, before `KEY_FILE` is checked, where it was logged only when both were non-empty. A `FileOnly()` read refuses a non-empty `KEY` first and logs nothing. Make these edits:
+A `FileOnly()` read refuses a non-empty `KEY` first and logs nothing. Otherwise an empty `KEY_FILE` is `ErrBlankSecretFilePath`, and an empty `KEY` with `KEY_FILE` unset is `ErrBlankSecret`, with or without `FileOnly()`. Since a present variable decides, the warning `envx.secret.key_ignored` is now logged once whenever `KEY` and `KEY_FILE` are both present, empty values included, before `KEY_FILE` is checked, where it was logged only when both were non-empty. Make these edits:
 
 1. Where a deployment sets a secret's `KEY` or `KEY_FILE` to empty to leave it out, unset the variable instead: delete its compose line, or leave it out of the env file.
 2. Where your app reads an optional secret through `Secret` and treats a `*MissingError` as "no secret", replace that helper with `OptionalSecret`, which answers `(zero, false, nil)` for both variables unset. Handle its error before its `ok`: `v, ok, err := envx.OptionalSecret(key); if err != nil { return err }; if !ok { /* the feature is off */ }`. Where you need the channel, keep `SecretWithSource` and its `*MissingError` check, which now means both variables unset. Where your app gives a blank secret a policy of its own, such as an opt-in empty password, match `ErrBlankSecret` for it: an empty `KEY` now reaches that branch, where it was a `*MissingError`.
