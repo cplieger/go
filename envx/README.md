@@ -13,8 +13,8 @@ envx is built for Go services in containers, configured by compose or Kubernetes
 - `Bool`, `Int` and `Duration` return your default for an unset, empty or malformed value. A malformed one also logs a warning through `slog.Default()` naming the variable and the form it wants. It never names the value, which could be a secret set on the wrong variable.
 - A key is made by `envx.K("APP_LISTEN")`, or by `envx.KeyOf` from a constant prefix and a configuration name. See [`Key`](https://pkg.go.dev/github.com/cplieger/go/envx/v3#Key) for what your build checks and what an error or log line can then name. `K` panics on a name no variable can have, such as `APP LISTEN`, so a typo fails where the key is made instead of returning the default forever.
 - `Require` returns a typed error, so startup can report every missing variable at once.
-- `Secret` reads the secret from the file `KEY_FILE` names, or from `KEY`. [Secrets](docs/behavior.md#secrets) says which one a call reads. It fails on a blank `KEY_FILE` or a [blank](docs/behavior.md#secrets) secret, and caps the file at 1 MiB. It returns the value as a `masked.Secret`, which no error, log line, JSON body or debug dump shows. Each error names the variable and the fix, never the file path.
-- `OptionalSecret` reads a secret a deployment may leave out, and `FileOnly()` reads one from `KEY_FILE` alone, refusing a non-empty `KEY`.
+- `Secret` reads the secret from the file `KEY_FILE` names, or from `KEY`. [Secrets](docs/behavior.md#secrets) says which one a call reads. It fails on a blank `KEY_FILE`, a symbolic link at the file's own name or a [blank](docs/behavior.md#secrets) secret, caps the file at 1 MiB, and warns when users other than the app's can reach the file. It returns the value as a `masked.Secret`, which no error, log line, JSON body or debug dump shows. Each error names the variable and the fix, never the file path.
+- `OptionalSecret` reads a secret a deployment may leave out, `FileOnly()` reads one from `KEY_FILE` alone, refusing a non-empty `KEY`, and `OwnerOnlyFile()` refuses a secret file that is not private, for an app that runs other users' code.
 
 Consider [caarlos0/env](https://github.com/caarlos0/env) if you want your whole config parsed into a tagged struct, with float, slice, map and custom-type parsers.
 
@@ -97,7 +97,7 @@ The runnable examples on pkg.go.dev show more cases, and `go test` keeps them tr
 - Keys: `Key`, made by `K` or `KeyOf`.
 - Getters: `String`, `Bool`, `Int` and `Duration`.
 - Strict getters that return a malformed value as an error and never log: `BoolStrict`, `IntStrict` and `DurationStrict`.
-- Required values and secrets: `Require`, which returns a `string`, and `Secret`, `OptionalSecret` and `SecretWithSource`, which return a `masked.Secret`. The `FileOnly()` option for a secret read from `KEY_FILE` alone. `SecretFilePath` for an app that reads the file itself. `MaxSecretFileBytes`, the file cap. `MissingError`, `ErrBlankSecret` and one error value for each way a secret file can fail.
+- Required values and secrets: `Require`, which returns a `string`, and `Secret`, `OptionalSecret` and `SecretWithSource`, which return a `masked.Secret`. The `FileOnly()` option for a secret read from `KEY_FILE` alone, and `OwnerOnlyFile()` for one whose file must be private. `SecretFilePath` for an app that reads the file itself. `MaxSecretFileBytes`, the file cap. `MissingError`, `ErrBlankSecret` and one error value for each way a secret file can fail.
 - The outbound proxy: `Proxy`, which reads `http_proxy`, `https_proxy` and `no_proxy`, each falling back to its uppercase form. It hands them to a parser such as `httpclient.ProxyFunc`.
 - An injected environment: `Source`, which carries every getter and secret call as a method over an injected lookup and file opener.
 

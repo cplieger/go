@@ -94,7 +94,8 @@ func OptionalSecret(key Key, opts ...SecretOption) (value masked.Secret, ok bool
 // SecretOption changes how Secret and OptionalSecret read a secret. The zero
 // SecretOption changes nothing.
 type SecretOption struct {
-	fileOnly bool
+	fileOnly  bool
+	ownerOnly bool
 }
 
 // FileOnly reads the secret from KEY_FILE alone, for a secret that must not
@@ -109,11 +110,23 @@ func FileOnly() SecretOption {
 	return SecretOption{fileOnly: true}
 }
 
+// OwnerOnlyFile refuses a secret file that is not private, for an app that
+// runs code of other users: one another user owns, one other users can reach
+// by mode bits or access-control list, and one whose reach cannot be proven,
+// such as a Source.Open file that is not an *os.File. The refusal is
+// ErrSecretFileNotPrivate, before any byte is read; without the option such a
+// file is read with one envx.secret.file_reachable warning. It judges only a
+// file: pass FileOnly too, so the secret cannot come from KEY.
+func OwnerOnlyFile() SecretOption {
+	return SecretOption{ownerOnly: true}
+}
+
 // newSecretRead is key's read under opts.
 func newSecretRead(key Key, opts []SecretOption) secretRead {
 	r := secretRead{key: key}
 	for _, o := range opts {
 		r.fileOnly = r.fileOnly || o.fileOnly
+		r.ownerOnly = r.ownerOnly || o.ownerOnly
 	}
 	return r
 }

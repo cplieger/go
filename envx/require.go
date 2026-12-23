@@ -4,12 +4,14 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
 
+	"github.com/cplieger/go/filesafe"
 	"github.com/cplieger/go/masked"
 )
 
@@ -56,9 +58,10 @@ func Require(key Key) (string, error) {
 	return Source{}.Require(key)
 }
 
-// MaxSecretFileBytes is the largest secret file the secret calls read, 1 MiB;
-// a larger one is ErrSecretFileTooLarge or ErrSecretFileGrew. Real secrets are
-// tens of bytes; the cap guards against a variable pointing at a runaway log.
+// MaxSecretFileBytes is the largest secret file the secret calls accept, 1 MiB;
+// the read takes one byte more to see an overrun, and a larger file is
+// ErrSecretFileTooLarge or ErrSecretFileGrew. The cap guards against a
+// variable pointing at a runaway log.
 const MaxSecretFileBytes = 1 << 20
 
 // The failure classes of a present KEY_FILE, matched with errors.Is. Every
@@ -80,13 +83,17 @@ var (
 	// read, which would otherwise have returned it cut short.
 	ErrSecretFileGrew = errors.New("envx: secret file grew past the size limit during read")
 	// ErrSecretFileUnreadable means the open, stat, read or close failed, or
-	// the path named a FIFO, a directory or a device. Of the failed call's
-	// error, envx keeps only the first syscall.Errno in it, whose value
-	// errors.As and the message show, and each of fs.ErrNotExist,
+	// the path named a symbolic link, a FIFO, a directory or a device. Of the
+	// failed call's error, envx keeps only the first syscall.Errno in it,
+	// whose value errors.As and the message show, and each of fs.ErrNotExist,
 	// fs.ErrPermission, fs.ErrExist, fs.ErrInvalid, fs.ErrClosed and
 	// os.ErrDeadlineExceeded it matches, for errors.Is, dropping its text,
 	// fields and other types.
 	ErrSecretFileUnreadable = errors.New("envx: secret file could not be read")
+	// ErrSecretFileNotPrivate means an OwnerOnlyFile read found the file
+	// reachable by a user other than the app's, owned by another user, or
+	// of a reach it could not prove.
+	ErrSecretFileNotPrivate = errors.New("envx: secret file is not private")
 )
 
 // osReasons are the standard reasons a failed file call can hold that carry
@@ -110,11 +117,13 @@ func (e *classifiedError) Unwrap() []error {
 	return append([]error{e.class}, e.reasons...)
 }
 
-// secretRead is one secret call's key and whether it reads KEY_FILE alone,
-// which decides the variables its errors may name.
+// secretRead is one secret call's key, whether it reads KEY_FILE alone, which
+// decides the variables its errors may name, and whether it refuses a file
+// that is not private.
 type secretRead struct {
-	key      Key
-	fileOnly bool
+	key       Key
+	fileOnly  bool
+	ownerOnly bool
 }
 
 // fileKey is r's KEY_FILE.
@@ -200,33 +209,89 @@ func Secret(key Key, opts ...SecretOption) (masked.Secret, error) {
 // gate and the read: the window in which a writer can grow the file.
 var secretStatHook func()
 
-// openSecretFile opens a secret file through s.Open, or read-only by default.
-func (s Source) openSecretFile(path string) (fs.File, error) {
+// openSecretFile opens r's secret file at path through s.Open, or by default
+// with filesafe.OpenRegularNoFollow, which refuses a symbolic link at the
+// final component and opens without blocking on a FIFO.
+func (s Source) openSecretFile(r secretRead, path string) (f fs.File, err error) {
 	if s.Open != nil {
-		return s.Open(path)
+		guard("Source.Open", func() { f, err = s.Open(path) })
+		if err != nil {
+			return nil, r.unreadable("open", err)
+		}
+		return f, nil
 	}
-	// Non-blocking, so a FIFO with no writer cannot hang the open; symlinks are
-	// followed, so a Kubernetes secret's ..data link still reaches its file.
-	// checkPath refused any path Clean would rewrite, so Clean is a no-op
-	// backstop that gosec does not count as a G703 sanitizer, hence the nosec.
-	f, err := os.OpenFile(filepath.Clean(path), os.O_RDONLY|openFlagNonblock, 0) // #nosec G703 -- KEY_FILE is operator configuration; checkPath refuses a path Clean would rewrite or one with a ".." component, while absolute paths and symlinks are accepted on purpose
+	abs, err := filepath.Abs(path)
 	if err != nil {
-		return nil, err
+		return nil, r.unreadable("open", err)
 	}
-	return f, nil
+	file, _, err := filesafe.OpenRegularNoFollow(abs)
+	switch {
+	case errors.Is(err, filesafe.ErrSymlinkTarget):
+		return nil, r.fail(ErrSecretFileUnreadable, "secret file could not be read: a symbolic link",
+			r.pointFile("the file itself"))
+	case errors.Is(err, filesafe.ErrNotRegular):
+		return nil, r.notRegular()
+	case err != nil:
+		return nil, r.unreadable("open", err)
+	}
+	return file, nil
+}
+
+// notRegular reports a KEY_FILE naming a FIFO, a directory or a device.
+func (r secretRead) notRegular() error {
+	return r.fail(ErrSecretFileUnreadable, "secret file could not be read: not a regular file",
+		r.pointFile("a readable regular file"))
+}
+
+// privacy is why the file f is open on is not private to the app's user, as
+// a fixed reason: filesafe's reach in words, "owned by another user", or
+// "reach unproven" for a file that is not an *os.File; "" for a private
+// file. Another CheckDataFile failure, such as a failed stat, is an
+// unreadable file.
+func (r secretRead) privacy(f fs.File) (string, error) {
+	file, ok := f.(*os.File)
+	if !ok {
+		return "reach unproven", nil
+	}
+	reach, err := filesafe.CheckDataFile(file)
+	switch {
+	case errors.Is(err, filesafe.ErrNotOwned):
+		return "owned by another user", nil
+	case err != nil:
+		return "", r.unreadable("stat", err)
+	case reach != nil:
+		return reach.String(), nil
+	}
+	return "", nil
+}
+
+// checkPrivate warns once when the file f is open on is not private, or with
+// ownerOnly refuses it, before any byte is read.
+func (r secretRead) checkPrivate(f fs.File) error {
+	reason, err := r.privacy(f)
+	switch {
+	case err != nil:
+		return err
+	case reason == "":
+		return nil
+	case r.ownerOnly:
+		return r.fail(ErrSecretFileNotPrivate, "secret file is not private ("+reason+")",
+			"make the file owned and readable by the app's user alone")
+	}
+	slog.Warn("envx.secret.file_reachable", "key", r.key.name, "file_key", r.fileKey().name, "reason", reason)
+	return nil
 }
 
 // readSecretFile reads r's secret file at path, which checkPath has passed,
-// through one handle, so the file whose type and size are checked is the one
-// read. The content is returned only once the file has closed
+// through one handle, so the file whose type, size and privacy are checked is
+// the one read. The content is returned only once the file has closed
 // cleanly, since an opener may report a failed read only when it closes.
 // Every call into the file runs under guard, since an opener's file is the
 // app's code.
 func (s Source) readSecretFile(r secretRead, path string) (data []byte, err error) {
-	var f fs.File
-	guard("Source.Open", func() { f, err = s.openSecretFile(path) })
+	f, err := s.openSecretFile(r, path)
 	if err != nil {
-		return nil, r.unreadable("open", err)
+		return nil, err
 	}
 	defer func() {
 		var closeErr error
@@ -246,8 +311,7 @@ func (s Source) readSecretFile(r secretRead, path string) (data []byte, err erro
 		secretStatHook()
 	}
 	if !regular {
-		return nil, r.fail(ErrSecretFileUnreadable, "secret file could not be read: not a regular file",
-			r.pointFile("a readable regular file"))
+		return nil, r.notRegular()
 	}
 	var size int64
 	guard("the secret file's Size", func() { size = info.Size() })
@@ -255,6 +319,9 @@ func (s Source) readSecretFile(r secretRead, path string) (data []byte, err erro
 		return nil, r.fail(ErrSecretFileTooLarge,
 			"secret file exceeds the "+strconv.Itoa(MaxSecretFileBytes)+" byte limit",
 			r.pointFile("the secret's own file"))
+	}
+	if err := r.checkPrivate(f); err != nil {
+		return nil, err
 	}
 	guard("the secret file's Read", func() { data, err = io.ReadAll(io.LimitReader(f, MaxSecretFileBytes+1)) })
 	if err != nil {

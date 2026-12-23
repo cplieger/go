@@ -69,7 +69,8 @@ The value comes back as a [`masked.Secret`](https://github.com/cplieger/go/tree/
 
 - If the call reaches path validation, a `KEY_FILE` that is empty or only whitespace returns `ErrBlankSecretFilePath`, and no file is opened. Compose writes an empty value for an unset variable it interpolates, so `AUTH_TOKEN_FILE: ${TOKEN_PATH}` with `TOKEN_PATH` unset reaches the app as a blank `AUTH_TOKEN_FILE`. Reading `KEY` instead would start the app on a value the operator did not choose, or with no secret at all. That matters where a missing secret means an open endpoint.
 - The file is opened once, without waiting, then checked and read through that handle, so replacing the path cannot redirect the read. The content is returned only after the file closes cleanly, so a failed close returns an error and no secret.
-- Only a regular file is read. A FIFO, a directory or a device is refused at once as unreadable, so a FIFO with no writer cannot hang startup. Symlinks are followed, so a Kubernetes secret's link reaches its file. The read is capped at `MaxSecretFileBytes`, 1 MiB. A file that grows past the cap during the read is refused rather than cut short.
+- Only a regular file is read. A symbolic link at the final component is refused as unreadable, and so are a FIFO, a directory and a device, at once, so a FIFO with no writer cannot hang startup. A link in a folder above the file still resolves, so the folders above the file must be writable only by trusted users. These open rules are the default opener's: an injected `Source.Open` owns its own link and FIFO handling. The largest file accepted is `MaxSecretFileBytes`, 1 MiB, and the read takes one byte more to see an overrun. A file that grows past the cap during the read is refused rather than cut short.
+- Before any byte is read, envx checks who can reach the file, on the handle it reads, with filesafe's [`CheckDataFile`](https://pkg.go.dev/github.com/cplieger/go/filesafe#CheckDataFile). A file that the app's user owns and nobody else can reach is read with no log line. Any other file is read with one `envx.secret.file_reachable` warning whose `reason` is fixed text: the reach in filesafe's words, such as `file reachable by owning group, everyone`, or `owned by another user`, or `reach unproven` when envx cannot tell, as for an injected opener's file that is not an `*os.File`. So a Docker secret, root-owned and 0444 by default, loads with the warning `owned by another user`. [Owner-only files](#owner-only-files) refuses such a file instead.
 - The path must already be clean and must have no `..` component, a rule from [pathinside](https://github.com/cplieger/go/tree/main/pathinside). Two dots inside a name, as in `/run/secrets/key..v2`, are allowed.
 - A blank secret returns `ErrBlankSecret`, from either channel. A secret is blank when it is empty or when every character in it has Unicode's `White_Space` or `Default_Ignorable_Code_Point` property. White space covers spaces, tabs and line endings. Default-ignorable characters are those a renderer may ignore, such as a byte-order mark, a zero-width space, a variation selector or a Hangul filler. A character with neither property makes the secret non-blank. NUL is one, and so is U+0600 ARABIC NUMBER SIGN, a format character Unicode leaves out of `Default_Ignorable_Code_Point`.
 - A secret that is not blank keeps its blank characters, so a caller's own check on edge whitespace still sees them. `KEY` comes back exactly as set. The file's content comes back with at most one trailing line ending removed, `\n` or `\r\n`. That is because `echo` or an editor writes one after the value.
@@ -86,6 +87,8 @@ Each error ends with its fix, naming the variables the operator changes and only
 | `KEY_FILE` set to a blank path | `ErrBlankSecretFilePath` | `secret KEY from KEY_FILE: secret file path is blank; set KEY_FILE to the secret file's path, or unset it to use KEY` |
 | Unclean path | `ErrSecretFilePathRejected` | `secret KEY from KEY_FILE: secret file path rejected (must be clean and contain no ".." path component); set KEY_FILE to a clean path` |
 | Open, stat, read or close refused, or not a regular file | `ErrSecretFileUnreadable` | `secret KEY from KEY_FILE: secret file could not be read: open: permission denied; point KEY_FILE at a readable regular file` |
+| A symbolic link at the final component | `ErrSecretFileUnreadable` | `secret KEY from KEY_FILE: secret file could not be read: a symbolic link; point KEY_FILE at the file itself` |
+| Not private, under `OwnerOnlyFile()` | `ErrSecretFileNotPrivate` | `secret KEY from KEY_FILE: secret file is not private (file reachable by owning group, everyone); make the file owned and readable by the app's user alone` |
 | Over the cap | `ErrSecretFileTooLarge` | `secret KEY from KEY_FILE: secret file exceeds the 1048576 byte limit; point KEY_FILE at the secret's own file` |
 | Grew past the cap | `ErrSecretFileGrew` | `secret KEY from KEY_FILE: secret file grew past the 1048576 byte limit during read; point KEY_FILE at a file nothing is writing to` |
 | Blank file | `ErrBlankSecret` | `secret KEY from KEY_FILE: secret file is blank (empty or only white space and default-ignorable characters); point KEY_FILE at a file holding the secret` |
@@ -103,7 +106,7 @@ What stays observable is the class, the standard reasons and each `syscall.Errno
 
 `OptionalSecret(key)` returns `(masked.Secret, bool, error)` for a secret a deployment may leave out. `KEY` and `KEY_FILE` both unset is `(zero, false, nil)`. That is the only absence. Every other outcome is `Secret`'s, with `true` on success. So a `KEY_FILE` naming a missing or unreadable file is still an error, and a blank secret is `ErrBlankSecret`.
 
-A blank `KEY_FILE` and an empty `KEY` with `KEY_FILE` unset are errors here, as in every secret call ([Secrets](#secrets) lists them), while envx's other getters read an empty variable as unset. Compose sets `AUTH_PASSWORD_FILE: ${UNSET}` to the empty string when `UNSET` is undefined, and reading that as absent would start the app with the secret's feature turned off, such as authentication. `FileOnly()` reads the same absence, and [`FileOnly`](https://pkg.go.dev/github.com/cplieger/go/envx/v3#FileOnly) gives the order of its checks. To leave the secret out, unset both variables.
+A blank `KEY_FILE` and an empty `KEY` with `KEY_FILE` unset are errors here, as in every read of a secret value ([Secrets](#secrets) lists them), while envx's other getters read an empty variable as unset. Compose sets `AUTH_PASSWORD_FILE: ${UNSET}` to the empty string when `UNSET` is undefined, and reading that as absent would start the app with the secret's feature turned off, such as authentication. `FileOnly()` reads the same absence, and [`FileOnly`](https://pkg.go.dev/github.com/cplieger/go/envx/v3#FileOnly) gives the order of its checks. To leave the secret out, unset both variables.
 
 ### File-only secrets
 
@@ -116,11 +119,27 @@ key, err := envx.Secret(envx.K("GITHUB_APP_PRIVATE_KEY"), envx.FileOnly())
 [`FileOnly`](https://pkg.go.dev/github.com/cplieger/go/envx/v3#FileOnly) gives the order of its checks and what each case returns. Its messages:
 
 - A non-empty `KEY`: `secret from KEY_FILE: KEY is set, but this secret is read from KEY_FILE only; unset KEY and use KEY_FILE`.
-- Both variables unset: `required environment variable is missing: KEY_FILE; set KEY_FILE`.
+- Both variables unset, from `Secret`: `required environment variable is missing: KEY_FILE; set KEY_FILE`.
 - An empty `KEY` beside an unset `KEY_FILE`: `secret from KEY_FILE: KEY is set but empty, and this secret is read from KEY_FILE only; unset KEY and use KEY_FILE`.
 - Every other error names `KEY_FILE` alone. Its message opens `secret from KEY_FILE:`, and a blank `KEY_FILE`'s fix drops `or unset it to use KEY`.
 
 The zero `SecretOption` changes nothing.
+
+### Owner-only files
+
+`OwnerOnlyFile()` is for an app that runs code of other users, such as a job runner. It refuses a secret file that is not private with `ErrSecretFileNotPrivate`, before any byte is read, and logs no warning: a file another user owns, one other users can reach by mode bits or access-control list, or one whose reach envx cannot prove. It judges only a file, so pass `FileOnly()` too, or the secret can come from `KEY`:
+
+```go
+key, err := envx.Secret(envx.K("RUNNER_SIGNING_KEY"), envx.FileOnly(), envx.OwnerOnlyFile())
+```
+
+Keep the key's folder unwritable by the users whose code the app runs. A file such a user swaps in is refused by its owner, but a real key renamed into place keeps its owner and mode, and passes.
+
+### Kubernetes and Docker secrets
+
+A Docker or Compose secret is a regular file under `/run/secrets` and is read as it is. It is root-owned and 0444 unless the secret's `uid` and `mode` make it the app's, so by default it logs the reach warning.
+
+A Kubernetes Secret volume's key is a symbolic link through `..data`, which envx refuses. Mount the key as a regular file instead: a `subPath` mount, or an init container that copies it into an `emptyDir`. Neither follows a later rotation of the Secret, so after a rotation, recreate the Pods: restarting the container is not enough.
 
 `SecretFilePath` returns the path `KEY_FILE` names, for an app that reads the file itself, such as on every use to follow a rotated secret. It applies the blank and path checks above with the same error values, opens nothing, and returns `("", false, nil)` when `KEY_FILE` is absent. It reads `KEY_FILE` alone, so its errors name `KEY_FILE` alone, as a file-only read's do.
 
@@ -154,12 +173,13 @@ The zero `Source` reads the process environment and opens files through the oper
 
 ## Log events
 
-envx logs two events, through `slog.Default()`. Each message is the event name, and an alert or a log query can key on it. Neither carries a value.
+envx logs three events, through `slog.Default()`. Each message is the event name, and an alert or a log query can key on it. None carries a value or a path.
 
 | Event | Level | Fields | When |
 | --- | --- | --- | --- |
 | `envx.value.malformed` | WARN | `key`, `reason` | `Bool`, `Int` or `Duration` read a malformed value and returned the default |
 | `envx.secret.key_ignored` | WARN | `key`, `file_key` | Once per call, when both variables are present, empty values included, and the call reads from `KEY_FILE`. The warning comes before the path is checked, so it is logged even when no file is then opened |
+| `envx.secret.file_reachable` | WARN | `key`, `file_key`, `reason` | Once per read of a secret file that is not private, before its bytes are read; `reason` is the fixed text [Secrets](#secrets) lists. `OwnerOnlyFile()` refuses such a file instead, with no warning |
 
 ## State
 

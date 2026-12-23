@@ -391,51 +391,6 @@ func TestSecret_non_regular_file_is_refused_at_once(t *testing.T) {
 	}
 }
 
-// TestSecret_follows_a_Kubernetes_secret_volume shows the layout the kubelet's
-// AtomicWriter writes (https://github.com/kubernetes/kubernetes/blob/master/pkg/volume/util/atomic_writer.go):
-// each key is a symlink through ..data to a timestamped directory, and an
-// update swaps ..data with a rename. Secret follows the links, judges
-// "..data" as a name rather than a traversal, and reads the file again on
-// every call, so the swap is seen at the next call.
-func TestSecret_follows_a_Kubernetes_secret_volume(t *testing.T) {
-	dir := t.TempDir()
-	publish := func(stamp, content string) {
-		t.Helper()
-		if err := os.Mkdir(filepath.Join(dir, stamp), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		writeSecretFile(t, filepath.Join(dir, stamp), "token", content)
-		link := filepath.Join(dir, "..data")
-		tmp := filepath.Join(dir, "..data_tmp")
-		if err := os.Symlink(stamp, tmp); err != nil {
-			t.Skipf("symlinks unavailable: %v", err)
-		}
-		if err := os.Rename(tmp, link); err != nil {
-			t.Fatal(err)
-		}
-	}
-	publish("..2026_12_01_10_00_00.000000001", "first\n")
-	if err := os.Symlink(filepath.Join("..data", "token"), filepath.Join(dir, "token")); err != nil {
-		t.Skipf("symlinks unavailable: %v", err)
-	}
-	for _, p := range []string{filepath.Join(dir, "token"), filepath.Join(dir, "..data", "token")} {
-		t.Run("through "+filepath.Base(filepath.Dir(p)), func(t *testing.T) {
-			t.Setenv("ENVX_TEST_SEC", "from-env")
-			t.Setenv("ENVX_TEST_SEC_FILE", p)
-			if v, err := Secret(K("ENVX_TEST_SEC")); err != nil || v.Reveal() != "first" {
-				t.Errorf("Secret() = (%q, %v), want (first, nil)", v.Reveal(), err)
-			}
-		})
-	}
-	t.Run("an update is read at the next call", func(t *testing.T) {
-		t.Setenv("ENVX_TEST_SEC_FILE", filepath.Join(dir, "token"))
-		publish("..2026_12_01_11_00_00.000000002", "second\n")
-		if v, err := Secret(K("ENVX_TEST_SEC")); err != nil || v.Reveal() != "second" {
-			t.Errorf("Secret() after the swap = (%q, %v), want (second, nil)", v.Reveal(), err)
-		}
-	})
-}
-
 // TestSecret_relative_KEY_FILE_is_read_from_the_working_directory pins that a
 // relative path is opened as written, so it resolves against the working
 // directory as open(2) resolves any relative path.
