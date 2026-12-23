@@ -464,6 +464,29 @@ func TestProxyError_nil_receiver_renders_fixed_fallback(t *testing.T) {
 	}
 }
 
+// proxyrule.ParseURL returns only a bare *proxyrule.Error today, so these
+// rows feed the refusal's reason the errors it must still refuse if that
+// changes.
+func TestProxyFunc_refusal_reason_of_any_parse_error(t *testing.T) {
+	var typedNil *proxyrule.Error
+	cases := map[string]struct {
+		err  error
+		want proxyrule.Reason
+	}{
+		"rule":         {&proxyrule.Error{Reason: proxyrule.BadHost}, proxyrule.BadHost},
+		"wrapped_rule": {fmt.Errorf("parse: %w", &proxyrule.Error{Reason: proxyrule.HasPath}), proxyrule.HasPath},
+		"typed_nil":    {typedNil, proxyrule.Unparsable},
+		"unrelated":    {errors.New("not a rule"), proxyrule.Unparsable},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			if got := httpclient.SettingReason(tc.err); got != tc.want {
+				t.Errorf("reason = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 // A typed-nil *ProxyError in the error interface is non-nil to the caller.
 func TestProxyFunc_success_returns_untyped_nil_error(t *testing.T) {
 	for _, values := range [][3]string{

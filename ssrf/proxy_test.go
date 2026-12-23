@@ -25,6 +25,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+
+	"github.com/cplieger/go/proxyrule"
 )
 
 // The proxy credentials are distinctive so a leak into any error or log text
@@ -660,13 +662,9 @@ func TestWithProxy_refusesAnUnusableProxyURL(t *testing.T) {
 	})
 }
 
-// A CONNECT answer of a 5xx whose answer can change is a failure on the
-// proxy's side, and any other status but 2xx and 407 a refusal. A SOCKS5 REP
-// of 0x01 or 0x03 to 0x06 is the proxy failing on its side, and 0x02, 0x07,
-// 0x08 or any other a refusal
-// (RFC 1928 section 6). Unavailable logs at Debug and refused at Warn. The
-// error holds the reason and the proxy's address only, so no rendering carries
-// the status or the REP.
+// The table pins which failed CONNECT answers and SOCKS5 REP codes (RFC 1928
+// section 6) are the proxy failing on its side, logged at Debug, and which
+// are a refusal, logged at Warn. No rendering carries the status or the REP.
 func TestWithProxy_answerReasons(t *testing.T) {
 	t.Parallel()
 	type answer struct {
@@ -873,6 +871,31 @@ func TestCheckProxyURL_nil(t *testing.T) {
 	pe, ok := CheckProxyURL(nil).(*ProxyError)
 	if !ok || pe.Reason != ProxyInvalidURL || pe.Error() != "ssrf proxy: invalid_url" {
 		t.Errorf("CheckProxyURL(nil) = %v, want ssrf proxy: invalid_url", pe)
+	}
+}
+
+// proxyrule.CheckURL returns only a bare *proxyrule.Error today, so these
+// rows feed ruleReason the errors it must still refuse if that changes.
+func TestRuleReason(t *testing.T) {
+	t.Parallel()
+	var typedNil *proxyrule.Error
+	cases := map[string]struct {
+		err  error
+		want ProxyReason
+	}{
+		"unsupported scheme":         {&proxyrule.Error{Reason: proxyrule.UnsupportedScheme}, ProxySchemeRefused},
+		"wrapped unsupported scheme": {fmt.Errorf("check: %w", &proxyrule.Error{Reason: proxyrule.UnsupportedScheme}), ProxySchemeRefused},
+		"another rule":               {&proxyrule.Error{Reason: proxyrule.BadHost}, ProxyInvalidURL},
+		"typed nil":                  {typedNil, ProxyInvalidURL},
+		"unrelated error":            {errors.New("not a rule"), ProxyInvalidURL},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if got := ruleReason(tc.err); got != tc.want {
+				t.Errorf("ruleReason = %s, want %s", got, tc.want)
+			}
+		})
 	}
 }
 
