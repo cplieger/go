@@ -193,14 +193,14 @@ func reasonsIn(err error) []error {
 	return reasons
 }
 
-// Secret returns a required secret as a [masked.Secret]; call Reveal where it
-// is sent. Without [FileOnly], a present KEY_FILE selects the file channel:
-// the secret is the file it names, capped at MaxSecretFileBytes, minus one
-// trailing line ending, and a KEY set beside it is ignored with a warning.
-// With KEY_FILE unset it is KEY as set, and an unset KEY is a *MissingError,
-// the only absence. A blank KEY_FILE is ErrBlankSecretFilePath, a blank value
-// ErrBlankSecret. Errors return the zero Secret and end with their fix,
-// naming neither the path nor the content.
+// Secret returns a required secret as a [masked.Secret]. Without [FileOnly], a
+// present KEY_FILE selects the file channel: the secret is that file, capped at
+// MaxSecretFileBytes, minus one trailing line ending, and a KEY beside it is
+// ignored with a warning. A final symbolic link is refused, and a file others
+// can reach logs a warning ([OwnerOnlyFile] refuses it). With KEY_FILE unset it
+// is KEY as set; an unset KEY is a *MissingError, the only absence. A blank
+// KEY_FILE is ErrBlankSecretFilePath, a blank value ErrBlankSecret. Errors
+// return the zero Secret, end with their fix and name no path or content.
 func Secret(key Key, opts ...SecretOption) (masked.Secret, error) {
 	return Source{}.Secret(key, opts...)
 }

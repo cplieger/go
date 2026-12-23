@@ -8,12 +8,12 @@ It replaces the `os.Getenv`, `strconv` and `KEY_FILE` code a service otherwise w
 
 ## Why use it
 
-envx is built for Go services in containers, configured by compose or Kubernetes through variables and mounted secret files.
+envx is built for Go services in containers, configured by compose or Kubernetes.
 
-- `Bool`, `Int` and `Duration` return your default for an unset, empty or malformed value. A malformed one also logs a warning through `slog.Default()` naming the variable and the form it wants. It never names the value, which could be a secret set on the wrong variable.
+- `Bool`, `Int` and `Duration` return your default for an unset, empty or malformed value. A malformed one also logs a warning through `slog.Default()` naming the variable and the form it wants, never the value.
 - A key is made by `envx.K("APP_LISTEN")`, or by `envx.KeyOf` from a constant prefix and a configuration name. See [`Key`](https://pkg.go.dev/github.com/cplieger/go/envx/v3#Key) for what your build checks and what an error or log line can then name. `K` panics on a name no variable can have, such as `APP LISTEN`, so a typo fails where the key is made instead of returning the default forever.
 - `Require` returns a typed error, so startup can report every missing variable at once.
-- `Secret` reads the secret from the file `KEY_FILE` names, or from `KEY`. [Secrets](docs/behavior.md#secrets) says which one a call reads. It fails on a blank `KEY_FILE`, a symlinked file or a [blank](docs/behavior.md#secrets) secret, and caps the file at 1 MiB. It warns when others can reach the file. It returns the value as a `masked.Secret`, which no error, log line, JSON body or debug dump shows. Each error names the variable and the fix, never the file path.
+- `Secret` reads the secret from the file `KEY_FILE` names, or from `KEY`. [Secrets](docs/behavior.md#secrets) says which one a call reads. It fails on a blank `KEY_FILE`, a path ending in a symbolic link or a [blank](docs/behavior.md#secrets) secret. It caps the file at 1 MiB and warns when others can reach it. It returns a `masked.Secret`, which no error, log line, JSON body or debug dump shows. Each error names the variable and the fix, never the path.
 - `OptionalSecret` reads a secret a deployment may leave out, and `FileOnly()` reads one from `KEY_FILE` alone, refusing a non-empty `KEY`. `OwnerOnlyFile()` refuses a file others can reach.
 
 Consider [caarlos0/env](https://github.com/caarlos0/env) if you want your whole config parsed into a tagged struct, with float, slice, map and custom-type parsers.
