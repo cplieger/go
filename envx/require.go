@@ -310,7 +310,7 @@ func (s Source) readSecretFile(r secretRead, path string) (data []byte, err erro
 			"secret file exceeds the "+strconv.Itoa(MaxSecretFileBytes)+" byte limit",
 			r.pointFile("the secret's own file"))
 	}
-	if err := r.checkPrivate(f); err != nil {
+	if err = r.checkPrivate(f); err != nil {
 		return nil, err
 	}
 	guard("the secret file's Read", func() { data, err = io.ReadAll(io.LimitReader(f, MaxSecretFileBytes+1)) })
