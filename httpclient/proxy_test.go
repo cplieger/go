@@ -26,7 +26,6 @@ import (
 // fails at once and only a proxy can have seen the request.
 const proxyTarget = "proxied.invalid"
 
-// proxyHit is one request a recordingProxy received.
 type proxyHit struct {
 	method, target, auth string
 }
@@ -58,8 +57,6 @@ func (p *recordingProxy) received() []proxyHit {
 	return append([]proxyHit(nil), p.hits...)
 }
 
-// transportBuilders builds a transport through each constructor that takes
-// TransportOption.
 func transportBuilders(t *testing.T) map[string]func(...httpclient.TransportOption) *http.Transport {
 	t.Helper()
 	pem := certtest.SelfSignedCA(t)
@@ -441,8 +438,6 @@ func TestProxyError_ProxyReason_is_the_fixed_reason_text(t *testing.T) {
 			}
 		})
 	}
-	// Every refusal ProxyFunc returns answers a reason from the table and no
-	// part of the value.
 	const value = "hTTp://Zx9Q:Wq7Kp3Vm@Yj4Rt8.Lk2:3128/Pq7Zt"
 	_, err := httpclient.ProxyFunc("", value, "")
 	pe, ok := errors.AsType[*httpclient.ProxyError](err)
@@ -464,7 +459,6 @@ func TestProxyError_nil_receiver_renders_fixed_fallback(t *testing.T) {
 	}
 }
 
-// proxyrule.ParseURL returns only a bare, non-nil *proxyrule.Error today.
 func TestSettingReason(t *testing.T) {
 	var typedNil *proxyrule.Error
 	cases := map[string]struct {
@@ -502,7 +496,6 @@ func TestProxyFunc_success_returns_untyped_nil_error(t *testing.T) {
 	}
 }
 
-// sharedRun returns the first n-byte run of value that text contains, or "".
 func sharedRun(text, value string, n int) string {
 	for i := 0; i+n <= len(value); i++ {
 		if strings.Contains(text, value[i:i+n]) {

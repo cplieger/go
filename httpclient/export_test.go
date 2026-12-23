@@ -34,11 +34,11 @@ func NewStatusErrorForURL(rawURL string, code int) *StatusError {
 // changes a text whose reason equals the unknown-text default.
 func SOCKSTextKnown(err error) bool {
 	op, ok := errors.AsType[*net.OpError](err)
-	if !ok || op.Op != "socks connect" || op.Err == nil {
+	if !ok || op == nil || op.Op != "socks connect" || op.Err == nil {
 		return false
 	}
 	cause := op.Err
-	if d, reduced := cause.(*diagError); reduced {
+	if d, reduced := cause.(*diagError); reduced && d != nil {
 		cause = unbox(d.own)
 	}
 	_, ok = socksReasons[socksText(cause)]

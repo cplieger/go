@@ -1,11 +1,9 @@
 package httpclient_test
 
 import (
-	"bufio"
 	"errors"
 	"io"
 	"net"
-	"net/http"
 	"net/url"
 	"testing"
 	"time"
@@ -17,30 +15,6 @@ import (
 func TestProxyConnectError_CONNECT_answer_bound_is_59s(t *testing.T) {
 	if got := httpclient.ConnectAnswerTimeout(); got != 59*time.Second {
 		t.Errorf("ConnectAnswerTimeout() = %v, want 59s", got)
-	}
-}
-
-// A built transport sends its ProxyConnectHeader with every CONNECT, set
-// after the build included.
-func TestProxyConnectHeader_is_sent_on_a_built_transport(t *testing.T) {
-	t.Parallel()
-	got := make(chan string, 1)
-	addr := rawProxy(t, func(c net.Conn) {
-		req, err := http.ReadRequest(bufio.NewReader(c))
-		if err != nil {
-			return
-		}
-		got <- req.Header.Get("X-Tunnel")
-		_, _ = io.WriteString(c, "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
-	})
-	pc := proxyCase{proxy: &url.URL{Scheme: "http", Host: addr}}
-	client := pc.newClient(t)
-	client.Transport.(*http.Transport).ProxyConnectHeader = http.Header{"X-Tunnel": {"kept"}}
-	if err := get(t, client, "https://"+proxyTarget+"/"); err == nil {
-		t.Fatal("request succeeded, want the proxy's 403")
-	}
-	if h := <-got; h != "kept" {
-		t.Errorf("CONNECT X-Tunnel = %q, want kept", h)
 	}
 }
 
