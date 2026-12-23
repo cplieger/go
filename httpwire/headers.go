@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/go/httpwire/jsonshape"
 )
 
 // HeaderPassive is the request header a client sends as ?1 on a read it
@@ -203,12 +204,16 @@ func HeaderFields(t reflect.Type) ([]HeaderField, error) {
 }
 
 // textSchema is the JSON Schema of a header value of t, one of
-// inBinderSet's types, holding the bounds the decoder checks.
+// inBinderSet's types: the rules parseText checks that a schema can state,
+// which leaves out what a type's own UnmarshalText refuses.
 func textSchema(t reflect.Type) map[string]any {
 	s := map[string]any{}
 	switch {
 	case isTextType(t) || t.Kind() == reflect.String:
 		s["type"], s["pattern"] = "string", PatternHeader
+		if isInstant(t, jsonshape.MethodUnmarshalText) {
+			s["format"], s["maxLength"], s["pattern"] = "date-time", MaxInstantBytes, PatternInstant
+		}
 	case t.Kind() == reflect.Bool:
 		s["type"] = "boolean"
 	default:

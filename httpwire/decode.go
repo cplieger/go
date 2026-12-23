@@ -33,7 +33,7 @@ import (
 // canonical spelling, answering a refusal with no path, or nil.
 func parseText(v reflect.Value, text string) *errcode.Field {
 	t := v.Type()
-	if f := textProblem(t, text); f != nil {
+	if f := textProblem(t, jsonshape.MethodUnmarshalText, text); f != nil {
 		return f
 	}
 	if u, ok := reflect.TypeAssert[encoding.TextUnmarshaler](v.Addr()); ok {
@@ -57,8 +57,15 @@ func parseText(v reflect.Value, text string) *errcode.Field {
 	return nil
 }
 
-// textProblem refuses text outside t's Bytes or Values, or not UTF-8.
-func textProblem(t reflect.Type, text string) *errcode.Field {
+// textProblem refuses text of type t, which the method m reads or writes
+// ("" for none): as instantProblem does where m is time.Time's, then
+// outside t's Bytes or Values, or not UTF-8.
+func textProblem(t reflect.Type, m jsonshape.Method, text string) *errcode.Field {
+	if isInstant(t, m) {
+		if f := instantProblem(text); f != nil {
+			return f
+		}
+	}
 	if b, ok := methodOf[byteBound](t); ok {
 		if lo, hi := b.Bytes(); len(text) < lo || len(text) > hi {
 			return rangeField(span(int64(lo), int64(hi), errcode.RangeBytes))
@@ -390,9 +397,9 @@ func (a *API) decodeBody(ctx context.Context, b []byte, ep *Endpoint) (any, *Err
 // refusal, with encoding/json's own error. On jsonshape.SideWrite it runs no
 // reading method of t's types: it holds b to the form encoding/json writes for
 // t, admitting members t lacks, a form a type's own method writes to the JSON
-// grammar or, for a text form, a JSON string within its Bytes and Values, and
-// answers a nil value or every refusal; it decodes a set's members, plain
-// strings, numbers and booleans, only to count the distinct ones.
+// grammar, a time.Time's to instantProblem, and a text form as textProblem
+// does, and answers a nil value or every refusal; it decodes a set's members,
+// plain strings, numbers and booleans, only to count the distinct ones.
 func decodeAs(t reflect.Type, b []byte, side jsonshape.Side) (v any, refused []errcode.Field, err error) {
 	var ptr reflect.Value
 	if side == jsonshape.SideRead {
@@ -850,10 +857,14 @@ func kindFits(t reflect.Type, kind jsontext.Kind, side jsonshape.Side) bool {
 	}
 }
 
-// ownJSON holds a value whose type has its own form. On jsonshape.SideRead it
-// runs the type's decoder when w.own. On jsonshape.SideWrite the strict JSON
-// check alone holds it: its form is whatever its writer writes.
+// ownJSON holds a value whose type has its own form: an instant as instant
+// holds it; any other, on jsonshape.SideRead, through the type's decoder
+// when w.own, else by the strict JSON check alone.
 func (w *boundWalk) ownJSON(t reflect.Type, path string) {
+	if isInstant(t, jsonshape.PreferredMethod(t, w.side)) {
+		w.instant(path)
+		return
+	}
 	if w.side == jsonshape.SideWrite || !w.own {
 		w.skip()
 		return
@@ -861,6 +872,29 @@ func (w *boundWalk) ownJSON(t reflect.Type, path string) {
 	b := w.readValue()
 	if w.err == nil && json.Unmarshal(b, reflect.New(t).Interface()) != nil {
 		w.add(path, errcode.FieldMalformed)
+	}
+}
+
+// instant holds a time.Time's JSON value to instantProblem: the text between
+// its quotes, which time.Time's reader takes unescaped. In a request its
+// reader takes null as no change, which the presence rules leave to it; its
+// writer never writes null, so an answer's is required. Any other JSON value
+// is malformed.
+func (w *boundWalk) instant(path string) {
+	b := w.readValue()
+	switch {
+	case w.err != nil:
+	case string(b) == "null":
+		if w.side == jsonshape.SideWrite {
+			w.add(path, errcode.FieldRequired)
+		}
+	case b[0] != '"':
+		w.add(path, errcode.FieldMalformed)
+	default:
+		if f := instantProblem(string(b[1 : len(b)-1])); f != nil {
+			f.Path = path
+			w.fields = append(w.fields, *f)
+		}
 	}
 }
 
@@ -881,11 +915,12 @@ func (w *boundWalk) text(t reflect.Type, kind jsontext.Kind, path string) {
 		return
 	}
 	tok := w.read()
-	// A request's text is read by its type's text reader, as ownJSON reads
-	// a JSON form; an answer's is held to its rules alone.
-	reads := w.side == jsonshape.SideRead && jsonshape.CodecsOf(t).Read == jsonshape.CodecText
-	if w.err == nil && (reads || textRuled(t)) {
-		w.textRules(t, tok.String(), path, reads)
+	var m jsonshape.Method
+	if w.codec(t) == jsonshape.CodecText {
+		m = jsonshape.PreferredMethod(t, w.side)
+	}
+	if w.err == nil && (m != "" || textRuled(t)) {
+		w.textRules(t, m, tok.String(), path)
 	}
 }
 
@@ -893,21 +928,17 @@ func textRuled(t reflect.Type) bool {
 	return hasMethod[byteBound](t) || hasMethod[enumerated](t)
 }
 
-// textRules holds s, a text of type t, to t's Bytes and Values, then, when
-// reads, to the UnmarshalText of a new t, answering the value that method
-// read and true; nil and false when no reader ran or s broke a rule.
-func (w *boundWalk) textRules(t reflect.Type, s, path string, reads bool) (any, bool) {
-	if b, ok := methodOf[byteBound](t); ok {
-		if lo, hi := b.Bytes(); len(s) < lo || len(s) > hi {
-			w.addRange(path, span(int64(lo), int64(hi), errcode.RangeBytes))
-			return nil, false
-		}
-	}
-	if e, ok := methodOf[enumerated](t); ok && !slices.Contains(e.Values(), s) {
-		w.add(path, errcode.FieldEnum)
+// textRules holds s, a text of type t that m reads or writes, as
+// textProblem does, then, where m is UnmarshalText, to that method of a new
+// t, answering the value it read and true; nil and false when no reader ran
+// or s broke a rule.
+func (w *boundWalk) textRules(t reflect.Type, m jsonshape.Method, s, path string) (any, bool) {
+	if f := textProblem(t, m, s); f != nil {
+		f.Path = path
+		w.fields = append(w.fields, *f)
 		return nil, false
 	}
-	if !reads {
+	if m != jsonshape.MethodUnmarshalText {
 		return nil, false
 	}
 	v := reflect.New(t)
@@ -1299,17 +1330,16 @@ func (w *boundWalk) laterNames(path string, same map[any][]string) []string {
 }
 
 // mapKey holds k, a name of a key of type kt, to plan, kt's plan on the walk's
-// side: a string's or text name to kt's Bytes and Values, then through
-// UnmarshalText where the plan reads, on jsonshape.SideRead alone, and a
-// decimal to its one spelling within kt's kind and Range. A refused plan
-// refuses every name, as Derive refuses the type. Where the plan reads it
-// answers the key the reader read, and true, as another name may read as that
-// key; a key holding an interface has a refused plan, so each key answered is
-// one Go can hash.
+// side: a string's or text name to textRules through the plan's method, and
+// a decimal to its one spelling within kt's kind and Range. A refused plan
+// refuses every name, as Derive refuses the type. Where the plan reads a
+// name that passes, it answers the key the reader read, and true, as another
+// name may read as that key; a key holding an interface has a refused plan,
+// so each key answered is one Go can hash.
 func (w *boundWalk) mapKey(plan jsonshape.KeyPlan, kt reflect.Type, k, at string) (any, bool) {
 	switch plan.Form {
 	case jsonshape.KeyLiteral, jsonshape.KeyText:
-		return w.textRules(kt, k, at, plan.Method == jsonshape.MethodUnmarshalText)
+		return w.textRules(kt, plan.Method, k, at)
 	case jsonshape.KeyDecimal:
 		n, ok := new(big.Int).SetString(k, 10)
 		lo, hi := kindBounds(kt)

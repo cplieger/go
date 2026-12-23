@@ -22,11 +22,16 @@ var wirePatternConstants = map[string]string{
 	"PatternJSONUint":   httpwire.PatternJSONUint,
 	"PatternJSONBool":   httpwire.PatternJSONBool,
 	"PatternHeader":     httpwire.PatternHeader,
+	"PatternInstant":    httpwire.PatternInstant,
 }
 
+// wirePatternCase is one corpus text; Instant, on PatternInstant's cases
+// alone, says whether it names an instant, which the binder and
+// parseInstant admit.
 type wirePatternCase struct {
-	Input string `json:"input"`
-	Match bool   `json:"match"`
+	Instant *bool  `json:"instant,omitempty"`
+	Input   string `json:"input"`
+	Match   bool   `json:"match"`
 }
 
 type wirePatternEntry struct {
@@ -50,7 +55,7 @@ func readWirePatterns(t *testing.T) map[string]wirePatternEntry {
 func TestWirePatternCorpus(t *testing.T) {
 	corpus := readWirePatterns(t)
 	if got, want := slices.Sorted(maps.Keys(corpus)), slices.Sorted(maps.Keys(wirePatternConstants)); !slices.Equal(got, want) {
-		t.Fatalf("corpus names %v, want the six constants %v", got, want)
+		t.Fatalf("corpus names %v, want the seven constants %v", got, want)
 	}
 	for name, entry := range corpus {
 		t.Run(name, func(t *testing.T) {
