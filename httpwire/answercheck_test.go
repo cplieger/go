@@ -5,7 +5,6 @@ import (
 	"reflect"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
@@ -36,13 +35,14 @@ func (*pickyJSON) UnmarshalJSON([]byte) error { return errors.New("reads nothing
 
 // The answer check holds a form a type's own JSON writer writes to the
 // JSON grammar alone and runs no reader on it: the writer defines the form.
+// A time.Time's is held to PatternInstant
+// (TestTheAnswerCheckHoldsAnInstantToTheGrammar).
 func TestTheAnswerCheckHoldsAnOwnJSONFormToTheGrammar(t *testing.T) {
 	for name, tc := range map[string]struct {
 		typ  reflect.Type
 		body string
 		want int
 	}{
-		"a time its reader would refuse":   {reflect.TypeFor[time.Time](), `"yesterday"`, 0},
 		"a form its own reader refuses":    {reflect.TypeFor[pickyJSON](), `{"a":1}`, 0},
 		"a body that is no one JSON value": {reflect.TypeFor[pickyJSON](), `{"a":`, 1},
 	} {

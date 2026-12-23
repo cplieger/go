@@ -2,6 +2,22 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## A time.Time crosses in one grammar, the one Go writes
+
+### Wire
+
+1. Every `time.Time` a request carries now holds the text `PatternInstant` matches, within `MaxInstantBytes` (35) bytes and naming a real instant ([Instants](binder.md#instants)), wherever it is: a path, query or header value, a body member at any depth, a list's item, a map's value and a map key's name. Before, the binder took any text Go's reader takes: any number of fraction digits, truncated past nine, a one-digit hour, a comma before the fraction and offsets up to `+24:60`.
+2. A text over 35 bytes answers `range` (`of: bytes`, `max: 35`), any other spelling `pattern`, and one naming no instant `malformed`, at its path in `invalid_body` or `bad_query`. A path answers `invalid_path` and a header `bad_header`, with no field, as before. The answer check holds an answer's `time.Time` to the same grammar.
+3. `HeaderFields` states a `time.Time` header as the date-time schema, `format`, `maxLength` and `pattern` included, instead of `PatternHeader`.
+4. Find the request types and callers this reaches: every `time.Time` in a row's `Params`, `Query`, `Headers` and `Request`, through aliases, containers, map keys and unions, and each caller that sends one.
+5. Check what those callers send. JavaScript `Date.prototype.toISOString()` passes for a year from 0 to 9999, and Go's `MarshalJSON`, `MarshalText` and `Format(time.RFC3339Nano)` pass for a year from 0 to 9999 and an offset in whole minutes. A serializer writing more than nine fraction digits, a lowercase `t` or `z`, or an instant formatted by hand in another spelling is refused.
+6. Before an affected caller's spelling changes, reconcile any `Keyed` write it still has pending: a resend under the same key whose body changed answers `idempotency_key_reused` while the first attempt's record lives.
+7. Take this httpwire and a wiregen that publishes the grammar, then regenerate the document, the reference and the clients, and commit and deploy server and client together. `Wire-Version` moves wherever the document carries a `time.Time`, in a request or an answer; until an open client reloads, a write it sends under the old version answers `wire_mismatch` once it reaches the version check.
+
+### Source
+
+1. `PatternInstant` and `MaxInstantBytes` are new, and `IsWirePattern` takes `PatternInstant`.
+
 ## The request id, envelope, idempotency and request body pages state their rules exactly
 
 ### Wire

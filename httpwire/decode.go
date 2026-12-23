@@ -57,8 +57,12 @@ func parseText(v reflect.Value, text string) *errcode.Field {
 	return nil
 }
 
-// textProblem refuses text outside t's Bytes or Values, or not UTF-8.
+// textProblem refuses text outside t's Bytes or Values, or not UTF-8, and
+// a time.Time's as instantProblem does.
 func textProblem(t reflect.Type, text string) *errcode.Field {
+	if isInstant(t, jsonshape.SideRead) {
+		return instantProblem(text)
+	}
 	if b, ok := methodOf[byteBound](t); ok {
 		if lo, hi := b.Bytes(); len(text) < lo || len(text) > hi {
 			return rangeField(span(int64(lo), int64(hi), errcode.RangeBytes))
@@ -390,8 +394,8 @@ func (a *API) decodeBody(ctx context.Context, b []byte, ep *Endpoint) (any, *Err
 // refusal, with encoding/json's own error. On jsonshape.SideWrite it runs no
 // reading method of t's types: it holds b to the form encoding/json writes for
 // t, admitting members t lacks, a form a type's own method writes to the JSON
-// grammar or, for a text form, a JSON string within its Bytes and Values, and
-// answers a nil value or every refusal; it decodes a set's members, plain
+// grammar, a time.Time's as instantProblem does or, for a text form, a JSON
+// string within its Bytes and Values, and answers a nil value or every refusal; it decodes a set's members, plain
 // strings, numbers and booleans, only to count the distinct ones.
 func decodeAs(t reflect.Type, b []byte, side jsonshape.Side) (v any, refused []errcode.Field, err error) {
 	var ptr reflect.Value
@@ -850,10 +854,16 @@ func kindFits(t reflect.Type, kind jsontext.Kind, side jsonshape.Side) bool {
 	}
 }
 
-// ownJSON holds a value whose type has its own form. On jsonshape.SideRead it
-// runs the type's decoder when w.own. On jsonshape.SideWrite the strict JSON
-// check alone holds it: its form is whatever its writer writes.
+// ownJSON holds a value whose type has its own form. A time.Time's is held
+// on either side as instant holds it. Any other type's, on
+// jsonshape.SideRead, runs the type's decoder when w.own; on
+// jsonshape.SideWrite the strict JSON check alone holds it: its form is
+// whatever its writer writes.
 func (w *boundWalk) ownJSON(t reflect.Type, path string) {
+	if isInstant(t, w.side) {
+		w.instant(path)
+		return
+	}
 	if w.side == jsonshape.SideWrite || !w.own {
 		w.skip()
 		return
@@ -861,6 +871,29 @@ func (w *boundWalk) ownJSON(t reflect.Type, path string) {
 	b := w.readValue()
 	if w.err == nil && json.Unmarshal(b, reflect.New(t).Interface()) != nil {
 		w.add(path, errcode.FieldMalformed)
+	}
+}
+
+// instant holds a time.Time's JSON value to instantProblem: the text between
+// its quotes, which time.Time's reader takes unescaped. In a request its
+// reader takes null as no change, which the presence rules leave to it; its
+// writer never writes null, so an answer's is required. Any other JSON value
+// is malformed.
+func (w *boundWalk) instant(path string) {
+	b := w.readValue()
+	switch {
+	case w.err != nil:
+	case string(b) == "null":
+		if w.side == jsonshape.SideWrite {
+			w.add(path, errcode.FieldRequired)
+		}
+	case b[0] != '"':
+		w.add(path, errcode.FieldMalformed)
+	default:
+		if f := instantProblem(string(b[1 : len(b)-1])); f != nil {
+			f.Path = path
+			w.fields = append(w.fields, *f)
+		}
 	}
 }
 
@@ -893,10 +926,18 @@ func textRuled(t reflect.Type) bool {
 	return hasMethod[byteBound](t) || hasMethod[enumerated](t)
 }
 
-// textRules holds s, a text of type t, to t's Bytes and Values, then, when
-// reads, to the UnmarshalText of a new t, answering the value that method
+// textRules holds s, a text of type t, as instantProblem does for a
+// time.Time and to t's Bytes and Values, then, when reads, to the
+// UnmarshalText of a new t, answering the value that method
 // read and true; nil and false when no reader ran or s broke a rule.
 func (w *boundWalk) textRules(t reflect.Type, s, path string, reads bool) (any, bool) {
+	if isInstant(t, w.side) {
+		if f := instantProblem(s); f != nil {
+			f.Path = path
+			w.fields = append(w.fields, *f)
+			return nil, false
+		}
+	}
 	if b, ok := methodOf[byteBound](t); ok {
 		if lo, hi := b.Bytes(); len(s) < lo || len(s) > hi {
 			w.addRange(path, span(int64(lo), int64(hi), errcode.RangeBytes))
@@ -1299,7 +1340,8 @@ func (w *boundWalk) laterNames(path string, same map[any][]string) []string {
 }
 
 // mapKey holds k, a name of a key of type kt, to plan, kt's plan on the walk's
-// side: a string's or text name to kt's Bytes and Values, then through
+// side: a string's or text name to kt's Bytes and Values, a time.Time's as
+// instantProblem does, then through
 // UnmarshalText where the plan reads, on jsonshape.SideRead alone, and a
 // decimal to its one spelling within kt's kind and Range. A refused plan
 // refuses every name, as Derive refuses the type. Where the plan reads it

@@ -12,6 +12,9 @@ import (
 	"github.com/cplieger/go/sealed/v2"
 )
 
+// InstantProblem is the refusal of text as a time.Time's, or nil.
+func InstantProblem(text string) *errcode.Field { return instantProblem(text) }
+
 // CatalogCodes answers every code c holds, sorted.
 func CatalogCodes(c *Catalog) []errcode.Code {
 	return slices.Sorted(maps.Keys(c.specs))

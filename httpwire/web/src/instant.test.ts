@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import corpusFile from "../testdata/wirepatterns.json?raw";
 import { parseInstant } from "./instant.js";
 
 const SECOND = 1000;
@@ -107,5 +108,26 @@ describe("parseInstant", () => {
     ["an HTTP date", "Tue, 17 Nov 2026 10:00:05 GMT"],
   ])("throws on %s, naming none of the text", (_, text) => {
     expect(() => parseInstant(text)).toThrow(/^parseInstant: not an RFC 3339 date-time$/);
+  });
+
+  // The shared corpus's PatternInstant cases say which texts are instants;
+  // the binder admits exactly those, and so does parseInstant.
+  it("reads exactly the corpus's instants and throws a SyntaxError on the rest", () => {
+    const corpus = JSON.parse(corpusFile) as Record<
+      string,
+      { cases: { input: string; match: boolean; instant?: boolean }[] }
+    >;
+    const cases = corpus["PatternInstant"]?.cases ?? [];
+    expect(cases.some((c) => c.instant === true)).toBe(true);
+    expect(cases.some((c) => c.instant === false)).toBe(true);
+    const wrong = cases.filter((c) => {
+      try {
+        parseInstant(c.input);
+        return c.instant !== true;
+      } catch (err) {
+        return c.instant !== false || !(err instanceof SyntaxError);
+      }
+    });
+    expect(wrong.map((c) => c.input)).toEqual([]);
   });
 });

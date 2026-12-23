@@ -21,16 +21,27 @@ const (
 	PatternJSONBool = `^(?:true|false)$`
 	// PatternHeader is a declared header's value: printable ASCII.
 	PatternHeader = `^[\x20-\x7E]*$`
+	// PatternInstant is a time.Time's text, wherever it crosses: the form
+	// Go's writer gives and the TS half's parseInstant reads. That is a
+	// four-digit year, two-digit month, day, hour, minute and second,
+	// uppercase T and Z, either no fraction or a point and 1 to 9 digits,
+	// and Z or a ±hh:mm offset. A text it matches can still name no
+	// instant, such as a 30th of February or an hour of 24.
+	PatternInstant = `^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?(?:Z|[+-][0-9]{2}:[0-9]{2})$`
 )
+
+// MaxInstantBytes is the longest text PatternInstant matches, nine
+// fraction digits and an offset: 2026-12-23T12:34:56.123456789+01:00.
+const MaxInstantBytes = 35
 
 // wirePatterns is an array, not a slice or map, so no importer can extend
 // the allow-list behind IsWirePattern.
 var wirePatterns = [...]string{
 	PatternJSONString, PatternJSONNumber, PatternJSONInt,
-	PatternJSONUint, PatternJSONBool, PatternHeader,
+	PatternJSONUint, PatternJSONBool, PatternHeader, PatternInstant,
 }
 
-// IsWirePattern reports whether p is one of the six Pattern constants.
+// IsWirePattern reports whether p is one of the seven Pattern constants.
 func IsWirePattern(p string) bool {
 	return slices.Contains(wirePatterns[:], p)
 }
