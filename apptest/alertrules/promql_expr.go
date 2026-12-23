@@ -112,8 +112,10 @@ func definedLabel(name string, args []metricsql.Expr, arg int, funcs ...string) 
 // drops 0 on its way up, passing only through max, min and the
 // max, min and last _over_time functions; otherwise it names what the
 // selector reached first, in lower case, from metricsql's own names of the
-// functions, aggregations and operators it parses. Over a 0/1 family those
-// keep the value 0 or 1, so == 1, > 0 and != 0 each mean active.
+// functions, aggregations and operators it parses: its parser lowers an
+// aggregation's and an operator's, and a function's is lowered here. Over a
+// 0/1 family those keep the value 0 or 1, so == 1, > 0 and != 0 each mean
+// active.
 func filtered(path []step) (string, bool) {
 	for _, st := range slices.Backward(path) {
 		switch x := st.expr.(type) {
@@ -123,19 +125,20 @@ func filtered(path []step) (string, bool) {
 			if n := strings.ToLower(x.Name); n == "max" || n == "min" {
 				continue
 			}
-			return strings.ToLower(x.Name), false
+			return x.Name, false
 		case *metricsql.FuncExpr:
-			switch strings.ToLower(x.Name) {
+			switch n := strings.ToLower(x.Name); n {
 			case "max_over_time", "min_over_time", opLastOverTime:
 				continue
+			default:
+				return n, false
 			}
-			return strings.ToLower(x.Name), false
 		case *metricsql.BinaryOpExpr:
 			n, ok := x.Right.(*metricsql.NumberExpr)
 			if st.arg == 0 && ok && !x.Bool && dropsZero(x.Op, n.N) {
 				return "", true
 			}
-			return strings.ToLower(x.Op), false
+			return x.Op, false
 		}
 		return "an operator", false
 	}

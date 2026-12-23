@@ -695,8 +695,8 @@ func TestCheckPromQLConditionRules(t *testing.T) {
 			},
 		},
 		{
-			"an upper-case aggregation is named in lower case", `SUM by (code) (app_condition{code="store_full"}) == 1`,
-			[]string{"alertrules: rule 7 (line 34) of promql.yaml: selector 1 reaches sum before a comparison that drops 0 (== 1, > 0 or != 0)"},
+			"an upper-case function is named in lower case", `MAX by (code) (COUNT_OVER_TIME(app_condition{code="store_full"}[5m])) > 0`,
+			[]string{"alertrules: rule 7 (line 34) of promql.yaml: selector 1 reaches count_over_time before a comparison that drops 0 (== 1, > 0 or != 0)"},
 		},
 		{
 			"code on the right of and", `app_build_info and on (job, instance) app_condition{code="store_full"} == 1`,
