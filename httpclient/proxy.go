@@ -74,7 +74,7 @@ func checkProxySetting(in ProxyInput, v string) error {
 	}
 	if _, err := proxyrule.ParseURL(v); err != nil {
 		reason := proxyrule.Unparsable
-		if pe, ok := errors.AsType[*proxyrule.Error](err); ok {
+		if pe, ok := errors.AsType[*proxyrule.Error](err); ok && pe != nil {
 			reason = pe.Reason
 		}
 		return &ProxyError{Input: in, Reason: reason}

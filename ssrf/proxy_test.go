@@ -661,8 +661,9 @@ func TestWithProxy_refusesAnUnusableProxyURL(t *testing.T) {
 }
 
 // A CONNECT answer of a 5xx whose answer can change is a failure on the
-// proxy's side, and any other status but 2xx and 407 a refusal. A SOCKS5 REP of 0x01 or 0x03 to 0x06 is
-// the proxy failing on its side, and 0x02, 0x07, 0x08 or any other a refusal
+// proxy's side, and any other status but 2xx and 407 a refusal. A SOCKS5 REP
+// of 0x01 or 0x03 to 0x06 is the proxy failing on its side, and 0x02, 0x07,
+// 0x08 or any other a refusal
 // (RFC 1928 section 6). Unavailable logs at Debug and refused at Warn. The
 // error holds the reason and the proxy's address only, so no rendering carries
 // the status or the REP.

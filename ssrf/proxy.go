@@ -163,7 +163,8 @@ func (r ProxyReason) String() string {
 
 // ProxyError is a failure at the proxy. It holds the proxy's host and port,
 // whenever [proxyrule.CheckURL] admits them and the host has no zone, and the
-// reason, never the URL or its userinfo. A refusal of the target is an *Error, as on a direct dial.
+// reason, never the URL or its userinfo. A refusal of the target is an
+// *Error, as on a direct dial.
 type ProxyError struct {
 	cause  *causeHolder
 	addr   string
@@ -241,7 +242,7 @@ func parseProxyURL(u *url.URL) (*proxyTarget, ProxyReason) {
 		pt.addr = net.JoinHostPort(pt.host, strconv.Itoa(int(pt.port)))
 	}
 	if ruleErr != nil {
-		if pe, ok := errors.AsType[*proxyrule.Error](ruleErr); ok && pe.Reason == proxyrule.UnsupportedScheme {
+		if pe, ok := errors.AsType[*proxyrule.Error](ruleErr); ok && pe != nil && pe.Reason == proxyrule.UnsupportedScheme {
 			return pt, ProxySchemeRefused
 		}
 		return pt, ProxyInvalidURL

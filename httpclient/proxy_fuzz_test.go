@@ -11,9 +11,8 @@ import (
 
 // FuzzProxyFunc_fixed_refusal_or_kept_url pins both outcomes for any value: a
 // refusal is a *ProxyError for HTTPS_PROXY rendering one of the ten fixed
-// words, and an accepted
-// value comes back from the proxy function as url.Parse reads it, userinfo
-// included.
+// words, and an accepted value comes back from the proxy function as
+// url.Parse reads it, userinfo included.
 func FuzzProxyFunc_fixed_refusal_or_kept_url(f *testing.F) {
 	for _, seed := range []string{
 		"", "http://u:p@proxy.example:3128", "https://proxy.example/", "proxy.example:3128",
