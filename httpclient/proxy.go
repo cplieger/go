@@ -35,11 +35,12 @@ func (o dialOption) applyTransport(t *http.Transport) { t.DialContext = o }
 
 // WithDialContext sets the transport's [http.Transport.DialContext] to dial,
 // which opens every connection, a proxy's included. The builder wraps dial
-// to type a proxy's close or stall before its CONNECT answer, so that typing
-// and its 59-second bound still hold. The bound is the connection's deadline,
-// set when the CONNECT is sent and cleared at its answer, so a deadline dial
-// sets once is replaced; a conn that caps every deadline set on it types the
-// stall sooner. A nil dial keeps the default dialer.
+// so a proxy's close or stall before its CONNECT answer stays typed, with its
+// 59-second bound, when the dial's context has a Done channel of its own. The
+// bound is the connection's deadline, set when the CONNECT is sent and cleared
+// at its answer, so a deadline dial sets once is replaced; a conn that caps
+// every deadline types the stall sooner, and one whose SetDeadline fails is
+// closed as proxy_dial_failed. A nil dial keeps the default dialer.
 func WithDialContext(dial func(ctx context.Context, network, addr string) (net.Conn, error)) TransportOption {
 	if dial == nil {
 		return nil
@@ -124,9 +125,8 @@ func (e *ProxyError) Error() string {
 	return "invalid " + e.Input.String() + ": " + e.Reason.String()
 }
 
-// ProxyReason returns the refusal's reason as a fixed text from a closed
-// set, Reason's String without Input, for a caller that names the setting
-// itself. It never holds any part of the refused value. A nil *ProxyError
+// ProxyReason returns Reason's String without Input, for a caller that names
+// the setting itself. It never holds any part of the refused value. A nil *ProxyError
 // answers "not a valid proxy setting".
 func (e *ProxyError) ProxyReason() string {
 	if e == nil {

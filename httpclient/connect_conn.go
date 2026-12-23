@@ -26,8 +26,9 @@ var connectAnswerTimeout = func() *atomic.Int64 {
 // answer as a proxyconnect *net.OpError, which net/http returns unwrapped
 // (golang/go transport.go, dialConn). net/http hands DialContext,
 // GetProxyConnectHeader and OnProxyConnectResponse the same dial context, so
-// its Done channel names the connection the CONNECT runs on. The hooks read
-// t, so a Clone of t sends t's ProxyConnectHeader. t must carry a
+// its Done channel names the connection the CONNECT runs on. The getter
+// returns no header, so t and every Clone of it send only net/http's own
+// CONNECT headers, whatever ProxyConnectHeader holds. t must carry a
 // DialContext: baseTransport sets one and WithDialContext never sets nil.
 func markConnect(t *http.Transport) {
 	p := &connectConns{conns: map[<-chan struct{}]connectEntry{}}
@@ -40,12 +41,14 @@ func markConnect(t *http.Transport) {
 		return p.add(ctx.Done(), c), nil
 	}
 	t.GetProxyConnectHeader = func(ctx context.Context, _ *url.URL, _ string) (http.Header, error) {
-		p.open(ctx.Done())
-		return t.ProxyConnectHeader, nil
+		return nil, p.open(ctx.Done())
 	}
 	t.OnProxyConnectResponse = func(ctx context.Context, proxyURL *url.URL, req *http.Request, resp *http.Response) error {
-		p.answered(ctx.Done())
-		return proxyConnectResponse(ctx, proxyURL, req, resp)
+		ended := p.answered(ctx.Done())
+		if err := proxyConnectResponse(ctx, proxyURL, req, resp); err != nil {
+			return err
+		}
+		return ended
 	}
 }
 
@@ -62,38 +65,46 @@ type connectEntry struct {
 	n  int
 }
 
+// add tracks c under key. A second dial under a key ends the first
+// connection's window, so neither keeps the answer bound.
 func (p *connectConns) add(key <-chan struct{}, c net.Conn) *connectConn {
 	cc := &connectConn{Conn: c, owner: p, key: key}
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	e := p.conns[key]
 	e.n++
-	if e.cc != nil {
-		e.cc.endWindow()
-	}
+	prev := e.cc
 	e.cc = nil
 	if e.n == 1 {
 		e.cc = cc
 	}
 	p.conns[key] = e
+	p.mu.Unlock()
+	if prev != nil {
+		_ = prev.endWindow()
+	}
 	return cc
 }
 
-func (p *connectConns) open(key <-chan struct{}) {
+// tracked returns the one connection tracked under key, or nil. The deadline
+// calls on it run outside the lock every built transport and its clones share.
+func (p *connectConns) tracked(key <-chan struct{}) *connectConn {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if cc := p.conns[key].cc; cc != nil {
-		cc.connecting.Store(true)
-		_ = cc.SetDeadline(time.Now().Add(time.Duration(connectAnswerTimeout.Load())))
-	}
+	return p.conns[key].cc
 }
 
-func (p *connectConns) answered(key <-chan struct{}) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if cc := p.conns[key].cc; cc != nil {
-		cc.endWindow()
+func (p *connectConns) open(key <-chan struct{}) error {
+	if cc := p.tracked(key); cc != nil {
+		return cc.openWindow()
 	}
+	return nil
+}
+
+func (p *connectConns) answered(key <-chan struct{}) error {
+	if cc := p.tracked(key); cc != nil {
+		return cc.endWindow()
+	}
+	return nil
 }
 
 func (p *connectConns) drop(key <-chan struct{}) {
@@ -117,9 +128,39 @@ type connectConn struct {
 	net.Conn
 	owner      *connectConns
 	key        <-chan struct{}
+	window     sync.Mutex // orders the window's deadline calls and phase
+	phase      windowPhase
 	connecting atomic.Bool
 	answering  atomic.Bool
 	closed     atomic.Bool
+}
+
+// windowPhase is where a connection's one CONNECT window stands.
+type windowPhase uint8
+
+const (
+	windowUnopened windowPhase = iota
+	windowOpen
+	windowEnded
+)
+
+// openWindow opens the window once and sets the answer deadline. A
+// connection whose deadline cannot be set is closed before the CONNECT is
+// sent, as proxy_dial_failed.
+func (c *connectConn) openWindow() error {
+	c.window.Lock()
+	defer c.window.Unlock()
+	if c.phase != windowUnopened {
+		return nil
+	}
+	if err := c.SetDeadline(time.Now().Add(time.Duration(connectAnswerTimeout.Load()))); err != nil {
+		c.phase = windowEnded
+		_ = c.Close()
+		return &ProxyConnectError{reason: ProxyDialFailed}
+	}
+	c.phase = windowOpen
+	c.connecting.Store(true)
+	return nil
 }
 
 func (c *connectConn) Read(b []byte) (int, error) {
@@ -132,17 +173,29 @@ func (c *connectConn) Read(b []byte) (int, error) {
 
 func (c *connectConn) Write(b []byte) (int, error) {
 	if c.answering.Load() {
-		c.endWindow()
+		_ = c.endWindow()
 	}
 	n, err := c.Conn.Write(b)
 	return n, c.mark(err)
 }
 
-// endWindow ends the CONNECT window and its answer deadline, once.
-func (c *connectConn) endWindow() {
-	if c.connecting.Swap(false) {
-		_ = c.SetDeadline(time.Time{})
+// endWindow ends the window for good, an unopened one included, and clears
+// the answer deadline. A connection whose deadline cannot be cleared is
+// closed, as proxy_dial_failed, so no tunnel keeps the bound.
+func (c *connectConn) endWindow() error {
+	c.window.Lock()
+	defer c.window.Unlock()
+	opened := c.phase == windowOpen
+	c.phase = windowEnded
+	if !opened {
+		return nil
 	}
+	c.connecting.Store(false)
+	if err := c.SetDeadline(time.Time{}); err != nil {
+		_ = c.Close()
+		return &ProxyConnectError{reason: ProxyDialFailed}
+	}
+	return nil
 }
 
 func (c *connectConn) mark(err error) error {

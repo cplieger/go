@@ -57,7 +57,7 @@ func (r ProxyConnectReason) String() string {
 
 // ProxyConnectError is a failed tunnel through a [WithProxy] proxy: a CONNECT
 // answer other than 200, a failed SOCKS5 handshake, or a proxy not reached or
-// gone before its answer. Its text is a fixed reason, never the proxy's
+// gone before its answer. Its text is the reason's label, never the proxy's
 // address, login or answer. Where it has a cause, [errors.As] hands out a
 // fresh reduced copy of it (the *net.OpError with its Op and Net and no
 // address) and [errors.Is] matches what that bounded cause admits;
@@ -69,26 +69,45 @@ type ProxyConnectError struct {
 	reason ProxyConnectReason
 }
 
-// Error renders the reason alone.
+// Error renders the reason alone, and a nil error the fixed text alone.
 func (e *ProxyConnectError) Error() string {
+	if e == nil {
+		return "httpclient: proxy connect failed"
+	}
 	return "httpclient: proxy connect failed: " + e.reason.String()
 }
 
-func (e *ProxyConnectError) placeOf() *source { return e.src }
+func (e *ProxyConnectError) placeOf() *source {
+	if e == nil {
+		return nil
+	}
+	return e.src
+}
 
-// ProxyConnectReason returns how the tunnel failed, one of the six constants.
-func (e *ProxyConnectError) ProxyConnectReason() ProxyConnectReason { return e.reason }
+// ProxyConnectReason returns how the tunnel failed: one of the six constants
+// on an error httpclient returns, 0 on a nil or zero-value one.
+func (e *ProxyConnectError) ProxyConnectReason() ProxyConnectReason {
+	if e == nil {
+		return 0
+	}
+	return e.reason
+}
 
 // Timeout reports whether the failure behind a dial-side reason timed out,
 // which [url.Error.Timeout] asks of the error it holds; a CONNECT answer is
 // false.
-func (e *ProxyConnectError) Timeout() bool { return isTimeout(unbox(e.cause)) }
+func (e *ProxyConnectError) Timeout() bool { return e != nil && isTimeout(unbox(e.cause)) }
 
 // Is forwards to the failure behind a dial-side reason.
-func (e *ProxyConnectError) Is(target error) bool { return errors.Is(unbox(e.cause), target) }
+func (e *ProxyConnectError) Is(target error) bool {
+	return e != nil && errors.Is(unbox(e.cause), target)
+}
 
 // As forwards to the failure behind a dial-side reason.
 func (e *ProxyConnectError) As(target any) bool {
+	if e == nil {
+		return false
+	}
 	cause := unbox(e.cause)
 	return cause != nil && errors.As(cause, target)
 }

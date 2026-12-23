@@ -2,6 +2,14 @@
 
 This page lists, newest first, each change of httpclient that asks you to edit your code, and the edits. To find the steps between your pin and the new one, run `git diff httpclient/<your version>..httpclient/<new version> -- httpclient/docs/migrating.md` in a clone of cplieger/go, such as `git diff httpclient/v2.0.0-dev.12..httpclient/v2.0.0-dev.14 -- httpclient/docs/migrating.md`, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## Built transports ignore ProxyConnectHeader
+
+A transport `Transport`, `CATransport` or `New` builds, and every `Clone` of it, sends a `CONNECT` with only net/http's own headers: `Host`, net/http's default `User-Agent`, and a Basic `Proxy-Authorization` when the proxy URL chosen for it has userinfo. `ProxyConnectHeader` is ignored with no error, so a header set there no longer reaches any proxy, the one a clone is pointed at included.
+
+1. If you set `ProxyConnectHeader` to log in to a proxy with Basic credentials, remove it and put the login in the URL your proxy function returns for that proxy, such as `http://user:pass@proxy.example:3128`.
+2. For any other `CONNECT` header, remove the assignment and install your own `GetProxyConnectHeader` that returns the header only for the proxy it is meant for. It replaces the builder's, so a proxy's close or stall before its `CONNECT` answer is no longer typed and has no 59-second bound.
+3. A connection whose `SetDeadline` fails when the `CONNECT` is sent or when its answer arrives is now closed and fails as `proxy_dial_failed`, where it kept no bound or a stale one. If a dialer you pass with `WithDialContext` returns such a connection, make its `SetDeadline` work.
+
 ## The proxy URL grammar and the retryable status rule come from proxyrule
 
 `ProxyFunc` checks each setting with `proxyrule.ParseURL`, and `IsRetryableStatus` and a proxy's `CONNECT` answer use `proxyrule.RetryableConnectStatus` for 5xx codes, so httpclient and ssrf apply one grammar and one status rule.
