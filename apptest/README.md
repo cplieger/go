@@ -10,11 +10,11 @@ Only test code imports it, so none of its dependencies reach your binary. It is 
 
 It is built for Go apps that ship Prometheus and Loki alert rules or guard package boundaries, and for Go clients tested against recorded upstream answers.
 
-- `importrules` parses every source file's imports whatever its build tags, so a file for another OS cannot hide one. An importer pattern that matches nothing fails.
+- `importrules` parses every source file's imports whatever its build tags, so a file for another OS cannot hide a direct import. An importer pattern that matches nothing fails.
 - `alertrules.CheckPromQL` builds your registry as your app does and checks the series, labels and declared label values a rule reads, `job` and `instance` aside, condition codes included.
 - `alertrules.CheckLogQL` runs each LogQL pipeline over the log lines your handler renders, so a renamed message, field or level fails the test.
 - `alertrules.Loki` pushes timed lines to a Loki tenant of their own and returns what a rule's expression gives at a given time, so a state rule is tested on Loki's own evaluation.
-- `fixtures` keeps each recorded answer in one file with its headers, source and date, whatever its body bytes. It replays answers exactly and refuses a committed credential your policy describes.
+- `fixtures` keeps each recorded answer in one file with its headers, source and date, whatever its body bytes. It replays each answer's recorded status, headers and body through Go's HTTP server, which controls the framing and connection headers, and refuses a committed credential your policy describes.
 - The import and alert rule checks report each finding as one test error naming the rule, every finding and not only the first. `Push` and `Query` stop the test at their first failure.
 
 ## Install
@@ -45,9 +45,9 @@ func TestImportRules(t *testing.T) {
 A violation reads like this:
 
 ```text
-internal/server imports internal/healthmark (OnlyFrom .: only the root starts and stops the health owner)
-internal/store imports golang.org/x/sync/errgroup (OnlyImports)
-internal/align reaches internal/store through internal/view (NeverReach, production)
+importrules: internal/server imports internal/healthmark (rules[0] OnlyFrom: only the root starts and stops the health owner)
+importrules: internal/store imports a package outside the module (rules[1] OnlyImports)
+importrules: internal/align reaches internal/store through internal/view (rules[3] NeverReach, production)
 ```
 
 ### PromQL rules

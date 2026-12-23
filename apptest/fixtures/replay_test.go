@@ -46,7 +46,7 @@ func do(t *testing.T, method, url string, body io.Reader, header http.Header) re
 	return reply{header: resp.Header, body: b, status: resp.StatusCode}
 }
 
-func TestReplayServesEachAnswerExactly(t *testing.T) {
+func TestReplayServesEachAnswerAsRecorded(t *testing.T) {
 	routes := map[string]fixtures.Answer{
 		"GET /System/Info": {
 			Header: http.Header{"Content-Type": {"application/json; charset=utf-8"}, "Server": {"Example/1.0"}},
@@ -215,7 +215,7 @@ func TestServerFailsOnAMiss(t *testing.T) {
 		do(t, http.MethodGet, srv.URL+"/here", nil, nil)
 		do(t, http.MethodGet, srv.URL+"/nowhere", nil, nil)
 	})
-	if want := []string{"fixtures: no recorded answer for GET /nowhere"}; !slices.Equal(r.errors, want) {
+	if want := []string{"fixtures: request 2 has no recorded answer: no route is its method and URI"}; !slices.Equal(r.errors, want) {
 		t.Errorf("errors = %q, want %q", r.errors, want)
 	}
 }

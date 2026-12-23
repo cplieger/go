@@ -2,6 +2,7 @@ package importrules
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -26,6 +27,14 @@ func (k kind) String() string {
 		return "NeverReach"
 	}
 	return "Rule"
+}
+
+// patternRole is what a kind's patterns are, as a finding names them.
+func (k kind) patternRole() string {
+	if k == kindNeverReach {
+		return "from"
+	}
+	return "importer"
 }
 
 // Rule is one import rule, built by [OnlyFrom], [NotFrom], [OnlyImports] or
@@ -87,21 +96,25 @@ func (r Rule) Because(reason string) Rule {
 	return r
 }
 
-// label is the rule as a violation names it: its kind, an OnlyFrom or
-// NotFrom rule's importers, its modifiers and its reason.
-func (r *Rule) label() string {
-	s := r.kind.String()
-	if (r.kind == kindOnlyFrom || r.kind == kindNotFrom) && len(r.patterns) > 0 {
-		s += " " + strings.Join(r.patterns, " ")
+// label is the rule at index i of the rules as a violation names it: its
+// head and its reason.
+func (r *Rule) label(i int) string {
+	if r.reason != "" {
+		return r.head(i) + ": " + r.reason
 	}
+	return r.head(i)
+}
+
+// head is the rule at index i of the rules as a finding names it: its
+// index, its kind and its modifiers. Its patterns are the caller's text, so
+// a finding names them by number only.
+func (r *Rule) head(i int) string {
+	s := "rules[" + strconv.Itoa(i) + "] " + r.kind.String()
 	if r.production {
 		s += ", production"
 	}
 	if r.deps {
 		s += ", in dependencies"
-	}
-	if r.reason != "" {
-		s += ": " + r.reason
 	}
 	return s
 }

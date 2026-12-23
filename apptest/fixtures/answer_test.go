@@ -141,14 +141,31 @@ var refusals = []struct {
 	name, file, want string
 }{
 	{"not UTF-8", "{\"source\": \"synthetic-secret-value\xff\"}", "not UTF-8 at byte 34"},
-	{"two values", `{"source": "a", "read": "2026-12-08", "request": "b", "status": 200}{}`, "more than one JSON value"},
-	{"a syntax error at a planted character", `{"source": synthetic-secret-value}`, "not JSON at byte"},
-	{"a file that ends early", `{"source": "synthetic-secret-value"`, "not JSON"},
+	{"two values", `{"source": "a", "read": "2026-12-08", "request": "b", "status": 200}{}`, "text after the object at byte 68"},
+	{"an object and a lone bracket", `{"source": "synthetic-secret-value"}[`, "text after the object at byte 36"},
+	{"a syntax error at a planted character", `{"source": synthetic-secret-value}`, "not JSON at byte 11"},
+	{"a trailing comma in an array", `{"source": [1,]}`, "not JSON at byte 14"},
+	{"a comma before the first element", `{"source": [,1]}`, "not JSON at byte 12"},
+	{"a file that ends early", `{"source": "synthetic-secret-value"`, "not JSON: the file ends early"},
+	{"a file that ends after a comma", `{"source": "synthetic-secret-value",`, "not JSON: the file ends early"},
+	{"white space only", "\t\r\n ", "not JSON: the file ends early"},
+	{"a stray character after white space", "\t ?", "not JSON at byte 2"},
+	{"a comma before the first member", `{,"source": "synthetic-secret-value"}`, "not JSON at byte 1"},
+	{"a lone comma before the end", `{,`, "not JSON at byte 1"},
+	{"a comma before the closing brace", `{"source": "synthetic-secret-value",}`, "not JSON at byte 36"},
+	{"two colons", `{"source"::"synthetic-secret-value"}`, "not JSON at byte 10"},
+	{"a missing comma", `{"body": ["\"synthetic"] "read": "x"}`, "not JSON at byte 25"},
+	{"a short unicode escape", `{"source": "\uZ`, "not JSON at byte 11"},
+	{"a bad unicode escape", `{"source": "\uZ000 synthetic-secret-value"}`, "not JSON at byte 11"},
+	{"a unicode escape cut short", `{"source": "\u00`, "not JSON at byte 11"},
+	{"a bad escape late in a string", `{"source": "synthetic-secret-value \q"}`, "not JSON at byte 11"},
+	{"a non-ASCII character outside a string", `{"source": é}`, "not JSON at byte 11"},
+	{"a bracket after the object", `{"body": []} ]`, "text after the object at byte 13"},
 	{"a top-level array", `["synthetic-secret-value"]`, "not a JSON object"},
 	{"an unknown member", `{"synthetic-secret-value": 1}`, "an unknown member at byte 1"},
 	{"a member in another case", `{"Source": "synthetic-secret-value"}`, "an unknown member at byte 1"},
 	{"a repeated member", `{"body": "synthetic-secret-value", "body": "ok"}`, "a member repeats at byte 35"},
-	{"a repeated header", `{"headers": {"synthetic-secret-value": ["a"], "synthetic-secret-value": ["b"]}}`, "a member repeats at byte"},
+	{"a repeated header", `{"headers": {"synthetic-secret-value": ["a"], "synthetic-secret-value": ["b"]}}`, "a member repeats at byte 46"},
 	{"a header of the wrong type", base(`"headers": {"synthetic-secret-value": "x"}`), "headers has the wrong type"},
 	{"status 199", withStatus("199", ""), "status is outside 200 to 599"},
 	{"status 600", withStatus("600", ""), "status is outside 200 to 599"},
@@ -192,8 +209,8 @@ func TestDecodeRefuses(t *testing.T) {
 			if err == nil {
 				t.Fatalf("Decode accepted %s", tt.name)
 			}
-			if !strings.Contains(err.Error(), tt.want) {
-				t.Errorf("error = %q, want it to hold %q", err, tt.want)
+			if err.Error() != tt.want {
+				t.Errorf("error = %q, want %q", err, tt.want)
 			}
 		})
 	}
@@ -269,7 +286,7 @@ func TestLoadReturnsTheAnswer(t *testing.T) {
 	}
 }
 
-func TestLoadNamesTheFileRelativeToItsRoot(t *testing.T) {
+func TestLoadNamesTheReasonOnly(t *testing.T) {
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "sub"), 0o700); err != nil {
 		t.Fatal(err)
@@ -278,24 +295,21 @@ func TestLoadNamesTheFileRelativeToItsRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	tests := []struct{ name, want string }{
-		{"sub/a.json", "fixtures: sub/a.json: read is required"},
-		{"sub/gone.json", "fixtures: sub/gone.json: "},
+		{"sub/a.json", "fixtures: the file is not an answer: read is required"},
+		{"sub/gone.json", "fixtures: the file cannot be read: file does not exist"},
 	}
 	for _, tt := range tests {
 		t.Run(strings.ReplaceAll(tt.name, "/", "_"), func(t *testing.T) {
 			r := run(t, func(tb testing.TB) { fixtures.Load(tb, os.DirFS(root), tt.name) })
-			if !strings.HasPrefix(r.fatal, tt.want) {
-				t.Errorf("fatal = %q, want it to start %q", r.fatal, tt.want)
-			}
-			if strings.Contains(r.fatal, root) {
-				t.Errorf("fatal %q carries the root directory", r.fatal)
+			if r.fatal != tt.want {
+				t.Errorf("fatal = %q, want %q", r.fatal, tt.want)
 			}
 		})
 	}
 	t.Run("an fs.FS whose error names an absolute path", func(t *testing.T) {
 		fsys := absFS{MapFS: fstest.MapFS{"sub/a.json": {Data: answerFile(t, nil, nil)}}, fail: "sub/a.json"}
 		r := run(t, func(tb testing.TB) { fixtures.Load(tb, fsys, "sub/a.json") })
-		if want := "fixtures: sub/a.json: permission denied"; r.fatal != want {
+		if want := "fixtures: the file cannot be read: permission denied"; r.fatal != want {
 			t.Errorf("fatal = %q, want %q", r.fatal, want)
 		}
 	})
