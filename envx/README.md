@@ -8,13 +8,13 @@ It replaces the `os.Getenv`, `strconv` and `KEY_FILE` code a service otherwise w
 
 ## Why use it
 
-envx is built for Go services in containers, configured by compose or Kubernetes.
+envx is built for Go services in containers.
 
-- `Bool`, `Int` and `Duration` return your default for an unset, empty or malformed value. A malformed one also logs a warning through `slog.Default()` naming the variable and the form it wants, never the value.
-- A key is made by `envx.K("APP_LISTEN")`, or by `envx.KeyOf` from a constant prefix and a configuration name. See [`Key`](https://pkg.go.dev/github.com/cplieger/go/envx/v3#Key) for what your build checks and what an error or log line can then name. `K` panics on a name no variable can have, such as `APP LISTEN`, so a typo fails where the key is made instead of returning the default forever.
+- `Bool`, `Int` and `Duration` return your default for an unset, empty or malformed value, and warn about a malformed one without logging it.
+- `envx.K` panics on a name outside its variable-name grammar, such as `APP LISTEN`, so a typo fails at once instead of reading the default forever.
 - `Require` returns a typed error, so startup can report every missing variable at once.
-- `Secret` reads the secret from the file `KEY_FILE` names, or from `KEY`. [Secrets](docs/behavior.md#secrets) says which one a call reads. It fails on a blank `KEY_FILE`, a path ending in a symbolic link or a [blank](docs/behavior.md#secrets) secret. It caps the file at 1 MiB and warns when others can reach it. It returns a `masked.Secret`, which no error, log line, JSON body or debug dump shows. Each error names the variable and the fix, never the path.
-- `OptionalSecret` reads a secret a deployment may leave out, and `FileOnly()` reads one from `KEY_FILE` alone, refusing a non-empty `KEY`. `OwnerOnlyFile()` refuses a file others can reach.
+- `Secret` reads a Docker secret from the file `KEY_FILE` names when it is set, else from `KEY`, as a `masked.Secret` no log line shows. [Secrets](docs/secrets.md) has its file checks.
+- `OptionalSecret`, `FileOnly()` and `OwnerOnlyFile()` cover a secret a deployment may omit, one read from a file alone, and a file nobody but the app's user may reach.
 
 Consider [caarlos0/env](https://github.com/caarlos0/env) if you want your whole config parsed into a tagged struct, with float, slice, map and custom-type parsers.
 
@@ -105,15 +105,15 @@ The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/
 
 ## Behavior contract
 
-- Every getter treats an empty variable as unset. Use `os.LookupEnv` when the difference matters. The exceptions are the secret calls: a present but blank `KEY_FILE` fails rather than fall through to `KEY`, and an empty `KEY` with `KEY_FILE` unset is `ErrBlankSecret`, so `Secret`, `SecretWithSource` and `OptionalSecret` read only both variables unset as an absent secret.
+- Every getter but the secret calls treats an empty variable as unset. Use `os.LookupEnv` when the difference matters. A secret call reads only both variables unset as absent, so a blank `KEY_FILE`, or an empty `KEY` with `KEY_FILE` unset, is an error.
 - A value never causes a panic or an exit. Only a malformed name in `K` and the zero `Key` panic, and a `Lookup` that answers a value with `ok` false. A callback's panic is raised again as envx's own fixed text, never its payload.
 - A tolerant getter and its strict variant share one parser, so they accept exactly the same values.
 - `Bool`, `Int`, `Duration` and the strict getters trim surrounding whitespace. `String` returns the value as set.
-- `Secret` reads `KEY` and then `KEY_FILE`, once each, before it opens the file. It returns `KEY` as set, and a file's content with at most one trailing line ending removed. A blank secret, empty or made only of characters Unicode marks `White_Space` or `Default_Ignorable_Code_Point`, is refused from either channel.
+- `Secret` reads `KEY` and then `KEY_FILE` once each, before any open. It returns `KEY` as set, and a file's content with at most one trailing line ending removed. A blank secret, empty or made only of characters Unicode marks `White_Space` or `Default_Ignorable_Code_Point`, is refused from either channel.
 - No error or warning carries a value, a default or a proxy parser's text. A parse error or warning names the variable and the form it wants, and a secret error names the variable and its fix, never the file path.
 - envx keeps no state, starts no goroutines and reads the environment only when a getter is called.
 
-[Behavior contract](docs/behavior.md) has every rule, including the secret-file checks and the error values.
+[Behavior contract](docs/behavior.md) has the rules for keys, values, the proxy and the log events, and [Secrets](docs/secrets.md) the secret-file checks and the error values.
 
 ## Unsupported by design
 
@@ -130,7 +130,8 @@ These are deliberate non-goals:
 
 ## Documentation
 
-- [Behavior contract](docs/behavior.md) explains how each getter treats unset, empty and malformed values, and how secrets are read.
+- [Behavior contract](docs/behavior.md) explains how each getter treats unset, empty and malformed values.
+- [Secrets](docs/secrets.md) explains which variable a secret comes from, the file checks, the options and each error.
 - For a YAML config file whose values refer to environment variables, see the separate [yamlenv](https://github.com/cplieger/go/tree/main/yamlenv) module.
 - [Non-goals](docs/non-goals.md) gives the reason each unsupported feature is left out.
 - [Upgrading](docs/migrating.md) lists each change that asks an app for an edit, and the edit.
