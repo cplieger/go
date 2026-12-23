@@ -30,7 +30,7 @@ sealed now checks its directories through filesafe v1.3.0-dev.8, which reads a d
 1. Where the app reads `Path()` from a `*sealed.Error`, log its own key-path setting's name and the error's `File` instead, such as `KEY_PATH` and `lock file`.
 2. Where the app reaches an `*fs.PathError`, an `*os.LinkError` or a filesafe error type through a sealed error that can come from one of those reduced causes, match the errno or sentinel with `errors.Is` instead, such as `errors.Is(err, syscall.EROFS)`. `File` does not tell the causes apart: a failed write's temporary file or rename reads `key file`, and a lock file refused for permission can read `key directory`.
 
-## Upgrading to v2.0.0-dev.6
+## Key-file error messages hold no path, and `Path()` names the failing file
 
 Key-file errors no longer hold a path in their text. Each is a `*sealed.Error` whose message is the class, the file and the operating system's reason, with the path behind `Path()`. `errors.Is` and `errors.As` match as before, so error-matching code needs no change.
 
@@ -49,7 +49,7 @@ Key-file errors no longer hold a path in their text. Each is a `*sealed.Error` w
    - On Windows, AIX and Solaris, `sealed: key file not private: <why this system is refused>: file modes are not supported on this platform`.
 3. For a key directory, lock file, rotation directory, record or copy failure, `Path()` returns its path, not the key file's.
 
-## Upgrading to v2.0.0-dev.2
+## Derive replaces Subkey
 
 `Sealer.Subkey` is replaced by `Sealer.Derive`, which returns a `Sealer` that follows its parent's key instead of a copy of one derived key.
 
@@ -57,7 +57,7 @@ Key-file errors no longer hold a path in their text. Each is a `*sealed.Error` w
 2. In a re-seal hook or pending count whose holder keeps values on a derived `Sealer`, replace the two subkeys with `in.Before.Derive(label)` and `in.Sealer.Derive(label)`.
 3. Delete any code that re-derives a subkey at each call or caches one by its bytes to follow a key created later or a close.
 
-## Upgrading to v2.0.0-dev.1
+## The module moves to sealed/v2, with expiry bounds and two key verbs
 
 sealed moves to a v2 module in which an app changes its keys only through two verbs. They are the `rotate-key` command, run with the app stopped, and the running app's retire. No key file or value format changed, so v2 reads every key file v1 wrote and opens every value it sealed. Make these edits, in order:
 
@@ -76,7 +76,7 @@ sealed moves to a v2 module in which an app changes its keys only through two ve
 
 This release adds the rotation directory beside the key file, with no edit needed. Both verbs keep the record of a rotation there, with its time and bound. They also keep checked copies of the key file there, from before the rotation, after it and after the retire. Keep an off-host copy of each copy beside the data backups it opens.
 
-## Upgrading from v1.0.0-dev.5 or earlier
+## Key files are proven durable at open, which changes retries and rollbacks
 
 No call or type changed, and no key file or value format changed. Upgrade by stopping the old binary and then starting the new one. A rollback to v1.0.0-dev.5 or earlier needs no step after a clean stop, once every write that answered `ErrNotDurable` was retried until it succeeded.
 

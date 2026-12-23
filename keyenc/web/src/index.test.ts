@@ -294,8 +294,8 @@ describe("properties", () => {
     maxLength: 6,
   });
 
-  it("split inverts join", () => {
-    fc.assert(
+  it("split inverts join", async () => {
+    await fc.assert(
       fc.property(fc.array(component, { minLength: 2, maxLength: 6 }), (parts) => {
         const key = join(...parts);
         fc.pre(!isHashed(key));
@@ -304,8 +304,8 @@ describe("properties", () => {
     );
   });
 
-  it("moving a boundary into a component always changes the key", () => {
-    fc.assert(
+  it("moving a boundary into a component always changes the key", async () => {
+    await fc.assert(
       fc.property(
         fc.array(component, { minLength: 2, maxLength: 5 }),
         fc.nat(),
@@ -319,8 +319,8 @@ describe("properties", () => {
     );
   });
 
-  it("accepts only keys it could have produced", () => {
-    fc.assert(
+  it("accepts only keys it could have produced", async () => {
+    await fc.assert(
       fc.property(fc.string({ maxLength: 24 }), (key) => {
         let parts: string[];
         try {

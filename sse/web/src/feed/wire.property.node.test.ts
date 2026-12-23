@@ -76,8 +76,8 @@ const headerish = fc.oneof(
 );
 
 describe("the feed wire parsers", () => {
-  it("answer a result for any frame data and never throw", () => {
-    fc.assert(
+  it("answer a result for any frame data and never throw", async () => {
+    await fc.assert(
       fc.property(frameish, (data) => {
         expect(typeof parseChanged(data).ok).toBe("boolean");
         expect(["ok", "other_format", "invalid"]).toContain(parseListening(data).kind);
@@ -85,24 +85,24 @@ describe("the feed wire parsers", () => {
     );
   });
 
-  it("answer a result for any Feed-Position value and never throw", () => {
-    fc.assert(
+  it("answer a result for any Feed-Position value and never throw", async () => {
+    await fc.assert(
       fc.property(headerish, (value) => {
         expect(typeof parsePosition(value).ok).toBe("boolean");
       }),
     );
   });
 
-  it("parse a changed frame written as the Go encoder writes it back to its value", () => {
-    fc.assert(
+  it("parse a changed frame written as the Go encoder writes it back to its value", async () => {
+    await fc.assert(
       fc.property(changed, (c) => {
         expect(parseChanged(encodeChanged(c))).toEqual({ ok: true, changed: c });
       }),
     );
   });
 
-  it("parse a listening frame written as the Go encoder writes it back to its value", () => {
-    fc.assert(
+  it("parse a listening frame written as the Go encoder writes it back to its value", async () => {
+    await fc.assert(
       fc.property(listening, (l) => {
         const frozen = { feed: 1, wire: l.wire };
         expect(parseListening(encodeListening(l))).toEqual({ kind: "ok", frozen, listening: l });
@@ -110,8 +110,8 @@ describe("the feed wire parsers", () => {
     );
   });
 
-  it("peek a listening frame of any other format to its frozen members only", () => {
-    fc.assert(
+  it("peek a listening frame of any other format to its frozen members only", async () => {
+    await fc.assert(
       fc.property(
         listening,
         fc.integer({ min: -(2 ** 53) + 1, max: 2 ** 53 - 1 }).filter((n) => n !== 1),
@@ -126,16 +126,16 @@ describe("the feed wire parsers", () => {
     );
   });
 
-  it("parse a Feed-Position value written as the Go formatter writes it back to its members", () => {
-    fc.assert(
+  it("parse a Feed-Position value written as the Go formatter writes it back to its members", async () => {
+    await fc.assert(
       fc.property(positions, (ps) => {
         expect(parsePosition(formatPosition(ps))).toEqual({ ok: true, positions: ps });
       }),
     );
   });
 
-  it("refuse a changed frame once any one kind is out of order", () => {
-    fc.assert(
+  it("refuse a changed frame once any one kind is out of order", async () => {
+    await fc.assert(
       fc.property(
         changed.filter((c) => c.kinds.length > 1),
         fc.nat(),

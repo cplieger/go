@@ -45,7 +45,7 @@ Make these edits:
 1. Change a log query, alert or test that matches `operating system error` to match the errno's own text, or `errno N`, N being the number in decimal. On macOS, a BSD or Windows, also change one that matches the old Linux text of an errno listed above to match its new text.
 2. Change a log query that matches a directory prefix in `stack` to match the file's base name.
 
-## Upgrading to v3.0.0-dev.14
+## CommandRunner returns a Command that stops its process group
 
 `CommandRunner` now returns a `*scheduler.Command` in place of an `*exec.Cmd`. The child always leads its own process group, and the `Command` stops that whole group, SIGTERM then SIGKILL after the grace, when the context ends and again after the child exits. Make these edits in order:
 
@@ -56,26 +56,26 @@ Make these edits:
 5. Budget a run's shutdown for two graces after the child's exit or the context's SIGTERM. The one exception is a copy inside your own reader or writer. `Wait` waits until a `Read` from a copied `Stdin` or a `Write` to a copied `Stdout` or `Stderr` returns.
 6. Treat an error matching `scheduler.ErrGroupSurvived` as a process group that outlived its SIGKILL. It matches whatever ended the child, a clean exit, a failed exit or a cancel, so check it before you classify the exit. `errors.Unwrap` on it returns the error it wraps, the one step 4 describes, nil when there is none, so you can still classify the exit.
 
-## Upgrading to v3.0.0-dev.12
+## A job panic logs stack in place of frames
 
 The executor's `job panicked` ERROR line now carries `slogx.PanicAttrs`'s attributes in place of `frames`: `panic_type`, the panic value's Go type, and `stack`, one string with a function name and a file position per frame. The file position is the full source path a build records, so build with `-trimpath` where the build machine's paths must not reach a log. Make this edit:
 
 1. Change a log query or alert that reads `frames` on `job panicked` to read `stack`.
 
-## Upgrading to v3.0.0-dev.11
+## Observer callbacks run asynchronously and in order
 
 `Observer.Transition` and `Observer.SlotWait` now run on one goroutine `Run` starts, in the order the transitions and waits happened, and `Run` returns once each has run. A panic in either ends the process instead of reaching the call that caused the transition. Make this edit:
 
 1. Do not assume an observer has seen a transition when the call that caused it returns: `Start` can answer before the job's `queued` transition is observed. Read the record or `Live()` for the state at that moment, and wait on the observed transition where you must know the observer has it.
 
-## Upgrading to v3.0.0-dev.7
+## History takes a list of kinds and binds cursors to the set
 
 `Records.History` now reads a set of kinds, so one page and one exact total can span several kinds. Make these edits in order:
 
 1. Change each `History(ctx, kind, page)` call to `History(ctx, []scheduler.Kind{kind}, page)`, and each `History(ctx, "", page)` to `History(ctx, nil, page)`. Where `kind` is a variable that may be `""`, pass `nil` when it is: an empty or nil list means every kind, and `""` inside a list is not a kind, so it matches no record.
 2. In a `Records` implementation, take `kinds []scheduler.Kind`. Count `Total` exactly over the set, leave the caller's `kinds` slice unmodified, and bind a cursor to the set, not to its spelling: the order of `kinds` and a repeated kind must not change the answer, and a cursor sent with another set must answer an error matching `ErrCursorInvalid`. `schedulertest.Records` now checks all of this.
 
-## Upgrading to v3.0.0-dev.4
+## RunLoop takes a Cadence, and Start refuses a reused key and waits for Run
 
 `RunLoop` now runs on a `Cadence`, the value `Executor.Schedule` takes, counted from the end of the last run that counts, and `Stamp.LastRun` answers that end. `Start` answers a key a stored job holds for another request with `ErrKeyMismatch`, and a start whose answer depends on the stored records waits until `Run` has read them. Make these edits in order:
 
