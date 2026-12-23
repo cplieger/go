@@ -43,6 +43,15 @@ func TestProxyConnectError_nil_receiver(t *testing.T) {
 			t.Errorf("ProxyConnectReason() = %v, want 0", r)
 		}
 	})
+	t.Run("zero_value", func(t *testing.T) {
+		var z ProxyConnectError
+		if r := z.ProxyConnectReason(); r != 0 {
+			t.Errorf("zero value ProxyConnectReason() = %v, want 0", r)
+		}
+		if got := z.Error(); got != "httpclient: proxy connect failed: ProxyConnectReason(0)" {
+			t.Errorf("zero value Error() = %q", got)
+		}
+	})
 	t.Run("placeOf", func(t *testing.T) {
 		if s := p.placeOf(); s != nil {
 			t.Errorf("placeOf() = %v, want nil", s)

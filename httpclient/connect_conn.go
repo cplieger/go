@@ -126,13 +126,14 @@ func (p *connectConns) drop(key <-chan struct{}) {
 // net/http writes nothing between the CONNECT and its answer.
 type connectConn struct {
 	net.Conn
+	ended      error // the window's last answer, under window
 	owner      *connectConns
 	key        <-chan struct{}
-	window     sync.Mutex // orders the window's deadline calls and phase
-	phase      windowPhase
+	window     sync.Mutex // orders the deadline calls, phase and ended
 	connecting atomic.Bool
 	answering  atomic.Bool
 	closed     atomic.Bool
+	phase      windowPhase
 }
 
 // windowPhase is where a connection's one CONNECT window stands.
@@ -150,13 +151,14 @@ const (
 func (c *connectConn) openWindow() error {
 	c.window.Lock()
 	defer c.window.Unlock()
-	if c.phase != windowUnopened {
+	if c.phase != windowUnopened || c.closed.Load() {
 		return nil
 	}
 	if err := c.SetDeadline(time.Now().Add(time.Duration(connectAnswerTimeout.Load()))); err != nil {
 		c.phase = windowEnded
+		c.ended = &ProxyConnectError{reason: ProxyDialFailed}
 		_ = c.Close()
-		return &ProxyConnectError{reason: ProxyDialFailed}
+		return c.ended
 	}
 	c.phase = windowOpen
 	c.connecting.Store(true)
@@ -173,29 +175,36 @@ func (c *connectConn) Read(b []byte) (int, error) {
 
 func (c *connectConn) Write(b []byte) (int, error) {
 	if c.answering.Load() {
-		_ = c.endWindow()
+		if err := c.endWindow(); err != nil {
+			return 0, err
+		}
 	}
 	n, err := c.Conn.Write(b)
 	return n, c.mark(err)
 }
 
 // endWindow ends the window for good, an unopened one included, and clears
-// the answer deadline. A connection whose deadline cannot be cleared is
-// closed, as proxy_dial_failed, so no tunnel keeps the bound.
+// the answer deadline; a later call returns the first one's answer. Failures
+// stay marked until the clear returns. A connection whose deadline cannot be
+// cleared is closed, as proxy_dial_failed, so no tunnel keeps the bound.
 func (c *connectConn) endWindow() error {
 	c.window.Lock()
 	defer c.window.Unlock()
+	if c.phase == windowEnded {
+		return c.ended
+	}
 	opened := c.phase == windowOpen
 	c.phase = windowEnded
 	if !opened {
 		return nil
 	}
-	c.connecting.Store(false)
 	if err := c.SetDeadline(time.Time{}); err != nil {
+		c.ended = &ProxyConnectError{reason: ProxyDialFailed}
 		_ = c.Close()
-		return &ProxyConnectError{reason: ProxyDialFailed}
 	}
-	return nil
+	c.connecting.Store(false)
+	c.answering.Store(c.ended != nil)
+	return c.ended
 }
 
 func (c *connectConn) mark(err error) error {
@@ -205,11 +214,13 @@ func (c *connectConn) mark(err error) error {
 	return &net.OpError{Op: opProxyConnect, Net: "tcp", Err: err}
 }
 
-// Close drops the connection once, however often net/http closes it.
+// Close drops and closes the connection once, however often net/http and
+// this package close it; a later call returns net.ErrClosed.
 func (c *connectConn) Close() error {
-	if c.closed.CompareAndSwap(false, true) {
-		c.owner.drop(c.key)
+	if !c.closed.CompareAndSwap(false, true) {
+		return net.ErrClosed
 	}
+	c.owner.drop(c.key)
 	return c.Conn.Close()
 }
 

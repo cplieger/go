@@ -4,11 +4,11 @@ This page lists, newest first, each change of httpclient that asks you to edit y
 
 ## Built transports ignore ProxyConnectHeader
 
-A transport `Transport`, `CATransport` or `New` builds, and every `Clone` of it, sends a `CONNECT` with only net/http's own headers: `Host`, net/http's default `User-Agent`, and a Basic `Proxy-Authorization` when the proxy URL chosen for it has userinfo. `ProxyConnectHeader` is ignored with no error, so a header set there no longer reaches any proxy, the one a clone is pointed at included.
+While the getter the builder set is installed, a transport `Transport`, `CATransport` or `New` builds, and every `Clone` of it, sends a `CONNECT` with only net/http's own headers: `Host`, net/http's default `User-Agent`, and a Basic `Proxy-Authorization` when the proxy URL chosen for it has userinfo. `ProxyConnectHeader` is ignored with no error, so a header set there no longer reaches any proxy, the one a clone is pointed at included.
 
 1. If you set `ProxyConnectHeader` to log in to a proxy with Basic credentials, remove it and put the login in the URL your proxy function returns for that proxy, such as `http://user:pass@proxy.example:3128`.
-2. For any other `CONNECT` header, remove the assignment and install your own `GetProxyConnectHeader` that returns the header only for the proxy it is meant for. It replaces the builder's, so a proxy's close or stall before its `CONNECT` answer is no longer typed and has no 59-second bound.
-3. A connection whose `SetDeadline` fails when the `CONNECT` is sent or when its answer arrives is now closed and fails as `proxy_dial_failed`, where it kept no bound or a stale one. If a dialer you pass with `WithDialContext` returns such a connection, make its `SetDeadline` work.
+2. For any other `CONNECT` header, remove the assignment and install your own `GetProxyConnectHeader` that returns the header only for the proxy it is meant for. It replaces the builder's, so a proxy's close or stall before its `CONNECT` answer is no longer typed and has no 59-second bound. A `Proxy-Authorization` it returns needs a proxy URL without userinfo, since net/http replaces it with Basic credentials from the URL's.
+3. A connection whose `SetDeadline` fails when the `CONNECT` is sent, or after a 200 answer, is now closed and fails as a `proxy_dial_failed` with no cause, where it kept no bound or a stale one; a refusal keeps its own reason. If a dialer you pass with `WithDialContext` returns such a connection, make its `SetDeadline` work.
 
 ## The proxy URL grammar and the retryable status rule come from proxyrule
 

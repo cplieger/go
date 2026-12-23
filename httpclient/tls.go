@@ -31,12 +31,12 @@ func CertPool(pem []byte) (*x509.CertPool, error) {
 
 // Transport returns a new transport with net/http's DefaultTransport
 // settings, never read from http.DefaultTransport, dialing direct unless opts
-// carry [WithProxy]; a nil option is skipped. It and every Clone of it
-// ignore ProxyConnectHeader: a CONNECT carries only net/http's own headers
-// and the chosen proxy URL's login. Its CONNECT typing survives
-// [WithDialContext] or a DialContext delegating to the returned one, not a
-// replaced DialContext or CONNECT hook. A request deadline under the 59-second
-// bound ends untyped: net/http dials apart from the request's context.
+// carry [WithProxy]; a nil option is skipped. With the getter it installs,
+// it and every Clone ignore ProxyConnectHeader: a CONNECT carries only
+// net/http's own headers and the chosen proxy URL's login. Its CONNECT typing
+// survives [WithDialContext] or a DialContext delegating to the returned one,
+// not a replaced DialContext or CONNECT hook. A request deadline under the
+// 59-second bound ends untyped: net/http dials apart from the request's context.
 func Transport(opts ...TransportOption) *http.Transport {
 	t := baseTransport()
 	for _, o := range opts {
