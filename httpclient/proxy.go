@@ -2,6 +2,7 @@ package httpclient
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/url"
@@ -65,14 +66,18 @@ func ProxyFunc(httpProxy, httpsProxy, noProxy string) (func(*http.Request) (*url
 }
 
 // checkProxySetting returns in's refusal when its non-empty value v breaks
-// the grammar, else nil. ParseURL's refusal is always a *proxyrule.Error.
+// the grammar, else nil. The refusal carries the *proxyrule.Error's reason;
+// any other error from ParseURL is refused as Unparsable.
 func checkProxySetting(in ProxyInput, v string) error {
 	if v == "" {
 		return nil
 	}
 	if _, err := proxyrule.ParseURL(v); err != nil {
-		pe, _ := err.(*proxyrule.Error) //nolint:errorlint // ParseURL returns the bare *Error
-		return &ProxyError{Input: in, Reason: pe.Reason}
+		reason := proxyrule.Unparsable
+		if pe, ok := errors.AsType[*proxyrule.Error](err); ok {
+			reason = pe.Reason
+		}
+		return &ProxyError{Input: in, Reason: reason}
 	}
 	return nil
 }

@@ -164,6 +164,10 @@
     {"url": "socks5h://user:pass@proxy:1080", "verdict": "accept"},
     {"url": "socks5h://-proxy:1080", "verdict": "bad_host"},
     {"url": "socks5://::1:1080", "verdict": "bad_host"},
-    {"url": "socks5h://::1:1080", "verdict": "bad_host"}
+    {"url": "socks5h://::1:1080", "verdict": "bad_host"},
+    {"url": "socks5://2001:db8::12:1080", "verdict": "bad_host"},
+    {"url": "socks5h://2001:db8::12:1080", "verdict": "bad_host"},
+    {"url": "socks5://fe80::1%25eth0:1080", "verdict": "bad_host"},
+    {"url": "socks5h://fe80::1%25eth0:1080", "verdict": "bad_host"}
   ]
 }

@@ -591,7 +591,7 @@ func TestWithProxy_refusesAnUnusableProxyURL(t *testing.T) {
 		"query":                 {edit: func(u *url.URL) { u.RawQuery = "a=1" }, want: ProxyInvalidURL, named: true},
 		"empty query":           {edit: func(u *url.URL) { u.ForceQuery = true }, want: ProxyInvalidURL, named: true},
 		"fragment":              {edit: func(u *url.URL) { u.Fragment = "f" }, want: ProxyInvalidURL, named: true},
-		"opaque":                {edit: func(u *url.URL) { u.Opaque = "x"; u.Host = "" }, want: ProxyInvalidURL},
+		"opaque":                {edit: func(u *url.URL) { u.Opaque = "x" }, want: ProxyInvalidURL, named: true},
 		"no host":               {edit: func(u *url.URL) { u.Host = ":3128" }, want: ProxyInvalidURL},
 		"port 0":                {edit: func(u *url.URL) { u.Host = "127.0.0.1:0" }, want: ProxyInvalidURL},
 		"port over 65535":       {edit: func(u *url.URL) { u.Host = "127.0.0.1:65536" }, want: ProxyInvalidURL},
@@ -784,7 +784,7 @@ func TestCheckProxyURL_matchesTheDial(t *testing.T) {
 		"query":    {scheme: "http", user: login, want: ProxyInvalidURL, edit: func(u *url.URL) { u.RawQuery = "k=" + proxyPassword }},
 		"fragment": {scheme: "http", user: login, want: ProxyInvalidURL, edit: func(u *url.URL) { u.Fragment = proxyPassword }},
 		"opaque": {
-			scheme: "http", user: login, want: ProxyInvalidURL, edit: func(u *url.URL) { u.Opaque, u.Host = proxyPassword, "" },
+			scheme: "http", user: login, want: ProxyInvalidURL, edit: func(u *url.URL) { u.Opaque = proxyPassword },
 		},
 		"numeric last label": {
 			scheme: "http", user: login, want: ProxyInvalidURL, edit: func(u *url.URL) { u.Host = "proxy.123:3128" },
