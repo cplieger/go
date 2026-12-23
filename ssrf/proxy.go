@@ -218,11 +218,11 @@ func CheckProxyURL(u *url.URL) error {
 
 // parseProxyURL validates u, returning its target and 0, or the target and
 // the reason u is unusable. [proxyrule.CheckURL], the one proxy URL grammar,
-// judges u first: an unsupported scheme is ProxySchemeRefused and any other
-// refusal ProxyInvalidURL. Then socks5h is refused, since its proxy would
-// resolve the target unchecked, and a zoned IP literal, which names an
-// interface of this host. The target's addr is set whenever the grammar
-// admits u's host and port and the host has no zone, for the error to carry.
+// judges u first, and ruleReason names its refusal. Then socks5h is refused,
+// since its proxy would resolve the target unchecked, and a zoned IP literal,
+// which names an interface of this host. The target's addr is set whenever
+// the grammar admits u's host and port and the host has no zone, for the
+// error to carry.
 func parseProxyURL(u *url.URL) (*proxyTarget, ProxyReason) {
 	pt := &proxyTarget{scheme: u.Scheme, host: u.Hostname(), port: proxyDefaultPort(u.Scheme)}
 	if p := u.Port(); p != "" {
