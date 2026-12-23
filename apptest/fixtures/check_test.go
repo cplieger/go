@@ -287,7 +287,7 @@ func TestCheckReportsEachFindingAsATestError(t *testing.T) {
 	}
 	r := run(t, func(tb testing.TB) { fixtures.Check(tb, fsys, policy()) })
 	want := []string{
-		"fixtures: a/one.json: file: not an answer: not JSON at byte 1",
+		"fixtures: a/one.json: file: not an answer: not JSON at byte 0",
 		"fixtures: b.json: request: marker token=",
 	}
 	if r.fatal != "" || !slices.Equal(r.errors, want) {

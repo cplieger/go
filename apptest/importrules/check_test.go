@@ -1,6 +1,7 @@
 package importrules
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"go/parser"
@@ -351,7 +352,7 @@ func TestCheckFailuresQuoteNoOutsideText(t *testing.T) {
 	})
 	t.Run("go list output that is not JSON", func(t *testing.T) {
 		t.Chdir(plant(t))
-		fakeGo(t, canary+" {")
+		fakeGo(t, canary+" it's {")
 		r := runCheck(t, rules)
 		if want := "importrules: go list in build 1: its output is not JSON"; r.fatal != want {
 			t.Errorf("fatal = %q, want %q", r.fatal, want)
@@ -386,11 +387,13 @@ func TestCheckFailuresQuoteNoOutsideText(t *testing.T) {
 }
 
 // fakeGo puts a go command first on PATH that reports the working
-// directory's go.mod, ignores no directive and prints list for go list.
+// directory's go.mod for go env, answers {} to go mod edit -json and prints
+// list, read from a file beside it, for go list.
 func fakeGo(t *testing.T, list string) {
 	t.Helper()
 	bin := t.TempDir()
-	write(t, filepath.Join(bin, "go"), "#!/bin/sh\ncase \"$1\" in\nenv) echo \"$(pwd)/go.mod\" ;;\nmod) echo '{}' ;;\n*) echo '"+list+"' ;;\nesac\n")
+	write(t, filepath.Join(bin, "list"), list+"\n")
+	write(t, filepath.Join(bin, "go"), "#!/bin/sh\ncase \"$1\" in\nenv) echo \"$(pwd)/go.mod\" ;;\nmod) echo '{}' ;;\n*) while IFS= read -r l; do printf '%s\\n' \"$l\"; done < \"${0%/*}/list\" ;;\nesac\n")
 	if err := os.Chmod(filepath.Join(bin, "go"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -537,10 +540,21 @@ func TestModuleRoot(t *testing.T) {
 			t.Errorf("err = %v, want no module", err)
 		}
 	})
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
 	t.Run("go not on PATH", func(t *testing.T) {
 		t.Setenv("PATH", "")
-		if _, err := moduleRoot(t.Context()); err == nil || !strings.Contains(err.Error(), "go env GOMOD") {
-			t.Errorf("err = %v, want the failed go env GOMOD", err)
+		for _, ctx := range []context.Context{t.Context(), ended} {
+			_, err := moduleRoot(ctx)
+			if !errors.Is(err, exec.ErrNotFound) || !strings.HasPrefix(err.Error(), "go env GOMOD: ") {
+				t.Errorf("err = %v, want go env GOMOD and exec.ErrNotFound", err)
+			}
+		}
+	})
+	t.Run("a context that ended before the command", func(t *testing.T) {
+		_, err := moduleRoot(ended)
+		if !errors.Is(err, context.Canceled) || err.Error() != "go env GOMOD: context canceled" {
+			t.Errorf("err = %v, want go env GOMOD: context canceled", err)
 		}
 	})
 }

@@ -47,9 +47,10 @@ func (r Request) Route() string { return r.Method + " " + r.URI }
 
 // NewReplay returns a Replay answering a request whose route, "METHOD
 // RequestURI", is a key of routes with that answer; any other request is
-// answered 404 with no header and no body and kept as a miss. A malformed
-// key, or an answer Encode would refuse for its status, headers or body,
-// fails t, naming the route by its number in key order, counting from 1.
+// answered 404 with no recorded header and no body and kept as a miss. A
+// malformed key, or an answer Encode would refuse for its status, headers
+// or body, fails t, naming the route by its number in key order, counting
+// from 1.
 func NewReplay(t testing.TB, routes map[string]Answer) *Replay {
 	t.Helper()
 	p := &Replay{routes: make(map[string]Answer, len(routes))}
@@ -89,8 +90,8 @@ func checkRoute(route string) error {
 }
 
 // ServeHTTP writes the request's answer: its status, its headers under their
-// recorded names and its body; Go's server adds the framing headers and can
-// add Connection: close. A request whose body is longer than MaxRequestBody
+// recorded names and its body; Go's server controls the framing and
+// connection headers. A request whose body is longer than MaxRequestBody
 // is answered 413, even when the read also failed, and any other whose body
 // cannot be read 400; both are kept as misses.
 func (p *Replay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -166,7 +167,8 @@ func (p *Replay) Server(t testing.TB) *httptest.Server {
 }
 
 // Requests returns every request served, answered or not, in the order they
-// were recorded, each once its body was read.
+// were recorded, each once the read of its body ended, a failed or capped
+// read included; requests sent at the same time come in no set order.
 func (p *Replay) Requests() []Request {
 	p.mu.Lock()
 	defer p.mu.Unlock()

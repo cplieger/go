@@ -55,7 +55,7 @@ func (f Finding) String() string { return f.File + ": " + f.Where + ": " + f.Rul
 // or a tree it cannot walk or read, naming a directory or a file by its
 // number in walk order, all counting from 1. Every entry that is not a
 // directory counts as a file. The root is directory 1, named "the root" when
-// it cannot be opened. An I/O error keeps only its class for errors.Is.
+// its stat fails. An I/O error keeps only its class for errors.Is.
 func Scan(fsys fs.FS, p Policy) ([]Finding, error) { //nolint:gocritic // hugeParam: a test builds its Policy inline at the call
 	findings, _, err := scan(fsys, &p)
 	return findings, err
@@ -418,7 +418,7 @@ func (w *fieldWalk) member() error {
 	if err != nil {
 		return err
 	}
-	at := next(w.body, w.dec.InputOffset(), ":")
+	at := tokenAt(w.body, w.dec.InputOffset(), ':')
 	v, err := w.dec.Token()
 	if err != nil {
 		return err

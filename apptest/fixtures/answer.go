@@ -42,9 +42,10 @@ var members = []string{"source", "read", "request", "status", "headers", "body"}
 
 var errBody = errors.New("body is neither a string nor a base64 object")
 
-// Decode returns the answer a file holds. Its error names the member that
-// failed or the offset of the byte where the file failed, counting from 0,
-// never a value.
+// Decode returns the answer a file holds. Its error never quotes the file.
+// It names the member, the header by its number or a byte offset counting
+// from 0, where one applies. A syntax error names the byte where the token
+// it could not read starts, or says the file ends early when no byte is left.
 func Decode(b []byte) (Answer, error) {
 	if err := strict(b); err != nil {
 		return Answer{}, err
@@ -109,85 +110,123 @@ func strict(b []byte) error {
 	if !utf8.Valid(b) {
 		return fmt.Errorf("not UTF-8 at byte %d", invalidUTF8(b))
 	}
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.UseNumber()
-	tok, err := dec.Token()
+	r := reader{dec: json.NewDecoder(bytes.NewReader(b)), b: b}
+	r.dec.UseNumber()
+	tok, _, err := r.token(0)
 	if err != nil {
-		return syntaxError(b, err)
+		return err
 	}
 	if tok != json.Delim('{') {
 		return errors.New("not a JSON object")
 	}
-	if err := object(dec, b, true); err != nil {
+	if err := r.object(true); err != nil {
 		return err
 	}
-	if off := next(b, dec.InputOffset(), ""); off < int64(len(b)) {
+	if off := r.at(0); off < int64(len(b)) {
 		return fmt.Errorf("text after the object at byte %d", off)
 	}
 	return nil
 }
 
+// reader reads a file's tokens and places a syntax error itself:
+// encoding/json documents the offset of the tokens it returns
+// (InputOffset), not where a token it refuses went wrong. So the error
+// names the byte where the next token starts, past white space and the one
+// comma or colon the grammar expects there, and the token reader decides
+// only whether that token is JSON.
+type reader struct {
+	dec *json.Decoder
+	b   []byte
+}
+
+// at returns where the next token starts: tokenAt from the end of the last
+// token read.
+func (r *reader) at(sep byte) int64 { return tokenAt(r.b, r.dec.InputOffset(), sep) }
+
+// tokenAt returns the offset of the first byte at or after off in b that is
+// not JSON white space, past one sep when sep is that byte (0 skips none).
+func tokenAt(b []byte, off int64, sep byte) int64 {
+	off = space(b, off)
+	if sep != 0 && off < int64(len(b)) && b[off] == sep {
+		off = space(b, off+1)
+	}
+	return off
+}
+
+func space(b []byte, off int64) int64 {
+	for off < int64(len(b)) && strings.IndexByte(" \t\r\n", b[off]) >= 0 {
+		off++
+	}
+	return off
+}
+
+// token reads the token that starts at r.at(sep) and returns that offset.
+func (r *reader) token(sep byte) (json.Token, int64, error) {
+	at := r.at(sep)
+	tok, err := r.dec.Token()
+	switch {
+	case err == nil:
+		return tok, at, nil
+	case at == int64(len(r.b)):
+		return nil, at, errors.New("not JSON: the file ends early")
+	}
+	return nil, at, fmt.Errorf("not JSON at byte %d", at)
+}
+
+// closes reports whether the next byte is end, which may close an object or
+// array before its first item or right after an item, never after a comma.
+func (r *reader) closes(end byte) bool {
+	off := r.at(0)
+	return off < int64(len(r.b)) && r.b[off] == end
+}
+
 // object reads an object's members after its '{' and its '}', refusing a
 // member that repeats; top also refuses one outside the answer's members.
-func object(dec *json.Decoder, b []byte, top bool) error {
+func (r *reader) object(top bool) error {
 	seen := map[string]bool{}
-	for dec.More() {
-		if err := member(dec, b, seen, top); err != nil {
+	for sep := byte(0); !r.closes('}'); sep = ',' {
+		tok, at, err := r.token(sep)
+		if err != nil {
+			return err
+		}
+		key, _ := tok.(string)
+		switch {
+		case top && !slices.Contains(members, key):
+			return fmt.Errorf("an unknown member at byte %d", at)
+		case seen[key]:
+			return fmt.Errorf("a member repeats at byte %d", at)
+		}
+		seen[key] = true
+		if err := r.value(':'); err != nil {
 			return err
 		}
 	}
-	_, err := dec.Token()
-	return syntaxError(b, err)
+	_, _, err := r.token(0)
+	return err
 }
 
-func member(dec *json.Decoder, b []byte, seen map[string]bool, top bool) error {
-	at := next(b, dec.InputOffset(), ",")
-	tok, err := dec.Token()
+func (r *reader) value(sep byte) error {
+	tok, _, err := r.token(sep)
 	if err != nil {
-		return syntaxError(b, err)
-	}
-	key, _ := tok.(string)
-	switch {
-	case top && !slices.Contains(members, key):
-		return fmt.Errorf("an unknown member at byte %d", at)
-	case seen[key]:
-		return fmt.Errorf("a member repeats at byte %d", at)
-	}
-	seen[key] = true
-	return value(dec, b)
-}
-
-func value(dec *json.Decoder, b []byte) error {
-	tok, err := dec.Token()
-	if err != nil {
-		return syntaxError(b, err)
+		return err
 	}
 	switch tok {
 	case json.Delim('{'):
-		return object(dec, b, false)
+		return r.object(false)
 	case json.Delim('['):
-		return array(dec, b)
+		return r.array()
 	}
 	return nil
 }
 
-func array(dec *json.Decoder, b []byte) error {
-	for dec.More() {
-		if err := value(dec, b); err != nil {
+func (r *reader) array() error {
+	for sep := byte(0); !r.closes(']'); sep = ',' {
+		if err := r.value(sep); err != nil {
 			return err
 		}
 	}
-	_, err := dec.Token()
-	return syntaxError(b, err)
-}
-
-// next returns the offset of the first byte at or after off that is neither
-// JSON whitespace nor in skip.
-func next(b []byte, off int64, skip string) int64 {
-	for off < int64(len(b)) && strings.IndexByte(" \t\r\n"+skip, b[off]) >= 0 {
-		off++
-	}
-	return off
+	_, _, err := r.token(0)
+	return err
 }
 
 func invalidUTF8(b []byte) int {
@@ -201,29 +240,9 @@ func invalidUTF8(b []byte) int {
 	return len(b)
 }
 
-// syntaxError and typeError drop encoding/json's text, which quotes the
-// character or the member name it stopped at. syntaxError takes the offset
-// from a parse of the whole file b, since the token reader can report one
-// before punctuation it read apart.
-func syntaxError(b []byte, err error) error {
-	if err == nil {
-		return nil
-	}
-	var v any
-	se, ok := errors.AsType[*json.SyntaxError](json.Unmarshal(b, &v))
-	if !ok {
-		return errors.New("not JSON")
-	}
-	// The offset counts the bytes read, the failing one included. A file
-	// that ends early fails one byte later once a space is added.
-	if more, ok := errors.AsType[*json.SyntaxError](json.Unmarshal(append(slices.Clip(b), ' '), &v)); ok && more.Offset > se.Offset {
-		return errors.New("not JSON: the file ends early")
-	}
-	return fmt.Errorf("not JSON at byte %d", se.Offset-1)
-}
-
-// typeError names the answer member holding the wrong type; encoding/json's
-// offset points at a value's end or inside it, depending on its kind.
+// typeError names the answer member holding the wrong type and drops
+// encoding/json's text, which quotes the member's name. It gives no offset:
+// encoding/json's points at a value's end or inside it, by its kind.
 func typeError(err error) error {
 	if te, ok := errors.AsType[*json.UnmarshalTypeError](err); ok {
 		if field, _, _ := strings.Cut(te.Field, "."); slices.Contains(members, field) {

@@ -23,18 +23,14 @@ import (
 	"github.com/cplieger/go/apptest/internal/ioclass"
 )
 
-// Check runs every rule against the module that holds the calling test's
-// working directory, in the GOOS=linux untagged build, in each build an
-// option adds, and over every .go file `./...` covers whatever its build
-// constraints. It reports each violation and each pattern that matches no
-// package with t.Errorf, and a refused rule or a module that cannot be
-// listed with t.Fatalf. A failure names a rule by its index in rules, a
-// pattern by its number and a build by its number (the default build is 1,
-// the options' builds follow in order). It names a package whose import
-// path is under the module's path by that path relative to the module's, a
-// standard-library package by its path, and any other package as "a package
-// outside the module". It never quotes the go command's output or a
-// parser's or the file system's text.
+// Check runs every rule against the calling test's module in the GOOS=linux
+// untagged build (build 1), in each build an option adds (in order, from 2)
+// and over every .go file `./...` covers whatever its build constraints.
+// Violations and patterns that match no package go to t.Errorf; a refused
+// rule or a module it cannot list goes to t.Fatalf. A failure names a rule
+// by its index, a pattern by its number, a package under the module by its
+// relative path, a standard one by its path and any other as "a package
+// outside the module"; it prints no tool's or file system's own text.
 func Check(t testing.TB, rules []Rule, opts ...Option) {
 	t.Helper()
 	root, err := moduleRoot(t.Context())
@@ -86,19 +82,19 @@ func runGo(ctx context.Context, dir string, env []string, label string, args ...
 // class.
 var errGoFailed = errors.New("the command could not run")
 
-// goFailure is err, a failed go command's, as its class: the end of ctx
-// (which a killed command's exit status would hide), its exit status with
-// the advice to run it by hand, a go command not found, or the I/O class of
-// a failed start.
+// goFailure is err, a failed go command's, as its class: a go command not
+// found; the end of ctx, when os/exec returned it or the command exited
+// after it (a killed command's exit status would hide it); its exit status
+// with the advice to run it by hand; or the I/O class of a failed start.
 func goFailure(ctx context.Context, err error) error {
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return ctxErr
-	}
-	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
-		return fmt.Errorf("exit status %d; run the command by hand in the module to see why", exit.ExitCode())
-	}
-	if errors.Is(err, exec.ErrNotFound) {
+	exit, exited := errors.AsType[*exec.ExitError](err)
+	switch ctxErr := ctx.Err(); {
+	case errors.Is(err, exec.ErrNotFound):
 		return exec.ErrNotFound
+	case ctxErr != nil && (exited || errors.Is(err, ctxErr)):
+		return ctxErr
+	case exited:
+		return fmt.Errorf("exit status %d; run the command by hand in the module to see why", exit.ExitCode())
 	}
 	if class := ioclass.Of(err); class != ioclass.ErrOther {
 		return class
