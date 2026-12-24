@@ -4,6 +4,7 @@
 package serve
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -11,10 +12,12 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cplieger/go/api"
@@ -33,20 +36,34 @@ type Config struct {
 
 	PublicURLs []string // https addresses the app is reached by
 	Aliases    []string // further ones
-	Proxies    []string // addresses of trusted proxies on this machine
-	Cookies    []string // names of the cookies the app sets
+	// Proxies are the addresses of the proxies in front. Each must say in
+	// X-Forwarded-For and X-Forwarded-Proto who asks and how they came, and must
+	// not also pass raw connections on to these ports: whoever came through one
+	// could then say so themselves.
+	Proxies []string
+	// Home are further networks whose callers are sure to be themselves, such as
+	// "172.20.0.0/16" for a second Docker network with other apps in it. The
+	// app sees by itself only the network its way out goes through.
+	Home    []string
+	Cookies []string // names of the cookies the app sets
 
-	Page    http.Handler // everything outside /api/; nil answers not_found
-	Foreign []Foreign    // addresses outside /api/ for programs with a protocol of their own
-	Retired []Retired    // addresses this app had once
-	Metrics http.Handler // nil answers an empty page
+	Page http.Handler // everything outside /api/; nil answers not_found
+	// PageRules is another Content-Security-Policy than the strict one, for a
+	// page that cannot do with it. What the page sets by itself does not count.
+	PageRules string
+	Foreign   []Foreign    // addresses outside /api/ for programs with a protocol of their own
+	Retired   []Retired    // addresses this app had once
+	Metrics   http.Handler // nil answers an empty page
 	// Count hears of every answered request: route is the address as the call
 	// has it, such as /api/titles/{id}, or "unmatched". A few values each, so
 	// they can name a series.
 	Count      func(method, route string, status int, took time.Duration)
 	Ready      func() error // nil is always ready
-	NoHomeKeys bool         // refuse keys over plain HTTP also from the home network
+	NoHomeKeys bool         // take keys and feeds only encrypted, from the home network too
+	OpsHosts   []string     // names the third port is asked by from other machines or containers
 	Log        *slog.Logger
+
+	still time.Duration // for the tests
 }
 
 // Server is an app whose ports are open but not served yet.
@@ -54,11 +71,26 @@ type Server struct {
 	HTTPS, Plain, Ops net.Addr
 	run               func() error
 	close             func() error
+	used              atomic.Bool
 }
 
 // Run serves until the context of Open ends, then ends the held calls and
-// lets the others finish.
-func (s *Server) Run() error { return errors.Join(s.run(), s.close()) }
+// lets the others finish. It runs once.
+func (s *Server) Run() error {
+	if s.used.Swap(true) {
+		return errors.New("serve: Run or Close was called before")
+	}
+	return errors.Join(s.run(), s.close())
+}
+
+// Close closes the ports of an app that will not Run. After Run it does
+// nothing.
+func (s *Server) Close() error {
+	if s.used.Swap(true) {
+		return nil
+	}
+	return s.close()
+}
 
 type front struct {
 	h         *api.API
@@ -66,6 +98,10 @@ type front struct {
 	cfg       Config
 	trusted   *httpserver.TrustedProxies
 	forwarder func(netip.Addr) bool
+	homes     []netip.Prefix  // Config.Home
+	names     map[string]bool // the app's own host names
+	still     time.Duration
+	rules     map[string]string
 }
 
 // Open checks cfg, makes or loads the certificates and opens the ports.
@@ -99,7 +135,8 @@ func open(ctx context.Context, h *api.API, cfg Config, forwarder func(netip.Addr
 	if err = httpserver.CheckListenAddrs(https, plain, httpserver.ListenSetting{Name: "Config.Ops", Addr: cfg.Ops}); err != nil {
 		return nil, fmt.Errorf("serve: %w", err)
 	}
-	if wrong := errors.Join(checkCalls(h), checkAddresses(cfg.Foreign, cfg.Retired)); wrong != nil {
+	homes, noNetwork := networks(cfg.Home)
+	if wrong := errors.Join(noNetwork, checkCalls(h), checkAddresses(cfg.Foreign, cfg.Retired)); wrong != nil {
 		return nil, wrong
 	}
 	var all opened
@@ -139,13 +176,19 @@ func open(ctx context.Context, h *api.API, cfg Config, forwarder func(netip.Addr
 	}
 	all = append(all, func() error { return closeUnless(&served, plainLn) })
 
-	f := &front{h: h, cfg: cfg, trusted: trusted, forwarder: forwarder}
+	f := &front{
+		h: h, cfg: cfg, trusted: trusted, forwarder: forwarder, homes: homes, names: ownNames(cfg), still: cmp.Or(cfg.still, stillness),
+		rules: map[string]string{
+			"Content-Security-Policy": cmp.Or(cfg.PageRules, strict), "X-Frame-Options": "DENY",
+			"X-Content-Type-Options": "nosniff", "Cross-Origin-Opener-Policy": "same-origin",
+		},
+	}
 	stopping := make(chan struct{})
 	opsCtx, endOps := context.WithCancel(ctx)
 	all = append(all, func() error { endOps(); return nil })
 	ops, err := httpserver.ListenOps(opsCtx, httpserver.OpsConfig{
 		Addr: cfg.Ops, Setting: "Config.Ops", Logger: cfg.Log, Metrics: orEmpty(cfg.Metrics),
-		Healthz: orEmpty(nil), Readyz: ready(cfg.Ready, stopping),
+		Healthz: orEmpty(nil), Readyz: ready(cfg.Ready, stopping), Hosts: cfg.OpsHosts, HostsSetting: "Config.OpsHosts",
 	})
 	if err != nil {
 		return nil, fmt.Errorf("serve: %w", err)
@@ -186,10 +229,12 @@ func (f *front) behind(gate httpserver.Middleware) *http.Server {
 	if count := f.cfg.Count; count != nil {
 		logging = append(logging, httpserver.WithRecordRouteMetric(func(m httpserver.RequestMetric) { count(m.Method, m.Path, m.Status, m.Latency) }))
 	}
-	return httpserver.New(httpserver.Chain(f.routes(),
-		httpserver.SecurityHeaders(pageRules...), httpserver.Logging(logging...),
+	s := httpserver.New(httpserver.Chain(f.routes(),
+		f.patience, httpserver.SecurityHeaders(pageRules...), httpserver.Logging(logging...),
 		httpserver.Recoverer(httpserver.WithRecoverLogger(f.cfg.Log), httpserver.WithRecoverResponder(f.refuse)),
-		f.foreign, gate))
+		f.foreign, gate), httpserver.WithSlogErrorLog(slog.LevelWarn))
+	s.DisableGeneralOptionsHandler = true // "OPTIONS *" is a request like any other
+	return s
 }
 
 // checkCalls refuses a call at an address the page would answer for.
@@ -206,10 +251,12 @@ func checkCalls(h *api.API) error {
 // runs or sends to is the app's own, and nobody else shows it in a frame. An
 // answer of a call has stricter ones.
 var pageRules = []httpserver.SecurityOption{
-	httpserver.WithCSP("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"),
+	httpserver.WithCSP(strict),
 	httpserver.WithReferrerPolicy("same-origin"), // a followed link does not tell the app's name
 	httpserver.WithCOOP("same-origin"),
 }
+
+const strict = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 
 func closeUnless(served *bool, ln net.Listener) error {
 	if *served {
@@ -296,6 +343,10 @@ func (f *front) home(gate httpserver.Middleware) httpserver.Middleware {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch f.fromHome(r) {
 			case homeYes:
+				if !f.knows(r.Host) { // a page of somebody else's that calls this address by its own name
+					f.h.Refuse(w, sameID(r), f.refusal(api.HostNotAllowed))
+					return
+				}
 				in := api.WithUnencrypted(r)
 				defer func() { r.Pattern = in.Pattern }()
 				direct.ServeHTTP(w, in)
@@ -324,7 +375,7 @@ var relayed = []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Proto", "X-F
 func (f *front) fromHome(r *http.Request) homeAnswer {
 	keys := r.Header.Values("Authorization")
 	scheme, _, _ := strings.Cut(strings.Join(keys, ","), " ")
-	if f.cfg.NoHomeKeys || !isCall(r) || len(keys) != 1 || !strings.EqualFold(scheme, "Bearer") || len(r.Header.Values("Cookie")) > 0 {
+	if !isCall(r) || len(keys) != 1 || !strings.EqualFold(scheme, "Bearer") || len(r.Header.Values("Cookie")) > 0 {
 		return homeNo
 	}
 	return f.near(r)
@@ -343,10 +394,67 @@ func (f *front) encrypted(r *http.Request) bool {
 // stands between and does not say it.
 func (f *front) client(r *http.Request) netip.Addr {
 	who := httpserver.ResolveClient(r, f.trusted.Live()...)
-	if who.PeerTrusted != who.Forwarded || who.UntrustedForwarding || f.forwarder(who.IP) {
+	from := who.IP.Unmap()
+	if who.PeerTrusted != who.Forwarded || !who.PeerTrusted && passedOn(r) || f.hides(from) {
 		return netip.Addr{}
 	}
-	return who.IP.Unmap()
+	return from
+}
+
+// hides reports that others may stand behind a, as behind a gateway.
+func (f *front) hides(a netip.Addr) bool {
+	for _, home := range f.homes {
+		if home.Contains(a) && a != home.Masked().Addr().Next() { // the first address is Docker's gateway
+			return false
+		}
+	}
+	return f.forwarder(a)
+}
+
+func passedOn(r *http.Request) bool {
+	return slices.ContainsFunc(relayed, func(name string) bool { return len(r.Header.Values(name)) > 0 })
+}
+
+// networks reads Config.Home.
+func networks(all []string) (out []netip.Prefix, err error) {
+	for _, s := range all {
+		p, wrong := netip.ParsePrefix(s)
+		if wrong != nil || !p.Addr().IsPrivate() || p.Masked() != p {
+			err = errors.Join(err, fmt.Errorf("serve: Config.Home: %q is no private network such as 172.20.0.0/16", s))
+			continue
+		}
+		out = append(out, p)
+	}
+	return out, err
+}
+
+// ownNames are the names in the app's addresses.
+func ownNames(cfg Config) map[string]bool {
+	out := map[string]bool{cfg.Name + ".internal": true}
+	for _, s := range slices.Concat(cfg.PublicURLs, cfg.Aliases) {
+		if u, err := url.Parse(s); err == nil && u.Host != "" {
+			out[strings.ToLower(u.Hostname())] = true
+		} else {
+			out[hostOf(s)] = true
+		}
+	}
+	return out
+}
+
+func hostOf(hostport string) string {
+	host, _, err := net.SplitHostPort(hostport)
+	if err != nil {
+		host = hostport
+	}
+	return strings.ToLower(strings.TrimSuffix(strings.Trim(host, "[]"), "."))
+}
+
+// knows reports a host name nobody outside can own: an address, a name of the
+// app's, or one without a dot, such as a container's.
+func (f *front) knows(hostport string) bool {
+	host := hostOf(hostport)
+	_, err := netip.ParseAddr(host)
+	return err == nil || host != "" && !strings.Contains(host, ".") || f.names[host]
 }
 
 // near says yes only when all is certain: sent by the caller itself, from a
@@ -355,15 +463,10 @@ func (f *front) client(r *http.Request) netip.Addr {
 func (f *front) near(r *http.Request) homeAnswer {
 	who := httpserver.ResolveClient(r, f.trusted.Live()...)
 	peer := who.Peer.Unmap()
-	if who.PeerTrusted || !peer.IsValid() || !peer.IsPrivate() && !peer.IsLoopback() {
+	if f.cfg.NoHomeKeys || who.PeerTrusted || !peer.IsValid() || !peer.IsPrivate() && !peer.IsLoopback() {
 		return homeNo
 	}
-	for _, name := range relayed {
-		if len(r.Header.Values(name)) > 0 {
-			return homeUnknown
-		}
-	}
-	if f.forwarder(peer) {
+	if passedOn(r) || f.hides(peer) {
 		return homeUnknown
 	}
 	return homeYes

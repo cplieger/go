@@ -195,6 +195,7 @@ func (p *paced) Write(b []byte) (int, error) {
 	_ = http.NewResponseController(p.ResponseWriter).SetWriteDeadline(time.Now().Add(stillness))
 	n, err := p.ResponseWriter.Write(b)
 	p.err = err
+	_ = http.NewResponseController(p.ResponseWriter).SetWriteDeadline(time.Time{}) // the source may take its time
 	return n, err
 }
 

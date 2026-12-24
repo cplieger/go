@@ -1,12 +1,14 @@
 package serve
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/cplieger/go/api"
@@ -96,18 +98,28 @@ func (f *front) foreignAt(r *http.Request) *Foreign {
 	return nil
 }
 
-// loggedPath leaves out of the log what follows a foreign address: some
-// programs carry their secret in the path.
+// loggedPath leaves out of the log what may be a secret: what follows a foreign
+// address, also a mistyped one, and what a call takes from its address. The
+// path of a page is logged as it is.
 func (f *front) loggedPath(r *http.Request) string {
 	switch p := path.Clean(r.URL.Path); {
 	case f.foreignAt(r) != nil:
 		return f.foreignAt(r).Path
 	case f.retiredAt(p) != nil:
 		return f.retiredAt(p).Path
-	case p != r.URL.Path && p+"/" != r.URL.Path:
-		return "(crooked)" // perhaps a foreign address, mistyped
+	case p != r.URL.Path && p+"/" != r.URL.Path || f.mistyped(p):
+		return "(crooked)"
+	case isCall(r):
+		_, at, _ := strings.Cut(r.Pattern, " ")
+		return cmp.Or(at, "(no call)")
 	}
 	return r.URL.Path
+}
+
+// mistyped reports a foreign address in p, in other letters or further down.
+func (f *front) mistyped(p string) bool {
+	p = strings.ToLower(p)
+	return slices.ContainsFunc(f.cfg.Foreign, func(x Foreign) bool { return strings.Contains(p, strings.ToLower(x.Path)+"/") })
 }
 
 // foreign answers the foreign addresses before the gate, which would refuse
@@ -177,6 +189,9 @@ func (f *front) refuse(w http.ResponseWriter, r *http.Request, status int, code 
 	if !ok {
 		f.cfg.Log.ErrorContext(r.Context(), "serve: the gate refuses with a code nobody described", "code", code, "status", status, "message", message)
 		known = api.Internal
+	}
+	for _, name := range []string{"Set-Cookie", "Location"} {
+		w.Header().Del(name) // of an answer that broke
 	}
 	if x := f.foreignAt(r); x != nil {
 		refuseForeign(w, r, x, known)
