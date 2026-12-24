@@ -24,9 +24,24 @@ func (o proxyOption) applyTransport(t *http.Transport) { t.Proxy = o }
 // WithProxy sets the transport's [http.Transport.Proxy] to proxy, which
 // net/http asks before each request: a nil URL dials direct. Without it, or
 // with a nil proxy, the transport dials every host direct. [ProxyFunc]
-// builds proxy from an app's proxy settings.
+// builds proxy from an app's proxy settings. A URL whose scheme is not
+// lowercase http, https, socks5 or socks5h fails the request with a
+// *[proxyrule.Error] before anything is dialed: net/http would send the
+// request and the proxy's password to it without TLS.
 func WithProxy(proxy func(*http.Request) (*url.URL, error)) TransportOption {
-	return proxyOption(proxy)
+	if proxy == nil {
+		return proxyOption(nil)
+	}
+	return proxyOption(func(r *http.Request) (*url.URL, error) {
+		u, err := proxy(r)
+		if err != nil || u == nil {
+			return u, err
+		}
+		if refused, ok := errors.AsType[*proxyrule.Error](proxyrule.CheckURL(u)); ok && refused.Reason == proxyrule.UnsupportedScheme {
+			return nil, refused
+		}
+		return u, nil
+	})
 }
 
 type dialOption func(ctx context.Context, network, addr string) (net.Conn, error)

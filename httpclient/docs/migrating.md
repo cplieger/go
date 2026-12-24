@@ -2,6 +2,10 @@
 
 This page lists, newest first, each change of httpclient that asks you to edit your code, and the edits. To find the steps between your pin and the new one, run `git diff httpclient/<your version>..httpclient/<new version> -- httpclient/docs/migrating.md` in a clone of cplieger/go, such as `git diff httpclient/v2.0.0-dev.12..httpclient/v2.0.0-dev.14 -- httpclient/docs/migrating.md`, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## WithProxy refuses a proxy scheme net/http would dial without TLS
+
+A function passed to `WithProxy` that returns a URL whose scheme is not lowercase `http`, `https`, `socks5` or `socks5h` now fails the request with a `*proxyrule.Error`. net/http sent such a request, `HTTPS` included, to the proxy unencrypted, with the proxy's password. A URL from `url.Parse` or `ProxyFunc` has a lowercase scheme and needs no change; if you build the `url.URL` by hand, write its scheme in lowercase.
+
 ## Built transports ignore ProxyConnectHeader
 
 While the getter the builder set is installed, a transport `Transport`, `CATransport` or `New` builds, and every `Clone` of it, sends a `CONNECT` with only net/http's own headers: `Host`, net/http's default `User-Agent`, and a Basic `Proxy-Authorization` when the proxy URL chosen for it has userinfo. `ProxyConnectHeader` is ignored with no error, so a header set there no longer reaches any proxy, the one a clone is pointed at included.
