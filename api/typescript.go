@@ -85,6 +85,10 @@ func (a *API) typeScript(source map[string]map[string]string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	faults, err := json.Marshal(FieldCodes)
+	if err != nil {
+		return nil, err
+	}
 	return fmt.Appendf(nil, `// Code generated from the app's list of calls. DO NOT EDIT.
 
 %s
@@ -114,6 +118,9 @@ export const WORDS = %s as const;
 /** Every code a call can refuse with, and the values that come with it. */
 export const CODES = %s as const;
 
+/** What can be wrong with a field of a request. An app may add its own. */
+export const FIELD_CODES = %s as const;
+
 /** Runs one call. */
 export function call<N extends keyof Calls>(name: N, input: Calls[N]["in"], options: Options = {}): Promise<Result<Calls[N]["out"], Calls[N]["codes"]>> {
   return send(CALLS[name], input as Record<string, unknown>, options, VERSION, SHAPES) as Promise<Result<Calls[N]["out"], Calls[N]["codes"]>>;
@@ -128,7 +135,7 @@ export function watch<N extends keyof Streams>(name: N, input: Streams[N]["in"],
 export function address<N extends keyof Addresses>(name: N, input: Addresses[N], base = ""): string {
   return locateFor(CALLS[name], input as Record<string, unknown>, base);
 }
-`, runtimeTS, types.String(), calls.String(), streams.String(), addresses.String(), quote(a.Version), shapes.String(), facts.String(), words, codes), nil
+`, runtimeTS, types.String(), calls.String(), streams.String(), addresses.String(), quote(a.Version), shapes.String(), facts.String(), words, codes, faults), nil
 }
 
 type typescript struct {

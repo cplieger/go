@@ -39,10 +39,10 @@ say("word", word.ok ? [word.value.language] : word);
 say("dots", await call("titles.get", { id: ".." as unknown as number }, { base, headers: auth }));
 say("facts", [CALLS["titles.save"].needs, WORDS.Language, CODES.permission_needed.values]);
 say("added", (await call("titles.get", { id: 1 }, { fetch: fake({ ...good, later: 1 }) })).ok);
-const stored = await call("titles.set_poster", { id: 1, body: new Blob(["abc"], { type: "image/png" }) }, { base, headers: auth });
+const stored = await call("titles.set_poster", { id: 1, body: new Blob([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), "abc"], { type: "image/png" }) }, { base, headers: auth });
 say("upload", stored.ok && stored.value);
 const poster = await call("titles.poster", { id: 1 }, { base, headers: auth });
-say("file", poster.ok && [poster.value.type, await poster.value.text(), poster.tag]);
+say("file", poster.ok && [poster.value.type, (await poster.value.text()).slice(-3), poster.tag?.length]);
 say("address", [address("titles.poster", { id: 7 }), address("titles.list", { limit: 3, language: ["en", "fr"] }), address("shell.open", {}, "wss://here"), address("titles.poster", { id: "" as unknown as number })]);
 
 // The line breaks after every second message; the page comes back by itself and misses none.
@@ -107,8 +107,8 @@ word ["xx"]
 dots {"ok":false,"code":"wrong_input","path":"id"}
 facts ["titles.edit",["en","fr","de"],{"permission":"string"}]
 added true
-upload {"bytes":3,"type":"image/png"}
-file ["image/png","abc","3"]
+upload {"bytes":11,"type":"image/png"}
+file ["image/png","abc",16]
 address ["/api/titles/7/poster","/api/titles?limit=3&language=en&language=fr","wss://here/api/shell",""]
 stream [["note 1","note 2","note 3","note 4","note 5"],3]
 sent again [1,2]

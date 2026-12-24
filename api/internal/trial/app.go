@@ -44,7 +44,7 @@ type TitleEdit struct {
 	Name     string   `json:"name" min:"1" max:"200"`
 	Season   int      `json:"season"`
 	Language Language `json:"language"`
-	// Note is free text, null when there is none.
+	// Note is free text, left out when there is none.
 	Note *string  `json:"note,omitempty" max:"500"`
 	Tags []string `json:"tags" max:"10"`
 }
@@ -90,7 +90,7 @@ type (
 	}
 	titleList struct {
 		api.Page
-		Sort     SortBy     `query:"sort,optional"`
+		Sort     SortBy     `query:"sort,optional"`             // By number when left out.
 		Language []Language `query:"language,optional" max:"3"` // Only these languages.
 	}
 	titleSave struct {
@@ -119,7 +119,7 @@ type App struct {
 	news    chan struct{}
 	Session map[string]*api.Who // by session cookie
 	Keys    map[string]*api.Who // by key
-	Poster  []byte
+	posters map[int][]byte
 
 	// How the calls of kinds.go go wrong, for the tests.
 	ExportHangs, ShelfLocked bool
@@ -131,9 +131,16 @@ type App struct {
 	Titles, Staff *api.Kind // Staff only for who manages people
 }
 
+// Has reports that there is a title of this number.
+func (a *App) Has(id int) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.titles[id] != nil
+}
+
 // NewApp fills the app with n titles.
 func NewApp(n int) *App {
-	a := &App{titles: map[int]*Title{}, news: make(chan struct{}), Changes: api.NewChanges("v0.9")}
+	a := &App{titles: map[int]*Title{}, posters: map[int][]byte{}, news: make(chan struct{}), Changes: api.NewChanges("v0.9")}
 	a.Titles, a.Staff = a.Changes.Kind("titles", "titles.read"), a.Changes.Kind("staff", "people.manage")
 	for i := 1; i <= n; i++ {
 		a.titles[i] = &Title{ID: i, Revision: 1, TitleEdit: TitleEdit{Name: "Title " + strconv.Itoa(i), Season: i % 7, Language: "en", Tags: []string{}}}
@@ -156,7 +163,7 @@ func (a *App) Calls() []api.Call {
 		{Name: "titles.get", Method: "GET", Path: "/api/titles/{id}", Needs: "titles.read", About: "Reads one title.", Codes: []api.Code{NoTitle}, Handle: api.Do(a.get)},
 		{Name: "titles.save", Method: "PUT", Path: "/api/titles/{id}", Needs: "titles.edit", About: "Saves a title.", Codes: []api.Code{NoTitle}, Handle: api.Do(a.save)},
 		{Name: "jobs.start", Method: "POST", Path: "/api/jobs", Needs: "jobs.start", About: "Starts a search for one title.", Status: 202, Handle: api.Do(a.start)},
-		{Name: "news.wait", Method: "GET", Path: "/api/wait", Needs: "titles.read", About: "Waits until something changes.", Hold: 2 * time.Second, Handle: api.Do(a.wait)},
+		{Name: "news.wait", Method: "GET", Path: "/api/wait", Needs: "titles.read", About: "Waits for news. A count of 0 says that none came.", Hold: 2 * time.Second, Handle: api.Do(a.wait)},
 		{Name: "me.get", Method: "GET", Path: "/api/me", Needs: api.SignedIn, About: "Says who you are and what you may do.", Handle: api.Do(a.me)},
 		{Name: "session.start", Method: "POST", Path: "/api/sign-in", Needs: api.Public, About: "Signs in.", Handle: api.Do(a.signIn)},
 		{Name: "health.get", Method: "GET", Path: "/api/health", Needs: api.Public, About: "Says that the server answers.", Handle: api.Do(a.health)},

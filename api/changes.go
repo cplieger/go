@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -101,7 +102,7 @@ func (c *Changes) call(version string) (Call, error) {
 	}
 	return Call{
 		Name: "changes.watch", Method: "GET", Path: "/api/changes", Needs: SignedIn, MayNeed: needs,
-		About:  "Says what changed, so that you read it again. You hear only of what you may read. Kinds: " + fmt.Sprint(names) + ".",
+		About:  "Says what changed, so that you read it again. You hear only of what you may read. Kinds: " + strings.Join(names, ", ") + ".",
 		Handle: Do(func(ctx context.Context, _ struct{}) (Stream[ChangeMessage], error) { return c.listen(ctx, version) }),
 	}, nil
 }

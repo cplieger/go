@@ -94,7 +94,8 @@ func Do[In, Out any](f func(context.Context, In) (Out, error)) Handler {
 type Tagged interface{ Tag() string }
 
 // IfMatch is the tag the caller read. The handler compares it with today's
-// and answers Changed when they differ.
+// and answers Changed when they differ. The caller has it from the ETag of the
+// call that reads the same path, or from a field: `from:"revision"`.
 type IfMatch string
 
 // Config is all an API needs.
@@ -132,7 +133,7 @@ type API struct {
 	main    int
 	minor   int
 
-	description []byte
+	description, reference []byte
 
 	mu    sync.Mutex
 	held  map[string]int
@@ -170,7 +171,7 @@ func New(cfg Config) (*API, error) {
 		errs = append(errs, err)
 		a.Calls = append(a.Calls, c)
 	}
-	a.Calls = append(a.Calls, a.describing())
+	a.Calls = append(a.Calls, a.describing()...)
 	for i := range a.Calls {
 		c := &a.Calls[i]
 		if names[c.Name] {
@@ -184,6 +185,11 @@ func New(cfg Config) (*API, error) {
 		spelled[same] = c.Path
 		if err := a.add(rd, c); err != nil {
 			errs = append(errs, fmt.Errorf("call %q: %w", c.Name, err))
+		}
+	}
+	for i := range a.Calls {
+		if c := &a.Calls[i]; c.in != nil && c.in.match != nil && c.in.matchFrom == "" && a.taggedAt(c.Path) == "" {
+			errs = append(errs, fmt.Errorf("call %q: nobody can know its IfMatch: add a GET at %s that answers a Tagged value, or name the field that holds the tag, such as `from:\"revision\"`", c.Name, c.Path))
 		}
 	}
 	errs = append(errs, a.checkCodes()...)
@@ -322,21 +328,19 @@ func sameSet(x, y []string) bool {
 
 // codesOf is every refusal c can answer.
 func (a *API) codesOf(c *Call) []Code {
-	out := slices.Clone(c.Codes)
+	out := slices.Concat(c.Codes, common)
 	add := func(when bool, codes ...Code) {
 		if when {
 			out = append(out, codes...)
 		}
 	}
-	add(true, Internal, NotFound, OtherVersion, InvalidRequest)
-	add(true, Front...)
 	add(c.Needs != Public, SignInNeeded)
 	add(c.Needs != Public, a.GuardCodes...)
 	add(c.Needs != Public && c.Needs != SignedIn || len(c.MayNeed) > 0, PermissionNeeded, FreshSignInNeeded)
 	add(c.Method != http.MethodGet || c.kind == "socket", OtherSite)
 	add(c.in.body != nil || c.in.upload, TooLarge, WrongType, TooSlow)
 	add(c.kind == "file", WrongRange)
-	add(c.in.page != nil, InvalidNext)
+	add(c.in.page != nil || c.in.after != nil, InvalidNext)
 	add(c.in.match != nil, TagNeeded, Changed)
 	add(c.stays(), TooManyWaiting, Stopping)
 	add(c.in.once != nil, RepeatDiffers, TooManyWaiting, Stopping)

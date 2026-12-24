@@ -2,9 +2,14 @@ package trial
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -77,5 +82,91 @@ func TestEmbeddedDescription(t *testing.T) {
 		if w.Code != 200 {
 			t.Error(what, "stops the app")
 		}
+	}
+}
+
+// What a person or a frugal agent reads instead of the JSON.
+func TestReference(t *testing.T) {
+	t.Parallel()
+	e := start(t)
+	a := e.do(t, "GET", "/api/reference", "", read)
+	if a.status != 200 || a.head.Get("Content-Type") != "text/plain; charset=utf-8" || len(a.body)*3 > len(e.api.Describe())*2 {
+		t.Errorf("%d %s, %d bytes; the description has %d", a.status, a.head.Get("Content-Type"), len(a.body), len(e.api.Describe()))
+	}
+	for _, part := range []string{
+		"# Trial, version 1.3 of its calls\n\nSend your key",
+		"- `people.manage`: Add, change and remove people. (a key holds it only when it was named for it) (a person signs in again for it)",
+		"### titles.save\n\n`PUT /api/titles/{id}` needs titles.edit. Saves a title.\n",
+		"- header If-Match: string. The ETag header of the answer to titles.get, as it came.",
+		"- path id: integer, from 1\n",
+		"- answers 200: Title with ETag\n",
+		"- refuses with: no_such_title, changed, tag_needed\n",
+		"From every call that needs a key or sign-in: sign_in_needed.\nFrom every call that needs a permission: fresh_sign_in_needed, permission_needed.\nFrom every call that is no GET: other_site, too_large, too_slow, wrong_content_type.\n",
+		"`GET /api/health` is open to everybody. Says",
+		"- query limit: integer, 1 to 200 (may be left out)",
+		"- old after a change of: titles\n",
+		"- answers 200: image/png\n",
+		"- answers 200: Note as text/event-stream. Server-sent events",
+		"- waits up to 2 s\n",
+		"### Language\n\nIn answers new words may come.\n\nOne of en, fr, de.\n",
+		"- tags: list of string, up to 10 entries\n",
+		"From every call: internal_error, not_found, wrong_method, ",
+		"- `changed` (412): It changed since you read it. Read again.\n",
+		"- `not_integer`: Send a whole number.\n",
+	} {
+		if !strings.Contains(a.body, part) {
+			t.Errorf("the reference lacks %q", part)
+		}
+	}
+	if stranger := e.do(t, "GET", "/api/reference", ""); stranger.status != 401 {
+		t.Error("a stranger:", stranger.status)
+	}
+	links := e.do(t, "GET", "/.well-known/api-catalog", "")
+	if links.status != 200 || links.head.Get("Content-Type") != "application/linkset+json" || !strings.Contains(links.body, `"/api/openapi.json"`) || strings.Contains(links.body, "Trial") {
+		t.Errorf("the catalogue: %d %v %s", links.status, links.head, links.body)
+	}
+	if dir := os.Getenv("PAGE_DIR"); dir != "" {
+		_ = os.WriteFile(filepath.Join(dir, "reference.md"), []byte(a.body), 0o600)
+	}
+}
+
+// Every fault a request can have is in the list, or nobody could look it up.
+func TestFieldCodesAreListed(t *testing.T) {
+	t.Parallel()
+	for _, file := range []string{"decode.go", "once.go"} {
+		b, err := os.ReadFile("../../" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := regexp.MustCompile(`(?:k\.add\([^\n]*, "([a-z_]+)", (?:nil|s)\)|Code: "([a-z_]+)")`).FindAllStringSubmatch(string(b), -1)
+		if len(found) == 0 {
+			t.Error("none found in", file)
+		}
+		for _, m := range found {
+			if code := m[1] + m[2]; api.FieldCodes[code] == "" {
+				t.Errorf("%s: %q is not in FieldCodes", file, code)
+			}
+		}
+	}
+}
+
+// A save whose tag no caller can know stops the start; a field that holds the
+// tag is enough.
+func TestTagNobodyKnows(t *testing.T) {
+	t.Parallel()
+	type blind struct{ Read api.IfMatch }
+	type named struct {
+		Read api.IfMatch `from:"revision"`
+	}
+	guard := func(*http.Request, string) (*api.Who, error) { return nil, nil }
+	try := func(h api.Handler) (*api.API, error) {
+		return api.New(api.Config{Title: "t", Version: "1.0", Guard: guard, Calls: []api.Call{one("PUT", "/a", h)}})
+	}
+	if _, err := try(api.Do(func(context.Context, blind) (api.None, error) { return api.None{}, nil })); err == nil || !strings.Contains(err.Error(), "nobody can know its IfMatch") {
+		t.Error(err)
+	}
+	h, err := try(api.Do(func(context.Context, named) (api.None, error) { return api.None{}, nil }))
+	if err != nil || !strings.Contains(string(h.Describe()), "The revision of what you last read, in double quotes.") {
+		t.Error(err)
 	}
 }

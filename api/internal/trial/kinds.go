@@ -3,7 +3,9 @@ package trial
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -68,7 +70,8 @@ type Placed struct {
 // SecretEdit changes an address, and with it where a secret goes.
 type SecretEdit struct {
 	Address string `json:"address" max:"200"`
-	Force   bool   `json:"force"`
+	// Save it although nothing answers there.
+	Force bool `json:"force"`
 }
 
 // errShelf is an error of a package that knows nothing of calls.
@@ -86,10 +89,10 @@ func translate(err error) *api.Error {
 
 func (a *App) kinds() []api.Call {
 	return []api.Call{
-		{Name: "titles.poster", Method: "GET", Path: "/api/titles/{id}/poster", Needs: "titles.read", About: "The poster, also in parts.", Types: []string{"image/png"}, Handle: api.Do(a.poster)},
+		{Name: "titles.poster", Method: "GET", Path: "/api/titles/{id}/poster", Needs: "titles.read", About: "The poster, also in parts.", Codes: []api.Code{NoTitle}, Types: []string{"image/png"}, Handle: api.Do(a.poster)},
 		{Name: "titles.export", Method: "GET", Path: "/api/export", Needs: "titles.read", About: "All titles as a table to save.", Types: []string{"text/csv"}, Handle: api.Do(a.export)},
-		{Name: "titles.set_poster", Method: "PUT", Path: "/api/titles/{id}/poster", Needs: "titles.edit", About: "Stores a poster.", MaxBody: 1 << 20, Handle: api.Do(a.setPoster)},
-		{Name: "notes.follow", Method: "GET", Path: "/api/titles/{id}/notes", Needs: "titles.read", About: "Notes as they are written.", Handle: api.Do(a.follow)},
+		{Name: "titles.set_poster", Method: "PUT", Path: "/api/titles/{id}/poster", Needs: "titles.edit", About: "Stores a poster.", Codes: []api.Code{NoTitle}, MaxBody: 1 << 20, Handle: api.Do(a.setPoster)},
+		{Name: "notes.follow", Method: "GET", Path: "/api/titles/{id}/notes", Needs: "titles.read", About: "Notes as they are written.", Codes: []api.Code{NoTitle}, Handle: api.Do(a.follow)},
 		{Name: "shell.open", Method: "GET", Path: "/api/shell", Needs: "jobs.start", About: "A two-way connection that repeats what you say.", Handle: api.Do(a.shell)},
 		{Name: "visit.back", Method: "GET", Path: "/api/back", Needs: api.Public, About: "Where another service sends the browser back to.", Handle: api.Do(a.back)},
 		{Name: "shelf.list", Method: "GET", Path: "/api/shelf", Needs: "titles.read", About: "A list with a value beside it.", Codes: []api.Code{ShelfLocked}, Handle: api.Do(a.shelf)},
@@ -99,26 +102,40 @@ func (a *App) kinds() []api.Call {
 }
 
 func (a *App) poster(_ context.Context, in titleRef) (api.File, error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
 	if in.ID == 999 {
 		return api.File{}, api.Refuse(NoTitleInFile, "")
 	}
-	if a.Poster == nil {
-		a.Poster = bytes.Repeat([]byte("0123456789"), 100)
+	if !a.Has(in.ID) {
+		return api.File{}, api.Refuse(NoTitle, "")
 	}
-	return api.File{Content: bytes.NewReader(a.Poster), Tag: strconv.Itoa(len(a.Poster))}, nil
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	b := a.posters[in.ID]
+	if b == nil {
+		b = []byte(PNG + "01" + strings.Repeat("0123456789", 99))
+	}
+	return api.File{Content: bytes.NewReader(b), Tag: fmt.Sprintf("%x", sha256.Sum256(b))[:16]}, nil
 }
+
+// PNG is how every such picture begins.
+const PNG = "\x89PNG\r\n\x1a\n"
 
 // NoTitleInFile is not named by its call on purpose: the caller must get an
 // internal error, never a refusal the description does not know.
 var NoTitleInFile = api.Code{Name: "not_named", Status: 404, About: "Not in the description."}
 
 func (a *App) export(ctx context.Context, _ none) (api.File, error) {
+	a.mu.Lock()
+	rows := []string{}
+	for i := 1; a.titles[i] != nil; i++ {
+		rows = append(rows, fmt.Sprintf("%d;%s\n", i, a.titles[i].Name))
+	}
+	a.mu.Unlock()
 	r, w := io.Pipe()
 	go func() {
-		for i := 1; i <= 3; i++ {
-			fmt.Fprintf(w, "%d;Title %d\n", i, i)
+		_, _ = io.WriteString(w, "number;name\n")
+		for _, row := range rows {
+			_, _ = io.WriteString(w, row)
 			if a.ExportHangs {
 				<-ctx.Done()
 			}
@@ -129,19 +146,28 @@ func (a *App) export(ctx context.Context, _ none) (api.File, error) {
 }
 
 func (a *App) setPoster(_ context.Context, in pictureOf) (Stored, error) {
+	if !a.Has(in.ID) {
+		return Stored{}, api.Refuse(NoTitle, "")
+	}
 	b, err := io.ReadAll(in.Body)
 	if err != nil {
 		return Stored{}, fmt.Errorf("storing: %w", err)
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.Poster = b
+	a.posters[in.ID] = b
 	return Stored{Bytes: int64(len(b)), Type: in.Body.Type}, nil
 }
 
 // follow sends what came after the caller's last note, then one every 50 ms.
 func (a *App) follow(_ context.Context, in notesAfter) (api.Stream[Note], error) {
-	n, _ := strconv.Atoi(string(in.After))
+	if !a.Has(in.ID) {
+		return nil, api.Refuse(NoTitle, "")
+	}
+	n, err := strconv.Atoi(cmp.Or(string(in.After), "0"))
+	if err != nil {
+		return nil, api.Refuse(api.InvalidNext, "")
+	}
 	return func(ctx context.Context, send func(string, Note) error) error {
 		for {
 			n++

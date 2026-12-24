@@ -5,8 +5,10 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/netip"
 	"os"
@@ -248,7 +250,7 @@ func TestLogHoldsNoSecret(t *testing.T) {
 func TestHomeUnproven(t *testing.T) {
 	r := serving(t, cannotSee, nil)
 	status, code, body, _ := r.ask(t, "GET", "http://"+r.s.Plain.String()+"/api/me", small)
-	if status != 403 || code != "home_unproven" || !strings.Contains(body, "https address") {
+	if port := fmt.Sprintf(`"port":%d`, r.s.HTTPS.(*net.TCPAddr).Port); status != 403 || code != "home_unproven" || !strings.Contains(body, "https address") || !strings.Contains(body, port) {
 		t.Error(status, body)
 	}
 	if status, _, _, _ := r.ask(t, "GET", "https://"+r.s.HTTPS.String()+"/api/me", small); status != 200 {

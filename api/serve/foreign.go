@@ -134,5 +134,14 @@ func (f *front) refuse(w http.ResponseWriter, r *http.Request, status int, code 
 		f.refuseForeign(w, r, x, known)
 		return
 	}
-	f.h.Refuse(w, sameID(r), api.Refuse(known, ""))
+	f.h.Refuse(w, sameID(r), f.refusal(known))
+}
+
+// refusal of code, with the port to use instead where it names one.
+func (f *front) refusal(code api.Code) *api.Error {
+	e := api.Refuse(code, "")
+	if code.Values["port"] != "" {
+		e.Detail = map[string]any{"port": f.port}
+	}
+	return e
 }

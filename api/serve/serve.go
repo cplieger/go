@@ -59,6 +59,7 @@ func (s *Server) Run() error { return errors.Join(s.run(), s.close()) }
 
 type front struct {
 	h         *api.API
+	port      int // the encrypted one
 	cfg       Config
 	trusted   *httpserver.TrustedProxies
 	forwarder func(netip.Addr) bool
@@ -147,12 +148,12 @@ func open(ctx context.Context, h *api.API, cfg Config, forwarder func(netip.Addr
 		CredentialNames: func() httpserver.CredentialNames { return httpserver.CredentialNames{Cookies: cfg.Cookies} },
 		HSTS:            httpserver.HSTS{MaxAge: 365 * 24 * time.Hour}, Security: pageRules,
 	}
-	port := httpsLn.Addr().(*net.TCPAddr).Port
+	f.port = httpsLn.Addr().(*net.TCPAddr).Port
 	httpsGate, err := httpserver.HTTPSGate(gate)
 	if err != nil {
 		return nil, fmt.Errorf("serve: %w", err)
 	}
-	plainGate, err := httpserver.HTTPGate(gate, port)
+	plainGate, err := httpserver.HTTPGate(gate, f.port)
 	if err != nil {
 		return nil, fmt.Errorf("serve: %w", err)
 	}
@@ -243,7 +244,7 @@ func sameID(r *http.Request) *http.Request {
 }
 
 func isCall(r *http.Request) bool {
-	return r.URL.Path == "/api" || strings.HasPrefix(r.URL.Path, "/api/")
+	return r.URL.Path == "/api" || strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == api.Catalog
 }
 
 // gateCodes are the gate's refusals under the names the description has.
@@ -270,7 +271,7 @@ func (f *front) home(gate httpserver.Middleware) httpserver.Middleware {
 				defer func() { r.Pattern = in.Pattern }()
 				direct.ServeHTTP(w, in)
 			case homeUnknown:
-				f.h.Refuse(w, sameID(r), api.Refuse(api.HomeUnproven, ""))
+				f.h.Refuse(w, sameID(r), f.refusal(api.HomeUnproven))
 			default:
 				gated.ServeHTTP(w, r)
 			}

@@ -25,16 +25,16 @@ type Code struct {
 // The codes the layer answers itself.
 var (
 	SignInNeeded      = Code{"sign_in_needed", 401, "Send a key or sign in.", nil}
-	PermissionNeeded  = Code{"permission_needed", 403, "The key or person lacks the permission named in detail.permission.", map[string]string{"permission": "string"}}
+	PermissionNeeded  = Code{"permission_needed", 403, "This key or person lacks the permission in detail.permission. Its owner or an admin can give it.", map[string]string{"permission": "string"}}
 	FreshSignInNeeded = Code{"fresh_sign_in_needed", 403, "Sign in again, then repeat.", nil}
 	OtherSite         = Code{"other_site", 403, "A write from a browser must come from the app's own page.", nil}
 	NotFound          = Code{"not_found", 404, "Nothing is at this address.", nil}
 	WrongMethod       = Code{"wrong_method", 405, "The Allow header names the methods this address takes.", nil}
 	InvalidRequest    = Code{"invalid_request", 400, "Correct the parts named in fields.", nil}
 	WrongRange        = Code{"wrong_range", 416, "The file has no such part. Ask without Range.", nil}
-	InvalidNext       = Code{"invalid_next", 400, "next belongs to another question. Start again without it.", nil}
+	InvalidNext       = Code{"invalid_next", 400, "next or after does not belong to this question. Start again without it.", nil}
 	TooLarge          = Code{"too_large", 413, "Send a smaller body.", map[string]string{"max_bytes": "integer"}}
-	WrongType         = Code{"wrong_content_type", 415, "Send application/json.", nil}
+	WrongType         = Code{"wrong_content_type", 415, "Send one of the content types in detail.accepted.", map[string]string{"accepted": "string"}}
 	TagNeeded         = Code{"tag_needed", 428, "Send If-Match with the ETag of your last read.", nil}
 	TooSlow           = Code{"too_slow", 408, "The body took too long.", nil}
 	Changed           = Code{"changed", 412, "It changed since you read it. Read again.", nil}
@@ -46,14 +46,17 @@ var (
 
 // The refusals of what stands in front of every call (package serve).
 var (
-	EncryptionNeeded = Code{"encryption_needed", 403, "Use the https address of this app.", nil}
-	HomeUnproven     = Code{"home_unproven", 403, "This server cannot see where the request comes from, so it takes no key without encryption. Use the https address, or let the container see its callers' real addresses (host network, or Docker's userland proxy switched off).", nil}
+	EncryptionNeeded = Code{"encryption_needed", 403, "Use the https address of this app, at the port in detail.port.", map[string]string{"port": "integer"}}
+	HomeUnproven     = Code{"home_unproven", 403, "This server cannot see where the request comes from, so it takes no key without encryption. Use the https address, or let the container see its callers' real addresses (host network, or Docker's userland proxy switched off).", map[string]string{"port": "integer"}}
 	HostNotAllowed   = Code{"host_not_allowed", 403, "This app is not known under the name in the address. Add the name to its settings.", nil}
 	ProxyMute        = Code{"forwarded_proto_required", 400, "The proxy in front must say in one X-Forwarded-Proto header how its client came.", nil}
 	CrookedPath      = Code{"non_canonical_path", 400, "Write the address without //, dots and an escaped slash.", nil}
 
 	Front = []Code{EncryptionNeeded, HomeUnproven, HostNotAllowed, ProxyMute, CrookedPath}
 )
+
+// common are the refusals of every call, also of an address without one.
+var common = append([]Code{Internal, NotFound, WrongMethod, OtherVersion, InvalidRequest}, Front...)
 
 // Field is one part of a request that was refused, with the values that
 // were allowed, so a page can say it in any language.

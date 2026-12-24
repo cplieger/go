@@ -167,6 +167,7 @@ export function follow(c: CallFacts, input: Record<string, unknown>, each: (mess
       });
       if (!res.ok || !res.body) {
         const why = await refusalOf(res);
+        if (!why.ok && why.code === "invalid_next" && last) { last = ""; return 0; } // the place is gone: begin again
         if (res.status < 500 && res.status !== 429) end(why);
         return !why.ok && "refusal" in why ? why.refusal.retry_after_ms ?? 0 : 0;
       }

@@ -89,7 +89,7 @@ func (in *input) special(c *Call) (errs []error) {
 		case reflect.TypeFor[Page]():
 			in.page = f.Index
 		case reflect.TypeFor[IfMatch]():
-			in.match = f.Index
+			in.match, in.matchFrom = f.Index, f.Tag.Get("from")
 		case reflect.TypeFor[After]():
 			in.after = f.Index
 		case reflect.TypeFor[Once]():

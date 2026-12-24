@@ -524,8 +524,8 @@ func TestDescriptionSaysWhoMay(t *testing.T) {
 	var doc struct {
 		Paths map[string]map[string]struct {
 			Security []map[string]any `json:"security"`
-			Codes    []string         `json:"x-codes"`
 		} `json:"paths"`
+		Codes []string `json:"x-common-codes"`
 	}
 	if err := json.Unmarshal(b, &doc); err != nil {
 		t.Fatal(err)
@@ -534,7 +534,7 @@ func TestDescriptionSaysWhoMay(t *testing.T) {
 	if len(op.Security) != 1 || op.Security[0]["session"] == nil {
 		t.Error("it says that a key opens a call for people only:", op.Security)
 	}
-	if !strings.Contains(strings.Join(op.Codes, " "), "home_unproven") {
-		t.Error("the refusals in front of the call are not described:", op.Codes)
+	if !strings.Contains(strings.Join(doc.Codes, " "), "home_unproven") {
+		t.Error("the refusals in front of the calls are not described:", doc.Codes)
 	}
 }

@@ -2,8 +2,6 @@ package api
 
 import (
 	"bytes"
-	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"go/ast"
@@ -21,22 +19,6 @@ import (
 )
 
 type m = map[string]any
-
-// describing is the call that hands out the description: an agent needs the
-// address and a key, nothing else.
-func (a *API) describing() Call {
-	needs := SignedIn
-	if a.Guard == nil {
-		needs = Public // then every call is
-	}
-	return Call{
-		Name: "api.describe", Method: http.MethodGet, Path: "/api/openapi.json", Needs: needs, Types: []string{"application/json"},
-		About: "This description: every call with its permission, its types and its refusals, as OpenAPI 3.1.",
-		Handle: Do(func(context.Context, struct{}) (File, error) {
-			return File{Content: bytes.NewReader(a.description), Tag: fmt.Sprintf("%x", sha256.Sum256(a.description))[:16]}, nil
-		}),
-	}
-}
 
 // Generate writes the OpenAPI 3.1 description and the page's code, one file
 // without any foreign package. It reads the comments of the types from the Go
@@ -68,8 +50,11 @@ func (a *API) describeItself() error {
 		}
 	}
 	var small bytes.Buffer
-	err = json.Compact(&small, b)
+	if err = json.Compact(&small, b); err != nil {
+		return err
+	}
 	a.description = small.Bytes()
+	a.reference, err = Reference(b)
 	return err
 }
 
@@ -136,13 +121,17 @@ func (a *API) describe(source map[string]map[string]string) ([]byte, error) {
 	for _, p := range a.Permissions {
 		perms[p.Name] = m{"about": p.About, "grave": p.Grave, "fresh": p.Fresh, "people_only": p.PeopleOnly}
 	}
+	everywhere := []string{}
+	for _, k := range common {
+		everywhere = append(everywhere, k.Name)
+	}
 	table := []Code{}
 	for _, n := range slices.Sorted(maps.Keys(codes)) {
 		table = append(table, codes[n])
 	}
 	doc := m{
-		"openapi": "3.1.0", "info": m{"title": a.Title, "version": a.Version},
-		"paths": paths, "x-permissions": perms, "x-codes": table,
+		"openapi": "3.1.0", "info": m{"title": a.Title, "version": a.Version, "description": guide},
+		"paths": paths, "x-permissions": perms, "x-codes": table, "x-common-codes": everywhere, "x-field-codes": FieldCodes,
 		"components": m{
 			"schemas": d.schemas,
 			"responses": m{"Error": m{"description": "A refusal. x-codes lists every code; new codes may come, so treat an unknown one by its status.",
@@ -190,7 +179,9 @@ func anything(types []string) m {
 func (d *describer) call(c *Call, readBy string) m {
 	names := []string{}
 	for _, k := range c.codes {
-		names = append(names, k.Name)
+		if !slices.ContainsFunc(common, func(o Code) bool { return o.Name == k.Name }) {
+			names = append(names, k.Name)
+		}
 	}
 	op := m{"operationId": c.Name, "tags": []string{strings.Split(c.Name, ".")[0]}, "description": c.About, "x-codes": names, "x-permission": c.Needs, "security": []m{}}
 	if c.Needs != Public {
@@ -207,11 +198,11 @@ func (d *describer) call(c *Call, readBy string) m {
 			params = append(params, m{"name": name, "in": "header", "required": true, "schema": m{"type": "string"}, "description": about})
 		}
 	}
-	from := "your last read"
-	if readBy != "" {
-		from = readBy
+	from := "The ETag header of the answer to " + readBy + ", as it came."
+	if readBy == "" {
+		from = "The " + c.in.matchFrom + " of what you last read, in double quotes."
 	}
-	extra(c.in.match != nil, "If-Match", "The ETag header of the answer to "+from+", as it came. It keeps you from overwriting what somebody else saved since.")
+	extra(c.in.match != nil, "If-Match", from+" It keeps you from overwriting what somebody else saved since.")
 	if c.in.once != nil {
 		params = append(params, m{"name": onceHeader, "in": "header", "required": false, "schema": m{"type": "string", "maxLength": 200}, "description": "A new random value for each request. When no answer came, send the same request with the same value again: within ten minutes you get the first answer, and nothing runs twice."})
 	}
@@ -234,6 +225,9 @@ func (d *describer) call(c *Call, readBy string) m {
 	if len(c.Shows) > 0 {
 		op["x-shows"] = c.Shows
 	}
+	if c.Hold > 0 {
+		op["x-hold-ms"] = c.Hold.Milliseconds()
+	}
 	if len(c.MayNeed) > 0 {
 		op["x-may-need"] = c.MayNeed
 	}
@@ -244,7 +238,10 @@ func (d *describer) call(c *Call, readBy string) m {
 	case "file":
 		ok["content"] = anything(c.Types)
 	case "stream":
-		ok["description"] = "Server-sent events until you leave. The data of each is one JSON value of this schema; its id, when there is one, goes into after when you come back."
+		ok["description"] = "Server-sent events until you leave. The data of each is one JSON value of this schema."
+		if c.in.after != nil {
+			ok["description"] = "Server-sent events until you leave. The data of each is one JSON value of this schema; its id goes into after when you come back."
+		}
 		ok["content"] = m{"text/event-stream": m{"schema": d.of(c.out)}}
 	case "socket":
 		ok["description"] = "The connection becomes a WebSocket."

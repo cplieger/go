@@ -31,6 +31,7 @@ type input struct {
 	types               []string // what an Upload takes, nil for anything
 	page, match, after  []int    // where Page, IfMatch and After sit, nil for none
 	once                []int    // and Once
+	matchFrom           string   // the field that holds the tag, when no read gives it as an ETag
 }
 
 func (rd *reader) input(t reflect.Type) (in *input, err error) {
@@ -132,20 +133,43 @@ func (a *API) upload(x *exchange) (Upload, error) {
 	limit := cmp.Or(x.call.MaxBody, a.MaxBody)
 	media, _, err := mime.ParseMediaType(x.r.Header.Get("Content-Type"))
 	if err != nil || len(x.r.Header.Values("Content-Type")) != 1 || x.call.in.types != nil && !slices.Contains(x.call.in.types, media) {
-		return Upload{}, Refuse(WrongType, "")
+		return Upload{}, wrongType(cmp.Or(strings.Join(x.call.in.types, ", "), "any"))
 	}
 	if x.r.ContentLength > limit {
 		return Upload{}, tooLarge(limit)
 	}
 	x.up = &upload{x: x, left: limit, limit: limit}
-	return Upload{Reader: x.up, Type: media, Size: x.r.ContentLength}, nil
+	up := Upload{Reader: x.up, Type: media, Size: x.r.ContentLength}
+	if !slices.Contains(recognised, media) {
+		return up, nil
+	}
+	head := make([]byte, 512)
+	n, _ := io.ReadFull(x.up, head)
+	if x.up.failed != nil {
+		return Upload{}, x.up.failed
+	}
+	if http.DetectContentType(head[:n]) != media {
+		return Upload{}, &Error{Code: InvalidRequest, Message: InvalidRequest.About, Fields: []Field{{Code: "other_type", Allowed: []string{media}}}}
+	}
+	up.Reader = io.MultiReader(bytes.NewReader(head[:n]), x.up)
+	return up, nil
+}
+
+// recognised are the types whose content is looked at, so that nothing else
+// is stored and shown under their name.
+var recognised = []string{"image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf"}
+
+func wrongType(accepted string) *Error {
+	e := Refuse(WrongType, "")
+	e.Detail = map[string]any{"accepted": accepted}
+	return e
 }
 
 func (a *API) readBody(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, error) {
 	media, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || media != "application/json" || len(r.Header.Values("Content-Type")) != 1 ||
 		params["charset"] != "" && !strings.EqualFold(params["charset"], "utf-8") {
-		return nil, Refuse(WrongType, "")
+		return nil, wrongType("application/json")
 	}
 	if r.ContentLength > limit {
 		return nil, tooLarge(limit)

@@ -25,7 +25,7 @@ h, err := api.New(api.Config{Title: "My app", Version: "1.0", Permissions: permi
 
 Besides JSON a handler can answer a `File` (also in parts, for a video), a `Stream` of messages, a `Socket` for a two-way protocol, or a `Redirect` to a page of the app. It takes a `Page` of a list, an `IfMatch` for a save that must not overwrite somebody else's, `Once` for work that must not run twice when a caller got no answer and asks again, an `Upload`, and `After`, the place where a returning caller goes on. These are types in the handler's input and answer, not switches.
 
-Every app also has the call `api.describe` at `/api/openapi.json`. Whoever has the app's address and a key finds there every call with its permission, its types and its refusals.
+Every app describes itself: at `/api/openapi.json` for programs and at `/api/reference` as text, with every call, its permission, its types and its refusals. Both begin with what holds for all calls. An agent needs the address of the app and a key, nothing else; `/.well-known/api-catalog` leads there.
 
 `May` asks for a second permission inside a call. `Request` and `SetCookie` are for libraries that need them, such as a sign-in.
 
@@ -44,7 +44,7 @@ The call `changes.watch` comes with it. It says `ready` first and after every br
 
 ## The description and the page code
 
-`Generate` writes both files. It reads the comments of your types from the source, so it runs when the app is built. Embed the description, and the running app hands it out with every comment; when it is out of date the log says so and the comments are left out.
+`Generate` writes both files. It reads the comments of your types from the source, so it runs when the app is built. `Reference` turns the first into the text, to keep beside your code. Embed the description, and the running app hands it out with every comment; when it is out of date the log says so and the comments are left out.
 
 ```go
 //go:generate go run . -generate

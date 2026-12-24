@@ -18,13 +18,14 @@ func TestFileInParts(t *testing.T) {
 	t.Parallel()
 	e := start(t)
 	a := e.do(t, "GET", "/api/titles/1/poster", "", read)
-	if a.status != 200 || len(a.body) != 1000 || a.head.Get("Content-Type") != "image/png" || a.head.Get("ETag") != `"1000"` {
+	if a.status != 200 || len(a.body) != 1000 || a.head.Get("Content-Type") != "image/png" || a.head.Get("ETag") == "" {
 		t.Errorf("whole: %d, %d bytes, %v", a.status, len(a.body), a.head)
 	}
+	tag := a.head.Get("ETag")
 	if a = e.do(t, "GET", "/api/titles/1/poster", "", read, "Range: bytes=10-14"); a.status != 206 || a.body != "01234" {
 		t.Errorf("a part: %d %q", a.status, a.body)
 	}
-	if a = e.do(t, "GET", "/api/titles/1/poster", "", read, `If-None-Match: "1000"`); a.status != 304 || a.body != "" {
+	if a = e.do(t, "GET", "/api/titles/1/poster", "", read, "If-None-Match: "+tag); a.status != 304 || a.body != "" {
 		t.Errorf("unchanged: %d %q", a.status, a.body)
 	}
 	want(t, e.do(t, "GET", "/api/titles/1/poster", "", read, "Range: bytes=5000-"), 416, "wrong_range")
@@ -41,7 +42,7 @@ func TestFileToSave(t *testing.T) {
 	t.Parallel()
 	e := start(t)
 	a := e.do(t, "GET", "/api/export", "", read)
-	if a.status != 200 || a.body != "1;Title 1\n2;Title 2\n3;Title 3\n" || !strings.HasPrefix(a.head.Get("Content-Disposition"), "attachment; filename") {
+	if a.status != 200 || !strings.HasPrefix(a.body, "number;name\n1;Title 1\n") || strings.Count(a.body, "\n") != 121 || !strings.HasPrefix(a.head.Get("Content-Disposition"), "attachment; filename") {
 		t.Errorf("%d %q %q", a.status, a.body, a.head.Get("Content-Disposition"))
 	}
 }
@@ -70,15 +71,25 @@ func TestFileEndsWithKey(t *testing.T) {
 func TestUpload(t *testing.T) {
 	t.Parallel()
 	e := start(t)
-	a := e.do(t, "PUT", "/api/titles/1/poster", strings.Repeat("p", 300_000), full, "Content-Type: image/png")
+	a := e.do(t, "PUT", "/api/titles/1/poster", PNG+strings.Repeat("p", 299_992), full, "Content-Type: image/png")
 	if a.status != 200 || a.body != `{"bytes":300000,"type":"image/png"}` {
 		t.Errorf("%d %s", a.status, a.body)
 	}
-	want(t, e.do(t, "PUT", "/api/titles/1/poster", "x", full, "Content-Type: text/html"), 415, "wrong_content_type")
+	if a = e.do(t, "GET", "/api/titles/1/poster", "", read); a.body != PNG+strings.Repeat("p", 299_992) {
+		t.Errorf("what came back: %d bytes, %.20q", len(a.body), a.body)
+	}
+	if a = e.do(t, "PUT", "/api/titles/1/poster", "x", full, "Content-Type: text/html"); a.status != 415 || !strings.Contains(a.body, `"accepted":"image/png, image/jpeg"`) {
+		t.Errorf("a type nobody takes: %d %s", a.status, a.body)
+	}
+	for _, other := range []string{"<script>alert(1)</script>", "GIF89a", "x"} {
+		if a = e.do(t, "PUT", "/api/titles/1/poster", other, full, "Content-Type: image/png"); a.status != 400 || len(a.Fields) != 1 || a.Fields[0].Code != "other_type" {
+			t.Errorf("%q as a picture: %d %s", other, a.status, a.body)
+		}
+	}
 	want(t, e.do(t, "PUT", "/api/titles/1/poster", strings.Repeat("p", 1<<20+1), full, "Content-Type: image/png"), 413, "too_large")
 	want(t, e.do(t, "PUT", "/api/titles/1/poster", "x", read, "Content-Type: image/png"), 403, "permission_needed")
 	// Without a length the limit shows only while reading.
-	req, _ := http.NewRequest("PUT", e.url+"/api/titles/1/poster", io.LimitReader(endless{}, 2<<20))
+	req, _ := http.NewRequest("PUT", e.url+"/api/titles/1/poster", io.MultiReader(strings.NewReader(PNG), io.LimitReader(endless{}, 2<<20)))
 	req.Header = http.Header{"Authorization": {"Bearer full"}, "Content-Type": {"image/png"}}
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -137,6 +148,7 @@ func TestStream(t *testing.T) {
 			t.Errorf("%q goes on with %q", again, got)
 		}
 	}
+	want(t, e.do(t, "GET", "/api/titles/4/notes?after=banana", "", read), 400, "invalid_next")
 	want(t, e.do(t, "GET", "/api/titles/4/notes", ""), 401, "sign_in_needed")
 	want(t, e.do(t, "GET", "/api/titles?after=7", "", read), 400, "invalid_request", "query.after unknown")
 }

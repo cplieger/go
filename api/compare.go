@@ -93,6 +93,11 @@ func (c *comparer) statuses() {
 		return out
 	}
 	was, is := status(c.old), status(c.new)
+	for _, name := range slices.Sorted(maps.Keys(is)) {
+		if was[name] == nil {
+			c.adds("code %s is new", name)
+		}
+	}
 	for _, name := range slices.Sorted(maps.Keys(was)) {
 		if is[name] != nil && is[name] != was[name] {
 			c.breaks("code %s has status %v, was %v", name, is[name], was[name])
@@ -175,8 +180,10 @@ func (c *comparer) call(at string, was, is m) {
 	}
 	c.media(at+": body", was["requestBody"], is["requestBody"], true)
 	c.answers(at, was, is)
+	known := set(was["x-codes"])
+	maps.Copy(known, set(c.old["x-common-codes"]))
 	for _, code := range slices.Sorted(maps.Keys(set(is["x-codes"]))) {
-		if !set(was["x-codes"])[code] {
+		if !known[code] {
 			c.adds("%s: it can answer %s", at, code)
 		}
 	}
