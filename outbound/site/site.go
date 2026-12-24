@@ -317,10 +317,7 @@ func (s *Site) turns() {
 	for i := range s.waiting {
 		for len(s.waiting[i]) > 0 {
 			if hold := s.hold(); hold != nil {
-				s.waiting[i] = slices.DeleteFunc(s.waiting[i], func(t *Turn) bool { return t.refuse(hold, now.Add(s.patience)) })
-				if len(s.waiting[i]) > 0 {
-					s.timer.Reset(hold.Until.Sub(now))
-				}
+				s.waiting[i] = s.patient(s.waiting[i], hold, now)
 				break
 			}
 			if s.full() {
@@ -340,6 +337,16 @@ func (s *Site) turns() {
 // long as the site has not taken the key.
 func (s *Site) full() bool {
 	return s.running > 0 && (!s.known || s.pace.AtOnce > 0 && s.running >= s.pace.AtOnce)
+}
+
+// patient sends away whoever would wait too long for the end of hold, and
+// looks again then if anybody is left.
+func (s *Site) patient(waiting []*Turn, hold *Error, now time.Time) []*Turn {
+	left := slices.DeleteFunc(waiting, func(t *Turn) bool { return t.refuse(hold, now.Add(s.patience)) })
+	if len(left) > 0 {
+		s.timer.Reset(hold.Until.Sub(now))
+	}
+	return left
 }
 
 func (s *Site) start(t *Turn, now time.Time) {

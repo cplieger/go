@@ -61,9 +61,9 @@ func TestReadContent(t *testing.T) {
 		text string
 		want Kind
 	}{
-		{answer(403, "X-Github-Request-Id", second), second, TooMany},
-		{answer(403, "X-Github-Request-Id", "Resource not accessible"), "Resource not accessible", Other},
-		{answer(403, "Server", second), second, Other},
+		{answer(403, "X-Github-Request-Id", second), second, TooMany},                                     //nolint:bodyclose // made up here
+		{answer(403, "X-Github-Request-Id", "Resource not accessible"), "Resource not accessible", Other}, //nolint:bodyclose // made up here
+		{answer(403, "Server", second), second, Other},                                                    //nolint:bodyclose // made up here
 	} {
 		if got := Read(tt.resp); got.Kind != tt.want {
 			t.Errorf("Read of %q = %v, want %v", tt.text, got.Kind, tt.want)

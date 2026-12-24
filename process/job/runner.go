@@ -521,7 +521,7 @@ type PlannedJob struct {
 
 // Schedule gives the next planned start of every timed kind and target that
 // does not wait or run now, the soonest first.
-func (r *Runner) Schedule() []Timed {
+func (r *Runner) Schedule() []PlannedJob {
 	var all []PlannedJob
 	for _, k := range r.kinds {
 		for _, target := range k.targets() {
