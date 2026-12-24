@@ -4,6 +4,7 @@
 //	app calls              lists them
 //	app calls people.make  says what one takes and answers
 //	app call people.make '{"name": "Ann"}'
+//	app call pictures.save '{"id": 7}' < picture.png
 //
 // reaches every one of them. Nothing is written per call: names, places of
 // the fields and permissions come from the app's own OpenAPI description, so
@@ -11,6 +12,7 @@
 package command
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -35,6 +37,8 @@ const (
 	NotReached = 3 // no app answers at the socket; nothing was sent
 	NotSure    = 4 // the app failed or gave no answer; look before you repeat
 )
+
+const asJSON = "application/json"
 
 // maxInput is the longest input Run reads from a pipe.
 const maxInput = 16 << 20
@@ -157,7 +161,7 @@ func (e Env) call(ctx context.Context, calls []call, args []string) int {
 			}
 		}
 	}
-	req, err := c.request(ctx, input)
+	req, err := c.request(ctx, input, e.In)
 	if err != nil {
 		return e.fail(WrongUse, "%s: %v", c.Name, err)
 	}
@@ -169,7 +173,7 @@ func (e Env) call(ctx context.Context, calls []call, args []string) int {
 	if status == 0 {
 		return code
 	}
-	if strings.HasPrefix(kind, "application/json") {
+	if strings.HasPrefix(kind, asJSON) {
 		fmt.Fprintln(e.Out)
 	}
 	switch {
@@ -274,8 +278,9 @@ func find(calls []call, name string) (call, bool) {
 
 // request puts each field of input where the description says it goes: into
 // the address, the query, a header, and the rest into the body. A body with a
-// field that is also a part of the address is given apart, as "body".
-func (c call) request(ctx context.Context, input []byte) (*http.Request, error) {
+// field that is also a part of the address is given apart, as "body". A body
+// that is no JSON is a file, which comes from in.
+func (c call) request(ctx context.Context, input []byte, in io.Reader) (*http.Request, error) {
 	d := json.NewDecoder(bytes.NewReader(input))
 	d.UseNumber()
 	var fields map[string]any
@@ -322,7 +327,7 @@ func (c call) request(ctx context.Context, input []byte) (*http.Request, error) 
 	}
 	var body io.Reader
 	switch {
-	case c.body == "application/json" && (!apart || len(fields) == 0):
+	case slices.Contains(c.bodies, asJSON) && (!apart || len(fields) == 0):
 		if !apart {
 			content = fields
 		}
@@ -331,9 +336,19 @@ func (c call) request(ctx context.Context, input []byte) (*http.Request, error) 
 			return nil, err
 		}
 		body = bytes.NewReader(b)
-		header.Set("Content-Type", c.body)
-	case c.body != "" && c.body != "application/json":
-		return nil, fmt.Errorf("it takes %s, which a command cannot send yet", c.body)
+		header.Set("Content-Type", asJSON)
+	case len(c.bodies) > 0 && !slices.Contains(c.bodies, asJSON) && len(fields) == 0:
+		file := bufio.NewReader(in)
+		start, err := file.Peek(512)
+		if len(start) == 0 {
+			return nil, errors.Join(errors.New("it takes a file: call it with < file"), err)
+		}
+		kind := c.bodies[0]
+		if is, _, _ := strings.Cut(http.DetectContentType(start), ";"); slices.Contains(c.bodies, is) {
+			kind = is
+		}
+		body = file
+		header.Set("Content-Type", kind)
 	case len(fields) > 0:
 		names := make([]string, 0, len(fields))
 		for n := range fields {

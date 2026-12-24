@@ -3,6 +3,7 @@ package command
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -10,7 +11,9 @@ import (
 // call is one operation of the description.
 type call struct {
 	Name, Permission, About string
-	method, path, body      string
+	method, path            string
+	bodies                  []string // the types of body it takes
+	codes, common           map[string]string
 	params                  []param
 	operation               map[string]any
 	schemas                 map[string]any
@@ -28,23 +31,36 @@ func read(description []byte) ([]call, error) {
 		Components struct {
 			Schemas map[string]any `json:"schemas"`
 		} `json:"components"`
+		Codes []struct {
+			Code  string `json:"code"`
+			About string `json:"about"`
+		} `json:"x-codes"`
+		Common []string `json:"x-common-codes"`
 	}
 	if err := json.Unmarshal(description, &d); err != nil {
 		return nil, err
+	}
+	about, common := map[string]string{}, map[string]string{}
+	for _, c := range d.Codes {
+		about[c.Code] = c.About
+	}
+	for _, name := range d.Common {
+		common[name] = about[name]
 	}
 	var calls []call
 	for path, methods := range d.Paths {
 		for method, raw := range methods {
 			var op struct {
-				Name        string  `json:"operationId"`
-				About       string  `json:"description"`
-				Permission  string  `json:"x-permission"`
-				Params      []param `json:"parameters"`
+				Name        string   `json:"operationId"`
+				About       string   `json:"description"`
+				Permission  string   `json:"x-permission"`
+				Codes       []string `json:"x-codes"`
+				Params      []param  `json:"parameters"`
 				RequestBody struct {
 					Content map[string]any `json:"content"`
 				} `json:"requestBody"`
 			}
-			c := call{method: strings.ToUpper(method), path: path, schemas: d.Components.Schemas}
+			c := call{method: strings.ToUpper(method), path: path, schemas: d.Components.Schemas, codes: map[string]string{}, common: common}
 			if err := json.Unmarshal(raw, &op); err != nil {
 				return nil, fmt.Errorf("%s %s: %w", c.method, path, err)
 			}
@@ -55,11 +71,12 @@ func read(description []byte) ([]call, error) {
 				return nil, fmt.Errorf("%s %s has no name", c.method, path)
 			}
 			c.Name, c.About, c.Permission, c.params = op.Name, op.About, op.Permission, op.Params
-			for kind := range op.RequestBody.Content {
-				if c.body == "" || kind == "application/json" {
-					c.body = kind
+			for _, code := range op.Codes {
+				if _, ok := common[code]; !ok {
+					c.codes[code] = about[code]
 				}
 			}
+			c.bodies = slices.Sorted(maps.Keys(op.RequestBody.Content))
 			calls = append(calls, c)
 		}
 	}
@@ -87,8 +104,11 @@ func dig(v map[string]any, names ...string) map[string]any {
 // explain is what one call takes and answers, with every named schema it
 // reaches, so that nobody needs the whole description to use it.
 func (c call) explain() map[string]any {
-	out := map[string]any{"name": c.Name, "about": c.About, "permission": c.Permission}
-	for from, to := range map[string]string{"parameters": "fields", "requestBody": "body", "responses": "answers", "x-codes": "codes"} {
+	out := map[string]any{"name": c.Name, "about": c.About, "permission": c.Permission, "refusals": c.codes}
+	if len(c.common) > 0 {
+		out["refusals_of_every_call"] = c.common
+	}
+	for from, to := range map[string]string{"parameters": "fields", "requestBody": "body", "responses": "answers"} {
 		if v, ok := c.operation[from]; ok {
 			out[to] = v
 		}

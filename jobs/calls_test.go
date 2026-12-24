@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/cplieger/go/api"
@@ -19,10 +20,12 @@ import (
 func TestCalls(t *testing.T) {
 	hold := func(ctx context.Context, w *job.Run) error { <-ctx.Done(); return ctx.Err() }
 	quiet := slog.New(slog.DiscardHandler)
-	r, err := job.New(t.Context(), job.Config{Log: quiet, Waiting: 1, Kinds: []job.Kind{
+	changes := api.NewChanges("1.0")
+	var heard atomic.Bool
+	r, calls, err := New(t.Context(), job.Config{Log: quiet, Waiting: 1, Changed: func(string, string) { heard.Store(true) }, Kinds: []job.Kind{
 		{Name: "scan", Work: hold, Lane: func(string) string { return "all" }},
 		{Name: "first", Work: func(context.Context, *job.Run) error { return nil }},
-	}})
+	}}, changes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +47,7 @@ func TestCalls(t *testing.T) {
 			Title int `json:"title"`
 		}
 	}
-	calls := append(Calls(r), Start(r, "scan", "/api/scan", "scan.start", "Scans one title.", func(_ context.Context, in scan) (string, any, error) {
+	calls = append(calls, Start(r, "scan", "/api/scan", "scan.start", "Scans one title.", func(_ context.Context, in scan) (string, any, error) {
 		return "title:" + strings.Repeat("i", in.Body.Title), in.Body.Title, nil
 	}))
 	guard := func(r *http.Request, need string) (*api.Who, error) {
@@ -55,7 +58,7 @@ func TestCalls(t *testing.T) {
 		return &api.Who{ID: name, Name: name, Context: r.Context()}, nil
 	}
 	h, err := api.New(api.Config{
-		Title: "t", Version: "1.0", Log: quiet, Calls: calls,
+		Title: "t", Version: "1.0", Log: quiet, Calls: calls, Changes: changes,
 		Permissions: []api.Permission{Read, Stop, {Name: "scan.start", About: "Scan."}},
 		Guard:       guard,
 	})
@@ -93,7 +96,10 @@ func TestCalls(t *testing.T) {
 	send("admin", "POST", "/api/jobs/"+waits+"/cancel", "", 409, `job_ended`)
 	send("admin", "GET", "/api/jobs/none", "", 404, `no_such_job`)
 	send("bob", "GET", "/api/jobs/"+id, "", 200, `"state":"running"`)
-	if !strings.Contains(string(h.Describe()), `"interrupted"`) {
-		t.Error("the description misses the states")
+	if d := string(h.Describe()); !strings.Contains(d, `"interrupted"`) || !strings.Contains(d, `"jobs"`) {
+		t.Error("the description misses the states, or that jobs tell their changes")
+	}
+	if !heard.Load() {
+		t.Error("the app's own Changed was not called")
 	}
 }

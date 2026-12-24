@@ -16,11 +16,14 @@ import (
 	"time"
 )
 
-const description = `{"paths": {
+const description = `{"x-common-codes": ["busy"], "x-codes": [{"code": "busy", "about": "Try again."}, {"code": "taken", "about": "Somebody has this name."}], "paths": {
+  "/api/pictures/{id}": {"put": {"operationId": "pictures.save", "description": "Saves a picture.", "x-permission": "admin",
+      "parameters": [{"name": "id", "in": "path", "required": true}],
+      "requestBody": {"content": {"image/jpeg": {}, "image/png": {}}}}},
   "/api/people": {
     "get": {"operationId": "people.list", "description": "Lists people.", "x-permission": "people.read",
       "parameters": [{"name": "limit", "in": "query"}, {"name": "role", "in": "query"}]},
-    "post": {"operationId": "people.make", "description": "Makes a person.", "x-permission": "people.manage", "x-codes": ["taken"],
+    "post": {"operationId": "people.make", "description": "Makes a person.", "x-permission": "people.manage", "x-codes": ["taken", "busy"],
       "requestBody": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/NewPerson"}}}}}},
   "/api/people/{id}": {
     "put": {"operationId": "people.save", "description": "Saves a person.", "x-permission": "people.manage",
@@ -52,7 +55,7 @@ func echo(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusConflict)
 		fmt.Fprint(w, `{"code":"taken"}`)
 	default:
-		_ = json.NewEncoder(w).Encode(map[string]string{"line": r.Method + " " + r.URL.RequestURI(), "match": r.Header.Get("If-Match"), "body": string(body)})
+		_ = json.NewEncoder(w).Encode(map[string]string{"type": r.Header.Get("Content-Type"), "line": r.Method + " " + r.URL.RequestURI(), "match": r.Header.Get("If-Match"), "body": string(body)})
 	}
 }
 
@@ -150,6 +153,10 @@ func testCall(t *testing.T, env Env) {
 		{"field nobody takes", "", []string{"call", "people.list", `{"limt": 3}`}, WrongUse, "does not take limt"},
 		{"not JSON", "", []string{"call", "people.list", `limit=3`}, WrongUse, "not a JSON object"},
 		{"two objects", "", []string{"call", "people.list", `{} {}`}, WrongUse, "after the JSON object"},
+		{"a file", "\x89PNG\r\n\x1a\nrest", []string{"call", "pictures.save", `{"id": 7}`}, Done, `"type":"image/png"`},
+		{"a file of an unknown kind", "text", []string{"call", "pictures.save", `{"id": 7}`}, Done, `"type":"image/jpeg"`},
+		{"no file", "", []string{"call", "pictures.save", `{"id": 7}`}, WrongUse, "< file"},
+		{"a field beside a file", "x", []string{"call", "pictures.save", `{"id": 7, "x": 1}`}, WrongUse, "does not take x"},
 		{"nothing", "", nil, WrongUse, "use: calls"},
 	}
 	for _, tt := range tests {
@@ -185,7 +192,7 @@ func TestCalls(t *testing.T) {
 		t.Errorf("calls = %d, %q; want it to begin %q", code, out, want)
 	}
 	code, out, _ = run("/nowhere", "", "calls", "people.make")
-	if code != Done || !strings.Contains(out, `"Role"`) || !strings.Contains(out, `"taken"`) || strings.Contains(out, `"Other"`) {
+	if code != Done || !strings.Contains(out, `"Role"`) || !strings.Contains(out, `"taken": "Somebody has this name."`) || strings.Count(out, `"busy"`) != 1 || strings.Contains(out, `"Other"`) {
 		t.Errorf("calls people.make = %d, %s; want its codes and every schema it reaches, no other", code, out)
 	}
 }

@@ -46,12 +46,35 @@ type one struct {
 	ID string `path:"id"`
 }
 
-// Calls gives the calls every app with jobs has. Put Read and Stop into the
-// app's permissions.
-func Calls(r *job.Runner) []api.Call {
+// Kind is the kind of thing api.Changes tells when a job changes.
+const Kind = "jobs"
+
+// New makes the app's runner, and the calls every app with jobs has. With
+// changes, an open page hears of each change of a job; cfg.Changed is called
+// too if it is set. Put Read and Stop into the app's permissions.
+func New(ctx context.Context, cfg job.Config, changes *api.Changes) (*job.Runner, []api.Call, error) {
+	var shows []string
+	if changes != nil {
+		shows = []string{Kind}
+		tell, also := changes.Kind(Kind, Read.Name), cfg.Changed
+		cfg.Changed = func(id, kind string) {
+			tell.Changed(id)
+			if also != nil {
+				also(id, kind)
+			}
+		}
+	}
+	r, err := job.New(ctx, cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	return r, calls(r, shows), nil
+}
+
+func calls(r *job.Runner, shows []string) []api.Call {
 	return []api.Call{
 		{
-			Name: "jobs.list", Method: "GET", Path: "/api/jobs", Needs: Read.Name,
+			Name: "jobs.list", Method: "GET", Path: "/api/jobs", Needs: Read.Name, Shows: shows,
 			About: "Lists the background jobs and when the timed ones start again.",
 			Handle: api.Do(func(context.Context, struct{}) (All, error) {
 				all := All{Items: r.List(), Schedule: r.Schedule()}
@@ -62,7 +85,7 @@ func Calls(r *job.Runner) []api.Call {
 			}),
 		},
 		{
-			Name: "jobs.get", Method: "GET", Path: "/api/jobs/{id}", Needs: Read.Name, Codes: []api.Code{NoJob},
+			Name: "jobs.get", Method: "GET", Path: "/api/jobs/{id}", Needs: Read.Name, Shows: shows, Codes: []api.Code{NoJob},
 			About: "Shows one background job.",
 			Handle: api.Do(func(_ context.Context, in one) (job.Job, error) {
 				rec, ok := r.Get(in.ID)
