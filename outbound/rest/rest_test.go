@@ -155,7 +155,7 @@ func TestOnce(t *testing.T) {
 func TestErrors(t *testing.T) {
 	type answer struct {
 		List []struct {
-			Year int
+			Year int `json:"year"`
 			Tags map[string]int
 		}
 	}
@@ -167,23 +167,17 @@ func TestErrors(t *testing.T) {
 		{name: "refused", status: 401, answer: `{"error": "hunter2 is wrong"}`, want: "HTTP 401"},
 		{name: "a login page", answer: `<!doctype html><title>hunter2</title>`, want: "is no JSON; is the address right?"},
 		{name: "nothing", answer: " \n", want: "is empty"},
-		{name: "a wrong field", answer: `{"list": [{"year": 1}, {"year": "hunter2"}]}`, field: "/list/[]/year", want: "at /list/[]/year: it has a text, wanted is int"},
-		{name: "a name of its own", answer: `{"list": [{"tags": {"hunter2": "x"}}]}`, field: "/list/[]/tags/...", want: "at /list/[]/tags/...: it has a text"},
+		{name: "a wrong field", answer: `{"list": [{"year": 1}, {"year": "hunter2"}]}`, field: "/List/[]/year", want: "at /List/[]/year: it has a text, wanted is int"},
+		{name: "a name of its own", answer: `{"list": [{"tags": {"hunter2": "x"}}]}`, field: "/List/[]/Tags/...", want: "at /List/[]/Tags/...: it has a text"},
 		{name: "another shape", answer: `["hunter2"]`, want: "it has a list, wanted is struct"},
 		{name: "too long", answer: `{"list": [` + strings.Repeat(" ", 2000) + `]}`, want: "exceed"},
-		{name: "a redirect", status: 302, want: "HTTP 302"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			s := service(t, func(w http.ResponseWriter, r *http.Request) {
-				if strings.HasSuffix(r.URL.Path, "/elsewhere") {
-					t.Error("a redirect was followed, with the key")
-				}
-				w.Header().Set("Location", "/elsewhere")
+			s := service(t, func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(max(tt.status, 200))
 				fmt.Fprint(w, tt.answer)
 			})
-			s.client.Transport = http.DefaultTransport // a client without a rule of its own
 			s.Max = 1000
 			var out answer
 			err := s.Do(t.Context(), Request{Route: "/shows/{id}", Path: []string{"hunter2"}, Query: url.Values{"q": {"hunter2"}}}, &out)
@@ -203,6 +197,15 @@ func TestErrors(t *testing.T) {
 
 // Whoever sends something once must know whether it can have arrived.
 func TestNotSent(t *testing.T) {
+	refusedFirst := true
+	busy := service(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) })
+	busy.reads.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+		if refusedFirst {
+			refusedFirst = false
+			return http.DefaultTransport.RoundTrip(r)
+		}
+		return nil, errors.New("not now")
+	})
 	broken := service(t, func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) })
 	gone := httptest.NewServer(nil)
 	gone.Close()
@@ -210,15 +213,19 @@ func TestNotSent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	held, err := New(gone.URL, &http.Client{Transport: refuse{}}, nil)
+	held, err := New(gone.URL, &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) { return nil, errors.New("not now") })}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for name, tt := range map[string]struct {
-		s    *Service
-		want bool
-	}{"nobody there": {away, true}, "held back by the client": {held, true}, "broken off": {broken, false}} {
-		err := tt.s.Do(t.Context(), Request{Method: "POST", Route: "/grab"}, nil)
+		s      *Service
+		method string
+		want   bool
+	}{
+		"nobody there": {away, "POST", true}, "held back by the client": {held, "POST", true}, "broken off": {broken, "POST", false},
+		"answered at the first try, held back at the second": {busy, "GET", false},
+	} {
+		err := tt.s.Do(t.Context(), Request{Method: tt.method, Route: "/grab"}, nil)
 		if err == nil || errors.Is(err, ErrNotSent) != tt.want {
 			t.Errorf("%s: %v; want not sent %v", name, err, tt.want)
 		}
@@ -228,9 +235,56 @@ func TestNotSent(t *testing.T) {
 	}
 }
 
-type refuse struct{}
+type roundTrip func(*http.Request) (*http.Response, error)
 
-func (refuse) RoundTrip(*http.Request) (*http.Response, error) { return nil, errors.New("not now") }
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// A read follows a redirect within its server, a request that goes once none,
+// and the key never leaves the server.
+func TestRedirects(t *testing.T) {
+	var elsewhere atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { elsewhere.Add(1) }))
+	defer other.Close()
+	var arrived atomic.Int32
+	s := service(t, func(w http.ResponseWriter, r *http.Request) {
+		switch strings.TrimPrefix(r.URL.Path, "/base") {
+		case "/here":
+			http.Redirect(w, r, "/base/new", http.StatusTemporaryRedirect)
+		case "/away":
+			http.Redirect(w, r, other.URL, http.StatusTemporaryRedirect)
+		default:
+			arrived.Add(1)
+			fmt.Fprint(w, `{}`)
+		}
+	})
+	if err := s.Do(t.Context(), Request{Route: "/here"}, nil); err != nil || arrived.Load() != 1 {
+		t.Errorf("a read sent on within the server = %v, arrived %d times", err, arrived.Load())
+	}
+	for _, r := range []Request{{Route: "/away"}, {Method: "POST", Route: "/away"}, {Method: "POST", Route: "/here"}, {Route: "/here", Once: true}} {
+		if err := s.Do(t.Context(), r, nil); err == nil || strings.Contains(err.Error(), "127.0.0.1") {
+			t.Errorf("%v = %v, want it refused, without an address", r, err)
+		}
+	}
+	if arrived.Load() != 1 || elsewhere.Load() != 0 {
+		t.Errorf("sent on %d times within the server and %d times elsewhere, want 1 and 0", arrived.Load(), elsewhere.Load())
+	}
+}
+
+// The end of one try by the client's own limit is not the end of the read.
+func TestSlowTry(t *testing.T) {
+	var calls atomic.Int32
+	s := service(t, func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			<-r.Context().Done()
+			return
+		}
+		fmt.Fprint(w, `{}`)
+	})
+	s.reads.Timeout = 100 * time.Millisecond
+	if err := s.Do(t.Context(), Request{Route: "/slow"}, nil); err != nil || calls.Load() != 2 {
+		t.Errorf("Do = %v after %d calls, want it done at the second", err, calls.Load())
+	}
+}
 
 func TestSaid(t *testing.T) {
 	s := service(t, func(w http.ResponseWriter, _ *http.Request) {
@@ -242,5 +296,28 @@ func TestSaid(t *testing.T) {
 	status, isStatus := errors.AsType[*httpclient.StatusError](err)
 	if !ok || !isStatus || status.Code != http.StatusNotAcceptable || len(refused.Said()) != maxSaid || !strings.HasPrefix(string(refused.Said()), "used up") || strings.Contains(err.Error(), "used up") {
 		t.Errorf("Do = %v, want the status, and what was said only on request", err)
+	}
+}
+
+// A server that answers with an open line instead of an answer holds nobody up.
+func TestUpgradeNobodyAskedFor(t *testing.T) {
+	s := service(t, func(w http.ResponseWriter, _ *http.Request) {
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			return
+		}
+		fmt.Fprint(conn, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: other\r\n\r\n")
+		_, _ = io.Copy(io.Discard, conn) // open until the other side closes it
+		_ = conn.Close()
+	})
+	over := make(chan error, 1)
+	go func() { over <- s.Do(t.Context(), Request{Route: "/x"}, nil) }()
+	select {
+	case err := <-over:
+		if err == nil || !strings.Contains(err.Error(), "HTTP 101") {
+			t.Errorf("Do = %v, want the status", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("Do waits for a server that keeps the line open")
 	}
 }

@@ -22,6 +22,7 @@ import (
 	"net/http/httptrace"
 	"net/netip"
 	"net/url"
+	"reflect"
 	"strings"
 	"sync/atomic"
 
@@ -47,9 +48,10 @@ const (
 // Service is one server with a JSON API. It is safe for concurrent use once its
 // fields are set.
 type Service struct {
-	client *http.Client
-	sign   func(*http.Request)
-	base   *url.URL
+	reads *http.Client
+	once  *http.Client
+	sign  func(*http.Request)
+	base  *url.URL
 
 	// Max is the longest answer in bytes, 10 MiB unless it is changed here or
 	// in the Request.
@@ -60,8 +62,10 @@ type Service struct {
 
 // New is the server at address, which a person may have typed: http or https,
 // and a path in front of every route if the server has one. sign puts the key
-// on each request; nil if there is none. A client without a rule for redirects
-// follows none, since Go would take a key in a header of its own along.
+// on each request; nil if there is none. Of client everything counts but its rule
+// for redirects: a read follows one within the same server, since Go would take
+// the key along, and what goes once follows none, since it would go again. It
+// must not try again by itself.
 func New(address string, client *http.Client, sign func(*http.Request)) (*Service, error) {
 	u, err := url.Parse(strings.TrimSpace(address))
 	broken := ""
@@ -78,14 +82,13 @@ func New(address string, client *http.Client, sign func(*http.Request)) (*Servic
 	if broken != "" {
 		return nil, fmt.Errorf("%w %s", ErrAddress, broken)
 	}
-	own := *client
-	if own.CheckRedirect == nil {
-		own.CheckRedirect = httpclient.RefuseAllRedirects
-	}
+	reads, once := *client, *client
+	reads.CheckRedirect = httpclient.RedirectPolicy(httpclient.WithSameOrigin(true))
+	once.CheckRedirect = httpclient.RefuseAllRedirects
 	if sign == nil {
 		sign = func(*http.Request) {}
 	}
-	return &Service{client: &own, sign: sign, base: u.JoinPath(), Max: defaultMax}, nil
+	return &Service{reads: &reads, once: &once, sign: sign, base: u.JoinPath(), Max: defaultMax}, nil
 }
 
 // Unencrypted reports whether the key crosses a network in the clear: http to
@@ -110,7 +113,7 @@ type Request struct {
 	Body   any   // url.Values are sent as a form, anything else as JSON; nil is none
 	Max    int64 // the longest answer in bytes, that of the Service when 0
 	// Once says that a GET changes something: neither this package nor Go's
-	// own client sends it a second time. Everything that is no GET goes once
+	// own client sends it a second time. A POST, PUT or DELETE goes once
 	// anyway.
 	Once bool
 }
@@ -141,16 +144,23 @@ func (s *Service) Do(ctx context.Context, r Request, out any) error {
 		header.Set("Content-Type", "application/x-www-form-urlencoded")
 	default:
 		if body, err = json.Marshal(b); err != nil {
-			return fmt.Errorf("%s %s: the request is no JSON: %w", r.Method, r.Route, err)
+			return fmt.Errorf("%s %s: a %T cannot be written as JSON", r.Method, r.Route, b) // its own error can quote a value
 		}
 		header.Set("Content-Type", "application/json")
 	}
+	if r.Method != http.MethodGet {
+		r.Once = true
+	}
 	tries := append([]httpclient.Option{httpclient.WithLabel(r.Method + " " + r.Route)}, s.Retry...)
-	if r.Once || r.Method != http.MethodGet {
+	if r.Once {
 		tries = append(tries, httpclient.WithMaxAttempts(1))
 	}
+	var sent atomic.Bool // a byte of it can have left: there was a connection to the server itself, in any try
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { sent.Store(true) }})
 	answer, err := httpclient.Do(ctx, func(ctx context.Context) ([]byte, error) { return s.send(ctx, r, address, header, body) }, tries...)
 	switch {
+	case err != nil && !sent.Load():
+		err = &notSentError{err}
 	case err != nil || out == nil:
 	case asBytes:
 		*raw = answer
@@ -194,30 +204,32 @@ func (s *Service) address(r Request) (string, error) {
 
 // send is one try.
 func (s *Service) send(ctx context.Context, r Request, address string, header http.Header, body []byte) ([]byte, error) {
-	var sent atomic.Bool // it can have been: there was a connection to the server itself
-	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { sent.Store(true) }})
 	req, err := http.NewRequestWithContext(ctx, r.Method, address, bytes.NewReader(body))
 	if err != nil {
-		return nil, &notSentError{httpclient.LogSafeError(err)}
+		return nil, httpclient.LogSafeError(err)
 	}
+	client := s.reads
 	if r.Once {
-		// Go sends a request again by itself when a kept connection breaks,
-		// unless it has a body that cannot be had twice.
-		req.Body, req.GetBody = io.NopCloser(bytes.NewReader(body)), nil
+		client = s.once
+		if r.Method == http.MethodGet {
+			// Go sends a GET again by itself when a kept connection breaks,
+			// unless it has a body that cannot be had twice.
+			req.Body, req.GetBody = io.NopCloser(http.NoBody), nil
+		}
 	}
 	req.Header = header.Clone()
 	s.sign(req)
-	resp, err := s.client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
-		if err = httpclient.LogSafeError(err); !sent.Load() {
-			err = &notSentError{err}
-		}
-		return nil, err
+		return nil, tryError(ctx, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
-		said, _ := io.ReadAll(io.LimitReader(resp.Body, maxSaid)) // as much as came
-		httpclient.Drain(resp.Body)
+		var said []byte
+		if resp.StatusCode != http.StatusSwitchingProtocols { // that one is no body but the open line
+			said, _ = io.ReadAll(io.LimitReader(resp.Body, maxSaid)) // as much as came
+			httpclient.Drain(resp.Body)
+		}
 		return nil, &RefusedError{status: httpclient.NewStatusError(resp.StatusCode, httpclient.ParseRetryAfterResponse(resp)), said: said}
 	}
 	limit := s.Max
@@ -225,7 +237,20 @@ func (s *Service) send(ctx context.Context, r Request, address string, header ht
 		limit = r.Max
 	}
 	answer, err := httpclient.ReadLimitedBody(resp.Body, limit)
-	return answer, httpclient.LogSafeError(err)
+	if _, long := errors.AsType[*httpclient.ResponseTooLargeError](err); err != nil && !long {
+		return nil, httpclient.MarkTransient(tryError(ctx, err)) // it broke off
+	}
+	return answer, err
+}
+
+// tryError makes err safe to log, and one of the client's own time limit the
+// end of this try and not of the caller's time.
+func tryError(ctx context.Context, err error) error {
+	err = httpclient.LogSafeError(err)
+	if ctx.Err() == nil && httpclient.CauseOf(err) == httpclient.CauseTimeout {
+		err = httpclient.AttemptTimeout(err)
+	}
+	return err
 }
 
 type notSentError struct{ cause error }
@@ -254,8 +279,9 @@ func (e *RefusedError) Said() []byte { return e.said }
 // AnswerError is an answer that came whole and is not what was expected.
 type AnswerError struct {
 	cause error
-	// Field is where, such as "/data/[]/year". Empty if the whole answer is no
-	// JSON.
+	// Field is where, such as "/data/[]/year": the names your type has, [] for
+	// a place in a list, ... for a name only the answer knows. Empty for the
+	// answer as a whole.
 	Field string
 	msg   string
 }
@@ -279,7 +305,7 @@ func decode(answer []byte, out any) error {
 	}
 	e := &AnswerError{cause: err, msg: "the answer is not what was expected"}
 	if wrong, ok := errors.AsType[*json.SemanticError](err); ok {
-		e.Field = place(wrong.JSONPointer)
+		e.Field = place(reflect.TypeOf(out), wrong.JSONPointer)
 		e.msg = "the answer does not fit"
 		if e.Field != "" {
 			e.msg += " at " + e.Field
@@ -298,21 +324,43 @@ func decode(answer []byte, out any) error {
 	return e
 }
 
-// place is where in the answer something is, without what only the answer
-// knows: a list's index becomes [], and a name that is no plain word, so
-// perhaps no name but a value, becomes "...".
-func place(p jsontext.Pointer) string {
+// place is p in the names of t, the type that was read into. What only the
+// answer knows, a name in a map, is no name but a value.
+func place(t reflect.Type, p jsontext.Pointer) string {
 	var out strings.Builder
 	for name := range p.Tokens() {
-		switch {
-		case strings.Trim(name, "0123456789") == "":
-			name = "[]"
-		case len(name) > 40 || strings.Trim(strings.ToLower(name), "abcdefghijklmnopqrstuvwxyz_") != "":
-			name = "..."
+		for t != nil && t.Kind() == reflect.Pointer {
+			t = t.Elem()
 		}
-		out.WriteString("/" + name)
+		step := "..."
+		switch {
+		case t == nil:
+		case t.Kind() == reflect.Slice || t.Kind() == reflect.Array:
+			step, t = "[]", t.Elem()
+		case t.Kind() == reflect.Map:
+			t = t.Elem()
+		case t.Kind() == reflect.Struct:
+			step, t = field(t, name)
+		default:
+			t = nil
+		}
+		out.WriteString("/" + step)
 	}
 	return out.String()
+}
+
+// field is the field of t that JSON calls name, as t writes it.
+func field(t reflect.Type, name string) (string, reflect.Type) {
+	for _, f := range reflect.VisibleFields(t) {
+		own, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		if own == "" {
+			own = f.Name
+		}
+		if f.IsExported() && strings.EqualFold(own, name) {
+			return own, f.Type
+		}
+	}
+	return "...", nil
 }
 
 func kindName(k jsontext.Kind) string {
