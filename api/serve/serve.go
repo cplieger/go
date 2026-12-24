@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -47,7 +48,12 @@ type Config struct {
 	Home    []string
 	Cookies []string // names of the cookies the app sets
 
-	Page http.Handler // everything outside /api/; nil answers not_found
+	// Files is the folder of the built page, with its index.html. An address
+	// inside the page gets the page, so it can be opened from a link.
+	Files fs.FS
+	// Page answers everything outside /api/ in place of Files. With neither it
+	// is not_found.
+	Page http.Handler
 	// PageRules is another Content-Security-Policy than the strict one, for a
 	// page that cannot do with it. What the page sets by itself does not count.
 	PageRules string
@@ -291,6 +297,10 @@ func ready(check func() error, stopping <-chan struct{}) http.Handler {
 // routes sends /api/ to the calls and the rest to the page.
 func (f *front) routes() http.Handler {
 	calls := f.h.Bare()
+	page := f.cfg.Page
+	if page == nil && f.cfg.Files != nil {
+		page = files(f.cfg.Files, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.ServeHTTP(w, sameID(r)) }))
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if isCall(r) && f.encrypted(r) && strings.HasPrefix(strings.ToLower(r.Header.Get("Origin")), "http://") {
 			f.h.Refuse(w, sameID(r), api.Refuse(api.OtherSite, "")) // the same name without encryption is another site
@@ -301,13 +311,13 @@ func (f *front) routes() http.Handler {
 			f.h.Refuse(w, sameID(r), api.Refuse(api.WrongMethod, "")) // a page is only read
 			return
 		}
-		if f.cfg.Page == nil || isCall(r) {
+		if page == nil || isCall(r) {
 			in := api.WithClientAddr(sameID(r), sync.OnceValue(func() netip.Addr { return f.client(r) }))
 			defer func() { r.Pattern = in.Pattern }() // for the numbers in front
 			calls.ServeHTTP(w, in)
 			return
 		}
-		f.cfg.Page.ServeHTTP(w, r)
+		page.ServeHTTP(w, r)
 	})
 }
 
