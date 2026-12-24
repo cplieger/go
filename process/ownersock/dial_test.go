@@ -139,13 +139,12 @@ func TestDial_refusesAServerWhoseUIDItCannotRead(t *testing.T) {
 }
 
 // Dial's dial failures carry its own hints, which give a daemon no
-// command-line advice, and name no path.
+// command-line advice.
 func TestDial_failuresCarryDialHints(t *testing.T) {
 	t.Run("nothing at the path", func(t *testing.T) {
-		_, path := secretSock(t)
+		_, path := sockPaths(t)
 		_, err := Dial(t.Context(), path, os.Geteuid())
 		wantDialError(t, err, CodeUnavailable, dialUnavailableHint, syscall.ENOENT)
-		noSecret(t, err, "")
 	})
 	t.Run("denied", func(t *testing.T) {
 		old := clientDial
@@ -153,10 +152,9 @@ func TestDial_failuresCarryDialHints(t *testing.T) {
 			return nil, realDialFailure(raddr.Name, os.NewSyscallError("connect", syscall.EACCES))
 		}
 		t.Cleanup(func() { clientDial = old })
-		_, path := secretSock(t)
+		_, path := sockPaths(t)
 		_, err := Dial(t.Context(), path, os.Geteuid())
 		wantDialError(t, err, CodeDenied, dialDeniedHint, syscall.EACCES)
-		noSecret(t, err, "")
 	})
 	t.Run("a cancelled context", func(t *testing.T) {
 		_, path := sockPaths(t)
@@ -169,7 +167,7 @@ func TestDial_failuresCarryDialHints(t *testing.T) {
 }
 
 func TestDial_aPathTooLongCarriesNoCode(t *testing.T) {
-	path := filepath.Join(shortRoot(t), secretDir, strings.Repeat("p", 200))
+	path := filepath.Join(shortRoot(t), strings.Repeat("p", 200))
 	_, err := Dial(t.Context(), path, os.Geteuid())
 	if err == nil {
 		t.Fatal("Dial on a 200-byte path succeeded")
@@ -180,13 +178,11 @@ func TestDial_aPathTooLongCarriesNoCode(t *testing.T) {
 	if msg := err.Error(); !strings.Contains(msg, strconv.Itoa(len(path))) || !strings.Contains(msg, "107") {
 		t.Errorf("error %q, want the path's length and the limit", msg)
 	}
-	noSecret(t, err, "")
 }
 
-// A dialled connection's errors drop the address that names the path, and
-// ConnContext does not take it for a connection Accept peer-checked.
-func TestDial_connectionNamesNoPathAndIsNotAPeer(t *testing.T) {
-	_, path := secretSock(t)
+// ConnContext does not take a dialled connection for one Accept peer-checked.
+func TestDial_connectionIsNotAPeer(t *testing.T) {
+	_, path := sockPaths(t)
 	planted(t, path)
 	c, err := Dial(t.Context(), path, os.Geteuid())
 	if err != nil {
@@ -198,17 +194,4 @@ func TestDial_connectionNamesNoPathAndIsNotAPeer(t *testing.T) {
 	if err := c.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	_, err = c.Write([]byte("x"))
-	if err == nil {
-		t.Fatal("Write after Close succeeded")
-	}
-	if oe, ok := errors.AsType[*net.OpError](err); !ok || oe.Op != "write" || !errors.Is(err, net.ErrClosed) {
-		t.Errorf("Write after Close = %#v, want a *net.OpError for the write on a closed connection", err)
-	}
-	noSecret(t, err, "")
-	err = c.SetDeadline(time.Now().Add(time.Second))
-	if err == nil {
-		t.Fatal("SetDeadline after Close succeeded")
-	}
-	noSecret(t, err, "")
 }

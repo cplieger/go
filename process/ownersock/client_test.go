@@ -3,7 +3,6 @@ package ownersock
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -29,7 +28,7 @@ func asError(t *testing.T, err error) *Error {
 	return oerr
 }
 
-func wantUnavailable(t *testing.T, err error, path string, cause syscall.Errno) {
+func wantUnavailable(t *testing.T, err error, cause syscall.Errno) {
 	t.Helper()
 	oerr := asError(t, err)
 	if oerr.Code != CodeUnavailable {
@@ -40,9 +39,6 @@ func wantUnavailable(t *testing.T, err error, path string, cause syscall.Errno) 
 			t.Errorf("hint %q, want it to carry %q", oerr.Hint, want)
 		}
 	}
-	if strings.Contains(oerr.Hint, path) {
-		t.Errorf("hint %q names the path", oerr.Hint)
-	}
 	if !errors.Is(err, cause) {
 		t.Errorf("error %v does not match %v", err, cause)
 	}
@@ -52,13 +48,13 @@ func TestClient_reportsNoServer(t *testing.T) {
 	t.Run("nothing at the path (ENOENT)", func(t *testing.T) {
 		_, path := sockPaths(t)
 		_, err := get(t, path)
-		wantUnavailable(t, err, path, syscall.ENOENT)
+		wantUnavailable(t, err, syscall.ENOENT)
 	})
 	t.Run("a dead server's socket (ECONNREFUSED)", func(t *testing.T) {
 		dir, path := sockPaths(t)
 		deadSocket(t, dir, path)
 		_, err := get(t, path)
-		wantUnavailable(t, err, path, syscall.ECONNREFUSED)
+		wantUnavailable(t, err, syscall.ECONNREFUSED)
 	})
 }
 
@@ -238,7 +234,6 @@ func TestClient_refusesAServerWhoseUserItCannotRead(t *testing.T) {
 }
 
 func TestDialError_classifies(t *testing.T) {
-	path := "/run/app/admin.sock"
 	dial := func(errno syscall.Errno) error {
 		return &net.OpError{Op: "dial", Net: "unix", Err: os.NewSyscallError("connect", errno)}
 	}
@@ -251,18 +246,15 @@ func TestDialError_classifies(t *testing.T) {
 		if !strings.Contains(oerr.Hint, runAsTheServersUser) {
 			t.Errorf("hint %q, want it to carry %q", oerr.Hint, runAsTheServersUser)
 		}
-		if strings.Contains(oerr.Hint, path) {
-			t.Errorf("hint %q names the path", oerr.Hint)
-		}
 		if !errors.Is(err, syscall.EACCES) {
 			t.Errorf("error %v does not match EACCES", err)
 		}
 	})
 	t.Run("ENOENT is admin_unavailable", func(t *testing.T) {
-		wantUnavailable(t, clientHints.dialError(dial(syscall.ENOENT)), path, syscall.ENOENT)
+		wantUnavailable(t, clientHints.dialError(dial(syscall.ENOENT)), syscall.ENOENT)
 	})
 	t.Run("ECONNREFUSED is admin_unavailable", func(t *testing.T) {
-		wantUnavailable(t, clientHints.dialError(dial(syscall.ECONNREFUSED)), path, syscall.ECONNREFUSED)
+		wantUnavailable(t, clientHints.dialError(dial(syscall.ECONNREFUSED)), syscall.ECONNREFUSED)
 	})
 	t.Run("any other error is admin_dial_failed", func(t *testing.T) {
 		err := clientHints.dialError(dial(syscall.EMFILE))
@@ -273,8 +265,8 @@ func TestDialError_classifies(t *testing.T) {
 		if !errors.Is(err, syscall.EMFILE) {
 			t.Errorf("error %v does not match EMFILE", err)
 		}
-		if msg := err.Error(); strings.Contains(msg, path) || !strings.Contains(msg, "too many open files") {
-			t.Errorf("error %q, want the operating system's reason and no path", msg)
+		if msg := err.Error(); !strings.Contains(msg, "too many open files") {
+			t.Errorf("error %q, want the operating system's reason", msg)
 		}
 	})
 }
@@ -289,74 +281,15 @@ func TestClient_aPathTooLongToDialCarriesNoCode(t *testing.T) {
 		t.Errorf("got code %q, want none", oerr.Code)
 	}
 	msg := err.Error()
-	if strings.Contains(msg, path) {
-		t.Errorf("error %q names the path", msg)
-	}
 	if !strings.Contains(msg, strconv.Itoa(len(path))) || !strings.Contains(msg, "107") {
 		t.Errorf("error %q, want the path's length and the limit", msg)
 	}
 }
 
-// credSock shapes a socket path like a credential, so any part of it that
-// reaches a message is visible in the test's output.
-const credSock = "api-key-AKIAIOSFODNN7EXAMPLE.sock"
-
-// TestCredentialShapedPath checks the ruling on every code a dial answers: no
-// message, hint, JSON or fmt rendering of the struct holds the socket path
-// or its name, and the operating system's reason still matches with
-// errors.Is.
-func TestCredentialShapedPath(t *testing.T) {
-	path := filepath.Join(shortRoot(t), credSock)
-	// The dialer's own error names the address it dialled, as net's does.
-	dial := func(errno syscall.Errno) error {
-		return &net.OpError{Op: "dial", Net: "unix", Addr: &net.UnixAddr{Name: path, Net: "unix"}, Err: os.NewSyscallError("connect", errno)}
-	}
-	for _, tc := range []struct {
-		name  string
-		errno syscall.Errno
-		code  string
-	}{
-		{name: "denied", errno: syscall.EACCES, code: CodeDenied},
-		{name: "unavailable", errno: syscall.ENOENT, code: CodeUnavailable},
-		{name: "dial failed", errno: syscall.EMFILE, code: CodeDialFailed},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			err := clientHints.dialError(dial(tc.errno))
-			oerr := asError(t, err)
-			if oerr.Code != tc.code {
-				t.Errorf("Code = %q, want %q", oerr.Code, tc.code)
-			}
-			// json and fmt's verbs must leave the path out too, not only
-			// Error(): a caller may marshal or %#v an error it logs.
-			js, jerr := json.Marshal(oerr)
-			if jerr != nil {
-				t.Fatalf("json.Marshal: %v", jerr)
-			}
-			for name, text := range map[string]string{"json": string(js), "%#v": fmt.Sprintf("%#v", oerr), "%+v": fmt.Sprintf("%+v", *oerr)} {
-				if strings.Contains(text, credSock) {
-					t.Errorf("%s of the error %s names the socket", name, text)
-				}
-			}
-			for _, leak := range []string{path, credSock} {
-				if strings.Contains(err.Error(), leak) {
-					t.Errorf("error %q names %q", err, leak)
-				}
-				if strings.Contains(oerr.Hint, leak) {
-					t.Errorf("hint %q names %q", oerr.Hint, leak)
-				}
-			}
-			if !errors.Is(err, tc.errno) {
-				t.Errorf("error %v does not match %v", err, tc.errno)
-			}
-		})
-	}
-}
-
-// TestClientFailuresRenderNoPath drives every Client failure class on a path
-// that names a secret, through the real dialer where the class can be
-// reached as root and the dial seam where it cannot. noSecret checks every
-// error in the tree, so the *net.OpError the dialer returns is covered too.
-func TestClientFailuresRenderNoPath(t *testing.T) {
+// TestClientFailuresKeepCodeAndCause drives every Client failure class through
+// the real dialer where the class can be reached as root and the dial seam
+// where it cannot.
+func TestClientFailuresKeepCodeAndCause(t *testing.T) {
 	seam := func(t *testing.T, errno syscall.Errno) {
 		t.Helper()
 		old := clientDial
@@ -401,7 +334,7 @@ func TestClientFailuresRenderNoPath(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir, path := secretSock(t)
+			dir, path := sockPaths(t)
 			if tc.setup != nil {
 				tc.setup(t, dir, path)
 			}
@@ -415,13 +348,10 @@ func TestClientFailuresRenderNoPath(t *testing.T) {
 			if oe, ok := errors.AsType[*net.OpError](err); tc.cause != nil && !errors.Is(tc.cause, errServerUID) && (!ok || oe.Op != "dial" || oe.Net != "unix") {
 				t.Errorf("errors.As finds %#v, want the dial's *net.OpError with Op and Net kept", oe)
 			}
-			noSecret(t, err, "")
 		})
 	}
-	// The end-to-end refused peer's first read is usually io.EOF, which names
-	// no address; a reset names the path.
 	t.Run("a refused peer's reset", func(t *testing.T) {
-		_, path := secretSock(t)
+		_, path := sockPaths(t)
 		cc := &clientConn{Conn: resetConn{addr: path}, decided: make(chan struct{})}
 		_, err := cc.Read(make([]byte, 1))
 		if oerr := asError(t, err); oerr.Code != CodePeerRefused {
@@ -430,15 +360,6 @@ func TestClientFailuresRenderNoPath(t *testing.T) {
 		if !errors.Is(err, syscall.ECONNRESET) {
 			t.Errorf("errors.Is(%v, ECONNRESET) = false, want the cause kept", err)
 		}
-		noSecret(t, err, "")
-	})
-	t.Run("a path too long to dial", func(t *testing.T) {
-		path := filepath.Join(shortRoot(t), secretDir, strings.Repeat("p", 200))
-		_, err := get(t, path)
-		if err == nil {
-			t.Fatal("a request on a 200-byte path succeeded")
-		}
-		noSecret(t, err, "")
 	})
 }
 

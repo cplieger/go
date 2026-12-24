@@ -1,10 +1,7 @@
 package filesafe
 
 import (
-	"bytes"
-	"context"
 	"errors"
-	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
@@ -12,256 +9,96 @@ import (
 	"time"
 )
 
-func TestReadBounded(t *testing.T) {
-	t.Parallel()
-
-	t.Run("reads_file_within_limit", func(t *testing.T) {
-		t.Parallel()
-		dir := t.TempDir()
-		path := filepath.Join(dir, "bounded.txt")
-		if err := os.WriteFile(path, []byte("bounded content"), 0o644); err != nil {
-			t.Fatalf("seed: %v", err)
+func TestReadKeepsTheLimit(t *testing.T) {
+	path := put(t, filepath.Join(t.TempDir(), "x"), "12345")
+	for limit, want := range map[int64]error{
+		math.MaxInt64: nil, 6: nil, 5: nil,
+		4: ErrTooLarge, 0: ErrTooLarge, -1: ErrTooLarge,
+	} {
+		content, err := ReadFile(path, limit)
+		if want != nil {
+			wantErr(t, err, want, path)
+		} else if err != nil || string(content) != "12345" {
+			t.Errorf("limit %d: %q, %v", limit, content, err)
 		}
-		got, err := ReadBounded(t.Context(), path, 1024)
-		if err != nil {
-			t.Fatalf("ReadBounded: %v", err)
+		if err != nil && content != nil {
+			t.Errorf("limit %d: %d bytes beside an error", limit, len(content))
 		}
-		if string(got) != "bounded content" {
-			t.Errorf("got %q, want %q", got, "bounded content")
-		}
-	})
-
-	t.Run("rejects_file_exceeding_limit", func(t *testing.T) {
-		t.Parallel()
-		dir := t.TempDir()
-		path := filepath.Join(dir, "large.txt")
-		if err := os.WriteFile(path, make([]byte, 100), 0o644); err != nil {
-			t.Fatalf("seed: %v", err)
-		}
-		_, err := ReadBounded(t.Context(), path, 50)
-		assertTooLarge(t, err, 100, 50)
-		if werr := os.WriteFile(path, make([]byte, 200), 0o644); werr != nil {
-			t.Fatalf("grow: %v", werr)
-		}
-		assertTooLarge(t, err, 100, 50)
-	})
-
-	t.Run("returns_error_for_missing_file", func(t *testing.T) {
-		t.Parallel()
-		_, err := ReadBounded(t.Context(), filepath.Join(t.TempDir(), "missing.txt"), 1024)
-		if !errors.Is(err, fs.ErrNotExist) {
-			t.Fatalf("ReadBounded(missing) = %v, want errors.Is fs.ErrNotExist", err)
-		}
-	})
-
-	t.Run("reads_empty_file", func(t *testing.T) {
-		t.Parallel()
-		dir := t.TempDir()
-		path := filepath.Join(dir, "empty.txt")
-		if err := os.WriteFile(path, nil, 0o644); err != nil {
-			t.Fatalf("seed: %v", err)
-		}
-		got, err := ReadBounded(t.Context(), path, 1024)
-		if err != nil {
-			t.Fatalf("ReadBounded: %v", err)
-		}
-		if len(got) != 0 {
-			t.Errorf("got %d bytes, want 0", len(got))
-		}
-	})
-
-	t.Run("exact_limit_succeeds", func(t *testing.T) {
-		t.Parallel()
-		dir := t.TempDir()
-		path := filepath.Join(dir, "exact.txt")
-		if err := os.WriteFile(path, []byte("12345"), 0o644); err != nil {
-			t.Fatalf("seed: %v", err)
-		}
-		got, err := ReadBounded(t.Context(), path, 5)
-		if err != nil {
-			t.Fatalf("ReadBounded: %v", err)
-		}
-		if string(got) != "12345" {
-			t.Errorf("got %q, want %q", got, "12345")
-		}
-	})
-
-	t.Run("maxint64_no_overflow", func(t *testing.T) {
-		t.Parallel()
-		dir := t.TempDir()
-		path := filepath.Join(dir, "maxint.txt")
-		if err := os.WriteFile(path, []byte("hello"), 0o644); err != nil {
-			t.Fatalf("seed: %v", err)
-		}
-		got, err := ReadBounded(t.Context(), path, math.MaxInt64)
-		if err != nil {
-			t.Fatalf("ReadBounded with MaxInt64: %v", err)
-		}
-		if string(got) != "hello" {
-			t.Errorf("got %q, want %q", got, "hello")
-		}
-	})
-
-	t.Run("context_cancelled", func(t *testing.T) {
-		t.Parallel()
-		dir := t.TempDir()
-		path := filepath.Join(dir, "ctx.txt")
-		if err := os.WriteFile(path, []byte("hi"), 0o644); err != nil {
-			t.Fatalf("seed: %v", err)
-		}
-		ctx, cancel := context.WithCancel(context.Background())
-		cancel()
-		if _, err := ReadBounded(ctx, path, 1024); !errors.Is(err, context.Canceled) {
-			t.Fatalf("ReadBounded(cancelled) = %v, want context.Canceled", err)
-		}
-	})
-
-	t.Run("empty_path_returns_error", func(t *testing.T) {
-		t.Parallel()
-		if _, err := ReadBounded(t.Context(), "", 1024); !errors.Is(err, ErrEmptyPath) {
-			t.Fatalf("ReadBounded(empty) = %v, want ErrEmptyPath", err)
-		}
-	})
+	}
+	// This file says it is empty and then holds more, as one does that grows
+	// after the first look.
+	_, err := ReadFile("/proc/self/status", 10)
+	wantErr(t, err, ErrTooLarge, "/proc/self/status")
 }
 
-func TestSaturateAdd_EdgeCases(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name string
-		a, b int64
-		want int64
-	}{
-		{"zero+zero", 0, 0, 0},
-		{"zero+one", 0, 1, 1},
-		{"max+0", math.MaxInt64, 0, math.MaxInt64},
-		{"max+1_saturates", math.MaxInt64, 1, math.MaxInt64},
-		{"max-1+1", math.MaxInt64 - 1, 1, math.MaxInt64},
-		{"max-1+2_saturates", math.MaxInt64 - 1, 2, math.MaxInt64},
-		{"max+max_saturates", math.MaxInt64, math.MaxInt64, math.MaxInt64},
-		{"negative_a", -1, 1, 0},
-		{"both_positive", 100, 200, 300},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := saturateAdd(tt.a, tt.b); got != tt.want {
-				t.Errorf("saturateAdd(%d, %d) = %d, want %d", tt.a, tt.b, got, tt.want)
-			}
-		})
-	}
-}
-
-func TestReadBounded_ZeroMax(t *testing.T) {
-	t.Parallel()
+func TestReadRefusesWhatIsNoFile(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "nonempty.txt")
-	if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
-		t.Fatalf("seed: %v", err)
+	d := open(t, dir)
+	for name, want := range oddities(t, dir) {
+		path := filepath.Join(dir, name)
+		_, err := d.Read(name, 100)
+		wantErr(t, err, want, path)
+		_, err = d.Open(name)
+		wantErr(t, err, want, path)
+		_, err = ReadFile(path, 100)
+		wantErr(t, err, want, path)
 	}
-	if _, err := ReadBounded(t.Context(), path, 0); !errors.Is(err, ErrFileTooLarge) {
-		t.Fatalf("ReadBounded(0) = %v, want ErrFileTooLarge", err)
-	}
+	_, err := ReadFile("/dev/zero", 100)
+	wantErr(t, err, ErrNotFile, "/dev/zero")
+	_, err = ReadFile(filepath.Join(dir, "missing"), 100)
+	wantErr(t, err, os.ErrNotExist, filepath.Join(dir, "missing"))
 }
 
-func TestReadBounded_ZeroMax_EmptyFile(t *testing.T) {
-	t.Parallel()
+// Somebody who can write to the folder puts a link in the place of the file
+// again and again. The secret behind it may never be read.
+func TestReadNeverFollowsAPlantedLink(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "empty.txt")
-	if err := os.WriteFile(path, nil, 0o644); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
-	data, err := ReadBounded(t.Context(), path, 0)
-	if err != nil {
-		t.Fatalf("ReadBounded(empty, 0): %v", err)
-	}
-	if len(data) != 0 {
-		t.Errorf("got %d bytes", len(data))
-	}
-}
-
-func TestReadBounded_NegativeMax(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	path := filepath.Join(dir, "file.txt")
-	if err := os.WriteFile(path, []byte("hello"), 0o644); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
-	if _, err := ReadBounded(t.Context(), path, -1); !errors.Is(err, ErrInvalidArgument) {
-		t.Fatalf("ReadBounded(-1) = %v, want ErrInvalidArgument", err)
-	}
-}
-
-// TestReadBoundedFile_GrowsPastLimitDuringRead drives the post-read length
-// recheck through a FIFO the caller opened itself: it reports Size()==0 from
-// Stat, so only the recheck can catch the overflow.
-func TestReadBoundedFile_GrowsPastLimitDuringRead(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	fifo := filepath.Join(dir, "pipe")
-	if err := MkfifoForTest(fifo); err != nil {
-		t.Skipf("Mkfifo unsupported: %v", err)
-	}
-	const limit = 8
-	payload := bytes.Repeat([]byte("x"), limit+4)
+	put(t, filepath.Join(dir, "secret"), "secret")
+	put(t, filepath.Join(dir, "x"), "plain")
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	defer func() { close(stop); <-stopped }()
 	go func() {
-		w, err := os.OpenFile(fifo, os.O_WRONLY, 0)
-		if err != nil {
-			return
-		}
-		defer w.Close()
-		_, _ = w.Write(payload)
-	}()
-	f, err := os.Open(fifo)
-	if err != nil {
-		t.Fatalf("open fifo: %v", err)
-	}
-	defer f.Close()
-	_, err = ReadBoundedFile(t.Context(), f, limit)
-	assertTooLarge(t, err, limit+1, limit)
-}
-
-// TestReadBounded_RefusesNonRegular pins that ReadBounded reads only regular
-// files: a FIFO with no writer is refused at once instead of blocking the
-// open, and a directory is refused rather than read.
-func TestReadBounded_RefusesNonRegular(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	targets := map[string]string{"directory": dir}
-	fifo := filepath.Join(dir, "pipe")
-	if err := MkfifoForTest(fifo); err == nil {
-		targets["fifo"] = fifo
-	}
-	for name, path := range targets {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			done := make(chan error, 1)
-			go func() {
-				_, err := ReadBounded(t.Context(), path, 64)
-				done <- err
-			}()
+		defer close(stopped)
+		for {
 			select {
-			case err := <-done:
-				var nre *NotRegularError
-				if !errors.Is(err, ErrNotRegular) || !errors.As(err, &nre) {
-					t.Fatalf("ReadBounded(%s) = %v, want a *NotRegularError", name, err)
-				}
-			case <-time.After(10 * time.Second):
-				t.Fatalf("ReadBounded(%s) blocked: the open is not non-blocking", name)
+			case <-stop:
+				return
+			default:
 			}
-		})
+			_ = os.Symlink("secret", filepath.Join(dir, "new"))
+			_ = os.Rename(filepath.Join(dir, "new"), filepath.Join(dir, "x"))
+			_ = os.WriteFile(filepath.Join(dir, "new"), []byte("plain"), 0o600)
+			_ = os.Rename(filepath.Join(dir, "new"), filepath.Join(dir, "x"))
+		}
+	}()
+	d := open(t, dir)
+	plain, links := 0, 0
+	for end := time.Now().Add(time.Second); time.Now().Before(end) || plain == 0 || links == 0; {
+		content, err := d.Read("x", 100)
+		if err == nil {
+			content, err = ReadFile(filepath.Join(dir, "x"), 100)
+		}
+		switch {
+		case err == nil && string(content) == "plain":
+			plain++
+		case errors.Is(err, ErrLink):
+			links++
+		default:
+			t.Fatalf("%q, %v", content, err)
+		}
 	}
 }
 
-// cancelAt=2 trips the post-stat cancellation guard (the open and stat
-// succeed first).
-func TestReadBounded_CancelAfterStat(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	path := filepath.Join(dir, "ctx-after-stat.txt")
-	if err := os.WriteFile(path, []byte("data"), 0o644); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
-	ctx := &seqCancelCtx{Context: t.Context(), cancelAt: 2}
-	if _, err := ReadBounded(ctx, path, 1024); !errors.Is(err, context.Canceled) {
-		t.Fatalf("ReadBounded(cancel-after-stat) = %v, want context.Canceled", err)
-	}
+func TestOpenFileNeedsNoRightToListTheFolder(t *testing.T) {
+	dir := letIn(t)
+	path := put(t, filepath.Join(dir, "x"), "x")
+	must(t, os.Chmod(path, 0o644))
+	must(t, os.Chmod(dir, 0o711))
+	asStranger(t, func() {
+		if content, err := ReadFile(path, 10); err != nil || string(content) != "x" {
+			t.Errorf("%q, %v", content, err)
+		}
+		_, err := Open(dir)
+		wantErr(t, err, os.ErrPermission, dir)
+	})
 }

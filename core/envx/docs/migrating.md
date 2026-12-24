@@ -17,7 +17,7 @@ With the default opener, envx opens the file `KEY_FILE` names without following 
 2. On Kubernetes, mount the Secret's key as a regular file, with a `subPath` mount or an init container that copies it into an `emptyDir`. After a rotation of the Secret, recreate the Pods. Restarting the container is not enough.
 3. Expect `envx.secret.file_reachable` for a file everybody can reach, such as a Swarm secret mounted root-owned and 0444. Make the file 0600 and owned by the app's user, or accept the warning. For a Compose secret whose source is a file, set the owner and mode on the host file.
 4. In an app that runs code of other users, pass `envx.OwnerOnlyFile()` and `envx.FileOnly()` to `Secret` or `OptionalSecret`, which then refuse such a file with `ErrSecretFileNotPrivate`, and keep the key's folder unwritable by those users. `SecretWithSource` takes no option.
-5. Update a test that injects `Source.Open` and counts warnings: without `OwnerOnlyFile()`, a file that is not an `*os.File` now adds one `envx.secret.file_reachable` record with the reason `reach unproven`.
+5. Update a test that injects `Source.Open` and counts warnings: without `OwnerOnlyFile()`, a file that is not an `*os.File` now adds one `envx.secret.file_reachable` record with the reason `its rights are unknown`.
 
 ## envx builds for Linux only
 

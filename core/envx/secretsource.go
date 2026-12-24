@@ -110,11 +110,10 @@ func FileOnly() SecretOption {
 	return SecretOption{fileOnly: true}
 }
 
-// OwnerOnlyFile refuses a secret file everybody can reach, by mode bits or
-// access-control list, for an app that runs code of other users, and one
-// whose reach cannot be proven, such as a Source.Open file that is not an
-// *os.File. A file a group can reach passes: keep the other code out of that
-// group. The refusal is ErrSecretFileNotPrivate, before any byte is read;
+// OwnerOnlyFile refuses a secret file every user can read, for an app that runs
+// code of other users, and one whose rights cannot be seen, such as a
+// Source.Open file that is not an *os.File. A file a group can read passes:
+// keep the other code out of that group. The refusal is ErrSecretFileNotPrivate, before any byte is read;
 // without the option such a file is read with one envx.secret.file_reachable
 // warning. It judges only a file: pass FileOnly too, so the secret cannot
 // come from KEY.

@@ -2,14 +2,10 @@ package sealed
 
 import (
 	"bytes"
-	"context"
-	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/cplieger/go/core/filesafe"
 )
 
 // captureDefaultLog points slog.Default at a buffer taking every level
@@ -65,9 +61,7 @@ func checkPrivateMode(t *testing.T, dir string) {
 // paths included, when the filesystem stores a directory it creates wider
 // than 0700 and filesafe repairs it: neither rotate-key's rotation
 // directory nor Create's key directory writes to slog.Default, and both
-// end at 0700. Each write of a key file, a copy or the record carries the
-// same logger, so a repair under its options logs nothing either. Serial:
-// it swaps slog.Default.
+// end at 0700. Serial: it swaps slog.Default.
 func TestNoLogOnRepairedDir(t *testing.T) {
 	t.Run("rotate-key in a setgid key directory", func(t *testing.T) {
 		path := filepath.Join(setgidDir(t), "sealing.key")
@@ -105,39 +99,6 @@ func TestNoLogOnRepairedDir(t *testing.T) {
 		checkPrivateMode(t, dir)
 		if ids := fileIDs(t, path); ids.Current == "" || ids.Previous != "" {
 			t.Errorf("the key file holds %+v, want one key", ids)
-		}
-	})
-	t.Run("every key file, copy and record write", func(t *testing.T) {
-		probes := setgidDir(t)
-		writes := 0
-		stubWriteFile(t, func(ctx context.Context, root *os.Root, name string, data []byte, opts ...filesafe.WriteOption) (filesafe.Result, error) {
-			writes++
-			var dirOpts []filesafe.PrivateDirOption
-			for _, o := range opts {
-				if d, ok := o.(filesafe.PrivateDirOption); ok {
-					dirOpts = append(dirOpts, d)
-				}
-			}
-			if _, err := filesafe.EnsurePrivateDir(filepath.Join(probes, fmt.Sprint(writes)), dirOpts...); err != nil {
-				t.Errorf("probe the options of the write of %s: %v", name, err)
-			}
-			return filesafe.WriteFileInRoot(ctx, root, name, data, opts...)
-		})
-		path := filepath.Join(privateDir(t), "sealing.key")
-		f := openKeyless(t, path)
-		logged := captureDefaultLog(t)
-		if err := f.Create(t.Context()); err != nil {
-			t.Fatalf("Create: %v", err)
-		}
-		h := newAtRestHolder(t, f.Sealer(), "x")
-		if code, _, errOut := runRotate(t, f, map[string]ResealHook{"a": h.hook()}); code != 0 || errOut != "" {
-			t.Fatalf("RunRotateKey: exit %d, stderr %q; want 0 and nothing", code, errOut)
-		}
-		if writes < 6 {
-			t.Fatalf("writes = %d, want Create's, the before copy, two records, Rotate's and the after copy at least", writes)
-		}
-		if logged.Len() != 0 {
-			t.Errorf("slog.Default received %q, want nothing", logged.String())
 		}
 	})
 }

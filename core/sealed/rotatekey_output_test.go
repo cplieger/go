@@ -10,8 +10,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/cplieger/go/core/filesafe"
 )
 
 // docTable returns the cells of the first table under heading in
@@ -302,8 +300,8 @@ func TestRotateKeyOutputGolden(t *testing.T) {
 			errText: "rotate-key: ErrKeyFileChanged\n  the key file\nfix: decide which key file is right and restore it with the app stopped (docs/durability.md), then run rotate-key again\n",
 			setup: func(t *testing.T, path string) outcome {
 				f := createKeyFile(t, path)
-				stubWriteFile(t, func(ctx context.Context, root *os.Root, name string, data []byte, opts ...filesafe.WriteOption) (filesafe.Result, error) {
-					res, err := filesafe.WriteFileInRoot(ctx, root, name, data, opts...)
+				stubWriteFile(t, func(ctx context.Context, root *os.Root, name string, data []byte, mode os.FileMode) (writeResult, error) {
+					res, err := writeFile(ctx, root, name, data, mode)
 					if err == nil && isRecord(name, data, "state rotating") {
 						tmp := path + ".copy"
 						if err := os.WriteFile(tmp, []byte(readFile(t, path)), 0o600); err != nil {

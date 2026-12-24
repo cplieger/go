@@ -473,7 +473,6 @@ func TestSecret_calls_warn_on_a_reachable_file(t *testing.T) {
 	unsetEnv(t, "ENVX_PF")
 	p := reachableFile(t, 0o644)
 	t.Setenv("ENVX_PF_FILE", p)
-	reason := reachOf(t, p)
 	for name, c := range secretCalls {
 		t.Run(name, func(t *testing.T) {
 			rec := captureWarns(t)
@@ -484,7 +483,7 @@ func TestSecret_calls_warn_on_a_reachable_file(t *testing.T) {
 				}
 				return
 			}
-			wantReachable(t, rec, reason)
+			wantReachable(t, rec, readableByAll)
 		})
 	}
 }

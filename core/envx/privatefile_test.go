@@ -13,7 +13,6 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/cplieger/go/core/filesafe"
 	"github.com/cplieger/go/core/masked"
 )
 
@@ -46,21 +45,11 @@ func setMode(t *testing.T, p string, perm fs.FileMode) {
 	}
 }
 
-// reachOf is filesafe's verdict on the file at p in words, which depends on
-// whether the filesystem keeps access-control lists; a private file fails t.
-func reachOf(t *testing.T, p string) string {
-	t.Helper()
-	f, err := os.Open(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	reach, err := filesafe.ReachOf(f)
-	if err != nil || reach == nil {
-		t.Fatalf("filesafe.ReachOf(fixture) = %v, %v; want a reach", reach, err)
-	}
-	return reach.String()
-}
+// readableByAll and unknownRights are the reasons a warning or a refusal gives.
+const (
+	readableByAll = "every user can read it"
+	unknownRights = "its rights are unknown"
+)
 
 // foreignFile is a 0600 file owned by another uid, which only root can make
 // and still read; the test skips elsewhere.
@@ -173,18 +162,18 @@ func TestSecret_refuses_a_final_symlink(t *testing.T) {
 	}
 }
 
-// TestSecret_warns_on_a_file_everybody_can_reach pins the default: the
-// reason is filesafe's verdict, and nothing is logged for a file only its
+// TestSecret_warns_on_a_file_everybody_can_reach pins the default:
+// one warning, and nothing is logged for a file only its
 // owner or its group can reach, whoever owns it.
 func TestSecret_warns_on_a_file_everybody_can_reach(t *testing.T) {
 	unsetEnv(t, "ENVX_PF")
 	for _, tc := range []struct {
 		name   string
 		file   func(*testing.T) string
-		reason func(*testing.T, string) string
+		reason string
 	}{
 		{name: "0600, the app's own", file: func(t *testing.T) string { return reachableFile(t, 0o600) }},
-		{name: "0644", file: func(t *testing.T) string { return reachableFile(t, 0o644) }, reason: reachOf},
+		{name: "0644", file: func(t *testing.T) string { return reachableFile(t, 0o644) }, reason: readableByAll},
 		{name: "0640", file: func(t *testing.T) string { return reachableFile(t, 0o640) }},
 		{name: "0600, owned by another user", file: foreignFile},
 	} {
@@ -193,12 +182,12 @@ func TestSecret_warns_on_a_file_everybody_can_reach(t *testing.T) {
 			t.Setenv("ENVX_PF_FILE", p)
 			rec := captureWarns(t)
 			v, err := Secret(K("ENVX_PF"))
-			if tc.reason == nil {
+			if tc.reason == "" {
 				if len(rec.msgs) != 0 {
 					t.Errorf("logged %q, want no record", rec.msgs)
 				}
 			} else {
-				wantReachable(t, rec, tc.reason(t, p))
+				wantReachable(t, rec, tc.reason)
 			}
 			if err != nil || v.Reveal() != privateCanary {
 				t.Errorf("Secret() = (%q, %v), want (%q, nil)", v.Reveal(), err, privateCanary)
@@ -221,10 +210,10 @@ func TestOwnerOnlyFile_refuses_a_file_everybody_can_reach(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		file   func(*testing.T) string
-		reason func(*testing.T, string) string
+		reason string
 	}{
 		{name: "0600, the app's own", file: func(t *testing.T) string { return reachableFile(t, 0o600) }},
-		{name: "0644", file: func(t *testing.T) string { return reachableFile(t, 0o644) }, reason: reachOf},
+		{name: "0644", file: func(t *testing.T) string { return reachableFile(t, 0o644) }, reason: readableByAll},
 		{name: "0640", file: func(t *testing.T) string { return reachableFile(t, 0o640) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -237,13 +226,13 @@ func TestOwnerOnlyFile_refuses_a_file_everybody_can_reach(t *testing.T) {
 					if len(rec.msgs) != 0 {
 						t.Errorf("logged %q, want no record", rec.msgs)
 					}
-					if tc.reason == nil {
+					if tc.reason == "" {
 						if err != nil || !ok || v.Reveal() != privateCanary {
 							t.Errorf("%s = (%q, %v, %v), want (%q, true, nil)", call, v.Reveal(), ok, err, privateCanary)
 						}
 						return
 					}
-					wantRefused(t, call, v, ok, err, tc.reason(t, p), p)
+					wantRefused(t, call, v, ok, err, tc.reason, p)
 				})
 			}
 		})
@@ -257,10 +246,10 @@ func TestOwnerOnlyFile_refuses_a_file_everybody_can_reach(t *testing.T) {
 	})
 }
 
-// TestSecret_an_injected_file_has_an_unproven_reach pins an injected opener's
+// TestSecret_an_injected_file_has_unknown_rights pins an injected opener's
 // fs.File that is not an *os.File; an *os.File it returns gets the real
 // check.
-func TestSecret_an_injected_file_has_an_unproven_reach(t *testing.T) {
+func TestSecret_an_injected_file_has_unknown_rights(t *testing.T) {
 	newOpener := func(t *testing.T, mayRead bool) *fakeOpener {
 		o := &fakeOpener{files: fstest.MapFS{"secret": {Data: []byte(privateCanary)}}}
 		if !mayRead {
@@ -275,7 +264,7 @@ func TestSecret_an_injected_file_has_an_unproven_reach(t *testing.T) {
 	t.Run("default", func(t *testing.T) {
 		rec := captureWarns(t)
 		v, err := Source{Lookup: env, Open: newOpener(t, true).Open}.Secret(K("ENVX_PF"))
-		wantReachable(t, rec, "reach unproven")
+		wantReachable(t, rec, unknownRights)
 		if err != nil || v.Reveal() != privateCanary {
 			t.Errorf("Secret() = (%q, %v), want (%q, nil)", v.Reveal(), err, privateCanary)
 		}
@@ -288,7 +277,7 @@ func TestSecret_an_injected_file_has_an_unproven_reach(t *testing.T) {
 		if v, err := src.Secret(K("ENVX_PF")); err != nil || v.Reveal() != privateCanary {
 			t.Errorf("Secret() = (%q, %v), want (%q, nil)", v.Reveal(), err, privateCanary)
 		}
-		wantReachable(t, rec, reachOf(t, p))
+		wantReachable(t, rec, readableByAll)
 	})
 	t.Run("OwnerOnlyFile", func(t *testing.T) {
 		o := newOpener(t, false)
@@ -297,7 +286,7 @@ func TestSecret_an_injected_file_has_an_unproven_reach(t *testing.T) {
 			t.Run(call, func(t *testing.T) {
 				rec := captureWarns(t)
 				v, ok, err := get(K("ENVX_PF"))
-				wantRefused(t, call, v, ok, err, "reach unproven")
+				wantRefused(t, call, v, ok, err, unknownRights)
 				if len(rec.msgs) != 0 {
 					t.Errorf("logged %q, want no record", rec.msgs)
 				}
@@ -388,5 +377,5 @@ func TestSecret_a_root_owned_file_seen_by_another_user(t *testing.T) {
 	if _, err := Secret(K("ENVX_PF")); err != nil {
 		t.Errorf("Secret() err = %v, want the file read", err)
 	}
-	wantReachable(t, rec, reachOf(t, p))
+	wantReachable(t, rec, readableByAll)
 }

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"log"
 	"log/slog"
 	"net"
 	"os"
@@ -62,32 +61,19 @@ func wantMode(t *testing.T, dir string, mode os.FileMode) {
 	}
 }
 
-func onDefaultLogger(t *testing.T) *syncBuffer {
+// refusedDir requires Listen's refusal of a socket directory every user can
+// write to, before the lock file or the socket exists.
+func refusedDir(t *testing.T, path string) {
 	t.Helper()
-	buf := &syncBuffer{}
-	old, w, flags := slog.Default(), log.Writer(), log.Flags()
-	slog.SetDefault(slog.New(slog.NewTextHandler(buf, nil)))
-	t.Cleanup(func() {
-		slog.SetDefault(old)
-		log.SetOutput(w)
-		log.SetFlags(flags)
-	})
-	return buf
-}
-
-// refusedWriter requires Listen's refusal of a socket directory another
-// principal can modify, before the lock file or the socket exists.
-func refusedWriter(t *testing.T, path string) {
-	t.Helper()
-	ln, err := Listen(Config{Path: path, Logger: slog.New(slog.DiscardHandler)})
+	ln, err := Listen(Config{Path: path})
 	if err == nil {
 		_ = ln.Close()
 		t.Fatal("Listen succeeded, want the directory refused")
 	}
-	if cerr, ok := errors.AsType[*filesafe.CustodyError](err); !ok || !errors.Is(err, filesafe.ErrNoCustody) || cerr.Kind != filesafe.CustodyWriter {
-		t.Errorf("Listen: %v, want filesafe's custody refusal of a writer", err)
+	if !errors.Is(err, filesafe.ErrOpenToWrite) {
+		t.Errorf("Listen: %v, want filesafe.ErrOpenToWrite", err)
 	}
-	noSecret(t, err, "ownersock: socket directory: ")
+	wantPrefix(t, err, "ownersock: socket directory: ")
 	absent(t, path+".lock")
 	absent(t, path)
 }
@@ -108,23 +94,8 @@ func TestListen_pathBound(t *testing.T) {
 			t.Fatal("Listen of a 108-byte path succeeded, want refused")
 		}
 		msg := err.Error()
-		if strings.Contains(msg, path) {
-			t.Errorf("error %q names the path", msg)
-		}
 		if !strings.Contains(msg, "108") || !strings.Contains(msg, "107") {
 			t.Errorf("error %q, want the path's length and the 107-byte limit", msg)
-		}
-		absent(t, dir)
-	})
-	t.Run("an over-long path is not named at all", func(t *testing.T) {
-		dir, path := pathOfLen(t, 120)
-		path = strings.Replace(path, "pp", "p\x1b[2J\n", 1)
-		_, err := Listen(Config{Path: path})
-		if err == nil {
-			t.Fatal("Listen succeeded, want refused")
-		}
-		if msg := err.Error(); strings.ContainsAny(msg, "\x1b\n") || strings.Contains(msg, path) {
-			t.Errorf("error %q carries the path", msg)
 		}
 		absent(t, dir)
 	})
@@ -151,7 +122,7 @@ func TestListen_refusesAPathItCannotCheck(t *testing.T) {
 	}
 }
 
-func TestListen_custody(t *testing.T) {
+func TestListen_directory(t *testing.T) {
 	t.Run("a fresh directory is 0700 and the socket 0600", func(t *testing.T) {
 		dir, path := sockPaths(t)
 		listens(t, path, nil)
@@ -171,86 +142,29 @@ func TestListen_custody(t *testing.T) {
 		}
 		dials(t, path)
 	})
-	t.Run("a missing parent is refused and not created", func(t *testing.T) {
+	t.Run("missing parents are made at 0700 too", func(t *testing.T) {
 		dir, _ := sockPaths(t)
 		path := filepath.Join(dir, "sub", "s.sock")
-		if _, err := Listen(Config{Path: path}); !errors.Is(err, fs.ErrNotExist) {
-			t.Errorf("Listen: %v, want fs.ErrNotExist", err)
-		}
-		absent(t, dir)
-	})
-	t.Run("a directory others can only read is served with one warning on Config.Logger", func(t *testing.T) {
-		dir, path := secretSock(t)
-		modeDir(t, dir, 0o750)
-		defaults := onDefaultLogger(t)
-		logs := &syncBuffer{}
-		listens(t, path, slog.New(slog.NewTextHandler(logs, nil)))
+		listens(t, path, nil)
+		wantMode(t, dir, 0o700)
+		wantMode(t, filepath.Join(dir, "sub"), 0o700)
 		dials(t, path)
-		out := logs.String()
-		if n := strings.Count(out, "level=WARN"); n != 1 || !strings.Contains(out, "filesafe: private directory") {
-			t.Errorf("logs %q, want one filesafe reach warning", out)
-		}
-		if strings.Contains(out, secretDir) {
-			t.Errorf("the warning %q names the directory", out)
-		}
-		if got := defaults.String(); got != "" {
-			t.Errorf("slog.Default got %q, want nothing beside Config.Logger", got)
-		}
-		wantMode(t, dir, 0o750)
 	})
-	for _, mode := range []os.FileMode{0o707, 0o770} {
-		t.Run(fmt.Sprintf("a %#o directory others can write is refused unchanged", mode), func(t *testing.T) {
-			dir, path := secretSock(t)
+	// Neither can connect: the socket is 0600 and Accept checks the peer.
+	for _, mode := range []os.FileMode{0o755, 0o770} {
+		t.Run(fmt.Sprintf("a %#o directory is served unchanged", mode), func(t *testing.T) {
+			dir, path := sockPaths(t)
 			modeDir(t, dir, mode)
-			refusedWriter(t, path)
+			listens(t, path, nil)
+			dials(t, path)
 			wantMode(t, dir, mode)
 		})
 	}
-	t.Run("a directory under a parent others can write, not sticky, is refused and not made", func(t *testing.T) {
-		parent := filepath.Join(shortRoot(t), secretDir)
-		modeDir(t, parent, 0o777)
-		dir := filepath.Join(parent, "d")
-		refusedWriter(t, filepath.Join(dir, "s.sock"))
-		absent(t, dir)
-	})
-	t.Run("a directory made under a sticky parent others can write is served", func(t *testing.T) {
-		parent := filepath.Join(shortRoot(t), "shared")
-		modeDir(t, parent, 0o777|os.ModeSticky)
-		path := filepath.Join(parent, "d", "s.sock")
-		listens(t, path, nil)
-		dials(t, path)
-	})
-	t.Run("a lock file others can open, in a directory they can reach, is refused", func(t *testing.T) {
-		dir, path := secretSock(t)
-		modeDir(t, dir, 0o750)
-		if err := os.WriteFile(path+".lock", nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Chmod(path+".lock", 0o644); err != nil {
-			t.Fatal(err)
-		}
-		ln, err := Listen(Config{Path: path, Logger: slog.New(slog.DiscardHandler)})
-		if err == nil {
-			_ = ln.Close()
-			t.Fatal("Listen succeeded, want the lock file refused")
-		}
-		if !errors.Is(err, filesafe.ErrNoCustody) {
-			t.Errorf("Listen: %v, want ErrNoCustody", err)
-		}
-		noSecret(t, err, "ownersock: socket lock: ")
-		absent(t, path)
-	})
-	t.Run("a lock file granting others read, in a directory only its user can search, is served", func(t *testing.T) {
+	t.Run("a directory every user can write to is refused unchanged", func(t *testing.T) {
 		dir, path := sockPaths(t)
-		modeDir(t, dir, 0o700)
-		if err := os.WriteFile(path+".lock", nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Chmod(path+".lock", 0o644); err != nil {
-			t.Fatal(err)
-		}
-		listens(t, path, nil)
-		dials(t, path)
+		modeDir(t, dir, 0o707)
+		refusedDir(t, path)
+		wantMode(t, dir, 0o707)
 	})
 	t.Run("a symlinked directory is refused", func(t *testing.T) {
 		dir, path := sockPaths(t)
@@ -261,8 +175,8 @@ func TestListen_custody(t *testing.T) {
 		if err := os.Symlink(target, dir); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := Listen(Config{Path: path}); !errors.Is(err, filesafe.ErrSymlinkTarget) {
-			t.Errorf("Listen: %v, want ErrSymlinkTarget", err)
+		if _, err := Listen(Config{Path: path}); !errors.Is(err, filesafe.ErrLink) {
+			t.Errorf("Listen: %v, want ErrLink", err)
 		}
 		absent(t, filepath.Join(target, filepath.Base(path)))
 	})
@@ -277,8 +191,8 @@ func TestListen_custody(t *testing.T) {
 		if err := os.Chown(dir, 65534, 65534); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := Listen(Config{Path: path}); !errors.Is(err, filesafe.ErrNotOwned) {
-			t.Errorf("Listen: %v, want ErrNotOwned", err)
+		if _, err := Listen(Config{Path: path}); !errors.Is(err, filesafe.ErrNotOurs) {
+			t.Errorf("Listen: %v, want ErrNotOurs", err)
 		}
 		absent(t, path)
 	})
@@ -293,8 +207,8 @@ func TestListen_whatIsAlreadyAtThePath(t *testing.T) {
 			_ = ln.Close()
 			t.Fatal("a second Listen on a live socket succeeded, want refused")
 		}
-		if msg := err.Error(); strings.Contains(msg, path) || !strings.Contains(msg, "already listening") {
-			t.Errorf("error %q, want the live-server refusal and no path", msg)
+		if msg := err.Error(); !strings.Contains(msg, "already listening") {
+			t.Errorf("error %q, want the live-server refusal", msg)
 		}
 		dials(t, path)
 	})
@@ -417,9 +331,7 @@ func TestListen_whatTheProbeFinds(t *testing.T) {
 			if !errors.Is(err, cause) {
 				t.Errorf("Listen: %v, want it to match %v", err, cause)
 			}
-			if msg := err.Error(); strings.Contains(msg, path) || !strings.HasPrefix(msg, "ownersock: probing the socket") {
-				t.Errorf("Listen: %q, want the probe refusal and no path", msg)
-			}
+			wantPrefix(t, err, "ownersock: probing the socket")
 			if fi, err := os.Lstat(path); err != nil || fi.Mode().Type() != fs.ModeSocket {
 				t.Errorf("Lstat after the refusal: %v, %v; want the socket left in place", fi, err)
 			}

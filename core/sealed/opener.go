@@ -6,13 +6,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-
-	"github.com/cplieger/go/core/filesafe"
 )
 
-// readTries bounds the reads of a key file a writer keeps replacing: each
-// filesafe.ErrRaced is a rename landing between the read's check and its
-// open, and the next read finds the renamed file whole.
+// readTries bounds the reads of a key file while its directory keeps being
+// replaced (errRaced).
 const readTries = 3
 
 // Opener opens values under the keys a key file held when
@@ -30,9 +27,7 @@ type Opener struct {
 // OpenKeyFileReadOnly reads the key file at path, an absolute path, once,
 // for a process that only opens values while another holds the file: no
 // lease, no write. It answers ErrNoKey where no file is, and refuses and
-// logs as OpenKeyFile does, but a missing lock file passes. A file renamed
-// into place during the read is read up to three times, then answers an
-// error matching filesafe.ErrRaced. Its Opener keeps the keys it read, so
+// logs as OpenKeyFile does, but a missing lock file passes. Its Opener keeps the keys it read, so
 // open again after a rotation. WithLongestTTL has no effect here: an Opener
 // seals nothing.
 func OpenKeyFileReadOnly(ctx context.Context, path string, opts ...KeyFileOption) (*Opener, error) {
@@ -57,7 +52,7 @@ func OpenKeyFileReadOnly(ctx context.Context, path string, opts ...KeyFileOption
 		b keyBytes
 	)
 	for range readTries {
-		if r, b, err = readRing(ctx, root, path); !errors.Is(err, filesafe.ErrRaced) {
+		if r, b, err = readRing(ctx, root, path); !errors.Is(err, errRaced) {
 			break
 		}
 	}
@@ -74,7 +69,7 @@ func OpenKeyFileReadOnly(ctx context.Context, path string, opts ...KeyFileOption
 }
 
 // checkLockFile refuses the lock file beside path, read through root, where
-// AcquireLease would (lockFileRefusal). A reader takes no lease, so a
+// acquireLease would (lockFileRefusal). A reader takes no lease, so a
 // missing lock file passes: the writer that takes the lease creates it.
 func checkLockFile(root *os.Root, path string) error {
 	lockPath := path + lockSuffix

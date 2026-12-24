@@ -7,12 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
-
-	"github.com/cplieger/go/core/filesafe"
 )
 
 func newRecorder() (*logRecorder, KeyFileOption) {
@@ -23,8 +20,8 @@ func newRecorder() (*logRecorder, KeyFileOption) {
 // TestWithLoggerOpens checks the WithLogger godoc for both opens: with a
 // logger passed, a key file at 0644 in a key directory at 0755 logs its two
 // sealed.file.reachable lines there, the directory first, and nothing on
-// slog.Default; OpenKeyFile's write of the file it read adds no filesafe
-// line (one line per finding), and OpenKeyFileReadOnly ignores
+// slog.Default; OpenKeyFile's write of the file it read adds no line (one
+// line per finding), and OpenKeyFileReadOnly ignores
 // WithLongestTTL. Serial: it swaps slog.Default.
 func TestWithLoggerOpens(t *testing.T) {
 	t.Run("OpenKeyFile", func(t *testing.T) {
@@ -74,22 +71,19 @@ func TestWithLoggerOpens(t *testing.T) {
 	})
 }
 
-// TestWithLoggerCreate checks that the KeyFile's logger reaches the
-// warnings of the filesafe calls Create makes: a key directory Create finds
-// at 0750 is judged by EnsurePrivateDir, whose warning lands on the passed
-// logger with filesafe's reach, and sealed adds no line of its own for it.
-// Serial: it swaps slog.Default.
+// TestWithLoggerCreate checks that the KeyFile's logger gets the one line
+// about a key directory Create finds at 0755. Serial: it swaps slog.Default.
 func TestWithLoggerCreate(t *testing.T) {
 	dir := filepath.Join(privateDir(t), "keys")
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(dir, 0o750); err != nil {
+	if err := os.Chmod(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	r := dirReach(t, dir)
 	if r == nil {
-		t.Fatal("fixture invalid: filesafe shows no reach for a directory at 0750")
+		t.Fatal("fixture invalid: no reach for a directory at 0755")
 	}
 	def := recordDefault(t)
 	rec, opt := newRecorder()
@@ -97,17 +91,8 @@ func TestWithLoggerCreate(t *testing.T) {
 	if err := f.Create(t.Context()); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	var dirLines []string
-	for _, l := range rec.got() {
-		if strings.HasPrefix(l, "WARN filesafe: ") && strings.Contains(l, "directory") {
-			dirLines = append(dirLines, l)
-		}
-	}
-	if len(dirLines) != 1 || !strings.HasSuffix(dirLines[0], " reach="+r.String()) {
-		t.Errorf("the passed logger's filesafe directory lines = %q, want one with reach %q", dirLines, r.String())
-	}
-	if got := rec.sealedLines(); len(got) != 0 {
-		t.Errorf("sealed logged %q for the key directory filesafe judged, want nothing", got)
+	if got, want := rec.got(), []string{reachLine("key_dir", r)}; !slices.Equal(got, want) {
+		t.Errorf("the passed logger received %q, want %q", got, want)
 	}
 	if got := def.got(); len(got) != 0 {
 		t.Errorf("slog.Default received %q, want nothing", got)
@@ -243,9 +228,9 @@ func TestOpenLogsTheRewritesOwnReach(t *testing.T) {
 		t.Run(map[bool]string{true: "durable", false: "published, not durable"}[durable], func(t *testing.T) {
 			path := writeKeyFile(t, privateDir(t), keyFileText(t, "one key"), 0o600)
 			want := reachLines(t, path)
-			rewritten := &filesafe.Reach{Kind: filesafe.ReachFile, Principals: filesafe.PrincipalOtherBits}
-			stubWriteFile(t, func(ctx context.Context, root *os.Root, name string, data []byte, opts ...filesafe.WriteOption) (filesafe.Result, error) {
-				res, err := filesafe.WriteFileInRoot(ctx, root, name, data, opts...)
+			rewritten := &reach{}
+			stubWriteFile(t, func(ctx context.Context, root *os.Root, name string, data []byte, mode os.FileMode) (writeResult, error) {
+				res, err := writeFile(ctx, root, name, data, mode)
 				res.Reach = rewritten
 				res.Durable = res.Durable && durable
 				return res, err
@@ -266,21 +251,18 @@ func TestOpenLogsTheRewritesOwnReach(t *testing.T) {
 	}
 }
 
-// TestWithLoggerFilesafeLines checks that the calls sealed makes leave
-// filesafe silent on the KeyFile's logger and on slog.Default, at a
-// first-start Create (the key directory it makes and the key file it
+// TestWithLoggerNoLines checks that nothing is logged on the KeyFile's logger
+// and on slog.Default at a first-start Create (the key directory it makes and the key file it
 // writes), RunRotateKey and RetireKey: the objects sealed makes are
 // owner-only. Serial: it swaps slog.Default.
-func TestWithLoggerFilesafeLines(t *testing.T) {
-	needLines := func(t *testing.T, rec, def *logRecorder, step string) {
+func TestWithLoggerNoLines(t *testing.T) {
+	wantNone := func(t *testing.T, rec, def *logRecorder, step string) {
 		t.Helper()
 		if got := def.got(); len(got) != 0 {
 			t.Errorf("%s: slog.Default received %q, want nothing", step, got)
 		}
 		for _, l := range rec.got() {
-			if strings.HasPrefix(l, "WARN filesafe: ") {
-				t.Errorf("%s: the passed logger received %q, want no filesafe warning", step, l)
-			}
+			t.Errorf("%s: the passed logger received %q, want nothing", step, l)
 		}
 	}
 	t.Run("Create and RunRotateKey", func(t *testing.T) {
@@ -291,14 +273,14 @@ func TestWithLoggerFilesafeLines(t *testing.T) {
 		if err := f.Create(t.Context()); err != nil {
 			t.Fatalf("Create: %v", err)
 		}
-		needLines(t, rec, def, "Create")
+		wantNone(t, rec, def, "Create")
 		rot, ropt := newRecorder()
 		f = reopen(t, f, path, ropt)
 		h := newAtRestHolder(t, f.Sealer(), "x")
 		if code, _, errOut := runRotate(t, f, map[string]ResealHook{"a": h.hook()}); code != 0 || errOut != "" {
 			t.Fatalf("RunRotateKey: exit %d, stderr %q; want 0 and nothing", code, errOut)
 		}
-		needLines(t, rot, def, "RunRotateKey")
+		wantNone(t, rot, def, "RunRotateKey")
 	})
 	t.Run("RetireKey", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
@@ -310,7 +292,7 @@ func TestWithLoggerFilesafeLines(t *testing.T) {
 			if _, err := RetireKey(t.Context(), fx.input()); err != nil {
 				t.Fatalf("RetireKey: %v", err)
 			}
-			needLines(t, rec, def, "RetireKey")
+			wantNone(t, rec, def, "RetireKey")
 		})
 	})
 }

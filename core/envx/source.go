@@ -27,8 +27,8 @@ type Source struct {
 	// SecretFilePath's checks, and returns a file or an error, as fs.FS.Open
 	// does. nil opens it read-only, refusing a symbolic link at the final
 	// component, without blocking on a FIFO; an injected Open owns its own
-	// link and FIFO handling. A file that is not an *os.File has a reach envx
-	// cannot prove (see [OwnerOnlyFile]). See [ErrSecretFileUnreadable] for the
+	// link and FIFO handling. A file that is not an *os.File has rights envx
+	// cannot see (see [OwnerOnlyFile]). See [ErrSecretFileUnreadable] for the
 	// reasons envx retains. Any syscall.Errno that Open or its file returns
 	// must come from the operating system, since envx shows it in the message.
 	Open func(string) (fs.File, error)

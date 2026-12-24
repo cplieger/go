@@ -27,11 +27,9 @@ const (
 )
 
 // TestForeignKeyDir checks the refusal of a key directory another user
-// owns at 0700, which this user cannot enter (the filesafe.ErrNotOwned
-// contract: a directory whose owner's mode refused the open is ErrNotOwned
-// too, wrapping the EACCES): OpenKeyFile on a key file there and a keyless
-// KeyFile's Create answer ErrUnsafeKeyFile matching filesafe.ErrNotOwned
-// and fs.ErrPermission, holding no key and no lease. A key directory this
+// owns at 0700, which this user cannot enter: OpenKeyFile on a key file there
+// and a keyless KeyFile's Create answer ErrUnsafeKeyFile matching
+// filesafe.ErrNotOurs, holding no key and no lease. A key directory this
 // user owns and cannot search stays a plain permission error.
 func TestForeignKeyDir(t *testing.T) {
 	child := os.Getenv(nobodyChild) != ""
@@ -61,7 +59,7 @@ func TestForeignKeyDir(t *testing.T) {
 	} else {
 		checkForeignClosed(t, closed)
 	}
-	refused := []error{ErrUnsafeKeyFile, filesafe.ErrNotOwned, fs.ErrPermission}
+	refused := []error{ErrUnsafeKeyFile, filesafe.ErrNotOurs, fs.ErrPermission}
 	t.Run("open", func(t *testing.T) {
 		bothOpens(t, func(t *testing.T, open openFunc) {
 			checkErr(t, open(t.Context(), filepath.Join(closed, "sealing.key")), closed, refused, nil)
@@ -81,7 +79,7 @@ func TestForeignKeyDir(t *testing.T) {
 			f = &KeyFile{path: filepath.Join(dir, "sealing.key"), st: &fileState{src: &keySource{}, closing: make(chan struct{})}}
 			t.Cleanup(func() { _ = f.Close() })
 		}
-		checkErr(t, f.Create(t.Context()), dir, refused, []error{ErrKeyExists})
+		checkErr(t, f.Create(t.Context()), dir, []error{ErrUnsafeKeyFile, filesafe.ErrNotOurs}, []error{ErrKeyExists})
 		if f.st.src.lease != nil {
 			t.Error("the KeyFile holds the lease")
 		}
@@ -100,7 +98,7 @@ func TestForeignKeyDir(t *testing.T) {
 			if err := os.Chmod(dir, 0o600); err != nil {
 				t.Fatalf("chmod %s: %v", dir, err)
 			}
-			checkErr(t, open(t.Context(), path), path, []error{fs.ErrPermission}, []error{ErrUnsafeKeyFile, filesafe.ErrNotOwned})
+			checkErr(t, open(t.Context(), path), path, []error{fs.ErrPermission}, []error{ErrUnsafeKeyFile, filesafe.ErrNotOurs})
 		})
 	})
 }
@@ -342,8 +340,8 @@ func TestReadOnlyKeyDir(t *testing.T) {
 // TestForeignKeyDirTaken checks a key directory another user took at 0700
 // after Create, which this user can no longer search (path_resolution(7):
 // EACCES): the lease check's refused lookup of the lock file is the
-// directory's refusal, ErrUnsafeKeyFile matching filesafe.ErrNotOwned and
-// fs.ErrPermission and naming it, from rotate and retire, keeping the keys;
+// directory's refusal, ErrUnsafeKeyFile matching filesafe.ErrNotOurs and
+// naming it, from rotate and retire, keeping the keys;
 // once the directory is this user's again, rotate writes. Only root takes a
 // directory from another user, so an unprivileged suite has TestNotDurable's
 // stubbed lookup alone.
@@ -386,7 +384,7 @@ func TestForeignKeyDirTaken(t *testing.T) {
 		write func(context.Context) error
 	}{{"rotate", f.rotate}, {"retire", f.retire}} {
 		t.Run(w.name, func(t *testing.T) {
-			checkErr(t, w.write(t.Context()), dir, []error{ErrUnsafeKeyFile, filesafe.ErrNotOwned, fs.ErrPermission}, []error{ErrKeyFileChanged})
+			checkErr(t, w.write(t.Context()), dir, []error{ErrUnsafeKeyFile, filesafe.ErrNotOurs}, []error{ErrKeyFileChanged})
 		})
 	}
 	checkSeals(t, f.Sealer(), ids)

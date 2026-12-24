@@ -1,99 +1,123 @@
 package filesafe
 
 import (
-	"context"
-	"fmt"
 	"io"
+	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
+	"syscall"
 )
 
-// saturateAdd returns a + b clamped to math.MaxInt64 on overflow.
-func saturateAdd(a, b int64) int64 {
-	sum := a + b
-	if sum < a {
-		return math.MaxInt64
-	}
-	return sum
-}
+// noWait keeps an open from following a link at the last part of the name and
+// from waiting at a named pipe. It changes nothing for a regular file.
+const noWait = syscall.O_NOFOLLOW | syscall.O_NONBLOCK | syscall.O_CLOEXEC
 
-// ReadBounded reads the regular file at the absolute path, at most maxBytes:
-// a larger file, one that grows past the cap included, is ErrFileTooLarge; 0
-// admits only an empty file and a negative cap is ErrInvalidArgument. ctx is
-// checked before the open and the read. The open does not block on a FIFO,
-// and a non-regular file is ErrNotRegular. It follows symlinks
-// (ReadBoundedInRoot confines the lookup) and judges no owner: read a key or
-// credential file as docs/file-modes.md says under "Key material and data".
-func ReadBounded(ctx context.Context, path string, maxBytes int64) ([]byte, error) {
-	cleanPath, err := validateAbsClean(path)
+// ReadFile is [Dir.Read] for a path.
+func ReadFile(path string, limit int64) ([]byte, error) {
+	f, err := OpenFile(path)
 	if err != nil {
 		return nil, err
 	}
-	if capErr := checkReadCap(maxBytes); capErr != nil {
-		return nil, capErr
-	}
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return nil, fmt.Errorf("filesafe: %w", ctxErr)
-	}
-	f, err := openRead(cleanPath)
-	if err != nil {
-		return nil, nameOSErr(cleanPath, "open the file", err)
-	}
 	defer f.Close()
-	if _, statErr := statRegular(f, cleanPath); statErr != nil {
-		return nil, nameOSErr(cleanPath, "stat the open file", statErr)
-	}
-	return ReadBoundedFile(ctx, f, maxBytes)
+	return ReadFrom(f, limit)
 }
 
-// checkReadCap refuses a negative read bound before anything is opened.
-func checkReadCap(maxBytes int64) error {
-	if maxBytes < 0 {
-		return fmt.Errorf("%w: maxBytes %d is negative", ErrInvalidArgument, maxBytes)
+// OpenFile is [Dir.Open] for a path. It needs no right to list the folder.
+func OpenFile(path string) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|noWait, 0)
+	if err == nil {
+		f, err = onlyRegular(f)
+	}
+	return f, pathError("open", path, err)
+}
+
+// Read reads a regular file of at most limit bytes.
+func (d *Dir) Read(name string, limit int64) ([]byte, error) {
+	f, err := d.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return ReadFrom(f, limit)
+}
+
+// Open opens a regular file for reading. The caller closes it.
+func (d *Dir) Open(name string) (*os.File, error) {
+	f, err := d.open(name, os.O_RDONLY)
+	return f, pathError("open", filepath.Join(d.path, name), err)
+}
+
+// open opens a regular file. os.Root cannot do this: it follows a link at the
+// last part of the name as long as that stays inside.
+func (d *Dir) open(name string, flags int) (*os.File, error) {
+	dir, last, err := d.parent(name)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	folder, err := dir.root.Open(".")
+	if err != nil {
+		return nil, err
+	}
+	defer folder.Close()
+	fd, err := -1, error(syscall.EINTR)
+	for err == syscall.EINTR {
+		fd, err = syscall.Openat(int(folder.Fd()), last, flags|noWait, 0o600)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return onlyRegular(os.NewFile(uintptr(fd), filepath.Join(dir.path, last)))
+}
+
+func onlyRegular(f *os.File) (*os.File, error) {
+	info, err := f.Stat()
+	if err == nil {
+		err = checkRegular(info)
+	}
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
+func checkRegular(info fs.FileInfo) error {
+	switch {
+	case info.Mode().Type() == fs.ModeSymlink:
+		return ErrLink
+	case !info.Mode().IsRegular():
+		return ErrNotFile
 	}
 	return nil
 }
 
-// ReadBoundedFile is ReadBounded for a file the caller opened itself, for
-// example through an *os.Root to confine the path: it reads at most maxBytes
-// from f and returns ErrFileTooLarge if the file exceeds maxBytes, including
-// if it grows past the limit during the read. ctx is checked before the size
-// stat and before the read. The caller owns f; ReadBoundedFile does not close
-// it. A nil f returns ErrUnsafePath, and maxBytes follows ReadBounded's rule.
-func ReadBoundedFile(ctx context.Context, f *os.File, maxBytes int64) ([]byte, error) {
-	if f == nil {
-		return nil, fmt.Errorf("%w: nil file", ErrUnsafePath)
-	}
-	return readBoundedFile(ctx, f, maxBytes, filepath.Clean(f.Name()), nameOSErr)
+// ReadFrom reads what is left of an opened file. It refuses a file of more than
+// limit bytes, also one that grows past limit while it is read.
+func ReadFrom(f *os.File, limit int64) ([]byte, error) {
+	data, err := readFrom(f, limit)
+	return data, pathError("read", filepath.Clean(f.Name()), err)
 }
 
-// readBoundedFile is ReadBoundedFile's steps on f, naming a failure name: wrap
-// is nameOSErr for the caller's own file and derivedErr for one this package
-// opened, whose name it derived.
-func readBoundedFile(ctx context.Context, f *os.File, maxBytes int64, name string, wrap func(name, detail string, err error) error) ([]byte, error) {
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return nil, fmt.Errorf("filesafe: %w", ctxErr)
-	}
-	if capErr := checkReadCap(maxBytes); capErr != nil {
-		return nil, capErr
-	}
-	fi, err := f.Stat()
+func readFrom(f *os.File, limit int64) ([]byte, error) {
+	info, err := f.Stat()
 	if err != nil {
-		return nil, wrap(name, "stat the open file", err)
+		return nil, err
 	}
-	if fi.Size() > maxBytes {
-		return nil, &FileTooLargeError{Size: fi.Size(), Limit: maxBytes}
+	if info.Size() > limit {
+		return nil, ErrTooLarge
 	}
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return nil, fmt.Errorf("filesafe: %w", ctxErr)
+	stop := limit
+	if stop < math.MaxInt64 {
+		stop++ // one more byte shows that the file has grown
 	}
-	data, err := io.ReadAll(io.LimitReader(f, saturateAdd(maxBytes, 1)))
+	data, err := io.ReadAll(io.LimitReader(f, stop))
 	if err != nil {
-		return nil, wrap(name, "read the open file", err)
+		return nil, err
 	}
-	if int64(len(data)) > maxBytes {
-		return nil, fmt.Errorf("%w; the file grew during the read", &FileTooLargeError{Size: int64(len(data)), Limit: maxBytes})
+	if int64(len(data)) > limit {
+		return nil, ErrTooLarge
 	}
 	return data, nil
 }

@@ -15,9 +15,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"github.com/cplieger/go/core/filesafe"
-	"github.com/cplieger/go/core/filesafe/filesafetest"
 )
 
 // treeState records the key directory of the key file at path and every
@@ -157,19 +154,19 @@ const (
 func stopOnce(t *testing.T, kind stopKind, cancel context.CancelFunc, match func(name string, data []byte) bool) *bool {
 	t.Helper()
 	fired := false
-	stubWriteFile(t, func(ctx context.Context, root *os.Root, name string, data []byte, opts ...filesafe.WriteOption) (filesafe.Result, error) {
+	stubWriteFile(t, func(ctx context.Context, root *os.Root, name string, data []byte, mode os.FileMode) (writeResult, error) {
 		if fired || !match(name, data) {
-			return filesafe.WriteFileInRoot(ctx, root, name, data, opts...)
+			return writeFile(ctx, root, name, data, mode)
 		}
 		fired = true
-		renameErr := filesafetest.WriteError(filesafe.PhaseRename, syscall.EIO)
+		renameErr := renameFailed(syscall.EIO)
 		switch kind {
 		case stopRefused:
-			return filesafe.Result{}, filesafetest.WriteError(filesafe.PhaseTempWrite, syscall.EIO)
+			return writeResult{}, stagingFailed(syscall.EIO)
 		case stopRenameLost:
-			return filesafe.Result{}, renameErr
+			return writeResult{}, renameErr
 		default:
-			res, err := filesafe.WriteFileInRoot(ctx, root, name, data, opts...)
+			res, err := writeFile(ctx, root, name, data, mode)
 			if err != nil {
 				return res, err
 			}
@@ -180,12 +177,12 @@ func stopOnce(t *testing.T, kind stopKind, cancel context.CancelFunc, match func
 }
 
 // landed applies kind's stop to a write that landed as res.
-func landed(kind stopKind, res filesafe.Result, renameErr error, cancel context.CancelFunc) (filesafe.Result, error) {
+func landed(kind stopKind, res writeResult, renameErr error, cancel context.CancelFunc) (writeResult, error) {
 	switch kind {
 	case stopNotDurable:
 		res.Durable = false
 	case stopRenameTook:
-		return filesafe.Result{}, renameErr
+		return writeResult{}, renameErr
 	case stopSignal:
 		cancel()
 	case stopRefused, stopRenameLost:

@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/cplieger/go/core/filesafe"
-	"github.com/cplieger/go/core/filesafe/filesafetest"
 )
 
 // TestDerivedPathsUnreachable is the canary for the path-free rule on the
@@ -18,7 +17,7 @@ import (
 // failure at the lock file, the rotation directory, the record in it and a
 // write's temporary file each answers an *Error that matches its class and
 // errno through errors.Is, while no *fs.PathError, *os.LinkError or
-// filesafe.FailedName reaches the derived path and no rendering prints the
+// errors.As reaches the derived path and no rendering prints the
 // key directory.
 func TestDerivedPathsUnreachable(t *testing.T) {
 	for name, tc := range map[string]struct {
@@ -37,7 +36,7 @@ func TestDerivedPathsUnreachable(t *testing.T) {
 				return err
 			},
 			file: fileLock,
-			is:   []error{ErrUnsafeKeyFile, filesafe.ErrNotRegular},
+			is:   []error{ErrUnsafeKeyFile, filesafe.ErrNotFile},
 		},
 		"a rotation directory that is a file": {
 			run: func(t *testing.T, path string) error {
@@ -49,7 +48,7 @@ func TestDerivedPathsUnreachable(t *testing.T) {
 				return err
 			},
 			file: fileRotation,
-			is:   []error{ErrUnsafeKeyFile, filesafe.ErrNotDirectory},
+			is:   []error{ErrUnsafeKeyFile, filesafe.ErrNotFolder},
 		},
 		"a rotation record that is a directory": {
 			run: func(t *testing.T, path string) error {
@@ -64,14 +63,14 @@ func TestDerivedPathsUnreachable(t *testing.T) {
 				return err
 			},
 			file: fileRotation,
-			is:   []error{ErrUnsafeKeyFile, filesafe.ErrNotRegular},
+			is:   []error{ErrUnsafeKeyFile, filesafe.ErrNotFile},
 		},
 		"a write whose temporary file fails": {
 			run: func(t *testing.T, path string) error {
 				f := openKeyless(t, path)
 				temp := filepath.Join(filepath.Dir(path), ".atomicfile-7.tmp")
-				stubWriteFile(t, func(context.Context, *os.Root, string, []byte, ...filesafe.WriteOption) (filesafe.Result, error) {
-					return filesafe.Result{}, filesafetest.WriteError(filesafe.PhaseTempCreate, &fs.PathError{Op: "open", Path: temp, Err: syscall.EROFS})
+				stubWriteFile(t, func(context.Context, *os.Root, string, []byte, os.FileMode) (writeResult, error) {
+					return writeResult{}, stagingFailed(&fs.PathError{Op: "open", Path: temp, Err: syscall.EROFS})
 				})
 				return f.Create(t.Context())
 			},
@@ -82,8 +81,8 @@ func TestDerivedPathsUnreachable(t *testing.T) {
 			run: func(t *testing.T, path string) error {
 				f := openKeyless(t, path)
 				temp := filepath.Join(filepath.Dir(path), ".atomicfile-8.tmp")
-				stubWriteFile(t, func(context.Context, *os.Root, string, []byte, ...filesafe.WriteOption) (filesafe.Result, error) {
-					return filesafe.Result{}, filesafetest.WriteError(filesafe.PhaseRename, &os.LinkError{Op: "rename", Old: temp, New: path, Err: syscall.EIO})
+				stubWriteFile(t, func(context.Context, *os.Root, string, []byte, os.FileMode) (writeResult, error) {
+					return writeResult{}, renameFailed(&os.LinkError{Op: "rename", Old: temp, New: path, Err: syscall.EIO})
 				})
 				return f.Create(t.Context())
 			},
@@ -121,8 +120,8 @@ func TestDerivedPathsUnreachable(t *testing.T) {
 func TestKeyWriteCheckKeepsOwnPath(t *testing.T) {
 	path := filepath.Join(privateDir(t), "sealing.key")
 	f := openKeyless(t, path)
-	stubWriteFile(t, func(context.Context, *os.Root, string, []byte, ...filesafe.WriteOption) (filesafe.Result, error) {
-		return filesafe.Result{}, &fs.PathError{Op: "lstat", Path: path, Err: syscall.EACCES}
+	stubWriteFile(t, func(context.Context, *os.Root, string, []byte, os.FileMode) (writeResult, error) {
+		return writeResult{}, &fs.PathError{Op: "lstat", Path: path, Err: syscall.EACCES}
 	})
 	err := f.Create(t.Context())
 	if !errors.Is(err, syscall.EACCES) {
