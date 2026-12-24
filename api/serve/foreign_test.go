@@ -86,11 +86,11 @@ func TestForeignMistakes(t *testing.T) {
 		{with("/.well-known")}, {with(api.Catalog)},
 		{good, good}, {good, with("/nyaa/more")}, {{Path: "/nyaa", Handler: good.Handler}}, {{Path: "/nyaa", Refuse: good.Refuse}},
 	} {
-		if checkForeign(all) == nil {
+		if checkAddresses(all, nil) == nil {
 			t.Errorf("accepted: %q", all[len(all)-1].Path)
 		}
 	}
-	if err := checkForeign([]Foreign{good, with("/ab"), with("/apis")}); err != nil {
+	if err := checkAddresses([]Foreign{good, with("/ab"), with("/apis")}, []Retired{{Path: "/v1", Status: 410, Type: "text/plain"}}); err != nil {
 		t.Error(err)
 	}
 }
@@ -161,4 +161,36 @@ func TestCount(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Errorf("%q, want %q", got, want)
+}
+
+// An old client hears what to install, whatever it sends and wherever, and
+// its key stays out of the log.
+func TestRetired(t *testing.T) {
+	r := serving(t, cannotSee, func(c *Config) {
+		c.Retired = []Retired{{Path: "/v1", Status: 410, Type: "application/json", Body: `{"error":"install version 2"}`}}
+	})
+	for _, base := range []string{"https://" + r.s.HTTPS.String(), "http://" + r.s.Plain.String()} {
+		for _, method := range []string{"GET", "POST", "DELETE"} {
+			req, _ := http.NewRequest(method, base+"/v1/posts/secret", strings.NewReader("a body"))
+			req.Host = "old-name:9000"
+			req.Header.Set("Authorization", "Bearer secret")
+			res, err := r.client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, _ := io.ReadAll(res.Body)
+			res.Body.Close()
+			if res.StatusCode != 410 || string(b) != `{"error":"install version 2"}` || res.Header.Get("Content-Type") != "application/json" {
+				t.Error(method, base, res.StatusCode, string(b))
+			}
+		}
+	}
+	if !r.log.holds("path=/v1 ") || strings.Contains(r.log.String(), "secret") {
+		t.Error(r.log)
+	}
+	for _, x := range []Retired{{Path: "/v1", Status: 200, Type: "text/plain"}, {Path: "/api/v1", Status: 410, Type: "text/plain"}, {Path: "/v1", Status: 410}} {
+		if checkAddresses(nil, []Retired{x}) == nil {
+			t.Errorf("accepted: %+v", x)
+		}
+	}
 }

@@ -27,7 +27,6 @@ func TestGuardSeesNoBody(t *testing.T) {
 	e := small(t, func(c *api.Config) {
 		guard := c.Guard
 		c.Guard = func(r *http.Request, need string) (*api.Who, error) { look(r); return guard(r, need) }
-		c.Actor = func(r *http.Request, _ api.Who) (any, error) { look(r); return nil, nil }
 	}, one("POST", "/a", api.Do(func(_ context.Context, in struct{ Body plain }) (plain, error) { return in.Body, nil })))
 	if a := e.do(t, "POST", "/a", `{"v":"x"}`, key); a.body != `{"v":"x"}` || read.Load() != 0 {
 		t.Error(a.status, a.body, read.Load(), "bytes read too early")

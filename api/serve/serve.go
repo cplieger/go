@@ -37,6 +37,7 @@ type Config struct {
 
 	Page    http.Handler // everything outside /api/; nil answers not_found
 	Foreign []Foreign    // addresses outside /api/ for programs with a protocol of their own
+	Retired []Retired    // addresses this app had once
 	Metrics http.Handler // nil answers an empty page
 	// Count hears of every answered request: route is the address as the call
 	// has it, such as /api/titles/{id}, or "unmatched". A few values each, so
@@ -84,7 +85,7 @@ func open(ctx context.Context, h *api.API, cfg Config, forwarder func(netip.Addr
 	if err := httpserver.CheckListenAddrs(https, plain, httpserver.ListenSetting{Name: "Config.Ops", Addr: cfg.Ops}); err != nil {
 		return nil, fmt.Errorf("serve: %w", err)
 	}
-	if err := checkForeign(cfg.Foreign); err != nil {
+	if err := checkAddresses(cfg.Foreign, cfg.Retired); err != nil {
 		return nil, err
 	}
 	var undo []func() error

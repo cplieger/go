@@ -116,7 +116,7 @@ func TestOnceIsBounded(t *testing.T) {
 		})
 	}
 	all.Wait()
-	if s := order("one-more", full); !strings.Contains(s, "too_many_waiting") {
+	if s := order("one-more", full); !strings.Contains(s, "too_many_repeatable") {
 		t.Error("nothing bounds it:", s)
 	}
 	if order("v0", full) != first || e.count() != 1000 {

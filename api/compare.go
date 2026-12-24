@@ -150,6 +150,14 @@ func (c *comparer) call(at string, was, is m) {
 	if a, b := was["x-max-bytes"], is["x-max-bytes"]; a != b {
 		c.limit(at+": body", "maxBytes", a, b, true)
 	}
+	a, _ := was["x-hold-ms"].(float64)
+	b, _ := is["x-hold-ms"].(float64)
+	switch { // a client gives up after the time it knows
+	case b > a:
+		c.breaks("%s: it can wait %s ms, was %s", at, number(b), number(a))
+	case b < a:
+		c.adds("%s: it waits %s ms at most, was %s", at, number(b), number(a))
+	}
 	oldParams, newParams := params(was), params(is)
 	for _, n := range slices.Sorted(maps.Keys(oldParams)) {
 		if newParams[n] == nil {

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -14,7 +15,8 @@ import (
 // sends the same request with the same Idempotency-Key again. Within ten
 // minutes it gets the first answer, and nothing runs twice. The work also goes
 // on when the caller's line breaks. It is "" when the caller sent no such
-// header; then nothing is remembered.
+// header; then nothing is remembered. A refusal under 500 is not remembered
+// either: nothing was done, so the same request may be tried again.
 //
 // The memory ends with the process. Work that must not run twice even then
 // keeps the value, or a number of its own, with what it saves.
@@ -26,8 +28,11 @@ const (
 	onceEach   = 1000 // answers remembered per caller; one more is refused, or an early one could run again
 )
 
-// RepeatDiffers is the refusal of a value used for two different requests.
-var RepeatDiffers = Code{"repeat_differs", 422, "This Idempotency-Key belongs to another request. Make a new one for each new request.", nil}
+// The refusals of a call with Once.
+var (
+	RepeatDiffers     = Code{"repeat_differs", 422, "This Idempotency-Key belongs to another request. Make a new one for each new request.", nil}
+	TooManyRepeatable = Code{"too_many_repeatable", 429, "Too many requests with an Idempotency-Key within ten minutes. Wait some minutes.", nil}
+)
 
 // remembered is a request that runs or ran.
 type remembered struct {
@@ -61,12 +66,23 @@ func (a *API) once(x *exchange, value string, work func(context.Context) (good, 
 	defer func() { // also after a panic
 		a.mu.Lock()
 		p.at = time.Now()
+		if e := a.refusalOf(x.call, p.err); e != nil && e.Code.Status < 500 {
+			a.past = slices.DeleteFunc(a.past, func(q *remembered) bool { return q == p })
+		}
 		a.mu.Unlock()
 		close(p.done)
 	}()
-	ctx, end := context.WithTimeout(context.WithoutCancel(x.ctx), onceFor)
+	ctx := context.WithoutCancel(x.ctx) // the work goes on when the line breaks
+	var end context.CancelFunc
+	if x.call.Hold > 0 {
+		ctx, end = a.heldContext(ctx, x.call.Hold)
+	} else {
+		ctx, end = context.WithTimeout(ctx, onceFor)
+	}
 	defer end()
-	p.good, p.err = work(ctx)
+	if p.good, p.err = work(ctx); p.err != nil && x.call.Hold > 0 {
+		p.err = cmp.Or(a.ended(ctx), p.err)
+	}
 	p.granted = x.granted
 	return p.good, p.err
 }
@@ -87,7 +103,9 @@ func (a *API) remember(p *remembered) (*remembered, error) {
 		mine++
 	}
 	if mine >= onceEach {
-		return nil, tooManyWaiting(onceEach)
+		e := Refuse(TooManyRepeatable, "")
+		e.RetryAfter = time.Minute
+		return nil, e
 	}
 	a.past = append(a.past, p)
 	return p, nil
@@ -122,6 +140,9 @@ func onceOf(r *http.Request) (string, error) {
 	v := r.Header.Values(onceHeader)
 	if len(v) == 0 {
 		return "", nil
+	}
+	if s := v[0]; len(s) > 2 && s[0] == '"' && s[len(s)-1] == '"' { // as the draft standard writes it
+		v[0] = s[1 : len(s)-1]
 	}
 	if _, err := quoted(v[0]); err != nil || len(v) > 1 || len(v[0]) > 200 {
 		return "", &Error{Code: InvalidRequest, Message: InvalidRequest.About, Fields: []Field{{Path: "header." + onceHeader, Code: "malformed"}}}

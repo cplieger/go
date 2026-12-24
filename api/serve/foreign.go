@@ -3,6 +3,7 @@ package serve
 import (
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"path"
@@ -33,19 +34,50 @@ type Foreign struct {
 // gave more than the address needs.
 var KeyNotHere = api.Code{Name: "key_not_here", Status: http.StatusForbidden, About: "No key of this app is taken here. Use the address the app shows for this program, and replace the key."}
 
-func checkForeign(all []Foreign) error {
+// Retired is an address this app had once. Whoever still asks there, such as
+// an old client, hears one fixed answer: what to install. Nothing of the
+// request is looked at, so any method, host name and port will do.
+type Retired struct {
+	Path       string // and everything below it
+	Status     int    // such as 410
+	Type, Body string // as the old client reads it
+}
+
+func checkAddresses(foreign []Foreign, retired []Retired) error {
 	var errs []error
-	for i, x := range all {
-		if !strings.HasPrefix(x.Path, "/") || x.Path == "/" || path.Clean(x.Path) != x.Path || strings.ContainsAny(x.Path, `%\?#`) || below(x.Path, "/api") || below(api.Catalog, x.Path) || x.Handler == nil || x.Refuse == nil {
-			errs = append(errs, fmt.Errorf("serve: Foreign %q: it needs a plain path outside /api, a Handler and a Refuse", x.Path))
+	paths := []string{}
+	for _, x := range foreign {
+		paths = append(paths, x.Path)
+		if x.Handler == nil || x.Refuse == nil {
+			errs = append(errs, fmt.Errorf("serve: Foreign %q needs a Handler and a Refuse", x.Path))
 		}
-		for _, y := range all[:i] {
-			if below(x.Path, y.Path) || below(y.Path, x.Path) {
-				errs = append(errs, fmt.Errorf("serve: Foreign %q and %q overlap", y.Path, x.Path))
+	}
+	for _, x := range retired {
+		paths = append(paths, x.Path)
+		if x.Status < 400 || x.Status > 599 || x.Type == "" {
+			errs = append(errs, fmt.Errorf("serve: Retired %q needs a Status from 400 to 599 and a Type", x.Path))
+		}
+	}
+	for i, p := range paths {
+		if !strings.HasPrefix(p, "/") || p == "/" || path.Clean(p) != p || strings.ContainsAny(p, `%\?#`) || below(p, "/api") || below(api.Catalog, p) {
+			errs = append(errs, fmt.Errorf("serve: %q is no plain path outside /api", p))
+		}
+		for _, o := range paths[:i] {
+			if below(p, o) || below(o, p) {
+				errs = append(errs, fmt.Errorf("serve: %q and %q overlap", o, p))
 			}
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func (f *front) retiredAt(p string) *Retired {
+	for i := range f.cfg.Retired {
+		if x := &f.cfg.Retired[i]; below(p, x.Path) {
+			return x
+		}
+	}
+	return nil
 }
 
 func below(p, top string) bool { return p == top || strings.HasPrefix(p, top+"/") }
@@ -65,6 +97,8 @@ func (f *front) loggedPath(r *http.Request) string {
 	switch p := path.Clean(r.URL.Path); {
 	case f.foreignAt(r) != nil:
 		return f.foreignAt(r).Path
+	case f.retiredAt(p) != nil:
+		return f.retiredAt(p).Path
 	case p != r.URL.Path && p+"/" != r.URL.Path:
 		return "(crooked)" // perhaps a foreign address, mistyped
 	}
@@ -75,6 +109,14 @@ func (f *front) loggedPath(r *http.Request) string {
 // the container's name and the missing encryption.
 func (f *front) foreign(gated http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if x := f.retiredAt(r.URL.Path); x != nil {
+			r.Pattern = x.Path
+			api.HangUp(w, r)
+			w.Header().Set("Content-Type", x.Type)
+			w.WriteHeader(x.Status)
+			_, _ = io.WriteString(w, x.Body)
+			return
+		}
 		x := f.foreignAt(r)
 		if x == nil {
 			gated.ServeHTTP(w, r)

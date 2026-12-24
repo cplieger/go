@@ -143,9 +143,8 @@ func withID(r *http.Request) (*http.Request, string) {
 
 func requestID(ctx context.Context) string { id, _ := ctx.Value(idKey{}).(string); return id }
 
-// fail writes err. Anything but an *Error whose code the call lists is an
-// internal error, whose text goes to the log and never out.
-func (a *API) fail(w http.ResponseWriter, r *http.Request, c *Call, err error) {
+// refusalOf is the refusal c may answer for err, or nil: then it is internal.
+func (a *API) refusalOf(c *Call, err error) *Error {
 	var e *Error
 	for i := 0; !errors.As(err, &e) && i < len(a.Translate); i++ {
 		if t := a.Translate[i](err); t != nil {
@@ -153,6 +152,16 @@ func (a *API) fail(w http.ResponseWriter, r *http.Request, c *Call, err error) {
 		}
 	}
 	if e == nil || !a.mayAnswer(c, e.Code) || !e.declared() {
+		return nil
+	}
+	return e
+}
+
+// fail writes err. Anything but an *Error whose code the call lists is an
+// internal error, whose text goes to the log and never out.
+func (a *API) fail(w http.ResponseWriter, r *http.Request, c *Call, err error) {
+	e := a.refusalOf(c, err)
+	if e == nil {
 		name := ""
 		if c != nil {
 			name = c.Name
@@ -168,7 +177,7 @@ func (a *API) fail(w http.ResponseWriter, r *http.Request, c *Call, err error) {
 	if c != nil && (e.Code.Status == http.StatusUnauthorized || e.Code.Status == http.StatusForbidden) {
 		line := []any{"call", c.Name, "code", e.Code.Name, "request_id", requestID(r.Context())}
 		if who := Caller(r.Context()); who != nil {
-			line = append(line, "who", who.ID, "actor", who.Actor)
+			line = append(line, "who", who.ID)
 		}
 		a.Log.InfoContext(r.Context(), "refused", line...)
 	}

@@ -217,3 +217,97 @@ func TestWithin(t *testing.T) {
 		t.Error("five changes took", took)
 	}
 }
+
+// A refusal is forgotten: nothing was done, and "again in a second" must not
+// stay the answer for ten minutes. What came out otherwise is kept.
+func TestOnceForgetsRefusals(t *testing.T) {
+	t.Parallel()
+	full := api.Code{Name: "full", Status: 409, About: "No room."}
+	n := 0
+	c := one("POST", "/a", api.Do(func(context.Context, struct{ Repeat api.Once }) (plain, error) {
+		if n++; n == 1 {
+			return plain{}, api.Refuse(full, "")
+		}
+		return plain{"in"}, nil
+	}))
+	c.Codes = []api.Code{full}
+	e := small(t, nil, c)
+	want(t, e.do(t, "POST", "/a", "", key, "Idempotency-Key: 1"), 409, "full")
+	for _, value := range []string{"1", `"1"`} { // with and without quotes, as the draft standard has it
+		if a := e.do(t, "POST", "/a", "", key, "Idempotency-Key: "+value); a.body != `{"v":"in"}` || n != 2 {
+			t.Error(value, a.status, a.body, n)
+		}
+	}
+}
+
+// With Hold the work ends in time and with the key, also when it may be
+// repeated.
+func TestHoldWithOnce(t *testing.T) {
+	t.Parallel()
+	ctx, withdraw := context.WithCancel(t.Context())
+	c := one("POST", "/a", api.Do(func(ctx context.Context, _ struct{ Repeat api.Once }) (api.None, error) {
+		<-ctx.Done()
+		return api.None{}, ctx.Err()
+	}))
+	c.Hold = 300 * time.Millisecond
+	e := small(t, func(c *api.Config) {
+		c.Guard = func(*http.Request, string) (*api.Who, error) { return &api.Who{Context: ctx, ID: "1", Name: "a"}, nil }
+	}, c)
+	want(t, e.do(t, "POST", "/a", "", key, "Idempotency-Key: 1"), 504, "took_too_long")
+	time.AfterFunc(50*time.Millisecond, withdraw)
+	want(t, e.do(t, "POST", "/a", "", key, "Idempotency-Key: 2"), 401, "sign_in_needed")
+}
+
+// A grave permission is not used unencrypted, even where a Guard forgot it.
+func TestGraveIsNeverUnencrypted(t *testing.T) {
+	t.Parallel()
+	c := one("POST", "/a", api.Do(func(context.Context, none) (api.None, error) { return api.None{}, nil }))
+	may := one("GET", "/a", api.Do(func(ctx context.Context, _ none) (api.None, error) { return api.None{}, api.May(ctx, "wipe") }))
+	c.Needs, may.MayNeed = "wipe", []string{"wipe"}
+	h, err := api.New(api.Config{
+		Title: "t", Version: "1.0", Calls: []api.Call{c, may}, Permissions: []api.Permission{{Name: "wipe", About: "x", Grave: true}},
+		Guard: func(*http.Request, string) (*api.Who, error) {
+			return &api.Who{Context: context.Background(), ID: "1", Name: "a"}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { h.Bare().ServeHTTP(w, api.WithUnencrypted(r)) })
+	for _, method := range []string{"POST", "GET"} {
+		if w := ask(h.Bare(), method, "/a", "", nil); w.Code != 204 {
+			t.Error(method, w.Code, w.Body)
+		}
+		if w := ask(plain, method, "/a", "", nil); w.Code != 403 || !strings.Contains(w.Body.String(), "encryption_needed") {
+			t.Error(method, "unencrypted:", w.Code, w.Body)
+		}
+	}
+}
+
+func TestOtherVersionSaysWhereToGetIt(t *testing.T) {
+	t.Parallel()
+	e := small(t, func(c *api.Config) { c.Update = "Run: app update" }, one("GET", "/a", give[plain]()))
+	if a := e.do(t, "GET", "/a", "", key, "Api-Version: 9.0"); a.status != 409 || !strings.Contains(a.body, "detail names both. Run: app update") {
+		t.Error(a.status, a.body)
+	}
+}
+
+// Whoever knew a shorter wait gives up before the answer comes.
+func TestCompareWaits(t *testing.T) {
+	t.Parallel()
+	with := func(d time.Duration) []byte {
+		c := one("GET", "/a", give[plain]())
+		c.Hold = d
+		h, err := api.New(api.Config{Title: "t", Version: "1.0", Guard: func(*http.Request, string) (*api.Who, error) { return nil, nil }, Calls: []api.Call{c}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h.Describe()
+	}
+	if d, err := api.Compare(with(time.Minute), with(2*time.Minute)); err != nil || len(d.Breaks) != 1 {
+		t.Error("longer:", d, err)
+	}
+	if d, err := api.Compare(with(2*time.Minute), with(time.Minute)); err != nil || len(d.Breaks) != 0 || len(d.Adds) != 1 {
+		t.Error("shorter:", d, err)
+	}
+}

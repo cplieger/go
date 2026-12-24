@@ -38,10 +38,16 @@ type List[T any] struct {
 	// How many match per value of a filter, by filter and value, counted in
 	// the same moment as the list.
 	Counts map[string]map[string]int `json:"counts,omitempty"`
-	// When this was last read completely from where it comes from, for a list
-	// that is a copy of somebody else's data.
+	Freshness
+}
+
+// Freshness belongs into every answer that is a copy of somebody else's data.
+// Embed it.
+type Freshness struct {
+	// When all of it was last read from where it comes from. What comes from
+	// the sources not in missing is newer.
 	AsOf *time.Time `json:"as_of,omitempty"`
-	// The sources that could not be read then: something may be missing, and
+	// The sources that could not be read since: something may be missing, and
 	// an empty list does not mean that there is nothing.
 	Missing []string `json:"missing,omitempty"`
 }

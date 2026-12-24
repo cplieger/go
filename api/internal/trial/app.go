@@ -71,7 +71,7 @@ type SignIn struct {
 type Me struct {
 	Name        string   `json:"name"`
 	Permissions []string `json:"permissions"`
-	Actor       string   `json:"actor,omitempty"`
+	Agent       string   `json:"agent,omitempty"`
 }
 
 // News is what a waiting caller gets; count is 0 when nothing came.
@@ -283,10 +283,28 @@ func (a *App) wait(ctx context.Context, _ waitFor) (News, error) {
 	}
 }
 
-func (a *App) me(ctx context.Context, _ none) (Me, error) {
+// asAgent is the part of a call that says which agent speaks.
+type asAgent struct {
+	Agent string `header:"Agent,optional" max:"40"` // Which agent speaks, when several share a key.
+}
+
+// NoSuchAgent refuses an agent nobody registered.
+var NoSuchAgent = api.Code{Name: "no_such_agent", Status: 409, About: "No agent has this name."}
+
+// Check knows one agent.
+func (a asAgent) Check(context.Context) error {
+	if a.Agent != "" && a.Agent != "ann" {
+		return api.Refuse(NoSuchAgent, "")
+	}
+	return nil
+}
+
+// Codes are the refusals of Check.
+func (asAgent) Codes() []api.Code { return []api.Code{NoSuchAgent} }
+
+func (a *App) me(ctx context.Context, in struct{ asAgent }) (Me, error) {
 	w := api.Caller(ctx)
-	actor, _ := w.Actor.(string)
-	return Me{w.Name, w.Holds, actor}, nil
+	return Me{w.Name, w.Holds, in.Agent}, nil
 }
 
 func (a *App) signIn(_ context.Context, in signIn) (api.None, error) {

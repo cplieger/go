@@ -451,30 +451,20 @@ func TestHeldEndsWithKey(t *testing.T) {
 	}
 }
 
-func TestActor(t *testing.T) {
+// An input that judges itself, here from an embedded part many calls share.
+func TestChecker(t *testing.T) {
 	t.Parallel()
-	a := NewApp(1)
-	a.Keys = map[string]*api.Who{"full": {ID: "key:1", Name: "machine"}}
-	cfg := a.Config()
-	cfg.Actor = func(r *http.Request, who api.Who) (any, error) {
-		if r.Header.Get("Agent") == "" {
-			return nil, api.Refuse(api.SignInNeeded, "say which agent speaks")
-		}
-		who.Holds = append(who.Holds, "titles.read") // must give no right
-		return r.Header.Get("Agent"), nil
-	}
-	h, err := api.New(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := httptest.NewServer(h.Bare())
-	defer s.Close()
-	e := &env{App: a, api: h, url: s.URL}
-	want(t, e.do(t, "GET", "/api/me", "", full), 401, "sign_in_needed")
-	if got := e.do(t, "GET", "/api/me", "", full, "Agent: ann"); got.status != 200 || !strings.Contains(got.body, `"actor":"ann"`) || strings.Contains(got.body, "titles.read") {
+	e := start(t)
+	if got := e.do(t, "GET", "/api/me", "", full, "Agent: ann"); got.status != 200 || !strings.Contains(got.body, `"agent":"ann"`) {
 		t.Error(got.status, got.body)
 	}
-	want(t, e.do(t, "GET", "/api/titles", "", full, "Agent: ann"), 403, "permission_needed")
+	want(t, e.do(t, "GET", "/api/me", "", full, "Agent: bob"), 409, "no_such_agent")
+	want(t, e.do(t, "GET", "/api/me", "", "Agent: bob"), 401, "sign_in_needed") // a stranger learns nothing
+	for _, s := range []string{`"no_such_agent"`, "Which agent speaks, when several share a key."} {
+		if b, _, err := e.api.Generate(); err != nil || !strings.Contains(string(b), s) {
+			t.Error("not described:", s)
+		}
+	}
 }
 
 // The same calls on a listener with a fixed caller: more people, same rules.

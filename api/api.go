@@ -48,7 +48,6 @@ type Who struct {
 	ID      string          // stable per key or person; required
 	Name    string
 	Holds   []string
-	Actor   any // who acts, when an app's Actor function says so
 }
 
 // Guard answers who sends r, if they hold need now, else a refusal.
@@ -100,6 +99,15 @@ type Tagged interface{ Tag() string }
 // call that reads the same path, or from a field: `from:"revision"`.
 type IfMatch string
 
+// Checker is an input that judges itself after it was read and before the
+// handler runs: that one of two parts was sent, or that a header names an agent
+// the app knows. Embed a struct that has it, and many calls take the same part
+// with the same check. Codes are the refusals of Check beside Faulty.
+type Checker interface {
+	Check(ctx context.Context) error
+	Codes() []Code
+}
+
 // Config is all an API needs.
 type Config struct {
 	Title, Version string // Version is main.minor, see Compare
@@ -112,9 +120,9 @@ type Config struct {
 	Description []byte
 	Guard       Guard
 	GuardCodes  []Code // the Guard's own refusals, which every call that is not public can answer
-	// Actor, when set, runs after the Guard admitted who. It may read the
-	// app's own headers and says who acts, or refuses. It gives no right.
-	Actor func(r *http.Request, who Who) (any, error)
+	// Update is added to what a client of another version hears: where it gets
+	// the right one.
+	Update string
 	// Translate turns the errors of the app's own packages into refusals, the
 	// first that answers one counts. An error nobody knows is an internal one.
 	Translate      []func(error) *Error
@@ -253,6 +261,11 @@ func (a *API) checkCodes() (errs []error) {
 	return errs
 }
 
+// strong reports a permission nobody uses unencrypted, whatever the Guard says.
+func (a *API) strong(permission string) bool {
+	return slices.ContainsFunc(a.Permissions, func(p Permission) bool { return p.Name == permission && (p.Grave || p.PeopleOnly) })
+}
+
 func (a *API) knows(permission string) bool {
 	return slices.ContainsFunc(a.Permissions, func(p Permission) bool { return p.Name == permission })
 }
@@ -351,6 +364,9 @@ func (a *API) codesOf(c *Call) []Code {
 			out = append(out, codes...)
 		}
 	}
+	if k, ok := reflect.New(c.Handle.in).Interface().(Checker); ok {
+		add(true, k.Codes()...)
+	}
 	add(c.Needs != Public, SignInNeeded)
 	add(c.Needs != Public, a.GuardCodes...)
 	add(c.Needs != Public && c.Needs != SignedIn || len(c.MayNeed) > 0, PermissionNeeded, FreshSignInNeeded)
@@ -362,7 +378,7 @@ func (a *API) codesOf(c *Call) []Code {
 	add(c.stays(), TooManyWaiting, Stopping)
 	add(c.kind == "socket", UpgradeNeeded)
 	add(c.Hold > 0 || c.in.once != nil, TookTooLong)
-	add(c.in.once != nil, RepeatDiffers, TooManyWaiting, Stopping)
+	add(c.in.once != nil, RepeatDiffers, TooManyRepeatable, TooManyWaiting, Stopping)
 	slices.SortStableFunc(out, func(x, y Code) int { return x.Status - y.Status })
 	seen := map[string]bool{}
 	return slices.DeleteFunc(out, func(k Code) bool { was := seen[k.Name]; seen[k.Name] = true; return was })
@@ -463,7 +479,7 @@ func (a *API) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("Content-Security-Policy", "default-src 'none'; sandbox") // an answer opened as a page runs nothing
 	h.Set("Cross-Origin-Resource-Policy", "same-origin")
 	if v := r.Header.Get("Api-Version"); v != "" && !a.serves(v) {
-		e := Refuse(OtherVersion, "")
+		e := Refuse(OtherVersion, strings.TrimSpace(OtherVersion.About+" "+a.Update))
 		e.Detail = map[string]any{"server": a.Version}
 		if _, _, ok := parseVersion(v); ok { // anything else is not ours to repeat
 			e.Detail["needed"] = v
@@ -565,6 +581,9 @@ func (a *API) admit(r *http.Request, c *Call) (context.Context, error) {
 		}
 		return ctx, nil
 	}
+	if Unencrypted(r) && a.strong(c.Needs) {
+		return ctx, Refuse(EncryptionNeeded, "")
+	}
 	r = bodiless(r, ctx)
 	who, err := a.guard(ctx)(r, c.Needs)
 	if err != nil {
@@ -572,17 +591,6 @@ func (a *API) admit(r *http.Request, c *Call) (context.Context, error) {
 	}
 	if who == nil || who.ID == "" || who.Context == nil {
 		return ctx, errors.New("the Guard answered no refusal, but no ID or no Context either, so nothing would end with the credential")
-	}
-	if a.Actor != nil {
-		named := *who // what the Actor function gets changes no right
-		named.Holds = slices.Clone(who.Holds)
-		actor, err := a.Actor(r, named)
-		if err != nil {
-			return ctx, err
-		}
-		named = *who
-		named.Actor = actor
-		who = &named
 	}
 	return context.WithValue(ctx, whoKey{}, who), nil
 }
@@ -696,6 +704,9 @@ func may(ctx context.Context, permission string) (*Who, error) {
 	if x == nil || !slices.Contains(x.call.MayNeed, permission) {
 		return nil, fmt.Errorf("the call does not name %q in MayNeed", permission)
 	}
+	if Unencrypted(x.r) && x.api.strong(permission) {
+		return nil, Refuse(EncryptionNeeded, "")
+	}
 	who, err := x.api.guard(ctx)(bodiless(x.r, ctx), permission)
 	if err == nil {
 		x.granted = append(x.granted, permission)
@@ -756,6 +767,12 @@ func (a *API) serve(out http.ResponseWriter, r *http.Request, c *Call) {
 	if err != nil {
 		a.refuse(w, r, c, err)
 		return
+	}
+	if k, ok := in.Addr().Interface().(Checker); ok {
+		if err := k.Check(x.ctx); err != nil {
+			x.finish(good{}, err, came)
+			return
+		}
 	}
 	if c.in.once != nil {
 		if value := in.FieldByIndex(c.in.once).String(); value != "" {

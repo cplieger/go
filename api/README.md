@@ -38,12 +38,23 @@ Every app describes itself: at `/api/openapi.json` for programs and at `/api/ref
 | `Status` | another success than 200, or 204 for `api.None` |
 | `MaxBody` | a body larger than `Config.MaxBody` (64 KiB) |
 | `Types` | the content types of a `File` answer |
-| `Hold` | it may wait so long for something to happen. When the time is over return an empty answer, or the context's error, which becomes `took_too_long` |
+| `Hold` | it may wait so long for something to happen. When the time is over return an empty answer, or the context's error, which becomes `took_too_long`. A proxy in front may cut a silent line after a minute, so rather let the caller ask again |
 | `Shows` | the kinds of `Changes` that make its answer old |
 
 **In the input type:** `path:"id"`, `query:"sort,optional"` and `header:"X-Name"` for the parts of the address and the headers, `Body` for the rest. `json:"note,omitempty"` may be left out. `min` and `max` hold a number, the length of a text or the count of a list; `types:"image/png"` an `Upload`; `from:"revision"` says where an `IfMatch` comes from. Text types that write and read themselves can stand in an address. A string type with `Values() []string` allows only these words. A comment becomes the description.
 
 **Refusing:** `api.Refuse(code, "")` with a code of the call; `Error.Detail` carries the values the code names. `api.Faulty("sites[2].url", "twice")` for a part only the handler can judge; words of your own stand in `Config.FieldCodes`. `Config.Translate` turns the errors of your other packages into refusals.
+
+**An input that judges itself** has `Check(ctx) error` and `Codes()`. It runs before the handler, for "one of these two must be sent" and for a header every call takes: put the header and its check into one small struct and embed it.
+
+```go
+type asAgent struct {
+	Agent string `header:"X-Agent"` // Which agent speaks.
+}
+
+func (a asAgent) Check(ctx context.Context) error { ... } // known to the app, else api.Refuse(NoSuchAgent, "")
+func (asAgent) Codes() []api.Code                 { return []api.Code{NoSuchAgent} }
+```
 
 `May` asks for a second permission inside a call. `Request` and `SetCookie` are for libraries that need them, such as a sign-in.
 
@@ -88,7 +99,7 @@ The page code is one file without any package: every type with its comment, `cal
 
 Two numbers, such as `3.4`, served with every answer as `Api-Version`. The first changes when something was removed or changed its meaning, the second when something was added. `Compare` reads two descriptions and says which it must be.
 
-A client may send the version it needs in the same header. It is served when the first number is the same and the second is not higher than the server's, and refused with `other_version` otherwise. A client that sends nothing is served, and finds out about a missing call only when it uses it. New words may come in answers at any time.
+A client may send the version it needs in the same header. It is served when the first number is the same and the second is not higher than the server's, and refused with `other_version` otherwise. `Config.Update` adds where to get the right one. A client that sends nothing is served, and finds out about a missing call only when it uses it. `serve.Config.Retired` tells clients of an address you no longer have what to install. New words may come in answers at any time.
 
 ## Serving an app
 
