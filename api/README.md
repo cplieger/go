@@ -29,7 +29,7 @@ h, err := api.New(api.Config{Title: "My app", Version: "1.0", Permissions: permi
 - Whatever the types do not name is refused, and every faulty part is named by its path, at most 100 of them.
 - Every error has one form: `code`, `message`, `request_id`, and where they help `fields`, `detail` and `retry_after_ms`. The code decides; the message is for people.
 - A write from a browser must come from the app's own page, whatever it carries. A program sends neither `Origin` nor `Sec-Fetch-Site` and passes.
-- What a caller sent is never answered back and never logged by this library.
+- No value a caller sent is answered back or logged by this library; a fault names the field and what would be allowed. The text of an error your handler returns is logged, so keep sent values out of it.
 
 ## The version of an app's calls
 

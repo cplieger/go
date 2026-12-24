@@ -10,6 +10,7 @@ import (
 	"maps"
 	"os/exec"
 	"reflect"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -183,7 +184,13 @@ func (d *describer) comment(t reflect.Type, fieldName string) string {
 }
 
 func comments(pkg string) (map[string]string, error) {
-	dir, err := exec.Command("go", "list", "-f", "{{.Dir}}", pkg).Output()
+	from := pkg
+	if pkg == "main" { // its import path is only in the build facts
+		if b, ok := debug.ReadBuildInfo(); ok {
+			from = b.Path
+		}
+	}
+	dir, err := exec.Command("go", "list", "-f", "{{.Dir}}", from).Output()
 	if err != nil {
 		return nil, fmt.Errorf("the source of %s: %w", pkg, err)
 	}
