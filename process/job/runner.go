@@ -526,7 +526,7 @@ func (r *Runner) Schedule() []PlannedJob {
 	for _, k := range r.kinds {
 		for _, target := range k.targets() {
 			if at, ok := r.Next(k.Name, target); ok {
-				all = append(all, PlannedJob{k.Name, target, at})
+				all = append(all, PlannedJob{k.Name, target, at.UTC()})
 			}
 		}
 	}
