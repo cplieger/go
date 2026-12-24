@@ -319,6 +319,7 @@ func TestTypesThatChangeWhatWasChecked(t *testing.T) {
 				X []any `json:"x"`
 			}
 		}) (api.None, error) { return api.None{}, nil }),
+		"any query elsewhere": api.Do(func(context.Context, struct{ Q api.AnyQuery }) (api.None, error) { return api.None{}, nil }),
 		"a pointer to a list": api.Do(func(context.Context, struct {
 			X *[]string `query:"x,optional"`
 		}) (api.None, error) { return api.None{}, nil }),

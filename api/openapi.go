@@ -227,6 +227,9 @@ func (d *describer) call(c *Call, readBy string, most int64) m {
 	if len(c.Shows) > 0 {
 		op["x-shows"] = c.Shows
 	}
+	if c.in.any != nil {
+		op["x-any-query"] = true
+	}
 	if c.Hold > 0 {
 		op["x-hold-ms"] = c.Hold.Milliseconds()
 	}

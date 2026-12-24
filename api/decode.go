@@ -30,7 +30,7 @@ type input struct {
 	upload              bool     // Body is an Upload
 	types               []string // what an Upload takes, nil for anything
 	page, match, after  []int    // where Page, IfMatch and After sit, nil for none
-	once                []int    // and Once
+	once, any           []int    // and Once and AnyQuery
 	matchFrom           string   // the field that holds the tag, when no read gives it as an ETag
 }
 
@@ -86,8 +86,11 @@ func (a *API) read(x *exchange) (reflect.Value, error) {
 	if err != nil {
 		k.add(at("query"), "malformed", nil)
 	}
+	if c.in.any != nil {
+		v.FieldByIndex(c.in.any).Set(reflect.ValueOf(AnyQuery(query)))
+	}
 	for name := range query {
-		if !slices.ContainsFunc(c.in.query, func(f *field) bool { return f.name == name }) && (name != "after" || c.in.after == nil) {
+		if c.in.any == nil && !slices.ContainsFunc(c.in.query, func(f *field) bool { return f.name == name }) && (name != "after" || c.in.after == nil) {
 			k.add(at("query", name), "unknown", nil)
 		}
 	}

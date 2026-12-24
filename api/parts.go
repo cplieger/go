@@ -94,6 +94,8 @@ func (in *input) special(c *Call) (errs []error) {
 			in.after = f.Index
 		case reflect.TypeFor[Once]():
 			in.once = f.Index
+		case reflect.TypeFor[AnyQuery]():
+			in.any = f.Index
 		}
 	}
 	read := c.Method == http.MethodGet
@@ -102,6 +104,9 @@ func (in *input) special(c *Call) (errs []error) {
 	}
 	if in.once != nil && (read || c.Needs == Public || c.kind != "json" && c.kind != "none" || in.upload) {
 		errs = append(errs, errors.New("Once belongs to a write by somebody signed in, with JSON or nothing both ways"))
+	}
+	if in.any != nil && c.kind != "redirect" {
+		errs = append(errs, errors.New("AnyQuery belongs to a call that answers a Redirect"))
 	}
 	if in.after != nil && c.kind != "stream" {
 		errs = append(errs, errors.New("After belongs to a Stream"))

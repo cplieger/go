@@ -245,6 +245,12 @@ func TestRedirectAndCookies(t *testing.T) {
 		t.Fatal(err)
 	}
 	res.Body.Close()
+	// A login service sends names nobody can list; other calls still refuse them.
+	req.URL.RawQuery = "from=a%2Fb&iss=https%3A%2F%2Flogin.example&session_state=1"
+	if res, err := c.Do(req); err != nil || res.StatusCode != 303 || res.Header.Get("Location") != "/hello/a%2Fb" {
+		t.Error("with a query of its own:", err, res)
+	}
+	want(t, e.do(t, "GET", "/api/titles?iss=x", "", read), 400, "invalid_request", "query.iss unknown")
 	if res.StatusCode != 303 || res.Header.Get("Location") != "/hello/ann" || !strings.HasPrefix(res.Header.Get("Set-Cookie"), "seen=again;") {
 		t.Errorf("%d %v", res.StatusCode, res.Header)
 	}

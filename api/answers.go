@@ -11,6 +11,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"reflect"
 	"slices"
@@ -58,6 +59,12 @@ type Stream[T any] func(ctx context.Context, send func(at string, message T) err
 // After is the position of the last message a returning caller has, "" for a
 // new one.
 type After string
+
+// AnyQuery is the whole query of an address another service sends a browser
+// to, such as a login service, which adds names nobody can list. It is not
+// checked: judge doubles, lengths and content yourself. Only a call that
+// answers a Redirect can take it.
+type AnyQuery url.Values
 
 // Socket hands the connection to a two-way protocol, such as an app's
 // WebSocket library, after all checks. r's context ends as a Stream's; one

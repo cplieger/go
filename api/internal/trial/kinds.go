@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -201,10 +202,15 @@ func (a *App) shell(context.Context, none) (api.Socket, error) {
 	}, nil
 }
 
-func (a *App) back(ctx context.Context, _ none) (api.Redirect, error) {
+func (a *App) back(ctx context.Context, in struct{ Query api.AnyQuery }) (api.Redirect, error) {
 	seen := "nobody"
 	if c, err := api.Request(ctx).Cookie("seen"); err == nil {
 		seen = c.Value
+	}
+	if from := in.Query["from"]; len(from) > 1 {
+		return "", api.Refuse(api.InvalidRequest, "from was sent twice.")
+	} else if len(from) == 1 {
+		seen = url.PathEscape(from[0])
 	}
 	if err := api.SetCookie(ctx, &http.Cookie{Name: "seen", Value: "again", Path: "/", HttpOnly: true, Secure: true}); err != nil {
 		return "", err
