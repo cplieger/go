@@ -77,6 +77,13 @@ func TestDo(t *testing.T) {
 			t.Errorf("Do(%v) saw %q, %v; want %q", r, out.Saw, err, want)
 		}
 	}
+	var raw []byte
+	if err := s.Do(t.Context(), Request{Method: "POST", Route: "/form", Body: url.Values{"a": {"b c"}}}, &raw); err != nil || !strings.Contains(string(raw), `application/x-www-form-urlencoded a=b+c`) {
+		t.Errorf("a form, the answer as bytes = %q, %v", raw, err)
+	}
+	if err := s.Do(t.Context(), Request{Route: "/long", Max: 5}, &raw); !strings.Contains(fmt.Sprint(err), "exceed") {
+		t.Errorf("an answer longer than the request allows = %v", err)
+	}
 	for _, r := range []Request{
 		{Route: "/items/{id}"},
 		{Route: "/items/{id}", Path: []string{""}},
@@ -191,5 +198,49 @@ func TestErrors(t *testing.T) {
 	s := service(t, func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) })
 	if err := s.Do(t.Context(), Request{Route: "/shows/{id}", Path: []string{"hunter2"}}, nil); err == nil || strings.Contains(err.Error(), "hunter2") || strings.Contains(err.Error(), "127.0.0.1") {
 		t.Errorf("Do on a broken connection = %v, want it without the address", err)
+	}
+}
+
+// Whoever sends something once must know whether it can have arrived.
+func TestNotSent(t *testing.T) {
+	broken := service(t, func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) })
+	gone := httptest.NewServer(nil)
+	gone.Close()
+	away, err := New(gone.URL, httpclient.New(time.Second), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, err := New(gone.URL, &http.Client{Transport: refuse{}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tt := range map[string]struct {
+		s    *Service
+		want bool
+	}{"nobody there": {away, true}, "held back by the client": {held, true}, "broken off": {broken, false}} {
+		err := tt.s.Do(t.Context(), Request{Method: "POST", Route: "/grab"}, nil)
+		if err == nil || errors.Is(err, ErrNotSent) != tt.want {
+			t.Errorf("%s: %v; want not sent %v", name, err, tt.want)
+		}
+		if name == "nobody there" && httpclient.CauseOf(err) != httpclient.CauseRefused {
+			t.Errorf("%s: the cause is %v, want refused", name, httpclient.CauseOf(err))
+		}
+	}
+}
+
+type refuse struct{}
+
+func (refuse) RoundTrip(*http.Request) (*http.Response, error) { return nil, errors.New("not now") }
+
+func TestSaid(t *testing.T) {
+	s := service(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotAcceptable)
+		fmt.Fprint(w, "used up "+strings.Repeat("x", 9000))
+	})
+	err := s.Do(t.Context(), Request{Route: "/download"}, nil)
+	refused, ok := errors.AsType[*RefusedError](err)
+	status, isStatus := errors.AsType[*httpclient.StatusError](err)
+	if !ok || !isStatus || status.Code != http.StatusNotAcceptable || len(refused.Said()) != maxSaid || !strings.HasPrefix(string(refused.Said()), "used up") || strings.Contains(err.Error(), "used up") {
+		t.Errorf("Do = %v, want the status, and what was said only on request", err)
 	}
 }
