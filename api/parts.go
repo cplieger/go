@@ -170,9 +170,13 @@ func tooManyWaiting(most int) error {
 
 // hold counts who's open calls and everybody's.
 func (a *API) hold(who *Who, r *http.Request) (func(), error) {
-	id, _, _ := net.SplitHostPort(r.RemoteAddr) // of a stranger, on a public call
+	var id string
 	if who != nil {
 		id = "who " + who.ID
+	} else if from, ok := ClientAddr(r); ok { // a stranger, on a public call
+		id = from.String()
+	} else {
+		id, _, _ = net.SplitHostPort(r.RemoteAddr)
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()

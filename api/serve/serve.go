@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cplieger/go/api"
@@ -226,7 +227,7 @@ func (f *front) routes() http.Handler {
 	calls := f.h.Bare()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if f.cfg.Page == nil || isCall(r) {
-			in := sameID(r)
+			in := api.WithClientAddr(sameID(r), sync.OnceValue(func() netip.Addr { return f.client(r) }))
 			defer func() { r.Pattern = in.Pattern }() // for the numbers in front
 			calls.ServeHTTP(w, in)
 			return
@@ -308,6 +309,16 @@ func (f *front) encrypted(r *http.Request) bool {
 		return who.ForwardedHTTPS
 	}
 	return r.TLS != nil
+}
+
+// client is where r comes from, or the zero Addr when a proxy or a gateway
+// stands between and does not say it.
+func (f *front) client(r *http.Request) netip.Addr {
+	who := httpserver.ResolveClient(r, f.trusted.Live()...)
+	if who.PeerTrusted != who.Forwarded || who.UntrustedForwarding || f.forwarder(who.IP) {
+		return netip.Addr{}
+	}
+	return who.IP.Unmap()
 }
 
 // near says yes only when all is certain: sent by the caller itself, from a

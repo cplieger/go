@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"path"
 	"reflect"
 	"regexp"
@@ -408,6 +409,26 @@ func WithUnencrypted(r *http.Request) *http.Request {
 func Unencrypted(r *http.Request) bool {
 	v, _ := r.Context().Value(unencryptedKey{}).(bool)
 	return v
+}
+
+type clientKey struct{}
+
+// WithClientAddr tells the calls where r comes from; find runs when somebody
+// asks, and gives the zero Addr when it cannot be told.
+func WithClientAddr(r *http.Request, find func() netip.Addr) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), clientKey{}, find))
+}
+
+// ClientAddr is the address of whoever sent r, seen through the trusted
+// proxies. It is false when it cannot be told, such as behind a proxy nobody
+// named or a container network that hides its callers: then assume the worst.
+func ClientAddr(r *http.Request) (netip.Addr, bool) {
+	find, ok := r.Context().Value(clientKey{}).(func() netip.Addr)
+	if !ok {
+		return netip.Addr{}, false
+	}
+	a := find()
+	return a, a.IsValid()
 }
 
 // serveHTTP answers every request in one form, also where no call is.

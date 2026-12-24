@@ -85,6 +85,9 @@ func serving(t *testing.T, forwarder func(netip.Addr) bool, change func(*Config)
 		if api.Unencrypted(r) {
 			name += " in the clear"
 		}
+		if from, ok := api.ClientAddr(r); ok {
+			name += " from " + from.String()
+		}
 		return &api.Who{Context: r.Context(), ID: who, Name: name}, nil
 	}
 	h, err := api.New(api.Config{
@@ -202,16 +205,16 @@ func TestTwoPorts(t *testing.T) {
 		status            int
 		code, says        string
 	}{
-		{"a person, encrypted", "GET", enc + "/api/me", []string{ann}, 200, "", `"name":"ann"`},
-		{"a key, encrypted", "GET", enc + "/api/me", []string{small}, 200, "", `"name":"small"`},
-		{"a powerful key, encrypted", "GET", enc + "/api/me", []string{grave}, 200, "", `"name":"grave"`},
+		{"a person, encrypted", "GET", enc + "/api/me", []string{ann}, 200, "", `"name":"ann from 127.0.0.1"`},
+		{"a key, encrypted", "GET", enc + "/api/me", []string{small}, 200, "", `"name":"small from 127.0.0.1"`},
+		{"a powerful key, encrypted", "GET", enc + "/api/me", []string{grave}, 200, "", `"name":"grave from 127.0.0.1"`},
 		{"nobody", "GET", enc + "/api/me", nil, 401, "sign_in_needed", ""},
 		{"the page", "GET", enc + "/titles", nil, 200, "", "the page"},
 		{"another host name", "GET", enc + "/api/me", []string{ann, "Host: evil.example"}, 403, "host_not_allowed", ""},
 		{"a write from another site", "POST", enc + "/api/poke", []string{ann, "Origin: https://evil.example", "Sec-Fetch-Site: cross-site"}, 403, "", ""},
 		{"no call here", "GET", enc + "/api/nothing", nil, 404, "not_found", ""},
 
-		{"a key from home, plain", "GET", plain + "/api/me", []string{small}, 200, "", "small in the clear"},
+		{"a key from home, plain", "GET", plain + "/api/me", []string{small}, 200, "", "small in the clear from 127.0.0.1"},
 		{"its write", "POST", plain + "/api/poke", []string{small}, 204, "", ""},
 		{"a powerful key, plain", "GET", plain + "/api/me", []string{grave}, 403, "key_too_strong_for_http", ""},
 		{"a person, plain", "GET", plain + "/api/me", []string{ann}, 403, "encryption_needed", ""},
@@ -279,6 +282,40 @@ func TestFromHome(t *testing.T) {
 		req.RemoteAddr = addr
 		if got := f.fromHome(req); got != want {
 			t.Errorf("%s: %v, want %v", addr, got, want)
+		}
+	}
+}
+
+// Where a request comes from, or nothing when somebody stands between.
+func TestClient(t *testing.T) {
+	proxies, refused := httpserver.NewTrustedProxies(t.Context(), []string{"10.9.9.9"}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	defer proxies.Close()
+	if len(refused) > 0 {
+		t.Fatal(refused)
+	}
+	f := &front{trusted: proxies, forwarder: func(a netip.Addr) bool { return a == netip.MustParseAddr("172.17.0.1") }}
+	for _, c := range []struct{ peer, forwarded, want string }{
+		{"192.168.77.20", "", "192.168.77.20"},
+		{"203.0.113.9", "", "203.0.113.9"},
+		{"::ffff:192.168.77.20", "", "192.168.77.20"},
+		{"10.9.9.9", "203.0.113.9", "203.0.113.9"},
+		{"10.9.9.9", "198.51.100.1, 203.0.113.9", "203.0.113.9"}, // the first is what the client claims
+		{"10.9.9.9", "", ""},
+		{"10.9.9.9", "172.17.0.1", ""},
+		{"192.168.77.20", "203.0.113.9", ""}, // a proxy nobody named, or a lie
+		{"172.17.0.1", "", ""},
+	} {
+		r, _ := http.NewRequest("GET", "/api/me", nil)
+		r.RemoteAddr = net.JoinHostPort(c.peer, "5")
+		if c.forwarded != "" {
+			r.Header.Set("X-Forwarded-For", c.forwarded)
+		}
+		want := netip.Addr{}
+		if c.want != "" {
+			want = netip.MustParseAddr(c.want)
+		}
+		if got := f.client(r); got != want {
+			t.Errorf("%s forwarding %q: %v, want %v", c.peer, c.forwarded, got, want)
 		}
 	}
 }
