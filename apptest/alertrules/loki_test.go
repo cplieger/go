@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/cplieger/go/apptest/alertrules"
-	"github.com/cplieger/go/apptest/fixtures"
 )
 
 // The answers under testdata/loki were recorded from Loki 3.7.11, the
@@ -47,16 +46,16 @@ func countRoute(selector, window string, at time.Time) string {
 	return queryRoute("sum(count_over_time("+selector+" ["+window+"]))", at)
 }
 
-func answer(t *testing.T, name string) fixtures.Answer {
+func answer(t *testing.T, name string) recorded {
 	t.Helper()
-	return fixtures.Load(t, lokiAnswers, name)
+	return load(t, lokiAnswers, name)
 }
 
 // routes adds the recorded answer to the tenant probe to the routes.
-func routes(t *testing.T, rs map[string]fixtures.Answer) map[string]fixtures.Answer {
+func routes(t *testing.T, rs map[string]recorded) map[string]recorded {
 	t.Helper()
 	if rs == nil {
-		rs = map[string]fixtures.Answer{}
+		rs = map[string]recorded{}
 	}
 	rs[probeRoute] = answer(t, "probe.json")
 	return rs
@@ -64,11 +63,10 @@ func routes(t *testing.T, rs map[string]fixtures.Answer) map[string]fixtures.Ans
 
 // built is an answer the tests build in code, for a form Loki was not
 // recorded giving.
-func built(status int, body string) fixtures.Answer {
-	return fixtures.Answer{
+func built(status int, body string) recorded {
+	return recorded{
 		Header:  http.Header{"Content-Type": {"application/json; charset=UTF-8"}},
 		Source:  "built in code by the alertrules tests, not recorded",
-		Read:    "2026-12-17",
 		Request: "a request of Push or Query",
 		Status:  status,
 		Body:    []byte(body),
@@ -107,7 +105,7 @@ func pushBody(t *testing.T, body []byte) []wireStream {
 }
 
 // requested returns the routes of the requests p served, in order.
-func requested(p *fixtures.Replay) []string {
+func requested(p *replay) []string {
 	var out []string
 	for _, r := range p.Requests() {
 		out = append(out, r.Route())
@@ -120,7 +118,7 @@ func TestLokiPushThenQuery(t *testing.T) {
 	second := entry(20*time.Second, "second")
 	expr := `count_over_time({c="x"} | logfmt [1m])`
 	readBack := countRoute(`{c="x"}`, "10000ms", second.Time)
-	p := fixtures.NewReplay(t, routes(t, map[string]fixtures.Answer{
+	p := newReplay(routes(t, map[string]recorded{
 		pushRoute:                  answer(t, "push.json"),
 		readBack:                   answer(t, "count-two.json"),
 		queryRoute(expr, lokiBase): answer(t, "series.json"),
@@ -169,7 +167,7 @@ func TestLokiPushThenQuery(t *testing.T) {
 
 func TestLokiPushTenantPerPush(t *testing.T) {
 	e := entry(time.Second, "one")
-	p := fixtures.NewReplay(t, routes(t, map[string]fixtures.Answer{
+	p := newReplay(routes(t, map[string]recorded{
 		pushRoute:                            answer(t, "push.json"),
 		countRoute(`{c="x"}`, "1ms", e.Time): answer(t, "count-one.json"),
 	}))
@@ -200,7 +198,7 @@ func TestLokiPushMergesAndChecksEachSelector(t *testing.T) {
 	given := streams()
 
 	// {c="x"} selects both streams: its own two entries and xy's one.
-	p := fixtures.NewReplay(t, routes(t, map[string]fixtures.Answer{
+	p := newReplay(routes(t, map[string]recorded{
 		pushRoute: answer(t, "push.json"),
 		readX:     built(http.StatusOK, countBody("3")),
 		readXY:    answer(t, "count-one.json"),
@@ -223,7 +221,7 @@ func TestLokiPushMergesAndChecksEachSelector(t *testing.T) {
 	}
 
 	// The second selector's count is checked too, naming its stream.
-	p = fixtures.NewReplay(t, routes(t, map[string]fixtures.Answer{
+	p = newReplay(routes(t, map[string]recorded{
 		pushRoute: answer(t, "push.json"),
 		readX:     built(http.StatusOK, countBody("3")),
 		readXY:    answer(t, "count-two.json"),
@@ -239,7 +237,7 @@ func TestLokiPushMergesAndChecksEachSelector(t *testing.T) {
 func TestLokiPushLeavesTheCallersEntries(t *testing.T) {
 	late, early := entry(time.Second, "late"), entry(2*time.Second, "early")
 	entries := []alertrules.Entry{late, early}
-	p := fixtures.NewReplay(t, routes(t, map[string]fixtures.Answer{
+	p := newReplay(routes(t, map[string]recorded{
 		pushRoute: answer(t, "push.json"),
 		countRoute(`{c="x"}`, "1001ms", late.Time): built(http.StatusOK, countBody("2")),
 	}))
@@ -255,7 +253,7 @@ func TestLokiPushLeavesTheCallersEntries(t *testing.T) {
 
 func TestLokiReadBackQuotesLabelValues(t *testing.T) {
 	e := entry(time.Second, "one")
-	p := fixtures.NewReplay(t, routes(t, map[string]fixtures.Answer{
+	p := newReplay(routes(t, map[string]recorded{
 		pushRoute: answer(t, "push.json"),
 		countRoute(`{_c="q\"t\\",d="\n"}`, "1ms", e.Time): answer(t, "count-one.json"),
 	}))
@@ -335,7 +333,7 @@ func TestLokiPushRefusesBeforeSending(t *testing.T) {
 	}}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			p := fixtures.NewReplay(t, nil)
+			p := newReplay(nil)
 			loki := alertrules.Loki{URL: p.Server(t).URL}
 			r := run(t, func(tb testing.TB) { loki.Push(tb, tt.streams...) })
 			if want := "alertrules: Loki push: " + tt.want; r.fatal != want {
@@ -353,7 +351,7 @@ func TestLokiPushReadBackMismatch(t *testing.T) {
 	const hint = "check reject_old_samples, query_ingesters_within and ingester.max_chunk_age (docs/alert-rules.md)"
 	tests := []struct {
 		name   string
-		answer fixtures.Answer
+		answer recorded
 		want   string
 	}{
 		{"an entry Loki refused or hides", answer(t, "count-none.json"), "stream 0 reads back none of the 1 entries pushed: " + hint},
@@ -367,7 +365,7 @@ func TestLokiPushReadBackMismatch(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			p := fixtures.NewReplay(t, routes(t, map[string]fixtures.Answer{
+			p := newReplay(routes(t, map[string]recorded{
 				pushRoute:                            answer(t, "push.json"),
 				countRoute(`{c="x"}`, "1ms", e.Time): tt.answer,
 			}))
@@ -387,28 +385,28 @@ func TestLokiPushRefusalsQuoteNoText(t *testing.T) {
 	readBack := countRoute(`{c="x"}`, "1ms", e.Time)
 	tests := []struct {
 		name   string
-		routes map[string]fixtures.Answer
+		routes map[string]recorded
 		want   string
 	}{{
 		name:   "a refused push",
-		routes: map[string]fixtures.Answer{pushRoute: answer(t, "push-too-new.json")},
+		routes: map[string]recorded{pushRoute: answer(t, "push-too-new.json")},
 		want: "the push answers status 400, not 204; Loki's text is not shown, as it can quote labels and lines: " +
 			"check the limits docs/alert-rules.md names",
 	}, {
 		name:   "a push answered 200",
-		routes: map[string]fixtures.Answer{pushRoute: built(http.StatusOK, `{"n":"`+secret+`"}`)},
+		routes: map[string]recorded{pushRoute: built(http.StatusOK, `{"n":"`+secret+`"}`)},
 		want: "the push answers status 200, not 204; Loki's text is not shown, as it can quote labels and lines: " +
 			"check the limits docs/alert-rules.md names",
 	}, {
 		name: "a refused read-back",
-		routes: map[string]fixtures.Answer{
+		routes: map[string]recorded{
 			pushRoute: answer(t, "push.json"),
 			readBack:  built(http.StatusBadRequest, `entry for stream '{c="x"}' has timestamp too old: n=`+secret),
 		},
 		want: "stream 0 read-back: the query answers status 400; Loki's text is not shown, as it can quote labels and lines",
 	}, {
 		name: "a read-back parse error",
-		routes: map[string]fixtures.Answer{
+		routes: map[string]recorded{
 			pushRoute: answer(t, "push.json"),
 			readBack:  built(http.StatusBadRequest, "parse error at line 1, col 5: syntax error: unexpected IDENTIFIER"),
 		},
@@ -416,7 +414,7 @@ func TestLokiPushRefusalsQuoteNoText(t *testing.T) {
 	}}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			p := fixtures.NewReplay(t, routes(t, tt.routes))
+			p := newReplay(routes(t, tt.routes))
 			loki := alertrules.Loki{URL: p.Server(t).URL}
 			r := run(t, func(tb testing.TB) { loki.Push(tb, stream(map[string]string{"c": "x"}, e)) })
 			if want := "alertrules: Loki push: " + tt.want; r.fatal != want || strings.Contains(r.fatal, secret) {
@@ -428,7 +426,7 @@ func TestLokiPushRefusalsQuoteNoText(t *testing.T) {
 
 func TestLokiEmptyPushSendsOnlyTheProbe(t *testing.T) {
 	expr := `absent_over_time({c="x"} [1m])`
-	p := fixtures.NewReplay(t, routes(t, map[string]fixtures.Answer{
+	p := newReplay(routes(t, map[string]recorded{
 		queryRoute(expr, lokiBase): built(http.StatusOK, countBody("1")),
 	}))
 	loki := alertrules.Loki{URL: p.Server(t).URL + "/"}
@@ -445,7 +443,7 @@ func TestLokiEmptyPushSendsOnlyTheProbe(t *testing.T) {
 }
 
 func TestLokiProbeRefusesASharedTenant(t *testing.T) {
-	p := fixtures.NewReplay(t, map[string]fixtures.Answer{probeRoute: built(http.StatusOK, countBody("0"))})
+	p := newReplay(map[string]recorded{probeRoute: built(http.StatusOK, countBody("0"))})
 	loki := alertrules.Loki{URL: p.Server(t).URL}
 	r := run(t, func(tb testing.TB) { loki.Push(tb, stream(map[string]string{"c": "x"}, entry(time.Second, "one"))) })
 	want := "alertrules: Loki push: a query with no tenant answers status 200, not 401: run Loki with auth_enabled: true, " +
@@ -463,7 +461,7 @@ func TestLokiURLWithPath(t *testing.T) {
 	at := lokiBase.In(time.FixedZone("UTC+1", 3600))
 	probe := "GET /prefix" + strings.TrimPrefix(probeRoute, "GET ")
 	query := "GET /prefix/loki/api/v1/query?" + url.Values{"query": {expr}, "time": {"2026-12-17T12:00:00Z"}}.Encode()
-	p := fixtures.NewReplay(t, map[string]fixtures.Answer{
+	p := newReplay(map[string]recorded{
 		probe: answer(t, "probe.json"),
 		query: answer(t, "count-one.json"),
 	})
@@ -473,10 +471,10 @@ func TestLokiURLWithPath(t *testing.T) {
 }
 
 func TestLokiRedirectIsNotFollowed(t *testing.T) {
-	target := fixtures.ReplayAll(t, answer(t, "push.json"))
+	target := newReplay(nil) // whatever reaches it fails the test
 	redirect := built(http.StatusTemporaryRedirect, "")
 	redirect.Header = http.Header{"Location": {target.Server(t).URL + "/loki/api/v1/push"}}
-	p := fixtures.NewReplay(t, routes(t, map[string]fixtures.Answer{pushRoute: redirect}))
+	p := newReplay(routes(t, map[string]recorded{pushRoute: redirect}))
 	loki := alertrules.Loki{URL: p.Server(t).URL}
 	r := run(t, func(tb testing.TB) { loki.Push(tb, stream(map[string]string{"c": "x"}, entry(time.Second, "one"))) })
 	if !strings.HasPrefix(r.fatal, "alertrules: Loki push: the push answers status 307, not 204") {
@@ -489,14 +487,14 @@ func TestLokiRedirectIsNotFollowed(t *testing.T) {
 
 func TestLokiQueryAnswers(t *testing.T) {
 	expr := `count_over_time({c="x"} [1m])`
-	vector := func(result string) fixtures.Answer {
+	vector := func(result string) recorded {
 		return built(http.StatusOK, `{"status":"success","data":{"resultType":"vector","result":`+result+`}}`)
 	}
 	const pipelineHint = ", which fails the rule's evaluation in Loki too: keep such lines out with an __error__ filter"
 	const notMetric = "series 0 is not a metric with a time and a value"
 	tests := []struct {
 		name   string
-		answer fixtures.Answer
+		answer recorded
 		want   string
 	}{
 		{"a parse error", answer(t, "parse-error.json"), "parse error at line 0, col 33"},
@@ -541,7 +539,7 @@ func TestLokiQueryAnswers(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			p := fixtures.NewReplay(t, routes(t, map[string]fixtures.Answer{queryRoute(expr, lokiBase): tt.answer}))
+			p := newReplay(routes(t, map[string]recorded{queryRoute(expr, lokiBase): tt.answer}))
 			loki := alertrules.Loki{URL: p.Server(t).URL}
 			r := run(t, func(tb testing.TB) { loki.Push(tb).Query(tb, expr, lokiBase) })
 			if want := "alertrules: Loki query: " + tt.want; r.fatal != want {
@@ -562,7 +560,7 @@ func overCap(n int) string {
 
 func TestLokiAnswerAtTheCap(t *testing.T) {
 	expr := `vector(1)`
-	p := fixtures.NewReplay(t, routes(t, map[string]fixtures.Answer{queryRoute(expr, lokiBase): built(http.StatusOK, overCap(16<<20))}))
+	p := newReplay(routes(t, map[string]recorded{queryRoute(expr, lokiBase): built(http.StatusOK, overCap(16<<20))}))
 	loki := alertrules.Loki{URL: p.Server(t).URL}
 	r := run(t, func(tb testing.TB) { loki.Push(tb).Query(tb, expr, lokiBase) })
 	report(t, r, nil)
@@ -570,7 +568,7 @@ func TestLokiAnswerAtTheCap(t *testing.T) {
 
 func TestLokiQueryKeepsLokisOrder(t *testing.T) {
 	expr := `sort_desc(sum by (c) (count_over_time({c=~"a|b|c"} [1m])))`
-	p := fixtures.NewReplay(t, routes(t, map[string]fixtures.Answer{queryRoute(expr, lokiBase): answer(t, "sort-desc.json")}))
+	p := newReplay(routes(t, map[string]recorded{queryRoute(expr, lokiBase): answer(t, "sort-desc.json")}))
 	loki := alertrules.Loki{URL: p.Server(t).URL}
 	var got []alertrules.Sample
 	r := run(t, func(tb testing.TB) { got = loki.Push(tb).Query(tb, expr, lokiBase) })
@@ -587,7 +585,7 @@ func TestLokiQueryKeepsLokisOrder(t *testing.T) {
 
 func TestLokiQueryNaN(t *testing.T) {
 	expr := `sum(count_over_time({c="x"} [1m])) / 0`
-	p := fixtures.NewReplay(t, routes(t, map[string]fixtures.Answer{queryRoute(expr, lokiBase): answer(t, "nan.json")}))
+	p := newReplay(routes(t, map[string]recorded{queryRoute(expr, lokiBase): answer(t, "nan.json")}))
 	loki := alertrules.Loki{URL: p.Server(t).URL}
 	var got []alertrules.Sample
 	r := run(t, func(tb testing.TB) { got = loki.Push(tb).Query(tb, expr, lokiBase) })
@@ -598,7 +596,7 @@ func TestLokiQueryNaN(t *testing.T) {
 }
 
 func TestLokiQueryRefusesBeforeSending(t *testing.T) {
-	p := fixtures.NewReplay(t, routes(t, nil))
+	p := newReplay(routes(t, nil))
 	loki := alertrules.Loki{URL: p.Server(t).URL}
 	tests := []struct {
 		name string
