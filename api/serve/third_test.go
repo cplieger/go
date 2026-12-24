@@ -123,6 +123,30 @@ type invited struct {
 	Code string `path:"code"`
 }
 
+// A feed may ask to be served to whom only the gateway is seen of. Keys never
+// are, nor is whoever a proxy passed on, and NoHomeKeys closes it as ever.
+func TestUnseenCallers(t *testing.T) {
+	const ask = "/nyaa/api?apikey=feedsecret"
+	unseen := func(c *Config) { feed(c); c.Foreign[0].Unseen = true }
+	r := serving(t, cannotSee, unseen)
+	plain := "http://" + r.s.Plain.String()
+	if _, _, body, _ := r.ask(t, "GET", plain+ask); !strings.Contains(body, "<rss") {
+		t.Error("the feed:", body)
+	}
+	for what, heads := range map[string][]string{"home_unproven": {"X-Forwarded-For: 203.0.113.9"}, "key_not_here": {small}} {
+		if _, _, body, _ := r.ask(t, "GET", plain+ask, heads...); !strings.Contains(body, what) {
+			t.Error(heads, body)
+		}
+	}
+	if _, code, _, _ := r.ask(t, "GET", plain+"/api/me", small); code != "home_unproven" {
+		t.Error("a key:", code)
+	}
+	r = serving(t, cannotSee, func(c *Config) { unseen(c); c.NoHomeKeys = true })
+	if _, _, body, _ := r.ask(t, "GET", "http://"+r.s.Plain.String()+ask); !strings.Contains(body, "encryption_needed") {
+		t.Error("closed:", body)
+	}
+}
+
 func TestLogHoldsNoPart(t *testing.T) {
 	join := api.Do(func(context.Context, invited) (api.None, error) { return api.None{}, nil })
 	r := servingCalls(t, atHome, feed, nil, api.Call{Name: "x.join", Method: "GET", Path: "/api/invites/{code}", Needs: api.Public, About: "x", Handle: join})

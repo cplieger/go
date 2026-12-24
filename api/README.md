@@ -141,7 +141,7 @@ Package `api` listens on nothing. `serve.Open` puts the ports, the certificates,
 - The page's rules are put on at the last moment; `PageRules` changes them, in one place everybody can see.
 - Nobody holds an answer for ever: a piece that is not taken within 30 seconds ends the connection.
 - The log names the address of a call as the call has it, `/api/titles/{id}`, never what stood in it. The path of a page is logged as it came, so keep secrets out of it.
-- `Foreign` is for programs with a protocol of their own, such as Sonarr reading a feed: any host name, plain HTTP from the home network, a secret of its own in the address. It only reads, and takes no key or cookie of the app.
+- `Foreign` is for programs with a protocol of their own, such as Sonarr reading a feed: any host name, plain HTTP from the home network, a secret of its own in the address. It only reads, and takes no key or cookie of the app. With `Unseen` a feed is also served where Docker hides who asks; then its secret alone protects it.
 - Health, readiness and metrics have a port of their own. `Count` hears of every request by its route.
 
 `Bare` is for tests and for a front of your own. `For` serves the same calls to callers known in another way: behind a socket only the app's own user can open, they are its commands (`process/command` of this repository does that).

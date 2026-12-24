@@ -27,6 +27,12 @@ type Foreign struct {
 	// Handler checks the secret, which is its own and opens nothing else. It
 	// sees no cookie. The log names Path only, never what followed.
 	Handler http.Handler
+	// Unseen also serves a caller of whom only this machine's gateway can be
+	// seen, unencrypted: a program in another container that uses the address of
+	// the machine looks like that. So does anybody outside when the port is
+	// forwarded to the internet, and then only the secret stands before the
+	// feed: make it long and random, and let it open nothing that hurts.
+	Unseen bool
 	// Refuse says a refusal in the protocol's words, never as an empty
 	// result: code.About is the sentence for it.
 	Refuse func(w http.ResponseWriter, r *http.Request, code api.Code)
@@ -142,7 +148,7 @@ func (f *front) foreign(gated http.Handler) http.Handler {
 		r.Pattern = x.Path
 		w.Header().Set("Referrer-Policy", "no-referrer") // the address is the secret
 		w.Header().Set("Cache-Control", "private, no-store")
-		if code := f.refusesForeign(r); code.Name != "" {
+		if code := f.refusesForeign(r, x); code.Name != "" {
 			api.HangUp(w, r)
 			refuseForeign(w, r, x, code)
 			return
@@ -151,7 +157,7 @@ func (f *front) foreign(gated http.Handler) http.Handler {
 	})
 }
 
-func (f *front) refusesForeign(r *http.Request) api.Code {
+func (f *front) refusesForeign(r *http.Request, x *Foreign) api.Code {
 	switch {
 	case r.Method != http.MethodGet && r.Method != http.MethodHead || r.ContentLength != 0:
 		return api.WrongMethod
@@ -164,6 +170,9 @@ func (f *front) refusesForeign(r *http.Request) api.Code {
 	case homeYes:
 		return api.Code{}
 	case homeUnknown:
+		if x.Unseen && !passedOn(r) {
+			return api.Code{}
+		}
 		return api.HomeUnproven
 	}
 	return api.EncryptionNeeded
