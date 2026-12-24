@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -124,7 +125,7 @@ func TestPrinting(t *testing.T) {
 		}
 		slog.New(slog.NewJSONHandler(&out, nil)).Info("x", "v", v)
 	}
-	for _, bad := range []string{secret, hex.EncodeToString([]byte(secret)), fmt.Sprint([]byte(secret)), fmt.Sprintf("%q", secret)} {
+	for _, bad := range []string{secret, hex.EncodeToString([]byte(secret)), fmt.Sprint([]byte(secret)), strconv.Quote(secret)} {
 		if strings.Contains(strings.ToLower(out.String()), strings.ToLower(bad)) {
 			t.Fatalf("a printer showed the key in the form %.6s...", bad)
 		}

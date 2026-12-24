@@ -265,6 +265,16 @@ func TestReadDuringChange(t *testing.T) {
 // A change that fails at any point leaves everything readable, and the next
 // one finishes it.
 func TestChangeFails(t *testing.T) {
+	if os.Getenv("SEALED_TEST_FULL") == "" {
+		// In a process of its own: the full disk would hit the log of go test
+		// too.
+		cmd := exec.Command(os.Args[0], "-test.run=^TestChangeFails$")
+		cmd.Env = append(os.Environ(), "SEALED_TEST_FULL=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		return
+	}
 	away := errors.New("the disk is away")
 	for name, tt := range map[string]struct {
 		begin    func(t *testing.T)

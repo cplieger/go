@@ -98,7 +98,8 @@ func open(dir *filesafe.Dir, path string) (*KeyFile, error) {
 	}
 	// A crash can leave the file in place but not yet on the disk. Nothing may
 	// be sealed with a key that a power cut could take away.
-	if err = dir.Sync(); err != nil {
+	err = dir.Sync()
+	if err != nil {
 		return nil, err
 	}
 	return &KeyFile{path: path, sealer: newSealer(keys...), exposed: filesafe.OpenToAll(info)}, nil
@@ -151,7 +152,8 @@ func (f *KeyFile) Change(ctx context.Context, rewrite func(ctx context.Context, 
 	}
 	defer lock.Close()
 	// What a killed change left half written holds a key too.
-	if err = dir.Sweep(time.Nanosecond); err != nil {
+	err = dir.Sweep(time.Nanosecond)
+	if err != nil {
 		return err
 	}
 	// Another process may have changed the file since it was opened.
