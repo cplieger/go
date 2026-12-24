@@ -502,7 +502,7 @@ func TestMoreMistakesStopTheStart(t *testing.T) {
 		"a refusal with the status 200":     {{Name: "x.y", Method: "GET", Path: "/a", Needs: api.SignedIn, About: "x", Codes: []api.Code{{Name: "fine", Status: 200, About: "x"}}, Handle: ok}},
 		"one address for two calls":         {one("GET", "/a", ok), {Name: "x.z", Method: "GET", Path: "/a", Needs: api.SignedIn, About: "x", Handle: ok}},
 		"two spellings of one address":      {one("GET", "/a/{id}", api.Do(func(context.Context, titleRef) (plain, error) { return plain{}, nil })), {Name: "x.z", Method: "PUT", Path: "/a/{name}", Needs: api.SignedIn, About: "x", Handle: ok}},
-		"two types of one name (List page)": {one("GET", "/a", give[api.List[plain]]()), {Name: "x.z", Method: "GET", Path: "/b", Needs: api.SignedIn, About: "x", Handle: give[plainList]()}},
+		"two types of one name (List page)": {one("GET", "/a", give[api.List[plain]]()), {Name: "x.z", Method: "GET", Path: "/b", Needs: api.SignedIn, About: "x", Handle: give[PlainList]()}},
 	} {
 		if _, err := api.New(api.Config{Title: "t", Version: "1.0", Calls: calls, Guard: func(*http.Request, string) (*api.Who, error) { return nil, nil }}); err == nil {
 			t.Error("it starts with", what)
@@ -513,7 +513,7 @@ func TestMoreMistakesStopTheStart(t *testing.T) {
 }
 
 // The name List[plain] gets, too.
-type plainList struct {
+type PlainList struct {
 	X int `json:"x"`
 }
 

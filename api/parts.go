@@ -54,6 +54,62 @@ type Freshness struct {
 	Missing []string `json:"missing,omitempty"`
 }
 
+// Many answers a call that does one thing to many entries, see Each.
+type Many[ID comparable] struct {
+	// How many were done. One that already was as asked counts.
+	Done int `json:"done"`
+	// The entries that were not done, each with why.
+	Refused []Refused[ID] `json:"refused"`
+}
+
+// Refused is one entry that Each did not do, in the words the call would have
+// used for it alone.
+type Refused[ID comparable] struct {
+	ID ID `json:"id"`
+	// One of the codes of this call. It decides; the message is for people.
+	Code    string `json:"code"`
+	Message string `json:"message"`
+	// The values the code names.
+	Detail map[string]any `json:"detail,omitempty"`
+}
+
+// Each does one thing to every id, one after another, and to one that is
+// named twice once. What f refuses with a code of the call stands in the
+// answer, and the rest goes on. Any other error ends it and is the error of
+// the whole call: take back what was done, or the caller has to read what
+// became of it. Bound the ids in the input with `max`.
+func Each[ID comparable](ctx context.Context, ids []ID, f func(context.Context, ID) error) (Many[ID], error) {
+	x, seen, out := exchangeOf(ctx), make(map[ID]bool, len(ids)), Many[ID]{Refused: []Refused[ID]{}}
+	if x == nil {
+		return out, errors.New("Each outside a call")
+	}
+	told := map[string]bool{}
+	for _, id := range ids {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		if ctx.Err() != nil {
+			return out, context.Cause(ctx)
+		}
+		err := f(ctx, id)
+		if err == nil {
+			out.Done++
+			continue
+		}
+		e := x.api.refusalOf(x.call, err)
+		if e == nil || e.Code.Name == Internal.Name {
+			return out, err
+		}
+		if !told[e.Code.Name] { // one line for each kind of refusal, not for each entry
+			told[e.Code.Name] = true
+			x.api.logRefusal(x.r, x.call, e)
+		}
+		out.Refused = append(out.Refused, Refused[ID]{id, e.Code.Name, e.Message, e.Detail})
+	}
+	return out, nil
+}
+
 type pageAnswer interface{ finish(asked Page) error }
 
 // finish refuses what would let a caller read for ever or never come back.

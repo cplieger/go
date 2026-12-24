@@ -69,6 +69,8 @@ Every app describes itself: at `/api/openapi.json` for programs and at `/api/ref
 
 **Refusing:** `api.Refuse(code, "")` with a code of the call; `Error.Detail` carries the values the code names. `api.Faulty("sites[2].url", "twice")` for a part only the handler can judge; words of your own stand in `Config.FieldCodes`. `Config.Translate` turns the errors of your other packages into refusals.
 
+**One thing to many entries:** take `IDs []int` with a `max` in the body, answer `api.Many[int]`, and let `api.Each` go through them. What the call refuses for one entry stands beside its id in the answer, and the rest is done.
+
 **An input that judges itself** has `Check(ctx) error` and `Codes()`. It runs before the handler, for "one of these two must be sent" and for a header every call takes: put the header and its check into one small struct and embed it.
 
 ```go

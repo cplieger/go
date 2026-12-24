@@ -236,11 +236,14 @@ func (rd *reader) plain(t reflect.Type, s *schema) (err error) { //nolint:gocycl
 	return err
 }
 
-// typeName turns List[pkg.Title] into TitleList.
+// typeName turns List[pkg.Title] into TitleList and Many[int] into IntMany.
 func typeName(t reflect.Type) string {
 	parts := strings.FieldsFunc(t.Name(), func(r rune) bool { return r == '[' || r == ']' || r == ',' })
 	for i, p := range parts {
 		parts[i] = p[strings.LastIndexAny(p, "./")+1:]
+		if len(parts) > 1 {
+			parts[i] = strings.ToUpper(parts[i][:1]) + parts[i][1:]
+		}
 	}
 	slices.Reverse(parts)
 	return strings.Join(parts, "")

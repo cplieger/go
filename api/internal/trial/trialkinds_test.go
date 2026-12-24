@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -93,6 +94,7 @@ func (a *App) kinds() []api.Call {
 		{Name: "titles.poster", Method: http.MethodGet, Path: "/api/titles/{id}/poster", Needs: readTitles, About: "The poster, also in parts.", Codes: []api.Code{NoTitle}, Types: []string{"image/png"}, Handle: api.Do(a.poster)},
 		{Name: "titles.export", Method: http.MethodGet, Path: "/api/export", Needs: readTitles, About: "All titles as a table to save.", Types: []string{"text/csv"}, Handle: api.Do(a.export)},
 		{Name: "titles.set_poster", Method: http.MethodPut, Path: "/api/titles/{id}/poster", Needs: editTitles, About: "Stores a poster.", Codes: []api.Code{NoTitle}, MaxBody: 1 << 20, Handle: api.Do(a.setPoster)},
+		{Name: "titles.tag", Method: http.MethodPost, Path: "/api/titles/tags", Needs: editTitles, About: "Puts a tag on many titles. More than 500 go in several calls.", Codes: []api.Code{NoTitle, api.Changed}, Handle: api.Do(a.tag)},
 		{Name: "notes.follow", Method: http.MethodGet, Path: "/api/titles/{id}/notes", Needs: readTitles, About: "Notes as they are written.", Codes: []api.Code{NoTitle}, Handle: api.Do(a.follow)},
 		{Name: "shell.open", Method: http.MethodGet, Path: "/api/shell", Needs: startJobs, About: "A two-way connection that repeats what you say.", Handle: api.Do(a.shell)},
 		{Name: "visit.back", Method: http.MethodGet, Path: "/api/back", Needs: api.Public, About: "Where another service sends the browser back to.", Handle: api.Do(a.back)},
@@ -100,6 +102,27 @@ func (a *App) kinds() []api.Call {
 		{Name: "orders.place", Method: http.MethodPost, Path: "/api/orders", Needs: startJobs, About: "Buys something. Safe to repeat.", Status: 201, Handle: api.Do(a.order)},
 		{Name: "secrets.save", Method: http.MethodPut, Path: "/api/secret", Needs: editTitles, MayNeed: []string{managePeople}, About: "Saves an address; sending the secret elsewhere needs people.manage.", Handle: api.Do(a.secret)},
 	}
+}
+
+// Tagging says which titles get which tag.
+type Tagging struct {
+	IDs []int  `json:"ids" min:"1" max:"500"`
+	Tag string `json:"tag" min:"1" max:"40"`
+}
+
+type tagging struct{ Body Tagging }
+
+func (a *App) tag(ctx context.Context, in tagging) (api.Many[int], error) {
+	return api.Each(ctx, in.Body.IDs, func(ctx context.Context, id int) error {
+		t, err := a.get(ctx, titleRef{ID: id})
+		if err != nil || slices.Contains(t.Tags, in.Body.Tag) {
+			return err
+		}
+		edit := t.TitleEdit
+		edit.Tags = append(slices.Clone(t.Tags), in.Body.Tag)
+		_, err = a.save(ctx, titleSave{ID: id, Read: api.IfMatch(t.Tag()), Body: edit})
+		return err
+	})
 }
 
 func (a *App) poster(_ context.Context, in titleRef) (api.File, error) {
