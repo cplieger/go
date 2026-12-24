@@ -311,16 +311,16 @@ func (a asAgent) Check(context.Context) error {
 // Codes are the refusals of Check.
 func (asAgent) Codes() []api.Code { return []api.Code{NoSuchAgent} }
 
-func (a *App) me(ctx context.Context, in struct{ asAgent }) (Me, error) {
+func (*App) me(ctx context.Context, in struct{ asAgent }) (Me, error) {
 	w := api.Caller(ctx)
 	return Me{w.Name, w.Holds, in.Agent}, nil
 }
 
-func (a *App) signIn(_ context.Context, in signIn) (api.None, error) {
+func (*App) signIn(_ context.Context, in signIn) (api.None, error) {
 	if in.Body.Name == "boom" {
 		panic("no sign-in for " + in.Body.Password)
 	}
 	return api.None{}, nil
 }
 
-func (a *App) health(context.Context, none) (Health, error) { return Health{true}, nil }
+func (*App) health(context.Context, none) (Health, error) { return Health{true}, nil }

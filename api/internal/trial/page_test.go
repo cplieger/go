@@ -83,6 +83,15 @@ await new Promise<void>((go) => {
 });
 say("a place in Greek", places);
 say("a broken message", await new Promise((go) => { watch("notes.follow", { id: 3 }, () => {}, { fetch: async () => new Response("data: {\n\n"), ended: (w) => go(w.ok ? "" : w.code) }); }));
+say("a header nobody can send", await call("orders.place", order1, { headers: { "bad name": "x" } }).then((r) => !r.ok && [r.code, "path" in r && r.path]));
+const faults: string[] = [];
+process.on("uncaughtException", (e: Error) => { faults.push(e.message); });
+let rounds = 0;
+await new Promise<void>((go) => {
+  const stop = watch("notes.follow", { id: 3 }, () => { rounds++; if (rounds === 3) { stop(); go(); } throw new Error("each"); }, { fetch: async () => new Response("data: {\"line\":\"x\"}\n\n"), broken: () => { throw new Error("broken"); } });
+});
+await new Promise((go) => setTimeout(go, 20));
+say("a page that throws", [rounds, faults.sort()]);
 const why = await new Promise<string>((go) => { watch("notes.follow", { id: 3 }, () => {}, { base, ended: (w) => go(w.ok ? "" : w.code) }); });
 say("refused stream", why);
 const bad = await new Promise<unknown>((go) => { watch("notes.follow", { id: 3 }, () => {}, { fetch: async () => new Response("data: {\"line\":7}\n\n"), ended: go }); });
@@ -140,6 +149,8 @@ half a refusal "wrong_answer"
 a sign-in page "wrong_answer"
 a place in Greek ["/api/titles/3/notes","/api/titles/3/notes?after=%CE%BB"]
 a broken message "wrong_answer"
+a header nobody can send ["wrong_input","headers"]
+a page that throws [3,["broken","broken","each","each","each"]]
 refused stream "sign_in_needed"
 wrong message {"ok":false,"code":"wrong_answer","path":"line","wanted":"string","got":"number"}
 `

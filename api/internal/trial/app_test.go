@@ -70,7 +70,6 @@ type answer struct {
 	Code   string      `json:"code"`
 	ID     string      `json:"request_id"`
 	Fields []api.Field `json:"fields"`
-	Detail map[string]any
 }
 
 // do sends one request; heads are "Name: value".

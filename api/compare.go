@@ -141,6 +141,9 @@ func (c *comparer) call(at string, was, is m) {
 	if a, b := was["x-max-bytes"], is["x-max-bytes"]; a != b {
 		c.limit(at+": body", "maxBytes", a, b, true)
 	}
+	if was["x-any-query"] == true && is["x-any-query"] != true {
+		c.breaks("%s: it no longer takes any query", at)
+	}
 	a, _ := was["x-hold-ms"].(float64)
 	b, _ := is["x-hold-ms"].(float64)
 	switch { // a client gives up after the time it knows
@@ -321,6 +324,14 @@ func (c *comparer) schema(at string, was, is any, sent bool) {
 }
 
 func (c *comparer) enum(at string, was, is map[string]bool, sent bool) {
+	if sent && len(was) == 0 && len(is) > 0 {
+		c.breaks("%s: only %s are allowed now", at, strings.Join(sorted(is), ", "))
+		return
+	}
+	if sent && len(is) == 0 && len(was) > 0 {
+		c.adds("%s: any text is allowed now", at)
+		return
+	}
 	for v := range was {
 		if !is[v] && sent {
 			c.breaks("%s: %s is no longer allowed", at, v)

@@ -283,6 +283,17 @@ func TestHomeKeysOff(t *testing.T) {
 	}
 }
 
+// A call the page would answer for stops the start.
+func TestCallOutsideItsPlace(t *testing.T) {
+	h, err := api.New(api.Config{Title: "t", Version: "1.0", Calls: []api.Call{{Name: "x.get", Method: "GET", Path: "/old", Needs: api.Public, About: "x", Handle: api.Do(func(context.Context, none) (api.None, error) { return api.None{}, nil })}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(t.Context(), h, Config{Name: "t", Data: t.TempDir(), HTTPS: "127.0.0.1:0", Plain: "127.0.0.1:0", Ops: "127.0.0.1:0"}); err == nil || !strings.Contains(err.Error(), "/old") {
+		t.Error(err)
+	}
+}
+
 // Who counts as home, by address alone.
 func TestFromHome(t *testing.T) {
 	trusted, _ := httpserver.NewTrustedProxies(t.Context(), nil, slog.New(slog.NewTextHandler(io.Discard, nil)))

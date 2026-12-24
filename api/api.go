@@ -221,7 +221,7 @@ func (a *API) checkCodes() (errs mistakes) {
 	for i := range a.Calls {
 		c := &a.Calls[i]
 		for _, k := range c.codes {
-			if was, ok := seen[k.Name]; ok && (was.Status != k.Status || was.About != k.About) {
+			if was, ok := seen[k.Name]; ok && (was.Status != k.Status || was.About != k.About || !maps.Equal(was.Values, k.Values)) {
 				errs.add("call %q: code %q means something else in another call", c.Name, k.Name)
 			}
 			seen[k.Name] = k
@@ -308,6 +308,7 @@ func (a *API) add(rd *reader, c *Call) (err error) {
 		return errors.Join(append(errs, err)...)
 	}
 	c.in.findSpecial()
+	errs = append(errs, c.in.hidden())
 	errs = slices.Concat(errs, c.checkPath(), c.checkAnswer(rd), c.checkSpecial())
 	c.codes = a.codesOf(c)
 	if err = errors.Join(errs...); err == nil {
@@ -369,12 +370,19 @@ func (c *Call) checkAnswer(rd *reader) (errs mistakes) {
 	if c.Method != http.MethodGet && (c.kind == answerStream || c.kind == answerSocket || c.kind == answerRedirect) {
 		errs.add("a %s is a GET", c.kind)
 	}
+	return append(errs, c.checkStatus())
+}
+
+func (c *Call) checkStatus() error {
+	if c.Status != 0 && c.kind != answerJSON && c.kind != answerNone {
+		return fmt.Errorf("a %s has a status of its own", c.kind)
+	}
 	usual := map[string]int{answerNone: http.StatusNoContent, answerRedirect: http.StatusSeeOther, answerSocket: http.StatusSwitchingProtocols}
 	c.Status = cmp.Or(c.Status, usual[c.kind], http.StatusOK)
 	if empty := c.Status == http.StatusNoContent || c.Status == http.StatusResetContent; c.Status > 399 || c.kind == answerJSON && (empty || c.Status > 299) {
-		errs.add("its good answer cannot have the status %d", c.Status)
+		return fmt.Errorf("its good answer cannot have the status %d", c.Status)
 	}
-	return errs
+	return nil
 }
 
 // route makes c reachable. The mux panics when two calls claim one address.
@@ -407,14 +415,14 @@ func (a *API) codesOf(c *Call) []Code {
 	add(c.Needs != Public, a.GuardCodes...)
 	add(c.Needs != Public && c.Needs != SignedIn || len(c.MayNeed) > 0, PermissionNeeded, FreshSignInNeeded)
 	add(c.Method != http.MethodGet || c.kind == answerSocket, OtherSite)
-	add(c.in.body != nil || c.in.upload, TooLarge, WrongType, TooSlow)
-	add(c.kind == answerFile, WrongRange, Changed)
+	add(c.in.body != nil || c.in.upload, codeTooLarge, codeWrongType, codeTooSlow)
+	add(c.kind == answerFile, codeWrongRange, Changed)
 	add(c.in.page != nil || c.in.after != nil, InvalidNext)
-	add(c.in.match != nil, TagNeeded, Changed)
-	add(c.stays(), TooManyWaiting, Stopping)
-	add(c.kind == answerSocket, UpgradeNeeded)
-	add(c.Hold > 0 || c.in.once != nil, TookTooLong)
-	add(c.in.once != nil, RepeatDiffers, TooManyRepeatable, TooManyWaiting, Stopping)
+	add(c.in.match != nil, codeTagNeeded, Changed)
+	add(c.stays(), codeTooManyWaiting, Stopping)
+	add(c.kind == answerSocket, codeUpgradeNeeded)
+	add(c.Hold > 0 || c.in.once != nil, codeTookTooLong)
+	add(c.in.once != nil, codeRepeatDiffers, codeTooManyRepeatable, codeTooManyWaiting, Stopping)
 	slices.SortStableFunc(out, func(x, y Code) int { return x.Status - y.Status })
 	seen := map[string]bool{}
 	return slices.DeleteFunc(out, func(k Code) bool { was := seen[k.Name]; seen[k.Name] = true; return was })
@@ -423,7 +431,7 @@ func (a *API) codesOf(c *Call) []Code {
 // stays reports a call that keeps its connection for longer than an answer.
 func (c *Call) stays() bool { return c.Hold > 0 || c.kind == answerStream || c.kind == answerSocket }
 
-func (a *API) mayAnswer(c *Call, code Code) bool {
+func mayAnswer(c *Call, code Code) bool {
 	return c == nil || slices.ContainsFunc(c.codes, func(k Code) bool { return k.Name == code.Name })
 }
 
@@ -515,8 +523,8 @@ func (a *API) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("Content-Security-Policy", "default-src 'none'; sandbox") // an answer opened as a page runs nothing
 	h.Set("Cross-Origin-Resource-Policy", "same-origin")
 	if v := r.Header.Get("Api-Version"); v != "" && !a.serves(v) {
-		e := refuseWith(OtherVersion, "server", a.Version)
-		e.Message = strings.TrimSpace(OtherVersion.About + " " + a.Update)
+		e := refuseWith(codeOtherVersion, "server", a.Version)
+		e.Message = strings.TrimSpace(codeOtherVersion.About + " " + a.Update)
 		if _, _, ok := parseVersion(v); ok { // anything else is not ours to repeat
 			e.Detail["needed"] = v
 		}
@@ -524,7 +532,7 @@ func (a *API) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if path.Clean(r.URL.Path) != r.URL.Path {
-		a.refuse(w, r, nil, Refuse(NotFound, ""))
+		a.refuse(w, r, nil, Refuse(codeNotFound, ""))
 		return
 	}
 	next, pattern := a.mux.Handler(r)
@@ -550,7 +558,7 @@ func (a *API) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		a.refuse(w, r, nil, Refuse(WrongMethod, ""))
 		return
 	}
-	a.refuse(w, r, nil, Refuse(NotFound, ""))
+	a.refuse(w, r, nil, Refuse(codeNotFound, ""))
 }
 
 // refuse answers before the body was read.
@@ -684,6 +692,10 @@ type begun struct {
 func (b *begun) Unwrap() http.ResponseWriter { return b.ResponseWriter }
 func (b *begun) WriteHeader(status int)      { b.yes = true; b.ResponseWriter.WriteHeader(status) }
 func (b *begun) Write(p []byte) (int, error) { b.yes = true; return b.ResponseWriter.Write(p) }
+func (b *begun) FlushError() error {
+	b.yes = true
+	return http.NewResponseController(b.ResponseWriter).Flush()
+}
 
 type exchangeKey struct{}
 
@@ -768,7 +780,7 @@ func (a *API) serve(out http.ResponseWriter, r *http.Request, c *Call) {
 	}
 	if c.kind == answerSocket && !upgrades(r) {
 		x.w.Header().Set("Upgrade", "websocket")
-		x.refuse(Refuse(UpgradeNeeded, ""))
+		x.refuse(Refuse(codeUpgradeNeeded, ""))
 		return
 	}
 
@@ -792,20 +804,24 @@ func (a *API) serve(out http.ResponseWriter, r *http.Request, c *Call) {
 		x.refuse(err)
 		return
 	}
-	if k, ok := reflect.TypeAssert[Checker](in.Addr()); ok { // the input judges itself
-		err = k.Check(x.ctx)
-	}
-	if err != nil {
-		x.finish(good{}, x.verdict(err))
-		return
-	}
-
 	if c.in.once != nil && in.FieldByIndex(c.in.once).String() != "" { // the caller may repeat it
 		x.finish(a.once(x, in))
 		return
 	}
+	if err = judge(x.ctx, in); err != nil {
+		x.finish(good{}, x.verdict(err))
+		return
+	}
 	answer, err := c.Handle.run(x.ctx, in.Interface())
 	x.send(in, answer, x.verdict(err))
+}
+
+// judge lets the input judge itself.
+func judge(ctx context.Context, in reflect.Value) error {
+	if k, ok := reflect.TypeAssert[Checker](in.Addr()); ok {
+		return k.Check(ctx)
+	}
+	return nil
 }
 
 // goOn continues x under ctx.
@@ -827,6 +843,7 @@ func (x *exchange) rescue() {
 		x.api.Log.ErrorContext(x.r.Context(), "call broke off", "call", x.call.Name, "request_id", requestID(x.r.Context()), "error", err)
 		panic(http.ErrAbortHandler)
 	}
+	x.w.Header().Del("Set-Cookie")
 	x.cookies(false)
 	x.refuse(err)
 }
@@ -866,6 +883,9 @@ func (x *exchange) send(in reflect.Value, answer any, err error) {
 		} else if err = s.answer(x); err == nil {
 			return // it has written itself
 		}
+	}
+	if f, ok := answer.(File); ok { // nobody gets it any more
+		f.shut()
 	}
 	x.finish(g, err)
 }

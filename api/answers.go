@@ -109,6 +109,13 @@ func answerOf(t reflect.Type) string {
 	return answerJSON
 }
 
+// shut closes what the file is read from.
+func (f File) shut() {
+	if c, ok := f.Content.(io.Closer); ok {
+		_ = c.Close()
+	}
+}
+
 func (f File) answer(x *exchange) error {
 	if c, ok := f.Content.(io.Closer); ok {
 		shut := sync.OnceFunc(func() { _ = c.Close() })
@@ -166,7 +173,7 @@ func (p *paced) WriteHeader(status int) {
 		p.bad = true
 		p.Header().Del("ETag")
 		p.Header().Del("Set-Cookie")
-		code := WrongRange
+		code := codeWrongRange
 		if status == http.StatusPreconditionFailed {
 			code = Changed
 		}
@@ -212,7 +219,7 @@ func (u *upload) Read(b []byte) (int, error) {
 	case u.left < 0:
 		u.failed = tooLarge(u.limit)
 	case errors.Is(err, os.ErrDeadlineExceeded):
-		u.failed = Refuse(TooSlow, "")
+		u.failed = Refuse(codeTooSlow, "")
 	case err != nil && err != io.EOF:
 		u.failed = Refuse(InvalidRequest, "The body broke off.")
 	default:

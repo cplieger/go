@@ -149,6 +149,9 @@ func (t *reference) call(at string, op m) {
 	if list := words(op["x-shows"]); list != "" {
 		t.line("- old after a change of: %s", list)
 	}
+	if op["x-any-query"] == true {
+		t.line("- takes any query")
+	}
 	if ms, ok := op["x-hold-ms"].(float64); ok {
 		t.line("- waits up to %s s", number(ms/1000))
 	}

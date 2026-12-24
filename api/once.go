@@ -26,14 +26,15 @@ type Once string
 const (
 	onceHeader = "Idempotency-Key"
 	onceFor    = 10 * time.Minute
-	onceMax    = 200  // bytes of a value
-	onceEach   = 1000 // answers remembered per caller; one more is refused, or an early one could run again
+	lastWork   = 5 * time.Second // so long work without a caller goes on when the server stops
+	onceMax    = 200             // bytes of a value
+	onceEach   = 1000            // answers remembered per caller; one more is refused, or an early one could run again
 )
 
 // The refusals of a call with Once.
 var (
-	RepeatDiffers     = Code{"repeat_differs", 422, "This Idempotency-Key belongs to another request. Make a new one for each new request.", nil}
-	TooManyRepeatable = Code{"too_many_repeatable", 429, "Too many requests with an Idempotency-Key within ten minutes. Wait some minutes.", nil}
+	codeRepeatDiffers     = Code{"repeat_differs", 422, "This Idempotency-Key belongs to another request. Make a new one for each new request.", nil}
+	codeTooManyRepeatable = Code{"too_many_repeatable", 429, "Too many requests with an Idempotency-Key within ten minutes. Wait some minutes.", nil}
 )
 
 // remembered is a request that runs or ran.
@@ -58,14 +59,15 @@ func (a *API) once(x *exchange, in reflect.Value) (good, error) {
 	case err != nil:
 		return good{}, err
 	case first != p && first.asked != p.asked:
-		return good{}, Refuse(RepeatDiffers, "")
+		return good{}, Refuse(codeRepeatDiffers, "")
 	case first != p:
 		return a.wait(x, first)
 	}
-	defer func() { // also after a panic
+	nothing := false // was done
+	defer func() {   // also after a panic
 		a.mu.Lock()
 		p.at = time.Now()
-		if e := a.refusalOf(x.call, p.err); e != nil && e.Code.Status < 500 {
+		if nothing {
 			a.past = slices.DeleteFunc(a.past, func(q *remembered) bool { return q == p })
 		}
 		a.mu.Unlock()
@@ -77,14 +79,22 @@ func (a *API) once(x *exchange, in reflect.Value) (good, error) {
 		ctx, end = a.heldContext(ctx, x.call.Hold)
 	} else {
 		ctx, end = context.WithTimeout(ctx, onceFor)
+		defer context.AfterFunc(a.stopCtx, func() { time.AfterFunc(lastWork, end) })()
 	}
 	defer end()
-	answer, err := x.call.Handle.run(ctx, in.Interface())
+	var answer any
+	if err = judge(ctx, in); err == nil { // only now: what the work changed must not refuse its repeat
+		answer, err = x.call.Handle.run(ctx, in.Interface())
+	}
 	if err == nil {
 		p.good, err = encode(x.call, in, answer)
 	}
-	if err != nil && x.call.Hold > 0 {
-		err = cmp.Or(a.ended(ctx), err)
+	if err != nil {
+		if x.call.Hold > 0 {
+			err = cmp.Or(a.ended(ctx), err)
+		}
+		e := a.refusalOf(x.call, err)
+		nothing = e != nil && e.Code.Status < 500
 	}
 	p.err, p.granted = err, x.granted
 	return p.good, p.err
@@ -106,7 +116,7 @@ func (a *API) remember(p *remembered) (*remembered, error) {
 		mine++
 	}
 	if mine >= onceEach {
-		e := Refuse(TooManyRepeatable, "")
+		e := Refuse(codeTooManyRepeatable, "")
 		e.RetryAfter = time.Minute
 		return nil, e
 	}
@@ -115,11 +125,13 @@ func (a *API) remember(p *remembered) (*remembered, error) {
 }
 
 func (a *API) wait(x *exchange, first *remembered) (good, error) {
-	done, err := a.hold(Caller(x.ctx), x.r)
-	if err != nil {
-		return good{}, err
+	if !x.call.stays() { // else it has its place already
+		done, err := a.hold(Caller(x.ctx), x.r)
+		if err != nil {
+			return good{}, err
+		}
+		defer done()
 	}
-	defer done()
 	ctx, end := a.heldContext(x.ctx, onceFor)
 	defer end()
 	select {

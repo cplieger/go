@@ -187,7 +187,7 @@ func (a *App) follow(_ context.Context, in notesAfter) (api.Stream[Note], error)
 	}, nil
 }
 
-func (a *App) shell(context.Context, none) (api.Socket, error) {
+func (*App) shell(context.Context, none) (api.Socket, error) {
 	return func(w http.ResponseWriter, _ *http.Request) {
 		conn, b, err := http.NewResponseController(w).Hijack()
 		if err != nil {
@@ -202,7 +202,7 @@ func (a *App) shell(context.Context, none) (api.Socket, error) {
 	}, nil
 }
 
-func (a *App) back(ctx context.Context, in struct{ Query api.AnyQuery }) (api.Redirect, error) {
+func (*App) back(ctx context.Context, in struct{ Query api.AnyQuery }) (api.Redirect, error) {
 	seen := "nobody"
 	if c, err := api.Request(ctx).Cookie("seen"); err == nil {
 		seen = c.Value
@@ -249,7 +249,7 @@ func (a *App) order(ctx context.Context, in orderOf) (Placed, error) {
 	return Placed{Number: n}, nil
 }
 
-func (a *App) secret(ctx context.Context, in secretOf) (api.None, error) {
+func (*App) secret(ctx context.Context, in secretOf) (api.None, error) {
 	if strings.Contains(in.Body.Address, "elsewhere") {
 		if err := api.May(ctx, managePeople); err != nil {
 			return api.None{}, err

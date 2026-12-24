@@ -100,9 +100,9 @@ const wrong = (f: unknown): Result<never, string> => f instanceof Fault
 export async function send(c: CallFacts, input: Record<string, unknown>, o: Options, version: string, named: Readonly<Record<string, Shape>>): Promise<Result<unknown, string>> {
   const to = locate(c, input);
   if ("bad" in to) return { ok: false, code: "wrong_input", path: to.bad };
-  const headers = new Headers(o.headers);
-  let body: BodyInit | undefined, part = "";
+  let headers: Headers, body: BodyInit | undefined, part = "headers";
   try {
+    headers = new Headers(o.headers);
     headers.set("Api-Version", version);
     for (part of c.header ?? []) if (own(input, part) !== undefined) headers.set(part, String(own(input, part)));
     if (c.match) headers.set(part = "If-Match", `"${o.tag ?? ""}"`);
@@ -161,6 +161,9 @@ export interface WatchOptions extends Omit<Options, "signal" | "tag"> {
   ended?: (why: Result<never, string>) => void;
 }
 
+/** Runs a function of the page; its fault goes to the console and stops nothing here. */
+const safely = (f: () => void): void => { try { f(); } catch (e) { setTimeout(() => { throw e; }); } };
+
 const silence = 45_000; // the server says something every 15 s
 
 /** Follows a stream until the function it returns is called. It comes back by itself after a break and goes on after the last message that had a position. */
@@ -179,7 +182,7 @@ export function follow(c: CallFacts, input: Record<string, unknown>, each: (mess
     page?.removeEventListener("visibilitychange", looked);
     line?.abort();
     wake?.();
-    if (why) o.ended?.(why);
+    if (why) safely(() => o.ended?.(why));
   };
   const once = async (): Promise<number> => {
     const to = locate(c, input);
@@ -188,8 +191,9 @@ export function follow(c: CallFacts, input: Record<string, unknown>, each: (mess
     const quiet = new AbortController();
     line = quiet;
     let timer = setTimeout(() => quiet.abort(), silence);
+    let headers: Headers;
+    try { headers = new Headers(o.headers); } catch { end({ ok: false, code: "wrong_input", path: "headers" }); return 0; }
     try {
-      const headers = new Headers(o.headers);
       headers.set("Api-Version", version);
       headers.set("Accept", "text/event-stream");
       const res = await (o.fetch ?? fetch)((o.base ?? "") + to.at + from, { headers, redirect: "manual", signal: quiet.signal });
@@ -219,7 +223,7 @@ export function follow(c: CallFacts, input: Record<string, unknown>, each: (mess
             } catch (f) { end(wrong(f)); return 0; } // it would come again and again
             data = "";
             if (stopped) return 0;
-            try { each(message); } catch (f) { setTimeout(() => { throw f; }); } // the page's own fault, for its console
+            safely(() => each(message));
             last = id;
           }
         }
@@ -237,7 +241,7 @@ export function follow(c: CallFacts, input: Record<string, unknown>, each: (mess
       if (hidden()) { await pause(0); continue; }
       const wait = await once();
       if (stopped || hidden()) continue;
-      o.broken?.();
+      safely(() => o.broken?.());
       await pause(Math.max(wait, Math.min(30_000, 500 * 2 ** tries++) * (0.5 + Math.random() / 2)));
     }
   })();

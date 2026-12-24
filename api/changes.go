@@ -31,8 +31,8 @@ type Kind struct {
 }
 
 // Within tells a change of the kind after d at the latest, also while it never
-// comes to rest: a second for something that shows its progress. Without it
-// that can grow to five seconds. It returns k.
+// comes to rest: a second for something that shows its progress, a quarter of
+// one at least. Without it that can grow to five seconds. It returns k.
 func (k *Kind) Within(d time.Duration) *Kind { k.slowest = max(d, gather); return k }
 
 // NewChanges starts with the version of the app, which every listener hears

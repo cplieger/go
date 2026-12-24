@@ -132,7 +132,7 @@ func (f *front) foreign(gated http.Handler) http.Handler {
 		w.Header().Set("Cache-Control", "private, no-store")
 		if code := f.refusesForeign(r); code.Name != "" {
 			api.HangUp(w, r)
-			f.refuseForeign(w, r, x, code)
+			refuseForeign(w, r, x, code)
 			return
 		}
 		httpserver.CanonicalPaths(f.refuse)(x.Handler).ServeHTTP(w, withoutCookies(r))
@@ -157,7 +157,7 @@ func (f *front) refusesForeign(r *http.Request) api.Code {
 	return api.EncryptionNeeded
 }
 
-func (f *front) refuseForeign(w http.ResponseWriter, r *http.Request, x *Foreign, code api.Code) {
+func refuseForeign(w http.ResponseWriter, r *http.Request, x *Foreign, code api.Code) {
 	httpserver.AddLogAttrs(r.Context(), slog.String("refused", code.Name)) // many protocols refuse with status 200
 	x.Refuse(w, r, code)
 }
@@ -179,7 +179,7 @@ func (f *front) refuse(w http.ResponseWriter, r *http.Request, status int, code 
 		known = api.Internal
 	}
 	if x := f.foreignAt(r); x != nil {
-		f.refuseForeign(w, r, x, known)
+		refuseForeign(w, r, x, known)
 		return
 	}
 	f.h.Refuse(w, sameID(r), f.refusal(known))

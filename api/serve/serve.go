@@ -99,7 +99,7 @@ func open(ctx context.Context, h *api.API, cfg Config, forwarder func(netip.Addr
 	if err = httpserver.CheckListenAddrs(https, plain, httpserver.ListenSetting{Name: "Config.Ops", Addr: cfg.Ops}); err != nil {
 		return nil, fmt.Errorf("serve: %w", err)
 	}
-	if wrong := checkAddresses(cfg.Foreign, cfg.Retired); wrong != nil {
+	if wrong := errors.Join(checkCalls(h), checkAddresses(cfg.Foreign, cfg.Retired)); wrong != nil {
 		return nil, wrong
 	}
 	var all opened
@@ -190,6 +190,16 @@ func (f *front) behind(gate httpserver.Middleware) *http.Server {
 		httpserver.SecurityHeaders(pageRules...), httpserver.Logging(logging...),
 		httpserver.Recoverer(httpserver.WithRecoverLogger(f.cfg.Log), httpserver.WithRecoverResponder(f.refuse)),
 		f.foreign, gate))
+}
+
+// checkCalls refuses a call at an address the page would answer for.
+func checkCalls(h *api.API) error {
+	for i := range h.Calls {
+		if p := h.Calls[i].Path; !strings.HasPrefix(p, "/api/") && p != api.Catalog {
+			return fmt.Errorf("serve: call %q: only what is under /api/ is answered by the calls, not %s", h.Calls[i].Name, p)
+		}
+	}
+	return nil
 }
 
 // pageRules go with every page and every refusal: everything a page loads,

@@ -178,7 +178,7 @@ func (a *API) upload(x *exchange) (Upload, error) {
 // is stored and shown under their name.
 var recognised = []string{"image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf"}
 
-func wrongType(accepted string) *Error { return refuseWith(WrongType, "accepted", accepted) }
+func wrongType(accepted string) *Error { return refuseWith(codeWrongType, "accepted", accepted) }
 
 func (a *API) readBody(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, error) {
 	media, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
@@ -195,7 +195,7 @@ func (a *API) readBody(w http.ResponseWriter, r *http.Request, limit int64) ([]b
 	b, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
 	_ = ctl.SetReadDeadline(time.Time{})
 	if errors.Is(err, os.ErrDeadlineExceeded) {
-		return nil, Refuse(TooSlow, "")
+		return nil, Refuse(codeTooSlow, "")
 	}
 	if err != nil {
 		return nil, Refuse(InvalidRequest, "The body broke off.")
@@ -206,7 +206,7 @@ func (a *API) readBody(w http.ResponseWriter, r *http.Request, limit int64) ([]b
 	return b, nil
 }
 
-func tooLarge(limit int64) *Error { return refuseWith(TooLarge, "max_bytes", limit) }
+func tooLarge(limit int64) *Error { return refuseWith(codeTooLarge, "max_bytes", limit) }
 
 // where is a place in a request. It becomes text only when a fault is named,
 // so checking a long list costs nothing per entry.

@@ -25,26 +25,26 @@ type Code struct {
 
 // The codes the layer answers itself.
 var (
-	SignInNeeded      = Code{"sign_in_needed", 401, "Send a key or sign in.", nil}
-	PermissionNeeded  = Code{"permission_needed", 403, "This key or person lacks the permission in detail.permission. Its owner or an admin can give it.", map[string]string{"permission": kindString}}
-	FreshSignInNeeded = Code{"fresh_sign_in_needed", 403, "Sign in again, then repeat.", nil}
-	OtherSite         = Code{"other_site", 403, "A write from a browser must come from the app's own page.", nil}
-	NotFound          = Code{"not_found", 404, "Nothing is at this address.", nil}
-	WrongMethod       = Code{"wrong_method", 405, "The Allow header names the methods this address takes.", nil}
-	InvalidRequest    = Code{"invalid_request", 400, "Correct the parts named in fields.", nil}
-	UpgradeNeeded     = Code{"upgrade_needed", 426, "Open this as a WebSocket, over HTTP/1.1.", nil}
-	WrongRange        = Code{"wrong_range", 416, "The file has no such part. Ask without Range.", nil}
-	InvalidNext       = Code{"invalid_next", 400, "next or after does not belong to this question. Start again without it.", nil}
-	TooLarge          = Code{"too_large", 413, "Send a smaller body.", map[string]string{"max_bytes": kindInteger}}
-	WrongType         = Code{"wrong_content_type", 415, "Send one of the content types in detail.accepted.", map[string]string{"accepted": kindString}}
-	TagNeeded         = Code{"tag_needed", 428, "Send If-Match with the ETag of your last read.", nil}
-	TooSlow           = Code{"too_slow", 408, "The body took too long.", nil}
-	Changed           = Code{"changed", 412, "It changed since you read it. Read again.", nil}
-	TooManyWaiting    = Code{"too_many_waiting", 429, "End an open request first.", map[string]string{"max": kindInteger}}
-	Stopping          = Code{"stopping", 503, "The server restarts. Try again.", nil}
-	OtherVersion      = Code{"other_version", 409, "The client needs another version of this API. detail names both.", map[string]string{"server": kindString, "needed": kindString}}
-	TookTooLong       = Code{"took_too_long", 504, "There was no answer in time. Ask again.", nil}
-	Internal          = Code{"internal_error", 500, "Look for the request_id in the app's log.", nil}
+	SignInNeeded       = Code{"sign_in_needed", 401, "Send a key or sign in.", nil}
+	PermissionNeeded   = Code{"permission_needed", 403, "This key or person lacks the permission in detail.permission. Its owner or an admin can give it.", map[string]string{"permission": kindString}}
+	FreshSignInNeeded  = Code{"fresh_sign_in_needed", 403, "Sign in again, then repeat.", nil}
+	OtherSite          = Code{"other_site", 403, "A write from a browser must come from the app's own page.", nil}
+	codeNotFound       = Code{"not_found", 404, "Nothing is at this address.", nil}
+	WrongMethod        = Code{"wrong_method", 405, "The Allow header names the methods this address takes.", nil}
+	InvalidRequest     = Code{"invalid_request", 400, "Correct the parts named in fields.", nil}
+	codeUpgradeNeeded  = Code{"upgrade_needed", 426, "Open this as a WebSocket, over HTTP/1.1.", nil}
+	codeWrongRange     = Code{"wrong_range", 416, "The file has no such part. Ask without Range.", nil}
+	InvalidNext        = Code{"invalid_next", 400, "next or after does not belong to this question. Start again without it.", nil}
+	codeTooLarge       = Code{"too_large", 413, "Send a smaller body.", map[string]string{"max_bytes": kindInteger}}
+	codeWrongType      = Code{"wrong_content_type", 415, "Send one of the content types in detail.accepted.", map[string]string{"accepted": kindString}}
+	codeTagNeeded      = Code{"tag_needed", 428, "Send If-Match with the ETag of your last read.", nil}
+	codeTooSlow        = Code{"too_slow", 408, "The body took too long.", nil}
+	Changed            = Code{"changed", 412, "It changed since you read it. Read again.", nil}
+	codeTooManyWaiting = Code{"too_many_waiting", 429, "End an open request first.", map[string]string{"max": kindInteger}}
+	Stopping           = Code{"stopping", 503, "The server restarts. Try again.", nil}
+	codeOtherVersion   = Code{"other_version", 409, "The client needs another version of this API. detail names both.", map[string]string{"server": kindString, "needed": kindString}}
+	codeTookTooLong    = Code{"took_too_long", 504, "There was no answer in time. Ask again.", nil}
+	Internal           = Code{"internal_error", 500, "Look for the request_id in the app's log.", nil}
 )
 
 // The refusals of what stands in front of every call (package serve).
@@ -55,11 +55,11 @@ var (
 	ProxyMute        = Code{"forwarded_proto_required", 400, "The proxy in front must say in one X-Forwarded-Proto header how its client came.", nil}
 	CrookedPath      = Code{"non_canonical_path", 400, "Write the address without //, dots and an escaped slash.", nil}
 
-	Front = []Code{EncryptionNeeded, HomeUnproven, HostNotAllowed, ProxyMute, CrookedPath}
+	front = []Code{EncryptionNeeded, HomeUnproven, HostNotAllowed, ProxyMute, CrookedPath}
 )
 
 // common are the refusals of every call, also of an address without one.
-var common = append([]Code{Internal, NotFound, WrongMethod, OtherVersion, InvalidRequest}, Front...)
+var common = append([]Code{Internal, codeNotFound, WrongMethod, codeOtherVersion, InvalidRequest}, front...)
 
 // Field is one part of a request that was refused, with the values that
 // were allowed, so a page can say it in any language.
@@ -159,7 +159,7 @@ func (a *API) refusalOf(c *Call, err error) *Error {
 			err = t
 		}
 	}
-	if e == nil || !a.mayAnswer(c, e.Code) || !e.declared() {
+	if e == nil || !mayAnswer(c, e.Code) || !e.declared() {
 		return nil
 	}
 	return e
@@ -192,7 +192,7 @@ func (a *API) fail(w http.ResponseWriter, r *http.Request, c *Call, err error) {
 	if e.Code.Status == http.StatusUnauthorized {
 		w.Header().Set("WWW-Authenticate", "Bearer")
 	}
-	b, err := json.Marshal(envelope{e.Code.Name, e.Message, requestID(r.Context()), e.Fields, e.Detail, wait.Milliseconds()})
+	b, err := json.Marshal(envelope{e.Code.Name, e.Message, requestID(r.Context()), e.Fields[:min(len(e.Fields), maxFaults)], e.Detail, wait.Milliseconds()})
 	if err != nil {
 		a.Log.ErrorContext(r.Context(), "the detail of a refusal cannot be written", "code", e.Code.Name, "request_id", requestID(r.Context()))
 		e = Refuse(Internal, "")

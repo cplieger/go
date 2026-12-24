@@ -53,14 +53,14 @@ type field struct {
 // mark stands behind the name of a field that may be left out.
 func (f *field) mark() string { return map[bool]string{true: "?"}[f.optional] }
 
-// Enum is a string type that lists its values.
-type Enum interface{ Values() []string }
+// worded is a string type that lists its values.
+type worded interface{ Values() []string }
 
 var (
 	timeType     = reflect.TypeFor[time.Time]()
 	durationType = reflect.TypeFor[time.Duration]()
 	rawType      = reflect.TypeFor[json.RawMessage]()
-	enumType     = reflect.TypeFor[Enum]()
+	enumType     = reflect.TypeFor[worded]()
 	textType     = reflect.TypeFor[encoding.TextMarshaler]()
 	untextType   = reflect.TypeFor[encoding.TextUnmarshaler]()
 	ownJSON      = []reflect.Type{
@@ -106,6 +106,9 @@ func (rd *reader) of(t reflect.Type) (*schema, error) {
 		return s, nil
 	}
 	if t.Kind() == reflect.Pointer {
+		if t.Elem().Kind() == reflect.Pointer {
+			return nil, fmt.Errorf("%s points to a pointer: one null is enough", t)
+		}
 		in, err := rd.of(t.Elem())
 		if err != nil {
 			return nil, err
@@ -123,24 +126,36 @@ func (rd *reader) of(t reflect.Type) (*schema, error) {
 		s.kind, s.format = kindString, "date-time"
 	case t == rawType:
 		s.kind = kindAny
-	case custom(t):
-		return nil, fmt.Errorf("%s reads or writes its own JSON, which nobody can describe or check: use a plain type", t)
-	case t == durationType:
-		return nil, errors.New("a time.Duration has no form every reader knows: use a whole number and name its unit, such as wait_ms")
-	case t.Implements(enumType) && t.Kind() != reflect.String:
-		return nil, fmt.Errorf("%s has Values but is no string type", t)
+	case ownForm(t) != nil:
+		return nil, ownForm(t)
 	case t.Implements(enumType):
 		s.kind, s.name, s.enum = kindString, t.Name(), valuesOf(t)
 		return s, rd.named(s)
 	case t.Implements(textType):
-		if !reflect.PointerTo(t).Implements(untextType) {
-			return nil, fmt.Errorf("%s writes itself as text but cannot read it back", t)
-		}
 		s.kind = kindString
 	default:
 		return s, rd.plain(t, s)
 	}
 	return s, nil
+}
+
+// ownForm refuses a type that goes over the wire in a way nobody can describe
+// or check.
+func ownForm(t reflect.Type) error {
+	writes, reads := t.Implements(textType), reflect.PointerTo(t).Implements(untextType)
+	switch {
+	case custom(t):
+		return fmt.Errorf("%s reads or writes its own JSON, which nobody can describe or check: use a plain type", t)
+	case t == durationType:
+		return errors.New("a time.Duration has no form every reader knows: use a whole number and name its unit, such as wait_ms")
+	case !writes && (reads || reflect.PointerTo(t).Implements(textType)):
+		return fmt.Errorf("%s needs MarshalText with a receiver that is no pointer, beside UnmarshalText", t)
+	case writes && !reads && !t.Implements(enumType):
+		return fmt.Errorf("%s writes itself as text but cannot read it back", t)
+	case t.Implements(enumType) && t.Kind() != reflect.String:
+		return fmt.Errorf("%s has Values but is no string type", t)
+	}
+	return nil
 }
 
 // sure is v as the T it is by the way it was made.
@@ -151,8 +166,8 @@ func sure[T any](v any) T {
 	panic(fmt.Sprintf("%T is no %s", v, reflect.TypeFor[T]()))
 }
 
-// valuesOf are the words of t, which implements Enum.
-func valuesOf(t reflect.Type) []string { return sure[Enum](reflect.Zero(t).Interface()).Values() }
+// valuesOf are the words of t, which implements worded.
+func valuesOf(t reflect.Type) []string { return sure[worded](reflect.Zero(t).Interface()).Values() }
 
 // named refuses a component name that already means something else.
 func (rd *reader) named(s *schema) error {
@@ -280,8 +295,13 @@ func (rd *reader) field(f reflect.StructField, name, opts string) (*schema, erro
 		return nil, errors.New("it has no json name")
 	case name == "__proto__":
 		return nil, errors.New("a page cannot hold the name __proto__")
-	case slices.Contains(strings.Split(opts, ","), "string"):
-		return nil, errors.New("the option string is not described: use a text type")
+	case strings.ContainsAny(name, "'\"\\` \t"):
+		return nil, fmt.Errorf("the name %s holds a quote or a blank", name)
+	}
+	for opt := range strings.SplitSeq(opts, ",") {
+		if !slices.Contains([]string{"", "omitempty", "omitzero", "optional"}, opt) {
+			return nil, fmt.Errorf("the option %s changes the form in a way nobody describes", opt)
+		}
 	}
 	s, err := rd.of(f.Type)
 	if err != nil {
@@ -307,6 +327,8 @@ func narrowed(s *schema, tag reflect.StructTag) (*schema, error) {
 			return nil, fmt.Errorf("%s:%q is no whole number", b.name, v)
 		case !slices.Contains([]string{kindString, kindInteger, kindNumber, kindArray, kindMap}, c.kind):
 			return nil, fmt.Errorf("%s has no meaning for a %s", b.name, c.kind)
+		case c.enum != nil || c.format != "":
+			return nil, fmt.Errorf("%s has no meaning for %s", b.name, s.goType)
 		case c.kind == kindInteger && (n < *s.min || n > *s.max):
 			return nil, fmt.Errorf("%s:%q does not fit into %s", b.name, v, s.goType)
 		}
