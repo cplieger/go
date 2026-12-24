@@ -35,6 +35,7 @@ j, err = runner.Wait(ctx, j.ID)
 - **Lanes.** Jobs of one lane run one after another, lanes beside each other; without `Lane` each kind is one. At most two at once: two lanes, and each target always in the same one.
 - **The same again.** A second start of the same kind and target becomes the first one's (`Join`), waits (`Wait`) or is refused (`Refuse`).
 - **By time.** `Every` counts from the end of the last run, also over a restart if there is a store. `Daily` keeps to the clock. One that never ran starts at once.
+- **A timetable that is a setting:** `runner.SetCadence("scan", job.Every(d))` when it was saved, `job.Cadence{}` for off. No restart.
 - **How the work hears of an end.** Its context ends. After a cancel `context.Cause(ctx)` is `job.ErrCancelled`; at the time limit `ctx.Err()` is `context.DeadlineExceeded`. Return soon then, with whatever error: the runner knows why it ended, and your own code does not count. A failure of a single request is not the end of `ctx`: ask `ctx.Err()` before you take it for one.
 - **Work that saves.** `ctx, err := run.Saving(ctx)` marks the point of no return: from there on nothing cuts it off. `run.End(job.Done, "")` gives the finished job, to be saved together with the result.
 - **In a test** call the work with `new(job.Run)`; `job.CodeOf` gives the code of its error.

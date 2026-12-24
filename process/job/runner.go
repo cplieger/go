@@ -517,7 +517,7 @@ func (r *Runner) rearm() {
 func (r *Runner) due(ctx context.Context) time.Time {
 	var next time.Time
 	for _, k := range r.kinds {
-		for _, target := range k.targets() {
+		for _, target := range r.targets(k) {
 			at, ok := r.Next(k.Name, target)
 			if ok && !at.After(time.Now()) {
 				at, ok = r.byTime(ctx, k, target)
@@ -540,14 +540,39 @@ func (r *Runner) byTime(ctx context.Context, k *Kind, target string) (again time
 	return time.Now().Add(time.Minute), true
 }
 
-func (k *Kind) targets() []string {
-	if !k.Cadence.timed() {
+func (r *Runner) targets(k *Kind) []string {
+	r.mu.Lock()
+	timed := k.Cadence.timed()
+	r.mu.Unlock()
+	if !timed {
 		return nil
 	}
 	if k.Targets == nil {
 		return []string{""}
 	}
 	return k.Targets()
+}
+
+// SetCadence gives kind another timetable while the app runs, for one that is a
+// setting; the zero Cadence ends the timed starts. A job that waits or runs is
+// left alone. The next start counts from the last end, whoever started that
+// one: if it is due by the new timetable, it starts at once.
+func (r *Runner) SetCadence(kind string, c Cadence) error {
+	r.mu.Lock()
+	k := r.kinds[kind]
+	if k == nil {
+		r.mu.Unlock()
+		return ErrUnknownKind
+	}
+	if c.timed() && !k.Cadence.timed() { // nobody kept count of the last ends meanwhile
+		for _, rec := range slices.Backward(r.ended[kind]) {
+			r.last[[2]string{kind, rec.Target}] = rec
+		}
+	}
+	k.Cadence = c
+	r.mu.Unlock()
+	r.rearm()
+	return nil
 }
 
 // PlannedJob is one planned start.
@@ -562,7 +587,7 @@ type PlannedJob struct {
 func (r *Runner) Schedule() []PlannedJob {
 	var all []PlannedJob
 	for _, k := range r.kinds {
-		for _, target := range k.targets() {
+		for _, target := range r.targets(k) {
 			if at, ok := r.Next(k.Name, target); ok {
 				all = append(all, PlannedJob{k.Name, target, at.UTC()})
 			}

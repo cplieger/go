@@ -641,6 +641,46 @@ func TestCrowd(t *testing.T) {
 	}
 }
 
+// A timetable that is a setting: shorter, off, and on again, always counted
+// from the last end.
+func TestSetCadence(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		begun := time.Now()
+		var runs []time.Duration
+		r := begin(t, Config{Kinds: []Kind{{Name: "scan", Cadence: Every(time.Hour), Work: func(context.Context, *Run) error {
+			runs = append(runs, time.Since(begun))
+			return nil
+		}}}})
+		set := func(c Cadence) {
+			t.Helper()
+			if err := r.SetCadence("scan", c); err != nil {
+				t.Fatal(err)
+			}
+			synctest.Wait()
+		}
+		time.Sleep(10 * time.Minute)
+		set(Every(5 * time.Minute)) // overdue: at once, and then at 15
+		time.Sleep(6 * time.Minute)
+		set(Cadence{}) // at 16
+		if len(r.Schedule()) != 0 {
+			t.Errorf("Schedule = %v while the timetable is off", r.Schedule())
+		}
+		time.Sleep(44 * time.Minute)
+		start(t, r, "scan", "", "ann", Started) // by hand at 60
+		time.Sleep(30 * time.Minute)
+		set(Every(time.Hour)) // next at 120
+		time.Sleep(31 * time.Minute)
+		synctest.Wait()
+		want := []time.Duration{0, 10 * time.Minute, 15 * time.Minute, time.Hour, 2 * time.Hour}
+		if !slices.Equal(runs, want) {
+			t.Errorf("runs at %v, want %v", runs, want)
+		}
+		if err := r.SetCadence("other", Cadence{}); !errors.Is(err, ErrUnknownKind) {
+			t.Errorf("SetCadence of no kind = %v, want ErrUnknownKind", err)
+		}
+	})
+}
+
 // The zero Run lets a test call the work alone.
 func TestZeroRun(t *testing.T) {
 	w := new(Run)
