@@ -118,7 +118,7 @@ func (e *Env) Secret(name string) masked.Secret {
 	path := e.get(name + "_FILE")
 	switch {
 	case path == "":
-		if _, set := e.lookup(name + "_FILE"); set {
+		if _, empty := e.lookup(name + "_FILE"); empty {
 			e.wrong(name+"_FILE", "it is empty; give the path of the file, or leave it out")
 		}
 		if set && blank(value) {

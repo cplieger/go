@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 
 	"github.com/cplieger/go/api"
 	"github.com/cplieger/go/process/job"
@@ -74,7 +75,7 @@ func New(ctx context.Context, cfg job.Config, changes *api.Changes) (*job.Runner
 func calls(r *job.Runner, shows []string) []api.Call {
 	return []api.Call{
 		{
-			Name: "jobs.list", Method: "GET", Path: "/api/jobs", Needs: Read.Name, Shows: shows,
+			Name: "jobs.list", Method: http.MethodGet, Path: "/api/jobs", Needs: Read.Name, Shows: shows,
 			About: "Lists the background jobs and when the timed ones start again.",
 			Handle: api.Do(func(context.Context, struct{}) (All, error) {
 				all := All{Items: r.List(), Schedule: r.Schedule()}
@@ -85,7 +86,7 @@ func calls(r *job.Runner, shows []string) []api.Call {
 			}),
 		},
 		{
-			Name: "jobs.get", Method: "GET", Path: "/api/jobs/{id}", Needs: Read.Name, Shows: shows, Codes: []api.Code{NoJob},
+			Name: "jobs.get", Method: http.MethodGet, Path: "/api/jobs/{id}", Needs: Read.Name, Shows: shows, Codes: []api.Code{NoJob},
 			About: "Shows one background job.",
 			Handle: api.Do(func(_ context.Context, in one) (job.Job, error) {
 				rec, ok := r.Get(in.ID)
@@ -96,18 +97,18 @@ func calls(r *job.Runner, shows []string) []api.Call {
 			}),
 		},
 		{
-			Name: "jobs.leave", Method: "POST", Path: "/api/jobs/{id}/leave", Needs: Read.Name, Codes: []api.Code{NoJob, Ended, TooLate, NotYours},
+			Name: "jobs.leave", Method: http.MethodPost, Path: "/api/jobs/{id}/leave", Needs: Read.Name, Codes: []api.Code{NoJob, Ended, TooLate, NotYours},
 			About: "Takes back what you asked for. The job goes on while somebody else waits for it.",
 			Handle: api.Do(func(ctx context.Context, in one) (job.Job, error) {
 				who := caller(ctx)
-				if rec, ok := r.Get(in.ID); ok && !rec.State.Ended() && !asked(rec, who) {
+				if rec, ok := r.Get(in.ID); ok && !rec.State.Ended() && !slices.Contains(rec.By, who) {
 					return rec, refusal(errNotYours)
 				}
 				return after(r, in.ID, r.Leave(in.ID, who))
 			}),
 		},
 		{
-			Name: "jobs.cancel", Method: "POST", Path: "/api/jobs/{id}/cancel", Needs: Stop.Name, Codes: []api.Code{NoJob, Ended, TooLate},
+			Name: "jobs.cancel", Method: http.MethodPost, Path: "/api/jobs/{id}/cancel", Needs: Stop.Name, Codes: []api.Code{NoJob, Ended, TooLate},
 			About:  "Cancels a background job for everybody who asked for it.",
 			Handle: api.Do(func(_ context.Context, in one) (job.Job, error) { return after(r, in.ID, r.Cancel(in.ID)) }),
 		},
@@ -121,7 +122,7 @@ func Start[In any](r *job.Runner, kind, path, needs, about string, what func(con
 		needs = "" // api.New refuses a call that names none
 	}
 	return api.Call{
-		Name: "jobs." + kind, Method: "POST", Path: path, Needs: needs, About: about, Status: http.StatusAccepted,
+		Name: "jobs." + kind, Method: http.MethodPost, Path: path, Needs: needs, About: about, Status: http.StatusAccepted,
 		Codes: []api.Code{Running, TooMany, api.Stopping},
 		Handle: api.Do(func(ctx context.Context, in In) (Begun, error) {
 			target, input, err := what(ctx, in)
@@ -144,15 +145,6 @@ func caller(ctx context.Context) string {
 	return ""
 }
 
-func asked(rec job.Job, who string) bool {
-	for _, by := range rec.By {
-		if by == who {
-			return true
-		}
-	}
-	return false
-}
-
 func after(r *job.Runner, id string, err error) (job.Job, error) {
 	if err != nil {
 		return job.Job{}, refusal(err)
@@ -170,8 +162,13 @@ func refusal(err error) error {
 		err  error
 		code api.Code
 	}{
-		{job.ErrUnknownJob, NoJob}, {job.ErrEnded, Ended}, {job.ErrTooLate, TooLate}, {job.ErrRunning, Running},
-		{job.ErrFull, TooMany}, {job.ErrStopped, api.Stopping}, {errNotYours, NotYours},
+		{job.ErrUnknownJob, NoJob},
+		{job.ErrEnded, Ended},
+		{job.ErrTooLate, TooLate},
+		{job.ErrRunning, Running},
+		{job.ErrFull, TooMany},
+		{job.ErrStopped, api.Stopping},
+		{errNotYours, NotYours},
 	} {
 		if errors.Is(err, known.err) {
 			return api.Refuse(known.code, known.code.About)

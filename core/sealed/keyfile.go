@@ -50,7 +50,8 @@ func CreateKeyFile(path string) (*KeyFile, error) {
 	if !errors.Is(err, fs.ErrNotExist) {
 		return f, err
 	}
-	if err = dir.Write(filepath.Base(path), encode(newKey()), 0o600); err != nil {
+	err = dir.Write(filepath.Base(path), encode(newKey()), 0o600)
+	if err != nil {
 		return nil, err
 	}
 	return open(dir, path)
@@ -84,7 +85,7 @@ func open(dir *filesafe.Dir, path string) (*KeyFile, error) {
 		return nil, err
 	}
 	refuse := func(err error) error { return &fs.PathError{Op: "open", Path: path, Err: err} }
-	if err := filesafe.CheckPrivate(info); err != nil {
+	if err = filesafe.CheckPrivate(info); err != nil {
 		return nil, refuse(err)
 	}
 	text, err := filesafe.ReadFrom(file, 512)
@@ -97,7 +98,7 @@ func open(dir *filesafe.Dir, path string) (*KeyFile, error) {
 	}
 	// A crash can leave the file in place but not yet on the disk. Nothing may
 	// be sealed with a key that a power cut could take away.
-	if err := dir.Sync(); err != nil {
+	if err = dir.Sync(); err != nil {
 		return nil, err
 	}
 	return &KeyFile{path: path, sealer: newSealer(keys...), exposed: filesafe.OpenToAll(info)}, nil
@@ -150,7 +151,7 @@ func (f *KeyFile) Change(ctx context.Context, rewrite func(ctx context.Context, 
 	}
 	defer lock.Close()
 	// What a killed change left half written holds a key too.
-	if err := dir.Sweep(time.Nanosecond); err != nil {
+	if err = dir.Sweep(time.Nanosecond); err != nil {
 		return err
 	}
 	// Another process may have changed the file since it was opened.
@@ -161,12 +162,13 @@ func (f *KeyFile) Change(ctx context.Context, rewrite func(ctx context.Context, 
 	keys := now.sealer.ring()
 	if len(keys) == 1 {
 		keys = []key{newKey(), keys[0]}
-		if err = dir.Write(name, encode(keys...), 0o600); err != nil {
+		err = dir.Write(name, encode(keys...), 0o600)
+		if err != nil {
 			return err // the old key is in the file in any case, and goes on sealing
 		}
 	}
 	f.sealer.set(keys...)
-	if err := rewrite(ctx, newSealer(keys...), newSealer(keys[0])); err != nil {
+	if err = rewrite(ctx, newSealer(keys...), newSealer(keys[0])); err != nil {
 		return fmt.Errorf("sealed: the change of the key is not finished: %w", err)
 	}
 	err = dir.Write(name, encode(keys[0]), 0o600)

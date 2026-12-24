@@ -119,7 +119,9 @@ func TestPrinting(t *testing.T) {
 	secret := f.sealer.ring()[0].secret.Reveal()
 	var out bytes.Buffer
 	for _, v := range []any{f, f.sealer, *f.sealer, f.sealer.ring(), f.sealer.ring()[0]} {
-		fmt.Fprintf(&out, "%v %+v %#v %s %x %q\n", v, v, v, v, v, v)
+		for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%x", "%q"} {
+			fmt.Fprintf(&out, verb+"\n", v)
+		}
 		slog.New(slog.NewJSONHandler(&out, nil)).Info("x", "v", v)
 	}
 	for _, bad := range []string{secret, hex.EncodeToString([]byte(secret)), fmt.Sprint([]byte(secret)), fmt.Sprintf("%q", secret)} {

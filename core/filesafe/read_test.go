@@ -102,3 +102,25 @@ func TestOpenFileNeedsNoRightToListTheFolder(t *testing.T) {
 		wantErr(t, err, os.ErrPermission, dir)
 	})
 }
+
+func TestInside(t *testing.T) {
+	for _, tt := range []struct {
+		root, path string
+		want       bool
+	}{
+		{"/data", "/data/a/b", true},
+		{"/data", "/data", true},
+		{"/data/", "/data/../data/a", true},
+		{"/data", "/data/..a", true},
+		{"/data", "/database", false},
+		{"/data", "/data/../etc", false},
+		{"/data", "/", false},
+		{"/", "/etc", true},
+		{"/data", "a", false},
+		{"data", "data/a", true},
+	} {
+		if got := Inside(tt.root, tt.path); got != tt.want {
+			t.Errorf("Inside(%q, %q) = %v, want %v", tt.root, tt.path, got, tt.want)
+		}
+	}
+}

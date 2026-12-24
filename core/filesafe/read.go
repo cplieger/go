@@ -13,6 +13,14 @@ import (
 // from waiting at a named pipe. It changes nothing for a regular file.
 const noWait = syscall.O_NOFOLLOW | syscall.O_NONBLOCK | syscall.O_CLOEXEC
 
+// Inside reports whether path is root or lies below it, going by the two names
+// alone. For a file somebody else may name or move, open root as a [Dir]
+// instead: a link or a rename changes where a name leads.
+func Inside(root, path string) bool {
+	rel, err := filepath.Rel(root, path)
+	return err == nil && filepath.IsLocal(rel)
+}
+
 // ReadFile is [Dir.Read] for a path.
 func ReadFile(path string, limit int64) ([]byte, error) {
 	f, err := OpenFile(path)
