@@ -105,7 +105,7 @@ func Calls(c Config) []api.Call {
 		},
 		{
 			Name: "copies.restore", Method: http.MethodPost, Path: "/api/copies/{name}/restore", Needs: Restore.Name, Hold: reading, Codes: []api.Code{NoCopy, Damaged, TooNew, NoSpace},
-			About:  "Checks a copy, lays it ready and restarts the app, which then goes on with the copy's data. What was saved since is lost; the replaced file is kept.",
+			About:  "Checks a copy, lays it ready and restarts the app, which then goes on with the copy's data. What was saved since is lost; the replaced file is kept. Accounts do not come back with it, that is a command on the server.",
 			Handle: api.Do(c.restore),
 		},
 		{

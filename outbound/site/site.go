@@ -107,6 +107,13 @@ func (e *Error) Error() string {
 	return fmt.Sprintf("%s asked for silence until %s", e.Site, e.Until.UTC().Format(time.RFC3339))
 }
 
+// IsTransient tells the client's retry loop not to try again: the site
+// already waited as long as it may.
+func (*Error) IsTransient() bool { return false }
+
+// LogSafe marks an error whose text holds nothing of an address or a server.
+func (*Error) LogSafe() {}
+
 // Kind is what an answer says about the site and the key.
 type Kind int
 
