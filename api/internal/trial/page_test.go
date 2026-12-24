@@ -73,7 +73,7 @@ void (() => call("titles.get", { id: "1" }));
 // The page's code against the running app, and against wrong answers.
 func TestPage(t *testing.T) {
 	e := start(t)
-	b, err := e.api.TypeScript()
+	_, b, err := e.api.Generate()
 	if err != nil {
 		t.Fatal(err)
 	}

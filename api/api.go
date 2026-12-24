@@ -103,8 +103,12 @@ type Config struct {
 	Permissions    []Permission
 	Calls          []Call
 	Changes        *Changes // when set, the call changes.watch is added
-	Guard          Guard
-	GuardCodes     []Code // the Guard's own refusals, which every call that is not public can answer
+	// Description is the file Generate wrote, embedded: the running app has no
+	// source to read the comments of its types from. When it no longer fits the
+	// calls the log says so, and the app describes itself without them.
+	Description []byte
+	Guard       Guard
+	GuardCodes  []Code // the Guard's own refusals, which every call that is not public can answer
 	// Actor, when set, runs after the Guard admitted who. It may read the
 	// app's own headers and says who acts, or refuses. It gives no right.
 	Actor func(r *http.Request, who Who) (any, error)
@@ -127,6 +131,8 @@ type API struct {
 	Stop    context.CancelFunc // ends every held call
 	main    int
 	minor   int
+
+	description []byte
 
 	mu    sync.Mutex
 	held  map[string]int
@@ -163,6 +169,7 @@ func New(cfg Config) (*API, error) {
 		errs = append(errs, err)
 		a.Calls = append(a.Calls, c)
 	}
+	a.Calls = append(a.Calls, a.describing())
 	for i := range a.Calls {
 		c := &a.Calls[i]
 		if names[c.Name] {
@@ -180,6 +187,9 @@ func New(cfg Config) (*API, error) {
 	}
 	errs = append(errs, a.checkCodes()...)
 	if err := errors.Join(errs...); err != nil {
+		return nil, err
+	}
+	if err := a.describeItself(); err != nil {
 		return nil, err
 	}
 	return a, nil

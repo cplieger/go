@@ -495,7 +495,7 @@ func TestDescriptionSaysWhoMay(t *testing.T) {
 		c.Permissions = []api.Permission{{Name: "own.password", About: "Change your own password.", PeopleOnly: true}}
 		c.Calls[0].Needs = "own.password"
 	}, one("GET", "/a", give[plain]()))
-	b, err := e.api.Describe()
+	b, _, err := e.api.Generate()
 	if err != nil {
 		t.Fatal(err)
 	}

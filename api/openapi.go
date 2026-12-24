@@ -1,6 +1,9 @@
 package api
 
 import (
+	"bytes"
+	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"go/ast"
@@ -19,10 +22,93 @@ import (
 
 type m = map[string]any
 
-// Describe writes the OpenAPI 3.1 description. It needs the Go source of the
-// types, for their comments, so it runs when an app is built, not in it.
-func (a *API) Describe() ([]byte, error) {
-	d := &describer{schemas: m{}, comments: map[string]map[string]string{}}
+// describing is the call that hands out the description: an agent needs the
+// address and a key, nothing else.
+func (a *API) describing() Call {
+	needs := SignedIn
+	if a.Guard == nil {
+		needs = Public // then every call is
+	}
+	return Call{
+		Name: "api.describe", Method: http.MethodGet, Path: "/api/openapi.json", Needs: needs, Types: []string{"application/json"},
+		About: "This description: every call with its permission, its types and its refusals, as OpenAPI 3.1.",
+		Handle: Do(func(context.Context, struct{}) (File, error) {
+			return File{Content: bytes.NewReader(a.description), Tag: fmt.Sprintf("%x", sha256.Sum256(a.description))[:16]}, nil
+		}),
+	}
+}
+
+// Generate writes the OpenAPI 3.1 description and the page's code, one file
+// without any foreign package. It reads the comments of the types from the Go
+// source, so it runs when an app is built, not in it.
+func (a *API) Generate() (description, pageCode []byte, err error) {
+	source := map[string]map[string]string{}
+	if description, err = a.describe(source); err != nil {
+		return nil, nil, err
+	}
+	pageCode, err = a.typeScript(source)
+	return description, pageCode, err
+}
+
+// Describe gives the description the running app hands out.
+func (a *API) Describe() []byte { return slices.Clone(a.description) }
+
+func (a *API) describeItself() error {
+	b, err := a.describe(nil)
+	if err != nil {
+		return err
+	}
+	if len(a.Description) > 0 {
+		var file, now any
+		_ = json.Unmarshal(b, &now)
+		if json.Unmarshal(a.Description, &file) == nil && fits(file, now) {
+			b = a.Description
+		} else {
+			a.Log.Warn("Config.Description is not of these calls; run what writes it again")
+		}
+	}
+	var small bytes.Buffer
+	err = json.Compact(&small, b)
+	a.description = small.Bytes()
+	return err
+}
+
+// fits reports that file says what now says, and beside it only comments.
+func fits(file, now any) bool {
+	switch now := now.(type) {
+	case m:
+		file, ok := file.(m)
+		if !ok {
+			return false
+		}
+		for k, v := range now {
+			if is, ok := file[k]; !ok || !fits(is, v) && !(k == "description" && endsWith(is, v)) {
+				return false
+			}
+		}
+		for k, v := range file {
+			_, said := now[k]
+			if _, text := v.(string); !said && !(k == "description" && text) {
+				return false
+			}
+		}
+		return true
+	case []any:
+		file, ok := file.([]any)
+		return ok && slices.EqualFunc(file, now, fits)
+	}
+	return file == now
+}
+
+// endsWith: a comment stands before what we say ourselves.
+func endsWith(file, now any) bool {
+	f, ok1 := file.(string)
+	n, ok2 := now.(string)
+	return ok1 && ok2 && strings.HasSuffix(f, n)
+}
+
+func (a *API) describe(source map[string]map[string]string) ([]byte, error) {
+	d := &describer{schemas: m{}, comments: source}
 	paths := m{}
 	codes := map[string]Code{}
 	for i := range a.Calls {
@@ -72,7 +158,7 @@ func (a *API) Describe() ([]byte, error) {
 
 type describer struct {
 	schemas  m
-	comments map[string]map[string]string // package path, then Type or Type.Field
+	comments map[string]map[string]string // package path, then Type or Type.Field; nil without the source
 	err      error
 }
 
@@ -113,7 +199,7 @@ func (d *describer) call(c *Call, readBy string) m {
 	params := []m{}
 	for where, list := range map[string][]*field{"path": c.in.path, "query": c.in.query, "header": c.in.header} {
 		for _, f := range list {
-			params = append(params, m{"name": f.name, "in": where, "required": !f.optional, "schema": d.of(f.schema), "description": d.comment(f.owner, f.goName)})
+			params = append(params, about(m{"name": f.name, "in": where, "required": !f.optional, "schema": d.of(f.schema)}, d.comment(f.owner, f.goName)))
 		}
 	}
 	extra := func(on bool, name, about string) {
@@ -173,6 +259,13 @@ func (d *describer) call(c *Call, readBy string) m {
 	return op
 }
 
+func about(what m, text string) m {
+	if text != "" {
+		what["description"] = text
+	}
+	return what
+}
+
 func (d *describer) of(s *schema) m {
 	if s.name != "" {
 		if _, ok := d.schemas[s.name]; !ok {
@@ -225,22 +318,18 @@ func (d *describer) of(s *schema) m {
 func (d *describer) object(s *schema) m {
 	props, required := m{}, []string{}
 	for _, f := range *s.fields {
-		p := d.of(f.schema)
-		if text := d.comment(f.owner, f.goName); text != "" {
-			p["description"] = text
-		}
-		props[f.name] = p
+		props[f.name] = about(d.of(f.schema), d.comment(f.owner, f.goName))
 		if !f.optional {
 			required = append(required, f.name)
 		}
 	}
-	return m{"type": "object", "properties": props, "required": required, "description": d.comment(s.goType, "")}
+	return about(m{"type": "object", "properties": props, "required": required}, d.comment(s.goType, ""))
 }
 
 // comment is the Go comment of a type, or of one of its fields.
 func (d *describer) comment(t reflect.Type, fieldName string) string {
 	pkg := t.PkgPath()
-	if pkg == "" || d.err != nil {
+	if pkg == "" || d.comments == nil || d.err != nil {
 		return ""
 	}
 	if d.comments[pkg] == nil {

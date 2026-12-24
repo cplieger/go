@@ -336,7 +336,7 @@ func Test12Description(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := api.Describe()
+	b, _, err := api.Generate()
 	if err != nil {
 		t.Fatal(err)
 	}

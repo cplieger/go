@@ -13,7 +13,7 @@ func TestCompare(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := h.Describe()
+	b, _, err := h.Generate()
 	if err != nil {
 		t.Fatal(err)
 	}

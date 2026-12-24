@@ -13,10 +13,8 @@ import (
 //go:embed page.ts
 var runtimeTS string
 
-// TypeScript writes the page's code for the calls: one file, no foreign
-// package.
-func (a *API) TypeScript() ([]byte, error) {
-	t := &typescript{docs: &describer{comments: map[string]map[string]string{}}, named: map[string]*schema{}}
+func (a *API) typeScript(source map[string]map[string]string) ([]byte, error) {
+	t := &typescript{docs: &describer{comments: source}, named: map[string]*schema{}}
 	var calls, streams, addresses, facts strings.Builder
 	for i := range a.Calls {
 		c := &a.Calls[i]
