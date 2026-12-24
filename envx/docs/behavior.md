@@ -99,7 +99,7 @@ envx logs three events, through `slog.Default()`. Each message is the event name
 | --- | --- | --- | --- |
 | `envx.value.malformed` | WARN | `key`, `reason` | `Bool`, `Int` or `Duration` read a malformed value and returned the default |
 | `envx.secret.key_ignored` | WARN | `key`, `file_key` | Once per call in which both are present, even empty, before the path checks. `FileOnly()` refuses a non-empty `KEY` first, with no warning |
-| `envx.secret.file_reachable` | WARN | `key`, `file_key`, `reason` | Once per read of a file that is not private, before its first byte, with a [fixed `reason`](secrets.md#secret-files). `OwnerOnlyFile()` refuses it instead |
+| `envx.secret.file_reachable` | WARN | `key`, `file_key`, `reason`, `fix` | Once per read of a file everybody can reach, or whose reach envx cannot tell, before its first byte, with a [fixed `reason`](secrets.md#secret-files) and the commands that close it. `OwnerOnlyFile()` refuses it instead |
 
 ## State
 

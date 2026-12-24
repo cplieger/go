@@ -2,13 +2,20 @@
 
 This page lists, newest first, each change of envx that asks you to make an edit, and the edit, for a developer moving an app to a newer envx. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff envx/<old tag>..envx/<new tag> -- envx/docs/migrating.md` in a clone of cplieger/go. A change not listed asks nothing of you. Do the edits of every section between your version and the new one, oldest first.
 
+## A secret file only a group can reach logs nothing
+
+`envx.secret.file_reachable` now comes only for a file everybody can reach, or whose reach envx cannot tell. It carries a new field, `fix`. A file reachable by a group or a named user, or owned by another user, is read with no log line, and `OwnerOnlyFile()` accepts it. Make these edits:
+
+1. In a test that expects the warning for a 0640 file, or the reason `owned by another user`, use a 0644 file.
+2. In an app that passes `OwnerOnlyFile()`, keep the users whose code it runs out of the key file's group and its folder unwritable by them.
+
 ## Secret files open without following a final symlink
 
-With the default opener, envx opens the file `KEY_FILE` names without following a symbolic link at its final component, and refuses such a link with `ErrSecretFileUnreadable` (`a symbolic link`). An injected `Source.Open` keeps its own link handling. Before reading, envx then checks who can reach the open file and, for a file that is not private, logs one `envx.secret.file_reachable` warning and reads it. Make these edits:
+With the default opener, envx opens the file `KEY_FILE` names without following a symbolic link at its final component, and refuses such a link with `ErrSecretFileUnreadable` (`a symbolic link`). An injected `Source.Open` keeps its own link handling. Before reading, envx then checks who can reach the open file and, for a file everybody can reach, logs one `envx.secret.file_reachable` warning and reads it. Make these edits:
 
 1. Point `KEY_FILE` at the file itself, not at a link to it.
 2. On Kubernetes, mount the Secret's key as a regular file, with a `subPath` mount or an init container that copies it into an `emptyDir`. After a rotation of the Secret, recreate the Pods. Restarting the container is not enough.
-3. Expect `envx.secret.file_reachable` for a file other users can reach or another user owns, such as a Swarm secret mounted root-owned and 0444. Make the file 0600 and owned by the app's user, or accept the warning. For a Compose secret whose source is a file, set the owner and mode on the host file.
+3. Expect `envx.secret.file_reachable` for a file everybody can reach, such as a Swarm secret mounted root-owned and 0444. Make the file 0600 and owned by the app's user, or accept the warning. For a Compose secret whose source is a file, set the owner and mode on the host file.
 4. In an app that runs code of other users, pass `envx.OwnerOnlyFile()` and `envx.FileOnly()` to `Secret` or `OptionalSecret`, which then refuse such a file with `ErrSecretFileNotPrivate`, and keep the key's folder unwritable by those users. `SecretWithSource` takes no option.
 5. Update a test that injects `Source.Open` and counts warnings: without `OwnerOnlyFile()`, a file that is not an `*os.File` now adds one `envx.secret.file_reachable` record with the reason `reach unproven`.
 

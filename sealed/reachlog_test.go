@@ -71,7 +71,7 @@ func recordDefault(t *testing.T) *logRecorder {
 // reachLine is the sealed.file.reachable line for the object file names
 // whose reach filesafe reports as r.
 func reachLine(file string, r *filesafe.Reach) string {
-	return "WARN sealed.file.reachable file=" + file + " reach=" + r.String()
+	return "WARN sealed.file.reachable file=" + file + " reach=" + r.String() + " fix=run chmod go= on it, or move it to a disk that keeps file modes"
 }
 
 // dirReach is filesafe's verdict on the directory dir, the oracle a
@@ -102,22 +102,25 @@ func fileReach(t *testing.T, path string) *filesafe.Reach {
 }
 
 // reachLines is what an open of the key file at path logs: one line for
-// its directory, then one for the file, for each that filesafe shows others
-// can reach.
+// its directory, then one for the file, for each that filesafe shows
+// everybody can reach.
 func reachLines(t *testing.T, path string) []string {
 	t.Helper()
+	everybody := func(r *filesafe.Reach) bool {
+		return r != nil && r.Principals&(filesafe.PrincipalEveryone|filesafe.PrincipalOtherBits) != 0
+	}
 	var want []string
-	if r := dirReach(t, filepath.Dir(path)); r != nil {
+	if r := dirReach(t, filepath.Dir(path)); everybody(r) {
 		want = append(want, reachLine("key_dir", r))
 	}
-	if r := fileReach(t, path); r != nil {
+	if r := fileReach(t, path); everybody(r) {
 		want = append(want, reachLine("key_file", r))
 	}
 	return want
 }
 
-// reachableFixture writes a key file at 0640 in a key directory at 0750,
-// which the group can reach, and returns its path and the two lines an
+// reachableFixture writes a key file at 0644 in a key directory at 0755,
+// which everybody can reach, and returns its path and the two lines an
 // open of it logs. A fixture filesafe shows owner-only fails the test.
 func reachableFixture(t *testing.T) (path string, want []string) {
 	t.Helper()
@@ -125,8 +128,8 @@ func reachableFixture(t *testing.T) (path string, want []string) {
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatalf("mkdir the key directory: %v", err)
 	}
-	path = writeKeyFile(t, dir, keyFileText(t, "one key"), 0o640)
-	if err := os.Chmod(dir, 0o750); err != nil {
+	path = writeKeyFile(t, dir, keyFileText(t, "one key"), 0o644)
+	if err := os.Chmod(dir, 0o755); err != nil {
 		t.Fatalf("chmod the key directory: %v", err)
 	}
 	if want = reachLines(t, path); len(want) != 2 {
@@ -149,10 +152,10 @@ func checkMode(t *testing.T, path string, want os.FileMode) {
 
 // TestReachIsLoggedNotRefused checks the ErrUnsafeKeyFile godoc's "Who else
 // can reach a key file or directory is never refused" with no logger
-// passed: both opens of a key file at 0640 in a key directory at 0750
+// passed: both opens of a key file at 0644 in a key directory at 0755
 // succeed, and slog.Default receives one sealed.file.reachable line for
 // each, the directory first, with filesafe's reach and no path. OpenKeyFile
-// writes the file again at its 0640 and adds no line for it, since its read
+// writes the file again at its 0644 and adds no line for it, since its read
 // logged it (one line per finding). Serial: it swaps slog.Default.
 func TestReachIsLoggedNotRefused(t *testing.T) {
 	for _, tc := range []struct {
@@ -188,15 +191,15 @@ func TestReachIsLoggedNotRefused(t *testing.T) {
 					t.Errorf("line %q names a path", l)
 				}
 			}
-			checkMode(t, path, 0o640)
+			checkMode(t, path, 0o644)
 		})
 	}
 }
 
 // TestReachableModesOpen checks that no mode refuses a key file or key
 // directory: each mode below (group or other access, owner execute,
-// setuid, sticky; a key directory at 0755) opens with both opens, and logs
-// exactly the lines filesafe's own verdicts call for. OpenKeyFile keeps
+// setuid, sticky; a key directory at 0750 or 0755) opens with both opens, and
+// logs a line only for what everybody can reach. OpenKeyFile keeps
 // the file's permission bits. Serial: it swaps slog.Default.
 func TestReachableModesOpen(t *testing.T) {
 	text := keyFileText(t, "one key")
@@ -206,11 +209,12 @@ func TestReachableModesOpen(t *testing.T) {
 		dirMode os.FileMode
 		reach   bool // the fixture must show a reach
 	}{
-		{"mode 0640", 0o640, 0o700, true},
+		{"mode 0640", 0o640, 0o700, false},
 		{"mode 0604", 0o604, 0o700, true},
 		{"mode 0700", 0o700, 0o700, false},
 		{"mode 04600", 0o600 | os.ModeSetuid, 0o700, false},
 		{"mode 01600", 0o600 | os.ModeSticky, 0o700, false},
+		{"directory 0750", 0o600, 0o750, false},
 		{"directory 0755", 0o600, 0o755, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

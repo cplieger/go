@@ -109,8 +109,8 @@ var opens = []struct {
 
 // TestKeyDirLineDescribesTheDirectoryOpened checks that an open's one
 // key_dir line reports the directory it opened and goes on with: a key
-// directory at 0700 replaced by one at 0750 right after the check of its
-// name is logged with the reach of the one at 0750.
+// directory at 0700 replaced by one at 0755 right after the check of its
+// name is logged with the reach of the one at 0755.
 func TestKeyDirLineDescribesTheDirectoryOpened(t *testing.T) {
 	text := keyFileText(t, "one key")
 	for _, o := range opens {
@@ -126,7 +126,7 @@ func TestKeyDirLineDescribesTheDirectoryOpened(t *testing.T) {
 				reach, err := filesafe.CheckDataDir(d)
 				if d == dir && !swapped {
 					swapped = true
-					swapDir(t, dir, 0o750, text)
+					swapDir(t, dir, 0o755, text)
 				}
 				return reach, err
 			})

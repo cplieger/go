@@ -86,7 +86,8 @@ func (d *keyDir) readRaw(ctx context.Context, name string) (keyRead, error) {
 }
 
 // read is readRaw with the policy applied: a file another uid owns is
-// refused, and one that others can reach is read and logged.
+// refused, and one that everybody can reach, or whose reach cannot be shown,
+// is read and logged.
 func (d *keyDir) read(ctx context.Context, name string) ([]byte, error) {
 	r, err := d.readRaw(ctx, name)
 	if err != nil {
@@ -95,8 +96,9 @@ func (d *keyDir) read(ctx context.Context, name string) ([]byte, error) {
 	if r.refused != nil {
 		return nil, r.refused
 	}
-	if r.reach != nil {
-		orDefault(d.logger).Warn(msgFileReachable, "file", name, "reach", r.reach.String())
+	if r.reach != nil && (r.reach.Kind == filesafe.ReachUnproven || r.reach.Principals&(filesafe.PrincipalEveryone|filesafe.PrincipalOtherBits) != 0) {
+		orDefault(d.logger).Warn(msgFileReachable, "file", name, "reach", r.reach.String(),
+			"fix", "run chmod go= on it, or move it to a disk that keeps file modes")
 	}
 	return r.b, nil
 }
