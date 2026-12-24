@@ -37,6 +37,11 @@ type Kind struct {
 	// Lane names the row the job stands in: jobs of one lane run one after
 	// another, lanes beside each other. Nil is a lane per kind.
 	Lane func(target string) string
+	// Settle says what became of a job the app left unfinished, when the work
+	// is something outside the store, such as a file: Done if it is complete.
+	// New calls it once for each before anything runs. Nil, an error or a
+	// state that is no end is Interrupted.
+	Settle func(ctx context.Context, rec Job) (s State, code string, err error)
 	// Targets gives the targets Cadence starts; nil is the one target "".
 	Targets func() []string
 	Name    string
@@ -68,12 +73,12 @@ type Runner struct {
 	idle  sync.WaitGroup
 	stop  context.CancelCauseFunc
 	ctx   context.Context //nolint:containedctx // every job's context comes from it
-	last  map[[2]string]Record
-	ended map[string][]Record // by kind, newest first
-	live  []*live             // waiting and running, in the order asked
-	gone  []string            // records the store is to delete with its next save
-	owed  []Record            // ends the store did not take
-	disk  sync.Mutex          // held over a write of an end, never together with mu
+	last  map[[2]string]Job
+	ended map[string][]Job // by kind, newest first
+	live  []*live          // waiting and running, in the order asked
+	gone  []string         // records the store is to delete with its next save
+	owed  []Job            // ends the store did not take
+	disk  sync.Mutex       // held over a write of an end, never together with mu
 	mu    sync.Mutex
 	open  bool // Run has begun
 	shut  bool
@@ -85,22 +90,23 @@ type live struct {
 	saved  chan struct{} // closed once the store has the record, or refused it
 	over   chan struct{} // closed once the job has ended
 	refuse error         // why the store refused it; read after saved
-	end    *Record       // the end the work saved itself
+	end    *Job          // the end the work saved itself
 	told   time.Time     // when Changed last heard of its progress
 	timer  *time.Timer   // the progress call to come
 	kind   *Kind
 	lane   string
-	rec    Record
+	rec    Job
 	ready  bool // the store has it, so it may run
 }
 
 // New builds a Runner and reads the store. A job the last run of the app left
-// unfinished ends as Interrupted. Nothing runs before Run.
+// unfinished ends as its kind settles it, else as Interrupted. Nothing runs
+// before Run.
 func New(ctx context.Context, cfg Config) (*Runner, error) {
 	cfg.Log = cmp.Or(cfg.Log, slog.Default())
 	cfg.Waiting = cmp.Or(cfg.Waiting, 16)
 	cfg.Grace = cmp.Or(cfg.Grace, 8*time.Second)
-	r := &Runner{cfg: cfg, kinds: map[string]*Kind{}, wake: make(chan struct{}, 1), last: map[[2]string]Record{}, ended: map[string][]Record{}}
+	r := &Runner{cfg: cfg, kinds: map[string]*Kind{}, wake: make(chan struct{}, 1), last: map[[2]string]Job{}, ended: map[string][]Job{}}
 	r.ctx, r.stop = context.WithCancelCause(context.WithoutCancel(ctx))
 	for _, k := range cfg.Kinds {
 		if k.Name == "" || k.Work == nil || r.kinds[k.Name] != nil {
@@ -119,21 +125,36 @@ func New(ctx context.Context, cfg Config) (*Runner, error) {
 	for i := range kept {
 		rec := &kept[i]
 		if !rec.State.Ended() {
-			rec.State, rec.Ended = Interrupted, now()
+			r.left(ctx, rec)
 			if err := cfg.Store.Save(ctx, *rec, nil); err != nil {
 				return nil, fmt.Errorf("job: ending a job the app left unfinished: %w", err)
 			}
 		}
 	}
-	slices.SortFunc(kept, func(a, b Record) int { return a.Ended.Compare(b.Ended) })
+	slices.SortFunc(kept, func(a, b Job) int { return a.Ended.Compare(b.Ended) })
 	for _, rec := range kept {
 		r.keepLocked(rec)
 	}
 	return r, nil
 }
 
+// left gives a job the last run of the app left unfinished its end.
+func (r *Runner) left(ctx context.Context, rec *Job) {
+	state, code := Interrupted, ""
+	if k := r.kinds[rec.Kind]; k != nil && k.Settle != nil {
+		s, c, err := k.Settle(ctx, *rec)
+		switch {
+		case err != nil:
+			r.cfg.Log.Error("what became of an unfinished job is not known", "job", rec.ID, "kind", rec.Kind, "error", err)
+		case s != "" && s.Ended():
+			state, code = s, c
+		}
+	}
+	rec.State, rec.Code, rec.Ended = state, code, now()
+}
+
 // keepLocked files an ended job and lets go of what its kind keeps no longer.
-func (r *Runner) keepLocked(rec Record) {
+func (r *Runner) keepLocked(rec Job) {
 	r.last[[2]string{rec.Kind, rec.Target}] = rec
 	keep, timed := 20, false
 	if k := r.kinds[rec.Kind]; k != nil {
@@ -141,7 +162,7 @@ func (r *Runner) keepLocked(rec Record) {
 		_, timed = k.Cadence.Every()
 	}
 	n := 0
-	r.ended[rec.Kind] = slices.DeleteFunc(slices.Insert(r.ended[rec.Kind], 0, rec), func(old Record) bool {
+	r.ended[rec.Kind] = slices.DeleteFunc(slices.Insert(r.ended[rec.Kind], 0, rec), func(old Job) bool {
 		// The last one of a timed target stays: the next start counts from it.
 		if n++; n <= keep || timed && r.last[[2]string{old.Kind, old.Target}].ID == old.ID {
 			return false
@@ -187,7 +208,7 @@ func now() time.Time { return time.Now().UTC().Truncate(time.Millisecond) }
 const storeTime = 10 * time.Second
 
 // write stores an end, with the ends the store did not take before.
-func (r *Runner) write(rec Record, stored bool) {
+func (r *Runner) write(rec Job, stored bool) {
 	if r.cfg.Store == nil {
 		return
 	}
@@ -235,10 +256,10 @@ func (How) Values() []string { return []string{string(Started), string(Joined), 
 // Start asks for the job kind on target; by says who asks and input goes to
 // the work, a joined job keeps the first one's. The job runs on after the
 // caller's ctx ends.
-func (r *Runner) Start(ctx context.Context, kind, target, by string, input any) (Record, How, error) {
+func (r *Runner) Start(ctx context.Context, kind, target, by string, input any) (Job, How, error) {
 	k := r.kinds[kind]
 	if k == nil {
-		return Record{}, "", ErrUnknownKind
+		return Job{}, "", ErrUnknownKind
 	}
 	lane := k.Name
 	if k.Lane != nil {
@@ -247,7 +268,7 @@ func (r *Runner) Start(ctx context.Context, kind, target, by string, input any) 
 	r.mu.Lock()
 	if r.shut {
 		r.mu.Unlock()
-		return Record{}, "", ErrStopped
+		return Job{}, "", ErrStopped
 	}
 	r.idle.Add(1) // Run waits for the write below
 	defer r.idle.Done()
@@ -257,7 +278,7 @@ func (r *Runner) Start(ctx context.Context, kind, target, by string, input any) 
 			switch {
 			case k.Second == Refuse, k.Second == Wait && by == ByTime:
 				r.mu.Unlock()
-				return Record{}, "", ErrRunning
+				return Job{}, "", ErrRunning
 			case k.Second == Join && l.rec.State != Saving:
 				if !slices.Contains(l.rec.By, by) {
 					l.rec.By = append(slices.Clone(l.rec.By), by)
@@ -265,7 +286,7 @@ func (r *Runner) Start(ctx context.Context, kind, target, by string, input any) 
 				r.mu.Unlock()
 				<-l.saved
 				if l.refuse != nil {
-					return Record{}, "", l.refuse
+					return Job{}, "", l.refuse
 				}
 				return r.record(l), Joined, nil
 			}
@@ -276,10 +297,10 @@ func (r *Runner) Start(ctx context.Context, kind, target, by string, input any) 
 	}
 	if waiting >= r.cfg.Waiting {
 		r.mu.Unlock()
-		return Record{}, "", ErrFull
+		return Job{}, "", ErrFull
 	}
 	l := &live{kind: k, lane: lane, input: input, saved: make(chan struct{}), over: make(chan struct{})}
-	l.rec = Record{ID: rand.Text(), Kind: kind, Target: target, Starter: by, By: []string{by}, State: Waiting, Asked: now()}
+	l.rec = Job{ID: rand.Text(), Kind: kind, Target: target, Starter: by, By: []string{by}, State: Waiting, Asked: now()}
 	r.live = append(r.live, l)
 	rec := l.rec
 	r.mu.Unlock()
@@ -298,14 +319,14 @@ func (r *Runner) Start(ctx context.Context, kind, target, by string, input any) 
 		close(l.saved)
 		close(l.over)
 		r.mu.Unlock()
-		return Record{}, "", l.refuse
+		return Job{}, "", l.refuse
 	}
 	l.ready = true
 	close(l.saved)
 	if r.shut && r.endLocked(l, Interrupted, "") {
 		r.mu.Unlock()
 		r.settle(l, false)
-		return Record{}, "", ErrStopped
+		return Job{}, "", ErrStopped
 	}
 	r.pumpLocked()
 	rec = l.rec
@@ -620,10 +641,10 @@ func (r *Runner) leave(id, by string, all bool) error {
 
 // List gives every job: the waiting and running ones in the order asked, then
 // the ended ones, the newest first.
-func (r *Runner) List() []Record {
+func (r *Runner) List() []Job {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	list := make([]Record, 0, len(r.live))
+	list := make([]Job, 0, len(r.live))
 	for _, l := range r.live {
 		if !l.rec.State.Ended() {
 			list = append(list, l.rec)
@@ -633,22 +654,22 @@ func (r *Runner) List() []Record {
 	for _, ended := range r.ended {
 		list = append(list, ended...)
 	}
-	slices.SortStableFunc(list[n:], func(a, b Record) int { return b.Ended.Compare(a.Ended) })
+	slices.SortStableFunc(list[n:], func(a, b Job) int { return b.Ended.Compare(a.Ended) })
 	return list
 }
 
 // Get gives one job, false when it is not known or no longer kept.
-func (r *Runner) Get(id string) (Record, bool) {
+func (r *Runner) Get(id string) (Job, bool) {
 	list := r.List()
-	i := slices.IndexFunc(list, func(rec Record) bool { return rec.ID == id })
+	i := slices.IndexFunc(list, func(rec Job) bool { return rec.ID == id })
 	if i < 0 {
-		return Record{}, false
+		return Job{}, false
 	}
 	return list[i], true
 }
 
 // Wait gives a job's record once it has ended.
-func (r *Runner) Wait(ctx context.Context, id string) (Record, error) {
+func (r *Runner) Wait(ctx context.Context, id string) (Job, error) {
 	r.mu.Lock()
 	i := slices.IndexFunc(r.live, func(l *live) bool { return l.rec.ID == id })
 	var l *live
@@ -659,19 +680,19 @@ func (r *Runner) Wait(ctx context.Context, id string) (Record, error) {
 	if l != nil {
 		select {
 		case <-ctx.Done():
-			return Record{}, ctx.Err()
+			return Job{}, ctx.Err()
 		case <-l.over:
 			return r.record(l), l.refuse
 		}
 	}
 	rec, ok := r.Get(id)
 	if !ok {
-		return Record{}, ErrUnknownJob
+		return Job{}, ErrUnknownJob
 	}
 	return rec, nil
 }
 
-func (r *Runner) record(l *live) Record {
+func (r *Runner) record(l *live) Job {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return l.rec
@@ -685,7 +706,7 @@ func (r *Runner) changed(l *live) {
 	r.tell(rec)
 }
 
-func (r *Runner) tell(rec Record) {
+func (r *Runner) tell(rec Job) {
 	if r.cfg.Changed != nil {
 		r.cfg.Changed(rec.ID, rec.Kind)
 	}
@@ -697,8 +718,8 @@ type Run struct {
 	l *live
 }
 
-// Record is the job as it stands.
-func (w *Run) Record() Record {
+// Job is the job as it stands.
+func (w *Run) Job() Job {
 	w.r.mu.Lock()
 	defer w.r.mu.Unlock()
 	return w.l.rec
@@ -709,34 +730,36 @@ func (w *Run) Input() any { return w.l.input }
 
 // Progress says how many of how many are done; total 0 is "not known".
 func (w *Run) Progress(done, total int) {
-	w.note(func(rec *Record) { rec.Done, rec.Total = done, total })
+	w.note(func(rec *Job) { rec.Done, rec.Total = done, total })
 }
 
 // Phase names the part of the work that runs now, as a code word.
-func (w *Run) Phase(code string) { w.note(func(rec *Record) { rec.Phase = code }) }
+func (w *Run) Phase(code string) { w.note(func(rec *Job) { rec.Phase = code }) }
 
 // progressEvery is how often Changed hears of a job's progress at most.
 const progressEvery = time.Second
 
-func (w *Run) note(change func(*Record)) {
+func (w *Run) note(change func(*Job)) {
 	w.r.mu.Lock()
 	change(&w.l.rec)
-	wait := progressEvery - time.Since(w.l.told)
-	switch {
-	case w.l.timer != nil: // the call to come tells this too
-	case wait > 0:
-		w.l.timer = time.AfterFunc(wait, func() {
-			w.r.mu.Lock()
-			w.l.timer = nil
-			w.r.mu.Unlock()
-			w.r.changed(w.l)
-		})
-	default:
+	rec, wait := w.l.rec, progressEvery-time.Since(w.l.told)
+	if w.l.timer != nil { // the call to come tells this too
 		w.r.mu.Unlock()
-		w.r.changed(w.l)
 		return
 	}
+	if wait > 0 {
+		w.l.timer = time.AfterFunc(wait, func() {
+			w.r.mu.Lock()
+			w.l.timer, w.l.told = nil, time.Now()
+			w.r.mu.Unlock()
+			w.r.tell(rec)
+		})
+		w.r.mu.Unlock()
+		return
+	}
+	w.l.told = time.Now()
 	w.r.mu.Unlock()
+	w.r.tell(rec)
 }
 
 // Saving marks the point where a cancel no longer helps: call it before the
@@ -758,7 +781,7 @@ func (w *Run) Saving(ctx context.Context) (context.Context, error) {
 // End is the job's finished record, for work that keeps it in the same save
 // as its result: put it into that save, then return nil. When the save fails,
 // return its error, and the job ends as failed. s is Done or Partly.
-func (w *Run) End(s State, code string) Record {
+func (w *Run) End(s State, code string) Job {
 	w.r.mu.Lock()
 	defer w.r.mu.Unlock()
 	rec := w.l.rec

@@ -30,14 +30,14 @@ var (
 // All is the answer of jobs.list.
 type All struct {
 	// The waiting and running jobs in the order asked, then the ended ones, the newest first.
-	Items []job.Record `json:"items"`
+	Items []job.Job `json:"items"`
 	// The next starts by time.
 	Schedule []job.Timed `json:"schedule"`
 }
 
 // Begun is the answer of a start.
 type Begun struct {
-	Job job.Record `json:"job"`
+	Job job.Job `json:"job"`
 	// What the start did: it began, it joined the same work, or it waits for its turn.
 	How job.How `json:"how"`
 }
@@ -64,7 +64,7 @@ func Calls(r *job.Runner) []api.Call {
 		{
 			Name: "jobs.get", Method: "GET", Path: "/api/jobs/{id}", Needs: Read.Name, Codes: []api.Code{NoJob},
 			About: "Shows one background job.",
-			Handle: api.Do(func(_ context.Context, in one) (job.Record, error) {
+			Handle: api.Do(func(_ context.Context, in one) (job.Job, error) {
 				rec, ok := r.Get(in.ID)
 				if !ok {
 					return rec, refusal(job.ErrUnknownJob)
@@ -75,7 +75,7 @@ func Calls(r *job.Runner) []api.Call {
 		{
 			Name: "jobs.leave", Method: "POST", Path: "/api/jobs/{id}/leave", Needs: Read.Name, Codes: []api.Code{NoJob, Ended, TooLate, NotYours},
 			About: "Takes back what you asked for. The job goes on while somebody else waits for it.",
-			Handle: api.Do(func(ctx context.Context, in one) (job.Record, error) {
+			Handle: api.Do(func(ctx context.Context, in one) (job.Job, error) {
 				who := caller(ctx)
 				if rec, ok := r.Get(in.ID); ok && !rec.State.Ended() && !asked(rec, who) {
 					return rec, refusal(errNotYours)
@@ -86,7 +86,7 @@ func Calls(r *job.Runner) []api.Call {
 		{
 			Name: "jobs.cancel", Method: "POST", Path: "/api/jobs/{id}/cancel", Needs: Stop.Name, Codes: []api.Code{NoJob, Ended, TooLate},
 			About:  "Cancels a background job for everybody who asked for it.",
-			Handle: api.Do(func(_ context.Context, in one) (job.Record, error) { return after(r, in.ID, r.Cancel(in.ID)) }),
+			Handle: api.Do(func(_ context.Context, in one) (job.Job, error) { return after(r, in.ID, r.Cancel(in.ID)) }),
 		},
 	}
 }
@@ -121,7 +121,7 @@ func caller(ctx context.Context) string {
 	return ""
 }
 
-func asked(rec job.Record, who string) bool {
+func asked(rec job.Job, who string) bool {
 	for _, by := range rec.By {
 		if by == who {
 			return true
@@ -130,9 +130,9 @@ func asked(rec job.Record, who string) bool {
 	return false
 }
 
-func after(r *job.Runner, id string, err error) (job.Record, error) {
+func after(r *job.Runner, id string, err error) (job.Job, error) {
 	if err != nil {
-		return job.Record{}, refusal(err)
+		return job.Job{}, refusal(err)
 	}
 	rec, _ := r.Get(id)
 	return rec, nil

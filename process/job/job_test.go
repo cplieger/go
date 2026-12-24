@@ -19,24 +19,24 @@ import (
 // memory is a store that remembers every save, so a test sees what a restart
 // would find.
 type memory struct {
-	recs   map[string]Record
+	recs   map[string]Job
 	log    []string
 	refuse error
 	slow   time.Duration
 	mu     sync.Mutex
 }
 
-func (m *memory) Load(context.Context) ([]Record, error) {
+func (m *memory) Load(context.Context) ([]Job, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	var all []Record
+	var all []Job
 	for _, r := range m.recs {
 		all = append(all, r)
 	}
 	return all, nil
 }
 
-func (m *memory) Save(ctx context.Context, r Record, drop []string) error {
+func (m *memory) Save(ctx context.Context, r Job, drop []string) error {
 	time.Sleep(m.slow)
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -47,7 +47,7 @@ func (m *memory) Save(ctx context.Context, r Record, drop []string) error {
 		return err
 	}
 	if m.recs == nil {
-		m.recs = map[string]Record{}
+		m.recs = map[string]Job{}
 	}
 	if old, ok := m.recs[r.ID]; ok && old.State.Ended() && drop == nil {
 		return fmt.Errorf("the end of %s is written twice", r.Kind)
@@ -83,7 +83,7 @@ func begin(t *testing.T, cfg Config) *Runner {
 	return r
 }
 
-func start(t *testing.T, r *Runner, kind, target, by string, want How) Record {
+func start(t *testing.T, r *Runner, kind, target, by string, want How) Job {
 	t.Helper()
 	rec, how, err := r.Start(t.Context(), kind, target, by, nil)
 	if err != nil || how != want {
@@ -249,7 +249,7 @@ func TestEnds(t *testing.T) {
 func TestRestart(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		now := time.Now()
-		store := &memory{recs: map[string]Record{
+		store := &memory{recs: map[string]Job{
 			"a": {ID: "a", Kind: "k", State: Running, Asked: now.Add(-time.Hour)},
 			"b": {ID: "b", Kind: "k", State: Done, Asked: now.Add(-3 * time.Hour), Ended: now.Add(-2 * time.Hour)},
 			"c": {ID: "c", Kind: "k", State: Done, Asked: now.Add(-9 * time.Hour), Ended: now.Add(-8 * time.Hour)},
@@ -267,6 +267,30 @@ func TestRestart(t *testing.T) {
 			t.Errorf("kept %d in the store, %d in the list; want 2", len(store.recs), len(r.List()))
 		}
 	})
+}
+
+// A kind whose work is a file knows better what became of it.
+func TestSettle(t *testing.T) {
+	for _, tt := range []struct {
+		settle func(context.Context, Job) (State, string, error)
+		state  State
+		code   string
+	}{
+		{func(context.Context, Job) (State, string, error) { return Done, "", nil }, Done, ""},
+		{func(context.Context, Job) (State, string, error) { return Failed, "half_written", nil }, Failed, "half_written"},
+		{func(context.Context, Job) (State, string, error) { return Done, "x", errors.New("disk away") }, Interrupted, ""},
+		{func(context.Context, Job) (State, string, error) { return Running, "x", nil }, Interrupted, ""},
+		{func(context.Context, Job) (State, string, error) { return "", "x", nil }, Interrupted, ""},
+	} {
+		store := &memory{recs: map[string]Job{"a": {ID: "a", Kind: "k", State: Saving, Asked: time.Now()}}}
+		r, err := New(t.Context(), Config{Store: store, Log: slog.New(slog.DiscardHandler), Kinds: []Kind{{Name: "k", Work: sleep(0), Settle: tt.settle}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rec, _ := r.Get("a"); rec.State != tt.state || rec.Code != tt.code || store.state("a") != tt.state {
+			t.Errorf("a is %s %q, stored %s; want %s %q", rec.State, rec.Code, store.state("a"), tt.state, tt.code)
+		}
+	}
 }
 
 // What the store does not take does not run, for everybody who asked.
@@ -327,7 +351,7 @@ func TestCadence(t *testing.T) {
 	// A last end in the future, from a clock that stood wrong.
 	synctest.Test(t, func(t *testing.T) {
 		ahead := time.Now().Add(1000 * time.Hour)
-		store := &memory{recs: map[string]Record{"a": {ID: "a", Kind: "copy", State: Done, Asked: ahead, Ended: ahead}}}
+		store := &memory{recs: map[string]Job{"a": {ID: "a", Kind: "copy", State: Done, Asked: ahead, Ended: ahead}}}
 		runs := 0
 		work := func(context.Context, *Run) error { runs++; return nil }
 		begin(t, Config{Store: store, Kinds: []Kind{{Name: "copy", Cadence: scheduler.Scheduled(time.Hour), Work: work}}})
@@ -490,7 +514,7 @@ func TestCrowd(t *testing.T) {
 	var mu sync.Mutex
 	busy := map[string]int{}
 	work := func(ctx context.Context, w *Run) error {
-		lane := w.Record().Target[:1]
+		lane := w.Job().Target[:1]
 		mu.Lock()
 		if busy[lane]++; busy[lane] > 1 {
 			t.Errorf("two jobs run in lane %s", lane)

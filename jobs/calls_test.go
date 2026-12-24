@@ -52,7 +52,7 @@ func TestCalls(t *testing.T) {
 		if need == Stop.Name && name != "admin" {
 			return nil, api.Refuse(api.PermissionNeeded, "no")
 		}
-		return &api.Who{ID: name, Name: name}, nil
+		return &api.Who{ID: name, Name: name, Context: r.Context()}, nil
 	}
 	h, err := api.New(api.Config{
 		Title: "t", Version: "1.0", Log: quiet, Calls: calls,

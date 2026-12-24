@@ -44,8 +44,8 @@ const (
 	CodeTimeLimit = "time_limit" // the kind's Limit passed
 )
 
-// Record is one job as a list shows it and a store keeps it.
-type Record struct {
+// Job is one job as a list shows it and a store keeps it.
+type Job struct {
 	ID      string    `json:"id"`
 	Kind    string    `json:"kind"`
 	Target  string    `json:"target,omitempty"` // what it works on, such as "sonarr"; "" when the kind has one target
@@ -61,7 +61,7 @@ type Record struct {
 	Ended   time.Time `json:"ended,omitzero"`
 }
 
-// ByTime stands in Record.By for a start by the kind's Cadence. It never
+// ByTime stands in Job.By for a start by the kind's Cadence. It never
 // leaves a job.
 const ByTime = "time"
 
@@ -70,9 +70,9 @@ const ByTime = "time"
 type Store interface {
 	// Load gives every kept record, in any order. The functions must heed ctx:
 	// a job waits for its Save.
-	Load(ctx context.Context) ([]Record, error)
+	Load(ctx context.Context) ([]Job, error)
 	// Save writes r under its ID and deletes the records with the IDs in drop.
-	Save(ctx context.Context, r Record, drop []string) error
+	Save(ctx context.Context, r Job, drop []string) error
 }
 
 // Result is how work ends other than plainly done.
