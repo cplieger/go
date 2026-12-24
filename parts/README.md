@@ -15,3 +15,4 @@ api.Config{
 
 - **jobs:** `jobs.list`, `jobs.get`, `jobs.leave`, `jobs.cancel`, and `jobs.Start` for one call per kind of job.
 - **problems:** `problems.list`, what is wrong right now, since when, and what helps.
+- **jobtable:** keeps the jobs in the app's bolttable store: `job.Config{Store: kept.In(db)}`. Work that changes the store can save its result and its own end in one.
