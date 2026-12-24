@@ -183,6 +183,10 @@ func (d *Dir) Close() error {
 // Path is the path the folder was opened with, for messages.
 func (d *Dir) Path() string { return d.path }
 
+// Root is the opened folder itself, for what a Dir does not do, such as giving
+// a file to another user. It is closed with the Dir.
+func (d *Dir) Root() *os.Root { return d.root }
+
 // parent opens the folder that holds name and returns it with the last part of
 // name. All steps of a call go through it, so none can be led elsewhere.
 func (d *Dir) parent(name string) (*Dir, string, error) {

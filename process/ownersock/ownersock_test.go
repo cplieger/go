@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -120,7 +121,7 @@ func TestAnotherUserListens(t *testing.T) {
 	path := place(t)
 	other(t, path, false)
 	asked, _ := serve(t, path, quiet)
-	if _, err := get(path); !errors.Is(err, ErrNotReached) || !strings.Contains(err.Error(), "run it as the same user") {
+	if _, err := get(path); !errors.Is(err, ErrNotReached) || !strings.Contains(err.Error(), "as the app's own user") {
 		t.Errorf("Get = %v", err)
 	}
 	if asked.Load() != 0 {
@@ -154,7 +155,7 @@ func TestListenRefuses(t *testing.T) {
 		t.Errorf("a folder everybody can change: %v", err)
 	}
 	was := nobody
-	nobody = func() bool { return true }
+	nobody = func(int) bool { return true }
 	defer func() { nobody = was }()
 	if _, err := Listen(place(t), quiet); err == nil {
 		t.Error("it listens as nobody")
@@ -230,4 +231,73 @@ func TestKilledApp(t *testing.T) {
 	}
 	_, _ = os.Stdout.WriteString("x")
 	select {}
+}
+
+// A guest may connect, whoever is neither guest nor the app's own user may not.
+func TestGuest(t *testing.T) {
+	path := place(t)
+	other(t, path, true) // every caller is me+1 to the app
+	for guest, want := range map[int]string{os.Geteuid() + 1: "hello", os.Geteuid() + 2: ""} {
+		l, err := Listen(path, quiet)
+		if err != nil {
+			t.Fatal(err)
+		}
+		l.(*listener).guest = guest
+		s := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "hello") })}
+		over := make(chan struct{})
+		go func() { _ = s.Serve(l); close(over) }()
+		if got, _ := get(path); got != want {
+			t.Errorf("guest %d, caller %d: %q, want %q", guest, os.Geteuid()+1, got, want)
+		}
+		s.Close()
+		<-over
+	}
+	if _, err := ListenFor(place(t), 65534, quiet); err == nil {
+		t.Error("nobody is a guest")
+	}
+}
+
+// The real thing, with a process of another user: it reaches the app and
+// demands that the app is root; a third user does not get that far.
+func TestGuestProcess(t *testing.T) {
+	if path := os.Getenv("OWNERSOCK_GUEST"); path != "" {
+		resp, err := ClientOf(path, 0).Get("http://app/")
+		if err != nil {
+			_, _ = os.Stdout.WriteString("error: " + err.Error())
+			os.Exit(0)
+		}
+		_, _ = io.Copy(os.Stdout, resp.Body)
+		resp.Body.Close()
+		os.Exit(0)
+	}
+	if os.Geteuid() != 0 {
+		t.Skip("only root can start a process of another user")
+	}
+	path := place(t)
+	base := filepath.Dir(filepath.Dir(path))
+	program, err := os.ReadFile(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(os.Chmod(base, 0o711), os.WriteFile(filepath.Join(base, "guest"), program, 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	l, err := ListenFor(path, 65532, quiet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "hello") })}
+	go func() { _ = s.Serve(l) }()
+	defer s.Close()
+	for user, want := range map[uint32]string{65532: "hello", 65533: "permission denied"} {
+		cmd := exec.Command(filepath.Join(base, "guest"), "-test.run=^TestGuestProcess$")
+		cmd.Dir, cmd.Env = "/", []string{"OWNERSOCK_GUEST=" + path}
+		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: user, Gid: user}}
+		if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), want) {
+			t.Errorf("user %d: %q, %v; want %q", user, out, err, want)
+		}
+	}
+	if got, err := get(path); got != "hello" {
+		t.Errorf("the app's own user beside the guest: %q, %v", got, err)
+	}
 }

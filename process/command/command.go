@@ -24,6 +24,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -57,7 +58,14 @@ var drain = 5 * time.Second
 // before a byte is read. An app that runs foreign code as its own user must
 // not call it, that code could use every call: it sets [Env.Open] instead.
 func Serve(ctx context.Context, path string, h http.Handler, log *slog.Logger) error {
-	ln, err := ownersock.Listen(path, log)
+	return ServeFor(ctx, path, os.Geteuid(), h, log)
+}
+
+// ServeFor is Serve for a program of two halves: the user guest may call too,
+// see [ownersock.ListenFor]. h must not take every caller for the server
+// itself: it gives them no more than the guest may do.
+func ServeFor(ctx context.Context, path string, guest int, h http.Handler, log *slog.Logger) error {
+	ln, err := ownersock.ListenFor(path, guest, log)
 	if err != nil {
 		return err
 	}

@@ -35,11 +35,19 @@ const longest = 107
 // needed. It fails while another app has it, after waiting ten seconds for
 // one that is just ending. Close removes the file.
 func Listen(path string, log *slog.Logger) (net.Listener, error) {
+	return ListenFor(path, os.Geteuid(), log)
+}
+
+// ListenFor is Listen for a program of two halves, such as one with all rights
+// and one with none: the user guest may connect too, by number and nobody else.
+// The socket is given to guest, which takes the right to do that (root has it),
+// and the folder lets others through without showing them what is in it.
+func ListenFor(path string, guest int, log *slog.Logger) (net.Listener, error) {
 	if len(path) > longest || !filepath.IsAbs(path) {
 		return nil, fmt.Errorf("the path of a socket is absolute and at most %d bytes long, not %q", longest, path)
 	}
-	if nobody() {
-		return nil, errors.New("commands need an app that runs as a user of its own: the system shows \"nobody\" for everybody it does not know")
+	if nobody(os.Geteuid()) || nobody(guest) {
+		return nil, errors.New("a socket needs users of their own: the system shows \"nobody\" for everybody it does not know")
 	}
 	dir, err := filesafe.Private(filepath.Dir(path))
 	if err != nil {
@@ -52,23 +60,31 @@ func Listen(path string, log *slog.Logger) (net.Listener, error) {
 	if err != nil {
 		return nil, fmt.Errorf("another app has the socket: %w", err)
 	}
-	l, err := listen(path)
+	l, err := listen(dir.Root(), path)
+	if err == nil && guest != os.Geteuid() {
+		if err = errors.Join(dir.Root().Chmod(".", 0o711), dir.Root().Lchown(filepath.Base(path), guest, -1)); err != nil {
+			l.Close()
+		}
+	}
 	if err != nil {
 		lock.Close()
 		return nil, err
 	}
-	return &listener{UnixListener: l, lock: lock, log: log, refused: slogx.Rarely{Every: time.Minute}}, nil
+	return &listener{UnixListener: l, guest: guest, lock: lock, log: log, refused: slogx.Rarely{Every: time.Minute}}, nil
 }
 
 // wait is how long Listen waits for an app that is ending.
 var wait = 10 * time.Second
 
 // listen is called with the lock held, so whatever socket is at path is dead.
-func listen(path string) (*net.UnixListener, error) {
-	info, err := os.Lstat(path) //nolint:gosec // G703: the app's own setting, in a folder that is the app's alone
+// All but the socket itself goes through the opened folder, the right one even
+// if somebody who can write to the one above puts another in its place.
+func listen(folder *os.Root, path string) (*net.UnixListener, error) {
+	name := filepath.Base(path)
+	info, err := folder.Lstat(name)
 	switch {
 	case err == nil && info.Mode().Type() == fs.ModeSocket:
-		err = os.Remove(path) //nolint:gosec // G703: the app's own setting, in a folder that is the app's alone
+		err = folder.Remove(name)
 	case err == nil:
 		err = &fs.PathError{Op: "listen", Path: path, Err: errors.New("something else is there")}
 	case errors.Is(err, fs.ErrNotExist):
@@ -81,7 +97,7 @@ func listen(path string) (*net.UnixListener, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := os.Chmod(path, 0o600); err != nil { //nolint:gosec // G703: as above
+	if err := folder.Chmod(name, 0o600); err != nil {
 		l.Close()
 		return nil, err
 	}
@@ -90,6 +106,7 @@ func listen(path string) (*net.UnixListener, error) {
 
 type listener struct {
 	*net.UnixListener
+	guest   int
 	lock    *filesafe.Lock
 	log     *slog.Logger
 	refused slogx.Rarely
@@ -103,7 +120,7 @@ func (l *listener) AcceptUnix() (*net.UnixConn, error) {
 			return nil, err
 		}
 		user, err := peer(c)
-		if err == nil && user == os.Geteuid() {
+		if err == nil && (user == os.Geteuid() || user == l.guest) {
 			return c, nil
 		}
 		c.Close()
@@ -128,12 +145,16 @@ func (l *listener) Close() error {
 // Client sends every request to the app at path, whatever its address says,
 // and follows no redirect. An error that is ErrNotReached means that nothing
 // was sent.
-func Client(path string) *http.Client {
+func Client(path string) *http.Client { return ClientOf(path, os.Geteuid()) }
+
+// ClientOf is Client for the guest of ListenFor: the app at path must run as the
+// user app, 0 for root.
+func ClientOf(path string, app int) *http.Client {
 	noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &http.Client{CheckRedirect: noRedirect, Transport: &http.Transport{
 		DisableKeepAlives: true,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			c, err := dial(ctx, path)
+			c, err := dial(ctx, path, app)
 			if err != nil {
 				return nil, fmt.Errorf("%w: %w", ErrNotReached, err)
 			}
@@ -142,8 +163,8 @@ func Client(path string) *http.Client {
 	}}
 }
 
-func dial(ctx context.Context, path string) (net.Conn, error) {
-	if nobody() {
+func dial(ctx context.Context, path string, app int) (net.Conn, error) {
+	if nobody(os.Geteuid()) {
 		return nil, errors.New("this command runs as \"nobody\"; run it as the app's own user")
 	}
 	c, err := (&net.Dialer{}).DialUnix(ctx, "unix", nil, &net.UnixAddr{Name: path, Net: "unix"})
@@ -151,8 +172,8 @@ func dial(ctx context.Context, path string) (net.Conn, error) {
 		return nil, err
 	}
 	user, err := peer(c)
-	if err == nil && user != os.Geteuid() {
-		err = fmt.Errorf("it runs as user %d, and this command as %d; run it as the same user", user, os.Geteuid())
+	if err == nil && user != app {
+		err = fmt.Errorf("it runs as user %d and not as %d; run this command as the app's own user", user, app)
 	}
 	if err != nil {
 		c.Close()
@@ -181,10 +202,9 @@ var peer = func(c *net.UnixConn) (int, error) {
 	return int(who.Uid), nil
 }
 
-// nobody reports whether this process has the number the system also shows
-// for every user it cannot name, as from outside a container.
-var nobody = func() bool {
-	me := strconv.Itoa(os.Geteuid())
+// nobody reports whether user is the number the system also shows for every
+// user it cannot name, as from outside a container.
+var nobody = func(user int) bool {
 	text, err := os.ReadFile("/proc/sys/kernel/overflowuid")
-	return me == "65534" || err == nil && me == strings.TrimSpace(string(text))
+	return user < 0 || user == 65534 || err == nil && strconv.Itoa(user) == strings.TrimSpace(string(text))
 }
