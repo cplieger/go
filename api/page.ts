@@ -2,7 +2,7 @@
 export interface Shape { k?: string; n?: 1; e?: readonly string[]; i?: Shape; f?: Readonly<Record<string, Shape>>; r?: string }
 
 export interface CallFacts {
-  method: string; path: string; query?: readonly string[]; header?: readonly string[];
+  method: string; path: string; needs: string; query?: readonly string[]; header?: readonly string[];
   body?: 1; match?: 1; out?: Shape;
 }
 

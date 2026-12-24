@@ -61,10 +61,17 @@ type JobStart struct {
 	Title int `json:"title"`
 }
 
+// SignIn stands for the sign-in library's call.
+type SignIn struct {
+	Name     string `json:"name" max:"20"`
+	Password string `json:"password" max:"200"`
+}
+
 // Me is the caller.
 type Me struct {
 	Name        string   `json:"name"`
 	Permissions []string `json:"permissions"`
+	Actor       string   `json:"actor,omitempty"`
 }
 
 // News is what a waiting caller gets; count is 0 when nothing came.
@@ -93,6 +100,9 @@ type (
 	}
 	jobStart struct {
 		Body JobStart
+	}
+	signIn struct {
+		Body SignIn
 	}
 	waitFor struct{}
 	none    struct{}
@@ -137,6 +147,7 @@ func (a *App) Calls() []api.Call {
 		{Name: "jobs.start", Method: "POST", Path: "/api/jobs", Needs: "jobs.start", About: "Starts a search for one title.", Status: 202, Handle: api.Do(a.start)},
 		{Name: "news.wait", Method: "GET", Path: "/api/wait", Needs: "titles.read", About: "Waits until something changes.", Hold: 2 * time.Second, Handle: api.Do(a.wait)},
 		{Name: "me.get", Method: "GET", Path: "/api/me", Needs: api.SignedIn, About: "Says who you are and what you may do.", Handle: api.Do(a.me)},
+		{Name: "session.start", Method: "POST", Path: "/api/sign-in", Needs: api.Public, About: "Signs in.", Handle: api.Do(a.signIn)},
 		{Name: "health.get", Method: "GET", Path: "/api/health", Needs: api.Public, About: "Says that the server answers.", Handle: api.Do(a.health)},
 	}
 }
@@ -250,7 +261,15 @@ func (a *App) wait(ctx context.Context, _ waitFor) (News, error) {
 
 func (a *App) me(ctx context.Context, _ none) (Me, error) {
 	w := api.Caller(ctx)
-	return Me{w.Name, w.Holds}, nil
+	actor, _ := w.Actor.(string)
+	return Me{w.Name, w.Holds, actor}, nil
+}
+
+func (a *App) signIn(_ context.Context, in signIn) (api.None, error) {
+	if in.Body.Name == "boom" {
+		panic("no sign-in for " + in.Body.Password)
+	}
+	return api.None{}, nil
 }
 
 func (a *App) health(context.Context, none) (Health, error) { return Health{true}, nil }

@@ -51,6 +51,25 @@ func (a *API) TypeScript() ([]byte, error) {
 	if t.docs.err != nil {
 		return nil, t.docs.err
 	}
+	known, all := map[string][]string{}, map[string]Code{}
+	for name, s := range t.named {
+		if s.enum != nil {
+			known[name] = s.enum
+		}
+	}
+	for i := range a.Calls {
+		for _, k := range a.Calls[i].codes {
+			all[k.Name] = k
+		}
+	}
+	words, err := json.Marshal(known)
+	if err != nil {
+		return nil, err
+	}
+	codes, err := json.Marshal(all)
+	if err != nil {
+		return nil, err
+	}
 	return fmt.Appendf(nil, `// Code generated from the app's list of calls. DO NOT EDIT.
 
 %s
@@ -62,14 +81,21 @@ export interface Calls {
 export const VERSION = %s;
 const SHAPES: Readonly<Record<string, Shape>> = {
 %s};
-const CALLS: Readonly<Record<keyof Calls, CallFacts>> = {
+/** Each call as data: a page hides what the person may not do by needs. */
+export const CALLS: Readonly<Record<keyof Calls, CallFacts>> = {
 %s};
+
+/** The known words of each type; newer ones may come, so keep a plain sentence for them. */
+export const WORDS = %s as const;
+
+/** Every code a call can refuse with, and the values that come with it. */
+export const CODES = %s as const;
 
 /** Runs one call. */
 export function call<N extends keyof Calls>(name: N, input: Calls[N]["in"], options: Options = {}): Promise<Result<Calls[N]["out"], Calls[N]["codes"]>> {
   return send(CALLS[name], input as Record<string, unknown>, options, VERSION, SHAPES) as Promise<Result<Calls[N]["out"], Calls[N]["codes"]>>;
 }
-`, runtimeTS, types.String(), calls.String(), quote(a.Version), shapes.String(), facts.String()), nil
+`, runtimeTS, types.String(), calls.String(), quote(a.Version), shapes.String(), facts.String(), words, codes), nil
 }
 
 type typescript struct {
@@ -185,7 +211,7 @@ func body(s *schema) m {
 }
 
 func callFacts(c *Call) m {
-	out := m{"method": c.Method, "path": c.Path}
+	out := m{"method": c.Method, "path": c.Path, "needs": c.Needs}
 	names := func(key string, list []*field) {
 		if len(list) > 0 {
 			n := []string{}

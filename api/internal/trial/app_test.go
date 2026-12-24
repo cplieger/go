@@ -282,16 +282,36 @@ func Test10Held(t *testing.T) {
 	}
 }
 
+// A browser may write only from the app's own page, whatever it carries. A
+// sign-in is such a write: it carries nothing and would set a cookie.
 func Test11OtherSite(t *testing.T) {
 	e := start(t)
-	for _, evil := range []string{"Sec-Fetch-Site: cross-site", "Origin: https://evil.example"} {
-		want(t, e.do(t, "PUT", "/api/titles/1", good, "Cookie: session=s1", evil, `If-Match: "1"`), 403, "other_site")
+	for _, evil := range []string{"Sec-Fetch-Site: cross-site", "Sec-Fetch-Site: same-site", "Origin: https://evil.example"} {
+		for _, carries := range []string{"Cookie: session=s1", full, "X-Nothing: 1"} {
+			want(t, e.do(t, "PUT", "/api/titles/1", good, carries, evil, `If-Match: "1"`), 403, "other_site")
+			want(t, e.do(t, "POST", "/api/sign-in", `{"name":"ann","password":"p"}`, carries, evil), 403, "other_site")
+		}
 	}
-	if a := e.do(t, "PUT", "/api/titles/1", good, full, "Origin: https://evil.example", `If-Match: "1"`); a.status != 200 {
-		t.Error("a key from elsewhere:", a.status, a.body)
+	if a := e.do(t, "POST", "/api/sign-in", `{"name":"ann","password":"p"}`, "Sec-Fetch-Site: same-origin"); a.status != 204 {
+		t.Error("the own page:", a.status, a.body)
+	}
+	if a := e.do(t, "PUT", "/api/titles/1", good, full, `If-Match: "1"`); a.status != 200 {
+		t.Error("a program:", a.status, a.body)
 	}
 }
 
+// People type passwords into the wrong field: what was sent is never
+// answered back and never logged.
+func TestValuesStaySecret(t *testing.T) {
+	e := start(t)
+	for _, body := range []string{`{"name":"hunter2 hunter2 hunter2","password":7}`, `{"name":"hunter2 hunter2 hunter2","password":"hunter2"`, `{"name":"boom","password":"hunter2"}`} {
+		a := e.do(t, "POST", "/api/sign-in?name=hunter2", body)
+		b := e.do(t, "POST", "/api/sign-in", body)
+		if a.status < 400 || b.status < 400 || strings.Contains(a.body+b.body+e.log.String(), "hunter2") {
+			t.Errorf("%s\n%s\n%s", a.body, b.body, e.log)
+		}
+	}
+}
 func Test12Description(t *testing.T) {
 	api, err := api.New(NewApp(0).Config())
 	if err != nil {
@@ -393,12 +413,12 @@ func TestActor(t *testing.T) {
 	a := NewApp(1)
 	a.Keys = map[string]*api.Who{"full": {ID: "key:1", Name: "machine"}}
 	cfg := a.Config()
-	cfg.Actor = func(r *http.Request, who *api.Who) error {
+	cfg.Actor = func(r *http.Request, who api.Who) (any, error) {
 		if r.Header.Get("Agent") == "" {
-			return api.Refuse(api.SignInNeeded, "say which agent speaks")
+			return nil, api.Refuse(api.SignInNeeded, "say which agent speaks")
 		}
-		who.Actor = r.Header.Get("Agent")
-		return nil
+		who.Holds = append(who.Holds, "titles.read") // must give no right
+		return r.Header.Get("Agent"), nil
 	}
 	h, err := api.New(cfg)
 	if err != nil {
@@ -408,7 +428,8 @@ func TestActor(t *testing.T) {
 	defer s.Close()
 	e := &env{App: a, api: h, url: s.URL}
 	want(t, e.do(t, "GET", "/api/me", "", full), 401, "sign_in_needed")
-	if got := e.do(t, "GET", "/api/me", "", full, "Agent: ann"); got.status != 200 {
+	if got := e.do(t, "GET", "/api/me", "", full, "Agent: ann"); got.status != 200 || !strings.Contains(got.body, `"actor":"ann"`) || strings.Contains(got.body, "titles.read") {
 		t.Error(got.status, got.body)
 	}
+	want(t, e.do(t, "GET", "/api/titles", "", full, "Agent: ann"), 403, "permission_needed")
 }

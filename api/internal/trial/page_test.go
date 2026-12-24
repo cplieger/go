@@ -9,7 +9,7 @@ import (
 	"github.com/cplieger/go/api"
 )
 
-const pageTS = `import { call, type Title } from "./api.gen.ts";
+const pageTS = `import { call, CALLS, CODES, WORDS, type Title } from "./api.gen.ts";
 const base = process.argv[2]!;
 const auth = { Authorization: "Bearer full" };
 const say = (what: string, v: unknown) => console.log(what + " " + JSON.stringify(v));
@@ -37,6 +37,7 @@ say("type", await call("titles.list", {}, { fetch: fake({ items: [good, { ...goo
 const word = await call("titles.get", { id: 1 }, { fetch: fake({ ...good, language: "xx" }) });
 say("word", word.ok ? [word.value.language] : word);
 say("dots", await call("titles.get", { id: ".." as unknown as number }, { base, headers: auth }));
+say("facts", [CALLS["titles.save"].needs, WORDS.Language, CODES.permission_needed.values]);
 say("added", (await call("titles.get", { id: 1 }, { fetch: fake({ ...good, later: 1 }) })).ok);
 // @ts-expect-error a call that does not exist
 void (() => call("titles.destroy", {}));
@@ -74,6 +75,7 @@ missing {"ok":false,"code":"wrong_answer","path":"season","wanted":"integer","go
 type {"ok":false,"code":"wrong_answer","path":"items[1].tags[1]","wanted":"string","got":"number"}
 word ["xx"]
 dots {"ok":false,"code":"wrong_input","path":"id"}
+facts ["titles.edit",["en","fr","de"],{"permission":"string"}]
 added true
 `
 	if err != nil || string(out) != want {

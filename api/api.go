@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -92,9 +93,9 @@ type Config struct {
 	Permissions    []Permission
 	Calls          []Call
 	Guard          Guard
-	// Actor, when set, runs after the Guard admitted who: it may read the
-	// app's own headers and set who.Actor, or refuse.
-	Actor          func(r *http.Request, who *Who) error
+	// Actor, when set, runs after the Guard admitted who. It may read the
+	// app's own headers and says who acts, or refuses. It gives no right.
+	Actor          func(r *http.Request, who Who) (any, error)
 	Log            *slog.Logger
 	MaxBody        int64         // 64 KiB when zero
 	BodyTime       time.Duration // to send a body; 30 s when zero
@@ -210,7 +211,7 @@ func codesOf(c *Call) []Code {
 	add(true, Internal, NotFound, OtherVersion, InvalidRequest)
 	add(c.Needs != Public, SignInNeeded)
 	add(c.Needs != Public && c.Needs != SignedIn, PermissionNeeded, FreshSignInNeeded)
-	add(c.Method != http.MethodGet && c.Needs != Public, OtherSite)
+	add(c.Method != http.MethodGet, OtherSite)
 	add(c.in.body != nil, TooLarge, WrongType, TooSlow)
 	add(c.in.page != nil, InvalidNext)
 	add(c.in.match != nil, TagNeeded, Changed)
@@ -289,15 +290,17 @@ type whoKey struct{}
 // Caller is who the call runs for; nil on a public call.
 func Caller(ctx context.Context) *Who { w, _ := ctx.Value(whoKey{}).(*Who); return w }
 
-// admit answers who sends r. A write with a cookie must come from the app's
-// own page, whatever else it carries.
+// admit answers who sends r. A write from a browser must come from the app's
+// own page, whatever it carries and also on a public call: a sign-in carries
+// no cookie and sets one. A program sends neither Origin nor Sec-Fetch-Site
+// and passes.
 func (a *API) admit(r *http.Request, c *Call) (context.Context, error) {
 	ctx := r.Context()
+	if a.site.Check(r) != nil {
+		return ctx, Refuse(OtherSite, "")
+	}
 	if c.Needs == Public {
 		return ctx, nil
-	}
-	if r.Header.Get("Cookie") != "" && a.site.Check(r) != nil {
-		return ctx, Refuse(OtherSite, "")
 	}
 	who, err := a.Guard(r, c.Needs)
 	if err != nil {
@@ -307,9 +310,15 @@ func (a *API) admit(r *http.Request, c *Call) (context.Context, error) {
 		return ctx, errors.New("the Guard answered nobody and no refusal")
 	}
 	if a.Actor != nil {
-		if err := a.Actor(r, who); err != nil {
+		named := *who // what the Actor function gets changes no right
+		named.Holds = slices.Clone(who.Holds)
+		actor, err := a.Actor(r, named)
+		if err != nil {
 			return ctx, err
 		}
+		named = *who
+		named.Actor = actor
+		who = &named
 	}
 	return context.WithValue(ctx, whoKey{}, who), nil
 }
@@ -322,7 +331,7 @@ func (a *API) serve(w http.ResponseWriter, r *http.Request, c *Call) {
 			if p == http.ErrAbortHandler {
 				panic(p)
 			}
-			a.refuse(w, r, c, fmt.Errorf("panic: %v", p))
+			a.refuse(w, r, c, fmt.Errorf("panic of type %T at %s", p, place()))
 		}
 	}()
 	ctx, err := a.admit(r, c)
@@ -364,6 +373,18 @@ func (a *API) serve(w http.ResponseWriter, r *http.Request, c *Call) {
 		return
 	}
 	g.write(w)
+}
+
+// place names the first line of the app's own code on the way to a panic.
+func place() string {
+	pcs := make([]uintptr, 32)
+	frames := runtime.CallersFrames(pcs[:runtime.Callers(3, pcs)])
+	for {
+		f, more := frames.Next()
+		if !strings.HasPrefix(f.Function, "runtime.") || !more {
+			return fmt.Sprintf("%s:%d", f.File, f.Line)
+		}
+	}
 }
 
 func encode(c *Call, in reflect.Value, out any) (good, error) {

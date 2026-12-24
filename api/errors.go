@@ -17,27 +17,30 @@ type Code struct {
 	Name   string `json:"code"`
 	Status int    `json:"status"`
 	About  string `json:"about"`
+	// Values are the names in Error.Detail with their types: string, integer,
+	// number, boolean or time.
+	Values map[string]string `json:"values,omitempty"`
 }
 
 // The codes the layer answers itself.
 var (
-	SignInNeeded      = Code{"sign_in_needed", 401, "Send a key or sign in."}
-	PermissionNeeded  = Code{"permission_needed", 403, "The key or person lacks the permission named in detail.permission."}
-	FreshSignInNeeded = Code{"fresh_sign_in_needed", 403, "Sign in again, then repeat."}
-	OtherSite         = Code{"other_site", 403, "A write with a cookie must come from the app's own page."}
-	NotFound          = Code{"not_found", 404, "Nothing is at this address."}
-	WrongMethod       = Code{"wrong_method", 405, "The Allow header names the methods this address takes."}
-	InvalidRequest    = Code{"invalid_request", 400, "Correct the parts named in fields."}
-	InvalidNext       = Code{"invalid_next", 400, "next belongs to another question. Start again without it."}
-	TooLarge          = Code{"too_large", 413, "Send a smaller body."}
-	WrongType         = Code{"wrong_content_type", 415, "Send application/json."}
-	TagNeeded         = Code{"tag_needed", 428, "Send If-Match with the ETag of your last read."}
-	TooSlow           = Code{"too_slow", 408, "The body took too long."}
-	Changed           = Code{"changed", 412, "It changed since you read it. Read again."}
-	TooManyWaiting    = Code{"too_many_waiting", 429, "End an open request first."}
-	Stopping          = Code{"stopping", 503, "The server restarts. Try again."}
-	OtherVersion      = Code{"other_version", 409, "The client needs another version of this API. detail names both."}
-	Internal          = Code{"internal_error", 500, "Look for the request_id in the app's log."}
+	SignInNeeded      = Code{"sign_in_needed", 401, "Send a key or sign in.", nil}
+	PermissionNeeded  = Code{"permission_needed", 403, "The key or person lacks the permission named in detail.permission.", map[string]string{"permission": "string"}}
+	FreshSignInNeeded = Code{"fresh_sign_in_needed", 403, "Sign in again, then repeat.", nil}
+	OtherSite         = Code{"other_site", 403, "A write with a cookie must come from the app's own page.", nil}
+	NotFound          = Code{"not_found", 404, "Nothing is at this address.", nil}
+	WrongMethod       = Code{"wrong_method", 405, "The Allow header names the methods this address takes.", nil}
+	InvalidRequest    = Code{"invalid_request", 400, "Correct the parts named in fields.", nil}
+	InvalidNext       = Code{"invalid_next", 400, "next belongs to another question. Start again without it.", nil}
+	TooLarge          = Code{"too_large", 413, "Send a smaller body.", map[string]string{"max_bytes": "integer"}}
+	WrongType         = Code{"wrong_content_type", 415, "Send application/json.", nil}
+	TagNeeded         = Code{"tag_needed", 428, "Send If-Match with the ETag of your last read.", nil}
+	TooSlow           = Code{"too_slow", 408, "The body took too long.", nil}
+	Changed           = Code{"changed", 412, "It changed since you read it. Read again.", nil}
+	TooManyWaiting    = Code{"too_many_waiting", 429, "End an open request first.", map[string]string{"max": "integer"}}
+	Stopping          = Code{"stopping", 503, "The server restarts. Try again.", nil}
+	OtherVersion      = Code{"other_version", 409, "The client needs another version of this API. detail names both.", map[string]string{"server": "string", "needed": "string"}}
+	Internal          = Code{"internal_error", 500, "Look for the request_id in the app's log.", nil}
 )
 
 // Field is one part of a request that was refused, with the values that
@@ -69,6 +72,16 @@ func Refuse(code Code, message string, args ...any) *Error {
 	return &Error{Code: code, Message: fmt.Sprintf(message, args...)}
 }
 
+// declared reports whether the code names every value of the detail.
+func (e *Error) declared() bool {
+	for name := range e.Detail {
+		if e.Code.Values[name] == "" {
+			return false
+		}
+	}
+	return true
+}
+
 type envelope struct {
 	Code      string         `json:"code"`
 	Message   string         `json:"message"`
@@ -91,7 +104,7 @@ func requestID(ctx context.Context) string { id, _ := ctx.Value(idKey{}).(string
 // internal error, whose text goes to the log and never out.
 func (a *API) fail(w http.ResponseWriter, r *http.Request, c *Call, err error) {
 	var e *Error
-	if !errors.As(err, &e) || !a.mayAnswer(c, e.Code) {
+	if !errors.As(err, &e) || !a.mayAnswer(c, e.Code) || !e.declared() {
 		name := ""
 		if c != nil {
 			name = c.Name
