@@ -14,6 +14,7 @@ import (
 // the URL itself can hold a password.
 type Reason int
 
+// The rules, in the order they are checked.
 const (
 	NoScheme          Reason = iota + 1 // no "://", such as a bare host:port
 	Unparsable                          // url.Parse refuses it

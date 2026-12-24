@@ -172,9 +172,9 @@ func (e *ProxyError) Unwrap() error { return e.cause }
 
 // proxyTarget is a proxy URL that passed the check.
 type proxyTarget struct {
+	user               *url.Userinfo
 	scheme, host, addr string
 	port               uint16
-	user               *url.Userinfo
 }
 
 // CheckProxyURL reports whether [WithProxy] can use u, with no network call: nil,
@@ -187,7 +187,7 @@ func CheckProxyURL(u *url.URL) error {
 	return nil
 }
 
-var proxyPorts = map[string]string{"http": "80", "https": "443", "socks5": "1080"}
+var proxyPorts = map[string]string{"http": "80", schemeHTTPS: "443", "socks5": "1080"}
 
 func parseProxyURL(u *url.URL) (*proxyTarget, *ProxyError) {
 	if u == nil {
@@ -226,7 +226,7 @@ func (p *proxyDialer) dialHTTP(ctx context.Context, network, addr string) (net.C
 // dialTLS is the transport's DialTLSContext: the tunnel, then TLS with the
 // server inside it.
 func (p *proxyDialer) dialTLS(ctx context.Context, network, addr string) (net.Conn, error) {
-	conn, err := p.route(ctx, "https", network, addr)
+	conn, err := p.route(ctx, schemeHTTPS, network, addr)
 	if err != nil {
 		return nil, err
 	}
@@ -361,7 +361,7 @@ func (p *proxyDialer) talk(ctx context.Context, conn net.Conn, t *proxyTarget, t
 		}
 		return conn, true, socksConnect(conn, target)
 	}
-	if t.scheme == "https" {
+	if t.scheme == schemeHTTPS {
 		cfg := &tls.Config{MinVersion: tls.VersionTLS12}
 		if p.proxyTLS != nil {
 			cfg = p.proxyTLS.Clone()
@@ -393,7 +393,7 @@ func closed(err error) *ProxyError { return &ProxyError{Reason: ProxyClosed, cau
 func connectAnswer(conn net.Conn) *ProxyError {
 	limited := &io.LimitedReader{R: conn, N: maxConnectResponse}
 	br := bufio.NewReader(limited)
-	resp, err := http.ReadResponse(br, &http.Request{Method: http.MethodConnect})
+	resp, err := http.ReadResponse(br, &http.Request{Method: http.MethodConnect}) //nolint:bodyclose // the body is the tunnel
 	if err != nil {
 		_, broken := errors.AsType[*net.OpError](err)
 		if limited.N > 0 && (broken || errors.Is(err, io.ErrUnexpectedEOF)) {

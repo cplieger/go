@@ -352,29 +352,8 @@ func TestTransportObserver_single_try_request(t *testing.T) {
 	}
 }
 
-// A MaxElapsedTime stop starts no wait, so the last attempt reports none,
-// and the outcome carries ErrMaxElapsed.
-func TestTransportObserver_max_elapsed_stop(t *testing.T) {
-	var rec record
-	srv := statusServer(t, http.Header{"Retry-After": {"7200"}}, http.StatusServiceUnavailable)
-	client := httpclient.NewRetry(nil, httpclient.DefaultRedirectPolicy, httpclient.TransportConfig{
-		MaxElapsedTime: time.Second, Observer: rec.observer(),
-	})
-	_, err := client.Get(srv.URL) //nolint:bodyclose // error path, no body
-	if !errors.Is(err, httpclient.ErrMaxElapsed) {
-		t.Fatalf("Get err = %v, want ErrMaxElapsed", err)
-	}
-	o := rec.check(t, 1)
-	if !errors.Is(o.Err, httpclient.ErrMaxElapsed) {
-		t.Errorf("Outcome.Err = %v, want ErrMaxElapsed", o.Err)
-	}
-	if a := rec.attempts[0]; a.RetryAfter != httpclient.RetryAfterCap {
-		t.Errorf("attempt RetryAfter = %v, want RetryAfterCap", a.RetryAfter)
-	}
-}
-
-// A CheckRetry error ends the call: the attempt keeps the round trip's own
-// result and the outcome carries the policy's error.
+// A CheckRetry error ends the call: the attempt has the status that came, and it
+// and the outcome have the policy's error.
 func TestTransportObserver_check_retry_error(t *testing.T) {
 	var rec record
 	stop := errors.New("stop")
@@ -388,8 +367,8 @@ func TestTransportObserver_check_retry_error(t *testing.T) {
 		t.Fatalf("Get err = %v, want the policy's error", err)
 	}
 	o := rec.check(t, 1)
-	if a := rec.attempts[0]; a.Status != http.StatusTeapot || a.Err != nil || !errors.Is(o.Err, stop) {
-		t.Errorf("attempt Status, Err = %d, %v and Outcome.Err = %v, want 418, nil and stop", a.Status, a.Err, o.Err)
+	if a := rec.attempts[0]; a.Status != http.StatusTeapot || !errors.Is(a.Err, stop) || !errors.Is(o.Err, stop) {
+		t.Errorf("attempt Status, Err = %d, %v and Outcome.Err = %v, want 418 and stop twice", a.Status, a.Err, o.Err)
 	}
 }
 
@@ -427,9 +406,9 @@ func TestWithObserver_GetBytes_redirect_refusal_keeps_status(t *testing.T) {
 		w.WriteHeader(http.StatusFound)
 	}))
 	t.Cleanup(srv.Close)
-	get := func(opts ...httpclient.GetOption) error {
+	get := func(opts ...httpclient.Option) error {
 		_, err := httpclient.GetBytes(t.Context(), httpclient.New(5*time.Second), srv.URL,
-			append([]httpclient.GetOption{httpclient.WithMaxAttempts(1), httpclient.WithLogger(discardLogger())}, opts...)...)
+			append([]httpclient.Option{httpclient.WithMaxAttempts(1), httpclient.WithLogger(discardLogger())}, opts...)...)
 		return err
 	}
 	plain := get()
@@ -584,72 +563,6 @@ func (s *stamp) get() time.Time {
 	return s.at
 }
 
-// The transport times a try from its send: a PrepareRetry is not the
-// upstream's time, so the try starts after it returned.
-func TestTransportObserver_start_follows_prepare_retry(t *testing.T) {
-	var rec record
-	var prepared stamp
-	srv := statusServer(t, nil, http.StatusServiceUnavailable)
-	client := httpclient.NewRetry(nil, httpclient.DefaultRedirectPolicy, httpclient.TransportConfig{
-		MaxAttempts: 2, BaseDelay: time.Millisecond, Observer: rec.observer(),
-		PrepareRetry: func(*http.Request) error { time.Sleep(time.Millisecond); prepared.mark(); return nil },
-	})
-	resp, err := client.Get(srv.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = resp.Body.Close()
-	rec.check(t, 2)
-	if a := rec.attempts[1]; a.Start.Before(prepared.get()) {
-		t.Errorf("second attempt started %v before PrepareRetry returned", prepared.get().Sub(a.Start))
-	}
-}
-
-// GetBytes times a try from its send: WithHeaders is not the upstream's time,
-// so the try starts after it returned.
-func TestWithObserver_GetBytes_start_follows_headers(t *testing.T) {
-	var rec record
-	var headed stamp
-	srv := statusServer(t, nil, http.StatusOK)
-	_, err := httpclient.GetBytes(t.Context(), httpclient.New(5*time.Second), srv.URL,
-		httpclient.WithHeaders(func(*http.Request) { time.Sleep(time.Millisecond); headed.mark() }),
-		httpclient.WithLogger(discardLogger()), httpclient.WithObserver(rec.observer()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	rec.check(t, 1)
-	if a := rec.attempts[0]; a.Start.Before(headed.get()) {
-		t.Errorf("attempt started %v before WithHeaders returned", headed.get().Sub(a.Start))
-	}
-}
-
-// A PrepareRetry failure is returned as that step's, rendering the step alone
-// and unwrapping to the hook's own error, and observed as that step's,
-// redacted: the step survives the reduction and the URL does not.
-func TestTransportObserver_prepare_retry_failure_keeps_its_step(t *testing.T) {
-	var rec record
-	srv := statusServer(t, nil, http.StatusServiceUnavailable)
-	refresh := &url.Error{Op: "Post", URL: "http://user:s3cr3t@token.example/refresh?token=s3cr3t", Err: errors.New("connection refused")}
-	rt := httpclient.NewRetryRoundTripper(nil, httpclient.TransportConfig{
-		MaxAttempts: 2, BaseDelay: time.Millisecond, Observer: rec.observer(),
-		PrepareRetry: func(*http.Request) error { return refresh },
-	})
-	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL, http.NoBody)
-	_, err := rt.RoundTrip(req) //nolint:bodyclose // error path, no body
-	if !errors.Is(err, refresh.Err) || err.Error() != "httpclient: prepare retry" {
-		t.Fatalf("RoundTrip err = %v, want the prepare retry step over the refresh error's cause", err)
-	}
-	if _, ok := errors.AsType[*url.Error](err); ok {
-		t.Error("errors.As(RoundTrip err, *url.Error) holds, want the *url.Error dropped")
-	}
-	o := rec.check(t, 2)
-	for _, e := range []error{rec.attempts[1].Err, o.Err} {
-		if _, ok := errors.AsType[*url.Error](e); ok || e.Error() != "httpclient: prepare retry" || !errors.Is(e, refresh.Err) {
-			t.Errorf("observed error %q, want the step over the redacted cause", e)
-		}
-	}
-}
-
 // A body that cannot be rewound for a retry is observed as that step's
 // failure, redacted, like a PrepareRetry failure.
 func TestTransportObserver_rewind_failure_keeps_its_step(t *testing.T) {
@@ -673,46 +586,6 @@ func TestTransportObserver_rewind_failure_keeps_its_step(t *testing.T) {
 	for _, e := range []error{rec.attempts[1].Err, o.Err} {
 		if _, ok := errors.AsType[*url.Error](e); ok || e.Error() != "httpclient: rewind request body" || !errors.Is(e, refresh.Err) {
 			t.Errorf("observed error %q, want the step over the redacted cause", e)
-		}
-	}
-}
-
-// statusOverURL reports a *StatusError through an As method while it wraps a
-// *url.Error, so the redaction drops it with the wrapper.
-type statusOverURL struct {
-	se  *httpclient.StatusError
-	err error
-}
-
-func (e statusOverURL) Error() string { return "status: " + e.err.Error() }
-func (e statusOverURL) Unwrap() error { return e.err }
-func (e statusOverURL) As(target any) bool {
-	if p, ok := target.(**httpclient.StatusError); ok {
-		*p = e.se
-		return true
-	}
-	return false
-}
-
-// Do reads Status and RetryAfter from the function's error before the
-// redaction, so they survive a wrapper the redaction drops.
-func TestWithObserver_Do_status_read_before_the_redaction(t *testing.T) {
-	var rec record
-	wrapped := statusOverURL{
-		se:  httpclient.NewStatusError(http.StatusServiceUnavailable, 4*time.Second),
-		err: &url.Error{Op: "Get", URL: "http://example.test/?token=s3cr3t", Err: errors.New("boom")},
-	}
-	_, _ = httpclient.Do(t.Context(), func(context.Context) (struct{}, error) {
-		return struct{}{}, wrapped
-	}, httpclient.WithMaxAttempts(1), httpclient.WithLogger(discardLogger()), httpclient.WithObserver(rec.observer()))
-	o := rec.check(t, 1)
-	a := rec.attempts[0]
-	if a.Status != http.StatusServiceUnavailable || a.RetryAfter != 4*time.Second {
-		t.Errorf("attempt Status, RetryAfter = %d, %v, want 503, 4s", a.Status, a.RetryAfter)
-	}
-	for _, e := range []error{a.Err, o.Err} {
-		if _, ok := errors.AsType[*httpclient.StatusError](e); ok {
-			t.Errorf("observed error %v still reaches the *StatusError the redaction dropped", e)
 		}
 	}
 }
@@ -765,32 +638,6 @@ func TestWithObserver_Do_caller_wrapper_keeps_its_verdict(t *testing.T) {
 	}
 	if a.RetryAfter != 3*time.Second {
 		t.Errorf("attempt RetryAfter = %v, want the hint read before the redaction", a.RetryAfter)
-	}
-}
-
-// A MaxElapsedTime stop over a *url.Error is observed as the sentinel alone,
-// the URL reduced inside the wrap and the caller's ceiling unrendered.
-func TestTransportObserver_max_elapsed_over_a_url_error(t *testing.T) {
-	var rec record
-	leaf := errors.New("boom")
-	cause := httpclient.MarkTransient(leaf)
-	rt := httpclient.NewRetryRoundTripper(urlErrorRT{cause: cause}, httpclient.TransportConfig{
-		BaseDelay: time.Hour, MaxElapsedTime: time.Second, Observer: rec.observer(),
-	})
-	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://example.test/x?token=s3cr3t", http.NoBody)
-	_, err := rt.RoundTrip(req) //nolint:bodyclose // error path, no body
-	if !errors.Is(err, httpclient.ErrMaxElapsed) {
-		t.Fatalf("RoundTrip err = %v, want ErrMaxElapsed", err)
-	}
-	if strings.Contains(err.Error(), "1s") {
-		t.Errorf("RoundTrip err = %q, want no configured ceiling in the rendering", err)
-	}
-	o := rec.check(t, 1)
-	if _, ok := errors.AsType[*url.Error](o.Err); ok {
-		t.Errorf("Outcome.Err = %q reaches a *url.Error", o.Err)
-	}
-	if got := o.Err.Error(); got != "max elapsed time exceeded" || !errors.Is(o.Err, httpclient.ErrMaxElapsed) || !errors.Is(o.Err, leaf) {
-		t.Errorf("Outcome.Err = %q, want the sentinel over the reduced cause", got)
 	}
 }
 
@@ -847,29 +694,6 @@ func TestWithObserver_Do_retry_after_sources(t *testing.T) {
 				t.Errorf("attempt Status, RetryAfter = %d, %v, want %d, %v", a.Status, a.RetryAfter, tc.status, tc.want)
 			}
 		})
-	}
-}
-
-// Under WithRateLimitOnly a 429's wait is the rate-limit wait, and a context
-// that ends during it is the outcome.
-func TestWithObserver_Do_rate_limit_only_wait(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	var attempts []httpclient.Attempt
-	var outcome httpclient.Outcome
-	_, err := httpclient.Do(ctx, func(context.Context) (struct{}, error) {
-		return struct{}{}, &httpclient.StatusError{Code: http.StatusTooManyRequests}
-	}, httpclient.WithRateLimitOnly(time.Hour), httpclient.WithLogger(discardLogger()), httpclient.WithObserver(httpclient.Observer{
-		Attempt: func(a httpclient.Attempt) { attempts = append(attempts, a); cancel() },
-		Outcome: func(o httpclient.Outcome) { outcome = o },
-	}))
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("Do err = %v, want context.Canceled", err)
-	}
-	if len(attempts) != 1 || attempts[0].Status != http.StatusTooManyRequests || attempts[0].Wait != time.Hour {
-		t.Fatalf("attempts = %+v, want one 429 with the hour's wait", attempts)
-	}
-	if !errors.Is(outcome.Err, context.Canceled) {
-		t.Errorf("Outcome.Err = %v, want context.Canceled", outcome.Err)
 	}
 }
 

@@ -387,8 +387,6 @@ func dialCase(t *testing.T, r dialFailureRow) proxyCase {
 		addr, handshake = stalledTLSProxy(t), 250*time.Millisecond
 	case "connect_hang_up":
 		addr, roots = connectProxyThen(t, r.Scheme == "https", func(io.ReadWriter) {})
-	case "connect_no_answer":
-		addr, roots = connectProxyThen(t, r.Scheme == "https", func(rw io.ReadWriter) { _, _ = io.Copy(io.Discard, rw) })
 	case "socks_hang_up":
 		addr, op = socksHangUpProxy(t, false), "socks connect"
 	default:
@@ -400,10 +398,6 @@ func dialCase(t *testing.T, r dialFailureRow) proxyCase {
 		markers: markersFor(addr), handshake: handshake, roots: roots,
 	}
 }
-
-// shortensBound reports a row that waits out the CONNECT answer bound, which
-// only a test that is not parallel may shorten.
-func (r dialFailureRow) shortensBound() bool { return r.Fixture == "connect_no_answer" }
 
 // targets are the targets a dial row runs on: a CONNECT opens for an
 // https target alone, and an http one is forwarded to the proxy as it is.
@@ -461,7 +455,7 @@ func doors(t *testing.T) map[string]door {
 				httpclient.WithMaxAttempts(1), httpclient.WithLogger(discardLogger()))
 			return err
 		}},
-		"Do": {typed: true, run: func(t *testing.T, pc proxyCase, target string) error {
+		"Do": {run: func(t *testing.T, pc proxyCase, target string) error {
 			t.Helper()
 			_, err := doRawGet(t, pc.newClient(t), target, httpclient.WithMaxAttempts(1))
 			if err == nil {
@@ -474,7 +468,7 @@ func doors(t *testing.T) map[string]door {
 
 // doRawGet runs Do over a raw client.Do GET of target and returns how many
 // attempts fn made.
-func doRawGet(t *testing.T, client *http.Client, target string, opts ...httpclient.DoOption) (int, error) {
+func doRawGet(t *testing.T, client *http.Client, target string, opts ...httpclient.Option) (int, error) {
 	t.Helper()
 	attempts := 0
 	_, err := httpclient.Do(t.Context(), func(ctx context.Context) (struct{}, error) {
@@ -488,7 +482,7 @@ func doRawGet(t *testing.T, client *http.Client, target string, opts ...httpclie
 			resp.Body.Close()
 		}
 		return struct{}{}, err
-	}, append([]httpclient.DoOption{httpclient.WithLogger(discardLogger())}, opts...)...)
+	}, append([]httpclient.Option{httpclient.WithLogger(discardLogger())}, opts...)...)
 	return attempts, err
 }
 
@@ -505,9 +499,6 @@ func TestProxyConnectError_every_reason_through_every_door(t *testing.T) {
 		targets[name] = []string{"https://" + proxyTarget + "/"}
 	}
 	for _, r := range tbl.DialFailures {
-		if r.shortensBound() {
-			continue // TestProxyConnectError_CONNECT_answer_deadline
-		}
 		name := r.Fixture + "_" + r.Scheme
 		cases[name] = func(t *testing.T) proxyCase { t.Helper(); return dialCase(t, r) }
 		targets[name] = r.targets()
@@ -548,7 +539,7 @@ func TestProxyConnectError_stalled_handshake_retries_through_Do(t *testing.T) {
 	if urlErr, ok := errors.AsType[*url.Error](err); !ok || !urlErr.Timeout() {
 		t.Errorf("errors.AsType[*url.Error] = %v; want one whose Timeout() is true", ok)
 	}
-	pce, ok := errors.AsType[*httpclient.ProxyConnectError](err)
+	pce, ok := httpclient.ProxyConnectErrorOf(err)
 	if !ok {
 		t.Fatalf("Do's error %q holds no *ProxyConnectError", httpclient.LogSafeError(err))
 	}

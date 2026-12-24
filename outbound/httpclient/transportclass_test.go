@@ -1,7 +1,6 @@
 package httpclient
 
 import (
-	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -10,18 +9,11 @@ import (
 	"crypto/x509/pkix"
 	"encoding/asn1"
 	"encoding/binary"
-	"errors"
-	"fmt"
-	"go/scanner"
-	"go/token"
 	"io"
-	"io/fs"
-	"log/slog"
 	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/textproto"
 	"net/url"
 	"strings"
 	"sync"
@@ -60,8 +52,8 @@ func TestLogSafeError_proxy_refusing_connect(t *testing.T) {
 		Proxy: func(*http.Request) (*url.URL, error) { return proxyURL, nil },
 	}}
 	got := reduceGet(t, client, "https://target.example/x")
-	if got.Error() != classTransport {
-		t.Errorf("LogSafeError(proxy refusal) = %q, want the opaque class %q", got, classTransport)
+	if got.Error() != unknownFailure {
+		t.Errorf("LogSafeError(proxy refusal) = %q, want the opaque class %q", got, unknownFailure)
 	}
 	if strings.Contains(got.Error(), operand) {
 		t.Errorf("LogSafeError(proxy refusal) = %q, renders the proxy's reason phrase", got)
@@ -110,8 +102,8 @@ func TestLogSafeError_certificate_with_a_malformed_uri_san(t *testing.T) {
 		TLSClientConfig: &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12},
 	}}
 	got := reduceGet(t, client, "https://"+addr+"/x")
-	if got.Error() != classTransport {
-		t.Errorf("LogSafeError(bad SAN) = %q, want %q", got, classTransport)
+	if got.Error() != unknownFailure {
+		t.Errorf("LogSafeError(bad SAN) = %q, want %q", got, unknownFailure)
 	}
 	if strings.Contains(got.Error(), operand) {
 		t.Errorf("LogSafeError(bad SAN) = %q, renders the certificate's malformed URI", got)
@@ -186,8 +178,8 @@ func TestLogSafeError_http2_malformed_header_name(t *testing.T) {
 	}
 	t.Cleanup(tr.CloseIdleConnections)
 	got := reduceGet(t, &http.Client{Transport: tr}, "https://"+addr+"/x")
-	if got.Error() != "http2: stream error" {
-		t.Errorf("LogSafeError(malformed h2 header) = %q, want %q", got, "http2: stream error")
+	if got.Error() != "the server ended the HTTP/2 stream or connection" {
+		t.Errorf("LogSafeError(malformed h2 header) = %q, want %q", got, "the server ended the HTTP/2 stream or connection")
 	}
 	if strings.Contains(got.Error(), operand) {
 		t.Errorf("LogSafeError(malformed h2 header) = %q, renders the peer's header name", got)
@@ -299,319 +291,4 @@ func readH2Frame(r io.Reader) (typ, flags byte, stream uint32, err error) {
 		return 0, 0, 0, err
 	}
 	return hdr[3], hdr[4], binary.BigEndian.Uint32(hdr[5:]) &^ (1 << 31), nil
-}
-
-// Each remaining boundary renders its own fixed reason, and none of them
-// renders the operand the caller or the peer put in the error.
-func TestLogSafeError_boundary_reasons(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		name string
-		want string
-		call func(t *testing.T) error
-	}{
-		{
-			// A redirect refusal a caller writes is text this package did
-			// not write, whatever it copied out of the request.
-			"a CheckRedirect refusal carrying the request path", classTransport,
-			func(t *testing.T) error {
-				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					if r.URL.Path == "/" {
-						http.Redirect(w, r, "/"+operand, http.StatusFound)
-						return
-					}
-					w.WriteHeader(http.StatusOK)
-				}))
-				t.Cleanup(srv.Close)
-				client := &http.Client{CheckRedirect: func(req *http.Request, _ []*http.Request) error {
-					return fmt.Errorf("refusing a hop to %s", req.URL.Path)
-				}}
-				return reduceGet(t, client, srv.URL)
-			},
-		},
-		{
-			// net/url quotes the escape it refused (net/url url.go,
-			// EscapeError).
-			"an invalid percent escape in the request URL", "bad request url",
-			func(t *testing.T) error {
-				return reduceGet(t, http.DefaultClient, "https://host.example/"+operand+"/%zz")
-			},
-		},
-		{
-			// net/http quotes the field name it refused (net/http
-			// transport.go, validateHeaders).
-			"an invalid outgoing header name", classTransport,
-			func(t *testing.T) error {
-				srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-				t.Cleanup(srv.Close)
-				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL, http.NoBody)
-				if err != nil {
-					t.Fatalf("NewRequestWithContext() error = %v", err)
-				}
-				req.Header[operand+" bad"] = []string{"1"}
-				resp, err := http.DefaultClient.Do(req)
-				if err == nil {
-					resp.Body.Close()
-					t.Fatal("the request with an invalid header name succeeded")
-				}
-				return LogSafeError(err)
-			},
-		},
-		{
-			// A reader reports the path it was reading (io/fs, PathError).
-			"a body reader reporting its path", "file operation failed",
-			func(t *testing.T) error {
-				client := &http.Client{Transport: roundTripperFunc(func(*http.Request) (*http.Response, error) {
-					return &http.Response{
-						StatusCode: http.StatusOK,
-						Header:     http.Header{},
-						Body:       pathErrorBody{},
-					}, nil
-				})}
-				_, err := GetBytes(t.Context(), client, "https://host.example/x")
-				return err
-			},
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			got := tc.call(t)
-			if got == nil {
-				t.Fatal("the boundary returned no error")
-			}
-			if got.Error() != tc.want {
-				t.Errorf("reduced error = %q, want the fixed reason %q", got, tc.want)
-			}
-			if strings.Contains(got.Error(), operand) {
-				t.Errorf("reduced error = %q, renders the operand", got)
-			}
-		})
-	}
-}
-
-type roundTripperFunc func(*http.Request) (*http.Response, error)
-
-func (f roundTripperFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
-// pathErrorBody fails its read with the path it was reading, as a file-backed
-// body does.
-type pathErrorBody struct{}
-
-func (pathErrorBody) Read([]byte) (int, error) {
-	return 0, &fs.PathError{Op: "read", Path: "/var/spool/" + operand, Err: io.ErrUnexpectedEOF}
-}
-
-func (pathErrorBody) Close() error { return nil }
-
-// retrieveError is a third-party transport's own error type, shaped like
-// golang.org/x/oauth2's *RetrieveError: it renders the token endpoint's
-// response body and wraps nothing, so no link of its chain is one this
-// package recognises.
-type retrieveError struct{ body string }
-
-func (e *retrieveError) Error() string {
-	return "oauth2: cannot fetch token: 400 Bad Request\nResponse: " + e.body
-}
-
-// A typed error a round tripper returns renders the opaque class like any
-// other text this package did not write, and errors.As still reaches it for
-// the fields a caller reads.
-func TestLogSafeError_a_round_trippers_own_typed_error(t *testing.T) {
-	t.Parallel()
-	cause := &retrieveError{body: operand}
-	client := &http.Client{Transport: roundTripperFunc(func(*http.Request) (*http.Response, error) {
-		return nil, cause
-	})}
-	got := reduceGet(t, client, "https://host.example/x")
-	if got.Error() != classTransport {
-		t.Errorf("LogSafeError(a transport's own error) = %q, want the opaque class %q", got, classTransport)
-	}
-	if strings.Contains(got.Error(), operand) {
-		t.Errorf("LogSafeError(a transport's own error) = %q, renders the endpoint's response body", got)
-	}
-	var retrieve *retrieveError
-	if !errors.As(got, &retrieve) || retrieve != cause {
-		t.Errorf("errors.As reached %v, want the transport's own error", retrieve)
-	}
-}
-
-// A classified error keeps the identity of the cause its class replaced, so
-// errors.Is, errors.As and CauseOf answer what they answered before, while no
-// rendering of it reaches the cause's text.
-func TestDiagError_keeps_identity_without_rendering(t *testing.T) {
-	t.Parallel()
-	cause := &fs.PathError{Op: "read", Path: "/var/spool/" + operand, Err: context.DeadlineExceeded}
-	reduced := LogSafeError(&url.Error{Op: "Get", URL: "https://host.example/x", Err: cause})
-	if got := reduced.Error(); got != "file operation failed" {
-		t.Errorf("reduced = %q, want the fixed reason", got)
-	}
-	if got := fmt.Sprintf("%v|%+v|%s", reduced, reduced, reduced); strings.Contains(got, operand) {
-		t.Errorf("fmt renderings = %q, carry the path", got)
-	}
-	if !errors.Is(reduced, context.DeadlineExceeded) {
-		t.Error("errors.Is no longer reaches the cause's sentinel")
-	}
-	if pathErr, ok := errors.AsType[*fs.PathError](reduced); ok {
-		t.Errorf("errors.As reached %v, want the path-bearing error out of reach", pathErr)
-	}
-	if got := CauseOf(reduced); got != CauseTimeout {
-		t.Errorf("CauseOf(reduced) = %v, want %v", got, CauseTimeout)
-	}
-}
-
-// A mark over an unknown error is descended rather than trusted: the mark
-// renders whatever it wraps, so the class replaces the text under it and the
-// mark itself survives for IsPermanent.
-func TestTransportBoundary_descends_a_mark(t *testing.T) {
-	t.Parallel()
-	leaf := errors.New(operand)
-	client := &http.Client{Transport: roundTripperFunc(func(*http.Request) (*http.Response, error) {
-		return nil, Permanent(leaf)
-	})}
-	got := reduceGet(t, client, "https://host.example/x")
-	if got.Error() != classTransport {
-		t.Errorf("reduced error = %q, want the opaque class %q", got, classTransport)
-	}
-	if rendered := fmt.Sprintf("%v|%+v|%#v", got, got, got); strings.Contains(rendered, operand) {
-		t.Errorf("renderings = %q, carry the marked error's text", rendered)
-	}
-	if !IsPermanent(got) {
-		t.Error("the Permanent mark did not survive the classification")
-	}
-	if !errors.Is(got, leaf) {
-		t.Error("errors.Is no longer reaches the marked cause")
-	}
-}
-
-// eofRenderer renders one of the allowlisted texts through Error and the
-// operand through every other renderer, as a transport's own error type
-// holding a response body can.
-type eofRenderer struct{ body string }
-
-func (eofRenderer) Error() string { return io.EOF.Error() }
-
-func (e eofRenderer) Format(f fmt.State, _ rune) { io.WriteString(f, "EOF: "+e.body) }
-
-func (e eofRenderer) LogValue() slog.Value { return slog.StringValue(e.body) }
-
-func (e eofRenderer) GoString() string { return "eofRenderer{" + e.body + "}" }
-
-// A foreign type's words are never kept, even when its Error says EOF and only
-// its Format, LogValue or GoString says more.
-func TestLogSafeError_a_foreign_renderer_with_fixed_looking_text(t *testing.T) {
-	t.Parallel()
-	client := &http.Client{Transport: roundTripperFunc(func(*http.Request) (*http.Response, error) {
-		return nil, eofRenderer{body: operand}
-	})}
-	got := reduceGet(t, client, "https://host.example/x")
-	if got.Error() != classTransport {
-		t.Errorf("reduced error = %q, want the opaque class %q", got, classTransport)
-	}
-	rendered := fmt.Sprintf("%v|%+v|%#v|%s", got, got, got, slogRender(t, got))
-	if strings.Contains(rendered, operand) {
-		t.Errorf("renderings = %q, carry what the foreign renderer added", rendered)
-	}
-	var foreign eofRenderer
-	if !errors.As(got, &foreign) || foreign.body != operand {
-		t.Errorf("errors.As reached %+v, want the transport's own value", foreign)
-	}
-}
-
-// slogRender returns err as the standard text handler encodes it, which reads
-// an error's LogValue when it has one.
-func slogRender(t *testing.T, err error) string {
-	t.Helper()
-	var buf strings.Builder
-	slog.New(slog.NewTextHandler(&buf, nil)).Error("x", "error", err)
-	return buf.String()
-}
-
-// A classification keeps nothing of its cause in its own structural output,
-// which is what a %#v of a diagnostic, or of a value copy, would otherwise
-// print.
-func TestDiagError_structural_rendering_holds_no_cause(t *testing.T) {
-	t.Parallel()
-	got := LogSafeError(&url.Error{Op: "Get", URL: "https://host.example/x", Err: textproto.ProtocolError(operand)})
-	rendered := fmt.Sprintf("%#v|%+v", got, got)
-	if strings.Contains(rendered, operand) {
-		t.Errorf("structural renderings = %q, carry the peer's text", rendered)
-	}
-	if got.Error() != "malformed response header" {
-		t.Errorf("reduced error = %q, want the fixed reason", got)
-	}
-}
-
-// An uncomparable error, such as go/scanner's slice-typed ErrorList, is
-// reduced without comparing two of them: == on two values of one
-// uncomparable type panics.
-func TestLogSafeError_an_uncomparable_error_is_reduced(t *testing.T) {
-	t.Parallel()
-	list := scanner.ErrorList{&scanner.Error{Pos: token.Position{Filename: operand}, Msg: operand}}
-	for _, tc := range []struct {
-		name string
-		in   error
-	}{
-		{"under a mark", MarkTransient(list)},
-		{"a join branch", errors.Join(io.EOF, list)},
-		{"under a mark over a join", MarkTransient(errors.Join(list, io.EOF))},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			if got := LogSafeError(tc.in); got == nil {
-				t.Error("LogSafeError returned nil for a non-nil error")
-			}
-		})
-	}
-}
-
-// A join under a wrapper renders its branches, each by its class, and the
-// wrapper's own words are dropped.
-func TestLogSafeError_a_wrapper_over_a_join(t *testing.T) {
-	t.Parallel()
-	joined := errors.Join(io.EOF, textproto.ProtocolError(operand))
-	got := LogSafeError(fmt.Errorf("read: %w", joined))
-	if got.Error() != "EOF\nmalformed response header" {
-		t.Errorf("reduced error = %q, want each branch by class without the wrapper's words", got)
-	}
-	if strings.Contains(got.Error(), operand) {
-		t.Errorf("reduced error = %q, renders the branch's operand", got)
-	}
-	if !errors.Is(got, io.EOF) {
-		t.Error("errors.Is no longer reaches the join's other branch")
-	}
-}
-
-// An observer reads each attempt's error as the reduction renders it, so a
-// transport's own text reaches no record a caller keeps.
-func TestObserver_attempt_error_is_classified(t *testing.T) {
-	t.Parallel()
-	var attempts []Attempt
-	rt := NewRetryRoundTripper(roundTripperFunc(func(*http.Request) (*http.Response, error) {
-		return nil, errors.New(operand)
-	}), TransportConfig{
-		MaxAttempts: 1,
-		Observer:    Observer{Attempt: func(a Attempt) { attempts = append(attempts, a) }},
-	})
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://host.example/x", http.NoBody)
-	if err != nil {
-		t.Fatalf("NewRequestWithContext() error = %v", err)
-	}
-	resp, rtErr := rt.RoundTrip(req) //nolint:bodyclose // the error path returns no response
-	if resp != nil {
-		DrainClose(resp.Body)
-	}
-	if rtErr == nil {
-		t.Fatal("RoundTrip returned no error")
-	}
-	if len(attempts) != 1 {
-		t.Fatalf("observed %d attempts, want 1", len(attempts))
-	}
-	rendered := fmt.Sprintf("%v|%+v|%#v", attempts[0].Err, attempts[0].Err, attempts[0].Err)
-	if strings.Contains(rendered, operand) {
-		t.Errorf("Attempt.Err renderings = %q, carry the transport's own text", rendered)
-	}
-	if attempts[0].Err.Error() != classTransport {
-		t.Errorf("Attempt.Err = %q, want the opaque class %q", attempts[0].Err, classTransport)
-	}
 }

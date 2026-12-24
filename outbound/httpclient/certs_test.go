@@ -14,7 +14,7 @@
 // certificate-generation code is never linked into a consumer's production
 // binary: it is reachable only from the _test.go files that import it, the same
 // way the standard library ships net/http/httptest alongside net/http.
-package certtest
+package httpclient
 
 import (
 	"crypto/ecdsa"
@@ -40,7 +40,7 @@ func SelfSignedCA(tb testing.TB) []byte {
 	tb.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
-		tb.Fatalf("certtest: generate key: %v", err)
+		tb.Fatalf("generate key: %v", err)
 	}
 	tmpl := &x509.Certificate{
 		SerialNumber:          big.NewInt(1),
@@ -53,7 +53,7 @@ func SelfSignedCA(tb testing.TB) []byte {
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
 	if err != nil {
-		tb.Fatalf("certtest: create certificate: %v", err)
+		tb.Fatalf("create certificate: %v", err)
 	}
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 }
@@ -68,7 +68,7 @@ func WriteSelfSignedCA(tb testing.TB) string {
 	tb.Helper()
 	path := filepath.Join(tb.TempDir(), "ca.pem")
 	if err := os.WriteFile(path, SelfSignedCA(tb), 0o600); err != nil {
-		tb.Fatalf("certtest: write CA file: %v", err)
+		tb.Fatalf("write CA file: %v", err)
 	}
 	return path
 }

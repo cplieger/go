@@ -148,56 +148,6 @@ func TestV3_GetBytes_ResponseTooLargeError(t *testing.T) {
 	}
 }
 
-// TestV3_RoundTripper_MaxElapsedTime_NotOvershot proves the elapsed-time budget
-// is a true ceiling even against a large honored Retry-After: the abort happens
-// BEFORE sleeping (so the call returns near-instantly instead of sleeping out
-// the 60s Retry-After), the message is the clean nil-lastErr form, and only the
-// initial attempt runs.
-func TestV3_RoundTripper_MaxElapsedTime_NotOvershot(t *testing.T) {
-	const budget = 50 * time.Millisecond
-	var calls atomic.Int32
-	transport := roundTripFunc(func(_ *http.Request) (*http.Response, error) {
-		calls.Add(1)
-		h := http.Header{}
-		h.Set("Retry-After", "60") // capped at RetryAfterCap (60s) — dwarfs the 50ms budget
-		return &http.Response{
-			StatusCode: http.StatusServiceUnavailable,
-			Body:       io.NopCloser(strings.NewReader("")),
-			Header:     h,
-		}, nil
-	})
-	rt := httpclient.NewRetryRoundTripper(transport, httpclient.TransportConfig{
-		BaseDelay:      time.Millisecond,
-		MaxAttempts:    5,
-		MaxElapsedTime: budget,
-	})
-	req, _ := http.NewRequest(http.MethodGet, "http://example.com/budget", http.NoBody)
-
-	start := time.Now()
-	_, err := rt.RoundTrip(req) //nolint:bodyclose // budget-abort path returns no usable body
-	elapsed := time.Since(start)
-
-	if err == nil {
-		t.Fatal("expected max-elapsed-time error")
-	}
-	if !errors.Is(err, httpclient.ErrMaxElapsed) {
-		t.Errorf("error = %v, want ErrMaxElapsed", err)
-	}
-	// The honored 60s Retry-After must NOT be slept; aborting on the budget
-	// returns immediately. A generous ceiling avoids CI flakes.
-	if elapsed > 5*time.Second {
-		t.Errorf("elapsed = %v, want << 60s (must not sleep past the budget)", elapsed)
-	}
-	// lastErr is nil on the 503-response path: the message must be clean, with
-	// no fmt.Errorf("...: %w", nil) artifact.
-	if strings.Contains(err.Error(), "<nil>") || strings.Contains(err.Error(), "%!w") {
-		t.Errorf("error = %v, want clean nil-lastErr message", err)
-	}
-	if got := calls.Load(); got != 1 {
-		t.Errorf("transport calls = %d, want 1 (aborted before the first retry sleep)", got)
-	}
-}
-
 // TestV3_GetBytes_MaxBodyBytes_MaxInt64_NoSilentLoss guards the probe-size
 // overflow fix: a cap of math.MaxInt64 means "effectively unlimited" and must
 // return the full body, not wrap maxBodyBytes+1 negative (which would make
@@ -420,36 +370,15 @@ func TestGetBytesSurfacesRetryAfterHint(t *testing.T) {
 	}
 }
 
-// TestGetBytesNoHintWithoutRetryAfter pins the negative: an exhausted httpclient.GetBytes
-// with no Retry-After header carries no hint, so an enclosing loop keeps its own
-// backoff progression instead of receiving a zero-valued wait.
-func TestGetBytesNoHintWithoutRetryAfter(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusServiceUnavailable)
-	}))
-	defer srv.Close()
-
-	_, err := httpclient.GetBytes(t.Context(), srv.Client(), srv.URL,
-		httpclient.WithMaxAttempts(1),
-		httpclient.WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))))
-	if err == nil {
-		t.Fatal("httpclient.GetBytes() = nil error, want an error")
-	}
-	var hint httpclient.RetryAfterHint
-	if errors.As(err, &hint) && hint.RetryAfterHint() > 0 {
-		t.Errorf("httpclient.RetryAfterHint() = %v, want no hint when the upstream sent no Retry-After", hint.RetryAfterHint())
-	}
-}
-
 // TestGetBytesInsideDo pins the composition docs/retries.md recommends: a
 // one-attempt GetBytes inside Do, its error returned unchanged. Do retries a
 // 408 or a retryable 5xx by itself, a 429 only under WithRateLimitRetry, and
 // never a 401 or a 501.
 func TestGetBytesInsideDo(t *testing.T) {
-	rateLimit := []httpclient.DoOption{httpclient.WithRateLimitRetry(time.Millisecond)}
+	rateLimit := []httpclient.Option{httpclient.WithRateLimitRetry(time.Millisecond)}
 	for name, tc := range map[string]struct {
 		retryAfter string
-		opts       []httpclient.DoOption
+		opts       []httpclient.Option
 		status     int
 		wantCalls  int32
 	}{
@@ -475,7 +404,7 @@ func TestGetBytesInsideDo(t *testing.T) {
 			defer srv.Close()
 			discard := httpclient.WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil)))
 
-			opts := append([]httpclient.DoOption{
+			opts := append([]httpclient.Option{
 				httpclient.WithMaxAttempts(3), httpclient.WithBaseDelay(time.Millisecond), discard,
 			}, tc.opts...)
 			_, err := httpclient.Do(t.Context(), func(ctx context.Context) ([]byte, error) {

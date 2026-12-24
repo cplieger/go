@@ -39,11 +39,10 @@ func socksLogin(conn net.Conn, user *url.Userinfo) *ProxyError {
 	case choice[0] != socksVersion || choice[1] != socksPassword || user == nil:
 		return &ProxyError{Reason: ProxyBadResponse}
 	}
-	// proxyrule.CheckURL holds both to the 255 bytes a length byte can say.
 	name := user.Username()
 	pass, _ := user.Password()
-	login := append([]byte{1, byte(len(name))}, name...)
-	login = append(append(login, byte(len(pass))), pass...)
+	login := append([]byte{1, byte(len(name))}, name...)    //nolint:gosec // G115: CheckURL holds it to 255
+	login = append(append(login, byte(len(pass))), pass...) //nolint:gosec // G115: CheckURL holds it to 255
 	status, err := exchange(conn, login, 2)
 	switch {
 	case err != nil:
@@ -63,7 +62,7 @@ func socksConnect(conn net.Conn, target string) *ProxyError {
 	req := []byte{socksVersion, 1, 0}
 	switch ip, err := netip.ParseAddr(host); {
 	case err != nil:
-		req = append(append(req, socksName, byte(len(host))), host...) // checked: at most 253 bytes
+		req = append(append(req, socksName, byte(len(host))), host...) //nolint:gosec // G115: a checked name has at most 253 bytes
 	case ip.Is4():
 		req = append(append(req, socksIPv4), ip.AsSlice()...)
 	default:

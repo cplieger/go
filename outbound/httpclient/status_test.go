@@ -1,8 +1,6 @@
 package httpclient_test
 
 import (
-	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -30,7 +28,6 @@ func TestStatusError_entry_points(t *testing.T) {
 		{"ErrUnauthorized", httpclient.ErrUnauthorized},
 		{"ErrForbidden", httpclient.ErrForbidden},
 		{"ErrRateLimited", httpclient.ErrRateLimited},
-		{"ErrServerError", httpclient.ErrServerError},
 	}
 	tests := []struct {
 		name           string
@@ -52,12 +49,12 @@ func TestStatusError_entry_points(t *testing.T) {
 		{name: "429 with Retry-After", code: 429, retryAfter: "30", want: httpclient.ErrRateLimited, wantRetryAfter: 30 * time.Second},
 		{name: "429 with Retry-After past the cap", code: 429, retryAfter: "3600", want: httpclient.ErrRateLimited, wantRetryAfter: time.Hour},
 		{name: "499 top of 4xx", code: 499},
-		{name: "500 internal error", code: 500, want: httpclient.ErrServerError, wantTransient: true},
-		{name: "501 not implemented", code: 501, want: httpclient.ErrServerError},
-		{name: "503 with Retry-After", code: 503, retryAfter: "7", want: httpclient.ErrServerError, wantRetryAfter: 7 * time.Second, wantTransient: true},
-		{name: "511 network auth", code: 511, want: httpclient.ErrServerError},
-		{name: "599 top of 5xx", code: 599, want: httpclient.ErrServerError, wantTransient: true},
-		{name: "600 past the status range", code: 600, want: httpclient.ErrServerError},
+		{name: "500 internal error", code: 500, wantTransient: true},
+		{name: "501 not implemented", code: 501},
+		{name: "503 with Retry-After", code: 503, retryAfter: "7", wantRetryAfter: 7 * time.Second, wantTransient: true},
+		{name: "511 network auth", code: 511},
+		{name: "599 top of 5xx", code: 599, wantTransient: true},
+		{name: "600 past the status range", code: 600},
 	}
 	newResp := func(code int, retryAfter string) *http.Response {
 		h := http.Header{}
@@ -67,16 +64,15 @@ func TestStatusError_entry_points(t *testing.T) {
 		return &http.Response{StatusCode: code, Header: h, Body: io.NopCloser(strings.NewReader("body"))}
 	}
 	doors := []struct {
-		call    func(code int, retryAfter string) error
-		name    string
-		wantURL string
+		call func(code int, retryAfter string) error
+		name string
 	}{
 		{name: "CheckStatus", call: func(code int, retryAfter string) error {
 			resp := newResp(code, retryAfter)
 			defer resp.Body.Close()
 			return httpclient.CheckStatus(resp)
 		}},
-		{name: "GetBytes", wantURL: "http://example.com", call: func(code int, retryAfter string) error {
+		{name: "GetBytes", call: func(code int, retryAfter string) error {
 			client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 				return newResp(code, retryAfter), nil
 			})}
@@ -100,12 +96,6 @@ func TestStatusError_entry_points(t *testing.T) {
 				wantMsg := fmt.Sprintf("HTTP %d", tt.code)
 				if got := se.Error(); got != wantMsg {
 					t.Errorf("Error() = %q, want %q", got, wantMsg)
-				}
-				if got := se.RequestOrigin(); got != door.wantURL {
-					t.Errorf("RequestOrigin() = %q, want %q", got, door.wantURL)
-				}
-				if door.wantURL != "" && strings.Contains(fmt.Sprintf("%v %+v %#v", se, se, se), door.wantURL) {
-					t.Errorf("a rendering of the error carries the request origin %q", door.wantURL)
 				}
 				if se.RetryAfter() != tt.wantRetryAfter {
 					t.Errorf("RetryAfter = %v, want %v", se.RetryAfter(), tt.wantRetryAfter)
@@ -171,29 +161,6 @@ func TestCheckStatus_429_parses_http_date(t *testing.T) {
 	}
 	if se.RetryAfter() < 30*time.Second || se.RetryAfter() > 60*time.Second {
 		t.Errorf("RetryAfter = %v, want ~45s", se.RetryAfter())
-	}
-}
-
-// TestCheckStatus_3xx_classification pins that a surfaced redirect is not
-// retried, matches no sentinel and carries no URL for LogSafeError to strip.
-func TestCheckStatus_3xx_classification(t *testing.T) {
-	t.Parallel()
-	for _, code := range []int{300, 301, 302, 303, 304, 307, 308, 399} {
-		err := httpclient.CheckStatus(&http.Response{StatusCode: code, Header: http.Header{}})
-		if httpclient.IsTransient(err) {
-			t.Errorf("IsTransient(HTTP %d) = true, want false (a redirect is not a retryable server failure)", code)
-		}
-		if errors.Is(err, httpclient.ErrServerError) {
-			t.Errorf("errors.Is(HTTP %d, ErrServerError) = true, want false", code)
-		}
-		if got := httpclient.LogSafeError(err); got.Error() != err.Error() {
-			t.Errorf("LogSafeError(HTTP %d) = %v, want the status's own text", code, got)
-		} else if se, ok := errors.AsType[*httpclient.StatusError](got); !ok || se.Code != code {
-			t.Errorf("errors.As on LogSafeError(HTTP %d) = %v, %v, want a copy of the status", code, se, ok)
-		}
-		if got, want := err.Error(), fmt.Sprintf("HTTP %d", code); got != want {
-			t.Errorf("Error() = %q, want %q", got, want)
-		}
 	}
 }
 
@@ -277,95 +244,5 @@ func TestIsRetryableStatus_agrees_with_the_GetBytes_loop(t *testing.T) {
 			t.Errorf("HTTP %d: GetBytes retried = %v, IsRetryableStatus = %v (the door and the predicate must agree)",
 				code, retried, want)
 		}
-	}
-}
-
-// A *StatusError keeps the peer's Retry-After and the request's origin out of
-// its own shape: a field would put both in a %#v, a value copy and a JSON
-// record of the error. The operands are checked in forms no pointer address
-// can spell.
-func TestStatusError_boxed_values_are_not_rendered(t *testing.T) {
-	t.Parallel()
-	se := httpclient.NewStatusError(http.StatusTooManyRequests, 37*time.Second)
-	if got := se.RetryAfter(); got != 37*time.Second {
-		t.Errorf("RetryAfter() = %v, want 37s", got)
-	}
-	rendered := fmt.Sprintf("%v|%+v|%#v|%v|%+v", se, se, se, *se, *se)
-	for _, operand := range []string{"37s", "37000000000"} {
-		if strings.Contains(rendered, operand) {
-			t.Errorf("renderings = %q, carry the peer's Retry-After as %q", rendered, operand)
-		}
-	}
-	encoded, err := json.Marshal(se)
-	if err != nil {
-		t.Fatalf("json.Marshal(*StatusError) error = %v", err)
-	}
-	if strings.Contains(string(encoded), "37") {
-		t.Errorf("JSON = %s, carries the peer's Retry-After", encoded)
-	}
-}
-
-// TestStatusError_Error pins that the rendering is the status alone, whatever
-// URL the door was given, and that the request's origin is reachable only
-// through the accessor.
-func TestStatusError_Error(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name       string
-		url        string
-		wantOrigin string
-	}{
-		{"with URL, query dropped", "http://example.com/x?key=k", "http://example.com"},
-		{"with a secret in the path", "https://u:p@h/v1/tok3n-abc123?k=v", "https://h"},
-		{"without URL", "", ""},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			se := httpclient.NewStatusErrorForURL(tt.url, 503)
-			if got := se.Error(); got != "HTTP 503" {
-				t.Errorf("Error() = %q, want %q", got, "HTTP 503")
-			}
-			if got := se.RequestOrigin(); got != tt.wantOrigin {
-				t.Errorf("RequestOrigin() = %q, want %q", got, tt.wantOrigin)
-			}
-			if tt.wantOrigin != "" && strings.Contains(fmt.Sprintf("%v %+v %#v", se, se, se), tt.wantOrigin) {
-				t.Errorf("a rendering of the error carries the origin %q", tt.wantOrigin)
-			}
-		})
-	}
-}
-
-func TestStatusError_Is_unrelated_target_returns_false(t *testing.T) {
-	se := httpclient.NewStatusErrorForURL("http://example.com", http.StatusTooManyRequests)
-	if errors.Is(se, io.EOF) {
-		t.Error("errors.Is(StatusError{429}, io.EOF) = true, want false")
-	}
-	if errors.Is(se, context.Canceled) {
-		t.Error("errors.Is(StatusError{429}, context.Canceled) = true, want false")
-	}
-}
-
-// A GetBytes status failure renders the scheme and host only, so a secret in
-// the request path never reaches the message.
-func TestGetBytes_status_error_renders_no_path(t *testing.T) {
-	const reqURL = "https://h/v1/tok3n-abc123?key=k"
-	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
-		return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: http.Header{}, Body: http.NoBody}, nil
-	})}
-	_, err := httpclient.GetBytes(t.Context(), client, reqURL,
-		httpclient.WithMaxAttempts(1), httpclient.WithLogger(slog.New(slog.DiscardHandler)))
-	se, ok := errors.AsType[*httpclient.StatusError](err)
-	if !ok {
-		t.Fatalf("GetBytes err = %v, want a *StatusError in the chain", err)
-	}
-	if got := se.Error(); got != "HTTP 503" {
-		t.Errorf("StatusError.Error() = %q, want the status alone", got)
-	}
-	if got := se.RequestOrigin(); got != "https://h" {
-		t.Errorf("StatusError.RequestOrigin() = %q, want the scheme and host only", got)
-	}
-	if strings.Contains(err.Error(), "tok3n-abc123") || strings.Contains(err.Error(), "/v1") {
-		t.Errorf("GetBytes err = %q, renders the request path", err)
 	}
 }

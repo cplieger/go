@@ -7,59 +7,14 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"slices"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/cplieger/go/outbound/httpclient/certtest"
 )
-
-func TestCertPool(t *testing.T) {
-	t.Run("the pool holds the given CA and no other anchor", func(t *testing.T) {
-		caPEM := certtest.SelfSignedCA(t)
-		pool, err := CertPool(caPEM)
-		if err != nil {
-			t.Fatalf("CertPool: %v", err)
-		}
-		want := x509.NewCertPool()
-		want.AddCert(parseCert(t, caPEM))
-		if !pool.Equal(want) {
-			t.Error("the pool is not exactly the given CA")
-		}
-	})
-
-	t.Run("no certs is a loud error", func(t *testing.T) {
-		for _, bad := range [][]byte{nil, {}, []byte("not a pem"), []byte("-----BEGIN CERTIFICATE-----\nnonsense\n-----END CERTIFICATE-----\n")} {
-			pool, err := CertPool(bad)
-			if !errors.Is(err, ErrNoCertsInPEM) {
-				t.Errorf("CertPool(%q) err = %v, want ErrNoCertsInPEM", bad, err)
-			}
-			if pool != nil {
-				t.Errorf("CertPool(%q) pool = non-nil, want nil on error", bad)
-			}
-		}
-	})
-
-	t.Run("a junk block between two certificates is skipped", func(t *testing.T) {
-		first, second := certtest.SelfSignedCA(t), certtest.SelfSignedCA(t)
-		mixed := slices.Concat(first, []byte("\n-----BEGIN CERTIFICATE-----\nnotvalidbase64\n-----END CERTIFICATE-----\n"), second)
-		pool, err := CertPool(mixed)
-		if err != nil {
-			t.Fatalf("CertPool: %v", err)
-		}
-		want := x509.NewCertPool()
-		want.AddCert(parseCert(t, first))
-		want.AddCert(parseCert(t, second))
-		if !pool.Equal(want) {
-			t.Error("the pool is not exactly the two certificates")
-		}
-	})
-}
 
 func TestCATransport(t *testing.T) {
 	t.Run("pins CA with verification on and TLS 1.2 floor", func(t *testing.T) {
-		tr, err := CATransport(certtest.SelfSignedCA(t))
+		tr, err := CATransport(SelfSignedCA(t))
 		if err != nil {
 			t.Fatalf("CATransport: %v", err)
 		}
@@ -118,7 +73,7 @@ func TestCATransport_verification(t *testing.T) {
 
 	// A transport pinning an unrelated CA must reject the server with a
 	// certificate/authority error, proving the pin is enforced, not bypassed.
-	wrong, err := CATransport(certtest.SelfSignedCA(t))
+	wrong, err := CATransport(SelfSignedCA(t))
 	if err != nil {
 		t.Fatalf("CATransport(wrongCA): %v", err)
 	}
@@ -145,28 +100,6 @@ func parseCert(t *testing.T, pemBytes []byte) *x509.Certificate {
 		t.Fatal(err)
 	}
 	return cert
-}
-
-func FuzzCertPool(f *testing.F) {
-	f.Add(certtest.SelfSignedCA(f))
-	f.Add([]byte(""))
-	f.Add([]byte("garbage"))
-	f.Add([]byte("-----BEGIN CERTIFICATE-----\nnotbase64\n-----END CERTIFICATE-----\n"))
-	f.Fuzz(func(t *testing.T, pemBytes []byte) {
-		pool, err := CertPool(pemBytes)
-		// The ballot's reference: the standard library's PEM loading into a
-		// fresh pool.
-		ref := x509.NewCertPool()
-		if !ref.AppendCertsFromPEM(pemBytes) {
-			if pool != nil || !errors.Is(err, ErrNoCertsInPEM) {
-				t.Fatalf("CertPool = (%v, %v), want (nil, ErrNoCertsInPEM)", pool, err)
-			}
-			return
-		}
-		if err != nil || !pool.Equal(ref) {
-			t.Fatalf("CertPool = (%v, %v), want the reference pool", pool, err)
-		}
-	})
 }
 
 // Transport returns a new transport on each call, so tuning one leaves every

@@ -21,9 +21,6 @@ func TestProxyConnectErrorOf_reads_each_reason_from_a_raw_client(t *testing.T) {
 		cases["CONNECT_"+strconv.Itoa(r.Status)] = func(t *testing.T) proxyCase { t.Helper(); return connectCase(t, r) }
 	}
 	for _, r := range tbl.DialFailures {
-		if r.shortensBound() {
-			continue // TestProxyConnectError_CONNECT_answer_deadline
-		}
 		cases[r.Fixture+"_"+r.Scheme] = func(t *testing.T) proxyCase { t.Helper(); return dialCase(t, r) }
 	}
 	for name, mk := range cases {

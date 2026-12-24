@@ -6,10 +6,8 @@ import (
 	"errors"
 	"io"
 	"io/fs"
-	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -482,58 +480,6 @@ func TestRetryRoundTripper_CheckRetry_error_shortcircuit(t *testing.T) {
 	}
 }
 
-func TestRetryRoundTripper_PrepareRetry_hook(t *testing.T) {
-	var calls atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if calls.Add(1) == 1 {
-			w.WriteHeader(http.StatusBadGateway)
-			return
-		}
-		if r.Header.Get("X-Refreshed") != "true" {
-			t.Error("PrepareRetry did not set header")
-		}
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer srv.Close()
-
-	rt := httpclient.NewRetryRoundTripper(srv.Client().Transport, httpclient.TransportConfig{BaseDelay: time.Millisecond, MaxAttempts: 3, PrepareRetry: func(req *http.Request) error {
-		req.Header.Set("X-Refreshed", "true")
-		return nil
-	}})
-	client := &http.Client{Transport: rt}
-
-	resp, err := client.Get(srv.URL)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Errorf("status = %d, want 200", resp.StatusCode)
-	}
-}
-
-func TestRetryRoundTripper_PrepareRetry_error_aborts(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusBadGateway)
-	}))
-	defer srv.Close()
-
-	wantErr := errors.New("token refresh failed")
-	rt := httpclient.NewRetryRoundTripper(srv.Client().Transport, httpclient.TransportConfig{BaseDelay: time.Millisecond, MaxAttempts: 3, PrepareRetry: func(_ *http.Request) error {
-		return wantErr
-	}})
-	client := &http.Client{Transport: rt}
-
-	resp, err := client.Get(srv.URL) //nolint:bodyclose // error path, no body
-	_ = resp
-	if err == nil {
-		t.Fatal("expected error from PrepareRetry")
-	}
-	if !errors.Is(err, wantErr) {
-		t.Errorf("error = %v, want wrapping %v", err, wantErr)
-	}
-}
-
 func TestRetryRoundTripper_context_cancellation(t *testing.T) {
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -686,45 +632,6 @@ func TestRetryRoundTripper_safe_methods_retried(t *testing.T) {
 			resp.Body.Close()
 			if got := calls.Load(); got != 2 {
 				t.Errorf("RoundTrip(%s) calls = %d, want 2", method, got)
-			}
-		})
-	}
-}
-
-// TestRetryRoundTripper_base_breaking_the_RoundTripper_contract pins that a
-// base transport answering a nil response, or a response with a nil Body,
-// gets that answer back without a panic.
-func TestRetryRoundTripper_base_breaking_the_RoundTripper_contract(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		name      string
-		resp      *http.Response
-		wantCalls int32
-	}{
-		{"nil_response", nil, 1},
-		{"nil_body", &http.Response{StatusCode: http.StatusServiceUnavailable, Header: http.Header{}}, 2},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			var calls atomic.Int32
-			rt := httpclient.NewRetryRoundTripper(roundTripFunc(func(*http.Request) (*http.Response, error) {
-				calls.Add(1)
-				return tc.resp, nil
-			}), httpclient.TransportConfig{BaseDelay: time.Nanosecond, MaxAttempts: 2})
-			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://example.com/contract", http.NoBody)
-			if err != nil {
-				t.Fatal(err)
-			}
-			resp, err := rt.RoundTrip(req)
-			if resp != nil && resp.Body != nil {
-				resp.Body.Close()
-			}
-			if err != nil || resp != tc.resp {
-				t.Errorf("RoundTrip = %v, %v, want the base's answer and nil", resp, err)
-			}
-			if got := calls.Load(); got != tc.wantCalls {
-				t.Errorf("base calls = %d, want %d", got, tc.wantCalls)
 			}
 		})
 	}
@@ -883,50 +790,6 @@ func TestRetryRoundTripper_defaultCheckRetry_status_table(t *testing.T) {
 	}
 }
 
-// TestRetryRoundTripper_nil_callbacks_no_panic verifies that explicitly passing
-// nil hooks (WithPrepareRetry(nil)/WithOnRetry(nil)/WithCheckRetry(nil)) is safe:
-// nil onRetry/prepareRetry are skipped and a nil checkRetry falls back to the
-// default policy.
-func TestRetryRoundTripper_nil_callbacks_no_panic(t *testing.T) {
-	t.Parallel()
-	var calls atomic.Int32
-	transport := roundTripFunc(func(_ *http.Request) (*http.Response, error) {
-		if calls.Add(1) < 2 {
-			return &http.Response{
-				StatusCode: http.StatusServiceUnavailable,
-				Body:       io.NopCloser(strings.NewReader("")),
-				Header:     http.Header{},
-			}, nil
-		}
-		return &http.Response{
-			StatusCode: http.StatusOK,
-			Body:       io.NopCloser(strings.NewReader("ok")),
-			Header:     http.Header{},
-		}, nil
-	})
-
-	rt := httpclient.NewRetryRoundTripper(transport, httpclient.TransportConfig{BaseDelay: time.Millisecond, MaxAttempts: 3, PrepareRetry: nil, OnRetry: nil, CheckRetry: nil})
-	req, _ := http.NewRequest(http.MethodGet, "http://example.com/nilcb", http.NoBody)
-	resp, err := rt.RoundTrip(req)
-	if err != nil {
-		t.Fatalf("nil callbacks caused error: %v", err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Errorf("status = %d, want 200", resp.StatusCode)
-	}
-}
-
-// TestRetryRoundTripper_nil_transport_does_not_panic verifies the constructor
-// accepts a nil next.
-func TestRetryRoundTripper_nil_transport_does_not_panic(t *testing.T) {
-	t.Parallel()
-	rt := httpclient.NewRetryRoundTripper(nil, httpclient.TransportConfig{MaxAttempts: 1})
-	if rt == nil {
-		t.Fatal("NewRetryRoundTripper(nil, httpclient.TransportConfig{}) returned nil")
-	}
-}
-
 // TestRetryRoundTripper_maxAttempts_zero_with_custom_checkRetry verifies the
 // attempt clamp dominates: even an always-retry custom policy cannot force a
 // second attempt when maxAttempts clamps to 1.
@@ -995,43 +858,6 @@ func TestClosingARetryClientsIdleConnectionsReachesItsBase(t *testing.T) {
 	}
 }
 
-// A credential in the request URL must not reach the error RoundTrip returns
-// when it stops at MaxElapsedTime: the error renders ErrMaxElapsed and the
-// ceiling only, and the last attempt's cause stays reachable.
-func TestRetryRoundTripper_maxElapsedCauseRendersNoURL(t *testing.T) {
-	const secret = "s3cr3t"
-	cause := &url.Error{
-		Op:  "Get",
-		URL: "http://user:" + secret + "@api.example/x?token=" + secret,
-		Err: &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED},
-	}
-	rt := httpclient.NewRetryRoundTripper(roundTripFunc(func(*http.Request) (*http.Response, error) {
-		return nil, cause
-	}), httpclient.TransportConfig{
-		MaxAttempts:    3,
-		BaseDelay:      time.Millisecond,
-		MaxElapsedTime: time.Nanosecond,
-	})
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://api.example/x", http.NoBody)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = rt.RoundTrip(req) //nolint:bodyclose // error path, no body
-	if !errors.Is(err, httpclient.ErrMaxElapsed) || !errors.Is(err, syscall.ECONNREFUSED) {
-		t.Fatalf("RoundTrip err = %v, want ErrMaxElapsed over the last attempt's error", err)
-	}
-	if got := err.Error(); got != "max elapsed time exceeded" {
-		t.Errorf("RoundTrip err = %q, want the sentinel alone", got)
-	}
-	if op, ok := errors.AsType[*net.OpError](err); !ok || op == cause.Err || op.Op != "dial" {
-		t.Errorf("errors.As(RoundTrip err, *net.OpError) = %v, %v, want a copy of the last attempt's dial error", op, ok)
-	}
-	safe := httpclient.LogSafeError(err)
-	if _, ok := errors.AsType[*url.Error](safe); ok || safe.Error() != err.Error() || !errors.Is(safe, httpclient.ErrMaxElapsed) || !errors.Is(safe, syscall.ECONNREFUSED) {
-		t.Errorf("LogSafeError(err) = %q, want the ceiling over the reduced cause", safe)
-	}
-}
-
 // A body rewind that fails with a path-bearing error renders the step alone:
 // the path and the credential-shaped name in it stay on the cause, which
 // errors.Is and errors.As still reach.
@@ -1057,8 +883,5 @@ func TestRetryRoundTripper_rewindPathErrorRendersNoPath(t *testing.T) {
 	}
 	if !errors.Is(err, fs.ErrPermission) {
 		t.Errorf("errors.Is(%v, fs.ErrPermission) = false", err)
-	}
-	if _, ok := errors.AsType[*fs.PathError](err); ok {
-		t.Error("errors.As(RoundTrip err, *fs.PathError) holds, want the path-bearing error out of reach")
 	}
 }

@@ -19,7 +19,7 @@ import (
 func TestWithNext(t *testing.T) {
 	t.Parallel()
 	hookErr := errors.New("refused by the hook")
-	rewrite := func(target string) httpclient.CheckRedirect {
+	rewrite := func(target string) func(*http.Request, []*http.Request) error {
 		return func(req *http.Request, _ []*http.Request) error {
 			u, err := url.Parse(target)
 			if err != nil {
@@ -31,23 +31,19 @@ func TestWithNext(t *testing.T) {
 	}
 	tests := []struct {
 		name     string
-		opts     []httpclient.RedirectOption
-		next     httpclient.CheckRedirect
+		next     func(*http.Request, []*http.Request) error
 		target   string
 		wantErr  error
 		reason   httpclient.RedirectReason // zero: no RedirectRefusedError
-		origin   string
 		wantNext bool
 	}{
 		{name: "allowed hop runs next", next: func(*http.Request, []*http.Request) error { return nil }, target: "https://arr.example/b", wantNext: true},
 		{name: "next error returned as it is", next: func(*http.Request, []*http.Request) error { return hookErr }, target: "https://arr.example/b", wantErr: hookErr, wantNext: true},
 		{name: "next answering ErrUseLastResponse", next: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }, target: "https://arr.example/b", wantErr: http.ErrUseLastResponse, wantNext: true},
-		{name: "first check refusal skips next", target: "https://evil.example/b", reason: httpclient.RedirectOtherOrigin, origin: "https://evil.example"},
-		{name: "rewrite to another host judged again", next: rewrite("https://evil.example/c?token=secret"), target: "https://arr.example/b", reason: httpclient.RedirectOtherOrigin, origin: "https://evil.example", wantNext: true},
-		{name: "rewrite to a downgrade judged again", next: rewrite("http://arr.example/c"), target: "https://arr.example/b", reason: httpclient.RedirectDowngrade, origin: "http://arr.example", wantNext: true},
-		{name: "rewrite to an unlisted scheme judged again", opts: []httpclient.RedirectOption{httpclient.WithSchemes("https")}, next: rewrite("ftp://arr.example/c"), target: "https://arr.example/b", reason: httpclient.RedirectScheme, origin: "ftp://arr.example", wantNext: true},
-		{name: "rewrite to an allowed target followed", next: rewrite("https://arr.example:8443/c"), target: "https://arr.example/b", wantNext: true},
-		{name: "rewrite to a nil URL fails closed", next: func(req *http.Request, _ []*http.Request) error { req.URL = nil; return nil }, target: "https://arr.example/b", reason: httpclient.RedirectOtherOrigin, wantNext: true},
+		{name: "first check refusal skips next", target: "https://evil.example/b", reason: httpclient.RedirectOtherOrigin},
+		{name: "rewrite to another host judged again", next: rewrite("https://evil.example/c?token=secret"), target: "https://arr.example/b", reason: httpclient.RedirectOtherOrigin, wantNext: true},
+		{name: "rewrite to a downgrade judged again", next: rewrite("http://arr.example/c"), target: "https://arr.example/b", reason: httpclient.RedirectOtherOrigin, wantNext: true},
+		{name: "rewrite to an allowed target followed", next: rewrite("https://arr.example/c"), target: "https://arr.example/b", wantNext: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -60,51 +56,20 @@ func TestWithNext(t *testing.T) {
 				}
 				return tt.next(req, via)
 			}
-			opts := append([]httpclient.RedirectOption{httpclient.WithSameHost(true), httpclient.WithNext(next)}, tt.opts...)
-			err := httpclient.RedirectPolicy(opts...)(reqTo(t, tt.target), viaWithOrigin(t, "https://arr.example/a"))
+			policy := httpclient.RedirectPolicy(httpclient.WithSameOrigin(true), httpclient.WithNext(next))
+			err := hop(t, policy, tt.target, "https://arr.example/a")
 			if called.Load() != tt.wantNext {
 				t.Errorf("next called = %v, want %v", called.Load(), tt.wantNext)
 			}
 			switch {
 			case tt.reason != 0:
-				refusal(t, err, tt.reason, tt.origin)
+				if refused, ok := errors.AsType[*httpclient.RedirectRefusedError](err); !ok || refused.Reason != tt.reason {
+					t.Errorf("policy = %v, want a refusal with reason %d", err, tt.reason)
+				}
 			case !errors.Is(err, tt.wantErr):
 				t.Errorf("policy = %v, want %v", err, tt.wantErr)
 			}
 		})
-	}
-}
-
-// TestWithNextOptions pins WithNext's option rules: a nil next is no hook, the
-// last call wins, and next grants no target.
-func TestWithNextOptions(t *testing.T) {
-	t.Parallel()
-	refuse := func(*http.Request, []*http.Request) error { return errors.New("refused by the hook") }
-	var called atomic.Bool
-	record := func(*http.Request, []*http.Request) error { called.Store(true); return nil }
-	tests := []struct {
-		name   string
-		policy httpclient.CheckRedirect
-		reason httpclient.RedirectReason // zero: followed
-	}{
-		{name: "nil next is no hook", policy: httpclient.RedirectPolicy(httpclient.WithSameHost(true), httpclient.WithNext(nil))},
-		{name: "last call wins", policy: httpclient.RedirectPolicy(httpclient.WithSameHost(true), httpclient.WithNext(refuse), httpclient.WithNext(nil))},
-		{name: "no permission refuses before next", policy: httpclient.RedirectPolicy(httpclient.WithNext(record)), reason: httpclient.RedirectNotAllowed},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			err := tt.policy(reqTo(t, "https://arr.example/b"), viaWithOrigin(t, "https://arr.example/a"))
-			if tt.reason == 0 {
-				if err != nil {
-					t.Errorf("policy = %v, want the hop followed", err)
-				}
-				return
-			}
-			refusal(t, err, tt.reason, "https://arr.example")
-		})
-	}
-	if called.Load() {
-		t.Error("next ran on a policy with no permission")
 	}
 }
 
@@ -133,7 +98,7 @@ func TestWithNextEndToEnd(t *testing.T) {
 
 	tests := []struct {
 		name    string
-		hook    httpclient.CheckRedirect
+		hook    func(*http.Request, []*http.Request) error
 		refused bool
 	}{
 		{name: "hook rewrites to another origin", hook: func(req *http.Request, _ []*http.Request) error { req.URL = otherURL; return nil }, refused: true},

@@ -51,17 +51,17 @@ type TransportOption func(*guard)
 
 // guard is what a transport checks its connections with.
 type guard struct {
-	policy    AddressPolicy
 	resolver  Resolver
+	policy    AddressPolicy
 	logger    *slog.Logger
 	ports     map[uint16]bool
 	urlPolicy *URLPolicy
 	proxy     func(*http.Request) (*url.URL, error)
 	proxyTLS  *tls.Config
-	fixed     []string // the hosts of WithFixedHosts
-	fixedBad  bool     // one of them is no host name
 	dialer    net.Dialer
+	fixed     []string  // the hosts of WithFixedHosts
 	denyKind  ErrorKind // what a refusal by policy reports
+	fixedBad  bool      // a host of WithFixedHosts is no host name
 }
 
 // WithAddressPolicy replaces [IsPublicAddr] as the judge of every address, with
@@ -177,8 +177,8 @@ func (g guarded) CloseIdleConnections() { g.tr.CloseIdleConnections() }
 // urlJudge checks requests; as a protocol of a transport it hands a good one
 // back to it.
 type urlJudge struct {
-	policy URLPolicy
 	logger *slog.Logger
+	policy URLPolicy
 }
 
 func (j *urlJudge) RoundTrip(req *http.Request) (*http.Response, error) {

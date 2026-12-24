@@ -18,6 +18,8 @@ import (
 // as net/http's own does: it follows nine redirects.
 const maxRedirects = 10
 
+const schemeHTTPS = "https"
+
 // ErrorKind names the rule that refused a URL or an address. Its String is the
 // "reason" of the log line.
 type ErrorKind int
@@ -178,7 +180,7 @@ func (p URLPolicy) check(u *url.URL) *Error {
 	}
 	allowed := p.schemes
 	if len(allowed) == 0 {
-		allowed = []string{"https"}
+		allowed = []string{schemeHTTPS}
 	}
 	if !slices.ContainsFunc(allowed, func(s string) bool { return urlform.EqualASCIIFold(s, u.Scheme) }) {
 		return NewError(KindBadScheme, "URL scheme is not allowed", nil)

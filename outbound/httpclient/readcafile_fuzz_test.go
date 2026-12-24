@@ -14,9 +14,9 @@ func FuzzReadCAFile_fixed_text_or_content(f *testing.F) {
 		path := filepath.Join(secretDir(t), "ca.pem")
 		writeFile(t, path, content)
 		got, err := ReadCAFile(caSetting, path)
-		_, poolErr := CertPool(content)
+		_, poolErr := CATransport(content)
 		switch {
-		case len(content) > caFileMaxBytes:
+		case len(content) > maxCAFile:
 			if err == nil || err.Error() != caSetting+": the CA file is larger than 1 MiB" {
 				t.Fatalf("oversized content: err = %v", err)
 			}

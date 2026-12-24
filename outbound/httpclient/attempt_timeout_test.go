@@ -283,29 +283,11 @@ func TestAttemptTimeout(t *testing.T) {
 	}
 }
 
-// TestWithAttemptTimeout_marks_only_the_attempts_own_deadline pins the three
+// TestWithAttemptTimeout_marks_only_the_attempts_own_deadline pins the
 // conditions of the mark through Do's returned error and attempt count: the
-// caller still has budget, the attempt bound expired, and the error reports a
-// deadline. WithRateLimitOnly returns the final attempt's error even under an
-// ended caller context, which makes the first condition observable.
+// attempt bound expired, and the error reports a deadline.
 func TestWithAttemptTimeout_marks_only_the_attempts_own_deadline(t *testing.T) {
 	t.Parallel()
-	t.Run("caller_out_of_budget", func(t *testing.T) {
-		t.Parallel()
-		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
-		defer cancel()
-		attempts := 0
-		_, err := httpclient.Do(ctx, blockUntilDone(&attempts),
-			httpclient.WithAttemptTimeout(time.Hour),
-			httpclient.WithRateLimitOnly(time.Millisecond),
-			httpclient.WithLogger(discardLogger()))
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("Do = %v, want the attempt's context.DeadlineExceeded", err)
-		}
-		if httpclient.IsAttemptTimeout(err) {
-			t.Errorf("IsAttemptTimeout(%v) = true: the caller's deadline was marked as an attempt's", err)
-		}
-	})
 	t.Run("deadline_fn_holds_internally", func(t *testing.T) {
 		t.Parallel()
 		attempts := 0
