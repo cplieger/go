@@ -209,7 +209,7 @@ func codesOf(c *Call) []Code {
 		}
 	}
 	add(true, Internal, NotFound, OtherVersion, InvalidRequest)
-	add(c.Needs != Public, SignInNeeded)
+	add(c.Needs != Public, SignInNeeded, KeyInClear)
 	add(c.Needs != Public && c.Needs != SignedIn, PermissionNeeded, FreshSignInNeeded)
 	add(c.Method != http.MethodGet, OtherSite)
 	add(c.in.body != nil, TooLarge, WrongType, TooSlow)
@@ -237,14 +237,43 @@ type guardKey struct{}
 // can open. Everything else stays the same.
 func (a *API) For(g Guard) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		a.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), guardKey{}, g)))
+		a.serveHTTP(w, r.WithContext(context.WithValue(r.Context(), guardKey{}, g)))
 	})
 }
 
 func (rt *route) ServeHTTP(w http.ResponseWriter, r *http.Request) { rt.a.serve(w, r, rt.c) }
 
-// ServeHTTP answers every request in one form, also where no call is.
-func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+// Bare serves the calls with nothing in front: neither the host name nor the
+// encryption is checked. Package serve puts both in front; use Bare only in
+// tests and behind a front of your own.
+func (a *API) Bare() http.Handler { return http.HandlerFunc(a.serveHTTP) }
+
+// Refuse answers e in the one form, for whatever stands in front of the calls.
+func (a *API) Refuse(w http.ResponseWriter, r *http.Request, e *Error) {
+	r, id := withID(r)
+	w.Header().Set("X-Request-Id", id)
+	w.Header().Set("Api-Version", a.Version)
+	w.Header().Set("Cache-Control", "no-store")
+	a.refuse(w, r, nil, e)
+}
+
+type unencryptedKey struct{}
+
+// WithUnencrypted marks a request that came over plain HTTP from the home
+// network, for the Guard.
+func WithUnencrypted(r *http.Request) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), unencryptedKey{}, true))
+}
+
+// Unencrypted reports that whoever listens on the home network could read r,
+// its key included. A Guard refuses a powerful key then.
+func Unencrypted(r *http.Request) bool {
+	v, _ := r.Context().Value(unencryptedKey{}).(bool)
+	return v
+}
+
+// serveHTTP answers every request in one form, also where no call is.
+func (a *API) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	r, id := withID(r)
 	h := w.Header()
 	h.Set("X-Request-Id", id)

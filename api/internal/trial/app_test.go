@@ -38,7 +38,7 @@ func start(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := httptest.NewServer(api)
+	s := httptest.NewServer(api.Bare())
 	t.Cleanup(func() { api.Stop(); s.Close() })
 	return &env{a, api, s.URL, log}
 }
@@ -371,7 +371,7 @@ func TestSlowBody(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := httptest.NewServer(h)
+	s := httptest.NewServer(h.Bare())
 	defer s.Close()
 	c, err := net.Dial("tcp", s.Listener.Addr().String())
 	if err != nil {
@@ -424,7 +424,7 @@ func TestActor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := httptest.NewServer(h)
+	s := httptest.NewServer(h.Bare())
 	defer s.Close()
 	e := &env{App: a, api: h, url: s.URL}
 	want(t, e.do(t, "GET", "/api/me", "", full), 401, "sign_in_needed")

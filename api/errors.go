@@ -27,6 +27,7 @@ var (
 	SignInNeeded      = Code{"sign_in_needed", 401, "Send a key or sign in.", nil}
 	PermissionNeeded  = Code{"permission_needed", 403, "The key or person lacks the permission named in detail.permission.", map[string]string{"permission": "string"}}
 	FreshSignInNeeded = Code{"fresh_sign_in_needed", 403, "Sign in again, then repeat.", nil}
+	KeyInClear        = Code{"key_in_clear", 403, "This key is too powerful to be sent without encryption, and whoever listens could read it now: replace it, and use the https address.", nil}
 	OtherSite         = Code{"other_site", 403, "A write with a cookie must come from the app's own page.", nil}
 	NotFound          = Code{"not_found", 404, "Nothing is at this address.", nil}
 	WrongMethod       = Code{"wrong_method", 405, "The Allow header names the methods this address takes.", nil}
@@ -93,9 +94,18 @@ type envelope struct {
 
 type idKey struct{}
 
+// WithRequestID gives r the id its log lines already have, so that an answer
+// names the same one. Without it every request gets a new id.
+func WithRequestID(r *http.Request, id string) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), idKey{}, id))
+}
+
 func withID(r *http.Request) (*http.Request, string) {
+	if id := requestID(r.Context()); id != "" {
+		return r, id
+	}
 	id := rand.Text()
-	return r.WithContext(context.WithValue(r.Context(), idKey{}, id)), id
+	return WithRequestID(r, id), id
 }
 
 func requestID(ctx context.Context) string { id, _ := ctx.Value(idKey{}).(string); return id }
