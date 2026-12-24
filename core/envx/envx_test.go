@@ -1,0 +1,299 @@
+package envx
+
+import (
+	"cmp"
+	"context"
+	"log"
+	"log/slog"
+	"maps"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// recorder is a minimal slog.Handler capturing messages + attrs so tests can
+// assert on the Warn diagnostics without an external dependency.
+type recorder struct {
+	mu     sync.Mutex
+	msgs   []string
+	levels []slog.Level
+	keys   []string            // the "key" attr of each record
+	attrs  []map[string]string // every attr of each record, by key
+}
+
+func (*recorder) Enabled(context.Context, slog.Level) bool { return true }
+
+func (r *recorder) Handle(_ context.Context, rec slog.Record) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.msgs = append(r.msgs, rec.Message)
+	r.levels = append(r.levels, rec.Level)
+	attrs := map[string]string{}
+	rec.Attrs(func(a slog.Attr) bool {
+		if a.Key == "key" {
+			r.keys = append(r.keys, a.Value.String())
+		}
+		attrs[a.Key] = a.Value.String()
+		return true
+	})
+	r.attrs = append(r.attrs, attrs)
+	return nil
+}
+
+func (r *recorder) WithAttrs([]slog.Attr) slog.Handler { return r }
+func (r *recorder) WithGroup(string) slog.Handler      { return r }
+
+// reset drops every record captured so far.
+func (r *recorder) reset() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.msgs, r.levels, r.keys, r.attrs = nil, nil, nil, nil
+}
+
+func (r *recorder) count(msg string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n := 0
+	for _, m := range r.msgs {
+		if m == msg {
+			n++
+		}
+	}
+	return n
+}
+
+// installDefaultLogger swaps slog's default handler for the duration of tb.
+// slog.SetDefault also redirects the standard log package, and reinstalling
+// slog's own default does not undo that, so the log writer and flags are
+// restored explicitly, after slog, whose reinstall would otherwise overwrite
+// them.
+func installDefaultLogger(tb testing.TB, h slog.Handler) {
+	tb.Helper()
+	prev, prevWriter, prevFlags := slog.Default(), log.Writer(), log.Flags()
+	slog.SetDefault(slog.New(h))
+	tb.Cleanup(func() {
+		slog.SetDefault(prev)
+		log.SetOutput(prevWriter)
+		log.SetFlags(prevFlags)
+	})
+}
+
+// captureWarns swaps in a recording default logger for the test's duration.
+// Tests using it must not run in parallel (global logger state); env-var tests
+// already can't (t.Setenv forbids t.Parallel).
+func captureWarns(t *testing.T) *recorder {
+	t.Helper()
+	rec := &recorder{}
+	installDefaultLogger(t, rec)
+	return rec
+}
+
+// TestCaptureWarnsRestoresLogGlobals pins the restore in installDefaultLogger:
+// the swap redirects the log package's writer and zeroes its flags, and the
+// cleanup must put both back.
+func TestCaptureWarnsRestoresLogGlobals(t *testing.T) {
+	wantWriter, wantFlags := log.Writer(), log.Flags()
+
+	t.Run("swap", func(t *testing.T) {
+		captureWarns(t)
+		if log.Writer() == wantWriter {
+			t.Fatal("captureWarns did not redirect log.Writer(); the restore under test would guard nothing")
+		}
+	})
+
+	if got := log.Writer(); got != wantWriter {
+		t.Errorf("log.Writer() after captureWarns cleanup = %#v, want the original %#v", got, wantWriter)
+	}
+	if got := log.Flags(); got != wantFlags {
+		t.Errorf("log.Flags() after captureWarns cleanup = %d, want %d", got, wantFlags)
+	}
+}
+
+func TestString(t *testing.T) {
+	tests := []struct {
+		name     string
+		set      bool
+		value    string
+		fallback string
+		want     string
+	}{
+		{name: "unset returns fallback", set: false, fallback: "def", want: "def"},
+		{name: "empty returns fallback", set: true, value: "", fallback: "def", want: "def"},
+		{name: "set returns value", set: true, value: "v", fallback: "def", want: "v"},
+		{name: "whitespace value returned verbatim", set: true, value: "  ", fallback: "def", want: "  "},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.set {
+				t.Setenv("ENVX_TEST_STRING", tt.value)
+			}
+			if got := cmp.Or(String(K("ENVX_TEST_STRING")), tt.fallback); got != tt.want {
+				t.Errorf("cmp.Or(String(), %q) = %q, want %q", tt.fallback, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestBool(t *testing.T) {
+	tests := []struct {
+		name     string
+		set      bool
+		value    string
+		fallback bool
+		want     bool
+		wantWarn bool
+	}{
+		{name: "unset returns fallback true", fallback: true, want: true},
+		{name: "unset returns fallback false", fallback: false, want: false},
+		{name: "empty returns fallback", set: true, value: "", fallback: true, want: true},
+		{name: "whitespace-only returns fallback", set: true, value: "   ", fallback: true, want: true},
+		{name: "true", set: true, value: "true", want: true},
+		{name: "TRUE case-insensitive", set: true, value: "TRUE", want: true},
+		{name: "1", set: true, value: "1", want: true},
+		{name: "yes", set: true, value: "yes", want: true},
+		{name: "on", set: true, value: "on", want: true},
+		{name: "padded true", set: true, value: " True ", want: true},
+		{name: "false", set: true, value: "false", fallback: true, want: false},
+		{name: "0", set: true, value: "0", fallback: true, want: false},
+		{name: "no", set: true, value: "no", fallback: true, want: false},
+		{name: "off", set: true, value: "off", fallback: true, want: false},
+		{name: "malformed returns fallback and warns", set: true, value: "ture", fallback: true, want: true, wantWarn: true},
+		{name: "numeric junk warns", set: true, value: "2", fallback: false, want: false, wantWarn: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := captureWarns(t)
+			if tt.set {
+				t.Setenv("ENVX_TEST_BOOL", tt.value)
+			}
+			if got := Bool(K("ENVX_TEST_BOOL"), tt.fallback); got != tt.want {
+				t.Errorf("Bool() = %v, want %v", got, tt.want)
+			}
+			if warned := rec.count("envx.value.malformed") > 0; warned != tt.wantWarn {
+				t.Errorf("warned = %v, want %v (msgs: %v)", warned, tt.wantWarn, rec.msgs)
+			}
+		})
+	}
+}
+
+func TestInt(t *testing.T) {
+	tests := []struct {
+		name     string
+		set      bool
+		value    string
+		fallback int
+		want     int
+		wantWarn bool
+	}{
+		{name: "unset returns fallback", fallback: 42, want: 42},
+		{name: "empty returns fallback", set: true, value: "", fallback: 42, want: 42},
+		{name: "valid", set: true, value: "7", fallback: 42, want: 7},
+		{name: "negative", set: true, value: "-3", fallback: 42, want: -3},
+		{name: "padded", set: true, value: " 9 ", fallback: 42, want: 9},
+		{name: "zero", set: true, value: "0", fallback: 42, want: 0},
+		{name: "malformed warns", set: true, value: "seven", fallback: 42, want: 42, wantWarn: true},
+		{name: "float warns", set: true, value: "1.5", fallback: 42, want: 42, wantWarn: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := captureWarns(t)
+			if tt.set {
+				t.Setenv("ENVX_TEST_INT", tt.value)
+			}
+			if got := Int(K("ENVX_TEST_INT"), tt.fallback); got != tt.want {
+				t.Errorf("Int() = %d, want %d", got, tt.want)
+			}
+			if warned := rec.count("envx.value.malformed") > 0; warned != tt.wantWarn {
+				t.Errorf("warned = %v, want %v", warned, tt.wantWarn)
+			}
+		})
+	}
+}
+
+func TestDuration(t *testing.T) {
+	tests := []struct {
+		name     string
+		set      bool
+		value    string
+		fallback time.Duration
+		want     time.Duration
+		wantWarn bool
+	}{
+		{name: "unset returns fallback", fallback: time.Minute, want: time.Minute},
+		{name: "empty returns fallback", set: true, value: "", fallback: time.Minute, want: time.Minute},
+		{name: "seconds", set: true, value: "30s", fallback: time.Minute, want: 30 * time.Second},
+		{name: "compound", set: true, value: "1h30m", fallback: time.Minute, want: 90 * time.Minute},
+		{name: "padded", set: true, value: " 6h ", fallback: time.Minute, want: 6 * time.Hour},
+		{name: "zero", set: true, value: "0s", fallback: time.Minute, want: 0},
+		{name: "bare number warns", set: true, value: "30", fallback: time.Minute, want: time.Minute, wantWarn: true},
+		{name: "junk warns", set: true, value: "soon", fallback: time.Minute, want: time.Minute, wantWarn: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := captureWarns(t)
+			if tt.set {
+				t.Setenv("ENVX_TEST_DUR", tt.value)
+			}
+			if got := Duration(K("ENVX_TEST_DUR"), tt.fallback); got != tt.want {
+				t.Errorf("Duration() = %v, want %v", got, tt.want)
+			}
+			if warned := rec.count("envx.value.malformed") > 0; warned != tt.wantWarn {
+				t.Errorf("warned = %v, want %v", warned, tt.wantWarn)
+			}
+		})
+	}
+}
+
+// TestWarnCarriesKey pins the diagnostic contract: the Warn line names the
+// offending variable so an operator can find it in the deployment.
+func TestWarnCarriesKey(t *testing.T) {
+	rec := captureWarns(t)
+	t.Setenv("ENVX_TEST_KEYATTR", "junk")
+	Bool(K("ENVX_TEST_KEYATTR"), false)
+	if len(rec.keys) != 1 || rec.keys[0] != "ENVX_TEST_KEYATTR" {
+		t.Errorf("warn key attrs = %v, want [ENVX_TEST_KEYATTR]", rec.keys)
+	}
+}
+
+// TestWarn_names_the_reason_never_the_value pins the tolerant getters' Warn:
+// the key and the reason in fixed words, and no attribute carrying any part
+// of the value, which may be a secret wired to the wrong key, or of the
+// fallback, which the app may have built from data. Each value holds a
+// canary no fixed text contains.
+func TestWarn_names_the_reason_never_the_value(t *testing.T) {
+	const key, canary = "ENVX_TEST_WARN", "c4n4ry"
+	for name, tc := range map[string]struct {
+		value  string
+		read   func(Source, Key)
+		reason string
+	}{
+		"a bool":              {canary, func(s Source, k Key) { s.Bool(k, true) }, "want true/1/yes/on or false/0/no/off"},
+		"an int":              {" 5" + canary + "\t", func(s Source, k Key) { s.Int(k, 7) }, "want a base-10 integer such as 8080"},
+		"an int out of range": {"9999999999999999999999", func(s Source, k Key) { s.Int(k, 7) }, "out of range for an integer"},
+		"a duration":          {"5" + canary, func(s Source, k Key) { s.Duration(k, time.Minute) }, "want a Go duration such as 30s or 1h30m"},
+		"a line break":        {canary + "\n2", func(s Source, k Key) { s.Int(k, 7) }, "want a base-10 integer such as 8080"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := captureWarns(t)
+			tc.read(Source{Lookup: mapLookup(map[string]string{key: tc.value})}, K(key))
+			if len(rec.attrs) != 1 {
+				t.Fatalf("records = %d, want one Warn", len(rec.attrs))
+			}
+			if got := rec.levels[0]; got != slog.LevelWarn {
+				t.Errorf("Warn level = %v, want WARN", got)
+			}
+			want := map[string]string{"key": key, "reason": tc.reason}
+			if got := rec.attrs[0]; !maps.Equal(got, want) {
+				t.Errorf("Warn attrs = %q, want %q", got, want)
+			}
+			needle := strings.TrimSpace(tc.value)
+			if strings.Contains(tc.value, canary) {
+				needle = canary
+			}
+			if strings.Contains(rec.msgs[0], needle) {
+				t.Errorf("Warn message %q carries the value", rec.msgs[0])
+			}
+		})
+	}
+}

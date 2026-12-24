@@ -1,0 +1,45 @@
+package filesafe
+
+import (
+	"os"
+	"syscall"
+)
+
+// fsMagicFn returns the filesystem type of fd's object. It is replaced in
+// tests, which cannot mount a FAT or SMB filesystem.
+var fsMagicFn = func(fd int) (uint32, error) {
+	var st syscall.Statfs_t
+	if err := syscall.Fstatfs(fd, &st); err != nil {
+		return 0, err
+	}
+	// f_type is a signed word, so CIFS's magic is negative on 32-bit GOARCHes.
+	return uint32(st.Type), nil
+}
+
+// Filesystems whose modes are set at mount time or by a server, not stored
+// per object (linux/magic.h), so their mode bits show nothing.
+const (
+	msdosMagic uint32 = 0x4d44
+	exfatMagic uint32 = 0x2011bab0
+	smbMagic   uint32 = 0x517b
+	cifsMagic  uint32 = 0xff534d42
+	smb2Magic  uint32 = 0xfe534d42
+)
+
+// modesEnforced reports whether the filesystem f's object lives on stores
+// and enforces its mode bits, false when fstatfs does not answer.
+func modesEnforced(f *os.File) bool {
+	var magic uint32
+	err := withFD(f, func(fd int) (err error) {
+		magic, err = fsMagicFn(fd)
+		return err
+	})
+	if err != nil {
+		return false
+	}
+	switch magic {
+	case msdosMagic, exfatMagic, smbMagic, cifsMagic, smb2Magic:
+		return false
+	}
+	return true
+}

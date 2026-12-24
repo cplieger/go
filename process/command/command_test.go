@@ -1,0 +1,137 @@
+package command
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+const description = `{"paths": {
+  "/api/people": {
+    "get": {"operationId": "people.list", "description": "Lists people.", "x-permission": "people.read",
+      "parameters": [{"name": "limit", "in": "query"}, {"name": "role", "in": "query"}]},
+    "post": {"operationId": "people.make", "description": "Makes a person.", "x-permission": "people.manage", "x-codes": ["taken"],
+      "requestBody": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/NewPerson"}}}}}},
+  "/api/people/{id}": {
+    "put": {"operationId": "people.save", "description": "Saves a person.", "x-permission": "people.manage",
+      "parameters": [{"name": "id", "in": "path", "required": true}, {"name": "If-Match", "in": "header"}],
+      "requestBody": {"content": {"application/json": {}}}}},
+  "/api/broken": {"post": {"operationId": "app.break", "description": "Fails.", "x-permission": "admin"}}},
+  "components": {"schemas": {
+    "NewPerson": {"properties": {"role": {"$ref": "#/components/schemas/Role"}}}, "Role": {"enum": ["a"]}, "Other": {}}}}`
+
+// echo answers what reached it, so a test sees where each field went.
+func echo(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	body, _ := io.ReadAll(r.Body)
+	switch {
+	case r.URL.Path == "/api/broken":
+		w.WriteHeader(http.StatusInternalServerError)
+		fmt.Fprint(w, `{"code":"internal_error"}`)
+	case bytes.Contains(body, []byte("taken")):
+		w.WriteHeader(http.StatusConflict)
+		fmt.Fprint(w, `{"code":"taken"}`)
+	default:
+		_ = json.NewEncoder(w).Encode(map[string]string{"line": r.Method + " " + r.URL.RequestURI(), "match": r.Header.Get("If-Match"), "body": string(body)})
+	}
+}
+
+// serve starts Serve on a socket of its own and returns its path.
+func serve(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "cmd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	path := filepath.Join(dir, "run", "app.sock")
+	ctx, stop := context.WithCancel(context.Background())
+	ended := make(chan error, 1)
+	go func() { ended <- Serve(ctx, path, http.HandlerFunc(echo), slog.New(slog.DiscardHandler)) }()
+	t.Cleanup(func() {
+		stop()
+		if err := <-ended; err != nil {
+			t.Errorf("Serve = %v, want nil after its context ended", err)
+		}
+	})
+	for range 200 {
+		if _, err := os.Stat(path); err == nil {
+			return path
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("the socket did not appear")
+	return ""
+}
+
+func run(socket, stdin string, args ...string) (code int, out, errs string) {
+	var o, e bytes.Buffer
+	code = Run(context.Background(), Env{In: strings.NewReader(stdin), Out: &o, Err: &e, Socket: socket, Describe: []byte(description)}, args)
+	return code, o.String(), e.String()
+}
+
+func TestCall(t *testing.T) {
+	socket := serve(t)
+	tests := []struct {
+		name, stdin string
+		args        []string
+		code        int
+		want        string // in the answer, or in the words about the command
+	}{
+		{"no input", "", []string{"call", "people.list"}, Done, `GET /api/people"`},
+		{"query", "", []string{"call", "people.list", `{"limit": 12345678901234567, "role": ["a", "b c"]}`}, Done, `limit=12345678901234567\u0026role=a\u0026role=b+c`},
+		{"body from a pipe", `{"name": "Ann", "password": "x"}`, []string{"call", "people.make", "-"}, Done, `{\"name\":\"Ann\",\"password\":\"x\"}`},
+		{"address, header and body", "", []string{"call", "people.save", `{"id": "a/b", "If-Match": "\"3\"", "name": "Bo"}`}, Done, `PUT /api/people/a%2Fb`},
+		{"refused", "", []string{"call", "people.make", `{"name": "taken"}`}, Refused, `{"code":"taken"}`},
+		{"failed", "", []string{"call", "app.break"}, NotSure, `internal_error`},
+		{"unknown call", "", []string{"call", "people.kill"}, WrongUse, "there are people.list, people.make, people.save"},
+		{"missing part of the address", "", []string{"call", "people.save", `{"name": "Bo"}`}, WrongUse, "id is missing"},
+		{"way out of the address", "", []string{"call", "people.save", `{"id": ".."}`}, WrongUse, "cannot stand in an address"},
+		{"field nobody takes", "", []string{"call", "people.list", `{"limt": 3}`}, WrongUse, "does not take limt"},
+		{"not JSON", "", []string{"call", "people.list", `limit=3`}, WrongUse, "not a JSON object"},
+		{"two objects", "", []string{"call", "people.list", `{} {}`}, WrongUse, "after the JSON object"},
+		{"nothing", "", nil, WrongUse, "use: calls"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			code, out, errs := run(socket, tt.stdin, tt.args...)
+			if code != tt.code || !strings.Contains(out+errs, tt.want) {
+				t.Errorf("Run(%q) = %d, out %q, err %q; want %d with %q", tt.args, code, out, errs, tt.code, tt.want)
+			}
+			if tt.code == WrongUse && out != "" {
+				t.Errorf("out = %q, want words about the command on Err only", out)
+			}
+		})
+	}
+	if _, out, _ := run(socket, "", "call", "people.save", `{"id": 7, "If-Match": "\"3\"", "name": "Bo"}`); !strings.Contains(out, `"match":"\"3\""`) || !strings.Contains(out, `{\"name\":\"Bo\"}`) {
+		t.Errorf("out = %q, want the header sent as one and only the rest in the body", out)
+	}
+}
+
+func TestCallWithoutApp(t *testing.T) {
+	code, out, errs := run(filepath.Join(t.TempDir(), "none.sock"), "", "call", "people.list")
+	if code != NotReached || out != "" || !strings.Contains(errs, "admin_unavailable") {
+		t.Errorf("Run = %d, %q, %q; want %d and why", code, out, errs, NotReached)
+	}
+}
+
+// The list and the explanation need no running app.
+func TestCalls(t *testing.T) {
+	code, out, _ := run("/nowhere", "", "calls")
+	if want := "app.break\tadmin\tFails.\npeople.list\tpeople.read\tLists people.\n"; code != Done || !strings.HasPrefix(out, want) {
+		t.Errorf("calls = %d, %q; want it to begin %q", code, out, want)
+	}
+	code, out, _ = run("/nowhere", "", "calls", "people.make")
+	if code != Done || !strings.Contains(out, `"Role"`) || !strings.Contains(out, `"taken"`) || strings.Contains(out, `"Other"`) {
+		t.Errorf("calls people.make = %d, %s; want its codes and every schema it reaches, no other", code, out)
+	}
+}
