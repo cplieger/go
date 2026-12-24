@@ -170,7 +170,10 @@ func after(r *job.Runner, id string, err error) (job.Job, error) {
 	if err != nil {
 		return job.Job{}, refusal(err)
 	}
-	rec, _ := r.Get(id)
+	rec, ok := r.Get(id)
+	if !ok {
+		return rec, refusal(job.ErrUnknownJob)
+	}
 	return rec, nil
 }
 

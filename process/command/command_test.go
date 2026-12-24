@@ -199,8 +199,14 @@ func TestCallFallsBackToTheFiles(t *testing.T) {
 			t.Errorf("Run = %d, %q, %q, opened %d times; want %d with the body and %d", code, out, errs, opened, Done, i)
 		}
 	}
-	if code, _, errs := runIn(env, "", "run", "people.list"); code != NotSure || !strings.Contains(errs, "starts no job") {
-		t.Errorf("run of a call without a job = %d, %q; want %d and why", code, errs, NotSure)
+	if code, _, errs := runIn(env, "", "run", "people.list"); code != WrongUse || !strings.Contains(errs, "starts a job") {
+		t.Errorf("run of a call without a job = %d, %q; want %d and why", code, errs, WrongUse)
+	}
+	if code, _, errs := runIn(Env{}, "", "call", "people.list"); code != NotReached {
+		t.Errorf("an app without socket and Open = %d, %q; want %d", code, errs, NotReached)
+	}
+	if _, _, errs := runIn(env, "", "call", "hunter2"); strings.Contains(errs, "hunter2") {
+		t.Errorf("a call nobody knows is said again: %q", errs)
 	}
 }
 

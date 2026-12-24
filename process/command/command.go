@@ -199,7 +199,7 @@ func (e Env) unknown(calls []call, name string) int {
 	if near != nil {
 		return e.fail(WrongUse, "no call %q; there are %s", name, strings.Join(near, ", "))
 	}
-	return e.fail(WrongUse, "no call %q; \"calls\" lists all", name)
+	return e.fail(WrongUse, "no such call; \"calls\" lists all") // not said again: it may be a secret in the wrong place
 }
 
 // way is where the calls of one command go: to the running app, or to what
@@ -208,6 +208,8 @@ type way struct {
 	Env
 	calls      http.Handler // nil while Open was not needed
 	closeFiles func() error
+	reached    bool // the running app has answered, so Open is no way out anymore
+	waits      bool // the command stays until the job it starts has ended
 }
 
 func (w *way) end(code int) int {
@@ -219,9 +221,14 @@ func (w *way) end(code int) int {
 	return code
 }
 
-// run calls what starts a job, waits for the job and gives it as it ended.
+// run calls what starts a job, waits for the job and gives it as it ended. If
+// the app goes away meanwhile it gives what was heard of the job last.
 func (w *way) run(ctx context.Context, calls []call, args []string) int {
-	var answer bytes.Buffer
+	if !startsJob(calls, args[0]) {
+		return w.fail(WrongUse, "run takes a call that starts a job, such as scan.start")
+	}
+	w.waits = true
+	var heard, answer bytes.Buffer
 	var started struct {
 		Job job.Job `json:"job"`
 	}
@@ -230,7 +237,7 @@ func (w *way) run(ctx context.Context, calls []call, args []string) int {
 		code = w.fail(NotSure, "%s was called, but it starts no job to wait for", args[0])
 	}
 	for code == Done {
-		answer.Reset()
+		heard, answer = answer, bytes.Buffer{}
 		if code = w.call(ctx, calls, []string{"jobs.wait", `{"id": ` + strconv.Quote(started.Job.ID) + `}`}, &answer); code != Done {
 			break
 		}
@@ -243,8 +250,19 @@ func (w *way) run(ctx context.Context, calls []call, args []string) int {
 			code = w.fail(Refused, "the job ended as %s %s", now.State, now.Code)
 		}
 	}
-	_, _ = answer.WriteTo(w.Out)
+	if answer.Len() == 0 {
+		answer = heard
+	}
+	if _, err := answer.WriteTo(w.Out); err != nil {
+		return w.fail(NotSure, "the answer was not written: %v", err)
+	}
 	return code
+}
+
+// startsJob reports whether name is a start call of package parts/jobs.
+func startsJob(calls []call, name string) bool {
+	_, waits := find(calls, "jobs.wait")
+	return waits && strings.HasSuffix(name, ".start")
 }
 
 func (w *way) call(ctx context.Context, calls []call, args []string, out io.Writer) int {
@@ -252,22 +270,18 @@ func (w *way) call(ctx context.Context, calls []call, args []string, out io.Writ
 	if !ok {
 		return w.unknown(calls, args[0])
 	}
-	input := []byte("{}")
-	if len(args) == 2 {
-		input = []byte(args[1])
-		if args[1] == "-" {
-			var err error
-			if input, err = io.ReadAll(io.LimitReader(w.In, maxInput+1)); err != nil {
-				return w.fail(WrongUse, "cannot read the input: %v", err)
-			}
-			if len(input) > maxInput {
-				return w.fail(WrongUse, "the input is longer than %d MiB", maxInput>>20)
-			}
-		}
+	input, err := w.input(args[1:])
+	if err != nil {
+		return w.fail(WrongUse, "%v", err)
 	}
 	req, err := c.request(ctx, input, w.In)
 	if err != nil {
 		return w.fail(WrongUse, "%s: %v", c.Name, err)
+	}
+	if w.Open != nil && !w.waits && startsJob(calls, c.Name) {
+		w.Open = func(context.Context) (http.Handler, func() error, error) {
+			return nil, nil, fmt.Errorf("no app runs, and the job would end with this command: use \"run %s\"", c.Name)
+		}
 	}
 	status, kind, code := w.send(req, out)
 	if status == 0 {
@@ -287,20 +301,43 @@ func (w *way) call(ctx context.Context, calls []call, args []string, out io.Writ
 	return NotSure
 }
 
+// input is what a call is given: the JSON on the command line, or with "-" that
+// on In.
+func (w *way) input(given []string) ([]byte, error) {
+	switch {
+	case len(given) == 0:
+		return []byte("{}"), nil
+	case given[0] != "-":
+		return []byte(given[0]), nil
+	}
+	input, err := io.ReadAll(io.LimitReader(w.In, maxInput+1))
+	if err != nil {
+		return nil, fmt.Errorf("cannot read the input: %w", err)
+	}
+	if len(input) > maxInput {
+		return nil, fmt.Errorf("the input is longer than %d MiB", maxInput>>20)
+	}
+	return input, nil
+}
+
 // send sends req and copies the answer to out. It returns the answer's status
 // and kind; without a whole answer it has said why and returns the exit code.
 func (w *way) send(req *http.Request, out io.Writer) (status int, kind string, code int) {
 	if w.calls == nil && w.Socket != "" {
 		resp, err := ownersock.Client(w.Socket).Do(req) //nolint:gosec // G704: the client reaches the app's socket whatever the address says
 		if err == nil {
+			w.reached = true
 			return w.copy(resp, out)
 		}
-		if w.Open == nil || !errors.Is(err, ownersock.ErrNotReached) {
+		if w.Open == nil || w.reached || !errors.Is(err, ownersock.ErrNotReached) {
 			return 0, "", w.unanswered(err)
 		}
 		// Nothing of req was read, so the calls of Open can have it.
 	}
 	if w.calls == nil {
+		if w.Open == nil {
+			return 0, "", w.fail(NotReached, "the app has no socket")
+		}
 		h, closeFiles, err := w.Open(req.Context())
 		if err != nil {
 			return 0, "", w.fail(NotReached, "%v", err)
@@ -322,7 +359,7 @@ func (w *way) unanswered(err error) int {
 	if ue, ok := errors.AsType[*url.Error](err); ok {
 		err = ue.Err // without the address, which holds parts of the input
 	}
-	if errors.Is(err, ownersock.ErrNotReached) {
+	if errors.Is(err, ownersock.ErrNotReached) && !w.reached {
 		return w.fail(NotReached, "%v", err)
 	}
 	return w.fail(NotSure, "no answer, the app may have ended or refused this user: %v", err)

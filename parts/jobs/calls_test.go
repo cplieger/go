@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -145,6 +147,16 @@ func TestRunCommand(t *testing.T) {
 	over := make(chan struct{})
 	go func() { r.Run(ctx); close(over) }()
 	defer func() { stop(); <-over }()
+	// Without an app the job would end with the command that starts it.
+	var said strings.Builder
+	if code := command.Run(t.Context(), command.Env{
+		Out: io.Discard, Err: &said, Describe: h.Describe(),
+		Open: func(context.Context) (http.Handler, func() error, error) {
+			return h.Bare(), func() error { return nil }, nil
+		},
+	}, []string{"call", "scan.start", `{"what": "good"}`}); code != command.NotReached || !strings.Contains(said.String(), "use \"run scan.start\"") || len(r.List()) != 0 {
+		t.Errorf("call scan.start without an app = %d, %q, jobs %v; want %d, how to do it, and no job", code, said.String(), r.List(), command.NotReached)
+	}
 	for what, want := range map[string]struct {
 		code      int
 		out, errs string
@@ -163,5 +175,43 @@ func TestRunCommand(t *testing.T) {
 		if code != want.code || !strings.Contains(out.String(), want.out) || strings.Count(out.String(), "\n") != 1 || !strings.Contains(errs.String(), want.errs) {
 			t.Errorf("run %s = %d, %q, %q; want %d, one line with %s, and %q", what, code, out.String(), errs.String(), want.code, want.out, want.errs)
 		}
+	}
+}
+
+// An app that goes away while its job is waited for: nothing falls back to the
+// files, the exit code says that nobody knows, and the job started is told.
+func TestRunCommandAppGone(t *testing.T) {
+	dir, err := os.MkdirTemp("", "jobs") // short enough for a socket
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	socket := filepath.Join(dir, "run", "app.sock")
+	quiet := slog.New(slog.DiscardHandler)
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	gone := make(chan struct{})
+	go func() {
+		_ = command.Serve(ctx, socket, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, `{"job": {"id": "J1", "state": "running"}, "how": "started"}`)
+			stop()
+		}), quiet)
+		close(gone)
+	}()
+	const description = `{"paths": {"/api/scan": {"post": {"operationId": "scan.start"}}, "/api/jobs/{id}/wait": {"get": {"operationId": "jobs.wait", "parameters": [{"name": "id", "in": "path", "required": true}]}}}}`
+	for range 200 {
+		if _, err := os.Stat(socket); err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	var out, errs strings.Builder
+	code := command.Run(t.Context(), command.Env{Out: &out, Err: &errs, Describe: []byte(description), Socket: socket, Open: func(context.Context) (http.Handler, func() error, error) {
+		t.Error("the files were opened although the app had taken the job")
+		return nil, nil, io.EOF
+	}}, []string{"run", "scan.start"})
+	<-gone
+	if code != command.NotSure || !strings.Contains(out.String(), `"id": "J1"`) {
+		t.Errorf("run = %d, %q, %q; want %d and the job", code, out.String(), errs.String(), command.NotSure)
 	}
 }
