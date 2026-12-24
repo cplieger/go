@@ -43,7 +43,7 @@ const maxInput = 16 << 20
 // running are done, five seconds at most. The directory is made
 // for the app's user alone, and a connection from any other user is closed
 // before a byte is read. An app that runs foreign code as its own user must
-// not call it: that code could use every call.
+// not call it, that code could use every call: it sets [Env.Open] instead.
 func Serve(ctx context.Context, path string, h http.Handler, log *slog.Logger) error {
 	ln, err := ownersock.Listen(ownersock.Config{Path: path, Logger: log})
 	if err != nil {
@@ -71,8 +71,14 @@ func Serve(ctx context.Context, path string, h http.Handler, log *slog.Logger) e
 type Env struct {
 	In       io.Reader
 	Out, Err io.Writer
-	Socket   string // the running app's socket
 	Describe []byte // the app's OpenAPI description
+	Socket   string // the running app's socket
+
+	// Open, for an app without a socket, runs a call in the command's own
+	// process while the app is stopped. It locks and opens the app's files,
+	// fails if the app holds them, and returns the calls and what closes the
+	// files again.
+	Open func(context.Context) (http.Handler, func() error, error)
 }
 
 // Run is the commands "calls" and "call"; args begins with one of them. It
@@ -155,6 +161,32 @@ func (e Env) call(ctx context.Context, calls []call, args []string) int {
 	if err != nil {
 		return e.fail(WrongUse, "%s: %v", c.Name, err)
 	}
+	send := e.overSocket
+	if e.Open != nil {
+		send = e.here
+	}
+	status, kind, code := send(req)
+	if status == 0 {
+		return code
+	}
+	if strings.HasPrefix(kind, "application/json") {
+		fmt.Fprintln(e.Out)
+	}
+	switch {
+	case code != Done:
+		return code
+	case status/100 == 2:
+		return Done
+	case status/100 == 3, status/100 == 4:
+		return Refused
+	}
+	return NotSure
+}
+
+// overSocket sends req to the running app and copies the answer to Out. It
+// returns the answer's status and kind; without a whole answer it has said
+// why and returns the exit code.
+func (e Env) overSocket(req *http.Request) (status int, kind string, code int) {
 	client := ownersock.Client(e.Socket)
 	// A redirect would send the input on to another call.
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
@@ -166,27 +198,70 @@ func (e Env) call(ctx context.Context, calls []call, args []string) int {
 		oe, ok := errors.AsType[*ownersock.Error](err)
 		switch {
 		case !ok:
-			return e.fail(NotSure, "no answer: %v", err)
+			return 0, "", e.fail(NotSure, "no answer: %v", err)
 		case oe.Code == ownersock.CodePeerRefused:
 			// The app may also have ended in the middle of the call.
-			return e.fail(NotSure, "%s: %s", oe.Code, oe.Hint)
+			return 0, "", e.fail(NotSure, "%s: %s", oe.Code, oe.Hint)
 		}
-		return e.fail(NotReached, "%s: %s", oe.Code, oe.Hint)
+		return 0, "", e.fail(NotReached, "%s: %s", oe.Code, oe.Hint)
 	}
 	defer resp.Body.Close()
 	if _, err := io.Copy(e.Out, resp.Body); err != nil {
-		return e.fail(NotSure, "the answer broke off: %v", err)
+		return 0, "", e.fail(NotSure, "the answer broke off: %v", err)
 	}
-	if strings.HasPrefix(resp.Header.Get("Content-Type"), "application/json") {
-		fmt.Fprintln(e.Out)
+	return resp.StatusCode, resp.Header.Get("Content-Type"), Done
+}
+
+// here serves req in this process, for a stopped app.
+func (e Env) here(req *http.Request) (status int, kind string, code int) {
+	h, closeFiles, err := e.Open(req.Context())
+	if err != nil {
+		return 0, "", e.fail(NotReached, "%v", err)
 	}
-	switch resp.StatusCode / 100 {
-	case 2:
-		return Done
-	case 3, 4:
-		return Refused
+	w := &answer{out: e.Out, header: http.Header{}}
+	defer func() {
+		if p := recover(); p != nil {
+			status, code = 0, e.fail(NotSure, "the call crashed: %v", p)
+		}
+		if err := closeFiles(); err != nil {
+			code = e.fail(NotSure, "the app's files did not close well: %v", err)
+		}
+	}()
+	if req.Body == nil {
+		req.Body = http.NoBody
 	}
-	return NotSure
+	req.RemoteAddr, req.RequestURI = "@", req.URL.RequestURI() // as from a socket
+	h.ServeHTTP(w, req)
+	w.WriteHeader(http.StatusOK)
+	if w.err != nil {
+		return 0, "", e.fail(NotSure, "the answer broke off: %v", w.err)
+	}
+	return w.status, w.header.Get("Content-Type"), Done
+}
+
+// answer is an http.ResponseWriter that writes the body to out.
+type answer struct {
+	out    io.Writer
+	header http.Header
+	err    error
+	status int
+}
+
+func (a *answer) Header() http.Header { return a.header }
+
+func (a *answer) WriteHeader(status int) {
+	if a.status == 0 && status >= 200 {
+		a.status = status
+	}
+}
+
+func (a *answer) Write(b []byte) (int, error) {
+	a.WriteHeader(http.StatusOK)
+	n, err := a.out.Write(b)
+	if err != nil && a.err == nil {
+		a.err = err
+	}
+	return n, err
 }
 
 func find(calls []call, name string) (call, bool) {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -84,13 +85,48 @@ func serve(t *testing.T) string {
 }
 
 func run(socket, stdin string, args ...string) (code int, out, errs string) {
+	return runIn(Env{Socket: socket}, stdin, args...)
+}
+
+func runIn(env Env, stdin string, args ...string) (code int, out, errs string) {
 	var o, e bytes.Buffer
-	code = Run(context.Background(), Env{In: strings.NewReader(stdin), Out: &o, Err: &e, Socket: socket, Describe: []byte(description)}, args)
+	env.In, env.Out, env.Err, env.Describe = strings.NewReader(stdin), &o, &e, []byte(description)
+	code = Run(context.Background(), env, args)
 	return code, o.String(), e.String()
 }
 
 func TestCall(t *testing.T) {
-	socket := serve(t)
+	t.Run("running", func(t *testing.T) { testCall(t, Env{Socket: serve(t)}) })
+	t.Run("stopped", func(t *testing.T) {
+		opened, closed := 0, 0
+		testCall(t, Env{Open: func(context.Context) (http.Handler, func() error, error) {
+			opened++
+			return http.HandlerFunc(echo), func() error { closed++; return nil }, nil
+		}})
+		if opened == 0 || closed != opened {
+			t.Errorf("the files were opened %d times and closed %d times", opened, closed)
+		}
+	})
+}
+
+// A call to a stopped app fails when the app's files cannot be had, and is
+// not sure when they do not close.
+func TestCallStoppedApp(t *testing.T) {
+	held := Env{Open: func(context.Context) (http.Handler, func() error, error) {
+		return nil, nil, errors.New("the app is running: stop it first")
+	}}
+	if code, out, errs := runIn(held, "", "call", "people.list"); code != NotReached || out != "" || !strings.Contains(errs, "stop it first") {
+		t.Errorf("held files: %d, %q, %q; want %d and why", code, out, errs, NotReached)
+	}
+	full := Env{Open: func(context.Context) (http.Handler, func() error, error) {
+		return http.HandlerFunc(echo), func() error { return errors.New("no space left") }, nil
+	}}
+	if code, _, errs := runIn(full, "", "call", "people.list"); code != NotSure || !strings.Contains(errs, "no space left") {
+		t.Errorf("files that do not close: %d, %q; want %d and why", code, errs, NotSure)
+	}
+}
+
+func testCall(t *testing.T, env Env) {
 	tests := []struct {
 		name, stdin string
 		args        []string
@@ -118,7 +154,7 @@ func TestCall(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			code, out, errs := run(socket, tt.stdin, tt.args...)
+			code, out, errs := runIn(env, tt.stdin, tt.args...)
 			if code != tt.code || !strings.Contains(out+errs, tt.want) {
 				t.Errorf("Run(%q) = %d, out %q, err %q; want %d with %q", tt.args, code, out, errs, tt.code, tt.want)
 			}
@@ -130,7 +166,7 @@ func TestCall(t *testing.T) {
 			}
 		})
 	}
-	if _, out, _ := run(socket, "", "call", "people.save", `{"id": 7, "If-Match": "\"3\"", "name": "Bo"}`); !strings.Contains(out, `"match":"\"3\""`) || !strings.Contains(out, `{\"name\":\"Bo\"}`) {
+	if _, out, _ := runIn(env, "", "call", "people.save", `{"id": 7, "If-Match": "\"3\"", "name": "Bo"}`); !strings.Contains(out, `"match":"\"3\""`) || !strings.Contains(out, `{\"name\":\"Bo\"}`) {
 		t.Errorf("out = %q, want the header sent as one and only the rest in the body", out)
 	}
 }
