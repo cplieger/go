@@ -82,9 +82,19 @@ func TestForeignMistakes(t *testing.T) {
 	good := c.Foreign[0]
 	with := func(path string) Foreign { x := good; x.Path = path; return x }
 	for _, all := range [][]Foreign{
-		{with("/")}, {with("nyaa")}, {with("/api")}, {with("/api/nyaa")}, {with("/nyaa/")}, {with("/a/../b")}, {with("/%6eyaa")},
-		{with("/.well-known")}, {with(api.Catalog)},
-		{good, good}, {good, with("/nyaa/more")}, {{Path: "/nyaa", Handler: good.Handler}}, {{Path: "/nyaa", Refuse: good.Refuse}},
+		{with("/")},
+		{with("nyaa")},
+		{with("/api")},
+		{with("/api/nyaa")},
+		{with("/nyaa/")},
+		{with("/a/../b")},
+		{with("/%6eyaa")},
+		{with("/.well-known")},
+		{with(api.Catalog)},
+		{good, good},
+		{good, with("/nyaa/more")},
+		{{Path: "/nyaa", Handler: good.Handler}},
+		{{Path: "/nyaa", Refuse: good.Refuse}},
 	} {
 		if checkAddresses(all, nil) == nil {
 			t.Errorf("accepted: %q", all[len(all)-1].Path)
@@ -113,8 +123,12 @@ func TestPageRules(t *testing.T) {
 		heads  []string
 		status int
 	}{
-		{enc + "/titles", nil, 200}, {enc + "/broken", nil, 500}, {plain + "/titles", nil, 308},
-		{enc + "/titles", []string{"Host: evil.example"}, 403}, {plain + "/titles", []string{small}, 403}, {enc + "/a//b", nil, 400},
+		{enc + "/titles", nil, 200},
+		{enc + "/broken", nil, 500},
+		{plain + "/titles", nil, 308},
+		{enc + "/titles", []string{"Host: evil.example"}, 403},
+		{plain + "/titles", []string{small}, 403},
+		{enc + "/a//b", nil, 400},
 	} {
 		status, _, _, head := r.ask(t, "GET", c.url, c.heads...)
 		rules := head.Get("Content-Security-Policy")
@@ -180,7 +194,7 @@ func TestRetired(t *testing.T) {
 			}
 			b, _ := io.ReadAll(res.Body)
 			res.Body.Close()
-			if res.StatusCode != 410 || string(b) != `{"error":"install version 2"}` || res.Header.Get("Content-Type") != "application/json" {
+			if res.StatusCode != http.StatusGone || string(b) != `{"error":"install version 2"}` || res.Header.Get("Content-Type") != "application/json" {
 				t.Error(method, base, res.StatusCode, string(b))
 			}
 		}

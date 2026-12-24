@@ -292,7 +292,7 @@ func TestFromHome(t *testing.T) {
 		"192.168.77.20:5": homeYes, "10.0.0.4:5": homeYes, "[fd00::4]:5": homeYes, "[::ffff:192.168.77.20]:5": homeYes, "127.0.0.1:5": homeYes,
 		"203.0.113.9:5": homeNo, "[2001:db8::1]:5": homeNo, "169.254.1.1:5": homeNo, "100.64.0.1:5": homeNo, "nonsense": homeNo,
 	} {
-		req, _ := http.NewRequest("GET", "/api/me", nil)
+		req, _ := http.NewRequest(http.MethodGet, "/api/me", nil)
 		req.Header.Set("Authorization", "Bearer x")
 		req.RemoteAddr = addr
 		if got := f.fromHome(req); got != want {
@@ -320,7 +320,7 @@ func TestClient(t *testing.T) {
 		{"192.168.77.20", "203.0.113.9", ""}, // a proxy nobody named, or a lie
 		{"172.17.0.1", "", ""},
 	} {
-		r, _ := http.NewRequest("GET", "/api/me", nil)
+		r, _ := http.NewRequest(http.MethodGet, "/api/me", nil)
 		r.RemoteAddr = net.JoinHostPort(c.peer, "5")
 		if c.forwarded != "" {
 			r.Header.Set("X-Forwarded-For", c.forwarded)

@@ -141,32 +141,39 @@ func (a *App) Has(id int) bool {
 // NewApp fills the app with n titles.
 func NewApp(n int) *App {
 	a := &App{titles: map[int]*Title{}, posters: map[int][]byte{}, news: make(chan struct{}), Changes: api.NewChanges("v0.9")}
-	a.Titles, a.Staff = a.Changes.Kind("titles", "titles.read"), a.Changes.Kind("staff", "people.manage")
+	a.Titles, a.Staff = a.Changes.Kind("titles", readTitles), a.Changes.Kind("staff", managePeople)
 	for i := 1; i <= n; i++ {
-		a.titles[i] = &Title{ID: i, Revision: 1, TitleEdit: TitleEdit{Name: "Title " + strconv.Itoa(i), Season: i % 7, Language: "en", Tags: []string{}}}
+		a.titles[i] = &Title{ID: i, Revision: 1, Name: "Title " + strconv.Itoa(i), Season: i % 7, Language: "en", Tags: []string{}}
 	}
 	return a
 }
 
+const (
+	readTitles   = "titles.read"
+	editTitles   = "titles.edit"
+	startJobs    = "jobs.start"
+	managePeople = "people.manage"
+)
+
 // Permissions is the app's list.
 var Permissions = []api.Permission{
-	{Name: "titles.read", About: "See titles."},
-	{Name: "titles.edit", About: "Change titles."},
-	{Name: "jobs.start", About: "Start a search."},
-	{Name: "people.manage", About: "Add, change and remove people.", Grave: true, Fresh: true},
+	{Name: readTitles, About: "See titles."},
+	{Name: editTitles, About: "Change titles."},
+	{Name: startJobs, About: "Start a search."},
+	{Name: managePeople, About: "Add, change and remove people.", Grave: true, Fresh: true},
 }
 
 // Calls is the whole API.
 func (a *App) Calls() []api.Call {
 	return append([]api.Call{
-		{Name: "titles.list", Method: "GET", Path: "/api/titles", Needs: "titles.read", About: "Lists titles.", Shows: []string{"titles"}, Handle: api.Do(a.list)},
-		{Name: "titles.get", Method: "GET", Path: "/api/titles/{id}", Needs: "titles.read", About: "Reads one title.", Codes: []api.Code{NoTitle}, Handle: api.Do(a.get)},
-		{Name: "titles.save", Method: "PUT", Path: "/api/titles/{id}", Needs: "titles.edit", About: "Saves a title.", Codes: []api.Code{NoTitle}, Handle: api.Do(a.save)},
-		{Name: "jobs.start", Method: "POST", Path: "/api/jobs", Needs: "jobs.start", About: "Starts a search for one title.", Status: 202, Handle: api.Do(a.start)},
-		{Name: "news.wait", Method: "GET", Path: "/api/wait", Needs: "titles.read", About: "Waits for news. A count of 0 says that none came.", Hold: 2 * time.Second, Handle: api.Do(a.wait)},
-		{Name: "me.get", Method: "GET", Path: "/api/me", Needs: api.SignedIn, About: "Says who you are and what you may do.", Handle: api.Do(a.me)},
-		{Name: "session.start", Method: "POST", Path: "/api/sign-in", Needs: api.Public, About: "Signs in.", Handle: api.Do(a.signIn)},
-		{Name: "health.get", Method: "GET", Path: "/api/health", Needs: api.Public, About: "Says that the server answers.", Handle: api.Do(a.health)},
+		{Name: "titles.list", Method: http.MethodGet, Path: "/api/titles", Needs: readTitles, About: "Lists titles.", Shows: []string{"titles"}, Handle: api.Do(a.list)},
+		{Name: "titles.get", Method: http.MethodGet, Path: "/api/titles/{id}", Needs: readTitles, About: "Reads one title.", Codes: []api.Code{NoTitle}, Handle: api.Do(a.get)},
+		{Name: "titles.save", Method: http.MethodPut, Path: "/api/titles/{id}", Needs: editTitles, About: "Saves a title.", Codes: []api.Code{NoTitle}, Handle: api.Do(a.save)},
+		{Name: "jobs.start", Method: http.MethodPost, Path: "/api/jobs", Needs: startJobs, About: "Starts a search for one title.", Status: 202, Handle: api.Do(a.start)},
+		{Name: "news.wait", Method: http.MethodGet, Path: "/api/wait", Needs: readTitles, About: "Waits for news. A count of 0 says that none came.", Hold: 2 * time.Second, Handle: api.Do(a.wait)},
+		{Name: "me.get", Method: http.MethodGet, Path: "/api/me", Needs: api.SignedIn, About: "Says who you are and what you may do.", Handle: api.Do(a.me)},
+		{Name: "session.start", Method: http.MethodPost, Path: "/api/sign-in", Needs: api.Public, About: "Signs in.", Handle: api.Do(a.signIn)},
+		{Name: "health.get", Method: http.MethodGet, Path: "/api/health", Needs: api.Public, About: "Says that the server answers.", Handle: api.Do(a.health)},
 	}, a.kinds()...)
 }
 
@@ -228,6 +235,7 @@ func (a *App) list(_ context.Context, in titleList) (api.List[Title], error) {
 	}
 	return out, nil
 }
+
 func (a *App) get(_ context.Context, in titleRef) (Title, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -271,6 +279,7 @@ func (a *App) start(_ context.Context, in jobStart) (Job, error) {
 	a.jobs = append(a.jobs, j)
 	return j, nil
 }
+
 func (a *App) wait(ctx context.Context, _ waitFor) (News, error) {
 	select {
 	case <-a.news:

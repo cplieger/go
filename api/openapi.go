@@ -3,15 +3,17 @@ package api
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/json"
 	"fmt"
 	"go/ast"
-	"go/doc"
 	"go/parser"
 	"go/token"
 	"maps"
 	"net/http"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"runtime/debug"
 	"slices"
@@ -20,6 +22,16 @@ import (
 )
 
 type m = map[string]any
+
+// within is the object that stands in doc under these names, one in the other,
+// or nil.
+func within(doc any, names ...string) m {
+	out, _ := doc.(m)
+	for _, name := range names {
+		out, _ = out[name].(m)
+	}
+	return out
+}
 
 // Generate writes the OpenAPI 3.1 description and the page's code, one file
 // without any foreign package. It reads the comments of the types from the Go
@@ -51,7 +63,8 @@ func (a *API) describeItself() error {
 		}
 	}
 	var small bytes.Buffer
-	if err = json.Compact(&small, b); err != nil {
+	err = json.Compact(&small, b)
+	if err != nil {
 		return err
 	}
 	a.description = small.Bytes()
@@ -64,21 +77,16 @@ func fits(file, now any) bool {
 	switch now := now.(type) {
 	case m:
 		file, ok := file.(m)
-		if !ok {
-			return false
-		}
 		for k, v := range now {
-			if is, ok := file[k]; !ok || !fits(is, v) && !(k == "description" && endsWith(is, v)) {
-				return false
-			}
+			is, said := file[k]
+			ok = ok && said && (fits(is, v) || k == "description" && endsWith(is, v))
 		}
 		for k, v := range file {
 			_, said := now[k]
-			if _, text := v.(string); !said && !(k == "description" && text) {
-				return false
-			}
+			_, text := v.(string)
+			ok = ok && (said || k == "description" && text)
 		}
-		return true
+		return ok
 	case []any:
 		file, ok := file.([]any)
 		return ok && slices.EqualFunc(file, now, fits)
@@ -94,24 +102,16 @@ func endsWith(file, now any) bool {
 }
 
 func (a *API) describe(source map[string]map[string]string) ([]byte, error) {
-	d := &describer{schemas: m{}, comments: source}
+	d := &describer{api: a, schemas: m{}, comments: source}
 	paths := m{}
-	codes := map[string]Code{}
 	for i := range a.Calls {
 		c := &a.Calls[i]
-		p, _ := paths[c.Path].(m)
+		p := within(paths, c.Path)
 		if p == nil {
 			p = m{}
 			paths[c.Path] = p
 		}
-		op := d.call(c, a.taggedAt(c.Path), cmp.Or(c.MaxBody, a.MaxBody))
-		if slices.ContainsFunc(a.Permissions, func(p Permission) bool { return p.Name == c.Needs && p.PeopleOnly }) {
-			op["security"] = []m{{"sessionCookie": []string{}}}
-		}
-		p[strings.ToLower(c.Method)] = op
-		for _, k := range c.codes {
-			codes[k.Name] = k
-		}
+		p[strings.ToLower(c.Method)] = d.call(c)
 	}
 	errorSchema, err := newReader().of(reflect.TypeFor[envelope]())
 	if err != nil {
@@ -122,32 +122,42 @@ func (a *API) describe(source map[string]map[string]string) ([]byte, error) {
 	for _, p := range a.Permissions {
 		perms[p.Name] = m{"about": p.About, "grave": p.Grave, "fresh": p.Fresh, "people_only": p.PeopleOnly}
 	}
-	everywhere := []string{}
-	for _, k := range common {
-		everywhere = append(everywhere, k.Name)
-	}
-	table := []Code{}
-	for _, n := range slices.Sorted(maps.Keys(codes)) {
-		table = append(table, codes[n])
-	}
-	doc := m{
-		"openapi": "3.1.0", "info": m{"title": a.Title, "version": a.Version, "description": guide},
-		"paths": paths, "x-permissions": perms, "x-codes": table, "x-common-codes": everywhere, "x-field-codes": a.FieldCodes,
+	table := slices.SortedFunc(maps.Values(a.allCodes()), func(x, y Code) int { return strings.Compare(x.Name, y.Name) })
+	out := m{
+		"openapi": "3.1.0", "info": about(m{"title": a.Title, "version": a.Version}, guide),
+		"paths": paths, "x-permissions": perms, "x-codes": table, "x-common-codes": namesOf(common), "x-field-codes": a.FieldCodes,
 		"components": m{
 			"schemas": d.schemas,
-			"responses": m{"Error": m{"description": "A refusal. x-codes lists every code; new codes may come, so treat an unknown one by its status.",
-				"content": m{"application/json": m{"schema": m{"$ref": "#/components/schemas/Error"}}}}},
-			"securitySchemes": m{ // names no type of an app has: some generators make types of them
-				"bearerKey": m{"type": "http", "scheme": "bearer"}, "sessionCookie": m{"type": "apiKey", "in": "cookie", "name": "session"}},
+			"responses": m{"Error": about(m{"content": m{mediaJSON: m{"schema": ref("schemas/Error")}}},
+				"A refusal. x-codes lists every code; new codes may come, so treat an unknown one by its status.")},
+			"securitySchemes": json.RawMessage(signInWays),
 		},
 	}
 	if d.err != nil {
 		return nil, d.err
 	}
-	return json.MarshalIndent(doc, "", "  ")
+	return json.MarshalIndent(out, "", "  ")
 }
 
+// signInWays have names no type of an app has: some generators make types of
+// them.
+const signInWays = `{"bearerKey":{"scheme":"bearer","type":"http"},"sessionCookie":{"in":"cookie","name":"session","type":"apiKey"}}`
+
+// allCodes are the refusals of all calls, by name.
+func (a *API) allCodes() map[string]Code {
+	out := map[string]Code{}
+	for i := range a.Calls {
+		for _, k := range a.Calls[i].codes {
+			out[k.Name] = k
+		}
+	}
+	return out
+}
+
+func namesOf(codes []Code) []string { return each(codes, func(k Code) string { return k.Name }) }
+
 type describer struct {
+	api      *API
 	schemas  m
 	comments map[string]map[string]string // package path, then Type or Type.Field; nil without the source
 	err      error
@@ -164,7 +174,9 @@ func (a *API) taggedAt(path string) string {
 }
 
 // tagged reports an answer that carries an ETag to save it again with.
-func (c *Call) tagged() bool { return c.Handle.out.Implements(reflect.TypeFor[Tagged]()) }
+func (c *Call) tagged() bool {
+	return c.Handle.out != nil && c.Handle.out.Implements(reflect.TypeFor[Tagged]())
+}
 
 // anything is a body or an answer that is no JSON, for each of types.
 func anything(types []string) m {
@@ -178,51 +190,28 @@ func anything(types []string) m {
 	return out
 }
 
-func (d *describer) call(c *Call, readBy string, most int64) m {
-	names := []string{}
-	for _, k := range c.codes {
-		if !slices.ContainsFunc(common, func(o Code) bool { return o.Name == k.Name }) {
-			names = append(names, k.Name)
-		}
+func (d *describer) call(c *Call) m {
+	area, _, _ := strings.Cut(c.Name, ".")
+	shared := namesOf(common)
+	own := slices.DeleteFunc(namesOf(c.codes), func(name string) bool { return slices.Contains(shared, name) })
+	ways := []m{{"bearerKey": []string{}}, {"sessionCookie": []string{}}}
+	switch {
+	case c.Needs == Public:
+		ways = []m{}
+	case slices.ContainsFunc(d.api.Permissions, func(p Permission) bool { return p.Name == c.Needs && p.PeopleOnly }):
+		ways = ways[1:] // no key opens it
 	}
-	op := m{"operationId": c.Name, "tags": []string{strings.Split(c.Name, ".")[0]}, "description": c.About, "x-codes": names, "x-permission": c.Needs, "security": []m{}}
-	if c.Needs != Public {
-		op["security"] = []m{{"bearerKey": []string{}}, {"sessionCookie": []string{}}}
-	}
-	params := []m{}
-	for where, list := range map[string][]*field{"path": c.in.path, "query": c.in.query, "header": c.in.header} {
-		for _, f := range list {
-			params = append(params, about(m{"name": f.name, "in": where, "required": !f.optional, "schema": d.of(f.schema)}, d.comment(f.owner, f.goName)))
-		}
-	}
-	extra := func(on bool, name, about string) {
-		if on {
-			params = append(params, m{"name": name, "in": "header", "required": true, "schema": m{"type": "string"}, "description": about})
-		}
-	}
-	from := "The ETag header of the answer to " + readBy + ", as it came."
-	if readBy == "" {
-		from = "The " + c.in.matchFrom + " of what you last read, in double quotes."
-	}
-	extra(c.in.match != nil, "If-Match", from+" It keeps you from overwriting what somebody else saved since.")
-	if c.in.once != nil {
-		params = append(params, m{"name": onceHeader, "in": "header", "required": false, "schema": m{"type": "string", "maxLength": 200}, "description": "A new random value for each request. When no answer came, send the same request with the same value again: within ten minutes you get the first answer, and nothing runs twice."})
-	}
-	if c.in.after != nil {
-		params = append(params, m{"name": "after", "in": "query", "required": false, "schema": m{"type": "string"}, "description": "The id of the last message you have; you get what came after it. The header Last-Event-ID says the same."})
-	}
-	slices.SortFunc(params, func(x, y m) int {
-		return strings.Compare(x["in"].(string)+x["name"].(string), y["in"].(string)+y["name"].(string))
-	})
-	op["parameters"] = params
-	if c.in.body != nil {
-		op["requestBody"] = m{"required": true, "content": m{"application/json": m{"schema": d.of(c.in.body)}}}
-	}
-	if c.in.upload {
-		op["requestBody"] = m{"required": true, "description": "The content itself, not in JSON.", "content": anything(c.in.types)}
-	}
+	op := about(m{
+		"operationId": c.Name, "tags": []string{area}, "x-codes": own, "x-permission": c.Needs, "security": ways, "parameters": d.parameters(c),
+		"responses": m{strconv.Itoa(c.Status): d.answer(c), "default": ref("responses/Error")},
+	}, c.About)
 	if c.in.body != nil || c.in.upload {
-		op["x-max-bytes"] = most
+		content, text := anything(c.in.types), "The content itself, not in JSON."
+		if c.in.body != nil {
+			content, text = m{mediaJSON: d.value(c.in.body, "")}, ""
+		}
+		op["requestBody"] = about(m{"required": true, "content": content}, text)
+		op["x-max-bytes"] = cmp.Or(c.MaxBody, d.api.MaxBody)
 	}
 	if len(c.Shows) > 0 {
 		op["x-shows"] = c.Shows
@@ -236,32 +225,69 @@ func (d *describer) call(c *Call, readBy string, most int64) m {
 	if len(c.MayNeed) > 0 {
 		op["x-may-need"] = c.MayNeed
 	}
-	ok, head := m{"description": "Done."}, m{}
-	switch c.kind {
-	case "json":
-		ok["content"] = m{"application/json": m{"schema": d.of(c.out)}}
-	case "file":
-		ok["content"] = anything(c.Types)
-	case "stream":
-		ok["description"] = "Server-sent events until you leave. The data of each is one JSON value of this schema."
-		if c.in.after != nil {
-			ok["description"] = "Server-sent events until you leave. The data of each is one JSON value of this schema; its id goes into after when you come back."
+	return op
+}
+
+// parameters are what c takes beside a body.
+func (d *describer) parameters(c *Call) []m {
+	params := []m{}
+	add := func(in string, f *field, text string) {
+		p := d.value(f.schema, text)
+		p["in"], p["name"], p["required"] = in, f.name, !f.optional
+		params = append(params, p)
+	}
+	for _, p := range c.in.parts() {
+		for _, f := range *p.fields {
+			add(p.tag, f, d.comment(f.owner, f.goName))
 		}
-		ok["content"] = m{"text/event-stream": m{"schema": d.of(c.out)}}
-	case "socket":
-		ok["description"] = "The connection becomes a WebSocket."
-	case "redirect":
-		ok["description"] = "Go to the page Location names."
-		head["Location"] = m{"schema": m{"type": "string"}}
+	}
+	if c.in.match != nil {
+		from := "The " + c.in.matchFrom + " of what you last read, in double quotes."
+		if by := d.api.taggedAt(c.Path); by != "" {
+			from = "The ETag header of the answer to " + by + ", as it came."
+		}
+		add("header", &field{name: "If-Match", schema: plainText}, from+" It keeps you from overwriting what somebody else saved since.")
+	}
+	if c.in.once != nil {
+		short := &schema{kind: kindString, max: new(int64(onceMax))}
+		add("header", &field{name: onceHeader, schema: short, optional: true}, "A new random value for each request. When no answer came, send the same request with the same value again: within ten minutes you get the first answer, and nothing runs twice.")
+	}
+	if c.in.after != nil {
+		add("query", &field{name: "after", schema: plainText, optional: true}, "The id of the last message you have; you get what came after it. The header Last-Event-ID says the same.")
+	}
+	slices.SortFunc(params, func(x, y m) int {
+		return strings.Compare(fmt.Sprint(x["in"], x["name"]), fmt.Sprint(y["in"], y["name"]))
+	})
+	return params
+}
+
+// answer is the good answer of c.
+func (d *describer) answer(c *Call) m {
+	out, head, text := m{}, m{}, "Done."
+	switch c.kind {
+	case answerJSON:
+		out["content"] = m{mediaJSON: d.value(c.out, "")}
+	case answerFile:
+		out["content"] = anything(c.Types)
+	case answerStream:
+		out["content"] = m{"text/event-stream": d.value(c.out, "")}
+		text = "Server-sent events until you leave. The data of each is one JSON value of this schema."
+		if c.in.after != nil {
+			text = "Server-sent events until you leave. The data of each is one JSON value of this schema; its id goes into after when you come back."
+		}
+	case answerSocket:
+		text = "The connection becomes a WebSocket."
+	case answerRedirect:
+		text = "Go to the page Location names."
+		head["Location"] = d.value(plainText, "")
 	}
 	if c.tagged() {
-		head["ETag"] = m{"schema": m{"type": "string"}, "description": "Changes with every save. Send it as If-Match when you save."}
+		head["ETag"] = d.value(plainText, "Changes with every save. Send it as If-Match when you save.")
 	}
 	if len(head) > 0 {
-		ok["headers"] = head
+		out["headers"] = head
 	}
-	op["responses"] = m{strconv.Itoa(c.Status): ok, "default": m{"$ref": "#/components/responses/Error"}}
-	return op
+	return about(out, text)
 }
 
 func about(what m, text string) m {
@@ -271,71 +297,96 @@ func about(what m, text string) m {
 	return what
 }
 
+// ref points to what stands under components.
+func ref(to string) m { return m{"$ref": "#/components/" + to} }
+
+// value is a parameter, a header or a content: a schema and what it means.
+func (d *describer) value(s *schema, text string) m { return about(m{"schema": d.of(s)}, text) }
+
+var plainText = &schema{kind: kindString}
+
+// typed begins the description of a schema.
+func typed(kind string) m { return m{"type": kind} }
+
+// kindNull is the type of null. Only the description needs it.
+const kindNull = "null"
+
 func (d *describer) of(s *schema) m {
 	if s.name != "" {
-		if _, ok := d.schemas[s.name]; !ok {
-			d.schemas[s.name] = m{} // ends a type that holds itself
-			if s.kind == "object" {
-				d.schemas[s.name] = d.object(s)
-			} else {
-				d.schemas[s.name] = m{"type": s.kind, "enum": s.enum, "description": strings.TrimSpace(d.comment(s.goType, "") + " In answers new words may come.")}
-			}
-		}
-		ref := m{"$ref": "#/components/schemas/" + s.name}
+		d.component(s)
 		if s.nullable {
-			return m{"anyOf": []m{ref, {"type": "null"}}}
+			return m{"anyOf": []m{ref("schemas/" + s.name), typed(kindNull)}}
 		}
-		return ref
+		return ref("schemas/" + s.name)
 	}
+	out := typed(s.kind)
 	switch s.kind {
-	case "any":
+	case kindAny:
 		return m{}
-	case "object": // without a name
-		out := d.object(s)
-		if s.nullable {
-			out["type"] = []any{"object", "null"}
-		}
-		return out
-	}
-	out := m{"type": s.kind}
-	low, high := "minimum", "maximum"
-	switch s.kind {
-	case "string":
-		low, high = "minLength", "maxLength"
-	case "array":
-		low, high = "minItems", "maxItems"
+	case kindObject: // without a name
+		out = d.object(s)
+	case kindArray:
 		out["items"] = d.of(s.items)
-	case "map":
-		low, high = "minProperties", "maxProperties"
-		out["type"], out["additionalProperties"] = "object", d.of(s.items)
+	case kindMap:
+		out["type"], out["additionalProperties"] = kindObject, d.of(s.items)
 		if s.keys != nil {
 			out["propertyNames"] = m{"enum": s.keys}
 		}
 	}
+	least, most := limitWords(s.kind)
 	if s.min != nil {
-		out[low] = *s.min
+		out[least] = *s.min
 	}
 	if s.max != nil {
-		out[high] = *s.max
+		out[most] = *s.max
 	}
 	if s.format != "" {
 		out["format"] = s.format
 	}
 	if s.nullable {
-		out["type"] = []any{out["type"], "null"}
+		out["type"] = []any{out["type"], kindNull}
 	}
 	return out
 }
 
+// limitWords are the words of OpenAPI for the least and the most of a kind.
+func limitWords(kind string) (least, most string) {
+	switch kind {
+	case kindString:
+		return "minLength", "maxLength"
+	case kindArray:
+		return "minItems", "maxItems"
+	case kindMap:
+		return "minProperties", "maxProperties"
+	}
+	return "minimum", "maximum"
+}
+
+// component describes a type that has a name, once for all who refer to it.
+func (d *describer) component(s *schema) {
+	if _, ok := d.schemas[s.name]; ok {
+		return
+	}
+	d.schemas[s.name] = m{} // ends a type that holds itself
+	if s.kind == kindObject {
+		d.schemas[s.name] = d.object(s)
+		return
+	}
+	words := typed(s.kind)
+	words["enum"] = s.enum
+	d.schemas[s.name] = about(words, strings.TrimSpace(d.comment(s.goType, "")+" In answers new words may come."))
+}
+
 func (d *describer) object(s *schema) m {
-	props, required := m{}, []string{}
+	out, props, required := typed(kindObject), m{}, []string{}
 	for _, f := range *s.fields {
 		props[f.name] = about(d.of(f.schema), d.comment(f.owner, f.goName))
 		if !f.optional {
 			required = append(required, f.name)
 		}
 	}
-	return about(m{"type": "object", "properties": props, "required": required}, d.comment(s.goType, ""))
+	out["properties"], out["required"] = props, required
+	return about(out, d.comment(s.goType, ""))
 }
 
 // comment is the Go comment of a type, or of one of its fields.
@@ -354,6 +405,7 @@ func (d *describer) comment(t reflect.Type, fieldName string) string {
 	return d.comments[pkg][name]
 }
 
+// comments reads the source of pkg.
 func comments(pkg string) (map[string]string, error) {
 	from := pkg
 	if pkg == "main" { // its import path is only in the build facts
@@ -361,31 +413,57 @@ func comments(pkg string) (map[string]string, error) {
 			from = b.Path
 		}
 	}
-	dir, err := exec.Command("go", "list", "-f", "{{.Dir}}", from).Output()
+	b, err := exec.CommandContext(context.Background(), "go", "list", "-f", "{{.Dir}}", from).Output()
 	if err != nil {
 		return nil, fmt.Errorf("the source of %s: %w", pkg, err)
 	}
-	pkgs, err := parser.ParseDir(token.NewFileSet(), strings.TrimSpace(string(dir)), nil, parser.ParseComments)
+	dir := strings.TrimSpace(string(b))
+	files, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
 	}
 	out := map[string]string{}
-	for _, p := range pkgs {
-		for _, t := range doc.New(p, pkg, doc.AllDecls).Types {
-			out[t.Name] = strings.TrimSpace(t.Doc)
-			for _, spec := range t.Decl.Specs {
-				st, ok := spec.(*ast.TypeSpec).Type.(*ast.StructType)
-				if !ok {
-					continue
-				}
-				for _, f := range st.Fields.List {
-					text := strings.TrimSpace(f.Doc.Text() + f.Comment.Text())
-					for _, n := range f.Names {
-						out[t.Name+"."+n.Name] = text
-					}
-				}
-			}
+	for _, file := range files {
+		if file.IsDir() || !strings.HasSuffix(file.Name(), ".go") {
+			continue
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), filepath.Join(dir, file.Name()), nil, parser.ParseComments)
+		if err != nil {
+			return nil, err
+		}
+		if !strings.HasSuffix(f.Name.Name, "_test") { // that is another package, which may use the same names
+			addComments(out, f)
 		}
 	}
 	return out, nil
+}
+
+func addComments(out map[string]string, f *ast.File) {
+	for _, d := range f.Decls {
+		if d, ok := d.(*ast.GenDecl); ok {
+			addTypes(out, d)
+		}
+	}
+}
+
+// addTypes notes the comments of the types d declares, and of their fields.
+func addTypes(out map[string]string, d *ast.GenDecl) {
+	for _, spec := range d.Specs {
+		t, ok := spec.(*ast.TypeSpec)
+		if !ok {
+			continue
+		}
+		name := t.Name.Name
+		out[name] = strings.TrimSpace(cmp.Or(t.Doc, d.Doc).Text())
+		st, ok := t.Type.(*ast.StructType)
+		if !ok {
+			continue
+		}
+		for _, f := range st.Fields.List {
+			text := strings.TrimSpace(f.Doc.Text() + f.Comment.Text())
+			for _, n := range f.Names {
+				out[name+"."+n.Name] = text
+			}
+		}
+	}
 }

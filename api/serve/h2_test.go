@@ -66,7 +66,7 @@ func TestHTTP2(t *testing.T) {
 		return (&net.Dialer{}).DialContext(ctx, network, addr)
 	}
 	enc := "https://" + r.s.HTTPS.String()
-	send := func(method, path string, body io.Reader, heads ...string) *http.Response {
+	send := func(method, path string, body io.Reader, heads ...string) (int, io.Reader) {
 		t.Helper()
 		ctx, stop := context.WithTimeout(t.Context(), 5*time.Second)
 		t.Cleanup(stop)
@@ -83,36 +83,38 @@ func TestHTTP2(t *testing.T) {
 		if res.ProtoMajor != 2 {
 			t.Fatal("this is not HTTP/2, so the test proves nothing")
 		}
-		return res
+		return res.StatusCode, res.Body
 	}
-	said := func(res *http.Response) string { b, _ := io.ReadAll(res.Body); return string(b) }
+	said := func(body io.Reader) string { b, _ := io.ReadAll(body); return string(b) }
 
-	if res := send("GET", "/api/me", nil, small); res.StatusCode != 200 {
-		t.Error("a call:", res.StatusCode)
+	if status, _ := send("GET", "/api/me", nil, small); status != http.StatusOK {
+		t.Error("a call:", status)
 	}
 	// A refusal comes at once although the body never ends, and the
 	// connection serves on.
 	began := time.Now()
-	res := send("POST", "/api/save", slow{}, "Content-Type: application/json")
-	if s := said(res); res.StatusCode != 401 || !strings.Contains(s, "sign_in_needed") || time.Since(began) > time.Second {
-		t.Errorf("a stranger's endless body: %d %s after %v", res.StatusCode, s, time.Since(began))
+	status, body := send("POST", "/api/save", slow{}, "Content-Type: application/json")
+	if s := said(body); status != http.StatusUnauthorized || !strings.Contains(s, "sign_in_needed") || time.Since(began) > time.Second {
+		t.Errorf("a stranger's endless body: %d %s after %v", status, s, time.Since(began))
 	}
-	if res := send("POST", "/api/save", strings.NewReader(`{"text":"a"}`), small, "Content-Type: application/json"); res.StatusCode != 204 {
-		t.Error("the next write:", res.StatusCode, said(res))
+	if status, body := send("POST", "/api/save", strings.NewReader(`{"text":"a"}`), small, "Content-Type: application/json"); status != http.StatusNoContent {
+		t.Error("the next write:", status, said(body))
 	}
-	if res := send("POST", "/api/save", strings.NewReader(`{"text":"a"}`), ann, "Content-Type: application/json", "Origin: https://evil.example", "Sec-Fetch-Site: cross-site"); res.StatusCode != 403 {
-		t.Error("another site's write:", res.StatusCode)
+	if status, _ := send("POST", "/api/save", strings.NewReader(`{"text":"a"}`), ann, "Content-Type: application/json", "Origin: https://evil.example", "Sec-Fetch-Site: cross-site"); status != http.StatusForbidden {
+		t.Error("another site's write:", status)
 	}
-	if res := send("GET", "/api/shell", nil, small); res.StatusCode != 426 || !strings.Contains(said(res), "upgrade_needed") {
-		t.Error("a two-way connection over HTTP/2:", res.StatusCode)
+	if status, body := send("GET", "/api/shell", nil, small); status != http.StatusUpgradeRequired || !strings.Contains(said(body), "upgrade_needed") {
+		t.Error("a two-way connection over HTTP/2:", status)
 	}
-	if s := said(send("GET", "/nyaa/api", strings.NewReader("a body"))); !strings.Contains(s, "wrong_method") {
+	_, body = send("GET", "/nyaa/api", strings.NewReader("a body"))
+	if s := said(body); !strings.Contains(s, "wrong_method") {
 		t.Error("a body for a feed:", s)
 	}
 	// Ten streams on one connection end with the credential.
 	var lines []*bufio.Scanner
 	for range 10 {
-		lines = append(lines, bufio.NewScanner(send("GET", "/api/watch", nil, small).Body))
+		_, body := send("GET", "/api/watch", nil, small)
+		lines = append(lines, bufio.NewScanner(body))
 	}
 	for _, l := range lines {
 		if !l.Scan() {

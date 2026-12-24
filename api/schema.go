@@ -15,10 +15,22 @@ import (
 
 const maxSafe = 1<<53 - 1 // the largest integer every JSON reader keeps exactly
 
+// The kinds of a schema, by the words of OpenAPI where it has one.
+const (
+	kindString  = "string"
+	kindInteger = "integer"
+	kindNumber  = "number"
+	kindBoolean = "boolean"
+	kindArray   = "array"
+	kindObject  = "object"
+	kindMap     = "map" // an object whose names are data
+	kindAny     = "any"
+)
+
 // schema is what one Go type is on the wire. It is read once, at start, and
 // serves the checks, the description and the page code.
 type schema struct {
-	kind     string // string, integer, number, boolean, array, object, map, any
+	kind     string // kindString and so on
 	name     string // component name of a named struct or enum
 	goType   reflect.Type
 	format   string
@@ -37,6 +49,9 @@ type field struct {
 	index        []int
 	schema       *schema
 }
+
+// mark stands behind the name of a field that may be left out.
+func (f *field) mark() string { return map[bool]string{true: "?"}[f.optional] }
 
 // Enum is a string type that lists its values.
 type Enum interface{ Values() []string }
@@ -66,7 +81,7 @@ func (s *schema) loose(seen map[*[]*field]bool) bool {
 		seen[s.fields] = true
 		return slices.ContainsFunc(*s.fields, func(f *field) bool { return f.schema.loose(seen) })
 	}
-	return s.kind == "any" && s.goType != rawType
+	return s.kind == kindAny && s.goType != rawType
 }
 
 // taken are the names the page code and the description use themselves.
@@ -105,9 +120,9 @@ func (rd *reader) of(t reflect.Type) (*schema, error) {
 	}
 	switch {
 	case t == timeType:
-		s.kind, s.format = "string", "date-time"
+		s.kind, s.format = kindString, "date-time"
 	case t == rawType:
-		s.kind = "any"
+		s.kind = kindAny
 	case custom(t):
 		return nil, fmt.Errorf("%s reads or writes its own JSON, which nobody can describe or check: use a plain type", t)
 	case t == durationType:
@@ -115,21 +130,35 @@ func (rd *reader) of(t reflect.Type) (*schema, error) {
 	case t.Implements(enumType) && t.Kind() != reflect.String:
 		return nil, fmt.Errorf("%s has Values but is no string type", t)
 	case t.Implements(enumType):
-		s.kind, s.name, s.enum = "string", t.Name(), reflect.Zero(t).Interface().(Enum).Values()
+		s.kind, s.name, s.enum = kindString, t.Name(), valuesOf(t)
 		return s, rd.named(s)
 	case t.Implements(textType):
 		if !reflect.PointerTo(t).Implements(untextType) {
 			return nil, fmt.Errorf("%s writes itself as text but cannot read it back", t)
 		}
-		s.kind = "string"
+		s.kind = kindString
 	default:
 		return s, rd.plain(t, s)
 	}
 	return s, nil
 }
 
+// sure is v as the T it is by the way it was made.
+func sure[T any](v any) T {
+	if t, ok := v.(T); ok {
+		return t
+	}
+	panic(fmt.Sprintf("%T is no %s", v, reflect.TypeFor[T]()))
+}
+
+// valuesOf are the words of t, which implements Enum.
+func valuesOf(t reflect.Type) []string { return sure[Enum](reflect.Zero(t).Interface()).Values() }
+
 // named refuses a component name that already means something else.
 func (rd *reader) named(s *schema) error {
+	if s.name == "" {
+		return nil
+	}
 	if was := rd.names[s.name]; was != nil && was != s.goType {
 		return fmt.Errorf("two types are called %s: %s and %s", s.name, was, s.goType)
 	}
@@ -140,52 +169,50 @@ func (rd *reader) named(s *schema) error {
 	return nil
 }
 
-func (rd *reader) plain(t reflect.Type, s *schema) (err error) {
+func (rd *reader) plain(t reflect.Type, s *schema) (err error) { //nolint:gocyclo // one flat switch over the kinds of Go
 	switch t.Kind() {
 	case reflect.Bool:
-		s.kind = "boolean"
+		s.kind = kindBoolean
 	case reflect.String:
-		s.kind = "string"
+		s.kind = kindString
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		s.kind = "integer"
-		s.min, s.max = bound(-maxSafe), bound(maxSafe)
+		s.kind = kindInteger
+		s.min, s.max = new(int64(-maxSafe)), new(int64(maxSafe))
 		if b := t.Bits(); b < 64 {
-			s.min, s.max = bound(-1<<(b-1)), bound(1<<(b-1)-1)
+			s.min, s.max = new(int64(-1<<(b-1))), new(int64(1<<(b-1)-1))
 		}
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		s.kind = "integer"
-		s.min, s.max = bound(0), bound(maxSafe)
+		s.kind = kindInteger
+		s.min, s.max = new(int64(0)), new(int64(maxSafe))
 		if b := t.Bits(); b < 64 {
-			s.max = bound(1<<b - 1)
+			s.max = new(int64(1<<b - 1))
 		}
 	case reflect.Float32:
 		return errors.New("a float32 rounds what was checked: use float64")
 	case reflect.Float64:
-		s.kind = "number"
+		s.kind = kindNumber
 	case reflect.Interface:
-		s.kind = "any" // only answers: a client cannot check it
+		s.kind = kindAny // only answers: a client cannot check it
 	case reflect.Slice:
 		if t.Elem().Kind() == reflect.Uint8 {
-			s.kind, s.format = "string", "byte" // base64
+			s.kind, s.format = kindString, "byte" // base64
 			return nil
 		}
-		s.kind = "array"
+		s.kind = kindArray
 		s.items, err = rd.of(t.Elem())
 	case reflect.Map:
 		if t.Key().Kind() != reflect.String {
 			return fmt.Errorf("%s: a map needs text keys", t)
 		}
 		if t.Key().Implements(enumType) {
-			s.keys = reflect.Zero(t.Key()).Interface().(Enum).Values()
+			s.keys = valuesOf(t.Key())
 		}
-		s.kind = "map"
+		s.kind = kindMap
 		s.items, err = rd.of(t.Elem())
 	case reflect.Struct:
-		s.kind, s.name, s.fields = "object", typeName(t), &[]*field{}
-		if s.name != "" {
-			if err := rd.named(s); err != nil {
-				return err
-			}
+		s.kind, s.name, s.fields = kindObject, typeName(t), &[]*field{}
+		if clash := rd.named(s); clash != nil {
+			return clash
 		}
 		*s.fields, err = rd.fields(t, "json", nil)
 	default:
@@ -211,31 +238,11 @@ func (rd *reader) fields(t reflect.Type, tag string, at []int) ([]*field, error)
 	}
 	var out []*field
 	for i := range t.NumField() {
-		f := t.Field(i)
-		index := append(slices.Clone(at), i)
-		name, opts, _ := strings.Cut(f.Tag.Get(tag), ",")
-		if f.Anonymous && name == "" {
-			switch f.Type.Kind() {
-			case reflect.Struct:
-				in, err := rd.fields(f.Type, tag, index)
-				if err != nil {
-					return nil, err
-				}
-				out = append(out, in...)
-				continue
-			case reflect.Pointer:
-				return nil, fmt.Errorf("%s embeds %s: embed it by value", t, f.Type)
-			}
-		}
-		if name == "-" || !f.IsExported() || name == "" && tag != "json" {
-			continue
-		}
-		s, err := rd.field(f, name, opts)
+		in, err := rd.fieldsAt(t, i, tag, append(slices.Clone(at), i))
 		if err != nil {
-			return nil, fmt.Errorf("%s.%s: %w", t, f.Name, err)
+			return nil, err
 		}
-		optional := strings.Contains(opts, "omit") || strings.Contains(opts, "optional")
-		out = append(out, &field{name: name, goName: f.Name, owner: t, optional: optional, index: index, schema: s})
+		out = append(out, in...)
 	}
 	for i, f := range out {
 		if slices.ContainsFunc(out[:i], func(o *field) bool { return o.name == f.name }) {
@@ -243,6 +250,28 @@ func (rd *reader) fields(t reflect.Type, tag string, at []int) ([]*field, error)
 		}
 	}
 	return out, nil
+}
+
+// fieldsAt is what member i of t gives: itself, the fields of an embedded
+// struct, or nothing when it does not carry tag.
+func (rd *reader) fieldsAt(t reflect.Type, i int, tag string, index []int) ([]*field, error) {
+	f := t.Field(i)
+	name, opts, _ := strings.Cut(f.Tag.Get(tag), ",")
+	embedded := f.Anonymous && name == ""
+	switch {
+	case embedded && f.Type.Kind() == reflect.Struct:
+		return rd.fields(f.Type, tag, index)
+	case embedded && f.Type.Kind() == reflect.Pointer:
+		return nil, fmt.Errorf("%s embeds %s: embed it by value", t, f.Type)
+	case name == "-" || !f.IsExported() || name == "" && tag != "json":
+		return nil, nil
+	}
+	s, err := rd.field(f, name, opts)
+	if err != nil {
+		return nil, fmt.Errorf("%s.%s: %w", t, f.Name, err)
+	}
+	optional := strings.Contains(opts, "omit") || strings.Contains(opts, "optional")
+	return []*field{{name: name, goName: f.Name, owner: t, optional: optional, index: index, schema: s}}, nil
 }
 
 func (rd *reader) field(f reflect.StructField, name, opts string) (*schema, error) {
@@ -276,17 +305,15 @@ func narrowed(s *schema, tag reflect.StructTag) (*schema, error) {
 		switch {
 		case err != nil:
 			return nil, fmt.Errorf("%s:%q is no whole number", b.name, v)
-		case !slices.Contains([]string{"string", "integer", "number", "array", "map"}, c.kind):
+		case !slices.Contains([]string{kindString, kindInteger, kindNumber, kindArray, kindMap}, c.kind):
 			return nil, fmt.Errorf("%s has no meaning for a %s", b.name, c.kind)
-		case c.kind == "integer" && (n < *s.min || n > *s.max):
+		case c.kind == kindInteger && (n < *s.min || n > *s.max):
 			return nil, fmt.Errorf("%s:%q does not fit into %s", b.name, v, s.goType)
 		}
 		*b.to = &n
 	}
 	return &c, nil
 }
-
-func bound(n int64) *int64 { return &n }
 
 // member is the field called name, nil when there is none.
 func (s *schema) member(name string) *field {

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -226,7 +227,7 @@ func TestFailedStreamBreaks(t *testing.T) {
 			return errors.Join(send("", 1), errors.New("the source is gone"))
 		}, nil
 	})))
-	req, _ := http.NewRequest("GET", e.url+"/a", nil)
+	req, _ := http.NewRequest(http.MethodGet, e.url+"/a", nil)
 	req.Header.Set("Authorization", "Bearer k")
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -278,15 +279,23 @@ type deeper struct {
 	V    int     `json:"v,omitempty"`
 }
 
-// Naming one fault thousands of levels down costs no more than another.
-func TestDeepFault(t *testing.T) {
-	t.Parallel()
+// Naming a fault thousands of levels down costs about as much as the request
+// is long, not that times its depth.
+func TestDeepFault(t *testing.T) { // it counts what is allocated, so nothing may run beside it
 	e := small(t, nil, one("POST", "/a", api.Do(func(context.Context, struct{ Body deeper }) (api.None, error) { return api.None{}, nil })))
 	const deep = 6000
-	began := time.Now()
-	a := e.do(t, "POST", "/a", strings.Repeat(`{"next":`, deep)+`{"v":"x"}`+strings.Repeat("}", deep), key)
-	if len(a.Fields) != 1 || a.Fields[0].Code != "not_integer" || len(a.Fields[0].Path) > 210 || time.Since(began) > time.Second {
-		t.Errorf("%d %.300s after %v", a.status, a.body, time.Since(began))
+	body := strings.Repeat(`{"next":`, deep) + `{"v":"x"}` + strings.Repeat("}", deep)
+	heads := map[string]string{"Authorization": "Bearer k", "Content-Type": "application/json"}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	w := ask(e.api.Bare(), "POST", "/a", body, heads)
+	runtime.ReadMemStats(&after)
+	var a answer
+	if err := json.Unmarshal(w.Body.Bytes(), &a); err != nil || len(a.Fields) != 1 || a.Fields[0].Code != "not_integer" || len(a.Fields[0].Path) > 210 {
+		t.Errorf("%d %.300s", w.Code, w.Body)
+	}
+	if took := (after.TotalAlloc - before.TotalAlloc) >> 20; took > 20 {
+		t.Error("it copied", took, "MB for a request of", len(body)>>10, "KB")
 	}
 }
 
@@ -306,22 +315,34 @@ func TestTypesThatChangeWhatWasChecked(t *testing.T) {
 			Body struct {
 				X float32 `json:"x"`
 			}
-		}) (api.None, error) { return api.None{}, nil }),
+		},
+		) (api.None, error) {
+			return api.None{}, nil
+		}),
 		"a reader of its own": api.Do(func(context.Context, struct {
 			Body struct {
 				X doubles `json:"x"`
 			}
-		}) (api.None, error) { return api.None{}, nil }),
+		},
+		) (api.None, error) {
+			return api.None{}, nil
+		}),
 		"anything": api.Do(func(context.Context, struct{ Body map[string]any }) (api.None, error) { return api.None{}, nil }),
 		"anything, further in": api.Do(func(context.Context, struct {
 			Body struct {
 				X []any `json:"x"`
 			}
-		}) (api.None, error) { return api.None{}, nil }),
+		},
+		) (api.None, error) {
+			return api.None{}, nil
+		}),
 		"any query elsewhere": api.Do(func(context.Context, struct{ Q api.AnyQuery }) (api.None, error) { return api.None{}, nil }),
 		"a pointer to a list": api.Do(func(context.Context, struct {
 			X *[]string `query:"x,optional"`
-		}) (api.None, error) { return api.None{}, nil }),
+		},
+		) (api.None, error) {
+			return api.None{}, nil
+		}),
 	} {
 		if _, err := api.New(api.Config{Title: "t", Version: "1.0", Guard: func(*http.Request, string) (*api.Who, error) { return nil, nil }, Calls: []api.Call{one("POST", "/a", h)}}); err == nil {
 			t.Error("it starts with", what)
@@ -329,7 +350,10 @@ func TestTypesThatChangeWhatWasChecked(t *testing.T) {
 	}
 	greek := one("POST", "/a/{λ}", api.Do(func(context.Context, struct {
 		L string `path:"λ"`
-	}) (api.None, error) { return api.None{}, nil }))
+	},
+	) (api.None, error) {
+		return api.None{}, nil
+	}))
 	if _, err := api.New(api.Config{Title: "t", Version: "1.0", Guard: func(*http.Request, string) (*api.Who, error) { return nil, nil }, Calls: []api.Call{greek}}); err == nil {
 		t.Error("it starts with a part the page code cannot find")
 	}
@@ -337,7 +361,10 @@ func TestTypesThatChangeWhatWasChecked(t *testing.T) {
 		Body struct {
 			X json.RawMessage `json:"x"`
 		}
-	}) (json.RawMessage, error) { return in.Body.X, nil })))
+	},
+	) (json.RawMessage, error) {
+		return in.Body.X, nil
+	})))
 	if a := e.do(t, "POST", "/a", `{"x":9007199254740993}`, key); a.body != "9007199254740993" {
 		t.Error("RawMessage must stay as it came:", a.status, a.body)
 	}
@@ -352,7 +379,8 @@ func TestNamelessType(t *testing.T) {
 				Depth int `json:"depth" max:"3"`
 			} `json:"inner"`
 		}
-	}) (api.None, error) {
+	},
+	) (api.None, error) {
 		return api.None{}, nil
 	})))
 	d := string(e.api.Describe())
@@ -391,23 +419,35 @@ func TestCompareMissesNothing(t *testing.T) {
 			describe(t, 0, api.Do(func(context.Context, none) (struct {
 				A point `json:"a"`
 				B point `json:"b"`
-			}, error) { panic("") })),
+			}, error,
+			) {
+				panic("")
+			})),
 			describe(t, 0, api.Do(func(context.Context, none) (struct {
 				A point  `json:"a"`
 				B *point `json:"b"`
-			}, error) { panic("") })),
+			}, error,
+			) {
+				panic("")
+			})),
 		},
 		"fewer entries in a map": {
 			describe(t, 0, api.Do(func(context.Context, struct {
 				Body struct {
 					M map[string]int `json:"m" max:"9"`
 				}
-			}) (api.None, error) { panic("") })),
+			},
+			) (api.None, error) {
+				panic("")
+			})),
 			describe(t, 0, api.Do(func(context.Context, struct {
 				Body struct {
 					M map[string]int `json:"m" max:"3"`
 				}
-			}) (api.None, error) { panic("") })),
+			},
+			) (api.None, error) {
+				panic("")
+			})),
 		},
 		"a smaller body for all": {describe(t, 5000, body), describe(t, 500, body)},
 	} {

@@ -26,7 +26,7 @@ type Code struct {
 // The codes the layer answers itself.
 var (
 	SignInNeeded      = Code{"sign_in_needed", 401, "Send a key or sign in.", nil}
-	PermissionNeeded  = Code{"permission_needed", 403, "This key or person lacks the permission in detail.permission. Its owner or an admin can give it.", map[string]string{"permission": "string"}}
+	PermissionNeeded  = Code{"permission_needed", 403, "This key or person lacks the permission in detail.permission. Its owner or an admin can give it.", map[string]string{"permission": kindString}}
 	FreshSignInNeeded = Code{"fresh_sign_in_needed", 403, "Sign in again, then repeat.", nil}
 	OtherSite         = Code{"other_site", 403, "A write from a browser must come from the app's own page.", nil}
 	NotFound          = Code{"not_found", 404, "Nothing is at this address.", nil}
@@ -35,22 +35,22 @@ var (
 	UpgradeNeeded     = Code{"upgrade_needed", 426, "Open this as a WebSocket, over HTTP/1.1.", nil}
 	WrongRange        = Code{"wrong_range", 416, "The file has no such part. Ask without Range.", nil}
 	InvalidNext       = Code{"invalid_next", 400, "next or after does not belong to this question. Start again without it.", nil}
-	TooLarge          = Code{"too_large", 413, "Send a smaller body.", map[string]string{"max_bytes": "integer"}}
-	WrongType         = Code{"wrong_content_type", 415, "Send one of the content types in detail.accepted.", map[string]string{"accepted": "string"}}
+	TooLarge          = Code{"too_large", 413, "Send a smaller body.", map[string]string{"max_bytes": kindInteger}}
+	WrongType         = Code{"wrong_content_type", 415, "Send one of the content types in detail.accepted.", map[string]string{"accepted": kindString}}
 	TagNeeded         = Code{"tag_needed", 428, "Send If-Match with the ETag of your last read.", nil}
 	TooSlow           = Code{"too_slow", 408, "The body took too long.", nil}
 	Changed           = Code{"changed", 412, "It changed since you read it. Read again.", nil}
-	TooManyWaiting    = Code{"too_many_waiting", 429, "End an open request first.", map[string]string{"max": "integer"}}
+	TooManyWaiting    = Code{"too_many_waiting", 429, "End an open request first.", map[string]string{"max": kindInteger}}
 	Stopping          = Code{"stopping", 503, "The server restarts. Try again.", nil}
-	OtherVersion      = Code{"other_version", 409, "The client needs another version of this API. detail names both.", map[string]string{"server": "string", "needed": "string"}}
+	OtherVersion      = Code{"other_version", 409, "The client needs another version of this API. detail names both.", map[string]string{"server": kindString, "needed": kindString}}
 	TookTooLong       = Code{"took_too_long", 504, "There was no answer in time. Ask again.", nil}
 	Internal          = Code{"internal_error", 500, "Look for the request_id in the app's log.", nil}
 )
 
 // The refusals of what stands in front of every call (package serve).
 var (
-	EncryptionNeeded = Code{"encryption_needed", 403, "Use the https address of this app, at the port in detail.port.", map[string]string{"port": "integer"}}
-	HomeUnproven     = Code{"home_unproven", 403, "This server cannot see where the request comes from, so it takes no key without encryption. Use the https address, or let the container see its callers' real addresses (host network, or Docker's userland proxy switched off).", map[string]string{"port": "integer"}}
+	EncryptionNeeded = Code{"encryption_needed", 403, "Use the https address of this app, at the port in detail.port.", map[string]string{"port": kindInteger}}
+	HomeUnproven     = Code{"home_unproven", 403, "This server cannot see where the request comes from, so it takes no key without encryption. Use the https address, or let the container see its callers' real addresses (host network, or Docker's userland proxy switched off).", map[string]string{"port": kindInteger}}
 	HostNotAllowed   = Code{"host_not_allowed", 403, "This app is not known under the name in the address. Add the name to its settings.", nil}
 	ProxyMute        = Code{"forwarded_proto_required", 400, "The proxy in front must say in one X-Forwarded-Proto header how its client came.", nil}
 	CrookedPath      = Code{"non_canonical_path", 400, "Write the address without //, dots and an escaped slash.", nil}
@@ -94,6 +94,13 @@ func Refuse(code Code, message string) *Error {
 	return &Error{Code: code, Message: cmp.Or(message, code.About)}
 }
 
+// refuseWith is a refusal that carries one of the values its code names.
+func refuseWith(code Code, name string, value any) *Error {
+	e := Refuse(code, "")
+	e.Detail = map[string]any{name: value}
+	return e
+}
+
 // declared reports whether the code names every value of the detail, and each
 // is what it says.
 func (e *Error) declared() bool {
@@ -106,14 +113,14 @@ func (e *Error) declared() bool {
 }
 
 var valueTypes = map[string]func(reflect.Value) bool{
-	"string": func(v reflect.Value) bool { return v.Kind() == reflect.String },
+	kindString: func(v reflect.Value) bool { return v.Kind() == reflect.String },
 	"strings": func(v reflect.Value) bool {
 		return v.Kind() == reflect.Slice && v.Type().Elem().Kind() == reflect.String
 	},
-	"integer": func(v reflect.Value) bool { return v.CanInt() || v.CanUint() },
-	"number":  func(v reflect.Value) bool { return v.CanInt() || v.CanUint() || v.CanFloat() },
-	"boolean": func(v reflect.Value) bool { return v.Kind() == reflect.Bool },
-	"time":    func(v reflect.Value) bool { return v.IsValid() && v.Type() == timeType },
+	kindInteger: func(v reflect.Value) bool { return v.CanInt() || v.CanUint() },
+	kindNumber:  func(v reflect.Value) bool { return v.CanInt() || v.CanUint() || v.CanFloat() },
+	kindBoolean: func(v reflect.Value) bool { return v.Kind() == reflect.Bool },
+	"time":      func(v reflect.Value) bool { return v.IsValid() && v.Type() == timeType },
 }
 
 type envelope struct {
@@ -133,15 +140,16 @@ func WithRequestID(r *http.Request, id string) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), idKey{}, id))
 }
 
-func withID(r *http.Request) (*http.Request, string) {
-	if id := requestID(r.Context()); id != "" {
+// withID is r with an id, the one it has or a new one.
+func withID(r *http.Request) (named *http.Request, id string) {
+	if id = requestID(r.Context()); id != "" {
 		return r, id
 	}
-	id := rand.Text()
+	id = rand.Text()
 	return WithRequestID(r, id), id
 }
 
-func requestID(ctx context.Context) string { id, _ := ctx.Value(idKey{}).(string); return id }
+func requestID(ctx context.Context) string { return kept[string](ctx, idKey{}) }
 
 // refusalOf is the refusal c may answer for err, or nil: then it is internal.
 func (a *API) refusalOf(c *Call, err error) *Error {
@@ -169,18 +177,7 @@ func (a *API) fail(w http.ResponseWriter, r *http.Request, c *Call, err error) {
 		a.Log.ErrorContext(r.Context(), "call failed", "call", name, "request_id", requestID(r.Context()), "error", err)
 		e = Refuse(Internal, "")
 	}
-	for _, f := range e.Fields {
-		if a.FieldCodes[f.Code] == "" {
-			a.Log.WarnContext(r.Context(), "Config.FieldCodes does not name this word for a faulty field", "word", f.Code, "request_id", requestID(r.Context()))
-		}
-	}
-	if c != nil && (e.Code.Status == http.StatusUnauthorized || e.Code.Status == http.StatusForbidden) {
-		line := []any{"call", c.Name, "code", e.Code.Name, "request_id", requestID(r.Context())}
-		if who := Caller(r.Context()); who != nil {
-			line = append(line, "who", who.ID)
-		}
-		a.Log.InfoContext(r.Context(), "refused", line...)
-	}
+	a.logRefusal(r, c, e)
 	for _, name := range []string{"ETag", "Last-Modified", "Content-Disposition", "Content-Length", "Content-Encoding"} {
 		w.Header().Del(name) // of the good answer that did not come about
 	}
@@ -204,9 +201,28 @@ func (a *API) fail(w http.ResponseWriter, r *http.Request, c *Call, err error) {
 	write(w, e.Code.Status, b)
 }
 
+// logRefusal tells the app's author of a word nobody can look up, and its
+// admin who was refused for what they are or may.
+func (a *API) logRefusal(r *http.Request, c *Call, e *Error) {
+	for _, f := range e.Fields {
+		if a.FieldCodes[f.Code] == "" {
+			a.Log.WarnContext(r.Context(), "Config.FieldCodes does not name this word for a faulty field", "word", f.Code, "request_id", requestID(r.Context()))
+		}
+	}
+	if c != nil && (e.Code.Status == http.StatusUnauthorized || e.Code.Status == http.StatusForbidden) {
+		line := []any{"call", c.Name, "code", e.Code.Name, "request_id", requestID(r.Context())}
+		if who := Caller(r.Context()); who != nil {
+			line = append(line, "who", who.ID)
+		}
+		a.Log.InfoContext(r.Context(), "refused", line...)
+	}
+}
+
+const mediaJSON = "application/json"
+
 func write(w http.ResponseWriter, status int, body []byte) {
 	if body != nil {
-		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Type", mediaJSON)
 	}
 	w.WriteHeader(status)
 	_, _ = w.Write(body)

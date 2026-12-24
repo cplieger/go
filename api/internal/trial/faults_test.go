@@ -99,7 +99,7 @@ func TestApiInsideApi(t *testing.T) {
 		out := ""
 		for _, path := range []string{"/closed", "/open"} {
 			w := httptest.NewRecorder()
-			inner.api.Bare().ServeHTTP(w, httptest.NewRequest("GET", path, nil).WithContext(ctx))
+			inner.api.Bare().ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil).WithContext(ctx))
 			out += w.Body.String()
 		}
 		return plain{out}, nil
@@ -140,11 +140,15 @@ func TestHeadRunsNoVisit(t *testing.T) {
 	t.Parallel()
 	ran := false
 	e := small(t, nil, one("GET", "/a", api.Do(func(context.Context, none) (api.Redirect, error) { ran = true; return "/b", nil })))
-	req, _ := http.NewRequest("HEAD", e.url+"/a", nil)
+	req, _ := http.NewRequest(http.MethodHead, e.url+"/a", nil)
 	req.Header.Set("Authorization", "Bearer k")
 	res, err := http.DefaultClient.Do(req)
-	if err != nil || res.StatusCode != 405 || ran {
-		t.Error(err, res.StatusCode, "ran:", ran)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusMethodNotAllowed || ran {
+		t.Error(res.StatusCode, "ran:", ran)
 	}
 }
 
@@ -249,14 +253,14 @@ func TestOverlookedUploadFault(t *testing.T) {
 	}))
 	c.MaxBody = 10
 	e := small(t, nil, c)
-	req, _ := http.NewRequest("PUT", e.url+"/a", io.LimitReader(endless{}, 1000)) // sent without a length
+	req, _ := http.NewRequest(http.MethodPut, e.url+"/a", io.LimitReader(endless{}, 1000)) // sent without a length
 	req.Header = http.Header{"Authorization": {"Bearer k"}, "Content-Type": {"text/plain"}}
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer res.Body.Close()
-	if res.StatusCode != 413 {
+	if res.StatusCode != http.StatusRequestEntityTooLarge {
 		t.Error(res.StatusCode)
 	}
 	want(t, e.do(t, "PUT", "/a", "", key, "Content-Type: text/plain"), 400, "invalid_request", " missing")
@@ -276,7 +280,7 @@ func TestPanicInTheMiddle(t *testing.T) {
 		if what == "file" {
 			c.Types = []string{"text/plain"}
 		}
-		req, _ := http.NewRequest("GET", small(t, nil, c).url+"/a", nil)
+		req, _ := http.NewRequest(http.MethodGet, small(t, nil, c).url+"/a", nil)
 		req.Header.Set("Authorization", "Bearer k")
 		res, err := http.DefaultClient.Do(req)
 		if err != nil {
@@ -363,10 +367,12 @@ func TestClosedTabIsNoFault(t *testing.T) {
 	c.Hold = 5 * time.Second
 	e := small(t, nil, c)
 	ctx, leave := context.WithCancel(t.Context())
-	req, _ := http.NewRequestWithContext(ctx, "GET", e.url+"/a", nil)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, e.url+"/a", nil)
 	req.Header.Set("Authorization", "Bearer k")
 	go func() { <-in; leave() }()
-	_, _ = http.DefaultClient.Do(req)
+	if res, err := http.DefaultClient.Do(req); err == nil {
+		res.Body.Close()
+	}
 	for range 100 {
 		if strings.Contains(e.log.String(), "the caller left") {
 			break
@@ -389,7 +395,7 @@ func TestTagNobodyCanSend(t *testing.T) {
 	type in struct {
 		V string `query:"v,optional"`
 	}
-	e := small(t, nil, one("GET", "/a", api.Do(func(_ context.Context, in in) (tagged, error) { return tagged{in.V}, nil })))
+	e := small(t, nil, one("GET", "/a", api.Do(func(_ context.Context, in in) (tagged, error) { return tagged(in), nil })))
 	for v, status := range map[string]int{"3": 200, "": 500, "a%20b": 500, "%22": 500, "%C3%A9": 500} {
 		if a := e.do(t, "GET", "/a?v="+v, "", key); a.status != status {
 			t.Errorf("%q: %d %v", v, a.status, a.head["Etag"])
@@ -411,14 +417,14 @@ func TestWeakTag(t *testing.T) {
 func TestTwoContentTypes(t *testing.T) {
 	t.Parallel()
 	e := start(t)
-	req, _ := http.NewRequest("PUT", e.url+"/api/titles/1", strings.NewReader(good))
+	req, _ := http.NewRequest(http.MethodPut, e.url+"/api/titles/1", strings.NewReader(good))
 	req.Header = http.Header{"Authorization": {"Bearer full"}, "If-Match": {`"1"`}, "Content-Type": {"application/json", "text/plain"}}
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	res.Body.Close()
-	if res.StatusCode != 415 {
+	if res.StatusCode != http.StatusUnsupportedMediaType {
 		t.Error(res.StatusCode)
 	}
 }

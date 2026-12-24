@@ -24,6 +24,16 @@ import (
 // or Redirect. Nothing else has to be said in the Call but the media types of
 // a File.
 
+// The kinds of answers. The page code knows them by the same words.
+const (
+	answerJSON     = "json"
+	answerNone     = "none"
+	answerFile     = "file"
+	answerStream   = "stream"
+	answerSocket   = "socket"
+	answerRedirect = "redirect"
+)
+
 const (
 	// stillness is how long one side may do nothing while a file or an upload
 	// is under way.
@@ -81,22 +91,22 @@ type streamed interface{ message() reflect.Type }
 
 func (Stream[T]) message() reflect.Type { return reflect.TypeFor[T]() }
 
-// kindOf names what a handler's answer type is.
-func kindOf(t reflect.Type) string {
+// answerOf names what a handler's answer type is.
+func answerOf(t reflect.Type) string {
 	switch t {
 	case reflect.TypeFor[File]():
-		return "file"
+		return answerFile
 	case reflect.TypeFor[Socket]():
-		return "socket"
+		return answerSocket
 	case reflect.TypeFor[Redirect]():
-		return "redirect"
+		return answerRedirect
 	case reflect.TypeFor[None]():
-		return "none"
+		return answerNone
 	}
 	if t.Implements(reflect.TypeFor[streamed]()) {
-		return "stream"
+		return answerStream
 	}
-	return "json"
+	return answerJSON
 }
 
 func (f File) answer(x *exchange) error {
@@ -125,11 +135,12 @@ func (f File) answer(x *exchange) error {
 		h.Set("Cache-Control", "private, no-cache") // kept, and asked for anew every time
 	}
 	w := &paced{ResponseWriter: x.w, x: x}
-	if s, ok := f.Content.(io.ReadSeeker); ok {
+	switch s, seeks := f.Content.(io.ReadSeeker); {
+	case seeks:
 		http.ServeContent(w, x.r, "", f.Modified, s)
-	} else if x.r.Method == http.MethodHead {
+	case x.r.Method == http.MethodHead:
 		w.WriteHeader(http.StatusOK) // the source is not started for nothing
-	} else {
+	default:
 		_, w.err = io.Copy(w, f.Content)
 	}
 	if w.err != nil && w.sent {
@@ -210,6 +221,25 @@ func (u *upload) Read(b []byte) (int, error) {
 	return 0, u.failed
 }
 
+// meanwhile does something each time signOfLife is over, until it is stopped.
+func meanwhile(do func()) (stop func()) {
+	done, idle := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(idle)
+		t := time.NewTicker(signOfLife)
+		defer t.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-t.C:
+				do()
+			}
+		}
+	}()
+	return func() { close(done); <-idle }
+}
+
 func (s Stream[T]) answer(x *exchange) error {
 	h := x.w.Header()
 	h.Set("Content-Type", "text/event-stream")
@@ -230,24 +260,10 @@ func (s Stream[T]) answer(x *exchange) error {
 		return ctl.Flush()
 	}
 	x.w.WriteHeader(http.StatusOK)
-	if err := put(":\n\n"); err != nil {
-		return nil //nolint:nilerr // the caller left
+	if put(":\n\n") != nil {
+		return nil // the caller left
 	}
-	done, idle := make(chan struct{}), make(chan struct{})
-	go func() {
-		defer close(idle)
-		t := time.NewTicker(signOfLife)
-		defer t.Stop()
-		for {
-			select {
-			case <-done:
-				return
-			case <-t.C:
-				_ = put(":\n\n")
-			}
-		}
-	}()
-	defer func() { close(done); <-idle }()
+	defer meanwhile(func() { _ = put(":\n\n") })()
 	err := s(x.ctx, func(at string, message T) error {
 		if strings.ContainsAny(at, "\r\n\x00") {
 			return errors.New("a position holds a line break")
@@ -272,7 +288,7 @@ func (s Stream[T]) answer(x *exchange) error {
 func (s Socket) answer(x *exchange) error {
 	h := &hijacked{ResponseWriter: x.w, ctx: x.ctx}
 	s(h, x.r)
-	if b, ok := x.w.(*begun); ok && !b.yes && !h.taken {
+	if !x.w.yes && !h.taken {
 		return errors.New("the call neither took the connection nor answered")
 	}
 	return nil
@@ -300,7 +316,7 @@ func (h *hijacked) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 
 func (to Redirect) answer(x *exchange) error {
 	if !strings.HasPrefix(string(to), "/") || strings.HasPrefix(string(to), "//") || strings.ContainsAny(string(to), "\\\r\n\t") {
-		return fmt.Errorf("a redirect must be a path of this app")
+		return errors.New("a redirect must be a path of this app")
 	}
 	x.w.Header().Set("Location", string(to))
 	x.w.WriteHeader(http.StatusSeeOther)

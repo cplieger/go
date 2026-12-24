@@ -98,7 +98,7 @@ func FuzzAddress(f *testing.F) {
 		if w == nil || w.Code >= 400 {
 			return
 		}
-		switch path := strings.SplitN(target, "?", 2)[0]; path {
+		switch path, _, _ := strings.Cut(target, "?"); path {
 		case "/api/health", "/api/back", api.Catalog:
 		default:
 			t.Fatalf("a stranger gets %d from %q", w.Code, target)

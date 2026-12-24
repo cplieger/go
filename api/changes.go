@@ -73,8 +73,10 @@ func (c *Changes) Restart() {
 // ChangeWord says what a ChangeMessage means.
 type ChangeWord string
 
+const wordReady, wordChanged = "ready", "changed"
+
 // Values lists the words.
-func (ChangeWord) Values() []string { return []string{"ready", "changed"} }
+func (ChangeWord) Values() []string { return []string{wordReady, wordChanged} }
 
 // ChangeMessage is what changes.watch sends.
 type ChangeMessage struct {
@@ -135,15 +137,13 @@ func (c *Changes) listen(ctx context.Context, version string) (Stream[ChangeMess
 	return func(ctx context.Context, send func(string, ChangeMessage) error) error {
 		ctx, end := context.WithCancel(ctx)
 		defer end()
-		for _, g := range grants {
-			defer context.AfterFunc(g, end)()
-		}
+		defer endWith(end, grants)()
 		l := &listener{news: mine, end: end, wake: make(chan struct{}, 1)}
 		c.mu.Lock() // from here on nothing is missed; what came before is read after ready
 		c.listeners[l] = true
 		c.mu.Unlock()
 		defer func() { c.mu.Lock(); delete(c.listeners, l); c.mu.Unlock() }()
-		if err := send("", ChangeMessage{What: "ready", App: c.app, API: version}); err != nil {
+		if err := send("", ChangeMessage{What: wordReady, App: c.app, API: version}); err != nil {
 			return err
 		}
 		return l.tell(ctx, &c.mu, send)
@@ -210,31 +210,8 @@ func (l *listener) tell(ctx context.Context, mu *sync.Mutex, send func(string, C
 		case <-l.wake:
 		case <-timer.C:
 		}
-		var out []ChangeMessage
-		next := time.Hour
-		now := time.Now()
 		mu.Lock()
-		for k, n := range l.news {
-			if !n.waiting {
-				continue
-			}
-			if wait := n.due.Sub(now); wait > 0 {
-				next = min(next, wait)
-				continue
-			}
-			if n.ids == nil {
-				out = append(out, ChangeMessage{What: "changed", Kind: k.name})
-			}
-			for _, id := range n.ids {
-				out = append(out, ChangeMessage{What: "changed", Kind: k.name, ID: id})
-			}
-			if now.Sub(n.told) <= 2*n.gap {
-				n.gap = min(2*n.gap, k.slowest)
-			} else {
-				n.gap = gather
-			}
-			n.waiting, n.told = false, now
-		}
+		out, next := l.due(time.Now())
 		mu.Unlock()
 		timer.Reset(next)
 		for _, m := range out {
@@ -243,4 +220,32 @@ func (l *listener) tell(ctx context.Context, mu *sync.Mutex, send func(string, C
 			}
 		}
 	}
+}
+
+// due takes the news that may be told now, and says how long the next ones
+// have to wait.
+func (l *listener) due(now time.Time) (out []ChangeMessage, next time.Duration) {
+	next = time.Hour
+	for k, n := range l.news {
+		if !n.waiting {
+			continue
+		}
+		if wait := n.due.Sub(now); wait > 0 {
+			next = min(next, wait)
+			continue
+		}
+		if n.ids == nil {
+			out = append(out, ChangeMessage{What: wordChanged, Kind: k.name})
+		}
+		for _, id := range n.ids {
+			out = append(out, ChangeMessage{What: wordChanged, Kind: k.name, ID: id})
+		}
+		if now.Sub(n.told) <= 2*n.gap {
+			n.gap = min(2*n.gap, k.slowest)
+		} else {
+			n.gap = gather
+		}
+		n.waiting, n.told = false, now
+	}
+	return out, next
 }

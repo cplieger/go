@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/netip"
 	"strings"
@@ -52,7 +53,8 @@ func TestTextTypesInAddresses(t *testing.T) {
 		IP     netip.Addr   `path:"ip"`
 		More   []netip.Addr `query:"more,optional"`
 		Locked *bool        `query:"locked,optional"`
-	}) (plain, error) {
+	},
+	) (plain, error) {
 		s := in.IP.String()
 		for _, m := range in.More {
 			s += " " + m.String()
@@ -160,7 +162,7 @@ func TestFileFromASource(t *testing.T) {
 	if a := e.do(t, "HEAD", "/a", "", key); a.status != 200 || a.head.Get("Content-Type") != "video/mp4" || n.Load() != 0 {
 		t.Error(a.status, a.head, n.Load(), "reads for nothing")
 	}
-	req, _ := http.NewRequest("GET", e.url+"/a", nil)
+	req, _ := http.NewRequest(http.MethodGet, e.url+"/a", nil)
 	req.Header.Set("Authorization", "Bearer k")
 	if res, err := http.DefaultClient.Do(req); err == nil {
 		if _, err = io.ReadAll(res.Body); err == nil {
@@ -185,7 +187,8 @@ func TestWordsOfANumber(t *testing.T) {
 	t.Parallel()
 	c := one("GET", "/a", api.Do(func(context.Context, none) (struct {
 		L level `json:"l"`
-	}, error) {
+	}, error,
+	) {
 		panic("")
 	}))
 	if _, err := api.New(api.Config{Title: "t", Version: "1.0", Calls: []api.Call{c}, Guard: func(*http.Request, string) (*api.Who, error) { return nil, nil }}); err == nil || !strings.Contains(err.Error(), "no string type") {
@@ -309,5 +312,67 @@ func TestCompareWaits(t *testing.T) {
 	}
 	if d, err := api.Compare(with(2*time.Minute), with(time.Minute)); err != nil || len(d.Breaks) != 0 || len(d.Adds) != 1 {
 		t.Error("shorter:", d, err)
+	}
+}
+
+type picky struct {
+	Body api.Upload
+}
+
+func (picky) Check(context.Context) error { return api.Faulty("", "other_type") }
+func (picky) Codes() []api.Code           { return nil }
+
+// What the cleaning up for the linter showed on 24 December 2026.
+
+// A caller whose upload is refused by Check is not waited for.
+func TestCheckRefusesAnUpload(t *testing.T) {
+	t.Parallel()
+	e := small(t, nil, one("PUT", "/a", api.Do(func(context.Context, picky) (api.None, error) { return api.None{}, nil })))
+	c, err := net.Dial("tcp", strings.TrimPrefix(e.url, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	began := time.Now()
+	_ = c.SetDeadline(began.Add(8 * time.Second))
+	_, _ = io.WriteString(c, "PUT /a HTTP/1.1\r\nHost: x\r\n"+key+"\r\nContent-Type: text/csv\r\nContent-Length: 50000\r\n\r\nabc")
+	b, _ := io.ReadAll(c)
+	if took := time.Since(began); took > 3*time.Second || !strings.HasPrefix(string(b), "HTTP/1.1 400 ") {
+		t.Errorf("%v, %.80q", took, b)
+	}
+}
+
+// A mistake beside another one is named too, never a crash.
+func TestMistakesTogether(t *testing.T) {
+	t.Parallel()
+	blind := one("PUT", "/a", api.Do(func(context.Context, struct{ Read api.IfMatch }) (api.None, error) { return api.None{}, nil }))
+	empty := api.Call{Name: "x.get", Method: "GET", Path: "/a", Needs: api.SignedIn, About: "x"}
+	_, err := api.New(api.Config{Title: "t", Version: "1.0", Calls: []api.Call{blind, empty}, Guard: func(*http.Request, string) (*api.Who, error) { return nil, nil }})
+	if err == nil || !strings.Contains(err.Error(), "no handler") || !strings.Contains(err.Error(), "nobody can know its IfMatch") {
+		t.Error(err)
+	}
+}
+
+// A file that is no description of ours is refused or read as far as it goes.
+func TestForeignDescriptions(t *testing.T) {
+	t.Parallel()
+	for _, s := range []string{`{"paths":{"/a":1}}`, `{"paths":{"/a":{"get":1}}}`, `{"paths":1,"components":1,"x-codes":1}`, `{"paths":{"/a":{"get":{"parameters":[1],"responses":{"200":1},"x-codes":1}}}}`, `{"components":{"schemas":{"A":1}},"x-permissions":{"a":1}}`, `[]`, `1`, `{`} {
+		_, _ = api.Reference([]byte(s))
+		_, _ = api.Compare([]byte(s), []byte(s))
+		_, _ = api.Compare([]byte(`{}`), []byte(s))
+	}
+}
+
+type entries struct {
+	Body struct {
+		M map[string]int `json:"m" max:"9"`
+	}
+}
+
+func TestReferenceNamesEntries(t *testing.T) {
+	t.Parallel()
+	e := small(t, nil, one("POST", "/a", api.Do(func(context.Context, entries) (api.None, error) { return api.None{}, nil })))
+	if r, err := api.Reference(e.api.Describe()); err != nil || !strings.Contains(string(r), "{m: map of integer, up to 9 entries}") {
+		t.Errorf("%v %s", err, r)
 	}
 }

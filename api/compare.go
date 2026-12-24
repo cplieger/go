@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
-	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -30,6 +30,20 @@ func (c Difference) Version(old string) (string, error) {
 	return old, nil
 }
 
+type comparer struct {
+	Difference
+	old, new m
+	seen     map[string]bool
+}
+
+func (c *comparer) breaks(format string, args ...any) {
+	c.Breaks = append(c.Breaks, fmt.Sprintf(format, args...))
+}
+
+func (c *comparer) adds(format string, args ...any) {
+	c.Adds = append(c.Adds, fmt.Sprintf(format, args...))
+}
+
 // Compare reads two descriptions. Texts never count.
 func Compare(before, after []byte) (Difference, error) {
 	var c comparer
@@ -40,14 +54,14 @@ func Compare(before, after []byte) (Difference, error) {
 		return c.Difference, fmt.Errorf("the new description: %w", err)
 	}
 	was, is := operations(c.old), operations(c.new)
-	for _, name := range slices.Sorted(maps.Keys(was)) {
+	for _, name := range sorted(was) {
 		if is[name] == nil {
 			c.breaks("%s is gone", name)
 			continue
 		}
 		c.call(name, was[name], is[name])
 	}
-	for _, name := range slices.Sorted(maps.Keys(is)) {
+	for _, name := range sorted(is) {
 		if was[name] == nil {
 			c.adds("%s is new", name)
 		}
@@ -59,22 +73,24 @@ func Compare(before, after []byte) (Difference, error) {
 
 // permissions reports a permission that fewer callers can use now.
 func (c *comparer) permissions() {
-	was, _ := c.old["x-permissions"].(m)
-	is, _ := c.new["x-permissions"].(m)
-	for _, name := range slices.Sorted(maps.Keys(was)) {
-		o, _ := was[name].(m)
-		n, ok := is[name].(m)
-		for _, mark := range []string{"grave", "fresh", "people_only"} {
+	was, is := within(c.old, "x-permissions"), within(c.new, "x-permissions")
+	for _, name := range sorted(was) {
+		o, n := within(was, name), within(is, name)
+		for _, mark := range marks {
 			switch {
-			case !ok: // the calls that named it say so
-			case o[mark] != true && n[mark] == true:
-				c.breaks("permission %s is %s now", name, mark)
-			case o[mark] == true && n[mark] != true:
-				c.adds("permission %s is no longer %s", name, mark)
+			case n == nil: // the calls that named it say so
+			case o[mark[0]] != true && n[mark[0]] == true:
+				c.breaks("permission %s is %s now", name, mark[0])
+			case o[mark[0]] == true && n[mark[0]] != true:
+				c.adds("permission %s is no longer %s", name, mark[0])
 			}
 		}
 	}
 }
+
+// marks are what sets a permission apart: the word of the description, and
+// what it says to people.
+var marks = [][2]string{{"grave", "a key holds it only when it was named for it"}, {"fresh", "a person signs in again for it"}, {"people_only", "no key can hold it"}}
 
 // statuses reports a code whose status changed: a client that does not know
 // the code goes by it.
@@ -90,38 +106,24 @@ func (c *comparer) statuses() {
 		return out
 	}
 	was, is := status(c.old), status(c.new)
-	for _, name := range slices.Sorted(maps.Keys(is)) {
+	for _, name := range sorted(is) {
 		if was[name] == nil {
 			c.adds("code %s is new", name)
 		}
 	}
-	for _, name := range slices.Sorted(maps.Keys(was)) {
+	for _, name := range sorted(was) {
 		if is[name] != nil && is[name] != was[name] {
 			c.breaks("code %s has status %v, was %v", name, is[name], was[name])
 		}
 	}
 }
 
-type comparer struct {
-	Difference
-	old, new m
-	seen     map[string]bool
-}
-
-func (c *comparer) breaks(format string, args ...any) {
-	c.Breaks = append(c.Breaks, fmt.Sprintf(format, args...))
-}
-
-func (c *comparer) adds(format string, args ...any) {
-	c.Adds = append(c.Adds, fmt.Sprintf(format, args...))
-}
-
 // operations are the calls by address and method, which is what a client uses.
 func operations(doc m) map[string]m {
 	out := map[string]m{}
-	paths, _ := doc["paths"].(m)
-	for path, p := range paths {
-		for method, op := range p.(m) {
+	for path, p := range within(doc, "paths") {
+		methods, _ := p.(m)
+		for method, op := range methods {
 			if o, ok := op.(m); ok {
 				out[strings.ToUpper(method)+" "+path] = o
 			}
@@ -135,6 +137,31 @@ func (c *comparer) call(at string, was, is m) {
 	if was["operationId"] != is["operationId"] {
 		c.breaks("%s: its name changed from %v to %v", at, was["operationId"], is["operationId"])
 	}
+	c.needs(at, was, is)
+	if a, b := was["x-max-bytes"], is["x-max-bytes"]; a != b {
+		c.limit(at+": body", "maxBytes", a, b, true)
+	}
+	a, _ := was["x-hold-ms"].(float64)
+	b, _ := is["x-hold-ms"].(float64)
+	switch { // a client gives up after the time it knows
+	case b > a:
+		c.breaks("%s: it can wait %s ms, was %s", at, number(b), number(a))
+	case b < a:
+		c.adds("%s: it waits %s ms at most, was %s", at, number(b), number(a))
+	}
+	c.params(at, params(was), params(is))
+	c.body(at, was["requestBody"], is["requestBody"])
+	c.answers(at, goodAnswers(was), goodAnswers(is))
+	known := set(was["x-codes"])
+	maps.Copy(known, set(c.old["x-common-codes"]))
+	for _, code := range sorted(set(is["x-codes"])) {
+		if !known[code] {
+			c.adds("%s: it can answer %s", at, code)
+		}
+	}
+}
+
+func (c *comparer) needs(at string, was, is m) {
 	if was["x-permission"] != is["x-permission"] {
 		if is["x-permission"] == Public {
 			c.adds("%s: it is public now", at)
@@ -147,70 +174,58 @@ func (c *comparer) call(at string, was, is m) {
 			c.breaks("%s: it can need %s in addition", at, p)
 		}
 	}
-	if a, b := was["x-max-bytes"], is["x-max-bytes"]; a != b {
-		c.limit(at+": body", "maxBytes", a, b, true)
-	}
-	a, _ := was["x-hold-ms"].(float64)
-	b, _ := is["x-hold-ms"].(float64)
-	switch { // a client gives up after the time it knows
-	case b > a:
-		c.breaks("%s: it can wait %s ms, was %s", at, number(b), number(a))
-	case b < a:
-		c.adds("%s: it waits %s ms at most, was %s", at, number(b), number(a))
-	}
-	oldParams, newParams := params(was), params(is)
-	for _, n := range slices.Sorted(maps.Keys(oldParams)) {
-		if newParams[n] == nil {
+}
+
+func (c *comparer) params(at string, was, is map[string]m) {
+	for _, n := range sorted(was) {
+		if is[n] == nil {
 			c.breaks("%s: %s is no longer taken", at, n)
 			continue
 		}
-		if oldParams[n]["required"] != true && newParams[n]["required"] == true {
+		if was[n]["required"] != true && is[n]["required"] == true {
 			c.breaks("%s: %s must be sent now", at, n)
 		}
-		c.schema(at+": "+n, oldParams[n]["schema"], newParams[n]["schema"], true)
+		c.schema(at+": "+n, was[n]["schema"], is[n]["schema"], true)
 	}
-	for _, n := range slices.Sorted(maps.Keys(newParams)) {
-		if oldParams[n] == nil {
-			c.addition(newParams[n]["required"] == true, "%s: %s", at, n)
+	for _, n := range sorted(is) {
+		if was[n] == nil {
+			c.addition(is[n]["required"] == true, "%s: %s", at, n)
 		}
 	}
-	switch had, has := was["requestBody"] != nil, is["requestBody"] != nil; {
+}
+
+func (c *comparer) body(at string, was, is any) {
+	switch had, has := was != nil, is != nil; {
 	case !had && has:
 		c.breaks("%s: it needs a body now", at)
 	case had && !has:
 		c.breaks("%s: it takes no body any more", at)
 	case had:
-		c.schema(at+": body", content(was["requestBody"]), content(is["requestBody"]), true)
+		c.schema(at+": body", content(was), content(is), true)
 	}
-	c.media(at+": body", was["requestBody"], is["requestBody"], true)
-	c.answers(at, was, is)
-	known := set(was["x-codes"])
-	maps.Copy(known, set(c.old["x-common-codes"]))
-	for _, code := range slices.Sorted(maps.Keys(set(is["x-codes"]))) {
-		if !known[code] {
-			c.adds("%s: it can answer %s", at, code)
-		}
-	}
+	c.media(at+": body", was, is, true)
+}
+
+// goodAnswers are the answers of a call by status, without the refusal.
+func goodAnswers(op m) m {
+	out := maps.Clone(within(op, "responses"))
+	delete(out, "default")
+	return out
 }
 
 func (c *comparer) answers(at string, was, is m) {
-	oldR, _ := was["responses"].(m)
-	newR, _ := is["responses"].(m)
-	for _, status := range slices.Sorted(maps.Keys(oldR)) {
-		if status == "default" {
-			continue
-		}
-		if newR[status] == nil {
+	for _, status := range sorted(was) {
+		if is[status] == nil {
 			c.breaks("%s: it no longer answers %s", at, status)
 			continue
 		}
-		c.media(at+": answer", oldR[status], newR[status], false)
-		for _, h := range slices.Sorted(maps.Keys(headers(oldR[status]))) {
-			if headers(newR[status])[h] == nil {
+		c.media(at+": answer", was[status], is[status], false)
+		for _, h := range sorted(within(was[status], "headers")) {
+			if within(is[status], "headers")[h] == nil {
 				c.breaks("%s: the answer lost its header %s", at, h)
 			}
 		}
-		o, n := content(oldR[status]), content(newR[status])
+		o, n := content(was[status]), content(is[status])
 		if o != nil && n == nil {
 			c.breaks("%s: the answer %s lost its content", at, status)
 		} else if o != nil {
@@ -221,32 +236,20 @@ func (c *comparer) answers(at string, was, is m) {
 
 // media compares the types of content a body or an answer can have.
 func (c *comparer) media(at string, was, is any, sent bool) {
-	o, n := contents(was), contents(is)
+	o, n := within(was, "content"), within(is, "content")
 	if len(o) == 0 || len(n) == 0 || n["*/*"] != nil && sent {
 		return // said by the caller, or anything is taken now
 	}
-	for _, t := range slices.Sorted(maps.Keys(o)) {
+	for _, t := range sorted(o) {
 		if n[t] == nil {
 			c.breaks("%s: no longer %s", at, t)
 		}
 	}
-	for _, t := range slices.Sorted(maps.Keys(n)) {
+	for _, t := range sorted(n) {
 		if o[t] == nil {
 			c.adds("%s: also %s", at, t)
 		}
 	}
-}
-
-func contents(part any) m {
-	p, _ := part.(m)
-	all, _ := p["content"].(m)
-	return all
-}
-
-func headers(answer any) m {
-	p, _ := answer.(m)
-	all, _ := p["headers"].(m)
-	return all
 }
 
 func (c *comparer) addition(needed bool, format string, args ...any) {
@@ -269,8 +272,8 @@ func params(op m) map[string]m {
 }
 
 func content(part any) any {
-	all := contents(part)
-	for _, media := range slices.Sorted(maps.Keys(all)) {
+	all := within(part, "content")
+	for _, media := range sorted(all) {
 		if c, ok := all[media].(m); ok {
 			return c["schema"]
 		}
@@ -280,9 +283,8 @@ func content(part any) any {
 
 func set(list any) map[string]bool {
 	out := map[string]bool{}
-	l, _ := list.([]any)
-	for _, v := range l {
-		out[fmt.Sprint(v)] = true
+	for _, v := range texts(list) {
+		out[v] = true
 	}
 	return out
 }
@@ -295,28 +297,17 @@ func (c *comparer) schema(at string, was, is any, sent bool) {
 	if oNull != nNull {
 		c.wider(at, "null", nNull, sent)
 	}
-	if key := oRef + "|" + nRef; oRef != "" {
-		if c.seen[key+fmt.Sprint(sent)] {
+	if key := oRef + "|" + nRef + strconv.FormatBool(sent); oRef != "" {
+		if c.seen[key] {
 			return
 		}
-		c.seen[key+fmt.Sprint(sent)] = true
+		c.seen[key] = true
 	}
 	if !reflect.DeepEqual(o["type"], n["type"]) || o["format"] != n["format"] {
 		c.breaks("%s: it was %v and is %v", at, o["type"], n["type"])
 		return
 	}
-	if oldSet, newSet := set(o["enum"]), set(n["enum"]); len(oldSet)+len(newSet) > 0 {
-		for v := range oldSet {
-			if !newSet[v] && sent {
-				c.breaks("%s: %s is no longer allowed", at, v)
-			}
-		}
-		for v := range newSet {
-			if !oldSet[v] {
-				c.adds("%s: %s is new", at, v)
-			}
-		}
-	}
+	c.enum(at, set(o["enum"]), set(n["enum"]), sent)
 	for _, limit := range []string{"minimum", "minLength", "minItems", "minProperties", "maximum", "maxLength", "maxItems", "maxProperties"} {
 		c.limit(at, limit, o[limit], n[limit], sent)
 	}
@@ -329,11 +320,23 @@ func (c *comparer) schema(at string, was, is any, sent bool) {
 	c.properties(at, o, n, sent)
 }
 
+func (c *comparer) enum(at string, was, is map[string]bool, sent bool) {
+	for v := range was {
+		if !is[v] && sent {
+			c.breaks("%s: %s is no longer allowed", at, v)
+		}
+	}
+	for v := range is {
+		if !was[v] {
+			c.adds("%s: %s is new", at, v)
+		}
+	}
+}
+
 func (c *comparer) properties(at string, o, n m, sent bool) {
-	oldP, _ := o["properties"].(m)
-	newP, _ := n["properties"].(m)
+	oldP, newP := within(o, "properties"), within(n, "properties")
 	oldNeed, newNeed := set(o["required"]), set(n["required"])
-	for _, f := range slices.Sorted(maps.Keys(oldP)) {
+	for _, f := range sorted(oldP) {
 		switch {
 		case newP[f] == nil:
 			c.breaks("%s: field %s is gone", at, f)
@@ -345,7 +348,7 @@ func (c *comparer) properties(at string, o, n m, sent bool) {
 		}
 		c.schema(at+"."+f, oldP[f], newP[f], sent)
 	}
-	for _, f := range slices.Sorted(maps.Keys(newP)) {
+	for _, f := range sorted(newP) {
 		if oldP[f] == nil {
 			c.addition(sent && newNeed[f], "%s: field %s", at, f)
 		}
@@ -379,16 +382,13 @@ func (c *comparer) limit(at, name string, was, is any, sent bool) {
 // resolve follows a reference and takes "or null" apart.
 func resolve(doc m, s any) (schema m, null bool, ref string) {
 	out, _ := s.(m)
-	if any, ok := out["anyOf"].([]any); ok && len(any) == 2 {
-		in, _, ref := resolve(doc, any[0])
+	if either, ok := out["anyOf"].([]any); ok && len(either) == 2 {
+		in, _, ref := resolve(doc, either[0])
 		return in, true, ref
 	}
 	if r, ok := out["$ref"].(string); ok {
 		name := strings.TrimPrefix(r, "#/components/schemas/")
-		parts, _ := doc["components"].(m)
-		all, _ := parts["schemas"].(m)
-		out, _ = all[name].(m)
-		return out, false, name
+		return within(doc, "components", "schemas", name), false, name
 	}
 	if t, ok := out["type"].([]any); ok && len(t) == 2 {
 		c := maps.Clone(out)

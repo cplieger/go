@@ -71,7 +71,7 @@ type Call struct {
 
 	in    *input
 	out   *schema // of a JSON answer or of a Stream's messages
-	kind  string  // json, none, file, stream, socket or redirect
+	kind  string  // answerJSON and so on
 	codes []Code
 }
 
@@ -88,7 +88,7 @@ type None struct{}
 // and header tags, and a field named Body. An embedded Page makes the call a
 // list, an IfMatch a save that is refused when somebody else saved first.
 func Do[In, Out any](f func(context.Context, In) (Out, error)) Handler {
-	return Handler{reflect.TypeFor[In](), reflect.TypeFor[Out](), func(ctx context.Context, in any) (any, error) { return f(ctx, in.(In)) }}
+	return Handler{reflect.TypeFor[In](), reflect.TypeFor[Out](), func(ctx context.Context, in any) (any, error) { return f(ctx, sure[In](in)) }}
 }
 
 // Tagged is an answer that can be saved again: its tag goes out as ETag.
@@ -152,37 +152,33 @@ type API struct {
 	past  []*remembered // see Once
 }
 
-func orElse[T comparable](v *T, other T) {
-	var zero T
-	if *v == zero {
-		*v = other
-	}
-}
+// mistakes are what is wrong with an app's list of calls.
+type mistakes []error
+
+func (e *mistakes) add(format string, args ...any) { *e = append(*e, fmt.Errorf(format, args...)) }
 
 // New checks everything and names every mistake at once.
 func New(cfg Config) (*API, error) {
 	a := &API{Config: cfg, mux: http.NewServeMux(), held: map[string]int{}}
-	a.stopCtx, a.Stop = context.WithCancel(context.Background())
-	orElse(&a.MaxBody, 64<<10)
-	orElse(&a.BodyTime, 30*time.Second)
-	orElse(&a.Holds, 1024)
-	orElse(&a.HoldsPerCaller, 64)
-	orElse(&a.Log, slog.Default())
-	var errs []error
+	a.stopCtx, a.Stop = context.WithCancel(context.Background()) //nolint:gosec // G118: the app calls Stop
+	a.MaxBody = cmp.Or(a.MaxBody, 64<<10)
+	a.BodyTime = cmp.Or(a.BodyTime, 30*time.Second)
+	a.Holds = cmp.Or(a.Holds, 1024)
+	a.HoldsPerCaller = cmp.Or(a.HoldsPerCaller, 64)
+	a.Log = cmp.Or(a.Log, slog.Default())
+	var errs mistakes
 	a.FieldCodes = maps.Clone(FieldCodes)
 	for word, about := range cfg.FieldCodes {
 		if was := a.FieldCodes[word]; about == "" || was != "" && was != about {
-			errs = append(errs, fmt.Errorf("field code %q: it needs a text, and a name that means nothing else", word))
+			errs.add("field code %q: it needs a text, and a name that means nothing else", word)
 		}
 		a.FieldCodes[word] = about
 	}
 	var ok bool
 	if a.main, a.minor, ok = parseVersion(cfg.Version); !ok {
-		errs = append(errs, fmt.Errorf("version %q is not main.minor", cfg.Version))
+		errs.add("version %q is not main.minor", cfg.Version)
 	}
 	errs = append(errs, a.checkPermissions()...)
-	rd := newReader()
-	names, spelled := map[string]bool{}, map[string]string{}
 	a.Calls = slices.Clone(cfg.Calls)
 	if cfg.Changes != nil {
 		c, err := cfg.Changes.call(cfg.Version)
@@ -190,27 +186,7 @@ func New(cfg Config) (*API, error) {
 		a.Calls = append(a.Calls, c)
 	}
 	a.Calls = append(a.Calls, a.describing()...)
-	for i := range a.Calls {
-		c := &a.Calls[i]
-		if names[c.Name] {
-			errs = append(errs, fmt.Errorf("call %q: the name is used twice", c.Name))
-		}
-		names[c.Name] = true
-		same := wildcards.ReplaceAllString(c.Path, "{}")
-		if was, ok := spelled[same]; ok && was != c.Path {
-			errs = append(errs, fmt.Errorf("call %q: %s is also written %s: use one spelling", c.Name, c.Path, was))
-		}
-		spelled[same] = c.Path
-		if err := a.add(rd, c); err != nil {
-			errs = append(errs, fmt.Errorf("call %q: %w", c.Name, err))
-		}
-	}
-	for i := range a.Calls {
-		if c := &a.Calls[i]; c.in != nil && c.in.match != nil && c.in.matchFrom == "" && a.taggedAt(c.Path) == "" {
-			errs = append(errs, fmt.Errorf("call %q: nobody can know its IfMatch: add a GET at %s that answers a Tagged value, or name the field that holds the tag, such as `from:\"revision\"`", c.Name, c.Path))
-		}
-	}
-	errs = append(errs, a.checkCodes()...)
+	errs = slices.Concat(errs, a.addCalls(), a.checkCodes())
 	if err := errors.Join(errs...); err != nil {
 		return nil, err
 	}
@@ -225,14 +201,14 @@ var (
 	plainWildcard = regexp.MustCompile(`^\{[A-Za-z_][A-Za-z0-9_]*\}$`) // what the page code finds too
 )
 
-func (a *API) checkPermissions() (errs []error) {
+func (a *API) checkPermissions() (errs mistakes) {
 	seen := map[string]bool{Public: true, SignedIn: true}
 	for _, p := range a.Permissions {
 		if seen[p.Name] || p.Name == "" || p.About == "" {
-			errs = append(errs, fmt.Errorf("permission %q: it needs a name of its own and an About", p.Name))
+			errs.add("permission %q: it needs a name of its own and an About", p.Name)
 		}
 		if p.Fresh && !p.Grave && !p.PeopleOnly {
-			errs = append(errs, fmt.Errorf("permission %q: what a person must confirm with a fresh sign-in, no key may hold by accident: make it Grave or PeopleOnly", p.Name))
+			errs.add("permission %q: what a person must confirm with a fresh sign-in, no key may hold by accident: make it Grave or PeopleOnly", p.Name)
 		}
 		seen[p.Name] = true
 	}
@@ -240,25 +216,44 @@ func (a *API) checkPermissions() (errs []error) {
 }
 
 // checkCodes refuses one name for two different refusals.
-func (a *API) checkCodes() (errs []error) {
+func (a *API) checkCodes() (errs mistakes) {
 	seen := map[string]Code{}
 	for i := range a.Calls {
-		for _, k := range a.Calls[i].codes {
+		c := &a.Calls[i]
+		for _, k := range c.codes {
 			if was, ok := seen[k.Name]; ok && (was.Status != k.Status || was.About != k.About) {
-				errs = append(errs, fmt.Errorf("call %q: code %q means something else in another call", a.Calls[i].Name, k.Name))
-			}
-			if k.Name == "" || k.About == "" || k.Status < 400 || k.Status > 599 {
-				errs = append(errs, fmt.Errorf("call %q: code %q needs a name, an About and a status from 400 to 599", a.Calls[i].Name, k.Name))
-			}
-			for v, is := range k.Values {
-				if valueTypes[is] == nil {
-					errs = append(errs, fmt.Errorf("call %q: code %q: its value %s is a %q, which is none of %v", a.Calls[i].Name, k.Name, v, is, slices.Sorted(maps.Keys(valueTypes))))
-				}
+				errs.add("call %q: code %q means something else in another call", c.Name, k.Name)
 			}
 			seen[k.Name] = k
+			errs = append(errs, k.check(c.Name)...)
 		}
 	}
 	return errs
+}
+
+// check says what k lacks, a code of the call of that name.
+func (k *Code) check(call string) (errs mistakes) {
+	if k.Name == "" || k.About == "" || k.Status < 400 || k.Status > 599 {
+		errs.add("call %q: code %q needs a name, an About and a status from 400 to 599", call, k.Name)
+	}
+	for v, is := range k.Values {
+		if valueTypes[is] == nil {
+			errs.add("call %q: code %q: its value %s is a %q, which is none of %v", call, k.Name, v, is, sorted(valueTypes))
+		}
+	}
+	return errs
+}
+
+// sorted are the names in all, in one order every time.
+func sorted[V any](all map[string]V) []string { return slices.Sorted(maps.Keys(all)) }
+
+// each is what f makes of every entry of list.
+func each[T, U any](list []T, f func(T) U) []U {
+	out := make([]U, 0, len(list))
+	for _, v := range list {
+		out = append(out, f(v))
+	}
+	return out
 }
 
 // strong reports a permission nobody uses unencrypted, whatever the Guard says.
@@ -270,32 +265,41 @@ func (a *API) knows(permission string) bool {
 	return slices.ContainsFunc(a.Permissions, func(p Permission) bool { return p.Name == permission })
 }
 
+// addCalls adds every call, and says what they have wrong among themselves.
+func (a *API) addCalls() (errs mistakes) {
+	rd := newReader()
+	names, spelled := map[string]bool{}, map[string]string{}
+	for i := range a.Calls {
+		c := &a.Calls[i]
+		if names[c.Name] {
+			errs.add("call %q: the name is used twice", c.Name)
+		}
+		names[c.Name] = true
+		same := wildcards.ReplaceAllString(c.Path, "{}")
+		if was, ok := spelled[same]; ok && was != c.Path {
+			errs.add("call %q: %s is also written %s: use one spelling", c.Name, c.Path, was)
+		}
+		spelled[same] = c.Path
+		if err := a.add(rd, c); err != nil {
+			errs.add("call %q: %w", c.Name, err)
+		}
+	}
+	for i := range a.Calls {
+		if c := &a.Calls[i]; c.in != nil && c.in.match != nil && c.in.matchFrom == "" && a.taggedAt(c.Path) == "" {
+			errs.add("call %q: nobody can know its IfMatch: add a GET at %s that answers a Tagged value, or name the field that holds the tag, such as `from:\"revision\"`", c.Name, c.Path)
+		}
+	}
+	return errs
+}
+
+// add checks c, learns its types and makes it reachable.
 func (a *API) add(rd *reader, c *Call) (err error) {
-	var errs []error
-	known := a.knows(c.Needs)
-	for _, p := range c.MayNeed {
-		if !a.knows(p) || c.Needs == Public {
-			errs = append(errs, fmt.Errorf("MayNeed %q: it is not in the app's list, or the call is public", p))
-		}
-	}
-	switch {
-	case c.Needs == "":
-		errs = append(errs, errors.New("it names no permission"))
-	case !known && c.Needs != Public && c.Needs != SignedIn:
-		errs = append(errs, fmt.Errorf("permission %q is not in the app's list", c.Needs))
-	case c.Needs != Public && a.Guard == nil:
-		errs = append(errs, errors.New("it needs a Guard"))
-	}
-	for _, s := range c.Shows {
-		if a.Changes == nil || !slices.ContainsFunc(a.Changes.kinds, func(k *Kind) bool { return k.name == s }) || c.Method != http.MethodGet {
-			errs = append(errs, fmt.Errorf("Shows %q: Config.Changes has no such kind, or the call is no GET", s))
-		}
-	}
+	errs := a.checkNeeds(c)
 	if c.About == "" || !strings.Contains(c.Name, ".") {
-		errs = append(errs, errors.New("it needs a name area.verb and an About"))
+		errs.add("it needs a name area.verb and an About")
 	}
 	if !slices.Contains([]string{"GET", "POST", "PUT", "DELETE"}, c.Method) || !strings.HasPrefix(c.Path, "/") {
-		errs = append(errs, errors.New("it needs GET, POST, PUT or DELETE and a path from /"))
+		errs.add("it needs GET, POST, PUT or DELETE and a path from /")
 	}
 	if c.Handle.run == nil {
 		return errors.Join(append(errs, errors.New("it has no handler"))...)
@@ -303,42 +307,74 @@ func (a *API) add(rd *reader, c *Call) (err error) {
 	if c.in, err = rd.input(c.Handle.in); err != nil {
 		return errors.Join(append(errs, err)...)
 	}
-	parts := []string{}
-	for _, f := range c.in.path {
-		parts = append(parts, "{"+f.name+"}")
+	c.in.findSpecial()
+	errs = slices.Concat(errs, c.checkPath(), c.checkAnswer(rd), c.checkSpecial())
+	c.codes = a.codesOf(c)
+	if err = errors.Join(errs...); err == nil {
+		err = a.route(c)
 	}
-	if in := wildcards.FindAllString(c.Path, -1); slices.ContainsFunc(in, func(p string) bool { return !plainWildcard.MatchString(p) }) {
-		errs = append(errs, fmt.Errorf("a part of %s has a name of other than letters, digits and _", c.Path))
-	} else if !sameSet(in, parts) {
-		errs = append(errs, fmt.Errorf("its path %s and its path fields %v differ", c.Path, parts))
-	}
-	of := c.Handle.out
-	switch c.kind = kindOf(of); c.kind {
-	case "stream":
-		of = reflect.Zero(of).Interface().(streamed).message()
-		fallthrough
-	case "json":
-		if c.out, err = rd.of(of); err != nil {
-			errs = append(errs, err)
+	return err
+}
+
+// checkNeeds is about who may use c, and whom it concerns when something
+// changes.
+func (a *API) checkNeeds(c *Call) (errs mistakes) {
+	for _, p := range c.MayNeed {
+		if !a.knows(p) || c.Needs == Public {
+			errs.add("MayNeed %q: it is not in the app's list, or the call is public", p)
 		}
 	}
-	if (c.kind == "file") != (len(c.Types) > 0) {
-		errs = append(errs, errors.New("Types belong to a File answer, which needs them"))
+	switch {
+	case c.Needs == "":
+		errs.add("it names no permission")
+	case c.Needs != Public && c.Needs != SignedIn && !a.knows(c.Needs):
+		errs.add("permission %q is not in the app's list", c.Needs)
+	case c.Needs != Public && a.Guard == nil:
+		errs.add("it needs a Guard")
 	}
-	if c.Method != http.MethodGet && (c.kind == "stream" || c.kind == "socket" || c.kind == "redirect") {
-		errs = append(errs, fmt.Errorf("a %s is a GET", c.kind))
+	for _, s := range c.Shows {
+		if a.Changes == nil || !slices.ContainsFunc(a.Changes.kinds, func(k *Kind) bool { return k.name == s }) || c.Method != http.MethodGet {
+			errs.add("Shows %q: Config.Changes has no such kind, or the call is no GET", s)
+		}
 	}
-	orElse(&c.Status, map[string]int{"none": http.StatusNoContent, "redirect": http.StatusSeeOther, "socket": http.StatusSwitchingProtocols}[c.kind])
-	orElse(&c.Status, http.StatusOK)
-	if empty := c.Status == http.StatusNoContent || c.Status == http.StatusResetContent; c.Status > 399 || c.kind == "json" && (empty || c.Status > 299) {
-		errs = append(errs, fmt.Errorf("its good answer cannot have the status %d", c.Status))
+	return errs
+}
+
+// checkPath compares the parts of the address with the fields that take them.
+func (c *Call) checkPath() (errs mistakes) {
+	fields := each(c.in.path, func(f *field) string { return "{" + f.name + "}" })
+	parts := wildcards.FindAllString(c.Path, -1)
+	if slices.ContainsFunc(parts, func(p string) bool { return !plainWildcard.MatchString(p) }) {
+		errs.add("a part of %s has a name of other than letters, digits and _", c.Path)
+	} else if !sameSet(parts, fields) {
+		errs.add("its path %s and its path fields %v differ", c.Path, fields)
 	}
-	errs = append(errs, c.in.special(c)...)
-	c.codes = a.codesOf(c)
-	if len(errs) == 0 {
-		errs = append(errs, a.route(c))
+	return errs
+}
+
+// checkAnswer learns what c answers, and with which status when it is good.
+func (c *Call) checkAnswer(rd *reader) (errs mistakes) {
+	of := c.Handle.out
+	switch c.kind = answerOf(of); c.kind {
+	case answerStream:
+		of = sure[streamed](reflect.Zero(of).Interface()).message()
+		fallthrough
+	case answerJSON:
+		out, err := rd.of(of)
+		c.out, errs = out, append(errs, err)
 	}
-	return errors.Join(errs...)
+	if (c.kind == answerFile) != (len(c.Types) > 0) {
+		errs.add("Types belong to a File answer, which needs them")
+	}
+	if c.Method != http.MethodGet && (c.kind == answerStream || c.kind == answerSocket || c.kind == answerRedirect) {
+		errs.add("a %s is a GET", c.kind)
+	}
+	usual := map[string]int{answerNone: http.StatusNoContent, answerRedirect: http.StatusSeeOther, answerSocket: http.StatusSwitchingProtocols}
+	c.Status = cmp.Or(c.Status, usual[c.kind], http.StatusOK)
+	if empty := c.Status == http.StatusNoContent || c.Status == http.StatusResetContent; c.Status > 399 || c.kind == answerJSON && (empty || c.Status > 299) {
+		errs.add("its good answer cannot have the status %d", c.Status)
+	}
+	return errs
 }
 
 // route makes c reachable. The mux panics when two calls claim one address.
@@ -364,19 +400,19 @@ func (a *API) codesOf(c *Call) []Code {
 			out = append(out, codes...)
 		}
 	}
-	if k, ok := reflect.New(c.Handle.in).Interface().(Checker); ok {
+	if k, ok := reflect.TypeAssert[Checker](reflect.New(c.Handle.in)); ok {
 		add(true, k.Codes()...)
 	}
 	add(c.Needs != Public, SignInNeeded)
 	add(c.Needs != Public, a.GuardCodes...)
 	add(c.Needs != Public && c.Needs != SignedIn || len(c.MayNeed) > 0, PermissionNeeded, FreshSignInNeeded)
-	add(c.Method != http.MethodGet || c.kind == "socket", OtherSite)
+	add(c.Method != http.MethodGet || c.kind == answerSocket, OtherSite)
 	add(c.in.body != nil || c.in.upload, TooLarge, WrongType, TooSlow)
-	add(c.kind == "file", WrongRange, Changed)
+	add(c.kind == answerFile, WrongRange, Changed)
 	add(c.in.page != nil || c.in.after != nil, InvalidNext)
 	add(c.in.match != nil, TagNeeded, Changed)
 	add(c.stays(), TooManyWaiting, Stopping)
-	add(c.kind == "socket", UpgradeNeeded)
+	add(c.kind == answerSocket, UpgradeNeeded)
 	add(c.Hold > 0 || c.in.once != nil, TookTooLong)
 	add(c.in.once != nil, RepeatDiffers, TooManyRepeatable, TooManyWaiting, Stopping)
 	slices.SortStableFunc(out, func(x, y Code) int { return x.Status - y.Status })
@@ -385,7 +421,7 @@ func (a *API) codesOf(c *Call) []Code {
 }
 
 // stays reports a call that keeps its connection for longer than an answer.
-func (c *Call) stays() bool { return c.Hold > 0 || c.kind == "stream" || c.kind == "socket" }
+func (c *Call) stays() bool { return c.Hold > 0 || c.kind == answerStream || c.kind == answerSocket }
 
 func (a *API) mayAnswer(c *Call, code Code) bool {
 	return c == nil || slices.ContainsFunc(c.codes, func(k Code) bool { return k.Name == code.Name })
@@ -441,10 +477,10 @@ func WithUnencrypted(r *http.Request) *http.Request {
 
 // Unencrypted reports that whoever listens on the home network could read r,
 // its key included. A Guard refuses a powerful key then.
-func Unencrypted(r *http.Request) bool {
-	v, _ := r.Context().Value(unencryptedKey{}).(bool)
-	return v
-}
+func Unencrypted(r *http.Request) bool { return kept[bool](r.Context(), unencryptedKey{}) }
+
+// kept is what ctx carries under key, the zero T when it carries none.
+func kept[T any](ctx context.Context, key any) T { v, _ := ctx.Value(key).(T); return v }
 
 type clientKey struct{}
 
@@ -479,8 +515,8 @@ func (a *API) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("Content-Security-Policy", "default-src 'none'; sandbox") // an answer opened as a page runs nothing
 	h.Set("Cross-Origin-Resource-Policy", "same-origin")
 	if v := r.Header.Get("Api-Version"); v != "" && !a.serves(v) {
-		e := Refuse(OtherVersion, strings.TrimSpace(OtherVersion.About+" "+a.Update))
-		e.Detail = map[string]any{"server": a.Version}
+		e := refuseWith(OtherVersion, "server", a.Version)
+		e.Message = strings.TrimSpace(OtherVersion.About + " " + a.Update)
 		if _, _, ok := parseVersion(v); ok { // anything else is not ours to repeat
 			e.Detail["needed"] = v
 		}
@@ -551,28 +587,35 @@ func (a *API) serves(v string) bool {
 // would use up a code or start a stream.
 func headed(h http.Handler) bool {
 	rt, ok := h.(*route)
-	return ok && (rt.c.kind == "json" || rt.c.kind == "file")
+	return ok && (rt.c.kind == answerJSON || rt.c.kind == answerFile)
 }
 
 type whoKey struct{}
 
 // Caller is who the call runs for; nil on a public call.
-func Caller(ctx context.Context) *Who { w, _ := ctx.Value(whoKey{}).(*Who); return w }
+func Caller(ctx context.Context) *Who { return kept[*Who](ctx, whoKey{}) }
 
-// admit answers who sends r. A write from a browser must come from the app's
-// own page, whatever it carries and also on a public call: a sign-in carries
-// no cookie and sets one. A program sends neither Origin nor Sec-Fetch-Site
-// and passes, unless it carries a cookie: then it is a browser too old to say
-// where it comes from.
+// otherSite reports a write that another site's page sends. A write from a
+// browser must come from the app's own page, whatever it carries and also on a
+// public call: a sign-in carries no cookie and sets one. A program sends
+// neither Origin nor Sec-Fetch-Site and passes, unless it carries a cookie:
+// then it is a browser too old to say where it comes from.
+func (a *API) otherSite(r *http.Request, c *Call) bool {
+	if c.kind == answerSocket { // a GET, but it lets the caller write
+		r = r.Clone(r.Context())
+		r.Method = http.MethodPost
+	}
+	if a.site.Check(r) != nil {
+		return true
+	}
+	mute := r.Header.Get("Origin") == "" && r.Header.Get("Sec-Fetch-Site") == "" && r.Header.Get("Cookie") != ""
+	return mute && r.Method != http.MethodGet && r.Method != http.MethodHead
+}
+
+// admit answers who sends r, if they may use c. Then the context knows them.
 func (a *API) admit(r *http.Request, c *Call) (context.Context, error) {
 	ctx := r.Context()
-	from := r
-	if c.kind == "socket" { // a GET, but it lets the caller write
-		from = r.Clone(ctx)
-		from.Method = http.MethodPost
-	}
-	mute := from.Header.Get("Origin") == "" && from.Header.Get("Sec-Fetch-Site") == "" && from.Header.Get("Cookie") != ""
-	if a.site.Check(from) != nil || mute && from.Method != http.MethodGet && from.Method != http.MethodHead {
+	if a.otherSite(r, c) {
 		return ctx, Refuse(OtherSite, "")
 	}
 	if c.Needs == Public {
@@ -584,8 +627,7 @@ func (a *API) admit(r *http.Request, c *Call) (context.Context, error) {
 	if Unencrypted(r) && a.strong(c.Needs) {
 		return ctx, Refuse(EncryptionNeeded, "")
 	}
-	r = bodiless(r, ctx)
-	who, err := a.guard(ctx)(r, c.Needs)
+	who, err := a.guard(ctx)(bodiless(ctx, r), c.Needs)
 	if err != nil {
 		return ctx, err
 	}
@@ -597,7 +639,7 @@ func (a *API) admit(r *http.Request, c *Call) (context.Context, error) {
 
 // bodiless is r for those who say who sent it: nothing of the body is touched
 // before that is known.
-func bodiless(r *http.Request, ctx context.Context) *http.Request {
+func bodiless(ctx context.Context, r *http.Request) *http.Request {
 	r = r.WithContext(ctx)
 	r.Body, r.ContentLength = http.NoBody, 0
 	return r
@@ -611,7 +653,7 @@ func (a *API) guard(ctx context.Context) Guard {
 }
 
 func (a *API) other(ctx context.Context) *otherGuard {
-	if o, _ := ctx.Value(guardKey{}).(*otherGuard); o != nil && o.a == a {
+	if o := kept[*otherGuard](ctx, guardKey{}); o != nil && o.a == a {
 		return o
 	}
 	return nil
@@ -621,9 +663,10 @@ func (a *API) other(ctx context.Context) *otherGuard {
 type exchange struct {
 	api  *API
 	call *Call
-	w    http.ResponseWriter
+	w    *begun
 	r    *http.Request // its context is ctx
 	ctx  context.Context
+	came context.Context // ends when the caller leaves
 	up   *upload
 	set  []*http.Cookie
 	body []byte // as it came, for Once
@@ -644,10 +687,7 @@ func (b *begun) Write(p []byte) (int, error) { b.yes = true; return b.ResponseWr
 
 type exchangeKey struct{}
 
-func exchangeOf(ctx context.Context) *exchange {
-	x, _ := ctx.Value(exchangeKey{}).(*exchange)
-	return x
-}
+func exchangeOf(ctx context.Context) *exchange { return kept[*exchange](ctx, exchangeKey{}) }
 
 // Request is the request a handler runs for, without its body and its key,
 // for a library that needs its cookies, its address or its headers. It is nil
@@ -707,123 +747,135 @@ func may(ctx context.Context, permission string) (*Who, error) {
 	if Unencrypted(x.r) && x.api.strong(permission) {
 		return nil, Refuse(EncryptionNeeded, "")
 	}
-	who, err := x.api.guard(ctx)(bodiless(x.r, ctx), permission)
+	who, err := x.api.guard(ctx)(bodiless(ctx, x.r), permission)
 	if err == nil {
 		x.granted = append(x.granted, permission)
 	}
 	return who, err
 }
 
-// serve runs one call: who, then read, then do. Nothing of the body is
-// touched before the caller is known.
+// serve runs one call: who, then room for them, then read, then do. Nothing of
+// the body is touched before the caller is known.
 func (a *API) serve(out http.ResponseWriter, r *http.Request, c *Call) {
-	w := &begun{ResponseWriter: out}
-	x := &exchange{api: a, call: c, w: w}
-	defer func() {
-		if p := recover(); p != nil {
-			if p == http.ErrAbortHandler {
-				panic(p)
-			}
-			err := fmt.Errorf("panic of type %T at %s", p, place())
-			if w.yes { // half an answer must not look whole
-				a.Log.ErrorContext(r.Context(), "call broke off", "call", c.Name, "request_id", requestID(r.Context()), "error", err)
-				panic(http.ErrAbortHandler)
-			}
-			x.cookies(false)
-			a.refuse(w, r, c, err)
-		}
-	}()
-	came := r.Context() // ends when the caller leaves
-	ctx, err := a.admit(r, c)
+	x := &exchange{api: a, call: c, w: &begun{ResponseWriter: out}, came: r.Context(), r: r}
+	defer x.rescue()
+
+	ctx, err := a.admit(r, c) // who it is, and that they may
+	x.goOn(ctx)
 	if err != nil {
-		a.refuse(w, r, c, err)
+		x.refuse(err)
 		return
 	}
-	if c.kind == "socket" && (r.ProtoMajor != 1 || !strings.Contains(strings.ToLower(strings.Join(r.Header.Values("Connection"), ",")), "upgrade")) {
-		w.Header().Set("Upgrade", "websocket")
-		a.refuse(w, r.WithContext(ctx), c, Refuse(UpgradeNeeded, ""))
+	if c.kind == answerSocket && !upgrades(r) {
+		x.w.Header().Set("Upgrade", "websocket")
+		x.refuse(Refuse(UpgradeNeeded, ""))
 		return
 	}
-	if c.stays() {
-		done, err := a.hold(Caller(ctx), r)
-		if err != nil {
-			a.refuse(w, r.WithContext(ctx), c, err)
+
+	if c.stays() { // it takes a place, of which a caller has only so many
+		free, full := a.hold(Caller(ctx), r)
+		if full != nil {
+			x.refuse(full)
 			return
 		}
-		defer done()
+		defer free()
 	}
-	if c.stays() || c.kind == "file" || c.in.upload {
+	if c.stays() || c.kind == answerFile || c.in.upload { // it lasts, and must not outlive the credential
 		var end context.CancelFunc
 		ctx, end = a.heldContext(ctx, c.Hold)
 		defer end()
 	}
-	x.ctx = context.WithValue(ctx, exchangeKey{}, x)
-	r = r.WithContext(x.ctx)
-	x.r = r
-	in, err := a.read(x)
-	if err == nil {
-		err = fill(r, c, in)
-	}
+	x.goOn(context.WithValue(ctx, exchangeKey{}, x))
+
+	in, err := a.read(x) // only now the body
 	if err != nil {
-		a.refuse(w, r, c, err)
+		x.refuse(err)
 		return
 	}
-	if k, ok := in.Addr().Interface().(Checker); ok {
-		if err := k.Check(x.ctx); err != nil {
-			x.finish(good{}, err, came)
-			return
-		}
+	if k, ok := reflect.TypeAssert[Checker](in.Addr()); ok { // the input judges itself
+		err = k.Check(x.ctx)
 	}
-	if c.in.once != nil {
-		if value := in.FieldByIndex(c.in.once).String(); value != "" {
-			g, err := a.once(x, value, func(ctx context.Context) (good, error) {
-				answer, err := c.Handle.run(ctx, in.Interface())
-				if err != nil {
-					return good{}, err
-				}
-				return encode(c, in, answer)
-			})
-			x.finish(g, err, came)
-			return
-		}
+	if err != nil {
+		x.finish(good{}, x.verdict(err))
+		return
+	}
+
+	if c.in.once != nil && in.FieldByIndex(c.in.once).String() != "" { // the caller may repeat it
+		x.finish(a.once(x, in))
+		return
 	}
 	answer, err := c.Handle.run(x.ctx, in.Interface())
+	x.send(in, answer, x.verdict(err))
+}
+
+// goOn continues x under ctx.
+func (x *exchange) goOn(ctx context.Context) { x.ctx, x.r = ctx, x.r.WithContext(ctx) }
+
+func (x *exchange) refuse(err error) { x.api.refuse(x.w, x.r, x.call, err) }
+
+// rescue answers for a handler that panics.
+func (x *exchange) rescue() {
+	p := recover()
+	if p == nil {
+		return
+	}
+	if p == http.ErrAbortHandler {
+		panic(p)
+	}
+	err := fmt.Errorf("panic of type %T at %s", p, place())
+	if x.w.yes { // half an answer must not look whole
+		x.api.Log.ErrorContext(x.r.Context(), "call broke off", "call", x.call.Name, "request_id", requestID(x.r.Context()), "error", err)
+		panic(http.ErrAbortHandler)
+	}
+	x.cookies(false)
+	x.refuse(err)
+}
+
+// upgrades reports a request that a two-way connection can grow out of.
+func upgrades(r *http.Request) bool {
+	return r.ProtoMajor == 1 && strings.Contains(strings.ToLower(strings.Join(r.Header.Values("Connection"), ",")), "upgrade")
+}
+
+// verdict is what the handler said, or what it cannot know: that the body was
+// not whole, or that the caller lost the right to an answer meanwhile.
+func (x *exchange) verdict(err error) error {
 	if x.up != nil {
-		HangUp(w, r)            // whatever the handler left unread
+		HangUp(x.w, x.r)        // whatever the handler left unread
 		if x.up.failed != nil { // also when the handler overlooked it
 			err = x.up.failed
 		}
 	}
-	if c.stays() || c.kind == "file" {
-		who := Caller(x.ctx)
-		switch {
-		case err != nil: // a good answer stands, whatever ended meanwhile
-			err = cmp.Or(a.ended(x.ctx), err)
-		case c.Method == http.MethodGet && who != nil && who.Context.Err() != nil: // but what was read is no longer theirs
-			err = Refuse(SignInNeeded, "")
-		}
+	who := Caller(x.ctx)
+	switch {
+	case !x.call.stays() && x.call.kind != answerFile: // too short for anything to end meanwhile
+	case err != nil: // a good answer stands, whatever ended meanwhile
+		err = cmp.Or(x.api.ended(x.ctx), err)
+	case x.call.Method == http.MethodGet && who != nil && who.Context.Err() != nil: // but what was read is no longer theirs
+		err = Refuse(SignInNeeded, "")
 	}
-	if err == nil {
-		x.cookies(true)
-		if s, ok := answer.(special); ok {
-			if err = s.answer(x); err == nil {
-				return
-			}
-		}
-	}
+	return err
+}
+
+// send answers what the handler gave for in, or err.
+func (x *exchange) send(in reflect.Value, answer any, err error) {
 	var g good
 	if err == nil {
-		g, err = encode(c, in, answer)
+		x.cookies(true)
+		if s, ok := answer.(special); !ok {
+			g, err = encode(x.call, in, answer)
+		} else if err = s.answer(x); err == nil {
+			return // it has written itself
+		}
 	}
-	x.finish(g, err, came)
+	x.finish(g, err)
 }
 
 // finish answers g, or err to a caller that is still there.
-func (x *exchange) finish(g good, err error, came context.Context) {
+func (x *exchange) finish(g good, err error) {
 	switch {
 	case err == nil:
 		g.write(x.w)
-	case came.Err() != nil:
+	case x.came.Err() != nil:
 		x.api.Log.InfoContext(x.ctx, "the caller left", "call", x.call.Name, "request_id", requestID(x.ctx))
 	default:
 		x.w.Header().Del("Set-Cookie")
@@ -852,7 +904,7 @@ func encode(c *Call, in reflect.Value, out any) (good, error) {
 			return g, err
 		}
 	}
-	if c.kind == "none" {
+	if c.kind == answerNone {
 		return g, nil
 	}
 	if c.in.page != nil {
@@ -865,9 +917,9 @@ func encode(c *Call, in reflect.Value, out any) (good, error) {
 		}
 		p := reflect.New(v.Type()) // the List may sit inside an answer of the app's own
 		p.Elem().Set(v)
-		if l, ok := p.Interface().(pageAnswer); ok {
-			if err := l.finish(in.FieldByIndex(c.in.page).Interface().(Page)); err != nil {
-				return g, err
+		if l, ok := reflect.TypeAssert[pageAnswer](p); ok {
+			if wrong := l.finish(sure[Page](in.FieldByIndex(c.in.page).Interface())); wrong != nil {
+				return g, wrong
 			}
 			out = p.Interface()
 		}

@@ -29,7 +29,7 @@ func (a *API) describing() []Call {
 	links := []byte(`{"linkset":[{"anchor":"/api","service-desc":[{"href":"/api/openapi.json","type":"application/json"}],"service-doc":[{"href":"/api/reference","type":"text/plain"}]}]}`)
 	return []Call{
 		{
-			Name: "api.describe", Method: http.MethodGet, Path: "/api/openapi.json", Needs: needs, Types: []string{"application/json"},
+			Name: "api.describe", Method: http.MethodGet, Path: "/api/openapi.json", Needs: needs, Types: []string{mediaJSON},
 			About: "This description as OpenAPI 3.1.", Handle: give(&a.description),
 		},
 		{
@@ -69,111 +69,126 @@ var FieldCodes = map[string]string{
 // Reference writes the description as text for people, and for agents that
 // count what they read. An app can keep it beside its code.
 func Reference(description []byte) ([]byte, error) {
-	var doc m
-	if err := json.Unmarshal(description, &doc); err != nil {
+	var t reference
+	if err := json.Unmarshal(description, &t.doc); err != nil {
 		return nil, fmt.Errorf("the description: %w", err)
 	}
-	info, _ := doc["info"].(m)
-	parts, _ := doc["components"].(m)
-	types, _ := parts["schemas"].(m)
-	var b strings.Builder
-	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
-	line("# %v, version %v of its calls\n\n%v\n\n## Permissions\n", info["title"], info["version"], info["description"])
-	perms, _ := doc["x-permissions"].(m)
-	for _, name := range slices.Sorted(maps.Keys(perms)) {
-		p, _ := perms[name].(m)
-		marks := ""
-		for _, mark := range [][2]string{{"grave", "a key holds it only when it was named for it"}, {"fresh", "a person signs in again for it"}, {"people_only", "no key can hold it"}} {
-			if p[mark[0]] == true {
-				marks += " (" + mark[1] + ")"
-			}
-		}
-		line("- `%s`: %v%s", name, p["about"], marks)
-	}
-	line("\n## Calls")
-	calls := operations(doc)
-	shared := sharedCodes(calls)
+	info := within(t.doc, "info")
+	t.line("# %v, version %v of its calls\n\n%v\n\n## Permissions\n", info["title"], info["version"], info["description"])
+	t.permissions()
+	t.line("\n## Calls")
+	calls := operations(t.doc)
+	t.shared = sharedCodes(calls)
 	for _, at := range slices.SortedFunc(maps.Keys(calls), func(x, y string) int {
 		return cmp.Or(cmp.Compare(fmt.Sprint(calls[x]["operationId"]), fmt.Sprint(calls[y]["operationId"])), cmp.Compare(x, y))
 	}) {
-		op := calls[at]
-		needs := fmt.Sprint("needs ", op["x-permission"])
-		switch op["x-permission"] {
-		case Public:
-			needs = "is open to everybody"
-		case SignedIn:
-			needs = "needs any key or sign-in"
-		}
-		line("\n### %v\n\n`%s` %s. %v", op["operationId"], at, needs, op["description"])
-		if more := words(op["x-may-need"]); more != "" {
-			line("Some requests need %s too.", more)
-		}
-		line("")
-		for _, name := range slices.Sorted(maps.Keys(params(op))) {
-			p := params(op)[name]
-			line("- %s: %s%s%s", name, typeText(p["schema"]), left(p["required"]), after(p["description"]))
-		}
-		if body, ok := op["requestBody"].(m); ok {
-			line("- body: %s, up to %s bytes", contentText(body), number(op["x-max-bytes"]))
-		}
-		answers, _ := op["responses"].(m)
-		for _, status := range slices.Sorted(maps.Keys(answers)) {
-			if a, ok := answers[status].(m); ok && status != "default" {
-				line("- answers %s: %s", status, contentText(a))
+		t.call(at, calls[at])
+	}
+	t.line("\n## Types")
+	t.types()
+	t.line("\n## Refusals\n\nThese are not written at the calls. From every call: %s.", words(t.doc["x-common-codes"]))
+	t.refusals()
+	return t.text.Bytes(), nil
+}
+
+// reference is the text while it is written.
+type reference struct {
+	doc    m
+	shared []codeGroup
+	text   bytes.Buffer
+}
+
+func (t *reference) line(format string, args ...any) { fmt.Fprintf(&t.text, format+"\n", args...) }
+
+func (t *reference) permissions() {
+	perms := within(t.doc, "x-permissions")
+	for _, name := range sorted(perms) {
+		p := within(perms, name)
+		fmt.Fprintf(&t.text, "- `%s`: %v", name, p["about"])
+		for _, mark := range marks {
+			if p[mark[0]] == true {
+				fmt.Fprintf(&t.text, " (%s)", mark[1])
 			}
 		}
-		own := []any{}
-		codes, _ := op["x-codes"].([]any)
-		for _, k := range codes {
-			if !slices.ContainsFunc(shared, func(g codeGroup) bool { return g.of(at, op) && slices.Contains(g.codes, fmt.Sprint(k)) }) {
-				own = append(own, k)
-			}
-		}
-		if len(own) > 0 {
-			line("- refuses with: %s", words(own))
-		}
-		if list := words(op["x-shows"]); list != "" {
-			line("- old after a change of: %s", list)
-		}
-		if ms, ok := op["x-hold-ms"].(float64); ok {
-			line("- waits up to %s s", number(ms/1000))
+		t.line("")
+	}
+}
+
+func (t *reference) call(at string, op m) {
+	needs := fmt.Sprint("needs ", op["x-permission"])
+	switch op["x-permission"] {
+	case Public:
+		needs = "is open to everybody"
+	case SignedIn:
+		needs = "needs any key or sign-in"
+	}
+	t.line("\n### %v\n\n`%s` %s. %v", op["operationId"], at, needs, op["description"])
+	if more := words(op["x-may-need"]); more != "" {
+		t.line("Some requests need %s too.", more)
+	}
+	t.line("")
+	taken := params(op)
+	for _, name := range sorted(taken) {
+		t.line("- %s: %s", name, partText(taken[name]["schema"], taken[name]["required"], taken[name]["description"]))
+	}
+	if body := within(op, "requestBody"); body != nil {
+		t.line("- body: %s, up to %s bytes", contentText(body), number(op["x-max-bytes"]))
+	}
+	answers := goodAnswers(op)
+	for _, status := range sorted(answers) {
+		if a := within(answers, status); a != nil {
+			t.line("- answers %s: %s", status, contentText(a))
 		}
 	}
-	line("\n## Types")
-	for _, name := range slices.Sorted(maps.Keys(types)) {
-		s, _ := types[name].(m)
-		line("\n### %s\n", name)
+	own := slices.DeleteFunc(texts(op["x-codes"]), func(k string) bool {
+		return slices.ContainsFunc(t.shared, func(g codeGroup) bool { return g.of(at, op) && slices.Contains(g.codes, k) })
+	})
+	if len(own) > 0 {
+		t.line("- refuses with: %s", strings.Join(own, ", "))
+	}
+	if list := words(op["x-shows"]); list != "" {
+		t.line("- old after a change of: %s", list)
+	}
+	if ms, ok := op["x-hold-ms"].(float64); ok {
+		t.line("- waits up to %s s", number(ms/1000))
+	}
+}
+
+func (t *reference) types() {
+	types := within(t.doc, "components", "schemas")
+	for _, name := range sorted(types) {
+		s := within(types, name)
+		t.line("\n### %s\n", name)
 		if about := strings.TrimPrefix(after(s["description"]), ". "); about != "" {
-			line("%s\n", about)
+			t.line("%s\n", about)
 		}
 		if list := words(s["enum"]); list != "" {
-			line("One of %s.", list)
+			t.line("One of %s.", list)
 		}
-		fields, _ := s["properties"].(m)
-		must := set(s["required"])
-		for _, f := range slices.Sorted(maps.Keys(fields)) {
-			about, _ := fields[f].(m)
-			line("- %s: %s%s%s", f, typeText(about), left(must[f]), after(about["description"]))
+		fields, must := within(s, "properties"), set(s["required"])
+		for _, f := range sorted(fields) {
+			t.line("- %s: %s", f, partText(fields[f], must[f], within(fields, f)["description"]))
 		}
 	}
-	line("\n## Refusals\n\nThese are not written at the calls. From every call: %s.", words(doc["x-common-codes"]))
-	for _, g := range shared {
+}
+
+func (t *reference) refusals() {
+	for _, g := range t.shared {
 		if len(g.codes) > 0 {
-			line("From every call that %s: %s.", g.name, strings.Join(g.codes, ", "))
+			t.line("From every call that %s: %s.", g.name, strings.Join(g.codes, ", "))
 		}
 	}
-	line("")
-	codes, _ := doc["x-codes"].([]any)
+	t.line("")
+	codes, _ := t.doc["x-codes"].([]any)
 	for _, k := range codes {
-		k, _ := k.(m)
-		line("- `%v` (%v): %v", k["code"], k["status"], k["about"])
+		k := within(k)
+		t.line("- `%v` (%v): %v", k["code"], k["status"], k["about"])
 	}
-	line("\nWhat is wrong with a field:\n")
-	faults, _ := doc["x-field-codes"].(m)
-	for _, name := range slices.Sorted(maps.Keys(faults)) {
-		line("- `%s`: %v", name, faults[name])
+	t.line("\nWhat is wrong with a field:\n")
+	faults := within(t.doc, "x-field-codes")
+	for _, name := range sorted(faults) {
+		t.line("- `%s`: %v", name, faults[name])
 	}
-	return []byte(b.String()), nil
 }
 
 // codeGroup are calls that have refusals in common, which stand once.
@@ -203,7 +218,7 @@ func sharedCodes(calls map[string]m) []codeGroup {
 			}
 			maps.DeleteFunc(all, func(k string, _ bool) bool { return !codes[k] })
 		}
-		for _, k := range slices.Sorted(maps.Keys(all)) {
+		for _, k := range sorted(all) {
 			if !slices.ContainsFunc(groups[:i], func(o codeGroup) bool { return slices.Contains(o.codes, k) }) {
 				g.codes = append(g.codes, k)
 			}
@@ -215,20 +230,20 @@ func sharedCodes(calls map[string]m) []codeGroup {
 // number writes a JSON number without an exponent.
 func number(v any) string { n, _ := v.(float64); return strconv.FormatFloat(n, 'f', -1, 64) }
 
-func words(list any) string {
+func words(list any) string { return strings.Join(texts(list), ", ") }
+
+func texts(list any) []string {
 	l, _ := list.([]any)
-	out := []string{}
-	for _, v := range l {
-		out = append(out, fmt.Sprint(v))
-	}
-	return strings.Join(out, ", ")
+	return each(l, func(v any) string { return fmt.Sprint(v) })
 }
 
-func left(required any) string {
-	if required == true {
-		return ""
+// partText says what a parameter or a field takes.
+func partText(schema, required, about any) string {
+	left := ""
+	if required != true {
+		left = " (may be left out)"
 	}
-	return " (may be left out)"
+	return typeText(schema) + left + after(about)
 }
 
 func after(text any) string {
@@ -240,21 +255,21 @@ func after(text any) string {
 
 func contentText(part m) string {
 	out := []string{}
-	all := contents(part)
-	for _, media := range slices.Sorted(maps.Keys(all)) {
-		c, _ := all[media].(m)
+	all := within(part, "content")
+	for _, media := range sorted(all) {
+		c := within(all, media)
 		if c["schema"] == nil {
 			out = append(out, media)
 			continue
 		}
 		text := typeText(c["schema"])
-		if media != "application/json" {
+		if media != mediaJSON {
 			text += " as " + media
 		}
 		out = append(out, text)
 	}
 	text := strings.Join(out, " or ")
-	if h := slices.Sorted(maps.Keys(headers(part))); len(h) > 0 {
+	if h := sorted(within(part, "headers")); len(h) > 0 {
 		text = strings.TrimSpace(text + " with " + strings.Join(h, ", "))
 	}
 	if about, _ := part["description"].(string); about != "Done." || text == "" {
@@ -269,8 +284,8 @@ func typeText(schema any) string {
 	if ref, ok := s["$ref"].(string); ok {
 		return ref[strings.LastIndex(ref, "/")+1:]
 	}
-	if any, ok := s["anyOf"].([]any); ok && len(any) == 2 {
-		return typeText(any[0]) + " or null"
+	if either, ok := s["anyOf"].([]any); ok && len(either) == 2 {
+		return typeText(either[0]) + " or null"
 	}
 	kind := s["type"]
 	null := ""
@@ -284,33 +299,34 @@ func typeText(schema any) string {
 	case s["items"] != nil:
 		text = "list of " + typeText(s["items"])
 	case s["properties"] != nil:
-		fields, _ := s["properties"].(m)
-		parts := []string{}
-		for _, f := range slices.Sorted(maps.Keys(fields)) {
-			parts = append(parts, f+": "+typeText(fields[f]))
-		}
+		fields := within(s, "properties")
+		parts := each(sorted(fields), func(f string) string { return f + ": " + typeText(fields[f]) })
 		text = "{" + strings.Join(parts, "; ") + "}"
 	case s["additionalProperties"] != nil:
 		text = "map of " + typeText(s["additionalProperties"])
 	case s["format"] != nil:
 		text = fmt.Sprintf("%v (%v)", kind, s["format"])
 	}
-	for _, x := range [][3]string{{"minimum", "maximum", ""}, {"minLength", "maxLength", " characters"}, {"minItems", "maxItems", " entries"}} {
-		low, high := s[x[0]], s[x[1]]
-		if high == float64(1<<53-1) { // every whole number JSON carries safely
-			high = nil
-		}
-		if low == float64(-(1<<53 - 1)) {
-			low = nil
-		}
-		switch {
-		case low != nil && high != nil:
-			text += fmt.Sprintf(", %s to %s%s", number(low), number(high), x[2])
-		case low != nil:
-			text += fmt.Sprintf(", from %s%s", number(low), x[2])
-		case high != nil:
-			text += fmt.Sprintf(", up to %s%s", number(high), x[2])
-		}
+	return text + limitText(s, kindNumber, "") + limitText(s, kindString, " characters") + limitText(s, kindArray, " entries") + limitText(s, kindMap, " entries") + null
+}
+
+// limitText says from where to where a value of this kind may go in s.
+func limitText(s m, kind, unit string) string {
+	least, most := limitWords(kind)
+	low, high := s[least], s[most]
+	if high == float64(maxSafe) { // every whole number JSON carries safely
+		high = nil
 	}
-	return text + null
+	if low == float64(-maxSafe) {
+		low = nil
+	}
+	switch {
+	case low != nil && high != nil:
+		return fmt.Sprintf(", %s to %s%s", number(low), number(high), unit)
+	case low != nil:
+		return fmt.Sprintf(", from %s%s", number(low), unit)
+	case high != nil:
+		return fmt.Sprintf(", up to %s%s", number(high), unit)
+	}
+	return ""
 }

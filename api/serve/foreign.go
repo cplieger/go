@@ -45,7 +45,7 @@ type Retired struct {
 
 func checkAddresses(foreign []Foreign, retired []Retired) error {
 	var errs []error
-	paths := []string{}
+	paths := make([]string, 0, len(foreign)+len(retired))
 	for _, x := range foreign {
 		paths = append(paths, x.Path)
 		if x.Handler == nil || x.Refuse == nil {
@@ -58,6 +58,11 @@ func checkAddresses(foreign []Foreign, retired []Retired) error {
 			errs = append(errs, fmt.Errorf("serve: Retired %q needs a Status from 400 to 599 and a Type", x.Path))
 		}
 	}
+	return errors.Join(append(errs, checkPaths(paths)...)...)
+}
+
+// checkPaths keeps the paths away from the calls and from one another.
+func checkPaths(paths []string) (errs []error) {
 	for i, p := range paths {
 		if !strings.HasPrefix(p, "/") || p == "/" || path.Clean(p) != p || strings.ContainsAny(p, `%\?#`) || below(p, "/api") || below(api.Catalog, p) {
 			errs = append(errs, fmt.Errorf("serve: %q is no plain path outside /api", p))
@@ -68,7 +73,7 @@ func checkAddresses(foreign []Foreign, retired []Retired) error {
 			}
 		}
 	}
-	return errors.Join(errs...)
+	return errs
 }
 
 func (f *front) retiredAt(p string) *Retired {

@@ -1,10 +1,10 @@
 package api
 
 import (
+	"cmp"
 	_ "embed"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -15,40 +15,8 @@ var runtimeTS string
 
 func (a *API) typeScript(source map[string]map[string]string) ([]byte, error) {
 	t := &typescript{docs: &describer{comments: source}, named: map[string]*schema{}}
-	var calls, streams, addresses, facts strings.Builder
 	for i := range a.Calls {
-		c := &a.Calls[i]
-		out := "undefined"
-		switch {
-		case c.kind == "file":
-			out = "Blob"
-		case c.out != nil:
-			out = t.typ(c.out)
-		}
-		codes := []string{}
-		for _, k := range c.codes {
-			codes = append(codes, quote(k.Name))
-		}
-		in := t.input(c)
-		if c.Method == http.MethodGet {
-			fmt.Fprintf(&addresses, "  %s: %s;\n", quote(c.Name), in)
-		}
-		to := &calls
-		switch c.kind {
-		case "stream":
-			to = &streams
-		case "socket", "redirect":
-			to = nil // only its address is of use
-		}
-		if to != nil {
-			comment(to, "  ", c.About+" Needs "+c.Needs+".")
-			fmt.Fprintf(to, "  %s: { in: %s; out: %s; codes: %s };\n", quote(c.Name), in, out, strings.Join(codes, " | "))
-		}
-		b, err := json.Marshal(callFacts(c))
-		if err != nil {
-			return nil, err
-		}
-		fmt.Fprintf(&facts, "  %s: %s,\n", quote(c.Name), b)
+		t.call(&a.Calls[i])
 	}
 	var types, shapes strings.Builder
 	for len(t.todo) > 0 { // writing a type can name more
@@ -56,38 +24,17 @@ func (a *API) typeScript(source map[string]map[string]string) ([]byte, error) {
 		t.todo = t.todo[1:]
 		t.declare(&types, s)
 	}
-	for _, name := range slices.Sorted(maps.Keys(t.named)) {
-		b, err := json.Marshal(body(t.named[name]))
-		if err != nil {
-			return nil, err
-		}
-		fmt.Fprintf(&shapes, "  %s: %s,\n", name, b)
-	}
-	if t.docs.err != nil {
-		return nil, t.docs.err
-	}
-	known, all := map[string][]string{}, map[string]Code{}
-	for name, s := range t.named {
+	known := map[string][]string{}
+	for _, name := range sorted(t.named) {
+		s := t.named[name]
+		fmt.Fprintf(&shapes, "  %s: %s,\n", name, t.data(body(s)))
 		if s.enum != nil {
 			known[name] = s.enum
 		}
 	}
-	for i := range a.Calls {
-		for _, k := range a.Calls[i].codes {
-			all[k.Name] = k
-		}
-	}
-	words, err := json.Marshal(known)
-	if err != nil {
-		return nil, err
-	}
-	codes, err := json.Marshal(all)
-	if err != nil {
-		return nil, err
-	}
-	faults, err := json.Marshal(a.FieldCodes)
-	if err != nil {
-		return nil, err
+	words, codes, faults := t.data(known), t.data(a.allCodes()), t.data(a.FieldCodes)
+	if t.docs.err != nil {
+		return nil, t.docs.err
 	}
 	return fmt.Appendf(nil, `// Code generated from the app's list of calls. DO NOT EDIT.
 
@@ -136,16 +83,55 @@ export function watch<N extends keyof Streams>(name: N, input: Streams[N]["in"],
 export function address<N extends keyof Addresses>(name: N, input: Addresses[N], base = ""): string {
   return locateFor(CALLS[name], input as Record<string, unknown>, base);
 }
-`, runtimeTS, types.String(), calls.String(), streams.String(), addresses.String(), quote(a.Version), shapes.String(), facts.String(), words, codes, faults), nil
+`, runtimeTS, types.String(), t.calls.String(), t.streams.String(), t.addresses.String(), quote(a.Version), shapes.String(), t.facts.String(), words, codes, faults), nil
 }
 
+// typescript gathers the page's code, call by call.
 type typescript struct {
-	docs  *describer
+	docs  *describer // its err is also that of the code
 	named map[string]*schema
 	todo  []*schema
+
+	calls, streams, addresses, facts strings.Builder
+}
+
+func (t *typescript) call(c *Call) {
+	name, out := quote(c.Name), "undefined"
+	switch {
+	case c.kind == answerFile:
+		out = "Blob"
+	case c.out != nil:
+		out = t.typ(c.out)
+	}
+	in := t.input(c)
+	if c.Method == http.MethodGet {
+		fmt.Fprintf(&t.addresses, "  %s: %s;\n", name, in)
+	}
+	to := &t.calls
+	switch c.kind {
+	case answerStream:
+		to = &t.streams
+	case answerSocket, answerRedirect:
+		to = nil // only its address is of use
+	}
+	if to != nil {
+		comment(to, "  ", c.About+" Needs "+c.Needs+".")
+		fmt.Fprintf(to, "  %s: { in: %s; out: %s; codes: %s };\n", name, in, out, oneOf(namesOf(c.codes)))
+	}
+	fmt.Fprintf(&t.facts, "  %s: %s,\n", name, t.data(callFacts(c)))
+}
+
+// data is v as JSON, which is TypeScript too.
+func (t *typescript) data(v any) string {
+	b, err := json.Marshal(v)
+	t.docs.err = cmp.Or(t.docs.err, err)
+	return string(b)
 }
 
 func quote(s string) string { b, _ := json.Marshal(s); return string(b) }
+
+// oneOf is the type of whatever is one of the words.
+func oneOf(words []string) string { return strings.Join(each(words, quote), " | ") }
 
 func comment(w *strings.Builder, indent, text string) {
 	if text != "" {
@@ -154,7 +140,7 @@ func comment(w *strings.Builder, indent, text string) {
 }
 
 func (t *typescript) typ(s *schema) string {
-	out := map[string]string{"integer": "number", "number": "number", "boolean": "boolean", "string": "string", "any": "unknown"}[s.kind]
+	out := map[string]string{kindInteger: "number", kindNumber: "number", kindBoolean: "boolean", kindString: "string", kindAny: "unknown"}[s.kind]
 	switch {
 	case s.name != "":
 		out = s.name
@@ -162,11 +148,11 @@ func (t *typescript) typ(s *schema) string {
 			t.named[s.name] = s
 			t.todo = append(t.todo, s)
 		}
-	case s.kind == "array":
+	case s.kind == kindArray:
 		out = "Array<" + t.typ(s.items) + ">"
-	case s.kind == "map":
+	case s.kind == kindMap:
 		out = "Record<string, " + t.typ(s.items) + ">"
-	case s.kind == "object": // without a name
+	case s.kind == kindObject: // without a name
 		var w strings.Builder
 		for _, f := range *s.fields {
 			t.member(&w, "", f, "; ")
@@ -182,11 +168,7 @@ func (t *typescript) typ(s *schema) string {
 func (t *typescript) declare(w *strings.Builder, s *schema) {
 	comment(w, "", t.docs.comment(s.goType, ""))
 	if s.enum != nil {
-		words := []string{}
-		for _, v := range s.enum {
-			words = append(words, quote(v))
-		}
-		fmt.Fprintf(w, "export type %s = %s;\n\n", s.name, strings.Join(words, " | "))
+		fmt.Fprintf(w, "export type %s = %s;\n\n", s.name, oneOf(s.enum))
 		return
 	}
 	fmt.Fprintf(w, "export interface %s {\n", s.name)
@@ -198,11 +180,7 @@ func (t *typescript) declare(w *strings.Builder, s *schema) {
 }
 
 func (t *typescript) member(w *strings.Builder, indent string, f *field, end string) {
-	mark := ""
-	if f.optional {
-		mark = "?"
-	}
-	fmt.Fprintf(w, "%s%s%s: %s%s", indent, quote(f.name), mark, t.typ(f.schema), end)
+	fmt.Fprintf(w, "%s%s%s: %s%s", indent, quote(f.name), f.mark(), t.typ(f.schema), end)
 }
 
 func (t *typescript) input(c *Call) string {
@@ -234,7 +212,7 @@ func shape(s *schema) m {
 
 func body(s *schema) m {
 	out := m{}
-	if s.kind != "any" {
+	if s.kind != kindAny {
 		out["k"] = s.kind
 	}
 	if s.nullable && s.name == "" {
@@ -252,14 +230,10 @@ func body(s *schema) m {
 	if s.items != nil {
 		out["i"] = shape(s.items)
 	}
-	if s.kind == "object" {
+	if s.kind == kindObject {
 		fields := m{}
 		for _, f := range *s.fields {
-			name := f.name
-			if f.optional {
-				name += "?"
-			}
-			fields[name] = shape(f.schema)
+			fields[f.name+f.mark()] = shape(f.schema)
 		}
 		out["f"] = fields
 	}
@@ -271,7 +245,7 @@ func callFacts(c *Call) m {
 	if len(c.Shows) > 0 {
 		out["shows"] = c.Shows
 	}
-	if c.kind != "json" && c.kind != "none" {
+	if c.kind != answerJSON && c.kind != answerNone {
 		out["gives"] = c.kind
 	}
 	if len(c.Types) > 0 {
@@ -282,11 +256,7 @@ func callFacts(c *Call) m {
 	}
 	names := func(key string, list []*field) {
 		if len(list) > 0 {
-			n := []string{}
-			for _, f := range list {
-				n = append(n, f.name)
-			}
-			out[key] = n
+			out[key] = each(list, func(f *field) string { return f.name })
 		}
 	}
 	names("query", c.in.query)

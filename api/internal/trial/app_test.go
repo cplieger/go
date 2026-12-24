@@ -203,7 +203,7 @@ func Test05Size(t *testing.T) {
 	e := start(t)
 	want(t, e.do(t, "PUT", "/api/titles/1", `{"name":"`+strings.Repeat("a", 70<<10)+`"}`, full, `If-Match: "1"`), 413, "too_large")
 	want(t, e.do(t, "PUT", "/api/titles/1", good, full, `If-Match: "1"`, "Content-Type: text/plain"), 415, "wrong_content_type")
-	req, _ := http.NewRequest("PUT", e.url+"/api/titles/1", io.MultiReader(strings.NewReader(`{"name":"`), endless{}))
+	req, _ := http.NewRequest(http.MethodPut, e.url+"/api/titles/1", io.MultiReader(strings.NewReader(`{"name":"`), endless{}))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer full")
 	req.Header.Set("If-Match", `"1"`)
@@ -212,7 +212,7 @@ func Test05Size(t *testing.T) {
 		t.Skip("the client saw the connection end first:", err)
 	}
 	defer res.Body.Close()
-	if res.StatusCode != 413 {
+	if res.StatusCode != http.StatusRequestEntityTooLarge {
 		t.Errorf("endless body: %d", res.StatusCode)
 	}
 }
@@ -292,6 +292,7 @@ func Test09Pages(t *testing.T) {
 		want(t, e.do(t, "GET", ask+"&next=nonsense", "", full), 400, "invalid_next")
 	}
 }
+
 func Test10Held(t *testing.T) {
 	t.Parallel()
 	e := start(t)
@@ -347,6 +348,7 @@ func TestValuesStaySecret(t *testing.T) {
 		}
 	}
 }
+
 func Test12Description(t *testing.T) {
 	t.Parallel()
 	api, err := api.New(NewApp(0).Config())

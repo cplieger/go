@@ -78,7 +78,7 @@ func TestEmbeddedDescription(t *testing.T) {
 			t.Errorf("%s: handed out %v, want %v; log %q", what, same, c.fits, log)
 		}
 		w := httptest.NewRecorder()
-		h.Bare().ServeHTTP(w, httptest.NewRequest("GET", "/api/health", nil))
+		h.Bare().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/health", nil))
 		if w.Code != 200 {
 			t.Error(what, "stops the app")
 		}
@@ -138,7 +138,7 @@ func TestFieldCodesAreListed(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		found := regexp.MustCompile(`(?:k\.add\([^\n]*, "([a-z_]+)", (?:nil|s)\)|Code: "([a-z_]+)")`).FindAllStringSubmatch(string(b), -1)
+		found := regexp.MustCompile(`(?:k\.add\([^\n]*, "([a-z_]+)", (?:nil|s)\)|(?:Code: |Faulty\([^\n]*, )"([a-z_]+)")`).FindAllStringSubmatch(string(b), -1)
 		if len(found) == 0 {
 			t.Error("none found in", file)
 		}

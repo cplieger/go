@@ -66,12 +66,16 @@ func TestOnceAfterTheLineBroke(t *testing.T) {
 	e.OrderTakes = 400 * time.Millisecond
 	ctx, leave := context.WithTimeout(t.Context(), 150*time.Millisecond)
 	defer leave()
-	req, _ := http.NewRequestWithContext(ctx, "POST", e.url+"/api/orders", bytes.NewReader([]byte(tea)))
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, e.url+"/api/orders", bytes.NewReader([]byte(tea)))
 	for _, h := range []string{full, "Content-Type: application/json", "Idempotency-Key: one"} {
 		k, v, _ := strings.Cut(h, ": ")
 		req.Header.Set(k, v)
 	}
-	if _, err := http.DefaultClient.Do(req); !errors.Is(err, context.DeadlineExceeded) {
+	res, err := http.DefaultClient.Do(req)
+	if err == nil {
+		res.Body.Close()
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal("the line did not break:", err)
 	}
 	if a := e.do(t, "POST", "/api/orders", tea, full, "Idempotency-Key: one"); a.status != 201 || a.body != `{"number":1}` || e.count() != 1 {

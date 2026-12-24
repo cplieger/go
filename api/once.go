@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -25,6 +26,7 @@ type Once string
 const (
 	onceHeader = "Idempotency-Key"
 	onceFor    = 10 * time.Minute
+	onceMax    = 200  // bytes of a value
 	onceEach   = 1000 // answers remembered per caller; one more is refused, or an early one could run again
 )
 
@@ -46,13 +48,10 @@ type remembered struct {
 	at               time.Time // when it was done; guarded by API.mu
 }
 
-// once runs the work, or waits for the same request that runs already.
-func (a *API) once(x *exchange, value string, work func(context.Context) (good, error)) (good, error) {
-	p := &remembered{by: a.other(x.ctx), who: Caller(x.ctx).ID, call: x.call.Name, value: value, done: make(chan struct{}), err: errors.New("the first try of this request broke off")}
-	asked := []string{x.r.URL.RequestURI(), x.r.Header.Get("If-Match")}
-	for _, f := range x.call.in.header {
-		asked = append(asked, x.r.Header.Get(f.name))
-	}
+// once runs the handler, or waits for the same request that runs already.
+func (a *API) once(x *exchange, in reflect.Value) (good, error) {
+	p := &remembered{by: a.other(x.ctx), who: Caller(x.ctx).ID, call: x.call.Name, value: in.FieldByIndex(x.call.in.once).String(), done: make(chan struct{}), err: errors.New("the first try of this request broke off")}
+	asked := append([]string{x.r.URL.RequestURI(), x.r.Header.Get("If-Match")}, x.call.in.headersOf(x.r)...)
 	p.asked = sha256.Sum256([]byte(strings.Join(append(asked, string(x.body)), "\n")))
 	first, err := a.remember(p)
 	switch {
@@ -80,10 +79,14 @@ func (a *API) once(x *exchange, value string, work func(context.Context) (good, 
 		ctx, end = context.WithTimeout(ctx, onceFor)
 	}
 	defer end()
-	if p.good, p.err = work(ctx); p.err != nil && x.call.Hold > 0 {
-		p.err = cmp.Or(a.ended(ctx), p.err)
+	answer, err := x.call.Handle.run(ctx, in.Interface())
+	if err == nil {
+		p.good, err = encode(x.call, in, answer)
 	}
-	p.granted = x.granted
+	if err != nil && x.call.Hold > 0 {
+		err = cmp.Or(a.ended(ctx), err)
+	}
+	p.err, p.granted = err, x.granted
 	return p.good, p.err
 }
 
@@ -144,8 +147,8 @@ func onceOf(r *http.Request) (string, error) {
 	if s := v[0]; len(s) > 2 && s[0] == '"' && s[len(s)-1] == '"' { // as the draft standard writes it
 		v[0] = s[1 : len(s)-1]
 	}
-	if _, err := quoted(v[0]); err != nil || len(v) > 1 || len(v[0]) > 200 {
-		return "", &Error{Code: InvalidRequest, Message: InvalidRequest.About, Fields: []Field{{Path: "header." + onceHeader, Code: "malformed"}}}
+	if _, err := quoted(v[0]); err != nil || len(v) > 1 || len(v[0]) > onceMax {
+		return "", Faulty("header."+onceHeader, "malformed")
 	}
 	return v[0], nil
 }

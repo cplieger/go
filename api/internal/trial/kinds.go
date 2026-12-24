@@ -90,15 +90,15 @@ func translate(err error) *api.Error {
 
 func (a *App) kinds() []api.Call {
 	return []api.Call{
-		{Name: "titles.poster", Method: "GET", Path: "/api/titles/{id}/poster", Needs: "titles.read", About: "The poster, also in parts.", Codes: []api.Code{NoTitle}, Types: []string{"image/png"}, Handle: api.Do(a.poster)},
-		{Name: "titles.export", Method: "GET", Path: "/api/export", Needs: "titles.read", About: "All titles as a table to save.", Types: []string{"text/csv"}, Handle: api.Do(a.export)},
-		{Name: "titles.set_poster", Method: "PUT", Path: "/api/titles/{id}/poster", Needs: "titles.edit", About: "Stores a poster.", Codes: []api.Code{NoTitle}, MaxBody: 1 << 20, Handle: api.Do(a.setPoster)},
-		{Name: "notes.follow", Method: "GET", Path: "/api/titles/{id}/notes", Needs: "titles.read", About: "Notes as they are written.", Codes: []api.Code{NoTitle}, Handle: api.Do(a.follow)},
-		{Name: "shell.open", Method: "GET", Path: "/api/shell", Needs: "jobs.start", About: "A two-way connection that repeats what you say.", Handle: api.Do(a.shell)},
-		{Name: "visit.back", Method: "GET", Path: "/api/back", Needs: api.Public, About: "Where another service sends the browser back to.", Handle: api.Do(a.back)},
-		{Name: "shelf.list", Method: "GET", Path: "/api/shelf", Needs: "titles.read", About: "A list with a value beside it.", Codes: []api.Code{ShelfLocked}, Handle: api.Do(a.shelf)},
-		{Name: "orders.place", Method: "POST", Path: "/api/orders", Needs: "jobs.start", About: "Buys something. Safe to repeat.", Status: 201, Handle: api.Do(a.order)},
-		{Name: "secrets.save", Method: "PUT", Path: "/api/secret", Needs: "titles.edit", MayNeed: []string{"people.manage"}, About: "Saves an address; sending the secret elsewhere needs people.manage.", Handle: api.Do(a.secret)},
+		{Name: "titles.poster", Method: http.MethodGet, Path: "/api/titles/{id}/poster", Needs: readTitles, About: "The poster, also in parts.", Codes: []api.Code{NoTitle}, Types: []string{"image/png"}, Handle: api.Do(a.poster)},
+		{Name: "titles.export", Method: http.MethodGet, Path: "/api/export", Needs: readTitles, About: "All titles as a table to save.", Types: []string{"text/csv"}, Handle: api.Do(a.export)},
+		{Name: "titles.set_poster", Method: http.MethodPut, Path: "/api/titles/{id}/poster", Needs: editTitles, About: "Stores a poster.", Codes: []api.Code{NoTitle}, MaxBody: 1 << 20, Handle: api.Do(a.setPoster)},
+		{Name: "notes.follow", Method: http.MethodGet, Path: "/api/titles/{id}/notes", Needs: readTitles, About: "Notes as they are written.", Codes: []api.Code{NoTitle}, Handle: api.Do(a.follow)},
+		{Name: "shell.open", Method: http.MethodGet, Path: "/api/shell", Needs: startJobs, About: "A two-way connection that repeats what you say.", Handle: api.Do(a.shell)},
+		{Name: "visit.back", Method: http.MethodGet, Path: "/api/back", Needs: api.Public, About: "Where another service sends the browser back to.", Handle: api.Do(a.back)},
+		{Name: "shelf.list", Method: http.MethodGet, Path: "/api/shelf", Needs: readTitles, About: "A list with a value beside it.", Codes: []api.Code{ShelfLocked}, Handle: api.Do(a.shelf)},
+		{Name: "orders.place", Method: http.MethodPost, Path: "/api/orders", Needs: startJobs, About: "Buys something. Safe to repeat.", Status: 201, Handle: api.Do(a.order)},
+		{Name: "secrets.save", Method: http.MethodPut, Path: "/api/secret", Needs: editTitles, MayNeed: []string{managePeople}, About: "Saves an address; sending the secret elsewhere needs people.manage.", Handle: api.Do(a.secret)},
 	}
 }
 
@@ -212,7 +212,7 @@ func (a *App) back(ctx context.Context, in struct{ Query api.AnyQuery }) (api.Re
 	} else if len(from) == 1 {
 		seen = url.PathEscape(from[0])
 	}
-	if err := api.SetCookie(ctx, &http.Cookie{Name: "seen", Value: "again", Path: "/", HttpOnly: true, Secure: true}); err != nil {
+	if err := api.SetCookie(ctx, &http.Cookie{Name: "seen", Value: "again", Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode}); err != nil {
 		return "", err
 	}
 	return api.Redirect("/hello/" + seen), nil
@@ -251,7 +251,7 @@ func (a *App) order(ctx context.Context, in orderOf) (Placed, error) {
 
 func (a *App) secret(ctx context.Context, in secretOf) (api.None, error) {
 	if strings.Contains(in.Body.Address, "elsewhere") {
-		if err := api.May(ctx, "people.manage"); err != nil {
+		if err := api.May(ctx, managePeople); err != nil {
 			return api.None{}, err
 		}
 	}

@@ -21,18 +21,29 @@ calls := []api.Call{{
 h, err := api.New(api.Config{Title: "My app", Version: "1.0", Permissions: permissions, Calls: calls, Guard: guard})
 ```
 
+The guard says who sent a request, if they hold the permission, else it refuses. A sign-in library brings it; for a first try:
+
+```go
+func guard(r *http.Request, need string) (*api.Who, error) {
+	if r.Header.Get("Authorization") != "Bearer "+key {
+		return nil, api.Refuse(api.SignInNeeded, "")
+	}
+	return &api.Who{Context: ctx, ID: "key:1", Name: "robot"}, nil // everything it opens ends with ctx
+}
+```
+
 `New` names the mistakes of all calls at once and starts nothing that lacks a permission. A type that goes over the wire needs a name no other has, across the app and every library that brings calls: `JobList`, not `List`. `internal/trial` is a small app that uses every part.
 
 Besides JSON a handler can answer a `File` (also in parts, for a video), a `Stream` of messages, a `Socket` for a two-way protocol, or a `Redirect` to a page of the app. It takes a `Page` of a list, an `IfMatch` for a save that must not overwrite somebody else's, `Once` for work that must not run twice when a caller got no answer and asks again, an `Upload`, and `After`, the place where a returning caller goes on. These are types in the handler's input and answer, not switches.
 
 Every app describes itself: at `/api/openapi.json` for programs and at `/api/reference` as text, with every call, its permission, its types and its refusals. Both begin with what holds for all calls. An agent needs the address of the app and a key, nothing else; `/.well-known/api-catalog` leads there.
 
-### What stands where
+## What stands where
 
 **In a `Call`,** beside the six above:
 
 | Field | For |
-|---|---|
+| --- | --- |
 | `Codes` | the refusals of its own; any other goes out as `internal_error`, with its text in the log |
 | `MayNeed` | permissions it asks for with `May`, only for some requests |
 | `Status` | another success than 200, or 204 for `api.None` |
@@ -73,7 +84,7 @@ The call `changes.watch` comes with it. It says `ready` first and after every br
 
 ## The description and the page code
 
-`Generate` writes both files. It reads the comments of your types from the source, so it runs when the app is built. `Reference` turns the first into the text, to keep beside your code. Embed the description, and the running app hands it out with every comment; when it is out of date the log says so and the comments are left out.
+`Generate` gives both files as bytes, and the app writes them when it is started with a flag of its own. It reads the comments of your types from the source, so it runs when the app is built. `Reference` turns the first into the text, to keep beside your code. Embed the description, and the running app hands it out with every comment; when it is out of date the log says so and the comments are left out.
 
 ```go
 //go:generate go run . -generate
@@ -81,6 +92,8 @@ The call `changes.watch` comes with it. It says `ready` first and after every br
 //go:embed openapi.json
 var description []byte // Config.Description
 ```
+
+The first time an empty `openapi.json` must be there, or the embedding fails.
 
 The page code is one file without any package: every type with its comment, `call` for the calls, `watch` for the streams, `address` for pictures, links and WebSockets, and `CALLS`, `WORDS` and `CODES` as data. Nothing in it throws. An answer that is not as described names the faulty field.
 
@@ -111,7 +124,7 @@ Package `api` listens on nothing. `serve.Open` puts the ports, the certificates,
 - `Foreign` is for programs with a protocol of their own, such as Sonarr reading a feed: any host name, plain HTTP from the home network, a secret of its own in the address. It only reads, and takes no key or cookie of the app.
 - Health, readiness and metrics have a port of their own. `Count` hears of every request by its route.
 
-`Bare` is for tests and for a front of your own.
+`Bare` is for tests and for a front of your own. `For` serves the same calls to callers known in another way: behind a socket only the app's own user can open, they are its commands (`process/command` of this repository does that).
 
 ## License
 

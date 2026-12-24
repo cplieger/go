@@ -55,7 +55,7 @@ func TestFileEndsWithKey(t *testing.T) {
 	e.ExportHangs = true
 	ctx, withdraw := context.WithCancel(t.Context())
 	e.Keys["read"].Context = ctx
-	req, _ := http.NewRequest("GET", e.url+"/api/export", nil)
+	req, _ := http.NewRequest(http.MethodGet, e.url+"/api/export", nil)
 	req.Header.Set("Authorization", "Bearer read")
 	time.AfterFunc(100*time.Millisecond, withdraw)
 	res, err := http.DefaultClient.Do(req)
@@ -89,14 +89,14 @@ func TestUpload(t *testing.T) {
 	want(t, e.do(t, "PUT", "/api/titles/1/poster", strings.Repeat("p", 1<<20+1), full, "Content-Type: image/png"), 413, "too_large")
 	want(t, e.do(t, "PUT", "/api/titles/1/poster", "x", read, "Content-Type: image/png"), 403, "permission_needed")
 	// Without a length the limit shows only while reading.
-	req, _ := http.NewRequest("PUT", e.url+"/api/titles/1/poster", io.MultiReader(strings.NewReader(PNG), io.LimitReader(endless{}, 2<<20)))
+	req, _ := http.NewRequest(http.MethodPut, e.url+"/api/titles/1/poster", io.MultiReader(strings.NewReader(PNG), io.LimitReader(endless{}, 2<<20)))
 	req.Header = http.Header{"Authorization": {"Bearer full"}, "Content-Type": {"image/png"}}
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Skip("the client saw the connection end first:", err)
 	}
 	defer res.Body.Close()
-	if res.StatusCode != 413 {
+	if res.StatusCode != http.StatusRequestEntityTooLarge {
 		t.Errorf("without a length: %d", res.StatusCode)
 	}
 }
@@ -106,13 +106,13 @@ func (e *env) events(t *testing.T, path string, n int, heads ...string) (out []s
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, "GET", e.url+path, nil)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, e.url+path, nil)
 	for _, h := range heads {
 		k, v, _ := strings.Cut(h, ": ")
 		req.Header.Set(k, v)
 	}
 	res, err := http.DefaultClient.Do(req)
-	for err == nil && res.StatusCode == 429 { // the server is still noticing that the one before left
+	for err == nil && res.StatusCode == http.StatusTooManyRequests { // the server is still noticing that the one before left
 		res.Body.Close()
 		time.Sleep(20 * time.Millisecond)
 		res, err = http.DefaultClient.Do(req)
@@ -121,7 +121,7 @@ func (e *env) events(t *testing.T, path string, n int, heads ...string) (out []s
 		t.Fatal(err)
 	}
 	defer res.Body.Close()
-	if res.StatusCode != 200 || res.Header.Get("Content-Type") != "text/event-stream" {
+	if res.StatusCode != http.StatusOK || res.Header.Get("Content-Type") != "text/event-stream" {
 		t.Fatalf("%s: %d %s", path, res.StatusCode, res.Header.Get("Content-Type"))
 	}
 	id := ""
@@ -172,7 +172,7 @@ func TestStreamEnds(t *testing.T) {
 	}
 	e := start(t)
 	for range 2 {
-		req, _ := http.NewRequestWithContext(t.Context(), "GET", e.url+"/api/titles/1/notes", nil)
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, e.url+"/api/titles/1/notes", nil)
 		req.Header.Set("Authorization", "Bearer read")
 		res, err := http.DefaultClient.Do(req)
 		if err != nil {
@@ -238,27 +238,31 @@ func TestRedirectAndCookies(t *testing.T) {
 	t.Parallel()
 	e := start(t)
 	c := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	req, _ := http.NewRequest("GET", e.url+"/api/back", nil)
+	req, _ := http.NewRequest(http.MethodGet, e.url+"/api/back", nil)
 	req.Header.Set("Cookie", "seen=ann")
-	res, err := c.Do(req)
-	if err != nil {
-		t.Fatal(err)
+	visit := func() (int, http.Header) {
+		t.Helper()
+		res, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return res.StatusCode, res.Header
 	}
-	res.Body.Close()
+	if status, head := visit(); status != http.StatusSeeOther || head.Get("Location") != "/hello/ann" || !strings.HasPrefix(head.Get("Set-Cookie"), "seen=again;") {
+		t.Errorf("%d %v", status, head)
+	}
 	// A login service sends names nobody can list; other calls still refuse them.
 	req.URL.RawQuery = "from=a%2Fb&iss=https%3A%2F%2Flogin.example&session_state=1"
-	if res, err := c.Do(req); err != nil || res.StatusCode != 303 || res.Header.Get("Location") != "/hello/a%2Fb" {
-		t.Error("with a query of its own:", err, res)
+	if status, head := visit(); status != http.StatusSeeOther || head.Get("Location") != "/hello/a%2Fb" {
+		t.Error("with a query of its own:", status, head)
 	}
 	want(t, e.do(t, "GET", "/api/titles?iss=x", "", read), 400, "invalid_request", "query.iss unknown")
-	if res.StatusCode != 303 || res.Header.Get("Location") != "/hello/ann" || !strings.HasPrefix(res.Header.Get("Set-Cookie"), "seen=again;") {
-		t.Errorf("%d %v", res.StatusCode, res.Header)
-	}
+	req.URL.RawQuery = ""
 	req.Header.Set("Cookie", `seen=/evil.example`) // /hello//evil.example stays a path here
-	if res, err = c.Do(req); err != nil || res.StatusCode != 303 {
-		t.Error(res.StatusCode, err)
+	if status, head := visit(); status != http.StatusSeeOther || head.Get("Location") != "/hello//evil.example" {
+		t.Error(status, head)
 	}
-	res.Body.Close()
 }
 
 // An answer of the app's own around a List keeps its other fields, and an

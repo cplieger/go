@@ -72,6 +72,20 @@ func (l *List[T]) finish(asked Page) error {
 
 const maxNext = 2048
 
+// begin finds the start of the page in what the caller sent.
+func (p *Page) begin(question string) error {
+	p.Limit, p.question = cmp.Or(p.Limit, 50), question
+	if p.Next == "" {
+		return nil
+	}
+	asked, pos, ok := strings.Cut(p.Next, ".")
+	if !ok || asked != question || pos == "" {
+		return Refuse(InvalidNext, "")
+	}
+	p.Position = pos
+	return nil
+}
+
 // question is a short mark of what was asked: the call, its address and its
 // filters. It keeps a next from being used for another question. It is no
 // secret and gives no right.
@@ -79,16 +93,18 @@ func question(c *Call, r *http.Request) string {
 	q := r.URL.Query()
 	q.Del("next")
 	q.Del("limit")
-	asked := []string{c.Name, r.URL.EscapedPath(), q.Encode()}
-	for _, f := range c.in.header {
-		asked = append(asked, r.Header.Get(f.name))
-	}
+	asked := append([]string{c.Name, r.URL.EscapedPath(), q.Encode()}, c.in.headersOf(r)...)
 	sum := sha256.Sum256([]byte(strings.Join(asked, "\n")))
 	return hex.EncodeToString(sum[:6])
 }
 
-// special finds the parts of In that change how the call runs.
-func (in *input) special(c *Call) (errs []error) {
+// headersOf is what r says in the headers of in.
+func (in *input) headersOf(r *http.Request) []string {
+	return each(in.header, func(f *field) string { return r.Header.Get(f.name) })
+}
+
+// findSpecial finds the parts of In that change how the call runs.
+func (in *input) findSpecial() {
 	for _, f := range reflect.VisibleFields(in.typ) { // also those of an embedded struct
 		switch f.Type {
 		case reflect.TypeFor[Page]():
@@ -103,18 +119,22 @@ func (in *input) special(c *Call) (errs []error) {
 			in.any = f.Index
 		}
 	}
-	read := c.Method == http.MethodGet
+}
+
+// checkSpecial refuses such a part in a call it does not fit.
+func (c *Call) checkSpecial() (errs mistakes) { //nolint:gocyclo // four rules side by side, one line each
+	in, read := c.in, c.Method == http.MethodGet
 	if in.page != nil && !read || read && (in.match != nil || in.body != nil || in.upload) {
-		errs = append(errs, errors.New("a list is a GET; a Body or IfMatch needs a write"))
+		errs.add("a list is a GET; a Body or IfMatch needs a write")
 	}
-	if in.once != nil && (read || c.Needs == Public || c.kind != "json" && c.kind != "none" || in.upload) {
-		errs = append(errs, errors.New("Once belongs to a write by somebody signed in, with JSON or nothing both ways"))
+	if in.once != nil && (read || c.Needs == Public || c.kind != answerJSON && c.kind != answerNone || in.upload) {
+		errs.add("Once belongs to a write by somebody signed in, with JSON or nothing both ways")
 	}
-	if in.any != nil && c.kind != "redirect" {
-		errs = append(errs, errors.New("AnyQuery belongs to a call that answers a Redirect"))
+	if in.any != nil && c.kind != answerRedirect {
+		errs.add("AnyQuery belongs to a call that answers a Redirect")
 	}
-	if in.after != nil && c.kind != "stream" {
-		errs = append(errs, errors.New("After belongs to a Stream"))
+	if in.after != nil && c.kind != answerStream {
+		errs.add("After belongs to a Stream")
 	}
 	return errs
 }
@@ -122,17 +142,9 @@ func (in *input) special(c *Call) (errs []error) {
 // fill sets the special parts of In.
 func fill(r *http.Request, c *Call, in reflect.Value) error {
 	if c.in.page != nil {
-		p := in.FieldByIndex(c.in.page).Addr().Interface().(*Page)
-		if p.Limit == 0 {
-			p.Limit = 50
-		}
-		p.question = question(c, r)
-		if p.Next != "" {
-			asked, pos, ok := strings.Cut(p.Next, ".")
-			if !ok || asked != p.question || pos == "" {
-				return Refuse(InvalidNext, "")
-			}
-			p.Position = pos
+		p := sure[*Page](in.FieldByIndex(c.in.page).Addr().Interface())
+		if err := p.begin(question(c, r)); err != nil {
+			return err
 		}
 	}
 	if c.in.match != nil {
@@ -153,7 +165,7 @@ func fill(r *http.Request, c *Call, in reflect.Value) error {
 	}
 	if c.in.after != nil {
 		if len(r.Header.Values("Last-Event-ID")) > 1 || len(r.URL.Query()["after"]) > 1 {
-			return &Error{Code: InvalidRequest, Message: InvalidRequest.About, Fields: []Field{{Path: "query.after", Code: "repeated"}}}
+			return Faulty("query.after", "repeated")
 		}
 		in.FieldByIndex(c.in.after).SetString(cmp.Or(r.Header.Get("Last-Event-ID"), r.URL.Query().Get("after")))
 	}
@@ -175,9 +187,8 @@ func (g good) write(w http.ResponseWriter) {
 }
 
 func tooManyWaiting(most int) error {
-	e := Refuse(TooManyWaiting, "")
+	e := refuseWith(TooManyWaiting, "max", most)
 	e.RetryAfter = time.Second
-	e.Detail = map[string]any{"max": most}
 	return e
 }
 
@@ -202,7 +213,8 @@ func (a *API) hold(who *Who, r *http.Request) (func(), error) {
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		a.holds--
-		if a.held[id]--; a.held[id] == 0 {
+		a.held[id]--
+		if a.held[id] == 0 {
 			delete(a.held, id)
 		}
 	}, nil
@@ -215,15 +227,21 @@ func (a *API) heldContext(ctx context.Context, d time.Duration) (context.Context
 	if d > 0 {
 		ctx, cancel = withTimeout(ctx, cancel, d)
 	}
-	off := []func() bool{context.AfterFunc(a.stopCtx, cancel)}
+	ends := []context.Context{a.stopCtx}
 	if who := Caller(ctx); who != nil {
-		off = append(off, context.AfterFunc(who.Context, cancel))
+		ends = append(ends, who.Context)
 	}
-	return ctx, func() {
-		for _, f := range off {
-			f()
+	off := endWith(cancel, ends)
+	return ctx, func() { off(); cancel() }
+}
+
+// endWith calls end as soon as one of those is over, until off is called.
+func endWith(end func(), those []context.Context) (off func()) {
+	stops := each(those, func(ctx context.Context) func() bool { return context.AfterFunc(ctx, end) })
+	return func() {
+		for _, stop := range stops {
+			stop()
 		}
-		cancel()
 	}
 }
 

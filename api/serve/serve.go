@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/netip"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -76,35 +77,40 @@ func Open(ctx context.Context, h *api.API, cfg Config) (*Server, error) {
 	return open(ctx, h, cfg, httpserver.NewForwarderCheck(httpserver.WithForwarderLogger(cfg.Log)).IsForwarder)
 }
 
+// opened is what closes everything that was opened.
+type opened []func() error
+
+// close closes the last first.
+func (o *opened) close() error {
+	var errs []error
+	for _, f := range slices.Backward(*o) {
+		errs = append(errs, f())
+	}
+	*o = nil
+	return errors.Join(errs...)
+}
+
 func open(ctx context.Context, h *api.API, cfg Config, forwarder func(netip.Addr) bool) (s *Server, err error) {
 	if h == nil || cfg.Name == "" || !filepath.IsAbs(cfg.Data) {
 		return nil, errors.New("serve: it needs the calls, a Name and an absolute Data folder")
 	}
 	https := httpserver.ListenSetting{Name: "Config.HTTPS", Addr: cfg.HTTPS}
 	plain := httpserver.ListenSetting{Name: "Config.Plain", Addr: cfg.Plain}
-	if err := httpserver.CheckListenAddrs(https, plain, httpserver.ListenSetting{Name: "Config.Ops", Addr: cfg.Ops}); err != nil {
+	if err = httpserver.CheckListenAddrs(https, plain, httpserver.ListenSetting{Name: "Config.Ops", Addr: cfg.Ops}); err != nil {
 		return nil, fmt.Errorf("serve: %w", err)
 	}
-	if err := checkAddresses(cfg.Foreign, cfg.Retired); err != nil {
-		return nil, err
+	if wrong := checkAddresses(cfg.Foreign, cfg.Retired); wrong != nil {
+		return nil, wrong
 	}
-	var undo []func() error
-	closeAll := func() error {
-		var errs []error
-		for i := len(undo) - 1; i >= 0; i-- {
-			errs = append(errs, undo[i]())
-		}
-		undo = nil
-		return errors.Join(errs...)
-	}
+	var all opened
 	defer func() {
 		if err != nil {
-			err = errors.Join(err, closeAll())
+			err = errors.Join(err, all.close())
 		}
 	}()
 
 	trusted, refused := httpserver.NewTrustedProxies(ctx, cfg.Proxies, cfg.Log)
-	undo = append(undo, trusted.Close)
+	all = append(all, trusted.Close)
 	if len(refused) > 0 {
 		cfg.Log.WarnContext(ctx, "serve: entries of Config.Proxies are refused, so no proxy is trusted", "positions", refused)
 	}
@@ -119,24 +125,24 @@ func open(ctx context.Context, h *api.API, cfg Config, forwarder func(netip.Addr
 	if err != nil {
 		return nil, fmt.Errorf("serve: the certificates: %w", err)
 	}
-	undo = append(undo, certs.Close)
+	all = append(all, certs.Close)
 
 	httpsLn, err := httpserver.ListenTLS(ctx, https, certs)
 	if err != nil {
 		return nil, fmt.Errorf("serve: %w", err)
 	}
 	served := false
-	undo = append(undo, func() error { return closeUnless(&served, httpsLn) })
+	all = append(all, func() error { return closeUnless(&served, httpsLn) })
 	plainLn, err := httpserver.Listen(ctx, plain)
 	if err != nil {
 		return nil, fmt.Errorf("serve: %w", err)
 	}
-	undo = append(undo, func() error { return closeUnless(&served, plainLn) })
+	all = append(all, func() error { return closeUnless(&served, plainLn) })
 
 	f := &front{h: h, cfg: cfg, trusted: trusted, forwarder: forwarder}
 	stopping := make(chan struct{})
 	opsCtx, endOps := context.WithCancel(ctx)
-	undo = append(undo, func() error { endOps(); return nil })
+	all = append(all, func() error { endOps(); return nil })
 	ops, err := httpserver.ListenOps(opsCtx, httpserver.OpsConfig{
 		Addr: cfg.Ops, Setting: "Config.Ops", Logger: cfg.Log, Metrics: orEmpty(cfg.Metrics),
 		Healthz: orEmpty(nil), Readyz: ready(cfg.Ready, stopping),
@@ -150,7 +156,8 @@ func open(ctx context.Context, h *api.API, cfg Config, forwarder func(netip.Addr
 		CredentialNames: func() httpserver.CredentialNames { return httpserver.CredentialNames{Cookies: cfg.Cookies} },
 		HSTS:            httpserver.HSTS{MaxAge: 365 * 24 * time.Hour}, Security: pageRules,
 	}
-	f.port = httpsLn.Addr().(*net.TCPAddr).Port
+	tcp, _ := httpsLn.Addr().(*net.TCPAddr) // as is every port that ListenTLS opens
+	f.port = tcp.Port
 	httpsGate, err := httpserver.HTTPSGate(gate)
 	if err != nil {
 		return nil, fmt.Errorf("serve: %w", err)
@@ -160,28 +167,29 @@ func open(ctx context.Context, h *api.API, cfg Config, forwarder func(netip.Addr
 		return nil, fmt.Errorf("serve: %w", err)
 	}
 
-	routes := f.routes()
-	logging := []httpserver.LogOption{httpserver.WithLogger(cfg.Log), httpserver.WithPathFunc(f.loggedPath)}
-	if cfg.Count != nil {
-		logging = append(logging, httpserver.WithRecordRouteMetric(func(m httpserver.RequestMetric) { cfg.Count(m.Method, m.Path, m.Status, m.Latency) }))
-	}
-	stack := func(gate httpserver.Middleware) *http.Server {
-		return httpserver.New(httpserver.Chain(routes,
-			httpserver.SecurityHeaders(pageRules...), httpserver.Logging(logging...),
-			httpserver.Recoverer(httpserver.WithRecoverLogger(cfg.Log), httpserver.WithRecoverResponder(f.refuse)),
-			f.foreign, gate))
-	}
 	end := httpserver.WithPreDrain(func(context.Context) { close(stopping); h.Stop() })
 	return &Server{
-		HTTPS: httpsLn.Addr(), Plain: plainLn.Addr(), Ops: ops.Addr(), close: closeAll,
+		HTTPS: httpsLn.Addr(), Plain: plainLn.Addr(), Ops: ops.Addr(), close: all.close,
 		run: func() error {
 			served = true // the servers close their listeners themselves
 			return httpserver.RunWithOps(ctx, ops,
-				httpserver.Served{Server: stack(httpsGate), Listener: httpsLn, Options: []httpserver.RunOption{end}},
-				httpserver.Served{Server: stack(f.home(plainGate)), Listener: plainLn},
+				httpserver.Served{Server: f.behind(httpsGate), Listener: httpsLn, Options: []httpserver.RunOption{end}},
+				httpserver.Served{Server: f.behind(f.home(plainGate)), Listener: plainLn},
 			)
 		},
 	}, nil
+}
+
+// behind is the server of one port: its gate, and what is the same for both.
+func (f *front) behind(gate httpserver.Middleware) *http.Server {
+	logging := []httpserver.LogOption{httpserver.WithLogger(f.cfg.Log), httpserver.WithPathFunc(f.loggedPath)}
+	if count := f.cfg.Count; count != nil {
+		logging = append(logging, httpserver.WithRecordRouteMetric(func(m httpserver.RequestMetric) { count(m.Method, m.Path, m.Status, m.Latency) }))
+	}
+	return httpserver.New(httpserver.Chain(f.routes(),
+		httpserver.SecurityHeaders(pageRules...), httpserver.Logging(logging...),
+		httpserver.Recoverer(httpserver.WithRecoverLogger(f.cfg.Log), httpserver.WithRecoverResponder(f.refuse)),
+		f.foreign, gate))
 }
 
 // pageRules go with every page and every refusal: everything a page loads,
