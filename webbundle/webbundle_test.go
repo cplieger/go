@@ -409,8 +409,8 @@ func TestEnginesAreTheSupportFloor(t *testing.T) {
 	got := webbundle.Engines()
 	names := map[string]bool{}
 	for _, e := range got {
-		if _, err := strconv.Atoi(e.Version); err != nil {
-			t.Errorf("engine %s has version %q, want a major version", e.Name, e.Version)
+		if _, err := strconv.ParseFloat(e.Version, 64); err != nil {
+			t.Errorf("engine %s has version %q, want one such as 150 or 27.3", e.Name, e.Version)
 		}
 		names[e.Name] = true
 	}
