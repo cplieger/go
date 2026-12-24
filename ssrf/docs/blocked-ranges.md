@@ -1,6 +1,8 @@
 # Blocked address ranges
 
-This page lists every address range `IsPublicAddr` refuses, for a developer checking whether a destination will pass. `SafeTransport` uses `IsPublicAddr` unless you pass your own policy with `WithAddressPolicy`.
+This page lists every address range `IsPublicAddr` refuses, for a developer checking whether a destination will pass. `SafeTransport` uses `IsPublicAddr` unless you pass your own policy with `WithAddressPolicy`. It then also refuses every address of the machine it runs on, and of an IPv6 network of `/48` or smaller that the machine is part of.
+
+At home every device has a public IPv6 address, so the ranges below cannot tell a neighbor from the internet. An app in a container with a network of its own does not see the home network around it, and cannot refuse its public IPv6 addresses: only a firewall keeps the app from those.
 
 ## IPv4
 
