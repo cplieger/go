@@ -4,7 +4,7 @@ This page lists, newest first, each change of httpclient that asks you to edit y
 
 ## WithProxy refuses a proxy scheme net/http would dial without TLS
 
-A function passed to `WithProxy` that returns a URL whose scheme is not lowercase `http`, `https`, `socks5` or `socks5h` now fails the request with a `*proxyrule.Error`. net/http sent such a request, `HTTPS` included, to the proxy unencrypted, with the proxy's password. A URL from `url.Parse` or `ProxyFunc` has a lowercase scheme and needs no change; if you build the `url.URL` by hand, write its scheme in lowercase.
+A function passed to `WithProxy` that returns a URL whose scheme is not lowercase `http`, `https`, `socks5` or `socks5h` now fails the request with a `*proxyrule.Error`. net/http talks to such a proxy unencrypted, one spelled `HTTPS` included, so the proxy's password left in clear. A URL from `ProxyFunc` needs no change. If your function builds the `url.URL` itself, write the scheme in lowercase; a URL parsed from text without a scheme, such as `//proxy.example:3128`, needs `http://` in front.
 
 ## Built transports ignore ProxyConnectHeader
 

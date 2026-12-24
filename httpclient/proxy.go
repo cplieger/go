@@ -26,8 +26,8 @@ func (o proxyOption) applyTransport(t *http.Transport) { t.Proxy = o }
 // with a nil proxy, the transport dials every host direct. [ProxyFunc]
 // builds proxy from an app's proxy settings. A URL whose scheme is not
 // lowercase http, https, socks5 or socks5h fails the request with a
-// *[proxyrule.Error] before anything is dialed: net/http would send the
-// request and the proxy's password to it without TLS.
+// *[proxyrule.Error] before anything is dialed: net/http would talk to that
+// proxy without TLS, its password included.
 func WithProxy(proxy func(*http.Request) (*url.URL, error)) TransportOption {
 	if proxy == nil {
 		return proxyOption(nil)
