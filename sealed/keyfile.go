@@ -55,14 +55,17 @@ const (
 	reachRotationCopy   = "rotation_copy"
 )
 
+// logReach warns of a file or directory everybody can reach, or whose reach
+// cannot be shown. A user or group the operator admits logs nothing.
 func logReach(l *slog.Logger, file string, reach *filesafe.Reach) {
-	if reach == nil {
+	if reach == nil || (reach.Kind != filesafe.ReachUnproven && reach.Principals&(filesafe.PrincipalEveryone|filesafe.PrincipalOtherBits) == 0) {
 		return
 	}
 	if l == nil {
 		l = slog.Default()
 	}
-	l.Warn("sealed.file.reachable", "file", file, "reach", reach.String())
+	l.Warn("sealed.file.reachable", "file", file, "reach", reach.String(),
+		"fix", "run chmod go= on it, or move it to a disk that keeps file modes")
 }
 
 func sameReach(a, b *filesafe.Reach) bool { return a == b || a != nil && b != nil && *a == *b }

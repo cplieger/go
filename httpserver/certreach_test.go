@@ -48,22 +48,22 @@ func wantReachable(name string, reach *filesafe.Reach) []string {
 	if reach == nil {
 		return nil
 	}
-	return []string{"level=WARN msg=httpserver.file.reachable file=" + name + " reach=" + `"` + reach.String() + `"`}
+	return []string{"level=WARN msg=httpserver.file.reachable file=" + name + ` reach="` + reach.String() + `" fix="run chmod go= on it, or move it to a disk that keeps file modes"`}
 }
 
 // TestKeyFileReachIsLoggedNotRefused checks the key-file policy on reach: a
-// key file the process owns is read at any mode, and one that others can
+// key file the process owns is read at any mode, and one that everybody can
 // reach, by filesafe's CheckDataFile on the file, gets one Warn naming the
-// file and that reach.
+// file, that reach and the fix. One only its group can reach gets none.
 func TestKeyFileReachIsLoggedNotRefused(t *testing.T) {
 	for _, mode := range []os.FileMode{0o600, 0o640, 0o644, 0o604, 0o400, 0o700} {
 		t.Run(mode.String(), func(t *testing.T) {
 			d, dir, logs := testKeyDir(t)
 			p, b := encodedRoot(t)
 			putFile(t, dir, rootFileName, b, mode)
-			want := wantReachable(rootFileName, keyFileReach(t, filepath.Join(dir, rootFileName)))
-			if (mode&0o077 != 0) != (want != nil) {
-				t.Fatalf("fixture: filesafe reports %q at %v", want, mode)
+			var want []string
+			if mode&0o007 != 0 {
+				want = wantReachable(rootFileName, keyFileReach(t, filepath.Join(dir, rootFileName)))
 			}
 			got, err := d.load(t.Context(), rootFileName)
 			if err != nil {
@@ -79,7 +79,7 @@ func TestKeyFileReachIsLoggedNotRefused(t *testing.T) {
 	}
 }
 
-// TestOpenCertsReadsAReachableRootFile checks that a root file others can
+// TestOpenCertsReadsAReachableRootFile checks that a root file everybody can
 // reach serves as the root, with one line for it on the store's logger.
 func TestOpenCertsReadsAReachableRootFile(t *testing.T) {
 	f := newCertsFixture(t)
@@ -87,10 +87,10 @@ func TestOpenCertsReadsAReachableRootFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	p, b := encodedRoot(t)
-	putFile(t, f.keys, rootFileName, b, 0o640)
+	putFile(t, f.keys, rootFileName, b, 0o644)
 	reach := keyFileReach(t, filepath.Join(f.keys, rootFileName))
 	if reach == nil {
-		t.Fatal("fixture: filesafe reports a 0640 root file as the owner's alone")
+		t.Fatal("fixture: filesafe reports a 0644 root file as the owner's alone")
 	}
 	c := f.mustOpen(t)
 	if c.RootFingerprint() != fingerprint(p.cert.Raw) {

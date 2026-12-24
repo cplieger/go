@@ -91,8 +91,7 @@ var (
 	// fields and other types.
 	ErrSecretFileUnreadable = errors.New("envx: secret file could not be read")
 	// ErrSecretFileNotPrivate means an OwnerOnlyFile read found the file
-	// reachable by a user other than the app's, owned by another user, or
-	// of a reach it could not prove.
+	// reachable by everybody, or of a reach it could not prove.
 	ErrSecretFileNotPrivate = errors.New("envx: secret file is not private")
 )
 
@@ -119,7 +118,7 @@ func (e *classifiedError) Unwrap() []error {
 
 // secretRead is one secret call's key, whether it reads KEY_FILE alone, which
 // decides the variables its errors may name, and whether it refuses a file
-// that is not private.
+// everybody can reach.
 type secretRead struct {
 	key       Key
 	fileOnly  bool
@@ -196,11 +195,12 @@ func reasonsIn(err error) []error {
 // Secret returns a required secret as a [masked.Secret]. Without [FileOnly], a
 // present KEY_FILE selects the file channel: the secret is that file, capped at
 // MaxSecretFileBytes, minus one trailing line ending, and a KEY beside it is
-// ignored with a warning. A final symbolic link is refused, and a file others
-// can reach logs a warning ([OwnerOnlyFile] refuses it). With KEY_FILE unset it
-// is KEY as set; an unset KEY is a *MissingError, the only absence. A blank
-// KEY_FILE is ErrBlankSecretFilePath, a blank value ErrBlankSecret. Errors
-// return the zero Secret, end with their fix and name no path or content.
+// ignored with a warning. A final symbolic link is refused, and a file
+// everybody can reach logs a warning ([OwnerOnlyFile] refuses it). With
+// KEY_FILE unset it is KEY as set; an unset KEY is a *MissingError, the only
+// absence. A blank KEY_FILE is ErrBlankSecretFilePath, a blank value
+// ErrBlankSecret. Errors return the zero Secret, end with their fix and name
+// no path or content.
 func Secret(key Key, opts ...SecretOption) (masked.Secret, error) {
 	return Source{}.Secret(key, opts...)
 }
@@ -244,31 +244,30 @@ func (r secretRead) notRegular() error {
 }
 
 // checkPrivate judges, before any byte is read, who can reach the file f is
-// open on: nobody but the app's user passes; otherwise one warning names a
-// fixed reason, filesafe's reach in words, "owned by another user", or
-// "reach unproven" for a file that is not an *os.File, and ownerOnly refuses
-// the file instead. Another CheckDataFile failure, such as a failed stat, is
+// open on: a file only its owner, or users and groups its mode or list
+// admits, can reach passes, since the operator chose them. One everybody can
+// reach, or whose reach cannot be shown, as for a file that is not an
+// *os.File, logs one warning with filesafe's reach in words and the fix, and
+// ownerOnly refuses it instead. A ReachOf failure, such as a failed stat, is
 // an unreadable file.
 func (r secretRead) checkPrivate(f fs.File) error {
 	reason := "reach unproven"
 	if file, ok := f.(*os.File); ok {
-		reach, err := filesafe.CheckDataFile(file)
-		switch {
-		case errors.Is(err, filesafe.ErrNotOwned):
-			reason = "owned by another user"
-		case err != nil:
+		reach, err := filesafe.ReachOf(file)
+		if err != nil {
 			return r.unreadable("stat", err)
-		case reach == nil:
-			return nil
-		default:
-			reason = reach.String()
 		}
+		if reach == nil || (reach.Kind != filesafe.ReachUnproven && reach.Principals&(filesafe.PrincipalEveryone|filesafe.PrincipalOtherBits) == 0) {
+			return nil
+		}
+		reason = reach.String()
 	}
 	if r.ownerOnly {
 		return r.fail(ErrSecretFileNotPrivate, "secret file is not private ("+reason+")",
 			"make the file owned by the app's user and reachable by no one else")
 	}
-	slog.Warn("envx.secret.file_reachable", "key", r.key.name, "file_key", r.fileKey().name, "reason", reason)
+	slog.Warn("envx.secret.file_reachable", "key", r.key.name, "file_key", r.fileKey().name, "reason", reason,
+		"fix", "run chown "+strconv.Itoa(os.Geteuid())+" and chmod 600 on the file, or move it to a disk that keeps file modes")
 	return nil
 }
 

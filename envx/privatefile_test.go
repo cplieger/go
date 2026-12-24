@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -54,9 +55,9 @@ func reachOf(t *testing.T, p string) string {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	reach, err := filesafe.CheckDataFile(f)
+	reach, err := filesafe.ReachOf(f)
 	if err != nil || reach == nil {
-		t.Fatalf("filesafe.CheckDataFile(fixture) = %v, %v; want a reach", reach, err)
+		t.Fatalf("filesafe.ReachOf(fixture) = %v, %v; want a reach", reach, err)
 	}
 	return reach.String()
 }
@@ -124,7 +125,8 @@ func wantReachable(t *testing.T, rec *recorder, reason string) {
 	if len(rec.msgs) != 1 || rec.msgs[0] != "envx.secret.file_reachable" || rec.levels[0] != slog.LevelWarn {
 		t.Fatalf("logged %q at %v, want envx.secret.file_reachable once at WARN", rec.msgs, rec.levels)
 	}
-	if want := map[string]string{"key": "ENVX_PF", "file_key": "ENVX_PF_FILE", "reason": reason}; !maps.Equal(rec.attrs[0], want) {
+	fix := "run chown " + strconv.Itoa(os.Geteuid()) + " and chmod 600 on the file, or move it to a disk that keeps file modes"
+	if want := map[string]string{"key": "ENVX_PF", "file_key": "ENVX_PF_FILE", "reason": reason, "fix": fix}; !maps.Equal(rec.attrs[0], want) {
 		t.Errorf("attrs = %v, want %v", rec.attrs[0], want)
 	}
 }
@@ -171,9 +173,10 @@ func TestSecret_refuses_a_final_symlink(t *testing.T) {
 	}
 }
 
-// TestSecret_warns_on_a_file_that_is_not_private pins the default: the
-// reason is filesafe's verdict, and nothing is logged for a private file.
-func TestSecret_warns_on_a_file_that_is_not_private(t *testing.T) {
+// TestSecret_warns_on_a_file_everybody_can_reach pins the default: the
+// reason is filesafe's verdict, and nothing is logged for a file only its
+// owner or its group can reach, whoever owns it.
+func TestSecret_warns_on_a_file_everybody_can_reach(t *testing.T) {
 	unsetEnv(t, "ENVX_PF")
 	for _, tc := range []struct {
 		name   string
@@ -182,8 +185,8 @@ func TestSecret_warns_on_a_file_that_is_not_private(t *testing.T) {
 	}{
 		{name: "0600, the app's own", file: func(t *testing.T) string { return reachableFile(t, 0o600) }},
 		{name: "0644", file: func(t *testing.T) string { return reachableFile(t, 0o644) }, reason: reachOf},
-		{name: "0640", file: func(t *testing.T) string { return reachableFile(t, 0o640) }, reason: reachOf},
-		{name: "owned by another user", file: foreignFile, reason: func(*testing.T, string) string { return "owned by another user" }},
+		{name: "0640", file: func(t *testing.T) string { return reachableFile(t, 0o640) }},
+		{name: "0600, owned by another user", file: foreignFile},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := tc.file(t)
@@ -211,9 +214,9 @@ func TestSecret_warns_on_a_file_that_is_not_private(t *testing.T) {
 	}
 }
 
-// TestOwnerOnlyFile_refuses_a_file_that_is_not_private pins the opt-in
+// TestOwnerOnlyFile_refuses_a_file_everybody_can_reach pins the opt-in
 // refusal through every call that takes options, with and without FileOnly.
-func TestOwnerOnlyFile_refuses_a_file_that_is_not_private(t *testing.T) {
+func TestOwnerOnlyFile_refuses_a_file_everybody_can_reach(t *testing.T) {
 	unsetEnv(t, "ENVX_PF")
 	for _, tc := range []struct {
 		name   string
@@ -222,7 +225,7 @@ func TestOwnerOnlyFile_refuses_a_file_that_is_not_private(t *testing.T) {
 	}{
 		{name: "0600, the app's own", file: func(t *testing.T) string { return reachableFile(t, 0o600) }},
 		{name: "0644", file: func(t *testing.T) string { return reachableFile(t, 0o644) }, reason: reachOf},
-		{name: "owned by another user", file: foreignFile, reason: func(*testing.T, string) string { return "owned by another user" }},
+		{name: "0640", file: func(t *testing.T) string { return reachableFile(t, 0o640) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := tc.file(t)
@@ -367,8 +370,8 @@ func TestFileOnly_counts_its_two_warnings_apart(t *testing.T) {
 	}
 }
 
-// TestSecret_a_root_owned_file_seen_by_another_user is the unprivileged
-// witness of the foreign-owner rows, which need root to make their file.
+// TestSecret_a_root_owned_file_seen_by_another_user pins, without root, that
+// another user's file is judged by who can reach it, not refused.
 func TestSecret_a_root_owned_file_seen_by_another_user(t *testing.T) {
 	const p = "/etc/passwd"
 	skip := "needs a non-root user and a root-owned, world-readable " + p
@@ -385,12 +388,5 @@ func TestSecret_a_root_owned_file_seen_by_another_user(t *testing.T) {
 	if _, err := Secret(K("ENVX_PF")); err != nil {
 		t.Errorf("Secret() err = %v, want the file read", err)
 	}
-	wantReachable(t, rec, "owned by another user")
-	for call, get := range ownerOnlyCalls(Source{}) {
-		v, ok, err := get(K("ENVX_PF"))
-		assertSecretErr(t, err, ErrSecretFileNotPrivate)
-		if ok || !v.IsZero() || err == nil || !strings.Contains(err.Error(), "(owned by another user)") {
-			t.Errorf("%s = (%v, %v), want the owner refusal", call, ok, err)
-		}
-	}
+	wantReachable(t, rec, reachOf(t, p))
 }

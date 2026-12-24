@@ -21,7 +21,7 @@ func newRecorder() (*logRecorder, KeyFileOption) {
 }
 
 // TestWithLoggerOpens checks the WithLogger godoc for both opens: with a
-// logger passed, a key file at 0640 in a key directory at 0750 logs its two
+// logger passed, a key file at 0644 in a key directory at 0755 logs its two
 // sealed.file.reachable lines there, the directory first, and nothing on
 // slog.Default; OpenKeyFile's write of the file it read adds no filesafe
 // line (one line per finding), and OpenKeyFileReadOnly ignores
@@ -115,7 +115,7 @@ func TestWithLoggerCreate(t *testing.T) {
 }
 
 // TestWithLoggerRotation checks that a KeyFile keeps its logger for
-// RunRotateKey: a rotation directory the run finds at 0750 gets one
+// RunRotateKey: a rotation directory the run finds at 0755 gets one
 // sealed.file.reachable line on the KeyFile's logger, and nothing reaches
 // slog.Default. Serial: it swaps slog.Default.
 func TestWithLoggerRotation(t *testing.T) {
@@ -126,7 +126,7 @@ func TestWithLoggerRotation(t *testing.T) {
 	if err := os.Mkdir(rot, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(rot, 0o750); err != nil {
+	if err := os.Chmod(rot, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{reachLine("rotation_dir", dirReach(t, rot))}
@@ -158,7 +158,7 @@ func TestNoLoggerReadsDefaultAtEachLine(t *testing.T) {
 			if err := os.Mkdir(rot, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.Chmod(rot, 0o750); err != nil {
+			if err := os.Chmod(rot, 0o755); err != nil {
 				t.Fatal(err)
 			}
 			want := []string{reachLine("rotation_dir", dirReach(t, rot))}
@@ -178,7 +178,7 @@ func TestNoLoggerReadsDefaultAtEachLine(t *testing.T) {
 }
 
 // TestRotationReachOncePerCall checks the rotation directory's one line per
-// finding: in one call, a record and a copy found at 0640 are logged once
+// finding: in one call, a record and a copy found at 0644 are logged once
 // each however often the call reads them, and a file the call wrote itself
 // is not logged on its read back, since filesafe's write reported it.
 func TestRotationReachOncePerCall(t *testing.T) {
@@ -206,7 +206,7 @@ func TestRotationReachOncePerCall(t *testing.T) {
 	d.Close()
 	rot := path + rotationSuffix
 	for _, name := range []string{copyName, recordName} {
-		if err := os.Chmod(filepath.Join(rot, name), 0o640); err != nil {
+		if err := os.Chmod(filepath.Join(rot, name), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
