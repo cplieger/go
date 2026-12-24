@@ -22,6 +22,9 @@ import (
 
 type none struct{}
 
+// tooStrong is a refusal of the sign-in's own, which no call lists.
+var tooStrong = api.Code{Name: "key_too_strong_for_http", Status: 403, About: "Replace this key and use the https address."}
+
 type me struct {
 	Name string `json:"name"`
 }
@@ -74,16 +77,16 @@ func serving(t *testing.T, forwarder func(netip.Addr) bool, change func(*Config)
 		case who == "":
 			return nil, api.Refuse(api.SignInNeeded, "")
 		case who == "grave" && api.Unencrypted(r): // access's rule: a powerful key never in the clear
-			return nil, api.Refuse(api.KeyInClear, "")
+			return nil, api.Refuse(tooStrong, "")
 		}
 		name := who
 		if api.Unencrypted(r) {
 			name += " in the clear"
 		}
-		return &api.Who{ID: who, Name: name}, nil
+		return &api.Who{Context: r.Context(), ID: who, Name: name}, nil
 	}
 	h, err := api.New(api.Config{
-		Title: "t", Version: "1.0", Guard: guard,
+		Title: "t", Version: "1.0", Guard: guard, GuardCodes: []api.Code{tooStrong},
 		Calls: []api.Call{
 			{Name: "me.get", Method: "GET", Path: "/api/me", Needs: api.SignedIn, About: "Who am I.", Handle: api.Do(func(ctx context.Context, _ none) (me, error) {
 				return me{Name: api.Caller(ctx).Name}, nil
@@ -208,7 +211,7 @@ func TestTwoPorts(t *testing.T) {
 
 		{"a key from home, plain", "GET", plain + "/api/me", []string{small}, 200, "", "small in the clear"},
 		{"its write", "POST", plain + "/api/poke", []string{small}, 204, "", ""},
-		{"a powerful key, plain", "GET", plain + "/api/me", []string{grave}, 403, "key_in_clear", ""},
+		{"a powerful key, plain", "GET", plain + "/api/me", []string{grave}, 403, "key_too_strong_for_http", ""},
 		{"a person, plain", "GET", plain + "/api/me", []string{ann}, 403, "encryption_needed", ""},
 		{"a person and a key, plain", "GET", plain + "/api/me", []string{ann, small}, 403, "encryption_needed", ""},
 		{"two keys, plain", "GET", plain + "/api/me", []string{small, small}, 403, "encryption_needed", ""},

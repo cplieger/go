@@ -6,6 +6,7 @@ import (
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"mime"
@@ -26,57 +27,77 @@ type input struct {
 	path, query, header []*field
 	body                *schema
 	bodyIndex           []int
-	page, match         []int // where Page and IfMatch sit, nil for none
+	upload              bool     // Body is an Upload
+	types               []string // what an Upload takes, nil for anything
+	page, match, after  []int    // where Page, IfMatch and After sit, nil for none
 }
 
 func (rd *reader) input(t reflect.Type) (in *input, err error) {
 	in = &input{typ: t}
-	if in.path, err = rd.fields(t, "path", nil); err != nil {
-		return nil, err
-	}
-	if in.query, err = rd.fields(t, "query", nil); err != nil {
-		return nil, err
-	}
-	if in.header, err = rd.fields(t, "header", nil); err != nil {
-		return nil, err
-	}
-	if f, ok := t.FieldByName("Body"); ok {
-		in.bodyIndex = f.Index
-		if in.body, err = rd.of(f.Type); err != nil {
+	for _, part := range []struct {
+		tag string
+		to  *[]*field
+	}{{"path", &in.path}, {"query", &in.query}, {"header", &in.header}} {
+		if *part.to, err = rd.fields(t, part.tag, nil); err != nil {
 			return nil, err
 		}
+		for _, f := range *part.to {
+			s := f.schema
+			if s.kind == "array" && part.tag == "query" {
+				s = s.items
+			}
+			if !slices.Contains([]string{"string", "integer", "number", "boolean"}, s.kind) || s.format == "byte" || s.goType.Implements(textType) && s.goType != timeType {
+				return nil, fmt.Errorf("%s.%s: an address or a header cannot carry a %s", t, f.goName, f.schema.goType)
+			}
+		}
 	}
-	return in, nil
+	f, ok := t.FieldByName("Body")
+	if !ok {
+		return in, nil
+	}
+	in.bodyIndex = f.Index
+	if f.Type == reflect.TypeFor[Upload]() {
+		in.upload = true
+		if t := f.Tag.Get("types"); t != "" {
+			in.types = strings.Split(t, ",")
+		}
+		return in, nil
+	}
+	in.body, err = rd.of(f.Type)
+	return in, err
 }
 
 // read fills a new In from r and names every fault it finds.
-func (a *API) read(w http.ResponseWriter, r *http.Request, c *Call) (reflect.Value, error) {
+func (a *API) read(x *exchange) (reflect.Value, error) {
+	c, r := x.call, x.r
 	v := reflect.New(c.in.typ).Elem()
 	k := &check{}
 	for _, f := range c.in.path {
-		k.text(v.FieldByIndex(f.index), f, "path."+f.name, []string{r.PathValue(f.name)})
+		k.text(v.FieldByIndex(f.index), f, at("path", f.name), []string{r.PathValue(f.name)})
 	}
 	query, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
-		k.add("query", "malformed", nil)
+		k.add(at("query"), "malformed", nil)
 	}
 	for name := range query {
-		if !slices.ContainsFunc(c.in.query, func(f *field) bool { return f.name == name }) {
-			k.add("query."+name, "unknown", nil)
+		if !slices.ContainsFunc(c.in.query, func(f *field) bool { return f.name == name }) && (name != "after" || c.in.after == nil) {
+			k.add(at("query", name), "unknown", nil)
 		}
 	}
 	for _, f := range c.in.query {
-		k.text(v.FieldByIndex(f.index), f, "query."+f.name, query[f.name])
+		k.text(v.FieldByIndex(f.index), f, at("query", f.name), query[f.name])
 	}
 	for _, f := range c.in.header {
-		k.text(v.FieldByIndex(f.index), f, "header."+f.name, r.Header.Values(f.name))
+		k.text(v.FieldByIndex(f.index), f, at("header", f.name), r.Header.Values(f.name))
 	}
 	var body []byte
 	switch {
-	case c.in.body == nil && r.ContentLength != 0:
-		k.add("", "no_body_taken", nil)
+	case c.in.body == nil && !c.in.upload && r.ContentLength != 0:
+		k.add(nil, "no_body_taken", nil)
+	case c.in.upload && r.ContentLength == 0:
+		k.add(nil, "missing", nil)
 	case c.in.body != nil && len(k.faults) == 0: // a wrong address costs no reading
-		if body, err = a.readBody(w, r, cmp.Or(c.MaxBody, a.MaxBody)); err != nil {
+		if body, err = a.readBody(x.w, r, cmp.Or(c.MaxBody, a.MaxBody)); err != nil {
 			return v, err
 		}
 		k.body(body, c.in.body)
@@ -84,17 +105,38 @@ func (a *API) read(w http.ResponseWriter, r *http.Request, c *Call) (reflect.Val
 	if len(k.faults) > 0 {
 		return v, &Error{Code: InvalidRequest, Message: InvalidRequest.About, Fields: k.faults}
 	}
+	if c.in.upload {
+		up, err := a.upload(x)
+		if err != nil {
+			return v, err
+		}
+		v.FieldByIndex(c.in.bodyIndex).Set(reflect.ValueOf(up))
+	}
 	if c.in.body != nil {
 		if err := json.Unmarshal(body, v.FieldByIndex(c.in.bodyIndex).Addr().Interface()); err != nil {
 			var se *json.SemanticError
 			path := ""
 			if errors.As(err, &se) {
-				path = dotted(se.JSONPointer)
+				path = dotted(se.JSONPointer).String()
 			}
 			return v, &Error{Code: InvalidRequest, Message: InvalidRequest.About, Fields: []Field{{Path: path, Code: "malformed"}}}
 		}
 	}
 	return v, nil
+}
+
+// upload hands the body to the handler, held to the call's size and types.
+func (a *API) upload(x *exchange) (Upload, error) {
+	limit := cmp.Or(x.call.MaxBody, a.MaxBody)
+	media, _, err := mime.ParseMediaType(x.r.Header.Get("Content-Type"))
+	if err != nil || len(x.r.Header.Values("Content-Type")) != 1 || x.call.in.types != nil && !slices.Contains(x.call.in.types, media) {
+		return Upload{}, Refuse(WrongType, "")
+	}
+	if x.r.ContentLength > limit {
+		return Upload{}, tooLarge(limit)
+	}
+	x.up = &upload{x: x, left: limit, limit: limit}
+	return Upload{Reader: x.up, Type: media, Size: x.r.ContentLength}, nil
 }
 
 func (a *API) readBody(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, error) {
@@ -115,7 +157,7 @@ func (a *API) readBody(w http.ResponseWriter, r *http.Request, limit int64) ([]b
 		return nil, Refuse(TooSlow, "")
 	}
 	if err != nil {
-		return nil, Refuse(InvalidRequest, "the body broke off")
+		return nil, Refuse(InvalidRequest, "The body broke off.")
 	}
 	if int64(len(b)) > limit {
 		return nil, tooLarge(limit)
@@ -129,6 +171,35 @@ func tooLarge(limit int64) *Error {
 	return e
 }
 
+// where is a place in a request. It becomes text only when a fault is named,
+// so checking a long list costs nothing per entry.
+type where struct {
+	up    *where
+	name  string
+	index int // of a list's entry, when name is ""
+}
+
+func at(names ...string) (w *where) {
+	for _, n := range names {
+		w = &where{up: w, name: n}
+	}
+	return w
+}
+
+func (w *where) String() string {
+	if w == nil {
+		return ""
+	}
+	up := w.up.String()
+	switch {
+	case w.name == "":
+		return up + "[" + strconv.Itoa(w.index) + "]"
+	case w.up == nil:
+		return w.name
+	}
+	return up + "." + w.name
+}
+
 // One answer names at most so many faults, each path cut to so many bytes, so
 // a small request never gets a large answer.
 const (
@@ -139,10 +210,11 @@ const (
 // check collects the faults of one request.
 type check struct{ faults []Field }
 
-func (k *check) add(path, code string, s *schema) {
+func (k *check) add(w *where, code string, s *schema) {
 	if len(k.faults) == maxFaults {
 		return
 	}
+	path := w.String()
 	if len(path) > maxPath {
 		path = strings.ToValidUTF8(path[:maxPath], "") + "..."
 	}
@@ -152,49 +224,70 @@ func (k *check) add(path, code string, s *schema) {
 	case code == "out_of_range":
 		f.Min, f.Max = s.min, s.max
 	case code == "not_allowed":
-		f.Allowed = s.enum
+		if f.Allowed = s.enum; f.Allowed == nil {
+			f.Allowed = s.keys
+		}
 	}
 	k.faults = append(k.faults, f)
 }
 
 // text sets v from the values a path, query or header part was given.
-func (k *check) text(v reflect.Value, f *field, path string, given []string) {
+func (k *check) text(v reflect.Value, f *field, w *where, given []string) {
 	s := f.schema
 	if len(given) == 0 {
 		if !f.optional {
-			k.add(path, "missing", nil)
+			k.add(w, "missing", nil)
 		}
 		return
 	}
 	if s.kind == "array" {
-		k.size(s, len(given), path)
+		k.size(s, len(given), w)
 		list := reflect.MakeSlice(v.Type(), len(given), len(given))
 		for i, g := range given {
-			k.one(list.Index(i), s.items, path+"["+strconv.Itoa(i)+"]", g)
+			k.one(list.Index(i), s.items, &where{up: w, index: i}, g)
 		}
 		v.Set(list)
 		return
 	}
 	if len(given) > 1 {
-		k.add(path, "repeated", nil)
+		k.add(w, "repeated", nil)
 		return
 	}
-	k.one(v, s, path, given[0])
+	k.one(v, s, w, given[0])
 }
 
-func (k *check) one(v reflect.Value, s *schema, path, text string) {
+// one sets v from one text. Every value has one spelling, so one thing has
+// one address.
+func (k *check) one(v reflect.Value, s *schema, w *where, text string) {
+	if v.Kind() == reflect.Pointer {
+		v.Set(reflect.New(v.Type().Elem()))
+		v = v.Elem()
+	}
 	switch s.kind {
 	case "string":
-		k.str(s, text, path)
+		if !utf8.ValidString(text) {
+			k.add(w, "malformed", nil)
+			return
+		}
+		if s.goType == timeType {
+			t, err := time.Parse(time.RFC3339Nano, text)
+			if err != nil {
+				k.add(w, "not_time", nil)
+				return
+			}
+			v.Set(reflect.ValueOf(t))
+			return
+		}
+		k.str(s, text, w)
 		v.SetString(text)
 	case "integer":
 		n, err := strconv.ParseInt(text, 10, 64)
-		if err != nil {
-			k.add(path, "not_integer", nil)
+		if err != nil || strconv.FormatInt(n, 10) != text {
+			k.add(w, "not_integer", nil)
 			return
 		}
 		if n < *s.min || n > *s.max {
-			k.add(path, "out_of_range", s)
+			k.add(w, "out_of_range", s)
 			return
 		}
 		if v.CanUint() {
@@ -202,25 +295,39 @@ func (k *check) one(v reflect.Value, s *schema, path, text string) {
 		} else {
 			v.SetInt(n)
 		}
+	case "number":
+		n, err := strconv.ParseFloat(text, 64)
+		if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
+			k.add(w, "not_number", nil)
+			return
+		}
+		k.number(s, n, w)
+		v.SetFloat(n)
 	case "boolean":
 		if text != "true" && text != "false" {
-			k.add(path, "not_boolean", nil)
+			k.add(w, "not_boolean", nil)
 			return
 		}
 		v.SetBool(text == "true")
 	}
 }
 
-func (k *check) str(s *schema, text, path string) {
-	if s.enum != nil && !slices.Contains(s.enum, text) {
-		k.add(path, "not_allowed", s)
+func (k *check) number(s *schema, n float64, w *where) {
+	if s.min != nil && n < float64(*s.min) || s.max != nil && n > float64(*s.max) {
+		k.add(w, "out_of_range", s)
 	}
-	k.size(s, utf8.RuneCountInString(text), path)
 }
 
-func (k *check) size(s *schema, n int, path string) {
+func (k *check) str(s *schema, text string, w *where) {
+	if s.enum != nil && !slices.Contains(s.enum, text) {
+		k.add(w, "not_allowed", s)
+	}
+	k.size(s, utf8.RuneCountInString(text), w)
+}
+
+func (k *check) size(s *schema, n int, w *where) {
 	if s.min != nil && int64(n) < *s.min || s.max != nil && int64(n) > *s.max {
-		k.add(path, "out_of_range", s)
+		k.add(w, "out_of_range", s)
 	}
 }
 
@@ -228,12 +335,12 @@ func (k *check) size(s *schema, n int, path string) {
 // given twice and anything that is not JSON.
 func (k *check) body(b []byte, s *schema) {
 	dec := jsontext.NewDecoder(bytes.NewReader(b))
-	err := k.value(dec, s, "")
+	err := k.value(dec, s, nil)
 	if err == nil {
 		if _, err = dec.ReadToken(); err == io.EOF {
 			return
 		}
-		k.add("", "text_after_json", nil)
+		k.add(nil, "text_after_json", nil)
 		return
 	}
 	var syn *jsontext.SyntacticError
@@ -245,24 +352,28 @@ func (k *check) body(b []byte, s *schema) {
 	}
 }
 
-func (k *check) value(dec *jsontext.Decoder, s *schema, path string) error {
+var opens = map[string]string{"string": `"`, "integer": "0", "number": "0", "boolean": "tf", "array": "[", "object": "{", "map": "{"}
+
+func (k *check) value(dec *jsontext.Decoder, s *schema, w *where) error {
 	kind := dec.PeekKind()
+	if s.kind == "any" {
+		return dec.SkipValue()
+	}
 	if kind == 'n' {
 		if !s.nullable {
-			k.add(path, "null", nil)
+			k.add(w, "null", nil)
 		}
 		return dec.SkipValue()
 	}
-	want := map[string]string{"string": `"`, "integer": "0", "number": "0", "boolean": "tf", "array": "[", "object": "{", "map": "{"}[s.kind]
-	if kind != 0 && !strings.ContainsRune(want, rune(kind)) {
-		k.add(path, "not_"+strings.Replace(s.kind, "map", "object", 1), nil)
+	if kind != 0 && !strings.ContainsRune(opens[s.kind], rune(kind)) {
+		k.add(w, "not_"+strings.Replace(s.kind, "map", "object", 1), nil)
 		return dec.SkipValue()
 	}
 	switch s.kind {
 	case "array":
-		return k.list(dec, s, path)
+		return k.list(dec, s, w)
 	case "object", "map":
-		return k.object(dec, s, path)
+		return k.object(dec, s, w)
 	}
 	tok, err := dec.ReadToken()
 	if err != nil {
@@ -270,95 +381,100 @@ func (k *check) value(dec *jsontext.Decoder, s *schema, path string) error {
 	}
 	switch s.kind {
 	case "string":
-		k.str(s, tok.String(), path)
+		k.str(s, tok.String(), w)
 	case "integer":
-		k.integer(s, tok.String(), path)
+		k.integer(s, tok.String(), w)
+	case "number":
+		n, err := tok.Float()
+		if err != nil { // too large for anybody
+			k.add(w, "not_number", nil)
+			return nil
+		}
+		k.number(s, n, w)
 	}
 	return nil
 }
 
 // integer takes 5, not 5.0 or 5e0: one spelling, the one every client sends.
-func (k *check) integer(s *schema, text, path string) {
+func (k *check) integer(s *schema, text string, w *where) {
 	n, err := strconv.ParseInt(text, 10, 64)
 	switch {
 	case errors.Is(err, strconv.ErrRange):
 		n = math.MaxInt64
 	case err != nil:
-		k.add(path, "not_integer", nil)
+		k.add(w, "not_integer", nil)
 		return
 	}
 	if n < *s.min || n > *s.max {
-		k.add(path, "out_of_range", s)
+		k.add(w, "out_of_range", s)
 	}
 }
 
-func (k *check) list(dec *jsontext.Decoder, s *schema, path string) error {
+func (k *check) list(dec *jsontext.Decoder, s *schema, w *where) error {
 	if _, err := dec.ReadToken(); err != nil {
 		return err
 	}
 	n := 0
 	for ; dec.PeekKind() != ']'; n++ {
-		if err := k.value(dec, s.items, path+"["+strconv.Itoa(n)+"]"); err != nil {
+		if err := k.value(dec, s.items, &where{up: w, index: n}); err != nil {
 			return err
 		}
 	}
-	k.size(s, n, path)
+	k.size(s, n, w)
 	_, err := dec.ReadToken()
 	return err
 }
 
-func (k *check) object(dec *jsontext.Decoder, s *schema, path string) error {
+func (k *check) object(dec *jsontext.Decoder, s *schema, w *where) error {
 	if _, err := dec.ReadToken(); err != nil {
 		return err
 	}
-	got := map[string]bool{}
-	for dec.PeekKind() != '}' {
+	got, n := map[string]bool{}, 0
+	for ; dec.PeekKind() != '}'; n++ {
 		tok, err := dec.ReadToken()
 		if err != nil {
 			return err
 		}
 		name := tok.String()
-		at, in := join(path, name), s.items
+		here, in := &where{up: w, name: name}, s.items
 		if s.kind == "object" {
 			got[name] = true
-			i := slices.IndexFunc(s.fields, func(f *field) bool { return f.name == name })
-			if i < 0 {
-				k.add(at, "unknown", nil)
+			f := s.member(name)
+			if f == nil {
+				k.add(here, "unknown", nil)
 				if err := dec.SkipValue(); err != nil {
 					return err
 				}
 				continue
 			}
-			in = s.fields[i].schema
+			in = f.schema
+		} else if s.keys != nil && !slices.Contains(s.keys, name) {
+			k.add(here, "not_allowed", s)
 		}
-		if err := k.value(dec, in, at); err != nil {
+		if err := k.value(dec, in, here); err != nil {
 			return err
 		}
 	}
-	for _, f := range s.fields {
-		if !f.optional && !got[f.name] {
-			k.add(join(path, f.name), "missing", nil)
+	if s.kind == "map" {
+		k.size(s, n, w)
+	} else {
+		for _, f := range *s.fields {
+			if !f.optional && !got[f.name] {
+				k.add(&where{up: w, name: f.name}, "missing", nil)
+			}
 		}
 	}
 	_, err := dec.ReadToken()
 	return err
 }
 
-func join(path, name string) string {
-	if path == "" {
-		return name
-	}
-	return path + "." + name
-}
-
-func dotted(p jsontext.Pointer) string {
-	var out string
+func dotted(p jsontext.Pointer) (w *where) {
 	for t := range p.Tokens() {
-		if _, err := strconv.ParseUint(t, 10, 32); err == nil {
-			out += "[" + t + "]"
+		if n, err := strconv.ParseUint(t, 10, 31); err == nil {
+			w = &where{up: w, index: int(n)}
 			continue
 		}
-		out = join(out, t)
+		w = &where{up: w, name: t}
 	}
-	return out
+	return w
 }

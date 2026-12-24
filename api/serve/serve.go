@@ -41,15 +41,6 @@ type Config struct {
 	Log        *slog.Logger
 }
 
-// The refusals in front of the calls that are this package's own.
-var (
-	// EncryptionNeeded is answered to a key or sign-in on the plain port.
-	EncryptionNeeded = api.Code{Name: "encryption_needed", Status: 403, About: "Use the https address of this app."}
-	// HomeUnproven is answered to a key on the plain port when the server
-	// cannot tell whether the caller is at home.
-	HomeUnproven = api.Code{Name: "home_unproven", Status: 403, About: "This server cannot see where the request comes from, so it takes no key without encryption. Use the https address, or let the container see its callers' real addresses (host network, or Docker's userland proxy switched off)."}
-)
-
 // Server is an app whose ports are open but not served yet.
 type Server struct {
 	HTTPS, Plain, Ops net.Addr
@@ -210,7 +201,9 @@ func (f *front) routes() http.Handler {
 	calls := f.h.Bare()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if f.cfg.Page == nil || isCall(r) {
-			calls.ServeHTTP(w, sameID(r))
+			in := sameID(r)
+			calls.ServeHTTP(w, in)
+			r.Pattern = in.Pattern // for the log and the numbers in front
 			return
 		}
 		f.cfg.Page.ServeHTTP(w, r)
@@ -229,13 +222,24 @@ func isCall(r *http.Request) bool {
 	return r.URL.Path == "/api" || strings.HasPrefix(r.URL.Path, "/api/")
 }
 
+// gateCodes are the gate's refusals under the names the description has.
+var gateCodes = map[errcode.Code]api.Code{
+	"auth_https_required":      api.EncryptionNeeded,
+	"host_not_allowed":         api.HostNotAllowed,
+	"forwarded_proto_required": api.ProxyMute,
+	"non_canonical_path":       api.CrookedPath,
+	"cross_origin_refused":     api.OtherSite,
+	"internal_error":           api.Internal,
+}
+
 // refuse writes the gate's refusals in the one form.
 func (f *front) refuse(w http.ResponseWriter, r *http.Request, status int, code errcode.Code, message string) {
-	if code == "auth_https_required" {
-		f.h.Refuse(w, sameID(r), api.Refuse(EncryptionNeeded, ""))
-		return
+	known, ok := gateCodes[code]
+	if !ok {
+		f.cfg.Log.ErrorContext(r.Context(), "serve: the gate refuses with a code nobody described", "code", code, "status", status, "message", message)
+		known = api.Internal
 	}
-	f.h.Refuse(w, sameID(r), api.Refuse(api.Code{Name: string(code), Status: status, About: message}, ""))
+	f.h.Refuse(w, sameID(r), api.Refuse(known, ""))
 }
 
 // home lets a key pass on the plain port when it comes straight from the home
@@ -250,7 +254,7 @@ func (f *front) home(gate httpserver.Middleware) httpserver.Middleware {
 			case homeYes:
 				direct.ServeHTTP(w, api.WithUnencrypted(r))
 			case homeUnknown:
-				f.h.Refuse(w, sameID(r), api.Refuse(HomeUnproven, ""))
+				f.h.Refuse(w, sameID(r), api.Refuse(api.HomeUnproven, ""))
 			default:
 				gated.ServeHTTP(w, r)
 			}

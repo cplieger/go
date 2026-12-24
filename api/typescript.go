@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"net/http"
 	"slices"
 	"strings"
 )
@@ -16,19 +17,35 @@ var runtimeTS string
 // package.
 func (a *API) TypeScript() ([]byte, error) {
 	t := &typescript{docs: &describer{comments: map[string]map[string]string{}}, named: map[string]*schema{}}
-	var calls, facts strings.Builder
+	var calls, streams, addresses, facts strings.Builder
 	for i := range a.Calls {
 		c := &a.Calls[i]
 		out := "undefined"
-		if c.out != nil {
+		switch {
+		case c.kind == "file":
+			out = "Blob"
+		case c.out != nil:
 			out = t.typ(c.out)
 		}
 		codes := []string{}
 		for _, k := range c.codes {
 			codes = append(codes, quote(k.Name))
 		}
-		comment(&calls, "  ", c.About+" Needs "+c.Needs+".")
-		fmt.Fprintf(&calls, "  %s: { in: %s; out: %s; codes: %s };\n", quote(c.Name), t.input(c), out, strings.Join(codes, " | "))
+		in := t.input(c)
+		if c.Method == http.MethodGet {
+			fmt.Fprintf(&addresses, "  %s: %s;\n", quote(c.Name), in)
+		}
+		to := &calls
+		switch c.kind {
+		case "stream":
+			to = &streams
+		case "socket", "redirect":
+			to = nil // only its address is of use
+		}
+		if to != nil {
+			comment(to, "  ", c.About+" Needs "+c.Needs+".")
+			fmt.Fprintf(to, "  %s: { in: %s; out: %s; codes: %s };\n", quote(c.Name), in, out, strings.Join(codes, " | "))
+		}
 		b, err := json.Marshal(callFacts(c))
 		if err != nil {
 			return nil, err
@@ -78,11 +95,19 @@ func (a *API) TypeScript() ([]byte, error) {
 export interface Calls {
 %s}
 
+/** Every stream: what it takes and the messages it sends. */
+export interface Streams {
+%s}
+
+/** What has an address of its own, for a picture, a link or a WebSocket. */
+export interface Addresses {
+%s}
+
 export const VERSION = %s;
 const SHAPES: Readonly<Record<string, Shape>> = {
 %s};
 /** Each call as data: a page hides what the person may not do by needs. */
-export const CALLS: Readonly<Record<keyof Calls, CallFacts>> = {
+export const CALLS: Readonly<Record<keyof Calls | keyof Streams | keyof Addresses, CallFacts>> = {
 %s};
 
 /** The known words of each type; newer ones may come, so keep a plain sentence for them. */
@@ -95,7 +120,17 @@ export const CODES = %s as const;
 export function call<N extends keyof Calls>(name: N, input: Calls[N]["in"], options: Options = {}): Promise<Result<Calls[N]["out"], Calls[N]["codes"]>> {
   return send(CALLS[name], input as Record<string, unknown>, options, VERSION, SHAPES) as Promise<Result<Calls[N]["out"], Calls[N]["codes"]>>;
 }
-`, runtimeTS, types.String(), calls.String(), quote(a.Version), shapes.String(), facts.String(), words, codes), nil
+
+/** Follows a stream; call what it returns to stop. */
+export function watch<N extends keyof Streams>(name: N, input: Streams[N]["in"], each: (message: Streams[N]["out"]) => void, options: WatchOptions = {}): () => void {
+  return follow(CALLS[name], input as Record<string, unknown>, each as (message: unknown) => void, options, VERSION, SHAPES);
+}
+
+/** The address of a call. */
+export function address<N extends keyof Addresses>(name: N, input: Addresses[N], base = ""): string {
+  return locateFor(CALLS[name], input as Record<string, unknown>, base);
+}
+`, runtimeTS, types.String(), calls.String(), streams.String(), addresses.String(), quote(a.Version), shapes.String(), facts.String(), words, codes), nil
 }
 
 type typescript struct {
@@ -143,7 +178,7 @@ func (t *typescript) declare(w *strings.Builder, s *schema) {
 		return
 	}
 	fmt.Fprintf(w, "export interface %s {\n", s.name)
-	for _, f := range s.fields {
+	for _, f := range *s.fields {
 		comment(w, "  ", t.docs.comment(f.owner, f.goName))
 		t.member(w, "  ", f, ";\n")
 	}
@@ -166,6 +201,9 @@ func (t *typescript) input(c *Call) string {
 	}
 	if c.in.body != nil {
 		w.WriteString("body: " + t.typ(c.in.body) + "; ")
+	}
+	if c.in.upload {
+		w.WriteString("body: Blob; ")
 	}
 	return w.String() + "}"
 }
@@ -198,7 +236,7 @@ func body(s *schema) m {
 	}
 	if s.kind == "object" {
 		fields := m{}
-		for _, f := range s.fields {
+		for _, f := range *s.fields {
 			name := f.name
 			if f.optional {
 				name += "?"
@@ -212,6 +250,9 @@ func body(s *schema) m {
 
 func callFacts(c *Call) m {
 	out := m{"method": c.Method, "path": c.Path, "needs": c.Needs}
+	if c.kind != "json" && c.kind != "none" {
+		out["gives"] = c.kind
+	}
 	names := func(key string, list []*field) {
 		if len(list) > 0 {
 			n := []string{}
@@ -223,7 +264,7 @@ func callFacts(c *Call) m {
 	}
 	names("query", c.in.query)
 	names("header", c.in.header)
-	for key, on := range map[string]bool{"body": c.in.body != nil, "match": c.in.match != nil} {
+	for key, on := range map[string]bool{"body": c.in.body != nil, "upload": c.in.upload, "match": c.in.match != nil} {
 		if on {
 			out[key] = 1
 		}

@@ -23,9 +23,19 @@ h, err := api.New(api.Config{Title: "My app", Version: "1.0", Permissions: permi
 
 `New` names every mistake at once and starts nothing that lacks a permission. `internal/trial` is a small app that uses every part.
 
+Besides JSON a handler can answer a `File` (also in parts, for a video), a `Stream` of messages, a `Socket` for a two-way protocol, or a `Redirect` to a page of the app. It takes a `Page` of a list, an `IfMatch` for a save that must not overwrite somebody else's, an `Upload`, and `After`, the place where a returning caller goes on. These are types in the handler's input and answer, not switches.
+
+`May` asks for a second permission inside a call. `Request` and `SetCookie` are for libraries that need them, such as a sign-in.
+
+## The page code
+
+`TypeScript` writes one file without any package: every type with its comment, `call` for the calls, `watch` for the streams, `address` for pictures, links and WebSockets, and `CALLS`, `WORDS` and `CODES` as data. Nothing in it throws. An answer that is not as described names the faulty field.
+
 ## What it holds to
 
 - The caller is known before anything of the request is read. A refusal before that closes the connection.
+- Everything that stays open ends when the caller's key or sign-in ends or its rights change, and when the server stops.
+- A cookie set by a handler that then fails is not sent. Half an answer is broken off, never finished with something else.
 - Whatever the types do not name is refused, and every faulty part is named by its path, at most 100 of them.
 - Every error has one form: `code`, `message`, `request_id`, and where they help `fields`, `detail` and `retry_after_ms`. The code decides; the message is for people.
 - A write from a browser must come from the app's own page, whatever it carries. A program sends neither `Origin` nor `Sec-Fetch-Site` and passes.
@@ -39,7 +49,7 @@ A client may send the version it needs in the same header. It is served when the
 
 ## Not in it
 
-It listens on nothing itself: put it behind a server that checks the host name and encrypts. Files, uploads and event streams are not built yet.
+It listens on nothing itself. Package `serve` puts both ports, the host name, the encryption and the origin in front of the calls; `Bare` is for tests and for a front of your own.
 
 ## License
 

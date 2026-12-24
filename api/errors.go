@@ -1,11 +1,11 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"strconv"
 	"time"
@@ -27,11 +27,11 @@ var (
 	SignInNeeded      = Code{"sign_in_needed", 401, "Send a key or sign in.", nil}
 	PermissionNeeded  = Code{"permission_needed", 403, "The key or person lacks the permission named in detail.permission.", map[string]string{"permission": "string"}}
 	FreshSignInNeeded = Code{"fresh_sign_in_needed", 403, "Sign in again, then repeat.", nil}
-	KeyInClear        = Code{"key_in_clear", 403, "This key is too powerful to be sent without encryption, and whoever listens could read it now: replace it, and use the https address.", nil}
-	OtherSite         = Code{"other_site", 403, "A write with a cookie must come from the app's own page.", nil}
+	OtherSite         = Code{"other_site", 403, "A write from a browser must come from the app's own page.", nil}
 	NotFound          = Code{"not_found", 404, "Nothing is at this address.", nil}
 	WrongMethod       = Code{"wrong_method", 405, "The Allow header names the methods this address takes.", nil}
 	InvalidRequest    = Code{"invalid_request", 400, "Correct the parts named in fields.", nil}
+	WrongRange        = Code{"wrong_range", 416, "The file has no such part. Ask without Range.", nil}
 	InvalidNext       = Code{"invalid_next", 400, "next belongs to another question. Start again without it.", nil}
 	TooLarge          = Code{"too_large", 413, "Send a smaller body.", map[string]string{"max_bytes": "integer"}}
 	WrongType         = Code{"wrong_content_type", 415, "Send application/json.", nil}
@@ -42,6 +42,17 @@ var (
 	Stopping          = Code{"stopping", 503, "The server restarts. Try again.", nil}
 	OtherVersion      = Code{"other_version", 409, "The client needs another version of this API. detail names both.", map[string]string{"server": "string", "needed": "string"}}
 	Internal          = Code{"internal_error", 500, "Look for the request_id in the app's log.", nil}
+)
+
+// The refusals of what stands in front of every call (package serve).
+var (
+	EncryptionNeeded = Code{"encryption_needed", 403, "Use the https address of this app.", nil}
+	HomeUnproven     = Code{"home_unproven", 403, "This server cannot see where the request comes from, so it takes no key without encryption. Use the https address, or let the container see its callers' real addresses (host network, or Docker's userland proxy switched off).", nil}
+	HostNotAllowed   = Code{"host_not_allowed", 403, "This app is not known under the name in the address. Add the name to its settings.", nil}
+	ProxyMute        = Code{"forwarded_proto_required", 400, "The proxy in front must say in one X-Forwarded-Proto header how its client came.", nil}
+	CrookedPath      = Code{"non_canonical_path", 400, "Write the address without //, dots and an escaped slash.", nil}
+
+	Front = []Code{EncryptionNeeded, HomeUnproven, HostNotAllowed, ProxyMute, CrookedPath}
 )
 
 // Field is one part of a request that was refused, with the values that
@@ -66,11 +77,8 @@ type Error struct {
 func (e *Error) Error() string { return e.Code.Name + ": " + e.Message }
 
 // Refuse makes a refusal of code; the message falls back to the code's own.
-func Refuse(code Code, message string, args ...any) *Error {
-	if message == "" {
-		return &Error{Code: code, Message: code.About}
-	}
-	return &Error{Code: code, Message: fmt.Sprintf(message, args...)}
+func Refuse(code Code, message string) *Error {
+	return &Error{Code: code, Message: cmp.Or(message, code.About)}
 }
 
 // declared reports whether the code names every value of the detail.
@@ -114,13 +122,32 @@ func requestID(ctx context.Context) string { id, _ := ctx.Value(idKey{}).(string
 // internal error, whose text goes to the log and never out.
 func (a *API) fail(w http.ResponseWriter, r *http.Request, c *Call, err error) {
 	var e *Error
-	if !errors.As(err, &e) || !a.mayAnswer(c, e.Code) || !e.declared() {
+	for i := 0; !errors.As(err, &e) && i < len(a.Translate); i++ {
+		if t := a.Translate[i](err); t != nil {
+			err = t
+		}
+	}
+	if e == nil || !a.mayAnswer(c, e.Code) || !e.declared() {
 		name := ""
 		if c != nil {
 			name = c.Name
 		}
 		a.Log.ErrorContext(r.Context(), "call failed", "call", name, "request_id", requestID(r.Context()), "error", err)
 		e = Refuse(Internal, "")
+	}
+	if c != nil && (e.Code.Status == http.StatusUnauthorized || e.Code.Status == http.StatusForbidden) {
+		line := []any{"call", c.Name, "code", e.Code.Name, "request_id", requestID(r.Context())}
+		if who := Caller(r.Context()); who != nil {
+			line = append(line, "who", who.ID, "actor", who.Actor)
+		}
+		a.Log.InfoContext(r.Context(), "refused", line...)
+	}
+	for _, name := range []string{"ETag", "Last-Modified", "Content-Disposition", "Content-Length", "Content-Encoding"} {
+		w.Header().Del(name) // of the good answer that did not come about
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	if e.RetryAfter = max(e.RetryAfter, 0); e.RetryAfter == 0 && e.Code.Status == http.StatusTooManyRequests {
+		e.RetryAfter = time.Second
 	}
 	if e.RetryAfter > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(int((e.RetryAfter+time.Second-1)/time.Second)))

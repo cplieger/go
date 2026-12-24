@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -22,7 +23,25 @@ type env struct {
 	*App
 	api *api.API
 	url string
-	log *bytes.Buffer
+	log *lines
+}
+
+// lines is a log that many goroutines may write.
+type lines struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lines) Write(b []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(b)
+}
+
+func (l *lines) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
 }
 
 func start(t *testing.T) *env {
@@ -31,7 +50,7 @@ func start(t *testing.T) *env {
 	all := []string{"titles.read", "titles.edit", "jobs.start"}
 	a.Keys = map[string]*api.Who{"full": {ID: "key:1", Name: "robot", Holds: all}, "read": {ID: "key:2", Name: "reader", Holds: all[:1]}}
 	a.Session = map[string]*api.Who{"s1": {ID: "person:1", Name: "Ann", Holds: all}}
-	log := &bytes.Buffer{}
+	log := &lines{}
 	cfg := a.Config()
 	cfg.Log = slog.New(slog.NewTextHandler(log, nil))
 	api, err := api.New(cfg)
@@ -441,7 +460,7 @@ func TestFor(t *testing.T) {
 		if need == "titles.edit" {
 			return nil, api.Refuse(api.PermissionNeeded, "")
 		}
-		return &api.Who{ID: "server", Name: "server command"}, nil
+		return &api.Who{Context: context.Background(), ID: "server", Name: "server command"}, nil
 	}))
 	defer s.Close()
 	f := &env{App: e.App, api: e.api, url: s.URL}

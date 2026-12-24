@@ -119,6 +119,11 @@ type App struct {
 	news    chan struct{}
 	Session map[string]*api.Who // by session cookie
 	Keys    map[string]*api.Who // by key
+	Poster  []byte
+
+	// How the calls of kinds.go go wrong, for the tests.
+	ExportHangs, ShelfLocked bool
+	NotesBreakAt             int
 }
 
 // NewApp fills the app with n titles.
@@ -140,7 +145,7 @@ var Permissions = []api.Permission{
 
 // Calls is the whole API.
 func (a *App) Calls() []api.Call {
-	return []api.Call{
+	return append([]api.Call{
 		{Name: "titles.list", Method: "GET", Path: "/api/titles", Needs: "titles.read", About: "Lists titles.", Handle: api.Do(a.list)},
 		{Name: "titles.get", Method: "GET", Path: "/api/titles/{id}", Needs: "titles.read", About: "Reads one title.", Codes: []api.Code{NoTitle}, Handle: api.Do(a.get)},
 		{Name: "titles.save", Method: "PUT", Path: "/api/titles/{id}", Needs: "titles.edit", About: "Saves a title.", Codes: []api.Code{NoTitle}, Handle: api.Do(a.save)},
@@ -149,12 +154,12 @@ func (a *App) Calls() []api.Call {
 		{Name: "me.get", Method: "GET", Path: "/api/me", Needs: api.SignedIn, About: "Says who you are and what you may do.", Handle: api.Do(a.me)},
 		{Name: "session.start", Method: "POST", Path: "/api/sign-in", Needs: api.Public, About: "Signs in.", Handle: api.Do(a.signIn)},
 		{Name: "health.get", Method: "GET", Path: "/api/health", Needs: api.Public, About: "Says that the server answers.", Handle: api.Do(a.health)},
-	}
+	}, a.kinds()...)
 }
 
 // Config is the API of a.
 func (a *App) Config() api.Config {
-	return api.Config{Title: "Trial", Version: "1.3", Permissions: Permissions, Calls: a.Calls(), Guard: a.guard, HoldsPerCaller: 2}
+	return api.Config{Title: "Trial", Version: "1.3", Permissions: Permissions, Calls: a.Calls(), Guard: a.guard, HoldsPerCaller: 2, Translate: []func(error) *api.Error{translate}}
 }
 
 // guard stands for the sign-in library.
@@ -170,6 +175,11 @@ func (a *App) guard(r *http.Request, need string) (*api.Who, error) {
 		e := api.Refuse(api.PermissionNeeded, "")
 		e.Detail = map[string]any{"permission": need}
 		return nil, e
+	}
+	if who.Context == nil { // this pretended sign-in never ends
+		lasting := *who
+		lasting.Context = context.Background()
+		who = &lasting
 	}
 	return who, nil
 }

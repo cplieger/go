@@ -9,7 +9,7 @@ import (
 	"github.com/cplieger/go/api"
 )
 
-const pageTS = `import { call, CALLS, CODES, WORDS, type Title } from "./api.gen.ts";
+const pageTS = `import { address, call, CALLS, CODES, watch, WORDS, type Title } from "./api.gen.ts";
 const base = process.argv[2]!;
 const auth = { Authorization: "Bearer full" };
 const say = (what: string, v: unknown) => console.log(what + " " + JSON.stringify(v));
@@ -39,6 +39,31 @@ say("word", word.ok ? [word.value.language] : word);
 say("dots", await call("titles.get", { id: ".." as unknown as number }, { base, headers: auth }));
 say("facts", [CALLS["titles.save"].needs, WORDS.Language, CODES.permission_needed.values]);
 say("added", (await call("titles.get", { id: 1 }, { fetch: fake({ ...good, later: 1 }) })).ok);
+const stored = await call("titles.set_poster", { id: 1, body: new Blob(["abc"], { type: "image/png" }) }, { base, headers: auth });
+say("upload", stored.ok && stored.value);
+const poster = await call("titles.poster", { id: 1 }, { base, headers: auth });
+say("file", poster.ok && [poster.value.type, await poster.value.text(), poster.tag]);
+say("address", [address("titles.poster", { id: 7 }), address("titles.list", { limit: 3, language: ["en", "fr"] }), address("shell.open", {}, "wss://here"), address("titles.poster", { id: "" as unknown as number })]);
+
+// The line breaks after every second message; the page comes back by itself and misses none.
+const notes: string[] = [];
+let lines = 0;
+await new Promise<void>((go) => {
+  const breaking: typeof fetch = async (url, how) => {
+    lines++;
+    const res = await fetch(url, how);
+    let n = 0;
+    return new Response(res.body!.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, c) { c.enqueue(chunk); if (new TextDecoder().decode(chunk).includes("data:") && ++n === 2) c.terminate(); },
+    })), res);
+  };
+  const stop = watch("notes.follow", { id: 3 }, (m) => { notes.push(m.line.split("\n")[0]!); if (notes.length === 5) { stop(); go(); } }, { base, headers: auth, fetch: breaking });
+});
+say("stream", [notes, lines]);
+const why = await new Promise<string>((go) => { watch("notes.follow", { id: 3 }, () => {}, { base, ended: (w) => go(w.ok ? "" : w.code) }); });
+say("refused stream", why);
+const bad = await new Promise<unknown>((go) => { watch("notes.follow", { id: 3 }, () => {}, { fetch: async () => new Response("data: {\"line\":7}\n\n"), ended: go }); });
+say("wrong message", bad);
 // @ts-expect-error a call that does not exist
 void (() => call("titles.destroy", {}));
 // @ts-expect-error a number is wanted
@@ -77,6 +102,12 @@ word ["xx"]
 dots {"ok":false,"code":"wrong_input","path":"id"}
 facts ["titles.edit",["en","fr","de"],{"permission":"string"}]
 added true
+upload {"bytes":3,"type":"image/png"}
+file ["image/png","abc","3"]
+address ["/api/titles/7/poster","/api/titles?limit=3&language=en&language=fr","wss://here/api/shell",""]
+stream [["note 1","note 2","note 3","note 4","note 5"],3]
+refused stream "sign_in_needed"
+wrong message {"ok":false,"code":"wrong_answer","path":"line","wanted":"string","got":"number"}
 `
 	if err != nil || string(out) != want {
 		t.Errorf("%v\nwant\n%s", err, want)

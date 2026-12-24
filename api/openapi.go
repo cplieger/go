@@ -8,6 +8,7 @@ import (
 	"go/parser"
 	"go/token"
 	"maps"
+	"net/http"
 	"os/exec"
 	"reflect"
 	"runtime/debug"
@@ -31,19 +32,23 @@ func (a *API) Describe() ([]byte, error) {
 			p = m{}
 			paths[c.Path] = p
 		}
-		p[strings.ToLower(c.Method)] = d.call(c)
+		op := d.call(c, a.taggedAt(c.Path))
+		if slices.ContainsFunc(a.Permissions, func(p Permission) bool { return p.Name == c.Needs && p.PeopleOnly }) {
+			op["security"] = []m{{"session": []string{}}}
+		}
+		p[strings.ToLower(c.Method)] = op
 		for _, k := range c.codes {
 			codes[k.Name] = k
 		}
 	}
-	errorSchema, err := (&reader{seen: map[reflect.Type]*schema{}}).of(reflect.TypeFor[envelope]())
+	errorSchema, err := newReader().of(reflect.TypeFor[envelope]())
 	if err != nil {
 		return nil, err
 	}
 	d.schemas["Error"] = d.object(errorSchema)
 	perms := m{}
 	for _, p := range a.Permissions {
-		perms[p.Name] = m{"about": p.About, "grave": p.Grave, "people_only": p.PeopleOnly}
+		perms[p.Name] = m{"about": p.About, "grave": p.Grave, "fresh": p.Fresh, "people_only": p.PeopleOnly}
 	}
 	table := []Code{}
 	for _, n := range slices.Sorted(maps.Keys(codes)) {
@@ -71,7 +76,32 @@ type describer struct {
 	err      error
 }
 
-func (d *describer) call(c *Call) m {
+// taggedAt names the call that reads what is at path and gives its tag.
+func (a *API) taggedAt(path string) string {
+	for i := range a.Calls {
+		if c := &a.Calls[i]; c.Path == path && c.Method == http.MethodGet && c.tagged() {
+			return c.Name
+		}
+	}
+	return ""
+}
+
+// tagged reports an answer that carries an ETag to save it again with.
+func (c *Call) tagged() bool { return c.Handle.out.Implements(reflect.TypeFor[Tagged]()) }
+
+// anything is a body or an answer that is no JSON, for each of types.
+func anything(types []string) m {
+	out := m{}
+	for _, t := range types {
+		out[t] = m{}
+	}
+	if len(types) == 0 {
+		out["*/*"] = m{}
+	}
+	return out
+}
+
+func (d *describer) call(c *Call, readBy string) m {
 	names := []string{}
 	for _, k := range c.codes {
 		names = append(names, k.Name)
@@ -91,7 +121,14 @@ func (d *describer) call(c *Call) m {
 			params = append(params, m{"name": name, "in": "header", "required": true, "schema": m{"type": "string"}, "description": about})
 		}
 	}
-	extra(c.in.match != nil, "If-Match", "The ETag of your last read.")
+	from := "your last read"
+	if readBy != "" {
+		from = readBy
+	}
+	extra(c.in.match != nil, "If-Match", "The ETag header of the answer to "+from+", as it came. It keeps you from overwriting what somebody else saved since.")
+	if c.in.after != nil {
+		params = append(params, m{"name": "after", "in": "query", "required": false, "schema": m{"type": "string"}, "description": "The id of the last message you have; you get what came after it. The header Last-Event-ID says the same."})
+	}
 	slices.SortFunc(params, func(x, y m) int {
 		return strings.Compare(x["in"].(string)+x["name"].(string), y["in"].(string)+y["name"].(string))
 	})
@@ -99,9 +136,35 @@ func (d *describer) call(c *Call) m {
 	if c.in.body != nil {
 		op["requestBody"] = m{"required": true, "content": m{"application/json": m{"schema": d.of(c.in.body)}}}
 	}
-	ok := m{"description": "Done."}
-	if c.out != nil {
+	if c.in.upload {
+		op["requestBody"] = m{"required": true, "description": "The content itself, not in JSON.", "content": anything(c.in.types)}
+	}
+	if c.MaxBody > 0 {
+		op["x-max-bytes"] = c.MaxBody
+	}
+	if len(c.MayNeed) > 0 {
+		op["x-may-need"] = c.MayNeed
+	}
+	ok, head := m{"description": "Done."}, m{}
+	switch c.kind {
+	case "json":
 		ok["content"] = m{"application/json": m{"schema": d.of(c.out)}}
+	case "file":
+		ok["content"] = anything(c.Types)
+	case "stream":
+		ok["description"] = "Server-sent events until you leave. The data of each is one JSON value of this schema; its id, when there is one, goes into after when you come back."
+		ok["content"] = m{"text/event-stream": m{"schema": d.of(c.out)}}
+	case "socket":
+		ok["description"] = "The connection becomes a WebSocket."
+	case "redirect":
+		ok["description"] = "Go to the page Location names."
+		head["Location"] = m{"schema": m{"type": "string"}}
+	}
+	if c.tagged() {
+		head["ETag"] = m{"schema": m{"type": "string"}, "description": "Changes with every save. Send it as If-Match when you save."}
+	}
+	if len(head) > 0 {
+		ok["headers"] = head
 	}
 	op["responses"] = m{strconv.Itoa(c.Status): ok, "default": m{"$ref": "#/components/responses/Error"}}
 	return op
@@ -135,7 +198,11 @@ func (d *describer) of(s *schema) m {
 		low, high = "minItems", "maxItems"
 		out["items"] = d.of(s.items)
 	case "map":
+		low, high = "minProperties", "maxProperties"
 		out["type"], out["additionalProperties"] = "object", d.of(s.items)
+		if s.keys != nil {
+			out["propertyNames"] = m{"enum": s.keys}
+		}
 	}
 	if s.min != nil {
 		out[low] = *s.min
@@ -154,7 +221,7 @@ func (d *describer) of(s *schema) m {
 
 func (d *describer) object(s *schema) m {
 	props, required := m{}, []string{}
-	for _, f := range s.fields {
+	for _, f := range *s.fields {
 		p := d.of(f.schema)
 		if text := d.comment(f.owner, f.goName); text != "" {
 			p["description"] = text

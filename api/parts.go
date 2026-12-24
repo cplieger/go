@@ -1,12 +1,14 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"net"
 	"net/http"
-	"net/url"
 	"reflect"
 	"strings"
 	"time"
@@ -19,7 +21,8 @@ type Page struct {
 	// The next of the page before; left out for the first page.
 	Next string `query:"next,optional" max:"2048"`
 	// Position is where the page starts, as the handler named it in the
-	// page before; "" at the start.
+	// page before; "" at the start. The caller could have changed it, so
+	// refuse with InvalidNext what cannot be a position.
 	Position string
 	question string
 }
@@ -34,18 +37,25 @@ type List[T any] struct {
 	Next *string `json:"next"`
 }
 
-type pageAnswer interface{ page(question string) any }
+type pageAnswer interface{ finish(asked Page) error }
 
-func (l List[T]) page(question string) any {
-	if l.Next != nil {
-		n := question + "." + *l.Next
-		l.Next = &n
+// finish refuses what would let a caller read for ever or never come back.
+func (l *List[T]) finish(asked Page) error {
+	if len(l.Items) > asked.Limit {
+		return fmt.Errorf("the page holds %d items, %d were asked for", len(l.Items), asked.Limit)
 	}
-	if l.Items == nil {
-		l.Items = []T{}
+	if l.Next == nil {
+		return nil
 	}
-	return l
+	n := asked.question + "." + *l.Next
+	if *l.Next == "" || *l.Next == asked.Position || len(n) > maxNext {
+		return errors.New("the position of the next page is empty, the same as before or too long")
+	}
+	l.Next = &n
+	return nil
 }
+
+const maxNext = 2048
 
 // question is a short mark of what was asked: the call, its address and its
 // filters. It keeps a next from being used for another question. It is no
@@ -54,7 +64,11 @@ func question(c *Call, r *http.Request) string {
 	q := r.URL.Query()
 	q.Del("next")
 	q.Del("limit")
-	sum := sha256.Sum256([]byte(c.Name + "\n" + r.URL.EscapedPath() + "\n" + q.Encode()))
+	asked := []string{c.Name, r.URL.EscapedPath(), q.Encode()}
+	for _, f := range c.in.header {
+		asked = append(asked, r.Header.Get(f.name))
+	}
+	sum := sha256.Sum256([]byte(strings.Join(asked, "\n")))
 	return hex.EncodeToString(sum[:6])
 }
 
@@ -67,11 +81,16 @@ func (in *input) special(c *Call) (errs []error) {
 			in.page = f.Index
 		case reflect.TypeFor[IfMatch]():
 			in.match = f.Index
+		case reflect.TypeFor[After]():
+			in.after = f.Index
 		}
 	}
 	read := c.Method == http.MethodGet
-	if in.page != nil && !read || read && (in.match != nil || in.body != nil) {
+	if in.page != nil && !read || read && (in.match != nil || in.body != nil || in.upload) {
 		errs = append(errs, errors.New("a list is a GET; a Body or IfMatch needs a write"))
+	}
+	if in.after != nil && c.kind != "stream" {
+		errs = append(errs, errors.New("After belongs to a Stream"))
 	}
 	return errs
 }
@@ -93,12 +112,16 @@ func fill(r *http.Request, c *Call, in reflect.Value) error {
 		}
 	}
 	if c.in.match != nil {
-		tag, ok := strings.CutPrefix(r.Header.Get("If-Match"), `"`)
+		// A proxy that compresses turns "3" into W/"3"; it is the same record.
+		tag, ok := strings.CutPrefix(strings.TrimPrefix(r.Header.Get("If-Match"), "W/"), `"`)
 		tag, end := strings.CutSuffix(tag, `"`)
 		if !ok || !end || tag == "" || len(r.Header.Values("If-Match")) != 1 {
 			return Refuse(TagNeeded, "")
 		}
 		in.FieldByIndex(c.in.match).SetString(tag)
+	}
+	if c.in.after != nil {
+		in.FieldByIndex(c.in.after).SetString(cmp.Or(r.Header.Get("Last-Event-ID"), r.URL.Query().Get("after")))
 	}
 	return nil
 }
@@ -118,10 +141,10 @@ func (g good) write(w http.ResponseWriter) {
 }
 
 // hold counts who's open calls and everybody's.
-func (a *API) hold(who *Who) (func(), error) {
-	id := ""
+func (a *API) hold(who *Who, r *http.Request) (func(), error) {
+	id, _, _ := net.SplitHostPort(r.RemoteAddr) // of a stranger, on a public call
 	if who != nil {
-		id = url.QueryEscape(who.ID)
+		id = "who " + who.ID
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -143,12 +166,15 @@ func (a *API) hold(who *Who) (func(), error) {
 	}, nil
 }
 
-// held is a held call's context: it ends after c.Hold, with the caller's
-// credential or rights, or when the server stops.
+// heldContext ends with the caller's credential or rights, when the server
+// stops, and after d unless that is zero.
 func (a *API) heldContext(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc) {
-	ctx, cancel := context.WithTimeout(ctx, d)
+	ctx, cancel := context.WithCancel(ctx)
+	if d > 0 {
+		ctx, cancel = withTimeout(ctx, cancel, d)
+	}
 	off := []func() bool{context.AfterFunc(a.stopCtx, cancel)}
-	if who := Caller(ctx); who != nil && who.Context != nil {
+	if who := Caller(ctx); who != nil {
 		off = append(off, context.AfterFunc(who.Context, cancel))
 	}
 	return ctx, func() {
@@ -159,6 +185,11 @@ func (a *API) heldContext(ctx context.Context, d time.Duration) (context.Context
 	}
 }
 
+func withTimeout(ctx context.Context, outer context.CancelFunc, d time.Duration) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithTimeout(ctx, d)
+	return ctx, func() { cancel(); outer() }
+}
+
 // ended says why a held call ended early, nil when it did not.
 func (a *API) ended(ctx context.Context) error {
 	who := Caller(ctx)
@@ -167,7 +198,7 @@ func (a *API) ended(ctx context.Context) error {
 		e := Refuse(Stopping, "")
 		e.RetryAfter = time.Second
 		return e
-	case who != nil && who.Context != nil && who.Context.Err() != nil:
+	case who != nil && who.Context.Err() != nil:
 		return Refuse(SignInNeeded, "")
 	}
 	return nil

@@ -3,7 +3,9 @@ export interface Shape { k?: string; n?: 1; e?: readonly string[]; i?: Shape; f?
 
 export interface CallFacts {
   method: string; path: string; needs: string; query?: readonly string[]; header?: readonly string[];
-  body?: 1; match?: 1; out?: Shape;
+  /** What it gives when that is no JSON value. */
+  gives?: "file" | "stream" | "socket" | "redirect";
+  body?: 1; upload?: 1; match?: 1; out?: Shape;
 }
 
 /** A part of a request the server refused, with the values it allows. */
@@ -58,35 +60,50 @@ function check(v: unknown, s: Shape, at: string, named: Readonly<Record<string, 
   }
 }
 
-export async function send(c: CallFacts, input: Record<string, unknown>, o: Options, version: string, named: Readonly<Record<string, Shape>>): Promise<Result<unknown, string>> {
-  const headers: Record<string, string> = { ...o.headers, "Api-Version": version };
-  const given = (n: string): unknown => Object.hasOwn(input, n) ? input[n] : undefined;
-  let badPath = "";
+/** The path and query of a call, or the name of the part the browser would remove. */
+function locate(c: CallFacts, input: Record<string, unknown>): { at: string } | { bad: string } {
+  let bad = "";
   const path = c.path.replace(/\{(\w+)\}/g, (_, n: string) => {
-    const v = String(given(n) ?? "").toWellFormed();
-    if (v === "" || v === "." || v === "..") badPath = n; // an address part the browser would remove
+    const v = String(own(input, n) ?? "").toWellFormed();
+    if (v === "" || v === "." || v === ".." || /[\/\\]/.test(v)) bad = n; // the browser or the server's front would not take it
     return encodeURIComponent(v);
   });
-  if (badPath) return { ok: false, code: "wrong_input", path: badPath };
+  if (bad) return { bad };
   const query = new URLSearchParams();
-  for (const n of c.query ?? []) for (const v of [given(n)].flat()) if (v !== undefined) query.append(n, String(v));
-  for (const n of c.header ?? []) if (given(n) !== undefined) headers[n] = String(given(n));
-  if (c.body) headers["Content-Type"] = "application/json";
+  for (const n of c.query ?? []) for (const v of [own(input, n)].flat()) if (v !== undefined) query.append(n, String(v));
+  return { at: path + (query.size ? `?${query}` : "") };
+}
+
+const own = (o: Record<string, unknown>, n: string): unknown => Object.hasOwn(o, n) ? o[n] : undefined;
+
+/** An ETag without its quotes; a proxy that compresses marks it with W/. */
+const tagOf = (res: Response): string | undefined => /^(?:W\/)?"(.*)"$/.exec(res.headers.get("ETag") ?? "")?.[1];
+
+async function refusalOf(res: Response): Promise<Result<never, string>> {
+  const r = await res.json().catch(() => undefined) as Refusal | undefined;
+  if (typeof r?.code === "string") return { ok: false, code: r.code, refusal: r };
+  return { ok: false, code: "wrong_answer", path: "", wanted: "a refusal", got: `status ${res.status}` };
+}
+
+export async function send(c: CallFacts, input: Record<string, unknown>, o: Options, version: string, named: Readonly<Record<string, Shape>>): Promise<Result<unknown, string>> {
+  const headers: Record<string, string> = { ...o.headers, "Api-Version": version };
+  const to = locate(c, input);
+  if ("bad" in to) return { ok: false, code: "wrong_input", path: to.bad };
+  for (const n of c.header ?? []) if (own(input, n) !== undefined) headers[n] = String(own(input, n));
+  let body: BodyInit | undefined;
+  if (c.body) { headers["Content-Type"] = "application/json"; body = JSON.stringify(own(input, "body")); }
+  if (c.upload) { const b = own(input, "body") as Blob; headers["Content-Type"] = b.type || "application/octet-stream"; body = b; }
   if (c.match) headers["If-Match"] = `"${o.tag ?? ""}"`;
   let res: Response, value: unknown;
   try {
-    res = await (o.fetch ?? fetch)((o.base ?? "") + path + (query.size ? `?${query}` : ""), {
-      method: c.method, headers, ...(c.body ? { body: JSON.stringify(given("body")) } : {}), ...(o.signal ? { signal: o.signal } : {}),
+    res = await (o.fetch ?? fetch)((o.base ?? "") + to.at, {
+      method: c.method, headers, ...(body !== undefined ? { body } : {}), ...(o.signal ? { signal: o.signal } : {}),
     });
-    const text = await res.text();
-    value = text === "" ? undefined : JSON.parse(text);
+    if (!res.ok) return await refusalOf(res);
+    if (c.gives === "file") value = await res.blob();
+    else { const text = await res.text(); value = text === "" ? undefined : JSON.parse(text); }
   } catch (reason) {
     return { ok: false, code: "no_answer", reason };
-  }
-  if (!res.ok) {
-    const r = value as Refusal | undefined;
-    if (typeof r?.code === "string") return { ok: false, code: r.code, refusal: r };
-    return { ok: false, code: "wrong_answer", path: "", wanted: "a refusal", got: `status ${res.status}` };
   }
   try {
     if (c.out) check(value, c.out, "", named);
@@ -94,6 +111,95 @@ export async function send(c: CallFacts, input: Record<string, unknown>, o: Opti
     if (f instanceof Fault) return { ok: false, code: "wrong_answer", path: f.path, wanted: f.wanted, got: f.got };
     throw f;
   }
-  const tag = res.headers.get("ETag")?.slice(1, -1);
+  const tag = tagOf(res);
   return { ok: true, value, ...(tag ? { tag } : {}) };
+}
+
+/** The address of a call for a picture, a video, a download link or a WebSocket; "" when a part of it is empty. */
+export function locateFor(c: CallFacts, input: Record<string, unknown>, base = ""): string {
+  const to = locate(c, input);
+  return "bad" in to ? "" : base + to.at;
+}
+
+export interface WatchOptions extends Omit<Options, "signal" | "tag"> {
+  /** Keep the line also while nobody looks at the page. */
+  whileHidden?: boolean;
+  /** Called once when it ends for good: the server refuses, or an answer is wrong. */
+  ended?: (why: Result<never, string>) => void;
+}
+
+const silence = 45_000; // the server says something every 15 s
+
+/** Follows a stream until the function it returns is called. It comes back by itself after a break and goes on after the last message that had a position. */
+export function follow(c: CallFacts, input: Record<string, unknown>, each: (message: unknown) => void, o: WatchOptions, version: string, named: Readonly<Record<string, Shape>>): () => void {
+  let stopped = false, tries = 0, last = "", line: AbortController | undefined, wake: (() => void) | undefined;
+  const page = typeof document === "undefined" ? undefined : document;
+  const hidden = (): boolean => !o.whileHidden && page?.visibilityState === "hidden";
+  const looked = (): void => { if (hidden()) line?.abort(); else wake?.(); };
+  const pause = (ms: number): Promise<void> => new Promise((go) => {
+    const t = ms > 0 ? setTimeout(() => go(), ms) : undefined;
+    wake = () => { clearTimeout(t); go(); };
+  });
+  const end = (why?: Result<never, string>): void => {
+    if (stopped) return;
+    stopped = true;
+    page?.removeEventListener("visibilitychange", looked);
+    line?.abort();
+    wake?.();
+    if (why) o.ended?.(why);
+  };
+  const once = async (): Promise<number> => {
+    const to = locate(c, input);
+    if ("bad" in to) { end({ ok: false, code: "wrong_input", path: to.bad }); return 0; }
+    const quiet = new AbortController();
+    line = quiet;
+    let timer = setTimeout(() => quiet.abort(), silence);
+    try {
+      const res = await (o.fetch ?? fetch)((o.base ?? "") + to.at, {
+        headers: { ...o.headers, "Api-Version": version, Accept: "text/event-stream", ...(last ? { "Last-Event-ID": last } : {}) }, signal: quiet.signal,
+      });
+      if (!res.ok || !res.body) {
+        const why = await refusalOf(res);
+        if (res.status < 500 && res.status !== 429) end(why);
+        return !why.ok && "refusal" in why ? why.refusal.retry_after_ms ?? 0 : 0;
+      }
+      const text = res.body.pipeThrough(new TextDecoderStream()).getReader();
+      for (let rest = "", data = "", id = last; ;) {
+        const got = await text.read();
+        if (got.done) return 0;
+        clearTimeout(timer);
+        timer = setTimeout(() => quiet.abort(), silence);
+        tries = 0;
+        const lines = (rest + got.value).split("\n");
+        rest = lines.pop()!;
+        for (const l of lines) {
+          if (l.startsWith("data: ")) data += l.slice(6);
+          else if (l.startsWith("id: ")) id = l.slice(4);
+          else if (l === "" && data !== "") {
+            const message: unknown = JSON.parse(data);
+            if (c.out) check(message, c.out, "", named);
+            data = "";
+            last = id;
+            if (!stopped) each(message);
+          }
+        }
+      }
+    } catch (f) {
+      if (f instanceof Fault) end({ ok: false, code: "wrong_answer", path: f.path, wanted: f.wanted, got: f.got });
+      return 0;
+    } finally {
+      clearTimeout(timer);
+      quiet.abort();
+    }
+  };
+  page?.addEventListener("visibilitychange", looked);
+  void (async () => {
+    while (!stopped) {
+      if (hidden()) { await pause(0); continue; }
+      const wait = await once();
+      if (stopped || hidden()) continue;
+      await pause(Math.max(wait, Math.min(30_000, 500 * 2 ** tries++) * (0.5 + Math.random() / 2)));
+    }
+  })();
+  return () => end();
 }

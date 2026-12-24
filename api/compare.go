@@ -67,7 +67,7 @@ func (c *comparer) permissions() {
 	for _, name := range slices.Sorted(maps.Keys(was)) {
 		o, _ := was[name].(m)
 		n, ok := is[name].(m)
-		for _, mark := range []string{"grave", "people_only"} {
+		for _, mark := range []string{"grave", "fresh", "people_only"} {
 			switch {
 			case !ok: // the calls that named it say so
 			case o[mark] != true && n[mark] == true:
@@ -140,6 +140,14 @@ func (c *comparer) call(at string, was, is m) {
 			c.breaks("%s: it needs %v instead of %v", at, is["x-permission"], was["x-permission"])
 		}
 	}
+	for p := range set(is["x-may-need"]) {
+		if !set(was["x-may-need"])[p] {
+			c.breaks("%s: it can need %s in addition", at, p)
+		}
+	}
+	if a, b := was["x-max-bytes"], is["x-max-bytes"]; a != b {
+		c.limit(at+": body", "maxBytes", a, b, true)
+	}
 	oldParams, newParams := params(was), params(is)
 	for _, n := range slices.Sorted(maps.Keys(oldParams)) {
 		if newParams[n] == nil {
@@ -165,6 +173,7 @@ func (c *comparer) call(at string, was, is m) {
 	case oldBody != nil:
 		c.schema(at+": body", oldBody, newBody, true)
 	}
+	c.media(at+": body", was["requestBody"], is["requestBody"], true)
 	c.answers(at, was, is)
 	for _, code := range slices.Sorted(maps.Keys(set(is["x-codes"]))) {
 		if !set(was["x-codes"])[code] {
@@ -184,6 +193,12 @@ func (c *comparer) answers(at string, was, is m) {
 			c.breaks("%s: it no longer answers %s", at, status)
 			continue
 		}
+		c.media(at+": answer", oldR[status], newR[status], false)
+		for _, h := range slices.Sorted(maps.Keys(headers(oldR[status]))) {
+			if headers(newR[status])[h] == nil {
+				c.breaks("%s: the answer lost its header %s", at, h)
+			}
+		}
 		o, n := content(oldR[status]), content(newR[status])
 		if o != nil && n == nil {
 			c.breaks("%s: the answer %s lost its content", at, status)
@@ -191,6 +206,36 @@ func (c *comparer) answers(at string, was, is m) {
 			c.schema(at+": answer", o, n, false)
 		}
 	}
+}
+
+// media compares the types of content a body or an answer can have.
+func (c *comparer) media(at string, was, is any, sent bool) {
+	o, n := contents(was), contents(is)
+	if len(o) == 0 || len(n) == 0 || n["*/*"] != nil && sent {
+		return // said by the caller, or anything is taken now
+	}
+	for _, t := range slices.Sorted(maps.Keys(o)) {
+		if n[t] == nil {
+			c.breaks("%s: no longer %s", at, t)
+		}
+	}
+	for _, t := range slices.Sorted(maps.Keys(n)) {
+		if o[t] == nil {
+			c.adds("%s: also %s", at, t)
+		}
+	}
+}
+
+func contents(part any) m {
+	p, _ := part.(m)
+	all, _ := p["content"].(m)
+	return all
+}
+
+func headers(answer any) m {
+	p, _ := answer.(m)
+	all, _ := p["headers"].(m)
+	return all
 }
 
 func (c *comparer) addition(needed bool, format string, args ...any) {
@@ -213,8 +258,7 @@ func params(op m) map[string]m {
 }
 
 func content(part any) any {
-	p, _ := part.(m)
-	all, _ := p["content"].(m)
+	all := contents(part)
 	for _, media := range slices.Sorted(maps.Keys(all)) {
 		if c, ok := all[media].(m); ok {
 			return c["schema"]

@@ -5,14 +5,19 @@
 package api
 
 import (
+	"cmp"
 	"context"
-	"encoding/json"
+	jsonv1 "encoding/json"
+	"encoding/json/jsontext"
+	json "encoding/json/v2"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"path"
 	"reflect"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -24,7 +29,8 @@ import (
 // Permission is one right people and keys can hold.
 type Permission struct {
 	Name, About string
-	Grave       bool // a person needs a fresh sign-in, a key must have it ticked by name
+	Grave       bool // a key has it only when it was ticked by name, and never without encryption
+	Fresh       bool // a person must have signed in a moment ago
 	PeopleOnly  bool // no key can hold it
 }
 
@@ -36,8 +42,8 @@ const (
 
 // Who is an admitted caller.
 type Who struct {
-	Context context.Context // ends when the credential ends or its rights change
-	ID      string          // stable per key or person
+	Context context.Context // ends when the credential ends or its rights change; required
+	ID      string          // stable per key or person; required
 	Name    string
 	Holds   []string
 	Actor   any // who acts, when an app's Actor function says so
@@ -51,16 +57,19 @@ type Call struct {
 	Name    string // area.verb, unique: the id in the description and in clients
 	Method  string
 	Path    string
-	Needs   string // a Permission's name, Public or SignedIn; required
-	About   string // what it does, for people and agents; required
-	Codes   []Code // the refusals of its own
-	Status  int    // of the good answer; 200, or 204 without one, when zero
-	MaxBody int64  // bytes; Config.MaxBody when zero
+	Needs   string   // a Permission's name, Public or SignedIn; required
+	About   string   // what it does, for people and agents; required
+	Codes   []Code   // the refusals of its own
+	MayNeed []string // permissions it asks for in addition, depending on what is sent (May)
+	Types   []string // media types of a File answer, the usual one first
+	Status  int      // of the good answer; 200, or 204 without one, when zero
+	MaxBody int64    // bytes; Config.MaxBody when zero
 	Hold    time.Duration
 	Handle  Handler
 
 	in    *input
-	out   *schema
+	out   *schema // of a JSON answer or of a Stream's messages
+	kind  string  // json, none, file, stream, socket or redirect
 	codes []Code
 }
 
@@ -93,9 +102,13 @@ type Config struct {
 	Permissions    []Permission
 	Calls          []Call
 	Guard          Guard
+	GuardCodes     []Code // the Guard's own refusals, which every call that is not public can answer
 	// Actor, when set, runs after the Guard admitted who. It may read the
 	// app's own headers and says who acts, or refuses. It gives no right.
-	Actor          func(r *http.Request, who Who) (any, error)
+	Actor func(r *http.Request, who Who) (any, error)
+	// Translate turns the errors of the app's own packages into refusals, the
+	// first that answers one counts. An error nobody knows is an internal one.
+	Translate      []func(error) *Error
 	Log            *slog.Logger
 	MaxBody        int64         // 64 KiB when zero
 	BodyTime       time.Duration // to send a body; 30 s when zero
@@ -139,8 +152,9 @@ func New(cfg Config) (*API, error) {
 	if a.main, a.minor, ok = parseVersion(cfg.Version); !ok {
 		errs = append(errs, fmt.Errorf("version %q is not main.minor", cfg.Version))
 	}
-	rd := &reader{seen: map[reflect.Type]*schema{}}
-	names := map[string]bool{}
+	errs = append(errs, a.checkPermissions()...)
+	rd := newReader()
+	names, spelled := map[string]bool{}, map[string]string{}
 	a.Calls = slices.Clone(cfg.Calls)
 	for i := range a.Calls {
 		c := &a.Calls[i]
@@ -148,19 +162,64 @@ func New(cfg Config) (*API, error) {
 			errs = append(errs, fmt.Errorf("call %q: the name is used twice", c.Name))
 		}
 		names[c.Name] = true
+		same := wildcards.ReplaceAllString(c.Path, "{}")
+		if was, ok := spelled[same]; ok && was != c.Path {
+			errs = append(errs, fmt.Errorf("call %q: %s is also written %s: use one spelling", c.Name, c.Path, was))
+		}
+		spelled[same] = c.Path
 		if err := a.add(rd, c); err != nil {
 			errs = append(errs, fmt.Errorf("call %q: %w", c.Name, err))
 		}
 	}
+	errs = append(errs, a.checkCodes()...)
 	if err := errors.Join(errs...); err != nil {
 		return nil, err
 	}
 	return a, nil
 }
 
+var wildcards = regexp.MustCompile(`\{[^{}]*\}`)
+
+func (a *API) checkPermissions() (errs []error) {
+	seen := map[string]bool{Public: true, SignedIn: true}
+	for _, p := range a.Permissions {
+		if seen[p.Name] || p.Name == "" || p.About == "" {
+			errs = append(errs, fmt.Errorf("permission %q: it needs a name of its own and an About", p.Name))
+		}
+		seen[p.Name] = true
+	}
+	return errs
+}
+
+// checkCodes refuses one name for two different refusals.
+func (a *API) checkCodes() (errs []error) {
+	seen := map[string]Code{}
+	for i := range a.Calls {
+		for _, k := range a.Calls[i].codes {
+			if was, ok := seen[k.Name]; ok && (was.Status != k.Status || was.About != k.About) {
+				errs = append(errs, fmt.Errorf("call %q: code %q means something else in another call", a.Calls[i].Name, k.Name))
+			}
+			if k.Name == "" || k.About == "" || k.Status < 400 || k.Status > 599 {
+				errs = append(errs, fmt.Errorf("call %q: code %q needs a name, an About and a status from 400 to 599", a.Calls[i].Name, k.Name))
+			}
+			seen[k.Name] = k
+		}
+	}
+	return errs
+}
+
+func (a *API) knows(permission string) bool {
+	return slices.ContainsFunc(a.Permissions, func(p Permission) bool { return p.Name == permission })
+}
+
 func (a *API) add(rd *reader, c *Call) (err error) {
 	var errs []error
-	known := slices.ContainsFunc(a.Permissions, func(p Permission) bool { return p.Name == c.Needs })
+	known := a.knows(c.Needs)
+	for _, p := range c.MayNeed {
+		if !a.knows(p) || c.Needs == Public {
+			errs = append(errs, fmt.Errorf("MayNeed %q: it is not in the app's list, or the call is public", p))
+		}
+	}
 	switch {
 	case c.Needs == "":
 		errs = append(errs, errors.New("it names no permission"))
@@ -181,27 +240,62 @@ func (a *API) add(rd *reader, c *Call) (err error) {
 	if c.in, err = rd.input(c.Handle.in); err != nil {
 		return errors.Join(append(errs, err)...)
 	}
-	if c.Handle.out != reflect.TypeFor[None]() {
-		if c.out, err = rd.of(c.Handle.out); err != nil {
+	parts := []string{}
+	for _, f := range c.in.path {
+		parts = append(parts, "{"+f.name+"}")
+	}
+	if in := wildcards.FindAllString(c.Path, -1); !sameSet(in, parts) {
+		errs = append(errs, fmt.Errorf("its path %s and its path fields %v differ", c.Path, parts))
+	}
+	of := c.Handle.out
+	switch c.kind = kindOf(of); c.kind {
+	case "stream":
+		of = reflect.Zero(of).Interface().(streamed).message()
+		fallthrough
+	case "json":
+		if c.out, err = rd.of(of); err != nil {
 			errs = append(errs, err)
 		}
 	}
-	if c.Status == 0 {
-		c.Status = http.StatusOK
-		if c.out == nil {
-			c.Status = http.StatusNoContent
-		}
+	if (c.kind == "file") != (len(c.Types) > 0) {
+		errs = append(errs, errors.New("Types belong to a File answer, which needs them"))
+	}
+	if c.Method != http.MethodGet && (c.kind == "stream" || c.kind == "socket" || c.kind == "redirect") {
+		errs = append(errs, fmt.Errorf("a %s is a GET", c.kind))
+	}
+	orElse(&c.Status, map[string]int{"none": http.StatusNoContent, "redirect": http.StatusSeeOther, "socket": http.StatusSwitchingProtocols}[c.kind])
+	orElse(&c.Status, http.StatusOK)
+	if empty := c.Status == http.StatusNoContent || c.Status == http.StatusResetContent; c.Status > 399 || c.kind == "json" && (empty || c.Status > 299) {
+		errs = append(errs, fmt.Errorf("its good answer cannot have the status %d", c.Status))
 	}
 	errs = append(errs, c.in.special(c)...)
-	c.codes = codesOf(c)
+	c.codes = a.codesOf(c)
 	if len(errs) == 0 {
-		a.mux.Handle(c.Method+" "+c.Path, &route{a, c})
+		errs = append(errs, a.route(c))
 	}
 	return errors.Join(errs...)
 }
 
+// route makes c reachable. The mux panics when two calls claim one address.
+func (a *API) route(c *Call) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("its address: %v", p)
+		}
+	}()
+	a.mux.Handle(c.Method+" "+c.Path, &route{a, c})
+	return nil
+}
+
+func sameSet(x, y []string) bool {
+	x, y = slices.Clone(x), slices.Clone(y)
+	slices.Sort(x)
+	slices.Sort(y)
+	return slices.Equal(x, y)
+}
+
 // codesOf is every refusal c can answer.
-func codesOf(c *Call) []Code {
+func (a *API) codesOf(c *Call) []Code {
 	out := slices.Clone(c.Codes)
 	add := func(when bool, codes ...Code) {
 		if when {
@@ -209,17 +303,23 @@ func codesOf(c *Call) []Code {
 		}
 	}
 	add(true, Internal, NotFound, OtherVersion, InvalidRequest)
-	add(c.Needs != Public, SignInNeeded, KeyInClear)
-	add(c.Needs != Public && c.Needs != SignedIn, PermissionNeeded, FreshSignInNeeded)
-	add(c.Method != http.MethodGet, OtherSite)
-	add(c.in.body != nil, TooLarge, WrongType, TooSlow)
+	add(true, Front...)
+	add(c.Needs != Public, SignInNeeded)
+	add(c.Needs != Public, a.GuardCodes...)
+	add(c.Needs != Public && c.Needs != SignedIn || len(c.MayNeed) > 0, PermissionNeeded, FreshSignInNeeded)
+	add(c.Method != http.MethodGet || c.kind == "socket", OtherSite)
+	add(c.in.body != nil || c.in.upload, TooLarge, WrongType, TooSlow)
+	add(c.kind == "file", WrongRange)
 	add(c.in.page != nil, InvalidNext)
 	add(c.in.match != nil, TagNeeded, Changed)
-	add(c.Hold > 0, TooManyWaiting, Stopping)
+	add(c.stays(), TooManyWaiting, Stopping)
 	slices.SortStableFunc(out, func(x, y Code) int { return x.Status - y.Status })
 	seen := map[string]bool{}
 	return slices.DeleteFunc(out, func(k Code) bool { was := seen[k.Name]; seen[k.Name] = true; return was })
 }
+
+// stays reports a call that keeps its connection for longer than an answer.
+func (c *Call) stays() bool { return c.Hold > 0 || c.kind == "stream" || c.kind == "socket" }
 
 func (a *API) mayAnswer(c *Call, code Code) bool {
 	return c == nil || slices.ContainsFunc(c.codes, func(k Code) bool { return k.Name == code.Name })
@@ -232,12 +332,19 @@ type route struct {
 
 type guardKey struct{}
 
+// otherGuard is a guard For put in place of a's own, and of nobody else's: a
+// handler may call a second API with its context.
+type otherGuard struct {
+	a *API
+	g Guard
+}
+
 // For serves the same calls behind another Guard, for a listener whose
 // callers are known in another way, such as a socket only the app's own user
 // can open. Everything else stays the same.
 func (a *API) For(g Guard) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		a.serveHTTP(w, r.WithContext(context.WithValue(r.Context(), guardKey{}, g)))
+		a.serveHTTP(w, r.WithContext(context.WithValue(r.Context(), guardKey{}, otherGuard{a, g})))
 	})
 }
 
@@ -274,20 +381,37 @@ func Unencrypted(r *http.Request) bool {
 
 // serveHTTP answers every request in one form, also where no call is.
 func (a *API) serveHTTP(w http.ResponseWriter, r *http.Request) {
+	outside := r // a log in front reads the pattern from it
 	r, id := withID(r)
+	r = r.WithContext(context.WithValue(r.Context(), whoKey{}, (*Who)(nil))) // whoever called from outside
 	h := w.Header()
 	h.Set("X-Request-Id", id)
 	h.Set("Api-Version", a.Version)
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Security-Policy", "default-src 'none'; sandbox") // an answer opened as a page runs nothing
+	h.Set("Cross-Origin-Resource-Policy", "same-origin")
 	if v := r.Header.Get("Api-Version"); v != "" && !a.serves(v) {
 		e := Refuse(OtherVersion, "")
-		e.Detail = map[string]any{"server": a.Version, "needed": v}
+		e.Detail = map[string]any{"server": a.Version}
+		if _, _, ok := parseVersion(v); ok { // anything else is not ours to repeat
+			e.Detail["needed"] = v
+		}
 		a.refuse(w, r, nil, e)
 		return
 	}
+	if path.Clean(r.URL.Path) != r.URL.Path {
+		a.refuse(w, r, nil, Refuse(NotFound, ""))
+		return
+	}
 	next, pattern := a.mux.Handler(r)
-	if pattern != "" {
+	if rt, ok := next.(*route); ok {
+		outside.Pattern = pattern
+		if r.Method == http.MethodHead && rt.c.kind != "json" && rt.c.kind != "file" { // it would use up a code or start a stream
+			h.Set("Allow", rt.c.Method)
+			a.refuse(w, r, nil, Refuse(WrongMethod, ""))
+			return
+		}
 		a.mux.ServeHTTP(w, r)
 		return
 	}
@@ -305,7 +429,7 @@ func (a *API) serveHTTP(w http.ResponseWriter, r *http.Request) {
 // of an unread body before it sends an answer on a connection it keeps, so a
 // refused caller could hold it; closing sends the answer at once.
 func (a *API) refuse(w http.ResponseWriter, r *http.Request, c *Call, err error) {
-	if r.ContentLength != 0 {
+	if r.ContentLength != 0 && r.ProtoMajor == 1 {
 		w.Header().Set("Connection", "close")
 	}
 	a.fail(w, r, c, err)
@@ -333,25 +457,28 @@ func Caller(ctx context.Context) *Who { w, _ := ctx.Value(whoKey{}).(*Who); retu
 // admit answers who sends r. A write from a browser must come from the app's
 // own page, whatever it carries and also on a public call: a sign-in carries
 // no cookie and sets one. A program sends neither Origin nor Sec-Fetch-Site
-// and passes.
+// and passes, unless it carries a cookie: then it is a browser too old to say
+// where it comes from.
 func (a *API) admit(r *http.Request, c *Call) (context.Context, error) {
 	ctx := r.Context()
-	if a.site.Check(r) != nil {
+	from := r
+	if c.kind == "socket" { // a GET, but it lets the caller write
+		from = r.Clone(ctx)
+		from.Method = http.MethodPost
+	}
+	mute := from.Header.Get("Origin") == "" && from.Header.Get("Sec-Fetch-Site") == "" && from.Header.Get("Cookie") != ""
+	if a.site.Check(from) != nil || mute && from.Method != http.MethodGet && from.Method != http.MethodHead {
 		return ctx, Refuse(OtherSite, "")
 	}
 	if c.Needs == Public {
 		return ctx, nil
 	}
-	guard := a.Guard
-	if g, ok := ctx.Value(guardKey{}).(Guard); ok {
-		guard = g
-	}
-	who, err := guard(r, c.Needs)
+	who, err := a.guard(ctx)(r, c.Needs)
 	if err != nil {
 		return ctx, err
 	}
-	if who == nil {
-		return ctx, errors.New("the Guard answered nobody and no refusal")
+	if who == nil || who.ID == "" || who.Context == nil {
+		return ctx, errors.New("the Guard answered no refusal, but no ID or no Context either, so nothing would end with the credential")
 	}
 	if a.Actor != nil {
 		named := *who // what the Actor function gets changes no right
@@ -367,34 +494,137 @@ func (a *API) admit(r *http.Request, c *Call) (context.Context, error) {
 	return context.WithValue(ctx, whoKey{}, who), nil
 }
 
+func (a *API) guard(ctx context.Context) Guard {
+	if o, ok := ctx.Value(guardKey{}).(otherGuard); ok && o.a == a {
+		return o.g
+	}
+	return a.Guard
+}
+
+// exchange is one request on its way through a call.
+type exchange struct {
+	api  *API
+	call *Call
+	w    http.ResponseWriter
+	r    *http.Request // its context is ctx
+	ctx  context.Context
+	up   *upload
+	set  []*http.Cookie
+}
+
+// begun is a writer that knows whether the answer has begun: then it can only
+// be broken off, never replaced.
+type begun struct {
+	http.ResponseWriter
+	yes bool
+}
+
+func (b *begun) Unwrap() http.ResponseWriter { return b.ResponseWriter }
+func (b *begun) WriteHeader(status int)      { b.yes = true; b.ResponseWriter.WriteHeader(status) }
+func (b *begun) Write(p []byte) (int, error) { b.yes = true; return b.ResponseWriter.Write(p) }
+
+type exchangeKey struct{}
+
+func exchangeOf(ctx context.Context) *exchange {
+	x, _ := ctx.Value(exchangeKey{}).(*exchange)
+	return x
+}
+
+// Request is the request a handler runs for, without its body and its key,
+// for a library that needs its cookies, its address or its headers. It is nil
+// outside a call.
+func Request(ctx context.Context) *http.Request {
+	x := exchangeOf(ctx)
+	if x == nil {
+		return nil
+	}
+	r := x.r.Clone(ctx)
+	r.Body, r.ContentLength = http.NoBody, 0
+	r.Header.Del("Authorization")
+	return r
+}
+
+// SetCookie sends cookie with the handler's good answer. With a refusal only a
+// cookie that is taken back goes out (a MaxAge under zero), so that a sign-in
+// that fails after all signs nobody in. Call it before the handler returns.
+func SetCookie(ctx context.Context, cookie *http.Cookie) error {
+	x := exchangeOf(ctx)
+	if x == nil {
+		return errors.New("SetCookie outside a call")
+	}
+	if err := cookie.Valid(); err != nil {
+		return err
+	}
+	x.set = append(x.set, cookie)
+	return nil
+}
+
+// cookies puts what the handler set on the answer.
+func (x *exchange) cookies(good bool) {
+	for _, c := range x.set {
+		if good || c.MaxAge < 0 {
+			x.w.Header().Add("Set-Cookie", c.String())
+		}
+	}
+	x.set = nil
+}
+
+// May asks the Guard again, for a permission a call needs only for some of
+// what it is sent. The call names it in MayNeed. The answer is nil or the
+// refusal to return.
+func May(ctx context.Context, permission string) error {
+	x := exchangeOf(ctx)
+	if x == nil || !slices.Contains(x.call.MayNeed, permission) {
+		return fmt.Errorf("the call does not name %q in MayNeed", permission)
+	}
+	r := x.r.Clone(ctx)
+	r.Body, r.ContentLength = http.NoBody, 0
+	_, err := x.api.guard(ctx)(r, permission)
+	return err
+}
+
 // serve runs one call: who, then read, then do. Nothing of the body is
 // touched before the caller is known.
-func (a *API) serve(w http.ResponseWriter, r *http.Request, c *Call) {
+func (a *API) serve(out http.ResponseWriter, r *http.Request, c *Call) {
+	w := &begun{ResponseWriter: out}
+	x := &exchange{api: a, call: c, w: w}
 	defer func() {
 		if p := recover(); p != nil {
 			if p == http.ErrAbortHandler {
 				panic(p)
 			}
-			a.refuse(w, r, c, fmt.Errorf("panic of type %T at %s", p, place()))
+			err := fmt.Errorf("panic of type %T at %s", p, place())
+			if w.yes { // half an answer must not look whole
+				a.Log.ErrorContext(r.Context(), "call broke off", "call", c.Name, "request_id", requestID(r.Context()), "error", err)
+				panic(http.ErrAbortHandler)
+			}
+			x.cookies(false)
+			a.refuse(w, r, c, err)
 		}
 	}()
+	came := r.Context() // ends when the caller leaves
 	ctx, err := a.admit(r, c)
 	if err != nil {
 		a.refuse(w, r, c, err)
 		return
 	}
-	if c.Hold > 0 {
-		done, err := a.hold(Caller(ctx))
+	if c.stays() {
+		done, err := a.hold(Caller(ctx), r)
 		if err != nil {
-			a.refuse(w, r, c, err)
+			a.refuse(w, r.WithContext(ctx), c, err)
 			return
 		}
 		defer done()
+	}
+	if c.stays() || c.kind == "file" || c.in.upload {
 		var end context.CancelFunc
 		ctx, end = a.heldContext(ctx, c.Hold)
 		defer end()
 	}
-	in, err := a.read(w, r, c)
+	x.ctx = context.WithValue(ctx, exchangeKey{}, x)
+	r = r.WithContext(x.ctx)
+	x.r = r
+	in, err := a.read(x)
 	if err == nil {
 		err = fill(r, c, in)
 	}
@@ -402,21 +632,40 @@ func (a *API) serve(w http.ResponseWriter, r *http.Request, c *Call) {
 		a.refuse(w, r, c, err)
 		return
 	}
-	out, err := c.Handle.run(ctx, in.Interface())
-	if c.Hold > 0 {
-		if why := a.ended(ctx); why != nil {
-			err = why
+	answer, err := c.Handle.run(x.ctx, in.Interface())
+	if x.up != nil {
+		if r.ProtoMajor == 1 {
+			w.Header().Set("Connection", "close") // whatever the handler left unread
+		}
+		if x.up.failed != nil { // also when the handler overlooked it
+			err = x.up.failed
+		}
+	}
+	if err != nil && (c.stays() || c.kind == "file") { // a good answer stands, whatever ended meanwhile
+		err = cmp.Or(a.ended(x.ctx), err)
+	}
+	if err == nil {
+		x.cookies(true)
+		if s, ok := answer.(special); ok {
+			if err = s.answer(x); err == nil {
+				return
+			}
 		}
 	}
 	var g good
 	if err == nil {
-		g, err = encode(c, in, out)
+		g, err = encode(c, in, answer)
 	}
-	if err != nil {
+	switch {
+	case err == nil:
+		g.write(w)
+	case came.Err() != nil: // nobody is there to hear it
+		a.Log.InfoContext(r.Context(), "the caller left", "call", c.Name, "request_id", requestID(r.Context()))
+	default:
+		w.Header().Del("Set-Cookie")
+		x.cookies(false)
 		a.fail(w, r, c, err)
-		return
 	}
-	g.write(w)
 }
 
 // place names the first line of the app's own code on the way to a panic.
@@ -433,16 +682,44 @@ func place() string {
 
 func encode(c *Call, in reflect.Value, out any) (good, error) {
 	g := good{status: c.Status}
+	var err error
 	if t, ok := out.(Tagged); ok {
-		g.tag = strconv.Quote(t.Tag())
+		if g.tag, err = quoted(t.Tag()); err != nil {
+			return g, err
+		}
 	}
-	if c.out == nil {
+	if c.kind == "none" {
 		return g, nil
 	}
-	if l, ok := out.(pageAnswer); ok && c.in.page != nil {
-		out = l.page(in.FieldByIndex(c.in.page).Interface().(Page).question)
+	if c.in.page != nil {
+		p := reflect.New(c.Handle.out) // the List may sit inside an answer of the app's own
+		p.Elem().Set(reflect.ValueOf(out))
+		if l, ok := p.Interface().(pageAnswer); ok {
+			if err := l.finish(in.FieldByIndex(c.in.page).Interface().(Page)); err != nil {
+				return g, err
+			}
+			out = p.Interface()
+		}
 	}
-	var err error
-	g.body, err = json.Marshal(out)
+	// An empty list goes out as [], an empty map as {}, as the description says.
+	g.body, err = json.Marshal(out, forWire)
 	return g, err
+}
+
+// forWire writes an answer: names in a fixed order, and omitempty as every Go
+// programmer knows it, which leaves out 0 and false too.
+var forWire = json.JoinOptions(json.Deterministic(true), jsontext.EscapeForJS(true), jsonv1.OmitEmptyWithLegacySemantics(true))
+
+// quoted is tag as a header carries it. A tag nobody could send back would
+// make every save fail without a word, so it fails here.
+func quoted(tag string) (string, error) {
+	for _, c := range []byte(tag) {
+		if c <= ' ' || c == '"' || c >= 0x7f {
+			tag = ""
+		}
+	}
+	if tag == "" {
+		return "", errors.New("the answer's tag is empty or holds a blank, a quote or a letter outside ASCII")
+	}
+	return `"` + tag + `"`, nil
 }
