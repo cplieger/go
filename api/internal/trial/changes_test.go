@@ -24,6 +24,7 @@ func decode(t *testing.T, events []string) (out []api.ChangeMessage) {
 }
 
 func TestChanges(t *testing.T) {
+	t.Parallel()
 	e := start(t)
 	time.AfterFunc(300*time.Millisecond, func() {
 		e.Staff.Changed("7") // nothing for this caller
@@ -46,6 +47,7 @@ func TestChanges(t *testing.T) {
 // told less and less often: a first scan must not make an open page read its
 // list four times a second.
 func TestManyChanges(t *testing.T) {
+	t.Parallel()
 	e := start(t)
 	stop := make(chan struct{})
 	time.AfterFunc(200*time.Millisecond, func() {
@@ -75,6 +77,7 @@ func TestManyChanges(t *testing.T) {
 
 // After Restart, and after every break, ready comes again.
 func TestReadyAfterRestart(t *testing.T) {
+	t.Parallel()
 	e := start(t)
 	time.AfterFunc(200*time.Millisecond, e.Changes.Restart)
 	began := time.Now()
@@ -87,6 +90,7 @@ func TestReadyAfterRestart(t *testing.T) {
 }
 
 func TestMistakesWithChanges(t *testing.T) {
+	t.Parallel()
 	for what, change := range map[string]func(*App, *api.Config){
 		"a call that shows an unknown kind": func(_ *App, c *api.Config) { c.Calls[0].Shows = []string{"films"} },
 		"a kind twice":                      func(a *App, _ *api.Config) { a.Changes.Kind("titles", "titles.read") },

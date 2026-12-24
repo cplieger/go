@@ -125,6 +125,7 @@ const (
 )
 
 func Test01NoPermissionNoStart(t *testing.T) {
+	t.Parallel()
 	for _, needs := range []string{"", "titles.destroy"} {
 		a := NewApp(0)
 		cfg := a.Config()
@@ -136,6 +137,7 @@ func Test01NoPermissionNoStart(t *testing.T) {
 }
 
 func Test02WhoBeforeBody(t *testing.T) {
+	t.Parallel()
 	e := start(t)
 	for head, code := range map[string]string{"": "401 sign_in_needed", read: "403 permission_needed"} {
 		c, err := net.Dial("tcp", strings.TrimPrefix(e.url, "http://"))
@@ -161,6 +163,7 @@ func Test02WhoBeforeBody(t *testing.T) {
 }
 
 func Test03Body(t *testing.T) {
+	t.Parallel()
 	e := start(t)
 	long := strings.Repeat("é", 201)
 	for body, paths := range map[string][]string{
@@ -187,6 +190,7 @@ func Test03Body(t *testing.T) {
 }
 
 func Test04Query(t *testing.T) {
+	t.Parallel()
 	e := start(t)
 	want(t, e.do(t, "GET", "/api/titles?foo=1&limit=2&limit=3&sort=size&language=en&language=xx", "", full), 400, "invalid_request",
 		"query.foo unknown", "query.limit repeated", "query.sort not_allowed", "query.language[1] not_allowed")
@@ -195,6 +199,7 @@ func Test04Query(t *testing.T) {
 }
 
 func Test05Size(t *testing.T) {
+	t.Parallel()
 	e := start(t)
 	want(t, e.do(t, "PUT", "/api/titles/1", `{"name":"`+strings.Repeat("a", 70<<10)+`"}`, full, `If-Match: "1"`), 413, "too_large")
 	want(t, e.do(t, "PUT", "/api/titles/1", good, full, `If-Match: "1"`, "Content-Type: text/plain"), 415, "wrong_content_type")
@@ -217,6 +222,7 @@ type endless struct{}
 func (endless) Read(b []byte) (int, error) { return copy(b, bytes.Repeat([]byte("a"), len(b))), nil }
 
 func Test06And14OneForm(t *testing.T) {
+	t.Parallel()
 	e := start(t)
 	want(t, e.do(t, "GET", "/api/nothing", ""), 404, "not_found")
 	a := e.do(t, "DELETE", "/api/titles/1", "", full)
@@ -235,12 +241,14 @@ func Test06And14OneForm(t *testing.T) {
 }
 
 func Test07Save(t *testing.T) {
+	t.Parallel()
 	e := start(t)
 	want(t, e.do(t, "PUT", "/api/titles/1", good, full), 428, "tag_needed")
 	want(t, e.do(t, "PUT", "/api/titles/1", good, full, `If-Match: "7"`), 412, "changed")
 }
 
 func Test08SameOrderAgain(t *testing.T) {
+	t.Parallel()
 	e := start(t)
 	for _, cred := range []string{full, "Cookie: session=s1"} {
 		a := e.do(t, "POST", "/api/jobs", `{"title":1}`, cred, "Sec-Fetch-Site: same-origin")
@@ -251,6 +259,7 @@ func Test08SameOrderAgain(t *testing.T) {
 }
 
 func Test09Pages(t *testing.T) {
+	t.Parallel()
 	e := start(t)
 	type page struct {
 		Items []Title
@@ -284,6 +293,7 @@ func Test09Pages(t *testing.T) {
 	}
 }
 func Test10Held(t *testing.T) {
+	t.Parallel()
 	e := start(t)
 	got := make(chan answer, 2)
 	for range 2 {
@@ -308,6 +318,7 @@ func Test10Held(t *testing.T) {
 // A browser may write only from the app's own page, whatever it carries. A
 // sign-in is such a write: it carries nothing and would set a cookie.
 func Test11OtherSite(t *testing.T) {
+	t.Parallel()
 	e := start(t)
 	for _, evil := range []string{"Sec-Fetch-Site: cross-site", "Sec-Fetch-Site: same-site", "Origin: https://evil.example"} {
 		for _, carries := range []string{"Cookie: session=s1", full, "X-Nothing: 1"} {
@@ -326,6 +337,7 @@ func Test11OtherSite(t *testing.T) {
 // People type passwords into the wrong field: what was sent is never
 // answered back and never logged.
 func TestValuesStaySecret(t *testing.T) {
+	t.Parallel()
 	e := start(t)
 	for _, body := range []string{`{"name":"hunter2 hunter2 hunter2","password":7}`, `{"name":"hunter2 hunter2 hunter2","password":"hunter2"`, `{"name":"boom","password":"hunter2"}`} {
 		a := e.do(t, "POST", "/api/sign-in?name=hunter2", body)
@@ -336,6 +348,7 @@ func TestValuesStaySecret(t *testing.T) {
 	}
 }
 func Test12Description(t *testing.T) {
+	t.Parallel()
 	api, err := api.New(NewApp(0).Config())
 	if err != nil {
 		t.Fatal(err)
@@ -356,6 +369,7 @@ func Test12Description(t *testing.T) {
 }
 
 func Test13Versions(t *testing.T) {
+	t.Parallel()
 	e := start(t) // serves 1.3
 	for v, status := range map[string]int{"1.0": 200, "1.3": 200, "1.4": 409, "2.0": 409, "0.9": 409, "new": 409} {
 		a := e.do(t, "GET", "/api/me", "", full, "Api-Version: "+v)
@@ -367,6 +381,7 @@ func Test13Versions(t *testing.T) {
 
 // A small request never gets a large answer, however many faults it has.
 func TestManyFaults(t *testing.T) {
+	t.Parallel()
 	e := start(t)
 	var b strings.Builder
 	b.WriteString(`{"` + strings.Repeat("n", 5000) + `":1`)
@@ -380,12 +395,14 @@ func TestManyFaults(t *testing.T) {
 }
 
 func TestBodyWhereNoneIsTaken(t *testing.T) {
+	t.Parallel()
 	e := start(t)
 	want(t, e.do(t, "GET", "/api/me", `{"a":1}`, full), 400, "invalid_request", " no_body_taken")
 	want(t, e.do(t, "GET", "/api/me?a=1", "", full), 400, "invalid_request", "query.a unknown")
 }
 
 func TestSlowBody(t *testing.T) {
+	t.Parallel()
 	a := NewApp(1)
 	a.Keys = map[string]*api.Who{"full": {ID: "key:1", Holds: []string{"titles.edit"}}}
 	cfg := a.Config()
@@ -412,12 +429,14 @@ func TestSlowBody(t *testing.T) {
 
 // A key that carries a foreign cookie along is still checked.
 func TestCookieBesideKey(t *testing.T) {
+	t.Parallel()
 	e := start(t)
 	want(t, e.do(t, "PUT", "/api/titles/1", good, full, "Cookie: session=s1", "Sec-Fetch-Site: cross-site", `If-Match: "1"`), 403, "other_site")
 }
 
 // A held call ends when the key is withdrawn while it waits.
 func TestHeldEndsWithKey(t *testing.T) {
+	t.Parallel()
 	e := start(t)
 	ctx, withdraw := context.WithCancel(context.Background())
 	e.Keys["full"].Context = ctx
@@ -433,6 +452,7 @@ func TestHeldEndsWithKey(t *testing.T) {
 }
 
 func TestActor(t *testing.T) {
+	t.Parallel()
 	a := NewApp(1)
 	a.Keys = map[string]*api.Who{"full": {ID: "key:1", Name: "machine"}}
 	cfg := a.Config()
@@ -459,6 +479,7 @@ func TestActor(t *testing.T) {
 
 // The same calls on a listener with a fixed caller: more people, same rules.
 func TestFor(t *testing.T) {
+	t.Parallel()
 	e := start(t)
 	s := httptest.NewServer(e.api.For(func(_ *http.Request, need string) (*api.Who, error) {
 		if need == "titles.edit" {

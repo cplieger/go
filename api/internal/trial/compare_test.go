@@ -9,6 +9,7 @@ import (
 
 // Each case edits the real description as a release would.
 func TestCompare(t *testing.T) {
+	t.Parallel()
 	h, err := api.New(NewApp(0).Config())
 	if err != nil {
 		t.Fatal(err)

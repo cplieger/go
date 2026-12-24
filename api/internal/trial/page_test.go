@@ -76,6 +76,7 @@ void (() => call("titles.get", { id: "1" }));
 
 // The page's code against the running app, and against wrong answers.
 func TestPage(t *testing.T) {
+	t.Parallel()
 	e := start(t)
 	_, b, err := e.api.Generate()
 	if err != nil {

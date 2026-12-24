@@ -34,6 +34,7 @@ func TestDescribesItself(t *testing.T) {
 // The embedded file is handed out with its comments while it fits, and never
 // once it says something else than the app does.
 func TestEmbeddedDescription(t *testing.T) {
+	t.Parallel()
 	h, err := api.New(NewApp(0).Config())
 	if err != nil {
 		t.Fatal(err)

@@ -15,6 +15,7 @@ import (
 )
 
 func TestFileInParts(t *testing.T) {
+	t.Parallel()
 	e := start(t)
 	a := e.do(t, "GET", "/api/titles/1/poster", "", read)
 	if a.status != 200 || len(a.body) != 1000 || a.head.Get("Content-Type") != "image/png" || a.head.Get("ETag") != `"1000"` {
@@ -37,6 +38,7 @@ func TestFileInParts(t *testing.T) {
 }
 
 func TestFileToSave(t *testing.T) {
+	t.Parallel()
 	e := start(t)
 	a := e.do(t, "GET", "/api/export", "", read)
 	if a.status != 200 || a.body != "1;Title 1\n2;Title 2\n3;Title 3\n" || !strings.HasPrefix(a.head.Get("Content-Disposition"), "attachment; filename") {
@@ -47,6 +49,7 @@ func TestFileToSave(t *testing.T) {
 // A file that breaks off, here because the key is withdrawn, must not look
 // complete.
 func TestFileEndsWithKey(t *testing.T) {
+	t.Parallel()
 	e := start(t)
 	e.ExportHangs = true
 	ctx, withdraw := context.WithCancel(t.Context())
@@ -65,6 +68,7 @@ func TestFileEndsWithKey(t *testing.T) {
 }
 
 func TestUpload(t *testing.T) {
+	t.Parallel()
 	e := start(t)
 	a := e.do(t, "PUT", "/api/titles/1/poster", strings.Repeat("p", 300_000), full, "Content-Type: image/png")
 	if a.status != 200 || a.body != `{"bytes":300000,"type":"image/png"}` {
@@ -122,6 +126,7 @@ func (e *env) events(t *testing.T, path string, n int, heads ...string) (out []s
 }
 
 func TestStream(t *testing.T) {
+	t.Parallel()
 	e := start(t)
 	got := e.events(t, "/api/titles/4/notes", 2, read)
 	if len(got) != 2 || got[0] != `1 {"line":"note 1\nof 4"}` || !strings.HasPrefix(got[1], "2 ") {
@@ -138,6 +143,7 @@ func TestStream(t *testing.T) {
 
 // A stream ends with the key and with the server, and is counted.
 func TestStreamEnds(t *testing.T) {
+	t.Parallel()
 	for name, end := range map[string]func(*env, func()){
 		"key":    func(_ *env, withdraw func()) { withdraw() },
 		"server": func(e *env, _ func()) { e.api.Stop() },
@@ -178,6 +184,7 @@ func (e *env) dial(t *testing.T, heads string) (net.Conn, *bufio.Reader) {
 }
 
 func TestSocket(t *testing.T) {
+	t.Parallel()
 	e := start(t)
 	ctx, withdraw := context.WithCancel(t.Context())
 	e.Keys["full"].Context = ctx
@@ -201,6 +208,7 @@ func TestSocket(t *testing.T) {
 // A foreign page must not open a two-way connection with the visitor's
 // cookie. The browser sends it as a GET, so the usual check lets it pass.
 func TestSocketFromOtherSite(t *testing.T) {
+	t.Parallel()
 	for heads, status := range map[string]string{
 		"Cookie: session=s1\r\nOrigin: https://evil.example\r\n": "403",
 		"Cookie: session=s1\r\nSec-Fetch-Site: cross-site\r\n":   "403",
@@ -215,6 +223,7 @@ func TestSocketFromOtherSite(t *testing.T) {
 }
 
 func TestRedirectAndCookies(t *testing.T) {
+	t.Parallel()
 	e := start(t)
 	c := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	req, _ := http.NewRequest("GET", e.url+"/api/back", nil)
@@ -237,6 +246,7 @@ func TestRedirectAndCookies(t *testing.T) {
 // An answer of the app's own around a List keeps its other fields, and an
 // empty list is a list.
 func TestListInsideAnAnswer(t *testing.T) {
+	t.Parallel()
 	e := start(t)
 	a := e.do(t, "GET", "/api/shelf", "", read)
 	var got struct {
@@ -255,6 +265,7 @@ func TestListInsideAnAnswer(t *testing.T) {
 }
 
 func TestSecondPermission(t *testing.T) {
+	t.Parallel()
 	e := start(t)
 	if a := e.do(t, "PUT", "/api/secret", `{"address":"here","force":false}`, full); a.status != 204 {
 		t.Error(a.status, a.body)
@@ -270,6 +281,7 @@ func TestSecondPermission(t *testing.T) {
 }
 
 func TestMistakesStopTheStart(t *testing.T) {
+	t.Parallel()
 	for what, change := range map[string]func(*api.Config){
 		"a code with two meanings":     func(c *api.Config) { c.Calls[1].Codes = []api.Code{{Name: "changed", Status: 400, About: "x"}} },
 		"a permission twice":           func(c *api.Config) { c.Permissions = append(c.Permissions, c.Permissions[0]) },

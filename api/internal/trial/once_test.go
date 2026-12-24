@@ -21,6 +21,7 @@ const tea = `{"what":"tea"}`
 // The same request again gets the first answer, also while the first still
 // runs; another caller, another value and no value are orders of their own.
 func TestOnce(t *testing.T) {
+	t.Parallel()
 	e := start(t)
 	e.OrderTakes = 200 * time.Millisecond
 	one := "Idempotency-Key: one"
@@ -60,6 +61,7 @@ func TestOnce(t *testing.T) {
 // A phone that loses its line: the work goes on, and the repeat gets its
 // result.
 func TestOnceAfterTheLineBroke(t *testing.T) {
+	t.Parallel()
 	e := start(t)
 	e.OrderTakes = 400 * time.Millisecond
 	ctx, leave := context.WithTimeout(t.Context(), 150*time.Millisecond)
@@ -80,6 +82,7 @@ func TestOnceAfterTheLineBroke(t *testing.T) {
 // What went wrong is not tried again behind the caller's back either: nobody
 // knows how far it came.
 func TestOnceThatFailed(t *testing.T) {
+	t.Parallel()
 	e := start(t)
 	for _, what := range []string{"gold", "poison"} {
 		before := e.count()
@@ -96,6 +99,7 @@ func TestOnceThatFailed(t *testing.T) {
 
 // One caller's values never push out another's, and the oldest goes first.
 func TestOnceForgets(t *testing.T) {
+	t.Parallel()
 	e := start(t)
 	order := func(value string, who ...string) string {
 		return e.do(t, "POST", "/api/orders", tea, append(who, "Idempotency-Key: "+value)...).body
@@ -114,6 +118,7 @@ func TestOnceForgets(t *testing.T) {
 }
 
 func TestOnceMistakes(t *testing.T) {
+	t.Parallel()
 	type with struct{ Repeat api.Once }
 	nothing := func(context.Context, with) (api.None, error) { return api.None{}, nil }
 	for what, c := range map[string]api.Call{

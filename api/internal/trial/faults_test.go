@@ -55,6 +55,7 @@ type plain struct {
 }
 
 func TestFailedSignInSignsNobodyIn(t *testing.T) {
+	t.Parallel()
 	for what, end := range map[string]func() error{
 		"an error": func() error { return errors.New("the store is gone") },
 		"a panic":  func() error { panic("x") },
@@ -75,6 +76,7 @@ func TestFailedSignInSignsNobodyIn(t *testing.T) {
 }
 
 func TestGuardWithoutAnEnd(t *testing.T) {
+	t.Parallel()
 	e := small(t, func(c *api.Config) {
 		c.Guard = func(*http.Request, string) (*api.Who, error) { return &api.Who{ID: "k"}, nil }
 	}, one("GET", "/a", api.Do(func(context.Context, none) (plain, error) { return plain{}, nil })))
@@ -84,6 +86,7 @@ func TestGuardWithoutAnEnd(t *testing.T) {
 // A handler that calls a second API with its context hands on neither its
 // guard nor its caller.
 func TestApiInsideApi(t *testing.T) {
+	t.Parallel()
 	inner := small(t, func(c *api.Config) { c.Calls[1].Needs = api.Public },
 		one("GET", "/closed", api.Do(func(context.Context, none) (plain, error) { return plain{"in"}, nil })),
 		api.Call{Name: "x.open", Method: "GET", Path: "/open", About: "x", Handle: api.Do(func(ctx context.Context, _ none) (plain, error) {
@@ -113,6 +116,7 @@ func TestApiInsideApi(t *testing.T) {
 
 // An old browser says nothing about where a write comes from.
 func TestMuteBrowser(t *testing.T) {
+	t.Parallel()
 	e := small(t, nil, one("POST", "/a", api.Do(func(context.Context, none) (api.None, error) { return api.None{}, nil })))
 	want(t, e.do(t, "POST", "/a", "", key, "Cookie: a=b"), 403, "other_site")
 	if a := e.do(t, "POST", "/a", "", key); a.status != 204 {
@@ -121,6 +125,7 @@ func TestMuteBrowser(t *testing.T) {
 }
 
 func TestHandlerSeesNoKey(t *testing.T) {
+	t.Parallel()
 	e := small(t, nil, one("GET", "/a", api.Do(func(ctx context.Context, _ none) (plain, error) {
 		r := api.Request(ctx)
 		return plain{r.Header.Get("Authorization") + r.Header.Get("X-Seen")}, nil
@@ -132,6 +137,7 @@ func TestHandlerSeesNoKey(t *testing.T) {
 
 // HEAD must not use up a sign-in code or start a stream.
 func TestHeadRunsNoVisit(t *testing.T) {
+	t.Parallel()
 	ran := false
 	e := small(t, nil, one("GET", "/a", api.Do(func(context.Context, none) (api.Redirect, error) { ran = true; return "/b", nil })))
 	req, _ := http.NewRequest("HEAD", e.url+"/a", nil)
@@ -143,6 +149,7 @@ func TestHeadRunsNoVisit(t *testing.T) {
 }
 
 func TestForeignTextIsNotRepeated(t *testing.T) {
+	t.Parallel()
 	e := start(t)
 	a := e.do(t, "GET", "/api/me", "", full, "Api-Version: hunter2")
 	want(t, a, 409, "other_version")
@@ -153,7 +160,7 @@ func TestForeignTextIsNotRepeated(t *testing.T) {
 
 // Checking a list costs nothing per entry beside the entry: a long name above
 // it must not be copied for each.
-func TestLongNameLongList(t *testing.T) {
+func TestLongNameLongList(t *testing.T) { // it counts allocations, so nothing may run beside it
 	type in struct {
 		Body map[string][]int
 	}
@@ -181,6 +188,7 @@ type everyKind struct {
 }
 
 func TestValuesInAnAddress(t *testing.T) {
+	t.Parallel()
 	e := small(t, nil, one("GET", "/a", api.Do(func(_ context.Context, in everyKind) (plain, error) {
 		b, err := json.Marshal(in)
 		return plain{string(b)}, err
@@ -212,6 +220,7 @@ type tree struct {
 }
 
 func TestValuesInABody(t *testing.T) {
+	t.Parallel()
 	type in struct{ Body tree }
 	e := small(t, nil, one("PUT", "/a", api.Do(func(_ context.Context, in in) (tree, error) { return in.Body, nil })))
 	good := `{"name":"a","next":{"name":"b","next":{"name":"c"}},"raw":{"any":[1]},"per":{"en":1},"data":"AQI="}`
@@ -232,6 +241,7 @@ func TestValuesInABody(t *testing.T) {
 // A handler that overlooks a read error must not store half a file and say
 // that all is well.
 func TestOverlookedUploadFault(t *testing.T) {
+	t.Parallel()
 	type in struct{ Body api.Upload }
 	c := one("PUT", "/a", api.Do(func(_ context.Context, in in) (plain, error) {
 		_, _ = io.ReadAll(in.Body)
@@ -253,6 +263,7 @@ func TestOverlookedUploadFault(t *testing.T) {
 }
 
 func TestPanicInTheMiddle(t *testing.T) {
+	t.Parallel()
 	for what, h := range map[string]api.Handler{
 		"stream": api.Do(func(context.Context, none) (api.Stream[plain], error) {
 			return func(_ context.Context, send func(string, plain) error) error { _ = send("", plain{"1"}); panic("x") }, nil
@@ -286,6 +297,7 @@ func (panics) Read([]byte) (int, error) { panic("x") }
 // A file that cannot be opened after all must leave nothing of itself on the
 // refusal, or a browser keeps the refusal as the file.
 func TestFileThatFailsAtOnce(t *testing.T) {
+	t.Parallel()
 	c := one("GET", "/a", api.Do(func(context.Context, none) (api.File, error) {
 		return api.File{Content: broken{}, Name: "a.txt", Tag: "7"}, nil
 	}))
@@ -304,6 +316,7 @@ func (broken) Read([]byte) (int, error) { return 0, errors.New("gone") }
 // A write that was done is answered as done, also when the server stops at
 // that moment: "try again" would do it twice.
 func TestDoneIsDone(t *testing.T) {
+	t.Parallel()
 	var e *env
 	c := one("POST", "/a", api.Do(func(context.Context, none) (plain, error) { e.api.Stop(); return plain{"done"}, nil }))
 	c.Hold = time.Second
@@ -314,6 +327,7 @@ func TestDoneIsDone(t *testing.T) {
 }
 
 func TestListsThatNeverEnd(t *testing.T) {
+	t.Parallel()
 	type in struct {
 		api.Page
 		Team string `header:"X-Team,optional"`
@@ -339,6 +353,7 @@ func TestListsThatNeverEnd(t *testing.T) {
 }
 
 func TestClosedTabIsNoFault(t *testing.T) {
+	t.Parallel()
 	in := make(chan struct{})
 	c := one("GET", "/a", api.Do(func(ctx context.Context, _ none) (api.None, error) {
 		close(in)
@@ -370,6 +385,7 @@ type tagged struct {
 func (t tagged) Tag() string { return t.V }
 
 func TestTagNobodyCanSend(t *testing.T) {
+	t.Parallel()
 	type in struct {
 		V string `query:"v,optional"`
 	}
@@ -383,6 +399,7 @@ func TestTagNobodyCanSend(t *testing.T) {
 
 // A proxy that compresses turns "1" into W/"1".
 func TestWeakTag(t *testing.T) {
+	t.Parallel()
 	e := start(t)
 	if a := e.do(t, "PUT", "/api/titles/1", good, full, `If-Match: W/"1"`); a.status != 200 {
 		t.Error(a.status, a.body)
@@ -392,6 +409,7 @@ func TestWeakTag(t *testing.T) {
 }
 
 func TestTwoContentTypes(t *testing.T) {
+	t.Parallel()
 	e := start(t)
 	req, _ := http.NewRequest("PUT", e.url+"/api/titles/1", strings.NewReader(good))
 	req.Header = http.Header{"Authorization": {"Bearer full"}, "If-Match": {`"1"`}, "Content-Type": {"application/json", "text/plain"}}
@@ -406,6 +424,7 @@ func TestTwoContentTypes(t *testing.T) {
 }
 
 func TestCrookedAddresses(t *testing.T) {
+	t.Parallel()
 	e := start(t)
 	for _, path := range []string{"//api/me", "/api//me", "/api/%2e%2e/api/me", "/api/me/", "/api/x/%2E%2E/me"} {
 		if a := e.do(t, "GET", path, "", full); a.status != 404 || a.Code != "not_found" {
@@ -415,6 +434,7 @@ func TestCrookedAddresses(t *testing.T) {
 }
 
 func TestNoForeignRedirect(t *testing.T) {
+	t.Parallel()
 	for _, to := range []api.Redirect{"//evil.example", "https://evil.example", `/\evil.example`, "/\t/evil.example", "evil"} {
 		e := small(t, nil, one("GET", "/a", api.Do(func(context.Context, none) (api.Redirect, error) { return to, nil })))
 		if a := e.do(t, "GET", "/a", "", key); a.status != 500 {
@@ -442,6 +462,7 @@ func give[T any]() api.Handler {
 }
 
 func TestMoreMistakesStopTheStart(t *testing.T) {
+	t.Parallel()
 	type wrongField struct {
 		ID string `path:"ID"`
 	}
@@ -491,6 +512,7 @@ type plainList struct {
 }
 
 func TestDescriptionSaysWhoMay(t *testing.T) {
+	t.Parallel()
 	e := small(t, func(c *api.Config) {
 		c.Permissions = []api.Permission{{Name: "own.password", About: "Change your own password.", PeopleOnly: true}}
 		c.Calls[0].Needs = "own.password"
