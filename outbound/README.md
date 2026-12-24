@@ -9,6 +9,7 @@ go get github.com/cplieger/go/outbound@latest
 | Package | For |
 | --- | --- |
 | [httpclient](#httpclient) | a client that repeats what is worth repeating and keeps keys out of logs |
+| [rest](#rest) | another program's JSON API, such as Plex's or Sonarr's |
 | [site](site) | one pace for one foreign site: wait when told, stop after a refused key |
 | [ssrf](#ssrf) | requests to an address a stranger wrote |
 | [httpcache](#httpcache) | repeated reads at the price of a question |
@@ -33,7 +34,7 @@ if err != nil {
 - `LogSafeError` makes the error of your own `client.Do` safe to log.
 - `New` stays on the first host when a server redirects; `client.CheckRedirect = httpclient.RedirectPolicy(...)` or `RefuseAllRedirects` changes that.
 - `CATransport` trusts one private CA.
-- One try is one request, but Go itself sends a GET again when a connection that was kept breaks before the answer. For a service that takes changes as GET, set `DisableKeepAlives` on the `Transport`.
+- One try is one request, but Go itself sends a GET again when a connection that was kept breaks before the answer. For a GET that changes something use `rest` with `Once`, or set `DisableKeepAlives` on the `Transport`.
 - **Proxy:** the environment does not count unless the app says so:
 
 ```go
@@ -47,6 +48,27 @@ client := httpclient.New(10*time.Second, httpclient.WithProxy(proxy))
 `ProxyConnectErrorOf` tells a proxy that failed from a server that did.
 
 It does not break the circuit, share a budget of tries between calls, or make up an `Idempotency-Key`: the app knows when two requests are the same.
+
+## rest
+
+Another program's JSON API: the address a person typed, the key, the tries, the limit and an error that says where the answer does not fit.
+
+```go
+plex, err := rest.New(address, httpclient.New(30*time.Second), func(r *http.Request) {
+	r.Header.Set("X-Plex-Token", token.Reveal())
+})
+if err != nil {
+	return fmt.Errorf("PLEX_URL: %w", err) // such as "the address must begin with http:// or https://"
+}
+var show Show
+err = plex.Do(ctx, rest.Request{Route: "/library/metadata/{id}", Path: []string{id}}, &show)
+// GET /library/metadata/{id}: the answer does not fit at /list/[]/year: it has a text, wanted is int
+```
+
+- A GET is tried three times, also when its answer breaks off; everything else once, and so is a GET with `Once: true`, for a service that takes changes as GET. `Retry` changes that.
+- Errors: `*httpclient.StatusError`, `*httpclient.ResponseTooLargeError`, or `*rest.AnswerError` for an answer that came whole and does not fit. None holds the address, a value, the key or a word of the answer.
+- It reads as `core/jsonx` does; `jsonx.Int` and `jsonx.LooseInt` are for numbers that sometimes come as text.
+- With a client that has no rule for redirects none is followed: Go would take a key in a header of its own along.
 
 ## ssrf
 
