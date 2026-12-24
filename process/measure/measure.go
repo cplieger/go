@@ -1,434 +1,319 @@
-// Package measure declares a service's series once, records or reads their
-// current values, and serves them: Handler as Prometheus text format 0.0.4,
-// and Gather and GatherOf as structured values for tests and charts. It uses
-// only the standard library.
+// Package measure gives an app the numbers Prometheus reads:
 //
-// Every declaration states its unit, kind and labels, and with WithExport
-// where it is served. Construction never panics on a bad declaration: the
-// error is captured into the metric and surfaces at registration, where
-// Register returns it and MustRegister panics. Such a metric records nothing
-// (one warning on the first dropped record) and Handler emits nothing for
-// it. A record path panics on a label-arity mismatch, a value outside a
-// WithValues list, a negative Counter.Add or an undeclared StateSet.Set state.
+//	numbers := measure.New("subflux", version, log)
+//	saved := numbers.Counter("saved_total", "Subtitles saved, by site.", measure.Label{Name: "site", Values: sites})
+//	saved.Add(1, "opensubtitles") // subflux_saved_total{site="opensubtitles"}
+//	http.Handle("/metrics", numbers)
 //
-// Registry handlers, GatherOf and record paths are safe concurrently with
-// registration. What is left out by design is listed in the README.
+// Whoever can read the page sees every label, so none may hold a name, a
+// title or an address. A number is made once, when the app starts; a wrong
+// name, one that stands twice, or a wrong number of label values is a mistake
+// in the program and panics.
 package measure
 
 import (
-	"errors"
-	"io"
+	"context"
+	"fmt"
 	"log/slog"
-	"math"
+	"maps"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
+	"time"
 )
 
-// helpEscaper escapes backslashes and newlines in HELP text per Prometheus exposition format.
-var helpEscaper = strings.NewReplacer(`\`, `\\`, "\n", `\n`)
+// Label is one label of a number. If Values holds every value it can have, a
+// Counter or Histogram shows each of them from the start, so that an alarm
+// sees the first failure too.
+type Label struct {
+	Name   string
+	Values []string
+}
 
-// Go and process family names, defined once so the reservation list
-// (processFamilyNames) and the builders (processFamiliesOf, runtimeFamilies)
-// cannot drift. The go_memstats_* names other than the heap allocation one
-// live only in runtimeFamilies.
-const (
-	pmGCDuration      = "go_gc_duration_seconds"
-	pmGOGC            = "go_gc_gogc_percent"
-	pmGOMEMLIMIT      = "go_gc_gomemlimit_bytes"
-	pmGoroutines      = "go_goroutines"
-	pmGoInfo          = "go_info"
-	pmHeapAllocBytes  = "go_memstats_heap_alloc_bytes"
-	pmLastGC          = "go_memstats_last_gc_time_seconds"
-	pmGOMAXPROCS      = "go_sched_gomaxprocs_threads"
-	pmThreads         = "go_threads"
-	pmGCPauseTotal    = "process_gc_pause_seconds_total"
-	pmUptime          = "process_uptime_seconds"
-	pmStartTime       = "process_start_time_seconds"
-	pmCPUTotal        = "process_cpu_seconds_total"
-	pmResidentBytes   = "process_resident_memory_bytes"
-	pmOpenFDs         = "process_open_fds"
-	pmMaxFDs          = "process_max_fds"
-	pmVirtualBytes    = "process_virtual_memory_bytes"
-	pmVirtualMaxBytes = "process_virtual_memory_max_bytes"
-	pmNetReceive      = "process_network_receive_bytes_total"
-	pmNetTransmit     = "process_network_transmit_bytes_total"
-)
-
-// processFamilyNames are the family names processGather can emit, sorted.
-// NewRegistry reserves them, and processSummarySeries, so a user metric
-// colliding with one fails at Register instead of producing a duplicate
-// "# TYPE" line or series that breaks the scrape.
-var processFamilyNames = func() []string {
-	names := []string{
-		pmGCDuration, pmGoroutines, pmGoInfo, pmLastGC, pmThreads,
-		pmGCPauseTotal, pmUptime, pmStartTime, pmCPUTotal, pmResidentBytes,
-		pmOpenFDs, pmMaxFDs, pmVirtualBytes, pmVirtualMaxBytes, pmNetReceive, pmNetTransmit,
-	}
-	names = slices.Grow(names, len(runtimeFamilies))
-	for i := range runtimeFamilies {
-		names = append(names, runtimeFamilies[i].name)
-	}
-	slices.Sort(names)
-	return names
-}()
-
-// processSummarySeries are the series names the go_gc_duration_seconds
-// summary writes beside its quantiles.
-var processSummarySeries = []string{pmGCDuration + suffixSum, pmGCDuration + suffixCount}
-
-// Go and process HELP text for the families built outside runtimeFamilies.
-const (
-	helpGCDuration = "Stop-the-world pause durations of recent garbage collections in seconds."
-	helpGoroutines = "Number of goroutines that currently exist."
-	helpGoInfo     = "Information about the Go environment, with the Go version as a label."
-	helpHeapAlloc  = "Number of heap bytes allocated and currently in use."
-	helpLastGC     = "Time of the last garbage collection in seconds since the Unix epoch."
-	helpThreads    = "Number of operating system threads the Go runtime has created."
-	helpGCPause    = "Total GC pause time"
-	helpUptime     = "Process uptime"
-	helpStartTime  = "Start time of the process since unix epoch in seconds"
-	helpCPU        = "Total user and system CPU time spent in seconds"
-	helpResident   = "Resident memory size in bytes"
-	helpOpenFDs    = "Number of open file descriptors"
-	helpMaxFDs     = "Maximum number of open file descriptors"
-	helpVirtual    = "Virtual memory size in bytes."
-	helpVirtualMax = "Soft limit on the process's virtual memory size in bytes."
-	helpNetRx      = "Bytes received over the network in the process's network namespace."
-	helpNetTx      = "Bytes sent over the network in the process's network namespace."
-)
-
-// Registry holds a collection of metrics to be served.
+// Registry holds an app's numbers and answers them over HTTP.
 type Registry struct {
-	names map[string]string
-	// err is a construction error captured by NewRegistry (an invalid
-	// prefix). Every registration reports it, so a registry that cannot
-	// produce a valid metric name refuses rather than emitting one.
-	err               error
-	logger            *slog.Logger
-	members           map[*declMeta]struct{}
-	declared          []*declMeta // the members in registration order
-	prefix            string
-	groups            [groupCount][]instrument
-	collectors        []*Collector
-	descs             []*Desc // ExportChartdata descs registered on their own
-	collectorFamilies int     // descs across collectors, for slice capacities
-	mu                sync.RWMutex
+	app    string
+	log    *slog.Logger
+	page   sync.Mutex // one reader after the other
+	mu     sync.Mutex
+	all    []*family
+	reads  []read
+	readOK *Gauge
 }
 
-// The page's family groups, in page order; each holds its instruments in
-// registration order.
-const (
-	groupLabeledCounters = iota
-	groupCounters
-	groupLabeledGauges // with the state sets and info series, which render as gauges
-	groupGauges
-	groupHistograms
-	groupLabeledHistograms
-	groupCount
-)
-
-// instrument is a recorded declaration the registry holds.
-type instrument interface {
-	Declared
-	// family renders the instrument for the page; ok is false when it has
-	// no series.
-	family() (fam metricFamily, ok bool)
-	gather() Family
+type read struct {
+	name string
+	do   func(context.Context) error
 }
 
-// instrumentCount is the number of instruments registered. Callers hold r.mu.
-func (r *Registry) instrumentCount() int {
-	n := 0
-	for _, g := range r.groups {
-		n += len(g)
-	}
-	return n
+// family is all series of one name.
+type family struct {
+	log    *slog.Logger
+	name   string
+	help   string
+	kind   string
+	labels []Label
+	bounds []float64 // of a histogram
+	mu     sync.Mutex
+	series map[string]*series
 }
 
-// NewRegistry creates a registry that prefixes every metric name it
-// registers with prefix and "_". Construction through NewRegistry is
-// mandatory: the zero Registry panics on the first registration. An invalid
-// prefix is captured and returned by every Register and MustRegister, the
-// door every other construction error uses.
-func NewRegistry(prefix string, opts ...RegistryOption) *Registry {
-	r := &Registry{
-		prefix:  prefix,
-		names:   make(map[string]string),
-		members: make(map[*declMeta]struct{}),
-	}
-	for _, o := range opts {
-		if o != nil {
-			o(r)
-		}
-	}
-	if prefix != "" {
-		if err := checkMetricName(prefix); err != nil {
-			r.err = declarationError(prefix, prefix, "invalid registry prefix", err)
-		}
-	}
-	for _, n := range slices.Concat(processFamilyNames, processSummarySeries) {
-		r.names[n] = "process metric"
-	}
+type series struct {
+	labels string // as the page shows them
+	value  float64
+	counts []uint64 // of a histogram, one for each bound
+	count  uint64
+}
+
+// New returns the numbers of an app. Each name gets app and "_" in front.
+// version shows in app_build_info. The process's own numbers come with it.
+func New(app, version string, log *slog.Logger) *Registry {
+	r := &Registry{app: app, log: log}
+	r.Gauge("build_info", "The running version.", Label{Name: "version"}).Set(1, version)
+	r.readOK = r.Gauge("read_ok", "1 if these numbers could be read just now, 0 if they are from before.", Label{Name: "numbers"})
 	return r
 }
 
-// prefixed joins the registry prefix to a metric name (prefix_name). An empty
-// prefix returns the name unchanged.
-func (r *Registry) prefixed(name string) string {
-	if r.prefix == "" {
-		return name
-	}
-	return r.prefix + "_" + name
-}
+var goodName = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
-// reserveName records the exposition family name a metric occupies and
-// returns an error if another metric already claims it. The family name is
-// the identifier that appears in the "# TYPE" line; every metric type uses
-// its registered name verbatim. Family names must be unique across the whole
-// registry and across types, because a duplicate "# TYPE" line makes
-// Prometheus parsers reject the entire scrape. The collision surfaces through
-// the registration doors: Register returns it, MustRegister panics.
-// Callers must hold r.mu.
-func (r *Registry) reserveName(family, kind string) error {
-	if _, ok := r.names[family]; ok {
-		return declarationError(family, "", "metric family name collides with an already-registered family; "+
-			"metric family names must be unique across the registry", nil)
-	}
-	r.names[family] = kind
-	return nil
-}
-
-// reserveHistogramFamily reserves the histogram base name plus the derived
-// _bucket/_sum/_count series names a histogram emits in both writers. The
-// reservation is transactional: on a collision, the names already claimed by
-// this call are released, so a failed registration leaves the registry's
-// name table exactly as it was. Callers must hold r.mu.
-func (r *Registry) reserveHistogramFamily(name, kind string) error {
-	families := [4]string{name, name + suffixBucket, name + suffixSum, name + suffixCount}
-	for i, f := range families {
-		if err := r.reserveName(f, kind); err != nil {
-			for _, claimed := range families[:i] {
-				delete(r.names, claimed)
-			}
-			return err
-		}
-	}
-	return nil
-}
-
-// releaseFamily frees the names reserveName or, for a histogram,
-// reserveHistogramFamily claimed for name. Callers must hold r.mu.
-func (r *Registry) releaseFamily(name string, histogram bool) {
-	delete(r.names, name)
-	if histogram {
-		delete(r.names, name+suffixBucket)
-		delete(r.names, name+suffixSum)
-		delete(r.names, name+suffixCount)
-	}
-}
-
-// Metric is implemented by every metric type in this package: *Counter,
-// *Gauge, *LabeledCounter, *LabeledGauge, *StateSet, *Info, *Histogram,
-// *LabeledHistogram, *Collector, and *Desc, which registers on its own only
-// with [ExportChartdata] and then serves nothing. The interface is sealed
-// (its method is unexported): a scrape-time value comes from a function
-// given to NewCollector, not from a type implementing an interface.
-type Metric interface {
-	// registerInto validates and attaches the metric to r. Callers hold r.mu.
-	registerInto(r *Registry) error
-}
-
-// errNilMetric is the error Register returns (and MustRegister panics with)
-// when handed a nil Metric — either a nil interface value or a typed-nil
-// pointer such as (*Counter)(nil). Guarded explicitly so the error-returning
-// door reports the bad argument instead of dereferencing it.
-var errNilMetric = errors.New("measure: Register called with nil metric")
-
-// Register adds a metric to the registry. It returns the error the metric
-// captured at construction (an invalid name, label set or buckets, or a
-// declaration that contradicts itself, as docs/declarations.md lists), and an
-// error when m is nil, already registered, or its family name collides with
-// one the registry holds. A collector returns the errors [NewCollector]
-// captured. On error the registry is unchanged; a metric refused for a name
-// collision can be registered elsewhere, while a construction error is
-// permanent.
-func (r *Registry) Register(m Metric) error {
-	if m == nil {
-		return errNilMetric
-	}
+func (r *Registry) add(kind, name, help string, bounds []float64, labels []Label) *family {
+	f := &family{log: r.log, name: r.app + "_" + name, help: help, kind: kind, bounds: bounds, labels: labels, series: map[string]*series{}}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return m.registerInto(r)
-}
-
-// MustRegister registers each metric in turn and panics on the first error
-// (the client_golang shape). It is the door for package-level var metric
-// sets, whose init-time registration has no caller to hand an error to.
-func (r *Registry) MustRegister(ms ...Metric) {
-	for _, m := range ms {
-		if err := r.Register(m); err != nil {
-			panic(err)
+	if !goodName.MatchString(f.name) || slices.ContainsFunc(r.all, func(o *family) bool { return o.name == f.name }) {
+		panic(fmt.Sprintf("measure: %q is no good name or stands twice", f.name))
+	}
+	for _, l := range labels {
+		if !goodName.MatchString(l.Name) || l.Name == "le" {
+			panic(fmt.Sprintf("measure: %s: %q is no good label", f.name, l.Name))
 		}
 	}
+	r.all = append(r.all, f)
+	return f
 }
 
-// admit records meta as a member of r. Callers hold r.mu.
-func (r *Registry) admit(meta *declMeta) {
-	r.members[meta] = struct{}{}
-	r.declared = append(r.declared, meta)
+// Counter is a number that only grows.
+type Counter struct{ f *family }
+
+// Counter makes one; by custom its name ends in _total.
+func (r *Registry) Counter(name, help string, labels ...Label) *Counter {
+	c := &Counter{r.add("counter", name, help, nil, labels)}
+	c.f.seed(nil)
+	return c
 }
 
-// register runs the shared registration flow and appends the metric to its
-// page group. The CAS on registered is the only order between two registries
-// registering one value at once (their locks are independent), so only its
-// winner reads or writes the name, and the loser's error cannot name it. A
-// reservation failure rolls the flag back. Callers must hold r.mu.
-func (r *Registry) register(m instrument, group int, mErr error, registered *atomic.Bool, kind string,
-	reserve func(name, kind string) error, rename func(name string),
-) error {
-	if r.err != nil {
-		return r.err
+// Add adds n, which must not be negative.
+func (c *Counter) Add(n float64, values ...string) {
+	if n >= 0 {
+		c.f.change(values, func(s *series) { s.value += n })
 	}
-	if mErr != nil {
-		return mErr
-	}
-	if !registered.CompareAndSwap(false, true) {
-		return errors.New("measure: " + kind + " already registered")
-	}
-	meta := m.declared()
-	name := r.prefixed(meta.base)
-	if err := reserve(name, kind); err != nil {
-		registered.Store(false)
-		return err
-	}
-	rename(name)
-	meta.final.Store(&name)
-	r.admit(meta)
-	r.groups[group] = append(r.groups[group], m)
-	return nil
 }
 
-func (c *Counter) registerInto(r *Registry) error {
-	if c == nil {
-		return errNilMetric
-	}
-	return r.register(c, groupCounters, c.err, &c.registered, "counter", r.reserveName,
-		func(name string) { c.name = name })
+// Gauge is a number that goes up and down. It shows once it was set.
+type Gauge struct{ f *family }
+
+// Gauge makes one.
+func (r *Registry) Gauge(name, help string, labels ...Label) *Gauge {
+	return &Gauge{r.add("gauge", name, help, nil, labels)}
 }
 
-func (g *Gauge) registerInto(r *Registry) error {
-	if g == nil {
-		return errNilMetric
-	}
-	return r.register(g, groupGauges, g.err, &g.registered, "gauge", r.reserveName,
-		func(name string) { g.name = name })
+// Set sets it.
+func (g *Gauge) Set(v float64, values ...string) {
+	g.f.change(values, func(s *series) { s.value = v })
 }
 
-func (lc *LabeledCounter) registerInto(r *Registry) error {
-	if lc == nil {
-		return errNilMetric
-	}
-	return r.register(lc, groupLabeledCounters, lc.err, &lc.registered, "labeled counter", r.reserveName, lc.rename)
+// SetTime sets it to t in Unix seconds; the name should end in
+// _timestamp_seconds.
+func (g *Gauge) SetTime(t time.Time, values ...string) {
+	g.Set(float64(t.UnixMilli())/1000, values...)
 }
 
-func (lg *LabeledGauge) registerInto(r *Registry) error {
-	if lg == nil {
-		return errNilMetric
+// Only sets it to 1 for these values and to 0 for every other value of the
+// last label, which must list its Values: the one state of many.
+func (g *Gauge) Only(values ...string) {
+	last := len(g.f.labels) - 1
+	for _, v := range g.f.labels[last].Values {
+		if v != values[last] {
+			g.Set(0, append(slices.Clone(values[:last]), v)...)
+		}
 	}
-	return r.register(lg, groupLabeledGauges, lg.err, &lg.registered, "labeled gauge", r.reserveName, lg.rename)
+	g.Set(1, values...)
 }
 
-func (s *StateSet) registerInto(r *Registry) error {
+// Replace puts what fill sets in place of everything there was, in one step.
+// It is for numbers that come and go, such as one for each open problem.
+func (g *Gauge) Replace(fill func(set func(v float64, values ...string))) {
+	fresh := &family{log: g.f.log, name: g.f.name, labels: g.f.labels, series: map[string]*series{}}
+	fill((&Gauge{fresh}).Set)
+	g.f.mu.Lock()
+	defer g.f.mu.Unlock()
+	g.f.series = fresh.series
+}
+
+// Histogram counts how many of its values are at or below each bound.
+type Histogram struct{ f *family }
+
+// Seconds are bounds for the time a request or a short work takes.
+var Seconds = []float64{.005, .01, .025, .05, .1, .25, .5, 1, 2.5, 5, 10, 30, 60, 300}
+
+// Histogram makes one. The bounds must grow.
+func (r *Registry) Histogram(name, help string, bounds []float64, labels ...Label) *Histogram {
+	h := &Histogram{r.add("histogram", name, help, slices.Clone(bounds), labels)}
+	h.f.seed(nil)
+	return h
+}
+
+// Observe counts v.
+func (h *Histogram) Observe(v float64, values ...string) {
+	h.f.change(values, func(s *series) {
+		s.value += v
+		s.count++
+		for i, b := range h.f.bounds {
+			if v <= b {
+				s.counts[i]++
+			}
+		}
+	})
+}
+
+// Requests makes the two numbers every web app has, http_requests_total and
+// http_request_duration_seconds, and returns what counts one request, for
+// serve.Config.Count. route must be the address as the app wrote it, with its
+// placeholders, never as it was asked for.
+func (r *Registry) Requests() func(method, route string, status int, took time.Duration) {
+	n := r.Counter("http_requests_total", "Answered requests.", Label{Name: "method"}, Label{Name: "path"}, Label{Name: "status"})
+	d := r.Histogram("http_request_duration_seconds", "How long answers took.", Seconds)
+	return func(method, route string, status int, took time.Duration) {
+		n.Add(1, method, route, strconv.Itoa(status))
+		d.Observe(took.Seconds())
+	}
+}
+
+// Read has do called each time somebody asks for the page, to set the numbers
+// that are not counted as they happen. When it fails, they stay as they were
+// and app_read_ok{numbers="name"} is 0.
+func (r *Registry) Read(name string, do func(context.Context) error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.reads = append(r.reads, read{name, do})
+}
+
+// many is the number of series of one name that is surely a mistake.
+const many = 2000
+
+// change changes the series with these label values, which it makes if needed.
+func (f *family) change(values []string, change func(*series)) {
+	if len(values) != len(f.labels) {
+		panic(fmt.Sprintf("measure: %s has %d labels, not %d", f.name, len(f.labels), len(values)))
+	}
+	key := strings.Join(values, "\xff")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	s := f.series[key]
 	if s == nil {
-		return errNilMetric
-	}
-	return r.register(s, groupLabeledGauges, s.err, &s.registered, "state set", r.reserveName, s.rename)
-}
-
-func (i *Info) registerInto(r *Registry) error {
-	if i == nil {
-		return errNilMetric
-	}
-	return r.register(i, groupLabeledGauges, i.err, &i.registered, "info series", r.reserveName, i.rename)
-}
-
-func (h *Histogram) registerInto(r *Registry) error {
-	if h == nil {
-		return errNilMetric
-	}
-	return r.register(h, groupHistograms, h.err, &h.registered, "histogram", r.reserveHistogramFamily,
-		func(name string) { h.name = name })
-}
-
-func (lh *LabeledHistogram) registerInto(r *Registry) error {
-	if lh == nil {
-		return errNilMetric
-	}
-	return r.register(lh, groupLabeledHistograms, lh.err, &lh.registered, "labeled histogram", r.reserveHistogramFamily, lh.rename)
-}
-
-// rename writes the registered name under the series lock, which guards
-// every read of it on the record paths.
-func (s *series) rename(name string) {
-	s.mu.Lock()
-	s.name = name
-	s.mu.Unlock()
-}
-
-// Handler returns an HTTP handler serving Prometheus text format. Each request
-// runs every registered collector with the request's context.
-func (r *Registry) Handler() http.HandlerFunc {
-	return func(w http.ResponseWriter, req *http.Request) {
-		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		if _, err := io.WriteString(w, encodePrometheus(r.collect(req.Context()))); err != nil {
-			orDefault(r.logger).Debug(eventExpositionWriteFailed, "error_type", errorClass(err))
+		s = &series{labels: f.show(values), counts: make([]uint64, len(f.bounds))}
+		f.series[key] = s
+		if len(f.series) == many {
+			f.log.Warn("a number has very many label values, look for one that never repeats", "name", f.name, "series", many)
 		}
 	}
+	change(s)
 }
 
-// RegistryOption configures NewRegistry.
-type RegistryOption func(*Registry)
-
-// WithLogger sets the logger for the lines the registry writes while it
-// serves or gathers: a failed write of the exposition and a registered
-// collector's problems. A nil logger, like none, means slog.Default at the
-// time of each line. Lines a metric writes when it is recorded, and the
-// process-metric lines, which every registry in the process shares, go to
-// slog.Default.
-func WithLogger(l *slog.Logger) RegistryOption {
-	return func(r *Registry) { r.logger = l }
-}
-
-// orDefault is l, or slog.Default at the moment of the call when l is nil.
-func orDefault(l *slog.Logger) *slog.Logger {
-	if l != nil {
-		return l
+// seed makes a series for each combination of the values the labels list, if
+// all of them do.
+func (f *family) seed(values []string) {
+	if len(values) == len(f.labels) {
+		f.change(values, func(*series) {})
+		return
 	}
-	return slog.Default()
+	for _, v := range f.labels[len(values)].Values {
+		f.seed(append(slices.Clone(values), v))
+	}
 }
 
-// formatValue renders a float64 metric value in its canonical exposition form.
-// Non-finite values use the spec tokens "+Inf"/"-Inf"/"NaN". A finite value
-// that is exactly integral and within the int64-exact range renders as a bare
-// integer (e.g. "42", "1718193600"). Everything else uses the shortest
-// round-trippable form (strconv 'g'), which preserves full precision and never
-// floors a small magnitude to zero the way a fixed-precision %.6f would.
-func formatValue(v float64) string {
-	switch {
-	case math.IsInf(v, 1):
-		return "+Inf"
-	case math.IsInf(v, -1):
-		return "-Inf"
-	case math.IsNaN(v):
-		return "NaN"
+var escape = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`)
+
+func (f *family) show(values []string) string {
+	parts := make([]string, len(values))
+	for i, v := range values {
+		parts[i] = f.labels[i].Name + `="` + escape.Replace(strings.ToValidUTF8(v, "\uFFFD")) + `"`
 	}
-	if v >= -1e15 && v <= 1e15 && v == float64(int64(v)) {
-		return strconv.FormatInt(int64(v), 10)
-	}
-	return strconv.FormatFloat(v, 'g', -1, 64)
+	return strings.Join(parts, ",")
 }
+
+// ServeHTTP answers all numbers in Prometheus' text format 0.0.4.
+func (r *Registry) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	r.page.Lock()
+	defer r.page.Unlock()
+	r.mu.Lock()
+	reads, all := slices.Clone(r.reads), slices.Clone(r.all)
+	r.mu.Unlock()
+	for _, one := range reads {
+		ok := 1.0
+		if err := one.safely(req.Context()); err != nil {
+			ok = 0
+			r.log.Warn("numbers could not be read, the page shows them as they were", "numbers", one.name, "error", err)
+		}
+		r.readOK.Set(ok, one.name)
+	}
+	var page []byte
+	for _, f := range all {
+		page = f.write(page)
+	}
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+	_, _ = w.Write(process(page))
+}
+
+func (r read) safely(ctx context.Context) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("it crashed: %v", p)
+		}
+	}()
+	return r.do(ctx)
+}
+
+func (f *family) write(page []byte) []byte {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.series) == 0 {
+		return page
+	}
+	page = head(page, f.name, f.help, f.kind)
+	for _, key := range slices.Sorted(maps.Keys(f.series)) {
+		s := f.series[key]
+		if f.kind != "histogram" {
+			page = line(page, f.name, s.labels, s.value)
+			continue
+		}
+		with := s.labels
+		if with != "" {
+			with += ","
+		}
+		for i, b := range f.bounds {
+			page = line(page, f.name+"_bucket", with+`le="`+number(b)+`"`, float64(s.counts[i]))
+		}
+		page = line(page, f.name+"_bucket", with+`le="+Inf"`, float64(s.count))
+		page = line(page, f.name+"_sum", s.labels, s.value)
+		page = line(page, f.name+"_count", s.labels, float64(s.count))
+	}
+	return page
+}
+
+func head(page []byte, name, help, kind string) []byte {
+	return fmt.Appendf(page, "# HELP %s %s\n# TYPE %s %s\n", name, strings.NewReplacer(`\`, `\\`, "\n", `\n`).Replace(help), name, kind)
+}
+
+func line(page []byte, name, labels string, v float64) []byte {
+	if labels != "" {
+		labels = "{" + labels + "}"
+	}
+	return fmt.Appendf(page, "%s%s %s\n", name, labels, number(v))
+}
+
+// number writes v as Prometheus reads it; +Inf, -Inf and NaN too.
+func number(v float64) string { return strconv.FormatFloat(v, 'g', -1, 64) }
