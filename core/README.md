@@ -2,6 +2,10 @@
 
 Building blocks for Go services that need nothing but Go's own library. An app compiles only the packages it imports.
 
+```sh
+go get github.com/cplieger/go/core@latest
+```
+
 | Package | For |
 | --- | --- |
 | [filesafe](filesafe) | files that survive a crash, a full disk and a second process; locks; private folders |

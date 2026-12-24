@@ -2,6 +2,10 @@
 
 What a running Go service needs around its work.
 
+```sh
+go get github.com/cplieger/go/process@latest
+```
+
 | Package | For |
 | --- | --- |
 | [job](job) | background jobs: by hand or by time, progress, cancel, history, never two in one lane |

@@ -2,6 +2,10 @@
 
 Calls from a Go service to other services: what went wrong and whether to try again, addresses a stranger may name, and answers that cost nothing twice.
 
+```sh
+go get github.com/cplieger/go/outbound@latest
+```
+
 | Package | For |
 | --- | --- |
 | [httpclient](#httpclient) | a client that repeats what is worth repeating and keeps keys out of logs |

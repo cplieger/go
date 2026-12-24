@@ -2,6 +2,10 @@
 
 What several of our apps have, ready to plug in. The thing itself comes from `process` or `bolttable`; here come its calls, its permissions and its change messages for `api`.
 
+```sh
+go get github.com/cplieger/go/parts@latest
+```
+
 ```go
 changes := api.NewChanges(version)
 
