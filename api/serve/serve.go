@@ -34,8 +34,13 @@ type Config struct {
 	Proxies    []string // addresses of trusted proxies on this machine
 	Cookies    []string // names of the cookies the app sets
 
-	Page       http.Handler // everything outside /api/; nil answers not_found
-	Metrics    http.Handler // nil answers an empty page
+	Page    http.Handler // everything outside /api/; nil answers not_found
+	Foreign []Foreign    // addresses outside /api/ for programs with a protocol of their own
+	Metrics http.Handler // nil answers an empty page
+	// Count hears of every answered request: route is the address as the call
+	// has it, such as /api/titles/{id}, or "unmatched". A few values each, so
+	// they can name a series.
+	Count      func(method, route string, status int, took time.Duration)
 	Ready      func() error // nil is always ready
 	NoHomeKeys bool         // refuse keys over plain HTTP also from the home network
 	Log        *slog.Logger
@@ -76,6 +81,9 @@ func open(ctx context.Context, h *api.API, cfg Config, forwarder func(netip.Addr
 	plain := httpserver.ListenSetting{Name: "Config.Plain", Addr: cfg.Plain}
 	if err := httpserver.CheckListenAddrs(https, plain, httpserver.ListenSetting{Name: "Config.Ops", Addr: cfg.Ops}); err != nil {
 		return nil, fmt.Errorf("serve: %w", err)
+	}
+	if err := checkForeign(cfg.Foreign); err != nil {
+		return nil, err
 	}
 	var undo []func() error
 	closeAll := func() error {
@@ -137,7 +145,7 @@ func open(ctx context.Context, h *api.API, cfg Config, forwarder func(netip.Addr
 	gate := httpserver.GateConfig{
 		Certs: certs, Trusted: trusted, Errors: f.refuse, Logger: cfg.Log,
 		CredentialNames: func() httpserver.CredentialNames { return httpserver.CredentialNames{Cookies: cfg.Cookies} },
-		HSTS:            httpserver.HSTS{MaxAge: 365 * 24 * time.Hour},
+		HSTS:            httpserver.HSTS{MaxAge: 365 * 24 * time.Hour}, Security: pageRules,
 	}
 	port := httpsLn.Addr().(*net.TCPAddr).Port
 	httpsGate, err := httpserver.HTTPSGate(gate)
@@ -150,8 +158,15 @@ func open(ctx context.Context, h *api.API, cfg Config, forwarder func(netip.Addr
 	}
 
 	routes := f.routes()
+	logging := []httpserver.LogOption{httpserver.WithLogger(cfg.Log), httpserver.WithPathFunc(f.loggedPath)}
+	if cfg.Count != nil {
+		logging = append(logging, httpserver.WithRecordRouteMetric(func(m httpserver.RequestMetric) { cfg.Count(m.Method, m.Path, m.Status, m.Latency) }))
+	}
 	stack := func(gate httpserver.Middleware) *http.Server {
-		return httpserver.New(httpserver.Chain(routes, httpserver.Logging(httpserver.WithLogger(cfg.Log)), httpserver.Recoverer(httpserver.WithRecoverLogger(cfg.Log), httpserver.WithRecoverResponder(f.refuse)), gate))
+		return httpserver.New(httpserver.Chain(routes,
+			httpserver.SecurityHeaders(pageRules...), httpserver.Logging(logging...),
+			httpserver.Recoverer(httpserver.WithRecoverLogger(cfg.Log), httpserver.WithRecoverResponder(f.refuse)),
+			f.foreign, gate))
 	}
 	end := httpserver.WithPreDrain(func(context.Context) { close(stopping); h.Stop() })
 	return &Server{
@@ -164,6 +179,15 @@ func open(ctx context.Context, h *api.API, cfg Config, forwarder func(netip.Addr
 			)
 		},
 	}, nil
+}
+
+// pageRules go with every page and every refusal: everything a page loads,
+// runs or sends to is the app's own, and nobody else shows it in a frame. An
+// answer of a call has stricter ones.
+var pageRules = []httpserver.SecurityOption{
+	httpserver.WithCSP("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"),
+	httpserver.WithReferrerPolicy("same-origin"), // a followed link does not tell the app's name
+	httpserver.WithCOOP("same-origin"),
 }
 
 func closeUnless(served *bool, ln net.Listener) error {
@@ -202,8 +226,8 @@ func (f *front) routes() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if f.cfg.Page == nil || isCall(r) {
 			in := sameID(r)
+			defer func() { r.Pattern = in.Pattern }() // for the numbers in front
 			calls.ServeHTTP(w, in)
-			r.Pattern = in.Pattern // for the log and the numbers in front
 			return
 		}
 		f.cfg.Page.ServeHTTP(w, r)
@@ -232,16 +256,6 @@ var gateCodes = map[errcode.Code]api.Code{
 	"internal_error":           api.Internal,
 }
 
-// refuse writes the gate's refusals in the one form.
-func (f *front) refuse(w http.ResponseWriter, r *http.Request, status int, code errcode.Code, message string) {
-	known, ok := gateCodes[code]
-	if !ok {
-		f.cfg.Log.ErrorContext(r.Context(), "serve: the gate refuses with a code nobody described", "code", code, "status", status, "message", message)
-		known = api.Internal
-	}
-	f.h.Refuse(w, sameID(r), api.Refuse(known, ""))
-}
-
 // home lets a key pass on the plain port when it comes straight from the home
 // network. Everything else goes to the plain port's gate, which sends pages to
 // the encrypted port and refuses the rest.
@@ -252,7 +266,9 @@ func (f *front) home(gate httpserver.Middleware) httpserver.Middleware {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch f.fromHome(r) {
 			case homeYes:
-				direct.ServeHTTP(w, api.WithUnencrypted(r))
+				in := api.WithUnencrypted(r)
+				defer func() { r.Pattern = in.Pattern }()
+				direct.ServeHTTP(w, in)
 			case homeUnknown:
 				f.h.Refuse(w, sameID(r), api.Refuse(api.HomeUnproven, ""))
 			default:
@@ -274,15 +290,29 @@ const (
 // straight from its sender.
 var relayed = []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Proto", "X-Forwarded-Host", "X-Real-Ip", "Via"}
 
-// fromHome says yes only when all is certain: a call with one key and no
-// cookie, sent by the caller itself, from a private address or this machine,
-// which is no gateway or relay that others stand behind.
+// fromHome says yes only to a call with one key and no cookie from near.
 func (f *front) fromHome(r *http.Request) homeAnswer {
 	keys := r.Header.Values("Authorization")
 	scheme, _, _ := strings.Cut(strings.Join(keys, ","), " ")
 	if f.cfg.NoHomeKeys || !isCall(r) || len(keys) != 1 || !strings.EqualFold(scheme, "Bearer") || len(r.Header.Values("Cookie")) > 0 {
 		return homeNo
 	}
+	return f.near(r)
+}
+
+// encrypted reports that the caller came encrypted, here or at a trusted
+// proxy.
+func (f *front) encrypted(r *http.Request) bool {
+	if who := httpserver.ResolveClient(r, f.trusted.Live()...); who.PeerTrusted {
+		return who.ForwardedHTTPS
+	}
+	return r.TLS != nil
+}
+
+// near says yes only when all is certain: sent by the caller itself, from a
+// private address or this machine, which is no gateway or relay that others
+// stand behind.
+func (f *front) near(r *http.Request) homeAnswer {
 	who := httpserver.ResolveClient(r, f.trusted.Live()...)
 	peer := who.Peer.Unmap()
 	if who.PeerTrusted || !peer.IsValid() || !peer.IsPrivate() && !peer.IsLoopback() {

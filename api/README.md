@@ -27,6 +27,19 @@ Besides JSON a handler can answer a `File` (also in parts, for a video), a `Stre
 
 `May` asks for a second permission inside a call. `Request` and `SetCookie` are for libraries that need them, such as a sign-in.
 
+## Something changed
+
+`Changes` tells open pages and agents what to read again, never what it is now.
+
+```go
+changes := api.NewChanges(version)
+titles := changes.Kind("titles", "titles.read") // only who may read titles hears of them
+// Config.Changes = changes, and after each save:
+titles.Changed("42")
+```
+
+The call `changes.watch` comes with it. It says `ready` first and after every break: read again what you show. Many changes in a moment are one message, and a kind that never comes to rest is told at most every five seconds. `Shows` in a call names the kinds that make its answer old.
+
 ## The page code
 
 `TypeScript` writes one file without any package: every type with its comment, `call` for the calls, `watch` for the streams, `address` for pictures, links and WebSockets, and `CALLS`, `WORDS` and `CODES` as data. Nothing in it throws. An answer that is not as described names the faulty field.
@@ -47,9 +60,16 @@ Two numbers, such as `3.4`, served with every answer as `Api-Version`. The first
 
 A client may send the version it needs in the same header. It is served when the first number is the same and the second is not higher than the server's, and refused with `other_version` otherwise. A client that sends nothing is served, and finds out about a missing call only when it uses it. New words may come in answers at any time.
 
-## Not in it
+## Serving an app
 
-It listens on nothing itself. Package `serve` puts both ports, the host name, the encryption and the origin in front of the calls; `Bare` is for tests and for a front of your own.
+Package `api` listens on nothing. `serve.Open` puts the ports, the certificates, the host name and the origin in front of the calls and the page:
+
+- An encrypted port for everybody, and a plain one that sends pages to the encrypted one. A key passes there only when it comes straight from the home network.
+- Every page may load, run and send to nothing but the app itself, and nobody can show it in a frame.
+- `Foreign` is for programs with a protocol of their own, such as Sonarr reading a feed: any host name, plain HTTP from the home network, a secret of its own in the address. It only reads, and takes no key or cookie of the app.
+- Health, readiness and metrics have a port of their own. `Count` hears of every request by its route.
+
+`Bare` is for tests and for a front of your own.
 
 ## License
 

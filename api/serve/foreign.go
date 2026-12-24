@@ -1,0 +1,138 @@
+package serve
+
+import (
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"path"
+	"strings"
+
+	"github.com/cplieger/go/api"
+	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpserver/v3"
+)
+
+// Foreign is an address for programs that speak a protocol of their own and
+// can do nothing this library asks of a caller: Sonarr reads a feed over plain
+// HTTP, by the container's name, with a secret in the address.
+//
+// It only reads. Unencrypted it is served to the home network alone.
+type Foreign struct {
+	// Path and everything below it, outside /api/, such as "/nyaa".
+	Path string
+	// Handler checks the secret, which is its own and opens nothing else. It
+	// sees no cookie. The log names Path only, never what followed.
+	Handler http.Handler
+	// Refuse says a refusal in the protocol's words, never as an empty
+	// result: code.About is the sentence for it.
+	Refuse func(w http.ResponseWriter, r *http.Request, code api.Code)
+}
+
+// KeyNotHere is what Foreign answers to a key of this app: whoever typed it in
+// gave more than the address needs.
+var KeyNotHere = api.Code{Name: "key_not_here", Status: http.StatusForbidden, About: "No key of this app is taken here. Use the address the app shows for this program, and replace the key."}
+
+func checkForeign(all []Foreign) error {
+	var errs []error
+	for i, x := range all {
+		if !strings.HasPrefix(x.Path, "/") || x.Path == "/" || path.Clean(x.Path) != x.Path || strings.ContainsAny(x.Path, `%\?#`) || below(x.Path, "/api") || x.Handler == nil || x.Refuse == nil {
+			errs = append(errs, fmt.Errorf("serve: Foreign %q: it needs a plain path outside /api, a Handler and a Refuse", x.Path))
+		}
+		for _, y := range all[:i] {
+			if below(x.Path, y.Path) || below(y.Path, x.Path) {
+				errs = append(errs, fmt.Errorf("serve: Foreign %q and %q overlap", y.Path, x.Path))
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func below(p, top string) bool { return p == top || strings.HasPrefix(p, top+"/") }
+
+func (f *front) foreignAt(r *http.Request) *Foreign {
+	for i := range f.cfg.Foreign {
+		if x := &f.cfg.Foreign[i]; below(r.URL.Path, x.Path) {
+			return x
+		}
+	}
+	return nil
+}
+
+// loggedPath leaves out of the log what follows a foreign address: some
+// programs carry their secret in the path.
+func (f *front) loggedPath(r *http.Request) string {
+	if x := f.foreignAt(r); x != nil {
+		return x.Path
+	}
+	return r.URL.Path
+}
+
+// foreign answers the foreign addresses before the gate, which would refuse
+// the container's name and the missing encryption.
+func (f *front) foreign(gated http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		x := f.foreignAt(r)
+		if x == nil {
+			gated.ServeHTTP(w, r)
+			return
+		}
+		r.Pattern = x.Path
+		w.Header().Set("Referrer-Policy", "no-referrer") // the address is the secret
+		w.Header().Set("Cache-Control", "private, no-store")
+		if code := f.refusesForeign(r); code.Name != "" {
+			if r.ContentLength != 0 {
+				w.Header().Set("Connection", "close")
+			}
+			f.refuseForeign(w, r, x, code)
+			return
+		}
+		httpserver.CanonicalPaths(f.refuse)(x.Handler).ServeHTTP(w, withoutCookies(r))
+	})
+}
+
+func (f *front) refusesForeign(r *http.Request) api.Code {
+	switch {
+	case r.Method != http.MethodGet && r.Method != http.MethodHead || r.ContentLength != 0:
+		return api.WrongMethod
+	case len(r.Header.Values("Authorization")) > 0:
+		return KeyNotHere
+	case f.encrypted(r):
+		return api.Code{}
+	}
+	switch f.near(r) {
+	case homeYes:
+		return api.Code{}
+	case homeUnknown:
+		return api.HomeUnproven
+	}
+	return api.EncryptionNeeded
+}
+
+func (f *front) refuseForeign(w http.ResponseWriter, r *http.Request, x *Foreign, code api.Code) {
+	httpserver.AddLogAttrs(r.Context(), slog.String("refused", code.Name)) // many protocols refuse with status 200
+	x.Refuse(w, r, code)
+}
+
+// withoutCookies hides a browser's cookies: somebody signed in who tries the
+// address must see what the program will see.
+func withoutCookies(r *http.Request) *http.Request {
+	in := r.Clone(r.Context())
+	in.Header.Del("Cookie")
+	return in
+}
+
+// refuse writes a refusal of the gate, of the path check and of a handler
+// that broke, in the words of whoever asked.
+func (f *front) refuse(w http.ResponseWriter, r *http.Request, status int, code errcode.Code, message string) {
+	known, ok := gateCodes[code]
+	if !ok {
+		f.cfg.Log.ErrorContext(r.Context(), "serve: the gate refuses with a code nobody described", "code", code, "status", status, "message", message)
+		known = api.Internal
+	}
+	if x := f.foreignAt(r); x != nil {
+		f.refuseForeign(w, r, x, known)
+		return
+	}
+	f.h.Refuse(w, sameID(r), api.Refuse(known, ""))
+}
