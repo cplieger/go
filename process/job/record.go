@@ -75,28 +75,28 @@ type Store interface {
 	Save(ctx context.Context, r Job, drop []string) error
 }
 
-// Result is how work ends other than plainly done.
-type Result struct {
-	Cause error // for the log, never for an answer; may be nil
-	Code  string
-	State State // Partly or Failed
+// endError is how work ends other than plainly done.
+type endError struct {
+	cause error // for the log, never for an answer; may be nil
+	code  string
+	state State // Partly or Failed
 }
 
-func (r *Result) Error() string {
-	if r.Cause == nil {
-		return string(r.State) + ": " + r.Code
+func (e *endError) Error() string {
+	text := string(e.state) + ": " + e.code
+	if e.cause != nil {
+		text += ": " + e.cause.Error()
 	}
-	return string(r.State) + ": " + r.Code + ": " + r.Cause.Error()
+	return text
 }
 
-// Unwrap returns the cause.
-func (r *Result) Unwrap() error { return r.Cause }
+func (e *endError) Unwrap() error { return e.cause }
 
 // Fail is a failure with a code of the work's own.
-func Fail(code string, cause error) error { return &Result{State: Failed, Code: code, Cause: cause} }
+func Fail(code string, cause error) error { return &endError{state: Failed, code: code, cause: cause} }
 
 // Miss is work that was done with a part missing.
-func Miss(code string, cause error) error { return &Result{State: Partly, Code: code, Cause: cause} }
+func Miss(code string, cause error) error { return &endError{state: Partly, code: code, cause: cause} }
 
 // What Start, Cancel, Leave and Saving refuse with.
 var (

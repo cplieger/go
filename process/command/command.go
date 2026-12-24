@@ -20,9 +20,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -194,7 +196,7 @@ func (e Env) overSocket(req *http.Request) (status int, kind string, code int) {
 	client := ownersock.Client(e.Socket)
 	// A redirect would send the input on to another call.
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	resp, err := client.Do(req)
+	resp, err := client.Do(req) //nolint:gosec // G704: the client reaches the app's socket whatever the address says
 	if err != nil {
 		if ue, ok := errors.AsType[*url.Error](err); ok {
 			err = ue.Err // without the address, which holds parts of the input
@@ -271,11 +273,99 @@ func find(calls []call, name string) (call, bool) {
 	return calls[i], true
 }
 
+// target is where a request goes, put together from its parts.
+type target struct {
+	path   string // escaped
+	query  url.Values
+	header http.Header
+}
+
+// put sets the parameter p.
+func (t *target) put(p param, v any) error {
+	texts, err := plain(v)
+	if err != nil {
+		return fmt.Errorf("%s: %w", p.Name, err)
+	}
+	switch p.In {
+	case "path":
+		if len(texts) != 1 || texts[0] == "" || texts[0] == "." || texts[0] == ".." {
+			return fmt.Errorf("%s cannot stand in an address", p.Name)
+		}
+		t.path = strings.ReplaceAll(t.path, "{"+p.Name+"}", url.PathEscape(texts[0]))
+	case "query":
+		t.query[p.Name] = texts
+	case "header":
+		t.header[http.CanonicalHeaderKey(p.Name)] = texts
+	default:
+		return fmt.Errorf("%s belongs into a %s, which a command cannot send", p.Name, p.In)
+	}
+	return nil
+}
+
 // request puts each field of input where the description says it goes: into
 // the address, the query, a header, and the rest into the body. A body with a
 // field that is also a part of the address is given apart, as "body". A body
 // that is no JSON is a file, which comes from in.
 func (c call) request(ctx context.Context, input []byte, in io.Reader) (*http.Request, error) {
+	fields, err := object(input)
+	if err != nil {
+		return nil, err
+	}
+	content, apart := fields["body"]
+	if apart = apart && !c.bodyHas("body"); apart {
+		delete(fields, "body")
+	}
+	t, err := c.place(fields, apart)
+	if err != nil {
+		return nil, err
+	}
+	isJSON := slices.Contains(c.bodies, asJSON)
+	if isJSON && !apart {
+		content, fields = fields, nil
+	}
+	var body io.Reader
+	switch {
+	case len(fields) > 0:
+		err = fmt.Errorf("it does not take %s", strings.Join(slices.Sorted(maps.Keys(fields)), ", "))
+	case isJSON:
+		var b []byte
+		b, err = json.Marshal(content)
+		body = bytes.NewReader(b)
+		t.header.Set("Content-Type", asJSON)
+	case apart:
+		err = errors.New("it does not take a body")
+	case len(c.bodies) > 0:
+		body, err = c.file(in, t.header)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return t.request(ctx, c.method, body)
+}
+
+// place takes the parameters out of fields.
+func (c call) place(fields map[string]any, apart bool) (t target, err error) {
+	t = target{path: c.path, query: url.Values{}, header: http.Header{}}
+	for _, p := range c.params {
+		v, given := fields[p.Name]
+		if given && !apart && c.bodyHas(p.Name) {
+			return t, fmt.Errorf("%s stands in the %s and in the body: give the body apart, {\"%s\": ..., \"body\": {...}}", p.Name, p.In, p.Name)
+		}
+		delete(fields, p.Name)
+		switch {
+		case given && v != nil:
+			err = t.put(p, v)
+		case p.Required:
+			err = fmt.Errorf("%s is missing", p.Name)
+		}
+		if err != nil {
+			return t, err
+		}
+	}
+	return t, nil
+}
+
+func object(input []byte) (map[string]any, error) {
 	d := json.NewDecoder(bytes.NewReader(input))
 	d.UseNumber()
 	var fields map[string]any
@@ -285,83 +375,36 @@ func (c call) request(ctx context.Context, input []byte, in io.Reader) (*http.Re
 	if _, err := d.Token(); !errors.Is(err, io.EOF) {
 		return nil, errors.New("something stands after the JSON object")
 	}
-	content, apart := fields["body"]
-	if apart = apart && !c.bodyHas("body"); apart {
-		delete(fields, "body")
+	return fields, nil
+}
+
+// file is the body from in, with the type its first bytes show if the call
+// takes that one.
+func (c call) file(in io.Reader, h http.Header) (io.Reader, error) {
+	body := bufio.NewReader(in)
+	start, err := body.Peek(512)
+	if len(start) == 0 {
+		return nil, errors.Join(errors.New("it takes a file: call it with < file"), err)
 	}
-	path, query, header := c.path, url.Values{}, http.Header{}
-	for _, p := range c.params {
-		v, given := fields[p.Name]
-		if given && !apart && c.bodyHas(p.Name) {
-			return nil, fmt.Errorf("%s stands in the %s and in the body: give the body apart, {\"%s\": ..., \"body\": {...}}", p.Name, p.In, p.Name)
-		}
-		delete(fields, p.Name)
-		if !given || v == nil {
-			if p.Required {
-				return nil, fmt.Errorf("%s is missing", p.Name)
-			}
-			continue
-		}
-		texts, err := plain(v)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", p.Name, err)
-		}
-		switch p.In {
-		case "path":
-			if len(texts) != 1 || texts[0] == "" || texts[0] == "." || texts[0] == ".." {
-				return nil, fmt.Errorf("%s cannot stand in an address", p.Name)
-			}
-			path = strings.ReplaceAll(path, "{"+p.Name+"}", url.PathEscape(texts[0]))
-		case "query":
-			query[p.Name] = texts
-		case "header":
-			header[http.CanonicalHeaderKey(p.Name)] = texts
-		default:
-			return nil, fmt.Errorf("%s belongs into a %s, which a command cannot send", p.Name, p.In)
-		}
+	kind := c.bodies[0]
+	if is, _, _ := strings.Cut(http.DetectContentType(start), ";"); slices.Contains(c.bodies, is) {
+		kind = is
 	}
-	var body io.Reader
-	switch {
-	case slices.Contains(c.bodies, asJSON) && (!apart || len(fields) == 0):
-		if !apart {
-			content = fields
-		}
-		b, err := json.Marshal(content)
-		if err != nil {
-			return nil, err
-		}
-		body = bytes.NewReader(b)
-		header.Set("Content-Type", asJSON)
-	case len(c.bodies) > 0 && !slices.Contains(c.bodies, asJSON) && len(fields) == 0:
-		file := bufio.NewReader(in)
-		start, err := file.Peek(512)
-		if len(start) == 0 {
-			return nil, errors.Join(errors.New("it takes a file: call it with < file"), err)
-		}
-		kind := c.bodies[0]
-		if is, _, _ := strings.Cut(http.DetectContentType(start), ";"); slices.Contains(c.bodies, is) {
-			kind = is
-		}
-		body = file
-		header.Set("Content-Type", kind)
-	case len(fields) > 0:
-		names := make([]string, 0, len(fields))
-		for n := range fields {
-			names = append(names, n)
-		}
-		slices.Sort(names)
-		return nil, fmt.Errorf("it does not take %s", strings.Join(names, ", "))
-	}
-	u := url.URL{Scheme: "http", Host: "app", RawQuery: query.Encode()}
-	req, err := http.NewRequestWithContext(ctx, c.method, u.String(), body)
+	h.Set("Content-Type", kind)
+	return body, nil
+}
+
+func (t *target) request(ctx context.Context, method string, body io.Reader) (*http.Request, error) {
+	u := url.URL{Scheme: "http", Host: "app", RawQuery: t.query.Encode()}
+	req, err := http.NewRequestWithContext(ctx, method, u.String(), body)
 	if err != nil {
 		return nil, err
 	}
-	if req.URL.Path, err = url.PathUnescape(path); err != nil {
+	if req.URL.Path, err = url.PathUnescape(t.path); err != nil {
 		return nil, err
 	}
-	req.URL.RawPath = path
-	req.Header = header
+	req.URL.RawPath = t.path
+	req.Header = t.header
 	return req, nil
 }
 
@@ -373,7 +416,7 @@ func plain(v any) ([]string, error) {
 	case json.Number:
 		return []string{v.String()}, nil
 	case bool:
-		return []string{fmt.Sprint(v)}, nil
+		return []string{strconv.FormatBool(v)}, nil
 	case []any:
 		var all []string
 		for _, one := range v {

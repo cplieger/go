@@ -98,11 +98,11 @@ func TestUnaskedAnswer(t *testing.T) {
 }
 
 func TestPanic(t *testing.T) {
-	var got slog.Attr
+	var got slog.Value
 	func() {
 		defer func() { got = Panic(recover()) }()
 		var none []int
-		_ = none[len(got.Key)]
+		_ = none[len(got.String())]
 	}()
 	text := got.String()
 	if !strings.Contains(text, "index out of range") || !strings.Contains(text, "slogx.TestPanic") || strings.Contains(text, "runtime.gopanic") {

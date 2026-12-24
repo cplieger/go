@@ -2,6 +2,7 @@ package command
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -50,38 +51,46 @@ func read(description []byte) ([]call, error) {
 	var calls []call
 	for path, methods := range d.Paths {
 		for method, raw := range methods {
-			var op struct {
-				Name        string   `json:"operationId"`
-				About       string   `json:"description"`
-				Permission  string   `json:"x-permission"`
-				Codes       []string `json:"x-codes"`
-				Params      []param  `json:"parameters"`
-				RequestBody struct {
-					Content map[string]any `json:"content"`
-				} `json:"requestBody"`
-			}
 			c := call{method: strings.ToUpper(method), path: path, schemas: d.Components.Schemas, codes: map[string]string{}, common: common}
-			if err := json.Unmarshal(raw, &op); err != nil {
+			if err := c.read(raw, about); err != nil {
 				return nil, fmt.Errorf("%s %s: %w", c.method, path, err)
 			}
-			if err := json.Unmarshal(raw, &c.operation); err != nil {
-				return nil, fmt.Errorf("%s %s: %w", c.method, path, err)
-			}
-			if op.Name == "" {
-				return nil, fmt.Errorf("%s %s has no name", c.method, path)
-			}
-			c.Name, c.About, c.Permission, c.params = op.Name, op.About, op.Permission, op.Params
-			for _, code := range op.Codes {
-				if _, ok := common[code]; !ok {
-					c.codes[code] = about[code]
-				}
-			}
-			c.bodies = slices.Sorted(maps.Keys(op.RequestBody.Content))
 			calls = append(calls, c)
 		}
 	}
 	slices.SortFunc(calls, func(a, b call) int { return strings.Compare(a.Name, b.Name) })
 	return calls, nil
+}
+
+// read takes in what the description says about the call itself.
+func (c *call) read(raw json.RawMessage, about map[string]string) error {
+	var op struct {
+		Name        string   `json:"operationId"`
+		About       string   `json:"description"`
+		Permission  string   `json:"x-permission"`
+		Codes       []string `json:"x-codes"`
+		Params      []param  `json:"parameters"`
+		RequestBody struct {
+			Content map[string]any `json:"content"`
+		} `json:"requestBody"`
+	}
+	if err := json.Unmarshal(raw, &op); err != nil {
+		return err
+	}
+	if err := json.Unmarshal(raw, &c.operation); err != nil {
+		return err
+	}
+	if op.Name == "" {
+		return errors.New("it has no name")
+	}
+	c.Name, c.About, c.Permission, c.params = op.Name, op.About, op.Permission, op.Params
+	for _, code := range op.Codes {
+		if _, ok := c.common[code]; !ok {
+			c.codes[code] = about[code]
+		}
+	}
+	c.bodies = slices.Sorted(maps.Keys(op.RequestBody.Content))
+	return nil
 }
 
 // bodyHas reports whether the JSON body has a field of that name.

@@ -15,19 +15,19 @@ func from(m map[string]string) *Env {
 func TestValues(t *testing.T) {
 	e := from(map[string]string{"S": " x ", "EMPTY": " ", "YES": "On", "NO": "0", "N": "-7", "D": "1h30m", "SECRET": " geheim\n"})
 	for name, ok := range map[string]bool{
-		"string":              e.String("S", "d") == "x",
-		"string, none":        e.String("NONE", "d") == "d",
-		"string, empty":       e.String("EMPTY", "d") == "d",
-		"must":                e.Must("S") == "x",
-		"yes":                 e.Bool("YES", false),
-		"no":                  !e.Bool("NO", true),
-		"bool, none":          e.Bool("NONE", true),
-		"number":              e.Int("N", 1, -10, 10) == -7,
-		"number, none":        e.Int("NONE", 1, 5, 10) == 1,
-		"duration":            e.Duration("D", 0) == 90*time.Minute,
-		"duration, none":      e.Duration("NONE", time.Second) == time.Second,
-		"secret":              e.Secret("SECRET").Reveal() == " geheim",
-		"secret, none":        e.Secret("NONE").IsZero(),
+		"string":         e.String("S", "d") == "x",
+		"string, none":   e.String("NONE", "d") == "d",
+		"string, empty":  e.String("EMPTY", "d") == "d",
+		"must":           e.Must("S") == "x",
+		"yes":            e.Bool("YES", false),
+		"no":             !e.Bool("NO", true),
+		"bool, none":     e.Bool("NONE", true),
+		"number":         e.Int("N", 1, -10, 10) == -7,
+		"number, none":   e.Int("NONE", 1, 5, 10) == 1,
+		"duration":       e.Duration("D", 0) == 90*time.Minute,
+		"duration, none": e.Duration("NONE", time.Second) == time.Second,
+		"secret":         e.Secret("SECRET").Reveal() == " geheim",
+		"secret, none":   e.Secret("NONE").IsZero(),
 	} {
 		if !ok {
 			t.Errorf("%s is wrong", name)
@@ -85,15 +85,15 @@ func TestSecretFile(t *testing.T) {
 		env          map[string]string
 		secret, says string
 	}{
-		"a file":              {map[string]string{"T_FILE": good}, " geheim ", ""},
-		"both":                {map[string]string{"T": "x", "T_FILE": good}, "", "T_FILE is set too"},
-		"an empty value":      {map[string]string{"T": ""}, "", "setting T: it is empty"},
-		"an empty path":       {map[string]string{"T_FILE": ""}, "", "setting T_FILE: it is empty"},
-		"no such file":        {map[string]string{"T_FILE": dir + "/none"}, "", "/none: no such file"},
-		"an empty file":       {map[string]string{"T_FILE": write("empty", "\ufeff \n")}, "", "is empty"},
-		"a link":              {map[string]string{"T_FILE": link}, "", "is a link"},
-		"a folder":            {map[string]string{"T_FILE": dir}, "", "is not a regular file"},
-		"a log by mistake":    {map[string]string{"T_FILE": write("big", strings.Repeat("x", maxSecret+1))}, "", "larger than allowed"},
+		"a file":           {map[string]string{"T_FILE": good}, " geheim ", ""},
+		"both":             {map[string]string{"T": "x", "T_FILE": good}, "", "T_FILE is set too"},
+		"an empty value":   {map[string]string{"T": ""}, "", "setting T: it is empty"},
+		"an empty path":    {map[string]string{"T_FILE": ""}, "", "setting T_FILE: it is empty"},
+		"no such file":     {map[string]string{"T_FILE": dir + "/none"}, "", "/none: no such file"},
+		"an empty file":    {map[string]string{"T_FILE": write("empty", "\ufeff \n")}, "", "is empty"},
+		"a link":           {map[string]string{"T_FILE": link}, "", "is a link"},
+		"a folder":         {map[string]string{"T_FILE": dir}, "", "is not a regular file"},
+		"a log by mistake": {map[string]string{"T_FILE": write("big", strings.Repeat("x", maxSecret+1))}, "", "larger than allowed"},
 	} {
 		e := from(tt.env)
 		if got := e.Secret("T").Reveal(); got != tt.secret {

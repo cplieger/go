@@ -62,7 +62,7 @@ func CreateKeyFile(path string) (*KeyFile, error) {
 // changed.
 func OpenKeyFile(path string) (*KeyFile, error) {
 	// Private would make a missing folder.
-	if _, err := os.Lstat(filepath.Dir(path)); err != nil {
+	if _, err := os.Lstat(filepath.Dir(path)); err != nil { //nolint:gosec // G703: the app's own setting
 		return nil, err
 	}
 	dir, err := filesafe.Private(filepath.Dir(path))

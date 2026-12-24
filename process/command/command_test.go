@@ -147,6 +147,7 @@ func testCall(t *testing.T, env Env) {
 		{"a name in the address and the body", "", []string{"call", "roles.save", `{"role": "a"}`}, WrongUse, "give the body apart"},
 		{"the body apart", "", []string{"call", "roles.save", `{"role": "a", "body": {"role": "b"}}`}, Done, `"body":"{\"role\":\"b\"}"`},
 		{"something beside the body", "", []string{"call", "roles.save", `{"role": "a", "x": 1, "body": {}}`}, WrongUse, "does not take x"},
+		{"a body nobody takes", "", []string{"call", "people.list", `{"body": {}}`}, WrongUse, "does not take a body"},
 		{"unknown call", "", []string{"call", "people.kill"}, WrongUse, "there are people.list, people.make, people.save"},
 		{"missing part of the address", "", []string{"call", "people.save", `{"name": "Bo"}`}, WrongUse, "id is missing"},
 		{"way out of the address", "", []string{"call", "people.save", `{"id": ".."}`}, WrongUse, "cannot stand in an address"},

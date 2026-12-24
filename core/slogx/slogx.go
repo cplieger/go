@@ -79,9 +79,9 @@ func replace(groups []string, a slog.Attr) slog.Attr {
 	return a
 }
 
-// Panic is what a recovered panic is logged with: its value and where it
-// happened. Call it in the deferred function itself.
-func Panic(v any) slog.Attr {
+// Panic is what a recovered panic is logged with, as the value of "panic": what
+// it was and where it happened. Call it in the deferred function itself.
+func Panic(v any) slog.Value {
 	pcs := make([]uintptr, 32)
 	frames := runtime.CallersFrames(pcs[:runtime.Callers(2, pcs)])
 	var where []string
@@ -94,7 +94,7 @@ func Panic(v any) slog.Attr {
 			break
 		}
 	}
-	return slog.Group("panic", "value", fmt.Sprintf("%.300v", v), "at", strings.Join(where, "\n"))
+	return slog.GroupValue(slog.String("value", fmt.Sprintf("%.300v", v)), slog.String("at", strings.Join(where, "\n")))
 }
 
 // Rarely lets something be said at most once in Every, for a line that

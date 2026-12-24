@@ -65,10 +65,10 @@ var wait = 10 * time.Second
 
 // listen is called with the lock held, so whatever socket is at path is dead.
 func listen(path string) (*net.UnixListener, error) {
-	info, err := os.Lstat(path)
+	info, err := os.Lstat(path) //nolint:gosec // G703: the app's own setting, in a folder that is the app's alone
 	switch {
 	case err == nil && info.Mode().Type() == fs.ModeSocket:
-		err = os.Remove(path)
+		err = os.Remove(path) //nolint:gosec // G703: the app's own setting, in a folder that is the app's alone
 	case err == nil:
 		err = &fs.PathError{Op: "listen", Path: path, Err: errors.New("something else is there")}
 	case errors.Is(err, fs.ErrNotExist):
@@ -81,7 +81,7 @@ func listen(path string) (*net.UnixListener, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := os.Chmod(path, 0o600); err != nil {
+	if err := os.Chmod(path, 0o600); err != nil { //nolint:gosec // G703: as above
 		l.Close()
 		return nil, err
 	}

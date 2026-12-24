@@ -161,7 +161,8 @@ func (r *Runner) keepLocked(rec Job) {
 	n := 0
 	r.ended[rec.Kind] = slices.DeleteFunc(slices.Insert(r.ended[rec.Kind], 0, rec), func(old Job) bool {
 		// The last one of a timed target stays: the next start counts from it.
-		if n++; n <= keep || timed && r.last[[2]string{old.Kind, old.Target}].ID == old.ID {
+		n++
+		if n <= keep || timed && r.last[[2]string{old.Kind, old.Target}].ID == old.ID {
 			return false
 		}
 		r.gone = append(r.gone, old.ID)
@@ -269,48 +270,64 @@ func (r *Runner) Start(ctx context.Context, kind, target, by string, input any) 
 	}
 	r.idle.Add(1) // Run waits for the write below
 	defer r.idle.Done()
-	waiting := 0
-	for _, l := range r.live {
-		if l.kind == k && l.rec.Target == target && l.rec.State != Stopping && !l.rec.State.Ended() {
-			switch {
-			case k.Second == Refuse, k.Second == Wait && by == ByTime:
-				r.mu.Unlock()
-				return Job{}, "", ErrRunning
-			case k.Second == Join && l.rec.State != Saving:
-				if !slices.Contains(l.rec.By, by) {
-					l.rec.By = append(slices.Clone(l.rec.By), by)
-				}
-				r.mu.Unlock()
-				<-l.saved
-				if l.refuse != nil {
-					return Job{}, "", l.refuse
-				}
-				return r.record(l), Joined, nil
-			}
-		}
-		if l.lane == lane && l.rec.State == Waiting {
-			waiting++
-		}
-	}
-	if waiting >= r.cfg.Waiting {
+	same, err := r.findLocked(k, lane, target, by)
+	if err != nil || same != nil {
 		r.mu.Unlock()
-		return Job{}, "", ErrFull
+		if err != nil {
+			return Job{}, "", err
+		}
+		<-same.saved
+		if same.refuse != nil {
+			return Job{}, "", same.refuse
+		}
+		return r.record(same), Joined, nil
 	}
 	l := &live{kind: k, lane: lane, input: input, saved: make(chan struct{}), over: make(chan struct{})}
 	l.rec = Job{ID: rand.Text(), Kind: kind, Target: target, Starter: by, By: []string{by}, State: Waiting, Asked: now()}
 	r.live = append(r.live, l)
 	rec := l.rec
 	r.mu.Unlock()
-
-	var err error
 	if r.cfg.Store != nil {
 		save, done := context.WithTimeout(ctx, storeTime)
 		err = r.cfg.Store.Save(save, rec, nil)
 		done()
 	}
+	return r.admit(l, err)
+}
+
+// findLocked looks at the jobs that wait and run before a new one joins them:
+// it returns the one the start becomes, or why it may not be.
+func (r *Runner) findLocked(k *Kind, lane, target, by string) (same *live, err error) {
+	waiting := 0
+	for _, l := range r.live {
+		if l.lane == lane && l.rec.State == Waiting {
+			waiting++
+		}
+		if l.kind != k || l.rec.Target != target || l.rec.State == Stopping || l.rec.State.Ended() {
+			continue
+		}
+		switch {
+		case k.Second == Refuse, k.Second == Wait && by == ByTime:
+			return nil, ErrRunning
+		case k.Second == Join && l.rec.State != Saving:
+			if !slices.Contains(l.rec.By, by) {
+				l.rec.By = append(slices.Clone(l.rec.By), by)
+			}
+			return l, nil
+		}
+	}
+	if waiting >= r.cfg.Waiting {
+		return nil, ErrFull
+	}
+	return nil, nil //nolint:nilnil // neither one to join nor a reason against a new one
+}
+
+// admit lets l run once the store has it, and ends it if saved says that it
+// has not.
+func (r *Runner) admit(l *live, saved error) (Job, How, error) {
 	r.mu.Lock()
-	if err != nil {
-		l.refuse = fmt.Errorf("job: the store did not take it: %w", err)
+	if saved != nil {
+		l.refuse = fmt.Errorf("job: the store did not take it: %w", saved)
 		r.live = slices.DeleteFunc(r.live, func(o *live) bool { return o == l })
 		r.pumpLocked()
 		close(l.saved)
@@ -326,7 +343,7 @@ func (r *Runner) Start(ctx context.Context, kind, target, by string, input any) 
 		return Job{}, "", ErrStopped
 	}
 	r.pumpLocked()
-	rec = l.rec
+	rec := l.rec
 	r.mu.Unlock()
 	r.changed(l)
 	if rec.State == Waiting {
@@ -397,7 +414,7 @@ func (r *Runner) run(ctx context.Context, l *live) {
 
 // verdict is how a job ended whose work did not save its own end. Work that
 // returns nil was done, also when a cancel or the time limit came meanwhile.
-func (r *Runner) verdict(ctx, work context.Context, err error) (State, string) {
+func (r *Runner) verdict(ctx, work context.Context, err error) (s State, code string) {
 	if err == nil {
 		return Done, ""
 	}
@@ -409,8 +426,8 @@ func (r *Runner) verdict(ctx, work context.Context, err error) (State, string) {
 	case errors.Is(work.Err(), context.DeadlineExceeded):
 		return Failed, CodeTimeLimit
 	}
-	if res, ok := errors.AsType[*Result](err); ok {
-		return res.State, res.Code
+	if res, ok := errors.AsType[*endError](err); ok {
+		return res.state, res.code
 	}
 	return Failed, CodeFailed
 }
@@ -418,7 +435,7 @@ func (r *Runner) verdict(ctx, work context.Context, err error) (State, string) {
 func (r *Runner) guarded(ctx context.Context, l *live) (err error) {
 	defer func() {
 		if v := recover(); v != nil {
-			r.cfg.Log.ErrorContext(ctx, "a job crashed", "job", l.rec.ID, "kind", l.kind.Name, slogx.Panic(v))
+			r.cfg.Log.ErrorContext(ctx, "a job crashed", "job", l.rec.ID, "kind", l.kind.Name, "panic", slogx.Panic(v))
 			err = Fail(CodeCrashed, nil)
 		}
 	}()
@@ -464,23 +481,25 @@ func (r *Runner) due(ctx context.Context) time.Time {
 	for _, k := range r.kinds {
 		for _, target := range k.targets() {
 			at, ok := r.Next(k.Name, target)
-			if !ok {
-				continue
+			if ok && !at.After(time.Now()) {
+				at, ok = r.byTime(ctx, k, target)
 			}
-			if !at.After(time.Now()) {
-				if _, _, err := r.Start(ctx, k.Name, target, ByTime, nil); err == nil || errors.Is(err, ErrRunning) || errors.Is(err, ErrStopped) {
-					continue
-				} else {
-					r.cfg.Log.Warn("a timed job did not start; it is tried again in a minute", "kind", k.Name, "target", target, "error", err)
-					at = time.Now().Add(time.Minute)
-				}
-			}
-			if next.IsZero() || at.Before(next) {
+			if ok && (next.IsZero() || at.Before(next)) {
 				next = at
 			}
 		}
 	}
 	return next
+}
+
+// byTime starts a job that is due. If that fails it says when to try again.
+func (r *Runner) byTime(ctx context.Context, k *Kind, target string) (again time.Time, failed bool) {
+	_, _, err := r.Start(ctx, k.Name, target, ByTime, nil)
+	if err == nil || errors.Is(err, ErrRunning) || errors.Is(err, ErrStopped) {
+		return time.Time{}, false
+	}
+	r.cfg.Log.Warn("a timed job did not start; it is tried again in a minute", "kind", k.Name, "target", target, "error", err)
+	return time.Now().Add(time.Minute), true
 }
 
 func (k *Kind) targets() []string {
