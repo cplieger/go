@@ -34,7 +34,7 @@ import (
 // The exit codes of [Run], part of what an app promises.
 const (
 	Done       = 0 // the app answered with success
-	Refused    = 1 // the app refused; nothing was done
+	Refused    = 1 // the app refused, or a command of Env.Stopped failed
 	WrongUse   = 2 // the command line is wrong; nothing was sent
 	NotReached = 3 // no app answers at the socket; nothing was sent
 	NotSure    = 4 // the app failed or gave no answer; look before you repeat
@@ -90,9 +90,28 @@ type Env struct {
 	// fails if the app holds them, and returns the calls and what closes the
 	// files again.
 	Open func(context.Context) (http.Handler, func() error, error)
+
+	// Stopped are commands of the app's own that need the app stopped, such as
+	// "restore" (parts/stopped). "calls" lists them too.
+	Stopped []Stopped
 }
 
-// Run is the commands "calls" and "call"; args begins with one of them. It
+// Stopped is a command that works on the files of a stopped app.
+type Stopped struct {
+	Name  string
+	Args  string // what it takes, for the list, such as "[<copy>]"
+	About string
+	// Run does it and writes what there is to know to out. It locks the files
+	// it changes, and fails if the app holds them. ErrUse says that args are
+	// not what it takes.
+	Run func(ctx context.Context, args []string, out io.Writer) error
+}
+
+// ErrUse is a wrong command line.
+var ErrUse = errors.New("wrong use")
+
+// Run is the commands "calls" and "call", and those of e.Stopped; args begins
+// with one of them. It
 // returns the exit code. What the app answered goes to Out as it came, JSON
 // with a line end behind it; words about the command itself go to Err.
 func Run(ctx context.Context, e Env, args []string) int {
@@ -108,7 +127,31 @@ func Run(ctx context.Context, e Env, args []string) int {
 	case (len(args) == 2 || len(args) == 3) && args[0] == "call":
 		return e.call(ctx, calls, args[1:])
 	}
-	return e.fail(WrongUse, "use: calls | calls <name> | call <name> ['{json}' | -]")
+	if len(args) > 0 {
+		if i := slices.IndexFunc(e.Stopped, func(s Stopped) bool { return s.Name == args[0] }); i >= 0 {
+			return e.stopped(ctx, e.Stopped[i], args[1:])
+		}
+	}
+	return e.fail(WrongUse, "use: calls | calls <name> | call <name> ['{json}' | -]%s", e.others())
+}
+
+func (e Env) stopped(ctx context.Context, s Stopped, args []string) int {
+	err := s.Run(ctx, args, e.Out)
+	switch {
+	case errors.Is(err, ErrUse):
+		return e.fail(WrongUse, "use: %s %s", s.Name, s.Args)
+	case err != nil:
+		return e.fail(Refused, "%s: %v", s.Name, err)
+	}
+	return Done
+}
+
+func (e Env) others() string {
+	var names strings.Builder
+	for _, s := range e.Stopped {
+		names.WriteString(strings.TrimRight(" | "+s.Name+" "+s.Args, " "))
+	}
+	return names.String()
 }
 
 func (e Env) fail(code int, format string, args ...any) int {
@@ -119,6 +162,9 @@ func (e Env) fail(code int, format string, args ...any) int {
 func (e Env) list(calls []call) int {
 	for _, c := range calls {
 		fmt.Fprintf(e.Out, "%s\t%s\t%s\n", c.Name, c.Permission, c.About)
+	}
+	for _, s := range e.Stopped {
+		fmt.Fprintf(e.Out, "%s\tapp stopped\t%s\n", strings.TrimSpace(s.Name+" "+s.Args), s.About)
 	}
 	return Done
 }

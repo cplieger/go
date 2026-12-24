@@ -28,7 +28,7 @@ type note struct {
 func TestCopies(t *testing.T) {
 	dir := t.TempDir()
 	schema := bolttable.Must(bolttable.NewSchema("t"))
-	notes := bolttable.Must(bolttable.DefineTable(bolttable.Must(schema.Namespace("app", bolttable.NamespaceOptions{ID: "app"})), "notes", bolttable.Uint64Key{}, bolttable.JSON[note](bolttable.JSONOptions{}), bolttable.TableOptions{ID: "app.notes"}))
+	notes := bolttable.Must(bolttable.DefineTable(bolttable.Must(schema.Namespace("app", bolttable.NamespaceOptions{ID: "app"})), "notes", bolttable.Uint64Key{}, bolttable.JSON[note](), bolttable.TableOptions{ID: "app.notes"}))
 	open := func() *bolttable.DB {
 		db, err := bolttable.Open(t.Context(), filepath.Join(dir, "t.db"), schema, bolttable.Options{Name: "t"})
 		if err != nil {

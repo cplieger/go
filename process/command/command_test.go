@@ -227,3 +227,33 @@ func TestServeWithoutEnd(t *testing.T) {
 	}
 	close(end)
 }
+
+func TestStopped(t *testing.T) {
+	env := Env{Socket: "/nowhere", Stopped: []Stopped{{Name: "restore", Args: "[<copy>]", About: "Brings back a copy.", Run: func(_ context.Context, args []string, out io.Writer) error {
+		switch len(args) {
+		case 0:
+			fmt.Fprintln(out, "one\ntwo")
+			return nil
+		case 1:
+			return errors.New("no copy is called " + args[0])
+		}
+		return ErrUse
+	}}}}
+	for _, tt := range []struct {
+		args []string
+		code int
+		want string
+	}{
+		{[]string{"restore"}, Done, "one\ntwo\n"},
+		{[]string{"restore", "x"}, Refused, "restore: no copy is called x\n"},
+		{[]string{"restore", "x", "y"}, WrongUse, "use: restore [<copy>]\n"},
+		{[]string{"other"}, WrongUse, "use: calls | calls <name> | call <name> ['{json}' | -] | restore [<copy>]\n"},
+	} {
+		if code, out, errs := runIn(env, "", tt.args...); code != tt.code || out+errs != tt.want {
+			t.Errorf("%q = %d %q, want %d %q", tt.args, code, out+errs, tt.code, tt.want)
+		}
+	}
+	if _, out, _ := runIn(env, "", "calls"); !strings.HasSuffix(out, "restore [<copy>]\tapp stopped\tBrings back a copy.\n") {
+		t.Errorf("calls = %q, want it to end with the command", out)
+	}
+}

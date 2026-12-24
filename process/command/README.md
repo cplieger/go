@@ -34,3 +34,5 @@ err := command.Serve(ctx, socket, handler.For(serverGuard), log) // beside the p
 ```text
 $ docker compose run --rm marotte call people.first '{"name": "ann"}'
 ```
+
+**What needs the app stopped,** such as bringing back a copy, is an `Env.Stopped`; `parts/stopped` has the ones every app with a bolttable store needs. `calls` lists them too.

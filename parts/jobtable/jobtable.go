@@ -21,7 +21,7 @@ type Table struct {
 // Define adds the table to an app's namespace. id is its lasting name in the
 // file: the namespace's own and ".jobs".
 func Define(ns *bolttable.Namespace, id string) (*Table, error) {
-	rows, err := bolttable.DefineTable(ns, "jobs", bolttable.StringKey{}, bolttable.JSON[job.Job](bolttable.JSONOptions{}), bolttable.TableOptions{ID: id})
+	rows, err := bolttable.DefineTable(ns, "jobs", bolttable.StringKey{}, bolttable.JSON[job.Job](), bolttable.TableOptions{ID: id})
 	if err != nil {
 		return nil, err
 	}
