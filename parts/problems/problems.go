@@ -16,12 +16,14 @@ var Read = api.Permission{Name: "problems.read", About: "See what is wrong right
 // Kind is the kind of thing api.Changes tells when a problem begins or ends.
 const Kind = "problems"
 
-// All is the answer of problems.list.
-type All struct {
+// ProblemList is the answer of problems.list.
+type ProblemList struct {
 	// What is wrong now: the grave ones first, then the oldest.
 	Items []problem.Problem `json:"items"`
+	Total int               `json:"total"`
+	Next  *string           `json:"next"` // always null: there are never many
 	// Every kind the app can have, with what it means and what helps.
-	Kinds []problem.Kind `json:"kinds"`
+	Kinds []problem.ProblemKind `json:"kinds"`
 }
 
 // New makes the app's list of open problems and the calls that belong to it.
@@ -43,8 +45,9 @@ func New(cfg problem.Config, changes *api.Changes) (*problem.List, []api.Call) {
 	return l, []api.Call{{
 		Name: "problems.list", Method: http.MethodGet, Path: "/api/problems", Needs: Read.Name, Shows: shows,
 		About: "Lists what is wrong right now, since when, and what helps. An empty list means that all is well.",
-		Handle: api.Do(func(context.Context, struct{}) (All, error) {
-			return All{Items: l.Open(), Kinds: l.Kinds()}, nil
+		Handle: api.Do(func(context.Context, struct{}) (ProblemList, error) {
+			open := l.Open()
+			return ProblemList{Items: open, Total: len(open), Kinds: l.Kinds()}, nil
 		}),
 	}}
 }

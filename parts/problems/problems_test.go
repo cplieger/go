@@ -16,7 +16,7 @@ func TestCall(t *testing.T) {
 	quiet := slog.New(slog.DiscardHandler)
 	changes, heard := api.NewChanges("1.0"), 0
 	list, calls := New(problem.Config{
-		Kinds:   []problem.Kind{{Code: "key_refused", About: "Enter a new key.", Grave: true}},
+		Kinds:   []problem.ProblemKind{{Code: "key_refused", About: "Enter a new key.", Grave: true, Where: "sites"}},
 		Changed: func(problem.Problem, bool) { heard++ },
 		Log:     quiet,
 	}, changes)
@@ -35,7 +35,7 @@ func TestCall(t *testing.T) {
 			t.Errorf("problems.list = %d %s, want %s", w.Code, got, want)
 		}
 	}
-	ask(`"items":[],"kinds":[{"code":"key_refused","about":"Enter a new key.","grave":true}]`)
+	ask(`"items":[],"total":0,"next":null,"kinds":[{"code":"key_refused","about":"Enter a new key.","grave":true,"where":"sites"}]`)
 	list.Set("key_refused", "nyaa", map[string]string{"site": "Nyaa"})
 	ask(`"items":[{"code":"key_refused","id":"nyaa","grave":true,"since":"`)
 	list.Clear("key_refused", "nyaa")

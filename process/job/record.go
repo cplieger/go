@@ -6,25 +6,25 @@ import (
 	"time"
 )
 
-// State is where a job is in its life. New states may come; treat an unknown
+// JobState is where a job is in its life. New states may come; treat an unknown
 // one that has an end time as ended.
-type State string
+type JobState string //nolint:revive // the name goes over the wire, where it stands alone
 
 // The states. A job that has not ended is waiting, running or saving.
 const (
-	Waiting     State = "waiting"
-	Running     State = "running"
-	Stopping    State = "stopping"    // cancelled, the work has not returned yet
-	Saving      State = "saving"      // past the point where a cancel helps
-	Done        State = "done"        // the work was done
-	Partly      State = "partly"      // done with a part missing, Code says why
-	Failed      State = "failed"      // Code says why
-	Cancelled   State = "cancelled"   // everybody who asked for it left
-	Interrupted State = "interrupted" // the app stopped or crashed meanwhile
+	Waiting     JobState = "waiting"
+	Running     JobState = "running"
+	Stopping    JobState = "stopping"    // cancelled, the work has not returned yet
+	Saving      JobState = "saving"      // past the point where a cancel helps
+	Done        JobState = "done"        // the work was done
+	Partly      JobState = "partly"      // done with a part missing, Code says why
+	Failed      JobState = "failed"      // Code says why
+	Cancelled   JobState = "cancelled"   // everybody who asked for it left
+	Interrupted JobState = "interrupted" // the app stopped or crashed meanwhile
 )
 
 // Ended reports whether s is one of the five ends.
-func (s State) Ended() bool {
+func (s JobState) Ended() bool {
 	switch s {
 	case Waiting, Running, Stopping, Saving:
 		return false
@@ -33,7 +33,7 @@ func (s State) Ended() bool {
 }
 
 // Values lists the states, for a description or a page's words.
-func (State) Values() []string {
+func (JobState) Values() []string {
 	return []string{string(Waiting), string(Running), string(Stopping), string(Saving), string(Done), string(Partly), string(Failed), string(Cancelled), string(Interrupted)}
 }
 
@@ -51,7 +51,7 @@ type Job struct {
 	Target  string    `json:"target,omitempty"` // what it works on, such as "sonarr"; "" when the kind has one target
 	Starter string    `json:"starter"`          // who started it; the input is theirs, also after they left
 	By      []string  `json:"by"`               // who waits for it, ByTime among them when the schedule started or joined it
-	State   State     `json:"state"`
+	State   JobState  `json:"state"`
 	Phase   string    `json:"phase,omitempty"` // a code word of the work's own
 	Code    string    `json:"code,omitempty"`  // why it ended partly or failed
 	Done    int       `json:"done"`
@@ -79,7 +79,7 @@ type Store interface {
 type endError struct {
 	cause error // for the log, never for an answer; may be nil
 	code  string
-	state State // Partly or Failed
+	state JobState // Partly or Failed
 }
 
 func (e *endError) Error() string {

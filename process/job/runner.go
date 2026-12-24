@@ -40,7 +40,7 @@ type Kind struct {
 	// is something outside the store, such as a file: Done if it is complete.
 	// New calls it once for each before anything runs. Nil, an error or a
 	// state that is no end is Interrupted.
-	Settle func(ctx context.Context, rec Job) (s State, code string, err error)
+	Settle func(ctx context.Context, rec Job) (s JobState, code string, err error)
 	// Targets gives the targets Cadence starts; nil is the one target "".
 	Targets func() []string
 	Name    string
@@ -171,7 +171,7 @@ func (r *Runner) keepLocked(rec Job) {
 }
 
 // endLocked gives l its end; false when it has one already.
-func (r *Runner) endLocked(l *live, s State, code string) bool {
+func (r *Runner) endLocked(l *live, s JobState, code string) bool {
 	if l.rec.State.Ended() {
 		return false
 	}
@@ -238,23 +238,23 @@ func (r *Runner) write(rec Job, stored bool) {
 	}
 }
 
-// How is what Start did.
-type How string
+// HowStarted is what Start did.
+type HowStarted string
 
 // What Start can do.
 const (
-	Started How = "started"
-	Joined  How = "joined"
-	Queued  How = "waits"
+	Started HowStarted = "started"
+	Joined  HowStarted = "joined"
+	Queued  HowStarted = "waits"
 )
 
 // Values lists what Start can do.
-func (How) Values() []string { return []string{string(Started), string(Joined), string(Queued)} }
+func (HowStarted) Values() []string { return []string{string(Started), string(Joined), string(Queued)} }
 
 // Start asks for the job kind on target; by says who asks and input goes to
 // the work, a joined job keeps the first one's. The job runs on after the
 // caller's ctx ends.
-func (r *Runner) Start(ctx context.Context, kind, target, by string, input any) (Job, How, error) {
+func (r *Runner) Start(ctx context.Context, kind, target, by string, input any) (Job, HowStarted, error) {
 	k := r.kinds[kind]
 	if k == nil {
 		return Job{}, "", ErrUnknownKind
@@ -324,7 +324,7 @@ func (r *Runner) findLocked(k *Kind, lane, target, by string) (same *live, err e
 
 // admit lets l run once the store has it, and ends it if saved says that it
 // has not.
-func (r *Runner) admit(l *live, saved error) (Job, How, error) {
+func (r *Runner) admit(l *live, saved error) (Job, HowStarted, error) {
 	r.mu.Lock()
 	if saved != nil {
 		l.refuse = fmt.Errorf("job: the store did not take it: %w", saved)
@@ -414,7 +414,7 @@ func (r *Runner) run(ctx context.Context, l *live) {
 
 // verdict is how a job ended whose work did not save its own end. Work that
 // returns nil was done, also when a cancel or the time limit came meanwhile.
-func (r *Runner) verdict(ctx, work context.Context, err error) (s State, code string) {
+func (r *Runner) verdict(ctx, work context.Context, err error) (s JobState, code string) {
 	if err == nil {
 		return Done, ""
 	}
@@ -512,8 +512,8 @@ func (k *Kind) targets() []string {
 	return k.Targets()
 }
 
-// Timed is one planned start.
-type Timed struct {
+// PlannedJob is one planned start.
+type PlannedJob struct {
 	Kind   string    `json:"kind"`
 	Target string    `json:"target,omitempty"`
 	Next   time.Time `json:"next"`
@@ -522,15 +522,15 @@ type Timed struct {
 // Schedule gives the next planned start of every timed kind and target that
 // does not wait or run now, the soonest first.
 func (r *Runner) Schedule() []Timed {
-	var all []Timed
+	var all []PlannedJob
 	for _, k := range r.kinds {
 		for _, target := range k.targets() {
 			if at, ok := r.Next(k.Name, target); ok {
-				all = append(all, Timed{k.Name, target, at})
+				all = append(all, PlannedJob{k.Name, target, at})
 			}
 		}
 	}
-	slices.SortFunc(all, func(a, b Timed) int {
+	slices.SortFunc(all, func(a, b PlannedJob) int {
 		return cmp.Or(a.Next.Compare(b.Next), cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Target, b.Target))
 	})
 	return all
@@ -797,7 +797,7 @@ func (w *Run) Saving(ctx context.Context) (context.Context, error) {
 // End is the job's finished record, for work that keeps it in the same save
 // as its result: put it into that save, then return nil. When the save fails,
 // return its error, and the job ends as failed. s is Done or Partly.
-func (w *Run) End(s State, code string) Job {
+func (w *Run) End(s JobState, code string) Job {
 	w.r.mu.Lock()
 	defer w.r.mu.Unlock()
 	rec := w.l.rec

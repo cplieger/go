@@ -78,7 +78,7 @@ func TestCalls(t *testing.T) {
 		if w.Code != status || !strings.Contains(string(got), want) {
 			t.Fatalf("%s %s %s = %d %s; want %d with %s", who, method, path, w.Code, got, status, want)
 		}
-		var b Begun
+		var b StartedJob
 		_ = json.Unmarshal(got, &b)
 		return b.Job.ID
 	}

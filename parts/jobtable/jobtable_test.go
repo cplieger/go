@@ -127,7 +127,7 @@ func TestPut(t *testing.T) {
 		})
 	}}}
 	run(t, db, kinds, func(r *job.Runner) {
-		for _, want := range []job.State{job.Failed, job.Done} {
+		for _, want := range []job.JobState{job.Failed, job.Done} {
 			j, _, err := r.Start(t.Context(), "import", "", "ann", nil)
 			if err != nil {
 				t.Fatal(err)

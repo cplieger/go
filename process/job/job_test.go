@@ -59,7 +59,7 @@ func (m *memory) Save(ctx context.Context, r Job, drop []string) error {
 }
 
 // state is how job id is stored now.
-func (m *memory) state(id string) State {
+func (m *memory) state(id string) JobState {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.recs[id].State
@@ -81,7 +81,7 @@ func begin(t *testing.T, cfg Config) *Runner {
 	return r
 }
 
-func start(t *testing.T, r *Runner, kind, target, by string, want How) Job {
+func start(t *testing.T, r *Runner, kind, target, by string, want HowStarted) Job {
 	t.Helper()
 	rec, how, err := r.Start(t.Context(), kind, target, by, nil)
 	if err != nil || how != want {
@@ -91,7 +91,7 @@ func start(t *testing.T, r *Runner, kind, target, by string, want How) Job {
 	return rec
 }
 
-func state(t *testing.T, r *Runner, id string) State {
+func state(t *testing.T, r *Runner, id string) JobState {
 	t.Helper()
 	synctest.Wait()
 	rec, ok := r.Get(id)
@@ -214,7 +214,7 @@ func TestEnds(t *testing.T) {
 	tests := []struct {
 		name  string
 		work  func(context.Context, *Run) error
-		state State
+		state JobState
 		code  string
 	}{
 		{"done", func(context.Context, *Run) error { return nil }, Done, ""},
@@ -270,15 +270,15 @@ func TestRestart(t *testing.T) {
 // A kind whose work is a file knows better what became of it.
 func TestSettle(t *testing.T) {
 	for _, tt := range []struct {
-		settle func(context.Context, Job) (State, string, error)
-		state  State
+		settle func(context.Context, Job) (JobState, string, error)
+		state  JobState
 		code   string
 	}{
-		{func(context.Context, Job) (State, string, error) { return Done, "", nil }, Done, ""},
-		{func(context.Context, Job) (State, string, error) { return Failed, "half_written", nil }, Failed, "half_written"},
-		{func(context.Context, Job) (State, string, error) { return Done, "x", errors.New("disk away") }, Interrupted, ""},
-		{func(context.Context, Job) (State, string, error) { return Running, "x", nil }, Interrupted, ""},
-		{func(context.Context, Job) (State, string, error) { return "", "x", nil }, Interrupted, ""},
+		{func(context.Context, Job) (JobState, string, error) { return Done, "", nil }, Done, ""},
+		{func(context.Context, Job) (JobState, string, error) { return Failed, "half_written", nil }, Failed, "half_written"},
+		{func(context.Context, Job) (JobState, string, error) { return Done, "x", errors.New("disk away") }, Interrupted, ""},
+		{func(context.Context, Job) (JobState, string, error) { return Running, "x", nil }, Interrupted, ""},
+		{func(context.Context, Job) (JobState, string, error) { return "", "x", nil }, Interrupted, ""},
 	} {
 		store := &memory{recs: map[string]Job{"a": {ID: "a", Kind: "k", State: Saving, Asked: time.Now()}}}
 		r, err := New(t.Context(), Config{Store: store, Log: slog.New(slog.DiscardHandler), Kinds: []Kind{{Name: "k", Work: sleep(0), Settle: tt.settle}}})

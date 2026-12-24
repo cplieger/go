@@ -24,11 +24,14 @@ import (
 	"github.com/cplieger/go/process/measure"
 )
 
-// Kind is one sort of problem an app can have.
-type Kind struct {
+// ProblemKind is one sort of problem an app can have.
+type ProblemKind struct { //nolint:revive // the name goes over the wire, where it stands alone
 	Code  string `json:"code"`
 	About string `json:"about"` // what is wrong and what helps, for who reads no page
 	Grave bool   `json:"grave"` // something does not work, rather than works less well
+	// Where it is repaired: the name of a call or of a section of the
+	// settings, never an address. Empty if nothing in the app repairs it.
+	Where string `json:"where,omitempty"`
 }
 
 // Problem is something that is wrong now.
@@ -45,7 +48,7 @@ type Problem struct {
 
 // Config is what a List is built from.
 type Config struct {
-	Kinds []Kind
+	Kinds []ProblemKind
 	// State is what Save got last, so that a restart does not make old
 	// problems look new. One that is over by then must be cleared like any
 	// other: call Clear or Keep whenever you know, not only after a Set.
@@ -78,19 +81,19 @@ func New(cfg Config) *List {
 	return l
 }
 
-func (l *List) kind(code string) (Kind, bool) {
-	i := slices.IndexFunc(l.cfg.Kinds, func(k Kind) bool { return k.Code == code })
+func (l *List) kind(code string) (ProblemKind, bool) {
+	i := slices.IndexFunc(l.cfg.Kinds, func(k ProblemKind) bool { return k.Code == code })
 	if i < 0 {
-		return Kind{}, false
+		return ProblemKind{}, false
 	}
 	return l.cfg.Kinds[i], true
 }
 
 // Kinds are all kinds the app has.
-func (l *List) Kinds() []Kind { return slices.Clone(l.cfg.Kinds) }
+func (l *List) Kinds() []ProblemKind { return slices.Clone(l.cfg.Kinds) }
 
 // Set says that something is wrong. Saying it again changes only what there
-// is to say about it. A code no Kind has is a mistake in the program and
+// is to say about it. A code no kind has is a mistake in the program and
 // panics.
 func (l *List) Set(code, id string, values map[string]string) {
 	k, ok := l.kind(code)

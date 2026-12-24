@@ -4,8 +4,8 @@ What is wrong right now, since when, and what helps: one list for the page, for 
 
 ```go
 open := problem.New(problem.Config{
-	Kinds: []problem.Kind{
-		{Code: "key_refused", Grave: true, About: "The site refuses the key. Enter a new one in the settings."},
+	Kinds: []problem.ProblemKind{
+		{Code: "key_refused", Grave: true, Where: "sites", About: "The site refuses the key. Enter a new one in the settings."},
 		{Code: "sonarr_away", About: "Sonarr does not answer. New episodes are found once it is back."},
 	},
 	State: saved, Save: save, // so that a restart does not make old problems look new

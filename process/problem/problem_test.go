@@ -17,7 +17,7 @@ import (
 	"github.com/cplieger/go/process/measure"
 )
 
-var kinds = []Kind{
+var kinds = []ProblemKind{
 	{Code: "slow", About: "A site is slow."},
 	{Code: "key_refused", About: "A site refuses the key.", Grave: true},
 	{Code: "disk_full", About: "No room.", Grave: true},

@@ -28,19 +28,19 @@ var (
 	NotYours = api.Code{Name: "not_your_job", Status: http.StatusConflict, About: "You did not ask for this job. To end it for everybody use jobs.cancel."}
 )
 
-// All is the answer of jobs.list.
-type All struct {
+// JobList is the answer of jobs.list.
+type JobList struct {
 	// The waiting and running jobs in the order asked, then the ended ones, the newest first.
 	Items []job.Job `json:"items"`
 	// The next starts by time.
-	Schedule []job.Timed `json:"schedule"`
+	Schedule []job.PlannedJob `json:"schedule"`
 }
 
-// Begun is the answer of a start.
-type Begun struct {
+// StartedJob is the answer of a start.
+type StartedJob struct {
 	Job job.Job `json:"job"`
 	// What the start did: it began, it joined the same work, or it waits for its turn.
-	How job.How `json:"how"`
+	How job.HowStarted `json:"how"`
 }
 
 type one struct {
@@ -77,10 +77,10 @@ func calls(r *job.Runner, shows []string) []api.Call {
 		{
 			Name: "jobs.list", Method: http.MethodGet, Path: "/api/jobs", Needs: Read.Name, Shows: shows,
 			About: "Lists the background jobs and when the timed ones start again.",
-			Handle: api.Do(func(context.Context, struct{}) (All, error) {
-				all := All{Items: r.List(), Schedule: r.Schedule()}
+			Handle: api.Do(func(context.Context, struct{}) (JobList, error) {
+				all := JobList{Items: r.List(), Schedule: r.Schedule()}
 				if all.Schedule == nil {
-					all.Schedule = []job.Timed{}
+					all.Schedule = []job.PlannedJob{}
 				}
 				return all, nil
 			}),
@@ -125,16 +125,16 @@ func Start[In any](r *job.Runner, kind, path, needs, about string, what func(con
 	return api.Call{
 		Name: "jobs." + kind, Method: http.MethodPost, Path: path, Needs: needs, About: about, Status: http.StatusAccepted,
 		Codes: append([]api.Code{Running, TooMany, api.Stopping}, codes...),
-		Handle: api.Do(func(ctx context.Context, in In) (Begun, error) {
+		Handle: api.Do(func(ctx context.Context, in In) (StartedJob, error) {
 			target, input, err := what(ctx, in)
 			if err != nil {
-				return Begun{}, err
+				return StartedJob{}, err
 			}
 			rec, how, err := r.Start(ctx, kind, target, caller(ctx), input)
 			if err != nil {
-				return Begun{}, refusal(err)
+				return StartedJob{}, refusal(err)
 			}
-			return Begun{Job: rec, How: how}, nil
+			return StartedJob{Job: rec, How: how}, nil
 		}),
 	}
 }
