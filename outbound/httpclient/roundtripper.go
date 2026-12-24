@@ -63,7 +63,8 @@ func NewRetryRoundTripper(next http.RoundTripper, cfg TransportConfig) http.Roun
 
 // NewRetry returns a client on [NewRetryRoundTripper] with a redirect policy, and
 // panics without one: http.Client would follow a redirect anywhere. It has no
-// Timeout, which would span all tries.
+// Timeout, which would span all tries, so give each request a context that ends:
+// a server that goes silent would hold it for ever.
 func NewRetry(base http.RoundTripper, policy func(*http.Request, []*http.Request) error, cfg TransportConfig) *http.Client {
 	if policy == nil {
 		panic("httpclient.NewRetry: nil redirect policy")
@@ -166,6 +167,9 @@ func (t *retryTransport) send(req *http.Request, a *Attempt) (*http.Response, er
 	}
 	if err != nil {
 		return nil, LogSafeError(tripError(req.Context(), err))
+	}
+	if resp.Body == nil { // allowed by http.Client
+		resp.Body = http.NoBody
 	}
 	a.Status, a.RetryAfter = resp.StatusCode, min(ParseRetryAfterResponse(resp), RetryAfterCap)
 	return resp, nil

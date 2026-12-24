@@ -178,6 +178,10 @@ type loop struct {
 func (l *loop) run(ctx context.Context, try func(*Attempt) error) (exhausted bool, err error) {
 	start := time.Now()
 	tried := 0
+	err = ctx.Err()
+	if err != nil {
+		return false, err // the caller has gone
+	}
 	for backoff := l.baseDelay; ; backoff = SafeDouble(backoff) {
 		tried++
 		a := Attempt{Number: tried, Start: time.Now()}

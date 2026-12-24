@@ -64,8 +64,11 @@ type guard struct {
 	fixedBad  bool      // a host of WithFixedHosts is no host name
 }
 
-// WithAddressPolicy replaces [IsPublicAddr] as the judge of every address, with
-// refusals of [KindPolicyDenied]. It gets an IPv4 address in its own form, never
+// WithAddressPolicy replaces the package's own rule, [IsPublicAddr] and no
+// address of the network this machine is in, as the judge of every address,
+// with refusals of [KindPolicyDenied]. It is asked when a connection is made:
+// for a setting that changed, build a new transport and close the old one's
+// connections. It gets an IPv4 address in its own form, never
 // inside IPv6, and no address with a zone: that one is always refused. A nil
 // policy changes nothing.
 func WithAddressPolicy(p AddressPolicy) TransportOption {
@@ -131,7 +134,7 @@ func WithURLPolicy(p URLPolicy) TransportOption {
 
 // SafeTransport returns a transport that connects to checked addresses only.
 // Change its other fields as you like, but leave DialContext alone, and
-// DialTLSContext, Proxy and the registered protocols too, which carry the checks
+// DialTLS, DialTLSContext, Proxy and the registered protocols too, which carry the checks
 // of [WithProxy] and [WithURLPolicy]. Do not Clone it, since a clone loses the
 // URL check; call SafeTransport again. When you lower ResponseHeaderTimeout,
 // lower the two HTTP2 ping times below it.
@@ -198,7 +201,7 @@ func (j *urlJudge) refuse(req *http.Request) error {
 
 func build(opts []TransportOption) (*http.Transport, *urlJudge) {
 	g := &guard{
-		policy:   IsPublicAddr,
+		policy:   func(addr netip.Addr) bool { return IsPublicAddr(addr) && !ownNetwork(addr) },
 		denyKind: KindNonPublicIP,
 		resolver: net.DefaultResolver,
 		ports:    map[uint16]bool{443: true},

@@ -40,15 +40,19 @@ func (t *RoundTripper) CloseIdleConnections() {
 }
 
 // RoundTrip sends a GET through the cache. Any other request, and a GET with a
-// validator of its own, goes to next as it is.
+// body or a validator of its own, goes to next as it is.
 func (t *RoundTripper) RoundTrip(orig *http.Request) (*http.Response, error) {
-	if orig.Method != http.MethodGet || hasValidator(orig.Header) {
+	if orig.Method != http.MethodGet || hasValidator(orig.Header) || orig.Body != nil && orig.Body != http.NoBody {
 		return t.next.RoundTrip(orig)
 	}
 	ctx := orig.Context()
 	read := t.cache.Begin(ReadConfig{Store: true, Resend: true})
 	resp, err := read.Send(func(prepare func(*http.Request) *http.Request) (*http.Response, error) {
-		return t.next.RoundTrip(prepare(orig.Clone(ctx)))
+		resp, err := t.next.RoundTrip(prepare(orig.Clone(ctx)))
+		if err == nil && resp.Body == nil { // allowed by http.Client
+			resp.Body = http.NoBody
+		}
+		return resp, err
 	})
 	if err != nil {
 		if _, ended := read.Finish(ctx, false); ended != nil {

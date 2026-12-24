@@ -167,6 +167,10 @@ func (http2StreamError) Error() string { return "http2: stream error" }
 // lostHTTP2 reports an HTTP/2 connection that ended under a request, because its
 // server went silent or away. net/http has only these words for it.
 func lostHTTP2(err error) bool {
+	switch err.(type) {
+	case interface{ Unwrap() error }, interface{ Unwrap() []error }:
+		return false // the words are looked for in what it holds
+	}
 	text := err.Error()
 	return text == "http2: client connection lost" || strings.HasPrefix(text, "http2: server sent GOAWAY")
 }

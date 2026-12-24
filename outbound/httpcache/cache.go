@@ -32,7 +32,7 @@ const (
 type Config struct {
 	// Held are the header fields the app reads from an answer, such as Link. A
 	// served answer has them from the kept one where the 304 leaves them out; every
-	// other field is the 304's.
+	// other field is the 304's. Set-Cookie is never kept.
 	Held []HeldField
 	// MaxBytes limits what the cache keeps, 32 MiB for 0; the answer not used for
 	// longest goes first. Below 0 it keeps nothing.
@@ -79,6 +79,9 @@ func New(cfg Config) *Cache {
 		c.max = defaultMaxBytes
 	}
 	for _, f := range cfg.Held {
+		if http.CanonicalHeaderKey(f.Name) == "Set-Cookie" {
+			continue // it is for the one caller that got it
+		}
 		c.held = append(c.held, HeldField{Name: http.CanonicalHeaderKey(f.Name), Required: f.Required})
 	}
 	return c
@@ -211,7 +214,7 @@ type entry struct {
 // validator or must not be kept.
 func newEntry(key string, held []HeldField, h http.Header) *entry {
 	e := &entry{key: key, etag: strings.Clone(entityTag(h)), modified: strings.Clone(httpDate(h))}
-	if noStore(h) || e.etag == "" && e.modified == "" {
+	if noStore(h) || h.Get("Vary") == "*" || e.etag == "" && e.modified == "" {
 		return nil
 	}
 	e.fields = heldFields(held, h)

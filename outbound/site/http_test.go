@@ -89,6 +89,8 @@ func TestWrap(t *testing.T) {
 		asked++
 		switch r.URL.Path {
 		case "/file":
+			http.Redirect(w, r, strings.Replace(other.URL, "127.0.0.1", "localhost", 1), http.StatusFound)
+		case "/port":
 			http.Redirect(w, r, other.URL, http.StatusFound)
 		case "/key":
 			w.WriteHeader(http.StatusUnauthorized)

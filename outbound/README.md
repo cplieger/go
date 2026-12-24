@@ -9,7 +9,7 @@ Calls from a Go service to other services: what went wrong and whether to try ag
 | [ssrf](#ssrf) | requests to an address a stranger wrote |
 | [httpcache](#httpcache) | repeated reads at the price of a question |
 
-They stand on each other as transports: `httpclient.NewRetry(s.Wrap(httpclient.Transport()), ...)` repeats through a site's pace, and a request the site holds back is not repeated.
+They stand on each other as transports: `httpclient.NewRetry(s.Wrap(httpclient.Transport()), ...)` repeats through a site's pace, and a request the site holds back is not repeated. With a cache the site comes last: `httpcache.NewRoundTripper(s.Wrap(...), ...)`, so that it hears what the server says now and not what was kept.
 
 ## httpclient
 
@@ -23,6 +23,7 @@ if err != nil {
 }
 ```
 
+- Give each call a context that ends. `New`'s timeout covers one try with its body; `NewRetry` has none.
 - `GetBytes` gets a body, `Do` repeats a function of your own, and `NewRetry` makes an `http.Client` that repeats by itself. All three wait longer each time, or as long as the server asks, at most a minute.
 - `CauseOf` answers `dns`, `refused`, `reset`, `timeout`, `tls`, `too_large` or `unknown`; a status is a `*StatusError`.
 - `LogSafeError` makes the error of your own `client.Do` safe to log.
@@ -46,7 +47,8 @@ client := &http.Client{
 
 - Every address of the name is checked, and then the one the socket connects to, so a name that changes its answer in between gains nothing.
 - `WithAddressPolicy` and `WithAllowedPorts` open what your app needs, such as one host at home.
-- `WithProxy` goes through an http, https or socks5 proxy, which is given the checked address and not the name.
+- `WithProxy` goes through an http, https or socks5 proxy, which is given the checked address and not the name, except for the names your code lists in `WithFixedHosts`.
+- An app in a container with a network of its own cannot tell the public IPv6 addresses of the home around it from any other: keep it from those with a firewall.
 
 It has no list of forbidden names and no option for every port, and it does not limit a body: read it with `httpclient.ReadLimitedBody`. A URL that only passed `URLPolicy.Validate` can still lead to a private address.
 
@@ -59,8 +61,8 @@ cache := httpcache.NewRoundTripper(nil, httpcache.Config{FreeNotModified: true})
 client := &http.Client{Transport: cache, Timeout: 30 * time.Second}
 ```
 
-- An answer belongs to the whole request, credential included. Two callers never get each other's.
-- It holds 32 MiB unless you say otherwise, in memory alone.
+- An answer belongs to the whole request with all its headers, credential included. Two callers never get each other's, as long as the credential is on the request when it reaches the cache.
+- It keeps 32 MiB unless you say otherwise, in memory alone. An answer of more than a quarter of that goes through without being kept.
 - To retry too, put `httpclient.NewRetryRoundTripper` beneath it, in place of `nil`.
 - `httpcache.New` is for a client that keeps what it decoded, not the bytes.
 

@@ -94,6 +94,9 @@ func (e *Error) Error() string { return e.Msg }
 
 func (e *Error) Unwrap() error { return e.cause }
 
+// LogSafe marks an error whose text holds nothing a stranger wrote.
+func (*Error) LogSafe() {}
+
 // checkHost says why host, as it is written, is no public host, nil when it is
 // one: a public IP address, or a DNS name of two labels or more. A name is
 // taken only when every byte of it may stand in a DNS name. Anything else could

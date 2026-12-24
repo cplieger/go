@@ -42,6 +42,7 @@ type Read struct {
 	sent     bool
 	done     bool
 	hit      bool
+	get      bool // it may be sent twice
 }
 
 // Begin starts a read. A client then calls, in this order: Send; [Read.Answered]
@@ -52,8 +53,8 @@ func (c *Cache) Begin(cfg ReadConfig) *Read {
 	return &Read{cache: c, cfg: cfg, gen: c.generation()}
 }
 
-// Send sends the request through send, and once more without a validator when the
-// server answers 304 and nothing kept may be served for it. send builds the
+// Send sends the request through send, and a GET once more without a validator
+// when the server answers 304 and nothing kept may be served for it. send builds the
 // request, calls prepare on it once it has all its headers, and sends what
 // prepare returns. A read is sent once.
 func (r *Read) Send(send func(prepare func(*http.Request) *http.Request) (*http.Response, error)) (*http.Response, error) {
@@ -70,7 +71,7 @@ func (r *Read) Send(send func(prepare func(*http.Request) *http.Request) (*http.
 		r.serves = true
 		return resp, nil
 	}
-	if !r.cfg.Resend {
+	if !r.cfg.Resend || !r.get {
 		return r.unlessFailed(resp, err)
 	}
 	r.discard(resp)
@@ -109,7 +110,8 @@ func (r *Read) discard(resp *http.Response) {
 // kept for it.
 func (r *Read) prepare(req *http.Request, ask bool) *http.Request {
 	r.key, r.held = "", nil
-	if !r.cfg.Store || req.Method != http.MethodGet || noStore(req.Header) {
+	r.get = req.Method == http.MethodGet && (req.Body == nil || req.Body == http.NoBody)
+	if !r.cfg.Store || !r.get || noStore(req.Header) {
 		return req
 	}
 	r.key = key(r.cfg.Variant, req)

@@ -1,6 +1,7 @@
 package httpcache_test
 
 import (
+	"cmp"
 	"compress/gzip"
 	"context"
 	"errors"
@@ -305,16 +306,16 @@ func TestAServedAnswerCarriesNoCodingOverItsHeldBody(t *testing.T) {
 
 func TestAHeldFieldKeepsEachOfItsLines(t *testing.T) {
 	s, url := newCacheServer(t, `[]`)
-	s.header = http.Header{"Set-Cookie": {"a=1; Path=/", "b=2; Path=/"}}
-	tr := newCacheTransport(t, nil, httpcache.Config{Held: []httpcache.HeldField{{Name: "set-cookie"}}})
+	s.header = http.Header{"X-Part": {"a=1; Path=/", "b=2; Path=/"}}
+	tr := newCacheTransport(t, nil, httpcache.Config{Held: []httpcache.HeldField{{Name: "x-part"}}})
 	cacheGet(t, tr, http.MethodGet, url, nil)
 	for i := range 2 {
 		_, header, _ := cacheGet(t, tr, http.MethodGet, url, nil)
-		if got, want := header.Values("Set-Cookie"), []string{"a=1; Path=/", "b=2; Path=/"}; !slices.Equal(got, want) {
-			t.Errorf("served read %d's Set-Cookie lines = %q, want %q", i, got, want)
+		if got, want := header.Values("X-Part"), []string{"a=1; Path=/", "b=2; Path=/"}; !slices.Equal(got, want) {
+			t.Errorf("served read %d's X-Part lines = %q, want %q", i, got, want)
 		}
 		// A caller may rewrite the header it receives; the held lines stay its own.
-		header["Set-Cookie"][0] = "rewritten"
+		header["X-Part"][0] = "rewritten"
 	}
 	if got := tr.State().Hits; got != 2 {
 		t.Errorf("the reads hit %d time(s), want both repeats served", got)
@@ -881,3 +882,56 @@ func (f *failOnce) Read(p []byte) (int, error) {
 	}
 	return n, err
 }
+
+// What is for one caller alone is not kept, and what the cache does not
+// understand goes through as it is.
+func TestNotKept(t *testing.T) {
+	for name, tt := range map[string]struct {
+		header http.Header
+		method string
+		body   string
+	}{
+		"a cookie":          {header: http.Header{"Set-Cookie": {"session=geheim"}}},
+		"varies by all":     {header: http.Header{"Vary": {"*"}}},
+		"a GET with a body": {body: "secret"},
+		"a POST":            {method: http.MethodPost, body: "write"},
+	} {
+		asked := 0
+		next := roundTrip(func(r *http.Request) (*http.Response, error) {
+			asked++
+			if asked > 1 && r.Header.Get("If-None-Match") != "" || tt.method == http.MethodPost {
+				return &http.Response{StatusCode: http.StatusNotModified, Header: http.Header{"Etag": {`"1"`}}, Request: r}, nil // without a body, as http.Client allows
+			}
+			h := http.Header{"Etag": {`"1"`}}
+			maps.Copy(h, tt.header)
+			return &http.Response{StatusCode: http.StatusOK, Header: h, Body: io.NopCloser(strings.NewReader("text")), Request: r}, nil
+		})
+		cache := httpcache.NewRoundTripper(next, httpcache.Config{Held: []httpcache.HeldField{{Name: "set-cookie"}}})
+		for i := range 2 {
+			req := httptest.NewRequest(cmp.Or(tt.method, http.MethodGet), "http://a.example/", strings.NewReader(tt.body))
+			if tt.body == "" {
+				req.Body = http.NoBody
+			}
+			resp, err := cache.RoundTrip(req)
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			if i == 1 && resp.Header.Get("Set-Cookie") != "" && name == "a cookie" {
+				t.Errorf("%s: the second caller got the first one's: %v", name, resp.Header)
+			}
+			if resp.Body != nil {
+				resp.Body.Close()
+			}
+		}
+		if asked != 2 {
+			t.Errorf("%s: the server was asked %d times for 2 requests", name, asked)
+		}
+		if st := cache.State(); name != "a cookie" && st.Hits+int(st.Bytes) != 0 {
+			t.Errorf("%s: something was kept: %+v", name, st)
+		}
+	}
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

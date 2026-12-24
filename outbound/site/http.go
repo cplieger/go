@@ -41,6 +41,9 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		turn.leave(!held)
 		return nil, err
 	}
+	if resp.Body == nil { // allowed by http.Client
+		resp.Body = http.NoBody
+	}
 	turn.learn(t.site.read(resp))
 	if resp.StatusCode == http.StatusSwitchingProtocols {
 		turn.leave(true)
@@ -64,7 +67,7 @@ func elsewhere(req *http.Request) bool {
 	for asked.Response != nil && asked.Response.Request != nil {
 		asked = asked.Response.Request
 	}
-	return !strings.EqualFold(asked.URL.Host, req.URL.Host)
+	return !strings.EqualFold(asked.URL.Hostname(), req.URL.Hostname())
 }
 
 type body struct {

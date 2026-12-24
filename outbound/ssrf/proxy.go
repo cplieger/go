@@ -170,6 +170,19 @@ func (e *ProxyError) Error() string {
 // cause would be the proxy's own words.
 func (e *ProxyError) Unwrap() error { return e.cause }
 
+// IsTransient tells a retry loop whether another try may help.
+func (e *ProxyError) IsTransient() bool {
+	switch e.Reason {
+	case ProxyLookupFailed, ProxyDialFailed, ProxyTimeout, ProxyClosed, ProxyUnavailable:
+		return true
+	}
+	return false
+}
+
+// LogSafe marks an error whose text holds no password and nothing a stranger
+// wrote.
+func (*ProxyError) LogSafe() {}
+
 // proxyTarget is a proxy URL that passed the check.
 type proxyTarget struct {
 	user               *url.Userinfo
@@ -419,8 +432,7 @@ func connectAnswer(conn net.Conn) *ProxyError {
 // proxy's rules are to change, at Debug when it may pass by itself.
 func (p *proxyDialer) failed(ctx context.Context, e *ProxyError) error {
 	level := slog.LevelWarn
-	switch e.Reason {
-	case ProxyLookupFailed, ProxyDialFailed, ProxyTimeout, ProxyClosed, ProxyUnavailable:
+	if e.IsTransient() {
 		level = slog.LevelDebug
 	}
 	orDefault(p.logger).Log(ctx, level, "ssrf proxy failed", "reason", e.Reason.String())
