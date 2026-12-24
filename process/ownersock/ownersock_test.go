@@ -33,8 +33,8 @@ func place(t *testing.T) string {
 	return filepath.Join(dir, "run", "app.sock")
 }
 
-// serve answers "hello" at path until the test ends.
-func serve(t *testing.T, path string, log *slog.Logger) (asked *atomic.Int64) {
+// serve answers "hello" at path until stop or the end of the test.
+func serve(t *testing.T, path string, log *slog.Logger) (asked *atomic.Int64, stop func()) {
 	t.Helper()
 	l, err := Listen(path, log)
 	if err != nil {
@@ -47,8 +47,12 @@ func serve(t *testing.T, path string, log *slog.Logger) (asked *atomic.Int64) {
 	})}
 	over := make(chan struct{})
 	go func() { _ = s.Serve(l); close(over) }()
-	t.Cleanup(func() { s.Close(); <-over })
-	return asked
+	stop = func() {
+		s.Close()
+		<-over
+	}
+	t.Cleanup(stop)
+	return asked, stop
 }
 
 func get(path string) (string, error) {
@@ -96,12 +100,13 @@ func TestAnotherUserCalls(t *testing.T) {
 	path := place(t)
 	var out bytes.Buffer
 	other(t, path, true)
-	asked := serve(t, path, slog.New(slog.NewTextHandler(&out, nil)))
+	asked, stop := serve(t, path, slog.New(slog.NewTextHandler(&out, nil)))
 	for range 3 {
 		if _, err := get(path); err == nil || errors.Is(err, ErrNotReached) {
 			t.Errorf("Get = %v, want no answer, and no promise that nothing was sent", err)
 		}
 	}
+	stop() // it may still be writing its log
 	if asked.Load() != 0 {
 		t.Error("the app heard another user")
 	}
@@ -114,7 +119,7 @@ func TestAnotherUserCalls(t *testing.T) {
 func TestAnotherUserListens(t *testing.T) {
 	path := place(t)
 	other(t, path, false)
-	asked := serve(t, path, quiet)
+	asked, _ := serve(t, path, quiet)
 	if _, err := get(path); !errors.Is(err, ErrNotReached) || !strings.Contains(err.Error(), "run it as the same user") {
 		t.Errorf("Get = %v", err)
 	}
