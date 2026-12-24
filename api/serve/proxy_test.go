@@ -14,7 +14,7 @@ import (
 	"github.com/cplieger/go/httpserver/v3"
 )
 
-const secret = "0123456789abcdef0123456789abcdef"
+var secret = strings.Repeat("test", 8) // the shortest that is taken
 
 // Behind Docker every caller looks like the gateway. A proxy with the secret
 // is believed all the same, and nobody else is.
@@ -34,7 +34,7 @@ func TestProxySecret(t *testing.T) {
 	})
 	plain, https := "http://"+r.s.Plain.String(), "https://"+r.s.HTTPS.String()
 	const ann, host, from, tls = "Cookie: session=ann", "Host: app.example.org", "X-Forwarded-For: 192.168.77.20", "X-Forwarded-Proto: https"
-	const right, wrong = secretHeader + ": " + secret, secretHeader + ": 0123456789abcdef0123456789abcdeg"
+	right, wrong := secretHeader+": "+secret, secretHeader+": "+strings.Repeat("Test", 8)
 	for _, c := range []struct {
 		name, url, want string
 		heads           []string
