@@ -33,8 +33,8 @@ func (s State) Ended() bool {
 }
 
 // Values lists the states, for a description or a page's words.
-func (State) Values() []State {
-	return []State{Waiting, Running, Stopping, Saving, Done, Partly, Failed, Cancelled, Interrupted}
+func (State) Values() []string {
+	return []string{string(Waiting), string(Running), string(Stopping), string(Saving), string(Done), string(Partly), string(Failed), string(Cancelled), string(Interrupted)}
 }
 
 // The codes this package gives an ended job; the work's own stand beside them.

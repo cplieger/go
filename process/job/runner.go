@@ -191,6 +191,9 @@ const (
 	Queued  How = "waits"
 )
 
+// Values lists what Start can do.
+func (How) Values() []string { return []string{string(Started), string(Joined), string(Queued)} }
+
 // Start asks for the job kind on target; by says who asks and input goes to
 // the work, a joined job keeps the first one's. The job runs on after the
 // caller's ctx ends.
@@ -429,6 +432,30 @@ func (k *Kind) targets() []string {
 		return []string{""}
 	}
 	return k.Targets()
+}
+
+// Timed is one planned start.
+type Timed struct {
+	Kind   string    `json:"kind"`
+	Target string    `json:"target,omitempty"`
+	Next   time.Time `json:"next"`
+}
+
+// Schedule gives the next planned start of every timed kind and target that
+// does not wait or run now, the soonest first.
+func (r *Runner) Schedule() []Timed {
+	var all []Timed
+	for _, k := range r.kinds {
+		for _, target := range k.targets() {
+			if at, ok := r.Next(k.Name, target); ok {
+				all = append(all, Timed{k.Name, target, at})
+			}
+		}
+	}
+	slices.SortFunc(all, func(a, b Timed) int {
+		return cmp.Or(a.Next.Compare(b.Next), cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Target, b.Target))
+	})
+	return all
 }
 
 // Next is when the kind's Cadence starts target again; false when it never
