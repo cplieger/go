@@ -230,6 +230,17 @@ type route struct {
 	c *Call
 }
 
+type guardKey struct{}
+
+// For serves the same calls behind another Guard, for a listener whose
+// callers are known in another way, such as a socket only the app's own user
+// can open. Everything else stays the same.
+func (a *API) For(g Guard) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		a.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), guardKey{}, g)))
+	})
+}
+
 func (rt *route) ServeHTTP(w http.ResponseWriter, r *http.Request) { rt.a.serve(w, r, rt.c) }
 
 // ServeHTTP answers every request in one form, also where no call is.
@@ -302,7 +313,11 @@ func (a *API) admit(r *http.Request, c *Call) (context.Context, error) {
 	if c.Needs == Public {
 		return ctx, nil
 	}
-	who, err := a.Guard(r, c.Needs)
+	guard := a.Guard
+	if g, ok := ctx.Value(guardKey{}).(Guard); ok {
+		guard = g
+	}
+	who, err := guard(r, c.Needs)
 	if err != nil {
 		return ctx, err
 	}

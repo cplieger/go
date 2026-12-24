@@ -433,3 +433,22 @@ func TestActor(t *testing.T) {
 	}
 	want(t, e.do(t, "GET", "/api/titles", "", full, "Agent: ann"), 403, "permission_needed")
 }
+
+// The same calls on a listener with a fixed caller: more people, same rules.
+func TestFor(t *testing.T) {
+	e := start(t)
+	s := httptest.NewServer(e.api.For(func(_ *http.Request, need string) (*api.Who, error) {
+		if need == "titles.edit" {
+			return nil, api.Refuse(api.PermissionNeeded, "")
+		}
+		return &api.Who{ID: "server", Name: "server command"}, nil
+	}))
+	defer s.Close()
+	f := &env{App: e.App, api: e.api, url: s.URL}
+	if a := f.do(t, "GET", "/api/me", ""); a.status != 200 || !strings.Contains(a.body, "server command") {
+		t.Error(a.status, a.body)
+	}
+	want(t, f.do(t, "PUT", "/api/titles/1", good, `If-Match: "1"`), 403, "permission_needed")
+	want(t, f.do(t, "GET", "/api/me?x=1", ""), 400, "invalid_request", "query.x unknown")
+	want(t, e.do(t, "GET", "/api/me", ""), 401, "sign_in_needed") // the ports are not touched
+}
