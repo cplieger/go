@@ -93,7 +93,7 @@ func TestCalls(t *testing.T) {
 	send("admin", "POST", "/api/jobs/"+waits+"/cancel", "", 409, `job_ended`)
 	send("admin", "GET", "/api/jobs/none", "", 404, `no_such_job`)
 	send("bob", "GET", "/api/jobs/"+id, "", 200, `"state":"running"`)
-	if d, err := h.Describe(); err != nil || !strings.Contains(string(d), `"interrupted"`) {
-		t.Errorf("the description misses the states: %v", err)
+	if !strings.Contains(string(h.Describe()), `"interrupted"`) {
+		t.Error("the description misses the states")
 	}
 }
