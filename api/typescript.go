@@ -71,12 +71,12 @@ export const FIELD_CODES = %s as const;
 
 /** Runs one call. */
 export function call<N extends keyof Calls>(name: N, input: Calls[N]["in"], options: Options = {}): Promise<Result<Calls[N]["out"], Calls[N]["codes"]>> {
-  return send(CALLS[name], input as Record<string, unknown>, options, VERSION, SHAPES) as Promise<Result<Calls[N]["out"], Calls[N]["codes"]>>;
+  return send(CALLS[name], input as Record<string, unknown>, options, VERSION, SHAPES, CODES) as Promise<Result<Calls[N]["out"], Calls[N]["codes"]>>;
 }
 
 /** Follows a stream; call what it returns to stop. */
 export function watch<N extends keyof Streams>(name: N, input: Streams[N]["in"], each: (message: Streams[N]["out"]) => void, options: WatchOptions = {}): () => void {
-  return follow(CALLS[name], input as Record<string, unknown>, each as (message: unknown) => void, options, VERSION, SHAPES);
+  return follow(CALLS[name], input as Record<string, unknown>, each as (message: unknown) => void, options, VERSION, SHAPES, CODES);
 }
 
 /** The address of a call. */

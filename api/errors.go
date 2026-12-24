@@ -28,6 +28,7 @@ var (
 	SignInNeeded       = Code{"sign_in_needed", 401, "Send a key or sign in.", nil}
 	PermissionNeeded   = Code{"permission_needed", 403, "This key or person lacks the permission in detail.permission. Its owner or an admin can give it.", map[string]string{"permission": kindString}}
 	FreshSignInNeeded  = Code{"fresh_sign_in_needed", 403, "Sign in again, then repeat.", nil}
+	codeOtherCaller    = Code{"other_caller", 409, "This was meant for somebody else, who is no longer the one signed in. Nothing was done. Load the page anew.", nil}
 	OtherSite          = Code{"other_site", 403, "A write from a browser must come from the app's own page.", nil}
 	codeNotFound       = Code{"not_found", 404, "Nothing is at this address.", nil}
 	WrongMethod        = Code{"wrong_method", 405, "The Allow header names the methods this address takes.", nil}

@@ -310,3 +310,37 @@ func TestCompareWordsAndQueries(t *testing.T) {
 		t.Error("the reference does not say it:", err)
 	}
 }
+
+// Every answer says whose it is, and a request meant for somebody else is
+// refused before anything is done. Without the header nothing changes.
+func TestMeantForSomebodyElse(t *testing.T) {
+	t.Parallel()
+	e := start(t)
+	ann, bob := "Cookie: session=s1", "Cookie: session=s2"
+	a := e.do(t, "GET", "/api/me", "", ann)
+	if a.head.Get("Api-Caller") != "person:1" {
+		t.Error(a.head)
+	}
+	order := func(heads ...string) answer {
+		return e.do(t, "POST", "/api/orders", tea, append(heads, "Sec-Fetch-Site: same-origin")...)
+	}
+	want(t, order(bob, "Api-Caller: person:1"), 409, "other_caller")
+	want(t, order(ann, "Api-Caller: person:1", "Api-Caller: person:2"), 409, "other_caller")
+	if e.count() != 0 {
+		t.Error(e.count(), "orders in the wrong name")
+	}
+	for _, heads := range [][]string{{ann, "Api-Caller: person:1"}, {bob}, {full}} {
+		if a := order(heads...); a.status != 201 {
+			t.Error(heads, a.status, a.body)
+		}
+	}
+	if a := e.do(t, "GET", "/api/health", "", ann); a.head.Get("Api-Caller") != "" {
+		t.Error("an open call says who asks:", a.head)
+	}
+	bad := small(t, func(c *api.Config) {
+		c.Guard = func(*http.Request, string) (*api.Who, error) {
+			return &api.Who{Context: context.Background(), ID: "a\r\nb", Name: "x"}, nil
+		}
+	}, one("GET", "/a", api.Do(nothing[none])))
+	want(t, bad.do(t, "GET", "/a", "", key), 500, "internal_error")
+}

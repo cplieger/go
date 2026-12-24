@@ -50,7 +50,7 @@ func start(t *testing.T) *env {
 	a := NewApp(120)
 	all := []string{"titles.read", "titles.edit", "jobs.start"}
 	a.Keys = map[string]*api.Who{"full": {ID: "key:1", Name: "robot", Holds: all}, "read": {ID: "key:2", Name: "reader", Holds: all[:1]}}
-	a.Session = map[string]*api.Who{"s1": {ID: "person:1", Name: "Ann", Holds: all}}
+	a.Session = map[string]*api.Who{"s1": {ID: "person:1", Name: "Ann", Holds: all}, "s2": {ID: "person:2", Name: "Bob", Holds: all}}
 	log := &lines{}
 	cfg := a.Config()
 	cfg.Log = slog.New(slog.NewTextHandler(log, nil))

@@ -412,6 +412,7 @@ func (a *API) codesOf(c *Call) []Code {
 		add(true, k.Codes()...)
 	}
 	add(c.Needs != Public, SignInNeeded)
+	add(c.Needs != Public, codeOtherCaller)
 	add(c.Needs != Public, a.GuardCodes...)
 	add(c.Needs != Public && c.Needs != SignedIn || len(c.MayNeed) > 0, PermissionNeeded, FreshSignInNeeded)
 	add(c.Method != http.MethodGet || c.kind == answerSocket, OtherSite)
@@ -598,6 +599,11 @@ func headed(h http.Handler) bool {
 	return ok && (rt.c.kind == answerJSON || rt.c.kind == answerFile)
 }
 
+// callerHeader says in an answer whose it is, and in a request for whom it is
+// meant: a page that was opened by one person must not write as another who
+// signed in beside it.
+const callerHeader = "Api-Caller"
+
 type whoKey struct{}
 
 // Caller is who the call runs for; nil on a public call.
@@ -641,6 +647,12 @@ func (a *API) admit(r *http.Request, c *Call) (context.Context, error) {
 	}
 	if who == nil || who.ID == "" || who.Context == nil {
 		return ctx, errors.New("the Guard answered no refusal, but no ID or no Context either, so nothing would end with the credential")
+	}
+	if _, err := quoted(who.ID); err != nil {
+		return ctx, errors.New("the Guard answered an ID no header can carry")
+	}
+	if meant := r.Header.Values(callerHeader); len(meant) > 1 || len(meant) == 1 && meant[0] != who.ID {
+		return ctx, Refuse(codeOtherCaller, "") // somebody else signed in while the page was open
 	}
 	return context.WithValue(ctx, whoKey{}, who), nil
 }
@@ -777,6 +789,9 @@ func (a *API) serve(out http.ResponseWriter, r *http.Request, c *Call) {
 	if err != nil {
 		x.refuse(err)
 		return
+	}
+	if who := Caller(ctx); who != nil {
+		x.w.Header().Set(callerHeader, who.ID)
 	}
 	if c.kind == answerSocket && !upgrades(r) {
 		x.w.Header().Set("Upgrade", "websocket")

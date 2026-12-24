@@ -84,11 +84,21 @@ const own = (o: Record<string, unknown>, n: string): unknown => Object.hasOwn(o,
 /** An ETag without its quotes; a proxy that compresses marks it with W/. */
 const tagOf = (res: Response): string | undefined => /^(?:W\/)?"(.*)"$/.exec(res.headers.get("ETag") ?? "")?.[1];
 
-async function refusalOf(res: Response): Promise<Result<never, string>> {
+type Statuses = Readonly<Record<string, { readonly status: number }>>;
+
+/** A refusal is one only in its form and with the status its code has; anything else comes from somebody in between. */
+async function refusalOf(res: Response, known: Statuses): Promise<Result<never, string>> {
   const r = await res.json().catch(() => undefined) as Refusal | undefined;
-  if (typeof r?.code === "string" && typeof r.message === "string" && typeof r.request_id === "string") return { ok: false, code: r.code, refusal: r };
+  if (typeof r?.code === "string" && typeof r.message === "string" && typeof r.request_id === "string" && (r.fields === undefined || Array.isArray(r.fields))
+    && (Object.hasOwn(known, r.code) ? known[r.code]!.status === res.status : true)) return { ok: false, code: r.code, refusal: r };
   return { ok: false, code: "wrong_answer", path: "", wanted: "a refusal", got: `status ${res.status}` };
 }
+
+/** Whose page this is, as the server said first. All it sends later is meant for them: when somebody else signs in beside it, the server refuses with other_caller, and the page is to be loaded anew. */
+let mine = "";
+const byCookie = (headers: Headers): boolean => !headers.has("Authorization");
+const mean = (headers: Headers): void => { if (mine && byCookie(headers) && !headers.has("Api-Caller")) headers.set("Api-Caller", mine); };
+const learn = (headers: Headers, res: Response): void => { if (!mine && byCookie(headers)) mine = res.headers.get("Api-Caller") ?? ""; };
 
 /** A redirect is never one of ours: a sign-in in front of the app, or a wrong address. A write must not follow it. */
 const away = (res: Response): boolean => res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400);
@@ -97,13 +107,14 @@ const wrong = (f: unknown): Result<never, string> => f instanceof Fault
   ? { ok: false, code: "wrong_answer", path: f.path, wanted: f.wanted, got: f.got }
   : { ok: false, code: "wrong_answer", path: "", wanted: "an answer as described", got: String(f) };
 
-export async function send(c: CallFacts, input: Record<string, unknown>, o: Options, version: string, named: Readonly<Record<string, Shape>>): Promise<Result<unknown, string>> {
+export async function send(c: CallFacts, input: Record<string, unknown>, o: Options, version: string, named: Readonly<Record<string, Shape>>, known: Statuses): Promise<Result<unknown, string>> {
   const to = locate(c, input);
   if ("bad" in to) return { ok: false, code: "wrong_input", path: to.bad };
   let headers: Headers, body: BodyInit | undefined, part = "headers";
   try {
     headers = new Headers(o.headers);
     headers.set("Api-Version", version);
+    mean(headers);
     for (part of c.header ?? []) if (own(input, part) !== undefined) headers.set(part, String(own(input, part)));
     if (c.match) headers.set(part = "If-Match", `"${o.tag ?? ""}"`);
     if (c.once && !headers.has("Idempotency-Key")) headers.set("Idempotency-Key", crypto.randomUUID());
@@ -123,7 +134,8 @@ export async function send(c: CallFacts, input: Record<string, unknown>, o: Opti
         method: c.method, headers, redirect: "manual", ...(body !== undefined ? { body } : {}), ...(ends.length ? { signal: AbortSignal.any(ends) } : {}),
       });
       if (away(res)) return { ok: false, code: "no_answer", reason: new Error("sent to another address") };
-      if (!res.ok) return await refusalOf(res);
+      learn(headers, res);
+      if (!res.ok) return await refusalOf(res, known);
       if (c.gives === "file") file = await res.blob();
       else text = await res.text();
       break;
@@ -167,7 +179,7 @@ const safely = (f: () => void): void => { try { f(); } catch (e) { setTimeout(()
 const silence = 45_000; // the server says something every 15 s
 
 /** Follows a stream until the function it returns is called. It comes back by itself after a break and goes on after the last message that had a position. */
-export function follow(c: CallFacts, input: Record<string, unknown>, each: (message: unknown) => void, o: WatchOptions, version: string, named: Readonly<Record<string, Shape>>): () => void {
+export function follow(c: CallFacts, input: Record<string, unknown>, each: (message: unknown) => void, o: WatchOptions, version: string, named: Readonly<Record<string, Shape>>, known: Statuses): () => void {
   let stopped = false, tries = 0, last = "", line: AbortController | undefined, wake: (() => void) | undefined;
   const page = typeof document === "undefined" ? undefined : document;
   const hidden = (): boolean => !o.whileHidden && page?.visibilityState === "hidden";
@@ -196,9 +208,10 @@ export function follow(c: CallFacts, input: Record<string, unknown>, each: (mess
     try {
       headers.set("Api-Version", version);
       headers.set("Accept", "text/event-stream");
+      mean(headers);
       const res = await (o.fetch ?? fetch)((o.base ?? "") + to.at + from, { headers, redirect: "manual", signal: quiet.signal });
       if (!res.ok || !res.body) {
-        const why = await refusalOf(res);
+        const why = await refusalOf(res, known);
         if (!why.ok && why.code === "invalid_next" && last) { last = ""; return 0; } // the place is gone: begin again
         if (res.status < 500 && res.status !== 429) end(why);
         return !why.ok && "refusal" in why ? why.refusal.retry_after_ms ?? 0 : 0;

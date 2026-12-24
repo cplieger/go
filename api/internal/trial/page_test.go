@@ -65,6 +65,12 @@ let cut = 0;
 const phone: typeof fetch = async (at, init) => { const res = await fetch(at, init); if (cut++ === 0) throw new Error("the line broke"); return res; };
 const order = await call("orders.place", { body: { what: "tea" } }, { base, headers: auth, fetch: phone });
 say("sent again", [order.ok && order.value.number, cut]);
+const as = (who: string) => ({ Cookie: "session=" + who, "Sec-Fetch-Site": "same-origin" });
+const hers = await call("me.get", {}, { base, headers: as("s1") });
+const his = await call("orders.place", { body: { what: "in her name" } }, { base, headers: as("s2") });
+say("somebody else signed in", [hers.ok && hers.value.name, his.ok ? "written" : his.code]);
+say("and with a key", (await call("me.get", {}, { base, headers: auth })).ok);
+say("a refusal with another status", await call("titles.get", { id: 1 }, { fetch: async () => Response.json({ code: "sign_in_needed", message: "", request_id: "1" }, { status: 502 }) }).then((r) => !r.ok && r.code));
 const wrote: string[] = [];
 const count = (res: () => Response): typeof fetch => async (_, init) => { wrote.push(new Headers(init?.headers).get("Idempotency-Key") ?? ""); return res(); };
 const order1 = { body: { what: "tea" } };
@@ -141,6 +147,9 @@ file ["image/png","abc",16]
 address ["/api/titles/7/poster","/api/titles?limit=3&language=en&language=fr","wss://here/api/shell",""]
 stream [["note 1","note 2","note 3","note 4","note 5"],3,2]
 sent again [1,2]
+somebody else signed in ["Ann","other_caller"]
+and with a key true
+a refusal with another status "wrong_answer"
 cut off ["wrong_answer",1]
 sent away ["no_answer",2]
 own key "mine"

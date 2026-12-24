@@ -55,6 +55,7 @@ const guide = `Send your key as "Authorization: Bearer <key>", over https.
 - fields names every faulty part at once, by its path; x-field-codes says what is wrong with it.
 - x-shows: the answer is old once changes.watch tells of one of these kinds. x-hold-ms: the call answers only when there is something, and after so long in any case.
 - Every answer carries the version of these calls as Api-Version. Send the one you were made for in the same header, and a server that no longer fits says other_version.
+- Every answer names its caller as Api-Caller. Whoever sends that back is refused with other_caller once somebody else is signed in; a page does, a key need not.
 - Times are RFC 3339, in UTC. In answers new fields and new words may come at any time; in a request a field nobody knows is refused.`
 
 // FieldCodes says what is wrong with a part of a request.

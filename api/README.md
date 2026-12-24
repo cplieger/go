@@ -21,6 +21,19 @@ calls := []api.Call{{
 h, err := api.New(api.Config{Title: "My app", Version: "1.0", Permissions: permissions, Calls: calls, Guard: guard})
 ```
 
+The permissions are the app's own list, and a refusal of its own is a value the call names in `Codes`:
+
+```go
+permissions := []api.Permission{
+	{Name: "titles.read", About: "See titles."},
+	{Name: "titles.wipe", About: "Delete all titles.", Grave: true}, // no key holds it by accident, and none sends it unencrypted
+}
+
+var NoTitle = api.Code{Name: "no_such_title", Status: 404, About: "No title has this number."} // return api.Refuse(NoTitle, "")
+```
+
+`Fresh` asks a person for a new sign-in, `PeopleOnly` keeps every key out.
+
 The guard says who sent a request, if they hold the permission, else it refuses. A sign-in library brings it; for a first try:
 
 ```go
@@ -96,6 +109,8 @@ var description []byte // Config.Description
 The first time an empty `openapi.json` must be there, or the embedding fails.
 
 The page code is one file without any package: every type with its comment, `call` for the calls, `watch` for the streams, `address` for pictures, links and WebSockets, and `CALLS`, `WORDS` and `CODES` as data. Nothing in it throws. An answer that is not as described names the faulty field.
+
+**Two people, one browser.** Every answer says whose it is (`Api-Caller`), and the page code sends that back by itself. When somebody else signs in in another tab, a save of the first page is refused with `other_caller` instead of going out in the wrong name. Load the page anew then.
 
 ## What it holds to
 

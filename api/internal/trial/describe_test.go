@@ -101,7 +101,7 @@ func TestReference(t *testing.T) {
 		"- path id: integer, from 1\n",
 		"- answers 200: Title with ETag\n",
 		"- refuses with: no_such_title, changed, tag_needed\n",
-		"From every call that needs a key or sign-in: sign_in_needed.\nFrom every call that needs a permission: fresh_sign_in_needed, permission_needed.\nFrom every call that is no GET: other_site, too_large, too_slow, wrong_content_type.\n",
+		"From every call that needs a key or sign-in: other_caller, sign_in_needed.\nFrom every call that needs a permission: fresh_sign_in_needed, permission_needed.\nFrom every call that is no GET: other_site, too_large, too_slow, wrong_content_type.\n",
 		"`GET /api/health` is open to everybody. Says",
 		"- query limit: integer, 1 to 200 (may be left out)",
 		"- old after a change of: titles\n",
