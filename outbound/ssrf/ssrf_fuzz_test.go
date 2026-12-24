@@ -368,7 +368,7 @@ func FuzzIsPublicHost(f *testing.F) {
 	f.Add("8.8.8.8")        // public canonical IPv4
 	f.Add("2606:4700::1")   // public canonical IPv6
 	// Case-folding launderings. The host comparison folds over ASCII
-	// (urlform.EqualASCIIFold), so none of these may reach a verdict a plain byte
+	// (link.SameHost), so none of these may reach a verdict a plain byte
 	// comparison would not. The committed corpus carried none of them.
 	f.Add("localho\u017ft")   // U+017F folds with 's' under strings.EqualFold
 	f.Add("LOCALHO\u017fT")   // ...in the uppercase spelling too

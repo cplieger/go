@@ -18,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cplieger/go/core/urlform"
+	"github.com/cplieger/go/core/link"
 	"github.com/cplieger/go/outbound/internal/proxyrule"
 )
 
@@ -69,14 +69,14 @@ func WithFixedHosts(hosts ...string) TransportOption {
 		for _, h := range hosts {
 			name := strings.TrimSuffix(h, ".")
 			g.fixedBad = g.fixedBad || checkName(strings.TrimPrefix(name, ".")) != nil
-			g.fixed = append(g.fixed, urlform.FoldHostASCII(name))
+			g.fixed = append(g.fixed, link.Lower(name))
 		}
 	}
 }
 
 // fixedName returns host in lowercase when [WithFixedHosts] lists it, else "".
 func (g *guard) fixedName(host string) string {
-	name := urlform.FoldHostASCII(strings.TrimSuffix(host, "."))
+	name := link.Lower(strings.TrimSuffix(host, "."))
 	for _, f := range g.fixed {
 		listed := name == f || strings.HasPrefix(f, ".") && strings.HasSuffix(name, f)
 		if listed && checkName(name) == nil {

@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/core/urlform"
+	"github.com/cplieger/go/core/link"
 	"pgregory.net/rapid"
 )
 
@@ -127,7 +127,7 @@ func specSameHost(a, b string) bool {
 	if aErr == nil || bErr == nil {
 		return aErr == nil && bErr == nil && aAddr == bAddr
 	}
-	return a != "" && urlform.EqualASCIIFold(a, b)
+	return a != "" && link.SameHost(a, b)
 }
 
 func dialablePort(port string) bool {

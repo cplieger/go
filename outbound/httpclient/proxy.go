@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"sync/atomic"
 
 	"github.com/cplieger/go/outbound/internal/proxyrule"
@@ -63,6 +64,19 @@ func ProxyFunc(httpProxy, httpsProxy, noProxy string) (func(*http.Request) (*url
 	}
 	forURL := (&httpproxy.Config{HTTPProxy: httpProxy, HTTPSProxy: httpsProxy, NoProxy: noProxy}).ProxyFunc()
 	return func(req *http.Request) (*url.URL, error) { return forURL(req.URL) }, nil
+}
+
+// ProxyFromEnv is [ProxyFunc] of the usual settings http_proxy, https_proxy and
+// no_proxy, or the same in capitals. lookup is os.LookupEnv.
+func ProxyFromEnv(lookup func(string) (string, bool)) (func(*http.Request) (*url.URL, error), error) {
+	get := func(name string) string {
+		if v, _ := lookup(name); v != "" {
+			return v
+		}
+		v, _ := lookup(strings.ToUpper(name))
+		return v
+	}
+	return ProxyFunc(get("http_proxy"), get("https_proxy"), get("no_proxy"))
 }
 
 // ProxyConnectReason names how the way through a proxy failed.

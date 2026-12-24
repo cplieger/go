@@ -35,6 +35,6 @@
 // names. [New] and [NewRetry] always have a redirect policy; a client of an API
 // that never redirects takes [RefuseAllRedirects].
 //
-// The package never reads the environment: a proxy is what the app passes to
+// The package never reads the environment by itself: a proxy is what the app passes to
 // [WithProxy], and [ProxyFunc] builds that from the usual three settings.
 package httpclient

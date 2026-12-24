@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/cplieger/go/core/urlform"
+	"github.com/cplieger/go/core/link"
 	"github.com/cplieger/go/outbound/internal/proxyrule"
 )
 
@@ -105,7 +105,7 @@ func checkHost(host string) *Error {
 	switch {
 	case host == "":
 		return NewError(KindEmptyHost, "URL has empty host", nil)
-	case urlform.EqualASCIIFold(host, "localhost"):
+	case link.SameHost(host, "localhost"):
 		return NewError(KindLocalhost, "URL points to localhost", nil)
 	}
 	if addr, err := netip.ParseAddr(host); err == nil {
@@ -182,7 +182,7 @@ func (p URLPolicy) check(u *url.URL) *Error {
 	if len(allowed) == 0 {
 		allowed = []string{schemeHTTPS}
 	}
-	if !slices.ContainsFunc(allowed, func(s string) bool { return urlform.EqualASCIIFold(s, u.Scheme) }) {
+	if !slices.ContainsFunc(allowed, func(s string) bool { return link.SameHost(s, u.Scheme) }) {
 		return NewError(KindBadScheme, "URL scheme is not allowed", nil)
 	}
 	return checkHost(u.Hostname())

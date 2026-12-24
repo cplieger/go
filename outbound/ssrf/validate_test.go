@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/core/link"
 	"github.com/cplieger/go/core/textsafe"
-	"github.com/cplieger/go/core/urlform"
 )
 
 func TestValidateURL(t *testing.T) {
@@ -294,7 +294,7 @@ func TestURLPolicyValidate_case_insensitive(t *testing.T) {
 }
 
 // NewURLPolicy stores each non-empty scheme as given, and classifyURL matches
-// it with urlform.EqualASCIIFold, so an uppercase scheme configures the same
+// it with link.SameHost, so an uppercase scheme configures the same
 // policy as its lowercase form. The fold covers the whole
 // ASCII letter range, both ends included: a scheme spelled with the last letter
 // of the alphabet has to match as readily as one spelled with the first, and the
@@ -486,7 +486,7 @@ func TestErrorMsgEscapesControlRunes(t *testing.T) {
 					"a different branch than the one under test", tc.host, verr.Kind, tc.kind)
 			}
 			for _, r := range verr.Msg {
-				if textsafe.IsUnsafeSingleLine(r) {
+				if textsafe.Unsafe(r) {
 					t.Errorf("checkHost(%q) Msg = %q, want no unsafe rune; "+
 						"found U+%04X", tc.host, verr.Msg, r)
 				}
@@ -580,7 +580,7 @@ func TestHostValidation_noRuneSubstitutionIntoLocalhostIsAccepted(t *testing.T) 
 		sub := string(r)
 		for i := range base {
 			letter := base[i : i+1]
-			uni, ascii := strings.EqualFold(sub, letter), urlform.EqualASCIIFold(sub, letter)
+			uni, ascii := strings.EqualFold(sub, letter), link.SameHost(sub, letter)
 			if !uni && !ascii {
 				continue // not a fold candidate here; the other gates own it
 			}

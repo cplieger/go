@@ -72,7 +72,7 @@ func captureJSON(t *testing.T) *bytes.Buffer {
 func unsafeRunesIn(s string) []rune {
 	var found []rune
 	for _, r := range s {
-		if textsafe.IsUnsafeSingleLine(r) {
+		if textsafe.Unsafe(r) {
 			found = append(found, r)
 		}
 	}

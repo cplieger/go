@@ -35,7 +35,8 @@ const unknownFailure = "transport failure"
 func safeText(err error) string {
 	for _, e := range tree(err) {
 		switch e.(type) {
-		case *safeError, *StatusError, *RedirectRefusedError, *ProxyConnectError, *settingError, *exhaustedError, *stageError:
+		case *safeError, *StatusError, *RedirectRefusedError, *ProxyConnectError, *settingError, *exhaustedError, *stageError,
+			interface{ LogSafe() }: // such as *site.Error
 			return e.Error()
 		}
 	}

@@ -6,7 +6,7 @@ import (
 	"net/url"
 	"slices"
 
-	"github.com/cplieger/go/core/urlform"
+	"github.com/cplieger/go/core/link"
 )
 
 // maxRedirects is how many redirects of one request a policy follows.
@@ -168,5 +168,5 @@ func sameSpelling(host string) string {
 	if addr, err := netip.ParseAddr(host); err == nil {
 		return addr.String()
 	}
-	return urlform.FoldHostASCII(host)
+	return link.Lower(host)
 }

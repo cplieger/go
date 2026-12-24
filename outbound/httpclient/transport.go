@@ -1,13 +1,12 @@
 package httpclient
 
 import (
-	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
-	"syscall"
 	"time"
 
 	"github.com/cplieger/go/core/filesafe"
@@ -40,7 +39,7 @@ func Transport(opts ...TransportOption) *http.Transport {
 }
 
 // ErrNoCertsInPEM means a CA file or its content holds no certificate.
-var ErrNoCertsInPEM = errors.New("httpclient: no PEM-encoded certificates found")
+var ErrNoCertsInPEM = errors.New("no PEM certificate in it")
 
 // CATransport is [Transport] for a server with a private CA: it trusts the
 // certificates in pem and no other, so a server with a public certificate is
@@ -58,29 +57,16 @@ func CATransport(pem []byte, opts ...TransportOption) (*http.Transport, error) {
 // maxCAFile is more than four times a file with all public CAs.
 const maxCAFile = 1 << 20
 
-// ReadCAFile reads the CA file at the absolute path that the app's setting
-// names, for [CATransport]. It takes a regular file of at most 1 MiB with a
-// certificate in it. Its error names the setting and what is wrong, never the
-// path, and keeps the system's errno and [ErrNoCertsInPEM] for errors.Is.
+// ReadCAFile reads the CA file at the path that the app's setting names, for
+// [CATransport]: a regular file of at most 1 MiB with a certificate in it. Its
+// error names the setting, the path and what is wrong.
 func ReadCAFile(setting, path string) ([]byte, error) {
-	pem, err := filesafe.ReadBounded(context.Background(), path, maxCAFile)
-	refused := func(why string, cause error) ([]byte, error) {
-		return nil, &settingError{text: setting + ": " + why, cause: cause}
+	pem, err := filesafe.ReadFile(path, maxCAFile)
+	if err == nil && !x509.NewCertPool().AppendCertsFromPEM(pem) {
+		err = fmt.Errorf("%s: %w", path, ErrNoCertsInPEM)
 	}
-	errno, hasErrno := errors.AsType[syscall.Errno](err)
-	switch {
-	case errors.Is(err, filesafe.ErrEmptyPath), errors.Is(err, filesafe.ErrUnsafePath):
-		return refused("the CA file path is not a valid absolute path", nil)
-	case errors.Is(err, filesafe.ErrFileTooLarge):
-		return refused("the CA file is larger than 1 MiB", nil)
-	case errors.Is(err, filesafe.ErrNotRegular):
-		return refused("the CA file is not a regular file", nil)
-	case hasErrno:
-		return refused("cannot read the CA file: "+errno.Error(), errno)
-	case err != nil:
-		return refused("cannot read the CA file", nil)
-	case !x509.NewCertPool().AppendCertsFromPEM(pem):
-		return refused("the CA file holds no PEM certificate", ErrNoCertsInPEM)
+	if err != nil {
+		return nil, fmt.Errorf("setting %s: %w", setting, err)
 	}
 	return pem, nil
 }

@@ -2,7 +2,14 @@
 
 Calls from a Go service to other services: what went wrong and whether to try again, addresses a stranger may name, and answers that cost nothing twice.
 
-This module is being put together from the single modules beside it; until its first release, use those.
+| Package | For |
+| --- | --- |
+| [httpclient](#httpclient) | a client that repeats what is worth repeating and keeps keys out of logs |
+| [site](site) | one pace for one foreign site: wait when told, stop after a refused key |
+| [ssrf](#ssrf) | requests to an address a stranger wrote |
+| [httpcache](#httpcache) | repeated reads at the price of a question |
+
+They stand on each other as transports: `httpclient.NewRetry(s.Wrap(httpclient.Transport()), ...)` repeats through a site's pace, and a request the site holds back is not repeated.
 
 ## httpclient
 
@@ -19,7 +26,7 @@ if err != nil {
 - `GetBytes` gets a body, `Do` repeats a function of your own, and `NewRetry` makes an `http.Client` that repeats by itself. All three wait longer each time, or as long as the server asks, at most a minute.
 - `CauseOf` answers `dns`, `refused`, `reset`, `timeout`, `tls`, `too_large` or `unknown`; a status is a `*StatusError`.
 - `LogSafeError` makes the error of your own `client.Do` safe to log.
-- `WithProxy` and `ProxyFunc` use the proxy the app names; the environment is never read. `ProxyConnectErrorOf` tells a proxy that failed from a server that did.
+- `WithProxy` uses the proxy the app names: `ProxyFromEnv(os.LookupEnv)` for the usual settings, `ProxyFunc` for your own. `ProxyConnectErrorOf` tells a proxy that failed from a server that did.
 - `CATransport` trusts one private CA. `RedirectPolicy` says where a redirect may lead.
 
 It does not break the circuit, share a budget of tries between calls, or make up an `Idempotency-Key`: the app knows when two requests are the same.
