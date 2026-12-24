@@ -177,7 +177,7 @@ func (e Env) call(ctx context.Context, calls []call, args []string) int {
 		return code
 	case status/100 == 2:
 		return Done
-	case status/100 == 3, status/100 == 4:
+	case status/100 == 4:
 		return Refused
 	}
 	return NotSure

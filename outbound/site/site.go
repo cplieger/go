@@ -17,6 +17,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"slices"
 	"sync"
 	"time"
@@ -43,8 +44,14 @@ type Config struct {
 	Pace
 
 	// Refusals is how many refusals of the key in a row stop the site, one
-	// if not set.
+	// if not set. Take more where a login that ran out is refused the same
+	// way as a wrong key. Until the site has taken the key, and after each
+	// refusal, requests go one by one, so it never sees one refusal more.
 	Refusals int
+	// Read says what an answer means, [Read] if not set. A site that says
+	// "wrong key" or "too many" in the content needs one of its own; it can
+	// look at the content with [Peek].
+	Read func(*http.Response) Answer
 	// Patience is how long a request waits for a site that asked for
 	// silence or whose number is used up, a minute if not set. One that
 	// would wait longer fails at once with an [*Error].
@@ -58,8 +65,8 @@ type Config struct {
 	// State is what Save got last, so that a restart forgets nothing.
 	State State
 	// Save, if set, is called with each change that matters, one call at a
-	// time: at once when the site stops, goes on or asks for a silence
-	// longer than Patience, and within ten seconds for the count.
+	// time: at once when the site refuses the key, goes on or asks for a
+	// silence longer than Patience, and within ten seconds for the count.
 	Save func(State) error
 
 	Log *slog.Logger // slog.Default if nil
@@ -123,6 +130,7 @@ type Site struct {
 	name     string
 	refusals int
 	patience time.Duration
+	read     func(*http.Response) Answer
 	save     func(State) error
 	log      *slog.Logger
 
@@ -137,6 +145,7 @@ type Site struct {
 	timer   *time.Timer
 	step    int  // how often in a row TooMany came without a time
 	counted bool // a save of the count is on its way
+	known   bool // the site took the key after the last refusal
 
 	// Which key and which silence it is. An answer to a request that started
 	// before them says nothing about them.
@@ -147,7 +156,10 @@ type Site struct {
 func New(c Config) *Site {
 	s := &Site{
 		name: c.Name, refusals: max(c.Refusals, 1), patience: c.Patience,
-		save: c.Save, log: c.Log, state: c.State,
+		read: c.Read, save: c.Save, log: c.Log, state: c.State,
+	}
+	if s.read == nil {
+		s.read = Read
 	}
 	if s.patience <= 0 {
 		s.patience = time.Minute
@@ -197,6 +209,7 @@ func (s *Site) Restart(keyID string) {
 		s.step = 0
 	}
 	s.key++
+	s.known = false
 	s.state.Stopped, s.state.Refusals = false, s.refusals-1
 	s.turns()
 	s.mu.Unlock()
@@ -217,20 +230,12 @@ type Turn struct {
 	ready        chan struct{} // closed once it may go or err is set
 	err          error
 	key, silence int
+	since        time.Time // the count it is in, zero if in none
 	once         sync.Once
 }
 
 // Enter waits for a turn. Without one, the error is an [*Error], or that of
-// ctx. Requests over HTTP pass [Site.Wrap] instead, unless only the content
-// of an answer tells that the key was refused:
-//
-//	turn, err := s.Enter(ctx)
-//	...
-//	answer := site.Read(resp)
-//	if content.Status == authFailed {
-//		answer = site.Answer{Kind: site.Refused}
-//	}
-//	turn.End(answer)
+// ctx. It is for what is not HTTP; requests over HTTP pass [Site.Wrap].
 func (s *Site) Enter(ctx context.Context) (*Turn, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -242,6 +247,7 @@ func (s *Site) Enter(ctx context.Context) (*Turn, error) {
 		line = 0
 	}
 	s.mu.Lock()
+	t.key = s.key // not when it starts: the request may hold the old key
 	s.waiting[line] = append(s.waiting[line], t)
 	s.turns()
 	s.mu.Unlock()
@@ -258,7 +264,7 @@ func (s *Site) Enter(ctx context.Context) (*Turn, error) {
 	select {
 	case <-t.ready: // at the same moment
 		if t.err == nil {
-			s.back()
+			s.back(t)
 		}
 	default:
 		s.waiting[line] = slices.DeleteFunc(s.waiting[line], func(o *Turn) bool { return o == t })
@@ -272,31 +278,28 @@ func (s *Site) Enter(ctx context.Context) (*Turn, error) {
 func (t *Turn) End(a Answer) {
 	t.once.Do(func() {
 		t.learn(a)
-		t.leave()
+		t.leave(true)
 	})
 }
 
-func (t *Turn) leave() {
+// leave gives the turn back.
+func (t *Turn) leave(used bool) {
 	t.site.mu.Lock()
 	defer t.site.mu.Unlock()
-	t.site.running--
+	if used {
+		t.site.running--
+	} else {
+		t.site.back(t)
+	}
 	t.site.turns()
 }
 
-// unsent ends a turn that was not used.
-func (t *Turn) unsent() {
-	t.once.Do(func() {
-		t.site.mu.Lock()
-		defer t.site.mu.Unlock()
-		t.site.back()
-		t.site.turns()
-	})
-}
-
 // back undoes a turn that was not used.
-func (s *Site) back() {
+func (s *Site) back(t *Turn) {
 	s.running--
-	s.state.Used = max(s.state.Used-1, 0)
+	if !t.since.IsZero() && t.since.Equal(s.state.Since) {
+		s.state.Used--
+	}
 }
 
 func (s *Site) wake() {
@@ -320,8 +323,8 @@ func (s *Site) turns() {
 				}
 				break
 			}
-			if s.pace.AtOnce > 0 && s.running >= s.pace.AtOnce {
-				return // whoever leaves looks again
+			if s.full() {
+				return // whoever leaves, or learns that the key is good, looks again
 			}
 			if wait := s.last.Add(s.pace.Every).Sub(now); wait > 0 {
 				s.timer.Reset(wait)
@@ -333,11 +336,20 @@ func (s *Site) turns() {
 	}
 }
 
+// full reports whether as many requests as may be are on their way: one as
+// long as the site has not taken the key.
+func (s *Site) full() bool {
+	return s.running > 0 && (!s.known || s.pace.AtOnce > 0 && s.running >= s.pace.AtOnce)
+}
+
 func (s *Site) start(t *Turn, now time.Time) {
 	s.running++
 	s.last = now
-	s.count(now)
-	t.key, t.silence = s.key, s.silence
+	t.silence = s.silence
+	if s.pace.Max > 0 {
+		s.count(now)
+		t.since = s.state.Since
+	}
 	close(t.ready)
 }
 
@@ -379,9 +391,6 @@ func (s *Site) expire(now time.Time) {
 }
 
 func (s *Site) count(now time.Time) {
-	if s.pace.Max <= 0 {
-		return
-	}
 	if s.state.Used == 0 {
 		s.state.Since = now.Round(0)
 	}
@@ -396,10 +405,24 @@ func (s *Site) count(now time.Time) {
 func (t *Turn) learn(a Answer) {
 	s := t.site
 	s.mu.Lock()
-	stopped := t.judge(a.Kind)
-	if a.Kind == TooMany && a.Wait <= 0 && t.silence == s.silence {
-		a.Wait = min(time.Minute<<s.step, 15*time.Minute)
-		s.step = min(s.step+1, 4)
+	refused := a.Kind == Refused && t.key == s.key
+	switch {
+	case refused:
+		s.known = false
+		s.state.Refusals++
+		s.state.Stopped = s.state.Refusals >= s.refusals
+	case a.Kind == Good && t.key == s.key && !s.state.Stopped:
+		s.known = true
+		s.state.Refusals = 0
+	}
+	if t.silence == s.silence { // else its request started before the last silence
+		switch {
+		case a.Kind == Good:
+			s.step = 0
+		case a.Kind == TooMany && a.Wait <= 0:
+			a.Wait = min(time.Minute<<s.step, 15*time.Minute)
+			s.step = min(s.step+1, 4)
+		}
 	}
 	silent := false
 	until := time.Now().Add(min(a.Wait, longest)).Round(0)
@@ -408,38 +431,18 @@ func (t *Turn) learn(a Answer) {
 		s.silence++
 		silent = a.Wait > s.patience
 	}
+	state := s.state
 	s.turns()
 	s.mu.Unlock()
 	switch {
-	case stopped:
-		s.log.Warn("a site refused the key, nothing is sent until it changes", "site", s.name)
+	case refused:
+		s.log.Warn("a site refused the key", "site", s.name, "in a row", state.Refusals, "stopped until it changes", state.Stopped)
 	case silent:
 		s.log.Warn("a site asked for silence", "site", s.name, "until", until)
 	default:
 		return
 	}
 	s.store()
-}
-
-// judge counts refusals of the key, and reports whether this one stops the
-// site.
-func (t *Turn) judge(k Kind) (stopped bool) {
-	s := t.site
-	if t.key != s.key {
-		return false
-	}
-	switch k {
-	case Good:
-		s.state.Refusals = 0
-		if t.silence == s.silence {
-			s.step = 0
-		}
-	case Refused:
-		s.state.Refusals++
-		stopped = s.state.Refusals >= s.refusals && !s.state.Stopped
-		s.state.Stopped = s.state.Stopped || stopped
-	}
-	return stopped
 }
 
 // store saves the newest state, one save after the other.

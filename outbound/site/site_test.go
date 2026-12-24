@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -47,6 +48,8 @@ func try(t *testing.T, s *Site) (string, time.Duration) {
 func TestTurns(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := New(Config{Name: "x", Every: 2 * time.Second, AtOnce: 2, Log: quiet})
+		send(t, s, 0, Answer{Kind: Good})
+		time.Sleep(2 * time.Second)
 		begin := time.Now()
 		started := make(chan string, 6)
 		enter := func(name string, ctx context.Context) {
@@ -100,6 +103,7 @@ func TestCancelledInLine(t *testing.T) {
 func TestTooMany(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := New(Config{Name: "x", Log: quiet})
+		send(t, s, 0, Answer{Kind: Good})
 		// Two requests on their way learn of the same trouble: one silence.
 		one, _ := s.Enter(t.Context())
 		two, _ := s.Enter(t.Context())
@@ -144,7 +148,10 @@ func TestToldToWait(t *testing.T) {
 		// Who is in line already hears of a long silence at once.
 		turn, _ := s.Enter(t.Context())
 		failed := make(chan error, 1)
-		go func() { _, err := s.Enter(t.Context()); failed <- err }()
+		go func() {
+			_, err := s.Enter(t.Context())
+			failed <- err
+		}()
 		synctest.Wait()
 		turn.End(Answer{Kind: TooMany, Wait: 1000 * time.Hour})
 		if e, ok := errors.AsType[*Error](<-failed); !ok || e.Code != Waits || time.Until(e.Until) != 24*time.Hour {
@@ -174,7 +181,9 @@ func TestRefusedKey(t *testing.T) {
 		refused()
 		refused()
 		send(t, s, 0, Answer{Kind: Other})
-		old, _ := s.Enter(t.Context())
+		if saved.Refusals != 2 {
+			t.Errorf("saved %+v, want both refusals", saved)
+		}
 		refused()
 		if got, _ := try(t, s); got != Stopped || !saved.Stopped {
 			t.Fatalf("after three in a row: %q, saved %+v; want it stopped", got, saved)
@@ -187,16 +196,69 @@ func TestRefusedKey(t *testing.T) {
 				t.Errorf("after a restart with key %q: %q, want %q", tt.key, got, tt.want)
 			}
 		}
-		// A new key gets one chance until it was taken, and an answer to the
-		// old one says nothing about it.
+		// A new key gets one chance until it was taken.
 		s.Restart("v2")
-		old.End(Answer{Kind: Refused})
 		if got, _ := try(t, s); got != "" || saved.Stopped || saved.KeyID != "v2" {
 			t.Errorf("new key: %q, saved %+v; want it to go on", got, saved)
 		}
 		refused()
 		if got, _ := try(t, s); got != Stopped {
 			t.Errorf("new key refused once: %q, want it stopped", got)
+		}
+	})
+}
+
+// However many ask at once, the site sees no refusal more than allowed.
+func TestWrongKeyInACrowd(t *testing.T) {
+	for _, limit := range []int{1, 3} {
+		synctest.Test(t, func(t *testing.T) {
+			s := New(Config{Name: "x", Refusals: limit, Log: quiet})
+			var seen atomic.Int64
+			for range 20 {
+				go func() {
+					turn, err := s.Enter(t.Context())
+					if err != nil {
+						return
+					}
+					seen.Add(1)
+					time.Sleep(time.Second)
+					turn.End(Answer{Kind: Refused})
+				}()
+			}
+			time.Sleep(time.Minute)
+			if seen.Load() != int64(limit) {
+				t.Errorf("the site saw %d refused logins, want %d", seen.Load(), limit)
+			}
+		})
+	}
+}
+
+// An answer to a request with the old key says nothing about the new one.
+func TestLateRefusal(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := New(Config{Name: "x", KeyID: "v1", AtOnce: 2, Log: quiet})
+		send(t, s, 0, Answer{Kind: Good})
+		old, _ := s.Enter(t.Context())
+		s.Restart("v2")
+		old.End(Answer{Kind: Refused})
+		if got, _ := try(t, s); got != "" {
+			t.Errorf("after a refusal of the old key: %q, want the new one tried", got)
+		}
+	})
+}
+
+// A request that was counted yesterday and never sent takes nothing off
+// today's count.
+func TestGivenBackTomorrow(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := New(Config{Name: "x", Max: 5, Log: quiet})
+		send(t, s, 0, Answer{Kind: Good})
+		turn, _ := s.Enter(t.Context())
+		time.Sleep(25 * time.Hour)
+		send(t, s, 0, Answer{Kind: Good})
+		turn.leave(false)
+		if got := s.State().Used; got != 1 {
+			t.Errorf("used today = %d, want 1", got)
 		}
 	})
 }

@@ -1,8 +1,10 @@
 package site
 
 import (
+	"bytes"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -11,7 +13,7 @@ import (
 
 // Wrap returns a transport that sends each request over next when its turn
 // comes, and learns from the status and the headers of each answer. The turn
-// lasts until the answer's body is closed. A redirect to another host passes
+// lasts until the answer's body is read to its end or closed. A redirect to another host passes
 // without a turn: what that host says is not about this site.
 func (s *Site) Wrap(next http.RoundTripper) http.RoundTripper {
 	return &transport{site: s, next: next}
@@ -35,15 +37,13 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	resp, err := t.next.RoundTrip(req)
 	if err != nil {
-		if _, ok := errors.AsType[*Error](err); ok {
-			turn.unsent() // another Site below held it back
-		}
-		turn.End(Answer{})
+		_, held := errors.AsType[*Error](err) // by another Site below
+		turn.leave(!held)
 		return nil, err
 	}
-	turn.learn(Read(resp))
+	turn.learn(t.site.read(resp))
 	if resp.StatusCode == http.StatusSwitchingProtocols {
-		turn.End(Answer{})
+		turn.leave(true)
 		return resp, nil
 	}
 	resp.Body = &body{ReadCloser: resp.Body, turn: turn}
@@ -72,10 +72,20 @@ type body struct {
 	turn *Turn
 }
 
+func (b *body) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err != nil {
+		b.end()
+	}
+	return n, err
+}
+
 func (b *body) Close() error {
-	defer b.turn.End(Answer{})
+	defer b.end()
 	return b.ReadCloser.Close()
 }
+
+func (b *body) end() { b.turn.once.Do(func() { b.turn.leave(true) }) }
 
 // Read is what the status and the headers of resp say: 401 is a refused key.
 // 429 is too many, and so is any other refusal that names a time to come
@@ -99,11 +109,38 @@ func Read(resp *http.Response) Answer {
 	if wait := retryAfter(resp.Header.Get("Retry-After"), now); wait > 0 {
 		a.Wait = wait
 	}
-	if resp.StatusCode == http.StatusTooManyRequests || a.Wait > 0 {
+	if resp.StatusCode == http.StatusTooManyRequests || a.Wait > 0 || secondLimit(resp) {
 		a.Kind = TooMany
 	}
 	return a
 }
+
+// secondLimit reports GitHub's second limit, which can come as a 403 that
+// only its text tells from a missing right.
+func secondLimit(resp *http.Response) bool {
+	return resp.StatusCode == http.StatusForbidden && resp.Header.Get("X-Github-Request-Id") != "" &&
+		bytes.Contains(Peek(resp, 4096), []byte("secondary rate limit"))
+}
+
+// Peek returns the first limit bytes of the content at most, and leaves the
+// content whole for who reads it next.
+func Peek(resp *http.Response, limit int64) []byte {
+	start, err := io.ReadAll(io.LimitReader(resp.Body, limit))
+	rest := io.Reader(resp.Body)
+	if err != nil {
+		rest = failed{err}
+	}
+	resp.Body = struct {
+		io.Reader
+		io.Closer
+	}{io.MultiReader(bytes.NewReader(start), rest), resp.Body}
+	return start
+}
+
+// failed gives the reader after Peek the error that Peek met.
+type failed struct{ err error }
+
+func (f failed) Read([]byte) (int, error) { return 0, f.err }
 
 func retryAfter(v string, now time.Time) time.Duration {
 	if wait := seconds(v); wait > 0 {
@@ -132,11 +169,12 @@ func untilReset(h http.Header, now time.Time) time.Duration {
 	return 0
 }
 
-// seconds reads a whole number of seconds, 0 for anything else.
+// seconds reads a number of seconds, rounded up (Discord sends "1.5"), 0 for
+// anything else.
 func seconds(v string) time.Duration {
-	n, err := strconv.ParseUint(strings.TrimSpace(v), 10, 33)
-	if err != nil {
+	n, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+	if err != nil || !(n > 0 && n < 1<<33) {
 		return 0
 	}
-	return time.Duration(n) * time.Second
+	return time.Duration(math.Ceil(n)) * time.Second
 }

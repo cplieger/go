@@ -33,6 +33,7 @@ func TestRead(t *testing.T) {
 		{"GitHub, none left", "X-RateLimit-Remaining: 0\nX-RateLimit-Reset: 1798128000", 403, Answer{TooMany, time.Hour}},
 		{"GitHub, second limit", "Retry-After: 60", 403, Answer{TooMany, time.Minute}},
 		{"the last one of this second", "RateLimit-Remaining: 0\nRateLimit-Reset: 1", 200, Answer{Good, time.Second}},
+		{"Discord, a part of a second", "X-RateLimit-Remaining: 0\nX-RateLimit-Reset: 1798124401.25", 200, Answer{Good, 2 * time.Second}},
 		{"away for a while", "Retry-After: 120", 503, Answer{TooMany, 2 * time.Minute}},
 	}
 	for _, tt := range tests {
@@ -46,6 +47,35 @@ func TestRead(t *testing.T) {
 				t.Errorf("Read = %+v, want %+v", got, tt.want)
 			}
 		})
+	}
+}
+
+// Some sites say it only in the content, and the app still gets all of it.
+func TestReadContent(t *testing.T) {
+	answer := func(status int, header, text string) *http.Response {
+		return &http.Response{StatusCode: status, Header: http.Header{header: {"x"}}, Body: io.NopCloser(io.MultiReader(strings.NewReader(text), failed{io.ErrUnexpectedEOF}))}
+	}
+	const second = `{"message": "You have exceeded a secondary rate limit."}`
+	for _, tt := range []struct {
+		resp *http.Response
+		text string
+		want Kind
+	}{
+		{answer(403, "X-Github-Request-Id", second), second, TooMany},
+		{answer(403, "X-Github-Request-Id", "Resource not accessible"), "Resource not accessible", Other},
+		{answer(403, "Server", second), second, Other},
+	} {
+		if got := Read(tt.resp); got.Kind != tt.want {
+			t.Errorf("Read of %q = %v, want %v", tt.text, got.Kind, tt.want)
+		}
+		if got, err := io.ReadAll(tt.resp.Body); string(got) != tt.text || !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Errorf("content afterwards = %q, %v; want all of it and its error", got, err)
+		}
+	}
+	long := &http.Response{Body: io.NopCloser(strings.NewReader("0123456789"))}
+	start := string(Peek(long, 4))
+	if rest, err := io.ReadAll(long.Body); start != "0123" || string(rest) != "0123456789" || err != nil {
+		t.Errorf("Peek = %q, then %q, %v", start, rest, err)
 	}
 }
 
@@ -91,13 +121,14 @@ func TestWrap(t *testing.T) {
 	client.CloseIdleConnections()
 }
 
-// A body that is still open holds the turn.
+// A body that is still being read holds the turn; at its end the turn is
+// free, closed or not.
 func TestWrapHoldsTheTurn(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "text") }))
 	defer server.Close()
 	s := New(Config{Name: "x", AtOnce: 1, Log: quiet})
 	client := &http.Client{Transport: s.Wrap(http.DefaultTransport)}
-	first, err := client.Get(server.URL)
+	first, err := client.Get(server.URL) //nolint:bodyclose // on purpose, see above
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +145,9 @@ func TestWrapHoldsTheTurn(t *testing.T) {
 		t.Fatalf("the second request went while the first was read: %v", err)
 	case <-time.After(50 * time.Millisecond):
 	}
-	first.Body.Close()
+	if _, err := io.ReadAll(first.Body); err != nil {
+		t.Error(err)
+	}
 	if err := <-second; err != nil {
 		t.Error(err)
 	}

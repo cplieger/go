@@ -139,7 +139,7 @@ func testCall(t *testing.T, env Env) {
 		{"address, header and body", "", []string{"call", "people.save", `{"id": "a/b", "If-Match": "\"3\"", "name": "Bo"}`}, Done, `PUT /api/people/a%2Fb`},
 		{"refused", "", []string{"call", "people.make", `{"name": "taken"}`}, Refused, `{"code":"taken"}`},
 		{"failed", "", []string{"call", "app.break"}, NotSure, `internal_error`},
-		{"no redirect is followed", "", []string{"call", "app.moved", `{"secret": 1}`}, Refused, ""},
+		{"no redirect is followed", "", []string{"call", "app.moved", `{"secret": 1}`}, NotSure, ""},
 		{"ended in the middle", "", []string{"call", "app.gone", `{"token": "geheim"}`}, NotSure, ""},
 		{"a name in the address and the body", "", []string{"call", "roles.save", `{"role": "a"}`}, WrongUse, "give the body apart"},
 		{"the body apart", "", []string{"call", "roles.save", `{"role": "a", "body": {"role": "b"}}`}, Done, `"body":"{\"role\":\"b\"}"`},
