@@ -2,38 +2,38 @@ package httpclient
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"syscall"
-	"time"
 )
 
-// Cause names why a request failed below HTTP. Status answers are
-// [CheckStatus]'s; a Cause names only what happened to the connection or
-// the body. It encodes as text by its name, so a JSON log field or stored
-// state carries "refused", never the number.
+// Cause names what went wrong below HTTP. As text, in JSON too, it is its name.
 type Cause uint8
 
-// The causes [CauseOf] reports.
+// What [CauseOf] answers.
 const (
-	CauseUnknown  Cause = iota // nil, or an error no other cause names
+	CauseUnknown  Cause = iota // nil, a status, a canceled context, or nothing known
 	CauseDNS                   // the host name did not resolve
-	CauseRefused               // nothing accepted the connection
-	CauseReset                 // the peer reset or closed the connection mid-exchange
-	CauseTimeout               // a deadline or timeout expired
-	CauseTLS                   // the TLS handshake failed: a certificate, an alert, or a plain-HTTP answer
-	CauseTooLarge              // a body went over its cap
+	CauseRefused               // nothing took the connection: refused, or no way to the host
+	CauseReset                 // the connection broke before the answer was whole
+	CauseTimeout               // some time limit ended
+	CauseTLS                   // the TLS handshake failed: a certificate, an alert, or no TLS at all
+	CauseTooLarge              // the body went over its limit
 )
 
 var causeNames = [...]string{"unknown", "dns", "refused", "reset", "timeout", "tls", "too_large"}
 
-// String returns the cause's snake_case name, or Cause(n) for a value outside
-// the constants.
+// String returns the name, such as "refused".
 func (c Cause) String() string {
 	if int(c) < len(causeNames) {
 		return causeNames[c]
@@ -41,8 +41,7 @@ func (c Cause) String() string {
 	return "Cause(" + strconv.Itoa(int(c)) + ")"
 }
 
-// MarshalText returns the cause's name, and refuses a value outside the
-// constants.
+// MarshalText returns the name.
 func (c Cause) MarshalText() ([]byte, error) {
 	if int(c) >= len(causeNames) {
 		return nil, fmt.Errorf("httpclient: no cause %d", uint8(c))
@@ -50,368 +49,264 @@ func (c Cause) MarshalText() ([]byte, error) {
 	return []byte(causeNames[c]), nil
 }
 
-// UnmarshalText reads a name [Cause.MarshalText] writes, and refuses any
-// other with [ErrUnknownCause]. The refused text is stored or transmitted
-// state this package did not write, so the refusal quotes none of it.
+// UnmarshalText reads a name back.
 func (c *Cause) UnmarshalText(text []byte) error {
-	for i, name := range causeNames {
-		if string(text) == name {
-			*c = Cause(i)
-			return nil
+	i := slices.Index(causeNames[:], string(text))
+	if i < 0 {
+		return errors.New("httpclient: unknown cause")
+	}
+	*c = Cause(i) //nolint:gosec // G115: i is an index of causeNames
+	return nil
+}
+
+// CauseOf names what went wrong. When an error holds several causes, the first
+// of these counts: too large, TLS, DNS, refused, reset, timeout.
+func CauseOf(err error) Cause {
+	cause, _ := diagnose(err)
+	return cause
+}
+
+// diagnose names the cause of err and says it in words that hold nothing of the
+// address and nothing a server sent, "" when there is nothing to say.
+func diagnose(err error) (cause Cause, words string) {
+	all := tree(err)
+	if all == nil {
+		return CauseUnknown, ""
+	}
+	if has[*ResponseTooLargeError](err) || has[*http.MaxBytesError](err) {
+		return CauseTooLarge, tooLarge
+	}
+	if words := tlsWords(err, all); words != "" {
+		return CauseTLS, words
+	}
+	if has[*net.DNSError](err) {
+		return CauseDNS, "the host name did not resolve"
+	}
+	if errno, ok := errors.AsType[syscall.Errno](err); ok {
+		return causeOfErrno[errno], errno.Error()
+	}
+	switch {
+	case slices.ContainsFunc(all, hungUp):
+		return CauseReset, "the server closed the connection before it answered"
+	case errors.Is(err, io.ErrUnexpectedEOF):
+		return CauseReset, io.ErrUnexpectedEOF.Error()
+	case has[http2StreamError](err), slices.ContainsFunc(all, lostHTTP2):
+		return CauseReset, "the server ended the HTTP/2 stream or connection"
+	case isTimeout(err):
+		return CauseTimeout, "timed out"
+	case errors.Is(err, context.Canceled):
+		return CauseUnknown, context.Canceled.Error()
+	}
+	return CauseUnknown, ""
+}
+
+// causeOfErrno has the errnos that name a cause. A host that is off, or whose
+// router is, answers "no route to host".
+var causeOfErrno = map[syscall.Errno]Cause{
+	syscall.ECONNREFUSED: CauseRefused,
+	syscall.EHOSTUNREACH: CauseRefused,
+	syscall.ENETUNREACH:  CauseRefused,
+	syscall.ECONNRESET:   CauseReset,
+	syscall.EPIPE:        CauseReset, // the second write after a reset
+	syscall.ECONNABORTED: CauseReset,
+	syscall.ETIMEDOUT:    CauseTimeout,
+}
+
+func tlsWords(err error, all []error) string {
+	record, badRecord := errors.AsType[tls.RecordHeaderError](err)
+	switch {
+	case has[x509.HostnameError](err):
+		return "tls: certificate is not valid for the host"
+	case has[x509.UnknownAuthorityError](err):
+		return "tls: certificate signed by unknown authority"
+	case has[x509.CertificateInvalidError](err), has[*tls.CertificateVerificationError](err):
+		return "tls: certificate is not valid"
+	case errors.Is(err, http.ErrSchemeMismatch), badRecord && string(record.RecordHeader[:]) == "HTTP/":
+		return http.ErrSchemeMismatch.Error()
+	case badRecord:
+		return "tls: the answer is not TLS"
+	case slices.ContainsFunc(all, tlsAlert):
+		return "tls: the server refused the handshake"
+	}
+	return ""
+}
+
+// tlsAlert reports an alert the server sent, which crypto/tls has no exported
+// type for.
+func tlsAlert(err error) bool {
+	op, ok := err.(*net.OpError)
+	return ok && op.Op == "remote error"
+}
+
+// errHungUp is what the retrying transport makes of the bare io.EOF that
+// net/http returns when the server closes the connection in place of an answer.
+var errHungUp = fmt.Errorf("the server closed the connection: %w", io.EOF)
+
+// hungUp reports that hang-up: io.EOF held by the error of a request or of a
+// proxy's connection. By itself io.EOF is an empty body.
+func hungUp(err error) bool {
+	switch e := err.(type) {
+	case *url.Error:
+		return e.Err == io.EOF
+	case *net.OpError:
+		return e.Err == io.EOF
+	}
+	return err == errHungUp
+}
+
+// http2StreamError takes net/http's error for a stream the server reset, whose
+// As method copies it into any struct with these fields.
+type http2StreamError struct { //nolint:govet // As wants the fields in this order
+	StreamID uint32
+	Code     uint32
+	Cause    error
+}
+
+func (http2StreamError) Error() string { return "http2: stream error" }
+
+// lostHTTP2 reports an HTTP/2 connection that ended under a request, because its
+// server went silent or away. net/http has only these words for it.
+func lostHTTP2(err error) bool {
+	text := err.Error()
+	return text == "http2: client connection lost" || strings.HasPrefix(text, "http2: server sent GOAWAY")
+}
+
+// isTimeout asks every error, since a *url.Error answers for the one it holds.
+func isTimeout(err error) bool {
+	all := tree(err)
+	return slices.ContainsFunc(all, func(e error) bool {
+		t, ok := e.(interface{ Timeout() bool })
+		return ok && t.Timeout()
+	}) || all != nil && errors.Is(err, context.DeadlineExceeded)
+}
+
+// IsTransient reports whether err is worth another try. The first rule that fits
+// decides:
+//
+//   - never after [Permanent], a canceled context, a status that repeats itself
+//     or is a 429, or a proxy that refuses, whatever is around them;
+//   - what the outermost [Transient] says when it says no, or that of one part
+//     of an errors.Join;
+//   - yes for the end of one attempt, no for the end of the caller's time;
+//   - yes for a proxy that failed on its side, a [Transient] that says yes, and
+//     the causes DNS, refused, reset and timeout.
+//
+// The net package has one error for every time limit, so by err alone a
+// connection that took too long may have been ended by the caller, and is no. The
+// retry loops know that their caller still waits, and repeat it.
+func IsTransient(err error) bool { return transient(err, false) }
+
+// transient is IsTransient; live means the caller's context has not ended.
+func transient(err error, live bool) bool {
+	all := tree(err)
+	if all == nil || errors.Is(err, context.Canceled) || slices.ContainsFunc(all, refuses) {
+		return false
+	}
+	verdict, judged := verdictOf(err)
+	if judged && !verdict {
+		return false
+	}
+	if IsAttemptTimeout(err) {
+		return true
+	}
+	callerEnded := func(e error) bool {
+		if e == context.DeadlineExceeded {
+			return true
 		}
-	}
-	return ErrUnknownCause
-}
-
-// ErrUnknownCause is [Cause.UnmarshalText]'s refusal of text no
-// [Cause.MarshalText] writes.
-var ErrUnknownCause = errors.New("httpclient: unknown cause")
-
-// CauseOf names the cause one walk of err's tree finds, trying too large, TLS,
-// DNS, refused, reset, then timeout, so a DNS lookup that timed out reads
-// CauseDNS wherever each sits in the tree. A timeout is any error in the tree
-// that reports one, or an [AttemptTimeout] mark. It sees through [Permanent]
-// and [MarkTransient], reads an error's As and Is answers for the types and
-// values it names, and answers CauseUnknown for nil, a canceled context and a
-// status error.
-func CauseOf(err error) Cause { return factsOf(err).cause() }
-
-// isTimeout reports whether an error in err's tree timed out.
-func isTimeout(err error) bool { return factsOf(err).timedOut() }
-
-// facts is what one walk of an error tree finds, whatever the order of its
-// branches (join).
-type facts struct {
-	hint    answer[time.Duration] // the longest RetryAfterHint wait
-	status  answer[statusFact]    // the deciding status (decides)
-	limit   answer[time.Duration] // the longest 429 Retry-After
-	is      uint64                // bit i: probeSentinels[i] matches, as errors.Is would report
-	found   finding
-	verdict answer[bool] // a Transient's IsTransient
-}
-
-// statusFact is a *StatusError's code and raw Retry-After, kept as values.
-type statusFact struct {
-	wait time.Duration
-	code int
-}
-
-// finding is a set of facts a node can state about itself.
-type finding uint16
-
-const (
-	foundTooLarge finding = 1 << iota
-	foundTLS
-	foundDNS
-	foundReset
-	foundTimeout
-	foundDeadline    // context.DeadlineExceeded itself, by identity
-	foundNetDeadline // a *net.OpError or *net.DNSError that matches the deadline
-	foundPermanent
-	foundAttempt
-	foundRefusal // a status the client would not retry alone, or a proxy's refusal
-	foundProxyUp // a proxy failing on its side
-	foundCut     // the walk's budget ended before the tree did
-)
-
-// answer is a method's answer, and whether one was given.
-type answer[T any] struct {
-	v  T
-	ok bool
-}
-
-func (a answer[T]) or(b answer[T]) answer[T] {
-	if a.ok {
-		return a
-	}
-	return b
-}
-
-// then is f, a value's own facts, over g, what lies below it: a verdict f
-// answered stands over g's, as [MarkTransient] overrides the error it wraps.
-func (f facts) then(g facts) facts {
-	v := f.verdict.or(g.verdict)
-	f = f.join(g)
-	f.verdict = v
-	return f
-}
-
-// join is f beside g, so the order of a join's branches decides nothing: a
-// finding or a sentinel of either, a false verdict over a true one, the
-// longer of two waits, and the status that decides.
-func (f facts) join(g facts) facts {
-	f.is |= g.is
-	f.found |= g.found
-	switch {
-	case !f.verdict.ok:
-		f.verdict = g.verdict
-	case g.verdict.ok:
-		f.verdict.v = f.verdict.v && g.verdict.v
-	}
-	f.hint = longest(f.hint, g.hint)
-	f.limit = longest(f.limit, g.limit)
-	f.status = decides(f.status, g.status)
-	return f
-}
-
-func longest(a, b answer[time.Duration]) answer[time.Duration] {
-	if !a.ok || b.ok && b.v > a.v {
-		return b
-	}
-	return a
-}
-
-// decides is the status of a and b that decides a retry: one the client would
-// not retry alone, then a 429, then the rest; the lower code among equals, then
-// the longer Retry-After.
-func decides(a, b answer[statusFact]) answer[statusFact] {
-	switch {
-	case !a.ok:
-		return b
-	case !b.ok:
-		return a
-	}
-	ra, rb := statusRank(a.v.code), statusRank(b.v.code)
-	if rb > ra || rb == ra && (b.v.code < a.v.code || b.v.code == a.v.code && b.v.wait > a.v.wait) {
-		return b
-	}
-	return a
-}
-
-func statusRank(code int) int {
-	switch {
-	case code == http.StatusTooManyRequests:
-		return 1
-	case !IsRetryableStatus(code):
-		return 2
-	}
-	return 0
-}
-
-func (f facts) has(bits uint64) bool { return f.is&bits != 0 }
-
-// statusCode is the deciding *StatusError's code, 0 for none and for a tree
-// not read whole, whose deciding status may lie past the read.
-func (f facts) statusCode() int {
-	if !f.whole() {
-		return 0
-	}
-	return f.status.v.code
-}
-
-// whole reports a tree read to its end: no budget cut, no cycle.
-func (f facts) whole() bool { return f.found&foundCut == 0 }
-
-func (f facts) cause() Cause {
-	switch {
-	case f.found&foundTooLarge != 0:
-		return CauseTooLarge
-	case f.found&foundTLS != 0, f.has(tlsBits):
-		return CauseTLS
-	case f.found&foundDNS != 0:
-		return CauseDNS
-	case f.has(refusedBits):
-		return CauseRefused
-	case f.found&foundReset != 0, f.has(resetBits):
-		return CauseReset
-	case f.timedOut():
-		return CauseTimeout
-	}
-	return CauseUnknown
-}
-
-func (f facts) timedOut() bool { return f.found&foundTimeout != 0 || f.has(timeoutBits) }
-
-// callerContext reports the caller's own context ended. A cancellation counts
-// as errors.Is reports it. A deadline counts only as the sentinel value
-// itself, or as a network error that matches it, since net/http's own
-// timeouts and a Dialer.Timeout match context.DeadlineExceeded without being
-// the caller's (docs/timeouts.md, "How httpclient tells them apart").
-func (f facts) callerContext() bool {
-	return f.has(canceledBit) || f.has(deadlineBit) && f.found&(foundDeadline|foundNetDeadline) != 0
-}
-
-// transient is [IsTransient]'s verdict. A verdict a branch declares false
-// wins over a mark or a proxy failing on its side beside it; a mark's own
-// verdict stands over the error it wraps, so a declared false under it is no
-// longer one.
-func (f facts) transient() bool {
-	switch {
-	case f.found&(foundPermanent|foundRefusal|foundCut) != 0, f.limit.ok:
+		switch e.(type) {
+		case *net.OpError, *net.DNSError:
+			return !live && errors.Is(e, context.DeadlineExceeded)
+		}
 		return false
-	case f.verdict.ok && !f.verdict.v:
+	}
+	if slices.ContainsFunc(all, callerEnded) {
 		return false
-	case f.found&foundAttempt != 0:
+	}
+	if proxy, ok := ProxyConnectErrorOf(err); judged || ok && proxy.reason == ProxyUnavailable {
 		return true
-	case f.callerContext():
-		return false
-	case f.found&foundProxyUp != 0:
-		return true
-	case f.verdict.ok:
-		return f.verdict.v
 	}
-	// The transient causes are failures of this connection or this attempt; a
-	// TLS refusal and an oversized body repeat identically.
-	switch f.cause() {
+	switch CauseOf(err) {
 	case CauseDNS, CauseRefused, CauseReset, CauseTimeout:
 		return true
-	case CauseUnknown, CauseTLS, CauseTooLarge:
 	}
 	return false
 }
 
-// probeSentinels are the values a walk asks an error's Is method about: the
-// sentinels a reduction keeps, and the errnos [CauseOf] names.
-var probeSentinels = slices.Concat(keptErrors, refusedErrnos, resetErrnos, timeoutErrnos)
-
-var (
-	eofBit      = sentinelBits(io.EOF)
-	deadlineBit = sentinelBits(context.DeadlineExceeded)
-	canceledBit = sentinelBits(context.Canceled)
-	tlsBits     = sentinelBits(http.ErrSchemeMismatch)
-	refusedBits = sentinelBits(refusedErrnos...)
-	resetBits   = sentinelBits(append([]error{io.ErrUnexpectedEOF, errServerClosed}, resetErrnos...)...)
-	timeoutBits = sentinelBits(timeoutErrnos...)
-)
-
-func sentinelBits(errs ...error) uint64 {
-	var bits uint64
-	for i, s := range probeSentinels {
-		if slices.Contains(errs, s) {
-			bits |= 1 << i
-		}
-	}
-	return bits
-}
-
-// identityBits are the probe sentinels err is itself.
-func identityBits(err error) uint64 {
-	var bits uint64
-	for i, s := range probeSentinels {
-		if err == s { //nolint:errorlint // identity: a node's Is answers are read apart
-			bits |= 1 << i
-		}
-	}
-	return bits
-}
-
-// scanBudget bounds one read: the slots it charges, one for each place a
-// value appears, an As answer's and a nil slot of a join included. A
-// reduction reads its input once, so a reduced error's facts cover four times
-// the places its text renders.
-const scanBudget = 4 * projectBudget
-
-// unwrapped is err's children, nil ones included, and none when Unwrap
-// panics: the slice of Unwrap() []error, or the one Unwrap() error returns.
-func unwrapped(err error) (many []error, one error) {
-	defer func() {
-		if recover() != nil {
-			many, one = nil, nil
-		}
-	}()
-	switch u := err.(type) {
+// verdictOf asks the outermost Transient in err, or in each part of a join, where
+// one no counts more than any yes. judged reports that there was one.
+func verdictOf(err error) (transient, judged bool) {
+	switch e := err.(type) {
+	case Transient:
+		return e.IsTransient(), true
+	case *safeError:
+		return verdictOf(e.err)
 	case interface{ Unwrap() error }:
-		return nil, u.Unwrap()
+		return verdictOf(e.Unwrap())
 	case interface{ Unwrap() []error }:
-		return u.Unwrap(), nil
-	}
-	return nil, nil
-}
-
-// opFacts are a *net.OpError's own facts: a TLS alert the peer sent, the Op
-// "remote error" because crypto/tls keeps its alert type unexported, and a
-// deadline its cause matches.
-func opFacts(op string, cause facts) facts {
-	var f facts
-	if op == "remote error" {
-		f.found |= foundTLS
-	}
-	f.found |= deadlineOf(cause)
-	return f
-}
-
-// deadlineOf is a network error's finding when its cause matches the
-// deadline.
-func deadlineOf(cause facts) finding {
-	if cause.has(deadlineBit) {
-		return foundNetDeadline
-	}
-	return 0
-}
-
-func statusFacts(e *StatusError) facts {
-	f := facts{
-		status:  answer[statusFact]{v: statusFact{code: e.Code, wait: e.RetryAfter()}, ok: true},
-		verdict: answer[bool]{v: e.IsTransient(), ok: true},
-	}
-	switch {
-	case e.Code == http.StatusTooManyRequests:
-		f.limit = answer[time.Duration]{v: e.RetryAfter(), ok: true}
-	case !IsRetryableStatus(e.Code):
-		f.found |= foundRefusal
-	}
-	return f
-}
-
-// reasonFacts are a failed tunnel's facts: a refusal, a proxy failing on its
-// side, a TLS refusal, or a proxy that hung up, whose bare io.EOF reads as an
-// empty body elsewhere.
-func reasonFacts(r ProxyConnectReason, cause facts) facts {
-	var f facts
-	switch r {
-	case ProxyAuthRequired, ProxyRefused:
-		f.found |= foundRefusal
-	case ProxyUnavailable:
-		f.found |= foundProxyUp
-	case ProxyTLSFailed:
-		f.found |= foundTLS
-	case ProxyDialFailed:
-		if cause.has(eofBit) {
-			f.found |= foundReset
+		transient = true
+		for _, part := range e.Unwrap() {
+			if yes, said := verdictOf(part); said {
+				transient, judged = transient && yes, true
+			}
 		}
-	case ProxyLookupFailed:
 	}
-	return f
+	return transient && judged, judged
 }
 
-// asser is an error's As method.
-type asser = interface{ As(target any) bool }
-
-// aliasValue asks a's As for a T once, under recover. A panic, a no, or a yes
-// that left a pointer or interface target nil is no answer.
-func aliasValue[T any](a asser) (T, bool) {
-	var v T
-	found, ok := asked(func() bool { return a.As(&v) })
-	if !found || !ok {
-		return v, false
+// refuses reports an error that no other error around it makes worth another try.
+func refuses(err error) bool {
+	switch e := err.(type) {
+	case *permanentError:
+		return true
+	case *StatusError:
+		return !e.IsTransient()
+	case *ProxyConnectError, *net.OpError:
+		proxy, ok := ProxyConnectErrorOf(e)
+		return ok && (proxy.reason == ProxyAuthRequired || proxy.reason == ProxyRefused)
 	}
-	switch rv := reflect.ValueOf(&v).Elem(); rv.Kind() {
-	case reflect.Pointer, reflect.Interface:
-		return v, !rv.IsNil()
-	}
-	return v, true
+	return false
 }
 
-// errServerClosed names the bare io.EOF a round trip returns when the server
-// closed the connection before its first response byte (net/http
-// transport.go, Transport.roundTrip, golang/go#16465), which a chain holding
-// io.EOF alone cannot tell from an empty body.
-var errServerClosed = fmt.Errorf("server closed the connection before responding: %w", io.EOF)
+// maxTree is how many errors one error may hold.
+const maxTree = 1000
 
-// nameHangUp returns errServerClosed for err, a round trip's error, when it is
-// the bare io.EOF, and err otherwise.
-func nameHangUp(err error) error {
-	if err == io.EOF { //nolint:errorlint // only the unwrapped value is net/http's hang-up
-		return errServerClosed
+// tree lists err and every error in it, in the order of errors.Is, and nil for no
+// error or one that must not be looked into: it has more than maxTree errors,
+// most likely because it contains itself, and errors.Is would never return from
+// it, or there is a nil pointer in it, returned by mistake, and errors.Is would
+// crash. Ask tree before errors.Is and errors.As.
+func tree(err error) []error {
+	var all []error
+	var add func(error) bool
+	add = func(err error) bool {
+		if err == nil {
+			return true
+		}
+		if v := reflect.ValueOf(err); len(all) == maxTree || v.Kind() == reflect.Pointer && v.IsNil() {
+			return false
+		}
+		all = append(all, err)
+		switch e := err.(type) {
+		case *safeError:
+			return add(e.err)
+		case interface{ Unwrap() error }:
+			return add(e.Unwrap())
+		case interface{ Unwrap() []error }:
+			return !slices.ContainsFunc(e.Unwrap(), func(err error) bool { return !add(err) })
+		}
+		return true
 	}
-	return err
+	if !add(err) {
+		return nil
+	}
+	return all
 }
 
-// A peer RST gives ECONNRESET on the first write and EPIPE on every later one
-// (Go ignores SIGPIPE), so which errno surfaces is a timing accident and both
-// count as a reset. ETIMEDOUT needs no entry: its Errno.Timeout reports true.
-var (
-	refusedErrnos = []error{syscall.ECONNREFUSED}
-	resetErrnos   = []error{syscall.ECONNRESET, syscall.EPIPE}
-	timeoutErrnos []error
-)
+// has reports whether err holds a T.
+func has[T error](err error) bool {
+	if tree(err) == nil {
+		return false
+	}
+	_, ok := errors.AsType[T](err)
+	return ok
+}

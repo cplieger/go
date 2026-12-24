@@ -7,10 +7,8 @@ import (
 	"github.com/cplieger/go/outbound/internal/proxyrule"
 )
 
-// FuzzParseURL pins both outcomes for any value: a refusal is one of the ten
-// fixed texts and returns no URL, and an accepted value comes back as
-// url.Parse reads it. Adding a part the grammar forbids to an accepted URL
-// gets that part's reason.
+// A refused value gives a reason and no URL, an accepted one the URL url.Parse
+// reads; a part the rules forbid, added to an accepted URL, gives its reason.
 func FuzzParseURL(f *testing.F) {
 	for _, seed := range []string{
 		"", "http://u:p@proxy.example:3128", "https://proxy.example/", "proxy.example:3128",
@@ -23,19 +21,12 @@ func FuzzParseURL(f *testing.F) {
 	} {
 		f.Add(seed)
 	}
-	fixed := map[string]bool{}
-	for _, word := range []string{
-		"no_scheme", "unparsable", "unsupported_scheme", "no_host", "bad_host",
-		"bad_port", "has_path", "has_query", "has_fragment", "bad_userinfo",
-	} {
-		fixed["invalid proxy URL: "+word] = true
-	}
 	f.Fuzz(func(t *testing.T, value string) {
-		u, err := proxyrule.ParseURL(value)
+		u, refused := proxyrule.ParseURL(value)
 		parsed, perr := url.Parse(value)
-		if err != nil {
-			if u != nil || !fixed[err.Error()] {
-				t.Fatalf("ParseURL(%q) = (%v, %q), want no URL and a fixed text", value, u, err.Error())
+		if refused != 0 {
+			if u != nil || refused.String() == "" {
+				t.Fatalf("ParseURL(%q) = (%v, %d), want no URL and a named reason", value, u, refused)
 			}
 			return
 		}
@@ -54,8 +45,8 @@ func FuzzParseURL(f *testing.F) {
 		} {
 			v := *u
 			add.part(&v)
-			if err := proxyrule.CheckURL(&v); err == nil || err.Error() != "invalid proxy URL: "+add.reason {
-				t.Fatalf("CheckURL(%v) = %v, want %s", &v, err, add.reason)
+			if got := proxyrule.CheckURL(&v); got.String() != add.reason {
+				t.Fatalf("CheckURL(%v) = %v, want %s", &v, got, add.reason)
 			}
 		}
 	})

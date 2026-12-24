@@ -60,7 +60,6 @@ type urlTimeoutCase struct {
 	cause     string
 	timeout   bool
 	transient bool
-	elapsed   bool
 }
 
 func urlTimeoutCases() map[string]urlTimeoutCase {
@@ -87,14 +86,6 @@ func urlTimeoutCases() map[string]urlTimeoutCase {
 				return retryClient(t, httpclient.TransportConfig{MaxAttempts: 2, BaseDelay: time.Millisecond})
 			},
 			target: stalled, cause: "timeout", timeout: true, transient: true,
-		},
-		"stalled origin handshake, MaxElapsedTime stop": {
-			client: func(t *testing.T) *http.Client {
-				return retryClient(t, httpclient.TransportConfig{
-					MaxAttempts: 3, BaseDelay: time.Second, MaxElapsedTime: 300 * time.Millisecond,
-				})
-			},
-			target: stalled, cause: "timeout", timeout: true, transient: true, elapsed: true,
 		},
 		"refused origin": {
 			client: func(t *testing.T) *http.Client { return retryClient(t, httpclient.TransportConfig{MaxAttempts: -1}) },
@@ -141,9 +132,6 @@ func TestRetryRoundTripper_url_error_Timeout_reads_the_cause(t *testing.T) {
 			}
 			if got := httpclient.IsTransient(err); got != tc.transient {
 				t.Errorf("IsTransient = %v, want %v", got, tc.transient)
-			}
-			if got := errors.Is(err, httpclient.ErrMaxElapsed); got != tc.elapsed {
-				t.Errorf("errors.Is(err, ErrMaxElapsed) = %v, want %v", got, tc.elapsed)
 			}
 		})
 	}

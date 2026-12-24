@@ -373,10 +373,10 @@ func TestWithAllowedPorts_empty_retains_default(t *testing.T) {
 func TestEmptyPortSetRefusesEverything(t *testing.T) {
 	t.Parallel()
 	for _, portStr := range []string{"443", "80", "12345", "not-a-port"} {
-		if err := checkAllowedPort(t.Context(), nil, nil, "example.com", portStr, "dial"); err == nil {
+		if _, _, err := (&guard{}).splitAddr(t.Context(), "dial", "example.com:"+portStr); err == nil {
 			t.Errorf("nil port set allowed port %q, want everything refused (fail closed)", portStr)
 		}
-		if err := checkAllowedPort(t.Context(), map[uint16]struct{}{}, nil, "example.com", portStr, "dial"); err == nil {
+		if _, _, err := (&guard{ports: map[uint16]bool{}}).splitAddr(t.Context(), "dial", "example.com:"+portStr); err == nil {
 			t.Errorf("empty port set allowed port %q, want everything refused (fail closed)", portStr)
 		}
 	}
@@ -434,12 +434,12 @@ func TestSafeTransport_port_allowlist_blocks_common(t *testing.T) {
 // zero-argument call silently opening or closing the axis.
 func TestWithAllowedPortsIsLastWins(t *testing.T) {
 	t.Parallel()
-	resolve := func(opts ...TransportOption) map[uint16]struct{} {
-		c := &transportConfig{allowedPorts: map[uint16]struct{}{443: {}}}
+	resolve := func(opts ...TransportOption) map[uint16]bool {
+		c := &guard{ports: map[uint16]bool{443: true}}
 		for _, o := range opts {
 			o(c)
 		}
-		return c.allowedPorts
+		return c.ports
 	}
 	if got := resolve(); len(got) != 1 || !hasPort(got, 443) {
 		t.Errorf("no options: set = %v, want the 443-only default", got)
@@ -455,7 +455,7 @@ func TestWithAllowedPortsIsLastWins(t *testing.T) {
 	}
 }
 
-func hasPort(set map[uint16]struct{}, p uint16) bool {
+func hasPort(set map[uint16]bool, p uint16) bool {
 	_, ok := set[p]
 	return ok
 }

@@ -117,12 +117,12 @@ func TestValidateURL(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			err := ValidateURL(tt.url)
+			err := validateURL(tt.url)
 			if tt.wantErr && err == nil {
-				t.Errorf("ValidateURL(%q) = nil, want error", tt.url)
+				t.Errorf("validateURL(%q) = nil, want error", tt.url)
 			}
 			if !tt.wantErr && err != nil {
-				t.Errorf("ValidateURL(%q) = %v, want nil", tt.url, err)
+				t.Errorf("validateURL(%q) = %v, want nil", tt.url, err)
 			}
 		})
 	}
@@ -240,8 +240,8 @@ func TestValidateURL_rejects_noncanonical_ipv4(t *testing.T) {
 	for _, u := range rejected {
 		t.Run(u, func(t *testing.T) {
 			t.Parallel()
-			if err := ValidateURL(u); err == nil {
-				t.Errorf("ValidateURL(%q) = nil, want rejection of non-canonical IPv4 encoding", u)
+			if err := validateURL(u); err == nil {
+				t.Errorf("validateURL(%q) = nil, want rejection of non-canonical IPv4 encoding", u)
 			}
 		})
 	}
@@ -257,47 +257,8 @@ func TestValidateURL_rejects_noncanonical_ipv4(t *testing.T) {
 	for _, u := range allowed {
 		t.Run(u, func(t *testing.T) {
 			t.Parallel()
-			if err := ValidateURL(u); err != nil {
-				t.Errorf("ValidateURL(%q) = %v, want nil (legitimate host)", u, err)
-			}
-		})
-	}
-}
-
-// endsInNumber implements WHATWG's "ends in a number" checker, which decides
-// whether a name's rightmost label makes the whole name an IPv4 address rather
-// than a domain. It replaced isNumericLabel, whose cases are carried over here.
-//
-// The two spec details worth pinning, because both differ from the old helper:
-// "0x" ALONE qualifies (the spec says "zero or more ASCII hex digits", so the
-// hex tail may be empty), and a digit-LEADING label that is not fully numeric
-// does not qualify, which is what keeps a private zone like "svc.3internal"
-// resolvable.
-func TestEndsInNumber(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		name  string
-		label string
-		want  bool
-	}{
-		{"empty label", "", false},
-		{"decimal", "127", true},
-		{"single digit", "1", true},
-		{"oversized inet_aton part", "16962", true},
-		{"lowercase hex", "0x7f", true},
-		{"uppercase X prefix and digits", "0XAB", true},
-		{"invalid hex digit", "0xZZ", false},
-		{"0x prefix only is a number per the spec", "0x", true},
-		{"decimal with letter", "1a", false},
-		{"digit-leading private TLD", "3internal", false},
-		{"real TLD", "com", false},
-		{"IDN A-label TLD", "xn--p1ai", false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			if got := endsInNumber(tc.label); got != tc.want {
-				t.Errorf("endsInNumber(%q) = %v, want %v", tc.label, got, tc.want)
+			if err := validateURL(u); err != nil {
+				t.Errorf("validateURL(%q) = %v, want nil (legitimate host)", u, err)
 			}
 		})
 	}
@@ -433,8 +394,8 @@ func TestURLPolicyValidate_case_variants_blocked_https_only(t *testing.T) {
 // public host.
 func TestValidateURL_empty_brackets_rejected(t *testing.T) {
 	t.Parallel()
-	if err := ValidateURL("https://[]/secret"); err == nil {
-		t.Error("ValidateURL(https://[]/secret) = nil, want error for empty brackets")
+	if err := validateURL("https://[]/secret"); err == nil {
+		t.Error("validateURL(https://[]/secret) = nil, want error for empty brackets")
 	}
 }
 
@@ -466,8 +427,8 @@ func TestValidationPathIsSilent(t *testing.T) {
 		if IsPublicHost(host) {
 			t.Errorf("IsPublicHost(%q) = true, want false", host)
 		}
-		if err := ValidateURL("https://" + host); err == nil {
-			t.Errorf("ValidateURL(https://%s) = nil, want error", host)
+		if err := validateURL("https://" + host); err == nil {
+			t.Errorf("validateURL(https://%s) = nil, want error", host)
 		}
 		if err := (URLPolicy{}).Validate("https://" + host); err == nil {
 			t.Errorf("URLPolicy{}.Validate(https://%s) = nil, want error", host)
@@ -488,7 +449,7 @@ func TestValidationPathIsSilent(t *testing.T) {
 // Msg travels to every consumer that prints the error, including sinks that
 // are not slog and do no escaping.
 //
-// It calls hostValidationError rather than ValidateURL because url.Parse
+// It calls checkHost rather than ValidateURL because url.Parse
 // rejects a raw control character in a URL, so these branches are only
 // reachable through the host-level entry point ([IsPublicHost] shares this
 // core). Each case asserts the Kind it expects: two earlier versions of this
@@ -515,18 +476,18 @@ func TestErrorMsgEscapesControlRunes(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			verr := hostValidationError(tc.host)
+			verr := checkHost(tc.host)
 			if verr == nil {
-				t.Fatalf("hostValidationError(%q) = nil, want a rejection: the case must "+
+				t.Fatalf("checkHost(%q) = nil, want a rejection: the case must "+
 					"witness a rejecting branch to be measuring one", tc.host)
 			}
 			if verr.Kind != tc.kind {
-				t.Fatalf("hostValidationError(%q) Kind = %d, want %d: the fixture landed on "+
+				t.Fatalf("checkHost(%q) Kind = %d, want %d: the fixture landed on "+
 					"a different branch than the one under test", tc.host, verr.Kind, tc.kind)
 			}
 			for _, r := range verr.Msg {
 				if textsafe.IsUnsafeSingleLine(r) {
-					t.Errorf("hostValidationError(%q) Msg = %q, want no unsafe rune; "+
+					t.Errorf("checkHost(%q) Msg = %q, want no unsafe rune; "+
 						"found U+%04X", tc.host, verr.Msg, r)
 				}
 			}
@@ -627,8 +588,8 @@ func TestHostValidation_noRuneSubstitutionIntoLocalhostIsAccepted(t *testing.T) 
 				divergences++
 			}
 			cand := base[:i] + sub + base[i+1:]
-			if verr := hostValidationError(cand); verr == nil {
-				t.Fatalf("hostValidationError(%q) = nil (U+%04X at %d), want a rejection", cand, r, i)
+			if verr := checkHost(cand); verr == nil {
+				t.Fatalf("checkHost(%q) = nil (U+%04X at %d), want a rejection", cand, r, i)
 			}
 		}
 	}
@@ -657,12 +618,12 @@ func TestHostValidation_localhostKinds(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.host, func(t *testing.T) {
 			t.Parallel()
-			verr := hostValidationError(tc.host)
+			verr := checkHost(tc.host)
 			if verr == nil {
-				t.Fatalf("hostValidationError(%q) = nil, want a rejection", tc.host)
+				t.Fatalf("checkHost(%q) = nil, want a rejection", tc.host)
 			}
 			if verr.Kind != tc.want {
-				t.Errorf("hostValidationError(%q) Kind = %d, want %d", tc.host, verr.Kind, tc.want)
+				t.Errorf("checkHost(%q) Kind = %d, want %d", tc.host, verr.Kind, tc.want)
 			}
 		})
 	}

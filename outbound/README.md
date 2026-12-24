@@ -1,0 +1,66 @@
+# outbound
+
+Calls from a Go service to other services: what went wrong and whether to try again, addresses a stranger may name, and answers that cost nothing twice.
+
+This module is being put together from the single modules beside it; until its first release, use those.
+
+## httpclient
+
+It repeats what is worth repeating, names the cause of a failure, and keeps an address with a key in it out of your logs.
+
+```go
+client := httpclient.New(10 * time.Second)
+body, err := httpclient.GetBytes(ctx, client, "https://api.example.com/items?key="+key)
+if err != nil {
+	log.Warn("no items", "cause", httpclient.CauseOf(err), "error", err) // never shows the key
+}
+```
+
+- `GetBytes` gets a body, `Do` repeats a function of your own, and `NewRetry` makes an `http.Client` that repeats by itself. All three wait longer each time, or as long as the server asks, at most a minute.
+- `CauseOf` answers `dns`, `refused`, `reset`, `timeout`, `tls`, `too_large` or `unknown`; a status is a `*StatusError`.
+- `LogSafeError` makes the error of your own `client.Do` safe to log.
+- `WithProxy` and `ProxyFunc` use the proxy the app names; the environment is never read. `ProxyConnectErrorOf` tells a proxy that failed from a server that did.
+- `CATransport` trusts one private CA. `RedirectPolicy` says where a redirect may lead.
+
+It does not break the circuit, share a budget of tries between calls, or make up an `Idempotency-Key`: the app knows when two requests are the same.
+
+## ssrf
+
+A transport that connects to public addresses only, for a URL that a stranger wrote.
+
+```go
+policy := ssrf.NewURLPolicy("https")
+client := &http.Client{
+	Transport:     ssrf.SafeRoundTripper(ssrf.WithURLPolicy(policy)),
+	CheckRedirect: policy.RedirectPolicy(nil),
+	Timeout:       10 * time.Second,
+}
+```
+
+- Every address of the name is checked, and then the one the socket connects to, so a name that changes its answer in between gains nothing.
+- `WithAddressPolicy` and `WithAllowedPorts` open what your app needs, such as one host at home.
+- `WithProxy` goes through an http, https or socks5 proxy, which is given the checked address and not the name.
+
+It has no list of forbidden names and no option for every port, and it does not limit a body: read it with `httpclient.ReadLimitedBody`. A URL that only passed `URLPolicy.Validate` can still lead to a private address.
+
+## httpcache
+
+Repeated GET requests at the price of a question. The server says each time whether the kept answer still holds. GitHub does not count that against the limit of a request with a credential.
+
+```go
+cache := httpcache.NewRoundTripper(nil, httpcache.Config{FreeNotModified: true})
+client := &http.Client{Transport: cache, Timeout: 30 * time.Second}
+```
+
+- An answer belongs to the whole request, credential included. Two callers never get each other's.
+- It holds 32 MiB unless you say otherwise, in memory alone.
+- To retry too, put `httpclient.NewRetryRoundTripper` beneath it, in place of `nil`.
+- `httpcache.New` is for a client that keeps what it decoded, not the bytes.
+
+It never answers by age, without the server, and it writes nothing to disk.
+
+## Good to know
+
+- Linux only.
+- The one dependency besides Go is `golang.org/x/net`, for the rules of `NO_PROXY`.
+- An app compiles only the packages it imports.

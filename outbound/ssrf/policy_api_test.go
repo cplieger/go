@@ -9,20 +9,6 @@ import (
 	"testing"
 )
 
-// TestErrorKind_String pins that String is the reason label the redirect and
-// address-policy log lines carry, and a fixed fallback outside the constants.
-func TestErrorKind_String(t *testing.T) {
-	t.Parallel()
-	for k := KindInvalidURL; k < kindEnd; k++ {
-		if got := k.String(); got != reasonLabel(k) {
-			t.Errorf("ErrorKind(%d).String() = %q, want the reason label %q", k, got, reasonLabel(k))
-		}
-	}
-	if got := kindEnd.String(); got != "blocked" {
-		t.Errorf("ErrorKind(kindEnd).String() = %q, want %q", got, "blocked")
-	}
-}
-
 // TestURLPolicy_WithLoggerAttributesRedirectRefusals pins that a policy's
 // logger receives both redirect refusal lines, the classify refusal and the
 // hop limit, so a per-peer client can attribute them, that each line's reason

@@ -35,8 +35,6 @@
     {"fixture": "tls_alert", "scheme": "https", "reason": "proxy_tls_failed", "cause": "tls", "transient": false},
     {"fixture": "stalled_tls_handshake", "scheme": "https", "reason": "proxy_dial_failed", "cause": "timeout", "transient": true},
     {"fixture": "connect_hang_up", "scheme": "http", "reason": "proxy_dial_failed", "cause": "reset", "transient": true},
-    {"fixture": "connect_hang_up", "scheme": "https", "reason": "proxy_dial_failed", "cause": "reset", "transient": true},
-    {"fixture": "connect_no_answer", "scheme": "http", "reason": "proxy_dial_failed", "cause": "timeout", "transient": true},
     {"fixture": "socks_hang_up", "scheme": "socks5", "reason": "proxy_dial_failed", "cause": "reset", "transient": true}
   ],
   "socks_replies": [

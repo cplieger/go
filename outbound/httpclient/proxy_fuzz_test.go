@@ -35,8 +35,8 @@ func FuzzProxyFunc_fixed_refusal_or_kept_url(f *testing.F) {
 	f.Fuzz(func(t *testing.T, value string) {
 		fn, err := httpclient.ProxyFunc("", value, "")
 		if err != nil {
-			if pe, ok := errors.AsType[*httpclient.ProxyError](err); !ok || pe.Input != httpclient.ProxyHTTPS || !fixed[err.Error()] {
-				t.Fatalf("refusal %#v renders %q, want a *ProxyError for HTTPS_PROXY with a fixed text", err, err.Error())
+			if !fixed[err.Error()] || errors.Unwrap(err) != nil {
+				t.Fatalf("refusal renders %q, want a fixed text and no cause", err)
 			}
 			return
 		}

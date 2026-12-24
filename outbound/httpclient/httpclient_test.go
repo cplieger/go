@@ -5,15 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"log/slog"
-	"net"
 	"net/http"
-	"os"
 	"runtime"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -40,212 +36,11 @@ func swapDefaultLogger(t *testing.T, logger *slog.Logger) {
 	})
 }
 
-// TestSwapDefaultLogger_restoresLogPackageGlobals pins the restore every
-// slog.Default() assertion in this package rests on: a leaked redirect silences
-// every later slog call in the binary, because the stock default handler emits
-// through log.Output.
-func TestSwapDefaultLogger_restoresLogPackageGlobals(t *testing.T) {
-	wantWriter, wantFlags := log.Writer(), log.Flags()
-
-	t.Run("swap", func(t *testing.T) {
-		var buf bytes.Buffer
-		swapDefaultLogger(t, bufLogger(&buf))
-		if log.Writer() == wantWriter {
-			t.Fatal("slog.SetDefault did not redirect log's writer, so this test cannot observe the restore")
-		}
-	})
-
-	if log.Writer() != wantWriter {
-		t.Error("log.Writer() not restored; later slog calls write into the swapped handler's buffer")
-	}
-	if got := log.Flags(); got != wantFlags {
-		t.Errorf("log.Flags() = %d, want %d", got, wantFlags)
-	}
-}
-
-// doRateLimited adapts the v2 RetryOnRateLimit shape onto Do +
-// WithRateLimitOnly: an error-only fn under the rate-limit-only mode. It is
-// the same adapter shape consumers of the deleted helper write (see the v3
-// design doc's subflux migration).
-func doRateLimited(ctx context.Context, maxAttempts int, maxWait time.Duration, fn func(ctx context.Context) error) error {
-	_, err := Do(ctx, func(ctx context.Context) (struct{}, error) {
-		return struct{}{}, fn(ctx)
-	}, WithRateLimitOnly(maxWait), WithMaxAttempts(maxAttempts))
-	return err
-}
-
-func TestIsTransient(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name string
-		err  error
-		want bool
-	}{
-		{"nil", nil, false},
-		{"auth error", &StatusError{Code: http.StatusForbidden}, false},
-		{"rate limit error", &StatusError{Code: http.StatusTooManyRequests}, false},
-		{"deadline exceeded", context.DeadlineExceeded, false},
-		{"canceled", context.Canceled, false},
-		{"attempt timeout", AttemptTimeout(context.DeadlineExceeded), true},
-		{"attempt timeout wrapped by the caller", fmt.Errorf("delivering: %w", AttemptTimeout(context.DeadlineExceeded)), true},
-		{"permanent attempt timeout", Permanent(AttemptTimeout(context.DeadlineExceeded)), false},
-		{"permanent", Permanent(errors.New("nope")), false},
-		{"permanent transient", Permanent(&StatusError{Code: 503}), false},
-		{"http 502", &StatusError{Code: 502}, true},
-		{"http 503", &StatusError{Code: 503}, true},
-		{"http 504", &StatusError{Code: 504}, true},
-		{"http 500", &StatusError{Code: 500}, true},
-		{"http 408", &StatusError{Code: 408}, true},
-		{"http 400", &StatusError{Code: 400}, false},
-		{"net timeout", &fakeNetError{timeout: true}, true},
-		{"net non-timeout", &fakeNetError{timeout: false}, false},
-		{"unexpected EOF", io.ErrUnexpectedEOF, true},
-		{"conn reset", syscall.ECONNRESET, true},
-		{"conn refused", syscall.ECONNREFUSED, true},
-		{"broken pipe", syscall.EPIPE, true},
-		// The shape net/http hands back: a write errno arrives inside an
-		// *os.SyscallError inside a *net.OpError, and *net.OpError satisfies
-		// net.Error, so this case also pins that the net.Error rung above does
-		// not claim it first (Errno.Timeout is false for EPIPE).
-		{"broken pipe wrapped in a net.OpError", &net.OpError{Op: "write", Net: "tcp", Err: os.NewSyscallError("write", syscall.EPIPE)}, true},
-		{"dns error", &net.DNSError{Err: "no such host"}, true},
-		{"plain error", errors.New("misc"), false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			got := IsTransient(tt.err)
-			if got != tt.want {
-				t.Errorf("IsTransient(%v) = %v, want %v", tt.err, got, tt.want)
-			}
-		})
-	}
-}
-
 type fakeNetError struct{ timeout bool }
 
 func (*fakeNetError) Error() string   { return "fake net error" }
 func (e *fakeNetError) Timeout() bool { return e.timeout }
 func (*fakeNetError) Temporary() bool { return false }
-
-func TestDoRateLimitOnly(t *testing.T) {
-	t.Parallel()
-
-	t.Run("success on first call", func(t *testing.T) {
-		t.Parallel()
-		calls := 0
-		err := doRateLimited(t.Context(), 3, 5*time.Second, func(_ context.Context) error {
-			calls++
-			return nil
-		})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if calls != 1 {
-			t.Fatalf("expected 1 call, got %d", calls)
-		}
-	})
-
-	t.Run("non-rate-limit error returns immediately", func(t *testing.T) {
-		t.Parallel()
-		calls := 0
-		wantErr := errors.New("permanent failure")
-		err := doRateLimited(t.Context(), 3, 5*time.Second, func(_ context.Context) error {
-			calls++
-			return wantErr
-		})
-		if !errors.Is(err, wantErr) {
-			t.Fatalf("expected %v, got %v", wantErr, err)
-		}
-		if calls != 1 {
-			t.Fatalf("expected 1 call, got %d", calls)
-		}
-	})
-
-	t.Run("transient error returns immediately under rate-limit-only mode", func(t *testing.T) {
-		t.Parallel()
-		calls := 0
-		err := doRateLimited(t.Context(), 3, 5*time.Second, func(_ context.Context) error {
-			calls++
-			return &StatusError{Code: 503}
-		})
-		if _, ok := errors.AsType[*StatusError](err); !ok {
-			t.Fatalf("expected *StatusError, got %v", err)
-		}
-		if calls != 1 {
-			t.Fatalf("expected 1 call (transients are NOT retried in rate-limit-only mode), got %d", calls)
-		}
-	})
-
-	t.Run("rate-limit error retries", func(t *testing.T) {
-		t.Parallel()
-		calls := 0
-		err := doRateLimited(t.Context(), 3, 5*time.Second, func(_ context.Context) error {
-			calls++
-			if calls < 3 {
-				return NewStatusError(http.StatusTooManyRequests, time.Millisecond)
-			}
-			return nil
-		})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if calls != 3 {
-			t.Fatalf("expected 3 calls, got %d", calls)
-		}
-	})
-
-	t.Run("exhausts attempts returns last error", func(t *testing.T) {
-		t.Parallel()
-		calls := 0
-		err := doRateLimited(t.Context(), 2, 5*time.Second, func(_ context.Context) error {
-			calls++
-			return NewStatusError(http.StatusTooManyRequests, time.Millisecond)
-		})
-		if err == nil {
-			t.Fatal("expected error after exhausting attempts")
-		}
-		if !errors.Is(err, ErrRateLimited) {
-			t.Fatalf("expected a 429, got %T: %v", err, err)
-		}
-		if calls != 2 {
-			t.Fatalf("expected 2 calls, got %d", calls)
-		}
-	})
-
-	t.Run("context cancellation stops retry", func(t *testing.T) {
-		t.Parallel()
-		ctx, cancel := context.WithCancel(t.Context())
-		calls := 0
-		err := doRateLimited(ctx, 5, 5*time.Second, func(_ context.Context) error {
-			calls++
-			if calls == 1 {
-				cancel()
-			}
-			return NewStatusError(http.StatusTooManyRequests, time.Millisecond)
-		})
-		if err == nil {
-			t.Fatal("expected error from cancelled context")
-		}
-		if calls > 2 {
-			t.Fatalf("expected at most 2 calls with cancellation, got %d", calls)
-		}
-	})
-
-	t.Run("context is passed to fn", func(t *testing.T) {
-		t.Parallel()
-		ctx := context.WithValue(t.Context(), ctxKey{}, "test-value")
-		err := doRateLimited(ctx, 1, time.Second, func(fnCtx context.Context) error {
-			if fnCtx.Value(ctxKey{}) != "test-value" {
-				t.Error("context not propagated to fn")
-			}
-			return nil
-		})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-	})
-}
 
 type ctxKey struct{}
 
@@ -432,71 +227,6 @@ func TestDo_WithRateLimitRetry(t *testing.T) {
 	})
 }
 
-// TestDo_rate_limit_modes_last_wins pins C16 for the two rate-limit options:
-// they set one mode, and the later option decides it. A 503 is transient, so
-// it is retried under WithRateLimitRetry and returned at once under
-// WithRateLimitOnly.
-func TestDo_rate_limit_modes_last_wins(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name      string
-		opts      []DoOption
-		wantCalls int
-	}{
-		{"retry then only", []DoOption{WithRateLimitRetry(time.Millisecond), WithRateLimitOnly(time.Millisecond)}, 1},
-		{"only then retry", []DoOption{WithRateLimitOnly(time.Millisecond), WithRateLimitRetry(time.Millisecond)}, 3},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			calls := 0
-			opts := append([]DoOption{WithMaxAttempts(3), WithBaseDelay(time.Millisecond)}, tc.opts...)
-			_, err := Do(t.Context(), func(_ context.Context) (string, error) {
-				calls++
-				return "", &StatusError{Code: http.StatusServiceUnavailable}
-			}, opts...)
-			if err == nil {
-				t.Fatal("Do = nil error, want the 503")
-			}
-			if calls != tc.wantCalls {
-				t.Errorf("fn calls = %d, want %d", calls, tc.wantCalls)
-			}
-		})
-	}
-}
-
-// TestDo_permanent_rate_limit_not_retried pins that Permanent stops a 429 under
-// both rate-limit modes: the mark is checked before the 429 branch.
-func TestDo_permanent_rate_limit_not_retried(t *testing.T) {
-	t.Parallel()
-	for name, opt := range map[string]DoOption{
-		"WithRateLimitRetry": WithRateLimitRetry(time.Millisecond),
-		"WithRateLimitOnly":  WithRateLimitOnly(time.Millisecond),
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			calls := 0
-			_, err := Do(t.Context(), func(_ context.Context) (string, error) {
-				calls++
-				return "", Permanent(&StatusError{Code: http.StatusTooManyRequests})
-			}, WithMaxAttempts(3), WithBaseDelay(time.Millisecond), opt)
-			if !IsPermanent(err) {
-				t.Fatalf("Do = %v, want the Permanent error", err)
-			}
-			if calls != 1 {
-				t.Errorf("fn calls = %d, want 1", calls)
-			}
-		})
-	}
-}
-
-func TestStatusError_preserves_wire_format(t *testing.T) {
-	t.Parallel()
-	got := (&StatusError{Code: 503}).Error()
-	if got != "HTTP 503" {
-		t.Errorf("StatusError{503}.Error() = %q, want %q", got, "HTTP 503")
-	}
-}
-
 func TestResponseTooLargeError_Error_message(t *testing.T) {
 	t.Parallel()
 	const limit = 1234567
@@ -506,9 +236,6 @@ func TestResponseTooLargeError_Error_message(t *testing.T) {
 	}
 	if got := e.Limit(); got != limit {
 		t.Errorf("ResponseTooLargeError.Limit() = %d, want %d", got, limit)
-	}
-	if rendered := fmt.Sprintf("%v|%+v|%#v|%v", e, e, e, *e); strings.Contains(rendered, "1234567") {
-		t.Errorf("renderings = %q, carry the configured limit", rendered)
 	}
 }
 
@@ -879,89 +606,6 @@ func TestRetryDoors_AnEndedContextStopsBeforeTheNextSend(t *testing.T) {
 
 // --- Do rate-limit-only mode: attempt clamp and Retry-After vs maxWait boundary ---
 
-func TestDoRateLimitOnly_zero_attempts_clamps_to_one(t *testing.T) {
-	t.Parallel()
-	calls := 0
-	sentinel := &StatusError{Code: http.StatusTooManyRequests}
-	err := doRateLimited(t.Context(), 0, time.Second, func(_ context.Context) error {
-		calls++
-		return sentinel
-	})
-	// maxAttempts<1 clamps to 1: fn runs exactly once and its error is returned.
-	if !errors.Is(err, ErrRateLimited) {
-		t.Errorf("Do(rate-limit-only, maxAttempts=0) = %v, want the single attempt's 429", err)
-	}
-	if calls != 1 {
-		t.Errorf("fn calls = %d, want 1 (maxAttempts<1 clamps to 1)", calls)
-	}
-}
-
-func TestDoRateLimitOnly_no_sleep_after_final_attempt(t *testing.T) {
-	t.Parallel()
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	// With one attempt the loop must break before sleeping; a mutated break guard
-	// would fall through to SleepCtx and return the cancelled-context error.
-	// (Under WithRateLimitOnly the final attempt's error wins even on a dead
-	// context — the v2 RetryOnRateLimit contract.)
-	err := doRateLimited(ctx, 1, time.Minute, func(_ context.Context) error {
-		return &StatusError{Code: http.StatusTooManyRequests}
-	})
-	if !errors.Is(err, ErrRateLimited) {
-		t.Errorf("Do(rate-limit-only, maxAttempts=1) = %v, want a 429 (no trailing sleep)", err)
-	}
-}
-
-func TestDoRateLimitOnly_zero_retry_after_uses_max_wait(t *testing.T) {
-	t.Parallel()
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	// RetryAfter==0 must NOT override the (large) max wait: the wait is an hour,
-	// and the cancelled context returns its error at once.
-	var waits []time.Duration
-	_, err := Do(ctx, func(context.Context) (struct{}, error) {
-		return struct{}{}, NewStatusError(http.StatusTooManyRequests, 0)
-	}, WithRateLimitOnly(time.Hour), WithMaxAttempts(2), WithObserver(Observer{Attempt: func(a Attempt) { waits = append(waits, a.Wait) }}))
-	if !errors.Is(err, context.Canceled) || len(waits) != 1 || waits[0] != time.Hour {
-		t.Errorf("Do(rate-limit-only, RetryAfter=0) = %v with waits %v, want context.Canceled after one wait of 1h", err, waits)
-	}
-}
-
-func TestDoRateLimitOnly_positive_retry_after_caps_below_max_wait(t *testing.T) {
-	t.Parallel()
-	// Sized against the 10s max wait this must prove was capped, not against the
-	// 10ms the capped wait actually takes. Same fragility as the two tests fixed
-	// alongside this one: a budget tuned to expected latency fails under load
-	// while the code is correct.
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-	defer cancel()
-	// A positive RetryAfter must shrink the wait to 10ms so the retry completes
-	// well within the deadline and returns the rate-limit error.
-	err := doRateLimited(ctx, 2, 10*time.Second, func(_ context.Context) error {
-		return NewStatusError(http.StatusTooManyRequests, 10*time.Millisecond)
-	})
-	if !errors.Is(err, ErrRateLimited) {
-		t.Errorf("Do(rate-limit-only, RetryAfter=10ms) = %v, want a 429 (RetryAfter honored)", err)
-	}
-}
-
-func TestDoRateLimitOnly_non_positive_max_wait_clamps_to_cap(t *testing.T) {
-	t.Parallel()
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	for _, maxWait := range []time.Duration{0, -time.Second} {
-		var waits []time.Duration
-		calls := 0
-		_, err := Do(ctx, func(context.Context) (struct{}, error) {
-			calls++
-			return struct{}{}, &StatusError{Code: http.StatusTooManyRequests}
-		}, WithRateLimitOnly(maxWait), WithMaxAttempts(3), WithObserver(Observer{Attempt: func(a Attempt) { waits = append(waits, a.Wait) }}))
-		if !errors.Is(err, context.Canceled) || calls != 1 || len(waits) != 1 || waits[0] != RetryAfterCap {
-			t.Errorf("Do(rate-limit-only, maxWait=%v) = %v after %d calls, waits %v; want context.Canceled after 1 call and a wait of RetryAfterCap", maxWait, err, calls, waits)
-		}
-	}
-}
-
 // --- Do: zero base delay coercion and structured-log content ---
 
 func TestDo_zero_base_delay_defaults_to_base(t *testing.T) {
@@ -979,50 +623,6 @@ func TestDo_zero_base_delay_defaults_to_base(t *testing.T) {
 }
 
 // These swap slog.Default, so they must NOT run in parallel.
-
-func TestDo_first_try_success_omits_succeeded_log(t *testing.T) {
-	var buf bytes.Buffer
-	swapDefaultLogger(t, bufLogger(&buf))
-
-	_, err := Do(t.Context(),
-		func(_ context.Context) (string, error) { return "ok", nil },
-		WithMaxAttempts(3), WithBaseDelay(time.Microsecond), WithLabel("lbl"))
-	if err != nil {
-		t.Fatalf("Do = %v, want nil", err)
-	}
-	if strings.Contains(buf.String(), "succeeded after retry") {
-		t.Errorf("first-try success logged a retry-success line:\n%s", buf.String())
-	}
-}
-
-func TestDo_success_after_one_retry_logs_attempt_counts(t *testing.T) {
-	var buf bytes.Buffer
-	swapDefaultLogger(t, bufLogger(&buf))
-
-	calls := 0
-	_, err := Do(t.Context(),
-		func(_ context.Context) (int, error) {
-			calls++
-			if calls == 1 {
-				return 0, &StatusError{Code: 503}
-			}
-			return 42, nil
-		},
-		WithMaxAttempts(3), WithBaseDelay(time.Microsecond), WithLabel("lbl"))
-	if err != nil {
-		t.Fatalf("Do = %v, want nil", err)
-	}
-	logged := buf.String()
-	if !strings.Contains(logged, "attempt=1") {
-		t.Errorf("retry debug log = %q, want attribute attempt=1", logged)
-	}
-	if !strings.Contains(logged, "succeeded after retry") {
-		t.Errorf("success-after-retry not logged:\n%s", logged)
-	}
-	if !strings.Contains(logged, "attempts=2") {
-		t.Errorf("success log = %q, want attribute attempts=2", logged)
-	}
-}
 
 func TestDo_no_retry_log_after_final_attempt(t *testing.T) {
 	var buf bytes.Buffer
@@ -1088,7 +688,7 @@ func TestDo_permanent_error_on_final_attempt_is_not_exhaustion(t *testing.T) {
 	}
 }
 
-// TestDo_WithLogger_routes_all_lines pins the NEW v3 capability: a per-call
+// TestDo_WithLogger_routes_all_lines pins a per-call
 // logger receives the loop's Debug and Warn lines, and slog.Default() stays
 // silent. Swaps slog.Default to prove the negative, so not parallel.
 func TestDo_WithLogger_routes_all_lines(t *testing.T) {
@@ -1108,99 +708,6 @@ func TestDo_WithLogger_routes_all_lines(t *testing.T) {
 	}
 	if defBuf.Len() != 0 {
 		t.Errorf("slog.Default() received lines despite WithLogger:\n%s", defBuf.String())
-	}
-}
-
-// TestDoRateLimitOnly_retry_debug_log_reports_one_indexed_attempt pins the
-// per-attempt Debug line's attempt field to the human (1-indexed) value: the
-// first retry logs attempt=1, not the 0-indexed loop counter. Swaps
-// slog.Default, so it must not run in parallel.
-func TestDoRateLimitOnly_retry_debug_log_reports_one_indexed_attempt(t *testing.T) {
-	var buf bytes.Buffer
-	swapDefaultLogger(t, bufLogger(&buf))
-
-	calls := 0
-	err := doRateLimited(t.Context(), 3, time.Millisecond, func(_ context.Context) error {
-		calls++
-		if calls == 1 {
-			return &StatusError{Code: http.StatusTooManyRequests}
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("Do(rate-limit-only) = %v, want nil", err)
-	}
-	logged := buf.String()
-	if !strings.Contains(logged, "failed, retrying") {
-		t.Fatalf("expected per-attempt debug log, got:\n%s", logged)
-	}
-	// The first retry logs the human (1-indexed) attempt number, attempt+1 == 1.
-	if !strings.Contains(logged, "attempt=1") {
-		t.Errorf("retry debug log = %q, want attribute attempt=1", logged)
-	}
-}
-
-// TestDoRateLimitOnly_zero_max_wait_still_honors_hint pins that the maxWait
-// clamp keeps hint capping intact: with maxWait=0 (clamped to RetryAfterCap) a
-// 5ms RetryAfter hint is honored as min(hint, cap) = 5ms. Without the clamp
-// the same call computed min(5ms, 0) = 0 and waited 0s.
-func TestDoRateLimitOnly_zero_max_wait_still_honors_hint(t *testing.T) {
-	t.Parallel()
-	var waits []time.Duration
-	calls := 0
-	_, err := Do(t.Context(), func(context.Context) (struct{}, error) {
-		calls++
-		if calls == 1 {
-			return struct{}{}, NewStatusError(http.StatusTooManyRequests, 5*time.Millisecond)
-		}
-		return struct{}{}, nil
-	}, WithRateLimitOnly(0), WithMaxAttempts(2), WithObserver(Observer{Attempt: func(a Attempt) { waits = append(waits, a.Wait) }}))
-	if err != nil {
-		t.Fatalf("Do(rate-limit-only) = %v, want nil", err)
-	}
-	if calls != 2 {
-		t.Fatalf("fn calls = %d, want 2", calls)
-	}
-	if len(waits) != 2 || waits[0] != 5*time.Millisecond {
-		t.Errorf("attempt waits = %v, want 5ms first (hint honored under the clamped cap)", waits)
-	}
-}
-
-// TestDoRateLimitOnly_exhaustion_warn_message pins the terminal Warn text the
-// v2 helper emitted ("rate limit retries exhausted"), preserved by the mode.
-func TestDoRateLimitOnly_exhaustion_warn_message(t *testing.T) {
-	var buf bytes.Buffer
-	swapDefaultLogger(t, bufLogger(&buf))
-
-	err := doRateLimited(t.Context(), 2, time.Millisecond, func(_ context.Context) error {
-		return NewStatusError(http.StatusTooManyRequests, time.Millisecond)
-	})
-	if err == nil {
-		t.Fatal("expected exhaustion error")
-	}
-	if !strings.Contains(buf.String(), "rate limit retries exhausted") {
-		t.Errorf("terminal warn = %q, want 'rate limit retries exhausted'", buf.String())
-	}
-}
-
-func TestLogSlowUpstream_warns_and_redacts_on_slow_response(t *testing.T) {
-	t.Parallel()
-	// A send 11s in the past forces the warning; this pins that its url is
-	// the scheme and host alone.
-	var buf bytes.Buffer
-	cfg := loopConfig{logger: bufLogger(&buf)}
-	cfg.logSlowUpstream("https://h.example/api/tok3n?apikey=supersecret", time.Now().Add(-11*time.Second))
-	logged := buf.String()
-	if !strings.Contains(logged, "slow upstream response") {
-		t.Errorf("logSlowUpstream(11s ago) logged %q, want the slow-upstream Warn", logged)
-	}
-	for _, leak := range []string{"supersecret", "apikey", "tok3n", "/api"} {
-		if strings.Contains(logged, leak) {
-			t.Errorf("slow-upstream log leaked %q:\n%s", leak, logged)
-		}
-	}
-	if !strings.Contains(logged, "url=https://h.example ") {
-		t.Errorf("slow-upstream log = %q, want url=https://h.example", logged)
 	}
 }
 

@@ -9,12 +9,6 @@ import (
 	"github.com/cplieger/go/outbound/ssrf"
 )
 
-func ExampleValidateURL() {
-	err := ssrf.ValidateURL("https://example.com/data.json")
-	fmt.Println(err)
-	// Output: <nil>
-}
-
 func ExampleSafeTransport() {
 	client := &http.Client{
 		Transport: ssrf.SafeTransport(),

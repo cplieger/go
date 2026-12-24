@@ -13,7 +13,7 @@ import (
 
 const cleanDefaultEnv = "HTTPCLIENT_TEST_CLEAN_DEFAULT_TRANSPORT"
 
-// baseTransport matches net/http's DefaultTransport in every exported field
+// Transport matches net/http's DefaultTransport in every exported field
 // but Proxy, its dialer included, so a Go release that changes a default
 // fails here and is taken on purpose. The comparison runs in a child process:
 // a Clone of the global or a first request through it fills its
@@ -33,9 +33,9 @@ func TestBaseTransport_matches_net_http_DefaultTransport(t *testing.T) {
 	if !ok {
 		t.Fatalf("http.DefaultTransport is %T, want *http.Transport", http.DefaultTransport)
 	}
-	base := baseTransport()
+	base := Transport()
 	if base.Proxy != nil {
-		t.Error("baseTransport has a Proxy, want none")
+		t.Error("Transport has a Proxy, want none")
 	}
 	dv, bv := reflect.ValueOf(def).Elem(), reflect.ValueOf(base).Elem()
 	for i := range dv.NumField() {
@@ -44,14 +44,14 @@ func TestBaseTransport_matches_net_http_DefaultTransport(t *testing.T) {
 		case !f.IsExported() || f.Name == "Proxy" || f.Name == "DialContext":
 		case f.Type.Kind() == reflect.Func:
 			if !dv.Field(i).IsNil() || !bv.Field(i).IsNil() {
-				t.Errorf("%s: DefaultTransport's set %v, baseTransport's set %v, want neither", f.Name, !dv.Field(i).IsNil(), !bv.Field(i).IsNil())
+				t.Errorf("%s: DefaultTransport's set %v, Transport's set %v, want neither", f.Name, !dv.Field(i).IsNil(), !bv.Field(i).IsNil())
 			}
 		case !reflect.DeepEqual(dv.Field(i).Interface(), bv.Field(i).Interface()):
 			t.Errorf("%s = %#v, want DefaultTransport's %#v", f.Name, bv.Field(i).Interface(), dv.Field(i).Interface())
 		}
 	}
 	if got, want := dialerOf(t, base.DialContext), dialerOf(t, def.DialContext); !reflect.DeepEqual(got, want) {
-		t.Errorf("baseTransport dialer = %+v, want DefaultTransport's %+v", got, want)
+		t.Errorf("Transport dialer = %+v, want DefaultTransport's %+v", got, want)
 	}
 }
 

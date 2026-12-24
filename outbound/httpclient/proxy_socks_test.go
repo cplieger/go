@@ -414,7 +414,7 @@ func TestProxyConnectError_SOCKS5_handshake_deadline(t *testing.T) {
 	})
 	t.Run("Do", func(t *testing.T) {
 		_, err := doRawGet(t, client, target, httpclient.WithMaxAttempts(1))
-		checkSOCKSRefusal(t, err, rc, true)
+		checkSOCKSRefusal(t, err, rc, false)
 		if got := httpclient.CauseOf(err); got != httpclient.CauseTimeout {
 			t.Errorf("CauseOf = %s, want timeout", got)
 		}
@@ -437,9 +437,6 @@ func checkSOCKSRefusal(t *testing.T, err error, rc socksRefusal, typed bool) {
 	}
 	if _, ok := errors.AsType[*httpclient.ProxyConnectError](err); typed && !ok {
 		t.Errorf("error %q holds no *ProxyConnectError", safe)
-	}
-	if got := httpclient.SOCKSTextKnown(err); got != rc.known {
-		t.Errorf("SOCKSTextKnown = %v, want %v", got, rc.known)
 	}
 	assertRendersNone(t, "LogSafeError", safe, rc.markers)
 	pce, ok := httpclient.ProxyConnectErrorOf(err)

@@ -48,7 +48,7 @@ func loopbackIPs(n int) []netip.Addr {
 
 func TestSafeDialContext_blocks_private_ip_resolution(t *testing.T) {
 	t.Parallel()
-	dial := safeDialContext(&net.Dialer{Timeout: 2 * time.Second}, isPublicAddr, net.DefaultResolver, map[uint16]struct{}{443: {}}, nil)
+	dial := safeDialContext(&net.Dialer{Timeout: 2 * time.Second}, IsPublicAddr, net.DefaultResolver, map[uint16]bool{443: true}, nil)
 	_, err := dial(t.Context(), "tcp", "127.0.0.1:443")
 	if err == nil {
 		t.Error("safeDialContext() = nil, want error for loopback IP")
@@ -57,7 +57,7 @@ func TestSafeDialContext_blocks_private_ip_resolution(t *testing.T) {
 
 func TestSafeDialContext_blocks_private_range(t *testing.T) {
 	t.Parallel()
-	dial := safeDialContext(&net.Dialer{Timeout: 2 * time.Second}, isPublicAddr, net.DefaultResolver, map[uint16]struct{}{443: {}}, nil)
+	dial := safeDialContext(&net.Dialer{Timeout: 2 * time.Second}, IsPublicAddr, net.DefaultResolver, map[uint16]bool{443: true}, nil)
 	_, err := dial(t.Context(), "tcp", "192.168.1.1:443")
 	if err == nil {
 		t.Error("safeDialContext() = nil, want error for private IP")
@@ -66,7 +66,7 @@ func TestSafeDialContext_blocks_private_range(t *testing.T) {
 
 func TestSafeDialContext_invalid_address_returns_error(t *testing.T) {
 	t.Parallel()
-	dial := safeDialContext(&net.Dialer{Timeout: 2 * time.Second}, isPublicAddr, net.DefaultResolver, map[uint16]struct{}{443: {}}, nil)
+	dial := safeDialContext(&net.Dialer{Timeout: 2 * time.Second}, IsPublicAddr, net.DefaultResolver, map[uint16]bool{443: true}, nil)
 	_, err := dial(t.Context(), "tcp", "no-port")
 	if err == nil {
 		t.Error("safeDialContext() = nil, want error for invalid address")
@@ -77,7 +77,7 @@ func TestSafeDialContext_invalid_address_returns_error(t *testing.T) {
 // reported "SSRF dial: all 1 IPs ... no route to host" sent a user hunting for
 // a policy problem when the network was down.
 func TestADialFailureSaysWhatHappened(t *testing.T) {
-	ports := map[uint16]struct{}{443: {}, 1: {}}
+	ports := map[uint16]bool{443: true, 1: true}
 	allowAll := func(netip.Addr) bool { return true }
 	cases := []struct {
 		name       string
@@ -87,11 +87,11 @@ func TestADialFailureSaysWhatHappened(t *testing.T) {
 		wantSSRF   bool
 		wantInText string
 	}{
-		{"a non-public address is a refusal", &mockResolver{ips: []netip.Addr{netip.MustParseAddr("10.0.0.1")}}, isPublicAddr, "internal.example:443", true, "is not public"},
-		{"a disallowed port is a refusal", &mockResolver{ips: []netip.Addr{netip.MustParseAddr("8.8.8.8")}}, isPublicAddr, "public.example:80", true, "port is not allowed"},
-		{"an invalid address is a refusal", &mockResolver{}, isPublicAddr, "no-port", true, "invalid address"},
-		{"a failed lookup is not a refusal", &mockResolver{err: errors.New("server misbehaving")}, isPublicAddr, "gone.example:443", false, "dial: DNS lookup failed"},
-		{"an empty answer is not a refusal", &mockResolver{}, isPublicAddr, "empty.example:443", false, "dial: no IPs resolved"},
+		{"a non-public address is a refusal", &mockResolver{ips: []netip.Addr{netip.MustParseAddr("10.0.0.1")}}, IsPublicAddr, "internal.example:443", true, "is not public"},
+		{"a disallowed port is a refusal", &mockResolver{ips: []netip.Addr{netip.MustParseAddr("8.8.8.8")}}, IsPublicAddr, "public.example:80", true, "port is not allowed"},
+		{"an invalid address is a refusal", &mockResolver{}, IsPublicAddr, "no-port", true, "invalid address"},
+		{"a failed lookup is not a refusal", &mockResolver{err: errors.New("server misbehaving")}, IsPublicAddr, "gone.example:443", false, "dial: DNS lookup failed"},
+		{"an empty answer is not a refusal", &mockResolver{}, IsPublicAddr, "empty.example:443", false, "dial: DNS lookup failed"},
 		{"every address failing is not a refusal", &mockResolver{ips: loopbackIPs(1)}, allowAll, "down.example:1", false, "dial: all 1 addresses failed"},
 	}
 	for _, tc := range cases {
@@ -132,7 +132,7 @@ func TestADialFailureSaysWhatHappened(t *testing.T) {
 	t.Run("a failed lookup logs at Debug, not as a block", func(t *testing.T) {
 		var buf bytes.Buffer
 		swapDefaultLogger(t, slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
-		dial := safeDialContext(&net.Dialer{Timeout: time.Second}, isPublicAddr, &mockResolver{err: errors.New("server misbehaving")}, ports, nil)
+		dial := safeDialContext(&net.Dialer{Timeout: time.Second}, IsPublicAddr, &mockResolver{err: errors.New("server misbehaving")}, ports, nil)
 
 		_, _ = dial(t.Context(), "tcp", "gone.example:443")
 
@@ -153,7 +153,7 @@ func TestSafeDialContext_context_cancelled_before_dial(t *testing.T) {
 	// dial's context-cancelled error path.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	dial := safeDialContext(&net.Dialer{Timeout: 2 * time.Second}, isPublicAddr, r, map[uint16]struct{}{443: {}}, nil)
+	dial := safeDialContext(&net.Dialer{Timeout: 2 * time.Second}, IsPublicAddr, r, map[uint16]bool{443: true}, nil)
 
 	_, err := dial(ctx, "tcp", "example.com:443")
 
@@ -171,8 +171,8 @@ func TestSafeDialContext_disallowed_port_kind(t *testing.T) {
 	t.Parallel()
 	dial := safeDialContext(
 		&net.Dialer{Timeout: 2 * time.Second},
-		isPublicAddr, net.DefaultResolver,
-		map[uint16]struct{}{443: {}}, nil,
+		IsPublicAddr, net.DefaultResolver,
+		map[uint16]bool{443: true}, nil,
 	)
 	_, err := dial(t.Context(), "tcp", "8.8.8.8:80")
 	if err == nil {
@@ -196,7 +196,7 @@ func TestSafeDialContext_gives_dns_lookup_a_generous_budget(t *testing.T) {
 
 	allowAll := func(netip.Addr) bool { return true }
 	r := budgetResolver{minBudget: time.Second, ips: []netip.Addr{netip.MustParseAddr("127.0.0.1")}}
-	dial := safeDialContext(&net.Dialer{Timeout: 250 * time.Millisecond}, allowAll, r, map[uint16]struct{}{1: {}}, nil)
+	dial := safeDialContext(&net.Dialer{Timeout: 250 * time.Millisecond}, allowAll, r, map[uint16]bool{1: true}, nil)
 
 	_, err := dial(t.Context(), "tcp", "slow-dns.example:1")
 
@@ -232,7 +232,7 @@ func TestSafeDialContext_caps_dial_attempts_only_above_maxDialIPs(t *testing.T) 
 			swapDefaultLogger(t, slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn})))
 
 			r := &mockResolver{ips: loopbackIPs(tc.resolved)}
-			dial := safeDialContext(&net.Dialer{Timeout: 100 * time.Millisecond}, allowAll, r, map[uint16]struct{}{1: {}}, nil)
+			dial := safeDialContext(&net.Dialer{Timeout: 100 * time.Millisecond}, allowAll, r, map[uint16]bool{1: true}, nil)
 
 			_, _ = dial(t.Context(), "tcp", "many.example:1")
 
@@ -248,7 +248,7 @@ func TestSafeDialContext_caps_dial_attempts_only_above_maxDialIPs(t *testing.T) 
 
 func TestSafeControl_blocks_non_tcp(t *testing.T) {
 	t.Parallel()
-	ctrl := safeControl(isPublicAddr, map[uint16]struct{}{443: {}}, nil)
+	ctrl := safeControl(IsPublicAddr, map[uint16]bool{443: true}, nil)
 	err := ctrl(t.Context(), "udp4", "8.8.8.8:443", nil)
 	if err == nil {
 		t.Error("safeControl() = nil, want error for non-TCP network")
@@ -261,7 +261,7 @@ func TestSafeControl_blocks_non_tcp(t *testing.T) {
 // Control re-validation rounds.
 func TestSafeControl_blocks_private_ips_table(t *testing.T) {
 	t.Parallel()
-	ctrl := safeControl(isPublicAddr, map[uint16]struct{}{443: {}}, nil)
+	ctrl := safeControl(IsPublicAddr, map[uint16]bool{443: true}, nil)
 	v4 := []string{
 		"127.0.0.1", "10.0.0.1", "192.168.1.1", "172.16.0.1",
 		"169.254.1.1", "100.64.0.1", "0.1.2.3", "240.0.0.1",
@@ -281,7 +281,7 @@ func TestSafeControl_blocks_private_ips_table(t *testing.T) {
 
 func TestSafeControl_allows_public_ip(t *testing.T) {
 	t.Parallel()
-	ctrl := safeControl(isPublicAddr, map[uint16]struct{}{443: {}}, nil)
+	ctrl := safeControl(IsPublicAddr, map[uint16]bool{443: true}, nil)
 	err := ctrl(t.Context(), "tcp4", "8.8.8.8:443", nil)
 	if err != nil {
 		t.Errorf("safeControl() = %v, want nil for public IP", err)
@@ -294,8 +294,8 @@ func TestSafeControl_allows_public_ip(t *testing.T) {
 
 func TestSafeControl_blocks_disallowed_port(t *testing.T) {
 	t.Parallel()
-	ports := map[uint16]struct{}{443: {}}
-	ctrl := safeControl(isPublicAddr, ports, nil)
+	ports := map[uint16]bool{443: true}
+	ctrl := safeControl(IsPublicAddr, ports, nil)
 	err := ctrl(t.Context(), "tcp4", "8.8.8.8:80", nil)
 	if err == nil {
 		t.Error("safeControl() = nil, want error for port 80 when only 443 allowed")
@@ -307,8 +307,8 @@ func TestSafeControl_blocks_disallowed_port(t *testing.T) {
 
 func TestSafeControl_allows_permitted_port(t *testing.T) {
 	t.Parallel()
-	ports := map[uint16]struct{}{443: {}, 8443: {}}
-	ctrl := safeControl(isPublicAddr, ports, nil)
+	ports := map[uint16]bool{443: true, 8443: true}
+	ctrl := safeControl(IsPublicAddr, ports, nil)
 	err := ctrl(t.Context(), "tcp4", "8.8.8.8:443", nil)
 	if err != nil {
 		t.Errorf("safeControl() = %v, want nil for allowed port 443", err)
@@ -325,7 +325,7 @@ func TestSafeControl_allows_permitted_port(t *testing.T) {
 // to set the allowlist blocks traffic instead of silently opening every port.
 func TestSafeControl_nil_ports_refuses_all(t *testing.T) {
 	t.Parallel()
-	ctrl := safeControl(isPublicAddr, nil, nil)
+	ctrl := safeControl(IsPublicAddr, nil, nil)
 	if err := ctrl(t.Context(), "tcp4", "8.8.8.8:12345", nil); err == nil {
 		t.Error("safeControl() with a nil port set = nil, want every port refused (fail closed)")
 	}
@@ -339,18 +339,18 @@ func TestSafeControl_rejects_malformed_inputs(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name    string
-		ports   map[uint16]struct{}
+		ports   map[uint16]bool
 		network string
 		address string
 	}{
 		{"no port", nil, "tcp4", "no-port-here"},
 		{"non-ip host", nil, "tcp4", "example.com:443"},
-		{"non-ip host with port allowlist", map[uint16]struct{}{443: {}}, "tcp4", "example.com:443"},
+		{"non-ip host with port allowlist", map[uint16]bool{443: true}, "tcp4", "example.com:443"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			ctrl := safeControl(isPublicAddr, tc.ports, nil)
+			ctrl := safeControl(IsPublicAddr, tc.ports, nil)
 			err := ctrl(t.Context(), tc.network, tc.address, nil)
 			if err == nil {
 				t.Errorf("safeControl(%q, %q) = nil, want error", tc.network, tc.address)
@@ -364,8 +364,8 @@ func TestSafeControl_rejects_malformed_inputs(t *testing.T) {
 
 func TestSafeControl_unparseable_port_with_allowlist(t *testing.T) {
 	t.Parallel()
-	ports := map[uint16]struct{}{443: {}}
-	ctrl := safeControl(isPublicAddr, ports, nil)
+	ports := map[uint16]bool{443: true}
+	ctrl := safeControl(IsPublicAddr, ports, nil)
 
 	err := ctrl(t.Context(), "tcp4", "8.8.8.8:notaport", nil)
 
@@ -383,7 +383,7 @@ func TestRegression_control_hook_zone_id(t *testing.T) {
 	t.Parallel()
 	allowAll := func(netip.Addr) bool { return true }
 	for _, addr := range []string{"[fe80::1%eth0]:443", "[2606:4700::1111%eth0]:443"} {
-		ctrl := safeControl(allowAll, map[uint16]struct{}{443: {}}, nil)
+		ctrl := safeControl(allowAll, map[uint16]bool{443: true}, nil)
 		if serr, ok := errors.AsType[*Error](ctrl(t.Context(), "tcp6", addr, nil)); !ok || serr.Kind != KindNonPublicIP {
 			t.Errorf("Control(%s) = %v, want a KindNonPublicIP refusal", addr, serr)
 		}
@@ -394,7 +394,7 @@ func TestRegression_control_hook_zone_id(t *testing.T) {
 // (the socket-time backstop must Unmap before classifying).
 func TestRegression_mapped_all_ranges_control_hook(t *testing.T) {
 	t.Parallel()
-	ctrl := safeControl(isPublicAddr, map[uint16]struct{}{443: {}}, nil)
+	ctrl := safeControl(IsPublicAddr, map[uint16]bool{443: true}, nil)
 	cases := []struct {
 		name string
 		ip   string
@@ -432,9 +432,9 @@ func TestRegression_dial_invalid_port_rejected(t *testing.T) {
 	t.Parallel()
 	dial := safeDialContext(
 		&net.Dialer{Timeout: 2 * time.Second},
-		isPublicAddr,
+		IsPublicAddr,
 		net.DefaultResolver,
-		map[uint16]struct{}{443: {}}, nil,
+		map[uint16]bool{443: true}, nil,
 	)
 	cases := []struct {
 		name string
@@ -567,7 +567,7 @@ func TestRegression_dialer_controlcontext_cleared(t *testing.T) {
 	}
 
 	r := &mockResolver{ips: []netip.Addr{netip.MustParseAddr("127.0.0.1")}}
-	dial := safeDialContext(caller, countPolicy, r, map[uint16]struct{}{9: {}}, nil)
+	dial := safeDialContext(caller, countPolicy, r, map[uint16]bool{9: true}, nil)
 
 	// Loopback:9 fails to connect (no service), but both Control hooks fire
 	// at socket creation before the connect, which is all this asserts.
@@ -586,9 +586,7 @@ func TestRegression_dialer_controlcontext_cleared(t *testing.T) {
 // safeDialContext dials at most maxDialIPs of more validated IPs. The resolve
 // loop calls the policy once per resolved IP, then safeControl once per dial
 // attempt, so (total - resolved) is the attempt count. The policy refuses
-// every attempt at safeControl, before the connect: darwin answers only
-// 127.0.0.1 on lo0, so a connect to 127.0.0.2 would wait out the dial deadline
-// and leave the later attempts no time.
+// every attempt at safeControl, before the connect.
 func TestRegression_caps_dial_attempts_at_maxDialIPs(t *testing.T) {
 	t.Parallel()
 	const resolved = 20
@@ -607,7 +605,7 @@ func TestRegression_caps_dial_attempts_at_maxDialIPs(t *testing.T) {
 		&net.Dialer{Timeout: 250 * time.Millisecond},
 		countPolicy,
 		r,
-		map[uint16]struct{}{9: {}}, nil,
+		map[uint16]bool{9: true}, nil,
 	)
 
 	_, _ = dial(t.Context(), "tcp", "many-ips.example:9")
@@ -637,7 +635,7 @@ func TestSafeDialContext_refusesAZonedOrInvalidResolvedAddress(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			r := &mockResolver{ips: []netip.Addr{ip}}
-			dial := safeDialContext(&net.Dialer{Timeout: time.Second}, allowAll, r, map[uint16]struct{}{443: {}}, nil, KindPolicyDenied)
+			dial := safeDialContext(&net.Dialer{Timeout: time.Second}, allowAll, r, map[uint16]bool{443: true}, nil)
 			conn, err := dial(t.Context(), "tcp", "zoned.example:443")
 			if conn != nil {
 				_ = conn.Close()

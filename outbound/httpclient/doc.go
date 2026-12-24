@@ -1,50 +1,40 @@
-// Package httpclient is a resilient outbound-HTTP toolkit: transient-error
-// classification, retries over one jittered exponential backoff loop,
-// Retry-After parsing, status mapping, secret redaction, body helpers,
-// custom-CA TLS transports with their CA-file read, and redirect
-// allowlists. They live together because they compose into one
-// [net/http.Client]. The revalidation cache that composes with them is the
-// httpcache module (github.com/cplieger/go/httpcache).
+// Package httpclient makes HTTP calls to other services: it tells what went
+// wrong, repeats what is worth repeating, and keeps addresses with keys in them
+// out of logs.
 //
-// # Retry doors
+// There are three ways to repeat a call, on one loop: [Do] repeats a function,
+// [GetBytes] a GET whose body comes back as bytes, and [NewRetryRoundTripper]
+// every safe request of an http.Client that other code uses.
 //
-// Three entry points share one option vocabulary and one backoff progression,
-// and passing an option to the wrong door does not compile:
+// # What is repeated
 //
-//   - [Do] retries a typed operation. You build the requests and keep the
-//     typed result.
-//   - [GetBytes] is a bounded-bytes GET with redacted diagnostics. It owns the
-//     request, the body cap and the close.
-//   - [NewRetryRoundTripper] retries transparently beneath any client, under a
-//     [TransportConfig].
+// [IsTransient] says whether a failure is worth another try: a name that did not
+// resolve, a connection refused, reset or timed out, and the statuses of
+// [IsRetryableStatus]. A 429 is repeated by GetBytes and the transport, and by
+// Do only with [WithRateLimitRetry]. An app marks its own errors with
+// [Permanent], [MarkTransient] or [AttemptTimeout], or gives them the methods of
+// [Transient] and [RetryAfterHint].
 //
-// [New] and [NewRetry] build clients with a redirect policy in place. [New],
-// [Transport], [CATransport] and a retry round tripper with no base dial
-// every host direct unless [WithProxy] passes a proxy, which
-// [ProxyFunc] builds from the app's proxy settings; httpclient never reads the
-// environment. An [Observer], set with [WithObserver] or
-// TransportConfig.Observer, receives each door's attempts and outcome.
+// The end of the caller's context is final, and the end of one attempt is not.
+// Put the whole budget on the context, and the bound of one attempt on
+// http.Client.Timeout, on Transport.ResponseHeaderTimeout or into
+// [WithAttemptTimeout]. Under the retrying transport http.Client.Timeout spans
+// all attempts, so there the bound of one belongs on the base transport.
 //
-// # Errors
+// # Logs
 //
-// [IsTransient] decides retryability, extended through the [Transient] and
-// [RetryAfterHint] interfaces or [MarkTransient]. [Permanent] marks an error
-// non-retryable. A context deadline is the total budget and is never retried,
-// while [AttemptTimeout] marks the end of one attempt, which is.
-// For every non-2xx status, [CheckStatus] and [GetBytes] return an error whose
-// chain holds a *[StatusError], matched with errors.As or with errors.Is
-// against [ErrUnauthorized], [ErrForbidden], [ErrRateLimited] and
-// [ErrServerError].
+// Go's *url.Error quotes the whole address, and a path or a query can hold a key
+// (Plex, Discord webhooks); other errors quote what the server sent.
+// [LogSafeError] gives an error a text built from what is known about it. The
+// errors of GetBytes and of the retrying transport, and all an [Observer] gets,
+// have been through it. The error of a client.Do of your own has not.
 //
-// # Secrets
+// # Redirects
 //
-// [RedactSecret], [RedactSecretString], [RedactTransportError] and
-// [LogSafeError] keep credentials out of logs and errors, and [GetBytes] never
-// logs or returns a raw URL. A caller adding a normalizing transform or a byte
-// cap follows the order on [RedactSecretString]: redact, normalize, redact,
-// cap.
+// Go takes a header of your own, such as X-Api-Key, along to any host a redirect
+// names. [New] and [NewRetry] always have a redirect policy; a client of an API
+// that never redirects takes [RefuseAllRedirects].
 //
-// The README groups the API by task and pkg.go.dev lists every identifier.
-// docs/retries.md, docs/timeouts.md, docs/responses.md and
-// docs/security-model.md hold the full contracts.
+// The package never reads the environment: a proxy is what the app passes to
+// [WithProxy], and [ProxyFunc] builds that from the usual three settings.
 package httpclient

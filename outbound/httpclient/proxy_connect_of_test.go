@@ -21,9 +21,6 @@ func TestProxyConnectErrorOf_reads_each_reason_from_a_raw_client(t *testing.T) {
 		cases["CONNECT_"+strconv.Itoa(r.Status)] = func(t *testing.T) proxyCase { t.Helper(); return connectCase(t, r) }
 	}
 	for _, r := range tbl.DialFailures {
-		if r.shortensBound() {
-			continue // TestProxyConnectError_CONNECT_answer_deadline
-		}
 		cases[r.Fixture+"_"+r.Scheme] = func(t *testing.T) proxyCase { t.Helper(); return dialCase(t, r) }
 	}
 	for name, mk := range cases {
@@ -49,6 +46,19 @@ func TestProxyConnectErrorOf_reads_each_reason_from_a_raw_client(t *testing.T) {
 				t.Errorf("errors.AsType[*net.DNSError] on the built value = %v, want %v", ok, pc.cause == "dns")
 			}
 		})
+	}
+}
+
+// A server not reached directly, in one error with a proxy not reached, hides
+// nothing.
+func TestProxyConnectErrorOf_looks_past_a_direct_failure(t *testing.T) {
+	t.Parallel()
+	direct := &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
+	lookup := &net.OpError{Op: "proxyconnect", Net: "tcp", Err: &net.DNSError{Name: "proxy.example", IsNotFound: true}}
+	for _, err := range []error{errors.Join(direct, lookup), errors.Join(lookup, direct)} {
+		if pce, ok := httpclient.ProxyConnectErrorOf(err); !ok || pce.ProxyConnectReason() != httpclient.ProxyLookupFailed {
+			t.Errorf("ProxyConnectErrorOf(%v) = %v, %v, want proxy_lookup_failed", err, pce, ok)
+		}
 	}
 }
 

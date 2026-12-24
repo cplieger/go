@@ -15,10 +15,10 @@ func TestValidateURL_rejects_non_https_schemes(t *testing.T) {
 		scheme := rapid.SampledFrom([]string{"http", "ftp", "gopher", "file", "ssh", "ws", "wss"}).Draw(t, "scheme")
 		url := fmt.Sprintf("%s://example.com/file", scheme)
 
-		err := ValidateURL(url)
+		err := validateURL(url)
 
 		if err == nil {
-			t.Errorf("ValidateURL(%q) = nil, want error for non-https scheme", url)
+			t.Errorf("validateURL(%q) = nil, want error for non-https scheme", url)
 		}
 	})
 }
@@ -34,16 +34,16 @@ func TestValidateURL_IsPublicHost_consistency(t *testing.T) {
 		host := label + "." + tld
 		url := fmt.Sprintf("https://%s/path", host)
 
-		urlErr := ValidateURL(url)
+		urlErr := validateURL(url)
 		hostOK := IsPublicHost(host)
 
 		if urlErr == nil && !hostOK {
-			t.Errorf("ValidateURL(%q) = nil but IsPublicHost(%q) = false", url, host)
+			t.Errorf("validateURL(%q) = nil but IsPublicHost(%q) = false", url, host)
 		}
 	})
 }
 
-// isPublicAddr rejects all non-public IPv4 addresses (stdlib + re-derived
+// IsPublicAddr rejects all non-public IPv4 addresses (stdlib + re-derived
 // blocked-range oracle).
 func TestIsPublicAddr_rejects_all_non_public(t *testing.T) {
 	t.Parallel()
@@ -51,16 +51,15 @@ func TestIsPublicAddr_rejects_all_non_public(t *testing.T) {
 		b := rapid.SliceOfN(rapid.Byte(), 4, 4).Draw(t, "ipv4")
 		addr := netip.AddrFrom4([4]byte(b))
 		if addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast() ||
-			addr.IsMulticast() || addr.IsUnspecified() || sharedAddrSpace.Contains(addr) ||
-			thisHostNet.Contains(addr) || reserved240.Contains(addr) {
-			if isPublicAddr(addr) {
-				t.Errorf("isPublicAddr(%v) = true, want false for non-public address", addr)
+			addr.IsMulticast() || addr.IsUnspecified() || within(refused4, addr) {
+			if IsPublicAddr(addr) {
+				t.Errorf("IsPublicAddr(%v) = true, want false for non-public address", addr)
 			}
 		}
 	})
 }
 
-// isPublicAddr rejects all non-public IPv6 addresses. Symmetric to the IPv4
+// IsPublicAddr rejects all non-public IPv6 addresses. Symmetric to the IPv4
 // property; closes the mutation gap where a flip on the IPv6 code path could
 // survive because only IPv4 addresses were randomly drawn.
 func TestIsPublicAddr_rejects_all_non_public_ipv6(t *testing.T) {
@@ -69,14 +68,14 @@ func TestIsPublicAddr_rejects_all_non_public_ipv6(t *testing.T) {
 		b := rapid.SliceOfN(rapid.Byte(), 16, 16).Draw(t, "ipv6")
 		addr := netip.AddrFrom16([16]byte(b))
 		// Skip IPv4-mapped forms, covered by the mapped-consistency property
-		// and by Unmap() inside hostValidationError/safeDialContext.
+		// and by Unmap() inside checkHost/safeDialContext.
 		if addr.Is4In6() || addr.Is4() {
 			return
 		}
 		if addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast() ||
 			addr.IsMulticast() || addr.IsUnspecified() {
-			if isPublicAddr(addr) {
-				t.Errorf("isPublicAddr(%v) = true, want false for non-public IPv6 address", addr)
+			if IsPublicAddr(addr) {
+				t.Errorf("IsPublicAddr(%v) = true, want false for non-public IPv6 address", addr)
 			}
 		}
 	})
@@ -87,7 +86,7 @@ func TestValidateURL_never_panics(t *testing.T) {
 	t.Parallel()
 	rapid.Check(t, func(t *rapid.T) {
 		input := rapid.String().Draw(t, "url")
-		_ = ValidateURL(input) // must not panic
+		_ = validateURL(input) // must not panic
 	})
 }
 
@@ -98,13 +97,13 @@ func TestValidateURL_ipv4_mapped_ipv6_consistency(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		b := rapid.SliceOfN(rapid.Byte(), 4, 4).Draw(t, "ipv4")
 		addr := netip.AddrFrom4([4]byte(b))
-		if !isPublicAddr(addr) {
+		if !IsPublicAddr(addr) {
 			mapped := netip.AddrFrom16(addr.As16())
 			host := mapped.String()
 			url := fmt.Sprintf("https://[%s]/file.txt", host)
-			err := ValidateURL(url)
+			err := validateURL(url)
 			if err == nil {
-				t.Errorf("ValidateURL(%q) = nil, want error for IPv4-mapped IPv6 of non-public %v", url, addr)
+				t.Errorf("validateURL(%q) = nil, want error for IPv4-mapped IPv6 of non-public %v", url, addr)
 			}
 		}
 	})
@@ -127,13 +126,13 @@ func TestValidateURL_numeric_ipv4_encodings_rejected(t *testing.T) {
 		if rapid.Bool().Draw(t, "third") {
 			host = fmt.Sprintf("%s.%d", host, rapid.IntRange(0, 100000).Draw(t, "c"))
 		}
-		// A canonically parseable IP is isPublicAddr's job, covered elsewhere.
+		// A canonically parseable IP is IsPublicAddr's job, covered elsewhere.
 		if _, err := netip.ParseAddr(host); err == nil {
 			return
 		}
 		url := fmt.Sprintf("https://%s/x", host)
-		if err := ValidateURL(url); err == nil {
-			t.Errorf("ValidateURL(%q) = nil, want rejection of non-canonical numeric IPv4 encoding", url)
+		if err := validateURL(url); err == nil {
+			t.Errorf("validateURL(%q) = nil, want rejection of non-canonical numeric IPv4 encoding", url)
 		}
 	})
 }

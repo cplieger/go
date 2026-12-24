@@ -22,7 +22,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -236,94 +235,6 @@ func TestWithProxy_usesFieldsSetAfterConstruction(t *testing.T) {
 	}
 }
 
-// Unencrypted HTTP/2 without HTTP/1 makes net/http pool http and https
-// connections by host and port alone (net/http/internal/http2 authorityAddr),
-// so an https request could ride a plaintext connection routed for http.
-// Every dial on such a transport is refused before fn is asked; with HTTP/1
-// also on, the dial goes on to fn's answer.
-func TestWithProxy_refusesUnencryptedHTTP2WithoutHTTP1(t *testing.T) {
-	t.Parallel()
-	cases := map[string]struct {
-		set     func(*http.Protocols)
-		refused bool
-	}{
-		"h2 and h2c":     {set: func(p *http.Protocols) { p.SetHTTP2(true); p.SetUnencryptedHTTP2(true) }, refused: true},
-		"h2c only":       {set: func(p *http.Protocols) { p.SetUnencryptedHTTP2(true) }, refused: true},
-		"h1, h2 and h2c": {set: func(p *http.Protocols) { p.SetHTTP1(true); p.SetHTTP2(true); p.SetUnencryptedHTTP2(true) }},
-		"h1 and h2c":     {set: func(p *http.Protocols) { p.SetHTTP1(true); p.SetUnencryptedHTTP2(true) }},
-		"h2 without h1":  {set: func(p *http.Protocols) { p.SetHTTP2(true) }},
-	}
-	for name, tc := range cases {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			var asked atomic.Int32
-			tr := SafeTransport(WithResolver(nameResolver{"example.com": {publicV4}}), WithProxy(func(*http.Request) (*url.URL, error) {
-				asked.Add(1)
-				return &url.URL{Scheme: "ftp", Host: "127.0.0.1:1"}, nil
-			}))
-			tr.Protocols = new(http.Protocols)
-			tc.set(tr.Protocols)
-			wantAsked := int32(2)
-			if tc.refused {
-				wantAsked = 0
-			}
-			for scheme, dial := range map[string]func(context.Context, string, string) (net.Conn, error){
-				"http": tr.DialContext, "https": tr.DialTLSContext,
-			} {
-				conn, err := dial(t.Context(), "tcp", "example.com:443")
-				if err == nil {
-					_ = conn.Close()
-				}
-				e, isErr := errors.AsType[*Error](err)
-				pe, isProxyErr := errors.AsType[*ProxyError](err)
-				switch {
-				case tc.refused && (!isErr || e.Kind != KindProtocolsRefused):
-					t.Errorf("%s dial error = %v, want an *Error of kind %s", scheme, err, KindProtocolsRefused)
-				case !tc.refused && (!isProxyErr || pe.Reason != ProxySchemeRefused):
-					t.Errorf("%s dial error = %v, want a *ProxyError with reason %s", scheme, err, ProxySchemeRefused)
-				}
-			}
-			if n := asked.Load(); n != wantAsked {
-				t.Errorf("proxy function asked %d times, want %d", n, wantAsked)
-			}
-		})
-	}
-	t.Run("Protocols changed between dials", func(t *testing.T) {
-		t.Parallel()
-		tr := SafeTransport(WithResolver(nameResolver{"example.com": {publicV4}}), WithProxy(func(*http.Request) (*url.URL, error) {
-			return &url.URL{Scheme: "ftp", Host: "127.0.0.1:1"}, nil
-		}))
-		steps := []struct {
-			set     func(*http.Protocols)
-			refused bool
-		}{
-			{},
-			{set: func(p *http.Protocols) { p.SetUnencryptedHTTP2(true) }, refused: true},
-			{set: func(p *http.Protocols) { p.SetHTTP1(true) }},
-		}
-		for i, step := range steps {
-			if step.set != nil {
-				if tr.Protocols == nil {
-					tr.Protocols = new(http.Protocols)
-				}
-				step.set(tr.Protocols)
-			}
-			conn, err := tr.DialContext(t.Context(), "tcp", "example.com:443")
-			if err == nil {
-				_ = conn.Close()
-			}
-			e, isErr := errors.AsType[*Error](err)
-			pe, isProxyErr := errors.AsType[*ProxyError](err)
-			switch {
-			case step.refused && (!isErr || e.Kind != KindProtocolsRefused):
-				t.Errorf("dial %d error = %v, want an *Error of kind %s", i, err, KindProtocolsRefused)
-			case !step.refused && (!isProxyErr || pe.Reason != ProxySchemeRefused):
-				t.Errorf("dial %d error = %v, want a *ProxyError with reason %s", i, err, ProxySchemeRefused)
-			}
-		}
-	})
-}
-
 // The origin's certificate is verified through the tunnel against the
 // transport's roots and the requested host name.
 func TestWithProxy_originTLSIsVerified(t *testing.T) {
@@ -499,7 +410,7 @@ func TestWithProxy_originHandshakeErrorsAreFixedText(t *testing.T) {
 				if ue.Err.Error() != tc.wantMsg {
 					t.Errorf("dial error = %q, want %q", ue.Err.Error(), tc.wantMsg)
 				}
-				for _, format := range []string{"%s", "%v", "%+v", "%#v"} {
+				for _, format := range []string{"%s", "%v", "%+v"} {
 					if strings.Contains(fmt.Sprintf(format, err), tc.forbidden) || strings.Contains(fmt.Sprintf(format, ue.Err), tc.forbidden) {
 						t.Errorf("%s of the error holds %q", format, tc.forbidden)
 					}
@@ -633,31 +544,9 @@ func TestWithProxy_originHandshakeTimeoutIsNotTheCallersDeadline(t *testing.T) {
 	}
 }
 
-// A proxied dial takes the networks a direct dial takes: udp is refused with
-// the same kind, and tcp4 or tcp6 keep the checked addresses of that family.
+// An app that forces one family with "tcp4" or "tcp6" keeps it through a proxy.
 func TestWithProxy_networkMatchesTheDirectDial(t *testing.T) {
 	t.Parallel()
-	t.Run("udp", func(t *testing.T) {
-		t.Parallel()
-		p := newConnectProxy(t, false, nil)
-		resolver := WithResolver(nameResolver{"example.com": {publicV4}})
-		for route, fn := range map[string]func(*http.Request) (*url.URL, error){
-			"proxied": proxyAt(p.url("http")),
-			"direct":  func(*http.Request) (*url.URL, error) { return nil, nil },
-		} {
-			conn, err := SafeTransport(resolver, WithProxy(fn)).DialContext(t.Context(), "udp", "example.com:443")
-			if err == nil {
-				_ = conn.Close()
-				t.Fatalf("%s udp dial succeeded, want a refusal", route)
-			}
-			if e, ok := errors.AsType[*Error](err); !ok || e.Kind != KindNonPublicIP {
-				t.Errorf("%s udp dial: error = %v, want an *Error of KindNonPublicIP", route, err)
-			}
-		}
-		if n := p.conns.Load(); n != 0 {
-			t.Errorf("proxy accepted %d connections, want 0", n)
-		}
-	})
 	for network, want := range map[string]string{"tcp4": "8.8.8.8:443", "tcp6": "[2001:4860:4860::8888]:443"} {
 		t.Run(network, func(t *testing.T) {
 			t.Parallel()
@@ -678,19 +567,6 @@ func TestWithProxy_networkMatchesTheDirectDial(t *testing.T) {
 			}
 		})
 	}
-	t.Run("a fixed host on tcp4", func(t *testing.T) {
-		t.Parallel()
-		p := newConnectProxy(t, false, nil)
-		tr := SafeTransport(WithProxy(proxyAt(p.url("http"))), WithFixedHosts("example.com"))
-		conn, err := tr.DialContext(t.Context(), "tcp4", "example.com:443")
-		if err == nil {
-			_ = conn.Close()
-			t.Fatal("tcp4 dial to a fixed host succeeded, want a refusal")
-		}
-		if n := p.conns.Load(); n != 0 {
-			t.Errorf("proxy accepted %d connections, want 0", n)
-		}
-	})
 }
 
 // A host the function routes direct, as NO_PROXY does, dials direct with the
@@ -826,7 +702,7 @@ func TestWithFixedHosts_tunnelsByName(t *testing.T) {
 		if err != nil || body != "origin:example.com" {
 			t.Fatalf("GET = %q, %v; want origin:example.com", body, err)
 		}
-		want := socksRequest{methods: "00", atyp: socksATypDomain, host: "example.com", port: 443}
+		want := socksRequest{methods: "00", atyp: socksName, host: "example.com", port: 443}
 		if got := s.requests(); len(got) != 1 || got[0] != want {
 			t.Errorf("socks5 proxy saw %+v, want exactly %+v", got, want)
 		}

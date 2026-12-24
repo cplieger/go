@@ -102,19 +102,17 @@ func serveOrigin(t *testing.T, h http.Handler) string {
 type layer func(http.RoundTripper) http.RoundTripper
 
 // ownerConfig is how a test owner is built. Its chain, from the client down, is
-// request, a one-attempt RetryRoundTripper, attempt, a Guard, and wire.
+// request, a retrying transport that tries once, attempt, and wire.
 type ownerConfig struct {
 	request layer
 	attempt layer
 	wire    http.RoundTripper
 	token   func(context.Context) (string, error)
 	cache   httpcache.Config
-	noGuard bool
 }
 
 // owner reads its own answers through a Cache, as a client that decodes them
-// does: it builds each request, sends it beneath a Guard, decodes the body
-// into a Go value and keeps that value re-encoded.
+// does: it builds each request, sends it, decodes the body into a Go value and keeps that value re-encoded.
 type owner struct {
 	cache     *httpcache.Cache
 	client    *http.Client
@@ -128,9 +126,6 @@ func newOwner(base string, cfg ownerConfig) *owner {
 	rt := http.DefaultTransport
 	if cfg.wire != nil {
 		rt = cfg.wire
-	}
-	if !cfg.noGuard {
-		rt = httpcache.Guard(rt)
 	}
 	if cfg.attempt != nil {
 		rt = cfg.attempt(rt)
@@ -249,21 +244,8 @@ func readAnswer(read *httpcache.Read, resp *http.Response, err error, req ownerR
 	if err := json.Unmarshal(body, into); err != nil {
 		return out, err
 	}
-	read.Keep(resp, wire, func() ([]byte, error) { return json.Marshal(into) })
+	read.Keep(resp, func() ([]byte, error) { return json.Marshal(into) })
 	return out, nil
-}
-
-// answerRewrite is an observer that changes the answer its inner transport gave.
-func answerRewrite(change func(*http.Response)) layer {
-	return func(next http.RoundTripper) http.RoundTripper {
-		return cacheRoundTrip(func(r *http.Request) (*http.Response, error) {
-			resp, err := next.RoundTrip(r)
-			if err == nil {
-				change(resp)
-			}
-			return resp, err
-		})
-	}
 }
 
 // requestRewrite is an observer that changes the request it passes on.
@@ -277,12 +259,25 @@ func requestRewrite(change func(*http.Request)) layer {
 	}
 }
 
-// observerPositions is the two places an observer sits above the guard: above the
-// retry round tripper, and between it and the guard.
+// observerPositions is the two places an observer sits: above the retry round
+// tripper, and beneath it.
 var observerPositions = []struct {
 	config func(layer) ownerConfig
 	name   string
 }{
 	{name: "request_observer", config: func(l layer) ownerConfig { return ownerConfig{request: l} }},
 	{name: "attempt_observer", config: func(l layer) ownerConfig { return ownerConfig{attempt: l} }},
+}
+
+// answerRewrite is an observer that changes the answer its inner transport gave.
+func answerRewrite(change func(*http.Response)) layer {
+	return func(next http.RoundTripper) http.RoundTripper {
+		return cacheRoundTrip(func(r *http.Request) (*http.Response, error) {
+			resp, err := next.RoundTrip(r)
+			if err == nil {
+				change(resp)
+			}
+			return resp, err
+		})
+	}
 }

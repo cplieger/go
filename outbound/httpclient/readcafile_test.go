@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/cplieger/go/core/filesafe"
-	"github.com/cplieger/go/outbound/httpclient/certtest"
 )
 
 const caSetting = "EXAMPLE_CA_FILE"
@@ -67,7 +66,7 @@ func TestReadCAFile_errors_name_the_setting_and_never_the_path(t *testing.T) {
 	notPEM := filepath.Join(dir, "junk.pem")
 	writeFile(t, notPEM, junk)
 	tooBig := filepath.Join(dir, "big.pem")
-	writeFile(t, tooBig, make([]byte, caFileMaxBytes+1))
+	writeFile(t, tooBig, make([]byte, maxCAFile+1))
 	missing := filepath.Join(dir, "absent.pem")
 	underFile := filepath.Join(notPEM, "ca.pem")
 
@@ -120,7 +119,7 @@ func errnoText(t *testing.T, path string) string {
 }
 
 func TestReadCAFile_cap(t *testing.T) {
-	ca := certtest.SelfSignedCA(t)
+	ca := SelfSignedCA(t)
 	padded := func(size int) []byte {
 		return append(bytes.Clone(ca), bytes.Repeat([]byte("\n"), size-len(ca))...)
 	}
@@ -128,19 +127,19 @@ func TestReadCAFile_cap(t *testing.T) {
 
 	t.Run("a file of exactly the cap is read", func(t *testing.T) {
 		path := filepath.Join(dir, "at-cap.pem")
-		writeFile(t, path, padded(caFileMaxBytes))
+		writeFile(t, path, padded(maxCAFile))
 		got, err := ReadCAFile(caSetting, path)
 		if err != nil {
 			t.Fatalf("ReadCAFile: %v", err)
 		}
-		if len(got) != caFileMaxBytes {
-			t.Errorf("read %d bytes, want %d", len(got), caFileMaxBytes)
+		if len(got) != maxCAFile {
+			t.Errorf("read %d bytes, want %d", len(got), maxCAFile)
 		}
 	})
 
 	t.Run("one byte over the cap is refused", func(t *testing.T) {
 		path := filepath.Join(dir, "over-cap.pem")
-		writeFile(t, path, padded(caFileMaxBytes+1))
+		writeFile(t, path, padded(maxCAFile+1))
 		got, err := ReadCAFile(caSetting, path)
 		if want := caSetting + ": the CA file is larger than 1 MiB"; err == nil || err.Error() != want {
 			t.Errorf("ReadCAFile = (%d bytes, %v), want error %q", len(got), err, want)
@@ -175,12 +174,5 @@ func TestReadCAFile_valid_file_yields_a_working_transport(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusNoContent {
 		t.Errorf("status = %d, want 204", resp.StatusCode)
-	}
-}
-
-func TestCAFileReason_unclassified_failure(t *testing.T) {
-	reason, cause := caFileReason(errors.New("filesafe: /run/secrets/tok/ca.pem: odd"))
-	if reason != "cannot read the CA file" || cause != nil {
-		t.Errorf("caFileReason = (%q, %v), want the fixed reason and no cause", reason, cause)
 	}
 }

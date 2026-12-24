@@ -4,131 +4,101 @@ import (
 	"encoding/binary"
 	"io"
 	"net"
+	"net/netip"
+	"net/url"
+	"strconv"
 )
 
-// SOCKS5 wire values, RFC 1928 and RFC 1929.
+// The SOCKS5 client is our own because Go's gives the proxy whatever name it is
+// asked for and returns its refusals as text.
+
 const (
-	socksVersion     = 0x05
-	socksNoAuth      = 0x00
-	socksUserPass    = 0x02
-	socksNoMethod    = 0xff
-	socksUserPassVer = 0x01
-	socksConnect     = 0x01
-	socksATypIPv4    = 0x01
-	socksATypDomain  = 0x03
-	socksATypIPv6    = 0x04
+	socksVersion  = 5
+	socksNoLogin  = 0
+	socksPassword = 2
+	socksNoMethod = 0xff
+	socksIPv4     = 1
+	socksName     = 3
+	socksIPv6     = 4
 )
 
-// The SOCKS5 REP values that mean the proxy failed on its side (RFC 1928
-// section 6).
-const (
-	socksGeneralFailure  = 0x01
-	socksNetUnreachable  = 0x03
-	socksHostUnreachable = 0x04
-	socksConnRefused     = 0x05
-	socksTTLExpired      = 0x06
-)
+// socksLogin agrees on a login with the proxy (RFC 1928 section 3, RFC 1929).
+func socksLogin(conn net.Conn, user *url.Userinfo) *ProxyError {
+	hello := []byte{socksVersion, 1, socksNoLogin}
+	if user != nil {
+		hello = []byte{socksVersion, 2, socksNoLogin, socksPassword}
+	}
+	choice, err := exchange(conn, hello, 2)
+	switch {
+	case err != nil:
+		return closed(err)
+	case choice[0] == socksVersion && choice[1] == socksNoLogin:
+		return nil
+	case choice[0] == socksVersion && choice[1] == socksNoMethod:
+		return &ProxyError{Reason: ProxyAuthRequired}
+	case choice[0] != socksVersion || choice[1] != socksPassword || user == nil:
+		return &ProxyError{Reason: ProxyBadResponse}
+	}
+	name := user.Username()
+	pass, _ := user.Password()
+	login := append([]byte{1, byte(len(name))}, name...)    //nolint:gosec // G115: CheckURL holds it to 255
+	login = append(append(login, byte(len(pass))), pass...) //nolint:gosec // G115: CheckURL holds it to 255
+	status, err := exchange(conn, login, 2)
+	switch {
+	case err != nil:
+		return closed(err)
+	case status[1] != 0: // status[0] is a version that some servers get wrong
+		return &ProxyError{Reason: ProxyAuthRequired}
+	}
+	return nil
+}
 
-// socks5Reply reads the proxy's answer to a socks5Request. It reads exactly
-// the reply's bytes, so the connection holds nothing of the proxy's after it.
-func socks5Reply(conn net.Conn) (ProxyReason, error) {
-	var head [5]byte
-	if _, err := io.ReadFull(conn, head[:]); err != nil {
-		return ioReason(err), err
+// socksConnect asks for a tunnel to target, "address:port" or "name:port", and
+// reads the reply to its last byte, so nothing of the proxy's is left before
+// the server's first.
+func socksConnect(conn net.Conn, target string) *ProxyError {
+	host, portText, _ := net.SplitHostPort(target)
+	port, _ := strconv.ParseUint(portText, 10, 16)
+	req := []byte{socksVersion, 1, 0}
+	switch ip, err := netip.ParseAddr(host); {
+	case err != nil:
+		req = append(append(req, socksName, byte(len(host))), host...) //nolint:gosec // G115: a checked name has at most 253 bytes
+	case ip.Is4():
+		req = append(append(req, socksIPv4), ip.AsSlice()...)
+	default:
+		req = append(append(req, socksIPv6), ip.AsSlice()...)
+	}
+	// The fifth byte begins the address: a name's length, or a first octet.
+	head, err := exchange(conn, binary.BigEndian.AppendUint16(req, uint16(port)), 5)
+	if err != nil {
+		return closed(err)
 	}
 	if head[0] != socksVersion || head[2] != 0 {
-		return ProxyBadResponse, nil
+		return &ProxyError{Reason: ProxyBadResponse}
 	}
 	switch head[1] {
 	case 0:
-	case socksGeneralFailure, socksNetUnreachable, socksHostUnreachable, socksConnRefused, socksTTLExpired:
-		return ProxyUnavailable, nil
+	case 1, 3, 4, 5, 6: // general failure, no route, refused, TTL: RFC 1928 section 6
+		return &ProxyError{Reason: ProxyUnavailable}
 	default:
-		return ProxyRefused, nil
+		return &ProxyError{Reason: ProxyRefused}
 	}
-	// head[4] is BND.ADDR's first byte: the domain's length, or the
-	// address's first octet.
-	var rest int
-	switch head[3] {
-	case socksATypIPv4:
-		rest = net.IPv4len - 1 + 2
-	case socksATypIPv6:
-		rest = net.IPv6len - 1 + 2
-	case socksATypDomain:
-		rest = int(head[4]) + 2
-	default:
-		return ProxyBadResponse, nil
+	rest := map[byte]int{socksIPv4: 3 + 2, socksIPv6: 15 + 2, socksName: int(head[4]) + 2}[head[3]]
+	if rest == 0 {
+		return &ProxyError{Reason: ProxyBadResponse}
 	}
 	if _, err := io.ReadFull(conn, make([]byte, rest)); err != nil {
-		return ioReason(err), err
+		return closed(err)
 	}
-	return 0, nil
+	return nil
 }
 
-// socks5Auth offers no authentication, and username/password when the URL
-// carries userinfo, then runs the method the proxy picks.
-func socks5Auth(conn net.Conn, pt *proxyTarget) (ProxyReason, error) {
-	greeting := []byte{socksVersion, 1, socksNoAuth}
-	if pt.auth {
-		greeting = []byte{socksVersion, 2, socksNoAuth, socksUserPass}
+// exchange sends msg and reads n bytes of the answer.
+func exchange(conn net.Conn, msg []byte, n int) ([]byte, error) {
+	if _, err := conn.Write(msg); err != nil {
+		return nil, err
 	}
-	if _, err := conn.Write(greeting); err != nil {
-		return ioReason(err), err
-	}
-	var choice [2]byte
-	if _, err := io.ReadFull(conn, choice[:]); err != nil {
-		return ioReason(err), err
-	}
-	switch {
-	case choice[0] != socksVersion:
-		return ProxyBadResponse, nil
-	case choice[1] == socksNoMethod:
-		return ProxyAuthRequired, nil
-	case choice[1] == socksNoAuth:
-		return 0, nil
-	case choice[1] != socksUserPass || !pt.auth:
-		return ProxyBadResponse, nil
-	}
-	if _, err := conn.Write(pt.socksAuth); err != nil {
-		return ioReason(err), err
-	}
-	var status [2]byte
-	if _, err := io.ReadFull(conn, status[:]); err != nil {
-		return ioReason(err), err
-	}
-	// Only STATUS is checked (RFC 1929 section 2): VER is ignored as curl's
-	// lib/socks.c does, since some servers echo 5 there.
-	if status[1] != 0 {
-		return ProxyAuthRequired, nil
-	}
-	return 0, nil
-}
-
-// socks5Request is the CONNECT request for target and port, with ATYP domain
-// for a name and ATYP IPv4 or IPv6 for an address.
-func socks5Request(target tunnelTarget, port uint16) []byte {
-	req := []byte{socksVersion, socksConnect, 0}
-	switch {
-	case target.name != "":
-		req = append(req, socksATypDomain, byte(len(target.name))) //nolint:gosec // fixedName returns names the address check holds to maxDNSName bytes
-		req = append(req, target.name...)
-	case target.ip.Is4():
-		req = append(req, socksATypIPv4)
-		req = append(req, target.ip.AsSlice()...)
-	default:
-		req = append(req, socksATypIPv6)
-		req = append(req, target.ip.AsSlice()...)
-	}
-	return binary.BigEndian.AppendUint16(req, port)
-}
-
-// socks5AuthMessage is the RFC 1929 username/password request for a login
-// proxyrule.CheckURL admitted, so within section 2's bounds: a username of 1
-// to 255 bytes and a password of at most 255.
-func socks5AuthMessage(user, pass string) []byte {
-	msg := make([]byte, 0, 3+len(user)+len(pass))
-	msg = append(msg, socksUserPassVer, byte(len(user))) //nolint:gosec // CheckURL holds it to 1-255
-	msg = append(msg, user...)
-	msg = append(msg, byte(len(pass))) //nolint:gosec // CheckURL holds it to 255
-	return append(msg, pass...)
+	answer := make([]byte, n)
+	_, err := io.ReadFull(conn, answer)
+	return answer, err
 }

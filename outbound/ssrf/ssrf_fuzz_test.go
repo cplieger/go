@@ -29,7 +29,7 @@ func FuzzValidateURL(f *testing.F) {
 	f.Add("https://\uFB05.example/x")
 	f.Add("https://\uFB06.example/x")
 	f.Fuzz(func(t *testing.T, raw string) {
-		err := ValidateURL(raw)
+		err := validateURL(raw)
 
 		if u, parseErr := url.Parse(raw); parseErr == nil && u.Scheme != "" {
 			scheme := strings.ToLower(u.Scheme)
@@ -288,7 +288,7 @@ func FuzzIsPublicAddr(f *testing.F) {
 		}
 
 		// INDEPENDENT oracle: NAT64 well-known wrapping private IPv4
-		if nat64Wellknown.Contains(canonical) {
+		if nat64.Contains(canonical) {
 			b := canonical.As16()
 			embedded := netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]})
 			for _, br := range independentBlockedRanges {
@@ -299,7 +299,7 @@ func FuzzIsPublicAddr(f *testing.F) {
 		}
 
 		// INDEPENDENT oracle: Teredo client IP
-		if teredoPrefix.Contains(canonical) {
+		if teredo.Contains(canonical) {
 			b := canonical.As16()
 			clientIP := netip.AddrFrom4([4]byte{b[12] ^ 0xFF, b[13] ^ 0xFF, b[14] ^ 0xFF, b[15] ^ 0xFF})
 			for _, br := range independentBlockedRanges {
@@ -316,7 +316,7 @@ func FuzzIsPublicAddr(f *testing.F) {
 		}
 
 		// INDEPENDENT oracle: IPv4-compatible addresses (::/96 embedding)
-		if ipv4Compat.Contains(canonical) && !canonical.IsUnspecified() {
+		if netip.MustParsePrefix("::/96").Contains(canonical) && !canonical.IsUnspecified() {
 			b := canonical.As16()
 			// First 12 bytes must be zero for IPv4-compatible
 			allZero := true
@@ -359,7 +359,7 @@ func FuzzIsPublicHost(f *testing.F) {
 	f.Add("2002:c0a8:0101::") // 6to4 embedding 192.168.1.1
 	f.Add("64:ff9b::7f00:1")  // NAT64 well-known embedding 127.0.0.1
 	f.Add("::127.0.0.1")      // deprecated IPv4-compatible embedding loopback
-	// Bracketed URL-authority literals (hostValidationError strips one bracket pair).
+	// Bracketed URL-authority literals (checkHost strips one bracket pair).
 	f.Add("[::ffff:192.168.1.1]")   // bracketed IPv4-mapped private
 	f.Add("[2606:4700:4700::1111]") // bracketed public IPv6 (must stay public)
 	// CGNAT boundary + public canonical anchors.
@@ -394,7 +394,7 @@ func FuzzIsPublicHost(f *testing.F) {
 			if u, err := url.Parse(testURL); err != nil || u.Hostname() != host {
 				return
 			}
-			if err := ValidateURL(testURL); err == nil {
+			if err := validateURL(testURL); err == nil {
 				t.Fatalf("IsPublicHost rejected %q but ValidateURL accepted %q", host, testURL)
 			}
 		}
@@ -415,7 +415,7 @@ func FuzzSafeControl(f *testing.F) {
 	f.Add("tcp6", "[64:ff9b::192.168.1.1]:443")
 
 	f.Fuzz(func(t *testing.T, network, address string) {
-		ctrl := safeControl(isPublicAddr, nil, nil)
+		ctrl := safeControl(IsPublicAddr, nil, nil)
 		err := ctrl(t.Context(), network, address, nil)
 
 		// Must never panic (implicit by reaching here)

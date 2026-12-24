@@ -30,7 +30,7 @@ func TestIsPublicAddr_invalid_zero_value(t *testing.T) {
 
 // TestIsPublicAddr_blocked_ranges_comprehensive sweeps a representative IP from
 // every non-routable IPv4/IPv6 range the library blocks. Folds the red-team
-// "all blocked ranges" round into the canonical isPublicAddr table.
+// "all blocked ranges" round into the canonical IsPublicAddr table.
 func TestIsPublicAddr_blocked_ranges_comprehensive(t *testing.T) {
 	t.Parallel()
 	blocked := []string{
@@ -75,8 +75,8 @@ func TestIsPublicAddr_blocked_ranges_comprehensive(t *testing.T) {
 	}
 	for _, ip := range blocked {
 		addr := netip.MustParseAddr(ip)
-		if isPublicAddr(addr) {
-			t.Errorf("isPublicAddr(%s) = true, want false (blocked range)", ip)
+		if IsPublicAddr(addr) {
+			t.Errorf("IsPublicAddr(%s) = true, want false (blocked range)", ip)
 		}
 	}
 }
@@ -106,8 +106,8 @@ func TestIsPublicAddr_IPv4_NonRoutable(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			addr := netip.MustParseAddr(tc.ip)
-			if isPublicAddr(addr) {
-				t.Errorf("isPublicAddr(%v) = true, want false", addr)
+			if IsPublicAddr(addr) {
+				t.Errorf("IsPublicAddr(%v) = true, want false", addr)
 			}
 		})
 	}
@@ -134,8 +134,8 @@ func TestIsPublicAddr_IPv6_NonRoutable(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			addr := netip.MustParseAddr(tc.ip)
-			if isPublicAddr(addr) {
-				t.Errorf("isPublicAddr(%v) = true, want false", addr)
+			if IsPublicAddr(addr) {
+				t.Errorf("IsPublicAddr(%v) = true, want false", addr)
 			}
 		})
 	}
@@ -216,8 +216,8 @@ func TestIsPublicAddr_Teredo(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			addr := netip.MustParseAddr(tc.ip)
-			if got := isPublicAddr(addr); got != tc.want {
-				t.Errorf("isPublicAddr(%v) = %v, want %v (Teredo %s)", addr, got, tc.want, tc.name)
+			if got := IsPublicAddr(addr); got != tc.want {
+				t.Errorf("IsPublicAddr(%v) = %v, want %v (Teredo %s)", addr, got, tc.want, tc.name)
 			}
 		})
 	}
@@ -246,8 +246,8 @@ func TestIsPublicAddr_NAT64(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			addr := netip.MustParseAddr(tc.ip)
-			if got := isPublicAddr(addr); got != tc.want {
-				t.Errorf("isPublicAddr(%v) = %v, want %v (NAT64 %s)", addr, got, tc.want, tc.name)
+			if got := IsPublicAddr(addr); got != tc.want {
+				t.Errorf("IsPublicAddr(%v) = %v, want %v (NAT64 %s)", addr, got, tc.want, tc.name)
 			}
 		})
 	}
@@ -279,8 +279,8 @@ func TestIsPublicAddr_6to4(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			addr := netip.MustParseAddr(tc.ip)
-			if got := isPublicAddr(addr); got != tc.want {
-				t.Errorf("isPublicAddr(%v) = %v, want %v (6to4 %s)", addr, got, tc.want, tc.name)
+			if got := IsPublicAddr(addr); got != tc.want {
+				t.Errorf("IsPublicAddr(%v) = %v, want %v (6to4 %s)", addr, got, tc.want, tc.name)
 			}
 		})
 	}
@@ -299,8 +299,8 @@ func TestIsPublicAddr_IPv4Compatible(t *testing.T) {
 	}
 	for _, ip := range blocked {
 		addr := netip.MustParseAddr(ip)
-		if isPublicAddr(addr) {
-			t.Errorf("isPublicAddr(%s) = true, want false (IPv4-compatible embedding non-public)", ip)
+		if IsPublicAddr(addr) {
+			t.Errorf("IsPublicAddr(%s) = true, want false (IPv4-compatible embedding non-public)", ip)
 		}
 	}
 }
@@ -321,8 +321,8 @@ func TestIsPublicAddr_NAT64Local_blocked_outright(t *testing.T) {
 	}
 	for _, ip := range blocked {
 		addr := netip.MustParseAddr(ip)
-		if isPublicAddr(addr) {
-			t.Errorf("isPublicAddr(%s) = true, want false (NAT64 local blocked outright)", ip)
+		if IsPublicAddr(addr) {
+			t.Errorf("IsPublicAddr(%s) = true, want false (NAT64 local blocked outright)", ip)
 		}
 	}
 }
@@ -342,8 +342,8 @@ func TestValidateURL_IPv4_NonRoutable(t *testing.T) {
 	for _, u := range urls {
 		t.Run(u, func(t *testing.T) {
 			t.Parallel()
-			if err := ValidateURL(u); err == nil {
-				t.Errorf("ValidateURL(%q) = nil, want error", u)
+			if err := validateURL(u); err == nil {
+				t.Errorf("validateURL(%q) = nil, want error", u)
 			}
 		})
 	}
@@ -361,8 +361,8 @@ func TestValidateURL_IPv6_NonRoutable(t *testing.T) {
 	for _, u := range urls {
 		t.Run(u, func(t *testing.T) {
 			t.Parallel()
-			if err := ValidateURL(u); err == nil {
-				t.Errorf("ValidateURL(%q) = nil, want error", u)
+			if err := validateURL(u); err == nil {
+				t.Errorf("validateURL(%q) = nil, want error", u)
 			}
 		})
 	}
@@ -370,16 +370,16 @@ func TestValidateURL_IPv6_NonRoutable(t *testing.T) {
 
 func TestValidateURL_Teredo_embedded_loopback(t *testing.T) {
 	t.Parallel()
-	err := ValidateURL("https://[2001:0000:4136:e378:8000:63bf:80ff:fffe]/file")
+	err := validateURL("https://[2001:0000:4136:e378:8000:63bf:80ff:fffe]/file")
 	if err == nil {
-		t.Error("ValidateURL() = nil, want error for Teredo embedding 127.0.0.1")
+		t.Error("validateURL() = nil, want error for Teredo embedding 127.0.0.1")
 	}
 }
 
 func TestValidateURL_NAT64Local_embedded_loopback(t *testing.T) {
 	t.Parallel()
-	err := ValidateURL("https://[64:ff9b:1::7f00:1]/file")
+	err := validateURL("https://[64:ff9b:1::7f00:1]/file")
 	if err == nil {
-		t.Error("ValidateURL() = nil, want error for NAT64 local embedding 127.0.0.1")
+		t.Error("validateURL() = nil, want error for NAT64 local embedding 127.0.0.1")
 	}
 }

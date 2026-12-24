@@ -43,8 +43,8 @@ func swapDefaultLogger(t *testing.T, logger *slog.Logger) {
 	})
 }
 
-func shortOpts() []httpclient.GetOption {
-	return []httpclient.GetOption{httpclient.WithBaseDelay(time.Millisecond), httpclient.WithMaxBodyBytes(10 << 20)}
+func shortOpts() []httpclient.Option {
+	return []httpclient.Option{httpclient.WithBaseDelay(time.Millisecond), httpclient.WithMaxBodyBytes(10 << 20)}
 }
 
 func TestGetBytes_success_first_try(t *testing.T) {
@@ -258,7 +258,7 @@ func TestGetBytes_permanent_status_on_final_attempt_is_not_exhaustion(t *testing
 // against the loop's 100ms base delay was a timing bet: a stall long enough to
 // push the cancel past the second inter-attempt sleep would let a third attempt
 // through and fail the call-count assertion for a reason the code did not
-// cause. Under the fake clock the cancel is ordered, so the counts are exact —
+// cause. Under the fake clock the cancel is ordered, so the counts are exact:
 // and synctest.Sleep (Go 1.27) adds the settle that time.Sleep alone does not,
 // so the main goroutine is provably parked in SleepCtx when the cancel arrives.
 func TestGetBytes_aborts_on_context_cancellation(t *testing.T) {
@@ -454,12 +454,6 @@ func TestGetBytes_returns_typed_StatusError_on_exhaustion(t *testing.T) {
 	if got, want := target.Error(), fmt.Sprintf("HTTP %d", target.Code); got != want {
 		t.Errorf("Error() = %q, want %q", got, want)
 	}
-	if got := target.RequestOrigin(); got != srv.URL {
-		t.Errorf("RequestOrigin() = %q, want %q", got, srv.URL)
-	}
-	if !errors.Is(err, httpclient.ErrServerError) {
-		t.Error("want errors.Is(ErrServerError)")
-	}
 }
 
 func TestGetBytes_returns_typed_StatusError_rate_limited(t *testing.T) {
@@ -499,9 +493,6 @@ func TestGetBytes_4xx_returns_typed_StatusError(t *testing.T) {
 	}
 	if got, want := target.Error(), fmt.Sprintf("HTTP %d", target.Code); got != want {
 		t.Errorf("Error() = %q, want %q", got, want)
-	}
-	if got := target.RequestOrigin(); got != srv.URL {
-		t.Errorf("RequestOrigin() = %q, want %q", got, srv.URL)
 	}
 }
 
@@ -780,8 +771,7 @@ func TestGetBytes_retries_on_transient_transport_error(t *testing.T) {
 
 func TestGetBytes_create_request_error_fails_fast(t *testing.T) {
 	// DEL control character (0x7f) makes http.NewRequestWithContext fail, and
-	// net/url quotes the whole URL it refused, so the door reports the opaque
-	// class instead.
+	// net/url quotes the whole URL it refused.
 	_, err := httpclient.GetBytes(t.Context(), http.DefaultClient, "http://example.com/\x7f",
 		httpclient.WithBaseDelay(time.Millisecond))
 	if err == nil {
@@ -790,8 +780,8 @@ func TestGetBytes_create_request_error_fails_fast(t *testing.T) {
 	if strings.Contains(err.Error(), "retries exhausted") {
 		t.Errorf("error = %v, want fast-fail (not retries-exhausted wrap)", err)
 	}
-	if err.Error() != "transport failure" {
-		t.Errorf("error = %q, want the opaque class %q", err, "transport failure")
+	if err.Error() != "bad request url" {
+		t.Errorf("error = %q, want %q", err, "bad request url")
 	}
 	if strings.Contains(err.Error(), "example.com") || strings.Contains(err.Error(), "\x7f") {
 		t.Errorf("error = %q, still renders the refused URL", err)
@@ -995,29 +985,6 @@ func TestGetBytes_retry_debug_log_reports_one_indexed_attempt(t *testing.T) {
 	// The first failure logs the human (1-indexed) attempt number, attempt+1 == 1.
 	if !strings.Contains(logged, "attempt=1") {
 		t.Errorf("retry debug log = %q, want attribute attempt=1", logged)
-	}
-}
-
-// TestDrain_clean_drain_does_not_log_failure swaps slog.Default; not parallel.
-func TestDrain_clean_drain_does_not_log_failure(t *testing.T) {
-	var buf bytes.Buffer
-	swapDefaultLogger(t, bufLogger(&buf))
-
-	// A body larger than the 64KB drain limit: CopyN returns nil (no EOF).
-	httpclient.Drain(io.NopCloser(strings.NewReader(strings.Repeat("y", 128<<10))))
-	if strings.Contains(buf.String(), "failed to drain") {
-		t.Errorf("clean drain logged a failure:\n%s", buf.String())
-	}
-}
-
-// TestDrain_logs_on_non_eof_read_error swaps slog.Default; not parallel.
-func TestDrain_logs_on_non_eof_read_error(t *testing.T) {
-	var buf bytes.Buffer
-	swapDefaultLogger(t, bufLogger(&buf))
-
-	httpclient.Drain(errDrainBody{})
-	if !strings.Contains(buf.String(), "failed to drain response body") {
-		t.Errorf("Drain(erroring body) logged %q, want drain-failure debug line", buf.String())
 	}
 }
 
@@ -1266,7 +1233,7 @@ func TestOneRetryRule(t *testing.T) {
 		if !errors.Is(err, io.EOF) {
 			t.Errorf("errors.Is(%v, io.EOF) = false, want true", err)
 		}
-		if !strings.Contains(err.Error(), "server closed the connection before responding") {
+		if !strings.Contains(err.Error(), "the server closed the connection before it answered") {
 			t.Errorf("err = %q, want the hang-up named", err)
 		}
 	})
@@ -1401,13 +1368,13 @@ func TestDo_label_is_an_attribute_never_the_message(t *testing.T) {
 	cases := []struct {
 		name  string
 		fn    func(calls int) error
-		opts  []httpclient.DoOption
+		opts  []httpclient.Option
 		msgs  []string
 		label bool
 	}{
 		{
 			"retry then exhaustion", func(int) error { return httpclient.MarkTransient(fail) },
-			[]httpclient.DoOption{httpclient.WithMaxAttempts(2), httpclient.WithLabel(label)},
+			[]httpclient.Option{httpclient.WithMaxAttempts(2), httpclient.WithLabel(label)},
 			[]string{"httpclient: request failed, retrying", "httpclient: retries exhausted"},
 			true,
 		},
@@ -1418,19 +1385,13 @@ func TestDo_label_is_an_attribute_never_the_message(t *testing.T) {
 				}
 				return nil
 			},
-			[]httpclient.DoOption{httpclient.WithMaxAttempts(2), httpclient.WithLabel(label)},
-			[]string{"httpclient: request failed, retrying", "httpclient: request succeeded after retry"},
-			true,
-		},
-		{
-			"rate-limit-only exhaustion", func(int) error { return &httpclient.StatusError{Code: http.StatusTooManyRequests} },
-			[]httpclient.DoOption{httpclient.WithMaxAttempts(2), httpclient.WithLabel(label), httpclient.WithRateLimitOnly(time.Millisecond)},
-			[]string{"httpclient: request failed, retrying", "httpclient: rate limit retries exhausted"},
+			[]httpclient.Option{httpclient.WithMaxAttempts(2), httpclient.WithLabel(label)},
+			[]string{"httpclient: request failed, retrying"},
 			true,
 		},
 		{
 			"no label", func(int) error { return httpclient.MarkTransient(fail) },
-			[]httpclient.DoOption{httpclient.WithMaxAttempts(2)},
+			[]httpclient.Option{httpclient.WithMaxAttempts(2)},
 			[]string{"httpclient: request failed, retrying", "httpclient: retries exhausted"},
 			false,
 		},
@@ -1439,7 +1400,7 @@ func TestDo_label_is_an_attribute_never_the_message(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var buf bytes.Buffer
 			calls := 0
-			opts := append([]httpclient.DoOption{httpclient.WithBaseDelay(time.Microsecond), httpclient.WithLogger(bufLogger(&buf))}, tc.opts...)
+			opts := append([]httpclient.Option{httpclient.WithBaseDelay(time.Microsecond), httpclient.WithLogger(bufLogger(&buf))}, tc.opts...)
 			_, _ = httpclient.Do(t.Context(), func(context.Context) (int, error) {
 				calls++
 				return 0, tc.fn(calls)

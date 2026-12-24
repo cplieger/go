@@ -35,12 +35,12 @@ func TestRedirectPolicyDropsReferer(t *testing.T) {
 
 	tests := []struct {
 		name, path, callerReferer string
-		policy                    httpclient.CheckRedirect
+		policy                    func(*http.Request, []*http.Request) error
 	}{
 		{"same origin", "/same?token=secret", "", httpclient.RedirectPolicy(httpclient.WithSameOrigin(true))},
 		{"same host default policy", "/same?token=secret", "", httpclient.DefaultRedirectPolicy},
 		{"other origin", "/other?token=secret", "", httpclient.RedirectPolicy(httpclient.WithAllowedHosts("127.0.0.1"))},
-		{"caller referer", "/same", "https://caller.example/private", httpclient.RedirectPolicy(httpclient.WithSameHost(true))},
+		{"caller referer", "/same", "https://caller.example/private", httpclient.RedirectPolicy(httpclient.WithSameOrigin(true))},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -67,19 +67,5 @@ func TestRedirectPolicyDropsReferer(t *testing.T) {
 				t.Errorf("hop Referer = %q, want none", *got)
 			}
 		})
-	}
-}
-
-// TestDefaultRedirectPolicyEmptyViaDropsReferer covers the empty-via allow,
-// which does not reach the compiled policy.
-func TestDefaultRedirectPolicyEmptyViaDropsReferer(t *testing.T) {
-	t.Parallel()
-	req := redirectReq("example.com")
-	req.Header = http.Header{"Referer": {"https://example.com/a?token=secret"}}
-	if err := httpclient.DefaultRedirectPolicy(req, nil); err != nil {
-		t.Fatalf("DefaultRedirectPolicy(empty via) = %v, want nil", err)
-	}
-	if got := req.Header.Get("Referer"); got != "" {
-		t.Errorf("Referer = %q, want deleted", got)
 	}
 }

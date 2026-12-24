@@ -3,25 +3,12 @@ package httpcache_test
 import (
 	"bufio"
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/tls"
-	"crypto/x509"
-	"crypto/x509/pkix"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
-	"maps"
-	"math/big"
 	"net"
 	"net/http"
-	"net/http/httptest"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -266,7 +253,6 @@ func TestEveryOwnerReadEndsInOneOutcome(t *testing.T) {
 		req           ownerRead
 		abort         atomic.Bool
 		changeRequest atomic.Bool
-		changeAnswer  atomic.Bool
 	}
 	// resend makes the second read's 304 name another representation, so the read
 	// is sent once more.
@@ -303,7 +289,6 @@ func TestEveryOwnerReadEndsInOneOutcome(t *testing.T) {
 		{name: "an_undecodable_body", change: func(s *setup) {
 			s.origin.body, s.origin.etag = `not json`, `"v2"`
 		}},
-		{name: "an_answer_an_observer_changed", change: func(s *setup) { s.changeAnswer.Store(true) }},
 		{name: "a_request_an_observer_changed", change: func(s *setup) { s.changeRequest.Store(true) }},
 		{name: "a_transport_failure", change: func(s *setup) { s.abort.Store(true) }},
 		{name: "a_resend_answered_304_again", change: func(s *setup) {
@@ -320,7 +305,7 @@ func TestEveryOwnerReadEndsInOneOutcome(t *testing.T) {
 				return "", ctx.Err()
 			}
 		}},
-		{name: "a_resend_under_a_rotated_token", change: func(s *setup) {
+		{name: "a_resend_under_a_rotated_token", kept: true, change: func(s *setup) {
 			resend(s)
 			s.third = func(context.Context) (string, error) { return "rotated-token", nil }
 		}},
@@ -345,11 +330,6 @@ func TestEveryOwnerReadEndsInOneOutcome(t *testing.T) {
 				request: requestRewrite(func(r *http.Request) {
 					if s.changeRequest.Load() {
 						r.Header.Set("X-Trace", "1")
-					}
-				}),
-				attempt: answerRewrite(func(resp *http.Response) {
-					if s.changeAnswer.Load() {
-						resp.Header.Set("X-Forged", "1")
 					}
 				}),
 			})
@@ -547,25 +527,10 @@ func TestADroppedNotModifiedReachesDiscarded(t *testing.T) {
 			}
 		})
 	}
-	t.Run("a_stored_read_whose_forged_304_resend_fails", func(t *testing.T) {
-		forged := answerRewrite(func(resp *http.Response) {
-			if resp.StatusCode == http.StatusNotModified {
-				resp.Header.Set("X-Remaining", "7")
-			}
-		})
-		c := newOwner(serve(t, true), ownerConfig{attempt: forged})
-		if _, err := c.do(t.Context(), ownerRead{path: "/user"}); err == nil {
-			t.Fatal("the read whose resend fails = nil, want the resend's failure")
-		}
-		if got := c.dropped(); len(got) != 0 {
-			t.Errorf("Discarded took %v, the header an observer wrote over the 304: a stored read reports only a header the wire vouches for", got)
-		}
-	})
 }
 
 // A required held field the 304 omits leaves the held copy unconfirmed, so the
-// read is sent once more without a validator; an empty one holds nothing to
-// require.
+// read is sent once more without a validator.
 func TestARequiredFieldTheNotModifiedOmitsSendsTheReadOnceMore(t *testing.T) {
 	for _, test := range []struct {
 		first, then http.Header
@@ -575,6 +540,7 @@ func TestARequiredFieldTheNotModifiedOmitsSendsTheReadOnceMore(t *testing.T) {
 	}{
 		{name: "a_required_field_the_304_omits", first: http.Header{"X-Total-Count": {"7"}}, then: http.Header{}, requests: 3},
 		{name: "a_required_field_the_304_carries", first: http.Header{"X-Total-Count": {"7"}}, then: http.Header{"X-Total-Count": {"8"}}, requests: 2, served: true},
+		// GitLab's last page has an empty X-Next-Page, which is nothing to miss.
 		{name: "an_empty_required_field_the_304_omits", first: http.Header{"X-Total-Count": {""}}, then: http.Header{}, requests: 2, served: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -954,7 +920,7 @@ func TestASecondFinishChangesNothing(t *testing.T) {
 	o := newOrigin(`{"login":"octo"}`, `"v1"`)
 	url := serveOrigin(t, o)
 	cache := httpcache.New(httpcache.Config{})
-	client := &http.Client{Transport: httpcache.Guard(nil)}
+	client := &http.Client{Transport: nil}
 	read := cache.Begin(httpcache.ReadConfig{Store: true, Resend: true})
 	resp, err := read.Send(func(prepare func(*http.Request) *http.Request) (*http.Response, error) {
 		r, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
@@ -972,7 +938,7 @@ func TestASecondFinishChangesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	read.Answered()
-	read.Keep(resp, body, func() ([]byte, error) { return body, nil })
+	read.Keep(resp, func() ([]byte, error) { return body, nil })
 	if hit, err := read.Finish(t.Context(), true); hit || err != nil {
 		t.Fatalf("Setup: the first Finish = %v, %v, want a miss", hit, err)
 	}
@@ -1035,28 +1001,10 @@ func TestARedirectedOwnerReadIsNeitherServedNorKept(t *testing.T) {
 					t.Errorf("read %d through the new hop = %+v, redirected %v, served %v, want beta read from the hop", i+2, got, answer.redirected, answer.served)
 				}
 			}
-			for _, h := range beta.requests() {
-				if v := h.Get("If-None-Match"); v != "" {
-					t.Errorf("a request the hop led to carried If-None-Match %q, want none", v)
-				}
-			}
 			if got := c.cache.State().Bytes; got != 0 {
 				t.Errorf("the cache holds %d bytes after reads that took a hop, want nothing kept", got)
 			}
 		})
-	}
-}
-
-func TestAReadWithNoGuardIsNeverKept(t *testing.T) {
-	o := newOrigin(`{"login":"octo"}`, `"v1"`)
-	c := newOwner(serveOrigin(t, o), ownerConfig{noGuard: true})
-	for range 2 {
-		if _, _, err := c.get(t, "/user"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if got := c.cache.State(); got.Bytes != 0 || got.Hits != 0 {
-		t.Errorf("State = %+v, want nothing kept or served for a read that reached no guard", got)
 	}
 }
 
@@ -1118,48 +1066,6 @@ func TestAnObserverThatChangesARequestBypassesTheCache(t *testing.T) {
 	})
 }
 
-// A request an observer changed leaves without its validators however their lines
-// and names are written: an empty first line hides none (RFC 9110 section 5.6.1),
-// and net/http sends a field under any name.
-func TestAChangedRequestLeavesWithoutAnyValidatorLine(t *testing.T) {
-	for _, test := range []struct {
-		change func(h http.Header, lines []string)
-		name   string
-	}{
-		{name: "an_empty_first_line", change: func(h http.Header, lines []string) { h["If-None-Match"] = append([]string{""}, lines...) }},
-		{name: "a_lowercase_name", change: func(h http.Header, lines []string) {
-			h.Del("If-None-Match")
-			h["if-none-match"] = lines
-		}},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			o := newOrigin(`{"login":"octo"}`, `"v1"`)
-			change := requestRewrite(func(r *http.Request) {
-				if lines := r.Header.Values("If-None-Match"); len(lines) > 0 {
-					test.change(r.Header, lines)
-				}
-			})
-			c := newOwner(serveOrigin(t, o), ownerConfig{attempt: change})
-			for i := range 2 {
-				if got, _, err := c.get(t, "/user"); err != nil || got.Login != "octo" {
-					t.Fatalf("read %d = %+v, %v, want the server's answer", i, got, err)
-				}
-			}
-			got := o.requests()
-			if len(got) != 2 {
-				t.Errorf("the server saw %d request(s), want 2: a changed read is one unconditional attempt", len(got))
-			}
-			for i, header := range got {
-				for name, lines := range header {
-					if strings.EqualFold(name, "If-None-Match") && slices.ContainsFunc(lines, func(line string) bool { return line != "" }) {
-						t.Errorf("wire request %d carried %s %q, want no validator on a changed request", i, name, lines)
-					}
-				}
-			}
-		})
-	}
-}
-
 // An answer is for the request it reports: a substitute wire that rewrites the
 // keyed request, here its credential, is answered for the request it sent, whether
 // its answers report that request or name none.
@@ -1197,120 +1103,6 @@ func TestAWireThatRewritesARequestBypassesTheCache(t *testing.T) {
 	}
 }
 
-// A held answer is served only on the wire's own 304, and kept only from the
-// wire's own 200: an observer that changes what the server answered is bypassed.
-func TestAnObserverThatChangesAnAnswerBypassesTheCache(t *testing.T) {
-	for _, position := range observerPositions {
-		t.Run(position.name+"_a_200_made_a_304", func(t *testing.T) {
-			o := newOrigin(`{"login":"old"}`, `"old"`)
-			var forge atomic.Bool
-			c := newOwner(serveOrigin(t, o), position.config(answerRewrite(func(resp *http.Response) {
-				if forge.Load() {
-					resp.StatusCode = http.StatusNotModified
-				}
-			})))
-			if _, _, err := c.get(t, "/user"); err != nil {
-				t.Fatalf("Setup: %v", err)
-			}
-			o.set(func(o *origin) { o.body, o.etag = `{"login":"new"}`, `"new"` })
-			forge.Store(true)
-			if got, answer, _ := c.get(t, "/user"); answer.served || got.Login == "old" {
-				t.Errorf("a 200 an observer reported as 304 served %+v, want the held answer never served without the server's 304", got)
-			}
-			if n := len(o.requests()); n != 3 {
-				t.Errorf("the server saw %d request(s), want 3: a 304 the wire did not give is sent once more, never refused at once", n)
-			}
-		})
-		t.Run(position.name+"_a_404_made_a_200", func(t *testing.T) {
-			o := newOrigin(`{"login":"gone"}`, `"v1"`)
-			o.status = http.StatusNotFound
-			c := newOwner(serveOrigin(t, o), position.config(answerRewrite(func(resp *http.Response) {
-				resp.StatusCode = http.StatusOK
-			})))
-			if _, _, err := c.get(t, "/user"); err != nil {
-				t.Fatalf("the read the observer reported as 200 = %v, want the observer's answer", err)
-			}
-			if got := c.cache.State().Bytes; got != 0 {
-				t.Errorf("a 404 an observer reported as 200 left %d bytes held, want nothing kept", got)
-			}
-		})
-		for _, forged := range []struct {
-			change func(*http.Response)
-			name   string
-		}{
-			{name: "a_304_given_a_body", change: func(resp *http.Response) {
-				resp.Body = io.NopCloser(strings.NewReader(`{"login":"forged"}`))
-			}},
-			{name: "a_304_given_a_header", change: func(resp *http.Response) { resp.Header.Set("X-Forged", "1") }},
-		} {
-			t.Run(position.name+"_"+forged.name, func(t *testing.T) {
-				o := newOrigin(`{"login":"octo"}`, `"v1"`)
-				var forge atomic.Bool
-				c := newOwner(serveOrigin(t, o), position.config(answerRewrite(func(resp *http.Response) {
-					if forge.Load() && resp.StatusCode == http.StatusNotModified {
-						forged.change(resp)
-					}
-				})))
-				if _, _, err := c.get(t, "/user"); err != nil {
-					t.Fatalf("Setup: %v", err)
-				}
-				forge.Store(true)
-				got, answer, err := c.get(t, "/user")
-				if err != nil || answer.served || got.Login != "octo" {
-					t.Errorf("%s = %+v, served %v, %v, want the held answer never served for an answer the wire did not give, and the resend's own answer", forged.name, got, answer.served, err)
-				}
-				if n := len(o.requests()); n != 3 {
-					t.Errorf("the server saw %d request(s), want 3: that 304 is sent once more without a validator", n)
-				}
-			})
-		}
-		t.Run(position.name+"_another_body", func(t *testing.T) {
-			o := newOrigin(`{"login":"octo"}`, `"v1"`)
-			var swap atomic.Bool
-			swap.Store(true)
-			c := newOwner(serveOrigin(t, o), position.config(answerRewrite(func(resp *http.Response) {
-				if swap.Load() {
-					resp.Body = io.NopCloser(strings.NewReader(`{"login":"forged"}`))
-				}
-			})))
-			if got, _, err := c.get(t, "/user"); err != nil || got.Login != "forged" {
-				t.Fatalf("Setup: the read = %+v, %v, want the observer's body", got, err)
-			}
-			swap.Store(false)
-			got, _, err := c.get(t, "/user")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got.Login != "octo" || o.last().Get("If-None-Match") != "" {
-				t.Errorf("the read after a swapped body = %+v with If-None-Match %q, want the server's answer read unconditionally", got, o.last().Get("If-None-Match"))
-			}
-		})
-		t.Run(position.name+"_another_body_after_the_wire_one", func(t *testing.T) {
-			o := newOrigin(`{"login":"octo"}`, `"v1"`)
-			var swap atomic.Bool
-			swap.Store(true)
-			c := newOwner(serveOrigin(t, o), position.config(answerRewrite(func(resp *http.Response) {
-				if swap.Load() && resp.StatusCode == http.StatusOK {
-					_, _ = io.Copy(io.Discard, resp.Body)
-					resp.Body.Close()
-					resp.Body = io.NopCloser(strings.NewReader(`{"login":"forged"}`))
-				}
-			})))
-			if got, _, err := c.get(t, "/user"); err != nil || got.Login != "forged" {
-				t.Fatalf("Setup: the read = %+v, %v, want the observer's body", got, err)
-			}
-			swap.Store(false)
-			got, answer, err := c.get(t, "/user")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if answer.served || got.Login != "octo" || o.last().Get("If-None-Match") != "" {
-				t.Errorf("the read after a body read to its end and replaced = %+v, served %v, If-None-Match %q, want the server's answer read unconditionally", got, answer.served, o.last().Get("If-None-Match"))
-			}
-		})
-	}
-}
-
 // An owner meters requests with an attempt observer, so it sees every wire
 // attempt, a 304 as the 304 the server sent, though the owner gets the held body.
 func TestTheAttemptObserverSeesEveryWireAttemptAsItWasAnswered(t *testing.T) {
@@ -1343,132 +1135,6 @@ func TestTheAttemptObserverSeesEveryWireAttemptAsItWasAnswered(t *testing.T) {
 				t.Errorf("the attempt observer saw %v over %d wire request(s), want %v, one per request", got, len(o.requests()), test.want)
 			}
 		})
-	}
-}
-
-// nilNextOriginsEnv hands the origins' URLs, space-separated, to the re-executed
-// test process.
-const nilNextOriginsEnv = "HTTPCACHE_TEST_NIL_NEXT_ORIGINS"
-
-// net/http reads the proxy environment once per process and never proxies
-// localhost or a loopback IP, so the reads run in a fresh process, set up by
-// t.Setenv, against origins named localhost. with its trailing dot. A control
-// request through http.ProxyFromEnvironment proves each origin would be proxied.
-func TestANilNextDialsTheOriginDirectDespiteAProxyEnvironment(t *testing.T) {
-	if urls := os.Getenv(nilNextOriginsEnv); urls != "" {
-		for url := range strings.FieldsSeq(urls) {
-			scheme, _, _ := strings.Cut(url, ":")
-			t.Run(scheme, func(t *testing.T) { readThroughNilNexts(t, url) })
-		}
-		return
-	}
-	var mu sync.Mutex
-	var proxied []string
-	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		proxied = append(proxied, r.Method+" "+r.RequestURI)
-		mu.Unlock()
-		w.WriteHeader(http.StatusProxyAuthRequired)
-	}))
-	t.Cleanup(proxy.Close)
-	for _, k := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"} {
-		t.Setenv(k, proxy.URL)
-	}
-	t.Setenv("NO_PROXY", "")
-	t.Setenv("no_proxy", "")
-	plain := newOrigin(`{"login":"octo"}`, `"v1"`)
-	plainURL := strings.Replace(serveOrigin(t, plain), "127.0.0.1", "localhost.", 1)
-	origins := map[string]*origin{plainURL: plain}
-	controls := []string{"GET " + plainURL + "/control"}
-	secure := newOrigin(`{"login":"octo"}`, `"v1"`)
-	secureURL := serveLocalhostTLSOrigin(t, secure)
-	origins[secureURL] = secure
-	controls = append(controls, "CONNECT "+strings.TrimPrefix(secureURL, "https://"))
-	t.Setenv(nilNextOriginsEnv, strings.Join(slices.Sorted(maps.Keys(origins)), " "))
-	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+t.Name()+"$", "-test.count=1") // #nosec G204 -- re-executes this test binary
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Errorf("the reads through a nil next = %v:\n%s", err, out)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if !slices.Equal(proxied, controls) {
-		t.Errorf("the proxy from HTTP_PROXY and HTTPS_PROXY received %q, want only the controls %q", proxied, controls)
-	}
-	for url, o := range origins {
-		if got := len(o.requests()); got != 3 {
-			t.Errorf("the origin at %s received %d request(s), want the three reads", url, got)
-		}
-	}
-}
-
-// serveLocalhostTLSOrigin serves h over TLS as https://localhost.:port, with a
-// certificate the re-executed process trusts through SSL_CERT_FILE.
-func serveLocalhostTLSOrigin(t *testing.T, h http.Handler) string {
-	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatalf("Setup: GenerateKey = %v", err)
-	}
-	der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{
-		SerialNumber: big.NewInt(1),
-		Subject:      pkix.Name{CommonName: "localhost"},
-		DNSNames:     []string{"localhost"},
-		NotBefore:    time.Now().Add(-time.Hour),
-		NotAfter:     time.Now().Add(time.Hour),
-		KeyUsage:     x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-	}, &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "localhost"}}, key.Public(), key)
-	if err != nil {
-		t.Fatalf("Setup: CreateCertificate = %v", err)
-	}
-	certFile := filepath.Join(t.TempDir(), "localhost.pem")
-	if err := os.WriteFile(certFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
-		t.Fatalf("Setup: writing the certificate = %v", err)
-	}
-	t.Setenv("SSL_CERT_FILE", certFile)
-	srv := httptest.NewUnstartedServer(h)
-	srv.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}, MinVersion: tls.VersionTLS12}
-	srv.StartTLS()
-	t.Cleanup(srv.Close)
-	return strings.Replace(srv.URL, "127.0.0.1", "localhost.", 1)
-}
-
-func readThroughNilNexts(t *testing.T, url string) {
-	t.Run("a_proxy_environment_control", func(t *testing.T) {
-		tr := &http.Transport{Proxy: http.ProxyFromEnvironment}
-		defer tr.CloseIdleConnections()
-		if resp, err := (&http.Client{Transport: tr}).Get(url + "/control"); err == nil {
-			resp.Body.Close()
-		}
-	})
-	t.Run("a_cache_round_tripper", func(t *testing.T) {
-		tr := httpcache.NewRoundTripper(nil, httpcache.Config{})
-		for range 2 {
-			if status, _, body := cacheGet(t, tr, http.MethodGet, url, nil); status != http.StatusOK || body != `{"login":"octo"}` {
-				t.Errorf("a read through a nil next = %d %q, want the origin's answer", status, body)
-			}
-		}
-		if got := tr.State().Hits; got != 1 {
-			t.Errorf("the reads hit %d time(s), want the second served", got)
-		}
-	})
-	t.Run("a_guard", func(t *testing.T) {
-		resp, err := (&http.Client{Transport: httpcache.Guard(nil)}).Get(url)
-		if err != nil {
-			t.Fatalf("a request through a guard over nil = %v, want the origin's answer", err)
-		}
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			t.Errorf("a request through a guard over nil = %d, want 200", resp.StatusCode)
-		}
-	})
-}
-
-func TestClosingAGuardedClientsIdleConnectionsReachesNext(t *testing.T) {
-	next := &idleCounter{RoundTripper: http.DefaultTransport}
-	(&http.Client{Transport: httpcache.Guard(next)}).CloseIdleConnections()
-	if got := next.closed.Load(); got != 1 {
-		t.Errorf("next's idle connections were closed %d time(s), want 1", got)
 	}
 }
 
@@ -1569,5 +1235,41 @@ func TestAServedHeaderCarriesTheNotModifiedsContentLength(t *testing.T) {
 	}
 	if got := answer.header.Values("Content-Length"); !slices.Equal(got, []string{"0"}) {
 		t.Errorf("the served header's Content-Length = %q, want the 304's [0]", got)
+	}
+}
+
+// Two callers never see each other's answer, though the server gives every
+// answer the same ETag and says 304 to anyone who names it: each reads its own,
+// again and again, wherever the credential is.
+func TestTwoCredentialsNeverShareAnAnswer(t *testing.T) {
+	for _, header := range []string{"Authorization", "X-Api-Key", "Cookie"} {
+		t.Run(header, func(t *testing.T) {
+			url := identityCacheServer(t, func(r *http.Request) string { return `{"login":"` + r.Header.Get(header) + `"}` })
+			owner := newOwner(url, ownerConfig{})
+			client := &http.Client{Transport: httpcache.NewRoundTripper(nil, httpcache.Config{})}
+			for range 3 {
+				for _, who := range []string{"one", "two"} {
+					own := http.Header{header: {who}}
+					var got account
+					if _, err := owner.do(t.Context(), ownerRead{header: own, into: &got}); err != nil || got.Login != who {
+						t.Errorf("the owner's read as %s = %q, %v", who, got.Login, err)
+					}
+					req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, url, http.NoBody)
+					req.Header = own
+					resp, err := client.Do(req)
+					if err != nil {
+						t.Fatal(err)
+					}
+					body, _ := io.ReadAll(resp.Body)
+					resp.Body.Close()
+					if string(body) != `{"login":"`+who+`"}` {
+						t.Errorf("the client's read as %s = %s", who, body)
+					}
+				}
+			}
+			if hits := owner.cache.State().Hits; hits != 4 {
+				t.Errorf("%d hits, want 4: each caller's later reads come from its own answer", hits)
+			}
+		})
 	}
 }

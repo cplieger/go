@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"golang.org/x/net/http/httpguts"
 )
 
 // FuzzCacheValidator_wellFormed holds the validators the cache replays from an
@@ -15,7 +17,7 @@ func FuzzCacheValidator_wellFormed(f *testing.F) {
 	for _, seed := range []string{
 		`"v1"`, `W/"v1"`, `""`, `*`, `"v1", "v2"`, `v1`, `"v1"x`, `w/"v1"`, "\"et\r\nX: 1\"", "\"et\x7fag\"",
 		"Wed, 25 Oct 2023 19:17:59 GMT", "Wed, 25 Oct 2023 19:17:59 GMT\r\nX: 1", "yesterday",
-		`"` + strings.Repeat("v", maxValidatorBytes-2) + `"`, `"` + strings.Repeat("v", maxValidatorBytes-1) + `"`,
+		`"` + strings.Repeat("v", maxValidator-2) + `"`, `"` + strings.Repeat("v", maxValidator-1) + `"`,
 	} {
 		f.Add(seed)
 	}
@@ -28,7 +30,7 @@ func FuzzCacheValidator_wellFormed(f *testing.F) {
 			if got != v {
 				t.Errorf("the %s replayed from %q = %q, want the server's value unchanged or none", name, v, got)
 			}
-			if len(got) > maxValidatorBytes || !validFieldValue(got) {
+			if len(got) > maxValidator || !httpguts.ValidHeaderFieldValue(got) {
 				t.Errorf("the %s replayed from %q is %d bytes or carries a byte a field value may not, want neither", name, v, len(got))
 			}
 		}
