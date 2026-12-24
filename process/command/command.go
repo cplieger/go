@@ -39,7 +39,8 @@ const (
 // maxInput is the longest input Run reads from a pipe.
 const maxInput = 16 << 20
 
-// Serve answers h on the socket at path until ctx ends. The directory is made
+// Serve answers h on the socket at path until ctx ends and the calls still
+// running are done, five seconds at most. The directory is made
 // for the app's user alone, and a connection from any other user is closed
 // before a byte is read. An app that runs foreign code as its own user must
 // not call it: that code could use every call.
@@ -49,17 +50,20 @@ func Serve(ctx context.Context, path string, h http.Handler, log *slog.Logger) e
 		return err
 	}
 	s := &http.Server{Handler: h, ConnContext: ownersock.ConnContext, ReadHeaderTimeout: 10 * time.Second}
+	drained := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
+		defer close(drained)
 		end, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		if s.Shutdown(end) != nil {
 			_ = s.Close()
 		}
 	})
-	defer stop()
 	if err := s.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
+		stop()
 		return err
 	}
+	<-drained // the calls still running have ended before the app closes what they use
 	return nil
 }
 
@@ -72,8 +76,8 @@ type Env struct {
 }
 
 // Run is the commands "calls" and "call"; args begins with one of them. It
-// returns the exit code. What the app answered goes to Out as it came, words
-// about the command itself go to Err.
+// returns the exit code. What the app answered goes to Out as it came, JSON
+// with a line end behind it; words about the command itself go to Err.
 func Run(ctx context.Context, e Env, args []string) int {
 	calls, err := read(e.Describe)
 	if err != nil {
@@ -151,12 +155,23 @@ func (e Env) call(ctx context.Context, calls []call, args []string) int {
 	if err != nil {
 		return e.fail(WrongUse, "%s: %v", c.Name, err)
 	}
-	resp, err := ownersock.Client(e.Socket).Do(req)
+	client := ownersock.Client(e.Socket)
+	// A redirect would send the input on to another call.
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := client.Do(req)
 	if err != nil {
-		if oe, ok := errors.AsType[*ownersock.Error](err); ok {
-			return e.fail(NotReached, "%s: %s", oe.Code, oe.Hint)
+		if ue, ok := errors.AsType[*url.Error](err); ok {
+			err = ue.Err // without the address, which holds parts of the input
 		}
-		return e.fail(NotSure, "no answer: %v", err)
+		oe, ok := errors.AsType[*ownersock.Error](err)
+		switch {
+		case !ok:
+			return e.fail(NotSure, "no answer: %v", err)
+		case oe.Code == ownersock.CodePeerRefused:
+			// The app may also have ended in the middle of the call.
+			return e.fail(NotSure, "%s: %s", oe.Code, oe.Hint)
+		}
+		return e.fail(NotReached, "%s: %s", oe.Code, oe.Hint)
 	}
 	defer resp.Body.Close()
 	if _, err := io.Copy(e.Out, resp.Body); err != nil {
@@ -183,7 +198,8 @@ func find(calls []call, name string) (call, bool) {
 }
 
 // request puts each field of input where the description says it goes: into
-// the address, the query, a header, and the rest into the body.
+// the address, the query, a header, and the rest into the body. A body with a
+// field that is also a part of the address is given apart, as "body".
 func (c call) request(ctx context.Context, input []byte) (*http.Request, error) {
 	d := json.NewDecoder(bytes.NewReader(input))
 	d.UseNumber()
@@ -194,9 +210,16 @@ func (c call) request(ctx context.Context, input []byte) (*http.Request, error) 
 	if _, err := d.Token(); !errors.Is(err, io.EOF) {
 		return nil, errors.New("something stands after the JSON object")
 	}
+	content, apart := fields["body"]
+	if apart = apart && !c.bodyHas("body"); apart {
+		delete(fields, "body")
+	}
 	path, query, header := c.path, url.Values{}, http.Header{}
 	for _, p := range c.params {
 		v, given := fields[p.Name]
+		if given && !apart && c.bodyHas(p.Name) {
+			return nil, fmt.Errorf("%s stands in the %s and in the body: give the body apart, {\"%s\": ..., \"body\": {...}}", p.Name, p.In, p.Name)
+		}
 		delete(fields, p.Name)
 		if !given || v == nil {
 			if p.Required {
@@ -224,14 +247,17 @@ func (c call) request(ctx context.Context, input []byte) (*http.Request, error) 
 	}
 	var body io.Reader
 	switch {
-	case c.body == "application/json":
-		b, err := json.Marshal(fields)
+	case c.body == "application/json" && (!apart || len(fields) == 0):
+		if !apart {
+			content = fields
+		}
+		b, err := json.Marshal(content)
 		if err != nil {
 			return nil, err
 		}
 		body = bytes.NewReader(b)
 		header.Set("Content-Type", c.body)
-	case c.body != "":
+	case c.body != "" && c.body != "application/json":
 		return nil, fmt.Errorf("it takes %s, which a command cannot send yet", c.body)
 	case len(fields) > 0:
 		names := make([]string, 0, len(fields))

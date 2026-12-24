@@ -19,7 +19,10 @@ import (
 func TestCalls(t *testing.T) {
 	hold := func(ctx context.Context, w *job.Run) error { <-ctx.Done(); return ctx.Err() }
 	quiet := slog.New(slog.DiscardHandler)
-	r, err := job.New(t.Context(), job.Config{Log: quiet, Waiting: 1, Kinds: []job.Kind{{Name: "scan", Work: hold, Lane: func(string) string { return "all" }}}})
+	r, err := job.New(t.Context(), job.Config{Log: quiet, Waiting: 1, Kinds: []job.Kind{
+		{Name: "scan", Work: hold, Lane: func(string) string { return "all" }},
+		{Name: "first", Work: func(context.Context, *job.Run) error { return nil }},
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,6 +30,14 @@ func TestCalls(t *testing.T) {
 	over := make(chan struct{})
 	go func() { r.Run(ctx); close(over) }()
 	defer func() { stop(); <-over }()
+	// Until Run has begun every job waits.
+	first, _, err := r.Start(t.Context(), "first", "", "test", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Wait(t.Context(), first.ID); err != nil {
+		t.Fatal(err)
+	}
 
 	type scan struct {
 		Body struct {

@@ -24,7 +24,7 @@ type Second int
 
 // The answers to a second start.
 const (
-	Join   Second = iota // it becomes the same job
+	Join   Second = iota // it becomes the same job, unless that one is saving already
 	Wait                 // it runs once the first has ended
 	Refuse               // ErrRunning
 )
@@ -72,6 +72,8 @@ type Runner struct {
 	ended map[string][]Record // by kind, newest first
 	live  []*live             // waiting and running, in the order asked
 	gone  []string            // records the store is to delete with its next save
+	owed  []Record            // ends the store did not take
+	disk  sync.Mutex          // held over a write of an end, never together with mu
 	mu    sync.Mutex
 	open  bool // Run has begun
 	shut  bool
@@ -114,14 +116,17 @@ func New(ctx context.Context, cfg Config) (*Runner, error) {
 	if err != nil {
 		return nil, fmt.Errorf("job: reading the kept jobs: %w", err)
 	}
-	slices.SortFunc(kept, func(a, b Record) int { return a.Asked.Compare(b.Asked) })
-	for _, rec := range kept {
+	for i := range kept {
+		rec := &kept[i]
 		if !rec.State.Ended() {
 			rec.State, rec.Ended = Interrupted, now()
-			if err := cfg.Store.Save(ctx, rec, nil); err != nil {
+			if err := cfg.Store.Save(ctx, *rec, nil); err != nil {
 				return nil, fmt.Errorf("job: ending a job the app left unfinished: %w", err)
 			}
 		}
+	}
+	slices.SortFunc(kept, func(a, b Record) int { return a.Ended.Compare(b.Ended) })
+	for _, rec := range kept {
 		r.keepLocked(rec)
 	}
 	return r, nil
@@ -129,19 +134,21 @@ func New(ctx context.Context, cfg Config) (*Runner, error) {
 
 // keepLocked files an ended job and lets go of what its kind keeps no longer.
 func (r *Runner) keepLocked(rec Record) {
-	list := slices.Insert(r.ended[rec.Kind], 0, rec)
-	keep := 20
+	r.last[[2]string{rec.Kind, rec.Target}] = rec
+	keep, timed := 20, false
 	if k := r.kinds[rec.Kind]; k != nil {
 		keep = k.Keep
+		_, timed = k.Cadence.Every()
 	}
-	if len(list) > keep {
-		for _, old := range list[keep:] {
-			r.gone = append(r.gone, old.ID)
+	n := 0
+	r.ended[rec.Kind] = slices.DeleteFunc(slices.Insert(r.ended[rec.Kind], 0, rec), func(old Record) bool {
+		// The last one of a timed target stays: the next start counts from it.
+		if n++; n <= keep || timed && r.last[[2]string{old.Kind, old.Target}].ID == old.ID {
+			return false
 		}
-		list = list[:keep]
-	}
-	r.ended[rec.Kind] = list
-	r.last[[2]string{rec.Kind, rec.Target}] = rec
+		r.gone = append(r.gone, old.ID)
+		return true
+	})
 }
 
 // endLocked gives l its end; false when it has one already.
@@ -158,20 +165,12 @@ func (r *Runner) endLocked(l *live, s State, code string) bool {
 // lane begin, so no job runs before the end of the one before it is kept.
 func (r *Runner) settle(l *live, stored bool) {
 	r.mu.Lock()
-	rec, gone := l.rec, r.gone
-	r.gone = nil
+	rec := l.rec
 	if l.timer != nil {
 		l.timer.Stop()
 	}
 	r.mu.Unlock()
-	if r.cfg.Store != nil && (!stored || gone != nil) {
-		// The app may be stopping, so the store gets a context of its own.
-		ctx, done := context.WithTimeout(context.WithoutCancel(r.ctx), 10*time.Second)
-		if err := r.cfg.Store.Save(ctx, rec, gone); err != nil {
-			r.cfg.Log.Error("the end of a job was not stored", "job", rec.ID, "kind", rec.Kind, "state", rec.State, "error", err)
-		}
-		done()
-	}
+	r.write(rec, stored)
 	r.mu.Lock()
 	r.live = slices.DeleteFunc(r.live, func(o *live) bool { return o == l })
 	r.pumpLocked()
@@ -183,6 +182,42 @@ func (r *Runner) settle(l *live, stored bool) {
 
 // now is the time a record carries: UTC, and no finer than a person reads.
 func now() time.Time { return time.Now().UTC().Truncate(time.Millisecond) }
+
+// storeTime is the longest a job waits for one write of its record.
+const storeTime = 10 * time.Second
+
+// write stores an end, with the ends the store did not take before.
+func (r *Runner) write(rec Record, stored bool) {
+	if r.cfg.Store == nil {
+		return
+	}
+	r.disk.Lock()
+	defer r.disk.Unlock()
+	r.mu.Lock()
+	ends, gone := r.owed, r.gone
+	r.owed, r.gone = nil, nil
+	r.mu.Unlock()
+	if !stored || gone != nil {
+		ends = append(ends, rec)
+	}
+	for i, end := range ends {
+		// The app may be stopping, so the store gets a context of its own.
+		ctx, done := context.WithTimeout(context.WithoutCancel(r.ctx), storeTime)
+		var drop []string
+		if i == len(ends)-1 {
+			drop = gone
+		}
+		err := r.cfg.Store.Save(ctx, end, drop)
+		done()
+		if err != nil {
+			r.cfg.Log.Error("the end of a job was not stored; it is tried again with the next one", "job", end.ID, "kind", end.Kind, "state", end.State, "error", err)
+			r.mu.Lock()
+			r.owed, r.gone = append(slices.Clone(ends[i:]), r.owed...), append(gone, r.gone...)
+			r.mu.Unlock()
+			return
+		}
+	}
+}
 
 // How is what Start did.
 type How string
@@ -201,25 +236,26 @@ func (How) Values() []string { return []string{string(Started), string(Joined), 
 // the work, a joined job keeps the first one's. The job runs on after the
 // caller's ctx ends.
 func (r *Runner) Start(ctx context.Context, kind, target, by string, input any) (Record, How, error) {
-	r.mu.Lock()
 	k := r.kinds[kind]
-	switch {
-	case k == nil:
-		r.mu.Unlock()
+	if k == nil {
 		return Record{}, "", ErrUnknownKind
-	case r.shut:
-		r.mu.Unlock()
-		return Record{}, "", ErrStopped
 	}
 	lane := k.Name
 	if k.Lane != nil {
 		lane = k.Lane(target)
 	}
+	r.mu.Lock()
+	if r.shut {
+		r.mu.Unlock()
+		return Record{}, "", ErrStopped
+	}
+	r.idle.Add(1) // Run waits for the write below
+	defer r.idle.Done()
 	waiting := 0
 	for _, l := range r.live {
 		if l.kind == k && l.rec.Target == target && l.rec.State != Stopping && !l.rec.State.Ended() {
 			switch {
-			case k.Second == Refuse:
+			case k.Second == Refuse, k.Second == Wait && by == ByTime:
 				r.mu.Unlock()
 				return Record{}, "", ErrRunning
 			case k.Second == Join && l.rec.State != Saving:
@@ -231,8 +267,7 @@ func (r *Runner) Start(ctx context.Context, kind, target, by string, input any) 
 				if l.refuse != nil {
 					return Record{}, "", l.refuse
 				}
-				rec, _ := r.Get(l.rec.ID)
-				return rec, Joined, nil
+				return r.record(l), Joined, nil
 			}
 		}
 		if l.lane == lane && l.rec.State == Waiting {
@@ -244,14 +279,16 @@ func (r *Runner) Start(ctx context.Context, kind, target, by string, input any) 
 		return Record{}, "", ErrFull
 	}
 	l := &live{kind: k, lane: lane, input: input, saved: make(chan struct{}), over: make(chan struct{})}
-	l.rec = Record{ID: rand.Text(), Kind: kind, Target: target, By: []string{by}, State: Waiting, Asked: now()}
+	l.rec = Record{ID: rand.Text(), Kind: kind, Target: target, Starter: by, By: []string{by}, State: Waiting, Asked: now()}
 	r.live = append(r.live, l)
 	rec := l.rec
 	r.mu.Unlock()
 
 	var err error
 	if r.cfg.Store != nil {
-		err = r.cfg.Store.Save(ctx, rec, nil)
+		save, done := context.WithTimeout(ctx, storeTime)
+		err = r.cfg.Store.Save(save, rec, nil)
+		done()
 	}
 	r.mu.Lock()
 	if err != nil {
@@ -340,7 +377,8 @@ func (r *Runner) run(ctx context.Context, l *live) {
 	r.settle(l, stored)
 }
 
-// verdict is how a job ended whose work did not save its own end.
+// verdict is how a job ended whose work did not save its own end. Work that
+// returns nil was done, also when a cancel or the time limit came meanwhile.
 func (r *Runner) verdict(ctx, work context.Context, err error) (State, string) {
 	if err == nil {
 		return Done, ""
@@ -477,15 +515,18 @@ func (r *Runner) Next(kind, target string) (time.Time, bool) {
 	if !ran {
 		return time.Now(), true
 	}
-	// A clock that stood in the future must not hold the job back until then.
-	from := last.Ended
-	if from.After(time.Now()) {
-		from = time.Now()
+	// An end from a clock that stood in the future counts as now, once and for
+	// all: else the job would wait until then, or be put off again each time.
+	if last.Ended.After(time.Now()) {
+		last.Ended = now()
+		r.last[[2]string{kind, target}] = last
 	}
-	return k.Cadence.Next(from, last.State == Done || last.State == Partly, 0), true
+	return k.Cadence.Next(last.Ended, last.State == Done || last.State == Partly, 0), true
 }
 
 func (r *Runner) close() {
+	t := time.NewTimer(r.cfg.Grace)
+	defer t.Stop()
 	r.mu.Lock()
 	r.shut = true
 	var waiting []*live
@@ -502,8 +543,6 @@ func (r *Runner) close() {
 	}
 	done := make(chan struct{})
 	go func() { r.idle.Wait(); close(done) }()
-	t := time.NewTimer(r.cfg.Grace)
-	defer t.Stop()
 	select {
 	case <-done:
 		return
@@ -512,6 +551,8 @@ func (r *Runner) close() {
 	r.mu.Lock()
 	var left []*live
 	for _, l := range r.live {
+		// One that writes its own end may still succeed: the store alone knows,
+		// and the next start of the app reads it there.
 		if l.ready && r.endLocked(l, Interrupted, "") {
 			left = append(left, l)
 		}
@@ -519,7 +560,7 @@ func (r *Runner) close() {
 	r.mu.Unlock()
 	for _, l := range left {
 		r.cfg.Log.Warn("a job did not stop in time", "job", l.rec.ID, "kind", l.kind.Name)
-		r.settle(l, false)
+		r.settle(l, l.end != nil)
 	}
 }
 
@@ -610,16 +651,17 @@ func (r *Runner) Get(id string) (Record, bool) {
 func (r *Runner) Wait(ctx context.Context, id string) (Record, error) {
 	r.mu.Lock()
 	i := slices.IndexFunc(r.live, func(l *live) bool { return l.rec.ID == id })
-	var over chan struct{}
+	var l *live
 	if i >= 0 {
-		over = r.live[i].over
+		l = r.live[i]
 	}
 	r.mu.Unlock()
-	if over != nil {
+	if l != nil {
 		select {
 		case <-ctx.Done():
 			return Record{}, ctx.Err()
-		case <-over:
+		case <-l.over:
+			return r.record(l), l.refuse
 		}
 	}
 	rec, ok := r.Get(id)
@@ -627,6 +669,12 @@ func (r *Runner) Wait(ctx context.Context, id string) (Record, error) {
 		return Record{}, ErrUnknownJob
 	}
 	return rec, nil
+}
+
+func (r *Runner) record(l *live) Record {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return l.rec
 }
 
 func (r *Runner) changed(l *live) {

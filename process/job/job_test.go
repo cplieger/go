@@ -60,6 +60,13 @@ func (m *memory) Save(ctx context.Context, r Record, drop []string) error {
 	return nil
 }
 
+// state is how job id is stored now.
+func (m *memory) state(id string) State {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.recs[id].State
+}
+
 // begin builds a runner and runs it until the test ends.
 func begin(t *testing.T, cfg Config) *Runner {
 	t.Helper()
@@ -173,7 +180,7 @@ func TestRefuseSaveAndTooLate(t *testing.T) {
 		}
 		time.Sleep(time.Minute)
 		synctest.Wait()
-		if rec, _ := r.Get(full.ID); rec.State != Partly || rec.Code != "one_source_missing" || store.recs[full.ID].State != Partly {
+		if rec, _ := r.Get(full.ID); rec.State != Partly || rec.Code != "one_source_missing" || store.state(full.ID) != Partly {
 			t.Errorf("full ended %+v, stored %+v; want partly in both", rec, store.recs[full.ID])
 		}
 		if want := []string{" waiting", "7 waiting", " partly", "7 done"}; !slices.Equal(store.log, want) || state(t, r, entry.ID) != Done {
@@ -229,8 +236,8 @@ func TestEnds(t *testing.T) {
 					t.Fatal(err)
 				}
 				got, err := r.Wait(t.Context(), rec.ID)
-				if err != nil || got.State != tt.state || got.Code != tt.code || store.recs[rec.ID].State != tt.state {
-					t.Errorf("ended %+v (%v), stored %s; want %s %q", got, err, store.recs[rec.ID].State, tt.state, tt.code)
+				if err != nil || got.State != tt.state || got.Code != tt.code || store.state(rec.ID) != tt.state {
+					t.Errorf("ended %+v (%v), stored %s; want %s %q", got, err, store.state(rec.ID), tt.state, tt.code)
 				}
 			})
 		})
@@ -248,8 +255,8 @@ func TestRestart(t *testing.T) {
 			"c": {ID: "c", Kind: "k", State: Done, Asked: now.Add(-9 * time.Hour), Ended: now.Add(-8 * time.Hour)},
 		}}
 		r := begin(t, Config{Store: store, Kinds: []Kind{{Name: "k", Work: sleep(0), Keep: 2}}})
-		if got := state(t, r, "a"); got != Interrupted || store.recs["a"].State != Interrupted {
-			t.Errorf("a is %s, stored %s; want interrupted", got, store.recs["a"].State)
+		if got := state(t, r, "a"); got != Interrupted || store.state("a") != Interrupted {
+			t.Errorf("a is %s, stored %s; want interrupted", got, store.state("a"))
 		}
 		d := start(t, r, "k", "", "ann", Started)
 		synctest.Wait()
@@ -317,12 +324,32 @@ func TestCadence(t *testing.T) {
 			t.Errorf("ran after %v, want %v", after, want)
 		}
 	})
+	// A last end in the future, from a clock that stood wrong.
 	synctest.Test(t, func(t *testing.T) {
 		ahead := time.Now().Add(1000 * time.Hour)
 		store := &memory{recs: map[string]Record{"a": {ID: "a", Kind: "copy", State: Done, Asked: ahead, Ended: ahead}}}
-		r := begin(t, Config{Store: store, Kinds: []Kind{{Name: "copy", Cadence: scheduler.Scheduled(time.Hour), Work: sleep(0)}}})
-		if at, ok := r.Next("copy", ""); !ok || time.Until(at) > time.Hour {
-			t.Errorf("Next = in %s, want within the hour", time.Until(at))
+		runs := 0
+		work := func(context.Context, *Run) error { runs++; return nil }
+		begin(t, Config{Store: store, Kinds: []Kind{{Name: "copy", Cadence: scheduler.Scheduled(time.Hour), Work: work}}})
+		time.Sleep(150 * time.Minute)
+		synctest.Wait()
+		if runs != 2 {
+			t.Errorf("ran %d times in two and a half hours, want 2", runs)
+		}
+	})
+	// More timed targets than kept records: each still counts from its own end.
+	synctest.Test(t, func(t *testing.T) {
+		store := &memory{}
+		runs := 0
+		kind := Kind{
+			Name: "scan", Keep: 1, Cadence: scheduler.Scheduled(time.Hour), Targets: func() []string { return []string{"a", "b", "c"} },
+			Work: func(context.Context, *Run) error { runs++; return nil },
+		}
+		begin(t, Config{Store: store, Kinds: []Kind{kind}})
+		time.Sleep(time.Minute)
+		begin(t, Config{Store: store, Kinds: []Kind{kind}})
+		if runs != 3 {
+			t.Errorf("ran %d times over a restart, want once per target", runs)
 		}
 	})
 }
@@ -351,16 +378,80 @@ func TestStop(t *testing.T) {
 			t.Errorf("Run returned after %s, want the grace", took)
 		}
 		for _, id := range []string{early.ID, waits.ID, hangs.ID} {
-			if store.recs[id].State != Interrupted {
-				t.Errorf("%s is stored as %s, want interrupted", store.recs[id].Target, store.recs[id].State)
+			if store.state(id) != Interrupted {
+				t.Errorf("%s is stored as %s, want interrupted", store.recs[id].Target, store.state(id))
 			}
 		}
 		if _, _, err := r.Start(t.Context(), "good", "", "ann", nil); !errors.Is(err, ErrStopped) {
 			t.Errorf("Start after the end = %v, want ErrStopped", err)
 		}
 		time.Sleep(2 * time.Hour) // the deaf work returns; its end stays
-		if store.recs[hangs.ID].State != Interrupted {
-			t.Errorf("the deaf job is now %s", store.recs[hangs.ID].State)
+		if store.state(hangs.ID) != Interrupted {
+			t.Errorf("the deaf job is now %s", store.state(hangs.ID))
+		}
+	})
+}
+
+// A stop in the middle of the work's own save: the store alone says how the
+// job ended.
+func TestStopWhileSaving(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := &memory{}
+		work := func(ctx context.Context, w *Run) error {
+			save, err := w.Saving(ctx)
+			if err != nil {
+				return err
+			}
+			end := w.End(Done, "")
+			time.Sleep(time.Minute)
+			return store.Save(save, end, nil)
+		}
+		r, err := New(t.Context(), Config{Store: store, Grace: time.Second, Log: slog.New(slog.DiscardHandler), Kinds: []Kind{{Name: "k", Work: work}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, stop := context.WithCancel(t.Context())
+		over := make(chan struct{})
+		go func() { r.Run(ctx); close(over) }()
+		synctest.Wait()
+		rec := start(t, r, "k", "", "ann", Started)
+		stop()
+		<-over
+		time.Sleep(2 * time.Minute)
+		if got := store.state(rec.ID); got != Done {
+			t.Errorf("stored as %s, want done: the work's own save went through", got)
+		}
+	})
+}
+
+// An end the store did not take is written with the next one.
+func TestOwedEnd(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := &memory{}
+		full := errors.New("disk full")
+		work := func(_ context.Context, w *Run) error {
+			store.mu.Lock()
+			store.refuse = nil
+			if w.Input() != nil {
+				store.refuse = full
+			}
+			store.mu.Unlock()
+			return nil
+		}
+		r := begin(t, Config{Store: store, Kinds: []Kind{{Name: "k", Work: work}}})
+		first, _, err := r.Start(t.Context(), "k", "", "ann", "fill the disk")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := r.Wait(t.Context(), first.ID); err != nil || got.State != Done || store.state(first.ID) != Waiting {
+			t.Fatalf("ended %+v, %v, stored %s", got, err, store.state(first.ID))
+		}
+		store.mu.Lock()
+		store.refuse = nil
+		store.mu.Unlock()
+		second := start(t, r, "k", "", "ann", Started)
+		if _, err := r.Wait(t.Context(), second.ID); err != nil || store.state(first.ID) != Done {
+			t.Errorf("the first is stored as %s, want done", store.state(first.ID))
 		}
 	})
 }

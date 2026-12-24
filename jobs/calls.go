@@ -91,9 +91,12 @@ func Calls(r *job.Runner) []api.Call {
 	}
 }
 
-// Start gives the call that starts kind at path. needs is its permission;
-// what turns the request into the job's target and input, or refuses.
+// Start gives the call that starts kind at path. needs is its permission,
+// never api.Public: a job belongs to somebody. what turns the request into the job's target and input, or refuses.
 func Start[In any](r *job.Runner, kind, path, needs, about string, what func(context.Context, In) (target string, input any, err error)) api.Call {
+	if needs == api.Public {
+		needs = "" // api.New refuses a call that names none
+	}
 	return api.Call{
 		Name: "jobs." + kind, Method: "POST", Path: path, Needs: needs, About: about, Status: http.StatusAccepted,
 		Codes: []api.Code{Running, TooMany, api.Stopping},
@@ -148,7 +151,7 @@ func refusal(err error) error {
 		{job.ErrFull, TooMany}, {job.ErrStopped, api.Stopping}, {errNotYours, NotYours},
 	} {
 		if errors.Is(err, known.err) {
-			return api.Refuse(known.code, "%s", known.code.About)
+			return api.Refuse(known.code, known.code.About)
 		}
 	}
 	return err

@@ -49,7 +49,8 @@ type Record struct {
 	ID      string    `json:"id"`
 	Kind    string    `json:"kind"`
 	Target  string    `json:"target,omitempty"` // what it works on, such as "sonarr"; "" when the kind has one target
-	By      []string  `json:"by"`               // who asked for it, ByTime among them when the schedule did
+	Starter string    `json:"starter"`          // who started it; the input is theirs, also after they left
+	By      []string  `json:"by"`               // who waits for it, ByTime among them when the schedule started or joined it
 	State   State     `json:"state"`
 	Phase   string    `json:"phase,omitempty"` // a code word of the work's own
 	Code    string    `json:"code,omitempty"`  // why it ended partly or failed
@@ -67,7 +68,8 @@ const ByTime = "time"
 // Store keeps the records over a restart. Its functions must not call the
 // Runner.
 type Store interface {
-	// Load gives every kept record, in any order.
+	// Load gives every kept record, in any order. The functions must heed ctx:
+	// a job waits for its Save.
 	Load(ctx context.Context) ([]Record, error)
 	// Save writes r under its ID and deletes the records with the IDs in drop.
 	Save(ctx context.Context, r Record, drop []string) error

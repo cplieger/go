@@ -25,6 +25,12 @@ const description = `{"paths": {
     "put": {"operationId": "people.save", "description": "Saves a person.", "x-permission": "people.manage",
       "parameters": [{"name": "id", "in": "path", "required": true}, {"name": "If-Match", "in": "header"}],
       "requestBody": {"content": {"application/json": {}}}}},
+  "/api/moved": {"post": {"operationId": "app.moved", "description": "Sends on.", "x-permission": "admin",
+      "requestBody": {"content": {"application/json": {}}}}},
+  "/api/gone": {"get": {"operationId": "app.gone", "description": "Ends in the middle.", "x-permission": "admin", "parameters": [{"name": "token", "in": "query"}]}},
+  "/api/roles/{role}": {"put": {"operationId": "roles.save", "description": "Saves a role.", "x-permission": "admin",
+      "parameters": [{"name": "role", "in": "path", "required": true}],
+      "requestBody": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/NewPerson"}}}}}},
   "/api/broken": {"post": {"operationId": "app.break", "description": "Fails.", "x-permission": "admin"}}},
   "components": {"schemas": {
     "NewPerson": {"properties": {"role": {"$ref": "#/components/schemas/Role"}}}, "Role": {"enum": ["a"]}, "Other": {}}}}`
@@ -34,6 +40,10 @@ func echo(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	body, _ := io.ReadAll(r.Body)
 	switch {
+	case r.URL.Path == "/api/moved":
+		http.Redirect(w, r, "/api/people", http.StatusTemporaryRedirect)
+	case r.URL.Path == "/api/gone":
+		panic(http.ErrAbortHandler)
 	case r.URL.Path == "/api/broken":
 		w.WriteHeader(http.StatusInternalServerError)
 		fmt.Fprint(w, `{"code":"internal_error"}`)
@@ -93,6 +103,11 @@ func TestCall(t *testing.T) {
 		{"address, header and body", "", []string{"call", "people.save", `{"id": "a/b", "If-Match": "\"3\"", "name": "Bo"}`}, Done, `PUT /api/people/a%2Fb`},
 		{"refused", "", []string{"call", "people.make", `{"name": "taken"}`}, Refused, `{"code":"taken"}`},
 		{"failed", "", []string{"call", "app.break"}, NotSure, `internal_error`},
+		{"no redirect is followed", "", []string{"call", "app.moved", `{"secret": 1}`}, Refused, ""},
+		{"ended in the middle", "", []string{"call", "app.gone", `{"token": "geheim"}`}, NotSure, ""},
+		{"a name in the address and the body", "", []string{"call", "roles.save", `{"role": "a"}`}, WrongUse, "give the body apart"},
+		{"the body apart", "", []string{"call", "roles.save", `{"role": "a", "body": {"role": "b"}}`}, Done, `"body":"{\"role\":\"b\"}"`},
+		{"something beside the body", "", []string{"call", "roles.save", `{"role": "a", "x": 1, "body": {}}`}, WrongUse, "does not take x"},
 		{"unknown call", "", []string{"call", "people.kill"}, WrongUse, "there are people.list, people.make, people.save"},
 		{"missing part of the address", "", []string{"call", "people.save", `{"name": "Bo"}`}, WrongUse, "id is missing"},
 		{"way out of the address", "", []string{"call", "people.save", `{"id": ".."}`}, WrongUse, "cannot stand in an address"},
@@ -106,6 +121,9 @@ func TestCall(t *testing.T) {
 			code, out, errs := run(socket, tt.stdin, tt.args...)
 			if code != tt.code || !strings.Contains(out+errs, tt.want) {
 				t.Errorf("Run(%q) = %d, out %q, err %q; want %d with %q", tt.args, code, out, errs, tt.code, tt.want)
+			}
+			if strings.Contains(out+errs, "geheim") {
+				t.Errorf("out %q, err %q show a part of the input", out, errs)
 			}
 			if tt.code == WrongUse && out != "" {
 				t.Errorf("out = %q, want words about the command on Err only", out)
@@ -127,7 +145,7 @@ func TestCallWithoutApp(t *testing.T) {
 // The list and the explanation need no running app.
 func TestCalls(t *testing.T) {
 	code, out, _ := run("/nowhere", "", "calls")
-	if want := "app.break\tadmin\tFails.\npeople.list\tpeople.read\tLists people.\n"; code != Done || !strings.HasPrefix(out, want) {
+	if want := "app.break\tadmin\tFails.\napp.gone\tadmin\tEnds in the middle.\napp.moved\tadmin\tSends on.\npeople.list\tpeople.read\tLists people.\n"; code != Done || !strings.HasPrefix(out, want) {
 		t.Errorf("calls = %d, %q; want it to begin %q", code, out, want)
 	}
 	code, out, _ = run("/nowhere", "", "calls", "people.make")

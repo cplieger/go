@@ -67,6 +67,23 @@ func read(description []byte) ([]call, error) {
 	return calls, nil
 }
 
+// bodyHas reports whether the JSON body has a field of that name.
+func (c call) bodyHas(name string) bool {
+	schema := dig(c.operation, "requestBody", "content", "application/json", "schema")
+	if ref, ok := schema["$ref"].(string); ok {
+		schema = dig(c.schemas, strings.TrimPrefix(ref, "#/components/schemas/"))
+	}
+	_, ok := dig(schema, "properties")[name]
+	return ok
+}
+
+func dig(v map[string]any, names ...string) map[string]any {
+	for _, n := range names {
+		v, _ = v[n].(map[string]any)
+	}
+	return v
+}
+
 // explain is what one call takes and answers, with every named schema it
 // reaches, so that nobody needs the whole description to use it.
 func (c call) explain() map[string]any {
