@@ -13,6 +13,7 @@ go get github.com/cplieger/go/outbound@latest
 | [site](site) | one pace for one foreign site: wait when told, stop after a refused key |
 | [ssrf](#ssrf) | requests to an address a stranger wrote |
 | [httpcache](#httpcache) | repeated reads at the price of a question |
+| [webpush](webpush) | a message to a browser whose page is closed |
 
 They stand on each other as transports: `httpclient.NewRetry(s.Wrap(httpclient.Transport()), ...)` repeats through a site's pace, and a request the site holds back is not repeated. With a cache the site comes last: `httpcache.NewRoundTripper(s.Wrap(...), ...)`, so that it hears what the server says now and not what was kept.
 

@@ -27,6 +27,7 @@ go runner.Run(ctx) // without it no job runs
 
 - **jobs:** `jobs.list`, `jobs.get`, `jobs.wait` for the end of one, `jobs.leave`, `jobs.cancel`, and with `Start` one call per kind: the kind `scan` is started by `scan.start`.
 - **problems:** `problems.list`, what is wrong right now, since when, and what helps.
+- **messages:** what an app has to say to people, in the page and by their browser, [below](#messages).
 - **settings:** for each section of an app's settings a call to read, to save and to try it, and for all together the fields, the history, export and import. It stands on `bolttable/settings`.
 - **copies:** `copies.list`, `copies.check`, `copies.restore` and `copies.take_back` for `bolttable/copies`. Making one is a job of the kind `copy`: `jobs.Start(runner, "copy", "/api/copies", copies.Make.Name, ...)`.
 - **stopped:** the commands for a stopped app, [below](#stopped).
@@ -41,6 +42,31 @@ var (
 ```
 
 Work that changes the store can save its result and its own end in one: `kept.Put(tx, run.End(job.Done, ""))`.
+
+## messages
+
+What somebody may want to act on, told in the open page, and by their browser when nobody has seen it there within ten seconds. Not for the health of the machine.
+
+```go
+var said = bolttable.Must(messages.Define(schema, "subflux.messages")) // beside the app's own tables
+
+told, calls, err := messages.New(ctx, said, messages.Config{
+	DB: db, Changes: changes, Holders: door.Holders, PersonOf: door.PersonOf, SessionOf: door.SessionOf,
+	Kinds: []messages.Kind{{Name: "site_refuses", About: "A site refuses the key.", Level: messages.Urgent, Needs: "sites.edit"}},
+	App: "subflux", Site: "https://subflux.example.org", Contact: "mailto:you@example.org", Sealer: sealer, // for the browsers
+})
+go told.Run(ctx) // beside the server; it sends to the browsers
+
+err = db.Update(ctx, func(tx *bolttable.Tx) error {
+	// ... the save itself; if it fails, nobody is told
+	return told.Raise(tx, messages.Message{Kind: "site_refuses", Subject: site.ID, To: "/settings/sites", Values: map[string]any{"site": site.Name}})
+})
+```
+
+- The same subject again replaces the older message, `Settle` takes it back, and after 30 days it ends by itself.
+- It carries a code and values; the words are the page's, also those the browser shows.
+- Each person chooses what they want to hear. A browser stops with the sign-in it was added with: give `told.Ended` and `told.SignedOut` to `access`.
+- Without `Site` and `Sealer` there are no browser messages, and the rest works. The browsers and the key for them are in no copy of the data.
 
 ## stopped
 
