@@ -49,11 +49,11 @@ const maxInput = 16 << 20
 // before a byte is read. An app that runs foreign code as its own user must
 // not call it, that code could use every call: it sets [Env.Open] instead.
 func Serve(ctx context.Context, path string, h http.Handler, log *slog.Logger) error {
-	ln, err := ownersock.Listen(ownersock.Config{Path: path, Logger: log})
+	ln, err := ownersock.Listen(path, log)
 	if err != nil {
 		return err
 	}
-	s := &http.Server{Handler: h, ConnContext: ownersock.ConnContext, ReadHeaderTimeout: 10 * time.Second}
+	s := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}
 	drained := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
 		defer close(drained)
@@ -199,15 +199,10 @@ func (e Env) overSocket(req *http.Request) (status int, kind string, code int) {
 		if ue, ok := errors.AsType[*url.Error](err); ok {
 			err = ue.Err // without the address, which holds parts of the input
 		}
-		oe, ok := errors.AsType[*ownersock.Error](err)
-		switch {
-		case !ok:
-			return 0, "", e.fail(NotSure, "no answer: %v", err)
-		case oe.Code == ownersock.CodePeerRefused:
-			// The app may also have ended in the middle of the call.
-			return 0, "", e.fail(NotSure, "%s: %s", oe.Code, oe.Hint)
+		if errors.Is(err, ownersock.ErrNotReached) {
+			return 0, "", e.fail(NotReached, "%v", err)
 		}
-		return 0, "", e.fail(NotReached, "%s: %s", oe.Code, oe.Hint)
+		return 0, "", e.fail(NotSure, "no answer, the app may have ended or refused this user: %v", err)
 	}
 	defer resp.Body.Close()
 	if _, err := io.Copy(e.Out, resp.Body); err != nil {

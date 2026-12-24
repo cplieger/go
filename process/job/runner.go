@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/cplieger/go/core/slogx"
-	"github.com/cplieger/go/process/scheduler"
 )
 
 // Second is what a second start of a kind and target does while the first
@@ -45,9 +44,7 @@ type Kind struct {
 	// Targets gives the targets Cadence starts; nil is the one target "".
 	Targets func() []string
 	Name    string
-	// Cadence starts the kind by itself, counted from its last end; the zero
-	// Cadence never does.
-	Cadence scheduler.Cadence
+	Cadence Cadence
 	Second  Second
 	Limit   time.Duration // the longest it may run; 0 is no limit
 	Keep    int           // how many ended jobs are kept; 0 is 20
@@ -159,7 +156,7 @@ func (r *Runner) keepLocked(rec Job) {
 	keep, timed := 20, false
 	if k := r.kinds[rec.Kind]; k != nil {
 		keep = k.Keep
-		_, timed = k.Cadence.Every()
+		timed = k.Cadence.timed()
 	}
 	n := 0
 	r.ended[rec.Kind] = slices.DeleteFunc(slices.Insert(r.ended[rec.Kind], 0, rec), func(old Job) bool {
@@ -421,7 +418,7 @@ func (r *Runner) verdict(ctx, work context.Context, err error) (State, string) {
 func (r *Runner) guarded(ctx context.Context, l *live) (err error) {
 	defer func() {
 		if v := recover(); v != nil {
-			r.cfg.Log.LogAttrs(ctx, slog.LevelError, "a job crashed", append([]slog.Attr{slog.String("job", l.rec.ID), slog.String("kind", l.kind.Name)}, slogx.PanicAttrs(v)...)...)
+			r.cfg.Log.ErrorContext(ctx, "a job crashed", "job", l.rec.ID, "kind", l.kind.Name, slogx.Panic(v))
 			err = Fail(CodeCrashed, nil)
 		}
 	}()
@@ -487,7 +484,7 @@ func (r *Runner) due(ctx context.Context) time.Time {
 }
 
 func (k *Kind) targets() []string {
-	if _, timed := k.Cadence.Every(); !timed {
+	if !k.Cadence.timed() {
 		return nil
 	}
 	if k.Targets == nil {
@@ -529,7 +526,7 @@ func (r *Runner) Next(kind, target string) (time.Time, bool) {
 	if k == nil {
 		return time.Time{}, false
 	}
-	if _, timed := k.Cadence.Every(); !timed || slices.ContainsFunc(r.live, func(l *live) bool { return l.kind == k && l.rec.Target == target }) {
+	if !k.Cadence.timed() || slices.ContainsFunc(r.live, func(l *live) bool { return l.kind == k && l.rec.Target == target }) {
 		return time.Time{}, false
 	}
 	last, ran := r.last[[2]string{kind, target}]
@@ -542,7 +539,7 @@ func (r *Runner) Next(kind, target string) (time.Time, bool) {
 		last.Ended = now()
 		r.last[[2]string{kind, target}] = last
 	}
-	return k.Cadence.Next(last.Ended, last.State == Done || last.State == Partly, 0), true
+	return k.Cadence.next(last.Ended, last.State == Done || last.State == Partly), true
 }
 
 func (r *Runner) close() {

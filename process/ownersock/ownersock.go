@@ -1,0 +1,185 @@
+// Package ownersock is a socket file only the app's own user can use, for
+// commands to the running app. Three things guard it: the folder is the
+// app's alone, the file is too, and each end asks the kernel who the other
+// is before a byte is read or written. The last one holds where a disk does
+// not keep rights, and against another user's program in the app's place.
+package ownersock
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/cplieger/go/core/filesafe"
+	"github.com/cplieger/go/core/slogx"
+)
+
+// ErrNotReached is a call that did not leave: no app is there, or the socket
+// belongs to another user.
+var ErrNotReached = errors.New("the app was not reached")
+
+// longest is the longest path of a socket the system takes.
+const longest = 107
+
+// Listen opens the socket at path, in a folder of its own that it makes if
+// needed. It fails while another app has it, after waiting ten seconds for
+// one that is just ending. Close removes the file.
+func Listen(path string, log *slog.Logger) (net.Listener, error) {
+	if len(path) > longest || !filepath.IsAbs(path) {
+		return nil, fmt.Errorf("the path of a socket is absolute and at most %d bytes long, not %q", longest, path)
+	}
+	if nobody() {
+		return nil, errors.New("commands need an app that runs as a user of its own: the system shows \"nobody\" for everybody it does not know")
+	}
+	dir, err := filesafe.Private(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	ctx, stop := context.WithTimeout(context.Background(), wait)
+	defer stop()
+	lock, err := dir.Lock(ctx, filepath.Base(path)+".lock")
+	if err != nil {
+		return nil, fmt.Errorf("another app has the socket: %w", err)
+	}
+	l, err := listen(path)
+	if err != nil {
+		lock.Close()
+		return nil, err
+	}
+	return &listener{UnixListener: l, lock: lock, log: log, refused: slogx.Rarely{Every: time.Minute}}, nil
+}
+
+// wait is how long Listen waits for an app that is ending.
+var wait = 10 * time.Second
+
+// listen is called with the lock held, so whatever socket is at path is dead.
+func listen(path string) (*net.UnixListener, error) {
+	info, err := os.Lstat(path)
+	switch {
+	case err == nil && info.Mode().Type() == fs.ModeSocket:
+		err = os.Remove(path)
+	case err == nil:
+		err = &fs.PathError{Op: "listen", Path: path, Err: errors.New("something else is there")}
+	case errors.Is(err, fs.ErrNotExist):
+		err = nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		l.Close()
+		return nil, err
+	}
+	return l, nil
+}
+
+type listener struct {
+	*net.UnixListener
+	lock    *filesafe.Lock
+	log     *slog.Logger
+	refused slogx.Rarely
+}
+
+// AcceptUnix must not be a way around Accept.
+func (l *listener) AcceptUnix() (*net.UnixConn, error) {
+	for {
+		c, err := l.UnixListener.AcceptUnix()
+		if err != nil {
+			return nil, err
+		}
+		user, err := peer(c)
+		if err == nil && user == os.Geteuid() {
+			return c, nil
+		}
+		c.Close()
+		l.refused.Do(func(skipped int) {
+			l.log.Warn("a command from another user was refused", "user", user, "error", err, "skipped", skipped)
+		})
+	}
+}
+
+func (l *listener) Accept() (net.Conn, error) {
+	c, err := l.AcceptUnix()
+	if err != nil {
+		return nil, err // not c, which would be an interface that is not nil
+	}
+	return c, nil
+}
+
+func (l *listener) Close() error {
+	return errors.Join(l.UnixListener.Close(), l.lock.Close())
+}
+
+// Client sends every request to the app at path, whatever its address says.
+// An error that is ErrNotReached means that nothing was sent.
+func Client(path string) *http.Client {
+	return &http.Client{Transport: &http.Transport{
+		DisableKeepAlives: true,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			c, err := dial(ctx, path)
+			if err != nil {
+				return nil, fmt.Errorf("%w: %w", ErrNotReached, err)
+			}
+			return c, nil
+		},
+	}}
+}
+
+func dial(ctx context.Context, path string) (net.Conn, error) {
+	c, err := (&net.Dialer{}).DialUnix(ctx, "unix", nil, &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		return nil, err
+	}
+	user, err := peer(c)
+	if err == nil && user != os.Geteuid() {
+		err = fmt.Errorf("it runs as user %d, and this command as %d; run it as the same user", user, os.Geteuid())
+	}
+	if err != nil {
+		c.Close()
+		return nil, err
+	}
+	return c, nil
+}
+
+// peer is the user of the other end: who connected, or who listens. It is a
+// variable so that a test can be somebody else.
+var peer = func(c *net.UnixConn) (int, error) {
+	raw, err := c.SyscallConn()
+	if err != nil {
+		return -1, err
+	}
+	var who *syscall.Ucred
+	var asked error
+	if err := raw.Control(func(fd uintptr) {
+		who, asked = syscall.GetsockoptUcred(int(fd), syscall.SOL_SOCKET, syscall.SO_PEERCRED)
+	}); err != nil {
+		return -1, err
+	}
+	if asked != nil {
+		return -1, asked
+	}
+	return int(who.Uid), nil
+}
+
+// nobody reports whether this process has the number the system also shows
+// for every user it cannot name, as from outside a container.
+var nobody = func() bool {
+	me := strconv.Itoa(os.Geteuid())
+	text, err := os.ReadFile("/proc/sys/kernel/overflowuid")
+	return me == "65534" || err == nil && me == strings.TrimSpace(string(text))
+}

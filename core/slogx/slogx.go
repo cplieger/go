@@ -1,0 +1,123 @@
+// Package slogx sets up an app's log the way all our apps do: to standard
+// error, as text or JSON, in UTC, at a level that can change while it runs.
+package slogx
+
+import (
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Setup makes the app's log the default one. level and format are the
+// settings of the app, see New.
+func Setup(level, format string) (*slog.LevelVar, error) {
+	log, at, err := New(os.Stderr, level, format)
+	if err == nil {
+		slog.SetDefault(log)
+	}
+	return at, err
+}
+
+// New returns a log that writes to w. level is debug, info, warn or error,
+// empty for info; format is text or json, empty for text. What New returns
+// beside the log changes the level later.
+func New(w io.Writer, level, format string) (*slog.Logger, *slog.LevelVar, error) {
+	at := new(slog.LevelVar)
+	l, err := ParseLevel(level)
+	if err != nil {
+		return nil, nil, err
+	}
+	at.Set(l)
+	opts := &slog.HandlerOptions{Level: at, ReplaceAttr: replace}
+	switch strings.ToLower(strings.TrimSpace(format)) {
+	case "", "text":
+		return slog.New(slog.NewTextHandler(w, opts)), at, nil
+	case "json":
+		return slog.New(slog.NewJSONHandler(w, opts)), at, nil
+	}
+	return nil, nil, fmt.Errorf("the format of the log is text or json, not %.12q", format)
+}
+
+// ParseLevel reads debug, info, warn, warning or error, empty for info.
+func ParseLevel(s string) (slog.Level, error) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "debug":
+		return slog.LevelDebug, nil
+	case "", "info":
+		return slog.LevelInfo, nil
+	case "warn", "warning":
+		return slog.LevelWarn, nil
+	case "error":
+		return slog.LevelError, nil
+	}
+	return 0, fmt.Errorf("the level of the log is debug, info, warn or error, not %.12q", s)
+}
+
+// unasked begins a line net/http writes by itself when a server sends
+// something nobody asked for. What follows is the server's text, which can
+// repeat a password it was sent.
+const unasked = "Unsolicited response received on idle HTTP channel"
+
+func replace(groups []string, a slog.Attr) slog.Attr {
+	if len(groups) > 0 {
+		return a
+	}
+	switch {
+	case a.Key == slog.TimeKey && a.Value.Kind() == slog.KindTime:
+		a.Value = slog.TimeValue(a.Value.Time().UTC())
+	case a.Key == slog.MessageKey:
+		if before, _, found := strings.Cut(a.Value.String(), unasked); found {
+			a.Value = slog.StringValue(before + unasked)
+		}
+	}
+	return a
+}
+
+// Panic is what a recovered panic is logged with: its value and where it
+// happened. Call it in the deferred function itself.
+func Panic(v any) slog.Attr {
+	pcs := make([]uintptr, 32)
+	frames := runtime.CallersFrames(pcs[:runtime.Callers(2, pcs)])
+	var where []string
+	for {
+		f, more := frames.Next()
+		if !strings.HasPrefix(f.Function, "runtime.") {
+			where = append(where, fmt.Sprintf("%s %s:%d", f.Function, path.Base(f.File), f.Line))
+		}
+		if !more {
+			break
+		}
+	}
+	return slog.Group("panic", "value", fmt.Sprintf("%.300v", v), "at", strings.Join(where, "\n"))
+}
+
+// Rarely lets something be said at most once in Every, for a line that
+// somebody outside could cause again and again.
+type Rarely struct {
+	Every   time.Duration
+	mu      sync.Mutex
+	last    time.Time
+	skipped int
+}
+
+// Do calls say with the number of calls it left out since the last time, or
+// leaves this one out.
+func (r *Rarely) Do(say func(skipped int)) {
+	r.mu.Lock()
+	now := time.Now()
+	if !r.last.IsZero() && now.Sub(r.last) < r.Every {
+		r.skipped++
+		r.mu.Unlock()
+		return
+	}
+	skipped := r.skipped
+	r.last, r.skipped = now, 0
+	r.mu.Unlock()
+	say(skipped)
+}

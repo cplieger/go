@@ -180,7 +180,7 @@ func testCall(t *testing.T, env Env) {
 
 func TestCallWithoutApp(t *testing.T) {
 	code, out, errs := run(filepath.Join(t.TempDir(), "none.sock"), "", "call", "people.list")
-	if code != NotReached || out != "" || !strings.Contains(errs, "admin_unavailable") {
+	if code != NotReached || out != "" || !strings.Contains(errs, "the app was not reached") {
 		t.Errorf("Run = %d, %q, %q; want %d and why", code, out, errs, NotReached)
 	}
 }

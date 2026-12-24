@@ -29,6 +29,7 @@ numbers.Read("conditions", func(ctx context.Context) error { // each time somebo
 serve.Config{Metrics: numbers, Count: numbers.Requests()} // http_requests_total, http_request_duration_seconds
 ```
 
+- **A number is kept once.** For one that is also in a chart or a list, the app's stored figure is the source: the page reads it through a call, and `Read` asks the same function when Prometheus comes. Never count it a second time here.
 - **Labels are public.** Whoever reads the page sees them all: no names, titles or addresses. A label whose values never repeat fills Prometheus; one warning comes at 2,000.
 - **`Gauge.Only`** is for one state of many: this one is 1, the others are 0. **`Histogram`** counts how long things take.
 - **`subflux_build_info`** and seven numbers about the process come by themselves, under the names Go dashboards look for: start, processor time, memory, open files, goroutines, heap, Go version.

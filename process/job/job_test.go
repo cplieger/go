@@ -12,8 +12,6 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
-
-	"github.com/cplieger/go/process/scheduler"
 )
 
 // memory is a store that remembers every save, so a test sees what a restart
@@ -316,12 +314,12 @@ func TestStoreRefuses(t *testing.T) {
 
 // By time: at once when it never ran, then from its last end, over a restart,
 // and a last end in the future does not hold it back.
-func TestCadence(t *testing.T) {
+func TestTimedStarts(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		store := &memory{}
 		var runs []time.Time
 		began := time.Now()
-		kind := Kind{Name: "copy", Cadence: scheduler.Scheduled(time.Hour), Work: func(ctx context.Context, w *Run) error {
+		kind := Kind{Name: "copy", Cadence: Every(time.Hour), Work: func(ctx context.Context, w *Run) error {
 			runs = append(runs, time.Now())
 			return sleep(time.Minute)(ctx, w)
 		}}
@@ -354,7 +352,7 @@ func TestCadence(t *testing.T) {
 		store := &memory{recs: map[string]Job{"a": {ID: "a", Kind: "copy", State: Done, Asked: ahead, Ended: ahead}}}
 		runs := 0
 		work := func(context.Context, *Run) error { runs++; return nil }
-		begin(t, Config{Store: store, Kinds: []Kind{{Name: "copy", Cadence: scheduler.Scheduled(time.Hour), Work: work}}})
+		begin(t, Config{Store: store, Kinds: []Kind{{Name: "copy", Cadence: Every(time.Hour), Work: work}}})
 		time.Sleep(150 * time.Minute)
 		synctest.Wait()
 		if runs != 2 {
@@ -366,7 +364,7 @@ func TestCadence(t *testing.T) {
 		store := &memory{}
 		runs := 0
 		kind := Kind{
-			Name: "scan", Keep: 1, Cadence: scheduler.Scheduled(time.Hour), Targets: func() []string { return []string{"a", "b", "c"} },
+			Name: "scan", Keep: 1, Cadence: Every(time.Hour), Targets: func() []string { return []string{"a", "b", "c"} },
 			Work: func(context.Context, *Run) error { runs++; return nil },
 		}
 		begin(t, Config{Store: store, Kinds: []Kind{kind}})

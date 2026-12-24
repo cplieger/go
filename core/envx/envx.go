@@ -1,87 +1,161 @@
+// Package envx reads the few settings an app takes from its environment, and
+// says all that is wrong with them at once:
+//
+//	env := envx.New(os.LookupEnv)
+//	listen := env.String("LISTEN_ADDR", ":8080")
+//	every := env.Duration("SCAN_EVERY", 6*time.Hour)
+//	token := env.Secret("GITHUB_TOKEN") // or the file GITHUB_TOKEN_FILE names
+//	if err := env.Err(); err != nil {
+//		return err // every wrong setting, with its name and what it wants
+//	}
+//
+// Spaces around a value do not count, except in a secret, and an empty value
+// is as good as none.
 package envx
 
 import (
 	"errors"
-	"log/slog"
+	"fmt"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
+
+	"github.com/cplieger/go/core/filesafe"
+	"github.com/cplieger/go/core/masked"
 )
 
-// String returns the value of the environment variable key, empty when it is
-// unset or empty; use os.LookupEnv to tell those apart. It does not trim, so a
-// whitespace-only value counts as set.
-//
-// String takes no fallback because a (key, fallback) pair of strings can be
-// transposed silently. Compose the default with [cmp.Or]:
-//
-//	addr := cmp.Or(envx.String(listenKey), ":8080")
-func String(key Key) string {
-	return Source{}.String(key)
+// maxSecret is the largest file a secret is read from.
+const maxSecret = 1 << 20
+
+// Env reads settings and remembers what was wrong. It is for one goroutine.
+type Env struct {
+	lookup func(string) (string, bool)
+	errs   []error
 }
 
-// Bool returns the boolean value of the environment variable key, or fallback
-// when it is unset, empty or whitespace only. It accepts true/1/yes/on and
-// false/0/no/off, case-insensitive, with surrounding whitespace ignored. Any
-// other value logs one Warn through slog's default logger, naming the key and
-// the accepted spellings but never the value or the fallback, and returns
-// fallback.
-func Bool(key Key, fallback bool) bool {
-	return Source{}.Bool(key, fallback)
+// New reads with lookup, which is os.LookupEnv or a test's own.
+func New(lookup func(string) (string, bool)) *Env { return &Env{lookup: lookup} }
+
+// Err is everything that was wrong so far, nil if nothing was.
+func (e *Env) Err() error { return errors.Join(e.errs...) }
+
+func (e *Env) wrong(name, format string, args ...any) {
+	e.errs = append(e.errs, fmt.Errorf("setting %s: "+format, append([]any{name}, args...)...))
 }
 
-// Int returns the integer value of the environment variable key, or fallback
-// when the variable is unset, empty or whitespace only. A set-but-unparseable
-// value logs one Warn through slog's default logger, never carrying the
-// value, and returns fallback.
-func Int(key Key, fallback int) int {
-	return Source{}.Int(key, fallback)
+func (e *Env) get(name string) string {
+	v, _ := e.lookup(name)
+	return strings.TrimSpace(v)
 }
 
-// Duration returns the value of the environment variable key, trimmed and
-// parsed with time.ParseDuration ("30s", "6h", "1h30m"), or fallback when it
-// is unset, empty or whitespace only. The only accepted unitless spellings
-// are "0", "+0" and "-0", so a bare "30" is malformed. A malformed value logs
-// one Warn through slog's default logger, never carrying the value, and
-// returns fallback.
-func Duration(key Key, fallback time.Duration) time.Duration {
-	return Source{}.Duration(key, fallback)
-}
-
-// parseEnv is the one trim-and-parse core of every parsing getter, tolerant and
-// strict, package-level and on Source, so their rules cannot drift. Empty after
-// trimming is unset (ok false, no error).
-func (s Source) parseEnv[T any](key Key, parse func(string) (T, error)) (value T, ok bool, err error) {
-	raw := strings.TrimSpace(s.getenv(key))
-	if raw == "" {
-		return value, false, nil
+// String returns the setting, or def if there is none.
+func (e *Env) String(name, def string) string {
+	if v := e.get(name); v != "" {
+		return v
 	}
-	v, err := parse(raw)
-	if err != nil {
-		return value, false, err
-	}
-	return v, true, nil
+	return def
 }
 
-// errNotBool is parseBool's refusal; callers render boolForm instead.
-var errNotBool = errors.New("not a boolean")
+// Must returns the setting; it is wrong if there is none.
+func (e *Env) Must(name string) string {
+	v := e.get(name)
+	if v == "" {
+		e.wrong(name, "it is missing")
+	}
+	return v
+}
 
-// parseBool decides the boolean spelling of an already-trimmed value.
-func parseBool(v string) (bool, error) {
-	switch strings.ToLower(v) {
+// Bool returns true for true, 1, yes and on, and false for their opposites.
+func (e *Env) Bool(name string, def bool) bool {
+	switch v := e.get(name); strings.ToLower(v) {
+	case "":
+		return def
 	case "true", "1", "yes", "on":
-		return true, nil
+		return true
 	case "false", "0", "no", "off":
-		return false, nil
+		return false
 	default:
-		return false, errNotBool
+		e.wrong(name, "%s is neither true nor false", show(v))
+		return def
 	}
 }
 
-// warnMalformed logs key's malformed value of form f by its key and the
-// reason in fixed words, never the value, which may be a secret wired to the
-// wrong key, nor the fallback, which the app may have built from data; the
-// operator reads the variable where it is set, and the app's docs give the
-// default.
-func warnMalformed(key Key, f form, err error) {
-	slog.Warn("envx.value.malformed", "key", key.name, "reason", f.reason(err))
+// Int returns a whole number from least to most.
+func (e *Env) Int(name string, def, least, most int) int {
+	v := e.get(name)
+	if v == "" {
+		return def
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < least || n > most {
+		e.wrong(name, "%s is no whole number from %d to %d", show(v), least, most)
+		return def
+	}
+	return n
+}
+
+// Duration returns a time such as 30s, 1h30m or 6h, not below 0.
+func (e *Env) Duration(name string, def time.Duration) time.Duration {
+	v := e.get(name)
+	if v == "" {
+		return def
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d < 0 {
+		e.wrong(name, "%s is no time such as 30s, 1h30m or 6h", show(v))
+		return def
+	}
+	return d
+}
+
+// Secret returns the secret in name, or in the file that name_FILE holds the
+// path of, as Docker secrets give it. It is zero if both are missing. Both at
+// once, an empty file and one that cannot be read are wrong: an app must not
+// start without the protection somebody meant to give it.
+func (e *Env) Secret(name string) masked.Secret {
+	value, set := e.lookup(name)
+	path := e.get(name + "_FILE")
+	switch {
+	case path == "":
+		if _, set := e.lookup(name + "_FILE"); set {
+			e.wrong(name+"_FILE", "it is empty; give the path of the file, or leave it out")
+		}
+		if set && blank(value) {
+			e.wrong(name, "it is empty; set it, or leave it out")
+			return masked.Secret{}
+		}
+		return masked.NewSecret(strings.TrimRight(value, "\r\n"))
+	case value != "":
+		e.wrong(name, "%s_FILE is set too; keep one of them", name)
+		return masked.Secret{}
+	}
+	text, err := filesafe.ReadFile(path, maxSecret)
+	secret := strings.TrimRight(string(text), "\r\n")
+	switch {
+	case err != nil:
+		e.wrong(name+"_FILE", "%w", err)
+	case blank(secret):
+		e.wrong(name+"_FILE", "%s is empty", path)
+	default:
+		return masked.NewSecret(secret)
+	}
+	return masked.Secret{}
+}
+
+// blank reports whether s has nothing a person can see, such as a line end or
+// the mark some editors put at the start of a file.
+func blank(s string) bool {
+	return strings.TrimFunc(s, func(r rune) bool { return unicode.IsSpace(r) || unicode.Is(unicode.Cf, r) }) == ""
+}
+
+// show is a mistyped value for a message. Somebody may have put a password in
+// the wrong place, so it shows only what looks like a short number or word.
+func show(v string) string {
+	word := len(v) <= 5 && strings.Trim(strings.ToLower(v), "abcdefghijklmnopqrstuvwxyz") == ""
+	number := len(v) <= 12 && strings.ContainsAny(v[:1], "+-.0123456789")
+	if word || number {
+		return strconv.Quote(v)
+	}
+	return "its value"
 }
