@@ -218,7 +218,8 @@ func (e *Error) withValue(v string) *Error {
 
 // AddressPolicy controls whether a resolved IP address is allowed or denied.
 // Return true to allow the connection, false to block it.
-// The default policy (used when none is provided) is [IsPublicAddr].
+// The default policy (used when none is provided) is [IsPublicAddr] and no
+// address of this machine or of an IPv6 network it is part of.
 type AddressPolicy func(addr netip.Addr) bool
 
 // Resolver abstracts DNS resolution for testing and custom environments.
@@ -249,7 +250,7 @@ type transportConfig struct {
 // WithAddressPolicy sets a custom allow/deny policy for resolved IP addresses.
 // The policy is called after unmapping IPv4-mapped IPv6 addresses, and never
 // with a zoned or invalid address, which is refused as [KindNonPublicIP].
-// A nil policy is ignored (the default [IsPublicAddr] policy is retained).
+// A nil policy is ignored (the default policy is retained).
 func WithAddressPolicy(p AddressPolicy) TransportOption {
 	return func(c *transportConfig) {
 		if p != nil {
@@ -1339,7 +1340,7 @@ func (g guarded) CloseIdleConnections() {
 
 func safeTransport(opts []TransportOption) (*http.Transport, *urlJudge) {
 	cfg := transportConfig{
-		policy: isPublicAddr,
+		policy: defaultPolicy,
 		dialer: &net.Dialer{
 			Timeout:   10 * time.Second,
 			KeepAlive: 30 * time.Second,
@@ -1354,7 +1355,7 @@ func safeTransport(opts []TransportOption) (*http.Transport, *urlJudge) {
 	}
 	// A custom WithAddressPolicy denial reports KindPolicyDenied (the
 	// documented "custom policy rejected the IP" kind); the default
-	// isPublicAddr policy keeps reporting KindNonPublicIP.
+	// policy keeps reporting KindNonPublicIP.
 	denyKind := KindNonPublicIP
 	if cfg.policyIsCustom {
 		denyKind = KindPolicyDenied
