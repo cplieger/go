@@ -46,7 +46,10 @@ Commands that need the app stopped: `restore` lists the copies or brings one bac
 stopped.NewKey("new-key", "Gives the sealed values a new key.", keyFile, stopped.Sealed{
 	Path: store, // one entry for every file with sealed values: what is left out can never be read again
 	Change: func(ctx context.Context, both, fresh *sealed.Sealer) error {
-		// Open each value with both, seal it with fresh, and store it.
+		return bolttable.Rewrite(ctx, store, schema, bolttable.Options{Key: bolttable.Key{ID: fresh.ID(), Has: both.Has}},
+			func(ctx context.Context, tx *bolttable.Tx) error {
+				// Open each value with both, seal it with fresh, and store it.
+			})
 	},
 })
 ```

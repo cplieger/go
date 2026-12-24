@@ -97,7 +97,8 @@ type Sealed struct {
 	// Change seals every value in it anew: opened with both, sealed with
 	// fresh, on the disk when it returns nil, and no kept file left that needs
 	// the old key. It locks the file, and may be called again for one that is
-	// partly or wholly new.
+	// partly or wholly new. For a bolttable store it is a bolttable.Rewrite
+	// with fresh as the Key.
 	Change func(ctx context.Context, both, fresh *sealed.Sealer) error
 }
 

@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -108,16 +107,11 @@ func open(dir *filesafe.Dir, path string) (*KeyFile, error) {
 // Sealer seals with the key of the file.
 func (f *KeyFile) Sealer() *Sealer { return f.sealer }
 
-// ID is the number of the key that seals. It tells nothing about the key, only
-// that two files with the same number have the same one. A data file that
-// carries it can tell a foreign key from a damaged value: see Has.
-func (f *KeyFile) ID() string { return f.sealer.ring()[0].id }
+// ID is [Sealer.ID] of the file's Sealer.
+func (f *KeyFile) ID() string { return f.sealer.ID() }
 
-// Has reports whether the file holds the key with this number. While the key
-// is being changed it holds two, and a data file may carry either.
-func (f *KeyFile) Has(id string) bool {
-	return slices.ContainsFunc(f.sealer.ring(), func(k key) bool { return k.id == id })
-}
+// Has is [Sealer.Has] of the file's Sealer.
+func (f *KeyFile) Has(id string) bool { return f.sealer.Has(id) }
 
 // Exposed reports whether every user of the computer can read the key.
 func (f *KeyFile) Exposed() bool { return f.exposed }

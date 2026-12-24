@@ -141,3 +141,11 @@ func BenchmarkOpen(b *testing.B) {
 		}
 	}
 }
+
+// Each Sealer names its own key and knows no other.
+func TestSealerID(t *testing.T) {
+	a, b := NewEphemeral(), NewEphemeral()
+	if a.ID() == "" || a.ID() == b.ID() || !a.Has(a.ID()) || a.Has(b.ID()) || a.Has("") {
+		t.Errorf("IDs %q and %q: want two, each known to its own Sealer alone", a.ID(), b.ID())
+	}
+}

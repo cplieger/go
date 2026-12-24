@@ -70,6 +70,17 @@ var b64 = base64.RawURLEncoding.Strict()
 // tests and for an app that stores nothing.
 func NewEphemeral() *Sealer { return newSealer(newKey()) }
 
+// ID is the number of the key that seals. It tells nothing about the key, only
+// that two with the same number are the same. A data file that carries it can
+// tell a foreign key from a damaged value: see Has.
+func (s *Sealer) ID() string { return s.ring()[0].id }
+
+// Has reports whether s opens what the key with this number sealed. While the
+// key is being changed there are two, and a data file may carry either.
+func (s *Sealer) Has(id string) bool {
+	return slices.ContainsFunc(s.ring(), func(k key) bool { return k.id == id })
+}
+
 func newSealer(keys ...key) *Sealer {
 	s := &Sealer{keys: new(atomic.Pointer[[]key])}
 	s.set(keys...)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
@@ -54,7 +55,14 @@ type scanStart struct {
 }
 
 func open(ctx context.Context) (*shelf, error) {
-	db, err := bolttable.Open(ctx, store, schema, bolttable.Options{Name: "shelf"})
+	key, err := sealed.OpenKeyFile(keyFile)
+	if _, none := os.Stat(store); errors.Is(err, fs.ErrNotExist) && errors.Is(none, fs.ErrNotExist) {
+		key, err = sealed.CreateKeyFile(keyFile) // only for a new app: with data there, the lost key must come back
+	}
+	if err != nil {
+		return nil, err
+	}
+	db, err := bolttable.Open(ctx, store, schema, bolttable.Options{Name: "shelf", Key: bolttable.Key{ID: key.ID(), Has: key.Has}})
 	if err != nil {
 		return nil, err
 	}
@@ -109,19 +117,15 @@ func begin(ctx context.Context) (http.Handler, func() error, error) {
 
 // newKey seals every password again.
 func newKey(ctx context.Context, both, fresh *sealed.Sealer) error {
-	db, err := bolttable.Open(ctx, store, schema, bolttable.Options{Name: "shelf"})
-	if err != nil {
-		return err
-	}
-	err = db.Update(ctx, func(tx *bolttable.Tx) error {
+	options := bolttable.Options{Name: "shelf", Key: bolttable.Key{ID: fresh.ID(), Has: both.Has}}
+	return bolttable.Rewrite(ctx, store, schema, options, func(_ context.Context, tx *bolttable.Tx) error {
 		again := map[string]string{}
 		if err := passwords.Scan(tx.Read(), bolttable.Range{}, func(name string, text *string) (bool, error) {
 			plain, err := both.Open(sealed.Purpose("password/"+name), *text)
 			if err != nil {
 				return false, fmt.Errorf("%s: %w", name, err)
 			}
-			sealedAgain, err := fresh.Seal(sealed.Purpose("password/"+name), plain)
-			again[name] = sealedAgain
+			again[name], err = fresh.Seal(sealed.Purpose("password/"+name), plain)
 			return true, err
 		}); err != nil {
 			return err
@@ -133,7 +137,6 @@ func newKey(ctx context.Context, both, fresh *sealed.Sealer) error {
 		}
 		return nil
 	})
-	return errors.Join(err, db.Close(ctx))
 }
 
 // A whole app without a page: "shelf" serves, and beside it or without it
