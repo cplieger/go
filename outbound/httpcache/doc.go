@@ -1,21 +1,19 @@
-// Package httpcache is an in-memory revalidation cache for HTTP GET requests.
-// It keeps earlier answers and replays each one's validator (If-None-Match or
-// If-Modified-Since), and serves a held answer only when the server answers
-// 304 Not Modified in the same exchange. Nothing is served on age.
+// Package httpcache makes repeated GET requests cheap. It keeps answers in
+// memory and asks the server each time whether its copy still holds
+// (If-None-Match, If-Modified-Since); on a 304 the kept body is the answer.
+// Nothing is ever answered without the server, so a read is never out of date.
+// GitHub does not count such a 304 against the rate limit.
 //
-// [NewRoundTripper] puts the cache beneath any [net/http.Client].
-// [New] with [Cache.Begin] is the same cache for code that sends, reads and
-// decodes its own answers, sent through a [Guard]. Retries are not this
-// package's job: put github.com/cplieger/go/httpclient/v2's RetryRoundTripper
-// beneath the cache.
+// [NewRoundTripper] puts it under an http.Client. [New] is for a client that
+// decodes its answers and keeps what it decoded.
 //
-// A nil next given to [NewRoundTripper] or [Guard] sends through one transport
-// from httpclient's Transport, built when this package initialized and shared
-// by every nil next. It dials every host direct, never reads HTTP_PROXY or
-// HTTPS_PROXY, and no change another package makes to
-// [net/http.DefaultTransport] reaches it: pass a transport built with
-// httpclient's WithProxy to use a proxy.
+// An answer belongs to its whole request: the host, the URL and every header,
+// the credential among them. Two callers with different credentials never get
+// each other's answer. That holds too when something beneath the cache adds a
+// credential, since an answer to another request than the one asked for is
+// neither kept nor served; it only makes the cache useless, so add credentials
+// above it.
 //
-// docs/caching.md holds the full contract: what is kept, when a 304 serves
-// it, the key and the memory bound.
+// Not kept are: anything but a 200, an answer without a validator, one that says
+// no-store or whose request did, and one that came over a redirect.
 package httpcache

@@ -6,336 +6,191 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"slices"
-	"strings"
 
 	"github.com/cplieger/go/outbound/httpclient"
 )
 
-// ReadConfig is what one read begins with.
+// maxNotModified is how much of a 304's body is read. A 304 has none.
+const maxNotModified = 8 << 20
+
+// ReadConfig configures one [Read].
 type ReadConfig struct {
-	// Discarded takes the header of an answer the read drops: a resent 304's,
-	// and a 304 that fails the read. Nil ignores them.
+	// Discarded gets the header of each answer that the read drops, for a client
+	// that watches its rate limit; nil for not.
 	Discarded func(http.Header)
-	// Variant names what the owner keeps of an answer, such as the Go type it
-	// decodes into. Reads that differ only in Variant never serve each other.
+	// Variant names what the client keeps, such as the type it decodes into. Reads
+	// with different ones do not share.
 	Variant string
-	// Store looks the read up and keeps its answer, for a GET only: a request
-	// sent by another method is neither looked up nor kept. It is false on a
-	// cache that holds nothing.
+	// Store turns the cache on for this read.
 	Store bool
-	// Resend sends a 304 nothing held may serve once more without a validator.
+	// Resend asks once more, for the whole answer, when a 304 cannot be served.
 	Resend bool
 }
 
-// errSentTwice is what a second [Read.Send] fails with.
-var errSentTwice = errors.New("httpcache: a Read is sent once")
-
-// Read is one read through a [Cache], begun by [Cache.Begin]. It is not
-// safe for concurrent use.
+// Read is one read through a [Cache], for one goroutine.
 type Read struct {
-	err   error
-	cache *Cache
-	kept  *pageEntry
-	cfg   ReadConfig
-	rv    revalidation
-	sent  bool
-	done  bool
-	hit   bool
+	err      error
+	cache    *Cache
+	kept     *entry // what the read leaves in the cache
+	held     *entry // what it asked the server about
+	key      string // "" while nothing was sent through the cache
+	cfg      ReadConfig
+	gen      int
+	billed   bool // the request had no Authorization header
+	serves   bool
+	answered bool
+	sent     bool
+	done     bool
+	hit      bool
 }
 
-// Begin starts one read.
+// Begin starts a read. A client then calls, in this order: Send; [Read.Answered]
+// once it has the whole body; [Read.Serve], whose body it decodes when there is
+// one; [Read.Keep] when it did decode a 200; and [Read.Finish] in every case.
 func (c *Cache) Begin(cfg ReadConfig) *Read {
-	cfg.Store = cfg.Store && c.on()
-	return &Read{cache: c, cfg: cfg}
+	cfg.Store = cfg.Store && c.max > 0
+	return &Read{cache: c, cfg: cfg, gen: c.generation()}
 }
 
-// Send runs the read's attempts through send: the first, and with Resend the one
-// a 304 nothing held may serve forces. send builds the request, calls prepare on
-// it after every other header is set, and sends what prepare returns, beneath a
-// [Guard]. prepare keys the request and, on the first attempt, sets the held
-// entry's validator. Send answers the last attempt's response and error as send
-// returned them, a refused redirect's response beside its error included; a 304
-// whose body fails to read, with Resend unset or on the resend, fails with that
-// read's error. A read is sent once; a second Send sends nothing and fails.
+// Send sends the request through send, and once more without a validator when the
+// server answers 304 and nothing kept may be served for it. send builds the
+// request, calls prepare on it once it has all its headers, and sends what
+// prepare returns. A read is sent once.
 func (r *Read) Send(send func(prepare func(*http.Request) *http.Request) (*http.Response, error)) (*http.Response, error) {
 	if r.sent {
-		return nil, errSentTwice
+		return nil, errors.New("httpcache: a Read is sent once")
 	}
 	r.sent = true
-	resp, rv, err := r.cache.exchange(r.cfg, send)
-	r.rv = rv
-	return resp, err
+	resp, err := send(func(req *http.Request) *http.Request { return r.prepare(req, true) })
+	if err != nil || resp.StatusCode != http.StatusNotModified {
+		return resp, err
+	}
+	err = buffer(resp)
+	if err == nil && r.held != nil && r.answersIt(resp) && r.held.servedBy(r.cache.held, resp.Header) && r.gen == r.cache.generation() {
+		r.serves = true
+		return resp, nil
+	}
+	if !r.cfg.Resend {
+		return r.unlessFailed(resp, err)
+	}
+	r.discard(resp)
+	if r.key != "" {
+		r.cache.put(r.key, r.gen, nil)
+	}
+	resp, err = send(func(req *http.Request) *http.Request { return r.prepare(req, false) })
+	if err != nil || resp.StatusCode != http.StatusNotModified {
+		return resp, err
+	}
+	return r.unlessFailed(resp, buffer(resp))
 }
 
-// Answered records that the owner read the answer Send returned in full, and
-// reports whether State counts this read, as a hit or a miss.
+// buffer reads the body of a 304 and puts it back.
+func buffer(resp *http.Response) error {
+	body, err := httpclient.ReadLimitedBody(resp.Body, maxNotModified)
+	resp.Body = io.NopCloser(bytes.NewReader(body))
+	return err
+}
+
+func (r *Read) unlessFailed(resp *http.Response, err error) (*http.Response, error) {
+	if err != nil {
+		r.discard(resp)
+		return nil, err
+	}
+	return resp, nil
+}
+
+func (r *Read) discard(resp *http.Response) {
+	if r.cfg.Discarded != nil {
+		r.cfg.Discarded(resp.Header)
+	}
+}
+
+// prepare names the request and, when ask is set, adds the validator of what is
+// kept for it.
+func (r *Read) prepare(req *http.Request, ask bool) *http.Request {
+	r.key, r.held = "", nil
+	if !r.cfg.Store || req.Method != http.MethodGet || noStore(req.Header) {
+		return req
+	}
+	r.key = key(r.cfg.Variant, req)
+	r.billed = req.Header.Get("Authorization") == ""
+	if !ask {
+		return req
+	}
+	r.held = r.cache.lookup(r.key)
+	switch {
+	case r.held == nil:
+	case r.held.etag != "":
+		req.Header.Set("If-None-Match", r.held.etag)
+	default:
+		req.Header.Set("If-Modified-Since", r.held.modified)
+	}
+	return req
+}
+
+// answersIt reports whether resp answers the request that was prepared. After a
+// redirect, or when a transport beneath changed the request, it answers another
+// one, and the kept answer has nothing to do with it.
+func (r *Read) answersIt(resp *http.Response) bool {
+	return r.key != "" && resp.Request != nil && resp.Request.Method == http.MethodGet && key(r.cfg.Variant, resp.Request) == r.key
+}
+
+// Answered says that the client has the whole answer, and reports whether State
+// counts the read.
 func (r *Read) Answered() bool {
-	r.rv.answered = r.rv.cacheable
-	return r.rv.answered
+	r.answered = r.key != ""
+	return r.answered
 }
 
-// Serve answers a 304 the held copy serves: the 304's header with each held
-// field it omits, a copy of the held body, and ok. ok is false for any other
-// answer, a 304 the cache refused included, which the owner treats as the 304 it
-// is. A served 304 carrying no-store forgets the entry once the read finishes.
+// Serve returns the header and a copy of the body of the kept answer when the
+// server's 304 allows it, live being the 304's header. Otherwise ok is false, and
+// a 304 is the client's to treat as one.
 func (r *Read) Serve(live http.Header) (header http.Header, body []byte, ok bool) {
-	if r.rv.verdict != verdictServe || r.done {
+	if !r.serves || r.done {
 		return nil, nil, false
 	}
-	header, body, r.kept = r.cache.serve(&r.rv, live)
-	return header, body, true
+	e := r.held.refreshed(r.cache.held, live)
+	header = e.header(live)
+	if !noStore(live) {
+		r.kept = e
+	}
+	return header, e.copyBody(), true
 }
 
-// Keep keeps what kept returns for resp, a 200 the owner read in full as body,
-// where the wire vouches for resp, body is the wire's body byte for byte, the
-// answer carries a well-formed validator and no no-store, and kept succeeds. It
-// keeps nothing otherwise, so nothing is kept from a body a round tripper above
-// the guard replaced.
-func (r *Read) Keep(resp *http.Response, body []byte, kept func() ([]byte, error)) {
-	if r.done || resp == nil || resp.StatusCode != http.StatusOK || !r.rv.vouched(resp, body) {
+// Keep keeps what kept returns for resp, a 200 the client decoded, when it may be
+// kept at all: kept is not called otherwise.
+func (r *Read) Keep(resp *http.Response, kept func() ([]byte, error)) {
+	if r.done || resp.StatusCode != http.StatusOK || !r.answersIt(resp) {
 		return
 	}
-	r.kept = r.cache.keepable(resp, kept)
+	e := newEntry(r.key, r.cache.held, resp.Header)
+	if e == nil {
+		return
+	}
+	if body, err := kept(); err == nil {
+		e.body = bytes.Clone(body)
+		r.kept = e
+	}
 }
 
-// Finish settles the read once, whether it succeeded (ok) or not. A context
-// ended by then fails the read, which keeps nothing, and its error is returned.
-// hit reports whether the held answer served the read. A second call changes
-// nothing and returns the first's result.
+// Finish ends the read; ok says whether it succeeded. What was kept for the
+// request goes unless this read vouched for it. A context that has ended fails
+// the read and is returned. hit reports that the kept answer served it.
 func (r *Read) Finish(ctx context.Context, ok bool) (hit bool, err error) {
 	if r.done {
 		return r.hit, r.err
 	}
-	r.done = true
-	r.hit, r.err = r.cache.conclude(ctx, &r.rv, r.kept, ok)
-	r.kept = nil
+	r.done, r.err = true, ctx.Err()
+	ok = ok && r.err == nil
+	if !ok {
+		r.kept = nil
+	}
+	if r.key != "" {
+		r.cache.put(r.key, r.gen, r.kept)
+	}
+	if r.answered {
+		r.hit = r.serves && ok
+		r.cache.count(r.hit, r.billed)
+	}
 	return r.hit, r.err
-}
-
-// cacheMode is how one attempt treats the cache.
-type cacheMode int
-
-const (
-	// cacheOff sends the request as built: a read not stored.
-	cacheOff cacheMode = iota
-	// cacheConditional looks the request up and sends the held entry's validator.
-	cacheConditional
-	// cacheUnconditional keys the request without looking it up, for the resend a
-	// 304 nothing held may serve forces ([Cache.exchange]).
-	cacheUnconditional
-)
-
-// verdict is what [judge] decided an answer does: [Cache.exchange] acts on a
-// resend, and its owner on the rest.
-type verdict int
-
-const (
-	// verdictNone is any answer but a 304, which its status settles.
-	verdictNone verdict = iota
-	// verdictServe answers a 304 from the held entry.
-	verdictServe
-	// verdictResend sends the read once more without a validator.
-	verdictResend
-	// verdictRefuse leaves a 304 for its owner to treat as the 304 it is.
-	verdictRefuse
-)
-
-// revalidation is what one attempt knows of its request in the cache.
-type revalidation struct {
-	held      *pageEntry
-	check     *wireCheck
-	key       string
-	gen       uint64
-	verdict   verdict
-	cacheable bool
-	// credentialed says the keyed request carried an Authorization line, which
-	// [Cache.serve] counts as saved on a server billing no 304.
-	credentialed bool
-	// answered says the server's answer was read as its owner reads one, which
-	// [Cache.settle] counts.
-	answered bool
-	// disowned says a resend was not keyed as the attempt it replaced: key is that
-	// attempt's, which the read forgets, keeping nothing.
-	disowned bool
-}
-
-// vouched reports whether the wire vouches for resp and body as the keyed
-// exchange's own: only such an answer is served or kept.
-func (rv *revalidation) vouched(resp *http.Response, body []byte) bool {
-	return rv.cacheable && rv.check.vouches(resp) && rv.check.carried(body)
-}
-
-// exchange is one read through the cache, the sequence [Read] and
-// [RoundTripper] share: the first attempt in the mode the read takes, in the
-// generation current as it begins, each answer judged by [judge], and a 304
-// nothing held may serve sent once more without a validator, whether or not the
-// read is stored. The resend belongs to the first attempt's read, whose key and
-// generation the owner settles once ([Cache.settle]).
-func (c *Cache) exchange(cfg ReadConfig, send func(func(*http.Request) *http.Request) (*http.Response, error)) (*http.Response, revalidation, error) {
-	if cfg.Discarded == nil {
-		cfg.Discarded = func(http.Header) {}
-	}
-	mode, gen := cacheOff, uint64(0)
-	if cfg.Store {
-		mode, gen = cacheConditional, c.generation()
-	}
-	resp, rv, err := c.attempt(cfg, send, mode, gen, nil)
-	if err != nil || rv.verdict != verdictResend {
-		return resp, rv, err
-	}
-	if rv.check == nil || rv.check.vouches(resp) {
-		cfg.Discarded(resp.Header)
-	}
-	if mode == cacheConditional {
-		mode = cacheUnconditional
-	}
-	return c.attempt(cfg, send, mode, gen, &rv)
-}
-
-// attempt is one send of the read and the verdict [judge] gives its answer. first
-// is the attempt a resend replaces, nil on the first one, which alone may be
-// resent.
-func (c *Cache) attempt(cfg ReadConfig, send func(func(*http.Request) *http.Request) (*http.Response, error), mode cacheMode, gen uint64, first *revalidation) (*http.Response, revalidation, error) {
-	rv := revalidation{gen: gen}
-	prepare := func(r *http.Request) *http.Request {
-		if mode == cacheOff {
-			return r
-		}
-		return c.revalidate(r, cfg.Variant, mode, &rv)
-	}
-	resp, err := send(prepare)
-	if first != nil && first.cacheable && rv.key != first.key {
-		rv.key, rv.disowned = first.key, true
-	}
-	if err != nil {
-		return resp, rv, err
-	}
-	rv.verdict, err = c.judge(&rv, resp, first == nil && cfg.Resend)
-	if err != nil {
-		cfg.Discarded(resp.Header)
-		return nil, rv, err
-	}
-	return resp, rv, nil
-}
-
-// revalidate keys a stored request by its credential and variant, and in the
-// conditional mode sets the held entry's validator on it. It answers the request
-// to send, carrying the [wireCheck] [Guard] holds every attempt and hop to.
-// A request other than a GET, which [Cache.key] does not separate by method, and
-// one carrying no-store (RFC 9111 section 5.2.1.5) are left unkeyed.
-func (c *Cache) revalidate(r *http.Request, variant string, mode cacheMode, rv *revalidation) *http.Request {
-	if r.Method != http.MethodGet || noStore(r.Header) {
-		return r
-	}
-	cred := credential(r)
-	rv.cacheable, rv.credentialed = true, cred != ""
-	rv.key = c.key(cred, variant, r)
-	if mode == cacheConditional {
-		c.condition(r, rv)
-	}
-	rv.check = newWireCheck(r)
-	return r.WithContext(context.WithValue(r.Context(), wireCheckKey{}, rv.check))
-}
-
-// condition sets the validator of the entry held for rv's key on r, and notes
-// that entry as the one a 304 may serve.
-func (c *Cache) condition(r *http.Request, rv *revalidation) {
-	e := c.lookup(rv.key)
-	if e == nil {
-		return
-	}
-	if e.page.ETag != "" {
-		r.Header.Set("If-None-Match", e.page.ETag)
-	} else {
-		r.Header.Set("If-Modified-Since", e.page.LastModified)
-	}
-	rv.held = e.page
-}
-
-// judge is the one decision of what a 304 does; any other answer is
-// [verdictNone]. It reads a 304's body in full and puts it back for the owner.
-// Only the wire's own 304, in the generation the read began in, to a validator a
-// held entry sent and naming that entry ([pageEntry.answers]) serves. Any other
-// is resent where resend allows, and refused otherwise; a body that fails to read
-// is resent likewise, and is otherwise the read's failure.
-func (c *Cache) judge(rv *revalidation, resp *http.Response, resend bool) (verdict, error) {
-	if resp.StatusCode != http.StatusNotModified {
-		return verdictNone, nil
-	}
-	body, err := httpclient.ReadLimitedBody(resp.Body, maxNotModifiedBytes)
-	resp.Body = io.NopCloser(bytes.NewReader(body))
-	switch {
-	case err == nil && rv.held != nil && rv.vouched(resp, body) && rv.held.answers(c.held, resp.Header) && c.current(rv.gen):
-		return verdictServe, nil
-	case resend:
-		return verdictResend, nil
-	}
-	return verdictRefuse, err
-}
-
-// serve answers a 304 [judge] found the held entry serves: the live header with
-// each held field it omits, a copy of the held body, and the entry kept from here
-// on, nil where that header says no-store, which forgets the entry after this
-// answer (RFC 9111 section 5.2.2.5).
-func (c *Cache) serve(rv *revalidation, live http.Header) (http.Header, []byte, *pageEntry) {
-	p := rv.held.refreshed(c.held, live)
-	if c.freeNotMod && rv.credentialed {
-		c.saved.Add(1)
-	}
-	header := p.served(c.held, live)
-	if noStore(header) {
-		return header, slices.Clone(p.Body), nil
-	}
-	return header, slices.Clone(p.Body), p
-}
-
-// keepable is the entry a vouched 200 leaves for a later revalidation, its body
-// what body answers, nil where the answer carries no well-formed validator, says
-// no-store, or body fails.
-func (c *Cache) keepable(resp *http.Response, body func() ([]byte, error)) *pageEntry {
-	if resp.StatusCode != http.StatusOK || noStore(resp.Header) {
-		return nil
-	}
-	etag, modified := entityTag(resp.Header), httpDate(resp.Header)
-	if etag == "" && modified == "" {
-		return nil
-	}
-	b, err := body()
-	if err != nil {
-		return nil
-	}
-	return &pageEntry{
-		ETag: strings.Clone(etag), LastModified: strings.Clone(modified), Body: b, Fields: c.held.hold(resp.Header),
-	}
-}
-
-// settle is the one outcome of a read, called once when it ends, whether it
-// succeeded (ok) or not: it keeps the entry the read vouched for and forgets the
-// key on every other outcome, a disowned resend's included, and counts an
-// answered read. It reports whether the held answer served the read.
-func (c *Cache) settle(rv *revalidation, kept *pageEntry, ok bool) bool {
-	if rv.disowned || !ok {
-		kept = nil
-	}
-	if rv.key != "" {
-		c.finish(rv.key, rv.gen, kept)
-	}
-	if !rv.answered {
-		return false
-	}
-	hit := rv.verdict == verdictServe && ok
-	c.tally(hit)
-	return hit
-}
-
-// conclude ends a read whose answer its owner has read: a context ended by then
-// fails the read, which keeps nothing whatever the verdict, and its error is
-// returned; [Cache.settle] then settles it.
-func (c *Cache) conclude(ctx context.Context, rv *revalidation, kept *pageEntry, ok bool) (bool, error) {
-	err := ctx.Err()
-	if err != nil {
-		ok = false
-	}
-	return c.settle(rv, kept, ok), err
 }
