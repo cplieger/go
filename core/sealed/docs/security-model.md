@@ -17,7 +17,7 @@ This page says what sealed protects, what it assumes and where its limits are, f
 ## What it assumes
 
 - Only the app's user and root can read the key file and its directory. Anyone who runs as that user, or as root, or reads the app's memory holds the keys.
-- The owner, the mode bits and, on Linux, the access-control list (POSIX.1e or NFSv4) say who else can reach the key file, the key directory, the rotation directory and the files in it. sealed logs a warning for each one others can reach and refuses none of them for it. On macOS and the BSDs filesafe reads no list, so each reach there is logged as unproven.
+- The owner and the plain rights say who else can reach the key file, the key directory, the rotation directory and the files in it; access-control lists are not read. sealed logs a warning for each one every user can read, and refuses a directory every user can write to.
 - A backup of the key file is kept as safe as the file itself, since it holds the same keys.
 - The key lives only in the key file. Do not derive a key for `New` from a secret in the environment, such as an API token. Anyone who can read the process's environment could then open every value, and a change to that secret would leave every value unopenable.
 - The clock is right. `Seal` and `Open` read `time.Now` themselves. Setting the clock back by an hour lengthens every live value's life by an hour, as it does for any expiring cookie.

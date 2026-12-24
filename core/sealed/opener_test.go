@@ -126,7 +126,7 @@ func TestReadOnlyBesideWriter(t *testing.T) {
 	if want := "opened before false\nopened after true\n"; !strings.Contains(string(out), want) {
 		t.Errorf("the reader printed\n%s\nwant %q", out, want)
 	}
-	if _, err := filesafe.TryLease(path + lockSuffix); !errors.Is(err, filesafe.ErrLeaseHeld) {
+	if _, err := tryLease(path + lockSuffix); !errors.Is(err, filesafe.ErrLocked) {
 		t.Errorf("TryLease = %v; want the writer's lease still held", err)
 	}
 	if p, _, err := s.OpenAtRest(readerPurpose, before); err != nil || string(p) != "before" {
@@ -219,11 +219,11 @@ func TestReadOnlyNoKey(t *testing.T) {
 	t.Run("key file gone by the read", func(t *testing.T) {
 		dir := privateDir(t)
 		path := writeKeyFile(t, dir, keyFileText(t, "one key"), 0o600)
-		stubCheckDataDir(t, func(d string) (*filesafe.Reach, error) {
+		stubCheckDataDir(t, func(d string) (*reach, error) {
 			if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				t.Errorf("remove the key file: %v", err)
 			}
-			return filesafe.CheckDataDir(d)
+			return checkDir(d)
 		})
 		check(t, path)
 		checkEntries(t, dir)
@@ -325,17 +325,17 @@ func TestReadOnlyWritesNothing(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := privateDir(t)
 			path := tc.make(t, dir)
-			stubAcquireLease(t, func(context.Context, string) (*filesafe.Lease, error) {
+			stubAcquireLease(t, func(context.Context, string) (*lease, error) {
 				t.Error("the read-only open took a lease")
 				return nil, errors.ErrUnsupported
 			})
-			stubWriteFile(t, func(context.Context, *os.Root, string, []byte, ...filesafe.WriteOption) (filesafe.Result, error) {
+			stubWriteFile(t, func(context.Context, *os.Root, string, []byte, os.FileMode) (writeResult, error) {
 				t.Error("the read-only open wrote a file")
-				return filesafe.Result{}, errors.ErrUnsupported
+				return writeResult{}, errors.ErrUnsupported
 			})
-			stubEnsurePrivateDir(t, func(string, ...filesafe.PrivateDirOption) (filesafe.PrivateDirResult, error) {
+			stubEnsurePrivateDir(t, func(string) error {
 				t.Error("the read-only open made a directory")
-				return filesafe.PrivateDirResult{}, errors.ErrUnsupported
+				return errors.ErrUnsupported
 			})
 			before := dirState(t, dir)
 			// A coarse mtime clock could hide a write within its tick.
@@ -393,7 +393,7 @@ func TestReadOnlyDuringRotation(t *testing.T) {
 
 // TestReadOnlyLockFile checks the lock-file refusals the shared tables
 // cannot make unprivileged: another user's lock file, seen through the
-// geteuid seam, is ErrUnsafeKeyFile with filesafe.ErrNotOwned naming the
+// geteuid seam, is ErrUnsafeKeyFile with filesafe.ErrNotOurs naming the
 // lock file before the key file is read; and a lock file whose Lstat is
 // refused (lstat(2) EACCES) in a key directory another user took is that
 // directory's refusal, as for OpenKeyFile's lease.
@@ -407,7 +407,7 @@ func TestReadOnlyLockFile(t *testing.T) {
 		if o != nil {
 			t.Error("OpenKeyFileReadOnly answered an Opener")
 		}
-		checkErr(t, err, path+lockSuffix, []error{ErrUnsafeKeyFile, filesafe.ErrNotOwned}, []error{ErrKeyFileFormat})
+		checkErr(t, err, path+lockSuffix, []error{ErrUnsafeKeyFile, filesafe.ErrNotOurs}, []error{ErrKeyFileFormat})
 	})
 	t.Run("refused in another user's directory", func(t *testing.T) {
 		path := writeKeyFile(t, privateDir(t), text, 0o600)
@@ -420,23 +420,23 @@ func TestReadOnlyLockFile(t *testing.T) {
 			}
 			return root.Lstat(name)
 		})
-		stubCheckDataDir(t, func(d string) (*filesafe.Reach, error) {
+		stubCheckDataDir(t, func(d string) (*reach, error) {
 			if taken && d == dir {
-				return nil, fmt.Errorf("%w: ownership could not be determined: %w", filesafe.ErrNotOwned,
+				return nil, fmt.Errorf("%w: ownership could not be determined: %w", filesafe.ErrNotOurs,
 					&fs.PathError{Op: "open", Path: d, Err: syscall.EACCES})
 			}
-			return filesafe.CheckDataDir(d)
+			return checkDir(d)
 		})
 		o, err := OpenKeyFileReadOnly(t.Context(), path)
 		if o != nil {
 			t.Error("OpenKeyFileReadOnly answered an Opener")
 		}
-		checkErr(t, err, dir, []error{ErrUnsafeKeyFile, filesafe.ErrNotOwned, fs.ErrPermission}, nil)
+		checkErr(t, err, dir, []error{ErrUnsafeKeyFile, filesafe.ErrNotOurs, fs.ErrPermission}, nil)
 	})
 }
 
 // TestReadOnlyRaced checks the reads again of a key file replaced between
-// the read's check and its open (filesafe.ErrRaced, as racedOnce makes it):
+// the read's check and its open (errRaced, as racedOnce makes it):
 // one race reads the file again and opens it, and a file replaced at every
 // read is refused with ErrRaced once readTries reads have run.
 func TestReadOnlyRaced(t *testing.T) {
@@ -452,13 +452,13 @@ func TestReadOnlyRaced(t *testing.T) {
 		reads := 0
 		stubOpenRegularNoFollow(t, func(_ *os.Root, name string) (*os.File, os.FileInfo, error) {
 			reads++
-			return nil, nil, fmt.Errorf("%w: %w", filesafe.ErrRaced, openRefused(name, syscall.ENOENT))
+			return nil, nil, fmt.Errorf("%w: %w", errRaced, openRefused(name, syscall.ENOENT))
 		})
 		o, err := OpenKeyFileReadOnly(t.Context(), path)
 		if o != nil {
 			t.Error("OpenKeyFileReadOnly answered an Opener")
 		}
-		checkErr(t, err, path, []error{filesafe.ErrRaced}, []error{ErrNoKey})
+		checkErr(t, err, path, []error{errRaced}, []error{ErrNoKey})
 		if reads != readTries {
 			t.Errorf("the key file was read %d times, want %d", reads, readTries)
 		}

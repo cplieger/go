@@ -70,7 +70,7 @@ var ErrNotDurable = errors.New("sealed: key file write not durable")
 
 // ErrKeyFileInUse is the answer of OpenKeyFile and Create when another
 // KeyFile, in this process or another, holds the key file's lease and
-// ctx ended while waiting for it. It wraps filesafe.ErrLeaseHeld and the
+// ctx ended while waiting for it. It wraps filesafe.ErrLocked and the
 // context's error.
 var ErrKeyFileInUse = errors.New("sealed: key file in use")
 
@@ -83,9 +83,10 @@ var ErrKeyFileFormat = errors.New("sealed: not a key file this release reads")
 // regular file or another user's, at a key directory path that, once found, names a
 // symlink, a file or another user's directory, or beside a lock file that
 // is a symlink, not a regular file or another user's. Who else can reach a
-// key file or directory is never refused: it is logged (WithLogger).
-// It wraps filesafe's error where filesafe checked, a refused open or lookup
-// it explains, and filesafe.ErrModeUnsupported on Windows, AIX and Solaris.
+// key file or directory is logged (WithLogger), and refused only for a key
+// directory or rotation directory every user can write to. It wraps
+// filesafe's error where filesafe checked, and a refused open or lookup it
+// explains.
 // At OpenKeyFile's first look, a file on the way matches syscall.ENOTDIR.
 var ErrUnsafeKeyFile = errors.New("sealed: key file not private")
 
@@ -265,12 +266,10 @@ func (p place) err(class error, detail string, err error) *Error {
 // filesafe release go.mod pins (a filesafe bump adds its new ones here), the
 // io/fs, io and context ones its operations wrap, and sealed's own causes.
 var kept = []error{
-	filesafe.ErrEmptyPath, filesafe.ErrUnsafePath,
-	filesafe.ErrInvalidArgument, filesafe.ErrFileTooLarge, filesafe.ErrSymlinkTarget,
-	filesafe.ErrRaced, filesafe.ErrNotRegular, filesafe.ErrNotDirectory,
-	filesafe.ErrNotOwned, filesafe.ErrLeaseHeld,
-	filesafe.ErrModeNotStored, filesafe.ErrParentNotSynced, filesafe.ErrAborted,
-	filesafe.ErrFileBusy, filesafe.ErrModeUnsupported,
+	filesafe.ErrLink, filesafe.ErrNotFile, filesafe.ErrNotFolder,
+	filesafe.ErrTooLarge, filesafe.ErrLocked, filesafe.ErrNotOurs,
+	filesafe.ErrOpenToWrite, filesafe.ErrNotSynced, filesafe.ErrOutside,
+	errRaced, fs.ErrInvalid,
 	fs.ErrNotExist, fs.ErrPermission, fs.ErrExist, fs.ErrClosed,
 	io.ErrUnexpectedEOF, context.Canceled, context.DeadlineExceeded,
 	errClosed, errOtherDir,
@@ -279,7 +278,7 @@ var kept = []error{
 // reduce cuts err, a cause that can name a path sealed derived, to the
 // sentinels of kept it matches and each distinct syscall.Errno in it, in the
 // order errors.Is visits them, so errors.Is still matches each while neither
-// errors.As nor filesafe.FailedName reaches the path. A nil err, or one
+// errors.As reaches the path. A nil err, or one
 // matching none, is nil.
 func reduce(err error) error {
 	if err == nil {
@@ -314,8 +313,7 @@ func errnos(err error, seen []syscall.Errno) []syscall.Errno {
 }
 
 // namesOnly reports whether own is the one path a caller can read out of
-// err's tree, through an *fs.PathError, an *os.LinkError or
-// filesafe.FailedName.
+// err's tree, through an *fs.PathError or an *os.LinkError.
 func namesOnly(err error, own string) bool {
 	for _, name := range namesIn(err, nil) {
 		if name != own {
@@ -328,9 +326,6 @@ func namesOnly(err error, own string) bool {
 // namesIn appends to names every path err's tree hands back, in the order
 // errors.As visits it.
 func namesIn(err error, names []string) []string {
-	if name, ok := filesafe.FailedName(err); ok {
-		names = append(names, name)
-	}
 	switch e := err.(type) {
 	case *fs.PathError:
 		names = append(names, e.Path)
@@ -377,18 +372,15 @@ var reasons = []struct {
 	err    error
 	reason string
 }{
-	{filesafe.ErrSymlinkTarget, "a symlink"},
-	{filesafe.ErrNotRegular, "not a regular file"},
-	{filesafe.ErrNotDirectory, "not a directory"},
-	{filesafe.ErrNotOwned, "not owned by the effective uid"},
-	{filesafe.ErrModeNotStored, "the filesystem did not store the mode"},
-	{filesafe.ErrModeUnsupported, "file modes are not supported on this platform"},
-	{filesafe.ErrLeaseHeld, "lease held by another holder"},
-	{filesafe.ErrParentNotSynced, "parent directory not synced"},
-	{filesafe.ErrFileTooLarge, "file too large"},
-	{filesafe.ErrRaced, "changed between the check and the open"},
-	{filesafe.ErrEmptyPath, "empty path"},
-	{filesafe.ErrUnsafePath, "unsafe path"},
+	{filesafe.ErrLink, "a symlink"},
+	{filesafe.ErrNotFile, "not a regular file"},
+	{filesafe.ErrNotFolder, "not a directory"},
+	{filesafe.ErrNotOurs, "not owned by the effective uid"},
+	{filesafe.ErrOpenToWrite, "every user can write to it"},
+	{filesafe.ErrLocked, "lease held by another holder"},
+	{filesafe.ErrNotSynced, "parent directory not synced"},
+	{filesafe.ErrTooLarge, "file too large"},
+	{errRaced, "changed between the check and the open"},
 	{errOtherDir, "not the key directory this KeyFile opened"},
 }
 

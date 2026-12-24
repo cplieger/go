@@ -1,531 +1,325 @@
 package filesafe
 
 import (
-	"bytes"
-	"context"
 	"errors"
-	"io"
+	"fmt"
 	"io/fs"
+	"math/rand/v2"
 	"os"
-	"os/user"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"testing"
+	"time"
 )
 
-func TestWriteFile(t *testing.T) {
-	t.Parallel()
-
-	t.Run("basic_write_and_read", func(t *testing.T) {
-		t.Parallel()
-		dir := t.TempDir()
-		path := filepath.Join(dir, "test.txt")
-		res, err := WriteFile(t.Context(), path, []byte("hello world"))
-		if err != nil {
-			t.Fatalf("WriteFile: %v", err)
-		}
-		if res.Path != path {
-			t.Errorf("Result.Path = %q, want %q", res.Path, path)
-		}
-		if !res.Durable {
-			t.Errorf("Result.Durable = false, want true for a synced write")
-		}
-		got, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatalf("ReadFile: %v", err)
-		}
-		if string(got) != "hello world" {
-			t.Errorf("got %q, want %q", got, "hello world")
-		}
-	})
-
-	t.Run("overwrites_existing_file", func(t *testing.T) {
-		t.Parallel()
-		dir := t.TempDir()
-		path := filepath.Join(dir, "overwrite.txt")
-		if err := os.WriteFile(path, []byte("old"), 0o644); err != nil {
-			t.Fatalf("seed WriteFile: %v", err)
-		}
-		if _, err := WriteFile(t.Context(), path, []byte("new")); err != nil {
-			t.Fatalf("WriteFile: %v", err)
-		}
-		got, _ := os.ReadFile(path)
-		if string(got) != "new" {
-			t.Errorf("got %q, want %q", got, "new")
-		}
-	})
-
-	t.Run("empty_path_returns_error", func(t *testing.T) {
-		t.Parallel()
-		if _, err := WriteFile(t.Context(), "", []byte("data")); !errors.Is(err, ErrEmptyPath) {
-			t.Fatalf("WriteFile(empty) = %v, want ErrEmptyPath", err)
-		}
-	})
-
-	t.Run("relative_path_returns_error", func(t *testing.T) {
-		t.Parallel()
-		if _, err := WriteFile(t.Context(), "relative/path.txt", []byte("data")); !errors.Is(err, ErrUnsafePath) {
-			t.Fatalf("WriteFile(relative) = %v, want ErrUnsafePath", err)
-		}
-	})
-
-	t.Run("empty_data_creates_empty_file", func(t *testing.T) {
-		t.Parallel()
-		dir := t.TempDir()
-		path := filepath.Join(dir, "empty.txt")
-		if _, err := WriteFile(t.Context(), path, nil); err != nil {
-			t.Fatalf("WriteFile: %v", err)
-		}
-		got, _ := os.ReadFile(path)
-		if len(got) != 0 {
-			t.Errorf("got %d bytes, want 0", len(got))
-		}
-	})
-
-	t.Run("respects_file_permissions", func(t *testing.T) {
-		t.Parallel()
-		dir := t.TempDir()
-		path := filepath.Join(dir, "perms.txt")
-		if _, err := WriteFile(t.Context(), path, []byte("x"), WithMode(0o600)); err != nil {
-			t.Fatalf("WriteFile: %v", err)
-		}
-		fi, _ := os.Stat(path)
-		if fi.Mode().Perm() != 0o600 {
-			t.Errorf("permissions = %o, want 0600", fi.Mode().Perm())
-		}
-	})
-
-	t.Run("context_cancelled", func(t *testing.T) {
-		t.Parallel()
-		dir := t.TempDir()
-		path := filepath.Join(dir, "cancelled.txt")
-		ctx, cancel := context.WithCancel(context.Background())
-		cancel()
-		_, err := WriteFile(ctx, path, []byte("data"))
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("WriteFile(cancelled) = %v, want context.Canceled", err)
-		}
-		if _, statErr := os.Stat(path); statErr == nil {
-			t.Error("file should not exist after cancelled write")
-		}
-	})
-
-	// A missing parent without WithMkdirMode must fail with PhaseTempCreate:
-	// marotte's transient-failure classification branches on exactly this
-	// phase.
-	t.Run("missing_parent_is_PhaseTempCreate_without_mkdir", func(t *testing.T) {
-		t.Parallel()
-		dir := t.TempDir()
-		path := filepath.Join(dir, "x", "y", "file.txt")
-		_, err := WriteFile(t.Context(), path, []byte("data"))
-		if err == nil {
-			t.Fatal("expected error for missing parent without WithMkdirMode")
-		}
-		we, ok := errors.AsType[*WriteError](err)
-		if !ok {
-			t.Fatalf("error = %T (%v), want *WriteError", err, err)
-		}
-		if we.Phase != PhaseTempCreate {
-			t.Errorf("WriteError.Phase = %v, want PhaseTempCreate", we.Phase)
-		}
-		if !errors.Is(err, fs.ErrNotExist) {
-			t.Errorf("error = %v, want it to wrap fs.ErrNotExist", err)
-		}
-	})
+func TestWriteGivesContentAndRights(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "x.json")
+	for _, c := range []struct {
+		content string
+		umask   int
+		mode    fs.FileMode
+	}{
+		{"first", 0o077, 0o644}, // the umask would take rights away
+		{"second", 0, 0o600},    // and here leave too many
+		{"", 0o022, 0o640},
+	} {
+		umask(t, c.umask)
+		must(t, WriteFile(path, []byte(c.content), c.mode))
+		wantContent(t, path, c.content)
+		wantMode(t, path, c.mode)
+	}
+	wantNoTemp(t, filepath.Dir(path))
 }
 
-func TestWriteFile_Durable(t *testing.T) {
-	t.Parallel()
-
-	t.Run("synced_write_is_durable", func(t *testing.T) {
-		t.Parallel()
-		dir := t.TempDir()
-		path := filepath.Join(dir, "durable.txt")
-		res, err := WriteFile(t.Context(), path, []byte("x"))
-		if err != nil {
-			t.Fatalf("WriteFile: %v", err)
-		}
-		if !res.Durable {
-			t.Errorf("Result.Durable = false, want true")
-		}
-	})
-}
-
-// The rename-failure branch on a single-call write, reached the only way
-// that survives the pre-write target guard: a reader that plants a
-// directory at the target as a side effect of Read lands between the guard
-// and the rename.
-func TestWriteReader_RenameFailure_ReportsRenamePhase(t *testing.T) {
-	t.Parallel()
+func TestPendingIsPrivateAndUnseenUntilCommit(t *testing.T) {
+	umask(t, 0)
 	dir := t.TempDir()
-	target := filepath.Join(dir, "iam-a-dir")
-
-	src := &occupyOnRead{r: plainReader{r: strings.NewReader("data")}, occupy: func() {
-		_ = os.Mkdir(target, 0o755)
-	}}
-	_, err := WriteReader(t.Context(), target, src)
-	if err == nil {
-		t.Fatal("WriteReader(target occupied mid-write) = nil, want error")
+	path := put(t, filepath.Join(dir, "x"), "old")
+	p, err := open(t, dir).Create("x", 0o644)
+	must(t, err)
+	fmt.Fprint(p, "ne")
+	fmt.Fprint(p, "w")
+	wantContent(t, path, "old")
+	left := temps(t, dir)
+	if len(left) != 1 {
+		t.Fatalf("temporary files: %v", left)
 	}
-	we, ok := errors.AsType[*WriteError](err)
-	if !ok {
-		t.Fatalf("error = %T, want *WriteError", err)
-	}
-	if we.Phase != PhaseRename {
-		t.Errorf("WriteError.Phase = %v, want PhaseRename", we.Phase)
-	}
-	assertNoTempLeak(t, dir)
+	wantMode(t, filepath.Join(dir, left[0]), 0o600)
+	must(t, p.Commit())
+	p.Abort()
+	wantContent(t, path, "new")
+	wantMode(t, path, 0o644)
+	wantNoTemp(t, dir)
+	wantErr(t, p.Commit(), fs.ErrClosed, path)
+	_, err = p.Write([]byte("late"))
+	wantErr(t, err, fs.ErrClosed, path)
 }
 
-func TestWriteReader(t *testing.T) {
-	t.Parallel()
-
-	t.Run("basic_stream", func(t *testing.T) {
-		t.Parallel()
-		dir := t.TempDir()
-		path := filepath.Join(dir, "stream.txt")
-		// A custom reader that is NOT an io.WriterTo exercises the readerCtx path.
-		r := plainReader{r: strings.NewReader("streamed content")}
-		res, err := WriteReader(t.Context(), path, r)
-		if err != nil {
-			t.Fatalf("WriteReader: %v", err)
-		}
-		if !res.Durable {
-			t.Errorf("Result.Durable = false, want true")
-		}
-		got, _ := os.ReadFile(path)
-		if string(got) != "streamed content" {
-			t.Errorf("got %q, want %q", got, "streamed content")
-		}
-	})
-
-	t.Run("uses_WriterTo_optimization", func(t *testing.T) {
-		t.Parallel()
-		dir := t.TempDir()
-		path := filepath.Join(dir, "writerto.txt")
-		// bytes.Reader implements io.WriterTo, exercising the writerCtx path.
-		r := bytes.NewReader([]byte("via WriterTo"))
-		if _, err := WriteReader(t.Context(), path, r); err != nil {
-			t.Fatalf("WriteReader: %v", err)
-		}
-		got, _ := os.ReadFile(path)
-		if string(got) != "via WriterTo" {
-			t.Errorf("got %q, want %q", got, "via WriterTo")
-		}
-	})
-
-	t.Run("respects_mode_via_WithMode", func(t *testing.T) {
-		t.Parallel()
-		dir := t.TempDir()
-		path := filepath.Join(dir, "mode.txt")
-		r := strings.NewReader("x")
-		if _, err := WriteReader(t.Context(), path, r, WithMode(0o600)); err != nil {
-			t.Fatalf("WriteReader: %v", err)
-		}
-		fi, _ := os.Stat(path)
-		if fi.Mode().Perm() != 0o600 {
-			t.Errorf("mode = %o, want 0600", fi.Mode().Perm())
-		}
-	})
-
-	t.Run("context_cancelled", func(t *testing.T) {
-		t.Parallel()
-		dir := t.TempDir()
-		path := filepath.Join(dir, "cancelled.txt")
-		ctx, cancel := context.WithCancel(context.Background())
-		cancel()
-		_, err := WriteReader(ctx, path, strings.NewReader("x"))
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("WriteReader(cancelled) = %v, want context.Canceled", err)
-		}
-	})
-
-	t.Run("empty_path_error", func(t *testing.T) {
-		t.Parallel()
-		if _, err := WriteReader(t.Context(), "", strings.NewReader("x")); !errors.Is(err, ErrEmptyPath) {
-			t.Fatalf("WriteReader(empty) = %v, want ErrEmptyPath", err)
-		}
-	})
-
-	t.Run("mkdir_mode", func(t *testing.T) {
-		t.Parallel()
-		dir := t.TempDir()
-		path := filepath.Join(dir, "sub", "deep", "file.txt")
-		if _, err := WriteReader(t.Context(), path, strings.NewReader("nested"), WithMkdirMode(0o755)); err != nil {
-			t.Fatalf("WriteReader: %v", err)
-		}
-		got, _ := os.ReadFile(path)
-		if string(got) != "nested" {
-			t.Errorf("got %q", got)
-		}
-	})
-}
-
-// writerToCancelReader is an io.WriterTo whose WriteTo issues several small
-// writes, so a per-chunk writerCtx cancellation can interrupt it.
-type writerToCancelReader struct {
-	chunks int
-}
-
-func (*writerToCancelReader) Read([]byte) (int, error) { return 0, io.EOF }
-
-func (w *writerToCancelReader) WriteTo(dst io.Writer) (int64, error) {
-	var total int64
-	for range w.chunks {
-		n, err := dst.Write([]byte("chunk"))
-		total += int64(n)
-		if err != nil {
-			return total, err
-		}
-	}
-	return total, nil
-}
-
-func TestWriteReader_WriterToCancellation(t *testing.T) {
-	t.Parallel()
+func TestAbortKeepsTheOldFile(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "wt-cancel.txt")
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	// Even though the source is an io.WriterTo, writerCtx makes the first
-	// chunk write observe the cancelled context.
-	_, err := WriteReader(ctx, path, &writerToCancelReader{chunks: 4})
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("WriteReader(WriterTo, cancelled) = %v, want context.Canceled", err)
-	}
-	if _, statErr := os.Stat(path); statErr == nil {
-		t.Error("final file should not exist after cancellation")
-	}
-	assertNoTempLeak(t, dir)
+	path := put(t, filepath.Join(dir, "x"), "old")
+	p, err := open(t, dir).Create("x", 0o600)
+	must(t, err)
+	fmt.Fprint(p, "new")
+	p.Abort()
+	wantErr(t, p.Commit(), fs.ErrClosed, path)
+	wantContent(t, path, "old")
+	wantNoTemp(t, dir)
 }
 
-func TestWriteReader_ErroringReader_CleansUpTemp(t *testing.T) {
-	t.Parallel()
+func TestWriteRefusesWhatIsNoFile(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "errreader.txt")
-	// plainReader hides the WriterTo implementation, forcing the io.Copy path.
-	r := plainReader{r: &errReader{n: 100, err: errors.New("simulated IO error")}}
-	_, err := WriteReader(t.Context(), path, r)
-	if err == nil {
-		t.Fatal("expected error from erroring reader")
+	d := open(t, dir)
+	for name, want := range oddities(t, dir) {
+		before, err := os.Lstat(filepath.Join(dir, name))
+		must(t, err)
+		wantErr(t, d.Write(name, []byte("x"), 0o600), want, filepath.Join(dir, name))
+		wantErr(t, WriteFile(filepath.Join(dir, name), []byte("x"), 0o600), want, filepath.Join(dir, name))
+		after, err := os.Lstat(filepath.Join(dir, name))
+		must(t, err)
+		if !os.SameFile(before, after) {
+			t.Errorf("%s was replaced", name)
+		}
 	}
-	we, ok := errors.AsType[*WriteError](err)
-	if !ok {
-		t.Fatalf("error = %T, want *WriteError", err)
-	}
-	if we.Phase != PhaseTempWrite {
-		t.Errorf("WriteError.Phase = %v, want PhaseTempWrite", we.Phase)
-	}
-	assertNoTempLeak(t, dir)
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Error("target file should not exist after reader error")
-	}
+	wantContent(t, filepath.Join(dir, "target"), "target")
+	wantContent(t, filepath.Join(dir, "link-out"), "outside")
+	wantNoTemp(t, dir)
 }
 
-func TestWriteReader_WriterTo_Error_CleansUp(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	path := filepath.Join(dir, "writerto-err.txt")
-	r := &errWriterTo{err: errors.New("WriterTo failure")}
-	_, err := WriteReader(t.Context(), path, r)
-	if err == nil {
-		t.Fatal("expected error")
-	}
-	assertNoTempLeak(t, dir)
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Error("target file should not exist after WriterTo error")
-	}
-}
-
-func TestWriteReader_EmptyReader(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	path := filepath.Join(dir, "empty-reader.txt")
-	if _, err := WriteReader(t.Context(), path, strings.NewReader("")); err != nil {
-		t.Fatalf("WriteReader(empty): %v", err)
-	}
-	got, _ := os.ReadFile(path)
-	if len(got) != 0 {
-		t.Fatalf("expected empty file, got %d bytes", len(got))
-	}
-}
-
-func TestWriteReader_NilReader(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	path := filepath.Join(dir, "nilreader.txt")
-	if _, err := WriteReader(t.Context(), path, nil); err == nil {
-		t.Fatal("WriteReader(nil reader) = nil, want non-nil error")
-	}
-	if _, statErr := os.Stat(path); !errors.Is(statErr, os.ErrNotExist) {
-		t.Error("no target file should exist after nil-reader error")
-	}
-	assertNoTempLeak(t, dir)
-}
-
-func TestWriteFile_ConcurrentSamePath(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	path := filepath.Join(dir, "race.txt")
-	var wg sync.WaitGroup
-	const N = 30
-	for i := range N {
-		wg.Go(func() {
-			_, _ = WriteFile(t.Context(), path, []byte(strings.Repeat("A", i+1)))
+// The promise of the package: a process killed at any moment leaves the whole
+// old or the whole new file, and at most one temporary file.
+func TestKilledWriterLeavesAWholeFile(t *testing.T) {
+	const lanes, kills = 10, 30
+	var inTheMiddle atomic.Int32
+	t.Cleanup(func() {
+		if inTheMiddle.Load() == 0 {
+			t.Error("no kill came in the middle of a write")
+		}
+		t.Logf("%d of %d kills came in the middle of a write", inTheMiddle.Load(), lanes*kills)
+	})
+	for lane := range lanes {
+		t.Run(fmt.Sprint(lane), func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			d := open(t, dir)
+			must(t, d.Write("x", version(1), 0o600))
+			for range kills {
+				cmd := startChild(t, "write", dir)
+				time.Sleep(rand.N(5 * time.Millisecond))
+				must(t, cmd.Process.Kill())
+				_ = cmd.Wait()
+				content, err := d.Read("x", 1<<20)
+				must(t, err)
+				wantWhole(t, content)
+				left := temps(t, dir)
+				if len(left) > 1 {
+					t.Errorf("one kill left %v", left)
+				}
+				inTheMiddle.Add(int32(len(left)))
+				must(t, d.Sweep(time.Nanosecond))
+				wantNoTemp(t, dir)
+			}
 		})
 	}
-	wg.Wait()
-	got, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got) == 0 || len(got) > N {
-		t.Fatalf("unexpected len=%d", len(got))
-	}
-	assertNoTempLeak(t, dir)
 }
 
-func TestWriteReader_ConcurrentSamePath(t *testing.T) {
-	t.Parallel()
+func childWrites(dir string) error {
+	d, err := Open(dir)
+	if err != nil {
+		return err
+	}
+	for n := 2; ; n++ {
+		if err := d.Write("x", version(n), 0o600); err != nil {
+			return err
+		}
+		if n == 2 {
+			fmt.Print("!")
+		}
+	}
+}
+
+func TestWritersAtTheSameTimeLeaveAWholeFile(t *testing.T) {
 	dir := t.TempDir()
-	p := filepath.Join(dir, "wr-race.txt")
-	var wg sync.WaitGroup
-	const N = 15
-	for i := range N {
-		wg.Go(func() {
-			_, _ = WriteReader(t.Context(), p, bytes.NewReader(bytes.Repeat([]byte{byte(i)}, i+1)))
+	d := open(t, dir)
+	must(t, d.Write("x", version(0), 0o600))
+	var writers sync.WaitGroup
+	for w := range 8 {
+		writers.Go(func() {
+			for n := range 25 {
+				if err := d.Write("x", version(w*100+n), 0o600); err != nil {
+					t.Error(err)
+				}
+				content, err := d.Read("x", 1<<20)
+				if err != nil {
+					t.Error(err)
+				}
+				wantWhole(t, content)
+			}
 		})
 	}
-	wg.Wait()
-	assertNoTempLeak(t, dir)
+	writers.Wait()
+	wantNoTemp(t, dir)
 }
 
-func TestWrite_CancelledContext_NoTempLeak(t *testing.T) {
-	t.Parallel()
+// A full disk is played by a limit on the size of files: the write stops in
+// the middle.
+func TestFailedWriteKeepsTheOldFile(t *testing.T) {
 	dir := t.TempDir()
-	p := filepath.Join(dir, "cancel.txt")
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-
-	_, _ = WriteFile(ctx, p, []byte("data"))
-	_, _ = WriteReader(ctx, p, strings.NewReader("data"))
-
-	assertNoTempLeak(t, dir)
+	put(t, filepath.Join(dir, "x"), "old")
+	if out, err := child(t, "capped", dir).Output(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	wantContent(t, filepath.Join(dir, "x"), "old")
+	wantNoTemp(t, dir)
 }
 
-// The absolute write path checks ctx at openParentRoot (1) and
-// openTempForRoot (2); cancelAt=3 therefore trips the ctx guard at the top
-// of finalizeTempFile (after the temp write, before chmod).
-func TestWriteFile_CancelAfterWrite_NoTempLeak(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	path := filepath.Join(dir, "afterwrite.txt")
-	ctx := &seqCancelCtx{Context: t.Context(), cancelAt: 3}
-	_, err := WriteFile(ctx, path, []byte("data"))
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("WriteFile(cancel-after-write) = %v, want context.Canceled", err)
-	}
-	if _, statErr := os.Stat(path); statErr == nil {
-		t.Error("final file should not exist after mid-write cancellation")
-	}
-	assertNoTempLeak(t, dir)
-}
-
-// cancelAt=4 trips the post-Sync ctx guard inside finalizeTempFile (checks
-// 1-2 are the openParentRoot and openTempForRoot preamble guards, 3 the
-// pre-chmod guard).
-func TestWriteFile_CancelAfterSync_NoTempLeak(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	path := filepath.Join(dir, "aftersync.txt")
-	ctx := &seqCancelCtx{Context: t.Context(), cancelAt: 4}
-	_, err := WriteFile(ctx, path, []byte("data"))
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("WriteFile(cancel-after-sync) = %v, want context.Canceled", err)
-	}
-	if _, statErr := os.Stat(path); statErr == nil {
-		t.Error("final file should not exist after post-sync cancellation")
-	}
-	assertNoTempLeak(t, dir)
-}
-
-func TestWriteReader_CancelMidBarrier_NoTempLeak(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	path := filepath.Join(dir, "wr-midbarrier.txt")
-	ctx := &seqCancelCtx{Context: t.Context(), cancelAt: 3}
-	_, err := WriteReader(ctx, path, plainReader{r: strings.NewReader("data")})
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("WriteReader(cancel-mid-barrier) = %v, want context.Canceled", err)
-	}
-	if _, statErr := os.Stat(path); statErr == nil {
-		t.Error("final file should not exist after mid-barrier cancellation")
-	}
-	assertNoTempLeak(t, dir)
-}
-
-// WriteReader takes the io.WriterTo fast path when the source implements it
-// (strings.Reader does). seqCancelCtx{cancelAt:3} passes the openParentRoot
-// and openTempForRoot ctx checks then trips inside the first writerCtx.Write.
-func TestWriteReader_WriterToFastPath_CancelDuringWrite_NoLeak(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	path := filepath.Join(dir, "wt-cancel.txt")
-
-	ctx := &seqCancelCtx{Context: t.Context(), cancelAt: 3}
-	_, err := WriteReader(ctx, path, strings.NewReader("payload"))
-
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("WriteReader(WriterTo, cancel-during-write) = %v, want context.Canceled", err)
-	}
-	we, ok := errors.AsType[*WriteError](err)
-	if !ok || we.Phase != PhaseTempWrite {
-		t.Fatalf("error = %v, want *WriteError{PhaseTempWrite}", err)
-	}
-	if _, statErr := os.Stat(path); !errors.Is(statErr, os.ErrNotExist) {
-		t.Errorf("final file exists after cancelled WriterTo write, want absent")
-	}
-	assertNoTempLeak(t, dir)
-}
-
-func TestWriteFile_ro_dir(t *testing.T) {
-	if u, err := user.Current(); err == nil && u.Uid == "0" {
-		t.Skip("root bypasses EACCES")
-	}
-	dir := t.TempDir()
-	if err := os.Chmod(dir, 0o555); err != nil {
-		t.Fatalf("Chmod: %v", err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
-	path := filepath.Join(dir, "out.txt")
-	_, err := WriteFile(t.Context(), path, []byte("data"))
-	if err == nil {
-		t.Fatal("expected error for read-only dir")
-	}
-	we, ok := errors.AsType[*WriteError](err)
-	if !ok {
-		t.Fatalf("error = %T, want *WriteError", err)
-	}
-	if we.Phase != PhaseTempCreate {
-		t.Errorf("WriteError.Phase = %v, want PhaseTempCreate", we.Phase)
-	}
-}
-
-// TestWriteFile_ZeroPerm pins that WithMode(0) is refused before anything is
-// created: a published 0000 file is one nobody but root can read.
-func TestWriteFile_ZeroPerm(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	path := filepath.Join(dir, "noperm.txt")
-	if _, err := WriteFile(t.Context(), path, []byte("secret"), WithMode(0o000)); !errors.Is(err, ErrInvalidArgument) {
-		t.Fatalf("WriteFile(0o000) = %v, want ErrInvalidArgument", err)
-	}
-	entries, err := os.ReadDir(dir)
+func childCapped(dir string) error {
+	d, err := Open(dir)
 	if err != nil {
-		t.Fatal(err)
+		return err
 	}
-	if len(entries) != 0 {
-		t.Errorf("the refused write left %d entries in the directory", len(entries))
+	if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &syscall.Rlimit{Cur: 1000, Max: 1000}); err != nil {
+		return err
+	}
+	if err := d.Write("x", version(1), 0o600); !errors.Is(err, syscall.EFBIG) {
+		return fmt.Errorf("Write: %w", err)
+	}
+	p, err := d.Create("x", 0o600)
+	if err != nil {
+		return err
+	}
+	_, _ = p.Write(version(1)) // a caller that does not look
+	if err := p.Commit(); !errors.Is(err, syscall.EFBIG) {
+		return fmt.Errorf("Commit after a failed Write: %w", err)
+	}
+	if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &syscall.Rlimit{Cur: 0, Max: 1000}); err != nil {
+		return err
+	}
+	if err := d.CanWrite(); !errors.Is(err, syscall.EFBIG) {
+		return fmt.Errorf("CanWrite: %w", err)
+	}
+	return nil
+}
+
+func TestContentIsSyncedBeforeTheNameAndTheFolderAfter(t *testing.T) {
+	path := put(t, filepath.Join(t.TempDir(), "x"), "old")
+	var steps []string
+	failSync(t, func(isDir bool) error {
+		content, err := os.ReadFile(path)
+		steps = append(steps, fmt.Sprint(isDir, " ", string(content)))
+		return err
+	})
+	must(t, WriteFile(path, []byte("new"), 0o600))
+	if got := strings.Join(steps, ", "); got != "false old, true new" {
+		t.Errorf("syncs of a folder, and what the file held then: %s", got)
+	}
+}
+
+func TestFailedSyncOfTheContentKeepsTheOldFile(t *testing.T) {
+	path := put(t, filepath.Join(t.TempDir(), "x"), "old")
+	failSync(t, func(bool) error { return syscall.EIO })
+	wantErr(t, WriteFile(path, []byte("new"), 0o600), syscall.EIO, path)
+	wantContent(t, path, "old")
+	wantNoTemp(t, filepath.Dir(path))
+}
+
+func TestFailedSyncOfTheFolderIsNotSynced(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "x")
+	failSync(t, onlyFolders(syscall.EIO))
+	err := WriteFile(path, []byte("new"), 0o600)
+	wantErr(t, err, ErrNotSynced, path)
+	wantErr(t, err, syscall.EIO, path)
+	wantContent(t, path, "new")
+	wantNoTemp(t, dir)
+	d := open(t, dir)
+	wantErr(t, d.Sync(), ErrNotSynced, dir)
+	wantErr(t, d.Remove("x"), ErrNotSynced, path)
+	// The file is gone by now, but nil may not come before the sync works.
+	wantErr(t, d.Remove("x"), ErrNotSynced, path)
+	failSync(t, onlyFolders(nil))
+	must(t, d.Remove("x"))
+}
+
+func TestFolderWithoutSyncCountsAsSynced(t *testing.T) {
+	proc, err := os.Open("/proc")
+	must(t, err)
+	defer proc.Close()
+	if err := proc.Sync(); !errors.Is(err, syscall.EINVAL) {
+		t.Skipf("/proc answers %v here", err)
+	}
+	must(t, open(t, "/proc").Sync())
+	path := filepath.Join(t.TempDir(), "x")
+	failSync(t, onlyFolders(syscall.ENOTSUP))
+	must(t, WriteFile(path, nil, 0o600))
+}
+
+func TestNamesStayInsideTheFolder(t *testing.T) {
+	base := t.TempDir()
+	dir, outside := filepath.Join(base, "dir"), filepath.Join(base, "outside")
+	must(t, os.MkdirAll(filepath.Join(dir, "a"), 0o700))
+	must(t, os.Mkdir(outside, 0o700))
+	must(t, os.Symlink("a", filepath.Join(dir, "in")))
+	must(t, os.Symlink("../outside", filepath.Join(dir, "out")))
+	must(t, os.Symlink(outside, filepath.Join(dir, "out-full")))
+	d := open(t, dir)
+	for name, want := range map[string]error{
+		"../outside/x": ErrOutside, "..": ErrOutside, "a/../../x": ErrOutside, outside + "/x": ErrOutside,
+		"out/x": ErrOutside, "out-full/x": ErrOutside,
+		"": ErrNotFile, ".": ErrNotFile, "a/..": ErrNotFile,
+		"missing/x": fs.ErrNotExist, "nul\x00": syscall.EINVAL,
+	} {
+		path := filepath.Join(dir, name)
+		wantErr(t, d.Write(name, []byte("x"), 0o600), want, path)
+		_, err := d.Read(name, 10)
+		wantErr(t, err, want, path)
+		_, err = d.TryLock(name)
+		wantErr(t, err, want, path)
+		if want != fs.ErrNotExist {
+			wantErr(t, d.Remove(name), want, path)
+		}
+	}
+	if entries, _ := os.ReadDir(outside); len(entries) > 0 {
+		t.Errorf("outside the folder: %v", entries)
+	}
+	must(t, d.Write("in/x", []byte("inside"), 0o600))
+	must(t, d.Write("a/../y", []byte("inside"), 0o600))
+	wantContent(t, filepath.Join(dir, "a", "x"), "inside")
+	wantContent(t, filepath.Join(dir, "y"), "inside")
+	must(t, d.Write("a/x", []byte("again"), 0o600))
+	wantContent(t, filepath.Join(dir, "a", "x"), "again")
+}
+
+func TestSwappedFolderChangesNothing(t *testing.T) {
+	base := t.TempDir()
+	dir, trap := filepath.Join(base, "dir"), filepath.Join(base, "trap")
+	must(t, os.MkdirAll(filepath.Join(dir, "a"), 0o700))
+	must(t, os.MkdirAll(filepath.Join(trap, "a"), 0o700))
+	d := open(t, dir)
+	p, err := d.Create("a/x", 0o600)
+	must(t, err)
+	fmt.Fprint(p, "ours")
+	swap := func(path, moved string) {
+		must(t, os.Rename(path, moved))
+		must(t, os.Symlink(filepath.Join(trap, strings.TrimPrefix(path, dir)), path))
+	}
+	swap(filepath.Join(dir, "a"), filepath.Join(dir, "a-moved"))
+	d.Close() // a Pending does not need it
+	must(t, p.Commit())
+	wantContent(t, filepath.Join(dir, "a-moved", "x"), "ours")
+
+	d = open(t, dir)
+	swap(dir, filepath.Join(base, "moved"))
+	must(t, d.Write("y", []byte("ours"), 0o600))
+	wantContent(t, filepath.Join(base, "moved", "y"), "ours")
+	for _, folder := range []string{trap, filepath.Join(trap, "a")} {
+		entries, err := os.ReadDir(folder)
+		must(t, err)
+		if folder == trap && len(entries) != 1 || folder != trap && len(entries) > 0 {
+			t.Errorf("in the trap: %v", entries)
+		}
 	}
 }

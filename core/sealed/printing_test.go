@@ -25,7 +25,7 @@ import (
 func TestPrinting(t *testing.T) {
 	t.Run("fields", func(t *testing.T) {
 		allow := maskedtest.Allow{
-			Types: []reflect.Type{reflect.TypeFor[filesafe.Lease](), reflect.TypeFor[os.Root](), reflect.TypeFor[slog.Logger]()},
+			Types: []reflect.Type{reflect.TypeFor[filesafe.Lock](), reflect.TypeFor[os.Root](), reflect.TypeFor[slog.Logger]()},
 			Fields: []maskedtest.Field{
 				{In: reflect.TypeFor[ringKey](), Name: "id"},
 				{In: reflect.TypeFor[KeyFile](), Name: "path"},

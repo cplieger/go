@@ -17,13 +17,10 @@ import (
 	"github.com/cplieger/go/core/slogx"
 )
 
-// errBadPath, errLiveServer and errLockReached are Listen's refusals that need
-// no detail; none names c.Path, which the caller passed.
+// errBadPath and errLiveServer are Listen's refusals that need no detail.
 var (
-	errBadPath     = errors.New("ownersock: the socket path is not an absolute, clean file path")
-	errLiveServer  = errors.New("ownersock: a server is already listening on the socket path")
-	errLockReached = fmt.Errorf("the lock file grants another user access in a directory they can reach, so they could hold it and no start would succeed: %w",
-		filesafe.ErrNoCustody)
+	errBadPath    = errors.New("ownersock: the socket path is not an absolute, clean file path")
+	errLiveServer = errors.New("ownersock: a server is already listening on the socket path")
 )
 
 // errOverflowPeer refuses a peer whose uid is the kernel's overflow uid, the
@@ -50,13 +47,11 @@ const warnUIDs = 16
 
 // Config describes the admin socket [Listen] binds.
 type Config struct {
-	// Logger receives the refusal warnings and the socket directory's reach
-	// warning; nil is slog.Default().
+	// Logger receives the refusal warnings; nil is slog.Default().
 	Logger *slog.Logger
 	// Path is the socket's absolute, clean path, at most 107 bytes, in a
-	// directory of its own that only root and the server's user can modify.
-	// A missing directory is created at 0700, so its parent must be writable
-	// by the server's user.
+	// directory of its own. A missing directory is made at 0700, with those
+	// above it.
 	Path string
 }
 
@@ -68,72 +63,62 @@ var (
 	probeDial     = (&net.Dialer{}).DialContext
 	clientDial    = (&net.Dialer{}).DialUnix
 	chmod         = (*os.Root).Chmod
-	// leaseWait bounds the wait for the socket's lease, which a start holds
-	// only across its reach check, the probe (probeTimeout at most) and the bind.
-	leaseWait = 10 * time.Second
+	// lockWait bounds the wait for the socket's lock, which a start holds only
+	// across the probe (probeTimeout at most) and the bind.
+	lockWait = 10 * time.Second
 )
 
 // Listen binds c.Path's socket at 0600 behind a peer-checking Accept; Close
-// removes it. filesafe.EnsurePrivateDir creates the directory at 0700 or
-// judges it, and filesafe.Trust{}.CheckCustody refuses it if anyone but root
-// and the server's user can modify it or a directory above. On a path over
-// 107 bytes, not absolute or not clean, it fails before touching the
-// directory. A live socket refuses start,
-// a dead one is replaced, any other file stays. Starts take turns on a lease
-// on c.Path+".lock"; directory and lock refusals match filesafe's sentinels.
+// removes it. filesafe.Private makes the directory at 0700, or refuses one
+// that is a link, another user's or writable by every user. On a path over 107
+// bytes, not absolute or not clean, it fails before touching the directory. A
+// live socket refuses start, a dead one is replaced, any other file stays.
+// Starts take turns on a lock on c.Path+".lock".
 func Listen(c Config) (net.Listener, error) {
 	path := c.Path
 	if err := checkPathLen(path); err != nil {
 		return nil, err
 	}
-	dir := filepath.Dir(path)
-	if !filepath.IsAbs(path) || filepath.Clean(path) != path || dir == path {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path || filepath.Dir(path) == path {
 		return nil, errBadPath
 	}
 	logger := c.Logger
 	if logger == nil {
 		logger = slog.Default()
 	}
-	// Judged before EnsurePrivateDir creates anything: whoever can modify the
-	// path above the directory could redirect where it is made.
-	if err := (filesafe.Trust{}).CheckCustody(filepath.Dir(dir), false); err != nil {
-		return nil, newFileError("socket directory", err)
-	}
-	pd, err := filesafe.EnsurePrivateDir(dir, filesafe.WithLogger(logger))
+	dir, err := filesafe.Private(filepath.Dir(path))
 	if err != nil {
-		return nil, newFileError("socket directory", err)
+		return nil, fmt.Errorf("ownersock: socket directory: %w", err)
 	}
-	// A principal that can modify the directory can unlink the socket and bind
-	// its own; one that can only read it cannot connect to the 0600 socket.
-	if err = (filesafe.Trust{}).CheckCustody(dir, true); err != nil {
-		return nil, newFileError("socket directory", err)
-	}
-	// The chmod below goes through this root, opened before the lease and the
-	// bind, so a swap of the directory's name after the bind cannot redirect it.
-	root, err := os.OpenRoot(dir)
+	defer dir.Close()
+	// The chmod below goes through this root, opened before the bind, so a
+	// name swapped since is never followed out of the directory.
+	root, err := os.OpenRoot(dir.Path())
 	if err != nil {
-		return nil, newOpError("opening the socket's directory", err)
+		return nil, fmt.Errorf("ownersock: socket directory: %w", err)
 	}
 	defer root.Close()
-	lease, err := lockSocket(root, filepath.Base(path)+".lock", pd.Reach != nil)
+	// A holder that never lets go fails the start instead of hanging it.
+	ctx, cancel := context.WithTimeout(context.Background(), lockWait)
+	defer cancel()
+	lock, err := dir.Lock(ctx, filepath.Base(path)+".lock")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("ownersock: socket lock: %w", err)
 	}
 	ul, err := bind(path)
-	// The lock file holds no data, and closing the descriptor drops the flock
-	// whatever Close reports, so its error says nothing about the bind.
-	_ = lease.Close()
+	// The lock file holds no data, and closing it drops the lock whatever
+	// Close reports, so its error says nothing about the bind.
+	_ = lock.Close()
 	if err != nil {
 		return nil, err
 	}
 	// The socket is born with the umask's mode and set to 0600 only now, after
 	// the bind. Accept refuses every uid but the server's, so the mode is a
-	// second guard. Through the root, a name swapped since the bind is never
-	// followed out of the directory.
+	// second guard.
 	if err := chmod(root, filepath.Base(path), 0o600); err != nil {
 		// A listener bound a line earlier has nothing to report on Close.
 		_ = ul.Close()
-		return nil, newOpError("setting the socket's mode", err)
+		return nil, fmt.Errorf("ownersock: setting the socket's mode: %w", err)
 	}
 	warns := slogx.NewLimited(warnEvery, warnUIDs)
 	warns.Now = now
@@ -144,31 +129,6 @@ func Listen(c Config) (net.Listener, error) {
 		log:     logger,
 		warns:   warns,
 	}, nil
-}
-
-// lockSocket takes the socket's lease within leaseWait, so a holder that never
-// lets go fails the start instead of hanging it. In a directory others can
-// reach, a lock file they can open is refused: flock(2) needs only a read
-// descriptor, so any of them could hold the lease and no start would succeed.
-func lockSocket(root *os.Root, name string, dirReached bool) (*filesafe.Lease, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), leaseWait)
-	defer cancel()
-	lease, err := filesafe.AcquireLeaseInRoot(ctx, root, name)
-	if err != nil {
-		return nil, newFileError("socket lock", err)
-	}
-	if !dirReached {
-		return lease, nil
-	}
-	reach, err := lease.Reach()
-	if err == nil && reach != nil {
-		err = errLockReached
-	}
-	if err != nil {
-		_ = lease.Close()
-		return nil, newFileError("socket lock", err)
-	}
-	return lease, nil
 }
 
 func checkPathLen(path string) error {
@@ -182,7 +142,7 @@ func checkPathLen(path string) error {
 // bind binds first, so nothing is removed while the path is free.
 // EADDRINUSE asks what is at the path, and a dead socket's removal is
 // followed by one more bind, never a loop. The caller holds the socket's
-// lease, so no other start removes or binds between the probe and the second
+// lock, so no other start removes or binds between the probe and the second
 // bind.
 func bind(path string) (*net.UnixListener, error) {
 	ul, err := listenUnix(path)
@@ -202,7 +162,7 @@ func bind(path string) (*net.UnixListener, error) {
 func listenUnix(path string) (*net.UnixListener, error) {
 	ul, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
-		return nil, newOpError("binding the socket", err)
+		return nil, fmt.Errorf("ownersock: binding the socket: %w", err)
 	}
 	return ul, nil
 }
@@ -217,7 +177,7 @@ func removeDeadSocket(path string) error {
 		return nil
 	}
 	if err != nil {
-		return newOpError("reading the socket path", err)
+		return fmt.Errorf("ownersock: reading the socket path: %w", err)
 	}
 	if fi.Mode().Type() != fs.ModeSocket {
 		return fmt.Errorf("ownersock: the socket path is a %s, not a socket; refusing to replace it", fileKind(fi.Mode()))
@@ -232,104 +192,12 @@ func removeDeadSocket(path string) error {
 	case errors.Is(err, syscall.ENOENT):
 		return nil
 	case !errors.Is(err, syscall.ECONNREFUSED):
-		return newOpError("probing the socket", err)
+		return fmt.Errorf("ownersock: probing the socket: %w", err)
 	}
 	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return newOpError("removing a dead socket", err)
+		return fmt.Errorf("ownersock: removing a dead socket: %w", err)
 	}
 	return nil
-}
-
-// opError is a failed operation on the socket path. Its message renders the
-// operation and the operating system's reason; the cause stays matchable
-// with errors.Is.
-type opError struct {
-	err error
-	op  string
-}
-
-func (e *opError) Error() string {
-	if reason := slogx.Reason(e.err); reason != "" {
-		return "ownersock: " + e.op + ": " + reason
-	}
-	return "ownersock: " + e.op + " failed"
-}
-
-func (e *opError) Unwrap() error { return e.err }
-
-// newOpError drops the path from a *fs.PathError or *net.OpError cause, so
-// the error errors.As reaches renders no path either.
-func newOpError(op string, err error) *opError {
-	if pe, ok := err.(*fs.PathError); ok { //nolint:errorlint // os returns the *fs.PathError itself, and only that shape names the path
-		return &opError{op: op, err: &fs.PathError{Op: pe.Op, Err: pe.Err}}
-	}
-	return &opError{op: op, err: withoutAddr(err)}
-}
-
-// withoutAddr returns a *net.OpError with its addresses dropped, so its
-// text names the operation and the cause but not the socket path. It stays
-// a *net.OpError with the same Op, because net/http reads one directly to
-// tell a peer's reset from a malformed request and to retry a temporary
-// Accept; every other error, io.EOF included, is returned as it is.
-func withoutAddr(err error) error {
-	oe, ok := err.(*net.OpError) //nolint:errorlint // net returns the *net.OpError itself, and only that shape names an address
-	if !ok {
-		return err
-	}
-	return &net.OpError{Op: oe.Op, Net: oe.Net, Err: oe.Err}
-}
-
-// fileError is a filesafe refusal of the socket directory or its lock file.
-// Its message is filesafe's own, which TestListenRefusalsRenderNoPath holds
-// path-free, and it unwraps to filesafe's tree with the paths dropped, so
-// errors.Is still matches filesafe's sentinels and the errno.
-type fileError struct {
-	msg  string
-	errs []error
-}
-
-func newFileError(op string, err error) *fileError {
-	return &fileError{msg: "ownersock: " + op + ": " + err.Error(), errs: dropPaths(err)}
-}
-
-func (e *fileError) Error() string { return e.msg }
-
-func (e *fileError) Unwrap() []error { return e.errs }
-
-// dropPaths returns err with each path-naming error in its tree replaced by
-// a copy without the path, and each error that wraps one by what it wraps.
-// A filesafe *NameError renders no path but unwraps to the *fs.PathError
-// that names it, so errors.As would reach it.
-func dropPaths(err error) []error {
-	switch e := err.(type) { //nolint:errorlint // each case is the one node that names the path, rebuilt without it
-	case *fs.PathError:
-		return []error{&fs.PathError{Op: e.Op, Err: e.Err}}
-	case *os.LinkError:
-		return []error{&os.LinkError{Op: e.Op, Err: e.Err}}
-	}
-	if !namesPath(err) {
-		return []error{err}
-	}
-	var errs []error
-	switch u := err.(type) { //nolint:errorlint // descends one node at a time, as errors.As does
-	case interface{ Unwrap() error }:
-		errs = dropPaths(u.Unwrap())
-	case interface{ Unwrap() []error }:
-		for _, e := range u.Unwrap() {
-			errs = append(errs, dropPaths(e)...)
-		}
-	}
-	return errs
-}
-
-// namesPath reports whether err's tree holds one of the two shapes filesafe
-// wraps whose own text names a path: an *fs.PathError or an *os.LinkError.
-func namesPath(err error) bool {
-	if _, ok := errors.AsType[*fs.PathError](err); ok {
-		return true
-	}
-	_, ok := errors.AsType[*os.LinkError](err)
-	return ok
 }
 
 func fileKind(m fs.FileMode) string {
@@ -361,11 +229,11 @@ func (l *listener) Accept() (net.Conn, error) {
 	for {
 		c, err := l.ul.AcceptUnix()
 		if err != nil {
-			return nil, withoutAddr(err)
+			return nil, err
 		}
 		uid, err := l.peerUID(c)
 		if err == nil && uid == l.uid {
-			return &conn{c: c, uid: uid}, nil
+			return &conn{UnixConn: c, uid: uid}, nil
 		}
 		if err != nil {
 			uid = -1
@@ -377,7 +245,7 @@ func (l *listener) Accept() (net.Conn, error) {
 }
 
 // Close stops the listener and removes the socket file.
-func (l *listener) Close() error { return withoutAddr(l.ul.Close()) }
+func (l *listener) Close() error { return l.ul.Close() }
 
 // Addr is the socket's address.
 func (l *listener) Addr() net.Addr { return l.ul.Addr() }
@@ -400,34 +268,10 @@ func (l *listener) warn(uid int, cause error) {
 		"ownersock: refused a connection from another user", args...)
 }
 
-// unixConn is a *net.UnixConn as a net.Conn and the closeWriter net/http
-// asserts, and no more: a *net.UnixConn method it promoted would return an
-// error naming the path. Every method that returns an error drops its
-// addresses. [Dial] returns one.
-type unixConn struct{ c *net.UnixConn }
-
-func (c unixConn) Read(p []byte) (int, error) {
-	n, err := c.c.Read(p)
-	return n, withoutAddr(err)
-}
-
-func (c unixConn) Write(p []byte) (int, error) {
-	n, err := c.c.Write(p)
-	return n, withoutAddr(err)
-}
-
-func (c unixConn) Close() error                       { return withoutAddr(c.c.Close()) }
-func (c unixConn) CloseWrite() error                  { return withoutAddr(c.c.CloseWrite()) }
-func (c unixConn) SetDeadline(t time.Time) error      { return withoutAddr(c.c.SetDeadline(t)) }
-func (c unixConn) SetReadDeadline(t time.Time) error  { return withoutAddr(c.c.SetReadDeadline(t)) }
-func (c unixConn) SetWriteDeadline(t time.Time) error { return withoutAddr(c.c.SetWriteDeadline(t)) }
-func (c unixConn) LocalAddr() net.Addr                { return c.c.LocalAddr() }
-func (c unixConn) RemoteAddr() net.Addr               { return c.c.RemoteAddr() }
-
 // conn is a connection Accept peer-checked, which ConnContext recognises; a
 // connection [Dial] returns is not one.
 type conn struct {
-	unixConn
+	*net.UnixConn
 	uid int
 }
 

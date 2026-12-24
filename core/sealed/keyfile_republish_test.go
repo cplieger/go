@@ -17,7 +17,6 @@ import (
 	"testing/synctest"
 
 	"github.com/cplieger/go/core/filesafe"
-	"github.com/cplieger/go/core/filesafe/filesafetest"
 )
 
 // writeLog records each write the writeFile seam passes to filesafe's
@@ -33,8 +32,8 @@ type writeLog struct {
 func logWrites(t *testing.T) *writeLog {
 	t.Helper()
 	w := &writeLog{durable: true}
-	stubWriteFile(t, func(ctx context.Context, root *os.Root, name string, data []byte, opts ...filesafe.WriteOption) (filesafe.Result, error) {
-		res, err := filesafe.WriteFileInRoot(ctx, root, name, data, opts...)
+	stubWriteFile(t, func(ctx context.Context, root *os.Root, name string, data []byte, mode os.FileMode) (writeResult, error) {
+		res, err := writeFile(ctx, root, name, data, mode)
 		w.mu.Lock()
 		defer w.mu.Unlock()
 		w.names = append(w.names, name)
@@ -74,16 +73,16 @@ func (w *writeLog) writes(name string) [][]byte {
 func renameFails(t *testing.T, path string, took bool) *bool {
 	t.Helper()
 	on := true
-	stubWriteFile(t, func(ctx context.Context, root *os.Root, name string, data []byte, opts ...filesafe.WriteOption) (filesafe.Result, error) {
+	stubWriteFile(t, func(ctx context.Context, root *os.Root, name string, data []byte, mode os.FileMode) (writeResult, error) {
 		if !on || name != filepath.Base(path) {
-			return filesafe.WriteFileInRoot(ctx, root, name, data, opts...)
+			return writeFile(ctx, root, name, data, mode)
 		}
 		if took {
-			if _, err := filesafe.WriteFileInRoot(ctx, root, name, data, opts...); err != nil {
-				return filesafe.Result{}, err
+			if _, err := writeFile(ctx, root, name, data, mode); err != nil {
+				return writeResult{}, err
 			}
 		}
-		return filesafe.Result{}, filesafetest.WriteError(filesafe.PhaseRename, syscall.EIO)
+		return writeResult{}, renameFailed(syscall.EIO)
 	})
 	return &on
 }
@@ -99,9 +98,9 @@ func racedOnce(t *testing.T, path string) {
 	stubOpenRegularNoFollow(t, func(root *os.Root, name string) (*os.File, os.FileInfo, error) {
 		if once && name == filepath.Base(path) {
 			once = false
-			return nil, nil, fmt.Errorf("%w: %w", filesafe.ErrRaced, openRefused(name, syscall.ENOENT))
+			return nil, nil, fmt.Errorf("%w: %w", errRaced, openRefused(name, syscall.ENOENT))
 		}
-		return filesafe.OpenRegularInRootNoFollow(root, name)
+		return openFile(root, name)
 	})
 }
 
@@ -176,32 +175,32 @@ func TestOpenRepublishFails(t *testing.T) {
 	text := keyFileText(t, "one key")
 	for _, tc := range []struct {
 		name   string
-		answer func(ctx context.Context, root *os.Root, name string, data []byte, opts ...filesafe.WriteOption) (filesafe.Result, error)
+		answer func(ctx context.Context, root *os.Root, name string, data []byte, mode os.FileMode) (writeResult, error)
 		is     []error
 	}{
-		{"not durable", func(ctx context.Context, root *os.Root, name string, data []byte, opts ...filesafe.WriteOption) (filesafe.Result, error) {
-			res, err := filesafe.WriteFileInRoot(ctx, root, name, data, opts...)
+		{"not durable", func(ctx context.Context, root *os.Root, name string, data []byte, mode os.FileMode) (writeResult, error) {
+			res, err := writeFile(ctx, root, name, data, mode)
 			res.Durable = false
 			return res, err
 		}, []error{ErrNotDurable}},
-		{"a read-only filesystem", func(_ context.Context, _ *os.Root, name string, _ []byte, _ ...filesafe.WriteOption) (filesafe.Result, error) {
-			return filesafe.Result{}, filesafetest.WriteError(filesafe.PhaseTempCreate, openRefused(name, syscall.EROFS))
+		{"a read-only filesystem", func(_ context.Context, _ *os.Root, name string, _ []byte, _ os.FileMode) (writeResult, error) {
+			return writeResult{}, stagingFailed(openRefused(name, syscall.EROFS))
 		}, []error{ErrNotDurable, syscall.EROFS}},
-		{"its write failing", func(context.Context, *os.Root, string, []byte, ...filesafe.WriteOption) (filesafe.Result, error) {
-			return filesafe.Result{}, filesafetest.WriteError(filesafe.PhaseTempWrite, syscall.ENOSPC)
+		{"its write failing", func(context.Context, *os.Root, string, []byte, os.FileMode) (writeResult, error) {
+			return writeResult{}, stagingFailed(syscall.ENOSPC)
 		}, []error{ErrNotDurable, syscall.ENOSPC}},
-		{"its rename failing", func(context.Context, *os.Root, string, []byte, ...filesafe.WriteOption) (filesafe.Result, error) {
-			return filesafe.Result{}, filesafetest.WriteError(filesafe.PhaseRename, syscall.EIO)
+		{"its rename failing", func(context.Context, *os.Root, string, []byte, os.FileMode) (writeResult, error) {
+			return writeResult{}, renameFailed(syscall.EIO)
 		}, []error{ErrNotDurable, syscall.EIO}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := writeKeyFile(t, privateDir(t), text, 0o600)
 			failing := true
-			stubWriteFile(t, func(ctx context.Context, root *os.Root, name string, data []byte, opts ...filesafe.WriteOption) (filesafe.Result, error) {
+			stubWriteFile(t, func(ctx context.Context, root *os.Root, name string, data []byte, mode os.FileMode) (writeResult, error) {
 				if failing {
-					return tc.answer(ctx, root, name, data, opts...)
+					return tc.answer(ctx, root, name, data, mode)
 				}
-				return filesafe.WriteFileInRoot(ctx, root, name, data, opts...)
+				return writeFile(ctx, root, name, data, mode)
 			})
 			f, err := OpenKeyFile(t.Context(), path)
 			checkRefusal(t, f, err, path, tc.is, []error{ErrKeyFileFormat, ErrUnsafeKeyFile, ErrKeyFileChanged})
@@ -225,8 +224,8 @@ func TestOpenRepublishFails(t *testing.T) {
 func moveKeyDirDuring(t *testing.T, dir, path, gen string) {
 	t.Helper()
 	moved := false
-	stubWriteFile(t, func(ctx context.Context, root *os.Root, name string, data []byte, opts ...filesafe.WriteOption) (filesafe.Result, error) {
-		res, err := filesafe.WriteFileInRoot(ctx, root, name, data, opts...)
+	stubWriteFile(t, func(ctx context.Context, root *os.Root, name string, data []byte, mode os.FileMode) (writeResult, error) {
+		res, err := writeFile(ctx, root, name, data, mode)
 		if moved || name != filepath.Base(path) {
 			return res, err
 		}
@@ -330,8 +329,8 @@ func TestKeyDirMovedInPublication(t *testing.T) {
 		put  func(dir string) error
 		is   error
 	}{
-		{"a symlink to it", func(dir string) error { return os.Symlink(dir+".away", dir) }, filesafe.ErrSymlinkTarget},
-		{"a regular file", func(dir string) error { return os.WriteFile(dir, nil, 0o600) }, filesafe.ErrNotDirectory},
+		{"a symlink to it", func(dir string) error { return os.Symlink(dir+".away", dir) }, filesafe.ErrLink},
+		{"a regular file", func(dir string) error { return os.WriteFile(dir, nil, 0o600) }, filesafe.ErrNotFolder},
 	} {
 		t.Run("rotate, the directory replaced by "+tc.name, func(t *testing.T) {
 			dir, path := keys(t)
@@ -339,8 +338,8 @@ func TestKeyDirMovedInPublication(t *testing.T) {
 			ids := f.Sealer().KeyIDs()
 			moved := filepath.Join(dir+".away", "sealing.key")
 			switched := false
-			stubWriteFile(t, func(ctx context.Context, root *os.Root, name string, data []byte, opts ...filesafe.WriteOption) (filesafe.Result, error) {
-				res, err := filesafe.WriteFileInRoot(ctx, root, name, data, opts...)
+			stubWriteFile(t, func(ctx context.Context, root *os.Root, name string, data []byte, mode os.FileMode) (writeResult, error) {
+				res, err := writeFile(ctx, root, name, data, mode)
 				if switched || name != filepath.Base(path) {
 					return res, err
 				}
@@ -380,7 +379,7 @@ func TestKeyDirMovedInPublication(t *testing.T) {
 func TestRenamedWithoutDirSync(t *testing.T) {
 	dir := privateDir(t)
 	path := writeKeyFile(t, dir, keyFileText(t, "one key"), 0o600)
-	tmp := filepath.Join(dir, filesafe.TempName())
+	tmp := filepath.Join(dir, tempName())
 	tf, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		t.Fatal(err)
@@ -448,11 +447,11 @@ func TestKilledBeforeDirSync(t *testing.T) {
 	}
 	checkEntries(t, dir, "sealing.key", "sealing.key.lock")
 	failing := true
-	stubWriteFile(t, func(ctx context.Context, root *os.Root, name string, data []byte, opts ...filesafe.WriteOption) (filesafe.Result, error) {
+	stubWriteFile(t, func(ctx context.Context, root *os.Root, name string, data []byte, mode os.FileMode) (writeResult, error) {
 		if failing {
-			return filesafe.Result{}, filesafetest.WriteError(filesafe.PhaseTempWrite, syscall.ENOSPC)
+			return writeResult{}, stagingFailed(syscall.ENOSPC)
 		}
-		return filesafe.WriteFileInRoot(ctx, root, name, data, opts...)
+		return writeFile(ctx, root, name, data, mode)
 	})
 	f, err := OpenKeyFile(t.Context(), path)
 	checkRefusal(t, f, err, path, []error{ErrNotDurable, syscall.ENOSPC}, nil)
@@ -475,11 +474,11 @@ func killedRotate(t *testing.T) {
 	}
 	path := filepath.Join(wd, "sealing.key")
 	f := openKeyFile(t, path)
-	stubWriteFile(t, func(ctx context.Context, root *os.Root, name string, data []byte, opts ...filesafe.WriteOption) (filesafe.Result, error) {
+	stubWriteFile(t, func(ctx context.Context, root *os.Root, name string, data []byte, mode os.FileMode) (writeResult, error) {
 		if name != filepath.Base(path) {
-			return filesafe.WriteFileInRoot(ctx, root, name, data, opts...)
+			return writeFile(ctx, root, name, data, mode)
 		}
-		tmp := filesafe.TempName()
+		tmp := tempName()
 		tf, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if err != nil {
 			t.Fatalf("create the temporary file: %v", err)
@@ -552,7 +551,7 @@ func TestWaitingOpener(t *testing.T) {
 // name in its directory, as age-keygen's -o writes only its output file:
 // another app's key file at the key file's name with ".pending" added, and
 // an unrelated file, are the same files with the same bytes
-// (filesafe.Identify) after OpenKeyFile, Create, rotate and retire, each
+// (identify) after OpenKeyFile, Create, rotate and retire, each
 // also retried after a write filesafe could not report durable, Close and
 // a second open, and no temporary file is left.
 func TestKeyFileSiblings(t *testing.T) {
@@ -608,7 +607,7 @@ func TestAmbiguousRename(t *testing.T) {
 			on := renameFails(t, path, took)
 			checkErr(t, f.Create(t.Context()), path, []error{ErrNotDurable, syscall.EIO}, []error{ErrKeyExists})
 			*on = false
-			if _, err := filesafe.WriteFile(t.Context(), path, []byte(keyFileText(t, "two keys")), filesafe.WithMode(0o600)); err != nil {
+			if err := filesafe.WriteFile(path, []byte(keyFileText(t, "two keys")), 0o600); err != nil {
 				t.Fatalf("WriteFile: %v", err)
 			}
 			before := statePath(t, path)
@@ -624,7 +623,7 @@ func TestAmbiguousRename(t *testing.T) {
 			on := renameFails(t, path, took)
 			checkErr(t, f.rotate(t.Context()), path, []error{ErrNotDurable, syscall.EIO}, []error{ErrKeyFileChanged})
 			*on = false
-			if _, err := filesafe.WriteFile(t.Context(), path, []byte(keyFileText(t, "two keys")), filesafe.WithMode(0o600)); err != nil {
+			if err := filesafe.WriteFile(path, []byte(keyFileText(t, "two keys")), 0o600); err != nil {
 				t.Fatalf("WriteFile: %v", err)
 			}
 			before := statePath(t, path)
@@ -713,20 +712,20 @@ func TestRacedRead(t *testing.T) {
 		path := writeKeyFile(t, privateDir(t), keyFileText(t, "one key"), 0o600)
 		racedOnce(t, path)
 		f, err := OpenKeyFile(t.Context(), path)
-		checkRefusal(t, f, err, path, []error{filesafe.ErrRaced}, []error{ErrKeyFileFormat})
+		checkRefusal(t, f, err, path, []error{errRaced}, []error{ErrKeyFileFormat})
 		checkNoLease(t, path)
 	})
 	t.Run("OpenKeyFile with a raced lease", func(t *testing.T) {
 		path := writeKeyFile(t, privateDir(t), keyFileText(t, "one key"), 0o600)
-		stubAcquireLease(t, func(_ context.Context, lockPath string) (*filesafe.Lease, error) {
+		stubAcquireLease(t, func(_ context.Context, lockPath string) (*lease, error) {
 			if err := os.Remove(path); err != nil {
 				t.Errorf("remove the key file: %v", err)
 			}
-			raced := fmt.Errorf("%w: %s: %w", filesafe.ErrRaced, lockPath, &fs.PathError{Op: "open", Path: lockPath, Err: syscall.ENOENT})
+			raced := fmt.Errorf("%w: %s: %w", errRaced, lockPath, &fs.PathError{Op: "open", Path: lockPath, Err: syscall.ENOENT})
 			return nil, fmt.Errorf("%w: %w", raced, context.DeadlineExceeded)
 		})
 		f, err := OpenKeyFile(t.Context(), path)
-		checkRefusal(t, f, err, path+lockSuffix, []error{filesafe.ErrRaced}, []error{ErrKeyFileChanged, ErrKeyFileInUse})
+		checkRefusal(t, f, err, path+lockSuffix, []error{errRaced}, []error{ErrKeyFileChanged, ErrKeyFileInUse})
 	})
 	t.Run("Create", func(t *testing.T) {
 		path := filepath.Join(privateDir(t), "sealing.key")
@@ -734,7 +733,7 @@ func TestRacedRead(t *testing.T) {
 		writeKeyFile(t, filepath.Dir(path), keyFileText(t, "one key"), 0o600)
 		before := statePath(t, path)
 		racedOnce(t, path)
-		checkErr(t, f.Create(t.Context()), path, []error{filesafe.ErrRaced}, nil)
+		checkErr(t, f.Create(t.Context()), path, []error{errRaced}, nil)
 		checkUnchanged(t, path, before)
 		checkNoKey(t, f.Sealer())
 		checkNoLease(t, path)
@@ -750,7 +749,7 @@ func TestRacedRead(t *testing.T) {
 		written := lineIDs(readKeyLines(t, path))
 		before := statePath(t, path)
 		racedOnce(t, path)
-		checkErr(t, f.Create(t.Context()), path, []error{filesafe.ErrRaced}, []error{ErrKeyExists})
+		checkErr(t, f.Create(t.Context()), path, []error{errRaced}, []error{ErrKeyExists})
 		checkUnchanged(t, path, before)
 		checkInUse(t, path)
 		if err := f.Create(t.Context()); err != nil {
@@ -774,7 +773,7 @@ func TestRacedRead(t *testing.T) {
 			write func(context.Context) error
 		}{{"retire", f.retire}, {"rotate", f.rotate}} {
 			racedOnce(t, path)
-			checkErr(t, w.write(t.Context()), path, []error{filesafe.ErrRaced}, []error{ErrKeyFileChanged})
+			checkErr(t, w.write(t.Context()), path, []error{errRaced}, []error{ErrKeyFileChanged})
 		}
 		checkUnchanged(t, path, before)
 		checkSeals(t, f.Sealer(), ids)
@@ -805,8 +804,8 @@ func TestWriteIdentity(t *testing.T) {
 			}
 			return root.Lstat(name)
 		})
-		stubWriteFile(t, func(ctx context.Context, root *os.Root, name string, data []byte, opts ...filesafe.WriteOption) (filesafe.Result, error) {
-			res, err := filesafe.WriteFileInRoot(ctx, root, name, data, opts...)
+		stubWriteFile(t, func(ctx context.Context, root *os.Root, name string, data []byte, mode os.FileMode) (writeResult, error) {
+			res, err := writeFile(ctx, root, name, data, mode)
 			if on && err == nil && name == filepath.Base(path) {
 				res.Durable, armed = false, true
 			}
@@ -851,7 +850,7 @@ func TestWriteIdentity(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := filesafe.WriteFile(t.Context(), path, data, filesafe.WithMode(0o600)); err != nil {
+		if err := filesafe.WriteFile(path, data, 0o600); err != nil {
 			t.Fatalf("WriteFile: %v", err)
 		}
 	}
@@ -913,11 +912,11 @@ func TestPreRenameFailure(t *testing.T) {
 			ids := f.Sealer().KeyIDs()
 			before := statePath(t, path)
 			failing := true
-			stubWriteFile(t, func(ctx context.Context, root *os.Root, name string, data []byte, opts ...filesafe.WriteOption) (filesafe.Result, error) {
+			stubWriteFile(t, func(ctx context.Context, root *os.Root, name string, data []byte, mode os.FileMode) (writeResult, error) {
 				if failing {
-					return filesafe.Result{}, filesafetest.WriteError(filesafe.PhaseTempWrite, syscall.ENOSPC)
+					return writeResult{}, stagingFailed(syscall.ENOSPC)
 				}
-				return filesafe.WriteFileInRoot(ctx, root, name, data, opts...)
+				return writeFile(ctx, root, name, data, mode)
 			})
 			checkErr(t, tc.write(f, t.Context()), path, []error{syscall.ENOSPC}, []error{ErrNotDurable, ErrKeyExists, ErrKeyFileChanged})
 			checkUnchanged(t, path, before)

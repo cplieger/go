@@ -21,10 +21,9 @@
 // refusal of the key file's state, such as [ErrNoKey], is the sentinel
 // alone.
 //
-// sealed's warnings (sealed.file.reachable) and the lines of the filesafe
-// calls it makes go to the logger [WithLogger] passes, or to
-// slog.Default() without one; docs/key-file.md, "What it logs", lists
-// them.
+// sealed's warnings (sealed.file.reachable) go to the logger [WithLogger]
+// passes, or to slog.Default() without one; docs/key-file.md, "What it logs",
+// lists them.
 //
 // The formats of the key file and of sealed values are in docs/format.md.
 package sealed

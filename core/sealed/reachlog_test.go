@@ -10,8 +10,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-
-	"github.com/cplieger/go/core/filesafe"
 )
 
 // logRecorder is a slog.Handler that keeps each record as one line: its
@@ -70,15 +68,15 @@ func recordDefault(t *testing.T) *logRecorder {
 
 // reachLine is the sealed.file.reachable line for the object file names
 // whose reach filesafe reports as r.
-func reachLine(file string, r *filesafe.Reach) string {
+func reachLine(file string, r *reach) string {
 	return "WARN sealed.file.reachable file=" + file + " reach=" + r.String() + " fix=run chmod go= on it, or move it to a disk that keeps file modes"
 }
 
 // dirReach is filesafe's verdict on the directory dir, the oracle a
 // sealed line must repeat.
-func dirReach(t *testing.T, dir string) *filesafe.Reach {
+func dirReach(t *testing.T, dir string) *reach {
 	t.Helper()
-	r, err := filesafe.CheckDataDir(dir)
+	r, err := checkDir(dir)
 	if err != nil {
 		t.Fatalf("CheckDataDir: %v", err)
 	}
@@ -87,18 +85,18 @@ func dirReach(t *testing.T, dir string) *filesafe.Reach {
 
 // fileReach is filesafe's verdict on the file at path, read from an open
 // descriptor as sealed reads it.
-func fileReach(t *testing.T, path string) *filesafe.Reach {
+func fileReach(t *testing.T, path string) *reach {
 	t.Helper()
 	f, err := os.Open(path) // #nosec G304 -- the test's own fixture
 	if err != nil {
 		t.Fatalf("open the fixture: %v", err)
 	}
 	defer func() { _ = f.Close() }()
-	r, err := filesafe.ReachOf(f)
+	info, err := f.Stat()
 	if err != nil {
-		t.Fatalf("ReachOf: %v", err)
+		t.Fatalf("stat the fixture: %v", err)
 	}
-	return r
+	return reachOf(info)
 }
 
 // reachLines is what an open of the key file at path logs: one line for
@@ -106,14 +104,11 @@ func fileReach(t *testing.T, path string) *filesafe.Reach {
 // everybody can reach.
 func reachLines(t *testing.T, path string) []string {
 	t.Helper()
-	everybody := func(r *filesafe.Reach) bool {
-		return r != nil && r.Principals&(filesafe.PrincipalEveryone|filesafe.PrincipalOtherBits) != 0
-	}
 	var want []string
-	if r := dirReach(t, filepath.Dir(path)); everybody(r) {
+	if r := dirReach(t, filepath.Dir(path)); r != nil {
 		want = append(want, reachLine("key_dir", r))
 	}
-	if r := fileReach(t, path); everybody(r) {
+	if r := fileReach(t, path); r != nil {
 		want = append(want, reachLine("key_file", r))
 	}
 	return want

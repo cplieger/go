@@ -31,7 +31,7 @@ const lockSuffix = ".lock"
 var errClosed = fmt.Errorf("sealed: %w", fs.ErrClosed)
 
 // errNoPath is every write's answer on the zero KeyFile.
-var errNoPath error = keyFileAt("").err(nil, "", filesafe.ErrEmptyPath)
+var errNoPath error = keyFileAt("").err(nil, "empty path", fs.ErrInvalid)
 
 // errRotationPending is rotate's answer while the KeyFile holds a previous
 // key.
@@ -41,12 +41,6 @@ var errRotationPending = errors.New("sealed: previous key not retired")
 // one its KeyFile opened is ErrKeyFileChanged.
 var errOtherDir = errors.New("not the key directory this KeyFile opened")
 
-// discardFS quiets a filesafe call whose warning another line covers: the
-// open's write of the key file it read, whose read logged that file's
-// reach, and a directory's ensure, judged again on the handle opened after
-// it.
-var discardFS = filesafe.WithLogger(slog.New(slog.DiscardHandler))
-
 const (
 	reachKeyFile        = "key_file"
 	reachKeyDir         = "key_dir"
@@ -55,10 +49,10 @@ const (
 	reachRotationCopy   = "rotation_copy"
 )
 
-// logReach warns of a file or directory everybody can reach, or whose reach
-// cannot be shown. A user or group the operator admits logs nothing.
-func logReach(l *slog.Logger, file string, reach *filesafe.Reach) {
-	if reach == nil || (reach.Kind != filesafe.ReachUnproven && reach.Principals&(filesafe.PrincipalEveryone|filesafe.PrincipalOtherBits) == 0) {
+// logReach warns of a file or directory every user can read. A group the
+// operator admits logs nothing.
+func logReach(l *slog.Logger, file string, reach *reach) {
+	if reach == nil {
 		return
 	}
 	if l == nil {
@@ -68,32 +62,30 @@ func logReach(l *slog.Logger, file string, reach *filesafe.Reach) {
 		"fix", "run chmod go= on it, or move it to a disk that keeps file modes")
 }
 
-func sameReach(a, b *filesafe.Reach) bool { return a == b || a != nil && b != nil && *a == *b }
-
 // The seams over filesafe, so a test reaches answers an unprivileged
 // process cannot make: another user's lock file, rotation directory or
 // unreadable key file, a mode the filesystem did not store, a removed file
 // or directory between two steps, a write not durable or held while Close
 // runs, a failed parent sync, lookup, open or Lstat.
 var (
-	acquireLease           = filesafe.AcquireLease
-	checkDataDir           = filesafe.CheckDataDir
-	checkDataDirInRoot     = filesafe.CheckDataDirInRoot
-	ensurePrivateDir       = filesafe.EnsurePrivateDir
-	ensurePrivateDirInRoot = filesafe.EnsurePrivateDirInRoot
-	leaseCovers            = (*filesafe.Lease).Covers
+	acquireLease           = lockFile
+	checkDataDir           = checkDir
+	checkDataDirInRoot     = checkDirInRoot
+	ensurePrivateDir       = makeDir
+	ensurePrivateDirInRoot = makeDirInRoot
+	leaseCovers            = (*lease).covers
 	lstatPath              = os.Lstat
 	lstatInRoot            = (*os.Root).Lstat
-	openRegularInRoot      = filesafe.OpenRegularInRootNoFollow
-	writeFileInRoot        = filesafe.WriteFileInRoot
+	openRegularInRoot      = openFile
+	writeFileInRoot        = writeFile
 )
 
 // refusals are filesafe's verdicts that what a path names is a symlink,
-// not the kind of object it should be, or another user's, which this
-// package answers as ErrUnsafeKeyFile.
+// not the kind of object it should be, another user's, or one every user can
+// write to, which this package answers as ErrUnsafeKeyFile.
 var refusals = [...]error{
-	filesafe.ErrSymlinkTarget, filesafe.ErrNotRegular, filesafe.ErrNotDirectory,
-	filesafe.ErrNotOwned,
+	filesafe.ErrLink, filesafe.ErrNotFile, filesafe.ErrNotFolder,
+	filesafe.ErrNotOurs, filesafe.ErrOpenToWrite,
 }
 
 // KeyFile is the key file at one path: a current key and, between
@@ -102,7 +94,7 @@ var refusals = [...]error{
 // a key, or a file it wrote and could not install (ErrNotDurable), it holds
 // the file's lease, so its writes run in the process serving the file. Its
 // methods are safe for concurrent use. The zero KeyFile has no path: its
-// Sealer holds no key, its writes fail with filesafe.ErrEmptyPath, and its
+// Sealer holds no key, its writes fail with fs.ErrInvalid, and its
 // Close answers nil.
 type KeyFile struct {
 	_    noCopy
@@ -199,8 +191,7 @@ func keyFileOptions(opts []KeyFileOption) keyFileConfig {
 }
 
 // WithLogger sets the logger that every line a key file call causes goes
-// to: sealed's sealed.file.reachable warnings and the warnings of the
-// filesafe calls sealed makes. A KeyFile keeps it for its later calls:
+// to, sealed's sealed.file.reachable warnings. A KeyFile keeps it for its later calls:
 // Create, RunRotateKey and RetireKey. A nil l, or no WithLogger, means
 // slog.Default(), read again for each line. The last WithLogger wins.
 func WithLogger(l *slog.Logger) KeyFileOption {
@@ -240,28 +231,23 @@ func OpenKeyFile(ctx context.Context, path string, opts ...KeyFileOption) (*KeyF
 }
 
 // keyPath returns path cleaned, or the refusal of a path that is not
-// absolute, or of a system where no key file is safe.
+// absolute.
 func keyPath(path string) (string, error) {
-	if err := filesafe.ValidatePath(path); err != nil {
+	if err := checkPath(path); err != nil {
 		return "", keyFileAt(path).err(nil, pathRefusal(path), err)
 	}
-	path = filepath.Clean(path)
-	if platformRefusal != "" {
-		return "", unsupportedErr(path)
-	}
-	return path, nil
+	return filepath.Clean(path), nil
 }
 
-// pathRefusal says, in sealed's own words, why filesafe.ValidatePath refused
-// path, "" where its reason says it all.
+// pathRefusal says why checkPath refused path.
 func pathRefusal(path string) string {
 	switch {
+	case path == "":
+		return "empty path"
 	case strings.ContainsRune(path, 0):
 		return "contains a NUL byte"
-	case path != "" && !filepath.IsAbs(path):
-		return "not absolute"
 	}
-	return ""
+	return "not absolute"
 }
 
 // open is OpenKeyFile's sequence after the platform check. It leaves st
@@ -352,7 +338,7 @@ func openRing(ctx context.Context, root *os.Root, path string, l *slog.Logger) (
 	if err != nil || r == nil {
 		return nil, nil, err
 	}
-	_, at, reach, err := publish(ctx, root, path, b.data, b.mode(), true, discardFS)
+	_, at, reach, err := publish(ctx, root, path, b.data, b.mode(), true)
 	if !sameReach(reach, b.reach) { // the new file's own finding, published even when err says not durable
 		logReach(l, reachKeyFile, reach)
 	}
@@ -442,7 +428,7 @@ func rootRefusal(dir string) error {
 // there wraps the errno it classifies, and its ErrRaced also matches
 // fs.ErrNotExist though a file was there before and after; neither is.
 func noDir(err error) bool {
-	if err == nil || refused(err) || errors.Is(err, filesafe.ErrRaced) {
+	if err == nil || refused(err) || errors.Is(err, errRaced) {
 		return false
 	}
 	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
@@ -454,14 +440,14 @@ func noDir(err error) bool {
 // identity: ErrUnsafeKeyFile for a symlink, a file or another user's
 // directory, ErrKeyFileChanged for another directory. A lookup that finds
 // nothing answers its error (noDir), any other failed step its own.
-func checkPinned(root *os.Root, dir string) (*filesafe.Reach, error) {
+func checkPinned(root *os.Root, dir string) (*reach, error) {
 	at := keyDirAt(dir)
 	fi, err := os.Lstat(dir) // #nosec G703 -- the key path's own directory (keyPath); its identity is checked against root below
 	if err != nil {
 		return nil, pathErr(at, err)
 	}
 	if fi.Mode()&fs.ModeSymlink != 0 {
-		return nil, pathErr(at, filesafe.ErrSymlinkTarget)
+		return nil, pathErr(at, filesafe.ErrLink)
 	}
 	pinned, err := root.Stat(".")
 	if err != nil {
@@ -495,14 +481,14 @@ func movedErr(path string, err error) error {
 
 // keyBytes is what the read sequence found at a key path: its bytes, unless
 // err says why the read could not reach them, refused, the refusal of the
-// file's owner, judged, set once filesafe.ReachOf judged the open
-// descriptor, with reach its verdict, and fi, the open descriptor's fstat,
+// file's owner, judged, set once the open descriptor's rights were
+// judged, with reach its verdict, and fi, the open descriptor's fstat,
 // or the Lstat of a file whose open was refused for permission (nil where
 // neither ran or that Lstat failed).
 type keyBytes struct {
 	err     error
 	refused error
-	reach   *filesafe.Reach
+	reach   *reach
 	fi      os.FileInfo
 	at      place
 	data    []byte
@@ -535,15 +521,14 @@ func readBytes(ctx context.Context, root *os.Root, at place, limit int64) keyByt
 	defer func() { _ = f.Close() }() // opened read-only: a failed close loses nothing
 	b.fi = fi
 	if b.refused = ownerErr(at, fi, nil); b.refused == nil {
-		if b.reach, err = filesafe.ReachOf(f); err != nil {
-			b.err = pathErr(at, err)
-			return b
-		}
-		b.judged = true
+		b.reach, b.judged = reachOf(fi), true
 	}
-	data, err := filesafe.ReadBoundedFile(ctx, f, limit)
+	var data []byte
+	if err = ctx.Err(); err == nil {
+		data, err = filesafe.ReadFrom(f, limit)
+	}
 	switch {
-	case errors.Is(err, filesafe.ErrFileTooLarge):
+	case errors.Is(err, filesafe.ErrTooLarge):
 		b.err = at.err(ErrKeyFileFormat, "", err)
 	case err != nil:
 		b.err = pathErr(at, err)
@@ -562,7 +547,7 @@ func readBytes(ctx context.Context, root *os.Root, at place, limit int64) keyByt
 // absent reports whether b shows nothing at its path. filesafe's ErrRaced
 // also matches fs.ErrNotExist, though a file was there before and after.
 func (b *keyBytes) absent() bool {
-	return errors.Is(b.err, fs.ErrNotExist) && !errors.Is(b.err, filesafe.ErrRaced)
+	return errors.Is(b.err, fs.ErrNotExist) && !errors.Is(b.err, errRaced)
 }
 
 // ring returns the ring b read, or why there is none: the refusal of the
@@ -590,12 +575,12 @@ func (b *keyBytes) other(err error, w *pendingWrite) bool {
 		r, perr := parseKeyFile(b.at, b.data)
 		return perr != nil || r.ids() != w.ring.ids()
 	}
-	return errors.Is(err, ErrKeyFileFormat) || errors.Is(err, filesafe.ErrSymlinkTarget) || errors.Is(err, filesafe.ErrNotRegular)
+	return errors.Is(err, ErrKeyFileFormat) || errors.Is(err, filesafe.ErrLink) || errors.Is(err, filesafe.ErrNotFile)
 }
 
 // mode is the permission bits b's descriptor reported, which a write of
-// b's bytes again keeps. filesafe writes no mode 0 (WithMode), so a 0000
-// file, which only a privileged process reads, is written at 0400.
+// b's bytes again keeps. A 0000 file, which only a privileged process reads,
+// is written at 0400.
 func (b *keyBytes) mode() os.FileMode {
 	if m := b.fi.Mode().Perm(); m != 0 {
 		return m
@@ -603,25 +588,22 @@ func (b *keyBytes) mode() os.FileMode {
 	return 0o400
 }
 
-// publish writes data at path through root at mode, logging through fsLog,
-// and answers nil once filesafe reports it durable and path's directory
-// still names root. written says the file may be at the path (a failed
+// publish writes data at path through root at mode and answers nil once filesafe reports it durable and path's directory
+// still names root. inPlace says the file may be at the path (a failed
 // rename(2) can have taken effect), with at the Lstat found there and reach
 // filesafe's verdict on the published file. A failure before the rename is
 // the write's own error, or ErrNotDurable when again says data is what the
 // path already holds.
-func publish(ctx context.Context, root *os.Root, path string, data []byte, mode os.FileMode, again bool, fsLog filesafe.Option) (written bool, at os.FileInfo, reach *filesafe.Reach, err error) {
+func publish(ctx context.Context, root *os.Root, path string, data []byte, mode os.FileMode, again bool) (inPlace bool, at os.FileInfo, reach *reach, err error) {
 	name := filepath.Base(path)
-	res, err := writeFileInRoot(ctx, root, name, data, filesafe.WithMode(mode), fsLog)
-	// A *WriteError is the staging's or the rename's, whose causes name the
-	// temporary file; a check of the key file before them names only it.
+	res, err := writeFileInRoot(ctx, root, name, data, mode)
 	w := keyFileAt(path)
-	var we *filesafe.WriteError
+	var we *writeError
 	if errors.As(err, &we) {
 		w = keyWriteAt(path)
 	}
 	switch {
-	case we != nil && we.Phase == filesafe.PhaseRename:
+	case we != nil && we.renamed:
 		err = w.err(ErrNotDurable, "", err)
 	case err != nil && again:
 		return false, nil, nil, w.err(ErrNotDurable, "", err)
@@ -642,11 +624,11 @@ func publish(ctx context.Context, root *os.Root, path string, data []byte, mode 
 	return true, at, res.Reach, err
 }
 
-// leaseErr maps an AcquireLease error for the lock file at lockPath: a
+// leaseErr maps an acquireLease error for the lock file at lockPath: a
 // refusal for permission is the key directory's when it has one
 // (dirRefusal).
 func leaseErr(lockPath string, err error) error {
-	if errors.Is(err, filesafe.ErrLeaseHeld) {
+	if errors.Is(err, filesafe.ErrLocked) {
 		return lockFileAt(lockPath).err(ErrKeyFileInUse, "", err)
 	}
 	if derr := dirRefusal(filepath.Dir(lockPath), reduce(err)); derr != nil {
@@ -689,7 +671,7 @@ func refused(err error) bool {
 	return false
 }
 
-// dirErr maps an EnsurePrivateDir or EnsurePrivateDirInRoot error for dir,
+// dirErr maps an ensurePrivateDir or ensurePrivateDirInRoot error for dir,
 // a key or rotation directory: a failed parent sync leaves the directory's
 // entry where a power loss can take it, with every file in it. A cause that
 // names another path, dir's parent, names one the caller never passed, so
@@ -698,7 +680,7 @@ func dirErr(dir place, err error) error {
 	if !namesOnly(err, dir.path) {
 		err = reduce(err)
 	}
-	if errors.Is(err, filesafe.ErrParentNotSynced) {
+	if errors.Is(err, filesafe.ErrNotSynced) {
 		return dir.err(ErrNotDurable, "", err)
 	}
 	return pathErr(dir, err)
@@ -707,13 +689,7 @@ func dirErr(dir place, err error) error {
 // releaseLease gives up a lease. Its error says nothing to act on:
 // close(2) frees the descriptor even when it reports one, and with it the
 // flock.
-func releaseLease(l *filesafe.Lease) { _ = l.Close() }
-
-// unsupportedErr refuses a key file on a system without file owners, modes
-// or flock(2), where no check can keep another user out.
-func unsupportedErr(path string) error {
-	return keyFileAt(path).err(ErrUnsafeKeyFile, platformRefusal, filesafe.ErrModeUnsupported)
-}
+func releaseLease(l *lease) { _ = l.Close() }
 
 // Sealer returns the Sealer of f's keys. It reads them at each call, so it
 // seals under the key Create or RunRotateKey installs from the moment it
@@ -780,7 +756,7 @@ func (f *KeyFile) Close() error {
 
 // Create writes a key file holding one new random key where nothing is at the
 // path, installed in f once filesafe reports it durable. It makes a missing
-// directory (one level, asking for 0700), takes the lease and writes the file
+// directory and those above it (at 0700), takes the lease and writes the file
 // asking for 0600. It answers ErrKeyExists, writing nothing, when f holds a
 // key or a file is at the path. Retried after ErrNotDurable, it installs the
 // file it wrote, writes afresh where none is, and answers ErrKeyFileChanged
@@ -818,7 +794,7 @@ func (f *KeyFile) create(ctx context.Context) error {
 		}
 	}
 	dir := filepath.Dir(f.path)
-	if _, err := ensurePrivateDir(dir, discardFS); err != nil {
+	if err := ensurePrivateDir(dir); err != nil {
 		return f.unlessClosing(dirErr(keyDirAt(dir), err))
 	}
 	if err := f.takeKeyDir(ctx, dir); err != nil {
@@ -879,9 +855,7 @@ func (f *KeyFile) writeNew(ctx context.Context) error {
 
 // takeKeyDir opens the key directory dir as f's root and takes the lease.
 // The directory is checked again after the lease, since a lease wait has
-// no bound. Create's ensure is quiet, so filesafe reports the directory
-// opened here, on the way out whatever the answer; the report decides
-// nothing, as checkPinned judges that directory.
+// no bound. Its reach is logged on the way out whatever the answer.
 func (f *KeyFile) takeKeyDir(ctx context.Context, dir string) (err error) {
 	root, err := openDirRoot(dir)
 	if err != nil {
@@ -891,7 +865,8 @@ func (f *KeyFile) takeKeyDir(ctx context.Context, dir string) (err error) {
 		return f.unlessDirGone(err, pathErr(keyDirAt(dir), err))
 	}
 	defer func() {
-		_, _ = ensurePrivateDirInRoot(root, ".", filesafe.WithLogger(f.st.log))
+		reach, _ := checkDirInRoot(root, ".")
+		logReach(f.st.log, reachKeyDir, reach)
 		if err != nil {
 			_ = root.Close()
 		}
@@ -929,7 +904,7 @@ func (f *KeyFile) unlessDirGone(err, mapped error) error {
 // takeLease waits for the lease on f's lock file under a context of its
 // own, whose cancel function Close calls, so a shutdown never waits on
 // another holder whatever ctx the caller passed.
-func (f *KeyFile) takeLease(ctx context.Context) (*filesafe.Lease, error) {
+func (f *KeyFile) takeLease(ctx context.Context) (*lease, error) {
 	st := f.st
 	leaseCtx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
@@ -949,7 +924,7 @@ func (f *KeyFile) takeLease(ctx context.Context) (*filesafe.Lease, error) {
 	if err == nil {
 		return lease, nil
 	}
-	// Whatever AcquireLease answered once Close ended its wait, a bare
+	// Whatever acquireLease answered once Close ended its wait, a bare
 	// context error or ErrLeaseHeld included, the answer is Close's.
 	if errors.Is(context.Cause(leaseCtx), errClosed) {
 		return nil, f.closedErr()
@@ -1108,12 +1083,13 @@ func (f *KeyFile) write(ctx context.Context, op writeOp, r *ring, found *keyByte
 	if found != nil {
 		data, mode = found.data, found.mode()
 	}
-	written, at, _, err := publish(ctx, st.root, f.path, data, mode, found != nil, filesafe.WithLogger(st.log))
+	inPlace, at, reach, err := publish(ctx, st.root, f.path, data, mode, found != nil)
+	logReach(st.log, reachKeyFile, reach)
 	switch {
 	case err == nil:
 		st.pending, st.installed = pendingWrite{}, at
 		st.src.ring.Store(r)
-	case written:
+	case inPlace:
 		st.pending = pendingWrite{at: at, ring: r, op: op}
 	}
 	return err
@@ -1152,10 +1128,6 @@ func (f *KeyFile) closingBegun() bool {
 func (f *KeyFile) closedErr() error { return keyFileAt(f.path).err(nil, "", errClosed) }
 
 func (f *KeyFile) lockPath() string { return f.path + lockSuffix }
-
-// platformRefusal is empty: these systems have file owners, modes and the
-// flock(2) filesafe's lease takes.
-const platformRefusal = ""
 
 // geteuid is a seam: an unprivileged test cannot make another user's file.
 var geteuid = os.Geteuid
@@ -1200,18 +1172,18 @@ func unreadableErr(p place, fi fs.FileInfo, err error) error {
 }
 
 // lockFileRefusal is filesafe's refusal of the lock file whose Lstat is fi,
-// as AcquireLease gives it, nil where it gives none: a symlink, not a
+// as acquireLease gives it, nil where it gives none: a symlink, not a
 // regular file, or another owner than the effective uid. Like the lease, it
 // never judges the mode.
 func lockFileRefusal(fi fs.FileInfo) error {
 	switch {
 	case fi.Mode()&fs.ModeSymlink != 0:
-		return filesafe.ErrSymlinkTarget
+		return filesafe.ErrLink
 	case !fi.Mode().IsRegular():
-		return filesafe.ErrNotRegular
+		return filesafe.ErrNotFile
 	}
 	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || ownerDetail(st.Uid) != "" {
-		return filesafe.ErrNotOwned
+		return filesafe.ErrNotOurs
 	}
 	return nil
 }

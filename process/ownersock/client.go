@@ -62,8 +62,6 @@ var dialHints = hints{
 // Error is a [Dial] or [Client] failure with a stable code and a hint:
 // [Client]'s tells a command-line user what to do, [Dial]'s states the
 // failure. Its cause matches with errors.Is and errors.As.
-// It holds no exported path or cause, so encoding/json, fmt's verbs and
-// slog's handlers show no socket path the caller passed.
 type Error struct {
 	cause error
 	Code  string
@@ -109,7 +107,7 @@ func Client(path string) *http.Client {
 }
 
 // Dial connects to the socket at path, ctx bounding the dial, and returns the
-// connection, which names no address in its errors, only once the effective
+// connection only once the effective
 // uid SO_PEERCRED recorded at the server's listen(2), as this user namespace
 // reads it, is serverUID. Otherwise it closes having written nothing, with an
 // [*Error]: [CodePeerRefused] for another or unreadable uid, [CodeUnavailable],
@@ -139,7 +137,7 @@ func (d *dialer) dial(ctx context.Context, path string, want func() int) (net.Co
 	}
 	c, err := d.connect(ctx, "unix", nil, &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
-		return nil, d.hints.dialError(withoutAddr(err))
+		return nil, d.hints.dialError(err)
 	}
 	uid, err := d.serverUID(c)
 	if err == nil && uid != want() {
@@ -149,7 +147,7 @@ func (d *dialer) dial(ctx context.Context, path string, want func() int) (net.Co
 		_ = c.Close()
 		return nil, &Error{Code: CodePeerRefused, Hint: d.hints.server, cause: err}
 	}
-	return unixConn{c: c}, nil
+	return c, nil
 }
 
 var errServerUID = errors.New("ownersock: the socket's server runs as another user")
@@ -187,7 +185,7 @@ func (c *clientConn) Read(p []byte) (int, error) {
 	if n > 0 || err != nil {
 		c.once.Do(func() {
 			if n == 0 && closedByPeer(err) {
-				c.refusal = &Error{Code: CodePeerRefused, Hint: clientHints.denied, cause: withoutAddr(err)}
+				c.refusal = &Error{Code: CodePeerRefused, Hint: clientHints.denied, cause: err}
 			}
 			close(c.decided)
 		})
@@ -195,14 +193,13 @@ func (c *clientConn) Read(p []byte) (int, error) {
 	if err != nil && c.refusal != nil {
 		return n, c.refusal
 	}
-	return n, withoutAddr(err)
+	return n, err
 }
 
-func (c *clientConn) Close() error { return withoutAddr(c.Conn.Close()) }
 func (c *clientConn) Write(p []byte) (int, error) {
 	n, err := c.Conn.Write(p)
 	if err == nil || !closedByPeer(err) && !errors.Is(err, net.ErrClosed) {
-		return n, withoutAddr(err)
+		return n, err
 	}
 	t := time.NewTimer(verdictWait)
 	defer t.Stop()
@@ -213,7 +210,7 @@ func (c *clientConn) Write(p []byte) (int, error) {
 		}
 	case <-t.C:
 	}
-	return n, withoutAddr(err)
+	return n, err
 }
 
 func closedByPeer(err error) bool {

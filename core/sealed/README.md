@@ -85,7 +85,7 @@ The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/
 
 ## The key file
 
-Put the key file in a directory only your app's user can enter, and pass its absolute path. `Create` makes that directory, one level, asking for 0700, and needs its parent to be readable by the app's user. An open never makes the key file or a directory. A key file or directory that everybody can reach still opens, with one `sealed.file.reachable` warning for each on the logger `WithLogger` passes, or on `slog.Default` without it.
+Put the key file in a directory only your app's user can enter, and pass its absolute path. `Create` makes that directory and those above it at 0700, and needs the last one that exists to be readable by the app's user. An open never makes the key file or a directory. A directory every user can write to is refused. A key file or directory every user can read still opens, with one `sealed.file.reachable` warning for each on the logger `WithLogger` passes, or on `slog.Default` without it.
 
 One process holds the key file at a time, from `OpenKeyFile` to `Close`, through a lease on a lock file beside it. A second one waits until its context ends, then gets `ErrKeyFileInUse`. So `rotate-key` holds the key file while the app is stopped, and `RetireKey` runs in the serving process. Close the `KeyFile` last at shutdown.
 

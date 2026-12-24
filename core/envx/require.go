@@ -90,8 +90,8 @@ var (
 	// os.ErrDeadlineExceeded it matches, for errors.Is, dropping its text,
 	// fields and other types.
 	ErrSecretFileUnreadable = errors.New("envx: secret file could not be read")
-	// ErrSecretFileNotPrivate means an OwnerOnlyFile read found the file
-	// reachable by everybody, or of a reach it could not prove.
+	// ErrSecretFileNotPrivate means an OwnerOnlyFile read found a file every
+	// user can read, or one whose rights it cannot see.
 	ErrSecretFileNotPrivate = errors.New("envx: secret file is not private")
 )
 
@@ -210,7 +210,7 @@ func Secret(key Key, opts ...SecretOption) (masked.Secret, error) {
 var secretStatHook func()
 
 // openSecretFile opens r's secret file at path through s.Open, or by default
-// with filesafe.OpenRegularNoFollow, which refuses a symbolic link at the
+// with filesafe.OpenFile, which refuses a symbolic link at the
 // final component and opens without blocking on a FIFO.
 func (s Source) openSecretFile(r secretRead, path string) (f fs.File, err error) {
 	if s.Open != nil {
@@ -224,13 +224,15 @@ func (s Source) openSecretFile(r secretRead, path string) (f fs.File, err error)
 	if err != nil {
 		return nil, r.unreadable("open", err)
 	}
-	file, _, err := filesafe.OpenRegularNoFollow(abs)
+	file, err := filesafe.OpenFile(abs)
 	switch {
-	case errors.Is(err, filesafe.ErrSymlinkTarget):
+	case errors.Is(err, filesafe.ErrLink):
 		return nil, r.fail(ErrSecretFileUnreadable, "secret file could not be read: a symbolic link",
 			r.pointFile("the file itself"))
-	case errors.Is(err, filesafe.ErrNotRegular):
+	case errors.Is(err, filesafe.ErrNotFile):
 		return nil, r.notRegular()
+	case errors.Is(err, filesafe.ErrNotFolder):
+		return nil, r.unreadable("open", syscall.ENOTDIR)
 	case err != nil:
 		return nil, r.unreadable("open", err)
 	}
@@ -243,24 +245,22 @@ func (r secretRead) notRegular() error {
 		r.pointFile("a readable regular file"))
 }
 
-// checkPrivate judges, before any byte is read, who can reach the file f is
-// open on: a file only its owner, or users and groups its mode or list
-// admits, can reach passes, since the operator chose them. One everybody can
-// reach, or whose reach cannot be shown, as for a file that is not an
-// *os.File, logs one warning with filesafe's reach in words and the fix, and
-// ownerOnly refuses it instead. A ReachOf failure, such as a failed stat, is
-// an unreadable file.
+// checkPrivate judges, before any byte is read, who can read the file f is open
+// on. A file only its owner or its group can read passes, since the operator
+// chose them. One every user can read, or whose rights cannot be seen, as for a
+// file that is not an *os.File, logs one warning with the reason and the fix,
+// and ownerOnly refuses it instead.
 func (r secretRead) checkPrivate(f fs.File) error {
-	reason := "reach unproven"
+	reason := "its rights are unknown"
 	if file, ok := f.(*os.File); ok {
-		reach, err := filesafe.ReachOf(file)
+		info, err := file.Stat()
 		if err != nil {
 			return r.unreadable("stat", err)
 		}
-		if reach == nil || (reach.Kind != filesafe.ReachUnproven && reach.Principals&(filesafe.PrincipalEveryone|filesafe.PrincipalOtherBits) == 0) {
+		if !filesafe.OpenToAll(info) {
 			return nil
 		}
-		reason = reach.String()
+		reason = "every user can read it"
 	}
 	if r.ownerOnly {
 		return r.fail(ErrSecretFileNotPrivate, "secret file is not private ("+reason+")",

@@ -2,6 +2,15 @@
 
 This page lists, newest first, each change of ownersock that asks you to make an edit, and the edit. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff ownersock/<old tag>..ownersock/<new tag> -- ownersock/docs/migrating.md` in a clone of cplieger/go; a change not listed asks nothing of you.
 
+## Listen uses the small filesafe
+
+`Listen` makes its directory with `filesafe.Private` and its lock with `Dir.Lock`. Make these edits:
+
+1. Replace a match on `filesafe.ErrLeaseHeld` with `filesafe.ErrLocked`, `ErrSymlinkTarget` with `ErrLink`, `ErrNotDirectory` with `ErrNotFolder` and `ErrNotOwned` with `ErrNotOurs`. `filesafe.ErrNoCustody` and `*filesafe.CustodyError` are gone: a directory every user can write to is `filesafe.ErrOpenToWrite`.
+2. A directory a group can write to is served, and so is one below a directory others can write to. Missing directories above the socket's own are made too. Neither lets another user connect.
+3. A directory others can read logs no warning any more.
+4. Errors of `Listen`, of connections and below an `*Error` may name the socket path.
+
 ## ownersock builds for Linux only
 
 ownersock supports Linux only: its code and tests for other systems are gone, and CI builds and tests it on Linux only. Build and deploy it for Linux; a program that must build for another system keeps its current pin. A Linux build needs no change.

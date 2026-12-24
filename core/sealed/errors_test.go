@@ -15,12 +15,11 @@ import (
 	"testing"
 
 	"github.com/cplieger/go/core/filesafe"
-	"github.com/cplieger/go/core/filesafe/filesafetest"
 )
 
 // reachablePaths returns every path a caller can read out of err's tree:
-// each *fs.PathError's Path, each *os.LinkError's Old and New, and each name
-// filesafe.FailedName finds, in Unwrap order.
+// each *fs.PathError's Path and each *os.LinkError's Old and New, in Unwrap
+// order.
 func reachablePaths(err error) []string {
 	var out []string
 	var walk func(error)
@@ -30,9 +29,6 @@ func reachablePaths(err error) []string {
 			out = append(out, e.Path)
 		case *os.LinkError:
 			out = append(out, e.Old, e.New)
-		}
-		if name, ok := filesafe.FailedName(err); ok {
-			out = append(out, name)
 		}
 		switch u := err.(type) {
 		case interface{ Unwrap() []error }:
@@ -66,7 +62,7 @@ func checkOwnPaths(t *testing.T, err error, own ...string) {
 // names a path, as its mappers do, and checks that errors.Is matches every
 // class a consumer branches on (each arm of a caller mapping ErrUnsafeKeyFile,
 // ErrKeyFileFormat, ErrKeyFileInUse, ErrKeyFileChanged, ErrNotDurable,
-// fs.ErrPermission, syscall.EROFS, filesafe.ErrModeNotStored and
+// fs.ErrPermission, syscall.EROFS and
 // context.DeadlineExceeded), that errors.As reaches an *fs.PathError only
 // where it names the caller's own path, the key file's or its directory's,
 // that no derived path is reachable, and that the message is exactly the
@@ -91,8 +87,8 @@ func TestErrorPathFree(t *testing.T) {
 		msg    string
 	}{
 		{
-			"the key directory another user's", pathErr(keyDirAt(dir), fmt.Errorf("%w: %s", filesafe.ErrNotOwned, dir)),
-			[]error{ErrUnsafeKeyFile, filesafe.ErrNotOwned},
+			"the key directory another user's", pathErr(keyDirAt(dir), fmt.Errorf("%w: %s", filesafe.ErrNotOurs, dir)),
+			[]error{ErrUnsafeKeyFile, filesafe.ErrNotOurs},
 			"",
 			"sealed: key file not private: key directory: not owned by the effective uid",
 		},
@@ -103,8 +99,8 @@ func TestErrorPathFree(t *testing.T) {
 			"sealed: not a key file this release reads: line 1: not a key file version line",
 		},
 		{
-			"the lease held past the deadline", leaseErr(lockPath, fmt.Errorf("%w: %s: %w", filesafe.ErrLeaseHeld, lockPath, context.DeadlineExceeded)),
-			[]error{ErrKeyFileInUse, filesafe.ErrLeaseHeld, context.DeadlineExceeded},
+			"the lease held past the deadline", leaseErr(lockPath, fmt.Errorf("%w: %s: %w", filesafe.ErrLocked, lockPath, context.DeadlineExceeded)),
+			[]error{ErrKeyFileInUse, filesafe.ErrLocked, context.DeadlineExceeded},
 			"",
 			"sealed: key file in use: lock file: lease held by another holder",
 		},
@@ -115,8 +111,8 @@ func TestErrorPathFree(t *testing.T) {
 			"sealed: key file changed: key directory: missing: " + syscall.ENOENT.Error(),
 		},
 		{
-			"the key directory's parent not synced", dirErr(keyDirAt(dir), fmt.Errorf("%w: %w", filesafe.ErrParentNotSynced, pathErrOf("sync", "/run/secrets/tenant-7f3a", syscall.EIO))),
-			[]error{ErrNotDurable, filesafe.ErrParentNotSynced, syscall.EIO},
+			"the key directory's parent not synced", dirErr(keyDirAt(dir), fmt.Errorf("%w: %w", filesafe.ErrNotSynced, pathErrOf("sync", "/run/secrets/tenant-7f3a", syscall.EIO))),
+			[]error{ErrNotDurable, filesafe.ErrNotSynced, syscall.EIO},
 			"",
 			"sealed: key file write not durable: key directory: parent directory not synced",
 		},
@@ -145,16 +141,10 @@ func TestErrorPathFree(t *testing.T) {
 			"sealed: key file: " + syscall.EACCES.Error(),
 		},
 		{
-			"a read-only filesystem", keyWriteAt(path).err(nil, "", filesafetest.WriteError(filesafe.PhaseTempCreate, pathErrOf("open", dir+"/.atomicfile-1.tmp", syscall.EROFS))),
+			"a read-only filesystem", keyWriteAt(path).err(nil, "", stagingFailed(pathErrOf("open", dir+"/.atomicfile-1.tmp", syscall.EROFS))),
 			[]error{syscall.EROFS},
 			"",
 			"sealed: key file: " + syscall.EROFS.Error(),
-		},
-		{
-			"a mode the filesystem did not store", keyFileAt(path).err(nil, "", fmt.Errorf("%w: %s", filesafe.ErrModeNotStored, path)),
-			[]error{filesafe.ErrModeNotStored},
-			"",
-			"sealed: key file: the filesystem did not store the mode",
 		},
 		{
 			"another user's key file", keyFileAt(path).err(ErrUnsafeKeyFile, "owned by uid 1000, not the effective uid 0", nil),
@@ -169,22 +159,22 @@ func TestErrorPathFree(t *testing.T) {
 			"sealed: key file copy does not match: rotation directory: copy after-1: missing",
 		},
 		{
-			"a refusal under another class", fmt.Errorf("%w: %w", ErrKeyExists, pathErr(keyFileAt(path), filesafe.ErrSymlinkTarget)),
-			[]error{ErrKeyExists, ErrUnsafeKeyFile, filesafe.ErrSymlinkTarget},
+			"a refusal under another class", fmt.Errorf("%w: %w", ErrKeyExists, pathErr(keyFileAt(path), filesafe.ErrLink)),
+			[]error{ErrKeyExists, ErrUnsafeKeyFile, filesafe.ErrLink},
 			"",
 			"sealed: key file exists: sealed: key file not private: a symlink",
 		},
 		{
 			"a relative path", openErr(t, relPath),
-			[]error{filesafe.ErrUnsafePath},
+			[]error{fs.ErrInvalid},
 			"",
-			"sealed: key file: not absolute: unsafe path",
+			"sealed: key file: not absolute",
 		},
 		{
 			"a path holding a NUL byte", openErr(t, path+"\x00"),
-			[]error{filesafe.ErrUnsafePath},
+			[]error{fs.ErrInvalid},
 			"",
-			"sealed: key file: contains a NUL byte: unsafe path",
+			"sealed: key file: contains a NUL byte",
 		},
 		{
 			"the lock file refused for permission", pathErr(lockFileAt(lockPath), pathErrOf("open", lockPath, syscall.EACCES)),
@@ -199,7 +189,7 @@ func TestErrorPathFree(t *testing.T) {
 			"sealed: rotation directory: record: " + syscall.EIO.Error(),
 		},
 		{
-			"a rename that failed", keyWriteAt(path).err(ErrNotDurable, "", filesafetest.WriteError(filesafe.PhaseRename, &os.LinkError{Op: "rename", Old: dir + "/.atomicfile-2.tmp", New: path, Err: syscall.EIO})),
+			"a rename that failed", keyWriteAt(path).err(ErrNotDurable, "", renameFailed(&os.LinkError{Op: "rename", Old: dir + "/.atomicfile-2.tmp", New: path, Err: syscall.EIO})),
 			[]error{ErrNotDurable, syscall.EIO},
 			"",
 			"sealed: key file write not durable: " + syscall.EIO.Error(),

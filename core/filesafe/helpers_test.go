@@ -4,612 +4,247 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"io"
+	"fmt"
 	"io/fs"
-	"log/slog"
+	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
-	"slices"
-	"strings"
-	"sync"
+	"runtime"
+	"strconv"
 	"syscall"
 	"testing"
 	"time"
 )
 
-// Log messages asserted by the best-effort logging tests; sharing the
-// literals keeps the tests in lockstep with the production strings they pin.
-// msgStaleRemoved and msgStaleRemoveFail pin the ABSENCE of two lines
-// CleanupStaleTemps must not emit (SweepResult carries the counts).
-const (
-	msgRemoveTempFailed = "filesafe: temp file cleanup failed"
-	msgStaleRemoved     = "filesafe.CleanupStaleTemps: removed stale temps"
-	msgStaleRemoveFail  = "filesafe.CleanupStaleTemps: some stale temps could not be removed"
-)
+// The test binary starts itself with childJob set for what needs a second
+// process: to be killed, to hold a lock, to run into a limit.
+const childJob, childDir = "FILESAFE_TEST_JOB", "FILESAFE_TEST_DIR"
 
-// assertOnlyPath fails t unless every *fs.PathError and *os.LinkError in
-// err's whole unwrap tree names name: the first one errors.As finds can carry
-// the caller's name while a later one keeps another spelling. An
-// *os.LinkError names two paths and no call takes both from the caller, so
-// any one fails. It is the oracle of security.md's rule: only a cause naming
-// the path the caller passed, cleaned, may stay whole.
-func assertOnlyPath(t *testing.T, call string, err error, name string) {
-	t.Helper()
-	var walk func(error)
-	walk = func(e error) {
-		switch v := e.(type) {
-		case *fs.PathError:
-			if v == nil {
-				return
-			}
-			if v.Path != name {
-				t.Errorf("%s = %v: a *fs.PathError in its tree names %q, want %q", call, err, v.Path, name)
-			}
-		case *os.LinkError:
-			if v == nil {
-				return
-			}
-			t.Errorf("%s = %v: an *os.LinkError in its tree names %q and %q", call, err, v.Old, v.New)
+func TestMain(m *testing.M) {
+	if job := os.Getenv(childJob); job != "" {
+		if err := childJobs[job](os.Getenv(childDir)); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
 		}
-		// A node's own As can hand errors.As a path error no Unwrap reaches.
-		if as, ok := e.(interface{ As(any) bool }); ok {
-			if pe := new(*fs.PathError); as.As(pe) && *pe != nil && (*pe).Path != name {
-				t.Errorf("%s = %v: a node's As answers a *fs.PathError naming %q, want %q", call, err, (*pe).Path, name)
-			}
-			if le := new(*os.LinkError); as.As(le) && *le != nil {
-				t.Errorf("%s = %v: a node's As answers an *os.LinkError naming %q and %q", call, err, (*le).Old, (*le).New)
-			}
-		}
-		switch u := e.(type) {
-		case interface{ Unwrap() []error }:
-			for _, c := range u.Unwrap() {
-				walk(c)
-			}
-		case interface{ Unwrap() error }:
-			if c := u.Unwrap(); c != nil {
-				walk(c)
-			}
-		}
+		os.Exit(0)
 	}
-	walk(err)
+	os.Exit(m.Run())
 }
 
-// assertNoPathCause fails t when err's tree holds any *fs.PathError or
-// *os.LinkError: every path it could name is one this package derived.
-func assertNoPathCause(t *testing.T, call string, err error) {
-	t.Helper()
-	assertOnlyPath(t, call, err, "\x00no path")
+var childJobs = map[string]func(dir string) error{
+	"write":  childWrites,
+	"lock":   childLocks,
+	"count":  childCounts,
+	"capped": childCapped,
 }
 
-// replaceWithNonEmptyDir deletes the file at path and puts a non-empty
-// directory in its place, forcing a later removal to fail with ENOTEMPTY
-// (which root does not bypass) without any permission tricks.
-func replaceWithNonEmptyDir(t *testing.T, path string) {
+func child(t *testing.T, job, dir string) *exec.Cmd {
 	t.Helper()
-	if err := os.Remove(path); err != nil {
-		t.Fatalf("remove temp %q = %v, want nil", path, err)
-	}
-	if err := os.Mkdir(path, 0o755); err != nil {
-		t.Fatalf("mkdir %q = %v, want nil", path, err)
-	}
-	child := filepath.Join(path, "child")
-	if err := os.WriteFile(child, []byte("x"), 0o644); err != nil {
-		t.Fatalf("write child %q = %v, want nil", child, err)
-	}
+	cmd := exec.Command(os.Args[0])
+	cmd.Env = append(os.Environ(), childJob+"="+job, childDir+"="+dir)
+	cmd.Stderr = os.Stderr
+	return cmd
 }
 
-// assertNoTempLeak fails t if dir contains any filesafe temp artifacts.
-func assertNoTempLeak(t *testing.T, dir string) {
+// startChild starts a child and waits for its first byte, its sign that it is
+// at work.
+func startChild(t *testing.T, job, dir string) *exec.Cmd {
 	t.Helper()
-	entries, _ := os.ReadDir(dir)
-	for _, e := range entries {
-		if strings.Contains(e.Name(), ".tmp") || strings.Contains(e.Name(), "atomicfile") {
-			t.Errorf("temp file leaked: %s", e.Name())
-		}
-	}
+	cmd := child(t, job, dir)
+	out, err := cmd.StdoutPipe()
+	must(t, err)
+	must(t, cmd.Start())
+	_, err = out.Read(make([]byte, 1))
+	must(t, err)
+	return cmd
 }
 
-// assertContent fails t unless path exists and holds exactly want.
-func assertContent(t *testing.T, path, want string) {
+func must(t *testing.T, err error) {
 	t.Helper()
-	got, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatalf("ReadFile(%q) = %v; the rename should have completed", path, err)
-	}
-	if string(got) != want {
-		t.Errorf("file content = %q, want %q", got, want)
+		t.Fatal(err)
 	}
 }
 
-// openTestRoot makes a temp dir, opens it as an *os.Root, and registers the
-// root's close. It returns the root and its directory path.
-func openTestRoot(t *testing.T) (*os.Root, string) {
+// wantErr checks the reason of an error and that it is Go's own with the full
+// path.
+func wantErr(t *testing.T, err, want error, path string) {
 	t.Helper()
-	dir := t.TempDir()
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		t.Fatalf("OpenRoot(%q) = %v", dir, err)
-	}
-	t.Cleanup(func() { _ = root.Close() })
-	return root, dir
-}
-
-// mustOpenRoot opens dir as a root closed at the test's end.
-func mustOpenRoot(t *testing.T, dir string) *os.Root {
-	t.Helper()
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		t.Fatalf("OpenRoot(%s): %v", dir, err)
-	}
-	t.Cleanup(func() { _ = root.Close() })
-	return root
-}
-
-// plainReader wraps an io.Reader so the wrapper does NOT satisfy io.WriterTo,
-// forcing WriteReader down the readerCtx (io.Copy) path.
-type plainReader struct {
-	r io.Reader
-}
-
-func (p plainReader) Read(b []byte) (int, error) { return p.r.Read(b) }
-
-// errReader is an io.Reader that returns err after producing n bytes.
-type errReader struct {
-	err error
-	n   int
-}
-
-func (r *errReader) Read(p []byte) (int, error) {
-	if r.n <= 0 {
-		return 0, r.err
-	}
-	if len(p) > r.n {
-		p = p[:r.n]
-	}
-	for i := range p {
-		p[i] = 'x'
-	}
-	r.n -= len(p)
-	return len(p), nil
-}
-
-// errWriterTo is an io.WriterTo that writes a partial chunk then fails, used to
-// exercise the WriteReader io.WriterTo error path.
-type errWriterTo struct {
-	err error
-}
-
-func (e *errWriterTo) Read([]byte) (int, error) { return 0, e.err }
-
-func (e *errWriterTo) WriteTo(w io.Writer) (int64, error) {
-	n, _ := w.Write([]byte("partial"))
-	return int64(n), e.err
-}
-
-// seqCancelCtx reports nil for the first cancelAt-1 calls to Err, then
-// context.Canceled thereafter (1-indexed), driving cancellation to a specific
-// ctx.Err() checkpoint inside finalizeTempFile's mid-barrier guards.
-type seqCancelCtx struct {
-	context.Context
-	mu       sync.Mutex
-	calls    int
-	cancelAt int
-}
-
-func (c *seqCancelCtx) Err() error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.calls++
-	if c.calls >= c.cancelAt {
-		return context.Canceled
-	}
-	return nil
-}
-
-// captureHandler is a slog.Handler that records every emitted record, letting
-// the best-effort logging tests assert which Debug/Info/Warn lines fired.
-// Deliberately local rather than a github.com/cplieger/go/core/slogx/capture
-// dependency: filesafe is zero-dep, and this is ~40 lines. WithAttrs/
-// WithGroup return the receiver unchanged (filesafe never uses either), and
-// records are cloned verbatim with no LogValuer resolution — re-check this
-// helper if production logging ever adopts them.
-type captureHandler struct {
-	records []slog.Record
-	mu      sync.Mutex
-}
-
-func (*captureHandler) Enabled(context.Context, slog.Level) bool { return true }
-
-func (h *captureHandler) Handle(_ context.Context, r slog.Record) error {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.records = append(h.records, r.Clone())
-	return nil
-}
-
-func (h *captureHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
-
-func (h *captureHandler) WithGroup(string) slog.Handler { return h }
-
-// Records returns a locked snapshot copy of the captured records, in order.
-func (h *captureHandler) Records() []slog.Record {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return slices.Clone(h.records)
-}
-
-// CountLevelExact returns how many captured records match both level and
-// message exactly. Exact match, not substring: a substring match would
-// false-pass a must-emit assertion against a superstring message.
-func (h *captureHandler) CountLevelExact(level slog.Level, message string) int {
-	n := 0
-	for _, r := range h.Records() {
-		if r.Level == level && r.Message == message {
-			n++
-		}
-	}
-	return n
-}
-
-// CountLevel returns how many captured records were emitted at level,
-// regardless of message — for an assertion about a level's PRESENCE or
-// ABSENCE as a whole, where naming a message would let a reworded line slip through.
-func (h *captureHandler) CountLevel(level slog.Level) int {
-	n := 0
-	for _, r := range h.Records() {
-		if r.Level == level {
-			n++
-		}
-	}
-	return n
-}
-
-// captureWarn returns a logger that records Warn and above into a buffer,
-// plus a function reporting what has been logged. An explicit logger passed
-// through WithLogger, not a slog.Default() swap, so it needs no
-// serialization of its own.
-func captureWarn() (logger *slog.Logger, logged func() string) {
-	var buf bytes.Buffer
-	h := slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn})
-	return slog.New(h), buf.String
-}
-
-// occupyOnRead runs occupy once, on the first Read, before delegating, to
-// land a filesystem change in the window between the pre-write target guard
-// and the rename so the PhaseRename arm stays reachable deterministically.
-// Deliberately does NOT implement io.WriterTo, keeping the copy per-Read.
-type occupyOnRead struct {
-	r      io.Reader
-	occupy func()
-	done   bool
-}
-
-func (o *occupyOnRead) Read(p []byte) (int, error) {
-	if !o.done {
-		o.done = true
-		o.occupy()
-	}
-	return o.r.Read(p)
-}
-
-// assertTooLarge requires err to be a *FileTooLargeError reporting size over
-// limit.
-func assertTooLarge(t *testing.T, err error, size, limit int64) {
-	t.Helper()
-	if !errors.Is(err, ErrFileTooLarge) {
-		t.Errorf("err = %v, want it to match ErrFileTooLarge", err)
-	}
-	tl, ok := errors.AsType[*FileTooLargeError](err)
-	if !ok {
-		t.Fatalf("err = %v, want a *FileTooLargeError", err)
-	}
-	if tl.Size != size || tl.Limit != limit {
-		t.Errorf("FileTooLargeError = {Size: %d, Limit: %d}, want {Size: %d, Limit: %d}", tl.Size, tl.Limit, size, limit)
-	}
-}
-
-// writeForm is one atomic-write entry point, writing data to name inside dir;
-// root is dir opened as an *os.Root.
-type writeForm struct {
-	write func(ctx context.Context, root *os.Root, dir, name string, data []byte, opts ...WriteOption) (Result, error)
-	name  string
-}
-
-// writeForms returns the six atomic-write entry points.
-func writeForms() []writeForm {
-	return []writeForm{
-		{name: "WriteFile", write: func(ctx context.Context, _ *os.Root, dir, name string, data []byte, opts ...WriteOption) (Result, error) {
-			return WriteFile(ctx, filepath.Join(dir, name), data, opts...)
-		}},
-		{name: "WriteReader", write: func(ctx context.Context, _ *os.Root, dir, name string, data []byte, opts ...WriteOption) (Result, error) {
-			return WriteReader(ctx, filepath.Join(dir, name), bytes.NewReader(data), opts...)
-		}},
-		{name: "PendingFile", write: func(ctx context.Context, _ *os.Root, dir, name string, data []byte, opts ...WriteOption) (Result, error) {
-			pf, err := NewPendingFile(ctx, filepath.Join(dir, name), opts...)
-			if err != nil {
-				return Result{}, err
-			}
-			return writeAndCommit(ctx, pf, data)
-		}},
-		{name: "WriteFileInRoot", write: func(ctx context.Context, root *os.Root, _, name string, data []byte, opts ...WriteOption) (Result, error) {
-			return WriteFileInRoot(ctx, root, name, data, opts...)
-		}},
-		{name: "WriteReaderInRoot", write: func(ctx context.Context, root *os.Root, _, name string, data []byte, opts ...WriteOption) (Result, error) {
-			return WriteReaderInRoot(ctx, root, name, bytes.NewReader(data), opts...)
-		}},
-		{name: "PendingFileInRoot", write: func(ctx context.Context, root *os.Root, _, name string, data []byte, opts ...WriteOption) (Result, error) {
-			pf, err := NewPendingFileInRoot(ctx, root, name, opts...)
-			if err != nil {
-				return Result{}, err
-			}
-			return writeAndCommit(ctx, pf, data)
-		}},
-	}
-}
-
-// writeAndCommit writes data to pf and commits it, cleaning up on a failed write.
-func writeAndCommit(ctx context.Context, pf *PendingFile, data []byte) (Result, error) {
-	if _, err := pf.Write(data); err != nil {
-		_ = pf.Cleanup()
-		return Result{}, err
-	}
-	return pf.Commit(ctx)
-}
-
-// captureDefault swaps slog.Default for a capturing logger until the test
-// ends. A test calling it must not be parallel: slog.Default is process
-// state.
-func captureDefault(t *testing.T) *captureHandler {
-	t.Helper()
-	h := &captureHandler{}
-	old := slog.Default()
-	slog.SetDefault(slog.New(h))
-	t.Cleanup(func() { slog.SetDefault(old) })
-	return h
-}
-
-// Warning messages of the owner-only forms.
-const (
-	warnPrivateDir  = "filesafe: private directory is not shown owner-only"
-	warnPrivateFile = "filesafe: private file is not shown owner-only"
-)
-
-// assertOnlyReachWarn is assertWarnedReach for a call whose reach warning is
-// its only warning.
-func assertOnlyReachWarn(t *testing.T, h *captureHandler, msg string, want *Reach) {
-	t.Helper()
-	assertWarnedReach(t, h, msg, want)
-	n := 0
-	if want != nil {
-		n = 1
-	}
-	if got := h.CountLevel(slog.LevelWarn); got != n {
-		t.Errorf("%d warnings, want %d: the reach warning is the call's only one", got, n)
-	}
-}
-
-// assertWarnedReach requires h to hold exactly one Warn of message msg whose
-// only attribute is reach, rendering want, or none when want is nil.
-func assertWarnedReach(t *testing.T, h *captureHandler, msg string, want *Reach) {
-	t.Helper()
-	var got []slog.Record
-	for _, r := range h.Records() {
-		if r.Level == slog.LevelWarn && r.Message == msg {
-			got = append(got, r)
-		}
-	}
-	if want == nil {
-		if len(got) != 0 {
-			t.Errorf("%d warnings %q, want none", len(got), msg)
-		}
+	if !errors.Is(err, want) {
+		t.Errorf("error %v, want %v", err, want)
 		return
 	}
-	if len(got) != 1 {
-		t.Fatalf("%d warnings %q, want one", len(got), msg)
-	}
-	var attrs []string
-	got[0].Attrs(func(a slog.Attr) bool {
-		attrs = append(attrs, a.Key+"="+a.Value.String())
-		return true
-	})
-	if w := "reach=" + want.String(); len(attrs) != 1 || attrs[0] != w {
-		t.Errorf("warning attributes = %q, want [%q]", attrs, w)
+	if pe, ok := err.(*fs.PathError); !ok || pe.Path != path {
+		t.Errorf("error %#v, want an *fs.PathError for %s", err, path)
 	}
 }
 
-// strangerUID is another user's uid, never the effective uid of the run.
-var strangerUID = func() uint32 {
-	if os.Geteuid() == 4242 {
-		return 4243
-	}
-	return 4242
-}()
-
-// stubFsyncRootDir replaces the package fsyncRootDir seam with one that
-// returns err, restoring the original on test end. Every write entry point
-// commits through this seam. Callers must not use t.Parallel: package state.
-func stubFsyncRootDir(t *testing.T, err error) {
+func open(t *testing.T, path string) *Dir {
 	t.Helper()
-	orig := fsyncRootDir
-	t.Cleanup(func() { fsyncRootDir = orig })
-	fsyncRootDir = func(*os.Root, string) error { return err }
+	d, err := Open(path)
+	must(t, err)
+	t.Cleanup(func() { d.Close() })
+	return d
 }
 
-// recordFsyncRootDir replaces the package fsyncRootDir seam with one that
-// records every directory it is asked to sync, as a path relative to base,
-// and then runs the original, restoring it on test end. Returns a function
-// reporting the recorded directories in call order. Callers must not use
-// t.Parallel: package state.
-func recordFsyncRootDir(t *testing.T, base string) func() []string {
+func put(t *testing.T, path, content string) string {
 	t.Helper()
-	orig := fsyncRootDir
-	t.Cleanup(func() { fsyncRootDir = orig })
-	var mu sync.Mutex
-	var seen []string
-	fsyncRootDir = func(root *os.Root, dir string) error {
-		rel, err := filepath.Rel(base, filepath.Join(root.Name(), dir))
-		if err != nil {
-			t.Errorf("fsync outside %s: %v", base, err)
+	must(t, os.WriteFile(path, []byte(content), 0o600))
+	return path
+}
+
+func wantContent(t *testing.T, path, want string) {
+	t.Helper()
+	got, err := os.ReadFile(path)
+	if err != nil || string(got) != want {
+		t.Errorf("%s holds %q (%v), want %q", path, got, err, want)
+	}
+}
+
+func wantMode(t *testing.T, path string, want fs.FileMode) {
+	t.Helper()
+	info, err := os.Lstat(path)
+	must(t, err)
+	if info.Mode().Perm() != want {
+		t.Errorf("%s has the rights %o, want %o", path, info.Mode().Perm(), want)
+	}
+}
+
+func temps(t *testing.T, dir string) (names []string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	must(t, err)
+	for _, e := range entries {
+		if IsTemp(e.Name()) {
+			names = append(names, e.Name())
 		}
-		mu.Lock()
-		seen = append(seen, rel)
-		mu.Unlock()
-		return orig(root, dir)
 	}
-	return func() []string {
-		mu.Lock()
-		defer mu.Unlock()
-		return slices.Clone(seen)
-	}
+	return names
 }
 
-// once wraps fn so it runs only the first time, so a hook that swaps a name
-// does not keep swapping it on a retry.
-func once(fn func()) func(string) {
-	var o sync.Once
-	return func(string) { o.Do(fn) }
-}
-
-// stubSyncDirFile replaces the syncDirFile seam with one that records the
-// directory it is handed and then returns err, or runs the real sync when err
-// is nil, restoring the original on test end. The returned function reports
-// the recorded directories in call order. Callers must not use t.Parallel:
-// package state.
-func stubSyncDirFile(t *testing.T, err error) func() []os.FileInfo {
+func wantNoTemp(t *testing.T, dir string) {
 	t.Helper()
-	orig := syncDirFile
-	t.Cleanup(func() { syncDirFile = orig })
-	var mu sync.Mutex
-	var seen []os.FileInfo
-	syncDirFile = func(d *os.File) error {
-		fi, statErr := d.Stat()
-		if statErr != nil {
-			return statErr
+	if left := temps(t, dir); len(left) > 0 {
+		t.Errorf("left over in %s: %v", dir, left)
+	}
+}
+
+func umask(t *testing.T, mask int) {
+	t.Helper()
+	old := syscall.Umask(mask)
+	t.Cleanup(func() { syscall.Umask(old) })
+}
+
+// needRoot skips a test that has to make files of another user.
+func needRoot(t *testing.T) {
+	t.Helper()
+	if os.Geteuid() != 0 {
+		t.Skip("only root can give a file away")
+	}
+}
+
+const stranger = 65534
+
+// asStranger runs fn with the rights another user has on files. They belong
+// to the thread, which ends with the goroutine as it stays locked.
+func asStranger(t *testing.T, fn func()) {
+	t.Helper()
+	needRoot(t)
+	done := make(chan error)
+	go func() {
+		runtime.LockOSThread()
+		err := errors.Join(syscall.Setfsgid(stranger), syscall.Setfsuid(stranger))
+		if err == nil {
+			fn()
 		}
-		mu.Lock()
-		seen = append(seen, fi)
-		mu.Unlock()
+		done <- err
+	}()
+	must(t, <-done)
+}
+
+// letIn is a t.TempDir the stranger can enter. TMPDIR may be closed to others.
+func letIn(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "filesafe-")
+	must(t, err)
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	must(t, os.Chmod(dir, 0o755))
+	return dir
+}
+
+// oddities are the things that are no regular file, by the refusal they earn.
+// Each opens or blocks in its own way.
+func oddities(t *testing.T, dir string) map[string]error {
+	t.Helper()
+	put(t, filepath.Join(dir, "target"), "target")
+	must(t, os.Symlink("target", filepath.Join(dir, "link")))
+	must(t, os.Symlink(put(t, filepath.Join(t.TempDir(), "outside"), "outside"), filepath.Join(dir, "link-out")))
+	must(t, os.Symlink("nothing", filepath.Join(dir, "link-dangling")))
+	must(t, os.Mkdir(filepath.Join(dir, "folder"), 0o700))
+	must(t, syscall.Mkfifo(filepath.Join(dir, "pipe"), 0o600))
+	// The path of a socket is short, so bind it from inside the folder.
+	l, err := net.Listen("unix", shortPath(t, dir)+"/socket")
+	must(t, err)
+	t.Cleanup(func() { l.Close() })
+	return map[string]error{
+		"link": ErrLink, "link-out": ErrLink, "link-dangling": ErrLink,
+		"folder": ErrNotFile, "pipe": ErrNotFile, "socket": ErrNotFile,
+	}
+}
+
+func shortPath(t *testing.T, dir string) string {
+	t.Helper()
+	f, err := os.Open(dir)
+	must(t, err)
+	t.Cleanup(func() { f.Close() })
+	return "/proc/self/fd/" + strconv.Itoa(int(f.Fd()))
+}
+
+// failSync lets the sync of a folder or of a file fail and reports each call.
+// Tests that use it cannot run in parallel.
+func failSync(t *testing.T, fail func(isDir bool) error) {
+	t.Helper()
+	t.Cleanup(func() { syncFile = (*os.File).Sync })
+	syncFile = func(f *os.File) error {
+		info, err := f.Stat()
 		if err != nil {
 			return err
 		}
-		return orig(d)
-	}
-	return func() []os.FileInfo {
-		mu.Lock()
-		defer mu.Unlock()
-		return slices.Clone(seen)
-	}
-}
-
-// sameDirs reports whether got holds exactly the directories at paths, in
-// order.
-func sameDirs(t *testing.T, got []os.FileInfo, paths ...string) bool {
-	t.Helper()
-	if len(got) != len(paths) {
-		return false
-	}
-	for i, p := range paths {
-		fi, err := os.Stat(p)
-		if err != nil {
-			t.Fatal(err)
+		if err := fail(info.IsDir()); err != nil {
+			return &fs.PathError{Op: "sync", Path: f.Name(), Err: err}
 		}
-		if !os.SameFile(fi, got[i]) {
-			return false
+		return f.Sync()
+	}
+}
+
+func onlyFolders(err error) func(bool) error {
+	return func(isDir bool) error {
+		if isDir {
+			return err
 		}
+		return nil
 	}
-	return true
 }
 
-// withUmask sets the process umask for the test's duration and restores it
-// after. Process-global, so callers must not use t.Parallel. Needed because a
-// mode passed to mkdir(2) is only a REQUEST that umask narrows, and a test
-// run under the usual 022 can't tell an enforced mode from a requested one.
-func withUmask(t *testing.T, mask int) {
+func soon(t *testing.T) context.Context {
 	t.Helper()
-	prev := syscall.Umask(mask)
-	t.Cleanup(func() { syscall.Umask(prev) })
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	t.Cleanup(cancel)
+	return ctx
 }
 
-// assertDirMode fails t unless the directory at path stores exactly want in the
-// bits chmod(2) can set.
-func assertDirMode(t *testing.T, path string, want os.FileMode) {
+// version is a content that proves by itself which one it is and that it is
+// whole: a number and then a body made from it.
+func version(n int) []byte {
+	return append(fmt.Appendf(nil, "%d\n", n), bytes.Repeat([]byte{byte('a' + n%26)}, 100_000+n%7*10_000)...)
+}
+
+func wantWhole(t *testing.T, content []byte) {
 	t.Helper()
-	fi, err := os.Stat(path)
-	if err != nil {
-		t.Fatalf("Stat(%q) = %v", path, err)
-	}
-	if !fi.IsDir() {
-		t.Fatalf("Stat(%q) is not a directory (mode %s)", path, fi.Mode())
-	}
-	if got := chmodBits(fi.Mode()); got != want {
-		t.Errorf("mode of %q = %#o, want %#o", path, got, want)
+	head, _, _ := bytes.Cut(content, []byte("\n"))
+	n, err := strconv.Atoi(string(head))
+	if err != nil || !bytes.Equal(content, version(n)) {
+		t.Errorf("a file of %d bytes starting %q is not whole", len(content), head)
 	}
 }
-
-// occupants is the Lstat of each kind of entry a refused open can meet.
-type occupants struct {
-	regular, dir, symlink, socket os.FileInfo
-}
-
-// lstatOccupants creates a regular file, a directory, a symlink and a Unix
-// socket in a short directory and returns each one's Lstat.
-func lstatOccupants(t *testing.T) occupants {
-	t.Helper()
-	_, dir := shortTestRoot(t)
-	if err := os.WriteFile(filepath.Join(dir, "f"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(filepath.Join(dir, "d"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink("f", filepath.Join(dir, "l")); err != nil {
-		t.Fatal(err)
-	}
-	listenUnixForTest(t, filepath.Join(dir, "s"))
-	lstat := func(name string) os.FileInfo {
-		fi, err := os.Lstat(filepath.Join(dir, name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return fi
-	}
-	return occupants{regular: lstat("f"), dir: lstat("d"), symlink: lstat("l"), socket: lstat("s")}
-}
-
-// found is a stat func that reports fi.
-func found(fi os.FileInfo) func() (os.FileInfo, error) {
-	return func() (os.FileInfo, error) { return fi, nil }
-}
-
-// noFollowErrno is the errno this kernel answers for a no-follow open of the
-// symlink at path, so an assertion derives the value from the running system
-// instead of naming one platform's choice (ELOOP on Linux, EMLINK on FreeBSD
-// and DragonFly, EFTYPE on NetBSD).
-func noFollowErrno(t *testing.T, path string) syscall.Errno {
-	t.Helper()
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if err == nil {
-		_ = f.Close()
-		t.Fatalf("a no-follow open of %s succeeded, so the fixture is not a symlink", path)
-	}
-	errno, ok := errors.AsType[syscall.Errno](err)
-	if !ok {
-		t.Fatalf("a no-follow open of %s = %v, want a syscall.Errno", path, err)
-	}
-	return errno
-}
-
-// fixedFileInfo is an os.FileInfo this package did not read from the
-// filesystem, for a check whose verdict must not depend on inode allocation.
-// os.SameFile type-asserts the standard library's own implementation, so one
-// of these never matches any real file.
-type fixedFileInfo struct{ mode os.FileMode }
-
-func (fixedFileInfo) Name() string           { return "fixed" }
-func (fixedFileInfo) Size() int64            { return 0 }
-func (f fixedFileInfo) Mode() os.FileMode    { return f.mode }
-func (fixedFileInfo) ModTime() (t time.Time) { return t }
-func (f fixedFileInfo) IsDir() bool          { return f.mode.IsDir() }
-func (fixedFileInfo) Sys() any               { return nil }
-
-var _ os.FileInfo = fixedFileInfo{}

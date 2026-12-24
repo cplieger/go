@@ -6,7 +6,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/cplieger/go/core/filesafe"
 	"github.com/cplieger/go/core/masked"
 )
 
@@ -26,14 +25,13 @@ type ringKey struct {
 
 // keySource is the ring a KeyFile and every Sealer it hands out share, so a
 // Sealer sees each install at its next call. lease is the KeyFile's, read
-// and set under its mu. Held here, it stays reachable while any Sealer is,
-// so the lock file's finalizer cannot close it and drop the lease early.
+// and set under its mu.
 // bound, where bounded, is the longest ttl Seal takes: a KeyFile's source
 // alone has one, set before any Sealer reads it. A source with a parent is
 // Derive's: its ring is the parent's current key derived for label, and ring
 // is unused.
 type keySource struct {
-	lease   *filesafe.Lease
+	lease   *lease
 	parent  *keySource
 	ring    atomic.Pointer[ring]
 	derived atomic.Pointer[derivedRing]
