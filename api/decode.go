@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"cmp"
+	"encoding"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"errors"
@@ -51,8 +52,13 @@ func (rd *reader) input(t reflect.Type) (in *input, err error) {
 				}
 				s = s.items
 			}
-			if !slices.Contains([]string{"string", "integer", "number", "boolean"}, s.kind) || s.format == "byte" || s.goType.Implements(textType) && s.goType != timeType {
+			if !slices.Contains([]string{"string", "integer", "number", "boolean"}, s.kind) || s.format == "byte" {
 				return nil, fmt.Errorf("%s.%s: an address or a header cannot carry a %s", t, f.goName, f.schema.goType)
+			}
+			if f.schema.nullable { // nil is "left out": an address has no null
+				plain := *f.schema
+				plain.nullable = false
+				f.schema = &plain
 			}
 		}
 	}
@@ -319,8 +325,13 @@ func (k *check) one(v reflect.Value, s *schema, w *where, text string) {
 			v.Set(reflect.ValueOf(t))
 			return
 		}
+		had := len(k.faults)
 		k.str(s, text, w)
-		v.SetString(text)
+		if u, ok := v.Addr().Interface().(encoding.TextUnmarshaler); !ok {
+			v.SetString(text)
+		} else if len(k.faults) == had && (u.UnmarshalText([]byte(text)) != nil || !spelled(v, text)) {
+			k.add(w, "malformed", nil)
+		}
 	case "integer":
 		n, err := strconv.ParseInt(text, 10, 64)
 		if err != nil || strconv.FormatInt(n, 10) != text {
@@ -351,6 +362,12 @@ func (k *check) one(v reflect.Value, s *schema, w *where, text string) {
 		}
 		v.SetBool(text == "true")
 	}
+}
+
+// spelled reports whether v writes itself as text: one thing, one address.
+func spelled(v reflect.Value, text string) bool {
+	b, err := v.Interface().(encoding.TextMarshaler).MarshalText()
+	return err == nil && string(b) == text
 }
 
 func (k *check) number(s *schema, n float64, w *where) {

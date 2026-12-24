@@ -75,7 +75,7 @@ function locate(c: CallFacts, input: Record<string, unknown>): { at: string } | 
   });
   if (bad) return { bad };
   const query = new URLSearchParams();
-  for (const n of c.query ?? []) for (const v of [own(input, n)].flat()) if (v !== undefined) query.append(n, String(v));
+  for (const n of c.query ?? []) for (const v of [own(input, n)].flat()) if (v !== undefined && v !== null) query.append(n, String(v));
   return { at: path + (query.size ? `?${query}` : "") };
 }
 

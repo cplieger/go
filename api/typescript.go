@@ -85,7 +85,7 @@ func (a *API) typeScript(source map[string]map[string]string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	faults, err := json.Marshal(FieldCodes)
+	faults, err := json.Marshal(a.FieldCodes)
 	if err != nil {
 		return nil, err
 	}
@@ -166,6 +166,12 @@ func (t *typescript) typ(s *schema) string {
 		out = "Array<" + t.typ(s.items) + ">"
 	case s.kind == "map":
 		out = "Record<string, " + t.typ(s.items) + ">"
+	case s.kind == "object": // without a name
+		var w strings.Builder
+		for _, f := range *s.fields {
+			t.member(&w, "", f, "; ")
+		}
+		out = "{ " + w.String() + "}"
 	}
 	if s.nullable {
 		out += " | null"

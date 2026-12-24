@@ -1,0 +1,219 @@
+package trial
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/netip"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/cplieger/go/api"
+)
+
+// What the calls of real apps showed.
+
+type seen struct {
+	Name string `query:"name,optional"`
+	Seen api.IfMatch
+}
+
+// A part from an embedded struct counts as much as one written out. It was
+// left out in silence once, and a save that must be guarded was not.
+func TestEmbeddedParts(t *testing.T) {
+	t.Parallel()
+	type listed struct{ api.Page }
+	e := small(t, nil,
+		one("PUT", "/a", api.Do(func(_ context.Context, in struct{ seen }) (plain, error) { return plain{string(in.Seen)}, nil })),
+		one("GET", "/a", api.Do(func(context.Context, none) (Title, error) { return Title{Revision: 7}, nil })),
+		one("DELETE", "/a", api.Do(func(context.Context, none) (api.None, error) { return api.None{}, nil })),
+	)
+	want(t, e.do(t, "PUT", "/a", "", key), 428, "tag_needed")
+	if a := e.do(t, "PUT", "/a", "", key, `If-Match: "7"`); a.body != `{"v":"7"}` {
+		t.Error(a.status, a.body)
+	}
+	e = small(t, nil, one("GET", "/a", api.Do(func(_ context.Context, in struct{ listed }) (api.List[int], error) {
+		next := "p"
+		return api.List[int]{Items: make([]int, in.Limit), Next: &next}, nil
+	})))
+	if a := e.do(t, "GET", "/a", "", key); a.status != 200 || strings.Count(a.body, "0,") != 49 {
+		t.Error(a.status, a.body)
+	}
+}
+
+// Types that write and read themselves stand in an address, in one spelling;
+// an address has no null.
+func TestTextTypesInAddresses(t *testing.T) {
+	t.Parallel()
+	e := small(t, nil, one("GET", "/a/{ip}", api.Do(func(_ context.Context, in struct {
+		IP     netip.Addr   `path:"ip"`
+		More   []netip.Addr `query:"more,optional"`
+		Locked *bool        `query:"locked,optional"`
+	}) (plain, error) {
+		s := in.IP.String()
+		for _, m := range in.More {
+			s += " " + m.String()
+		}
+		if in.Locked != nil {
+			s += map[bool]string{true: " locked", false: " open"}[*in.Locked]
+		}
+		return plain{s}, nil
+	})))
+	if a := e.do(t, "GET", "/a/10.0.0.1?more=::1&more=10.0.0.2&locked=false", "", key); a.body != `{"v":"10.0.0.1 ::1 10.0.0.2 open"}` {
+		t.Error(a.status, a.body)
+	}
+	want(t, e.do(t, "GET", "/a/10.0.0", "", key), 400, "invalid_request", "path.ip malformed")
+	want(t, e.do(t, "GET", "/a/10.0.0.1?more=0:0:0:0:0:0:0:1", "", key), 400, "invalid_request", "query.more[0] malformed") // ::1 is its one spelling
+	want(t, e.do(t, "GET", "/a/10.0.0.1?locked=null", "", key), 400, "invalid_request", "query.locked not_boolean")
+	if d := string(e.api.Describe()); !strings.Contains(d, `"name":"locked","required":false,"schema":{"type":"boolean"}`) {
+		t.Error("the description offers null in an address:", d)
+	}
+	_, page, err := e.api.Generate()
+	if err != nil || !strings.Contains(string(page), `"locked"?: boolean;`) {
+		t.Error("so does the page code:", err)
+	}
+}
+
+// The handler's own fault has the form of every other, and its word is
+// described.
+func TestFaultyField(t *testing.T) {
+	t.Parallel()
+	word := "twice"
+	e := small(t, func(c *api.Config) { c.FieldCodes = map[string]string{"twice": "Another entry has this value."} },
+		one("GET", "/a", api.Do(func(context.Context, none) (api.None, error) { return api.None{}, api.Faulty("sites[2].url", word) })))
+	want(t, e.do(t, "GET", "/a", "", key), 400, "invalid_request", "sites[2].url twice")
+	if _, page, err := e.api.Generate(); err != nil || !strings.Contains(string(page), `"twice":"Another entry has this value."`) || !strings.Contains(string(e.api.Describe()), "Another entry has this value.") {
+		t.Error("nobody could look the word up:", err)
+	}
+	if strings.Contains(e.log.String(), "FieldCodes") {
+		t.Error(e.log)
+	}
+	word = "thrice"
+	want(t, e.do(t, "GET", "/a", "", key), 400, "invalid_request", "sites[2].url thrice")
+	if !strings.Contains(e.log.String(), "word=thrice") {
+		t.Error("nobody hears of a word without a meaning")
+	}
+	if _, err := api.New(api.Config{Title: "t", Version: "1.0", FieldCodes: map[string]string{"missing": "It is gone."}}); err == nil {
+		t.Error("a word means two things")
+	}
+}
+
+// A refusal's values are what the description says, a list too.
+func TestValuesOfARefusal(t *testing.T) {
+	t.Parallel()
+	pick := api.Code{Name: "pick_one", Status: 409, About: "Choose a source.", Values: map[string]string{"sources": "strings", "since": "time"}}
+	var detail map[string]any
+	c := one("GET", "/a", api.Do(func(context.Context, none) (api.None, error) {
+		e := api.Refuse(pick, "")
+		e.Detail = detail
+		return api.None{}, e
+	}))
+	c.Codes = []api.Code{pick}
+	e := small(t, nil, c)
+	detail = map[string]any{"sources": []string{"a", "b"}, "since": time.Unix(0, 0).UTC()}
+	if a := e.do(t, "GET", "/a", "", key); a.status != 409 || !strings.Contains(a.body, `"sources":["a","b"]`) {
+		t.Error(a.status, a.body)
+	}
+	detail = map[string]any{"sources": "a"}
+	want(t, e.do(t, "GET", "/a", "", key), 500, "internal_error")
+	c.Codes = []api.Code{{Name: "pick_one", Status: 409, About: "x", Values: map[string]string{"sources": "banana"}}}
+	if _, err := api.New(api.Config{Title: "t", Version: "1.0", Calls: []api.Call{c}, Guard: func(*http.Request, string) (*api.Who, error) { return nil, nil }}); err == nil || !strings.Contains(err.Error(), "banana") {
+		t.Error(err)
+	}
+}
+
+// A wait that ran out is no fault of the server.
+func TestHoldRunsOut(t *testing.T) {
+	t.Parallel()
+	c := one("GET", "/a", api.Do(func(ctx context.Context, _ none) (api.None, error) { <-ctx.Done(); return api.None{}, ctx.Err() }))
+	c.Hold = 50 * time.Millisecond
+	e := small(t, nil, c)
+	want(t, e.do(t, "GET", "/a", "", key), 504, "took_too_long")
+}
+
+type counted struct {
+	n     *atomic.Int64
+	fails bool
+}
+
+func (c counted) Read(b []byte) (int, error) {
+	if c.n.Add(1) > 3 {
+		if c.fails {
+			return 0, errors.New("the disk is gone")
+		}
+		return 0, io.EOF
+	}
+	return len(b), nil
+}
+
+// A file made while it is read: asked for its headers alone it is not made,
+// and when it breaks off the log says why.
+func TestFileFromASource(t *testing.T) {
+	t.Parallel()
+	var n atomic.Int64
+	c := one("GET", "/a", api.Do(func(context.Context, none) (api.File, error) { return api.File{Content: counted{&n, true}}, nil }))
+	c.Types = []string{"video/mp4"}
+	e := small(t, nil, c)
+	if a := e.do(t, "HEAD", "/a", "", key); a.status != 200 || a.head.Get("Content-Type") != "video/mp4" || n.Load() != 0 {
+		t.Error(a.status, a.head, n.Load(), "reads for nothing")
+	}
+	req, _ := http.NewRequest("GET", e.url+"/a", nil)
+	req.Header.Set("Authorization", "Bearer k")
+	if res, err := http.DefaultClient.Do(req); err == nil {
+		if _, err = io.ReadAll(res.Body); err == nil {
+			t.Error("half a file looks whole")
+		}
+		res.Body.Close()
+	}
+	for range 100 {
+		if strings.Contains(e.log.String(), "the disk is gone") {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Error("the log does not say why:", e.log)
+}
+
+type level uint8
+
+func (level) Values() []string { return []string{"low", "high"} }
+
+func TestWordsOfANumber(t *testing.T) {
+	t.Parallel()
+	c := one("GET", "/a", api.Do(func(context.Context, none) (struct {
+		L level `json:"l"`
+	}, error) {
+		panic("")
+	}))
+	if _, err := api.New(api.Config{Title: "t", Version: "1.0", Calls: []api.Call{c}, Guard: func(*http.Request, string) (*api.Who, error) { return nil, nil }}); err == nil || !strings.Contains(err.Error(), "no string type") {
+		t.Error(err)
+	}
+}
+
+// Progress is told each second although it never rests.
+func TestWithin(t *testing.T) {
+	t.Parallel()
+	changes := api.NewChanges("1")
+	work := changes.Kind("work", api.SignedIn).Within(500 * time.Millisecond)
+	e := small(t, func(c *api.Config) { c.Changes = changes })
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(5 * time.Millisecond):
+				work.Changed()
+			}
+		}
+	}()
+	began := time.Now()
+	e.events(t, "/api/changes", 6, key)
+	if took := time.Since(began); took > 3*time.Second { // else 0.25 + 0.5 + 1 + 2 + 4
+		t.Error("five changes took", took)
+	}
+}

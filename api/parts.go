@@ -83,8 +83,7 @@ func question(c *Call, r *http.Request) string {
 
 // special finds the parts of In that change how the call runs.
 func (in *input) special(c *Call) (errs []error) {
-	for i := range in.typ.NumField() {
-		f := in.typ.Field(i)
+	for _, f := range reflect.VisibleFields(in.typ) { // also those of an embedded struct
 		switch f.Type {
 		case reflect.TypeFor[Page]():
 			in.page = f.Index
@@ -237,6 +236,8 @@ func (a *API) ended(ctx context.Context) error {
 		return e
 	case who != nil && who.Context.Err() != nil:
 		return Refuse(SignInNeeded, "")
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		return Refuse(TookTooLong, "")
 	}
 	return nil
 }

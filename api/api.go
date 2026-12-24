@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -117,6 +118,7 @@ type Config struct {
 	// Translate turns the errors of the app's own packages into refusals, the
 	// first that answers one counts. An error nobody knows is an internal one.
 	Translate      []func(error) *Error
+	FieldCodes     map[string]string // words of the app's own for Faulty, each with what it means
 	Log            *slog.Logger
 	MaxBody        int64         // 64 KiB when zero
 	BodyTime       time.Duration // to send a body; 30 s when zero
@@ -159,6 +161,13 @@ func New(cfg Config) (*API, error) {
 	orElse(&a.HoldsPerCaller, 64)
 	orElse(&a.Log, slog.Default())
 	var errs []error
+	a.FieldCodes = maps.Clone(FieldCodes)
+	for word, about := range cfg.FieldCodes {
+		if was := a.FieldCodes[word]; about == "" || was != "" && was != about {
+			errs = append(errs, fmt.Errorf("field code %q: it needs a text, and a name that means nothing else", word))
+		}
+		a.FieldCodes[word] = about
+	}
 	var ok bool
 	if a.main, a.minor, ok = parseVersion(cfg.Version); !ok {
 		errs = append(errs, fmt.Errorf("version %q is not main.minor", cfg.Version))
@@ -232,6 +241,11 @@ func (a *API) checkCodes() (errs []error) {
 			}
 			if k.Name == "" || k.About == "" || k.Status < 400 || k.Status > 599 {
 				errs = append(errs, fmt.Errorf("call %q: code %q needs a name, an About and a status from 400 to 599", a.Calls[i].Name, k.Name))
+			}
+			for v, is := range k.Values {
+				if valueTypes[is] == nil {
+					errs = append(errs, fmt.Errorf("call %q: code %q: its value %s is a %q, which is none of %v", a.Calls[i].Name, k.Name, v, is, slices.Sorted(maps.Keys(valueTypes))))
+				}
 			}
 			seen[k.Name] = k
 		}
@@ -347,6 +361,7 @@ func (a *API) codesOf(c *Call) []Code {
 	add(c.in.match != nil, TagNeeded, Changed)
 	add(c.stays(), TooManyWaiting, Stopping)
 	add(c.kind == "socket", UpgradeNeeded)
+	add(c.Hold > 0 || c.in.once != nil, TookTooLong)
 	add(c.in.once != nil, RepeatDiffers, TooManyWaiting, Stopping)
 	slices.SortStableFunc(out, func(x, y Code) int { return x.Status - y.Status })
 	seen := map[string]bool{}

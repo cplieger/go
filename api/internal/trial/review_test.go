@@ -360,7 +360,10 @@ func TestNamelessType(t *testing.T) {
 	if !strings.Contains(d, `"depth":{"maximum":3`) || !strings.Contains(d, `"type":["object","null"]`) || !strings.Contains(d, `"x-max-bytes":65536`) {
 		t.Error(d)
 	}
-	if r, err := api.Reference(e.api.Describe()); err != nil || !strings.Contains(string(r), "- body: {inner: {depth: integer, up to 3} or null}") {
+	if _, page, err := e.api.Generate(); err != nil || !strings.Contains(string(page), `body: { "inner": { "depth": number; } | null; }`) {
+		t.Error("the page code lacks its fields:", err)
+	}
+	if r, err := api.Reference(e.api.Describe()); err != nil || !strings.Contains(string(r), "- body: {inner: {depth: integer, up to 3} or null}, up to 65536 bytes") {
 		t.Errorf("%v\n%s", err, r)
 	}
 }

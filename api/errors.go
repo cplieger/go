@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"reflect"
 	"strconv"
 	"time"
 )
@@ -17,8 +18,8 @@ type Code struct {
 	Name   string `json:"code"`
 	Status int    `json:"status"`
 	About  string `json:"about"`
-	// Values are the names in Error.Detail with their types: string, integer,
-	// number, boolean or time.
+	// Values are the names in Error.Detail with their types: string, strings
+	// (a list), integer, number, boolean or time.
 	Values map[string]string `json:"values,omitempty"`
 }
 
@@ -42,6 +43,7 @@ var (
 	TooManyWaiting    = Code{"too_many_waiting", 429, "End an open request first.", map[string]string{"max": "integer"}}
 	Stopping          = Code{"stopping", 503, "The server restarts. Try again.", nil}
 	OtherVersion      = Code{"other_version", 409, "The client needs another version of this API. detail names both.", map[string]string{"server": "string", "needed": "string"}}
+	TookTooLong       = Code{"took_too_long", 504, "There was no answer in time. Ask again.", nil}
 	Internal          = Code{"internal_error", 500, "Look for the request_id in the app's log.", nil}
 )
 
@@ -80,19 +82,38 @@ type Error struct {
 
 func (e *Error) Error() string { return e.Code.Name + ": " + e.Message }
 
+// Faulty refuses a part of the request that only the handler can judge. path
+// is as in every other fault: "sites[2].url" for a part of the body, else
+// "query.sort", "path.id". code is a word of FieldCodes or Config.FieldCodes.
+func Faulty(path, code string, allowed ...string) *Error {
+	return &Error{Code: InvalidRequest, Message: InvalidRequest.About, Fields: []Field{{Path: path, Code: code, Allowed: allowed}}}
+}
+
 // Refuse makes a refusal of code; the message falls back to the code's own.
 func Refuse(code Code, message string) *Error {
 	return &Error{Code: code, Message: cmp.Or(message, code.About)}
 }
 
-// declared reports whether the code names every value of the detail.
+// declared reports whether the code names every value of the detail, and each
+// is what it says.
 func (e *Error) declared() bool {
-	for name := range e.Detail {
-		if e.Code.Values[name] == "" {
+	for name, v := range e.Detail {
+		if is := valueTypes[e.Code.Values[name]]; is == nil || !is(reflect.ValueOf(v)) {
 			return false
 		}
 	}
 	return true
+}
+
+var valueTypes = map[string]func(reflect.Value) bool{
+	"string": func(v reflect.Value) bool { return v.Kind() == reflect.String },
+	"strings": func(v reflect.Value) bool {
+		return v.Kind() == reflect.Slice && v.Type().Elem().Kind() == reflect.String
+	},
+	"integer": func(v reflect.Value) bool { return v.CanInt() || v.CanUint() },
+	"number":  func(v reflect.Value) bool { return v.CanInt() || v.CanUint() || v.CanFloat() },
+	"boolean": func(v reflect.Value) bool { return v.Kind() == reflect.Bool },
+	"time":    func(v reflect.Value) bool { return v.IsValid() && v.Type() == timeType },
 }
 
 type envelope struct {
@@ -138,6 +159,11 @@ func (a *API) fail(w http.ResponseWriter, r *http.Request, c *Call, err error) {
 		}
 		a.Log.ErrorContext(r.Context(), "call failed", "call", name, "request_id", requestID(r.Context()), "error", err)
 		e = Refuse(Internal, "")
+	}
+	for _, f := range e.Fields {
+		if a.FieldCodes[f.Code] == "" {
+			a.Log.WarnContext(r.Context(), "Config.FieldCodes does not name this word for a faulty field", "word", f.Code, "request_id", requestID(r.Context()))
+		}
 	}
 	if c != nil && (e.Code.Status == http.StatusUnauthorized || e.Code.Status == http.StatusForbidden) {
 		line := []any{"call", c.Name, "code", e.Code.Name, "request_id", requestID(r.Context())}

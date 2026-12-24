@@ -10,6 +10,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -113,7 +114,7 @@ func Reference(description []byte) ([]byte, error) {
 			line("- %s: %s%s%s", name, typeText(p["schema"]), left(p["required"]), after(p["description"]))
 		}
 		if body, ok := op["requestBody"].(m); ok {
-			line("- body: %s", contentText(body))
+			line("- body: %s, up to %s bytes", contentText(body), number(op["x-max-bytes"]))
 		}
 		answers, _ := op["responses"].(m)
 		for _, status := range slices.Sorted(maps.Keys(answers)) {
@@ -135,7 +136,7 @@ func Reference(description []byte) ([]byte, error) {
 			line("- old after a change of: %s", list)
 		}
 		if ms, ok := op["x-hold-ms"].(float64); ok {
-			line("- waits up to %v s", ms/1000)
+			line("- waits up to %s s", number(ms/1000))
 		}
 	}
 	line("\n## Types")
@@ -210,6 +211,9 @@ func sharedCodes(calls map[string]m) []codeGroup {
 	}
 	return groups
 }
+
+// number writes a JSON number without an exponent.
+func number(v any) string { n, _ := v.(float64); return strconv.FormatFloat(n, 'f', -1, 64) }
 
 func words(list any) string {
 	l, _ := list.([]any)
@@ -301,11 +305,11 @@ func typeText(schema any) string {
 		}
 		switch {
 		case low != nil && high != nil:
-			text += fmt.Sprintf(", %v to %v%s", low, high, x[2])
+			text += fmt.Sprintf(", %s to %s%s", number(low), number(high), x[2])
 		case low != nil:
-			text += fmt.Sprintf(", from %v%s", low, x[2])
+			text += fmt.Sprintf(", from %s%s", number(low), x[2])
 		case high != nil:
-			text += fmt.Sprintf(", up to %v%s", high, x[2])
+			text += fmt.Sprintf(", up to %s%s", number(high), x[2])
 		}
 	}
 	return text + null

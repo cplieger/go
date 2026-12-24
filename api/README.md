@@ -21,11 +21,29 @@ calls := []api.Call{{
 h, err := api.New(api.Config{Title: "My app", Version: "1.0", Permissions: permissions, Calls: calls, Guard: guard})
 ```
 
-`New` names every mistake at once and starts nothing that lacks a permission. A type that goes over the wire needs a name no other has, across the app and every library that brings calls: `JobList`, not `List`. `internal/trial` is a small app that uses every part.
+`New` names the mistakes of all calls at once and starts nothing that lacks a permission. A type that goes over the wire needs a name no other has, across the app and every library that brings calls: `JobList`, not `List`. `internal/trial` is a small app that uses every part.
 
 Besides JSON a handler can answer a `File` (also in parts, for a video), a `Stream` of messages, a `Socket` for a two-way protocol, or a `Redirect` to a page of the app. It takes a `Page` of a list, an `IfMatch` for a save that must not overwrite somebody else's, `Once` for work that must not run twice when a caller got no answer and asks again, an `Upload`, and `After`, the place where a returning caller goes on. These are types in the handler's input and answer, not switches.
 
 Every app describes itself: at `/api/openapi.json` for programs and at `/api/reference` as text, with every call, its permission, its types and its refusals. Both begin with what holds for all calls. An agent needs the address of the app and a key, nothing else; `/.well-known/api-catalog` leads there.
+
+### What stands where
+
+**In a `Call`,** beside the six above:
+
+| Field | For |
+|---|---|
+| `Codes` | the refusals of its own; any other goes out as `internal_error`, with its text in the log |
+| `MayNeed` | permissions it asks for with `May`, only for some requests |
+| `Status` | another success than 200, or 204 for `api.None` |
+| `MaxBody` | a body larger than `Config.MaxBody` (64 KiB) |
+| `Types` | the content types of a `File` answer |
+| `Hold` | it may wait so long for something to happen. When the time is over return an empty answer, or the context's error, which becomes `took_too_long` |
+| `Shows` | the kinds of `Changes` that make its answer old |
+
+**In the input type:** `path:"id"`, `query:"sort,optional"` and `header:"X-Name"` for the parts of the address and the headers, `Body` for the rest. `json:"note,omitempty"` may be left out. `min` and `max` hold a number, the length of a text or the count of a list; `types:"image/png"` an `Upload`; `from:"revision"` says where an `IfMatch` comes from. Text types that write and read themselves can stand in an address. A string type with `Values() []string` allows only these words. A comment becomes the description.
+
+**Refusing:** `api.Refuse(code, "")` with a code of the call; `Error.Detail` carries the values the code names. `api.Faulty("sites[2].url", "twice")` for a part only the handler can judge; words of your own stand in `Config.FieldCodes`. `Config.Translate` turns the errors of your other packages into refusals.
 
 `May` asks for a second permission inside a call. `Request` and `SetCookie` are for libraries that need them, such as a sign-in.
 

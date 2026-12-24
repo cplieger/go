@@ -127,10 +127,15 @@ func (f File) answer(x *exchange) error {
 	w := &paced{ResponseWriter: x.w, x: x}
 	if s, ok := f.Content.(io.ReadSeeker); ok {
 		http.ServeContent(w, x.r, "", f.Modified, s)
+	} else if x.r.Method == http.MethodHead {
+		w.WriteHeader(http.StatusOK) // the source is not started for nothing
 	} else {
 		_, w.err = io.Copy(w, f.Content)
 	}
 	if w.err != nil && w.sent {
+		if x.ctx.Err() == nil {
+			x.api.Log.ErrorContext(x.ctx, "file broke off", "call", x.call.Name, "request_id", requestID(x.ctx), "error", w.err)
+		}
 		panic(http.ErrAbortHandler) // a cut file must not look whole
 	}
 	return w.err

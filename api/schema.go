@@ -112,6 +112,8 @@ func (rd *reader) of(t reflect.Type) (*schema, error) {
 		return nil, fmt.Errorf("%s reads or writes its own JSON, which nobody can describe or check: use a plain type", t)
 	case t == durationType:
 		return nil, errors.New("a time.Duration has no form every reader knows: use a whole number and name its unit, such as wait_ms")
+	case t.Implements(enumType) && t.Kind() != reflect.String:
+		return nil, fmt.Errorf("%s has Values but is no string type", t)
 	case t.Implements(enumType):
 		s.kind, s.name, s.enum = "string", t.Name(), reflect.Zero(t).Interface().(Enum).Values()
 		return s, rd.named(s)

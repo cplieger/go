@@ -132,7 +132,7 @@ func (a *API) describe(source map[string]map[string]string) ([]byte, error) {
 	}
 	doc := m{
 		"openapi": "3.1.0", "info": m{"title": a.Title, "version": a.Version, "description": guide},
-		"paths": paths, "x-permissions": perms, "x-codes": table, "x-common-codes": everywhere, "x-field-codes": FieldCodes,
+		"paths": paths, "x-permissions": perms, "x-codes": table, "x-common-codes": everywhere, "x-field-codes": a.FieldCodes,
 		"components": m{
 			"schemas": d.schemas,
 			"responses": m{"Error": m{"description": "A refusal. x-codes lists every code; new codes may come, so treat an unknown one by its status.",

@@ -26,8 +26,14 @@ type Changes struct {
 // Kind is a kind of thing that changes, such as titles.
 type Kind struct {
 	name, needs string
+	slowest     time.Duration
 	of          *Changes
 }
+
+// Within tells a change of the kind after d at the latest, also while it never
+// comes to rest: a second for something that shows its progress. Without it
+// that can grow to five seconds. It returns k.
+func (k *Kind) Within(d time.Duration) *Kind { k.slowest = max(d, gather); return k }
 
 // NewChanges starts with the version of the app, which every listener hears
 // first: an open page that is older can offer to load itself anew.
@@ -38,7 +44,7 @@ func NewChanges(appVersion string) *Changes {
 // Kind adds a kind before New. Nobody hears of it who lacks needs, the
 // permission to read it (or SignedIn).
 func (c *Changes) Kind(name, needs string) *Kind {
-	k := &Kind{name: name, needs: needs, of: c}
+	k := &Kind{name: name, needs: needs, slowest: gatherMax, of: c}
 	c.kinds = append(c.kinds, k)
 	return k
 }
@@ -85,7 +91,7 @@ type ChangeMessage struct {
 
 const (
 	gather    = 250 * time.Millisecond // so long the first change of a kind waits for others
-	gatherMax = 5 * time.Second        // and so long when the kind never comes to rest
+	gatherMax = 5 * time.Second        // and so long when the kind never comes to rest, see Within
 	oneByOne  = 20                     // more things at once are "everything"
 )
 
@@ -223,7 +229,7 @@ func (l *listener) tell(ctx context.Context, mu *sync.Mutex, send func(string, C
 				out = append(out, ChangeMessage{What: "changed", Kind: k.name, ID: id})
 			}
 			if now.Sub(n.told) <= 2*n.gap {
-				n.gap = min(2*n.gap, gatherMax)
+				n.gap = min(2*n.gap, k.slowest)
 			} else {
 				n.gap = gather
 			}
