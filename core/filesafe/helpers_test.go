@@ -116,7 +116,7 @@ func temps(t *testing.T, dir string) (names []string) {
 	entries, err := os.ReadDir(dir)
 	must(t, err)
 	for _, e := range entries {
-		if IsTemp(e.Name()) {
+		if isTemp(e.Name()) {
 			names = append(names, e.Name())
 		}
 	}

@@ -18,9 +18,9 @@ const (
 	tempSuffix = ".tmp"
 )
 
-// IsTemp reports whether name, without a folder, is that of a temporary file
+// isTemp reports whether name, without a folder, is that of a temporary file
 // of this package.
-func IsTemp(name string) bool {
+func isTemp(name string) bool {
 	digits, ok := strings.CutPrefix(name, tempPrefix)
 	if !ok {
 		return false
@@ -64,7 +64,7 @@ func (d *Dir) Sweep(olderThan time.Duration) error {
 	failed := pathError("sweep", d.path, err)
 	limit := time.Now().Add(-olderThan)
 	for _, name := range names {
-		if !IsTemp(name) {
+		if !isTemp(name) {
 			continue
 		}
 		info, err := d.root.Lstat(name)

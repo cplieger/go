@@ -39,7 +39,6 @@ func (e *RedirectRefusedError) Error() string {
 }
 
 type redirectRules struct {
-	next           func(*http.Request, []*http.Request) error
 	hosts          []string
 	sameHost       bool
 	sameOrigin     bool
@@ -73,12 +72,6 @@ func WithPreserveMethod(preserve bool) RedirectOption {
 	return func(r *redirectRules) { r.preserveMethod = preserve }
 }
 
-// WithNext runs next on each redirect the policy allows. next may rewrite
-// req.URL, so the policy judges the redirect again after it.
-func WithNext(next func(req *http.Request, via []*http.Request) error) RedirectOption {
-	return func(r *redirectRules) { r.next = next }
-}
-
 // RedirectPolicy returns an http.Client CheckRedirect that follows a redirect
 // only where an option allows it, at most five of them, and never from https to
 // http. A refusal is a *[RedirectRefusedError]. A followed redirect carries no
@@ -109,14 +102,6 @@ func RefuseAllRedirects(*http.Request, []*http.Request) error { return http.ErrU
 func (r *redirectRules) check(req *http.Request, via []*http.Request) error {
 	if err := r.judge(req, via); err != nil {
 		return err
-	}
-	if r.next != nil {
-		if err := r.next(req, via); err != nil {
-			return err
-		}
-		if err := r.judge(req, via); err != nil {
-			return err
-		}
 	}
 	req.Header.Del("Referer")
 	return nil
