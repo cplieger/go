@@ -25,7 +25,7 @@ go runner.Run(ctx) // without it no job runs
 - **problems:** `problems.list`, what is wrong right now, since when, and what helps.
 - **settings:** for each section of an app's settings a call to read, to save and to try it, and for all together the fields, the history, export and import. It stands on `bolttable/settings`.
 - **copies:** `copies.list`, `copies.check`, `copies.restore` and `copies.take_back` for `bolttable/copies`. Making one is a job of the kind `copy`: `jobs.Start(runner, "copy", "/api/copies", copies.Make.Name, ...)`.
-- **stopped:** the commands for a stopped app: `restore`, which lists the copies or brings one back, and `go-back` to the data from before an update. Accounts have a command of their own.
+- **stopped:** the commands for a stopped app: `restore`, which lists the copies or brings one back, `go-back` to the data from before an update, and `new-key` for sealed values. Accounts have a command of their own.
 - **jobtable:** keeps the jobs in the app's bolttable store:
 
 ```go

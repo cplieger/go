@@ -3,6 +3,7 @@ package stopped
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/cplieger/bolttable/v2"
 	"github.com/cplieger/bolttable/v2/copies"
+	"github.com/cplieger/go/core/sealed"
 	"github.com/cplieger/go/process/command"
 )
 
@@ -141,5 +143,57 @@ func TestGoBack(t *testing.T) {
 	}
 	if got := older.with(t, path, "", nil); got != "first" {
 		t.Errorf("the older version reads %q, want first", got)
+	}
+}
+
+func TestNewKey(t *testing.T) {
+	dir := t.TempDir()
+	path, keyFile := filepath.Join(dir, "app.db"), filepath.Join(dir, "keys", "app.key")
+	key, err := sealed.CreateKeyFile(keyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := version(1)
+	secret, err := key.Sealer().Seal("note", []byte("geheim"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.with(t, path, secret, nil)
+	away := errors.New("the disk is away")
+	c := NewKey("new-key", "Changes the key.", keyFile, Sealed{Path: path, Change: func(_ context.Context, both, fresh *sealed.Sealer) error {
+		if away != nil {
+			return away
+		}
+		text, err := both.Open("note", a.with(t, path, "", nil))
+		if err != nil {
+			return err
+		}
+		again, err := fresh.Seal("note", text)
+		if err == nil {
+			a.with(t, path, again, nil)
+		}
+		return err
+	}})
+	a.with(t, path, "", func(*bolttable.DB) {
+		if code, out := run(c); code != command.Refused || !strings.Contains(out, "stop it first") {
+			t.Errorf("while the app runs: %d %q", code, out)
+		}
+	})
+	if now, err := sealed.OpenKeyFile(keyFile); err != nil || now.ID() != key.ID() || now.Changing() {
+		t.Errorf("the key changed although the app runs: %v", err)
+	}
+	if code, out := run(c); code != command.Refused || !strings.Contains(out, "app.db: the disk is away") {
+		t.Errorf("cut short: %d %q", code, out)
+	}
+	away = nil
+	if code, out := run(c); code != command.Done || !strings.HasPrefix(out, "finishing the change that was begun\napp.db is sealed with the new key\n") {
+		t.Errorf("the second time: %d %q", code, out)
+	}
+	now, err := sealed.OpenKeyFile(keyFile)
+	if err != nil || now.Has(key.ID()) || now.Changing() {
+		t.Fatalf("the old key is still there: %v", err)
+	}
+	if got, err := now.Sealer().Open("note", a.with(t, path, "", nil)); err != nil || string(got) != "geheim" {
+		t.Errorf("the value = %q, %v", got, err)
 	}
 }

@@ -1,6 +1,6 @@
 // Package stopped has the commands for an app's bolttable stores that need
-// the app stopped: bringing back a copy, and going back to the data from
-// before an update. They go into command.Env.Stopped:
+// the app stopped: bringing back a copy, going back to the data from before
+// an update, and a new key for sealed values. They go into command.Env.Stopped:
 //
 //	set := &copies.Set{App: "subflux", Folder: folder}
 //	stopped.Restore("restore", "Replaces the data by a copy.", set, stopped.File{
@@ -25,6 +25,7 @@ import (
 
 	"github.com/cplieger/bolttable/v2"
 	"github.com/cplieger/bolttable/v2/copies"
+	"github.com/cplieger/go/core/sealed"
 	"github.com/cplieger/go/process/command"
 )
 
@@ -90,6 +91,69 @@ func restore(ctx context.Context, set *copies.Set, name string, files []File, ou
 	return nil
 }
 
+// Sealed is one file with sealed values.
+type Sealed struct {
+	Path string
+	// Change seals every value in it anew: opened with both, sealed with
+	// fresh, on the disk when it returns nil, and no kept file left that needs
+	// the old key. It locks the file, and may be called again for one that is
+	// partly or wholly new.
+	Change func(ctx context.Context, both, fresh *sealed.Sealer) error
+}
+
+// NewKey is the command that gives the app a new key for its sealed values,
+// or finishes a change that was cut short. keyFile is the path of the key
+// file, and files are all files with values under that key: one that is left
+// out can never be read again.
+func NewKey(name, about, keyFile string, files ...Sealed) command.Stopped {
+	return command.Stopped{Name: name, About: about + " If it was cut short, run it again.", Run: func(ctx context.Context, args []string, out io.Writer) error {
+		if len(args) > 0 {
+			return command.ErrUse
+		}
+		// A running app has the old key in its memory and would go on sealing
+		// with it.
+		for _, f := range files {
+			if err := isStopped(f.Path); err != nil {
+				return fmt.Errorf("%s: %w", filepath.Base(f.Path), err)
+			}
+		}
+		return newKey(ctx, keyFile, files, out)
+	}}
+}
+
+func isStopped(path string) error {
+	lock, err := lockStopped(path)
+	if err != nil {
+		return err
+	}
+	return lock.Release()
+}
+
+func newKey(ctx context.Context, keyFile string, files []Sealed, out io.Writer) error {
+	key, err := sealed.OpenKeyFile(keyFile)
+	if err != nil {
+		return err
+	}
+	if key.Changing() {
+		fmt.Fprintln(out, "finishing the change that was begun")
+	}
+	err = key.Change(ctx, func(ctx context.Context, both, fresh *sealed.Sealer) error {
+		for _, f := range files {
+			name := filepath.Base(f.Path)
+			if err := f.Change(ctx, both, fresh); err != nil { //nolint:govet // shadow: the key's own error comes after this
+				return fmt.Errorf("%s: %w", name, err)
+			}
+			fmt.Fprintf(out, "%s is sealed with the new key\n", name)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "the app has the new key %s; the old one is gone\n", key.ID())
+	return nil
+}
+
 // GoBack is the command that puts the files from before the last update of
 // the stores at paths back, for the version of the app that wrote them.
 func GoBack(name, about string, paths ...string) command.Stopped {
@@ -107,10 +171,7 @@ func GoBack(name, about string, paths ...string) command.Stopped {
 }
 
 func goBack(ctx context.Context, path string, out io.Writer) (err error) {
-	lock, err := bolttable.TryLockPath(path)
-	if errors.Is(err, bolttable.ErrLocked) {
-		return errors.New("the app is running: stop it first")
-	}
+	lock, err := lockStopped(path)
 	if err != nil {
 		return err
 	}
@@ -121,4 +182,12 @@ func goBack(ctx context.Context, path string, out io.Writer) (err error) {
 	}
 	fmt.Fprintf(out, "%s is back as of %s\n", filepath.Base(path), was.Taken.Local().Format(time.DateTime))
 	return nil
+}
+
+func lockStopped(path string) (*bolttable.Lock, error) {
+	lock, err := bolttable.TryLockPath(path)
+	if errors.Is(err, bolttable.ErrLocked) {
+		return nil, errors.New("the app is running: stop it first")
+	}
+	return lock, err
 }

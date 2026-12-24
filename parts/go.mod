@@ -5,11 +5,11 @@ go 1.27.5
 require (
 	github.com/cplieger/bolttable/v2 v2.0.0
 	github.com/cplieger/go/api v0.0.0
+	github.com/cplieger/go/core v0.0.0
 	github.com/cplieger/go/process v0.0.0
 )
 
 require (
-	github.com/cplieger/go/core v0.0.0 // indirect
 	go.etcd.io/bbolt v1.5.1 // indirect
 	golang.org/x/sys v0.51.0 // indirect
 )

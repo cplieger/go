@@ -31,8 +31,8 @@ err := command.Serve(ctx, socket, handler.For(serverGuard), log) // beside the p
 
 **An app that runs foreign code as its own user must not call `Serve`:** that code could use every call. It sets `Env.Open` instead of `Socket`: the command then locks and opens the app's files, runs the one call itself and ends, and it works only while the app is stopped.
 
-```text
-$ docker compose run --rm marotte call people.first '{"name": "ann"}'
+```sh
+docker compose run --rm marotte call people.first '{"name": "ann"}'
 ```
 
 **What needs the app stopped,** such as bringing back a copy, is an `Env.Stopped`; `parts/stopped` has the ones every app with a bolttable store needs. `calls` lists them too.

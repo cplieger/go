@@ -10,7 +10,7 @@ Building blocks for Go services that need nothing but Go's own library. An app c
 | [envx](envx) | settings from the environment, all mistakes said at once |
 | [slogx](slogx) | the log, set up once |
 | [textsafe](textsafe) | text from somebody else, fit to show and to log |
-| [link](link) | addresses from somebody else: may this link be shown? |
+| [core/link](link) | addresses from somebody else: may this link be shown? |
 | [jsonx](jsonx), [xmlx](xmlx) | JSON and XML from another program, with a limit |
 | [keylock](keylock) | a lock for each of many things |
 | [keyenc](keyenc) | several values in one key that cannot be mixed up |
