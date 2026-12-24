@@ -58,6 +58,7 @@ func TestForeign(t *testing.T) {
 			t.Errorf("%s: %d %s %v, want %s", c.what, status, body, head, c.says)
 		}
 	}
+	r.ask(t, "GET", plain+"//nyaa/api/feedsecret") // mistyped, and refused before it is anybody's
 	// Its neighbours are not foreign.
 	if status, _, _, _ := r.ask(t, "GET", plain+"/nyaaaa"); status != 308 {
 		t.Error("/nyaaaa:", status)
@@ -82,6 +83,7 @@ func TestForeignMistakes(t *testing.T) {
 	with := func(path string) Foreign { x := good; x.Path = path; return x }
 	for _, all := range [][]Foreign{
 		{with("/")}, {with("nyaa")}, {with("/api")}, {with("/api/nyaa")}, {with("/nyaa/")}, {with("/a/../b")}, {with("/%6eyaa")},
+		{with("/.well-known")}, {with(api.Catalog)},
 		{good, good}, {good, with("/nyaa/more")}, {{Path: "/nyaa", Handler: good.Handler}}, {{Path: "/nyaa", Refuse: good.Refuse}},
 	} {
 		if checkForeign(all) == nil {

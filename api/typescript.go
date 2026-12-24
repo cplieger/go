@@ -261,6 +261,12 @@ func callFacts(c *Call) m {
 	if c.kind != "json" && c.kind != "none" {
 		out["gives"] = c.kind
 	}
+	if len(c.Types) > 0 {
+		out["types"] = c.Types
+	}
+	if c.Hold > 0 {
+		out["hold"] = c.Hold.Milliseconds()
+	}
 	names := func(key string, list []*field) {
 		if len(list) > 0 {
 			n := []string{}

@@ -226,6 +226,15 @@ func ready(check func() error, stopping <-chan struct{}) http.Handler {
 func (f *front) routes() http.Handler {
 	calls := f.h.Bare()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isCall(r) && f.encrypted(r) && strings.HasPrefix(strings.ToLower(r.Header.Get("Origin")), "http://") {
+			f.h.Refuse(w, sameID(r), api.Refuse(api.OtherSite, "")) // the same name without encryption is another site
+			return
+		}
+		if !isCall(r) && (r.Method != http.MethodGet && r.Method != http.MethodHead || r.ContentLength != 0) {
+			w.Header().Set("Allow", "GET, HEAD")
+			f.h.Refuse(w, sameID(r), api.Refuse(api.WrongMethod, "")) // a page is only read
+			return
+		}
 		if f.cfg.Page == nil || isCall(r) {
 			in := api.WithClientAddr(sameID(r), sync.OnceValue(func() netip.Addr { return f.client(r) }))
 			defer func() { r.Pattern = in.Pattern }() // for the numbers in front

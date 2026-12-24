@@ -129,7 +129,7 @@ func fill(r *http.Request, c *Call, in reflect.Value) error {
 		// A proxy that compresses turns "3" into W/"3"; it is the same record.
 		tag, ok := strings.CutPrefix(strings.TrimPrefix(r.Header.Get("If-Match"), "W/"), `"`)
 		tag, end := strings.CutSuffix(tag, `"`)
-		if !ok || !end || tag == "" || len(r.Header.Values("If-Match")) != 1 {
+		if !ok || !end || tag == "" || strings.Contains(tag, `"`) || len(r.Header.Values("If-Match")) != 1 {
 			return Refuse(TagNeeded, "")
 		}
 		in.FieldByIndex(c.in.match).SetString(tag)
@@ -142,6 +142,9 @@ func fill(r *http.Request, c *Call, in reflect.Value) error {
 		in.FieldByIndex(c.in.once).SetString(value)
 	}
 	if c.in.after != nil {
+		if len(r.Header.Values("Last-Event-ID")) > 1 || len(r.URL.Query()["after"]) > 1 {
+			return &Error{Code: InvalidRequest, Message: InvalidRequest.About, Fields: []Field{{Path: "query.after", Code: "repeated"}}}
+		}
 		in.FieldByIndex(c.in.after).SetString(cmp.Or(r.Header.Get("Last-Event-ID"), r.URL.Query().Get("after")))
 	}
 	return nil

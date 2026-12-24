@@ -31,6 +31,7 @@ var (
 	NotFound          = Code{"not_found", 404, "Nothing is at this address.", nil}
 	WrongMethod       = Code{"wrong_method", 405, "The Allow header names the methods this address takes.", nil}
 	InvalidRequest    = Code{"invalid_request", 400, "Correct the parts named in fields.", nil}
+	UpgradeNeeded     = Code{"upgrade_needed", 426, "Open this as a WebSocket, over HTTP/1.1.", nil}
 	WrongRange        = Code{"wrong_range", 416, "The file has no such part. Ask without Range.", nil}
 	InvalidNext       = Code{"invalid_next", 400, "next or after does not belong to this question. Start again without it.", nil}
 	TooLarge          = Code{"too_large", 413, "Send a smaller body.", map[string]string{"max_bytes": "integer"}}
@@ -149,16 +150,17 @@ func (a *API) fail(w http.ResponseWriter, r *http.Request, c *Call, err error) {
 		w.Header().Del(name) // of the good answer that did not come about
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	if e.RetryAfter = max(e.RetryAfter, 0); e.RetryAfter == 0 && e.Code.Status == http.StatusTooManyRequests {
-		e.RetryAfter = time.Second
+	wait := max(e.RetryAfter, 0) // e may be shared, so it stays as it is
+	if wait == 0 && e.Code.Status == http.StatusTooManyRequests {
+		wait = time.Second
 	}
-	if e.RetryAfter > 0 {
-		w.Header().Set("Retry-After", strconv.Itoa(int((e.RetryAfter+time.Second-1)/time.Second)))
+	if wait > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(int((wait+time.Second-1)/time.Second)))
 	}
 	if e.Code.Status == http.StatusUnauthorized {
 		w.Header().Set("WWW-Authenticate", "Bearer")
 	}
-	b, err := json.Marshal(envelope{e.Code.Name, e.Message, requestID(r.Context()), e.Fields, e.Detail, e.RetryAfter.Milliseconds()})
+	b, err := json.Marshal(envelope{e.Code.Name, e.Message, requestID(r.Context()), e.Fields, e.Detail, wait.Milliseconds()})
 	if err != nil {
 		a.Log.ErrorContext(r.Context(), "the detail of a refusal cannot be written", "code", e.Code.Name, "request_id", requestID(r.Context()))
 		e = Refuse(Internal, "")

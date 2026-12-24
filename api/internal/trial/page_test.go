@@ -64,6 +64,24 @@ let cut = 0;
 const phone: typeof fetch = async (at, init) => { const res = await fetch(at, init); if (cut++ === 0) throw new Error("the line broke"); return res; };
 const order = await call("orders.place", { body: { what: "tea" } }, { base, headers: auth, fetch: phone });
 say("sent again", [order.ok && order.value.number, cut]);
+const wrote: string[] = [];
+const count = (res: () => Response): typeof fetch => async (_, init) => { wrote.push(new Headers(init?.headers).get("Idempotency-Key") ?? ""); return res(); };
+const order1 = { body: { what: "tea" } };
+say("cut off", [await call("orders.place", order1, { fetch: count(() => new Response("{", { status: 201 })) }).then((r) => !r.ok && r.code), wrote.length]);
+say("sent away", [await call("orders.place", order1, { fetch: count(() => new Response(null, { status: 307, headers: { Location: "/elsewhere" } })) }).then((r) => !r.ok && r.code), wrote.length]);
+await call("orders.place", order1, { headers: { "idempotency-key": "mine" }, fetch: count(() => new Response("{\"number\":1}")) });
+say("own key", wrote.at(-1));
+const round: Record<string, unknown> = {}; round.what = round;
+say("circle", await call("orders.place", { body: round as unknown as { what: string } }, { fetch: count(() => new Response()) }));
+say("half a refusal", await call("titles.get", { id: 1 }, { fetch: async () => new Response("{\"code\":\"tag_needed\"}", { status: 428 }) }).then((r) => !r.ok && r.code));
+say("a sign-in page", await call("titles.poster", { id: 1 }, { fetch: async () => new Response("<html>", { headers: { "Content-Type": "text/html" } }) }).then((r) => !r.ok && r.code));
+const places: string[] = [];
+let round2 = 0;
+await new Promise<void>((go) => {
+  const stop = watch("notes.follow", { id: 3 }, () => { if (round2 === 2) { stop(); go(); } }, { fetch: async (at) => { places.push(String(at)); round2++; return new Response("id: \u03bb\ndata: {\"line\":\"x\"}\n\n"); } });
+});
+say("a place in Greek", places);
+say("a broken message", await new Promise((go) => { watch("notes.follow", { id: 3 }, () => {}, { fetch: async () => new Response("data: {\n\n"), ended: (w) => go(w.ok ? "" : w.code) }); }));
 const why = await new Promise<string>((go) => { watch("notes.follow", { id: 3 }, () => {}, { base, ended: (w) => go(w.ok ? "" : w.code) }); });
 say("refused stream", why);
 const bad = await new Promise<unknown>((go) => { watch("notes.follow", { id: 3 }, () => {}, { fetch: async () => new Response("data: {\"line\":7}\n\n"), ended: go }); });
@@ -112,6 +130,14 @@ file ["image/png","abc",16]
 address ["/api/titles/7/poster","/api/titles?limit=3&language=en&language=fr","wss://here/api/shell",""]
 stream [["note 1","note 2","note 3","note 4","note 5"],3]
 sent again [1,2]
+cut off ["wrong_answer",1]
+sent away ["no_answer",2]
+own key "mine"
+circle {"ok":false,"code":"wrong_input","path":"body"}
+half a refusal "wrong_answer"
+a sign-in page "wrong_answer"
+a place in Greek ["/api/titles/3/notes","/api/titles/3/notes?after=%CE%BB"]
+a broken message "wrong_answer"
 refused stream "sign_in_needed"
 wrong message {"ok":false,"code":"wrong_answer","path":"line","wanted":"string","got":"number"}
 `

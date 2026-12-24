@@ -97,23 +97,33 @@ func TestOnceThatFailed(t *testing.T) {
 	}
 }
 
-// One caller's values never push out another's, and the oldest goes first.
-func TestOnceForgets(t *testing.T) {
+// Nothing is forgotten early to make room: that order would run again. One
+// caller's room is not another's.
+func TestOnceIsBounded(t *testing.T) {
 	t.Parallel()
 	e := start(t)
 	order := func(value string, who ...string) string {
 		return e.do(t, "POST", "/api/orders", tea, append(who, "Idempotency-Key: "+value)...).body
 	}
 	ann := []string{"Cookie: session=s1", "Sec-Fetch-Site: same-origin"}
-	hers, first, second := order("hers", ann...), order("v0", full), order("v1", full)
-	for i := 2; i <= 100; i++ {
-		order(fmt.Sprint("v", i), full)
+	first := order("v0", full)
+	var all sync.WaitGroup
+	for part := range 10 {
+		all.Go(func() {
+			for i := part * 100; i < part*100+100; i++ {
+				order(fmt.Sprint("v", i), full)
+			}
+		})
 	}
-	if order("hers", ann...) != hers || order("v1", full) != second {
-		t.Error("forgotten too early")
+	all.Wait()
+	if s := order("one-more", full); !strings.Contains(s, "too_many_waiting") {
+		t.Error("nothing bounds it:", s)
 	}
-	if order("v0", full) == first {
-		t.Error("the oldest is still there, so nothing bounds it")
+	if order("v0", full) != first || e.count() != 1000 {
+		t.Error("forgotten too early:", e.count(), "orders")
+	}
+	if s := order("hers", ann...); !strings.Contains(s, "number") {
+		t.Error("another caller has no room:", s)
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -22,7 +23,7 @@ type Once string
 const (
 	onceHeader = "Idempotency-Key"
 	onceFor    = 10 * time.Minute
-	onceEach   = 100 // answers remembered per caller; the oldest goes first
+	onceEach   = 1000 // answers remembered per caller; one more is refused, or an early one could run again
 )
 
 // RepeatDiffers is the refusal of a value used for two different requests.
@@ -30,8 +31,10 @@ var RepeatDiffers = Code{"repeat_differs", 422, "This Idempotency-Key belongs to
 
 // remembered is a request that runs or ran.
 type remembered struct {
+	by               *otherGuard // two guards may know two people under one ID
 	who, call, value string
 	asked            [sha256.Size]byte
+	granted          []string      // what the work was allowed beside the call's permission
 	done             chan struct{} // closed once good and err stand
 	good             good
 	err              error
@@ -40,8 +43,12 @@ type remembered struct {
 
 // once runs the work, or waits for the same request that runs already.
 func (a *API) once(x *exchange, value string, work func(context.Context) (good, error)) (good, error) {
-	p := &remembered{who: Caller(x.ctx).ID, call: x.call.Name, value: value, done: make(chan struct{}), err: errors.New("the first try of this request broke off")}
-	p.asked = sha256.Sum256([]byte(x.r.URL.RequestURI() + "\n" + x.r.Header.Get("If-Match") + "\n" + string(x.body)))
+	p := &remembered{by: a.other(x.ctx), who: Caller(x.ctx).ID, call: x.call.Name, value: value, done: make(chan struct{}), err: errors.New("the first try of this request broke off")}
+	asked := []string{x.r.URL.RequestURI(), x.r.Header.Get("If-Match")}
+	for _, f := range x.call.in.header {
+		asked = append(asked, x.r.Header.Get(f.name))
+	}
+	p.asked = sha256.Sum256([]byte(strings.Join(append(asked, string(x.body)), "\n")))
 	first, err := a.remember(p)
 	switch {
 	case err != nil:
@@ -60,6 +67,7 @@ func (a *API) once(x *exchange, value string, work func(context.Context) (good, 
 	ctx, end := context.WithTimeout(context.WithoutCancel(x.ctx), onceFor)
 	defer end()
 	p.good, p.err = work(ctx)
+	p.granted = x.granted
 	return p.good, p.err
 }
 
@@ -68,23 +76,18 @@ func (a *API) remember(p *remembered) (*remembered, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.past = slices.DeleteFunc(a.past, func(q *remembered) bool { return !q.at.IsZero() && time.Since(q.at) > onceFor })
-	mine, oldest := 0, -1
-	for i, q := range a.past {
-		if q.who != p.who {
+	mine := 0
+	for _, q := range a.past {
+		if q.who != p.who || q.by != p.by {
 			continue
 		}
 		if q.call == p.call && q.value == p.value {
 			return q, nil
 		}
-		if mine++; oldest < 0 && !q.at.IsZero() {
-			oldest = i
-		}
+		mine++
 	}
 	if mine >= onceEach {
-		if oldest < 0 {
-			return nil, tooManyWaiting(onceEach)
-		}
-		a.past = slices.Delete(a.past, oldest, oldest+1)
+		return nil, tooManyWaiting(onceEach)
 	}
 	a.past = append(a.past, p)
 	return p, nil
@@ -96,10 +99,15 @@ func (a *API) wait(x *exchange, first *remembered) (good, error) {
 		return good{}, err
 	}
 	defer done()
-	ctx, end := a.heldContext(x.ctx, 0)
+	ctx, end := a.heldContext(x.ctx, onceFor)
 	defer end()
 	select {
 	case <-first.done:
+		for _, permission := range first.granted { // it may be gone since
+			if err := May(x.ctx, permission); err != nil {
+				return good{}, err
+			}
+		}
 		return first.good, first.err
 	case <-ctx.Done():
 		if err := a.ended(ctx); err != nil {

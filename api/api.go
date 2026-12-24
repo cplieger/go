@@ -203,7 +203,10 @@ func New(cfg Config) (*API, error) {
 	return a, nil
 }
 
-var wildcards = regexp.MustCompile(`\{[^{}]*\}`)
+var (
+	wildcards     = regexp.MustCompile(`\{[^{}]*\}`)
+	plainWildcard = regexp.MustCompile(`^\{[A-Za-z_][A-Za-z0-9_]*\}$`) // what the page code finds too
+)
 
 func (a *API) checkPermissions() (errs []error) {
 	seen := map[string]bool{Public: true, SignedIn: true}
@@ -277,7 +280,9 @@ func (a *API) add(rd *reader, c *Call) (err error) {
 	for _, f := range c.in.path {
 		parts = append(parts, "{"+f.name+"}")
 	}
-	if in := wildcards.FindAllString(c.Path, -1); !sameSet(in, parts) {
+	if in := wildcards.FindAllString(c.Path, -1); slices.ContainsFunc(in, func(p string) bool { return !plainWildcard.MatchString(p) }) {
+		errs = append(errs, fmt.Errorf("a part of %s has a name of other than letters, digits and _", c.Path))
+	} else if !sameSet(in, parts) {
 		errs = append(errs, fmt.Errorf("its path %s and its path fields %v differ", c.Path, parts))
 	}
 	of := c.Handle.out
@@ -321,10 +326,7 @@ func (a *API) route(c *Call) (err error) {
 }
 
 func sameSet(x, y []string) bool {
-	x, y = slices.Clone(x), slices.Clone(y)
-	slices.Sort(x)
-	slices.Sort(y)
-	return slices.Equal(x, y)
+	return slices.Equal(slices.Sorted(slices.Values(x)), slices.Sorted(slices.Values(y)))
 }
 
 // codesOf is every refusal c can answer.
@@ -340,10 +342,11 @@ func (a *API) codesOf(c *Call) []Code {
 	add(c.Needs != Public && c.Needs != SignedIn || len(c.MayNeed) > 0, PermissionNeeded, FreshSignInNeeded)
 	add(c.Method != http.MethodGet || c.kind == "socket", OtherSite)
 	add(c.in.body != nil || c.in.upload, TooLarge, WrongType, TooSlow)
-	add(c.kind == "file", WrongRange)
+	add(c.kind == "file", WrongRange, Changed)
 	add(c.in.page != nil || c.in.after != nil, InvalidNext)
 	add(c.in.match != nil, TagNeeded, Changed)
 	add(c.stays(), TooManyWaiting, Stopping)
+	add(c.kind == "socket", UpgradeNeeded)
 	add(c.in.once != nil, RepeatDiffers, TooManyWaiting, Stopping)
 	slices.SortStableFunc(out, func(x, y Code) int { return x.Status - y.Status })
 	seen := map[string]bool{}
@@ -375,8 +378,9 @@ type otherGuard struct {
 // callers are known in another way, such as a socket only the app's own user
 // can open. Everything else stays the same.
 func (a *API) For(g Guard) http.Handler {
+	o := &otherGuard{a, g}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		a.serveHTTP(w, r.WithContext(context.WithValue(r.Context(), guardKey{}, otherGuard{a, g})))
+		a.serveHTTP(w, r.WithContext(context.WithValue(r.Context(), guardKey{}, o)))
 	})
 }
 
@@ -459,7 +463,7 @@ func (a *API) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	next, pattern := a.mux.Handler(r)
 	if rt, ok := next.(*route); ok {
 		outside.Pattern = pattern
-		if r.Method == http.MethodHead && rt.c.kind != "json" && rt.c.kind != "file" { // it would use up a code or start a stream
+		if r.Method == http.MethodHead && !headed(rt) {
 			h.Set("Allow", rt.c.Method)
 			a.refuse(w, r, nil, Refuse(WrongMethod, ""))
 			return
@@ -470,6 +474,11 @@ func (a *API) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	probe := httptest.NewRecorder() // the mux knows which methods the path takes
 	next.ServeHTTP(probe, r)
 	if allow := probe.Header().Get("Allow"); allow != "" {
+		get := r.Clone(r.Context())
+		get.Method = http.MethodGet
+		if h, _ := a.mux.Handler(get); !headed(h) {
+			allow = strings.Replace(allow, ", HEAD", "", 1)
+		}
 		h.Set("Allow", allow)
 		a.refuse(w, r, nil, Refuse(WrongMethod, ""))
 		return
@@ -477,14 +486,20 @@ func (a *API) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	a.refuse(w, r, nil, Refuse(NotFound, ""))
 }
 
-// refuse answers before the body was read. net/http waits for up to 256 KB
-// of an unread body before it sends an answer on a connection it keeps, so a
-// refused caller could hold it; closing sends the answer at once.
+// refuse answers before the body was read.
 func (a *API) refuse(w http.ResponseWriter, r *http.Request, c *Call, err error) {
+	HangUp(w, r)
+	a.fail(w, r, c, err)
+}
+
+// HangUp ends the connection after an answer that leaves a body unread, for
+// whatever refuses in front of the calls. net/http would first wait for up to
+// 256 KB of it, before the answer and again after it, however slowly it comes.
+func HangUp(w http.ResponseWriter, r *http.Request) {
 	if r.ContentLength != 0 && r.ProtoMajor == 1 {
 		w.Header().Set("Connection", "close")
+		_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(time.Second))
 	}
-	a.fail(w, r, c, err)
 }
 
 func parseVersion(v string) (mainPart, minor int, ok bool) {
@@ -499,6 +514,13 @@ func parseVersion(v string) (mainPart, minor int, ok bool) {
 func (a *API) serves(v string) bool {
 	mainPart, minor, ok := parseVersion(v)
 	return ok && mainPart == a.main && minor <= a.minor
+}
+
+// headed reports a call that can be asked for its headers alone. Any other
+// would use up a code or start a stream.
+func headed(h http.Handler) bool {
+	rt, ok := h.(*route)
+	return ok && (rt.c.kind == "json" || rt.c.kind == "file")
 }
 
 type whoKey struct{}
@@ -523,8 +545,12 @@ func (a *API) admit(r *http.Request, c *Call) (context.Context, error) {
 		return ctx, Refuse(OtherSite, "")
 	}
 	if c.Needs == Public {
+		if Unencrypted(r) { // it came in for its key, and here nobody would look at the key
+			return ctx, Refuse(EncryptionNeeded, "")
+		}
 		return ctx, nil
 	}
+	r = bodiless(r, ctx)
 	who, err := a.guard(ctx)(r, c.Needs)
 	if err != nil {
 		return ctx, err
@@ -546,11 +572,26 @@ func (a *API) admit(r *http.Request, c *Call) (context.Context, error) {
 	return context.WithValue(ctx, whoKey{}, who), nil
 }
 
+// bodiless is r for those who say who sent it: nothing of the body is touched
+// before that is known.
+func bodiless(r *http.Request, ctx context.Context) *http.Request {
+	r = r.WithContext(ctx)
+	r.Body, r.ContentLength = http.NoBody, 0
+	return r
+}
+
 func (a *API) guard(ctx context.Context) Guard {
-	if o, ok := ctx.Value(guardKey{}).(otherGuard); ok && o.a == a {
+	if o := a.other(ctx); o != nil {
 		return o.g
 	}
 	return a.Guard
+}
+
+func (a *API) other(ctx context.Context) *otherGuard {
+	if o, _ := ctx.Value(guardKey{}).(*otherGuard); o != nil && o.a == a {
+		return o
+	}
+	return nil
 }
 
 // exchange is one request on its way through a call.
@@ -563,6 +604,8 @@ type exchange struct {
 	up   *upload
 	set  []*http.Cookie
 	body []byte // as it came, for Once
+
+	granted []string // what May allowed
 }
 
 // begun is a writer that knows whether the answer has begun: then it can only
@@ -629,14 +672,20 @@ func (x *exchange) cookies(good bool) {
 // what it is sent. The call names it in MayNeed. The answer is nil or the
 // refusal to return.
 func May(ctx context.Context, permission string) error {
+	_, err := may(ctx, permission)
+	return err
+}
+
+func may(ctx context.Context, permission string) (*Who, error) {
 	x := exchangeOf(ctx)
 	if x == nil || !slices.Contains(x.call.MayNeed, permission) {
-		return fmt.Errorf("the call does not name %q in MayNeed", permission)
+		return nil, fmt.Errorf("the call does not name %q in MayNeed", permission)
 	}
-	r := x.r.Clone(ctx)
-	r.Body, r.ContentLength = http.NoBody, 0
-	_, err := x.api.guard(ctx)(r, permission)
-	return err
+	who, err := x.api.guard(ctx)(bodiless(x.r, ctx), permission)
+	if err == nil {
+		x.granted = append(x.granted, permission)
+	}
+	return who, err
 }
 
 // serve runs one call: who, then read, then do. Nothing of the body is
@@ -662,6 +711,11 @@ func (a *API) serve(out http.ResponseWriter, r *http.Request, c *Call) {
 	ctx, err := a.admit(r, c)
 	if err != nil {
 		a.refuse(w, r, c, err)
+		return
+	}
+	if c.kind == "socket" && (r.ProtoMajor != 1 || !strings.Contains(strings.ToLower(strings.Join(r.Header.Values("Connection"), ",")), "upgrade")) {
+		w.Header().Set("Upgrade", "websocket")
+		a.refuse(w, r.WithContext(ctx), c, Refuse(UpgradeNeeded, ""))
 		return
 	}
 	if c.stays() {
@@ -703,15 +757,19 @@ func (a *API) serve(out http.ResponseWriter, r *http.Request, c *Call) {
 	}
 	answer, err := c.Handle.run(x.ctx, in.Interface())
 	if x.up != nil {
-		if r.ProtoMajor == 1 {
-			w.Header().Set("Connection", "close") // whatever the handler left unread
-		}
+		HangUp(w, r)            // whatever the handler left unread
 		if x.up.failed != nil { // also when the handler overlooked it
 			err = x.up.failed
 		}
 	}
-	if err != nil && (c.stays() || c.kind == "file") { // a good answer stands, whatever ended meanwhile
-		err = cmp.Or(a.ended(x.ctx), err)
+	if c.stays() || c.kind == "file" {
+		who := Caller(x.ctx)
+		switch {
+		case err != nil: // a good answer stands, whatever ended meanwhile
+			err = cmp.Or(a.ended(x.ctx), err)
+		case c.Method == http.MethodGet && who != nil && who.Context.Err() != nil: // but what was read is no longer theirs
+			err = Refuse(SignInNeeded, "")
+		}
 	}
 	if err == nil {
 		x.cookies(true)
@@ -766,8 +824,15 @@ func encode(c *Call, in reflect.Value, out any) (good, error) {
 		return g, nil
 	}
 	if c.in.page != nil {
-		p := reflect.New(c.Handle.out) // the List may sit inside an answer of the app's own
-		p.Elem().Set(reflect.ValueOf(out))
+		v := reflect.ValueOf(out)
+		if v.Kind() == reflect.Pointer {
+			if v.IsNil() {
+				return g, errors.New("a list call answered no list")
+			}
+			v = v.Elem()
+		}
+		p := reflect.New(v.Type()) // the List may sit inside an answer of the app's own
+		p.Elem().Set(v)
 		if l, ok := p.Interface().(pageAnswer); ok {
 			if err := l.finish(in.FieldByIndex(c.in.page).Interface().(Page)); err != nil {
 				return g, err

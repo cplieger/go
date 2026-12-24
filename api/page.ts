@@ -6,7 +6,9 @@ export interface CallFacts {
   /** The kinds of change (changes.watch) after which its answer is old. */
   shows?: readonly string[];
   /** What it gives when that is no JSON value. */
-  gives?: "file" | "stream" | "socket" | "redirect";
+  gives?: "file" | "stream" | "socket" | "redirect"; types?: readonly string[];
+  /** So many ms the server may wait before it answers. */
+  hold?: number;
   body?: 1; upload?: 1; match?: 1; once?: 1; out?: Shape;
 }
 
@@ -58,6 +60,7 @@ function check(v: unknown, s: Shape, at: string, named: Readonly<Record<string, 
       }
       return;
     }
+    case "number": if (!Number.isFinite(v)) wrong("number"); return;
     default: if (typeof v !== s.k) wrong(s.k!);
   }
 }
@@ -83,40 +86,61 @@ const tagOf = (res: Response): string | undefined => /^(?:W\/)?"(.*)"$/.exec(res
 
 async function refusalOf(res: Response): Promise<Result<never, string>> {
   const r = await res.json().catch(() => undefined) as Refusal | undefined;
-  if (typeof r?.code === "string") return { ok: false, code: r.code, refusal: r };
+  if (typeof r?.code === "string" && typeof r.message === "string" && typeof r.request_id === "string") return { ok: false, code: r.code, refusal: r };
   return { ok: false, code: "wrong_answer", path: "", wanted: "a refusal", got: `status ${res.status}` };
 }
 
+/** A redirect is never one of ours: a sign-in in front of the app, or a wrong address. A write must not follow it. */
+const away = (res: Response): boolean => res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400);
+
+const wrong = (f: unknown): Result<never, string> => f instanceof Fault
+  ? { ok: false, code: "wrong_answer", path: f.path, wanted: f.wanted, got: f.got }
+  : { ok: false, code: "wrong_answer", path: "", wanted: "an answer as described", got: String(f) };
+
 export async function send(c: CallFacts, input: Record<string, unknown>, o: Options, version: string, named: Readonly<Record<string, Shape>>): Promise<Result<unknown, string>> {
-  const headers: Record<string, string> = { ...o.headers, "Api-Version": version };
   const to = locate(c, input);
   if ("bad" in to) return { ok: false, code: "wrong_input", path: to.bad };
-  for (const n of c.header ?? []) if (own(input, n) !== undefined) headers[n] = String(own(input, n));
-  let body: BodyInit | undefined;
-  if (c.body) { headers["Content-Type"] = "application/json"; body = JSON.stringify(own(input, "body")); }
-  if (c.upload) { const b = own(input, "body") as Blob; headers["Content-Type"] = b.type || "application/octet-stream"; body = b; }
-  if (c.match) headers["If-Match"] = `"${o.tag ?? ""}"`;
-  if (c.once) headers["Idempotency-Key"] ??= crypto.randomUUID();
-  let res: Response, value: unknown;
+  const headers = new Headers(o.headers);
+  let body: BodyInit | undefined, part = "";
+  try {
+    headers.set("Api-Version", version);
+    for (part of c.header ?? []) if (own(input, part) !== undefined) headers.set(part, String(own(input, part)));
+    if (c.match) headers.set(part = "If-Match", `"${o.tag ?? ""}"`);
+    if (c.once && !headers.has("Idempotency-Key")) headers.set("Idempotency-Key", crypto.randomUUID());
+    part = "body";
+    if (c.body) { headers.set("Content-Type", "application/json"); body = JSON.stringify(own(input, "body")); }
+    if (c.upload) { const b = own(input, "body") as Blob; headers.set("Content-Type", b.type || "application/octet-stream"); body = b; }
+  } catch {
+    return { ok: false, code: "wrong_input", path: part };
+  }
+  // A lost line can hang for minutes. Large content takes the time it takes.
+  const patience = c.upload || c.gives === "file" ? 0 : (c.once ? 20_000 : 60_000) + (c.hold ?? 0);
+  let res: Response, file: Blob | undefined, text = "";
   for (let again = c.once ? 2 : 0; ; again--) {
     try {
+      const ends = [...(o.signal ? [o.signal] : []), ...(patience ? [AbortSignal.timeout(patience)] : [])];
       res = await (o.fetch ?? fetch)((o.base ?? "") + to.at, {
-        method: c.method, headers, ...(body !== undefined ? { body } : {}), ...(o.signal ? { signal: o.signal } : {}),
+        method: c.method, headers, redirect: "manual", ...(body !== undefined ? { body } : {}), ...(ends.length ? { signal: AbortSignal.any(ends) } : {}),
       });
+      if (away(res)) return { ok: false, code: "no_answer", reason: new Error("sent to another address") };
       if (!res.ok) return await refusalOf(res);
-      if (c.gives === "file") value = await res.blob();
-      else { const text = await res.text(); value = text === "" ? undefined : JSON.parse(text); }
+      if (c.gives === "file") file = await res.blob();
+      else text = await res.text();
       break;
     } catch (reason) {
       if (again === 0 || o.signal?.aborted) return { ok: false, code: "no_answer", reason };
       await new Promise((go) => setTimeout(go, 1000 * (3 - again))); // a phone's line comes back within seconds
     }
   }
+  let value: unknown = file;
   try {
+    if (file) {
+      const type = res.headers.get("Content-Type") ?? "";
+      if (!c.types?.some((t) => t.split(";")[0] === type.split(";")[0])) throw new Fault("", c.types?.join(" or ") ?? "", type);
+    } else if (text !== "") value = JSON.parse(text);
     if (c.out) check(value, c.out, "", named);
   } catch (f) {
-    if (f instanceof Fault) return { ok: false, code: "wrong_answer", path: f.path, wanted: f.wanted, got: f.got };
-    throw f;
+    return wrong(f);
   }
   const tag = tagOf(res);
   return { ok: true, value, ...(tag ? { tag } : {}) };
@@ -158,13 +182,15 @@ export function follow(c: CallFacts, input: Record<string, unknown>, each: (mess
   const once = async (): Promise<number> => {
     const to = locate(c, input);
     if ("bad" in to) { end({ ok: false, code: "wrong_input", path: to.bad }); return 0; }
+    const from = last ? `${to.at.includes("?") ? "&" : "?"}after=${encodeURIComponent(last)}` : "";
     const quiet = new AbortController();
     line = quiet;
     let timer = setTimeout(() => quiet.abort(), silence);
     try {
-      const res = await (o.fetch ?? fetch)((o.base ?? "") + to.at, {
-        headers: { ...o.headers, "Api-Version": version, Accept: "text/event-stream", ...(last ? { "Last-Event-ID": last } : {}) }, signal: quiet.signal,
-      });
+      const headers = new Headers(o.headers);
+      headers.set("Api-Version", version);
+      headers.set("Accept", "text/event-stream");
+      const res = await (o.fetch ?? fetch)((o.base ?? "") + to.at + from, { headers, redirect: "manual", signal: quiet.signal });
       if (!res.ok || !res.body) {
         const why = await refusalOf(res);
         if (!why.ok && why.code === "invalid_next" && last) { last = ""; return 0; } // the place is gone: begin again
@@ -184,17 +210,20 @@ export function follow(c: CallFacts, input: Record<string, unknown>, each: (mess
           if (l.startsWith("data: ")) data += l.slice(6);
           else if (l.startsWith("id: ")) id = l.slice(4);
           else if (l === "" && data !== "") {
-            const message: unknown = JSON.parse(data);
-            if (c.out) check(message, c.out, "", named);
+            let message: unknown;
+            try {
+              message = JSON.parse(data);
+              if (c.out) check(message, c.out, "", named);
+            } catch (f) { end(wrong(f)); return 0; } // it would come again and again
             data = "";
+            if (stopped) return 0;
+            try { each(message); } catch (f) { setTimeout(() => { throw f; }); } // the page's own fault, for its console
             last = id;
-            if (!stopped) each(message);
           }
         }
       }
-    } catch (f) {
-      if (f instanceof Fault) end({ ok: false, code: "wrong_answer", path: f.path, wanted: f.wanted, got: f.got });
-      return 0;
+    } catch {
+      return 0; // the line broke
     } finally {
       clearTimeout(timer);
       quiet.abort();

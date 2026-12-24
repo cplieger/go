@@ -405,7 +405,7 @@ func TestWeakTag(t *testing.T) {
 		t.Error(a.status, a.body)
 	}
 	want(t, e.do(t, "PUT", "/api/titles/1", good, full, `If-Match: ""`), 428, "tag_needed")
-	want(t, e.do(t, "PUT", "/api/titles/1", good, full, `If-Match: "1", "2"`), 412, "changed")
+	want(t, e.do(t, "PUT", "/api/titles/1", good, full, `If-Match: "1", "2"`), 428, "tag_needed")
 }
 
 func TestTwoContentTypes(t *testing.T) {
@@ -531,7 +531,7 @@ func TestDescriptionSaysWhoMay(t *testing.T) {
 		t.Fatal(err)
 	}
 	op := doc.Paths["/a"]["get"]
-	if len(op.Security) != 1 || op.Security[0]["session"] == nil {
+	if len(op.Security) != 1 || op.Security[0]["sessionCookie"] == nil {
 		t.Error("it says that a key opens a call for people only:", op.Security)
 	}
 	if !strings.Contains(strings.Join(doc.Codes, " "), "home_unproven") {

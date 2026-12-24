@@ -46,6 +46,9 @@ func (rd *reader) input(t reflect.Type) (in *input, err error) {
 		for _, f := range *part.to {
 			s := f.schema
 			if s.kind == "array" && part.tag == "query" {
+				if s.nullable {
+					return nil, fmt.Errorf("%s.%s: a list in an address is nil when it was left out, so take it without the pointer", t, f.goName)
+				}
 				s = s.items
 			}
 			if !slices.Contains([]string{"string", "integer", "number", "boolean"}, s.kind) || s.format == "byte" || s.goType.Implements(textType) && s.goType != timeType {
@@ -65,7 +68,9 @@ func (rd *reader) input(t reflect.Type) (in *input, err error) {
 		}
 		return in, nil
 	}
-	in.body, err = rd.of(f.Type)
+	if in.body, err = rd.of(f.Type); err == nil && in.body.loose(map[*[]*field]bool{}) {
+		err = fmt.Errorf("%s.Body takes a value of any type, and a large number would change in it: name the type, or use json.RawMessage", t)
+	}
 	return in, err
 }
 
@@ -212,18 +217,25 @@ func at(names ...string) (w *where) {
 	return w
 }
 
+// String is the path, cut soon after maxPath: a request can be thousands of
+// levels deep.
 func (w *where) String() string {
-	if w == nil {
-		return ""
+	var way []*where
+	for ; w != nil; w = w.up {
+		way = append(way, w)
 	}
-	up := w.up.String()
-	switch {
-	case w.name == "":
-		return up + "[" + strconv.Itoa(w.index) + "]"
-	case w.up == nil:
-		return w.name
+	var b strings.Builder
+	for i := len(way) - 1; i >= 0 && b.Len() <= maxPath; i-- {
+		switch w := way[i]; {
+		case w.name == "":
+			b.WriteString("[" + strconv.Itoa(w.index) + "]")
+		case b.Len() == 0:
+			b.WriteString(w.name)
+		default:
+			b.WriteString("." + w.name)
+		}
 	}
-	return up + "." + w.name
+	return b.String()
 }
 
 // One answer names at most so many faults, each path cut to so many bytes, so

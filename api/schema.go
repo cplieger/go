@@ -3,6 +3,7 @@ package api
 import (
 	"encoding"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"reflect"
@@ -47,8 +48,26 @@ var (
 	enumType     = reflect.TypeFor[Enum]()
 	textType     = reflect.TypeFor[encoding.TextMarshaler]()
 	untextType   = reflect.TypeFor[encoding.TextUnmarshaler]()
-	jsonType     = reflect.TypeFor[json.Marshaler]()
+	ownJSON      = []reflect.Type{
+		reflect.TypeFor[json.Marshaler](), reflect.TypeFor[json.Unmarshaler](), reflect.TypeFor[jsonv2.MarshalerTo](), reflect.TypeFor[jsonv2.UnmarshalerFrom](),
+	}
 )
+
+func custom(t reflect.Type) bool {
+	return slices.ContainsFunc(ownJSON, func(own reflect.Type) bool { return t.Implements(own) || reflect.PointerTo(t).Implements(own) })
+}
+
+// loose reports an interface somewhere in s.
+func (s *schema) loose(seen map[*[]*field]bool) bool {
+	switch {
+	case s.items != nil:
+		return s.items.loose(seen)
+	case s.fields != nil && !seen[s.fields]:
+		seen[s.fields] = true
+		return slices.ContainsFunc(*s.fields, func(f *field) bool { return f.schema.loose(seen) })
+	}
+	return s.kind == "any" && s.goType != rawType
+}
 
 // taken are the names the page code and the description use themselves.
 var taken = []string{
@@ -89,13 +108,13 @@ func (rd *reader) of(t reflect.Type) (*schema, error) {
 		s.kind, s.format = "string", "date-time"
 	case t == rawType:
 		s.kind = "any"
+	case custom(t):
+		return nil, fmt.Errorf("%s reads or writes its own JSON, which nobody can describe or check: use a plain type", t)
 	case t == durationType:
 		return nil, errors.New("a time.Duration has no form every reader knows: use a whole number and name its unit, such as wait_ms")
 	case t.Implements(enumType):
 		s.kind, s.name, s.enum = "string", t.Name(), reflect.Zero(t).Interface().(Enum).Values()
 		return s, rd.named(s)
-	case t.Implements(jsonType) || reflect.PointerTo(t).Implements(jsonType):
-		return nil, fmt.Errorf("%s writes its own JSON, which nobody can describe: use a plain type", t)
 	case t.Implements(textType):
 		if !reflect.PointerTo(t).Implements(untextType) {
 			return nil, fmt.Errorf("%s writes itself as text but cannot read it back", t)
@@ -137,7 +156,9 @@ func (rd *reader) plain(t reflect.Type, s *schema) (err error) {
 		if b := t.Bits(); b < 64 {
 			s.max = bound(1<<b - 1)
 		}
-	case reflect.Float32, reflect.Float64:
+	case reflect.Float32:
+		return errors.New("a float32 rounds what was checked: use float64")
+	case reflect.Float64:
 		s.kind = "number"
 	case reflect.Interface:
 		s.kind = "any" // only answers: a client cannot check it

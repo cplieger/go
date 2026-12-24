@@ -63,6 +63,7 @@ The page code is one file without any package: every type with its comment, `cal
 - Whatever the types do not name is refused, and every faulty part is named by its path, at most 100 of them.
 - Every error has one form: `code`, `message`, `request_id`, and where they help `fields`, `detail` and `retry_after_ms`. The code decides; the message is for people.
 - A write from a browser must come from the app's own page, whatever it carries. A program sends neither `Origin` nor `Sec-Fetch-Site` and passes.
+- A GET changes nothing, that is the app's part: a link on another site can trigger it. Anything else a browser sends from there is refused.
 - No value a caller sent is answered back or logged by this library; a fault names the field and what would be allowed. The text of an error your handler returns is logged, so keep sent values out of it.
 
 ## The version of an app's calls
@@ -77,6 +78,7 @@ Package `api` listens on nothing. `serve.Open` puts the ports, the certificates,
 
 - An encrypted port for everybody, and a plain one that sends pages to the encrypted one. A key passes there only when it comes straight from the home network.
 - Every page may load, run and send to nothing but the app itself, and nobody can show it in a frame.
+- "Straight from the home network" is judged by the address. A relay at home that passes raw connections on from outside looks like home itself; set `NoHomeKeys` where one runs. HTTP proxies name themselves and are recognised.
 - `Foreign` is for programs with a protocol of their own, such as Sonarr reading a feed: any host name, plain HTTP from the home network, a secret of its own in the address. It only reads, and takes no key or cookie of the app.
 - Health, readiness and metrics have a port of their own. `Count` hears of every request by its route.
 

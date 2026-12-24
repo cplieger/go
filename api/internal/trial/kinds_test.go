@@ -139,6 +139,7 @@ func (e *env) events(t *testing.T, path string, n int, heads ...string) (out []s
 func TestStream(t *testing.T) {
 	t.Parallel()
 	e := start(t)
+	want(t, e.do(t, "GET", "/api/titles/4/notes?after=banana", "", read), 400, "invalid_next")
 	got := e.events(t, "/api/titles/4/notes", 2, read)
 	if len(got) != 2 || got[0] != `1 {"line":"note 1\nof 4"}` || !strings.HasPrefix(got[1], "2 ") {
 		t.Errorf("%q", got)
@@ -148,7 +149,6 @@ func TestStream(t *testing.T) {
 			t.Errorf("%q goes on with %q", again, got)
 		}
 	}
-	want(t, e.do(t, "GET", "/api/titles/4/notes?after=banana", "", read), 400, "invalid_next")
 	want(t, e.do(t, "GET", "/api/titles/4/notes", ""), 401, "sign_in_needed")
 	want(t, e.do(t, "GET", "/api/titles?after=7", "", read), 400, "invalid_request", "query.after unknown")
 }

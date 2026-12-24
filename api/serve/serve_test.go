@@ -70,6 +70,12 @@ func (l *lines) holds(text string) bool {
 // serving starts an app with one person and two keys on this machine.
 func serving(t *testing.T, forwarder func(netip.Addr) bool, change func(*Config)) *running {
 	t.Helper()
+	return servingCalls(t, forwarder, change, nil)
+}
+
+// servingCalls has more calls and may change who somebody is.
+func servingCalls(t *testing.T, forwarder func(netip.Addr) bool, change func(*Config), known func(*api.Who), more ...api.Call) *running {
+	t.Helper()
 	guard := func(r *http.Request, _ string) (*api.Who, error) {
 		who := map[string]string{"Bearer small": "small", "Bearer grave": "grave"}[r.Header.Get("Authorization")]
 		if c, err := r.Cookie("session"); err == nil && c.Value == "ann" {
@@ -88,20 +94,25 @@ func serving(t *testing.T, forwarder func(netip.Addr) bool, change func(*Config)
 		if from, ok := api.ClientAddr(r); ok {
 			name += " from " + from.String()
 		}
-		return &api.Who{Context: r.Context(), ID: who, Name: name}, nil
+		w := &api.Who{Context: r.Context(), ID: who, Name: name}
+		if known != nil {
+			known(w)
+		}
+		return w, nil
 	}
 	h, err := api.New(api.Config{
 		Title: "t", Version: "1.0", Guard: guard, GuardCodes: []api.Code{tooStrong},
-		Calls: []api.Call{
+		Calls: append(more, []api.Call{
 			{Name: "me.get", Method: "GET", Path: "/api/me", Needs: api.SignedIn, About: "Who am I.", Handle: api.Do(func(ctx context.Context, _ none) (me, error) {
 				return me{Name: api.Caller(ctx).Name}, nil
 			})},
 			{Name: "me.poke", Method: "POST", Path: "/api/poke", Needs: api.SignedIn, About: "A write.", Handle: api.Do(func(context.Context, none) (api.None, error) { return api.None{}, nil })},
+			{Name: "session.start", Method: "POST", Path: "/api/sign-in", Needs: api.Public, About: "Signs in.", Handle: api.Do(func(context.Context, none) (api.None, error) { return api.None{}, nil })},
 			{Name: "me.wait", Method: "GET", Path: "/api/wait", Needs: api.SignedIn, About: "Waits.", Hold: time.Minute, Handle: api.Do(func(ctx context.Context, _ none) (api.None, error) {
 				<-ctx.Done()
 				return api.None{}, ctx.Err()
 			})},
-		},
+		}...),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -223,6 +234,10 @@ func TestTwoPorts(t *testing.T) {
 		{"a write without anything, plain", "POST", plain + "/api/poke", nil, 403, "encryption_needed", ""},
 		{"a key for the page, plain", "GET", plain + "/titles", []string{small}, 403, "encryption_needed", ""},
 		{"through an unknown proxy, plain", "GET", plain + "/api/me", []string{small, "X-Forwarded-For: 203.0.113.9"}, 403, "home_unproven", ""},
+		{"a public call with any key, plain", "POST", plain + "/api/sign-in", []string{"Authorization: Bearer made-up"}, 403, "encryption_needed", ""},
+		{"a public call, encrypted", "POST", enc + "/api/sign-in", nil, 204, "", ""},
+		{"the same name without encryption", "POST", enc + "/api/sign-in", []string{"Origin: http://" + r.s.HTTPS.String()}, 403, "other_site", ""},
+		{"a write to the page", "POST", enc + "/titles", nil, 405, "wrong_method", ""},
 		{"a crooked address, plain", "GET", plain + "/api/%2e%2e/me", []string{small}, 400, "non_canonical_path", ""},
 	} {
 		status, code, body, _ := r.ask(t, c.method, c.url, c.heads...)
@@ -317,6 +332,33 @@ func TestClient(t *testing.T) {
 		if got := f.client(r); got != want {
 			t.Errorf("%s forwarding %q: %v, want %v", c.peer, c.forwarded, got, want)
 		}
+	}
+}
+
+// A refused caller that sends its body drop by drop is hung up on, in front of
+// the calls, at a call, at a feed and at the page.
+func TestSlowBodyIsNotWaitedFor(t *testing.T) {
+	r := serving(t, atHome, feed)
+	for _, head := range []string{
+		"POST /api/poke HTTP/1.1\r\nHost: x\r\n",                             // the plain port's gate
+		"POST /api/poke HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer no\r\n", // the call
+		"GET /nyaa/api HTTP/1.1\r\nHost: x\r\n",                              // the feed
+	} {
+		t.Run(strings.Fields(head)[1], func(t *testing.T) {
+			t.Parallel()
+			c, err := net.Dial("tcp", r.s.Plain.String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+			began := time.Now()
+			_ = c.SetDeadline(began.Add(8 * time.Second))
+			_, _ = io.WriteString(c, head+"Content-Type: application/json\r\nContent-Length: 1000\r\n\r\n{")
+			got, _ := io.ReadAll(c)
+			if took := time.Since(began); took > 3*time.Second || !strings.HasPrefix(string(got), "HTTP/1.1 ") {
+				t.Errorf("%q: %v, %.80q", head, took, got)
+			}
+		})
 	}
 }
 

@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"go/ast"
@@ -103,9 +104,9 @@ func (a *API) describe(source map[string]map[string]string) ([]byte, error) {
 			p = m{}
 			paths[c.Path] = p
 		}
-		op := d.call(c, a.taggedAt(c.Path))
+		op := d.call(c, a.taggedAt(c.Path), cmp.Or(c.MaxBody, a.MaxBody))
 		if slices.ContainsFunc(a.Permissions, func(p Permission) bool { return p.Name == c.Needs && p.PeopleOnly }) {
-			op["security"] = []m{{"session": []string{}}}
+			op["security"] = []m{{"sessionCookie": []string{}}}
 		}
 		p[strings.ToLower(c.Method)] = op
 		for _, k := range c.codes {
@@ -136,7 +137,8 @@ func (a *API) describe(source map[string]map[string]string) ([]byte, error) {
 			"schemas": d.schemas,
 			"responses": m{"Error": m{"description": "A refusal. x-codes lists every code; new codes may come, so treat an unknown one by its status.",
 				"content": m{"application/json": m{"schema": m{"$ref": "#/components/schemas/Error"}}}}},
-			"securitySchemes": m{"key": m{"type": "http", "scheme": "bearer"}, "session": m{"type": "apiKey", "in": "cookie", "name": "session"}},
+			"securitySchemes": m{ // names no type of an app has: some generators make types of them
+				"bearerKey": m{"type": "http", "scheme": "bearer"}, "sessionCookie": m{"type": "apiKey", "in": "cookie", "name": "session"}},
 		},
 	}
 	if d.err != nil {
@@ -176,7 +178,7 @@ func anything(types []string) m {
 	return out
 }
 
-func (d *describer) call(c *Call, readBy string) m {
+func (d *describer) call(c *Call, readBy string, most int64) m {
 	names := []string{}
 	for _, k := range c.codes {
 		if !slices.ContainsFunc(common, func(o Code) bool { return o.Name == k.Name }) {
@@ -185,7 +187,7 @@ func (d *describer) call(c *Call, readBy string) m {
 	}
 	op := m{"operationId": c.Name, "tags": []string{strings.Split(c.Name, ".")[0]}, "description": c.About, "x-codes": names, "x-permission": c.Needs, "security": []m{}}
 	if c.Needs != Public {
-		op["security"] = []m{{"key": []string{}}, {"session": []string{}}}
+		op["security"] = []m{{"bearerKey": []string{}}, {"sessionCookie": []string{}}}
 	}
 	params := []m{}
 	for where, list := range map[string][]*field{"path": c.in.path, "query": c.in.query, "header": c.in.header} {
@@ -219,8 +221,8 @@ func (d *describer) call(c *Call, readBy string) m {
 	if c.in.upload {
 		op["requestBody"] = m{"required": true, "description": "The content itself, not in JSON.", "content": anything(c.in.types)}
 	}
-	if c.MaxBody > 0 {
-		op["x-max-bytes"] = c.MaxBody
+	if c.in.body != nil || c.in.upload {
+		op["x-max-bytes"] = most
 	}
 	if len(c.Shows) > 0 {
 		op["x-shows"] = c.Shows
@@ -282,8 +284,15 @@ func (d *describer) of(s *schema) m {
 		}
 		return ref
 	}
-	if s.kind == "any" {
+	switch s.kind {
+	case "any":
 		return m{}
+	case "object": // without a name
+		out := d.object(s)
+		if s.nullable {
+			out["type"] = []any{"object", "null"}
+		}
+		return out
 	}
 	out := m{"type": s.kind}
 	low, high := "minimum", "maximum"

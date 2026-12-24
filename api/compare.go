@@ -6,7 +6,6 @@ import (
 	"maps"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 )
 
@@ -18,10 +17,8 @@ type Difference struct {
 
 // Version is what the new release must be called, after old.
 func (c Difference) Version(old string) (string, error) {
-	mainPart, minor, ok := strings.Cut(old, ".")
-	x, err1 := strconv.Atoi(mainPart)
-	y, err2 := strconv.Atoi(minor)
-	if !ok || err1 != nil || err2 != nil {
+	x, y, ok := parseVersion(old)
+	if !ok {
 		return "", fmt.Errorf("version %q is not main.minor", old)
 	}
 	switch {
@@ -169,14 +166,13 @@ func (c *comparer) call(at string, was, is m) {
 			c.addition(newParams[n]["required"] == true, "%s: %s", at, n)
 		}
 	}
-	oldBody, newBody := content(was["requestBody"]), content(is["requestBody"])
-	switch {
-	case oldBody == nil && newBody != nil:
+	switch had, has := was["requestBody"] != nil, is["requestBody"] != nil; {
+	case !had && has:
 		c.breaks("%s: it needs a body now", at)
-	case oldBody != nil && newBody == nil:
+	case had && !has:
 		c.breaks("%s: it takes no body any more", at)
-	case oldBody != nil:
-		c.schema(at+": body", oldBody, newBody, true)
+	case had:
+		c.schema(at+": body", content(was["requestBody"]), content(is["requestBody"]), true)
 	}
 	c.media(at+": body", was["requestBody"], is["requestBody"], true)
 	c.answers(at, was, is)
@@ -288,14 +284,14 @@ func set(list any) map[string]bool {
 func (c *comparer) schema(at string, was, is any, sent bool) {
 	o, oNull, oRef := resolve(c.old, was)
 	n, nNull, nRef := resolve(c.new, is)
+	if oNull != nNull {
+		c.wider(at, "null", nNull, sent)
+	}
 	if key := oRef + "|" + nRef; oRef != "" {
 		if c.seen[key+fmt.Sprint(sent)] {
 			return
 		}
 		c.seen[key+fmt.Sprint(sent)] = true
-	}
-	if oNull != nNull {
-		c.wider(at, "null", nNull, sent)
 	}
 	if !reflect.DeepEqual(o["type"], n["type"]) || o["format"] != n["format"] {
 		c.breaks("%s: it was %v and is %v", at, o["type"], n["type"])
@@ -313,7 +309,7 @@ func (c *comparer) schema(at string, was, is any, sent bool) {
 			}
 		}
 	}
-	for _, limit := range []string{"minimum", "minLength", "minItems", "maximum", "maxLength", "maxItems"} {
+	for _, limit := range []string{"minimum", "minLength", "minItems", "minProperties", "maximum", "maxLength", "maxItems", "maxProperties"} {
 		c.limit(at, limit, o[limit], n[limit], sent)
 	}
 	if o["items"] != nil && n["items"] != nil {

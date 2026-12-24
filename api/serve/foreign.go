@@ -36,7 +36,7 @@ var KeyNotHere = api.Code{Name: "key_not_here", Status: http.StatusForbidden, Ab
 func checkForeign(all []Foreign) error {
 	var errs []error
 	for i, x := range all {
-		if !strings.HasPrefix(x.Path, "/") || x.Path == "/" || path.Clean(x.Path) != x.Path || strings.ContainsAny(x.Path, `%\?#`) || below(x.Path, "/api") || x.Handler == nil || x.Refuse == nil {
+		if !strings.HasPrefix(x.Path, "/") || x.Path == "/" || path.Clean(x.Path) != x.Path || strings.ContainsAny(x.Path, `%\?#`) || below(x.Path, "/api") || below(api.Catalog, x.Path) || x.Handler == nil || x.Refuse == nil {
 			errs = append(errs, fmt.Errorf("serve: Foreign %q: it needs a plain path outside /api, a Handler and a Refuse", x.Path))
 		}
 		for _, y := range all[:i] {
@@ -62,8 +62,11 @@ func (f *front) foreignAt(r *http.Request) *Foreign {
 // loggedPath leaves out of the log what follows a foreign address: some
 // programs carry their secret in the path.
 func (f *front) loggedPath(r *http.Request) string {
-	if x := f.foreignAt(r); x != nil {
-		return x.Path
+	switch p := path.Clean(r.URL.Path); {
+	case f.foreignAt(r) != nil:
+		return f.foreignAt(r).Path
+	case p != r.URL.Path && p+"/" != r.URL.Path:
+		return "(crooked)" // perhaps a foreign address, mistyped
 	}
 	return r.URL.Path
 }
@@ -81,9 +84,7 @@ func (f *front) foreign(gated http.Handler) http.Handler {
 		w.Header().Set("Referrer-Policy", "no-referrer") // the address is the secret
 		w.Header().Set("Cache-Control", "private, no-store")
 		if code := f.refusesForeign(r); code.Name != "" {
-			if r.ContentLength != 0 {
-				w.Header().Set("Connection", "close")
-			}
+			api.HangUp(w, r)
 			f.refuseForeign(w, r, x, code)
 			return
 		}

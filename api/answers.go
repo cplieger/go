@@ -94,7 +94,9 @@ func kindOf(t reflect.Type) string {
 
 func (f File) answer(x *exchange) error {
 	if c, ok := f.Content.(io.Closer); ok {
-		defer c.Close()
+		shut := sync.OnceFunc(func() { _ = c.Close() })
+		defer shut()
+		defer context.AfterFunc(x.ctx, shut)() // also while it waits for its source
 	}
 	media := cmp.Or(f.Type, x.call.Types[0])
 	if f.Content == nil || !slices.Contains(x.call.Types, media) {
@@ -140,7 +142,12 @@ func (p *paced) WriteHeader(status int) {
 	if status >= 400 {
 		p.bad = true
 		p.Header().Del("ETag")
-		p.x.api.fail(p.ResponseWriter, p.x.r, p.x.call, Refuse(WrongRange, ""))
+		p.Header().Del("Set-Cookie")
+		code := WrongRange
+		if status == http.StatusPreconditionFailed {
+			code = Changed
+		}
+		p.x.api.fail(p.ResponseWriter, p.x.r, p.x.call, Refuse(code, ""))
 		return
 	}
 	p.sent = true
@@ -243,14 +250,19 @@ func (s Stream[T]) answer(x *exchange) error {
 		return put(at + "data: " + string(b) + "\n\n")
 	})
 	if err != nil && x.ctx.Err() == nil {
-		// Nothing can be refused any more; the line ends, and the log says why.
+		// Nothing can be refused any more; the line breaks, and the log says why.
 		x.api.Log.ErrorContext(x.ctx, "stream failed", "call", x.call.Name, "request_id", requestID(x.ctx), "error", err)
+		panic(http.ErrAbortHandler)
 	}
 	return nil
 }
 
 func (s Socket) answer(x *exchange) error {
-	s(&hijacked{ResponseWriter: x.w, ctx: x.ctx}, x.r)
+	h := &hijacked{ResponseWriter: x.w, ctx: x.ctx}
+	s(h, x.r)
+	if b, ok := x.w.(*begun); ok && !b.yes && !h.taken {
+		return errors.New("the call neither took the connection nor answered")
+	}
 	return nil
 }
 
@@ -258,7 +270,8 @@ func (s Socket) answer(x *exchange) error {
 // app's library does.
 type hijacked struct {
 	http.ResponseWriter
-	ctx context.Context
+	ctx   context.Context
+	taken bool
 }
 
 func (h *hijacked) Unwrap() http.ResponseWriter { return h.ResponseWriter }
@@ -268,6 +281,7 @@ func (h *hijacked) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	h.taken = true
 	context.AfterFunc(h.ctx, func() { time.AfterFunc(time.Second, func() { _ = conn.Close() }) })
 	return conn, b, nil
 }

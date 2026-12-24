@@ -109,15 +109,19 @@ func (c *Changes) call(version string) (Call, error) {
 
 func (c *Changes) listen(ctx context.Context, version string) (Stream[ChangeMessage], error) {
 	mine := map[*Kind]*news{}
+	var grants []context.Context // the line ends with the first of them
 	for _, k := range c.kinds {
 		var no *Error
-		err := error(nil)
+		who, err := Caller(ctx), error(nil)
 		if k.needs != SignedIn {
-			err = May(ctx, k.needs)
+			who, err = may(ctx, k.needs)
 		}
 		switch {
 		case err == nil:
 			mine[k] = &news{gap: gather}
+			if who != nil && who.Context != nil {
+				grants = append(grants, who.Context)
+			}
 		case !errors.As(err, &no) || no.Code.Status != 403:
 			return nil, err
 		}
@@ -125,6 +129,9 @@ func (c *Changes) listen(ctx context.Context, version string) (Stream[ChangeMess
 	return func(ctx context.Context, send func(string, ChangeMessage) error) error {
 		ctx, end := context.WithCancel(ctx)
 		defer end()
+		for _, g := range grants {
+			defer context.AfterFunc(g, end)()
+		}
 		l := &listener{news: mine, end: end, wake: make(chan struct{}, 1)}
 		c.mu.Lock() // from here on nothing is missed; what came before is read after ready
 		c.listeners[l] = true
@@ -158,6 +165,9 @@ func (l *listener) hear(k *Kind, ids []string) {
 	n := l.news[k]
 	if n == nil {
 		return // not theirs to know
+	}
+	if len(ids) == 0 || len(ids) > oneByOne {
+		ids = nil // everything, before anybody walks a long list
 	}
 	switch {
 	case !n.waiting:
