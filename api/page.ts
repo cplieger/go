@@ -1,5 +1,5 @@
-/** What a value must look like: k kind, n may be null, e known words (a newer server may send others, they pass), i items, f fields (a name ending in ? may be missing), r a named type. */
-export interface Shape { k?: string; n?: 1; e?: readonly string[]; i?: Shape; f?: Readonly<Record<string, Shape>>; r?: string }
+/** What a value must look like: k kind, n may be null, e known words (a newer server may send others, they pass), i items, f fields (a name ending in ? may be missing), r a named type, l and h the lowest and highest value of a number, length of a text or count of a list. Only what is sent is held to l and h, by the server; a form can stop there itself. */
+export interface Shape { k?: string; n?: 1; e?: readonly string[]; i?: Shape; f?: Readonly<Record<string, Shape>>; r?: string; l?: number; h?: number }
 
 export interface CallFacts {
   method: string; path: string; needs: string; query?: readonly string[]; header?: readonly string[];
@@ -155,6 +155,8 @@ export function locateFor(c: CallFacts, input: Record<string, unknown>, base = "
 export interface WatchOptions extends Omit<Options, "signal" | "tag"> {
   /** Keep the line also while nobody looks at the page. */
   whileHidden?: boolean;
+  /** Called each time the line is gone although it should not be: what you show may be old until the next message. It comes back by itself. */
+  broken?: () => void;
   /** Called once when it ends for good: the server refuses, or an answer is wrong. */
   ended?: (why: Result<never, string>) => void;
 }
@@ -235,6 +237,7 @@ export function follow(c: CallFacts, input: Record<string, unknown>, each: (mess
       if (hidden()) { await pause(0); continue; }
       const wait = await once();
       if (stopped || hidden()) continue;
+      o.broken?.();
       await pause(Math.max(wait, Math.min(30_000, 500 * 2 ** tries++) * (0.5 + Math.random() / 2)));
     }
   })();

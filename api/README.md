@@ -21,7 +21,7 @@ calls := []api.Call{{
 h, err := api.New(api.Config{Title: "My app", Version: "1.0", Permissions: permissions, Calls: calls, Guard: guard})
 ```
 
-`New` names every mistake at once and starts nothing that lacks a permission. `internal/trial` is a small app that uses every part.
+`New` names every mistake at once and starts nothing that lacks a permission. A type that goes over the wire needs a name no other has, across the app and every library that brings calls: `JobList`, not `List`. `internal/trial` is a small app that uses every part.
 
 Besides JSON a handler can answer a `File` (also in parts, for a video), a `Stream` of messages, a `Socket` for a two-way protocol, or a `Redirect` to a page of the app. It takes a `Page` of a list, an `IfMatch` for a save that must not overwrite somebody else's, `Once` for work that must not run twice when a caller got no answer and asks again, an `Upload`, and `After`, the place where a returning caller goes on. These are types in the handler's input and answer, not switches.
 

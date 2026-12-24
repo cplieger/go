@@ -106,7 +106,8 @@ export interface Addresses {
 %s}
 
 export const VERSION = %s;
-const SHAPES: Readonly<Record<string, Shape>> = {
+/** The parts of every type, for a form that builds itself. */
+export const SHAPES: Readonly<Record<string, Shape>> = {
 %s};
 /** Each call as data: a page hides what the person may not do by needs. */
 export const CALLS: Readonly<Record<keyof Calls | keyof Streams | keyof Addresses, CallFacts>> = {
@@ -235,6 +236,12 @@ func body(s *schema) m {
 	}
 	if s.enum != nil {
 		out["e"] = s.enum
+	}
+	if s.min != nil && *s.min != -maxSafe {
+		out["l"] = *s.min
+	}
+	if s.max != nil && *s.max != maxSafe {
+		out["h"] = *s.max
 	}
 	if s.items != nil {
 		out["i"] = shape(s.items)

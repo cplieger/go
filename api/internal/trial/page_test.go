@@ -9,7 +9,7 @@ import (
 	"github.com/cplieger/go/api"
 )
 
-const pageTS = `import { address, call, CALLS, CODES, watch, WORDS, type Title } from "./api.gen.ts";
+const pageTS = `import { address, call, CALLS, CODES, SHAPES, watch, WORDS, type Title } from "./api.gen.ts";
 const base = process.argv[2]!;
 const auth = { Authorization: "Bearer full" };
 const say = (what: string, v: unknown) => console.log(what + " " + JSON.stringify(v));
@@ -37,6 +37,7 @@ say("type", await call("titles.list", {}, { fetch: fake({ items: [good, { ...goo
 const word = await call("titles.get", { id: 1 }, { fetch: fake({ ...good, language: "xx" }) });
 say("word", word.ok ? [word.value.language] : word);
 say("dots", await call("titles.get", { id: ".." as unknown as number }, { base, headers: auth }));
+say("limits", [SHAPES.TitleEdit?.f?.name, SHAPES.TitleEdit?.f?.season, SHAPES.TitleEdit?.f?.["note?"]]);
 say("facts", [CALLS["titles.save"].needs, WORDS.Language, CODES.permission_needed.values]);
 say("added", (await call("titles.get", { id: 1 }, { fetch: fake({ ...good, later: 1 }) })).ok);
 const stored = await call("titles.set_poster", { id: 1, body: new Blob([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), "abc"], { type: "image/png" }) }, { base, headers: auth });
@@ -47,7 +48,7 @@ say("address", [address("titles.poster", { id: 7 }), address("titles.list", { li
 
 // The line breaks after every second message; the page comes back by itself and misses none.
 const notes: string[] = [];
-let lines = 0;
+let lines = 0, broke = 0;
 await new Promise<void>((go) => {
   const breaking: typeof fetch = async (url, how) => {
     lines++;
@@ -57,9 +58,9 @@ await new Promise<void>((go) => {
       transform(chunk, c) { c.enqueue(chunk); if (new TextDecoder().decode(chunk).includes("data:") && ++n === 2) c.terminate(); },
     })), res);
   };
-  const stop = watch("notes.follow", { id: 3 }, (m) => { notes.push(m.line.split("\n")[0]!); if (notes.length === 5) { stop(); go(); } }, { base, headers: auth, fetch: breaking });
+  const stop = watch("notes.follow", { id: 3 }, (m) => { notes.push(m.line.split("\n")[0]!); if (notes.length === 5) { stop(); go(); } }, { base, headers: auth, fetch: breaking, broken: () => { broke++; } });
 });
-say("stream", [notes, lines]);
+say("stream", [notes, lines, broke]);
 let cut = 0;
 const phone: typeof fetch = async (at, init) => { const res = await fetch(at, init); if (cut++ === 0) throw new Error("the line broke"); return res; };
 const order = await call("orders.place", { body: { what: "tea" } }, { base, headers: auth, fetch: phone });
@@ -123,12 +124,13 @@ missing {"ok":false,"code":"wrong_answer","path":"season","wanted":"integer","go
 type {"ok":false,"code":"wrong_answer","path":"items[1].tags[1]","wanted":"string","got":"number"}
 word ["xx"]
 dots {"ok":false,"code":"wrong_input","path":"id"}
+limits [{"h":200,"k":"string","l":1},{"k":"integer"},{"h":500,"k":"string","n":1}]
 facts ["titles.edit",["en","fr","de"],{"permission":"string"}]
 added true
 upload {"bytes":11,"type":"image/png"}
 file ["image/png","abc",16]
 address ["/api/titles/7/poster","/api/titles?limit=3&language=en&language=fr","wss://here/api/shell",""]
-stream [["note 1","note 2","note 3","note 4","note 5"],3]
+stream [["note 1","note 2","note 3","note 4","note 5"],3,2]
 sent again [1,2]
 cut off ["wrong_answer",1]
 sent away ["no_answer",2]
