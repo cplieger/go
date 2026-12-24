@@ -92,11 +92,16 @@ func (in *input) special(c *Call) (errs []error) {
 			in.match = f.Index
 		case reflect.TypeFor[After]():
 			in.after = f.Index
+		case reflect.TypeFor[Once]():
+			in.once = f.Index
 		}
 	}
 	read := c.Method == http.MethodGet
 	if in.page != nil && !read || read && (in.match != nil || in.body != nil || in.upload) {
 		errs = append(errs, errors.New("a list is a GET; a Body or IfMatch needs a write"))
+	}
+	if in.once != nil && (read || c.Needs == Public || c.kind != "json" && c.kind != "none" || in.upload) {
+		errs = append(errs, errors.New("Once belongs to a write by somebody signed in, with JSON or nothing both ways"))
 	}
 	if in.after != nil && c.kind != "stream" {
 		errs = append(errs, errors.New("After belongs to a Stream"))
@@ -129,6 +134,13 @@ func fill(r *http.Request, c *Call, in reflect.Value) error {
 		}
 		in.FieldByIndex(c.in.match).SetString(tag)
 	}
+	if c.in.once != nil {
+		value, err := onceOf(r)
+		if err != nil {
+			return err
+		}
+		in.FieldByIndex(c.in.once).SetString(value)
+	}
 	if c.in.after != nil {
 		in.FieldByIndex(c.in.after).SetString(cmp.Or(r.Header.Get("Last-Event-ID"), r.URL.Query().Get("after")))
 	}
@@ -149,6 +161,13 @@ func (g good) write(w http.ResponseWriter) {
 	write(w, g.status, g.body)
 }
 
+func tooManyWaiting(most int) error {
+	e := Refuse(TooManyWaiting, "")
+	e.RetryAfter = time.Second
+	e.Detail = map[string]any{"max": most}
+	return e
+}
+
 // hold counts who's open calls and everybody's.
 func (a *API) hold(who *Who, r *http.Request) (func(), error) {
 	id, _, _ := net.SplitHostPort(r.RemoteAddr) // of a stranger, on a public call
@@ -158,10 +177,7 @@ func (a *API) hold(who *Who, r *http.Request) (func(), error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.held[id] >= a.HoldsPerCaller || a.holds >= a.Holds {
-		e := Refuse(TooManyWaiting, "")
-		e.RetryAfter = time.Second
-		e.Detail = map[string]any{"max": a.HoldsPerCaller}
-		return nil, e
+		return nil, tooManyWaiting(a.HoldsPerCaller)
 	}
 	a.held[id]++
 	a.holds++

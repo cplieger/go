@@ -7,7 +7,7 @@ export interface CallFacts {
   shows?: readonly string[];
   /** What it gives when that is no JSON value. */
   gives?: "file" | "stream" | "socket" | "redirect";
-  body?: 1; upload?: 1; match?: 1; out?: Shape;
+  body?: 1; upload?: 1; match?: 1; once?: 1; out?: Shape;
 }
 
 /** A part of a request the server refused, with the values it allows. */
@@ -96,16 +96,21 @@ export async function send(c: CallFacts, input: Record<string, unknown>, o: Opti
   if (c.body) { headers["Content-Type"] = "application/json"; body = JSON.stringify(own(input, "body")); }
   if (c.upload) { const b = own(input, "body") as Blob; headers["Content-Type"] = b.type || "application/octet-stream"; body = b; }
   if (c.match) headers["If-Match"] = `"${o.tag ?? ""}"`;
+  if (c.once) headers["Idempotency-Key"] ??= crypto.randomUUID();
   let res: Response, value: unknown;
-  try {
-    res = await (o.fetch ?? fetch)((o.base ?? "") + to.at, {
-      method: c.method, headers, ...(body !== undefined ? { body } : {}), ...(o.signal ? { signal: o.signal } : {}),
-    });
-    if (!res.ok) return await refusalOf(res);
-    if (c.gives === "file") value = await res.blob();
-    else { const text = await res.text(); value = text === "" ? undefined : JSON.parse(text); }
-  } catch (reason) {
-    return { ok: false, code: "no_answer", reason };
+  for (let again = c.once ? 2 : 0; ; again--) {
+    try {
+      res = await (o.fetch ?? fetch)((o.base ?? "") + to.at, {
+        method: c.method, headers, ...(body !== undefined ? { body } : {}), ...(o.signal ? { signal: o.signal } : {}),
+      });
+      if (!res.ok) return await refusalOf(res);
+      if (c.gives === "file") value = await res.blob();
+      else { const text = await res.text(); value = text === "" ? undefined : JSON.parse(text); }
+      break;
+    } catch (reason) {
+      if (again === 0 || o.signal?.aborted) return { ok: false, code: "no_answer", reason };
+      await new Promise((go) => setTimeout(go, 1000 * (3 - again))); // a phone's line comes back within seconds
+    }
   }
   try {
     if (c.out) check(value, c.out, "", named);

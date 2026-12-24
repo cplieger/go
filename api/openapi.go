@@ -212,6 +212,9 @@ func (d *describer) call(c *Call, readBy string) m {
 		from = readBy
 	}
 	extra(c.in.match != nil, "If-Match", "The ETag header of the answer to "+from+", as it came. It keeps you from overwriting what somebody else saved since.")
+	if c.in.once != nil {
+		params = append(params, m{"name": onceHeader, "in": "header", "required": false, "schema": m{"type": "string", "maxLength": 200}, "description": "A new random value for each request. When no answer came, send the same request with the same value again: within ten minutes you get the first answer, and nothing runs twice."})
+	}
 	if c.in.after != nil {
 		params = append(params, m{"name": "after", "in": "query", "required": false, "schema": m{"type": "string"}, "description": "The id of the last message you have; you get what came after it. The header Last-Event-ID says the same."})
 	}

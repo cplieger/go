@@ -124,6 +124,8 @@ type App struct {
 	// How the calls of kinds.go go wrong, for the tests.
 	ExportHangs, ShelfLocked bool
 	NotesBreakAt             int
+	OrderTakes               time.Duration
+	orders                   int
 
 	Changes       *api.Changes
 	Titles, Staff *api.Kind // Staff only for who manages people

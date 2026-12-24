@@ -137,6 +137,7 @@ type API struct {
 	mu    sync.Mutex
 	held  map[string]int
 	holds int
+	past  []*remembered // see Once
 }
 
 func orElse[T comparable](v *T, other T) {
@@ -338,6 +339,7 @@ func (a *API) codesOf(c *Call) []Code {
 	add(c.in.page != nil, InvalidNext)
 	add(c.in.match != nil, TagNeeded, Changed)
 	add(c.stays(), TooManyWaiting, Stopping)
+	add(c.in.once != nil, RepeatDiffers, TooManyWaiting, Stopping)
 	slices.SortStableFunc(out, func(x, y Code) int { return x.Status - y.Status })
 	seen := map[string]bool{}
 	return slices.DeleteFunc(out, func(k Code) bool { was := seen[k.Name]; seen[k.Name] = true; return was })
@@ -535,6 +537,7 @@ type exchange struct {
 	ctx  context.Context
 	up   *upload
 	set  []*http.Cookie
+	body []byte // as it came, for Once
 }
 
 // begun is a writer that knows whether the answer has begun: then it can only
@@ -576,6 +579,9 @@ func SetCookie(ctx context.Context, cookie *http.Cookie) error {
 	x := exchangeOf(ctx)
 	if x == nil {
 		return errors.New("SetCookie outside a call")
+	}
+	if x.call.in.once != nil {
+		return errors.New("SetCookie in a call with Once: a repeat would answer without the cookie")
 	}
 	if err := cookie.Valid(); err != nil {
 		return err
@@ -657,6 +663,19 @@ func (a *API) serve(out http.ResponseWriter, r *http.Request, c *Call) {
 		a.refuse(w, r, c, err)
 		return
 	}
+	if c.in.once != nil {
+		if value := in.FieldByIndex(c.in.once).String(); value != "" {
+			g, err := a.once(x, value, func(ctx context.Context) (good, error) {
+				answer, err := c.Handle.run(ctx, in.Interface())
+				if err != nil {
+					return good{}, err
+				}
+				return encode(c, in, answer)
+			})
+			x.finish(g, err, came)
+			return
+		}
+	}
 	answer, err := c.Handle.run(x.ctx, in.Interface())
 	if x.up != nil {
 		if r.ProtoMajor == 1 {
@@ -681,15 +700,20 @@ func (a *API) serve(out http.ResponseWriter, r *http.Request, c *Call) {
 	if err == nil {
 		g, err = encode(c, in, answer)
 	}
+	x.finish(g, err, came)
+}
+
+// finish answers g, or err to a caller that is still there.
+func (x *exchange) finish(g good, err error, came context.Context) {
 	switch {
 	case err == nil:
-		g.write(w)
-	case came.Err() != nil: // nobody is there to hear it
-		a.Log.InfoContext(r.Context(), "the caller left", "call", c.Name, "request_id", requestID(r.Context()))
+		g.write(x.w)
+	case came.Err() != nil:
+		x.api.Log.InfoContext(x.ctx, "the caller left", "call", x.call.Name, "request_id", requestID(x.ctx))
 	default:
-		w.Header().Del("Set-Cookie")
+		x.w.Header().Del("Set-Cookie")
 		x.cookies(false)
-		a.fail(w, r, c, err)
+		x.api.fail(x.w, x.r, x.call, err)
 	}
 }
 

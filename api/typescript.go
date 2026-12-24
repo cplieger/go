@@ -265,7 +265,7 @@ func callFacts(c *Call) m {
 	}
 	names("query", c.in.query)
 	names("header", c.in.header)
-	for key, on := range map[string]bool{"body": c.in.body != nil, "upload": c.in.upload, "match": c.in.match != nil} {
+	for key, on := range map[string]bool{"body": c.in.body != nil, "upload": c.in.upload, "match": c.in.match != nil, "once": c.in.once != nil} {
 		if on {
 			out[key] = 1
 		}

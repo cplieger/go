@@ -49,7 +49,21 @@ type (
 	secretOf  struct {
 		Body SecretEdit
 	}
+	orderOf struct {
+		Repeat api.Once
+		Body   Order
+	}
 )
+
+// Order is something that must not be bought twice.
+type Order struct {
+	What string `json:"what" min:"1" max:"100"`
+}
+
+// Placed is an order that stands.
+type Placed struct {
+	Number int `json:"number"`
+}
 
 // SecretEdit changes an address, and with it where a secret goes.
 type SecretEdit struct {
@@ -79,6 +93,7 @@ func (a *App) kinds() []api.Call {
 		{Name: "shell.open", Method: "GET", Path: "/api/shell", Needs: "jobs.start", About: "A two-way connection that repeats what you say.", Handle: api.Do(a.shell)},
 		{Name: "visit.back", Method: "GET", Path: "/api/back", Needs: api.Public, About: "Where another service sends the browser back to.", Handle: api.Do(a.back)},
 		{Name: "shelf.list", Method: "GET", Path: "/api/shelf", Needs: "titles.read", About: "A list with a value beside it.", Codes: []api.Code{ShelfLocked}, Handle: api.Do(a.shelf)},
+		{Name: "orders.place", Method: "POST", Path: "/api/orders", Needs: "jobs.start", About: "Buys something. Safe to repeat.", Status: 201, Handle: api.Do(a.order)},
 		{Name: "secrets.save", Method: "PUT", Path: "/api/secret", Needs: "titles.edit", MayNeed: []string{"people.manage"}, About: "Saves an address; sending the secret elsewhere needs people.manage.", Handle: api.Do(a.secret)},
 	}
 }
@@ -181,6 +196,25 @@ func (a *App) shelf(_ context.Context, in shelfPage) (Shelf, error) {
 		s.Next = &next
 	}
 	return s, nil
+}
+
+func (a *App) order(ctx context.Context, in orderOf) (Placed, error) {
+	a.mu.Lock()
+	a.orders++
+	n := a.orders
+	a.mu.Unlock()
+	select {
+	case <-time.After(a.OrderTakes):
+	case <-ctx.Done():
+		return Placed{}, ctx.Err()
+	}
+	switch in.Body.What {
+	case "poison":
+		panic("an order that breaks")
+	case "gold":
+		return Placed{}, errors.New("the shop is closed")
+	}
+	return Placed{Number: n}, nil
 }
 
 func (a *App) secret(ctx context.Context, in secretOf) (api.None, error) {

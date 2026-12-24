@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -82,10 +83,13 @@ func (e *env) do(t *testing.T, method, path, body string, heads ...string) answe
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	given := map[string][]string{} // a field given twice is sent twice
 	for _, h := range heads {
 		k, v, _ := strings.Cut(h, ": ")
-		req.Header.Set(k, v)
+		k = http.CanonicalHeaderKey(k)
+		given[k] = append(given[k], v)
 	}
+	maps.Copy(req.Header, given)
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)

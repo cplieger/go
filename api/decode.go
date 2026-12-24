@@ -30,6 +30,7 @@ type input struct {
 	upload              bool     // Body is an Upload
 	types               []string // what an Upload takes, nil for anything
 	page, match, after  []int    // where Page, IfMatch and After sit, nil for none
+	once                []int    // and Once
 }
 
 func (rd *reader) input(t reflect.Type) (in *input, err error) {
@@ -100,6 +101,7 @@ func (a *API) read(x *exchange) (reflect.Value, error) {
 		if body, err = a.readBody(x.w, r, cmp.Or(c.MaxBody, a.MaxBody)); err != nil {
 			return v, err
 		}
+		x.body = body
 		k.body(body, c.in.body)
 	}
 	if len(k.faults) > 0 {

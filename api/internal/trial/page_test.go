@@ -60,6 +60,10 @@ await new Promise<void>((go) => {
   const stop = watch("notes.follow", { id: 3 }, (m) => { notes.push(m.line.split("\n")[0]!); if (notes.length === 5) { stop(); go(); } }, { base, headers: auth, fetch: breaking });
 });
 say("stream", [notes, lines]);
+let cut = 0;
+const phone: typeof fetch = async (at, init) => { const res = await fetch(at, init); if (cut++ === 0) throw new Error("the line broke"); return res; };
+const order = await call("orders.place", { body: { what: "tea" } }, { base, headers: auth, fetch: phone });
+say("sent again", [order.ok && order.value.number, cut]);
 const why = await new Promise<string>((go) => { watch("notes.follow", { id: 3 }, () => {}, { base, ended: (w) => go(w.ok ? "" : w.code) }); });
 say("refused stream", why);
 const bad = await new Promise<unknown>((go) => { watch("notes.follow", { id: 3 }, () => {}, { fetch: async () => new Response("data: {\"line\":7}\n\n"), ended: go }); });
@@ -106,6 +110,7 @@ upload {"bytes":3,"type":"image/png"}
 file ["image/png","abc","3"]
 address ["/api/titles/7/poster","/api/titles?limit=3&language=en&language=fr","wss://here/api/shell",""]
 stream [["note 1","note 2","note 3","note 4","note 5"],3]
+sent again [1,2]
 refused stream "sign_in_needed"
 wrong message {"ok":false,"code":"wrong_answer","path":"line","wanted":"string","got":"number"}
 `
