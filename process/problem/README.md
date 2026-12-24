@@ -1,0 +1,23 @@
+# problem
+
+What is wrong right now, since when, and what helps: one list for the page, for agents, for alarms and for the log.
+
+```go
+open := problem.New(problem.Config{
+	Kinds: []problem.Kind{
+		{Code: "key_refused", Grave: true, About: "The site refuses the key. Enter a new one in the settings."},
+		{Code: "sonarr_away", About: "Sonarr does not answer. New episodes are found once it is back."},
+	},
+	State: saved, Save: save, // so that a restart does not make old problems look new
+})
+open.Numbers(numbers) // subflux_condition{code="key_refused",id="opensubtitles"} 1
+
+if err := ask(site); err != nil {
+	open.Set("key_refused", site.ID, map[string]string{"site": site.Name})
+} else {
+	open.Clear("key_refused", site.ID) // every time it works, not only after a Set
+}
+open.Keep("key_refused", siteIDs...) // sites that were removed from the settings
+```
+
+`parts/problems` brings the list into the app's calls. What a restart could repair belongs into `process/health` instead.

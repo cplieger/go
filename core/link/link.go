@@ -34,9 +34,10 @@ func Web(raw string, base *url.URL) (*url.URL, error) {
 	if err != nil {
 		return nil, ErrUnsafe // the error would repeat all of raw
 	}
-	if base != nil {
-		u = base.ResolveReference(u)
+	if base == nil {
+		base = &url.URL{}
 	}
+	u = base.ResolveReference(u) // this also takes "." and ".." out of the path
 	if u.Scheme != "http" && u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Opaque != "" {
 		return nil, ErrUnsafe
 	}

@@ -1,4 +1,4 @@
-module github.com/cplieger/go/jobs
+module github.com/cplieger/go/parts
 
 go 1.27.5
 

@@ -26,6 +26,8 @@ func TestText(t *testing.T) {
 		{"tail, all", Tail("aéb", 9), "aéb"},
 		{"tail, none", Tail("aéb", -1), ""},
 		{"secrets", Redact("key=abc&long=abcdef&x=", "abc", "", "abcdef"), "key=[redacted]&long=[redacted]&x="},
+		{"a secret in JSON", Redact(`{"key": "a\"b\\c\u0026d"}`, `a"b\c&d`), `{"key": "[redacted]"}`},
+		{"a secret in an address", Redact("/x/a+b%2Fc%20d?k=a%2Bb%2Fc+d", "a+b/c d"), "/x/[redacted]?k=[redacted]"},
 	} {
 		if tt.got != tt.want {
 			t.Errorf("%s: %q, want %q", tt.name, tt.got, tt.want)

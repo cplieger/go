@@ -4,6 +4,8 @@
 package textsafe
 
 import (
+	"encoding/json"
+	"net/url"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -71,15 +73,21 @@ func Tail(s string, most int) string {
 	return s[from:]
 }
 
-// Redact puts "[redacted]" where one of secrets stands in s. Do it before
-// anything is cut off, or half a secret stays.
+// Redact puts "[redacted]" where one of secrets stands in s, as it is or the
+// way it is written in JSON or in an address. Do it before anything is cut
+// off, or half a secret stays.
 func Redact(s string, secrets ...string) string {
-	// The longest first, since a short one can be a part of it.
-	secrets = slices.SortedFunc(slices.Values(secrets), func(a, b string) int { return len(b) - len(a) })
+	var forms []string
 	for _, secret := range secrets {
 		if secret != "" {
-			s = strings.ReplaceAll(s, secret, "[redacted]")
+			quoted, _ := json.Marshal(secret) // a string always has a form
+			forms = append(forms, secret, string(quoted[1:len(quoted)-1]), url.QueryEscape(secret), url.PathEscape(secret))
 		}
+	}
+	// The longest first, since a short one can be a part of it.
+	slices.SortFunc(forms, func(a, b string) int { return len(b) - len(a) })
+	for _, form := range forms {
+		s = strings.ReplaceAll(s, form, "[redacted]")
 	}
 	return s
 }
