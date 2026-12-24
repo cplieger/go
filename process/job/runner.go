@@ -775,7 +775,8 @@ func (r *Runner) tell(rec Job) {
 	}
 }
 
-// Run is a running job as its work sees it.
+// Run is a running job as its work sees it. The zero Run belongs to no job and
+// tells nobody, so that a test can call the work alone.
 type Run struct {
 	r *Runner
 	l *live
@@ -783,13 +784,21 @@ type Run struct {
 
 // Job is the job as it stands.
 func (w *Run) Job() Job {
+	if w.l == nil {
+		return Job{}
+	}
 	w.r.mu.Lock()
 	defer w.r.mu.Unlock()
 	return w.l.rec
 }
 
 // Input is what Start was given.
-func (w *Run) Input() any { return w.l.input }
+func (w *Run) Input() any {
+	if w.l == nil {
+		return nil
+	}
+	return w.l.input
+}
 
 // Progress says how many of how many are done; total 0 is "not known".
 func (w *Run) Progress(done, total int) {
@@ -803,6 +812,9 @@ func (w *Run) Phase(code string) { w.note(func(rec *Job) { rec.Phase = code }) }
 const progressEvery = time.Second
 
 func (w *Run) note(change func(*Job)) {
+	if w.l == nil {
+		return
+	}
 	w.r.mu.Lock()
 	change(&w.l.rec)
 	rec, wait := w.l.rec, progressEvery-time.Since(w.l.told)
@@ -830,6 +842,9 @@ func (w *Run) note(change func(*Job)) {
 // neither a cancel nor the end of the app cuts off. It fails when the job was
 // cancelled or stopped before; then return that error.
 func (w *Run) Saving(ctx context.Context) (context.Context, error) {
+	if w.l == nil {
+		return context.WithoutCancel(ctx), context.Cause(ctx)
+	}
 	w.r.mu.Lock()
 	if err := context.Cause(ctx); err != nil {
 		w.r.mu.Unlock()
@@ -845,6 +860,9 @@ func (w *Run) Saving(ctx context.Context) (context.Context, error) {
 // as its result: put it into that save, then return nil. When the save fails,
 // return its error, and the job ends as failed. s is Done or Partly.
 func (w *Run) End(s JobState, code string) Job {
+	if w.l == nil {
+		return Job{State: s, Code: code, Ended: now()}
+	}
 	w.r.mu.Lock()
 	defer w.r.mu.Unlock()
 	rec := w.l.rec

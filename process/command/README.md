@@ -10,9 +10,10 @@ $ docker exec subflux subflux calls people.first        what it takes, what it a
 $ docker exec subflux subflux call people.first '{"name": "ann"}'
 $ docker exec -i subflux subflux call people.password - < input.json      nothing secret in the command line
 $ docker exec -i subflux subflux call pictures.save '{"id": 7}' < picture.png
+$ docker exec subflux subflux run scan.start             starts a job, waits for its end and gives the ended job
 ```
 
-The answer is the call's own, as JSON on standard output; words about the command go to standard error. The exit code is 0 done, 1 refused, 2 wrong use, 3 app not reached, 4 not sure: look before you repeat.
+The answer is the call's own, as JSON on standard output; words about the command go to standard error. The exit code is 0 done, 1 refused or failed, 2 wrong use, 3 app not reached, 4 not sure: look before you repeat. So `run` is what a timer outside the app calls, such as cron or Ofelia. It needs `parts/jobs`.
 
 ```go
 socket := filepath.Join(data, "run", "app.sock") // a folder of its own, made for the app's user alone
@@ -34,5 +35,7 @@ err := command.Serve(ctx, socket, handler.For(serverGuard), log) // beside the p
 ```sh
 docker compose run --rm marotte call people.first '{"name": "ann"}'
 ```
+
+Every other app may set both: then `Open` is used only when no app answers at the socket. If it also starts the jobs, `docker run --rm app run scan.start` is one scan without a running app.
 
 **What needs the app stopped,** such as bringing back a copy, is an `Env.Stopped`; `parts/stopped` has the ones every app with a bolttable store needs. `calls` lists them too.

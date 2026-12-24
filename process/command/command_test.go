@@ -186,6 +186,24 @@ func TestCallWithoutApp(t *testing.T) {
 	}
 }
 
+// With a socket and Open, the running app answers, and Open only without one.
+func TestCallFallsBackToTheFiles(t *testing.T) {
+	opened := 0
+	env := Env{Open: func(context.Context) (http.Handler, func() error, error) {
+		opened++
+		return http.HandlerFunc(echo), func() error { return nil }, nil
+	}}
+	for i, socket := range []string{serve(t), filepath.Join(t.TempDir(), "none.sock")} {
+		env.Socket = socket
+		if code, out, errs := runIn(env, "", "call", "people.make", `{"name": "Bo"}`); code != Done || !strings.Contains(out, `Bo`) || opened != i {
+			t.Errorf("Run = %d, %q, %q, opened %d times; want %d with the body and %d", code, out, errs, opened, Done, i)
+		}
+	}
+	if code, _, errs := runIn(env, "", "run", "people.list"); code != NotSure || !strings.Contains(errs, "starts no job") {
+		t.Errorf("run of a call without a job = %d, %q; want %d and why", code, errs, NotSure)
+	}
+}
+
 // The list and the explanation need no running app.
 func TestCalls(t *testing.T) {
 	code, out, _ := run("/nowhere", "", "calls")
@@ -247,7 +265,7 @@ func TestStopped(t *testing.T) {
 		{[]string{"restore"}, Done, "one\ntwo\n"},
 		{[]string{"restore", "x"}, Refused, "restore: no copy is called x\n"},
 		{[]string{"restore", "x", "y"}, WrongUse, "use: restore [<copy>]\n"},
-		{[]string{"other"}, WrongUse, "use: calls | calls <name> | call <name> ['{json}' | -] | restore [<copy>]\n"},
+		{[]string{"other"}, WrongUse, "use: calls | calls <name> | call <name> ['{json}' | -] | run <name> ['{json}' | -] | restore [<copy>]\n"},
 	} {
 		if code, out, errs := runIn(env, "", tt.args...); code != tt.code || out+errs != tt.want {
 			t.Errorf("%q = %d %q, want %d %q", tt.args, code, out+errs, tt.code, tt.want)

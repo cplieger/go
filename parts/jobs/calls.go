@@ -44,6 +44,10 @@ type StartedJob struct {
 	How job.HowStarted `json:"how"`
 }
 
+// hold is how long jobs.wait waits, less than a proxy in front lets a line be
+// silent.
+var hold = 50 * time.Second
+
 type one struct {
 	ID string `path:"id"`
 }
@@ -93,6 +97,20 @@ func calls(r *job.Runner, shows []string) []api.Call {
 				rec, ok := r.Get(in.ID)
 				if !ok {
 					return rec, refusal(job.ErrUnknownJob)
+				}
+				return rec, nil
+			}),
+		},
+		{
+			Name: "jobs.wait", Method: http.MethodGet, Path: "/api/jobs/{id}/wait", Needs: Read.Name, Hold: hold, Codes: []api.Code{NoJob},
+			About: "Waits until a background job has ended and shows it. After fifty seconds it shows the job as it is: ask again.",
+			Handle: api.Do(func(ctx context.Context, in one) (job.Job, error) {
+				rec, err := r.Wait(ctx, in.ID)
+				if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+					return after(r, in.ID, nil)
+				}
+				if err != nil {
+					return rec, refusal(err)
 				}
 				return rec, nil
 			}),

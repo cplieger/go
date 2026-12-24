@@ -5,7 +5,7 @@ For JSON from another program, beside Go's own `encoding/json/v2`: a limit on th
 ```go
 var page struct {
 	Items []struct {
-		ID   jsonx.Int      `json:"id"`   // 12, "12", "" or null; anything else is an error
+		ID   jsonx.Int      `json:"id"`   // 12, 12.0, "12", "" or null; anything else is an error
 		Year jsonx.LooseInt `json:"year"` // anything else is 0
 	} `json:"items"`
 }

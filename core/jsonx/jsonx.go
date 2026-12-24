@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"strconv"
 	"strings"
 )
@@ -51,8 +52,8 @@ func Unmarshal(data []byte, v any, most int, opts ...json.Options) error {
 	return json.Unmarshal(data, v, append([]json.Options{json.MatchCaseInsensitiveNames(true)}, opts...)...)
 }
 
-// Int is a whole number that may come as 12, "12", "" or null; the last two
-// are 0. Anything else is an error.
+// Int is a whole number that may come as 12, 12.0, "12", "" or null; the last
+// two are 0. Anything else is an error.
 type Int int64
 
 // LooseInt is an Int for which everything that is no whole number is 0, for a
@@ -85,9 +86,11 @@ func number(b []byte) (int64, error) {
 	} else if text == "null" {
 		return 0, nil
 	}
-	n, err := strconv.ParseInt(text, 10, 64)
-	if err != nil {
-		return 0, fmt.Errorf("%.40q is not a whole number", text)
+	if n, err := strconv.ParseInt(text, 10, 64); err == nil {
+		return n, nil
 	}
-	return n, nil
+	if f, err := strconv.ParseFloat(text, 64); err == nil && f == math.Trunc(f) && math.Abs(f) <= MaxSafeInteger {
+		return int64(f), nil
+	}
+	return 0, fmt.Errorf("%.40q is not a whole number", text)
 }

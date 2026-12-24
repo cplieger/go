@@ -95,11 +95,15 @@ func (e *Env) Int(name string, def, least, most int) int {
 	return n
 }
 
-// Duration returns a time such as 30s, 1h30m or 6h, not below 0.
+// Duration returns a time such as 30s, 1h30m or 6h, not below 0. "off" is 0,
+// for what happens every so often or not at all.
 func (e *Env) Duration(name string, def time.Duration) time.Duration {
 	v := e.get(name)
-	if v == "" {
+	switch strings.ToLower(v) {
+	case "":
 		return def
+	case "off":
+		return 0
 	}
 	d, err := time.ParseDuration(v)
 	if err != nil || d < 0 {
@@ -141,6 +145,16 @@ func (e *Env) Secret(name string) masked.Secret {
 		return masked.NewSecret(secret)
 	}
 	return masked.Secret{}
+}
+
+// MustSecret is Secret; it is wrong if there is none.
+func (e *Env) MustSecret(name string) masked.Secret {
+	before := len(e.errs)
+	s := e.Secret(name)
+	if s.IsZero() && len(e.errs) == before {
+		e.wrong(name, "it is missing; set it, or %s_FILE to the path of a file that holds it", name)
+	}
+	return s
 }
 
 // blank reports whether s has nothing a person can see, such as a line end or

@@ -21,7 +21,7 @@ handler, err := api.New(api.Config{
 go runner.Run(ctx) // without it no job runs
 ```
 
-- **jobs:** `jobs.list`, `jobs.get`, `jobs.leave`, `jobs.cancel`, and with `Start` one call per kind: the kind `scan` is started by `scan.start`.
+- **jobs:** `jobs.list`, `jobs.get`, `jobs.wait` for the end of one, `jobs.leave`, `jobs.cancel`, and with `Start` one call per kind: the kind `scan` is started by `scan.start`.
 - **problems:** `problems.list`, what is wrong right now, since when, and what helps.
 - **settings:** for each section of an app's settings a call to read, to save and to try it, and for all together the fields, the history, export and import. It stands on `bolttable/settings`.
 - **copies:** `copies.list`, `copies.check`, `copies.restore` and `copies.take_back` for `bolttable/copies`. Making one is a job of the kind `copy`: `jobs.Start(runner, "copy", "/api/copies", copies.Make.Name, ...)`.

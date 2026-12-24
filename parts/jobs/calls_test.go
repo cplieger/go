@@ -10,8 +10,10 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/cplieger/go/api"
+	"github.com/cplieger/go/process/command"
 	"github.com/cplieger/go/process/job"
 )
 
@@ -96,10 +98,70 @@ func TestCalls(t *testing.T) {
 	send("admin", "POST", "/api/jobs/"+waits+"/cancel", "", 409, `job_ended`)
 	send("admin", "GET", "/api/jobs/none", "", 404, `no_such_job`)
 	send("bob", "GET", "/api/jobs/"+id, "", 200, `"state":"running"`)
+	send("bob", "GET", "/api/jobs/none/wait", "", 404, `no_such_job`)
 	if d := string(h.Describe()); !strings.Contains(d, `"interrupted"`) || !strings.Contains(d, `"jobs"`) {
 		t.Error("the description misses the states, or that jobs tell their changes")
 	}
 	if !heard.Load() {
 		t.Error("the app's own Changed was not called")
+	}
+}
+
+// The command "run" stays until the job has ended, however often it must ask,
+// and its exit code is how that went.
+func TestRunCommand(t *testing.T) {
+	hold = 20 * time.Millisecond
+	defer func() { hold = 50 * time.Second }()
+	quiet := slog.New(slog.DiscardHandler)
+	r, calls, err := New(t.Context(), job.Config{Log: quiet, Kinds: []job.Kind{{Name: "scan", Work: func(ctx context.Context, w *job.Run) error {
+		time.Sleep(100 * time.Millisecond)
+		switch w.Job().Target {
+		case "good":
+			return nil
+		case "part":
+			return job.Miss("one_away", nil)
+		}
+		return job.Fail("all_away", nil)
+	}}}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type scan struct {
+		Body struct {
+			What string `json:"what"`
+		}
+	}
+	calls = append(calls, Start(r, "scan", "/api/scan", "scan.start", "Scans.", func(_ context.Context, in scan) (string, any, error) { return in.Body.What, nil, nil }))
+	h, err := api.New(api.Config{
+		Title: "t", Version: "1.0", Log: quiet, Calls: calls, Permissions: []api.Permission{Read, Stop, {Name: "scan.start", About: "Scan."}},
+		Guard: func(r *http.Request, _ string) (*api.Who, error) {
+			return &api.Who{ID: "server", Context: r.Context()}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	over := make(chan struct{})
+	go func() { r.Run(ctx); close(over) }()
+	defer func() { stop(); <-over }()
+	for what, want := range map[string]struct {
+		code      int
+		out, errs string
+	}{
+		"good": {command.Done, `"state":"done"`, ""},
+		"part": {command.Done, `"code":"one_away"`, ""},
+		"bad":  {command.Refused, `"state":"failed"`, "failed all_away"},
+	} {
+		var out, errs strings.Builder
+		code := command.Run(t.Context(), command.Env{
+			Out: &out, Err: &errs, Describe: h.Describe(),
+			Open: func(context.Context) (http.Handler, func() error, error) {
+				return h.Bare(), func() error { return nil }, nil
+			},
+		}, []string{"run", "scan.start", `{"what": "` + what + `"}`})
+		if code != want.code || !strings.Contains(out.String(), want.out) || strings.Count(out.String(), "\n") != 1 || !strings.Contains(errs.String(), want.errs) {
+			t.Errorf("run %s = %d, %q, %q; want %d, one line with %s, and %q", what, code, out.String(), errs.String(), want.code, want.out, want.errs)
+		}
 	}
 }

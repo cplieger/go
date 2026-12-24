@@ -6,8 +6,8 @@ The few settings an app takes from its environment, with everything that is wron
 env := envx.New(os.LookupEnv)
 listen := env.String("LISTEN_ADDR", ":8080")
 workers := env.Int("WORKERS", 4, 1, 64)
-every := env.Duration("SCAN_EVERY", 6*time.Hour)
-token := env.Secret("GITHUB_TOKEN") // or the file GITHUB_TOKEN_FILE names
+every := env.Duration("SCAN_EVERY", 6*time.Hour) // "off" is 0
+token := env.Secret("GITHUB_TOKEN") // or the file GITHUB_TOKEN_FILE names; MustSecret if the app needs it
 if err := env.Err(); err != nil {
 	return err
 }

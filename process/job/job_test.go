@@ -640,3 +640,21 @@ func TestCrowd(t *testing.T) {
 		t.Errorf("%d jobs accepted, %d stored", n, len(store.recs))
 	}
 }
+
+// The zero Run lets a test call the work alone.
+func TestZeroRun(t *testing.T) {
+	w := new(Run)
+	w.Progress(1, 2)
+	w.Phase("reading")
+	if w.Input() != nil || w.Job().ID != "" || w.End(Partly, "one_away").Code != "one_away" {
+		t.Error("the zero Run belongs to a job")
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	if save, err := w.Saving(ctx); err != nil || save.Err() != nil {
+		t.Errorf("Saving = %v, want nil", err)
+	}
+	stop()
+	if _, err := w.Saving(ctx); err == nil {
+		t.Error("Saving after a cancel gave no error")
+	}
+}

@@ -5,6 +5,7 @@
 //	app calls people.make  says what one takes and answers
 //	app call people.make '{"name": "Ann"}'
 //	app call pictures.save '{"id": 7}' < picture.png
+//	app run scan.start     starts a job and waits for its end
 //
 // reaches every one of them. Nothing is written per call: names, places of
 // the fields and permissions come from the app's own OpenAPI description, so
@@ -28,13 +29,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cplieger/go/process/job"
 	"github.com/cplieger/go/process/ownersock"
 )
 
 // The exit codes of [Run], part of what an app promises.
 const (
 	Done       = 0 // the app answered with success
-	Refused    = 1 // the app refused, or a command of Env.Stopped failed
+	Refused    = 1 // the app refused, or what "run" or a command of Env.Stopped did failed
 	WrongUse   = 2 // the command line is wrong; nothing was sent
 	NotReached = 3 // no app answers at the socket; nothing was sent
 	NotSure    = 4 // the app failed or gave no answer; look before you repeat
@@ -85,10 +87,10 @@ type Env struct {
 	Describe []byte // the app's OpenAPI description
 	Socket   string // the running app's socket
 
-	// Open, for an app without a socket, runs a call in the command's own
-	// process while the app is stopped. It locks and opens the app's files,
-	// fails if the app holds them, and returns the calls and what closes the
-	// files again.
+	// Open runs a call in the command's own process while the app is stopped:
+	// always without a Socket, else when no app answers there. It locks and
+	// opens the app's files, fails if the app holds them, and returns the calls
+	// and what closes the files again. For "run" it also starts the app's jobs.
 	Open func(context.Context) (http.Handler, func() error, error)
 
 	// Stopped are commands of the app's own that need the app stopped, such as
@@ -110,10 +112,10 @@ type Stopped struct {
 // ErrUse is a wrong command line.
 var ErrUse = errors.New("wrong use")
 
-// Run is the commands "calls" and "call", and those of e.Stopped; args begins
-// with one of them. It
-// returns the exit code. What the app answered goes to Out as it came, JSON
-// with a line end behind it; words about the command itself go to Err.
+// Run is the commands "calls", "call" and "run", and those of e.Stopped; args
+// begins with one of them. It returns the exit code. What the app answered goes
+// to Out as it came, JSON with a line end behind it; words about the command
+// itself go to Err.
 func Run(ctx context.Context, e Env, args []string) int {
 	calls, err := read(e.Describe)
 	if err != nil {
@@ -125,14 +127,18 @@ func Run(ctx context.Context, e Env, args []string) int {
 	case len(args) == 2 && args[0] == "calls":
 		return e.explain(calls, args[1])
 	case (len(args) == 2 || len(args) == 3) && args[0] == "call":
-		return e.call(ctx, calls, args[1:])
+		w := &way{Env: e}
+		return w.end(w.call(ctx, calls, args[1:], e.Out))
+	case (len(args) == 2 || len(args) == 3) && args[0] == "run":
+		w := &way{Env: e}
+		return w.end(w.run(ctx, calls, args[1:]))
 	}
 	if len(args) > 0 {
 		if i := slices.IndexFunc(e.Stopped, func(s Stopped) bool { return s.Name == args[0] }); i >= 0 {
 			return e.stopped(ctx, e.Stopped[i], args[1:])
 		}
 	}
-	return e.fail(WrongUse, "use: calls | calls <name> | call <name> ['{json}' | -]%s", e.others())
+	return e.fail(WrongUse, "use: calls | calls <name> | call <name> ['{json}' | -] | run <name> ['{json}' | -]%s", e.others())
 }
 
 func (e Env) stopped(ctx context.Context, s Stopped, args []string) int {
@@ -196,38 +202,79 @@ func (e Env) unknown(calls []call, name string) int {
 	return e.fail(WrongUse, "no call %q; \"calls\" lists all", name)
 }
 
-func (e Env) call(ctx context.Context, calls []call, args []string) int {
+// way is where the calls of one command go: to the running app, or to what
+// Open gave.
+type way struct {
+	Env
+	calls      http.Handler // nil while Open was not needed
+	closeFiles func() error
+}
+
+func (w *way) end(code int) int {
+	if w.closeFiles != nil {
+		if err := w.closeFiles(); err != nil {
+			return w.fail(NotSure, "the app's files did not close well: %v", err)
+		}
+	}
+	return code
+}
+
+// run calls what starts a job, waits for the job and gives it as it ended.
+func (w *way) run(ctx context.Context, calls []call, args []string) int {
+	var answer bytes.Buffer
+	var started struct {
+		Job job.Job `json:"job"`
+	}
+	code := w.call(ctx, calls, args, &answer)
+	if code == Done && (json.Unmarshal(answer.Bytes(), &started) != nil || started.Job.ID == "") {
+		code = w.fail(NotSure, "%s was called, but it starts no job to wait for", args[0])
+	}
+	for code == Done {
+		answer.Reset()
+		if code = w.call(ctx, calls, []string{"jobs.wait", `{"id": ` + strconv.Quote(started.Job.ID) + `}`}, &answer); code != Done {
+			break
+		}
+		var now job.Job
+		if err := json.Unmarshal(answer.Bytes(), &now); err != nil {
+			code = w.fail(NotSure, "the job cannot be read: %v", err)
+		} else if now.State == job.Done || now.State == job.Partly {
+			break
+		} else if now.State.Ended() {
+			code = w.fail(Refused, "the job ended as %s %s", now.State, now.Code)
+		}
+	}
+	_, _ = answer.WriteTo(w.Out)
+	return code
+}
+
+func (w *way) call(ctx context.Context, calls []call, args []string, out io.Writer) int {
 	c, ok := find(calls, args[0])
 	if !ok {
-		return e.unknown(calls, args[0])
+		return w.unknown(calls, args[0])
 	}
 	input := []byte("{}")
 	if len(args) == 2 {
 		input = []byte(args[1])
 		if args[1] == "-" {
 			var err error
-			if input, err = io.ReadAll(io.LimitReader(e.In, maxInput+1)); err != nil {
-				return e.fail(WrongUse, "cannot read the input: %v", err)
+			if input, err = io.ReadAll(io.LimitReader(w.In, maxInput+1)); err != nil {
+				return w.fail(WrongUse, "cannot read the input: %v", err)
 			}
 			if len(input) > maxInput {
-				return e.fail(WrongUse, "the input is longer than %d MiB", maxInput>>20)
+				return w.fail(WrongUse, "the input is longer than %d MiB", maxInput>>20)
 			}
 		}
 	}
-	req, err := c.request(ctx, input, e.In)
+	req, err := c.request(ctx, input, w.In)
 	if err != nil {
-		return e.fail(WrongUse, "%s: %v", c.Name, err)
+		return w.fail(WrongUse, "%s: %v", c.Name, err)
 	}
-	send := e.overSocket
-	if e.Open != nil {
-		send = e.here
-	}
-	status, kind, code := send(req)
+	status, kind, code := w.send(req, out)
 	if status == 0 {
 		return code
 	}
 	if strings.HasPrefix(kind, asJSON) {
-		fmt.Fprintln(e.Out)
+		fmt.Fprintln(out)
 	}
 	switch {
 	case code != Done:
@@ -240,52 +287,65 @@ func (e Env) call(ctx context.Context, calls []call, args []string) int {
 	return NotSure
 }
 
-// overSocket sends req to the running app and copies the answer to Out. It
-// returns the answer's status and kind; without a whole answer it has said
-// why and returns the exit code.
-func (e Env) overSocket(req *http.Request) (status int, kind string, code int) {
-	resp, err := ownersock.Client(e.Socket).Do(req) //nolint:gosec // G704: the client reaches the app's socket whatever the address says
-	if err != nil {
-		if ue, ok := errors.AsType[*url.Error](err); ok {
-			err = ue.Err // without the address, which holds parts of the input
+// send sends req and copies the answer to out. It returns the answer's status
+// and kind; without a whole answer it has said why and returns the exit code.
+func (w *way) send(req *http.Request, out io.Writer) (status int, kind string, code int) {
+	if w.calls == nil && w.Socket != "" {
+		resp, err := ownersock.Client(w.Socket).Do(req) //nolint:gosec // G704: the client reaches the app's socket whatever the address says
+		if err == nil {
+			return w.copy(resp, out)
 		}
-		if errors.Is(err, ownersock.ErrNotReached) {
-			return 0, "", e.fail(NotReached, "%v", err)
+		if w.Open == nil || !errors.Is(err, ownersock.ErrNotReached) {
+			return 0, "", w.unanswered(err)
 		}
-		return 0, "", e.fail(NotSure, "no answer, the app may have ended or refused this user: %v", err)
+		// Nothing of req was read, so the calls of Open can have it.
 	}
+	if w.calls == nil {
+		h, closeFiles, err := w.Open(req.Context())
+		if err != nil {
+			return 0, "", w.fail(NotReached, "%v", err)
+		}
+		w.calls, w.closeFiles = h, closeFiles
+	}
+	return w.here(req, out)
+}
+
+func (w *way) copy(resp *http.Response, out io.Writer) (status int, kind string, code int) {
 	defer resp.Body.Close()
-	if _, err := io.Copy(e.Out, resp.Body); err != nil {
-		return 0, "", e.fail(NotSure, "the answer broke off: %v", err)
+	if _, err := io.Copy(out, resp.Body); err != nil {
+		return 0, "", w.fail(NotSure, "the answer broke off: %v", err)
 	}
 	return resp.StatusCode, resp.Header.Get("Content-Type"), Done
 }
 
-// here serves req in this process, for a stopped app.
-func (e Env) here(req *http.Request) (status int, kind string, code int) {
-	h, closeFiles, err := e.Open(req.Context())
-	if err != nil {
-		return 0, "", e.fail(NotReached, "%v", err)
+func (w *way) unanswered(err error) int {
+	if ue, ok := errors.AsType[*url.Error](err); ok {
+		err = ue.Err // without the address, which holds parts of the input
 	}
-	w := &answer{out: e.Out, header: http.Header{}}
+	if errors.Is(err, ownersock.ErrNotReached) {
+		return w.fail(NotReached, "%v", err)
+	}
+	return w.fail(NotSure, "no answer, the app may have ended or refused this user: %v", err)
+}
+
+// here serves req in this process, for a stopped app.
+func (w *way) here(req *http.Request, out io.Writer) (status int, kind string, code int) {
+	a := &answer{out: out, header: http.Header{}}
 	defer func() {
 		if p := recover(); p != nil {
-			status, code = 0, e.fail(NotSure, "the call crashed: %v", p)
-		}
-		if err := closeFiles(); err != nil {
-			code = e.fail(NotSure, "the app's files did not close well: %v", err)
+			status, code = 0, w.fail(NotSure, "the call crashed: %v", p)
 		}
 	}()
 	if req.Body == nil {
 		req.Body = http.NoBody
 	}
 	req.RemoteAddr, req.RequestURI = "@", req.URL.RequestURI() // as from a socket
-	h.ServeHTTP(w, req)
-	w.WriteHeader(http.StatusOK)
-	if w.err != nil {
-		return 0, "", e.fail(NotSure, "the answer broke off: %v", w.err)
+	w.calls.ServeHTTP(a, req)
+	a.WriteHeader(http.StatusOK)
+	if a.err != nil {
+		return 0, "", w.fail(NotSure, "the answer broke off: %v", a.err)
 	}
-	return w.status, w.header.Get("Content-Type"), Done
+	return a.status, a.header.Get("Content-Type"), Done
 }
 
 // answer is an http.ResponseWriter that writes the body to out.

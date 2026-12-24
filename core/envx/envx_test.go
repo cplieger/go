@@ -13,7 +13,7 @@ func from(m map[string]string) *Env {
 }
 
 func TestValues(t *testing.T) {
-	e := from(map[string]string{"S": " x ", "EMPTY": " ", "YES": "On", "NO": "0", "N": "-7", "D": "1h30m", "SECRET": " geheim\n"})
+	e := from(map[string]string{"S": " x ", "EMPTY": " ", "YES": "On", "NO": "0", "N": "-7", "D": "1h30m", "OFF": "Off", "SECRET": " geheim\n"})
 	for name, ok := range map[string]bool{
 		"string":         e.String("S", "d") == "x",
 		"string, none":   e.String("NONE", "d") == "d",
@@ -25,8 +25,10 @@ func TestValues(t *testing.T) {
 		"number":         e.Int("N", 1, -10, 10) == -7,
 		"number, none":   e.Int("NONE", 1, 5, 10) == 1,
 		"duration":       e.Duration("D", 0) == 90*time.Minute,
+		"duration, off":  e.Duration("OFF", time.Second) == 0,
 		"duration, none": e.Duration("NONE", time.Second) == time.Second,
 		"secret":         e.Secret("SECRET").Reveal() == " geheim",
+		"must, secret":   e.MustSecret("SECRET").Reveal() == " geheim",
 		"secret, none":   e.Secret("NONE").IsZero(),
 	} {
 		if !ok {
@@ -42,7 +44,7 @@ func TestValues(t *testing.T) {
 // be a password.
 func TestMistakes(t *testing.T) {
 	e := from(map[string]string{
-		"B1": "maybe", "B2": "hunter2-geheim", "N1": "80a", "N2": "99999", "N3": "geheim", "D1": "30", "D2": "-1s", "D3": "30 geheime Sekunden",
+		"B1": "maybe", "B2": "hunter2-geheim", "N1": "80a", "N2": "99999", "N3": "geheim", "D1": "30", "D2": "-1s", "D3": "30 geheime Sekunden", "S1": " ",
 	})
 	if e.Bool("B1", true) != true || e.Int("N1", 5, 0, 10) != 5 || e.Duration("D1", time.Hour) != time.Hour {
 		t.Error("a wrong setting did not give the default")
@@ -53,6 +55,8 @@ func TestMistakes(t *testing.T) {
 	e.Duration("D2", 0)
 	e.Duration("D3", 0)
 	e.Must("NONE")
+	e.MustSecret("S1")
+	e.MustSecret("S2")
 	const want = `setting B1: "maybe" is neither true nor false
 setting N1: "80a" is no whole number from 0 to 10
 setting D1: "30" is no time such as 30s, 1h30m or 6h
@@ -61,7 +65,9 @@ setting N2: "99999" is no whole number from 1 to 65535
 setting N3: its value is no whole number from 1 to 65535
 setting D2: "-1s" is no time such as 30s, 1h30m or 6h
 setting D3: its value is no time such as 30s, 1h30m or 6h
-setting NONE: it is missing`
+setting NONE: it is missing
+setting S1: it is empty; set it, or leave it out
+setting S2: it is missing; set it, or S2_FILE to the path of a file that holds it`
 	if got := e.Err().Error(); got != want {
 		t.Errorf("Err:\n%s\nwant:\n%s", got, want)
 	}
