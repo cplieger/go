@@ -6,14 +6,13 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
-	"net/textproto"
 	"net/url"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -23,116 +22,107 @@ import (
 	"github.com/cplieger/go/outbound/internal/proxyrule"
 )
 
-// proxyHandshakeTimeout bounds the proxy's TLS and tunnel handshake when the
-// dial has no earlier deadline, as TLSHandshakeTimeout bounds the origin's.
-const proxyHandshakeTimeout = 10 * time.Second
+const (
+	// proxyHandshakeTimeout bounds the talk with a proxy once it is connected.
+	proxyHandshakeTimeout = 10 * time.Second
 
-// maxConnectResponse caps the bytes read for a CONNECT answer, which is a
-// status line and a few headers.
-const maxConnectResponse = 16 << 10
+	// maxConnectResponse is how much of a CONNECT answer is read.
+	maxConnectResponse = 16 << 10
+)
 
 // WithProxy sends each new connection through the http, https or socks5 proxy
-// fn names, or direct when it answers nil. The target is checked as on a
-// direct dial and reached through a tunnel to a checked IP, so the proxy
-// resolves no host outside [WithFixedHosts]. fn is asked per new connection
-// about scheme://host:port/, must depend on the URL alone, and a changed
-// answer reaches new connections only. The origin's TLS runs in the dial, ALPN
-// following Protocols, so an HTTP/2 server can fail an Upgrade request. A nil
-// fn is ignored; docs/transport.md "Through a proxy" has the rules.
+// that fn names, or directly when it answers nil. Every request goes through a
+// tunnel, http ones too, so the proxy must allow CONNECT to each allowed port.
+// The proxy is given a checked address, or a name of [WithFixedHosts]; the
+// proxy's own address is the app's setting and is not checked.
+//
+// fn is asked once per new connection, about scheme://host:port/, and must
+// decide by the URL alone, since later requests share the connection. TLS to
+// the server runs inside the dial, so a request that needs HTTP/1, such as an
+// Upgrade, can fail against an HTTP/2 server: turn HTTP/2 off for such a client.
 func WithProxy(fn func(*http.Request) (*url.URL, error)) TransportOption {
-	return func(c *transportConfig) {
+	return func(g *guard) {
 		if fn != nil {
-			c.proxy = fn
+			g.proxy = fn
 		}
 	}
 }
 
-// WithProxyTLS sets the TLS configuration for an https proxy, copied when the
-// option is applied. Without it the proxy's certificate is verified against
-// the system roots. An empty ServerName takes the proxy URL's host. A nil
-// config is ignored.
+// WithProxyTLS sets the TLS configuration for an https proxy, copied here.
+// Without it the system's roots and the proxy URL's host are used.
 func WithProxyTLS(cfg *tls.Config) TransportOption {
-	return func(c *transportConfig) {
+	return func(g *guard) {
 		if cfg != nil {
-			c.proxyTLS = cfg.Clone()
+			g.proxyTLS = cfg.Clone()
 		}
 	}
 }
 
-// WithFixedHosts names the hosts a proxy reaches by name: the tunnel names the
-// requested host, unresolved, so a proxy allowing by name admits it. An entry
-// with a leading dot admits each host under it that the address check accepts,
-// never the bare name. Any other host, a redirect off the list included, takes
-// the checked-IP tunnel. The set must be fixed in code, never from a setting, a
-// request or an upstream answer; later calls replace it. Case and one trailing
-// dot are ignored. An entry that, its dot aside, is not a host name the address
-// check accepts fails every proxied dial with [ProxyFixedHostInvalid].
+// WithFixedHosts names hosts the proxy is asked for by name, unresolved and
+// unchecked, for a proxy that allows by name. An entry with a leading dot is for
+// every name below it, not for itself. Fix the list in code: never fill it from
+// a setting, a request or an answer. An entry that is no public host name fails
+// every connection through the proxy with [ProxyFixedHostInvalid].
 func WithFixedHosts(hosts ...string) TransportOption {
-	return func(c *transportConfig) {
-		c.fixedHosts, c.fixedHostsInvalid = canonicalFixedHosts(hosts)
-	}
-}
-
-// canonicalFixedHosts returns hosts lowercase without the trailing dot, a
-// suffix entry keeping its leading dot, and whether any entry is refused.
-func canonicalFixedHosts(hosts []string) ([]string, bool) {
-	out := make([]string, 0, len(hosts))
-	for _, h := range hosts {
-		name, err := normalizeHostForValidation(h)
-		if err != nil || canonicalHostError(strings.TrimPrefix(name, ".")) != nil {
-			return nil, true
+	return func(g *guard) {
+		g.fixed, g.fixedBad = nil, false
+		for _, h := range hosts {
+			name := strings.TrimSuffix(h, ".")
+			g.fixedBad = g.fixedBad || checkName(strings.TrimPrefix(name, ".")) != nil
+			g.fixed = append(g.fixed, urlform.FoldHostASCII(name))
 		}
-		out = append(out, urlform.FoldHostASCII(name))
 	}
-	return out, false
 }
 
-// ProxyReason names why a dial through a proxy failed. Its String is the
-// snake_case label the error and the log line carry.
+// fixedName returns host in lowercase when [WithFixedHosts] lists it, else "".
+func (g *guard) fixedName(host string) string {
+	name := urlform.FoldHostASCII(strings.TrimSuffix(host, "."))
+	for _, f := range g.fixed {
+		listed := name == f || strings.HasPrefix(f, ".") && strings.HasSuffix(name, f)
+		if listed && checkName(name) == nil {
+			return name
+		}
+	}
+	return ""
+}
+
+// ProxyReason names why a connection through a proxy failed.
 type ProxyReason int
 
 const (
-	// ProxyFuncFailed means the WithProxy function returned an error, which
-	// is dropped because it can quote the proxy URL.
+	// ProxyFuncFailed means the [WithProxy] function returned an error. It is
+	// dropped, because it can quote the proxy's password.
 	ProxyFuncFailed ProxyReason = iota + 1
-	// ProxyInvalidURL means the proxy URL breaks a rule of
-	// [proxyrule.CheckURL] other than the scheme's, or names a zoned IP
-	// literal.
+	// ProxyInvalidURL means the proxy URL is malformed.
 	ProxyInvalidURL
 	// ProxySchemeRefused means the scheme is not http, https or socks5 in
-	// lowercase. socks5h is refused: the proxy would resolve the target
-	// unchecked.
+	// lowercase. A socks5h proxy would resolve the name itself, unchecked.
 	ProxySchemeRefused
-	// ProxyLookupFailed means the proxy's host name did not resolve.
+	// ProxyLookupFailed means the proxy's name did not resolve.
 	ProxyLookupFailed
-	// ProxyDialFailed means no address of the proxy took the connection.
+	// ProxyDialFailed means nothing took the connection at the proxy.
 	ProxyDialFailed
-	// ProxyTLSFailed means the TLS handshake with an https proxy failed, an
-	// untrusted certificate included.
+	// ProxyTLSFailed means the TLS handshake with an https proxy failed.
 	ProxyTLSFailed
-	// ProxyTimeout means the proxy handshake outlived the dial's deadline or
-	// 10 seconds.
+	// ProxyTimeout means the proxy did not open the tunnel in time.
 	ProxyTimeout
-	// ProxyAuthRequired means the proxy asked for credentials or refused the
-	// ones sent.
+	// ProxyAuthRequired means the proxy wants a login or refused the one sent.
 	ProxyAuthRequired
-	// ProxyRefused means the proxy refused the tunnel: a CONNECT answer
-	// other than 2xx, 407 or a retryable 5xx, or any other SOCKS5 failure
-	// reply. A CONNECT 501, 505, 506, 508, 510 or 511 is refused.
+	// ProxyRefused means the proxy refused the tunnel, in a way another try does
+	// not change.
 	ProxyRefused
-	// ProxyClosed means the proxy closed the connection before the tunnel
-	// opened.
+	// ProxyClosed means the proxy closed the connection before the tunnel was
+	// open.
 	ProxyClosed
-	// ProxyBadResponse means the proxy's answer was malformed, over the size
-	// limit, or followed by data before the client spoke.
+	// ProxyBadResponse means the proxy's answer was malformed or too long, or
+	// data followed it before the client spoke.
 	ProxyBadResponse
-	// ProxyFixedHostInvalid means a WithFixedHosts entry, less any leading
-	// dot, is not a host name the address check accepts.
+	// ProxyFixedHostInvalid means a [WithFixedHosts] entry is no public host
+	// name.
 	ProxyFixedHostInvalid
-	// ProxyUnavailable means the proxy failed on its side, usually because it
-	// could not reach the target: a CONNECT answer with a 5xx status other
-	// than ProxyRefused's six, or a SOCKS5 general failure, network or host
-	// unreachable, connection refused or TTL expired reply.
+	// ProxyUnavailable means the proxy failed on its side, most often because it
+	// did not reach the server: a 5xx another try can change, or the SOCKS5
+	// reply for it.
 	ProxyUnavailable
 )
 
@@ -152,8 +142,7 @@ var proxyReasonNames = [...]string{
 	ProxyUnavailable:      "unavailable",
 }
 
-// String returns the reason's snake_case label, or ProxyReason(n) for a value
-// outside the constants.
+// String returns the reason's snake_case name.
 func (r ProxyReason) String() string {
 	if r >= ProxyFuncFailed && int(r) < len(proxyReasonNames) {
 		return proxyReasonNames[r]
@@ -161,18 +150,15 @@ func (r ProxyReason) String() string {
 	return "ProxyReason(" + strconv.Itoa(int(r)) + ")"
 }
 
-// ProxyError is a failure at the proxy. It holds the proxy's host and port,
-// whenever [proxyrule.CheckURL] admits them and the host has no zone, and the
-// reason, never the URL or its userinfo. A refusal of the target is an
-// *Error, as on a direct dial.
+// ProxyError is a failure at the proxy. Its text is the reason and, once the
+// proxy URL passed the check, the proxy's host and port, never the login. A refusal of the
+// server's address is an *[Error], as without a proxy.
 type ProxyError struct {
-	cause  *causeHolder
+	cause  error
 	addr   string
 	Reason ProxyReason
 }
 
-// Error renders "ssrf proxy <host>:<port>: <reason>", or "ssrf proxy:
-// <reason>" when no valid host and port is known.
 func (e *ProxyError) Error() string {
 	if e.addr == "" {
 		return "ssrf proxy: " + e.Reason.String()
@@ -180,178 +166,70 @@ func (e *ProxyError) Error() string {
 	return "ssrf proxy " + e.addr + ": " + e.Reason.String()
 }
 
-// Unwrap returns the network, TLS or lookup error behind the failure, and nil
-// where the cause would be text from the proxy function or the proxy's answer.
-func (e *ProxyError) Unwrap() error { return e.cause.unwrap() }
+// Unwrap returns the network or TLS error behind the failure, nil when the
+// cause would be the proxy's own words.
+func (e *ProxyError) Unwrap() error { return e.cause }
 
-// proxyTarget is a validated proxy URL. addr is host and port joined, the
-// only part of the URL an error or log line may carry.
+// proxyTarget is a proxy URL that passed the check.
 type proxyTarget struct {
-	scheme, host, addr, user, pass string
-	socksAuth                      []byte
-	port                           uint16
-	auth                           bool
+	scheme, host, addr string
+	port               uint16
+	user               *url.Userinfo
 }
 
-const schemeSOCKS5 = "socks5"
-
-// The networks a tunnel carries.
-const (
-	networkTCP  = "tcp"
-	networkTCP4 = "tcp4"
-	networkTCP6 = "tcp6"
-)
-
-// CheckProxyURL reports whether u is a proxy URL [WithProxy] can use, with
-// no network call: it returns the *[ProxyError] a dial through u would fail
-// with before connecting, or nil. Userinfo is optional. A nil u is
-// [ProxyInvalidURL].
+// CheckProxyURL reports whether [WithProxy] can use u, with no network call: nil,
+// or the *[ProxyError] a connection through u would fail with. An app calls it at
+// start, to refuse a bad setting there.
 func CheckProxyURL(u *url.URL) error {
-	if u == nil {
-		return &ProxyError{Reason: ProxyInvalidURL}
-	}
-	if pt, reason := parseProxyURL(u); reason != 0 {
-		return &ProxyError{Reason: reason, addr: pt.addr}
+	if _, err := parseProxyURL(u); err != nil {
+		return err
 	}
 	return nil
 }
 
-// parseProxyURL validates u, returning its target and 0, or the target and
-// the reason u is unusable. [proxyrule.CheckURL], the one proxy URL grammar,
-// judges u first, and ruleReason names its refusal. Then socks5h is refused,
-// since its proxy would resolve the target unchecked, and a zoned IP literal,
-// which names an interface of this host. The target's addr is set whenever
-// the grammar admits u's host and port and the host has no zone, for the
-// error to carry.
-func parseProxyURL(u *url.URL) (*proxyTarget, ProxyReason) {
-	pt := &proxyTarget{scheme: u.Scheme, host: u.Hostname(), port: proxyDefaultPort(u.Scheme)}
-	if p := u.Port(); p != "" {
-		n, err := strconv.ParseUint(p, 10, 16)
-		if err != nil {
-			n = 0
-		}
-		pt.port = uint16(n)
+var proxyPorts = map[string]string{"http": "80", "https": "443", "socks5": "1080"}
+
+func parseProxyURL(u *url.URL) (*proxyTarget, *ProxyError) {
+	if u == nil {
+		return nil, &ProxyError{Reason: ProxyInvalidURL}
 	}
-	zoned := false
-	if a, err := netip.ParseAddr(pt.host); err == nil {
-		zoned = a.Zone() != ""
-	}
-	ruleErr := proxyrule.CheckURL(u)
-	// A refused URL still names a host and port the grammar admits alone.
-	if pt.port != 0 && !zoned && (ruleErr == nil || proxyrule.CheckURL(&url.URL{Scheme: "http", Host: u.Host}) == nil) {
-		pt.addr = net.JoinHostPort(pt.host, strconv.Itoa(int(pt.port)))
-	}
-	if ruleErr != nil {
-		return pt, ruleReason(ruleErr)
-	}
+	broken := proxyrule.CheckURL(u)
+	port, known := proxyPorts[u.Scheme]
+	t := &proxyTarget{scheme: u.Scheme, host: u.Hostname(), user: u.User}
 	switch {
-	case pt.scheme == "socks5h":
-		return pt, ProxySchemeRefused
-	case zoned:
-		return pt, ProxyInvalidURL
+	case broken == proxyrule.UnsupportedScheme, broken == 0 && !known:
+		return nil, &ProxyError{Reason: ProxySchemeRefused}
+	case broken != 0, strings.Contains(t.host, "%"): // a zone names an interface of this host
+		return nil, &ProxyError{Reason: ProxyInvalidURL}
 	}
-	if u.User != nil {
-		pt.auth, pt.user = true, u.User.Username()
-		pt.pass, _ = u.User.Password()
-		if pt.scheme == schemeSOCKS5 {
-			pt.socksAuth = socks5AuthMessage(pt.user, pt.pass)
-		}
+	if u.Port() != "" {
+		port = u.Port()
 	}
-	return pt, 0
+	n, _ := strconv.ParseUint(port, 10, 16) // CheckURL read it
+	t.port, t.addr = uint16(n), net.JoinHostPort(t.host, port)
+	return t, nil
 }
 
-// ruleReason is ssrf's reason for a refusal of [proxyrule.CheckURL]: an
-// unsupported scheme is ProxySchemeRefused, and any other error, a typed nil
-// included, ProxyInvalidURL.
-func ruleReason(err error) ProxyReason {
-	if pe, ok := errors.AsType[*proxyrule.Error](err); ok && pe != nil && pe.Reason == proxyrule.UnsupportedScheme {
-		return ProxySchemeRefused
-	}
-	return ProxyInvalidURL
-}
-
-// proxyDefaultPort is the port a proxy URL of scheme names when it gives
-// none, or 0 for a scheme with no proxy port.
-func proxyDefaultPort(scheme string) uint16 {
-	switch scheme {
-	case "http":
-		return 80
-	case "https":
-		return 443
-	case schemeSOCKS5, "socks5h":
-		return 1080
-	}
-	return 0
-}
-
-// proxyDialer holds SafeTransport's dials under WithProxy. direct is the
-// guarded direct dial it hands a connection fn routes direct; tr is the
-// transport it dials for, read at each TLS dial.
+// proxyDialer holds the dials of a transport with [WithProxy]. It reads tr's TLS
+// fields at each dial, so a change made to them after SafeTransport counts.
 type proxyDialer struct {
-	fn           func(*http.Request) (*url.URL, error)
-	direct       func(ctx context.Context, network, addr string) (net.Conn, error)
-	tls          *tls.Config
-	dialer       net.Dialer
-	resolver     Resolver
-	policy       AddressPolicy
-	allowedPorts map[uint16]struct{}
-	logger       *slog.Logger
-	tr           *http.Transport
-	fixedHosts   []string
-	fixedInvalid bool
-	denyKind     ErrorKind
+	*guard
+	tr *http.Transport
 }
 
-// dialHTTP is the transport's DialContext. With DialTLSContext set, net/http
-// calls it for http only, and dialTLS for https, so fn learns each
-// connection's scheme. Idle connections are pooled by scheme, host and port,
-// so a pooled connection carries the answer each of its requests would get.
+// dialHTTP is the transport's DialContext. Beside a DialTLSContext, net/http
+// calls it for http only, so each of the two knows its scheme.
 func (p *proxyDialer) dialHTTP(ctx context.Context, network, addr string) (net.Conn, error) {
-	return p.dial(ctx, "http", network, addr)
+	return p.route(ctx, "http", network, addr)
 }
 
-// dialTLS is the transport's DialTLSContext: the routed dial, then the
-// origin's TLS handshake under TLSHandshakeTimeout, returning the *tls.Conn
-// net/http reads the negotiated protocol from.
+// dialTLS is the transport's DialTLSContext: the tunnel, then TLS with the
+// server inside it.
 func (p *proxyDialer) dialTLS(ctx context.Context, network, addr string) (net.Conn, error) {
-	conn, err := p.dial(ctx, "https", network, addr)
+	conn, err := p.route(ctx, "https", network, addr)
 	if err != nil {
 		return nil, err
 	}
-	// A conn deadline, not a derived ctx: its expiry is an i/o timeout, while
-	// context.DeadlineExceeded reads as the caller's own deadline.
-	if d := p.tr.TLSHandshakeTimeout; d > 0 {
-		_ = conn.SetDeadline(time.Now().Add(d))
-	}
-	tc := tls.Client(conn, p.originTLSConfig(addr))
-	if err := tc.HandshakeContext(ctx); err != nil {
-		_ = conn.Close()
-		return nil, originHandshakeError(err)
-	}
-	_ = conn.SetDeadline(time.Time{})
-	return tc, nil
-}
-
-// originHandshakeError renders a failed origin handshake as fixed text, since
-// crypto/tls's own text names the certificate's hosts. A plain-HTTP answer
-// also wraps http.ErrSchemeMismatch, which net/http's client derives only
-// from a bare tls.RecordHeaderError (net/http/client.go, golang.org/issue/11111).
-func originHandshakeError(err error) error {
-	if _, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
-		return &dialError{msg: "dial: origin TLS certificate verification failed", cause: holdCause(err)}
-	}
-	if rh, ok := errors.AsType[tls.RecordHeaderError](err); ok && string(rh.RecordHeader[:]) == "HTTP/" {
-		err = fmt.Errorf("%w: %w", http.ErrSchemeMismatch, err)
-	}
-	return &dialError{msg: "dial: origin TLS handshake failed", cause: holdCause(err)}
-}
-
-// originTLSConfig is the transport's TLSClientConfig as it stands at this
-// dial, with ServerName defaulting to addr's host as net/http's own TLS dial
-// does. h2 is offered only when the transport registered an HTTP/2 client
-// (TLSNextProto["h2"]): net/http runs h2 on a connection only then, so an
-// HTTP/1-only transport would fail on an origin that picked h2.
-func (p *proxyDialer) originTLSConfig(addr string) *tls.Config {
 	cfg := &tls.Config{MinVersion: tls.VersionTLS12}
 	if p.tr.TLSClientConfig != nil {
 		cfg = p.tr.TLSClientConfig.Clone()
@@ -360,362 +238,191 @@ func (p *proxyDialer) originTLSConfig(addr string) *tls.Config {
 		cfg.ServerName, _, _ = net.SplitHostPort(addr)
 	}
 	if p.tr.TLSNextProto["h2"] == nil {
+		// net/http speaks HTTP/2 on this connection only when it set that up.
 		cfg.NextProtos = slices.DeleteFunc(slices.Clone(cfg.NextProtos), func(s string) bool { return s == "h2" })
 	}
-	return cfg
+	tc, err := handshake(ctx, conn, cfg, p.tr.TLSHandshakeTimeout)
+	if err != nil {
+		return nil, originTLSError(err)
+	}
+	return tc, nil
 }
 
-// dial routes one connection for scheme: direct with the guard when fn
-// answers nil, else through the proxy to what targets returns.
-func (p *proxyDialer) dial(ctx context.Context, scheme, network, addr string) (net.Conn, error) {
-	if err := refuseProtocols(ctx, p.tr, p.logger); err != nil {
-		return nil, err
-	}
-	host, port, err := net.SplitHostPort(addr)
-	if err != nil {
-		return p.direct(ctx, network, addr)
-	}
-	if portErr := checkAllowedPort(ctx, p.allowedPorts, p.logger, host, port, "dial"); portErr != nil {
-		return nil, portErr
-	}
-	u, fnErr := p.fn(routeRequest(ctx, scheme, net.JoinHostPort(host, port)))
-	switch {
-	case fnErr != nil:
-		return nil, p.fail(ctx, ProxyFuncFailed, "", nil)
-	case u == nil:
-		return p.direct(ctx, network, addr)
-	case network != networkTCP && network != networkTCP4 && network != networkTCP6:
-		orDefault(p.logger).Log(ctx, slog.LevelWarn, "ssrf dial blocked", "reason", "disallowed_network")
-		return nil, ssrfErr(KindNonPublicIP, "", "SSRF dial: disallowed network", nil).withValue(network)
-	}
-	pt, reason := parseProxyURL(u)
-	if reason != 0 {
-		return nil, p.fail(ctx, reason, pt.addr, nil)
-	}
-	if p.fixedInvalid {
-		return nil, p.fail(ctx, ProxyFixedHostInvalid, pt.addr, nil)
-	}
-	targets, err := p.targets(ctx, network, host)
+// route connects to addr directly or through the proxy the app names.
+func (p *proxyDialer) route(ctx context.Context, scheme, network, addr string) (net.Conn, error) {
+	host, port, err := p.splitAddr(ctx, "dial", addr)
 	if err != nil {
 		return nil, err
 	}
-	// checkAllowedPort has parsed the port, so this parse cannot fail.
-	portNum, _ := strconv.ParseUint(port, 10, 16)
-	return p.tunnel(ctx, pt, targets, uint16(portNum))
-}
-
-// targets returns what the tunnel names for host: its name when a
-// WithFixedHosts entry admits it, or the first maxDialIPs checked addresses,
-// kept to network's family as a direct dial is. A name has no family, so tcp4
-// and tcp6 refuse it.
-func (p *proxyDialer) targets(ctx context.Context, network, host string) ([]tunnelTarget, error) {
-	var out []tunnelTarget
+	asked := &http.Request{Method: http.MethodGet, URL: &url.URL{Scheme: scheme, Host: addr, Path: "/"}, Host: addr, Header: http.Header{}}
+	u, err := p.proxy(asked.WithContext(ctx))
+	if err != nil {
+		return nil, p.failed(ctx, &ProxyError{Reason: ProxyFuncFailed})
+	}
+	if u == nil {
+		return p.dial(ctx, network, addr)
+	}
+	t, bad := parseProxyURL(u)
+	if bad != nil {
+		return nil, p.failed(ctx, bad)
+	}
+	if p.fixedBad {
+		return nil, p.failed(ctx, &ProxyError{Reason: ProxyFixedHostInvalid, addr: t.addr})
+	}
 	if name := p.fixedName(host); name != "" {
-		if network == networkTCP {
-			out = append(out, tunnelTarget{name: name})
-		}
-	} else {
-		safe, err := resolveAndValidate(ctx, p.resolver, p.policy, p.logger, host, p.denyKind)
-		if err != nil {
-			return nil, err
-		}
-		for _, ip := range capDialList(ctx, p.logger, safe) {
-			if network == networkTCP || (network == networkTCP4) == ip.Is4() {
-				out = append(out, tunnelTarget{ip: ip})
-			}
+		return p.tunnel(ctx, t, []string{name}, port)
+	}
+	ips, err := p.resolve(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	var targets []string
+	for _, ip := range p.first(ctx, ips) {
+		if network == "tcp" || ip.Is4() == (network == "tcp4") {
+			targets = append(targets, ip.String())
 		}
 	}
-	if len(out) == 0 {
-		orDefault(p.logger).Log(ctx, slog.LevelDebug, "ssrf dial failed", "reason", "no_suitable_address")
+	if len(targets) == 0 {
 		return nil, &dialError{msg: "dial: no address of the network's family"}
 	}
-	return out, nil
+	return p.tunnel(ctx, t, targets, port)
 }
 
-// tunnelTarget is what a tunnel names: a host a WithFixedHosts entry admits,
-// sent as a name, or else a checked address, sent as a number.
-type tunnelTarget struct {
-	ip   netip.Addr
-	name string
-}
-
-func (t tunnelTarget) String() string {
-	if t.name != "" {
-		return t.name
-	}
-	return t.ip.String()
-}
-
-// fixedName returns host's canonical name when a WithFixedHosts entry admits
-// it, or "" when none does. A suffix match also requires host to pass the
-// address check, because the tunnel request carries host's own name.
-func (p *proxyDialer) fixedName(host string) string {
-	name, err := normalizeHostForValidation(host)
-	if err != nil {
-		return ""
-	}
-	for _, f := range p.fixedHosts {
-		if !strings.HasPrefix(f, ".") {
-			if urlform.EqualASCIIFold(name, f) {
-				return f
-			}
-		} else if len(name) > len(f) && urlform.EqualASCIIFold(name[len(name)-len(f):], f) &&
-			canonicalHostError(name) == nil {
-			return urlform.FoldHostASCII(name)
-		}
-	}
-	return ""
-}
-
-// routeRequest is the GET request for scheme://authority/ fn is asked about.
-func routeRequest(ctx context.Context, scheme, authority string) *http.Request {
-	req := &http.Request{
-		Method:     http.MethodGet,
-		URL:        &url.URL{Scheme: scheme, Host: authority, Path: "/"},
-		Proto:      "HTTP/1.1",
-		ProtoMajor: 1,
-		ProtoMinor: 1,
-		Header:     make(http.Header),
-		Host:       authority,
-	}
-	return req.WithContext(ctx)
-}
-
-// tunnel resolves the proxy once and opens a tunnel to each target in turn,
-// sharing the dial's deadline between them as a direct dial shares its
-// addresses', so a dialer Timeout bounds the tunnels under net/http's
-// deadline-free dial context.
-// Only a refusal, unavailable answer, close or timeout after the proxy has
-// the whole tunnel request moves on to the next target; any other failure is
-// the proxy's own and would repeat.
-func (p *proxyDialer) tunnel(ctx context.Context, pt *proxyTarget, targets []tunnelTarget, port uint16) (net.Conn, error) {
-	proxyIPs, err := p.proxyIPs(ctx, pt.host)
+// tunnel opens a tunnel to the first of targets the proxy reaches. They share
+// the dial's time as the addresses of a direct dial do.
+func (p *proxyDialer) tunnel(ctx context.Context, t *proxyTarget, targets []string, port uint16) (net.Conn, error) {
+	ips, err := p.proxyIPs(ctx, t.host)
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, dialAborted(ctx, p.logger)
+			return nil, dialEnded(ctx)
 		}
-		return nil, p.fail(ctx, ProxyLookupFailed, pt.addr, err)
+		return nil, p.failed(ctx, &ProxyError{Reason: ProxyLookupFailed, addr: t.addr, cause: err})
 	}
 	deadline := dialDeadline(ctx, &p.dialer)
-	var lastErr error
+	var last error
 	for i, target := range targets {
-		if ctx.Err() != nil {
-			return nil, dialAborted(ctx, p.logger)
-		}
-		attemptCtx, cancel := addrContext(ctx, deadline, len(targets)-i)
-		conn, reason, sent, cause := p.open(attemptCtx, pt, proxyIPs, target, port)
+		attempt, cancel := shareOf(ctx, deadline, len(targets)-i)
+		conn, asked, bad := p.open(attempt, t, ips, net.JoinHostPort(target, strconv.Itoa(int(port))))
 		cancel()
-		if reason == 0 {
+		if bad == nil {
 			return conn, nil
 		}
 		if ctx.Err() != nil {
-			return nil, dialAborted(ctx, p.logger)
+			return nil, dialEnded(ctx)
 		}
-		lastErr = p.fail(ctx, reason, pt.addr, cause)
-		if !sent || (reason != ProxyRefused && reason != ProxyUnavailable && reason != ProxyClosed && reason != ProxyTimeout) {
-			break
+		bad.addr = t.addr
+		last = p.failed(ctx, bad)
+		if !asked {
+			break // the proxy failed before it heard of the target
 		}
 	}
-	return nil, lastErr
+	return nil, last
 }
 
-// open dials the proxy and opens a tunnel to target and port, closing the
-// connection on failure and reporting whether the tunnel request was written
-// in full.
-// The dial is bounded by the dialer's timeout and ctx, the handshake by ctx's
-// deadline or proxyHandshakeTimeout, if earlier.
-func (p *proxyDialer) open(ctx context.Context, pt *proxyTarget, proxyIPs []netip.Addr, target tunnelTarget, port uint16) (net.Conn, ProxyReason, bool, error) {
-	raw, reason, cause := p.dialProxy(ctx, pt, proxyIPs)
-	if reason != 0 {
-		return nil, reason, false, cause
-	}
-	deadline := time.Now().Add(proxyHandshakeTimeout)
-	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
-		deadline = d
-	}
-	_ = raw.SetDeadline(deadline)
-	stop := context.AfterFunc(ctx, func() { _ = raw.SetDeadline(time.Unix(1, 0)) })
-	conn, reason, sent, cause := p.handshake(ctx, raw, pt, target, port)
-	if !stop() && reason == 0 {
-		reason = ProxyTimeout
-	}
-	if reason != 0 {
-		_ = raw.Close()
-		return nil, reason, sent, cause
-	}
-	_ = raw.SetDeadline(time.Time{})
-	return conn, 0, true, nil
-}
-
-// dialProxy connects to one of the proxy's addresses, each an IP literal. The
-// dialer runs no socket hook, the target's or the caller's: the proxy is the
-// one address the target policy does not judge.
-func (p *proxyDialer) dialProxy(ctx context.Context, pt *proxyTarget, ips []netip.Addr) (net.Conn, ProxyReason, error) {
-	d := p.dialer
-	d.Control, d.ControlContext = nil, nil
-	dialList := capDialList(ctx, p.logger, ips)
-	deadline := dialDeadline(ctx, &d)
-	var lastErr error
-	for i, ip := range dialList {
-		addrCtx, cancel := addrContext(ctx, deadline, len(dialList)-i)
-		conn, dialErr := d.DialContext(addrCtx, networkTCP, netip.AddrPortFrom(ip, pt.port).String())
-		cancel()
-		if dialErr == nil {
-			return conn, 0, nil
-		}
-		lastErr = dialErr
-	}
-	return nil, ProxyDialFailed, lastErr
-}
-
-// proxyIPs returns the proxy host's addresses, resolved with the transport's
-// resolver under the target lookup's budget.
+// proxyIPs returns the proxy's addresses.
 func (p *proxyDialer) proxyIPs(ctx context.Context, host string) ([]netip.Addr, error) {
-	if a, err := netip.ParseAddr(host); err == nil {
-		return []netip.Addr{a.Unmap()}, nil
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return []netip.Addr{ip.Unmap()}, nil
 	}
-	dnsCtx, cancel := context.WithTimeout(ctx, dnsLookupTimeout)
-	ips, err := p.resolver.LookupNetIP(dnsCtx, "ip", host)
-	cancel()
-	if err != nil {
-		return nil, err
-	}
-	if len(ips) == 0 {
-		return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
-	}
-	out := make([]netip.Addr, len(ips))
-	for i, ip := range ips {
-		out[i] = ip.Unmap()
-	}
-	return out, nil
+	return p.lookup(ctx, host)
 }
 
-// handshake opens the tunnel to target and port on conn, returning the
-// connection the transport speaks to the origin over and whether the tunnel
-// request was written in full. A failed write, empty or partial, is the proxy
-// connection's fault, so it reports false like a failure in the https proxy's
-// TLS or the SOCKS5 login.
-func (p *proxyDialer) handshake(ctx context.Context, conn net.Conn, pt *proxyTarget, target tunnelTarget, port uint16) (net.Conn, ProxyReason, bool, error) {
-	var req []byte
-	reply := httpConnectReply
-	switch pt.scheme {
-	case schemeSOCKS5:
-		if reason, cause := socks5Auth(conn, pt); reason != 0 {
-			return nil, reason, false, cause
+// open connects to the proxy and asks it for a tunnel to target. asked reports
+// a failure that another target may not meet. The end of ctx closes the
+// connection, so no read or write outlasts it, whatever the connection makes of
+// a deadline.
+func (p *proxyDialer) open(ctx context.Context, t *proxyTarget, ips []netip.Addr, target string) (_ net.Conn, asked bool, _ *ProxyError) {
+	d := p.dialer
+	d.Control, d.ControlContext = nil, nil // the proxy's address is the app's own choice
+	conn, err := dialEach(ctx, &d, "tcp", p.first(ctx, ips), t.port)
+	if err != nil {
+		return nil, false, &ProxyError{Reason: ProxyDialFailed, cause: err}
+	}
+	ctx, cancel := context.WithTimeout(ctx, proxyHandshakeTimeout)
+	defer cancel()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	talked, asked, bad := p.talk(ctx, conn, t, target)
+	if !stop() {
+		return nil, asked, &ProxyError{Reason: ProxyTimeout, cause: os.ErrDeadlineExceeded}
+	}
+	if bad != nil {
+		_ = conn.Close()
+		return nil, asked && bad.Reason != ProxyAuthRequired && bad.Reason != ProxyBadResponse, bad
+	}
+	return talked, true, nil
+}
+
+// talk asks for the tunnel on conn and returns the connection that leads
+// through it. asked reports that the whole request was sent.
+func (p *proxyDialer) talk(ctx context.Context, conn net.Conn, t *proxyTarget, target string) (_ net.Conn, asked bool, _ *ProxyError) {
+	if t.scheme == "socks5" {
+		if bad := socksLogin(conn, t.user); bad != nil {
+			return nil, false, bad
 		}
-		req, reply = socks5Request(target, port), socks5Reply
-	case "https":
-		tc := tls.Client(conn, p.proxyTLSConfig(pt.host))
-		if err := tc.HandshakeContext(ctx); err != nil {
-			if ioReason(err) == ProxyTimeout {
-				return nil, ProxyTimeout, false, err
-			}
-			return nil, ProxyTLSFailed, false, err
+		return conn, true, socksConnect(conn, target)
+	}
+	if t.scheme == "https" {
+		cfg := &tls.Config{MinVersion: tls.VersionTLS12}
+		if p.proxyTLS != nil {
+			cfg = p.proxyTLS.Clone()
+		}
+		if cfg.ServerName == "" {
+			cfg.ServerName = t.host
+		}
+		cfg.NextProtos = nil // CONNECT is spoken in HTTP/1.1
+		tc, err := handshake(ctx, conn, cfg, 0)
+		if err != nil {
+			return nil, false, &ProxyError{Reason: ProxyTLSFailed, cause: err}
 		}
 		conn = tc
-		fallthrough
-	default:
-		req = httpConnectRequest(pt, target, port)
 	}
-	if _, err := conn.Write(req); err != nil {
-		return nil, ioReason(err), false, err
+	req := "CONNECT " + target + " HTTP/1.1\r\nHost: " + target + "\r\n"
+	if t.user != nil {
+		pass, _ := t.user.Password()
+		req += "Proxy-Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte(t.user.Username()+":"+pass)) + "\r\n"
 	}
-	reason, cause := reply(conn)
-	return conn, reason, true, cause
+	if _, err := io.WriteString(conn, req+"\r\n"); err != nil {
+		return nil, false, closed(err)
+	}
+	return conn, true, connectAnswer(conn)
 }
 
-// proxyTLSConfig is the https proxy's TLS configuration for host. NextProtos
-// is cleared because CONNECT is spoken over HTTP/1.1.
-func (p *proxyDialer) proxyTLSConfig(host string) *tls.Config {
-	cfg := &tls.Config{MinVersion: tls.VersionTLS12}
-	if p.tls != nil {
-		cfg = p.tls.Clone()
-	}
-	if cfg.ServerName == "" {
-		cfg.ServerName = host
-	}
-	cfg.NextProtos = nil
-	return cfg
-}
+func closed(err error) *ProxyError { return &ProxyError{Reason: ProxyClosed, cause: err} }
 
-// httpConnectRequest is the CONNECT request for target and port, with the
-// proxy's Basic credentials when it has them.
-func httpConnectRequest(pt *proxyTarget, target tunnelTarget, port uint16) []byte {
-	authority := net.JoinHostPort(target.String(), strconv.Itoa(int(port)))
-	req := "CONNECT " + authority + " HTTP/1.1\r\nHost: " + authority + "\r\n"
-	if pt.auth {
-		req += "Proxy-Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte(pt.user+":"+pt.pass)) + "\r\n"
-	}
-	return []byte(req + "\r\n")
-}
-
-// httpConnectReply reads the proxy's answer to a CONNECT through a bounded
-// reader. Any status but 2xx is a failure (RFC 9110 section 9.3.6), and a 5xx
-// is a failure on the proxy's side unless retrying cannot change it.
-func httpConnectReply(conn net.Conn) (ProxyReason, error) {
-	lr := &io.LimitedReader{R: conn, N: maxConnectResponse}
-	br := bufio.NewReader(lr)
-	tp := textproto.NewReader(br)
-	line, err := tp.ReadLine()
-	if err == nil {
-		_, err = tp.ReadMIMEHeader()
-	}
+// connectAnswer reads the answer to a CONNECT, nil for an open tunnel.
+func connectAnswer(conn net.Conn) *ProxyError {
+	limited := &io.LimitedReader{R: conn, N: maxConnectResponse}
+	br := bufio.NewReader(limited)
+	resp, err := http.ReadResponse(br, &http.Request{Method: http.MethodConnect})
 	if err != nil {
-		return readReason(lr, err)
+		_, broken := errors.AsType[*net.OpError](err)
+		if limited.N > 0 && (broken || errors.Is(err, io.ErrUnexpectedEOF)) {
+			return closed(err)
+		}
+		return &ProxyError{Reason: ProxyBadResponse} // err quotes the answer
 	}
-	proto, rest, _ := strings.Cut(line, " ")
-	code, _, _ := strings.Cut(rest, " ")
-	status, convErr := strconv.Atoi(code)
 	switch {
-	case (proto != "HTTP/1.1" && proto != "HTTP/1.0") || len(code) != 3 || convErr != nil:
-		return ProxyBadResponse, nil
-	case status == http.StatusProxyAuthRequired:
-		return ProxyAuthRequired, nil
-	case proxyrule.RetryableConnectStatus(status):
-		return ProxyUnavailable, nil
-	case status/100 != 2:
-		return ProxyRefused, nil
+	case resp.StatusCode == http.StatusProxyAuthRequired:
+		return &ProxyError{Reason: ProxyAuthRequired}
+	case proxyrule.RetryableStatus(resp.StatusCode):
+		return &ProxyError{Reason: ProxyUnavailable}
+	case resp.StatusCode/100 != 2:
+		return &ProxyError{Reason: ProxyRefused}
 	case br.Buffered() > 0:
-		// Neither TLS nor HTTP/1.1 has the server speak first, so a byte
-		// already buffered is not the origin's.
-		return ProxyBadResponse, nil
+		// The client speaks first in TLS and in HTTP, so this is not the server's.
+		return &ProxyError{Reason: ProxyBadResponse}
 	}
-	return 0, nil
+	return nil
 }
 
-// readReason classifies a failed read of the proxy's answer. A parse error is
-// dropped because its text quotes the proxy's answer.
-func readReason(lr *io.LimitedReader, err error) (ProxyReason, error) {
-	var ne net.Error
-	switch {
-	case lr.N == 0:
-		return ProxyBadResponse, nil
-	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF), errors.As(err, &ne):
-		return ioReason(err), err
-	}
-	return ProxyBadResponse, nil
-}
-
-// ioReason classifies an I/O error on the proxy connection.
-func ioReason(err error) ProxyReason {
-	var ne net.Error
-	if errors.As(err, &ne) && ne.Timeout() {
-		return ProxyTimeout
-	}
-	return ProxyClosed
-}
-
-// fail logs the failure's reason and returns its error. A network fault or a
-// proxy that failed on its side logs at Debug, as a direct dial failure does;
-// the rest are refusals at Warn.
-func (p *proxyDialer) fail(ctx context.Context, r ProxyReason, addr string, cause error) *ProxyError {
+// failed logs a proxy failure and returns it: at Warn when a setting or the
+// proxy's rules are to change, at Debug when it may pass by itself.
+func (p *proxyDialer) failed(ctx context.Context, e *ProxyError) error {
 	level := slog.LevelWarn
-	switch r {
+	switch e.Reason {
 	case ProxyLookupFailed, ProxyDialFailed, ProxyTimeout, ProxyClosed, ProxyUnavailable:
 		level = slog.LevelDebug
-	case ProxyFuncFailed, ProxyInvalidURL, ProxySchemeRefused, ProxyTLSFailed,
-		ProxyAuthRequired, ProxyRefused, ProxyBadResponse, ProxyFixedHostInvalid:
 	}
-	orDefault(p.logger).Log(ctx, level, "ssrf proxy failed", "reason", r.String())
-	return &ProxyError{Reason: r, addr: addr, cause: holdCause(cause)}
+	orDefault(p.logger).Log(ctx, level, "ssrf proxy failed", "reason", e.Reason.String())
+	return e
 }

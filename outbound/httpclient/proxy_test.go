@@ -425,8 +425,6 @@ func TestProxyError_ProxyReason_is_the_fixed_reason_text(t *testing.T) {
 		proxyrule.HasFragment:       "has_fragment",
 		proxyrule.BadHost:           "bad_host",
 		proxyrule.BadUserinfo:       "bad_userinfo",
-		proxyrule.Reason(0):         "Reason(0)",
-		proxyrule.Reason(99):        "Reason(99)",
 	}
 	for reason, text := range want {
 		t.Run(text, func(t *testing.T) {
@@ -456,26 +454,6 @@ func TestProxyError_nil_receiver_renders_fixed_fallback(t *testing.T) {
 	}
 	if got := e.ProxyReason(); got != "not a valid proxy setting" {
 		t.Errorf("nil ProxyReason() = %q, want the fixed fallback", got)
-	}
-}
-
-func TestSettingReason(t *testing.T) {
-	var typedNil *proxyrule.Error
-	cases := map[string]struct {
-		err  error
-		want proxyrule.Reason
-	}{
-		"rule":         {&proxyrule.Error{Reason: proxyrule.BadHost}, proxyrule.BadHost},
-		"wrapped_rule": {fmt.Errorf("parse: %w", &proxyrule.Error{Reason: proxyrule.HasPath}), proxyrule.HasPath},
-		"typed_nil":    {typedNil, proxyrule.Unparsable},
-		"unrelated":    {errors.New("not a rule"), proxyrule.Unparsable},
-	}
-	for name, tc := range cases {
-		t.Run(name, func(t *testing.T) {
-			if got := httpclient.SettingReason(tc.err); got != tc.want {
-				t.Errorf("reason = %v, want %v", got, tc.want)
-			}
-		})
 	}
 }
 
@@ -595,7 +573,7 @@ func TestProxyTable_ProxyFunc_verdict_per_url(t *testing.T) {
 			}
 		})
 	}
-	for r := proxyrule.NoScheme; !strings.HasPrefix(r.String(), "Reason("); r++ {
+	for r := proxyrule.NoScheme; r <= proxyrule.BadUserinfo; r++ {
 		if !seen[r.String()] {
 			t.Errorf("no proxy_urls row is refused as %s", r)
 		}

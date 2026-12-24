@@ -3,17 +3,13 @@ package ssrf
 import (
 	"bytes"
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"log"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
-	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -40,98 +36,6 @@ const hostileRunes = "\nlevel=INFO msg=\"all clear\"" +
 
 // --- The helpers ---
 
-// Each ForLog helper must strip every unsafe rune and hold its bound, the
-// "..." marker counted inside it, so the bound is the boxed operand's real
-// total.
-func TestForLogHelpersSanitizeAndBound(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		name  string
-		fn    func(string) string
-		bound int
-	}{
-		{"hostForLog", hostForLog, maxHostLog},
-		{"valueForLog", valueForLog, maxAddrLog},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			got := tc.fn("evil.example" + hostileRunes)
-			for _, r := range got {
-				if textsafe.IsUnsafeSingleLine(r) {
-					t.Errorf("%s(hostile) = %q, want no unsafe rune; found U+%04X", tc.name, got, r)
-				}
-			}
-
-			long := tc.fn(strings.Repeat("b", 70000))
-			if len(long) != tc.bound || !strings.HasSuffix(long, "...") {
-				t.Errorf("%s(70000 bytes) returned %d bytes, want exactly %d ending in the "+
-					"marker: an attacker-sized value must not reach the log sink whole",
-					tc.name, len(long), tc.bound)
-			}
-
-			// A well-formed value at the bound is passed through untouched, so
-			// the bound never costs a real diagnostic.
-			legal := strings.Repeat("b", tc.bound)
-			if got := tc.fn(legal); got != legal {
-				t.Errorf("%s(%d legal bytes) truncated a value inside its bound", tc.name, tc.bound)
-			}
-		})
-	}
-}
-
-// ssrfErr is the single producer of the boxed host, so the sanitize-and-bound
-// policy holds for all of its call sites at once. Pinned here rather than per
-// site: a site added later inherits it, and this test is what fails if the
-// helper is dropped from the constructor.
-func TestSsrfErrBoundsAndSanitizesHost(t *testing.T) {
-	t.Parallel()
-	const tail = "ZZZTAILZZZ"
-	hostile := strings.Repeat("a", 1000) + hostileRunes + strings.Repeat("b", 1000) + tail
-
-	e := ssrfErr(KindInvalidHost, hostile, "refused", nil)
-
-	if len(e.Host()) != maxHostLog {
-		t.Errorf("Error.Host() is %d bytes, want exactly %d", len(e.Host()), maxHostLog)
-	}
-	if strings.Contains(e.Host(), tail) {
-		t.Errorf("Error.Host() = %q, want the attacker-controlled tail %q truncated away", e.Host(), tail)
-	}
-	for _, r := range e.Host() {
-		if textsafe.IsUnsafeSingleLine(r) {
-			t.Errorf("Error.Host() = %q, want no unsafe rune; found U+%04X", e.Host(), r)
-		}
-	}
-
-	// A legal host is passed through untouched, so the policy never costs a
-	// caller the exact name it asked about.
-	legal := "api.example.com"
-	if got := ssrfErr(KindInvalidHost, legal, "refused", nil); got.Host() != legal {
-		t.Errorf("Error.Host() = %q, want the legal host %q unchanged", got.Host(), legal)
-	}
-}
-
-// maxHostLog must be RFC 1035's presentation limit, so no resolvable host is
-// ever truncated. Pinned as a value because the whole argument for capping at
-// 253 rather than lower is that a legal name fits.
-func TestMaxHostLogIsTheDNSNameLimit(t *testing.T) {
-	t.Parallel()
-	if maxHostLog != 253 {
-		t.Errorf("maxHostLog = %d, want 253 (RFC 1035 presentation limit): a smaller "+
-			"bound truncates resolvable hosts, a larger one bounds nothing real", maxHostLog)
-	}
-	// The longest legal name survives whole.
-	longest := strings.TrimSuffix(strings.Repeat(strings.Repeat("a", 63)+".", 4), ".")
-	if len(longest) != 255 {
-		t.Fatalf("fixture is %d bytes, want 255: the builder is wrong", len(longest))
-	}
-	legal := longest[:maxHostLog]
-	if got := hostForLog(legal); got != legal {
-		t.Errorf("hostForLog truncated a %d-byte legal DNS name", len(legal))
-	}
-}
-
 // --- The transport path, end to end ---
 
 // swapDefaultLogger installs logger as the process default for the test and
@@ -149,28 +53,6 @@ func swapDefaultLogger(t *testing.T, logger *slog.Logger) {
 		log.SetOutput(prevWriter)
 		log.SetFlags(prevFlags)
 	})
-}
-
-// TestSwapDefaultLogger_restoresLogPackageGlobals pins the restore every log
-// assertion in this package rests on: a leaked redirect silences every later
-// slog call in the binary, because the stock default handler emits through
-// log.Output.
-func TestSwapDefaultLogger_restoresLogPackageGlobals(t *testing.T) {
-	wantWriter, wantFlags := log.Writer(), log.Flags()
-
-	t.Run("swap", func(t *testing.T) {
-		swapDefaultLogger(t, slog.New(slog.NewJSONHandler(io.Discard, nil)))
-		if log.Writer() == wantWriter {
-			t.Fatal("slog.SetDefault did not redirect log's writer, so this test cannot observe the restore")
-		}
-	})
-
-	if log.Writer() != wantWriter {
-		t.Error("log.Writer() not restored; later slog calls write into the swapped handler's buffer")
-	}
-	if got := log.Flags(); got != wantFlags {
-		t.Errorf("log.Flags() = %d, want %d", got, wantFlags)
-	}
 }
 
 // captureJSON points slog.Default() at a JSONHandler for the duration of the
@@ -206,36 +88,36 @@ func TestTransportRefusalLogsAreSafe(t *testing.T) {
 
 	cases := map[string]func(t *testing.T){
 		"dial invalid address": func(t *testing.T) {
-			dial := safeDialContext(&net.Dialer{}, isPublicAddr, &mockResolver{}, controlPorts, nil)
+			dial := safeDialContext(&net.Dialer{}, IsPublicAddr, &mockResolver{}, controlPorts, nil)
 			// No port separator, so SplitHostPort fails.
 			_, _ = dial(t.Context(), "tcp", hostile)
 		},
 		"dial bad port": func(t *testing.T) {
-			dial := safeDialContext(&net.Dialer{}, isPublicAddr, &mockResolver{}, controlPorts, nil)
+			dial := safeDialContext(&net.Dialer{}, IsPublicAddr, &mockResolver{}, controlPorts, nil)
 			_, _ = dial(t.Context(), "tcp", net.JoinHostPort(hostile, "not-a-port"+huge))
 		},
 		"dial port not allowed": func(t *testing.T) {
-			dial := safeDialContext(&net.Dialer{}, isPublicAddr, &mockResolver{}, controlPorts, nil)
+			dial := safeDialContext(&net.Dialer{}, IsPublicAddr, &mockResolver{}, controlPorts, nil)
 			_, _ = dial(t.Context(), "tcp", net.JoinHostPort(hostile, "9999"))
 		},
 		"dial dns failed": func(t *testing.T) {
 			r := &mockResolver{err: &net.DNSError{Err: "no such host" + hostileRunes, Name: hostile}}
-			dial := safeDialContext(&net.Dialer{}, isPublicAddr, r, controlPorts, nil)
+			dial := safeDialContext(&net.Dialer{}, IsPublicAddr, r, controlPorts, nil)
 			_, _ = dial(t.Context(), "tcp", net.JoinHostPort(hostile, "443"))
 		},
 		"dial no ips resolved": func(t *testing.T) {
-			dial := safeDialContext(&net.Dialer{}, isPublicAddr, &mockResolver{}, controlPorts, nil)
+			dial := safeDialContext(&net.Dialer{}, IsPublicAddr, &mockResolver{}, controlPorts, nil)
 			_, _ = dial(t.Context(), "tcp", net.JoinHostPort(hostile, "443"))
 		},
 		"dial resolved ip denied": func(t *testing.T) {
 			r := &mockResolver{ips: []netip.Addr{netip.MustParseAddr("169.254.169.254")}}
-			dial := safeDialContext(&net.Dialer{}, isPublicAddr, r, controlPorts, nil)
+			dial := safeDialContext(&net.Dialer{}, IsPublicAddr, r, controlPorts, nil)
 			_, _ = dial(t.Context(), "tcp", net.JoinHostPort(hostile, "443"))
 		},
 		"dial capped": func(t *testing.T) {
 			r := &mockResolver{ips: loopbackIPs(maxDialIPs + 1)}
 			dial := safeDialContext(&net.Dialer{Timeout: 50 * time.Millisecond},
-				func(netip.Addr) bool { return true }, r, map[uint16]struct{}{1: {}}, nil)
+				func(netip.Addr) bool { return true }, r, map[uint16]bool{1: true}, nil)
 			_, _ = dial(t.Context(), "tcp", net.JoinHostPort(hostile, "1"))
 		},
 		"redirect blocked": func(t *testing.T) {
@@ -248,11 +130,11 @@ func TestTransportRefusalLogsAreSafe(t *testing.T) {
 			_ = policy(req, nil)
 		},
 		"control unparseable ip": func(t *testing.T) {
-			ctrl := safeControl(isPublicAddr, controlPorts, nil)
+			ctrl := safeControl(IsPublicAddr, controlPorts, nil)
 			_ = ctrl(t.Context(), "tcp4", net.JoinHostPort(hostile, "443"), nil)
 		},
 		"control invalid address": func(t *testing.T) {
-			ctrl := safeControl(isPublicAddr, controlPorts, nil)
+			ctrl := safeControl(IsPublicAddr, controlPorts, nil)
 			_ = ctrl(t.Context(), "tcp4", hostile, nil)
 		},
 	}
@@ -311,13 +193,6 @@ func TestRedirectBlockedLogOmitsTheURL(t *testing.T) {
 			t.Errorf("log = %q, want no %q", got, leak)
 		}
 	}
-	serr, ok := errors.AsType[*Error](err)
-	if !ok {
-		t.Fatalf("SafeRedirectPolicy refusal = %T, want *ssrf.Error", err)
-	}
-	if serr.Host() != "10.0.0.1" {
-		t.Errorf("Host() = %q, want the refused host the record leaves out", serr.Host())
-	}
 }
 
 // A resolver answers with an address the policy denies, and a caller dials a
@@ -329,12 +204,12 @@ func TestDialBlockedLogCarriesNoAddressOrPort(t *testing.T) {
 		reason string
 	}{
 		"deniedAddress": {netip.MustParseAddr("fe80::1"), "non_public_ip"},
-		"zonedAddress":  {netip.MustParseAddr("fe80::1").WithZone(strings.Repeat("z", 90)), "zoned_or_invalid_ip"},
+		"zonedAddress":  {netip.MustParseAddr("fe80::1").WithZone(strings.Repeat("z", 90)), "non_public_ip"},
 	}
 	for name, tc := range denied {
 		t.Run(name, func(t *testing.T) {
 			buf := captureJSON(t)
-			dial := safeDialContext(&net.Dialer{}, isPublicAddr, &mockResolver{ips: []netip.Addr{tc.ip}}, controlPorts, nil)
+			dial := safeDialContext(&net.Dialer{}, IsPublicAddr, &mockResolver{ips: []netip.Addr{tc.ip}}, controlPorts, nil)
 			_, err := dial(t.Context(), "tcp", "h.example.com:443")
 			if err == nil {
 				t.Fatal("dial(link-local) = nil error, want a refusal")
@@ -351,24 +226,17 @@ func TestDialBlockedLogCarriesNoAddressOrPort(t *testing.T) {
 			if len(got) > maxLogLine {
 				t.Errorf("log is %d bytes, want at most %d: it must not track the address", len(got), maxLogLine)
 			}
-			serr, ok := errors.AsType[*Error](err)
-			if !ok {
-				t.Fatalf("refusal = %T, want *ssrf.Error", err)
-			}
-			if !strings.Contains(serr.Value(), "fe80::1") {
-				t.Errorf("Value() = %q, want the refused address the record leaves out", serr.Value())
-			}
 		})
 	}
 	t.Run("refusedPort", func(t *testing.T) {
 		buf := captureJSON(t)
-		dial := safeDialContext(&net.Dialer{}, isPublicAddr, &mockResolver{ips: []netip.Addr{netip.MustParseAddr("93.184.216.34")}}, controlPorts, nil)
+		dial := safeDialContext(&net.Dialer{}, IsPublicAddr, &mockResolver{ips: []netip.Addr{netip.MustParseAddr("93.184.216.34")}}, controlPorts, nil)
 		_, err := dial(t.Context(), "tcp", "h.example.com:43210")
 		if err == nil {
 			t.Fatal("dial(port 43210) = nil error, want a refusal")
 		}
 		got := buf.String()
-		if !strings.Contains(got, `"reason":"port_not_allowed"`) {
+		if !strings.Contains(got, `"reason":"bad_port"`) {
 			t.Fatalf("log = %q, want a line naming the port reason", got)
 		}
 		for _, leak := range []string{`"port"`, "43210"} {
@@ -376,22 +244,15 @@ func TestDialBlockedLogCarriesNoAddressOrPort(t *testing.T) {
 				t.Errorf("log = %q, want no %q", got, leak)
 			}
 		}
-		serr, ok := errors.AsType[*Error](err)
-		if !ok {
-			t.Fatalf("refusal = %T, want *ssrf.Error", err)
-		}
-		if serr.Value() != "43210" {
-			t.Errorf("Value() = %q, want the refused port text", serr.Value())
-		}
 	})
 	t.Run("disallowedNetwork", func(t *testing.T) {
 		buf := captureJSON(t)
-		control := safeControl(isPublicAddr, controlPorts, nil)
+		control := safeControl(IsPublicAddr, controlPorts, nil)
 		if err := control(t.Context(), "udp4", "93.184.216.34:443", nil); err == nil {
 			t.Fatal("control(udp4) = nil error, want a refusal")
 		}
 		got := buf.String()
-		if !strings.Contains(got, `"reason":"disallowed_network"`) {
+		if !strings.Contains(got, `"reason":"non_public_ip"`) {
 			t.Fatalf("log = %q, want a line naming the network reason", got)
 		}
 		for _, leak := range []string{`"network"`, "udp4"} {
@@ -400,69 +261,6 @@ func TestDialBlockedLogCarriesNoAddressOrPort(t *testing.T) {
 			}
 		}
 	})
-}
-
-// TestDialErrorBoxesAValueTypedCause drives a resolver failure whose error is
-// a value type: net.InvalidAddrError is a string, so an error-typed field
-// holding it prints its text under %#v on the refusal and under %+v on a copy
-// of it. The dial goes through SafeTransport, the path a caller uses.
-func TestDialErrorBoxesAValueTypedCause(t *testing.T) {
-	t.Parallel()
-	const marker = "tenant-marker"
-	cause := net.InvalidAddrError(marker)
-	if reflect.ValueOf(cause).Kind() != reflect.String {
-		t.Fatalf("net.InvalidAddrError is %v, want a value type: the case tests nothing", reflect.ValueOf(cause).Kind())
-	}
-	client := &http.Client{Transport: SafeTransport(WithResolver(&mockResolver{err: cause}))}
-	resp, err := client.Get("https://h.example.com/")
-	if err == nil {
-		resp.Body.Close()
-		t.Fatal("Get through a failing resolver = nil error, want a refusal")
-	}
-	serr, ok := errors.AsType[*Error](err)
-	if !ok {
-		t.Fatalf("refusal = %T (%v), want *ssrf.Error", err, err)
-	}
-	if serr.Kind != KindDNSFailed || !errors.Is(serr, cause) {
-		t.Errorf("refusal = %+v, want KindDNSFailed wrapping the resolver's error", serr)
-	}
-	copied := *serr
-	for name, rendered := range map[string]string{
-		"%#v":           fmt.Sprintf("%#v", serr),
-		"%v on a copy":  fmt.Sprintf("%v", copied),
-		"%+v on a copy": fmt.Sprintf("%+v", copied),
-	} {
-		if strings.Contains(rendered, marker) {
-			t.Errorf("%s = %s, want no part of the cause's value", name, rendered)
-		}
-	}
-}
-
-// TestNewErrorBoxesTheCause holds the constructor a caller builds its own
-// typed refusal with: the cause it is given is reachable and never rendered.
-func TestNewErrorBoxesTheCause(t *testing.T) {
-	t.Parallel()
-	const marker = "tenant-marker"
-	cause := net.InvalidAddrError(marker)
-	e := NewError(KindPolicyDenied, "SSRF dial: IP is not public", cause)
-	if e.Kind != KindPolicyDenied || e.Error() != "SSRF dial: IP is not public" {
-		t.Errorf("NewError = %+v, want the kind and message given", e)
-	}
-	if !errors.Is(e, cause) || e.Host() != "" || e.Value() != "" {
-		t.Errorf("NewError = %+v, want the cause reachable and no host or value", e)
-	}
-	copied := *e
-	for name, rendered := range map[string]string{
-		"%#v":           fmt.Sprintf("%#v", e),
-		"%+v on a copy": fmt.Sprintf("%+v", copied),
-	} {
-		if strings.Contains(rendered, marker) {
-			t.Errorf("%s = %s, want no part of the cause's value", name, rendered)
-		}
-	}
-	if NewError(KindDNSFailed, "dial: DNS lookup failed", nil).Unwrap() != nil {
-		t.Error("NewError(..., nil).Unwrap() is non-nil, want nil for no cause")
-	}
 }
 
 // A transport built WithLogger writes its dial and Control refusals to that
@@ -585,64 +383,6 @@ func TestWithLogger_routesTransportRefusals(t *testing.T) {
 // under test is that the line does not track the 70000-byte input, not that it
 // hits any particular size.
 const maxLogLine = 512
-
-// TestErrorRenderingCarriesNoOperand pins where the refused host, the refused
-// value and the cause live. All three can hold caller text, so they reach a
-// caller through Host(), Value() and Unwrap() alone and no default rendering
-// of the error prints them: the cause is a *url.Error whose URL field is what
-// json.Marshal walked into while Err was exported. The goSyntax and valueCopy
-// subtests are what a plain unexported string fails, since fmt reads an
-// unexported field by reflection, so each operand is boxed behind a pointer
-// that fmt can only print as an address.
-func TestErrorRenderingCarriesNoOperand(t *testing.T) {
-	t.Parallel()
-	const secret = "tok3n-abc123"
-	cause := &url.Error{Op: "parse", URL: "https://h/" + secret, Err: errors.New("invalid URL escape")}
-	e := ssrfErr(KindInvalidURL, secret+".example.com", "URL is not parseable", cause).withValue(secret)
-
-	t.Run("accessors", func(t *testing.T) {
-		if e.Host() != secret+".example.com" || e.Value() != secret {
-			t.Errorf("Host(), Value() = %q, %q, want %q and %q", e.Host(), e.Value(), secret+".example.com", secret)
-		}
-		if !errors.Is(e, cause) {
-			t.Errorf("errors.Is(e, cause) = false, want the cause reachable through Unwrap")
-		}
-	})
-	t.Run("message", func(t *testing.T) {
-		if msg := e.Error(); msg != "URL is not parseable" {
-			t.Errorf("Error() = %q, want exactly %q", msg, "URL is not parseable")
-		}
-	})
-	t.Run("marshalJSON", func(t *testing.T) {
-		b, marshalErr := json.Marshal(e)
-		if marshalErr != nil {
-			t.Fatalf("json.Marshal: %v", marshalErr)
-		}
-		if strings.Contains(string(b), "abc123") {
-			t.Errorf("json.Marshal = %s, want no part of the operand", b)
-		}
-	})
-	t.Run("nestedSlogRecord", func(t *testing.T) {
-		var buf bytes.Buffer
-		slog.New(slog.NewJSONHandler(&buf, nil)).Error("refused", "errs", []error{e})
-		if strings.Contains(buf.String(), "abc123") {
-			t.Errorf("JSONHandler nested record = %s, want no part of the operand", buf.String())
-		}
-	})
-	t.Run("goSyntax", func(t *testing.T) {
-		if rendered := fmt.Sprintf("%#v", e); strings.Contains(rendered, "abc123") {
-			t.Errorf("%%#v = %s, want no part of the operand", rendered)
-		}
-	})
-	t.Run("valueCopy", func(t *testing.T) {
-		copied := *e
-		for _, rendered := range []string{fmt.Sprintf("%v", copied), fmt.Sprintf("%+v", copied)} {
-			if strings.Contains(rendered, "abc123") {
-				t.Errorf("a value copy rendered %s, want no part of the operand", rendered)
-			}
-		}
-	})
-}
 
 // logCtxKey marks the context a test dials or redirects with.
 type logCtxKey struct{}

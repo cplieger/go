@@ -21,11 +21,11 @@ const (
 	// SOCKS5 method the client offered.
 	ProxyAuthRequired ProxyConnectReason = iota + 1
 	// ProxyRefused means a CONNECT answer other than 200, 407 or a status
-	// [proxyrule.RetryableConnectStatus] accepts, a SOCKS5 reply 02, 07 or 08,
+	// [proxyrule.RetryableStatus] accepts, a SOCKS5 reply 02, 07 or 08,
 	// or a SOCKS5 failure of unknown text.
 	ProxyRefused
 	// ProxyUnavailable means a CONNECT answer
-	// [proxyrule.RetryableConnectStatus] accepts, or a SOCKS5 reply 01 or 03
+	// [proxyrule.RetryableStatus] accepts, or a SOCKS5 reply 01 or 03
 	// to 06.
 	ProxyUnavailable
 	// ProxyDialFailed means the proxy was not reached, or closed the
@@ -197,7 +197,7 @@ func proxyConnectResponse(_ context.Context, _ *url.URL, _ *http.Request, resp *
 		return nil
 	case resp.StatusCode == http.StatusProxyAuthRequired:
 		return &ProxyConnectError{reason: ProxyAuthRequired}
-	case proxyrule.RetryableConnectStatus(resp.StatusCode):
+	case proxyrule.RetryableStatus(resp.StatusCode):
 		return &ProxyConnectError{reason: ProxyUnavailable}
 	}
 	return &ProxyConnectError{reason: ProxyRefused}

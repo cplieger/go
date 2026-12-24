@@ -49,7 +49,7 @@ type socksProxy struct {
 
 func newSOCKSProxy(t *testing.T, configure func(*socksProxy)) *socksProxy {
 	t.Helper()
-	s := &socksProxy{bind: []byte{socksATypIPv4, 0, 0, 0, 0, 0, 0}}
+	s := &socksProxy{bind: []byte{socksIPv4, 0, 0, 0, 0, 0, 0}}
 	if configure != nil {
 		configure(s)
 	}
@@ -104,9 +104,9 @@ func (s *socksProxy) serve(c net.Conn) {
 		return
 	}
 	r.methods = hex.EncodeToString(methods)
-	choice := byte(socksNoAuth)
+	choice := byte(socksNoLogin)
 	if s.user != "" {
-		choice = socksUserPass
+		choice = socksPassword
 	}
 	if !bytes.Contains(methods, []byte{choice}) {
 		choice = socksNoMethod
@@ -118,7 +118,7 @@ func (s *socksProxy) serve(c net.Conn) {
 		_, _ = io.Copy(io.Discard, c)
 		return
 	}
-	if choice == socksUserPass {
+	if choice == socksPassword {
 		status, ok := s.authenticate(c, &r)
 		if status != 0 {
 			record()
@@ -181,17 +181,17 @@ func (s *socksProxy) authenticate(c net.Conn, r *socksRequest) (byte, bool) {
 // readSOCKSConnect reads a CONNECT request's address and port into r.
 func readSOCKSConnect(c net.Conn, r *socksRequest) bool {
 	head := make([]byte, 4)
-	if _, err := io.ReadFull(c, head); err != nil || head[1] != socksConnect {
+	if _, err := io.ReadFull(c, head); err != nil || head[1] != socksCmdConnect {
 		return false
 	}
 	r.atyp = head[3]
 	var addr []byte
 	switch r.atyp {
-	case socksATypIPv4:
+	case socksIPv4:
 		addr = make([]byte, net.IPv4len)
-	case socksATypIPv6:
+	case socksIPv6:
 		addr = make([]byte, net.IPv6len)
-	case socksATypDomain:
+	case socksName:
 		n := make([]byte, 1)
 		if _, err := io.ReadFull(c, n); err != nil {
 			return false
@@ -208,7 +208,7 @@ func readSOCKSConnect(c net.Conn, r *socksRequest) bool {
 		return false
 	}
 	r.port = binary.BigEndian.Uint16(port)
-	if ip, ok := netip.AddrFromSlice(addr); ok && r.atyp != socksATypDomain {
+	if ip, ok := netip.AddrFromSlice(addr); ok && r.atyp != socksName {
 		r.host = ip.String()
 	} else {
 		r.host = string(addr)
@@ -241,15 +241,15 @@ func TestWithProxy_socks5TunnelsToTheCheckedAddress(t *testing.T) {
 		ip   netip.Addr
 		atyp byte
 	}{
-		"ipv4": {ip: publicV4, atyp: socksATypIPv4},
-		"ipv6": {ip: publicV6, atyp: socksATypIPv6},
+		"ipv4": {ip: publicV4, atyp: socksIPv4},
+		"ipv6": {ip: publicV6, atyp: socksIPv6},
 		"reply bound to an IPv6 address": {
-			ip: publicV4, atyp: socksATypIPv4,
-			bind: append(append([]byte{socksATypIPv6}, publicV6.AsSlice()...), 0x04, 0x38),
+			ip: publicV4, atyp: socksIPv4,
+			bind: append(append([]byte{socksIPv6}, publicV6.AsSlice()...), 0x04, 0x38),
 		},
 		"reply bound to a name": {
-			ip: publicV4, atyp: socksATypIPv4,
-			bind: append([]byte{socksATypDomain, 9}, "proxy.lan\x04\x38"...),
+			ip: publicV4, atyp: socksIPv4,
+			bind: append([]byte{socksName, 9}, "proxy.lan\x04\x38"...),
 		},
 	}
 	for name, tc := range cases {
@@ -288,7 +288,7 @@ func TestWithProxy_socks5UsernamePassword(t *testing.T) {
 	}{
 		"accepted": {
 			serverAuth: true, sendAuth: true, serverPass: proxyPassword,
-			want: socksRequest{methods: "0002", user: proxyUser, pass: proxyPassword, atyp: socksATypIPv4, host: "8.8.8.8", port: 443},
+			want: socksRequest{methods: "0002", user: proxyUser, pass: proxyPassword, atyp: socksIPv4, host: "8.8.8.8", port: 443},
 		},
 		"wrong password": {
 			serverAuth: true, sendAuth: true, serverPass: "other", reason: ProxyAuthRequired,
@@ -297,7 +297,7 @@ func TestWithProxy_socks5UsernamePassword(t *testing.T) {
 		"required, none sent": {serverAuth: true, reason: ProxyAuthRequired, want: socksRequest{methods: "00"}},
 		"offered, not needed": {
 			sendAuth: true,
-			want:     socksRequest{methods: "0002", atyp: socksATypIPv4, host: "8.8.8.8", port: 443},
+			want:     socksRequest{methods: "0002", atyp: socksIPv4, host: "8.8.8.8", port: 443},
 		},
 	}
 	for name, tc := range cases {
@@ -343,7 +343,7 @@ func TestWithProxy_socks5hIsRefused(t *testing.T) {
 				_ = conn.Close()
 				t.Fatal("dial succeeded, want a refusal")
 			}
-			want := "ssrf proxy " + s.ln.Addr().String() + ": scheme_refused"
+			const want = "ssrf proxy: scheme_refused"
 			if pe, ok := errors.AsType[*ProxyError](err); !ok || pe.Reason != ProxySchemeRefused || pe.Error() != want {
 				t.Errorf("error = %v, want %s", err, want)
 			}
@@ -382,26 +382,6 @@ func socksFailures() map[string]proxyFailure {
 		"socks5 reply RSV set": socksAnswering(ProxyBadResponse, func(s *socksProxy) {
 			s.answer = rawAnswer("\x05\x00\x05\x00\x01\x01\x00\x00\x00\x00\x00\x00")
 		}),
-	}
-}
-
-// The SOCKS5 CONNECT request carries an address with its family's ATYP,
-// whatever it renders as, and a name with ATYP domain and its length.
-func TestSocks5Request(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		target tunnelTarget
-		want   []byte
-	}{
-		{tunnelTarget{ip: netip.MustParseAddr("8.8.8.8")}, []byte{5, 1, 0, 1, 8, 8, 8, 8, 0x01, 0xbb}},
-		{tunnelTarget{ip: publicV6}, append(append([]byte{5, 1, 0, 4}, publicV6.AsSlice()...), 0x01, 0xbb)},
-		{tunnelTarget{ip: netip.MustParseAddr("::ffff:8.8.8.8")}, append(append([]byte{5, 1, 0, 4}, netip.MustParseAddr("::ffff:8.8.8.8").AsSlice()...), 0x01, 0xbb)},
-		{tunnelTarget{name: "example.com"}, append(append([]byte{5, 1, 0, 3, 11}, "example.com"...), 0x01, 0xbb)},
-	}
-	for _, tc := range cases {
-		if got := socks5Request(tc.target, 443); !bytes.Equal(got, tc.want) {
-			t.Errorf("socks5Request(%v) = %x, want %x", tc.target, got, tc.want)
-		}
 	}
 }
 

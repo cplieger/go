@@ -1,3 +1,6 @@
+// Package proxyrule holds what httpclient and ssrf both know about proxies:
+// which proxy URLs net/http can use, what a host name is, and which statuses
+// another try may change.
 package proxyrule
 
 import (
@@ -7,47 +10,66 @@ import (
 	"strings"
 )
 
-// ParseURL parses raw, a proxy setting's value, and checks the URL with
-// [CheckURL]. A value without "://" is [NoScheme] and one url.Parse refuses
-// is [Unparsable]; url.Parse's error is dropped because it quotes the value.
-// url.Parse lowercases the scheme, so a setting may spell it in any case.
-func ParseURL(raw string) (*url.URL, error) {
+// Reason is the rule a proxy URL breaks, 0 for none. Its text is a fixed word:
+// the URL itself can hold a password.
+type Reason int
+
+const (
+	NoScheme          Reason = iota + 1 // no "://", such as a bare host:port
+	Unparsable                          // url.Parse refuses it
+	UnsupportedScheme                   // not http, https, socks5 or socks5h in lowercase
+	NoHost
+	BadHost     // no IP address or DNS name; an IPv6 address needs its brackets
+	BadPort     // not 1 to 65535
+	HasPath     // a path other than "/"
+	HasQuery    //
+	HasFragment //
+	BadUserinfo // a login the scheme cannot carry
+)
+
+var words = [...]string{
+	NoScheme:          "no_scheme",
+	Unparsable:        "unparsable",
+	UnsupportedScheme: "unsupported_scheme",
+	NoHost:            "no_host",
+	BadHost:           "bad_host",
+	BadPort:           "bad_port",
+	HasPath:           "has_path",
+	HasQuery:          "has_query",
+	HasFragment:       "has_fragment",
+	BadUserinfo:       "bad_userinfo",
+}
+
+func (r Reason) String() string { return words[r] }
+
+// ParseURL parses the value of a proxy setting and checks it with [CheckURL].
+func ParseURL(raw string) (*url.URL, Reason) {
 	if !strings.Contains(raw, "://") {
-		return nil, &Error{Reason: NoScheme}
+		return nil, NoScheme
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
-		return nil, &Error{Reason: Unparsable}
+		return nil, Unparsable
 	}
-	if err := CheckURL(u); err != nil {
-		return nil, err
+	if r := CheckURL(u); r != 0 {
+		return nil, r
 	}
-	return u, nil
+	return u, 0
 }
 
-// CheckURL checks u, as given, against the forward proxy URL grammar: nil,
-// or an *[Error] naming the first rule u breaks, in the order of the
-// [Reason] constants. It only reads u, and checks a nil u as an empty URL.
-func CheckURL(u *url.URL) error {
-	if r := brokenRule(u); r != 0 {
-		return &Error{Reason: r}
-	}
-	return nil
-}
-
-func brokenRule(u *url.URL) Reason {
-	if u == nil {
-		u = &url.URL{}
-	}
-	host, port, bracketed := splitHost(u.Host)
+// CheckURL checks a proxy URL. The scheme must be in lowercase: net/http
+// compares it byte for byte and talks to an "HTTPS" proxy without TLS, the
+// password included. url.Parse gives it in lowercase.
+func CheckURL(u *url.URL) Reason {
+	host := u.Hostname()
 	switch {
-	case !dialableScheme(u.Scheme):
+	case u.Scheme != "http" && u.Scheme != "https" && !isSOCKS(u.Scheme):
 		return UnsupportedScheme
 	case host == "":
 		return NoHost
-	case !validHost(host, bracketed):
+	case strings.Contains(host, ":") != strings.HasPrefix(u.Host, "["), !validHost(host):
 		return BadHost
-	case !validPort(port):
+	case !validPort(u.Port()):
 		return BadPort
 	case u.Opaque != "" || (u.Path != "" && u.Path != "/"):
 		return HasPath
@@ -61,127 +83,72 @@ func brokenRule(u *url.URL) Reason {
 	return 0
 }
 
-// dialableScheme reports whether s is a proxy scheme net/http's Transport
-// dials (https://pkg.go.dev/net/http#Transport.Proxy). Transport matches it
-// case-sensitively and dials an "HTTPS" proxy without TLS, so only lowercase
-// passes.
-func dialableScheme(s string) bool {
-	switch s {
-	case "http", "https", "socks5", "socks5h":
+func isSOCKS(scheme string) bool { return scheme == "socks5" || scheme == "socks5h" }
+
+func validHost(h string) bool {
+	if _, err := netip.ParseAddr(h); err == nil {
 		return true
 	}
-	return false
-}
-
-// splitHost keeps what URL.Hostname and URL.Port drop: whether the host was
-// bracketed, and a port that is not digits, so each validator can name its
-// rule. Anything but ":" after the last "]" returns hostport whole and
-// unbracketed, which [validHost] refuses.
-func splitHost(hostport string) (host, port string, bracketed bool) {
-	if rest, ok := strings.CutPrefix(hostport, "["); ok {
-		inside, after, found := strings.CutLast(rest, "]")
-		if !found {
-			return hostport, "", false
-		}
-		if after == "" {
-			return inside, "", true
-		}
-		if p, ok := strings.CutPrefix(after, ":"); ok {
-			return inside, p, true
-		}
-		return hostport, "", false
-	}
-	if h, p, found := strings.CutLast(hostport, ":"); found {
-		return h, p, false
-	}
-	return hostport, "", false
-}
-
-func validHost(h string, bracketed bool) bool {
-	if addr, err := netip.ParseAddr(h); err == nil {
-		return bracketed != addr.Is4() && validZone(addr.Zone())
-	}
-	if bracketed {
-		return false
-	}
 	name := strings.TrimSuffix(h, ".")
-	if name == "" || len(name) > 253 {
-		return false
-	}
-	labels := strings.Split(name, ".")
-	for _, l := range labels {
-		if !validLabel(l) {
-			return false
-		}
-	}
-	return !endsInNumber(labels[len(labels)-1])
+	return ValidName(name) && !EndsInNumber(name)
 }
 
-func validLabel(l string) bool {
-	if l == "" || len(l) > 63 || l[0] == '-' || l[len(l)-1] == '-' {
-		return false
-	}
-	return strings.Trim(l, labelBytes) == ""
+func validPort(p string) bool {
+	n, err := strconv.ParseUint(p, 10, 16)
+	return p == "" || (err == nil && n != 0)
 }
 
-const labelBytes = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
+// carriesLogin reports whether the scheme has room for user: SOCKS5 counts each
+// part in one byte (RFC 1929), and Basic ends the name at its first colon and
+// takes no control character (RFC 7617).
+func carriesLogin(scheme string, user *url.Userinfo) bool {
+	name := user.Username()
+	pass, _ := user.Password()
+	switch {
+	case user == nil:
+		return true
+	case isSOCKS(scheme):
+		return name != "" && len(name) <= 255 && len(pass) <= 255
+	}
+	return !strings.Contains(name, ":") && !strings.ContainsFunc(name+pass, func(r rune) bool { return r < 0x20 || r == 0x7f })
+}
 
-// validZone is needed because netip.ParseAddr takes any zone byte. A bracket
-// is refused too: net.SplitHostPort would misread it at dial time.
-func validZone(zone string) bool {
-	for i := range len(zone) {
-		if zone[i] < 0x80 && strings.IndexByte(zoneBytes, zone[i]) < 0 {
+// ValidName reports whether name is made of DNS labels: 1 to 63 bytes of ASCII
+// letters, digits, hyphens and underscores, none beginning or ending in a
+// hyphen, and at most 253 bytes in all.
+func ValidName(name string) bool {
+	if len(name) > 253 {
+		return false
+	}
+	for label := range strings.SplitSeq(name, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' || strings.Trim(label, labelBytes) != "" {
 			return false
 		}
 	}
 	return true
 }
 
-const zoneBytes = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~ !\"$%&'()*+,:;<=>"
+const labelBytes = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
 
-// endsInNumber is WHATWG URL's ends-in-a-number checker: on a last label of
-// decimal digits, or of 0x and zero or more hex digits, a WHATWG parser
-// tries to read the host as IPv4
+// EndsInNumber reports whether name's last label is a decimal or 0x number. A
+// browser, and the C library, then read the whole name as an IPv4 address
 // (https://url.spec.whatwg.org/#ends-in-a-number-checker).
-func endsInNumber(l string) bool {
-	digits, ok := strings.CutPrefix(strings.ToLower(l), "0x")
-	if !ok {
-		return strings.Trim(l, "0123456789") == ""
+func EndsInNumber(name string) bool {
+	label := name[strings.LastIndexByte(name, '.')+1:]
+	if hex, ok := strings.CutPrefix(strings.ToLower(label), "0x"); ok {
+		return strings.Trim(hex, "0123456789abcdef") == ""
 	}
-	return strings.Trim(digits, "0123456789abcdef") == ""
+	return label != "" && strings.Trim(label, "0123456789") == ""
 }
 
-// validPort reports whether p is empty or a decimal port in 1-65535.
-func validPort(p string) bool {
-	if p == "" {
-		return true
+// RetryableStatus reports whether another try may change a 5xx answer, of a
+// server or of a proxy to a CONNECT. The six it leaves out name a fault in the
+// request or in the server's set-up (RFC 9110 sections 15.6.2 and 15.6.6, RFC
+// 2295, RFC 5842, RFC 2774, RFC 6585).
+func RetryableStatus(code int) bool {
+	switch code {
+	case 501, 505, 506, 508, 510, 511:
+		return false
 	}
-	n, err := strconv.ParseUint(p, 10, 16)
-	return err == nil && n != 0
-}
-
-// carriesLogin reports whether scheme's login can carry user. Basic
-// authentication's user-id has no colon, and neither it nor the password a
-// control character (RFC 7617 section 2). A SOCKS5 username is 1 to 255
-// bytes and its password at most 255 (RFC 1929).
-func carriesLogin(scheme string, user *url.Userinfo) bool {
-	if user == nil {
-		return true
-	}
-	name := user.Username()
-	pass, _ := user.Password()
-	if scheme == "socks5" || scheme == "socks5h" {
-		return name != "" && len(name) <= 255 && len(pass) <= 255
-	}
-	return !strings.Contains(name, ":") && !hasControl(name) && !hasControl(pass)
-}
-
-// hasControl reports whether s holds an ABNF CTL (RFC 5234 appendix B.1).
-func hasControl(s string) bool {
-	for i := range len(s) {
-		if s[i] < 0x20 || s[i] == 0x7f {
-			return true
-		}
-	}
-	return false
+	return code >= 500 && code <= 599
 }

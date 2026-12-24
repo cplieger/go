@@ -87,7 +87,15 @@ func TestProxyTable_connectAnswers(t *testing.T) {
 	}
 }
 
-// connectReplyTo is httpConnectReply's reason for a CONNECT answer of status.
+// reasonOf is the reason of a failed step, 0 for none.
+func reasonOf(e *ProxyError) ProxyReason {
+	if e == nil {
+		return 0
+	}
+	return e.Reason
+}
+
+// connectReplyTo is the reason connectAnswer gives for an answer of status.
 func connectReplyTo(status int) ProxyReason {
 	client, server := net.Pipe()
 	defer client.Close()
@@ -95,8 +103,7 @@ func connectReplyTo(status int) ProxyReason {
 		defer server.Close()
 		_, _ = fmt.Fprintf(server, "HTTP/1.1 %d Answer\r\n\r\n", status)
 	}()
-	got, _ := httpConnectReply(client)
-	return got
+	return reasonOf(connectAnswer(client))
 }
 
 // A CONNECT answer from 500 to 599 is unavailable, but for the six whose
@@ -129,9 +136,10 @@ func TestProxyTable_socksReplies(t *testing.T) {
 			defer client.Close()
 			go func() {
 				defer server.Close()
-				_, _ = server.Write([]byte{socksVersion, byte(row.Reply), 0, socksATypIPv4, 0, 0, 0, 0, 0, 0})
+				_, _ = io.ReadFull(server, make([]byte, 10))
+				_, _ = server.Write([]byte{socksVersion, byte(row.Reply), 0, socksIPv4, 0, 0, 0, 0, 0, 0})
 			}()
-			if got, _ := socks5Reply(client); got != want {
+			if got := reasonOf(socksConnect(client, "8.8.8.8:443")); got != want {
 				t.Errorf("SOCKS5 reply %d = %v, want %v", row.Reply, got, want)
 			}
 		})

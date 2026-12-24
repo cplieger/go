@@ -543,7 +543,7 @@ func CheckStatus(resp *http.Response) error {
 func succeeded(code int) bool { return code >= 200 && code < 300 }
 
 // IsRetryableStatus is the one status rule every retry door applies: true for
-// 408, 429 and the 5xx codes [proxyrule.RetryableConnectStatus] accepts (500 to
+// 408, 429 and the 5xx codes [proxyrule.RetryableStatus] accepts (500 to
 // 599 less the codes whose answer repeats), false for every other status. A
 // code of 600 or more is a server error ([ErrServerError]) but not a valid
 // status, so it is not retried. [GetBytes] and the [RetryRoundTripper]'s
@@ -553,7 +553,7 @@ func IsRetryableStatus(code int) bool {
 	if code == http.StatusRequestTimeout || code == http.StatusTooManyRequests {
 		return true
 	}
-	return proxyrule.RetryableConnectStatus(code)
+	return proxyrule.RetryableStatus(code)
 }
 
 // --- Backoff helpers ---

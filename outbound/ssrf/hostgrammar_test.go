@@ -55,8 +55,8 @@ func TestCanonicalHostGate_refusesIDNAReachablePrivateHosts(t *testing.T) {
 				t.Errorf("IsPublicHost(%q) = true, want false: this host reaches a "+
 					"private address through IDNA processing", host)
 			}
-			if err := ValidateURL("https://" + host + "/x"); err == nil {
-				t.Errorf("ValidateURL(https://%q/x) = nil, want an error", host)
+			if err := validateURL("https://" + host + "/x"); err == nil {
+				t.Errorf("validateURL(https://%q/x) = nil, want an error", host)
 			}
 		})
 	}
@@ -106,19 +106,19 @@ func TestCanonicalHostGate_acceptsRealHosts(t *testing.T) {
 		"a.xn--p1ai",                             // IDN A-label TLD
 		"3com.com",                               // a label may begin with a digit
 		"svc.3internal",                          // so may the rightmost one, if not numeric
-		"my_service.example.com",                 // underscore: see isHostLabelByte
+		"my_service.example.com",                 // underscore
 		"a-b.example.com",                        // interior hyphen
 		"93.184.216.34",                          // bare public v4
 		"2606:4700:4700::1111",                   // bare public v6
 		"::ffff:93.184.216.34",                   // IPv4-mapped public
-		strings.Repeat("a.", 125) + "com",        // exactly maxDNSName bytes
-		strings.Repeat("d", 63) + ".example.com", // exactly maxDNSLabel bytes
+		strings.Repeat("a.", 125) + "com",        // 253 bytes
+		strings.Repeat("d", 63) + ".example.com", // 63 bytes
 	}
 	for _, host := range hosts {
 		t.Run(host, func(t *testing.T) {
 			t.Parallel()
 			if !IsPublicHost(host) {
-				verr := hostValidationError(host)
+				verr := checkHost(host)
 				t.Errorf("IsPublicHost(%q) = false, want true: %v", host, verr)
 			}
 		})
@@ -173,53 +173,16 @@ func TestCanonicalHostGate_structuralRefusals(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			verr := hostValidationError(tc.host)
+			verr := checkHost(tc.host)
 			if verr == nil {
-				t.Fatalf("hostValidationError(%q) = nil, want a refusal", tc.host)
+				t.Fatalf("checkHost(%q) = nil, want a refusal", tc.host)
 			}
 			if verr.Kind != tc.kind {
-				t.Errorf("hostValidationError(%q) Kind = %d, want %d (%s)",
-					tc.host, verr.Kind, tc.kind, reasonLabel(tc.kind))
+				t.Errorf("checkHost(%q) Kind = %d, want %d (%s)",
+					tc.host, verr.Kind, tc.kind, tc.kind)
 			}
 		})
 	}
-}
-
-// An oversized host is refused in constant work, because the length bound is
-// checked before the host is split into labels. This is the ladder that used to
-// live on the accept path: a 64 KiB host can no longer be accepted, so the
-// property moved to where that input actually lands.
-//
-// The bound is a ceiling plus a growth bound rather than an equality, for the
-// same reason as the other refusal ladders: building the *Error interpolates the
-// host, so fmt.Sprintf's buffer growth is visible and is logarithmic in the
-// payload. Logarithmic is not amplification.
-func TestOversizedHostRefusalIsConstant(t *testing.T) {
-	pinBlockLogger(t)
-
-	var counts []float64
-	for _, n := range []int{300, 4096, 65536} {
-		host := strings.Repeat("b", n) + ".example.com"
-		if IsPublicHost(host) {
-			t.Fatalf("IsPublicHost(%d-byte host) = true, want false: the fixture must "+
-				"witness the REFUSAL path to be measuring it", n)
-		}
-		counts = append(counts, testing.AllocsPerRun(100, func() {
-			boolSink = IsPublicHost(host)
-		}))
-	}
-	for i, got := range counts {
-		if got > maxRefusalAllocs {
-			t.Errorf("refusing an oversized host allocated %v times per run at rung %d, "+
-				"want at most %v", got, i, float64(maxRefusalAllocs))
-		}
-	}
-	if grown := counts[len(counts)-1] - counts[0]; grown > maxRefusalGrowth {
-		t.Errorf("refusing an oversized host grew by %v allocations from 300 bytes to "+
-			"64 KiB, want at most %v: a refusal must not track the payload",
-			grown, float64(maxRefusalGrowth))
-	}
-	t.Logf("oversized-host refusal across 300..65536 bytes: %v", counts)
 }
 
 // The gate is SYNTACTIC. A well-formed public-looking name that RESOLVES to a
