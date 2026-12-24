@@ -117,7 +117,7 @@ func New(ctx context.Context, cfg Config) (*Runner, error) {
 	slices.SortFunc(kept, func(a, b Record) int { return a.Asked.Compare(b.Asked) })
 	for _, rec := range kept {
 		if !rec.State.Ended() {
-			rec.State, rec.Ended = Interrupted, time.Now()
+			rec.State, rec.Ended = Interrupted, now()
 			if err := cfg.Store.Save(ctx, rec, nil); err != nil {
 				return nil, fmt.Errorf("job: ending a job the app left unfinished: %w", err)
 			}
@@ -149,7 +149,7 @@ func (r *Runner) endLocked(l *live, s State, code string) bool {
 	if l.rec.State.Ended() {
 		return false
 	}
-	l.rec.State, l.rec.Code, l.rec.Ended = s, code, time.Now()
+	l.rec.State, l.rec.Code, l.rec.Ended = s, code, now()
 	r.keepLocked(l.rec)
 	return true
 }
@@ -180,6 +180,9 @@ func (r *Runner) settle(l *live, stored bool) {
 	r.tell(rec)
 	r.rearm()
 }
+
+// now is the time a record carries: UTC, and no finer than a person reads.
+func now() time.Time { return time.Now().UTC().Truncate(time.Millisecond) }
 
 // How is what Start did.
 type How string
@@ -241,7 +244,7 @@ func (r *Runner) Start(ctx context.Context, kind, target, by string, input any) 
 		return Record{}, "", ErrFull
 	}
 	l := &live{kind: k, lane: lane, input: input, saved: make(chan struct{}), over: make(chan struct{})}
-	l.rec = Record{ID: rand.Text(), Kind: kind, Target: target, By: []string{by}, State: Waiting, Asked: time.Now()}
+	l.rec = Record{ID: rand.Text(), Kind: kind, Target: target, By: []string{by}, State: Waiting, Asked: now()}
 	r.live = append(r.live, l)
 	rec := l.rec
 	r.mu.Unlock()
@@ -297,7 +300,7 @@ func (r *Runner) pumpLocked() {
 		if !l.ready {
 			continue
 		}
-		l.rec.State, l.rec.Started = Running, time.Now()
+		l.rec.State, l.rec.Started = Running, now()
 		ctx, cancel := context.WithCancelCause(r.ctx)
 		l.cancel = cancel
 		r.idle.Go(func() { r.run(ctx, l) })
@@ -471,14 +474,13 @@ func (r *Runner) Next(kind, target string) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	last, ran := r.last[[2]string{kind, target}]
-	now := time.Now()
 	if !ran {
-		return now, true
+		return time.Now(), true
 	}
 	// A clock that stood in the future must not hold the job back until then.
 	from := last.Ended
-	if from.After(now) {
-		from = now
+	if from.After(time.Now()) {
+		from = time.Now()
 	}
 	return k.Cadence.Next(from, last.State == Done || last.State == Partly, 0), true
 }
@@ -712,7 +714,7 @@ func (w *Run) End(s State, code string) Record {
 	w.r.mu.Lock()
 	defer w.r.mu.Unlock()
 	rec := w.l.rec
-	rec.State, rec.Code, rec.Ended = s, code, time.Now()
+	rec.State, rec.Code, rec.Ended = s, code, now()
 	w.l.end = &rec
 	return rec
 }
