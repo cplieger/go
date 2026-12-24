@@ -42,9 +42,12 @@ type Config struct {
 	// not also pass raw connections on to these ports: whoever came through one
 	// could then say so themselves.
 	Proxies []string
-	// Home are further networks whose callers are sure to be themselves, such as
-	// "172.20.0.0/16" for a second Docker network with other apps in it. The
-	// app sees by itself only the network its way out goes through.
+	// Home are further networks whose callers are sure to be themselves: a
+	// second Docker network with other apps in it, such as "172.20.0.0/16", or
+	// a home network without private addresses, such as NetBird's
+	// "100.64.0.0/10" or the IPv6 network of a house. By itself the app takes
+	// only private addresses, and sees only the network its way out goes
+	// through.
 	Home    []string
 	Cookies []string // names of the cookies the app sets
 
@@ -429,8 +432,8 @@ func passedOn(r *http.Request) bool {
 func networks(all []string) (out []netip.Prefix, err error) {
 	for _, s := range all {
 		p, wrong := netip.ParsePrefix(s)
-		if wrong != nil || !p.Addr().IsPrivate() || p.Masked() != p {
-			err = errors.Join(err, fmt.Errorf("serve: Config.Home: %q is no private network such as 172.20.0.0/16", s))
+		if wrong != nil || p.Masked() != p || p.Bits() < 8 || p.Addr().Is6() && p.Bits() < 32 { // wider is no home
+			err = errors.Join(err, fmt.Errorf("serve: Config.Home: %q is no network of a home such as 172.20.0.0/16", s))
 			continue
 		}
 		out = append(out, p)
@@ -468,12 +471,13 @@ func (f *front) knows(hostport string) bool {
 }
 
 // near says yes only when all is certain: sent by the caller itself, from a
-// private address or this machine, which is no gateway or relay that others
+// private or named address or this machine, which is no gateway or relay that others
 // stand behind.
 func (f *front) near(r *http.Request) homeAnswer {
 	who := httpserver.ResolveClient(r, f.trusted.Live()...)
 	peer := who.Peer.Unmap()
-	if f.cfg.NoHomeKeys || who.PeerTrusted || !peer.IsValid() || !peer.IsPrivate() && !peer.IsLoopback() {
+	named := slices.ContainsFunc(f.homes, func(home netip.Prefix) bool { return home.Contains(peer) })
+	if f.cfg.NoHomeKeys || who.PeerTrusted || !named && !peer.IsPrivate() && !peer.IsLoopback() {
 		return homeNo
 	}
 	if passedOn(r) || f.hides(peer) {

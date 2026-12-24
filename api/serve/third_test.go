@@ -163,23 +163,23 @@ func TestLogHoldsNoPart(t *testing.T) {
 func TestNamedNetwork(t *testing.T) {
 	trusted, _ := httpserver.NewTrustedProxies(t.Context(), nil, slog.New(slog.DiscardHandler))
 	defer trusted.Close()
-	homes, err := networks([]string{"172.20.0.0/16"})
+	homes, err := networks([]string{"172.20.0.0/16", "100.64.0.0/10", "2001:db8:7::/48"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	f := &front{trusted: trusted, forwarder: cannotSee, homes: homes}
-	for addr, want := range map[string]homeAnswer{"172.20.0.7": homeYes, "172.20.0.1": homeUnknown, "172.21.0.7": homeUnknown} {
+	for addr, want := range map[string]homeAnswer{"172.20.0.7": homeYes, "172.20.0.1": homeUnknown, "172.21.0.7": homeUnknown, "100.90.1.2": homeYes, "[2001:db8:7::9]": homeYes, "100.128.0.1": homeNo, "[2001:db8:8::9]": homeNo} {
 		r, _ := http.NewRequest(http.MethodGet, "/api/me", http.NoBody)
 		r.Header.Set("Authorization", "Bearer x")
 		r.RemoteAddr = addr + ":5"
 		if got := f.fromHome(r); got != want {
 			t.Errorf("%s: %v, want %v", addr, got, want)
 		}
-		if got := f.client(r); got.IsValid() != (want == homeYes) {
+		if got := f.client(r); want != homeNo && got.IsValid() != (want == homeYes) {
 			t.Errorf("%s: its address is %v", addr, got)
 		}
 	}
-	for _, bad := range []string{"172.20.0.7/16", "8.8.8.0/24", "172.20.0.0", "x"} {
+	for _, bad := range []string{"172.20.0.7/16", "0.0.0.0/0", "::/0", "2000::/3", "172.20.0.0", "x"} {
 		if _, err := networks([]string{bad}); err == nil {
 			t.Error("accepted:", bad)
 		}

@@ -137,7 +137,7 @@ Package `api` listens on nothing. `serve.Open` puts the ports, the certificates,
 - `Files` is the folder of the built page. An address inside the page, such as `/settings/log`, gets the page when somebody opens or reloads it; a script or picture that is not there stays missing.
 - Every page may load, run and send to nothing but the app itself, and nobody can show it in a frame.
 - "Straight from the home network" is judged by the address. **Whatever stands in front and does not say so looks like home itself:** a relay that passes raw connections on, or an HTTP proxy that adds no `X-Forwarded-For`, as some do unless told. Put a proxy into `Proxies` and let it send both headers, or set `NoHomeKeys`, which closes the plain port for keys and feeds. A proxy in `Proxies` must not also pass raw connections on to these ports.
-- A caller in a second Docker network is known once that network stands in `Home`.
+- A caller in a second Docker network is known once that network stands in `Home`. So is one in a home network without private addresses, such as NetBird or Tailscale (`100.64.0.0/10`) or IPv6: let the person who runs the app name it in a setting.
 - The page's rules are put on at the last moment; `PageRules` changes them, in one place everybody can see.
 - Nobody holds an answer for ever: a piece that is not taken within 30 seconds ends the connection.
 - The log names the address of a call as the call has it, `/api/titles/{id}`, never what stood in it. The path of a page is logged as it came, so keep secrets out of it.
