@@ -1,8 +1,10 @@
 // Package filesafe saves and reads files so that a crash, a full disk, a
-// second process or a link planted by somebody else does no harm.
+// second process or a link planted by somebody else does no harm. Who can
+// change the folder itself can still replace what is in it.
 //
 // A file is written whole or not at all. What is written is on the disk when
-// the call returns nil. Everything happens in an opened folder, a [Dir]; the
+// the call returns nil; on a disk that cannot sync a folder, as some over a
+// network, that holds for the content and not for the name. Everything happens in an opened folder, a [Dir]; the
 // functions that take a path open the folder for one call. The package is for
 // Linux.
 package filesafe

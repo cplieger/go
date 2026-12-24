@@ -1,6 +1,6 @@
 # jsonx
 
-For JSON from another program, beside Go's own `encoding/json/v2`: a limit on the number of values, and whole numbers that come as text or not at all.
+For JSON from another program, beside Go's own `encoding/json/v2`: a limit on the number of values and names, and whole numbers that come as text or not at all.
 
 ```go
 var page struct {

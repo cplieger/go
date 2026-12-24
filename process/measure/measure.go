@@ -25,9 +25,9 @@ import (
 	"time"
 )
 
-// Label is one label of a number. If Values holds every value it can have, a
-// Counter or Histogram shows each of them from the start, so that an alarm
-// sees the first failure too.
+// Label is one label of a number. If all labels of a Counter or a Histogram
+// list the Values they can have, each combination shows from the start, so
+// that an alarm sees the first failure too.
 type Label struct {
 	Name   string
 	Values []string
@@ -134,13 +134,14 @@ func (g *Gauge) SetTime(t time.Time, values ...string) {
 // Only sets it to 1 for these values and to 0 for every other value of the
 // last label, which must list its Values: the one state of many.
 func (g *Gauge) Only(values ...string) {
+	g.f.check(values)
 	last := len(g.f.labels) - 1
+	g.f.mu.Lock()
+	defer g.f.mu.Unlock()
 	for _, v := range g.f.labels[last].Values {
-		if v != values[last] {
-			g.Set(0, append(slices.Clone(values[:last]), v)...)
-		}
+		g.f.get(append(slices.Clone(values[:last]), v)).value = 0
 	}
-	g.Set(1, values...)
+	g.f.get(values).value = 1
 }
 
 // Replace puts what fill sets in place of everything there was, in one step.
@@ -186,15 +187,19 @@ func (h *Histogram) Observe(v float64, values ...string) {
 func (r *Registry) Requests() func(method, route string, status int, took time.Duration) {
 	n := r.Counter("http_requests_total", "Answered requests.", Label{Name: "method"}, Label{Name: "path"}, Label{Name: "status"})
 	d := r.Histogram("http_request_duration_seconds", "How long answers took.", Seconds)
+	known := []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}
 	return func(method, route string, status int, took time.Duration) {
+		if !slices.Contains(known, method) {
+			method = "other" // a caller can invent as many as they like
+		}
 		n.Add(1, method, route, strconv.Itoa(status))
 		d.Observe(took.Seconds())
 	}
 }
 
 // Read has do called each time somebody asks for the page, to set the numbers
-// that are not counted as they happen. When it fails, they stay as they were
-// and app_read_ok{numbers="name"} is 0.
+// that are not counted as they happen. When it fails, what it has not set
+// stays as it was and app_read_ok{numbers="name"} is 0.
 func (r *Registry) Read(name string, do func(context.Context) error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -204,14 +209,24 @@ func (r *Registry) Read(name string, do func(context.Context) error) {
 // many is the number of series of one name that is surely a mistake.
 const many = 2000
 
-// change changes the series with these label values, which it makes if needed.
-func (f *family) change(values []string, change func(*series)) {
+func (f *family) check(values []string) {
 	if len(values) != len(f.labels) {
 		panic(fmt.Sprintf("measure: %s has %d labels, not %d", f.name, len(f.labels), len(values)))
 	}
-	key := strings.Join(values, "\xff")
+}
+
+// change changes the series with these label values.
+func (f *family) change(values []string, change func(*series)) {
+	f.check(values)
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	change(f.get(values))
+}
+
+// get returns the series with these label values, which it makes if needed.
+// The caller holds mu.
+func (f *family) get(values []string) *series {
+	key := strings.Join(values, "\xff")
 	s := f.series[key]
 	if s == nil {
 		s = &series{labels: f.show(values), counts: make([]uint64, len(f.bounds))}
@@ -220,7 +235,7 @@ func (f *family) change(values []string, change func(*series)) {
 			f.log.Warn("a number has very many label values, look for one that never repeats", "name", f.name, "series", many)
 		}
 	}
-	change(s)
+	return s
 }
 
 // seed makes a series for each combination of the values the labels list, if

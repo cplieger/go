@@ -12,9 +12,9 @@ open := problem.New(problem.Config{
 })
 open.Numbers(numbers) // subflux_condition{code="key_refused",id="opensubtitles"} 1
 
-if err := ask(site); err != nil {
+if err := ask(site); errors.Is(err, errKeyRefused) {
 	open.Set("key_refused", site.ID, map[string]string{"site": site.Name})
-} else {
+} else if err == nil {
 	open.Clear("key_refused", site.ID) // every time it works, not only after a Set
 }
 open.Keep("key_refused", siteIDs...) // sites that were removed from the settings

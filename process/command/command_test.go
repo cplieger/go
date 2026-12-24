@@ -197,3 +197,33 @@ func TestCalls(t *testing.T) {
 		t.Errorf("calls people.make = %d, %s; want its codes and every schema it reaches, no other", code, out)
 	}
 }
+
+// A call that does not end in time is told, so that the app does not close
+// what it uses.
+func TestServeWithoutEnd(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "run", "app.sock")
+	if len(path) > 100 {
+		t.Skip("the path of the test is too long for a socket")
+	}
+	drain = 50 * time.Millisecond
+	defer func() { drain = 5 * time.Second }()
+	ctx, stop := context.WithCancel(context.Background())
+	began, end, over := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	go func() {
+		over <- Serve(ctx, path, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { close(began); <-end }), slog.New(slog.DiscardHandler))
+	}()
+	go func() {
+		for {
+			if code, _, _ := run(path, "", "call", "people.list"); code != NotReached {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+	<-began
+	stop()
+	if err := <-over; err == nil || !strings.Contains(err.Error(), "still runs") {
+		t.Errorf("Serve = %v, want that a command still runs", err)
+	}
+	close(end)
+}

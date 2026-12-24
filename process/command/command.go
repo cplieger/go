@@ -45,8 +45,12 @@ const asJSON = "application/json"
 // maxInput is the longest input Run reads from a pipe.
 const maxInput = 16 << 20
 
+// drain is how long Serve waits for the calls still running at its end.
+var drain = 5 * time.Second
+
 // Serve answers h on the socket at path until ctx ends and the calls still
-// running are done, five seconds at most. The directory is made
+// running are done. It waits five seconds for them; an error then says that
+// one still runs, so what it uses must not be closed yet. The directory is made
 // for the app's user alone, and a connection from any other user is closed
 // before a byte is read. An app that runs foreign code as its own user must
 // not call it, that code could use every call: it sets [Env.Open] instead.
@@ -56,21 +60,22 @@ func Serve(ctx context.Context, path string, h http.Handler, log *slog.Logger) e
 		return err
 	}
 	s := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}
-	drained := make(chan struct{})
+	drained := make(chan error, 1)
 	stop := context.AfterFunc(ctx, func() {
-		defer close(drained)
-		end, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		end, cancel := context.WithTimeout(context.WithoutCancel(ctx), drain)
 		defer cancel()
-		if s.Shutdown(end) != nil {
+		err := s.Shutdown(end)
+		if err != nil {
 			_ = s.Close()
+			err = fmt.Errorf("a command still runs: %w", err)
 		}
+		drained <- err
 	})
 	if err := s.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
 		stop()
 		return err
 	}
-	<-drained // the calls still running have ended before the app closes what they use
-	return nil
+	return <-drained
 }
 
 // Env is where a command reads and writes.
@@ -193,10 +198,7 @@ func (e Env) call(ctx context.Context, calls []call, args []string) int {
 // returns the answer's status and kind; without a whole answer it has said
 // why and returns the exit code.
 func (e Env) overSocket(req *http.Request) (status int, kind string, code int) {
-	client := ownersock.Client(e.Socket)
-	// A redirect would send the input on to another call.
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	resp, err := client.Do(req) //nolint:gosec // G704: the client reaches the app's socket whatever the address says
+	resp, err := ownersock.Client(e.Socket).Do(req) //nolint:gosec // G704: the client reaches the app's socket whatever the address says
 	if err != nil {
 		if ue, ok := errors.AsType[*url.Error](err); ok {
 			err = ue.Err // without the address, which holds parts of the input

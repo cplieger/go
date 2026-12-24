@@ -77,6 +77,7 @@ type Runner struct {
 	owed  []Job            // ends the store did not take
 	disk  sync.Mutex       // held over a write of an end, never together with mu
 	mu    sync.Mutex
+	again bool // a second try for owed is on its way
 	open  bool // Run has begun
 	shut  bool
 }
@@ -152,11 +153,13 @@ func (r *Runner) left(ctx context.Context, rec *Job) {
 
 // keepLocked files an ended job and lets go of what its kind keeps no longer.
 func (r *Runner) keepLocked(rec Job) {
-	r.last[[2]string{rec.Kind, rec.Target}] = rec
 	keep, timed := 20, false
 	if k := r.kinds[rec.Kind]; k != nil {
 		keep = k.Keep
 		timed = k.Cadence.timed()
+	}
+	if timed {
+		r.last[[2]string{rec.Kind, rec.Target}] = rec
 	}
 	n := 0
 	r.ended[rec.Kind] = slices.DeleteFunc(slices.Insert(r.ended[rec.Kind], 0, rec), func(old Job) bool {
@@ -165,7 +168,9 @@ func (r *Runner) keepLocked(rec Job) {
 		if n <= keep || timed && r.last[[2]string{old.Kind, old.Target}].ID == old.ID {
 			return false
 		}
-		r.gone = append(r.gone, old.ID)
+		if r.cfg.Store != nil {
+			r.gone = append(r.gone, old.ID)
+		}
 		return true
 	})
 }
@@ -205,20 +210,31 @@ func now() time.Time { return time.Now().UTC().Truncate(time.Millisecond) }
 // storeTime is the longest a job waits for one write of its record.
 const storeTime = 10 * time.Second
 
-// write stores an end, with the ends the store did not take before.
+// retryTime is how long an end waits that the store did not take.
+const retryTime = time.Minute
+
+// write stores an end, unless the work did, and deletes what is kept no
+// longer.
 func (r *Runner) write(rec Job, stored bool) {
 	if r.cfg.Store == nil {
 		return
 	}
+	r.mu.Lock()
+	if !stored || r.gone != nil {
+		r.owed = append(r.owed, rec)
+	}
+	r.mu.Unlock()
+	r.flush()
+}
+
+// flush writes the ends the store does not have yet.
+func (r *Runner) flush() {
 	r.disk.Lock()
 	defer r.disk.Unlock()
 	r.mu.Lock()
 	ends, gone := r.owed, r.gone
 	r.owed, r.gone = nil, nil
 	r.mu.Unlock()
-	if !stored || gone != nil {
-		ends = append(ends, rec)
-	}
 	for i, end := range ends {
 		// The app may be stopping, so the store gets a context of its own.
 		ctx, done := context.WithTimeout(context.WithoutCancel(r.ctx), storeTime)
@@ -229,9 +245,21 @@ func (r *Runner) write(rec Job, stored bool) {
 		err := r.cfg.Store.Save(ctx, end, drop)
 		done()
 		if err != nil {
-			r.cfg.Log.Error("the end of a job was not stored; it is tried again with the next one", "job", end.ID, "kind", end.Kind, "state", end.State, "error", err)
+			r.cfg.Log.Error("the end of a job was not stored; it is tried again in a minute", "job", end.ID, "kind", end.Kind, "state", end.State, "error", err)
 			r.mu.Lock()
 			r.owed, r.gone = append(slices.Clone(ends[i:]), r.owed...), append(gone, r.gone...)
+			if !r.shut && !r.again {
+				r.again = true
+				time.AfterFunc(retryTime, func() {
+					r.mu.Lock()
+					r.again = false
+					shut := r.shut
+					r.mu.Unlock()
+					if !shut {
+						r.flush()
+					}
+				})
+			}
 			r.mu.Unlock()
 			return
 		}
@@ -267,6 +295,11 @@ func (r *Runner) Start(ctx context.Context, kind, target, by string, input any) 
 	if r.shut {
 		r.mu.Unlock()
 		return Job{}, "", ErrStopped
+	}
+	// Somebody may have started and ended it since it was found due.
+	if at, ok := r.nextLocked(k, target); by == ByTime && (!ok || at.After(time.Now())) {
+		r.mu.Unlock()
+		return Job{}, "", ErrRunning
 	}
 	r.idle.Add(1) // Run waits for the write below
 	defer r.idle.Done()
@@ -444,9 +477,14 @@ func (r *Runner) guarded(ctx context.Context, l *live) (err error) {
 
 // Run starts the timed jobs until ctx ends. Then it takes no new ones, ends
 // the waiting ones, tells the running ones to stop and waits Grace for them.
-// Every job is kept as ended when it returns.
+// Every job is kept as ended when it returns, if the store takes it. Without
+// Run no job runs, and it can be called once.
 func (r *Runner) Run(ctx context.Context) {
 	r.mu.Lock()
+	if r.open {
+		r.mu.Unlock()
+		panic("job: a second Run")
+	}
 	r.open = true
 	r.pumpLocked()
 	r.mu.Unlock()
@@ -545,10 +583,14 @@ func (r *Runner) Next(kind, target string) (time.Time, bool) {
 	if k == nil {
 		return time.Time{}, false
 	}
+	return r.nextLocked(k, target)
+}
+
+func (r *Runner) nextLocked(k *Kind, target string) (time.Time, bool) {
 	if !k.Cadence.timed() || slices.ContainsFunc(r.live, func(l *live) bool { return l.kind == k && l.rec.Target == target }) {
 		return time.Time{}, false
 	}
-	last, ran := r.last[[2]string{kind, target}]
+	last, ran := r.last[[2]string{k.Name, target}]
 	if !ran {
 		return time.Now(), true
 	}
@@ -556,7 +598,7 @@ func (r *Runner) Next(kind, target string) (time.Time, bool) {
 	// all: else the job would wait until then, or be put off again each time.
 	if last.Ended.After(time.Now()) {
 		last.Ended = now()
-		r.last[[2]string{kind, target}] = last
+		r.last[[2]string{k.Name, target}] = last
 	}
 	return k.Cadence.next(last.Ended, last.State == Done || last.State == Partly), true
 }
@@ -582,23 +624,26 @@ func (r *Runner) close() {
 	go func() { r.idle.Wait(); close(done) }()
 	select {
 	case <-done:
+		r.flush()
 		return
 	case <-t.C:
 	}
 	r.mu.Lock()
 	var left []*live
+	var stored []bool
 	for _, l := range r.live {
 		// One that writes its own end may still succeed: the store alone knows,
 		// and the next start of the app reads it there.
 		if l.ready && r.endLocked(l, Interrupted, "") {
-			left = append(left, l)
+			left, stored = append(left, l), append(stored, l.end != nil)
 		}
 	}
 	r.mu.Unlock()
-	for _, l := range left {
+	for i, l := range left {
 		r.cfg.Log.Warn("a job did not stop in time", "job", l.rec.ID, "kind", l.kind.Name)
-		r.settle(l, l.end != nil)
+		r.settle(l, stored[i])
 	}
+	r.flush()
 }
 
 // Cancel ends a job for everybody who asked for it: a waiting one at once, a
@@ -644,6 +689,8 @@ func (r *Runner) leave(id, by string, all bool) error {
 	}
 	if l.rec.State == Waiting {
 		r.endLocked(l, Cancelled, "")
+		r.idle.Add(1) // Run waits for the write below
+		defer r.idle.Done()
 		r.mu.Unlock()
 		r.settle(l, false)
 		return nil

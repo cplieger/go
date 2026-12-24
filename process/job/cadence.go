@@ -21,7 +21,8 @@ func Daily(hour, minute int, loc *time.Location) Cadence {
 	if loc == nil {
 		loc = time.UTC
 	}
-	return Cadence{loc: loc, every: 24 * time.Hour, minute: (hour%24)*60 + minute%60}
+	const day = 24 * 60
+	return Cadence{loc: loc, every: 24 * time.Hour, minute: ((hour*60+minute)%day + day) % day}
 }
 
 // Retry starts d after a run that failed or was cancelled or interrupted, if

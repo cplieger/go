@@ -9,8 +9,8 @@
 //		return err // every wrong setting, with its name and what it wants
 //	}
 //
-// Spaces around a value do not count, except in a secret, and an empty value
-// is as good as none.
+// Spaces around a value do not count, and an empty value is as good as none.
+// A secret is taken as it is, and an empty one is a mistake.
 package envx
 
 import (

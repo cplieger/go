@@ -31,6 +31,8 @@ func TestCadence(t *testing.T) {
 		{"done, not sooner", Every(time.Hour).Retry(5 * time.Minute), at(3, 1, 12, 0), true, at(3, 1, 13, 0)},
 		{"failed, again never later", Every(time.Hour).Retry(5 * time.Hour), at(3, 1, 12, 0), false, at(3, 1, 13, 0)},
 		{"daily, in UTC", Daily(2, 30, nil), at(3, 10, 12, 0), true, at(3, 11, 2, 30)},
+		{"daily, an hour before midnight", Daily(-1, 0, nil), at(3, 10, 12, 0), true, at(3, 10, 23, 0)},
+		{"daily, 26 o'clock", Daily(26, 30, nil), at(3, 10, 12, 0), true, at(3, 11, 2, 30)},
 		{"daily, later today", Daily(23, 0, nil), at(3, 10, 12, 0), true, at(3, 10, 23, 0)},
 		{"daily, ended at that minute", Daily(12, 0, nil), at(3, 10, 12, 0), true, at(3, 11, 12, 0)},
 		{"daily, a day early in UTC", Daily(0, 30, paris), at(3, 10, 12, 0), true, at(3, 10, 23, 30)},

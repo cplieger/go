@@ -478,6 +478,66 @@ func TestOwedEnd(t *testing.T) {
 	})
 }
 
+// An end the store did not take is written by itself, without another job.
+func TestOwedEndAlone(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := &memory{}
+		work := func(context.Context, *Run) error {
+			store.mu.Lock()
+			defer store.mu.Unlock()
+			store.refuse = errors.New("disk full")
+			return nil
+		}
+		r := begin(t, Config{Store: store, Kinds: []Kind{{Name: "k", Work: work}}})
+		rec := start(t, r, "k", "", "ann", Started)
+		if _, err := r.Wait(t.Context(), rec.ID); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(90 * time.Second) // the second try fails too
+		if got := store.state(rec.ID); got == Done {
+			t.Fatalf("the full disk took the end")
+		}
+		store.mu.Lock()
+		store.refuse = nil
+		store.mu.Unlock()
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if got := store.state(rec.ID); got != Done {
+			t.Errorf("stored as %s two minutes later, want done", got)
+		}
+	})
+}
+
+// A timed start looks again whether it is still due: somebody may have run
+// the job in the meantime.
+func TestNoLongerDue(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := begin(t, Config{Kinds: []Kind{{Name: "k", Cadence: Every(time.Hour), Work: sleep(0)}}})
+		time.Sleep(30 * time.Minute)
+		if _, _, err := r.Start(t.Context(), "k", "", ByTime, nil); !errors.Is(err, ErrRunning) {
+			t.Errorf("a timed start half an hour after the last end: %v, want none", err)
+		}
+	})
+}
+
+// Without a store nothing piles up.
+func TestNothingPilesUp(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := begin(t, Config{Kinds: []Kind{{Name: "k", Keep: 2, Work: sleep(0)}}})
+		for i := range 50 {
+			rec := start(t, r, "k", fmt.Sprint(i), "ann", Started)
+			if _, err := r.Wait(t.Context(), rec.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if len(r.gone)+len(r.owed)+len(r.last) != 0 || len(r.ended["k"]) != 2 {
+			t.Errorf("left: %d to delete, %d owed, %d last, %d kept", len(r.gone), len(r.owed), len(r.last), len(r.ended["k"]))
+		}
+	})
+}
+
 // Progress is told at most once a second, the last word always.
 func TestChanged(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

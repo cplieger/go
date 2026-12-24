@@ -6,6 +6,8 @@ What several of our apps have, ready to plug in: the thing itself comes from `pr
 runner, jobCalls, err := jobs.New(ctx, job.Config{Kinds: kinds}, changes)
 open, problemCalls := problems.New(problem.Config{Kinds: problemKinds}, changes)
 
+go runner.Run(ctx) // without it no job runs
+
 api.Config{
 	Calls:       slices.Concat(ownCalls, jobCalls, problemCalls),
 	Permissions: append(ownPermissions, jobs.Read, jobs.Stop, problems.Read),

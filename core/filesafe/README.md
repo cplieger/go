@@ -26,7 +26,7 @@ For a single file there are `WriteFile`, `ReadFile` and `OpenFile`, which take a
 
 ## What it promises
 
-- **Whole old or whole new.** A write goes to a temporary file, is synced to the disk and then takes the name of the old file. When it returns nil, a power cut cannot undo it. `Create` does the same for content that comes piece by piece.
+- **Whole old or whole new.** A write goes to a temporary file, is synced to the disk and then takes the name of the old file. When it returns nil, a power cut cannot undo it; on a disk that cannot sync a folder, as some over a network, that holds for the content only. `Create` does the same for content that comes piece by piece.
 - **`ErrNotSynced`** means that the new content is in place, but its folder could not be synced: a power cut may bring the old content back. Write again.
 - **Nothing outside the folder.** A `Dir` stays the folder that was opened, whatever somebody does to its name. A name that leads out is `ErrOutside`. A link in the place of the file is `ErrLink`; it is never followed or replaced.
 - **No waiting on a trap.** A named pipe, a socket or a device where a file should be is `ErrNotFile` at once.

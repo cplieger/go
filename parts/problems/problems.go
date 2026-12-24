@@ -44,7 +44,7 @@ func New(cfg problem.Config, changes *api.Changes) (*problem.List, []api.Call) {
 	l := problem.New(cfg)
 	return l, []api.Call{{
 		Name: "problems.list", Method: http.MethodGet, Path: "/api/problems", Needs: Read.Name, Shows: shows,
-		About: "Lists what is wrong right now, since when, and what helps. An empty list means that all is well.",
+		About: "Lists what is wrong right now, since when, and what helps. An empty list means that the app knows of nothing.",
 		Handle: api.Do(func(context.Context, struct{}) (ProblemList, error) {
 			open := l.Open()
 			return ProblemList{Items: open, Total: len(open), Kinds: l.Kinds()}, nil

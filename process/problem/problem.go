@@ -16,7 +16,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"reflect"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -37,12 +37,13 @@ type ProblemKind struct { //nolint:revive // the name goes over the wire, where 
 // Problem is something that is wrong now.
 type Problem struct {
 	Code string `json:"code"`
-	// Which one of many things it is about, empty if there is only one.
+	// Which one of many things it is about, empty if there is only one. It is
+	// on the numbers page too: a number or a short name, no title or address.
 	ID    string    `json:"id,omitempty"`
 	Grave bool      `json:"grave"`
 	Since time.Time `json:"since"`
-	// What there is to say about it, such as a site's name or the text of an
-	// error. Everybody who may see problems sees it.
+	// What there is to say about it, such as a site's name. Everybody who may
+	// see problems sees it, and it stands in the log.
 	Values map[string]string `json:"values,omitempty"`
 }
 
@@ -100,13 +101,13 @@ func (l *List) Set(code, id string, values map[string]string) {
 	if !ok {
 		panic(fmt.Sprintf("problem: no kind has the code %q", code))
 	}
-	p := Problem{Code: code, ID: id, Grave: k.Grave, Values: values, Since: time.Now().UTC().Truncate(time.Second)}
+	p := Problem{Code: code, ID: id, Grave: k.Grave, Values: maps.Clone(values), Since: time.Now().UTC().Truncate(time.Second)}
 	l.mu.Lock()
 	i := slices.IndexFunc(l.open, func(o Problem) bool { return o.Code == code && o.ID == id })
 	switch {
 	case i < 0:
 		l.open = append(l.open, p)
-	case len(values)+len(l.open[i].Values) == 0 || reflect.DeepEqual(l.open[i].Values, values):
+	case maps.Equal(l.open[i].Values, values):
 		l.mu.Unlock()
 		return
 	default:
@@ -171,6 +172,9 @@ func (l *List) Open() []Problem {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	open := slices.Clone(l.open)
+	for i := range open {
+		open[i].Values = maps.Clone(open[i].Values)
+	}
 	slices.SortStableFunc(open, func(a, b Problem) int {
 		if a.Grave != b.Grave {
 			if a.Grave {

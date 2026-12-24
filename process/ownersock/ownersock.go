@@ -125,10 +125,12 @@ func (l *listener) Close() error {
 	return errors.Join(l.UnixListener.Close(), l.lock.Close())
 }
 
-// Client sends every request to the app at path, whatever its address says.
-// An error that is ErrNotReached means that nothing was sent.
+// Client sends every request to the app at path, whatever its address says,
+// and follows no redirect. An error that is ErrNotReached means that nothing
+// was sent.
 func Client(path string) *http.Client {
-	return &http.Client{Transport: &http.Transport{
+	noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &http.Client{CheckRedirect: noRedirect, Transport: &http.Transport{
 		DisableKeepAlives: true,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			c, err := dial(ctx, path)
@@ -141,6 +143,9 @@ func Client(path string) *http.Client {
 }
 
 func dial(ctx context.Context, path string) (net.Conn, error) {
+	if nobody() {
+		return nil, errors.New("this command runs as \"nobody\"; run it as the app's own user")
+	}
 	c, err := (&net.Dialer{}).DialUnix(ctx, "unix", nil, &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
 		return nil, err

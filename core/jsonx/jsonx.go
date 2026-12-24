@@ -27,7 +27,7 @@ const MaxSafeInteger = 1<<53 - 1
 var ErrTooMany = errors.New("jsonx: the document has too many values")
 
 // Unmarshal reads one document into v as json.Unmarshal of encoding/json/v2
-// does. One with more than most values, however deep, is refused before
+// does. One with more than most values and names, however deep, is refused before
 // anything is built. Limit the bytes where they are read. Names count without
 // regard to case unless opts say otherwise, since that is what services were
 // written against.

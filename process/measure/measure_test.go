@@ -132,12 +132,16 @@ func TestRead(t *testing.T) {
 
 func TestRequests(t *testing.T) {
 	r := New("app", "1", quiet())
-	r.Requests()("GET", "/api/people/{id}", 404, 30*time.Millisecond)
+	count := r.Requests()
+	count("GET", "/api/people/{id}", 404, 30*time.Millisecond)
+	count("SECRET-1", "/", 405, 0)
+	count("SECRET-2", "/", 405, 0)
 	got := page(t, r)
 	for _, want := range []string{
 		`app_http_requests_total{method="GET",path="/api/people/{id}",status="404"} 1`,
-		`app_http_request_duration_seconds_bucket{le="0.025"} 0`,
-		`app_http_request_duration_seconds_bucket{le="0.05"} 1`,
+		`app_http_requests_total{method="other",path="/",status="405"} 2`,
+		`app_http_request_duration_seconds_bucket{le="0.025"} 2`,
+		`app_http_request_duration_seconds_bucket{le="0.05"} 3`,
 	} {
 		if !strings.Contains(got, want+"\n") {
 			t.Errorf("the page misses %q:\n%s", want, got)
@@ -177,6 +181,29 @@ func TestManySeries(t *testing.T) {
 	if n := strings.Count(out.String(), "name=app_a_total"); n != 1 {
 		t.Errorf("warned %d times, want once:\n%s", n, out.String())
 	}
+}
+
+// Of many states one is on at any moment, whoever asks and whoever changes it.
+func TestOnlyOne(t *testing.T) {
+	r := New("app", "1", quiet())
+	states := []string{"a", "b", "c"}
+	g := r.Gauge("state", "S.", Label{Name: "s", Values: states})
+	g.Only("a")
+	var wg sync.WaitGroup
+	for i := range 6 {
+		wg.Go(func() {
+			for range 300 {
+				g.Only(states[i%3])
+			}
+		})
+	}
+	for range 50 {
+		if got := page(t, r); strings.Count(got, `"} 1`) != 2 { // this one and the version
+			t.Errorf("not one state is on:\n%s", got)
+			break
+		}
+	}
+	wg.Wait()
 }
 
 func TestTogether(t *testing.T) {

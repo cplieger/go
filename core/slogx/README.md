@@ -4,6 +4,9 @@ An app's log the way all our apps write it: to standard error, as text or JSON, 
 
 ```go
 level, err := slogx.Setup(env.String("LOG_LEVEL", ""), env.String("LOG_FORMAT", ""))
+if err != nil {
+	return err
+}
 level.Set(slog.LevelDebug) // later, while it runs
 ```
 
