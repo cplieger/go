@@ -1,0 +1,256 @@
+// Package trial is the small trial app of SPEC.md.
+package trial
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/cplieger/go/api"
+)
+
+// Language is a subtitle language.
+type Language string
+
+// Values lists the languages.
+func (Language) Values() []string { return []string{"en", "fr", "de"} }
+
+// SortBy orders a list of titles.
+type SortBy string
+
+// Values lists the orders.
+func (SortBy) Values() []string { return []string{"name", "season"} }
+
+// Title is one film or episode.
+type Title struct {
+	ID int `json:"id"`
+	TitleEdit
+	Revision int `json:"revision"` // Goes up with every save.
+}
+
+// Tag changes with every save.
+func (t Title) Tag() string { return strconv.Itoa(t.Revision) }
+
+// TitleEdit is what a person can change on a title.
+type TitleEdit struct {
+	// Name as shown in lists.
+	Name     string   `json:"name" min:"1" max:"200"`
+	Season   int      `json:"season"`
+	Language Language `json:"language"`
+	// Note is free text, null when there is none.
+	Note *string  `json:"note,omitempty" max:"500"`
+	Tags []string `json:"tags" max:"10"`
+}
+
+// Job is a search that was started.
+type Job struct {
+	ID    string `json:"id"`
+	State string `json:"state"`
+	Title int    `json:"title"`
+}
+
+// JobStart says what to search.
+type JobStart struct {
+	Title int `json:"title"`
+}
+
+// Me is the caller.
+type Me struct {
+	Name        string   `json:"name"`
+	Permissions []string `json:"permissions"`
+}
+
+// News is what a waiting caller gets; count is 0 when nothing came.
+type News struct {
+	Count int `json:"count"`
+}
+
+// Health says that the server answers.
+type Health struct {
+	OK bool `json:"ok"`
+}
+
+type (
+	titleRef struct {
+		ID int `path:"id" min:"1"`
+	}
+	titleList struct {
+		api.Page
+		Sort     SortBy     `query:"sort,optional"`
+		Language []Language `query:"language,optional" max:"3"` // Only these languages.
+	}
+	titleSave struct {
+		ID   int `path:"id" min:"1"`
+		Read api.IfMatch
+		Body TitleEdit
+	}
+	jobStart struct {
+		Body JobStart
+	}
+	waitFor struct{}
+	none    struct{}
+)
+
+// NoTitle is the app's own refusal.
+var NoTitle = api.Code{Name: "no_such_title", Status: 404, About: "No title has this number."}
+
+// App holds everything in memory.
+type App struct {
+	mu      sync.Mutex
+	titles  map[int]*Title
+	jobs    []Job
+	news    chan struct{}
+	Session map[string]*api.Who // by session cookie
+	Keys    map[string]*api.Who // by key
+}
+
+// NewApp fills the app with n titles.
+func NewApp(n int) *App {
+	a := &App{titles: map[int]*Title{}, news: make(chan struct{})}
+	for i := 1; i <= n; i++ {
+		a.titles[i] = &Title{ID: i, Revision: 1, TitleEdit: TitleEdit{Name: "Title " + strconv.Itoa(i), Season: i % 7, Language: "en", Tags: []string{}}}
+	}
+	return a
+}
+
+// Permissions is the app's list.
+var Permissions = []api.Permission{
+	{Name: "titles.read", About: "See titles."},
+	{Name: "titles.edit", About: "Change titles."},
+	{Name: "jobs.start", About: "Start a search."},
+	{Name: "people.manage", About: "Add, change and remove people.", Grave: true},
+}
+
+// Calls is the whole API.
+func (a *App) Calls() []api.Call {
+	return []api.Call{
+		{Name: "titles.list", Method: "GET", Path: "/api/titles", Needs: "titles.read", About: "Lists titles.", Handle: api.Do(a.list)},
+		{Name: "titles.get", Method: "GET", Path: "/api/titles/{id}", Needs: "titles.read", About: "Reads one title.", Codes: []api.Code{NoTitle}, Handle: api.Do(a.get)},
+		{Name: "titles.save", Method: "PUT", Path: "/api/titles/{id}", Needs: "titles.edit", About: "Saves a title.", Codes: []api.Code{NoTitle}, Handle: api.Do(a.save)},
+		{Name: "jobs.start", Method: "POST", Path: "/api/jobs", Needs: "jobs.start", About: "Starts a search for one title.", Status: 202, Handle: api.Do(a.start)},
+		{Name: "news.wait", Method: "GET", Path: "/api/wait", Needs: "titles.read", About: "Waits until something changes.", Hold: 2 * time.Second, Handle: api.Do(a.wait)},
+		{Name: "me.get", Method: "GET", Path: "/api/me", Needs: api.SignedIn, About: "Says who you are and what you may do.", Handle: api.Do(a.me)},
+		{Name: "health.get", Method: "GET", Path: "/api/health", Needs: api.Public, About: "Says that the server answers.", Handle: api.Do(a.health)},
+	}
+}
+
+// Config is the API of a.
+func (a *App) Config() api.Config {
+	return api.Config{Title: "Trial", Version: "1.3", Permissions: Permissions, Calls: a.Calls(), Guard: a.guard, HoldsPerCaller: 2}
+}
+
+// guard stands for the sign-in library.
+func (a *App) guard(r *http.Request, need string) (*api.Who, error) {
+	who := a.Keys[strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")]
+	if c, err := r.Cookie("session"); err == nil && r.Header.Get("Authorization") == "" {
+		who = a.Session[c.Value]
+	}
+	switch {
+	case who == nil:
+		return nil, api.Refuse(api.SignInNeeded, "")
+	case need != api.SignedIn && !slices.Contains(who.Holds, need):
+		e := api.Refuse(api.PermissionNeeded, "")
+		e.Detail = map[string]any{"permission": need}
+		return nil, e
+	}
+	return who, nil
+}
+
+func (a *App) list(_ context.Context, in titleList) (api.List[Title], error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	all := []Title{}
+	for _, t := range a.titles {
+		if len(in.Language) == 0 || slices.Contains(in.Language, t.Language) {
+			all = append(all, *t)
+		}
+	}
+	// A position is the sort value and the id of the last item, so a record
+	// that comes in between moves nothing.
+	key := func(t Title) string {
+		if in.Sort == "season" {
+			return fmt.Sprintf("%06d-%09d", t.Season, t.ID)
+		}
+		return fmt.Sprintf("%09d", t.ID)
+	}
+	slices.SortFunc(all, func(x, y Title) int { return strings.Compare(key(x), key(y)) })
+	total := len(all)
+	at := 0
+	for at < total && key(all[at]) <= in.Position {
+		at++
+	}
+	end := min(at+in.Limit, total)
+	out := api.List[Title]{Items: all[at:end], Total: &total}
+	if end < total {
+		next := key(all[end-1])
+		out.Next = &next
+	}
+	return out, nil
+}
+func (a *App) get(_ context.Context, in titleRef) (Title, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	switch t := a.titles[in.ID]; {
+	case in.ID == 666:
+		panic("secret of the panic")
+	case in.ID == 667:
+		return Title{}, errors.New("secret of the store")
+	case t == nil:
+		return Title{}, api.Refuse(NoTitle, "")
+	default:
+		return *t, nil
+	}
+}
+
+func (a *App) save(_ context.Context, in titleSave) (Title, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	t := a.titles[in.ID]
+	if t == nil {
+		return Title{}, api.Refuse(NoTitle, "")
+	}
+	if string(in.Read) != t.Tag() {
+		return Title{}, api.Refuse(api.Changed, "")
+	}
+	t.TitleEdit = in.Body
+	t.Revision++
+	return *t, nil
+}
+
+func (a *App) start(_ context.Context, in jobStart) (Job, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, j := range a.jobs {
+		if j.Title == in.Body.Title {
+			return j, nil // the same order again is the job that runs
+		}
+	}
+	j := Job{ID: rand.Text(), State: "running", Title: in.Body.Title}
+	a.jobs = append(a.jobs, j)
+	return j, nil
+}
+func (a *App) wait(ctx context.Context, _ waitFor) (News, error) {
+	select {
+	case <-a.news:
+		return News{1}, nil
+	case <-ctx.Done():
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return News{}, nil
+		}
+		return News{}, ctx.Err()
+	}
+}
+
+func (a *App) me(ctx context.Context, _ none) (Me, error) {
+	w := api.Caller(ctx)
+	return Me{w.Name, w.Holds}, nil
+}
+
+func (a *App) health(context.Context, none) (Health, error) { return Health{true}, nil }

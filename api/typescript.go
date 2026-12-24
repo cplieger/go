@@ -1,0 +1,209 @@
+package api
+
+import (
+	_ "embed"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+)
+
+//go:embed page.ts
+var runtimeTS string
+
+// TypeScript writes the page's code for the calls: one file, no foreign
+// package.
+func (a *API) TypeScript() ([]byte, error) {
+	t := &typescript{docs: &describer{comments: map[string]map[string]string{}}, named: map[string]*schema{}}
+	var calls, facts strings.Builder
+	for i := range a.Calls {
+		c := &a.Calls[i]
+		out := "undefined"
+		if c.out != nil {
+			out = t.typ(c.out)
+		}
+		codes := []string{}
+		for _, k := range c.codes {
+			codes = append(codes, quote(k.Name))
+		}
+		comment(&calls, "  ", c.About+" Needs "+c.Needs+".")
+		fmt.Fprintf(&calls, "  %s: { in: %s; out: %s; codes: %s };\n", quote(c.Name), t.input(c), out, strings.Join(codes, " | "))
+		b, err := json.Marshal(callFacts(c))
+		if err != nil {
+			return nil, err
+		}
+		fmt.Fprintf(&facts, "  %s: %s,\n", quote(c.Name), b)
+	}
+	var types, shapes strings.Builder
+	for len(t.todo) > 0 { // writing a type can name more
+		s := t.todo[0]
+		t.todo = t.todo[1:]
+		t.declare(&types, s)
+	}
+	for _, name := range slices.Sorted(maps.Keys(t.named)) {
+		b, err := json.Marshal(body(t.named[name]))
+		if err != nil {
+			return nil, err
+		}
+		fmt.Fprintf(&shapes, "  %s: %s,\n", name, b)
+	}
+	if t.docs.err != nil {
+		return nil, t.docs.err
+	}
+	return fmt.Appendf(nil, `// Code generated from the app's list of calls. DO NOT EDIT.
+
+%s
+%s
+/** Every call: what it takes, what it gives, how it can refuse. */
+export interface Calls {
+%s}
+
+export const VERSION = %s;
+const SHAPES: Readonly<Record<string, Shape>> = {
+%s};
+const CALLS: Readonly<Record<keyof Calls, CallFacts>> = {
+%s};
+
+/** Runs one call. */
+export function call<N extends keyof Calls>(name: N, input: Calls[N]["in"], options: Options = {}): Promise<Result<Calls[N]["out"], Calls[N]["codes"]>> {
+  return send(CALLS[name], input as Record<string, unknown>, options, VERSION, SHAPES) as Promise<Result<Calls[N]["out"], Calls[N]["codes"]>>;
+}
+`, runtimeTS, types.String(), calls.String(), quote(a.Version), shapes.String(), facts.String()), nil
+}
+
+type typescript struct {
+	docs  *describer
+	named map[string]*schema
+	todo  []*schema
+}
+
+func quote(s string) string { b, _ := json.Marshal(s); return string(b) }
+
+func comment(w *strings.Builder, indent, text string) {
+	if text != "" {
+		fmt.Fprintf(w, "%s/** %s */\n", indent, strings.ReplaceAll(strings.Join(strings.Fields(text), " "), "*/", "* /"))
+	}
+}
+
+func (t *typescript) typ(s *schema) string {
+	out := map[string]string{"integer": "number", "number": "number", "boolean": "boolean", "string": "string", "any": "unknown"}[s.kind]
+	switch {
+	case s.name != "":
+		out = s.name
+		if t.named[s.name] == nil {
+			t.named[s.name] = s
+			t.todo = append(t.todo, s)
+		}
+	case s.kind == "array":
+		out = "Array<" + t.typ(s.items) + ">"
+	case s.kind == "map":
+		out = "Record<string, " + t.typ(s.items) + ">"
+	}
+	if s.nullable {
+		out += " | null"
+	}
+	return out
+}
+
+func (t *typescript) declare(w *strings.Builder, s *schema) {
+	comment(w, "", t.docs.comment(s.goType, ""))
+	if s.enum != nil {
+		words := []string{}
+		for _, v := range s.enum {
+			words = append(words, quote(v))
+		}
+		fmt.Fprintf(w, "export type %s = %s;\n\n", s.name, strings.Join(words, " | "))
+		return
+	}
+	fmt.Fprintf(w, "export interface %s {\n", s.name)
+	for _, f := range s.fields {
+		comment(w, "  ", t.docs.comment(f.owner, f.goName))
+		t.member(w, "  ", f, ";\n")
+	}
+	w.WriteString("}\n\n")
+}
+
+func (t *typescript) member(w *strings.Builder, indent string, f *field, end string) {
+	mark := ""
+	if f.optional {
+		mark = "?"
+	}
+	fmt.Fprintf(w, "%s%s%s: %s%s", indent, quote(f.name), mark, t.typ(f.schema), end)
+}
+
+func (t *typescript) input(c *Call) string {
+	var w strings.Builder
+	w.WriteString("{ ")
+	for _, f := range slices.Concat(c.in.path, c.in.query, c.in.header) {
+		t.member(&w, "", f, "; ")
+	}
+	if c.in.body != nil {
+		w.WriteString("body: " + t.typ(c.in.body) + "; ")
+	}
+	return w.String() + "}"
+}
+
+// shape is a schema as the runtime reads it: a named type by its name.
+func shape(s *schema) m {
+	if s.name == "" {
+		return body(s)
+	}
+	out := m{"r": s.name}
+	if s.nullable {
+		out["n"] = 1
+	}
+	return out
+}
+
+func body(s *schema) m {
+	out := m{}
+	if s.kind != "any" {
+		out["k"] = s.kind
+	}
+	if s.nullable && s.name == "" {
+		out["n"] = 1
+	}
+	if s.enum != nil {
+		out["e"] = s.enum
+	}
+	if s.items != nil {
+		out["i"] = shape(s.items)
+	}
+	if s.kind == "object" {
+		fields := m{}
+		for _, f := range s.fields {
+			name := f.name
+			if f.optional {
+				name += "?"
+			}
+			fields[name] = shape(f.schema)
+		}
+		out["f"] = fields
+	}
+	return out
+}
+
+func callFacts(c *Call) m {
+	out := m{"method": c.Method, "path": c.Path}
+	names := func(key string, list []*field) {
+		if len(list) > 0 {
+			n := []string{}
+			for _, f := range list {
+				n = append(n, f.name)
+			}
+			out[key] = n
+		}
+	}
+	names("query", c.in.query)
+	names("header", c.in.header)
+	for key, on := range map[string]bool{"body": c.in.body != nil, "match": c.in.match != nil} {
+		if on {
+			out[key] = 1
+		}
+	}
+	if c.out != nil {
+		out["out"] = shape(c.out)
+	}
+	return out
+}
