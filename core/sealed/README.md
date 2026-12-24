@@ -16,7 +16,7 @@ password, err := s.Open("settings/smtp.password", text)         // the same purp
 - **Keep the key file apart from the data, and keep a copy of it.** Without it the values are gone; there is no way back.
 - **A purpose** names what the value is for. A value does not open for another one, so nobody who can write to the data can put one field's value into another.
 - **`ErrInvalid` never means "empty".** An app that takes a second factor it cannot open for "none set" lets the password alone in.
-- **`KeyFile.Change`** gives the app a new key: everything is written anew, then the old key is removed. A stop anywhere loses nothing. After a key was stolen, change the key and then the secrets themselves, since the thief may have read them.
+- **`KeyFile.Change`** gives the app a new key: everything is written anew, then the old key is removed. A stop anywhere loses nothing. `parts/stopped` makes a command of it. After a key was stolen, change the key and then the secrets themselves, since the thief may have read them.
 - **`KeyFile.ID`** is a number to write into each data file; at the start ask `Has` for it. A foreign key is then told from a damaged value. Never compare with `ID`: a change of the key that was cut short leaves two keys, and either may be in the data.
 - **`KeyFile.Exposed`** is true when every user of the computer can read the key: say so once at the start.
 

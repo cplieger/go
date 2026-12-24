@@ -378,6 +378,9 @@ func (w *way) here(req *http.Request, out io.Writer) (status int, kind string, c
 	}
 	req.RemoteAddr, req.RequestURI = "@", req.URL.RequestURI() // as from a socket
 	w.calls.ServeHTTP(a, req)
+	if a.status == 0 && req.Context().Err() != nil {
+		return 0, "", w.fail(NotSure, "stopped before there was an answer")
+	}
 	a.WriteHeader(http.StatusOK)
 	if a.err != nil {
 		return 0, "", w.fail(NotSure, "the answer broke off: %v", a.err)

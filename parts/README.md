@@ -25,7 +25,7 @@ go runner.Run(ctx) // without it no job runs
 - **problems:** `problems.list`, what is wrong right now, since when, and what helps.
 - **settings:** for each section of an app's settings a call to read, to save and to try it, and for all together the fields, the history, export and import. It stands on `bolttable/settings`.
 - **copies:** `copies.list`, `copies.check`, `copies.restore` and `copies.take_back` for `bolttable/copies`. Making one is a job of the kind `copy`: `jobs.Start(runner, "copy", "/api/copies", copies.Make.Name, ...)`.
-- **stopped:** the commands for a stopped app: `restore`, which lists the copies or brings one back, `go-back` to the data from before an update, and `new-key` for sealed values. Accounts have a command of their own.
+- **stopped:** the commands for a stopped app, [below](#stopped).
 - **jobtable:** keeps the jobs in the app's bolttable store:
 
 ```go
@@ -37,3 +37,18 @@ var (
 ```
 
 Work that changes the store can save its result and its own end in one: `kept.Put(tx, run.End(job.Done, ""))`.
+
+## stopped
+
+Commands that need the app stopped: `restore` lists the copies or brings one back, `go-back` returns to the data from before an update, and `new-key` gives the sealed values a new key. They go into `command.Env.Stopped`, and their name is what a person types: `docker compose run --rm subflux new-key`. Accounts have a command of their own.
+
+```go
+stopped.NewKey("new-key", "Gives the sealed values a new key.", keyFile, stopped.Sealed{
+	Path: store, // one entry for every file with sealed values: what is left out can never be read again
+	Change: func(ctx context.Context, both, fresh *sealed.Sealer) error {
+		// Open each value with both, seal it with fresh, and store it.
+	},
+})
+```
+
+A whole program with a job, its commands and a new key is the [example](stopped/example_test.go).

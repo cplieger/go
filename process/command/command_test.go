@@ -202,6 +202,14 @@ func TestCallFallsBackToTheFiles(t *testing.T) {
 	if code, _, errs := runIn(env, "", "run", "people.list"); code != WrongUse || !strings.Contains(errs, "starts a job") {
 		t.Errorf("run of a call without a job = %d, %q; want %d and why", code, errs, WrongUse)
 	}
+	ended, stop := context.WithCancel(t.Context())
+	stop()
+	var said strings.Builder
+	if code := Run(ended, Env{Out: io.Discard, Err: &said, Describe: []byte(description), Open: func(context.Context) (http.Handler, func() error, error) {
+		return http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}), func() error { return nil }, nil
+	}}, []string{"call", "people.list"}); code != NotSure || !strings.Contains(said.String(), "stopped before") {
+		t.Errorf("a command that was stopped = %d, %q; want %d and why", code, said.String(), NotSure)
+	}
 	if code, _, errs := runIn(Env{}, "", "call", "people.list"); code != NotReached {
 		t.Errorf("an app without socket and Open = %d, %q; want %d", code, errs, NotReached)
 	}

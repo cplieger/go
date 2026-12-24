@@ -27,8 +27,20 @@ if err != nil {
 - `GetBytes` gets a body, `Do` repeats a function of your own, and `NewRetry` makes an `http.Client` that repeats by itself. All three wait longer each time, or as long as the server asks, at most a minute.
 - `CauseOf` answers `dns`, `refused`, `reset`, `timeout`, `tls`, `too_large` or `unknown`; a status is a `*StatusError`.
 - `LogSafeError` makes the error of your own `client.Do` safe to log.
-- `WithProxy` uses the proxy the app names: `ProxyFromEnv(os.LookupEnv)` for the usual settings, `ProxyFunc` for your own. `ProxyConnectErrorOf` tells a proxy that failed from a server that did.
-- `CATransport` trusts one private CA. `RedirectPolicy` says where a redirect may lead.
+- `New` stays on the first host when a server redirects; `client.CheckRedirect = httpclient.RedirectPolicy(...)` or `RefuseAllRedirects` changes that.
+- `CATransport` trusts one private CA.
+- One try is one request, but Go itself sends a GET again when a connection that was kept breaks before the answer. For a service that takes changes as GET, set `DisableKeepAlives` on the `Transport`.
+- **Proxy:** the environment does not count unless the app says so:
+
+```go
+proxy, err := httpclient.ProxyFromEnv(os.LookupEnv) // HTTP_PROXY, HTTPS_PROXY, NO_PROXY; ProxyFunc for settings of your own
+if err != nil {
+	return err // names the setting, not its value
+}
+client := httpclient.New(10*time.Second, httpclient.WithProxy(proxy))
+```
+
+`ProxyConnectErrorOf` tells a proxy that failed from a server that did.
 
 It does not break the circuit, share a budget of tries between calls, or make up an `Idempotency-Key`: the app knows when two requests are the same.
 
@@ -45,6 +57,7 @@ client := &http.Client{
 }
 ```
 
+- A refusal is an `*ssrf.Error`: its `Kind` says why, for a message of your own, and its text never repeats what the stranger wrote.
 - Every address of the name is checked, and then the one the socket connects to, so a name that changes its answer in between gains nothing.
 - `WithAddressPolicy` and `WithAllowedPorts` open what your app needs, such as one host at home.
 - `WithProxy` goes through an http, https or socks5 proxy, which is given the checked address and not the name, except for the names your code lists in `WithFixedHosts`.
