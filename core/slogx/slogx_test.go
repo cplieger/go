@@ -23,7 +23,7 @@ func TestNew(t *testing.T) {
 	}
 	l.Debug("hidden")
 	at.Set(slog.LevelDebug)
-	l.Debug("shown", "n", 1, slog.Group("g", "msg", unasked+" stays"))
+	l.Debug("shown", "until", time.Date(2026, 1, 2, 3, 4, 5, 0, time.FixedZone("", 3600)), slog.Group("g", "msg", unasked+" stays"))
 	var line struct {
 		Time  time.Time
 		Level string
@@ -33,7 +33,7 @@ func TestNew(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &line); err != nil {
 		t.Fatalf("%v in %q, want one line", err, out.String())
 	}
-	if line.Msg != "shown" || line.Level != "DEBUG" || !strings.HasSuffix(line.G.Msg, "stays") || !strings.Contains(out.String(), `Z","level"`) {
+	if line.Msg != "shown" || line.Level != "DEBUG" || !strings.HasSuffix(line.G.Msg, "stays") || !strings.Contains(out.String(), `Z","level"`) || !strings.Contains(out.String(), `"until":"2026-01-02T02:04:05Z"`) {
 		t.Errorf("line = %s", out.String())
 	}
 	out.Reset()

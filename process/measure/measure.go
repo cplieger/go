@@ -112,6 +112,12 @@ func (c *Counter) Add(n float64, values ...string) {
 	}
 }
 
+// Set sets a total that is kept elsewhere, such as in the store. Do not use
+// it on one that Add counts.
+func (c *Counter) Set(total float64, values ...string) {
+	c.f.change(values, func(s *series) { s.value = total })
+}
+
 // Gauge is a number that goes up and down. It shows once it was set.
 type Gauge struct{ f *family }
 

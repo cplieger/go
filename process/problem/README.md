@@ -20,4 +20,6 @@ if err := ask(site); errors.Is(err, errKeyRefused) {
 open.Keep("key_refused", siteIDs...) // sites that were removed from the settings
 ```
 
+The second value, the ID, stands on the numbers page, where whoever can read it needs no sign-in: a number or a short name of your own, never an address or a title. When a key was changed, `Clear` its problem at once; the next request says whether it was right.
+
 `parts/problems` brings the list into the app's calls. What a restart could repair belongs into `process/health` instead.

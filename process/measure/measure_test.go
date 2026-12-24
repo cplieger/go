@@ -40,7 +40,7 @@ func TestPage(t *testing.T) {
 	saved.Add(0.5, "b", "yes")
 	saved.Add(-1, "b", "yes")
 	saved.Add(1, "new", "no")
-	r.Counter("plain_total", "Plain.")
+	r.Counter("plain_total", "Plain.").Set(7)
 	r.Gauge("never_set", "Never set.")
 	odd := r.Gauge("odd", "Odd.", Label{Name: "text"})
 	odd.Set(math.Inf(1), "a\"b\\c\nd\xff")
@@ -65,7 +65,7 @@ app_saved_total{site="b",ok="yes"} 2.5
 app_saved_total{site="new",ok="no"} 1
 # HELP app_plain_total Plain.
 # TYPE app_plain_total counter
-app_plain_total 0
+app_plain_total 7
 # HELP app_odd Odd.
 # TYPE app_odd gauge
 app_odd{text=""} NaN

@@ -23,6 +23,7 @@ if len(os.Args) > 1 && os.Args[1] == "health" {
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s CMD ["/app", "health"]
 ```
 
+- `Command` asks at `health.Path`, which is `/healthz`: mount the handler there.
 - **Only what a restart repairs** belongs in a check. A service that is away, a refused key or a full disk are problems to show in the app; restarting for them makes it worse.
 - **An app without a port** serves the same handler with `command.Serve` on a socket only its own user can open, and `Command` takes the socket's path. An app that hangs does not answer, which a file somewhere could not tell.
 - `Pulse` is for a loop that could hang. A background job of `process/job` rarely needs one: `Limit` ends its context, and its state is in `jobs.list`.

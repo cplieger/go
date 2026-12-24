@@ -46,7 +46,7 @@ type Kind struct {
 	Name    string
 	Cadence Cadence
 	Second  Second
-	Limit   time.Duration // the longest it may run; 0 is no limit
+	Limit   time.Duration // the longest it may run, then ctx.Err() is DeadlineExceeded; 0 is no limit
 	Keep    int           // how many ended jobs are kept; 0 is 20
 }
 

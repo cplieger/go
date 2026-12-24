@@ -1,20 +1,37 @@
 # parts
 
-What several of our apps have, ready to plug in: the thing itself comes from `process`, and here come its calls, its permissions and its change messages for `api`.
+What several of our apps have, ready to plug in. The thing itself comes from `process` or `bolttable`; here come its calls, its permissions and its change messages for `api`.
 
 ```go
-runner, jobCalls, err := jobs.New(ctx, job.Config{Kinds: kinds}, changes)
+changes := api.NewChanges(version)
+
+runner, jobCalls, err := jobs.New(ctx, job.Config{Kinds: kinds, Store: kept.In(db)}, changes)
 open, problemCalls := problems.New(problem.Config{Kinds: problemKinds}, changes)
+scan := jobs.Start(runner, "scan", "/api/scans", "library.scan", "Scans one folder.",
+	func(ctx context.Context, in scanStart) (target string, input any, err error) {
+		return in.Body.Folder, nil, nil // or a refusal, one of those named at the end
+	}, NoFolder)
 
-go runner.Run(ctx) // without it no job runs
-
-api.Config{
-	Calls:       slices.Concat(ownCalls, jobCalls, problemCalls),
+handler, err := api.New(api.Config{
+	Calls:       slices.Concat(ownCalls, jobCalls, problemCalls, []api.Call{scan}),
 	Permissions: append(ownPermissions, jobs.Read, jobs.Stop, problems.Read),
 	Changes:     changes,
-}
+	...
+})
+go runner.Run(ctx) // without it no job runs
 ```
 
-- **jobs:** `jobs.list`, `jobs.get`, `jobs.leave`, `jobs.cancel`, and `jobs.Start` for one call per kind of job.
+- **jobs:** `jobs.list`, `jobs.get`, `jobs.leave`, `jobs.cancel`, and with `Start` one call per kind: the kind `scan` is started by `scan.start`.
 - **problems:** `problems.list`, what is wrong right now, since when, and what helps.
-- **jobtable:** keeps the jobs in the app's bolttable store: `job.Config{Store: kept.In(db)}`. Work that changes the store can save its result and its own end in one.
+- **settings:** for each section of an app's settings a call to read, to save and to try it, and for all together the fields, the history, export and import. It stands on `bolttable/settings`.
+- **jobtable:** keeps the jobs in the app's bolttable store:
+
+```go
+var (
+	schema = bolttable.Must(bolttable.NewSchema("subflux"))
+	own    = bolttable.Must(schema.Namespace("own", bolttable.NamespaceOptions{ID: "subflux"}))
+	kept   = bolttable.Must(jobtable.Define(own, "subflux.jobs"))
+)
+```
+
+Work that changes the store can save its result and its own end in one: `kept.Put(tx, run.End(job.Done, ""))`.

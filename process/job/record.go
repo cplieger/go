@@ -10,7 +10,8 @@ import (
 // one that has an end time as ended.
 type JobState string //nolint:revive // the name goes over the wire, where it stands alone
 
-// The states. A job that has not ended is waiting, running or saving.
+// The states. A job that has not ended is waiting, running,
+// stopping or saving.
 const (
 	Waiting     JobState = "waiting"
 	Running     JobState = "running"
@@ -91,6 +92,14 @@ func (e *endError) Error() string {
 }
 
 func (e *endError) Unwrap() error { return e.cause }
+
+// CodeOf returns the code of an error Fail or Miss made, "" for any other.
+func CodeOf(err error) string {
+	if e, ok := errors.AsType[*endError](err); ok {
+		return e.code
+	}
+	return ""
+}
 
 // Fail is a failure with a code of the work's own.
 func Fail(code string, cause error) error { return &endError{state: Failed, code: code, cause: cause} }

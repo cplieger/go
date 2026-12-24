@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"time"
 
 	"github.com/cplieger/go/api"
 	"github.com/cplieger/go/process/job"
@@ -57,7 +58,7 @@ func New(ctx context.Context, cfg job.Config, changes *api.Changes) (*job.Runner
 	var shows []string
 	if changes != nil {
 		shows = []string{Kind}
-		tell, also := changes.Kind(Kind, Read.Name), cfg.Changed
+		tell, also := changes.Kind(Kind, Read.Name).Within(time.Second), cfg.Changed // progress comes each second
 		cfg.Changed = func(id, kind string) {
 			tell.Changed(id)
 			if also != nil {
@@ -115,7 +116,8 @@ func calls(r *job.Runner, shows []string) []api.Call {
 	}
 }
 
-// Start gives the call that starts kind at path. needs is its permission,
+// Start gives the call that starts kind at path; the kind "scan" is started
+// by "scan.start". needs is its permission,
 // never api.Public: a job belongs to somebody. what turns the request into the
 // job's target and input, or refuses with one of codes.
 func Start[In any](r *job.Runner, kind, path, needs, about string, what func(context.Context, In) (target string, input any, err error), codes ...api.Code) api.Call {
@@ -123,7 +125,7 @@ func Start[In any](r *job.Runner, kind, path, needs, about string, what func(con
 		needs = "" // api.New refuses a call that names none
 	}
 	return api.Call{
-		Name: "jobs." + kind, Method: http.MethodPost, Path: path, Needs: needs, About: about, Status: http.StatusAccepted,
+		Name: kind + ".start", Method: http.MethodPost, Path: path, Needs: needs, About: about, Status: http.StatusAccepted,
 		Codes: append([]api.Code{Running, TooMany, api.Stopping}, codes...),
 		Handle: api.Do(func(ctx context.Context, in In) (StartedJob, error) {
 			target, input, err := what(ctx, in)

@@ -10,8 +10,6 @@ require (
 
 require (
 	github.com/cplieger/go/core v0.0.0 // indirect
-	github.com/cplieger/go/filesafe v1.3.0-dev.18 // indirect
-	github.com/cplieger/go/slogx v1.2.0-dev.6 // indirect
 	go.etcd.io/bbolt v1.5.1 // indirect
 	golang.org/x/sys v0.51.0 // indirect
 )

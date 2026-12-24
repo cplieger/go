@@ -21,6 +21,7 @@ func TestUnmarshal(t *testing.T) {
 		{"an unknown entity", `<rss>&a;</rss>`, 99, nil, false},
 		{"cut off", feed[:90], 99, nil, false},
 		{"nothing", "", 9, nil, false},
+		{"another encoding", `<?xml version="1.0" encoding="ISO-8859-1"?><rss/>`, 9, nil, false},
 	} {
 		var v struct {
 			Items []struct {

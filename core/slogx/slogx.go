@@ -65,13 +65,10 @@ func ParseLevel(s string) (slog.Level, error) {
 const unasked = "Unsolicited response received on idle HTTP channel"
 
 func replace(groups []string, a slog.Attr) slog.Attr {
-	if len(groups) > 0 {
-		return a
-	}
 	switch {
-	case a.Key == slog.TimeKey && a.Value.Kind() == slog.KindTime:
+	case a.Value.Kind() == slog.KindTime: // not only the line's own
 		a.Value = slog.TimeValue(a.Value.Time().UTC())
-	case a.Key == slog.MessageKey:
+	case len(groups) == 0 && a.Key == slog.MessageKey:
 		if before, _, found := strings.Cut(a.Value.String(), unasked); found {
 			a.Value = slog.StringValue(before + unasked)
 		}
