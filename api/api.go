@@ -62,6 +62,7 @@ type Call struct {
 	Codes   []Code   // the refusals of its own
 	MayNeed []string // permissions it asks for in addition, depending on what is sent (May)
 	Types   []string // media types of a File answer, the usual one first
+	Shows   []string // the kinds of Config.Changes whose change makes this answer old
 	Status  int      // of the good answer; 200, or 204 without one, when zero
 	MaxBody int64    // bytes; Config.MaxBody when zero
 	Hold    time.Duration
@@ -101,6 +102,7 @@ type Config struct {
 	Title, Version string // Version is main.minor, see Compare
 	Permissions    []Permission
 	Calls          []Call
+	Changes        *Changes // when set, the call changes.watch is added
 	Guard          Guard
 	GuardCodes     []Code // the Guard's own refusals, which every call that is not public can answer
 	// Actor, when set, runs after the Guard admitted who. It may read the
@@ -156,6 +158,11 @@ func New(cfg Config) (*API, error) {
 	rd := newReader()
 	names, spelled := map[string]bool{}, map[string]string{}
 	a.Calls = slices.Clone(cfg.Calls)
+	if cfg.Changes != nil {
+		c, err := cfg.Changes.call(cfg.Version)
+		errs = append(errs, err)
+		a.Calls = append(a.Calls, c)
+	}
 	for i := range a.Calls {
 		c := &a.Calls[i]
 		if names[c.Name] {
@@ -185,6 +192,9 @@ func (a *API) checkPermissions() (errs []error) {
 	for _, p := range a.Permissions {
 		if seen[p.Name] || p.Name == "" || p.About == "" {
 			errs = append(errs, fmt.Errorf("permission %q: it needs a name of its own and an About", p.Name))
+		}
+		if p.Fresh && !p.Grave && !p.PeopleOnly {
+			errs = append(errs, fmt.Errorf("permission %q: what a person must confirm with a fresh sign-in, no key may hold by accident: make it Grave or PeopleOnly", p.Name))
 		}
 		seen[p.Name] = true
 	}
@@ -227,6 +237,11 @@ func (a *API) add(rd *reader, c *Call) (err error) {
 		errs = append(errs, fmt.Errorf("permission %q is not in the app's list", c.Needs))
 	case c.Needs != Public && a.Guard == nil:
 		errs = append(errs, errors.New("it needs a Guard"))
+	}
+	for _, s := range c.Shows {
+		if a.Changes == nil || !slices.ContainsFunc(a.Changes.kinds, func(k *Kind) bool { return k.name == s }) || c.Method != http.MethodGet {
+			errs = append(errs, fmt.Errorf("Shows %q: Config.Changes has no such kind, or the call is no GET", s))
+		}
 	}
 	if c.About == "" || !strings.Contains(c.Name, ".") {
 		errs = append(errs, errors.New("it needs a name area.verb and an About"))

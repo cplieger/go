@@ -3,6 +3,8 @@ export interface Shape { k?: string; n?: 1; e?: readonly string[]; i?: Shape; f?
 
 export interface CallFacts {
   method: string; path: string; needs: string; query?: readonly string[]; header?: readonly string[];
+  /** The kinds of change (changes.watch) after which its answer is old. */
+  shows?: readonly string[];
   /** What it gives when that is no JSON value. */
   gives?: "file" | "stream" | "socket" | "redirect";
   body?: 1; upload?: 1; match?: 1; out?: Shape;

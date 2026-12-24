@@ -10,14 +10,14 @@ import (
 	"strings"
 )
 
-// Changes says what a new description means for clients of the old one.
-type Changes struct {
+// Difference says what a new description means for clients of the old one.
+type Difference struct {
 	Breaks []string // a client built for the old one can fail
 	Adds   []string // something new, no client fails
 }
 
 // Version is what the new release must be called, after old.
-func (c Changes) Version(old string) (string, error) {
+func (c Difference) Version(old string) (string, error) {
 	mainPart, minor, ok := strings.Cut(old, ".")
 	x, err1 := strconv.Atoi(mainPart)
 	y, err2 := strconv.Atoi(minor)
@@ -34,13 +34,13 @@ func (c Changes) Version(old string) (string, error) {
 }
 
 // Compare reads two descriptions. Texts never count.
-func Compare(before, after []byte) (Changes, error) {
+func Compare(before, after []byte) (Difference, error) {
 	var c comparer
 	if err := json.Unmarshal(before, &c.old); err != nil {
-		return c.Changes, fmt.Errorf("the old description: %w", err)
+		return c.Difference, fmt.Errorf("the old description: %w", err)
 	}
 	if err := json.Unmarshal(after, &c.new); err != nil {
-		return c.Changes, fmt.Errorf("the new description: %w", err)
+		return c.Difference, fmt.Errorf("the new description: %w", err)
 	}
 	was, is := operations(c.old), operations(c.new)
 	for _, name := range slices.Sorted(maps.Keys(was)) {
@@ -57,7 +57,7 @@ func Compare(before, after []byte) (Changes, error) {
 	}
 	c.permissions()
 	c.statuses()
-	return c.Changes, nil
+	return c.Difference, nil
 }
 
 // permissions reports a permission that fewer callers can use now.
@@ -101,7 +101,7 @@ func (c *comparer) statuses() {
 }
 
 type comparer struct {
-	Changes
+	Difference
 	old, new m
 	seen     map[string]bool
 }

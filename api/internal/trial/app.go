@@ -124,11 +124,15 @@ type App struct {
 	// How the calls of kinds.go go wrong, for the tests.
 	ExportHangs, ShelfLocked bool
 	NotesBreakAt             int
+
+	Changes       *api.Changes
+	Titles, Staff *api.Kind // Staff only for who manages people
 }
 
 // NewApp fills the app with n titles.
 func NewApp(n int) *App {
-	a := &App{titles: map[int]*Title{}, news: make(chan struct{})}
+	a := &App{titles: map[int]*Title{}, news: make(chan struct{}), Changes: api.NewChanges("v0.9")}
+	a.Titles, a.Staff = a.Changes.Kind("titles", "titles.read"), a.Changes.Kind("staff", "people.manage")
 	for i := 1; i <= n; i++ {
 		a.titles[i] = &Title{ID: i, Revision: 1, TitleEdit: TitleEdit{Name: "Title " + strconv.Itoa(i), Season: i % 7, Language: "en", Tags: []string{}}}
 	}
@@ -140,13 +144,13 @@ var Permissions = []api.Permission{
 	{Name: "titles.read", About: "See titles."},
 	{Name: "titles.edit", About: "Change titles."},
 	{Name: "jobs.start", About: "Start a search."},
-	{Name: "people.manage", About: "Add, change and remove people.", Grave: true},
+	{Name: "people.manage", About: "Add, change and remove people.", Grave: true, Fresh: true},
 }
 
 // Calls is the whole API.
 func (a *App) Calls() []api.Call {
 	return append([]api.Call{
-		{Name: "titles.list", Method: "GET", Path: "/api/titles", Needs: "titles.read", About: "Lists titles.", Handle: api.Do(a.list)},
+		{Name: "titles.list", Method: "GET", Path: "/api/titles", Needs: "titles.read", About: "Lists titles.", Shows: []string{"titles"}, Handle: api.Do(a.list)},
 		{Name: "titles.get", Method: "GET", Path: "/api/titles/{id}", Needs: "titles.read", About: "Reads one title.", Codes: []api.Code{NoTitle}, Handle: api.Do(a.get)},
 		{Name: "titles.save", Method: "PUT", Path: "/api/titles/{id}", Needs: "titles.edit", About: "Saves a title.", Codes: []api.Code{NoTitle}, Handle: api.Do(a.save)},
 		{Name: "jobs.start", Method: "POST", Path: "/api/jobs", Needs: "jobs.start", About: "Starts a search for one title.", Status: 202, Handle: api.Do(a.start)},
@@ -159,7 +163,7 @@ func (a *App) Calls() []api.Call {
 
 // Config is the API of a.
 func (a *App) Config() api.Config {
-	return api.Config{Title: "Trial", Version: "1.3", Permissions: Permissions, Calls: a.Calls(), Guard: a.guard, HoldsPerCaller: 2, Translate: []func(error) *api.Error{translate}}
+	return api.Config{Title: "Trial", Version: "1.3", Permissions: Permissions, Calls: a.Calls(), Changes: a.Changes, Guard: a.guard, HoldsPerCaller: 2, Translate: []func(error) *api.Error{translate}}
 }
 
 // guard stands for the sign-in library.
@@ -242,6 +246,7 @@ func (a *App) save(_ context.Context, in titleSave) (Title, error) {
 	}
 	t.TitleEdit = in.Body
 	t.Revision++
+	a.Titles.Changed(strconv.Itoa(t.ID))
 	return *t, nil
 }
 

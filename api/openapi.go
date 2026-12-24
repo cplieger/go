@@ -142,6 +142,9 @@ func (d *describer) call(c *Call, readBy string) m {
 	if c.MaxBody > 0 {
 		op["x-max-bytes"] = c.MaxBody
 	}
+	if len(c.Shows) > 0 {
+		op["x-shows"] = c.Shows
+	}
 	if len(c.MayNeed) > 0 {
 		op["x-may-need"] = c.MayNeed
 	}

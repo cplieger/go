@@ -35,6 +35,15 @@ type List[T any] struct {
 	// Send it to get the next page; null on the last one. The handler puts
 	// the position after its last item here.
 	Next *string `json:"next"`
+	// How many match per value of a filter, by filter and value, counted in
+	// the same moment as the list.
+	Counts map[string]map[string]int `json:"counts,omitempty"`
+	// When this was last read completely from where it comes from, for a list
+	// that is a copy of somebody else's data.
+	AsOf *time.Time `json:"as_of,omitempty"`
+	// The sources that could not be read then: something may be missing, and
+	// an empty list does not mean that there is nothing.
+	Missing []string `json:"missing,omitempty"`
 }
 
 type pageAnswer interface{ finish(asked Page) error }

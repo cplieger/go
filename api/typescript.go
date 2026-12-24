@@ -250,6 +250,9 @@ func body(s *schema) m {
 
 func callFacts(c *Call) m {
 	out := m{"method": c.Method, "path": c.Path, "needs": c.Needs}
+	if len(c.Shows) > 0 {
+		out["shows"] = c.Shows
+	}
 	if c.kind != "json" && c.kind != "none" {
 		out["gives"] = c.kind
 	}
