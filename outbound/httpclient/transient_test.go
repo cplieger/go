@@ -80,6 +80,8 @@ func TestIsTransientRules(t *testing.T) {
 		"a mark over a verdict that says no":      {MarkTransient(says{}), true},
 		"a mark under a verdict that says no":     {refusesTry{MarkTransient(errors.New("boom"))}, false},
 		"a verdict that says no over a reset":     {refusesTry{reset}, false},
+		"a mark beside a verdict that says no":    {errors.Join(MarkTransient(errors.New("boom")), says{}), false},
+		"a verdict that says no beside a mark":    {errors.Join(says{}, AttemptTimeout(reset)), false},
 		"a verdict that says yes":                 {says{transient: true}, true},
 		"a 503":                                   {NewStatusError(503, 0), true},
 		"a 501":                                   {NewStatusError(501, 0), false},

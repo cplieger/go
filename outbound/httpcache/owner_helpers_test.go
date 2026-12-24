@@ -259,8 +259,8 @@ func requestRewrite(change func(*http.Request)) layer {
 	}
 }
 
-// observerPositions is the two places an observer sits above the guard: above the
-// retry round tripper, and between it and the guard.
+// observerPositions is the two places an observer sits: above the retry round
+// tripper, and beneath it.
 var observerPositions = []struct {
 	config func(layer) ownerConfig
 	name   string

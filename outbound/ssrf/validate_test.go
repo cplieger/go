@@ -449,7 +449,7 @@ func TestValidationPathIsSilent(t *testing.T) {
 // Msg travels to every consumer that prints the error, including sinks that
 // are not slog and do no escaping.
 //
-// It calls hostValidationError rather than ValidateURL because url.Parse
+// It calls checkHost rather than ValidateURL because url.Parse
 // rejects a raw control character in a URL, so these branches are only
 // reachable through the host-level entry point ([IsPublicHost] shares this
 // core). Each case asserts the Kind it expects: two earlier versions of this

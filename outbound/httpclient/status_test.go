@@ -216,8 +216,8 @@ func TestIsRetryableStatus(t *testing.T) {
 // the exported predicate is the SAME decision the built-in retry makes, so for
 // every status code on the wire the door must retry exactly when the predicate
 // says retryable. It sweeps every three-digit code net/http parses from a
-// status line (000-999) against the door's real behavior — a second attempt is
-// made or it is not — rather than against a second copy of the table, so
+// status line (000-999) against the door's real behavior, a second attempt is
+// made or it is not, rather than against a second copy of the table, so
 // re-inlining a divergent guard in getAttempt fails here even though the
 // predicate alone would still look right.
 func TestIsRetryableStatus_agrees_with_the_GetBytes_loop(t *testing.T) {

@@ -2,7 +2,7 @@
 // memory and asks the server each time whether its copy still holds
 // (If-None-Match, If-Modified-Since); on a 304 the kept body is the answer.
 // Nothing is ever answered without the server, so a read is never out of date.
-// GitHub does not count such a 304 against the rate limit.
+// GitHub does not count such a 304 to a request with a credential.
 //
 // [NewRoundTripper] puts it under an http.Client. [New] is for a client that
 // decodes its answers and keeps what it decoded.

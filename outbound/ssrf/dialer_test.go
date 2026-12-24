@@ -586,9 +586,7 @@ func TestRegression_dialer_controlcontext_cleared(t *testing.T) {
 // safeDialContext dials at most maxDialIPs of more validated IPs. The resolve
 // loop calls the policy once per resolved IP, then safeControl once per dial
 // attempt, so (total - resolved) is the attempt count. The policy refuses
-// every attempt at safeControl, before the connect: darwin answers only
-// 127.0.0.1 on lo0, so a connect to 127.0.0.2 would wait out the dial deadline
-// and leave the later attempts no time.
+// every attempt at safeControl, before the connect.
 func TestRegression_caps_dial_attempts_at_maxDialIPs(t *testing.T) {
 	t.Parallel()
 	const resolved = 20

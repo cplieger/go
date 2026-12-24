@@ -258,7 +258,7 @@ func TestGetBytes_permanent_status_on_final_attempt_is_not_exhaustion(t *testing
 // against the loop's 100ms base delay was a timing bet: a stall long enough to
 // push the cancel past the second inter-attempt sleep would let a third attempt
 // through and fail the call-count assertion for a reason the code did not
-// cause. Under the fake clock the cancel is ordered, so the counts are exact —
+// cause. Under the fake clock the cancel is ordered, so the counts are exact:
 // and synctest.Sleep (Go 1.27) adds the settle that time.Sleep alone does not,
 // so the main goroutine is provably parked in SleepCtx when the cancel arrives.
 func TestGetBytes_aborts_on_context_cancellation(t *testing.T) {

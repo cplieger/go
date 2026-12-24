@@ -37,7 +37,7 @@ func blockUntilDone(attempts *int) func(context.Context) (struct{}, error) {
 // exists: a deadline that bounded ONE attempt is a retryable failure. Before
 // the mark, IsTransient rejected it as a context error (a caller out of
 // budget) and Do stopped after the first attempt, so the per-attempt-timeout
-// pattern could not be expressed at all — a wrapper implementing Transient did
+// pattern could not be expressed at all, a wrapper implementing Transient did
 // not help, because the rejection was reached first.
 func TestWithAttemptTimeout_retries_the_attempt_bound(t *testing.T) {
 	t.Parallel()
@@ -73,7 +73,7 @@ func TestWithAttemptTimeout_retries_the_attempt_bound(t *testing.T) {
 // TestWithAttemptTimeout_caller_deadline_stays_terminal is the safety property:
 // once the CALLER is out of budget, nothing is retried. The attempt bound here
 // is far larger than the caller's deadline, so the deadline that fires is the
-// caller's — inherited by the attempt context, indistinguishable from the
+// caller's, inherited by the attempt context, indistinguishable from the
 // attempt's own by the error value alone.
 func TestWithAttemptTimeout_caller_deadline_stays_terminal(t *testing.T) {
 	t.Parallel()
@@ -171,7 +171,7 @@ func TestWithAttemptTimeout_bounds_each_attempt_independently(t *testing.T) {
 }
 
 // TestWithAttemptTimeout_non_positive_is_no_bound: the option's absence and a
-// non-positive duration behave identically — fn sees the caller's context.
+// non-positive duration behave identically, fn sees the caller's context.
 func TestWithAttemptTimeout_non_positive_is_no_bound(t *testing.T) {
 	t.Parallel()
 	for _, d := range []time.Duration{0, -time.Second} {

@@ -98,9 +98,12 @@ func (t *retryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		failure error
 		again   bool
 	)
+	// drop gives an answer up. It does not read the rest: net/http does that by
+	// itself after Close, within 50 ms, and a server that stalls inside its error
+	// page would hold the next try up.
 	drop := func() {
 		if resp != nil {
-			DrainClose(resp.Body)
+			_ = resp.Body.Close()
 			resp = nil
 		}
 	}

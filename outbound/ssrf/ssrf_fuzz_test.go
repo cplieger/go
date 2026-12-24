@@ -359,7 +359,7 @@ func FuzzIsPublicHost(f *testing.F) {
 	f.Add("2002:c0a8:0101::") // 6to4 embedding 192.168.1.1
 	f.Add("64:ff9b::7f00:1")  // NAT64 well-known embedding 127.0.0.1
 	f.Add("::127.0.0.1")      // deprecated IPv4-compatible embedding loopback
-	// Bracketed URL-authority literals (hostValidationError strips one bracket pair).
+	// Bracketed URL-authority literals (checkHost strips one bracket pair).
 	f.Add("[::ffff:192.168.1.1]")   // bracketed IPv4-mapped private
 	f.Add("[2606:4700:4700::1111]") // bracketed public IPv6 (must stay public)
 	// CGNAT boundary + public canonical anchors.

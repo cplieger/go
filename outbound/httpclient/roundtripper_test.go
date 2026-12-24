@@ -70,7 +70,7 @@ func TestRetryRoundTripper_retries_on_503(t *testing.T) {
 //
 // The bubble is what makes the assertion exact. On a real clock this test slept
 // a full second and could only assert a fuzzy lower bound (>= 900ms) to survive
-// scheduler noise, which let a wait of 900ms — or of an hour — pass.
+// scheduler noise, which let a wait of 900ms, or of an hour, pass.
 // synctest.Test virtualizes the clock, and httptest.NewTestServer (Go 1.27)
 // supplies the in-memory network the bubble needs: a real loopback listener
 // parks a goroutine on an external socket, which is never "durably blocked", so
@@ -801,7 +801,7 @@ func TestRetryRoundTripper_maxAttempts_zero_with_custom_checkRetry(t *testing.T)
 		return nil, io.ErrUnexpectedEOF
 	})
 	rt := httpclient.NewRetryRoundTripper(transport, httpclient.TransportConfig{MaxAttempts: -1, CheckRetry: func(_ context.Context, _ *http.Response, _ error) (bool, error) {
-		return true, nil // always retry — but a negative MaxAttempts means one attempt
+		return true, nil // always retry, but a negative MaxAttempts means one attempt
 	}})
 	req, _ := http.NewRequest(http.MethodGet, "http://example.com/zero-custom", http.NoBody)
 	_, err := rt.RoundTrip(req) //nolint:bodyclose // error path, no response body

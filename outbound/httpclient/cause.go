@@ -185,7 +185,8 @@ func isTimeout(err error) bool {
 //
 //   - never after [Permanent], a canceled context, a status that repeats itself
 //     or is a 429, or a proxy that refuses, whatever is around them;
-//   - what the outermost [Transient] says when it says no;
+//   - what the outermost [Transient] says when it says no, or that of one part
+//     of an errors.Join;
 //   - yes for the end of one attempt, no for the end of the caller's time;
 //   - yes for a proxy that failed on its side, a [Transient] that says yes, and
 //     the causes DNS, refused, reset and timeout.
@@ -201,8 +202,8 @@ func transient(err error, live bool) bool {
 	if all == nil || errors.Is(err, context.Canceled) || slices.ContainsFunc(all, refuses) {
 		return false
 	}
-	verdict, judged := errors.AsType[Transient](err)
-	if judged && !verdict.IsTransient() {
+	verdict, judged := verdictOf(err)
+	if judged && !verdict {
 		return false
 	}
 	if IsAttemptTimeout(err) {
@@ -229,6 +230,27 @@ func transient(err error, live bool) bool {
 		return true
 	}
 	return false
+}
+
+// verdictOf asks the outermost Transient in err, or in each part of a join, where
+// one no counts more than any yes. judged reports that there was one.
+func verdictOf(err error) (transient, judged bool) {
+	switch e := err.(type) {
+	case Transient:
+		return e.IsTransient(), true
+	case *safeError:
+		return verdictOf(e.err)
+	case interface{ Unwrap() error }:
+		return verdictOf(e.Unwrap())
+	case interface{ Unwrap() []error }:
+		transient = true
+		for _, part := range e.Unwrap() {
+			if yes, said := verdictOf(part); said {
+				transient, judged = transient && yes, true
+			}
+		}
+	}
+	return transient && judged, judged
 }
 
 // refuses reports an error that no other error around it makes worth another try.

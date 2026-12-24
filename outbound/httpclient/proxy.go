@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"sync/atomic"
 
@@ -124,26 +125,29 @@ func (e *ProxyConnectError) Timeout() bool { return e.cause != nil && isTimeout(
 // ProxyConnectErrorOf finds the failure at a proxy in err, also where net/http
 // left it in an error of its own.
 func ProxyConnectErrorOf(err error) (*ProxyConnectError, bool) {
-	if tree(err) == nil {
+	all := tree(err)
+	if all == nil {
 		return nil, false
 	}
 	if e, ok := errors.AsType[*ProxyConnectError](err); ok {
 		return e, true
 	}
-	op, ok := errors.AsType[*net.OpError](err)
-	if !ok {
+	i := slices.IndexFunc(all, func(e error) bool {
+		op, ok := e.(*net.OpError)
+		return ok && (op.Op == proxyConnect || op.Op == socksConnect)
+	})
+	if i < 0 {
 		return nil, false
 	}
+	op, _ := all[i].(*net.OpError)
 	e := &ProxyConnectError{cause: op, reason: ProxyDialFailed}
 	cause := CauseOf(op)
 	switch {
-	case op.Op != proxyConnect && op.Op != "socks connect":
-		return nil, false
 	case cause == CauseDNS:
 		e.reason = ProxyLookupFailed
 	case cause == CauseTLS:
 		e.reason = ProxyTLSFailed
-	case op.Op != proxyConnect && cause == CauseUnknown:
+	case op.Op == socksConnect && cause == CauseUnknown:
 		e.reason = ProxyRefused // words of a later Go are no reason to try again
 		if r, known := socksReasons[op.Err.Error()]; known {
 			e.reason = r
@@ -152,8 +156,12 @@ func ProxyConnectErrorOf(err error) (*ProxyConnectError, bool) {
 	return e, true
 }
 
-// proxyConnect is the Op of net/http's error for a proxy it did not reach.
-const proxyConnect = "proxyconnect"
+// The Op of net/http's errors for a proxy it did not reach, and for a SOCKS5
+// proxy that did not open the way.
+const (
+	proxyConnect = "proxyconnect"
+	socksConnect = "socks connect"
+)
 
 // socksReasons has the words, the only thing there is, of net/http's SOCKS5
 // client for what a proxy answers (net/http/socks_bundle.go).

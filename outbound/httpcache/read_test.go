@@ -540,6 +540,8 @@ func TestARequiredFieldTheNotModifiedOmitsSendsTheReadOnceMore(t *testing.T) {
 	}{
 		{name: "a_required_field_the_304_omits", first: http.Header{"X-Total-Count": {"7"}}, then: http.Header{}, requests: 3},
 		{name: "a_required_field_the_304_carries", first: http.Header{"X-Total-Count": {"7"}}, then: http.Header{"X-Total-Count": {"8"}}, requests: 2, served: true},
+		// GitLab's last page has an empty X-Next-Page, which is nothing to miss.
+		{name: "an_empty_required_field_the_304_omits", first: http.Header{"X-Total-Count": {""}}, then: http.Header{}, requests: 2, served: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			o := newOrigin(`{"login":"octo"}`, `"v1"`)

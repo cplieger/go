@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"time"
 )
 
@@ -317,8 +318,8 @@ func bounded[T any](ctx context.Context, d time.Duration, a *Attempt, fn func(co
 // log writes a line about a failed try. It names the failure by its cause and
 // status, since fn's error can hold anything.
 func (c *config) log(ctx context.Context, level slog.Level, msg string, err error, attrs ...any) {
-	attrs = append(attrs, "cause", CauseOf(err).String(), "status", statusOf(err))
-	c.logger.With(c.attrs...).Log(ctx, level, msg, attrs...)
+	attrs = append(slices.Concat(c.attrs, attrs), "cause", CauseOf(err).String(), "status", statusOf(err))
+	c.logger.Log(ctx, level, msg, attrs...)
 }
 
 // slowAnswer is the time after which GetBytes logs a successful try as slow.
@@ -328,7 +329,8 @@ const slowAnswer = 10 * time.Second
 // what [IsTransient] accepts and a 429, after the wait the server asks for; a body
 // that is cut off is a failure like any other. A status other than 2xx is a
 // *[StatusError]. The error has been through [LogSafeError]. The client must have
-// a redirect policy, as [New]'s has, and its Timeout bounds one try.
+// a redirect policy, as [New]'s has, and its Timeout bounds one try. Inside a Do
+// of your own pass WithMaxAttempts(1), or the tries multiply.
 func GetBytes(ctx context.Context, client *http.Client, reqURL string, opts ...Option) ([]byte, error) {
 	c := newConfig(opts)
 	c.retrying, c.exhausted = "http request failed, will retry", "http retries exhausted"
@@ -353,15 +355,15 @@ func (c *config) get(ctx context.Context, client *http.Client, reqURL string, a 
 		c.setHeaders(req)
 	}
 	sent := time.Now()
-	resp, err := client.Do(req) //nolint:bodyclose // DrainClose and ReadLimitedBody close it
-	if resp != nil {            // with err too: a redirect that the policy refused
+	resp, err := client.Do(req)
+	if resp != nil { // with err too: a redirect that the policy refused
 		a.Status, a.RetryAfter = resp.StatusCode, min(ParseRetryAfterResponse(resp), RetryAfterCap)
 	}
 	if err != nil {
 		return nil, tripError(ctx, err)
 	}
 	if err = CheckStatus(resp); err != nil {
-		DrainClose(resp.Body)
+		_ = resp.Body.Close()
 		return nil, err
 	}
 	body, err := ReadLimitedBody(resp.Body, c.maxBody)
@@ -369,7 +371,7 @@ func (c *config) get(ctx context.Context, client *http.Client, reqURL string, a 
 		return nil, tripError(ctx, err)
 	}
 	if took := time.Since(sent); took > slowAnswer {
-		c.logger.With(c.attrs...).WarnContext(ctx, "slow upstream response", "duration", took.Round(time.Millisecond))
+		c.logger.WarnContext(ctx, "slow upstream response", slices.Concat(c.attrs, []any{"duration", took.Round(time.Millisecond)})...)
 	}
 	return body, nil
 }
@@ -378,7 +380,10 @@ func (c *config) get(ctx context.Context, client *http.Client, reqURL string, a 
 // caller's context has not ended: then another bound did it, the client's, the
 // transport's or the dialer's. An error with a verdict of its own keeps it.
 func tripError(ctx context.Context, err error) error {
-	if err == nil || ctx.Err() != nil || !isTimeout(err) || has[Transient](err) {
+	if err == nil || ctx.Err() != nil || !isTimeout(err) {
+		return err
+	}
+	if _, judged := verdictOf(err); judged {
 		return err
 	}
 	return AttemptTimeout(err)

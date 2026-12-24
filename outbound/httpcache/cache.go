@@ -243,7 +243,7 @@ func (e *entry) cost() int64 {
 // no other version, and leaves no required field out.
 func (e *entry) servedBy(held []HeldField, h http.Header) bool {
 	for _, f := range held {
-		if f.Required && len(e.fields[f.Name]) > 0 && len(h[f.Name]) == 0 {
+		if f.Required && e.fields.Get(f.Name) != "" && len(h[f.Name]) == 0 {
 			return false
 		}
 	}

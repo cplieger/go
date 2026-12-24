@@ -68,7 +68,7 @@ func TestIsPublicAddr_rejects_all_non_public_ipv6(t *testing.T) {
 		b := rapid.SliceOfN(rapid.Byte(), 16, 16).Draw(t, "ipv6")
 		addr := netip.AddrFrom16([16]byte(b))
 		// Skip IPv4-mapped forms, covered by the mapped-consistency property
-		// and by Unmap() inside hostValidationError/safeDialContext.
+		// and by Unmap() inside checkHost/safeDialContext.
 		if addr.Is4In6() || addr.Is4() {
 			return
 		}

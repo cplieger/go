@@ -198,8 +198,8 @@ func TestWithPreserveMethod_end_to_end_307_then_302(t *testing.T) {
 
 // TestRefuseAllRedirects_surfaces_3xx_and_never_follows is the end-to-end
 // contract: a client configured with the policy hands back the 302 itself
-// (nil error), and the redirect target — which would have received the
-// token-bearing headers — is never contacted.
+// (nil error), and the redirect target, which would have received the
+// token-bearing headers, is never contacted.
 func TestRefuseAllRedirects_surfaces_3xx_and_never_follows(t *testing.T) {
 	var targetHit atomic.Bool
 	mux := http.NewServeMux()

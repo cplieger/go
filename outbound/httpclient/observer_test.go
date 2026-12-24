@@ -723,7 +723,7 @@ func TestObserver_nil_funcs_are_skipped(t *testing.T) {
 	}
 }
 
-// One RetryRoundTripper shared between goroutines calls its observer from
+// One retrying transport shared between goroutines calls its observer from
 // each of them; the race detector checks the door adds no shared state.
 func TestTransportObserver_concurrent_round_trips(t *testing.T) {
 	var rec record

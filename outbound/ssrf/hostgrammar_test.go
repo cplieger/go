@@ -194,7 +194,7 @@ func TestCanonicalHostGate_structuralRefusals(t *testing.T) {
 // gate does refuse. RFC 6761 section 6.3 puts the whole .localhost subtree on
 // loopback, and systemd-resolved synthesizes localhost.localdomain the same way.
 //
-// Only SafeTransport's post-resolution checks stop these, which is why the README
+// Only SafeTransport's post-resolution checks stop these, which is why the package doc
 // tells a caller to pair validation with it rather than treating a nil error as
 // proof the destination is public.
 func TestCanonicalHostGate_isSyntacticOnly(t *testing.T) {
@@ -212,7 +212,7 @@ func TestCanonicalHostGate_isSyntacticOnly(t *testing.T) {
 			t.Parallel()
 			if !IsPublicHost(host) {
 				t.Errorf("IsPublicHost(%q) = false, want true: the gate judges SYNTAX. "+
-					"If this starts refusing, the syntactic-only contract in the README "+
+					"If this starts refusing, the syntactic-only contract in the package doc "+
 					"and in this test's doc comment is stale and both must be updated",
 					host)
 			}

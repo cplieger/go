@@ -18,20 +18,11 @@ import (
 	"github.com/cplieger/go/outbound/httpclient"
 )
 
-// === v3 contract: total-attempts semantics, hard body-overflow, bounded
-// === elapsed time, TransportConfig zero-value, NewRetry wiring
-//
-// These tests pin the v3 contract directly (the older files exercise it
-// incidentally). They reuse the package-level helper roundTripFunc
-// (retry_test.go); nothing here is redeclared.
-
-// TestV3_RoundTripper_MaxAttempts_ExactCounts locks the TransportConfig
+// TestRoundTripper_MaxAttempts_ExactCounts locks the TransportConfig
 // total-attempts model: MaxAttempts in {-1,0,1,2,3} drives EXACTLY {1,3,1,2,3}
 // transport calls against an always-retryable upstream. Zero means unset and
-// takes the default of 3; a negative value means exactly one attempt
-// (v2 expressed try-once as WithRTMaxAttempts(0), but a zero struct field
-// cannot distinguish absent from zero, so v3 moves try-once to negatives).
-func TestV3_RoundTripper_MaxAttempts_ExactCounts(t *testing.T) {
+// takes the default of 3; a negative value means exactly one attempt.
+func TestRoundTripper_MaxAttempts_ExactCounts(t *testing.T) {
 	cases := []struct {
 		maxAttempts int
 		wantCalls   int32
@@ -70,12 +61,12 @@ func TestV3_RoundTripper_MaxAttempts_ExactCounts(t *testing.T) {
 	}
 }
 
-// TestV3_Do_MaxAttempts_ExactCounts is the generic-door twin: WithMaxAttempts
+// TestDo_MaxAttempts_ExactCounts is the generic-door twin: WithMaxAttempts
 // in {0,1,2,3} drives EXACTLY {1,1,2,3} fn invocations when fn always returns
 // a transient error. Unlike the TransportConfig struct field, option absence
 // is expressible, so WithMaxAttempts(0) keeps its v2 meaning of "exactly one
 // attempt" (the below-1 clamp).
-func TestV3_Do_MaxAttempts_ExactCounts(t *testing.T) {
+func TestDo_MaxAttempts_ExactCounts(t *testing.T) {
 	cases := []struct {
 		maxAttempts int
 		wantCalls   int32
@@ -103,11 +94,11 @@ func TestV3_Do_MaxAttempts_ExactCounts(t *testing.T) {
 	}
 }
 
-// TestV3_GetBytes_ResponseTooLargeError verifies the hard body-overflow
+// TestGetBytes_ResponseTooLargeError verifies the hard body-overflow
 // contract: a body over WithMaxBodyBytes yields a nil body and
 // *ResponseTooLargeError whose Limit reports the cap (no silent truncation); a
 // body exactly at the cap succeeds.
-func TestV3_GetBytes_ResponseTooLargeError(t *testing.T) {
+func TestGetBytes_ResponseTooLargeError(t *testing.T) {
 	const maxBytes = 16
 
 	overTransport := roundTripFunc(func(_ *http.Request) (*http.Response, error) {
@@ -148,12 +139,12 @@ func TestV3_GetBytes_ResponseTooLargeError(t *testing.T) {
 	}
 }
 
-// TestV3_GetBytes_MaxBodyBytes_MaxInt64_NoSilentLoss guards the probe-size
+// TestGetBytes_MaxBodyBytes_MaxInt64_NoSilentLoss guards the probe-size
 // overflow fix: a cap of math.MaxInt64 means "effectively unlimited" and must
 // return the full body, not wrap maxBodyBytes+1 negative (which would make
-// io.LimitReader read zero bytes and silently return an empty body — the exact
+// io.LimitReader read zero bytes and silently return an empty body, the exact
 // silent-loss class the hard-overflow error was introduced to eliminate).
-func TestV3_GetBytes_MaxBodyBytes_MaxInt64_NoSilentLoss(t *testing.T) {
+func TestGetBytes_MaxBodyBytes_MaxInt64_NoSilentLoss(t *testing.T) {
 	const payload = "hello world, not truncated"
 	transport := roundTripFunc(func(_ *http.Request) (*http.Response, error) {
 		return &http.Response{
@@ -172,13 +163,13 @@ func TestV3_GetBytes_MaxBodyBytes_MaxInt64_NoSilentLoss(t *testing.T) {
 	}
 }
 
-// TestV3_TransportConfig_zero_value_works pins that TransportConfig{} is a
+// TestTransportConfig_zero_value_works pins that TransportConfig{} is a
 // usable default configuration (the stdlib zero-value idiom): a transient
 // failure is retried and the request succeeds. The exact default attempt
 // count is pinned by the {0,3} row of the ExactCounts table with a fast
 // BaseDelay; this test keeps the pure zero value on a succeed-after-one-503
 // upstream so it never sleeps the full default backoff more than once.
-func TestV3_TransportConfig_zero_value_works(t *testing.T) {
+func TestTransportConfig_zero_value_works(t *testing.T) {
 	t.Parallel()
 	var calls atomic.Int32
 	transport := roundTripFunc(func(_ *http.Request) (*http.Response, error) {
@@ -210,11 +201,11 @@ func TestV3_TransportConfig_zero_value_works(t *testing.T) {
 	}
 }
 
-// TestV3_NewRetry_nil_policy_panics pins the loud-rejection contract: a
+// TestNewRetry_nil_policy_panics pins the loud-rejection contract: a
 // nil redirect policy is a programmer error (it would silently mean net/http's
-// follow-anywhere default — the exact omission the constructor exists to
+// follow-anywhere default, the exact omission the constructor exists to
 // prevent), so NewRetry panics with a message naming the alternatives.
-func TestV3_NewRetry_nil_policy_panics(t *testing.T) {
+func TestNewRetry_nil_policy_panics(t *testing.T) {
 	t.Parallel()
 	defer func() {
 		r := recover()
@@ -228,13 +219,13 @@ func TestV3_NewRetry_nil_policy_panics(t *testing.T) {
 	_ = httpclient.NewRetry(nil, nil, httpclient.TransportConfig{})
 }
 
-// TestV3_NewRetry_wiring pins the constructor's assembly: the returned
+// TestNewRetry_wiring pins the constructor's assembly: the returned
 // client retries through the transport (a 503-then-200 upstream succeeds), the
 // supplied redirect policy is installed and enforced (a cross-host redirect is
 // refused under DefaultRedirectPolicy), and no Client.Timeout is set (a
 // Client.Timeout above a retrying transport would cap the whole retry
 // sequence).
-func TestV3_NewRetry_wiring(t *testing.T) {
+func TestNewRetry_wiring(t *testing.T) {
 	t.Parallel()
 
 	var calls atomic.Int32
@@ -370,7 +361,7 @@ func TestGetBytesSurfacesRetryAfterHint(t *testing.T) {
 	}
 }
 
-// TestGetBytesInsideDo pins the composition docs/retries.md recommends: a
+// TestGetBytesInsideDo pins the composition the doc of GetBytes recommends: a
 // one-attempt GetBytes inside Do, its error returned unchanged. Do retries a
 // 408 or a retryable 5xx by itself, a 429 only under WithRateLimitRetry, and
 // never a 401 or a 501.
@@ -503,7 +494,7 @@ func assertTerminalLine(t *testing.T, logged, msg, wantLevel string) {
 // It is a compile-time contract with a runtime witness. The compile half is the
 // two errors.AsType instantiations below: before v5 neither interface declared
 // an Error method, so both spellings were rejected with "Transient does not
-// satisfy error (missing method Error)" — and Go 1.27's
+// satisfy error (missing method Error)", and Go 1.27's
 // `go fix -errorsastype` rewrote httpclient's own errors.As sites (and every
 // consumer's) into exactly that non-compiling form, because the fixer does not
 // check the constraint before rewriting. Deleting the embedded error from

@@ -49,6 +49,19 @@ func TestProxyConnectErrorOf_reads_each_reason_from_a_raw_client(t *testing.T) {
 	}
 }
 
+// A server not reached directly, in one error with a proxy not reached, hides
+// nothing.
+func TestProxyConnectErrorOf_looks_past_a_direct_failure(t *testing.T) {
+	t.Parallel()
+	direct := &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
+	lookup := &net.OpError{Op: "proxyconnect", Net: "tcp", Err: &net.DNSError{Name: "proxy.example", IsNotFound: true}}
+	for _, err := range []error{errors.Join(direct, lookup), errors.Join(lookup, direct)} {
+		if pce, ok := httpclient.ProxyConnectErrorOf(err); !ok || pce.ProxyConnectReason() != httpclient.ProxyLookupFailed {
+			t.Errorf("ProxyConnectErrorOf(%v) = %v, %v, want proxy_lookup_failed", err, pce, ok)
+		}
+	}
+}
+
 // Only a proxy failure answers: nil, a direct dial's OpError and an error
 // that merely names the proxyconnect op in its text answer (nil, false).
 func TestProxyConnectErrorOf_answers_false_for_anything_else(t *testing.T) {

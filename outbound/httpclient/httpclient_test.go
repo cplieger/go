@@ -688,7 +688,7 @@ func TestDo_permanent_error_on_final_attempt_is_not_exhaustion(t *testing.T) {
 	}
 }
 
-// TestDo_WithLogger_routes_all_lines pins the NEW v3 capability: a per-call
+// TestDo_WithLogger_routes_all_lines pins a per-call
 // logger receives the loop's Debug and Warn lines, and slog.Default() stays
 // silent. Swaps slog.Default to prove the negative, so not parallel.
 func TestDo_WithLogger_routes_all_lines(t *testing.T) {

@@ -15,8 +15,8 @@ import (
 	"github.com/cplieger/go/outbound/httpclient"
 )
 
-// The bounds net/http installs itself — an http.Client.Timeout and a
-// Transport.ResponseHeaderTimeout — govern ONE attempt, and the README names
+// The bounds net/http installs itself, an http.Client.Timeout and a
+// Transport.ResponseHeaderTimeout, govern ONE attempt; the package doc names
 // both as the per-attempt bound to use. net/http reports their expiry through
 // an internal timeout error that answers errors.Is(err,
 // context.DeadlineExceeded) with true while never carrying the sentinel
@@ -151,7 +151,7 @@ func TestIsTransient_deadlineCarriers(t *testing.T) {
 // TestIsTransient_consumerTypeKeepsItsVerdict: an error type that declares
 // itself non-transient keeps that verdict even when it reports a deadline. The
 // caller-context rejection no longer decides ahead of the Transient interface
-// for a deadline it cannot attribute, so the interface is what speaks — which
+// for a deadline it cannot attribute, so the interface is what speaks, which
 // is how a consumer opts a timeout of its own back OUT.
 func TestIsTransient_consumerTypeKeepsItsVerdict(t *testing.T) {
 	t.Parallel()
@@ -233,7 +233,7 @@ func TestDo_retriesClientTimeoutAwaitingHeaders(t *testing.T) {
 }
 
 // TestDo_retriesResponseHeaderTimeout is the same phase bounded on the
-// TRANSPORT instead of the client, which is the plexapi/README-recommended
+// TRANSPORT instead of the client, which is the recommended
 // placement under a retrying round-tripper.
 func TestDo_retriesResponseHeaderTimeout(t *testing.T) {
 	t.Parallel()
@@ -268,7 +268,7 @@ func TestDo_retriesResponseHeaderTimeout(t *testing.T) {
 // TestIsTransient_clientTimeoutDuringBodyRead is the body-read phase. net/http
 // wraps a read failure in the same timeout error when the client's deadline
 // fired, so a partially-read response classifies the same way a header stall
-// does — the caller reissues the whole request.
+// does, the caller reissues the whole request.
 func TestIsTransient_clientTimeoutDuringBodyRead(t *testing.T) {
 	t.Parallel()
 	stall := make(chan struct{})
