@@ -2,19 +2,18 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/apptest.svg)](https://pkg.go.dev/github.com/cplieger/go/apptest) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=apptest%2Fgo.mod)](https://github.com/cplieger/go/blob/main/apptest/go.mod)
 
-apptest checks your Go app or library from its own tests. It holds package imports to your rules, checks shipped alert rules against the metrics and logs the app writes, and runs a LogQL rule on a Loki your test starts. For a client of an upstream service, it replays recorded answers and checks them for credentials.
+apptest checks your Go app or library from its own tests. It holds package imports to your rules, checks shipped alert rules against the metrics and logs the app writes, and runs a LogQL rule on a Loki your test starts.
 
 Only test code imports it, so none of its dependencies reach your binary. It is licensed under Apache-2.0.
 
 ## Why use it
 
-It is built for Go apps that ship Prometheus and Loki alert rules or guard package boundaries, and for Go clients tested against recorded upstream answers.
+It is built for Go apps that ship Prometheus and Loki alert rules or guard package boundaries.
 
 - `importrules` parses every source file's imports whatever its build tags, so a file for another OS cannot hide a direct import. An importer pattern that matches nothing fails.
 - `alertrules.CheckPromQL` builds your registry as your app does and checks the series, labels and declared label values a rule reads, `job` and `instance` aside, condition codes included.
 - `alertrules.CheckLogQL` runs each LogQL pipeline over the log lines your handler renders, so a renamed message, field or level fails the test.
 - `alertrules.Loki` pushes timed lines to a Loki tenant of their own and returns what a rule's expression gives at a given time, so a state rule is tested on Loki's own evaluation.
-- `fixtures` keeps each recorded answer in one file with its headers, source and date, whatever its body bytes. It replays each answer's recorded status, headers and body through Go's HTTP server, which controls the framing and connection headers, and refuses a committed credential your policy describes.
 - The import and alert rule checks report each finding as one test error naming the rule, every finding and not only the first. `Push` and `Query` stop the test at their first failure.
 
 ## Install
@@ -129,35 +128,6 @@ func TestOnBatteryRule(t *testing.T) {
 
 A failure of `Push` or `Query` never quotes a label, a line, the URL or Loki's text. Requests go straight to the URL, past any proxy, and an answer over 16 MiB fails the test.
 
-### Recorded answers
-
-`Load` reads one answer file, `NewReplay` serves answers by route and `Check` holds every committed answer to your upstream's policy.
-
-```go
-func TestSystemInfo(t *testing.T) {
-	p := fixtures.NewReplay(t, map[string]fixtures.Answer{
-		"GET /System/Info": fixtures.Load(t, os.DirFS("testdata/answers"), "system-info.json"),
-	})
-	client := example.New(p.Server(t).URL, masked.NewSecret("test-key"))
-	// call the client, then read p.Requests()
-}
-
-func TestRecordedAnswers(t *testing.T) {
-	fixtures.Check(t, os.DirFS("testdata/answers"), fixtures.Policy{
-		Markers: []string{"x-example-token", "api_key"},
-		Fields:  map[string]*regexp.Regexp{"ServerName": regexp.MustCompile(`^server-test$`)},
-		Headers: []string{"Content-Type", "Server"},
-	})
-}
-```
-
-A finding reads like this:
-
-```text
-fixtures: system-info.json: body byte 812: field ServerName is not its placeholder
-fixtures: session.json: request: marker api_key
-```
-
 ## API
 
 - `importrules.Check` runs `OnlyFrom`, `NotFrom`, `OnlyImports` and `NeverReach` rules, each refined by `Production`, `InDependencies` and `Because`, over the builds `WithTags` and `WithGOOS` add to the default Linux build.
@@ -165,9 +135,6 @@ fixtures: session.json: request: marker api_key
 - `alertrules.CheckLogQL` checks a LogQL rule file against a `LogQL` value.
 - `alertrules.Matches` reports whether an alert's pipeline selects a line, and `alertrules.Load` returns a rule file's alerting rules.
 - `alertrules.Loki.Push` sends `Stream` values of `Entry` lines to a new Loki tenant and returns it as a `Tenant`, whose `Query` returns an instant vector of `Sample` values.
-- `fixtures.Answer` is one recorded answer, and `fixtures.Decode`, `fixtures.Encode` and `fixtures.Load` read and write its file form.
-- `fixtures.NewReplay` and `fixtures.ReplayAll` return a `Replay`, an `http.Handler` whose `Server`, `Requests` and `Misses` serve answers and keep each `Request`.
-- `fixtures.Check` and `fixtures.Scan` hold every answer under a root to a `Policy` of markers, `Shape` values, fields and allowed headers, reporting each `Finding`.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/apptest).
 
@@ -180,7 +147,6 @@ apptest checks imports, not calls or syntax trees. It does not evaluate alert ru
 - [Import rules](docs/import-rules.md) describes each rule, the builds `Check` lists and what it reports.
 - [Alert rules](docs/alert-rules.md) describes every check `CheckPromQL` and `CheckLogQL` make, the LogQL the reader accepts, and running a rule on Loki.
 - [Alert rule failures](docs/alert-rule-failures.md) describes what an alert rule failure names and what it never shows.
-- [Recorded answers](docs/fixtures.md) describes the answer file format, the replay server and every rule a `Policy` holds an answer to.
 - [Non-goals](docs/non-goals.md) lists what apptest leaves out on purpose.
 
 ## Contributing

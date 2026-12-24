@@ -12,6 +12,4 @@ This page lists what apptest leaves out on purpose and why, for a developer deci
 | Starting Loki, or modelling the ruler | The test or its CI starts Loki and passes its URL. `Query` is one evaluation; a rule's `for` and labels stay with the caller |
 | A LogQL parser beyond the subset the rule files use | Loki's parser comes only with the whole Loki module. An expression outside the subset fails the check, so nothing passes unread |
 | A binary runner that starts the app | apptest checks rule files and imports from the app's own tests; starting the built binary belongs to an outside-in test harness |
-| Recording live answers and scrubbing them | What a recorder scrubs and writes in its place belongs to one upstream. The client that records owns that pipeline and writes `fixtures.Answer` files |
-| Fakes of an upstream's routing (path templates, GraphQL operations) | Each fake follows its own upstream and stays with its client, serving `fixtures.Answer` values |
 | Looking inside compressed or archived bodies | A recorder scrubs a body before it compresses it. Unpacking every archive format would make the check depend on each one |
