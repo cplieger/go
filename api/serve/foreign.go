@@ -202,11 +202,16 @@ func (f *front) refuse(w http.ResponseWriter, r *http.Request, status int, code 
 	for _, name := range []string{"Set-Cookie", "Location"} {
 		w.Header().Del(name) // of an answer that broke
 	}
+	f.say(w, r, known)
+}
+
+// say refuses in the words of whoever asks.
+func (f *front) say(w http.ResponseWriter, r *http.Request, code api.Code) {
 	if x := f.foreignAt(r); x != nil {
-		refuseForeign(w, r, x, known)
+		refuseForeign(w, r, x, code)
 		return
 	}
-	f.h.Refuse(w, sameID(r), f.refusal(known))
+	f.h.Refuse(w, sameID(r), f.refusal(code))
 }
 
 // refusal of code, with the port to use instead where it names one.

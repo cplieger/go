@@ -54,9 +54,10 @@ var (
 	HomeUnproven     = Code{"home_unproven", 403, "This server cannot see where the request comes from, so it takes no key without encryption. Use the https address, or let the container see its callers' real addresses (host network, or Docker's userland proxy switched off). A caller in a second Docker network is known once that network stands in the app's settings.", map[string]string{"port": kindInteger}}
 	HostNotAllowed   = Code{"host_not_allowed", 403, "This app is not known under the name in the address. Add the name to its settings.", nil}
 	ProxyMute        = Code{"forwarded_proto_required", 400, "The proxy in front must say in one X-Forwarded-Proto header how its client came.", nil}
+	ProxyWrong       = Code{"proxy_secret_wrong", 403, "The proxy in front sent another secret than the app has in its settings. Both must be the same.", nil}
 	CrookedPath      = Code{"non_canonical_path", 400, "Write the address without //, dots and an escaped slash.", nil}
 
-	front = []Code{EncryptionNeeded, HomeUnproven, HostNotAllowed, ProxyMute, CrookedPath}
+	front = []Code{EncryptionNeeded, HomeUnproven, HostNotAllowed, ProxyMute, ProxyWrong, CrookedPath}
 )
 
 // common are the refusals of every call, also of an address without one.

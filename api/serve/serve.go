@@ -42,6 +42,16 @@ type Config struct {
 	// not also pass raw connections on to these ports: whoever came through one
 	// could then say so themselves.
 	Proxies []string
+	// ProxySecret is how a proxy proves itself where its address cannot:
+	// behind Docker, which often shows it as the gateway everybody stands
+	// behind. It sends the secret with every request in X-Proxy-Secret, in
+	// place of what a caller sent there, and is then believed like one of
+	// Proxies. At least 32 random characters: whoever knows it can say to be
+	// anywhere.
+	ProxySecret string
+	// Blind hears, once, that somebody's browser came and the app cannot see
+	// from where. See CallersUnseen.
+	Blind func()
 	// Home are further networks whose callers are sure to be themselves: a
 	// second Docker network with other apps in it, such as "172.20.0.0/16", or
 	// a home network without private addresses, such as NetBird's
@@ -111,6 +121,7 @@ type front struct {
 	names     map[string]bool // the app's own host names
 	still     time.Duration
 	rules     map[string]string
+	blind     func()
 }
 
 // Open checks cfg, makes or loads the certificates and opens the ports.
@@ -144,6 +155,12 @@ func open(ctx context.Context, h *api.API, cfg Config, forwarder func(netip.Addr
 	if err = httpserver.CheckListenAddrs(https, plain, httpserver.ListenSetting{Name: "Config.Ops", Addr: cfg.Ops}); err != nil {
 		return nil, fmt.Errorf("serve: %w", err)
 	}
+	if cfg.ProxySecret != "" {
+		if len(cfg.ProxySecret) < 32 {
+			return nil, errors.New("serve: Config.ProxySecret needs at least 32 characters, such as openssl rand -hex 32 makes")
+		}
+		cfg.Proxies = append(slices.Clone(cfg.Proxies), proven)
+	}
 	homes, noNetwork := networks(cfg.Home)
 	if wrong := errors.Join(noNetwork, checkCalls(h), checkAddresses(cfg.Foreign, cfg.Retired)); wrong != nil {
 		return nil, wrong
@@ -157,8 +174,15 @@ func open(ctx context.Context, h *api.API, cfg Config, forwarder func(netip.Addr
 
 	trusted, refused := httpserver.NewTrustedProxies(ctx, cfg.Proxies, cfg.Log)
 	all = append(all, trusted.Close)
+	blind := sync.OnceFunc(func() {
+		cfg.Log.WarnContext(ctx, "serve: "+CallersUnseenAbout)
+		if cfg.Blind != nil {
+			cfg.Blind()
+		}
+	})
 	if len(refused) > 0 {
-		cfg.Log.WarnContext(ctx, "serve: entries of Config.Proxies are refused, so no proxy is trusted", "positions", refused)
+		cfg.Log.WarnContext(ctx, "serve: no proxy is trusted, because entries of Config.Proxies are no single address, or the gateway of this machine, behind which everybody stands; use Config.ProxySecret there", "positions", refused)
+		blind()
 	}
 	names, notNames := httpserver.NewAuthorities(cfg.PublicURLs, cfg.Aliases)
 	if len(notNames.PublicURLs)+len(notNames.Aliases) > 0 {
@@ -186,7 +210,7 @@ func open(ctx context.Context, h *api.API, cfg Config, forwarder func(netip.Addr
 	all = append(all, func() error { return closeUnless(&served, plainLn) })
 
 	f := &front{
-		h: h, cfg: cfg, trusted: trusted, forwarder: forwarder, homes: homes, names: ownNames(cfg), still: cmp.Or(cfg.still, stillness),
+		h: h, cfg: cfg, trusted: trusted, forwarder: forwarder, homes: homes, names: ownNames(cfg), still: cmp.Or(cfg.still, stillness), blind: blind,
 		rules: map[string]string{
 			"Content-Security-Policy": cmp.Or(cfg.PageRules, strict), "X-Frame-Options": "DENY",
 			"X-Content-Type-Options": "nosniff", "Cross-Origin-Opener-Policy": "same-origin",
@@ -241,7 +265,7 @@ func (f *front) behind(gate httpserver.Middleware) *http.Server {
 	s := httpserver.New(httpserver.Chain(f.routes(),
 		f.patience, httpserver.SecurityHeaders(pageRules...), httpserver.Logging(logging...),
 		httpserver.Recoverer(httpserver.WithRecoverLogger(f.cfg.Log), httpserver.WithRecoverResponder(f.refuse)),
-		f.foreign, gate), httpserver.WithSlogErrorLog(slog.LevelWarn))
+		f.introduced, f.foreign, gate), httpserver.WithSlogErrorLog(slog.LevelWarn))
 	s.DisableGeneralOptionsHandler = true // "OPTIONS *" is a request like any other
 	return s
 }
@@ -477,7 +501,7 @@ func (f *front) near(r *http.Request) homeAnswer {
 	who := httpserver.ResolveClient(r, f.trusted.Live()...)
 	peer := who.Peer.Unmap()
 	named := slices.ContainsFunc(f.homes, func(home netip.Prefix) bool { return home.Contains(peer) })
-	if f.cfg.NoHomeKeys || who.PeerTrusted || !named && !peer.IsPrivate() && !peer.IsLoopback() {
+	if f.cfg.NoHomeKeys || who.PeerTrusted || !named && !inside(peer) {
 		return homeNo
 	}
 	if passedOn(r) || f.hides(peer) {
