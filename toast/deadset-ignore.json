@@ -1,0 +1,11 @@
+{
+  "description": "Adjudications for github.com/cplieger/go/toast.",
+  "ignore": [
+    {
+      "code": "DS1102",
+      "symbol": "go://github.com/cplieger/go/toast/internal/clock#Manual.Armed",
+      "path": "internal/clock/clock.go",
+      "reason": "Manual is the clock tests drive; toasttest's tests wait on Armed before they move it, and a test file of another package cannot hold the method."
+    }
+  ]
+}
