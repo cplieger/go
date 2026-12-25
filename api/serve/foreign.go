@@ -208,15 +208,23 @@ func (f *front) refuse(w http.ResponseWriter, r *http.Request, status int, code 
 // say refuses in the words of whoever asks.
 func (f *front) say(w http.ResponseWriter, r *http.Request, code api.Code) {
 	if x := f.foreignAt(r); x != nil {
-		refuseForeign(w, r, x, code)
+		refuseForeign(w, r, x, f.helped(code))
 		return
 	}
 	f.h.Refuse(w, sameID(r), f.refusal(code))
 }
 
+// helped is code with what Config.Help adds.
+func (f *front) helped(code api.Code) api.Code {
+	if more := f.cfg.Help[code.Name]; more != "" {
+		code.About += " " + more
+	}
+	return code
+}
+
 // refusal of code, with the port to use instead where it names one.
 func (f *front) refusal(code api.Code) *api.Error {
-	e := api.Refuse(code, "")
+	e := api.Refuse(f.helped(code), "")
 	if code.Values["port"] != "" {
 		e.Detail = map[string]any{"port": f.port}
 	}

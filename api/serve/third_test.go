@@ -291,3 +291,39 @@ func TestNumbersFromAnotherContainer(t *testing.T) {
 		}
 	}
 }
+
+// The app answers to the name its certificate always has, so a program or a
+// proxy need not switch the check off; and a refusal says where this app
+// repairs it.
+func TestOwnNameAndHelp(t *testing.T) {
+	r := serving(t, atHome, func(c *Config) {
+		feed(c)
+		c.PublicURLs = []string{"https://app.example.org"}
+		c.Help = map[string]string{"host_not_allowed": "Set TRIAL_URL.", "encryption_needed": "Ask at TRIAL_URL."}
+	})
+	to := r.s.HTTPS.String()
+	transport := r.client.Transport.(*http.Transport)
+	transport.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return new(net.Dialer).DialContext(ctx, "tcp", to)
+	}
+	if status, _, body, _ := r.ask(t, "GET", "https://trial.internal/api/me", small); status != 200 {
+		t.Error("under its own name, with its certificate checked:", status, body)
+	}
+	transport.TLSClientConfig.ServerName = "trial.internal"
+	if status, _, body, _ := r.ask(t, "GET", "https://10.0.0.7/api/me", small, "Host: app.example.org"); status != 200 {
+		t.Error("as a proxy asks that checks it:", status, body)
+	}
+	if status, _, body, _ := r.ask(t, "GET", "https://10.0.0.7/api/me", small, "Host: evil.example"); status != 403 || !strings.Contains(body, "Add the name to its settings. Set TRIAL_URL.") {
+		t.Error("another name:", status, body)
+	}
+	if e := (&front{cfg: Config{Help: map[string]string{"encryption_needed": "Ask at TRIAL_URL."}}}).helped(api.EncryptionNeeded); !strings.HasSuffix(e.About, "Ask at TRIAL_URL.") || strings.Contains(api.EncryptionNeeded.About, "TRIAL_URL") {
+		t.Error("for a feed:", e.About)
+	}
+	h, err := api.New(api.Config{Title: "t", Version: "1.0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := check(h, &Config{Name: "t", Data: t.TempDir(), Help: map[string]string{"nobody_says_this": "x"}}); err == nil || !strings.Contains(err.Error(), "host_not_allowed") {
+		t.Error("a word nobody ever says:", err)
+	}
+}
