@@ -40,8 +40,9 @@ func Listen(path string, log *slog.Logger) (net.Listener, error) {
 
 // ListenFor is Listen for a program of two halves, such as one with all rights
 // and one with none: the user guest may connect too, by number and nobody else.
-// The socket is given to guest, which takes the right to do that (root has it),
-// and the folder lets others through without showing them what is in it.
+// The socket is given to guest if this user may do that, as root may, and the
+// folder lets others through without showing them what is in it. Else everybody
+// gets as far as the socket, and there the number alone decides.
 func ListenFor(path string, guest int, log *slog.Logger) (net.Listener, error) {
 	if len(path) > longest || !filepath.IsAbs(path) {
 		return nil, fmt.Errorf("the path of a socket is absolute and at most %d bytes long, not %q", longest, path)
@@ -62,7 +63,7 @@ func ListenFor(path string, guest int, log *slog.Logger) (net.Listener, error) {
 	}
 	l, err := listen(dir.Root(), path)
 	if err == nil && guest != os.Geteuid() {
-		if err = errors.Join(dir.Root().Chmod(".", 0o711), dir.Root().Lchown(filepath.Base(path), guest, -1)); err != nil {
+		if err = letIn(dir.Root(), filepath.Base(path), guest); err != nil {
 			l.Close()
 		}
 	}
@@ -71,6 +72,18 @@ func ListenFor(path string, guest int, log *slog.Logger) (net.Listener, error) {
 		return nil, err
 	}
 	return &listener{UnixListener: l, guest: guest, lock: lock, log: log, refused: slogx.Rarely{Every: time.Minute}}, nil
+}
+
+// letIn opens the way to the socket for guest.
+func letIn(folder *os.Root, name string, guest int) error {
+	err := folder.Chmod(".", 0o711)
+	if err == nil {
+		err = folder.Lchown(name, guest, -1)
+	}
+	if errors.Is(err, fs.ErrPermission) {
+		err = folder.Chmod(name, 0o666) // Accept asks everybody for their number
+	}
+	return err
 }
 
 // wait is how long Listen waits for an app that is ending.
@@ -148,7 +161,9 @@ func (l *listener) Close() error {
 func Client(path string) *http.Client { return ClientOf(path, os.Geteuid()) }
 
 // ClientOf is Client for the guest of ListenFor: the app at path must run as the
-// user app, 0 for root.
+// user app, 0 for root. That also holds where the other half can write to the
+// folder: a link to a socket of this program's own leads to a user that is not
+// app, so nothing is sent. The two must be different users.
 func ClientOf(path string, app int) *http.Client {
 	noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &http.Client{CheckRedirect: noRedirect, Transport: &http.Transport{

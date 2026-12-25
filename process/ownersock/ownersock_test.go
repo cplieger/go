@@ -270,6 +270,15 @@ func TestGuestProcess(t *testing.T) {
 		resp.Body.Close()
 		os.Exit(0)
 	}
+	if path := os.Getenv("OWNERSOCK_LISTEN"); path != "" {
+		l, err := ListenFor(path, 0, quiet)
+		if err != nil {
+			_, _ = os.Stdout.WriteString("error: " + err.Error())
+			os.Exit(1)
+		}
+		_, _ = os.Stdout.WriteString("ready")
+		_ = http.Serve(l, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "hello") })) //nolint:gosec // G114: killed by the test
+	}
 	if os.Geteuid() != 0 {
 		t.Skip("only root can start a process of another user")
 	}
@@ -279,7 +288,7 @@ func TestGuestProcess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := errors.Join(os.Chmod(base, 0o711), os.WriteFile(filepath.Join(base, "guest"), program, 0o755)); err != nil {
+	if err := errors.Join(os.Chmod(base, 0o755), os.WriteFile(filepath.Join(base, "guest"), program, 0o755)); err != nil {
 		t.Fatal(err)
 	}
 	l, err := ListenFor(path, 65532, quiet)
@@ -299,5 +308,44 @@ func TestGuestProcess(t *testing.T) {
 	}
 	if got, err := get(path); got != "hello" {
 		t.Errorf("the app's own user beside the guest: %q, %v", got, err)
+	}
+
+	// The other way round: the half that listens may not give files away.
+	theirs := filepath.Join(base, "theirs")
+	if err := errors.Join(os.Mkdir(theirs, 0o700), os.Chown(theirs, 65532, 65532)); err != nil {
+		t.Fatal(err)
+	}
+	weak := filepath.Join(theirs, "app.sock")
+	cmd := exec.Command(filepath.Join(base, "guest"), "-test.run=^TestGuestProcess$")
+	cmd.Dir, cmd.Env = "/", []string{"OWNERSOCK_LISTEN=" + weak}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 65532, Gid: 65532}}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
+	word := make([]byte, 100)
+	if n, _ := out.Read(word); string(word[:n]) != "ready" {
+		t.Fatalf("a listener that is not root: %s", word[:n])
+	}
+	resp, err := ClientOf(weak, 65532).Get("http://app/")
+	if err != nil {
+		t.Fatalf("root as the guest of another user: %v", err)
+	}
+	resp.Body.Close()
+
+	// That half puts a link to root's own socket in the place of its own.
+	link := filepath.Join(theirs, "link.sock")
+	if err := os.Symlink(path, link); err != nil {
+		t.Fatal(err)
+	}
+	if resp, err := ClientOf(link, 65532).Get("http://app/"); !errors.Is(err, ErrNotReached) {
+		t.Errorf("a link to this program's own socket = %v, want nothing sent", err)
+		if err == nil {
+			resp.Body.Close()
+		}
 	}
 }
