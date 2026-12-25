@@ -265,8 +265,16 @@ func (c *Call) checkSpecial() (errs mistakes) { //nolint:gocyclo // four rules s
 	return errs
 }
 
+// tagOf says where the tag comes from that c wants in If-Match.
+func (a *API) tagOf(c *Call) string {
+	if by := a.taggedAt(c.Path); by != "" {
+		return "ETag header of the answer to " + by + ", as it came."
+	}
+	return c.in.matchFrom + " of what you last read, in double quotes."
+}
+
 // fill sets the special parts of In.
-func fill(r *http.Request, c *Call, in reflect.Value) error {
+func (a *API) fill(r *http.Request, c *Call, in reflect.Value) error {
 	if c.in.page != nil {
 		p := sure[*Page](in.FieldByIndex(c.in.page).Addr().Interface())
 		if err := p.begin(question(c, r)); err != nil {
@@ -278,7 +286,7 @@ func fill(r *http.Request, c *Call, in reflect.Value) error {
 		tag, ok := strings.CutPrefix(strings.TrimPrefix(r.Header.Get("If-Match"), "W/"), `"`)
 		tag, end := strings.CutSuffix(tag, `"`)
 		if !ok || !end || tag == "" || strings.Contains(tag, `"`) || len(r.Header.Values("If-Match")) != 1 {
-			return Refuse(codeTagNeeded, "")
+			return Refuse(codeTagNeeded, "Send as If-Match the "+a.tagOf(c))
 		}
 		in.FieldByIndex(c.in.match).SetString(tag)
 	}

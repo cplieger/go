@@ -245,7 +245,11 @@ func Test06And14OneForm(t *testing.T) {
 func Test07Save(t *testing.T) {
 	t.Parallel()
 	e := start(t)
-	want(t, e.do(t, "PUT", "/api/titles/1", good, full), 428, "tag_needed")
+	a := e.do(t, "PUT", "/api/titles/1", good, full)
+	want(t, a, 428, "tag_needed")
+	if !strings.Contains(a.body, "Send as If-Match the ETag header of the answer to titles.get, as it came.") {
+		t.Error("where does the tag come from?", a.body)
+	}
 	want(t, e.do(t, "PUT", "/api/titles/1", good, full, `If-Match: "7"`), 412, "changed")
 }
 
