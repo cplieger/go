@@ -119,6 +119,18 @@ func (a *app) ask(t *testing.T, holds, method, path, body, tag string) (int, str
 
 const every = "feed.read feed.edit look.edit"
 
+// Before the first save there is no time to show, and by says that nobody was there.
+func TestNobodyHasSavedYet(t *testing.T) {
+	a := start(t)
+	code, before, tag := a.ask(t, every, "GET", "/feed", "", "")
+	if code != 200 || strings.Contains(before, `"at"`) || !strings.Contains(before, `"by":""`) {
+		t.Errorf("before: %d %s, want no time and an empty by", code, before)
+	}
+	if code, after, _ := a.ask(t, every, "PUT", "/feed", `{"url":"https://a.example","key":{"value":"hidden"}}`, tag); code != 200 || !strings.Contains(after, `"at":"20`) || !strings.Contains(after, `"by":"ann"`) {
+		t.Errorf("after: %d %s, want when and who", code, after)
+	}
+}
+
 // Each sees and changes only what they may.
 func TestWhoMay(t *testing.T) {
 	a := start(t)
