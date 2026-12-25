@@ -16,8 +16,10 @@
 package messages
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -69,7 +71,10 @@ type Kind struct {
 	Needs string `json:"needs"`
 	// Off until a person switches it on.
 	Off bool `json:"off"`
-	// Nobody can switch it off, as for one's own sign-in.
+	// Nobody can switch it off, as for a change of one's own sign-in. The
+	// browsers show it at once, each time, whether it was seen in the page or
+	// not, and also those that were just signed out: who took over somebody's
+	// sign-in must not be able to keep it from them.
 	Always bool `json:"always"`
 }
 
@@ -81,7 +86,7 @@ type Message struct {
 	Subject string
 	// Texts and numbers for its sentence.
 	Values map[string]any
-	// The place in the app it leads to, such as "/items/7".
+	// The place in the app it leads to, written as in a link: "/items/7".
 	To string
 	// For this person alone; 0 is everybody who holds the kind's permission.
 	Person int64
@@ -164,30 +169,32 @@ func (m *Messages) kind(name string) (Kind, bool) {
 	return Kind{}, false
 }
 
-// Raise puts a message into the app's save. It is told once that is on the disk.
+// Raise puts a message into the app's save. It is told once that is on the
+// disk. An error is the store's. A mistake in the message is only logged, since
+// it is no reason to lose what the app saves: without its kind or its person
+// the message is left out, and one that leads nowhere leads to the start.
 func (m *Messages) Raise(tx *bolttable.Tx, msg Message) error {
 	k, ok := m.kind(msg.Kind)
 	switch {
 	case !ok:
-		return fmt.Errorf("messages: no kind %q", msg.Kind)
+		m.cfg.Log.Error("a message was left out: there is no such kind", "kind", msg.Kind)
+		return nil
 	case k.Needs == "" && msg.Person == 0:
-		return fmt.Errorf("messages: a %s is for one person: set Person", msg.Kind)
+		m.cfg.Log.Error("a message was left out: its kind is for one person, and Person is not set", "kind", msg.Kind)
+		return nil
 	case !inside(msg.To):
-		return fmt.Errorf("messages: %q is no place in the app", msg.To)
-	}
-	for name, v := range msg.Values {
-		switch v.(type) {
-		case string, int, int64, float64:
-		default:
-			return fmt.Errorf("messages: the value %s is no text and no number", name)
-		}
+		m.cfg.Log.Error("a message leads to the start: To is no place in the app, written as in a link", "kind", msg.Kind)
+		msg.To = "/"
 	}
 	id, err := m.kept.rows.NextID(tx)
 	if err != nil {
 		return err
 	}
 	now := m.now()
-	r := &row{ID: id, Kind: msg.Kind, Subject: msg.Subject, Values: msg.Values, To: msg.To, Person: msg.Person, At: now, Due: now.Add(wait)}
+	r := &row{ID: id, Kind: msg.Kind, Subject: msg.Subject, Values: plain(msg.Values), To: msg.To, Person: msg.Person, At: now, Due: now.Add(wait)}
+	if k.Always {
+		r.Due = now
+	}
 	late, err := m.drop(tx, msg.Kind, msg.Subject, msg.Person)
 	if err != nil {
 		return err
@@ -200,6 +207,21 @@ func (m *Messages) Raise(tx *bolttable.Tx, msg Message) error {
 		return err
 	}
 	return m.after(tx)
+}
+
+// plain gives values the store and the page can take: a text, a number or yes
+// and no as it is, a list as its JSON, and "?" for what has none.
+func plain(values map[string]any) map[string]any {
+	out := make(map[string]any, len(values))
+	for name, v := range values {
+		if raw, err := json.Marshal(v); err != nil {
+			v = "?" // printing it could go on for ever
+		} else if bytes.ContainsAny(raw[:1], "[{") {
+			v = string(raw)
+		}
+		out[name] = v
+	}
+	return out
 }
 
 // Settle takes a message back because what it was about is over. No error

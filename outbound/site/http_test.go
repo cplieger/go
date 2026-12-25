@@ -2,6 +2,7 @@ package site
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -121,6 +122,52 @@ func TestWrap(t *testing.T) {
 		t.Errorf("used %d, running %d; want 3 and 0", st.Used, s.running)
 	}
 	client.CloseIdleConnections()
+}
+
+// forgetful does not say which request it answers, as one of an app's own may.
+type forgetful struct{}
+
+func (forgetful) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := http.DefaultTransport.RoundTrip(req)
+	if err == nil {
+		resp.Request = nil
+	}
+	return resp, err
+}
+
+// A redirect to another host gets nothing that is a secret of this one, also
+// with a client that follows everything.
+func TestRedirectTakesNoKeyAlong(t *testing.T) {
+	var got *http.Request
+	other := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got = r }))
+	defer other.Close()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, strings.Replace(other.URL, "127.0.0.1", "localhost", 1), http.StatusTemporaryRedirect)
+	}))
+	defer server.Close()
+	client := &http.Client{Transport: New(Config{Name: "x", Log: quiet}).Wrap(forgetful{})}
+	ask := func(method, body string) error {
+		req, err := http.NewRequestWithContext(t.Context(), method, server.URL+"/file?key=geheim", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header = http.Header{"X-Api-Key": {"geheim"}, "User-Agent": {"app"}, "Range": {"bytes=5-"}}
+		resp, err := client.Do(req)
+		if err == nil {
+			resp.Body.Close()
+		}
+		return err
+	}
+	if err := ask(http.MethodGet, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got == nil || got.UserAgent() != "app" || got.Header.Get("Range") != "bytes=5-" || strings.Contains(fmt.Sprint(got.Header, got.URL), "geheim") {
+		t.Fatalf("the other host got %+v", got)
+	}
+	got = nil
+	if err := ask(http.MethodPost, "password=geheim"); err == nil || got != nil {
+		t.Errorf("content went to the other host: %v", err)
+	}
 }
 
 // A body that is still being read holds the turn; at its end the turn is

@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/binary"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -424,5 +425,48 @@ func TestSafeTransport_HTTP2GoAwayOnIdlePing(t *testing.T) {
 	}
 	if got := l.accepted.Load(); got != 2 {
 		t.Errorf("connections opened = %d, want 2 (the one sent GOAWAY and its replacement)", got)
+	}
+}
+
+// With HTTP/2 without encryption and no HTTP/1, net/http would send a request
+// for https on a connection that was opened for http.
+func TestNoPlainHTTP2WithoutHTTP1(t *testing.T) {
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" && r.TLS == nil {
+			t.Error("the key came without encryption")
+		}
+	}))
+	srv.Config.Protocols = new(http.Protocols)
+	srv.Config.Protocols.SetUnencryptedHTTP2(true)
+	srv.Config.Protocols.SetHTTP1(true)
+	srv.Start()
+	defer srv.Close()
+	at, err := netip.ParseAddrPort(srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, withHTTP1 := range []bool{false, true} {
+		tr := SafeTransport(WithAllowedPorts(at.Port()), WithAddressPolicy(func(netip.Addr) bool { return true }))
+		tr.Protocols = new(http.Protocols)
+		tr.Protocols.SetUnencryptedHTTP2(true)
+		tr.Protocols.SetHTTP2(true)
+		tr.Protocols.SetHTTP1(withHTTP1)
+		client := &http.Client{Transport: tr}
+		resp, err := client.Get("http://" + at.String())
+		if err == nil {
+			resp.Body.Close()
+		}
+		if refused, ok := errors.AsType[*Error](err); ok == withHTTP1 || ok && refused.Kind != KindBadScheme {
+			t.Errorf("with HTTP/1 %v: %v", withHTTP1, err)
+		}
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://"+at.String(), http.NoBody)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer geheim")
+		if resp, err := client.Do(req); err == nil {
+			resp.Body.Close()
+			t.Errorf("with HTTP/1 %v: https was answered without encryption", withHTTP1)
+		}
 	}
 }

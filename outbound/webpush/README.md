@@ -10,7 +10,7 @@ ep, err := webpush.CheckSubscription(sub) // before it is stored: Send would ref
 res, err := sender.Send(ctx, sub, webpush.Message{Payload: payload, TTL: time.Hour, Urgency: webpush.UrgencyHigh})
 ```
 
-- **An answer is a `Result`:** `Accepted`; `Gone` or `Unauthorized`, delete the subscription; `Limited` or `Unavailable`, wait at least `RetryAfter` and try again; `TooLarge` and `Rejected` are faults of the app.
+- **An answer is a `Result`:** `Accepted`; `Gone`, delete the subscription; `Unauthorized`, keep it, since it is the sender that is refused, by a wrong clock or another key; `Limited` or `Unavailable`, wait at least `RetryAfter` and try again; `TooLarge` and `Rejected` are faults of the app.
 - **No answer is an `*Error`:** `ReasonTransport`, try later; `ReasonProxy`, the setting is wrong; any other reason refused the message before it was sent.
 - It goes to Google, Mozilla, Microsoft and Apple and nowhere else: [the list, with its sources](docs/hosts.md). One try, no redirect, ten seconds.
 - No error shows the address of a subscription, which is a secret, a key, or what the service said.

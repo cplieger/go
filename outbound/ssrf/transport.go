@@ -227,10 +227,28 @@ func build(opts []TransportOption) (*http.Transport, *urlJudge) {
 		p := &proxyDialer{guard: g, tr: tr}
 		tr.DialContext, tr.DialTLSContext = p.dialHTTP, p.dialTLS
 	}
+	tr.DialContext = refusePlain(tr, g, tr.DialContext)
+	if tr.DialTLSContext != nil {
+		tr.DialTLSContext = refusePlain(tr, g, tr.DialTLSContext)
+	}
 	if g.urlPolicy == nil {
 		return tr, nil
 	}
 	return tr, &urlJudge{policy: *g.urlPolicy, logger: g.logger}
+}
+
+type dialFunc = func(ctx context.Context, network, addr string) (net.Conn, error)
+
+// refusePlain dials nothing while tr speaks HTTP/2 without encryption and no
+// HTTP/1: net/http then knows connections by host and port alone and would send
+// a request for https on one that was opened for http.
+func refusePlain(tr *http.Transport, g *guard, dial dialFunc) dialFunc {
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if p := tr.Protocols; p != nil && p.UnencryptedHTTP2() && !p.HTTP1() {
+			return nil, refuse(ctx, g.logger, "dial", NewError(KindBadScheme, "SSRF dial: HTTP/2 without encryption is only possible beside HTTP/1", nil))
+		}
+		return dial(ctx, network, addr)
+	}
 }
 
 // dial connects to addr, or to the checked addresses its name resolves to.
