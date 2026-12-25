@@ -45,7 +45,7 @@ func guard(r *http.Request, need string) (*api.Who, error) {
 }
 ```
 
-`New` names the mistakes of all calls at once and starts nothing that lacks a permission. A type that goes over the wire needs a name no other has, across the app and every library that brings calls: `JobList`, not `List`. `internal/trial` is a small app that uses every part.
+`New` names the mistakes of all calls at once and starts nothing that lacks a permission. A type that goes over the wire needs a name no other has, across the app and every library that brings calls: `JobList`, not `List`. Its Go name may be private: `title` is `Title` in the description. `internal/trial` is a small app that uses every part.
 
 Besides JSON a handler can answer a `File` (also in parts, for a video), a `Stream` of messages, a `Socket` for a two-way protocol, a `Redirect` to a page of the app, or a `Form`: a small page whose one button sends a prepared form to another site. It takes a `Page` of a list, an `IfMatch` for a save that must not overwrite somebody else's, `Once` for work that must not run twice when a caller got no answer and asks again, an `Upload`, and `After`, the place where a returning caller goes on. These are types in the handler's input and answer, not switches.
 

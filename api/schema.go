@@ -129,7 +129,7 @@ func (rd *reader) of(t reflect.Type) (*schema, error) {
 	case ownForm(t) != nil:
 		return nil, ownForm(t)
 	case t.Implements(enumType):
-		s.kind, s.name, s.enum = kindString, t.Name(), valuesOf(t)
+		s.kind, s.name, s.enum = kindString, typeName(t), valuesOf(t)
 		return s, rd.named(s)
 	case t.Implements(textType):
 		s.kind = kindString
@@ -236,14 +236,13 @@ func (rd *reader) plain(t reflect.Type, s *schema) (err error) { //nolint:gocycl
 	return err
 }
 
-// typeName turns List[pkg.Title] into TitleList and Many[int] into IntMany.
+// typeName turns List[pkg.Title] into TitleList and Many[int] into IntMany. It
+// begins with a capital, also where the Go type is the app's private one.
 func typeName(t reflect.Type) string {
 	parts := strings.FieldsFunc(t.Name(), func(r rune) bool { return r == '[' || r == ']' || r == ',' })
 	for i, p := range parts {
-		parts[i] = p[strings.LastIndexAny(p, "./")+1:]
-		if len(parts) > 1 {
-			parts[i] = strings.ToUpper(parts[i][:1]) + parts[i][1:]
-		}
+		p = p[strings.LastIndexAny(p, "./")+1:]
+		parts[i] = strings.ToUpper(p[:1]) + p[1:]
 	}
 	slices.Reverse(parts)
 	return strings.Join(parts, "")

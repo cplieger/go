@@ -113,3 +113,37 @@ func TestMineAsksTheGuard(t *testing.T) {
 	gone = true
 	want(t, e.do(t, "GET", "/api/openapi.json?mine=true", "", key), 401, "sign_in_needed")
 }
+
+// colour is private to the program, as is every type of an app in one package.
+type colour string
+
+// Values lists them.
+func (colour) Values() []string { return []string{"red", "blue"} }
+
+// A private type has a capital in the description and in the page's code.
+func TestPrivateNames(t *testing.T) {
+	t.Parallel()
+	type thing struct {
+		Colour colour `json:"colour"`
+	}
+	h, err := api.New(api.Config{Title: "t", Version: "1.0", Calls: []api.Call{
+		{Name: "x.get", Method: "GET", Path: "/a", Needs: api.Public, About: "x", Handle: api.Do(func(context.Context, none) (thing, error) { return thing{"red"}, nil })},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	description, page, err := h.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, part := range []string{`"#/components/schemas/Thing"`, `"#/components/schemas/Colour"`, "colour is private to the program"} {
+		if !strings.Contains(string(description), part) {
+			t.Error("the description lacks", part)
+		}
+	}
+	for _, part := range []string{"export interface Thing {", `export type Colour = "red" | "blue";`} {
+		if !strings.Contains(string(page), part) {
+			t.Error("the page's code lacks", part)
+		}
+	}
+}
