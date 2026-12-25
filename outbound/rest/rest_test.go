@@ -370,3 +370,18 @@ func TestBrokenText(t *testing.T) {
 		t.Errorf("Do = %q, %v; want both names, the first with a mark", out.Files, err)
 	}
 }
+
+// A library of 11,000 films comes in one answer of more than five million
+// values. Whoever allows for its length gets it; a short answer of as many
+// values is still refused.
+func TestManyValues(t *testing.T) {
+	many := []byte("[" + strings.Repeat("1,", maxValues+10) + "1]") // 10 MiB and a little
+	s := service(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(many) })
+	var out []int8
+	if err := s.Do(t.Context(), Request{Route: "/films", Max: 20 << 20}, &out); !strings.Contains(fmt.Sprint(err), "too many values") {
+		t.Errorf("with 20 MiB allowed: %v, want too many values", err)
+	}
+	if err := s.Do(t.Context(), Request{Route: "/films", Max: 80 << 20}, &out); err != nil || len(out) != maxValues+11 {
+		t.Errorf("with 80 MiB allowed: %d values, %v; want all", len(out), err)
+	}
+}

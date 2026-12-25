@@ -45,7 +45,7 @@ var (
 
 const (
 	defaultMax = 10 << 20
-	maxValues  = 5 << 20 // in one answer
+	maxValues  = 5 << 20 // in one answer, more if its Max allows for more than 40 MiB
 	maxSaid    = 4 << 10 // of a refusal
 )
 
@@ -58,7 +58,8 @@ type Service struct {
 	base  *url.URL
 
 	// Max is the longest answer in bytes, 10 MiB unless it is changed here or
-	// in the Request.
+	// in the Request. A whole library in one answer, as Radarr sends it, can
+	// take 64 MiB and more.
 	Max int64
 	// Retry changes how a read is tried again, three times unless it says so.
 	Retry []httpclient.Option
@@ -187,7 +188,7 @@ func (s *Service) Do(ctx context.Context, r Request, out any) error {
 	case asBytes:
 		*raw = answer
 	default:
-		err = decode(answer, out)
+		err = decode(answer, out, max(maxValues, int(s.limit(r)/8)))
 	}
 	if err != nil {
 		return fmt.Errorf("%s %s: %w", r.Method, r.Route, err)
@@ -224,6 +225,14 @@ func (s *Service) address(r Request) (string, error) {
 		route.WriteString("?" + strings.ReplaceAll(r.Query.Encode(), "+", "%20"))
 	}
 	return strings.TrimSuffix(s.base.String(), "/") + route.String(), nil
+}
+
+// limit is the longest answer to r, in bytes.
+func (s *Service) limit(r Request) int64 {
+	if r.Max > 0 {
+		return r.Max
+	}
+	return s.Max
 }
 
 // way is how far a request came, over all its tries.
@@ -273,11 +282,7 @@ func (s *Service) send(ctx context.Context, r Request, w *way, address string, h
 		}
 		return nil, &RefusedError{status: httpclient.NewStatusError(resp.StatusCode, httpclient.ParseRetryAfterResponse(resp)), said: said}
 	}
-	limit := s.Max
-	if r.Max > 0 {
-		limit = r.Max
-	}
-	answer, err := httpclient.ReadLimitedBody(resp.Body, limit)
+	answer, err := httpclient.ReadLimitedBody(resp.Body, s.limit(r))
 	if _, long := errors.AsType[*httpclient.ResponseTooLargeError](err); err != nil && !long {
 		return nil, httpclient.MarkTransient(tryError(ctx, err)) // it broke off
 	}
@@ -349,13 +354,13 @@ func (e *AnswerError) Unwrap() error { return e.cause }
 // LogSafe marks an error whose text holds nothing of the answer.
 func (*AnswerError) LogSafe() {}
 
-func decode(answer []byte, out any) error {
+func decode(answer []byte, out any, most int) error {
 	if len(bytes.TrimSpace(answer)) == 0 {
 		return &AnswerError{msg: "the answer is empty"}
 	}
 	// File names on Linux are bytes. One that is no UTF-8 must not cost the whole
 	// list: its broken places become the sign for that, U+FFFD.
-	err := jsonx.Unmarshal(answer, out, maxValues, jsontext.AllowInvalidUTF8(true))
+	err := jsonx.Unmarshal(answer, out, most, jsontext.AllowInvalidUTF8(true))
 	if err == nil {
 		return nil
 	}
