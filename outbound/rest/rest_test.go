@@ -321,3 +321,19 @@ func TestUpgradeNobodyAskedFor(t *testing.T) {
 		t.Error("Do waits for a server that keeps the line open")
 	}
 }
+
+// A library's own judgement is the same kind of error as this package's.
+func TestNewAnswerError(t *testing.T) {
+	for want, e := range map[string]*AnswerError{
+		"the answer does not fit at /Items/[]/Path: it is missing": NewAnswerError("/Items/[]/Path", "it is missing"),
+		"the answer does not fit: it has no count":                 NewAnswerError("", "it has no count"),
+	} {
+		err := fmt.Errorf("GET /Items: %w", e)
+		if got, ok := errors.AsType[*AnswerError](err); !ok || got.Error() != want || got.Unwrap() != nil {
+			t.Errorf("%v: want an AnswerError that says %q", err, want)
+		}
+		if httpclient.IsTransient(err) {
+			t.Errorf("%v would be asked again", err)
+		}
+	}
+}
