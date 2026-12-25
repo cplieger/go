@@ -20,7 +20,7 @@ Every file under `assets/` carries a content hash in its name, so `SPA` can cach
 
 The output is minified UTF-8 with no sourcemap. A sourcemap would publish your sources to anyone who reaches the port, because `SPA` serves every file in the tree.
 
-The browser versions `Engines` returns are pinned in webbundle's source. In this release they are Chrome 157, Firefox 160 and Safari 27. For syntax one of them lacks, such as a `using` declaration for Safari, esbuild writes older syntax or fails the build naming the feature and the browser. Lowering adds no runtime code, so an API a browser lacks still fails in that browser. An app cannot set its own versions.
+The browser versions `Engines` returns are pinned in webbundle's source. They are the newest long-term version of an engine where its maker has one, else its newest version. In this release they are Chrome 150 (ChromeOS LTS), Firefox 153 (ESR) and Safari 27.3. For syntax one of them lacks, such as a `using` declaration for Safari, esbuild writes older syntax or fails the build naming the feature and the browser. Lowering adds no runtime code, so an API a browser lacks still fails in that browser. An app cannot set its own versions.
 
 ## bundle.json
 
