@@ -18,15 +18,17 @@ import (
 // Engine is a browser engine and the oldest version of it a bundle runs on.
 type Engine struct {
 	Name    string // "chrome", "firefox" or "safari"
-	Version string // the engine's version, as "157" or "27"
+	Version string // the engine's version, as "150" or "27.3"
 }
 
-// supportFloor is the fleet's browser support floor, bumped with esbuild.
+// supportFloor is what the apps promise: the newest long-term version of an
+// engine where its maker has one (ChromeOS LTS, Firefox ESR), else the newest
+// version with its newest patch (Safari). It moves with those releases.
 // esbuild's esnext target would ship syntax one of them lacks unchanged.
 var supportFloor = []Engine{
-	{Name: "chrome", Version: "157"},
-	{Name: "firefox", Version: "160"},
-	{Name: "safari", Version: "27"},
+	{Name: "chrome", Version: "150"},
+	{Name: "firefox", Version: "153"},
+	{Name: "safari", Version: "27.3"},
 }
 
 // Engines returns the browser engines and versions Build and BuildStyle
