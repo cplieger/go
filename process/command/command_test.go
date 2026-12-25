@@ -309,3 +309,38 @@ func TestRunAnotherAnswer(t *testing.T) {
 		}
 	}
 }
+
+// What is saved with the ETag of the last read says so when it is read, and
+// what is sent back like that is taken. Nothing else says it.
+func TestSaveWithTag(t *testing.T) {
+	const description = `{"paths": {"/api/look": {"get": {"operationId": "look.get"}, "put": {"operationId": "look.save", "parameters": [{"name": "If-Match", "in": "header", "required": true}], "requestBody": {"content": {"application/json": {}}}}},
+  "/api/list": {"get": {"operationId": "look.list"}}}}`
+	saved := ""
+	env := Env{Describe: []byte(description), Open: func(context.Context) (http.Handler, func() error, error) {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("ETag", `"7"`)
+			saved = r.Header.Get("If-Match")
+			fmt.Fprint(w, `{}`)
+		}), func() error { return nil }, nil
+	}}
+	do := func(args ...string) string {
+		var errs strings.Builder
+		env.Out, env.Err = io.Discard, &errs
+		if code := Run(t.Context(), env, args); code != Done {
+			t.Fatalf("%v = %d, %s", args, code, errs.String())
+		}
+		return errs.String()
+	}
+	const said = `to save it, send along `
+	line := do("call", "look.get")
+	field, ok := strings.CutPrefix(strings.TrimSpace(line), said)
+	if !ok {
+		t.Fatalf("look.get says %q, want how to save it", line)
+	}
+	if do("call", "look.save", `{`+field+`, "dark": true}`); saved != `"7"` {
+		t.Errorf("sent as said, the app got If-Match %q, want %q", saved, `"7"`)
+	}
+	if line := do("call", "look.list"); line != "" {
+		t.Errorf("look.list says %q, want nothing: nobody saves that", line)
+	}
+}
