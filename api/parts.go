@@ -34,8 +34,9 @@ type List[T any] struct {
 	Items []T `json:"items"`
 	// All items that match, left out when they were not counted.
 	Total *int `json:"total,omitempty"`
-	// Send it to get the next page; null on the last one. The handler puts
-	// the position after its last item here.
+	// Send it to get the next page; null on the last one.
+	//
+	// The handler puts the position after its last item here.
 	Next *string `json:"next"`
 	// How many match per value of a filter, by filter and value, counted in
 	// the same moment as the list.
@@ -54,7 +55,9 @@ type Freshness struct {
 	Missing []string `json:"missing,omitempty"`
 }
 
-// Many answers a call that does one thing to many entries, see Each.
+// Many says what became of many entries.
+//
+// It is the answer of Each.
 type Many[ID comparable] struct {
 	// How many were done. One that already was as asked counts.
 	Done int `json:"done"`
@@ -62,7 +65,7 @@ type Many[ID comparable] struct {
 	Refused []Refused[ID] `json:"refused"`
 }
 
-// Refused is one entry that Each did not do, in the words the call would have
+// Refused is one entry that was not done, in the words the call would have
 // used for it alone.
 type Refused[ID comparable] struct {
 	ID ID `json:"id"`

@@ -95,7 +95,8 @@ func TestReference(t *testing.T) {
 	}
 	for _, part := range []string{
 		"# Trial, version 1.3 of its calls\n\nSend your key",
-		"- `people.manage`: Add, change and remove people. (a key holds it only when it was named for it) (a person signs in again for it)",
+		"- `people.manage`: Add, change and remove people. (grave, fresh)\n",
+		"\n\ngrave: a key holds it only when it was named for it.\nfresh: a person signs in again for it.\n",
 		"### titles.save\n\n`PUT /api/titles/{id}` needs titles.edit. Saves a title.\n",
 		"- header If-Match: string. The ETag header of the answer to titles.get, as it came.",
 		"- path id: integer, from 1\n",

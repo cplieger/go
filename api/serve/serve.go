@@ -77,10 +77,15 @@ type Config struct {
 	// Count hears of every answered request: route is the address as the call
 	// has it, such as /api/titles/{id}, or "unmatched". A few values each, so
 	// they can name a series.
-	Count      func(method, route string, status int, took time.Duration)
-	Ready      func() error // nil is always ready
-	NoHomeKeys bool         // take keys and feeds only encrypted, from the home network too
-	OpsHosts   []string     // names the third port is asked by from other machines or containers
+	Count func(method, route string, status int, took time.Duration)
+	Ready func() error // for /readyz; nil is always ready
+	// Health answers /healthz, such as health.Handler of go/process does; nil
+	// always says 200. Docker asks it, and what watches containers starts one
+	// anew that says no for long: so it is only for what a new start repairs,
+	// such as work that hangs, never for a site that does not answer.
+	Health     http.Handler
+	NoHomeKeys bool     // take keys and feeds only encrypted, from the home network too
+	OpsHosts   []string // names the third port is asked by from other machines or containers
 	// Help says where this app repairs what the front refuses, by the name of
 	// the code: "host_not_allowed": "Set MYAPP_URL to the new address." It
 	// follows the sentence of the code. The others are home_unproven,
@@ -231,7 +236,7 @@ func open(ctx context.Context, h *api.API, cfg Config, forwarder func(netip.Addr
 	all = append(all, func() error { endOps(); return nil })
 	ops, err := httpserver.ListenOps(opsCtx, httpserver.OpsConfig{
 		Addr: cfg.Ops, Setting: "Config.Ops", Logger: cfg.Log, Metrics: orEmpty(cfg.Metrics),
-		Healthz: orEmpty(nil), Readyz: ready(cfg.Ready, stopping), Hosts: cfg.OpsHosts, HostsSetting: "Config.OpsHosts",
+		Healthz: orEmpty(cfg.Health), Readyz: ready(cfg.Ready, stopping), Hosts: cfg.OpsHosts, HostsSetting: "Config.OpsHosts",
 	})
 	if err != nil {
 		return nil, fmt.Errorf("serve: %w", err)
