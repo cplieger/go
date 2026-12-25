@@ -15,9 +15,10 @@ import (
 // sends Fields to another site. Some sites take a prepared order only that
 // way, such as GitHub the description of a new app.
 //
-// The page runs nothing and may send its form to that site alone. With the
-// common style sheet at /css/system.css it looks like the sign-in, without it
-// plain. When such a call refuses, a browser gets a page that says so.
+// The page runs nothing, so nothing on it can send the form elsewhere, and
+// nobody can show it in a frame. With the common style sheet at
+// /css/system.css it looks like the sign-in, without it plain. When such a
+// call refuses, a browser gets a page that says so.
 //
 // Whoever opens the address has not agreed to anything yet, and a preview in a
 // chat opens it too: change nothing before the other site sends the browser
@@ -35,9 +36,16 @@ const formPage = `<!doctype html>
 <body><main class="cp-gate"><section class="cp-panel cp-stack"><h1>%[1]s</h1><p>%[2]s</p>%[3]s</section></main></body></html>
 `
 
+const wayBack = `<p><a class="cp-button" href="/">Back to the app</a></p>`
+
+// formRules let the form go to any https address, not only to the one it
+// names: Chrome holds a redirect after it to the same rule, and a site may
+// first send the person to the login of their company.
+const formRules = "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; form-action https:; frame-ancestors 'none'; base-uri 'none'"
+
 func (f Form) answer(x *exchange) error {
 	to, err := url.Parse(f.To)
-	if err != nil || to.Scheme != "https" || to.User != nil || !plainHost(to) {
+	if err != nil || to.Scheme != "https" || to.User != nil || to.Hostname() == "" {
 		return errors.New("a Form goes to an https address")
 	}
 	if f.Title == "" || f.Text == "" || f.Button == "" {
@@ -49,25 +57,18 @@ func (f Form) answer(x *exchange) error {
 		fmt.Fprintf(&form, `<input type="hidden" name="%s" value="%s">`, html.EscapeString(name), html.EscapeString(f.Fields[name]))
 	}
 	fmt.Fprintf(&form, `<button class="cp-button" data-variant="primary">%s</button></form>`, html.EscapeString(f.Button))
-	writePage(x.w, http.StatusOK, "https://"+to.Host, f.Title, f.Text, form.String())
+	writePage(x.w, http.StatusOK, f.Title, f.Text, form.String())
 	return nil
 }
 
-// plainHost reports a host that can stand in the page's rules without adding
-// one.
-func plainHost(u *url.URL) bool {
-	return u.Hostname() != "" && strings.Trim(strings.ToLower(u.Host), "abcdefghijklmnopqrstuvwxyz0123456789.-:[]") == ""
-}
-
-// writePage writes title and text, and form as it is. to is the one site a
-// form of the page may go to.
-func writePage(w http.ResponseWriter, status int, to, title, text, form string) {
+// writePage writes title and text, and what follows as it is.
+func writePage(w http.ResponseWriter, status int, title, text, follows string) {
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
-	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; font-src 'self'; form-action "+to+"; frame-ancestors 'none'; base-uri 'none'")
+	h.Set("Content-Security-Policy", formRules)
 	h.Set("Referrer-Policy", "strict-origin") // the other site learns this app's name, never the address with its secret
 	w.WriteHeader(status)
-	_, _ = fmt.Fprintf(w, formPage, html.EscapeString(title), html.EscapeString(text), form)
+	_, _ = fmt.Fprintf(w, formPage, html.EscapeString(title), html.EscapeString(text), follows)
 }
 
 // asPage reports that a person waits for the answer of c in a browser.

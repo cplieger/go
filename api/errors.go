@@ -201,7 +201,7 @@ func (a *API) fail(w http.ResponseWriter, r *http.Request, c *Call, err error) {
 		b, _ = json.Marshal(envelope{Code: e.Code.Name, Message: e.Message, RequestID: requestID(r.Context())})
 	}
 	if asPage(r, c) {
-		writePage(w, e.Code.Status, "'none'", "That did not work", e.Message, "")
+		writePage(w, e.Code.Status, "That did not work", e.Message, wayBack)
 		return
 	}
 	write(w, e.Code.Status, b)

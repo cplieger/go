@@ -25,7 +25,7 @@ func TestForm(t *testing.T) {
 	}
 	for name, value := range map[string]string{
 		"Content-Type": "text/html; charset=utf-8", "Referrer-Policy": "strict-origin", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
-		"Content-Security-Policy": "default-src 'none'; style-src 'self'; font-src 'self'; form-action https://git.example:8443; frame-ancestors 'none'; base-uri 'none'",
+		"Content-Security-Policy": "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; form-action https:; frame-ancestors 'none'; base-uri 'none'",
 	} {
 		if got := a.head.Get(name); got != value {
 			t.Errorf("%s: %s, want %s", name, got, value)
@@ -34,8 +34,6 @@ func TestForm(t *testing.T) {
 	for _, change := range []func(*api.Form){
 		func(f *api.Form) { f.To = "http://git.example/new" },
 		func(f *api.Form) { f.To = "javascript:alert(1)" },
-		func(f *api.Form) { f.To = "https://git.example;script-src/new" },
-		func(f *api.Form) { f.To = "https://git.example,x/new" },
 		func(f *api.Form) { f.To = "https://me@git.example/new" },
 		func(f *api.Form) { f.To = "https:///new" },
 		func(f *api.Form) { f.To = "/new" },
@@ -57,8 +55,7 @@ func TestFormRefuses(t *testing.T) {
 	t.Parallel()
 	e := start(t)
 	w := ask(e.api.Bare(), "GET", "/api/visit/old", "", map[string]string{"Accept": "text/html,*/*;q=0.8"})
-	if body := w.Body.String(); w.Code != http.StatusNotFound || !strings.Contains(body, "<p>This link has ended. Ask for a new one.</p>") || strings.Contains(body, "<form") ||
-		!strings.Contains(w.Header().Get("Content-Security-Policy"), "form-action 'none'") {
+	if body := w.Body.String(); w.Code != http.StatusNotFound || !strings.Contains(body, "<p>This link has ended. Ask for a new one.</p><p><a class=\"cp-button\" href=\"/\">Back to the app</a></p>") || strings.Contains(body, "<form") {
 		t.Error(w.Code, w.Header(), body)
 	}
 	want(t, e.do(t, "GET", "/api/visit/old", "", "Accept: */*"), 404, "no_such_ticket")
