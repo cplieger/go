@@ -45,7 +45,7 @@ Work that changes the store can save its result and its own end in one: `kept.Pu
 
 ## messages
 
-What somebody may want to act on, told in the open page, and by their browser when nobody has seen it there within ten seconds. Not for the health of the machine.
+What somebody has to act on in the app, told in the open page, and by their browser when nobody has seen it there within ten seconds.
 
 ```go
 var said = bolttable.Must(messages.Define(schema, "subflux.messages")) // beside the app's own tables
@@ -63,10 +63,12 @@ err = db.Update(ctx, func(tx *bolttable.Tx) error {
 })
 ```
 
-- The same subject again replaces the older message, `Settle` takes it back, and after 30 days it ends by itself.
-- It carries a code and values; the words are the page's, also those the browser shows.
+- **What is one:** what a person can put right or has to answer in the app, such as a key that is refused. Not the machine, another service that is down, what comes right by itself or what needs nobody: those belong to the open problems, the logs and the history.
+- **It can be missed.** What must not be missed has its alarm elsewhere too.
+- **Raise it when it begins,** not each time the work finds it again: each time tells people anew, in place of the older message of that subject. `Settle` takes it back when it is over, and after 30 days it ends by itself.
+- It carries a code and values; the words are the page's, also those the browser shows: a sentence that says what happened and what to do. Put no secret into the values and no text that a stranger wrote: a locked phone shows them.
 - Each person chooses what they want to hear. A browser stops with the sign-in it was added with: give `told.Ended` and `told.SignedOut` to `access`.
-- Without `Site` and `Sealer` there are no browser messages, and the rest works. The browsers and the key for them are in no copy of the data.
+- Without `Site` and `Sealer` there are no browser messages, and the rest works. Whoever holds a browser's address and the app's key can send to it, so both lie sealed and are in no copy of the data. A browser goes when its service says that it takes no more, never after a number of failures.
 
 ## stopped
 

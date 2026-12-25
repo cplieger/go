@@ -496,6 +496,37 @@ func TestDevicesAreOnesOwn(t *testing.T) {
 	}
 }
 
+// Whoever reads the store finds no address of a browser. One that does not
+// open is of no use and goes.
+func TestAddressLiesSealed(t *testing.T) {
+	w := newWorld(t)
+	id := w.browser(ann, false)
+	var d device
+	if err := w.store.DB.View(t.Context(), func(r *bolttable.ReadTx) (err error) {
+		d, _, err = w.kept.devices.Get(r, id)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub := pushtest.Subscription(w.push)
+	for _, secret := range []string{"/fcm/send/", sub.P256dh, sub.Auth} {
+		if strings.Contains(string(raw), secret) || d.Host == "" {
+			t.Errorf("the store holds %q in %s", secret, raw)
+		}
+	}
+	w.Messages.cfg.Sealer = sealed.NewEphemeral()
+	var tried MessageTried
+	var left MessageDevices
+	w.ask(ann, "POST", "/api/messages/devices/"+id+"/try", nil, &tried)
+	if w.ask(ann, "GET", "/api/messages/devices", nil, &left); tried.Result != gone || len(left.Items) != 0 {
+		t.Errorf("an address that does not open: %+v, left %+v", tried, left)
+	}
+}
+
 func TestCopyHoldsNoBrowser(t *testing.T) {
 	w := newWorld(t)
 	w.browser(ann, false)

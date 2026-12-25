@@ -31,6 +31,7 @@ import (
 const (
 	keyRow     = "push"
 	keyPurpose = sealed.Purpose("messages/push-key")
+	subPurpose = sealed.Purpose("messages/browser")
 
 	devicesMost = 20
 	sameKind    = 5 // of one kind to one person within ten minutes; then one that says "more"
@@ -40,14 +41,13 @@ const (
 
 // device is a browser that shows messages for one person.
 type device struct { //nolint:govet // fieldalignment: the fields stand in the order they are read in
-	Person   int64  `json:"person"`
-	Session  int64  `json:"session,omitempty"` // the sign-in it was added with
-	Endpoint string `json:"endpoint"`          // an address with a secret in it: never told, never logged
-	P256dh   string `json:"p256dh"`
-	Auth     string `json:"auth"`
-	Name     string `json:"name"`
-	Private  bool   `json:"private,omitempty"`
-	Lang     string `json:"lang"`
+	Person  int64  `json:"person"`
+	Session int64  `json:"session,omitempty"` // the sign-in it was added with
+	Host    string `json:"host"`              // the browser's service
+	Sub     string `json:"sub"`               // its address there and its keys, sealed: never told, never logged
+	Name    string `json:"name"`
+	Private bool   `json:"private,omitempty"`
+	Lang    string `json:"lang"`
 	// The page's own sentences for messages, in the language of this browser.
 	Words map[string]string `json:"words"`
 	Added time.Time         `json:"added"`
@@ -271,14 +271,20 @@ func (p *pusher) add(ctx context.Context, in addBody) (MessageDevice, error) { /
 	if err != nil {
 		return MessageDevice{}, err
 	}
-	d := &device{
-		Person: person, Session: p.cfg.SessionOf(ctx), Endpoint: b.Endpoint, P256dh: b.P256dh, Auth: b.Auth,
-		Name: textsafe.Line(b.Name, 100), Private: b.Private != nil && *b.Private, Lang: b.Lang, Words: p.words(b.Words), Added: p.now(),
-	}
-	if _, err = webpush.CheckSubscription(d.subscription()); err != nil {
+	sub := webpush.Subscription{Endpoint: b.Endpoint, P256dh: b.P256dh, Auth: b.Auth}
+	service, err := webpush.CheckSubscription(sub)
+	if err != nil {
 		return MessageDevice{}, api.Faulty("endpoint", "malformed")
 	}
-	id := deviceID(d.Endpoint)
+	shut, err := p.shut(sub)
+	if err != nil {
+		return MessageDevice{}, err
+	}
+	d := &device{
+		Person: person, Session: p.cfg.SessionOf(ctx), Host: service.Host, Sub: shut,
+		Name: textsafe.Line(b.Name, 100), Private: b.Private != nil && *b.Private, Lang: b.Lang, Words: p.words(b.Words), Added: p.now(),
+	}
+	id := deviceID(b.Endpoint)
 	err = p.cfg.DB.Update(ctx, func(tx *bolttable.Tx) error {
 		was, ok, e := p.kept.devices.Get(tx.Read(), id)
 		if ok && was.Person == d.Person {
@@ -318,14 +324,21 @@ func (p *pusher) words(given map[string]string) map[string]string {
 	return out
 }
 
-func (d *device) subscription() webpush.Subscription {
-	return webpush.Subscription{Endpoint: d.Endpoint, P256dh: d.P256dh, Auth: d.Auth}
+// shut seals the address and the keys of a browser, and subscription opens them.
+func (p *pusher) shut(sub webpush.Subscription) (string, error) {
+	raw, err := json.Marshal(sub)
+	if err != nil {
+		return "", err
+	}
+	return p.cfg.Sealer.Seal(subPurpose, raw)
 }
 
-// host is the browser's service.
-func (d *device) host() string {
-	e, _ := webpush.CheckSubscription(d.subscription()) // it was good when it was added
-	return e.Host
+func (p *pusher) subscription(d *device) (sub webpush.Subscription, err error) {
+	raw, err := p.cfg.Sealer.Open(subPurpose, d.Sub)
+	if err == nil {
+		err = json.Unmarshal(raw, &sub)
+	}
+	return sub, err
 }
 
 func (d *device) shown(id string, session int64) MessageDevice {
@@ -407,7 +420,7 @@ func (p *pusher) try(ctx context.Context, in deviceRef) (MessageTried, error) {
 	if !ok {
 		return MessageTried{}, api.Refuse(NoDevice, "")
 	}
-	free, ok := p.turn(ctx, d.host())
+	free, ok := p.turn(ctx, d.Host)
 	if !ok {
 		return MessageTried{failed}, nil
 	}
@@ -581,7 +594,7 @@ func (p *pusher) each(ctx context.Context, r *row) error {
 		nth := sync.OnceValue(func() int { return p.count(person, k.Name) })
 		for i := range devices {
 			all.Go(func() {
-				p.deliver(ctx, &parcel{device: devices[i].id, host: devices[i].host(), person: person, kind: &k, row: r, nth: nth})
+				p.deliver(ctx, &parcel{device: devices[i].id, host: devices[i].Host, person: person, kind: &k, row: r, nth: nth})
 			})
 		}
 	}
@@ -729,7 +742,12 @@ func (p *pusher) open(ctx context.Context, x *parcel) (d device, open bool, err 
 func (p *pusher) send(ctx context.Context, d *found, payload []byte, urgency webpush.Urgency, tag string) (MessageTry, time.Duration) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	res, err := p.out.Send(ctx, d.subscription(), webpush.Message{Payload: payload, TTL: 24 * time.Hour, Urgency: urgency, Topic: tag})
+	sub, err := p.subscription(&d.device)
+	if err != nil {
+		p.cfg.Log.Warn("the address of a device does not open, so it must be added again", "err", err)
+		return p.lost(ctx, d), 0
+	}
+	res, err := p.out.Send(ctx, sub, webpush.Message{Payload: payload, TTL: 24 * time.Hour, Urgency: urgency, Topic: tag})
 	var no *webpush.Error
 	switch {
 	case errors.As(err, &no) && no.Reason != webpush.ReasonTransport && no.Reason != webpush.ReasonProxy:
@@ -743,11 +761,7 @@ func (p *pusher) send(ctx context.Context, d *found, payload []byte, urgency web
 	case webpush.Accepted:
 		return sent, 0
 	case webpush.Gone, webpush.Unauthorized:
-		// The browser takes no more, or only from an older key of this app.
-		if err := p.forget(ctx, d.id, d.Person); err != nil {
-			p.cfg.Log.Error("a device that takes no messages could not be removed", "err", err)
-		}
-		return gone, 0
+		return p.lost(ctx, d), 0 // it takes no more, or only from an older key of this app
 	case webpush.Limited, webpush.Unavailable:
 		p.cfg.Log.Warn("a browser's service is busy", "host", res.Host, "status", res.Status)
 		return failed, res.RetryAfter
@@ -755,6 +769,14 @@ func (p *pusher) send(ctx context.Context, d *found, payload []byte, urgency web
 		p.cfg.Log.Error("a browser's service refused a message", "host", res.Host, "status", res.Status)
 		return failed, -1
 	}
+}
+
+// lost removes a browser that no message reaches any more.
+func (p *pusher) lost(ctx context.Context, d *found) MessageTry {
+	if err := p.forget(ctx, d.id, d.Person); err != nil {
+		p.cfg.Log.Error("a device that takes no messages could not be removed", "err", err)
+	}
+	return gone
 }
 
 var hole = regexp.MustCompile(`\{\w+\}`)
