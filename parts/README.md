@@ -74,7 +74,7 @@ err = db.Update(ctx, func(tx *bolttable.Tx) error {
 
 ## stopped
 
-Commands that need the app stopped: `restore` lists the copies or brings one back, `go-back` returns to the data from before an update, and `new-key` gives the sealed values a new key. They go into `command.Env.Stopped`, and their name is what a person types: `docker compose run --rm subflux new-key`. Accounts have a command of their own.
+Commands that need the app stopped: `restore` lists the copies or brings one back, `go-back` returns to the data from before the last update and leaves a store alone that this update did not change, and `new-key` gives the sealed values a new key. They go into `command.Env.Stopped`, and their name is what a person types: `docker compose run --rm subflux new-key`. Accounts have a command of their own.
 
 ```go
 stopped.NewKey("new-key", "Gives the sealed values a new key.", keyFile, stopped.Sealed{

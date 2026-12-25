@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -143,6 +144,65 @@ func TestGoBack(t *testing.T) {
 	}
 	if got := older.with(t, path, "", nil); got != "first" {
 		t.Errorf("the older version reads %q, want first", got)
+	}
+}
+
+// Only what the last update changed goes back, however old what the others
+// keep from an earlier one is.
+func TestGoBackLeavesTheOthersAlone(t *testing.T) {
+	dir := t.TempDir()
+	store, accounts := filepath.Join(dir, "app.db"), filepath.Join(dir, "accounts.db")
+	c := GoBack("go-back", "Goes back.", store, accounts)
+	older, newer := version(1), version(2)
+	older.with(t, store, "first", nil)
+	older.with(t, accounts, "ann", nil)
+	if code, out := run(c); code != command.Refused || !strings.Contains(out, "nothing from before an update") {
+		t.Errorf("without an update: %d %q", code, out)
+	}
+	newer.with(t, store, "second", nil)
+	if code, out := run(c); code != command.Done || !strings.Contains(out, "app.db is back as of ") || !strings.Contains(out, "accounts.db stays as it is") {
+		t.Errorf("the accounts were never updated: %d %q", code, out)
+	}
+	if got := older.with(t, store, "", nil); got != "first" {
+		t.Errorf("the store says %q, want first", got)
+	}
+
+	// Both updated, the accounts a year before.
+	newer.with(t, store, "third", nil)
+	newer.with(t, accounts, "ann and bob", nil)
+	kept := func() string {
+		all, err := bolttable.Copies(accounts)
+		if err != nil || len(all) != 1 {
+			t.Fatalf("%+v, %v", all, err)
+		}
+		return all[0].Path
+	}
+	was := kept()
+	if err := os.Rename(was, filepath.Join(filepath.Dir(was), "old-1-20250101T000000Z")); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := run(c); code != command.Done || !strings.Contains(out, "app.db is back as of ") || !strings.Contains(out, "accounts.db stays as it is") {
+		t.Errorf("the accounts were updated long ago: %d %q", code, out)
+	}
+	if got := newer.with(t, accounts, "", nil); got != "ann and bob" {
+		t.Errorf("the accounts say %q, want them untouched", got)
+	}
+
+	// Both in the same start, and one of them in use.
+	newer.with(t, store, "fourth", nil)
+	if err := os.Rename(kept(), was); err != nil {
+		t.Fatal(err)
+	}
+	newer.with(t, accounts, "", func(*bolttable.DB) {
+		if code, out := run(c); code != command.Refused || !strings.Contains(out, "accounts.db: the app is running") || strings.Contains(out, "is back") {
+			t.Errorf("while the accounts are in use: %d %q", code, out)
+		}
+	})
+	if code, out := run(c); code != command.Done || strings.Count(out, "is back as of ") != 2 {
+		t.Errorf("both in one update: %d %q", code, out)
+	}
+	if got := older.with(t, accounts, "", nil); got != "ann" {
+		t.Errorf("the accounts say %q, want ann", got)
 	}
 }
 
