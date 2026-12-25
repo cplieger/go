@@ -1,0 +1,3 @@
+module github.com/cplieger/go/wiregen/v3
+
+go 1.27

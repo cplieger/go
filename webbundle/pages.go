@@ -184,8 +184,7 @@ func dotSegment(target string) bool {
 }
 
 // checkPageFiles refuses a page table or corpus under Src that differs from
-// what Pages and APIPrefix render. An app with no Pages, whose own script
-// knows its addresses, needs neither file.
+// what Pages and APIPrefix render.
 func (b *build) checkPageFiles() error {
 	table, err := RenderPages(b.pages, b.apiPrefix)
 	if err != nil {
@@ -201,7 +200,6 @@ func (b *build) checkPageFiles() error {
 	}{{b.pagesFile, table}, {b.corpusFile, corpus}} {
 		got, err := os.ReadFile(filepath.Join(b.src, filepath.FromSlash(f.name)))
 		switch {
-		case errors.Is(err, fs.ErrNotExist) && len(b.pages) == 0:
 		case errors.Is(err, fs.ErrNotExist):
 			return fmt.Errorf("webbundle: %s is missing under Src; run go generate", f.name)
 		case err != nil:
