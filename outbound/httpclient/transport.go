@@ -8,7 +8,10 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/cplieger/go/core/filesafe"
@@ -44,6 +47,21 @@ func Transport(opts ...TransportOption) *http.Transport {
 // so that a dead one is noticed before the time for a long answer is over.
 func WithHeaderTimeout(d time.Duration) TransportOption {
 	return func(t *http.Transport) { t.ResponseHeaderTimeout = d }
+}
+
+const secure = "https"
+
+// Unencrypted reports whether a request to u crosses a network unencrypted: http
+// to anything but this machine or a container beside it.
+func Unencrypted(u *url.URL) bool {
+	host := u.Hostname()
+	if u.Scheme == secure || host == "localhost" {
+		return false
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return !ip.Unmap().IsLoopback()
+	}
+	return strings.Contains(host, ".")
 }
 
 // ErrNoCertsInPEM means a CA file or its content holds no certificate.
