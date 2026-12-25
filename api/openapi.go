@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 type m = map[string]any
@@ -62,7 +63,9 @@ func (a *API) describeItself() error {
 		if json.Unmarshal(a.Description, &file) == nil && fits(file, now) {
 			b = a.Description
 		} else {
-			a.Log.Warn("Config.Description is not of these calls; run what writes it again")
+			a.outdated = sync.OnceFunc(func() {
+				a.Log.Warn("Config.Description is not of these calls, so it goes out without the comments: run what writes it again")
+			})
 		}
 	}
 	var small bytes.Buffer

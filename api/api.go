@@ -145,6 +145,7 @@ type API struct {
 	minor   int
 
 	description, reference []byte
+	outdated               func() // says so once the calls are served; Generate is what repairs it
 
 	mu    sync.Mutex
 	held  map[string]int
@@ -159,7 +160,7 @@ func (e *mistakes) add(format string, args ...any) { *e = append(*e, fmt.Errorf(
 
 // New checks everything and names every mistake at once.
 func New(cfg Config) (*API, error) {
-	a := &API{Config: cfg, mux: http.NewServeMux(), held: map[string]int{}}
+	a := &API{Config: cfg, mux: http.NewServeMux(), held: map[string]int{}, outdated: func() {}}
 	a.stopCtx, a.Stop = context.WithCancel(context.Background()) //nolint:gosec // G118: the app calls Stop
 	a.MaxBody = cmp.Or(a.MaxBody, 64<<10)
 	a.BodyTime = cmp.Or(a.BodyTime, 30*time.Second)
@@ -454,6 +455,7 @@ type otherGuard struct {
 // callers are known in another way, such as a socket only the app's own user
 // can open. Everything else stays the same.
 func (a *API) For(g Guard) http.Handler {
+	a.outdated()
 	o := &otherGuard{a, g}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a.serveHTTP(w, r.WithContext(context.WithValue(r.Context(), guardKey{}, o)))
@@ -465,7 +467,10 @@ func (rt *route) ServeHTTP(w http.ResponseWriter, r *http.Request) { rt.a.serve(
 // Bare serves the calls with nothing in front: neither the host name nor the
 // encryption is checked. Package serve puts both in front; use Bare only in
 // tests and behind a front of your own.
-func (a *API) Bare() http.Handler { return http.HandlerFunc(a.serveHTTP) }
+func (a *API) Bare() http.Handler {
+	a.outdated()
+	return http.HandlerFunc(a.serveHTTP)
+}
 
 // Refuse answers e in the one form, for whatever stands in front of the calls.
 func (a *API) Refuse(w http.ResponseWriter, r *http.Request, e *Error) {

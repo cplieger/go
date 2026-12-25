@@ -45,7 +45,7 @@ func guard(r *http.Request, need string) (*api.Who, error) {
 }
 ```
 
-`New` names the mistakes of all calls at once and starts nothing that lacks a permission. A type that goes over the wire needs a name no other has, across the app and every library that brings calls: `JobList`, not `List`. Its Go name may be private: `title` is `Title` in the description. `internal/trial` is a small app that uses every part.
+`New` names the mistakes of all calls at once and starts nothing that lacks a permission. A type that goes over the wire needs a name no other has, across the app and every library that brings calls: `JobList`, not `List`. Its Go name may be private: `title` is `Title` in the description. [`internal/trial`](internal/trial) is a small app that uses every part.
 
 Besides JSON a handler can answer a `File` (also in parts, for a video), a `Stream` of messages, a `Socket` for a two-way protocol, a `Redirect` to a page of the app, or a `Form`: a small page whose one button sends a prepared form to another site. It takes a `Page` of a list, an `IfMatch` for a save that must not overwrite somebody else's, `Once` for work that must not run twice when a caller got no answer and asks again, an `Upload`, and `After`, the place where a returning caller goes on. These are types in the handler's input and answer, not switches.
 
@@ -65,7 +65,7 @@ Every app describes itself: at `/api/openapi.json` for programs and at `/api/ref
 | `Hold` | it may wait so long for something to happen. When the time is over return an empty answer, or the context's error, which becomes `took_too_long`. A proxy in front may cut a silent line after a minute, so rather let the caller ask again |
 | `Shows` | the kinds of `Changes` that make its answer old |
 
-**In the input type:** `path:"id"`, `query:"sort,optional"` and `header:"X-Name"` for the parts of the address and the headers, `Body` for the rest. `json:"note,omitempty"` may be left out. `min` and `max` hold a number, the length of a text or the count of a list; `types:"image/png"` an `Upload`; `from:"revision"` says where an `IfMatch` comes from. Text types that write and read themselves can stand in an address. A string type with `Values() []string` allows only these words. The first paragraph of a comment becomes the description; what follows an empty line stays with whoever writes the app.
+**In the input type:** `path:"id"`, `query:"sort,optional"` and `header:"X-Name"` for the parts of the address and the headers, `Body` for the rest. `json:"note,omitempty"` may be left out. `min` and `max` hold a number, the length of a text or the count of a list; `types:"image/png"` an `Upload`; `from:"revision"` says where an `IfMatch` comes from. Text types that write and read themselves can stand in an address. A string type with `Values() []string` allows only these words; a filter that takes several at once is a list of it, `State []State`. The first paragraph of a comment becomes the description; what follows an empty line stays with whoever writes the app.
 
 **Refusing:** `api.Refuse(code, "")` with a code of the call; `Error.Detail` carries the values the code names. `api.Faulty("sites[2].url", "twice")` for a part only the handler can judge; words of your own stand in `Config.FieldCodes`. `Config.Translate` turns the errors of your other packages into refusals.
 
@@ -109,6 +109,24 @@ var description []byte // Config.Description
 ```
 
 The first time an empty `openapi.json` must be there, or the embedding fails.
+
+This run needs the whole list of calls, also those of libraries that keep a store, such as a sign-in with its accounts and its key. Give them an empty folder that goes away again, and end before a port opens:
+
+```go
+if *generate {
+	dir, err := os.MkdirTemp("", "generate")
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	*data = dir // from here on as always: open the stores, make the calls, api.New
+}
+// ...
+if *generate {
+	description, pageCode, err := h.Generate() // write both files
+	return
+}
+```
 
 The page code is one file without any package: every type with its comment, `call` for the calls, `watch` for the streams, `address` for pictures, links and WebSockets, and `CALLS`, `WORDS` and `CODES` as data. Nothing in it throws. An answer that is not as described names the faulty field.
 
