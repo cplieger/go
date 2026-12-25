@@ -32,6 +32,7 @@ const (
 	answerStream   = "stream"
 	answerSocket   = "socket"
 	answerRedirect = "redirect"
+	answerForm     = "form"
 )
 
 const (
@@ -100,6 +101,8 @@ func answerOf(t reflect.Type) string {
 		return answerSocket
 	case reflect.TypeFor[Redirect]():
 		return answerRedirect
+	case reflect.TypeFor[Form]():
+		return answerForm
 	case reflect.TypeFor[None]():
 		return answerNone
 	}

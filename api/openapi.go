@@ -277,6 +277,9 @@ func (d *describer) answer(c *Call) m {
 		}
 	case answerSocket:
 		text = "The connection becomes a WebSocket."
+	case answerForm:
+		out["content"] = anything([]string{"text/html"})
+		text = "A page for a person, with one button that leads to another site. Give the person this address; do not send the form yourself."
 	case answerRedirect:
 		text = "Go to the page Location names."
 		head["Location"] = d.value(plainText, "")

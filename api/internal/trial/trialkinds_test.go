@@ -98,6 +98,7 @@ func (a *App) kinds() []api.Call {
 		{Name: "notes.follow", Method: http.MethodGet, Path: "/api/titles/{id}/notes", Needs: readTitles, About: "Notes as they are written.", Codes: []api.Code{NoTitle}, Handle: api.Do(a.follow)},
 		{Name: "shell.open", Method: http.MethodGet, Path: "/api/shell", Needs: startJobs, About: "A two-way connection that repeats what you say.", Handle: api.Do(a.shell)},
 		{Name: "visit.back", Method: http.MethodGet, Path: "/api/back", Needs: api.Public, About: "Where another service sends the browser back to.", Handle: api.Do(a.back)},
+		{Name: "visit.order", Method: http.MethodGet, Path: "/api/visit/{ticket}", Needs: api.Public, About: "A page with one button that takes an order to another site.", Codes: []api.Code{NoTicket}, Handle: api.Do(a.visit)},
 		{Name: "shelf.list", Method: http.MethodGet, Path: "/api/shelf", Needs: readTitles, About: "A list with a value beside it.", Codes: []api.Code{ShelfLocked}, Handle: api.Do(a.shelf)},
 		{Name: "orders.place", Method: http.MethodPost, Path: "/api/orders", Needs: startJobs, About: "Buys something. Safe to repeat.", Status: 201, Handle: api.Do(a.order)},
 		{Name: "secrets.save", Method: http.MethodPut, Path: "/api/secret", Needs: editTitles, MayNeed: []string{managePeople}, About: "Saves an address; sending the secret elsewhere needs people.manage.", Handle: api.Do(a.secret)},
@@ -222,6 +223,23 @@ func (*App) shell(context.Context, none) (api.Socket, error) {
 		for s := bufio.NewScanner(b); s.Scan(); {
 			_, _ = fmt.Fprintf(conn, "you said %s\n", s.Text())
 		}
+	}, nil
+}
+
+// NoTicket is what a person gets who comes too late.
+var NoTicket = api.Code{Name: "no_such_ticket", Status: 404, About: "This link has ended. Ask for a new one."}
+
+type visit struct {
+	Ticket string `path:"ticket" max:"40"`
+}
+
+func (*App) visit(_ context.Context, in visit) (api.Form, error) {
+	if in.Ticket != "good" {
+		return api.Form{}, api.Refuse(NoTicket, "")
+	}
+	return api.Form{
+		To: "https://shop.example/orders/new?state=good", Fields: map[string]string{"order": `{"what":"tea"}`, "from": "<Trial>"},
+		Title: "Order at the shop", Text: "The shop shows you the order. When you accept it there, you come back here.", Button: "Go to the shop",
 	}, nil
 }
 
