@@ -824,12 +824,6 @@ type errReadCloser struct {
 func (e *errReadCloser) Read(_ []byte) (int, error) { return 0, e.err }
 func (e *errReadCloser) Close() error               { e.closed = true; return nil }
 
-// errDrainBody fails every Read and is a no-op on Close (for Drain logging).
-type errDrainBody struct{}
-
-func (errDrainBody) Read([]byte) (int, error) { return 0, errors.New("read boom") }
-func (errDrainBody) Close() error             { return nil }
-
 //nolint:bodyclose // synthetic responses passed to the pure header parser; bodies never read
 func TestParseRetryAfterResponse(t *testing.T) {
 	t.Parallel()

@@ -299,23 +299,6 @@ func connectProxyThen(t *testing.T, useTLS bool, then func(io.ReadWriter)) (stri
 	}), roots
 }
 
-// tlsHijackProxy is an https proxy that hijacks every request and closes it,
-// which ends the TLS session with a close_notify before any answer.
-func tlsHijackProxy(t *testing.T) (string, *x509.CertPool) {
-	t.Helper()
-	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		if c, _, err := http.NewResponseController(w).Hijack(); err == nil {
-			_ = c.Close()
-		}
-	}))
-	srv.Config.ErrorLog = log.New(io.Discard, "", 0)
-	srv.StartTLS()
-	t.Cleanup(srv.Close)
-	roots := x509.NewCertPool()
-	roots.AddCert(srv.Certificate())
-	return srv.Listener.Addr().String(), roots
-}
-
 // proxyCase is one proxy failure and what every door must report for it.
 // handshake, when set, is the TLSHandshakeTimeout of every transport the
 // case runs on, and roots, when set, the proxy's trust. op is the Op of the

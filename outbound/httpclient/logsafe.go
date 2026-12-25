@@ -78,5 +78,5 @@ func (e *safeError) As(target any) bool {
 
 // Timeout and Temporary make it a net.Error, so that errors.As for one stops
 // here and not at the *url.Error, and http.Client reads a timeout from it.
-func (e *safeError) Timeout() bool   { return isTimeout(e.err) }
-func (e *safeError) Temporary() bool { return false }
+func (e *safeError) Timeout() bool { return isTimeout(e.err) }
+func (*safeError) Temporary() bool { return false }

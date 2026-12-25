@@ -545,24 +545,6 @@ func TestTransportObserver_context_end_after_a_try(t *testing.T) {
 	}
 }
 
-// stamp records the instant a step before the send ended.
-type stamp struct {
-	mu sync.Mutex
-	at time.Time
-}
-
-func (s *stamp) mark() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.at = time.Now()
-}
-
-func (s *stamp) get() time.Time {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.at
-}
-
 // A body that cannot be rewound for a retry is observed as that step's
 // failure, redacted, like a PrepareRetry failure.
 func TestTransportObserver_rewind_failure_keeps_its_step(t *testing.T) {

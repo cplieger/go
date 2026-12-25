@@ -255,9 +255,9 @@ func tryError(ctx context.Context, err error) error {
 
 type notSentError struct{ cause error }
 
-func (e *notSentError) Error() string        { return ErrNotSent.Error() + ": " + e.cause.Error() }
-func (e *notSentError) Is(target error) bool { return target == ErrNotSent }
-func (e *notSentError) Unwrap() error        { return e.cause }
+func (e *notSentError) Error() string      { return ErrNotSent.Error() + ": " + e.cause.Error() }
+func (*notSentError) Is(target error) bool { return target == ErrNotSent }
+func (e *notSentError) Unwrap() error      { return e.cause }
 
 // RefusedError is an answer with a status that is not 2xx. Its text is the
 // status alone, and the *[httpclient.StatusError] is in it.

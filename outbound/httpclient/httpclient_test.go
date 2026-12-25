@@ -36,14 +36,6 @@ func swapDefaultLogger(t *testing.T, logger *slog.Logger) {
 	})
 }
 
-type fakeNetError struct{ timeout bool }
-
-func (*fakeNetError) Error() string   { return "fake net error" }
-func (e *fakeNetError) Timeout() bool { return e.timeout }
-func (*fakeNetError) Temporary() bool { return false }
-
-type ctxKey struct{}
-
 func TestDo(t *testing.T) {
 	t.Parallel()
 

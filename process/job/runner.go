@@ -426,7 +426,7 @@ func (r *Runner) run(ctx context.Context, l *live) {
 
 	r.mu.Lock()
 	stored := l.end != nil && err == nil
-	state, code := r.verdict(ctx, work, err)
+	state, code := verdict(ctx, work, err)
 	if stored {
 		state, code = l.end.State, l.end.Code
 	}
@@ -447,7 +447,7 @@ func (r *Runner) run(ctx context.Context, l *live) {
 
 // verdict is how a job ended whose work did not save its own end. Work that
 // returns nil was done, also when a cancel or the time limit came meanwhile.
-func (r *Runner) verdict(ctx, work context.Context, err error) (s JobState, code string) {
+func verdict(ctx, work context.Context, err error) (s JobState, code string) {
 	if err == nil {
 		return Done, ""
 	}
