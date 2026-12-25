@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
@@ -55,10 +54,7 @@ type scanStart struct {
 }
 
 func open(ctx context.Context) (*shelf, error) {
-	key, err := sealed.OpenKeyFile(keyFile)
-	if _, none := os.Stat(store); errors.Is(err, fs.ErrNotExist) && errors.Is(none, fs.ErrNotExist) {
-		key, err = sealed.CreateKeyFile(keyFile) // only for a new app: with data there, the lost key must come back
-	}
+	key, err := sealed.KeyFileFor(keyFile, store)
 	if err != nil {
 		return nil, err
 	}

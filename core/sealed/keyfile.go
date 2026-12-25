@@ -30,6 +30,23 @@ type KeyFile struct {
 	mu      sync.Mutex // held for a change
 }
 
+// KeyFileFor opens the key file at path that the files data belong to, and
+// makes one for a new app, where none of them is there yet. Beside data a
+// missing key is an error that is fs.ErrNotExist: a new one would open nothing
+// of it, so the copy of the old one must come back.
+func KeyFileFor(path string, data ...string) (*KeyFile, error) {
+	f, err := OpenKeyFile(path)
+	if !errors.Is(err, fs.ErrNotExist) {
+		return f, err
+	}
+	for _, name := range data {
+		if _, there := os.Lstat(name); !errors.Is(there, fs.ErrNotExist) {
+			return nil, fmt.Errorf("the key file is missing, and %s cannot be read without it: bring back a copy of the key: %w", name, err)
+		}
+	}
+	return CreateKeyFile(path)
+}
+
 // CreateKeyFile makes the key file at path, and its folder. One that is there
 // is opened, never replaced. Call it only when there is surely no data yet,
 // not when the key is merely missing: a new key opens nothing that exists. The

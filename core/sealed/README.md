@@ -3,10 +3,7 @@
 Encrypts the few values an app stores and must not lose to somebody who gets only its data: passwords for other services, second factors, tokens.
 
 ```go
-keys, err := sealed.OpenKeyFile("/data/keys/app.key")
-if errors.Is(err, fs.ErrNotExist) && noDataYet {
-	keys, err = sealed.CreateKeyFile("/data/keys/app.key")
-}
+keys, err := sealed.KeyFileFor("/data/keys/app.key", "/data/accounts.db", "/data/app.db") // makes one only while neither is there
 s := keys.Sealer()
 text, err := s.Seal("settings/smtp.password", []byte(password)) // store text
 password, err := s.Open("settings/smtp.password", text)         // the same purpose, else ErrInvalid
