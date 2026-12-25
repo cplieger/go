@@ -1,7 +1,6 @@
 package job
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -213,11 +212,29 @@ func TestLimitWaitAndFull(t *testing.T) {
 	})
 }
 
+// said is a log that is written and read at once.
+type said struct {
+	mu   sync.Mutex
+	text strings.Builder
+}
+
+func (s *said) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.text.Write(p)
+}
+
+func (s *said) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.text.String()
+}
+
 // Work that does not hear of its time limit, as on a disk that is gone: the
 // log says so once, and the app is no longer well until it ends.
 func TestStuck(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		var out bytes.Buffer
+		var out said
 		disk := make(chan struct{})
 		r := begin(t, Config{Log: slog.New(slog.NewTextHandler(&out, nil)), Kinds: []Kind{
 			{Name: "copy", Limit: time.Hour, Work: func(context.Context, *Run) error { <-disk; return nil }},
@@ -230,7 +247,7 @@ func TestStuck(t *testing.T) {
 		}
 		time.Sleep(time.Hour + patience - time.Second)
 		synctest.Wait()
-		if !r.OK() || out.Len() != 0 {
+		if !r.OK() || out.String() != "" {
 			t.Errorf("before its time: OK %v, log %s", r.OK(), out.String())
 		}
 		time.Sleep(3 * time.Hour)

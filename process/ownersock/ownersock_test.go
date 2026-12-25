@@ -255,15 +255,25 @@ func TestGuest(t *testing.T) {
 	if _, err := ListenFor(place(t), 65534, quiet); err == nil {
 		t.Error("nobody is a guest")
 	}
-	path = place(t)
-	serve(t, path, quiet)
-	was := peer
-	defer func() { peer = was }()
-	peer = func(*net.UnixConn) (int, error) { return 65534, nil } // what the system shows for a user it does not know
-	if resp, err := ClientOf(path, 65534).Get("http://app/"); err == nil || !strings.Contains(err.Error(), "nobody") {
-		if err == nil {
-			resp.Body.Close()
+}
+
+// The system shows "nobody" for every user it does not know, so an app that
+// runs as that could be anybody.
+func TestNobodyIsNotTheApp(t *testing.T) {
+	path, was := place(t), peer
+	t.Cleanup(func() { peer = was })
+	peer = func(c *net.UnixConn) (int, error) {
+		if c.RemoteAddr().String() == path {
+			return 65534, nil
 		}
+		return was(c)
+	}
+	serve(t, path, quiet)
+	resp, err := ClientOf(path, 65534).Get("http://app/")
+	if err == nil {
+		resp.Body.Close()
+	}
+	if err == nil || !strings.Contains(err.Error(), "nobody") {
 		t.Errorf("somebody the system does not know passes for the app: %v", err)
 	}
 }
