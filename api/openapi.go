@@ -242,11 +242,7 @@ func (d *describer) parameters(c *Call) []m {
 		}
 	}
 	if c.in.match != nil {
-		from := "The " + c.in.matchFrom + " of what you last read, in double quotes."
-		if by := d.api.taggedAt(c.Path); by != "" {
-			from = "The ETag header of the answer to " + by + ", as it came."
-		}
-		add("header", &field{name: "If-Match", schema: plainText}, from+" It keeps you from overwriting what somebody else saved since.")
+		add("header", &field{name: "If-Match", schema: plainText}, "The "+d.api.tagOf(c)+" It keeps you from overwriting what somebody else saved since.")
 	}
 	if c.in.once != nil {
 		short := &schema{kind: kindString, max: new(int64(onceMax))}

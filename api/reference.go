@@ -47,7 +47,7 @@ func (a *API) describing() []Call {
 const Catalog = "/.well-known/api-catalog"
 
 // guide opens the description: what holds for every call.
-const guide = `Send your key as "Authorization: Bearer <key>", over https.
+const guide = `Send your key as "Authorization: Bearer <key>", over https. From the home network an ordinary key also passes unencrypted, where the app's owner has not closed that; a grave permission never does.
 
 - Every refusal has one form, Error. Its code decides; x-codes says what each means, and an unknown one goes by its status. After a 4xx nothing was done. After a 5xx or no answer, look before you repeat.
 - x-permission is what a call needs, x-may-need what it needs only for some requests. permission_needed names in detail.permission what to ask the owner of your key for.

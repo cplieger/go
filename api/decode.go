@@ -130,7 +130,7 @@ func (a *API) read(x *exchange) (reflect.Value, error) {
 			return v, err
 		}
 	}
-	return v, fill(r, c, v)
+	return v, a.fill(r, c, v)
 }
 
 // decode fills v from a body that was checked. What comes as text can still be
