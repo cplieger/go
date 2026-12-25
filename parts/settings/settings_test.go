@@ -119,23 +119,14 @@ func (a *app) ask(t *testing.T, holds, method, path, body, tag string) (int, str
 
 const every = "feed.read feed.edit look.edit"
 
-// Before the first save there is no time to show, and by says that nobody was there.
-func TestNobodyHasSavedYet(t *testing.T) {
-	a := start(t)
-	code, before, tag := a.ask(t, every, "GET", "/feed", "", "")
-	if code != 200 || strings.Contains(before, `"at"`) || !strings.Contains(before, `"by":""`) {
-		t.Errorf("before: %d %s, want no time and an empty by", code, before)
-	}
-	if code, after, _ := a.ask(t, every, "PUT", "/feed", `{"url":"https://a.example","key":{"value":"hidden"}}`, tag); code != 200 || !strings.Contains(after, `"at":"20`) || !strings.Contains(after, `"by":"ann"`) {
-		t.Errorf("after: %d %s, want when and who", code, after)
-	}
-}
-
 // Each sees and changes only what they may.
 func TestWhoMay(t *testing.T) {
 	a := start(t)
-	_, _, tag := a.ask(t, every, "GET", "/feed", "", "")
-	if s, b, _ := a.ask(t, every, "PUT", "/feed", `{"url":"https://a.example","key":{"value":"hidden"}}`, tag); s != 200 || !strings.Contains(b, `"key":{"set":true}`) || !strings.Contains(b, `"by":"ann"`) {
+	_, unsaved, tag := a.ask(t, every, "GET", "/feed", "", "")
+	if strings.Contains(unsaved, `"at"`) || !strings.Contains(unsaved, `"by":""`) {
+		t.Error("before anybody has saved:", unsaved)
+	}
+	if s, b, _ := a.ask(t, every, "PUT", "/feed", `{"url":"https://a.example","key":{"value":"hidden"}}`, tag); s != 200 || !strings.Contains(b, `"key":{"set":true}`) || !strings.Contains(b, `"by":"ann"`) || !strings.Contains(b, `"at":"20`) {
 		t.Fatal(s, b)
 	}
 	_, export, _ := a.ask(t, every, "GET", "/export", "", "")

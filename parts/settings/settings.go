@@ -47,7 +47,7 @@ type Now[T any] struct {
 	Value T `json:"value"`
 	// When it was saved last, left out until somebody has.
 	At time.Time `json:"at,omitzero"`
-	// Who did, empty until somebody has.
+	// Who saved it last, empty until somebody has.
 	By string `json:"by"`
 	// Fields fixed from outside, by path. They cannot be changed here.
 	Fixed []string `json:"fixed"`
