@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -356,5 +357,16 @@ func TestNewAnswerError(t *testing.T) {
 		if httpclient.IsTransient(err) {
 			t.Errorf("%v would be asked again", err)
 		}
+	}
+}
+
+// One file name in an old encoding does not cost the list it stands in.
+func TestBrokenText(t *testing.T) {
+	s := service(t, func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, "{\"files\": [\"/media/Caf\xe9.mkv\", \"/media/Good.mkv\"], \"by\xe9\": 1}")
+	})
+	var out struct{ Files []string }
+	if err := s.Do(t.Context(), Request{Route: "/files"}, &out); err != nil || !slices.Equal(out.Files, []string{"/media/Caf\uFFFD.mkv", "/media/Good.mkv"}) {
+		t.Errorf("Do = %q, %v; want both names, the first with a mark", out.Files, err)
 	}
 }
