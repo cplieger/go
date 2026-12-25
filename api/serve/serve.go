@@ -211,7 +211,8 @@ func open(ctx context.Context, h *api.API, cfg Config, forwarder func(netip.Addr
 			"X-Content-Type-Options": "nosniff", "Cross-Origin-Opener-Policy": "same-origin",
 		},
 	}
-	if err = f.takePage(); err != nil {
+	err = f.takePage()
+	if err != nil {
 		return nil, err
 	}
 	stopping := make(chan struct{})
