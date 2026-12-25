@@ -3,6 +3,7 @@
 package slogx
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -12,6 +13,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
+
+	"github.com/cplieger/go/core/textsafe"
 )
 
 // Setup makes the app's log the default one. level and format are the
@@ -39,9 +43,29 @@ func New(w io.Writer, level, format string) (*slog.Logger, *slog.LevelVar, error
 	case "", "text":
 		return slog.New(slog.NewTextHandler(w, opts)), at, nil
 	case "json":
-		return slog.New(slog.NewJSONHandler(w, opts)), at, nil
+		return slog.New(slog.NewJSONHandler(escaping{w}, opts)), at, nil
 	}
-	return nil, nil, fmt.Errorf("the format of the log is text or json, not %.12q", format)
+	return nil, nil, errors.New("the format of the log is text or json, and the setting is neither") // not what it is: it may be a password in the wrong line
+}
+
+// escaping writes JSON with an escape for every character that would move the
+// cursor or turn the direction of writing where the log is read. The text form
+// has them by itself.
+type escaping struct{ w io.Writer }
+
+func (e escaping) Write(line []byte) (int, error) {
+	safe := make([]byte, 0, len(line))
+	for _, r := range string(line) {
+		if textsafe.Unsafe(r) && r != '\n' {
+			safe = fmt.Appendf(safe, `\u%04x`, r)
+		} else {
+			safe = utf8.AppendRune(safe, r)
+		}
+	}
+	if _, err := e.w.Write(safe); err != nil {
+		return 0, err
+	}
+	return len(line), nil
 }
 
 // ParseLevel reads debug, info, warn, warning or error, empty for info.
@@ -56,7 +80,7 @@ func ParseLevel(s string) (slog.Level, error) {
 	case "error":
 		return slog.LevelError, nil
 	}
-	return 0, fmt.Errorf("the level of the log is debug, info, warn or error, not %.12q", s)
+	return 0, errors.New("the level of the log is debug, info, warn or error, and the setting is none of them")
 }
 
 // unasked begins a line net/http writes by itself when a server sends
@@ -76,8 +100,19 @@ func replace(groups []string, a slog.Attr) slog.Attr {
 	return a
 }
 
+// Crash says what a recovered panic was, for a log or an error: Go's own words,
+// such as "index out of range", or only the type of anything else, since that
+// can hold an address with a key in it.
+func Crash(v any) string {
+	if err, ok := v.(runtime.Error); ok {
+		return textsafe.Line(err.Error(), 300)
+	}
+	return fmt.Sprintf("a panic with a %T", v)
+}
+
 // Panic is what a recovered panic is logged with, as the value of "panic": what
-// it was and where it happened. Call it in the deferred function itself.
+// it was, see [Crash], and where it happened. Call it in the deferred function
+// itself.
 func Panic(v any) slog.Value {
 	pcs := make([]uintptr, 32)
 	frames := runtime.CallersFrames(pcs[:runtime.Callers(2, pcs)])
@@ -91,7 +126,7 @@ func Panic(v any) slog.Value {
 			break
 		}
 	}
-	return slog.GroupValue(slog.String("value", fmt.Sprintf("%.300v", v)), slog.String("at", strings.Join(where, "\n")))
+	return slog.GroupValue(slog.String("value", Crash(v)), slog.String("at", strings.Join(where, "\n")))
 }
 
 // Rarely lets something be said at most once in Every, for a line that

@@ -13,6 +13,7 @@ import (
 
 // Secret is a password, a token or a key. Its zero value is none.
 type Secret struct {
+	_ [0]func() // so == does not compile: it would compare where two texts are, use Equal
 	// A pointer, because fmt calls no method on a field that is not exported:
 	// there it prints the address and not the text.
 	text *string

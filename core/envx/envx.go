@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -119,7 +120,8 @@ func (e *Env) Duration(name string, def time.Duration) time.Duration {
 // path of, as Docker secrets give it. It is zero if both are missing. Both at
 // once, an empty file and one that cannot be read are wrong: an app must not
 // start without the protection somebody meant to give it. No message shows the
-// path: somebody may have put the secret itself there.
+// path: somebody may have put the secret itself there. The log says when every
+// user of the computer can read the file.
 func (e *Env) Secret(name string) masked.Secret {
 	value, set := e.lookup(name)
 	path := e.get(name + "_FILE")
@@ -141,7 +143,7 @@ func (e *Env) Secret(name string) masked.Secret {
 		e.wrong(name+"_FILE", "it is no path that begins with /; the secret itself belongs into %s", name)
 		return masked.Secret{}
 	}
-	text, err := filesafe.ReadFile(path, maxSecret)
+	text, exposed, err := read(path)
 	if p, ok := errors.AsType[*fs.PathError](err); ok {
 		err = p.Err
 	}
@@ -152,9 +154,26 @@ func (e *Env) Secret(name string) masked.Secret {
 	case blank(secret):
 		e.wrong(name+"_FILE", "its file is empty")
 	default:
+		if exposed {
+			slog.Warn("every user of this computer can read a secret; take away their right to its file", "setting", name+"_FILE")
+		}
 		return masked.NewSecret(secret)
 	}
 	return masked.Secret{}
+}
+
+func read(path string) (text []byte, exposed bool, err error) {
+	f, err := filesafe.OpenFile(path)
+	if err != nil {
+		return nil, false, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, false, err
+	}
+	text, err = filesafe.ReadFrom(f, maxSecret)
+	return text, filesafe.OpenToAll(info), err
 }
 
 // MustSecret is Secret; it is wrong if there is none.

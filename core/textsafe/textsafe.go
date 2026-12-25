@@ -6,7 +6,6 @@ package textsafe
 import (
 	"encoding/json"
 	"net/url"
-	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -74,20 +73,61 @@ func Tail(s string, most int) string {
 }
 
 // Redact puts "[redacted]" where one of secrets stands in s, as it is or the
-// way it is written in JSON or in an address. Do it before anything is cut
-// off, or half a secret stays.
+// way it is written in JSON or in an address, and also where only a line end or
+// another character that [Line] makes a space keeps it from being one. Do it
+// before anything is cut off, or half a secret stays.
 func Redact(s string, secrets ...string) string {
-	var forms []string
+	text, from := spaced(s)
+	hidden := make([]bool, len(text))
 	for _, secret := range secrets {
-		if secret != "" {
-			quoted, _ := json.Marshal(secret) // a string always has a form
-			forms = append(forms, secret, string(quoted[1:len(quoted)-1]), url.QueryEscape(secret), url.PathEscape(secret))
+		quoted, _ := json.Marshal(secret) // a string always has a form
+		for _, form := range []string{secret, string(quoted[1 : len(quoted)-1]), url.QueryEscape(secret), url.PathEscape(secret)} {
+			form, _ = spaced(form)
+			hide(hidden, text, form)
 		}
 	}
-	// The longest first, since a short one can be a part of it.
-	slices.SortFunc(forms, func(a, b string) int { return len(b) - len(a) })
-	for _, form := range forms {
-		s = strings.ReplaceAll(s, form, "[redacted]")
+	var out strings.Builder
+	for i := range hidden {
+		switch {
+		case !hidden[i]:
+			out.WriteString(s[from[i]:from[i+1]])
+		case i == 0 || !hidden[i-1]:
+			out.WriteString("[redacted]")
+		}
 	}
-	return s
+	return out.String()
+}
+
+// hide marks form wherever it stands in text, also where two of them overlap.
+func hide(hidden []bool, text, form string) {
+	for at := 0; form != ""; at++ {
+		next := strings.Index(text[at:], form)
+		if next < 0 {
+			return
+		}
+		at += next
+		for i := range len(form) {
+			hidden[at+i] = true
+		}
+	}
+}
+
+// spaced is s with a space for each unsafe character, and where in s each of
+// its bytes comes from.
+func spaced(s string) (text string, from []int) {
+	var out strings.Builder
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if Unsafe(r) {
+			out.WriteByte(' ')
+			from = append(from, i)
+		} else {
+			out.WriteString(s[i : i+size])
+			for n := range size {
+				from = append(from, i+n)
+			}
+		}
+		i += size
+	}
+	return out.String(), append(from, len(s))
 }

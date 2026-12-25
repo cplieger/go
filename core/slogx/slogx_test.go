@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"log"
 	"log/slog"
 	"net"
@@ -43,10 +44,26 @@ func TestNew(t *testing.T) {
 	if got := out.String(); !strings.Contains(got, `level=WARN msg="a b"`) || strings.Contains(got, "hidden") {
 		t.Errorf("text = %q", got)
 	}
-	for _, bad := range [][2]string{{"loud", ""}, {"", "xml"}} {
-		if _, _, err := New(&out, bad[0], bad[1]); err == nil {
-			t.Errorf("New(%q, %q) took it", bad[0], bad[1])
+	for _, bad := range [][2]string{{"hunter2", ""}, {"", "hunter2"}} {
+		if _, _, err := New(&out, bad[0], bad[1]); err == nil || strings.Contains(err.Error(), "hunt") {
+			t.Errorf("New(%q, %q) = %v; want an error that does not show it", bad[0], bad[1], err)
 		}
+	}
+}
+
+// What a stranger wrote moves nothing on the screen of who reads the log, and
+// is still what they wrote.
+func TestJSONEscapesWhatMovesTheCursor(t *testing.T) {
+	var out bytes.Buffer
+	l, _, _ := New(&out, "", "json")
+	const title = "a\u009b31mb\u202ec \u00e9\U0001f600\n"
+	l.Info("found", "title", title, "error", errors.New(title))
+	var line struct{ Title, Error string }
+	if err := json.Unmarshal(out.Bytes(), &line); err != nil || line.Title != title || line.Error != title {
+		t.Errorf("read back %q and %q, %v", line.Title, line.Error, err)
+	}
+	if strings.ContainsAny(out.String(), "\u009b\u202e") || !strings.Contains(out.String(), "\u00e9\U0001f600") || strings.Count(out.String(), "\n") != 1 {
+		t.Errorf("the log has %q", out.String())
 	}
 }
 
@@ -107,6 +124,9 @@ func TestPanic(t *testing.T) {
 	text := got.String()
 	if !strings.Contains(text, "index out of range") || !strings.Contains(text, "slogx.TestPanic") || strings.Contains(text, "runtime.gopanic") {
 		t.Errorf("Panic = %s", text)
+	}
+	if got := Crash(errors.New("GET https://site.example?key=geheim")); got != "a panic with a *errors.errorString" {
+		t.Errorf("Crash = %q", got)
 	}
 }
 
