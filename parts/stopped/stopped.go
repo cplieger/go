@@ -10,7 +10,7 @@
 //			return err
 //		},
 //	})
-//	stopped.GoBack("go-back", "Goes back to the data from before the last update.", path)
+//	stopped.GoBack("go-back", "Goes back to the data from before the last update.", path, accountsPath)
 package stopped
 
 import (
@@ -79,7 +79,12 @@ func restore(ctx context.Context, set *copies.Set, name string, files []File, ou
 	if !slices.ContainsFunc(all, func(c copies.Copy) bool { return c.Name == name }) {
 		return fmt.Errorf("no complete copy is called %q", name)
 	}
-	if _, err := set.Check(ctx, name); err != nil {
+	names := make([]string, len(files))
+	for i, f := range files {
+		names[i] = f.Name
+	}
+	// A damaged file that nobody asked for keeps no other one away.
+	if _, err := set.Check(ctx, name, names...); err != nil {
 		return fmt.Errorf("the copy is not what it was when it was made: %w", err)
 	}
 	for _, f := range files {
@@ -155,34 +160,90 @@ func newKey(ctx context.Context, keyFile string, files []Sealed, out io.Writer) 
 	return nil
 }
 
-// GoBack is the command that puts the files from before the last update of
-// the stores at paths back, for the version of the app that wrote them.
+// GoBack is the command that puts back what the last update of the app
+// changed: the files from before it, for the version of the app that wrote
+// them. paths are all stores of the app. One that this update did not change
+// stays as it is, or somebody would lose months of it for nothing.
 func GoBack(name, about string, paths ...string) command.Stopped {
 	return command.Stopped{Name: name, About: about + " What was saved since is not in it. Start the older version of the app next.", Run: func(ctx context.Context, args []string, out io.Writer) error {
 		if len(args) > 0 {
 			return command.ErrUse
 		}
-		for _, path := range paths {
-			if err := goBack(ctx, path, out); err != nil {
-				return fmt.Errorf("%s: %w", filepath.Base(path), err)
-			}
-		}
-		return nil
+		return goBack(ctx, paths, out)
 	}}
 }
 
-func goBack(ctx context.Context, path string, out io.Writer) (err error) {
-	lock, err := lockStopped(path)
+// oneUpdate is how long an app may take at its start to update all its stores.
+const oneUpdate = time.Hour
+
+func goBack(ctx context.Context, paths []string, out io.Writer) (err error) {
+	// All are held before the first is touched: nobody starts the app halfway.
+	var locks []*bolttable.Lock
+	defer func() {
+		for _, lock := range locks {
+			err = errors.Join(err, lock.Release())
+		}
+	}()
+	for _, path := range paths {
+		lock, held := lockStopped(path)
+		if held != nil {
+			return fmt.Errorf("%s: %w", filepath.Base(path), held)
+		}
+		locks = append(locks, lock)
+	}
+	changed, err := lastUpdate(paths)
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, lock.Release()) }()
-	was, err := bolttable.GoBack(ctx, path, lock)
-	if err != nil {
-		return err
+	for i, path := range paths {
+		name := filepath.Base(path)
+		if !changed[i] {
+			fmt.Fprintf(out, "%s stays as it is: the last update did not change it\n", name)
+			continue
+		}
+		was, err := bolttable.GoBack(ctx, path, locks[i])
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		fmt.Fprintf(out, "%s is back as of %s\n", name, was.Taken.Local().Format(time.DateTime))
 	}
-	fmt.Fprintf(out, "%s is back as of %s\n", filepath.Base(path), was.Taken.Local().Format(time.DateTime))
 	return nil
+}
+
+// lastUpdate says for each store whether the last update changed it: then what
+// was there before was put aside in the same start as the newest of them all.
+func lastUpdate(paths []string) (changed []bool, err error) {
+	before := make([]*bolttable.Copy, len(paths))
+	var last time.Time
+	for i, path := range paths {
+		if before[i], err = beforeUpdate(path); err != nil {
+			return nil, fmt.Errorf("%s: %w", filepath.Base(path), err)
+		}
+		if before[i] != nil && before[i].Kept.After(last) {
+			last = before[i].Kept
+		}
+	}
+	changed = make([]bool, len(paths))
+	for i, b := range before {
+		changed[i] = b != nil && last.Sub(b.Kept) <= oneUpdate
+	}
+	if !slices.Contains(changed, true) {
+		return nil, errors.New("there is nothing from before an update")
+	}
+	return changed, nil
+}
+
+// beforeUpdate is the file bolttable.GoBack would take, nil when there is none.
+func beforeUpdate(path string) (*bolttable.Copy, error) {
+	all, err := bolttable.Copies(path) // the newest first
+	if err != nil {
+		return nil, err
+	}
+	i := slices.IndexFunc(all, func(c bolttable.Copy) bool { return !c.Replaced })
+	if i < 0 {
+		return nil, nil //nolint:nilnil // none is no error here
+	}
+	return &all[i], nil
 }
 
 func lockStopped(path string) (*bolttable.Lock, error) {

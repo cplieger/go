@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cplieger/bolttable/v2"
@@ -36,6 +37,7 @@ var (
 	TooNew      = api.Code{Name: "copy_too_new", Status: http.StatusConflict, About: "A newer version of the app made this copy. Install that version first."}
 	OtherKey    = api.Code{Name: "copy_other_key", Status: http.StatusConflict, About: "This copy was sealed with another key file. Bring that key file along, or take a copy this installation made."}
 	NoSpace     = api.Code{Name: "no_space", Status: http.StatusInsufficientStorage, About: "The disk has not enough free space for this."}
+	CopyWaits   = api.Code{Name: "copy_waits", Status: http.StatusConflict, About: "A copy is being laid ready, or lies ready and the app is about to start with it. Wait for the start, or take that copy back first."}
 	NothingLies = api.Code{Name: "nothing_to_take_back", Status: http.StatusConflict, About: "No copy lies ready."}
 )
 
@@ -51,6 +53,8 @@ type Config struct {
 	// called a moment after the answer to a restore.
 	Restart func()
 	Log     *slog.Logger // nil is slog.Default()
+
+	waits *atomic.Bool // a copy lies ready or is on its way there
 }
 
 // LastRestore is how the last restore ended, or the one that waits for the
@@ -96,7 +100,7 @@ func Calls(c Config) []api.Call {
 	if c.Log == nil {
 		c.Log = slog.Default()
 	}
-	c.Restart = sync.OnceFunc(c.Restart)
+	c.Restart, c.waits = sync.OnceFunc(c.Restart), new(atomic.Bool)
 	return []api.Call{
 		{
 			Name: "copies.list", Method: http.MethodGet, Path: "/api/copies", Needs: Read.Name,
@@ -109,7 +113,7 @@ func Calls(c Config) []api.Call {
 			Handle: api.Do(c.check),
 		},
 		{
-			Name: "copies.restore", Method: http.MethodPost, Path: "/api/copies/{name}/restore", Needs: Restore.Name, Hold: reading, Codes: Refusals,
+			Name: "copies.restore", Method: http.MethodPost, Path: "/api/copies/{name}/restore", Needs: Restore.Name, Hold: reading, Codes: append([]api.Code{CopyWaits}, Refusals...),
 			About:  "Checks a copy, lays it ready and restarts the app, which then goes on with the copy's data. What was saved since is lost; the replaced file is kept. Accounts do not come back with it, that is a command on the server.",
 			Handle: api.Do(c.restore),
 		},
@@ -152,8 +156,14 @@ func (c *Config) restore(ctx context.Context, in one) (CopyPlaced, error) {
 	if err := c.known(in.Name); err != nil {
 		return CopyPlaced{}, err
 	}
+	// A second one would put its copy in the place of the first one's, whose
+	// caller has heard that it is accepted, or take it away when it fails.
+	if !c.waits.CompareAndSwap(false, true) {
+		return CopyPlaced{}, api.Refuse(CopyWaits, "")
+	}
 	got, err := c.Set.Place(ctx, in.Name)
 	if err != nil {
+		c.waits.Store(false)
 		return CopyPlaced{}, c.refusal(ctx, in.Name, err)
 	}
 	time.AfterFunc(time.Second, c.Restart) // after the answer
@@ -162,14 +172,18 @@ func (c *Config) restore(ctx context.Context, in one) (CopyPlaced, error) {
 
 func (c *Config) takeBack(context.Context, struct{}) (api.None, error) {
 	was, err := c.Set.TakeBack()
+	if err == nil && was {
+		c.waits.Store(false)
+	}
 	if err == nil && !was {
 		return api.None{}, api.Refuse(NothingLies, "")
 	}
 	return api.None{}, err
 }
 
-// With reads the copy name whole and gives f the file of c.DB in it. An error
-// comes back as the calls here refuse it, see Refusals.
+// With checks the file of c.DB in the copy name and gives it to f; what is
+// wrong with the other files of the copy does not matter here. An error comes
+// back as the calls here refuse it, see Refusals.
 func (c *Config) With(ctx context.Context, name string, f func(file string) error) error {
 	at := slices.IndexFunc(c.Set.Stores, func(s copies.Store) bool { return s.DB == c.DB })
 	if at < 0 {
@@ -178,9 +192,10 @@ func (c *Config) With(ctx context.Context, name string, f func(file string) erro
 	if err := c.known(name); err != nil {
 		return err
 	}
-	_, err := c.Set.Check(ctx, name)
+	file := c.Set.Stores[at].Name
+	_, err := c.Set.Check(ctx, name, file)
 	if err == nil {
-		err = f(filepath.Join(c.Set.Path(name), c.Set.Stores[at].Name))
+		err = f(filepath.Join(c.Set.Path(name), file))
 	}
 	return c.refusal(ctx, name, err)
 }

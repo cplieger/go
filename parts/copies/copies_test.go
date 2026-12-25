@@ -67,6 +67,12 @@ func TestCopies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	write(db, "between")
+	time.Sleep(1100 * time.Millisecond) // a copy is named by its second
+	second, err := set.Make(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
 	write(db, "after")
 
 	ended := make(chan struct{})
@@ -115,8 +121,21 @@ func TestCopies(t *testing.T) {
 	if s, b := ask("GET", ""); s != 200 || !strings.Contains(b, `"last_restore":{"state":"`) || !strings.Contains(b, `"copy":"`+made.Name+`"`) {
 		t.Error(s, b)
 	}
+	// Nobody undoes an accepted one by asking for another, good or bad.
+	if err := os.WriteFile(filepath.Join(set.Path(second.Name), "t.db"), []byte("rubbish"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{second.Name, made.Name} {
+		if s, b := ask("POST", "/"+name+"/restore"); s != 409 || !strings.Contains(b, "copy_waits") {
+			t.Error("a second restore:", s, b)
+		}
+	}
 	if s, b := ask("DELETE", "/waiting"); s != 204 {
 		t.Error(s, b)
+	}
+	// One that fails leaves the way free.
+	if s, b := ask("POST", "/"+second.Name+"/restore"); s != 409 || !strings.Contains(b, "copy_damaged") {
+		t.Error("a damaged one:", s, b)
 	}
 	if s, b := ask("POST", "/"+made.Name+"/restore"); s != 200 {
 		t.Fatal(s, b)
@@ -153,18 +172,30 @@ func TestWith(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close(context.Background()) }()
-	c := calls.Config{Set: &copies.Set{App: "t", Folder: t.TempDir(), Stores: []copies.Store{{DB: db, Name: "t.db"}}}, DB: db, Log: slog.New(slog.DiscardHandler)}
+	other, err := bolttable.Open(t.Context(), filepath.Join(t.TempDir(), "o.db"), schema, bolttable.Options{Name: "o"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = other.Close(context.Background()) }()
+	c := calls.Config{Set: &copies.Set{App: "t", Folder: t.TempDir(), Stores: []copies.Store{{DB: db, Name: "t.db"}, {DB: other, Name: "other.db"}}}, DB: db, Log: slog.New(slog.DiscardHandler)}
 	made, err := c.Set.Make(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	other := errors.New("something else")
+	// Another file of the copy is damaged: that is no matter of this one.
+	if err := os.WriteFile(filepath.Join(c.Set.Path(made.Name), "other.db"), []byte("rubbish"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.With(t.Context(), made.Name, func(file string) error { _, err := os.Stat(file); return err }); err != nil {
+		t.Error("beside a damaged file:", err)
+	}
+	strange := errors.New("something else")
 	for want, given := range map[string]error{
-		"copy_other_key": bolttable.ErrWrongKey, "copy_too_new": bolttable.ErrNewerBuild, "copy_damaged": bolttable.ErrUpgradeBlocked, "no_space": bolttable.ErrNoSpace, "": other,
+		"copy_other_key": bolttable.ErrWrongKey, "copy_too_new": bolttable.ErrNewerBuild, "copy_damaged": bolttable.ErrUpgradeBlocked, "no_space": bolttable.ErrNoSpace, "": strange,
 	} {
 		var no *api.Error
 		err := c.With(t.Context(), made.Name, func(string) error { return fmt.Errorf("x: %w", given) })
-		if want == "" && !errors.Is(err, other) || want != "" && (!errors.As(err, &no) || no.Code.Name != want) {
+		if want == "" && !errors.Is(err, strange) || want != "" && (!errors.As(err, &no) || no.Code.Name != want) {
 			t.Errorf("%v: %v, want %q", given, err, want)
 		}
 	}

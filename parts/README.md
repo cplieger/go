@@ -70,11 +70,11 @@ err = db.Update(ctx, func(tx *bolttable.Tx) error {
 - Each person chooses what they want to hear. A browser stops with the sign-in it was added with: give `told.Ended` and `told.SignedOut` to `access`.
 - **Changes of somebody's own sign-in** get a kind with `Always`. Nobody can switch it off, and the browsers show it at once, also when the page has shown it, and also those that were just signed out: whoever took over the sign-in cannot keep it from its owner.
 - A mistake in a message is logged and never costs the app what it saves with it. `To` is written as in a link: `"/files/" + url.PathEscape(name)`.
-- Without `Site` and `Sealer` there are no browser messages, and the rest works. Whoever holds a browser's address and the app's key can send to it, so both lie sealed and are in no copy of the data. A browser goes when its service says that it takes no more, never after a number of failures, and a person has at most 20.
+- Without `Site` and `Sealer` there are no browser messages, and the rest works. Whoever holds a browser's address and the app's key can send to it, so both lie sealed and are in no copy of the data. What was sent before a sign-out and still waits at that service can show on the browser for up to a day; one that shows no names says little then. A browser goes when its service says that it takes no more, never after a number of failures, and a person has at most 20.
 
 ## stopped
 
-Commands that need the app stopped: `restore` lists the copies or brings one back, `go-back` returns to the data from before an update, and `new-key` gives the sealed values a new key. They go into `command.Env.Stopped`, and their name is what a person types: `docker compose run --rm subflux new-key`. Accounts have a command of their own.
+Commands that need the app stopped: `restore` lists the copies or brings one back, `go-back` returns to the data from before the last update and leaves a store alone that this update did not change, and `new-key` gives the sealed values a new key. They go into `command.Env.Stopped`, and their name is what a person types: `docker compose run --rm subflux new-key`. Accounts have a command of their own.
 
 ```go
 stopped.NewKey("new-key", "Gives the sealed values a new key.", keyFile, stopped.Sealed{
