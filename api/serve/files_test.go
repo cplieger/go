@@ -20,7 +20,7 @@ func TestFiles(t *testing.T) {
 	file := func(s string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(s)} }
 	r := serving(t, atHome, func(c *Config) {
 		c.Page = nil
-		c.Files = fstest.MapFS{"index.html": file("the page"), "assets/app-3f9c2b1a.js": file("run()"), "icon.svg": file("<svg/>"), "assets/my-application.js": file("old()"), "service-3f9c2b1a.js": file("sw()"), ".env": file("secret"), "assets/.map": file("secret")}
+		c.Files = fstest.MapFS{"index.html": file("the page"), "assets/app-3f9c2b1a.js": file("run()"), "icon.svg": file("<svg/>"), "photo.jpg": file("a photo"), "assets/my-application.js": file("old()"), "service-3f9c2b1a.js": file("sw()"), ".env": file("secret"), "assets/.map": file("secret")}
 	})
 	enc := "https://" + r.s.HTTPS.String()
 	const person = "Accept: text/html,application/xhtml+xml,*/*;q=0.8"
@@ -40,6 +40,7 @@ func TestFiles(t *testing.T) {
 		{"a script outside the folder", "/service-3f9c2b1a.js", nil, 200, "sw()", "text/javascript; charset=utf-8", "no-cache"},
 		{"a script of an older version", "/assets/app-00000000.js", []string{"Accept: */*"}, 404, "not_found", "application/json", "no-store"},
 		{"a picture", "/icon.svg", nil, 200, "<svg/>", "image/svg+xml", "no-cache"},
+		{"a photo", "/photo.jpg", nil, 200, "a photo", "image/jpeg", "no-cache"},
 		{"a picture that is not there", "/other.svg", []string{"Accept: image/svg+xml"}, 404, "not_found", "application/json", "no-store"},
 		{"what begins with a dot", "/.env", nil, 404, "not_found", "application/json", "no-store"},
 		{"further down too", "/assets/.map", nil, 404, "not_found", "application/json", "no-store"},
