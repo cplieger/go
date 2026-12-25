@@ -353,7 +353,9 @@ func decode(answer []byte, out any) error {
 	if len(bytes.TrimSpace(answer)) == 0 {
 		return &AnswerError{msg: "the answer is empty"}
 	}
-	err := jsonx.Unmarshal(answer, out, maxValues)
+	// File names on Linux are bytes. One that is no UTF-8 must not cost the whole
+	// list: its broken places become the sign for that, U+FFFD.
+	err := jsonx.Unmarshal(answer, out, maxValues, jsontext.AllowInvalidUTF8(true))
 	if err == nil {
 		return nil
 	}
