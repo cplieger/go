@@ -49,7 +49,7 @@ func guard(r *http.Request, need string) (*api.Who, error) {
 
 Besides JSON a handler can answer a `File` (also in parts, for a video), a `Stream` of messages, a `Socket` for a two-way protocol, a `Redirect` to a page of the app, or a `Form`: a small page whose one button sends a prepared form to another site. It takes a `Page` of a list, an `IfMatch` for a save that must not overwrite somebody else's, `Once` for work that must not run twice when a caller got no answer and asks again, an `Upload`, and `After`, the place where a returning caller goes on. These are types in the handler's input and answer, not switches.
 
-Every app describes itself: at `/api/openapi.json` for programs and at `/api/reference` as text, with every call, its permission, its types and its refusals. Both begin with what holds for all calls. An agent needs the address of the app and a key, nothing else; `/.well-known/api-catalog` leads there.
+Every app describes itself: at `/api/openapi.json` for programs and at `/api/reference` as text, with every call, its permission, its types and its refusals. Both begin with what holds for all calls. An agent needs the address of the app and a key, nothing else; `/.well-known/api-catalog` leads there. With `?mine=true` both show only the calls the caller's permissions open, with the types, permissions and refusals they name: for a key with a few permissions that is a small part of the whole.
 
 ## What stands where
 
@@ -65,7 +65,7 @@ Every app describes itself: at `/api/openapi.json` for programs and at `/api/ref
 | `Hold` | it may wait so long for something to happen. When the time is over return an empty answer, or the context's error, which becomes `took_too_long`. A proxy in front may cut a silent line after a minute, so rather let the caller ask again |
 | `Shows` | the kinds of `Changes` that make its answer old |
 
-**In the input type:** `path:"id"`, `query:"sort,optional"` and `header:"X-Name"` for the parts of the address and the headers, `Body` for the rest. `json:"note,omitempty"` may be left out. `min` and `max` hold a number, the length of a text or the count of a list; `types:"image/png"` an `Upload`; `from:"revision"` says where an `IfMatch` comes from. Text types that write and read themselves can stand in an address. A string type with `Values() []string` allows only these words. A comment becomes the description.
+**In the input type:** `path:"id"`, `query:"sort,optional"` and `header:"X-Name"` for the parts of the address and the headers, `Body` for the rest. `json:"note,omitempty"` may be left out. `min` and `max` hold a number, the length of a text or the count of a list; `types:"image/png"` an `Upload`; `from:"revision"` says where an `IfMatch` comes from. Text types that write and read themselves can stand in an address. A string type with `Values() []string` allows only these words. The first paragraph of a comment becomes the description; what follows an empty line stays with whoever writes the app.
 
 **Refusing:** `api.Refuse(code, "")` with a code of the call; `Error.Detail` carries the values the code names. `api.Faulty("sites[2].url", "twice")` for a part only the handler can judge; words of your own stand in `Config.FieldCodes`. `Config.Translate` turns the errors of your other packages into refusals.
 
@@ -147,7 +147,7 @@ Package `api` listens on nothing and builds everywhere; `serve` builds on Linux 
 - Nobody holds an answer for ever: a piece that is not taken within 30 seconds ends the connection.
 - The log names the address of a call as the call has it, `/api/titles/{id}`, never what stood in it. The path of a page is logged as it came, so keep secrets out of it.
 - `Foreign` is for programs with a protocol of their own, such as Sonarr reading a feed: any host name, plain HTTP from the home network, a secret of its own in the address. It only reads, and takes no key or cookie of the app. With `Unseen` a feed is also served where Docker hides who asks; then its secret alone protects it.
-- Health, readiness and metrics have a port of their own. `Count` hears of every request by its route.
+- Health, readiness and metrics have a port of their own. `Health` lets the app say that only a new start helps, such as after a job that hangs; without it the answer is always 200. `Count` hears of every request by its route.
 
 `Bare` is for tests and for a front of your own. `For` serves the same calls to callers known in another way: behind a socket only the app's own user can open, they are its commands (`process/command` of this repository does that).
 

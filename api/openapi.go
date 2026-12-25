@@ -23,6 +23,9 @@ import (
 
 type m = map[string]any
 
+// errorType is the type every refusal has in the description.
+const errorType = "Error"
+
 // within is the object that stands in doc under these names, one in the other,
 // or nil.
 func within(doc any, names ...string) m {
@@ -117,7 +120,7 @@ func (a *API) describe(source map[string]map[string]string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	d.schemas["Error"] = d.object(errorSchema)
+	d.schemas[errorType] = d.object(errorSchema)
 	perms := m{}
 	for _, p := range a.Permissions {
 		perms[p.Name] = m{"about": p.About, "grave": p.Grave, "fresh": p.Fresh, "people_only": p.PeopleOnly}
@@ -222,8 +225,8 @@ func (d *describer) call(c *Call) m {
 	if c.Hold > 0 {
 		op["x-hold-ms"] = c.Hold.Milliseconds()
 	}
-	if len(c.MayNeed) > 0 {
-		op["x-may-need"] = c.MayNeed
+	if more := slices.DeleteFunc(slices.Clone(c.MayNeed), func(p string) bool { return p == c.Needs }); len(more) > 0 {
+		op["x-may-need"] = more
 	}
 	return op
 }
@@ -242,7 +245,7 @@ func (d *describer) parameters(c *Call) []m {
 		}
 	}
 	if c.in.match != nil {
-		add("header", &field{name: "If-Match", schema: plainText}, "The "+d.api.tagOf(c)+" It keeps you from overwriting what somebody else saved since.")
+		add("header", &field{name: "If-Match", schema: plainText}, "The "+d.api.tagOf(c))
 	}
 	if c.in.once != nil {
 		short := &schema{kind: kindString, max: new(int64(onceMax))}
@@ -445,6 +448,13 @@ func addComments(out map[string]string, f *ast.File) {
 	}
 }
 
+// forReaders is the first paragraph of a comment. What follows an empty line is
+// for whoever writes the app.
+func forReaders(comment string) string {
+	first, _, _ := strings.Cut(strings.TrimSpace(comment), "\n\n")
+	return first
+}
+
 // addTypes notes the comments of the types d declares, and of their fields.
 func addTypes(out map[string]string, d *ast.GenDecl) {
 	for _, spec := range d.Specs {
@@ -453,13 +463,13 @@ func addTypes(out map[string]string, d *ast.GenDecl) {
 			continue
 		}
 		name := t.Name.Name
-		out[name] = strings.TrimSpace(cmp.Or(t.Doc, d.Doc).Text())
+		out[name] = forReaders(cmp.Or(t.Doc, d.Doc).Text())
 		st, ok := t.Type.(*ast.StructType)
 		if !ok {
 			continue
 		}
 		for _, f := range st.Fields.List {
-			text := strings.TrimSpace(f.Doc.Text() + f.Comment.Text())
+			text := forReaders(f.Doc.Text() + f.Comment.Text())
 			for _, n := range f.Names {
 				out[name+"."+n.Name] = text
 			}

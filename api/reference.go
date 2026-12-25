@@ -21,24 +21,38 @@ func (a *API) describing() []Call {
 	if a.Guard == nil {
 		needs = Public // then every call is
 	}
-	give := func(what *[]byte) Handler {
-		return Do(func(context.Context, struct{}) (File, error) {
-			return File{Content: bytes.NewReader(*what), Tag: fmt.Sprintf("%x", sha256.Sum256(*what))[:16]}, nil
+	file := func(b []byte) File {
+		return File{Content: bytes.NewReader(b), Tag: fmt.Sprintf("%x", sha256.Sum256(b))[:16]}
+	}
+	give := func(what *[]byte, of func([]byte) ([]byte, error)) Handler {
+		return Do(func(ctx context.Context, in describing) (File, error) {
+			if !in.Mine || a.Guard == nil {
+				return file(*what), nil
+			}
+			may, err := a.mayUse(ctx)
+			if err != nil {
+				return File{}, err
+			}
+			b, err := mine(a.description, may)
+			if err == nil {
+				b, err = of(b)
+			}
+			return file(b), err
 		})
 	}
 	links := []byte(`{"linkset":[{"anchor":"/api","service-desc":[{"href":"/api/openapi.json","type":"application/json"}],"service-doc":[{"href":"/api/reference","type":"text/plain"}]}]}`)
 	return []Call{
 		{
 			Name: "api.describe", Method: http.MethodGet, Path: "/api/openapi.json", Needs: needs, Types: []string{mediaJSON},
-			About: "This description as OpenAPI 3.1.", Handle: give(&a.description),
+			About: "This description as OpenAPI 3.1.", Handle: give(&a.description, func(b []byte) ([]byte, error) { return b, nil }),
 		},
 		{
 			Name: "api.reference", Method: http.MethodGet, Path: "/api/reference", Needs: needs, Types: []string{"text/plain; charset=utf-8"},
-			About: "The same as text to read, about half as long.", Handle: give(&a.reference),
+			About: "The same as text to read, about half as long.", Handle: give(&a.reference, Reference),
 		},
 		{
 			Name: "api.catalog", Method: http.MethodGet, Path: Catalog, Needs: Public, Types: []string{"application/linkset+json"},
-			About: "Where both are, at the address RFC 9727 names.", Handle: give(&links),
+			About: "Where both are, at the address RFC 9727 names.", Handle: Do(func(context.Context, struct{}) (File, error) { return file(links), nil }),
 		},
 	}
 }
@@ -56,7 +70,27 @@ const guide = `Send your key as "Authorization: Bearer <key>", over https. From 
 - x-shows: the answer is old once changes.watch tells of one of these kinds. x-hold-ms: the call answers only when there is something, and after so long in any case.
 - Every answer carries the version of these calls as Api-Version. Send the one you were made for in the same header, and a server that no longer fits says other_version.
 - Every answer names its caller as Api-Caller. Whoever sends that back is refused with other_caller once somebody else is signed in; a page does, a key need not.
-- Times are RFC 3339, in UTC. In answers new fields and new words may come at any time; in a request a field nobody knows is refused.`
+- Times are RFC 3339, in UTC. In answers new fields and new words may come at any time; in a request a field nobody knows is refused.
+- /api/openapi.json?mine=true and /api/reference?mine=true give only what your key may use, which is much shorter.`
+
+// textGuide says the same for the text, which has none of the names above.
+const textGuide = `Send your key as "Authorization: Bearer <key>", over https. From the home network an ordinary key also passes unencrypted, where the app's owner has not closed that; a grave permission never does.
+
+- Every refusal has one form, Error. Its code decides: what each means stands under Refusals, and an unknown one goes by its status. After a 4xx nothing was done. After a 5xx or no answer, look before you repeat.
+- permission_needed names in detail.permission what to ask the owner of your key for.
+- fields names every faulty part at once, by its path; what is wrong with it stands under Refusals too.
+- A call that names no body takes none.
+- A call that wants If-Match refuses with changed when somebody else saved since you read. Read again, put your change on top, save again.
+- Every answer carries the version of these calls as Api-Version. Send the one you were made for in the same header, and a server that no longer fits says other_version.
+- Every answer names its caller as Api-Caller. Whoever sends that back is refused with other_caller once somebody else is signed in; a page does, a key need not.
+- Times are RFC 3339, in UTC. In answers new fields and new words may come at any time; in a request a field nobody knows is refused.
+`
+
+// How much of the app a text shows.
+const (
+	textAll  = "- This is all the app has. /api/reference?mine=true gives only what your key may use, which is much shorter."
+	textMine = "- This is only what your permissions open. Without ?mine=true it is all the app has, with the calls open to everybody."
+)
 
 // FieldCodes says what is wrong with a part of a request.
 var FieldCodes = map[string]string{
@@ -75,9 +109,13 @@ func Reference(description []byte) ([]byte, error) {
 		return nil, fmt.Errorf("the description: %w", err)
 	}
 	info := within(t.doc, "info")
-	t.line("# %v, version %v of its calls\n\n%v\n\n## Permissions\n", info["title"], info["version"], info["description"])
+	extent := textAll
+	if t.doc["x-mine"] == true {
+		extent = textMine
+	}
+	t.line("# %v, version %v of its calls\n\n%s%s\n\n## Permissions\n", info["title"], info["version"], textGuide, extent)
 	t.permissions()
-	t.line("\n## Calls")
+	t.line("## Calls")
 	calls := operations(t.doc)
 	t.shared = sharedCodes(calls)
 	for _, at := range slices.SortedFunc(maps.Keys(calls), func(x, y string) int {
@@ -102,16 +140,25 @@ type reference struct {
 func (t *reference) line(format string, args ...any) { fmt.Fprintf(&t.text, format+"\n", args...) }
 
 func (t *reference) permissions() {
-	perms := within(t.doc, "x-permissions")
+	perms, said := within(t.doc, "x-permissions"), map[string]bool{}
 	for _, name := range sorted(perms) {
-		p := within(perms, name)
-		fmt.Fprintf(&t.text, "- `%s`: %v", name, p["about"])
+		p, has := within(perms, name), []string{}
 		for _, mark := range marks {
 			if p[mark[0]] == true {
-				fmt.Fprintf(&t.text, " (%s)", mark[1])
+				has, said[mark[0]] = append(has, strings.ReplaceAll(mark[0], "_", " ")), true
 			}
 		}
-		t.line("")
+		text := fmt.Sprint(p["about"])
+		if len(has) > 0 {
+			text += " (" + strings.Join(has, ", ") + ")"
+		}
+		t.line("- `%s`: %s", name, text)
+	}
+	t.line("")
+	for _, mark := range marks {
+		if said[mark[0]] {
+			t.line("%s: %s.", strings.ReplaceAll(mark[0], "_", " "), mark[1])
+		}
 	}
 }
 

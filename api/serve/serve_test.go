@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -392,7 +393,13 @@ func TestStopEndsHeldCalls(t *testing.T) {
 
 func TestOps(t *testing.T) {
 	broken := make(chan struct{})
+	var hangs atomic.Bool
 	r := serving(t, atHome, func(c *Config) {
+		c.Health = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			if hangs.Load() {
+				http.Error(w, "a job does not end", http.StatusServiceUnavailable)
+			}
+		})
 		c.Ready = func() error {
 			select {
 			case <-broken:
@@ -417,5 +424,14 @@ func TestOps(t *testing.T) {
 	close(broken)
 	if get("/healthz") != 200 || get("/readyz") != 503 {
 		t.Error("ready must follow the app, healthy not")
+	}
+	hangs.Store(true)
+	res, err := r.client.Get(ops + "/healthz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if b, _ := io.ReadAll(res.Body); res.StatusCode != http.StatusServiceUnavailable || string(b) != "a job does not end\n" {
+		t.Error("only a new start helps:", res.StatusCode, string(b))
 	}
 }
