@@ -72,6 +72,7 @@ func TestEmbeddedDescription(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		h.Bare() // as an app that serves
 		var small bytes.Buffer
 		_ = json.Compact(&small, []byte(c.file))
 		if same := bytes.Equal(h.Describe(), small.Bytes()); same != c.fits || strings.Contains(string(h.Describe()), comment) != c.fits || strings.Contains(log.String(), "Config.Description") == c.fits {
@@ -82,6 +83,27 @@ func TestEmbeddedDescription(t *testing.T) {
 		if w.Code != 200 {
 			t.Error(what, "stops the app")
 		}
+	}
+}
+
+// A description of older calls is said once the calls are served, not in the
+// run that writes it anew.
+func TestOutdatedDescription(t *testing.T) {
+	t.Parallel()
+	log := &lines{}
+	h, err := api.New(api.Config{Title: "t", Version: "1.0", Log: slog.New(slog.NewTextHandler(log, nil)), Description: []byte(`{"paths":{}}`), Calls: []api.Call{
+		{Name: "x.get", Method: "GET", Path: "/a", Needs: api.Public, About: "x", Handle: api.Do(nothing[none])},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := h.Generate(); err != nil || log.String() != "" {
+		t.Error("the run that repairs it:", err, log.String())
+	}
+	h.Bare()
+	h.Bare()
+	if n := strings.Count(log.String(), "Config.Description is not of these calls"); n != 1 {
+		t.Error("said", n, "times:", log.String())
 	}
 }
 
