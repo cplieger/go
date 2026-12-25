@@ -20,7 +20,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptrace"
-	"net/netip"
 	"net/url"
 	"path"
 	"reflect"
@@ -117,16 +116,7 @@ const InTheClear = "the key for this service crosses the network unencrypted; gi
 
 // Unencrypted reports whether the key crosses a network in the clear: http to
 // anything but this machine or a container beside it.
-func (s *Service) Unencrypted() bool {
-	host := s.base.Hostname()
-	if s.base.Scheme != "http" || host == "localhost" {
-		return false
-	}
-	if ip, err := netip.ParseAddr(host); err == nil {
-		return !ip.Unmap().IsLoopback()
-	}
-	return strings.Contains(host, ".")
-}
+func (s *Service) Unencrypted() bool { return httpclient.Unencrypted(s.base) }
 
 // Request is one call.
 type Request struct {

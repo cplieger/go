@@ -119,7 +119,7 @@ func (r *redirectRules) judge(req *http.Request, via []*http.Request) error {
 	if !allowed {
 		return &RedirectRefusedError{Reason: RedirectOtherOrigin}
 	}
-	wasHTTPS := func(v *http.Request) bool { return v.URL.Scheme == "https" }
+	wasHTTPS := func(v *http.Request) bool { return v.URL.Scheme == secure }
 	if to.scheme == "http" && slices.ContainsFunc(via, wasHTTPS) {
 		return &RedirectRefusedError{Reason: RedirectDowngrade}
 	}
