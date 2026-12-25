@@ -67,6 +67,12 @@ func TestCopies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	write(db, "between")
+	time.Sleep(1100 * time.Millisecond) // a copy is named by its second
+	second, err := set.Make(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
 	write(db, "after")
 
 	ended := make(chan struct{})
@@ -115,8 +121,21 @@ func TestCopies(t *testing.T) {
 	if s, b := ask("GET", ""); s != 200 || !strings.Contains(b, `"last_restore":{"state":"`) || !strings.Contains(b, `"copy":"`+made.Name+`"`) {
 		t.Error(s, b)
 	}
+	// Nobody undoes an accepted one by asking for another, good or bad.
+	if err := os.WriteFile(filepath.Join(set.Path(second.Name), "t.db"), []byte("rubbish"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{second.Name, made.Name} {
+		if s, b := ask("POST", "/"+name+"/restore"); s != 409 || !strings.Contains(b, "copy_waits") {
+			t.Error("a second restore:", s, b)
+		}
+	}
 	if s, b := ask("DELETE", "/waiting"); s != 204 {
 		t.Error(s, b)
+	}
+	// One that fails leaves the way free.
+	if s, b := ask("POST", "/"+second.Name+"/restore"); s != 409 || !strings.Contains(b, "copy_damaged") {
+		t.Error("a damaged one:", s, b)
 	}
 	if s, b := ask("POST", "/"+made.Name+"/restore"); s != 200 {
 		t.Fatal(s, b)
