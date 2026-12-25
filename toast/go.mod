@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/cplieger/go/apptest v1.0.0-dev.24
-	github.com/cplieger/go/callgate v1.0.0-dev.63
+	github.com/cplieger/go/callgate v1.0.0-dev.64
 	github.com/cplieger/go/errcode v1.0.0-dev.9
 	github.com/cplieger/go/health/v2 v2.1.0-dev.15
 	github.com/cplieger/go/masked v1.1.0-dev.3
@@ -12,7 +12,7 @@ require (
 	github.com/cplieger/go/scheduler/v3 v3.0.0-dev.27
 	github.com/cplieger/go/sealed/v2 v2.0.0-dev.17
 	github.com/cplieger/go/textsafe v1.2.0-dev.3
-	github.com/cplieger/go/webpush v1.0.0-dev.18
+	github.com/cplieger/go/webpush v1.0.0-dev.19
 	golang.org/x/text v0.45.0
 )
 
