@@ -3,7 +3,7 @@ module github.com/cplieger/go/webbundle
 go 1.27.5
 
 require (
-	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.61
+	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.63
 	github.com/evanw/esbuild v0.28.2
 	github.com/srwiley/oksvg v0.1.0
 	github.com/srwiley/rasterx v0.0.0-20261128054241-78f2104be592
@@ -15,8 +15,9 @@ require (
 	github.com/cplieger/go/filesafe v1.3.0-dev.18 // indirect
 	github.com/cplieger/go/health/v2 v2.1.0-dev.15 // indirect
 	github.com/cplieger/go/jsonx/v2 v2.0.0-dev.2 // indirect
+	github.com/cplieger/go/proxyrule v1.0.0-dev.1 // indirect
 	github.com/cplieger/go/slogx v1.2.0-dev.6 // indirect
-	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.16 // indirect
+	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.18 // indirect
 	github.com/cplieger/go/textsafe v1.2.0-dev.3 // indirect
 	github.com/cplieger/go/urlform v1.3.0-dev.2 // indirect
 	golang.org/x/image v0.49.0 // indirect
