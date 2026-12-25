@@ -34,12 +34,13 @@ var (
 	NoCopy      = api.Code{Name: "no_such_copy", Status: http.StatusNotFound, About: "No complete copy has this name."}
 	Damaged     = api.Code{Name: "copy_damaged", Status: http.StatusConflict, About: "The copy is not what it was when it was made. Take another one."}
 	TooNew      = api.Code{Name: "copy_too_new", Status: http.StatusConflict, About: "A newer version of the app made this copy. Install that version first."}
+	OtherKey    = api.Code{Name: "copy_other_key", Status: http.StatusConflict, About: "This copy was sealed with another key file. Bring that key file along, or take a copy this installation made."}
 	NoSpace     = api.Code{Name: "no_space", Status: http.StatusInsufficientStorage, About: "The disk has not enough free space for this."}
 	NothingLies = api.Code{Name: "nothing_to_take_back", Status: http.StatusConflict, About: "No copy lies ready."}
 )
 
 // Refusals are what With answers for a copy that cannot be read.
-var Refusals = []api.Code{NoCopy, Damaged, TooNew, NoSpace}
+var Refusals = []api.Code{NoCopy, Damaged, TooNew, OtherKey, NoSpace}
 
 // Config is what the calls need.
 type Config struct {
@@ -103,12 +104,12 @@ func Calls(c Config) []api.Call {
 			Handle: api.Do(c.list),
 		},
 		{
-			Name: "copies.check", Method: http.MethodPost, Path: "/api/copies/{name}/check", Needs: Read.Name, Hold: reading, Codes: []api.Code{NoCopy, Damaged, TooNew},
+			Name: "copies.check", Method: http.MethodPost, Path: "/api/copies/{name}/check", Needs: Read.Name, Hold: reading, Codes: []api.Code{NoCopy, Damaged, TooNew, OtherKey},
 			About:  "Reads a copy whole and says what is in it.",
 			Handle: api.Do(c.check),
 		},
 		{
-			Name: "copies.restore", Method: http.MethodPost, Path: "/api/copies/{name}/restore", Needs: Restore.Name, Hold: reading, Codes: []api.Code{NoCopy, Damaged, TooNew, NoSpace},
+			Name: "copies.restore", Method: http.MethodPost, Path: "/api/copies/{name}/restore", Needs: Restore.Name, Hold: reading, Codes: Refusals,
 			About:  "Checks a copy, lays it ready and restarts the app, which then goes on with the copy's data. What was saved since is lost; the replaced file is kept. Accounts do not come back with it, that is a command on the server.",
 			Handle: api.Do(c.restore),
 		},
@@ -202,6 +203,8 @@ func (c *Config) refusal(ctx context.Context, name string, err error) error {
 		return err
 	case errors.Is(err, bolttable.ErrNoSpace):
 		code = NoSpace
+	case errors.Is(err, bolttable.ErrWrongKey):
+		code = OtherKey
 	case errors.Is(err, bolttable.ErrNewerBuild):
 		code = TooNew
 	case errors.Is(err, bolttable.ErrCorrupt), errors.Is(err, bolttable.ErrInvalidFile), errors.Is(err, bolttable.ErrUpgradeBlocked), errors.As(err, &file):

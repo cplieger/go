@@ -3,6 +3,8 @@ package copies_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -140,5 +142,34 @@ func TestCopies(t *testing.T) {
 	var e struct{ Code string }
 	if _ = json.Unmarshal([]byte(body), &e); s != 409 || e.Code != "copy_damaged" {
 		t.Error(s, body)
+	}
+}
+
+// What a person can act on has a code; the rest stays the app's own error.
+func TestWith(t *testing.T) {
+	schema := bolttable.Must(bolttable.NewSchema("t"))
+	db, err := bolttable.Open(t.Context(), filepath.Join(t.TempDir(), "t.db"), schema, bolttable.Options{Name: "t"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close(context.Background()) }()
+	c := calls.Config{Set: &copies.Set{App: "t", Folder: t.TempDir(), Stores: []copies.Store{{DB: db, Name: "t.db"}}}, DB: db, Log: slog.New(slog.DiscardHandler)}
+	made, err := c.Set.Make(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := errors.New("something else")
+	for want, given := range map[string]error{
+		"copy_other_key": bolttable.ErrWrongKey, "copy_too_new": bolttable.ErrNewerBuild, "copy_damaged": bolttable.ErrUpgradeBlocked, "no_space": bolttable.ErrNoSpace, "": other,
+	} {
+		var no *api.Error
+		err := c.With(t.Context(), made.Name, func(string) error { return fmt.Errorf("x: %w", given) })
+		if want == "" && !errors.Is(err, other) || want != "" && (!errors.As(err, &no) || no.Code.Name != want) {
+			t.Errorf("%v: %v, want %q", given, err, want)
+		}
+	}
+	c.Set.Stores[0].DB = nil
+	if err := c.With(t.Context(), made.Name, func(string) error { return nil }); err == nil {
+		t.Error("a store the set does not have")
 	}
 }
