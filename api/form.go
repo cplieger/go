@@ -20,6 +20,9 @@ import (
 // /css/system.css it looks like the sign-in, without it plain. When such a
 // call refuses, a browser gets a page that says so.
 //
+// Without To, Fields and Button the page only says something: the way back from
+// another site for an app that has no page of its own to go to.
+//
 // Whoever opens the address has not agreed to anything yet, and a preview in a
 // chat opens it too: change nothing before the other site sends the browser
 // back.
@@ -44,12 +47,19 @@ const wayBack = `<p><a class="cp-button" href="/">Back to the app</a></p>`
 const formRules = "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; form-action https:; frame-ancestors 'none'; base-uri 'none'"
 
 func (f Form) answer(x *exchange) error {
+	if f.Title == "" || f.Text == "" {
+		return errors.New("a Form needs a Title and a Text")
+	}
+	if f.To == "" && f.Button == "" && len(f.Fields) == 0 {
+		writePage(x.w, http.StatusOK, f.Title, f.Text, "")
+		return nil
+	}
 	to, err := url.Parse(f.To)
 	if err != nil || to.Scheme != "https" || to.User != nil || to.Hostname() == "" {
 		return errors.New("a Form goes to an https address")
 	}
-	if f.Title == "" || f.Text == "" || f.Button == "" {
-		return errors.New("a Form needs a Title, a Text and a Button")
+	if f.Button == "" {
+		return errors.New("a Form with a To needs a Button")
 	}
 	var form strings.Builder
 	fmt.Fprintf(&form, `<form method="post" action="%s">`, html.EscapeString(to.String()))

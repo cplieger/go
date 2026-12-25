@@ -37,6 +37,8 @@ func TestForm(t *testing.T) {
 		func(f *api.Form) { f.To = "https://me@git.example/new" },
 		func(f *api.Form) { f.To = "https:///new" },
 		func(f *api.Form) { f.To = "/new" },
+		func(f *api.Form) { f.To = "" },
+		func(f *api.Form) { f.To, f.Button = "", "" },
 		func(f *api.Form) { f.Title = "" },
 		func(f *api.Form) { f.Text = "" },
 		func(f *api.Form) { f.Button = "" },
@@ -47,6 +49,19 @@ func TestForm(t *testing.T) {
 	}
 	if starts(one("POST", "/a", giveForm(good))) == nil {
 		t.Error("a write answers with a page")
+	}
+}
+
+// An app without a page of its own still has something to say to whoever comes
+// back from another site, whatever that site put into the address.
+func TestFormOnlySays(t *testing.T) {
+	t.Parallel()
+	e := small(t, nil, one("GET", "/a", api.Do(func(_ context.Context, in struct{ Query api.AnyQuery }) (api.Form, error) {
+		return api.Form{Title: "It is made", Text: "Go back to where you got the link: " + in.Query["code"][0]}, nil
+	})))
+	a := e.do(t, "GET", "/a?code=%3Cb%3E&state=x&state=y", "", key)
+	if a.status != 200 || !strings.Contains(a.body, "<h1>It is made</h1><p>Go back to where you got the link: &lt;b&gt;</p></section>") || strings.Contains(a.body, "<form") || strings.Contains(a.body, "<button") {
+		t.Error(a.status, a.body)
 	}
 }
 

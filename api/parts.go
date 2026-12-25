@@ -256,8 +256,8 @@ func (c *Call) checkSpecial() (errs mistakes) { //nolint:gocyclo // four rules s
 	if in.once != nil && (read || c.Needs == Public || c.kind != answerJSON && c.kind != answerNone || in.upload) {
 		errs.add("Once belongs to a write by somebody signed in, with JSON or nothing both ways")
 	}
-	if in.any != nil && c.kind != answerRedirect {
-		errs.add("AnyQuery belongs to a call that answers a Redirect")
+	if in.any != nil && c.kind != answerRedirect && c.kind != answerForm {
+		errs.add("AnyQuery belongs to a call that answers a Redirect or a Form")
 	}
 	if in.after != nil && c.kind != answerStream {
 		errs.add("After belongs to a Stream")
