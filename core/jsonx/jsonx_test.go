@@ -43,6 +43,26 @@ func TestUnmarshal(t *testing.T) {
 	}
 }
 
+// A loop that reads page after page into one variable must see that the last
+// one has no next, and a refused document changes nothing.
+func TestUnmarshalReplaces(t *testing.T) {
+	type page struct {
+		Next string
+		More map[string]int
+	}
+	v := page{"2", map[string]int{"a": 1}}
+	if err := Unmarshal([]byte(`{"next": "3", "more": 7}`), &v, 9); err == nil || v.Next != "2" {
+		t.Errorf("a refused document: %v, left %+v", err, v)
+	}
+	if err := Unmarshal([]byte(`{"more": {"b": 2}}`), &v, 9); err != nil || v.Next != "" || len(v.More) != 1 {
+		t.Errorf("the last page: %v, %+v", err, v)
+	}
+	var none *page
+	if Unmarshal([]byte(`{}`), none, 9) == nil || Unmarshal([]byte(`{}`), page{}, 9) == nil {
+		t.Error("read into nothing")
+	}
+}
+
 func TestInt(t *testing.T) {
 	for _, tt := range []struct {
 		text string
@@ -70,8 +90,8 @@ func TestInt(t *testing.T) {
 			I Int
 			L LooseInt
 		}{7, 7}
-		if err := json.Unmarshal([]byte(`{"L": `+tt.text+`}`), &v); err != nil || int64(v.L) != tt.want {
-			t.Errorf("LooseInt of %s = %d, %v; want %d", tt.text, v.L, err, tt.want)
+		if err := json.Unmarshal([]byte(`{"L": `+tt.text+`}`), &v); err != nil || int64(v.L) != max(tt.want, 0) {
+			t.Errorf("LooseInt of %s = %d, %v; want %d", tt.text, v.L, err, max(tt.want, 0))
 		}
 		if err := json.Unmarshal([]byte(`{"I": `+tt.text+`}`), &v); (err == nil) != tt.ok || int64(v.I) != tt.want {
 			t.Errorf("Int of %s = %d, %v; want %d, fine %v", tt.text, v.I, err, tt.want, tt.ok)

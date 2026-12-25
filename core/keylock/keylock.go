@@ -32,6 +32,10 @@ func (s *Set[K]) Lock(ctx context.Context, keys ...K) (unlock func(), err error)
 	for i, k := range keys {
 		select {
 		case s.entry(k).turn <- struct{}{}:
+			if err := ctx.Err(); err != nil { // both came at once: who gave up starts nothing
+				s.free(keys[:i+1])
+				return nil, err
+			}
 		case <-ctx.Done():
 			s.leave(k)
 			s.free(keys[:i])

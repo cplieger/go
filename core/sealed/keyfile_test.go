@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"math/rand/v2"
 	"os"
 	"os/exec"
@@ -68,14 +69,48 @@ func TestCreateAndOpen(t *testing.T) {
 	}
 }
 
+// A new app gets a key; beside data a lost one is said and not replaced.
+func TestKeyFileFor(t *testing.T) {
+	dir := t.TempDir()
+	path, accounts, store := filepath.Join(dir, "key", "app.key"), filepath.Join(dir, "accounts.db"), filepath.Join(dir, "app.db")
+	made, err := KeyFileFor(path, accounts, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(store, []byte("data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := KeyFileFor(path, accounts, store); err != nil || again.ID() != made.ID() {
+		t.Errorf("the second start: %v, want the same key", err)
+	}
+	if err := os.RemoveAll(filepath.Dir(path)); err != nil {
+		t.Fatal(err)
+	}
+	_, err = KeyFileFor(path, accounts, store)
+	if _, there := os.Stat(path); !errors.Is(err, fs.ErrNotExist) || !strings.Contains(err.Error(), "app.db cannot be read without it") || !errors.Is(there, fs.ErrNotExist) {
+		t.Errorf("the key is lost: %v, want that said and no new key", err)
+	}
+	if err := errors.Join(os.Mkdir(filepath.Dir(path), 0o700), os.WriteFile(path, []byte("junk"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := KeyFileFor(path); !errors.Is(err, ErrKeyFile) {
+		t.Errorf("a damaged key: %v", err)
+	}
+}
+
 func TestRights(t *testing.T) {
 	path, _ := create(t)
 	if err := os.Chmod(path, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if f, err := OpenKeyFile(path); err != nil || !f.Exposed() {
-		t.Errorf("a key everybody can read: %v, want it opened and told", err)
+	var said bytes.Buffer
+	was := slog.Default()
+	defer slog.SetDefault(was)
+	slog.SetDefault(slog.New(slog.NewTextHandler(&said, nil)))
+	if f, err := OpenKeyFile(path); err != nil || !f.Exposed() || strings.Count(said.String(), "can read the app's key") != 1 {
+		t.Errorf("a key everybody can read: %v, want it opened and told once: %s", err, said.String())
 	}
+	said.Reset()
 	for name, spoil := range map[string]func(path string) error{
 		"everybody can change it":         func(p string) error { return os.Chmod(p, 0o666) },
 		"everybody can change the folder": func(p string) error { return os.Chmod(filepath.Dir(p), 0o777) },

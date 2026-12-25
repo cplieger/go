@@ -46,6 +46,35 @@ func TestLock(t *testing.T) {
 	})
 }
 
+// late is a context that ends right after somebody asked whether it has.
+type late struct {
+	context.Context
+	asked bool
+}
+
+func (l *late) Err() error {
+	if !l.asked {
+		l.asked = true
+		return nil
+	}
+	return l.Context.Err()
+}
+
+// A lock that comes free in the moment somebody gives up is not taken.
+func TestGivenUpTakesNothing(t *testing.T) {
+	ended, stop := context.WithCancel(t.Context())
+	stop()
+	var s Set[string]
+	for range 100 { // select takes either when both are ready
+		if _, err := s.Lock(&late{Context: ended}, "a", "b"); !errors.Is(err, context.Canceled) {
+			t.Fatalf("the lock was taken: %v", err)
+		}
+	}
+	if len(s.m) != 0 {
+		t.Errorf("%d locks are left, want none", len(s.m))
+	}
+}
+
 func TestCrowd(t *testing.T) {
 	var s Set[int]
 	var held [5]int // the race detector watches it

@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"reflect"
 	"strconv"
 	"strings"
 )
@@ -31,7 +32,8 @@ var ErrTooMany = errors.New("jsonx: the document has too many values")
 // does. One with more than most values and names, however deep, is refused before
 // anything is built. Limit the bytes where they are read. Names count without
 // regard to case unless opts say otherwise, since that is what services were
-// written against.
+// written against. What was in v before is gone, not mixed with the document,
+// and after an error v is as it was.
 func Unmarshal(data []byte, v any, most int, opts ...json.Options) error {
 	d := jsontext.NewDecoder(bytes.NewReader(data), jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true))
 	for n := 0; ; {
@@ -49,15 +51,26 @@ func Unmarshal(data []byte, v any, most int, opts ...json.Options) error {
 			return ErrTooMany
 		}
 	}
-	return json.Unmarshal(data, v, append([]json.Options{json.MatchCaseInsensitiveNames(true)}, opts...)...)
+	opts = append([]json.Options{json.MatchCaseInsensitiveNames(true)}, opts...)
+	to := reflect.ValueOf(v)
+	if to.Kind() != reflect.Pointer || to.IsNil() {
+		return json.Unmarshal(data, v, opts...) // its error says what v must be
+	}
+	fresh := reflect.New(to.Type().Elem())
+	if err := json.Unmarshal(data, fresh.Interface(), opts...); err != nil {
+		return err
+	}
+	to.Elem().Set(fresh.Elem())
+	return nil
 }
 
 // Int is a whole number that may come as 12, 12.0, "12", "" or null; the last
 // two are 0. Anything else is an error.
 type Int int64
 
-// LooseInt is an Int for which everything that is no whole number is 0, for a
-// field that is not worth losing the document.
+// LooseInt is an Int for which everything that is no whole number from 0 on is
+// 0, for a field that is not worth losing the document: services write -1 or
+// "unknown" for a number they do not have.
 type LooseInt int64
 
 // UnmarshalJSON reads i.
@@ -70,7 +83,7 @@ func (i *Int) UnmarshalJSON(b []byte) error {
 // UnmarshalJSON reads i. It never fails.
 func (i *LooseInt) UnmarshalJSON(b []byte) error {
 	n, _ := number(b)
-	*i = LooseInt(n)
+	*i = LooseInt(max(n, 0))
 	return nil
 }
 

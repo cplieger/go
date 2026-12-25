@@ -1,6 +1,9 @@
 package envx
 
 import (
+	"bytes"
+	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -70,6 +73,23 @@ setting S1: it is empty; set it, or leave it out
 setting S2: it is missing; set it, or S2_FILE to the path of a file that holds it`
 	if got := e.Err().Error(); got != want {
 		t.Errorf("Err:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestSecretEverybodyCanReadIsTold(t *testing.T) {
+	var said bytes.Buffer
+	was := slog.Default()
+	defer slog.SetDefault(was)
+	slog.SetDefault(slog.New(slog.NewTextHandler(&said, nil)))
+	path := filepath.Join(t.TempDir(), "secret")
+	for mode, want := range map[os.FileMode]int{0o600: 0, 0o640: 0, 0o644: 1} {
+		said.Reset()
+		if err := errors.Join(os.WriteFile(path, []byte("geheim"), 0o600), os.Chmod(path, mode)); err != nil {
+			t.Fatal(err)
+		}
+		if got := from(map[string]string{"T_FILE": path}).Secret("T").Reveal(); got != "geheim" || strings.Count(said.String(), "setting=T_FILE") != want || strings.Contains(said.String(), "geheim") {
+			t.Errorf("%o: %q, said %q", mode, got, said.String())
+		}
 	}
 }
 
