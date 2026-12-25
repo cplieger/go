@@ -178,6 +178,13 @@ func fails(n int) Message {
 	return Message{Kind: "main_fails", Subject: "repo " + strconv.Itoa(n), Values: map[string]any{"name": "repo " + strconv.Itoa(n)}, To: "/items/" + strconv.Itoa(n)}
 }
 
+func (w *world) told(err error) {
+	w.t.Helper()
+	if err != nil {
+		w.t.Error(err)
+	}
+}
+
 func (w *world) later(d time.Duration) { w.mu.Lock(); defer w.mu.Unlock(); w.at = w.at.Add(d) }
 
 // browser adds a browser for a person and gives its number.
@@ -354,7 +361,7 @@ func TestOwnSignInIsAlwaysToldAtOnce(t *testing.T) {
 		ids = append(ids, m.ID)
 	}
 	w.ask(ann, "POST", "/api/messages/seen", map[string]any{"ids": ids}, nil)
-	w.SignedOut(ann, 999)
+	w.told(w.SignedOut(ann, 999))
 	w.raise(fails(1)) // no more of anything else
 	var left MessageDevices
 	if w.ask(ann, "GET", "/api/messages/devices", nil, &left); len(left.Items) != 0 {
@@ -400,7 +407,7 @@ func TestBrowserTooManyAndUnknown(t *testing.T) {
 		for n := range devicesMost {
 			add(n)
 		}
-		w.SignedOut(ann, 0)
+		w.told(w.SignedOut(ann, 0))
 	}
 	var kept []found
 	if err := w.store.DB.View(t.Context(), func(r *bolttable.ReadTx) (err error) {
@@ -715,15 +722,28 @@ func TestSignedOutBrowserShowsNothingMore(t *testing.T) {
 	}
 	w.browser(ann, false)
 	w.browser(bob, false)
-	w.Ended([]int64{ann, bob, 999}) // people whose rights changed keep theirs
-	w.SignedOut(ann, 100)
+	w.told(w.Ended([]int64{ann, bob, 999})) // people whose rights changed keep theirs
+	w.told(w.SignedOut(ann, 100))
 	if left(ann) != 1 || left(bob) != 1 {
 		t.Error("a browser went that should stay")
 	}
-	w.Ended([]int64{100})
-	w.SignedOut(bob, 0)
+	w.told(w.Ended([]int64{100}))
+	w.told(w.SignedOut(bob, 0))
 	if left(ann) != 0 || left(bob) != 0 {
 		t.Error("a browser that was signed out stays")
+	}
+	// Told again, as after a crash, it hears the last words no longer than before.
+	w.later(lastWords - time.Minute)
+	w.told(w.SignedOut(bob, 0))
+	w.later(time.Minute)
+	w.raise(Message{Kind: "signed_in", Subject: "1", To: "/account", Person: bob})
+	w.send(0)
+	// What could not be saved is said, so that access tells it again.
+	if err := w.store.DB.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if w.Ended([]int64{100}) == nil || w.SignedOut(bob, 0) == nil {
+		t.Error("nobody hears that a browser may go on showing messages")
 	}
 }
 
