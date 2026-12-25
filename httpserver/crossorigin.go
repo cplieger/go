@@ -2,6 +2,7 @@ package httpserver
 
 import (
 	"net/http"
+	"net/textproto"
 	"net/url"
 	"slices"
 	"strconv"
@@ -86,7 +87,7 @@ func carriesCookie(lines, names []string) bool {
 	for _, line := range lines {
 		for pair := range strings.FieldsFuncSeq(line, isCookieSeparator) {
 			name, _, _ := strings.Cut(pair, "=")
-			name = strings.Trim(name, " \t")
+			name = textproto.TrimString(name) // as the cookie reader of net/http does
 			for _, want := range names {
 				if equalASCIIFold(name, want) {
 					return true
