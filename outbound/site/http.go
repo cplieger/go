@@ -28,18 +28,7 @@ type transport struct {
 
 func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if elsewhere(req) {
-		if req.Body != nil && req.Body != http.NoBody {
-			_ = req.Body.Close()
-			return nil, errors.New("site: a redirect to another host would take the content of the request along")
-		}
-		bare := req.Clone(req.Context())
-		bare.Header = http.Header{}
-		for _, name := range []string{"Accept", "Accept-Encoding", "Accept-Language", "Range", "User-Agent"} {
-			if v := req.Header.Values(name); v != nil {
-				bare.Header[name] = v
-			}
-		}
-		return t.next.RoundTrip(bare)
+		return t.leaveSite(req)
 	}
 	turn, err := t.site.Enter(req.Context())
 	if err != nil {
@@ -49,6 +38,9 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	resp, err := t.next.RoundTrip(req)
+	if err == nil && resp.Request == nil {
+		resp.Request = req // or a redirect would not be known as one, see elsewhere
+	}
 	if err != nil {
 		_, held := errors.AsType[*Error](err) // by another Site below
 		turn.leave(!held)
@@ -64,6 +56,26 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	resp.Body = &body{ReadCloser: resp.Body, turn: turn}
 	return resp, nil
+}
+
+// leaveSite sends a request to another host, without what is only for this one.
+func (t *transport) leaveSite(req *http.Request) (*http.Response, error) {
+	if req.Body != nil && req.Body != http.NoBody {
+		_ = req.Body.Close()
+		return nil, errors.New("site: a redirect to another host would take the content of the request along")
+	}
+	bare := req.Clone(req.Context())
+	bare.Header = http.Header{}
+	for _, name := range []string{"Accept", "Accept-Encoding", "Accept-Language", "Range", "User-Agent"} {
+		if v := req.Header.Values(name); v != nil {
+			bare.Header[name] = v
+		}
+	}
+	resp, err := t.next.RoundTrip(bare)
+	if err == nil {
+		resp.Request = req // with where it came from, for a redirect after this one
+	}
+	return resp, err
 }
 
 // CloseIdleConnections passes http.Client.CloseIdleConnections on.

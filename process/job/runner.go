@@ -421,7 +421,7 @@ func (r *Runner) run(ctx context.Context, l *live) {
 		var done context.CancelFunc
 		work, done = context.WithTimeout(ctx, l.kind.Limit)
 		defer done()
-		defer time.AfterFunc(l.kind.Limit+patience, func() { r.stuck(l) }).Stop()
+		defer time.AfterFunc(max(l.kind.Limit, l.kind.Limit+patience), func() { r.stuck(l) }).Stop()
 	}
 	r.changed(l)
 	err := r.guarded(work, l)

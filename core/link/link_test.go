@@ -21,6 +21,7 @@ func TestWeb(t *testing.T) {
 		{`https:\\nyaa.example\x?p=\y`, nil, `https://nyaa.example/x?p=\y`},
 		{"https://nyaa.example/view/../download/./1", nil, "https://nyaa.example/download/1"},
 		{"https://nyaa.example/view/.%2e/%2E/1", nil, "https://nyaa.example/1"},
+		{"https://nyaa.example/a%2Eb/..%2e?x=%2e%2e", nil, "https://nyaa.example/a%2Eb/..%2e?x=%2e%2e"},
 		{"/view/1", base, "https://site.example/view/1"},
 		{"../1", base, "https://site.example/1"},
 		{"//other.example/1", base, "https://other.example/1"},

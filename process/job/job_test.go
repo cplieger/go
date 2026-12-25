@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -222,8 +223,9 @@ func TestStuck(t *testing.T) {
 			{Name: "copy", Limit: time.Hour, Work: func(context.Context, *Run) error { <-disk; return nil }},
 			{Name: "quick", Limit: time.Minute, Work: sleep(time.Second)},
 			{Name: "long", Work: sleep(9 * time.Hour)},
+			{Name: "longest", Limit: math.MaxInt64, Work: sleep(9 * time.Hour)},
 		}})
-		for _, kind := range []string{"copy", "quick", "long"} {
+		for _, kind := range []string{"copy", "quick", "long", "longest"} {
 			start(t, r, kind, "", "ann", Started)
 		}
 		time.Sleep(time.Hour + patience - time.Second)

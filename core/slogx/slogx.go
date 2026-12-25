@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync"
@@ -104,7 +105,11 @@ func replace(groups []string, a slog.Attr) slog.Attr {
 // such as "index out of range", or only the type of anything else, since that
 // can hold an address with a key in it.
 func Crash(v any) string {
-	if err, ok := v.(runtime.Error); ok {
+	t := reflect.TypeOf(v)
+	if t != nil && t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if err, ok := v.(runtime.Error); ok && t.PkgPath() == "runtime" { // others can have that method too
 		return textsafe.Line(err.Error(), 300)
 	}
 	return fmt.Sprintf("a panic with a %T", v)

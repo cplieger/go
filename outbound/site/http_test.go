@@ -124,6 +124,17 @@ func TestWrap(t *testing.T) {
 	client.CloseIdleConnections()
 }
 
+// forgetful does not say which request it answers, as one of an app's own may.
+type forgetful struct{}
+
+func (forgetful) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := http.DefaultTransport.RoundTrip(req)
+	if err == nil {
+		resp.Request = nil
+	}
+	return resp, err
+}
+
 // A redirect to another host gets nothing that is a secret of this one, also
 // with a client that follows everything.
 func TestRedirectTakesNoKeyAlong(t *testing.T) {
@@ -134,7 +145,7 @@ func TestRedirectTakesNoKeyAlong(t *testing.T) {
 		http.Redirect(w, r, strings.Replace(other.URL, "127.0.0.1", "localhost", 1), http.StatusTemporaryRedirect)
 	}))
 	defer server.Close()
-	client := &http.Client{Transport: New(Config{Name: "x", Log: quiet}).Wrap(http.DefaultTransport)}
+	client := &http.Client{Transport: New(Config{Name: "x", Log: quiet}).Wrap(forgetful{})}
 	ask := func(method, body string) error {
 		req, err := http.NewRequestWithContext(t.Context(), method, server.URL+"/file?key=geheim", strings.NewReader(body))
 		if err != nil {

@@ -74,10 +74,10 @@ func ReadCAFile(setting, path string) ([]byte, error) {
 		return nil, fmt.Errorf("setting %s: it is no path that begins with /", setting)
 	}
 	path, err := filepath.EvalSymlinks(path) // /etc/ssl/certs is full of links
-	if p, ok := errors.AsType[*fs.PathError](err); ok {
-		return nil, fmt.Errorf("setting %s: its file cannot be used: %w", setting, p.Err)
+	var pem []byte
+	if err == nil {
+		pem, err = filesafe.ReadFile(path, maxCAFile)
 	}
-	pem, err := filesafe.ReadFile(path, maxCAFile)
 	if err == nil && !x509.NewCertPool().AppendCertsFromPEM(pem) {
 		err = ErrNoCertsInPEM
 	}

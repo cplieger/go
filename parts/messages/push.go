@@ -307,7 +307,7 @@ var NoSignIn = api.Code{Name: "messages_need_sign_in", Status: http.StatusForbid
 
 // TooManyDevices is the refusal for one browser too many. None makes room for
 // it, or a few made-up ones would push the real ones out.
-var TooManyDevices = api.Code{Name: "message_devices_full", Status: http.StatusConflict, About: "You have 20 browsers. Remove one first."}
+var TooManyDevices = api.Code{Name: "message_devices_full", Status: http.StatusConflict, About: "You have 20 browsers. Remove one first, or wait a quarter of an hour when many were just signed out."}
 
 // signedIn is the person who calls, by a sign-in and not a key.
 func (p *pusher) signedIn(ctx context.Context) (int64, error) {
@@ -349,29 +349,39 @@ func (p *pusher) add(ctx context.Context, in addBody) (MessageDevice, error) { /
 	return d.shown(id, d.Session), err
 }
 
-// place stores a browser, with what is known of it when the person has it already.
+// place stores a browser. The choice of names stays when it is known and left
+// out, also for one that was signed out.
 func (p *pusher) place(tx *bolttable.Tx, id string, d *device, asItIs bool) error {
 	was, ok, err := p.kept.devices.Get(tx.Read(), id)
 	if err != nil {
 		return err
 	}
-	known := ok && was.Person == d.Person
-	if known {
-		d.Added = was.Added
-		if asItIs {
-			d.Private = was.Private
-		}
+	ok = ok && was.Person == d.Person
+	if ok && asItIs {
+		d.Private = was.Private
 	}
-	if !known || !was.Last.IsZero() {
-		all, err := p.devicesThat(tx.Read(), func(one *device) bool { return one.Person == d.Person && one.Last.IsZero() })
-		if err != nil {
-			return err
-		}
-		if len(all) >= devicesMost {
-			return api.Refuse(TooManyDevices, "")
-		}
+	if ok && was.Last.IsZero() {
+		d.Added = was.Added
+	} else if err := p.room(tx, d.Person); err != nil {
+		return err
 	}
 	return p.kept.devices.Put(tx, id, d)
+}
+
+// room refuses one browser too many. Those that only hear the last words count
+// for themselves, or somebody could fill the store by signing out and in.
+func (p *pusher) room(tx *bolttable.Tx, person int64) error {
+	inUse := 0
+	all, err := p.devicesThat(tx.Read(), func(d *device) bool {
+		if d.Person == person && d.Last.IsZero() {
+			inUse++
+		}
+		return d.Person == person && (d.Last.IsZero() || p.now().Before(d.Last))
+	})
+	if err == nil && (inUse >= devicesMost || len(all) >= 2*devicesMost) {
+		err = api.Refuse(TooManyDevices, "")
+	}
+	return err
 }
 
 // words takes the sentences there is a use for.
@@ -861,8 +871,16 @@ func (d *device) sentence(k *Kind, values map[string]any) string {
 }
 
 // pack writes a message the way every browser reads it: Safari shows it by
-// itself, the others through the page's service worker.
+// itself, the others through the page's service worker. One that is longer than
+// a browser takes loses its place and the end of its text, not its reader.
 func (p *pusher) pack(d *device, body, to, tag string) []byte {
+	if b := p.written(d, body, to, tag); len(b) <= webpush.MaxPayload {
+		return b
+	}
+	return p.written(d, textsafe.Line(body, 300), "/", tag)
+}
+
+func (p *pusher) written(d *device, body, to, tag string) []byte {
 	type notification struct {
 		Title    string `json:"title"`
 		Body     string `json:"body"`

@@ -101,12 +101,12 @@ func Command(ctx context.Context, errs io.Writer, address string) int {
 }
 
 // Ask returns nil when the app at address says that it works. Its error does
-// not show an address with a port: Docker keeps what a check says, and somebody
-// may have put a password into the wrong setting.
+// not show the address: Docker keeps what a check says, and somebody may have
+// put a password into the wrong setting.
 func Ask(ctx context.Context, address string) error {
 	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}} // never over a proxy
-	host, plain := "app", filepath.IsAbs(address)
-	if plain {
+	host := "app"
+	if filepath.IsAbs(address) {
 		client = ownersock.Client(address)
 	} else {
 		var err error
@@ -120,11 +120,8 @@ func Ask(ctx context.Context, address string) error {
 		return errNoAddress
 	}
 	resp, err := client.Do(req)
-	if err != nil && !plain {
-		return silent(err)
-	}
 	if err != nil {
-		return err
+		return silent(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusOK {
@@ -144,6 +141,9 @@ func silent(err error) error {
 	if ne, ok := errors.AsType[net.Error](err); ok && ne.Timeout() {
 		return errors.New("the app does not answer in time")
 	}
+	if errors.Is(err, ownersock.ErrNotReached) {
+		return err // it says as whom to run this
+	}
 	return errors.New("the app does not answer where its setting says that it listens")
 }
 
@@ -151,7 +151,7 @@ func silent(err error) error {
 // machine: one that listens everywhere is asked at the loopback address.
 func local(address string) (string, error) {
 	host, port, err := net.SplitHostPort(address)
-	if err != nil || port == "" || port == "0" {
+	if err != nil || port == "" || port == "0" || strings.ContainsAny(host, `@/\?#`) { // user:password@host would be sent as a sign-in
 		return "", errNoAddress
 	}
 	ip, err := netip.ParseAddr(host)

@@ -304,6 +304,8 @@ func TestWishChoosesByLevelAndKind(t *testing.T) {
 // A mistake in a message never costs the app what it saves with it.
 func TestMistakeLeavesTheSaveAlone(t *testing.T) {
 	w := newWorld(t)
+	circle := map[string]any{}
+	circle["itself"] = circle
 	for name, tt := range map[string]struct {
 		msg      Message
 		to, says string // to is empty for one that is left out
@@ -316,7 +318,7 @@ func TestMistakeLeavesTheSaveAlone(t *testing.T) {
 		"a call":               {Message{Kind: "added", To: "/api/people"}, "/", "no place in the app"},
 		"a name with a %":      {Message{Kind: "added", To: "/files/100% Wolf"}, "/", "no place in the app"},
 		"odd values": {Message{Kind: "added", To: "/x", Values: map[string]any{
-			"list": []string{"a"}, "yes": true, "big": uint64(7), "at": time.Unix(0, 0).UTC(), "none": math.NaN(),
+			"list": []string{"a"}, "yes": true, "big": uint64(7), "at": time.Unix(0, 0).UTC(), "none": math.NaN(), "circle": circle,
 		}}, "/x", ""},
 	} {
 		w.logs.Reset()
@@ -326,7 +328,7 @@ func TestMistakeLeavesTheSaveAlone(t *testing.T) {
 			t.Errorf("%s: %+v, log %s", name, got.Items, w.logs)
 		}
 		if tt.msg.Values != nil {
-			if v := got.Items[0].Values; v["list"] != "[a]" || v["yes"] != true || v["big"] != 7.0 || v["at"] != "1970-01-01T00:00:00Z" || v["none"] != "NaN" {
+			if v := got.Items[0].Values; v["list"] != `["a"]` || v["yes"] != true || v["big"] != 7.0 || v["at"] != "1970-01-01T00:00:00Z" || v["none"] != "?" || v["circle"] != "?" {
 				t.Errorf("%s became %v", name, v)
 			}
 		}
@@ -387,14 +389,29 @@ func TestKeyAddsNoBrowser(t *testing.T) {
 // shows no names until somebody says so.
 func TestBrowserTooManyAndUnknown(t *testing.T) {
 	w := newWorld(t)
-	real := w.browser(ann, false)
-	w.later(time.Second)
+	w.browser(ann, false)
 	sub := pushtest.Subscription(w.push)
 	add := func(n int) int {
 		return w.ask(ann, "POST", "/api/messages/devices", map[string]any{
 			"endpoint": sub.Endpoint + "-x" + strconv.Itoa(n), "p256dh": sub.P256dh, "auth": sub.Auth, "name": "x", "lang": "en", "words": map[string]string{},
 		}, nil)
 	}
+	for range 3 { // those that hear the last words are not without end either
+		for n := range devicesMost {
+			add(n)
+		}
+		w.SignedOut(ann, 0)
+	}
+	var kept []found
+	if err := w.store.DB.View(t.Context(), func(r *bolttable.ReadTx) (err error) {
+		kept, err = w.devicesThat(r, func(*device) bool { return true })
+		return err
+	}); err != nil || len(kept) > 2*devicesMost {
+		t.Errorf("%d browsers are kept, %v", len(kept), err)
+	}
+	w.later(lastWords)
+	real := w.browser(ann, false)
+	w.later(time.Second)
 	for n := range devicesMost - 1 {
 		if code := add(n); code >= 300 {
 			t.Fatalf("browser %d: %d", n+2, code)
@@ -406,7 +423,7 @@ func TestBrowserTooManyAndUnknown(t *testing.T) {
 	}
 	w.ask(ann, "GET", "/api/messages/devices", nil, &all)
 	if len(all.Items) != devicesMost || all.Items[0].ID != real || all.Items[0].Private || !all.Items[1].Private {
-		t.Errorf("left: %+v", all.Items)
+		t.Errorf("%d are left, the first two %+v", len(all.Items), all.Items[:2])
 	}
 }
 
@@ -422,6 +439,21 @@ func TestRefusedSenderKeepsTheBrowser(t *testing.T) {
 	w.send(1)
 	if !strings.Contains(w.logs.String(), "is the clock of this machine right?") {
 		t.Errorf("nobody is told: %s", w.logs)
+	}
+}
+
+// A long place or text is cut and not refused, or nobody would hear of it.
+func TestLongMessageFits(t *testing.T) {
+	w := newWorld(t)
+	w.browser(ann, false)
+	for i, msg := range []Message{
+		{Kind: "added", To: "/" + strings.Repeat("a", 3000), Values: map[string]any{"name": "x", "who": "y"}},
+		{Kind: "main_fails", To: "/x", Values: map[string]any{"name": strings.Repeat("<", 3000)}},
+	} {
+		w.raise(msg)
+		if got := w.send(1)[0].Notification; got.Body == "" || (i == 0) != strings.HasSuffix(got.Navigate, ".org/") {
+			t.Errorf("%d: it says %q and leads to %q", i, got.Body, got.Navigate)
+		}
 	}
 }
 

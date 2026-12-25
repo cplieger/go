@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -128,7 +129,18 @@ func TestPanic(t *testing.T) {
 	if got := Crash(errors.New("GET https://site.example?key=geheim")); got != "a panic with a *errors.errorString" {
 		t.Errorf("Crash = %q", got)
 	}
+	for v, want := range map[any]string{nil: "a panic with a <nil>", odd("geheim"): "a panic with a slogx.odd", new(runtime.PanicNilError): "runtime error: panic called with nil argument"} {
+		if got := Crash(v); got != want {
+			t.Errorf("Crash(%T) = %q, want %q", v, got, want)
+		}
+	}
 }
+
+// odd says that it is an error of Go itself.
+type odd string
+
+func (o odd) Error() string { return string(o) }
+func (odd) RuntimeError()   {}
 
 func TestRarely(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

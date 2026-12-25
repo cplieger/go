@@ -98,7 +98,7 @@ func TestCommand(t *testing.T) {
 		}
 	}
 	// Docker keeps what the command says.
-	for _, secret := range []string{"hunter2", "hunter2:x:y", "hunter2.invalid:80", "hun ter2:80", "hunter2%:80"} {
+	for _, secret := range []string{"hunter2", "hunter2:x:y", "hunter2.invalid:80", "hun ter2:80", "hunter2%:80", "me:hunter2@127.0.0.1:80", "hunter2@127.0.0.1:1", "/hunter2/x="} {
 		if code, errs := command1(secret); code != 1 || errs == "" || strings.Contains(errs, "ter2") {
 			t.Errorf("%q: %d %q, want 1 and why, without the setting", secret, code, errs)
 		}

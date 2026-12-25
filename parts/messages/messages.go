@@ -210,12 +210,14 @@ func (m *Messages) Raise(tx *bolttable.Tx, msg Message) error {
 }
 
 // plain gives values the store and the page can take: a text, a number or yes
-// and no as it is, and anything else as text.
+// and no as it is, a list as its JSON, and "?" for what has none.
 func plain(values map[string]any) map[string]any {
 	out := make(map[string]any, len(values))
 	for name, v := range values {
-		if raw, err := json.Marshal(v); err != nil || bytes.ContainsAny(raw[:1], "[{") {
-			v = fmt.Sprint(v)
+		if raw, err := json.Marshal(v); err != nil {
+			v = "?" // printing it could go on for ever
+		} else if bytes.ContainsAny(raw[:1], "[{") {
+			v = string(raw)
 		}
 		out[name] = v
 	}

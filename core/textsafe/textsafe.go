@@ -100,24 +100,28 @@ func Redact(s string, secrets ...string) string {
 
 // hide marks form wherever it stands in text, also where two of them overlap.
 func hide(hidden []bool, text, form string) {
+	done := 0
 	for at := 0; form != ""; at++ {
 		next := strings.Index(text[at:], form)
 		if next < 0 {
 			return
 		}
 		at += next
-		for i := range len(form) {
-			hidden[at+i] = true
+		for done = max(done, at); done < at+len(form); done++ {
+			hidden[done] = true
 		}
 	}
 }
 
-// spaced is s with a space for each unsafe character, and where in s each of
-// its bytes comes from.
+// spaced is s with a space for each unsafe character and each line end, and
+// where in s each of its bytes comes from.
 func spaced(s string) (text string, from []int) {
 	var out strings.Builder
 	for i := 0; i < len(s); {
 		r, size := utf8.DecodeRuneInString(s[i:])
+		if strings.HasPrefix(s[i:], "\r\n") {
+			size = 2
+		}
 		if Unsafe(r) {
 			out.WriteByte(' ')
 			from = append(from, i)
