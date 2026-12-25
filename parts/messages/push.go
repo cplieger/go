@@ -152,19 +152,20 @@ func (m *Messages) newKey(tx *bolttable.Tx) (*ecdsa.PrivateKey, error) {
 
 // Ended takes away the browsers whose sign-in was ended by hand, by the
 // numbers of these sign-ins. A sign-in that ran out keeps its browser. For a
-// quarter of an hour they still show what is about the sign-in itself.
-func (m *Messages) Ended(sessions []int64) {
-	m.signedOut(func(d *device) bool { return d.Session != 0 && slices.Contains(sessions, d.Session) })
+// quarter of an hour they still show what is about the sign-in itself. After an
+// error they go on showing everything: call it again, twice does no harm.
+func (m *Messages) Ended(sessions []int64) error {
+	return m.signedOut(func(d *device) bool { return d.Session != 0 && slices.Contains(sessions, d.Session) })
 }
 
 // SignedOut takes away all browsers of a person who was signed out
 // everywhere, but the one of the sign-in that stays, 0 for none. That one may
-// have run out long ago, as on a phone that was lost.
-func (m *Messages) SignedOut(person, except int64) {
-	m.signedOut(func(d *device) bool { return d.Person == person && (except == 0 || d.Session != except) })
+// have run out long ago, as on a phone that was lost. An error is as in Ended.
+func (m *Messages) SignedOut(person, except int64) error {
+	return m.signedOut(func(d *device) bool { return d.Person == person && (except == 0 || d.Session != except) })
 }
 
-func (m *Messages) signedOut(which func(*device) bool) {
+func (m *Messages) signedOut(which func(*device) bool) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	err := m.cfg.DB.Update(ctx, func(tx *bolttable.Tx) error {
@@ -181,8 +182,9 @@ func (m *Messages) signedOut(which func(*device) bool) {
 		return tx.AfterCommit(func(context.Context) { m.tell() })
 	})
 	if err != nil {
-		m.cfg.Log.Error("browsers that were signed out may still show messages", "err", err)
+		return fmt.Errorf("messages: browsers that were signed out may still show messages: %w", err)
 	}
+	return nil
 }
 
 func (m *Messages) dropDevices(tx *bolttable.Tx, which func(*device) bool) error {
