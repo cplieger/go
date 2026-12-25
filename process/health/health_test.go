@@ -55,6 +55,9 @@ func TestPulse(t *testing.T) {
 		if !p.OK() {
 			t.Error("wrong a minute after a beat")
 		}
+		if off := NewPulse(0); !NewPulse(-time.Minute).OK() || !off.OK() {
+			t.Error("what is switched off is wrong from the start")
+		}
 	})
 }
 
@@ -92,6 +95,12 @@ func TestCommand(t *testing.T) {
 	for _, bad := range []string{"", "9090", "127.0.0.1", "127.0.0.1:0", "127.0.0.1:1"} {
 		if code, errs := command1(bad); code != 1 || errs == "" {
 			t.Errorf("%q: %d %q, want 1 and why", bad, code, errs)
+		}
+	}
+	// Docker keeps what the command says.
+	for _, secret := range []string{"hunter2", "hunter2:x:y", "hunter2.invalid:80", "hun ter2:80", "hunter2%:80"} {
+		if code, errs := command1(secret); code != 1 || errs == "" || strings.Contains(errs, "ter2") {
+			t.Errorf("%q: %d %q, want 1 and why, without the setting", secret, code, errs)
 		}
 	}
 }

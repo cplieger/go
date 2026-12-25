@@ -25,8 +25,11 @@ func TestReadCAFile(t *testing.T) {
 		}
 		return path
 	}
-	good := write("ca.pem", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}))
-	ca, err := ReadCAFile("CA_FILE", good)
+	write("ca.pem", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}))
+	if err := os.Symlink("ca.pem", filepath.Join(dir, "link.pem")); err != nil {
+		t.Fatal(err)
+	}
+	ca, err := ReadCAFile("CA_FILE", filepath.Join(dir, "link.pem"))
 	if err != nil {
 		t.Fatal(err)
 	}

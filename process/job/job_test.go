@@ -1,6 +1,8 @@
 package job
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -68,7 +70,7 @@ func (m *memory) state(id string) JobState {
 // begin builds a runner and runs it until the test ends.
 func begin(t *testing.T, cfg Config) *Runner {
 	t.Helper()
-	cfg.Log = slog.New(slog.DiscardHandler)
+	cfg.Log = cmp.Or(cfg.Log, slog.New(slog.DiscardHandler))
 	r, err := New(t.Context(), cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -206,6 +208,38 @@ func TestLimitWaitAndFull(t *testing.T) {
 		}
 		if got := state(t, r, third.ID); got != Running {
 			t.Errorf("the next is %s, want running", got)
+		}
+	})
+}
+
+// Work that does not hear of its time limit, as on a disk that is gone: the
+// log says so once, and the app is no longer well until it ends.
+func TestStuck(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var out bytes.Buffer
+		disk := make(chan struct{})
+		r := begin(t, Config{Log: slog.New(slog.NewTextHandler(&out, nil)), Kinds: []Kind{
+			{Name: "copy", Limit: time.Hour, Work: func(context.Context, *Run) error { <-disk; return nil }},
+			{Name: "quick", Limit: time.Minute, Work: sleep(time.Second)},
+			{Name: "long", Work: sleep(9 * time.Hour)},
+		}})
+		for _, kind := range []string{"copy", "quick", "long"} {
+			start(t, r, kind, "", "ann", Started)
+		}
+		time.Sleep(time.Hour + patience - time.Second)
+		synctest.Wait()
+		if !r.OK() || out.Len() != 0 {
+			t.Errorf("before its time: OK %v, log %s", r.OK(), out.String())
+		}
+		time.Sleep(3 * time.Hour)
+		synctest.Wait()
+		if r.OK() || strings.Count(out.String(), "does not end") != 1 || !strings.Contains(out.String(), "kind=copy") {
+			t.Errorf("it hangs: OK %v, log %s", r.OK(), out.String())
+		}
+		close(disk)
+		synctest.Wait()
+		if !r.OK() {
+			t.Error("it has ended, and the app is still not well")
 		}
 	})
 }

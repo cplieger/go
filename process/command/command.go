@@ -30,6 +30,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cplieger/go/core/slogx"
 	"github.com/cplieger/go/process/job"
 	"github.com/cplieger/go/process/ownersock"
 )
@@ -421,7 +422,7 @@ func (w *way) here(req *http.Request, out io.Writer) (status int, header http.He
 	a := &answer{out: out, header: http.Header{}}
 	defer func() {
 		if p := recover(); p != nil {
-			status, code = 0, w.fail(NotSure, "the call crashed: %v", p)
+			status, code = 0, w.fail(NotSure, "the call crashed: %s", slogx.Crash(p))
 		}
 	}()
 	if req.Body == nil {

@@ -27,6 +27,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/cplieger/go/process/ownersock"
@@ -71,7 +72,8 @@ type Pulse struct {
 	last  atomic.Int64 // since start, which a wrong clock does not change
 }
 
-// NewPulse returns one that is right until limit has passed without a Beat.
+// NewPulse returns one that is right until limit has passed without a Beat, and
+// always when limit is 0 or less, as for something that is switched off.
 func NewPulse(limit time.Duration) *Pulse {
 	return &Pulse{limit: limit, start: time.Now()}
 }
@@ -81,7 +83,7 @@ func (p *Pulse) Beat() { p.last.Store(int64(time.Since(p.start))) }
 
 // OK reports whether the last Beat is not older than the limit.
 func (p *Pulse) OK() bool {
-	return time.Since(p.start)-time.Duration(p.last.Load()) <= p.limit
+	return p.limit <= 0 || time.Since(p.start)-time.Duration(p.last.Load()) <= p.limit
 }
 
 // Command is the app's command "health". It asks the running app and returns
@@ -98,11 +100,13 @@ func Command(ctx context.Context, errs io.Writer, address string) int {
 	return 0
 }
 
-// Ask returns nil when the app at address says that it works.
+// Ask returns nil when the app at address says that it works. Its error does
+// not show an address with a port: Docker keeps what a check says, and somebody
+// may have put a password into the wrong setting.
 func Ask(ctx context.Context, address string) error {
 	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}} // never over a proxy
-	host := "app"
-	if filepath.IsAbs(address) {
+	host, plain := "app", filepath.IsAbs(address)
+	if plain {
 		client = ownersock.Client(address)
 	} else {
 		var err error
@@ -113,9 +117,12 @@ func Ask(ctx context.Context, address string) error {
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+host+Path, http.NoBody)
 	if err != nil {
-		return err
+		return errNoAddress
 	}
 	resp, err := client.Do(req)
+	if err != nil && !plain {
+		return silent(err)
+	}
 	if err != nil {
 		return err
 	}
@@ -127,12 +134,25 @@ func Ask(ctx context.Context, address string) error {
 	return fmt.Errorf("the app answered %d: %s", resp.StatusCode, strings.TrimSpace(string(why)))
 }
 
+var errNoAddress = errors.New("the setting the app listens with is no address with a port, such as :8080")
+
+// silent is why the app does not answer, without the address.
+func silent(err error) error {
+	if errno, ok := errors.AsType[syscall.Errno](err); ok {
+		return fmt.Errorf("the app does not answer: %w", errno)
+	}
+	if ne, ok := errors.AsType[net.Error](err); ok && ne.Timeout() {
+		return errors.New("the app does not answer in time")
+	}
+	return errors.New("the app does not answer where its setting says that it listens")
+}
+
 // local is where an app that listens at address can be asked from the same
 // machine: one that listens everywhere is asked at the loopback address.
 func local(address string) (string, error) {
 	host, port, err := net.SplitHostPort(address)
 	if err != nil || port == "" || port == "0" {
-		return "", errors.Join(fmt.Errorf("%q is no address with a port to ask at", address), err)
+		return "", errNoAddress
 	}
 	ip, err := netip.ParseAddr(host)
 	switch {

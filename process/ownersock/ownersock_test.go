@@ -255,6 +255,17 @@ func TestGuest(t *testing.T) {
 	if _, err := ListenFor(place(t), 65534, quiet); err == nil {
 		t.Error("nobody is a guest")
 	}
+	path = place(t)
+	serve(t, path, quiet)
+	was := peer
+	defer func() { peer = was }()
+	peer = func(*net.UnixConn) (int, error) { return 65534, nil } // what the system shows for a user it does not know
+	if resp, err := ClientOf(path, 65534).Get("http://app/"); err == nil || !strings.Contains(err.Error(), "nobody") {
+		if err == nil {
+			resp.Body.Close()
+		}
+		t.Errorf("somebody the system does not know passes for the app: %v", err)
+	}
 }
 
 // The real thing, with a process of another user: it reaches the app and

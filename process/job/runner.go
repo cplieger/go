@@ -46,7 +46,7 @@ type Kind struct {
 	Name    string
 	Cadence Cadence
 	Second  Second
-	Limit   time.Duration // the longest it may run, then ctx.Err() is DeadlineExceeded; 0 is no limit
+	Limit   time.Duration // the longest it may run, then ctx.Err() is DeadlineExceeded, see OK; 0 is no limit
 	Keep    int           // how many ended jobs are kept; 0 is 20
 }
 
@@ -95,6 +95,7 @@ type live struct {
 	lane   string
 	rec    Job
 	ready  bool // the store has it, so it may run
+	stuck  bool // it goes on although its Limit is long over
 }
 
 // New builds a Runner and reads the store. A job the last run of the app left
@@ -420,6 +421,7 @@ func (r *Runner) run(ctx context.Context, l *live) {
 		var done context.CancelFunc
 		work, done = context.WithTimeout(ctx, l.kind.Limit)
 		defer done()
+		defer time.AfterFunc(l.kind.Limit+patience, func() { r.stuck(l) }).Stop()
 	}
 	r.changed(l)
 	err := r.guarded(work, l)
@@ -443,6 +445,27 @@ func (r *Runner) run(ctx context.Context, l *live) {
 		r.cfg.Log.Warn("job ended "+string(rec.State), "job", rec.ID, "kind", rec.Kind, "target", rec.Target, "code", rec.Code, "error", err)
 	}
 	r.settle(l, stored)
+}
+
+// patience is how long after its Limit a job may take to end.
+const patience = time.Minute
+
+func (r *Runner) stuck(l *live) {
+	r.mu.Lock()
+	l.stuck = !l.rec.State.Ended()
+	said, rec := l.stuck, l.rec
+	r.mu.Unlock()
+	if said {
+		r.cfg.Log.Error("a job does not end although its time is over; nothing more of its lane starts until it does or the app is restarted", "job", rec.ID, "kind", rec.Kind, "target", rec.Target)
+	}
+}
+
+// OK is false while a job goes on a minute after its Limit, as on a disk that
+// does not answer. Only a restart ends that, so give it to a health.Check.
+func (r *Runner) OK() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return !slices.ContainsFunc(r.live, func(l *live) bool { return l.stuck })
 }
 
 // verdict is how a job ended whose work did not save its own end. Work that

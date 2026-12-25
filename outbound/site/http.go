@@ -13,8 +13,10 @@ import (
 
 // Wrap returns a transport that sends each request over next when its turn
 // comes, and learns from the status and the headers of each answer. The turn
-// lasts until the answer's body is read to its end or closed. A redirect to another host passes
-// without a turn: what that host says is not about this site.
+// lasts until the answer's body is read to its end or closed. A redirect to
+// another host, or from https to http, passes without a turn, since what that
+// host says is not about this site. It takes no key along: nothing of the
+// request but what it accepts, and none with a body is sent there.
 func (s *Site) Wrap(next http.RoundTripper) http.RoundTripper {
 	return &transport{site: s, next: next}
 }
@@ -26,7 +28,18 @@ type transport struct {
 
 func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if elsewhere(req) {
-		return t.next.RoundTrip(req)
+		if req.Body != nil && req.Body != http.NoBody {
+			_ = req.Body.Close()
+			return nil, errors.New("site: a redirect to another host would take the content of the request along")
+		}
+		bare := req.Clone(req.Context())
+		bare.Header = http.Header{}
+		for _, name := range []string{"Accept", "Accept-Encoding", "Accept-Language", "Range", "User-Agent"} {
+			if v := req.Header.Values(name); v != nil {
+				bare.Header[name] = v
+			}
+		}
+		return t.next.RoundTrip(bare)
 	}
 	turn, err := t.site.Enter(req.Context())
 	if err != nil {
@@ -61,13 +74,13 @@ func (t *transport) CloseIdleConnections() {
 }
 
 // elsewhere reports whether req follows a redirect to another host than the
-// one the app asked.
+// one the app asked, or to one without its encryption.
 func elsewhere(req *http.Request) bool {
 	asked := req
 	for asked.Response != nil && asked.Response.Request != nil {
 		asked = asked.Response.Request
 	}
-	return !strings.EqualFold(asked.URL.Hostname(), req.URL.Hostname())
+	return !strings.EqualFold(asked.URL.Hostname(), req.URL.Hostname()) || asked.URL.Scheme == "https" && req.URL.Scheme != "https"
 }
 
 type body struct {
