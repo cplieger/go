@@ -9,29 +9,6 @@ Your UI package declares its pages once, as the `[]httpserver.Page` it passes to
 - `PagesFile`, `pages.gen.ts` by default, the page table your router imports.
 - `PageCorpusFile`, `pages.corpus.gen.json` by default, the paths your router's test checks.
 
-```go
-//go:generate go run ./cmd/bundle -pages
-//go:generate go run ./cmd/bundle
-```
-
-```go
-// writePages is what the flag -pages runs. pages is also Config.Pages.
-func writePages(pages []webbundle.Page) error {
-	table, err := webbundle.RenderPages(pages, "/api")
-	if err != nil {
-		return err
-	}
-	corpus, err := webbundle.RenderPageCorpus(pages, "/api")
-	if err != nil {
-		return err
-	}
-	return errors.Join(
-		os.WriteFile("web/pages.gen.ts", table, 0o644),
-		os.WriteFile("web/pages.corpus.gen.json", corpus, 0o644),
-	)
-}
-```
-
 `Build` renders both again and fails when either file is missing or differs, with an error that says to run `go generate`. A page added on the server therefore cannot ship without the router knowing it.
 
 Both functions refuse what `httpserver.NewPageMatcher` refuses, such as two conflicting patterns, a page at or under the API prefix, or an empty prefix, naming a page by its place in `Pages` ([What a build refuses](checks.md)). They also refuse a page named `__proto__`, because that key would set the TypeScript object's prototype instead of adding a page.

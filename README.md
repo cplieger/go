@@ -8,24 +8,14 @@ go get github.com/cplieger/go/<module>@latest
 
 A module with a TypeScript half keeps it in `<module>/web` and publishes it to npm and JSR as `@cplieger/<module>`, at the module's version.
 
-Nothing here imports a cplieger repository outside this one, but for [`parts`](parts), which stands on [bolttable](https://github.com/cplieger/bolttable).
+Nothing here imports a cplieger repository outside this one.
 
 ## Modules
-
-### The next form
-
-| Module | What it does |
-| --- | --- |
-| [core](core) | Files that survive a crash, sealed secrets, settings, logs, untrusted text, links, JSON and XML for Go services, with nothing but the standard library. Early test version; it replaces the single modules below. |
-| [process](process) | What a running Go service needs around its work: background jobs, open problems, its own calls as commands on the server, health and numbers. Early test version; it replaces `scheduler`, `health`, `measure` and `ownersock`. |
-| [outbound](outbound) | Calls from a Go service to others: retries, the JSON APIs of other programs, one pace per site, addresses from strangers, kept answers, browser messages. Early test version; it replaces `httpclient`, `ssrf`, `httpcache`, `callgate`, `proxyrule` and `webpush`. |
-| [parts](parts) | What several apps have, ready to plug into their calls and commands: jobs, open problems, messages to people, settings, copies, a new key. Stands on `api` and [bolttable](https://github.com/cplieger/bolttable). Early test version; it replaces `jobhttp` and `toast`. |
 
 ### Untrusted input
 
 | Module | What it does |
 | --- | --- |
-| [api](api) | One list of calls becomes a checked HTTP API, its description and its page code. Early test version. |
 | [`textsafe`](textsafe) | Keeps untrusted text from forging your Go log lines, starting terminal escapes or reordering what a reader sees in a JSON document or report, and reads an HTTP request's bearer credential. |
 | [`urlform`](urlform) | Tells your Go code which host a browser opens for an untrusted URL, or that it cannot vouch for one, before you publish or match the link. |
 | [`ssrf`](ssrf) | Keeps your Go service's outbound requests off private networks and cloud metadata endpoints, by checking URLs before you fetch and every address at connect time. |

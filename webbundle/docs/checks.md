@@ -21,7 +21,7 @@ This page lists every case `Build` refuses, for a developer reading one of its e
 ## Pages
 
 - a page table `httpserver.NewPageMatcher` refuses, or a page named `__proto__`
-- a page table or page corpus under `Src` that is missing while `Pages` is set, or differs from what `Pages` and `APIPrefix` render
+- a page table or page corpus under `Src` that is missing, or differs from what `Pages` and `APIPrefix` render
 
 Run `go generate` to write both files again. [Pages](pages.md) describes them.
 

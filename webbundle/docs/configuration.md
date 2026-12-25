@@ -12,8 +12,8 @@ This page lists every field of `Config` and `Entry`, for a developer writing an 
 | `Entries` | none | The entries to build, 32 at most |
 | `Pages` | none | Your UI package's pages as `[]Page`: the table you pass to `SPA`, each converted with `webbundle.Page(p)` |
 | `APIPrefix` | required | The API's path prefix, such as `/api`, as in `httpserver.SPAConfig` |
-| `PagesFile` | `pages.gen.ts` | The committed TypeScript page table. An app with no `Pages` needs none |
-| `PageCorpusFile` | `pages.corpus.gen.json` | The committed page corpus. An app with no `Pages` needs none |
+| `PagesFile` | `pages.gen.ts` | The committed TypeScript page table |
+| `PageCorpusFile` | `pages.corpus.gen.json` | The committed page corpus |
 | `Packages` | `["@cplieger/*"]` | The npm packages a bundle may include, as `path.Match` patterns |
 | `Define` | none | esbuild defines, each value a JSON value. `BUNDLE_URLS` and `CP_BUILD` are reserved |
 | `Brand` | required | The app's mark, an `.svg` file every icon is drawn from, its `Fill`, and optional `Tile`, `Maskable` and `Monochrome` overrides. See [Icons, the head block and the manifest](icons.md#the-brand-block) |
@@ -56,31 +56,38 @@ The URL is one file at the root ending in `.js`. Its name may differ from the en
 
 ## The service worker entry
 
-An app that wants its files kept in the browser, so that it opens without a network, marks its service worker with `Precache`:
+`@cplieger/ui`'s controller registers the service worker at `/sw.js`, so every app has this entry:
 
 ```go
-webbundle.Entry{Name: "sw", Path: "src/sw.ts", Kind: webbundle.Classic, URL: "/sw.js", Precache: true}
+webbundle.Entry{Name: "sw", Path: "src/sw.ts", Kind: webbundle.Classic, URL: "/sw.js", Precache: true,
+	Allow: []string{"@cplieger/ui/worker"}}
 ```
 
-An app on `@cplieger/ui/pages` needs none. Its worker for messages is [an entry at its own URL](#an-entry-at-its-own-url).
+Its source is two statements and the declaration of `CP_BUILD`:
 
-After every other file of the tree is written, `Build` puts one statement defining `CP_BUILD` at the top of the entry's output, after a leading `"use strict"` directive: the build's id, the app's short name, the files to precache and the notification icons. [The output tree](output-tree.md#cp_build) lists its members. An `Allow` keeps code of the page out of the worker (see [Forbid and Allow](#forbid-and-allow)). `Precache` is taken only on a classic entry whose `URL` is `/sw.js`, so a tree has at most one, and no shell may name it: a page loading it would run the worker's code in a window.
+```ts
+import { startWorker } from "@cplieger/ui/worker";
+declare const CP_BUILD: import("@cplieger/ui/worker").Build;
+startWorker(self, CP_BUILD);
+```
 
-A build with no precache entry writes no `CP_BUILD`.
+After every other file of the tree is written, `Build` puts one statement defining `CP_BUILD` at the top of the entry's output, after a leading `"use strict"` directive: the build's id, the app's short name, the files to precache and the notification icons. [The output tree](output-tree.md#cp_build) lists its members. The `Allow` takes every file ui's worker reaches inside `@cplieger/ui` (see [Forbid and Allow](#forbid-and-allow)), and refuses your own files and any other package, so no DOM code reaches the worker. `Precache` is taken only on a classic entry whose `URL` is `/sw.js`, so a tree has at most one, and no shell may name it: a page loading it would run the worker's code in a window.
+
+A build with no precache entry writes no `CP_BUILD`. `Build` allows that for a test fixture or a tool, but an app needs the entry: without it, ui's controller registers a `/sw.js` the server answers `404`, and the app has no service worker.
 
 ## Forbid and Allow
 
-`Forbid` keeps code out of an entry that must not hold it. A shared worker's entry can forbid `@cplieger/ui` and your own `src/dom` folder, so no DOM code reaches the worker. `Allow` holds an entry to the files it names. A script that sets the theme before the first paint blocks rendering, so its entry can allow only the module it imports, such as `@cplieger/ui/link`, and any other file it pulls in fails the build. The entry's own file never counts against either list, and neither does a file whose code the entry does not ship: an import of `@cplieger/ui/link` that pulls in a module whose exports the script never uses stays within an `Allow` of `@cplieger/ui/link`. [What a build refuses](checks.md#imports) says which files ship.
+`Forbid` keeps code out of an entry that must not hold it. A shared worker's entry can forbid `@cplieger/ui` and your own `src/dom` folder, so no DOM code reaches the worker. `Allow` holds an entry to the files it names. A script that sets the theme before the first paint blocks rendering, so its entry can allow only `@cplieger/ui/theme`, and any other file it pulls in fails the build. The entry's own file never counts against either list, and neither does a file whose code the entry does not ship: an import of `@cplieger/ui/theme` that pulls in a module whose exports the script never uses stays within an `Allow` of `@cplieger/ui/theme`. [What a build refuses](checks.md#imports) says which files ship.
 
 Both lists take the same items:
 
 | Item | Matches |
 | --- | --- |
 | `@cplieger/ui`, `lit` | every file of that npm package |
-| `@cplieger/ui/link` | the file an import of `@cplieger/ui/link` resolves to, through the package's `exports`, and every file of the same package on that file's import graph, in every installed copy of the package. A style entry resolves it as a CSS `@import` does, a script entry as an `import` statement does |
+| `@cplieger/ui/theme` | the file an import of `@cplieger/ui/theme` resolves to, through the package's `exports`, and every file of the same package on that file's import graph, in every installed copy of the package. A style entry resolves it as a CSS `@import` does, a script entry as an `import` statement does |
 | `src/wire` | that file or folder under `Src` and everything under it, by whole path segments, so `src/wire` does not cover `src/wirelike.ts` |
 | `./lit/core` | a path under `Src` whose first segment is also the name of an installed package |
 
-An export item covers only files of its own package: a file of another package or of your app that the export's file imports is judged by its own item. So an entry allowing only `@cplieger/ui/link` takes every file of ui that one imports, and fails on any file of your app or of another package. Forbidding an export forbids what that export's file reaches inside its package, too.
+An export item covers only files of its own package: a file of another package or of your app that the export's file imports is judged by its own item. So an entry allowing only `@cplieger/ui/worker` takes every file ui's worker imports, and fails on any file of your app or of another package. Forbidding an export forbids what that export's file reaches inside its package, too.
 
 An item that exists under `Src` is a path. Any other item is a package or a file a package exports. An item that can match nothing fails the build before anything is built: an empty item or `.`, a path leaving `Src`, a path under `node_modules` (name the package instead), a package `Packages` does not match, a package file that resolves to no file or to another package's file, and a path that is also a package name, written without `./`.
