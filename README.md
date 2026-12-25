@@ -12,6 +12,12 @@ Nothing here imports a cplieger repository outside this one.
 
 ## Modules
 
+### The next form
+
+| Module | What it does |
+| --- | --- |
+| [core](core) | Files that survive a crash, sealed secrets, settings, logs, untrusted text, links, JSON and XML for Go services, with nothing but the standard library. Early test version; it replaces the single modules below. |
+
 ### Untrusted input
 
 | Module | What it does |
