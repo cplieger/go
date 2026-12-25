@@ -5,7 +5,7 @@ go 1.27.5
 require (
 	github.com/cplieger/go/errcode v1.0.0-dev.9
 	github.com/cplieger/go/filesafe v1.3.0-dev.18
-	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.64
+	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.66
 	github.com/cplieger/go/httpwire v1.0.0-dev.90
 	github.com/cplieger/go/jsonx/v2 v2.0.0-dev.2
 	github.com/cplieger/go/sealed/v2 v2.0.0-dev.17
