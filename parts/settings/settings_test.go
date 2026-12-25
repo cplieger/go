@@ -122,8 +122,11 @@ const every = "feed.read feed.edit look.edit"
 // Each sees and changes only what they may.
 func TestWhoMay(t *testing.T) {
 	a := start(t)
-	_, _, tag := a.ask(t, every, "GET", "/feed", "", "")
-	if s, b, _ := a.ask(t, every, "PUT", "/feed", `{"url":"https://a.example","key":{"value":"hidden"}}`, tag); s != 200 || !strings.Contains(b, `"key":{"set":true}`) || !strings.Contains(b, `"by":"ann"`) {
+	_, unsaved, tag := a.ask(t, every, "GET", "/feed", "", "")
+	if strings.Contains(unsaved, `"at"`) || !strings.Contains(unsaved, `"by":""`) {
+		t.Error("before anybody has saved:", unsaved)
+	}
+	if s, b, _ := a.ask(t, every, "PUT", "/feed", `{"url":"https://a.example","key":{"value":"hidden"}}`, tag); s != 200 || !strings.Contains(b, `"key":{"set":true}`) || !strings.Contains(b, `"by":"ann"`) || !strings.Contains(b, `"at":"20`) {
 		t.Fatal(s, b)
 	}
 	_, export, _ := a.ask(t, every, "GET", "/export", "", "")
