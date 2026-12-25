@@ -34,6 +34,7 @@ import (
 	"github.com/cplieger/bolttable/v2"
 	"github.com/cplieger/go/api"
 	"github.com/cplieger/go/core/sealed"
+	"github.com/cplieger/go/outbound/hook"
 )
 
 const (
@@ -112,6 +113,13 @@ type Config struct { //nolint:govet // fieldalignment: the fields stand in the o
 	// it was added with; the app tells when that ends (Ended, SignedOut).
 	SessionOf func(ctx context.Context) int64
 	Proxy     func(*http.Request) (*url.URL, error) // nil goes out directly
+
+	// The page's sentences, the file cp-message-words writes. Without it a
+	// message says what its kind says about itself.
+	Words []byte
+	// The ways out of the app beside the browsers, such as a chat; nil for
+	// none. Site is then the address its links begin with, http too.
+	Ways *WaySettings
 }
 
 // Messages is an app's messages.
@@ -123,7 +131,13 @@ type Messages struct { //nolint:govet // fieldalignment: there is one
 	now    func() time.Time
 	wake   chan struct{}
 	mu     sync.Mutex
-	lately map[string][]time.Time // when a kind was sent to a person, for the rule of five
+	lately map[string][]time.Time // when a kind was sent to a person or a way, for the rule of five
+	words  words
+
+	out      *hook.Sender // nil without Ways
+	tellWays func()
+	wakeOut  chan struct{}
+	sending  map[string]bool // the ways that are being sent to
 }
 
 // New opens an app's messages and gives the calls that belong to them. Its
@@ -135,14 +149,17 @@ func New(ctx context.Context, kept *Kept, cfg Config) (*Messages, []api.Call, er
 	case cfg.Log == nil:
 		cfg.Log = slog.Default()
 	}
-	seen := map[string]bool{}
-	for _, k := range cfg.Kinds {
-		if k.Name == "" || seen[k.Name] || !slices.Contains(k.Level.Values(), string(k.Level)) {
-			return nil, nil, fmt.Errorf("messages: the kind %q needs a name of its own and a level", k.Name)
-		}
-		seen[k.Name] = true
+	if err := checkKinds(cfg.Kinds); err != nil {
+		return nil, nil, err
 	}
-	m := &Messages{cfg: cfg, kept: kept, tell: func(...string) {}, now: time.Now, wake: make(chan struct{}, 1), lately: map[string][]time.Time{}}
+	said, err := readWords(cfg.Words)
+	if err != nil {
+		return nil, nil, err
+	}
+	m := &Messages{
+		cfg: cfg, kept: kept, tell: func(...string) {}, now: time.Now, wake: make(chan struct{}, 1), lately: map[string][]time.Time{},
+		words: said, tellWays: func() {}, wakeOut: make(chan struct{}, 1), sending: map[string]bool{},
+	}
 	var shows []string
 	if cfg.Changes != nil {
 		m.tell = cfg.Changes.Kind(Changed, api.SignedIn).Changed
@@ -152,13 +169,32 @@ func New(ctx context.Context, kept *Kept, cfg Config) (*Messages, []api.Call, er
 		if cfg.SessionOf == nil {
 			return nil, nil, errors.New("messages: browser messages need SessionOf, or a browser that is signed out goes on showing them")
 		}
-		var err error
 		if m.push, err = newPusher(ctx, m); err != nil {
 			return nil, nil, err
 		}
 	}
 	calls := m.calls(shows)
+	if cfg.Ways != nil {
+		m.out = hook.New(cfg.App, cfg.Proxy)
+		if cfg.Changes != nil {
+			changed := cfg.Changes.Kind(WaysChanged, cfg.Ways.read)
+			m.tellWays = func() { changed.Changed() }
+		}
+		cfg.Ways.m.Store(m)
+		calls = append(calls, m.wayCalls()...)
+	}
 	return m, calls, nil
+}
+
+func checkKinds(all []Kind) error {
+	seen := map[string]bool{}
+	for _, k := range all {
+		if k.Name == "" || seen[k.Name] || !slices.Contains(k.Level.Values(), string(k.Level)) {
+			return fmt.Errorf("messages: the kind %q needs a name of its own and a level", k.Name)
+		}
+		seen[k.Name] = true
+	}
+	return nil
 }
 
 func (m *Messages) kind(name string) (Kind, bool) {
@@ -192,7 +228,12 @@ func (m *Messages) Raise(tx *bolttable.Tx, msg Message) error {
 		return err
 	}
 	now := m.now()
-	r := &row{ID: id, Kind: msg.Kind, Subject: msg.Subject, Values: plain(msg.Values), To: msg.To, Person: msg.Person, At: now, Due: now.Add(wait)}
+	values := plain(msg.Values)
+	err = m.raiseOut(tx, &k, &msg, values, now)
+	if err != nil {
+		return err
+	}
+	r := &row{ID: id, Kind: msg.Kind, Subject: msg.Subject, Values: values, To: msg.To, Person: msg.Person, At: now, Due: now.Add(wait)}
 	if k.Always {
 		r.Due = now
 	}
@@ -229,6 +270,9 @@ func plain(values map[string]any) map[string]any {
 // when there is none.
 func (m *Messages) Settle(tx *bolttable.Tx, kind, subject string) error {
 	if _, err := m.drop(tx, kind, subject, 0); err != nil {
+		return err
+	}
+	if err := m.settleOut(tx, kind, subject); err != nil {
 		return err
 	}
 	return m.after(tx)
@@ -280,6 +324,7 @@ func (m *Messages) after(tx *bolttable.Tx) error {
 	return tx.AfterCommit(func(context.Context) {
 		m.tell()
 		m.stir()
+		m.stirOut()
 	})
 }
 

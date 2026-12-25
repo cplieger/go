@@ -17,6 +17,9 @@ type Kept struct {
 	wishes    *bolttable.Table[uint64, Wish]
 	devices   *bolttable.Table[string, device]
 	own       *bolttable.Table[string, string]
+	out       *bolttable.Table[string, outgoing]
+	outDue    *bolttable.Index[string, outgoing]
+	results   *bolttable.Table[string, MessageWayResult]
 	browsers  *bolttable.Namespace
 }
 
@@ -41,7 +44,8 @@ type (
 // Define adds the messages to an app's store. id is a word of the app's own,
 // such as "subflux.messages".
 //
-// The browsers and the key for them stay out of every copy: a copy that is
+// The browsers and the key for them stay out of every copy, and so does what is
+// on its way to a chat: a copy that is
 // brought back must not bring back a phone that was signed out since, and
 // whoever finds a copy must not be able to send to one.
 func Define(s *bolttable.Schema, id string) (*Kept, error) {
@@ -69,6 +73,10 @@ func Define(s *bolttable.Schema, id string) (*Kept, error) {
 	try("the devices", e)
 	k.own, e = bolttable.DefineTable(k.browsers, "messages-own", bolttable.StringKey{}, bolttable.JSON[string](), bolttable.TableOptions{ID: id + "-own"})
 	try("the key", e)
+	k.out, e = bolttable.DefineTable(k.browsers, "messages-out", bolttable.StringKey{}, bolttable.JSON[outgoing](), bolttable.TableOptions{ID: id + "-out"})
+	try("what goes out", e)
+	k.results, e = bolttable.DefineTable(k.browsers, "messages-results", bolttable.StringKey{}, bolttable.JSON[MessageWayResult](), bolttable.TableOptions{ID: id + "-results"})
+	try("the last results", e)
 	if err != nil {
 		return nil, err
 	}
@@ -83,6 +91,14 @@ func Define(s *bolttable.Schema, id string) (*Kept, error) {
 		return []bolttable.Entry{{Key: dueKey(r.Due)}}, nil
 	})
 	try("what is due", e)
+	k.outDue, e = bolttable.DefineIndex(k.out, "due", bolttable.IndexOptions{}, func(_ string, o *outgoing) ([]bolttable.Entry, error) {
+		if o.Due.IsZero() {
+			return nil, nil
+		}
+		return []bolttable.Entry{{Key: dueKey(o.Due)}}, nil
+	})
+	try("what goes out next", e)
+	try("the end of what went out", bolttable.DefineEnd(k.out, bolttable.EndOptions[string, outgoing]{At: func(_ string, o *outgoing) time.Time { return o.At.Add(stays) }}))
 	try("the end of a message", bolttable.DefineEnd(k.rows, bolttable.EndOptions[uint64, row]{At: func(_ uint64, r *row) time.Time { return r.At.Add(stays) }}))
 	try("the end of a browser", bolttable.DefineEnd(k.devices, bolttable.EndOptions[string, device]{At: func(_ string, d *device) time.Time { return d.Last }}))
 	try("the end of a look", bolttable.DefineEnd(k.looked, bolttable.EndOptions[string, look]{At: func(_ string, l *look) time.Time { return l.At.Add(stays) }}))

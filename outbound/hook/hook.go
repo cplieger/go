@@ -16,6 +16,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
@@ -37,6 +38,13 @@ type Way struct {
 	Body    string // JSON
 }
 
+// Format shows nothing of it for any verb: a person can have written the key
+// right into the header or the body.
+func (Way) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, "[a way out]") }
+
+// LogValue is the same for a log.
+func (Way) LogValue() slog.Value { return slog.StringValue("[a way out]") }
+
 // FieldError is what is wrong with a Way. Its text never shows what stands in the
 // field.
 type FieldError struct {
@@ -55,7 +63,7 @@ const (
 
 	bodyMost   = 8000
 	fillIn     = "CHANGE-ME" // what a ready-made text leaves to the person
-	inTheirWay = "Host Content-Length Content-Type Content-Encoding Transfer-Encoding Connection Upgrade Trailer Te"
+	inTheirWay = "Host Content-Length Content-Type Content-Encoding Transfer-Encoding Connection Upgrade Trailer Te User-Agent Accept-Encoding"
 )
 
 // Check says what a person must still change before anything is sent.
@@ -69,15 +77,16 @@ func (w *Way) Check() error {
 	if len(w.Body) > bodyMost {
 		return &FieldError{inBody, malformed, fmt.Sprintf("it is longer than %d characters", bodyMost)}
 	}
-	if _, err := fill(w.Body, w.names(&Message{})); err != nil {
+	_, used, err := fill(w.Body, w.names(&Message{}))
+	if err != nil {
 		return err
 	}
-	used := false
+	path, _, _ := strings.Cut(w.Address.Reveal(), "#")
+	used = used || strings.Contains(path+w.Header, keyName)
 	for _, f := range [][2]string{{inAddress, w.Address.Reveal()}, {inHeader, w.Header}, {inBody, w.Body}} {
 		if strings.Contains(f[1], fillIn) {
 			return &FieldError{f[0], "fill_in", "it still holds " + fillIn}
 		}
-		used = used || strings.Contains(f[1], keyName)
 	}
 	switch {
 	case used && w.Key.IsZero():
@@ -106,6 +115,10 @@ func (w *Way) Unencrypted() bool {
 
 func (w *Way) address() (*url.URL, error) {
 	text := strings.TrimSpace(w.Address.Reveal())
+	_, rest, _ := strings.Cut(text, "://")
+	if host := rest[:min(len(rest), firstOf(rest, "/?#"))]; strings.Contains(host, keyName) {
+		return nil, &FieldError{inAddress, malformed, "the key cannot be a part of the host"}
+	}
 	path, query, _ := strings.Cut(text, "?")
 	text = strings.ReplaceAll(path, keyName, url.PathEscape(w.Key.Reveal())) + strings.TrimPrefix(text, path)
 	if query != "" {
@@ -120,6 +133,13 @@ func (w *Way) address() (*url.URL, error) {
 	}
 	u.Fragment, u.RawFragment = "", ""
 	return u, nil
+}
+
+func firstOf(s, chars string) int {
+	if i := strings.IndexAny(s, chars); i >= 0 {
+		return i
+	}
+	return len(s)
 }
 
 func (w *Way) header() (name, value string, err error) {
@@ -139,16 +159,16 @@ func (w *Way) header() (name, value string, err error) {
 
 // Sender sends messages of one app. It is safe for concurrent use.
 type Sender struct {
-	client *http.Client
-	agent  string
+	over  http.RoundTripper
+	agent string
 }
 
 // New is a Sender for an app of this name, which is what the other side sees
 // as User-Agent; some refuse a request without one. proxy may be nil.
 func New(app string, proxy func(*http.Request) (*url.URL, error)) *Sender {
-	c := httpclient.New(15*time.Second, httpclient.WithProxy(proxy))
-	c.CheckRedirect = httpclient.RefuseAllRedirects // it would take the key along
-	return &Sender{client: c, agent: app}
+	t := httpclient.Transport(httpclient.WithProxy(proxy))
+	t.DisableKeepAlives = true // messages are rare, and an open connection could still say something
+	return &Sender{over: t, agent: app}
 }
 
 // Send sends m once. Its error is a *[FieldError] or an *[Error]; neither shows the
@@ -166,25 +186,29 @@ func (s *Sender) Send(ctx context.Context, w *Way, m *Message) error {
 	if err != nil {
 		return err
 	}
-	body, err := fill(w.Body, w.names(m))
+	body, _, err := fill(w.Body, w.names(m))
 	if err != nil {
 		return err
 	}
+	ctx, stop := context.WithTimeout(ctx, 15*time.Second)
+	defer stop()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, to.String(), bytes.NewReader(body))
 	if err != nil {
 		return &FieldError{inAddress, malformed, "it is no address"}
 	}
+	req.GetBody = nil // net/http must not send it again by itself
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", s.agent)
 	if name != "" {
 		req.Header.Set(name, value)
 	}
-	resp, err := s.client.Do(req)
+	// Not an http.Client: that would look at where a redirect leads. The answer
+	// is closed unread, however long it would go on.
+	resp, err := s.over.RoundTrip(req)
 	if err != nil {
-		return &Error{Code: Unreachable, Cause: httpclient.CauseOf(err)}
+		return &Error{Code: Unreachable, Cause: httpclient.CauseOf(&url.Error{Op: "Post", Err: err})}
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10)) // so that the connection can be used again
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		return nil
 	}
@@ -202,7 +226,7 @@ const (
 	TooMany     Code = "too_many"    // 429
 	Refused     Code = "refused"     // another 4xx: the service does not like the text
 	Elsewhere   Code = "elsewhere"   // 3xx: the address leads to another one, and is not followed
-	TheirFault  Code = "their_fault" // 5xx
+	TheirFault  Code = "their_fault" // 5xx, 408, or what is no answer to a message
 )
 
 // Values lists the codes.
@@ -239,7 +263,7 @@ func codeOf(status int) Code {
 		return NotFound
 	case status == http.StatusTooManyRequests:
 		return TooMany
-	case status >= 500:
+	case status == http.StatusRequestTimeout, status < 300, status >= 500:
 		return TheirFault
 	case status >= 400:
 		return Refused

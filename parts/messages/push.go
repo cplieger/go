@@ -16,10 +16,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"regexp"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -44,16 +42,14 @@ const (
 
 // device is a browser that shows messages for one person.
 type device struct { //nolint:govet // fieldalignment: the fields stand in the order they are read in
-	Person  int64  `json:"person"`
-	Session int64  `json:"session,omitempty"` // the sign-in it was added with
-	Host    string `json:"host"`              // the browser's service
-	Sub     string `json:"sub"`               // its address there and its keys, sealed: never told, never logged
-	Name    string `json:"name"`
-	Private bool   `json:"private,omitempty"`
-	Lang    string `json:"lang"`
-	// The page's own sentences for messages, in the language of this browser.
-	Words map[string]string `json:"words"`
-	Added time.Time         `json:"added"`
+	Person  int64     `json:"person"`
+	Session int64     `json:"session,omitempty"` // the sign-in it was added with
+	Host    string    `json:"host"`              // the browser's service
+	Sub     string    `json:"sub"`               // its address there and its keys, sealed: never told, never logged
+	Name    string    `json:"name"`
+	Private bool      `json:"private,omitempty"`
+	Lang    string    `json:"lang"`
+	Added   time.Time `json:"added"`
 	// Signed out, it still hears until then of changes of the sign-in.
 	Last time.Time `json:"last,omitzero"`
 }
@@ -247,10 +243,6 @@ type (
 			// it stays as it is, and a browser that is not known shows none.
 			Private *bool  `json:"private,omitempty"`
 			Lang    string `json:"lang" min:"2" max:"35"`
-			// The page's sentences: for each kind one with {name} for a value,
-			// and as "<kind>.name" one without any; "other" for a kind it does
-			// not know, "more" for the rest of many, and "try".
-			Words map[string]string `json:"words"`
 		}
 	}
 	deviceRef struct {
@@ -339,7 +331,7 @@ func (p *pusher) add(ctx context.Context, in addBody) (MessageDevice, error) { /
 	}
 	d := &device{
 		Person: person, Session: p.cfg.SessionOf(ctx), Host: service.Host, Sub: shut,
-		Name: textsafe.Line(b.Name, 100), Private: b.Private == nil || *b.Private, Lang: b.Lang, Words: p.words(b.Words), Added: p.now(),
+		Name: textsafe.Line(b.Name, 100), Private: b.Private == nil || *b.Private, Lang: b.Lang, Added: p.now(),
 	}
 	id := deviceID(b.Endpoint)
 	err = p.cfg.DB.Update(ctx, func(tx *bolttable.Tx) error {
@@ -384,24 +376,6 @@ func (p *pusher) room(tx *bolttable.Tx, person int64) error {
 		err = api.Refuse(TooManyDevices, "")
 	}
 	return err
-}
-
-// words takes the sentences there is a use for.
-func (p *pusher) words(given map[string]string) map[string]string {
-	out := map[string]string{}
-	take := func(name string) {
-		if w := textsafe.Line(given[name], 300); w != "" {
-			out[name] = w
-		}
-	}
-	take("other")
-	take("more")
-	take("try")
-	for _, k := range p.cfg.Kinds {
-		take(k.Name)
-		take(k.Name + ".name")
-	}
-	return out
 }
 
 // shut seals the address and the keys of a browser, and subscription opens them.
@@ -487,15 +461,20 @@ func (p *pusher) try(ctx context.Context, in deviceRef) (MessageTried, error) {
 		return MessageTried{failed}, nil
 	}
 	defer free()
-	end, _ := p.send(ctx, &found{in.ID, d}, p.pack(&d, &shown{body: d.Words["try"], to: "/", tag: "try"}), webpush.UrgencyHigh, "try")
+	end, _ := p.send(ctx, &found{in.ID, d}, p.pack(&d, &shown{body: cmp.Or(p.words.in(d.Lang)["try"], "It works."), to: "/", tag: "try"}), webpush.UrgencyHigh, "try")
 	return MessageTried{end}, nil
 }
 
 // ---- sending ----
 
-// Run sends the browsers' messages until ctx ends. Without browser messages
-// it only waits.
+// Run sends what goes to the browsers and the ways until ctx ends. Without
+// either it only waits.
 func (m *Messages) Run(ctx context.Context) error {
+	if m.out != nil {
+		var ways sync.WaitGroup
+		ways.Go(func() { m.runOut(ctx) })
+		defer ways.Wait()
+	}
 	if m.push == nil {
 		<-ctx.Done()
 		return nil
@@ -589,7 +568,7 @@ func (p *pusher) take(tx *bolttable.Tx, now, until time.Time) (due []row, next t
 func (p *pusher) dueUntil(tx *bolttable.Tx, until time.Time) (ids []uint64, next time.Duration, err error) {
 	next = time.Hour
 	err = p.kept.byDue.Scan(tx.Read(), bolttable.Range{}, func(h bolttable.IndexHit[uint64]) (bool, error) {
-		at := time.Unix(0, int64(binary.BigEndian.Uint64(h.IndexKey))) //nolint:gosec // G115: written by dueKey
+		at := dueTime(h.IndexKey)
 		if at.After(until) {
 			next = min(next, at.Sub(until))
 			return false, nil
@@ -653,7 +632,7 @@ func (p *pusher) each(ctx context.Context, r *row) error {
 		}); err != nil {
 			return err
 		}
-		nth := sync.OnceValue(func() int { return p.count(person, k.Name) })
+		nth := sync.OnceValue(func() int { return p.often(fmt.Sprintf("%d %s", person, k.Name)) })
 		for i := range devices {
 			all.Go(func() {
 				p.deliver(ctx, &parcel{device: devices[i].id, host: devices[i].Host, person: person, kind: &k, row: r, nth: nth})
@@ -670,24 +649,6 @@ func (p *pusher) audience(ctx context.Context, k *Kind, r *row) ([]int64, error)
 		return all, err
 	}
 	return slices.DeleteFunc(slices.Clone(all), func(one int64) bool { return one != r.Person }), nil
-}
-
-// count says the how many-th of a kind this is for a person lately.
-func (p *pusher) count(person int64, kind string) int {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	now := p.now()
-	for key, at := range p.lately {
-		at = slices.DeleteFunc(at, func(t time.Time) bool { return now.Sub(t) >= sameWithin })
-		if p.lately[key] = at; len(at) == 0 {
-			delete(p.lately, key)
-		}
-	}
-	key := fmt.Sprintf("%d %s", person, kind)
-	if len(p.lately[key]) <= sameKind+1 {
-		p.lately[key] = append(p.lately[key], now)
-	}
-	return len(p.lately[key])
 }
 
 // parcel is one message on its way to one browser.
@@ -740,7 +701,7 @@ func (p *pusher) attempt(ctx context.Context, x *parcel) (again bool, after time
 	if !open || !slices.Contains(people, x.person) {
 		return false, 0
 	}
-	s := shown{d.sentence(x.kind, x.row.Values), x.row.To, p.tagOf(x.person, x.row.Kind, x.row.Subject), ""}
+	s := shown{p.sentence(&d, x.kind, x.row.Values), x.row.To, p.tagOf(x.person, x.row.Kind, x.row.Subject), ""}
 	n := 0
 	if !x.kind.Always {
 		n = x.nth()
@@ -749,7 +710,7 @@ func (p *pusher) attempt(ctx context.Context, x *parcel) (again bool, after time
 	case n > sameKind+1:
 		return false, 0 // they were told that there are more
 	case n > sameKind:
-		s = shown{d.Words["more"], "/", p.tagOf(x.person, "more", x.row.Kind), ""}
+		s = shown{cmp.Or(p.words.in(d.Lang)["more"], "There are more."), "/", p.tagOf(x.person, "more", x.row.Kind), ""}
 	}
 	if d.Last.IsZero() {
 		s.unseen = p.unseen(ctx, x.person)
@@ -887,28 +848,15 @@ func (p *pusher) lost(ctx context.Context, d *found) MessageTry {
 	return gone
 }
 
-var hole = regexp.MustCompile(`\{\w+\}`)
-
-// sentence fills the page's sentence for a kind. What comes from elsewhere
-// stays one short line of plain characters. A browser that is to show no
-// names, and a message about one's own sign-in, which stands on a locked
-// screen too, say only what kind of thing it is.
-func (d *device) sentence(k *Kind, values map[string]any) string {
-	bare := cmp.Or(d.Words[k.Name+".name"], d.Words["other"])
-	s := d.Words[k.Name]
-	if s == "" || d.Private || k.Always {
+// sentence is what a browser says. One that is to show no names, and a message
+// about one's own sign-in, which stands on a locked screen too, say only what
+// kind of thing it is.
+func (p *pusher) sentence(d *device, k *Kind, values map[string]any) string {
+	bare, whole := say(p.words.in(d.Lang), k, values, func(s string) string { return s })
+	if d.Private || k.Always {
 		return bare
 	}
-	whole := true
-	s = hole.ReplaceAllStringFunc(s, func(name string) string {
-		v, ok := values[strings.Trim(name, "{}")]
-		whole = whole && ok
-		return textsafe.Line(fmt.Sprint(v), 200)
-	})
-	if !whole { // a page of another version
-		return bare
-	}
-	return textsafe.Line(s, 1000)
+	return cmp.Or(whole, bare)
 }
 
 // pack writes a message the way every browser reads it: Safari shows it by
@@ -959,4 +907,8 @@ func (p *pusher) tagOf(person int64, kind, subject string) string {
 
 func dueKey(at time.Time) []byte {
 	return binary.BigEndian.AppendUint64(nil, uint64(at.UnixNano()))
+}
+
+func dueTime(key []byte) time.Time {
+	return time.Unix(0, int64(binary.BigEndian.Uint64(key))) //nolint:gosec // G115: written by dueKey
 }

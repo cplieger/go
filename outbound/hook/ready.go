@@ -14,7 +14,7 @@ type ReadyWay struct {
 func Ready() []ReadyWay {
 	return []ReadyWay{
 		{
-			"Discord", "Server Settings, Integrations, Webhooks: copy the whole address; the key is in it.", "",
+			"Discord", "Server Settings, Integrations, Webhooks: copy the whole address; the key is in it. With ?wait=true at its end Discord says when it did not keep a message.", "",
 			`{"content": "**{title}**\n{text}\n{link}", "allowed_mentions": {"parse": []}}`,
 		}, {
 			"Slack", "An app with Incoming Webhooks switched on: copy the whole address; the key is in it.", "",

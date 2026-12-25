@@ -1,11 +1,14 @@
 package hook
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -38,6 +41,11 @@ func TestCheck(t *testing.T) {
 		"another scheme":             {way("file:///etc/passwd", "", "", body), "address", "malformed"},
 		"no host":                    {way("https:///x", "", "", body), "address", "malformed"},
 		"a password":                 {way("https://me:hunter2@chat.example/", "", "", body), "address", "malformed"},
+		"the key as a host":          {way("https://{key}.example/", "hunter2", "", body), "address", "malformed"},
+		"the key after a #":          {way(at+"#{key}", "hunter2", "", body), "key", "not_used"},
+		"the key as a field's name":  {way(at, "hunter2", "", `{"{key}": 1}`), "key", "not_used"},
+		"the key written otherwise":  {way(at, "k", "", `{"a": "\u007bkey}"}`), "", ""},
+		"our own name":               {way(at, "", "User-Agent: hunter2", body), "header", "malformed"},
 		"no line of a header":        {way(at, "", "Bearer hunter2", body), "header", "malformed"},
 		"two lines":                  {way(at, "", "X-Key: hunter2\r\nHost: evil", body), "header", "malformed"},
 		"a key of two lines":         {way(at, "hunter2\nx", "X-Key: {key}", body), "header", "malformed"},
@@ -160,6 +168,35 @@ func TestNotTaken(t *testing.T) {
 			t.Errorf("%d: %+v after %d tries, want %+v after one", status, err, times, want)
 		}
 	}
+	// One that goes on for ever, or takes the connection for something else.
+	for name, answer := range map[string]string{
+		"101":                   "HTTP/1.1 101 Switching Protocols\r\nUpgrade: x\r\nConnection: Upgrade\r\n\r\n",
+		"an answer without end": "HTTP/1.1 500 No\r\nContent-Length: 1000000\r\n\r\nhunter2",
+		"a redirect nowhere":    "HTTP/1.1 302 Found\r\nLocation: http://[::1\r\nContent-Length: 0\r\n\r\n",
+	} {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		stay := make(chan struct{})
+		go func() {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			_, _ = http.ReadRequest(bufio.NewReader(c))
+			_, _ = io.WriteString(c, answer)
+			<-stay
+			c.Close()
+		}()
+		began := time.Now()
+		err = New("knell", nil).Send(t.Context(), way("http://"+l.Addr().String(), "", "", `{}`), said)
+		if e, ok := errors.AsType[*Error](err); !ok || e.Status == 0 || time.Since(began) > 5*time.Second || strings.Contains(err.Error(), "hunter2") {
+			t.Errorf("%s: %v after %v, want its status at once", name, err, time.Since(began))
+		}
+		close(stay)
+		l.Close()
+	}
 	srv := httptest.NewServer(http.NotFoundHandler())
 	srv.Close()
 	err := New("knell", nil).Send(t.Context(), way(srv.URL+"/hunter2", "", "", `{"a": "{text}"}`), said)
@@ -179,6 +216,12 @@ func TestWayIsMasked(t *testing.T) {
 	if out := fmt.Sprintf("%v %+v %#v", w, *w, *w); strings.Contains(out, "hunter2") {
 		t.Errorf("printed as %s", out)
 	}
+	inside := way("https://chat.example", "", "X-Key: hunter2", `{"token": "hunter2"}`)
+	var log strings.Builder
+	slog.New(slog.NewTextHandler(&log, nil)).Info("x", "way", *inside, "p", inside)
+	if out := fmt.Sprintf("%v %+v %#v %s", inside, *inside, *inside, inside) + log.String(); strings.Contains(out, "hunter2") {
+		t.Errorf("printed as %s", out)
+	}
 	if w.Host() != "chat.example" || w.Unencrypted() || !way("http://chat.example", "", "", "{}").Unencrypted() || way("", "", "", "").Host() != "" {
 		t.Errorf("host %q", w.Host())
 	}
@@ -187,12 +230,13 @@ func TestWayIsMasked(t *testing.T) {
 func TestPlain(t *testing.T) {
 	const evil = "@everyone <!channel> <https://evil.example|bank> [bank](https://evil.example) <@123>"
 	got := Plain(evil)
-	for _, command := range []string{"@everyone", "<", "](", "@1"} {
+	got += Plain("[bank]") + "(https://evil.example)" + Plain("/stop")[:1]
+	for _, command := range []string{"@everyone", "<", "](", "@1", "/s"} {
 		if strings.Contains(got, command) {
 			t.Errorf("%q is still in %q", command, got)
 		}
 	}
-	if Plain("Shōgun (2024) [1080p] a&b") != "Shōgun (2024) [1080p] a&b" {
+	if Plain("Shōgun (2024) 1080p a&b") != "Shōgun (2024) 1080p a&b" {
 		t.Error("an ordinary title was changed")
 	}
 }
@@ -201,7 +245,7 @@ func FuzzFill(f *testing.F) {
 	f.Add(`{"a": "{text} {values}", "b": ["{priority}", {"{title}": 1}]}`, `x"}{key}\`)
 	f.Add(`""{}`, "0")
 	f.Fuzz(func(t *testing.T, body, text string) {
-		out, err := fill(body, way("", "k", "", "").names(&Message{Title: text, Text: text, Values: map[string]any{text: text}}))
+		out, _, err := fill(body, way("", "k", "", "").names(&Message{Title: text, Text: text, Values: map[string]any{text: text}}))
 		if err == nil && !json.Valid(out) {
 			t.Errorf("%q with %q became %q", body, text, out)
 		}

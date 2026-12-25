@@ -22,6 +22,7 @@ import (
 
 	"github.com/cplieger/bolttable/v2"
 	"github.com/cplieger/bolttable/v2/bolttabletest"
+	"github.com/cplieger/bolttable/v2/settings"
 	"github.com/cplieger/go/api"
 	"github.com/cplieger/go/core/sealed"
 	"github.com/cplieger/go/outbound/webpush"
@@ -56,15 +57,20 @@ var testKinds = []Kind{
 	{Name: "signed_in", About: "Somebody signed in as you.", Level: Important, Always: true},
 }
 
+const testWords = `{"en": {"main_fails": "{name} fails on main.", "added": "{name} was added by {who}.", "main_fails.name": "A main branch fails.",
+	"signed_in": "Somebody signed in with {name}.", "signed_in.name": "Somebody signed in as you.", "other": "Something happened.", "more": "There are more.", "try": "It works.", "over": "Over: {text}"}}`
+
 func newWorld(t *testing.T) *world {
 	t.Helper()
 	w := &world{t: t, at: time.Now(), logs: &bytes.Buffer{}, push: pushtest.NewServer(t), holds: map[int64][]string{ann: {"repos.read"}, bob: {"repos.read"}, cat: {}}}
 	s := bolttable.Must(bolttable.NewSchema("app"))
 	kept := bolttable.Must(Define(s, "app.messages"))
+	all := bolttable.Must(settings.New(bolttable.Must(s.Namespace("settings", bolttable.NamespaceOptions{ID: "app.settings"})), "app.settings"))
+	ways := bolttable.Must(DefineWays(all, "repos.read", "repos.edit", testKinds))
 	w.store = bolttabletest.NewStore(t, s, bolttable.Options{Name: "app"})
 	w.cfg = Config{
 		DB: w.store.DB, Kinds: testKinds, App: "Trial", Site: "https://app.example.org", Contact: "https://example.org/app",
-		Sealer: sealed.NewEphemeral(), Log: slog.New(slog.NewTextHandler(w.logs, nil)),
+		Sealer: sealed.NewEphemeral(), Log: slog.New(slog.NewTextHandler(w.logs, nil)), Words: []byte(testWords), Ways: ways,
 		Holders: w.holders,
 		PersonOf: func(ctx context.Context) int64 {
 			n, _ := strconv.ParseInt(api.Caller(ctx).ID, 10, 64)
@@ -195,7 +201,6 @@ func (w *world) browser(person int64, private bool) string {
 	var d MessageDevice
 	w.ask(person, "POST", "/api/messages/devices", map[string]any{
 		"endpoint": sub.Endpoint, "p256dh": sub.P256dh, "auth": sub.Auth, "name": "Firefox on Linux", "private": private, "lang": "en",
-		"words": map[string]string{"main_fails": "{name} fails on main.", "added": "{name} was added by {who}.", "main_fails.name": "A main branch fails.", "signed_in": "Somebody signed in with {name}.", "signed_in.name": "Somebody signed in as you.", "other": "Something happened.", "more": "There are more.", "try": "It works."},
 	}, &d)
 	return d.ID
 }
@@ -387,7 +392,7 @@ func TestKeyAddsNoBrowser(t *testing.T) {
 	id := w.browser(ann, false)
 	w.Messages.cfg.SessionOf = func(context.Context) int64 { return 0 }
 	sub := pushtest.Subscription(w.push)
-	body := map[string]any{"endpoint": sub.Endpoint + "-9", "p256dh": sub.P256dh, "auth": sub.Auth, "name": "x", "lang": "en", "words": map[string]string{}}
+	body := map[string]any{"endpoint": sub.Endpoint + "-9", "p256dh": sub.P256dh, "auth": sub.Auth, "name": "x", "lang": "en"}
 	add := w.ask(ann, "POST", "/api/messages/devices", body, nil)
 	remove := w.ask(ann, "DELETE", "/api/messages/devices/"+id, nil, nil)
 	try := w.ask(ann, "POST", "/api/messages/devices/"+id+"/try", nil, nil)
@@ -404,7 +409,7 @@ func TestBrowserTooManyAndUnknown(t *testing.T) {
 	sub := pushtest.Subscription(w.push)
 	add := func(n int) int {
 		return w.ask(ann, "POST", "/api/messages/devices", map[string]any{
-			"endpoint": sub.Endpoint + "-x" + strconv.Itoa(n), "p256dh": sub.P256dh, "auth": sub.Auth, "name": "x", "lang": "en", "words": map[string]string{},
+			"endpoint": sub.Endpoint + "-x" + strconv.Itoa(n), "p256dh": sub.P256dh, "auth": sub.Auth, "name": "x", "lang": "en",
 		}, nil)
 	}
 	for range 3 { // those that hear the last words are not without end either
@@ -679,12 +684,12 @@ func TestDevicesAreOnesOwn(t *testing.T) {
 	if w.ask(ann, "POST", "/api/messages/devices/"+id+"/try", nil, &tried); tried.Result != "sent" {
 		t.Errorf("a trial: %+v", tried)
 	}
-	if code := w.ask(ann, "POST", "/api/messages/devices", map[string]any{"endpoint": "https://192.0.2.1/x", "p256dh": "a", "auth": "b", "name": "x", "private": false, "lang": "en", "words": map[string]string{}}, nil); code != 400 {
+	if code := w.ask(ann, "POST", "/api/messages/devices", map[string]any{"endpoint": "https://192.0.2.1/x", "p256dh": "a", "auth": "b", "name": "x", "private": false, "lang": "en"}, nil); code != 400 {
 		t.Errorf("an address that is no browser's service: %d", code)
 	}
 	// The same browser, used by somebody else now: ann's messages stop there.
 	sub := pushtest.Subscription(w.push)
-	w.ask(bob, "POST", "/api/messages/devices", map[string]any{"endpoint": sub.Endpoint + "-1", "p256dh": sub.P256dh, "auth": sub.Auth, "name": "x", "private": false, "lang": "en", "words": map[string]string{"other": "Something."}}, nil)
+	w.ask(bob, "POST", "/api/messages/devices", map[string]any{"endpoint": sub.Endpoint + "-1", "p256dh": sub.P256dh, "auth": sub.Auth, "name": "x", "private": false, "lang": "en"}, nil)
 	var hers MessageDevices
 	if w.ask(ann, "GET", "/api/messages/devices", nil, &hers); len(hers.Items) != 0 {
 		t.Errorf("ann keeps %+v", hers)
