@@ -181,8 +181,9 @@ func (c *Config) takeBack(context.Context, struct{}) (api.None, error) {
 	return api.None{}, err
 }
 
-// With reads the copy name whole and gives f the file of c.DB in it. An error
-// comes back as the calls here refuse it, see Refusals.
+// With checks the file of c.DB in the copy name and gives it to f; what is
+// wrong with the other files of the copy does not matter here. An error comes
+// back as the calls here refuse it, see Refusals.
 func (c *Config) With(ctx context.Context, name string, f func(file string) error) error {
 	at := slices.IndexFunc(c.Set.Stores, func(s copies.Store) bool { return s.DB == c.DB })
 	if at < 0 {
@@ -191,9 +192,10 @@ func (c *Config) With(ctx context.Context, name string, f func(file string) erro
 	if err := c.known(name); err != nil {
 		return err
 	}
-	_, err := c.Set.Check(ctx, name)
+	file := c.Set.Stores[at].Name
+	_, err := c.Set.Check(ctx, name, file)
 	if err == nil {
-		err = f(filepath.Join(c.Set.Path(name), c.Set.Stores[at].Name))
+		err = f(filepath.Join(c.Set.Path(name), file))
 	}
 	return c.refusal(ctx, name, err)
 }
