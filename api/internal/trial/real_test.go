@@ -376,3 +376,22 @@ func TestReferenceNamesEntries(t *testing.T) {
 		t.Errorf("%v %s", err, r)
 	}
 }
+
+// A copy of somebody else's data says how old it is and what it lacks, and
+// says nothing of either when there is nothing to say.
+func TestFreshness(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
+	give := func(f api.Freshness) string {
+		e := small(t, nil, one("GET", "/a", api.Do(func(context.Context, struct{ api.Page }) (api.List[plain], error) {
+			return api.List[plain]{Items: []plain{}, Freshness: f}, nil
+		})))
+		return e.do(t, "GET", "/a", "", key).body
+	}
+	if got := give(api.Freshness{AsOf: &at, Missing: []string{"sonarr"}}); got != `{"items":[],"next":null,"as_of":"2026-12-25T10:00:00Z","missing_sources":["sonarr"]}` {
+		t.Error(got)
+	}
+	if got := give(api.Freshness{}); got != `{"items":[],"next":null}` {
+		t.Error(got)
+	}
+}

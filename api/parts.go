@@ -48,11 +48,11 @@ type List[T any] struct {
 // Embed it.
 type Freshness struct {
 	// When all of it was last read from where it comes from. What comes from
-	// the sources not in missing is newer.
+	// the sources not in missing_sources is newer.
 	AsOf *time.Time `json:"as_of,omitempty"`
 	// The sources that could not be read since: something may be missing, and
 	// an empty list does not mean that there is nothing.
-	Missing []string `json:"missing,omitempty"`
+	Missing []string `json:"missing_sources,omitempty"`
 }
 
 // Many says what became of many entries.
