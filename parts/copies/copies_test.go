@@ -172,18 +172,30 @@ func TestWith(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close(context.Background()) }()
-	c := calls.Config{Set: &copies.Set{App: "t", Folder: t.TempDir(), Stores: []copies.Store{{DB: db, Name: "t.db"}}}, DB: db, Log: slog.New(slog.DiscardHandler)}
+	other, err := bolttable.Open(t.Context(), filepath.Join(t.TempDir(), "o.db"), schema, bolttable.Options{Name: "o"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = other.Close(context.Background()) }()
+	c := calls.Config{Set: &copies.Set{App: "t", Folder: t.TempDir(), Stores: []copies.Store{{DB: db, Name: "t.db"}, {DB: other, Name: "other.db"}}}, DB: db, Log: slog.New(slog.DiscardHandler)}
 	made, err := c.Set.Make(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	other := errors.New("something else")
+	// Another file of the copy is damaged: that is no matter of this one.
+	if err := os.WriteFile(filepath.Join(c.Set.Path(made.Name), "other.db"), []byte("rubbish"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.With(t.Context(), made.Name, func(file string) error { _, err := os.Stat(file); return err }); err != nil {
+		t.Error("beside a damaged file:", err)
+	}
+	strange := errors.New("something else")
 	for want, given := range map[string]error{
-		"copy_other_key": bolttable.ErrWrongKey, "copy_too_new": bolttable.ErrNewerBuild, "copy_damaged": bolttable.ErrUpgradeBlocked, "no_space": bolttable.ErrNoSpace, "": other,
+		"copy_other_key": bolttable.ErrWrongKey, "copy_too_new": bolttable.ErrNewerBuild, "copy_damaged": bolttable.ErrUpgradeBlocked, "no_space": bolttable.ErrNoSpace, "": strange,
 	} {
 		var no *api.Error
 		err := c.With(t.Context(), made.Name, func(string) error { return fmt.Errorf("x: %w", given) })
-		if want == "" && !errors.Is(err, other) || want != "" && (!errors.As(err, &no) || no.Code.Name != want) {
+		if want == "" && !errors.Is(err, strange) || want != "" && (!errors.As(err, &no) || no.Code.Name != want) {
 			t.Errorf("%v: %v, want %q", given, err, want)
 		}
 	}
