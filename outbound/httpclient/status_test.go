@@ -93,7 +93,7 @@ func TestStatusError_entry_points(t *testing.T) {
 				if se.Code != tt.code {
 					t.Errorf("Code = %d, want %d", se.Code, tt.code)
 				}
-				wantMsg := fmt.Sprintf("HTTP %d", tt.code)
+				wantMsg := strings.TrimSpace(fmt.Sprintf("HTTP %d %s", tt.code, http.StatusText(tt.code)))
 				if got := se.Error(); got != wantMsg {
 					t.Errorf("Error() = %q, want %q", got, wantMsg)
 				}

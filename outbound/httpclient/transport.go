@@ -5,8 +5,10 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/http"
+	"path/filepath"
 	"time"
 
 	"github.com/cplieger/go/core/filesafe"
@@ -38,6 +40,12 @@ func Transport(opts ...TransportOption) *http.Transport {
 	return t
 }
 
+// WithHeaderTimeout gives up on a server that has not begun its answer after d,
+// so that a dead one is noticed before the time for a long answer is over.
+func WithHeaderTimeout(d time.Duration) TransportOption {
+	return func(t *http.Transport) { t.ResponseHeaderTimeout = d }
+}
+
 // ErrNoCertsInPEM means a CA file or its content holds no certificate.
 var ErrNoCertsInPEM = errors.New("no PEM certificate in it")
 
@@ -58,15 +66,22 @@ func CATransport(pem []byte, opts ...TransportOption) (*http.Transport, error) {
 const maxCAFile = 1 << 20
 
 // ReadCAFile reads the CA file at the path that the app's setting names, for
-// [CATransport]: a regular file of at most 1 MiB with a certificate in it. Its
-// error names the setting, the path and what is wrong.
+// [CATransport]: a regular file of at most 1 MiB with a certificate in it, at a
+// path from the root on. Its error names the setting and what is wrong, never
+// the path: somebody may have put a key into the wrong setting.
 func ReadCAFile(setting, path string) ([]byte, error) {
+	if !filepath.IsAbs(path) {
+		return nil, fmt.Errorf("setting %s: it is no path that begins with /", setting)
+	}
 	pem, err := filesafe.ReadFile(path, maxCAFile)
 	if err == nil && !x509.NewCertPool().AppendCertsFromPEM(pem) {
-		err = fmt.Errorf("%s: %w", path, ErrNoCertsInPEM)
+		err = ErrNoCertsInPEM
+	}
+	if p, ok := errors.AsType[*fs.PathError](err); ok {
+		err = p.Err
 	}
 	if err != nil {
-		return nil, fmt.Errorf("setting %s: %w", setting, err)
+		return nil, fmt.Errorf("setting %s: its file cannot be used: %w", setting, err)
 	}
 	return pem, nil
 }

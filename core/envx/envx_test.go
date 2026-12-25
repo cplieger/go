@@ -95,11 +95,13 @@ func TestSecretFile(t *testing.T) {
 		"both":             {map[string]string{"T": "x", "T_FILE": good}, "", "T_FILE is set too"},
 		"an empty value":   {map[string]string{"T": ""}, "", "setting T: it is empty"},
 		"an empty path":    {map[string]string{"T_FILE": ""}, "", "setting T_FILE: it is empty"},
-		"no such file":     {map[string]string{"T_FILE": dir + "/none"}, "", "/none: no such file"},
+		"no such file":     {map[string]string{"T_FILE": dir + "/none"}, "", "its file cannot be read: no such file"},
 		"an empty file":    {map[string]string{"T_FILE": write("empty", "\ufeff \n")}, "", "is empty"},
 		"a link":           {map[string]string{"T_FILE": link}, "", "is a link"},
 		"a folder":         {map[string]string{"T_FILE": dir}, "", "is not a regular file"},
 		"a log by mistake": {map[string]string{"T_FILE": write("big", strings.Repeat("x", maxSecret+1))}, "", "larger than allowed"},
+		"the key itself":   {map[string]string{"T_FILE": "ghp_16C7e42F292c69"}, "", "the secret itself belongs into T"},
+		"a key with a /":   {map[string]string{"T_FILE": "/16C7e42F292c69="}, "", "cannot be read: no such file"},
 	} {
 		e := from(tt.env)
 		if got := e.Secret("T").Reveal(); got != tt.secret {
@@ -107,6 +109,8 @@ func TestSecretFile(t *testing.T) {
 		}
 		if err := e.Err(); (err == nil) != (tt.says == "") || err != nil && !strings.Contains(err.Error(), tt.says) {
 			t.Errorf("%s: %v, want %q", name, err, tt.says)
+		} else if path := tt.env["T_FILE"]; path != "" && err != nil && strings.Contains(err.Error(), path) {
+			t.Errorf("%s: %v shows what stands in the setting", name, err)
 		}
 	}
 }

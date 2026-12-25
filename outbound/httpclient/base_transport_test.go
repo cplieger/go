@@ -2,12 +2,15 @@ package httpclient
 
 import (
 	"context"
+	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"reflect"
 	"testing"
+	"time"
 	"unsafe"
 )
 
@@ -69,4 +72,36 @@ func dialerOf(t *testing.T, f func(context.Context, string, string) (net.Conn, e
 		d  *net.Dialer
 	})(unsafe.Pointer(&f))
 	return *closure.d
+}
+
+// A server that says nothing is given up early; one that has begun may take its time.
+func TestHeaderTimeoutLeavesALongAnswerAlone(t *testing.T) {
+	const wait = 200 * time.Millisecond
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/slow" {
+			w.WriteHeader(http.StatusOK)
+			_ = http.NewResponseController(w).Flush()
+		}
+		select {
+		case <-r.Context().Done():
+		case <-time.After(3 * wait):
+			_, _ = w.Write([]byte("all of it"))
+		}
+	}))
+	defer srv.Close()
+	client := New(time.Minute, WithHeaderTimeout(wait))
+	if resp, err := client.Get(srv.URL + "/dead"); CauseOf(err) != CauseTimeout {
+		if err == nil {
+			resp.Body.Close()
+		}
+		t.Errorf("a dead server: %v, want a timeout", err)
+	}
+	resp, err := client.Get(srv.URL + "/slow")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if body, err := io.ReadAll(resp.Body); err != nil || string(body) != "all of it" {
+		t.Errorf("a long answer: %q, %v", body, err)
+	}
 }
