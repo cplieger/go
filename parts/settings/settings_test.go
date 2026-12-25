@@ -7,15 +7,19 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/cplieger/bolttable/v2"
+	"github.com/cplieger/bolttable/v2/copies"
 	"github.com/cplieger/bolttable/v2/settings"
 	"github.com/cplieger/go/api"
+	copycalls "github.com/cplieger/go/parts/copies"
 	calls "github.com/cplieger/go/parts/settings"
 )
 
@@ -29,11 +33,18 @@ type look struct {
 	Dark bool `json:"dark"`
 }
 
+// tooDark makes the look refuse to be dark, from inside a save.
+var tooDark atomic.Bool
+
 type app struct {
 	*httptest.Server
 	stored *settings.Section[feed]
 	db     *bolttable.DB
+	set    *copies.Set
 }
+
+// full is a refusal of the look's own.
+var full = api.Code{Name: "too_dark", Status: 409, About: "It is dark already."}
 
 // start serves two sections: feed, whose reading needs feed.read, and look,
 // which anybody signed in reads. The key of a caller is the list of what they
@@ -43,7 +54,12 @@ func start(t *testing.T) *app {
 	schema := bolttable.Must(bolttable.NewSchema("t"))
 	all := bolttable.Must(settings.New(bolttable.Must(schema.Namespace("app", bolttable.NamespaceOptions{ID: "app"})), "app.settings"))
 	a := bolttable.Must(settings.Define(all, "feed", settings.Options[feed]{About: "The feed.", Read: "feed.read", Edit: "feed.edit", Default: feed{URL: "https://a.example"}}))
-	b := bolttable.Must(settings.Define(all, "look", settings.Options[look]{About: "The look.", Read: api.SignedIn, Edit: "look.edit"}))
+	b := bolttable.Must(settings.Define(all, "look", settings.Options[look]{About: "The look.", Read: api.SignedIn, Edit: "look.edit", Within: func(_ context.Context, _ *bolttable.Tx, _, v *look) error {
+		if v.Dark && tooDark.Load() {
+			return api.Refuse(full, "")
+		}
+		return nil
+	}}))
 	db, err := bolttable.Open(t.Context(), filepath.Join(t.TempDir(), "t.db"), schema, bolttable.Options{Name: "t"})
 	if err != nil {
 		t.Fatal(err)
@@ -60,10 +76,11 @@ func start(t *testing.T) *app {
 	for _, p := range []string{"feed.read", "feed.edit", "look.edit"} {
 		perms = append(perms, api.Permission{Name: p, About: "x"})
 	}
-	perms = append(perms, api.Permission{Name: "feed.secrets", About: "x", Grave: true})
+	perms = append(perms, api.Permission{Name: "feed.secrets", About: "x", Grave: true}, copycalls.Restore)
+	set := &copies.Set{App: "t", Version: "1", Folder: filepath.Join(t.TempDir(), "copies"), Stores: []copies.Store{{DB: db, Name: "t.db"}}}
 	h, err := api.New(api.Config{
 		Title: "t", Version: "1.0", Permissions: perms, Changes: changes, FieldCodes: calls.FieldCodes,
-		Calls: calls.Calls(calls.Config{All: all, DB: db, Changes: changes}, calls.Of(a, "feed.secrets"), calls.Of(b, "")),
+		Calls: calls.Calls(calls.Config{All: all, DB: db, Changes: changes, Copies: &copycalls.Config{Set: set, DB: db}}, calls.Of(a, "feed.secrets"), calls.Of(b, "", full)),
 		Guard: func(r *http.Request, need string) (*api.Who, error) {
 			holds := strings.Fields(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
 			if need != api.SignedIn && !slices.Contains(holds, need) {
@@ -79,7 +96,7 @@ func start(t *testing.T) *app {
 	}
 	s := httptest.NewServer(h.Bare())
 	t.Cleanup(func() { h.Stop(); s.Close() })
-	return &app{s, a, db}
+	return &app{s, a, db, set}
 }
 
 func (a *app) ask(t *testing.T, holds, method, path, body, tag string) (int, string, string) {
@@ -188,5 +205,76 @@ func TestTells(t *testing.T) {
 	a.ask(t, every, "PUT", "/look", `{"dark":true}`, tag)
 	if m := next(); m.Kind != calls.Kind || m.ID != "look" {
 		t.Error(m)
+	}
+}
+
+// The settings alone come back from a copy, secrets too, for whoever may
+// restore and may change every section, and a refusal of a section stays one.
+func TestFromCopy(t *testing.T) {
+	a := start(t)
+	defer tooDark.Store(false)
+	put := func(path, body string) {
+		t.Helper()
+		_, _, tag := a.ask(t, every, "GET", path, "", "")
+		if s, b, _ := a.ask(t, every, "PUT", path, body, tag); s != 200 {
+			t.Fatal(s, b)
+		}
+	}
+	put("/feed", `{"url":"https://a.example","key":{"value":"hidden"}}`)
+	put("/look", `{"dark":true}`)
+	made, err := a.set.Make(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	put("/feed", `{"url":"https://b.example","key":{"value":"other"}}`)
+	put("/look", `{"dark":false}`)
+
+	const restorer = every + " copies.restore"
+	from := "/from-copy/" + made.Name
+	for _, c := range []struct {
+		what, holds, path string
+		status            int
+		says              string
+	}{
+		{"without the grave permission", every, from, 403, `"permission":"copies.restore"`},
+		{"without the right to one section", "feed.read feed.edit copies.restore", from, 403, `"permission":"look.edit"`},
+		{"a copy nobody made", restorer, "/from-copy/20200101-000000", 404, "no_such_copy"},
+		{"only asked", restorer, from + "?dry=true", 200, `"path":"look.dark"`},
+	} {
+		if s, b, _ := a.ask(t, c.holds, "POST", c.path, "", ""); s != c.status || !strings.Contains(b, c.says) || strings.Contains(b, "hidden") {
+			t.Errorf("%s: %d %s", c.what, s, b)
+		}
+	}
+	tooDark.Store(true)
+	if s, b, _ := a.ask(t, restorer, "POST", from, "", ""); s != 409 || !strings.Contains(b, "too_dark") {
+		t.Error("the section's own refusal:", s, b)
+	}
+	if cur, err := a.stored.Read(t.Context(), a.db); err != nil || cur.Value.Key.Text() != "other" {
+		t.Error("something changed before it was wanted:", cur.Value.URL, err)
+	}
+	tooDark.Store(false)
+	if s, b, _ := a.ask(t, restorer, "POST", from, "", ""); s != 200 || strings.Contains(b, "hidden") {
+		t.Error(s, b)
+	}
+	if cur, err := a.stored.Read(t.Context(), a.db); err != nil || cur.Value.Key.Text() != "hidden" || cur.Value.URL != "https://a.example" || cur.By != "ann" {
+		t.Error("not as in the copy:", cur.Value.URL, cur.By, err)
+	}
+
+	if err := os.WriteFile(filepath.Join(a.set.Path(made.Name), "t.db"), []byte("rubbish"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if s, b, _ := a.ask(t, restorer, "POST", from, "", ""); s != 409 || !strings.Contains(b, "copy_damaged") {
+		t.Error("a damaged copy:", s, b)
+	}
+}
+
+// An import that a section refuses says so, too.
+func TestImportRefusedByASection(t *testing.T) {
+	a := start(t)
+	defer tooDark.Store(false)
+	tooDark.Store(true)
+	s, b, _ := a.ask(t, every, "POST", "/import", `{"settings":"app.settings","made":"2026-12-24T00:00:00Z","sections":{"look":{"form":1,"value":{"dark":true}}}}`, "")
+	if s != 409 || !strings.Contains(b, "too_dark") {
+		t.Error(s, b)
 	}
 }

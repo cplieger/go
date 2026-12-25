@@ -15,6 +15,7 @@ import (
 	"github.com/cplieger/bolttable/v2"
 	"github.com/cplieger/bolttable/v2/settings"
 	"github.com/cplieger/go/api"
+	"github.com/cplieger/go/parts/copies"
 )
 
 // Kind is the kind of change told after a save; the id is the section.
@@ -36,6 +37,9 @@ type Config struct {
 	Changes *api.Changes
 	// By is written into the history; nil is the caller's name.
 	By func(context.Context) string
+	// Copies, when set, adds the call that brings back the settings alone from
+	// a copy. It is what the app gives copies.Calls, with the same DB.
+	Copies *copies.Config
 }
 
 // Now is a section as it stands.
@@ -55,6 +59,7 @@ func (n Now[T]) Tag() string { return n.tag }
 // Section is one section's own calls.
 type Section struct {
 	about settings.SettingsSection
+	codes []api.Code
 	calls func(c *Config, tell func(ids ...string)) []api.Call
 }
 
@@ -64,7 +69,11 @@ type (
 		Body T
 	}
 	trying[T any] struct{ Body T }
-	importing     struct {
+	copied        struct {
+		Name string `path:"name" max:"40"`
+		Dry  bool   `query:"dry,optional"` // Only say what it would change.
+	}
+	importing struct {
 		Dry  bool `query:"dry,optional"` // Only say what it would change.
 		Body settings.SettingsFile
 	}
@@ -90,7 +99,7 @@ func Of[T any](sec *settings.Section[T], secrets string, codes ...api.Code) Sect
 		more = []string{secrets}
 	}
 	keeps := func(ctx context.Context) bool { return secrets != "" && api.May(ctx, secrets) == nil }
-	return Section{about: about, calls: func(c *Config, tell func(ids ...string)) []api.Call {
+	return Section{about: about, codes: codes, calls: func(c *Config, tell func(ids ...string)) []api.Call {
 		var shows []string
 		if c.Changes != nil {
 			shows = []string{Kind}
@@ -150,12 +159,26 @@ func Calls(c Config, sections ...Section) []api.Call {
 	}
 	a := all{c: &c, tell: tell, needs: map[string]settings.SettingsSection{}}
 	var calls []api.Call
+	var codes []api.Code // of the sections, each once
 	for _, s := range sections {
+		for _, k := range s.codes {
+			if !slices.ContainsFunc(codes, func(was api.Code) bool { return was.Name == k.Name }) {
+				codes = append(codes, k)
+			}
+		}
 		calls = append(calls, s.calls(&c, tell)...)
 		a.read, a.edit = append(a.read, s.about.Read), append(a.edit, s.about.Edit)
 		a.needs[s.about.Name] = s.about
 	}
 	a.read, a.edit = unique(a.read), unique(a.edit)
+	if c.Copies != nil {
+		calls = append(calls, api.Call{
+			Name: "settings.from_copy", Method: http.MethodPost, Path: "/api/settings/from-copy/{name}", Needs: copies.Restore.Name, MayNeed: a.edit,
+			Hold: 15 * time.Minute, Codes: slices.Concat(copies.Refusals, codes),
+			About:  "Brings back all settings from a copy of the data, their secrets too, as one save and without a restart. Everything else stays. You must be allowed to change every section.",
+			Handle: api.Do(a.fromCopy),
+		})
+	}
 	return append(calls,
 		api.Call{
 			Name: "settings.sections", Method: http.MethodGet, Path: "/api/settings", Needs: api.SignedIn, MayNeed: a.read,
@@ -173,7 +196,7 @@ func Calls(c Config, sections ...Section) []api.Call {
 			Handle: api.Do(a.export),
 		},
 		api.Call{
-			Name: "settings.import", Method: http.MethodPost, Path: "/api/settings/import", Needs: api.SignedIn, MayNeed: a.edit, MaxBody: 4 << 20,
+			Name: "settings.import", Method: http.MethodPost, Path: "/api/settings/import", Needs: api.SignedIn, MayNeed: a.edit, MaxBody: 4 << 20, Codes: codes,
 			About:  "Brings in such a file as one save, all or nothing. You must be allowed to change every section in it.",
 			Handle: api.Do(a.bringIn),
 		})
@@ -253,6 +276,22 @@ func (a *all) bringIn(ctx context.Context, in importing) (out settings.SettingsI
 		a.tell()
 	}
 	return out, nil
+}
+
+func (a *all) fromCopy(ctx context.Context, in copied) (out settings.SettingsImport, err error) {
+	for _, p := range a.edit {
+		if err = may(ctx, p); err != nil {
+			return out, err
+		}
+	}
+	err = a.c.Copies.With(ctx, in.Name, func(file string) (err error) {
+		out, err = a.c.All.FromCopy(ctx, a.c.DB, a.c.by(ctx), file, in.Dry)
+		return refusal(err)
+	})
+	if err == nil && !in.Dry && len(out.Changes) > 0 {
+		a.tell()
+	}
+	return out, err
 }
 
 func may(ctx context.Context, permission string) error {

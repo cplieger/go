@@ -5,6 +5,7 @@
 package copies
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io/fs"
@@ -36,6 +37,9 @@ var (
 	NoSpace     = api.Code{Name: "no_space", Status: http.StatusInsufficientStorage, About: "The disk has not enough free space for this."}
 	NothingLies = api.Code{Name: "nothing_to_take_back", Status: http.StatusConflict, About: "No copy lies ready."}
 )
+
+// Refusals are what With answers for a copy that cannot be read.
+var Refusals = []api.Code{NoCopy, Damaged, TooNew, NoSpace}
 
 // Config is what the calls need.
 type Config struct {
@@ -163,6 +167,23 @@ func (c *Config) takeBack(context.Context, struct{}) (api.None, error) {
 	return api.None{}, err
 }
 
+// With reads the copy name whole and gives f the file of c.DB in it. An error
+// comes back as the calls here refuse it, see Refusals.
+func (c *Config) With(ctx context.Context, name string, f func(file string) error) error {
+	at := slices.IndexFunc(c.Set.Stores, func(s copies.Store) bool { return s.DB == c.DB })
+	if at < 0 {
+		return errors.New("copies: Config.DB is none of the stores of Config.Set")
+	}
+	if err := c.known(name); err != nil {
+		return err
+	}
+	_, err := c.Set.Check(ctx, name)
+	if err == nil {
+		err = f(filepath.Join(c.Set.Path(name), c.Set.Stores[at].Name))
+	}
+	return c.refusal(ctx, name, err)
+}
+
 // known refuses a name no complete copy has.
 func (c *Config) known(name string) error {
 	all, err := c.Set.List()
@@ -183,11 +204,11 @@ func (c *Config) refusal(ctx context.Context, name string, err error) error {
 		code = NoSpace
 	case errors.Is(err, bolttable.ErrNewerBuild):
 		code = TooNew
-	case errors.Is(err, bolttable.ErrCorrupt), errors.Is(err, bolttable.ErrInvalidFile), errors.As(err, &file):
+	case errors.Is(err, bolttable.ErrCorrupt), errors.Is(err, bolttable.ErrInvalidFile), errors.Is(err, bolttable.ErrUpgradeBlocked), errors.As(err, &file):
 		code = Damaged
 	default:
 		return err
 	}
-	c.Log.WarnContext(ctx, "a copy is refused", "copy", name, "code", code.Name, "error", err)
+	cmp.Or(c.Log, slog.Default()).WarnContext(ctx, "a copy is refused", "copy", name, "code", code.Name, "error", err)
 	return api.Refuse(code, "")
 }
