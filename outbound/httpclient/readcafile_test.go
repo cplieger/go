@@ -44,14 +44,17 @@ func TestReadCAFile(t *testing.T) {
 		is   error
 	}{
 		"missing":        {filepath.Join(dir, "none.pem"), fs.ErrNotExist},
-		"no path":        {"", fs.ErrNotExist},
+		"no path":        {"", nil},
+		"a key":          {"ghp_16C7e42F292c69", nil},
 		"a folder":       {dir, filesafe.ErrNotFile},
 		"too large":      {write("big.pem", make([]byte, maxCAFile+1)), filesafe.ErrTooLarge},
 		"no certificate": {write("junk.pem", []byte("SECRET")), ErrNoCertsInPEM},
 	} {
 		_, err := ReadCAFile("CA_FILE", tt.path)
-		if !errors.Is(err, tt.is) || !strings.Contains(err.Error(), "CA_FILE") || !strings.Contains(err.Error(), tt.path) || strings.Contains(err.Error(), "SECRET") {
-			t.Errorf("%s: %v; want %v with the setting and the path", name, err, tt.is)
+		if err == nil || tt.is != nil && !errors.Is(err, tt.is) || !strings.Contains(err.Error(), "CA_FILE") {
+			t.Errorf("%s: %v; want %v with the setting", name, err, tt.is)
+		} else if tt.path != "" && strings.Contains(err.Error(), tt.path) || strings.Contains(err.Error(), "SECRET") {
+			t.Errorf("%s: %v shows what stands in the setting or the file", name, err)
 		}
 	}
 }

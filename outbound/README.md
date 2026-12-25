@@ -35,6 +35,7 @@ if err != nil {
 - `LogSafeError` makes the error of your own `client.Do` safe to log.
 - `New` stays on the first host when a server redirects; `client.CheckRedirect = httpclient.RedirectPolicy(...)` or `RefuseAllRedirects` changes that.
 - `CATransport` trusts one private CA.
+- `New(time.Minute, httpclient.WithHeaderTimeout(15*time.Second))` waits a minute for a long answer, but not for a dead server.
 - One try is one request, but Go itself sends a GET again when a connection that was kept breaks before the answer. For a GET that changes something use `rest` with `Once`, or set `DisableKeepAlives` on the `Transport`.
 - **Proxy:** the environment does not count unless the app says so:
 

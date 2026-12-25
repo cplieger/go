@@ -16,6 +16,8 @@ package envx
 import (
 	"errors"
 	"fmt"
+	"io/fs"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -116,7 +118,8 @@ func (e *Env) Duration(name string, def time.Duration) time.Duration {
 // Secret returns the secret in name, or in the file that name_FILE holds the
 // path of, as Docker secrets give it. It is zero if both are missing. Both at
 // once, an empty file and one that cannot be read are wrong: an app must not
-// start without the protection somebody meant to give it.
+// start without the protection somebody meant to give it. No message shows the
+// path: somebody may have put the secret itself there.
 func (e *Env) Secret(name string) masked.Secret {
 	value, set := e.lookup(name)
 	path := e.get(name + "_FILE")
@@ -134,13 +137,20 @@ func (e *Env) Secret(name string) masked.Secret {
 		e.wrong(name, "%s_FILE is set too; keep one of them", name)
 		return masked.Secret{}
 	}
+	if !filepath.IsAbs(path) {
+		e.wrong(name+"_FILE", "it is no path that begins with /; the secret itself belongs into %s", name)
+		return masked.Secret{}
+	}
 	text, err := filesafe.ReadFile(path, maxSecret)
+	if p, ok := errors.AsType[*fs.PathError](err); ok {
+		err = p.Err
+	}
 	secret := strings.TrimRight(string(text), "\r\n")
 	switch {
 	case err != nil:
-		e.wrong(name+"_FILE", "%w", err)
+		e.wrong(name+"_FILE", "its file cannot be read: %w", err)
 	case blank(secret):
-		e.wrong(name+"_FILE", "%s is empty", path)
+		e.wrong(name+"_FILE", "its file is empty")
 	default:
 		return masked.NewSecret(secret)
 	}

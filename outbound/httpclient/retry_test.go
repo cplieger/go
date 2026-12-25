@@ -451,7 +451,7 @@ func TestGetBytes_returns_typed_StatusError_on_exhaustion(t *testing.T) {
 	if target.Code != 503 {
 		t.Errorf("Code = %d, want 503", target.Code)
 	}
-	if got, want := target.Error(), fmt.Sprintf("HTTP %d", target.Code); got != want {
+	if got, want := target.Error(), "HTTP 503 Service Unavailable"; got != want {
 		t.Errorf("Error() = %q, want %q", got, want)
 	}
 }
@@ -491,7 +491,7 @@ func TestGetBytes_4xx_returns_typed_StatusError(t *testing.T) {
 	if target.Code != 404 {
 		t.Errorf("Code = %d, want 404", target.Code)
 	}
-	if got, want := target.Error(), fmt.Sprintf("HTTP %d", target.Code); got != want {
+	if got, want := target.Error(), "HTTP 404 Not Found"; got != want {
 		t.Errorf("Error() = %q, want %q", got, want)
 	}
 }
