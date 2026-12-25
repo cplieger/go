@@ -18,8 +18,8 @@ var ErrUnsafe = errors.New("link: not a plain web address")
 // it. What raw says after that is still somebody else's choice: whoever
 // fetches it from the server must also check the address it connects to.
 func Web(raw string, base *url.URL) (*url.URL, error) {
-	// A browser drops these and takes a backslash for a slash, so what looks
-	// harmless here would lead elsewhere there.
+	// A browser drops these, takes a backslash for a slash and %2e%2e for "..",
+	// so what looks harmless here would lead elsewhere there.
 	raw = strings.Map(func(r rune) rune {
 		if r == '\t' || r == '\n' || r == '\r' {
 			return -1
@@ -30,7 +30,13 @@ func Web(raw string, base *url.URL) (*url.URL, error) {
 	if i := strings.IndexAny(raw, "?#"); i >= 0 {
 		before, after = raw[:i], raw[i:]
 	}
-	u, err := url.Parse(strings.ReplaceAll(before, `\`, "/") + after)
+	parts := strings.Split(strings.ReplaceAll(before, `\`, "/"), "/")
+	for i, part := range parts {
+		if dots := strings.ReplaceAll(strings.ToLower(part), "%2e", "."); dots == "." || dots == ".." {
+			parts[i] = dots
+		}
+	}
+	u, err := url.Parse(strings.Join(parts, "/") + after)
 	if err != nil {
 		return nil, ErrUnsafe // the error would repeat all of raw
 	}

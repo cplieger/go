@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"math/rand/v2"
 	"os"
 	"os/exec"
@@ -73,9 +74,14 @@ func TestRights(t *testing.T) {
 	if err := os.Chmod(path, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if f, err := OpenKeyFile(path); err != nil || !f.Exposed() {
-		t.Errorf("a key everybody can read: %v, want it opened and told", err)
+	var said bytes.Buffer
+	was := slog.Default()
+	defer slog.SetDefault(was)
+	slog.SetDefault(slog.New(slog.NewTextHandler(&said, nil)))
+	if f, err := OpenKeyFile(path); err != nil || !f.Exposed() || strings.Count(said.String(), "can read the app's key") != 1 {
+		t.Errorf("a key everybody can read: %v, want it opened and told once: %s", err, said.String())
 	}
+	said.Reset()
 	for name, spoil := range map[string]func(path string) error{
 		"everybody can change it":         func(p string) error { return os.Chmod(p, 0o666) },
 		"everybody can change the folder": func(p string) error { return os.Chmod(filepath.Dir(p), 0o777) },

@@ -28,6 +28,10 @@ func TestText(t *testing.T) {
 		{"secrets", Redact("key=abc&long=abcdef&x=", "abc", "", "abcdef"), "key=[redacted]&long=[redacted]&x="},
 		{"a secret in JSON", Redact(`{"key": "a\"b\\c\u0026d"}`, `a"b\c&d`), `{"key": "[redacted]"}`},
 		{"a secret in an address", Redact("/x/a+b%2Fc%20d?k=a%2Bb%2Fc+d", "a+b/c d"), "/x/[redacted]?k=[redacted]"},
+		{"a secret over two lines", Line(Redact("for correct horse\nbattery staple!", "correct horse battery staple"), 99), "for [redacted]!"},
+		{"a secret over two lines of Windows", Redact("a\r\nb c\r\n", "a b"), "[redacted] c\r\n"},
+		{"a secret with a line end", Redact("a:x y:b\xff\r\u202e", "x\ty"), "a:[redacted]:b\xff\r\u202e"},
+		{"secrets in each other", Redact("1abcdef2 aaaa3", "abcd", "cdef", "aaa"), "1[redacted]2 [redacted]3"},
 	} {
 		if tt.got != tt.want {
 			t.Errorf("%s: %q, want %q", tt.name, tt.got, tt.want)

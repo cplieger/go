@@ -118,6 +118,8 @@ func TestInside(t *testing.T) {
 		{"/", "/etc", true},
 		{"/data", "a", false},
 		{"data", "data/a", true},
+		{"", "data/a", false},
+		{".", "data/a", true},
 	} {
 		if got := Inside(tt.root, tt.path); got != tt.want {
 			t.Errorf("Inside(%q, %q) = %v, want %v", tt.root, tt.path, got, tt.want)

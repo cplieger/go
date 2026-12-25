@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,7 +32,8 @@ type KeyFile struct {
 
 // CreateKeyFile makes the key file at path, and its folder. One that is there
 // is opened, never replaced. Call it only when there is surely no data yet,
-// not when the key is merely missing: a new key opens nothing that exists.
+// not when the key is merely missing: a new key opens nothing that exists. The
+// log says when every user of the computer can read the key.
 func CreateKeyFile(path string) (*KeyFile, error) {
 	dir, err := filesafe.Private(filepath.Dir(path))
 	if err != nil {
@@ -47,19 +49,20 @@ func CreateKeyFile(path string) (*KeyFile, error) {
 	defer lock.Close()
 	f, err := open(dir, path)
 	if !errors.Is(err, fs.ErrNotExist) {
-		return f, err
+		return f.told(), err
 	}
 	err = dir.Write(filepath.Base(path), encode(newKey()), 0o600)
 	if err != nil {
 		return nil, err
 	}
-	return open(dir, path)
+	f, err = open(dir, path)
+	return f.told(), err
 }
 
 // OpenKeyFile opens the key file at path. The error is fs.ErrNotExist when
 // there is none; beside existing data that is a reason to stop, not to make a
 // new one. It refuses a file or a folder that another user could have
-// changed.
+// changed, and the log says when every user of the computer can read the key.
 func OpenKeyFile(path string) (*KeyFile, error) {
 	// Private would make a missing folder.
 	if _, err := os.Lstat(filepath.Dir(path)); err != nil { //nolint:gosec // G703: the app's own setting
@@ -70,7 +73,16 @@ func OpenKeyFile(path string) (*KeyFile, error) {
 		return nil, err
 	}
 	defer dir.Close()
-	return open(dir, path)
+	f, err := open(dir, path)
+	return f.told(), err
+}
+
+// told logs once for each start what the owner of the computer should know.
+func (f *KeyFile) told() *KeyFile {
+	if f != nil && f.exposed {
+		slog.Warn("every user of this computer can read the app's key; take away their right to it", "file", f.path)
+	}
+	return f
 }
 
 func open(dir *filesafe.Dir, path string) (*KeyFile, error) {

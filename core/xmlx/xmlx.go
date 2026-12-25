@@ -7,6 +7,8 @@ import (
 	"encoding/xml"
 	"errors"
 	"io"
+
+	"github.com/cplieger/go/core/textsafe"
 )
 
 var (
@@ -23,14 +25,31 @@ var (
 // anything is built: small ones take many times their size in memory. Limit
 // the bytes where they are read.
 func Unmarshal(data []byte, v any, most int) error {
+	if err := check(data, most); err != nil {
+		return err
+	}
+	if err := xml.Unmarshal(data, v); err != nil {
+		return &docError{err}
+	}
+	return nil
+}
+
+// docError is an error of encoding/xml, which can repeat a name as long as the
+// document.
+type docError struct{ err error }
+
+func (e *docError) Error() string { return textsafe.Line(e.err.Error(), 200) }
+func (e *docError) Unwrap() error { return e.err }
+
+func check(data []byte, most int) error {
 	d := xml.NewDecoder(bytes.NewReader(data))
 	for {
 		t, err := d.RawToken()
 		if errors.Is(err, io.EOF) {
-			break
+			return nil
 		}
 		if err != nil {
-			return err
+			return &docError{err}
 		}
 		switch t := t.(type) {
 		case xml.StartElement:
@@ -41,5 +60,4 @@ func Unmarshal(data []byte, v any, most int) error {
 			return ErrDirective
 		}
 	}
-	return xml.Unmarshal(data, v)
 }

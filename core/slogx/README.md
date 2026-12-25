@@ -10,6 +10,6 @@ if err != nil {
 level.Set(slog.LevelDebug) // later, while it runs
 ```
 
-- `Panic` is what a recovered panic is logged with: its value and where it happened.
+- `Panic` is what a recovered panic is logged with: Go's own words or only the type, since a value can hold a key, and where it happened.
 - `Rarely` keeps a line that somebody outside could cause again and again from filling the log.
 - One line of Go's own HTTP client repeats what a server sent unasked, which can be a password; it is cut short.

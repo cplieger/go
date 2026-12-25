@@ -7,6 +7,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -18,6 +19,9 @@ func TestSecret(t *testing.T) {
 	}
 	if !s.Equal(NewSecret("geheim")) || s.Equal(NewSecret("Geheim")) || s.Equal(Secret{}) || !(Secret{}).Equal(NewSecret("")) {
 		t.Error("Equal is wrong")
+	}
+	if reflect.TypeFor[Secret]().Comparable() {
+		t.Error("== compiles, and says that two equal secrets differ")
 	}
 }
 
