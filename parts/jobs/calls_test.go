@@ -192,7 +192,10 @@ func TestRunCommandAppGone(t *testing.T) {
 	defer stop()
 	gone := make(chan struct{})
 	go func() {
-		_ = command.Serve(ctx, socket, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = command.Serve(ctx, socket, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodGet { // the wait may still get in while the app ends
+				panic(http.ErrAbortHandler)
+			}
 			_, _ = io.WriteString(w, `{"job": {"id": "J1", "state": "running"}, "how": "started"}`)
 			stop()
 		}), quiet)

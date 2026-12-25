@@ -249,13 +249,9 @@ func (w *way) run(ctx context.Context, calls []call, args []string) int {
 		if code = w.call(ctx, calls, []string{"jobs.wait", `{"id": ` + strconv.Quote(started.Job.ID) + `}`}, &answer); code != Done {
 			break
 		}
-		var now job.Job
-		if err := json.Unmarshal(answer.Bytes(), &now); err != nil {
-			code = w.fail(NotSure, "the job cannot be read: %v", err)
-		} else if now.State == job.Done || now.State == job.Partly {
+		var over bool
+		if over, code = w.ended(answer.Bytes(), started.Job.ID); over {
 			break
-		} else if now.State.Ended() {
-			code = w.fail(Refused, "the job ended as %s %s", now.State, now.Code)
 		}
 	}
 	if answer.Len() == 0 {
@@ -265,6 +261,21 @@ func (w *way) run(ctx context.Context, calls []call, args []string) int {
 		return w.fail(NotSure, "the answer was not written: %v", err)
 	}
 	return code
+}
+
+// ended reads an answer of jobs.wait: whether the job id is over, and with what
+// exit code.
+func (w *way) ended(answer []byte, id string) (over bool, code int) {
+	var now job.Job
+	switch err := json.Unmarshal(answer, &now); {
+	case err != nil || now.ID != id || now.State == "":
+		return true, w.fail(NotSure, "the app answered something else than the job")
+	case !now.State.Ended():
+		return false, Done
+	case now.State == job.Done || now.State == job.Partly:
+		return true, Done
+	}
+	return true, w.fail(Refused, "the job ended as %s %s", now.State, now.Code)
 }
 
 // startsJob reports whether name is a start call of package parts/jobs.
