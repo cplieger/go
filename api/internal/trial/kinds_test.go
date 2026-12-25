@@ -63,6 +63,9 @@ func TestFileEndsWithKey(t *testing.T) {
 		return // broken off before anything arrived
 	}
 	defer res.Body.Close()
+	if res.StatusCode == http.StatusUnauthorized {
+		return // the key ended before the file began
+	}
 	if b, err := io.ReadAll(res.Body); err == nil {
 		t.Errorf("a cut file looks whole: %q", b)
 	}
@@ -131,6 +134,10 @@ func (e *env) events(t *testing.T, path string, n int, heads ...string) (out []s
 		}
 		if v, ok := strings.CutPrefix(s.Text(), "data: "); ok {
 			out = append(out, id+" "+v)
+			if first := e.first; first != nil {
+				e.first = nil
+				first()
+			}
 		}
 	}
 	return out
@@ -164,7 +171,7 @@ func TestStreamEnds(t *testing.T) {
 		ctx, withdraw := context.WithCancel(t.Context())
 		e.Keys["read"].Context = ctx
 		began := time.Now()
-		time.AfterFunc(200*time.Millisecond, func() { end(e, withdraw) })
+		e.first = func() { end(e, withdraw) }
 		if n := len(e.events(t, "/api/titles/1/notes", 1000, read)); n == 0 || time.Since(began) > 2*time.Second {
 			t.Errorf("%s: %d messages, over after %v", name, n, time.Since(began))
 		}

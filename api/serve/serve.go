@@ -146,24 +146,27 @@ func (o *opened) close() error {
 	return errors.Join(errs...)
 }
 
-func open(ctx context.Context, h *api.API, cfg Config, forwarder func(netip.Addr) bool) (s *Server, err error) {
+// check is what is wrong with cfg by itself, before anything is opened.
+func check(h *api.API, cfg *Config) error {
 	if h == nil || cfg.Name == "" || !filepath.IsAbs(cfg.Data) {
-		return nil, errors.New("serve: it needs the calls, a Name and an absolute Data folder")
+		return errors.New("serve: it needs the calls, a Name and an absolute Data folder")
+	}
+	if cfg.ProxySecret != "" && len(cfg.ProxySecret) < 32 {
+		return errors.New("serve: Config.ProxySecret needs at least 32 characters, such as openssl rand -hex 32 makes")
+	}
+	return errors.Join(checkCalls(h), checkAddresses(cfg.Foreign, cfg.Retired))
+}
+
+func open(ctx context.Context, h *api.API, cfg Config, forwarder func(netip.Addr) bool) (s *Server, err error) {
+	homes, noNetwork := networks(cfg.Home)
+	err = errors.Join(check(h, &cfg), noNetwork)
+	if err != nil {
+		return nil, err
 	}
 	https := httpserver.ListenSetting{Name: "Config.HTTPS", Addr: cfg.HTTPS}
 	plain := httpserver.ListenSetting{Name: "Config.Plain", Addr: cfg.Plain}
 	if err = httpserver.CheckListenAddrs(https, plain, httpserver.ListenSetting{Name: "Config.Ops", Addr: cfg.Ops}); err != nil {
 		return nil, fmt.Errorf("serve: %w", err)
-	}
-	if cfg.ProxySecret != "" {
-		if len(cfg.ProxySecret) < 32 {
-			return nil, errors.New("serve: Config.ProxySecret needs at least 32 characters, such as openssl rand -hex 32 makes")
-		}
-		cfg.Proxies = append(slices.Clone(cfg.Proxies), proven)
-	}
-	homes, noNetwork := networks(cfg.Home)
-	if wrong := errors.Join(noNetwork, checkCalls(h), checkAddresses(cfg.Foreign, cfg.Retired)); wrong != nil {
-		return nil, wrong
 	}
 	var all opened
 	defer func() {
@@ -172,18 +175,8 @@ func open(ctx context.Context, h *api.API, cfg Config, forwarder func(netip.Addr
 		}
 	}()
 
-	trusted, refused := httpserver.NewTrustedProxies(ctx, cfg.Proxies, cfg.Log)
+	trusted, blind := trust(ctx, &cfg)
 	all = append(all, trusted.Close)
-	blind := sync.OnceFunc(func() {
-		cfg.Log.WarnContext(ctx, "serve: "+CallersUnseenAbout)
-		if cfg.Blind != nil {
-			cfg.Blind()
-		}
-	})
-	if len(refused) > 0 {
-		cfg.Log.WarnContext(ctx, "serve: no proxy is trusted, because entries of Config.Proxies are no single address, or the gateway of this machine, behind which everybody stands; use Config.ProxySecret there", "positions", refused)
-		blind()
-	}
 	names, notNames := httpserver.NewAuthorities(cfg.PublicURLs, cfg.Aliases)
 	if len(notNames.PublicURLs)+len(notNames.Aliases) > 0 {
 		cfg.Log.WarnContext(ctx, "serve: addresses that are no https URL are left out", "public_urls", notNames.PublicURLs, "aliases", notNames.Aliases)

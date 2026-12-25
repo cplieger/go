@@ -130,7 +130,7 @@ func TestChangesEndWithTheGrant(t *testing.T) {
 			return who, nil
 		}
 	})
-	time.AfterFunc(200*time.Millisecond, func() { withdraw(); secret.Changed("7") })
+	e.first = func() { withdraw(); secret.Changed("7") }
 	if got := e.events(t, "/api/changes", 2, key); len(got) != 1 {
 		t.Error("heard after the right was gone:", got)
 	}
@@ -144,14 +144,14 @@ func TestManyIDsAtOnce(t *testing.T) {
 	for i := range ids {
 		ids[i] = fmt.Sprint(i)
 	}
-	time.AfterFunc(200*time.Millisecond, func() {
+	e.first = func() {
 		e.Titles.Changed("1")
 		began := time.Now()
 		e.Titles.Changed(ids...)
 		if took := time.Since(began); took > 100*time.Millisecond {
 			t.Error("everybody waited", took)
 		}
-	})
+	}
 	if got := decode(t, e.events(t, "/api/changes", 2, read)); got[1].ID != "" {
 		t.Error(got)
 	}

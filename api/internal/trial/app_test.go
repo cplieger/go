@@ -25,6 +25,9 @@ type env struct {
 	api *api.API
 	url string
 	log *lines
+	// first, when set, runs once when events has read the first message: then
+	// the line is open for sure, however busy the machine is.
+	first func()
 }
 
 // lines is a log that many goroutines may write.
@@ -60,7 +63,7 @@ func start(t *testing.T) *env {
 	}
 	s := httptest.NewServer(api.Bare())
 	t.Cleanup(func() { api.Stop(); s.Close() })
-	return &env{a, api, s.URL, log}
+	return &env{App: a, api: api, url: s.URL, log: log}
 }
 
 type answer struct {

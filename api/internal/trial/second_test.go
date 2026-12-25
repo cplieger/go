@@ -84,6 +84,7 @@ func (once) Codes() []api.Code { return nil }
 // second place among the waiting.
 func TestRepeatGetsTheFirstAnswer(t *testing.T) {
 	t.Parallel()
+	nameTaken = false // the test may run again
 	c := one("POST", "/a", api.Do(func(context.Context, once) (plain, error) { nameTaken = true; return plain{"made"}, nil }))
 	c.Hold = time.Second
 	e := small(t, func(c *api.Config) { c.HoldsPerCaller = 1 }, c)

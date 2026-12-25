@@ -260,9 +260,15 @@ func TestRunOnceOrClose(t *testing.T) {
 		t.Error(err)
 	}
 	for _, a := range []net.Addr{s.HTTPS, s.Plain, s.Ops} {
-		if c, err := net.DialTimeout("tcp", a.String(), time.Second); err == nil {
+		for end := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) { // the third closes in the background
+			c, err := net.DialTimeout("tcp", a.String(), time.Second)
+			if err != nil {
+				break
+			}
 			c.Close()
-			t.Error("still open:", a)
+			if time.Now().After(end) {
+				t.Fatal("still open:", a)
+			}
 		}
 	}
 	if s.Run() == nil || s.Close() != nil {
