@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/outbound/httpclient"
+	"github.com/cplieger/go/outbound/site"
 )
 
 func TestAddress(t *testing.T) {
@@ -92,8 +93,8 @@ func TestDo(t *testing.T) {
 		{Route: "/items", Path: []string{"7"}},
 		{Route: "items"},
 	} {
-		if err := s.Do(t.Context(), r, nil); err == nil {
-			t.Errorf("Do(%v) was sent", r)
+		if err := s.Do(t.Context(), r, nil); !errors.Is(err, ErrNotSent) {
+			t.Errorf("Do(%v) = %v, want that nothing was sent", r, err)
 		}
 	}
 }
@@ -213,7 +214,7 @@ func TestNotSent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	held, err := New(gone.URL, &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) { return nil, errors.New("not now") })}, nil)
+	held, err := New(gone.URL, &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) { return nil, &site.Error{} })}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +223,8 @@ func TestNotSent(t *testing.T) {
 		method string
 		want   bool
 	}{
-		"nobody there": {away, "POST", true}, "held back by the client": {held, "POST", true}, "broken off": {broken, "POST", false},
+		"nobody there": {away, "POST", true}, "held back by site": {held, "POST", true},
+		"a transport that tells nothing, an answer": {mute(answer503), "POST", false}, "and an error": {mute(func(*http.Request) (*http.Response, error) { return nil, errors.New("gone") }), "POST", false}, "broken off": {broken, "POST", false},
 		"answered at the first try, held back at the second": {busy, "GET", false},
 	} {
 		err := tt.s.Do(t.Context(), Request{Method: tt.method, Route: "/grab"}, nil)
@@ -233,6 +235,19 @@ func TestNotSent(t *testing.T) {
 			t.Errorf("%s: the cause is %v, want refused", name, httpclient.CauseOf(err))
 		}
 	}
+}
+
+// mute is a service over a transport that says nothing of its connections.
+func mute(f roundTrip) *Service {
+	s, err := New("http://mute.example", &http.Client{Transport: f}, nil)
+	if err != nil {
+		panic(err)
+	}
+	return s
+}
+
+func answer503(*http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: http.NoBody, Header: http.Header{}}, nil
 }
 
 type roundTrip func(*http.Request) (*http.Response, error)
@@ -250,6 +265,11 @@ func TestRedirects(t *testing.T) {
 		switch strings.TrimPrefix(r.URL.Path, "/base") {
 		case "/here":
 			http.Redirect(w, r, "/base/new", http.StatusTemporaryRedirect)
+		case "/neighbor":
+			http.Redirect(w, r, "/other", http.StatusTemporaryRedirect)
+		case "/sneaky":
+			w.Header().Set("Location", "/base/%2e%2e/other")
+			w.WriteHeader(http.StatusTemporaryRedirect)
 		case "/away":
 			http.Redirect(w, r, other.URL, http.StatusTemporaryRedirect)
 		default:
@@ -260,7 +280,7 @@ func TestRedirects(t *testing.T) {
 	if err := s.Do(t.Context(), Request{Route: "/here"}, nil); err != nil || arrived.Load() != 1 {
 		t.Errorf("a read sent on within the server = %v, arrived %d times", err, arrived.Load())
 	}
-	for _, r := range []Request{{Route: "/away"}, {Method: "POST", Route: "/away"}, {Method: "POST", Route: "/here"}, {Route: "/here", Once: true}} {
+	for _, r := range []Request{{Route: "/neighbor"}, {Route: "/sneaky"}, {Route: "/away"}, {Method: "POST", Route: "/away"}, {Method: "POST", Route: "/here"}, {Route: "/here", Once: true}} {
 		if err := s.Do(t.Context(), r, nil); err == nil || strings.Contains(err.Error(), "127.0.0.1") {
 			t.Errorf("%v = %v, want it refused, without an address", r, err)
 		}
@@ -319,5 +339,21 @@ func TestUpgradeNobodyAskedFor(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Error("Do waits for a server that keeps the line open")
+	}
+}
+
+// A library's own judgement is the same kind of error as this package's.
+func TestNewAnswerError(t *testing.T) {
+	for want, e := range map[string]*AnswerError{
+		"the answer does not fit at /Items/[]/Path: it is missing": NewAnswerError("/Items/[]/Path", "it is missing"),
+		"the answer does not fit: it has no count":                 NewAnswerError("", "it has no count"),
+	} {
+		err := fmt.Errorf("GET /Items: %w", e)
+		if got, ok := errors.AsType[*AnswerError](err); !ok || got.Error() != want || got.Unwrap() != nil {
+			t.Errorf("%v: want an AnswerError that says %q", err, want)
+		}
+		if httpclient.IsTransient(err) {
+			t.Errorf("%v would be asked again", err)
+		}
 	}
 }
