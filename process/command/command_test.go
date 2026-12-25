@@ -289,3 +289,23 @@ func TestStopped(t *testing.T) {
 		t.Errorf("calls = %q, want it to end with the command", out)
 	}
 }
+
+// An answer that is not the job started says nothing about it.
+func TestRunAnotherAnswer(t *testing.T) {
+	const description = `{"paths": {"/api/scan": {"post": {"operationId": "scan.start"}}, "/api/jobs/{id}/wait": {"get": {"operationId": "jobs.wait", "parameters": [{"name": "id", "in": "path", "required": true}]}}}}`
+	for _, answer := range []string{`{"job": {"id": "J1", "state": "running"}}`, `{"id": "J2", "state": "done"}`, `{"id": "J1"}`} {
+		var out, errs strings.Builder
+		code := Run(t.Context(), Env{Out: &out, Err: &errs, Describe: []byte(description), Open: func(context.Context) (http.Handler, func() error, error) {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodPost {
+					fmt.Fprint(w, `{"job": {"id": "J1", "state": "running"}}`)
+					return
+				}
+				fmt.Fprint(w, answer)
+			}), func() error { return nil }, nil
+		}}, []string{"run", "scan.start"})
+		if code != NotSure || !strings.Contains(errs.String(), "something else") {
+			t.Errorf("run with the answer %s = %d, %q; want %d and why", answer, code, errs.String(), NotSure)
+		}
+	}
+}

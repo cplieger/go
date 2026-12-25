@@ -51,6 +51,6 @@ docker compose run --rm marotte call people.first '{"name": "ann"}'
 
 Every other app may set both: then `Open` is used only when no app answers at the socket. The running app does everything with its own settings: what a command shall do otherwise it must send, its environment does not count. With the runner in `Open`, `docker run --rm app run scan.start` is one scan without a running app.
 
-**What needs the app stopped,** such as bringing back a copy, is an `Env.Stopped`; `parts/stopped` has the ones every app with a bolttable store needs. Its name is the command: `docker compose run --rm subflux new-key`. `calls` lists them too.
+**What needs the app stopped,** such as bringing back a copy, is an `Env.Stopped`; [parts/stopped](../../parts/README.md#stopped) has the ones every app with a bolttable store needs. Its name is the command: `docker compose run --rm subflux new-key`. `calls` lists them too.
 
-A whole program with all of it is the example of `parts/stopped`.
+A whole program with all of it is the [example of parts/stopped](../../parts/stopped/example_test.go).

@@ -68,10 +68,10 @@ err = plex.Do(ctx, rest.Request{Route: "/library/metadata/{id}", Path: []string{
 
 - A GET is tried three times, also when its answer breaks off; everything else once, and so is a GET with `Once: true`, for a service that takes changes as GET. `Retry` changes that.
 - A `Body` of `url.Values` goes as a form, any other as JSON. A `*[]byte` in place of `&show` gets the answer as it came, such as a picture. `Max` limits one answer.
-- Errors: `*httpclient.StatusError`, `*httpclient.ResponseTooLargeError`, or `*rest.AnswerError` for an answer that came whole and does not fit. No text holds the address, a value, the key or a word of the answer. What a server wrote with a refusal your code gets from `(*rest.RefusedError).Said`.
-- `rest.ErrNotSent`: nothing left, so it is safe to do it again. After any other failure without a status it may have happened.
+- Errors: `*httpclient.StatusError`, `*httpclient.ResponseTooLargeError`, or `*rest.AnswerError` for an answer that came whole and does not fit; `rest.NewAnswerError` makes one for a library that finds more missing than the types say. No text holds the address, a value, the key or a word of the answer. What a server wrote with a refusal your code gets from `(*rest.RefusedError).Said`.
+- `rest.ErrNotSent`: certainly nothing left, so it is safe to do it again. After any other failure without a status it may have happened.
 - It reads as `core/jsonx` does; `jsonx.Int` and `jsonx.LooseInt` are for numbers that sometimes come as text.
-- A read follows a redirect within the same server, anything else none: Go would take a key in a header of its own along, and send a POST again.
+- A read follows a redirect below the address you gave, anything else none: Go would take a key in a header of its own along, and send a POST again.
 
 ## ssrf
 

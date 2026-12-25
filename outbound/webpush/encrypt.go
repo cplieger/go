@@ -80,7 +80,7 @@ func encrypt(ua *ecdh.PublicKey, auth []byte, eph *ecdh.PrivateKey, salt, plaint
 	if err != nil {
 		return nil, err
 	}
-	body := make([]byte, headerLen, headerLen+len(plaintext)+tagLen)
+	body := make([]byte, headerLen, headerLen+MaxPayload+1+tagLen) // room for the longest
 	copy(body, salt)
 	binary.BigEndian.PutUint32(body[saltLen:], recordSize)
 	body[saltLen+4] = keyLen
