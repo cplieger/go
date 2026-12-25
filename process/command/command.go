@@ -302,12 +302,15 @@ func (w *way) call(ctx context.Context, calls []call, args []string, out io.Writ
 			return nil, nil, fmt.Errorf("no app runs, and the job would end with this command: use \"run %s\"", c.Name)
 		}
 	}
-	status, kind, code := w.send(req, out)
+	status, header, code := w.send(req, out)
 	if status == 0 {
 		return code
 	}
-	if strings.HasPrefix(kind, asJSON) {
+	if strings.HasPrefix(header.Get("Content-Type"), asJSON) {
 		fmt.Fprintln(out)
+	}
+	if tag := header.Get("ETag"); tag != "" && status/100 == 2 && savedWith(calls, c.path) {
+		fmt.Fprintf(w.Err, "to save it, send along \"If-Match\": %s\n", strconv.Quote(tag))
 	}
 	switch {
 	case code != Done:
@@ -318,6 +321,14 @@ func (w *way) call(ctx context.Context, calls []call, args []string, out io.Writ
 		return Refused
 	}
 	return NotSure
+}
+
+// savedWith reports whether something at path is saved with the ETag of the last
+// read, which stands in no answer but in its header.
+func savedWith(calls []call, path string) bool {
+	return slices.ContainsFunc(calls, func(c call) bool {
+		return c.path == path && slices.ContainsFunc(c.params, func(p param) bool { return p.In == "header" && strings.EqualFold(p.Name, "If-Match") })
+	})
 }
 
 // input is what a call is given: the JSON on the command line, or with "-" that
@@ -340,8 +351,8 @@ func (w *way) input(given []string) ([]byte, error) {
 }
 
 // send sends req and copies the answer to out. It returns the answer's status
-// and kind; without a whole answer it has said why and returns the exit code.
-func (w *way) send(req *http.Request, out io.Writer) (status int, kind string, code int) {
+// and header; without a whole answer it has said why and returns the exit code.
+func (w *way) send(req *http.Request, out io.Writer) (status int, header http.Header, code int) {
 	if w.calls == nil && w.Socket != "" {
 		resp, err := ownersock.Client(w.Socket).Do(req) //nolint:gosec // G704: the client reaches the app's socket whatever the address says
 		if err == nil {
@@ -349,29 +360,29 @@ func (w *way) send(req *http.Request, out io.Writer) (status int, kind string, c
 			return w.copy(resp, out)
 		}
 		if w.Open == nil || w.reached || !errors.Is(err, ownersock.ErrNotReached) {
-			return 0, "", w.unanswered(err)
+			return 0, nil, w.unanswered(err)
 		}
 		// Nothing of req was read, so the calls of Open can have it.
 	}
 	if w.calls == nil {
 		if w.Open == nil {
-			return 0, "", w.fail(NotReached, "the app has no socket")
+			return 0, nil, w.fail(NotReached, "the app has no socket")
 		}
 		h, closeFiles, err := w.Open(req.Context())
 		if err != nil {
-			return 0, "", w.fail(NotReached, "%v", err)
+			return 0, nil, w.fail(NotReached, "%v", err)
 		}
 		w.calls, w.closeFiles = h, closeFiles
 	}
 	return w.here(req, out)
 }
 
-func (w *way) copy(resp *http.Response, out io.Writer) (status int, kind string, code int) {
+func (w *way) copy(resp *http.Response, out io.Writer) (status int, header http.Header, code int) {
 	defer resp.Body.Close()
 	if _, err := io.Copy(out, resp.Body); err != nil {
-		return 0, "", w.fail(NotSure, "the answer broke off: %v", err)
+		return 0, nil, w.fail(NotSure, "the answer broke off: %v", err)
 	}
-	return resp.StatusCode, resp.Header.Get("Content-Type"), Done
+	return resp.StatusCode, resp.Header, Done
 }
 
 func (w *way) unanswered(err error) int {
@@ -385,7 +396,7 @@ func (w *way) unanswered(err error) int {
 }
 
 // here serves req in this process, for a stopped app.
-func (w *way) here(req *http.Request, out io.Writer) (status int, kind string, code int) {
+func (w *way) here(req *http.Request, out io.Writer) (status int, header http.Header, code int) {
 	a := &answer{out: out, header: http.Header{}}
 	defer func() {
 		if p := recover(); p != nil {
@@ -398,13 +409,13 @@ func (w *way) here(req *http.Request, out io.Writer) (status int, kind string, c
 	req.RemoteAddr, req.RequestURI = "@", req.URL.RequestURI() // as from a socket
 	w.calls.ServeHTTP(a, req)
 	if a.status == 0 && req.Context().Err() != nil {
-		return 0, "", w.fail(NotSure, "stopped before there was an answer")
+		return 0, nil, w.fail(NotSure, "stopped before there was an answer")
 	}
 	a.WriteHeader(http.StatusOK)
 	if a.err != nil {
-		return 0, "", w.fail(NotSure, "the answer broke off: %v", a.err)
+		return 0, nil, w.fail(NotSure, "the answer broke off: %v", a.err)
 	}
-	return a.status, a.header.Get("Content-Type"), Done
+	return a.status, a.header, Done
 }
 
 // answer is an http.ResponseWriter that writes the body to out.
