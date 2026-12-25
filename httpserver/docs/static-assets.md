@@ -24,9 +24,11 @@ Every file answers its `Content-Type` from one fixed table, keyed by extension, 
 | `.json` | `application/json` |
 | `.webmanifest` | `application/manifest+json` |
 | `.svg` | `image/svg+xml` |
-| `.png`, `.webp`, `.avif` | `image/png`, `image/webp`, `image/avif` |
+| `.png`, `.jpg` and `.jpeg`, `.gif`, `.webp`, `.avif` | `image/png`, `image/jpeg`, `image/gif`, `image/webp`, `image/avif` |
 | `.ico` | `image/vnd.microsoft.icon` |
-| `.woff2` | `font/woff2` |
+| `.woff2`, `.woff` | `font/woff2`, `font/woff` |
+| `.mp4`, `.webm` | `video/mp4`, `video/webm` |
+| `.pdf` | `application/pdf` |
 | `.txt` | `text/plain; charset=utf-8` |
 | `.wasm` | `application/wasm` |
 
