@@ -84,7 +84,8 @@ type Message struct {
 	// What it is about. The same subject again takes the place of the older
 	// message, and Settle takes it back.
 	Subject string
-	// Texts and numbers for its sentence.
+	// Texts and numbers for its sentence, and yes or no. A sentence has no
+	// place for a list: join it to one text, or it stands there as JSON.
 	Values map[string]any
 	// The place in the app it leads to, written as in a link: "/items/7".
 	To string
