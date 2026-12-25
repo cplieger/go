@@ -13,7 +13,7 @@ $ docker exec -i subflux subflux call pictures.save '{"id": 7}' < picture.png
 $ docker exec subflux subflux run scan.start             starts a job, waits for its end and gives the ended job
 ```
 
-The answer is the call's own, as JSON on standard output; words about the command go to standard error. The exit code is 0 done, 1 refused or failed, 2 wrong use, 3 app not reached, 4 not sure: look before you repeat. So `run` is what a timer outside the app calls, such as cron or Ofelia. It needs `parts/jobs`.
+The answer is the call's own, as JSON on standard output; words about the command go to standard error. After reading something that is saved with `If-Match`, such as a section of the settings, one of them says what to send along: `to save it, send along "If-Match": "\"7\""`. The exit code is 0 done, 1 refused or failed, 2 wrong use, 3 app not reached, 4 not sure: look before you repeat. So `run` is what a timer outside the app calls, such as cron or Ofelia. It needs `parts/jobs`.
 
 ```go
 socket := filepath.Join(data, "run", "app.sock") // a folder of its own, made for the app's user alone
