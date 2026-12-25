@@ -138,8 +138,8 @@ type Attempt struct {
 	Wait time.Duration
 	// Number is 1 for the first try.
 	Number int
-	// Status is the status of the answer, 0 when none came. Do reads it from the
-	// *[StatusError] its function returned.
+	// Status is the status of the answer, 0 when none came. Do knows it only from
+	// a *[StatusError] its function returned, so there a success has 0 too.
 	Status int
 	Cause  Cause
 }
