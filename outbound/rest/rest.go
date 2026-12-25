@@ -219,7 +219,9 @@ func (s *Service) address(r Request) (string, error) {
 		return "", errors.New("the route and its values do not fit together")
 	}
 	if len(r.Query) > 0 {
-		route.WriteString("?" + r.Query.Encode())
+		// A space as %20, which every server reads as one, and not as +, which
+		// some take for a plus. Encode writes a real plus as %2B.
+		route.WriteString("?" + strings.ReplaceAll(r.Query.Encode(), "+", "%20"))
 	}
 	return strings.TrimSuffix(s.base.String(), "/") + route.String(), nil
 }

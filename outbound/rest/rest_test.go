@@ -71,6 +71,7 @@ func TestDo(t *testing.T) {
 	for want, r := range map[string]Request{
 		"GET /base/items? hunter2  ":                                {Route: "/items"},
 		"GET /base/items/a%2Fb%20c/x?q=1 hunter2  ":                 {Route: "/items/{id}/{part}", Path: []string{"a/b c", "x"}, Query: url.Values{"q": {"1"}}},
+		"GET /base/items?file=%2Fa%20b%2Bc%26d hunter2  ":           {Route: "/items", Query: url.Values{"file": {"/a b+c&d"}}},
 		`PUT /base/items/7? hunter2 application/json {"name":"Bo"}`: {Method: "PUT", Route: "/items/{id}", Path: []string{"7"}, Body: map[string]string{"name": "Bo"}},
 	} {
 		var out struct{ Saw string }
