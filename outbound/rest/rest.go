@@ -22,6 +22,7 @@ import (
 	"net/http/httptrace"
 	"net/netip"
 	"net/url"
+	"path"
 	"reflect"
 	"strings"
 	"sync/atomic"
@@ -34,8 +35,11 @@ var (
 	// ErrAddress is an address [New] does not take. The text around it says
 	// which rule it breaks and never repeats it.
 	ErrAddress = errors.New("the address")
-	// ErrNotSent is a failure before a byte of the request left. After any
-	// other failure without a status the server may have done what was asked.
+	// ErrNotSent is a failure before a byte of the request left, said only when
+	// that is certain: no connection could be had, or package site held the
+	// request back. After any other failure without a status the server may have
+	// done what was asked. A transport of your own that holds something back says
+	// so by an error with a method NotSent().
 	ErrNotSent = errors.New("nothing was sent")
 )
 
@@ -63,8 +67,8 @@ type Service struct {
 // New is the server at address, which a person may have typed: http or https,
 // and a path in front of every route if the server has one. sign puts the key
 // on each request; nil if there is none. Of client everything counts but its rule
-// for redirects: a read follows one within the same server, since Go would take
-// the key along, and what goes once follows none, since it would go again. It
+// for redirects: a read follows one below the service's own address, since Go
+// would take the key along, and what goes once follows none, since it would go again. It
 // must not try again by itself.
 func New(address string, client *http.Client, sign func(*http.Request)) (*Service, error) {
 	u, err := url.Parse(strings.TrimSpace(address))
@@ -83,12 +87,28 @@ func New(address string, client *http.Client, sign func(*http.Request)) (*Servic
 		return nil, fmt.Errorf("%w %s", ErrAddress, broken)
 	}
 	reads, once := *client, *client
-	reads.CheckRedirect = httpclient.RedirectPolicy(httpclient.WithSameOrigin(true))
+	reads.CheckRedirect = within(u.JoinPath().Path)
 	once.CheckRedirect = httpclient.RefuseAllRedirects
 	if sign == nil {
 		sign = func(*http.Request) {}
 	}
 	return &Service{reads: &reads, once: &once, sign: sign, base: u.JoinPath(), Max: defaultMax}, nil
+}
+
+// within follows a redirect only on the same server and below the service's own
+// path: behind one proxy another path can be another app.
+func within(own string) func(*http.Request, []*http.Request) error {
+	same := httpclient.RedirectPolicy(httpclient.WithSameOrigin(true))
+	own = strings.TrimSuffix(own, "/") + "/"
+	return func(req *http.Request, via []*http.Request) error {
+		if err := same(req, via); err != nil {
+			return err
+		}
+		if to := path.Clean("/" + req.URL.Path); !strings.HasPrefix(to+"/", own) {
+			return &httpclient.RedirectRefusedError{Reason: httpclient.RedirectOtherOrigin}
+		}
+		return nil
+	}
 }
 
 // Unencrypted reports whether the key crosses a network in the clear: http to
@@ -129,7 +149,7 @@ func (s *Service) Do(ctx context.Context, r Request, out any) error {
 	}
 	address, err := s.address(r)
 	if err != nil {
-		return fmt.Errorf("%s %s: %w", r.Method, r.Route, err)
+		return fmt.Errorf("%s %s: %w", r.Method, r.Route, &notSentError{err})
 	}
 	header := http.Header{"Accept": {"application/json"}}
 	raw, asBytes := out.(*[]byte)
@@ -155,11 +175,13 @@ func (s *Service) Do(ctx context.Context, r Request, out any) error {
 	if r.Once {
 		tries = append(tries, httpclient.WithMaxAttempts(1))
 	}
-	var sent atomic.Bool // a byte of it can have left: there was a connection to the server itself, in any try
-	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { sent.Store(true) }})
-	answer, err := httpclient.Do(ctx, func(ctx context.Context) ([]byte, error) { return s.send(ctx, r, address, header, body) }, tries...)
+	var w way
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GetConn: func(string) { w.asked.Store(true) }, GotConn: func(httptrace.GotConnInfo) { w.sent.Store(true) },
+	})
+	answer, err := httpclient.Do(ctx, func(ctx context.Context) ([]byte, error) { return s.send(ctx, r, &w, address, header, body) }, tries...)
 	switch {
-	case err != nil && !sent.Load():
+	case err != nil && w.neverLeft(err):
 		err = &notSentError{err}
 	case err != nil || out == nil:
 	case asBytes:
@@ -175,11 +197,11 @@ func (s *Service) Do(ctx context.Context, r Request, out any) error {
 
 // address fills the route's places and puts it behind the service's own path.
 func (s *Service) address(r Request) (string, error) {
-	var path strings.Builder
+	var route strings.Builder
 	rest, values := r.Route, r.Path
 	for {
 		before, after, found := strings.Cut(rest, "{")
-		path.WriteString(before)
+		route.WriteString(before)
 		if !found {
 			break
 		}
@@ -190,20 +212,34 @@ func (s *Service) address(r Request) (string, error) {
 		if v := values[0]; v == "" || v == "." || v == ".." {
 			return "", errors.New("a value cannot stand in an address")
 		}
-		path.WriteString(url.PathEscape(values[0]))
+		route.WriteString(url.PathEscape(values[0]))
 		values = values[1:]
 	}
 	if len(values) > 0 || !strings.HasPrefix(r.Route, "/") {
 		return "", errors.New("the route and its values do not fit together")
 	}
 	if len(r.Query) > 0 {
-		path.WriteString("?" + r.Query.Encode())
+		route.WriteString("?" + r.Query.Encode())
 	}
-	return strings.TrimSuffix(s.base.String(), "/") + path.String(), nil
+	return strings.TrimSuffix(s.base.String(), "/") + route.String(), nil
+}
+
+// way is how far a request came, over all its tries.
+type way struct {
+	asked atomic.Bool // Go's transport looked for a connection, so it would tell of one
+	sent  atomic.Bool // there was one, or an answer: a byte can have left
+}
+
+func (w *way) neverLeft(err error) bool {
+	_, held := errors.AsType[interface {
+		error
+		NotSent()
+	}](err)
+	return !w.sent.Load() && (held || w.asked.Load())
 }
 
 // send is one try.
-func (s *Service) send(ctx context.Context, r Request, address string, header http.Header, body []byte) ([]byte, error) {
+func (s *Service) send(ctx context.Context, r Request, w *way, address string, header http.Header, body []byte) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, r.Method, address, bytes.NewReader(body))
 	if err != nil {
 		return nil, httpclient.LogSafeError(err)
@@ -220,6 +256,9 @@ func (s *Service) send(ctx context.Context, r Request, address string, header ht
 	req.Header = header.Clone()
 	s.sign(req)
 	resp, err := client.Do(req)
+	if resp != nil {
+		w.sent.Store(true) // also with an error, as at a redirect that is refused
+	}
 	if err != nil {
 		return nil, tryError(ctx, err)
 	}

@@ -114,6 +114,9 @@ func (*Error) IsTransient() bool { return false }
 // LogSafe marks an error whose text holds nothing of an address or a server.
 func (*Error) LogSafe() {}
 
+// NotSent marks an error of a request that never left.
+func (*Error) NotSent() {}
+
 // Kind is what an answer says about the site and the key.
 type Kind int
 
