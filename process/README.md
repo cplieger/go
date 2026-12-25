@@ -15,4 +15,4 @@ go get github.com/cplieger/go/process@latest
 | [measure](measure) | numbers for Prometheus |
 | [ownersock](ownersock) | the socket under `command`, which only the app's own user can use |
 
-[parts](../parts) brings jobs and problems into an app's API.
+`parts` brings jobs and problems into an app's API.
