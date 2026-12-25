@@ -367,7 +367,7 @@ func (c *Call) checkAnswer(rd *reader) (errs mistakes) {
 	if (c.kind == answerFile) != (len(c.Types) > 0) {
 		errs.add("Types belong to a File answer, which needs them")
 	}
-	if c.Method != http.MethodGet && (c.kind == answerStream || c.kind == answerSocket || c.kind == answerRedirect) {
+	if c.Method != http.MethodGet && (c.kind == answerStream || c.kind == answerSocket || c.kind == answerRedirect || c.kind == answerForm) {
 		errs.add("a %s is a GET", c.kind)
 	}
 	return append(errs, c.checkStatus())

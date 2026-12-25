@@ -111,7 +111,7 @@ func (t *typescript) call(c *Call) {
 	switch c.kind {
 	case answerStream:
 		to = &t.streams
-	case answerSocket, answerRedirect:
+	case answerSocket, answerRedirect, answerForm:
 		to = nil // only its address is of use
 	}
 	if to != nil {

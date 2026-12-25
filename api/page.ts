@@ -6,7 +6,7 @@ export interface CallFacts {
   /** The kinds of change (changes.watch) after which its answer is old. */
   shows?: readonly string[];
   /** What it gives when that is no JSON value. */
-  gives?: "file" | "stream" | "socket" | "redirect"; types?: readonly string[];
+  gives?: "file" | "stream" | "socket" | "redirect" | "form"; types?: readonly string[];
   /** So many ms the server may wait before it answers. */
   hold?: number;
   body?: 1; upload?: 1; match?: 1; once?: 1; out?: Shape;
