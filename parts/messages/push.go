@@ -487,7 +487,7 @@ func (p *pusher) try(ctx context.Context, in deviceRef) (MessageTried, error) {
 		return MessageTried{failed}, nil
 	}
 	defer free()
-	end, _ := p.send(ctx, &found{in.ID, d}, p.pack(&d, d.Words["try"], "/", "try"), webpush.UrgencyHigh, "try")
+	end, _ := p.send(ctx, &found{in.ID, d}, p.pack(&d, &shown{body: d.Words["try"], to: "/", tag: "try"}), webpush.UrgencyHigh, "try")
 	return MessageTried{end}, nil
 }
 
@@ -740,7 +740,7 @@ func (p *pusher) attempt(ctx context.Context, x *parcel) (again bool, after time
 	if !open || !slices.Contains(people, x.person) {
 		return false, 0
 	}
-	body, to, tag := d.sentence(x.kind, x.row.Values), x.row.To, p.tagOf(x.person, x.row.Kind, x.row.Subject)
+	s := shown{d.sentence(x.kind, x.row.Values), x.row.To, p.tagOf(x.person, x.row.Kind, x.row.Subject), ""}
 	n := 0
 	if !x.kind.Always {
 		n = x.nth()
@@ -749,7 +749,10 @@ func (p *pusher) attempt(ctx context.Context, x *parcel) (again bool, after time
 	case n > sameKind+1:
 		return false, 0 // they were told that there are more
 	case n > sameKind:
-		body, to, tag = d.Words["more"], "/", p.tagOf(x.person, "more", x.row.Kind)
+		s = shown{d.Words["more"], "/", p.tagOf(x.person, "more", x.row.Kind), ""}
+	}
+	if d.Last.IsZero() {
+		s.unseen = p.unseen(ctx, x.person)
 	}
 	urgency := webpush.UrgencyNormal
 	switch x.kind.Level {
@@ -758,8 +761,44 @@ func (p *pusher) attempt(ctx context.Context, x *parcel) (again bool, after time
 	case Ordinary:
 		urgency = webpush.UrgencyLow
 	}
-	end, after := p.send(ctx, &found{x.device, d}, p.pack(&d, body, to, tag), urgency, tag)
+	end, after := p.send(ctx, &found{x.device, d}, p.pack(&d, &s), urgency, s.tag)
 	return end == failed && after >= 0, after
+}
+
+// unseen is how many messages wait for a person, as messages.list counts them,
+// and empty when that cannot be read: a number is worth no lost message.
+func (p *pusher) unseen(ctx context.Context, person int64) string {
+	theirs := map[string]bool{}
+	for _, k := range p.cfg.Kinds {
+		people, err := p.audience(ctx, &k, &row{})
+		if err != nil {
+			return ""
+		}
+		theirs[k.Name] = slices.Contains(people, person)
+	}
+	n, total := 0, 0
+	err := p.cfg.DB.View(ctx, func(t *bolttable.ReadTx) error {
+		w, err := p.wish(t, person)
+		if err != nil {
+			return err
+		}
+		return p.kept.rows.Scan(t, bolttable.Range{Reverse: true}, func(id uint64, r *row) (bool, error) {
+			k, ok := p.kind(r.Kind)
+			if !ok || !theirs[k.Name] || !r.isFor(person) || !w.wants(&k) {
+				return true, nil
+			}
+			_, seen, err := p.kept.looked.Get(t, lookKey(person, id))
+			if !seen {
+				n++
+			}
+			total++
+			return err == nil && total < most, err
+		})
+	})
+	if err != nil {
+		return ""
+	}
+	return strconv.Itoa(n)
 }
 
 // turn waits until few enough messages are on their way to a service, so that
@@ -875,25 +914,33 @@ func (d *device) sentence(k *Kind, values map[string]any) string {
 // pack writes a message the way every browser reads it: Safari shows it by
 // itself, the others through the page's service worker. One that is longer than
 // a browser takes loses its place and the end of its text, not its reader.
-func (p *pusher) pack(d *device, body, to, tag string) []byte {
-	if b := p.written(d, body, to, tag); len(b) <= webpush.MaxPayload {
+func (p *pusher) pack(d *device, s *shown) []byte {
+	if b := p.written(d, s); len(b) <= webpush.MaxPayload {
 		return b
 	}
-	return p.written(d, textsafe.Line(body, 300), "/", tag)
+	return p.written(d, &shown{textsafe.Line(s.body, 300), "/", s.tag, s.unseen})
 }
 
-func (p *pusher) written(d *device, body, to, tag string) []byte {
+// shown is what a browser shows: a text, the place it leads to, the name of
+// the message, and the number for the app's icon, empty to leave that alone.
+type shown struct{ body, to, tag, unseen string }
+
+func (p *pusher) written(d *device, s *shown) []byte {
 	type notification struct {
 		Title    string `json:"title"`
 		Body     string `json:"body"`
 		Navigate string `json:"navigate"`
 		Lang     string `json:"lang"`
 		Tag      string `json:"tag"`
+		AppBadge string `json:"app_badge,omitempty"`
 	}
+	// The number stands twice: WebKit's source reads it beside notification
+	// (NotificationJSONParser.cpp), its first description shows it inside.
 	b, err := json.Marshal(struct {
 		Notification notification `json:"notification"`
+		AppBadge     string       `json:"app_badge,omitempty"`
 		WebPush      int          `json:"web_push"`
-	}{notification{p.cfg.App, body, p.cfg.Site + to, d.Lang, tag}, 8030})
+	}{notification{p.cfg.App, s.body, p.cfg.Site + s.to, d.Lang, s.tag, s.unseen}, s.unseen, 8030})
 	if err != nil {
 		panic(err) // texts alone: it cannot fail
 	}

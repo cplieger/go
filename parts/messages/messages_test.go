@@ -201,8 +201,12 @@ func (w *world) browser(person int64, private bool) string {
 }
 
 type shownThere struct {
-	Notification struct{ Title, Body, Navigate, Lang, Tag string } `json:"notification"`
-	WebPush      int                                               `json:"web_push"`
+	Notification struct {
+		Title, Body, Navigate, Lang, Tag string
+		AppBadge                         string `json:"app_badge"`
+	} `json:"notification"`
+	WebPush  int    `json:"web_push"`
+	AppBadge string `json:"app_badge"`
 }
 
 // send lets ten seconds pass, sends what is due and gives what arrived since
@@ -461,6 +465,33 @@ func TestLongMessageFits(t *testing.T) {
 		if got := w.send(1)[0].Notification; got.Body == "" || (i == 0) != strings.HasSuffix(got.Navigate, ".org/") {
 			t.Errorf("%d: it says %q and leads to %q", i, got.Body, got.Navigate)
 		}
+	}
+}
+
+// The number on the app's icon is what the person has not seen: nothing they
+// may not see or do not want counts, and the message itself does.
+func TestNumberForTheIcon(t *testing.T) {
+	w := newWorld(t)
+	w.browser(ann, false)
+	w.raise(fails(1))
+	w.raise(Message{Kind: "chatter", To: "/"}) // off until somebody wants it
+	w.raise(Message{Kind: "signed_in", To: "/account", Person: bob})
+	if got := w.send(1)[0]; got.AppBadge != "1" || got.Notification.AppBadge != "1" {
+		t.Errorf("the first one says %q and %q, want 1", got.AppBadge, got.Notification.AppBadge)
+	}
+	w.raise(fails(2))
+	if got := w.send(1)[0]; got.AppBadge != "2" {
+		t.Errorf("the second one says %q, want 2", got.AppBadge)
+	}
+	w.ask(ann, "POST", "/api/messages/seen", map[string]any{"ids": []uint64{w.list(ann).Items[0].ID, w.list(ann).Items[1].ID}}, nil)
+	w.raise(fails(3))
+	if got := w.send(1)[0]; got.AppBadge != "1" || w.list(ann).Unseen != 1 {
+		t.Errorf("after a look it says %q, want 1 as the list", got.AppBadge)
+	}
+	w.told(w.SignedOut(ann, 0))
+	w.raise(Message{Kind: "signed_in", To: "/account", Person: ann})
+	if got := w.send(1)[0]; got.AppBadge != "" {
+		t.Errorf("a browser that was signed out hears of %q messages", got.AppBadge)
 	}
 }
 
