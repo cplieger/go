@@ -112,8 +112,11 @@ func within(own string) func(*http.Request, []*http.Request) error {
 	}
 }
 
+// InTheClear is what the log says once when [Service.Unencrypted] is true.
+const InTheClear = "the key for this service crosses the network unencrypted; give its https address if it has one"
+
 // Unencrypted reports whether the key crosses a network in the clear: http to
-// anything but this machine or a container beside it. Say so once in the log.
+// anything but this machine or a container beside it.
 func (s *Service) Unencrypted() bool {
 	host := s.base.Hostname()
 	if s.base.Scheme != "http" || host == "localhost" {

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/cplieger/go/outbound/internal/proxyrule"
@@ -42,7 +43,9 @@ func NewStatusError(code int, retryAfter time.Duration) *StatusError {
 	return &StatusError{Code: code, retryAfter: retryAfter}
 }
 
-func (e *StatusError) Error() string { return "HTTP " + strconv.Itoa(e.Code) }
+func (e *StatusError) Error() string {
+	return strings.TrimSpace("HTTP " + strconv.Itoa(e.Code) + " " + http.StatusText(e.Code)) // Go's words, not the server's
+}
 
 // RetryAfter returns the wait the server asked for, as it stands, 0 for none.
 // The server chose it: put a limit on it before you wait.

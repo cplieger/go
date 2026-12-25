@@ -15,4 +15,4 @@ if err := env.Err(); err != nil {
 
 For what it does not know, such as a list, take `String` and put your own error beside its own: `errors.Join(env.Err(), err)`.
 
-A secret given empty, given twice, or in a file that cannot be read is an error: an app must not start without the protection somebody meant to give it. A message shows a wrong value only when it looks like a short number or word, since people paste passwords into the wrong line.
+A secret given empty, given twice, or in a file that cannot be read is an error: an app must not start without the protection somebody meant to give it. A message shows a wrong value only when it looks like a short number or word, since people paste passwords into the wrong line. It never shows what stands in a `_FILE` setting.

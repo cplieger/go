@@ -57,7 +57,7 @@ func TestLogSafeErrorNeverShowsTheAddress(t *testing.T) {
 		"no cause":                {&url.Error{Op: "Get", URL: address}, "transport failure"},
 		"an address without end":  {request(&selfWrap{}), "transport failure"},
 		"a bad address":           {parseError("https://api.example/tok3n/%zz"), "bad request url"},
-		"a status":                {fmt.Errorf("tok3n: %w", NewStatusError(503, time.Minute)), "HTTP 503"},
+		"a status":                {fmt.Errorf("tok3n: %w", NewStatusError(503, time.Minute)), "HTTP 503 Service Unavailable"},
 		"a step of the transport": {&stageError{stage: "rewind request body", err: &fs.PathError{Op: "open", Path: "/tok3n", Err: syscall.ENOENT}}, "httpclient: rewind request body"},
 		"tries that ran out":      {&exhaustedError{err: LogSafeError(request(syscall.ECONNREFUSED)), after: time.Second}, "retries exhausted after 1s: connection refused"},
 	} {
