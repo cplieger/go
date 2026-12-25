@@ -28,7 +28,7 @@ import (
 
 // Config is what an app says about itself and where it runs.
 type Config struct {
-	Name string // lowercase, one word; the certificate also names Name.internal
+	Name string // lowercase, one word; the app also answers to Name.internal, and its certificate names it
 	Data string // absolute path of the app's folder, for the certificates
 
 	HTTPS string // address of the encrypted port, such as ":8443"
@@ -81,7 +81,12 @@ type Config struct {
 	Ready      func() error // nil is always ready
 	NoHomeKeys bool         // take keys and feeds only encrypted, from the home network too
 	OpsHosts   []string     // names the third port is asked by from other machines or containers
-	Log        *slog.Logger
+	// Help says where this app repairs what the front refuses, by the name of
+	// the code: "host_not_allowed": "Set MYAPP_URL to the new address." It
+	// follows the sentence of the code. The others are home_unproven,
+	// encryption_needed, forwarded_proto_required and proxy_secret_wrong.
+	Help map[string]string
+	Log  *slog.Logger
 
 	still time.Duration // for the tests
 }
@@ -156,6 +161,12 @@ func check(h *api.API, cfg *Config) error {
 	if cfg.ProxySecret != "" && len(cfg.ProxySecret) < 32 {
 		return errors.New("serve: Config.ProxySecret needs at least 32 characters, such as openssl rand -hex 32 makes")
 	}
+	helped := []string{api.HostNotAllowed.Name, api.HomeUnproven.Name, api.EncryptionNeeded.Name, api.ProxyMute.Name, api.ProxyWrong.Name}
+	for name := range cfg.Help {
+		if !slices.Contains(helped, name) {
+			return fmt.Errorf("serve: Config.Help: %q is none of %s", name, strings.Join(helped, ", "))
+		}
+	}
 	return errors.Join(checkCalls(h), checkAddresses(cfg.Foreign, cfg.Retired))
 }
 
@@ -179,7 +190,7 @@ func open(ctx context.Context, h *api.API, cfg Config, forwarder func(netip.Addr
 
 	trusted, blind := trust(ctx, &cfg)
 	all = append(all, trusted.Close)
-	names, notNames := httpserver.NewAuthorities(cfg.PublicURLs, cfg.Aliases)
+	names, notNames := httpserver.NewAuthorities(cfg.PublicURLs, append(slices.Clone(cfg.Aliases), "https://"+cfg.Name+".internal"))
 	if len(notNames.PublicURLs)+len(notNames.Aliases) > 0 {
 		cfg.Log.WarnContext(ctx, "serve: addresses that are no https URL are left out", "public_urls", notNames.PublicURLs, "aliases", notNames.Aliases)
 	}
