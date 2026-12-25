@@ -22,6 +22,7 @@ Nothing here imports a cplieger repository outside this one.
 
 | Module | What it does |
 | --- | --- |
+| [api](api) | One list of calls becomes a checked HTTP API, its description and its page code. Early test version. |
 | [`textsafe`](textsafe) | Keeps untrusted text from forging your Go log lines, starting terminal escapes or reordering what a reader sees in a JSON document or report, and reads an HTTP request's bearer credential. |
 | [`urlform`](urlform) | Tells your Go code which host a browser opens for an untrusted URL, or that it cannot vouch for one, before you publish or match the link. |
 | [`ssrf`](ssrf) | Keeps your Go service's outbound requests off private networks and cloud metadata endpoints, by checking URLs before you fetch and every address at connect time. |
