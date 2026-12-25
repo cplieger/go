@@ -280,7 +280,8 @@ func (a *all) bringIn(ctx context.Context, in importing) (out settings.SettingsI
 
 func (a *all) fromCopy(ctx context.Context, in copied) (out settings.SettingsImport, err error) {
 	for _, p := range a.edit {
-		if err = may(ctx, p); err != nil {
+		err = may(ctx, p)
+		if err != nil {
 			return out, err
 		}
 	}
