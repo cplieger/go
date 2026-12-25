@@ -286,6 +286,19 @@ type AnswerError struct {
 	msg   string
 }
 
+// NewAnswerError is for a library on top of this one, when an answer fits its
+// type and is of no use all the same, such as an item without its path. field is
+// the place as in Field, "" for the whole; text is fixed words of the library's
+// own, never anything of the answer: it goes into logs.
+func NewAnswerError(field, text string) *AnswerError {
+	e := &AnswerError{Field: field, msg: "the answer does not fit"}
+	if field != "" {
+		e.msg += " at " + field
+	}
+	e.msg += ": " + text
+	return e
+}
+
 func (e *AnswerError) Error() string { return e.msg }
 
 // Unwrap gives what the reader of the JSON said. It can quote the answer: do not
@@ -305,17 +318,12 @@ func decode(answer []byte, out any) error {
 	}
 	e := &AnswerError{cause: err, msg: "the answer is not what was expected"}
 	if wrong, ok := errors.AsType[*json.SemanticError](err); ok {
-		e.Field = place(reflect.TypeOf(out), wrong.JSONPointer)
-		e.msg = "the answer does not fit"
-		if e.Field != "" {
-			e.msg += " at " + e.Field
+		text := "it cannot be read"
+		if wrong.JSONKind != 0 && wrong.GoType != nil {
+			text = "it has " + kindName(wrong.JSONKind) + ", wanted is " + wrong.GoType.Kind().String()
 		}
-		if kind := wrong.JSONKind; kind != 0 {
-			e.msg += ": it has " + kindName(kind)
-		}
-		if wrong.GoType != nil {
-			e.msg += ", wanted is " + wrong.GoType.Kind().String()
-		}
+		e = NewAnswerError(place(reflect.TypeOf(out), wrong.JSONPointer), text)
+		e.cause = err
 	} else if errors.Is(err, jsonx.ErrTooMany) {
 		e.msg = "the answer has too many values"
 	} else if _, ok := errors.AsType[*jsontext.SyntacticError](err); ok {
