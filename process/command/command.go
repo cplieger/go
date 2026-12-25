@@ -196,18 +196,39 @@ func (e Env) explain(calls []call, name string) int {
 	return Done
 }
 
+// unknown names the calls that have the most words in common with a name that
+// is none. That name is not said again: it may be a secret in the wrong place.
 func (e Env) unknown(calls []call, name string) int {
-	area, _, _ := strings.Cut(name, ".")
 	var near []string
+	most := 1
 	for _, c := range calls {
-		if strings.HasPrefix(c.Name, area+".") {
+		n := alike(c.Name, name)
+		if n > most {
+			near, most = nil, n
+		}
+		if n == most {
 			near = append(near, c.Name)
 		}
 	}
-	if near != nil {
-		return e.fail(WrongUse, "no call %q; there are %s", name, strings.Join(near, ", "))
+	if near == nil {
+		return e.fail(WrongUse, "no such call; \"calls\" lists all")
 	}
-	return e.fail(WrongUse, "no such call; \"calls\" lists all") // not said again: it may be a secret in the wrong place
+	return e.fail(WrongUse, "no such call; near it are %s, and \"calls\" lists all", strings.Join(near, ", "))
+}
+
+// alike counts the words of a call that stand in a name too, or begin alike.
+func alike(call, name string) (n int) {
+	words := func(s string) []string {
+		return strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return strings.ContainsRune("._-", r) })
+	}
+	for _, a := range words(call) {
+		if slices.ContainsFunc(words(name), func(b string) bool {
+			return a == b || min(len(a), len(b)) > 2 && (strings.HasPrefix(a, b) || strings.HasPrefix(b, a))
+		}) {
+			n++
+		}
+	}
+	return n
 }
 
 // way is where the calls of one command go: to the running app, or to what
