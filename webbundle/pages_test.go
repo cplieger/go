@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"maps"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -313,4 +315,27 @@ func TestBuildRefusesStalePageFiles(t *testing.T) {
 		writePageFiles(t, c)
 		mustBuild(t, c)
 	})
+}
+
+// An app whose own script knows its addresses has no page table to commit,
+// and one left behind from before is still refused.
+func TestBuildWithoutPages(t *testing.T) {
+	c := newFixture(t, files{"src/app.ts": "import { greet } from \"@cplieger/fixture-a\";\ngreet(1);\n"})
+	c.Pages = nil
+	left := filepath.Join(c.Src, "pages.gen.ts")
+	if _, err := webbundle.Build(c); err == nil || !strings.Contains(err.Error(), "pages.gen.ts is stale") {
+		t.Fatalf("Build with a page table of before: %v", err)
+	}
+	for _, f := range []string{left, filepath.Join(c.Src, "pages.corpus.gen.json")} {
+		if err := os.Remove(f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := webbundle.Build(c); err != nil {
+		t.Fatalf("Build with no page table: %v", err)
+	}
+	c.Pages = fixturePages
+	if _, err := webbundle.Build(c); err == nil || !strings.Contains(err.Error(), "pages.gen.ts is missing") {
+		t.Fatalf("Build with Pages and no page table: %v", err)
+	}
 }

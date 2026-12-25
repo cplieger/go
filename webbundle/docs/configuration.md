@@ -12,8 +12,8 @@ This page lists every field of `Config` and `Entry`, for a developer writing an 
 | `Entries` | none | The entries to build, 32 at most |
 | `Pages` | none | Your UI package's pages as `[]Page`: the table you pass to `SPA`, each converted with `webbundle.Page(p)` |
 | `APIPrefix` | required | The API's path prefix, such as `/api`, as in `httpserver.SPAConfig` |
-| `PagesFile` | `pages.gen.ts` | The committed TypeScript page table |
-| `PageCorpusFile` | `pages.corpus.gen.json` | The committed page corpus |
+| `PagesFile` | `pages.gen.ts` | The committed TypeScript page table. An app with no `Pages` needs none |
+| `PageCorpusFile` | `pages.corpus.gen.json` | The committed page corpus. An app with no `Pages` needs none |
 | `Packages` | `["@cplieger/*"]` | The npm packages a bundle may include, as `path.Match` patterns |
 | `Define` | none | esbuild defines, each value a JSON value. `BUNDLE_URLS` and `CP_BUILD` are reserved |
 | `Brand` | required | The app's mark, an `.svg` file every icon is drawn from, its `Fill`, and optional `Tile`, `Maskable` and `Monochrome` overrides. See [Icons, the head block and the manifest](icons.md#the-brand-block) |
