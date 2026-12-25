@@ -70,7 +70,7 @@ err = plex.Do(ctx, rest.Request{Route: "/library/metadata/{id}", Path: []string{
 - A `Body` of `url.Values` goes as a form, any other as JSON. A `*[]byte` in place of `&show` gets the answer as it came, such as a picture. `Max` limits one answer.
 - Errors: `*httpclient.StatusError`, `*httpclient.ResponseTooLargeError`, or `*rest.AnswerError` for an answer that came whole and does not fit; `rest.NewAnswerError` makes one for a library that finds more missing than the types say. No text holds the address, a value, the key or a word of the answer. What a server wrote with a refusal your code gets from `(*rest.RefusedError).Said`.
 - `rest.ErrNotSent`: certainly nothing left, so it is safe to do it again. After any other failure without a status it may have happened.
-- It reads as `core/jsonx` does; `jsonx.Int` and `jsonx.LooseInt` are for numbers that sometimes come as text.
+- It reads as `core/jsonx` does, but a text that is no UTF-8, such as an old file name, comes with a mark in place of the broken letter and does not cost the whole answer. `jsonx.Int` and `jsonx.LooseInt` are for numbers that sometimes come as text.
 - A read follows a redirect below the address you gave, anything else none: Go would take a key in a header of its own along, and send a POST again.
 
 ## ssrf
