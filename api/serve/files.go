@@ -1,17 +1,15 @@
 package serve
 
 import (
-	"bytes"
 	"cmp"
-	"crypto/sha256"
 	"fmt"
 	"io/fs"
-	"mime"
 	"net/http"
 	"path"
 	"regexp"
 	"strings"
-	"time"
+
+	"github.com/cplieger/go/httpserver/v3"
 )
 
 // index is the page itself.
@@ -28,43 +26,47 @@ func forever(name string) bool {
 	return hashed.MatchString(name) && len(stem)-strings.LastIndexAny(stem, "-.") > 8
 }
 
-// kinds are the types a system may not know or know otherwise.
-var kinds = map[string]string{
-	".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml",
-	".json": "application/json", ".webmanifest": "application/manifest+json", ".woff2": "font/woff2", ".ico": "image/x-icon", ".txt": "text/plain; charset=utf-8",
+func keeps(name string) string {
+	if forever(name) {
+		return "public, max-age=31536000, immutable"
+	}
+	return "no-cache" // kept, and asked for anew every time
 }
 
-// files serves the folder of a built page. An address inside the page that
-// somebody opens or loads anew is no file, and gets the page, which knows what
-// to show there. Anything else that is no file goes to missing: a script of an
-// older version must not be answered with a page.
-func files(folder fs.FS, missing http.Handler) http.Handler {
+// files serves the folder of a built page, read once now, and packed for a
+// browser that takes it so. An address inside the page that somebody opens or
+// loads anew is no file, and gets the page, which knows what to show there.
+// Anything else that is no file goes to missing: a script of an older version
+// must not be answered with a page.
+func files(folder fs.FS, missing http.Handler) (http.Handler, error) {
+	static, err := httpserver.StaticHandler(folder, httpserver.WithStaticCacheControl(keeps))
+	if err != nil {
+		return nil, fmt.Errorf("serve: Config.Files: %w", err)
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		name := cmp.Or(strings.TrimPrefix(r.URL.Path, "/"), index)
-		body, err := read(folder, name)
-		if err != nil && strings.Contains(r.Header.Get("Accept"), "text/html") {
+		if !isFile(folder, name) && strings.Contains(r.Header.Get("Accept"), "text/html") {
 			name = index
-			body, err = read(folder, name)
 		}
-		if err != nil {
+		if !isFile(folder, name) {
 			missing.ServeHTTP(w, r)
 			return
 		}
-		h := w.Header()
-		h.Set("Content-Type", cmp.Or(kinds[path.Ext(name)], mime.TypeByExtension(path.Ext(name)), "application/octet-stream"))
-		h.Set("ETag", fmt.Sprintf(`"%x"`, sha256.Sum256(body))[:18]+`"`)
-		h.Set("Cache-Control", "no-cache") // kept, and asked for anew every time
-		if forever(name) {
-			h.Set("Cache-Control", "public, max-age=31536000, immutable")
+		if path.Base(name) == index { // a folder's own page is asked for by the folder
+			name = strings.TrimSuffix(name, index)
 		}
-		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(body))
-	})
+		to, in := *r.URL, *r
+		to.Path = "/" + name
+		in.URL = &to
+		static.ServeHTTP(w, &in)
+	}), nil
 }
 
-// read gives a file, never a folder or what begins with a dot.
-func read(folder fs.FS, name string) ([]byte, error) {
+// isFile reports a file, never a folder or what begins with a dot.
+func isFile(folder fs.FS, name string) bool {
 	if !fs.ValidPath(name) || strings.HasPrefix(name, ".") || strings.Contains(name, "/.") {
-		return nil, fs.ErrNotExist
+		return false
 	}
-	return fs.ReadFile(folder, name)
+	is, err := fs.Stat(folder, name)
+	return err == nil && !is.IsDir()
 }

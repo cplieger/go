@@ -61,8 +61,9 @@ type Config struct {
 	Home    []string
 	Cookies []string // names of the cookies the app sets
 
-	// Files is the folder of the built page, with its index.html. An address
-	// inside the page gets the page, so it can be opened from a link.
+	// Files is the folder of the built page, with its index.html, read once by
+	// Open. An address inside the page gets the page, so it can be opened from a
+	// link.
 	Files fs.FS
 	// Page answers everything outside /api/ in place of Files. With neither it
 	// is not_found.
@@ -122,6 +123,7 @@ type front struct {
 	still     time.Duration
 	rules     map[string]string
 	blind     func()
+	page      http.Handler // nil when the app has none
 }
 
 // Open checks cfg, makes or loads the certificates and opens the ports.
@@ -208,6 +210,9 @@ func open(ctx context.Context, h *api.API, cfg Config, forwarder func(netip.Addr
 			"Content-Security-Policy": cmp.Or(cfg.PageRules, strict), "X-Frame-Options": "DENY",
 			"X-Content-Type-Options": "nosniff", "Cross-Origin-Opener-Policy": "same-origin",
 		},
+	}
+	if err = f.takePage(); err != nil {
+		return nil, err
 	}
 	stopping := make(chan struct{})
 	opsCtx, endOps := context.WithCancel(ctx)
@@ -314,13 +319,19 @@ func ready(check func() error, stopping <-chan struct{}) http.Handler {
 	})
 }
 
+// takePage makes the page ready, once for both ports.
+func (f *front) takePage() (err error) {
+	f.page = f.cfg.Page
+	if f.page == nil && f.cfg.Files != nil {
+		calls := f.h.Bare() // they say that something is not there
+		f.page, err = files(f.cfg.Files, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.ServeHTTP(w, sameID(r)) }))
+	}
+	return err
+}
+
 // routes sends /api/ to the calls and the rest to the page.
 func (f *front) routes() http.Handler {
 	calls := f.h.Bare()
-	page := f.cfg.Page
-	if page == nil && f.cfg.Files != nil {
-		page = files(f.cfg.Files, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.ServeHTTP(w, sameID(r)) }))
-	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if isCall(r) && f.encrypted(r) && strings.HasPrefix(strings.ToLower(r.Header.Get("Origin")), "http://") {
 			f.h.Refuse(w, sameID(r), api.Refuse(api.OtherSite, "")) // the same name without encryption is another site
@@ -331,13 +342,13 @@ func (f *front) routes() http.Handler {
 			f.h.Refuse(w, sameID(r), api.Refuse(api.WrongMethod, "")) // a page is only read
 			return
 		}
-		if page == nil || isCall(r) {
+		if f.page == nil || isCall(r) {
 			in := api.WithClientAddr(sameID(r), sync.OnceValue(func() netip.Addr { return f.client(r) }))
 			defer func() { r.Pattern = in.Pattern }() // for the numbers in front
 			calls.ServeHTTP(w, in)
 			return
 		}
-		page.ServeHTTP(w, r)
+		f.page.ServeHTTP(w, r)
 	})
 }
 
