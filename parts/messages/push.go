@@ -5,6 +5,8 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/hkdf"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -36,7 +38,8 @@ const (
 	devicesMost = 20
 	sameKind    = 5 // of one kind to one person within ten minutes; then one that says "more"
 	sameWithin  = 10 * time.Minute
-	atOnce      = 4 // messages on their way to one browsers' service at a time
+	lastWords   = 15 * time.Minute // so long a browser that was signed out hears why: every try fits in
+	atOnce      = 4                // messages on their way to one browsers' service at a time
 )
 
 // device is a browser that shows messages for one person.
@@ -51,6 +54,13 @@ type device struct { //nolint:govet // fieldalignment: the fields stand in the o
 	// The page's own sentences for messages, in the language of this browser.
 	Words map[string]string `json:"words"`
 	Added time.Time         `json:"added"`
+	// Signed out, it still hears until then of changes of the sign-in.
+	Last time.Time `json:"last,omitzero"`
+}
+
+// hears reports whether a browser may show a kind now.
+func (d *device) hears(k *Kind, now time.Time) bool {
+	return d.Last.IsZero() || k.Always && now.Before(d.Last)
 }
 
 type sender interface {
@@ -61,6 +71,7 @@ type sender interface {
 type pusher struct { //nolint:govet // fieldalignment: there is one
 	*Messages
 	out   sender
+	tags  []byte                   // the key of the messages' names
 	pause []time.Duration          // before each try
 	rooms map[string]chan struct{} // the messages on their way, by service
 }
@@ -79,7 +90,15 @@ func newPusher(ctx context.Context, m *Messages) (*pusher, error) {
 	if err != nil {
 		return nil, fmt.Errorf("messages: %w", err)
 	}
-	return &pusher{Messages: m, out: out, pause: []time.Duration{0, 10 * time.Second, time.Minute, 10 * time.Minute}, rooms: map[string]chan struct{}{}}, nil
+	raw, err := key.Bytes()
+	if err != nil {
+		return nil, err
+	}
+	tags, err := hkdf.Key(sha256.New, raw, nil, "messages/names", 32)
+	if err != nil {
+		return nil, err
+	}
+	return &pusher{Messages: m, out: out, tags: tags, pause: []time.Duration{0, 10 * time.Second, time.Minute, 10 * time.Minute}, rooms: map[string]chan struct{}{}}, nil
 }
 
 // key opens the app's own key for the browsers' services. When there is none
@@ -132,7 +151,8 @@ func (m *Messages) newKey(tx *bolttable.Tx) (*ecdsa.PrivateKey, error) {
 }
 
 // Ended takes away the browsers whose sign-in was ended by hand, by the
-// numbers of these sign-ins. A sign-in that ran out keeps its browser.
+// numbers of these sign-ins. A sign-in that ran out keeps its browser. For a
+// quarter of an hour they still show what is about the sign-in itself.
 func (m *Messages) Ended(sessions []int64) {
 	m.signedOut(func(d *device) bool { return d.Session != 0 && slices.Contains(sessions, d.Session) })
 }
@@ -148,7 +168,14 @@ func (m *Messages) signedOut(which func(*device) bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	err := m.cfg.DB.Update(ctx, func(tx *bolttable.Tx) error {
-		if err := m.dropDevices(tx, which); err != nil {
+		all, err := m.devicesThat(tx.Read(), func(d *device) bool { return d.Last.IsZero() && which(d) })
+		for i := range all {
+			if err == nil {
+				all[i].Last = m.now().Add(lastWords)
+				err = m.kept.devices.Put(tx, all[i].id, &all[i].device)
+			}
+		}
+		if err != nil {
 			return err
 		}
 		return tx.AfterCommit(func(context.Context) { m.tell() })
@@ -159,19 +186,30 @@ func (m *Messages) signedOut(which func(*device) bool) {
 }
 
 func (m *Messages) dropDevices(tx *bolttable.Tx, which func(*device) bool) error {
-	var gone []string
-	err := m.kept.devices.Scan(tx.Read(), bolttable.Range{}, func(id string, d *device) (bool, error) {
-		if which(d) {
-			gone = append(gone, id)
-		}
-		return true, nil
-	})
-	for _, id := range gone {
+	gone, err := m.devicesThat(tx.Read(), which)
+	for i := range gone {
 		if err == nil {
-			_, err = m.kept.devices.Delete(tx, id)
+			_, err = m.kept.devices.Delete(tx, gone[i].id)
 		}
 	}
 	return err
+}
+
+type found struct { //nolint:govet // fieldalignment: twenty at most
+	id string
+	device
+}
+
+// devicesThat lists devices, the oldest first.
+func (m *Messages) devicesThat(r *bolttable.ReadTx, which func(*device) bool) (all []found, err error) {
+	err = m.kept.devices.Scan(r, bolttable.Range{}, func(id string, d *device) (bool, error) {
+		if which(d) {
+			all = append(all, found{id, *d})
+		}
+		return true, nil
+	})
+	slices.SortFunc(all, func(a, b found) int { return a.Added.Compare(b.Added) })
+	return all, err
 }
 
 // ---- the calls ----
@@ -204,7 +242,7 @@ type (
 			// Such as "Firefox on Windows".
 			Name string `json:"name" min:"1" max:"100"`
 			// Says there only what kind of thing it is, and no names. Left out,
-			// it stays as it is.
+			// it stays as it is, and a browser that is not known shows none.
 			Private *bool  `json:"private,omitempty"`
 			Lang    string `json:"lang" min:"2" max:"35"`
 			// The page's sentences: for each kind one with {name} for a value,
@@ -232,7 +270,7 @@ func (MessageTry) Values() []string { return []string{sent, gone, failed} }
 const sent, gone, failed = "sent", "gone", "failed"
 
 func (p *pusher) calls(shows []string) []api.Call {
-	noDevice := []api.Code{NoDevice}
+	noDevice := []api.Code{NoDevice, NoPerson, NoSignIn}
 	return []api.Call{
 		{
 			Name: "messages.key", Method: http.MethodGet, Path: "/api/messages/key", Needs: api.SignedIn,
@@ -245,12 +283,12 @@ func (p *pusher) calls(shows []string) []api.Call {
 			Handle: api.Do(p.devices),
 		},
 		{
-			Name: "messages.device_add", Method: http.MethodPost, Path: "/api/messages/devices", Needs: api.SignedIn, Codes: []api.Code{NoPerson},
+			Name: "messages.device_add", Method: http.MethodPost, Path: "/api/messages/devices", Needs: api.SignedIn, Codes: []api.Code{NoPerson, NoSignIn, TooManyDevices},
 			About:  "Adds a browser, or tells anew about one that is there. It belongs to whoever added it last.",
 			Handle: api.Do(p.add),
 		},
 		{
-			Name: "messages.device_remove", Method: http.MethodDelete, Path: "/api/messages/devices/{id}", Needs: api.SignedIn,
+			Name: "messages.device_remove", Method: http.MethodDelete, Path: "/api/messages/devices/{id}", Needs: api.SignedIn, Codes: []api.Code{NoPerson, NoSignIn},
 			About: "Removes a browser of yours. No error when it is gone already.", Handle: api.Do(p.remove),
 		},
 		{
@@ -263,11 +301,28 @@ func (p *pusher) calls(shows []string) []api.Call {
 // NoDevice is the refusal for a browser that is not one of the caller's.
 var NoDevice = api.Code{Name: "message_device_not_found", Status: http.StatusNotFound, About: "List your devices: it may have been removed."}
 
+// NoSignIn is the refusal for a key: its browser would go on showing messages
+// when the key is withdrawn, and more than the key may see.
+var NoSignIn = api.Code{Name: "messages_need_sign_in", Status: http.StatusForbidden, About: "Only somebody who is signed in adds, tries and removes browsers, not a key."}
+
+// TooManyDevices is the refusal for one browser too many. None makes room for
+// it, or a few made-up ones would push the real ones out.
+var TooManyDevices = api.Code{Name: "message_devices_full", Status: http.StatusConflict, About: "You have 20 browsers. Remove one first."}
+
+// signedIn is the person who calls, by a sign-in and not a key.
+func (p *pusher) signedIn(ctx context.Context) (int64, error) {
+	person, err := p.person(ctx)
+	if err == nil && p.cfg.SessionOf(ctx) == 0 {
+		err = api.Refuse(NoSignIn, "")
+	}
+	return person, err
+}
+
 func deviceID(endpoint string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(endpoint))) }
 
 func (p *pusher) add(ctx context.Context, in addBody) (MessageDevice, error) { //nolint:gocritic // hugeParam: the form of api.Do
 	b := &in.Body
-	person, err := p.person(ctx)
+	person, err := p.signedIn(ctx)
 	if err != nil {
 		return MessageDevice{}, err
 	}
@@ -282,28 +337,41 @@ func (p *pusher) add(ctx context.Context, in addBody) (MessageDevice, error) { /
 	}
 	d := &device{
 		Person: person, Session: p.cfg.SessionOf(ctx), Host: service.Host, Sub: shut,
-		Name: textsafe.Line(b.Name, 100), Private: b.Private != nil && *b.Private, Lang: b.Lang, Words: p.words(b.Words), Added: p.now(),
+		Name: textsafe.Line(b.Name, 100), Private: b.Private == nil || *b.Private, Lang: b.Lang, Words: p.words(b.Words), Added: p.now(),
 	}
 	id := deviceID(b.Endpoint)
 	err = p.cfg.DB.Update(ctx, func(tx *bolttable.Tx) error {
-		was, ok, e := p.kept.devices.Get(tx.Read(), id)
-		if ok && was.Person == d.Person {
-			d.Added = was.Added
-			if b.Private == nil {
-				d.Private = was.Private
-			}
-		} else if e == nil {
-			e = p.makeRoom(tx, d.Person)
-		}
-		if e == nil {
-			e = p.kept.devices.Put(tx, id, d)
-		}
-		if e != nil {
+		if e := p.place(tx, id, d, b.Private == nil); e != nil {
 			return e
 		}
 		return tx.AfterCommit(func(context.Context) { p.tell(strconv.FormatInt(person, 10)) })
 	})
 	return d.shown(id, d.Session), err
+}
+
+// place stores a browser, with what is known of it when the person has it already.
+func (p *pusher) place(tx *bolttable.Tx, id string, d *device, asItIs bool) error {
+	was, ok, err := p.kept.devices.Get(tx.Read(), id)
+	if err != nil {
+		return err
+	}
+	known := ok && was.Person == d.Person
+	if known {
+		d.Added = was.Added
+		if asItIs {
+			d.Private = was.Private
+		}
+	}
+	if !known || !was.Last.IsZero() {
+		all, err := p.devicesThat(tx.Read(), func(one *device) bool { return one.Person == d.Person && one.Last.IsZero() })
+		if err != nil {
+			return err
+		}
+		if len(all) >= devicesMost {
+			return api.Refuse(TooManyDevices, "")
+		}
+	}
+	return p.kept.devices.Put(tx, id, d)
 }
 
 // words takes the sentences there is a use for.
@@ -345,37 +413,11 @@ func (d *device) shown(id string, session int64) MessageDevice {
 	return MessageDevice{ID: id, Name: d.Name, Private: d.Private, Added: d.Added, SameSignIn: d.Session == session}
 }
 
-// makeRoom takes away a person's oldest device when there are too many.
-func (p *pusher) makeRoom(tx *bolttable.Tx, person int64) error {
-	all, err := p.devicesOf(tx.Read(), person)
-	if err != nil || len(all) < devicesMost {
-		return err
-	}
-	_, err = p.kept.devices.Delete(tx, all[0].id)
-	return err
-}
-
-type found struct { //nolint:govet // fieldalignment: twenty at most
-	id string
-	device
-}
-
-// devicesOf lists a person's devices, the oldest first.
-func (p *pusher) devicesOf(r *bolttable.ReadTx, person int64) (all []found, err error) {
-	err = p.kept.devices.Scan(r, bolttable.Range{}, func(id string, d *device) (bool, error) {
-		if d.Person == person {
-			all = append(all, found{id, *d})
-		}
-		return true, nil
-	})
-	slices.SortFunc(all, func(a, b found) int { return a.Added.Compare(b.Added) })
-	return all, err
-}
-
 func (p *pusher) devices(ctx context.Context, _ struct{}) (out MessageDevices, err error) {
 	out.Items = []MessageDevice{}
 	err = p.cfg.DB.View(ctx, func(r *bolttable.ReadTx) error {
-		all, e := p.devicesOf(r, p.cfg.PersonOf(ctx))
+		person := p.cfg.PersonOf(ctx)
+		all, e := p.devicesThat(r, func(d *device) bool { return d.Person == person && d.Last.IsZero() })
 		for i := range all {
 			out.Items = append(out.Items, all[i].shown(all[i].id, p.cfg.SessionOf(ctx)))
 		}
@@ -384,18 +426,22 @@ func (p *pusher) devices(ctx context.Context, _ struct{}) (out MessageDevices, e
 	return out, err
 }
 
-// mine reads a device of the caller's.
-func (p *pusher) mine(ctx context.Context, id string) (d device, ok bool, err error) {
+// mine reads a device of a person's.
+func (p *pusher) mine(ctx context.Context, id string, person int64) (d device, ok bool, err error) {
 	err = p.cfg.DB.View(ctx, func(r *bolttable.ReadTx) error {
 		d, ok, err = p.kept.devices.Get(r, id)
-		ok = ok && d.Person == p.cfg.PersonOf(ctx)
+		ok = ok && d.Person == person && d.Last.IsZero()
 		return err
 	})
 	return d, ok, err
 }
 
 func (p *pusher) remove(ctx context.Context, in deviceRef) (api.None, error) {
-	return api.None{}, p.forget(ctx, in.ID, p.cfg.PersonOf(ctx))
+	person, err := p.signedIn(ctx)
+	if err != nil {
+		return api.None{}, err
+	}
+	return api.None{}, p.forget(ctx, in.ID, person)
 }
 
 // forget removes a browser while it is still this person's.
@@ -413,7 +459,11 @@ func (p *pusher) forget(ctx context.Context, id string, person int64) error {
 }
 
 func (p *pusher) try(ctx context.Context, in deviceRef) (MessageTried, error) {
-	d, ok, err := p.mine(ctx, in.ID)
+	person, err := p.signedIn(ctx)
+	if err != nil {
+		return MessageTried{}, err
+	}
+	d, ok, err := p.mine(ctx, in.ID, person)
 	if err != nil {
 		return MessageTried{}, err
 	}
@@ -586,7 +636,7 @@ func (p *pusher) each(ctx context.Context, r *row) error {
 	for _, person := range people {
 		var devices []found
 		if err := p.cfg.DB.View(ctx, func(t *bolttable.ReadTx) (err error) {
-			devices, err = p.devicesOf(t, person)
+			devices, err = p.devicesThat(t, func(d *device) bool { return d.Person == person && d.hears(&k, p.now()) })
 			return err
 		}); err != nil {
 			return err
@@ -678,12 +728,16 @@ func (p *pusher) attempt(ctx context.Context, x *parcel) (again bool, after time
 	if !open || !slices.Contains(people, x.person) {
 		return false, 0
 	}
-	body, to, tag := d.sentence(x.kind, x.row.Values), x.row.To, tagOf(x.row.Kind, x.row.Subject)
-	switch n := x.nth(); {
+	body, to, tag := d.sentence(x.kind, x.row.Values), x.row.To, p.tagOf(x.person, x.row.Kind, x.row.Subject)
+	n := 0
+	if !x.kind.Always {
+		n = x.nth()
+	}
+	switch {
 	case n > sameKind+1:
 		return false, 0 // they were told that there are more
 	case n > sameKind:
-		body, to, tag = d.Words["more"], "/", tagOf("more", x.row.Kind)
+		body, to, tag = d.Words["more"], "/", p.tagOf(x.person, "more", x.row.Kind)
 	}
 	urgency := webpush.UrgencyNormal
 	switch x.kind.Level {
@@ -723,7 +777,7 @@ func (p *pusher) open(ctx context.Context, x *parcel) (d device, open bool, err 
 			return e
 		}
 		_, seen, e := p.kept.looked.Get(t, lookKey(x.person, x.row.ID))
-		if e != nil || seen {
+		if e != nil || seen && !x.kind.Always {
 			return e
 		}
 		w, e := p.wish(t, x.person)
@@ -731,7 +785,7 @@ func (p *pusher) open(ctx context.Context, x *parcel) (d device, open bool, err 
 			return e
 		}
 		d, there, e = p.kept.devices.Get(t, x.device)
-		open = there && d.Person == x.person
+		open = there && d.Person == x.person && d.hears(x.kind, p.now())
 		return e
 	})
 	return d, open, err
@@ -760,8 +814,11 @@ func (p *pusher) send(ctx context.Context, d *found, payload []byte, urgency web
 	switch res.Outcome {
 	case webpush.Accepted:
 		return sent, 0
-	case webpush.Gone, webpush.Unauthorized:
-		return p.lost(ctx, d), 0 // it takes no more, or only from an older key of this app
+	case webpush.Gone:
+		return p.lost(ctx, d), 0
+	case webpush.Unauthorized: // not the browser's fault, so it stays
+		p.cfg.Log.Error("a browser's service does not accept who sends; is the clock of this machine right?", "host", res.Host, "status", res.Status)
+		return failed, 0
 	case webpush.Limited, webpush.Unavailable:
 		p.cfg.Log.Warn("a browser's service is busy", "host", res.Host, "status", res.Status)
 		return failed, res.RetryAfter
@@ -824,10 +881,13 @@ func (p *pusher) pack(d *device, body, to, tag string) []byte {
 }
 
 // tagOf names a message for the browser and its service, so that a newer one
-// about the same takes its place: 32 characters that tell nothing.
-func tagOf(kind, subject string) string {
-	sum := sha256.Sum256(subjectKey(kind, subject))
-	return base64.RawURLEncoding.EncodeToString(sum[:24])
+// about the same takes its place: 32 characters. The service, which reads them,
+// cannot find out by trying what they stand for, nor who else got the same.
+func (p *pusher) tagOf(person int64, kind, subject string) string {
+	name := hmac.New(sha256.New, p.tags)
+	fmt.Fprintf(name, "%d ", person)
+	name.Write(subjectKey(kind, subject))
+	return base64.RawURLEncoding.EncodeToString(name.Sum(nil)[:24])
 }
 
 func dueKey(at time.Time) []byte {

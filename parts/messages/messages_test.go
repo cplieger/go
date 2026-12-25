@@ -3,9 +3,12 @@ package messages
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -298,16 +301,138 @@ func TestWishChoosesByLevelAndKind(t *testing.T) {
 	}
 }
 
-func TestRaiseRefusesAMistake(t *testing.T) {
+// A mistake in a message never costs the app what it saves with it.
+func TestMistakeLeavesTheSaveAlone(t *testing.T) {
 	w := newWorld(t)
-	for name, msg := range map[string]Message{
-		"unknown kind": {Kind: "no", To: "/"}, "nobody": {Kind: "signed_in", To: "/"}, "another site": {Kind: "added", To: "//evil.example"},
-		"another site, hidden": {Kind: "added", To: "/\\evil.example"}, "no address": {Kind: "added", To: "items"}, "a call": {Kind: "added", To: "/api/people"},
-		"a list as value": {Kind: "added", To: "/", Values: map[string]any{"x": []string{"a"}}},
+	for name, tt := range map[string]struct {
+		msg      Message
+		to, says string // to is empty for one that is left out
+	}{
+		"unknown kind":         {Message{Kind: "no", To: "/"}, "", "no such kind"},
+		"nobody":               {Message{Kind: "signed_in", To: "/"}, "", "Person is not set"},
+		"another site":         {Message{Kind: "added", To: "//evil.example"}, "/", "no place in the app"},
+		"another site, hidden": {Message{Kind: "added", To: "/\\evil.example"}, "/", "no place in the app"},
+		"no address":           {Message{Kind: "added", To: "items"}, "/", "no place in the app"},
+		"a call":               {Message{Kind: "added", To: "/api/people"}, "/", "no place in the app"},
+		"a name with a %":      {Message{Kind: "added", To: "/files/100% Wolf"}, "/", "no place in the app"},
+		"odd values": {Message{Kind: "added", To: "/x", Values: map[string]any{
+			"list": []string{"a"}, "yes": true, "big": uint64(7), "at": time.Unix(0, 0).UTC(), "none": math.NaN(),
+		}}, "/x", ""},
 	} {
-		if err := w.store.DB.Update(t.Context(), func(tx *bolttable.Tx) error { return w.Raise(tx, msg) }); err == nil {
-			t.Errorf("%s was taken", name)
+		w.logs.Reset()
+		w.raise(tt.msg) // fails the test when the save fails
+		got := w.list(ann)
+		if (tt.to == "") != (got.Total == 0) || got.Total == 1 && got.Items[0].To != tt.to || !strings.Contains(w.logs.String(), tt.says) {
+			t.Errorf("%s: %+v, log %s", name, got.Items, w.logs)
 		}
+		if tt.msg.Values != nil {
+			if v := got.Items[0].Values; v["list"] != "[a]" || v["yes"] != true || v["big"] != 7.0 || v["at"] != "1970-01-01T00:00:00Z" || v["none"] != "NaN" {
+				t.Errorf("%s became %v", name, v)
+			}
+		}
+		if err := w.store.DB.Update(t.Context(), func(tx *bolttable.Tx) error { return w.Settle(tx, tt.msg.Kind, tt.msg.Subject) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// Who took over a sign-in cannot keep it from its owner: neither by marking
+// the message as seen, nor by many of them, nor by signing the others out.
+func TestOwnSignInIsAlwaysToldAtOnce(t *testing.T) {
+	w := newWorld(t)
+	w.browser(ann, false)
+	about := func(n int) Message {
+		return Message{Kind: "signed_in", Subject: strconv.Itoa(n), To: "/account", Person: ann, Values: map[string]any{"name": "phone"}}
+	}
+	for n := range 9 {
+		w.raise(about(n))
+	}
+	var ids []uint64
+	for _, m := range w.list(ann).Items {
+		ids = append(ids, m.ID)
+	}
+	w.ask(ann, "POST", "/api/messages/seen", map[string]any{"ids": ids}, nil)
+	w.SignedOut(ann, 999)
+	w.raise(fails(1)) // no more of anything else
+	var left MessageDevices
+	if w.ask(ann, "GET", "/api/messages/devices", nil, &left); len(left.Items) != 0 {
+		t.Errorf("a browser that was signed out is listed: %+v", left)
+	}
+	for _, got := range w.send(9) {
+		if got.Notification.Body != "Somebody signed in as you." {
+			t.Errorf("it says %q", got.Notification.Body)
+		}
+	}
+	w.later(lastWords)
+	w.raise(about(10))
+	w.send(0)
+}
+
+// A key adds no browser: that would outlive the key and show more than it may.
+func TestKeyAddsNoBrowser(t *testing.T) {
+	w := newWorld(t)
+	id := w.browser(ann, false)
+	w.Messages.cfg.SessionOf = func(context.Context) int64 { return 0 }
+	sub := pushtest.Subscription(w.push)
+	body := map[string]any{"endpoint": sub.Endpoint + "-9", "p256dh": sub.P256dh, "auth": sub.Auth, "name": "x", "lang": "en", "words": map[string]string{}}
+	add := w.ask(ann, "POST", "/api/messages/devices", body, nil)
+	remove := w.ask(ann, "DELETE", "/api/messages/devices/"+id, nil, nil)
+	try := w.ask(ann, "POST", "/api/messages/devices/"+id+"/try", nil, nil)
+	if add != 403 || remove != 403 || try != 403 {
+		t.Errorf("a key adds: %d, removes: %d, tries: %d", add, remove, try)
+	}
+}
+
+// Twenty made-up browsers push no real one out, and one that is not known
+// shows no names until somebody says so.
+func TestBrowserTooManyAndUnknown(t *testing.T) {
+	w := newWorld(t)
+	real := w.browser(ann, false)
+	w.later(time.Second)
+	sub := pushtest.Subscription(w.push)
+	add := func(n int) int {
+		return w.ask(ann, "POST", "/api/messages/devices", map[string]any{
+			"endpoint": sub.Endpoint + "-x" + strconv.Itoa(n), "p256dh": sub.P256dh, "auth": sub.Auth, "name": "x", "lang": "en", "words": map[string]string{},
+		}, nil)
+	}
+	for n := range devicesMost - 1 {
+		if code := add(n); code >= 300 {
+			t.Fatalf("browser %d: %d", n+2, code)
+		}
+	}
+	var all MessageDevices
+	if code := add(99); code != 409 {
+		t.Errorf("one too many: %d", code)
+	}
+	w.ask(ann, "GET", "/api/messages/devices", nil, &all)
+	if len(all.Items) != devicesMost || all.Items[0].ID != real || all.Items[0].Private || !all.Items[1].Private {
+		t.Errorf("left: %+v", all.Items)
+	}
+}
+
+// A wrong clock here is no reason to forget somebody's browser.
+func TestRefusedSenderKeepsTheBrowser(t *testing.T) {
+	w := newWorld(t)
+	w.browser(ann, false)
+	w.push.SetAnswer(pushtest.Answer{Status: 403})
+	w.raise(fails(1))
+	w.send(3)
+	w.push.SetAnswer(pushtest.Answer{Status: 201})
+	w.raise(fails(2))
+	w.send(1)
+	if !strings.Contains(w.logs.String(), "is the clock of this machine right?") {
+		t.Errorf("nobody is told: %s", w.logs)
+	}
+}
+
+// The browsers' service reads the name of a message, and learns nothing by it.
+func TestNameOfAMessageTellsNothing(t *testing.T) {
+	w := newWorld(t)
+	p := w.Messages.push
+	one := p.tagOf(ann, "main_fails", "repo 7")
+	plain := sha256.Sum256(subjectKey("main_fails", "repo 7"))
+	if one != p.tagOf(ann, "main_fails", "repo 7") || one == p.tagOf(bob, "main_fails", "repo 7") || one == base64.RawURLEncoding.EncodeToString(plain[:24]) || len(one) != 32 {
+		t.Errorf("the name is %s", one)
 	}
 }
 
