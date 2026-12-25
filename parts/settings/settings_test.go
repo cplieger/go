@@ -25,6 +25,7 @@ type feed struct {
 }
 
 type look struct {
+	//deadset:ignore DS1003 -- Only JSON writes and reads it: the test saves this section through the API.
 	Dark bool `json:"dark"`
 }
 

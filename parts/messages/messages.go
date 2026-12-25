@@ -397,9 +397,9 @@ func (m *Messages) needs() []string {
 	return all
 }
 
-// may answers for each kind whether the caller may see it, asking once for
+// permitted answers for each kind whether the caller may see it, asking once for
 // each permission.
-func (m *Messages) may(ctx context.Context) func(k *Kind) (bool, error) {
+func permitted(ctx context.Context) func(k *Kind) (bool, error) {
 	known := map[string]bool{"": true, api.SignedIn: true}
 	return func(k *Kind) (bool, error) {
 		if was, ok := known[k.Needs]; ok {
@@ -416,7 +416,7 @@ func (m *Messages) may(ctx context.Context) func(k *Kind) (bool, error) {
 }
 
 func (m *Messages) list(ctx context.Context, _ struct{}) (MessageList, error) {
-	person, may := m.cfg.PersonOf(ctx), m.may(ctx)
+	person, may := m.cfg.PersonOf(ctx), permitted(ctx)
 	out := MessageList{Items: []MessageShown{}}
 	err := m.cfg.DB.View(ctx, func(r *bolttable.ReadTx) error {
 		w, err := m.wish(r, person)
@@ -483,7 +483,7 @@ func (m *Messages) seen(ctx context.Context, in seenBody) (api.None, error) {
 }
 
 func (m *Messages) wishOf(ctx context.Context, _ struct{}) (out MessageWish, err error) {
-	may := m.may(ctx)
+	may := permitted(ctx)
 	err = m.cfg.DB.View(ctx, func(r *bolttable.ReadTx) (err error) {
 		out.Wish, err = m.wish(r, m.cfg.PersonOf(ctx))
 		return err

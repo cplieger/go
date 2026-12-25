@@ -88,20 +88,6 @@ func TestCATransport_verification(t *testing.T) {
 	}
 }
 
-// parseCert parses the one certificate in pemBytes.
-func parseCert(t *testing.T, pemBytes []byte) *x509.Certificate {
-	t.Helper()
-	block, _ := pem.Decode(pemBytes)
-	if block == nil {
-		t.Fatal("no PEM block")
-	}
-	cert, err := x509.ParseCertificate(block.Bytes)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return cert
-}
-
 // Transport returns a new transport on each call, so tuning one leaves every
 // other client's transport alone.
 func TestTransport_returns_a_new_transport_each_call(t *testing.T) {

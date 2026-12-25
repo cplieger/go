@@ -374,7 +374,7 @@ func TestAStalledErrorBodyHoldsNobodyUp(t *testing.T) {
 
 type selfWrap struct{}
 
-func (e *selfWrap) Error() string { return operand }
+func (*selfWrap) Error() string   { return operand }
 func (e *selfWrap) Unwrap() error { return e }
 
 // An error that contains itself, or a nil pointer, ends every question about it,
