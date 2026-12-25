@@ -257,6 +257,27 @@ func TestGuest(t *testing.T) {
 	}
 }
 
+// The system shows "nobody" for every user it does not know, so an app that
+// runs as that could be anybody.
+func TestNobodyIsNotTheApp(t *testing.T) {
+	path, was := place(t), peer
+	t.Cleanup(func() { peer = was })
+	peer = func(c *net.UnixConn) (int, error) {
+		if c.RemoteAddr().String() == path {
+			return 65534, nil
+		}
+		return was(c)
+	}
+	serve(t, path, quiet)
+	resp, err := ClientOf(path, 65534).Get("http://app/")
+	if err == nil {
+		resp.Body.Close()
+	}
+	if err == nil || !strings.Contains(err.Error(), "nobody") {
+		t.Errorf("somebody the system does not know passes for the app: %v", err)
+	}
+}
+
 // The real thing, with a process of another user: it reaches the app and
 // demands that the app is root; a third user does not get that far.
 func TestGuestProcess(t *testing.T) {

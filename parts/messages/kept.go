@@ -84,6 +84,7 @@ func Define(s *bolttable.Schema, id string) (*Kept, error) {
 	})
 	try("what is due", e)
 	try("the end of a message", bolttable.DefineEnd(k.rows, bolttable.EndOptions[uint64, row]{At: func(_ uint64, r *row) time.Time { return r.At.Add(stays) }}))
+	try("the end of a browser", bolttable.DefineEnd(k.devices, bolttable.EndOptions[string, device]{At: func(_ string, d *device) time.Time { return d.Last }}))
 	try("the end of a look", bolttable.DefineEnd(k.looked, bolttable.EndOptions[string, look]{At: func(_ string, l *look) time.Time { return l.At.Add(stays) }}))
 	return &k, err
 }

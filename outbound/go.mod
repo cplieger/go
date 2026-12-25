@@ -3,7 +3,7 @@ module github.com/cplieger/go/outbound
 go 1.27.5
 
 require (
-	github.com/cplieger/go/core v1.0.0-dev.1
+	github.com/cplieger/go/core v1.0.0-dev.3
 	golang.org/x/net v0.65.0
 	pgregory.net/rapid v1.3.0
 )

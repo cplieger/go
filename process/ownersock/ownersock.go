@@ -187,7 +187,11 @@ func dial(ctx context.Context, path string, app int) (net.Conn, error) {
 		return nil, err
 	}
 	user, err := peer(c)
-	if err == nil && user != app {
+	switch {
+	case err != nil:
+	case nobody(app):
+		err = errors.New("the app must not run as \"nobody\": the system shows that for everybody it does not know")
+	case user != app:
 		err = fmt.Errorf("it runs as user %d and not as %d; run this command as the app's own user", user, app)
 	}
 	if err != nil {

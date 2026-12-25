@@ -13,6 +13,7 @@ package measure
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -23,6 +24,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/cplieger/go/core/slogx"
 )
 
 // Label is one label of a number. If all labels of a Counter or a Histogram
@@ -292,7 +295,7 @@ func (r *Registry) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 func (r read) safely(ctx context.Context) (err error) {
 	defer func() {
 		if p := recover(); p != nil {
-			err = fmt.Errorf("it crashed: %v", p)
+			err = errors.New("it crashed: " + slogx.Crash(p))
 		}
 	}()
 	return r.do(ctx)
