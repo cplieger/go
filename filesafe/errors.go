@@ -525,8 +525,9 @@ func (e *WriteError) failedName() string { return e.Name() }
 // causeHolder keeps the cause of a NameError or WriteError out of fmt's walk
 // of a value it cannot call Format on, such as a copy in a caller's
 // unexported field: a pointer to it prints as an address, where the cause's
-// own *fs.PathError would print its path.
-type causeHolder struct{ err error }
+// own *fs.PathError would print its path. fmt follows one pointer for a verb it
+// does not know, such as %s, so the cause stands behind two.
+type causeHolder struct{ err *error }
 
 // holdCause boxes err, and returns nil for a nil error so Unwrap keeps
 // answering nil.
@@ -534,7 +535,7 @@ func holdCause(err error) *causeHolder {
 	if err == nil {
 		return nil
 	}
-	return &causeHolder{err: err}
+	return &causeHolder{err: new(err)}
 }
 
 // unwrap returns the held error, and nil for no holder.
@@ -542,7 +543,7 @@ func (h *causeHolder) unwrap() error {
 	if h == nil {
 		return nil
 	}
-	return h.err
+	return *h.err
 }
 
 // NotRegularError reports that a name resolved to something other than a
