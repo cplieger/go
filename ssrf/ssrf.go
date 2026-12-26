@@ -167,9 +167,9 @@ func (e *Error) Unwrap() error { return e.cause.unwrap() }
 // causeHolder keeps a cause out of every default rendering of an Error. A
 // resolver's error can be a value type, such as net.InvalidAddrError, whose
 // value is its own text; held in an error field it prints under %#v on the
-// error and under %+v on a copy of it. A pointer to this holder prints as an
-// address instead, and Unwrap hands back the original error.
-type causeHolder struct{ err error }
+// error and under %+v on a copy of it. It stands behind two pointers, since
+// fmt follows one for %s on a copy, and Unwrap hands back the original error.
+type causeHolder struct{ err *error }
 
 // holdCause boxes err, and returns nil for a nil error so Unwrap keeps
 // answering nil.
@@ -177,7 +177,7 @@ func holdCause(err error) *causeHolder {
 	if err == nil {
 		return nil
 	}
-	return &causeHolder{err: usable(err)}
+	return &causeHolder{err: new(usable(err))}
 }
 
 // usable replaces an error that errors.As could not walk, which a check of the
@@ -218,7 +218,7 @@ func (h *causeHolder) unwrap() error {
 	if h == nil {
 		return nil
 	}
-	return h.err
+	return *h.err
 }
 
 // NewError builds an *Error with kind, the fixed message msg and cause, which
