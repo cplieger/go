@@ -143,7 +143,11 @@ RFC 9110 makes `Allow` mandatory on a 405, as a comma-separated list. The value 
 
 ## Conditional requests
 
-`IfMatchFails(h, etag)` reports whether a request's `If-Match` states a condition that `etag`, a strong entity-tag such as `"v3"`, fails (RFC 9110 section 13.1.1): the field lists neither that tag, by strong comparison, nor `*` alone. A request with no `If-Match` fails nothing. Answer 412 when it returns true. `IfNoneMatch(h, etag)` reports whether `If-None-Match` is `*` alone or lists `etag` by weak comparison (section 13.1.2), the case where a `GET` answers 304. Both read every field line as one list and keep a comma inside a quoted tag. `SPA`, `OutagePage`, `StaticHandler` and `imagecache` use them, so an API library that answers conditional requests calls the same two functions.
+`IfMatchFails(h, etag)` reports whether a request's `If-Match` states a condition that `etag`, a strong entity-tag such as `"v3"`, fails (RFC 9110 section 13.1.1): the field lists neither that tag, by strong comparison, nor `*` alone. A request with no `If-Match` fails nothing. Answer 412 when it returns true.
+
+`IfNoneMatch(h, etag)` reports whether `If-None-Match` is `*` alone or lists `etag` by weak comparison (section 13.1.2), the case where a `GET` answers 304. There `etag` may be strong or weak, such as `W/"v3"`.
+
+Both read every field line as one list and keep a comma inside a quoted tag. `SPA`, `OutagePage`, `StaticHandler` and `imagecache` use them, so an API library that answers conditional requests calls the same two functions.
 
 ## Canonical request path
 
