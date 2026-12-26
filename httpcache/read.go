@@ -223,8 +223,11 @@ func (c *Cache) attempt(cfg ReadConfig, send func(func(*http.Request) *http.Requ
 // conditional mode sets the held entry's validator on it. It answers the request
 // to send, carrying the [wireCheck] [Guard] holds every attempt and hop to.
 // A request other than a GET, which [Cache.key] does not separate by method, and
-// one carrying no-store (RFC 9111 section 5.2.1.5) are left unkeyed.
+// one carrying no-store (RFC 9111 section 5.2.1.5) are left unkeyed. An owner that
+// sends again with another credential prepares again, so rv starts anew each time:
+// what it held of the first request is another caller's.
 func (c *Cache) revalidate(r *http.Request, variant string, mode cacheMode, rv *revalidation) *http.Request {
+	*rv = revalidation{gen: rv.gen}
 	if r.Method != http.MethodGet || noStore(r.Header) {
 		return r
 	}
