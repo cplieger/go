@@ -15,12 +15,10 @@ import (
 	"time"
 )
 
-// home sends to a server of this machine as if it stood at home.
-func home() *Sender {
-	s := NewSender(Config{UserAgent: "test"})
-	s.loopback = true
-	return s
-}
+func sender() *Sender { return NewSender(Config{UserAgent: "test"}) }
+
+// named allows srv, which is on this machine.
+func named(srv *httptest.Server) Reach { return Reach{Servers: []string{srv.URL}} }
 
 func TestSend_carriesTheRequest(t *testing.T) {
 	sent := make(chan string, 1)
@@ -31,7 +29,7 @@ func TestSend_carriesTheRequest(t *testing.T) {
 	defer srv.Close()
 	x := get(t, "discord")
 	v := set(values(x), "address", srv.URL+"/hook?thread_id=5&%77ait=false")
-	r := home().Send(t.Context(), x, v, nasty(), Reach{Home: true})
+	r := sender().Send(t.Context(), x, v, nasty(), named(srv))
 	if r.Outcome != Accepted || r.Err != nil || r.Status != 200 || r.Reason != "" {
 		t.Fatalf("Send = %+v", r)
 	}
@@ -75,7 +73,7 @@ func TestSend_answers(t *testing.T) {
 			}))
 			defer srv.Close()
 			x := get(t, "home-assistant")
-			r := home().Send(t.Context(), x, set(values(x), "address", srv.URL+"/x"), nasty(), Reach{Home: true})
+			r := sender().Send(t.Context(), x, set(values(x), "address", srv.URL+"/x"), nasty(), named(srv))
 			if r.Outcome != c.outcome || r.Reason != c.reason || r.Unsure != c.unsure || r.Status != c.status {
 				t.Errorf("Send = %+v, want %v %q unsure %v", r, c.outcome, c.reason, c.unsure)
 			}
@@ -102,7 +100,7 @@ func TestSend_redirect(t *testing.T) {
 			w.WriteHeader(http.StatusTemporaryRedirect)
 		}))
 		x := get(t, "home-assistant")
-		r := home().Send(t.Context(), x, set(values(x), "address", srv.URL+"/x"), nasty(), Reach{Home: true})
+		r := sender().Send(t.Context(), x, set(values(x), "address", srv.URL+"/x"), nasty(), named(srv))
 		if r.Outcome != Never || r.Reason != ReasonRedirected {
 			t.Errorf("Location %q: Send = %+v, want never, redirected", to, r)
 		}
@@ -116,10 +114,10 @@ func TestSend_takesNoLongerThanATry(t *testing.T) {
 		<-r.Context().Done()
 	}))
 	defer srv.Close()
-	s := home()
+	s := sender()
 	s.tryTime = 50 * time.Millisecond
 	x := get(t, "home-assistant")
-	r := s.Send(t.Context(), x, set(values(x), "address", srv.URL+"/x"), nasty(), Reach{Home: true})
+	r := s.Send(t.Context(), x, set(values(x), "address", srv.URL+"/x"), nasty(), named(srv))
 	if r.Outcome != Again || r.Reason != ReasonUnreachable || !r.Unsure {
 		t.Errorf("Send = %+v, want again, unreachable, unsure", r)
 	}
@@ -135,7 +133,7 @@ func TestSend_unsureAfterACut(t *testing.T) {
 	}))
 	defer srv.Close()
 	x := get(t, "home-assistant")
-	r := home().Send(t.Context(), x, set(values(x), "address", srv.URL+"/x"), nasty(), Reach{Home: true})
+	r := sender().Send(t.Context(), x, set(values(x), "address", srv.URL+"/x"), nasty(), named(srv))
 	if r.Outcome != Again || r.Reason != ReasonUnreachable || !r.Unsure {
 		t.Errorf("Send = %+v, want again, unreachable, unsure", r)
 	}
@@ -149,7 +147,7 @@ func TestSend_nobodyThere(t *testing.T) {
 	addr := l.Addr().String()
 	_ = l.Close()
 	x := get(t, "home-assistant")
-	r := home().Send(t.Context(), x, set(values(x), "address", "http://"+addr+"/x"), nasty(), Reach{Home: true})
+	r := sender().Send(t.Context(), x, set(values(x), "address", "http://"+addr+"/x"), nasty(), Reach{Servers: []string{"http://" + addr}})
 	if r.Outcome != Again || r.Reason != ReasonUnreachable || r.Unsure {
 		t.Errorf("Send = %+v, want again, unreachable, sure", r)
 	}
@@ -164,7 +162,7 @@ func TestSend_canceled(t *testing.T) {
 	}))
 	defer srv.Close()
 	x := get(t, "home-assistant")
-	r := home().Send(ctx, x, set(values(x), "address", srv.URL+"/x"), nasty(), Reach{Home: true})
+	r := sender().Send(ctx, x, set(values(x), "address", srv.URL+"/x"), nasty(), named(srv))
 	if r.Outcome != Again || r.Reason != ReasonCanceled || !r.Unsure {
 		t.Errorf("Send = %+v, want again, canceled, unsure", r)
 	}
@@ -175,14 +173,14 @@ func TestSend_certificate(t *testing.T) {
 	defer srv.Close()
 	x := get(t, "home-assistant")
 	v := set(values(x), "address", srv.URL+"/x")
-	r := home().Send(t.Context(), x, v, nasty(), Reach{Home: true})
+	r := sender().Send(t.Context(), x, v, nasty(), named(srv))
 	if r.Outcome != Never || r.Reason != ReasonCertificate || r.Unsure {
 		t.Errorf("unknown certificate: Send = %+v, want never, certificate", r)
 	}
-	s := home()
+	s := sender()
 	s.cfg.RootCAs = x509.NewCertPool()
 	s.cfg.RootCAs.AddCert(srv.Certificate())
-	if r := s.Send(t.Context(), x, v, nasty(), Reach{Home: true}); r.Outcome != Accepted {
+	if r := s.Send(t.Context(), x, v, nasty(), named(srv)); r.Outcome != Accepted {
 		t.Errorf("known certificate: Send = %+v, want accepted", r)
 	}
 }
@@ -201,6 +199,13 @@ func TestSend_reach(t *testing.T) {
 		{"this machine by name", "https://localhost/x", Reach{Home: true}, true},
 		{"the cloud's keys", "http://169.254.169.254/latest", Reach{Home: true}, true},
 		{"the cloud's keys in IPv6 clothes", "http://[::ffff:169.254.169.254]/latest", Reach{Home: true}, true},
+		{"the cloud's keys, named", "http://169.254.169.254/latest", Reach{Servers: []string{"http://169.254.169.254/"}}, true},
+		{"the cloud's keys in IPv6 clothes, named", "http://[::ffff:169.254.169.254]/latest", Reach{Servers: []string{"http://[::ffff:169.254.169.254]/"}}, true},
+		{"another cloud's keys, named", "http://[fd00:ec2::254]/latest", Reach{Servers: []string{"http://[fd00:ec2::254]/"}}, true},
+		{"this machine in IPv6", "http://[::1]:1/x", Reach{Home: true}, true},
+		{"this machine in IPv6, named", "http://[::1]:1/x", Reach{Servers: []string{"http://[::1]:1/"}}, false},
+		{"this machine by another number", "http://127.0.0.2:1/x", Reach{Home: true}, true},
+		{"this machine by another number, named", "http://127.0.0.2:1/x", Reach{Servers: []string{"http://127.0.0.2:1"}}, false},
 		{"home", "https://10.0.0.9/x", Reach{}, true},
 		{"home without https", "http://10.0.0.9/x", Reach{}, true},
 		{"public without https, for an admin", "http://93.184.215.14/x", Reach{Home: true}, true},
@@ -228,30 +233,32 @@ func TestSend_reach(t *testing.T) {
 	}
 }
 
-// TestSend_notToItself holds that an app does not reach itself by the address it
-// has in its own network.
-func TestSend_notToItself(t *testing.T) {
+// TestSend_itself holds that this machine is reached only when it is named.
+func TestSend_itself(t *testing.T) {
 	own, err := net.InterfaceAddrs()
 	if err != nil {
 		t.Fatal(err)
 	}
-	x, tried := get(t, "home-assistant"), 0
+	x := get(t, "home-assistant")
 	for _, a := range own {
 		p, err := netip.ParsePrefix(a.String())
-		if err != nil || !isHome(p.Addr()) || !p.Addr().Is4() {
+		if err != nil || !p.Addr().Is4() || p.Addr().IsLinkLocalUnicast() {
 			continue
 		}
-		tried++
-		at := "http://" + p.Addr().String() + ":8080/"
-		for _, r := range []Reach{{Home: true}, {Servers: []string{at}}} {
-			got := NewSender(Config{}).Send(t.Context(), x, set(values(x), "address", at), nasty(), r)
-			if got.Reason != ReasonNotAllowed {
-				t.Errorf("%s with %+v: Send = %+v, want not_allowed", at, r, got)
+		at := "http://" + p.Addr().String() + ":1/"
+		for _, c := range []struct {
+			reach Reach
+			want  SendReason
+		}{
+			{Reach{Home: true}, ReasonNotAllowed},
+			{Reach{Home: true, Servers: []string{"http://" + p.Addr().String() + ":2/"}}, ReasonNotAllowed},
+			{Reach{Servers: []string{at}}, ReasonUnreachable},
+		} {
+			got := sender().Send(t.Context(), x, set(values(x), "address", at), nasty(), c.reach)
+			if got.Reason != c.want {
+				t.Errorf("%s with %+v: Send = %+v, want %s", at, c.reach, got, c.want)
 			}
 		}
-	}
-	if tried == 0 {
-		t.Skip("this machine has no address in a private network")
 	}
 }
 
@@ -262,9 +269,9 @@ func TestSend_allowedServer(t *testing.T) {
 	for _, c := range []struct {
 		path string
 		want Outcome
-	}{{"/api/webhook/abc", Accepted}, {"/api/webhook", Accepted}, {"/api/config", Never}} {
+	}{{"/api/webhook/abc", Accepted}, {"/api/webhook/", Accepted}, {"/api/webhook", Never}, {"/api/config", Never}} {
 		v := set(values(x), "address", srv.URL+c.path)
-		r := home().Send(t.Context(), x, v, nasty(), Reach{Servers: []string{srv.URL + "/api/webhook/"}})
+		r := sender().Send(t.Context(), x, v, nasty(), Reach{Servers: []string{srv.URL + "/api/webhook/"}})
 		if r.Outcome != c.want {
 			t.Errorf("%s: Send = %+v, want %v", c.path, r, c.want)
 		}
@@ -282,7 +289,7 @@ func TestSend_errorsHoldNothing(t *testing.T) {
 	x := get(t, "generic")
 	keyed := set(values(x), partHeaders, "Authorization: Bearer {{my.key}}")
 	for _, address := range []string{srv.URL + "/PATHSECRET?q=QSECRET", "http://127.0.0.1:1/PATHSECRET?q=QSECRET"} {
-		r := home().Send(t.Context(), x, set(keyed, "address", address), nasty(), Reach{Home: true})
+		r := sender().Send(t.Context(), x, set(keyed, "address", address), nasty(), Reach{Servers: []string{srv.URL, "http://127.0.0.1:1"}})
 		if r.Err == nil {
 			t.Fatalf("Send = %+v, want an error", r)
 		}
@@ -314,7 +321,9 @@ func TestSend_zeroTemplate(t *testing.T) {
 }
 
 func TestSend_throughAProxy(t *testing.T) {
+	var asked atomic.Int32
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked.Add(1)
 		w.WriteHeader(http.StatusProxyAuthRequired)
 	}))
 	defer proxy.Close()
@@ -329,15 +338,15 @@ func TestSend_throughAProxy(t *testing.T) {
 		t.Errorf("a proxy that wants a key: Send = %+v, want never, proxy", r)
 	}
 	r = s.Send(t.Context(), x, set(values(x), "address", "https://10.0.0.9/x"), nasty(), Reach{})
-	if r.Reason != ReasonNotAllowed {
-		t.Errorf("home through the proxy: Send = %+v, want not_allowed", r)
+	if r.Reason != ReasonNotAllowed || asked.Load() != 1 {
+		t.Errorf("home through the proxy: Send = %+v after %d calls of the proxy, want not_allowed and 1", r, asked.Load())
 	}
 }
 
 func TestIsHome(t *testing.T) {
 	for s, want := range map[string]bool{
 		"10.1.2.3": true, "172.20.0.1": true, "192.168.1.1": true, "100.80.1.1": true, "fd00::1": true,
-		"fd00:ec2::254": false, "100.100.100.200": false, "127.0.0.1": false, "::1": false, "169.254.169.254": false, "fe80::1": false, "0.0.0.0": false,
+		"fd00:ec2::254": false, "fd00:ec2::23": false, "100.100.100.200": false, "127.0.0.1": false, "::1": false, "169.254.169.254": false, "fe80::1": false, "0.0.0.0": false,
 		"224.0.0.1": false, "8.8.8.8": false,
 	} {
 		if got := isHome(netip.MustParseAddr(s)); got != want {
