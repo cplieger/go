@@ -255,14 +255,16 @@ func (f facts) transient() bool {
 	switch f.cause() {
 	case CauseDNS, CauseRefused, CauseReset, CauseTimeout:
 		return true
-	case CauseUnknown, CauseTLS, CauseTooLarge:
+	case CauseUnknown:
+		return f.has(noRouteBits)
+	case CauseTLS, CauseTooLarge:
 	}
 	return false
 }
 
 // probeSentinels are the values a walk asks an error's Is method about: the
-// sentinels a reduction keeps, and the errnos [CauseOf] names.
-var probeSentinels = slices.Concat(keptErrors, refusedErrnos, resetErrnos, timeoutErrnos)
+// sentinels a reduction keeps, and the errnos [CauseOf] and [IsTransient] read.
+var probeSentinels = slices.Concat(keptErrors, refusedErrnos, resetErrnos, timeoutErrnos, noRouteErrnos)
 
 var (
 	eofBit      = sentinelBits(io.EOF)
@@ -272,6 +274,7 @@ var (
 	refusedBits = sentinelBits(refusedErrnos...)
 	resetBits   = sentinelBits(append([]error{io.ErrUnexpectedEOF, errServerClosed}, resetErrnos...)...)
 	timeoutBits = sentinelBits(timeoutErrnos...)
+	noRouteBits = sentinelBits(noRouteErrnos...)
 )
 
 func sentinelBits(errs ...error) uint64 {
@@ -415,3 +418,9 @@ var (
 	resetErrnos   = []error{syscall.ECONNRESET, syscall.EPIPE}
 	timeoutErrnos []error
 )
+
+// noRouteErrnos are what a call gets while a host or the router before it
+// restarts. They are transient and name no cause: they also end a connection
+// that stood, in ETIMEDOUT's place (Linux net/ipv4/tcp_timer.c,
+// tcp_write_err), and CauseRefused is read as a request that never left.
+var noRouteErrnos = []error{syscall.EHOSTUNREACH, syscall.ENETUNREACH}
