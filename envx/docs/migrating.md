@@ -4,10 +4,10 @@ This page lists, newest first, each change of envx that asks you to make an edit
 
 ## A secret file only a group can reach logs nothing
 
-`envx.secret.file_reachable` now comes only for a file everybody can reach, or whose reach envx cannot tell. It carries a new field, `fix`. A file reachable by a group or a named user, or owned by another user, is read with no log line, and `OwnerOnlyFile()` accepts it. Make these edits:
+`envx.secret.file_reachable` now comes only for a file everybody can reach, or whose reach envx cannot tell. It carries a new field, `fix`. A file reachable by a group or a named user, or owned by another user, is read with no log line, and `OwnerOnlyFile()` still refuses it. Make these edits:
 
 1. In a test that expects the warning for a 0640 file, or the reason `owned by another user`, use a 0644 file.
-2. In an app that passes `OwnerOnlyFile()`, keep the users whose code it runs out of the key file's group and its folder unwritable by them.
+2. In an app that passes `OwnerOnlyFile()`, keep the key file's folder unwritable by the users whose code it runs.
 
 ## Secret files open without following a final symlink
 

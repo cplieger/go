@@ -14,7 +14,7 @@ envx is built for Go services in containers.
 - `envx.K` panics on a name outside its variable-name grammar, such as `APP LISTEN`, so a typo fails at once instead of reading the default forever.
 - `Require` returns a typed error, so startup can report every missing variable at once.
 - `Secret` reads a Docker secret from the file `KEY_FILE` names when it is set, else from `KEY`, as a `masked.Secret` no log line shows. [Secrets](docs/secrets.md) has its file checks.
-- `OptionalSecret`, `FileOnly()` and `OwnerOnlyFile()` cover a secret a deployment may omit, one read from a file alone, and one refused while everybody can reach its file.
+- `OptionalSecret`, `FileOnly()` and `OwnerOnlyFile()` cover a secret a deployment may omit, one read from a file alone, and one refused while anybody but the app's user can reach its file.
 
 Consider [caarlos0/env](https://github.com/caarlos0/env) if you want your whole config parsed into a tagged struct, with float, slice, map and custom-type parsers.
 

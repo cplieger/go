@@ -42,7 +42,7 @@ Each error ends with its fix, naming the variables the operator changes and only
 | Open, stat, read or close refused, or not a regular file | `ErrSecretFileUnreadable` | `secret KEY from KEY_FILE: secret file could not be read: open: permission denied; point KEY_FILE at a readable regular file` |
 | A FIFO, a directory or a device | `ErrSecretFileUnreadable` | `secret KEY from KEY_FILE: secret file could not be read: not a regular file; point KEY_FILE at a readable regular file` |
 | A symbolic link at the final component | `ErrSecretFileUnreadable` | `secret KEY from KEY_FILE: secret file could not be read: a symbolic link; point KEY_FILE at the file itself` |
-| Reachable by everybody, under `OwnerOnlyFile()` | `ErrSecretFileNotPrivate` | `secret KEY from KEY_FILE: secret file is not private (file reachable by group bits, other bits); make the file owned by the app's user and reachable by no one else` |
+| Not private, under `OwnerOnlyFile()` | `ErrSecretFileNotPrivate` | `secret KEY from KEY_FILE: secret file is not private (file reachable by group bits, other bits); make the file owned by the app's user and reachable by no one else` |
 | Over the cap | `ErrSecretFileTooLarge` | `secret KEY from KEY_FILE: secret file exceeds the 1048576 byte limit; point KEY_FILE at the secret's own file` |
 | Grew past the cap | `ErrSecretFileGrew` | `secret KEY from KEY_FILE: secret file grew past the 1048576 byte limit during read; point KEY_FILE at a file nothing is writing to` |
 | Blank file | `ErrBlankSecret` | `secret KEY from KEY_FILE: secret file is blank (empty or only white space and default-ignorable characters); point KEY_FILE at a file holding the secret` |
@@ -81,13 +81,15 @@ The zero `SecretOption` changes nothing.
 
 ## Owner-only files
 
-`OwnerOnlyFile()` is for an app that runs code of other users, such as a job runner. `Secret` and `OptionalSecret` and their `Source` forms take it. `SecretWithSource` takes none. Where a read without it logs the `envx.secret.file_reachable` warning, it refuses the file with `ErrSecretFileNotPrivate` before any byte is read. A file a group can reach passes, so keep the other users out of that group. It judges only a file, so pass `FileOnly()` too, or the secret can come from `KEY`:
+`OwnerOnlyFile()` is for an app that runs code of other users, such as a job runner. `Secret` and `OptionalSecret` and their `Source` forms take it. `SecretWithSource` takes none. It refuses a file that is not private with `ErrSecretFileNotPrivate` before any byte is read, and logs no `envx.secret.file_reachable` warning for it.
+
+Such a file is one another user owns, one other users or a group can reach by mode bits or access-control list, or one whose reach envx cannot prove. It judges only a file, so pass `FileOnly()` too, or the secret can come from `KEY`:
 
 ```go
 key, err := envx.Secret(envx.K("RUNNER_SIGNING_KEY"), envx.FileOnly(), envx.OwnerOnlyFile())
 ```
 
-Keep the key's folder unwritable by the users whose code the app runs. `OwnerOnlyFile()` does not judge who owns the file, so a file such a user swaps in passes.
+Keep the key's folder unwritable by the users whose code the app runs. `OwnerOnlyFile()` refuses a file such a user swaps in, since that user owns it, but a real key renamed into place keeps its owner and mode, and passes.
 
 ## Kubernetes and Docker secrets
 
