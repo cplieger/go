@@ -21,9 +21,10 @@ type Error struct {
 
 // cause sits behind a pointer so neither %#v nor a dereferenced Error value
 // reflects the wrapped error: net/http returns http2.GoAwayError by value,
-// with the peer's debug data in an exported field.
+// with the peer's debug data in an exported field. fmt follows one pointer for
+// a verb it does not know, such as %s on a copy, so err stands behind another.
 type cause struct {
-	err  error
+	err  *error
 	name string
 }
 
@@ -46,7 +47,7 @@ const (
 )
 
 func newError(host string, r Reason, err error, name string) *Error {
-	return &Error{Host: host, Reason: r, c: &cause{err: err, name: name}}
+	return &Error{Host: host, Reason: r, c: &cause{err: new(err), name: name}}
 }
 
 func refusal(host string, r Reason) *Error { return &Error{Host: host, Reason: r} }
@@ -78,7 +79,7 @@ func (e *Error) Cause() string {
 // Is forwards errors.Is to the cause, so errors.Is(err,
 // context.DeadlineExceeded) and context.Canceled still match.
 func (e *Error) Is(target error) bool {
-	return e.c != nil && errors.Is(e.c.err, target)
+	return e.c != nil && errors.Is(*e.c.err, target)
 }
 
 // Format writes Error() for every verb, %#v included.
