@@ -86,8 +86,6 @@ type Stopping struct {
 }
 
 // Job is a job as jobs.list and a start row answer it.
-//
-//nolint:govet // fieldalignment: the declaration order is the wire's member order.
 type Job struct {
 	JobCore
 	// Lines is a batch's line counts.
@@ -97,8 +95,6 @@ type Job struct {
 // JobCore is the members every job answer carries. Position (queued jobs
 // only), Done, Total and Until (running jobs only) come from the executor's
 // live part, so a job that is not live carries none of them.
-//
-//nolint:govet // fieldalignment: the declaration order is the wire's member order.
 type JobCore struct {
 	ID        string     `json:"id"`
 	Kind      string     `json:"kind"`
@@ -158,8 +154,6 @@ type LineCounts struct {
 }
 
 // Line is one batch line.
-//
-//nolint:govet // fieldalignment: the declaration order is the wire's member order.
 type Line struct {
 	Item   LineNumber      `json:"item"`
 	State  LineState       `json:"state"`
@@ -168,8 +162,6 @@ type Line struct {
 }
 
 // PhaseAt is the first time a job reached a phase.
-//
-//nolint:govet // fieldalignment: the declaration order is the wire's member order.
 type PhaseAt struct {
 	Phase string    `json:"phase"`
 	At    time.Time `json:"at"`

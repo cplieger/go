@@ -89,8 +89,6 @@ func (*Recorder) Enabled(context.Context, slog.Level) bool { return true }
 // resolved and degenerate attrs are dropped or inlined per the slog.Handler
 // contract (the attribute rules in the package doc). Time, Level, Message,
 // and PC are stored unchanged. It satisfies slog.Handler.
-//
-//nolint:gocritic // Handle's signature is fixed by the slog.Handler interface; r cannot be a pointer.
 func (rec *Recorder) Handle(_ context.Context, r slog.Record) error {
 	nr := materialize(&r)
 	rec.append(&nr)
@@ -153,8 +151,6 @@ func (*derived) Enabled(context.Context, slog.Level) bool { return true }
 // attrs are normalized first (see normalizeAttrs), so an enclosing group
 // whose content normalizes to nothing is elided like the stdlib handlers
 // elide it.
-//
-//nolint:gocritic // Handle's signature is fixed by the slog.Handler interface; r cannot be a pointer.
 func (d *derived) Handle(_ context.Context, r slog.Record) error {
 	attrs := normalizedRecordAttrs(&r)
 	for _, o := range slices.Backward(d.ops) {

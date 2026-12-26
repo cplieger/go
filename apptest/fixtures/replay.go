@@ -70,7 +70,7 @@ func NewReplay(t testing.TB, routes map[string]Answer) *Replay {
 // ReplayAll returns a Replay answering every request with a, unless
 // ServeHTTP refuses its body. An answer Encode would refuse for its status,
 // headers or body fails t.
-func ReplayAll(t testing.TB, a Answer) *Replay { //nolint:gocritic // hugeParam: a test builds an Answer inline, and a value leaves the caller's unchanged
+func ReplayAll(t testing.TB, a Answer) *Replay {
 	t.Helper()
 	if err := servable(&a); err != nil {
 		t.Fatalf("fixtures: %v", err)

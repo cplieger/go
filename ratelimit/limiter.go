@@ -152,7 +152,7 @@ type Limiter struct {
 // Shutdown. It refuses non-positive limits and windows, an IPv6Prefix
 // outside 48 to 128, and a non-positive MaxEntries or Prune, each with
 // *ConfigError naming the field.
-func New(ctx context.Context, cfg Config) (*Limiter, error) { //nolint:gocritic // hugeParam: by-value Config is the public signature, so a caller passes an edited DefaultConfig() copy
+func New(ctx context.Context, cfg Config) (*Limiter, error) {
 	return newLimiter(ctx, &cfg, time.Now)
 }
 
@@ -202,7 +202,7 @@ var errNoDimension = errors.New("ratelimit: an Attempt with OmitIP needs an Acco
 // with no Account is an error that is not a *RefusedError. A reservation is
 // a recorded failure until Succeed or Cancel, so an abandoned one never
 // leaks a free attempt.
-func (l *Limiter) Attempt(a Attempt) (*Reservation, error) { //nolint:gocritic // hugeParam: by-value Attempt is the public signature, one literal per call
+func (l *Limiter) Attempt(a Attempt) (*Reservation, error) {
 	if a.OmitIP && a.Account.isZero() {
 		return nil, errNoDimension
 	}

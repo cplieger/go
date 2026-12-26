@@ -82,7 +82,7 @@ func (tx *memTx) AddSeen(window string, hash [8]byte) (bool, error) {
 	return true, nil
 }
 
-func (tx *memTx) PutWindow(r toast.WindowRow) error { //nolint:gocritic // hugeParam: toast.Tx takes the row by value
+func (tx *memTx) PutWindow(r toast.WindowRow) error {
 	if err := tx.check(true); err != nil {
 		return err
 	}
@@ -112,7 +112,7 @@ func (tx *memTx) Preferences(account string) (toast.PreferencesRow, bool, error)
 	return r, ok, nil
 }
 
-func (tx *memTx) PutPreferences(r toast.PreferencesRow) error { //nolint:gocritic // hugeParam: toast.Tx takes the row by value
+func (tx *memTx) PutPreferences(r toast.PreferencesRow) error {
 	if err := tx.check(true); err != nil {
 		return err
 	}
@@ -163,7 +163,7 @@ func (tx *memTx) Installations(from string, limit int) ([]toast.InstallationRow,
 	return out, next, nil
 }
 
-func (tx *memTx) PutInstallation(r toast.InstallationRow) error { //nolint:gocritic // hugeParam: toast.Tx takes the row by value
+func (tx *memTx) PutInstallation(r toast.InstallationRow) error {
 	if err := tx.check(true); err != nil {
 		return err
 	}
@@ -253,7 +253,7 @@ func (tx *memTx) SubscriptionCount() (int64, error) {
 	return int64(len(tx.s.subscriptions)), nil
 }
 
-func (tx *memTx) PutSubscription(r toast.SubscriptionRow) error { //nolint:gocritic // hugeParam: toast.Tx takes the row by value
+func (tx *memTx) PutSubscription(r toast.SubscriptionRow) error {
 	if err := tx.check(true); err != nil {
 		return err
 	}
@@ -376,7 +376,7 @@ func (tx *memTx) ServerKey() (toast.ServerKeyRow, bool, error) {
 	return r, true, nil
 }
 
-func (tx *memTx) PutServerKey(r toast.ServerKeyRow) error { //nolint:gocritic // hugeParam: toast.Tx takes the row by value
+func (tx *memTx) PutServerKey(r toast.ServerKeyRow) error {
 	if err := tx.check(true); err != nil {
 		return err
 	}

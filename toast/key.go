@@ -201,7 +201,7 @@ func (s *Service) loadKey(tx Tx) (loadedKey, error) {
 
 // openStored opens row's private key, reports false when it no longer
 // opens, and seals it again in place when it opened under a previous key.
-func (s *Service) openStored(tx Tx, row ServerKeyRow) (loadedKey, bool, error) { //nolint:gocritic // hugeParam: rows travel by value, as Tx takes them
+func (s *Service) openStored(tx Tx, row ServerKeyRow) (loadedKey, bool, error) {
 	plain, current, err := s.cfg.Sealer.OpenAtRest(purposeServerKey, row.Private)
 	switch {
 	case errors.Is(err, sealed.ErrInvalid):

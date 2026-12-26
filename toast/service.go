@@ -154,7 +154,7 @@ type loopBeats struct {
 // a second New on one Loops, or New after Loops.Run) is its error. A failed
 // New leaves cfg.Loops untouched. It reads nothing from the store, so it
 // never fails for a store, key or network reason.
-func New(cfg Config) (*Service, error) { //nolint:gocritic // hugeParam: an app passes Config as a literal, once
+func New(cfg Config) (*Service, error) {
 	return newService(&cfg, testhook.Hooks{Clock: clock.Wall, NewSender: newWebpush})
 }
 

@@ -331,7 +331,7 @@ func (tx *memTx) ExpiringToasts(before time.Time, limit int) ([]toast.ToastRow, 
 	}, copyToast, limit)
 }
 
-func (tx *memTx) PutToast(row toast.ToastRow) error { //nolint:gocritic // hugeParam: toast.Tx takes the row by value
+func (tx *memTx) PutToast(row toast.ToastRow) error {
 	if err := tx.check(true); err != nil {
 		return err
 	}
@@ -401,7 +401,7 @@ func (tx *memTx) DueDeliveries(before time.Time, limit int) ([]toast.DeliveryRow
 	}, copyFlat, limit)
 }
 
-func (tx *memTx) PutDelivery(r toast.DeliveryRow) error { //nolint:gocritic // hugeParam: toast.Tx takes the row by value
+func (tx *memTx) PutDelivery(r toast.DeliveryRow) error {
 	if err := tx.check(true); err != nil {
 		return err
 	}
@@ -436,7 +436,7 @@ func (tx *memTx) ConditionsOf(kind string) iter.Seq2[toast.ConditionRow, error] 
 	}, func(a, b *toast.ConditionRow) int { return cmp.Compare(a.Subject, b.Subject) }, copyCondition)
 }
 
-func (tx *memTx) PutCondition(r toast.ConditionRow) error { //nolint:gocritic // hugeParam: toast.Tx takes the row by value
+func (tx *memTx) PutCondition(r toast.ConditionRow) error {
 	if err := tx.check(true); err != nil {
 		return err
 	}

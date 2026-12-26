@@ -111,7 +111,7 @@ func (e *dropError) Error() string { return "toast: dropped: " + e.reason }
 // declaration error drops the toast and answers nil, so a product commit
 // never fails for a toast; only a store or Config.Members error is returned,
 // and Members is called with context.Background, since Raise takes none.
-func (s *Service) Raise(txn Txn, t Toast) error { //nolint:gocritic // hugeParam: the exported signature takes Toast by value
+func (s *Service) Raise(txn Txn, t Toast) error {
 	tx, err := s.cfg.Store.In(txn)
 	if err != nil {
 		return err

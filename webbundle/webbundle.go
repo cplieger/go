@@ -137,7 +137,7 @@ type Output struct {
 // refusal before that leaves Out as it was, and a failure after it leaves
 // Out without bundle.json. Two builds of the same inputs write the same
 // bytes on one CPU architecture.
-func Build(c Config) (Result, error) { //nolint:gocritic // hugeParam: read once per build, and a value keeps the caller's config unshared
+func Build(c Config) (Result, error) {
 	b, err := newBuild(&c)
 	if err != nil {
 		return Result{}, err

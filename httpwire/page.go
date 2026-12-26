@@ -50,8 +50,6 @@ type Page struct {
 // own fields, none of which may take one of its five member names. The
 // binder writes a nil Items as [] and answers internal_error for a page
 // outside docs/concepts/paging.md's page bounds.
-//
-//nolint:govet // fieldalignment: the declaration order is the wire's member order.
 type List[T any] struct {
 	Items      []T    `json:"items"`
 	NextCursor string `json:"next_cursor,omitempty"`

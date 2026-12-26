@@ -39,7 +39,7 @@ const (
 // unknown one. Each answer outside c.APIPrefix carries SPAPolicy(c.CSPAdd),
 // its status, body, content type, Cache-Control and ETag; a refusal is the
 // no-store envelope. A missing or unreadable bundle is fatal.
-func CheckSPA(t testing.TB, h http.Handler, c httpserver.SPAConfig) { //nolint:gocritic // hugeParam: SPA's own value config, read once
+func CheckSPA(t testing.TB, h http.Handler, c httpserver.SPAConfig) {
 	t.Helper()
 	b, found, err := httpserver.ReadBundle(c.Assets)
 	if err != nil || !found {

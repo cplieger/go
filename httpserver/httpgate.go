@@ -16,7 +16,7 @@ import (
 // and sends no credential but the surface's own, else the surface's Refuse;
 // and otherwise a 308 to the matched authority-list entry at httpsPort. An
 // error is a wiring error in c or a port outside 1 to 65535.
-func HTTPGate(c GateConfig, httpsPort int) (Middleware, error) { //nolint:gocritic // hugeParam: read once at construction, and a value keeps the caller's config unshared
+func HTTPGate(c GateConfig, httpsPort int) (Middleware, error) {
 	if httpsPort < 1 || httpsPort > 65535 {
 		return nil, errors.New("httpserver: HTTPGate: httpsPort is outside 1 to 65535")
 	}

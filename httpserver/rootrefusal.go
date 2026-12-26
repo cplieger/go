@@ -135,7 +135,7 @@ func (e *RootRefusalError) Unwrap() error { return e.cause.unwrap() }
 // Format writes Error at every verb, %#v included, so no key file name or
 // cause reaches a log line through fmt. Its value receiver makes fmt call it
 // for a copy too.
-func (e RootRefusalError) Format(f fmt.State, _ rune) { //nolint:gocritic // hugeParam: a pointer receiver leaves a copy to fmt's field walk
+func (e RootRefusalError) Format(f fmt.State, _ rune) {
 	_, _ = io.WriteString(f, e.Error())
 }
 

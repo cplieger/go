@@ -112,7 +112,7 @@ type outageView struct {
 // page goes to any browser, so it names no path and no command. A listed asset
 // or stable entry answers as SPA serves it; other refusals go through Errors.
 // A refusal of a file or of Style names it by position or field, never by value.
-func OutagePage(c OutageConfig) (http.Handler, error) { //nolint:gocritic // hugeParam: read once at construction, and a value keeps the caller's config unshared
+func OutagePage(c OutageConfig) (http.Handler, error) {
 	if strings.TrimSpace(c.Title) == "" || strings.TrimSpace(c.App) == "" {
 		return nil, errors.New("httpserver: an outage page needs a Title and an App")
 	}
@@ -152,7 +152,7 @@ func OutagePage(c OutageConfig) (http.Handler, error) { //nolint:gocritic // hug
 }
 
 // newOutageView is the page's text for c.
-func newOutageView(c OutageConfig) (outageView, error) { //nolint:gocritic // hugeParam: OutagePage's config, read once
+func newOutageView(c OutageConfig) (outageView, error) {
 	v := outageView{Title: c.Title, Notice: outageLine(c.Notice), Closing: outageReload}
 	if c.Restart {
 		v.Closing = outageRestart

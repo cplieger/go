@@ -35,7 +35,7 @@ const immutableCache = "public, max-age=31536000, immutable"
 // A path at or under APIPrefix, an unmatched dot segment, another method and,
 // unbuilt, a page (ui_unbuilt) answer a refusal through Errors. Every answer
 // carries SPAPolicy's policy; docs/spa.md has the favicon and cache headers.
-func SPA(c SPAConfig) (http.Handler, error) { //nolint:gocritic // hugeParam: read once at construction, and a value keeps the caller's config unshared
+func SPA(c SPAConfig) (http.Handler, error) {
 	policy, err := SPAPolicy(c.CSPAdd)
 	if err != nil {
 		return nil, err

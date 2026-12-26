@@ -38,7 +38,7 @@ type Result struct {
 // refusal alone, with ErrWriteRedirect as its Err, when r.Err shows one, so
 // it keeps its own code past a refused re-read Settle joined; for any other
 // outcome, r.Err. A write handler returns Settle(ctx, r, reread).Error().
-func (r Result) Error() error { //nolint:gocritic // hugeParam: r is the Result Act returned, and a value receiver lets Settle(...).Error() chain
+func (r Result) Error() error {
 	switch r.Outcome {
 	case OutcomeOK:
 		return nil
@@ -176,7 +176,7 @@ func sendContext(ctx context.Context) (context.Context, context.CancelFunc) {
 // an answer shows a write did not run, so Settle never turns an unknown
 // outcome into OutcomeRefused. It needs no Binding; an upstream reread
 // passes its own gate at the action's class.
-func Settle(ctx context.Context, r Result, reread func(context.Context) (done bool, err error)) Result { //nolint:gocritic // hugeParam: Settle answers a Result from the one Act returned, and a value leaves the caller's unchanged
+func Settle(ctx context.Context, r Result, reread func(context.Context) (done bool, err error)) Result {
 	if r.Outcome != OutcomeUnknown || reread == nil {
 		return r
 	}

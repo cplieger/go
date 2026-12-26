@@ -252,7 +252,7 @@ func (f *Form) recoverHiddenAuthority(canonical string) {
 // authority-only form reads "/". It is empty when there is no
 // browser-resolvable path: ClassEmpty, ClassMalformed, HostUnrecoverable, an
 // opaque path, a host-less ClassProtocolRelative form or a query-only reference.
-func (f Form) NormalizedPath() string { //nolint:gocritic // hugeParam: a value receiver lets Classify(raw).NormalizedPath() compile; the copy is 96 bytes
+func (f Form) NormalizedPath() string {
 	if f.Class == ClassProtocolRelative && f.Host == "" {
 		return ""
 	}
