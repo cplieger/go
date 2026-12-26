@@ -79,11 +79,12 @@ var (
 
 // valueBox holds a value an error carries behind a pointer, so the error's
 // own structural output reaches an address and never the value: fmt prints a
-// nested pointer as one, and encoding/json skips an unexported field. An
-// accessor is the one way to read it.
-type valueBox[T any] struct{ v T }
+// nested pointer as one, and encoding/json skips an unexported field. The value
+// stands behind two, since fmt follows one for %s on a copy. An accessor is the
+// one way to read it.
+type valueBox[T any] struct{ v *T }
 
-func boxValue[T any](v T) *valueBox[T] { return &valueBox[T]{v: v} }
+func boxValue[T any](v T) *valueBox[T] { return &valueBox[T]{v: &v} }
 
 // unbox reads b's value, the zero value for a nil box, so an error a caller
 // built as a literal still answers its accessors.
@@ -92,7 +93,7 @@ func unbox[T any](b *valueBox[T]) T {
 		var zero T
 		return zero
 	}
-	return b.v
+	return *b.v
 }
 
 // --- HTTP status errors ---

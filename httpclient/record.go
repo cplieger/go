@@ -1173,7 +1173,7 @@ func (v *viewer) under(k int) error {
 // diag is the value standing for place root, with the answers recorded there.
 func (v *viewer) diag(root int) *diagError {
 	pl := &v.rec.places[root]
-	d := &diagError{src: v.source(root), tmo: pl.ntmo, timedOut: pl.f.timedOut()}
+	d := &diagError{src: new(v.source(root)), tmo: pl.ntmo, timedOut: pl.f.timedOut()}
 	if v.whole && pl.f.whole() {
 		d.verdict, d.hint = pl.f.verdict, pl.f.hint
 	}
@@ -1183,7 +1183,7 @@ func (v *viewer) diag(root int) *diagError {
 // opaque stands for a place the view does not show: its words are
 // classTransport, and it exposes no value.
 func (v *viewer) opaque(at int) *diagError {
-	return &diagError{src: v.source(at), class: classTransport, timedOut: v.rec.places[at].f.timedOut()}
+	return &diagError{src: new(v.source(at)), class: classTransport, timedOut: v.rec.places[at].f.timedOut()}
 }
 
 func onlyKid(pl *place) int {
@@ -1232,7 +1232,7 @@ type diagError struct {
 	snap     error // a copy of one of this package's errors with settable fields
 	class    string
 	children []error
-	src      source
+	src      *source // a pointer, since its record holds the value too
 	hint     answer[time.Duration]
 	is       uint64 // the value's own Is answers, by probeSentinels index
 	tmo      answer[bool]
@@ -1242,7 +1242,7 @@ type diagError struct {
 
 func (e *diagError) Error() string { return e.class }
 
-func (e *diagError) placeOf() *source { return &e.src }
+func (e *diagError) placeOf() *source { return e.src }
 
 // Unwrap returns a copy, so a caller cannot change the children the next
 // errors.Is reads.
