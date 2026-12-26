@@ -6,6 +6,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"reflect"
 	"syscall"
 
 	"github.com/cplieger/go/filesafe/internal/osreason"
@@ -230,7 +231,18 @@ var reducedTexts = []struct {
 	{os.ErrDeadlineExceeded, "i/o timeout"},
 }
 
+// rootEscape is the text of os.Root's refusal of a name that leads out of it
+// (os/file.go, errPathEscapes), a value the standard library does not export.
+const rootEscape = "path escapes from parent"
+
+// plainError is the type errors.New makes. A cause of another type is never asked
+// for its text, since that method may crash, such as on a nil pointer.
+var plainError = reflect.TypeOf(errors.New(""))
+
 func reducedText(cause error) string {
+	if reflect.TypeOf(cause) == plainError && cause.Error() == rootEscape {
+		return rootEscape
+	}
 	for _, r := range reducedTexts {
 		if errors.Is(cause, r.err) {
 			return r.text

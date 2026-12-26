@@ -177,33 +177,45 @@ func TestReduceOSError_cause_with_no_errno(t *testing.T) {
 			}
 		})
 	}
-	t.Run("an os.Root refusal", func(t *testing.T) {
-		t.Parallel()
-		root, err := os.OpenRoot(t.TempDir())
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = root.Close() })
-		_, escapeErr := root.Open("../tenant-42")
-		cause := errors.Unwrap(escapeErr)
-		if _, isErrno := errors.AsType[syscall.Errno](cause); cause == nil || isErrno {
-			t.Fatalf("os.Root.Open(..) = %v, want a path error over a cause that is no errno", escapeErr)
-		}
-		got := filesafe.ReduceOSError(escapeErr)
-		if got == nil || got.Error() != fallback {
-			t.Errorf("ReduceOSError(%q) = %v, want the text %q", escapeErr, got, fallback)
-		}
-		if !errors.Is(got, cause) {
-			t.Errorf("errors.Is(ReduceOSError(%q), %v) = false, want true", escapeErr, cause)
-		}
-		noPath(t, got)
-	})
+	// Compared with what os.Root really answers, so a Go release that words its
+	// refusal another way fails here.
+	for name, open := range map[string]string{
+		"an os.Root refusal of dot-dot":               "../tenant-42",
+		"an os.Root refusal of a link that leads out": "link/tenant-42",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			if err := os.Symlink("/", filepath.Join(dir, "link")); err != nil {
+				t.Fatal(err)
+			}
+			root, err := os.OpenRoot(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = root.Close() })
+			_, escapeErr := root.Open(open)
+			cause := errors.Unwrap(escapeErr)
+			if _, isErrno := errors.AsType[syscall.Errno](cause); cause == nil || isErrno {
+				t.Fatalf("os.Root.Open(%s) = %v, want a path error over a cause that is no errno", open, escapeErr)
+			}
+			got := filesafe.ReduceOSError(escapeErr)
+			if want := "path escapes from parent"; got == nil || got.Error() != want {
+				t.Errorf("ReduceOSError(%q) = %v, want the text %q", escapeErr, got, want)
+			}
+			if !errors.Is(got, cause) {
+				t.Errorf("errors.Is(ReduceOSError(%q), %v) = false, want true", escapeErr, cause)
+			}
+			noPath(t, got)
+		})
+	}
 	for name, err := range map[string]error{
-		"a path error with no cause": &fs.PathError{Op: "open", Path: secret},
-		"a nil path error":           (*fs.PathError)(nil),
-		"a nil link error behind %w": fmt.Errorf("x: %w", (*os.LinkError)(nil)),
-		"an As method that sets nil": pathAs{},
-		"an As method that loops":    loopAs{},
+		"a path error with no cause":    &fs.PathError{Op: "open", Path: secret},
+		"a cause that is a nil pointer": &fs.PathError{Op: "open", Path: secret, Err: (*textCause)(nil)},
+		"a nil path error":              (*fs.PathError)(nil),
+		"a nil link error behind %w":    fmt.Errorf("x: %w", (*os.LinkError)(nil)),
+		"an As method that sets nil":    pathAs{},
+		"an As method that loops":       loopAs{},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -230,6 +242,11 @@ func TestReduceOSError_cause_with_no_errno(t *testing.T) {
 		})
 	}
 }
+
+// textCause reads its receiver for its text, so a nil one crashes when asked.
+type textCause struct{ text string }
+
+func (c *textCause) Error() string { return c.text }
 
 func noPath(t *testing.T, err error) {
 	t.Helper()

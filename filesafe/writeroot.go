@@ -351,7 +351,10 @@ func openFoundLevel(parent *os.Root, base string, mkErr error) (*os.Root, error)
 
 // proveLevel compares the opened level with the object its create made, then,
 // when enforce, finds it empty, as a level just made is, and proves the
-// filesystem stored mode on it.
+// filesystem stored mode on it. A level another writer filled first is used
+// as it is where it already has mode and this user's ownership, as one that
+// writer had made is; with any other mode it is ErrRaced, since no chmod may
+// land on it.
 func proveLevel(level *os.Root, made os.FileInfo, name string, mode os.FileMode, enforce bool) error {
 	now, err := level.Stat(".")
 	switch {
@@ -368,16 +371,25 @@ func proveLevel(level *os.Root, made os.FileInfo, name string, mode os.FileMode,
 	}
 	defer d.Close()
 	if emptyErr := madeEmpty(d, name); emptyErr != nil {
+		if errors.Is(emptyErr, ErrRaced) && hasModeAndOwner(now, mode) {
+			return nil
+		}
 		return emptyErr
 	}
 	_, err = enforceMode(d, mode, name)
 	return err
 }
 
+// hasModeAndOwner reports whether fi has exactly mode's chmod bits and
+// belongs to the effective uid.
+func hasModeAndOwner(fi os.FileInfo, mode os.FileMode) bool {
+	return chmodBits(fi.Mode()) == chmodBits(mode) && ownerErr(fi, "", uidOf(os.Geteuid())) == nil
+}
+
 // madeEmpty refuses, as ErrRaced, a directory this call just made that already
 // holds an entry, conservatively: another directory may have been put in its
 // place before the first look, and no mode, list or owner change may land on
-// such a one. A cooperating writer that fills it first is refused too.
+// such a one. [proveLevel] still takes a filled one that needs no such change.
 func madeEmpty(d *os.File, name string) error {
 	if _, err := d.Readdirnames(1); !errors.Is(err, io.EOF) {
 		if err != nil {
