@@ -9,12 +9,12 @@ import (
 
 // peerError is an error whose value is the other side's text, as a closed
 // HTTP/2 connection returns one.
-type peerError struct{ text string }
+type peerError string
 
 func (peerError) Error() string { return "peer" }
 
 func TestError_copyHidesTheCause(t *testing.T) {
-	e := NewError(KindDNSFailed, "message", peerError{"PEERTEXT"})
+	e := NewError(KindDNSFailed, "message", peerError("PEERTEXT"))
 	type holder struct{ v any }
 	for _, v := range []any{e, *e, holder{e}, holder{*e}, []any{*e}} {
 		for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x", "%d"} {
@@ -23,7 +23,7 @@ func TestError_copyHidesTheCause(t *testing.T) {
 			}
 		}
 	}
-	if !errors.Is(e, peerError{"PEERTEXT"}) {
+	if !errors.Is(e, peerError("PEERTEXT")) {
 		t.Error("the cause is lost for errors.Is")
 	}
 }
