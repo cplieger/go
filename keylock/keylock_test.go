@@ -409,6 +409,31 @@ func TestPanicsRenderNoKey(t *testing.T) {
 	}
 }
 
+// A Set nobody made with New says so to every caller. A panic that left the
+// Set's own lock held would hang the next one for ever, and a server that
+// recovers its handlers' panics would only show requests that hang.
+func TestASetNewDidNotMakePanicsAndHangsNobody(t *testing.T) {
+	t.Parallel()
+	var s keylock.Set[string]
+	lock := func() { _, _ = s.Lock(t.Context(), "a") }
+	lockAll := func() { _, _ = s.LockAll(t.Context(), []string{"a", "b"}) }
+	for i, call := range []func(){lock, lock, lockAll} {
+		said := make(chan any, 1)
+		go func() {
+			defer func() { said <- recover() }()
+			call()
+		}()
+		select {
+		case got := <-said:
+			if text, ok := got.(string); !ok || !strings.HasPrefix(text, "keylock: ") {
+				t.Errorf("caller %d of a zero Set got the panic %v, want this package's own text", i+1, got)
+			}
+		case <-time.After(5 * time.Second): // a mutex is no durable block for synctest
+			t.Fatalf("caller %d of a zero Set hangs", i+1)
+		}
+	}
+}
+
 // assertUncomparablePanic holds the uncomparable-key panic to this package's
 // own string: the runtime's own panic for == on such a value renders the
 // dynamic type, struct tags included.
