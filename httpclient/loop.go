@@ -733,10 +733,11 @@ func getAttempt(ctx context.Context, client *http.Client, reqURL string, cfg *ge
 	// payload that looks complete is a corruption hazard). ReadLimitedBody owns
 	// the cap+1 probe, its int64-overflow guard, and closing the body. The
 	// reader is the peer's and the caller's, never this package's: its error is
-	// read here, where it enters.
+	// read here, where it enters. A connection lost halfway is worth another
+	// attempt, as one lost before the headers is.
 	if r.body, err = ReadLimitedBody(resp.Body, cfg.maxBodyBytes); err != nil {
 		a := readOnce(err)
-		r.err, r.f = a.err, a.f
+		r.err, r.f, r.retry = a.err, a.f, a.f.transient()
 	}
 	return r
 }

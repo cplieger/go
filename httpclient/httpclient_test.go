@@ -102,6 +102,8 @@ func TestIsTransient(t *testing.T) {
 		{"unexpected EOF", io.ErrUnexpectedEOF, true},
 		{"conn reset", syscall.ECONNRESET, true},
 		{"conn refused", syscall.ECONNREFUSED, true},
+		{"no route to host", syscall.EHOSTUNREACH, true},
+		{"network unreachable", syscall.ENETUNREACH, true},
 		{"broken pipe", syscall.EPIPE, true},
 		// The shape net/http hands back: a write errno arrives inside an
 		// *os.SyscallError inside a *net.OpError, and *net.OpError satisfies

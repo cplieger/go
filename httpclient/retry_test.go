@@ -778,6 +778,32 @@ func TestGetBytes_retries_on_transient_transport_error(t *testing.T) {
 	}
 }
 
+// While a server or the router before it restarts, the dial is answered "no
+// route to host", and the next attempt finds the server back.
+func TestGetBytes_retries_a_host_with_no_route(t *testing.T) {
+	t.Parallel()
+	for _, errno := range []syscall.Errno{syscall.EHOSTUNREACH, syscall.ENETUNREACH} {
+		dial := &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", errno)}
+		attempts := 0
+		client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			if attempts++; attempts == 1 {
+				return nil, dial
+			}
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("back"))}, nil
+		})}
+		body, err := httpclient.GetBytes(t.Context(), client, "http://nas.example/x", httpclient.WithBaseDelay(time.Millisecond))
+		if err != nil || string(body) != "back" || attempts != 2 {
+			t.Errorf("%v, then an answer = %q, %v after %d attempt(s); want back after 2", errno, body, err, attempts)
+		}
+		// A caller reads refused as "never sent", which a connection that stood
+		// and then lost its route does not show.
+		read := &net.OpError{Op: "read", Net: "tcp", Err: os.NewSyscallError("read", errno)}
+		if got := httpclient.CauseOf(read); got != httpclient.CauseUnknown {
+			t.Errorf("CauseOf(a read with %v) = %v, want unknown", errno, got)
+		}
+	}
+}
+
 func TestGetBytes_create_request_error_fails_fast(t *testing.T) {
 	// DEL control character (0x7f) makes http.NewRequestWithContext fail, and
 	// net/url quotes the whole URL it refused, so the door reports the opaque
@@ -822,6 +848,59 @@ func TestGetBytes_read_response_body_error(t *testing.T) {
 	}
 	if !errors.Is(err, errBodyRead) {
 		t.Errorf("error = %v, want errors.Is to reach the reader's error", err)
+	}
+}
+
+// A download the connection drops halfway is fetched again whole. One the
+// caller stopped, or one over the cap, is not.
+func TestGetBytes_fetches_a_download_cut_halfway_again(t *testing.T) {
+	const whole = "the whole download"
+	for _, tc := range []struct {
+		name     string
+		cut      int32 // how many answers break off halfway
+		opts     []httpclient.GetOption
+		stop     bool
+		want     string
+		attempts int32
+		failed   func(error) bool // the failure a call without a body ends in
+	}{
+		{name: "cut once", cut: 1, want: whole, attempts: 2},
+		{name: "cut every time", cut: 3, attempts: 3, failed: func(err error) bool { return errors.Is(err, io.ErrUnexpectedEOF) }},
+		{name: "over the cap", opts: []httpclient.GetOption{httpclient.WithMaxBodyBytes(4)}, attempts: 1, failed: func(err error) bool {
+			_, ok := errors.AsType[*httpclient.ResponseTooLargeError](err)
+			return ok
+		}},
+		{name: "stopped by the caller", cut: 3, stop: true, attempts: 1, failed: func(err error) bool { return errors.Is(err, context.Canceled) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var attempts atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Length", strconv.Itoa(len(whole)))
+				if attempts.Add(1) > tc.cut {
+					_, _ = io.WriteString(w, whole)
+					return
+				}
+				_, _ = io.WriteString(w, whole[:5])
+				_ = http.NewResponseController(w).Flush() // the 200 arrives before the cut
+				if tc.stop {
+					cancel()
+				}
+				panic(http.ErrAbortHandler)
+			}))
+			defer srv.Close()
+			body, err := httpclient.GetBytes(ctx, srv.Client(), srv.URL, append(tc.opts, httpclient.WithBaseDelay(time.Millisecond))...)
+			if string(body) != tc.want || (err == nil) != (tc.want != "") {
+				t.Errorf("GetBytes = %q, %v; want %q", body, err, tc.want)
+			}
+			if tc.failed != nil && !tc.failed(err) {
+				t.Errorf("GetBytes error = %v, want the failure of this case", err)
+			}
+			if got := attempts.Load(); got != tc.attempts {
+				t.Errorf("the server saw %d request(s), want %d", got, tc.attempts)
+			}
+		})
 	}
 }
 

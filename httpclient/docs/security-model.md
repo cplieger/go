@@ -14,7 +14,7 @@ Go strips `Authorization`, `Cookie` and `WWW-Authenticate` on a cross-domain red
 
 `RefuseAllRedirects` is the policy for a client that carries a token to an API that issues no redirects. The 3xx it surfaces is an error under `CheckStatus`.
 
-Every shipped policy refuses an `https` to `http` downgrade, even to an allowed or same-host target, so an auth header never travels over cleartext. The downgrade is judged against the original request's scheme, and no option allows one. An `http` to `https` upgrade still has to pass the same-host or allowlist check.
+Every shipped policy refuses an `https` to `http` downgrade, even to an allowed or same-host target, so a redirect never moves an auth header from an encrypted hop to a cleartext one. A request you start over `http` has sent its headers in clear already. The downgrade is judged against every request of the chain, so a call that began over `http` and was moved to `https` is not moved back, and no option allows one. An `http` to `https` upgrade still has to pass the same-host or allowlist check.
 
 `CheckRedirect` is a type alias for the `http.Client.CheckRedirect` function shape, and every shipped policy is one.
 
@@ -166,7 +166,7 @@ The URL reduction strips an envelope httpclient added, so it cannot clean text t
 
 ## Redacting a secret you hold
 
-- `RedactSecretString(s, secret)` replaces every copy of `secret` in `s` with `REDACTED`.
+- `RedactSecretString(s, secret)` replaces every copy of `secret` in `s` with `REDACTED`, also where JSON escaped its characters or a URL percent-encoded them, as a server does that repeats your key in its error.
 - `RedactSecret(err, secret)` returns `LogSafeError(err)`: the reduced text holds no words an error's own type wrote, so nothing is left for the secret to be in.
 - `RedactTransportError(err, prefix, secret)` reduces err, puts the prefix in front with the secret redacted from it, and keeps the chain.
 
@@ -174,9 +174,9 @@ The URL reduction strips an envelope httpclient added, so it cannot clean text t
 
 Convert to `Secret` at the call and never store one. Printing or logging a `Secret` shows the value. An empty secret turns redaction off, so treat an empty credential as "nothing redacted".
 
-The match is exact, byte for byte, which puts three rules on you:
+Apart from those two encodings the match is exact, byte for byte, which puts three rules on you:
 
-1. Hold the secret in the same encoding the text uses. A decoded token does not match JSON-escaped or percent-encoded text, and nothing tells you.
+1. Pass the secret as you send it, not encoded. It does not match text in another encoding, such as base64 or HTML, and nothing tells you.
 2. Redact on both sides of any transform that rewrites text, such as a sanitizer, Unicode normalization, unquoting or unescaping. Redacting only before it misses a secret the transform builds. Redacting only after it misses a secret the transform changes.
 3. Apply any length cap last. A cut through the secret leaves a prefix the full value no longer matches.
 

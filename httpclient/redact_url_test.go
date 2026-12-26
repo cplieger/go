@@ -161,6 +161,24 @@ func TestRedactSecret_replaces_secret_occurrences(t *testing.T) {
 	}
 }
 
+// A secret as large as envx reads one is taken out like any other.
+func TestRedactSecretString_large_secret(t *testing.T) {
+	secret := strings.Repeat("k/", 1<<19)
+	if got := RedactSecretString(`{"key":"`+strings.ReplaceAll(secret, "/", `\/`)+`"}`, Secret(secret)); got != `{"key":"REDACTED"}` {
+		t.Errorf("RedactSecretString() kept %d bytes, want the secret replaced", len(got))
+	}
+}
+
+// The prefix of an error is text a caller took from an answer or an address too.
+func TestRedactTransportError_prefix_with_an_encoded_secret(t *testing.T) {
+	for _, prefix := range []string{`{"key":"\u0061\/b+c="}`, "GET /x?apikey=%61%2Fb%2bc%3D"} {
+		got := RedactTransportError(syscall.ECONNRESET, prefix, "a/b+c=").Error()
+		if !strings.Contains(got, "REDACTED") || strings.Contains(got, "c%3D") || strings.Contains(got, "c=") {
+			t.Errorf("RedactTransportError(err, %q, secret) = %q, want the secret taken out of the prefix", prefix, got)
+		}
+	}
+}
+
 // TestRedactSecretString pins the string-level redaction primitive: every
 // occurrence of a non-empty secret becomes "REDACTED", an empty secret is a
 // no-op, and an absent secret leaves the string unchanged.
@@ -176,6 +194,25 @@ func TestRedactSecretString(t *testing.T) {
 		{"secret absent", "nothing to see here", "abc123", "nothing to see here"},
 		{"empty secret is a no-op", "keep abc123 intact", "", "keep abc123 intact"},
 		{"empty input", "", "abc123", ""},
+		{"in JSON", `{"error":"bad key p\"a\\s<s"}`, `p"a\s<s`, `{"error":"bad key REDACTED"}`},
+		{"in JSON escaped for HTML", `{"error":"bad key p\"a\\s\u003cs"}`, `p"a\s<s`, `{"error":"bad key REDACTED"}`},
+		{"in a query", "GET /x?apikey=a%2Fb%2Bc%3D&n=1", "a/b+c=", "GET /x?apikey=REDACTED&n=1"},
+		{"in a path", "GET /hooks/a%2Fb+c=/now", "a/b+c=", "GET /hooks/REDACTED/now"},
+		{"as it is and in JSON", "a&b {\"key\":\"a\\u0026b\"}", "a&b", `REDACTED {"key":"REDACTED"}`},
+		{"in JSON that escapes the slash", `{"key":"a\/b+c="}`, "a/b+c=", `{"key":"REDACTED"}`},
+		{"in JSON that escapes the plus", `{"key":"a/b\u002Bc="}`, "a/b+c=", `{"key":"REDACTED"}`},
+		{"in a query with small digits", "apikey=a%2fb%2bc%3d&n=1", "a/b+c=", "apikey=REDACTED&n=1"},
+		{"in a query with a plus for a space", "q=a+b%26c", "a b&c", "q=REDACTED"},
+		{"a letter outside the BMP", `{"key":"k\ud83d\uDE00!"}`, "k\U0001F600!", `{"key":"REDACTED"}`},
+		{"lines in JSON", `{"pem":"-----\nMII/a\n"}`, "-----\nMII/a\n", `{"pem":"REDACTED"}`},
+		{"a tab in JSON", `{"key":"a\tb"}`, "a\tb", `{"key":"REDACTED"}`},
+		{"a backslash at both ends", `{"key":"\\k\\"}`, `\k\`, `{"key":"REDACTED"}`},
+		{"another secret", `{"key":"a\/bxc="}`, "a/b+c=", `{"key":"a\/bxc="}`},
+		{"letters and digits as JSON codes", `{"key":"\u0061b\u0031\u00323"}`, "ab123", `{"key":"REDACTED"}`},
+		{"letters and digits as URL codes", "apikey=%61b%312%33&n=1", "ab123", "apikey=REDACTED&n=1"},
+		{"a run of backslashes as it is and in JSON", `\\\ {"key":"\\\\\\"}`, `\\\`, `REDACTED {"key":"REDACTED"}`},
+		{"a byte that is no UTF-8, as it is, in JSON and in a URL", "k\xff! k\\ufffd! k%FF%21", "k\xff!", "REDACTED REDACTED REDACTED"},
+		{"an escape cut short", `{"key":"a\u002`, "a+b", `{"key":"a\u002`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

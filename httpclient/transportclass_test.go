@@ -368,8 +368,16 @@ func TestLogSafeError_boundary_reasons(t *testing.T) {
 						Body:       pathErrorBody{},
 					}, nil
 				})}
-				_, err := GetBytes(t.Context(), client, "https://host.example/x")
-				return err
+				// The cut is worth another attempt, so what a caller gets and logs is
+				// the exhaustion around the reduced cause.
+				_, err := GetBytes(t.Context(), client, "https://host.example/x", WithMaxAttempts(1))
+				if err == nil || !strings.HasSuffix(err.Error(), ": file operation failed") || strings.Contains(fmt.Sprintf("%v|%+v|%#v", err, err, err), operand) {
+					t.Errorf("GetBytes error = %#v, want the exhaustion over the fixed reason, without the path", err)
+				}
+				if !errors.Is(err, io.ErrUnexpectedEOF) {
+					t.Errorf("GetBytes error = %v, does not keep its cause", err)
+				}
+				return errors.Unwrap(err)
 			},
 		},
 	}
