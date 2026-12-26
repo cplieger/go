@@ -111,6 +111,8 @@ var independentBlockedRanges = []blockedRange{
 	{netip.MustParsePrefix("fc00::/7"), "ULA"},
 	{netip.MustParsePrefix("fe80::/10"), "LinkLocal6"},
 	{netip.MustParsePrefix("100::/64"), "Discard"},
+	{netip.MustParsePrefix("100:0:0:1::/64"), "DummyPrefix"},
+	{netip.MustParsePrefix("2001:10::/28"), "ORCHID"},
 	{netip.MustParsePrefix("2001:2::/48"), "Benchmarking6"},
 	{netip.MustParsePrefix("2001:db8::/32"), "Documentation6"},
 	{netip.MustParsePrefix("3fff::/20"), "Documentation6New"},
