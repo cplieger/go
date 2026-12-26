@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"maps"
 	"math"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -569,12 +571,12 @@ func (e *Emitter) index(d *Desc) int {
 func (c *Collector) run(ctx context.Context) ([]Family, error) {
 	seq := c.runs.Add(1)
 	e := &Emitter{c: c, samples: make(map[*Desc]map[string]Sample), problems: make(map[problemKey]int)}
-	cause := c.collect(ctx, e)
+	failed := c.read(ctx, e)
 	e.mu.Lock()
 	e.done = true
 	e.mu.Unlock()
-	if cause != nil {
-		return c.serveKept(cause)
+	if failed != nil {
+		return c.serveKept(failed)
 	}
 
 	fams := make([]Family, 0, len(c.descs))
@@ -599,10 +601,47 @@ func (c *Collector) run(ctx context.Context) ([]Family, error) {
 	return fams, droppedErr(e.problems)
 }
 
-// serveKept answers a run whose collect returned cause: a copy of the latest-started
+// failedRead is what the log says of a run whose collect failed. class is its
+// error_type. After a panic, of is the Go type of the panic's value and at where
+// it happened, never the value, which can hold a secret the code was handed.
+type failedRead struct{ class, of, at string }
+
+// read calls collect and answers a panic in it as a failed read, so that one
+// broken source costs its own families their freshness and no other's. The error
+// is classed here, since its own methods can panic, or read the registry, which
+// c.mu would block.
+func (c *Collector) read(ctx context.Context, e *Emitter) (failed *failedRead) {
+	defer func() {
+		if v := recover(); v != nil {
+			failed = &failedRead{class: "panic", of: fmt.Sprintf("%T", v), at: panicOrigin()}
+		}
+	}()
+	if err := c.collect(ctx, e); err != nil {
+		return &failedRead{class: errorClass(err)}
+	}
+	return nil
+}
+
+// panicOrigin names the function and line that panicked. The deferred function
+// that recovered must call it directly.
+func panicOrigin() string {
+	pcs := make([]uintptr, 32)
+	frames := runtime.CallersFrames(pcs[:runtime.Callers(3, pcs)]) // past Callers, this function and its caller
+	for {
+		f, more := frames.Next()
+		if f.Function != "" && !strings.HasPrefix(f.Function, "runtime.") {
+			return fmt.Sprintf("%s %s:%d", f.Function, filepath.Base(f.File), f.Line)
+		}
+		if !more {
+			return "no frame"
+		}
+	}
+}
+
+// serveKept answers a run whose collect failed: a copy of the latest-started
 // successful run's families and its drops, or every family empty before the
 // first.
-func (c *Collector) serveKept(cause error) ([]Family, error) {
+func (c *Collector) serveKept(failed *failedRead) ([]Family, error) {
 	c.mu.Lock()
 	last := c.last
 	c.mu.Unlock()
@@ -618,7 +657,7 @@ func (c *Collector) serveKept(cause error) ([]Family, error) {
 		}
 	}
 	problems[problemKey{0, problemKept}] = 1
-	c.logTransitions(problems, cause)
+	c.logTransitions(problems, failed)
 	return fams, droppedErr(problems)
 }
 
@@ -669,7 +708,7 @@ func cloneFamilies(fams []Family) []Family {
 
 // logEntry is one transition logTransitions owes the log.
 type logEntry struct {
-	class   string // a failed run's error_type
+	failed  *failedRead // of a failed run
 	key     problemKey
 	count   int
 	dur     time.Duration // how long a cleared problem stood, taken when it cleared
@@ -682,7 +721,11 @@ func (e logEntry) log(l *slog.Logger) {
 		if e.cleared {
 			l.Info(eventCollectorReadRecovered, "duration", e.dur)
 		} else {
-			l.Warn(eventCollectorReadFailed, "error_type", e.class)
+			attrs := []any{"error_type", e.failed.class}
+			if e.failed.of != "" {
+				attrs = append(attrs, "panic_type", e.failed.of, "panic_at", e.failed.at)
+			}
+			l.Warn(eventCollectorReadFailed, attrs...)
 		}
 		return
 	}
@@ -699,13 +742,13 @@ func (e logEntry) log(l *slog.Logger) {
 
 // logTransitions logs a problem once when a scrape first sees it and once
 // when a later scrape no longer does, never on every scrape; a failed read
-// also logs when its cause's class changes. Transitions queue under c.mu in
+// also logs when its class changes. Transitions queue under c.mu in
 // the order they happen, and one run at a time drains the queue with c.mu
 // released: concurrent scrapes log in state order, and a log handler that
 // scrapes the registry only queues, so it cannot deadlock.
-func (c *Collector) logTransitions(seen map[problemKey]int, cause error) {
+func (c *Collector) logTransitions(seen map[problemKey]int, failed *failedRead) {
 	c.mu.Lock()
-	c.queueStarts(seen, cause)
+	c.queueStarts(seen, failed)
 	c.queueEnds(seen)
 	if c.logging || len(c.pending) == 0 {
 		c.mu.Unlock()
@@ -744,8 +787,8 @@ func (c *Collector) logTransitions(seen map[problemKey]int, cause error) {
 }
 
 // queueStarts queues each problem in seen that no earlier scrape saw, and a
-// failed read whose cause's class differs from the one last logged. c.mu is held.
-func (c *Collector) queueStarts(seen map[problemKey]int, cause error) {
+// failed read whose class differs from the one last logged. c.mu is held.
+func (c *Collector) queueStarts(seen map[problemKey]int, failed *failedRead) {
 	for k, n := range seen {
 		_, on := c.active[k]
 		if !on {
@@ -757,9 +800,9 @@ func (c *Collector) queueStarts(seen map[problemKey]int, cause error) {
 			}
 			continue
 		}
-		if class := errorClass(cause); class != c.keptClass {
-			c.keptClass = class
-			c.pending = append(c.pending, logEntry{key: k, class: class})
+		if failed.class != c.keptClass {
+			c.keptClass = failed.class
+			c.pending = append(c.pending, logEntry{key: k, failed: failed})
 		}
 	}
 }

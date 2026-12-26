@@ -68,7 +68,7 @@ A collector serves values your code reads when Prometheus scrapes, instead of va
   - `Emitter.EmitHistogram(desc, buckets, count, sum, labelValues...)` for each histogram series, with `buckets` the cumulative count at each declared bound.
   - `Emitter.EmitState(desc, state, labelValues...)` for each state set.
 
-  Two concurrent reads call `collect` concurrently, each with its own `Emitter`, so guard anything `collect` shares. An `Emit` after `collect` returned records nothing. The scrape waits for `collect`, so return promptly once `ctx` is done. A panic in `collect` fails that scrape.
+  Two concurrent reads call `collect` concurrently, each with its own `Emitter`, so guard anything `collect` shares. An `Emit` after `collect` returned records nothing. The scrape waits for `collect`, so return promptly once `ctx` is done. A panic in `collect` is a failed read, like a returned error. That collector serves its last successful run, and every other family is served as before.
 - A sample is dropped when its desc was not declared by the collector, or when it has the wrong number of label values. It is also dropped when a value is outside its label's `WithValues` list as written. So is a sample with a label set already emitted in that scrape, or with a negative or NaN counter value. The first one stands for a repeated label set.
 
   A sample that does not fit its family is dropped too. Such a sample is a value for a histogram or state set, or a histogram for any other kind. It can also be an info value other than 1, or a state the state set does not declare. So is a histogram whose buckets are the wrong length, fall, or exceed its count, or whose sum is NaN. The scrape still answers with the samples that survived, and `Gather` returns the drops as an error.
@@ -219,7 +219,7 @@ measure logs through `log/slog`. Each message is an event name, so a log query o
 | --- | --- | --- | --- |
 | `measure.collector.problem_found` | WARN | `family_index`, `problem`, `count` | A scrape first sees dropped samples, a repaired label value or 1,000 or more series on a collector family. A desc the collector does not declare has no `family_index`. |
 | `measure.collector.problem_cleared` | INFO | `family_index`, `problem`, `duration` | A later scrape no longer sees that problem. `duration` is the time since the scrape that first saw it. |
-| `measure.collector.read_failed` | WARN | `error_type` | A collector's run first returns an error, so the collector serves its last successful run. A later failed run logs it again when the error's class changes. |
+| `measure.collector.read_failed` | WARN | `error_type`, and after a panic `panic_type` and `panic_at` | A collector's run first returns an error or panics, so the collector serves its last successful run. A later failed run logs it again when the error's class changes. |
 | `measure.collector.read_recovered` | INFO | `duration` | A run succeeds again. `duration` is the time since the run that first failed. |
 | `measure.metric.record_dropped` | WARN | `problem` | The first record on a metric that carries a construction error. `problem` is the refusal's fixed text. |
 | `measure.label_value.sanitized` | WARN | `label_index` | An instrument creates a series, or an info series takes a label set, whose label value was repaired. |
@@ -230,7 +230,7 @@ measure logs through `log/slog`. Each message is an event name, so a log query o
 | `measure.process.read_failed` | DEBUG | `path`, `op`, `error_type` | A read of a `/proc` file or of the descriptor directory failed. `op` is `open`, `readdir` or `read`. |
 | `measure.exposition.write_failed` | DEBUG | `error_type` | `Handler` could not write the page, such as when the scraper hung up. |
 
-`error_type` is the error's class, one of `not_exist`, `permission`, `deadline`, `canceled` and `other`.
+`error_type` is the error's class, one of `not_exist`, `permission`, `deadline`, `canceled`, `panic` and `other`. `panic_type` is the Go type of what was thrown, never its value, and `panic_at` the function, file and line that threw it.
 
 ## Output format
 
