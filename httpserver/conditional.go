@@ -25,10 +25,11 @@ func IfMatchFails(h http.Header, etag string) bool {
 }
 
 // IfNoneMatch reports whether h's If-None-Match, over every field line, is
-// "*" as the whole field or lists an entity-tag weakly equal to etag, a
-// strong entity-tag (RFC 9110 section 13.1.2).
+// "*" as the whole field or lists an entity-tag weakly equal to etag, a strong
+// or a weak one (RFC 9110 sections 13.1.2 and 8.8.3.2).
 func IfNoneMatch(h http.Header, etag string) bool {
 	members, wildcard := 0, false
+	etag = strings.TrimPrefix(etag, "W/")
 	for member := range httpfield.List(h, "If-None-Match", httpfield.EntityTags) {
 		members++
 		wildcard = member == "*"

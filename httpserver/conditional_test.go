@@ -50,6 +50,19 @@ func TestIfNoneMatch(t *testing.T) {
 	}
 }
 
+// A page whose own tag is weak has not changed either, whichever side carries
+// the mark: RFC 9110 section 8.8.3.2 lists all four pairs.
+func TestIfNoneMatchTakesAWeakTagOfTheServer(t *testing.T) {
+	for _, sent := range []string{`W/"1"`, `"1"`, `"0", W/"1"`} {
+		if h := (http.Header{"If-None-Match": {sent}}); !httpserver.IfNoneMatch(h, `W/"1"`) {
+			t.Errorf(`IfNoneMatch(%s, W/"1") = false, want true`, sent)
+		}
+	}
+	if h := (http.Header{"If-None-Match": {`W/"2"`}}); httpserver.IfNoneMatch(h, `W/"1"`) {
+		t.Error(`IfNoneMatch(W/"2", W/"1") = true, want false`)
+	}
+}
+
 func TestIfMatchFails(t *testing.T) {
 	const etag = `"abc-gz"`
 	cases := []struct {
