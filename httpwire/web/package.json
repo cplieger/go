@@ -74,7 +74,7 @@
   },
   "overrides": {
     "qs": "^6.17.2",
-    "minimatch": "^11.0.21",
+    "minimatch": "^11.0.22",
     "@typescript-eslint/typescript-estree": {
       "@typescript/native": "$@typescript/native"
     }
