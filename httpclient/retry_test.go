@@ -798,8 +798,8 @@ func TestGetBytes_retries_a_host_with_no_route(t *testing.T) {
 		// A caller reads refused as "never sent", which a connection that stood
 		// and then lost its route does not show.
 		read := &net.OpError{Op: "read", Net: "tcp", Err: os.NewSyscallError("read", errno)}
-		if got := httpclient.CauseOf(read); got == httpclient.CauseRefused {
-			t.Errorf("CauseOf(a read with %v) = refused, want anything else", errno)
+		if got := httpclient.CauseOf(read); got != httpclient.CauseUnknown {
+			t.Errorf("CauseOf(a read with %v) = %v, want unknown", errno, got)
 		}
 	}
 }
@@ -862,11 +862,15 @@ func TestGetBytes_fetches_a_download_cut_halfway_again(t *testing.T) {
 		stop     bool
 		want     string
 		attempts int32
+		failed   func(error) bool // the failure a call without a body ends in
 	}{
 		{name: "cut once", cut: 1, want: whole, attempts: 2},
-		{name: "cut every time", cut: 3, attempts: 3},
-		{name: "over the cap", opts: []httpclient.GetOption{httpclient.WithMaxBodyBytes(4)}, attempts: 1},
-		{name: "stopped by the caller", cut: 3, stop: true, attempts: 1},
+		{name: "cut every time", cut: 3, attempts: 3, failed: func(err error) bool { return errors.Is(err, io.ErrUnexpectedEOF) }},
+		{name: "over the cap", opts: []httpclient.GetOption{httpclient.WithMaxBodyBytes(4)}, attempts: 1, failed: func(err error) bool {
+			_, ok := errors.AsType[*httpclient.ResponseTooLargeError](err)
+			return ok
+		}},
+		{name: "stopped by the caller", cut: 3, stop: true, attempts: 1, failed: func(err error) bool { return errors.Is(err, context.Canceled) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
@@ -889,6 +893,9 @@ func TestGetBytes_fetches_a_download_cut_halfway_again(t *testing.T) {
 			body, err := httpclient.GetBytes(ctx, srv.Client(), srv.URL, append(tc.opts, httpclient.WithBaseDelay(time.Millisecond))...)
 			if string(body) != tc.want || (err == nil) != (tc.want != "") {
 				t.Errorf("GetBytes = %q, %v; want %q", body, err, tc.want)
+			}
+			if tc.failed != nil && !tc.failed(err) {
+				t.Errorf("GetBytes error = %v, want the failure of this case", err)
 			}
 			if got := attempts.Load(); got != tc.attempts {
 				t.Errorf("the server saw %d request(s), want %d", got, tc.attempts)
