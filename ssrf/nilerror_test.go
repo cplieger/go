@@ -21,7 +21,7 @@ func (r failingResolver) LookupNetIP(context.Context, string, string) ([]netip.A
 // selfWrapping is an error that wraps itself.
 type selfWrapping struct{ _ int }
 
-func (e *selfWrapping) Error() string { return "again" }
+func (*selfWrapping) Error() string   { return "again" }
 func (e *selfWrapping) Unwrap() error { return e }
 
 // crashing is an error whose Unwrap crashes.
