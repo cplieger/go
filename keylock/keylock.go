@@ -8,7 +8,7 @@ import (
 )
 
 // Set holds one lock per key and is safe for concurrent use. Construct it
-// with [New]; the zero value is not usable, and a Set must not be copied
+// with [New]; the zero value panics when used, and a Set must not be copied
 // after first use. Lock and LockAll panic, holding nothing, on a key that is
 // not equal to itself: a floating-point NaN, or an interface value whose
 // dynamic type is not comparable. Each panic is this package's own fixed
@@ -106,6 +106,9 @@ func (s *Set[K]) order(keys []K) []K {
 // the dynamic type, struct tags included (runtime alg.go, nilinterhash), so
 // only an explicit check can keep a key's own text out of a crash log.
 func (s *Set[K]) mustUsableKey(k K) {
+	if s.m == nil {
+		panic("keylock: a Set that New did not make")
+	}
 	if s.dynamic && !comparableValue(reflect.ValueOf(&k).Elem()) {
 		panic("keylock: a key's dynamic type cannot be compared, such as an any holding a struct with a slice, map or function field")
 	}
