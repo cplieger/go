@@ -1,6 +1,7 @@
 package webhook
 
 import (
+	"cmp"
 	"net"
 	"net/netip"
 	"net/url"
@@ -22,6 +23,7 @@ const (
 // https alone.
 type Reach struct {
 	// Servers are how an address at home may begin, as [CheckServer] takes them.
+	// Only a server named here may be on this machine.
 	Servers []string
 	// Home allows any server at home: for an admin's own webhook, or a tool
 	// without people.
@@ -40,10 +42,10 @@ func CheckServer(entry string) error {
 }
 
 // atHome reports whether u may be a server at home.
-func (r Reach) atHome(u *url.URL) bool {
-	if r.Home {
-		return true
-	}
+func (r Reach) atHome(u *url.URL) bool { return r.Home || r.names(u) }
+
+// names reports whether an entry of Servers allows u.
+func (r Reach) names(u *url.URL) bool {
 	if hidesSlash(u) {
 		return false
 	}
@@ -65,9 +67,9 @@ func hidesSlash(u *url.URL) bool {
 }
 
 func beginsWith(path, start string) bool {
-	start = strings.TrimSuffix(start, "/")
-	rest, ok := strings.CutPrefix(path, start)
-	return ok && (rest == "" || rest[0] == '/')
+	start = cmp.Or(start, "/")
+	rest, ok := strings.CutPrefix(cmp.Or(path, "/"), start)
+	return ok && (rest == "" || rest[0] == '/' || strings.HasSuffix(start, "/"))
 }
 
 func port(u *url.URL) uint16 {
@@ -124,20 +126,25 @@ var carrier = netip.MustParsePrefix("100.64.0.0/10")
 
 // cloudKeys are where clouds hand out a machine's keys inside a range that
 // counts as private: Amazon, Google and Alibaba.
-var cloudKeys = []netip.Addr{
-	netip.MustParseAddr("fd00:ec2::254"), netip.MustParseAddr("fd20:ce::254"), netip.MustParseAddr("100.100.100.200"),
+var cloudKeys = []netip.Prefix{
+	netip.MustParsePrefix("fd00:ec2::/32"), netip.MustParsePrefix("fd20:ce::254/128"), netip.MustParsePrefix("100.100.100.200/32"),
 }
 
-// isHome reports whether addr belongs to a private network. A link's own
-// addresses, 169.254.169.254 among them, do not.
+// givesKeys reports whether a cloud may hand out keys at addr: a link's own
+// addresses, 169.254.169.254 among them, and cloudKeys.
+func givesKeys(addr netip.Addr) bool {
+	return addr.IsLinkLocalUnicast() || slices.ContainsFunc(cloudKeys, func(p netip.Prefix) bool { return p.Contains(addr) })
+}
+
+// isHome reports whether addr belongs to a private network.
 func isHome(addr netip.Addr) bool {
-	return (addr.IsPrivate() || carrier.Contains(addr)) && !slices.Contains(cloudKeys, addr)
+	return (addr.IsPrivate() || carrier.Contains(addr)) && !givesKeys(addr)
 }
 
 // isOwn reports whether addr is one of this machine's. Nothing known is a yes.
 func isOwn(addr netip.Addr) bool {
 	own, err := net.InterfaceAddrs()
-	return err != nil || slices.ContainsFunc(own, func(a net.Addr) bool {
+	return err != nil || addr.IsLoopback() || slices.ContainsFunc(own, func(a net.Addr) bool {
 		p, err := netip.ParsePrefix(a.String())
 		return err == nil && p.Addr().Unmap() == addr
 	})

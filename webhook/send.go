@@ -39,9 +39,8 @@ type Config struct {
 // nothing open between two sends.
 type Sender struct {
 	cfg Config
-	// tryTime and loopback are tryTime and false, but for a test.
-	tryTime  time.Duration
-	loopback bool
+	// tryTime is the constant, but for a test.
+	tryTime time.Duration
 }
 
 // NewSender returns a sender.
@@ -53,8 +52,8 @@ func NewSender(c Config) *Sender {
 // Send sends m once and says what came of it. It follows no redirect and reads
 // nothing of the answer but its status and how long to wait. Which address is
 // reached is judged when the connection is made, for the address the name leads
-// to: never this machine or a link's own addresses, a public one by https alone,
-// and one at home as r allows.
+// to: never a link's own addresses, a public one by https alone, one at home as
+// r allows, and this machine only when r.Servers names it.
 func (s *Sender) Send(ctx context.Context, t *Template, v Values, m Message, r Reach) Result {
 	req, ok := t.build(v, &m)
 	if !ok {
@@ -72,7 +71,7 @@ func (s *Sender) Send(ctx context.Context, t *Template, v Values, m Message, r R
 	var left atomic.Bool
 	try = httptrace.WithClientTrace(try, &httptrace.ClientTrace{WroteHeaders: func() { left.Store(true) }})
 	// The transport alone: a client would follow a redirect, or read where it leads.
-	resp, err := s.transport(req.URL, home).RoundTrip(req.WithContext(try))
+	resp, err := s.transport(req.URL, r).RoundTrip(req.WithContext(try))
 	if err != nil {
 		return failed(ctx, err, host, left.Load())
 	}
@@ -107,19 +106,19 @@ func (t *Template) build(v Values, m *Message) (*http.Request, bool) {
 
 // transport reaches one server with one connection, so none is left over from
 // an older permission and net/http has nothing to send a request on twice.
-func (s *Sender) transport(u *url.URL, home bool) *http.Transport {
+func (s *Sender) transport(u *url.URL, r Reach) *http.Transport {
 	opts := []ssrf.TransportOption{
 		ssrf.WithAllowedPorts(port(u)),
 		ssrf.WithLogger(slog.New(slog.DiscardHandler)),
 		ssrf.WithProxy(s.cfg.Proxy),
 	}
-	if home {
-		encrypted := u.Scheme == secure
+	if r.atHome(u) {
+		encrypted, named := u.Scheme == secure, r.names(u)
 		opts = append(opts, ssrf.WithAddressPolicy(func(a netip.Addr) bool {
-			if s.loopback && a.IsLoopback() {
-				return true
+			if isOwn(a) {
+				return named && !givesKeys(a) && (encrypted || !ssrf.IsPublicAddr(a))
 			}
-			return !isOwn(a) && (isHome(a) || encrypted && ssrf.IsPublicAddr(a))
+			return isHome(a) || encrypted && ssrf.IsPublicAddr(a)
 		}))
 	} else {
 		opts = append(opts, ssrf.WithURLPolicy(ssrf.NewURLPolicy()))

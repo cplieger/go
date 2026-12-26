@@ -69,7 +69,7 @@ A stored webhook names its template and holds no copy of it. So a corrected temp
 
 ## Who may reach what
 
-The zero `Reach` allows public addresses by `https` alone. `Reach.Home` allows any server on a private network, with or without encryption. Use it for an admin's own webhook, or for a tool without users. `Reach.Servers` lists how an address at home may begin, such as `http://ha.lan:8123/api/webhook/`. No setting allows the machine webhook runs on or a cloud's metadata address.
+The zero `Reach` allows public addresses by `https` alone. `Reach.Home` allows any server on a private network, with or without encryption. Use it for an admin's own webhook, or for a tool without users. `Reach.Servers` lists how an address at home may begin, such as `http://ha.lan:8123/api/webhook/`. A server on the machine webhook runs on is reached only when an entry of `Reach.Servers` names it, `Reach.Home` alone does not allow it. With a proxy, `127.0.0.1` is the proxy's own machine. No setting allows a cloud's metadata address.
 
 If your app runs in a container, webhook cannot tell the public IPv6 address of a device at home from any other public address. Such a device can be reached by `https`.
 
