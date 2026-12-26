@@ -78,6 +78,7 @@ Each file is named by the SHA-256 of the key's three parts, each prefixed with i
 `Serve(w, r, k)` answers:
 
 - a kept image at once, with its type, `Content-Length`, a strong `ETag` (the SHA-256 of the bytes) and `Cache-Control: private, max-age=86400`. `HEAD` gets the same headers and no body;
+- `412 Precondition Failed` with the `ETag` when `If-Match` does not match it;
 - `304 Not Modified` with the `ETag` and `Cache-Control` when `If-None-Match` matches, as RFC 9110 section 13.1.2 reads it;
 - a stale image, one older than `Refresh`, at once too, while one background refetch per key replaces it. A refetch that fails, answers not found or returns an image the checks drop keeps the old image and its old age, so the next stale request tries again;
 - with nothing kept, an image fetched under the request's context and kept before it is answered. Requests for one key share one fetch, which is cancelled only when every one of them has left. At most `Fetches` calls run at once across the cache.
