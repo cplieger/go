@@ -8,7 +8,7 @@ require (
 	github.com/cplieger/go/httpwire v1.0.0-dev.90
 	github.com/cplieger/go/jsonx/v2 v2.0.0-dev.2
 	github.com/cplieger/go/scheduler/v3 v3.0.0-dev.27
-	github.com/cplieger/go/wiregen/v3 v3.0.0-dev.81
+	github.com/cplieger/go/wiregen/v3 v3.0.0-dev.87
 )
 
 require (
