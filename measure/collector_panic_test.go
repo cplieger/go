@@ -43,7 +43,7 @@ func TestACollectorThatPanicsCostsNoOtherFamily(t *testing.T) {
 			}
 		}
 	}
-	if fams, err := r.GatherOf(t.Context(), jobs); err != nil || len(fams) != 1 || fams[0].Samples[0].Value != 7 {
+	if fams, err := r.GatherOf(t.Context(), jobs); err != nil || len(fams) != 1 || len(fams[0].Samples) != 1 || fams[0].Samples[0].Value != 7 {
 		t.Errorf("GatherOf(jobs) after a crash = %v, %v; want its last value 7", fams, err)
 	}
 	line := log.String()
