@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/cplieger/go/apptest v1.0.0-dev.24
-	github.com/cplieger/go/callgate v1.0.0-dev.66
+	github.com/cplieger/go/callgate v1.0.0-dev.67
 	github.com/cplieger/go/errcode v1.0.0-dev.9
 	github.com/cplieger/go/health/v2 v2.1.0-dev.15
 	github.com/cplieger/go/masked v1.1.0-dev.3
