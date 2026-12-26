@@ -471,6 +471,129 @@ func TestANotModifiedToAnUnconditionalOwnerReadIsSentOnceMore(t *testing.T) {
 	})
 }
 
+// An owner whose token expired sends the same read again with a new one, inside
+// one Send. The answer held for the old token is never the new caller's, not
+// even where the server answers 304 to a request that carried no validator.
+func TestARequestPreparedAgainForAnotherCallerIsNotServedTheFirstsAnswer(t *testing.T) {
+	var expired, notModified atomic.Bool
+	srv := serveOrigin(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("ETag", `"v1"`)
+		switch {
+		case expired.Load() && r.Header.Get("Authorization") == "Bearer old":
+			w.WriteHeader(http.StatusUnauthorized)
+		case notModified.CompareAndSwap(true, false):
+			w.WriteHeader(http.StatusNotModified)
+		default:
+			_, _ = io.WriteString(w, "the answer for "+r.Header.Get("Authorization"))
+		}
+	}))
+	cache := httpcache.New(httpcache.Config{})
+	client := &http.Client{Transport: httpcache.Guard(nil)}
+	read := func(tokens ...string) string {
+		t.Helper()
+		rd := cache.Begin(httpcache.ReadConfig{Store: true, Resend: true})
+		resp, err := rd.Send(func(prepare func(*http.Request) *http.Request) (resp *http.Response, err error) {
+			for _, token := range tokens {
+				req, reqErr := http.NewRequestWithContext(t.Context(), http.MethodGet, srv, http.NoBody)
+				if reqErr != nil {
+					return nil, reqErr
+				}
+				req.Header.Set("Authorization", "Bearer "+token)
+				if resp, err = client.Do(prepare(req)); err != nil || resp.StatusCode != http.StatusUnauthorized {
+					return resp, err
+				}
+				_ = resp.Body.Close()
+			}
+			return resp, err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rd.Answered()
+		if _, held, ok := rd.Serve(resp.Header); ok {
+			body = held
+		} else {
+			rd.Keep(resp, body, func() ([]byte, error) { return body, nil })
+		}
+		if _, err := rd.Finish(t.Context(), true); err != nil {
+			t.Fatal(err)
+		}
+		return string(body)
+	}
+	if got, want := read("old"), "the answer for Bearer old"; got != want {
+		t.Fatalf("the first read = %q, want %q", got, want)
+	}
+	expired.Store(true)
+	notModified.Store(true)
+	if got, want := read("old", "new"), "the answer for Bearer new"; got != want {
+		t.Errorf("the read sent again with a new token = %q, want %q", got, want)
+	}
+}
+
+// The request sent again may be one the cache does not key, such as a no-store
+// one. The read is then no miss, and the entry of the first request stays.
+func TestARequestPreparedAgainWithNoStoreLeavesTheFirstsEntry(t *testing.T) {
+	var refuse atomic.Bool
+	srv := serveOrigin(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if refuse.Load() && r.Header.Get("Cache-Control") == "" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("ETag", `"v1"`)
+		_, _ = io.WriteString(w, "fresh")
+	}))
+	cache := httpcache.New(httpcache.Config{})
+	client := &http.Client{Transport: httpcache.Guard(nil)}
+	read := func(cacheControls ...string) {
+		t.Helper()
+		rd := cache.Begin(httpcache.ReadConfig{Store: true, Resend: true})
+		resp, err := rd.Send(func(prepare func(*http.Request) *http.Request) (resp *http.Response, err error) {
+			for _, value := range cacheControls {
+				req, reqErr := http.NewRequestWithContext(t.Context(), http.MethodGet, srv, http.NoBody)
+				if reqErr != nil {
+					return nil, reqErr
+				}
+				if value != "" {
+					req.Header.Set("Cache-Control", value)
+				}
+				if resp, err = client.Do(prepare(req)); err != nil || resp.StatusCode != http.StatusUnauthorized {
+					return resp, err
+				}
+				_ = resp.Body.Close()
+			}
+			return resp, err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rd.Answered()
+		rd.Keep(resp, body, func() ([]byte, error) { return body, nil })
+		if _, err := rd.Finish(t.Context(), true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read("")
+	before := cache.State()
+	if before.Bytes == 0 || before.Misses != 1 {
+		t.Fatalf("after the first read State() = %+v, want one miss and its answer held", before)
+	}
+	refuse.Store(true)
+	read("", "no-store")
+	if after := cache.State(); after != before {
+		t.Errorf("after a read sent again with no-store State() = %+v, want %+v unchanged", after, before)
+	}
+}
+
 func TestAReadThatMayNotResendGetsItsNotModified(t *testing.T) {
 	o := newOrigin(`{"login":"octo"}`, "")
 	o.notModified = 1
