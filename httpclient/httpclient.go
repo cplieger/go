@@ -1132,7 +1132,10 @@ func (rp *resolvedRedirect) judge(req *http.Request, via []*http.Request) error 
 	if !rp.targetAllowed(req.URL, origURL) {
 		return refuseHop(req, RedirectOtherOrigin)
 	}
-	if origURL != nil && isSchemeDowngrade(origURL.Scheme, req.URL.Scheme) {
+	// Every hop so far counts: http -> https -> http is a downgrade too.
+	if slices.ContainsFunc(via, func(sent *http.Request) bool {
+		return sent.URL != nil && isSchemeDowngrade(sent.URL.Scheme, req.URL.Scheme)
+	}) {
 		return refuseHop(req, RedirectDowngrade)
 	}
 	// Ordered last on purpose: the refusals above are the stronger security

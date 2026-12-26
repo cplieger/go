@@ -14,7 +14,7 @@ Go strips `Authorization`, `Cookie` and `WWW-Authenticate` on a cross-domain red
 
 `RefuseAllRedirects` is the policy for a client that carries a token to an API that issues no redirects. The 3xx it surfaces is an error under `CheckStatus`.
 
-Every shipped policy refuses an `https` to `http` downgrade, even to an allowed or same-host target, so an auth header never travels over cleartext. The downgrade is judged against the original request's scheme, and no option allows one. An `http` to `https` upgrade still has to pass the same-host or allowlist check.
+Every shipped policy refuses an `https` to `http` downgrade, even to an allowed or same-host target, so an auth header never travels over cleartext. The downgrade is judged against every request of the chain, so a call that began over `http` and was moved to `https` is not moved back, and no option allows one. An `http` to `https` upgrade still has to pass the same-host or allowlist check.
 
 `CheckRedirect` is a type alias for the `http.Client.CheckRedirect` function shape, and every shipped policy is one.
 

@@ -262,6 +262,28 @@ func TestRedirectPolicy_sameHost_nil_via_refuses(t *testing.T) {
 	}
 }
 
+// A request that began over http and was moved to https is not moved back: the
+// answer of the https hop, a cookie or a key included, would travel in clear.
+func TestRedirectPolicy_downgrade_refused_at_every_hop(t *testing.T) {
+	t.Parallel()
+	first, second := redirectReq("arr.example"), redirectReq("arr.example")
+	first.URL.Scheme, second.URL.Scheme = "http", "https"
+	back := redirectReq("arr.example")
+	back.URL.Scheme = "http"
+	for name, policy := range map[string]httpclient.CheckRedirect{
+		"default policy": httpclient.DefaultRedirectPolicy,
+		"allowed host":   httpclient.RedirectPolicy(httpclient.WithAllowedHosts("arr.example")),
+	} {
+		err := policy(back, []*http.Request{first, second})
+		if refused, ok := errors.AsType[*httpclient.RedirectRefusedError](err); !ok || refused.Reason != httpclient.RedirectDowngrade {
+			t.Errorf("%s: http -> https -> http = %v, want a downgrade refusal", name, err)
+		}
+		if err := policy(second, []*http.Request{first}); err != nil {
+			t.Errorf("%s: http -> https = %v, want nil", name, err)
+		}
+	}
+}
+
 // TestRedirectPolicy_downgrade_refused_for_allowlist confirms the
 // scheme-downgrade guard also applies to an allowlisted host, not only the
 // same-host path: a custom auth header must not follow onto a cleartext hop
