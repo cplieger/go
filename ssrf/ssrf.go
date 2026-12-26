@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -176,8 +177,41 @@ func holdCause(err error) *causeHolder {
 	if err == nil {
 		return nil
 	}
-	return &causeHolder{err: err}
+	return &causeHolder{err: usable(err)}
 }
+
+// usable replaces an error that errors.As could not walk, which a check of the
+// app's own can return by mistake: a nil pointer in it would crash the program,
+// and a cycle would never end. The caller has rightly read it as a failure.
+func usable(err error) (checked error) {
+	defer func() {
+		if recover() != nil {
+			checked = errMalformed
+		}
+	}()
+	if budget := 128; !walkable(err, &budget) {
+		return errMalformed
+	}
+	return err
+}
+
+// walkable reports whether err's tree holds no nil pointer and at most budget
+// errors.
+func walkable(err error, budget *int) bool {
+	*budget--
+	if v := reflect.ValueOf(err); *budget < 0 || v.Kind() == reflect.Pointer && v.IsNil() {
+		return false
+	}
+	switch e := err.(type) {
+	case interface{ Unwrap() error }:
+		return walkable(e.Unwrap(), budget)
+	case interface{ Unwrap() []error }:
+		return !slices.ContainsFunc(e.Unwrap(), func(branch error) bool { return !walkable(branch, budget) })
+	}
+	return true
+}
+
+var errMalformed = errors.New("an error that cannot be read")
 
 // unwrap returns the held error, and nil for no holder.
 func (h *causeHolder) unwrap() error {
@@ -469,8 +503,9 @@ func IsPublicHost(host string) bool {
 // Rejects loopback, private (RFC 1918/RFC 4193), link-local, multicast,
 // unspecified, shared (RFC 6598 CGNAT), "this host" (0.0.0.0/8), former
 // Class E (240.0.0.0/4), non-routable documentation/benchmarking ranges
-// (RFC 5737, RFC 2544, RFC 6666, RFC 3849, RFC 9637, RFC 9602), and
-// embedded IPv4 inside 6to4, NAT64, Teredo, or IPv4-compatible wrappers.
+// (RFC 5737, RFC 2544, RFC 6666, RFC 9780, RFC 4843, RFC 3849, RFC 9637,
+// RFC 9602), and embedded IPv4 inside 6to4, NAT64, Teredo, or IPv4-compatible
+// wrappers. An address with a zone is not public.
 func IsPublicAddr(addr netip.Addr) bool {
 	return isPublicAddr(addr)
 }
@@ -768,12 +803,14 @@ var (
 
 // IPv6 ranges not globally reachable.
 var (
-	discardOnly   = netip.MustParsePrefix("100::/64")      // RFC 6666 Discard-Only
-	benchmarking6 = netip.MustParsePrefix("2001:2::/48")   // RFC 5180 Benchmarking
-	documentation = netip.MustParsePrefix("2001:db8::/32") // RFC 3849 Documentation
-	doc6New       = netip.MustParsePrefix("3fff::/20")     // RFC 9637 Documentation (2024)
-	srv6SIDs      = netip.MustParsePrefix("5f00::/16")     // RFC 9602 SRv6 SIDs (2024)
-	siteLocal     = netip.MustParsePrefix("fec0::/10")     // RFC 3879 deprecated site-local
+	discardOnly   = netip.MustParsePrefix("100::/64")       // RFC 6666 Discard-Only
+	dummyPrefix   = netip.MustParsePrefix("100:0:0:1::/64") // RFC 9780 dummy prefix
+	orchid        = netip.MustParsePrefix("2001:10::/28")   // RFC 4843 deprecated ORCHID
+	benchmarking6 = netip.MustParsePrefix("2001:2::/48")    // RFC 5180 Benchmarking
+	documentation = netip.MustParsePrefix("2001:db8::/32")  // RFC 3849 Documentation
+	doc6New       = netip.MustParsePrefix("3fff::/20")      // RFC 9637 Documentation (2024)
+	srv6SIDs      = netip.MustParsePrefix("5f00::/16")      // RFC 9602 SRv6 SIDs (2024)
+	siteLocal     = netip.MustParsePrefix("fec0::/10")      // RFC 3879 deprecated site-local
 )
 
 // IPv6 transition mechanism prefixes.
@@ -787,7 +824,9 @@ var (
 
 // isPublicAddr returns true only for globally routable unicast addresses.
 func isPublicAddr(addr netip.Addr) bool {
-	if !addr.IsValid() {
+	// Prefix.Contains is false for every zoned address, so no range below would
+	// match one, and Unmap drops the zone of a mapped address.
+	if !addr.IsValid() || addr.Zone() != "" {
 		return false
 	}
 	// Unmap IPv4-mapped IPv6 (::ffff:x.x.x.x) so all subsequent checks
@@ -846,14 +885,17 @@ func isNonRoutableV4(addr netip.Addr) bool {
 		sixToFourRelay.Contains(addr)
 }
 
-// isNonRoutableV6 reports whether addr is in an IPv6 discard, benchmarking,
-// documentation, SRv6-SID, deprecated site-local, or local-NAT64 range.
+// isNonRoutableV6 reports whether addr is in an IPv6 discard, dummy, ORCHID,
+// benchmarking, documentation, SRv6-SID, deprecated site-local, or local-NAT64
+// range.
 //
 // nat64Local (RFC 8215 64:ff9b:1::/48) is blocked outright: its RFC 6052 /48
 // IPv4-embedding offset differs from the well-known /96, so extracting bytes
 // 12-15 would risk an SSRF bypass.
 func isNonRoutableV6(addr netip.Addr) bool {
 	return discardOnly.Contains(addr) ||
+		dummyPrefix.Contains(addr) ||
+		orchid.Contains(addr) ||
 		benchmarking6.Contains(addr) ||
 		documentation.Contains(addr) ||
 		doc6New.Contains(addr) ||

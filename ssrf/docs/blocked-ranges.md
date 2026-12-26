@@ -21,6 +21,8 @@ The IPv4 list follows RFC 6890, RFC 5737 and RFC 2544.
 - Loopback, unique local, link-local, multicast and unspecified addresses
 - `fec0::/10`, deprecated site-local, RFC 3879
 - `100::/64`, discard-only, RFC 6666
+- `100:0:0:1::/64`, dummy prefix, RFC 9780
+- `2001:10::/28`, deprecated ORCHID identifiers, RFC 4843
 - `2001:2::/48`, benchmarking, RFC 5180
 - `2001:db8::/32`, documentation, RFC 3849
 - `3fff::/20`, documentation, RFC 9637
@@ -36,4 +38,4 @@ Some IPv6 transition addresses carry an IPv4 address inside them. ssrf extracts 
 - `2001::/32`, Teredo, RFC 4380, where both the client and the server IPv4 addresses are checked
 - `::/96`, the deprecated IPv4-compatible form
 
-An IPv4-mapped IPv6 address such as `::ffff:127.0.0.1` is unwrapped to its IPv4 address before any check.
+An IPv4-mapped IPv6 address such as `::ffff:127.0.0.1` is unwrapped to its IPv4 address before any check. An address with a zone, such as `2606:4700:4700::1111%eth0`, is refused, because a public address needs none.

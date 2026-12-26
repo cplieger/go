@@ -121,6 +121,13 @@ func TestIsPublicAddr_IPv6_NonRoutable(t *testing.T) {
 	}{
 		{"Discard 100::1", "100::1"},
 		{"Discard 100::ffff:ffff:ffff:ffff", "100::ffff:ffff:ffff:ffff"},
+		{"Dummy prefix 100:0:0:1::1", "100:0:0:1::1"},
+		{"Dummy prefix 100:0:0:1:ffff:ffff:ffff:ffff", "100:0:0:1:ffff:ffff:ffff:ffff"},
+		{"ORCHID 2001:10::1", "2001:10::1"},
+		{"ORCHID 2001:1f:ffff::", "2001:1f:ffff::"},
+		{"Documentation with a zone", "2001:db8::1%eth0"},
+		{"Public address with a zone", "2606:4700:4700::1111%eth0"},
+		{"Public IPv4-mapped address with a zone", "::ffff:8.8.8.8%eth0"},
 		{"Benchmarking 2001:2::1", "2001:2::1"},
 		{"Benchmarking 2001:2:0:ffff::", "2001:2:0:ffff::"},
 		{"Documentation 2001:db8::1", "2001:db8::1"},
@@ -353,6 +360,8 @@ func TestValidateURL_IPv6_NonRoutable(t *testing.T) {
 	t.Parallel()
 	urls := []string{
 		"https://[100::1]/file",
+		"https://[100:0:0:1::1]/file",
+		"https://[2001:10::1]/file",
 		"https://[2001:2::1]/file",
 		"https://[2001:db8::1]/file",
 		"https://[3fff::1]/file",

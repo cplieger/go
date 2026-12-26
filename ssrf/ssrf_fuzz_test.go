@@ -111,6 +111,8 @@ var independentBlockedRanges = []blockedRange{
 	{netip.MustParsePrefix("fc00::/7"), "ULA"},
 	{netip.MustParsePrefix("fe80::/10"), "LinkLocal6"},
 	{netip.MustParsePrefix("100::/64"), "Discard"},
+	{netip.MustParsePrefix("100:0:0:1::/64"), "DummyPrefix"},
+	{netip.MustParsePrefix("2001:10::/28"), "ORCHID"},
 	{netip.MustParsePrefix("2001:2::/48"), "Benchmarking6"},
 	{netip.MustParsePrefix("2001:db8::/32"), "Documentation6"},
 	{netip.MustParsePrefix("3fff::/20"), "Documentation6New"},
@@ -238,6 +240,8 @@ func FuzzIsPublicAddr(f *testing.F) {
 
 	// IPv6 non-routable seeds
 	f.Add(addr16(netip.MustParseAddr("100::1")))                 // discard
+	f.Add(addr16(netip.MustParseAddr("100:0:0:1::1")))           // dummy prefix
+	f.Add(addr16(netip.MustParseAddr("2001:10::1")))             // orchid
 	f.Add(addr16(netip.MustParseAddr("2001:2::1")))              // benchmarking6
 	f.Add(addr16(netip.MustParseAddr("2001:db8::1")))            // documentation
 	f.Add(addr16(netip.MustParseAddr("3fff::1")))                // doc new
@@ -266,6 +270,11 @@ func FuzzIsPublicAddr(f *testing.F) {
 		mustBeFalse := addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast() || addr.IsMulticast() || addr.IsUnspecified()
 		if mustBeFalse && result {
 			t.Fatalf("IsPublicAddr returned true for stdlib-classified non-public addr %s", addr)
+		}
+
+		// No public address needs a zone, and Prefix.Contains matches none that has one.
+		if addr.Is6() && IsPublicAddr(addr.WithZone("eth0")) {
+			t.Fatalf("IsPublicAddr returned true for %s with a zone", addr)
 		}
 
 		// INDEPENDENT oracle: check against manually-defined blocked ranges
