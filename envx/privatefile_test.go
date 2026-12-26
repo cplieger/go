@@ -214,9 +214,9 @@ func TestSecret_warns_on_a_file_everybody_can_reach(t *testing.T) {
 	}
 }
 
-// TestOwnerOnlyFile_refuses_a_file_everybody_can_reach pins the opt-in
+// TestOwnerOnlyFile_refuses_a_file_that_is_not_private pins the opt-in
 // refusal through every call that takes options, with and without FileOnly.
-func TestOwnerOnlyFile_refuses_a_file_everybody_can_reach(t *testing.T) {
+func TestOwnerOnlyFile_refuses_a_file_that_is_not_private(t *testing.T) {
 	unsetEnv(t, "ENVX_PF")
 	for _, tc := range []struct {
 		name   string
@@ -225,7 +225,8 @@ func TestOwnerOnlyFile_refuses_a_file_everybody_can_reach(t *testing.T) {
 	}{
 		{name: "0600, the app's own", file: func(t *testing.T) string { return reachableFile(t, 0o600) }},
 		{name: "0644", file: func(t *testing.T) string { return reachableFile(t, 0o644) }, reason: reachOf},
-		{name: "0640", file: func(t *testing.T) string { return reachableFile(t, 0o640) }},
+		{name: "0640", file: func(t *testing.T) string { return reachableFile(t, 0o640) }, reason: reachOf},
+		{name: "owned by another user", file: foreignFile, reason: func(*testing.T, string) string { return "owned by another user" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := tc.file(t)
@@ -371,7 +372,8 @@ func TestFileOnly_counts_its_two_warnings_apart(t *testing.T) {
 }
 
 // TestSecret_a_root_owned_file_seen_by_another_user pins, without root, that
-// another user's file is judged by who can reach it, not refused.
+// another user's file is judged by who can reach it, and that OwnerOnlyFile
+// refuses it for its owner.
 func TestSecret_a_root_owned_file_seen_by_another_user(t *testing.T) {
 	const p = "/etc/passwd"
 	skip := "needs a non-root user and a root-owned, world-readable " + p
@@ -389,4 +391,11 @@ func TestSecret_a_root_owned_file_seen_by_another_user(t *testing.T) {
 		t.Errorf("Secret() err = %v, want the file read", err)
 	}
 	wantReachable(t, rec, reachOf(t, p))
+	for call, get := range ownerOnlyCalls(Source{}) {
+		v, ok, err := get(K("ENVX_PF"))
+		assertSecretErr(t, err, ErrSecretFileNotPrivate)
+		if ok || !v.IsZero() || err == nil || !strings.Contains(err.Error(), "(owned by another user)") {
+			t.Errorf("%s = (%v, %v), want the owner refusal", call, ok, err)
+		}
+	}
 }

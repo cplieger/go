@@ -91,7 +91,8 @@ var (
 	// fields and other types.
 	ErrSecretFileUnreadable = errors.New("envx: secret file could not be read")
 	// ErrSecretFileNotPrivate means an OwnerOnlyFile read found the file
-	// reachable by everybody, or of a reach it could not prove.
+	// reachable by a user other than the app's, owned by another user, or
+	// of a reach it could not prove.
 	ErrSecretFileNotPrivate = errors.New("envx: secret file is not private")
 )
 
@@ -118,7 +119,7 @@ func (e *classifiedError) Unwrap() []error {
 
 // secretRead is one secret call's key, whether it reads KEY_FILE alone, which
 // decides the variables its errors may name, and whether it refuses a file
-// everybody can reach.
+// that is not private.
 type secretRead struct {
 	key       Key
 	fileOnly  bool
@@ -247,20 +248,29 @@ func (r secretRead) notRegular() error {
 // open on: a file only its owner, or users and groups its mode or list
 // admits, can reach passes, since the operator chose them. One everybody can
 // reach, or whose reach cannot be shown, as for a file that is not an
-// *os.File, logs one warning with filesafe's reach in words and the fix, and
-// ownerOnly refuses it instead. A ReachOf failure, such as a failed stat, is
-// an unreadable file.
+// *os.File, logs one warning with filesafe's reach in words and the fix.
+// ownerOnly refuses that file, one a group or a named user can reach, and one
+// another user owns. A failed stat is an unreadable file.
 func (r secretRead) checkPrivate(f fs.File) error {
 	reason := "reach unproven"
 	if file, ok := f.(*os.File); ok {
-		reach, err := filesafe.ReachOf(file)
-		if err != nil {
+		judge := filesafe.ReachOf
+		if r.ownerOnly {
+			judge = filesafe.CheckDataFile
+		}
+		reach, err := judge(file)
+		switch {
+		case errors.Is(err, filesafe.ErrNotOwned):
+			reason = "owned by another user"
+		case err != nil:
 			return r.unreadable("stat", err)
-		}
-		if reach == nil || (reach.Kind != filesafe.ReachUnproven && reach.Principals&(filesafe.PrincipalEveryone|filesafe.PrincipalOtherBits) == 0) {
+		case reach == nil:
 			return nil
+		case !r.ownerOnly && reach.Kind != filesafe.ReachUnproven && reach.Principals&(filesafe.PrincipalEveryone|filesafe.PrincipalOtherBits) == 0:
+			return nil
+		default:
+			reason = reach.String()
 		}
-		reason = reach.String()
 	}
 	if r.ownerOnly {
 		return r.fail(ErrSecretFileNotPrivate, "secret file is not private ("+reason+")",
