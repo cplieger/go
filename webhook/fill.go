@@ -156,7 +156,7 @@ func (f *filler) text(p pattern, l limit) (string, bool) {
 		if over <= 0 {
 			return out, true
 		}
-		x, ok := f.longest(vals, l)
+		x, ok := longest(vals, l)
 		switch {
 		case dropLink(vals, l, l.most()/2):
 		case ok:
@@ -207,7 +207,7 @@ func anyFull(vals map[part]string) bool {
 
 // longest is what to shorten next: the longest words of the message, and when
 // there are none, of the person.
-func (f *filler) longest(vals map[part]string, l limit) (part, bool) {
+func longest(vals map[part]string, l limit) (part, bool) {
 	var best part
 	size := 0
 	for x, s := range vals {

@@ -146,7 +146,7 @@ func (t *Template) addFields(in []fileField) *fault {
 			ID: f.ID, Kind: f.Kind, Name: f.Name, Help: f.Help, Example: f.Example,
 			Value: f.Value, Choices: choices, Needed: f.Needed,
 		}
-		if x.Value != "" && t.checkField(x, x.Value) != "" {
+		if x.Value != "" && checkField(x, x.Value) != "" {
 			return &fault{at + "/value", ProblemValue}
 		}
 		t.fields = append(t.fields, x)

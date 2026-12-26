@@ -55,7 +55,7 @@ func (t *Template) ready(f *filler) (*plan, *url.URL, errcode.FieldErrors) {
 				Path: valuePath(x.ID), Code: errcode.FieldRange,
 				Range: &errcode.Range{Max: new(int64(maxTyped)), Of: errcode.RangeBytes},
 			})
-		} else if code := t.checkField(x, s); code != "" {
+		} else if code := checkField(x, s); code != "" {
 			bad = append(bad, errcode.Field{Path: valuePath(x.ID), Code: code})
 		}
 	}
@@ -80,7 +80,7 @@ func (t *Template) ready(f *filler) (*plan, *url.URL, errcode.FieldErrors) {
 }
 
 // checkField judges one field by itself.
-func (t *Template) checkField(x Field, s string) errcode.Code {
+func checkField(x Field, s string) errcode.Code {
 	trimmed := strings.TrimSpace(s)
 	if trimmed == "" {
 		return codeIf(x.Needed, errcode.FieldRequired)
