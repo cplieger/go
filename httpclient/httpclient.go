@@ -22,6 +22,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/cplieger/go/proxyrule"
 )
@@ -1368,19 +1370,20 @@ func RedactSecret(err error, secret string) error {
 	return RedactTransportError(err, "", Secret(secret))
 }
 
-// RedactSecretString replaces every occurrence of secret in s with "REDACTED"
-// and returns the result. It is the string-level building block behind
-// RedactSecret and RedactTransportError, exposed for callers that must redact a
-// secret from a plain string — a captured HTTP response body destined for an
-// error field or a log line — rather than from an error value. An empty secret
-// is a no-op (s is returned unchanged), matching the error-shaped variants.
+// RedactSecretString replaces every occurrence of secret in s with "REDACTED",
+// each of its characters as it is, as JSON escapes it or as a URL encodes it, and
+// returns the result. It is the string-level building block behind RedactSecret
+// and RedactTransportError, exposed for callers that must redact a secret from a
+// plain string — a captured HTTP response body destined for an error field or a
+// log line — rather than from an error value. An empty secret is a no-op (s is
+// returned unchanged), matching the error-shaped variants.
 //
-// The replacement is literal and byte-exact, which puts three obligations on the
+// The match is byte-exact otherwise, which puts three obligations on the
 // caller:
 //
-//  1. Hold the needle in the SAME representation the haystack carries. A decoded
-//     token does not match a JSON-escaped or percent-encoded haystack, and the
-//     mismatch is silent: nothing is replaced and no error is reported.
+//  1. Pass the secret decoded. A haystack in another representation, such as
+//     base64 or HTML, is not matched, and the mismatch is silent: nothing is
+//     replaced and no error is reported.
 //  2. Call this on BOTH sides of any normalizing transform (textsafe
 //     Sanitize/SanitizeSingleLine, unicode/norm NFC/NFKC, strconv.Unquote,
 //     JSON/URL/HTML unescape, case folding, whitespace collapse), passing the
@@ -1400,7 +1403,88 @@ func RedactSecretString(s string, secret Secret) string {
 	if secret == "" {
 		return s
 	}
-	return strings.ReplaceAll(s, string(secret), "REDACTED")
+	if !strings.ContainsAny(s, `\%+`) {
+		return strings.ReplaceAll(s, string(secret), "REDACTED")
+	}
+	var out strings.Builder
+	copied := 0
+	for i := 0; i < len(s); {
+		n := 0
+		if s[i] == secret[0] || strings.IndexByte(`\%+`, s[i]) >= 0 {
+			n = spelledLen(s[i:], string(secret))
+		}
+		if n == 0 {
+			i++
+			continue
+		}
+		out.WriteString(s[copied:i])
+		out.WriteString("REDACTED")
+		i += n
+		copied = i
+	}
+	out.WriteString(s[copied:])
+	return out.String()
+}
+
+// spelledLen is the length of the longest start of s that spells secret, each
+// character in any of its forms, since writers differ in what they escape. It is
+// 0 for none. ends holds every place the characters so far can end at: a
+// backslash stands for itself or begins an escape.
+func spelledLen(s, secret string) int {
+	ends := []int{0}
+	for secret != "" {
+		_, size := utf8.DecodeRuneInString(secret)
+		var next []int
+		for _, end := range ends {
+			for _, n := range charLens(s[end:], secret[:size]) {
+				if n > 0 && !slices.Contains(next, end+n) {
+					next = append(next, end+n)
+				}
+			}
+		}
+		if len(next) == 0 {
+			return 0
+		}
+		ends, secret = next, secret[size:]
+	}
+	return slices.Max(ends)
+}
+
+// shortEscapes are JSON's two-character escapes and a query's plus for a space.
+var shortEscapes = map[string]string{
+	`"`: `\"`, `\`: `\\`, "/": `\/`, "\b": `\b`, "\f": `\f`, "\n": `\n`, "\r": `\r`, "\t": `\t`, " ": "+",
+}
+
+// charLens are the lengths of the forms of char that s begins with, 0 for a form
+// it does not begin with: as it is, short, in JSON's \u escapes, percent-encoded.
+func charLens(s, char string) (lens [4]int) {
+	if strings.HasPrefix(s, char) {
+		lens[0] = len(char)
+	}
+	if short := shortEscapes[char]; short != "" && strings.HasPrefix(s, short) {
+		lens[1] = len(short)
+	}
+	r, _ := utf8.DecodeRuneInString(char)
+	lens[2] = hexLen(s, `\u`, 4, utf16.AppendRune(nil, r))
+	lens[3] = hexLen(s, "%", 2, []byte(char))
+	return lens
+}
+
+// hexLen is the length of units at the start of s, each as lead and its hex
+// digits, 0 where s does not begin with them.
+func hexLen[T byte | uint16](s, lead string, digits int, units []T) int {
+	n := 0
+	for _, unit := range units {
+		text, ok := strings.CutPrefix(s[n:], lead)
+		if !ok || len(text) < digits {
+			return 0
+		}
+		if v, err := strconv.ParseUint(text[:digits], 16, 16); err != nil || v != uint64(unit) {
+			return 0
+		}
+		n += len(lead) + digits
+	}
+	return n
 }
 
 // projectBudget bounds one reduction: the places it renders, a nil slot of a
