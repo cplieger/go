@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -176,8 +177,33 @@ func holdCause(err error) *causeHolder {
 	if err == nil {
 		return nil
 	}
-	return &causeHolder{err: err}
+	return &causeHolder{err: notNilPointer(err)}
 }
+
+// notNilPointer replaces an error that is or wraps a nil pointer, which a check of
+// the app's own can return by mistake: the caller has rightly read it as a failure,
+// but errors.As would call a method on the nil pointer and crash the program.
+func notNilPointer(err error) error {
+	if holdsNilPointer(err) {
+		return errNilPointer
+	}
+	return err
+}
+
+func holdsNilPointer(err error) bool {
+	if v := reflect.ValueOf(err); v.Kind() == reflect.Pointer && v.IsNil() {
+		return true
+	}
+	switch e := err.(type) {
+	case interface{ Unwrap() error }:
+		return holdsNilPointer(e.Unwrap())
+	case interface{ Unwrap() []error }:
+		return slices.ContainsFunc(e.Unwrap(), holdsNilPointer)
+	}
+	return false
+}
+
+var errNilPointer = errors.New("an error that is a nil pointer")
 
 // unwrap returns the held error, and nil for no holder.
 func (h *causeHolder) unwrap() error {
