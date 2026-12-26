@@ -95,8 +95,6 @@ type Upstream struct {
 // an earlier act on the same object has no settled outcome yet. A handler
 // answers it with Error.RetryAfter set to the time left in the act's bound,
 // or zero when it has none.
-//
-//nolint:govet // fieldalignment: the declaration order is the wire's member order.
 type ActionUnresolved struct {
 	// ActionID names the row that holds the unresolved act's state.
 	ActionID string `json:"action_id"`

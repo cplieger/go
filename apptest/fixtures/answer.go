@@ -27,7 +27,7 @@ type Answer struct {
 }
 
 // file is an answer's file form.
-type file struct { //nolint:govet // fieldalignment: the member order is the order Encode writes
+type file struct {
 	Source  string          `json:"source"`
 	Read    string          `json:"read"`
 	Request string          `json:"request"`
@@ -71,7 +71,7 @@ func Decode(b []byte) (Answer, error) {
 // Encode returns a's file form, which Decode reads back as a. It refuses an
 // answer Decode would refuse and one the file cannot hold: a source,
 // request or header value that is not UTF-8.
-func Encode(a Answer) ([]byte, error) { //nolint:gocritic // hugeParam: a test builds an Answer inline, and a value leaves the caller's unchanged
+func Encode(a Answer) ([]byte, error) {
 	if err := validate(&a); err != nil {
 		return nil, err
 	}

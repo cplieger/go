@@ -322,7 +322,7 @@ func (*lineLog) Enabled(context.Context, slog.Level) bool { return true }
 func (l *lineLog) WithAttrs([]slog.Attr) slog.Handler     { return l }
 func (l *lineLog) WithGroup(string) slog.Handler          { return l }
 
-func (l *lineLog) Handle(_ context.Context, r slog.Record) error { //nolint:gocritic // hugeParam: slog.Handler's signature takes the Record by value
+func (l *lineLog) Handle(_ context.Context, r slog.Record) error {
 	attrs := map[string]string{}
 	r.Attrs(func(a slog.Attr) bool {
 		attrs[a.Key] = a.Value.String()

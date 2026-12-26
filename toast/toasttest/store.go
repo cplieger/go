@@ -117,7 +117,7 @@ func (e *env) open(id, receiver, subject string) toast.ToastRow {
 }
 
 // closed answers row closed now.
-func (e *env) closed(row toast.ToastRow) toast.ToastRow { //nolint:gocritic // hugeParam: rows travel by value, as toast.Tx takes them
+func (e *env) closed(row toast.ToastRow) toast.ToastRow {
 	row.State, row.Cause, row.ClosedAt = toast.Closed, toast.CauseResolved, e.clock.Now()
 	return row
 }

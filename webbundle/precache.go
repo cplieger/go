@@ -12,7 +12,7 @@ import (
 )
 
 // buildInfo is CP_BUILD, which ui's worker reads (docs/output-tree.md).
-type buildInfo struct { //nolint:govet // fieldalignment: the field order is CP_BUILD's member order
+type buildInfo struct {
 	ID       string   `json:"id"`
 	Name     string   `json:"name"`
 	Precache []string `json:"precache"`

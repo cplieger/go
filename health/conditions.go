@@ -31,8 +31,6 @@ func (Level) Values() []string {
 // shared wire shape. The app derives its conditions at read time from one
 // function and stores none; Codes.Check holds each one to its code in the
 // app's tests. It carries no words and no link: the client words a code.
-//
-//nolint:govet // fieldalignment: the declaration order is the wire's member order.
 type Condition struct {
 	// Code is the kind, a name from the app's Codes.
 	Code string `json:"code"`
@@ -161,8 +159,6 @@ func instant(raw json.RawMessage) (time.Time, bool) {
 }
 
 // FactSpec declares one fact a code's instances carry.
-//
-//nolint:govet // fieldalignment: the declaration order is the wire's member order.
 type FactSpec struct {
 	// Name is snake case with its kind's unit suffix.
 	Name string   `json:"name"`
@@ -181,8 +177,6 @@ type FactSpec struct {
 // Code declares one kind of condition. An app's API serves its Codes as they
 // are, so a client built before a code existed still learns its level,
 // urgency and facts.
-//
-//nolint:govet // fieldalignment: the declaration order is the wire's member order.
 type Code struct {
 	// Name is snake case and stable; a new name is a release-note line.
 	Name string `json:"name"`
@@ -314,7 +308,7 @@ func snakeCase(s string) bool {
 // and the facts are exactly the declared ones (an Optional one may be
 // absent), each of its kind and inside its Values. It returns every problem
 // joined, naming the code and the fact, never an ID or a value.
-func (cs Codes) Check(c Condition) error { //nolint:gocritic // hugeParam: a value lets a test check a condition literal inline
+func (cs Codes) Check(c Condition) error {
 	i := slices.IndexFunc(cs, func(code Code) bool { return code.Name == c.Code })
 	if i < 0 {
 		return fmt.Errorf("health: condition %q: code is not in the list", c.Code)

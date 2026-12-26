@@ -56,14 +56,14 @@ func (f Finding) String() string { return f.File + ": " + f.Where + ": " + f.Rul
 // number in walk order, all counting from 1. Every entry that is not a
 // directory counts as a file. The root is directory 1, named "the root" when
 // its stat fails. An I/O error keeps only its class for errors.Is.
-func Scan(fsys fs.FS, p Policy) ([]Finding, error) { //nolint:gocritic // hugeParam: a test builds its Policy inline at the call
+func Scan(fsys fs.FS, p Policy) ([]Finding, error) {
 	findings, _, err := scan(fsys, &p)
 	return findings, err
 }
 
 // Check runs Scan from a test: each finding is one test error, and an
 // invalid policy, an unwalkable tree or a tree holding no file fails t.
-func Check(t testing.TB, fsys fs.FS, p Policy) { //nolint:gocritic // hugeParam: a test builds its Policy inline at the call
+func Check(t testing.TB, fsys fs.FS, p Policy) {
 	t.Helper()
 	findings, files, err := scan(fsys, &p)
 	if err != nil {

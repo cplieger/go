@@ -101,7 +101,7 @@ type Ops struct {
 // nil handler, or HostPolicy beside a non-blank Hosts, is an error even with the
 // listener off. The listener closes when ctx ends before RunWithOps takes it.
 // docs/server.md has the rest.
-func ListenOps(ctx context.Context, c OpsConfig) (*Ops, error) { //nolint:gocritic // hugeParam: read once at construction, and a value keeps the caller's config unshared
+func ListenOps(ctx context.Context, c OpsConfig) (*Ops, error) {
 	if c.Metrics == nil || c.Healthz == nil || c.Readyz == nil {
 		return nil, errors.New("httpserver: ListenOps needs non-nil Metrics, Healthz and Readyz handlers")
 	}

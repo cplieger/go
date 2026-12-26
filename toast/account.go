@@ -46,7 +46,7 @@ var errEndSeq = errors.New("toast: EndGrants with Seq 0, which no log entry has"
 // session, so it ends every grant of the account. An ended grant keeps its
 // row, owed its locked deliveries up to its end_seq, and its installation
 // is ended once it holds no live grant.
-func (s *Service) EndGrants(txn Txn, e End) error { //nolint:gocritic // hugeParam: the exported signature takes End by value
+func (s *Service) EndGrants(txn Txn, e End) error {
 	if e.Seq == 0 {
 		return errEndSeq
 	}

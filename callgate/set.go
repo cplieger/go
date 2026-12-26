@@ -55,7 +55,7 @@ const maxKey = 1 << 7
 // it. key is 1 to 128 bytes of lowercase ASCII letters, digits, "_", ":" and
 // "/"; a key already in s is refused. A gate added to a held group is held
 // with it.
-func (s *Set) Add(key string, cfg Config, opts ...AddOption) (*Gate, error) { //nolint:gocritic // hugeParam: New's Config, read once, and a value keeps the caller's config unshared
+func (s *Set) Add(key string, cfg Config, opts ...AddOption) (*Gate, error) {
 	var o addOptions
 	for _, opt := range opts {
 		opt(&o)

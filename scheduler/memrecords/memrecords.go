@@ -51,7 +51,7 @@ func (s *Store) EndIn(id scheduler.ID, e scheduler.End) error { return s.s.EndIn
 // wall time. A key some record already holds, whose window has not passed,
 // answers that record and true, writing nothing; a zero window never
 // passes. ErrID answers an id outside scheduler.ID's grammar.
-func (s *Store) Insert(ctx context.Context, r scheduler.Record, key *scheduler.Key) (scheduler.Record, bool, error) { //nolint:gocritic // hugeParam: the scheduler.Records signature
+func (s *Store) Insert(ctx context.Context, r scheduler.Record, key *scheduler.Key) (scheduler.Record, bool, error) {
 	return s.s.Insert(ctx, r, key)
 }
 
@@ -60,7 +60,7 @@ func (s *Store) Insert(ctx context.Context, r scheduler.Record, key *scheduler.K
 // answers nil. A stored skipped line r holds in review stays skipped. It
 // stamps StartedAt and each newly reached phase at the wall time and keeps
 // the stored stamps.
-func (s *Store) Put(ctx context.Context, r scheduler.Record) error { //nolint:gocritic // hugeParam: the scheduler.Records signature
+func (s *Store) Put(ctx context.Context, r scheduler.Record) error {
 	return s.s.Put(ctx, r)
 }
 

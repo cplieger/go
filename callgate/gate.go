@@ -177,7 +177,7 @@ const (
 // Service, a Service outside the code grammar, a TimeCap with no Window, a
 // negative Cap or a PoolCap value not above 0, and a WriteCap with no Store,
 // no window or a window whose Limit or Window is not above 0.
-func New(cfg Config) (*Gate, error) { //nolint:gocritic // hugeParam: read once at construction, and a value keeps the caller's config unshared
+func New(cfg Config) (*Gate, error) {
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
@@ -212,7 +212,7 @@ func (g *Gate) set(cfg *Config) {
 // Disables and the WriteCap.Store the gate first ran with cannot change on a
 // live gate, a Config with no WriteCap between included, and a Config
 // changing one is refused naming it.
-func (g *Gate) Reconfigure(cfg Config) error { //nolint:gocritic // hugeParam: New's Config, read once, and a value keeps the caller's config unshared
+func (g *Gate) Reconfigure(cfg Config) error {
 	if err := cfg.validate(); err != nil {
 		return err
 	}
@@ -302,7 +302,7 @@ func budgetOf(budget func() []Pool) []Pool {
 
 // withBudget is s with budget's pools first, each with its figures, then
 // s's other rows; the slice is new, so a caller's edit never reaches the gate.
-func (s State) withBudget(budget []Pool) State { //nolint:gocritic // hugeParam: a value, returned changed
+func (s State) withBudget(budget []Pool) State {
 	rows := make([]PoolState, 0, len(budget)+len(s.Pools))
 	for _, p := range budget {
 		r := s.rest
@@ -486,7 +486,7 @@ func stateRow(s *State) PoolState {
 
 // samePool reports whether two rows the gate built read alike; Budget's
 // figures are added after publish and never compared.
-func samePool(a, b PoolState) bool { //nolint:gocritic // hugeParam: slices.EqualFunc's shape
+func samePool(a, b PoolState) bool {
 	return a.Name == b.Name && a.Health == b.Health && a.Code == b.Code && a.Reason == b.Reason && a.Group == b.Group && a.Until.Equal(b.Until)
 }
 

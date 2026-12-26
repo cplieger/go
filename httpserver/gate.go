@@ -194,7 +194,7 @@ type gate struct {
 // write or a credential, else 400 forwarded_proto_required; and passes the
 // rest, once CanonicalPaths' rule admits its path, through a cross-origin
 // check to the chain. An error is a wiring error in c.
-func HTTPSGate(c GateConfig) (Middleware, error) { //nolint:gocritic // hugeParam: read once at construction, and a value keeps the caller's config unshared
+func HTTPSGate(c GateConfig) (Middleware, error) {
 	return newGate(&c, gateSpec{name: "HTTPSGate", direct: (*gate).refusePlain})
 }
 

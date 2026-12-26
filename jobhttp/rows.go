@@ -46,7 +46,7 @@ type Access struct {
 // caller the job's Owner does not let act; its false is job_not_owned. It
 // refuses a nil e, admin or canRead, and an e with no record store, nil or
 // a nil pointer, since every row reads it.
-func Adapter[P any](e *scheduler.Executor[P], access Access, admin func(ctx context.Context) bool, canRead func(ctx context.Context, kind string) bool) (*httpwire.Adapter, error) { //nolint:gocritic // hugeParam: read once at construction, and a value keeps the caller's access unshared
+func Adapter[P any](e *scheduler.Executor[P], access Access, admin func(ctx context.Context) bool, canRead func(ctx context.Context, kind string) bool) (*httpwire.Adapter, error) {
 	if e == nil || admin == nil || canRead == nil {
 		return nil, errors.New("jobhttp: Adapter needs an executor, an admin predicate and a read check")
 	}

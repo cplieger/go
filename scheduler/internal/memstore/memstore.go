@@ -209,7 +209,7 @@ func (s *Store) Reopen() {
 // wall time. A key some record already holds, whose window has not passed,
 // answers that record and true, writing nothing; a zero window never
 // passes. ErrID answers an id outside scheduler.ID's grammar.
-func (s *Store) Insert(_ context.Context, r scheduler.Record, key *scheduler.Key) (scheduler.Record, bool, error) { //nolint:gocritic // hugeParam: the scheduler.Records signature
+func (s *Store) Insert(_ context.Context, r scheduler.Record, key *scheduler.Key) (scheduler.Record, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.call(OpInsert); err != nil {
@@ -247,7 +247,7 @@ func (s *Store) Insert(_ context.Context, r scheduler.Record, key *scheduler.Key
 // answers nil. A stored skipped line r holds in review stays skipped. It
 // stamps StartedAt and each newly reached phase at the wall time and keeps
 // the stored stamps.
-func (s *Store) Put(_ context.Context, r scheduler.Record) error { //nolint:gocritic // hugeParam: the scheduler.Records signature
+func (s *Store) Put(_ context.Context, r scheduler.Record) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.call(OpPut); err != nil {

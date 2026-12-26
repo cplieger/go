@@ -28,8 +28,6 @@ const (
 const MaxEnvelopeBytes = 64 << 10
 
 // Envelope is the decoded error body every listener of an app answers.
-//
-//nolint:govet // fieldalignment: the declaration order is the wire's member order.
 type Envelope struct {
 	Code        errcode.Code    `json:"code"`
 	Message     string          `json:"message"`
@@ -47,8 +45,6 @@ type Envelope struct {
 // EnvelopeField is one entry of an error envelope's fields as it travels:
 // a refused field's path, its field code, the sentence the writer wrote for
 // that code, and the bound broken on a range code.
-//
-//nolint:govet // fieldalignment: the declaration order is the wire's member order.
 type EnvelopeField struct {
 	Path    string         `json:"path"`
 	Code    errcode.Code   `json:"code"`
