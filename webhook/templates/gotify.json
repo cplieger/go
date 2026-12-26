@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "name": "Gotify",
+  "help": "In Gotify: Apps, Create application. It shows the token.",
+  "link": "https://gotify.net/docs/pushmsg",
+  "markup": "none",
+  "fields": [
+    {
+      "id": "address",
+      "kind": "address",
+      "name": "Server",
+      "example": "https://gotify.example.com",
+      "needed": true
+    },
+    {
+      "id": "key",
+      "kind": "secret",
+      "name": "Application token",
+      "needed": true
+    },
+    {
+      "id": "title",
+      "kind": "line",
+      "name": "Title",
+      "value": "{{title}}"
+    },
+    {
+      "id": "content",
+      "kind": "text",
+      "name": "Content",
+      "value": "{{text}}\n{{details}}",
+      "needed": true
+    }
+  ],
+  "levels": {
+    "priority": {
+      "critical": 8,
+      "important": 5,
+      "info": 2,
+      "over": 2
+    }
+  },
+  "request": {
+    "address": "{{my.address}}/message",
+    "headers": {
+      "X-Gotify-Key": "{{my.key}}"
+    },
+    "format": "json",
+    "body": {
+      "title": "{{my.title}}",
+      "message": "{{my.content}}\n{{link}}",
+      "priority": "{{level.priority}}"
+    }
+  }
+}

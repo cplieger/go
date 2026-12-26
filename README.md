@@ -39,6 +39,7 @@ Nothing here imports a cplieger repository outside this one.
 | [`jobhttp`](jobhttp) | Serves your Go app's background jobs over HTTP as `httpwire` rows: start rows that refuse a second start of a running scope, a live job list with progress, paged history, cancel and wake, over a `scheduler` executor. |
 | [`ownersock`](ownersock) | Gives your Go app an admin socket that only processes running as the app's own user can reach, serving HTTP over a unix socket with a client whose errors tell the command-line user what to do. |
 | [`sse`](sse) | Keeps browser tabs in step with your Go server's Server-Sent Events through sleep, reconnects and restarts, with a Go hub and a matching TypeScript browser client. |
+| [`webhook`](webhook) | Sends a message from your Go app to a chat, a phone service or a program of your user's own, as one web request that a JSON template file describes, so a new service is a new file. |
 | [`webpush`](webpush) | Sends Web Push notifications from your Go server to your users' browsers: encrypts and signs each message, posts it only to the browser vendors' push services, and tells you whether to retry, wait or drop the subscription. |
 
 ### Service runtime

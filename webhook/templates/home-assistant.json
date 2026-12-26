@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "name": "Home Assistant",
+  "help": "In Home Assistant: an automation with the trigger Webhook; the message is trigger.json there. It takes messages only from the home network unless you allow more in the trigger. It answers yes even to an unknown address, so look at the automation after a test.",
+  "link": "https://www.home-assistant.io/triggers/webhook/",
+  "markup": "none",
+  "fields": [
+    {
+      "id": "address",
+      "kind": "address",
+      "name": "Webhook URL",
+      "example": "https://home.example.com/api/webhook/...",
+      "needed": true
+    },
+    {
+      "id": "title",
+      "kind": "line",
+      "name": "Title",
+      "value": "{{title}}"
+    },
+    {
+      "id": "content",
+      "kind": "text",
+      "name": "Content",
+      "value": "{{text}}"
+    }
+  ],
+  "request": {
+    "address": "{{my.address}}",
+    "format": "json",
+    "body": {
+      "app": "{{app}}",
+      "kind": "{{kind}}",
+      "level": "{{level}}",
+      "state": "{{state}}",
+      "title": "{{my.title}}",
+      "text": "{{my.content}}",
+      "link": "{{link}}",
+      "time": "{{time}}",
+      "id": "{{id}}",
+      "details": "{{details}}"
+    }
+  }
+}

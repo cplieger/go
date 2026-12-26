@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "name": "Apprise (e-mail, Matrix, Signal and over a hundred more)",
+  "help": "The address of your own Apprise server, with /notify/ and the name of the configuration at the end.",
+  "link": "https://github.com/caronc/apprise-api",
+  "markup": "none",
+  "fields": [
+    {
+      "id": "address",
+      "kind": "address",
+      "name": "Address",
+      "example": "https://apprise.example.com/notify/home",
+      "needed": true
+    },
+    {
+      "id": "tag",
+      "kind": "line",
+      "name": "Tag",
+      "help": "Which of the services stored there. Needed when the configuration is public or locked."
+    },
+    {
+      "id": "key",
+      "kind": "secret",
+      "name": "Authorization",
+      "help": "Only when the server asks for a sign-in: the whole value of the header, such as Basic ...."
+    },
+    {
+      "id": "title",
+      "kind": "line",
+      "name": "Title",
+      "value": "{{title}}"
+    },
+    {
+      "id": "content",
+      "kind": "text",
+      "name": "Content",
+      "value": "{{text}}\n{{details}}"
+    }
+  ],
+  "levels": {
+    "type": {
+      "critical": "failure",
+      "important": "warning",
+      "info": "info",
+      "over": "success"
+    }
+  },
+  "request": {
+    "address": "{{my.address}}",
+    "headers": {
+      "Authorization": "{{my.key}}"
+    },
+    "format": "json",
+    "body": {
+      "title": "{{my.title}}",
+      "body": "{{my.content}}\n{{link}}",
+      "type": "{{level.type}}",
+      "tag": "{{my.tag}}",
+      "format": "text"
+    }
+  }
+}

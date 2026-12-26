@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "name": "Generic",
+  "help": "For everything that takes a web request: a program of your own, or a service without a template.",
+  "open": true,
+  "fields": [
+    {
+      "id": "address",
+      "kind": "address",
+      "name": "Address",
+      "example": "https://example.com/hook",
+      "needed": true
+    },
+    {
+      "id": "key",
+      "kind": "secret",
+      "name": "Key",
+      "help": "Stands wherever you write {{my.key}}."
+    }
+  ],
+  "request": {
+    "address": "{{my.address}}",
+    "body": {
+      "app": "{{app}}",
+      "kind": "{{kind}}",
+      "level": "{{level}}",
+      "state": "{{state}}",
+      "title": "{{title}}",
+      "text": "{{text}}",
+      "details": "{{details}}",
+      "link": "{{link}}",
+      "time": "{{time}}",
+      "id": "{{id}}"
+    }
+  }
+}

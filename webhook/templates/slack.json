@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "name": "Slack",
+  "help": "On api.slack.com/apps: your app, Incoming Webhooks, Add new webhook.",
+  "link": "https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks",
+  "markup": "slack",
+  "fields": [
+    {
+      "id": "address",
+      "kind": "address",
+      "name": "Webhook URL",
+      "example": "https://hooks.slack.com/services/...",
+      "needed": true
+    },
+    {
+      "id": "title",
+      "kind": "line",
+      "name": "Title",
+      "value": "{{title}}"
+    },
+    {
+      "id": "content",
+      "kind": "text",
+      "name": "Content",
+      "value": "{{text}}\n{{details}}"
+    }
+  ],
+  "request": {
+    "address": "{{my.address}}",
+    "format": "json",
+    "body": {
+      "text": "{{my.title}}\n{{my.content}}\n{{link}}",
+      "mrkdwn": false
+    },
+    "limits": {
+      "/text": {
+        "characters": 4000
+      }
+    }
+  }
+}

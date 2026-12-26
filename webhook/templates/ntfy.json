@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "name": "ntfy",
+  "help": "The address of the server, without the topic.",
+  "link": "https://docs.ntfy.sh/publish/#publish-as-json",
+  "markup": "none",
+  "fields": [
+    {
+      "id": "address",
+      "kind": "address",
+      "name": "Server",
+      "value": "https://ntfy.sh",
+      "needed": true
+    },
+    {
+      "id": "topic",
+      "kind": "secret",
+      "name": "Topic",
+      "help": "Whoever knows the topic of a public server can read it.",
+      "needed": true
+    },
+    {
+      "id": "key",
+      "kind": "secret",
+      "name": "Access token",
+      "help": "Only for a server with sign-in."
+    },
+    {
+      "id": "title",
+      "kind": "line",
+      "name": "Title",
+      "value": "{{title}}"
+    },
+    {
+      "id": "content",
+      "kind": "text",
+      "name": "Content",
+      "value": "{{text}}\n{{details}}",
+      "needed": true
+    }
+  ],
+  "levels": {
+    "priority": {
+      "critical": 5,
+      "important": 4,
+      "info": 3,
+      "over": 3
+    }
+  },
+  "request": {
+    "address": "{{my.address}}",
+    "headers": {
+      "Authorization": "Bearer {{my.key}}"
+    },
+    "format": "json",
+    "body": {
+      "topic": "{{my.topic}}",
+      "title": "{{my.title}}",
+      "message": "{{my.content}}",
+      "priority": "{{level.priority}}",
+      "click": "{{link}}"
+    },
+    "limits": {
+      "/title": {
+        "bytes": 1024
+      },
+      "/message": {
+        "bytes": 4096
+      }
+    }
+  }
+}
