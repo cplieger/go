@@ -83,7 +83,10 @@ func (t *Templates) put(file string, x *Template, own bool) {
 func (t *Templates) loadOwn(ctx context.Context, dir string) []Problem {
 	root, err := os.OpenRoot(dir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+		// A link that leads nowhere is no missing folder.
+		if _, gone := os.Lstat(dir); errors.Is(gone, fs.ErrNotExist) {
+			return nil
+		}
 	}
 	if err != nil {
 		clear(t.byID)

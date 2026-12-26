@@ -67,13 +67,18 @@ func TestLimits_inBytes(t *testing.T) {
 func TestLimits_whatStandsBesideStays(t *testing.T) {
 	m := nasty()
 	m.Title = strings.Repeat("a*b", 2000)
-	if got := place(t, get(t, "discord"), m, "content"); !strings.HasSuffix(got, "…**") {
+	x := get(t, "discord")
+	if got := place(t, x, m, "content"); !strings.HasSuffix(got, "…**") {
 		t.Errorf("content ends with %q, want the closing signs", got[len(got)-12:])
+	}
+	v := set(values(x), "title", strings.Repeat("typed ", 1000)+"{{app}}")
+	if got := written(t, x, v, nasty()); !strings.Contains(got, "…knell") && !strings.Contains(got, `…**"`) {
+		t.Errorf("typed words took the closing signs with them: %.200s", got)
 	}
 }
 
-// TestLimits_aSecretIsNeverCut holds that a place whose secret does not fit is
-// left out.
+// TestLimits_aSecretIsNeverCut holds that a secret that does not fit its place
+// is refused, neither cut nor left out in silence.
 func TestLimits_aSecretIsNeverCut(t *testing.T) {
 	file := strings.Replace(small, `"body": {"t": "{{title}}"`, `"limits": {"/t": {"bytes": 9}}, "body": {"t": "{{my.key}} {{title}}"`, 1)
 	file = strings.Replace(file, `"fields": [`, `"fields": [{"id": "key", "kind": "secret", "name": "Key"},`, 1)
@@ -82,9 +87,15 @@ func TestLimits_aSecretIsNeverCut(t *testing.T) {
 		t.Fatal(bad)
 	}
 	x, _ := ts.Get("mine")
-	m := nasty()
-	if got := written(t, &x, set(values(&x), "key", "abcdefghijkl"), m); strings.Contains(got, "abc") {
-		t.Errorf("part of a secret was sent:\n%s", got)
+	if err := x.Check(set(values(&x), "key", "abcdefg"), Reach{}); err != nil {
+		t.Errorf("a secret that fits: Check = %v", err)
+	}
+	v, m := set(values(&x), "key", "abcdefghijkl"), nasty()
+	if err := x.Check(v, Reach{}); err == nil {
+		t.Error("Check took a secret that does not fit")
+	}
+	if _, ok := x.build(v, &m); ok {
+		t.Error("a message was sent without its secret")
 	}
 }
 

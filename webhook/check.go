@@ -70,6 +70,9 @@ func (t *Template) ready(f *filler) (*plan, *url.URL, errcode.FieldErrors) {
 	if !ok {
 		return nil, nil, t.addressRefused(errcode.FieldMalformed)
 	}
+	if !p.fits(f) {
+		return nil, nil, errcode.FieldErrors{{Path: valuePath(partHeaders), Code: errcode.FieldMalformed}}
+	}
 	if b, ok := p.body(f); !ok || f.tooBig || len(b) > maxBody {
 		return nil, nil, errcode.FieldErrors{{Path: valuePath(partData), Code: errcode.FieldMalformed}}
 	}

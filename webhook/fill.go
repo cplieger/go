@@ -43,6 +43,9 @@ func (f *filler) value(x part) (text string, raw jsontext.Value) {
 	if id, ok := strings.CutPrefix(x.name, levelPrefix); ok {
 		return levelText(f.t.levels[id][f.levelKey()])
 	}
+	if x.name == typedWords {
+		return x.lit, nil
+	}
 	id, ok := strings.CutPrefix(x.name, ownPrefix)
 	if !ok {
 		s, from := messageNames[x.name](f.m)
@@ -80,15 +83,26 @@ func (f *filler) levelKey() string {
 	return f.m.Level.String()
 }
 
+// maxParts bounds a text once what a person typed is in it.
+const maxParts = 10_000
+
 // expand puts what a person typed in place of the name of each line and text.
-// What is left are names whose values are known to be the message's, a level's,
-// a number, a choice or a secret, so that the rest can tell them apart.
-func (f *filler) expand(p pattern) pattern {
+// What is left are the names of the message, a level's, a number, a choice, a
+// secret, and the typed words themselves, so that the rest can tell them apart.
+// It answers false for a text without end.
+func (f *filler) expand(p pattern) (pattern, bool) {
 	out := make(pattern, 0, len(p))
+	size := 0
 	for _, row := range p {
 		var parts []part
 		for _, x := range row {
 			inner := f.typedAt(x)
+			for _, r := range inner {
+				size += 1 + len(r)
+			}
+			if size > maxParts {
+				return nil, false
+			}
 			parts = append(parts, inner[0]...)
 			for _, more := range inner[1:] {
 				out = append(out, parts)
@@ -97,7 +111,7 @@ func (f *filler) expand(p pattern) pattern {
 		}
 		out = append(out, parts)
 	}
-	return out
+	return out, true
 }
 
 func (f *filler) typedAt(x part) pattern {
@@ -113,16 +127,22 @@ func (f *filler) typedAt(x part) pattern {
 	for _, row := range p {
 		for i := range row {
 			row[i].plain = row[i].plain || x.plain
+			if row[i].name == "" {
+				row[i].name = typedWords
+			}
 		}
 	}
 	return p
 }
 
-// text fills p. It answers false for a place to leave out: every name in it is
-// empty, or what must stay whole does not fit.
+// text fills p. It answers false for a place to leave out, since every name in
+// it is empty, and for one that is too big, which it notes.
 func (f *filler) text(p pattern, l limit) (string, bool) {
-	p = f.expand(p)
-	vals, ok := f.values(p, l)
+	p, ok := f.expand(p)
+	var vals map[part]string
+	if ok {
+		vals, ok = f.values(p, l)
+	}
 	if !ok {
 		f.tooBig = true
 		return "", false
@@ -143,6 +163,7 @@ func (f *filler) text(p pattern, l limit) (string, bool) {
 			vals[x] = l.cut(vals[x], l.size(vals[x])-over, f.t.marks)
 		case dropLink(vals, l, 0):
 		case f.holdsSecret(vals):
+			f.tooBig = true // half a key is none
 			return "", false
 		default:
 			return l.cut(out, l.most(), f.t.marks), true
@@ -162,38 +183,45 @@ func (f *filler) values(p pattern, l limit) (map[part]string, bool) {
 		s, known := vals[x]
 		if x.name != "" && !known {
 			s, _ = f.value(x)
-			if slices.Contains(words, x.name) && l.over(s) > 0 {
+			if (x.name == typedWords || slices.Contains(words, x.name)) && l.over(s) > 0 {
 				s = l.cut(s, l.most(), f.t.marks)
 			}
 			vals[x] = s
 		}
-		size += len(s) + len(x.lit)
+		size += len(s)
+		if x.name == "" {
+			size += len(x.lit)
+		}
 	}
-	return vals, size <= most
+	return vals, size+len(p) <= most
 }
 
 func anyFull(vals map[part]string) bool {
 	for _, s := range vals {
-		if s != "" {
+		if strings.TrimSpace(s) != "" {
 			return true
 		}
 	}
 	return false
 }
 
-// longest is the name to shorten next: the longest words of the message.
+// longest is what to shorten next: the longest words of the message, and when
+// there are none, of the person.
 func (f *filler) longest(vals map[part]string, l limit) (part, bool) {
 	var best part
 	size := 0
 	for x, s := range vals {
-		if !slices.Contains(words, x.name) {
+		n := l.size(s)
+		if x.name == typedWords {
+			n -= maxTyped // behind all others
+		} else if !slices.Contains(words, x.name) {
 			continue
 		}
-		if n := l.size(s); n > size || n == size && x.name < best.name {
+		if s != "" && (best.name == "" || n > size || n == size && x.name+x.lit < best.name+best.lit) {
 			best, size = x, n
 		}
 	}
-	return best, size > 0
+	return best, best.name != ""
 }
 
 // dropLink leaves out a link longer than n, since half of one leads nowhere.
@@ -217,7 +245,7 @@ func (f *filler) holdsSecret(vals map[part]string) bool {
 }
 
 // join writes p with its values. A line whose names are all empty is left out,
-// with the words around them.
+// with the words the template has around them.
 func (f *filler) join(p pattern, vals map[part]string) string {
 	rows := make([]string, 0, len(p))
 	for _, row := range p {
@@ -230,7 +258,7 @@ func (f *filler) join(p pattern, vals map[part]string) string {
 			}
 			names++
 			s := vals[x]
-			if s != "" {
+			if strings.TrimSpace(s) != "" {
 				full++
 			}
 			if f.wrap != nil {

@@ -91,8 +91,8 @@ One text holds at most 50 names. A field can hold the names of the message. A pa
 
 1. The names are filled into the JSON, form or XML after it is read. You never escape anything, and no word can break the request.
 2. A value that is only one name keeps its type. A `number` field is sent as a number, and an entry of `levels` as it stands.
-3. A value whose names are all empty is left out, with the words around them. So is a header, and a line in a longer text: `See {{link}}` is gone when there is no link. A value you wrote as `""` stays.
-4. A place that is longer than its limit is shortened in the longest words of the message, with `…` at the end. What a person typed is shortened last. A link is never shortened: when it takes more than half of a place that is too long, it is left out.
+3. A value whose names are all empty is left out, with the words your file has around them. So is a header, and a line in a longer text: `See {{link}}` is gone when there is no link. What a person typed into a field stays, and so does a value you wrote as `""`.
+4. A place that is longer than its limit is shortened in the longest words of the message, with `…` at the end. What a person typed is shortened last. A link is never shortened: when it takes more than half of a place that is too long, it is left out. A secret that does not fit is refused.
 5. Characters are counted as UTF-16 units, the strictest way in use.
 6. Spaces at the start and the end of a query value, a header and a form value are dropped.
 7. In what a message brings, the signs your `markup` reads lose their force. What a person types into a field keeps them. Write `{{app:plain}}` at a place the service does not read that way, such as the footer of a Discord box.

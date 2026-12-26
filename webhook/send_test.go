@@ -212,6 +212,7 @@ func TestSend_reach(t *testing.T) {
 		{"beside the allowed name", "http://10.0.0.9:8123/api/webhookx", Reach{Servers: servers}, true},
 		{"by another scheme", "https://10.0.0.9:8123/api/webhook/x", Reach{Servers: servers}, true},
 		{"a slash turned and hidden", "http://10.0.0.9:8123/api/webhook/a%5cb", Reach{Servers: servers}, true},
+		{"up with a parameter, escaped twice", "http://10.0.0.9:8123/api/webhook/..%253b/config", Reach{Servers: servers}, true},
 		{"up, escaped twice", "http://10.0.0.9:8123/api/webhook/%252e%252e/config", Reach{Servers: servers}, true},
 		{"out of the allowed path", "http://10.0.0.9:8123/api/webhook/a%2f..b", Reach{Servers: servers}, true},
 	} {

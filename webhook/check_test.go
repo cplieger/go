@@ -5,6 +5,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cplieger/go/errcode"
 )
@@ -144,6 +145,47 @@ func TestSize_namesOfNames(t *testing.T) {
 	}
 }
 
+// TestSize_smallTextsBigWork holds that what fits a field cannot keep the app
+// busy.
+func TestSize_smallTextsBigWork(t *testing.T) {
+	refs := strings.Repeat("{{my.content}}", maxNames)
+	for name, c := range map[string]struct{ template, content, format, data string }{
+		"lines without end":  {"discord", strings.Repeat("\n", maxTyped-1), "text", refs},
+		"signs without end":  {"slack", strings.Repeat("&", maxTyped-1), "json", `{"text": "` + refs + `"}`},
+		"a key without end":  {"discord", "x", "json", `{"` + strings.Repeat("~", 8000) + `": [""` + strings.Repeat(`,""`, 2700) + "]}"},
+		"typed without end":  {"slack", strings.Repeat("a", maxTyped-1), "json", `{"text": "` + refs + `"}`},
+		"levels without end": {"discord", "x", "json", strings.Repeat("[", 8000) + strings.Repeat("]", 8000)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			closed := get(t, c.template)
+			x := closed.Opened()
+			v := set(set(set(values(closed), "content", c.content), partFormat, c.format), partData, c.data)
+			m := nasty()
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			start := time.Now()
+			_ = x.Check(v, Reach{})
+			_, _ = x.Preview(v, m)
+			_, _ = x.build(v, &m)
+			took := time.Since(start)
+			runtime.ReadMemStats(&after)
+			if used := after.TotalAlloc - before.TotalAlloc; used > 128<<20 || took > 5*time.Second {
+				t.Errorf("%d MB and %v", used>>20, took)
+			}
+		})
+	}
+}
+
+// TestCheck_headersAreJudgedAsSent holds that a header too long to send is
+// refused, not left out in silence.
+func TestCheck_headersAreJudgedAsSent(t *testing.T) {
+	x := get(t, "generic")
+	v := set(set(values(x), "key", strings.Repeat("k", maxTyped)), partHeaders, "A: "+strings.Repeat("{{my.key}}", 5))
+	if err := x.Check(v, Reach{}); codeAt(err, "values.headers") != errcode.FieldMalformed {
+		t.Errorf("Check = %v, want headers malformed", err)
+	}
+}
+
 func TestPreview_coversTypedHeaders(t *testing.T) {
 	x := get(t, "generic")
 	p, err := x.Preview(set(values(x), partHeaders, "Authorization: Bearer typed-by-hand"), nasty())
@@ -155,7 +197,7 @@ func TestPreview_coversTypedHeaders(t *testing.T) {
 func TestCheckServer(t *testing.T) {
 	for entry, fine := range map[string]bool{
 		"http://ha.lan:8123/api/webhook/": true, "https://ntfy.lan": true, "http://10.0.0.9/": true,
-		"ha.lan:8123": false, "": false, "http://ha.lan/?x=1": false, "http://ha.lan/a/../b": false, "ftp://ha.lan": false,
+		"ha.lan:8123": false, "": false, "http://ha.lan/?x=1": false, "http://ha.lan/a/../b": false, "http://ha.lan/a%2fb": false, "ftp://ha.lan": false,
 	} {
 		if err := CheckServer(entry); (err == nil) != fine {
 			t.Errorf("CheckServer(%q) = %v, want fine %v", entry, err, fine)
@@ -194,7 +236,7 @@ func TestGeneric_forms(t *testing.T) {
 		})
 	}
 	x := get(t, "generic")
-	for _, broken := range []string{"<a><!-- {{title}} --></a>", "<{{app}}/>", "<a>{{title}}</b>", "<a/><b/>", "{{title}}", "<a/>x", ""} {
+	for _, broken := range []string{`<a b="1" b="2"/>`, "<a><!-- {{title}} --></a>", "<{{app}}/>", "<a>{{title}}</b>", "<a/><b/>", "{{title}}", "<a/>x", ""} {
 		v := set(set(values(x), "format", "xml"), "data", broken)
 		if err := x.Check(v, Reach{}); codeAt(err, "values.data") != errcode.FieldMalformed {
 			t.Errorf("XML %q: Check = %v, want malformed", broken, err)

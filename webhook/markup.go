@@ -47,7 +47,7 @@ func (k markup) step(s string) int {
 	case k == markupMarkdown && len(s) > 1 && s[0] == '\\':
 		return 1 + runeLen(s[1:])
 	case k == markupSlack && s[0] == '&':
-		if i := strings.IndexByte(s, ';'); i > 0 && i < len("&amp;") {
+		if i := strings.IndexByte(s[:min(len(s), len("&amp;"))], ';'); i > 0 {
 			return i + 1
 		}
 	}

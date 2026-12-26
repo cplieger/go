@@ -33,7 +33,7 @@ type Reach struct {
 // every address that begins with it, path segment by path segment.
 func CheckServer(entry string) error {
 	u, ok := parseAddress(entry)
-	if !ok || u.RawQuery != "" {
+	if !ok || u.RawQuery != "" || hidesSlash(u) {
 		return errcode.FieldErrors{{Path: "server", Code: errcode.FieldMalformed}}
 	}
 	return nil
@@ -49,7 +49,7 @@ func (r Reach) atHome(u *url.URL) bool {
 	}
 	for _, s := range r.Servers {
 		e, ok := parseAddress(s)
-		if ok && e.RawQuery == "" && e.Scheme == u.Scheme && port(e) == port(u) &&
+		if ok && e.RawQuery == "" && !hidesSlash(e) && e.Scheme == u.Scheme && port(e) == port(u) &&
 			strings.EqualFold(e.Hostname(), u.Hostname()) && beginsWith(u.EscapedPath(), e.EscapedPath()) {
 			return true
 		}
@@ -57,11 +57,11 @@ func (r Reach) atHome(u *url.URL) bool {
 	return false
 }
 
-// hidesSlash reports a slash or a dot that is escaped, once or twice, which some
-// servers undo: such a path may leave the beginning an admin allowed.
+// hidesSlash reports a slash that is escaped, or anything escaped twice, which
+// some servers undo: such a path may leave the beginning an admin allowed.
 func hidesSlash(u *url.URL) bool {
-	low := strings.ToLower(u.EscapedPath() + u.Path)
-	return slices.ContainsFunc([]string{"%2f", "%5c", "%2e"}, func(s string) bool { return strings.Contains(low, s) })
+	low := strings.ToLower(u.EscapedPath())
+	return strings.Contains(low, "%2f") || strings.Contains(low, "%5c") || strings.Contains(u.Path, "%")
 }
 
 func beginsWith(path, start string) bool {

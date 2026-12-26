@@ -170,7 +170,7 @@ func (t *Template) checkLimits(p *plan) *fault {
 		text, ok := texts[at]
 		x, single := text.single()
 		whole := single && (strings.HasPrefix(x.name, levelPrefix) || t.kindOf(x.name) == KindNumber)
-		if !ok || whole || l.Characters < 0 || l.Bytes < 0 || (l.Characters > 0) == (l.Bytes > 0) {
+		if !ok || whole || len(at) > maxPlace || l.Characters < 0 || l.Bytes < 0 || (l.Characters > 0) == (l.Bytes > 0) {
 			return &fault{"/request/limits" + pointer(at), ProblemValue}
 		}
 	}
@@ -295,13 +295,13 @@ func (p *plan) data(t *Template, s string) errcode.Code {
 		if p.tree, ok = parseNode(s); !ok {
 			return errcode.FieldMalformed
 		}
-		texts, names := map[string]pattern{}, 0
-		p.tree.texts("", texts)
-		for _, x := range texts {
+		names, known := 0, true
+		p.tree.each(func(x pattern) {
 			names += len(x.names())
-			if !t.knowsAll(x) {
-				return errcode.FieldUnknown
-			}
+			known = known && t.knowsAll(x)
+		})
+		if !known {
+			return errcode.FieldUnknown
 		}
 		return codeIf(names > maxNames, errcode.FieldMalformed)
 	case formatForm:
@@ -441,6 +441,17 @@ func (f *filler) encode(in []pair) []string {
 	return out
 }
 
+// fits reports whether the query and the headers can be made. A body is judged
+// by itself.
+func (p *plan) fits(f *filler) bool {
+	size := 0
+	for _, x := range slices.Concat(p.query, p.headers) {
+		s, _ := f.text(x.val, limit{})
+		size += len(s)
+	}
+	return !f.tooBig && size <= maxBody
+}
+
 // header fills one header. A line break that a message brings becomes a blank.
 func (f *filler) header(p pair) (string, bool) {
 	s, ok := f.text(p.val, limit{})
@@ -468,23 +479,36 @@ func (p *plan) body(f *filler) (string, bool) {
 	}
 }
 
+// repeats reports an attribute that comes twice, which the reader lets pass.
+func repeats(in []xml.Attr) bool {
+	seen := map[xml.Name]bool{}
+	for _, a := range in {
+		if seen[a.Name] {
+			return true
+		}
+		seen[a.Name] = true
+	}
+	return false
+}
+
 // wellFormed reports whether s is one XML element and what may stand around it.
 func wellFormed(s string) bool {
 	d := xml.NewDecoder(strings.NewReader(s))
-	depth, roots := 0, 0
+	depth, elements := 0, 0
 	for {
 		tok, err := d.Token()
 		if errors.Is(err, io.EOF) {
-			return roots == 1
+			return elements > 0
 		}
 		if err != nil {
 			return false
 		}
 		switch x := tok.(type) {
 		case xml.StartElement:
-			if depth == 0 {
-				roots++
+			if repeats(x.Attr) || depth == 0 && elements > 0 {
+				return false
 			}
+			elements++
 			depth++
 		case xml.EndElement:
 			depth--

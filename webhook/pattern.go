@@ -14,6 +14,10 @@ const (
 	levelPrefix = "level."
 )
 
+// typedWords is the name of words a person typed, which stand in lit. No text
+// can name it.
+const typedWords = "<typed>"
+
 // part is a literal, or a name when name is set.
 type part struct {
 	lit   string

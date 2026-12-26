@@ -15,8 +15,15 @@ type node struct {
 	kind  jsontext.Kind
 }
 
-// place is where the kid i of n stands, as a JSON pointer.
+// maxPlace is the longest place a limit can name.
+const maxPlace = 1000
+
+// place is where the kid i of n stands, as a JSON pointer. Below a place that no
+// limit can name it is no longer told.
 func (n *node) place(at string, i int) string {
+	if len(at) > maxPlace {
+		return at
+	}
 	if n.kind == '{' {
 		return at + pointer(n.names[i])
 	}
@@ -26,6 +33,16 @@ func (n *node) place(at string, i int) string {
 // pointer is one step of a JSON pointer.
 func pointer(name string) string {
 	return "/" + strings.NewReplacer("~", "~0", "/", "~1").Replace(name)
+}
+
+// each calls do for each text in n.
+func (n *node) each(do func(pattern)) {
+	if n.text != nil {
+		do(n.text)
+	}
+	for _, k := range n.kids {
+		k.each(do)
+	}
 }
 
 // texts adds each text in n under its place.

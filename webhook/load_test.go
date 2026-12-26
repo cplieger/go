@@ -121,12 +121,17 @@ func TestLoad_doubtAboutTheFolder(t *testing.T) {
 	for i := range maxFiles + 1 {
 		many["t"+strconv.Itoa(i)+".json"] = small
 	}
+	dangling := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink("nowhere", dangling); err != nil {
+		t.Fatal(err)
+	}
 	for name, c := range map[string]struct {
 		dir  string
 		want ProblemReason
 	}{
-		"too many files": {folder(t, many), ProblemTooMany},
-		"no folder":      {filepath.Join(folder(t, map[string]string{"file": ""}), "file"), ProblemUnreadable},
+		"too many files":    {folder(t, many), ProblemTooMany},
+		"no folder":         {filepath.Join(folder(t, map[string]string{"file": ""}), "file"), ProblemUnreadable},
+		"a link to nowhere": {dangling, ProblemUnreadable},
 	} {
 		ts, bad := Load(t.Context(), c.dir)
 		if len(ts.All()) > 0 || !slices.Equal(bad, []Problem{{Reason: c.want}}) {
