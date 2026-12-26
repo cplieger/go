@@ -302,6 +302,15 @@ func TestETagAnd304(t *testing.T) {
 			t.Errorf("answer = %d with %d body bytes, want an empty 304", rec.Code, rec.Body.Len())
 		}
 	})
+	t.Run("fresh fetch answers 412", func(t *testing.T) {
+		g := newFake()
+		g.set(keyA, reply{img: imagecache.Image{Type: "image/jpeg", Data: data}, found: true})
+		fresh, _ := newCache(t, imagecache.Options{}, g)
+		rec := serve(fresh, get(t.Context(), "If-Match", `"other"`), keyA)
+		if rec.Code != http.StatusPreconditionFailed || rec.Body.Len() != 0 {
+			t.Errorf("answer = %d with %d body bytes, want an empty 412", rec.Code, rec.Body.Len())
+		}
+	})
 	t.Run("200", func(t *testing.T) {
 		rec := serve(c, get(t.Context()), keyA)
 		if rec.Code != http.StatusOK {
@@ -334,6 +343,20 @@ func TestETagAnd304(t *testing.T) {
 			}
 			if rec.Header().Get("ETag") != etag || rec.Header().Get("Cache-Control") != "private, max-age=86400" {
 				t.Errorf("304 headers = %v, want ETag and Cache-Control", rec.Header())
+			}
+		})
+	}
+	for ifMatch, want := range map[string]int{
+		`"other"`:   http.StatusPreconditionFailed,
+		"W/" + etag: http.StatusPreconditionFailed,
+		etag:        http.StatusOK,
+		"*":         http.StatusOK,
+	} {
+		t.Run("If-Match "+ifMatch, func(t *testing.T) {
+			rec := serve(c, get(t.Context(), "If-Match", ifMatch), keyA)
+			if rec.Code != want || rec.Header().Get("ETag") != etag || (rec.Body.Len() > 0) != (want == http.StatusOK) {
+				t.Errorf("answer = %d with ETag %s and %d body bytes, want %d with ETag %s",
+					rec.Code, rec.Header().Get("ETag"), rec.Body.Len(), want, etag)
 			}
 		})
 	}

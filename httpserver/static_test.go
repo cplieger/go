@@ -136,6 +136,31 @@ func TestStaticHandlerGzipNegotiation(t *testing.T) {
 		}
 	})
 
+	t.Run("If-Match is judged against the gz ETag, and a refusal carries it", func(t *testing.T) {
+		get := func(header, value string) *httptest.ResponseRecorder {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, "/style.css", nil)
+			req.Header.Set("Accept-Encoding", "gzip")
+			req.Header.Set(header, value)
+			h.ServeHTTP(rec, req)
+			return rec
+		}
+		identity := get("Accept-Encoding", "identity").Header().Get("ETag")
+		gz := get("Accept-Encoding", "gzip").Header().Get("ETag")
+		for ifMatch, want := range map[string]int{
+			identity:  http.StatusPreconditionFailed,
+			`"other"`: http.StatusPreconditionFailed,
+			gz:        http.StatusOK,
+			"*":       http.StatusOK,
+		} {
+			rec := get("If-Match", ifMatch)
+			if rec.Code != want || rec.Header().Get("ETag") != gz || (rec.Body.Len() > 0) != (want == http.StatusOK) {
+				t.Errorf("If-Match %s = %d with ETag %s and %d bytes, want %d with ETag %s",
+					ifMatch, rec.Code, rec.Header().Get("ETag"), rec.Body.Len(), want, gz)
+			}
+		}
+	})
+
 	t.Run("an opaque tag holding a comma and a star is no wildcard", func(t *testing.T) {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "/style.css", nil)

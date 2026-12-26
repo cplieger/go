@@ -19,11 +19,11 @@ const cacheControl = "private, max-age=86400"
 // Serve answers k's image: a kept one at once (refetching it in the
 // background once older than Refresh), else one fetched under r's context,
 // with callers of one key sharing one fetch. A 200 carries the image's type,
-// a strong ETag and Cache-Control: private, max-age=86400, and a matching
-// If-None-Match answers 304. Errors go through Options.Errors:
-// image_not_found 404 when the upstream has no such image or a key part is
-// over 128 bytes, image_unavailable 503 with Retry-After: 60 when it cannot
-// give one now and nothing is kept.
+// a strong ETag and Cache-Control: private, max-age=86400, a matching
+// If-None-Match answers 304 and a failed If-Match 412. Errors go through
+// Options.Errors: image_not_found 404 when the upstream has no such image or a
+// key part is over 128 bytes, image_unavailable 503 with Retry-After: 60 when
+// it cannot give one now and nothing is kept.
 func (c *Cache) Serve(w http.ResponseWriter, r *http.Request, k Key) {
 	if part, n := longPart(k); part != "" {
 		c.log().Warn("imagecache: key part over 128 bytes", "part", part, "len", n)
@@ -48,7 +48,7 @@ func (c *Cache) Serve(w http.ResponseWriter, r *http.Request, k Key) {
 	switch fl.res {
 	case resImage:
 		etag := etagOf(sha256.Sum256(fl.img.Data))
-		if !notModified(w, r, etag) {
+		if !conditional(w, r, etag) {
 			send(w, r, fl.img.Type, etag, int64(len(fl.img.Data)), bytes.NewReader(fl.img.Data))
 		}
 	case resNotFound:
@@ -91,11 +91,11 @@ func (c *Cache) serveKept(w http.ResponseWriter, r *http.Request, k Key, name st
 	}
 }
 
-// serveFile answers from e's file, 304 when If-None-Match matches its ETag,
-// and false when it is gone or unreadable and nothing was written. Only the
-// regular file found at the name is read, and type, ETag and length come
-// from that file, which a concurrent refetch or eviction cannot change under
-// it.
+// serveFile answers from e's file, 412 when If-Match fails its ETag, 304 when
+// If-None-Match matches it, and false when it is gone or unreadable and
+// nothing was written. Only the regular file found at the name is read, and
+// type, ETag and length come from that file, which a concurrent refetch or
+// eviction cannot change under it.
 func (c *Cache) serveFile(w http.ResponseWriter, r *http.Request, e *entry) bool {
 	f, st, err := openCacheFile(c.root, e.name)
 	if err != nil {
@@ -115,7 +115,7 @@ func (c *Cache) serveFile(w http.ResponseWriter, r *http.Request, e *entry) bool
 		c.log().Warn("imagecache: cache file unreadable", "file", e.name)
 		return false
 	}
-	if etag := etagOf(h.sum); !notModified(w, r, etag) {
+	if etag := etagOf(h.sum); !conditional(w, r, etag) {
 		send(w, r, h.typ, etag, h.n, io.NewSectionReader(f, int64(hlen), h.n))
 	}
 	return true
@@ -125,13 +125,19 @@ func (c *Cache) serveFile(w http.ResponseWriter, r *http.Request, e *entry) bool
 // refetch between a lookup and the open.
 var openCacheFile = filesafe.OpenRegularInRootNoFollow
 
-// notModified answers 304 when If-None-Match matches etag (RFC 9110 section
-// 13.1.2); a 304 carries the headers a 200 would cache by (section 15.4.5).
-func notModified(w http.ResponseWriter, r *http.Request, etag string) bool {
+// conditional answers 412 when If-Match fails etag (RFC 9110 section 13.1.1)
+// and 304 when If-None-Match matches it (section 13.1.2); a 304 carries the
+// headers a 200 would cache by (section 15.4.5).
+func conditional(w http.ResponseWriter, r *http.Request, etag string) bool {
+	h := w.Header()
+	if httpserver.IfMatchFails(r.Header, etag) {
+		h.Set("ETag", etag)
+		w.WriteHeader(http.StatusPreconditionFailed)
+		return true
+	}
 	if !httpserver.IfNoneMatch(r.Header, etag) {
 		return false
 	}
-	h := w.Header()
 	h.Set("ETag", etag)
 	h.Set("Cache-Control", cacheControl)
 	w.WriteHeader(http.StatusNotModified)

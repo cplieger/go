@@ -250,6 +250,10 @@ func serveGzip(w http.ResponseWriter, r *http.Request, etag string, gz gzAsset) 
 	// with the identity body.
 	gzEtag := gzipETag(etag)
 	h.Set("ETag", gzEtag)
+	if IfMatchFails(r.Header, gzEtag) {
+		w.WriteHeader(http.StatusPreconditionFailed)
+		return true
+	}
 	if IfNoneMatch(r.Header, gzEtag) {
 		w.WriteHeader(http.StatusNotModified)
 		return true
