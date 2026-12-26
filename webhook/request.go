@@ -497,15 +497,13 @@ func wellFormed(s string) bool {
 	depth, elements := 0, 0
 	for {
 		tok, err := d.Token()
-		if errors.Is(err, io.EOF) {
-			return elements > 0
-		}
 		if err != nil {
-			return false
+			return errors.Is(err, io.EOF) && elements > 0
 		}
+		outside := depth == 0
 		switch x := tok.(type) {
 		case xml.StartElement:
-			if repeats(x.Attr) || depth == 0 && elements > 0 {
+			if repeats(x.Attr) || outside && elements > 0 {
 				return false
 			}
 			elements++
@@ -513,7 +511,7 @@ func wellFormed(s string) bool {
 		case xml.EndElement:
 			depth--
 		case xml.CharData:
-			if depth == 0 && strings.TrimSpace(string(x)) != "" {
+			if outside && strings.TrimSpace(string(x)) != "" {
 				return false
 			}
 		}
