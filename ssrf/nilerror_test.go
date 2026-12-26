@@ -18,11 +18,23 @@ func (r failingResolver) LookupNetIP(context.Context, string, string) ([]netip.A
 	return nil, r.err
 }
 
-// An error that is a nil pointer, given by code of the app's own, refuses the
-// connection and can be read like any other. It does not crash the program. Such
-// an error is what a function returns whose error variable has a concrete type,
-// and the app may have put its own words around it.
-func TestAnErrorThatIsANilPointerIsAFailure(t *testing.T) {
+// selfWrapping is an error that wraps itself.
+type selfWrapping struct{ _ int }
+
+func (e *selfWrapping) Error() string { return "again" }
+func (e *selfWrapping) Unwrap() error { return e }
+
+// crashing is an error whose Unwrap crashes.
+type crashing struct{}
+
+func (crashing) Error() string { return "down" }
+func (crashing) Unwrap() error { panic("down") }
+
+// An error errors.As cannot walk, given by code of the app's own, refuses the
+// connection and can be read like any other. It neither crashes nor hangs the
+// program. A nil pointer is what a function returns whose error variable has a
+// concrete type, and the app may have put its own words around it.
+func TestAMalformedErrorIsAFailure(t *testing.T) {
 	t.Parallel()
 	origin, pool, _ := tlsOrigin(t)
 	toOrigin := func(p *connectProxy) { p.origin = origin.Listener.Addr().String() }
@@ -52,6 +64,8 @@ func TestAnErrorThatIsANilPointerIsAFailure(t *testing.T) {
 		"as it is": none,
 		"wrapped":  fmt.Errorf("the app's check: %w", none),
 		"joined":   errors.Join(errors.New("the app's check"), none),
+		"a cycle":  &selfWrapping{},
+		"crashing": crashing{},
 	} {
 		for door, fetch := range doors {
 			t.Run(door+", "+shape, func(t *testing.T) {

@@ -177,33 +177,41 @@ func holdCause(err error) *causeHolder {
 	if err == nil {
 		return nil
 	}
-	return &causeHolder{err: notNilPointer(err)}
+	return &causeHolder{err: usable(err)}
 }
 
-// notNilPointer replaces an error that is or wraps a nil pointer, which a check of
-// the app's own can return by mistake: the caller has rightly read it as a failure,
-// but errors.As would call a method on the nil pointer and crash the program.
-func notNilPointer(err error) error {
-	if holdsNilPointer(err) {
-		return errNilPointer
+// usable replaces an error that errors.As could not walk, which a check of the
+// app's own can return by mistake: a nil pointer in it would crash the program,
+// and a cycle would never end. The caller has rightly read it as a failure.
+func usable(err error) (checked error) {
+	defer func() {
+		if recover() != nil {
+			checked = errMalformed
+		}
+	}()
+	if budget := 128; !walkable(err, &budget) {
+		return errMalformed
 	}
 	return err
 }
 
-func holdsNilPointer(err error) bool {
-	if v := reflect.ValueOf(err); v.Kind() == reflect.Pointer && v.IsNil() {
-		return true
+// walkable reports whether err's tree holds no nil pointer and at most budget
+// errors.
+func walkable(err error, budget *int) bool {
+	*budget--
+	if v := reflect.ValueOf(err); *budget < 0 || v.Kind() == reflect.Pointer && v.IsNil() {
+		return false
 	}
 	switch e := err.(type) {
 	case interface{ Unwrap() error }:
-		return holdsNilPointer(e.Unwrap())
+		return walkable(e.Unwrap(), budget)
 	case interface{ Unwrap() []error }:
-		return slices.ContainsFunc(e.Unwrap(), holdsNilPointer)
+		return !slices.ContainsFunc(e.Unwrap(), func(branch error) bool { return !walkable(branch, budget) })
 	}
-	return false
+	return true
 }
 
-var errNilPointer = errors.New("an error that is a nil pointer")
+var errMalformed = errors.New("an error that cannot be read")
 
 // unwrap returns the held error, and nil for no holder.
 func (h *causeHolder) unwrap() error {

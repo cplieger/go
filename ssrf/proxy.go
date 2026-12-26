@@ -326,7 +326,7 @@ func (p *proxyDialer) dialTLS(ctx context.Context, network, addr string) (net.Co
 	tc := tls.Client(conn, p.originTLSConfig(addr))
 	if err := tc.HandshakeContext(ctx); err != nil {
 		_ = conn.Close()
-		return nil, originHandshakeError(notNilPointer(err))
+		return nil, originHandshakeError(usable(err))
 	}
 	_ = conn.SetDeadline(time.Time{})
 	return tc, nil
@@ -606,7 +606,7 @@ func (p *proxyDialer) handshake(ctx context.Context, conn net.Conn, pt *proxyTar
 		req, reply = socks5Request(target, port), socks5Reply
 	case "https":
 		tc := tls.Client(conn, p.proxyTLSConfig(pt.host))
-		if err := notNilPointer(tc.HandshakeContext(ctx)); err != nil {
+		if err := usable(tc.HandshakeContext(ctx)); err != nil {
 			if ioReason(err) == ProxyTimeout {
 				return nil, ProxyTimeout, false, err
 			}
