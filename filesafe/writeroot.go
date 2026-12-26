@@ -389,7 +389,7 @@ func hasModeAndOwner(fi os.FileInfo, mode os.FileMode) bool {
 // madeEmpty refuses, as ErrRaced, a directory this call just made that already
 // holds an entry, conservatively: another directory may have been put in its
 // place before the first look, and no mode, list or owner change may land on
-// such a one. A cooperating writer that fills it first is refused too.
+// such a one. [proveLevel] still takes a filled one that needs no such change.
 func madeEmpty(d *os.File, name string) error {
 	if _, err := d.Readdirnames(1); !errors.Is(err, io.EOF) {
 		if err != nil {
