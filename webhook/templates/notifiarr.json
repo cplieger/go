@@ -1,0 +1,75 @@
+{
+  "version": 1,
+  "name": "Notifiarr",
+  "help": "On notifiarr.com: Integrations, Passthrough. It shows the key. The channel number comes from Discord: right-click the channel, Copy channel ID.",
+  "link": "https://notifiarr.wiki/pages/integrations/passthrough/",
+  "markup": "markdown",
+  "fields": [
+    {
+      "id": "key",
+      "kind": "secret",
+      "name": "API key",
+      "needed": true
+    },
+    {
+      "id": "channel",
+      "kind": "number",
+      "name": "Discord channel",
+      "example": "735481457153277994",
+      "needed": true
+    },
+    {
+      "id": "title",
+      "kind": "line",
+      "name": "Title",
+      "value": "{{title}}"
+    },
+    {
+      "id": "content",
+      "kind": "text",
+      "name": "Content",
+      "value": "{{text}}\n{{details}}"
+    }
+  ],
+  "levels": {
+    "color": {
+      "critical": "ED4245",
+      "important": "FEE75C",
+      "info": "5865F2",
+      "over": "57F287"
+    }
+  },
+  "request": {
+    "address": "https://notifiarr.com/api/v1/notification/passthrough/{{my.key}}",
+    "format": "json",
+    "body": {
+      "notification": {
+        "update": false,
+        "name": "{{app:plain}}",
+        "event": "{{id}}"
+      },
+      "discord": {
+        "color": "{{level.color}}",
+        "text": {
+          "content": "**{{my.title}}**",
+          "description": "{{my.content}}\n{{link}}",
+          "footer": "{{app:plain}}"
+        },
+        "ids": {
+          "channel": "{{my.channel}}"
+        }
+      }
+    },
+    "limits": {
+      "/discord/text/content": {
+        "characters": 2000
+      },
+      "/discord/text/description": {
+        "characters": 4096
+      },
+      "/discord/text/footer": {
+        "characters": 2048
+      }
+    }
+  }
+}

@@ -1,0 +1,78 @@
+{
+  "version": 1,
+  "name": "Discord",
+  "help": "In Discord: Server settings, Integrations, Webhooks, New webhook, Copy webhook URL.",
+  "link": "https://support.discord.com/hc/en-us/articles/228383668",
+  "markup": "markdown",
+  "fields": [
+    {
+      "id": "address",
+      "kind": "address",
+      "name": "Webhook URL",
+      "example": "https://discord.com/api/webhooks/...",
+      "needed": true
+    },
+    {
+      "id": "thread",
+      "kind": "number",
+      "name": "Thread",
+      "help": "Only for a thread, or for a forum channel: right-click the thread, Copy thread ID.",
+      "example": "735481457153277994"
+    },
+    {
+      "id": "title",
+      "kind": "line",
+      "name": "Title",
+      "value": "{{title}}"
+    },
+    {
+      "id": "content",
+      "kind": "text",
+      "name": "Content",
+      "value": "{{text}}\n{{details}}"
+    }
+  ],
+  "levels": {
+    "color": {
+      "critical": 15548997,
+      "important": 16705372,
+      "info": 5793266,
+      "over": 5763719
+    }
+  },
+  "request": {
+    "address": "{{my.address}}",
+    "query": {
+      "wait": "true",
+      "thread_id": "{{my.thread}}"
+    },
+    "format": "json",
+    "body": {
+      "content": "**{{my.title}}**",
+      "embeds": [
+        {
+          "description": "{{my.content}}\n{{link}}",
+          "color": "{{level.color}}",
+          "timestamp": "{{time}}",
+          "footer": {
+            "text": "{{app:plain}}"
+          }
+        }
+      ],
+      "allowed_mentions": {
+        "parse": []
+      }
+    },
+    "limits": {
+      "/content": {
+        "characters": 2000
+      },
+      "/embeds/0/description": {
+        "characters": 4096
+      },
+      "/embeds/0/footer/text": {
+        "characters": 2048
+      }
+    }
+  }
+}

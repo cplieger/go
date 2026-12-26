@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "name": "Telegram",
+  "help": "Talk to @BotFather to make a bot, then write to the bot once. The chat number stands in the answer of getUpdates.",
+  "link": "https://core.telegram.org/bots/api#sendmessage",
+  "markup": "none",
+  "fields": [
+    {
+      "id": "key",
+      "kind": "secret",
+      "name": "Bot token",
+      "needed": true
+    },
+    {
+      "id": "chat",
+      "kind": "line",
+      "name": "Chat number",
+      "example": "-1001234567890",
+      "needed": true
+    },
+    {
+      "id": "topic",
+      "kind": "number",
+      "name": "Topic",
+      "help": "Only for a group with topics: the number of the topic."
+    },
+    {
+      "id": "title",
+      "kind": "line",
+      "name": "Title",
+      "value": "{{title}}"
+    },
+    {
+      "id": "content",
+      "kind": "text",
+      "name": "Content",
+      "value": "{{text}}\n{{details}}"
+    }
+  ],
+  "request": {
+    "address": "https://api.telegram.org/bot{{my.key}}/sendMessage",
+    "format": "json",
+    "body": {
+      "chat_id": "{{my.chat}}",
+      "message_thread_id": "{{my.topic}}",
+      "text": "{{my.title}}\n{{my.content}}\n{{link}}"
+    },
+    "limits": {
+      "/text": {
+        "characters": 4096
+      }
+    }
+  }
+}

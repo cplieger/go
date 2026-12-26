@@ -1,0 +1,65 @@
+{
+  "version": 1,
+  "name": "Pushover",
+  "help": "On pushover.net: Create an application. It shows the token. Your user key stands on the start page.",
+  "link": "https://pushover.net/api",
+  "markup": "none",
+  "fields": [
+    {
+      "id": "key",
+      "kind": "secret",
+      "name": "Application token",
+      "needed": true
+    },
+    {
+      "id": "user",
+      "kind": "secret",
+      "name": "User key",
+      "needed": true
+    },
+    {
+      "id": "title",
+      "kind": "line",
+      "name": "Title",
+      "value": "{{title}}"
+    },
+    {
+      "id": "content",
+      "kind": "text",
+      "name": "Content",
+      "value": "{{text}}\n{{details}}",
+      "needed": true
+    }
+  ],
+  "levels": {
+    "priority": {
+      "critical": 1,
+      "important": 0,
+      "info": -1,
+      "over": -1
+    }
+  },
+  "request": {
+    "address": "https://api.pushover.net/1/messages.json",
+    "format": "json",
+    "body": {
+      "token": "{{my.key}}",
+      "user": "{{my.user}}",
+      "title": "{{my.title}}",
+      "message": "{{my.content}}",
+      "url": "{{link}}",
+      "priority": "{{level.priority}}"
+    },
+    "limits": {
+      "/title": {
+        "characters": 250
+      },
+      "/message": {
+        "characters": 1024
+      },
+      "/url": {
+        "characters": 512
+      }
+    }
+  }
+}

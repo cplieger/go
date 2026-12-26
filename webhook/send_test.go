@@ -1,0 +1,347 @@
+package webhook
+
+import (
+	"context"
+	"crypto/x509"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"net/url"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// home sends to a server of this machine as if it stood at home.
+func home() *Sender {
+	s := NewSender(Config{UserAgent: "test"})
+	s.loopback = true
+	return s
+}
+
+func TestSend_carriesTheRequest(t *testing.T) {
+	sent := make(chan string, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		sent <- r.Method + " " + r.URL.String() + " " + r.Header.Get("Content-Type") + " " + r.Header.Get("User-Agent") + "\n" + string(b)
+	}))
+	defer srv.Close()
+	x := get(t, "discord")
+	v := set(values(x), "address", srv.URL+"/hook?thread_id=5&%77ait=false")
+	r := home().Send(t.Context(), x, v, nasty(), Reach{Home: true})
+	if r.Outcome != Accepted || r.Err != nil || r.Status != 200 || r.Reason != "" {
+		t.Fatalf("Send = %+v", r)
+	}
+	// The file's value replaces the one of the same name, the person's own stays.
+	const want = "POST /hook?thread_id=5&wait=true application/json test\n{\"content\":"
+	if got := <-sent; !strings.HasPrefix(got, want) {
+		t.Errorf("sent %q, want it to begin with %q", got, want)
+	}
+}
+
+func TestSend_answers(t *testing.T) {
+	for _, c := range []struct {
+		status  int
+		outcome Outcome
+		reason  SendReason
+		unsure  bool
+	}{
+		{200, Accepted, "", false},
+		{204, Accepted, "", false},
+		{302, Never, ReasonRedirected, false},
+		{400, Never, ReasonRejected, false},
+		{413, Never, ReasonRejected, false},
+		{424, Never, ReasonRejected, false},
+		{401, Never, ReasonForbidden, false},
+		{403, Never, ReasonForbidden, false},
+		{404, Never, ReasonNotFound, false},
+		{410, Never, ReasonNotFound, false},
+		{408, Again, ReasonBusy, false},
+		{425, Again, ReasonBusy, false},
+		{429, Again, ReasonBusy, false},
+		{500, Again, ReasonBusy, true},
+		{503, Again, ReasonBusy, true},
+	} {
+		t.Run(http.StatusText(c.status), func(t *testing.T) {
+			var tries atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				tries.Add(1)
+				w.Header().Set("Location", "/elsewhere")
+				w.Header().Set("Retry-After", "7")
+				w.WriteHeader(c.status)
+			}))
+			defer srv.Close()
+			x := get(t, "home-assistant")
+			r := home().Send(t.Context(), x, set(values(x), "address", srv.URL+"/x"), nasty(), Reach{Home: true})
+			if r.Outcome != c.outcome || r.Reason != c.reason || r.Unsure != c.unsure || r.Status != c.status {
+				t.Errorf("Send = %+v, want %v %q unsure %v", r, c.outcome, c.reason, c.unsure)
+			}
+			if wait := r.After; (c.outcome == Again) != (wait == 7*time.Second) {
+				t.Errorf("After = %v", wait)
+			}
+			if tries.Load() != 1 {
+				t.Errorf("%d tries, want 1", tries.Load())
+			}
+		})
+	}
+}
+
+// TestSend_redirect holds that no redirect is followed, and that one that leads
+// nowhere is a redirect too.
+func TestSend_redirect(t *testing.T) {
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("the redirect was followed")
+	}))
+	defer other.Close()
+	for _, to := range []string{other.URL, "http://[broken", ""} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Location", to)
+			w.WriteHeader(http.StatusTemporaryRedirect)
+		}))
+		x := get(t, "home-assistant")
+		r := home().Send(t.Context(), x, set(values(x), "address", srv.URL+"/x"), nasty(), Reach{Home: true})
+		if r.Outcome != Never || r.Reason != ReasonRedirected {
+			t.Errorf("Location %q: Send = %+v, want never, redirected", to, r)
+		}
+		srv.Close()
+	}
+}
+
+func TestSend_takesNoLongerThanATry(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+	s := home()
+	s.tryTime = 50 * time.Millisecond
+	x := get(t, "home-assistant")
+	r := s.Send(t.Context(), x, set(values(x), "address", srv.URL+"/x"), nasty(), Reach{Home: true})
+	if r.Outcome != Again || r.Reason != ReasonUnreachable || !r.Unsure {
+		t.Errorf("Send = %+v, want again, unreachable, unsure", r)
+	}
+}
+
+func TestSend_unsureAfterACut(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		c, _, err := http.NewResponseController(w).Hijack()
+		if err == nil {
+			_ = c.Close()
+		}
+	}))
+	defer srv.Close()
+	x := get(t, "home-assistant")
+	r := home().Send(t.Context(), x, set(values(x), "address", srv.URL+"/x"), nasty(), Reach{Home: true})
+	if r.Outcome != Again || r.Reason != ReasonUnreachable || !r.Unsure {
+		t.Errorf("Send = %+v, want again, unreachable, unsure", r)
+	}
+}
+
+func TestSend_nobodyThere(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	_ = l.Close()
+	x := get(t, "home-assistant")
+	r := home().Send(t.Context(), x, set(values(x), "address", "http://"+addr+"/x"), nasty(), Reach{Home: true})
+	if r.Outcome != Again || r.Reason != ReasonUnreachable || r.Unsure {
+		t.Errorf("Send = %+v, want again, unreachable, sure", r)
+	}
+}
+
+func TestSend_canceled(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body) // the server sees the client go only after the body
+		cancel()
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+	x := get(t, "home-assistant")
+	r := home().Send(ctx, x, set(values(x), "address", srv.URL+"/x"), nasty(), Reach{Home: true})
+	if r.Outcome != Again || r.Reason != ReasonCanceled || !r.Unsure {
+		t.Errorf("Send = %+v, want again, canceled, unsure", r)
+	}
+}
+
+func TestSend_certificate(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer srv.Close()
+	x := get(t, "home-assistant")
+	v := set(values(x), "address", srv.URL+"/x")
+	r := home().Send(t.Context(), x, v, nasty(), Reach{Home: true})
+	if r.Outcome != Never || r.Reason != ReasonCertificate || r.Unsure {
+		t.Errorf("unknown certificate: Send = %+v, want never, certificate", r)
+	}
+	s := home()
+	s.cfg.RootCAs = x509.NewCertPool()
+	s.cfg.RootCAs.AddCert(srv.Certificate())
+	if r := s.Send(t.Context(), x, v, nasty(), Reach{Home: true}); r.Outcome != Accepted {
+		t.Errorf("known certificate: Send = %+v, want accepted", r)
+	}
+}
+
+// TestSend_reach holds where a webhook gets to. Nothing listens at these
+// addresses; what counts is that a refused one is never dialed.
+func TestSend_reach(t *testing.T) {
+	servers := []string{"http://10.0.0.9:8123/api/webhook/"}
+	for _, c := range []struct {
+		name, address string
+		reach         Reach
+		refused       bool
+	}{
+		{"this machine", "https://127.0.0.1/x", Reach{}, true},
+		{"this machine, for an admin", "http://127.0.0.1/x", Reach{Home: true}, true},
+		{"this machine by name", "https://localhost/x", Reach{Home: true}, true},
+		{"the cloud's keys", "http://169.254.169.254/latest", Reach{Home: true}, true},
+		{"the cloud's keys in IPv6 clothes", "http://[::ffff:169.254.169.254]/latest", Reach{Home: true}, true},
+		{"home", "https://10.0.0.9/x", Reach{}, true},
+		{"home without https", "http://10.0.0.9/x", Reach{}, true},
+		{"public without https, for an admin", "http://93.184.215.14/x", Reach{Home: true}, true},
+		{"another cloud's keys", "http://[fd00:ec2::254]/latest", Reach{Home: true}, true},
+		{"a third cloud's keys", "http://100.100.100.200/latest", Reach{Home: true}, true},
+		{"public without https, not an admin", "http://93.184.215.14/x", Reach{}, true},
+		{"beside the allowed port", "http://10.0.0.9:8124/api/webhook/x", Reach{Servers: servers}, true},
+		{"beside the allowed path", "http://10.0.0.9:8123/api/services/x", Reach{Servers: servers}, true},
+		{"beside the allowed name", "http://10.0.0.9:8123/api/webhookx", Reach{Servers: servers}, true},
+		{"by another scheme", "https://10.0.0.9:8123/api/webhook/x", Reach{Servers: servers}, true},
+		{"a slash turned and hidden", "http://10.0.0.9:8123/api/webhook/a%5cb", Reach{Servers: servers}, true},
+		{"up with a parameter, escaped twice", "http://10.0.0.9:8123/api/webhook/..%253b/config", Reach{Servers: servers}, true},
+		{"up, escaped twice", "http://10.0.0.9:8123/api/webhook/%252e%252e/config", Reach{Servers: servers}, true},
+		{"out of the allowed path", "http://10.0.0.9:8123/api/webhook/a%2f..b", Reach{Servers: servers}, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+			defer cancel()
+			x := get(t, "home-assistant")
+			r := NewSender(Config{}).Send(ctx, x, set(values(x), "address", c.address), nasty(), c.reach)
+			if got := r.Reason == ReasonNotAllowed && r.Outcome == Never; got != c.refused {
+				t.Errorf("Send = %+v, refused %v, want %v", r, got, c.refused)
+			}
+		})
+	}
+}
+
+// TestSend_notToItself holds that an app does not reach itself by the address it
+// has in its own network.
+func TestSend_notToItself(t *testing.T) {
+	own, err := net.InterfaceAddrs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	x, tried := get(t, "home-assistant"), 0
+	for _, a := range own {
+		p, err := netip.ParsePrefix(a.String())
+		if err != nil || !isHome(p.Addr()) || !p.Addr().Is4() {
+			continue
+		}
+		tried++
+		at := "http://" + p.Addr().String() + ":8080/"
+		for _, r := range []Reach{{Home: true}, {Servers: []string{at}}} {
+			got := NewSender(Config{}).Send(t.Context(), x, set(values(x), "address", at), nasty(), r)
+			if got.Reason != ReasonNotAllowed {
+				t.Errorf("%s with %+v: Send = %+v, want not_allowed", at, r, got)
+			}
+		}
+	}
+	if tried == 0 {
+		t.Skip("this machine has no address in a private network")
+	}
+}
+
+func TestSend_allowedServer(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer srv.Close()
+	x := get(t, "home-assistant")
+	for _, c := range []struct {
+		path string
+		want Outcome
+	}{{"/api/webhook/abc", Accepted}, {"/api/webhook", Accepted}, {"/api/config", Never}} {
+		v := set(values(x), "address", srv.URL+c.path)
+		r := home().Send(t.Context(), x, v, nasty(), Reach{Servers: []string{srv.URL + "/api/webhook/"}})
+		if r.Outcome != c.want {
+			t.Errorf("%s: Send = %+v, want %v", c.path, r, c.want)
+		}
+	}
+}
+
+// TestSend_errorsHoldNothing holds that no way of printing a result shows what
+// a person typed or a service wrote.
+func TestSend_errorsHoldNothing(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, "WROTE")
+	}))
+	defer srv.Close()
+	x := get(t, "generic")
+	keyed := set(values(x), partHeaders, "Authorization: Bearer {{my.key}}")
+	for _, address := range []string{srv.URL + "/PATHSECRET?q=QSECRET", "http://127.0.0.1:1/PATHSECRET?q=QSECRET"} {
+		r := home().Send(t.Context(), x, set(keyed, "address", address), nasty(), Reach{Home: true})
+		if r.Err == nil {
+			t.Fatalf("Send = %+v, want an error", r)
+		}
+		for _, s := range []string{r.Err.Error(), sprintAll(r)} {
+			for _, secret := range []string{"PATHSECRET", "QSECRET", "KEY/1", "WROTE"} {
+				if strings.Contains(s, secret) {
+					t.Errorf("%q shows %q", s, secret)
+				}
+			}
+		}
+	}
+}
+
+func TestSend_zeroTemplate(t *testing.T) {
+	r := NewSender(Config{}).Send(t.Context(), &Template{}, nil, nasty(), Reach{})
+	if r.Outcome != Never || r.Reason != ReasonSetup {
+		t.Errorf("Send = %+v, want never, setup", r)
+	}
+	var x Template
+	if err := x.Check(nil, Reach{}); err == nil {
+		t.Error("Check took a template that is none")
+	}
+	if _, err := x.Preview(nil, nasty()); err == nil {
+		t.Error("Preview took a template that is none")
+	}
+	if y := x.Opened(); len(y.Fields()) > 0 || len(x.Shown(nil)) > 0 {
+		t.Error("a template that is none has fields")
+	}
+}
+
+func TestSend_throughAProxy(t *testing.T) {
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusProxyAuthRequired)
+	}))
+	defer proxy.Close()
+	u, err := url.Parse(proxy.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := NewSender(Config{Proxy: http.ProxyURL(u)})
+	x := get(t, "home-assistant")
+	r := s.Send(t.Context(), x, set(values(x), "address", "https://93.184.215.14/x"), nasty(), Reach{})
+	if r.Outcome != Never || r.Reason != ReasonProxy {
+		t.Errorf("a proxy that wants a key: Send = %+v, want never, proxy", r)
+	}
+	r = s.Send(t.Context(), x, set(values(x), "address", "https://10.0.0.9/x"), nasty(), Reach{})
+	if r.Reason != ReasonNotAllowed {
+		t.Errorf("home through the proxy: Send = %+v, want not_allowed", r)
+	}
+}
+
+func TestIsHome(t *testing.T) {
+	for s, want := range map[string]bool{
+		"10.1.2.3": true, "172.20.0.1": true, "192.168.1.1": true, "100.80.1.1": true, "fd00::1": true,
+		"fd00:ec2::254": false, "100.100.100.200": false, "127.0.0.1": false, "::1": false, "169.254.169.254": false, "fe80::1": false, "0.0.0.0": false,
+		"224.0.0.1": false, "8.8.8.8": false,
+	} {
+		if got := isHome(netip.MustParseAddr(s)); got != want {
+			t.Errorf("isHome(%s) = %v, want %v", s, got, want)
+		}
+	}
+}
