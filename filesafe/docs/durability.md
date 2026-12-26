@@ -109,7 +109,7 @@ It returns the `syscall.Errno` held by the first `*fs.PathError`, `*os.LinkError
 
 When that type's cause holds no errno, such as an `*os.Root` refusal or `fs.ErrInvalid`, it returns an error of fixed text that `errors.Is` matches as the cause does. Neither `errors.As` nor `Unwrap` reaches the cause, so its type, fields and methods are out of reach and `==` against it is false. Match it with `errors.Is`.
 
-The text is the one fixed for the first of `fs.ErrInvalid`, `fs.ErrPermission`, `fs.ErrExist`, `fs.ErrNotExist`, `fs.ErrClosed`, `errors.ErrUnsupported` and `os.ErrDeadlineExceeded` that the cause matches, such as `invalid argument` for `fs.ErrInvalid`, else `filesafe: operating-system error`. A nil one of those three types, or one with no cause, gets that last text and matches no error.
+For a name that leads out of its `os.Root`, the text is `path escapes from parent`. Otherwise it is the one fixed for the first of `fs.ErrInvalid`, `fs.ErrPermission`, `fs.ErrExist`, `fs.ErrNotExist`, `fs.ErrClosed`, `errors.ErrUnsupported` and `os.ErrDeadlineExceeded` that the cause matches, such as `invalid argument` for `fs.ErrInvalid`, else `filesafe: operating-system error`. A nil one of those three types, or one with no cause, gets that last text and matches no error.
 
 Only the first of those types counts. For an `errors.Join` of two operating-system errors, reduce each one before joining them. Add your own sentinel, or a context error joined beside it, after the reduction:
 
