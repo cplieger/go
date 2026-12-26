@@ -825,6 +825,52 @@ func TestGetBytes_read_response_body_error(t *testing.T) {
 	}
 }
 
+// A download the connection drops halfway is fetched again whole. One the
+// caller stopped, or one over the cap, is not.
+func TestGetBytes_fetches_a_download_cut_halfway_again(t *testing.T) {
+	const whole = "the whole download"
+	for _, tc := range []struct {
+		name     string
+		cut      int32 // how many answers break off halfway
+		opts     []httpclient.GetOption
+		stop     bool
+		want     string
+		attempts int32
+	}{
+		{name: "cut once", cut: 1, want: whole, attempts: 2},
+		{name: "cut every time", cut: 3, attempts: 3},
+		{name: "over the cap", opts: []httpclient.GetOption{httpclient.WithMaxBodyBytes(4)}, attempts: 1},
+		{name: "stopped by the caller", cut: 3, stop: true, attempts: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var attempts atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Length", strconv.Itoa(len(whole)))
+				if attempts.Add(1) > tc.cut {
+					_, _ = io.WriteString(w, whole)
+					return
+				}
+				_, _ = io.WriteString(w, whole[:5])
+				_ = http.NewResponseController(w).Flush() // the 200 arrives before the cut
+				if tc.stop {
+					cancel()
+				}
+				panic(http.ErrAbortHandler)
+			}))
+			defer srv.Close()
+			body, err := httpclient.GetBytes(ctx, srv.Client(), srv.URL, append(tc.opts, httpclient.WithBaseDelay(time.Millisecond))...)
+			if string(body) != tc.want || (err == nil) != (tc.want != "") {
+				t.Errorf("GetBytes = %q, %v; want %q", body, err, tc.want)
+			}
+			if got := attempts.Load(); got != tc.attempts {
+				t.Errorf("the server saw %d request(s), want %d", got, tc.attempts)
+			}
+		})
+	}
+}
+
 // errReadCloser fails every Read and records whether Close was called.
 type errReadCloser struct {
 	err    error
