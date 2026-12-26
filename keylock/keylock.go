@@ -8,11 +8,11 @@ import (
 )
 
 // Set holds one lock per key and is safe for concurrent use. Construct it
-// with [New]; the zero value panics when used, and a Set must not be copied
-// after first use. Lock and LockAll panic, holding nothing, on a key that is
-// not equal to itself: a floating-point NaN, or an interface value whose
-// dynamic type is not comparable. Each panic is this package's own fixed
-// text, and names no part of the key.
+// with [New]: on the zero value Lock panics, and so does LockAll given a key.
+// A Set must not be copied after first use. Lock and LockAll panic, holding
+// nothing, on a key that is not equal to itself: a floating-point NaN, or an
+// interface value whose dynamic type is not comparable. Each panic is this
+// package's own fixed text, and names no part of the key.
 type Set[K comparable] struct {
 	m   map[K]*entry
 	cmp func(a, b K) int
