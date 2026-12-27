@@ -405,6 +405,7 @@ func gate(t *testing.T, f *httpserver.FailureLimiter, errs httpserver.ErrorRespo
 		if _, valid := credential(r); !valid {
 			w.WriteHeader(http.StatusUnauthorized)
 		}
+		_, _ = w.Write([]byte("handler"))
 	}))
 	return func(from, key string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
