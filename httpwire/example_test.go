@@ -133,10 +133,10 @@ func ExampleNew_adminSocket() {
 			},
 		},
 		Areas: []httpwire.Area{{Name: "admin", Description: "The server's own state."}},
-		// The admin socket serves its document, not the reference or the
-		// catalog, which belong to the public listener.
+		// The admin socket serves its document and its version, not the
+		// reference or the catalog, which belong to the public listener.
 		Adapters: []httpwire.AdapterUse{{
-			Adapter: &description, Mount: []string{httpwire.DocumentRow},
+			Adapter: &description, Mount: []string{httpwire.DocumentRow, httpwire.VersionRow},
 			Skip: []string{httpwire.ReferenceRow, httpwire.APICatalogRow},
 		}},
 	}

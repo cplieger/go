@@ -51,7 +51,7 @@ func TestTheBinderReadsAFieldUnderAnySpelling(t *testing.T) {
 		})
 		api := c.mustBuild(t)
 		start := func() *http.Request {
-			return request(http.MethodPost, "/api/jobs", `{"kind":"x"}`, "Wire-Version", httpwire.WireVersion(apiDoc(t)))
+			return request(http.MethodPost, "/api/jobs", `{"kind":"x"}`, "Wire-Version", "1.0")
 		}
 		if rec := answer(api, alias(start(), "Content-Type", "application/json")); rec.Code != http.StatusAccepted {
 			t.Errorf("a lowercase Content-Type answered %d %s, want 202", rec.Code, rec.Body)

@@ -112,7 +112,7 @@ func newRequestKinds(t *testing.T) *requestKindFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &requestKindFixture{log: &logSink{}, version: httpwire.WireVersion(doc)}
+	f := &requestKindFixture{log: &logSink{}, version: "1.0"}
 	bindings := []httpwire.Binding{
 		bindPartsHandler[runnerParams, noQ, noB, noH]("runners.delete", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			b, _ := io.ReadAll(r.Body)

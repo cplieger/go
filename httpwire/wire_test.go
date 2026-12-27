@@ -3,7 +3,6 @@ package httpwire_test
 import (
 	"context"
 	"net/http"
-	"os"
 	"strings"
 	"testing"
 
@@ -12,7 +11,7 @@ import (
 )
 
 // otherVersion is a well-formed wire version no fixture document has.
-const otherVersion = "0123456789abcdef"
+const otherVersion = "2.0"
 
 // wireRequests reach every kind of answer the fixture API writes: a row's
 // success of each kind, a refusal and the router's own answers.
@@ -31,10 +30,7 @@ var wireRequests = map[string]struct{ method, path, body string }{
 
 func TestEveryAnswerCarriesWireVersionAndRequestID(t *testing.T) {
 	api := newCase(t).mustBuild(t)
-	want := httpwire.WireVersion(apiDoc(t))
-	if len(want) != 16 {
-		t.Fatalf("fixture wire version %q", want)
-	}
+	const want = "1.0"
 	for name, tc := range wireRequests {
 		t.Run(name, func(t *testing.T) {
 			rec := serve(api, tc.method, tc.path, tc.body)
@@ -108,17 +104,19 @@ func TestRequestIDIsTheRequestsOwn(t *testing.T) {
 }
 
 func TestWriteWithAnotherWireVersionIsMismatch(t *testing.T) {
-	version := httpwire.WireVersion(apiDoc(t))
+	version := "1.0"
 	for name, tc := range map[string]struct {
 		method, path, body string
 		pins               []string
 	}{
-		"a table write":                   {http.MethodPut, "/api/settings", `{"name":"x"}`, []string{otherVersion}},
-		"a table write with a stale body": {http.MethodPut, "/api/settings", `{"title":"x"}`, []string{otherVersion}},
-		"a table write with an empty pin": {http.MethodPut, "/api/settings", `{"name":"x"}`, []string{""}},
-		"a table write with two pins":     {http.MethodPut, "/api/settings", `{"name":"x"}`, []string{version, otherVersion}},
-		"a Raw write":                     {http.MethodPost, "/api/archive/export", "", []string{otherVersion}},
-		"a table write in upper case":     {http.MethodPut, "/api/settings", `{"name":"x"}`, []string{strings.ToUpper(version)}},
+		"a table write":                                    {http.MethodPut, "/api/settings", `{"name":"x"}`, []string{otherVersion}},
+		"a table write with a stale body":                  {http.MethodPut, "/api/settings", `{"title":"x"}`, []string{otherVersion}},
+		"a table write with an empty pin":                  {http.MethodPut, "/api/settings", `{"name":"x"}`, []string{""}},
+		"a table write with the old form":                  {http.MethodPut, "/api/settings", `{"name":"x"}`, []string{"0123456789abcdef"}},
+		"a table write with two pins":                      {http.MethodPut, "/api/settings", `{"name":"x"}`, []string{version, otherVersion}},
+		"a table write with two pins, the served one last": {http.MethodPut, "/api/settings", `{"name":"x"}`, []string{otherVersion, version}},
+		"a Raw write":                                      {http.MethodPost, "/api/archive/export", "", []string{otherVersion}},
+		"a table write spelt otherwise":                    {http.MethodPut, "/api/settings", `{"name":"x"}`, []string{"1.00"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			o := newOrderCase(t)
@@ -226,14 +224,9 @@ func TestFeedPositionSeedsAFeedRowsSuccess(t *testing.T) {
 	}
 }
 
-// A Keyed write's record is bound to the document its client was built
-// from, so it must name that document's version.
+// A Keyed write's kept answer is for the program that sent it, so it must
+// name the version that program was built for.
 func TestKeyedWriteNamingNoWireVersionIsMismatch(t *testing.T) {
-	doc, err := os.ReadFile("testdata/openapi/keyed.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	version := httpwire.WireVersion(doc)
 	for name, pins := range map[string][]string{
 		"no pin":      nil,
 		"another pin": {"Wire-Version", otherVersion},
@@ -247,7 +240,7 @@ func TestKeyedWriteNamingNoWireVersionIsMismatch(t *testing.T) {
 			if n := kf.runsOf("jobs.quick"); n != 0 {
 				t.Errorf("the handler ran %d times", n)
 			}
-			rec = answer(kf.api, keyedRequest(http.MethodPost, "/api/jobs/quick", `{"kind":"a","size":1}`, testKey("w"), "Wire-Version", version))
+			rec = answer(kf.api, keyedRequest(http.MethodPost, "/api/jobs/quick", `{"kind":"a","size":1}`, testKey("w"), "Wire-Version", "1.0"))
 			if rec.Code != http.StatusOK || kf.runsOf("jobs.quick") != 1 {
 				t.Errorf("the key's first claim answered %d %q, runs %d; want the refusal to have claimed nothing", rec.Code, rec.Body.String(), kf.runsOf("jobs.quick"))
 			}

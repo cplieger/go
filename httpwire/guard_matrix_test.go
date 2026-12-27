@@ -112,7 +112,7 @@ func TestGuardMatrix(t *testing.T) {
 				tg := driveTargets[ep.Name]
 				header := slices.Clone(tg.header)
 				if ep.Keyed {
-					header = []string{"Idempotency-Key", testKey("matrix-" + strconv.Itoa(i)), "Wire-Version", httpwire.WireVersion(apiDoc(t))}
+					header = []string{"Idempotency-Key", testKey("matrix-" + strconv.Itoa(i)), "Wire-Version", "1.0"}
 				}
 				header = append(header, hPrincipal, p)
 				if p != "" && !strings.HasPrefix(p, "key:") && p != "revoked" && p != "store-down" && ep.Access.Class != httpwire.Public {

@@ -15,7 +15,7 @@ const mediaHTML = "text/html"
 // WithReference hands New the committed reference page wiregen rendered
 // from the WithSchema document. New requires it exactly when the table
 // mounts ReferenceRow, and refuses a page that is not UTF-8, lacks that
-// document's wire version marker in its first 4 KiB, or does not hold
+// document's digest in its first 4 KiB, or does not hold
 // exactly one bare <style> element, whose bytes the row's
 // Content-Security-Policy admits by hash.
 func WithReference(page []byte) Option {
@@ -49,10 +49,10 @@ func pageStyle(page []byte) ([]byte, bool) {
 	return page[open+len("<style>") : end], true
 }
 
-// pageVersion answers the wire version the page's meta tag names within
+// pageDigest answers the document digest the page's meta tag names within
 // its first 4 KiB, where wiregen writes it.
-func pageVersion(page []byte) (string, bool) {
-	const tag = `<meta name="wire-version" content="`
+func pageDigest(page []byte) (string, bool) {
+	const tag = `<meta name="document-digest" content="`
 	_, rest, ok := bytes.Cut(page[:min(len(page), 4096)], []byte(tag))
 	if !ok || len(rest) < 18 || string(rest[16:18]) != `">` {
 		return "", false
@@ -66,7 +66,7 @@ func pageVersion(page []byte) (string, bool) {
 }
 
 // reference refuses a mounted reference row with no page, a page with no
-// such row, and a page that is not valid UTF-8, names no wire version in
+// such row, and a page that is not valid UTF-8, names no document digest in
 // its first 4 KiB, names another than WithSchema's document's, or holds
 // other than one bare <style> and </style> pair, matched without case.
 func (c *newChecker) reference(bound map[string]*Binding) {
@@ -88,13 +88,13 @@ func (c *newChecker) reference(bound map[string]*Binding) {
 		return
 	}
 	page := c.o.reference
-	v, ok := pageVersion(page)
+	v, ok := pageDigest(page)
 	if !ok || !utf8.Valid(page) {
 		c.fail("the WithReference page is not one wiregen wrote: regenerate it")
 		return
 	}
-	if want := WireVersion(c.o.schema); c.o.schemaSet && v != want {
-		c.fail("the WithReference page was rendered from another document (wire version %s; WithSchema's is %s): regenerate both", v, want)
+	if want := DocumentDigest(c.o.schema); c.o.schemaSet && v != want {
+		c.fail("the WithReference page was rendered from another document (digest %s; WithSchema's is %s): regenerate both", v, want)
 	}
 	if _, ok := pageStyle(page); !ok {
 		c.fail("the WithReference page is not one wiregen wrote: it must hold exactly one <style> element; regenerate it")

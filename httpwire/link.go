@@ -15,7 +15,7 @@ import (
 func init() {
 	wirelink.Inspect = func(v any) wirelink.Built {
 		a, _ := v.(*API)
-		return wirelink.Built{Guard: a.o.guard, Version: a.version}
+		return wirelink.Built{Guard: a.o.guard, Version: a.version.String()}
 	}
 	wirelink.OwnerProblems = func(v any) []error {
 		o, _ := v.(*Owner)

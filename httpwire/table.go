@@ -246,6 +246,9 @@ type Table struct {
 	Schemes []Scheme
 	// GuardHeaders are the request headers only the guard reads.
 	GuardHeaders []GuardHeader
+	// Version is the API's version; zero is 1.0. docs/api-version.md says
+	// which change raises which number.
+	Version APIVersion
 	// MaxBody is the request body cap; zero is 64 KiB.
 	MaxBody int
 	// Window is how long a Keyed row with no Window of its own keeps an

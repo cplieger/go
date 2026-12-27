@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { decodeEnvelope } from "../envelope.js";
 import { createFakeServer, type GeneratedEndpoint, type RefuseOptions } from "./index.js";
 
-const WIRE = "0123456789abcdef";
+const WIRE = "3.4";
 const EPOCH = "0123456789abcdef0123456789abcdef";
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -584,7 +584,7 @@ function hello(text: string): Record<string, unknown> {
 
 const changed = { source: "store", epoch: EPOCH, rev: 3, kinds: ["budgets", "runs"] };
 const listening = {
-  feed: 1,
+  feed: 2,
   wire: WIRE,
   sources: [{ source: "store", epoch: EPOCH, floors: { runs: 2 } }],
 };
@@ -715,7 +715,7 @@ describe("stream", () => {
       "listening",
       "over 64 KiB",
       {
-        feed: 1,
+        feed: 2,
         sources: Array.from({ length: 1200 }, (_, n) => ({
           source: `s${String(n)}`,
           epoch: EPOCH,
@@ -723,47 +723,47 @@ describe("stream", () => {
         })),
       },
     ],
-    ["listening", "another feed format", { ...listening, feed: 2 }],
+    ["listening", "another feed format", { ...listening, feed: 3 }],
     ["listening", "no feed", { sources: [] }],
     ["listening", "a bad wire", { ...listening, wire: "ABCDEF0123456789" }],
     ["listening", "an extra member", { ...listening, rows: [] }],
-    ["listening", "sources not a list", { feed: 1, sources: {} }],
-    ["listening", "a source not an object", { feed: 1, sources: ["store"] }],
+    ["listening", "sources not a list", { feed: 2, sources: {} }],
+    ["listening", "a source not an object", { feed: 2, sources: ["store"] }],
     [
       "listening",
       "a repeated source",
-      { feed: 1, sources: [listening.sources[0], listening.sources[0]] },
+      { feed: 2, sources: [listening.sources[0], listening.sources[0]] },
     ],
     [
       "listening",
       "a source with an extra member",
-      { feed: 1, sources: [{ source: "store", epoch: EPOCH, floors: {}, rev: 1 }] },
+      { feed: 2, sources: [{ source: "store", epoch: EPOCH, floors: {}, rev: 1 }] },
     ],
     [
       "listening",
       "a bad epoch",
-      { feed: 1, sources: [{ source: "store", epoch: "x", floors: {} }] },
+      { feed: 2, sources: [{ source: "store", epoch: "x", floors: {} }] },
     ],
     [
       "listening",
       "floors not an object",
-      { feed: 1, sources: [{ source: "store", epoch: EPOCH, floors: [] }] },
+      { feed: 2, sources: [{ source: "store", epoch: EPOCH, floors: [] }] },
     ],
     [
       "listening",
       "a floor of 0",
-      { feed: 1, sources: [{ source: "store", epoch: EPOCH, floors: { runs: 0 } }] },
+      { feed: 2, sources: [{ source: "store", epoch: EPOCH, floors: { runs: 0 } }] },
     ],
     [
       "listening",
       "a floor kind outside the grammar",
-      { feed: 1, sources: [{ source: "store", epoch: EPOCH, floors: { "a-b": 1 } }] },
+      { feed: 2, sources: [{ source: "store", epoch: EPOCH, floors: { "a-b": 1 } }] },
     ],
     [
       "listening",
       "65 kinds over two sources",
       {
-        feed: 1,
+        feed: 2,
         sources: [
           {
             source: "a",
@@ -781,7 +781,7 @@ describe("stream", () => {
     [
       "listening",
       "65 kinds in one source",
-      { feed: 1, sources: [{ source: "a", epoch: EPOCH, floors: floors65 }] },
+      { feed: 2, sources: [{ source: "a", epoch: EPOCH, floors: floors65 }] },
     ],
   ];
 
@@ -801,13 +801,13 @@ describe("stream", () => {
       "the largest rev and 64 kinds",
       { ...changed, rev: 999_999_999_999_999, kinds: kinds65.slice(1) },
     ],
-    ["listening", "no wire, as an open hook writes it", { feed: 1, sources: listening.sources }],
-    ["listening", "no sources", { feed: 1, wire: WIRE, sources: [] }],
+    ["listening", "no wire, as an open hook writes it", { feed: 2, sources: listening.sources }],
+    ["listening", "no sources", { feed: 2, wire: WIRE, sources: [] }],
     [
       "listening",
       "64 kinds over two sources",
       {
-        feed: 1,
+        feed: 2,
         sources: [
           {
             source: "a",

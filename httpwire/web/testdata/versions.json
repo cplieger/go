@@ -1,0 +1,122 @@
+{
+  "versions": [
+    {
+      "text": "1.0",
+      "major": 1,
+      "minor": 0
+    },
+    {
+      "text": "3.4",
+      "major": 3,
+      "minor": 4
+    },
+    {
+      "text": "3.10",
+      "major": 3,
+      "minor": 10
+    },
+    {
+      "text": "999999.999999",
+      "major": 999999,
+      "minor": 999999
+    },
+    {
+      "text": ""
+    },
+    {
+      "text": "1"
+    },
+    {
+      "text": "1."
+    },
+    {
+      "text": ".1"
+    },
+    {
+      "text": "0.1"
+    },
+    {
+      "text": "01.0"
+    },
+    {
+      "text": "1.00"
+    },
+    {
+      "text": "+1.0"
+    },
+    {
+      "text": "1.+0"
+    },
+    {
+      "text": "-1.0"
+    },
+    {
+      "text": "1.-1"
+    },
+    {
+      "text": "1.0.0"
+    },
+    {
+      "text": " 1.0"
+    },
+    {
+      "text": "1.0 "
+    },
+    {
+      "text": "1.0\n"
+    },
+    {
+      "text": "v1.0"
+    },
+    {
+      "text": "1,0"
+    },
+    {
+      "text": "1000000.0"
+    },
+    {
+      "text": "1.1000000"
+    },
+    {
+      "text": "99999999999999999999.0"
+    },
+    {
+      "text": "١.0"
+    },
+    {
+      "text": "e3b0c44298fc1c14"
+    }
+  ],
+  "serves": [
+    {
+      "server": "3.9",
+      "built": "3.9",
+      "serves": true
+    },
+    {
+      "server": "3.10",
+      "built": "3.9",
+      "serves": true
+    },
+    {
+      "server": "3.8",
+      "built": "3.9",
+      "serves": false
+    },
+    {
+      "server": "4.0",
+      "built": "3.9",
+      "serves": false
+    },
+    {
+      "server": "2.9",
+      "built": "3.0",
+      "serves": false
+    },
+    {
+      "server": "3.0",
+      "built": "3.0",
+      "serves": true
+    }
+  ]
+}

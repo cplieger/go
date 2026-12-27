@@ -89,7 +89,7 @@ func cachingMiddleware(h http.Handler) http.Handler {
 
 func TestJSONAndRefusalsAreNoStore(t *testing.T) {
 	api := cachingMiddleware(newCase(t).mustBuild(t))
-	version := httpwire.WireVersion(apiDoc(t))
+	version := "1.0"
 	start := func(key string) *http.Request {
 		return request(http.MethodPost, "/api/jobs", `{"kind":"x"}`, "Idempotency-Key", key, "Wire-Version", version)
 	}

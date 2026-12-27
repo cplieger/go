@@ -36,7 +36,7 @@ type API struct {
 	// tests set them, through wirelink, to hold Contract to answers no
 	// binder writes.
 	scripts map[string]http.Handler
-	version string
+	version APIVersion
 	// link is the Link field line every answer carries, "" when the table
 	// mounts no description row.
 	link string
@@ -63,6 +63,7 @@ func New(t *Table, bs []Binding, opts ...Option) (*API, error) {
 	c := &newChecker{t: d, o: &o, errs: errs}
 	bound := c.bindings(bs)
 	c.options()
+	c.appVersion(bound)
 	c.document()
 	c.reference(bound)
 	link := c.descriptions(bound)
@@ -72,12 +73,12 @@ func New(t *Table, bs []Binding, opts ...Option) (*API, error) {
 		return nil, errors.Join(c.errs...)
 	}
 	a := &API{
-		table: d, logger: o.logger, sealer: s, version: WireVersion(o.schema), link: link, o: o, mux: http.NewServeMux(),
+		table: d, logger: o.logger, sealer: s, version: d.Version, link: link, o: o, mux: http.NewServeMux(),
 		idem: newKeyedRuns(o.idem, lim),
 	}
 	for i := range d.Endpoints {
 		ep := &d.Endpoints[i]
-		a.mux.Handle(pattern(d, ep), &route{Handler: a.rowHandler(ep, bound[ep.Name]), ep: ep, own: ownCodes(ep)})
+		a.mux.Handle(pattern(d, ep), &route{Handler: a.rowHandler(ep, bound[ep.Name]), ep: ep, own: ownCodes(ep), version: bound[ep.Name].version})
 	}
 	return a, nil
 }
@@ -90,11 +91,13 @@ type route struct {
 	http.Handler
 	ep  *Endpoint
 	own []errcode.Code // the row's handler and owner codes
+	// version marks VersionRow.
+	version bool
 }
 
 // ServeHTTP answers upgrade_required for a client below the floor, or one
-// without Client-Version where the floor requires it, before routing, then
-// a row, or method_not_allowed with Allow when the path is a
+// without Client-Version where the floor requires it, before routing but
+// for VersionRow, then a row, or method_not_allowed with Allow when the path is a
 // row's under another method or a HEAD would reach a SetsCredential row,
 // or not_found. Every answer goes through one wireWriter. It sets
 // r.Pattern to the row's pattern when a row answers, else to "", as
@@ -110,7 +113,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer func() { caller.Pattern = pattern }()
 	r, id := requestIDOf(r)
 	r = withMark(r)
-	cw := &wireWriter{w: w, hint: &hintCell{}, mark: markOf(r), version: a.version, link: a.link, id: id, in: r}
+	cw := &wireWriter{w: w, hint: &hintCell{}, mark: markOf(r), version: a.version.String(), link: a.link, id: id, in: r}
 	cw.log = func(msg string) { a.log().ErrorContext(r.Context(), msg) }
 	w = cw
 	r = r.WithContext(context.WithValue(r.Context(), hintKey{}, cw.hint))
@@ -344,7 +347,7 @@ func (a *API) decoded(ep *Endpoint, b *Binding) http.Handler {
 			e = a.typed(r, ep, d)
 		}
 		if e != nil {
-			a.table.Catalog.WriteError(w, r, e)
+			a.refuseRequest(w, r, ep, e)
 			return
 		}
 		if len(ep.Changes) > 0 {
@@ -353,6 +356,17 @@ func (a *API) decoded(ep *Endpoint, b *Binding) http.Handler {
 		handBody(aw, w, r, d, body, upload, limit)
 		a.run(aw, r, b, d)
 	})
+}
+
+// refuseRequest answers e, a refusal of r's bytes, or wire_mismatch to a
+// Keyed write for a version not served, which explains e and is the one
+// refusal a client built for that version reads.
+func (a *API) refuseRequest(w http.ResponseWriter, r *http.Request, ep *Endpoint, e *Error) {
+	if built, _, _ := builtFor(r.Header); ep.Keyed && !a.version.Serves(built) {
+		a.misfit(w, r, built)
+		return
+	}
+	a.table.Catalog.WriteError(w, r, e)
 }
 
 // uploadPresent refuses an upload over limit by its declared length, and
@@ -526,26 +540,6 @@ func (a *API) runJSON(aw *wireWriter, r *http.Request, b *Binding, d *decoded) {
 	run(aw, r)
 }
 
-// wireCheck refuses a write built for another wire version. A Keyed write
-// must name one, since its record is only meaningful under the document its
-// client was built from; another write naming none passes.
-func (a *API) wireCheck(keyed bool, next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		vs := field.Values(r.Header, headerWireVersion)
-		if keyed && len(vs) == 0 {
-			a.table.Catalog.WriteError(w, r, &Error{Code: CodeWireMismatch, Message: "a keyed write must name the version of this API it was built for"})
-			return
-		}
-		for _, v := range vs {
-			if v != a.version {
-				a.table.Catalog.WriteError(w, r, &Error{Code: CodeWireMismatch, Message: "the request was built for another version of this API"})
-				return
-			}
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
 // wire reads what a request's fingerprint covers, refusing it only by its
 // bytes: the path values, the query and declared headers as sent, the media
 // type, the body to one strict JSON value, If-Match and the Idempotency-Key. It
@@ -667,11 +661,19 @@ func (a *API) belowFloor(w http.ResponseWriter, r *http.Request) bool {
 	f := a.o.floor
 	values := field.Values(r.Header, HeaderClientVersion)
 	missing := len(values) == 0 && f.Required != nil && f.Required(r) && !a.followed(r)
-	if !missing && !slices.ContainsFunc(values, f.Below) {
+	if !missing && !slices.ContainsFunc(values, f.Below) || a.asksVersion(r) {
 		return false
 	}
 	a.table.Catalog.WriteError(w, r, &Error{Code: CodeUpgradeRequired, Message: f.Message})
 	return true
+}
+
+// asksVersion reports whether r reaches VersionRow, where a client too old
+// for this server learns what it has.
+func (a *API) asksVersion(r *http.Request) bool {
+	h, _ := a.mux.Handler(r)
+	rt, ok := h.(*route)
+	return ok && rt.version
 }
 
 // followed reports whether r reaches a row a browser calls by itself, a
@@ -820,6 +822,9 @@ func (c *newChecker) bindings(app []Binding) map[string]*Binding {
 			if own.reference {
 				own.produce = serve(referenceHandler(c.o.reference))
 			}
+			if own.version {
+				own = versionBinding(VersionAnswer{API: c.t.Version.String(), App: c.o.appVersion})
+			}
 			bound[b.name] = &own
 		}
 	}
@@ -904,6 +909,21 @@ func (c *newChecker) idempotency() idemLimits {
 		c.fail("WithIdempotency: %s", p)
 	}
 	return l
+}
+
+// appVersion checks WithAppVersion's text and that the row giving it out is
+// mounted.
+func (c *newChecker) appVersion(bound map[string]*Binding) {
+	v := c.o.appVersion
+	if v == "" {
+		return
+	}
+	if len(v) > maxAppVersion || strings.ContainsFunc(v, func(r rune) bool { return r < '!' || r > '~' }) {
+		c.fail("WithAppVersion's text must be 1 to %d visible ASCII characters", maxAppVersion)
+	}
+	if b := bound[VersionRow]; b == nil || !b.version {
+		c.fail("WithAppVersion is set, but the table mounts no %s as DescriptionAdapter binds it", VersionRow)
+	}
 }
 
 // principal names the first row that needs WithCursorOwner missing;
@@ -1024,7 +1044,7 @@ func (c *newChecker) sealer() *sealed.Sealer {
 }
 
 // document refuses a New given no WithSchema: the document the API serves
-// and hashes into its wire version.
+// under its table's Version.
 func (c *newChecker) document() {
 	if !c.o.schemaSet {
 		c.fail("New needs WithSchema: the table's committed OpenAPI document")

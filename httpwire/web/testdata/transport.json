@@ -1,5 +1,5 @@
 {
-  "wireVersion": "0123456789abcdef",
+  "wireVersion": "3.4",
   "errorCodes": {
     "account_mismatch": {
       "status": 409,
@@ -39,7 +39,7 @@
     },
     "idempotency_key_reused": {
       "status": 422,
-      "remediation": "This key was used for a different request. Correct the request and resend it under its own key, or use a new key only for a different action.",
+      "remediation": "This key was used for a different request, or by this program before it was updated. Read what the first request did; then correct the request and resend it under its own key, or use a new key only for a different action.",
       "noEffect": true,
       "preLookup": false
     },
@@ -87,7 +87,7 @@
     },
     "wire_mismatch": {
       "status": 409,
-      "remediation": "Reload the client: the server's API changed since it loaded.",
+      "remediation": "Reload the page, or update the program: it was built for a version of the API this server does not have.",
       "noEffect": true,
       "preLookup": true
     }
@@ -263,7 +263,7 @@
               "Accept": "application/json",
               "Content-Type": "application/json",
               "If-Match": "\"0123456789abcdef.7\"",
-              "Wire-Version": "0123456789abcdef"
+              "Wire-Version": "3.4"
             }
           },
           "answer": {
@@ -346,7 +346,7 @@
               "Accept": "application/json",
               "Content-Type": "application/json",
               "If-Match": "\"0123456789abcdef.7\"",
-              "Wire-Version": "0123456789abcdef"
+              "Wire-Version": "3.4"
             }
           },
           "answer": {
@@ -465,7 +465,7 @@
               "Accept": "application/json",
               "Content-Type": "application/json",
               "If-Match": "\"0123456789abcdef.7\"",
-              "Wire-Version": "0123456789abcdef"
+              "Wire-Version": "3.4"
             }
           },
           "answer": {
@@ -544,7 +544,7 @@
               "Accept": "application/json",
               "Content-Type": "application/json",
               "If-Match": "\"0123456789abcdef.7\"",
-              "Wire-Version": "0123456789abcdef"
+              "Wire-Version": "3.4"
             }
           },
           "answer": {
@@ -624,7 +624,7 @@
               "Accept": "application/json",
               "Content-Type": "application/json",
               "Idempotency-Key": "\"00000000-0000-4000-8000-000000000000\"",
-              "Wire-Version": "0123456789abcdef"
+              "Wire-Version": "3.4"
             }
           },
           "answer": {
@@ -708,7 +708,7 @@
               "Accept": "application/json",
               "Content-Type": "application/json",
               "Idempotency-Key": "\"00000000-0000-4000-8000-000000000000\"",
-              "Wire-Version": "0123456789abcdef"
+              "Wire-Version": "3.4"
             }
           },
           "answer": {
@@ -793,7 +793,7 @@
               "Accept": "application/json",
               "Content-Type": "application/json",
               "Idempotency-Key": "\"00000000-0000-4000-8000-000000000000\"",
-              "Wire-Version": "0123456789abcdef"
+              "Wire-Version": "3.4"
             }
           },
           "answer": {
@@ -877,7 +877,7 @@
               "Accept": "application/json",
               "Content-Type": "application/json",
               "Idempotency-Key": "\"00000000-0000-4000-8000-000000000000\"",
-              "Wire-Version": "0123456789abcdef"
+              "Wire-Version": "3.4"
             }
           },
           "answer": {
@@ -959,7 +959,7 @@
               "Accept": "application/json",
               "Content-Type": "application/json",
               "Idempotency-Key": "\"00000000-0000-4000-8000-000000000000\"",
-              "Wire-Version": "0123456789abcdef"
+              "Wire-Version": "3.4"
             }
           },
           "answer": {
@@ -967,7 +967,7 @@
             "status": 412,
             "headers": {
               "Content-Type": "application/json",
-              "Wire-Version": "0123456789abcdef",
+              "Wire-Version": "3.4",
               "X-Request-Id": "req-1"
             },
             "body": "{\"code\":\"stale_version\",\"message\":\"stale version\",\"remediation\":\"Read the row again, reapply the change, and resend with the new tag.\",\"request_id\":\"req-1\"}"
@@ -1098,7 +1098,7 @@
             "status": 202,
             "headers": {
               "Content-Type": "application/json",
-              "Wire-Version": "0123456789abcdef",
+              "Wire-Version": "3.4",
               "X-Request-Id": "req-1"
             },
             "body": "{\"kind\":\"jobs\"}"
@@ -1141,7 +1141,7 @@
             "status": 500,
             "headers": {
               "Content-Type": "text/plain; charset=utf-8",
-              "Wire-Version": "0123456789abcdef",
+              "Wire-Version": "3.4",
               "X-Request-Id": "req-1"
             },
             "body": "oops"
@@ -1216,7 +1216,7 @@
               "Accept": "application/json",
               "Content-Type": "application/json",
               "Idempotency-Key": "\"00000000-0000-4000-8000-000000000000\"",
-              "Wire-Version": "0123456789abcdef"
+              "Wire-Version": "3.4"
             }
           },
           "answer": {
@@ -1224,7 +1224,7 @@
             "status": 202,
             "headers": {
               "Content-Type": "application/json",
-              "Wire-Version": "0123456789abcdef",
+              "Wire-Version": "3.4",
               "X-Request-Id": "req-1"
             },
             "body": "{\"id\":\"u1\",\"name\":\"ada\"}"
@@ -1267,7 +1267,7 @@
             "status": 200,
             "headers": {
               "Content-Type": "application/json",
-              "Wire-Version": "0123456789abcdef",
+              "Wire-Version": "3.4",
               "X-Request-Id": "req-1"
             },
             "body": "{\"id\":\"n1\",\"text\":\"first\"}"
@@ -1384,7 +1384,7 @@
             "status": 200,
             "headers": {
               "Content-Type": "application/json",
-              "Wire-Version": "0123456789abcdef",
+              "Wire-Version": "3.4",
               "X-Request-Id": "req-1"
             },
             "body": "{\"id\":\"n1\",\"text\":\"first\",\"tag\":\"0123456789abcdef.7\"}"
@@ -1582,7 +1582,7 @@
               "Accept": "application/json",
               "Content-Type": "application/json",
               "Idempotency-Key": "\"00000000-0000-4000-8000-000000000000\"",
-              "Wire-Version": "0123456789abcdef"
+              "Wire-Version": "3.4"
             }
           },
           "answer": {
@@ -1659,14 +1659,14 @@
               "Accept": "application/json",
               "Content-Type": "application/json",
               "If-Match": "\"0123456789abcdef.7\"",
-              "Wire-Version": "0123456789abcdef"
+              "Wire-Version": "3.4"
             }
           },
           "answer": {
             "kind": "refuse",
             "code": "wire_mismatch",
             "headers": {
-              "Wire-Version": "fedcba9876543210"
+              "Wire-Version": "4.0"
             }
           }
         }
@@ -1742,14 +1742,14 @@
               "Accept": "application/json",
               "Content-Type": "application/json",
               "If-Match": "\"0123456789abcdef.7\"",
-              "Wire-Version": "0123456789abcdef"
+              "Wire-Version": "3.4"
             }
           },
           "answer": {
             "kind": "refuse",
             "code": "bad_body",
             "headers": {
-              "Wire-Version": "fedcba9876543210"
+              "Wire-Version": "4.0"
             }
           }
         }
@@ -1822,7 +1822,7 @@
               "Accept": "application/json",
               "Content-Type": "application/json",
               "If-Match": "\"0123456789abcdef.7\"",
-              "Wire-Version": "0123456789abcdef"
+              "Wire-Version": "3.4"
             }
           },
           "answer": {
@@ -1830,7 +1830,7 @@
             "status": 409,
             "headers": {
               "Content-Type": "application/json",
-              "Wire-Version": "fedcba9876543210"
+              "Wire-Version": "4.0"
             },
             "body": "{\"code\":\"conflict\",\"message\":\"x\",\"remediation\":\"x\",\"request_id\":\"r\"}"
           }
@@ -1904,7 +1904,7 @@
               "Accept": "application/json",
               "Content-Type": "application/json",
               "If-Match": "\"0123456789abcdef.7\"",
-              "Wire-Version": "0123456789abcdef"
+              "Wire-Version": "3.4"
             }
           },
           "answer": {
@@ -1912,7 +1912,7 @@
             "status": 409,
             "headers": {
               "Content-Type": "application/json",
-              "Wire-Version": "fedcba9876543210"
+              "Wire-Version": "4.0"
             },
             "body": "{\"code\":"
           }
@@ -1986,7 +1986,7 @@
               "Accept": "application/json",
               "Content-Type": "application/json",
               "If-Match": "\"0123456789abcdef.7\"",
-              "Wire-Version": "0123456789abcdef"
+              "Wire-Version": "3.4"
             }
           },
           "answer": {
@@ -1995,7 +1995,7 @@
             "status": 409,
             "headers": {
               "Content-Type": "application/json",
-              "Wire-Version": "fedcba9876543210"
+              "Wire-Version": "4.0"
             },
             "body": "{\"code\":\"wire_mismatch\",\"message\":\"x\",\"remediation\":\"x\",\"request_id\":\"r\"}"
           }
@@ -2069,14 +2069,14 @@
               "Accept": "application/json",
               "Content-Type": "application/json",
               "If-Match": "\"0123456789abcdef.7\"",
-              "Wire-Version": "0123456789abcdef"
+              "Wire-Version": "3.4"
             }
           },
           "answer": {
             "kind": "refuse",
             "code": "wire_mismatch",
             "headers": {
-              "Wire-Version": "fedcba9876543210"
+              "Wire-Version": "4.0"
             }
           }
         }
@@ -2153,7 +2153,7 @@
               "Accept": "application/json",
               "Content-Type": "application/json",
               "If-Match": "\"0123456789abcdef.7\"",
-              "Wire-Version": "0123456789abcdef"
+              "Wire-Version": "3.4"
             }
           },
           "answer": {
@@ -2161,7 +2161,7 @@
             "status": 409,
             "headers": {
               "Content-Type": "text/plain; charset=utf-8",
-              "Wire-Version": "fedcba9876543210"
+              "Wire-Version": "4.0"
             },
             "body": "conflict"
           }
@@ -2305,7 +2305,7 @@
                     "Accept": "application/json",
                     "Content-Type": "application/json",
                     "If-Match": "\"0123456789abcdef.7\"",
-                    "Wire-Version": "0123456789abcdef"
+                    "Wire-Version": "3.4"
                   }
                 },
                 "answer": {
@@ -2378,7 +2378,7 @@
                     "Accept": "application/json",
                     "Content-Type": "application/json",
                     "If-Match": "\"0123456789abcdef.7\"",
-                    "Wire-Version": "0123456789abcdef"
+                    "Wire-Version": "3.4"
                   }
                 },
                 "answer": {
@@ -2416,7 +2416,7 @@
                     "tag": "0123456789abcdef.7"
                   },
                   "headers": {
-                    "Wire-Version": "0123456789ABCDEF"
+                    "Wire-Version": "3.04"
                   }
                 }
               }
@@ -2439,7 +2439,7 @@
                   "kind": "refuse",
                   "code": "not_found",
                   "headers": {
-                    "Wire-Version": "0123456789ABCDEF"
+                    "Wire-Version": "3.04"
                   }
                 }
               }
@@ -2503,7 +2503,7 @@
                     "Accept": "application/json",
                     "Content-Type": "application/json",
                     "If-Match": "\"0123456789abcdef.7\"",
-                    "Wire-Version": "0123456789abcdef"
+                    "Wire-Version": "3.4"
                   }
                 },
                 "answer": {
@@ -2515,7 +2515,7 @@
                     "tag": "0123456789abcdef.7"
                   },
                   "headers": {
-                    "Wire-Version": "0123456789ABCDEF"
+                    "Wire-Version": "3.04"
                   }
                 }
               }
@@ -2576,14 +2576,14 @@
                     "Accept": "application/json",
                     "Content-Type": "application/json",
                     "If-Match": "\"0123456789abcdef.7\"",
-                    "Wire-Version": "0123456789abcdef"
+                    "Wire-Version": "3.4"
                   }
                 },
                 "answer": {
                   "kind": "refuse",
                   "code": "stale_version",
                   "headers": {
-                    "Wire-Version": "0123456789ABCDEF"
+                    "Wire-Version": "3.04"
                   }
                 }
               }
@@ -2614,7 +2614,7 @@
                     "tag": "0123456789abcdef.7"
                   },
                   "headers": {
-                    "Wire-Version": "0123456789abcdef, 0123456789abcdef"
+                    "Wire-Version": "3.4, 3.4"
                   }
                 }
               }
@@ -2637,7 +2637,7 @@
                   "kind": "refuse",
                   "code": "not_found",
                   "headers": {
-                    "Wire-Version": "0123456789abcdef, 0123456789abcdef"
+                    "Wire-Version": "3.4, 3.4"
                   }
                 }
               }
@@ -2701,7 +2701,7 @@
                     "Accept": "application/json",
                     "Content-Type": "application/json",
                     "If-Match": "\"0123456789abcdef.7\"",
-                    "Wire-Version": "0123456789abcdef"
+                    "Wire-Version": "3.4"
                   }
                 },
                 "answer": {
@@ -2713,7 +2713,7 @@
                     "tag": "0123456789abcdef.7"
                   },
                   "headers": {
-                    "Wire-Version": "0123456789abcdef, 0123456789abcdef"
+                    "Wire-Version": "3.4, 3.4"
                   }
                 }
               }
@@ -2774,14 +2774,14 @@
                     "Accept": "application/json",
                     "Content-Type": "application/json",
                     "If-Match": "\"0123456789abcdef.7\"",
-                    "Wire-Version": "0123456789abcdef"
+                    "Wire-Version": "3.4"
                   }
                 },
                 "answer": {
                   "kind": "refuse",
                   "code": "stale_version",
                   "headers": {
-                    "Wire-Version": "0123456789abcdef, 0123456789abcdef"
+                    "Wire-Version": "3.4, 3.4"
                   }
                 }
               }
@@ -2812,7 +2812,7 @@
                     "tag": "0123456789abcdef.7"
                   },
                   "headers": {
-                    "Wire-Version": "fedcba9876543210"
+                    "Wire-Version": "4.0"
                   }
                 }
               }
@@ -2847,7 +2847,7 @@
                   "kind": "refuse",
                   "code": "not_found",
                   "headers": {
-                    "Wire-Version": "fedcba9876543210"
+                    "Wire-Version": "4.0"
                   }
                 }
               }
@@ -2918,7 +2918,7 @@
                     "Accept": "application/json",
                     "Content-Type": "application/json",
                     "If-Match": "\"0123456789abcdef.7\"",
-                    "Wire-Version": "0123456789abcdef"
+                    "Wire-Version": "3.4"
                   }
                 },
                 "answer": {
@@ -2930,7 +2930,7 @@
                     "tag": "0123456789abcdef.7"
                   },
                   "headers": {
-                    "Wire-Version": "fedcba9876543210"
+                    "Wire-Version": "4.0"
                   }
                 }
               }
@@ -2994,20 +2994,284 @@
                     "Accept": "application/json",
                     "Content-Type": "application/json",
                     "If-Match": "\"0123456789abcdef.7\"",
-                    "Wire-Version": "0123456789abcdef"
+                    "Wire-Version": "3.4"
                   }
                 },
                 "answer": {
                   "kind": "refuse",
                   "code": "stale_version",
                   "headers": {
-                    "Wire-Version": "fedcba9876543210"
+                    "Wire-Version": "4.0"
                   }
                 }
               }
             ],
             "want": {
               "status": 412
+            },
+            "calls": {
+              "onWireChanged": 1
+            }
+          }
+        },
+        {
+          "name": "a read's success, a later addition",
+          "patch": {
+            "exchanges": [
+              {
+                "request": {
+                  "method": "GET",
+                  "path": "/api/notes/n1",
+                  "headers": {
+                    "Accept": "application/json"
+                  }
+                },
+                "answer": {
+                  "kind": "answer",
+                  "status": 200,
+                  "data": {
+                    "id": "n1",
+                    "text": "first",
+                    "tag": "0123456789abcdef.7"
+                  },
+                  "headers": {
+                    "Wire-Version": "3.5"
+                  }
+                }
+              }
+            ],
+            "want": {
+              "ok": true,
+              "data": {
+                "id": "n1",
+                "text": "first",
+                "tag": "0123456789abcdef.7"
+              },
+              "failure": null
+            }
+          }
+        },
+        {
+          "name": "a read's refusal, a later addition",
+          "patch": {
+            "exchanges": [
+              {
+                "request": {
+                  "method": "GET",
+                  "path": "/api/notes/n1",
+                  "headers": {
+                    "Accept": "application/json"
+                  }
+                },
+                "answer": {
+                  "kind": "refuse",
+                  "code": "not_found",
+                  "headers": {
+                    "Wire-Version": "3.5"
+                  }
+                }
+              }
+            ],
+            "want": {
+              "failure": "http",
+              "status": 404,
+              "code": "not_found",
+              "noEffect": true,
+              "preLookup": false
+            }
+          }
+        },
+        {
+          "name": "a write's success, a later addition",
+          "patch": {
+            "spec": {
+              "method": "PUT",
+              "operation": "notes.save",
+              "route": "PUT /api/notes/{id}",
+              "headers": {
+                "If-Match": "\"0123456789abcdef.7\""
+              },
+              "body": {
+                "kind": "json",
+                "value": {
+                  "text": "second"
+                }
+              },
+              "codes": [
+                "account_mismatch",
+                "bad_body",
+                "if_match_invalid",
+                "if_match_required",
+                "not_found",
+                "outcome_unknown",
+                "stale_version",
+                "store_unavailable",
+                "wire_mismatch"
+              ],
+              "noEffect": [
+                "account_mismatch",
+                "bad_body",
+                "if_match_invalid",
+                "if_match_required",
+                "not_found",
+                "stale_version",
+                "store_unavailable",
+                "wire_mismatch"
+              ],
+              "preLookup": [
+                "account_mismatch",
+                "bad_body",
+                "if_match_invalid",
+                "if_match_required",
+                "wire_mismatch"
+              ]
+            },
+            "exchanges": [
+              {
+                "request": {
+                  "method": "PUT",
+                  "path": "/api/notes/n1",
+                  "headers": {
+                    "Accept": "application/json",
+                    "Content-Type": "application/json",
+                    "If-Match": "\"0123456789abcdef.7\"",
+                    "Wire-Version": "3.4"
+                  }
+                },
+                "answer": {
+                  "kind": "answer",
+                  "status": 200,
+                  "data": {
+                    "id": "n1",
+                    "text": "first",
+                    "tag": "0123456789abcdef.7"
+                  },
+                  "headers": {
+                    "Wire-Version": "3.5"
+                  }
+                }
+              }
+            ],
+            "want": {
+              "ok": true,
+              "data": {
+                "id": "n1",
+                "text": "first",
+                "tag": "0123456789abcdef.7"
+              },
+              "failure": null
+            }
+          }
+        },
+        {
+          "name": "a write's refusal, a later addition",
+          "patch": {
+            "spec": {
+              "method": "PUT",
+              "operation": "notes.save",
+              "route": "PUT /api/notes/{id}",
+              "headers": {
+                "If-Match": "\"0123456789abcdef.7\""
+              },
+              "body": {
+                "kind": "json",
+                "value": {
+                  "text": "second"
+                }
+              },
+              "codes": [
+                "account_mismatch",
+                "bad_body",
+                "if_match_invalid",
+                "if_match_required",
+                "not_found",
+                "outcome_unknown",
+                "stale_version",
+                "store_unavailable",
+                "wire_mismatch"
+              ],
+              "noEffect": [
+                "account_mismatch",
+                "bad_body",
+                "if_match_invalid",
+                "if_match_required",
+                "not_found",
+                "stale_version",
+                "store_unavailable",
+                "wire_mismatch"
+              ],
+              "preLookup": [
+                "account_mismatch",
+                "bad_body",
+                "if_match_invalid",
+                "if_match_required",
+                "wire_mismatch"
+              ]
+            },
+            "exchanges": [
+              {
+                "request": {
+                  "method": "PUT",
+                  "path": "/api/notes/n1",
+                  "headers": {
+                    "Accept": "application/json",
+                    "Content-Type": "application/json",
+                    "If-Match": "\"0123456789abcdef.7\"",
+                    "Wire-Version": "3.4"
+                  }
+                },
+                "answer": {
+                  "kind": "refuse",
+                  "code": "stale_version",
+                  "headers": {
+                    "Wire-Version": "3.5"
+                  }
+                }
+              }
+            ],
+            "want": {
+              "failure": "http",
+              "status": 412,
+              "code": "stale_version",
+              "noEffect": true,
+              "preLookup": false
+            }
+          }
+        },
+        {
+          "name": "a read's success, an older server",
+          "patch": {
+            "exchanges": [
+              {
+                "request": {
+                  "method": "GET",
+                  "path": "/api/notes/n1",
+                  "headers": {
+                    "Accept": "application/json"
+                  }
+                },
+                "answer": {
+                  "kind": "answer",
+                  "status": 200,
+                  "data": {
+                    "id": "n1",
+                    "text": "first",
+                    "tag": "0123456789abcdef.7"
+                  },
+                  "headers": {
+                    "Wire-Version": "3.3"
+                  }
+                }
+              }
+            ],
+            "want": {
+              "ok": true,
+              "data": {
+                "id": "n1",
+                "text": "first",
+                "tag": "0123456789abcdef.7"
+              },
+              "failure": null
             },
             "calls": {
               "onWireChanged": 1
@@ -3075,7 +3339,7 @@
               "Accept": "application/json",
               "Content-Type": "application/json",
               "If-Match": "\"0123456789abcdef.7\"",
-              "Wire-Version": "0123456789abcdef"
+              "Wire-Version": "3.4"
             }
           },
           "answer": {
@@ -3152,7 +3416,7 @@
               "Accept": "application/json",
               "Content-Type": "application/json",
               "If-Match": "\"0123456789abcdef.7\"",
-              "Wire-Version": "0123456789abcdef"
+              "Wire-Version": "3.4"
             }
           },
           "answer": {
@@ -3297,7 +3561,7 @@
             "status": 200,
             "headers": {
               "Content-Type": "text/html",
-              "Wire-Version": "0123456789abcdef",
+              "Wire-Version": "3.4",
               "X-Request-Id": "req-1"
             },
             "body": "<html><body>Sign in</body></html>"
@@ -3339,7 +3603,7 @@
             "kind": "raw",
             "status": 304,
             "headers": {
-              "Wire-Version": "0123456789abcdef"
+              "Wire-Version": "3.4"
             },
             "body": ""
           }
@@ -3410,14 +3674,14 @@
               "Accept": "application/json",
               "Content-Type": "application/json",
               "If-Match": "\"0123456789abcdef.7\"",
-              "Wire-Version": "0123456789abcdef"
+              "Wire-Version": "3.4"
             }
           },
           "answer": {
             "kind": "raw",
             "status": 304,
             "headers": {
-              "Wire-Version": "0123456789abcdef"
+              "Wire-Version": "3.4"
             },
             "body": ""
           }
@@ -3459,7 +3723,7 @@
             "status": 200,
             "headers": {
               "Content-Type": "text/plain",
-              "Wire-Version": "0123456789abcdef"
+              "Wire-Version": "3.4"
             },
             "body": "{\"id\":\"n1\",\"text\":\"first\",\"tag\":\"0123456789abcdef.7\"}"
           }
@@ -3501,7 +3765,7 @@
             "status": 200,
             "headers": {
               "Content-Type": "application/json",
-              "Wire-Version": "0123456789abcdef",
+              "Wire-Version": "3.4",
               "X-Request-Id": "req-1"
             },
             "body": "{\"id\":\"n1\","
@@ -3545,7 +3809,7 @@
             "status": 200,
             "headers": {
               "Content-Type": "application/octet-stream",
-              "Wire-Version": "0123456789abcdef"
+              "Wire-Version": "3.4"
             },
             "body": "hello"
           }
@@ -3586,7 +3850,7 @@
             "kind": "raw",
             "status": 300,
             "headers": {
-              "Wire-Version": "0123456789abcdef"
+              "Wire-Version": "3.4"
             },
             "body": ""
           }
@@ -3630,7 +3894,7 @@
             "kind": "raw",
             "status": 304,
             "headers": {
-              "Wire-Version": "0123456789abcdef"
+              "Wire-Version": "3.4"
             },
             "body": ""
           }
@@ -4635,7 +4899,7 @@
             "status": 200,
             "headers": {
               "Content-Type": "text/plain",
-              "Wire-Version": "0123456789abcdef"
+              "Wire-Version": "3.4"
             },
             "body": "hello world"
           }
@@ -4678,7 +4942,7 @@
             "status": 200,
             "headers": {
               "Content-Type": "text/plain",
-              "Wire-Version": "0123456789abcdef"
+              "Wire-Version": "3.4"
             },
             "body": ""
           }
@@ -4721,7 +4985,7 @@
             "status": 200,
             "headers": {
               "Content-Type": "text/plain; charset=utf-8",
-              "Wire-Version": "0123456789abcdef"
+              "Wire-Version": "3.4"
             },
             "body": "hello"
           }
@@ -4847,7 +5111,7 @@
               "Accept": "application/json",
               "Content-Type": "application/json",
               "If-Match": "\"0123456789abcdef.7\"",
-              "Wire-Version": "0123456789abcdef"
+              "Wire-Version": "3.4"
             }
           },
           "answer": {
@@ -4920,7 +5184,7 @@
               "Accept": "application/json",
               "Content-Type": "application/json",
               "If-Match": "\"0123456789abcdef.7\"",
-              "Wire-Version": "0123456789abcdef"
+              "Wire-Version": "3.4"
             }
           },
           "answer": {
@@ -4969,7 +5233,7 @@
             "status": 200,
             "headers": {
               "Content-Type": "application/json",
-              "Wire-Version": "0123456789abcdef",
+              "Wire-Version": "3.4",
               "X-Request-Id": "req-1"
             },
             "body": "{\"id\":\"n1\",\"text\":\"first\",\"tag\":\"0123456789abcdef.7\"}",
@@ -5061,7 +5325,7 @@
             "status": 200,
             "headers": {
               "Content-Type": "application/json",
-              "Wire-Version": "0123456789abcdef",
+              "Wire-Version": "3.4",
               "X-Request-Id": "req-1"
             },
             "body": "eyJpZCI6Im4xIiwidGV4dCI6Iv8iLCJ0YWciOiJ0In0=",
@@ -5105,7 +5369,7 @@
             "status": 404,
             "headers": {
               "Content-Type": "application/json",
-              "Wire-Version": "0123456789abcdef",
+              "Wire-Version": "3.4",
               "X-Request-Id": "req-1"
             },
             "body": "eyJjb2RlIjoibm90X2ZvdW5kIiwibWVzc2FnZSI6Im5vIP8gbm90ZSIsInJlbWVkaWF0aW9uIjoiQ2hlY2sgdGhlIHBhdGg7IG5vdGhpbmcgaXMgc2VydmVkIGF0IGl0LiIsInJlcXVlc3RfaWQiOiJyZXEtMSJ9",
@@ -5149,7 +5413,7 @@
             "status": 200,
             "headers": {
               "Content-Type": "application/json",
-              "Wire-Version": "0123456789abcdef",
+              "Wire-Version": "3.4",
               "X-Request-Id": "req-1"
             },
             "body": "{\"id\":\"n1\",\"text\":\"first\",\"tag\":\"0123456789abcdef.7\",\"text\":\"second\"}"
@@ -5192,7 +5456,7 @@
             "status": 404,
             "headers": {
               "Content-Type": "application/json",
-              "Wire-Version": "0123456789abcdef",
+              "Wire-Version": "3.4",
               "X-Request-Id": "req-1"
             },
             "body": "{\"code\":\"rate_limited\",\"message\":\"No such note.\",\"remediation\":\"Check the path; nothing is served at it.\",\"request_id\":\"req-1\",\"code\":\"not_found\"}"
@@ -5235,7 +5499,7 @@
             "status": 200,
             "headers": {
               "Content-Type": "application/json",
-              "Wire-Version": "0123456789abcdef",
+              "Wire-Version": "3.4",
               "X-Request-Id": "req-1"
             },
             "body": "{\"id\":\"n1\",\"text\":\"first\",\"tag\":\"t\",\"n\":9007199254740993}"
@@ -5278,7 +5542,7 @@
             "status": 200,
             "headers": {
               "Content-Type": "application/json",
-              "Wire-Version": "0123456789abcdef",
+              "Wire-Version": "3.4",
               "X-Request-Id": "req-1"
             },
             "body": "{\"id\":\"n1\",\"text\":\"first\",\"tag\":\"t\",\"n\":1.00000000000000001}"
@@ -5368,7 +5632,7 @@
             "status": 503,
             "headers": {
               "Content-Type": "application/json",
-              "Wire-Version": "0123456789abcdef",
+              "Wire-Version": "3.4",
               "X-Request-Id": "req-1"
             },
             "body": "{\"code\":"
@@ -5460,7 +5724,7 @@
             "status": 401,
             "headers": {
               "Content-Type": "application/json",
-              "Wire-Version": "0123456789abcdef",
+              "Wire-Version": "3.4",
               "X-Request-Id": "req-1"
             },
             "body": "{\"code\":\"session_expired\",\"message\":\"session expired\",\"remediation\":\"Sign in again.\",\"request_id\":\"req-1\"}"
@@ -5510,7 +5774,7 @@
             "status": 401,
             "headers": {
               "Content-Type": "application/json",
-              "Wire-Version": "0123456789abcdef",
+              "Wire-Version": "3.4",
               "X-Request-Id": "req-1"
             },
             "body": "{\"code\":\"session_expired\",\"message\":\"session expired\",\"remediation\":\"Sign in again.\",\"request_id\":\"req-1\"}"
@@ -5558,7 +5822,7 @@
             "status": 401,
             "headers": {
               "Content-Type": "application/json",
-              "Wire-Version": "0123456789abcdef",
+              "Wire-Version": "3.4",
               "X-Request-Id": "req-1"
             },
             "body": "{\"code\":\"session_expired\",\"message\":\"session expired\",\"remediation\":\"Sign in again.\",\"request_id\":\"req-1\"}"
@@ -5613,7 +5877,7 @@
               "tag": "0123456789abcdef.7"
             },
             "headers": {
-              "Wire-Version": "fedcba9876543210"
+              "Wire-Version": "4.0"
             }
           }
         }
@@ -5663,7 +5927,7 @@
             "headers": {
               "Content-Type": "application/json",
               "Retry-After": "3",
-              "Wire-Version": "0123456789abcdef",
+              "Wire-Version": "3.4",
               "X-Request-Id": "req-1"
             },
             "body": "{\"code\":\"rate_limited\",\"message\":\"rate limited\",\"remediation\":\"Wait for the Retry-After delay, then retry.\",\"request_id\":\"req-1\"}"
@@ -5711,7 +5975,7 @@
             "headers": {
               "Content-Type": "application/json",
               "Retry-After": "Sun, 06 Nov 1994 08:49:37 GMT",
-              "Wire-Version": "0123456789abcdef",
+              "Wire-Version": "3.4",
               "X-Request-Id": "req-1"
             },
             "body": "{\"code\":\"rate_limited\",\"message\":\"rate limited\",\"remediation\":\"Wait for the Retry-After delay, then retry.\",\"request_id\":\"req-1\"}"
@@ -5759,7 +6023,7 @@
             "headers": {
               "Content-Type": "application/json",
               "Retry-After": "soon",
-              "Wire-Version": "0123456789abcdef",
+              "Wire-Version": "3.4",
               "X-Request-Id": "req-1"
             },
             "body": "{\"code\":\"rate_limited\",\"message\":\"rate limited\",\"remediation\":\"Wait for the Retry-After delay, then retry.\",\"request_id\":\"req-1\"}"
@@ -5974,7 +6238,7 @@
               "Accept": "application/json",
               "Content-Type": "application/json",
               "If-Match": "\"0123456789abcdef.7\"",
-              "Wire-Version": "0123456789abcdef"
+              "Wire-Version": "3.4"
             }
           },
           "answer": {
@@ -6053,7 +6317,7 @@
               "Accept": "application/json",
               "Content-Type": "application/json",
               "If-Match": "\"0123456789abcdef.7\"",
-              "Wire-Version": "0123456789abcdef",
+              "Wire-Version": "3.4",
               "Account-Expect": "\"AAAAAAAAAAAAAAAAAAAAAA\""
             }
           },
@@ -6121,7 +6385,7 @@
             "headers": {
               "Accept": "application/json",
               "Content-Type": "application/json",
-              "Wire-Version": "0123456789abcdef",
+              "Wire-Version": "3.4",
               "Account-Expect": "\"\""
             }
           },
@@ -6326,7 +6590,7 @@
             "headers": {
               "Accept": "application/json",
               "Content-Type": "application/json",
-              "Wire-Version": "0123456789abcdef",
+              "Wire-Version": "3.4",
               "Account-Expect": "\"AAAAAAAAAAAAAAAAAAAAAA\""
             }
           },
@@ -6386,7 +6650,7 @@
             "headers": {
               "Accept": "application/json",
               "Content-Type": "application/json",
-              "Wire-Version": "0123456789abcdef",
+              "Wire-Version": "3.4",
               "Account-Expect": "\"\""
             }
           },
@@ -6395,7 +6659,7 @@
             "status": 200,
             "headers": {
               "Content-Type": "application/json",
-              "Wire-Version": "0123456789abcdef",
+              "Wire-Version": "3.4",
               "X-Request-Id": "req-1",
               "Account-Hint": "\"AAAAAAAAAAAAAAAAAAAAAA\""
             },
@@ -6474,7 +6738,7 @@
               "Accept": "application/json",
               "Content-Type": "application/json",
               "If-Match": "\"0123456789abcdef.7\"",
-              "Wire-Version": "0123456789abcdef",
+              "Wire-Version": "3.4",
               "Account-Expect": "\"AAAAAAAAAAAAAAAAAAAAAA\""
             }
           },

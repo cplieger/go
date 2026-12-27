@@ -123,6 +123,7 @@ type Binding struct {
 	document   bool // New sets handler to WithSchema's bytes
 	reference  bool // New sets handler to WithReference's bytes
 	catalog    bool // New sets handler to the table's API catalog
+	version    bool // VersionRow's, which New binds to the table's Version
 }
 
 // decoded is a request's parts, a nil part standing for its type's zero
@@ -275,7 +276,7 @@ func bodyOf(ep *Endpoint) reflect.Type {
 // cannot serve ep, "" when it can or b is none of them.
 func descriptionProblem(ep *Endpoint, b *Binding) string {
 	switch {
-	case !b.document && !b.reference && !b.catalog:
+	case !b.document && !b.reference && !b.catalog && !b.version:
 		return ""
 	case ep.Access.Class != Public:
 		return fmt.Sprintf("row %q serves the API's description, which is Public", ep.Name)
@@ -283,6 +284,8 @@ func descriptionProblem(ep *Endpoint, b *Binding) string {
 		return documentProblem(ep)
 	case b.reference:
 		return referenceProblem(ep)
+	case b.version:
+		return versionProblem(ep)
 	}
 	return apiCatalogProblem(ep)
 }

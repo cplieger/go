@@ -49,10 +49,10 @@ The document is rendered from the same Go types the handlers use, so a diff is t
 
 The product table's `Prefix` MUST be `/api`, unchanged across the app's major versions, and the API's version MUST travel only in `Wire-Version` (10.2), never in the path. An answer that a cache may store and whose content depends on the request's `Wire-Version` MUST carry `Vary: Wire-Version`. A reverse proxy in front of the app MUST pass `Wire-Version` through unchanged in both directions. `/healthz`, `/readyz` and `/metrics` stay outside the product prefix, on the ops listener. The prefix is the table's one `Prefix` constant: an app's remediation text names a path through it, never as a literal.
 
-A fixed prefix keeps every link and stored URL valid across a major change, for the reason section 11 gives. A version segment that never changes, such as `/api/v1`, would carry no information and suggest a `/v2`. Without `Vary`, a cache could serve an answer built for one document to a client built against another. A proxy that drops the header makes every keyed write answer `wire_mismatch` (409).
+A fixed prefix keeps every link and stored URL valid across a major change, for the reason section 11 gives. A version segment that never changes, such as `/api/v1`, would carry no information and suggest a `/v2`. Without `Vary`, a cache could serve an answer built for one version to a client built for another. A proxy that drops the header makes every keyed write answer `wire_mismatch` (409).
 
 - Rests on: [Zalando rules 113][z113] and [115][z115], no URL versioning. [RFC 9110 section 12.5.5][rfc9110-vary] for `Vary`.
-- API: [`Table.Prefix`][Table] and [`httpwire.WireVersion`][WireVersion]. Every answer of a table carries `Cache-Control: no-store` ([Transport](concepts/transport.md)), so no cache stores a row's answer and none needs `Vary`. The `Vary` rule binds an answer the app serves outside its tables.
+- API: [`Table.Prefix`][Table] and [`Table.Version`][APIVersion], whose numbers [The version of an API](api-version.md) explains. Every answer of a table carries `Cache-Control: no-store` ([Transport](concepts/transport.md)), so no cache stores a row's answer and none needs `Vary`. The `Vary` rule binds an answer the app serves outside its tables.
 
 ## 2. Handlers and the domain owner
 
@@ -399,10 +399,10 @@ A command line has its own verbs and output, which a row-per-command mapping wou
 A Go client that sends keyed writes MUST follow these steps:
 
 1. Make one key per command from a cryptographic source, such as `crypto/rand.Text`, and send it as one quoted Structured Fields string, for example `Idempotency-Key: "K7Q2..."`. Send no key on a row that is not `Keyed`.
-2. Keep the request's bytes, so any resend sends the same request.
+2. Keep the request's bytes and its `Wire-Version`, so any resend sends the same request.
 3. Resend by itself at most once, and only when no answer arrived at all: `Client.Do` returned an error and no response. The one retry stays inside the row's window and uses a fresh connection, the same credential, the same key and the same request.
 4. Never resend by itself once response headers have arrived. A later timeout while reading the body, a redirect it did not follow, and any answer, `outcome_unknown` included, end automatic retry. Report a confirmed success, a definite refusal or "may have run" by what arrived, and leave any resend to the person or client that ran the command, with the same key and request.
-5. Send on every keyed write the `Wire-Version` of the committed document the client was built against, by embedding `docs/openapi.json` or its version constant. After any document change those writes answer `wire_mismatch` (409) until the client is rebuilt.
+5. Send on every write the version of the API the client was built for, as `Wire-Version`, from the table's `Version` or the `info.version` of an embedded `docs/openapi.json`. Read `GET /api/version` at the start, and stop when `APIVersion.Serves` says that the server does not serve this client: a write would answer `wire_mismatch` (409) until the client is rebuilt.
 6. Refuse redirects: `CheckRedirect` returns `http.ErrUseLastResponse` ([security standard rule 11.8][std]).
 7. Use a fresh HTTP/1.1 connection for each attempt.
 8. Never send it through `github.com/cplieger/go/httpclient`, whose transport retries any request carrying an `Idempotency-Key`.
@@ -434,7 +434,7 @@ func send(client *http.Client, req *http.Request, token string) (*http.Response,
 `appRoot` is a pool holding only the app's local root. A transport with its own TLS configuration and `ForceAttemptHTTP2` unset speaks HTTP/1.1 only, and `DisableKeepAlives` gives each attempt its own connection. `Client.Timeout` also covers reading the body, so a timeout after `Do` returned a response is an answer cut short, never "no answer".
 
 - Rests on: the [Idempotency-Key draft][idem], sections 2.1 (a Structured Fields string) and 2.2 (a unique key), [RFC 9110 section 9.2.2][rfc9110-idem], and Go's [`crypto/rand.Text`][randText], [`http.ErrUseLastResponse`][ErrUseLastResponse], [`Client.Timeout`][Client] and [`Transport`][Transport] `DisableKeepAlives` and `ForceAttemptHTTP2`.
-- API: Go's standard library and [`httpwire.DecodeEnvelope`][DecodeEnvelope]. httpwire ships no Go client. [Idempotency keys](concepts/idempotency.md) gives the key's grammar, which `crypto/rand.Text` meets. [`httpwire.WireVersion`][WireVersion] is the `Wire-Version` value the client sends, by the rules of [Wire version](concepts/wire-version.md).
+- API: Go's standard library and [`httpwire.DecodeEnvelope`][DecodeEnvelope]. httpwire ships no Go client. [Idempotency keys](concepts/idempotency.md) gives the key's grammar, which `crypto/rand.Text` meets. [`httpwire.APIVersion`][APIVersion] is the `Wire-Version` value the client sends and compares, by the rules of [The wire version](concepts/wire-version.md).
 
 ### 10.3 Check the account and the client version
 
@@ -615,7 +615,7 @@ An unkeyed write whose store commit is unknown answers `outcome_unknown` through
 [WriteError]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Catalog.WriteError
 [Envelope]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Envelope
 [DecodeEnvelope]: https://pkg.go.dev/github.com/cplieger/go/httpwire#DecodeEnvelope
-[WireVersion]: https://pkg.go.dev/github.com/cplieger/go/httpwire#WireVersion
+[APIVersion]: https://pkg.go.dev/github.com/cplieger/go/httpwire#APIVersion
 [PolicyOf]: https://pkg.go.dev/github.com/cplieger/go/httpwire#PolicyOf
 [KeepAnswer]: https://pkg.go.dev/github.com/cplieger/go/httpwire#KeepAnswer
 [IdempotencyStore]: https://pkg.go.dev/github.com/cplieger/go/httpwire#IdempotencyStore

@@ -11,8 +11,9 @@ interface Entry {
 const corpus = JSON.parse(corpusFile) as Record<string, Entry>;
 
 describe("the wire-pattern corpus under ECMA-262", () => {
-  it("names the seven fixed patterns", () => {
+  it("names the eight fixed patterns", () => {
     expect(Object.keys(corpus).sort()).toEqual([
+      "PatternAPIVersion",
       "PatternHeader",
       "PatternInstant",
       "PatternJSONBool",

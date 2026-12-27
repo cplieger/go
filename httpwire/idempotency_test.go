@@ -269,7 +269,7 @@ func buildKeyedDoc(t testing.TB, io httpwire.IdempotencyOptions, edit func(*http
 		own = newMemStore()
 		io.Store = own
 	}
-	kf := &keyedFixture{store: own, catalog: tb.Catalog, log: &logSink{}, version: httpwire.WireVersion(doc), runs: map[string]int{}, users: map[string]bool{}, hold: noHold}
+	kf := &keyedFixture{store: own, catalog: tb.Catalog, log: &logSink{}, version: "1.0", runs: map[string]int{}, users: map[string]bool{}, hold: noHold}
 	kf.commit, _ = io.Store.(committer)
 	limiter, err := httpserver.NewKeyedRateLimiter(httpserver.KeyedRate{})
 	if err != nil {
@@ -754,7 +754,7 @@ func retryWith[Q any](t *testing.T) *keyedFixture {
 	}
 	tb := keyedTable(t)
 	row(tb, "jobs.retry").Query = reflect.TypeFor[Q]()
-	kf := &keyedFixture{catalog: tb.Catalog, log: &logSink{}, version: httpwire.WireVersion(doc), runs: map[string]int{}, users: map[string]bool{}}
+	kf := &keyedFixture{catalog: tb.Catalog, log: &logSink{}, version: "1.0", runs: map[string]int{}, users: map[string]bool{}}
 	kf.store = newMemStore()
 	kf.commit = kf.store
 	retry := httpwire.Bind("jobs.retry", func(ctx context.Context, _ httpwire.Call[retryParams, Q, jobBody, noH]) (jobAnswer, error) {

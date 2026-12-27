@@ -40,7 +40,7 @@ func TestTheFingerprintOfARowWithAGuardHeader(t *testing.T) {
 		"no guard header is read": nil, "one is read and not sent": {"X-Acting": nil}, "two are read and not sent": {"X-Acting": nil, "X-Self": nil},
 		"an empty one": {"X-Acting": {""}}, "one": {"X-Acting": {"bot"}}, "one under another key": {"X-Acting": nil, "x-acting": {"bot"}},
 	} {
-		sum := fingerprint("jobs.retry", d, sent)
+		sum := fingerprint("jobs.retry", APIVersion{Major: 1}, d, sent)
 		if other, dup := seen[sum]; dup {
 			t.Errorf("%q has the fingerprint of %q", name, other)
 		}

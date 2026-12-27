@@ -27,7 +27,7 @@ func TestJSONRowAnswersItsPrimaryStatus(t *testing.T) {
 		want               string
 	}{
 		"a 200 read":                  {http.MethodGet, "/api/jobs", "", nil, http.StatusOK, "{\"items\":[{\"id\":\"a\"}],\"offset\":0,\"total\":1}\n"},
-		"a declared 202":              {http.MethodPost, "/api/jobs", `{"kind":"x"}`, []string{"Idempotency-Key", testKey("k"), "Wire-Version", httpwire.WireVersion(apiDoc(t))}, http.StatusAccepted, "{\"id\":\"new\"}\n"},
+		"a declared 202":              {http.MethodPost, "/api/jobs", `{"kind":"x"}`, []string{"Idempotency-Key", testKey("k"), "Wire-Version", "1.0"}, http.StatusAccepted, "{\"id\":\"new\"}\n"},
 		"a row with no Response, 204": {http.MethodPut, "/api/settings", `{"name":"x"}`, []string{"If-Match", fixtureIfMatch}, http.StatusNoContent, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -116,7 +116,7 @@ func TestASingleStatusRowSendsLocation(t *testing.T) {
 			c.binds["jobs.start"] = httpwire.Bind("jobs.create", func(context.Context, httpwire.Call[noP, noQ, startRequest, noH]) (httpwire.Status[job], error) {
 				return tc.answer, nil
 			})
-			rec := answer(c.mustBuild(t), request(http.MethodPost, "/api/jobs", `{"kind":"x"}`, "Wire-Version", httpwire.WireVersion(apiDoc(t))))
+			rec := answer(c.mustBuild(t), request(http.MethodPost, "/api/jobs", `{"kind":"x"}`, "Wire-Version", "1.0"))
 			if rec.Code != tc.status || rec.Header().Get("Location") != tc.answer.Location || rec.Header().Get("ETag") != tc.answer.ETag {
 				t.Errorf("answered %d Location %q ETag %q, want %d with the answer's", rec.Code, rec.Header().Get("Location"), rec.Header().Get("ETag"), tc.status)
 			}
@@ -131,7 +131,7 @@ func TestASingleBodilessStatusRowSendsLocation(t *testing.T) {
 	c.binds["jobs.start"] = httpwire.Bind("jobs.start", func(context.Context, httpwire.Call[noP, noQ, startRequest, noH]) (httpwire.Status[httpwire.None], error) {
 		return httpwire.Status[httpwire.None]{Location: "/api/jobs/new", ETag: `"r1"`}, nil
 	})
-	rec := answer(c.mustBuild(t), request(http.MethodPost, "/api/jobs", `{"kind":"x"}`, "Wire-Version", httpwire.WireVersion(apiDoc(t))))
+	rec := answer(c.mustBuild(t), request(http.MethodPost, "/api/jobs", `{"kind":"x"}`, "Wire-Version", "1.0"))
 	if rec.Code != http.StatusAccepted || rec.Header().Get("Location") != "/api/jobs/new" || rec.Header().Get("ETag") != `"r1"` {
 		t.Errorf("answered %d Location %q ETag %q, want 202 with both", rec.Code, rec.Header().Get("Location"), rec.Header().Get("ETag"))
 	}
@@ -173,7 +173,7 @@ func TestStatusCarriesLocationAndETag(t *testing.T) {
 			c.binds["jobs.start"] = httpwire.Bind("jobs.launch", func(context.Context, httpwire.Call[noP, noQ, startRequest, noH]) (httpwire.Status[job], error) {
 				return tc.answer, nil
 			})
-			rec := answer(c.mustBuild(t), request(http.MethodPost, "/api/jobs/launch", `{"kind":"x"}`, "Wire-Version", httpwire.WireVersion(apiDoc(t))))
+			rec := answer(c.mustBuild(t), request(http.MethodPost, "/api/jobs/launch", `{"kind":"x"}`, "Wire-Version", "1.0"))
 			if tc.refused {
 				if rec.Code != http.StatusInternalServerError || codeOf(t, rec) != "internal_error" {
 					t.Errorf("answer %d %q, want internal_error", rec.Code, rec.Body.String())
@@ -366,7 +366,7 @@ func TestHeldRowAnswers200And204(t *testing.T) {
 			if held != 1 {
 				t.Errorf("held %d times, want once", held)
 			}
-			if rec.Header().Get("Wire-Version") != httpwire.WireVersion(apiDoc(t)) || rec.Header().Get(httpserver.HeaderRequestID) == "" {
+			if rec.Header().Get("Wire-Version") != "1.0" || rec.Header().Get(httpserver.HeaderRequestID) == "" {
 				t.Errorf("headers %v, want Wire-Version and X-Request-Id", rec.Header())
 			}
 		})
