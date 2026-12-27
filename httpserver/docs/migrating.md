@@ -2,6 +2,14 @@
 
 This page lists, newest first, what each breaking change of httpserver changed and the edits a consumer makes for it. To find the steps between your pin and the new one, run `git diff httpserver/<your version>..httpserver/<new version> -- httpserver/docs/migrating.md` in a clone of cplieger/go, such as `git diff httpserver/v3.0.0-dev.39..httpserver/v3.0.0-dev.42 -- httpserver/docs/migrating.md`, and do the edits it adds oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
+## Only a loopback caller is local
+
+`LoopbackRequest`, `LoopbackOnly` and `WithLoopbackExempt` no longer admit a caller that arrives under the connection's own address with that address as its `Host`. Rootless Podman can hand on the visitors of a published port in this way. A stranger could then reach a loopback-only route, and an app whose host list is empty.
+
+1. Call a loopback-only route from inside the container at `127.0.0.1`, `::1` or `localhost`. If your listener binds one address that is not loopback, bind loopback as well.
+2. If your app binds one address that is not loopback and its healthcheck asks that address, tell your users to add the address to the host list. Without it, the healthcheck gets 403 with `host_not_allowed`. This does not concern the operations port, which answers every IP address.
+3. Rewrite any test that expects a request from the listener's own address to pass.
+
 ## A trusted proxy can be a whole network
 
 `NewTrustedProxies` now accepts a network, such as `172.18.0.0/16`, where it refused every entry that named more than one address. A network never covers the addresses under which Docker or Podman can hand on a stranger: the default gateways and the host's own. One of these is trusted when it is entered by itself. A refused entry no longer switches off the others. With no entry, no proxy is trusted, as before. [Trusted proxies](listener.md#trusted-proxies) has the rules.
