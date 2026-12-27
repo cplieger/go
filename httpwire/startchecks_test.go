@@ -19,13 +19,13 @@ type (
 		quotedName
 		Other label `json:"other"`
 	}
-	otherQuoted struct {
-		Length label `json:"size's"` //nolint:staticcheck,govet // the malformed name, twice, is the case
+	// MisnamedOne and MisnamedTwo give one malformed name each, which
+	// misnamedCase embeds at one depth, where encoding/json drops both.
+	MisnamedOne struct {
+		Size label `json:"size's"` //nolint:staticcheck // the malformed name is the case
 	}
-	misnamedCase struct {
-		quotedName
-		otherQuoted
-		Other label `json:"other"`
+	MisnamedTwo struct {
+		Length label `json:"size's"` //nolint:staticcheck // the malformed name is the case
 	}
 	misnamedUnion struct {
 		Kind  label  `json:"kind"`
@@ -36,8 +36,17 @@ type (
 	}
 )
 
+// misnamedCase is built here, since go vet refuses its source.
+func misnamedCase() reflect.Type {
+	return reflect.StructOf([]reflect.StructField{
+		{Name: "MisnamedOne", Type: reflect.TypeFor[MisnamedOne](), Anonymous: true},
+		{Name: "MisnamedTwo", Type: reflect.TypeFor[MisnamedTwo](), Anonymous: true},
+		{Name: "Other", Type: reflect.TypeFor[label](), Tag: `json:"other"`},
+	})
+}
+
 func (misnamedUnion) Cases() (tag string, cases map[string]reflect.Type) {
-	return "kind", map[string]reflect.Type{"a": reflect.TypeFor[misnamedCase]()}
+	return "kind", map[string]reflect.Type{"a": misnamedCase()}
 }
 
 func (ownForm) MarshalJSON() ([]byte, error) { return []byte("{}"), nil }
@@ -56,7 +65,7 @@ func TestDeriveRefusesAJSONNameGoIgnores(t *testing.T) {
 		"in an answer":          {edit("job.get", func(ep *httpwire.Endpoint) { ep.Response = reflect.TypeFor[quotedName]() }), []string{`row "job.get": ` + want}},
 		"in an embedded struct": {request(reflect.TypeFor[hiddenName]()), []string{want}},
 		"in an event":           {edit("live.stream", func(ep *httpwire.Endpoint) { ep.Events[0].Data = reflect.TypeFor[quotedName]() }), []string{want}},
-		"twice in a union case, which drops both": {request(reflect.TypeFor[misnamedUnion]()), []string{want}},
+		"twice in a union case, which drops both": {request(reflect.TypeFor[misnamedUnion]()), []string{`type httpwire_test.MisnamedOne has field Size with the json name "size's"`}},
 	})
 	tb := fixtureTable(t)
 	row(tb, "job.get").Response = reflect.TypeFor[ownForm]()
