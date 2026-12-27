@@ -746,7 +746,9 @@ func failing(t *testing.T, job, fault, lasts string) {
 		if r.hit == 0 {
 			break
 		}
-		if err != nil && lasts == "" {
+		// The fault can hit a write of Go's own runtime, which ends the program.
+		// Its files have to be right all the same.
+		if err != nil && lasts == "" && !strings.Contains(err.Error(), "netpollBreak") {
 			t.Errorf("call %d: the program could not go on: %v", nth, err)
 			continue
 		}

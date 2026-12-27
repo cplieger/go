@@ -17,12 +17,14 @@ import (
 // no value of, or "no rows" for a table it leaves out. So whoever adds a table
 // or a column sees where the change is read that it goes into the backups. Fill
 // every table first, with a value in each column: an empty table fails the test,
-// and a column without a value is marked "never filled". A search table that
-// keeps its own text stands there as its table <name>_content. Run the tests
-// with UPDATE_GOLDEN=1 to write the file.
+// and a column without a value is marked "never filled". An FTS5 search table
+// stands there as the tables SQLite makes for it: <name>_content holds a text of
+// its own, and <name>_docsize has rows when the backup keeps its index. Run the
+// tests with UPDATE_GOLDEN=1 to write the file.
 //
 // The backup itself fails where a rule of a table does not take what a backup
-// changes, such as a check on a column that has to be NULL there.
+// changes in one of the rows filled, such as a check on a column that has to be
+// NULL there.
 func Backup(t testing.TB, db *sqlitestore.DB, file string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "backup.db")
@@ -38,9 +40,12 @@ func Backup(t testing.TB, db *sqlitestore.DB, file string) {
 	defer func() { _ = backup.Close() }()
 
 	s := lookAt(t, db)
+	for _, table := range s.ask(t, "select name from pragma_table_list v where schema = 'main' and type = 'virtual' and not exists (select 1 from pragma_table_list where schema = 'main' and name = v.name || '_docsize')") {
+		t.Errorf("storetest: Backup cannot tell what a backup holds of the virtual table %s", table)
+	}
 	var out strings.Builder
 	read := func(ctx context.Context, tx *sqlitestore.Tx) error {
-		for _, table := range s.ask(t, "select name from pragma_table_list where schema = 'main' and (type = 'table' or type = 'shadow' and name like '%\\_content' escape '\\') and name not like 'sqlite\\_%' escape '\\' order by name") {
+		for _, table := range s.ask(t, "select name from pragma_table_list where schema = 'main' and (type = 'table' or type = 'shadow' and (name like '%\\_content' escape '\\' or name like '%\\_docsize' escape '\\')) and name not like 'sqlite\\_%' escape '\\' order by name") {
 			columns := s.ask(t, "select name from pragma_table_xinfo(?) order by cid", table)
 			mine, mineErr := filled(ctx, tx, table, columns)
 			theirs, theirsErr := filled(ctx, backup, table, columns)
