@@ -44,10 +44,12 @@ var ownedHeaders = []string{
 // fetchForbidden are the Fetch standard's forbidden request-header names
 // (https://fetch.spec.whatwg.org/#forbidden-request-header) not already in
 // ownedHeaders, in canonical form: a browser sets each itself or drops it,
-// so a browser caller cannot send the value the row reads.
+// so a browser caller cannot send the value the row reads. The three method
+// overrides it refuses by value.
 var fetchForbidden = []string{
 	"Accept-Charset", "Accept-Encoding", "Access-Control-Request-Headers", "Access-Control-Request-Method",
 	"Cookie2", "Date", "Dnt", "Expect", "Origin", "Referer", "Set-Cookie", "Via",
+	"X-Http-Method", "X-Http-Method-Override", "X-Method-Override",
 }
 
 // fetchForbids reports whether canonical is a header a browser's fetch
@@ -114,6 +116,20 @@ func headerFields(t reflect.Type) (fields []textField, problems []string) {
 	return fields, problems
 }
 
+// headerNameProblem says why no app may declare the header canonical, a row's
+// or the guard's, or "".
+func headerNameProblem(canonical string) string {
+	switch {
+	case slices.Contains(ownedHeaders, canonical):
+		return "a header httpwire or the platform owns"
+	case canonical == "Accept":
+		return "a header the generated client sets"
+	case fetchForbids(canonical):
+		return "a header a browser's Fetch forbids a script to set"
+	}
+	return ""
+}
+
 func headerFieldOf(f *reflect.StructField) (tf *textField, problem string) {
 	tag := f.Tag.Get("header")
 	name, opts, _ := strings.Cut(tag, ",")
@@ -125,10 +141,9 @@ func headerFieldOf(f *reflect.StructField) (tf *textField, problem string) {
 		return nil, fmt.Sprintf("Headers field %s names no header", f.Name)
 	case !isToken(name):
 		return nil, fmt.Sprintf("Headers field %s names %q, which is not a header name", f.Name, name)
-	case slices.Contains(ownedHeaders, canonical):
-		return nil, fmt.Sprintf("Headers field %q names a header httpwire or the platform owns (Go field %s)", canonical, f.Name)
-	case fetchForbids(canonical):
-		return nil, fmt.Sprintf("Headers field %q names a header a browser's Fetch forbids a script to set (Go field %s)", canonical, f.Name)
+	}
+	if p := headerNameProblem(canonical); p != "" {
+		return nil, fmt.Sprintf("Headers field %q names %s (Go field %s)", canonical, p, f.Name)
 	}
 	tf = &textField{name: canonical, index: f.Index, typ: f.Type}
 	if tf.typ.Kind() == reflect.Pointer {
@@ -183,6 +198,8 @@ func decodeHeaders(r *http.Request, ep *Endpoint) (value any, ok bool) {
 
 // HeaderField describes one field of a Headers type as a header parameter.
 type HeaderField struct {
+	// Type is the field's Go type, the pointer of an optional one taken off.
+	Type     reflect.Type
 	Schema   map[string]any
 	Name     string
 	Required bool
@@ -198,10 +215,13 @@ func HeaderFields(t reflect.Type) ([]HeaderField, error) {
 	out := make([]HeaderField, 0, len(fields))
 	for i := range fields {
 		f := &fields[i]
-		out = append(out, HeaderField{Name: f.name, Required: !f.optional, Schema: textSchema(f.typ)})
+		out = append(out, HeaderField{Name: f.name, Type: f.typ, Required: !f.optional, Schema: textSchema(f.typ)})
 	}
 	return out, nil
 }
+
+// typeString is the JSON Schema type of text.
+const typeString = "string"
 
 // textSchema is the JSON Schema of a header value of t, one of
 // inBinderSet's types: the rules parseText checks that a schema can state,
@@ -210,7 +230,7 @@ func textSchema(t reflect.Type) map[string]any {
 	s := map[string]any{}
 	switch {
 	case isTextType(t) || t.Kind() == reflect.String:
-		s["type"], s["pattern"] = "string", PatternHeader
+		s["type"], s["pattern"] = typeString, PatternHeader
 		if isInstant(t, jsonshape.MethodUnmarshalText) {
 			s["format"], s["maxLength"], s["pattern"] = "date-time", MaxInstantBytes, PatternInstant
 		}

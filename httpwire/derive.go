@@ -86,6 +86,7 @@ func derive(t *Table, guardCodes func(Access) []errcode.Code) (*Table, []error) 
 	c.wellKnownOnce(refs)
 	c.feedRow(refs)
 	c.usedSchemes(refs)
+	c.guardHeaders(refs)
 	d.Window = cmp.Or(d.Window, defaultWindow)
 	for _, ep := range refs {
 		if ep.Keyed && ep.Window == 0 {
@@ -227,6 +228,14 @@ func cloneTable(t *Table) *Table {
 	d.Sources = slices.Clone(t.Sources)
 	d.Kinds = slices.Clone(t.Kinds)
 	d.Schemes = slices.Clone(t.Schemes)
+	d.GuardHeaders = slices.Clone(t.GuardHeaders)
+	for i := range d.GuardHeaders {
+		h := &d.GuardHeaders[i]
+		h.Values, h.Uses = slices.Clone(h.Values), slices.Clone(h.Uses)
+		for j := range h.Uses {
+			h.Uses[j].Rows = slices.Clone(h.Uses[j].Rows)
+		}
+	}
 	return &d
 }
 

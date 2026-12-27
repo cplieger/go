@@ -117,7 +117,7 @@ func markRan(r *http.Request) { markOf(r).set(stageRan) }
 // form or replayable body a middleware left, so the handler reads identity
 // from PrincipalOf; the rest, Body and TLS state included, stays. Every
 // cookie goes: apps on one host share cookies across ports (RFC 6265 section
-// 8.5). Any guard admits r before this, on the header map as it reached the
+// 8.5). The table's GuardHeaders go too. Any guard admits r before this, on the header map as it reached the
 // API, so the merge never shows it a credential under a key it could not read.
 func (a *API) strip(r *http.Request) *http.Request {
 	r = r.Clone(r.Context())
@@ -128,6 +128,9 @@ func (a *API) strip(r *http.Request) *http.Request {
 		if s.Kind == SchemeAPIKeyHeader {
 			credentials = append(credentials, s.Param)
 		}
+	}
+	for i := range a.table.GuardHeaders {
+		credentials = append(credentials, a.table.GuardHeaders[i].Name)
 	}
 	for _, name := range credentials {
 		r.Header.Del(name)

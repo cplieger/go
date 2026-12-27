@@ -241,6 +241,8 @@ type Table struct {
 	Kinds []FeedKind
 	// Schemes are the ways the table's listener authenticates a request.
 	Schemes []Scheme
+	// GuardHeaders are the request headers only the guard reads.
+	GuardHeaders []GuardHeader
 	// MaxBody is the request body cap; zero is 64 KiB.
 	MaxBody int
 	// Window is how long a Keyed row with no Window of its own keeps an

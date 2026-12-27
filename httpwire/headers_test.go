@@ -623,6 +623,7 @@ func TestCheckHeaders(t *testing.T) {
 		want []string
 	}{
 		"an owned header in any case": {oneHeader(text, `header:"cookie"`), []string{`Headers field "Cookie" names a header httpwire or the platform owns`}},
+		"the generated client's":      {oneHeader(text, `header:"accept"`), []string{`Headers field "Accept" names a header the generated client sets`}},
 		"Client-Version":              {oneHeader(text, `header:"client-version"`), []string{`Headers field "Client-Version" names a header httpwire or the platform owns`}},
 		"a value type no header parses into": {
 			oneHeader(reflect.TypeFor[float64](), `header:"X-Thing"`),
@@ -710,13 +711,14 @@ func TestHeaderFields(t *testing.T) {
 		name     string
 		required bool
 		schema   string
+		typ      reflect.Type
 	}{
-		{"Grelot-As", false, `{"pattern":` + pattern + `,"type":"string","x-max-bytes":4}`},
-		{"Grelot-Session", true, `{"pattern":` + pattern + `,"type":"string","x-max-bytes":8,"x-min-bytes":3}`},
-		{"Grelot-Self", false, `{"enum":["1"],"pattern":` + pattern + `,"type":"string","x-max-bytes":1}`},
-		{"X-Env", false, `{"pattern":` + pattern + `,"type":"string","x-max-bytes":4}`},
-		{"X-Slot", false, `{"maximum":9,"minimum":1,"type":"integer"}`},
-		{"X-Fast", false, `{"type":"boolean"}`},
+		{"Grelot-As", false, `{"pattern":` + pattern + `,"type":"string","x-max-bytes":4}`, reflect.TypeFor[delegateName]()},
+		{"Grelot-Session", true, `{"pattern":` + pattern + `,"type":"string","x-max-bytes":8,"x-min-bytes":3}`, reflect.TypeFor[sessionToken]()},
+		{"Grelot-Self", false, `{"enum":["1"],"pattern":` + pattern + `,"type":"string","x-max-bytes":1}`, reflect.TypeFor[selfFlag]()},
+		{"X-Env", false, `{"pattern":` + pattern + `,"type":"string","x-max-bytes":4}`, reflect.TypeFor[envTag]()},
+		{"X-Slot", false, `{"maximum":9,"minimum":1,"type":"integer"}`, reflect.TypeFor[machineSlot]()},
+		{"X-Fast", false, `{"type":"boolean"}`, reflect.TypeFor[bool]()},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("HeaderFields = %+v, want %d fields", got, len(want))
@@ -726,8 +728,8 @@ func TestHeaderFields(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got[i].Name != w.name || got[i].Required != w.required || string(schema) != w.schema {
-			t.Errorf("field %d = %s required %v %s, want %s required %v %s", i, got[i].Name, got[i].Required, schema, w.name, w.required, w.schema)
+		if got[i].Name != w.name || got[i].Required != w.required || string(schema) != w.schema || got[i].Type != w.typ {
+			t.Errorf("field %d = %s %v required %v %s, want %s %v required %v %s", i, got[i].Name, got[i].Type, got[i].Required, schema, w.name, w.typ, w.required, w.schema)
 		}
 	}
 
