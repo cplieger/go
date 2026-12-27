@@ -159,7 +159,10 @@ func content(s *sqlitestore.Set, name string) (string, error) {
 	return fmt.Sprint(rows, total), err
 }
 
-const saves = 24
+const (
+	saves  = 24
+	paired = 8 // so many saves beside each backup
+)
 
 // work is what the recorded program does. After an error it goes on in the same
 // process, as an app does that may not end itself.
@@ -243,8 +246,10 @@ func work(job, dir, ack string, from int) error {
 		}
 		return nil
 	}
+	made := make(chan struct{})
 	if job == "beside" {
 		go func() {
+			defer close(made)
 			for i := 1; ; i++ {
 				d, err := s.DB("app")
 				if err == nil {
@@ -255,6 +260,7 @@ func work(job, dir, ack string, from int) error {
 					return
 				}
 				say("beside", i)
+				made <- struct{}{} // the next one begins together with the next saves
 			}
 		}()
 		go func() {
@@ -292,6 +298,9 @@ func work(job, dir, ack string, from int) error {
 			return err
 		}
 		say("saved", n)
+		if job == "beside" && (n-from)%paired == 0 {
+			<-made
+		}
 		if job == "backup" && n%6 == 0 {
 			d, err := s.DB("app")
 			if err != nil {
@@ -1002,8 +1011,8 @@ func TestPowerCut_beside(t *testing.T) {
 		t.Fatal(err)
 	}
 	made := r.told("beside", r.last)
-	if made == 0 {
-		t.Fatal("no backup was made beside the saves")
+	if made < saves/paired {
+		t.Fatalf("%d backups were made beside the saves, want %d", made, saves/paired)
 	}
 	judge(t, r, func(at int, dir string) error {
 		for i := 1; i <= r.told("beside", at); i++ {
