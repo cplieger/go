@@ -117,9 +117,56 @@ for name, value := range urlform.RawQueryPairs(u.RawQuery) {
 
 Both walks report names and values and take no view of them. One caller warns on a credential parameter, another redacts it, and both read the same walk.
 
+## Parts of a URL
+
+These checks judge one part that you already hold. They read it once and never repair it.
+
+### Path segments
+
+`CheckSegments(escapedPath)` splits a path at `/`, decodes each segment once and names the first refused one. An empty answer means that no segment is refused.
+
+| Refusal | Constant | Example |
+| --- | --- | --- |
+| `dot_segment` | `SegmentDot` | `/a/..`, `/a/%2e%2e`, `/a/.%2E/b` |
+| `encoded_separator` | `SegmentEncodedSeparator` | `/a/..%2Fb`, `/a%5Cb`, `/a\b` |
+| `bad_escape` | `SegmentBadEscape` | `/a/%zz` |
+
+`/a/%252e%252e` passes, because a server decodes once and then holds the literal name `%2e%2e`. Cut the query and the fragment first, and pass the escaped path, such as `u.EscapedPath()`. The decoded `u.Path` hides an encoded separator.
+
+`IsCanonicalPath(escapedPath)` also asks for a leading `/` and refuses an empty segment before the last. `http.ServeMux` routes such a path as written, with no redirect, so a check that reads the path and the handler behind it see the same one.
+
+### Host names
+
+`CheckHostname(host)` accepts labels of 1 to 63 ASCII letters, digits, `-` and `_`, joined by dots, at most 253 bytes long. An empty answer means that the name can be a host.
+
+| Refusal | Constant | Example |
+| --- | --- | --- |
+| `empty` | `HostnameEmpty` | the empty string |
+| `too_long` | `HostnameTooLong` | more than 253 bytes |
+| `empty_label` | `HostnameEmptyLabel` | `a..b`, `.a`, `a.` |
+| `label_too_long` | `HostnameLabelTooLong` | a label of more than 63 bytes |
+| `character` | `HostnameCharacter` | `a b`, `a:80`, `bücher.example` |
+| `hyphen_edge` | `HostnameHyphenEdge` | `-a.example`, `a-.example` |
+| `numeric` | `HostnameNumeric` | `a.1`, `a.0x1f`, `192.0.2.10` |
+
+A browser reads a host whose last label is a number as an IPv4 address, so a name such as `a.1` never reaches a server. Judge an IP address before you call this check. Strip the one trailing dot of a fully qualified name yourself if you accept it.
+
+### Origins
+
+`ParseOrigin(raw)` reads `scheme://host[:port]` with `http` or `https`. That is what a browser sends in an `Origin` header. It drops one slash at the end, because a person who copies the address from a browser gets that slash. Everything else after the port is refused, a longer path, a user name, a query and a fragment included.
+
+- Letters become lowercase, and port 443 of `https` and port 80 of `http` are dropped.
+- An IPv6 address is written as a browser writes it, so `[::ffff:1.2.3.4]` becomes `[::ffff:102:304]`.
+- A host has to pass `CheckHostname` or be an IP address without a zone.
+- The result compares with `==`, and `String` gives the text a browser sends.
+
+The error is an `*OriginError`. Its `Reason` is `malformed`, `trailing_dot`, `empty_label` or `non_ascii`. Its text names the fault and never holds the value, so you can log it and show it.
+
+`OriginOf(u)` gives the origin of a URL your program already holds, whatever its path, query and user name. It keeps an IPv6 zone. It returns false for any other scheme and for a host or port that `ParseOrigin` refuses, so treat false as a foreign origin.
+
 ## No policy, no errors, bounded cost
 
-urlform reports facts, and the policy stays with you. A link publisher drops what it cannot vouch for. A check that gathers host evidence hides what it cannot classify. Both branch on the same classes, so they never disagree on what the string is.
+`Classify` reports facts, and the policy stays with you. A link publisher drops what it cannot vouch for. A check that gathers host evidence hides what it cannot classify. Both branch on the same classes, so they never disagree on what the string is.
 
 Allocation is bounded and linear in the input. The number of allocations `Classify` makes does not grow with the size of the input, and unparseable input is a class, not an error.
 

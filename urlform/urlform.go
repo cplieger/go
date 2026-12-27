@@ -318,7 +318,7 @@ func schemeEnd(s string) int {
 // special scheme - the set for which the spec treats '\' as '/'.
 func isSpecialScheme(scheme string) bool {
 	switch scheme {
-	case "http", "https", "ws", "wss", "ftp", "file":
+	case schemeHTTP, schemeHTTPS, "ws", "wss", "ftp", "file":
 		return true
 	}
 	return false
