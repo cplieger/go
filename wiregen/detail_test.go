@@ -93,8 +93,8 @@ func TestErrorDetailDocument(t *testing.T) {
 			switch typ, has := d.Catalog.Detail(c); {
 			case has && obj(props["detail"])["$ref"] != "#/components/schemas/"+typ.Name():
 				t.Errorf("Envelope.%s.detail = %v, want %s", c, props["detail"], typ.Name())
-			case !has && mustJSON(t, props["detail"]) != `{"enum":[]}`:
-				t.Errorf("Envelope.%s.detail = %v, want an empty enum: the code declares no detail type", c, props["detail"])
+			case !has && mustJSON(t, props["detail"]) != `{"not":{}}`:
+				t.Errorf("Envelope.%s.detail = %v, want {"not":{}}: the code declares no detail type", c, props["detail"])
 			}
 		}
 	}
