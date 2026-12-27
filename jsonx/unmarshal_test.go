@@ -1,6 +1,7 @@
 package jsonx_test
 
 import (
+	"encoding"
 	"encoding/json"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
@@ -299,6 +300,8 @@ type carrier struct{}
 
 func (*carrier) UnmarshalText(b []byte) error { return jsonv2.Unmarshal(b, new(map[string]int)) }
 
+var _ encoding.TextUnmarshaler = (*carrier)(nil)
+
 // A text method hands out the error of its own document with a place in there,
 // which is no place in ours and can be made of its text.
 func TestAnotherDocumentsErrorHasNoPlace(t *testing.T) {
@@ -349,6 +352,12 @@ type (
 	quotedBool struct {
 		A bool `json:"a,string"`
 	}
+)
+
+// Written out, since only reflection reads these fields.
+var (
+	_ = quotedText{A: ""}
+	_ = quotedBool{A: false}
 )
 
 // withFields is a new struct of int fields, for the tags go vet refuses in a type.
