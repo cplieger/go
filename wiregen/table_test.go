@@ -52,7 +52,7 @@ func derive(t *testing.T, tbl *httpwire.Table) *httpwire.Table {
 
 // fixtureInfo is the fixture document's info.
 func fixtureInfo() wiregen.OpenAPIInfo {
-	return wiregen.OpenAPIInfo{Title: "Fixture", Version: "1.0.0"}
+	return wiregen.OpenAPIInfo{Title: "Fixture"}
 }
 
 // refFiles writes a table's reference pages under dir.

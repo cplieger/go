@@ -73,7 +73,7 @@ func fullReg(t testing.TB, extra ...httpwire.Endpoint) *testRegistry {
 		Type: wiregen.TypeRef[openapi.Shift](), Tag: "kind",
 		Cases: map[string][]string{"none": {}, "shift": {"ms"}},
 	}}
-	r.OpenAPI.Title, r.OpenAPI.Version, r.OpenAPI.Description = "Fixture API", "0", "The fixture."
+	r.OpenAPI.Title, r.OpenAPI.Description = "Fixture API", "The fixture."
 	return r
 }
 
@@ -383,7 +383,7 @@ func TestOpenAPIOperations(t *testing.T) {
 	for _, tc := range []struct {
 		name, method, path, key, want string
 	}{
-		{"path and header parameters", "post", "/api/items/{id}/retime", "parameters", `[{"in":"path","name":"id","required":true,"schema":{"maximum":9007199254740991,"minimum":-9007199254740991,"type":"integer"}},{"in":"header","name":"Wire-Version","required":false,"schema":{"maxLength":16,"minLength":16,"pattern":"^[\\x20-\\x7E]*$","type":"string"}},{"description":"The account the request was built for, as an RFC 9651 String: the Account-Hint of the answer the screen was built from, \"\" signed out. Required on a write by a signed-in session; a write with no principal may omit it. A request authenticated by anything but a session must omit it. A malformed value, or one naming another account, is refused account_mismatch.","in":"header","name":"Account-Expect","required":false,"schema":{"minLength":2,"pattern":"^[\\x20-\\x7E]*$","type":"string"}}]`},
+		{"path and header parameters", "post", "/api/items/{id}/retime", "parameters", `[{"in":"path","name":"id","required":true,"schema":{"maximum":9007199254740991,"minimum":-9007199254740991,"type":"integer"}},{"in":"header","name":"Wire-Version","required":false,"schema":{"maxLength":13,"minLength":3,"pattern":"^[1-9][0-9]{0,5}\\.(?:0|[1-9][0-9]{0,5})$","type":"string"}},{"description":"The account the request was built for, as an RFC 9651 String: the Account-Hint of the answer the screen was built from, \"\" signed out. Required on a write by a signed-in session; a write with no principal may omit it. A request authenticated by anything but a session must omit it. A malformed value, or one naming another account, is refused account_mismatch.","in":"header","name":"Account-Expect","required":false,"schema":{"minLength":2,"pattern":"^[\\x20-\\x7E]*$","type":"string"}}]`},
 		{"query parameters", "get", "/api/items", "parameters", `[{"in":"query","name":"limit","required":false,"schema":{"maximum":500,"minimum":1,"type":"integer"}},{"in":"query","name":"cursor","required":true,"schema":{"maxLength":64,"type":"string","x-max-bytes":64}}]`},
 		{"path parameter", "get", "/api/items/{id}", "parameters", `[{"in":"path","name":"id","required":true,"schema":{"maximum":9007199254740991,"minimum":-9007199254740991,"type":"integer"}}]`},
 		{"request body", "post", "/api/create/item", "requestBody", `{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Create"}}},"required":true}`},
@@ -461,7 +461,7 @@ func TestOpenAPIRefusals(t *testing.T) {
 		edit func(*testRegistry)
 		want string
 	}{
-		{"no title", func(r *testRegistry) { r.OpenAPI.Title = "" }, "needs Registry.OpenAPI's Title and Version"},
+		{"no title", func(r *testRegistry) { r.OpenAPI.Title = "" }, "needs Registry.OpenAPI's Title"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := fullReg(t)
@@ -578,7 +578,7 @@ func TestRefPropertyName(t *testing.T) {
 	t.Run("a member named $ref generates", func(t *testing.T) {
 		r := newTestRegistry()
 		r.Types = []wiregen.Type{wiregen.TypeRef[openapi.RefNamed]()}
-		r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "0"}
+		r.OpenAPI = wiregen.OpenAPIInfo{Title: "t"}
 		doc := mustGen(t, r.openapiFile)
 		if got := prop(t, component(t, doc, "RefNamed"), "$ref"); got != `{"type":"string"}` {
 			t.Errorf("RefNamed.$ref = %s, want a string schema", got)
@@ -651,7 +651,7 @@ func adapterTable(t *testing.T) *httpwire.Table {
 				Name: "toasts.mark_seen", Method: http.MethodPost, Path: "/toasts/mark-seen", Summary: "Mark seen", Description: "Marks the toasts seen.",
 				Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{table.SchemeSession}}, Codes: []errcode.Code{"toast_gone"}, Adapter: "toasthttp",
 			}},
-			Bindings: []httpwire.Binding{httpwire.BindProducer("toasts.mark_seen", func(http.ResponseWriter, *http.Request) error { return nil })},
+			Bindings: []httpwire.Binding{httpwire.BindProducer("toasts.mark_seen", func(http.ResponseWriter, *http.Request, httpwire.NoParts) error { return nil })},
 			Topics:   []httpwire.Topic{{Name: "toasts", PerReceiver: true}},
 			Areas:    []httpwire.Area{{Name: "toasts", Description: "The signed-in user's toasts."}},
 		}

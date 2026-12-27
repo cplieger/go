@@ -20,15 +20,15 @@ import (
 // slices only, so both encoders walk one fixed order whatever the order of
 // the document's keys.
 type refPage struct {
-	anchors     map[string]bool
-	Title       string
-	Version     string
-	WireVersion string
-	Facts       []refFact
-	Overview    []refBlock
-	Concepts    []refConcept
-	Areas       []refArea
-	Shapes      []refShape
+	anchors  map[string]bool
+	Title    string
+	Version  string
+	Digest   string // the document's, by which httpwire.New knows its page
+	Facts    []refFact
+	Overview []refBlock
+	Concepts []refConcept
+	Areas    []refArea
+	Shapes   []refShape
 }
 
 // refInline is one inline node: Kind is text, break, code, em, strong or
@@ -139,7 +139,7 @@ var (
 	}
 	operationMembers = []string{
 		kwDescription, "operationId", kwParameters, "requestBody", "responses", "security", "summary", "tags",
-		"x-access", "x-adapter", "x-admitted-by", "x-feed", "x-idempotency", "x-person-only", "x-reasons", "x-shown-once",
+		"x-access", "x-adapter", "x-admitted-by", "x-changes", "x-feed", "x-idempotency", "x-max-body-bytes", "x-person-only", "x-reasons", "x-shown-once",
 	}
 	httpMethods = []string{"delete", "get", "head", "options", "patch", "post", "put", "trace"}
 )
@@ -281,7 +281,7 @@ func buildReference(doc []byte) (*refPage, error) {
 	if err != nil {
 		return nil, err
 	}
-	b := &refBuilder{page: &refPage{anchors: map[string]bool{"top": true}, WireVersion: httpwire.WireVersion(doc)}}
+	b := &refBuilder{page: &refPage{anchors: map[string]bool{"top": true}, Digest: httpwire.DocumentDigest(doc)}}
 	steps := []func(map[string]any) error{b.header, b.components, b.overview, b.concepts, b.areas, b.shapes, b.checkLinks}
 	for _, step := range steps {
 		if err := step(root); err != nil {
@@ -308,13 +308,13 @@ func (b *refBuilder) header(root map[string]any) error {
 	if p.Title, err = plain("OpenAPIInfo Title", str(info, "title"), true); err != nil {
 		return err
 	}
-	if p.Version, err = plain("OpenAPIInfo Version", str(info, "version"), true); err != nil {
+	if p.Version, err = plain("the API's version", str(info, "version"), true); err != nil {
 		return err
 	}
 	if title := p.Title + " " + p.Version; len(utf16.Encode([]rune(title))) > 70 {
 		return fmt.Errorf("wiregen: OpenAPIInfo: the page title %q is longer than 70 UTF-16 code units", title)
 	}
-	p.Facts = append(p.Facts, refFact{"Wire version", []refInline{code(p.WireVersion)}})
+	p.Facts = append(p.Facts, refFact{"Version", []refInline{code(p.Version)}})
 	if h := str(root, "x-client-floor"); h != "" {
 		p.Facts = append(p.Facts, refFact{"Client version header", []refInline{code(h)}})
 	}
@@ -620,7 +620,7 @@ func (*refBuilder) rowFlags(op *refOp, m map[string]any, at string) error {
 		op.Facts = append(op.Facts, refFact{"Admitted by", []refInline{code(by), text(", which decides itself who may call this")}})
 	}
 	if v, ok := m["x-feed"]; ok {
-		f, err := object(v, at+"/x-feed", "version")
+		f, err := object(v, at+"/x-feed", "version", "kinds", "logged")
 		if err != nil {
 			return err
 		}

@@ -148,7 +148,7 @@ func TestGolden_Generics(t *testing.T) {
 func embedReg(extra ...wiregen.Type) *testRegistry {
 	r := newTestRegistry()
 	r.Types = append([]wiregen.Type{wiregen.TypeRef[generics.Peer](), wiregen.TypeRef[generics.Page]()}, extra...)
-	r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "1"}
+	r.OpenAPI = wiregen.OpenAPIInfo{Title: "t"}
 	return r
 }
 
@@ -507,7 +507,7 @@ func TestGenerics_OpenAPIRefusesANonASCIIComponent(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newTestRegistry()
 			r.Types = tc.types
-			r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "1"}
+			r.OpenAPI = wiregen.OpenAPIInfo{Title: "t"}
 			mustGen(t, r.typesFile)
 			_, err := r.openapiFile(t.Context())
 			want := `OpenAPI component name "` + tc.component + `", of type ` + tc.goType + ","

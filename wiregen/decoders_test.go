@@ -203,7 +203,7 @@ const integersPkg = "github.com/cplieger/go/wiregen/v3/testdata/integers"
 func TestIntegerDecoders(t *testing.T) {
 	r := newTestRegistry()
 	r.Types = []wiregen.Type{wiregen.TypeRef[integers.Counts](), wiregen.TypeRef[integers.Inner]()}
-	r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "0"}
+	r.OpenAPI = wiregen.OpenAPIInfo{Title: "t"}
 	const safe = "9007199254740991"
 	lo, hi := int64(math.MinInt32), int64(math.MaxInt32)
 	t.Run("schema", func(t *testing.T) {
@@ -348,7 +348,7 @@ func TestMachineIntegerWidth(t *testing.T) {
 	machine := func() *testRegistry {
 		r := newTestRegistry()
 		r.Types = []wiregen.Type{wiregen.TypeRef[integers.Machine]()}
-		r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "0"}
+		r.OpenAPI = wiregen.OpenAPIInfo{Title: "t"}
 		return r
 	}
 	t.Run("386", func(t *testing.T) {

@@ -80,9 +80,9 @@ func TestErrorDetailRoundTrip(t *testing.T) {
 		read,
 		p.startJob(),
 		stub[none, none, table.Registration, httpwire.Status[table.User]]("users.register"),
-		httpwire.BindProducer("covers.get", notFound),
-		httpwire.BindProducer("auth.sso", notFound),
-		httpwire.BindProducer("files.get", notFound),
+		httpwire.BindProducer("covers.get", notFound[table.NoteParams]),
+		httpwire.BindProducer("auth.sso", notFound[none]),
+		httpwire.BindProducer("files.get", notFound[table.FileParams]),
 		httpwire.BindStream("events.stream", http.NotFoundHandler()),
 	}
 	opts := append(p.options(t), httpwire.WithSchema(generatedDoc(t, served(), table.GuardCodes)))

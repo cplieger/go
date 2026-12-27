@@ -1123,7 +1123,8 @@ func (g *generator) emitArbitraryTable(w *strings.Builder, engine *astEngine) {
 
 // generateEvents writes the events module: the EventFrame union of every
 // event's name and data, EVENT_DECODERS with one decoder per name, and
-// decodeEventFrame, which decodes one frame and throws on an unknown name.
+// decodeEventFrame, which decodes one frame and answers undefined for a name
+// this client does not know, as a later server may send one.
 func (g *generator) generateEvents(w *strings.Builder) {
 	w.WriteString(headerComment)
 	events := g.Events
@@ -1150,13 +1151,13 @@ func (g *generator) generateEvents(w *strings.Builder) {
 	}
 	w.WriteString("};\n\n")
 
-	w.WriteString("export function decodeEventFrame(event: string, data: unknown): EventFrame {\n")
+	w.WriteString("export function decodeEventFrame(event: string, data: unknown): EventFrame | undefined {\n")
 	w.WriteString("  switch (event) {\n")
 	for _, ev := range events {
 		lit := "\"" + tsStringLiteral(ev.Name) + "\""
 		w.WriteString("    case " + lit + ":\n      return { event: " + lit + ", data: " + decoderName(g.nameOfType(ev.Data)) + "(data) };\n")
 	}
-	w.WriteString("    default:\n      throw new globalThis.TypeError(\"$.event: unknown event name\");\n")
+	w.WriteString("    default:\n      return undefined;\n")
 	w.WriteString("  }\n")
 	w.WriteString("}\n")
 }

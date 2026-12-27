@@ -93,7 +93,7 @@ func TestReferenceDeterminism(t *testing.T) {
 	// reordering changes; every other byte must stay.
 	reversed := reverseKeys(t, doc)
 	h, m := refPages(t, reversed)
-	from, to := httpwire.WireVersion(reversed), httpwire.WireVersion(doc)
+	from, to := httpwire.DocumentDigest(reversed), httpwire.DocumentDigest(doc)
 	if strings.ReplaceAll(h, from, to) != html || strings.ReplaceAll(m, from, to) != md {
 		t.Error("a document with every object's members reversed renders other bytes")
 	}
@@ -105,7 +105,7 @@ func TestReferenceDeterminism(t *testing.T) {
 			t.Fatalf("Derive: %v", err)
 		}
 		dir := t.TempDir()
-		r := &Registry{Table: d, OpenAPI: OpenAPIInfo{Title: "Fixture", Version: "1.0.0"}}
+		r := &Registry{Table: d, OpenAPI: OpenAPIInfo{Title: "Fixture"}}
 		_, files, err := r.render(t.Context(), []Option{
 			WithOpenAPIFiles(filepath.Join(dir, "openapi.json")),
 			WithReferenceFiles(filepath.Join(dir, "r.html"), filepath.Join(dir, "r.md")),

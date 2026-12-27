@@ -17,7 +17,7 @@ func hostBindings() []httpwire.Binding {
 	return []httpwire.Binding{
 		stub[none, none, none, hosttable.Status]("status.get"),
 		stub[none, none, none, hosttable.RunnerList]("runners.all"),
-		httpwire.BindProducer("runners.delete", notFound),
+		httpwire.BindProducer("runners.delete", notFound[hosttable.RunnerParams]),
 		httpwire.BindStream("events.stream", http.NotFoundHandler()),
 	}
 }
@@ -25,7 +25,7 @@ func hostBindings() []httpwire.Binding {
 func opsBindings() []httpwire.Binding {
 	return []httpwire.Binding{
 		stub[none, none, none, hosttable.Health]("ops.healthz"),
-		httpwire.BindProducer("ops.metrics", func(w http.ResponseWriter, _ *http.Request) error {
+		httpwire.BindProducer("ops.metrics", func(w http.ResponseWriter, _ *http.Request, _ httpwire.NoParts) error {
 			_, err := w.Write([]byte("up 1\n"))
 			return err
 		}),
@@ -53,16 +53,16 @@ func TestTwoListeners(t *testing.T) {
 	opsDoc := generatedDoc(t, hosttable.Ops(), nil)
 	hostDoc := generatedDoc(t, hosttable.Table(), nil)
 	t.Run("the ops document holds only the ops rows, at the root", func(t *testing.T) {
-		if got, want := operationIDs(t, opsDoc), []string{httpwire.DocumentRow, "ops.healthz", "ops.metrics"}; !slices.Equal(got, want) {
+		if got, want := operationIDs(t, opsDoc), []string{httpwire.DocumentRow, httpwire.VersionRow, "ops.healthz", "ops.metrics"}; !slices.Equal(got, want) {
 			t.Errorf("the ops document's operations = %v, want %v", got, want)
 		}
 		paths := slices.Sorted(maps.Keys(obj(decodeDoc(t, string(opsDoc))["paths"])))
-		if want := []string{"/healthz", "/metrics", "/openapi.json"}; !slices.Equal(paths, want) {
+		if want := []string{"/healthz", "/metrics", "/openapi.json", "/version"}; !slices.Equal(paths, want) {
 			t.Errorf("the ops document's paths = %v, want %v", paths, want)
 		}
 	})
 	t.Run("the host document holds only the host rows, under its prefix", func(t *testing.T) {
-		want := []string{httpwire.DocumentRow, "events.stream", "runners.all", "runners.delete", "status.get"}
+		want := []string{httpwire.DocumentRow, httpwire.VersionRow, "events.stream", "runners.all", "runners.delete", "status.get"}
 		if got := operationIDs(t, hostDoc); !slices.Equal(got, want) {
 			t.Errorf("the host document's operations = %v, want %v", got, want)
 		}
@@ -80,7 +80,7 @@ func TestTwoListeners(t *testing.T) {
 	})
 	ops := startAPI(t, hosttable.Ops(), opsBindings(), opsDoc)
 	host := startAPI(t, hosttable.Table(), hostBindings(), hostDoc)
-	for _, path := range []string{"/healthz", "/metrics", "/openapi.json"} {
+	for _, path := range []string{"/healthz", "/metrics", "/openapi.json", "/version"} {
 		t.Run("each listener answers "+path+" as its own table says", func(t *testing.T) {
 			if got := answerOf(t, ops, path).Code; got != http.StatusOK {
 				t.Errorf("ops GET %s = %d, want 200", path, got)

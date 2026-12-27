@@ -66,7 +66,7 @@ func TestTSNamesStructs(t *testing.T) {
 	requireContains(t, "arbitraries", mustGen(t, r.arbitrariesFile),
 		"export const arbThing: fc.Arbitrary<Thing>",
 		"export const arbReportThing: fc.Arbitrary<ReportThing>")
-	r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "0"}
+	r.OpenAPI = wiregen.OpenAPIInfo{Title: "t"}
 	doc := mustGen(t, r.openapiFile)
 	if got := prop(t, component(t, doc, "ReportThing"), "y"); !strings.Contains(got, `"integer"`) {
 		t.Errorf("ReportThing.y = %s, want b.Thing's field", got)
@@ -223,7 +223,7 @@ func TestTSNamesReachedOntoRegistered(t *testing.T) {
 func TestTSNamesOpenAPIComponentName(t *testing.T) {
 	r := enumsReg(nil, wiregen.TypeRef[a.Thing]())
 	r.TSNames = map[wiregen.Type]string{wiregen.TypeRef[a.Thing](): "Maß"}
-	r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "1"}
+	r.OpenAPI = wiregen.OpenAPIInfo{Title: "t"}
 	_, err := r.openapiFile(t.Context())
 	want := `OpenAPI component name "Maß", of type ` + enumsPkg + `/a.Thing, holds a character outside`
 	if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "or give it a TSNames entry") {

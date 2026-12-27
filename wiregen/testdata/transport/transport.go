@@ -97,6 +97,7 @@ func Table() *httpwire.Table {
 		return httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: scope}
 	}
 	return &httpwire.Table{
+		Version: httpwire.APIVersion{Major: 3, Minor: 4}, // the fixture's wireVersion
 		Catalog: emptyCatalog(),
 		Prefix:  "/api",
 		Schemes: []httpwire.Scheme{

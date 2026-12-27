@@ -37,7 +37,7 @@ func TestReferenceMarkdownEscaping(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"# \\</title\\>\\<style\\> 1.0.0\n",
+		"# \\</title\\>\\<style\\> 1.0\n",
 		"\n\\<script\\>alert(1)\\</script\\>\n",
 		"\nStarts a job, see <https://x.example/a?b=1&c=2>.\n",
 		"\n`````sh\necho ```` x\n`````\n",

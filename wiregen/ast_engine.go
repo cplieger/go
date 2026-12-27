@@ -999,9 +999,9 @@ const (
 	roleHeaders = "Headers"
 )
 
-// checkURLArguments refuses an endpoint whose Params or Query type is a union
-// or a map: URL arguments are a plain struct's fields, which the client's
-// arguments and the document's parameters both read.
+// checkURLArguments refuses an endpoint whose Params or Query type is a map:
+// URL arguments are a plain struct's fields, which the client's arguments and
+// the document's parameters both read. Derive refuses a union there.
 func (e *astEngine) checkURLArguments() error {
 	for i := range e.gen.endpoints {
 		ep := &e.gen.endpoints[i]
@@ -1012,10 +1012,7 @@ func (e *astEngine) checkURLArguments() error {
 			if a.wt == (Type{}) {
 				continue
 			}
-			switch ti := e.byType[a.wt.named()]; {
-			case ti.Union != nil:
-				return fmt.Errorf("wiregen: endpoint %s %s type %s is a union; URL arguments are a plain struct's fields", ep.Name, a.role, a.wt.Name)
-			case ti.Map != nil:
+			if e.byType[a.wt.named()].Map != nil {
 				return fmt.Errorf("wiregen: endpoint %s %s type %s is a map; URL arguments are a plain struct's fields", ep.Name, a.role, a.wt.Name)
 			}
 		}

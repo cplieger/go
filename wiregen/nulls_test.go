@@ -16,7 +16,7 @@ func nullsReg(t testing.TB) *testRegistry {
 		Request: typ[nulls.Subscribe](), Response: typ[nulls.Subscribe](),
 	})
 	r.Types = []wiregen.Type{wiregen.TypeRef[nulls.Subscribe]()}
-	r.OpenAPI = wiregen.OpenAPIInfo{Title: "nulls", Version: "0"}
+	r.OpenAPI = wiregen.OpenAPIInfo{Title: "nulls"}
 	return r
 }
 

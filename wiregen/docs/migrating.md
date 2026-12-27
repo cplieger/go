@@ -2,6 +2,25 @@
 
 Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state. An additive release lists what it lets you do. To see the steps between two pins, run `git diff wiregen/v3.0.0-dev.<old>..wiregen/v3.0.0-dev.<new> -- wiregen/docs/migrating.md`.
 
+## The document and the client carry the API's version number
+
+### Source
+
+1. This release builds on httpwire v1.0.0-dev.@@ and sse v3.0.0-dev.@@, where an API has [a version number in place of a fingerprint](https://github.com/cplieger/go/blob/dev/httpwire/docs/migrating.md#an-api-has-a-version-number-in-place-of-a-fingerprint). Take the three together.
+2. `OpenAPIInfo.Version` is removed: `info.version` is `httpwire.Table.Version`, 1.0 for a table that names none. Set the table's `Version` where you set this one.
+3. `httpwire.Derive` now refuses a union as a `Query` or `Params`, so `Generate` no longer does.
+4. The new command `cmd/apiversion` holds the version to what changed since the last release ([The version check](http-client.md#the-version-check)).
+
+### Wire
+
+1. `WIRE_VERSION` is the table's number, such as `3.4`, in place of 16 hex characters, and `info.version` the same number in place of `OpenAPIInfo.Version`.
+2. An operation with a body states its limit as `x-max-body-bytes`, and a read that serves change kinds lists them in `x-changes`. The feed's `x-feed` also holds each kind's source and the sources that keep a log. `Wire-Version`'s schema has a pattern of its own.
+3. The reference page names its document in a `document-digest` meta tag. Regenerate the document, the reference and the clients, and deploy server and client together.
+
+### Client
+
+1. `decodeEventFrame` answers `undefined` for an event name the client does not know, where it threw. Skip such a frame.
+
 ## A row its adapter admits has no generated client
 
 ### Source

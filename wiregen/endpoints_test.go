@@ -14,7 +14,6 @@ import (
 	"github.com/cplieger/go/wiregen/v3/testdata/client"
 	"github.com/cplieger/go/wiregen/v3/testdata/crossref"
 	"github.com/cplieger/go/wiregen/v3/testdata/table"
-	"github.com/cplieger/go/wiregen/v3/testdata/unions"
 )
 
 // requireGenerateError requires generating r to fail with an error naming
@@ -156,13 +155,6 @@ func TestQueryTypeArgument(t *testing.T) {
 			requireGenerateError(t, newEndpointRegistry(t, e), tc.wantErr)
 		})
 	}
-	t.Run("union query", func(t *testing.T) {
-		e := get("x.get", "/api/x")
-		e.Query = typ[unions.Lookup]()
-		r := newEndpointRegistry(t, e)
-		r.Unions = []wiregen.Union{{Type: wiregen.TypeRef[unions.Lookup](), Tag: "by", Cases: map[string][]string{"id": {"id"}, "name": {"name"}}}}
-		requireGenerateError(t, r, "Query type Lookup is a union")
-	})
 }
 
 // TestEndpointWithoutArguments: a row with no arguments emits no arguments object

@@ -366,8 +366,7 @@ func TestClientFloorHeader(t *testing.T) {
 }
 
 func TestWireVersionHeaderOnWrites(t *testing.T) {
-	n := len(httpwire.WireVersion([]byte(`{}`)))
-	want := jsonOf(t, map[string]any{"type": "string", "minLength": n, "maxLength": n, "pattern": httpwire.PatternHeader})
+	want := jsonOf(t, map[string]any{"type": "string", "minLength": len("1.0"), "maxLength": len("999999.999999"), "pattern": httpwire.PatternAPIVersion})
 	d := derivedTable(t)
 	doc := tableDoc(t, d)
 	for _, ep := range tableRows(d) {

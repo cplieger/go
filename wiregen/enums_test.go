@@ -36,7 +36,7 @@ func TestRequiredEnumWithUnnamedZero(t *testing.T) {
 			t.Errorf("decoders missing %q:\n%s", want, dec)
 		}
 	}
-	r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "0"}
+	r.OpenAPI = wiregen.OpenAPIInfo{Title: "t"}
 	doc := mustGen(t, r.openapiFile)
 	if got := mustJSON(t, component(t, doc, "Level")); got != `{"enum":["low","high"],"type":"string"}` {
 		t.Errorf("Level component = %s, want exactly the named members", got)

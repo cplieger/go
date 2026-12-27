@@ -154,7 +154,7 @@ func TestHostileText(t *testing.T) {
 		}
 		docPath := filepath.Join(t.TempDir(), "openapi.json")
 		r := newTestRegistry(wiregen.WithOpenAPIFiles(docPath))
-		r.OpenAPI = wiregen.OpenAPIInfo{Title: "Hostile", Version: "1.0.0"}
+		r.OpenAPI = wiregen.OpenAPIInfo{Title: "Hostile"}
 		r.Types = []wiregen.Type{wiregen.TypeRef[hostile.Card]()}
 		r.Enums = []wiregen.EnumRef{wiregen.StringEnum[hostile.Mood]()}
 		for _, name := range hostileEvents {

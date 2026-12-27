@@ -9,7 +9,7 @@ import (
 const headRecordingMain = `import { clientRequest, recorded, respondWith, useWire, wireChanges } from "./api-client.js";
 import { WIRE_VERSION, notesGetEndpoint } from "./client.gen.js";
 
-const other = "fedcba9876543210";
+const other = "2.0";
 const get = notesGetEndpoint.request({ id: "n1" });
 if (get === undefined) {
   throw new Error("request() refused n1");
@@ -24,7 +24,7 @@ console.log(JSON.stringify({ ok: r.ok, status: r.status, method: recorded[0]?.me
 const headFetchMain = `import { clientRequest, useFetch, wireChanges } from "./fetch-client.js";
 import { notesGetEndpoint } from "./client.gen.js";
 
-const other = "fedcba9876543210";
+const other = "2.0";
 const get = notesGetEndpoint.request({ id: "n1" });
 if (get === undefined) {
   throw new Error("request() refused n1");
@@ -51,8 +51,8 @@ func TestHeadSpecIsRead(t *testing.T) {
 		src              func(*testing.T) string
 		file, main, want string
 	}{
-		"recording": {transportTS, "api-client.ts", headRecordingMain, `{"ok":true,"status":200,"method":"HEAD","changed":["fedcba9876543210"]}`},
-		"fetch":     {fetchTS, "fetch-client.ts", headFetchMain, `{"ok":true,"status":200,"method":"HEAD","wire":null,"changed":["fedcba9876543210"]}`},
+		"recording": {transportTS, "api-client.ts", headRecordingMain, `{"ok":true,"status":200,"method":"HEAD","changed":["2.0"]}`},
+		"fetch":     {fetchTS, "fetch-client.ts", headFetchMain, `{"ok":true,"status":200,"method":"HEAD","wire":null,"changed":["2.0"]}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := tableRegistry(t, derivedTable(t))

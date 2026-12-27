@@ -35,7 +35,7 @@ func checkedReg(opts ...wiregen.Option) *testRegistry {
 	r := newTestRegistry(opts...)
 	r.Types = []wiregen.Type{wiregen.TypeRef[unions.Stored]()}
 	r.Unions = []wiregen.Union{checkedUnion()}
-	r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "1"}
+	r.OpenAPI = wiregen.OpenAPIInfo{Title: "t"}
 	return r
 }
 
@@ -199,7 +199,7 @@ func TestUnionRequired_OpenAPIRequest(t *testing.T) {
 func TestUnionRequired_PayloadOpenAPI(t *testing.T) {
 	r := newTestRegistry()
 	r.Unions = []wiregen.Union{requiredPayloadCommand()}
-	r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "1"}
+	r.OpenAPI = wiregen.OpenAPIInfo{Title: "t"}
 	doc := mustGen(t, r.openapiFile)
 	if got := requiredOf(t, component(t, doc, "RequiredCommand.create")); !slices.Equal(got, []string{"payload", "type"}) {
 		t.Errorf("RequiredRequiredCommand.create required = %v, want [payload type]", got)
@@ -358,7 +358,7 @@ func parcelReg() *testRegistry {
 		Cases:    map[string][]string{"empty": fields, "full": fields},
 		Required: map[string][]string{"full": fields},
 	}}
-	r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "1"}
+	r.OpenAPI = wiregen.OpenAPIInfo{Title: "t"}
 	return r
 }
 

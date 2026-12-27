@@ -66,7 +66,7 @@ func TestGenerate_RefusesOutputCollisions(t *testing.T) {
 			r := newTestRegistry(c.opts(t, dir)...)
 			before := tree(t, dir)
 			r.Types = []wiregen.Type{wiregen.TypeRef[basic.Address]()}
-			r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "1"}
+			r.OpenAPI = wiregen.OpenAPIInfo{Title: "t"}
 			err := r.Generate(t.Context(), append(r.opts, wiregen.WithTSDir(dir))...)
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Errorf("Generate = %v, want a refusal naming %s", err, c.want)

@@ -145,10 +145,9 @@ func TestErrorCodesExport(t *testing.T) {
 }
 
 func TestWireVersionConstant(t *testing.T) {
-	got, doc, _ := tableExports(t, derivedTable(t))
-	want := httpwire.WireVersion(doc)
-	if want == "" || got.WireVersion != want {
-		t.Errorf("WIRE_VERSION = %q, want httpwire.WireVersion of the written document, %q", got.WireVersion, want)
+	got, _, _ := tableExports(t, derivedTable(t))
+	if got.WireVersion != "1.0" {
+		t.Errorf("WIRE_VERSION = %q, want 1.0, the table's", got.WireVersion)
 	}
 }
 

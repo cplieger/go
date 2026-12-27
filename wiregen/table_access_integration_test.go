@@ -95,7 +95,7 @@ const lastHeaders = (): Headers | undefined => sentHeaders.at(-1);
 	"fetch-client.ts": `import { clientRequest, useFetch } from "./fetch-client.ts";
 // Each answer carries the Wire-Version a write was sent under, so it
 // counts as this API's whichever generated client sent it.
-const wireOf = (init?: RequestInit): string => new Headers(init?.headers).get("Wire-Version") ?? "0123456789abcdef";
+const wireOf = (init?: RequestInit): string => new Headers(init?.headers).get("Wire-Version") ?? "1.0";
 const sent: Headers[] = [];
 useFetch(async (_url, init) => {
   sent.push(new Headers(init?.headers));

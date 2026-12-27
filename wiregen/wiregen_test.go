@@ -103,7 +103,7 @@ func TestGenerateEvents(t *testing.T) {
 		`  notification: decodeNotification,`,
 		`    case "notification":` + "\n" + `      return { event: "notification", data: decodeNotification(data) };`,
 		"import type { Notification } from \"./types.gen.js\";",
-		`throw new globalThis.TypeError("$.event: unknown event name");`,
+		"    default:\n      return undefined;",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("events module missing %q, got:\n%s", want, out)

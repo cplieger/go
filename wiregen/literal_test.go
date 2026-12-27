@@ -13,7 +13,7 @@ func literalReg() *testRegistry {
 	r := newTestRegistry()
 	r.Types = []wiregen.Type{wiregen.TypeRef[literal.A](), wiregen.TypeRef[literal.B]()}
 	r.Enums = []wiregen.EnumRef{wiregen.StringEnum[literal.Kind]()}
-	r.OpenAPI = wiregen.OpenAPIInfo{Title: "literal", Version: "0"}
+	r.OpenAPI = wiregen.OpenAPIInfo{Title: "literal"}
 	return r
 }
 

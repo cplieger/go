@@ -519,13 +519,13 @@ export const ERROR_CODES = {
   "invalid_body": { status: 400, remediation: "Fix the fields the error names, then send the request again.", noEffect: true, preLookup: false },
   "idempotency_key_invalid": { status: 400, remediation: "Send the key as a quoted string: Idempotency-Key: \"<key>\".", noEffect: true, preLookup: true },
   "idempotency_key_required": { status: 400, remediation: "Resend with an Idempotency-Key header: Idempotency-Key: \"<key>\".", noEffect: true, preLookup: true },
-  "idempotency_key_reused": { status: 422, remediation: "This key was used for a different request. Correct the request and resend it under its own key, or use a new key only for a different action.", noEffect: true, preLookup: false },
+  "idempotency_key_reused": { status: 422, remediation: "This key was used for a different request, or by this program before it was updated. Read what the first request did; then correct the request and resend it under its own key, or use a new key only for a different action.", noEffect: true, preLookup: false },
   "idempotency_in_flight": { status: 409, remediation: "Wait, then resend with the same Idempotency-Key to get the first request's answer.", noEffect: true, preLookup: false },
   "idempotency_store_full": { status: 503, remediation: "Retry after earlier requests on this account finish.", noEffect: true, preLookup: true },
   "idempotency_credential_changed": { status: 409, remediation: "This key's request was made under an earlier sign-in and was answered there. Check whether the action happened before doing it again.", noEffect: true, preLookup: false },
   "store_unavailable": { status: 503, remediation: "Wait for the server's data store to open, then retry.", noEffect: true, preLookup: false },
   "outcome_unknown": { status: 502, remediation: "The request may have run. Read its result before you send it again.", noEffect: false, preLookup: false },
-  "wire_mismatch": { status: 409, remediation: "Reload the client: the server's API changed since it loaded.", noEffect: true, preLookup: true },
+  "wire_mismatch": { status: 409, remediation: "Reload the page, or update the program: it was built for a version of the API this server does not have.", noEffect: true, preLookup: true },
   "note_missing": { status: 404, remediation: "Read the note list again; this note is gone.", noEffect: false, preLookup: false },
 } as const;
 
@@ -542,8 +542,8 @@ export const CHANGES = {
   "notes.get": ["notes"],
 } as const;
 
-/** The wire version of this client's document, which the transport compares with each answer's Wire-Version. */
-export const WIRE_VERSION = "f998b34ed2c58cb4";
+/** The version of the API this client was built for, which the transport compares with each answer's Wire-Version. */
+export const WIRE_VERSION = "1.0";
 
 /** The change feed's frame format, the feed row's x-feed version, which createFeed checks against its parser's. */
-export const FEED_VERSION = 1;
+export const FEED_VERSION = 2;

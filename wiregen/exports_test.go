@@ -1,10 +1,10 @@
 package wiregen_test
 
 import (
-	"encoding/json"
 	"net/http"
 	"reflect"
 	"regexp"
+	"slices"
 	"testing"
 
 	"github.com/cplieger/go/errcode"
@@ -12,10 +12,6 @@ import (
 	"github.com/cplieger/go/sse/v3/feedwire"
 	"github.com/cplieger/go/wiregen/v3/testdata/table"
 	"github.com/cplieger/go/wiregen/v3/testdata/wireversion/base"
-	"github.com/cplieger/go/wiregen/v3/testdata/wireversion/bounded"
-	"github.com/cplieger/go/wiregen/v3/testdata/wireversion/commented"
-	"github.com/cplieger/go/wiregen/v3/testdata/wireversion/optional"
-	"github.com/cplieger/go/wiregen/v3/testdata/wireversion/retyped"
 )
 
 // The expected values here come from the fixture table, its catalog's
@@ -44,7 +40,7 @@ func docTable(t *testing.T, resp reflect.Type, remediation string, edit func(*ht
 	return d
 }
 
-var wireVersionConst = regexp.MustCompile(`export const WIRE_VERSION = "([0-9a-f]{16})";`)
+var wireVersionConst = regexp.MustCompile(`export const WIRE_VERSION = "([0-9.]+)";`)
 
 // clientWireVersion is the WIRE_VERSION r's client holds.
 func clientWireVersion(t *testing.T, r *testRegistry) string {
@@ -56,81 +52,56 @@ func clientWireVersion(t *testing.T, r *testRegistry) string {
 	return m[1]
 }
 
-// TestWireVersionMovesWithTheDocument: the version is a hash of the
-// document's bytes, so every edit to them moves it, the text a person reads
-// included; a Go doc comment, which the document does not carry, does not.
-func TestWireVersionMovesWithTheDocument(t *testing.T) {
+// The version is the table's, in the document and in the client.
+func TestWireVersionIsTheTables(t *testing.T) {
 	const remediation = "Create the doc first."
-	baseVersion := clientWireVersion(t, tableRegistry(t, docTable(t, reflect.TypeFor[base.Doc](), remediation, nil)))
-	for _, c := range []struct {
-		reg   func(t *testing.T) *testRegistry
-		name  string
-		stays bool
-	}{
-		{name: "a field changes type", reg: func(t *testing.T) *testRegistry {
-			return tableRegistry(t, docTable(t, reflect.TypeFor[retyped.Doc](), remediation, nil))
-		}},
-		{name: "a field gains a bound", reg: func(t *testing.T) *testRegistry {
-			return tableRegistry(t, docTable(t, reflect.TypeFor[bounded.Doc](), remediation, nil))
-		}},
-		{name: "a field becomes optional", reg: func(t *testing.T) *testRegistry {
-			return tableRegistry(t, docTable(t, reflect.TypeFor[optional.Doc](), remediation, nil))
-		}},
-		{name: "only doc comments change", stays: true, reg: func(t *testing.T) *testRegistry {
-			return tableRegistry(t, docTable(t, reflect.TypeFor[commented.Doc](), remediation, nil))
-		}},
-		{name: "the row's Summary changes", reg: func(t *testing.T) *testRegistry {
-			return tableRegistry(t, docTable(t, reflect.TypeFor[base.Doc](), remediation, func(e *httpwire.Endpoint) { e.Summary = "Fetch the doc" }))
-		}},
-		{name: "the row's Description changes", reg: func(t *testing.T) *testRegistry {
-			return tableRegistry(t, docTable(t, reflect.TypeFor[base.Doc](), remediation, func(e *httpwire.Endpoint) { e.Description = "Answers the doc." }))
-		}},
-		{name: "a remediation line changes", reg: func(t *testing.T) *testRegistry {
-			return tableRegistry(t, docTable(t, reflect.TypeFor[base.Doc](), "Write the doc, then read it.", nil))
-		}},
-		{name: "OpenAPI.Version changes", reg: func(t *testing.T) *testRegistry {
-			r := tableRegistry(t, docTable(t, reflect.TypeFor[base.Doc](), remediation, nil))
-			r.OpenAPI.Version = "2.0.0"
-			return r
-		}},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			v := clientWireVersion(t, c.reg(t))
-			if stayed := v == baseVersion; stayed != c.stays {
-				t.Errorf("version %s against %s: stayed = %v, want %v", v, baseVersion, stayed, c.stays)
-			}
-		})
+	of := func(edit func(*httpwire.Table)) string {
+		d := *docTable(t, reflect.TypeFor[base.Doc](), remediation, nil)
+		edit(&d)
+		derived, err := httpwire.Derive(&d, table.GuardCodes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := tableRegistry(t, derived)
+		doc := decodeDoc(t, mustGen(t, r.openapiFile))
+		v := clientWireVersion(t, r)
+		if got := obj(doc["info"])["version"]; got != v {
+			t.Errorf("the document's version is %v, the client's %s", got, v)
+		}
+		return v
+	}
+	if got := of(func(*httpwire.Table) {}); got != "1.0" {
+		t.Errorf("a table that names no version has %s, want 1.0", got)
+	}
+	if got := of(func(d *httpwire.Table) { d.Version = httpwire.APIVersion{Major: 3, Minor: 4} }); got != "3.4" {
+		t.Errorf("a table of version 3.4 has %s", got)
 	}
 }
 
 func TestFeedExtension(t *testing.T) {
 	d := derivedTable(t)
 	doc := tableDoc(t, d)
+	kinds := map[string]string{}
+	for _, k := range d.Kinds {
+		kinds[k.Name] = k.Source
+	}
+	logged := []string{}
+	for _, s := range d.Sources {
+		if s.Log {
+			logged = append(logged, s.Name)
+		}
+	}
+	slices.Sort(logged)
+	want := jsonOf(t, map[string]any{"version": feedwire.Version, "kinds": kinds, "logged": logged})
 	for _, ep := range tableRows(d) {
 		t.Run(ep.Name, func(t *testing.T) {
 			feed, has := operationOf(doc, &ep)["x-feed"]
 			switch {
-			case ep.Feed && jsonOf(t, feed) != jsonOf(t, map[string]any{"version": feedwire.Version}):
-				t.Errorf("x-feed = %v, want {version: %d}", feed, feedwire.Version)
+			case ep.Feed && jsonOf(t, feed) != want:
+				t.Errorf("x-feed = %v, want %s", feed, want)
 			case !ep.Feed && has:
 				t.Errorf("a row without the Feed mark has x-feed %v", feed)
 			}
 		})
 	}
-	t.Run("the version moves with x-feed alone", func(t *testing.T) {
-		raw := mustGen(t, tableRegistry(t, d).openapiFile)
-		m := decodeDoc(t, raw)
-		feed := obj(operationOf(m, rowNamed(t, d, "events.stream"))["x-feed"])
-		if feed == nil {
-			t.Fatal("events.stream has no x-feed")
-		}
-		feed["version"] = feedwire.Version + 1
-		rewritten, err := json.Marshal(m)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if httpwire.WireVersion(rewritten) == httpwire.WireVersion([]byte(raw)) {
-			t.Error("rewriting x-feed.version alone left the wire version unchanged")
-		}
-	})
 }

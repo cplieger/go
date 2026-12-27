@@ -134,11 +134,7 @@ log("events.spec", owned(eventsStreamEndpoint.request()));
 log("oidc.spec", owned(oidcCallbackEndpoint.request()));
 log("rows", Object.values(rows).map((r) => [r.name, r.statuses]));
 log("frame", decodeEventFrame("position", { rev: 3 }));
-try {
-  decodeEventFrame("nope", {});
-} catch (e) {
-  log("frame.unknown", (e as Error).message);
-}
+log("frame.unknown", decodeEventFrame("nope", {}) === undefined);
 try {
   decodeEventFrame("tick", { at: "x" });
 } catch (e) {
@@ -231,7 +227,7 @@ func TestClientAgainstTransport(t *testing.T) {
 		`rows [["admin.users",[200]],["events.stream",[200]],["events.wait",[200,204]],["items.delete",[204]],["items.get",[200]],["items.poster",[200]],` +
 			`["items.thumbnail",[200,204]],["list.holders",[200]],["list.items",[200]],["oidc.callback",[302]],["start.job",[202]],["users.register",[201,200]]]`,
 		`frame {"event":"position","data":{"rev":3}}`,
-		`frame.unknown "$.event: unknown event name"`,
+		`frame.unknown true`,
 		`frame.bad "$.tick.at: expected number, got string"`,
 		"",
 	}, "\n")

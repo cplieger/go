@@ -17,7 +17,7 @@ export const EVENT_DECODERS: { readonly [K in EventName]: Decoder<globalThis.Ext
   note_changed: decodeNoteChanged,
 };
 
-export function decodeEventFrame(event: string, data: unknown): EventFrame {
+export function decodeEventFrame(event: string, data: unknown): EventFrame | undefined {
   switch (event) {
     case "heartbeat":
       return { event: "heartbeat", data: decodeNoteChanged(data) };
@@ -26,6 +26,6 @@ export function decodeEventFrame(event: string, data: unknown): EventFrame {
     case "note_changed":
       return { event: "note_changed", data: decodeNoteChanged(data) };
     default:
-      throw new globalThis.TypeError("$.event: unknown event name");
+      return undefined;
   }
 }

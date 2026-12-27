@@ -2,6 +2,7 @@ package wiregen
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -198,7 +199,7 @@ func tableEndpoint(t *httpwire.Table, schemes map[string]httpwire.Scheme, row *h
 		admittedBy:  t.AdmittedBy(row),
 	}
 	if row.Feed {
-		e.Extensions["x-feed"] = map[string]any{"version": feedwire.Version}
+		e.Extensions["x-feed"] = feedValue(t)
 	}
 	for _, s := range row.Successes {
 		e.Successes = append(e.Successes, tableSuccess(s.Status, s.Response))
@@ -333,6 +334,12 @@ func rowExtensions(t *httpwire.Table, row *httpwire.Endpoint) map[string]any {
 	if row.ShownOnce {
 		ext["x-shown-once"] = true
 	}
+	if row.Request != nil || len(row.RequestTypes) > 0 {
+		ext["x-max-body-bytes"] = cmp.Or(row.MaxBody, t.MaxBody)
+	}
+	if len(row.Changes) > 0 {
+		ext["x-changes"] = slices.Sorted(slices.Values(row.Changes))
+	}
 	if p, ok := httpwire.PolicyOf(row); ok {
 		ext["x-idempotency"] = policyValue(&p)
 	}
@@ -348,6 +355,22 @@ func rowExtensions(t *httpwire.Table, row *httpwire.Endpoint) map[string]any {
 		ext["x-reasons"] = reasons
 	}
 	return ext
+}
+
+// feedValue is what a page holds of t's change feed: the frame format, each
+// kind's source, and the sources that keep a log.
+func feedValue(t *httpwire.Table) map[string]any {
+	kinds, logged := map[string]any{}, []string{}
+	for _, k := range t.Kinds {
+		kinds[k.Name] = k.Source
+	}
+	for _, s := range t.Sources {
+		if s.Log {
+			logged = append(logged, s.Name)
+		}
+	}
+	slices.Sort(logged)
+	return map[string]any{"version": feedwire.Version, "kinds": kinds, "logged": logged}
 }
 
 // policyValue is p as the JSON object its tags spell, so every member name
@@ -371,8 +394,10 @@ const (
 	headerWireVersion    = "Wire-Version"
 )
 
-// wireVersionLen is the length of every Wire-Version, the hash's.
-var wireVersionLen = len(httpwire.WireVersion([]byte("{}")))
+// versionSchema is Wire-Version's, two numbers of one to six digits.
+var versionSchema = map[string]any{
+	kwType: schemaString, kwMinLength: len("1.0"), "maxLength": len("999999.999999"), kwPattern: httpwire.PatternAPIVersion,
+}
 
 // wireHeader is one header parameter of a row's operation.
 type wireHeader struct {
@@ -470,7 +495,7 @@ func rowHeaders(t *httpwire.Table, row *httpwire.Endpoint, fields []httpwire.Hea
 		hs = append(hs, wireHeader{name: headerIfNoneMatch, schema: map[string]any{kwType: schemaString, kwPattern: httpwire.PatternHeader}})
 	}
 	if row.Method != http.MethodGet {
-		hs = append(hs, wireHeader{name: headerWireVersion, required: row.Keyed, schema: printable(wireVersionLen, wireVersionLen)},
+		hs = append(hs, wireHeader{name: headerWireVersion, required: row.Keyed, schema: versionSchema},
 			accountExpectHeader(row, t.AdmittedBy(row)))
 	}
 	if t.ClientVersion {

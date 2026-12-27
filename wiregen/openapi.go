@@ -16,10 +16,10 @@ import (
 	"github.com/cplieger/go/httpwire"
 )
 
-// OpenAPIInfo is the OpenAPI document's info object.
+// OpenAPIInfo is the OpenAPI document's info object, whose version is the
+// Table's.
 type OpenAPIInfo struct {
 	Title       string
-	Version     string
 	Description string
 }
 
@@ -85,8 +85,8 @@ func (g *generator) validateOpenAPI() error {
 	if len(g.o.openAPIFiles) == 0 {
 		return nil
 	}
-	if g.OpenAPI.Title == "" || g.OpenAPI.Version == "" {
-		return errors.New("wiregen: WithOpenAPIFiles needs Registry.OpenAPI's Title and Version")
+	if g.OpenAPI.Title == "" {
+		return errors.New("wiregen: WithOpenAPIFiles needs Registry.OpenAPI's Title")
 	}
 	return nil
 }
@@ -123,7 +123,7 @@ func (g *generator) renderOpenAPI(engine *astEngine) (string, error) {
 	}
 	doc := map[string]any{
 		"openapi":    "3.1.0",
-		"info":       omitEmpty(map[string]any{"title": g.OpenAPI.Title, "version": g.OpenAPI.Version, kwDescription: info}),
+		"info":       omitEmpty(map[string]any{"title": g.OpenAPI.Title, "version": g.apiVersion(), kwDescription: info}),
 		"paths":      paths,
 		"components": components,
 	}

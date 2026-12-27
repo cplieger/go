@@ -5,8 +5,6 @@ package wiregen_test
 import (
 	"strings"
 	"testing"
-
-	"github.com/cplieger/go/httpwire"
 )
 
 // The client of a table whose adapters admit every row has no call of its
@@ -14,7 +12,7 @@ import (
 // gives an adapter's client the version to send.
 func TestAClientWithNoCallOfItsOwnCompiles(t *testing.T) {
 	r := doorRegistry(t, derivedTable(t, onlyTheDoor))
-	version := httpwire.WireVersion([]byte(mustGen(t, r.openapiFile)))
+	version := "1.0"
 	main := `import { ENDPOINTS, WIRE_VERSION } from "./client.gen.js";
 console.log(WIRE_VERSION, Object.keys(ENDPOINTS).length);
 `

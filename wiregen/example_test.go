@@ -48,7 +48,7 @@ func Example_table() {
 	pages := wiregen.WithReferenceFiles(filepath.Join(dir, "api-reference.html"), filepath.Join(dir, "api-reference.md"))
 	r := wiregen.Registry{
 		Table:   d,
-		OpenAPI: wiregen.OpenAPIInfo{Title: "Host", Version: "1.0.0"},
+		OpenAPI: wiregen.OpenAPIInfo{Title: "Host"},
 	}
 	web := filepath.Join(dir, "web")
 	if err := r.Generate(context.Background(), wiregen.WithTSDir(web), wiregen.WithOpenAPIFiles(docPath), pages); err != nil {
