@@ -26,7 +26,7 @@ With no trusted prefixes, or when the direct peer is outside them, it ignores `X
 
 Behind a trusted proxy it reads `X-Forwarded-For` from right to left, skipping each trusted hop, and answers the first untrusted entry. That is the correct reading when a proxy appends the peer it saw, as Caddy and most reverse proxies do. The leftmost entry is whatever the client sent.
 
-`X-Forwarded-For` is read as an RFC 9110 list. Every field line is joined into one value, each entry is trimmed of spaces and tabs only, and empty entries are skipped. An entry that is not an address on its own, such as one with a port, quotes or a zone, stops the walk and the peer is answered.
+`X-Forwarded-For` is read as an RFC 9110 list. Every field line is joined into one value, each entry is trimmed of spaces and tabs only, and empty entries are skipped. An entry that is not an address on its own, such as one with a port, quotes or a zone, stops the walk and the peer is answered. So does an entry that is the address of the very hop that wrote it, but for loopback: that proxy saw its visitor under its own address and knows no more of them ([Trusted proxies](listener.md#trusted-proxies)).
 
 Each forwarding header is read up to 64 entries, counted across its field lines, which is far more hops than any real proxy chain has. A header holding more entries, or a `Forwarded` element holding more than 16 parameters, is invalid as a whole and is never read in part. Parsing costs time in proportion to the header's length, however many entries it holds, so `http.Server`'s `MaxHeaderBytes` is what bounds it. From a trusted proxy, an invalid `X-Forwarded-For` answers the peer. From any other peer, an invalid header sets `UntrustedForwarding` and names no address.
 

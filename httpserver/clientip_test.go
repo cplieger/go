@@ -59,6 +59,18 @@ var provenanceCases = []provenanceCase{
 		ip: "10.0.0.1", peer: "10.0.0.1",
 	},
 	{
+		name: "a proxy that names itself knows no more of its visitor", remote: "10.0.0.1:4000", xff: "8.8.8.8, 10.0.0.1",
+		ip: "10.0.0.1", peer: "10.0.0.1",
+	},
+	{
+		name: "a front proxy that names itself", remote: "10.0.0.1:4000", xff: "8.8.8.8, 10.0.0.2, 10.0.0.2",
+		ip: "10.0.0.1", peer: "10.0.0.1",
+	},
+	{
+		name: "two proxies that take turns are two hops", remote: "10.0.0.1:4000", xff: "192.168.1.20, 10.0.0.1, 10.0.0.2",
+		ip: "192.168.1.20", peer: "10.0.0.1", forwarded: true,
+	},
+	{
 		name: "a malformed boundary entry answers the peer", remote: "10.0.0.1:4000", xff: "192.168.1.20, junk",
 		ip: "10.0.0.1", peer: "10.0.0.1",
 	},
@@ -537,7 +549,11 @@ func derivedResolution(remote string, f httpserver.ForwardingFields, trusted []n
 		}
 		return res
 	}
+	hops := append(slices.Clone(f.XFF), httpserver.ListEntry{Addr: peer})
 	for i := len(f.XFF) - 1; i >= 0 && f.XFF[i].Bare; i-- {
+		if itself := hops[i].Addr == hops[i+1].Addr; itself && !hops[i].Addr.IsLoopback() {
+			break
+		}
 		if !isTrusted(f.XFF[i].Addr) {
 			res.IP, res.Forwarded = f.XFF[i].Addr, true
 			break
@@ -675,7 +691,10 @@ func TestResolveClientTreatsAnOverCapFieldAsInvalid(t *testing.T) {
 	ignored := func(public bool) httpserver.ClientResolution {
 		return httpserver.ClientResolution{IP: a("192.168.1.50"), Peer: a("192.168.1.50"), UntrustedForwarding: true, ForwardingSeen: true, IgnoredPublic: public}
 	}
-	hops := func(n int) string { return "9.9.9.9, " + repeatList("10.0.0.2", n-1) }
+	// No hop names itself, so the two addresses take turns.
+	hops := func(n int) string {
+		return "9.9.9.9, " + repeatList("10.0.0.2, 10.0.0.3", (n-1)/2) + strings.Repeat(", 10.0.0.2", (n-1)%2)
+	}
 	cases := []struct {
 		name   string
 		remote string
@@ -805,5 +824,16 @@ func TestClientIPMatchesResolveClient(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// Two proxies on one machine reach each other over loopback, where each names
+// the other by the address it has itself.
+func TestResolveClientFollowsProxiesOnOneMachine(t *testing.T) {
+	r := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
+	r.RemoteAddr = "127.0.0.1:4000"
+	r.Header.Set("X-Forwarded-For", "203.0.113.7, 127.0.0.1")
+	if got := httpserver.ClientIP(r, netip.MustParsePrefix("127.0.0.1/32")); got != "203.0.113.7" {
+		t.Errorf("ClientIP = %s, want 203.0.113.7, the visitor of the front proxy", got)
 	}
 }
